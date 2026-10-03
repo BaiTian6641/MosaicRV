@@ -3297,3 +3297,36 @@ obligation set (no entries for the eight Sha sub-items, Zba/Zbb/Zbs, Zihintpause
 memory-attribute letters, Supm/Ssnpm, Svade/Svpbmt/Svnapot and others), and I-044's report contradicts
 itself between its head ("not delivered") and its append ("D5 fixed, p1 passes"), with Sv39/TLB unit
 results that are vacuous p0 passes (`checks=1`, "profile has no supervisor mode") beside real p1 runs.
+
+---
+
+## 2026-10-02 — Zicond: a mandatory capability attributed to a package that never implemented it
+
+The RVA23 matrix flagged that Zicond is claimed by p1/p2/p3 with no `czero` RTL. Following the claim to
+its source found something worse than a missing instruction:
+
+`config/capability_ladder.json` declared Zicond **`kind: rva23_mandatory`, `impl_tasks: ["I-011"]`** —
+and I-011 is a **delivered** package. `docs/implementation-plan.md` §3.2.1 says otherwise: the mandatory
+base/scalar group hands Zicond to **I-093** ("对 B=Zba/Zbb/Zbs、Zicond、Zimop/Zcmop、Zcb、
+Zihintntl/Zihintpause/Zawrs 逐项交…"), and I-093 is not delivered.
+
+The consequence was a live trap rather than a cosmetic error: the coverage tool decides advertisability
+from `impl_tasks` **and** `verify_tasks` both being delivered, so with the ladder as it stood, delivering
+V-086 alone would have **advertised Zicond in the ISA string of a machine with no `czero` in it**. The
+ladder now says `impl_tasks: ["I-093"]`, matching the plan, and `check_coverage --verbose` reports
+"not advertisable: Zicond waiting on I-093, V-086" — both halves missing, which is the truth.
+
+**The audit that followed, because one misattribution implies a class.** Every capability whose
+implementation side is already satisfied by delivered packages while verification still waits:
+
+| capability | kind | impl_tasks | verdict |
+|---|---|---|---|
+| Zicond | rva23_mandatory | I-011 → **I-093** | **no RTL at all — misattributed, now fixed** |
+| Zmmul | rva23_mandatory | I-012 | M's multiplier is implemented; Zmmul is M without division — satisfied |
+| CMO | rva23_mandatory | I-038, I-042 | Zicbom/Zicbop are advertised, so the `cbo.*` path exists |
+| F / D | isa | I-049, I-050 | the FP unit exists; the gate is V-060/V-061, not the RTL |
+| V | isa | I-051…I-059 | the vector engine exists; the gate is V-062/V-063/V-064 |
+
+So it is one misattribution, not a pattern — and the check that would have caught it earlier is the one
+now recorded: **for every capability the ladder calls mandatory, the package it names must be the package
+the plan's §3.2.1 names, and a delivered package must not be credited with RTL that does not exist.**
