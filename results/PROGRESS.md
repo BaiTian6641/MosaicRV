@@ -4444,3 +4444,34 @@ It is recorded rather than renamed, because renaming it would hide the fact that
 and because the honest fix is the case that does not exist yet: a vector-FP instruction issued through
 `mosaic_core_tb` with a checked result and flags. That case is what would make `Zve64d` true, and it is in
 the lane's plan.
+
+---
+
+## 2026-10-02 — vector FP reaches the core, and `Zve64d` is *still* an over-claim
+
+**The unit is now instantiated in the core** (`mosaic_core.sv:6087-6180`), with the OPFVV/OPFVF decode arm,
+a new FP payload kind routed through the descriptor, the VRF arbiter priority (LSU > FP > ALU, matching the
+standalone unit's), and the unit's committed flags ORed into the architectural `fcsrc` **gated on the
+one-cycle commit pulse so a software `csrw fflags,0` is not re-ORed** — that last detail is the kind that a
+plausible integration gets wrong. The interface was **not** stale: the unit consumed the same `vec_cfg`
+snapshot and VRF protocol the ALU and LSU already use, and only two internal op tables were extended.
+
+**`rvv.fp_core` PASSES from a deleted build directory** (verified here): `vfadd.vv` through
+fetch/decode/dispatch/engine/VRF, with the result **and the fflags** checked. That is the core-level case
+that did not exist, and it is the one that makes any vector-FP claim about the *machine* rather than about a
+module.
+
+**And the lane refused to call the advertisement fixed, which is the most valuable thing in its report.**
+Its words: *"Partially, and NOT as a whole. The specific defect is closed … but `Zve64d` in p2/p3's
+`isa_target` is still an over-claim."* `Zve64d` requires the full **Zve64f** instruction set, and **`vfsqrt`,
+the fused multiply-accumulate family (`vfmadd`/`vfmacc`/`vfmsub`/`vfnmacc`/…), the widening FP arithmetic
+(`vfwadd`/`vfwsub`/`vfwmul`) and `vfmerge`/`vfmv.*` still have no decode arm and no family in
+`mosaic_vec_fp`.** Its recommendation is the right one and is now recorded as an open decision: **implement
+those families and case them, or drop the `Zve64d`/`Zve64f` claim from the string.**
+
+So the third false advertisement is *narrowed, not closed*: the machine can now execute vector FP, and it
+still cannot execute all of what it claims. That distinction is exactly what the earlier audit was for, and
+it is why "the case passes" is never allowed to stand in for "the claim is true".
+
+**Zvbb** is implemented, cased and controlled. **Zvfhmin was handed back as its own card with nothing
+half-wired** — the same clean edge three other lanes failed to leave today.

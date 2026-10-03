@@ -238,6 +238,43 @@ class Asm {
   void VaddVv(uint32_t vd, uint32_t vs2, uint32_t vs1) {
     Emit((1u << 25) | (vs2 << 20) | (vs1 << 15) | (0u << 12) | (vd << 7) | 0x57);
   }
+  // vfadd.vv vd, vs2, vs1 -- OPFVV, funct6 000000, funct3 001, vm=1. The
+  // funct3 is the *class* selector (OPFVV/OPFVF) and carries no rounding mode;
+  // the vector FP instructions use the dynamic `frm`.
+  void VfaddVv(uint32_t vd, uint32_t vs2, uint32_t vs1) {
+    Emit((1u << 25) | (vs2 << 20) | (vs1 << 15) | (1u << 12) | (vd << 7) | 0x57);
+  }
+  // ------------------------------------------------------------- Zvbb (I-093)
+  // vandn.vv (OPIVV funct6 000001) and the two rotates (vror/vrol, funct6
+  // 010100/010101 on OPIVV, and vror.vi on OPIVI).
+  void VandnVv(uint32_t vd, uint32_t vs2, uint32_t vs1) {
+    Emit((1u << 25) | (0x01u << 26) | (vs2 << 20) | (vs1 << 15) | (0u << 12) |
+         (vd << 7) | 0x57);
+  }
+  void VrorVv(uint32_t vd, uint32_t vs2, uint32_t vs1) {
+    Emit((1u << 25) | (0x14u << 26) | (vs2 << 20) | (vs1 << 15) | (0u << 12) |
+         (vd << 7) | 0x57);
+  }
+  void VrolVv(uint32_t vd, uint32_t vs2, uint32_t vs1) {
+    Emit((1u << 25) | (0x15u << 26) | (vs2 << 20) | (vs1 << 15) | (0u << 12) |
+         (vd << 7) | 0x57);
+  }
+  // vwsll.vv (OPIVV funct6 110101): the destination is a 2*SEW group.
+  void VwsllVv(uint32_t vd, uint32_t vs2, uint32_t vs1) {
+    Emit((1u << 25) | (0x35u << 26) | (vs2 << 20) | (vs1 << 15) | (0u << 12) |
+         (vd << 7) | 0x57);
+  }
+  // The OPMVV funct6 010010 group: the rs1 field is the operation selector,
+  // not a register. `sel` names the operation (8 vbrev8, 9 vrev8, 0xA vbrev,
+  // 0xC vclz, 0xD vctz, 0xE vcpop); any other value is reserved and must be
+  // refused.
+  void VbitmanSel(uint32_t vd, uint32_t vs2, uint32_t sel) {
+    Emit((1u << 25) | (0x12u << 26) | (vs2 << 20) | (sel << 15) | (2u << 12) |
+         (vd << 7) | 0x57);
+  }
+  void VbitmanV(uint32_t vd, uint32_t vs2, uint32_t sel) {
+    VbitmanSel(vd, vs2, sel);
+  }
   // vle8.v / vse8.v -- EEW = 8, the width a mask register is transferred at.
   void Vle8(uint32_t vd, uint32_t rs1) {
     Emit((1u << 25) | (rs1 << 15) | (0u << 12) | (vd << 7) | 0x07);
@@ -272,6 +309,9 @@ class Asm {
     Sd(5, 6, 0);
     JalSelf();
   }
+
+  // Overwrite an already-emitted word (the entry jump to main).
+  void Patch(size_t index, uint32_t word) { words_[index] = word; }
 
  private:
   void Emit(uint32_t w) { words_.push_back(w); }
@@ -1988,6 +2028,474 @@ RunResult PhaseMaskPrefixVstart(Vmosaic_core_tb* dut, mosaic::Reporter* reporter
   return run;
 }
 
+// ============================================================================
+// Vector FP at the core (CASE=rvv.fp_core).
+//
+// This is the case the advertisement was missing: it issues a real OPFVV
+// instruction through fetch, decode, dispatch, the vector engine, the wired
+// `mosaic_vec_fp` unit and the VRF, and checks the bytes the vector store wrote
+// against a host model of IEEE single-precision addition. `rvv.fp_flags_reduction`
+// proves the *unit*; this proves the *core* can reach it, which is what makes
+// `Zve64d` a true claim.
+//
+// The host model of `vfadd.vv` over 32-bit lanes is C's own `float` addition
+// (IEEE-754 binary32, correctly rounded), so no epsilon is used anywhere: the
+// comparison is on the bit pattern.
+// ============================================================================
+uint32_t Fadd32(uint32_t abits, uint32_t bbits) {
+  float a = 0, b = 0, r = 0;
+  std::memcpy(&a, &abits, 4);
+  std::memcpy(&b, &bbits, 4);
+  r = a + b;
+  uint32_t rb = 0;
+  std::memcpy(&rb, &r, 4);
+  return rb;
+}
+
+bool IsNaN32(uint32_t bits) {
+  return ((bits & 0x7F800000u) == 0x7F800000u) && ((bits & 0x007FFFFFu) != 0);
+}
+
+// The two programs below share one shape: enable VS+FS, vsetvli e32/m1, load
+// the two operand arrays with vle32.v, vfadd.vv, store with vse32.v, read
+// fflags and fcsr into the observation slots, exit.
+constexpr uint32_t kFpA[4] = {0x3F800000u, 0x40000000u, 0x40400000u, 0x40800000u};
+constexpr uint32_t kFpB[4] = {0x41200000u, 0x41A00000u, 0x41F00000u, 0x42200000u};
+// inf + -inf -> default NaN and NV; 1 + 2 = 3; max + max -> inf, OF and NX; a
+// quiet NaN propagates without raising NV.
+constexpr uint32_t kFpFa[4] = {0x7F800000u, 0x3F800000u, 0x7F7FFFFFu, 0x7FC00000u};
+constexpr uint32_t kFpFb[4] = {0xFF800000u, 0x40000000u, 0x7F7FFFFFu, 0x3F800000u};
+
+void EmitFpProgram(Asm* asm_, const Geometry& g, uint64_t a_addr,
+                   uint64_t b_addr, uint64_t c_addr) {
+  const uint32_t csr_mstatus = 0x300;
+  const uint32_t csr_mtvec = 0x305, csr_mepc = 0x341, csr_mcause = 0x342;
+  (void)g;
+  // word 0: jal x0, main -- patched by the builder below.
+  asm_->JalX0(0, 0);
+  // The handler records mcause/mepc and skips the faulting instruction, so a
+  // refused vector FP macro becomes a check failure ("no trap is taken") rather
+  // than a derailed program that never reaches the exit protocol.
+  const size_t handler_at = asm_->Here();
+  asm_->Csrr(5, csr_mcause);
+  asm_->LaAbs(6, kSlotBase);
+  asm_->Sd(5, 6, 64);
+  asm_->Csrr(5, csr_mepc);
+  asm_->Sd(5, 6, 72);
+  asm_->Addi(5, 5, 4);
+  asm_->Csrrw(0, csr_mepc, 5);
+  asm_->Mret();
+
+  const size_t main_at = asm_->Here();
+  asm_->LaAbs(5, asm_->AddrOf(handler_at));
+  asm_->Csrrw(0, csr_mtvec, 5);
+  asm_->LaAbs(10, a_addr);
+  asm_->LaAbs(11, b_addr);
+  asm_->LaAbs(12, c_addr);
+  // VS = Initial (1 << 9) and FS = Initial (1 << 13): vector state is enabled
+  // and FP state is not Off.
+  asm_->Csrr(5, csr_mstatus);
+  asm_->Ori(5, 5, 0x2200);
+  asm_->Csrrw(0, csr_mstatus, 5);
+  asm_->Vsetvli(7, 0, 0x10);    // e32, m1 -> vl = 4
+  asm_->Vle32(0, 10);           // v0 = A
+  asm_->Vle32(1, 11);           // v1 = B
+  asm_->VfaddVv(2, 0, 1);       // v2 = v0 + v1  (OPFVV, SEW=32)
+  asm_->Vse32(2, 12);           // C = v2
+  asm_->LaAbs(6, kSlotBase);
+  asm_->Sd(7, 6, 0);            // vl
+  asm_->Csrr(5, 0x001);         // fflags
+  asm_->Sd(5, 6, 8);
+  asm_->Csrr(5, 0x003);         // fcsr
+  asm_->Sd(5, 6, 16);
+  asm_->Csrr(5, csr_mstatus);
+  asm_->Sd(5, 6, 24);
+  asm_->Exit();
+
+  // Patch word 0 to jump over the handler to main.
+  const int32_t entry = static_cast<int32_t>(asm_->AddrOf(main_at) -
+                                             asm_->AddrOf(0));
+  const uint32_t u = static_cast<uint32_t>(entry);
+  asm_->Patch(0, (((u >> 20) & 1u) << 31) | (((u >> 1) & 0x3FFu) << 21) |
+                    (((u >> 11) & 1u) << 20) | (((u >> 12) & 0xFFu) << 12) |
+                    0x6f);
+}
+
+// The patched image: entry jump to main, the handler, then the program.
+std::vector<uint32_t> BuildFpProgram(const Geometry& g, uint64_t a_addr,
+                                     uint64_t b_addr, uint64_t c_addr) {
+  Asm asm_(g.reset_vector);
+  EmitFpProgram(&asm_, g, a_addr, b_addr, c_addr);
+  return asm_.words();
+}
+
+RunResult PhaseFpArith(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                       const Geometry& g, const std::string& name) {
+  Scenario sc;
+  const uint64_t a_addr = kDataBase + 0;
+  const uint64_t b_addr = kDataBase + 16;
+  const uint64_t c_addr = kDataBase + 32;
+  for (int i = 0; i < 4; i++) {
+    sc.Put32(static_cast<uint64_t>(i) * 4, kFpA[i]);
+    sc.Put32(16 + static_cast<uint64_t>(i) * 4, kFpB[i]);
+  }
+  const std::vector<uint32_t> words = BuildFpProgram(g, a_addr, b_addr, c_addr);
+  for (size_t i = 0; i < words.size(); i++) {
+    sc.image.Put(g.reset_vector + 4ull * i, words[i]);
+  }
+
+  RunResult run = Execute(dut, reporter, g, name, sc);
+  Check(reporter, run.traps.empty(),
+        name + ": no trap is taken (a refused vector FP instruction would trap "
+               "illegal here, got mcause=" + Dec(run.mcause) + ")");
+  for (int i = 0; i < 4; i++) {
+    const uint32_t got = run.Data32(32 + static_cast<uint64_t>(i) * 4);
+    const uint32_t want = Fadd32(kFpA[i], kFpB[i]);
+    Check(reporter, got == want,
+          name + ": C[" + std::to_string(i) + "] = A+B (single), expected 0x" +
+              std::to_string(want) + " got 0x" + std::to_string(got));
+  }
+  Check(reporter, run.Slot(0) == 4,
+        name + ": vsetvli returned VLMAX=4, got " + Dec(run.Slot(0)));
+  // No operation in this program raises an FP flag.
+  Check(reporter, (run.Slot(1) & 0x1Full) == 0,
+        name + ": fflags is clear for exact additions, got " + Dec(run.Slot(1)));
+  Check(reporter, ((run.Slot(3) >> 9) & 3ull) == 3ull,
+        name + ": mstatus.VS is Dirty after the vector FP macro, got " +
+            Dec((run.Slot(3) >> 9) & 3ull));
+  // The vector path was actually taken, and it included the FP macro.
+  Check(reporter, run.vec_retire == 5,
+        name + ": five vector macros retired (vset, 2 loads, vfadd, store), got " +
+            Dec(run.vec_retire));
+  Check(reporter, run.vec_elem == 16,
+        name + ": sixteen element completions were accepted, got " +
+            Dec(run.vec_elem));
+  Check(reporter, run.vec_chain_refuse == 0,
+        name + ": the chaining network refused no element packet, got " +
+            Dec(run.vec_chain_refuse));
+  Check(reporter, run.vec_desc_alloc == 4,
+        name + ": four descriptors were allocated (load, load, vfadd, store), "
+               "got " + Dec(run.vec_desc_alloc));
+  Check(reporter, run.vec_desc_release == 4,
+        name + ": every allocated descriptor was released, got " +
+            Dec(run.vec_desc_release));
+  Check(reporter, run.vec_vrf_bad == 0,
+        name + ": the VRF refused no read, got " + Dec(run.vec_vrf_bad));
+  return run;
+}
+
+RunResult PhaseFpFlags(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                       const Geometry& g, const std::string& name) {
+  Scenario sc;
+  const uint64_t a_addr = kDataBase + 0;
+  const uint64_t b_addr = kDataBase + 16;
+  const uint64_t c_addr = kDataBase + 32;
+  for (int i = 0; i < 4; i++) {
+    sc.Put32(static_cast<uint64_t>(i) * 4, kFpFa[i]);
+    sc.Put32(16 + static_cast<uint64_t>(i) * 4, kFpFb[i]);
+  }
+  const std::vector<uint32_t> words = BuildFpProgram(g, a_addr, b_addr, c_addr);
+  for (size_t i = 0; i < words.size(); i++) {
+    sc.image.Put(g.reset_vector + 4ull * i, words[i]);
+  }
+
+  RunResult run = Execute(dut, reporter, g, name, sc);
+  Check(reporter, run.traps.empty(),
+        name + ": no trap is taken, got mcause=" + Dec(run.mcause));
+  // inf + -inf produces the canonical NaN and raises NV.
+  const uint32_t c0 = run.Data32(32);
+  Check(reporter, IsNaN32(c0),
+        name + ": inf + -inf is a NaN, got 0x" + std::to_string(c0));
+  Check(reporter, run.Data32(36) == 0x40400000u,
+        name + ": 1 + 2 = 3.0, got 0x" + std::to_string(run.Data32(36)));
+  Check(reporter, run.Data32(40) == 0x7F800000u,
+        name + ": max + max overflows to +inf, got 0x" +
+            std::to_string(run.Data32(40)));
+  Check(reporter, IsNaN32(run.Data32(44)),
+        name + ": a quiet NaN propagates, got 0x" +
+            std::to_string(run.Data32(44)));
+  // NV (inf + -inf), OF and NX (max + max): {NV,DZ,OF,UF,NX} = 10101b = 0x15.
+  Check(reporter, (run.Slot(1) & 0x1Full) == 0x15u,
+        name + ": fflags = NV|OF|NX from the vector FP elements, got 0x" +
+            std::to_string(run.Slot(1) & 0x1Full));
+  Check(reporter, run.vec_retire == 5,
+        name + ": five vector macros retired, got " + Dec(run.vec_retire));
+  return run;
+}
+
+// ============================================================================
+// Zvbb at the core (CASE=rvv.zvbb_core).
+//
+// The vector bit-manipulation instructions (riscv-opcodes `rv_zvbb`), issued
+// through fetch, decode, dispatch, the vector engine and the integer ALU lane.
+// Every result is compared bit-exactly against a host model of the operation
+// over 32-bit elements; the reserved-id direction and the 2*SEW > ELEN
+// direction are required to trap illegal.
+// ============================================================================
+uint32_t Ror32(uint32_t x, uint32_t n) {
+  n &= 31;
+  return n ? ((x >> n) | (x << (32 - n))) : x;
+}
+uint32_t Rol32(uint32_t x, uint32_t n) {
+  n &= 31;
+  return n ? ((x << n) | (x >> (32 - n))) : x;
+}
+uint32_t Brev32(uint32_t x) {
+  uint32_t r = 0;
+  for (int i = 0; i < 32; i++) r = (r << 1) | ((x >> i) & 1u);
+  return r;
+}
+uint32_t Brev8x4(uint32_t x) {
+  uint32_t r = 0;
+  for (int b = 0; b < 4; b++) {
+    uint32_t byte = (x >> (8 * b)) & 0xFFu;
+    uint32_t rb = 0;
+    for (int i = 0; i < 8; i++) rb = (rb << 1) | ((byte >> i) & 1u);
+    r |= rb << (8 * b);
+  }
+  return r;
+}
+uint32_t Rev8x4(uint32_t x) {
+  return ((x & 0xFFu) << 24) | ((x & 0xFF00u) << 8) |
+         ((x >> 8) & 0xFF00u) | ((x >> 24) & 0xFFu);
+}
+uint32_t Clz32(uint32_t x) {
+  uint32_t c = 0;
+  for (int i = 31; i >= 0; i--) {
+    if ((x >> i) & 1u) break;
+    c++;
+  }
+  return c;
+}
+uint32_t Ctz32(uint32_t x) {
+  uint32_t c = 0;
+  for (int i = 0; i < 32; i++) {
+    if ((x >> i) & 1u) break;
+    c++;
+  }
+  return c;
+}
+uint32_t Pop32(uint32_t x) {
+  uint32_t c = 0;
+  for (int i = 0; i < 32; i++) c += ((x >> i) & 1u);
+  return c;
+}
+
+constexpr uint32_t kZvA[4] = {0xF0F0F0F0u, 0x00000001u, 0x80000000u, 0x12345678u};
+constexpr uint32_t kZvB[4] = {0x0F0F0F0Fu, 0x00000003u, 0x00000025u, 0x00000024u};
+
+// The program: enable VS, vsetvli e32/m1, load A and B, run every newly
+// decoded Zvbb operation, store each result register, exit.
+std::vector<uint32_t> BuildZvbbArithProgram(const Geometry& g, uint64_t a_addr,
+                                            uint64_t b_addr, uint64_t c_addr) {
+  Asm asm_(g.reset_vector);
+  const uint32_t csr_mstatus = 0x300, csr_mtvec = 0x305, csr_mepc = 0x341,
+                 csr_mcause = 0x342;
+  asm_.JalX0(0, 0);
+  const size_t handler_at = asm_.Here();
+  asm_.Csrr(5, csr_mcause);
+  asm_.LaAbs(6, kSlotBase);
+  asm_.Sd(5, 6, 64);
+  asm_.Csrr(5, csr_mepc);
+  asm_.Sd(5, 6, 72);
+  asm_.Addi(5, 5, 4);
+  asm_.Csrrw(0, csr_mepc, 5);
+  asm_.Mret();
+  const size_t main_at = asm_.Here();
+  asm_.LaAbs(5, asm_.AddrOf(handler_at));
+  asm_.Csrrw(0, csr_mtvec, 5);
+  asm_.LaAbs(10, a_addr);
+  asm_.LaAbs(11, b_addr);
+  asm_.LaAbs(12, c_addr);
+  asm_.Csrr(5, csr_mstatus);
+  asm_.Ori(5, 5, 0x200);
+  asm_.Csrrw(0, csr_mstatus, 5);
+  asm_.Vsetvli(7, 0, 0x10);      // e32, m1 -> vl = 4
+  asm_.Vle32(0, 10);
+  asm_.Vle32(1, 11);
+  asm_.VandnVv(2, 0, 1);
+  asm_.VrorVv(3, 0, 1);
+  asm_.VrolVv(4, 0, 1);
+  asm_.VbitmanV(5, 0, 0x0Au);    // vbrev
+  asm_.VbitmanV(6, 0, 0x08u);    // vbrev8
+  asm_.VbitmanV(7, 0, 0x09u);    // vrev8
+  asm_.VwsllVv(8, 0, 1);         // widening: v8:v9 hold four 64-bit results
+  asm_.VbitmanV(10, 0, 0x0Cu);   // vclz
+  asm_.VbitmanV(11, 0, 0x0Du);   // vctz
+  asm_.VbitmanV(12, 0, 0x0Eu);   // vcpop
+  for (int r = 2; r <= 12; r++) {
+    // v8's group spans v8:v9, so both are stored (each vse32 reads one
+    // register's four 32-bit words of the wide group).
+    asm_.Vse32(static_cast<uint32_t>(r), 12);
+    asm_.Addi(12, 12, 16);
+  }
+  asm_.Exit();
+  const int32_t entry = static_cast<int32_t>(asm_.AddrOf(main_at) - asm_.AddrOf(0));
+  const uint32_t u = static_cast<uint32_t>(entry);
+  asm_.Patch(0, (((u >> 20) & 1u) << 31) | (((u >> 1) & 0x3FFu) << 21) |
+                    (((u >> 11) & 1u) << 20) | (((u >> 12) & 0xFFu) << 12) | 0x6f);
+  return asm_.words();
+}
+
+RunResult PhaseZvbbArith(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                         const Geometry& g, const std::string& name) {
+  Scenario sc;
+  const uint64_t a_addr = kDataBase + 0;
+  const uint64_t b_addr = kDataBase + 16;
+  const uint64_t c_addr = kDataBase + 32;
+  for (int i = 0; i < 4; i++) {
+    sc.Put32(static_cast<uint64_t>(i) * 4, kZvA[i]);
+    sc.Put32(16 + static_cast<uint64_t>(i) * 4, kZvB[i]);
+  }
+  const std::vector<uint32_t> words = BuildZvbbArithProgram(g, a_addr, b_addr, c_addr);
+  for (size_t i = 0; i < words.size(); i++) {
+    sc.image.Put(g.reset_vector + 4ull * i, words[i]);
+  }
+
+  RunResult run = Execute(dut, reporter, g, name, sc);
+  Check(reporter, run.traps.empty(),
+        name + ": no trap is taken, got mcause=" + Dec(run.mcause));
+  // Region k holds one destination register: 4 words at c_addr + 16*k.
+  const auto word = [&](int region, int i) {
+    return run.Data32(32 + static_cast<uint64_t>(region) * 16 +
+                      static_cast<uint64_t>(i) * 4);
+  };
+  for (int i = 0; i < 4; i++) {
+    Check(reporter, word(0, i) == (kZvA[i] & ~kZvB[i]),
+          name + ": vandn[" + std::to_string(i) + "] expected 0x" +
+              std::to_string(kZvA[i] & ~kZvB[i]) + " got 0x" +
+              std::to_string(word(0, i)));
+    Check(reporter, word(1, i) == Ror32(kZvA[i], kZvB[i]),
+          name + ": vror[" + std::to_string(i) + "] expected 0x" +
+              std::to_string(Ror32(kZvA[i], kZvB[i])) + " got 0x" +
+              std::to_string(word(1, i)));
+    Check(reporter, word(2, i) == Rol32(kZvA[i], kZvB[i]),
+          name + ": vrol[" + std::to_string(i) + "] expected 0x" +
+              std::to_string(Rol32(kZvA[i], kZvB[i])) + " got 0x" +
+              std::to_string(word(2, i)));
+    Check(reporter, word(3, i) == Brev32(kZvA[i]),
+          name + ": vbrev[" + std::to_string(i) + "] expected 0x" +
+              std::to_string(Brev32(kZvA[i])) + " got 0x" +
+              std::to_string(word(3, i)));
+    Check(reporter, word(4, i) == Brev8x4(kZvA[i]),
+          name + ": vbrev8[" + std::to_string(i) + "] expected 0x" +
+              std::to_string(Brev8x4(kZvA[i])) + " got 0x" +
+              std::to_string(word(4, i)));
+    Check(reporter, word(5, i) == Rev8x4(kZvA[i]),
+          name + ": vrev8[" + std::to_string(i) + "] expected 0x" +
+              std::to_string(Rev8x4(kZvA[i])) + " got 0x" +
+              std::to_string(word(5, i)));
+    Check(reporter, word(8, i) == Clz32(kZvA[i]),
+          name + ": vclz[" + std::to_string(i) + "] expected " +
+              std::to_string(Clz32(kZvA[i])) + " got " +
+              std::to_string(word(8, i)));
+    Check(reporter, word(9, i) == Ctz32(kZvA[i]),
+          name + ": vctz[" + std::to_string(i) + "] expected " +
+              std::to_string(Ctz32(kZvA[i])) + " got " +
+              std::to_string(word(9, i)));
+    Check(reporter, word(10, i) == Pop32(kZvA[i]),
+          name + ": vcpop[" + std::to_string(i) + "] expected " +
+              std::to_string(Pop32(kZvA[i])) + " got " +
+              std::to_string(word(10, i)));
+  }
+  // vwsll: regions 6 and 7 hold the two-register widening destination, whose
+  // four 64-bit elements are laid out little-endian as {lo, hi} word pairs.
+  for (int e = 0; e < 4; e++) {
+    const int region = 6 + e / 2;
+    const int pair = e % 2;
+    const uint64_t got = static_cast<uint64_t>(word(region, 2 * pair)) |
+                         (static_cast<uint64_t>(word(region, 2 * pair + 1)) << 32);
+    const uint64_t shifted = static_cast<uint64_t>(kZvA[e]) << (kZvB[e] & 63u);
+    Check(reporter, got == shifted,
+          name + ": vwsll[" + std::to_string(e) + "] expected 0x" +
+              std::to_string(shifted) + " got 0x" + std::to_string(got));
+  }
+  Check(reporter, run.vec_retire == 24,
+        name + ": twenty-four vector macros retired (vset, 2 loads, 10 ops and "
+               "11 stores), got " + Dec(run.vec_retire));
+  return run;
+}
+
+RunResult PhaseZvbbReserved(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                            const Geometry& g, const std::string& name) {
+  // A decoder-refused encoding stops this machine at the instruction (it does
+  // not trap -- that is the front end's rule for anything undecoded), so the
+  // observable reserved direction for Zvbb is the pair of encodings that
+  // *decode* but whose effective width the descriptor and the unit refuse: a
+  // 2*SEW element wider than ELEN (SEW=64) and a widening destination whose
+  // 2*LMUL leaves the register-group range (LMUL=8). Both must trap illegal in
+  // the vector engine, never execute.
+  const struct {
+    const char* tag;
+    uint32_t vtypei;
+  } kRefused[] = {
+      // LMUL=8 first: a mistaken acceptance here completes (it does not hang),
+      // so the case fails a named check rather than the stall watchdog -- which
+      // is what makes the legality control observable as a check.
+      {"lmul8", 0x13},   // e32, m8: 2*LMUL = 16 > 8
+      {"sew64", 0x18},   // e64, m1: 2*SEW = 128 > ELEN
+  };
+  for (const auto& cell : kRefused) {
+    Scenario sc;
+    Asm asm_(g.reset_vector);
+    const uint32_t csr_mstatus = 0x300, csr_mtvec = 0x305, csr_mepc = 0x341,
+                   csr_mcause = 0x342;
+    asm_.JalX0(0, 0);
+    const size_t handler_at = asm_.Here();
+    asm_.Csrr(5, csr_mcause);
+    asm_.LaAbs(6, kSlotBase);
+    asm_.Sd(5, 6, 64);
+    asm_.Csrr(5, csr_mepc);
+    asm_.Sd(5, 6, 72);
+    asm_.Addi(5, 5, 4);
+    asm_.Csrrw(0, csr_mepc, 5);
+    asm_.Mret();
+    const size_t main_at = asm_.Here();
+    asm_.LaAbs(5, asm_.AddrOf(handler_at));
+    asm_.Csrrw(0, csr_mtvec, 5);
+    asm_.Csrr(5, csr_mstatus);
+    asm_.Ori(5, 5, 0x200);
+    asm_.Csrrw(0, csr_mstatus, 5);
+    asm_.Vsetvli(7, 0, cell.vtypei);
+    asm_.VwsllVv(2, 0, 1);             // refused by width; must trap illegal
+    asm_.Exit();
+    const int32_t entry = static_cast<int32_t>(asm_.AddrOf(main_at) - asm_.AddrOf(0));
+    const uint32_t u = static_cast<uint32_t>(entry);
+    asm_.Patch(0, (((u >> 20) & 1u) << 31) | (((u >> 1) & 0x3FFu) << 21) |
+                      (((u >> 11) & 1u) << 20) | (((u >> 12) & 0xFFu) << 12) | 0x6f);
+    for (size_t i = 0; i < asm_.words().size(); i++) {
+      sc.image.Put(g.reset_vector + 4ull * i, asm_.words()[i]);
+    }
+    RunResult run;
+    bool stopped = false;
+    std::string why;
+    try {
+      run = Execute(dut, reporter, g, name + "-" + cell.tag, sc);
+    } catch (const Failure& f) {
+      // The refused encoding must *trap*; a mutant that lets it execute can
+      // leave the engine unable to complete, and the watchdog stops the
+      // machine. That is a defect of the same direction, so it is reported as
+      // this cell's named check rather than as a contract violation.
+      stopped = true;
+      why = f.what;
+    }
+    Check(reporter, !stopped,
+          name + " (" + cell.tag + "): the refused widening shift does not stop "
+                 "the machine" + (stopped ? (": " + why) : std::string()));
+    if (stopped) continue;
+    Check(reporter, run.traps.size() == 1,
+          name + " (" + cell.tag + "): the refused widening shift traps exactly "
+                 "once, got " + Dec(static_cast<uint64_t>(run.traps.size())));
+    Check(reporter, run.mcause == 2,
+          name + " (" + cell.tag + "): the refused widening shift traps illegal, "
+                 "mcause=" + Dec(run.mcause));
+    Check(reporter, run.vec_trap == 1,
+          name + " (" + cell.tag + "): the vector engine counted the refused "
+                 "macro, got " + Dec(run.vec_trap));
+  }
+  return RunResult{};
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2030,6 +2538,23 @@ int main(int argc, char** argv) {
                " plain_retire=" + Dec(plain.vec_retire) +
                " masked_retire=" + Dec(masked.vec_retire) +
                " masklog_retire=" + Dec(masklog.vec_retire);
+    } else if (options.case_id == "rvv.fp_core") {
+      RunResult arith = PhaseFpArith(&dut, &reporter, geometry, "fp-arith");
+      RunResult flags = PhaseFpFlags(&dut, &reporter, geometry, "fp-flags");
+      detail = "checks=" + Dec(static_cast<uint64_t>(reporter.checks())) +
+               " phases=2 seed=" + Dec(options.seed) +
+               " arith_cycles=" + Dec(arith.cycles) +
+               " flags_cycles=" + Dec(flags.cycles) +
+               " arith_retire=" + Dec(arith.vec_retire) +
+               " arith_flags=" + Dec(arith.Slot(1) & 0x1Full) +
+               " flags_fflags=" + Dec(flags.Slot(1) & 0x1Full);
+    } else if (options.case_id == "rvv.zvbb_core") {
+      RunResult arith = PhaseZvbbArith(&dut, &reporter, geometry, "zvbb-arith");
+      PhaseZvbbReserved(&dut, &reporter, geometry, "zvbb-reserved");
+      detail = "checks=" + Dec(static_cast<uint64_t>(reporter.checks())) +
+               " phases=2 seed=" + Dec(options.seed) +
+               " arith_cycles=" + Dec(arith.cycles) +
+               " arith_retire=" + Dec(arith.vec_retire);
     } else {
     PhaseVsOff(&dut, &reporter, geometry, "vs-off");
     RunResult vec = PhaseArith(&dut, &reporter, geometry, "arith");

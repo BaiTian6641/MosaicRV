@@ -351,8 +351,8 @@ module mosaic_vec_fp #(
         F_MINMAX:    fp_op_count = 5'd2;
         F_SGNJ:      fp_op_count = 5'd3;
         F_CMP:       fp_op_count = 5'd6;
-        F_CVT:       fp_op_count = 5'd4;
-        F_WIDE:      fp_op_count = 5'd5;
+        F_CVT:       fp_op_count = 5'd6;
+        F_WIDE:      fp_op_count = 5'd7;
         F_NARROW:    fp_op_count = 5'd7;
         F_REDSUM:    fp_op_count = 5'd2;
         F_REDMINMAX: fp_op_count = 5'd2;
@@ -417,7 +417,14 @@ module mosaic_vec_fp #(
             4'd0: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = is64; p.is = 1'b0; end
             4'd1: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = is64; p.is = 1'b1; end
             4'd2: begin p.fop = mosaic_pkg::FP_CVT_IF; p.iw = is64; p.is = 1'b0; end
-            default: begin p.fop = mosaic_pkg::FP_CVT_IF; p.iw = is64; p.is = 1'b1; end
+            4'd3: begin p.fop = mosaic_pkg::FP_CVT_IF; p.iw = is64; p.is = 1'b1; end
+            // vfcvt.rtz.xu.f.v / vfcvt.rtz.x.f.v: the same conversions with a
+            // fixed rounding mode, selected by the operation id (a vector FP
+            // instruction has no rm field of its own).
+            4'd4: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = is64; p.is = 1'b0;
+                        p.rm = 3'b001; end
+            default: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = is64; p.is = 1'b1;
+                        p.rm = 3'b001; end
           endcase
         end
         F_WIDE: begin
@@ -429,7 +436,12 @@ module mosaic_vec_fp #(
                         p.iw = 1'b0; p.is = 1'b0; end
             4'd3: begin p.fop = mosaic_pkg::FP_CVT_IF; p.fmt = 1'b0;
                         p.iw = 1'b0; p.is = 1'b1; end
-            default: begin p.fop = mosaic_pkg::FP_CVT_SF; p.fmt = 1'b0; end
+            4'd4: begin p.fop = mosaic_pkg::FP_CVT_SF; p.fmt = 1'b0; end
+            // vfwcvt.rtz.xu.f.v / vfwcvt.rtz.x.f.v: fixed-rounding widening.
+            4'd5: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = 1'b1; p.is = 1'b0;
+                        p.rm = 3'b001; end
+            default: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = 1'b1; p.is = 1'b1;
+                        p.rm = 3'b001; end
           endcase
         end
         F_NARROW: begin

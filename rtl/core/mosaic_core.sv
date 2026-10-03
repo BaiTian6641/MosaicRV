@@ -1995,6 +1995,68 @@ module mosaic_core #(
   logic [63:0]                vec_vrf_wr_data;
   logic                       vec_vrf_wr_gnt;
   logic                       vec_lsu_owns_vrf;
+  // mosaic_vec_fp: the vector floating-point lane (I-055). Its family
+  // numbering, its VRF protocol and its flag rule are the unit's own; the
+  // engine routes a `kind == 4` macro to it and shares the VRF with it. The
+  // capability word enables all ten declared families -- the unit's own
+  // legality gate refuses a family it cannot execute at the configured SEW.
+  localparam logic [9:0]      VEC_FP_CAPS = 10'h3FF;
+`ifdef MOSAIC_CORE_MUTANT_VEC_FP_CAPS_OFF
+  // NEGATIVE CONTROL: every vector-FP capability bit is clear, so the unit
+  // refuses each family exactly as it did before the wiring and the core-level
+  // FP case's first arithmetic check fails with the illegal-instruction trap it
+  // names.
+  localparam logic [9:0]      VEC_FP_CAPS_EFF = 10'h000;
+`else
+  localparam logic [9:0]      VEC_FP_CAPS_EFF = VEC_FP_CAPS;
+`endif
+  logic                       vec_fp_exec_valid;
+  logic [4:0]                 vec_fp_family;
+  logic [3:0]                 vec_fp_op;
+  logic [1:0]                 vec_fp_form;
+  logic [4:0]                 vec_fp_vd, vec_fp_vs1, vec_fp_vs2;
+  logic [63:0]                vec_fp_scalar;
+  logic                       vec_fp_mask_en;
+  logic [2:0]                 vec_fp_rm;
+  logic                       vec_fp_busy, vec_fp_done, vec_fp_illegal;
+  logic                       vec_fp_trace_valid;
+  /* verilator lint_off UNUSEDSIGNAL */
+  // The unit's trace element is 8 bits; the chain's packet index is 7, so bit 7
+  // is never consumed.
+  logic [7:0]                 vec_fp_trace_elem;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [4:0]                 vec_fp_commit_flags;
+  logic                       vec_fp_commit;
+  logic                       vec_fp_commit_valid;
+  logic                       vec_fp_owns_vrf;
+  logic                       vec_fp_rd_valid;
+  logic [4:0]                 vec_fp_rd_base;
+  logic [6:0]                 vec_fp_rd_elem;
+  logic [2:0]                 vec_fp_rd_sew;
+  logic [3:0]                 vec_fp_rd_lmul;
+  logic [15:0]                vec_fp_rd_tag;
+  logic                       vec_fp_rd_gnt;
+  logic                       vec_fp_rd_rsp_valid;
+  logic [15:0]                vec_fp_rd_rsp_tag;
+  logic [63:0]                vec_fp_rd_rsp_data;
+  logic                       vec_fp_wr_valid;
+  logic [4:0]                 vec_fp_wr_base;
+  logic [6:0]                 vec_fp_wr_elem;
+  logic [2:0]                 vec_fp_wr_sew;
+  logic [3:0]                 vec_fp_wr_lmul;
+  logic [63:0]                vec_fp_wr_data;
+  logic                       vec_fp_wr_gnt;
+  logic [4:0]                 vec_fp_merge_flags;
+  /* verilator lint_off UNUSEDSIGNAL */
+  // Read only by an evidence port or a control; kept named so the wiring is
+  // single-sourced.
+  logic [31:0]                vec_fp_fpu_issues;
+  logic [15:0]                vec_fp_commit_ctr;
+  logic                       vec_fp_macro_pending;
+  logic [4:0]                 vec_fp_fflags_pending;
+  logic [4:0]                 vec_fp_fflags_arch;
+  logic [7:0]                 vec_fp_fpu_latency, vec_fp_last_latency;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [31:0]                vec_vrf_rd_gnt_ctr, vec_vrf_wr_gnt_ctr, vec_vrf_rd_bad_ctr;
   logic [31:0]                vec_vrf_rows, vec_vrf_banks;
   // The unit's write data before the lane-quota gate. In the shipping build the
@@ -3247,6 +3309,30 @@ module mosaic_core #(
   logic [2:0]  vec_eew_sew_c;
   logic [63:0] vec_imm_c;
 
+  // The vector floating-point families, in mosaic_vec_fp's own numbering (its
+  // NFAM table, I-055). They are a *different* numbering from the integer
+  // ALU's, which is why `vec_kind_c` (not `vec_family_c` alone) selects the
+  // unit that consumes a macro.
+  localparam logic [4:0] VECFP_ELEM      = 5'd0;
+  localparam logic [4:0] VECFP_MINMAX    = 5'd1;
+  localparam logic [4:0] VECFP_SGNJ      = 5'd2;
+  localparam logic [4:0] VECFP_CMP       = 5'd3;
+  localparam logic [4:0] VECFP_CVT       = 5'd4;
+  localparam logic [4:0] VECFP_WIDE      = 5'd5;
+  localparam logic [4:0] VECFP_NARROW    = 5'd6;
+  localparam logic [4:0] VECFP_REDSUM    = 5'd7;
+  localparam logic [4:0] VECFP_REDMINMAX = 5'd8;
+  localparam logic [4:0] VECFP_REDWIDE   = 5'd9;
+  // The I-051 descriptor classes those families map to. A widening FP
+  // conversion has a 2*SEW destination, a narrowing one a 2*SEW source, and an
+  // FP reduction writes vd[0] and may not overlap either source; the descriptor
+  // already carries each of those rules, so the mapping reuses them rather than
+  // duplicating them.
+  localparam logic [4:0] VOPC_VFP     = 5'd10;  // VOP_VFP
+  localparam logic [4:0] VOPC_VNARROW = 5'd4;   // VOP_VNARROW (src 2*SEW)
+  localparam logic [4:0] VOPC_VFPWIDE = 5'd11;  // VOP_VFPWIDE (dst 2*SEW)
+  localparam logic [4:0] VOPC_VFPRED  = 5'd12;  // VOP_VFPRED
+
   always_comb begin
     vec_legal_c     = 1'b0;
     vec_f6_c        = fetch_out_bits[31:26];
@@ -3315,6 +3401,9 @@ module mosaic_core #(
                   vec_family_c = 5'd0; vec_op_c = 4'd1; vec_legal_c = 1'b1;
                 end
               end
+              6'b000001: if (vec_form_c != 2'd2) begin                                          // vandn (Zvbb)
+                vec_family_c = 5'd6; vec_op_c = 4'd4; vec_legal_c = 1'b1;
+              end
               6'b000100: if (vec_form_c != 2'd2) begin vec_family_c = 5'd7; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vminu
               6'b000101: if (vec_form_c != 2'd2) begin vec_family_c = 5'd7; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vmin
               6'b000110: if (vec_form_c != 2'd2) begin vec_family_c = 5'd7; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vmaxu
@@ -3345,6 +3434,22 @@ module mosaic_core #(
               6'b100101: if (vec_form_c != 2'd2) begin vec_family_c = 5'd4; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vsll
               6'b101000: if (vec_form_c != 2'd2) begin vec_family_c = 5'd4; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vsrl
               6'b101001: if (vec_form_c != 2'd2) begin vec_family_c = 5'd4; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vsra
+              6'b010100: begin                                                                  // vror (Zvbb, vv/vx/vi)
+                vec_family_c = 5'd4; vec_op_c = 4'd4; vec_legal_c = 1'b1;
+              end
+              6'b010101: if (vec_form_c != 2'd2) begin                                          // vrol (Zvbb, vv/vx)
+                vec_family_c = 5'd4; vec_op_c = 4'd3; vec_legal_c = 1'b1;
+              end
+              6'b110101: begin                                                                  // vwsll (Zvbb, vv/vx/vi)
+`ifdef MOSAIC_MUTANT_ZVBB_WIDE_OK
+                // NEGATIVE CONTROL: the widening shift is given the plain
+                // integer class, so the descriptor no longer sees a 2*SEW
+                // destination and refuses to trap an over-wide one.
+                vec_family_c = 5'd1; vec_op_c = 4'd4; vec_class_c = 5'd0; vec_legal_c = 1'b1;
+`else
+                vec_family_c = 5'd1; vec_op_c = 4'd4; vec_class_c = 5'd3; vec_legal_c = 1'b1;
+`endif
+              end
               6'b110000: if (vec_form_c == 2'd0) begin                                          // vwredsumu.vs
                 vec_family_c = 5'd16; vec_op_c = 4'd0; vec_class_c = 5'd6; vec_legal_c = 1'b1;
               end
@@ -3357,6 +3462,12 @@ module mosaic_core #(
               // The immediate form's scalar operand is the sign-extended 5-bit
               // `imm` field.
               vec_imm_c = {{59{fetch_out_bits[19]}}, fetch_out_bits[19:15]};
+              if ((vec_family_c == 5'd4) && (vec_op_c == 4'd4)) begin
+                // vror.vi (Zvbb): its shift amount is a 6-bit zimm formed from
+                // the low bit of the funct6 field and the rs1 field,
+                // zimm6 = {insn[26], insn[19:15]}, zero-extended.
+                vec_imm_c = {58'd0, fetch_out_bits[26], fetch_out_bits[19:15]};
+              end
             end
           end else if ((vec_f3_c == 3'b010) || (vec_f3_c == 3'b110)) begin
             // ------------------------------------------------ OPMVV / OPMVX
@@ -3384,6 +3495,25 @@ module mosaic_core #(
                   5'd2: begin vec_family_c = 5'd11; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vmsof
                   5'd3: begin vec_family_c = 5'd11; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vmsif
                   default: ;
+                endcase
+              end else if (vec_f6_c == 6'b010010) begin
+                // Zvbb integer bit-manipulation group (OPMVV funct6 0x12): the
+                // rs1 field names the operation -- it is not a register for
+                // these encodings, which is why only the .vv form (form = 0,
+                // uses_rs1 = false) decodes. A reserved id falls through to
+                // `default`, leaves `vec_legal_c` low and is refused as an
+                // illegal instruction rather than executed as the nearest
+                // defined operation.
+                vec_class_c  = 5'd0;             // VOP_IVV
+                vec_family_c = 5'd4;             // the ALU's SHIFT family
+                case (fetch_out_bits[19:15])
+                  5'h08: begin vec_op_c = 4'd6;  vec_legal_c = 1'b1; end  // vbrev8
+                  5'h09: begin vec_op_c = 4'd7;  vec_legal_c = 1'b1; end  // vrev8
+                  5'h0A: begin vec_op_c = 4'd5;  vec_legal_c = 1'b1; end  // vbrev
+                  5'h0C: begin vec_op_c = 4'd8;  vec_legal_c = 1'b1; end  // vclz
+                  5'h0D: begin vec_op_c = 4'd9;  vec_legal_c = 1'b1; end  // vctz
+                  5'h0E: begin vec_op_c = 4'd10; vec_legal_c = 1'b1; end  // vcpop
+                  default: ;   // reserved id: the whole encoding stays illegal
                 endcase
               end else if ((vec_f6_c >= 6'b011000) && (vec_f6_c <= 6'b011111) &&
                            fetch_out_bits[25]) begin
@@ -3447,6 +3577,106 @@ module mosaic_core #(
               6'b111000: begin vec_family_c = 5'd3; vec_op_c = 4'd0; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwmulu
               6'b111010: begin vec_family_c = 5'd3; vec_op_c = 4'd1; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwmulsu
               6'b111011: begin vec_family_c = 5'd3; vec_op_c = 4'd2; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwmul
+              default: ;
+            endcase
+          end else if ((vec_f3_c == 3'b001) || (vec_f3_c == 3'b101)) begin
+            // --------------------------------------- OPFVV / OPFVF (I-055)
+            // The vector floating-point instructions, from riscv-opcodes'
+            // `rv_v` extension (its `vf*` lines) and the ratified V text. The
+            // family/op numbers are mosaic_vec_fp's own table, decoded here as
+            // the encoding's *structure*; legality against vtype is the
+            // descriptor's decision at the ROB head, and the unit's own
+            // capability gate refuses a family it does not implement.
+            //
+            // funct3 001 = OPFVV (.vv, vector-vector) and 101 = OPFVF (.vf,
+            // vector-scalar, the scalar operand x[rs1]). An FP vector
+            // instruction carries *no* rounding-mode field: the dynamic `frm`
+            // applies, except the fixed-`rtz` conversions. So the operation is
+            // selected by the funct6 alone, except the conversion group
+            // (funct6 0x12) whose rs1 field names the operation -- that field
+            // is not a register for those encodings, which is why the .vv form
+            // (uses_rs1 = false) is the only legal one for them.
+            //
+            // Deliberately refused (they fall to `default`): the fused
+            // multiply-accumulate forms (`vfmadd`, `vfmacc`, ...), the widening
+            // arithmetic (`vfwadd`, `vfwmul`, `vfwredosum`, ...), `vfsqrt`,
+            // `vfclass`, `vfmerge`/`vfmv.*`, and `vfncvt.rod.f.f.w` -- none has
+            // a family in mosaic_vec_fp, so none can be advertised.
+            vec_kind_c    = 3'd4;
+            vec_class_c   = VOPC_VFP;
+            vec_form_c    = (vec_f3_c == 3'b101) ? 2'd1 : 2'd0;
+            vec_mask_en_c = !fetch_out_bits[25];
+            case (vec_f6_c)
+              6'b000000: begin vec_family_c = VECFP_ELEM; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vfadd
+              6'b000001: if (vec_f3_c == 3'b001) begin  // vfredusum.vs
+                vec_family_c = VECFP_REDSUM; vec_op_c = 4'd1; vec_class_c = VOPC_VFPRED; vec_legal_c = 1'b1;
+              end
+              6'b000010: begin vec_family_c = VECFP_ELEM; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vfsub
+              6'b000011: if (vec_f3_c == 3'b001) begin  // vfredosum.vs
+                vec_family_c = VECFP_REDSUM; vec_op_c = 4'd0; vec_class_c = VOPC_VFPRED; vec_legal_c = 1'b1;
+              end
+              6'b000100: begin vec_family_c = VECFP_MINMAX; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vfmin
+              6'b000101: if (vec_f3_c == 3'b001) begin  // vfredmin.vs
+                vec_family_c = VECFP_REDMINMAX; vec_op_c = 4'd0; vec_class_c = VOPC_VFPRED; vec_legal_c = 1'b1;
+              end
+              6'b000110: begin vec_family_c = VECFP_MINMAX; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vfmax
+              6'b000111: if (vec_f3_c == 3'b001) begin  // vfredmax.vs
+                vec_family_c = VECFP_REDMINMAX; vec_op_c = 4'd1; vec_class_c = VOPC_VFPRED; vec_legal_c = 1'b1;
+              end
+              6'b001000: begin vec_family_c = VECFP_SGNJ; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vfsgnj
+              6'b001001: begin vec_family_c = VECFP_SGNJ; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vfsgnjn
+              6'b001010: begin vec_family_c = VECFP_SGNJ; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vfsgnjx
+              6'b010010: begin
+                // The narrowing/widening conversion group: funct6 0x12 with the
+                // rs1 field naming the operation (rv_v's `vfcvt`/`vfwcvt`/
+                // `vfncvt` lines). `vfncvt.rod.f.f.w` (0x15) is refused: round
+                // to odd is not one of the five modes the shared FPU implements.
+                case (vec_vs1_c)
+                  5'h00: begin vec_family_c = VECFP_CVT; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vfcvt.xu.f.v
+                  5'h01: begin vec_family_c = VECFP_CVT; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vfcvt.x.f.v
+                  5'h02: begin vec_family_c = VECFP_CVT; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vfcvt.f.xu.v
+                  5'h03: begin vec_family_c = VECFP_CVT; vec_op_c = 4'd3; vec_legal_c = 1'b1; end  // vfcvt.f.x.v
+                  5'h06: begin vec_family_c = VECFP_CVT; vec_op_c = 4'd4; vec_legal_c = 1'b1; end  // vfcvt.rtz.xu.f.v
+                  5'h07: begin vec_family_c = VECFP_CVT; vec_op_c = 4'd5; vec_legal_c = 1'b1; end  // vfcvt.rtz.x.f.v
+                  5'h08, 5'h09, 5'h0A, 5'h0B, 5'h0C, 5'h0E, 5'h0F: begin  // vfwcvt.*
+                    vec_family_c = VECFP_WIDE; vec_class_c = VOPC_VFPWIDE;
+                    vec_op_c = (vec_vs1_c == 5'h0E) ? 4'd5
+                             : (vec_vs1_c == 5'h0F) ? 4'd6
+                             : vec_vs1_c[3:0];
+                    vec_legal_c = 1'b1;
+                  end
+                  5'h10, 5'h11, 5'h12, 5'h13, 5'h14, 5'h16, 5'h17: begin  // vfncvt.*
+                    vec_family_c = VECFP_NARROW; vec_class_c = VOPC_VNARROW;
+                    vec_op_c = vec_vs1_c[3:0];
+                    vec_legal_c = 1'b1;
+                  end
+                  default: ;   // vfncvt.rod.f.f.w (0x15) and every other id
+                endcase
+              end
+              6'b011000: begin vec_family_c = VECFP_CMP; vec_op_c = 4'd0; vec_class_c = 5'd7; vec_legal_c = 1'b1; end  // vmfeq
+              6'b011001: begin vec_family_c = VECFP_CMP; vec_op_c = 4'd3; vec_class_c = 5'd7; vec_legal_c = 1'b1; end  // vmfle
+              6'b011011: begin vec_family_c = VECFP_CMP; vec_op_c = 4'd2; vec_class_c = 5'd7; vec_legal_c = 1'b1; end  // vmflt
+              6'b011100: begin vec_family_c = VECFP_CMP; vec_op_c = 4'd1; vec_class_c = 5'd7; vec_legal_c = 1'b1; end  // vmfne
+              6'b011101: if (vec_f3_c == 3'b101) begin  // vmfgt.vf (no .vv)
+                vec_family_c = VECFP_CMP; vec_op_c = 4'd4; vec_class_c = 5'd7; vec_legal_c = 1'b1;
+              end
+              6'b011111: if (vec_f3_c == 3'b101) begin  // vmfge.vf (no .vv)
+                vec_family_c = VECFP_CMP; vec_op_c = 4'd5; vec_class_c = 5'd7; vec_legal_c = 1'b1;
+              end
+              6'b100000: begin vec_family_c = VECFP_ELEM; vec_op_c = 4'd4; vec_legal_c = 1'b1; end  // vfdiv
+              6'b100001: if (vec_f3_c == 3'b101) begin  // vfrdiv.vf
+                vec_family_c = VECFP_ELEM; vec_op_c = 4'd5; vec_legal_c = 1'b1;
+              end
+              6'b100100: begin vec_family_c = VECFP_ELEM; vec_op_c = 4'd3; vec_legal_c = 1'b1; end  // vfmul
+              6'b110001: if (vec_f3_c == 3'b001) begin  // vfwredusum.vs
+                vec_family_c = VECFP_REDWIDE; vec_op_c = 4'd1; vec_class_c = VOPC_VFPRED; vec_legal_c = 1'b1;
+              end
+              6'b110011: if (vec_f3_c == 3'b001) begin  // vfwredosum.vs
+                vec_family_c = VECFP_REDWIDE; vec_op_c = 4'd0; vec_class_c = VOPC_VFPRED; vec_legal_c = 1'b1;
+              end
+              6'b100111: if (vec_f3_c == 3'b101) begin  // vfrsub.vf
+                vec_family_c = VECFP_ELEM; vec_op_c = 4'd2; vec_legal_c = 1'b1;
+              end
               default: ;
             endcase
           end
@@ -4196,16 +4426,20 @@ module mosaic_core #(
         dbuf_ctl_new.uses_rs2  = (vec_vset_kind_c == 2'd2);
         dbuf_ctl_new.rs1       = (vec_vset_kind_c == 2'd1) ? 5'd0 : vec_vs1_c;
         dbuf_ctl_new.rs2       = vec_vs2_c;
-      end else if (vec_kind_c == 3'd1) begin
-        // Integer arithmetic: no integer destination (the result is a vector
-        // register, which the VRF owns). Only the .vx form names an integer
-        // source; .vv reads two vector registers and .vi an immediate.
-        dbuf_ctl_new.rd        = 5'd0;
-        dbuf_ctl_new.reg_write = 1'b0;
-        dbuf_ctl_new.uses_rs1  = (vec_form_c == 2'd1);
-        dbuf_ctl_new.uses_rs2  = 1'b0;
-        dbuf_ctl_new.rs1       = (vec_form_c == 2'd1) ? vec_vs1_c : 5'd0;
-        dbuf_ctl_new.rs2       = 5'd0;
+      end else if ((vec_kind_c == 3'd1) || (vec_kind_c == 3'd4)) begin
+        // Integer arithmetic or vector FP: no integer destination (the result is
+        // a vector register, which the VRF owns). Only the .vx / .vf form names
+        // an integer source; .vv reads two vector registers and .vi an
+        // immediate. A vector FP macro modifies FP state (its fflags and its
+        // vector destination), so it dirties mstatus.FS the way a scalar FP
+        // operation does.
+        dbuf_ctl_new.rd                = 5'd0;
+        dbuf_ctl_new.reg_write         = 1'b0;
+        dbuf_ctl_new.uses_rs1          = (vec_form_c == 2'd1);
+        dbuf_ctl_new.uses_rs2          = 1'b0;
+        dbuf_ctl_new.rs1               = (vec_form_c == 2'd1) ? vec_vs1_c : 5'd0;
+        dbuf_ctl_new.rs2               = 5'd0;
+        dbuf_ctl_new.fp_modifies_state = (vec_kind_c == 3'd4);
       end else begin
         // Vector load or store: the base address is x[rs1]; neither writes an
         // integer register. The element register is named by the instruction's
@@ -5368,14 +5602,19 @@ module mosaic_core #(
   //                when the macro reaches the head) and the element bitmap
   //   mosaic_vrf   the 32-register vector file, one read slot and one write port
   //   vec_alu      the integer/mask/permute lane for vadd/vsub/vand/vor/vxor
+  //   vec_fp       the floating-point lane for the OPFVV/OPFVF families (I-055)
   //   vec_lsu      the memory packetizer for unit-stride loads and stores
   //   vec_restart  the partial-trap/vstart/FOF controller for a memory macro
   //   vec_chain    the element-packet identity discipline (generation + vl
   //                bounds), so a packet from a cancelled macro cannot advance
   //                the descriptor
   //
-  // Vector FP (`mosaic_vec_fp`) and the families neither the packetizer nor the
-  // ALU implement are deliberately not wired; the report names each.
+  // Still deliberately not wired: the families neither the ALU, the packetizer
+  // nor the FP lane implements -- the fused multiply-accumulate group, the
+  // widening arithmetic and widening reductions, `vfsqrt`/`vfcvt`'s
+  // `vfclass`, the moves, vector AMO, and the segmented/strided/indexed/whole
+  // memory modes. Each has no decode arm (or no capability bit) and is refused
+  // as an illegal instruction; the report names each.
 
   // ---------------------------------------------------------- the stage
   assign vec_at_head = vec_valid_q && rob_head_valid &&
@@ -5479,8 +5718,10 @@ module mosaic_core #(
   // the unused groups x0 keeps the overlap rules from firing on fields the
   // instruction does not use.
   assign vec_desc_vd      = (vec_pay_q.kind == 3'd3) ? 5'd0 : vec_pay_q.vd;
-  assign vec_desc_vs1     = (vec_pay_q.kind == 3'd1) ? vec_pay_q.vs1 : 5'd0;
-  assign vec_desc_vs2     = (vec_pay_q.kind == 3'd1) ? vec_pay_q.vs2 : 5'd0;
+  assign vec_desc_vs1     = ((vec_pay_q.kind == 3'd1) || (vec_pay_q.kind == 3'd4))
+                            ? vec_pay_q.vs1 : 5'd0;
+  assign vec_desc_vs2     = ((vec_pay_q.kind == 3'd1) || (vec_pay_q.kind == 3'd4))
+                            ? vec_pay_q.vs2 : 5'd0;
   assign vec_desc_mask_en = vec_pay_q.mask_en;
 
   mosaic_vec_desc #(
@@ -5551,10 +5792,13 @@ module mosaic_core #(
       .o_release_ctr_o       (vec_desc_release_ctr)
   );
 
-  // ------------------------------------------------------- the VRF and its two
-  // masters. The ALU and the LSU share one read slot and one write port, exactly
-  // as the standalone binding does; only one of them runs at a time because only
-  // one macro is in flight.
+  // ------------------------------------------------------- the VRF and its
+  // three masters. The ALU, the LSU and the vector-FP unit share one read slot
+  // and one write port, exactly as the standalone bindings do; only one of them
+  // runs at a time because only one macro is in flight. The LSU is offered
+  // first (it drives the core's one data port and must not be overtaken by an
+  // ALU read), then the FP unit, then the integer ALU -- the same priority the
+  // I-055 standalone testbench uses (`mem_owner` > LSU busy > FP busy > ALU).
   logic        vec_alu_rd_valid;
   logic [4:0]  vec_alu_rd_base;
   logic [6:0]  vec_alu_rd_elem;
@@ -5605,6 +5849,20 @@ module mosaic_core #(
       vec_vrf_wr_lmul  = vec_lsu_wr_lmul;
       vec_vrf_wr_data_raw = vec_lsu_wr_data;
       vec_vrf_wr_elem_now = vec_lsu_wr_elem;
+    end else if (vec_fp_owns_vrf) begin
+      vec_vrf_rd_valid = vec_fp_rd_valid;
+      vec_vrf_rd_base  = vec_fp_rd_base;
+      vec_vrf_rd_elem  = vec_fp_rd_elem;
+      vec_vrf_rd_sew   = vec_fp_rd_sew;
+      vec_vrf_rd_lmul  = vec_fp_rd_lmul;
+      vec_vrf_rd_tag   = vec_fp_rd_tag;
+      vec_vrf_wr_valid = vec_fp_wr_valid;
+      vec_vrf_wr_base  = vec_fp_wr_base;
+      vec_vrf_wr_elem  = vec_fp_wr_elem;
+      vec_vrf_wr_sew   = vec_fp_wr_sew;
+      vec_vrf_wr_lmul  = vec_fp_wr_lmul;
+      vec_vrf_wr_data_raw = vec_fp_wr_data;
+      vec_vrf_wr_elem_now = vec_fp_wr_elem;
     end else begin
       vec_vrf_rd_valid = vec_alu_rd_valid;
       vec_vrf_rd_base  = vec_alu_rd_base;
@@ -5647,6 +5905,11 @@ module mosaic_core #(
   assign vec_lsu_rd_rsp_tag   = vec_vrf_rd_rsp_tag;
   assign vec_lsu_rd_rsp_data  = vec_vrf_rd_rsp_data;
   assign vec_lsu_wr_gnt       = vec_vrf_wr_gnt;
+  assign vec_fp_rd_gnt        = vec_vrf_rd_gnt;
+  assign vec_fp_rd_rsp_valid  = vec_vrf_rd_rsp_valid;
+  assign vec_fp_rd_rsp_tag    = vec_vrf_rd_rsp_tag;
+  assign vec_fp_rd_rsp_data   = vec_vrf_rd_rsp_data;
+  assign vec_fp_wr_gnt        = vec_vrf_wr_gnt;
 
   mosaic_vrf #(
       .VLEN       (128),
@@ -5794,6 +6057,98 @@ module mosaic_core #(
       .vrf_wr_lmul_o      (vec_alu_wr_lmul),
       .vrf_wr_data_o      (vec_alu_wr_data),
       .vrf_wr_gnt_i       (vec_alu_wr_gnt)
+  );
+
+  // ------------------------------------------------- the vector FP lane
+  // The I-055 unit, wired exactly as the standalone I-055 binding wires it: it
+  // reuses its own `mosaic_fpu` datapath (the one CASE=fp.operation_matrix
+  // proves), drives element by element and publishes its per-element flag trace.
+  // The engine routes a `kind == 4` macro here; the unit's own capability and
+  // SEW gate refuse anything it cannot execute, and its flags become
+  // architectural only on `commit_valid_i`, which the engine asserts at the
+  // macro's retirement -- never speculatively.
+  assign vec_fp_family  = vec_pay_q.family;
+  assign vec_fp_op      = vec_pay_q.op;
+  assign vec_fp_form    = vec_pay_q.form;
+  assign vec_fp_vd      = vec_pay_q.vd;
+  assign vec_fp_vs1     = vec_pay_q.vs1;
+  assign vec_fp_vs2     = vec_pay_q.vs2;
+  assign vec_fp_mask_en = vec_pay_q.mask_en;
+  // The scalar operand of a `.vf` macro is x[rs1]. A vector FP instruction has
+  // no rounding-mode field, so `rm` is always the dynamic-mode selector (111
+  // = take `frm`); the fixed-`rtz` conversions encode their mode in their own
+  // operation id inside the unit.
+  assign vec_fp_scalar  = vec_src1_q;
+  assign vec_fp_rm      = 3'b111;
+  // The retirement edge, and only it: a redirect discards the pending flags the
+  // same way the scalar FP merge discards a squashed operation's.
+  assign vec_fp_commit_valid = vec_valid_q && rob_retire_ack && vec_at_head;
+
+  mosaic_vec_fp #(
+      .VLEN (CORE_VEC_VLEN),
+      .ELEN (64),
+      .NFAM (10)
+  ) u_vec_fp (
+      .clk_i              (clk),
+      .rst_i              (rst),
+      .caps_i             (VEC_FP_CAPS_EFF),
+      .cfg_vtype_i        (vec_vtype),
+      .cfg_vl_i           (vec_vl[7:0]),
+      .cfg_vstart_i       (vec_vstart[6:0]),
+      .cfg_frm_i          (o_csr_frm),
+      .exec_valid_i       (vec_fp_exec_valid),
+      .exec_family_i      (vec_fp_family),
+      .exec_op_i          (vec_fp_op),
+      .exec_form_i        (vec_fp_form),
+      .exec_vd_i          (vec_fp_vd),
+      .exec_vs1_i         (vec_fp_vs1),
+      .exec_vs2_i         (vec_fp_vs2),
+      .exec_scalar_i      (vec_fp_scalar),
+      .exec_mask_en_i     (vec_fp_mask_en),
+      .exec_rm_i          (vec_fp_rm),
+      .commit_valid_i     (vec_fp_commit_valid),
+      .flush_i            (redirect_valid),
+      .exec_busy_o        (vec_fp_busy),
+      .exec_done_o        (vec_fp_done),
+      .exec_illegal_o     (vec_fp_illegal),
+      .exec_trap_o        (),
+      .exec_trap_elem_o   (),
+      .exec_elems_o       (),
+      .exec_cur_o         (),
+      .exec_acc_o         (),
+      .exec_writes_o      (),
+      .o_fflags_pending_o (vec_fp_fflags_pending),
+      .o_fflags_arch_o    (vec_fp_fflags_arch),
+      .o_commit_o         (vec_fp_commit),
+      .o_commit_fflags_o  (vec_fp_commit_flags),
+      .o_commit_ctr_o     (vec_fp_commit_ctr),
+      .o_flush_ctr_o      (),
+      .o_spurious_ctr_o   (),
+      .o_inactive_flag_ctr_o (),
+      .o_macro_pending_o  (vec_fp_macro_pending),
+      .o_flag_trace_valid_o (vec_fp_trace_valid),
+      .o_flag_trace_elem_o  (vec_fp_trace_elem),
+      .o_flag_trace_flags_o (),
+      .o_fpu_issues_o     (vec_fp_fpu_issues),
+      .o_fpu_latency_o    (vec_fp_fpu_latency),
+      .o_last_latency_o   (vec_fp_last_latency),
+      .vrf_rd_valid_o     (vec_fp_rd_valid),
+      .vrf_rd_base_o      (vec_fp_rd_base),
+      .vrf_rd_elem_o      (vec_fp_rd_elem),
+      .vrf_rd_sew_o       (vec_fp_rd_sew),
+      .vrf_rd_lmul_o      (vec_fp_rd_lmul),
+      .vrf_rd_tag_o       (vec_fp_rd_tag),
+      .vrf_rd_gnt_i       (vec_fp_rd_gnt),
+      .vrf_rd_rsp_valid_i (vec_fp_rd_rsp_valid),
+      .vrf_rd_rsp_tag_i   (vec_fp_rd_rsp_tag),
+      .vrf_rd_rsp_data_i  (vec_fp_rd_rsp_data),
+      .vrf_wr_valid_o     (vec_fp_wr_valid),
+      .vrf_wr_base_o      (vec_fp_wr_base),
+      .vrf_wr_elem_o      (vec_fp_wr_elem),
+      .vrf_wr_sew_o       (vec_fp_wr_sew),
+      .vrf_wr_lmul_o      (vec_fp_wr_lmul),
+      .vrf_wr_data_o      (vec_fp_wr_data),
+      .vrf_wr_gnt_i       (vec_fp_wr_gnt)
   );
 
   // ------------------------------------------------------- the LSU packetizer
@@ -5979,16 +6334,20 @@ module mosaic_core #(
     if (rst) vec_stale_pkt_q <= 1'b0;
     else vec_stale_pkt_q <= vec_launch_unit && vec_is_mem && (vec_vstart != 64'd0);
   end
-  assign vec_chain_p_wr_valid    = (vec_pay_q.kind == 3'd1) ? vec_alu_trace_valid
-                                                           : (vec_rst_elem_done_valid ||
-                                                              vec_stale_pkt_q);
+  assign vec_chain_p_wr_valid    = (vec_pay_q.kind == 3'd4) ? vec_fp_trace_valid
+                                 : (vec_pay_q.kind == 3'd1) ? vec_alu_trace_valid
+                                 : (vec_rst_elem_done_valid ||
+                                    vec_stale_pkt_q);
   assign vec_chain_p_wr_index    = vec_stale_pkt_q ? 7'd0
-                                 : ((vec_pay_q.kind == 3'd1) ? vec_alu_trace_elem[6:0]
-                                                            : vec_rst_elem_done_index);
+                                 : (vec_pay_q.kind == 3'd4) ? vec_fp_trace_elem[6:0]
+                                 : (vec_pay_q.kind == 3'd1) ? vec_alu_trace_elem[6:0]
+                                                            : vec_rst_elem_done_index;
 `else
-  assign vec_chain_p_wr_valid    = (vec_pay_q.kind == 3'd1) ? vec_alu_trace_valid
+  assign vec_chain_p_wr_valid    = (vec_pay_q.kind == 3'd4) ? vec_fp_trace_valid
+                                 : (vec_pay_q.kind == 3'd1) ? vec_alu_trace_valid
                                                            : vec_rst_elem_done_valid;
-  assign vec_chain_p_wr_index    = (vec_pay_q.kind == 3'd1) ? vec_alu_trace_elem[6:0]
+  assign vec_chain_p_wr_index    = (vec_pay_q.kind == 3'd4) ? vec_fp_trace_elem[6:0]
+                                 : (vec_pay_q.kind == 3'd1) ? vec_alu_trace_elem[6:0]
                                                            : vec_rst_elem_done_index;
 `endif
   assign vec_chain_p_wr_data     = 64'd0;
@@ -5996,7 +6355,9 @@ module mosaic_core #(
   assign vec_chain_p_fault_valid = vec_rst_fault_valid;
   assign vec_chain_p_fault_elem  = vec_rst_fault_elem;
   assign vec_chain_p_cancel      = vec_macro_leave;
-  assign vec_chain_p_done        = (vec_pay_q.kind == 3'd1) ? vec_alu_done : vec_rst_resolved;
+  assign vec_chain_p_done        = (vec_pay_q.kind == 3'd4) ? vec_fp_done
+                                 : (vec_pay_q.kind == 3'd1) ? vec_alu_done
+                                                           : vec_rst_resolved;
 
   mosaic_vec_chain #(
       .VLEN    (128),
@@ -6142,6 +6503,7 @@ module mosaic_core #(
   // A unit launch is a one-cycle strobe; dispatch holds the macro at the head
   // until it retires, so the strobe cannot be re-issued.
   assign vec_alu_exec_valid = vec_launch_unit && (vec_pay_q.kind == 3'd1);
+  assign vec_fp_exec_valid  = vec_launch_unit && (vec_pay_q.kind == 3'd4);
   assign vec_lsu_exec_valid = vec_launch_unit && vec_is_mem;
   assign vec_rst_exec_valid = vec_launch_unit && vec_is_mem;
   assign vec_desc_alloc_valid = vec_launch_unit;
@@ -6160,6 +6522,7 @@ module mosaic_core #(
   assign vec_pay_q_vtype_dep = (vec_pay_q.kind != 3'd0);
 
   assign vec_lsu_owns_vrf = vec_lsu_busy;
+  assign vec_fp_owns_vrf  = vec_fp_busy;
 
   // The completion the arbiter publishes on port 3.
   always_comb begin
@@ -6230,7 +6593,8 @@ module mosaic_core #(
   // element completions and the architectural result; both fail.
   assign vec_unit_done = 1'b1;
 `else
-  assign vec_unit_done = (vec_pay_q.kind == 3'd1) ? vec_alu_done
+  assign vec_unit_done = (vec_pay_q.kind == 3'd4) ? vec_fp_done
+                       : (vec_pay_q.kind == 3'd1) ? vec_alu_done
                                                   : vec_lsu_finished;
 `endif
 
@@ -6377,7 +6741,8 @@ module mosaic_core #(
     end
   end
 
-  assign vec_unit_illegal = (vec_pay_q.kind == 3'd1) ? vec_alu_illegal
+  assign vec_unit_illegal = (vec_pay_q.kind == 3'd4) ? vec_fp_illegal
+                          : (vec_pay_q.kind == 3'd1) ? vec_alu_illegal
                                                      : vec_rst_illegal;
 
   // The engine's element counter: every element completion the chain validated.
@@ -8325,7 +8690,22 @@ module mosaic_core #(
   // so a trap or a redirect no longer makes `fflags` precise.
   assign fp_fflags_or = (fp_wb_valid && fp_wb_ready) ? fp_wb_fflags : 5'd0;
 `else
+  // The vector FP lane's own commit also merges here. `vec_fp_commit` is
+  // asserted only at the macro's retirement (its `commit_valid_i`) and for one
+  // cycle, so a squashed or redirected vector FP macro contributes nothing --
+  // the same precise-flag rule the scalar merge above states. Gating on the
+  // pulse (not the held flag value) matters: without it, a software `csrw
+  // fflags, 0` after a vector FP macro would be re-ORed on every cycle.
+  assign vec_fp_merge_flags = vec_fp_commit ? vec_fp_commit_flags : 5'd0;
+`ifdef MOSAIC_CORE_MUTANT_VEC_FP_FLAGS_DROP
+  // NEGATIVE CONTROL: the vector FP lane's committed flags are dropped, so a
+  // vector FP macro executes and writes its result but never contributes to the
+  // architectural `fflags`. CASE=rvv.fp_core's fp-flags phase names the check
+  // it breaks.
   assign fp_fflags_or = fp_merge0 | fp_merge1;
+`else
+  assign fp_fflags_or = fp_merge0 | fp_merge1 | vec_fp_merge_flags;
+`endif
 `endif
   assign fp_fs_dirty  = (rob_retire_ack && fp_state_wr_mem[rob_head_index]) ||
                         (rob_retire_ack_next && rob_retire_ack &&

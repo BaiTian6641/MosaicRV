@@ -246,6 +246,17 @@ module mosaic_vec_alu #(
   localparam logic [1:0] FORM_VX = 2'd1;
   localparam logic [1:0] FORM_VI = 2'd2;
 
+  // NEGATIVE CONTROL (I-093, shared with mosaic_core.sv): the legality of the
+  // widening shift is not enforced, so `vwsll` with 2*SEW > ELEN or with a
+  // 2*LMUL outside the register-group range executes (and mis-writes) instead
+  // of being refused. CASE=rvv.zvbb_core's reserved phase names the checks it
+  // breaks. The shipping build defines nothing.
+`ifdef MOSAIC_MUTANT_ZVBB_WIDE_OK
+  localparam bit MutZvbbWideOk = 1'b1;
+`else
+  localparam bit MutZvbbWideOk = 1'b0;
+`endif
+
   localparam logic [1:0] DST_ELEM   = 2'd0;
   localparam logic [1:0] DST_MASK   = 2'd1;
   localparam logic [1:0] DST_SCALAR = 2'd2;
@@ -351,6 +362,88 @@ module mosaic_vec_alu #(
   function automatic logic is_mask_family(input logic [4:0] f);
     begin
       is_mask_family = (f == F_CMP) || (f == F_MASKLOG) || (f == F_MASKPFX);
+    end
+  endfunction
+
+  // ------------------------------------------------------- Zvbb transforms
+  // (I-093) The bit-manipulation operations are computed over the SEW-wide
+  // element, not the 64-bit container, so each takes the element width; bits
+  // above SEW stay zero and are masked away by the caller.
+  function automatic logic [127:0] bit_reverse(input logic [127:0] v, input int w);
+    logic [127:0] r;
+    begin
+      r = 128'd0;
+      for (int i = 0; i < w; i++) begin
+        r[w - 1 - i] = v[i];
+      end
+      bit_reverse = r;
+    end
+  endfunction
+
+  function automatic logic [127:0] bit_reverse8(input logic [127:0] v, input int w);
+    logic [127:0] r;
+    begin
+      r = 128'd0;
+      for (int b = 0; b < (w / 8); b++) begin
+        for (int j = 0; j < 8; j++) begin
+          r[8 * b + 7 - j] = v[8 * b + j];
+        end
+      end
+      bit_reverse8 = r;
+    end
+  endfunction
+
+  function automatic logic [127:0] byte_reverse(input logic [127:0] v, input int w);
+    logic [127:0] r;
+    int nb;
+    begin
+      r  = 128'd0;
+      nb = w / 8;
+      for (int k = 0; k < nb; k++) begin
+        for (int j = 0; j < 8; j++) begin
+          r[8 * (nb - 1 - k) + j] = v[8 * k + j];
+        end
+      end
+      byte_reverse = r;
+    end
+  endfunction
+
+  function automatic logic [127:0] count_leading(input logic [127:0] v, input int w);
+    logic [127:0] r;
+    begin
+      r = 128'(w);
+      for (int i = w - 1; i >= 0; i--) begin
+        if (v[i]) begin
+          r = 128'(w) - 128'd1 - 128'(i);
+          break;
+        end
+      end
+      count_leading = r;
+    end
+  endfunction
+
+  function automatic logic [127:0] count_trailing(input logic [127:0] v, input int w);
+    logic [127:0] r;
+    begin
+      r = 128'(w);
+      for (int i = 0; i < w; i++) begin
+        if (v[i]) begin
+          r = 128'(i);
+          break;
+        end
+      end
+      count_trailing = r;
+    end
+  endfunction
+
+  function automatic logic [127:0] pop_count(input logic [127:0] v, input int w);
+    logic [127:0] r;
+    begin
+      r = 128'd0;
+      for (int i = 0; i < w; i++) begin
+        r = r + 128'(v[i]);
+      end
+      pop_count = r;
     end
   endfunction
 
@@ -607,7 +700,8 @@ module mosaic_vec_alu #(
         endcase
       end
       F_WIDE: begin
-        if (sew > int'(ELEN_HALF)) begin
+        if ((sew > int'(ELEN_HALF)) &&
+            !(MutZvbbWideOk && (ef_op == 4'd4))) begin
           sel_illegal = 1'b1;
         end else begin
           if (ef_op == 4'd0) begin          // vwaddu
@@ -626,6 +720,11 @@ module mosaic_vec_alu #(
 `endif
           end else if (ef_op == 4'd2) begin // vwsubu
             v128 = (uext(bb, sew) - uext(aa, sew)) & m2;
+          end else if (ef_op == 4'd4) begin // vwsll (Zvbb, I-093)
+            // The widening shift's amount is the low log2(2*SEW) bits of the
+            // second operand; the source is zero-extended to 2*SEW first.
+            sh   = int'(aa[6:0]) & (2 * sew - 1);
+            v128 = (uext(bb, sew) << sh) & m2;
           end else begin                   // vwsub
 `ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_WIDTH
             v128 = (uext(bb, sew) - uext(aa, sew)) & m2;
@@ -660,7 +759,29 @@ module mosaic_vec_alu #(
         case (ef_op)
           4'd0:    v128 = (uext(bb, sew) << sh) & m;                     // vsll
           4'd1:    v128 = uext(bb, sew) >> sh;                           // vsrl
-          default: v128 = $unsigned(sext(bb, sew) >>> sh) & m;           // vsra
+          4'd2:    v128 = $unsigned(sext(bb, sew) >>> sh) & m;           // vsra
+          // Zvbb (I-093): the rotates take their amount from the same second
+          // operand the shifts do (vs1 element, x[rs1], or the zimm); the six
+          // unary forms ignore it and transform vs2 alone.
+          4'd3:    v128 = ((uext(bb, sew) << sh) |
+                           (uext(bb, sew) >> (sew - sh))) & m;           // vrol
+          4'd4: begin
+`ifdef MOSAIC_VEC_ALU_MUTANT_ZVBB_ROR_AS_SHR
+            // NEGATIVE CONTROL: vror is implemented as a logical right shift, so
+            // the bits rotated off the bottom are lost. CASE=rvv.zvbb_core's
+            // rotate check names the failure.
+            v128 = uext(bb, sew) >> sh;
+`else
+            v128 = ((uext(bb, sew) >> sh) |
+                    (uext(bb, sew) << (sew - sh))) & m;                 // vror
+`endif
+          end
+          4'd5:    v128 = bit_reverse(uext(bb, sew), sew) & m;           // vbrev
+          4'd6:    v128 = bit_reverse8(uext(bb, sew), sew) & m;          // vbrev8
+          4'd7:    v128 = byte_reverse(uext(bb, sew), sew) & m;          // vrev8
+          4'd8:    v128 = count_leading(uext(bb, sew), sew) & m;         // vclz
+          4'd9:    v128 = count_trailing(uext(bb, sew), sew) & m;        // vctz
+          default: v128 = pop_count(uext(bb, sew), sew) & m;             // vcpop
         endcase
       end
       F_NARROW: begin
@@ -706,6 +827,7 @@ module mosaic_vec_alu #(
           4'd0:    v128 = uext(bb, sew) & uext(aa, sew);   // vand
           4'd1:    v128 = uext(bb, sew) | uext(aa, sew);   // vor
           4'd2:    v128 = uext(bb, sew) ^ uext(aa, sew);   // vxor
+          4'd4:    v128 = uext(bb, sew) & (~uext(aa, sew)) & m;  // vandn (Zvbb)
           default: v128 = (~uext(bb, sew)) & m;            // vnot
         endcase
       end
@@ -1109,6 +1231,13 @@ module mosaic_vec_alu #(
     if (op_f_q == F_MASKLOG) begin
       need_vs1_read = 1'b1;
     end
+    // Zvbb's unary transforms (vbrev/vbrev8/vrev8/vclz/vctz/vcpop, F_SHIFT ops
+    // 5..10) have no vs1 operand: the rs1 field of their OPMVV encoding is the
+    // operation selector, not a register. Reading vs1 would be a register access
+    // the instruction does not make.
+    if ((op_f_q == F_SHIFT) && (op_op_q >= 4'd5)) begin
+      need_vs1_read = 1'b0;
+    end
 
     // a mask-register source is read at the SEW=8 element holding the bit
     src1_elem = (op_f_q == F_MASKLOG) ? 7'(cur_q >> 3) : cur_q[6:0];
@@ -1344,6 +1473,7 @@ module mosaic_vec_alu #(
           if ((int'(op_f_q) >= NFAM) || (!caps_i[op_f_q]) ||
               (((op_f_q == F_NARROW) || (op_f_q == F_WIDE) || (op_f_q == F_MULW) ||
                 (op_f_q == F_REDWIDE)) &&
+               !(MutZvbbWideOk && (op_f_q == F_WIDE) && (op_op_q == 4'd4)) &&
                ((sew > int'(ELEN_HALF)) || ((int'(lmul) + 1) > 3)))) begin
             illegal_r <= 1'b1;
             state_q   <= S_DONE;
