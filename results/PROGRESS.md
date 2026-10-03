@@ -3241,3 +3241,27 @@ Observed: documentation/coverage/record checks PASS (25 docs,272 local links,239
 invalid-boundary controls, plus MR-X budget/occupancy checks PASS; four Mermaid diagrams
 rendered/visually inspected. Scope is design only: no profile/RTL/capability acceptance change,
 no CPU/kernel/fault/physical run, no PDF edit. Exact limits and evidence are in the new plan.
+
+---
+
+## 2026-10-02 — what S-1's 6-wide acceptance does and does not require
+
+Reading the constraint chain before starting the width work, because "6-wide decode" could mean two very
+different jobs:
+
+- **A 6-wide decode does *not* require a 6-wide rename.** The rule is `decode_width >= rename_width`
+  ("you cannot rename what you cannot decode"), so decode 6 with rename 2 is legal and is the ordinary
+  shape of a machine whose decoder feeds a queue. S-1 is therefore a frontend-and-queue job, which is what
+  the lane is doing.
+- **S-5's Kunminghu-like point *does* require widths the schema cannot express.** `rename_width` and
+  `dispatch_width` are `enum: [1, 2]` in `config/schema/geometry.schema.json`, and the RTL matches: the
+  reconnaissance found "two explicit allocation lanes" in `mosaic_rename.sv` and two explicit decoded
+  lanes in `mosaic_dispatch.sv`, "literal, not sized by any generated constant". A configuration with
+  rename 6 / dispatch 6 / commit 8 -- the point §4 of the scalability plan says to instantiate and measure
+  against -- is rejected today, and correctly so: widening the enum first would let a geometry declare 6
+  while the RTL still renames 2, which is the same lie as a literal wearing a configuration's clothing,
+  just told in the other direction.
+
+So the order is fixed and is now recorded: **the rename/dispatch RTL becomes N-wide before the enum
+widens**, and until then the schema's `[1, 2]` is the honest guard rather than a missing feature. That
+lane collides with the held-insert diagnosis (both edit `mosaic_dispatch.sv`), so it runs after it.
