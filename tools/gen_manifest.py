@@ -878,12 +878,18 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
     # not a zero. So which modes exist also travels as a preprocessor flag, from
     # the same profile list the masks above are narrowed from.
     add("// Which privilege modes this profile implements. Both the flags and the")
-    add("// MOSAIC_CSR_HAS_S/HAS_U localparams below come from the same list, so the")
+    add("// MOSAIC_CSR_HAS_S/HAS_U/H localparams below come from the same list, so the")
     add("// RTL cannot be built for a profile whose registers it names.")
     if "S" in modes_list:
         add("`define MOSAIC_CSR_HAS_S")
     if "U" in modes_list:
         add("`define MOSAIC_CSR_HAS_U")
+    # The hypervisor CSR block (H-level and VS-level CSRs) exists exactly when the
+    # profile claims the H privilege level. The RTL names MOSAIC_CSR_ADDR_HSTATUS
+    # and friends only under this flag, so a profile whose table has no H block
+    # compiles the whole block out rather than referencing an undeclared constant.
+    if "H" in modes_list:
+        add("`define MOSAIC_CSR_HAS_H")
     # Same compile-out rule for the Zihpm counter shadows: a profile whose
     # tables declare no hpmcounter row has no MOSAIC_CSR_HPM_FIRST/LAST to name,
     # and the CSR file must not name a constant this package does not declare.
@@ -913,9 +919,16 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
     add("  // \"is there a mode below M\" from here rather than naming a profile.")
     add("  localparam logic [1:0] MOSAIC_PRIV_U = 2'd0;")
     add("  localparam logic [1:0] MOSAIC_PRIV_S = 2'd1;")
+    add("  // The hypervisor level H sits between S and M in the CSR privilege")
+    add("  // ordering (src/priv-csrs.tex L36-L37): HS-mode is more privileged than")
+    add("  // VS-mode, and csr[9:8] = 2 is the lowest level that may access the H and")
+    add("  // VS CSRs. The CSR file elevates the nominal S mode to this level when H")
+    add("  // is implemented, which is how HS-mode reaches the H CSRs.")
+    add("  localparam logic [1:0] MOSAIC_PRIV_H = 2'd2;")
     add("  localparam logic [1:0] MOSAIC_PRIV_M = 2'd3;")
     add("  localparam logic MOSAIC_CSR_HAS_S = 1'b%d;" % (1 if "S" in modes_list else 0))
     add("  localparam logic MOSAIC_CSR_HAS_U = 1'b%d;" % (1 if "U" in modes_list else 0))
+    add("  localparam logic MOSAIC_CSR_HAS_H = 1'b%d;" % (1 if "H" in modes_list else 0))
     add("  localparam logic [1:0] MOSAIC_PRIV_LEAST = 2'd%d;"
         % (0 if "U" in modes_list else (1 if "S" in modes_list else 3)))
     if hpm_addrs:

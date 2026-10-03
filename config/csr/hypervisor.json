@@ -1,32 +1,490 @@
 {
   "schema_version": 1,
-  "profiles": ["p3"],
-  "comment": "The p3 profile implements M, S and U privilege with a single translation stage (Sv39) and does NOT claim the H extension or two-stage translation. It therefore defines no hypervisor or Virtual Supervisor CSR at all, and `modes` is empty on purpose: a table full of plausible-looking hypervisor CSRs would advertise two-stage translation that MosaicRV does not implement, which is the exact failure this configuration layer exists to prevent. The absent_csr_ranges below are the machine-readable half of that statement. Each range is one of the CSR number bands that Table csrrwpriv allocates to csr[9:8] = 0b10, the hypervisor privilege level; p3 has no mode above S, so no address in these bands can be accessed from any implemented mode and every access must raise an illegal instruction (src/priv-csrs.tex L114-L115). The ranges are contiguous mergers of the individual bands in Table csrrwpriv L80-L91. tools/mosaic/config_check.py rejects this table if any CSR any other table defines for p3 falls inside a range listed here, so the absence is checked rather than merely asserted.",
-  "modes": [],
+  "profiles": [
+    "p3"
+  ],
+  "comment": "p3 implements the H extension's HS-level and VS-level CSR block as a foundation, with no virtualization execution mode and no two-stage translation. `modes` is therefore the single H block the H/VS CSRs are addressable from; every CSR here is reachable from M-mode and from HS-mode (the S-mode this machine executes when H is present), and every VS CSR is ordinary HS state because V is always 0 (src/hypervisor.tex L119-L121). The block deliberately does NOT claim the RVA23S64 Sha row: the virtualization mode V, VS/VU execution, guest-page-fault delivery, trap-to-VS delegation and the two-stage (G-stage and VS-stage) translation page tables are not implemented, and hgatp/vsatp accept only Bare so the machine cannot falsely advertise a guest physical address space. absent_csr_ranges declares the H-extension CSRs and bands this block leaves unimplemented, so their absence is a checked statement and not prose: the Sstc VS timer CSR vstimecmp (0x24D, absent from the ratified v1.12 table hcsrnames), htimedelta/htimedeltah (0x605/0x615), henvcfg/henvcfgh (0x60A/0x61A), hcontext (0x6A8) and the hypervisor custom/read-only bands. Every other unallocated address in the 0x200-0x2FF and 0x600-0x6FF bands is unimplemented by the default decode and raises illegal instruction. mstateen/sstateen (Ssstateen) are not taken either; they are a separate Sha sub-item and this block leaves the foundation without them.",
+  "modes": [
+    {
+      "mode": "H",
+      "csrs": [
+        {
+          "name": "hstatus",
+          "role": "status",
+          "address": 1536,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl_wpri",
+          "reset": 8589934592,
+          "unmodifiable_bits": [
+            "33:32",
+            "17:12",
+            "5"
+          ],
+          "writable_fields": [
+            "22",
+            "21",
+            "20",
+            "9",
+            "8",
+            "7",
+            "6"
+          ],
+          "wpri_fields": [
+            "63:34",
+            "31:23",
+            "19:18",
+            "11:10",
+            "4:0"
+          ],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L235 '0x600 & HRW & hstatus'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Status Register (hstatus)' L149; RV64 figure hstatusreg L196-L215 (WPRI 63:34, VSXL 33:32, WPRI 31:23, VTSR 22, VTW 21, VTVM 20, WPRI 19:18, VGEIN 17:12, WPRI 11:10, HU 9, SPVP 8, SPV 7, GVA 6, VSBE 5, WPRI 4:0). VSXL L259-L269: 'When HSXLEN=64, VSXL is a WARL field that is encoded the same as the MXL field of misa' and 'an implementation may make VSXL be a read-only field whose value always ensures that VSXLEN=HSXLEN', so with HSXLEN fixed at 64 (config/profiles/p3.json xlen 64) VSXL is read-only 0b10 (Table misabase: 2 = 64) and the reset value carries bits 33:32 = 2. VTSR/VTW/VTVM L272-L283 are WRITABLE (defined analogously to mstatus.TSR/TW/TVM); since V is never 1 here they are software-only state. VGEIN L285-L295 is WLRL and 'must be able to hold values between zero and the maximum guest external interrupt number (known as GEILEN)', and 'GEILEN may be zero, in which case VGEIN may be read-only zero'; this machine implements no guest external interrupt controller (hgeip has no source), so GEILEN=0 and VGEIN is read-only 0. HU L296-L308 is WRITABLE. SPV L309-L315, SPVP L316-L331 and GVA L332-L338 are WRITABLE fields the implementation writes on a trap into HS-mode when V=1; V is never 1 in this block, so they are software-only state. VSBE L348-L356: 'An implementation may make VSBE be a read-only field that always specifies the same endianness as HS-mode'; endianness is frozen little (config/profiles/p3.json), so VSBE is read-only 0. Reset: src/machine.tex L2857-L2858, 'No WARL field contains an illegal value' and 'All other hart state is unspecified', so the reset value is exactly the read-only VSXL field."
+        },
+        {
+          "name": "hedeleg",
+          "role": "delegation",
+          "address": 1538,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "0",
+            "9:11",
+            "14",
+            "16:63"
+          ],
+          "writable_fields": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "12",
+            "13",
+            "15"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L236 '0x602 & HRW & hedeleg'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Trap Delegation Registers (hedeleg and hideleg)' L357-L467; layout L370-L386 ('Synchronous Exceptions (WARL)', whole HSXLEN) and Table hedeleg-bits L394-L431. 'Each bit of hedeleg shall be either writable or read-only zero' L437-L438, and the table enumerates: bits 1,2,3,4,5,6,7,8,12,13,15 Writable; bits 9 (ECALL from HS-mode), 10 (ECALL from VS-mode), 11 (ECALL from M-mode), 20 (instruction guest-page fault), 21 (load guest-page fault), 22 (virtual instruction) and 23 (store/AMO guest-page fault) Read-only 0. Bit 0 'must be writable if IALIGN=32' L440-L441; p3 claims C, so IALIGN=16 and bit 0 is read-only 0. Bits 14 and 16:63 are reserved/platform and unnamed by the table, so they are made read-only zero, the other value the text permits. hedeleg has no effect while V=0 (a synchronous trap is further delegated to VS-mode only 'if V=1 before the trap', L435-L437), so it is software-visible state in this block."
+        },
+        {
+          "name": "hideleg",
+          "role": "delegation",
+          "address": 1539,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "0:1",
+            "3:5",
+            "7:9",
+            "11:63"
+          ],
+          "writable_fields": [
+            "2",
+            "6",
+            "10"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L237 '0x603 & HRW & hideleg'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Trap Delegation Registers (hedeleg and hideleg)' L357-L467; layout L388-L404 ('Interrupts (WARL)', whole HSXLEN). L442-L456: 'An interrupt that has been delegated to HS-mode (using mideleg) is further delegated to VS-mode if the corresponding hideleg bit is set. Among bits 15:0 of hideleg, bits 10, 6, and 2 (corresponding to the standard VS-level interrupts) are writable, and bits 12, 9, 5, and 1 (corresponding to the standard S-level interrupts) are read-only zeros.' Bits 0, 3, 4, 7, 8, 11, 13, 14, 15 and 16:63 are made read-only zero. hideleg has no effect while V=0."
+        },
+        {
+          "name": "hie",
+          "role": "intr-enable",
+          "address": 1540,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl_wpri",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "12"
+          ],
+          "writable_fields": [
+            "10",
+            "6",
+            "2"
+          ],
+          "wpri_fields": [
+            "63:13",
+            "11",
+            "9:7",
+            "5:3",
+            "1:0"
+          ],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L238 '0x604 & HRW & hie'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Interrupt Registers (hvip, hip, and hie)' L468-L709; Figure hiereg-standard L690-L709 (bits 15:13 0, bit 12 SGEIE, bit 11 0, bit 10 VSEIE, bits 9:7 0, bit 6 VSTIE, bits 5:3 0, bit 2 VSSIE, bits 1:0 0). L650-L656: 'A bit in hie shall be writable if the corresponding interrupt can ever become pending in hip. Bits of hie that are not writable shall be read-only zero.' The only VS-level interrupts this machine can make pending are the virtual interrupts a hypervisor raises through hvip (VSSIP/VSTIP/VSEIP), so VSSIE(2)/VSTIE(6)/VSEIE(10) are writable; SGEIE(12) requires a guest external interrupt controller, which does not exist, so it is read-only 0. Bits 63:13, 11, 9:7, 5:3, 1:0 are WPRI and read zero. hie has no effect while V=0."
+        },
+        {
+          "name": "hvip",
+          "role": "intr-pending",
+          "address": 1605,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl_wpri",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "10",
+            "6",
+            "2"
+          ],
+          "wpri_fields": [
+            "63:11",
+            "9:7",
+            "5:3",
+            "1:0"
+          ],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L246 '0x645 & HRW & hvip'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Interrupt Registers (hvip, hip, and hie)' L468-L709; L473-L475: 'Register hvip is an HSXLEN-bit read/write register that a hypervisor can write to indicate virtual interrupts intended for VS-mode. Bits of hvip that are not writable are read-only zeros.' Figure hvipreg-standard L497-L519 (bits 15:11 0, bit 10 VSEIP, bits 9:7 0, bit 6 VSTIP, bits 5:3 0, bit 2 VSSIP, bits 1:0 0). L479-L484: 'Bits VSEIP, VSTIP, and VSSIP of hvip are writable. Setting VSEIP=1 in hvip asserts a VS-level external interrupt; setting VSTIP asserts a VS-level timer interrupt; and setting VSSIP asserts a VS-level software interrupt.' Bits 63:11, 9:7, 5:3, 1:0 are WPRI and read zero."
+        },
+        {
+          "name": "hip",
+          "role": "intr-pending",
+          "address": 1604,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl_wpri",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "12",
+            "10",
+            "6"
+          ],
+          "writable_fields": [
+            "2"
+          ],
+          "wpri_fields": [
+            "63:13",
+            "11",
+            "9:7",
+            "5:3",
+            "1:0"
+          ],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L245 '0x644 & HRW & hip'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Interrupt Registers (hvip, hip, and hie)' L468-L709; Figure hipreg-standard L660-L679 (bits 15:13 0, bit 12 SGEIP, bit 11 0, bit 10 VSEIP, bits 9:7 0, bit 6 VSTIP, bits 5:3 0, bit 2 VSSIP, bits 1:0 0). L664-L681: 'Bits hip.SGEIP and hie.SGEIE are the interrupt-pending and interrupt-enable bits for guest external interrupts at supervisor level (HS-level). SGEIP is read-only in hip, and is 1 if and only if the bitwise logical-AND of CSRs hgeip and hgeie is nonzero in any bit.' L682-L692: 'Bits hip.VSEIP and hie.VSEIE ... VSEIP is read-only in hip, and is the logical-OR of these interrupt sources: bit VSEIP of hvip; the bit of hgeip selected by hstatus.VGEIN; and any other platform-specific external interrupt signal directed to VS-level.' L693-L698: 'Bits hip.VSTIP and hie.VSTIE ... VSTIP is read-only in hip, and is the logical-OR of hvip.VSTIP and any other platform-specific timer interrupt signal directed to VS-level.' L699-L701: 'Bits hip.VSSIP and hie.VSSIE ... VSSIP in hip is an alias (writable) of the same bit in hvip.' This machine has no guest external interrupt controller and no platform VS-level interrupt source, so the read view of hip is exactly hvip's three VS bits (bit 12 is 0 because hgeip=0), and only VSSIP is software-writable, as the writable alias of hvip.VSSIP. Bits 63:13, 11, 9:7, 5:3, 1:0 are WPRI and read zero."
+        },
+        {
+          "name": "hgeip",
+          "role": "intr-pending",
+          "address": 3602,
+          "width": 64,
+          "access": "ro",
+          "behavior": "fixed",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "63:0"
+          ],
+          "writable_fields": [],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L248 '0xE12 & HRO & hgeip'; address band L89 '11 & 10 & 0XXX & 0xE00-0xE7F & Standard read-only' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Guest External Interrupt Registers (hgeip and hgeie)' L710-L812; L712-L716: 'The hgeip register is an HSXLEN-bit read-only register ... that indicates pending guest external interrupts for this hart.' L753-L761: 'The number of bits implemented in hgeip and hgeie for guest external interrupts is unspecified and may be zero. This number is known as GEILEN. The least-significant bits are implemented first, apart from bit 0. Hence, if GEILEN is nonzero, bits GEILEN:1 shall be writable in hgeie, and all other bit positions shall be read-only zeros in both hgeip and hgeie.' This machine has no interrupt controller that can collect virtual-machine-directed interrupts (no PLIC, no IMSIC), so GEILEN=0 and every bit of hgeip is read-only zero."
+        },
+        {
+          "name": "hgeie",
+          "role": "intr-enable",
+          "address": 1543,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "63:0"
+          ],
+          "writable_fields": [],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L240 '0x607 & HRW & hgeie'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Guest External Interrupt Registers (hgeip and hgeie)' L710-L812; L717-L720: 'The hgeie register is an HSXLEN-bit read/write register ... that contains enable bits for the guest external interrupts at this hart.' L753-L761 (GEILEN): 'if GEILEN is nonzero, bits GEILEN:1 shall be writable in hgeie, and all other bit positions shall be read-only zeros in both hgeip and hgeie.' GEILEN=0 here (see hgeip), so every bit of hgeie is read-only zero; a write is accepted -- the register is not read-only in the address map -- and canonicalises to zero."
+        },
+        {
+          "name": "hcounteren",
+          "role": "counter-enable",
+          "address": 1542,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "63:32"
+          ],
+          "writable_fields": [
+            "31:0"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L239 '0x606 & HRW & hcounteren'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Counter-Enable Register (hcounteren)' L918-L974; L920-L922: 'The counter-enable register hcounteren is a 32-bit register that controls the availability of the hardware performance monitoring counters to the guest virtual machine.' Figure hcounteren L936-L957: bits 31:6 HPM31..HPM6, bit 5 HPM5, bit 4 HPM4, bit 3 HPM3, bit 2 IR, bit 1 TM, bit 0 CY. L959-L973: 'When the CY, TM, IR, or HPMn bit in the hcounteren register is clear, attempts to read the cycle, time, instret, or hpmcountern register while V=1 will cause a virtual instruction exception if the same bit in mcounteren is 1 ... hcounteren must be implemented. However, any of the bits may be read-only zero ... Hence, they are effectively WARL fields.' This machine implements Zicntr (cycle/time/instret) and five Zihpm counters (hpmcounter3..7), matching mcounteren's writable set, so all 32 bits are writable storage and bits 63:32 read zero. hcounteren gates counters only while V=1, which this block does not implement, so it is software-visible state here."
+        },
+        {
+          "name": "htval",
+          "role": "trap-value",
+          "address": 1603,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "63:0"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L244 '0x643 & HRW & htval'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Trap Value Register (htval)' L1028-L1105; L1030-L1033: 'The htval register is an HSXLEN-bit read/write register ... When a trap is taken into HS-mode, htval is written with additional exception-specific information, alongside stval, to assist software in handling the trap.' L1086-L1091: 'htval is a WARL register that must be able to hold zero and may be capable of holding only an arbitrary subset of other 2-bit-shifted guest physical addresses, if any.' Because this block raises no guest-page fault (two-stage translation is not implemented), the hardware never writes htval; every bit is made writable WARL storage, which is a legal 'arbitrary subset' (the full width)."
+        },
+        {
+          "name": "htinst",
+          "role": "trap-value",
+          "address": 1610,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "63:0"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L247 '0x64A & HRW & htinst'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Trap Instruction Register (htinst)' L1106-L1135; L1108-L1112: 'The htinst register is an HSXLEN-bit read/write register ... When a trap is taken into HS-mode, htinst is written with a value that, if nonzero, provides information about the instruction that trapped, to assist software in handling the trap.' L1131-L1133: 'htinst is a WARL register that need only be able to hold the values that the implementation may automatically write to it on a trap.' This block writes no transformed instruction on any trap, so the writable set is the full width and the hardware never writes it."
+        },
+        {
+          "name": "hgatp",
+          "role": "address-translation",
+          "address": 1664,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "63:0"
+          ],
+          "writable_fields": [],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L257 '0x680 & HRW & hgatp'; address band L84 '01 & 10 & 10XX & 0x680-0x6BF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Guest Address Translation and Protection Register (hgatp)' L1136-L1288; RV64 figure rv64hgatp L1180-L1197 (MODE 63:60, 0 59:58, VMID 57:44, PPN 43:0). L1145-L1147: 'When mstatus.TVM=1, attempts to read or write hgatp while executing in HS-mode will raise an illegal instruction exception.' Table hgatp-mode L1236-L1260: RV64 MODE 0 = Bare, 1-7 reserved, 8 = Sv39x4, 9 = Sv48x4, 10 = Sv57x4, 11-15 reserved; L1262-L1263: 'Implementations are not required to support all defined MODE settings when HSXLEN=64.' L1200-L1202: 'When MODE=Bare, guest physical addresses are equal to supervisor physical addresses, and there is no further memory protection for a guest virtual machine beyond the physical memory protection scheme ... In this case, the remaining fields in hgatp must be set to zeros.' This block implements no G-stage page-table walk, so the only MODE this machine can execute is Bare and every field is read-only zero: a write is accepted (the register is read/write in the address map) and canonicalises to the sole legal value, Bare with VMID=0 and PPN=0. Reading hgatp therefore reports Bare, which is the truthful statement that no guest physical address translation exists. Shgatpa -- 'hgatp SvNNx4 for each supported mode and Bare' -- is a Sha sub-item this block does not claim."
+        },
+        {
+          "name": "vsstatus",
+          "role": "status",
+          "address": 512,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl_wpri",
+          "reset": 8589934592,
+          "unmodifiable_bits": [
+            "63",
+            "33:32",
+            "16:15",
+            "6"
+          ],
+          "writable_fields": [
+            "19",
+            "18",
+            "14:13",
+            "10:9",
+            "8",
+            "5",
+            "1"
+          ],
+          "wpri_fields": [
+            "62:34",
+            "31:20",
+            "17",
+            "12:11",
+            "7",
+            "4:2",
+            "0"
+          ],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L270 '0x200 & HRW & vsstatus'; address band L82 '00 & 10 & XXXX & 0x200-0x2FF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Virtual Supervisor Status Register (vsstatus)' L1289-L1473; L1291-L1297: 'The vsstatus register is a VSXLEN-bit read/write register that is VS-mode's version of supervisor register sstatus ... When V=1, vsstatus substitutes for the usual sstatus, so instructions that normally read or modify sstatus actually access vsstatus instead.' RV64 figure vsstatusreg L1336-L1381 (SD 63, WPRI 62:34, UXL 33:32, WPRI 31:20, MXR 19, SUM 18, WPRI 17, XS 16:15, FS 14:13, WPRI 12:11, VS 10:9, SPP 8, WPRI 7, UBE 6, SPIE 5, WPRI 4:2, SIE 1, WPRI 0). The field set and WARL rules are those of sstatus (config/csr/mode_su.json sstatus row): UXL L1387-L1391 'is a WARL field that is encoded the same as the MXL field of misa' and 'an implementation may make UXL be a read-only copy of field VSXL of hstatus', so UXL is read-only 0b10 (VSXLEN=HSXLEN=64) and the reset value carries bits 33:32 = 2; UBE L1450-L1454 may be a read-only copy of hstatus.VSBE, which is read-only 0 here; FS/VS/XS/SD follow src/machine.tex L925-L964, with FS and VS writable because p3 claims F and V. MXR/SUM/SPP/SPIE/SIE are writable. Because V is never 1 in this block, vsstatus is readable and writable HS state that does not affect execution, exactly the L119-L121 rule 'when V=0, the VS CSRs do not ordinarily affect the behavior of the machine other than being readable and writable by CSR instructions.'"
+        },
+        {
+          "name": "vsie",
+          "role": "intr-enable",
+          "address": 516,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl_wpri",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "5",
+            "1"
+          ],
+          "wpri_fields": [
+            "63:6",
+            "4:2",
+            "0"
+          ],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L271 '0x204 & HRW & vsie'; address band L82 '00 & 10 & XXXX & 0x200-0x2FF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Virtual Supervisor Interrupt Registers (vsip and vsie)' L1474-L1599; L1476-L1481: 'The vsip and vsie registers are VSXLEN-bit read/write registers that are VS-mode's versions of supervisor CSRs sip and sie ... When V=1, vsip and vsie substitute for the usual sip and sie.' The field set and WARL rules are those of sie (config/csr/mode_su.json sie row): the standard portion has SSIE(1) and STIE(5) writable and every other standard bit read-only zero, exactly as the machine's sie has (no supervisor external interrupt controller exists, so SEIE(9) is read-only zero). Bits 63:6, 4:2 and 0 are WPRI and read zero. V=0 in this block, so vsie is inert HS-accessible state."
+        },
+        {
+          "name": "vsip",
+          "role": "intr-pending",
+          "address": 580,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl_wpri",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "5"
+          ],
+          "writable_fields": [
+            "1"
+          ],
+          "wpri_fields": [
+            "63:10",
+            "8:6",
+            "4:2",
+            "0"
+          ],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L277 '0x244 & HRW & vsip'; address band L82 '00 & 10 & XXXX & 0x200-0x2FF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Virtual Supervisor Interrupt Registers (vsip and vsie)' L1474-L1599; L1490-L1499: 'vsip is VS-mode's version of sip'. The field set and WARL rules are those of sip (config/csr/mode_su.json sip row): SSIP(1) is writable, STIP(5) is read-only (it is set by the platform timer, not by software), and bits 63:10, 8:6, 4:2, 0 are WPRI and read zero. V=0 in this block, so vsip is inert HS-accessible state."
+        },
+        {
+          "name": "vstvec",
+          "role": "trap-vector",
+          "address": 517,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "63:2",
+            "1:0"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L272 '0x205 & HRW & vstvec'; address band L82 '00 & 10 & XXXX & 0x200-0x2FF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Virtual Supervisor Trap Vector Base Address Register (vstvec)' L1600-L1629; L1602-L1607: 'The vstvec register is an HSXLEN-bit read/write register that is VS-mode's version of supervisor register stvec ... When V=1, vstvec substitutes for the usual stvec.' The layout and WARL rule are those of stvec (config/csr/mode_su.json stvec row): BASE 63:2 and MODE 1:0, where MODE is WARL and a reserved MODE (>= 2) canonicalises to Direct. V=0 in this block, so vstvec is inert HS state."
+        },
+        {
+          "name": "vsscratch",
+          "role": "scratch",
+          "address": 576,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "63:0"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L273 '0x240 & HRW & vsscratch'; address band L82 '00 & 10 & XXXX & 0x200-0x2FF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Virtual Supervisor Scratch Register (vsscratch)' L1630-L1657; L1632-L1637: 'The vsscratch register is an HSXLEN-bit read/write register that is VS-mode's version of supervisor register sscratch ... When V=1, vsscratch substitutes for the usual sscratch.' The layout is that of sscratch (config/csr/mode_su.json): the whole XLEN is writable WARL storage. V=0 in this block, so vsscratch is inert HS state."
+        },
+        {
+          "name": "vsepc",
+          "role": "trap-pc",
+          "address": 577,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "63:2"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L274 '0x241 & HRW & vsepc'; address band L82 '00 & 10 & XXXX & 0x200-0x2FF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Virtual Supervisor Exception Program Counter (vsepc)' L1658-L1688; L1660-L1665: 'The vsepc register is an HSXLEN-bit read/write register that is VS-mode's version of supervisor register sepc ... When V=1, vsepc substitutes for the usual sepc.' The layout and alignment rule are those of sepc (config/csr/mode_su.json sepc row): bits 63:2 are writable and bits 1:0 follow the profile's IALIGN, declared with ialign_bits so a profile that does not claim C reads them as read-only zero (Priv v1.12 src/machine.tex L1935-L1937: 'the two low bits are always zero' only 'on implementations that support only IALIGN=32'). V=0 in this block, so vsepc is inert HS state.",
+          "ialign_bits": [
+            "1:0"
+          ]
+        },
+        {
+          "name": "vscause",
+          "role": "trap-cause",
+          "address": 578,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "63:0"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L275 '0x242 & HRW & vscause'; address band L82 '00 & 10 & XXXX & 0x200-0x2FF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Virtual Supervisor Cause Register (vscause)' L1689-L1721; L1691-L1696: 'The vscause register is an HSXLEN-bit read/write register that is VS-mode's version of supervisor register scause ... When V=1, vscause substitutes for the usual scause.' The layout is that of scause (config/csr/mode_su.json): the whole XLEN is writable WARL storage. V=0 in this block, so vscause is inert HS state."
+        },
+        {
+          "name": "vstval",
+          "role": "trap-value",
+          "address": 579,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "63:0"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L276 '0x243 & HRW & vstval'; address band L82 '00 & 10 & XXXX & 0x200-0x2FF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Virtual Supervisor Trap Value Register (vstval)' L1722-L1752; L1724-L1729: 'The vstval register is an HSXLEN-bit read/write register that is VS-mode's version of supervisor register stval ... When V=1, vstval substitutes for the usual stval.' The layout is that of stval (config/csr/mode_su.json): the whole XLEN is writable WARL storage. V=0 in this block, so vstval is inert HS state."
+        },
+        {
+          "name": "vsatp",
+          "role": "address-translation",
+          "address": 640,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "63:60"
+          ],
+          "writable_fields": [
+            "59:44",
+            "43:0"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L278 '0x280 & HRW & vsatp'; address band L82 '00 & 10 & XXXX & 0x200-0x2FF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Virtual Supervisor Address Translation and Protection Register (vsatp)' L1753-L1830; L1755-L1765: 'The vsatp register is an HSXLEN-bit read/write register formatted as shown in Figure rv64satp ... which controls VS-stage address translation ... When V=1, vsatp substitutes for the usual satp.' Figure vsatp L1767-L1798 (MODE 63:60, ASID 59:44, PPN 43:0). This block implements no VS-stage page-table walk (that is the next card), so the only MODE the machine can execute is Bare and MODE(63:60) is read-only 0; ASID(59:44) and PPN(43:0) are writable WARL storage, which is the behaviour the specification permits for a Bare-only register. Shvsatpa -- 'vsatp supports the same modes as satp' -- is a Sha sub-item this block does not claim. V=0 in this block, so vsatp never affects translation."
+        }
+      ]
+    }
+  ],
   "absent_csr_ranges": [
     {
-      "first": 512,
-      "last": 767,
-      "reason": "Virtual Supervisor CSRs (0x200-0x2FF: vsstatus 0x200, vsie 0x204, vstvec 0x205, vsscratch 0x240, vsepc 0x241, vscause 0x242, vstval 0x243, vsip 0x244, vsatp 0x280) are defined only when the H extension is present, which p3 does not claim; they are the guest-visible shadows a second translation stage needs",
-      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex L226-L284 table hcsrnames, 'Virtual Supervisor Registers' group L272-L281 ('0x200 & HRW & vsstatus' ... '0x280 & HRW & vsatp'); address band L82 '00 & 10 & XXXX & 0x200-0x2FF & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state that csr[9:8] 'encode[s] the lowest privilege level that can access the CSR'; absence rule L114-L115 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level ... also raise illegal instruction exceptions'"
+      "first": 589,
+      "last": 589,
+      "reason": "vstimecmp, the VS-level timer compare CSR of the Sstc extension (ISA Manual main commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9, src/priv/csrs.adoc L364 '0x24D & HRW & csr:vstimecmp[] & Virtual supervisor timer compare'). Sstc is a separate RVA23S64 sub-item (I-092 row M50) and its hypervisor half is the VS timer, which is not part of this foundation block; the register is not in the ratified v1.12 table hcsrnames L226-L284 at all.",
+      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L226-L284 lists no vstimecmp, and the Sstc extension postdates v1.12; the address is allocated by the ratified Sstc extension in the ISA Manual main branch (src/priv/csrs.adoc L364)."
     },
     {
-      "first": 1536,
+      "first": 1541,
+      "last": 1541,
+      "reason": "htimedelta, the delta added to the time CSR for VS/VU-mode (Priv v1.12 src/hypervisor.tex L975-L1027). Not implemented: the machine's time CSR is mtime_i directly and no VS/VU timer virtualization exists.",
+      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L226-L284, '0x605 & HRW & htimedelta & Delta for VS/VU-mode timer'; src/hypervisor.tex section 'Hypervisor Time Delta Registers (htimedelta, htimedeltah)' L975-L1027."
+    },
+    {
+      "first": 1546,
+      "last": 1546,
+      "reason": "henvcfg, the hypervisor environment configuration register (Priv v1.12 src/hypervisor.tex L813-L917). Not implemented: its fields (FIOM, PBMTE, VSTCE, CBZE, CBCFE, CBIE) configure the VS execution environment, and this block implements no VS execution.",
+      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L226-L284, '0x60A & HRW & henvcfg & Hypervisor environment configuration register'; src/hypervisor.tex section 'Hypervisor Environment Configuration Registers (henvcfg and henvcfgh)' L813-L917."
+    },
+    {
+      "first": 1557,
+      "last": 1557,
+      "reason": "htimedeltah, the upper 32 bits of htimedelta on HSXLEN=32; not present at HSXLEN=64 and not implemented.",
+      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L226-L284, '0x615 & HRW & htimedeltah & Upper 32 bits of htimedelta, HSXLEN=32 only'."
+    },
+    {
+      "first": 1562,
+      "last": 1562,
+      "reason": "henvcfgh, the upper 32 bits of henvcfg on HSXLEN=32; not present at HSXLEN=64 and not implemented (henvcfg itself is also absent).",
+      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L226-L284, '0x61A & HRW & henvcfgh & Additional hypervisor env. conf. register, RV32 only'."
+    },
+    {
+      "first": 1704,
+      "last": 1704,
+      "reason": "hcontext, the hypervisor context register of the debug/trace group; not implemented (the base machine implements no hcontext either).",
+      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L226-L284, '0x6A8 & HRW & hcontext & Hypervisor-mode context register'."
+    },
+    {
+      "first": 1728,
       "last": 1791,
-      "reason": "Hypervisor CSRs (0x600-0x6FF: hstatus 0x600, hedeleg 0x602, hideleg 0x603, hie 0x604, htimedelta 0x605, hcounteren 0x606, hgeie 0x607, henvcfg 0x60A, henvcfgh 0x61A, htimedeltah 0x615, htval 0x643, hip 0x644, hvip 0x645, htinst 0x64A, hgatp 0x680, hcontext 0x6A8) plus the custom read/write band 0x6C0-0x6FF, which MosaicRV also defines nothing in; hgatp is the guest-physical-address translation register, so none of this exists without the H extension and two-stage translation",
-      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex L226-L284 table hcsrnames, 'Hypervisor Trap Setup' group L230-L239 ('0x600 & HRW & hstatus' ... '0x607 & HRW & hgeie'), 'Hypervisor Trap Handling' group L241-L247 ('0x643 & HRW & htval' ... '0xE12 & HRO & hgeip'), 'Hypervisor Configuration' group L250-L253 ('0x60A & HRW & henvcfg', '0x61A & HRW & henvcfgh ... RV32 only'), 'Hypervisor Protection and Translation' group L256-L257 ('0x680 & HRW & hgatp') and 'Debug/Trace Registers' group L260-L261 ('0x6A8 & HRW & hcontext'); address bands L83 '01 & 10 & 0XXX & 0x600-0x67F', L84 '01 & 10 & 10XX & 0x680-0x6BF' and L85 '01 & 10 & 11XX & 0x6C0-0x6FF' of Table csrrwpriv; absence rule L114-L115"
+      "reason": "Custom read/write hypervisor CSRs; the machine defines no custom CSR in any band.",
+      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex Table csrrwpriv L85 '01 & 10 & 11XX & 0x6C0-0x6FF & Custom read/write'."
     },
     {
       "first": 2560,
       "last": 2815,
-      "reason": "Hypervisor-level read/write bands 0xA00-0xA7F (standard), 0xA80-0xABF and 0xAC0-0xAFF (custom): allocated to the hypervisor privilege level, which p3 does not have, and MosaicRV defines no custom CSR in any band",
-      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex Table csrrwpriv L86 '10 & 10 & 0XXX & 0xA00-0xA7F & Standard read/write', L87 '10 & 10 & 10XX & 0xA80-0xABF & Custom read/write' and L88 '10 & 10 & 11XX & 0xAC0-0xAFF & Custom read/write', with L36-L37 (csr[9:8] is the lowest privilege level that can access the CSR) and L114-L115 (illegal instruction). No CSR in these bands is named anywhere in the ratified table hcsrnames L226-L284, so all three are unallocated as well as inaccessible."
+      "reason": "Hypervisor-level read/write bands 0xA00-0xA7F (standard), 0xA80-0xABF and 0xAC0-0xAFF (custom): no CSR in these bands is named anywhere in the ratified table hcsrnames, and the machine defines no custom CSR.",
+      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex Table csrrwpriv L86-L88."
     },
     {
-      "first": 3584,
+      "first": 3712,
       "last": 3839,
-      "reason": "Hypervisor-level read-only bands 0xE00-0xE7F (standard, holds hgeip 0xE12), 0xE80-0xEBF and 0xEC0-0xEFF (custom): hgeip is the guest-external-interrupt-pending register of the H extension, and the custom bands hold nothing in MosaicRV",
-      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L245 '0xE12 & HRO & hgeip & Hypervisor guest external interrupt pending'; address bands L89 '11 & 10 & 0XXX & 0xE00-0xE7F & Standard read-only', L90 '11 & 10 & 10XX & 0xE80-0xEBF & Custom read-only' and L91 '11 & 10 & 11XX & 0xEC0-0xEFF & Custom read-only' of Table csrrwpriv; absence rule L114-L115"
+      "reason": "Hypervisor-level read-only custom bands 0xE80-0xEBF and 0xEC0-0xEFF: unallocated and unimplemented.",
+      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex Table csrrwpriv L90-L91."
     }
   ]
 }

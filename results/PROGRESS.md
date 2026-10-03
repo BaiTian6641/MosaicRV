@@ -4475,3 +4475,34 @@ it is why "the case passes" is never allowed to stand in for "the claim is true"
 
 **Zvbb** is implemented, cased and controlled. **Zvfhmin was handed back as its own card with nothing
 half-wired** — the same clean edge three other lanes failed to leave today.
+
+---
+
+## 2026-10-02 — the hypervisor CSR foundation, and the translation deliberately left out
+
+**21 HS/VS CSRs are implemented on p3** — `hstatus`, `hedeleg`, `hideleg`, `hie`, `hcounteren`, `hgeie`,
+`htval`, `hip`, `hvip`, `htinst`, `hgatp`, `hgeip` and the ten VS-level ones — sourced from **Privileged Spec
+v1.12 at a pinned commit**, with every table row carrying a `spec_clause` naming the file and line range it
+came from. That is the sourcing standard the rest of the project should hold itself to: a CSR block this
+dense is where a plausible guess is wrong somewhere, and a pinned citation is what makes the guess
+checkable.
+
+`config/csr/hypervisor.json` is no longer a `modes: []` placeholder — and its `absent_csr_ranges` now
+declares **only what is genuinely absent** (`vstimecmp`, `htimedelta`, `henvcfg`, `hcontext`, and the
+custom read-only bands), which is the difference between a file that documents a gap and one that hides it.
+
+**HS mode is represented** by elevating nominal S to the hypervisor level for CSR privilege, **and p0/p1/p2
+are bit-identical** because the elevation is conditional. `hgatp`'s TVM intercept is real, `hgatp` and
+`vsatp` canonicalise to Bare-only, `hip.VSSIP` aliases `hvip.VSSIP`, and the seven mutants each fail on
+their first mismatch (verified here).
+
+**What is deliberately not implemented, in the lane's own words**: "Virtualization mode **V** and two-stage
+translation are deliberately NOT implemented; **VS/VU execution and trap delivery to VS are not implemented
+because doing so without the translation card would be a half-wired path**." That is the right call and it
+is the one my card asked for: **a machine that accepts `hgatp` writes and ignores them is worse than one
+that traps them** — and here the TVM intercept means the mode that must trap does.
+
+**So H is not claimed and must not be.** `isa_target.extensions` is unchanged, so the ISA string does not
+mention it; the CSR block exists, the guest physical address space does not. The seven Sha sub-items
+(`Ssstateen`, `Shcounterenw`, `Shvstvala`, `Shtvala`, `Shvstvecd`, `Shvsatpa`, `Shgatpa`) remain open, and
+`Ssstateen` in particular is closely tied to what just landed.

@@ -1609,6 +1609,26 @@
    "max_cycles": 2000,
    "seed": 1
   },
+  "hypervisor.csr_block": {
+   "task": "I-093",
+   "profiles": [
+    "p3"
+   ],
+   "profile_scope_reason": "Only p3 loads config/csr/hypervisor.json, so only p3 has the H/VS CSR block. The case drives mosaic_csr directly and asserts the access and WARL rules of the ratified H chapter.",
+   "top": "mosaic_csr_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_csr.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_csr_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_csr_h.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
   "idec_queue.depth_and_push": {
    "task": "I-014",
    "top": "mosaic_idec_queue_tb",

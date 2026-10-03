@@ -43,7 +43,7 @@
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "type": "string", "enum": ["M", "S", "U"] }
+      "items": { "type": "string", "enum": ["M", "S", "H", "U"] }
     },
     "harts": { "type": "integer", "minimum": 1, "maximum": 2 },
     "clusters": { "type": "integer", "minimum": 1, "maximum": 2 },

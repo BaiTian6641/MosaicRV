@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Negative controls for CASE=hypervisor.csr_block (I-093, the H CSR block).
+
+Each control builds the case once from an empty directory with one defect
+injected, runs it, and requires the run to
+
+  * exit 1,
+  * print ``RESULT FAIL``, and
+  * name the check it breaks on the *first* ``MISMATCH`` line.
+
+The last is deliberately stricter than "the expected substring appears
+somewhere in the log": a mutant is only evidence if the failure it produces is
+the failure the control is about, and the first mismatch is the one the case
+reports. The binary is also compared byte-for-byte against the shipping build,
+so a control that changed nothing cannot be counted as caught.
+
+The defects mirror the ways this block can be wrong:
+
+  * HGATP_MODES        hgatp pretends to hold a G-stage mode it cannot execute
+  * HEDELEG_MASK       the hedeleg writable bits cannot be set
+  * HSTATUS_NO_MASK    hstatus read-only fields (VSXL/VGEIN/VSBE) become writable
+  * NO_HGATP_TVM       the mstatus.TVM intercept on hgatp is removed
+  * HIP_NO_ALIAS       hip.VSSIP stops aliasing hvip.VSSIP
+  * H_HS_DENIED        HS-mode can no longer reach the H/VS CSRs
+  * HGATP_EXPECT_RW    a driver-side control: the checker accepts a writable hgatp
+
+Usage:
+    python3 tools/run_hypervisor_controls.py
+    python3 tools/run_hypervisor_controls.py --only HGATP_MODES
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import run_unit  # noqa: E402
+
+REPO_ROOT = run_unit.REPO_ROOT
+CASE = "hypervisor.csr_block"
+PROFILE = "p3"
+
+# (define, kind, fail mode, defect, text the first MISMATCH must contain)
+MUTANTS = [
+    (
+        "MOSAIC_CSR_MUTANT_HGATP_MODES",
+        "rtl",
+        "hgatp stores a translation mode the machine cannot execute",
+        "the hgatp write arm is made a plain writable register, so writing "
+        "Sv39x4 (MODE=8) reads back as a guest address translation this machine "
+        "has no walker for. The case's hgatp check -- a write of Sv39x4 must "
+        "read back Bare -- fails first.",
+        "hgatp",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_HEDELEG_MASK",
+        "rtl",
+        "the hedeleg bits the specification requires to be writable are not",
+        "the hedeleg write mask is dropped, so bits 1..8, 12, 13 and 15 stay "
+        "read-only zero. The case's hedeleg writable-set check fails first.",
+        "hedeleg",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_HSTATUS_NO_MASK",
+        "rtl",
+        "hstatus read-only fields become writable",
+        "the hstatus write drops the generated field mask, so VSXL (33:32), "
+        "VGEIN (17:12) and VSBE (5) take a value written by software. VSXL=2 is "
+        "the field that guarantees VSXLEN=HSXLEN; the case's hstatus check "
+        "fails first.",
+        "hstatus",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_NO_HGATP_TVM",
+        "rtl",
+        "mstatus.TVM does not intercept an HS-mode hgatp access",
+        "the hgatp TVM term is forced to zero, so an HS-mode read or write of "
+        "hgatp succeeds with TVM=1, against src/hypervisor.tex L1145-L1147. The "
+        "case's TVM check fails first.",
+        "tvm",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_HIP_NO_ALIAS",
+        "rtl",
+        "hip.VSSIP stops being the writable alias of hvip.VSSIP",
+        "a write to hip bit 2 is dropped instead of updating hvip, so the two "
+        "registers disagree about the VS software interrupt. The case's alias "
+        "check fails first.",
+        "alias",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_H_HS_DENIED",
+        "rtl",
+        "HS-mode cannot reach the H and VS CSRs",
+        "the effective-privilege elevation is dropped, so the nominal S mode "
+        "stops mapping to the hypervisor level and an HS-mode access to the H "
+        "block raises illegal instruction. The case's HS-mode check fails "
+        "first.",
+        "hs",
+    ),
+    (
+        "MOSAIC_HCSR_MUTANT_HGATP_EXPECT_RW",
+        "driver",
+        "the checker itself accepts a writable hgatp",
+        "the driver is compiled to expect hgatp to read back the written value. "
+        "This is the mirror of MOSAIC_CSR_MUTANT_HGATP_MODES: it proves the "
+        "hgatp check can fail, on the correct DUT, with the hgatp name.",
+        "hgatp",
+    ),
+]
+
+
+def build(entry: dict, case_id: str, mutants: list, build_dir: str) -> str:
+    """Build one configuration from an empty directory; returns the log.
+
+    The directory is deleted first, so a stale obj_dir can never make a mutant
+    run the shipping binary: the mutant is a fresh Verilator build with the
+    injected defines in the recorded command.
+    """
+    shutil.rmtree(build_dir, ignore_errors=True)
+    os.makedirs(build_dir, exist_ok=True)
+
+    rtl = entry.get("rtl", [])
+    packages = [p for p in rtl if os.path.basename(p) == "mosaic_pkg.sv"]
+    rest = [p for p in rtl if p not in packages]
+    sources = [
+        os.path.join(REPO_ROOT, p)
+        for p in (packages + rest + entry.get("sv", []) + entry.get("cpp", [])
+                  + run_unit.SHARED_CPP)
+    ]
+    cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
+    cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "sim")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "rtl")]
+    cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]
+    cmd += ["-CFLAGS", "-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "sim")]
+    for define, kind, _mode, _defect, _expected in mutants:
+        if kind == "rtl":
+            cmd += ["-D%s" % define]
+        else:
+            cmd += ["-CFLAGS", "-D%s" % define]
+    cmd += ["-o", os.path.join(build_dir, case_id)]
+    cmd += sources
+
+    with open(os.path.join(build_dir, "build_command.txt"), "w") as handle:
+        handle.write(" ".join(cmd))
+
+    result = run_unit.run(cmd)
+    log = result.stdout.decode("utf-8", "replace")
+    if result.returncode != 0:
+        raise RuntimeError("build failed for %s\n%s" % (mutants, log))
+    return log
+
+
+def run_case(binary: str, out_dir: str, max_cycles: int) -> subprocess.CompletedProcess:
+    os.makedirs(out_dir, exist_ok=True)
+    return subprocess.run(
+        [binary, "--case", CASE, "--out", out_dir, "--seed", "1",
+         "--max-cycles", str(max_cycles)],
+        cwd=REPO_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+
+
+def first_line(log: str, prefix: str) -> str:
+    for line in log.splitlines():
+        if line.startswith(prefix):
+            return line
+    return "(no %s line)" % prefix
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", default=None)
+    args = parser.parse_args()
+
+    registry = run_unit.load_registry()["cases"]
+    if CASE not in registry:
+        print("no such case: %s" % CASE)
+        return 2
+    entry = registry[CASE]
+    max_cycles = entry.get("max_cycles", 200000)
+
+    root = os.path.join(REPO_ROOT, "build", PROFILE, "hypervisor_controls")
+    shipping_dir = os.path.join(root, "shipping")
+    print("building the shipping case from an empty directory...")
+    build(entry, CASE, [], shipping_dir)
+    shipping = os.path.join(shipping_dir, CASE)
+    result = run_case(shipping, os.path.join(root, "out-shipping"), max_cycles)
+    log = result.stdout.decode("utf-8", "replace")
+    baseline_ok = result.returncode == 0 and "RESULT PASS" in log
+    print("  baseline exit=%d %s" % (result.returncode, first_line(log, "RESULT ")))
+    if not baseline_ok:
+        print("BASELINE FAILED: the shipping build must pass before mutants mean "
+              "anything")
+        return 1
+
+    print()
+    print("%-42s %-7s %-5s %s" % ("mutant", "kind", "exit", "result"))
+    print("-" * 112)
+    failures = 0
+    ran = 0
+    for define, kind, mode, defect, expected in MUTANTS:
+        if args.only is not None and args.only not in define:
+            continue
+        ran += 1
+        mutant_dir = os.path.join(root, define)
+        try:
+            build(entry, CASE, [(define, kind, mode, defect, expected)], mutant_dir)
+        except RuntimeError as error:
+            print("%-42s %-7s BUILD FAILED" % (define, kind))
+            print(error)
+            failures += 1
+            continue
+        mutant = os.path.join(mutant_dir, CASE)
+        differs = subprocess.run(["cmp", "-s", shipping, mutant]).returncode != 0
+        result = run_case(mutant, os.path.join(root, "out-" + define), max_cycles)
+        mlog = result.stdout.decode("utf-8", "replace")
+        first = first_line(mlog, "MISMATCH ")
+        # Strict: exit 1, a RESULT FAIL line, and the *first* mismatch must name
+        # the check the control is about.
+        caught = (result.returncode == 1 and "RESULT FAIL" in mlog
+                  and expected in first)
+        status = "OK" if (differs and caught) else "MISS"
+        if not differs:
+            status += " (binary identical to shipping)"
+        if result.returncode == 0:
+            status += " (exit 0: unobservable)"
+        elif result.returncode != 1:
+            status += " (exit %d)" % result.returncode
+        if result.returncode == 1 and expected not in first:
+            status += " (first mismatch does not name %r)" % expected
+        print("%-42s %-7s %-5d %s" % (define, kind, result.returncode, status))
+        print("    fail mode: %s" % mode)
+        print("    injects:   %s" % defect)
+        print("    build:     %s" % os.path.relpath(
+            os.path.join(mutant_dir, "build_command.txt"), REPO_ROOT))
+        print("    %s" % first_line(mlog, "RESULT "))
+        print("    first:     %s" % first)
+        if not (differs and caught):
+            failures += 1
+
+    print("-" * 112)
+    if failures:
+        print("%d of %d mutant(s) were not caught as required" % (failures, ran))
+        return 1
+    print("all %d mutants mutate the binary, exit 1 and name the check they break "
+          "on the first mismatch" % ran)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -562,6 +562,53 @@ module mosaic_csr #(
     logic [63:0] scounteren_d;
   `endif
 
+  // ------------------------------------------- the hypervisor block (H)
+  //
+  // The H extension's HS-level and VS-level CSRs, as the state of the H
+  // privilege level. This block implements no virtualization mode (V is always
+  // 0) and no two-stage translation: the VS CSRs are ordinary state when V=0
+  // ("when V=0, the VS CSRs do not ordinarily affect the behavior of the
+  // machine other than being readable and writable by CSR instructions",
+  // src/hypervisor.tex L119-L121), and hgatp/vsatp accept only Bare so the
+  // machine cannot read back a translation mode it cannot execute. The values,
+  // the field positions and the access rules come from
+  // config/csr/hypervisor.json through the generated package; only the storage
+  // and the two registers with WARL behaviour beyond a single mask (hgatp and
+  // vsatp, both Bare-only) are written here.
+  //
+  // There is no second answer to "what is hstatus": no other module stores a
+  // hypervisor register. hgeip is read-only zero (GEILEN=0) and hgeie writes
+  // canonicalise to zero, so neither needs storage -- their read views are
+  // constants -- and hip's VS bits are the writable alias of hvip, so hip is a
+  // combinational view of hvip rather than a register that could disagree.
+  `ifdef MOSAIC_CSR_HAS_H
+    logic [63:0] hstatus_q,    hstatus_d;
+    logic [63:0] hedeleg_q,    hedeleg_d;
+    logic [63:0] hideleg_q,    hideleg_d;
+    logic [63:0] hie_q,        hie_d;
+    logic [63:0] hvip_q,       hvip_d;
+    logic [63:0] hcounteren_q, hcounteren_d;
+    logic [63:0] htval_q,      htval_d;
+    logic [63:0] htinst_q,     htinst_d;
+    logic [63:0] hgatp_q,      hgatp_d;
+    logic [63:0] vsstatus_q,   vsstatus_d;
+    logic [63:0] vsie_q,       vsie_d;
+    logic [63:0] vsip_q,       vsip_d;
+    logic [63:0] vstvec_q,     vstvec_d;
+    logic [63:0] vsscratch_q,  vsscratch_d;
+    logic [63:0] vsepc_q,      vsepc_d;
+    logic [63:0] vscause_q,    vscause_d;
+    logic [63:0] vstval_q,     vstval_d;
+    logic [63:0] vsatp_q,      vsatp_d;
+
+    // hip = the VS-level pending bits, which are exactly hvip's three VS bits
+    // because no guest external interrupt controller and no platform VS-level
+    // interrupt source exist (hgeip = 0). VSSIP is the writable alias of
+    // hvip.VSSIP; VSTIP and VSEIP are read-only views of the same storage.
+    logic [63:0] hip_view;
+    assign hip_view = hvip_q & 64'h0000_0000_0000_0444;
+  `endif
+
   // The architectural privilege mode. Two bits, with the encoding the
   // specification uses in mstatus.MPP/SPP: 0 = U, 1 = S, 3 = M.
   logic [1:0]  priv_q;
@@ -682,6 +729,39 @@ module mosaic_csr #(
         default: ;
       endcase
     `endif
+
+    // The hypervisor registers (config/csr/hypervisor.json, mode H). They are
+    // reached from M-mode and from HS-mode -- the S-mode this machine executes
+    // when H is present -- and from nowhere else; the effective privilege
+    // mapping below is what lets HS-mode through. hgeip is read-only zero in the
+    // address map (csr[11:10] = 11), so its arm sets addr_impl alone and leaves
+    // `wr_legal` at 0: the read must answer 0 instead of raising.
+    `ifdef MOSAIC_CSR_HAS_H
+      case (csr_addr_i)
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATUS:    begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HSTATUS; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HEDELEG:    begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HEDELEG; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIDELEG:    begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HIDELEG; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIE:        begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HIE; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HCOUNTEREN: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HCOUNTEREN; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGEIE:      begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HGEIE; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTVAL:      begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HTVAL; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTINST:     begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HTINST; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGATP:      begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HGATP; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HVIP:       begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HVIP; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIP:        begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HIP; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGEIP:      begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HGEIP; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSTATUS:   begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSSTATUS; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIE:       begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSIE; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIP:       begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSIP; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVEC:     begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSTVEC; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSCRATCH:  begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSSCRATCH; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSEPC:      begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSEPC; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSCAUSE:    begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSCAUSE; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVAL:     begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSTVAL; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSATP:      begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSATP; end
+        default: ;
+      endcase
+    `endif
     `ifdef MOSAIC_CSR_HAS_SSCOFPMF
       case (csr_addr_i)
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTOVF:  begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_SCOUNTOVF; end
@@ -742,6 +822,29 @@ module mosaic_csr #(
   assign csr_min_priv_r = csr_addr_i[9:8];
   assign csr_min_priv_w = (csr_addr_i[11:10] == 2'b11) ? mosaic_csr_pkg::MOSAIC_PRIV_M
                                                        : csr_addr_i[9:8];
+
+  // The effective CSR privilege. When the H extension is present the nominal S
+  // mode is HS-mode, which sits at the hypervisor level H between S and M in
+  // the CSR privilege ordering (src/priv-csrs.tex L36-L37, the same ordering
+  // Table csrrwpriv's bands encode). The H and VS CSRs carry csr[9:8] = 2, so
+  // without this elevation an HS-mode access would be refused and the extension
+  // would be unreachable from the mode that owns it. Every other CSR keeps its
+  // former answer: H is greater than S and less than M, so the comparisons for
+  // the U/S/M CSRs are unchanged and this is inert for them. The mapping is
+  // built only where H is claimed, so a profile without it is bit-identical.
+  logic [1:0] csr_priv_eff;
+`ifdef MOSAIC_CSR_MUTANT_H_HS_DENIED
+  // NEGATIVE CONTROL (CASE=hypervisor.csr_block): the HS elevation is dropped,
+  // so the nominal S mode no longer reaches the H and VS CSRs. An access from
+  // HS-mode then raises illegal instruction, which the case's "HS can reach the
+  // H block" check names.
+  assign csr_priv_eff = priv_q;
+`elsif MOSAIC_CSR_HAS_H
+  assign csr_priv_eff = (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S)
+                        ? mosaic_csr_pkg::MOSAIC_PRIV_H : priv_q;
+`else
+  assign csr_priv_eff = priv_q;
+`endif
 
   // The counter gate. "When the CY, TM, IR, or HPMn bit in the mcounteren
   // register is clear, attempts to read the cycle, time, instret, or hpmcounter_n
@@ -811,6 +914,30 @@ module mosaic_csr #(
     assign satp_tvm_illegal = 1'b0;
   `endif
 
+  // hgatp has its own TVM intercept: "When mstatus.TVM=1, attempts to read or
+  // write the hgatp CSR while executing in HS-mode will raise an illegal
+  // instruction exception" (src/hypervisor.tex L1145-L1147). TVM deliberately
+  // does not cover vsatp -- "Setting TVM=1 prevents HS-mode from accessing
+  // hgatp ... but has no effect on accesses to vsatp" (src/hypervisor.tex
+  // L2193-L2196) -- so only the hgatp address is named. The signal is declared
+  // in every profile because the illegal-access expression below consults it
+  // even where the H block has no registers.
+  logic hgatp_tvm_illegal;
+  `ifdef MOSAIC_CSR_HAS_H
+    `ifdef MOSAIC_CSR_MUTANT_NO_HGATP_TVM
+      // NEGATIVE CONTROL (CASE=hypervisor.csr_block): the hgatp TVM intercept
+      // is removed, so an HS-mode access to hgatp succeeds with TVM=1. The
+      // case's TVM check names it.
+      assign hgatp_tvm_illegal = 1'b0;
+    `else
+      assign hgatp_tvm_illegal = (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGATP) &&
+                                 (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
+                                 ((mstatus_q & MSTATUS_TVM) != 64'd0);
+    `endif
+  `else
+    assign hgatp_tvm_illegal = 1'b0;
+  `endif
+
   // Sstc (I-093): stimecmp is an S-mode CSR, but its access is additionally
   // gated by menvcfg.STCE and mcounteren.TM. Both gates are "in a mode less
   // privileged than M": M-mode software can always read and write it. The
@@ -843,14 +970,15 @@ module mosaic_csr #(
     assign stimecmp_priv_illegal = 1'b0;
   `endif
 
-  assign csr_priv_ok_r = (priv_q >= csr_min_priv_r);
-  assign csr_priv_ok_w = (priv_q >= csr_min_priv_w);
+  assign csr_priv_ok_r = (csr_priv_eff >= csr_min_priv_r);
+  assign csr_priv_ok_w = (csr_priv_eff >= csr_min_priv_w);
 
   assign csr_illegal_o    = ~addr_impl | ~csr_priv_ok_r | ~csr_counter_ok |
-                            satp_tvm_illegal | stimecmp_priv_illegal;
+                            satp_tvm_illegal | hgatp_tvm_illegal | stimecmp_priv_illegal;
   assign csr_wr_illegal_o = csr_we_i & (~addr_impl | ~wr_legal | ~csr_priv_ok_r |
                                         ~csr_priv_ok_w | ~csr_counter_ok |
-                                        satp_tvm_illegal | stimecmp_priv_illegal);
+                                        satp_tvm_illegal | hgatp_tvm_illegal |
+                                        stimecmp_priv_illegal);
 
   // A write that is accepted by the ports and not pre-empted by the boundary.
   // The trap/mret terms are what make a trap outrank a retiring CSR instruction.
@@ -934,6 +1062,38 @@ module mosaic_csr #(
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCAUSE:     csr_rdata_stored = scause_q;
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVAL:      csr_rdata_stored = stval_q;
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_SATP:       csr_rdata_stored = satp_q;
+        default: ;
+      endcase
+    `endif
+
+    // The hypervisor block. hip is the hvip-derived view (VSSIP alias plus the
+    // read-only VSTIP/VSEIP), and hgeip/hgeie are read-only zero because
+    // GEILEN=0; everything else is the register the write path owns. The VS
+    // CSRs are plain storage: V is never 1 here, so they do not substitute for
+    // the supervisor registers.
+    `ifdef MOSAIC_CSR_HAS_H
+      case (csr_addr_i)
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATUS:    csr_rdata_stored = hstatus_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HEDELEG:    csr_rdata_stored = hedeleg_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIDELEG:    csr_rdata_stored = hideleg_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIE:        csr_rdata_stored = hie_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HVIP:       csr_rdata_stored = hvip_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIP:        csr_rdata_stored = hip_view;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HCOUNTEREN: csr_rdata_stored = hcounteren_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGEIP:      csr_rdata_stored = 64'd0;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGEIE:      csr_rdata_stored = 64'd0;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTVAL:      csr_rdata_stored = htval_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTINST:     csr_rdata_stored = htinst_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGATP:      csr_rdata_stored = hgatp_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSTATUS:   csr_rdata_stored = vsstatus_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIE:       csr_rdata_stored = vsie_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIP:       csr_rdata_stored = vsip_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVEC:     csr_rdata_stored = vstvec_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSCRATCH:  csr_rdata_stored = vsscratch_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSEPC:      csr_rdata_stored = vsepc_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSCAUSE:    csr_rdata_stored = vscause_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVAL:     csr_rdata_stored = vstval_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSATP:      csr_rdata_stored = vsatp_q;
         default: ;
       endcase
     `endif
@@ -1294,6 +1454,26 @@ module mosaic_csr #(
       senvcfg_d  = senvcfg_q;
       scounteren_d = scounteren_q;
     `endif
+    `ifdef MOSAIC_CSR_HAS_H
+      hstatus_d    = hstatus_q;
+      hedeleg_d    = hedeleg_q;
+      hideleg_d    = hideleg_q;
+      hie_d        = hie_q;
+      hvip_d       = hvip_q;
+      hcounteren_d = hcounteren_q;
+      htval_d      = htval_q;
+      htinst_d     = htinst_q;
+      hgatp_d      = hgatp_q;
+      vsstatus_d   = vsstatus_q;
+      vsie_d       = vsie_q;
+      vsip_d       = vsip_q;
+      vstvec_d     = vstvec_q;
+      vsscratch_d  = vsscratch_q;
+      vsepc_d      = vsepc_q;
+      vscause_d    = vscause_q;
+      vstval_d     = vstval_q;
+      vsatp_d      = vsatp_q;
+    `endif
     priv_d     = priv_q;
 
     if (trap_valid_i) begin
@@ -1511,6 +1691,101 @@ module mosaic_csr #(
             end
           end
         `endif
+        // The hypervisor block (config/csr/hypervisor.json). Every register with
+        // writable bits is the ordinary masked merge; the three registers whose
+        // rule is not a mask are handled explicitly:
+        //   * hgatp and vsatp accept only Bare (this machine has no G-stage and
+        //     no VS-stage walker), so their MODE field is read-only 0 and the
+        //     write canonicalises to that register's sole legal value. hgatp's
+        //     generated mask is 0, so the masked merge already yields zero;
+        //     vsatp's mask covers ASID/PPN only, so MODE stays at its reset 0.
+        //   * vstvec's MODE field is WARL with the same reserved-encoding rule
+        //     as stvec.
+        //   * hip is the writable alias of hvip's VSSIP: a hip write updates
+        //     hvip, never a separate hip storage.
+        `ifdef MOSAIC_CSR_HAS_H
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATUS:
+`ifdef MOSAIC_CSR_MUTANT_HSTATUS_NO_MASK
+            // NEGATIVE CONTROL (CASE=hypervisor.csr_block): the hstatus write
+            // drops the generated field mask, so a value whose bits the table
+            // declares read-only (VSXL, VGEIN, VSBE) lands in the register. The
+            // case's hstatus WARL check names the read-back.
+            hstatus_d = csr_op_result;
+`else
+            hstatus_d = (hstatus_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HSTATUS)
+                      | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HSTATUS);
+`endif
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HEDELEG:
+`ifdef MOSAIC_CSR_MUTANT_HEDELEG_MASK
+            // NEGATIVE CONTROL (CASE=hypervisor.csr_block): the hedeleg write
+            // mask is dropped, so the bits the specification requires to be
+            // writable (1..8,12,13,15) stay read-only zero. The case's hedeleg
+            // writability check names it.
+            hedeleg_d = hedeleg_q;
+`else
+            hedeleg_d = (hedeleg_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HEDELEG)
+                      | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HEDELEG);
+`endif
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIDELEG:
+            hideleg_d = (hideleg_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HIDELEG)
+                      | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HIDELEG);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIE:
+            hie_d = (hie_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HIE)
+                  | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HIE);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HCOUNTEREN:
+            hcounteren_d = (hcounteren_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HCOUNTEREN)
+                         | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HCOUNTEREN);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTVAL:
+            htval_d = (htval_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HTVAL)
+                    | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HTVAL);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTINST:
+            htinst_d = (htinst_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HTINST)
+                     | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HTINST);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGATP:
+`ifdef MOSAIC_CSR_MUTANT_HGATP_MODES
+            // NEGATIVE CONTROL (CASE=hypervisor.csr_block): hgatp is made a
+            // plain writable register, so a write of Sv39x4 (MODE=8) reads back
+            // as a translation mode the machine cannot execute -- the "accepts
+            // hgatp writes and ignores them" defect the case rejects.
+            hgatp_d = csr_op_result;
+`else
+            hgatp_d = (hgatp_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP)
+                    | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP);
+`endif
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HVIP:
+            hvip_d = (hvip_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HVIP)
+                   | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HVIP);
+`ifdef MOSAIC_CSR_MUTANT_HIP_NO_ALIAS
+          // NEGATIVE CONTROL (CASE=hypervisor.csr_block): hip.VSSIP stops being
+          // the alias of hvip.VSSIP -- the write is dropped, so a `csrw hvip`
+          // that sets VSSIP is not visible in hip and the case's alias check
+          // names it.
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIP: ;
+`else
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIP:
+            hvip_d = (hvip_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HIP)
+                   | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HIP);
+`endif
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSTATUS:
+            vsstatus_d = (vsstatus_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSSTATUS)
+                       | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSSTATUS);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIE:
+            vsie_d = (vsie_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSIE)
+                   | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSIE);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIP:
+            vsip_d = (vsip_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSIP)
+                   | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSIP);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVEC:
+            vstvec_d = {csr_op_result[63:2], mtvec_mode_canon(csr_op_result[1:0])};
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSCRATCH: vsscratch_d = csr_op_result;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSEPC:
+            vsepc_d = csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSEPC;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSCAUSE:   vscause_d = csr_op_result;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVAL:    vstval_d  = csr_op_result;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSATP:
+            vsatp_d = (vsatp_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSATP)
+                    | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSATP);
+        `endif
         `ifdef MOSAIC_CSR_MUTANT_CYCLE_WRITABLE
           // MUTANT: the read-only shadows write through to the counters.
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_CYCLE:    mcycle_d = csr_op_result;
@@ -1712,6 +1987,30 @@ module mosaic_csr #(
         senvcfg_q    <= mosaic_csr_pkg::MOSAIC_CSR_RESET_SENVCFG;
         scounteren_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_SCOUNTEREN;
       `endif
+      `ifdef MOSAIC_CSR_HAS_H
+        // The hypervisor block resets from its own generated values (I-093 H
+        // foundation). hgatp and vsatp reset to zero, which is Bare with no
+        // VMID/ASID/PPN: the only state they can hold, because this machine
+        // implements no translation stage for a guest.
+        hstatus_q    <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HSTATUS;
+        hedeleg_q    <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HEDELEG;
+        hideleg_q    <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HIDELEG;
+        hie_q        <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HIE;
+        hvip_q       <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HVIP;
+        hcounteren_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HCOUNTEREN;
+        htval_q      <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HTVAL;
+        htinst_q     <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HTINST;
+        hgatp_q      <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HGATP;
+        vsstatus_q   <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSSTATUS;
+        vsie_q       <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSIE;
+        vsip_q       <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSIP;
+        vstvec_q     <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSTVEC;
+        vsscratch_q  <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSSCRATCH;
+        vsepc_q      <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSEPC;
+        vscause_q    <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSCAUSE;
+        vstval_q     <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSTVAL;
+        vsatp_q      <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSATP;
+      `endif
     end else begin
       mstatus_q  <= mstatus_d;
       mie_q      <= mie_d;
@@ -1745,6 +2044,26 @@ module mosaic_csr #(
         satp_q       <= satp_d;
         senvcfg_q    <= senvcfg_d;
         scounteren_q <= scounteren_d;
+      `endif
+      `ifdef MOSAIC_CSR_HAS_H
+        hstatus_q    <= hstatus_d;
+        hedeleg_q    <= hedeleg_d;
+        hideleg_q    <= hideleg_d;
+        hie_q        <= hie_d;
+        hvip_q       <= hvip_d;
+        hcounteren_q <= hcounteren_d;
+        htval_q      <= htval_d;
+        htinst_q     <= htinst_d;
+        hgatp_q      <= hgatp_d;
+        vsstatus_q   <= vsstatus_d;
+        vsie_q       <= vsie_d;
+        vsip_q       <= vsip_d;
+        vstvec_q     <= vstvec_d;
+        vsscratch_q  <= vsscratch_d;
+        vsepc_q      <= vsepc_d;
+        vscause_q    <= vscause_d;
+        vstval_q     <= vstval_d;
+        vsatp_q      <= vsatp_d;
       `endif
       // A write supplies the value at this edge and the edge's own tick is added
       // on top, so a counter never loses a cycle to an instruction.
