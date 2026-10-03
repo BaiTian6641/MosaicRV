@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T08:52:04Z",
-  "first_mismatch": "unimplemented.op20.d.bits: expected 0x7ff8000000000000, got 0x0000000000000000",
-  "failed_checks": ["unimplemented.op20.d.bits: expected 0x7ff8000000000000, got 0x0000000000000000", "unimplemented.op20.d.fflags: expected NV, got -", "unimplemented.op31.d.bits: expected 0x7ff8000000000000, got 0x0000000000000001", "unimplemented.op31.d.fflags: expected NV, got -", "unimplemented.op20.s.bits: expected 0x000000007fc00000, got 0x0000000000000000", "unimplemented.op20.s.fflags: expected NV, got -", "unimplemented.op31.s.bits: expected 0x000000007fc00000, got 0x0000000000000000", "unimplemented.op31.s.fflags: expected NV, got NX"]
+  "timestamp": "2026-10-03T09:19:36Z",
+  "first_mismatch": "unimplemented.op34.d.bits: expected 0x7ff8000000000000, got 0x0000000000000000",
+  "failed_checks": ["unimplemented.op34.d.bits: expected 0x7ff8000000000000, got 0x0000000000000000", "unimplemented.op34.d.fflags: expected NV, got -", "unimplemented.op63.d.bits: expected 0x7ff8000000000000, got 0x0000000000000001", "unimplemented.op63.d.fflags: expected NV, got -", "unimplemented.op34.s.bits: expected 0x000000007fc00000, got 0x0000000000000000", "unimplemented.op34.s.fflags: expected NV, got -", "unimplemented.op63.s.bits: expected 0x000000007fc00000, got 0x0000000000000000", "unimplemented.op63.s.fflags: expected NV, got NX"]
 }

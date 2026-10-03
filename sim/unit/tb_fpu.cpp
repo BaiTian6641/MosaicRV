@@ -1653,9 +1653,17 @@ void PhaseUnimplemented(Harness* h, Dut* d, mosaic::Reporter* rep) {
   // fsqrt is declared absent. It must not return a plausible number: the
   // declared answer is the canonical quiet NaN with NV set, so a later
   // integration can trap on it instead of computing with it.
+  //
+  // The two unnamed values here were 20 and 31 until 2026-10-02, when Zfhmin
+  // made 20 FP_CVT_S_H (fcvt.s.h) and Zfa made 31 FP_CVTMOD (fcvtmod.w.d).
+  // Both are implemented now, so asserting they return the marker had become
+  // false -- and it failed for exactly that reason. They are replaced by 34 and
+  // 63, which are still unnamed (fp_op_e ends at 33), so this phase keeps
+  // testing what it was written to test: the default arm answers a value the
+  // package does not name with the marker rather than computing something.
   for (bool fmt : {false, true}) {
-    for (uint8_t op : {static_cast<uint8_t>(FP_SQRT), static_cast<uint8_t>(20),
-                       static_cast<uint8_t>(31)}) {
+    for (uint8_t op : {static_cast<uint8_t>(FP_SQRT), static_cast<uint8_t>(34),
+                       static_cast<uint8_t>(63)}) {
       const std::string name = "unimplemented.op" + Dec(op) + (fmt ? ".s" : ".d");
       const uint64_t a = fmt ? static_cast<uint64_t>(S_ONE) : D_ONE;
       const Issued got = d->Issue(name, op, fmt, RM_RNE, false, false, a, 0);

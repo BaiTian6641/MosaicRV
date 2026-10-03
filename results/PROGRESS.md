@@ -3990,3 +3990,37 @@ mid-edit reported 90 PASS / 14 FAIL — and the failures were almost all *build*
 because the lane was changing the FP unit and the control word underneath it. Re-run with the tree
 consistent, `core.corpus_sweep` passes and the sweep is repeated. **A sweep is only evidence about a fixed
 tree**; a sweep run across a moving one measures the editor.
+
+---
+
+## 2026-10-02 — the clean p1 sweep: 103 PASS, 1 FAIL, and what the failure is
+
+Re-run with the tree consistent, after the FP work landed: **103 PASS, 1 FAIL**. The earlier 90/14 sweep was
+discarded rather than recorded as a regression, because its failures were almost all *build* failures taken
+while a lane was mid-edit — a sweep is only evidence about a fixed tree.
+
+**The one failure is `fp.operation_matrix` (I-049), and it is the interesting kind.** Its `unimplemented`
+phase asserted that the ops `{FP_SQRT, 20, 31}` return the canonical-NaN marker with NV, because the FPU's
+contract is that an op the package does not name is answered with a marker rather than a plausible number.
+**Today's work made 20 and 31 named ops** — 20 is `FP_CVT_S_H` (`fcvt.s.h`, from Zfhmin) and 31 is
+`FP_CVTMOD` (`fcvtmod.w.d`, from Zfa) — so the assertion had become false for the ordinary reason: the
+encodings are no longer absent.
+
+That much is a stale expectation. **What is not yet explained is why the replacement values also fail.** I
+changed the list to `{FP_SQRT, 34, 63}` — still unnamed, since `fp_op_e` ends at 33 — and the phase still
+fails, now on 34 and 63:
+
+```
+CHECK FAILED: unimplemented.op34.s.fflags: expected NV, got -
+CHECK FAILED: unimplemented.op63.s.bits:   expected 0x000000007fc00000, got 0x0000000000000000
+CHECK FAILED: unimplemented.op63.s.fflags: expected NV, got NX
+```
+
+Two things were verified before handing it on, so the next reader does not repeat them: the dispatch has
+`default: op_res = fp_unimplemented(req_fmt_i);` (`mosaic_fpu.sv` ~1894–1896), and `fp_unimplemented` sets
+`bits = fp_canon_nan(fmt)` with `nv = 1'b1` (~1872–1880). So the default arm looks right, and the failure is
+somewhere between the driver and that arm — op34 returns the right *bits* but no NV, op63 returns neither,
+which is not the shape of a single missing default.
+
+**It is with the FP lane, with the instruction not to delete the phase to make the sweep green.** That phase
+is the only thing asserting the marker contract, and losing it would be a worse outcome than the failure.
