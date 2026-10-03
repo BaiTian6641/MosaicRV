@@ -4506,3 +4506,31 @@ that traps them** — and here the TVM intercept means the mode that must trap d
 mention it; the CSR block exists, the guest physical address space does not. The seven Sha sub-items
 (`Ssstateen`, `Shcounterenw`, `Shvstvala`, `Shtvala`, `Shvstvecd`, `Shvsatpa`, `Shgatpa`) remain open, and
 `Ssstateen` in particular is closely tied to what just landed.
+
+---
+
+## 2026-10-02 — Sha sub-items: three done, and three gated on the translation card
+
+**Done and verified**: `Ssstateen`, `Shcounterenw`, `Shvstvecd`. The controls went from seven to
+**thirteen** (verified here: all exit 1 naming their check on the first mismatch), and
+`hypervisor.csr_block` PASSES from a deleted build directory.
+
+**`Ssstateen` is the substantial one**: twelve CSRs (`mstateen0-3`, `sstateen0-3`, `hstateen0-3`) in a new
+`config/csr/stateen.json` with `spec_clause` on every row, sourced from **the RVA23 profile at a pinned
+commit** and the ISA manual at another. Its rules are the interesting part and they are all implemented and
+controlled: the WARL masks (only ENVCFG and SE0 writable in `mstateen0`, only bit 63 in the rest, and
+`sstateen*` entirely RO-0 because the C/FCSR/JVT state does not exist), the **lower-privilege read-only-zero
+rule** (`mstateen` gates `hstateen`), and the gates themselves — `mstateen0.ENVCFG` gating `senvcfg`,
+`mstateen0.SE0` gating `sstateen0`/`hstateen0`. Three controls break each rule separately, and the case
+checks the **dynamic** behaviour too: clearing `mstateen0.ENVCFG` makes `hstateen0` bit 62 read 0 *and*
+drops a write to it.
+
+**Three of the seven cannot be done yet, and the reason is structural rather than a budget.** The lane's
+statement: **`Shvstvala` requires traps into VS-mode (V=1), which this machine does not implement**, and
+`Shvsatpa`/`Shgatpa` are mode-parity rules for the two-stage translation. `Shtvala` is implemented and
+controlled for the traps that exist here, but its faulting-guest-physical-address clause is not exercisable
+for the same reason. So **the seven Sha sub-items split cleanly into "needs VS-mode/translation" and
+"doesn't"**, and that split is now recorded instead of being discovered again by the next lane.
+
+**Nothing half-wired was left behind**, and `Shvsatpa`/`Shgatpa` were not started rather than half-done —
+the same discipline that made Svinval and Zvfhmin clean cards instead of repair jobs.

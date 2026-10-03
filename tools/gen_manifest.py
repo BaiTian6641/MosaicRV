@@ -890,6 +890,13 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
     # compiles the whole block out rather than referencing an undeclared constant.
     if "H" in modes_list:
         add("`define MOSAIC_CSR_HAS_H")
+    # Ssstateen (the RVA23 named extension, provided with Smstateen's machine
+    # level): a profile whose tables declare the state-enable CSRs gets the
+    # decode, the registers and the gates; one that does not compiles the whole
+    # block out, so an undeclared stateen address stays an illegal instruction
+    # instead of becoming silently readable.
+    if any(csr["name"].startswith(("mstateen", "sstateen", "hstateen")) for csr in csrs):
+        add("`define MOSAIC_CSR_HAS_STATEEN")
     # Same compile-out rule for the Zihpm counter shadows: a profile whose
     # tables declare no hpmcounter row has no MOSAIC_CSR_HPM_FIRST/LAST to name,
     # and the CSR file must not name a constant this package does not declare.

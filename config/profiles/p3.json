@@ -56,7 +56,8 @@
     "csr/mode_su.json",
     "csr/vector.json",
     "csr/hypervisor.json",
-    "csr/rva23_s.json"
+    "csr/rva23_s.json",
+    "csr/stateen.json"
   ],
   "memory_map_file": "memory/p3.json",
   "geometry_file": "geometry/p3.json",

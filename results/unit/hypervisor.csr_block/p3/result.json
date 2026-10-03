@@ -2,7 +2,7 @@
   "schema_version": 1,
   "case": "hypervisor.csr_block",
   "verdict": "PASS",
-  "detail": "H CSR block holds: 21 H/VS CSRs, 201 cycles, every access and WARL rule checked",
+  "detail": "H CSR block holds: 21 H/VS CSRs, Ssstateen (mstateen0-3, sstateen0-3, hstateen0-3 with their WARL and gates), Shcounterenw on hcounteren, Shvstvecd on vstvec and the Shtvala htval trap write, 292 cycles, every access and WARL rule checked",
   "seed": 1,
   "max_cycles": 200000,
   "checks": 1,
@@ -10,6 +10,6 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T14:05:23Z",
+  "timestamp": "2026-10-03T14:36:12Z",
   "first_mismatch": ""
 }

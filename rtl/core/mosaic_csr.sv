@@ -609,6 +609,43 @@ module mosaic_csr #(
     assign hip_view = hvip_q & 64'h0000_0000_0000_0444;
   `endif
 
+  // ------------------------------------- the state-enable block (Ssstateen)
+  //
+  // mstateen0..3, sstateen0..3 and hstateen0..3 from config/csr/stateen.json.
+  // The registers are storage for the few writable bits that gate state this
+  // machine implements: mstateen0.ENVCFG (bit 62) gates senvcfg, and bit 63 of
+  // each mstateen (mstateen0's bit 63 is SE0) gates the matching sstateen and
+  // hstateen CSRs. Every other standard bit controls state the hart does not
+  // implement and is read-only zero, so only these six registers need storage;
+  // sstateen0..3 are 32-bit read-only-zero registers whose read view is the
+  // read mux's `default` and whose access is still gated.
+  //
+  // norm:mstateen_lower_priv_roz (smstateen.adoc L141-L143) makes every hstateen
+  // bit read-only zero while the matching mstateen bit is zero, so the read view
+  // of hstateenN is hstateenN_q & mstateenN_q and its write operand is masked
+  // the same way. mstateen resets to zero (norm:mstateen_zero_initialization
+  // L153), so hstateen is unreadable and unwritable until machine software sets
+  // the matching mstateen bit -- which is the order the usage note (L319-L330)
+  // describes.
+  `ifdef MOSAIC_CSR_HAS_STATEEN
+    logic [63:0] mstateen0_q, mstateen0_d;
+    logic [63:0] mstateen1_q, mstateen1_d;
+    logic [63:0] mstateen2_q, mstateen2_d;
+    logic [63:0] mstateen3_q, mstateen3_d;
+    logic [63:0] hstateen0_q, hstateen0_d;
+    logic [63:0] hstateen1_q, hstateen1_d;
+    logic [63:0] hstateen2_q, hstateen2_d;
+    logic [63:0] hstateen3_q, hstateen3_d;
+
+    // The hstateen read views: a bit whose mstateen counterpart is zero reads
+    // back zero, per norm:mstateen_lower_priv_roz.
+    logic [63:0] hstateen0_view, hstateen1_view, hstateen2_view, hstateen3_view;
+    assign hstateen0_view = hstateen0_q & mstateen0_q;
+    assign hstateen1_view = hstateen1_q & mstateen1_q;
+    assign hstateen2_view = hstateen2_q & mstateen2_q;
+    assign hstateen3_view = hstateen3_q & mstateen3_q;
+  `endif
+
   // The architectural privilege mode. Two bits, with the encoding the
   // specification uses in mstatus.MPP/SPP: 0 = U, 1 = S, 3 = M.
   logic [1:0]  priv_q;
@@ -759,6 +796,28 @@ module mosaic_csr #(
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSCAUSE:    begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSCAUSE; end
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVAL:     begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSTVAL; end
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSATP:      begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_VSATP; end
+        default: ;
+      endcase
+    `endif
+
+    // The state-enable block (config/csr/stateen.json, Ssstateen). The addresses
+    // exist only in a profile that declares them: a profile without the table
+    // compiles this arm out and every stateen address stays the first table's
+    // `default` -- an illegal instruction, not a silently readable zero.
+    `ifdef MOSAIC_CSR_HAS_STATEEN
+      case (csr_addr_i)
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN0: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MSTATEEN0; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN1: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MSTATEEN1; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN2: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MSTATEEN2; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN3: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MSTATEEN3; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN0: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_SSTATEEN0; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN1: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_SSTATEEN1; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN2: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_SSTATEEN2; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN3: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_SSTATEEN3; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN0: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HSTATEEN0; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN1: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HSTATEEN1; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN2: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HSTATEEN2; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN3: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_HSTATEEN3; end
         default: ;
       endcase
     `endif
@@ -970,21 +1029,82 @@ module mosaic_csr #(
     assign stimecmp_priv_illegal = 1'b0;
   `endif
 
+  // Ssstateen (config/csr/stateen.json). A stateen CSR at a level gates access
+  // to the state it names for every mode *below* it, and not at its own level
+  // (smstateen.adoc norm:stateen_op L86-L87). In this machine that is two
+  // observable rules, both from a mode below M:
+  //
+  //   * mstateen0.ENVCFG (bit 62) gates the senvcfg CSR
+  //     (norm:mstateen0_envcfg_op L273-L275, which names senvcfg among the
+  //     registers the bit controls), so an HS-mode access to senvcfg raises
+  //     illegal instruction until machine software sets the bit;
+  //   * bit 63 of mstateenN gates the matching sstateenN and hstateenN CSRs
+  //     (norm:mstateen_bit_63_op L162-L165; bit 63 of mstateen0 is SE0, whose
+  //     own rule names hstateen0 and sstateen0 at L269-L271).
+  //
+  // hstateen's own ENVCFG/SE0 gates would apply to VS/VU execution, which this
+  // machine does not implement, so no term is written for them: the registers
+  // exist and their WARL is checked, and the gate has nothing here to gate.
+  // The term is a separate illegal condition rather than a narrowing of the
+  // decode so that a stateen address stays *implemented* -- a read that the
+  // gate refuses must be an illegal instruction, not an unimplemented address.
+  logic stateen_illegal;
+
+  `ifdef MOSAIC_CSR_HAS_STATEEN
+    logic stateen_envcfg_gate_c;
+    logic stateen_se_gate_c;
+    `ifdef MOSAIC_CSR_MUTANT_STATEEN_NO_ENVCFG_GATE
+      // NEGATIVE CONTROL (CASE=hypervisor.csr_block, Ssstateen): mstateen0.ENVCFG
+      // no longer gates senvcfg, so an HS-mode access succeeds while the bit is
+      // clear. The case's "senvcfg is gated" check names it.
+      assign stateen_envcfg_gate_c = 1'b0;
+    `else
+      assign stateen_envcfg_gate_c =
+          (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_SENVCFG) &&
+          (priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M) && ~mstateen0_q[62];
+    `endif
+    `ifdef MOSAIC_CSR_MUTANT_STATEEN_NO_SE_GATE
+      // NEGATIVE CONTROL (CASE=hypervisor.csr_block, Ssstateen): the SE0/bit-63
+      // gates on the stateen CSRs themselves are removed, so an HS-mode access
+      // to sstateen0/hstateen0 succeeds while mstateen0.SE0 is clear. The case's
+      // "a stateen CSR is gated by its mstateen bit" check names it.
+      assign stateen_se_gate_c = 1'b0;
+    `else
+      assign stateen_se_gate_c =
+          (((csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN0) ||
+            (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN0)) &&
+           (priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M) && ~mstateen0_q[63]) ||
+          (((csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN1) ||
+            (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN1)) &&
+           (priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M) && ~mstateen1_q[63]) ||
+          (((csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN2) ||
+            (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN2)) &&
+           (priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M) && ~mstateen2_q[63]) ||
+          (((csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN3) ||
+            (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN3)) &&
+           (priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M) && ~mstateen3_q[63]);
+    `endif
+    assign stateen_illegal = stateen_envcfg_gate_c | stateen_se_gate_c;
+  `else
+    assign stateen_illegal = 1'b0;
+  `endif
+
   assign csr_priv_ok_r = (csr_priv_eff >= csr_min_priv_r);
   assign csr_priv_ok_w = (csr_priv_eff >= csr_min_priv_w);
 
   assign csr_illegal_o    = ~addr_impl | ~csr_priv_ok_r | ~csr_counter_ok |
-                            satp_tvm_illegal | hgatp_tvm_illegal | stimecmp_priv_illegal;
+                            satp_tvm_illegal | hgatp_tvm_illegal | stimecmp_priv_illegal |
+                            stateen_illegal;
   assign csr_wr_illegal_o = csr_we_i & (~addr_impl | ~wr_legal | ~csr_priv_ok_r |
                                         ~csr_priv_ok_w | ~csr_counter_ok |
                                         satp_tvm_illegal | hgatp_tvm_illegal |
-                                        stimecmp_priv_illegal);
+                                        stimecmp_priv_illegal | stateen_illegal);
 
   // A write that is accepted by the ports and not pre-empted by the boundary.
   // The trap/mret terms are what make a trap outrank a retiring CSR instruction.
   logic wr_accept;
   assign wr_accept = csr_we_i & addr_impl & wr_legal & ~trap_valid_i & ~mret_valid_i &
-                     ~sret_valid_i;
+                     ~sret_valid_i & ~stateen_illegal;
 
   // The two boundary events cannot both be true at one architectural boundary.
   // The hardware resolves a simultaneous request in favour of the trap (below);
@@ -1094,6 +1214,29 @@ module mosaic_csr #(
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSCAUSE:    csr_rdata_stored = vscause_q;
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVAL:     csr_rdata_stored = vstval_q;
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSATP:      csr_rdata_stored = vsatp_q;
+        default: ;
+      endcase
+    `endif
+
+    // The state-enable block (Ssstateen). The hstateen reads are masked by the
+    // matching mstateen register: norm:mstateen_lower_priv_roz makes a bit whose
+    // mstateen counterpart is zero read back as zero. sstateen0..3 have no
+    // storage (every bit is read-only zero) and read the `default` zero, which
+    // is the register's whole content.
+    `ifdef MOSAIC_CSR_HAS_STATEEN
+      case (csr_addr_i)
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN0: csr_rdata_stored = mstateen0_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN1: csr_rdata_stored = mstateen1_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN2: csr_rdata_stored = mstateen2_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN3: csr_rdata_stored = mstateen3_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN0: csr_rdata_stored = hstateen0_view;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN1: csr_rdata_stored = hstateen1_view;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN2: csr_rdata_stored = hstateen2_view;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN3: csr_rdata_stored = hstateen3_view;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN0: csr_rdata_stored = 64'd0;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN1: csr_rdata_stored = 64'd0;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN2: csr_rdata_stored = 64'd0;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN3: csr_rdata_stored = 64'd0;
         default: ;
       endcase
     `endif
@@ -1474,6 +1617,16 @@ module mosaic_csr #(
       vstval_d     = vstval_q;
       vsatp_d      = vsatp_q;
     `endif
+    `ifdef MOSAIC_CSR_HAS_STATEEN
+      mstateen0_d = mstateen0_q;
+      mstateen1_d = mstateen1_q;
+      mstateen2_d = mstateen2_q;
+      mstateen3_d = mstateen3_q;
+      hstateen0_d = hstateen0_q;
+      hstateen1_d = hstateen1_q;
+      hstateen2_d = hstateen2_q;
+      hstateen3_d = hstateen3_q;
+    `endif
     priv_d     = priv_q;
 
     if (trap_valid_i) begin
@@ -1497,6 +1650,23 @@ module mosaic_csr #(
         sepc_d    = trap_epc_i & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SEPC;
         scause_d  = trap_cause_i;
         stval_d   = trap_tval_i;
+`ifdef MOSAIC_CSR_HAS_H
+`ifndef MOSAIC_CSR_MUTANT_HTVAL_NO_TRAP_WRITE
+        // A trap into HS-mode writes htval alongside stval: src/hypervisor.tex
+        // L1032-L1034 "When a trap is taken into HS-mode, htval is written with
+        // additional exception-specific information, alongside stval" and
+        // L1053-L1057 "When a guest-page-fault trap is taken into HS-mode, htval
+        // is written with either zero or the guest physical address that
+        // faulted, shifted right by 2 bits. For other traps, htval is set to
+        // zero." This block takes no guest-page fault (it has no two-stage
+        // translation), so every HS-mode trap takes the "other traps" arm and
+        // htval is written zero; the write itself is the rule, and a stale
+        // software value must not survive a trap. This is the write RVA23S64's
+        // Shtvala depends on (src/priv/shtvala.adoc); the faulting-GPA clause
+        // needs a guest-page fault this machine cannot take.
+        htval_d   = 64'd0;
+`endif
+`endif
         priv_d    = mosaic_csr_pkg::MOSAIC_PRIV_S;
       end else
       `endif
@@ -1733,8 +1903,18 @@ module mosaic_csr #(
             hie_d = (hie_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HIE)
                   | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HIE);
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_HCOUNTEREN:
+`ifdef MOSAIC_CSR_MUTANT_HCOUNTEREN_NO_HPM_BITS
+            // NEGATIVE CONTROL (CASE=hypervisor.csr_block, Shcounterenw): the
+            // HPMn bits are dropped from the write mask, so the bits that must
+            // be writable for the implemented hpmcounter3..7 are read-only zero.
+            // The case's hcounteren Shcounterenw check names it.
+            hcounteren_d = (hcounteren_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HCOUNTEREN)
+                         | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HCOUNTEREN
+                            & ~64'h0000_0000_0000_00f8);
+`else
             hcounteren_d = (hcounteren_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HCOUNTEREN)
                          | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HCOUNTEREN);
+`endif
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTVAL:
             htval_d = (htval_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HTVAL)
                     | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HTVAL);
@@ -1776,7 +1956,17 @@ module mosaic_csr #(
             vsip_d = (vsip_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSIP)
                    | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSIP);
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVEC:
+`ifdef MOSAIC_CSR_MUTANT_VSTVEC_NO_DIRECT
+            // NEGATIVE CONTROL (CASE=hypervisor.csr_block, Shvstvecd): MODE=0
+            // (Direct) is forced to Vectored while every other encoding keeps its
+            // own canonical form, so the reserved-encoding check still passes and
+            // only the "MODE can hold Direct" check fails. This is the defect
+            // Shvstvecd forbids: vstvec.MODE not capable of holding 0.
+            vstvec_d = {csr_op_result[63:2],
+                        (csr_op_result[1:0] == 2'b00) ? 2'b01 : mtvec_mode_canon(csr_op_result[1:0])};
+`else
             vstvec_d = {csr_op_result[63:2], mtvec_mode_canon(csr_op_result[1:0])};
+`endif
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSCRATCH: vsscratch_d = csr_op_result;
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSEPC:
             vsepc_d = csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSEPC;
@@ -1785,6 +1975,50 @@ module mosaic_csr #(
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSATP:
             vsatp_d = (vsatp_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSATP)
                     | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSATP);
+        `endif
+        // The state-enable block (config/csr/stateen.json, Ssstateen). mstateenN
+        // is the ordinary masked merge over the generated mask (mstateen0: bits
+        // 62 ENVCFG and 63 SE0; mstateen1..3: bit 63). hstateenN's operand is
+        // masked by the matching mstateen register as well as by its own mask,
+        // because norm:mstateen_lower_priv_roz makes an hstateen bit read-only
+        // zero while the mstateen bit is zero, so a write to such a bit must not
+        // be stored and later become visible. sstateen0..3 have a zero mask
+        // (every bit is read-only zero), so the write case has no arm for them
+        // and an accepted write leaves them at zero -- which is their whole
+        // legal value set.
+        `ifdef MOSAIC_CSR_HAS_STATEEN
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN0:
+`ifdef MOSAIC_CSR_MUTANT_MSTATEEN_NO_WARL
+            // NEGATIVE CONTROL (CASE=hypervisor.csr_block, Ssstateen): mstateen0
+            // becomes a plain writable register, so a write of the read-only
+            // low bits sticks and the register reports state-enable bits that
+            // gate nothing. The case's mstateen0 WARL check names it.
+            mstateen0_d = csr_op_result;
+`else
+            mstateen0_d = (mstateen0_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATEEN0)
+                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATEEN0);
+`endif
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN1:
+            mstateen1_d = (mstateen1_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATEEN1)
+                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATEEN1);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN2:
+            mstateen2_d = (mstateen2_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATEEN2)
+                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATEEN2);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN3:
+            mstateen3_d = (mstateen3_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATEEN3)
+                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATEEN3);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN0:
+            hstateen0_d = (hstateen0_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HSTATEEN0)
+                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HSTATEEN0 & mstateen0_q);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN1:
+            hstateen1_d = (hstateen1_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HSTATEEN1)
+                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HSTATEEN1 & mstateen1_q);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN2:
+            hstateen2_d = (hstateen2_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HSTATEEN2)
+                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HSTATEEN2 & mstateen2_q);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN3:
+            hstateen3_d = (hstateen3_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HSTATEEN3)
+                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HSTATEEN3 & mstateen3_q);
         `endif
         `ifdef MOSAIC_CSR_MUTANT_CYCLE_WRITABLE
           // MUTANT: the read-only shadows write through to the counters.
@@ -2011,6 +2245,19 @@ module mosaic_csr #(
         vstval_q     <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSTVAL;
         vsatp_q      <= mosaic_csr_pkg::MOSAIC_CSR_RESET_VSATP;
       `endif
+      `ifdef MOSAIC_CSR_HAS_STATEEN
+        // Ssstateen resets to zero: norm:mstateen_zero_initialization L153 "On
+        // reset, all writable mstateen bits are initialized by the hardware to
+        // zeros", and the hstateen/sstateen writable bits are zero too.
+        mstateen0_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MSTATEEN0;
+        mstateen1_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MSTATEEN1;
+        mstateen2_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MSTATEEN2;
+        mstateen3_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MSTATEEN3;
+        hstateen0_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HSTATEEN0;
+        hstateen1_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HSTATEEN1;
+        hstateen2_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HSTATEEN2;
+        hstateen3_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HSTATEEN3;
+      `endif
     end else begin
       mstatus_q  <= mstatus_d;
       mie_q      <= mie_d;
@@ -2064,6 +2311,16 @@ module mosaic_csr #(
         vscause_q    <= vscause_d;
         vstval_q     <= vstval_d;
         vsatp_q      <= vsatp_d;
+      `endif
+      `ifdef MOSAIC_CSR_HAS_STATEEN
+        mstateen0_q <= mstateen0_d;
+        mstateen1_q <= mstateen1_d;
+        mstateen2_q <= mstateen2_d;
+        mstateen3_q <= mstateen3_d;
+        hstateen0_q <= hstateen0_d;
+        hstateen1_q <= hstateen1_d;
+        hstateen2_q <= hstateen2_d;
+        hstateen3_q <= hstateen3_d;
       `endif
       // A write supplies the value at this edge and the edge's own tick is added
       // on top, so a counter never loses a cycle to an instruction.

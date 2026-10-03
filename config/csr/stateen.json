@@ -1,0 +1,260 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    "p3"
+  ],
+  "comment": "Ssstateen (the RVA23S64 named extension) with Smstateen's machine level: mstateen0-3 (0x30C-0x30F), sstateen0-3 (0x10C-0x10F) and hstateen0-3 (0x60C-0x60F). The supervisor-mode (sstateen*) and hypervisor-mode (hstateen*) registers are what Ssstateen requires; mstateen* is Smstateen's machine level, and it is implemented here because the sstateen/hstateen WARL rules are defined against it (norm:mstateen_lower_priv_roz). Only a profile that loads this table has the registers: a profile whose tables do not declare them compiles the whole block out and leaves every stateen address an illegal instruction. Bits that control state this hart does not implement are read-only zero (norm:stateen_unimplemented_state_roz), so the only writable bits are the ones that gate state that exists here: mstateen0.ENVCFG (bit 62) and mstateen0.SE0 (bit 63), bit 63 of mstateen1-3 (which gate the matching sstateen/hstateen CSRs), and the same bits of hstateen0-3. sstateen0-3 are 32-bit registers and every bit is read-only zero: the C, FCSR and JVT bits they could carry control custom state, Zfinx's fcsr and Zcmt's jvt, none of which this machine implements (and while misa.F=1 the FCSR bit is read-only zero by norm:mstateen0_fcsr_roz). hstateen0-3 have the same encoding as mstateen0-3 but control access from a virtual machine; this machine implements no VS/VU execution, so their gate has no observable effect, but the registers are required by Ssstateen and their WARL is checked. The RV32 upper-half CSRs (mstateen0h-3h 0x31C-0x31F, hstateen0h-3h 0x61C-0x61F) do not exist at HSXLEN=64 and are declared absent.",
+  "modes": [
+    {
+      "mode": "M",
+      "csrs": [
+        {
+          "name": "mstateen0",
+          "role": "state-enable",
+          "address": 780,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "61:0"
+          ],
+          "writable_fields": [
+            "62",
+            "63"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L52-L54 'For RV64 harts, this extension adds four new 64-bit CSRs at machine level: mstateen0 (Machine State Enable 0), mstateen1, mstateen2, and mstateen3.' L273-L275 'The ENVCFG bit in mstateen0 controls access to the henvcfg, henvcfgh, and the senvcfg CSRs.' L269-L271 'The SE0 bit in mstateen0 controls access to the hstateen0, hstateen0h, and the sstateen0 CSRs.' L162-L165 bit 63 of each mstateen CSR 'is defined to control access to the matching sstateen and hstateen CSRs'; for mstateen0 that bit is SE0 itself (the figure's bit 63, L185-L238). L178-L181 'Bit 63 of each mstateen CSR may be read-only zero only if the hypervisor extension is not implemented and the matching supervisor-level sstateen CSR is all read-only zeros'; H is implemented here, so bit 63 must be writable. L153 'On reset, all writable mstateen bits are initialized by the hardware to zeros.' ENVCFG and SE0 are writable because the state they gate -- senvcfg, and the hstateen/sstateen CSRs -- exists in this machine; the remaining standard bits (C, FCSR, JVT, CTR, SRMCFG, P1P13, CONTEXT, IMSIC, AIA, CSRIND) control state this hart does not implement and are read-only zero per L138-L140.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        },
+        {
+          "name": "mstateen1",
+          "role": "state-enable",
+          "address": 781,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "62:0"
+          ],
+          "writable_fields": [
+            "63"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L58 'mstateen1'; L162-L165 'For each mstateen CSR, bit 63 is defined to control access to the matching sstateen and hstateen CSRs ... bit 63 of mstateen1 controls access to sstateen1 and hstateen1; etc.' No other bit of mstateen1 has a defined meaning yet, and L138-L140 makes every reserved bit read-only zero; L178-L181 requires bit 63 writable because H is implemented. L153 resets every writable bit to zero.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        },
+        {
+          "name": "mstateen2",
+          "role": "state-enable",
+          "address": 782,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "62:0"
+          ],
+          "writable_fields": [
+            "63"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L58 'mstateen2'; L162-L165 bit 63 controls access to the matching sstateen2 and hstateen2. No other bit is defined; reserved bits are read-only zero (L138-L140) and bit 63 is writable because H is implemented (L178-L181). L153 resets the writable bits to zero.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        },
+        {
+          "name": "mstateen3",
+          "role": "state-enable",
+          "address": 783,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "62:0"
+          ],
+          "writable_fields": [
+            "63"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L58 'mstateen3'; L162-L165 bit 63 controls access to the matching sstateen3 and hstateen3. No other bit is defined; reserved bits are read-only zero (L138-L140) and bit 63 is writable because H is implemented (L178-L181). L153 resets the writable bits to zero.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        }
+      ]
+    },
+    {
+      "mode": "S",
+      "csrs": [
+        {
+          "name": "sstateen0",
+          "role": "state-enable",
+          "address": 268,
+          "width": 32,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "31:0"
+          ],
+          "writable_fields": [],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L56-L59 'If supervisor mode is implemented, another four CSRs are defined at supervisor level: sstateen0, sstateen1, sstateen2, and sstateen3.' L110-L112 'Each bit of a supervisor-level sstateen CSR controls user-level access (from U-mode or VU-mode) to an extension's state.' The sstateen0 figure (L227-L238) defines only C (bit 0), FCSR (bit 1) and JVT (bit 2) and draws bits 31:3 as WPRI. All three control state this machine does not implement: no custom state is defined anywhere in its tables ('the machine defines no custom CSR in any band', config/csr/hypervisor.json), Zcmt's jvt does not exist, and while misa.F=1 the FCSR bit 'is read-only zero (and hence read-only zero in hstateen0 and sstateen0 too)' (L253-L257 norm:mstateen0_fcsr_roz). Every bit is therefore read-only zero by L138-L140, and because every bit of the matching mstateen0 low half is read-only zero, norm:mstateen_lower_priv_roz (L141-L143) forbids any of them being read-only one. The register is still provided, as Ssstateen requires.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        },
+        {
+          "name": "sstateen1",
+          "role": "state-enable",
+          "address": 269,
+          "width": 32,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "31:0"
+          ],
+          "writable_fields": [],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L59 'sstateen1'; no bit of sstateen1 has a defined meaning yet, so every bit is read-only zero by L138-L140, and L141-L143 forbids read-only ones because the matching mstateen1 low half is read-only zero. The register is provided because Ssstateen requires it.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        },
+        {
+          "name": "sstateen2",
+          "role": "state-enable",
+          "address": 270,
+          "width": 32,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "31:0"
+          ],
+          "writable_fields": [],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L59 'sstateen2'; no bit of sstateen2 has a defined meaning yet, so every bit is read-only zero by L138-L140, and L141-L143 forbids read-only ones because the matching mstateen2 low half is read-only zero. The register is provided because Ssstateen requires it.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        },
+        {
+          "name": "sstateen3",
+          "role": "state-enable",
+          "address": 271,
+          "width": 32,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "31:0"
+          ],
+          "writable_fields": [],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L59 'sstateen3'; no bit of sstateen3 has a defined meaning yet, so every bit is read-only zero by L138-L140, and L141-L143 forbids read-only ones because the matching mstateen3 low half is read-only zero. The register is provided because Ssstateen requires it.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        }
+      ]
+    },
+    {
+      "mode": "H",
+      "csrs": [
+        {
+          "name": "hstateen0",
+          "role": "state-enable",
+          "address": 1548,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "61:0"
+          ],
+          "writable_fields": [
+            "62",
+            "63"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L61-L64 'And if the hypervisor extension is implemented, another set of CSRs is added: hstateen0, hstateen1, hstateen2, and hstateen3.' L129-L131 norm:hstateen_encoding 'With the hypervisor extension, the hstateen CSRs have identical encodings to the mstateen CSRs, except controlling accesses for a virtual machine (from VS and VU modes).' The hstateen0 figure (L197-L226) keeps ENVCFG (bit 62) and SE0 (bit 63) and draws the positions mstateen0 uses for P1P13/SRMCFG as WPRI. L273-L275 in hstateen0, ENVCFG controls access to senvcfg; L269-L271 SE0 controls access to sstateen0. L182-L183 norm:hstateen_bit_63_writable 'Bit 63 of each hstateen CSR is always writable (not read-only).' norm:mstateen_lower_priv_roz (L141-L143) additionally makes every hstateen bit read-only zero whenever the matching mstateen bit is zero, so this file declares bits 62 and 63 writable and the RTL masks the read view and the write operand by the matching mstateen register. This machine has no VS/VU execution, so these bits gate nothing observable; the register and its WARL are still provided because Ssstateen requires it.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        },
+        {
+          "name": "hstateen1",
+          "role": "state-enable",
+          "address": 1549,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "62:0"
+          ],
+          "writable_fields": [
+            "63"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L63 'hstateen1'; L165 norm:hstateen_bit_63_op bit 63 controls access to sstateen1; L182-L183 bit 63 is always writable. No other bit is defined (L138-L140 read-only zero), and every bit is additionally read-only zero while the matching mstateen1 bit is zero (L141-L143).  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        },
+        {
+          "name": "hstateen2",
+          "role": "state-enable",
+          "address": 1550,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "62:0"
+          ],
+          "writable_fields": [
+            "63"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L63 'hstateen2'; L165 bit 63 controls access to sstateen2; L182-L183 bit 63 always writable; no other defined bit (L138-L140) and the mstateen2 mask of L141-L143.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        },
+        {
+          "name": "hstateen3",
+          "role": "state-enable",
+          "address": 1551,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "62:0"
+          ],
+          "writable_fields": [
+            "63"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L63 'hstateen3'; L165 bit 63 controls access to sstateen3; L182-L183 bit 63 always writable; no other defined bit (L138-L140) and the mstateen3 mask of L141-L143.  Function: L86-L87 'The stateen registers at each level control access to state at all less-privileged levels, but not at its own level.' L138-L140 'Bits in any stateen CSR that are defined to control state that a hart doesn't implement are read-only zeros for that hart,' and L139-L140 'all reserved bits not yet given a defined meaning are also read-only zeros.' L141-L143 'For every bit in an mstateen CSR that is zero (whether read-only zero or set to zero), the same bit appears as read-only zero in the matching hstateen and sstateen CSRs.' RVA23S64 profile, riscv/riscv-profiles tag rva23-rvb23-ratified, commit 0273f3c921b6342634923f67c33bb8ca48df8138, src/rva23-profile.adoc L310-L312 '*Ssstateen* Supervisor-mode view of the state-enable extension. The supervisor-mode (sstateen0-3) and hypervisor-mode (hstateen0-3) state-enable registers must be provided.' RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/sha.adoc L7-L14: Sha 'depends on the following extensions: H, Ssstateen, Shcounterenw, Shvstvala, Shtvala, Shvstvecd, Shvsatpa, Shgatpa'."
+        }
+      ]
+    }
+  ],
+  "absent_csr_ranges": [
+    {
+      "first": 796,
+      "last": 799,
+      "reason": "mstateen0h-mstateen3h, the upper 32 bits of mstateen0-3. They exist only for RV32 (MANUAL L65-L66 'For RV32, there are CSR addresses for accessing the upper 32 bits'), and this hart is RV64/HSXLEN=64, so they are absent.",
+      "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L65-L66: 'For RV32, there are CSR addresses for accessing the upper 32 bits of corresponding machine-level and hypervisor CSRs: mstateen0h, mstateen1h, mstateen2h, mstateen3h, hstateen0h, hstateen1h, hstateen2h, and hstateen3h.' This machine is RV64, so none of the eight exists."
+    },
+    {
+      "first": 1564,
+      "last": 1567,
+      "reason": "hstateen0h-hstateen3h, the upper 32 bits of hstateen0-3; RV32 only.",
+      "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L65-L66 (the RV32 high-half list). This machine is RV64, so hstateen0h-3h do not exist."
+    },
+    {
+      "first": 908,
+      "last": 911,
+      "reason": "mstateen4-7, the possible future doubling of the state-enable CSR set noted at MANUAL L355-L370; not part of Smstateen 1.0 and not provided.",
+      "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L355-L370 'If a need is anticipated, the set of stateen CSRs could in the future be doubled by adding these: 0x38C mstateen4 ... These additional CSRs are not a definite part of the original proposal.'"
+    },
+    {
+      "first": 396,
+      "last": 399,
+      "reason": "sstateen4-7, the possible future doubling; not part of Ssstateen 1.0.",
+      "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L355-L370 (the future-doubling note, sstateen4-7 entries). Not provided."
+    },
+    {
+      "first": 1676,
+      "last": 1679,
+      "reason": "hstateen4-7, the possible future doubling; not part of Ssstateen 1.0.",
+      "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L355-L370 (the future-doubling note, hstateen4-7 entries). Not provided."
+    },
+    {
+      "first": 1692,
+      "last": 1695,
+      "reason": "hstateen4h-7h, the RV32 upper halves of the future doubling.",
+      "spec_clause": "RISC-V ISA Manual, tag riscv-isa-release-fa794b6-2026-09-02, commit fa794b679cb50da3b68c49ffd5ae7559f4fa1422, src/priv/smstateen.adoc L355-L370 (the future-doubling note, hstateen4h-7h entries). Not provided."
+    }
+  ]
+}

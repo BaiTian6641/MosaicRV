@@ -84,8 +84,22 @@ enum : uint16_t {
   kVstval   = 0x243,
   kVsip     = 0x244,
   kVsatp    = 0x280,
+  kSenvcfg  = 0x10A,
+  kSstateen0 = 0x10C,
+  kSstateen1 = 0x10D,
+  kSstateen2 = 0x10E,
+  kSstateen3 = 0x10F,
+  kMstateen0 = 0x30C,
+  kMstateen1 = 0x30D,
+  kMstateen2 = 0x30E,
+  kMstateen3 = 0x30F,
+  kHstateen0 = 0x60C,
+  kHstateen1 = 0x60D,
+  kHstateen2 = 0x60E,
+  kHstateen3 = 0x60F,
   kSstatus  = 0x100,
   kSie      = 0x104,
+  kStval    = 0x143,
   kSatp     = 0x180,
   kMstatus  = 0x300,
   kMedeleg  = 0x302,
@@ -109,6 +123,12 @@ enum : uint16_t {
   kAbsentVstimecmp = 0x24D,
   kAbsentCustomH = 0x6C0,
   kAbsentUnallocH = 0x601,
+  // Stateen addresses this RV64 hart does not declare: the RV32-only upper
+  // halves (config/csr/stateen.json declares them absent) and the possible
+  // future doubling. They must stay illegal instructions, not readable zeros.
+  kAbsentMstateen0h = 0x31C,
+  kAbsentHstateen0h = 0x61C,
+  kAbsentSstateen4 = 0x18C,
 };
 
 // Privilege encodings: mstatus.MPP/SPP use 0 = U, 1 = S, 3 = M. HS-mode is the
@@ -120,6 +140,12 @@ constexpr uint64_t kMstatusMPP = 0x0000'0000'0000'1800ull;  // bits 12:11
 constexpr uint64_t kMstatusTVM = 0x0000'0000'0010'0000ull;  // bit 20
 constexpr uint64_t kMstatusMPIE = 0x0000'0000'0000'0080ull; // bit 7
 constexpr uint64_t kMstatusSIE = 0x0000'0000'0000'0002ull;  // bit 1
+
+// Ssstateen field positions (smstateen.adoc State Enable 0 figures): bit 62 is
+// ENVCFG, which mstateen0 uses to gate senvcfg, and bit 63 is SE0, which gates
+// the matching sstateen/hstateen CSRs (and is the general "bit 63" of mstateen0).
+constexpr uint64_t kStateenEnvcfg = 0x4000'0000'0000'0000ull;  // bit 62
+constexpr uint64_t kStateenBit63  = 0x8000'0000'0000'0000ull;  // bit 63 (SE0 in stateen0)
 
 struct Stim {
   uint16_t addr = 0;
@@ -349,6 +375,7 @@ void PhaseMmodeAccess(Harness* h) {
   // from M-mode: they are not implemented at all.
   const uint16_t absent[] = {
       kAbsentUnallocH, kAbsentHenvcfg, kAbsentHcontext, kAbsentVstimecmp, kAbsentCustomH,
+      kAbsentMstateen0h, kAbsentHstateen0h, kAbsentSstateen4,
   };
   for (uint16_t addr : absent) {
     h->ReadIllegal(addr, where);
@@ -392,9 +419,23 @@ void PhaseDelegation(Harness* h) {
   // hie: the VS-level enables are writable, SGEIE is read-only zero.
   h->ExpectWrite(kHie, ~UINT64_C(0), 0x444ull, 0, where, "hie writable set");
   h->ExpectWrite(kHie, UINT64_C(1) << 12, 0x444ull, 0, where, "hie.SGEIE is read-only zero");
-  // hcounteren: the whole low 32 bits are WARL storage, the top stays zero.
-  h->ExpectWrite(kHcounteren, ~UINT64_C(0), 0xffff'ffffull, 0, where,
-                 "hcounteren is a 32-bit WARL register");
+  // Shcounterenw (RVA23S64, src/priv/shcounterenw.adoc L4-L6): "for any
+  // hpmcounter that is not read-only zero, the corresponding bit in hcounteren
+  // must be writable". This machine implements hpmcounter3..7 (I-076), so HPM3
+  // through HPM7 must be writable; CY/TM/IR (bits 0..2) gate the implemented
+  // cycle/time/instret and are writable too. The base hypervisor chapter permits
+  // "any of the bits may be read-only zero", so the bits of the read-only-zero
+  // hpmcounter8..31 are read-only zero here and the WARL set agrees with the
+  // counters that exist.
+  h->ExpectWrite(kHcounteren, ~UINT64_C(0), 0xffull, 0, where,
+                 "hcounteren Shcounterenw: the implemented counters' enables are writable");
+  const uint64_t hc = h->ReadOk(kHcounteren, where);
+  Require((hc & 0xf8ull) == 0xf8ull, where,
+          "hcounteren HPM3..HPM7 are not all writable (read " + Hex(hc) + ")");
+  // The negative direction: a bit whose hpmcounter is read-only zero cannot be
+  // set, and the write leaves the register otherwise unchanged.
+  h->ExpectWrite(kHcounteren, UINT64_C(0x100), 0xffull, 0, where,
+                 "hcounteren HPM8 is read-only zero (hpmcounter8 is unimplemented)");
 }
 
 void PhaseHgatpVsatp(Harness* h) {
@@ -483,11 +524,150 @@ void PhaseVsState(Harness* h) {
                  "vstvec reserved MODE=3 must canonicalise to Direct (0)");
   h->ExpectWrite(kVstvec, UINT64_C(0x1234) | UINT64_C(1), ~UINT64_C(0), 0, where,
                  "vstvec accepts the Vectored MODE");
+  // Shvstvecd (RVA23S64, src/priv/shvstvecd.adoc L4-L10): "vstvec.MODE must be
+  // capable of holding the value 0 (Direct). Furthermore, when vstvec.MODE=Direct,
+  // vstvec.BASE must be capable of holding any valid four-byte-aligned address."
+  // Direct mode holds: a write with MODE=0 reads back with MODE=0 and its BASE.
+  h->ExpectWrite(kVstvec, UINT64_C(0xdead'beef'0000'1230), ~UINT64_C(0), 0, where,
+                 "vstvec Shvstvecd: MODE=0 (Direct) must be holdable");
+  const uint64_t vdir = h->ReadOk(kVstvec, where);
+  Require((vdir & 0x3ull) == 0x0ull, where,
+          "vstvec Shvstvecd: MODE read back " + Hex(vdir & 0x3ull) +
+              " after a Direct-mode write");
+  // BASE holds any four-byte-aligned address: every bit of BASE (63:2) is
+  // writable, so MODE=0 with an all-ones BASE reads back all ones in BASE.
+  h->ExpectWrite(kVstvec, ~UINT64_C(0), ~UINT64_C(3), 0, where,
+                 "vstvec Shvstvecd: BASE must hold any four-byte-aligned address");
+  const uint64_t vbase = h->ReadOk(kVstvec, where);
+  Require((vbase >> 2) == (UINT64_C(0xffff'ffff'ffff'ffff) >> 2), where,
+          "vstvec Shvstvecd: BASE did not hold the all-ones four-byte-aligned address");
   // htval/htinst are writable WARL storage.
   h->ExpectWrite(kHtval, UINT64_C(0xdead'beef'cafe'babe), ~UINT64_C(0), 0, where,
                  "htval is writable WARL storage");
   h->ExpectWrite(kHtinst, UINT64_C(0x0011'2233'4455'6677), ~UINT64_C(0), 0, where,
                  "htinst is writable WARL storage");
+}
+
+void PhaseStateen(Harness* h) {
+  const std::string where = "stateen";
+  // Ssstateen provides the supervisor-mode and hypervisor-mode state-enable
+  // registers (RVA23S64 profile L310-L312: the sstateen0-3 and hstateen0-3
+  // "must be provided"); Smstateen's machine-level mstateen0-3 back the rules.
+  // At reset every writable bit is zero
+  // (smstateen.adoc norm:mstateen_zero_initialization).
+  const uint16_t all_stateen[] = {
+      kMstateen0, kMstateen1, kMstateen2, kMstateen3,
+      kSstateen0, kSstateen1, kSstateen2, kSstateen3,
+      kHstateen0, kHstateen1, kHstateen2, kHstateen3};
+  for (uint16_t addr : all_stateen) {
+    h->ExpectValue(addr, 0, where, "a stateen CSR resets to zero");
+  }
+  // mstateen0: only ENVCFG (bit 62) and SE0 (bit 63) are writable. Every other
+  // standard bit controls state this hart does not implement and is read-only
+  // zero (norm:stateen_unimplemented_state_roz / norm:stateen_reserved_roz).
+  h->ExpectWrite(kMstateen0, ~UINT64_C(0), kStateenEnvcfg | kStateenBit63, 0, where,
+                 "mstateen0 WARL: only ENVCFG and SE0 are writable");
+  h->ExpectWrite(kMstateen0, UINT64_C(0x3), kStateenEnvcfg | kStateenBit63, 0, where,
+                 "mstateen0 low bits are read-only zero");
+  // mstateen1..3: bit 63 alone, which gates the matching sstateen/hstateen.
+  for (uint16_t addr : {kMstateen1, kMstateen2, kMstateen3}) {
+    h->ExpectWrite(addr, ~UINT64_C(0), kStateenBit63, 0, where,
+                   "mstateen1..3 WARL: bit 63 only");
+  }
+  // sstateen0..3 are 32-bit registers and every bit is read-only zero: the write
+  // is accepted (the address is read/write) and canonicalises to zero.
+  for (uint16_t addr : {kSstateen0, kSstateen1, kSstateen2, kSstateen3}) {
+    h->ExpectWrite(addr, ~UINT64_C(0), 0, 0, where,
+                   "sstateen0..3 are read-only zero");
+  }
+  // M-mode reaches all of them, and reaches senvcfg whatever ENVCFG says: a
+  // stateen register gates only the levels below its own (norm:stateen_op).
+  h->ReadOk(kSenvcfg, where);
+
+  // The gate. mstateen has just been exercised, so clear every mstateen bit
+  // first: from HS-mode senvcfg is then gated by ENVCFG=0 and
+  // sstateen0/hstateen0/sstateen1 by SE0=0 / bit 63=0, and each access must
+  // raise illegal instruction (norm:mstateen0_envcfg_op, norm:mstateen0_se0_op).
+  h->Write(kMstateen0, 0);
+  h->Write(kMstateen1, 0);
+  h->Write(kMstateen2, 0);
+  h->Write(kMstateen3, 0);
+  h->EnterMode(kPrivS, 0, where);
+  Require(h->Read(kMstatus).priv == kPrivS, where, "MRET to HS failed in the stateen phase");
+  const Obs senv = h->Read(kSenvcfg);
+  Require(senv.illegal, where,
+          "Ssstateen: senvcfg is gated by mstateen0.ENVCFG and must trap while it is clear");
+  const Obs ss0 = h->Read(kSstateen0);
+  Require(ss0.illegal, where,
+          "Ssstateen: sstateen0 is gated by mstateen0.SE0 and must trap while it is clear");
+  const Obs hs0 = h->Read(kHstateen0);
+  Require(hs0.illegal, where,
+          "Ssstateen: hstateen0 is gated by mstateen0.SE0 and must trap while it is clear");
+  const Obs ss1 = h->Read(kSstateen1);
+  Require(ss1.illegal, where,
+          "Ssstateen: sstateen1 is gated by mstateen1 bit 63 and must trap while it is clear");
+  // A refused write must change nothing.
+  const Obs wsenv = h->Write(kSenvcfg, ~UINT64_C(0));
+  Require(wsenv.wr_illegal, where, "Ssstateen: a gated senvcfg write was accepted");
+
+  // Set SE0 and ENVCFG from M and confirm the same accesses now succeed.
+  h->TrapToM(where);
+  h->Write(kMstateen0, kStateenBit63 | kStateenEnvcfg);
+  h->ExpectValue(kMstateen0, kStateenBit63 | kStateenEnvcfg, where,
+                 "mstateen0 accepts SE0 and ENVCFG");
+  h->Write(kMstateen1, kStateenBit63);
+  h->EnterMode(kPrivS, 0, where);
+  h->ExpectValue(kSenvcfg, 0, where,
+                 "Ssstateen: senvcfg is reachable once ENVCFG is set");
+  h->ExpectValue(kSstateen0, 0, where,
+                 "Ssstateen: sstateen0 is reachable once SE0 is set");
+  h->ExpectValue(kHstateen0, 0, where,
+                 "Ssstateen: hstateen0 is reachable once SE0 is set");
+  h->ExpectValue(kSstateen1, 0, where,
+                 "Ssstateen: sstateen1 is reachable once mstateen1 bit 63 is set");
+  // hstateen0 mirrors mstateen0's writable bits: with ENVCFG and SE0 set, both
+  // are writable from HS (norm:hstateen_encoding, norm:hstateen_bit_63_writable).
+  h->ExpectWrite(kHstateen0, ~UINT64_C(0), kStateenEnvcfg | kStateenBit63, 0, where,
+                 "hstateen0 WARL: ENVCFG and SE0 are writable while mstateen0 allows them");
+  h->ExpectValue(kHstateen0, kStateenEnvcfg | kStateenBit63, where,
+                 "hstateen0 holds its two writable bits");
+
+  // The dynamic mask (norm:mstateen_lower_priv_roz): clear mstateen0.ENVCFG and
+  // hstateen0 bit 62 must read zero, and a write to it must not stick.
+  h->TrapToM(where);
+  h->Write(kMstateen0, kStateenBit63);
+  h->ExpectValue(kHstateen0, kStateenBit63, where,
+                 "hstateen0 bit 62 is read-only zero while mstateen0.ENVCFG is clear");
+  h->ExpectWrite(kHstateen0, ~UINT64_C(0), kStateenBit63, 0, where,
+                 "a write to hstateen0 bit 62 does not stick while mstateen0.ENVCFG is clear");
+}
+
+void PhaseTrapValues(Harness* h) {
+  const std::string where = "trapvals";
+  // A trap taken into HS-mode writes htval alongside stval (src/hypervisor.tex
+  // L1032-L1034), and "for other traps, htval is set to zero" (L1053-L1057). No
+  // guest-page fault can be taken here, so every HS-mode trap writes zero; the
+  // content of the check is that the write happens and a stale software value
+  // does not survive it. This is the write rule RVA23S64's Shtvala depends on.
+  h->Write(kMedeleg, UINT64_C(0x4));   // delegate cause 2 (illegal instruction) to S
+  h->EnterMode(kPrivS, 0, where);
+  h->ExpectWrite(kHtval, UINT64_C(0xdead'beef'cafe'babe), ~UINT64_C(0), 0, where,
+                 "htval holds the value software wrote");
+  Stim s;
+  s.trap = true;
+  s.cause = 2;
+  s.tval = 0x1234;
+  s.epc = 0x2000;
+  h->Cycle(s);
+  const Obs after = h->Read(kHtval);
+  Require(!after.illegal, where, "htval became inaccessible after the HS-mode trap");
+  Require(after.rdata == 0, where,
+          "htval Shtvala: a trap into HS-mode must write htval (read " +
+              Hex(after.rdata) + ", expected 0 without a guest-page fault)");
+  // stval is written with the trap value on the same trap. Shvstvala extends
+  // exactly this rule to vstval when V=1; vstval stays inert while V=0, which is
+  // the one Shvstvala case this block cannot take.
+  h->ExpectValue(kStval, UINT64_C(0x1234), where, "stval is written on an HS-mode trap");
 }
 
 void PhaseHsMode(Harness* h) {
@@ -640,8 +820,21 @@ int main(int argc, char** argv) {
     harness.Phase("deleg-inert");
     PhaseDelegationInert(&harness);
 
-    detail = "H CSR block holds: 21 H/VS CSRs, " + Dec(harness.cycles()) +
-             " cycles, every access and WARL rule checked";
+    // The stateen and trap-value phases run last: they exercise CSRs reached
+    // from HS-mode, and a mutant that removes the HS elevation must fail in the
+    // `hs` phase first, not here.
+    harness.Reset();
+    harness.Phase("stateen");
+    PhaseStateen(&harness);
+
+    harness.Reset();
+    harness.Phase("trapvals");
+    PhaseTrapValues(&harness);
+
+    detail = "H CSR block holds: 21 H/VS CSRs, Ssstateen (mstateen0-3, sstateen0-3, "
+             "hstateen0-3 with their WARL and gates), Shcounterenw on hcounteren, "
+             "Shvstvecd on vstvec and the Shtvala htval trap write, " +
+             Dec(harness.cycles()) + " cycles, every access and WARL rule checked";
   } catch (const Failure& f) {
     reporter.Mismatch(f.what, "contract holds", "contract violated");
     passed = false;

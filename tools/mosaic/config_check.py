@@ -111,6 +111,9 @@ CSR_ROLES = frozenset((
                            # hpmcounter read-only shadows
     "counter-event",       # mhpmevent3..7 (Sscofpmf OF/MINH/SINH/UINH)
     "counter-overflow",    # scountovf (Sscofpmf)
+    "state-enable",        # mstateen0..3, sstateen0..3, hstateen0..3 (Smstateen/
+                           # Ssstateen): one gate bit per unit of extension state,
+                           # controlled at each level for the levels below it
 ))
 
 

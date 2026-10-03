@@ -24,6 +24,15 @@ The defects mirror the ways this block can be wrong:
   * H_HS_DENIED        HS-mode can no longer reach the H/VS CSRs
   * HGATP_EXPECT_RW    a driver-side control: the checker accepts a writable hgatp
 
+and, for the Sha sub-items this case now covers:
+
+  * HCOUNTEREN_NO_HPM_BITS      the implemented counters' hcounteren enables are RO
+  * VSTVEC_NO_DIRECT            vstvec.MODE cannot hold Direct (0)
+  * MSTATEEN_NO_WARL            mstateen0's WARL mask is dropped
+  * STATEEN_NO_ENVCFG_GATE      mstateen0.ENVCFG stops gating senvcfg
+  * STATEEN_NO_SE_GATE          mstateen bit 63 stops gating sstateen/hstateen
+  * HTVAL_NO_TRAP_WRITE         a trap into HS-mode stops writing htval
+
 Usage:
     python3 tools/run_hypervisor_controls.py
     python3 tools/run_hypervisor_controls.py --only HGATP_MODES
@@ -112,6 +121,63 @@ MUTANTS = [
         "This is the mirror of MOSAIC_CSR_MUTANT_HGATP_MODES: it proves the "
         "hgatp check can fail, on the correct DUT, with the hgatp name.",
         "hgatp",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_HCOUNTEREN_NO_HPM_BITS",
+        "rtl",
+        "hcounteren's implemented-hpmcounter enables are not writable",
+        "the HPM3..HPM7 bits are dropped from the hcounteren write mask, so the "
+        "bits that must be writable for the implemented hpmcounter3..7 are "
+        "read-only zero. Shcounterenw requires them writable, and the case's "
+        "hcounteren check fails first.",
+        "hcounteren",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_VSTVEC_NO_DIRECT",
+        "rtl",
+        "vstvec.MODE cannot hold Direct (0)",
+        "a write of MODE=0 is canonicalised to Vectored while every other "
+        "encoding keeps its own canonical form, so the reserved-encoding check "
+        "still passes and only Shvstvecd's 'MODE must be capable of holding 0 "
+        "(Direct)' fails first.",
+        "vstvec",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_MSTATEEN_NO_WARL",
+        "rtl",
+        "mstateen0 loses its WARL mask",
+        "the mstateen0 write becomes a plain writable register, so the bits that "
+        "control state this hart does not implement stick instead of reading "
+        "back zero. The case's mstateen0 WARL check fails first.",
+        "mstateen0",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_STATEEN_NO_ENVCFG_GATE",
+        "rtl",
+        "mstateen0.ENVCFG stops gating senvcfg",
+        "the ENVCFG term is removed, so an HS-mode access to senvcfg succeeds "
+        "while the bit is clear. The case's 'senvcfg is gated by "
+        "mstateen0.ENVCFG' check fails first.",
+        "senvcfg",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_STATEEN_NO_SE_GATE",
+        "rtl",
+        "mstateen bit 63 stops gating the matching sstateen/hstateen CSRs",
+        "the SE0/bit-63 term is removed, so an HS-mode access to sstateen0 "
+        "succeeds while mstateen0.SE0 is clear. The case's 'sstateen0 is gated "
+        "by mstateen0.SE0' check fails first.",
+        "sstateen0",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_HTVAL_NO_TRAP_WRITE",
+        "rtl",
+        "a trap into HS-mode stops writing htval",
+        "the htval write on the HS-mode trap path is removed, so a stale "
+        "software value survives a trap. The base hypervisor rule ('for other "
+        "traps, htval is set to zero') and the write RVA23S64's Shtvala depends "
+        "on are both violated, and the case's htval check fails first.",
+        "htval",
     ),
 ]
 
