@@ -767,7 +767,11 @@ class Harness {
     dut_->clk = 0;
     dut_->rst = rst ? 1 : 0;
     dut_->req_valid = s.req_valid ? 1 : 0;
-    dut_->req_op = s.op & 0x1F;
+    // Six bits: mosaic_pkg::fp_op_e was widened from five to six by the I-093
+    // Zfhmin/Zfa slice. A five-bit mask here silently aliased op 34 onto
+    // FP_MUL and op 63 onto FP_CVTMOD, which is why the `unimplemented` phase
+    // stopped seeing the default arm's marker.
+    dut_->req_op = s.op & 0x3F;
     dut_->req_fmt = s.fmt ? 1 : 0;
     dut_->req_rm = s.rm & 0x7;
     dut_->req_iw = s.iw ? 1 : 0;

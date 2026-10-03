@@ -48,7 +48,9 @@ module mosaic_fpu_tb (
     // request
     input  logic                          req_valid,
     output logic                          req_ready,
-    input  logic [4:0]                    req_op,
+    // Six bits since the I-093 Zfhmin/Zfa slice widened mosaic_pkg::fp_op_e
+    // from five; the cast below is exact at that width.
+    input  logic [5:0]                    req_op,
     input  logic                          req_fmt,
     input  logic [2:0]                    req_rm,
     input  logic                          req_iw,

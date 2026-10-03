@@ -4024,3 +4024,40 @@ which is not the shape of a single missing default.
 
 **It is with the FP lane, with the instruction not to delete the phase to make the sweep green.** That phase
 is the only thing asserting the marker contract, and losing it would be a worse outcome than the failure.
+
+---
+
+## 2026-10-02 — the FP matrix failure resolved: a stale width mirror, and the third one today
+
+The failure was **not** in the RTL. Two stale copies of the `fp_op_e` width survived its 5→6-bit widening,
+both in the *testbench*:
+
+- `sim/tb/mosaic_fpu_tb.sv:51` declared `input logic [4:0] req_op` — truncating the op **before** the
+  `mosaic_pkg::fp_op_e'(req_op)` cast on line 91;
+- `sim/unit/tb_fpu.cpp:770` did `dut_->req_op = s.op & 0x1F`, masking it to five bits.
+
+With those in place **op 34 aliased to `FP_MUL` (2) and op 63 to `FP_CVTMOD` (31)** — which is exactly the
+two-shaped failure observed: op34 returned `FP_MUL`'s bits on a 1.0 operand with no NV, and op63 returned
+`fcvtmod`'s zero with NX. The dispatch's `default: op_res = fp_unimplemented(req_fmt_i)` and
+`fp_unimplemented`'s canonical-NaN-plus-NV were correct all along and were simply never reached. Both
+mirrors now read `[5:0]` and `& 0x3F`, and the phase edit that replaced the two now-named ops with still-
+unnamed 34/63 was kept — it preserves what the phase was written to test.
+
+**This is the third instance of the same class today**, and that is the part worth keeping. When a field
+widens, the *testbenches'* copies of its width are the stragglers:
+
+| widening | mirrors that had to be migrated |
+|---|---|
+| ALU op 4 → 5 bits (Zicond) | remote link, bring-up core, six testbenches |
+| ALU op 5 → 6 bits (B) | remote link, five testbenches incl. the decoder's total-bit constant |
+| FP op 5 → 6 bits (Zfa/Zfhmin) | the FPU wrapper port and the driver's mask — **missed, and caught by a behavioural test** |
+
+A truncating mask is **legal Verilog and legal to lint**, so no static check sees it; only a test that
+exercises a value above the old width can. Which is what happened here, and the phase that caught it is
+worth naming: the `unimplemented` marker contract doubles as an aliasing detector, because an aliased op
+answers as whatever it aliased *to* instead of with the marker. The lane swept for further `fp_op` mirrors
+and found only `mosaic_vec_fp.sv` (already widened), with lint clean at all four profiles.
+
+Verified here: `fp.operation_matrix` **PASS** from a deleted build directory (4735 operations, 4733
+completed, 2 cancelled, 56524 cycles); `fp.precise_flags_and_boxing` PASS; both FP cases PASS; all 6 FP
+controls exit 1 naming their check.
