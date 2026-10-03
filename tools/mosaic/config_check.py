@@ -1098,6 +1098,25 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             "never be dispatched" % rename["dispatch_width"],
         )
 
+    # A one-wide rename/dispatch is supported by the RTL, but the core's retire
+    # path is two wide, so a geometry that narrows allocation must keep the
+    # retire width at two explicitly: otherwise the generated MOSAIC_RETIRE_WIDTH
+    # defaults to the one-wide dispatch width and the core's two-lane retire
+    # connection does not build. Verified: a one-wide rename/dispatch with
+    # rob.commit_width=2 elaborates and passes the corpus with the same
+    # retirement stream; the same geometry without the explicit key does not
+    # build. Rejected by name so the configuration cannot derive a retire width
+    # the RTL does not implement.
+    effective_commit = rob.get("commit_width", rename["dispatch_width"])
+    if effective_commit < 2:
+        bundle.fail(
+            "geometry",
+            "rob.commit_width=%d (defaulting to rename.dispatch_width=%d) is narrower "
+            "than the core's two-wide retire path; a one-wide rename/dispatch geometry "
+            "must declare rob.commit_width=2 explicitly"
+            % (effective_commit, rename["dispatch_width"]),
+        )
+
     if "decode_width" in frontend:
         decode_width = frontend["decode_width"]
         if decode_width < 1:

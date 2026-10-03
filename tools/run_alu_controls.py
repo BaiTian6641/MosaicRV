@@ -46,6 +46,12 @@ ZICOND_CZERO_WIDTH = (
     "czero.eqz/czero.nez test only the low 32 bits of rs2, so a condition of "
     "0x1_0000_0000 reads as zero and the wrong operand is selected",
 )
+ZICOND_RESERVED_FUNCT3 = (
+    "MOSAIC_CORE_MUTANT_ZICOND_FUNCT3",
+    "the core's Zicond recognition drops the funct3 test, so funct7 0000111 "
+    "with a reserved funct3 executes as czero.eqz instead of being refused as "
+    "an illegal instruction",
+)
 
 MUTANTS_BY_CASE = {
     "alu.boundaries": [
@@ -60,6 +66,11 @@ MUTANTS_BY_CASE = {
             ZICOND_CZERO_WIDTH[0],
             ZICOND_CZERO_WIDTH[1],
             "retire 13 carries the ISA's value",
+        ),
+        (
+            ZICOND_RESERVED_FUNCT3[0],
+            ZICOND_RESERVED_FUNCT3[1],
+            "czero.* with reserved funct3 0 is refused as an illegal decode",
         ),
     ],
 }

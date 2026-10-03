@@ -9,8 +9,11 @@
 // Contract
 // --------
 //   * `op` is a `mosaic_pkg::alu_op_e` value carried as its 5-bit encoding.
-//     All eighteen encodings are decoded; there is no illegal `op`, because the
-//     field is exactly as wide as the enum.
+//     The eighteen named encodings (I-093's Zicond widened the field from four
+//     bits) are all decoded. The remaining 5-bit codes 18..31 name no operation:
+//     they fall into the `default` arm, which returns zero, and no producer can
+//     emit one -- the decoder and the core's overlays only ever assign a named
+//     `ALU_*` value. CASE=alu.boundaries pins that reserved behaviour.
 //   * `result` is XLEN bits wide and holds the RV64 definition of the operation
 //     for every input pair.
 //   * `zero` is 1 exactly when `result == 0`, for every op and every input.

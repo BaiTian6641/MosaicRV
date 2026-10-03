@@ -3584,3 +3584,32 @@ Advertisable set unchanged: Zicond remains "not advertisable: waiting on I-093, 
 complete**: the case proves the instructions execute but never checks that the *reserved* neighbours
 (`funct7=0000111` with funct3 000–100, 110) still trap — the same illegal-direction obligation I refused to
 let the EEW fix skip.
+
+---
+
+## 2026-10-02 — the lane counts are parameterised, and the honest width is still 2
+
+`mosaic_rename` and `mosaic_dispatch` now take a `LANES` parameter from
+`MOSAIC_RENAME_WIDTH`/`MOSAIC_DISPATCH_WIDTH` and **refuse any other value at elaboration**, so a geometry
+declaring a width the RTL does not implement fails to build rather than silently running narrower.
+
+**The claim is 2, and the reason is the part worth keeping.** Widening past two is not a rename problem:
+the decoded-instruction queue pops two lanes, `mosaic_rob` has exactly **two allocation ports**, and the
+retire path is two wide. Any of those three caps the machine regardless of how many allocation lanes
+rename grows, so the parameterisation stops at what the machine can sustain and says which three things
+would have to move first. **The schema enum therefore stays `[1, 2]`** — exactly the supported set,
+unchanged, and now enforced by name in both gates ("rename width wider than the RTL implements").
+
+This is the honest half of S-5's dependency: the *mechanism* for width is now a configuration input, but
+the *Kunminghu-like point* (rename 6 / dispatch 6 / commit 8) remains unreachable until the queue, the ROB
+allocation ports and the retire path widen together. That is now recorded as its own dependency instead of
+being implied by "rename is configurable".
+
+| what I ran | observed |
+|---|---|
+| `rm -rf build/p0/unit/rename.width_lanes build/p0/unit/rename.same_cycle_chain && run_unit.py --profile p0 --case rename.width_lanes --case rename.same_cycle_chain` | **PASS** both, task I-014, from deleted build directories |
+| `check_profile --profile p0 --negative` | **105/105 illegal configurations rejected**, including the new "rename width wider than the RTL implements" and "dispatch width wider than the RTL implements" controls |
+
+The regression bar for a parameterisation is that width 2 does not move, and it did not: the five
+pre-existing rename cases and the core corpus cases keep **byte-identical counts** to the pre-change
+baseline, `run_rename_controls.py` still shows all 10 mutants failing, and `run_retire_controls.py` all 6.

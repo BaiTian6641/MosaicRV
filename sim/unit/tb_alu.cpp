@@ -826,6 +826,18 @@ int main(int argc, char** argv) {
                  "czero.eqz(rs1 == rs2 != 0) returns rs1");
     bench.Expect(kMinusOne, kMinusOne, kCzeroNez, 0, true,
                  "czero.nez(rs1 == rs2 != 0) returns zero");
+    // `alu_op_e` is five bits and names eighteen operations, so encodings 18..31
+    // are reserved. No producer can emit one (the decoder and the core's
+    // overlays assign only named ALU_* values), and the ALU's default arm
+    // returns zero rather than executing some other operation; this pins that
+    // reserved behaviour so a future addition to the field has to acknowledge
+    // the arm instead of silently widening the decode.
+    for (uint32_t op = kOpCount; op < 32; ++op) {
+      const std::string what = "reserved alu_op " + std::to_string(op) +
+                               " is not executed as an operation";
+      bench.Expect(0xDEADBEEFCAFEBABEull, 0x0123456789ABCDEFull,
+                   static_cast<uint8_t>(op), 0, true, what.c_str());
+    }
   }
 
   // ---- hand-written branch and comparison invariants ------------------------

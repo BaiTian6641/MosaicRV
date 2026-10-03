@@ -415,6 +415,16 @@ class NegativeControls(object):
             self.patch_geometry(lambda d: d["rename"].update({"dispatch_width": 4})),
             ("rename.dispatch_width", "wider than the 2 decoded lanes"),
         )
+        # A one-wide rename/dispatch is supported, but only when the retire width
+        # is kept at two: the core's retire path is two wide, and the default
+        # commit width would otherwise follow the one-wide dispatch down.
+        self.case(
+            "one-wide dispatch with the default one-wide retire width",
+            self.patch_geometry(
+                lambda d: d["rename"].update({"rename_width": 1, "dispatch_width": 1})
+            ),
+            ("rob.commit_width", "two-wide retire path"),
+        )
         self.case(
             "decode width narrower than the rename width",
             self.patch_geometry(

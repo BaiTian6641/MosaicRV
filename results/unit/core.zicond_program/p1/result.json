@@ -2,14 +2,14 @@
   "schema_version": 1,
   "case": "core.zicond_program",
   "verdict": "PASS",
-  "detail": "checks=201 cycles=33 retires=17 x5=0x0000000000000000 x8=0x0000000000000005 x11=0x0000000000000005 x12=0x0000000000000000 x21=0x0000000000000005 x22=0x0000000000000000 x16=0x0000000000000005 x17=0x0000000000000005 stopped=1 free=64",
+  "detail": "checks=298 cycles=33 retires=17 x5=0x0000000000000000 x8=0x0000000000000005 x11=0x0000000000000005 x12=0x0000000000000000 x21=0x0000000000000005 x22=0x0000000000000000 x16=0x0000000000000005 x17=0x0000000000000005 reserved_phases=6 stopped=1 free=64",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 202,
+  "checks": 299,
   "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T05:49:14Z",
+  "timestamp": "2026-10-03T05:59:39Z",
   "first_mismatch": ""
 }

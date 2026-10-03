@@ -47,6 +47,7 @@ class Bench {
       : reporter_(reporter), top_(top) {}
 
   bool Resetting() const { return reset_remaining_ > 0; }
+  void PulseReset(int cycles) { reset_remaining_ = cycles; }
   uint64_t cycles() const { return cycles_; }
   int checks() const { return checks_; }
   uint64_t failures() const { return failures_; }
@@ -226,35 +227,43 @@ int main(int argc, char** argv) {
   Group x0;
   x0.req = true;
   x0.rd = 0;
-  const uint32_t before_x0 = top->w1_free_count;
+  const uint32_t before_w2 = top->w2_free_count;
+  const uint32_t before_w1 = top->w1_free_count;
   bench.Step(x0);
   bench.Check(top->w2_alloc_accepted && top->w2_alloc_is_x0 && !top->w2_alloc_new_valid,
               "w2: a write to x0 is accepted and allocates nothing");
   bench.Check(top->w1_alloc_accepted && top->w1_alloc_is_x0 && !top->w1_alloc_new_valid,
               "w1: a write to x0 is accepted and allocates nothing");
-  bench.Check(top->w2_free_count == before_x0 && top->w1_free_count == before_x0,
-              "an x0 write does not move the free count");
+  bench.Check(top->w2_free_count == before_w2 && top->w1_free_count == before_w1,
+              "an x0 write does not move the free count at either width");
 
   // ---- checkpoint and squash restore the free count -----------------------
+  // A branch checkpoint is restorable only at a committed boundary (`spec ==
+  // cmt`), which the allocations above have left behind, so this phase starts
+  // from a fresh reset: the checkpoint is taken at the reset boundary, then a
+  // group allocates, then the squash must undo it exactly.
+  bench.PulseReset(kResetCycles);
+  while (bench.Resetting()) bench.Step(Group{});
   bench.Step(Group{});
   Group ckpt;
   ckpt.ckpt = true;
   bench.Step(ckpt);  // no allocation in the checkpoint cycle: a committed boundary
-  const uint32_t at_ckpt = top->w2_free_count;
+  const uint32_t w2_at_ckpt = top->w2_free_count;
+  const uint32_t w1_at_ckpt = top->w1_free_count;
   Group alloc2;
   alloc2.req = true;
   alloc2.rd = 10;
   alloc2.req2 = true;
   alloc2.rd2 = 11;
   bench.Step(alloc2);
-  bench.Check(top->w2_free_count == at_ckpt - 2 && top->w1_free_count == at_ckpt - 1,
-              "after the group, both widths hold their allocation");
+  bench.Check(top->w2_free_count == w2_at_ckpt - 2 && top->w1_free_count == w1_at_ckpt - 1,
+              "after the group, each width holds its own allocation");
   Group squash;
   squash.squash = true;
   bench.Step(squash);
   bench.Check(top->w2_squash_accepted && top->w1_squash_accepted,
               "the squash is accepted at both widths");
-  bench.Check(top->w2_free_count == at_ckpt && top->w1_free_count == at_ckpt,
+  bench.Check(top->w2_free_count == w2_at_ckpt && top->w1_free_count == w1_at_ckpt,
               "the squash restores the free count at both widths");
 
   top->final();

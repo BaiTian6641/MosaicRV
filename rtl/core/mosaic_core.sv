@@ -3035,12 +3035,27 @@ module mosaic_core #(
   // other single-register-write instruction; `reg_write` carries the x0 discard
   // rule the way every other decode arm states it, so `czero.* x0, ...` is
   // handled by the machine's existing hardwired-zero path.
+  // The funct3 equality is *inside* the predicate, not a later selection: a
+  // funct7 0000111 match with any funct3 other than 101/111 (000..100, 110)
+  // leaves `zicond_legal_c` low, so the decoder's illegal result stands and the
+  // macro is refused rather than silently executed as eqz or nez. The case
+  // core.zicond_program drives each of those six reserved funct3 values and
+  // requires the illegal refusal.
   logic zicond_legal_c;
   logic zicond_nez_c;
+`ifdef MOSAIC_CORE_MUTANT_ZICOND_FUNCT3
+  // NEGATIVE CONTROL (I-093): the recognition drops the funct3 test, so a
+  // funct7 0000111 match alone is treated as Zicond and a reserved funct3
+  // executes as czero.eqz instead of being refused. CASE=core.zicond_program's
+  // reserved-funct3 phases name the check it breaks.
+  assign zicond_legal_c = (fetch_out_bits[6:0] == mosaic_pkg::OP_MUL_DIV) &&
+                          (fetch_out_bits[31:25] == 7'b0000111);
+`else
   assign zicond_legal_c = (fetch_out_bits[6:0] == mosaic_pkg::OP_MUL_DIV) &&
                           (fetch_out_bits[31:25] == 7'b0000111) &&
                           ((fetch_out_bits[14:12] == 3'b101) ||
                            (fetch_out_bits[14:12] == 3'b111));
+`endif
   assign zicond_nez_c   = (fetch_out_bits[14:12] == 3'b111);
 
   always_comb begin

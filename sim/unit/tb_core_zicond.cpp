@@ -72,7 +72,12 @@
 //      (the fifteen non-x0 destinations), so the x0 discards really were
 //      discards;
 //   6. the writeback path carried the completions and at least one wakeup that
-//      the two consumers needed.
+//      the two consumers needed;
+//   7. the reserved neighbours trap: a second phase, one run per reserved
+//      funct3 (000, 001, 010, 011, 100, 110) under Zicond's funct7 0000111,
+//      requires each to stop the machine as an illegal decode with exactly one
+//      illegal count and nothing retired -- so the decode predicate is
+//      "funct7 matches AND funct3 is 101 or 111", not "funct7 matches".
 // ============================================================================
 
 #include <verilated.h>
@@ -136,6 +141,12 @@ constexpr uint32_t kEcallWord = 0x00000073u;
 // program, but the lookahead grows with the number of instructions still in
 // flight, so this covers the deepest window of this program.
 constexpr int kFillerWords = 64;
+
+// The Zicond encoding with the funct3 taken as a parameter, so the reserved
+// neighbours can be driven through the same encoder as the two legal forms.
+constexpr uint32_t CzeroWord(uint32_t funct3, uint32_t rd, uint32_t rs1, uint32_t rs2) {
+  return (0x07u << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | 0x33u;
+}
 
 // The architectural result the ISA gives, instruction by instruction. Written
 // from the ISA text, not from the DUT. `has_rd` is false exactly for the two
@@ -400,6 +411,10 @@ class Driver {
     Check("the ECALL is refused, not executed",
           dut_->o_unsupported_o >= 1 && dut_->o_illegal_o == 0,
           "unsupported=" + Dec(dut_->o_unsupported_o) + " illegal=" + Dec(dut_->o_illegal_o));
+    Check("the ten legal czero instructions (funct3 101 and 111) retired without "
+          "any illegal decode",
+          dut_->o_illegal_o == 0,
+          "illegal=" + Dec(dut_->o_illegal_o));
     Check("the machine stops at the refused ECALL", dut_->o_stopped_o != 0,
           "stopped=" + Dec(dut_->o_stopped_o));
     Check("the ROB is empty and the machine is quiescent",
@@ -434,20 +449,50 @@ class Driver {
           "consumers needed",
           dut_->o_wb_wr_o >= kExpectedRegWrites && dut_->o_wb_wake_o >= 2,
           "wb_wr=" + Dec(dut_->o_wb_wr_o) + " wb_wake=" + Dec(dut_->o_wb_wake_o));
+
+    // Snapshot the phase-1 result for the summary: the reserved phases below
+    // reset the machine and clear the retire stream, so the summary reads these
+    // stored values rather than the (then-empty) live stream.
+    phase1_retires_ = retires_.size();
+    phase1_cycles_ = cycles_;
+    phase1_values_[0] = retires_.events()[3].rd_value;
+    phase1_values_[1] = retires_.events()[4].rd_value;
+    phase1_values_[2] = retires_.events()[5].rd_value;
+    phase1_values_[3] = retires_.events()[6].rd_value;
+    phase1_values_[4] = retires_.events()[13].rd_value;
+    phase1_values_[5] = retires_.events()[14].rd_value;
+    phase1_values_[6] = retires_.events()[15].rd_value;
+    phase1_values_[7] = retires_.events()[16].rd_value;
+  }
+
+  // ------------------------------------------------------ reserved neighbours
+  // The other half of the decode rule: funct7 0000111 with any funct3 other than
+  // 101 (eqz) or 111 (nez) is reserved and must be refused as an illegal
+  // instruction, not executed as a czero with a default operation. Each phase
+  // resets the machine, places one reserved encoding at the reset vector, and
+  // requires the illegal refusal. The machine stops at the first macro it cannot
+  // decode, so one encoding is driven per phase.
+  void RunReservedChecks() {
+    const uint32_t kReservedFunct3[] = {0, 1, 2, 3, 4, 6};
+    for (uint32_t funct3 : kReservedFunct3) {
+      RunReservedPhase(funct3);
+      ++reserved_phases_;
+    }
   }
 
   std::string Summary() const {
     std::string text = "checks=" + Dec(reporter_->checks()) +
-                       " cycles=" + Dec(cycles_) + " retires=" + Dec(retires_.size());
-    text += " x5=" + U64(retires_.events()[3].rd_value) +
-            " x8=" + U64(retires_.events()[4].rd_value) +
-            " x11=" + U64(retires_.events()[5].rd_value) +
-            " x12=" + U64(retires_.events()[6].rd_value) +
-            " x21=" + U64(retires_.events()[13].rd_value) +
-            " x22=" + U64(retires_.events()[14].rd_value) +
-            " x16=" + U64(retires_.events()[15].rd_value) +
-            " x17=" + U64(retires_.events()[16].rd_value);
-    text += " stopped=" + Dec(dut_->o_stopped_o) + " free=" + Dec(dut_->o_free_count_o);
+                       " cycles=" + Dec(phase1_cycles_) + " retires=" + Dec(phase1_retires_);
+    text += " x5=" + U64(phase1_values_[0]) +
+            " x8=" + U64(phase1_values_[1]) +
+            " x11=" + U64(phase1_values_[2]) +
+            " x12=" + U64(phase1_values_[3]) +
+            " x21=" + U64(phase1_values_[4]) +
+            " x22=" + U64(phase1_values_[5]) +
+            " x16=" + U64(phase1_values_[6]) +
+            " x17=" + U64(phase1_values_[7]);
+    text += " reserved_phases=" + Dec(reserved_phases_) +
+            " stopped=" + Dec(dut_->o_stopped_o) + " free=" + Dec(dut_->o_free_count_o);
     return text;
   }
 
@@ -561,6 +606,34 @@ class Driver {
     if (progressed) last_progress_ = cycles_;
   }
 
+  // ------------------------------------------------- reserved phase
+  // One reserved-funct3 run. The retire stream and the cycle counters are reset
+  // so the phase's own event stream starts empty; the machine is reset so the
+  // illegal counter starts at zero and the rejection is the only thing counted.
+  void RunReservedPhase(uint32_t funct3) {
+    retires_ = mosaic::EventTap();
+    retire_cycles_.clear();
+    cycles_ = 0;
+    last_commit_ = 0;
+    last_alloc_ = 0;
+    last_progress_ = 0;
+    WriteWord(g_.reset_vector, CzeroWord(funct3, 5, 7, 6), "reserved czero");
+    Reset(kResetCycles);
+    while (dut_->o_stopped_o == 0 && cycles_ < window_) Cycle(false);
+
+    const std::string op = "czero.* with reserved funct3 " + Dec(funct3);
+    Check(op + " stops the machine as an illegal instruction",
+          dut_->o_stopped_o != 0,
+          "stopped=" + Dec(dut_->o_stopped_o) + " -- " + Diagnose());
+    Check(op + " is refused as an illegal decode, not executed as a czero",
+          dut_->o_illegal_o == 1,
+          "illegal=" + Dec(dut_->o_illegal_o) + " (expected exactly 1)");
+    Check(op + " retires nothing", dut_->o_commit_o == 0,
+          "retired=" + Dec(dut_->o_commit_o));
+    Check(op + " leaves the ROB empty", dut_->o_rob_occupied_o == 0,
+          "occupied=" + Dec(dut_->o_rob_occupied_o));
+  }
+
   // ------------------------------------------------------------ diagnosis
   std::string Diagnose() const {
     std::string text = "ROB head pc=" + U64(dut_->o_dbg_head_pc_o) +
@@ -621,6 +694,11 @@ class Driver {
   uint64_t last_commit_ = 0;
   uint64_t last_alloc_ = 0;
   uint64_t last_progress_ = 0;
+  // Phase-1 summary snapshot (see FinalChecks) and the reserved-phase count.
+  uint64_t phase1_values_[8] = {};
+  size_t phase1_retires_ = 0;
+  uint64_t phase1_cycles_ = 0;
+  uint32_t reserved_phases_ = 0;
 };
 
 }  // namespace
@@ -654,6 +732,9 @@ int main(int argc, char** argv) {
     driver.Reset(kResetCycles);
     driver.Run();
     driver.FinalChecks();
+    // The illegal half of the decode rule, after the legal program: each
+    // reserved funct3 under Zicond's funct7 must be refused, not executed.
+    driver.RunReservedChecks();
     detail = driver.Summary();
   } catch (const Failure& f) {
     reporter.Mismatch(f.what, "the Zicond instructions execute through the core",

@@ -2242,7 +2242,6 @@
   },
   "rename.width_lanes": {
    "task": "I-014",
-   "pending": true,
    "top": "mosaic_rename_width_tb",
    "rtl": [
     "rtl/core/mosaic_rename.sv"
