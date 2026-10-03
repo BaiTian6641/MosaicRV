@@ -1,190 +1,392 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://mosaicrv.invalid/schema/geometry.schema.json",
-  "title": "MosaicRV microarchitectural geometry for one profile",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "schema_version",
-    "profile",
-    "frontend",
-    "rename",
-    "rob",
-    "int_prf",
-    "fabric",
-    "lsu",
-    "source"
-  ],
-  "properties": {
-    "schema_version": { "type": "integer", "const": 1 },
-    "profile": { "type": "string", "enum": ["p0", "p1", "p2", "p3"] },
-    "source": { "type": "string", "minLength": 1 },
-    "frontend": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["fetch_outstanding", "btb_entries", "bpu_entries", "ras_entries", "target_quantum"],
-      "properties": {
-        "fetch_outstanding": { "type": "integer", "minimum": 1, "maximum": 16 },
-        "btb_entries": { "type": "integer", "minimum": 1, "maximum": 4096 },
-        "bpu_entries": { "type": "integer", "minimum": 1, "maximum": 65536 },
-        "ras_entries": { "type": "integer", "minimum": 1, "maximum": 256 },
-        "target_quantum": { "type": "integer", "enum": [16, 32] },
-        "decode_width": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 16,
-          "description": "Consumed by the RTL (docs/scalability-plan.md S-1): the front end assembles up to this many instructions into a group, decodes each in its own lane (rtl/core/mosaic_core.sv, generate block `g_dec`), and pushes the group into the decoded-instruction queue in one cycle. An absent key means a decode width of 1 -- the historical literal, not zero. When present it must be >= 1 and >= rename.rename_width: you cannot rename what you cannot decode, and a rename wider than the decode leaves its ports permanently starved."
-        },
-        "idec_queue_entries": {
-          "type": "integer",
-          "minimum": 2,
-          "maximum": 64,
-          "description": "Consumed by the RTL (docs/scalability-plan.md S-2): the decoded-instruction queue's depth is this value (rtl/core/mosaic_idec_queue.sv, parameter DEPTH), not the literal 8 that used to sit in mosaic_core.sv. An absent key means depth 8 -- the historical literal, not zero. A geometry must keep it >= frontend.decode_width, because a group is pushed whole or refused whole and a queue too shallow to hold one group could never accept one."
-        }
-      }
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "$id": "https://mosaicrv.invalid/schema/geometry.schema.json",
+ "title": "MosaicRV microarchitectural geometry for one profile",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version",
+  "profile",
+  "frontend",
+  "rename",
+  "rob",
+  "int_prf",
+  "fabric",
+  "lsu",
+  "source"
+ ],
+ "properties": {
+  "schema_version": {
+   "type": "integer",
+   "const": 1
+  },
+  "profile": {
+   "type": "string",
+   "enum": [
+    "p0",
+    "p1",
+    "p2",
+    "p3"
+   ]
+  },
+  "source": {
+   "type": "string",
+   "minLength": 1
+  },
+  "frontend": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "fetch_outstanding",
+    "btb_entries",
+    "bpu_entries",
+    "ras_entries",
+    "target_quantum"
+   ],
+   "properties": {
+    "fetch_outstanding": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16
     },
-    "rename": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["rename_width", "dispatch_width"],
-      "properties": {
-        "rename_width": {
-          "type": "integer",
-          "enum": [1, 2],
-          "description": "Allocation lanes, consumed by the RTL (docs/scalability-plan.md S-1/S-5): mosaic_rename.sv takes it as a module parameter (from MOSAIC_RENAME_WIDTH) and implements exactly that many lanes of its two-lane port set -- lane 1 is inert at width 1. Widths above 2 are refused by the RTL at elaboration and by config_check by name, because the rest of the machine is two wide: the decoded-instruction queue pops two lanes, the ROB has two allocation ports and the retire path is two wide. A geometry declaring 3+ would rename more macros than the machine can feed or retire."
-        },
-        "dispatch_width": {
-          "type": "integer",
-          "enum": [1, 2],
-          "description": "Decoded lanes, consumed by the RTL: mosaic_dispatch.sv takes it as a module parameter (from MOSAIC_DISPATCH_WIDTH) and consumes exactly that many decoded lanes -- the pair decision is forced low at width 1. Widths above 2 are refused by the RTL at elaboration and by config_check by name, because the decoded-instruction queue pops two lanes and the ROB has two allocation ports."
-        }
-      }
+    "btb_entries": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 4096
     },
-    "rob": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["entries", "max_uops_per_macro"],
-      "properties": {
-        "entries": { "type": "integer", "minimum": 8, "maximum": 4096 },
-        "max_uops_per_macro": { "type": "integer", "minimum": 1, "maximum": 64 },
-        "commit_width": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 256,
-          "description": "Declared, not yet consumed as a key by the RTL (docs/scalability-plan.md S-3). The generated MOSAIC_RETIRE_WIDTH is rename.dispatch_width today (tools/gen_manifest.py), so an absent key means that literal -- not zero. When present it must be >= 1 and <= 2 * rob.max_uops_per_macro: a retire width of zero never retires, and one wider than twice the largest macro retires beyond anything the front end can ever present."
-        }
-      }
+    "bpu_entries": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 65536
     },
-    "int_prf": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["entries", "banks", "ports_per_bank"],
-      "properties": {
-        "entries": { "type": "integer", "minimum": 32, "maximum": 4096 },
-        "banks": { "type": "integer", "minimum": 1, "maximum": 16 },
-        "ports_per_bank": { "type": "integer", "enum": [1, 2] }
-      }
+    "ras_entries": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 256
     },
-    "fabric": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["clusters", "iq_entries_per_cluster", "alu_per_cluster", "mul_div_units", "result_fifo_per_cluster", "remote_link_latency"],
-      "properties": {
-        "clusters": {
-          "type": "integer",
-          "enum": [2],
-          "description": "Issue clusters, consumed by the RTL: mosaic_core.sv instantiates exactly two (u_c0 and u_c1) as fixed instances. MOSAIC_CLUSTERS sizes the redirect arbiter's per-cluster port set (mosaic_redirect_arb.sv) and mosaic_lease_alloc's port and result-buffer bookkeeping (mosaic_lease_alloc.sv), not the cluster hardware -- so any value other than 2 sizes a fabric the core does not build. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
-        },
-        "iq_entries_per_cluster": { "type": "integer", "minimum": 2, "maximum": 64 },
-        "alu_per_cluster": {
-          "type": "integer",
-          "enum": [1],
-          "description": "Integer ALUs per cluster, consumed by the RTL: mosaic_cluster.sv instantiates exactly one mosaic_alu per cluster (u_alu) and its issue queue offers one macro per cycle on a single grant port. MOSAIC_ALU_PER_CLUSTER only sizes bookkeeping -- mosaic_lease_alloc.sv and mosaic_result_fifo.sv -- so a count above 1 would size the lease allocator and the result FIFO for ALUs the cluster does not instantiate. The schema enum is exactly the implemented set; mosaic_cluster.sv refuses any other value at elaboration and config_check names it again."
-        },
-        "mul_div_units": {
-          "type": "integer",
-          "enum": [1],
-          "description": "Shared MUL/DIV units across the fabric, consumed by the RTL: mosaic_core.sv instantiates exactly one mosaic_muldiv (u_muldiv), reached through cluster 0's single grant port with one latched result identity. MOSAIC_MULDIV_UNITS only sizes bookkeeping -- mosaic_lease_alloc.sv and mosaic_result_fifo.sv -- so a second unit has no request source and no result path. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
-        },
-        "result_fifo_per_cluster": { "type": "integer", "minimum": 1, "maximum": 16 },
-        "fp_units": {
-          "type": "integer",
-          "enum": [1],
-          "description": "FP units across the fabric, consumed by the RTL (docs/scalability-plan.md S-3): the generated MOSAIC_FP_UNITS is read by mosaic_core.sv, which instantiates exactly one mosaic_fp_unit and refuses any other value at elaboration. An absent key means the one unit. One is a structural limit, not a tuning choice -- every OP-FP macro is dispatched to cluster 0's single issue-queue grant port and the one FP completion shares writeback port 2 with the MUL/DIV unit, so a second unit has no request source and no result path. The schema enum is exactly the supported set; config_check names the count and the cap again."
-        },
-        "vec_units": {
-          "type": "integer",
-          "enum": [1],
-          "description": "Vector engines across the fabric, consumed by the RTL (docs/scalability-plan.md S-3): the generated MOSAIC_VEC_UNITS is read by mosaic_core.sv, which instantiates exactly one vector engine and refuses any other value at elaboration. An absent key means the one engine. One is a structural limit: the engine resolves the one macro at the ROB head and owns one descriptor, one integer lane, one packetizer and a register file with a single read slot and a single write port, and mosaic_lane_broker treats lanes as an attribution rather than parallel datapaths. The schema enum is exactly the supported set; config_check names the count and the cap again."
-        },
-        "remote_link_latency": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 32,
-          "description": "registered round-trip latency in cycles for a remote operand or result transfer"
-        }
-      }
+    "target_quantum": {
+     "type": "integer",
+     "enum": [
+      16,
+      32
+     ],
+     "description": "Declared and validated, but NOT consumed by the RTL (found by the docs/scalability-plan.md section 2 axis audit, 2026-10-02). It is checked (16-bit aligned, at least 16 and no wider than XLEN) and emitted as MOSAIC_TARGET_QUANTUM, which has zero references under rtl/ -- the branch predictor stores full PC-width targets, so nothing needs a narrower target window. It is kept rather than deleted because removing a key is a change to every profile's geometry file, and it is described here so no reader mistakes it for a working knob. If the fetch target buffer is ever made a real narrow window, this is its key."
     },
-    "lsu": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["units", "lq_entries", "sq_entries"],
-      "properties": {
-        "units": {
-          "type": "integer",
-          "enum": [1],
-          "description": "Load/store units, consumed by the RTL: mosaic_core.sv instantiates exactly one memory endpoint (mosaic_lsu_endpoint u_lsu) with one load queue and one store queue behind it. MOSAIC_LSU_UNITS only sizes mosaic_result_fifo's producer count (mosaic_result_fifo.sv), so a second unit would be scheduled against hardware that does not exist. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
-        },
-        "lq_entries": { "type": "integer", "minimum": 2, "maximum": 128 },
-        "sq_entries": { "type": "integer", "minimum": 2, "maximum": 128 }
-      }
+    "decode_width": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 16,
+     "description": "Consumed by the RTL (docs/scalability-plan.md S-1): the front end assembles up to this many instructions into a group, decodes each in its own lane (rtl/core/mosaic_core.sv, generate block `g_dec`), and pushes the group into the decoded-instruction queue in one cycle. An absent key means a decode width of 1 -- the historical literal, not zero. When present it must be >= 1 and >= rename.rename_width: you cannot rename what you cannot decode, and a rename wider than the decode leaves its ports permanently starved."
     },
-    "caches": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["line_bytes", "l1i_sets", "l1i_ways", "l1d_sets", "l1d_ways", "mshrs"],
-      "properties": {
-        "line_bytes": { "type": "integer", "enum": [32, 64] },
-        "l1i_sets": { "type": "integer", "minimum": 1, "maximum": 8192 },
-        "l1i_ways": { "type": "integer", "minimum": 1, "maximum": 16 },
-        "l1d_sets": { "type": "integer", "minimum": 1, "maximum": 8192 },
-        "l1d_ways": { "type": "integer", "minimum": 1, "maximum": 16 },
-        "mshrs": { "type": "integer", "minimum": 1, "maximum": 32 }
-      }
-    },
-    "vector": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["vlen", "elen", "vrf_banks", "vrf_bank_bytes", "lane_groups_small", "lane_groups_medium", "lane_groups_large", "max_eu64_per_group"],
-      "properties": {
-        "vlen": { "type": "integer", "minimum": 128 },
-        "elen": { "type": "integer", "enum": [32, 64] },
-        "vrf_banks": { "type": "integer", "minimum": 1, "maximum": 128 },
-        "vrf_bank_bytes": { "type": "integer", "minimum": 8, "maximum": 512 },
-        "lane_groups_small": { "type": "integer", "minimum": 1, "maximum": 32 },
-        "lane_groups_medium": { "type": "integer", "minimum": 1, "maximum": 32 },
-        "lane_groups_large": { "type": "integer", "minimum": 1, "maximum": 32 },
-        "max_eu64_per_group": { "type": "integer", "minimum": 1, "maximum": 64 }
-      }
-    },
-    "pmp": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["entries", "granularity_bytes"],
-      "description": "Physical Memory Protection (Priv v1.12 2.7). A profile without this block implements no PMP entries, which is the correct description of a hart with no less-privileged mode.",
-      "properties": {
-        "entries": {
-          "type": "integer",
-          "enum": [0, 16, 64],
-          "description": "Priv v1.12 2.7.1: implementations may implement zero, 16 or 64 PMP entries, and the lowest-numbered entries are implemented first."
-        },
-        "granularity_bytes": {
-          "type": "integer",
-          "minimum": 4,
-          "maximum": 4096,
-          "description": "The grain 2^(G+2) from Priv v1.12 2.7.1.1; must be a power of two. 4 means G=0 and NA4 is selectable."
-        }
-      }
+    "idec_queue_entries": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 64,
+     "description": "Consumed by the RTL (docs/scalability-plan.md S-2): the decoded-instruction queue's depth is this value (rtl/core/mosaic_idec_queue.sv, parameter DEPTH), not the literal 8 that used to sit in mosaic_core.sv. An absent key means depth 8 -- the historical literal, not zero. A geometry must keep it >= frontend.decode_width, because a group is pushed whole or refused whole and a queue too shallow to hold one group could never accept one."
     }
+   }
+  },
+  "rename": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "rename_width",
+    "dispatch_width"
+   ],
+   "properties": {
+    "rename_width": {
+     "type": "integer",
+     "enum": [
+      1,
+      2
+     ],
+     "description": "Allocation lanes, consumed by the RTL (docs/scalability-plan.md S-1/S-5): mosaic_rename.sv takes it as a module parameter (from MOSAIC_RENAME_WIDTH) and implements exactly that many lanes of its two-lane port set -- lane 1 is inert at width 1. Widths above 2 are refused by the RTL at elaboration and by config_check by name, because the rest of the machine is two wide: the decoded-instruction queue pops two lanes, the ROB has two allocation ports and the retire path is two wide. A geometry declaring 3+ would rename more macros than the machine can feed or retire."
+    },
+    "dispatch_width": {
+     "type": "integer",
+     "enum": [
+      1,
+      2
+     ],
+     "description": "Decoded lanes, consumed by the RTL: mosaic_dispatch.sv takes it as a module parameter (from MOSAIC_DISPATCH_WIDTH) and consumes exactly that many decoded lanes -- the pair decision is forced low at width 1. Widths above 2 are refused by the RTL at elaboration and by config_check by name, because the decoded-instruction queue pops two lanes and the ROB has two allocation ports."
+    }
+   }
+  },
+  "rob": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "entries",
+    "max_uops_per_macro"
+   ],
+   "properties": {
+    "entries": {
+     "type": "integer",
+     "minimum": 8,
+     "maximum": 4096
+    },
+    "max_uops_per_macro": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 64
+    },
+    "commit_width": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 256,
+     "description": "CONSUMED. tools/gen_manifest.py emits MOSAIC_RETIRE_WIDTH from this key (defaulting to rename.dispatch_width when absent), and the RTL consumes that constant: mosaic_core.sv's CORE_RET_N, mosaic_retire.sv's RET_WIDTH, mosaic_rob's slot logic and mosaic_store_queue's retire-width handling all size from it. When present it must be >= 1 and <= 2 * rob.max_uops_per_macro: a retire width of zero never retires, and one wider than twice the largest macro retires beyond anything the front end can ever present. (The earlier text saying it was 'not yet consumed as a key' was stale -- corrected 2026-10-02.)"
+    }
+   }
+  },
+  "int_prf": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "entries",
+    "banks",
+    "ports_per_bank"
+   ],
+   "properties": {
+    "entries": {
+     "type": "integer",
+     "minimum": 32,
+     "maximum": 4096
+    },
+    "banks": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16
+    },
+    "ports_per_bank": {
+     "type": "integer",
+     "enum": [
+      1,
+      2
+     ]
+    }
+   }
+  },
+  "fabric": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "clusters",
+    "iq_entries_per_cluster",
+    "alu_per_cluster",
+    "mul_div_units",
+    "result_fifo_per_cluster",
+    "remote_link_latency"
+   ],
+   "properties": {
+    "clusters": {
+     "type": "integer",
+     "enum": [
+      2
+     ],
+     "description": "Issue clusters, consumed by the RTL: mosaic_core.sv instantiates exactly two (u_c0 and u_c1) as fixed instances. MOSAIC_CLUSTERS sizes the redirect arbiter's per-cluster port set (mosaic_redirect_arb.sv) and mosaic_lease_alloc's port and result-buffer bookkeeping (mosaic_lease_alloc.sv), not the cluster hardware -- so any value other than 2 sizes a fabric the core does not build. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
+    },
+    "iq_entries_per_cluster": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 64
+    },
+    "alu_per_cluster": {
+     "type": "integer",
+     "enum": [
+      1
+     ],
+     "description": "Integer ALUs per cluster, consumed by the RTL: mosaic_cluster.sv instantiates exactly one mosaic_alu per cluster (u_alu) and its issue queue offers one macro per cycle on a single grant port. MOSAIC_ALU_PER_CLUSTER only sizes bookkeeping -- mosaic_lease_alloc.sv and mosaic_result_fifo.sv -- so a count above 1 would size the lease allocator and the result FIFO for ALUs the cluster does not instantiate. The schema enum is exactly the implemented set; mosaic_cluster.sv refuses any other value at elaboration and config_check names it again."
+    },
+    "mul_div_units": {
+     "type": "integer",
+     "enum": [
+      1
+     ],
+     "description": "Shared MUL/DIV units across the fabric, consumed by the RTL: mosaic_core.sv instantiates exactly one mosaic_muldiv (u_muldiv), reached through cluster 0's single grant port with one latched result identity. MOSAIC_MULDIV_UNITS only sizes bookkeeping -- mosaic_lease_alloc.sv and mosaic_result_fifo.sv -- so a second unit has no request source and no result path. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
+    },
+    "result_fifo_per_cluster": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16
+    },
+    "fp_units": {
+     "type": "integer",
+     "enum": [
+      1
+     ],
+     "description": "FP units across the fabric, consumed by the RTL (docs/scalability-plan.md S-3): the generated MOSAIC_FP_UNITS is read by mosaic_core.sv, which instantiates exactly one mosaic_fp_unit and refuses any other value at elaboration. An absent key means the one unit. One is a structural limit, not a tuning choice -- every OP-FP macro is dispatched to cluster 0's single issue-queue grant port and the one FP completion shares writeback port 2 with the MUL/DIV unit, so a second unit has no request source and no result path. The schema enum is exactly the supported set; config_check names the count and the cap again."
+    },
+    "vec_units": {
+     "type": "integer",
+     "enum": [
+      1
+     ],
+     "description": "Vector engines across the fabric, consumed by the RTL (docs/scalability-plan.md S-3): the generated MOSAIC_VEC_UNITS is read by mosaic_core.sv, which instantiates exactly one vector engine and refuses any other value at elaboration. An absent key means the one engine. One is a structural limit: the engine resolves the one macro at the ROB head and owns one descriptor, one integer lane, one packetizer and a register file with a single read slot and a single write port, and mosaic_lane_broker treats lanes as an attribution rather than parallel datapaths. The schema enum is exactly the supported set; config_check names the count and the cap again."
+    },
+    "remote_link_latency": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 32,
+     "description": "registered round-trip latency in cycles for a remote operand or result transfer"
+    }
+   }
+  },
+  "lsu": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "units",
+    "lq_entries",
+    "sq_entries"
+   ],
+   "properties": {
+    "units": {
+     "type": "integer",
+     "enum": [
+      1
+     ],
+     "description": "Load/store units, consumed by the RTL: mosaic_core.sv instantiates exactly one memory endpoint (mosaic_lsu_endpoint u_lsu) with one load queue and one store queue behind it. MOSAIC_LSU_UNITS only sizes mosaic_result_fifo's producer count (mosaic_result_fifo.sv), so a second unit would be scheduled against hardware that does not exist. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
+    },
+    "lq_entries": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 128
+    },
+    "sq_entries": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 128
+    }
+   }
+  },
+  "caches": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "line_bytes",
+    "l1i_sets",
+    "l1i_ways",
+    "l1d_sets",
+    "l1d_ways",
+    "mshrs"
+   ],
+   "properties": {
+    "line_bytes": {
+     "type": "integer",
+     "enum": [
+      32,
+      64
+     ]
+    },
+    "l1i_sets": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 8192
+    },
+    "l1i_ways": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16
+    },
+    "l1d_sets": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 8192
+    },
+    "l1d_ways": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16
+    },
+    "mshrs": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 32
+    }
+   }
+  },
+  "vector": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "vlen",
+    "elen",
+    "vrf_banks",
+    "vrf_bank_bytes",
+    "lane_groups_small",
+    "lane_groups_medium",
+    "lane_groups_large",
+    "max_eu64_per_group"
+   ],
+   "properties": {
+    "vlen": {
+     "type": "integer",
+     "minimum": 128
+    },
+    "elen": {
+     "type": "integer",
+     "enum": [
+      32,
+      64
+     ]
+    },
+    "vrf_banks": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 128
+    },
+    "vrf_bank_bytes": {
+     "type": "integer",
+     "minimum": 8,
+     "maximum": 512
+    },
+    "lane_groups_small": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 32
+    },
+    "lane_groups_medium": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 32
+    },
+    "lane_groups_large": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 32
+    },
+    "max_eu64_per_group": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 64
+    }
+   }
+  },
+  "pmp": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "entries",
+    "granularity_bytes"
+   ],
+   "description": "Physical Memory Protection (Priv v1.12 2.7). A profile without this block implements no PMP entries, which is the correct description of a hart with no less-privileged mode.",
+   "properties": {
+    "entries": {
+     "type": "integer",
+     "enum": [
+      0,
+      16,
+      64
+     ],
+     "description": "Priv v1.12 2.7.1: implementations may implement zero, 16 or 64 PMP entries, and the lowest-numbered entries are implemented first."
+    },
+    "granularity_bytes": {
+     "type": "integer",
+     "minimum": 4,
+     "maximum": 4096,
+     "description": "The grain 2^(G+2) from Priv v1.12 2.7.1.1; must be a power of two. 4 means G=0 and NA4 is selectable."
+    }
+   }
   }
+ }
 }

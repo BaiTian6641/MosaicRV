@@ -3853,3 +3853,25 @@ visible and the half-wiring is not.
 
 Advertisable set unchanged: these capabilities stay unadvertised until their verification packages are
 delivered, which is the ladder's rule and not something a passing case can substitute for.
+
+---
+
+## 2026-10-02 — the two loose ends from the axis audit, closed where a reader looks
+
+The audit found two schema entries that did not describe reality. Both are fixed in
+`config/schema/geometry.schema.json`, which is where someone deciding whether an axis is real will look:
+
+- **`rob.commit_width` said "not yet consumed as a key".** It *is* consumed — `gen_manifest.py` emits
+  `MOSAIC_RETIRE_WIDTH` from it, and the RTL sizes `CORE_RET_N`, `mosaic_retire`'s `RET_WIDTH`, the ROB's
+  slot logic and the store queue's retire-width handling from that constant. The description now says so,
+  names the consumers, and records that the old text was stale. A schema whose purpose is to say what is
+  real had been saying something false about a key that works.
+- **`frontend.target_quantum` had no description at all** and is the audit's class (c): validated
+  (16-bit aligned, at least 16, no wider than XLEN) and emitted as `MOSAIC_TARGET_QUANTUM`, which has
+  **zero references under `rtl/`**. It is now described as declared-but-unconsumed, with why (the branch
+  predictor stores full PC-width targets, so nothing needs a narrower window) and why it is kept rather
+  than deleted (removing a key is a change to every profile's geometry file). A key that is checked and
+  emitted but does nothing is exactly the state that should be *written down* rather than left to be
+  discovered — the audit found it by grepping, which is not how the next reader should have to find it.
+
+`check_profile --all` and `gen_manifest` still pass after both edits.
