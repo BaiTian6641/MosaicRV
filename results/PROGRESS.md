@@ -4634,3 +4634,44 @@ state — `vsatp`/`hgatp`, `vsstatus` SUM/MXR, V and the TLB's `xl_guest_o`/`xl_
 report a guest-page fault as a plain page fault with `htval=0`. `trap_htval_i` tied to zero is *legal* — the
 spec permits zero when VS-stage translation does not complete — but it is not the faulting GPA, and that is
 the difference `Shtvala` is about.
+
+---
+
+## 2026-10-02 — a pre-existing SRET bug, root-caused by the V=1 work that it blocked
+
+**The V=1 translation wiring landed and is non-regressing, but it is unproven — because every end-to-end V=1
+case is blocked by a pre-existing bug the lane then root-caused instead of working around.** That is the
+right trade: a lane that had forced a passing case would have left this in place.
+
+**The bug**: *"SRET's return target is re-derived from the live virtualization mode, which has already
+flipped by the time the redirect acts."* `mosaic_csr.sv:1548` reads
+`assign sret_target_o = v_q ? vsepc_q : sepc_q;` **combinationally**, and it is consumed by
+`sys_redir_pc` (`mosaic_core.sv:8198-8216`) and the redirect arbiter (`mosaic_redirect_arb.sv:353-355`).
+
+**The mechanism, and it is a two-cycle race**: for a system macro the CSR consumes the return when its
+writeback is published (`csr_sret_valid = sys_wb_valid && sys_sret_q && !sys_exc`), which updates
+`priv_d`/`v_d` **at that edge**; the ROB retires it and the redirect arbiter acts **two cycles later**, when
+`v_q` is already 1. So the target is read from the VS CSR file — `vsepc_q`, which is 0 and was never written
+— instead of the HS `sepc` the SRET must resume at.
+
+**The evidence is a trace, not an argument**: `[sret] cycle=568 target=0x40000050` (v_q still 0, correct)
+immediately followed by `[redirect] cycle=571 pc=0x0` (v_q now 1, so `vsepc_q`=0), after which the front end
+fetches VA 0 and takes an instruction guest-page fault at PC 0. **The redirect arbiter is exonerated** — it
+faithfully latches `sys_req_pc` — and every other arm of `sys_redir_pc` is excluded by the trace's own values
+(no trap that cycle, no fence, `mepc=0x40000000` not 0).
+
+**Why it survived**: it is pre-existing — neither the V select nor its use is touched by the wiring change —
+and **SRET from HS into VS is exercised by no case in the tree**. MRET is unaffected because
+`mret_target_o = mepc_q` has no V dependence. A bug in a path no test walks is invisible to every gate, which
+is the same shape as the three false advertisements found today.
+
+**The lane declined to fix it**, in its own words: *"Fixing shared CSR/redirect logic requires re-verifying
+the whole bar plus the V=1 case that motivated it, which I could not complete. **A half-verified fix to
+shared logic would be worse than the clean, non-regressing state left here.**"* It named the fix shape
+(latch the target in the mode the return executes in, on `sret_valid_i`, reset 0), removed its own case and
+controls cleanly, and left the wiring landed but marked **unproven**. `Shtvala` is explicitly **not**
+delivered, interrupt virtualisation is not started, and **H is not claimable**.
+
+**So the state is: the V=1 wiring exists, the bug that blocks proving it is root-caused with a proposed fix,
+and nothing is half-wired.** That is a better position than a green case over a shared-logic bug, and it is
+the fifth time today that a lane has chosen the clean edge.

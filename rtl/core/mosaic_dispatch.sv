@@ -471,7 +471,7 @@ module mosaic_dispatch #(
     output logic                        sys_ins_is_sret,
     output logic                        sys_ins_is_wfi,
     output logic                        sys_ins_is_fetch_fault,
-    output logic [3:0]                  sys_ins_fetch_cause,
+    output logic [4:0]                  sys_ins_fetch_cause,
     // FENCE and FENCE.I are the other two macros the system unit resolves; they
     // carry no operand the core uses (the ISA defines fence's fields as
     // ordering hints this profile does not interpret) so the two class bits are
@@ -691,7 +691,7 @@ module mosaic_dispatch #(
     // The cause that fault takes, carried from the decode word so the system
     // unit raises the cause the faulting fetch was found with (1 for a PMP or
     // implicit-PTE access fault, 12 for an instruction page fault).
-    logic [3:0]              sys_fetch_cause;
+    logic [4:0]              sys_fetch_cause;
     // FENCE / FENCE.I are resolved by the system unit too (I-037); the class
     // bits are all the payload the core reads, because this profile treats the
     // fm/pred/succ fields conservatively and ignores them.
@@ -1557,7 +1557,7 @@ module mosaic_dispatch #(
     e1_new.sys_sret       = 1'b0;
     e1_new.sys_wfi        = 1'b0;
     e1_new.sys_fetch_fault = 1'b0;
-    e1_new.sys_fetch_cause = 4'd0;
+    e1_new.sys_fetch_cause = 5'd0;
     e1_new.sys_fence      = 1'b0;
     e1_new.sys_fence_i    = 1'b0;
     e1_new.sys_sfence_vma     = 1'b0;

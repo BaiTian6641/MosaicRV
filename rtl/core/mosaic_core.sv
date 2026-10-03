@@ -843,7 +843,13 @@ module mosaic_core #(
   logic [1:0]  fetch_xl_state_q;
   logic [63:0] fetch_xl_va_q;      // the VA a pending walk is for
   logic [63:0] fetch_xl_pa_q;      // the resolved physical address
-  logic [3:0]  fetch_xl_cause_q;   // the resolved fault cause
+  // The resolved fault cause. Five bits: a V=1 fetch that fails either stage is
+  // an instruction guest-page fault (20), which does not fit the four-bit class.
+  logic [4:0]  fetch_xl_cause_q;
+  // M53: the faulting GPA of that guest-page fault (already >> 2), latched with
+  // the cause so the system macro that carries the fault to the trap can also
+  // carry htval.
+  logic [63:0] fetch_xl_htval_q;
   logic [63:0] fetch_xl_va_c, fetch_xl_pa_c;
   logic        fetch_xl_ready_c, fetch_xl_go_c;
   logic        fetch_xl_match_c, fetch_xl_want_c, fetch_xl_cancel_c;
@@ -853,6 +859,8 @@ module mosaic_core #(
   logic [63:0] itlb_xl_pa;
   logic        itlb_xl_rsp_valid, itlb_xl_fault;
   logic [3:0]  itlb_xl_cause;
+  logic        itlb_xl_guest;
+  logic [63:0] itlb_xl_htval;
   logic        itlb_hit_c;
   logic [63:0] itlb_hit_pa;
   // The I-TLB's own PTE port, merged onto the core's `dmem` port beside the
@@ -898,7 +906,7 @@ module mosaic_core #(
   logic [CORE_DECODE_W-1:0]    grp_lane_illegal_q;
   logic [CORE_DECODE_W-1:0]    grp_lane_fault_q;
   logic [CORE_DECODE_W-1:0]    grp_lane_pmp_q;
-  logic [3:0]                  grp_lane_xcause_q [0:CORE_DECODE_W-1];
+  logic [4:0]                  grp_lane_xcause_q [0:CORE_DECODE_W-1];
   logic [CORE_GRP_CNT_W-1:0]   grp_cnt_q;
   logic [CORE_XLEN-1:0]        grp_lane_pc   [0:CORE_DECODE_W-1];
   logic [31:0]                 grp_lane_bits [0:CORE_DECODE_W-1];
@@ -906,14 +914,14 @@ module mosaic_core #(
   logic [CORE_DECODE_W-1:0]    grp_lane_illegal;
   logic [CORE_DECODE_W-1:0]    grp_lane_fault;
   logic [CORE_DECODE_W-1:0]    grp_lane_pmp;
-  logic [3:0]                  grp_lane_xcause [0:CORE_DECODE_W-1];
+  logic [4:0]                  grp_lane_xcause [0:CORE_DECODE_W-1];
   mosaic_pkg::decode_ctl_t     grp_ctl [0:CORE_DECODE_W-1];
   logic                        grp_in_valid;
   logic [CORE_XLEN-1:0]        grp_in_pc;
   logic [31:0]                 grp_in_bits;
   logic [2:0]                  grp_in_len;
   logic                        grp_in_illegal, grp_in_fault, grp_in_pmp;
-  logic [3:0]                  grp_in_xcause;
+  logic [4:0]                  grp_in_xcause;
   logic                        grp_take;
   logic                        grp_can_accept;
   logic [CORE_GRP_CNT_W-1:0]   grp_prov_cnt;
@@ -1362,10 +1370,19 @@ module mosaic_core #(
   localparam int unsigned ST_FIFO_PTR_W = (CORE_SQ_N <= 1) ? 1 : $clog2(CORE_SQ_N);
 
   // The one global condition that turns translation on for a data access: the
-  // effective privilege is below M *and* satp selects a paging mode. Both are
-  // committed CSR state (`eff_priv_c` already folds MPRV), and in a profile with
-  // no satp the CSR file drives `csr_satp` to zero, so p0 is unchanged.
+  // effective privilege is below M and *some* stage selects a paging mode. Both
+  // are committed CSR state (`eff_priv_c` already folds MPRV), and in a profile
+  // with no satp the CSR file drives `csr_satp` to zero, so p0 is unchanged.
+  //
+  // M53: the mode the translation is required by is V-dependent. When V=1 the
+  // HS-level `satp` is architecturally irrelevant and the two stages are
+  // `vsatp` (VS-stage) and `hgatp` (G-stage); either being non-Bare means the
+  // access must be translated, and both being Bare makes it the identity -- so
+  // `xlate_active_c` tests the pair the *current* mode actually selects rather
+  // than `satp` alone. `csr_v` is a constant 0 in a profile without H, so this
+  // is bit-identical to the previous test there.
   logic        xlate_active_c;
+  logic        csr_xl_paged_c;
 
   // The PTW's request, result and PTE-port wires.
   logic        ptw_xl_req_valid, ptw_xl_req_ready;
@@ -1373,11 +1390,24 @@ module mosaic_core #(
   logic [1:0]  ptw_xl_kind, ptw_xl_priv;
   logic [3:0]  ptw_xl_mode;
   logic [43:0] ptw_xl_ppn;
+  // M53: the two-stage context that travels with the request. At V=0 the VS/G
+  // fields are 0 and unused; at V=1 they are the vsatp/hgatp roots and the
+  // vsstatus permission bits the VS stage checks with.
+  logic        ptw_xl_v;
+  logic [3:0]  ptw_xl_vs_mode, ptw_xl_hg_mode;
+  logic [43:0] ptw_xl_vs_ppn, ptw_xl_hg_ppn;
+  logic        ptw_xl_vs_sum, ptw_xl_vs_mxr;
   logic        ptw_xl_sum, ptw_xl_mxr, ptw_xl_cancel;
   logic        ptw_xl_rsp_valid, ptw_xl_rsp_ready;
   logic [63:0] ptw_xl_pa;
   logic        ptw_xl_fault;
+  // The page-fault *class* (12/13/15). A guest-page fault keeps the class here
+  // and raises `ptw_xl_guest`, and the architectural cause (20/21/23) is the
+  // class plus 8 -- assembled where the fault becomes a trap, not here, so the
+  // existing 4-bit consumers stay 4-bit.
   logic [3:0]  ptw_xl_cause;
+  logic        ptw_xl_guest;
+  logic [63:0] ptw_xl_htval;
   // Svpbmt: the translated access's page-based memory type, alongside the PA.
   logic [1:0]  ptw_xl_pbmt;
   logic        ptw_busy_q, ptw_owner_q;
@@ -1422,7 +1452,26 @@ module mosaic_core #(
   logic [3:0]  lq_mode_q;
   logic [43:0] lq_ppn_q;
   logic        lq_sum_q, lq_mxr_q;
-  logic [3:0]  lq_xl_cause_q;
+  // M53: the two-stage context latched with the load, exactly as the satp
+  // context above is. V=1 makes the HS `satp` irrelevant and the VS/G roots the
+  // ones that matter, so they must be as old as the access itself and cannot be
+  // re-read when the walk resolves.
+  logic        lq_v_q;
+  logic [3:0]  lq_vs_mode_q, lq_hg_mode_q;
+  logic [43:0] lq_vs_ppn_q, lq_hg_ppn_q;
+  logic        lq_vs_sum_q, lq_vs_mxr_q;
+  // The architectural cause of a load's translation fault: the class (12/13/15)
+  // for a plain page fault, class+8 (20/21/23) for a guest-page fault.
+  logic [4:0]  lq_xl_cause_q;
+  // M53: the guest-page-fault metadata of the load the stage last faulted. The
+  // load queue completes one load at a time (its header: "this queue issues one
+  // load at a time, so completion is in order"), so one record is enough; it is
+  // tagged with the load's ROB identity so a younger fault can never be read as
+  // the head's.
+  logic        lq_xl_htval_valid_q;
+  logic [63:0] lq_xl_htval_q;
+  logic [CORE_IDX_W-1:0]  lq_xl_htval_idx_q;
+  logic [CORE_RGEN_W-1:0] lq_xl_htval_gen_q;
   logic        lq_xl_fault_valid;
   mosaic_uop_pkg::lsu_rsp_t lq_xl_fault_rsp;
 
@@ -1431,7 +1480,9 @@ module mosaic_core #(
   logic        st_hit0_c, st_hit1_c, st_fault0_c, st_fault1_c;
   logic [63:0] st_pa0_c, st_pa1_c;
   logic [1:0]  st_pbmt0_c, st_pbmt1_c;
-  logic [3:0]  st_cause0_c;
+  // The lane-0 store's architectural cause: 12/13/15 (or 1/5/7) as the class,
+  // plus 8 for a guest-page fault. Five bits because 20/21/23 need the fifth.
+  logic [4:0]  st_cause0_c;
   logic        st_lane0_blocks_c, st_lane1_blocks_c;
   logic        st_req_valid, st_req_lane1_c, st_req_lane1_q;
   logic        st_want0_c, st_want1_c;
@@ -1444,7 +1495,12 @@ module mosaic_core #(
   logic [63:0] st_r0_pa_q, st_r1_pa_q;
   logic [1:0]  st_r0_pbmt_q, st_r1_pbmt_q;
   logic        st_r0_fault_q, st_r1_fault_q;
-  logic [3:0]  st_r0_cause_q;
+  logic [4:0]  st_r0_cause_q;
+  // M53: the lane-0 store's guest-page-fault GPA (already >> 2), latched with
+  // the cause. Only lane 0 carries one: the trap path resolves lane 0's store
+  // (see `store0_xl_fault_c`), and a lane-1 store's translation is re-presented
+  // as lane 0 on a later cycle.
+  logic [63:0] st_r0_htval_q;
   logic        st_push0_c, st_push1_c, st_pop_c;
   logic [63:0] sq_drain_pa_c;
   logic [63:0] st_fifo_pa [0:CORE_SQ_N-1];
@@ -1595,15 +1651,18 @@ module mosaic_core #(
   // remains (the remainder named in the report).
   logic                       csr_v;
   logic                       csr_virtual_insn;
-  // The remaining virtualization state is the *input* to the translation and
-  // guest-fault integration that is not yet wired: vsatp/hgatp are the two-stage
-  // roots, vsstatus carries the VS SUM/MXR, hedeleg/hideleg are consulted when
-  // the trap routing is moved into the core, hcounteren gates the VS counters,
-  // vstvec is the VS vector and htval is the faulting GPA. They are connected so
-  // the interface is complete and a later lane cannot forget a port; they are
-  // deliberately not consumed yet, and H is not claimed.
+  // M53: the two-stage translation roots and the VS permission bits are now the
+  // input to the translation path — vsatp/hgatp are the VS/G-stage roots and
+  // `vsstatus.SUM`/`MXR` are the VS-stage permission modifiers — so they are fed
+  // to both TLBs below. The trap routing (hedeleg/hideleg) is the CSR file's
+  // own, and hcounteren/vstvec/htval are still surfaced only for observability,
+  // so they stay named-empty here rather than pretending to be consumed.
+  // Only MODE/PPN of vsatp/hgatp and SUM/MXR of vsstatus are consumed; the rest
+  // of each register is owned by the CSR file and has no consumer here, which is
+  // the same "one field, one owner" shape the CSR read path already has.
   /* verilator lint_off UNUSEDSIGNAL */
-  logic [63:0]                csr_hstatus, csr_vsstatus, csr_vsatp, csr_hgatp;
+  logic [63:0]                csr_vsstatus, csr_vsatp, csr_hgatp;
+  logic [63:0]                csr_hstatus;
   logic [63:0]                csr_hedeleg, csr_hideleg, csr_hcounteren, csr_vstvec, csr_htval;
   /* verilator lint_on UNUSEDSIGNAL */
   // Ssnpm's pointer-masking control (I-094). senvcfg is an S-mode CSR and reads
@@ -1661,7 +1720,7 @@ module mosaic_core #(
   logic                       sys_csr_reads_q, sys_csr_writes_q;
   logic                       sys_ecall_q, sys_ebreak_q, sys_mret_q, sys_wfi_q;
   logic                       sys_sret_q, sys_fetch_fault_q;
-  logic [3:0]                 sys_fetch_cause_q;
+  logic [4:0]                 sys_fetch_cause_q;
   // The two fence class bits, staged exactly like the rest of the system
   // payload. They are the whole of what the fence rule reads: this profile
   // treats fence's fm/pred/succ fields conservatively and does not distinguish
@@ -1696,6 +1755,11 @@ module mosaic_core #(
   logic                       sys_trap_q;
   logic [63:0]                sys_trap_cause_q;
   logic [63:0]                sys_trap_tval_q;
+  // M53: the faulting GPA (already >> 2) of the system trap being held, for a
+  // store translation fault or a fetch fault that is a guest-page fault. It is
+  // latched with the cause and presented on `trap_htval` only while the cause
+  // is a guest-page fault, so a stale value can never reach htval.
+  logic [63:0]                sys_trap_htval_q;
   // A staged system macro that writes mstatus. It is the only state change that
   // can alter the *effective* privilege of a later memory access without
   // redirecting, so it is named once here and used both to hold younger memory
@@ -1713,6 +1777,12 @@ module mosaic_core #(
   logic                       sys_trap_now;
   logic                       sys_trap_take;
   logic [63:0]                trap_cause, trap_tval, trap_epc;
+  // M53: htval (the faulting GPA >> 2) presented to the CSR file with the trap.
+  // Zero for every trap that is not a guest-page fault, which is the ISA's own
+  // rule for the register ("For other traps, htval is set to zero",
+  // src/hypervisor.tex L1053-L1057).
+  logic [63:0]                trap_htval;
+  logic                       trap_is_guest_page;
   logic [63:0]                exc_cause_head, exc_tval_head;
   logic                       exc_capture;
   logic [63:0]                exc_cause_win, exc_tval_win;
@@ -1738,7 +1808,7 @@ module mosaic_core #(
   logic                       disp_sys_is_ecall, disp_sys_is_ebreak;
   logic                       disp_sys_is_mret, disp_sys_is_sret, disp_sys_is_wfi;
   logic                       disp_sys_is_fetch_fault;
-  logic [3:0]                 disp_sys_fetch_cause;
+  logic [4:0]                 disp_sys_fetch_cause;
   logic                       disp_sys_is_fence, disp_sys_is_fence_i;
   logic                       disp_sys_is_sfence_vma;
   logic                       disp_sys_sfence_has_va, disp_sys_sfence_has_asid;
@@ -2261,7 +2331,7 @@ module mosaic_core #(
   assign fetch_xl_deliver_c = fetch_xl_offer_c && grp_can_accept && !dbuf_purge;
   assign grp_in_xcause = ((fetch_xl_state_q == FX_FAULT) && fetch_xl_match_c)
                          ? fetch_xl_cause_q
-                         : mosaic_pkg::EXC_INSN_ACCESS[3:0];
+                         : mosaic_pkg::EXC_INSN_ACCESS[4:0];
 
   // ---------------------------------------------------- the fetch permission
   //
@@ -2357,7 +2427,8 @@ module mosaic_core #(
       fetch_xl_state_q <= FX_IDLE;
       fetch_xl_va_q    <= {CORE_XLEN{1'b0}};
       fetch_xl_pa_q    <= {CORE_XLEN{1'b0}};
-      fetch_xl_cause_q <= mosaic_pkg::EXC_INSN_ACCESS[3:0];
+      fetch_xl_cause_q <= mosaic_pkg::EXC_INSN_ACCESS[4:0];
+      fetch_xl_htval_q <= 64'd0;
     end else if (fetch_redir_valid || !xlate_active_c) begin
       fetch_xl_state_q <= FX_IDLE;
     end else begin
@@ -2371,7 +2442,11 @@ module mosaic_core #(
         FX_WALK: begin
           if (itlb_xl_rsp_valid) begin
             if (itlb_xl_fault) begin
-              fetch_xl_cause_q <= itlb_xl_cause;
+              // M53: an instruction guest-page fault is cause 20 -- the class
+              // (12) plus 8 -- when either stage failed at V=1, and the faulting
+              // GPA rides with it.
+              fetch_xl_cause_q <= itlb_xl_cause + (itlb_xl_guest ? 5'd8 : 5'd0);
+              fetch_xl_htval_q <= itlb_xl_guest ? itlb_xl_htval : 64'd0;
               fetch_xl_state_q <= FX_FAULT;
             end else begin
               fetch_xl_pa_q    <= itlb_xl_pa;
@@ -7373,14 +7448,12 @@ module mosaic_core #(
       .trap_cause_i       (trap_cause),
       .trap_tval_i        (trap_tval),
       .trap_epc_i         (trap_epc),
-      // NOTE (M53): the two-stage engine's guest-page-fault GPA is not yet
-      // plumbed from the translation units to this port, so htval is written
-      // zero for every trap into HS-mode -- which the ISA permits ("either zero
-      // or the guest physical address that faulted", src/hypervisor.tex
-      // L1053-L1057). Routing the faulting GPA is the remainder named in the
-      // report; the CSR-side write itself is verified by
-      // CASE=hypervisor.csr_block.
-      .trap_htval_i       (64'd0),
+      // M53 / Shtvala: the faulting guest physical address (>> 2) of a
+      // guest-page fault, assembled by `trap_htval` above from whichever
+      // translation unit produced it, and zero for every other trap -- so the
+      // CSR's "for other traps, htval is set to zero" rule is satisfied by the
+      // value rather than by a second copy of the rule in the CSR file.
+      .trap_htval_i       (trap_htval),
       .trap_commit_o      (),
       .trap_target_o      (csr_trap_target),
       .mret_valid_i       (csr_mret_valid),
@@ -7763,7 +7836,7 @@ module mosaic_core #(
         // machine never saw an encoding to call illegal, and the value
         // mtval/stval receive is the PC, which is the faulting virtual address.
         sys_exc       = 1'b1;
-        sys_exc_cause = {60'd0, sys_fetch_cause_q};
+        sys_exc_cause = {59'd0, sys_fetch_cause_q};
       end else if (sys_ecall_q) begin
         // ECALL has one encoding and three causes: the code identifies the mode
         // the call was made *from*, which is the architectural privilege at the
@@ -8052,6 +8125,31 @@ module mosaic_core #(
                       : (vec_trap_take ? vec_trap_tval_q
                       : (sys_trap_q ? sys_trap_tval_q : {CORE_XLEN{1'b0}}));
 
+  // M53: htval, the faulting guest physical address >> 2. It is nonzero only for
+  // a guest-page fault (cause 20/21/23) and only for the two trap routes that
+  // can produce one:
+  //
+  //   * a load (or LR/AMO/SC) translation fault, which arrives as the head's own
+  //     exception through the ROB and whose GPA the load stage recorded keyed to
+  //     that load's ROB identity;
+  //   * a store translation fault or a fetch fault, both of which arrive as a
+  //     staged system trap (`sys_trap_htval_q`).
+  //
+  // `trap_is_guest_page` is tested here rather than at each source because it is
+  // the ISA rule that decides whether htval is written at all: an access fault,
+  // an interrupt, an ECALL or a vector fault must clear it to zero. The load
+  // record's identity check is the same generation test the ROB exception uses,
+  // so a stale record from a discarded load can never be read as this head's.
+  assign trap_is_guest_page = (trap_cause == 64'd20) || (trap_cause == 64'd21) ||
+                              (trap_cause == 64'd23);
+  assign trap_htval = !trap_is_guest_page ? 64'd0
+                      : head_exc_trap
+                        ? ((lq_xl_htval_valid_q &&
+                            (lq_xl_htval_idx_q == rob_head_index) &&
+                            (lq_xl_htval_gen_q == rob_head_gen))
+                           ? lq_xl_htval_q : 64'd0)
+                        : (sys_trap_take ? sys_trap_htval_q : 64'd0);
+
   assign csr_trap_valid = trap_decision;
 
   // The legal boundary the interrupt unit is allowed to offer a trap at. It is
@@ -8172,7 +8270,7 @@ module mosaic_core #(
       sys_ecall_q        <= 1'b0;
       sys_ebreak_q       <= 1'b0;
       sys_mret_q         <= 1'b0;
-      sys_fetch_cause_q  <= mosaic_pkg::EXC_INSN_ACCESS[3:0];
+      sys_fetch_cause_q  <= mosaic_pkg::EXC_INSN_ACCESS[4:0];
       sys_wfi_q          <= 1'b0;
       sys_fence_q        <= 1'b0;
       sys_fence_i_q      <= 1'b0;
@@ -8192,6 +8290,7 @@ module mosaic_core #(
       trap_irq_prev      <= 1'b0;
       sys_trap_q         <= 1'b0;
       sys_trap_cause_q   <= {CORE_XLEN{1'b0}};
+      sys_trap_htval_q   <= 64'd0;
       sys_exec_ctr       <= 32'd0;
       exc_capture_ctr    <= 32'd0;
       exc_gen_mismatch_ctr <= 32'd0;
@@ -8267,6 +8366,10 @@ module mosaic_core #(
         // The staged macro is the ROB head here, so its PC is the faulting
         // address the trap value must carry.
         sys_trap_tval_q  <= sys_fetch_fault_q ? rob_head_pc : {CORE_XLEN{1'b0}};
+        // M53: a fetch guest-page fault's GPA rides with the cause; every other
+        // system trap (ECALL, EBREAK, an illegal CSR access, an illegal return)
+        // writes zero, which is what the ISA requires of htval.
+        sys_trap_htval_q <= sys_fetch_fault_q ? fetch_xl_htval_q : 64'd0;
       end else if (store_pmp_trap_now) begin
         // D5: the ROB was about to authorise a store whose PMP check refuses
         // it. The authorisation is suppressed this cycle (`ret_req_gated`) and
@@ -8276,9 +8379,12 @@ module mosaic_core #(
         // retires and the redirect that follows the trap flushes it from the
         // queue before it can reach memory.
         sys_trap_q       <= 1'b1;
-        sys_trap_cause_q <= store0_xl_fault_c ? {60'd0, st_cause0_c}
+        sys_trap_cause_q <= store0_xl_fault_c ? {59'd0, st_cause0_c}
                                               : mosaic_pkg::EXC_STORE_ACCESS;
         sys_trap_tval_q  <= store_pmp_trap_addr_c;
+        // M53: a store translation guest-page fault carries its GPA; a PMP
+        // refusal is an access fault and carries none.
+        sys_trap_htval_q <= store0_xl_fault_c ? st_r0_htval_q : 64'd0;
       end
 
       if (sys_wb_valid)     sys_exec_ctr <= sys_exec_ctr + 32'd1;
@@ -9037,8 +9143,18 @@ module mosaic_core #(
   // in flight when a redirect arrives is cancelled (`lq_flush`), so a stale walk
   // cannot produce a translation for an instruction that was squashed.
 
+  // Which register's paging mode requires the translation depends on V
+  // (src/hypervisor.tex "Two-Stage Address Translation", L2466-L2474): "Although
+  // there is no option to disable two-stage address translation when V=1, either
+  // stage of translation can be effectively disabled by zeroing the
+  // corresponding vsatp or hgatp register." So at V=1 the HS-level satp is
+  // irrelevant and either non-Bare stage makes the access translated; at V=0 the
+  // rule is the one it always was.
+  assign csr_xl_paged_c = csr_v
+                          ? ((csr_vsatp[63:60] != 4'd0) || (csr_hgatp[63:60] != 4'd0))
+                          : (csr_satp[63:60] != 4'd0);
   assign xlate_active_c = (eff_priv_c != mosaic_csr_pkg::MOSAIC_PRIV_M) &&
-                          (csr_satp[63:60] != 4'd0);
+                          csr_xl_paged_c;
 
   // -------------------------------------------------- the translation cache
   // I-046 replaces the bare walker with the TLB that wraps it. The request and
@@ -9057,6 +9173,16 @@ module mosaic_core #(
       .xl_satp_mode_i  (ptw_xl_mode),
       .xl_satp_ppn_i   (ptw_xl_ppn),
       .xl_satp_asid_i  (csr_satp[59:44]),
+      // M53: the two-stage context. `ptw_xl_*` carries the V, vsatp, hgatp and
+      // vsstatus fields of whichever access owns the walk (a store at commit or
+      // the held load), exactly as the satp fields above already do.
+      .xl_v_i          (ptw_xl_v),
+      .xl_vsatp_mode_i (ptw_xl_vs_mode),
+      .xl_vsatp_ppn_i  (ptw_xl_vs_ppn),
+      .xl_hgatp_mode_i (ptw_xl_hg_mode),
+      .xl_hgatp_ppn_i  (ptw_xl_hg_ppn),
+      .xl_vs_sum_i     (ptw_xl_vs_sum),
+      .xl_vs_mxr_i     (ptw_xl_vs_mxr),
       .xl_sum_i        (ptw_xl_sum),
       .xl_mxr_i        (ptw_xl_mxr),
       .xl_cancel_i     (ptw_xl_cancel),
@@ -9070,13 +9196,14 @@ module mosaic_core #(
       .xl_attr_o       (),
       .xl_pbmt_o       (ptw_xl_pbmt),
       .xl_bare_o       (),
-      // The guest-page-fault metadata (cause 20/21/23 and htval) is only
-      // produced when xl_v_i is 1. No core path raises V=1 yet -- the
-      // virtualization mode is not architecturally reachable from this core --
-      // so both outputs are named empty rather than wired to a trap path that
-      // does not exist. See the report for what remains.
-      .xl_guest_o      (),
-      .xl_htval_o      (),
+      // The guest-page-fault metadata: a V=1 failure of either stage raises
+      // `xl_guest_o` (with the page-fault class still in `xl_cause_o`), and
+      // `xl_htval_o` carries the faulting GPA >> 2 -- the data access's GPA for a
+      // G-stage fault, the implicit VS-level PTE's GPA for an implicit access,
+      // and zero when the ISA permits it (a VS-stage fault, whose GPA is
+      // unknown). Both are consumed by the trap path below.
+      .xl_guest_o      (ptw_xl_guest),
+      .xl_htval_o      (ptw_xl_htval),
       .sfence_valid_i  (tlb_sfence_valid),
       .sfence_va_i     (tlb_sfence_va),
       .sfence_has_va_i (sys_sfence_has_va_q),
@@ -9150,6 +9277,17 @@ module mosaic_core #(
       .xl_satp_mode_i  (csr_satp[63:60]),
       .xl_satp_ppn_i   (csr_satp[43:0]),
       .xl_satp_asid_i  (csr_satp[59:44]),
+      // M53: the two-stage context for the fetch. Unlike the data side there is
+      // no held access to carry it with: the fetch probe presents the current PC
+      // and is cancelled outright when the context changes, so the current CSR
+      // state is the right state.
+      .xl_v_i          (csr_v),
+      .xl_vsatp_mode_i (csr_vsatp[63:60]),
+      .xl_vsatp_ppn_i  (csr_vsatp[43:0]),
+      .xl_hgatp_mode_i (csr_hgatp[63:60]),
+      .xl_hgatp_ppn_i  (csr_hgatp[43:0]),
+      .xl_vs_sum_i     (csr_vsstatus[18]),
+      .xl_vs_mxr_i     (csr_vsstatus[19]),
       .xl_sum_i        (o_csr_mstatus[18]),
       .xl_mxr_i        (o_csr_mstatus[19]),
       .xl_cancel_i     (fetch_xl_cancel_c),
@@ -9168,13 +9306,10 @@ module mosaic_core #(
       // is the half the memory path acts on today.
       .xl_pbmt_o       (),
       .xl_bare_o       (),
-      // The guest-page-fault metadata (cause 20/21/23 and htval) is only
-      // produced when xl_v_i is 1. No core path raises V=1 yet -- the
-      // virtualization mode is not architecturally reachable from this core --
-      // so both outputs are named empty rather than wired to a trap path that
-      // does not exist. See the report for what remains.
-      .xl_guest_o      (),
-      .xl_htval_o      (),
+      // M53: the fetch's guest-page-fault metadata, consumed by the fetch FSM
+      // below and carried to the trap path with the fault macro.
+      .xl_guest_o      (itlb_xl_guest),
+      .xl_htval_o      (itlb_xl_htval),
       .sfence_valid_i  (tlb_sfence_valid),
       .sfence_va_i     (tlb_sfence_va),
       .sfence_has_va_i (sys_sfence_has_va_q),
@@ -9502,7 +9637,7 @@ module mosaic_core #(
   always_comb begin
     lq_xl_fault_rsp.id    = lq_hold_q.id;
     lq_xl_fault_rsp.fault = 1'b1;
-    lq_xl_fault_rsp.cause = {60'd0, lq_xl_cause_q};
+    lq_xl_fault_rsp.cause = {59'd0, lq_xl_cause_q};
     lq_xl_fault_rsp.tval  = lq_hold_tval_q;
     lq_xl_fault_rsp.data  = {CORE_XLEN{1'b0}};
   end
@@ -9517,6 +9652,17 @@ module mosaic_core #(
   assign ptw_xl_priv      = st_req_valid ? eff_priv_c : lq_priv_q;
   assign ptw_xl_mode      = st_req_valid ? csr_satp[63:60] : lq_mode_q;
   assign ptw_xl_ppn       = st_req_valid ? csr_satp[43:0] : lq_ppn_q;
+  // M53: the two-stage context, selected the same way. A store is translated at
+  // the commit boundary, so the committed V and the committed vsatp/hgatp are
+  // the store's own (no older instruction can still be in flight); a load
+  // carries the context it latched when it entered the stage.
+  assign ptw_xl_v         = st_req_valid ? csr_v : lq_v_q;
+  assign ptw_xl_vs_mode   = st_req_valid ? csr_vsatp[63:60] : lq_vs_mode_q;
+  assign ptw_xl_vs_ppn    = st_req_valid ? csr_vsatp[43:0]  : lq_vs_ppn_q;
+  assign ptw_xl_hg_mode   = st_req_valid ? csr_hgatp[63:60] : lq_hg_mode_q;
+  assign ptw_xl_hg_ppn    = st_req_valid ? csr_hgatp[43:0]  : lq_hg_ppn_q;
+  assign ptw_xl_vs_sum    = st_req_valid ? csr_vsstatus[18] : lq_vs_sum_q;
+  assign ptw_xl_vs_mxr    = st_req_valid ? csr_vsstatus[19] : lq_vs_mxr_q;
   assign ptw_xl_sum       = st_req_valid ? o_csr_mstatus[18] : lq_sum_q;
   assign ptw_xl_mxr       = st_req_valid ? o_csr_mstatus[19] : lq_mxr_q;
   assign ptw_xl_rsp_ready = 1'b1;
@@ -9613,6 +9759,18 @@ module mosaic_core #(
       st_r0_pbmt_q      <= 2'd0;
       st_r1_pbmt_q      <= 2'd0;
       ep_pbmt_q         <= 2'd0;
+      lq_v_q            <= 1'b0;
+      lq_vs_mode_q      <= 4'd0;
+      lq_vs_ppn_q       <= 44'd0;
+      lq_hg_mode_q      <= 4'd0;
+      lq_hg_ppn_q       <= 44'd0;
+      lq_vs_sum_q       <= 1'b0;
+      lq_vs_mxr_q       <= 1'b0;
+      lq_xl_htval_q     <= 64'd0;
+      lq_xl_htval_valid_q <= 1'b0;
+      lq_xl_htval_idx_q <= {CORE_IDX_W{1'b0}};
+      lq_xl_htval_gen_q <= {CORE_RGEN_W{1'b0}};
+      st_r0_htval_q     <= 64'd0;
     end else begin
       // ------------------------------------------------------- walker ownership
       if (ptw_take_c) begin
@@ -9642,6 +9800,16 @@ module mosaic_core #(
             lq_ppn_q       <= csr_satp[43:0];
             lq_sum_q       <= o_csr_mstatus[18];
             lq_mxr_q       <= o_csr_mstatus[19];
+            // M53: the two-stage context is latched with the access, like the
+            // satp context above, so a vsatp/hgatp write that follows cannot
+            // retroactively change this load's translation.
+            lq_v_q         <= csr_v;
+            lq_vs_mode_q   <= csr_vsatp[63:60];
+            lq_vs_ppn_q    <= csr_vsatp[43:0];
+            lq_hg_mode_q   <= csr_hgatp[63:60];
+            lq_hg_ppn_q    <= csr_hgatp[43:0];
+            lq_vs_sum_q    <= csr_vsstatus[18];
+            lq_vs_mxr_q    <= csr_vsstatus[19];
             if (xlate_active_c) lq_stg_state_q <= LS_XL;
             else begin
               lq_hold_pa_q   <= lq_req.base + lq_req.imm;
@@ -9659,7 +9827,17 @@ module mosaic_core #(
           end else if (ptw_xl_rsp_valid && (ptw_owner_q == 1'b0)) begin
             lq_xl_wait_q <= 1'b0;
             if (ptw_xl_fault) begin
-              lq_xl_cause_q  <= ptw_xl_cause;
+              // M53: a V=1 failure of either stage is a guest-page fault, and
+              // its architectural cause is the page class plus 8 (12/13/15 ->
+              // 20/21/23). `ptw_xl_guest` is set only by the two-stage engine,
+              // so a V=0 fault is bit-identical to before.
+              lq_xl_cause_q <= ptw_xl_cause + (ptw_xl_guest ? 5'd8 : 5'd0);
+              // The faulting GPA, tagged with the load's own ROB identity so the
+              // trap path can tell this fault's record from a younger one's.
+              lq_xl_htval_q       <= ptw_xl_guest ? ptw_xl_htval : 64'd0;
+              lq_xl_htval_idx_q   <= lq_hold_q.id.rob_index;
+              lq_xl_htval_gen_q   <= lq_hold_q.id.rob_gen;
+              lq_xl_htval_valid_q <= ptw_xl_guest;
               lq_stg_state_q <= LS_FAULT;
             end else begin
               lq_hold_pa_q   <= ptw_xl_pa;
@@ -9701,7 +9879,10 @@ module mosaic_core #(
           st_r0_pa_q    <= ptw_xl_pa;
           st_r0_pbmt_q  <= ptw_xl_pbmt;
           st_r0_fault_q <= ptw_xl_fault;
-          st_r0_cause_q <= ptw_xl_cause;
+          // M53: the same class+8 assembly the load path uses, and the faulting
+          // GPA for the store's own trap.
+          st_r0_cause_q <= ptw_xl_cause + (ptw_xl_guest ? 5'd8 : 5'd0);
+          st_r0_htval_q <= ptw_xl_guest ? ptw_xl_htval : 64'd0;
         end
       end
       // A result is consumed by the retirement it authorised, and a redirect
@@ -9709,6 +9890,10 @@ module mosaic_core #(
       if (rob_flush_pulse) begin
         st_r0_valid_q <= 1'b0;
         st_r1_valid_q <= 1'b0;
+        // The load's guest-page-fault record belongs to a load the redirect
+        // discards; clearing it here is what keeps a stale GPA out of a later
+        // same-index trap.
+        lq_xl_htval_valid_q <= 1'b0;
       end
       if (rob_retire_ack && desc_is_store0)      st_r0_valid_q <= 1'b0;
       if (rob_retire_ack_next && desc_is_store1) st_r1_valid_q <= 1'b0;

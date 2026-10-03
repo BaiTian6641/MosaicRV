@@ -429,7 +429,10 @@ package mosaic_pkg;
     // because a fetch fault is discovered in the front end (possibly ahead of a
     // redirect that later squashes it) and resolved at the ROB head; the cause
     // must be the one the faulting fetch was actually found with.
-    logic [3:0]  fetch_fault_cause;
+    // The cause a fetch fault takes. Five bits because a V=1 fetch that fails
+    // either translation stage is an instruction *guest*-page fault (20), which
+    // needs the fifth bit.
+    logic [4:0]  fetch_fault_cause;
     // WFI is decoded by the *core's* front end rather than by mosaic_decoder:
     // the decoder's case (CASE=decode.rv64im_reserved) pins every funct3-000
     // imm12 other than 000/001/302 as reserved, and that enumeration belongs to
