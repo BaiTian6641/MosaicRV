@@ -4607,3 +4607,30 @@ the reason, and to re-run the script so the "all caught" claim is observed rathe
 **The lesson is the one this project keeps re-learning**: the lane's own honesty note is what made this
 findable in one command. A report that said "controls pass" would have left a dead control in the suite
 indefinitely.
+
+---
+
+## 2026-10-02 — the dead control, resolved by retargeting rather than deleting
+
+The stale mutant is live again, and the way it was fixed is the right one. The lane's reasoning: the old
+control's premise was *"accepts a writable `hgatp`" = defect*, and `Shgatpa` made a writable `hgatp` for
+{Bare, Sv39x4} the **required** behaviour — so a driver expecting a writable `hgatp` agreed with the DUT by
+construction, produced an identical binary, and could never fail. **It was retargeted to the mirror rule
+that still exists**: the driver now expects the pre-`Shgatpa` *Bare-only* `hgatp`, so the control proves the
+mode-parity check can fail on a correct DUT — i.e. **a regression back to Bare-only `hgatp` is caught**.
+
+Verified here: **all 13 mutants mutate the binary, exit 1 and name the check on the first mismatch**, and
+both `hypervisor.csr_block` and `hypervisor.two_stage` PASS from deleted build directories. Lint is clean at
+**66 source files** on all four profiles.
+
+**The remaining control work is named rather than implied**: *"The eight new M53 phases do NOT yet have
+their own dedicated mutant entries beyond those already in the script."* So the CSR-side integration is
+cased and controlled at the block level, and eight of its phases are not individually controlled yet. That
+is a real gap and it is recorded as one.
+
+**H remains not claimable, for exactly the reason recorded**: the core does not consume the virtualization
+state — `vsatp`/`hgatp`, `vsstatus` SUM/MXR, V and the TLB's `xl_guest_o`/`xl_htval_o` are not fed to or from
+`mosaic_tlb` on either the data or the fetch path, so a V=1 core would translate with V=0 semantics and
+report a guest-page fault as a plain page fault with `htval=0`. `trap_htval_i` tied to zero is *legal* — the
+spec permits zero when VS-stage translation does not complete — but it is not the faulting GPA, and that is
+the difference `Shtvala` is about.

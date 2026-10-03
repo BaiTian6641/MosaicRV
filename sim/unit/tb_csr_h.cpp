@@ -521,6 +521,21 @@ void PhaseDelegation(Harness* h) {
 
 void PhaseHgatpVsatp(Harness* h) {
   const std::string where = "hgatp";
+#ifdef MOSAIC_HCSR_MUTANT_HGATP_EXPECT_BARE
+  // NEGATIVE CONTROL (driver side, CASE=hypervisor.csr_block): the checker
+  // expects the pre-Shgatpa *Bare-only* hgatp, so on the correct DUT it fails
+  // with the hgatp check's name. This is the mirror of
+  // MOSAIC_CSR_MUTANT_HGATP_MODES and it proves the mode-parity check can fail
+  // -- i.e. that a regression back to Bare-only hgatp would be caught. The
+  // control had to be retargeted when Shgatpa landed: before, the defect was
+  // "accepts a writable hgatp", which is now the *required* behaviour, so a
+  // driver that expected a writable register agreed with the DUT by
+  // construction and produced an identical binary.
+  h->Write(kHgatp, UINT64_C(0x8abc'1234'5678'9abc));
+  h->ExpectValue(kHgatp, 0, where,
+                 "hgatp is Bare-only, so Sv39x4 must not read back");
+  return;
+#endif
   // ---------------------------------------------------------------- Shgatpa
   // hgatp supports Bare and Sv39x4 -- the G-stage counterpart of every mode
   // satp implements (Bare and Sv39 here), plus Bare. A supported mode round-

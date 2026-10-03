@@ -114,12 +114,16 @@ MUTANTS = [
         "hs",
     ),
     (
-        "MOSAIC_HCSR_MUTANT_HGATP_EXPECT_RW",
+        "MOSAIC_HCSR_MUTANT_HGATP_EXPECT_BARE",
         "driver",
-        "the checker itself accepts a writable hgatp",
-        "the driver is compiled to expect hgatp to read back the written value. "
-        "This is the mirror of MOSAIC_CSR_MUTANT_HGATP_MODES: it proves the "
-        "hgatp check can fail, on the correct DUT, with the hgatp name.",
+        "the checker itself expects a Bare-only hgatp",
+        "the driver is compiled to expect hgatp to read back Bare after a "
+        "Sv39x4 write -- the pre-Shgatpa contract. This is the mirror of "
+        "MOSAIC_CSR_MUTANT_HGATP_MODES and proves the mode-parity check can "
+        "fail, on the correct DUT, with the hgatp name. It replaced "
+        "MOSAIC_HCSR_MUTANT_HGATP_EXPECT_RW, which became a no-op once Shgatpa "
+        "made hgatp MODE/PPN writable: a driver expecting a writable hgatp then "
+        "agreed with the DUT by construction and produced an identical binary.",
         "hgatp",
     ),
     (
