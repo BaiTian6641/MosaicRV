@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "sstc.supervisor_timer",
+  "verdict": "PASS",
+  "detail": "checks=56 seed=1",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 57,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T12:31:31Z",
+  "first_mismatch": ""
+}
