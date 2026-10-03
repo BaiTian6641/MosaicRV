@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
   "case": "retire.width_and_order",
-  "verdict": "PASS",
-  "detail": "checks=1195 events=119 retires=118 comparisons=973 dual=28 single=63 same_rd=1 trap_blocked=1 store_load=1 cycles=573 seed=1",
+  "verdict": "FAIL",
+  "detail": "contract violated: cycle 527: the retirement stream follows the program-order model: event 110 pc: expected pc 0x00000000800001c0 (retire), got 0x0000000080000014 (pc 0x0000000080000014 id 0x0000000000003bcc seq 110 lane 1 at cycle 527)",
   "seed": 1,
   "max_cycles": 4000000,
-  "checks": 1196,
-  "failures": 0,
+  "checks": 1093,
+  "failures": 2,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T02:48:24Z",
-  "first_mismatch": ""
+  "timestamp": "2026-10-03T05:07:52Z",
+  "first_mismatch": "cycle 527: the retirement stream follows the program-order model: event 110 pc: expected pc 0x00000000800001c0 (retire), got 0x0000000080000014 (pc 0x0000000080000014 id 0x0000000000003bcc seq 110 lane 1 at cycle 527): expected the retirement path holds, got contract violated",
+  "failed_checks": ["the retirement stream follows the program-order model: event 110 pc -- expected pc 0x00000000800001c0 (retire), got 0x0000000080000014 (pc 0x0000000080000014 id 0x0000000000003bcc seq 110 lane 1 at cycle 527)", "no contract violation"]
 }

@@ -67,6 +67,14 @@ MUTANTS = [
         "instruction executes from a configuration the ISA says must trap",
         "trap",
     ),
+    (
+        "MOSAIC_CORE_MUTANT_VEC_EEW_EQUAL",
+        "rtl/core/mosaic_core.sv",
+        "a vector load's EEW is required to equal vtype.SEW again, so a legal "
+        "narrow load (vle8.v under SEW=32, EMUL=1/4) is refused as an illegal "
+        "instruction",
+        "narrow vle8.v under SEW=32 takes no trap",
+    ),
 ]
 
 

@@ -25,9 +25,12 @@
 //
 // ------------------------------------------------------------------ protocol
 //
-//   push   one delivery per cycle: `push_valid` with the payload held stable
-//          until `push_ready`. `push_ready` is "after this cycle's pop there
-//          will be room", so a push can land in a cycle that pops.
+//   push   a group of one to PUSH_W deliveries in one cycle: `push_valid` with
+//          `push_count` and the group's lanes held stable until `push_ready`.
+//          `push_ready` is "after this cycle's pop the whole group will fit",
+//          so a group is accepted whole or refused whole -- never split -- and a
+//          push can land in a cycle that pops. With PUSH_W = 1 this is the
+//          one-entry push the queue always had.
 //   pop    up to two per cycle, oldest first: `pop_count` is 0, 1 or 2. Slot 0
 //          is the oldest entry; slot 1 is the entry immediately behind it. A
 //          `pop_count` of 1 with slot 1 valid leaves slot 1 as next cycle's
@@ -56,20 +59,33 @@
 `include "mosaic_pkg.sv"
 
 module mosaic_idec_queue #(
-    parameter int unsigned DEPTH = 8,
+    // The depth is the profile's `frontend.idec_queue_entries` through the
+    // generated package -- a configuration input, not a literal (S-2). The
+    // parameter remains overridable so a unit case can drive two depths from one
+    // elaboration; the generated default is what every shipping build uses.
+    parameter int unsigned DEPTH = mosaic_cfg_pkg::MOSAIC_IDEC_QUEUE_ENTRIES,
+    parameter int unsigned PUSH_W = 1,
     parameter int unsigned XLEN  = mosaic_cfg_pkg::MOSAIC_XLEN,
 
-    localparam int unsigned CNT_W = $clog2(DEPTH + 1)
+    localparam int unsigned CNT_W = $clog2(DEPTH + 1),
+    localparam int unsigned PUSH_CNT_W = (PUSH_W <= 1) ? 1 : $clog2(PUSH_W + 1)
 ) (
     input  logic                    clk,
     input  logic                    rst,
 
     // -------------------------------------------------------------- push side
+    // A group of up to PUSH_W decoded instructions, oldest first, offered in one
+    // cycle. `push_count` is how many lanes are real (a prefix, 1..PUSH_W), and
+    // `push_ready` is "after this cycle's pop the *whole* group fits", so a
+    // group is accepted whole or refused whole -- it can never be split across
+    // the handshake, which is what keeps a group's instructions in order and
+    // none of them lost at a full queue.
     input  logic                    push_valid,
-    input  logic [XLEN-1:0]         push_pc,
-    input  mosaic_pkg::decode_ctl_t push_ctl,
-    input  logic [2:0]              push_len,
-    input  logic [31:0]             push_bits,
+    input  logic [PUSH_CNT_W-1:0]   push_count,
+    input  logic [XLEN-1:0]         push_lane_pc   [PUSH_W],
+    input  mosaic_pkg::decode_ctl_t push_lane_ctl  [PUSH_W],
+    input  logic [2:0]              push_lane_len  [PUSH_W],
+    input  logic [31:0]             push_lane_bits [PUSH_W],
     output logic                    push_ready,
 
     // --------------------------------------------------------------- pop side
@@ -114,7 +130,7 @@ module mosaic_idec_queue #(
   // can see, and the clamp makes that a structural property here rather than a
   // contract the caller has to honour for the arithmetic below to stay in range.
   integer               pop_i;
-  logic                 room_after_pop;
+  logic                 room_for_push;
 
   idec_ent_t            ent_n [0:DEPTH-1];
   logic [DEPTH-1:0]     valid_n;
@@ -126,10 +142,12 @@ module mosaic_idec_queue #(
     // width cast that could truncate.
     pop_i = int'(pop_count);
     if (pop_i > int'(occ)) pop_i = int'(occ);
-    room_after_pop = ((int'(occ) - pop_i) < int'(DEPTH));
+    // Room for the whole group, not for one entry: a group that does not fit is
+    // refused whole and offered again when the pop has made room for all of it.
+    room_for_push = ((int'(occ) - pop_i) + int'(push_count)) <= int'(DEPTH);
   end
 
-  assign push_ready = room_after_pop;
+  assign push_ready = room_for_push;
   assign count      = occ;
   assign full       = (occ == CNT_W'(DEPTH));
 
@@ -139,6 +157,7 @@ module mosaic_idec_queue #(
   // so a stale entry can never be offered as slot 1.
   integer si;
   integer fi;
+  integer pi;
   always_comb begin
     for (si = 0; si < DEPTH; si = si + 1) begin
       if ((si + pop_i) < int'(occ)) begin
@@ -151,12 +170,16 @@ module mosaic_idec_queue #(
     end
     occ_n = CNT_W'(int'(occ) - pop_i);
     if (push_valid && push_ready) begin
-      ent_n[int'(occ) - pop_i].pc   = push_pc;
-      ent_n[int'(occ) - pop_i].ctl  = push_ctl;
-      ent_n[int'(occ) - pop_i].len  = push_len;
-      ent_n[int'(occ) - pop_i].bits = push_bits;
-      valid_n[int'(occ) - pop_i]    = 1'b1;
-      occ_n                         = occ_n + CNT_W'(1);
+      for (pi = 0; pi < PUSH_W; pi = pi + 1) begin
+        if (pi < int'(push_count)) begin
+          ent_n[int'(occ) - pop_i + pi].pc   = push_lane_pc[pi];
+          ent_n[int'(occ) - pop_i + pi].ctl  = push_lane_ctl[pi];
+          ent_n[int'(occ) - pop_i + pi].len  = push_lane_len[pi];
+          ent_n[int'(occ) - pop_i + pi].bits = push_lane_bits[pi];
+          valid_n[int'(occ) - pop_i + pi]    = 1'b1;
+        end
+      end
+      occ_n = occ_n + CNT_W'(int'(push_count));
     end
   end
 

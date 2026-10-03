@@ -126,15 +126,24 @@ should treat "the test passes" as a weaker statement than it looks.
 
 ## 5. Open defects, findings and blockers
 
-**Open defects (not fixed, with reproductions):**
+**Defects in this section: two closed today, the rest still open with reproductions.**
 
-* **NARROW (vector family 5) is not advertised and must not be.** `mosaic_vec_alu.sv:542` masks every
-  family's `vs2` to SEW and re-widens it, and the unit stimulus and its oracle truncate identically, so
-  `vnsra` is always a logical shift and `vnclip`/`vnclipu` never consume the wide bits. A probe program
-  with a genuine 2*SEW negative source fails at byte offset 0. **The unit test and the DUT agree about a
-  wrong behaviour** — the same shape as defect 3.
-* **A vector load's EEW must equal `vtype.SEW`**, which RVV 1.0 does not require, so a legal mask load
-  (`vle8.v` under SEW=32) traps `mcause=2`.
+* ~~**NARROW (vector family 5) is not advertised and must not be.**~~ **FIXED and verified by the
+  integration lead.** `mosaic_vec_alu.sv` masked every family's `vs2` to SEW and re-widened it, and the
+  unit stimulus and its oracle truncated **identically** — the test and the DUT agreeing about a wrong
+  behaviour. The ALU now carries the full 2*SEW operand for the narrowing forms, `vnclip` sign-extends
+  where it used `uext`, and the oracle and stimulus use the full-width source. Observed: `rvv.integer_mask_permute`
+  **PASS** from a deleted build directory, and `MOSAIC_VEC_ALU_MUTANT_NARROW_TRUNCATE` exits 1 naming
+  `wide-width narrow op0 sew8 form0 vxrm2: got 0x7f expected 0xff`. **Correct, still not advertised** —
+  advertisability waits on V-062/V-063/V-064.
+* ~~**A vector load's EEW must equal `vtype.SEW`**, which RVV 1.0 does not require, so a legal mask load
+  (`vle8.v` under SEW=32) traps `mcause=2`.~~ **FIXED and verified by the integration lead.** The LSU now
+  takes an execution EEW and computes `EMUL = LMUL + EEW - SEW`; legality is "supported EEW **and**
+  EEW ≤ SEW", which under a legal `vtype` is RVV 1.0's own bound. Observed: `vec.integrated` **PASS** from
+  a deleted build directory, `MOSAIC_CORE_MUTANT_VEC_EEW_EQUAL` exits 1 naming `narrow-load: a legal
+  narrow vle8.v under SEW=32 takes no trap`, and the illegal direction still traps exactly once
+  (`vsetvli e8,m8` + `vle64.v`, EMUL 64 > 8, one trap `mcause=2`). **EEW > SEW stays refused** — that is
+  the widening-memory finding below, deliberately not relaxed to make the fix's own case pass.
 * **A latent defect in the retire/ROB lane-1 path (I-017's territory).** Found by the same-cycle second
   insert; with the insert kept and only the retire-side lane-1 request forced to zero, the program-order
   comparison passes and the wrong-PC failure disappears, so the defect is in the lane the insert exposes,

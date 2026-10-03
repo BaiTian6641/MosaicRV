@@ -97,12 +97,23 @@ localparam int unsigned CORE_REQ_ID_W = (CORE_FETCH_N <= 1) ? 1 : $clog2(CORE_FE
 // The fetch unit's `outstanding_count` is one bit wider than an index because it
 // must be able to name "full" as well as 0..CORE_FETCH_N-1.
 localparam int unsigned CORE_FETCH_CNT_W = $clog2(CORE_FETCH_N + 1);
-// The decoded-instruction queue's depth. Eight entries is the front end's
-// run-ahead: enough that a fetch bubble or a one-cycle dispatch stall no longer
-// stalls the fetch stream, and enough to hold the pair a two-wide allocation
-// wants even when fetch is delivering one per cycle.
-localparam int unsigned CORE_DBUF_DEPTH = 8;
+// The decoded-instruction queue's depth. It is the profile's
+// `frontend.idec_queue_entries` through the generated package, not a literal:
+// the queue's run-ahead is a configuration input (docs/scalability-plan.md
+// S-2). Eight entries is the historical default, and the value the machine had
+// when the depth was a literal here; the generated default reproduces it
+// exactly, so a profile that does not declare the key builds the same machine.
+localparam int unsigned CORE_DBUF_DEPTH = mosaic_cfg_pkg::MOSAIC_IDEC_QUEUE_ENTRIES;
 localparam int unsigned CORE_DBUF_CNT_W = $clog2(CORE_DBUF_DEPTH + 1);
+// The decode width: how many instructions the front end assembles, decodes and
+// presents to the queue in one cycle (docs/scalability-plan.md S-1). It is the
+// profile's `frontend.decode_width` through the generated package. A group holds
+// at most this many instructions, so it holds at least 8 bytes when the width is
+// 2 -- enough for two 32-bit instructions -- and 4*width bytes in general. The
+// lane counter has to name "full" as well as 0..CORE_DECODE_W-1, so it is one
+// bit wider than an index.
+localparam int unsigned CORE_DECODE_W   = mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH;
+localparam int unsigned CORE_GRP_CNT_W  = (CORE_DECODE_W <= 1) ? 1 : $clog2(CORE_DECODE_W + 1);
 localparam int unsigned CORE_EPOCH_W = (CORE_ROB_N <= 1) ? 2 : $clog2(CORE_ROB_N) + 1;
 localparam int unsigned CORE_RET_N   = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH;
 localparam int unsigned CORE_RET_ID_W = 2 * CORE_TAG_W;
@@ -774,14 +785,20 @@ module mosaic_core #(
   logic                      fetch_req_valid_int;
   logic                      fetch_out_valid, fetch_out_ready;
   logic [CORE_XLEN-1:0]      fetch_out_pc;
-  logic [31:0]               fetch_out_bits;
+  // The fetch unit's delivered instruction bits, at the module scope. The decode
+  // lanes each have their own lane-local copy of this name (see `g_dec`); the
+  // module-scope one is the delivery the fetch unit is presenting right now, and
+  // it is what the debug observation and the group's incoming lane read.
+  logic [31:0]               fetch_deliv_bits;
   logic [2:0]                fetch_out_len;
   logic                      fetch_out_illegal, fetch_out_fault;
-  // I-041: an instruction the fetch unit has delivered but whose consumption
-  // has not yet advanced the program counter, and the fetch unit's own count of
-  // occupied request slots. Together they hold the front end to one instruction
-  // in flight, which is what lets the PC advance by the instruction's own length.
-  logic                      fetch_insn16;
+  // I-041: the fetch unit's own count of occupied request slots. It is what
+  // holds the front end to one instruction in flight, which is what lets the PC
+  // advance by the instruction's own length. The per-instruction length and
+  // 16-bit flag the decoder reads are lane-local now (`g_dec[].fetch_insn16`),
+  // because there is one per decode lane rather than one for the whole front
+  // end; the single-lane declarations that used to sit here are gone with the
+  // single-lane decode.
   logic [CORE_FETCH_CNT_W-1:0] fetch_outstanding;
   // The accepted response's liveness and its instruction's length, published by
   // the fetch unit; and the sequential PC computed from them.
@@ -806,13 +823,49 @@ module mosaic_core #(
 
   // decoded-instruction queue (the front end's depth)
   // The two-entry decode buffer that used to sit here is `mosaic_idec_queue`
-  // now: a real queue (depth 8) that lets fetch run ahead of a dispatch stall
-  // and that can hand dispatch two decoded instructions in one cycle -- which
-  // two-wide allocation needs and a two-entry buffer cannot reliably supply.
-  // The port names `dbuf_*` are kept because the consumer sites below read the
-  // same fields; only the depth and the two-lane pop are new.
-  mosaic_pkg::decode_ctl_t   dec_ctl_comb;
-  mosaic_pkg::decode_ctl_t   dbuf_ctl_new;
+  // now: a real queue (depth from `frontend.idec_queue_entries`) that lets fetch
+  // run ahead of a dispatch stall and that can hand dispatch two decoded
+  // instructions in one cycle -- which two-wide allocation needs and a two-entry
+  // buffer cannot reliably supply. The port names `dbuf_*` are kept because the
+  // consumer sites below read the same fields; only the depth and the two-lane
+  // pop are new.
+  //
+  // ---------------------------------------------------- the decode group (S-1)
+  // Up to `frontend.decode_width` instructions are assembled, decoded and
+  // presented to the queue in one cycle. The group register holds deliveries the
+  // queue could not take yet; it is bypassed combinationally, so an arriving
+  // delivery joins the register's lanes and the whole prospective group is the
+  // thing the decode lanes see. `grp_lane_*` is that prospective group and
+  // `grp_ctl` is its decoded control words -- one per lane, from the lane-local
+  // decode below. At width 1 the group is a wire in time: one delivery per
+  // cycle, pushed in the cycle it arrives, exactly the machine that was here.
+  logic [CORE_XLEN-1:0]        grp_lane_pc_q   [0:CORE_DECODE_W-1];
+  logic [31:0]                 grp_lane_bits_q [0:CORE_DECODE_W-1];
+  logic [2:0]                  grp_lane_len_q  [0:CORE_DECODE_W-1];
+  logic [CORE_DECODE_W-1:0]    grp_lane_illegal_q;
+  logic [CORE_DECODE_W-1:0]    grp_lane_fault_q;
+  logic [CORE_DECODE_W-1:0]    grp_lane_pmp_q;
+  logic [CORE_GRP_CNT_W-1:0]   grp_cnt_q;
+  logic [CORE_XLEN-1:0]        grp_lane_pc   [0:CORE_DECODE_W-1];
+  logic [31:0]                 grp_lane_bits [0:CORE_DECODE_W-1];
+  logic [2:0]                  grp_lane_len  [0:CORE_DECODE_W-1];
+  logic [CORE_DECODE_W-1:0]    grp_lane_illegal;
+  logic [CORE_DECODE_W-1:0]    grp_lane_fault;
+  logic [CORE_DECODE_W-1:0]    grp_lane_pmp;
+  mosaic_pkg::decode_ctl_t     grp_ctl [0:CORE_DECODE_W-1];
+  logic                        grp_in_valid;
+  logic [CORE_XLEN-1:0]        grp_in_pc;
+  logic [31:0]                 grp_in_bits;
+  logic [2:0]                  grp_in_len;
+  logic                        grp_in_illegal, grp_in_fault, grp_in_pmp;
+  logic                        grp_take;
+  logic                        grp_can_accept;
+  logic [CORE_GRP_CNT_W-1:0]   grp_prov_cnt;
+  logic                        grp_close;
+  logic                        grp_push;
+  logic                        grp_push_fire;
+  logic                        iq_push_valid;
+  logic [CORE_GRP_CNT_W-1:0]   iq_push_count;
   logic                      dbuf_valid [0:1];
   logic [CORE_XLEN-1:0]      dbuf_pc    [0:1];
   mosaic_pkg::decode_ctl_t   dbuf_ctl   [0:1];
@@ -822,7 +875,7 @@ module mosaic_core #(
   // their own pair.
   logic [2:0]                dbuf_len   [0:1];
   logic [31:0]               dbuf_bits  [0:1];
-  logic                      dbuf_push, dbuf_room, dbuf_hold;
+  logic                      dbuf_room, dbuf_hold;
   logic [1:0]                dbuf_pop_count;
   logic [CORE_DBUF_CNT_W-1:0] dbuf_occupancy;
 
@@ -1063,6 +1116,11 @@ module mosaic_core #(
   logic [31:0]               pmu_dcache_hit_ctr, pmu_dcache_miss_ctr;
   logic [31:0]               pmu_dcache_refill_ctr, pmu_dcache_wb_ctr;
   logic [31:0]               pmu_icache_miss_ctr;
+  // I-076: the Zihpm event increments handed to the CSR file. Bit (n-3) is the
+  // pulse for hpmcounter_n; the mapping is recorded in config/pmu/p1.json. Only
+  // the five pulses below have a source; the remaining hpmcounter bits stay low
+  // so those counters keep the ISA's read-only zero shadow.
+  logic [4:0]                cnt_hpm_i;
 
   // wakeup / PRF / arbiter
   logic                      wu_valid;
@@ -1156,7 +1214,7 @@ module mosaic_core #(
   logic [CORE_RET_N*CORE_TAG_W-1:0] ret_commit_tag;
   logic [CORE_RET_N*CORE_XLEN-1:0] retire_pay_value;
   logic                      head_pending_taken;
-  logic                      head_fence_i_pending;
+  logic                      head_sys_redirect_pending;
 
   // evidence
   logic [31:0] commit_ctr, redirect_ctr, recovering_ctr, stop_ctr, cycle_ctr;
@@ -1758,6 +1816,7 @@ module mosaic_core #(
   logic [3:0]                 vec_lsu_nf;
   logic [4:0]                 vec_lsu_vd, vec_lsu_data, vec_lsu_index;
   logic [2:0]                 vec_lsu_idx_sew;
+  logic [2:0]                 vec_lsu_eew;
   logic [63:0]                vec_lsu_base, vec_lsu_stride;
   logic                       vec_lsu_mask_en;
   logic                       vec_lsu_busy, vec_lsu_done, vec_lsu_illegal, vec_lsu_trap;
@@ -2126,7 +2185,7 @@ module mosaic_core #(
       .out_valid          (fetch_out_valid),
       .out_ready          (fetch_out_ready),
       .out_pc             (fetch_out_pc),
-      .out_bits           (fetch_out_bits),
+      .out_bits           (fetch_deliv_bits),
       .out_len            (fetch_out_len),
       .out_illegal        (fetch_out_illegal),
       .out_fault          (fetch_out_fault),
@@ -2256,7 +2315,72 @@ module mosaic_core #(
   // event can report it. `stopped`/`faulted` deliveries are pushed too, as a
   // fully illegal control word, so the machine stops at the instruction that
   // could not be decoded instead of dropping it and continuing.
-  assign fetch_insn16    = (fetch_out_len == 3'd2);
+  //
+  // ---------------------------------------------------------- the group (S-1)
+  // The incoming delivery. The PMP deny stands in for a delivery the front end
+  // was refused: it carries no response, so its PC is the one the request was
+  // about to be issued for and its bits are the stale fetch word, exactly as the
+  // single-lane front end treated it. Priority is the one the single-lane push
+  // had: the deny wins, then illegal/fault, then an instruction.
+  assign grp_in_pmp     = fetch_pmp_deny_c;
+  assign grp_in_illegal = !fetch_pmp_deny_c && fetch_out_illegal;
+  assign grp_in_fault   = !fetch_pmp_deny_c && fetch_out_fault;
+  assign grp_in_valid   = grp_in_pmp || fetch_out_valid ||
+                          fetch_out_illegal || fetch_out_fault;
+  assign grp_in_pc      = grp_in_pmp ? fetch_next_pc : fetch_out_pc;
+  assign grp_in_bits    = fetch_deliv_bits;
+  assign grp_in_len     = fetch_out_len;
+
+  // The group has room for a delivery, and the front end is not being held or
+  // discarded. This is the fetch unit's `out_ready`: the delivery leaves its
+  // output register the cycle the group takes it (into the register, or into the
+  // push that carries it). It deliberately does NOT read the incoming delivery,
+  // because the PMP deny is derived from the fetch unit's own request path
+  // (`fetch_next_pc` -> the PMP check -> `fetch_pmp_deny_c`) and reading it here
+  // would close a combinational loop through the fetch unit's `rsp_ready`.
+  assign grp_can_accept  = (grp_cnt_q < CORE_GRP_CNT_W'(CORE_DECODE_W)) &&
+                           !dbuf_hold && !dbuf_purge;
+  assign fetch_out_ready = grp_can_accept;
+  assign grp_take        = grp_in_valid && grp_can_accept;
+  assign grp_prov_cnt = grp_cnt_q + (grp_take ? CORE_GRP_CNT_W'(1)
+                                              : CORE_GRP_CNT_W'(0));
+  // The group closes -- is presented and pushed -- when it is full, or when no
+  // further delivery is available to extend it this cycle. Closing on an absent
+  // delivery is what keeps a short group (the program's tail, a stream with a
+  // bubble) from being held for ever, and it is why a partial group is presented
+  // rather than dropped.
+  assign grp_close     = (grp_prov_cnt == CORE_GRP_CNT_W'(CORE_DECODE_W)) ||
+                         !grp_in_valid;
+  assign grp_push      = (grp_prov_cnt != CORE_GRP_CNT_W'(0)) && grp_close &&
+                         !dbuf_hold && !dbuf_purge;
+  assign grp_push_fire = grp_push && dbuf_room;
+  assign iq_push_valid = grp_push_fire;
+  assign iq_push_count = grp_prov_cnt;
+
+  // The prospective group: the register's lanes, then this cycle's delivery.
+  for (genvar gl = 0; gl < CORE_DECODE_W; gl++) begin : g_grp_lane
+    assign grp_lane_pc[gl]      = (gl < grp_cnt_q) ? grp_lane_pc_q[gl]      : grp_in_pc;
+    assign grp_lane_bits[gl]    = (gl < grp_cnt_q) ? grp_lane_bits_q[gl]    : grp_in_bits;
+    assign grp_lane_len[gl]     = (gl < grp_cnt_q) ? grp_lane_len_q[gl]     : grp_in_len;
+    assign grp_lane_illegal[gl] = (gl < grp_cnt_q) ? grp_lane_illegal_q[gl] : grp_in_illegal;
+    assign grp_lane_fault[gl]   = (gl < grp_cnt_q) ? grp_lane_fault_q[gl]   : grp_in_fault;
+    assign grp_lane_pmp[gl]     = (gl < grp_cnt_q) ? grp_lane_pmp_q[gl]     : grp_in_pmp;
+  end
+
+  // ------------------------------------------------------- the decode lanes
+  // The body below is the single-lane decode this integration always had,
+  // evaluated once per lane. The names the body used at module scope are
+  // declared lane-local here and bound to this lane's instruction, so the body
+  // is unchanged and the width is the only thing that moved. `grp_ctl[gi]` is
+  // this lane's control word.
+  for (genvar gi = 0; gi < CORE_DECODE_W; gi++) begin : g_dec
+    logic [31:0]             fetch_out_bits;
+    logic                    fetch_insn16;
+    mosaic_pkg::decode_ctl_t dec_ctl_comb;
+    mosaic_pkg::decode_ctl_t dbuf_ctl_new;
+
+    assign fetch_out_bits    = grp_lane_bits[gi];
+    assign fetch_insn16      = (grp_lane_len[gi] == 3'd2);
 
   mosaic_decoder u_dec (
       .insn_raw (fetch_out_bits),
@@ -2890,7 +3014,7 @@ module mosaic_core #(
 
   always_comb begin
     dbuf_ctl_new = dec_ctl_comb;
-    if (fetch_pmp_deny_c) begin
+    if (grp_lane_pmp[gi]) begin
       // The front end was not allowed to read this address, so there is no
       // instruction to decode and no encoding to refuse: the macro is a system
       // instruction whose whole effect is an instruction access fault at its own
@@ -2901,7 +3025,7 @@ module mosaic_core #(
       dbuf_ctl_new.illegal        = 1'b0;
       dbuf_ctl_new.is_system      = 1'b1;
       dbuf_ctl_new.is_fetch_fault = 1'b1;
-    end else if (fetch_out_illegal || fetch_out_fault) begin
+    end else if (grp_lane_illegal[gi] || grp_lane_fault[gi]) begin
       dbuf_ctl_new.valid   = 1'b0;
       dbuf_ctl_new.illegal = 1'b1;
     end else if (fetch_out_bits == WFI_WORD) begin
@@ -3109,39 +3233,55 @@ module mosaic_core #(
     end
   end
 
+    assign grp_ctl[gi] = dbuf_ctl_new;
+  end : g_dec
+
   // ---------------------------------------------------- the instruction queue
-  // The delivery handshake is unchanged from the two-entry buffer: a delivery is
-  // pushed when the queue has room after this cycle's pop, and the pop is
-  // dispatch's own decision (`dbuf_pop_count`), so a refused macro is consumed
-  // exactly once and a pair that both allocated is consumed in the one cycle.
+  // The group is presented to the queue in one cycle: all of its lanes are
+  // pushed together, oldest first, and `dbuf_room` is the queue's answer for
+  // that whole count -- not for one entry -- so a group can never be split
+  // across a push boundary. The queue gives `purge` priority over a push in the
+  // same cycle (the delivery is younger than the redirect that discards it), and
+  // `grp_push` is already gated on `purge` and `hold`, so the two agree on which
+  // cycle a delivery is accepted.
   assign dbuf_hold = core_stop || wfi_halt;
-  // The delivery handshake must agree with the queue's own discard rule: a
-  // delivery is accepted exactly when `fetch_out_ready` is high, and the queue
-  // gives `purge` priority over a push in the same cycle (the delivery is
-  // younger than the redirect that discards it). Gating the push on `purge`
-  // while leaving `ready` high would tell the fetch unit the response was
-  // consumed and then drop it -- an instruction silently lost in the one cycle
-  // a redirect and a delivery coincide.
-  assign dbuf_push = (fetch_out_valid || fetch_out_illegal || fetch_out_fault ||
-                      fetch_pmp_deny_c) &&
-                     dbuf_room && !dbuf_hold;
-  assign fetch_out_ready = dbuf_room && !dbuf_hold;
+
+  // The group register: deliveries the queue could not take yet. On a push the
+  // whole prospective group (register lanes plus this cycle's delivery) leaves,
+  // so the register empties; otherwise an accepted delivery is appended. A
+  // redirect discards the register exactly as it purges the queue -- the
+  // deliveries in it are younger than the redirect and are not architectural.
+  always_ff @(posedge clk) begin
+    if (rst || dbuf_purge) begin
+      grp_cnt_q <= {CORE_GRP_CNT_W{1'b0}};
+    end else if (grp_push_fire) begin
+      grp_cnt_q <= {CORE_GRP_CNT_W{1'b0}};
+    end else if (grp_take) begin
+      grp_lane_pc_q[int'(grp_cnt_q)]      <= grp_in_pc;
+      grp_lane_bits_q[int'(grp_cnt_q)]    <= grp_in_bits;
+      grp_lane_len_q[int'(grp_cnt_q)]     <= grp_in_len;
+      grp_lane_illegal_q[int'(grp_cnt_q)] <= grp_in_illegal;
+      grp_lane_fault_q[int'(grp_cnt_q)]   <= grp_in_fault;
+      grp_lane_pmp_q[int'(grp_cnt_q)]     <= grp_in_pmp;
+      grp_cnt_q <= grp_prov_cnt;
+    end
+  end
 
   mosaic_idec_queue #(
-      .DEPTH (CORE_DBUF_DEPTH),
-      .XLEN  (CORE_XLEN)
+      .DEPTH  (CORE_DBUF_DEPTH),
+      .PUSH_W (CORE_DECODE_W),
+      .XLEN   (CORE_XLEN)
   ) u_iqueue (
-      .clk        (clk),
-      .rst        (rst),
-      .push_valid (dbuf_push),
-      // A denied fetch carries no response, so its PC is the one the request was
-      // about to be issued for.
-      .push_pc    (fetch_pmp_deny_c ? fetch_next_pc : fetch_out_pc),
-      .push_ctl   (dbuf_ctl_new),
-      .push_len   (fetch_out_len),
-      .push_bits  (fetch_out_bits),
-      .push_ready (dbuf_room),
-      .pop_count  (dbuf_pop_count),
+      .clk            (clk),
+      .rst            (rst),
+      .push_valid     (iq_push_valid),
+      .push_count     (iq_push_count),
+      .push_lane_pc   (grp_lane_pc),
+      .push_lane_ctl  (grp_ctl),
+      .push_lane_len  (grp_lane_len),
+      .push_lane_bits (grp_lane_bits),
+      .push_ready     (dbuf_room),
+      .pop_count      (dbuf_pop_count),
       .out0_valid (dbuf_valid[0]),
       .out0_pc    (dbuf_pc[0]),
       .out0_ctl   (dbuf_ctl[0]),
@@ -4319,6 +4459,7 @@ module mosaic_core #(
   assign vec_lsu_data      = vec_pay_q.data;
   assign vec_lsu_index     = vec_pay_q.index;
   assign vec_lsu_idx_sew   = vec_pay_q.idx_sew;
+  assign vec_lsu_eew       = vec_pay_q.eew_sew;
   assign vec_lsu_base      = vec_src1_q;
   assign vec_lsu_stride    = vec_src2_q;
   assign vec_lsu_mask_en   = vec_pay_q.mask_en;
@@ -4343,6 +4484,7 @@ module mosaic_core #(
       .exec_data_i        (vec_lsu_data),
       .exec_index_i       (vec_lsu_index),
       .exec_idx_sew_i     (vec_lsu_idx_sew),
+      .exec_eew_i         (vec_lsu_eew),
       .exec_base_i        (vec_lsu_base),
       .exec_stride_i      (vec_lsu_stride),
       .exec_mask_en_i     (vec_lsu_mask_en),
@@ -4589,20 +4731,40 @@ module mosaic_core #(
   // (`recovering`, `redirect_valid`), as is the interrupt offer, so the trap the
   // macro may take is its own.
   logic vec_illegal_launch;
-  logic vec_eew_mismatch;
+  logic vec_eew_illegal;
 
-  // The packetizer derives an element's width from vtype.SEW, not from the
-  // instruction's width suffix. A suffix that disagrees is therefore refused
-  // rather than mis-addressed; the report names the widths that remain
-  // unreachable because of it.
+  // RVV 1.0 takes a vector memory instruction's EEW from the instruction
+  // encoding, not from vtype.SEW: the operand's EMUL is (EEW/SEW)*LMUL, and
+  // the instruction is reserved only when that EMUL leaves [1/8, 8]. A load
+  // with EEW < SEW (the standard mask-load idiom, e.g. vle8.v under SEW=32) is
+  // therefore legal, and requiring EEW == SEW refused it.
   //
-  // `eew_sew` is log2(EEW) (3..6, the packetizer's own width encoding, used for
-  // the vstart byte offset below and by mosaic_vec_lsu). `vec_vtype[5:3]` is
-  // the RVV 1.0 architectural vsew field (0..3), so the comparison converts the
-  // field to a width exponent with +3.
-  assign vec_eew_mismatch = ((vec_pay_q.kind == 3'd2) || (vec_pay_q.kind == 3'd3)) &&
-                            ({1'b0, vec_pay_q.eew_sew} != ({1'b0, vec_vtype[5:3]} + 4'd3));
-  assign vec_illegal_launch = vec_vset_vs_off || vec_eew_mismatch ||
+  // `eew_sew` is log2(EEW) (3..6, the packetizer's own width encoding, used
+  // for the vstart byte offset below and by mosaic_vec_lsu). `vec_vtype[5:3]`
+  // is the RVV 1.0 architectural vsew field (0..3), so the comparison converts
+  // the field to a width exponent with +3. Under a legal configuration the
+  // EMUL floor SEW <= LMUL*ELEN makes EMUL >= 1/8 automatic for every EEW >= 8,
+  // and EEW <= SEW keeps EMUL <= LMUL <= 8, so the supported-width and
+  // direction tests below are exactly the EMUL-range rule.
+  //
+  // This implementation's memory path carries the instruction EEW
+  // (`vec_lsu_eew` -> mosaic_vec_lsu, which derives EMUL = (EEW/SEW)*LMUL) in
+  // the narrowing direction only. A wider EEW (EMUL > LMUL) would need a
+  // multi-register destination group the path does not form, so it is still
+  // refused rather than mis-addressed -- the widening-memory limitation
+  // recorded as a separate open finding.
+`ifdef MOSAIC_CORE_MUTANT_VEC_EEW_EQUAL
+  // NEGATIVE CONTROL: EEW is required to equal vtype.SEW again, so a legal
+  // narrow load (vle8.v under SEW=32) traps as an illegal instruction.
+  assign vec_eew_illegal = ((vec_pay_q.kind == 3'd2) || (vec_pay_q.kind == 3'd3)) &&
+                           ({1'b0, vec_pay_q.eew_sew} != ({1'b0, vec_vtype[5:3]} + 4'd3));
+`else
+  assign vec_eew_illegal = ((vec_pay_q.kind == 3'd2) || (vec_pay_q.kind == 3'd3)) &&
+                           ((vec_pay_q.eew_sew < 3'd3) ||
+                            (vec_pay_q.eew_sew > 3'd6) ||
+                            ({1'b0, vec_pay_q.eew_sew} > ({1'b0, vec_vtype[5:3]} + 4'd3)));
+`endif
+  assign vec_illegal_launch = vec_vset_vs_off || vec_eew_illegal ||
                               ((vec_pay_q.kind != 3'd0) && vec_desc_illegal);
 
   // Launch waits for the memory path to drain: the vector LSU drives the core's
@@ -5463,6 +5625,10 @@ module mosaic_core #(
       // case's control restores (I-076).
       .cnt_cycle_i        (1'b1),
       .cnt_instret_i      ({1'b0, rob_retire_ack} + {1'b0, rob_retire_ack_next}),
+      // The Zihpm event increments (I-076): the L1D/L1I demand events already
+      // counted into the debug registers below. The mapping of event to counter
+      // number is recorded in config/pmu/p1.json.
+      .cnt_hpm_i          (cnt_hpm_i),
       .trap_valid_i       (csr_trap_valid),
       .trap_cause_i       (trap_cause),
       .trap_tval_i        (trap_tval),
@@ -6709,15 +6875,28 @@ module mosaic_core #(
         (c1_redir_valid && c1_redir_taken &&
          (c1_redir_idx == rob_head_index) && (c1_redir_gen == rob_head_gen));
   end
-  // FENCE.I is the second such barrier, and for a stronger reason: the
-  // instruction immediately after it may well be the *stale* one it exists to
-  // invalidate. The arbiter acts on the fence's retirement edge and the redirect
-  // the machine applies one cycle later; if lane 1 retired in that same cycle the
-  // younger instruction would commit before the flush that discards it, which is
-  // exactly "a stale byte executed". So while a FENCE.I is the head -- waiting to
-  // drain, or retiring -- lane 1 does not leave the ROB. (I-037.)
-  assign head_fence_i_pending = sys_head && sys_fence_i_q;
-  assign rob_retire_req_next = ret_req[1] && !head_pending_taken && !head_fence_i_pending &&
+  // Every *system* instruction that redirects is the same barrier, and for the
+  // same reason FENCE.I is: the arbiter acts on the macro's retirement edge and
+  // the machine applies the redirect it registers one cycle later. If lane 1
+  // retired in that same cycle, the instruction behind the redirecting macro
+  // would commit and then be flushed and re-fetched -- retired twice, the
+  // ordering break CASE=retire.width_and_order catches. So while such a macro is
+  // the head -- waiting to resolve, or retiring -- lane 1 does not leave the ROB.
+  //
+  // FENCE.I is the original case (I-037): the instruction immediately after it
+  // may well be the *stale* one it exists to invalidate, and committing it in
+  // the fence's own cycle is exactly "a stale byte executed". MRET, SRET and
+  // SFENCE.VMA redirect the same way (`sys_redir_req_valid`) and are the same
+  // hazard: the entry behind them is either wrong-path (MRET/SRET resume at
+  // mepc/sepc) or about to be re-fetched after the teardown (SFENCE.VMA resumes
+  // at pc+4 but still kills the front end). A trap needs no term here:
+  // `trap_decision` already asserts `rob_flush_pulse` in its own cycle, so lane 1
+  // cannot retire in it.
+  assign head_sys_redirect_pending = sys_head &&
+                                     (sys_mret_q || sys_sret_q ||
+                                      sys_fence_i_q || sys_sfence_vma_q);
+  assign rob_retire_req_next = ret_req[1] && !head_pending_taken &&
+                               !head_sys_redirect_pending &&
                                !store1_pmp_deny_c && !st_lane1_blocks_c && !st_fault1_c;
 
   always_comb begin
@@ -8501,7 +8680,7 @@ module mosaic_core #(
 
   assign o_dbg_deliver_valid = fetch_out_valid;
   assign o_dbg_deliver_pc    = fetch_out_pc;
-  assign o_dbg_deliver_bits  = fetch_out_bits;
+  assign o_dbg_deliver_bits  = fetch_deliv_bits;
   assign o_dbg_head_valid    = rob_head_valid;
   assign o_dbg_head_complete = rob_head_complete;
   assign o_dbg_head_index    = rob_head_index;
@@ -8532,6 +8711,24 @@ module mosaic_core #(
   assign o_pmu_uop_insert_ctr = c0_ins_total + c1_ins_total;
   assign o_pmu_uop_issue_ctr  = c0_grant_total + c1_grant_total;
   assign o_pmu_uop_kill_ctr   = c0_kill_total + c1_kill_total;
+
+  // The Zihpm event increments (I-076). One bit per implemented hpmcounter:
+  // bit0 -> hpmcounter3 (L1D request hit), bit1 -> hpmcounter4 (L1D request
+  // miss), bit2 -> hpmcounter5 (L1D line fill), bit3 -> hpmcounter6 (L1D dirty
+  // writeback), bit4 -> hpmcounter7 (L1I fetch miss). The same pulses advance
+  // the debug counters below, so the CSR-visible counter and the debug counter
+  // cannot disagree about the event. config/pmu/p1.json is the record of the
+  // mapping and of why each event landed on its counter.
+  `ifdef MOSAIC_PMU_MUTANT_HPM_UNWIRED
+    // NEGATIVE CONTROL (I-076): the event pulses are disconnected from the CSR
+    // file, so every implemented hpmcounter stays at its reset value while the
+    // debug counters still advance. CASE=pmu.zihpm_counts must fail on the
+    // first read-back. tools/run_zihpm_controls.py builds this from an empty
+    // directory and requires exit 1 with a named first failure.
+    assign cnt_hpm_i = 5'd0;
+  `else
+    assign cnt_hpm_i = {ic_miss_p, dc_wb_p, dc_refill_p, dc_miss_p, dc_hit_p};
+  `endif
 
   always_ff @(posedge clk) begin
     if (rst) begin

@@ -325,6 +325,12 @@ module mosaic_vec_lsu #(
     input  logic [4:0]              exec_data_i,
     input  logic [4:0]              exec_index_i,
     input  logic [2:0]              exec_idx_sew_i,
+    // The instruction's effective element width, log2(EEW) (3..6 for e8..e64).
+    // RVV 1.0 takes EEW from the memory instruction encoding, independent of
+    // vtype.SEW, and the operand's EMUL is (EEW/SEW)*LMUL. A zero means "not
+    // supplied" and the configuration SEW is used, which is the EEW = SEW
+    // identity every mode test drives.
+    input  logic [2:0]              exec_eew_i,
     input  logic [63:0]             exec_base_i,
     input  logic [63:0]             exec_stride_i,
     input  logic                    exec_mask_en_i,
@@ -570,7 +576,21 @@ module mosaic_vec_lsu #(
   logic        mask_en_q;
   logic [2:0]  eew_log2_q;
   logic [2:0]  idx_log2_q;
-  logic [3:0]  lmul_exp_q;      // two's complement in [-3, 3]
+  logic [3:0]  lmul_exp_q;      // two's complement in [-3, 3] (EMUL, not LMUL)
+  // The macro's effective EEW (log2) and EMUL exponent. RVV 1.0 selects the
+  // memory operand's EEW from the instruction encoding, so a unit-stride
+  // vle8.v under SEW=32 is a legal narrow load with EMUL=(8/32)*LMUL, not an
+  // EEW=SEW load. `exec_eew_i == 0` means the port was not driven (the
+  // EEW = SEW identity the other mode cases rely on).
+  logic [2:0]  eff_eew_l2;
+  logic [3:0]  eff_emul_exp;
+  always_comb begin
+    eff_eew_l2  = (exec_eew_i >= 3'd3) ? exec_eew_i : cfg_vsew[2:0];
+    eff_emul_exp = nm_e4(cfg_lmul_exp);
+    if ((exec_mode_i != LM_WHOLE) && (exec_mode_i != LM_MASK)) begin
+      eff_emul_exp = nm_e4(cfg_lmul_exp + int'(eff_eew_l2) - int'(cfg_vsew));
+    end
+  end
   logic [3:0]  nf_q;
   logic [4:0]  vd_q;
   logic [4:0]  data_q;
@@ -1449,8 +1469,8 @@ module mosaic_vec_lsu #(
                             (exec_mode_i == LM_MASK)) ? exec_data_i : exec_vd_i);
             index_q    <= exec_index_i;
             idx_log2_q <= exec_idx_sew_i;
-            eew_log2_q <= cfg_vsew[2:0];
-            lmul_exp_q <= nm_e4(cfg_lmul_exp);
+            eew_log2_q <= eff_eew_l2;
+            lmul_exp_q <= eff_emul_exp;
             base_q     <= exec_base_i;
             stride_q   <= exec_stride_i;
             vma_q      <= cfg_vma;

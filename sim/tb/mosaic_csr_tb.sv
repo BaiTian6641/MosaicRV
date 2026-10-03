@@ -31,6 +31,8 @@ module mosaic_csr_tb (
 
     input  logic        cnt_cycle_i,
     input  logic [1:0]  cnt_instret_i,
+    // Zihpm event increments (I-076): bit (n-3) pulses hpmcounter_n.
+    input  logic [4:0]  cnt_hpm_i,
 
     input  logic        trap_valid_i,
     input  logic [63:0] trap_cause_i,
@@ -128,6 +130,7 @@ module mosaic_csr_tb (
 
       .cnt_cycle_i     (cnt_cycle_i),
       .cnt_instret_i   (cnt_instret_i),
+      .cnt_hpm_i       (cnt_hpm_i),
 
       .trap_valid_i    (trap_valid_i),
       .trap_cause_i    (trap_cause_i),

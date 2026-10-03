@@ -99,6 +99,10 @@
 //   PERMUTE_ORDER a permute orders elements by LMUL instead of by index
 //   MASKED_ACCESS a masked-off element still issues its source access
 //   REDUCE_ORDER  a reduction folds the source elements in descending order
+//   NARROW_TRUNCATE a narrowing form masks its 2*SEW source to SEW, so the
+//                   wide bits the form defines are never consumed (the defect
+//                   CASE=rvv.integer_mask_permute now catches; the earlier test
+//                   and reference truncated identically and agreed with it)
 //
 // Three more inject a defect in the mask-prefix `vstart` rule (I-057); each is
 // proven to fail CASE=rvv.mask_prefix_vstart in
@@ -519,6 +523,10 @@ module mosaic_vec_alu #(
     logic [127:0] m;
     logic [127:0] m2;
     logic [127:0] v128;
+    // The narrow family's source is 2*SEW wide, so it must NOT be masked to
+    // SEW the way every single-width operand is. `bb` stays the single-width
+    // view; `bbw` is the full source, read at src2_sew = 2*SEW.
+    logic [63:0]  bbw;
     logic [127:0] hi128;
     logic [127:0] lo128;
     logic signed [127:0] s128;
@@ -540,6 +548,7 @@ module mosaic_vec_alu #(
     m2    = width_mask(2 * sew);
     aa    = ef_vs1 & m[63:0];
     bb    = ef_vs2 & m[63:0];
+    bbw   = ef_vs2;
     zz    = m[63:0];
     mm    = ef_mask;
     bidx  = {3'b000, ef_index[2:0]};
@@ -659,18 +668,24 @@ module mosaic_vec_alu #(
           sel_illegal = 1'b1;
         end else begin
           sh = int'(aa[5:0]) & (2 * sew - 1);
+`ifdef MOSAIC_VEC_ALU_MUTANT_NARROW_TRUNCATE
+          // NEGATIVE CONTROL: the narrowing source is masked to SEW before the
+          // operation -- exactly the defect this case exists to catch. The
+          // 2*SEW source bits the form defines are never consumed.
+          bbw = bb;
+`endif
           case (ef_op)
-            4'd0: v128 = uext(bb, 2 * sew) >> sh;                        // vnsrl
-            4'd1: v128 = $unsigned(sext(bb, 2 * sew) >>> sh) & m;        // vnsra
+            4'd0: v128 = uext(bbw, 2 * sew) >> sh;                       // vnsrl
+            4'd1: v128 = $unsigned(sext(bbw, 2 * sew) >>> sh) & m;       // vnsra
             4'd2: begin                                                  // vnclipu
-              v128 = rnd(uext(bb, 2 * sew), sh, 1'b0, ef_vxrm);
+              v128 = rnd(uext(bbw, 2 * sew), sh, 1'b0, ef_vxrm);
               if (v128 > m) begin
                 sel_sat = 1'b1;
                 v128    = m;
               end
             end
             default: begin                                               // vnclip
-              v128  = rnd(uext(bb, 2 * sew), sh, 1'b1, ef_vxrm);
+              v128  = rnd($unsigned(sext(bbw, 2 * sew)), sh, 1'b1, ef_vxrm);
               hi128 = (128'd1 << (sew - 1)) - 128'd1;
               lo128 = ~hi128;
               if ($signed(v128) > $signed(hi128)) begin

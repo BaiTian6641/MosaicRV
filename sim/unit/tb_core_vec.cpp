@@ -245,6 +245,13 @@ class Asm {
   void Vse8(uint32_t vs3, uint32_t rs1) {
     Emit((1u << 25) | (rs1 << 15) | (0u << 12) | (vs3 << 7) | 0x27);
   }
+  // vle64.v / vse64.v -- EEW = 64 (funct3 111), the widening load direction.
+  void Vle64(uint32_t vd, uint32_t rs1) {
+    Emit((1u << 25) | (rs1 << 15) | (7u << 12) | (vd << 7) | 0x07);
+  }
+  void Vse64(uint32_t vs3, uint32_t rs1) {
+    Emit((1u << 25) | (rs1 << 15) | (7u << 12) | (vs3 << 7) | 0x27);
+  }
   // The three mask-prefix ops: OPMVV, funct6 010100, funct3 010. `rs1_op`
   // names the operation in the rs1 field (1 = vmsbf, 2 = vmsof, 3 = vmsif);
   // the field is not a GPR operand. `masked` selects the v0.t form (vm = 0).
@@ -1005,6 +1012,183 @@ RunResult PhaseArith(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   Check(reporter, run.vec_alu_elems == 4,
         name + ": the ALU wrote four elements, got " + Dec(run.vec_alu_elems));
   return run;
+}
+
+// ============================================================================
+// Phase 2b: a legal narrow vector load. RVV 1.0 selects a memory
+// instruction's EEW from its encoding, so `vle8.v` under vtype.SEW = 32
+// (EMUL = 1/4) is legal; the delivered core refused EEW != SEW. The load must
+// transfer bytes, and the store of the same narrow width must round-trip them.
+// A widening EEW that RVV forbids (here SEW=8, LMUL=8, vle64 -> EMUL = 64 > 8)
+// must still trap.
+// ============================================================================
+void PhaseNarrowLoad(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                     const Geometry& g, const std::string& name) {
+  const uint32_t csr_mstatus = 0x300, csr_mtvec = 0x305, csr_mepc = 0x341,
+                 csr_mcause = 0x342;
+
+  // ---- the legal narrow load/store ----------------------------------------
+  {
+    Asm asm_(g.reset_vector);
+    Scenario sc;
+    const uint64_t a_addr = kDataBase + 0;
+    const uint64_t b_addr = kDataBase + 16;
+    const uint64_t zero_addr = kDataBase + 32;   // 16 bytes of zeros in the block
+    // Four distinct bytes at A, plus a second nonzero word at A+4. Under the
+    // narrow EEW=8 read, only one byte per element is transferred (vl=4 -> four
+    // bytes); if the load had used vtype.SEW=32 it would have read the word at
+    // A+4 as a second element. The store below is EEW=32, so the discriminator
+    // is that v0's second 32-bit word stays zero.
+    sc.data[0] = 0x11;
+    sc.data[1] = 0x22;
+    sc.data[2] = 0x33;
+    sc.data[3] = 0x44;
+    sc.data[4] = 0x55;
+    sc.data[5] = 0x66;
+    sc.data[6] = 0x77;
+    sc.data[7] = 0x88;
+
+    // A trap handler that records mcause and exits, so a wrongly-refused
+    // narrow load fails a named check instead of running off the program.
+    asm_.JalX0(0, 0);                 // patched to main below
+    const size_t handler_at = asm_.Here();
+    asm_.Csrr(5, csr_mcause);
+    asm_.LaAbs(6, kSlotBase);
+    asm_.Sd(5, 6, 32);                // 32: mcause of an unexpected trap
+    asm_.Exit();
+
+    const size_t main_at = asm_.Here();
+    asm_.LaAbs(5, asm_.AddrOf(handler_at));
+    asm_.Csrrw(0, csr_mtvec, 5);
+    asm_.LaAbs(10, a_addr);
+    asm_.LaAbs(11, b_addr);
+    asm_.LaAbs(12, zero_addr);
+    asm_.Csrr(5, csr_mstatus);
+    asm_.Ori(5, 5, 0x200);       // VS = Initial
+    asm_.Csrrw(0, csr_mstatus, 5);
+    asm_.Vsetvli(7, 0, 0x10);    // e32, m1 -> vl = 4
+    asm_.Vle32(0, 12);           // clear v0 to 16 defined zero bytes, so the
+                                 // remaining words below are not stale state
+    asm_.Vle8(0, 10);            // v0 = four bytes, EEW=8 < SEW=32
+    asm_.Vse32(0, 11);           // store v0 at EEW=32, so the element layout
+                                 // of the narrow load is observable
+    asm_.LaAbs(6, kSlotBase);
+    asm_.Sd(7, 6, 0);            // vl
+    asm_.Csrr(5, 0xC20);         // vl CSR
+    asm_.Sd(5, 6, 8);
+    asm_.Csrr(5, 0x009);         // vstart
+    asm_.Sd(5, 6, 16);
+    asm_.Exit();
+    {
+      const int32_t delta = static_cast<int32_t>(asm_.AddrOf(main_at) - asm_.AddrOf(0));
+      std::vector<uint32_t> words = asm_.words();
+      const uint32_t u = static_cast<uint32_t>(delta);
+      words[0] = (((u >> 20) & 1u) << 31) | (((u >> 1) & 0x3FFu) << 21) |
+                 (((u >> 11) & 1u) << 20) | (((u >> 12) & 0xFFu) << 12) | 0x6f;
+      for (size_t i = 0; i < words.size(); i++) {
+        sc.image.Put(g.reset_vector + 4ull * i, words[i]);
+      }
+    }
+
+    RunResult run = Execute(dut, reporter, g, name + "-legal", sc);
+    Check(reporter, run.traps.empty(),
+          name + ": a legal narrow vle8.v under SEW=32 takes no trap");
+    Check(reporter, run.Slot(0) == 4,
+          name + ": vsetvli e32,m1 returned VLMAX=4, got " + Dec(run.Slot(0)));
+    Check(reporter, run.Slot(1) == 4,
+          name + ": the vl CSR reads 4, got " + Dec(run.Slot(1)));
+    Check(reporter, run.Slot(2) == 0,
+          name + ": the narrow load left vstart at 0, got " + Dec(run.Slot(2)));
+    Check(reporter, run.vec_retire == 4,
+          name + ": four vector macros retired (vsetvli, vle32, vle8, vse32), got " +
+              Dec(run.vec_retire));
+    Check(reporter, run.vec_trap == 0,
+          name + ": the vector engine counted no trap, got " + Dec(run.vec_trap));
+    for (int i = 0; i < 4; i++) {
+      uint64_t got = 0, want = 0;
+      run.mem.Read(b_addr + static_cast<uint64_t>(i), 1, &got);
+      run.mem.Read(a_addr + static_cast<uint64_t>(i), 1, &want);
+      Check(reporter, got == want,
+            name + ": narrow round-trip byte " + std::to_string(i) +
+                " = " + mosaic::Hex(want, 2) + ", expected " + mosaic::Hex(want, 2) +
+                " (got " + mosaic::Hex(got, 2) + ")");
+    }
+    // The bytes are exactly the source pattern (the load is not a no-op).
+    uint64_t b0 = 0;
+    run.mem.Read(b_addr, 1, &b0);
+    Check(reporter, b0 == 0x11,
+          name + ": the narrow load transferred the first source byte (0x11), got " +
+              mosaic::Hex(b0, 2));
+    // EEW=8 with vl=4 transfers exactly four bytes. The EEW=32 store of the
+    // same register must therefore leave its second, third and fourth 32-bit
+    // words zero; if the load had used SEW=32 it would have read A+4 as a second
+    // element and the second word would be 0x88776655.
+    for (int w = 1; w < 4; w++) {
+      uint32_t word = 0;
+      uint64_t v = 0;
+      run.mem.Read(b_addr + static_cast<uint64_t>(w) * 4, 4, &v);
+      word = static_cast<uint32_t>(v);
+      Check(reporter, word == 0,
+            name + ": the narrow load wrote only its four EEW=8 elements; B word " +
+                std::to_string(w) + " = " + mosaic::Hex(word, 8) + ", expected 0");
+    }
+  }
+
+  // ---- an EEW RVV 1.0 forbids must still trap -----------------------------
+  {
+    Asm asm_(g.reset_vector);
+    Scenario sc;
+    // word 0: jal x0, main (patched below); handler records mcause and skips
+    // the faulting instruction.
+    asm_.JalX0(0, 0);
+    const size_t handler_at = asm_.Here();
+    asm_.Csrr(5, csr_mcause);
+    asm_.LaAbs(6, kSlotBase);
+    asm_.Sd(5, 6, 0);
+    asm_.Csrr(5, csr_mepc);
+    asm_.Sd(5, 6, 8);
+    asm_.Addi(5, 5, 4);
+    asm_.Csrrw(0, csr_mepc, 5);
+    asm_.Mret();
+
+    const size_t main_at = asm_.Here();
+    asm_.LaAbs(5, asm_.AddrOf(handler_at));
+    asm_.Csrrw(0, csr_mtvec, 5);
+    asm_.Csrr(5, csr_mstatus);
+    asm_.Ori(5, 5, 0x200);
+    asm_.Csrrw(0, csr_mstatus, 5);
+    asm_.LaAbs(10, kDataBase + 0);
+    asm_.Vsetvli(7, 0, 0x03);    // e8, m8 -> vl = 128
+    asm_.Vle64(0, 10);           // EMUL = (64/8)*8 = 64 > 8: reserved
+    asm_.LaAbs(6, kSlotBase);
+    asm_.Sd(7, 6, 16);           // vl, if the vsetvli committed
+    asm_.Exit();
+
+    const int32_t delta = static_cast<int32_t>(asm_.AddrOf(main_at) - asm_.AddrOf(0));
+    std::vector<uint32_t> words = asm_.words();
+    const uint32_t u = static_cast<uint32_t>(delta);
+    words[0] = (((u >> 20) & 1u) << 31) | (((u >> 1) & 0x3FFu) << 21) |
+               (((u >> 11) & 1u) << 20) | (((u >> 12) & 0xFFu) << 12) | 0x6f;
+    for (size_t i = 0; i < words.size(); i++) {
+      sc.image.Put(g.reset_vector + 4ull * i, words[i]);
+    }
+
+    RunResult run = Execute(dut, reporter, g, name + "-illegal", sc);
+    Check(reporter, run.traps.size() == 1,
+          name + ": an EEW RVV 1.0 forbids traps exactly once, got " +
+              Dec(static_cast<uint64_t>(run.traps.size())));
+    Check(reporter, run.mcause == 2,
+          name + ": the forbidden EEW is an illegal instruction, mcause=" +
+              Dec(run.mcause));
+    Check(reporter, run.Slot(0) == 2,
+          name + ": the handler recorded mcause = 2, got " + Dec(run.Slot(0)));
+    Check(reporter, run.vec_trap == 1,
+          name + ": the vector engine counted exactly one trap, got " +
+              Dec(run.vec_trap));
+    Check(reporter, run.vec_elem == 0,
+          name + ": the forbidden load executed no element, got " +
+              Dec(run.vec_elem));
+  }
 }
 
 // ============================================================================
@@ -1849,6 +2033,7 @@ int main(int argc, char** argv) {
     } else {
     PhaseVsOff(&dut, &reporter, geometry, "vs-off");
     RunResult vec = PhaseArith(&dut, &reporter, geometry, "arith");
+    PhaseNarrowLoad(&dut, &reporter, geometry, "narrow-load");
     PhaseRestart(&dut, &reporter, geometry, "restart");
     RunResult scalar = PhaseScalar(&dut, &reporter, geometry, "scalar");
     // The on/off comparison: the same computation run both ways must produce
@@ -1892,7 +2077,7 @@ int main(int argc, char** argv) {
     }
 
     detail = "checks=" + Dec(static_cast<uint64_t>(reporter.checks())) +
-             " phases=7 seed=" + Dec(options.seed) +
+             " phases=8 seed=" + Dec(options.seed) +
              " vec_cycles=" + Dec(vec.cycles) +
              " scalar_cycles=" + Dec(scalar.cycles) +
              " lane8_quota=" + Dec(lane8.lane_quota) +

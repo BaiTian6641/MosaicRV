@@ -138,12 +138,14 @@ def render_sv_package(bundle: config_check.Bundle, advertised) -> str:
     add("  localparam int unsigned MOSAIC_BPU_ENTRIES       = %d;" % geometry["frontend"]["bpu_entries"])
     add("  localparam int unsigned MOSAIC_RAS_ENTRIES       = %d;" % geometry["frontend"]["ras_entries"])
     add("  localparam int unsigned MOSAIC_TARGET_QUANTUM    = %d;" % geometry["frontend"]["target_quantum"])
-    # S-1/S-2. `decode_width` and `idec_queue_entries` are declared in
-    # config/schema/geometry.schema.json as "declared, not yet consumed"; these
-    # two lines are what makes them consumed. An absent key means the historical
-    # literal -- 1 control word per cycle and an 8-entry queue -- so a geometry
-    # that does not mention them generates exactly the machine it generated
-    # before the keys existed.
+    # S-1/S-2. `decode_width` and `idec_queue_entries` are consumed by the RTL
+    # now: the front end assembles and decodes up to MOSAIC_DECODE_WIDTH
+    # instructions per cycle (rtl/core/mosaic_core.sv, `g_dec`), and the
+    # decoded-instruction queue's depth is MOSAIC_IDEC_QUEUE_ENTRIES
+    # (rtl/core/mosaic_idec_queue.sv). An absent key means the historical literal
+    # -- 1 control word per cycle and an 8-entry queue -- so a geometry that does
+    # not mention them generates exactly the machine it generated before the keys
+    # existed.
     add("  localparam int unsigned MOSAIC_DECODE_WIDTH     = %d;"
         % geometry["frontend"].get("decode_width", 1))
     add("  localparam int unsigned MOSAIC_IDEC_QUEUE_ENTRIES = %d;"

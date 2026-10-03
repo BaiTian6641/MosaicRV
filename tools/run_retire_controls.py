@@ -62,6 +62,19 @@ MUTANTS = [
         "the trap event occupies lane 0 of the stream",
     ),
     (
+        "MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER",
+        "rtl",
+        "the two slots of a two-wide allocation group are placed in the wrong "
+        "order -- lane 0 in the slot behind lane 1 -- so the younger macro of a "
+        "pair sits at the head and retires *first*. Program order is inverted "
+        "across the two-slot retirement: the exact defect 'older before younger' "
+        "names. It is observable only while the pair path runs, which the "
+        "same-cycle second insert makes it do (V-013's own trigger); it is the "
+        "control the held-insert report recorded as INERT with the insert held "
+        "and CAUGHT with it present, re-armed here because the insert now ships.",
+        "the retirement stream follows the program-order model",
+    ),
+    (
         "MOSAIC_RETIRE_CHECKER_CYCLE_END",
         "driver",
         "the checker takes the older slot's expected value from the cycle's end "

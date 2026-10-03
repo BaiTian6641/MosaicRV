@@ -660,6 +660,11 @@ class Harness {
     dut_->csr_wdata_i = s.wdata;
     dut_->cnt_cycle_i = s.cnt_cycle ? 1 : 0;
     dut_->cnt_instret_i = s.cnt_instret ? 1 : 0;
+    // This case's DUT has no event source for the Zihpm counters (they are fed
+    // by mosaic_core), so it holds every increment low and the hpmcounter
+    // shadows it expects to read zero do read zero. CASE=pmu.zihpm_counts owns
+    // the counting behaviour.
+    dut_->cnt_hpm_i = 0;
     dut_->trap_valid_i = s.trap_valid ? 1 : 0;
     dut_->trap_cause_i = s.trap_cause;
     dut_->trap_tval_i = s.trap_tval;

@@ -1728,15 +1728,20 @@ ElemVal OracleElem(int fam, int op, int sew, int form, uint64_t vs2, uint64_t vs
       else o.result = static_cast<uint64_t>(SxW(a, sew) >> sh) & m;
       break;
     case VF_NARROW: {
+      // The source of a narrowing form is 2*SEW wide: `a` is the SEW-masked
+      // view every family starts from, so use the full `vs2` word here. A test
+      // and a DUT that both mask to SEW agree about a wrong behaviour; the
+      // reference must consume the width the form defines.
+      const uint64_t aw = vs2;
       sh = static_cast<int>(b) & (2 * sew - 1);
-      if (op == 0) o.result = static_cast<uint64_t>(static_cast<u128>(a) >> sh) & m;
-      else if (op == 1) o.result = static_cast<uint64_t>(SxW(a, 2 * sew) >> sh) & m;
+      if (op == 0) o.result = static_cast<uint64_t>(static_cast<u128>(aw) >> sh) & m;
+      else if (op == 1) o.result = static_cast<uint64_t>(SxW(aw, 2 * sew) >> sh) & m;
       else if (op == 2) {
-        u128 r = RndUn(a, sh, vxrm);
+        u128 r = RndUn(aw, sh, vxrm);
         if (r > m) { o.sat = true; o.result = m; }
         else o.result = static_cast<uint64_t>(r) & m;
       } else {
-        i128 r = RndSg(SxW(a, 2 * sew), sh, vxrm);
+        i128 r = RndSg(SxW(aw, 2 * sew), sh, vxrm);
         i128 hi = (static_cast<i128>(1) << (sew - 1)) - 1;
         i128 lo = -(static_cast<i128>(1) << (sew - 1));
         if (r > hi) { o.sat = true; o.result = static_cast<uint64_t>(hi); }
@@ -2246,15 +2251,22 @@ void PhaseElementLane(Cfg* cfg, Vec* vec, Reporter* rep) {
       (void)CsrWrite(cfg, kCsrVxrm, 2);
       std::vector<uint64_t> vals;
       BoundaryValues(sew, &vals);
+      // A narrowing form's source is 2*SEW wide. BoundaryValues(sew) never sets
+      // a bit above SEW, so the element lane would never present the bits the
+      // form defines -- and a DUT that truncates them would agree with a
+      // reference that truncates them too. Drive vs2 at 2*SEW for the family;
+      // vs1 stays the SEW-wide shift/rounding amount.
+      std::vector<uint64_t> vs2_vals = vals;
+      if (fam == VF_NARROW) BoundaryValues(2 * sew, &vs2_vals);
       const int rms[2] = {2, 0};
       int nrms = (fam == VF_SAT) ? 2 : 1;
       for (int op = 0; op < VecFamilyOps(fam); ++op) {
         for (int form = kFormVv; form <= kFormVx; ++form) {
           for (int ri = 0; ri < nrms; ++ri) {
             (void)CsrWrite(cfg, kCsrVxrm, rms[ri]);
-            for (size_t xi = 0; xi < vals.size(); ++xi) {
+            for (size_t xi = 0; xi < vs2_vals.size(); ++xi) {
               for (size_t yi = 0; yi < vals.size(); ++yi) {
-                uint64_t vs2 = vals[xi];
+                uint64_t vs2 = vs2_vals[xi];
                 uint64_t vs1 = vals[yi];
                 VecStim s;
                 s.el_valid = true;
@@ -3231,6 +3243,10 @@ struct LsuStim {
   bool ordered = false;
   int nf = 1;
   int vd = 0, data = 0, index = 0, idx_sew = 3;
+  // Instruction EEW, log2 (3..6); 0 means "not supplied", the EEW = SEW
+  // identity. A unit-stride load under SEW=32 with eew=3 is the legal narrow
+  // vle8.v RVV 1.0 defines.
+  int eew = 0;
   uint64_t base = 0, stride = 0;
   bool mask_en = false;
   uint8_t caps = 0xFF;
@@ -3368,6 +3384,7 @@ class Lsu {
     d_->lsu_data_i = static_cast<uint8_t>(s.data & 0x1F);
     d_->lsu_index_i = static_cast<uint8_t>(s.index & 0x1F);
     d_->lsu_idx_sew_i = static_cast<uint8_t>(s.idx_sew & 0x7);
+    d_->lsu_eew_i = static_cast<uint8_t>(s.eew & 0x7);
     d_->lsu_base_i = s.base;
     d_->lsu_stride_i = s.stride;
     d_->lsu_mask_en_i = s.mask_en ? 1 : 0;

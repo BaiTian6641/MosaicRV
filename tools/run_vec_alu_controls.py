@@ -78,6 +78,13 @@ MUTANTS = [
         "declared ascending reduction order is not the one implemented",
         "reduce-order",
     ),
+    (
+        "MOSAIC_VEC_ALU_MUTANT_NARROW_TRUNCATE",
+        "rtl/core/mosaic_vec_alu.sv",
+        "a narrowing form masks its 2*SEW source to SEW before the operation, "
+        "so the wide bits the form defines are never consumed",
+        "wide-width narrow",
+    ),
 ]
 
 

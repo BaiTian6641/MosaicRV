@@ -85,8 +85,15 @@
 // That is architectural and an ISA reference can reproduce it. Everything
 // o_pmu_*/o_dbg_*/o_wb_*/o_mem_*/o_loc_*/o_fab_* is implementation
 // observability: not CSR-visible and not reference-comparable, and it is
-// labelled so. Zihpm is present in the profile (0xC03..0xC1F decode) but reads
-// back zero -- a discoverable shadow, not a mapping of these events.
+// labelled so. Zihpm is present in the profile (0xC03..0xC1F decode) and
+// hpmcounter3..7 are now real counters: the five demand events this case
+// reconciles are wired into the CSR file (config/pmu/p1.json records the
+// mapping), and CASE=pmu.zihpm_counts reads them back through CSRR.
+// hpmcounter8..31 have no event source and stay the ISA's read-only zero shadow.
+//
+// This driver owns two cases: pmu.trace_accounting (above) and
+// pmu.zihpm_counts (the CSR-visible Zihpm counters; see the second half of the
+// file). Both are built from this one testbench.
 //
 // ------------------------------------------------------------------ mutants
 //
@@ -97,6 +104,11 @@
 //   MOSAIC_PMU_MUTANT_SKIP_CLASS     (driver) the classification drops the CTRL
 //       class, so the parts no longer sum to the whole: the classification
 //       identity must catch it.
+//
+// tools/run_zihpm_controls.py, for pmu.zihpm_counts:
+//   MOSAIC_PMU_MUTANT_HPM_UNWIRED    (rtl)  the event pulses are disconnected
+//       from the CSR file, so every hpmcounter keeps its reset value while the
+//       debug counters still advance: the delta read-back must catch it.
 // ============================================================================
 
 #include <verilated.h>
@@ -774,6 +786,173 @@ void CounterRow(const char* name, uint64_t value, const char* unit, bool csr,
               comparable ? "yes" : "no");
 }
 
+// ============================================================================
+// CASE=pmu.zihpm_counts (I-076): the Zihpm counters count real events
+// ============================================================================
+//
+// The defect this closes: the profile advertised Zihpm (hpmcounter3..31 decode)
+// while every counter answered read-only zero and nothing ever advanced one. The
+// fix wires the five demand events that already exist in mosaic_core.sv into the
+// CSR file and implements hpmcounter3..7; config/pmu/p1.json records which event
+// landed on which counter.
+//
+// The program reads each counter before and after one controlled load region and
+// the checks are the *deltas*, so they do not depend on how many events the
+// program's own fetch caused:
+//
+//   ld  x3, 0(x10)      DATA_A (0x80000800): cold miss -> miss + refill
+//   addi x3, x3, -7     x3 = mem[DATA_A] - 7 = 0
+//   add  x11, x10, x3   x11 = DATA_A, and the add depends on the load's data,
+//                       so the second load cannot issue until the first has
+//                       completed and its line is present -> hit
+//   ld  x4, 0(x11)      guaranteed hit
+//
+// Hand deltas for the region (p1: 64 B line, DATA_A is line-aligned, RAM is
+// cacheable, no prefetcher). The counter number follows the config's declaration
+// order of the five events (config/pmu/p1.json):
+//   hpmcounter3 (L1D hit)          1   (the second load)
+//   hpmcounter4 (L1D miss)         1   (the first load)
+//   hpmcounter5 (L1D refill)       1   (the first load starts one fill)
+//   hpmcounter6 (L1D writeback)    0   (no line is evicted in the region)
+//   hpmcounter7 (L1I fetch miss)   >= 0, non-decreasing
+//   hpmcounter8 (unimplemented)    0   (read-only zero shadow)
+//
+// The baseline reads are taken before any data access, so hpmcounter3..6 are
+// zero there and the delta equals the absolute value. hpmcounter7 is non-zero at
+// its baseline (the fetch of the program itself missed the L1I), which is the
+// check that the instruction-side counter counts at all.
+constexpr uint32_t kHpmCounter3 = 0xc03;
+constexpr uint32_t kHpmCounter4 = 0xc04;
+constexpr uint32_t kHpmCounter5 = 0xc05;
+constexpr uint32_t kHpmCounter6 = 0xc06;
+constexpr uint32_t kHpmCounter7 = 0xc07;
+constexpr uint32_t kHpmCounter8 = 0xc08;   // unimplemented: read-only zero
+
+Program BuildZihpmProgram() {
+  Program p;
+  const int x3 = 3, x4 = 4, x10 = 10, x11 = 11;
+  Asm a(kRamBase);
+  a.LaAbs(x10, kDataA);
+  // Baselines: no data access has happened yet.
+  a.Csrr(20, kHpmCounter3);
+  a.Csrr(21, kHpmCounter4);
+  a.Csrr(22, kHpmCounter5);
+  a.Csrr(23, kHpmCounter6);
+  a.Csrr(24, kHpmCounter7);
+  a.Csrr(25, kHpmCounter8);
+  // The controlled region: one miss+refill, then one data-dependent hit.
+  a.Ld(x3, x10, 0);
+  a.Addi(x3, x3, -7);
+  a.Add(x11, x10, x3);
+  a.Ld(x4, x11, 0);
+  // The after reads, in program order after the loads retire.
+  a.Csrr(26, kHpmCounter3);
+  a.Csrr(27, kHpmCounter4);
+  a.Csrr(28, kHpmCounter5);
+  a.Csrr(29, kHpmCounter6);
+  a.Csrr(30, kHpmCounter7);
+  a.Csrr(31, kHpmCounter8);
+  const int park = a.Label();
+  a.Bind(park);
+  p.park_pc = a.AddrOf(a.off());
+  a.JalSelf();
+
+  p.image = a.Bytes();
+  p.image.resize(size_t(kDataA - kRamBase) + 64, 0);
+  Put64(&p.image, kDataA - kRamBase, 7);
+  return p;
+}
+
+// The value a `csrr rd, csr` retired with, matched on the exact encoding (each
+// read uses a distinct rd, so the match is unambiguous).
+uint64_t CsrrValue(const RunRec& rec, uint32_t csr, int rd, bool* found) {
+  const uint32_t insn = EncI(int(csr), 0, 2, rd, kOpSys);
+  for (const RetireRec& r : rec.retires) {
+    if (r.insn == insn && r.reg_we) {
+      *found = true;
+      return r.value;
+    }
+  }
+  *found = false;
+  return 0;
+}
+
+void RunZihpm(Vmosaic_core_tb* dut, Reporter* reporter, const Options& options) {
+  const Program prog = BuildZihpmProgram();
+  Runner runner(dut);
+  const RunRec rec = runner.Run(prog, /*cache_on=*/true, options.max_cycles);
+
+  auto read = [&](uint32_t csr, int rd, const char* what) -> uint64_t {
+    bool found = false;
+    const uint64_t v = CsrrValue(rec, csr, rd, &found);
+    if (!found) Fail("pmu.zihpm_counts", std::string("the CSRR for ") + what +
+                                            " never retired");
+    return v;
+  };
+
+  const uint64_t b3 = read(kHpmCounter3, 20, "hpmcounter3 baseline");
+  const uint64_t b4 = read(kHpmCounter4, 21, "hpmcounter4 baseline");
+  const uint64_t b5 = read(kHpmCounter5, 22, "hpmcounter5 baseline");
+  const uint64_t b6 = read(kHpmCounter6, 23, "hpmcounter6 baseline");
+  const uint64_t b7 = read(kHpmCounter7, 24, "hpmcounter7 baseline");
+  const uint64_t b8 = read(kHpmCounter8, 25, "hpmcounter8 baseline");
+  const uint64_t a3 = read(kHpmCounter3, 26, "hpmcounter3 after");
+  const uint64_t a4 = read(kHpmCounter4, 27, "hpmcounter4 after");
+  const uint64_t a5 = read(kHpmCounter5, 28, "hpmcounter5 after");
+  const uint64_t a6 = read(kHpmCounter6, 29, "hpmcounter6 after");
+  const uint64_t a7 = read(kHpmCounter7, 30, "hpmcounter7 after");
+  const uint64_t a8 = read(kHpmCounter8, 31, "hpmcounter8 after");
+
+  std::printf("pmu.zihpm_counts: hpmcounter3..7 before/after the load region "
+              "(p1, cache on)\n");
+  std::printf("    hpm3 L1D hit    %llu -> %llu   (hand delta 1)\n",
+              (unsigned long long)b3, (unsigned long long)a3);
+  std::printf("    hpm4 L1D miss   %llu -> %llu   (hand delta 1)\n",
+              (unsigned long long)b4, (unsigned long long)a4);
+  std::printf("    hpm5 L1D refill %llu -> %llu   (hand delta 1)\n",
+              (unsigned long long)b5, (unsigned long long)a5);
+  std::printf("    hpm6 L1D wb     %llu -> %llu   (hand delta 0)\n",
+              (unsigned long long)b6, (unsigned long long)a6);
+  std::printf("    hpm7 L1I miss   %llu -> %llu   (non-decreasing, >0)\n",
+              (unsigned long long)b7, (unsigned long long)a7);
+  std::printf("    hpm8 unimplemented %llu -> %llu (read-only zero)\n",
+              (unsigned long long)b8, (unsigned long long)a8);
+
+  // 1. No data access before the region: the L1D counters are zero there.
+  reporter->Check(b3 == 0 && b4 == 0 && b5 == 0 && b6 == 0,
+                  "pmu.zihpm_counts: L1D counters baseline hpm3=" + Dec(b3) +
+                      " hpm4=" + Dec(b4) + " hpm5=" + Dec(b5) + " hpm6=" +
+                      Dec(b6) + " == 0 before any data access");
+
+  // 2. The deltas are the hand counts for the controlled region.
+  reporter->Check(a3 - b3 == 1,
+                  "pmu.zihpm_counts: hpmcounter3 (L1D hit) delta " + Dec(a3 - b3) +
+                      " == hand 1");
+  reporter->Check(a4 - b4 == 1,
+                  "pmu.zihpm_counts: hpmcounter4 (L1D miss) delta " + Dec(a4 - b4) +
+                      " == hand 1");
+  reporter->Check(a5 - b5 == 1,
+                  "pmu.zihpm_counts: hpmcounter5 (L1D refill) delta " +
+                      Dec(a5 - b5) + " == hand 1");
+  reporter->Check(a6 == b6,
+                  "pmu.zihpm_counts: hpmcounter6 (L1D writeback) delta " +
+                      Dec(a6 - b6) + " == hand 0");
+
+  // 3. The instruction-side counter counts, and only advances.
+  reporter->Check(b7 > 0,
+                  "pmu.zihpm_counts: hpmcounter7 (L1I miss) baseline " + Dec(b7) +
+                      " > 0 (the program's own fetch missed the L1I)");
+  reporter->Check(a7 >= b7,
+                  "pmu.zihpm_counts: hpmcounter7 non-decreasing (" + Dec(b7) +
+                      " -> " + Dec(a7) + ")");
+
+  // 4. A counter with no event source stays the read-only zero shadow, so the
+  //    increment cannot be a constant added to every hpmcounter.
+  reporter->Check(b8 == 0 && a8 == 0,
+                  "pmu.zihpm_counts: unrelated hpmcounter8 stays zero (" + Dec(b8) +
+                      " -> " + Dec(a8) + ")");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -793,6 +972,13 @@ int main(int argc, char** argv) {
     dut.clk = 0;
     dut.rst = 1;
     dut.eval();
+    if (options.case_id == "pmu.zihpm_counts") {
+      RunZihpm(&dut, &reporter, options);
+      const bool zok = reporter.failures() == 0;
+      return reporter.Finish(zok ? "PASS" : "FAIL",
+                             zok ? "hpmcounter3..7 count their wired events"
+                                 : "hpmcounter read-back mismatch");
+    }
     const Program prog = BuildProgram();
 
     Runner runner(&dut);
@@ -1039,8 +1225,9 @@ int main(int argc, char** argv) {
     CounterRow("o_mem_lq_replay", on.snap.lq_replay, "replays", false, false);
     CounterRow("o_dbg_iq_occ_sum", on.snap.iq_occ_sum, "uop-cycles", false, false);
     CounterRow("o_redirect_ctr", on.snap.redirect, "redirects", false, false);
-    std::printf("    (Zihpm 0xC03..0xC1F decode but read zero: a discoverable shadow,\n"
-                "     not a mapping of these events.)\n");
+    std::printf("    (Zihpm: hpmcounter3..7 are implemented and CSR-visible, fed by\n"
+                "     the five demand events above; hpmcounter8..31 read zero.\n"
+                "     CASE=pmu.zihpm_counts reads them back through CSRR.)\n");
 
     std::printf("\ncontrol observations (no vector IPC vs scalar IPC; no toggle "
                 "count as power):\n");

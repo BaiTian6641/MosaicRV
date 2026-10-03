@@ -3330,3 +3330,38 @@ implementation side is already satisfied by delivered packages while verificatio
 So it is one misattribution, not a pattern — and the check that would have caught it earlier is the one
 now recorded: **for every capability the ladder calls mandatory, the package it names must be the package
 the plan's §3.2.1 names, and a delivered package must not be credited with RTL that does not exist.**
+
+---
+
+## 2026-10-02 — the two vector defects closed, verified by the integration lead
+
+Both recorded defects are fixed, and **I re-ran the evidence myself** rather than recording the lane's
+summary: each case from a deleted build directory, each control rebuilt and observed to exit 1.
+
+**NARROW (vector family 5).** Root cause: `mosaic_vec_alu.sv` masked `ef_vs2` to SEW before the narrowing
+operation, so `vnsra`/`vnclip` never consumed the 2*SEW source — and the testbench's oracle masked `vs2`
+to SEW *identically*, which is why test and DUT agreed about a wrong behaviour instead of one of them
+failing. `vnclip` additionally used `uext` where the operand is signed. The ALU now carries a full-width
+operand, the oracle uses the full `vs2`, and the stimulus drives 2*SEW values.
+
+**Narrow vector loads (the EEW trap).** Root cause: `mosaic_core.sv` required `eew_sew == vtype.SEW`, and
+`mosaic_vec_lsu.sv` derived the element width from SEW — so deleting the check alone would not have made a
+narrow load transfer bytes. The LSU now takes an execution EEW and computes the EMUL exponent as
+`LMUL + EEW - SEW`; the legality test is "supported EEW **and** EEW ≤ SEW", which under a legal `vtype` is
+exactly RVV 1.0's `EMUL = (EEW/SEW)*LMUL` in [1/8, 8].
+
+| what I ran | observed |
+|---|---|
+| `rm -rf build/p0/unit/rvv.integer_mask_permute && run_unit.py --profile p0 --case rvv.integer_mask_permute` | **PASS**, task I-054 |
+| `tools/run_vec_alu_controls.py --profile p0` | all 6 mutants mutate the binary, exit 1, name their check; `NARROW_TRUNCATE` fails with `wide-width narrow op0 sew8 form0 vxrm2: got 0x7f expected 0xff [a=0xffff b=0x1]`, sha256 `0e9b6d8b…` |
+| `rm -rf build/p0/unit/vec.integrated && run_unit.py --profile p0 --case vec.integrated` | **PASS**, task I-059a |
+| `tools/run_vec_integrated_controls.py --only EEW_EQUAL --profile p0` | baseline PASS; `MOSAIC_CORE_MUTANT_VEC_EEW_EQUAL` exits 1 naming `narrow-load: a legal narrow vle8.v under SEW=32 takes no trap`, sha256 `0278932b…` |
+
+**What the EEW fix deliberately does not do.** EEW **>** SEW stays refused — that is the pre-existing
+widening-memory open finding, not a regression, and the lane kept it refused rather than widening the
+relaxation to make its own case pass. The illegal direction is still proven to trap: the same phase runs
+`vsetvli e8,m8` + `vle64.v` (EMUL 64 > 8, RVV-reserved) and observes exactly one trap with `mcause=2`.
+
+**Neither fix changes an advertisement.** Family 5 and the load path become *correct*, not *advertised*:
+advertisability still waits on the verification packages (V-062/V-063/V-064), which is the ladder's rule
+and not something a passing case can substitute for.

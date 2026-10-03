@@ -185,6 +185,12 @@ module mosaic_csr #(
     input  logic                   cnt_cycle_i,
     // How many instructions retired at this edge: 0, 1 or 2 (retire width 2).
     input  logic [1:0]             cnt_instret_i,
+    // The Zihpm event increments (I-076): one pulse per implemented
+    // hpmcounter_n, bit (n-3) of this vector. The mapping -- which event lands
+    // on which counter -- is recorded in config/pmu/p1.json; only counters with
+    // a real event source are implemented, and every other hpmcounter stays the
+    // ISA's read-only zero shadow. An unimplemented profile ties it low.
+    input  logic [4:0]             cnt_hpm_i,
 
     // trap entry / return at the architectural boundary
     input  logic                   trap_valid_i,
@@ -382,6 +388,27 @@ module mosaic_csr #(
   logic [63:0] mcycle_q;
   logic [63:0] minstret_q;
 
+  // The implemented Zihpm counters (I-076). Five events already have a pulse in
+  // mosaic_core.sv and a row in the PMU mapping, so hpmcounter3..7 are real
+  // counters; hpmcounter8..31 have no event source and stay the ISA's read-only
+  // zero shadow (the read mux's `default`). config/pmu/p1.json records the
+  // mapping and the reason for each counter's number. A profile with no
+  // hpmcounter row declares no MOSAIC_CSR_HAS_HPM and compiles this out.
+  `ifdef MOSAIC_CSR_HAS_HPM
+  logic [63:0] hpmcounter3_q;
+  logic [63:0] hpmcounter4_q;
+  logic [63:0] hpmcounter5_q;
+  logic [63:0] hpmcounter6_q;
+  logic [63:0] hpmcounter7_q;
+  `endif
+  `ifndef MOSAIC_CSR_HAS_HPM
+    // No hpmcounter row in this profile: the port exists so the wrapper and the
+    // core can present it unconditionally, and it has no counter to advance.
+    // verilator lint_off UNUSED
+    logic [4:0] unused_cnt_hpm;
+    assign unused_cnt_hpm = cnt_hpm_i;
+    // verilator lint_on UNUSED
+  `endif
   // F/D (I-050): the FP control state, one register. fcsr = {frm[7:5],
   // fflags[4:0]}; fflags (0x001) and frm (0x002) are views of the same storage,
   // exactly as sstatus is a view of mstatus, so the three addresses cannot
@@ -716,6 +743,22 @@ module mosaic_csr #(
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_INSTRET:    csr_rdata_stored = minstret_q; // read-only shadow
       default:                    csr_rdata_stored = 64'b0;
     endcase
+
+    // The implemented Zihpm counters (I-076). These override the main case's
+    // `default` zero for the addresses they name; every other hpmcounter keeps
+    // that zero, which is the ISA's read-only zero shadow for an unimplemented
+    // counter. The address is URO (csr[11:10] == 2'b11), so no write reaches
+    // these registers and `wr_legal` for them stays false.
+    `ifdef MOSAIC_CSR_HAS_HPM
+      case (csr_addr_i)
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER3: csr_rdata_stored = hpmcounter3_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER4: csr_rdata_stored = hpmcounter4_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER5: csr_rdata_stored = hpmcounter5_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER6: csr_rdata_stored = hpmcounter6_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER7: csr_rdata_stored = hpmcounter7_q;
+        default: ;
+      endcase
+    `endif
 
     // The supervisor view. sstatus, sie and sip are views of state that already
     // has an owner -- mstatus, mie and mip -- masked to the bits the supervisor
@@ -1203,6 +1246,16 @@ module mosaic_csr #(
       mtval_q    <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MTVAL;
       mcycle_q   <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MCYCLE;
       minstret_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MINSTRET;
+      `ifdef MOSAIC_CSR_HAS_HPM
+        // The Zihpm counters reset to the generated zero (I-076). A counter with
+        // no event source is never assigned here or below, so it holds the read
+        // mux's `default` zero for its whole life.
+        hpmcounter3_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HPMCOUNTER3;
+        hpmcounter4_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HPMCOUNTER4;
+        hpmcounter5_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HPMCOUNTER5;
+        hpmcounter6_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HPMCOUNTER6;
+        hpmcounter7_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_HPMCOUNTER7;
+      `endif
       medeleg_q  <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MEDELEG;
       mideleg_q  <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MIDELEG;
       mcounteren_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MCOUNTEREN;
@@ -1256,6 +1309,29 @@ module mosaic_csr #(
       // on top, so a counter never loses a cycle to an instruction.
       mcycle_q   <= mcycle_d + {63'b0, cnt_cycle_i};
       minstret_q <= minstret_d + {62'b0, cnt_instret_i};
+      `ifdef MOSAIC_CSR_HAS_HPM
+        `ifdef MOSAIC_CSR_MUTANT_HPM_NO_COUNT
+          // NEGATIVE CONTROL (I-076): the event increments are dropped, so every
+          // implemented hpmcounter keeps its reset value and CASE=pmu.zihpm_counts
+          // must fail on the first read-back. This is the defect the counter
+          // wiring removes, re-injected.
+          hpmcounter3_q <= hpmcounter3_q;
+          hpmcounter4_q <= hpmcounter4_q;
+          hpmcounter5_q <= hpmcounter5_q;
+          hpmcounter6_q <= hpmcounter6_q;
+          hpmcounter7_q <= hpmcounter7_q;
+        `else
+          // One increment per event pulse. These counters are read-only by
+          // address (csr[11:10] == 2'b11), so no `wr_accept` term appears here:
+          // a CSR write never reaches them, and the counter gate that decides
+          // whether a read is legal is untouched.
+          hpmcounter3_q <= hpmcounter3_q + {63'd0, cnt_hpm_i[0]};
+          hpmcounter4_q <= hpmcounter4_q + {63'd0, cnt_hpm_i[1]};
+          hpmcounter5_q <= hpmcounter5_q + {63'd0, cnt_hpm_i[2]};
+          hpmcounter6_q <= hpmcounter6_q + {63'd0, cnt_hpm_i[3]};
+          hpmcounter7_q <= hpmcounter7_q + {63'd0, cnt_hpm_i[4]};
+        `endif
+      `endif
 
       if (wr_accept)        o_wr_ctr         <= o_wr_ctr + 32'd1;
       if (csr_wr_illegal_o) o_illegal_wr_ctr <= o_illegal_wr_ctr + 32'd1;
