@@ -230,3 +230,35 @@ configuration*, or the properties Kunminghu is not built for — never as "we ar
    check `git status --porcelain` on the package's own RTL, not just the files staged.
 5. **A held feature with a named failing case is honest; a shipped feature with a failing case is a broken
    machine with a green dashboard.**
+
+## 9. The new architecture's research subcards — PROPOSED/BLOCKED, never delivered
+
+`docs/core-block-diagram.md` (2026-10-02) synthesises the ideal topology — L-path/T-path, fetch-side
+MPP/IMC, occurrence-bound MemoryPreviewToken, PRF-backed register locality, multi-macro ExecutionPacket
+fusion, noncommitting shadow/DVR — and introduces **no new I/V/H task IDs**. It hands off to the 18
+research subcards the stage guides already name (MP-01…08, EF-01…06, VX-01…04), whose gate order is its
+§8 table:
+
+| order | owner | handoff | state |
+|---|---|---|---|
+| 0 | existing scalar/vector/config/reference/memory owners | correctness findings handled; S-1–S-4 real consumers; V-060 lane/reference and V-063 service requirements intact | **this is the work in flight** |
+| 1 | EF-01 frontend; EF-02/EF-03 fabric | actual supply, legal L/T paths, bounded criticality/locality, generation provenance | PROPOSED / BLOCKED |
+| 2 | MP-01/MP-02 frontend-MMU-IMC | read-only intent/probe, one response-ownership model, budgets/drop/no-main-stall | PROPOSED; live ingress BLOCKED on the service gate |
+| 3 | MP-03/MP-04 token-LSQ-cache | occurrence/attempt matching, cancellation/ABA, byte forwarding, L1/L0 freshness | BLOCKED on earlier gates |
+| 4 | EF-04…06; MP-05/MP-06 PRF-fusion-LSQ | PRF-backed RC, candidate vs approved packet, member boundaries | PROPOSED / BLOCKED |
+| 5 | VX-01…03 shadow-vector | isolated scratch, real lane/ref paths, exact representation fallback | PROPOSED / BLOCKED |
+| 6 | VX-04 broker/PMU | real signals, fixed-policy replay, hysteresis, complete outstanding drain | BLOCKED |
+| 7 | MP-07/MP-08 coherence-recovery-security | ownership evidence, transitive speculation recovery, disable/security proof | late research; disabled |
+
+**They are not delivered packages and must not be recorded as such.** The ledger's 85 delivered packages
+contain none of these IDs, and `check_records.py` enforces that a delivered package owns the cases it
+claims. Order 0 is the only rung with work that is neither blocked nor gated: the configuration axes
+(S-1…S-4) and the open defects above. Two properties make the rest genuinely blocked rather than merely
+unscheduled — order 2's live ingress needs one core memory service/response-ownership model (the same
+decision V-063 waits on), and order 5's vector helper needs real parallel lanes and an RVV-capable
+reference (V-060). Neither blocker is a hardware-resource problem; both are decisions the plan says must
+be taken before the work starts.
+
+**Feature-off builds stay valid.** The plan is explicit that optional speculation is never silently made
+mandatory for p0 publication, and that adding MPP cannot repair the held second-insert retirement defect
+or manufacture parallel vector lanes out of the existing lane-attribution broker.
