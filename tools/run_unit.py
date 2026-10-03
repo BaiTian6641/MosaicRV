@@ -166,7 +166,15 @@ def execute_case(profile: str, case_id: str, entry: dict, out_root: str,
 
     log = result.stdout.decode("utf-8", "replace")
     with open(log_path, "w") as handle:
-        handle.write("$ %s\n%s" % (" ".join(shlex.quote(part) for part in cmd), log))
+        # The profile is part of the evidence, not just of the path. `result.json`
+        # is written by the harness, which is handed an output directory and never
+        # told which profile built it, so a p1 verdict and a stale p0 verdict of
+        # the same case were indistinguishable once copied out of the tree -- which
+        # is exactly how an ACT4 PASS and an ACT4 FAIL came to look like a
+        # contradiction when they were two different profiles. The log now says
+        # which one it measured, on the line above the command.
+        handle.write("# profile %s\n$ %s\n%s"
+                     % (profile, " ".join(shlex.quote(part) for part in cmd), log))
 
     verdict = None
     for line in log.splitlines():

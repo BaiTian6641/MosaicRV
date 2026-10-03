@@ -3365,3 +3365,19 @@ relaxation to make its own case pass. The illegal direction is still proven to t
 **Neither fix changes an advertisement.** Family 5 and the load path become *correct*, not *advertised*:
 advertisability still waits on the verification packages (V-062/V-063/V-064), which is the ladder's rule
 and not something a passing case can substitute for.
+
+---
+
+## 2026-10-02 — a result file now says which profile it measured
+
+Closing the reporting gap that made the ACT4 "conflict" unreadable: `result.json` is written by the C++
+harness, which is handed an output directory and never told which profile built it, and `run_unit.py`
+keeps p0's historical flat path (`results/unit/<case>/result.json`) while every other profile gets
+`.../<case>/<profile>/`. So a verdict copied out of the tree carried no profile at all — which is exactly
+how a p1 PASS and a stale p0 FAIL of the same case looked like a contradiction rather than two different
+machines.
+
+`run_unit.py` now writes `# profile <name>` on the line above the command in `run.log`. The two tools that
+read run logs (`run_pmu_controls.py`, `run_zihpm_controls.py`) search for expected first-failure *text*
+rather than the header's shape, so neither is affected — checked before the change, not after. Verified:
+`run_unit.py --profile p0 --case csr.precise_trap_mret` writes `# profile p0` and still PASSes.
