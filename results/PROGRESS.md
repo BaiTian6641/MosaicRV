@@ -4324,3 +4324,34 @@ data block placed at `0x80001000` — which is `MOSAIC_TOHOST`, where the memory
 the exit protocol, so a preload silently never landed — and a prefetch encoder that put the hint selector
 in bits 4:0 (the offset's low half) instead of bits 24:20 (`ORI`'s `imm[4:0]`, which the spec's waveform
 blocks name). Both were the test being wrong about the machine, not the machine being wrong.
+
+---
+
+## 2026-10-02 — p1 runs 100/100 with instruction fetch translated
+
+The full p1 sweep after the fetch fix, the CBO instructions and Zicclsm: **100 PASS, 0 FAIL, exit 0**,
+every case from its own deleted build directory. The count moved from 104 because the p1-applicable set
+changed (some cases moved profiles); the number that matters is the zero.
+
+**What this stretch added to the machine, all of it verified here rather than reported:**
+
+| work | the evidence I observed |
+|---|---|
+| **Instruction fetch translated** (Sv39) | `fetch.translation_required` PASS from a deleted build directory; the control that restores the defect reproduces the **decoy** exactly (`entry fetch=0x80001000 magic=0xdec00001`); `core.corpus_sweep`, `decode.rv64im_reserved`, `retire.width_and_order` all PASS — the claim that matters, since fetch is on the critical path for everything |
+| **Zicbom / Zicbop / Zicboz** | `core.cbo_program` PASS in the working tree; all 5 controls exit 1 with distinct hashes; the CBO address goes through `pmm_data_addr` |
+| **Zicclsm** | `core.zicclsm_misaligned` PASS from a deleted build directory, `lsu.misaligned_access` at 779 checks, 4 controls |
+| **Pointer masking** | 5 scenarios / 26 checks, 4 controls, the ignore rule now in exactly one place |
+| **I-093's whole scalar set** | B, Zicond, Zihintpause/Zihintntl, Zimop, Zcmop, Zawrs, Zcb, Zfa, Zfhmin — each with a case and at least one control |
+
+**The three false advertisements found today are corrected, and that is the part I would keep if only one
+thing survived.** Zicbom and Zicbop were advertised with no CBO decode anywhere — a compiler reading the
+published ISA string would have emitted `cbo.clean`/`prefetch.*` and every one would have trapped. Sv39 was
+advertised with instruction fetch untranslated, proven by executing a decoy, and would have taken an
+instruction access fault at a kernel's first instruction. Zve64d is advertised with its vector-FP
+implementation never instantiated — that one is still open and is recorded as such.
+
+**The systemic finding stands and is not fixed**: the ISA string is generated from the ladder, and the
+ladder is never checked against the RTL. Two different holes produce it — a capability credited to a
+package that never implemented it (Zicbom), and a capability whose correctly-credited package was
+delivered without doing all of it (Sv39, Zve64d). The coverage tool can only check that a named package is
+delivered.
