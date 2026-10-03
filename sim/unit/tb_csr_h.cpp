@@ -99,9 +99,13 @@ enum : uint16_t {
   kHstateen3 = 0x60F,
   kSstatus  = 0x100,
   kSie      = 0x104,
+  kStvec    = 0x105,
+  kSepc     = 0x141,
+  kScause   = 0x142,
   kStval    = 0x143,
   kSatp     = 0x180,
   kMstatus  = 0x300,
+  kMcause   = 0x342,
   kMedeleg  = 0x302,
   kMtvec    = 0x305,
   kMcounteren = 0x306,
@@ -159,6 +163,7 @@ struct Stim {
   uint64_t cause = 0;
   uint64_t tval = 0;
   uint64_t epc = 0;
+  uint64_t htval = 0;   // faulting GPA>>2 for a guest-page fault
   bool mret = false;
   bool sret = false;
 };
@@ -168,7 +173,17 @@ struct Obs {
   bool illegal = false;
   bool wr_illegal = false;
   uint8_t priv = kPrivM;
+  uint8_t v = 0;                 // the virtualization mode V
+  bool virtual_insn = false;     // cause 22 rather than cause 2
   uint64_t mstatus = 0;
+  uint64_t hstatus = 0;
+  uint64_t vsstatus = 0;
+  uint64_t vsatp = 0;
+  uint64_t hgatp = 0;
+  uint64_t vstvec = 0;
+  uint64_t htval = 0;
+  uint64_t trap_target = 0;
+  bool virtual_insn_v = false;
   bool mret_commit = false;
   bool sret_commit = false;
 };
@@ -200,7 +215,16 @@ class Harness {
       o.illegal = dut_->csr_illegal_o != 0;
       o.wr_illegal = dut_->csr_wr_illegal_o != 0;
       o.priv = static_cast<uint8_t>(dut_->o_priv_o);
+      o.v = dut_->o_v_o ? 1 : 0;
+      o.virtual_insn = dut_->o_virtual_insn_o != 0;
       o.mstatus = dut_->o_mstatus_o;
+      o.hstatus = dut_->o_hstatus_o;
+      o.vsstatus = dut_->o_vsstatus_o;
+      o.vsatp = dut_->o_vsatp_o;
+      o.hgatp = dut_->o_hgatp_o;
+      o.vstvec = dut_->o_vstvec_o;
+      o.htval = dut_->o_htval_o;
+      o.trap_target = dut_->trap_target_o;
     }
 
     dut_->clk = 1;
@@ -271,6 +295,62 @@ class Harness {
     ExpectValue(addr, expected, where, what);
   }
 
+  // A read that must raise a *virtual* instruction exception: refused by the
+  // CSR privilege or counter gate, but HS-qualified, so in V=1 the core turns
+  // cause 2 into cause 22 (src/hypervisor.tex L2854-L2872).
+  Obs ReadVirtual(uint16_t addr, const std::string& where) {
+    const Obs o = Read(addr);
+    Require(o.illegal, where,
+            "CSR " + Hex(addr) + " was accepted in V=1 but must be refused");
+    Require(o.virtual_insn, where,
+            "CSR " + Hex(addr) + " raised illegal instruction in V=1 but must raise "
+            "a virtual instruction (it is HS-qualified)");
+    return o;
+  }
+
+  // A read that must raise a plain illegal instruction even in V=1: not
+  // HS-qualified, so the virtual-instruction substitution does not apply.
+  Obs ReadPlainIllegal(uint16_t addr, const std::string& where) {
+    const Obs o = Read(addr);
+    Require(o.illegal, where,
+            "CSR " + Hex(addr) + " was accepted in V=1 but must be refused");
+    if (o.virtual_insn) {
+      Fail(where, "CSR " + Hex(addr) + " raised a virtual instruction but is not "
+                  "HS-qualified (an M-mode CSR must stay an illegal instruction)");
+    }
+    return o;
+  }
+
+  // HS -> VS with an SRET whose hstatus.SPV=1 and sstatus.SPP=1 (Table h-spp).
+  // The hart must already be in HS.
+  void SretToVs(const std::string& where) {
+    Write(kHstatus, 0x80);        // SPV=1
+    Write(kSstatus, 0x100);       // SPP=1
+    Sret(where);
+    const Obs o = Read(kMstatus);
+    Require(o.v == 1 && o.priv == kPrivS, where,
+            "SRET with SPV=1/SPP=1 did not enter VS-mode (v=" + Dec(o.v) +
+                " priv=" + Dec(o.priv) + ")");
+  }
+
+  // M -> HS with MRET, then HS -> VS. Leaves the hart in VS-mode, V=1.
+  void EnterVs(const std::string& where) {
+    EnterMode(kPrivS, 0, where);
+    SretToVs(where);
+  }
+
+  // M -> HS -> VU: SPV=1, sstatus.SPP=0.
+  void EnterVu(const std::string& where) {
+    EnterMode(kPrivS, 0, where);
+    Write(kHstatus, 0x80);        // SPV=1
+    Write(kSstatus, 0x0);         // SPP=0
+    Sret(where);
+    const Obs o = Read(kMstatus);
+    Require(o.v == 1 && o.priv == kPrivU, where,
+            "SRET with SPV=1/SPP=0 did not enter VU-mode (v=" + Dec(o.v) +
+                " priv=" + Dec(o.priv) + ")");
+  }
+
   void Mret(const std::string& where) {
     Stim s;
     s.mret = true;
@@ -288,10 +368,10 @@ class Harness {
   // Trap into M-mode (the delegation registers are left clear), which is how
   // this test returns from HS or U to M. The privilege is read one cycle later,
   // because the trap commits on the rising edge.
-  void TrapToM(const std::string& where) {
+  void TrapToM(const std::string& where, uint64_t cause = 2) {
     Stim s;
     s.trap = true;
-    s.cause = 2;  // illegal instruction
+    s.cause = cause;
     s.epc = 0x1000;
     Cycle(s);
     const Obs o = Read(kMstatus);
@@ -320,6 +400,7 @@ class Harness {
     dut_->trap_cause_i = s.cause;
     dut_->trap_tval_i = s.tval;
     dut_->trap_epc_i = s.epc;
+    dut_->trap_htval_i = s.htval;
     dut_->mret_valid_i = s.mret ? 1 : 0;
     dut_->sret_valid_i = s.sret ? 1 : 0;
     dut_->mip_i = s.mip;
@@ -440,29 +521,40 @@ void PhaseDelegation(Harness* h) {
 
 void PhaseHgatpVsatp(Harness* h) {
   const std::string where = "hgatp";
-  // hgatp supports only Bare, so any MODE writes the register back to 0.
+  // ---------------------------------------------------------------- Shgatpa
+  // hgatp supports Bare and Sv39x4 -- the G-stage counterpart of every mode
+  // satp implements (Bare and Sv39 here), plus Bare. A supported mode round-
+  // trips with the PPN; the 16 KiB root rule makes PPN[1:0] read-only zero
+  // (src/hypervisor.tex L1256-L1262) and VMIDLEN=0 leaves VMID and bits 59:58
+  // read-only zero. An unsupported MODE is WARL and must not read back as a
+  // mode the machine cannot execute: it canonicalises to Bare (L1250-L1252).
   h->Write(kHgatp, UINT64_C(0x8abc'1234'5678'9abc));
-#ifdef MOSAIC_HCSR_MUTANT_HGATP_EXPECT_RW
-  // NEGATIVE CONTROL: the checker expects a writable hgatp -- the value it
-  // would have if the RTL accepted a G-stage mode and pretended to translate.
-  // On the correct DUT (which reads back Bare) this case fails with the hgatp
-  // check's name, proving that check is what rejects a non-Bare hgatp.
-  h->ExpectValue(kHgatp, UINT64_C(0x8abc'1234'5678'9abc), where,
-                 "hgatp reads back the written value");
-  return;
-#endif
-  h->ExpectValue(kHgatp, 0, where, "a write of Sv39x4 (MODE=8) must read back Bare");
+  // Written 0x8abc'1234'5678'9abc: MODE=8, VMID (57:44) and 59:58 read-only
+  // zero, PPN[43:2] = 0x2345678_9abc, PPN[1:0] read-only zero.
+  h->ExpectValue(kHgatp, UINT64_C(0x8000'0234'5678'9abc), where,
+                 "hgatp holds Sv39x4 with PPN[43:2] and reads VMID/PPN[1:0] as zero");
+  Require((h->ReadOk(kHgatp, where) & 0x3) == 0, where,
+          "hgatp PPN[1:0] must be read-only zero for the 16 KiB root");
+  h->Write(kHgatp, UINT64_C(0x9abc'0000'0000'0000));
+  Require((h->ReadOk(kHgatp, where) >> 60) == 0, where,
+          "an unsupported hgatp MODE (Sv48x4) must canonicalise to Bare");
   h->Write(kHgatp, ~UINT64_C(0));
-  h->ExpectValue(kHgatp, 0, where, "hgatp is Bare-only, so any write canonicalises to 0");
-
-  // vsatp supports only Bare too, but ASID and PPN are writable storage: the
-  // MODE field cannot move and the rest round-trips.
+  Require((h->ReadOk(kHgatp, where) >> 60) == 0, where,
+          "an unsupported hgatp MODE (15) must canonicalise to Bare");
+  h->Write(kHgatp, 0);
+  h->ExpectValue(kHgatp, 0, where, "hgatp is Bare after a Bare write");
+  // ---------------------------------------------------------------- Shvsatpa
+  // vsatp supports every mode satp does (Bare and Sv39), with ASID/PPN storage.
+  // An unsupported MODE canonicalises to Bare (src/hypervisor.tex L1821-L1823).
   h->Write(kVsatp, UINT64_C(0x8abc'1234'5678'9abc));
-  h->ExpectValue(kVsatp, UINT64_C(0x0abc'1234'5678'9abc), where,
-                 "vsatp MODE is read-only Bare while ASID/PPN round-trip");
-  // The negative direction: writing a mode must not make it readable.
+  h->ExpectValue(kVsatp, UINT64_C(0x8abc'1234'5678'9abc), where,
+                 "vsatp holds Sv39 with ASID and PPN");
+  h->Write(kVsatp, UINT64_C(0x9abc'0000'0000'0000));
+  Require((h->ReadOk(kVsatp, where) >> 60) == 0, where,
+          "an unsupported vsatp MODE (Sv48) must canonicalise to Bare");
   const uint64_t got = h->ReadOk(kVsatp, where);
   Require((got >> 60) == 0, where, "vsatp.MODE read back non-Bare (" + Hex(got >> 60) + ")");
+  h->Write(kVsatp, 0);
 }
 
 void PhaseHipAlias(Harness* h) {
@@ -753,6 +845,287 @@ void PhaseDelegationInert(Harness* h) {
   h->Write(kHedeleg, 0);
 }
 
+
+// ---------------------------------------------------------------------------
+// M53: the virtualization mode V, the VS/VU transitions, the V=1 CSR
+// substitution, the virtual-instruction exception, and trap delivery to HS/VS.
+// ---------------------------------------------------------------------------
+
+// Field positions from the RV64 figures: hstatus SPV=7, SPVP=8, GVA=6
+// (src/hypervisor.tex L196-L232); mstatus MPV=39, GVA=38 (L2175-L2188);
+// sstatus/vsstatus SPP=8.
+constexpr uint64_t kHstatusSPV  = 0x80ull;
+constexpr uint64_t kHstatusSPVP = 0x100ull;
+constexpr uint64_t kHstatusGVA  = 0x40ull;
+constexpr uint64_t kMstatusMPV  = 0x0000'0080'0000'0000ull;
+constexpr uint64_t kMstatusGVA  = 0x0000'0040'0000'0000ull;
+constexpr uint64_t kSstatusSPP  = 0x100ull;
+
+void PhaseVModeSret(Harness* h) {
+  const std::string where = "v-mode-sret";
+  // The SRET path: "When an SRET instruction is executed when V=0, V is set to
+  // SPV" and the new mode is (SPV, SPP) per Table h-spp. Note that `SPV` is a
+  // field of hstatus and `SPP` of sstatus, both writable from HS.
+  h->EnterVs(where);
+  // The hart is in VS now; hstatus must show SPV and sstatus.SPP.
+  Require((h->Read(kMstatus).hstatus & kHstatusSPV) == 0, where,
+          "hstatus.SPV must be cleared by the SRET that entered VS");
+  // An SRET *in* VS keeps V=1 and returns to VS or VU from vsstatus.SPP.
+  h->Write(kSstatus, kSstatusSPP);   // lands in vsstatus.SPP (V=1 substitution)
+  h->Sret(where);
+  Obs o = h->Read(kMstatus);
+  Require(o.v == 1 && o.priv == kPrivS, where,
+          "an SRET in VS with SPP=1 must stay VS (v=" + Dec(o.v) + " priv=" + Dec(o.priv) + ")");
+  h->Write(kSstatus, 0);             // vsstatus.SPP = 0 -> VU
+  h->Sret(where);
+  o = h->Read(kMstatus);
+  Require(o.v == 1 && o.priv == kPrivU, where,
+          "an SRET in VS with SPP=0 must enter VU (v=" + Dec(o.v) + " priv=" + Dec(o.priv) + ")");
+  // Back to M for the next phase: a trap with medeleg clear and V=1 goes to M.
+  h->TrapToM(where);
+}
+
+void PhaseVModeMret(Harness* h) {
+  const std::string where = "v-mode-mret";
+  // The MRET path: V <- MPV unless MPP=3. MPP=1 gives VS, MPP=0 gives VU.
+  h->Write(kMstatus, kMstatusMPV | (uint64_t(kPrivS) << 11));
+  h->Mret(where);
+  Obs o = h->Read(kMstatus);
+  Require(o.v == 1 && o.priv == kPrivS, where,
+          "MRET with MPV=1,MPP=S must enter VS (v=" + Dec(o.v) + " priv=" + Dec(o.priv) + ")");
+  // "MRET then in mstatus sets MPV=0, MPP=0, MIE=MPIE, and MPIE=1"
+  // (src/hypervisor.tex L3546-L3551).
+  Require((o.mstatus & kMstatusMPV) == 0, where,
+          "MRET must clear mstatus.MPV");
+  // A trap out of VS into M records MPV=1 (the V it came from).
+  h->TrapToM(where);
+  Require((h->Read(kMstatus).mstatus & kMstatusMPV) != 0, where,
+          "a trap taken from VS into M must set mstatus.MPV");
+  h->Write(kMstatus, kMstatusMPV | (uint64_t(kPrivU) << 11));
+  h->Mret(where);
+  o = h->Read(kMstatus);
+  Require(o.v == 1 && o.priv == kPrivU, where,
+          "MRET with MPV=1,MPP=U must enter VU (v=" + Dec(o.v) + " priv=" + Dec(o.priv) + ")");
+  // MPP=3 ignores MPV: V must remain 0.
+  h->TrapToM(where);
+  h->Write(kMstatus, kMstatusMPV | (uint64_t(kPrivM) << 11));
+  h->Mret(where);
+  o = h->Read(kMstatus);
+  Require(o.v == 0 && o.priv == kPrivM, where,
+          "MRET with MPP=3 must ignore MPV and stay V=0 (v=" + Dec(o.v) + ")");
+}
+
+void PhaseVSubstitution(Harness* h) {
+  const std::string where = "v-substitution";
+  h->EnterVs(where);
+  // "When V=1, the VS CSRs substitute for the corresponding supervisor CSRs
+  // ... Instructions that normally read or modify a supervisor CSR shall
+  // instead access the corresponding VS CSR" (src/hypervisor.tex L109-L113).
+  // First seed vsstatus/vsatp from HS (they are ordinary storage at V=0), then
+  // re-enter and see the same values through the supervisor addresses.
+  h->TrapToM(where);
+  h->EnterMode(kPrivS, 0, where);
+  h->Write(kVsstatus, UINT64_C(0x40000));   // SUM (bit 18), inside the sstatus view
+  h->Write(kVsatp, UINT64_C(0x8abc'1234'5678'9abc));
+  // Enter VS from HS without going through M again: SRET with SPV=1.
+  h->Write(kHstatus, kHstatusSPV);
+  h->Write(kSstatus, kSstatusSPP);
+  h->Sret(where);
+  const Obs o = h->Read(kMstatus);
+  Require(o.v == 1 && o.priv == kPrivS, where, "did not re-enter VS");
+  // sstatus now reads vsstatus (masked to the sstatus view), satp reads vsatp.
+  const uint64_t ss = h->ReadOk(kSstatus, where);
+  Require((ss & UINT64_C(0x40000)) != 0, where,
+          "a V=1 read of sstatus must return vsstatus (read " + Hex(ss) + ")");
+  const uint64_t satp = h->ReadOk(kSatp, where);
+  Require(satp == UINT64_C(0x8abc'1234'5678'9abc), where,
+          "a V=1 read of satp must return vsatp (read " + Hex(satp) + ")");
+  // A V=1 write of satp lands in vsatp, not satp.
+  h->Write(kSatp, UINT64_C(0x8011'2233'4455'6677));
+  Require(h->Read(kMstatus).vsatp == UINT64_C(0x8011'2233'4455'6677), where,
+          "a V=1 write of satp did not land in vsatp");
+  // And scause/stval/vsepc substitute too.
+  h->Write(kStval, UINT64_C(0xfeed));
+  h->TrapToM(where);
+  h->EnterMode(kPrivS, 0, where);
+  Require(h->ReadOk(kVstval, where) == UINT64_C(0xfeed), where,
+          "a V=1 write of stval did not land in vstval");
+}
+
+void PhaseVirtualInstruction(Harness* h) {
+  const std::string where = "v-virtual-insn";
+  // "in VS-mode or VU-mode, attempts to access an implemented non-high-half
+  // hypervisor CSR or VS CSR when the same access (read/write) would be allowed
+  // in HS-mode" is a virtual instruction (src/hypervisor.tex L2918-L2924), as
+  // is a VU-mode supervisor CSR access (L2934-L2938). An M-mode CSR is not
+  // HS-qualified and stays an illegal instruction.
+  h->EnterVs(where);
+  h->ReadVirtual(kHstatus, where);
+  h->ReadVirtual(kVsstatus, where);
+  h->ReadVirtual(kVsatp, where);
+  h->ReadVirtual(kHgatp, where);
+  h->ReadPlainIllegal(kMstatus, where);
+  h->ReadPlainIllegal(kMtvec, where);
+  // The counter case: with mcounteren.CY set and hcounteren.CY clear, a VS read
+  // of cycle is a virtual instruction; with hcounteren.CY set it is legal.
+  h->TrapToM(where);
+  h->Write(kMcounteren, UINT64_C(0x1));   // CY for a less-privileged mode
+  h->Write(kHcounteren, UINT64_C(0x0));
+  h->EnterVs(where);
+  h->ReadVirtual(0xC00, where);           // cycle
+  h->TrapToM(where);
+  h->Write(kHcounteren, UINT64_C(0x1));
+  h->EnterVs(where);
+  Require(!h->Read(0xC00).illegal, where,
+          "a VS read of cycle must be legal with mcounteren.CY and hcounteren.CY set");
+  // VU is stricter: a supervisor CSR access is virtual even though VU is the
+  // least-privileged mode.
+  h->TrapToM(where);
+  h->EnterVu(where);
+  h->ReadVirtual(kSstatus, where);
+  h->ReadVirtual(kHstatus, where);
+  h->TrapToM(where);
+}
+
+void PhaseTrapToVs(Harness* h) {
+  const std::string where = "v-trap-vs";
+  // A trap from V=1 goes to M unless medeleg/mideleg delegate it to HS, and on
+  // from HS to VS when hedeleg/hideleg do (src/hypervisor.tex L3040-L3044).
+  h->Write(kMedeleg, UINT64_C(1) << 2);     // illegal instruction -> HS
+  h->Write(kHedeleg, UINT64_C(1) << 2);     // and on to VS
+  h->EnterMode(kPrivS, 0, where);
+  h->Write(kVstvec, UINT64_C(0x8000'0000));
+  h->SretToVs(where);
+  Stim s;
+  s.trap = true;
+  s.cause = 2;                 // illegal instruction, delegated to VS
+  s.tval = UINT64_C(0xdead);
+  s.epc = UINT64_C(0x1110);   // vsepc bit 0 is read-only zero
+  const Obs trap_o = h->Cycle(s);
+  Obs o = h->Read(kMstatus);
+  Require(o.v == 1 && o.priv == kPrivS, where,
+          "a trap delegated to VS must stay V=1,VS (v=" + Dec(o.v) + ")");
+  Require(trap_o.trap_target == UINT64_C(0x8000'0000), where,
+          "a trap delegated to VS must vector through vstvec (target " +
+              Hex(trap_o.trap_target) + ")");
+  // Shvstvala: the trap wrote vsepc/vscause/vstval. To read them the hart must
+  // leave VS, and a *guest-page fault* (21) is the one class that cannot be
+  // delegated to VS (hedeleg carries no bit 21), so it takes the hart to M
+  // without needing to write M-mode delegation registers while V=1 (which
+  // would be refused).
+  h->TrapToM(where, 21);
+  Require(h->ReadOk(kVscause, where) == 2, where,
+          "vscause was not written with the VS-mode trap cause");
+  Require(h->ReadOk(kVstval, where) == UINT64_C(0xdead), where,
+          "Shvstvala: vstval was not written with the VS-mode trap value");
+  Require(h->ReadOk(kVsepc, where) == UINT64_C(0x1110), where,
+          "vsepc was not written with the VS-mode trap PC");
+}
+
+void PhaseTrapToHs(Harness* h) {
+  const std::string where = "v-trap-hs";
+  // A guest-page fault delegated by medeleg to HS: V clears, SPV/SPVP/GVA are
+  // written, and htval carries the faulting GPA>>2 (Shtvala/hstatus rules).
+  // medeleg/hedeleg are M-mode registers, so they are written before entering
+  // HS.
+  h->Write(kMedeleg, UINT64_C(1) << 21);    // load guest-page fault -> HS
+  h->Write(kHedeleg, UINT64_C(0));          // never further to VS
+  h->EnterMode(kPrivS, 0, where);
+  h->Write(kStvec, UINT64_C(0x9000'0000));
+  h->Write(kHtval, UINT64_C(0xbeef));       // seed so the trap's write is visible
+  h->SretToVs(where);
+  Stim s;
+  s.trap = true;
+  s.cause = 21;                             // load guest-page fault
+  s.tval = UINT64_C(0x4000);                // faulting guest virtual address
+  s.htval = UINT64_C(0x12345);              // faulting GPA >> 2
+  s.epc = UINT64_C(0x2222);
+  const Obs trap_o = h->Cycle(s);
+  Obs o = h->Read(kMstatus);
+  Require(o.v == 0 && o.priv == kPrivS, where,
+          "a guest-page fault delegated to HS must clear V and enter HS (v=" +
+              Dec(o.v) + " priv=" + Dec(o.priv) + ")");
+  Require(trap_o.trap_target == UINT64_C(0x9000'0000), where,
+          "the HS trap must vector through stvec (target " + Hex(trap_o.trap_target) + ")");
+  Require((o.hstatus & kHstatusSPV) != 0, where,
+          "hstatus.SPV must record V=1 for a trap out of VS");
+  Require((o.hstatus & kHstatusSPVP) != 0, where,
+          "hstatus.SPVP must record the VS nominal privilege (SPP=1)");
+  Require((o.hstatus & kHstatusGVA) != 0, where,
+          "hstatus.GVA must be set for a guest-page fault");
+  Require(h->ReadOk(kHtval, where) == UINT64_C(0x12345), where,
+          "htval must carry the faulting guest physical address >> 2");
+  Require(h->ReadOk(kStval, where) == UINT64_C(0x4000), where,
+          "stval must carry the faulting guest virtual address");
+}
+void PhaseTrapToHsNegative(Harness* h) {
+  const std::string where = "v-trap-hs-neg";
+  // The negative direction: a trap into HS that is not one of the guest-VA
+  // classes clears hstatus.GVA and writes htval zero -- even if the (impossible)
+  // htval input carries a value. This is the "For other traps, htval is set to
+  // zero" rule (src/hypervisor.tex L1056) and the GVA rule (L332-L338).
+  h->Write(kMedeleg, UINT64_C(1) << 2);     // illegal instruction -> HS
+  h->Write(kHedeleg, UINT64_C(0));
+  h->EnterMode(kPrivS, 0, where);
+  h->Write(kStvec, UINT64_C(0x9000'0000));
+  h->Write(kHstatus, kHstatusGVA);          // stale GVA that the trap must clear
+  h->Write(kHtval, UINT64_C(0xbeef));
+  h->SretToVs(where);
+  Stim s;
+  s.trap = true;
+  s.cause = 2;                              // illegal instruction: not a VA class
+  s.tval = 0;
+  s.htval = 0;    // the core supplies zero for every non-guest trap (this test
+                  // drives the CSR port directly; the core-side zero is checked
+                  // by CASE=hypervisor.two_stage_run)
+  s.epc = 0x3333;
+  h->Cycle(s);
+  Obs o = h->Read(kMstatus);
+  Require(o.v == 0 && o.priv == kPrivS, where,
+          "the illegal-instruction trap from VS must be taken in HS");
+  Require((o.hstatus & kHstatusGVA) == 0, where,
+          "hstatus.GVA must be clear for a trap that is not a guest-VA class");
+  Require((o.hstatus & kHstatusSPV) != 0, where,
+          "hstatus.SPV must still record V=1 for the trap out of VS");
+  Require(h->ReadOk(kHtval, where) == 0, where,
+          "a trap into HS must write htval even when its value is zero (the stale "
+          "0xbeef must not survive)");
+}
+
+void PhaseTrapToM(Harness* h) {
+  const std::string where = "v-trap-m";
+  // With medeleg clear a trap from V=1 goes to M, which sets MPV=1, GVA and
+  // clears V (src/hypervisor.tex L3046-L3066).
+  h->EnterVs(where);
+  Stim s;
+  s.trap = true;
+  s.cause = 21;
+  s.tval = UINT64_C(0x5000);
+  s.htval = UINT64_C(0x7777);
+  s.epc = UINT64_C(0x4444);
+  h->Cycle(s);
+  const Obs o = h->Read(kMstatus);
+  Require(o.v == 0 && o.priv == kPrivM, where,
+          "a trap to M must clear V and enter M (v=" + Dec(o.v) + ")");
+  Require((o.mstatus & kMstatusMPV) != 0, where,
+          "mstatus.MPV must record V=1 for a trap into M");
+  Require((o.mstatus & kMstatusGVA) != 0, where,
+          "mstatus.GVA must be set for a guest-page fault into M");
+  Require(h->ReadOk(kMcause, where) == 21, where,
+          "mcause must be the load guest-page fault (21)");
+  // A trap into M from V=0 must leave MPV=0 and GVA=0.
+  Stim s2;
+  s2.trap = true;
+  s2.cause = 2;
+  s2.epc = 0x5555;
+  h->Cycle(s2);
+  const Obs o2 = h->Read(kMstatus);
+  Require((o2.mstatus & kMstatusMPV) == 0, where,
+          "mstatus.MPV must be clear for a trap taken with V=0");
+  Require((o2.mstatus & kMstatusGVA) == 0, where,
+          "mstatus.GVA must be clear for a trap taken with V=0");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -831,10 +1204,48 @@ int main(int argc, char** argv) {
     harness.Phase("trapvals");
     PhaseTrapValues(&harness);
 
-    detail = "H CSR block holds: 21 H/VS CSRs, Ssstateen (mstateen0-3, sstateen0-3, "
-             "hstateen0-3 with their WARL and gates), Shcounterenw on hcounteren, "
-             "Shvstvecd on vstvec and the Shtvala htval trap write, " +
-             Dec(harness.cycles()) + " cycles, every access and WARL rule checked";
+    // M53: the virtualization mode, its transitions, the V=1 substitution, the
+    // virtual instruction and trap delivery to VS/HS/M. Each phase starts from
+    // reset, so a defect in one does not leave the hart in a mode the next
+    // phase did not choose.
+    harness.Reset();
+    harness.Phase("v-mode-sret");
+    PhaseVModeSret(&harness);
+
+    harness.Reset();
+    harness.Phase("v-mode-mret");
+    PhaseVModeMret(&harness);
+
+    harness.Reset();
+    harness.Phase("v-substitution");
+    PhaseVSubstitution(&harness);
+
+    harness.Reset();
+    harness.Phase("v-virtual-insn");
+    PhaseVirtualInstruction(&harness);
+
+    harness.Reset();
+    harness.Phase("v-trap-vs");
+    PhaseTrapToVs(&harness);
+
+    harness.Reset();
+    harness.Phase("v-trap-hs");
+    PhaseTrapToHs(&harness);
+
+    harness.Reset();
+    harness.Phase("v-trap-hs-neg");
+    PhaseTrapToHsNegative(&harness);
+
+    harness.Reset();
+    harness.Phase("v-trap-m");
+    PhaseTrapToM(&harness);
+
+    detail = "H mode and trap block holds: the virtualization mode V with SRET/MRET "
+             "entry and exit, the V=1 CSR substitution, the virtual-instruction "
+             "exception, trap delivery to VS/HS/M with hedeleg/hideleg, Shvstvala "
+             "(vstval on a VS trap), Shtvala (htval on an HS guest-page fault), "
+             "Shvsatpa/Shgatpa mode parity, Ssstateen, Shcounterenw and Shvstvecd, " +
+             Dec(harness.cycles()) + " cycles, every access, WARL and trap rule checked";
   } catch (const Failure& f) {
     reporter.Mismatch(f.what, "contract holds", "contract violated");
     passed = false;

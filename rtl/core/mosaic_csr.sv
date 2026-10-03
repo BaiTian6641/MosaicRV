@@ -162,6 +162,9 @@
 /* verilator lint_on UNUSEDPARAM */
 /* verilator lint_on UNUSEDPARAM */
 
+/* verilator lint_off UNUSEDSIGNAL */
+// `trap_htval_i` is consumed only by the H block's trap routing; a profile
+// without H has no guest-page fault. The suppression covers the port list only.
 module mosaic_csr #(
     // The hart's own identifier, read back through `mhartid` (V-064). The
     // default is the generated single-hart value, so every existing single-hart
@@ -201,6 +204,12 @@ module mosaic_csr #(
     input  logic [63:0]            trap_cause_i,
     input  logic [63:0]            trap_tval_i,
     input  logic [63:0]            trap_epc_i,
+    // The faulting guest physical address of a guest-page fault, already shifted
+    // right by 2 as CSR htval stores it (src/hypervisor.tex L1053-L1057). Zero
+    // for every other trap: "For other traps, htval is set to zero". The core
+    // sources it from the translation unit's `xl_htval_o`; a profile without the
+    // hypervisor extension has no guest-page fault and ties it to zero.
+    input  logic [63:0]            trap_htval_i = 64'd0,
     output logic                   trap_commit_o,
     output logic [63:0]            trap_target_o,
     input  logic                   mret_valid_i,
@@ -237,6 +246,38 @@ module mosaic_csr #(
     output logic [1:0]             o_priv_o,
     output logic [63:0]            o_medeleg_o,
     output logic [63:0]            o_mideleg_o,
+
+    // ------------------------------------------------- virtualization (M53)
+    // The virtualization mode V and the HS/VS state the core needs to execute a
+    // guest. `o_v_o` is the mode bit itself: V=1 means the hart is in VS- or
+    // VU-mode, and the nominal privilege `o_priv_o` then names which. It is the
+    // single owner of V -- set by trap entry, MRET and SRET below, read by the
+    // translation path to select vsatp/hgatp and by the trap path to turn
+    // illegal instructions into virtual instructions.
+    //
+    // `o_hstatus_o`/`o_vsstatus_o` are the raw registers (the core reads SPV,
+    // VTVM, VTSR, VTW and SUM/MXR from them; there is no second copy);
+    // `o_vsatp_o`/`o_hgatp_o` are the two translation roots; `o_hedeleg_o`/
+    // `o_hideleg_o` are the VS-level delegation registers; `o_hcounteren_o`
+    // gates the VS/VU counter accesses; `o_vstvec_o` is the VS trap vector.
+    // They exist in every profile (unused ones read zero) so the core's ports do
+    // not have to be conditional, and the trap routing below writes them only
+    // where the H block exists.
+    output logic                   o_v_o,
+    output logic [63:0]            o_hstatus_o,
+    output logic [63:0]            o_vsstatus_o,
+    output logic [63:0]            o_vsatp_o,
+    output logic [63:0]            o_hgatp_o,
+    output logic [63:0]            o_hedeleg_o,
+    output logic [63:0]            o_hideleg_o,
+    output logic [63:0]            o_hcounteren_o,
+    output logic [63:0]            o_vstvec_o,
+    output logic [63:0]            o_htval_o,
+    // This CSR access must raise a virtual instruction exception (cause 22)
+    // rather than an illegal instruction (cause 2): the access is HS-qualified
+    // but refused because V=1 (src/hypervisor.tex L2854-L2872). The core ORs it
+    // into its illegal-access decision and substitutes the cause.
+    output logic                   o_virtual_insn_o,
 
     // ------------------------------------------------------- PMP CSR hand-off
     // The PMP entries and their lock/WARL rules live in mosaic_pmp; this file
@@ -337,6 +378,8 @@ module mosaic_csr #(
     output logic [31:0]            o_priv_change_ctr
 );
 
+/* verilator lint_on UNUSEDSIGNAL */
+
   // --------------------------------------------------------------- constants
   //
   // mstatus field positions from the RV64 layout the clause cites (bit-number
@@ -383,6 +426,10 @@ module mosaic_csr #(
   //   write -> mstatus = (mstatus & ~WMASK) | (operand & WMASK)
   // A second register would be a second answer to "what is sstatus.SIE", which
   // is exactly the failure this file's header says it exists to avoid.
+  // These view constants have no consumer in a profile with no S-mode, where
+  // the whole supervisor block is compiled out; the lint suppression says so
+  // rather than hiding a genuine dead name.
+  /* verilator lint_off UNUSEDPARAM */
   localparam logic [63:0] SSTATUS_FIELDS = 64'h8000_0003_000d_e722;
 
   // The supervisor interrupt bits inside mie/mip. The standard set is
@@ -409,6 +456,7 @@ module mosaic_csr #(
   localparam logic [63:0] SIE_VIEW_MASK = 64'h0000_0000_0000_0222;
   localparam logic [63:0] SIP_VIEW_MASK = 64'h0000_0000_0000_0222;
 `endif
+  /* verilator lint_on UNUSEDPARAM */
 
   // The U-level counter addresses this profile implements, and the mcounteren/
   // scounteren bit each one is gated by ("Interrupt cause number i ... bit i"):
@@ -564,17 +612,17 @@ module mosaic_csr #(
 
   // ------------------------------------------- the hypervisor block (H)
   //
-  // The H extension's HS-level and VS-level CSRs, as the state of the H
-  // privilege level. This block implements no virtualization mode (V is always
-  // 0) and no two-stage translation: the VS CSRs are ordinary state when V=0
-  // ("when V=0, the VS CSRs do not ordinarily affect the behavior of the
-  // machine other than being readable and writable by CSR instructions",
-  // src/hypervisor.tex L119-L121), and hgatp/vsatp accept only Bare so the
-  // machine cannot read back a translation mode it cannot execute. The values,
-  // the field positions and the access rules come from
-  // config/csr/hypervisor.json through the generated package; only the storage
-  // and the two registers with WARL behaviour beyond a single mask (hgatp and
-  // vsatp, both Bare-only) are written here.
+  // The H extension's HS-level and VS-level CSRs, plus the virtualization mode
+  // V. V is real state now: a trap into HS/M clears it, a trap into VS keeps it,
+  // MRET takes it from mstatus.MPV, and SRET takes it from hstatus.SPV
+  // (src/hypervisor.tex L309-L319, L2175-L2180, L3546-L3566). In V=1 the VS CSRs
+  // substitute for the corresponding supervisor CSRs, so a read of satp returns
+  // vsatp and a write of sstatus lands in vsstatus (L109 and the per-register
+  // clauses). The values, the field positions and the software access rules come
+  // from config/csr/hypervisor.json through the generated package; written here
+  // are the storage, the alias mux, and the three registers whose behaviour is
+  // not a mask: hgatp and vsatp (WARL over {Bare, Sv39x4}/{Bare, Sv39}, the mode
+  // parity of Shgatpa/Shvsatpa) and the trap-entry hardware writes.
   //
   // There is no second answer to "what is hstatus": no other module stores a
   // hypervisor register. hgeip is read-only zero (GEILEN=0) and hgeie writes
@@ -582,6 +630,26 @@ module mosaic_csr #(
   // constants -- and hip's VS bits are the writable alias of hvip, so hip is a
   // combinational view of hvip rather than a register that could disagree.
   `ifdef MOSAIC_CSR_HAS_H
+    // Field positions, from the RV64 figures the clauses cite: hstatus
+    // (src/hypervisor.tex L196-L232) GVA = bit 6, SPV = bit 7, SPVP = bit 8;
+    // vsstatus (same layout as sstatus) SIE = bit 1, SPIE = bit 5, SPP = bit 8;
+    // mstatus MPV = bit 39, GVA = bit 38 (src/hypervisor.tex L2175-L2188). The
+    // read/write *masks* still come from the generated table; these constants
+    // are the bits trap entry, MRET and SRET write by hardware, which no
+    // software mask can express.
+    localparam logic [63:0] HSTATUS_GVA  = 64'h0000_0000_0000_0040;
+    localparam logic [63:0] HSTATUS_SPV  = 64'h0000_0000_0000_0080;
+    localparam logic [63:0] HSTATUS_SPVP = 64'h0000_0000_0000_0100;
+    localparam logic [63:0] VSSTATUS_SIE  = 64'h0000_0000_0000_0002;
+    localparam logic [63:0] VSSTATUS_SPIE = 64'h0000_0000_0000_0020;
+    localparam logic [63:0] VSSTATUS_SPP  = 64'h0000_0000_0000_0100;
+    localparam logic [63:0] MSTATUS_MPV   = 64'h0000_0080_0000_0000;
+    localparam logic [63:0] MSTATUS_GVA   = 64'h0000_0040_0000_0000;
+    // The hstatus fields VTVM (bit 20), VTW (bit 21) and VTSR (bit 22) are the
+    // VS-mode analogues of mstatus's TVM/TW/TSR and select virtual instruction
+    // exceptions (src/hypervisor.tex L270-L282). The core reads them from
+    // `o_hstatus_o`; the masks are named here for the traps the core raises.
+
     logic [63:0] hstatus_q,    hstatus_d;
     logic [63:0] hedeleg_q,    hedeleg_d;
     logic [63:0] hideleg_q,    hideleg_d;
@@ -650,6 +718,17 @@ module mosaic_csr #(
   // specification uses in mstatus.MPP/SPP: 0 = U, 1 = S, 3 = M.
   logic [1:0]  priv_q;
   logic [1:0]  priv_d;
+
+  // The virtualization mode V (I-093/M53). It is not a field of any CSR: it is
+  // the hart's mode state, alongside `priv_q`, and this file is its only owner.
+  // "When V=1, the VS CSRs substitute for the corresponding supervisor CSRs"
+  // (src/hypervisor.tex L109; vsstatus L1295, vsip/vsie L1480, vstvec L1605,
+  // vsscratch L1635, vsepc L1663, vscause L1694, vstval L1727, vsatp L1759),
+  // and V is set by trap entry (cleared on a trap to M/HS, kept on a trap to
+  // VS), by MRET (V <- MPV unless MPP=3, L2175-L2180) and by SRET (V <- SPV
+  // when V=0, L309-L314; left at 1 for an SRET in VS-mode, L3554-L3566).
+  logic        v_q;
+  logic        v_d;
 
   // ------------------------------------------------------------------ decode
   //
@@ -877,6 +956,7 @@ module mosaic_csr #(
   logic [5:0] csr_counter_bit;
   logic       csr_is_counter;
   logic [63:0] scounteren_view;
+  logic [63:0] hcounteren_view;
 
   assign csr_min_priv_r = csr_addr_i[9:8];
   assign csr_min_priv_w = (csr_addr_i[11:10] == 2'b11) ? mosaic_csr_pkg::MOSAIC_PRIV_M
@@ -891,6 +971,13 @@ module mosaic_csr #(
   // former answer: H is greater than S and less than M, so the comparisons for
   // the U/S/M CSRs are unchanged and this is inert for them. The mapping is
   // built only where H is claimed, so a profile without it is bit-identical.
+  //
+  // When V=1 the elevation is *withheld*: VS-mode is a guest and must not reach
+  // the hypervisor's own CSRs. Its nominal privilege (S for VS, U for VU) is
+  // what the access is checked against, so an access to hstatus (csr[9:8] = 2)
+  // is refused -- and the core turns that refusal into a virtual instruction
+  // exception, which is what the ISA requires for an HS-qualified access
+  // prevented by V=1 (src/hypervisor.tex L2918-L2938).
   logic [1:0] csr_priv_eff;
 `ifdef MOSAIC_CSR_MUTANT_H_HS_DENIED
   // NEGATIVE CONTROL (CASE=hypervisor.csr_block): the HS elevation is dropped,
@@ -899,8 +986,9 @@ module mosaic_csr #(
   // H block" check names.
   assign csr_priv_eff = priv_q;
 `elsif MOSAIC_CSR_HAS_H
-  assign csr_priv_eff = (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S)
-                        ? mosaic_csr_pkg::MOSAIC_PRIV_H : priv_q;
+  assign csr_priv_eff = v_q ? priv_q
+                     : ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S)
+                        ? mosaic_csr_pkg::MOSAIC_PRIV_H : priv_q);
 `else
   assign csr_priv_eff = priv_q;
 `endif
@@ -948,11 +1036,34 @@ module mosaic_csr #(
     assign scounteren_view = 64'd0;
   `endif
 
+  // The same rule for hcounteren: a profile without the H block has no register
+  // to consult, and its `v_q` is never 1, so a zero view is the correct single
+  // answer rather than a conditional use of a name the package omits.
+  `ifdef MOSAIC_CSR_HAS_H
+    assign hcounteren_view = hcounteren_q;
+  `else
+    assign hcounteren_view = 64'd0;
+  `endif
+
   always_comb begin
     csr_counter_ok = 1'b1;
     if (csr_is_counter) begin
       if (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M) begin
         csr_counter_ok = 1'b1;
+      end else if (v_q) begin
+        // VS/VU. The hypervisor's own enable joins the gate: hcounteren for
+        // both, and scounteren too for VU (src/hypervisor.tex L2889-L2905). A
+        // denial is a *virtual* instruction exception when mcounteren would
+        // have allowed the same access in HS-mode, which is what
+        // `csr_hs_qualified_c` below reports; when mcounteren is clear the
+        // access is illegal in HS-mode too and stays cause 2.
+        if (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) begin
+          csr_counter_ok = mcounteren_q[csr_counter_bit] && hcounteren_view[csr_counter_bit];
+        end else begin
+          csr_counter_ok = mcounteren_q[csr_counter_bit] &&
+                           hcounteren_view[csr_counter_bit] &&
+                           scounteren_view[csr_counter_bit];
+        end
       end else if (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) begin
         csr_counter_ok = mcounteren_q[csr_counter_bit];
       end else begin
@@ -967,7 +1078,7 @@ module mosaic_csr #(
 
   `ifdef MOSAIC_CSR_HAS_S
     assign satp_tvm_illegal = (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_SATP) &&
-                              (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
+                              (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) && ~v_q &&
                               ((mstatus_q & MSTATUS_TVM) != 64'd0);
   `else
     assign satp_tvm_illegal = 1'b0;
@@ -990,7 +1101,7 @@ module mosaic_csr #(
       assign hgatp_tvm_illegal = 1'b0;
     `else
       assign hgatp_tvm_illegal = (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGATP) &&
-                                 (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
+                                 (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) && ~v_q &&
                                  ((mstatus_q & MSTATUS_TVM) != 64'd0);
     `endif
   `else
@@ -1092,9 +1203,47 @@ module mosaic_csr #(
   assign csr_priv_ok_r = (csr_priv_eff >= csr_min_priv_r);
   assign csr_priv_ok_w = (csr_priv_eff >= csr_min_priv_w);
 
+  // "HS-qualified": would this access be valid in HS-mode, assuming
+  // mstatus.TVM=0? It is the test the virtual-instruction rule needs
+  // (src/hypervisor.tex L2854-L2872 and the itemized cases L2889-L2954): in VS/VU
+  // an access refused only because V=1 raises cause 22, not cause 2. The
+  // privilege compared is H (HS's own level), TVM is ignored as the rule says,
+  // and the counter gate is the HS-mode one -- mcounteren alone, since HS is
+  // neither M nor U. Address implementation and the state-enable gates are the
+  // same in both modes, so the same terms are reused. It is declared after
+  // `stateen_illegal` because it names it.
+  `ifdef MOSAIC_CSR_HAS_H
+    logic csr_virtual_insn_c;
+    logic csr_hs_qualified_c;
+    logic csr_counter_ok_hs_c;
+    assign csr_counter_ok_hs_c = !csr_is_counter || mcounteren_q[csr_counter_bit];
+    assign csr_hs_qualified_c = addr_impl &&
+                                (mosaic_csr_pkg::MOSAIC_PRIV_H >= csr_min_priv_r) &&
+                                (~csr_we_i || (mosaic_csr_pkg::MOSAIC_PRIV_H >= csr_min_priv_w)) &&
+                                csr_counter_ok_hs_c && !stateen_illegal;
+    // A virtual instruction exception (cause 22) is raised in place of the
+    // illegal instruction (cause 2) when V=1 refuses an HS-qualified access.
+    // The core turns `o_virtual_insn_o` into cause 22; keeping the decision here
+    // means the "HS-qualified" question is answered where the privilege and
+    // counter gates live, not re-derived in the core.
+    assign csr_virtual_insn_c = v_q && csr_illegal_o && csr_hs_qualified_c;
+  `endif
+
   assign csr_illegal_o    = ~addr_impl | ~csr_priv_ok_r | ~csr_counter_ok |
                             satp_tvm_illegal | hgatp_tvm_illegal | stimecmp_priv_illegal |
                             stateen_illegal;
+  // The refusal set, shared by the two ports and by the write-accept gate below.
+  // A write must be refused not only when the address is unimplemented or the
+  // access mode read-only, but also when the *current mode* may not touch it, a
+  // counter enable is clear, TVM intercepts satp/hgatp, or a state-enable bit is
+  // clear. The core strobes `csr_we_i` for an illegal write on purpose -- that is
+  // what makes the trap detectable -- so the refusal has to be applied here, or
+  // the illegal write would both land and trap.
+  logic csr_refuse_c;
+  assign csr_refuse_c = ~addr_impl | ~csr_priv_ok_r | ~csr_priv_ok_w |
+                        ~csr_counter_ok | satp_tvm_illegal | hgatp_tvm_illegal |
+                        stimecmp_priv_illegal | stateen_illegal;
+
   assign csr_wr_illegal_o = csr_we_i & (~addr_impl | ~wr_legal | ~csr_priv_ok_r |
                                         ~csr_priv_ok_w | ~csr_counter_ok |
                                         satp_tvm_illegal | hgatp_tvm_illegal |
@@ -1103,8 +1252,8 @@ module mosaic_csr #(
   // A write that is accepted by the ports and not pre-empted by the boundary.
   // The trap/mret terms are what make a trap outrank a retiring CSR instruction.
   logic wr_accept;
-  assign wr_accept = csr_we_i & addr_impl & wr_legal & ~trap_valid_i & ~mret_valid_i &
-                     ~sret_valid_i & ~stateen_illegal;
+  assign wr_accept = csr_we_i & addr_impl & wr_legal & ~csr_refuse_c &
+                     ~trap_valid_i & ~mret_valid_i & ~sret_valid_i;
 
   // The two boundary events cannot both be true at one architectural boundary.
   // The hardware resolves a simultaneous request in favour of the trap (below);
@@ -1216,6 +1365,31 @@ module mosaic_csr #(
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSATP:      csr_rdata_stored = vsatp_q;
         default: ;
       endcase
+
+      // The V=1 substitution (src/hypervisor.tex L109-L113): "When V=1, the VS
+      // CSRs substitute for the corresponding supervisor CSRs ... Instructions
+      // that normally read or modify a supervisor CSR shall instead access the
+      // corresponding VS CSR." This overrides the supervisor read views above
+      // for the nine CSRs that have a VS counterpart; senvcfg and scounteren
+      // have none and keep their usual value (L126-L134). The substitution is
+      // applied to the *read* view, so a csrrs/csrrc operand is computed from
+      // the VS register, exactly as an access to the substituted CSR must be.
+      if (v_q) begin
+        case (csr_addr_i)
+          `ifdef MOSAIC_CSR_HAS_S
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS:   csr_rdata_stored = vsstatus_q & SSTATUS_FIELDS;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIE:       csr_rdata_stored = vsie_q;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIP:       csr_rdata_stored = vsip_q;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVEC:     csr_rdata_stored = vstvec_q;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSCRATCH:  csr_rdata_stored = vsscratch_q;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SEPC:      csr_rdata_stored = vsepc_q;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCAUSE:    csr_rdata_stored = vscause_q;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVAL:     csr_rdata_stored = vstval_q;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SATP:      csr_rdata_stored = vsatp_q;
+          `endif
+          default: ;
+        endcase
+      end
     `endif
 
     // The state-enable block (Ssstateen). The hstateen reads are masked by the
@@ -1300,12 +1474,62 @@ module mosaic_csr #(
     endcase
   end
 
-  // -------------------------------------------------------- mtvec canonical form
+  // ------------------------------------------------------- mtvec canonical form
   function automatic logic [1:0] mtvec_mode_canon(input logic [1:0] mode);
     // Table mtvec MODE: 0 Direct, 1 Vectored, >= 2 Reserved. A reserved encoding
     // has no defined behaviour and must not be read back, so it becomes Direct.
     mtvec_mode_canon = (mode <= 2'b01) ? mode : 2'b00;
   endfunction
+
+  // The trap classes that write a (guest) virtual address to stval/mtval and so
+  // set hstatus.GVA / mstatus.GVA (src/hypervisor.tex L330-L338, L2182-L2188):
+  // "breakpoint, address misaligned, access fault, page fault, or guest-page
+  // fault". Illegal instruction, the environment calls, and the virtual
+  // instruction are not in the set. Only the H block consults it, so it is
+  // compiled out of a profile without H rather than left as an unused name.
+`ifdef MOSAIC_CSR_HAS_H
+  function automatic logic trap_writes_va(input logic [5:0] cause);
+    case (cause)
+      6'd0,  6'd1,  6'd3,  6'd4,  6'd5,  6'd6,  6'd7,
+      6'd12, 6'd13, 6'd15, 6'd20, 6'd21, 6'd23: trap_writes_va = 1'b1;
+      default:                                trap_writes_va = 1'b0;
+    endcase
+  endfunction
+`endif
+
+  // --------------------------------------------- hgatp / vsatp WARL (M53/M60)
+  //
+  // Both registers are WARL, and unlike satp a write with an unsupported MODE is
+  // *not* ignored: "A write to hgatp with an unsupported MODE value is not
+  // ignored as it is for satp. Instead, the fields of hgatp are WARL in the
+  // normal way" (src/hypervisor.tex L1250-L1252), and the same for vsatp
+  // (L1821-L1823). This machine supports Bare and Sv39, so Shvsatpa gives vsatp
+  // MODE {Bare=0, Sv39=8} and Shgatpa gives hgatp MODE {Bare=0, Sv39x4=8}. An
+  // unsupported value canonicalises to Bare (MODE=0), a legal WARL read-back
+  // that cannot be mistaken for a mode the machine cannot execute; the other
+  // fields take their written value through the generated mask (which already
+  // makes hgatp PPN[1:0] read-only zero for the 16 KiB root and keeps VMID=0).
+  // The canonicalisation is written here rather than as a second mask because a
+  // mask cannot say "this value is not in the legal set".
+`ifdef MOSAIC_CSR_HAS_H
+  function automatic logic [63:0] vsatp_warled(input logic [63:0] w, input logic [63:0] q,
+                                               input logic [63:0] mask);
+    logic [63:0] merged;
+    begin
+      merged = (q & ~mask) | (w & mask);
+      vsatp_warled = (merged[63:60] == 4'd8) ? merged : {4'd0, merged[59:0]};
+    end
+  endfunction
+
+  function automatic logic [63:0] hgatp_warled(input logic [63:0] w, input logic [63:0] q);
+    logic [63:0] merged;
+    begin
+      merged = (q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP)
+             | (w & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP);
+      hgatp_warled = (merged[63:60] == 4'd8) ? merged : {4'd0, merged[59:0]};
+    end
+  endfunction
+`endif
 
   // ------------------------------------------------------- trap / mret targets
   assign trap_commit_o = trap_valid_i;
@@ -1318,7 +1542,13 @@ module mosaic_csr #(
   // with no S-mode has no sepc; there is also no SRET it could execute, and the
   // target reads zero rather than a register that does not exist.
   `ifdef MOSAIC_CSR_HAS_S
-    assign sret_target_o = sepc_q;
+    `ifdef MOSAIC_CSR_HAS_H
+      // In V=1 SRET returns to vsepc (src/hypervisor.tex L3566); at V=0 it is
+      // the HS-level sepc as before.
+      assign sret_target_o = v_q ? vsepc_q : sepc_q;
+    `else
+      assign sret_target_o = sepc_q;
+    `endif
   `else
     assign sret_target_o = 64'd0;
   `endif
@@ -1341,6 +1571,25 @@ module mosaic_csr #(
                         (priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M);
 `endif
 
+  // The third step of the route, only reachable from V=1 (src/hypervisor.tex
+  // L3040-L3044): when the trap has been delegated to HS, hedeleg/hideleg may
+  // delegate it on to VS. The registers only carry exception bits 0-15 and the
+  // VS interrupt bits 2/6/10, so a guest-page fault (20/21/23) can never reach
+  // VS -- which matches "Guest-page-fault traps may be delegated from M-mode to
+  // HS-mode under medeleg, but cannot be delegated to other privilege modes"
+  // (L2703-L2705).
+`ifdef MOSAIC_CSR_HAS_H
+  logic trap_deleg_vs_o;
+  assign trap_deleg_vs_o = trap_deleg_o && v_q &&
+                           (trap_cause_i[63] ? hideleg_q[trap_code_c]
+                                             : hedeleg_q[trap_code_c]);
+`endif
+
+`ifdef MOSAIC_CSR_HAS_H
+  logic trap_writes_va_c;
+  assign trap_writes_va_c = trap_writes_va(trap_cause_i[5:0]);
+`endif
+
   // ---------------------------------------------------------------------------
   // The legality of the two returns, evaluated in the mode the hart is in.
   // "An xRET instruction can be executed in privilege mode x or higher":
@@ -1350,9 +1599,16 @@ module mosaic_csr #(
   // raise an illegal instruction exception").
   // ---------------------------------------------------------------------------
   assign mret_illegal_o = (priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M);
-  assign wfi_illegal_o  = (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
-                          ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
-                           ((mstatus_q & MSTATUS_TW) != 64'd0));
+  // In V=1 the supervisor-level rules are the *VS* rules: mstatus.TW/TSR do not
+  // apply ("TSR and TVM affect execution only in HS-mode, not in VS-mode"), and
+  // WFI/SRET are legal in VS. A VU-mode supervisor instruction and a VS-mode
+  // VTW/VTSR interception are *virtual* instruction exceptions, which the core
+  // derives from hstatus and `o_v_o`; here the base legality says "the
+  // instruction is permitted in the current nominal mode".
+  assign wfi_illegal_o  = !v_q &&
+                          ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
+                           ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
+                            ((mstatus_q & MSTATUS_TW) != 64'd0)));
   // TSR is a field of a profile that has S-mode; a profile that does not has the
   // bit read-only zero, so the "TSR is set" test is a constant there rather than
   // a reference to a constant the package does not declare.
@@ -1364,8 +1620,11 @@ module mosaic_csr #(
     assign tsr_set_c = 1'b0;
   `endif
 
-  assign sret_illegal_o = (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
-                          ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) && tsr_set_c);
+  // V=1 makes SRET the VS/M-mode return, so the V=0 U/TSR refusals do not
+  // apply; a VU-mode SRET is turned into a virtual instruction by the core.
+  assign sret_illegal_o = !v_q &&
+                          ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
+                           ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) && tsr_set_c));
 
   // An interrupt (mcause[63] set) taken in Vectored mode enters at
   // base + 4 * cause code; every other trap enters at the base (Table mtvec MODE
@@ -1377,6 +1636,11 @@ module mosaic_csr #(
     trap_vec_c = mtvec_q;
     `ifdef MOSAIC_CSR_HAS_S
       if (trap_deleg_o) trap_vec_c = stvec_q;
+    `endif
+    // A trap delegated on to VS enters through vstvec; this overrides the HS
+    // vector because a VS trap is not taken in HS-mode at all.
+    `ifdef MOSAIC_CSR_HAS_H
+      if (trap_deleg_vs_o) trap_vec_c = vstvec_q;
     `endif
   end
 
@@ -1408,7 +1672,10 @@ module mosaic_csr #(
     `endif
   end
 
-  assign mip_we_o    = wr_accept & mip_alias_c;
+  // A write to sip while V=1 lands in vsip, which is its own storage, so the
+  // forwarding to the interrupt unit is withheld; a write to sip while V=0 is
+  // the supervisor view of mip and is forwarded as before.
+  assign mip_we_o    = wr_accept & mip_alias_c & ~v_q;
   assign mip_op_o    = csr_op_i;
   `ifdef MOSAIC_CSR_HAS_S
     assign mip_wdata_o = (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIP)
@@ -1628,6 +1895,7 @@ module mosaic_csr #(
       hstateen3_d = hstateen3_q;
     `endif
     priv_d     = priv_q;
+    v_d        = v_q;
 
     if (trap_valid_i) begin
       // ---------------------------------------------------------- trap entry
@@ -1640,6 +1908,30 @@ module mosaic_csr #(
       // illegal-instruction exceptions to S-mode, and M-mode software later
       // executes an illegal instruction, the trap is taken in M-mode". So the
       // delegation bit only applies when the trap is taken from S or U.
+      //
+      // With V=1 the route has one more step (src/hypervisor.tex L3040-L3044):
+      // "When a trap occurs in VS-mode or VU-mode, it goes to M-mode, unless
+      // delegated by medeleg or mideleg, in which case it goes to HS-mode,
+      // unless further delegated by hedeleg or hideleg, in which case it goes
+      // to VS-mode." `trap_deleg_vs_o` is that third step and is only ever true
+      // when V=1; a trap from V=0 keeps the old two-way decision.
+      `ifdef MOSAIC_CSR_HAS_H
+      if (trap_deleg_vs_o) begin
+        // Trap into VS-mode (L3093-L3099): "When a trap is taken into VS-mode,
+        // vsstatus.SPP is set according to Table h-vspp. Register hstatus and
+        // the HS-level sstatus are not modified, and the virtualization mode V
+        // remains 1. A trap into VS-mode also writes fields SPIE and SIE in
+        // vsstatus and writes CSRs vsepc, vscause, and vstval."
+        vsstatus_d = (vsstatus_q & ~(VSSTATUS_SIE | VSSTATUS_SPIE | VSSTATUS_SPP))
+                   | (vsstatus_q[1] ? VSSTATUS_SPIE : 64'd0)
+                   | (priv_q[0] ? VSSTATUS_SPP : 64'd0);
+        vsepc_d    = trap_epc_i & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSEPC;
+        vscause_d  = trap_cause_i;
+        vstval_d   = trap_tval_i;
+        priv_d     = priv_q;
+        v_d        = 1'b1;
+      end else
+      `endif
       `ifdef MOSAIC_CSR_HAS_S
       if (trap_deleg_o) begin
         // Trap into S-mode: SPP <- the mode the trap was taken from (one bit),
@@ -1658,14 +1950,24 @@ module mosaic_csr #(
         // L1053-L1057 "When a guest-page-fault trap is taken into HS-mode, htval
         // is written with either zero or the guest physical address that
         // faulted, shifted right by 2 bits. For other traps, htval is set to
-        // zero." This block takes no guest-page fault (it has no two-stage
-        // translation), so every HS-mode trap takes the "other traps" arm and
-        // htval is written zero; the write itself is the rule, and a stale
-        // software value must not survive a trap. This is the write RVA23S64's
-        // Shtvala depends on (src/priv/shtvala.adoc); the faulting-GPA clause
-        // needs a guest-page fault this machine cannot take.
-        htval_d   = 64'd0;
+        // zero." The core supplies the faulting GPA>>2 on `trap_htval_i` (zero
+        // for every other trap), so an HS-mode guest-page fault carries the
+        // address the Shgatpa/Shtvala clauses require, and every other trap
+        // clears the stale software value.
+        htval_d   = trap_htval_i;
 `endif
+        // hstatus on a trap into HS (L3071-L3091): "virtualization mode V is set
+        // to 0, and hstatus.SPV and sstatus.SPP are set according to Table
+        // h-spp. If V was 1 before the trap, field SPVP in hstatus is set the
+        // same as sstatus.SPP; otherwise, SPVP is left unchanged." GVA is set
+        // for the trap classes that write a guest virtual address to stval
+        // (L330-L338) and cleared for the rest.
+        hstatus_d = (hstatus_q & ~(HSTATUS_SPV | HSTATUS_SPVP | HSTATUS_GVA))
+                  | (v_q ? HSTATUS_SPV : 64'd0)
+                  | ((v_q && priv_q[0]) ? HSTATUS_SPVP
+                                        : (v_q ? 64'd0 : (hstatus_q & HSTATUS_SPVP)))
+                  | ((v_q && trap_writes_va_c) ? HSTATUS_GVA : 64'd0);
+        v_d       = 1'b0;
 `endif
         priv_d    = mosaic_csr_pkg::MOSAIC_PRIV_S;
       end else
@@ -1674,9 +1976,20 @@ module mosaic_csr #(
         // Trap into M-mode: MPIE <- MIE, MIE <- 0, MPP <- the mode the trap was
         // taken from; mepc <- the interrupted PC with its read-only low bits
         // forced zero; mcause <- the cause; mtval <- the trap value.
+        //
+        // With the hypervisor extension this also writes MPV and GVA
+        // (src/hypervisor.tex L3046-L3060): "the MPV bit ... is set to the value
+        // of the virtualization mode V at the time of the trap" and GVA is set
+        // for a trap that writes a guest virtual address to mtval. V is cleared.
         mstatus_d = (mstatus_q & ~(MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP))
                   | (mstatus_q[3] ? MSTATUS_MPIE : 64'd0)
                   | ({{62{1'b0}}, priv_q} << 11);
+`ifdef MOSAIC_CSR_HAS_H
+        mstatus_d = (mstatus_d & ~(MSTATUS_MPV | MSTATUS_GVA))
+                  | (v_q ? MSTATUS_MPV : 64'd0)
+                  | ((v_q && trap_writes_va_c) ? MSTATUS_GVA : 64'd0);
+        v_d       = 1'b0;
+`endif
 `ifdef MOSAIC_CSR_MUTANT_MEPC_IALIGN32
         // NEGATIVE CONTROL (EX-034): the trap epc is masked with the IALIGN=32
         // rule even for a profile that claims C, so bit 1 of a trap taken on a
@@ -1703,6 +2016,19 @@ module mosaic_csr #(
                 | ({{62{1'b0}}, mosaic_csr_pkg::MOSAIC_PRIV_LEAST} << 11)
                 | ((mstatus_q[12:11] != mosaic_csr_pkg::MOSAIC_PRIV_M) ? 64'd0 : (mstatus_q & MSTATUS_MPRV));
       priv_d    = mstatus_q[12:11];
+`ifdef MOSAIC_CSR_HAS_H
+      // "When an MRET instruction is executed, the virtualization mode V is set
+      // to MPV, unless MPP=3, in which case V remains 0" (src/hypervisor.tex
+      // L2175-L2180), and "MRET then in mstatus sets MPV=0, MPP=0, MIE=MPIE, and
+      // MPIE=1" (L3546-L3551). The MPV term is cleared here; the MPP=3 test uses
+      // the *pre-MRET* MPP, the mode MRET returns to.
+      mstatus_d = mstatus_d & ~MSTATUS_MPV;
+      v_d       = (mstatus_q[12:11] == mosaic_csr_pkg::MOSAIC_PRIV_M) ? 1'b0
+                                                                     : mstatus_q[39];
+`else
+      // A profile without H has no MPV and V is always 0; `v_d` is left at its
+      // default (v_q) above, which is a constant 0 there.
+`endif
     end else if (sret_valid_i) begin
       // ------------------------------------------------------------- SRET
       //
@@ -1717,11 +2043,41 @@ module mosaic_csr #(
       mstatus_d = mstatus_q;
       priv_d    = priv_q;
 `else
-      mstatus_d = (mstatus_q & ~(MSTATUS_SIE | MSTATUS_SPIE | MSTATUS_SPP | MSTATUS_MPRV))
-                | (mstatus_q[5] ? MSTATUS_SIE : 64'd0)
-                | MSTATUS_SPIE
-                | (mosaic_csr_pkg::MOSAIC_PRIV_LEAST[0] ? MSTATUS_SPP : 64'd0);
-      priv_d    = {1'b0, mstatus_q[8]};   // SPP is one bit: 0 = U, 1 = S
+`ifdef MOSAIC_CSR_HAS_H
+      if (v_q) begin
+        // SRET in VS-mode (src/hypervisor.tex L3564-L3566): "When executed in
+        // VS-mode (i.e., V=1), SRET sets the privilege mode according to Table
+        // h-vspp, in vsstatus sets SPP=0, SIE=SPIE, and SPIE=1, and lastly sets
+        // pc=vsepc." V stays 1 and hstatus/sstatus are untouched.
+        vsstatus_d = (vsstatus_q & ~(VSSTATUS_SIE | VSSTATUS_SPIE | VSSTATUS_SPP))
+                   | (vsstatus_q[5] ? VSSTATUS_SIE : 64'd0)
+                   | VSSTATUS_SPIE;
+        priv_d     = {1'b0, vsstatus_q[8]};   // SPP is one bit: 0 = U, 1 = S
+        v_d        = 1'b1;
+      end else
+`endif
+      begin
+        // SRET when V=0: "SRET first determines what the new privilege mode
+        // will be according to the values in hstatus.SPV and sstatus.SPP ...
+        // SRET then sets hstatus.SPV=0, and in sstatus sets SPP=0, SIE=SPIE,
+        // and SPIE=1" (src/hypervisor.tex L3557-L3563). Without H there is no
+        // SPV and V stays 0, so the `ifdef` term is absent and the base rule is
+        // bit-identical to before.
+        mstatus_d = (mstatus_q & ~(MSTATUS_SIE | MSTATUS_SPIE | MSTATUS_SPP | MSTATUS_MPRV))
+                  | (mstatus_q[5] ? MSTATUS_SIE : 64'd0)
+                  | MSTATUS_SPIE
+                  | (mosaic_csr_pkg::MOSAIC_PRIV_LEAST[0] ? MSTATUS_SPP : 64'd0);
+`ifdef MOSAIC_CSR_HAS_H
+        // New privilege = (SPV, SPP) encoded per Table h-spp: (0,0)=U, (0,1)=HS,
+        // (1,0)=VU, (1,1)=VS. The nominal privilege is SPP alone and V is
+        // restored from SPV, which is then cleared.
+        priv_d    = {1'b0, mstatus_q[8]};
+        v_d       = (hstatus_q & HSTATUS_SPV) != 64'd0;
+        hstatus_d = hstatus_q & ~HSTATUS_SPV;
+`else
+        priv_d    = {1'b0, mstatus_q[8]};   // SPP is one bit: 0 = U, 1 = S
+`endif
+      end
 `endif
     end else if (wr_accept) begin
       case (csr_addr_i)
@@ -1795,14 +2151,34 @@ module mosaic_csr #(
         `ifdef MOSAIC_CSR_HAS_S
           // sstatus and sie are views of mstatus and mie: the write lands in the
           // register that owns the bit, masked by the view's own writable set.
+          // The V=1 substitution on the write side (src/hypervisor.tex
+          // L109-L113): a write to sstatus, sie, sip, stvec, sscratch, sepc,
+          // scause, stval or satp while V=1 lands in the matching VS register.
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS:
-            mstatus_d = (mstatus_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS)
-                      | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS);
+`ifdef MOSAIC_CSR_HAS_H
+            if (v_q)
+              vsstatus_d = (vsstatus_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS)
+                         | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS);
+            else
+`endif
+              mstatus_d = (mstatus_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS)
+                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS);
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIE:
-            mie_d = (mie_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SIE)
-                  | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SIE);
+`ifdef MOSAIC_CSR_HAS_H
+            if (v_q)
+              vsie_d = (vsie_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SIE)
+                     | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SIE);
+            else
+`endif
+              mie_d = (mie_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SIE)
+                    | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SIE);
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVEC:
-            stvec_d = {csr_op_result[63:2], mtvec_mode_canon(csr_op_result[1:0])};
+`ifdef MOSAIC_CSR_HAS_H
+            if (v_q)
+              vstvec_d = {csr_op_result[63:2], mtvec_mode_canon(csr_op_result[1:0])};
+            else
+`endif
+              stvec_d = {csr_op_result[63:2], mtvec_mode_canon(csr_op_result[1:0])};
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTEREN:
             scounteren_d = (scounteren_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SCOUNTEREN)
                          | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SCOUNTEREN);
@@ -1830,11 +2206,27 @@ module mosaic_csr #(
               senvcfg_d[33:32] = 2'b00;
 `endif
           end
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSCRATCH: sscratch_d = csr_op_result;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSCRATCH:
+`ifdef MOSAIC_CSR_HAS_H
+            if (v_q) vsscratch_d = csr_op_result; else
+`endif
+              sscratch_d = csr_op_result;
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SEPC:
-            sepc_d = csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SEPC;
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCAUSE: scause_d = csr_op_result;
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVAL:  stval_d  = csr_op_result;
+`ifdef MOSAIC_CSR_HAS_H
+            if (v_q) vsepc_d = csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SEPC;
+            else
+`endif
+              sepc_d  = csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SEPC;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCAUSE:
+`ifdef MOSAIC_CSR_HAS_H
+            if (v_q) vscause_d = csr_op_result; else
+`endif
+              scause_d = csr_op_result;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVAL:
+`ifdef MOSAIC_CSR_HAS_H
+            if (v_q) vstval_d = csr_op_result; else
+`endif
+              stval_d = csr_op_result;
           // satp is WARL (I-045). The honest value set is {0b0000 Bare,
           // 0b1000 Sv39}: this profile implements Sv39 and claims no other
           // paging mode, so a MODE the machine cannot execute must not read
@@ -1854,6 +2246,16 @@ module mosaic_csr #(
           // compares it exactly. PPN is storage too. The write ignores nothing
           // but an unsupported MODE.
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SATP: begin
+            // When V=1 this write lands in vsatp, which has the same WARL value
+            // set as satp (Bare and Sv39 -- Shvsatpa mode parity). The
+            // `v_q` test and the vsatp call exist only where the H block does;
+            // a profile with S but no H has no vsatp and `v_q` is a constant 0.
+`ifdef MOSAIC_CSR_HAS_H
+            if (v_q) begin
+              vsatp_d = vsatp_warled(csr_op_result, vsatp_q,
+                                     mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSATP);
+            end else
+`endif
             if ((csr_op_result[63:60] == 4'd0) || (csr_op_result[63:60] == 4'd8)) begin
               satp_d = csr_op_result;
             end else begin
@@ -1874,6 +2276,15 @@ module mosaic_csr #(
         //   * hip is the writable alias of hvip's VSSIP: a hip write updates
         //     hvip, never a separate hip storage.
         `ifdef MOSAIC_CSR_HAS_H
+          // sip is the one substituted CSR whose V=0 write is *not* storage
+          // here (it is forwarded to the interrupt unit as a view of mip), so
+          // its V=1 arm has to be explicit. vsip is storage.
+          `ifdef MOSAIC_CSR_HAS_S
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIP:
+              if (v_q)
+                vsip_d = (vsip_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSIP)
+                       | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSIP);
+          `endif
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATUS:
 `ifdef MOSAIC_CSR_MUTANT_HSTATUS_NO_MASK
             // NEGATIVE CONTROL (CASE=hypervisor.csr_block): the hstatus write
@@ -1924,13 +2335,12 @@ module mosaic_csr #(
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGATP:
 `ifdef MOSAIC_CSR_MUTANT_HGATP_MODES
             // NEGATIVE CONTROL (CASE=hypervisor.csr_block): hgatp is made a
-            // plain writable register, so a write of Sv39x4 (MODE=8) reads back
-            // as a translation mode the machine cannot execute -- the "accepts
-            // hgatp writes and ignores them" defect the case rejects.
+            // plain writable register, so an unsupported MODE reads back as a
+            // translation mode the machine cannot execute -- the "accepts hgatp
+            // writes and ignores them" defect the case rejects.
             hgatp_d = csr_op_result;
 `else
-            hgatp_d = (hgatp_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP)
-                    | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP);
+            hgatp_d = hgatp_warled(csr_op_result, hgatp_q);
 `endif
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_HVIP:
             hvip_d = (hvip_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HVIP)
@@ -1973,8 +2383,8 @@ module mosaic_csr #(
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSCAUSE:   vscause_d = csr_op_result;
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVAL:    vstval_d  = csr_op_result;
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSATP:
-            vsatp_d = (vsatp_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSATP)
-                    | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSATP);
+            vsatp_d = vsatp_warled(csr_op_result, vsatp_q,
+                                   mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSATP);
         `endif
         // The state-enable block (config/csr/stateen.json, Ssstateen). mstateenN
         // is the ordinary masked merge over the generated mask (mstateen0: bits
@@ -2203,6 +2613,10 @@ module mosaic_csr #(
       // used for low-level access to a hardware platform and is the first mode
       // entered at reset").
       priv_q     <= mosaic_csr_pkg::MOSAIC_PRIV_M;
+      // Reset is M-mode with V=0 ("a hart ... begins execution in M-mode with
+      // V=0"; src/hypervisor.tex L2175-L2180 makes V a mode bit, and reset clears
+      // it). The V=0 projection is what every pre-H case sees.
+      v_q        <= 1'b0;
       o_wr_ctr         <= 32'd0;
       o_illegal_wr_ctr <= 32'd0;
       o_trap_ctr       <= 32'd0;
@@ -2271,6 +2685,9 @@ module mosaic_csr #(
       mcounteren_q <= mcounteren_d;
       fcsr_q     <= fcsr_d;
       priv_q     <= priv_d;
+      // V follows the same boundary as the privilege: it is the mode state the
+      // trap, MRET and SRET transitions above produce.
+      v_q        <= v_d;
       `ifdef MOSAIC_CSR_HAS_STIMECMP
         menvcfg_q  <= menvcfg_d;
         stimecmp_q <= stimecmp_d;
@@ -2388,23 +2805,41 @@ module mosaic_csr #(
   assign o_priv_o     = priv_q;
   assign o_medeleg_o  = medeleg_q;
   assign o_mideleg_o  = mideleg_q;
-  assign o_sstatus_o  = mstatus_q & SSTATUS_FIELDS;
-  assign o_sie_o      = mie_q & SIE_VIEW_MASK;
-  assign o_sip_o      = mip_i & SIP_VIEW_MASK;
   assign o_mcounteren_o = mcounteren_q;
   `ifdef MOSAIC_CSR_HAS_S
-    assign o_stvec_o    = stvec_q;
-    assign o_sepc_o     = sepc_q;
-    assign o_scause_o   = scause_q;
-    assign o_stval_o    = stval_q;
-    assign o_sscratch_o = sscratch_q;
-    assign o_satp_o     = satp_q;
+    `ifdef MOSAIC_CSR_HAS_H
+      // In V=1 the supervisor observability is the substituted VS register: the
+      // core reads `o_satp_o` as the first-stage root and the trap view for its
+      // own checks, and both must follow src/hypervisor.tex L109-L113.
+      assign o_sstatus_o  = v_q ? (vsstatus_q & SSTATUS_FIELDS) : (mstatus_q & SSTATUS_FIELDS);
+      assign o_sie_o      = v_q ? vsie_q : (mie_q & SIE_VIEW_MASK);
+      assign o_sip_o      = v_q ? vsip_q : (mip_i & SIP_VIEW_MASK);
+      assign o_stvec_o    = v_q ? vstvec_q : stvec_q;
+      assign o_sepc_o     = v_q ? vsepc_q : sepc_q;
+      assign o_scause_o   = v_q ? vscause_q : scause_q;
+      assign o_stval_o    = v_q ? vstval_q : stval_q;
+      assign o_sscratch_o = v_q ? vsscratch_q : sscratch_q;
+      assign o_satp_o     = v_q ? vsatp_q : satp_q;
+    `else
+      assign o_sstatus_o  = mstatus_q & SSTATUS_FIELDS;
+      assign o_sie_o      = mie_q & SIE_VIEW_MASK;
+      assign o_sip_o      = mip_i & SIP_VIEW_MASK;
+      assign o_stvec_o    = stvec_q;
+      assign o_sepc_o     = sepc_q;
+      assign o_scause_o   = scause_q;
+      assign o_stval_o    = stval_q;
+      assign o_sscratch_o = sscratch_q;
+      assign o_satp_o     = satp_q;
+    `endif
     assign o_senvcfg_o  = senvcfg_q;
     assign o_scounteren_o = scounteren_q;
   `else
     // A profile with no S-mode has no supervisor trap frame and no satp. The
     // outputs exist because the port list does, and they read as zero rather
     // than as a stale value from a register that does not exist.
+    assign o_sstatus_o  = 64'd0;
+    assign o_sie_o      = 64'd0;
+    assign o_sip_o      = 64'd0;
     assign o_stvec_o    = 64'd0;
     assign o_sepc_o     = 64'd0;
     assign o_scause_o   = 64'd0;
@@ -2413,6 +2848,33 @@ module mosaic_csr #(
     assign o_satp_o     = 64'd0;
     assign o_senvcfg_o  = 64'd0;
     assign o_scounteren_o = 64'd0;
+  `endif
+  // The virtualization observability (M53). A profile without H has no V and no
+  // HS/VS state; every output reads zero so the core's ports are unconditional.
+  `ifdef MOSAIC_CSR_HAS_H
+    assign o_v_o            = v_q;
+    assign o_hstatus_o      = hstatus_q;
+    assign o_vsstatus_o     = vsstatus_q;
+    assign o_vsatp_o        = vsatp_q;
+    assign o_hgatp_o        = hgatp_q;
+    assign o_hedeleg_o      = hedeleg_q;
+    assign o_hideleg_o      = hideleg_q;
+    assign o_hcounteren_o   = hcounteren_q;
+    assign o_vstvec_o       = vstvec_q;
+    assign o_htval_o        = htval_q;
+    assign o_virtual_insn_o = csr_virtual_insn_c;
+  `else
+    assign o_v_o            = 1'b0;
+    assign o_hstatus_o      = 64'd0;
+    assign o_vsstatus_o     = 64'd0;
+    assign o_vsatp_o        = 64'd0;
+    assign o_hgatp_o        = 64'd0;
+    assign o_hedeleg_o      = 64'd0;
+    assign o_hideleg_o      = 64'd0;
+    assign o_hcounteren_o   = 64'd0;
+    assign o_vstvec_o       = 64'd0;
+    assign o_htval_o        = 64'd0;
+    assign o_virtual_insn_o = 1'b0;
   `endif
   assign o_mstatus_o  = mstatus_q;
   assign o_mtvec_o    = mtvec_q;

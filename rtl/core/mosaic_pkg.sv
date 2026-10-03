@@ -341,6 +341,19 @@ package mosaic_pkg;
   localparam logic [63:0] EXC_INSN_PAGE        = 64'd12;
   localparam logic [63:0] EXC_LOAD_PAGE        = 64'd13;
   localparam logic [63:0] EXC_STORE_PAGE       = 64'd15;
+  // The hypervisor extension (I-093/M53). Table hcauses of the ratified
+  // Hypervisor chapter: 20 instruction guest-page fault, 21 load guest-page
+  // fault, 22 virtual instruction, 23 store/AMO guest-page fault, and 10 for an
+  // environment call from VS-mode (VU-mode keeps cause 8, HS-mode keeps 9).
+  // The three guest-page causes are exactly the page-fault cause of the access
+  // class plus eight, which is what the memory path adds when the translation
+  // unit reports the fault as a guest fault.
+  localparam logic [4:0]  EXC_GUEST_PAGE_BIT   = 5'd8;
+  localparam logic [63:0] EXC_ECALL_VS          = 64'd10;
+  localparam logic [63:0] EXC_INSN_GUEST_PAGE   = 64'd20;
+  localparam logic [63:0] EXC_LOAD_GUEST_PAGE   = 64'd21;
+  localparam logic [63:0] EXC_VIRTUAL_INSN     = 64'd22;
+  localparam logic [63:0] EXC_STORE_GUEST_PAGE  = 64'd23;
 
   // ------------------------------------------------------------- decode ctrl
   // One struct, packed, so the decoder output can cross a module boundary as a

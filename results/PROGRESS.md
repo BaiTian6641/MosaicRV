@@ -4567,3 +4567,43 @@ carry `htval` on a guest fault — which means the three Sha sub-items blocked o
 half-wired path**, and the contrast with the three that left unconnected ports and blocked their siblings
 is the whole argument for it: a clean edge costs one card; a half-wired one costs every other lane a
 rebuild and hides which step is actually missing.
+
+---
+
+## 2026-10-02 — H's CSR-side integration, three Sha sub-items, and a control that had quietly stopped failing
+
+**Delivered and unit-verified**: the CSR-side VS/VU mode state (V-aware `csr_priv_eff`, the V=1 substitution
+of `sstatus`/`sie`/`sip`/`stvec`/`sscratch`/`sepc`/`scause`/`stval`/`satp`, and the virtual-instruction
+exception for a direct access to a replaced CSR), trap routing M/HS/VS through `medeleg`/`mideleg` then
+`hedeleg`/`hideleg`, the three trap frames (MPV/GVA; SPV/SPVP/GVA+`htval`; the VS frame), MRET/SRET V
+transitions, and the mode-parity WARL rules.
+
+**Three Sha sub-items that were blocked on this card are now delivered**: **`Shgatpa`** (`hgatp`'s WARL over
+{Bare, Sv39x4}, with unsupported modes canonicalising to Bare and `PPN[1:0]` read-only zero),
+**`Shvstvala`** (`vstval` written for every trap into VS-mode) and **`Shvsatpa`** (`vsatp`'s WARL over
+{Bare, Sv39} — every mode `satp` has). The seven Sha sub-items are therefore **six of seven**, with only
+`Shtvala`'s faulting-GPA clause outstanding, and that needs the core-side wiring below.
+
+**And the lane was honest about the half it did not do**: *"**H is NOT claimable.** Missing exactly one
+piece: the core does not consume the virtualization state. `vsatp`/`hgatp`, `vsstatus` SUM/MXR, V and the
+TLB's `xl_guest_o`/`xl_htval_o` are not fed to/from `mosaic_tlb` for the data or fetch path, so a core
+running V=1 would translate with V=0 semantics and a guest-page fault would be reported as a plain page
+fault with `htval=0`."* That is the remaining piece, named precisely enough to be its own card.
+
+**It also flagged that it had not run the controls for the new steps — and running them found a stale
+control, which is the part worth keeping.** `tools/run_hypervisor_controls.py` reported *"1 of 13 mutant(s)
+were not caught as required"*:
+
+```
+MOSAIC_HCSR_MUTANT_HGATP_EXPECT_RW    driver   0    MISS (binary identical to shipping)
+```
+
+The mutant is **stale, not a hole**: `hgatp` changed from Bare-only to MODE+PPN writable, so the driver edit
+that mutant makes no longer produces a binary that differs from shipping. **A control that cannot fail is
+not a control**, and leaving it in the script makes the script's own summary untrue — which is worse than
+not having it, because the next reader trusts the summary. It is with the lane to retarget or delete with
+the reason, and to re-run the script so the "all caught" claim is observed rather than assumed.
+
+**The lesson is the one this project keeps re-learning**: the lane's own honesty note is what made this
+findable in one command. A report that said "controls pass" would have left a dead control in the suite
+indefinitely.

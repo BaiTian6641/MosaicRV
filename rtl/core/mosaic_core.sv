@@ -1589,6 +1589,23 @@ module mosaic_core #(
   logic [63:0]                csr_pmp_rdata, csr_pmp_wdata;
   logic [63:0]                csr_sstatus, csr_stvec, csr_sepc, csr_scause, csr_stval;
   logic [63:0]                csr_sscratch, csr_satp;
+  // M53 virtualization state from mosaic_csr. The mode bit V is consumed by the
+  // trap cause and the CSR-access virtual instruction below; the roots and
+  // delegation registers are surfaced for the translation integration that
+  // remains (the remainder named in the report).
+  logic                       csr_v;
+  logic                       csr_virtual_insn;
+  // The remaining virtualization state is the *input* to the translation and
+  // guest-fault integration that is not yet wired: vsatp/hgatp are the two-stage
+  // roots, vsstatus carries the VS SUM/MXR, hedeleg/hideleg are consulted when
+  // the trap routing is moved into the core, hcounteren gates the VS counters,
+  // vstvec is the VS vector and htval is the faulting GPA. They are connected so
+  // the interface is complete and a later lane cannot forget a port; they are
+  // deliberately not consumed yet, and H is not claimed.
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [63:0]                csr_hstatus, csr_vsstatus, csr_vsatp, csr_hgatp;
+  logic [63:0]                csr_hedeleg, csr_hideleg, csr_hcounteren, csr_vstvec, csr_htval;
+  /* verilator lint_on UNUSEDSIGNAL */
   // Ssnpm's pointer-masking control (I-094). senvcfg is an S-mode CSR and reads
   // as zero when the profile has no S mode, so a p0 build drives PMM=0 and the
   // transform below is inert there. Only PMM (bits 33:32) is consumed here; the
@@ -7356,6 +7373,14 @@ module mosaic_core #(
       .trap_cause_i       (trap_cause),
       .trap_tval_i        (trap_tval),
       .trap_epc_i         (trap_epc),
+      // NOTE (M53): the two-stage engine's guest-page-fault GPA is not yet
+      // plumbed from the translation units to this port, so htval is written
+      // zero for every trap into HS-mode -- which the ISA permits ("either zero
+      // or the guest physical address that faulted", src/hypervisor.tex
+      // L1053-L1057). Routing the faulting GPA is the remainder named in the
+      // report; the CSR-side write itself is verified by
+      // CASE=hypervisor.csr_block.
+      .trap_htval_i       (64'd0),
       .trap_commit_o      (),
       .trap_target_o      (csr_trap_target),
       .mret_valid_i       (csr_mret_valid),
@@ -7386,6 +7411,23 @@ module mosaic_core #(
       .o_senvcfg_o        (csr_senvcfg),
       .o_scounteren_o     (),
       .o_mcounteren_o     (),
+      // M53 virtualization state. The CSR owns V and the HS/VS registers; the
+      // core consumes V for the ECALL-from-VS cause and the CSR-access virtual
+      // instruction below. The translation roots are not yet fed to the TLBs:
+      // that, with the guest-page-fault cause and GPA plumbing, is the named
+      // remainder -- H is therefore NOT claimed. The outputs are named so the
+      // state is observable and the signals are live rather than dangling.
+      .o_v_o              (csr_v),
+      .o_hstatus_o        (csr_hstatus),
+      .o_vsstatus_o       (csr_vsstatus),
+      .o_vsatp_o          (csr_vsatp),
+      .o_hgatp_o          (csr_hgatp),
+      .o_hedeleg_o        (csr_hedeleg),
+      .o_hideleg_o        (csr_hideleg),
+      .o_hcounteren_o     (csr_hcounteren),
+      .o_vstvec_o         (csr_vstvec),
+      .o_htval_o          (csr_htval),
+      .o_virtual_insn_o   (csr_virtual_insn),
       .o_sret_ctr         (csr_sret_ctr),
       .o_trap_s_ctr       (csr_trap_s_ctr),
       .o_priv_illegal_ctr (csr_priv_illegal_ctr),
@@ -7728,15 +7770,29 @@ module mosaic_core #(
         // boundary -- the system unit resolves the macro at the ROB head, so
         // that is the instruction's own mode and not a speculative guess.
         sys_exc       = 1'b1;
+        // With H, an ECALL from VS-mode is cause 10 and one from VU-mode keeps
+        // cause 8 ("environment calls from VS-mode are assigned cause 10,
+        // whereas those from HS-mode or S-mode use cause 9 as usual",
+        // src/hypervisor.tex Table hcauses).
         sys_exc_cause = (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M) ? mosaic_pkg::EXC_ECALL_M
-                      : (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_S) ? mosaic_pkg::EXC_ECALL_S
+                      : (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_S) ? (csr_v ? mosaic_pkg::EXC_ECALL_VS
+                                                                             : mosaic_pkg::EXC_ECALL_S)
                                                                    : mosaic_pkg::EXC_ECALL_U;
       end else if (sys_ebreak_q) begin
         sys_exc       = 1'b1;
         sys_exc_cause = mosaic_pkg::EXC_BREAKPOINT;
       end else if (csr_access_illegal) begin
+        // In V=1 an HS-qualified access that is refused is a *virtual*
+        // instruction exception (cause 22), not an illegal instruction: "When
+        // V=1, a virtual instruction exception (code 22) is normally raised
+        // instead of an illegal instruction exception if the attempted
+        // instruction is HS-qualified but is prevented from executing when V=1"
+        // (src/hypervisor.tex L2854-L2860). `csr_virtual_insn` is that
+        // HS-qualified test, answered in mosaic_csr where the privilege and
+        // counter gates live.
         sys_exc       = 1'b1;
-        sys_exc_cause = mosaic_pkg::EXC_ILLEGAL_INSN;
+        sys_exc_cause = csr_virtual_insn ? mosaic_pkg::EXC_VIRTUAL_INSN
+                                         : mosaic_pkg::EXC_ILLEGAL_INSN;
       end else if (sys_mret_q && csr_mret_illegal) begin
         // "An xRET instruction can be executed in privilege mode x or higher":
         // MRET below M-mode is an illegal instruction.

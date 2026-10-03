@@ -704,6 +704,18 @@ def _ialign_writable_mask(csr, ialign: int) -> int:
 PAGE_FAULT_DELEGATION_BITS = (12, 13, 15)
 SUPERVISOR_TIMER_BIT = 5
 COUNT_OVERFLOW_BIT = 13
+# mstatus.MPV (bit 39) and mstatus.GVA (bit 38), added by the hypervisor
+# extension (src/hypervisor.tex mstatus figure "Additional machine status
+# register (mstatus) for RV64 when the hypervisor extension is implemented").
+MSTATUS_HYPERVISOR_BITS = (1 << 38) | (1 << 39)
+# The delegation bits the hypervisor extension adds. Guest-page faults may be
+# delegated from M to HS under medeleg (src/hypervisor.tex L2703-L2705), so
+# medeleg bits 20/21/23 become writable with H. The VS-level interrupts
+# (VSSIP/VSTIP/VSEIP, causes 2/6/10) may be delegated from HS to VS under
+# hideleg, and from M to HS under mideleg, so mideleg bits 2/6/10 become
+# writable with H (L3040-L3044).
+HYPERVISOR_MEDELEG_BITS = (1 << 20) | (1 << 21) | (1 << 23)
+HYPERVISOR_MIDELEG_BITS = (1 << 2) | (1 << 6) | (1 << 10)
 
 
 def _bits_mask(bits) -> int:
@@ -736,8 +748,22 @@ def has_count_overflow(csrs) -> bool:
     return any(csr["name"] == "scountovf" for csr in csrs)
 
 
+def has_hypervisor(csrs) -> bool:
+    """Whether this profile implements the H extension.
+
+    The signal is the profile's own CSR table owning ``hstatus``, the same
+    derivation as ``satp`` for translation and ``scountovf`` for Sscofpmf. H is
+    exactly what makes ``mstatus`` grow the MPV and GVA fields (Hypervisor
+    chapter, "The hypervisor extension adds two fields, MPV and GVA, to the
+    mstatus register"), so those bits are writable precisely in the profile
+    whose table carries the H CSR block.
+    """
+    return any(csr["name"] == "hstatus" for csr in csrs)
+
+
 def derived_writable_bits(csr, less_privileged: bool, translation: bool,
-                          count_overflow: bool = False) -> int:
+                          count_overflow: bool = False,
+                          hypervisor: bool = False) -> int:
     """Writable bits a profile's own capabilities add to a CSR's table mask.
 
     The tables are shared by every profile, so a bit whose legality depends on
@@ -753,12 +779,24 @@ def derived_writable_bits(csr, less_privileged: bool, translation: bool,
         extra |= 1 << SUPERVISOR_TIMER_BIT
     if name in ("mie", "mip", "sie", "sip") and count_overflow:
         extra |= 1 << COUNT_OVERFLOW_BIT
+    # mstatus.MPV (bit 39) and mstatus.GVA (bit 38) exist only with the
+    # hypervisor extension (src/hypervisor.tex "The hypervisor extension adds
+    # two fields, MPV and GVA, to the mstatus register"; MPV L2175-L2180, GVA
+    # L2182-L2188). mode_m.json therefore declares them WPRI -- the correct
+    # single description for the profiles without H -- and H restores them.
+    if name == "mstatus" and hypervisor:
+        extra |= MSTATUS_HYPERVISOR_BITS
+    if name == "medeleg" and hypervisor:
+        extra |= HYPERVISOR_MEDELEG_BITS
+    if name == "mideleg" and hypervisor:
+        extra |= HYPERVISOR_MIDELEG_BITS
     return extra
 
 
 def effective_csr_wmask(csr, less_privileged: bool, ialign: int,
                         translation: bool = False,
-                        count_overflow: bool = False) -> int:
+                        count_overflow: bool = False,
+                        hypervisor: bool = False) -> int:
     """The write mask a profile actually gets for one CSR.
 
     Two rules narrow the table, both keyed on the profile and not on a
@@ -775,7 +813,8 @@ def effective_csr_wmask(csr, less_privileged: bool, ialign: int,
     wmask = _bit_mask(csr.get("writable_fields", []), width,
                       "csr %s writable_fields" % csr["name"])
     wmask |= _ialign_writable_mask(csr, ialign)
-    wmask |= derived_writable_bits(csr, less_privileged, translation, count_overflow)
+    wmask |= derived_writable_bits(csr, less_privileged, translation,
+                                   count_overflow, hypervisor)
     if less_privileged:
         return wmask
     if csr["name"] in NO_TARGET_WITHOUT_LESS_PRIVILEGE:
@@ -824,6 +863,7 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
     csrs = collect_csrs(bundle)
     translation = has_translation(csrs)
     count_overflow = has_count_overflow(csrs)
+    hypervisor = has_hypervisor(csrs)
     modes_list = list(profile["privilege_modes"])
     # misa is *derived*, not table-frozen: its extension bits are exactly the
     # advertised capability list (the same derivation the build manifest uses),
@@ -955,14 +995,15 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
         access = csr["access"]
         write_legal = access != "ro"
         wmask = effective_csr_wmask(csr, less_privileged, ialign, translation,
-                                    count_overflow)
+                                    count_overflow, hypervisor)
         note = ""
         table_wmask = 0
         if write_legal:
             table_wmask = _bit_mask(csr.get("writable_fields", []), width,
                                     "csr %s writable_fields" % csr["name"]) \
                           | _ialign_writable_mask(csr, ialign) \
-                          | derived_writable_bits(csr, less_privileged, translation)
+                          | derived_writable_bits(csr, less_privileged, translation,
+                                                 count_overflow, hypervisor)
         if table_wmask != wmask:
             note = ("  // %s: the table declares bits 0x%X writable, but profile %s has no\n"
                     "  // less-privileged mode for them to name, so every bit is WARL whose\n"
@@ -1021,6 +1062,7 @@ def render_csr_header(bundle: config_check.Bundle) -> str:
     csrs = collect_csrs(bundle)
     translation = has_translation(csrs)
     count_overflow = has_count_overflow(csrs)
+    hypervisor = has_hypervisor(csrs)
 
     lines = []
     add = lines.append
@@ -1054,7 +1096,7 @@ def render_csr_header(bundle: config_check.Bundle) -> str:
         access = csr["access"]
         write_legal = access != "ro"
         wmask = effective_csr_wmask(csr, less_privileged, ialign, translation,
-                                    count_overflow)
+                                    count_overflow, hypervisor)
         add('  { "%s", "%s", 0x%03x, UINT64_C(0x%016x), UINT64_C(0x%016x), %d, %d, %d },'
             % (csr["name"], csr["role"], csr["address"], csr["reset"], wmask,
                1 if write_legal else 0, csr["min_priv_r"], csr["min_priv_w"]))
