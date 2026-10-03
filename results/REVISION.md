@@ -6,10 +6,30 @@ where something is unknown it says so.
 
 ```
 python3 tools/check_coverage.py --verbose   -> 239 packages (98 I / 90 V / 51 H), 85 delivered,
-                                               34 ladder capabilities, 18 advertisable
-python3 tools/check_records.py              -> 85 delivered packages, 102 registered cases,
+                                               74 ladder capabilities, 18 advertisable
+python3 tools/check_records.py              -> 85 delivered packages, 106 registered cases,
                                                every claimed case exists and belongs to its package
-python3 tools/lint_rtl.py --profile p0|p1   -> 65/65 source files clean, both profiles
+python3 tools/lint_rtl.py --profile p0..p3  -> 65/65 source files clean, all four profiles
+
+**Snapshot refreshed 2026-10-02 (later the same day).** The delivered count and the advertisable set are
+deliberately **unchanged**: everything below fixed defects inside already-delivered packages, extended the
+ladder to name obligations that were previously invisible, and made configuration axes real — none of
+which is a new delivered package or a new advertisement. The ladder went 34 → 74 entries and the registry
+102 → 106 cases, and both numbers moved because work was done, not because a threshold was lowered.
+
+**What changed since the first snapshot, in one paragraph.** The same-cycle second dispatch insert, held
+for a lane-1 retirement-order defect whose root cause had never been found, is **restored**: the cause was
+the core's lane-1 request suppression predicate missing the MRET/SRET/SFENCE.VMA terms, not the
+dispatcher, the ROB or the retire chaining (all three ruled out by builds). The restored insert
+immediately exposed a second gap of the same shape — a CSR write that unmasks a pending interrupt is an
+ordinary retirement, so it could retire in the same cycle as the instruction behind it — and that is fixed
+too. Three further recorded defects closed: NARROW (where the test and the DUT had agreed about a wrong
+behaviour), the vector-load EEW trap, and Zihpm's zero counters (now five real ones, checked against the
+specification). Zicond is implemented (`czero.eqz`/`czero.nez`), still unadvertised because V-086 is
+undelivered. Decode width and the decoded-instruction queue depth are now configuration inputs, and the
+rename/dispatch lane counts are parameterised — with the honest claim still 2, because the queue pop, the
+ROB's two allocation ports and the two-wide retire path cap the machine regardless of rename's width.
+
 make check                                  -> exit 0 (records, exclusions, closure, capability
                                                matrix, isolation, docs)
 python3 tools/check_event_contract.py --negative
