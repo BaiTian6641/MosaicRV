@@ -4061,3 +4061,23 @@ and found only `mosaic_vec_fp.sv` (already widened), with lint clean at all four
 Verified here: `fp.operation_matrix` **PASS** from a deleted build directory (4735 operations, 4733
 completed, 2 cancelled, 56524 cycles); `fp.precise_flags_and_boxing` PASS; both FP cases PASS; all 6 FP
 controls exit 1 naming their check.
+
+---
+
+## 2026-10-02 — p1 runs 104/104, exit 0
+
+The full p1 sweep after everything today — the restored second insert and its interrupt-boundary
+companion, the vector and Zihpm fixes, the width parameterisation, the fabric caps, the ladder extension,
+the whole I-093 scalar set including Zfa/Zfhmin, and the testbench mirror repair: **104 PASS, 0 FAIL,
+exit 0.** Every case built from its own deleted build directory.
+
+Three sweeps were needed to get an honest number, and the difference between them is the point:
+
+| sweep | result | why |
+|---|---|---|
+| while a lane was mid-edit | 90 PASS / 14 FAIL | almost all *build* failures — the lane was changing the FP unit and the control word underneath it |
+| after it landed, before the mirror fix | 103 PASS / 1 FAIL | one real failure, `fp.operation_matrix` |
+| after the mirror fix | **104 PASS / 0 FAIL** | — |
+
+**A sweep is only evidence about a fixed tree.** The first one measured the editor; recording it as a
+regression would have been wrong, and so would discarding it without saying why. Both are in this log.
