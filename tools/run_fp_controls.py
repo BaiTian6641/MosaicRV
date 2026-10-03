@@ -84,6 +84,15 @@ MUTANTS = [
         "an instruction that modifies FP state does not set mstatus.FS = Dirty",
         "an FP write sets mstatus.FS = Dirty",
     ),
+    (
+        "MOSAIC_CORE_MUTANT_FP_SECOND_UNIT",
+        "rtl/core/mosaic_fp_unit.sv",
+        "the unit's issue evidence advances by two per accepted macro, so the "
+        "machine claims the issue bandwidth of two FP units while the datapath "
+        "accepts one -- the same lie as a geometry declaring fp_units: 2 over a "
+        "single instantiated unit, told in the evidence instead of the schema",
+        "one-unit: the FP issue evidence advances by at most one per cycle",
+    ),
 ]
 
 

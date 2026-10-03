@@ -179,8 +179,10 @@ def render_sv_package(bundle: config_check.Bundle, advertised) -> str:
     add("  localparam int unsigned MOSAIC_REMOTE_LATENCY  = %d;" % geometry["fabric"]["remote_link_latency"])
     # S-3. FP and vector unit counts. An absent key means the one unit the machine
     # has always instantiated, so the generated constant for every existing
-    # geometry is 1 -- the point of the key is that a geometry *can* say 2, and
-    # the RTL then instantiates what it said.
+    # geometry is 1. The RTL consumes the constant: mosaic_core.sv instantiates
+    # exactly one FP unit and one vector engine and refuses any other value at
+    # elaboration, and the schema/`config_check` accept only 1, so a geometry
+    # cannot declare a count the machine does not implement.
     add("  localparam int unsigned MOSAIC_FP_UNITS        = %d;"
         % geometry["fabric"].get("fp_units", 1))
     add("  localparam int unsigned MOSAIC_VEC_UNITS       = %d;"

@@ -1241,18 +1241,51 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
                 % (caches["l1d_ways"], caches["l1d_sets"]),
             )
 
-    # S-3/S-4. FP and vector unit counts are configuration keys, and a profile
-    # that advertises a capability must not declare zero units for it: the
-    # generated constant would then describe a machine that cannot execute what
-    # the same build advertises.
+    # S-3/S-4. FP and vector unit counts are configuration keys and the RTL now
+    # consumes them: mosaic_core.sv instantiates exactly one FP unit and one
+    # vector engine and refuses any other value at elaboration. So 1 is the only
+    # count either gate accepts, and both directions are named here as well as by
+    # the schema's enum, so the two gates agree.
+    #
+    # Zero is a machine that cannot execute what an F/D build advertises -- and
+    # the FP unit is instantiated in *every* build, advertised or not, so the
+    # zero case is impossible in every profile. More than one names execution
+    # resources the fabric has no second route or port for: every OP-FP macro
+    # reaches the shared unit through cluster 0's single issue-queue grant port
+    # and the one FP completion shares writeback port 2 with the MUL/DIV unit; the
+    # vector engine resolves the one macro at the ROB head over one descriptor,
+    # one integer lane, one packetizer and a register file with a single read slot
+    # and a single write port.
     claimed_ext = bundle.profile["isa_target"]["extensions"]
     fp_units = fabric.get("fp_units", 1)
-    if fp_units < 1 and ("F" in claimed_ext or "D" in claimed_ext):
+    if fp_units < 1:
         bundle.fail(
             "geometry",
-            "fabric.fp_units=%d while the profile advertises %s; the FP capability and the "
-            "unit count must agree, or the build advertises instructions it cannot execute"
-            % (fp_units, "F" if "F" in claimed_ext else "D"),
+            "fabric.fp_units=%d but mosaic_core.sv instantiates one FP unit in every "
+            "build%s; the FP capability and the unit count must agree, or the build "
+            "describes a machine that cannot execute what it advertises"
+            % (fp_units,
+               " and the profile advertises %s" % ("F" if "F" in claimed_ext else "D")
+               if ("F" in claimed_ext or "D" in claimed_ext) else ""),
+        )
+    if fp_units > 1:
+        bundle.fail(
+            "geometry",
+            "fabric.fp_units=%d exceeds the 1 FP unit mosaic_core.sv implements; every "
+            "OP-FP macro reaches the shared unit through cluster 0's single issue-queue "
+            "grant port and the one FP completion shares writeback port 2 with the "
+            "MUL/DIV unit, so a second unit would have no route in and no port out"
+            % fp_units,
+        )
+
+    vec_units = fabric.get("vec_units", 1)
+    if vec_units > 1:
+        bundle.fail(
+            "geometry",
+            "fabric.vec_units=%d exceeds the 1 vector engine mosaic_core.sv implements; "
+            "the engine resolves the one macro at the ROB head over one descriptor, one "
+            "integer lane, one packetizer and a vector register file with a single read "
+            "slot and a single write port, so a second engine could not be fed" % vec_units,
         )
 
     if "V" in bundle.profile["isa_target"]["extensions"]:
@@ -1261,12 +1294,12 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             bundle.fail("geometry", "profile claims V but the geometry has no vector block")
         else:
             isa = bundle.profile["isa_target"]
-            if fabric.get("vec_units", 1) < 1:
+            if vec_units < 1:
                 bundle.fail(
                     "geometry",
                     "fabric.vec_units=%d with V advertised; the generated constant would "
                     "describe a machine with no vector execution at all"
-                    % fabric.get("vec_units", 1),
+                    % vec_units,
                 )
             if vector["vlen"] != isa["vlen"]:
                 bundle.fail(

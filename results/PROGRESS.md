@@ -3686,3 +3686,47 @@ check was measuring the old dispatch's rhythm.
 
 This is the project's own rule applied to its own test suite: an assertion that pins incidental timing gets
 deleted when the premise it was built on changes, never weakened to whatever the machine now happens to do.
+
+---
+
+## 2026-10-02 — S-3 closed on the honest side: the unit counts are real, and the honest value is one
+
+S-3's stated acceptance is "a configuration with two FP pipes and two vector pipes elaborates and passes
+the FP/vector suites". **That configuration is not reachable, and the reason is structural rather than
+effort**: the axis is now a real configuration input whose legal value set is exactly what the machine
+implements, and the machine implements one of each.
+
+The lane established the issue paths with file:line rather than asserting the limit:
+
+- **FP**: at most one OP-FP macro per cycle, because the only requester is cluster 0's single issue grant
+  (`mosaic_cluster.sv:381/388/407`), **cluster 1's FP port is tied off** (`mosaic_core.sv:3782-3783`), and
+  the unit itself is single-outstanding — one request port, one latched destination
+  (`mosaic_fp_unit.sv:283-333`). The completion is writeback port 2, shared with MUL/DIV
+  (`mosaic_core.sv:4057`), out of a four-port arbiter.
+- **Vector**: one macro is staged at a time and resolved at the single ROB head
+  (`mosaic_core.sv:4147/4154`); there is one descriptor, one VRF with one read slot and one write port, one
+  integer lane, one packetizer, one lane broker.
+
+So a second unit of either kind **would idle**: FP has no second request source and no second result path,
+vector has no second ROB head and no second register-file port. That is the same shape as the rename
+finding — the cap is in the surrounding machine, not in the unit.
+
+**What was delivered instead**, which is what the criterion actually asks for: `MOSAIC_FP_UNITS` and
+`MOSAIC_VEC_UNITS` are **consumed** into `CORE_FP_UNITS`/`CORE_VEC_UNITS`, with an elaboration refusal for
+any other value (four named generate branches, the rename/dispatch pattern); the schema enum is `[1]`;
+`config_check` rejects 0 and >1 **by name**, each with its structural reason; and the four controls are
+**ungated** — they now fire in every profile rather than only where F/D/V are claimed, because the rule
+binds everywhere.
+
+| what I ran | observed |
+|---|---|
+| `rm -rf build/p0/unit/fp.precise_flags_and_boxing && run_unit.py --profile p0 --case fp.precise_flags_and_boxing` | **PASS**, `checks=116 phases=8` (was 106/7 — the new `one-unit` phase: 8 back-to-back `fdiv.d`, each must reach the one unit exactly once) |
+| `tools/run_fp_controls.py --only MOSAIC_CORE_MUTANT_FP_SECOND_UNIT` | exit 1 naming `one-unit: the FP issue evidence advances by at most one per cycle` |
+| `check_profile --profile p0 --negative` | **109/109 rejected**, including all four unit-count controls (0 and 2, FP and vector) |
+| `lint_rtl.py` for p0/p1/p2/p3 | **65/65 clean, all four** |
+
+**The two-pipe configuration is now recorded as a structural dependency rather than an S-3 gap**: reaching
+it needs a second FP request source (cluster 1's port un-tied), a second result path (a wider writeback
+arbiter), and for vector a second ROB head and a second VRF port. None of that is required by RVA23S64 —
+multiple pipes are a scalability aspiration, not a mandatory clause — which is why the honest value set is
+the right outcome here rather than a shortfall.

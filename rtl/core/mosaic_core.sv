@@ -3896,6 +3896,55 @@ module mosaic_core #(
   assign md_res_ready = md_wb_ready && md_dst_valid;
 
   // ==========================================================================
+  // 7a-0. The FP and vector unit counts (docs/scalability-plan.md S-3)
+  // ==========================================================================
+  // `fabric.fp_units` and `fabric.vec_units` are geometry keys, and these are
+  // the generated constants they produce. They are consumed here: the machine
+  // instantiates exactly one FP unit (section 7a) and exactly one vector engine
+  // (section 7b), and it refuses any other declared count at elaboration rather
+  // than build a machine narrower than its own configuration says it is.
+  //
+  // One is a structural limit, not a tuning choice, and each limit is a port
+  // that a second unit would need and does not have:
+  //
+  //   * FP. Every OP-FP macro is dispatched to cluster 0, whose issue queue
+  //     offers one macro per cycle on its single grant port (mosaic_cluster.sv
+  //     line 381 `unit_accepts = fp_req_ready`, line 407 `fp_req_valid =
+  //     grant_fire && is_fp`), so a second FP unit has no request source. An FP
+  //     completion is one of the four writeback ports, sharing port 2 with the
+  //     MUL/DIV unit (`assign port2_valid = fp_wb_valid | md_wb_valid`, section
+  //     8's arbiter below), so a second unit has no result path either. A second
+  //     unit would idle, not widen throughput.
+  //   * Vector. The engine resolves the one macro at the ROB head and owns one
+  //     descriptor (mosaic_vec_desc), one integer lane (mosaic_vec_alu), one
+  //     packetizer (mosaic_vec_lsu) and a register file with a single read slot
+  //     and a single write port (mosaic_vrf); mosaic_lane_broker treats lanes as
+  //     an attribution rather than parallel datapaths. A second engine has no
+  //     second ROB head to resolve and no second vector register-file port.
+  //
+  // Both counts are therefore exactly 1. A false branch of a generate is never
+  // elaborated, so naming a module that does not exist is an elaboration-time
+  // error rather than a runtime one: a profile that declares 0 or 2+ fails to
+  // build instead of silently running the one-unit machine.
+  localparam int unsigned CORE_FP_UNITS  = mosaic_cfg_pkg::MOSAIC_FP_UNITS;
+  localparam int unsigned CORE_VEC_UNITS = mosaic_cfg_pkg::MOSAIC_VEC_UNITS;
+
+  generate
+    if (CORE_FP_UNITS < 1) begin : g_bad_fp_units_low
+      mosaic_core_contract_violation u_fp_units_low();
+    end
+    if (CORE_FP_UNITS > 1) begin : g_bad_fp_units_high
+      mosaic_core_contract_violation u_fp_units_high();
+    end
+    if (CORE_VEC_UNITS < 1) begin : g_bad_vec_units_low
+      mosaic_core_contract_violation u_vec_units_low();
+    end
+    if (CORE_VEC_UNITS > 1) begin : g_bad_vec_units_high
+      mosaic_core_contract_violation u_vec_units_high();
+    end
+  endgenerate
+
+  // ==========================================================================
   // 7a. The shared floating-point unit and the FP flag sideband (I-050)
   // ==========================================================================
   // The FP unit is reached exactly as the shared MUL/DIV unit is: cluster 0

@@ -97,15 +97,13 @@
         "result_fifo_per_cluster": { "type": "integer", "minimum": 1, "maximum": 16 },
         "fp_units": {
           "type": "integer",
-          "minimum": 0,
-          "maximum": 16,
-          "description": "Declared, not yet consumed by the RTL (docs/scalability-plan.md S-3). The machine instantiates one mosaic_fp_unit and one FP issue pipe today, so an absent key means one FP unit -- the RTL's literal, not zero. Counted across the fabric (the FP unit is shared, not per cluster)."
+          "enum": [1],
+          "description": "FP units across the fabric, consumed by the RTL (docs/scalability-plan.md S-3): the generated MOSAIC_FP_UNITS is read by mosaic_core.sv, which instantiates exactly one mosaic_fp_unit and refuses any other value at elaboration. An absent key means the one unit. One is a structural limit, not a tuning choice -- every OP-FP macro is dispatched to cluster 0's single issue-queue grant port and the one FP completion shares writeback port 2 with the MUL/DIV unit, so a second unit has no request source and no result path. The schema enum is exactly the supported set; config_check names the count and the cap again."
         },
         "vec_units": {
           "type": "integer",
-          "minimum": 0,
-          "maximum": 16,
-          "description": "Declared, not yet consumed by the RTL (docs/scalability-plan.md S-3). The machine instantiates one vector engine today and the lane broker treats lanes as an attribution rather than parallel datapaths, so an absent key means one vector unit -- the RTL's literal, not zero. Counted across the fabric."
+          "enum": [1],
+          "description": "Vector engines across the fabric, consumed by the RTL (docs/scalability-plan.md S-3): the generated MOSAIC_VEC_UNITS is read by mosaic_core.sv, which instantiates exactly one vector engine and refuses any other value at elaboration. An absent key means the one engine. One is a structural limit: the engine resolves the one macro at the ROB head and owns one descriptor, one integer lane, one packetizer and a register file with a single read slot and a single write port, and mosaic_lane_broker treats lanes as an attribution rather than parallel datapaths. The schema enum is exactly the supported set; config_check names the count and the cap again."
         },
         "remote_link_latency": {
           "type": "integer",

@@ -503,24 +503,34 @@ class NegativeControls(object):
             ),
             ("frontend.idec_queue_entries", "frontend.decode_width"),
         )
-        # The FP and vector unit-count rules only bind where the capability is
-        # advertised, so a control on a profile that does not claim F/D or V would
-        # be accepted and pass for the wrong reason. Gate them on the claim.
-        _claimed = _read_json(
-            os.path.join(self.config_root, "profiles", "%s.json" % self.profile)
-        ).get("isa_target", {}).get("extensions", [])
-        if "F" in _claimed or "D" in _claimed:
-            self.case(
-                "FP advertised with zero FP units",
-                self.patch_geometry(lambda d: d["fabric"].update({"fp_units": 0})),
-                ("fabric.fp_units",),
-            )
-        if "V" in _claimed:
-            self.case(
-                "V advertised with zero vector units",
-                self.patch_geometry(lambda d: d["fabric"].update({"vec_units": 0})),
-                ("fabric.vec_units",),
-            )
+        # The unit-count rules bind in every profile now, so the controls are not
+        # gated on a claim: mosaic_core.sv instantiates exactly one FP unit and
+        # one vector engine in every build (the FP unit is present even where F/D
+        # is not advertised) and refuses any other declared count at elaboration.
+        # Each direction is a control: zero units cannot execute the advertised
+        # capability, and more than one names resources the fabric has no second
+        # route or port for (the FP macro route and writeback port 2; the vector
+        # engine's ROB head and single-port register file).
+        self.case(
+            "FP unit count of zero",
+            self.patch_geometry(lambda d: d["fabric"].update({"fp_units": 0})),
+            ("fabric.fp_units",),
+        )
+        self.case(
+            "FP unit count beyond the single implemented unit",
+            self.patch_geometry(lambda d: d["fabric"].update({"fp_units": 2})),
+            ("fabric.fp_units", "no route in and no port out"),
+        )
+        self.case(
+            "vector unit count of zero",
+            self.patch_geometry(lambda d: d["fabric"].update({"vec_units": 0})),
+            ("fabric.vec_units",),
+        )
+        self.case(
+            "vector unit count beyond the single implemented engine",
+            self.patch_geometry(lambda d: d["fabric"].update({"vec_units": 2})),
+            ("fabric.vec_units", "second engine could not be fed"),
+        )
 
         # The cache rules only apply to a geometry that declares caches; p0
         # deliberately has none, and mutating a block that is not there would be

@@ -318,7 +318,18 @@ module mosaic_fp_unit #(
       o_flags_ctr  <= 32'd0;
     end else begin
       if (req_valid && req_ready) begin
+`ifdef MOSAIC_CORE_MUTANT_FP_SECOND_UNIT
+        // MUTANT (control for CASE=fp.precise_flags_and_boxing): the unit's
+        // issue evidence advances by two per accepted macro, so the machine
+        // claims the issue bandwidth of two FP units while the datapath accepts
+        // one. The case's one-unit phase requires the evidence to move by at
+        // most one per cycle, so a claim of two is caught as the fabrication it
+        // is -- the same lie as a geometry that declares `fp_units: 2` over a
+        // single instantiated unit.
+        o_issue_ctr <= o_issue_ctr + 32'd2;
+`else
         o_issue_ctr <= o_issue_ctr + 32'd1;
+`endif
       end
       if (wb_valid && wb_ready) begin
         o_commit_ctr <= o_commit_ctr + 32'd1;
