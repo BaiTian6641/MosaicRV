@@ -25,10 +25,23 @@ immediately exposed a second gap of the same shape — a CSR write that unmasks 
 ordinary retirement, so it could retire in the same cycle as the instruction behind it — and that is fixed
 too. Three further recorded defects closed: NARROW (where the test and the DUT had agreed about a wrong
 behaviour), the vector-load EEW trap, and Zihpm's zero counters (now five real ones, checked against the
-specification). Zicond is implemented (`czero.eqz`/`czero.nez`), still unadvertised because V-086 is
-undelivered. Decode width and the decoded-instruction queue depth are now configuration inputs, and the
+specification). Decode width and the decoded-instruction queue depth are now configuration inputs, and the
 rename/dispatch lane counts are parameterised — with the honest claim still 2, because the queue pop, the
 ROB's two allocation ports and the two-wide retire path cap the machine regardless of rename's width.
+
+**Later the same day — the mandatory scalar base.** The machine can now execute the whole of I-093's
+scalar set: **B** (Zba/Zbb/Zbs), **Zicond**, **Zihintpause/Zihintntl**, **Zimop**, **Zcmop**, **Zawrs**,
+**Zcb**, and the FP additions **Zfa** and **Zfhmin** — each with a registered case and at least one
+control observed to exit 1 naming a first failure. Every encoding was confirmed against
+`riscv/riscv-opcodes` and the ratified text rather than taken from a task card, and that mattered seven
+times: `bclri` with shamt 32–63 is legal on RV64; `c.lbu`'s immediate bits are reversed against the plain
+slice; `fmvh.x.d`/`fmvp.d.x` are RV32-only and therefore *reserved* here; `fcvtmod.w.d` is funct7 `0x61`;
+OP-FP-LOAD/STORE's vector-reused funct3 values are not reserved scalar ones; `fminm`/`fmaxm` NaN the
+*opposite* way from `fmin`/`fmax`; and `fli` shares its funct7 with `fmv`. The ladder was extended from 34
+to 74 entries so the mandatory obligation set is named rather than invisible, and the I-092 matrix moved
+nine rows from "not implemented" to "implemented, unverified" — **the advertised set never moved**, which
+is the distinction both documents exist to hold.
+
 
 make check                                  -> exit 0 (records, exclusions, closure, capability
                                                matrix, isolation, docs)
