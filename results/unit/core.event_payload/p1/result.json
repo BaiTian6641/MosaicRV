@@ -2,7 +2,7 @@
   "schema_version": 1,
   "case": "core.event_payload",
   "verdict": "PASS",
-  "detail": "checks=27 comparisons=484 seed=1",
+  "detail": "checks=27 comparisons=478 seed=1",
   "seed": 1,
   "max_cycles": 4000000,
   "checks": 28,
@@ -10,6 +10,6 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T02:54:05Z",
+  "timestamp": "2026-10-03T06:07:13Z",
   "first_mismatch": ""
 }

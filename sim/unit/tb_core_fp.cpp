@@ -38,6 +38,13 @@
 //     flags* (the FP unit's flag counter moved) while the architectural register
 //     stayed clear. A phase in which the operation never completed would be
 //     vacuous, and is failed as such.
+//   * THE COUNT THE MACHINE SUPPORTS IS ONE FP UNIT. `fabric.fp_units` is a
+//     geometry key mosaic_core.sv consumes: it instantiates exactly one FP unit
+//     and refuses any other declared count at elaboration. The unit-count phase
+//     issues independent divisions back-to-back and requires each to reach the
+//     unit exactly once and deliver to its own destination, and the harness
+//     requires the unit's issue evidence to advance by at most one per cycle in
+//     every phase.
 //
 // Everything is a *program*: this driver hand-encodes RV64I + F/D (the corpus
 // audit forbids F/D in tests/programs), drives the core's instruction and data
@@ -46,19 +53,22 @@
 // Phases, each a fresh reset and a fresh program, so no phase can inherit state
 // from another:
 //
-//   1. arith        arithmetic + flags against the host FPU (both formats,
+//   1. one-unit     the count the machine supports: independent divisions
+//                   issued back-to-back each reach the one shared FP unit
+//                   exactly once and land on their own destination (`fabric.fp_units`=1)
+//   2. arith        arithmetic + flags against the host FPU (both formats,
 //                   four rounding modes, ties, overflow, subnormal, signed zero)
-//   2. box-nan      boxing, unboxing, NaN bits, signed zero
-//   3. cvt          conversion overflow/saturation and NV/NX
-//   4. mem          flw/fsw/fld/fsd through the memory path
-//   5. wrong-path   a squashed FP operation contributes no flags and no
+//   3. box-nan      boxing, unboxing, NaN bits, signed zero
+//   4. cvt          conversion overflow/saturation and NV/NX
+//   5. mem          flw/fsw/fld/fsd through the memory path
+//   6. wrong-path   a squashed FP operation contributes no flags and no
 //                   destination. The wrong path is a synchronous trap (a
 //                   misaligned load) with a completed-and-flagged multiply and
 //                   an in-flight divide younger than it -- not a mispredicted
 //                   branch, because dispatch's allocation barrier means nothing
 //                   younger than an unresolved branch ever executes
-//   6. fs-dirty     mstatus.FS dirtying on a write, not on a read
-//   7. frm          a tie resolved by the instruction's rm field, and by frm
+//   7. fs-dirty     mstatus.FS dirtying on a write, not on a read
+//   8. frm          a tie resolved by the instruction's rm field, and by frm
 //                   when the field says "dynamic"
 //
 // Controls: tools/run_fp_controls.py injects exactly one defect per build,
@@ -545,7 +555,14 @@ class Harness {
       : dut_(dut), reporter_(reporter), max_cycles_(max_cycles), imem_(img),
         dmem_(mem) {}
 
-  void Phase(const std::string& name) { phase_ = name; }
+  void Phase(const std::string& name) {
+    phase_ = name;
+    // A phase begins with a reset, which zeroes the FP unit's issue counter; the
+    // one-unit invariant below compares successive cycles, so it starts from the
+    // same zero.
+    last_fp_issue_ = 0;
+    fp_issue_reported_ = false;
+  }
 
   uint64_t Cycle(bool rst) {
     if (cycles_ >= max_cycles_) {
@@ -654,6 +671,22 @@ class Harness {
       if (PackedLane(dut_->ev_trap_o, lane, 1) != 0) continue;
       retires_++;
     }
+    // One FP unit (`fabric.fp_units` = 1, consumed by mosaic_core.sv): the
+    // machine has a single FP issue route and a single FP completion port, so it
+    // accepts at most one OP-FP macro per cycle and the unit's own issue
+    // evidence can advance by at most one per cycle. A fabric that claimed the
+    // issue bandwidth of a second unit would move it twice in the cycle it
+    // accepted one; this is checked every cycle of every phase and only reports
+    // when it is violated.
+    const uint32_t fp_issue = dut_->o_fp_issue_ctr_o;
+    if (!fp_issue_reported_ && (fp_issue - last_fp_issue_) > 1u) {
+      // Reported once per phase: the invariant is the same on every violating
+      // cycle, and one named failure is the evidence.
+      reporter_->Check(false, "one-unit: the FP issue evidence advances by at most "
+                              "one per cycle");
+      fp_issue_reported_ = true;
+    }
+    last_fp_issue_ = fp_issue;
     ProgressCheck();
   }
 
@@ -707,6 +740,8 @@ class Harness {
   uint64_t mtime_ = 0;
   uint32_t last_commit_ = 0;
   uint32_t last_alloc_ = 0;
+  uint32_t last_fp_issue_ = 0;
+  bool fp_issue_reported_ = false;
   uint64_t last_progress_ = 0;
   std::vector<uint64_t> trap_pcs_;
 };
@@ -1497,6 +1532,74 @@ void PhaseFrm(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                       FlagStr(static_cast<uint32_t>(run.Slot(9) & 0x1F)));
 }
 
+// ============================================================================
+// Phase 8: the count the machine supports -- one FP unit (S-3).
+// ============================================================================
+// `fabric.fp_units` is a geometry key that mosaic_core.sv consumes: the machine
+// instantiates exactly one FP unit and refuses any other declared count at
+// elaboration, because every OP-FP macro reaches the unit through cluster 0's
+// single issue-queue grant port and the single FP completion shares writeback
+// port 2 with the MUL/DIV unit. This phase exercises that count rather than
+// asserting it: it issues a burst of independent divisions -- each ready while
+// its predecessor still occupies the one unit -- and requires that every one of
+// them reached the unit exactly once and delivered its result to its own
+// destination. A machine that silently had a second issue route (or claimed the
+// bandwidth of one in its evidence) fails the issue count, and one that granted
+// a macro the unit could not take would lose the instruction and fail a
+// destination.
+void PhaseOneUnit(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                  const Geometry& g, const std::string& name) {
+  const int kDivs = 8;
+  Scenario sc;
+  sc.Put64(0, F64Bits(1.0));
+  sc.Put64(8, F64Bits(3.0));
+
+  Asm asm_(g.reset_vector);
+  asm_.LaAbs(31, kDataBase);
+  asm_.LaAbs(30, kSlotBase);
+  asm_.Ld(5, 31, 0);
+  asm_.Ld(6, 31, 8);
+  asm_.FmvDX(1, 5);                        // f1 = 1.0
+  asm_.FmvDX(2, 6);                        // f2 = 3.0
+  asm_.Csrrw(0, 0x001, 0);                 // fflags <- 0
+  for (int i = 0; i < kDivs; i++) {
+    // All eight are independent (distinct destinations, shared read-only
+    // sources), so every one is ready while its predecessor still occupies the
+    // one unit -- the machine must hold it in the issue queue, never grant it.
+    asm_.Farith(3, false, 3 + i, 1, 2, 0); // fdiv.d f(3+i) = f1 / f2
+  }
+  for (int i = 0; i < kDivs; i++) {
+    asm_.FmvXD(7, 3 + i);
+    asm_.Sd(7, 30, 8 * i);
+  }
+  asm_.Exit();
+  for (size_t i = 0; i < asm_.words().size(); i++) {
+    sc.image.Put(g.reset_vector + 4ull * i, asm_.words()[i]);
+  }
+
+  RunResult run = Execute(dut, reporter, g, name, sc);
+  Check(reporter, run.traps.empty(), name + ": no FP instruction traps");
+
+  // Every OP-FP macro in this program is one of: the two fmv.d.x that install
+  // the operands, the eight fdiv.d, or the eight fmv.x.d that read the results
+  // back. All eighteen are OP-FP, so all eighteen reach the one unit, exactly
+  // once each -- no re-issue and no lost grant.
+  const uint64_t expected_issue = 2u + 2u * static_cast<uint64_t>(kDivs);
+  Check(reporter, run.fp_issue == expected_issue,
+        name + ": each of the " + Dec(kDivs) + " divisions reaches the one shared "
+        "FP unit exactly once (" + Dec(run.fp_issue) + " OP-FP macros issued, want " +
+        Dec(expected_issue) + ")");
+
+  const uint64_t want = F64Bits(1.0 / 3.0);
+  for (int i = 0; i < kDivs; i++) {
+    const uint64_t got = run.Slot(i);
+    Check(reporter, got == want,
+          name + ": f" + Dec(static_cast<uint64_t>(3 + i)) + " holds the host's "
+          "1.0/3.0 under back-to-back issue (got " + U64(got) + ", want " +
+          U64(want) + ")");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1525,6 +1628,10 @@ int main(int argc, char** argv) {
     }
     if (geometry.xlen != 64) Fail("geometry", "the profile is not 64-bit");
 
+    // The unit-count phase runs first: its checks are the ones the one-unit
+    // invariant and the `MOSAIC_CORE_MUTANT_FP_SECOND_UNIT` control must break,
+    // so their named failure is the first failure in the log.
+    PhaseOneUnit(&dut, &reporter, geometry, "one-unit");
     PhaseArith(&dut, &reporter, geometry, "arith");
     PhaseBoxNaN(&dut, &reporter, geometry, "box-nan");
     PhaseCvt(&dut, &reporter, geometry, "cvt");
@@ -1534,7 +1641,7 @@ int main(int argc, char** argv) {
     PhaseFrm(&dut, &reporter, geometry, "frm");
 
     detail = "checks=" + Dec(static_cast<uint64_t>(reporter.checks())) +
-             " phases=7 seed=" + Dec(options.seed);
+             " phases=8 seed=" + Dec(options.seed);
   } catch (const Failure& f) {
     reporter.Mismatch(f.what, "every FP-state claim holds on this machine",
                       "contract violated");

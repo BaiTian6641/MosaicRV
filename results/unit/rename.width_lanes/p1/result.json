@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "rename.width_lanes",
+  "verdict": "PASS",
+  "detail": "36 checks over 16 cycles, 96 entries",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 36,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T06:15:11Z",
+  "first_mismatch": ""
+}

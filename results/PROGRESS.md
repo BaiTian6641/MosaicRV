@@ -3651,3 +3651,38 @@ invariants.
 Advertisable set unchanged: Zicond is still "not advertisable: waiting on I-093, V-086", and
 `decode.rv64im_reserved` still passes — the base decoder correctly treats `funct7=0x07` as reserved while
 the core's overlay recognises it as Zicond, which is the same layering AMO/FP/VEC already use.
+
+---
+
+## 2026-10-02 — a stale timing proxy deleted, not re-pinned
+
+The full p1 sweep after today's changes: **97 PASS, 1 FAIL**. The failure reproduced from a wiped build
+directory, so it was real rather than a race — and diagnosing it turned into a lesson about what a test is
+allowed to assert.
+
+`fabric.fixed_two_cluster` failed on *"both issue queues held live work in the same cycle: no cycle had
+both clusters' queues non-empty"*. The check's own comment said why it existed: *"dispatch allocates one
+macro per cycle and alternates the clusters, so the two issue streams are staggered by construction"*.
+**That premise stopped being true the moment the same-cycle second insert was restored and started to
+ship** — the staggering it described was an artifact of the insert being held, not a property of the
+fabric.
+
+**Deleted, not re-pinned.** The property the check proxied is asserted directly and still passes: "cluster
+0/1 executed at least one ALU uop", and *"the two clusters executed disjoint uops covering the program"* —
+which by construction cannot be satisfied by one cluster doing all the work or by one uop being counted
+twice. A timing observation is not a contract, and this one had already been measured-and-reported rather
+than required by the card, so it stays reported (`both_queues_live_cycles`) and stops being an assertion.
+
+The measurement after the change is the argument for deleting it rather than re-pinning it:
+
+```
+[fabric] c0_alu=8 c1_alu=8 muldiv=1 c0_grants=9 c1_grants=8
+         both_queues_live_cycles=0 same_cycle_dual_offer=3 max_rob_occupied=6
+```
+
+**Both clusters now do exactly equal work** — 8 ALU uops each — and the two clusters present grants in the
+same cycle three times, which the old staggered dispatch never did. The fabric is better than it was; the
+check was measuring the old dispatch's rhythm.
+
+This is the project's own rule applied to its own test suite: an assertion that pins incidental timing gets
+deleted when the premise it was built on changes, never weakened to whatever the machine now happens to do.

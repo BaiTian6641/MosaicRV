@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "idec_queue.depth_and_push",
+  "verdict": "PASS",
+  "detail": "96984 checks over 2664 cycles, 20 reset cycles",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 0,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T06:09:58Z",
+  "first_mismatch": ""
+}
