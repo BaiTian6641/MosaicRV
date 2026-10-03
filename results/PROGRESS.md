@@ -3420,3 +3420,42 @@ them checkable by hand rather than merely recorded.
 
 **Recorded**: `pmu.zihpm_counts` is I-076's evidence now, so its `pending` marker came off and the ledger's
 I-076 entry carries the case, both commands and the numbers observed here.
+
+---
+
+## 2026-10-02 — the ladder now names the whole mandatory obligation set: 34 → 74 entries
+
+The I-092 matrix found `config/capability_ladder.json` materially smaller than the obligation set
+`docs/implementation-plan.md` §3.2.1 defines. That mattered more than a count: the coverage tool decides
+advertisability from `impl_tasks` **and** `verify_tasks`, so **a mandatory clause with no ladder entry can
+never be reported as missing** — it simply does not exist as far as every gate in this repository is
+concerned. The ladder is the machine-readable form of "complete RVA23S64", and it was missing 41 of the
+clauses that phrase refers to.
+
+**41 entries added**, each carrying the plan line that assigns its owner:
+
+| group | entries | owner the plan names |
+|---|---|---|
+| B: Zba, Zbb, Zbs | 3 | I-093 / V-085 |
+| Zihintpause, Zihintntl, Zawrs, Zcb | 4 | I-093 / V-085 |
+| Zfa, Zfhmin, Zvfhmin, Zvbb | 4 | I-093 / V-085 |
+| Zic* memory attributes: Ziccif, Ziccrse, Ziccamoa, Zicclsm, Za64rs, Zic64b, Zicboz | 7 | I-093 / V-085 |
+| pointer masking: Supm, Ssnpm | 2 | I-094 / V-087 |
+| Ss1p13, Svbare, Svade, Svpbmt, Svinval, Svnapot | 6 | I-044–I-046 / V-047–V-049 |
+| Ssccptr, Sstvecd, Sstvala, Sscounterenw, Sstc, Sscofpmf, Ssu64xl | 7 | I-044–I-046 / V-047–V-049 |
+| **Sha split into its eight sub-items** | 8 | I-093 / V-085 |
+
+**The Sha split is the one I checked against the plan myself**, because it is the case where a summary
+would have been easiest and most wrong: the ladder had a single umbrella `Sha` row, and the plan's own
+line 221 reads `Sha=H+Ssstateen+Shcounterenw+Shvstvala+Shtvala+Shvstvecd+Shvsatpa+Shgatpa` with the
+observation "仅宿主 Linux 或 host Sv39 不证明 Sha". The umbrella was replaced, not duplicated — the eight
+sub-items are now individually tracked, which is what the plan's requirement that no single Linux boot
+stand in for them actually needs. The Zba/Zbb/Zbs ownership was checked the same way (L215 `B（Zba/Zbb/Zbs）`,
+L243 `Zba/Zbb/Zbs、Zicond`, both I-093).
+
+**The advertisable set did not move, and that was the acceptance test.** Before and after: the same 18
+capabilities globally and the same set per profile (p0 six, p1 +A/C/Zaamo/Zalrsc/Zicbom/Zicbop, p2/p3
++Zve64d). `make check`, `check_coverage` and `check_capability_matrix` all exit 0. **Adding an obligation
+must never advertise anything** — it can only make the gap visible, which is precisely what it did: the
+ladder now has 33 `rva23_mandatory` and 16 `rva23_s64_mandatory` entries, all waiting on packages that are
+not delivered, instead of 13 and 1.

@@ -479,7 +479,397 @@
    "isa_string_token": null
   },
   {
-   "name": "Sha",
+   "name": "Zba",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "B subset: address generation (sh1add/sh2add/sh3add/slli.uw); RVA23U64 mandatory, I-093 scalar decode/execute slice",
+   "isa_string_token": "zba"
+  },
+  {
+   "name": "Zbb",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "B subset: basic bit manipulation (clz/ctz/cpop/min/max/andn/orn/rol/rori/rev8/zext.h/sext.b/h); RVA23U64 mandatory",
+   "isa_string_token": "zbb"
+  },
+  {
+   "name": "Zbs",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "B subset: single-bit ops (bset/bclr/binv/bext plus immediates); RVA23U64 mandatory",
+   "isa_string_token": "zbs"
+  },
+  {
+   "name": "Zihintpause",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "PAUSE hint; HINT semantics tracked separately from unsupported encodings; RVA23U64 mandatory",
+   "isa_string_token": "zihintpause"
+  },
+  {
+   "name": "Zihintntl",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Non-temporal locality hints; RVA23U64 mandatory",
+   "isa_string_token": "zihintntl"
+  },
+  {
+   "name": "Zcb",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Extra compressed loads/stores/bit ops implied by B; RVA23U64 mandatory",
+   "isa_string_token": "zcb"
+  },
+  {
+   "name": "Zfa",
+   "min_profile": "p2",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Scalar FP additions (fli/fminm/rounding-modifier forms); RVA23U64 mandatory, I-093 FP/PMU slice",
+   "isa_string_token": "zfa"
+  },
+  {
+   "name": "Zfhmin",
+   "min_profile": "p2",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Half-precision minimum (load/store/convert); RVA23U64 mandatory, I-093 FP/PMU slice",
+   "isa_string_token": "zfhmin"
+  },
+  {
+   "name": "Zawrs",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Wait-on-reservation-set (wrs.nto/wrs.sto); RVA23U64 mandatory",
+   "isa_string_token": "zawrs"
+  },
+  {
+   "name": "Zvfhmin",
+   "min_profile": "p2",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-082"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Vector FP16 minimum (load/store/convert); RVA23U64 mandatory, I-082 vector/DIEL slice",
+   "isa_string_token": "zvfhmin"
+  },
+  {
+   "name": "Zvbb",
+   "min_profile": "p2",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-082"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Vector basic bit manipulation; RVA23U64 mandatory, I-082 vector/DIEL slice",
+   "isa_string_token": "zvbb"
+  },
+  {
+   "name": "Ziccif",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-086"
+   ],
+   "spec_clause": "Main-memory attribute: naturally aligned 16/32-bit instruction fetch is single-copy atomic; PMA constraint, no -march token",
+   "isa_string_token": null
+  },
+  {
+   "name": "Ziccrse",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-086"
+   ],
+   "spec_clause": "Main-memory attribute: RsrvEventual for forward-progressing LR/SC; PMA constraint, no -march token",
+   "isa_string_token": null
+  },
+  {
+   "name": "Ziccamoa",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-086"
+   ],
+   "spec_clause": "Main-memory attribute: AMO atomicity on cacheable+coherent main memory; PMA constraint, no -march token",
+   "isa_string_token": null
+  },
+  {
+   "name": "Zicclsm",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-086"
+   ],
+   "spec_clause": "Main-memory attribute: misaligned load/store supported in main memory; PMA constraint, no -march token",
+   "isa_string_token": null
+  },
+  {
+   "name": "Za64rs",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-086"
+   ],
+   "spec_clause": "Main-memory attribute: reservation set <=64B, contiguous and naturally aligned; PMA constraint, no -march token",
+   "isa_string_token": null
+  },
+  {
+   "name": "Zic64b",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-086"
+   ],
+   "spec_clause": "Main-memory attribute: consistent 64B cache block; PMA constraint, no -march token",
+   "isa_string_token": null
+  },
+  {
+   "name": "Zicboz",
+   "min_profile": "p1",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-086"
+   ],
+   "spec_clause": "Cache block zero (CBO.ZERO); RVA23U64 mandatory, I-093 coherence/PMA slice",
+   "isa_string_token": "zicboz"
+  },
+  {
+   "name": "Supm",
+   "min_profile": "p3",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-094"
+   ],
+   "verify_tasks": [
+    "V-087"
+   ],
+   "spec_clause": "User-mode pointer masking, PMLEN selection incl. 0/7; RVA23U64/S64 mandatory",
+   "isa_string_token": "supm"
+  },
+  {
+   "name": "Ssnpm",
+   "min_profile": "p3",
+   "kind": "rva23_mandatory",
+   "impl_tasks": [
+    "I-094"
+   ],
+   "verify_tasks": [
+    "V-087"
+   ],
+   "spec_clause": "Supervisor-mode pointer masking, senvcfg.PME/henvcfg.PME, PMLEN=0/7; RVA23S64 mandatory",
+   "isa_string_token": "ssnpm"
+  },
+  {
+   "name": "Ss1p13",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-044"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Supervisor privilege spec v1.13 baseline; RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Svbare",
+   "min_profile": "p3",
+   "kind": "mmu",
+   "impl_tasks": [
+    "I-045"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "satp.MODE=Bare passthrough; RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Svade",
+   "min_profile": "p3",
+   "kind": "mmu",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "A/D fault on PTE access/store; Svadu is the optional update path and must not displace it",
+   "isa_string_token": null
+  },
+  {
+   "name": "Svpbmt",
+   "min_profile": "p3",
+   "kind": "mmu",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "PTE PBMT bits (NCIO/IO); RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Svinval",
+   "min_profile": "p3",
+   "kind": "mmu",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Fine-grained invalidation (sinval.vma/sfence.w.inval/sfence.inval.ir); RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Svnapot",
+   "min_profile": "p3",
+   "kind": "mmu",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "NAPOT PTE translation (64 KiB); RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Ssccptr",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-086"
+   ],
+   "spec_clause": "Page-table reads are cacheable and coherent; RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Sstvecd",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-044"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "stvec direct (MODE=0) trap vector; RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Sstvala",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-044"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "stval written for all address/access faults; RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Sscounterenw",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-044"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "scounteren WARL with nonzero counter-enable bits; RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Sstc",
    "min_profile": "p3",
    "kind": "rva23_s64_mandatory",
    "impl_tasks": [
@@ -488,7 +878,137 @@
    "verify_tasks": [
     "V-085"
    ],
-   "spec_clause": "Hypervisor extension: eight separately accepted sub-obligations, tracked per sub-item in I-092",
+   "spec_clause": "Supervisor timer compare (stimecmp/menvcfg.STCE); RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Sscofpmf",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "HPM overflow and privilege filtering (mhpmevent/mcountovf/scountovf); RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "Ssu64xl",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-044"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "UXL reports 64-bit U-mode; RVA23S64 mandatory",
+   "isa_string_token": null
+  },
+  {
+   "name": "H",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Sha sub-item: Hypervisor extension: two-stage translation, hstatus/hedeleg/hideleg/hgatp/hip/hvip, HS traps; I-093 VM/guest CSR slice",
+   "isa_string_token": null
+  },
+  {
+   "name": "Ssstateen",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Sha sub-item: State-enable CSRs (mstateen*/sstateen*) WARL and masking; I-093 VM/guest CSR slice",
+   "isa_string_token": null
+  },
+  {
+   "name": "Shcounterenw",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Sha sub-item: hcounteren WARL, nonzero bits writable, guest counter permission; I-093 VM/guest CSR slice",
+   "isa_string_token": null
+  },
+  {
+   "name": "Shvstvala",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Sha sub-item: vstval written for guest address/access faults; I-093 VM/guest CSR slice",
+   "isa_string_token": null
+  },
+  {
+   "name": "Shtvala",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Sha sub-item: htval written for guest two-stage translation faults; I-093 VM/guest CSR slice",
+   "isa_string_token": null
+  },
+  {
+   "name": "Shvstvecd",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Sha sub-item: Guest direct trap vector (vstvec.MODE=0); I-093 VM/guest CSR slice",
+   "isa_string_token": null
+  },
+  {
+   "name": "Shvsatpa",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Sha sub-item: vsatp supports the same modes as satp; I-093 VM/guest CSR slice",
+   "isa_string_token": null
+  },
+  {
+   "name": "Shgatpa",
+   "min_profile": "p3",
+   "kind": "rva23_s64_mandatory",
+   "impl_tasks": [
+    "I-093"
+   ],
+   "verify_tasks": [
+    "V-085"
+   ],
+   "spec_clause": "Sha sub-item: hgatp SvNNx4 for each supported mode and Bare; I-093 VM/guest CSR slice",
    "isa_string_token": null
   }
  ]
