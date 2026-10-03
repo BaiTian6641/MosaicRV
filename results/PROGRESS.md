@@ -3510,3 +3510,29 @@ corpus with identical retirement streams, and width 1 byte-identical to the pre-
 I registered the queue case myself (it was built but left out of the registry, which is the integration
 lead's file) and re-ran it: **PASS, 96984 checks over 2664 cycles**, across three instances covering
 `(DEPTH,PUSH_W)` = (8,1), (8,2) and (32,2). I-014 now claims it as evidence.
+
+---
+
+## 2026-10-02 — the p0 sweep after the insert restoration: one transient, one real defect
+
+Running all 91 p0-applicable cases after the second insert was restored: **89 PASS, 2 FAIL**. Both were
+worth distinguishing rather than lumping together:
+
+* **`reset.replay_determinism` — a transient, not a defect.** The sweep built it while a lane was
+  mid-edit, so the build failed. Re-run from a deleted build directory it **PASSES** (V-009). Recorded
+  because a build failure during a sweep is exactly the kind of thing that gets written down as a
+  regression when it is a race with an editor.
+* **`irq.replay_timeline` — a real defect, and the same shape as the one just fixed.** The interrupt is
+  taken **one instruction late**: `mepc=0x800001b0` where the model requires `0x800001ac`. The enabling
+  instruction is an ordinary CSR write (`csrs`/`csrw`), not a trap and not a redirect, so it is a normal
+  retirement — and with the insert restored it can occupy slot 0 while the next instruction occupies
+  slot 1 **in the same cycle**, letting that instruction retire past the boundary at which the
+  newly-enabled interrupt must be taken. The existing predicate's own comment explains why a *trap* needs
+  no lane-1 term ("`trap_decision` already asserts `rob_flush_pulse` in its own cycle"); that reasoning
+  never covered a CSR write, which is precisely why the gap was there.
+
+**This is the second lane-1 suppression gap the insert has exposed, and the second one was found by the
+sweep rather than by inspection.** The general lesson is worth keeping: the insert is a *multiplier on
+latent bugs*, because it lets two instructions reach the retirement boundary in one cycle, and every
+architectural rule that is enforced "between cycles" has to be re-checked for the boundary that now exists
+*inside* a cycle. The fix is with a lane, with the reproduction above as its starting point.
