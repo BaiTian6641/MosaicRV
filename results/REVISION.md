@@ -150,9 +150,14 @@ should treat "the test passes" as a weaker statement than it looks.
   not in the insert's identity. **The insert is held** (112 lines deleted) because it is a
   retirement-order correctness defect and cannot ship; the machine ships allocation-only, and V-013 is
   PASS in that configuration.
-* **`Zihpm` is advertised while its counters read zero.** The HPM CSRs exist and are readable, but nothing
-  drives them, so the advertisement currently rests on CSR existence rather than on a working mapping.
-  I-076 produced the schema and the events; the wiring is not done.
+* ~~**`Zihpm` is advertised while its counters read zero.**~~ **FIXED and verified by the integration lead.**
+  `hpmcounter3..7` now count the five demand events that already had a pulse and a PMU row, in the order
+  `config/pmu/p1.json` declares them; `hpmcounter8..31` remain read-only zero and are recorded as
+  unimplemented. Checked against the specification rather than assumed: Zihpm "comprises **up to** 29"
+  counters and an unimplemented one "may return a constant value", so a subset is what the extension is
+  defined to be. Observed: `pmu.zihpm_counts` **PASS** from a deleted build directory; two mutants exit 1
+  naming their first failure; `csr.precise_trap_mret` and `privilege.permission_matrix` still PASS, so the
+  read-only and privilege gates survived.
 * ~~**`decode.rv64im_reserved` did not build** after the vector widening took `decode_ctl_t` to 299 bits
   while the decoder testbench still broke out 143.~~ **Fixed**: the testbench now carries the whole
   299-bit struct and the driver's derived layout gained all **36** new fields (the privilege, FP and

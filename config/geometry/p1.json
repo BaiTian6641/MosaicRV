@@ -7,7 +7,9 @@
     "btb_entries": 128,
     "bpu_entries": 1024,
     "ras_entries": 16,
-    "target_quantum": 32
+    "target_quantum": 32,
+    "decode_width": 2,
+    "idec_queue_entries": 32
   },
   "rename": {
     "rename_width": 2,

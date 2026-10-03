@@ -1,12 +1,12 @@
 // ============================================================================
 // mosaic_dispatch -- the front of the machine (work package I-023).
 //
-// One decoded macro per cycle is allocated -- a rename group of one, a ROB
-// entry of one -- and then inserted into its cluster's issue queue when that
-// queue can take it. The two steps are decoupled, because the allocation is
+// One or two decoded macros per cycle are allocated -- a rename group, a ROB
+// entry each -- and then inserted into their cluster's issue queues when those
+// queues can take them. The two steps are decoupled, because the allocation is
 // irrevocable (rename's free list, the ROB occupancy and the descriptor store
-// all move) while the insert may have to wait for issue-queue space. The macro
-// waits in a small dispatch queue whose depth is argued below.
+// all move) while the insert may have to wait for issue-queue space. The macros
+// wait in a small dispatch queue whose depth is argued below.
 //
 // ------------------------------------------------------- two-wide allocation
 //
@@ -18,6 +18,15 @@
 // only when both decoded lanes are **cluster-class** macros (an ALU, branch,
 // MUL/DIV or FP macro, all of which enter a cluster's issue queue) and neither
 // is a control transfer.
+//
+// The same-cycle second **insert** ships. It was held for a time because it
+// exposed a retirement-order defect in `retire.width_and_order` (V-013); the
+// defect was not in this package -- it was the core's lane-1 suppression
+// predicate, which did not cover the system instructions that redirect (MRET,
+// SRET, SFENCE.VMA) -- and with that fixed the insert is restored here in full.
+// The root cause, the experiments that localised it and the negative control
+// that still catches a two-slot ordering break are in
+// results/reports/held-insert.md.
 //
 // What is deliberately one-wide, and why:
 //
@@ -128,7 +137,7 @@
 // the same head is re-offered next cycle. The ROB entry and the rename
 // allocation are not rolled back, so a macro waiting to insert can delay the
 // retirement of *itself and everything younger* -- never of anything older.
-// Depth 4 cannot deadlock: insertion is strictly in allocation order, so a
+// Depth 8 cannot deadlock: insertion is strictly in allocation order, so a
 // consumer is never in an issue queue before its producer. Every source of a
 // not-ready entry therefore names a producer that is either already inserted or
 // already written, and the induction bottoms out at the oldest queued macro,
@@ -175,12 +184,11 @@ localparam int unsigned DSP_QW     = (DSP_DEPTH <= 1) ? 1 : $clog2(DSP_DEPTH);
 // an assignment pattern (this project's RTL style forbids them).
 localparam int unsigned DSP_VEC_W  = $bits(mosaic_pkg::vec_payload_t);
 
-// The two-wide input interface is kept and the CSR/memory control bits of
-// `decode_ctl_t` are not read here: this package services ALU, branch and
-// MUL/DIV macros only, and the second lane cannot be allocated until
-// mosaic_rob offers a second allocation port (see the header). Both are stated
-// rather than silently narrowed, so the day the ROB widens, the interface is
-// already there.
+// The CSR/memory control bits of `decode_ctl_t` are not read here: this package
+// services ALU, branch and MUL/DIV macros only, and a memory or system macro
+// leaves through its own insert port (see the header). The two-wide decoded
+// input is read in full: lane 1 is allocated and renamed on the second
+// allocation port this package added to mosaic_rob.
 /* verilator lint_off UNUSEDSIGNAL */
 module mosaic_dispatch (
     input  logic                        clk,
@@ -202,8 +210,9 @@ module mosaic_dispatch (
     input  logic                        fab_dyn,
 
     // ------------------------------------------------------ decoded macros in
-    // Lane 0 is the older macro. Lane 1 is offered in the same cycle but is
-    // allocated on a later cycle, because the ROB has one allocation port.
+    // Lane 0 is the older macro. Lane 1 is offered in the same cycle and is
+    // allocated on the second allocation port in that same cycle when the pair
+    // is cluster-class (see the header).
     input  logic [1:0]                  dec_valid,
     input  mosaic_pkg::decode_ctl_t     dec_ctl0,
     input  mosaic_pkg::decode_ctl_t     dec_ctl1,
@@ -709,7 +718,15 @@ module mosaic_dispatch (
   /* verilator lint_off UNUSEDSIGNAL */
   disp_ent_t            head1;
   /* verilator lint_on UNUSEDSIGNAL */
-  logic                 head1_is_mem, head1_is_sys, head1_is_ctrl;
+  logic                 head1_is_mem, head1_is_sys;
+`ifdef MOSAIC_DISPATCH_MUTANT_H1_NO_CTRL
+  // Only the H1_NO_CTRL diagnostic reads this. A lane-1 entry can never be a
+  // control transfer -- `l1_eligible`, and so `wide_pair`, excludes one -- so
+  // the shipping lane-1 guard has no control-class term and this signal would
+  // be unused (and a lint error) if it were declared unconditionally. See the
+  // note at `h1_ins_ok` for why the guard is not needed in shipping.
+  logic                 head1_is_ctrl;
+`endif
   logic                 head1_fire;
   logic                 h1_need_s1, h1_need_s2;
   logic [DSP_QW-1:0]    push_at1;
@@ -1780,7 +1797,9 @@ module mosaic_dispatch (
   assign head1_is_mem = (head1.meta.class_ == mosaic_uop_pkg::UOP_LOAD) ||
                         (head1.meta.class_ == mosaic_uop_pkg::UOP_STORE);
   assign head1_is_sys = head1.sys || head1.vec;
+`ifdef MOSAIC_DISPATCH_MUTANT_H1_NO_CTRL
   assign head1_is_ctrl = (head1.meta.class_ == mosaic_uop_pkg::UOP_BRANCH);
+`endif
   assign ins_ready1   = head1.cluster ? c1_ins_ready : c0_ins_ready;
   // Lane 1 fires only when lane 0 fires in the same cycle (the queue pops in
   // order), it is a cluster macro, its two sources are known, its own cluster's
@@ -2062,10 +2081,9 @@ module mosaic_dispatch (
     if (rst) begin
       alloc_ctr        <= 32'd0;
       alloc2_ctr       <= 32'd0;
-      // `pair_ctr` is reset and read out but never incremented: its increment
-      // counted the same-cycle second insert, which is held (see the header and
-      // results/reports/held-insert.md). It is structurally zero, not a
-      // measurement of a working pair path.
+      // `pair_ctr` counts the cycles in which two macros left the dispatch
+      // queue together -- the same-cycle second insert. It is what makes
+      // "two-wide" a measurement rather than a claim.
       pair_ctr         <= 32'd0;
       occ_sum          <= 32'd0;
       pair_offer_ctr   <= 32'd0;
@@ -2118,8 +2136,6 @@ module mosaic_dispatch (
 
   assign o_alloc_ctr       = alloc_ctr;
   assign o_alloc2_ctr      = alloc2_ctr;
-  // Read out for the performance harness, but structurally zero while the
-  // same-cycle insert is held (see the reset block's note).
   assign o_pair_ctr        = pair_ctr;
   assign o_occ_sum         = occ_sum;
   assign o_pair_offer_ctr  = pair_offer_ctr;

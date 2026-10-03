@@ -2,7 +2,7 @@
   "schema_version": 1,
   "case": "csr.rule_ledger",
   "verdict": "PASS",
-  "detail": "rules=86 examples=172 checks=4 comparisons=7490 cycles=3465 retires=913 traps=22 seed=1",
+  "detail": "rules=86 examples=172 checks=4 comparisons=7480 cycles=3460 retires=913 traps=22 seed=1",
   "seed": 1,
   "max_cycles": 4000000,
   "checks": 5,
@@ -10,6 +10,6 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T03:05:49Z",
+  "timestamp": "2026-10-03T05:19:16Z",
   "first_mismatch": ""
 }

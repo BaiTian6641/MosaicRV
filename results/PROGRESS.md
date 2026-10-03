@@ -3381,3 +3381,42 @@ machines.
 read run logs (`run_pmu_controls.py`, `run_zihpm_controls.py`) search for expected first-failure *text*
 rather than the header's shape, so neither is affected — checked before the change, not after. Verified:
 `run_unit.py --profile p0 --case csr.precise_trap_mret` writes `# profile p0` and still PASSes.
+
+---
+
+## 2026-10-02 — Zihpm: from a zero shadow to five real counters, verified against the spec
+
+**The defect was real and the advertisement was defensible — both halves had to be checked separately.**
+
+What was wrong: every HPM CSR read back zero while Zihpm appeared in the ISA string, so the machine
+advertised a capability whose CSRs existed and whose counters counted nothing.
+
+What the lane did: `hpmcounter3..7` are now driven by the five demand events that already had both a pulse
+in `mosaic_core.sv` and a declared row in `config/pmu/p1.json`, assigned in the config's own declaration
+order — a documented tie-breaker, so the mapping is reproducible from the contract rather than chosen for
+convenience. `hpmcounter8..31` stay read-only zero and are now **explicitly recorded as unimplemented** in
+the PMU config rather than left as an unremarked default.
+
+**I checked the spec claim rather than accepting it**, because it gates an advertisement. RISC-V's
+Zihpm text (ratified counters chapter, read 2026-10-02) says the extension "comprises **up to** 29
+additional unprivileged 64-bit hardware performance counters, `hpmcounter3`-`hpmcounter31`", and that
+"accessing an unimplemented counter may cause an illegal-instruction exception **or may return a constant
+value**". So a subset of implemented counters is what the extension is *defined* to be, and a constant
+read for the rest is one of the two behaviours the spec names. **The lane's reasoning is spec-backed, not
+convenient** — and the part that was genuinely dishonest, counters that appear to count and never do, is
+gone for the five that now do.
+
+| what I ran | observed |
+|---|---|
+| `rm -rf build/p1/unit/pmu.zihpm_counts && run_unit.py --profile p1 --case pmu.zihpm_counts` | **PASS**, task I-076, from a deleted build directory |
+| `tools/run_zihpm_controls.py --profile p1` | **all 2 controls failed as required**: `MOSAIC_CSR_MUTANT_HPM_NO_COUNT` exits 1 naming `hpmcounter3 (L1D hit) delta 0 == hand 1`, hash `09dfb1a0…` ≠ shipping; `MOSAIC_PMU_MUTANT_HPM_UNWIRED` likewise |
+| `run_unit.py --profile p0 --case csr.precise_trap_mret` | **PASS** — the read-only and privilege gates survived |
+| `run_unit.py --profile p0 --case privilege.permission_matrix` | **PASS** — `mcounteren`/`scounteren` gating survived |
+
+The hand-derivable deltas are what make the case worth trusting: `ld` a cold line (miss + refill), `ld` it
+again (hit), no eviction (writeback 0), plus the I-cache miss — so hpm3 0→1, hpm4 0→1, hpm5 0→1, hpm6
+0→0, hpm7 1→2, hpm8 0→0. The deltas are independent of fetch counts, which is the property that makes
+them checkable by hand rather than merely recorded.
+
+**Recorded**: `pmu.zihpm_counts` is I-076's evidence now, so its `pending` marker came off and the ledger's
+I-076 entry carries the case, both commands and the numbers observed here.

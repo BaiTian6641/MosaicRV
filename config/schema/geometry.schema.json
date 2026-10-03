@@ -33,13 +33,13 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 16,
-          "description": "Declared, not yet consumed by the RTL (docs/scalability-plan.md S-1). The decoder (mosaic_decoder) produces one control word per cycle today, so an absent key means a decode width of 1, the RTL's literal -- not zero. When present it must be >= 1 and >= rename.rename_width: you cannot rename what you cannot decode, and a rename wider than the decode leaves its ports permanently starved."
+          "description": "Consumed by the RTL (docs/scalability-plan.md S-1): the front end assembles up to this many instructions into a group, decodes each in its own lane (rtl/core/mosaic_core.sv, generate block `g_dec`), and pushes the group into the decoded-instruction queue in one cycle. An absent key means a decode width of 1 -- the historical literal, not zero. When present it must be >= 1 and >= rename.rename_width: you cannot rename what you cannot decode, and a rename wider than the decode leaves its ports permanently starved."
         },
         "idec_queue_entries": {
           "type": "integer",
           "minimum": 2,
           "maximum": 64,
-          "description": "Declared, not yet consumed by the RTL (docs/scalability-plan.md S-2). The decoded-instruction queue (mosaic_idec_queue) depth is the literal 8 in mosaic_core.sv today, so an absent key means depth 8 -- the RTL's literal, not zero. No cross-field constraint names it yet; it is declared here so S-2 has one place to look."
+          "description": "Consumed by the RTL (docs/scalability-plan.md S-2): the decoded-instruction queue's depth is this value (rtl/core/mosaic_idec_queue.sv, parameter DEPTH), not the literal 8 that used to sit in mosaic_core.sv. An absent key means depth 8 -- the historical literal, not zero. A geometry must keep it >= frontend.decode_width, because a group is pushed whole or refused whole and a queue too shallow to hold one group could never accept one."
         }
       }
     },

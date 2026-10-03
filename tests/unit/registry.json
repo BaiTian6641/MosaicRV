@@ -2094,7 +2094,6 @@
   },
   "pmu.zihpm_counts": {
    "task": "I-076",
-   "pending": true,
    "profiles": [
     "p1"
    ],

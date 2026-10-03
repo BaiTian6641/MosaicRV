@@ -49,6 +49,15 @@ MUTANTS = [
         "delta read-back must catch it",
         "hpmcounter3 (L1D hit) delta",
     ),
+    (
+        "MOSAIC_CSR_MUTANT_HPM_NO_COUNT",
+        "rtl",
+        "rtl/core/mosaic_csr.sv",
+        "the CSR file's own increment is dropped, so the counters stay at their "
+        "reset value even though the core presents the event pulses -- the same "
+        "failure one stage later",
+        "hpmcounter3 (L1D hit) delta",
+    ),
 ]
 
 

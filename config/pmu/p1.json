@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "profile": "p1",
-  "source": "docs/implementation-plan.md#I-076 (PMU and event consistency) mapped onto rtl/core/mosaic_core.sv's observation points; measured by tests/unit/registry.json case pmu.trace_accounting. Widths are the RTL port widths; the p1 build's cache geometry (64 B line, 32 sets, 4 ways) is what the MPKI hand count uses.",
-  "comment": "CSR-visible rows are architectural and an ISA reference can reproduce them. Every other row is implementation observability: it is debug-only, not readable through a CSR, and no ISA reference produces it. The case prints this same classification so a debug counter is never listed among architectural evidence.",
+  "source": "docs/implementation-plan.md#I-076 (PMU and event consistency) mapped onto rtl/core/mosaic_core.sv's observation points; measured by tests/unit/registry.json cases pmu.trace_accounting (debug counters) and pmu.zihpm_counts (the CSR-visible Zihpm counters). Widths are the RTL port widths; the p1 build's cache geometry (64 B line, 32 sets, 4 ways) is what the MPKI hand count uses.",
+  "comment": "CSR-visible rows are architectural in the sense that a program reads them through a CSR; a row whose reference_comparable is false is still implementation observability (a cache event an ISA reference cannot reproduce). The Zihpm mapping is the csr field of the five demand-event rows: hpmcounter3..7 count them in this file's declaration order. Every remaining hpmcounter (8..31) is unimplemented and reads the ISA's read-only zero shadow, which is why those rows are absent.",
   "counters": [
     {
       "name": "minstret",
@@ -57,8 +57,8 @@
       "description": "The Zicntr time counter, sourced from the platform's mtime input rather than from a core counter."
     },
     {
-      "name": "zihpm_counter_shadow",
-      "event": "none -- reads back zero",
+      "name": "zihpm_counters",
+      "event": "the demand event wired to each implemented hpmcounter (see the event rows' `csr` field)",
       "width_bits": 64,
       "scope": "per-hart",
       "unit": "events",
@@ -66,8 +66,8 @@
       "csr": "0xc03",
       "reference_comparable": false,
       "rtl_port": "none",
-      "reconciled_by": "the case asserts the Zihpm range decodes but is not a mapping of these event counters",
-      "description": "Zihpm is advertised (hpmcounter3..31 at 0xc03..0xc1f decode as implemented), but this build answers read-only zero. It is a discoverable shadow, not the event counters below."
+      "reconciled_by": "CASE=pmu.zihpm_counts reads hpmcounter3..7 before and after a controlled load region and requires each delta to equal its hand count, and hpmcounter8 (unimplemented) to stay zero",
+      "description": "Zihpm is advertised and now implemented: hpmcounter3..7 are real CSR-visible counters fed by the demand events this mapping declares (hpmcounter3 = L1D hit, 4 = L1D miss, 5 = L1D refill, 6 = L1D writeback, 7 = L1I fetch miss). The counter number is the declaration order of those five events in this file. hpmcounter8..31 have no event source in this core and remain the ISA's read-only zero shadow; they are not claimed as counters. This build implements no mhpmevent, so the mapping is hardwired, not software-selected."
     },
     {
       "name": "retired_instructions_debug",
@@ -147,11 +147,12 @@
       "width_bits": 32,
       "scope": "per-core",
       "unit": "requests",
-      "csr_visible": false,
+      "csr_visible": true,
+      "csr": "0xc03",
       "reference_comparable": false,
       "rtl_port": "o_pmu_dcache_hit_ctr",
-      "reconciled_by": "cache_on: == hand (7); hit + miss == txn",
-      "description": "The hit half of the data-cache request decomposition."
+      "reconciled_by": "cache_on: == hand (7); hit + miss == txn; CASE=pmu.zihpm_counts reads hpmcounter3's delta == 1 over one hit",
+      "description": "The hit half of the data-cache request decomposition. CSR-visible as hpmcounter3 (0xc03); the same event feeds the debug port."
     },
     {
       "name": "dcache_miss",
@@ -159,11 +160,12 @@
       "width_bits": 32,
       "scope": "per-core",
       "unit": "requests",
-      "csr_visible": false,
+      "csr_visible": true,
+      "csr": "0xc04",
       "reference_comparable": false,
       "rtl_port": "o_pmu_dcache_miss_ctr",
-      "reconciled_by": "cache_on: == hand distinct cold lines (3); MPKI numerator",
-      "description": "The miss half of the data-cache request decomposition; MPKI = this / retired * 1000 = 62.50."
+      "reconciled_by": "cache_on: == hand distinct cold lines (3); MPKI numerator; CASE=pmu.zihpm_counts reads hpmcounter4's delta == 1 over one cold miss",
+      "description": "The miss half of the data-cache request decomposition; MPKI = this / retired * 1000 = 62.50. CSR-visible as hpmcounter4 (0xc04)."
     },
     {
       "name": "dcache_refill",
@@ -171,11 +173,12 @@
       "width_bits": 32,
       "scope": "per-core",
       "unit": "lines",
-      "csr_visible": false,
+      "csr_visible": true,
+      "csr": "0xc05",
       "reference_comparable": false,
       "rtl_port": "o_pmu_dcache_refill_ctr",
-      "reconciled_by": "cache_on: refill == miss (a demand miss starts one fill)",
-      "description": "Line fills requested from memory for demand accesses."
+      "reconciled_by": "cache_on: refill == miss (a demand miss starts one fill); CASE=pmu.zihpm_counts reads hpmcounter5's delta == 1 over one fill",
+      "description": "Line fills requested from memory for demand accesses. CSR-visible as hpmcounter5 (0xc05)."
     },
     {
       "name": "dcache_writeback",
@@ -183,11 +186,12 @@
       "width_bits": 32,
       "scope": "per-core",
       "unit": "lines",
-      "csr_visible": false,
+      "csr_visible": true,
+      "csr": "0xc06",
       "reference_comparable": false,
       "rtl_port": "o_pmu_dcache_wb_ctr",
-      "reconciled_by": "cache_on: == hand dirty lines flushed (2: DATA_B and TOHOST)",
-      "description": "Dirty lines written back; the FENCE.I before the park flushes them."
+      "reconciled_by": "cache_on: == hand dirty lines flushed (2: DATA_B and TOHOST); CASE=pmu.zihpm_counts reads hpmcounter6's delta == 0 when no line is evicted",
+      "description": "Dirty lines written back; the FENCE.I before the park flushes them. CSR-visible as hpmcounter6 (0xc06)."
     },
     {
       "name": "icache_miss",
@@ -195,11 +199,12 @@
       "width_bits": 32,
       "scope": "per-core",
       "unit": "requests",
-      "csr_visible": false,
+      "csr_visible": true,
+      "csr": "0xc07",
       "reference_comparable": false,
       "rtl_port": "o_pmu_icache_miss_ctr",
-      "reconciled_by": "reported; the instruction side of MPKI",
-      "description": "Instruction-side misses, a separate observation point from the LSU's."
+      "reconciled_by": "reported; the instruction side of MPKI; CASE=pmu.zihpm_counts requires hpmcounter7's baseline > 0 and non-decreasing",
+      "description": "Instruction-side misses, a separate observation point from the LSU's. CSR-visible as hpmcounter7 (0xc07)."
     },
     {
       "name": "wb_writes",
@@ -482,7 +487,7 @@
     "Remote/coherence link traffic: the p0/p1 single-hart core has no remote link endpoint, so the card's remote-traffic item is mapped to o_fab_grant_ctr (local cross-cluster steering) and said so; the true remote/coherence counters belong to the I-029/I-030 fabric, not to this case.",
     "Vector IPC versus scalar IPC as a speed judgement (the card's first named anti-pattern): this case counts retired work and cache events, never compares IPC; performance comparison is I-077/I-084.",
     "Toggle counts presented as measured power (the card's second named anti-pattern): no switching-activity counter is exported, and none is reported as power.",
-    "Zihpm as a mapping of these events: the profile decodes hpmcounter3..31 but this build reads them as zero, so the event counters above are not architectural and are not presented as such.",
+    "Zihpm counters 8..31 are unimplemented: hpmcounter3..7 count the five demand events this mapping declares (see their csr field), but hpmcounter8..31 have no event source in this single-hart core and read the ISA's read-only zero shadow. They are recorded here as unimplemented, not as counters; the ISA string's Zihpm advertises the CSR block, not a count for every hpmcounter.",
     "FP event counters (o_fp_issue/commit/flags/merge) and the full vector element/chain counters: present as ports and not exercised by the p1 scalar program of this case.",
     "The p0 cacheless build's cache counters: p0 claims no cache, so the case runs on p1 and the cache-phase numbers are p1's geometry."
   ]

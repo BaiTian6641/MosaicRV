@@ -2344,13 +2344,20 @@ module mosaic_core #(
   assign grp_take        = grp_in_valid && grp_can_accept;
   assign grp_prov_cnt = grp_cnt_q + (grp_take ? CORE_GRP_CNT_W'(1)
                                               : CORE_GRP_CNT_W'(0));
-  // The group closes -- is presented and pushed -- when it is full, or when no
-  // further delivery is available to extend it this cycle. Closing on an absent
-  // delivery is what keeps a short group (the program's tail, a stream with a
-  // bubble) from being held for ever, and it is why a partial group is presented
-  // rather than dropped.
+  // The group closes -- is presented and pushed -- when it is full, when no
+  // delivery is available to extend it this cycle, or when no delivery can
+  // arrive *next* cycle either.
+  //
+  // The last term is what keeps the wider group from costing latency. The fetch
+  // unit's output register can only hold a delivery that a live response loaded
+  // into it at this edge (`o_rsp_live`), so if no live response is being accepted
+  // this cycle the register will be empty next cycle and holding a partial group
+  // would buy nothing but a cycle of delay. Closing on it means a group is
+  // batched exactly when the fetch stream can actually feed it back to back, and
+  // a lone delivery is pushed in the cycle it arrives -- which is what width 1
+  // does unconditionally, so width 1 is unchanged.
   assign grp_close     = (grp_prov_cnt == CORE_GRP_CNT_W'(CORE_DECODE_W)) ||
-                         !grp_in_valid;
+                         !grp_in_valid || !fetch_rsp_live;
   assign grp_push      = (grp_prov_cnt != CORE_GRP_CNT_W'(0)) && grp_close &&
                          !dbuf_hold && !dbuf_purge;
   assign grp_push_fire = grp_push && dbuf_room;
