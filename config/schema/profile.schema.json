@@ -54,8 +54,8 @@
       "required": ["instruction_fetch", "load", "store", "atomic"],
       "properties": {
         "instruction_fetch": { "type": "string", "enum": ["trap", "emulate"] },
-        "load": { "type": "string", "enum": ["trap", "emulate"] },
-        "store": { "type": "string", "enum": ["trap", "emulate"] },
+        "load": { "type": "string", "enum": ["trap", "emulate", "support"] },
+        "store": { "type": "string", "enum": ["trap", "emulate", "support"] },
         "atomic": { "type": "string", "enum": ["trap", "raise_misaligned_fault"] }
       }
     },

@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T11:06:05Z",
+  "timestamp": "2026-10-03T11:12:27Z",
   "first_mismatch": "fetch.xlate.invalidate: expected SFENCE.VMA invalidates the I-TLB, got after SFENCE.VMA the remapped entry fetch should read PA 0x000000008000a000 and store 0x00000000c0de0002; observed magic=- over 206 trap(s)",
   "failed_checks": ["an SFENCE.VMA invalidates the instruction TLB (a remapped code VA is refetched)"]
 }
