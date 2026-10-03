@@ -6,8 +6,8 @@ where something is unknown it says so.
 
 ```
 python3 tools/check_coverage.py --verbose   -> 239 packages (98 I / 90 V / 51 H), 85 delivered,
-                                               74 ladder capabilities, 18 advertisable
-python3 tools/check_records.py              -> 85 delivered packages, 106 registered cases,
+                                               74 ladder capabilities, 16 advertisable
+python3 tools/check_records.py              -> 85 delivered packages, 126 registered cases,
                                                every claimed case exists and belongs to its package
 python3 tools/lint_rtl.py --profile p0..p3  -> 65/65 source files clean, all four profiles
 
