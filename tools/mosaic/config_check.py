@@ -1197,11 +1197,46 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             % (lsu["sq_entries"], lsu["units"]),
         )
 
+    # The load/store unit count is a configuration key, but it is not a knob the
+    # machine can turn: mosaic_core.sv instantiates exactly one memory endpoint
+    # (mosaic_lsu_endpoint u_lsu) with one load queue and one store queue behind
+    # it, and MOSAIC_LSU_UNITS reaches the RTL only as mosaic_result_fifo's
+    # producer count. A count above 1 would make the result FIFO expect results
+    # from load/store units that do not exist -- bookkeeping sized for hardware
+    # the core does not build. So 1 is the only count either gate accepts, and it
+    # is named here as well as by the schema enum, so the two gates agree.
+    if lsu["units"] > 1:
+        bundle.fail(
+            "geometry",
+            "lsu.units=%d exceeds the 1 memory endpoint mosaic_core.sv instantiates "
+            "(mosaic_lsu_endpoint u_lsu, with one load queue and one store queue); "
+            "MOSAIC_LSU_UNITS only sizes mosaic_result_fifo's producer count, so a "
+            "second load/store unit would be scheduled against hardware that does not "
+            "exist" % lsu["units"],
+        )
+
     if fabric["clusters"] < 1:
         bundle.fail(
             "geometry",
             "fabric.clusters=%d is zero; there is no issue fabric to schedule onto"
             % fabric["clusters"],
+        )
+    # The cluster count is a configuration key, but the core instantiates exactly
+    # two clusters as fixed instances (u_c0 and u_c1), and MOSAIC_CLUSTERS reaches
+    # the RTL only as the redirect arbiter's per-cluster port set and
+    # mosaic_lease_alloc's port/result-bookkeeping sizes. A different count would
+    # size those for a fabric the core does not build: one cluster leaves the
+    # arbiter a port no cluster drives, and more than two leaves clusters with no
+    # instance. So 2 is the only count either gate accepts, and it is named here
+    # as well as by the schema enum.
+    if fabric["clusters"] != 2:
+        bundle.fail(
+            "geometry",
+            "fabric.clusters=%d but mosaic_core.sv instantiates exactly 2 clusters "
+            "(u_c0 and u_c1); MOSAIC_CLUSTERS sizes the redirect arbiter's per-cluster "
+            "ports and the lease allocator's bookkeeping, not the cluster hardware, so "
+            "a fabric sized for %d clusters would be scheduled onto the 2 the core "
+            "builds" % (fabric["clusters"], fabric["clusters"]),
         )
     if fabric["alu_per_cluster"] < 1 and fabric["mul_div_units"] < 1:
         bundle.fail(
@@ -1209,6 +1244,33 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             "fabric.alu_per_cluster=%d and fabric.mul_div_units=%d are both zero; a fabric "
             "with no integer execution unit can never issue or complete a uop"
             % (fabric["alu_per_cluster"], fabric["mul_div_units"]),
+        )
+    # The per-cluster ALU count and the shared MUL/DIV count are configuration
+    # keys, but neither names hardware the machine can add: mosaic_cluster.sv
+    # instantiates exactly one mosaic_alu (u_alu) behind a single grant port, and
+    # mosaic_core.sv exactly one mosaic_muldiv (u_muldiv) with one latched result
+    # identity. MOSAIC_ALU_PER_CLUSTER and MOSAIC_MULDIV_UNITS reach the RTL only
+    # as mosaic_lease_alloc's pool sizes and mosaic_result_fifo's producer counts.
+    # A count above 1 would size that bookkeeping for execution units the fabric
+    # does not instantiate, so 1 is the only count either gate accepts for each.
+    if fabric["alu_per_cluster"] > 1:
+        bundle.fail(
+            "geometry",
+            "fabric.alu_per_cluster=%d exceeds the 1 integer ALU mosaic_cluster.sv "
+            "instantiates per cluster (u_alu); MOSAIC_ALU_PER_CLUSTER sizes the lease "
+            "allocator's ALU bookkeeping and the result FIFO's producer count, so a "
+            "count of %d would size those for ALUs the cluster does not instantiate and "
+            "has no second issue port to feed"
+            % (fabric["alu_per_cluster"], fabric["alu_per_cluster"]),
+        )
+    if fabric["mul_div_units"] > 1:
+        bundle.fail(
+            "geometry",
+            "fabric.mul_div_units=%d exceeds the 1 shared MUL/DIV unit mosaic_core.sv "
+            "instantiates (u_muldiv); MOSAIC_MULDIV_UNITS sizes the lease allocator's "
+            "request ports and the result FIFO's producer count, but the unit has one "
+            "request port and one latched result identity, so a second unit has no "
+            "request source and no result path" % fabric["mul_div_units"],
         )
 
     if geometry.get("caches"):

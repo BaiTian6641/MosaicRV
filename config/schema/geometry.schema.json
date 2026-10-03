@@ -90,10 +90,22 @@
       "additionalProperties": false,
       "required": ["clusters", "iq_entries_per_cluster", "alu_per_cluster", "mul_div_units", "result_fifo_per_cluster", "remote_link_latency"],
       "properties": {
-        "clusters": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "clusters": {
+          "type": "integer",
+          "enum": [2],
+          "description": "Issue clusters, consumed by the RTL: mosaic_core.sv instantiates exactly two (u_c0 and u_c1) as fixed instances. MOSAIC_CLUSTERS sizes the redirect arbiter's per-cluster port set (mosaic_redirect_arb.sv) and mosaic_lease_alloc's port and result-buffer bookkeeping (mosaic_lease_alloc.sv), not the cluster hardware -- so any value other than 2 sizes a fabric the core does not build. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
+        },
         "iq_entries_per_cluster": { "type": "integer", "minimum": 2, "maximum": 64 },
-        "alu_per_cluster": { "type": "integer", "minimum": 1, "maximum": 4 },
-        "mul_div_units": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "alu_per_cluster": {
+          "type": "integer",
+          "enum": [1],
+          "description": "Integer ALUs per cluster, consumed by the RTL: mosaic_cluster.sv instantiates exactly one mosaic_alu per cluster (u_alu) and its issue queue offers one macro per cycle on a single grant port. MOSAIC_ALU_PER_CLUSTER only sizes bookkeeping -- mosaic_lease_alloc.sv and mosaic_result_fifo.sv -- so a count above 1 would size the lease allocator and the result FIFO for ALUs the cluster does not instantiate. The schema enum is exactly the implemented set; mosaic_cluster.sv refuses any other value at elaboration and config_check names it again."
+        },
+        "mul_div_units": {
+          "type": "integer",
+          "enum": [1],
+          "description": "Shared MUL/DIV units across the fabric, consumed by the RTL: mosaic_core.sv instantiates exactly one mosaic_muldiv (u_muldiv), reached through cluster 0's single grant port with one latched result identity. MOSAIC_MULDIV_UNITS only sizes bookkeeping -- mosaic_lease_alloc.sv and mosaic_result_fifo.sv -- so a second unit has no request source and no result path. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
+        },
         "result_fifo_per_cluster": { "type": "integer", "minimum": 1, "maximum": 16 },
         "fp_units": {
           "type": "integer",
@@ -118,7 +130,11 @@
       "additionalProperties": false,
       "required": ["units", "lq_entries", "sq_entries"],
       "properties": {
-        "units": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "units": {
+          "type": "integer",
+          "enum": [1],
+          "description": "Load/store units, consumed by the RTL: mosaic_core.sv instantiates exactly one memory endpoint (mosaic_lsu_endpoint u_lsu) with one load queue and one store queue behind it. MOSAIC_LSU_UNITS only sizes mosaic_result_fifo's producer count (mosaic_result_fifo.sv), so a second unit would be scheduled against hardware that does not exist. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
+        },
         "lq_entries": { "type": "integer", "minimum": 2, "maximum": 128 },
         "sq_entries": { "type": "integer", "minimum": 2, "maximum": 128 }
       }

@@ -532,6 +532,44 @@ class NegativeControls(object):
             ("fabric.vec_units", "second engine could not be fed"),
         )
 
+        # The four fabric hardware counts are caps now, not ranges.
+        # mosaic_core.sv instantiates exactly two clusters, exactly one shared
+        # MUL/DIV unit and exactly one memory endpoint; mosaic_cluster.sv
+        # instantiates exactly one ALU per cluster. The generated
+        # MOSAIC_CLUSTERS / MOSAIC_ALU_PER_CLUSTER / MOSAIC_MULDIV_UNITS /
+        # MOSAIC_LSU_UNITS reach the RTL only as mosaic_redirect_arb's port set
+        # and mosaic_lease_alloc's / mosaic_result_fifo's bookkeeping, so a wider
+        # count would size that bookkeeping for hardware the core does not build.
+        # Each control mutates one axis to a value wider (or narrower, for the
+        # clusters) than the RTL implements and requires the rejection to name
+        # both the key and the structural reason -- the schema enum and the
+        # semantic rule must agree on the same set.
+        self.case(
+            "cluster count beyond the two the core instantiates",
+            self.patch_geometry(lambda d: d["fabric"].update({"clusters": 4})),
+            ("fabric.clusters", "exactly 2 clusters"),
+        )
+        self.case(
+            "cluster count below the two the core instantiates",
+            self.patch_geometry(lambda d: d["fabric"].update({"clusters": 1})),
+            ("fabric.clusters", "exactly 2 clusters"),
+        )
+        self.case(
+            "ALU count beyond the single ALU per cluster",
+            self.patch_geometry(lambda d: d["fabric"].update({"alu_per_cluster": 2})),
+            ("fabric.alu_per_cluster", "no second issue port"),
+        )
+        self.case(
+            "MUL/DIV count beyond the single shared unit",
+            self.patch_geometry(lambda d: d["fabric"].update({"mul_div_units": 2})),
+            ("fabric.mul_div_units", "no request source and no result path"),
+        )
+        self.case(
+            "load/store unit count beyond the single memory endpoint",
+            self.patch_geometry(lambda d: d["lsu"].update({"units": 2})),
+            ("lsu.units", "scheduled against hardware that does not exist"),
+        )
+
         # The cache rules only apply to a geometry that declares caches; p0
         # deliberately has none, and mutating a block that is not there would be
         # a control that passes for the wrong reason.

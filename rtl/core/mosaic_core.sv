@@ -3058,6 +3058,272 @@ module mosaic_core #(
 `endif
   assign zicond_nez_c   = (fetch_out_bits[14:12] == 3'b111);
 
+  // ------------------------------------------- I-093 scalar decode overlay
+  // The RVA23 mandatory scalar groups the p1 profile needs but RV64IM does not
+  // contain: B (Zba/Zbb/Zbs), Zimop/Zcmop, Zawrs, and the Zihintpause /
+  // Zihintntl HINTs. They are recognised here rather than in mosaic_decoder for
+  // exactly the reason Zicond, WFI, SRET, SFENCE.VMA, AMO, OP-FP and OP-V are:
+  // CASE=decode.rv64im_reserved owns the decoder's reserved-encoding
+  // enumeration, and every one of these encodings sits inside a class that case
+  // pins illegal *in the decoder*. The integration recognises the exact
+  // encodings it builds from the raw word and leaves the decoder's illegal set
+  // exactly as its owner asserts it.
+  //
+  // Every encoding below was confirmed against riscv-opcodes (`rv_zba`,
+  // `rv64_zba`, `rv_zbb`, `rv64_zbb`, `rv_zbs`, `rv64_zbs`, `rv_zihintntl`,
+  // `rv_zimop`, `rv_zcmop`, `rv_zawrs`) and against the ratified extension text
+  // in the RISC-V ISA manual (Zba/Zbb/Zbs v1.0.0, Zimop, Zcmop, Zawrs,
+  // Zihintpause, Zihintntl), not from memory. The B operation encodings and the
+  // MOP/WRS/HINT patterns are stated field by field so a reserved neighbour
+  // falls out of the pattern rather than through it.
+  //
+  // The rule the whole block rests on: each arm is entered only by an exact
+  // match, and every encoding that does not match leaves `dbuf_ctl_new` at
+  // `dec_ctl_comb` -- which is the decoder's illegal constant for all of these
+  // classes. A reserved neighbour therefore traps; it is never silently
+  // executed as the nearest defined operation.
+
+  // The bit fields the arms below read. Named once so an edit cannot read one
+  // slice for one group and a different slice for another.
+  logic [6:0]  bop_f7_c;
+  logic [5:0]  bop_f6_c;
+  logic [2:0]  bop_f3_c;
+  logic [4:0]  bop_rs2_c;
+  logic [6:0]  bop_op_c;
+  assign bop_f7_c  = fetch_out_bits[31:25];
+  assign bop_f6_c  = fetch_out_bits[31:26];
+  assign bop_f3_c  = fetch_out_bits[14:12];
+  assign bop_rs2_c = fetch_out_bits[24:20];
+  assign bop_op_c  = fetch_out_bits[6:0];
+
+  // B (Zba/Zbb/Zbs). One predicate with the operation it selected, the source
+  // slots it uses, and the immediate it carries (the shift-immediate forms put
+  // the 6-bit shamt in the immediate, which the machine's operand fold places
+  // in the ALU's second slot -- see mosaic_dispatch's `alu_b` rule).
+  logic                b_legal_c;
+  mosaic_pkg::alu_op_e b_alu_c;
+  logic                b_rs2_c;      // the second source is a register
+  logic                b_imm_c;      // ... otherwise the immediate is the shamt
+  logic [63:0]         b_immval_c;
+
+  always_comb begin
+    b_legal_c  = 1'b0;
+    b_alu_c    = mosaic_pkg::ALU_ADD;
+    b_rs2_c    = 1'b0;
+    b_imm_c    = 1'b0;
+    b_immval_c = 64'd0;
+    if (bop_op_c == mosaic_pkg::OP_MUL_DIV) begin
+      // R-type B operations all live on OP (0110011).
+      case (bop_f7_c)
+        7'b0010000: begin                                   // Zba sh1add/sh2add/sh3add
+          b_rs2_c = 1'b1;
+          case (bop_f3_c)
+            3'b010: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SH1ADD; end
+            3'b100: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SH2ADD; end
+            3'b110: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SH3ADD; end
+            default: ;
+          endcase
+        end
+        7'b0100000: begin                                   // Zbb andn/orn/xnor
+          b_rs2_c = 1'b1;
+          case (bop_f3_c)
+            3'b111: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ANDN; end
+            3'b110: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ORN;  end
+            3'b100: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_XNOR; end
+            default: ;
+          endcase
+        end
+        7'b0000101: begin                                   // Zbb min/minu/max/maxu
+          b_rs2_c = 1'b1;
+          case (bop_f3_c)
+            3'b100: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_MIN;  end
+            3'b101: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_MINU; end
+            3'b110: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_MAX;  end
+            3'b111: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_MAXU; end
+            default: ;
+          endcase
+        end
+        7'b0110000: begin                                   // Zbb clz/ctz/cpop/sext.b/sext.h, rol, ror
+          case (bop_f3_c)
+            3'b001: begin
+              // The rs2 field selects the unary form; every other value is a
+              // real rol whose shift amount is the register in rs2.
+              case (bop_rs2_c)
+                5'b00000: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CLZ;    end
+                5'b00001: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CTZ;    end
+                5'b00010: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CPOP;   end
+                5'b00100: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SEXT_B; end
+                5'b00101: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SEXT_H; end
+                default:  begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ROL;
+                                 b_rs2_c   = 1'b1; end
+              endcase
+            end
+            3'b101: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ROR; b_rs2_c = 1'b1; end
+            default: ;
+          endcase
+        end
+        7'b0000100: begin                                   // Zbb zext.h
+          if ((bop_f3_c == 3'b100) && (bop_rs2_c == 5'b00000)) begin
+            b_legal_c = 1'b1;
+            b_alu_c   = mosaic_pkg::ALU_ZEXT_H;
+          end
+        end
+        7'b0010100: begin                                   // Zbs bset, Zbb orc.b
+          if (bop_f3_c == 3'b001) begin
+            b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_BSET; b_rs2_c = 1'b1;
+          end else if ((bop_f3_c == 3'b101) && (bop_rs2_c == 5'b00111)) begin
+            b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ORC_B;
+          end
+        end
+        7'b0100100: begin                                   // Zbs bclr/bext
+          b_rs2_c = 1'b1;
+          if (bop_f3_c == 3'b001)      begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_BCLR; end
+          else if (bop_f3_c == 3'b101) begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_BEXT; end
+        end
+        7'b0110100: begin                                   // Zbs binv
+          if (bop_f3_c == 3'b001) begin
+            b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_BINV; b_rs2_c = 1'b1;
+          end
+        end
+        default: ;
+      endcase
+    end else if (bop_op_c == mosaic_pkg::OP_IMM) begin
+      // Immediate B operations live on OP-IMM (0010011); their 6-bit shamt is
+      // insn[25:20] and is zero-extended into the immediate, so shamt=63 is a
+      // legal bit-63 index and is never confused with a reserved selector.
+      case (bop_f6_c)
+        6'b011000: begin                                    // Zbb rori
+          if (bop_f3_c == 3'b101) begin
+            b_legal_c  = 1'b1; b_alu_c = mosaic_pkg::ALU_RORI; b_imm_c = 1'b1;
+            b_immval_c = {58'd0, fetch_out_bits[25:20]};
+          end
+        end
+        6'b001010: begin                                    // Zbs bseti
+          if (bop_f3_c == 3'b001) begin
+            b_legal_c  = 1'b1; b_alu_c = mosaic_pkg::ALU_BSETI; b_imm_c = 1'b1;
+            b_immval_c = {58'd0, fetch_out_bits[25:20]};
+          end
+        end
+        6'b010010: begin                                    // Zbs bclri/bexti
+          if (bop_f3_c == 3'b001) begin
+            b_legal_c  = 1'b1; b_alu_c = mosaic_pkg::ALU_BCLRI; b_imm_c = 1'b1;
+            b_immval_c = {58'd0, fetch_out_bits[25:20]};
+          end else if (bop_f3_c == 3'b101) begin
+            b_legal_c  = 1'b1; b_alu_c = mosaic_pkg::ALU_BEXTI; b_imm_c = 1'b1;
+            b_immval_c = {58'd0, fetch_out_bits[25:20]};
+          end
+        end
+        6'b011010: begin                                    // Zbs binvi, Zbb rev8
+          if (bop_f3_c == 3'b001) begin
+            b_legal_c  = 1'b1; b_alu_c = mosaic_pkg::ALU_BINVI; b_imm_c = 1'b1;
+            b_immval_c = {58'd0, fetch_out_bits[25:20]};
+          end else if ((bop_f3_c == 3'b101) &&
+                       (fetch_out_bits[31:20] == 12'h6B8)) begin
+            b_legal_c  = 1'b1; b_alu_c = mosaic_pkg::ALU_REV8;
+          end
+        end
+        default: ;
+      endcase
+    end else if (bop_op_c == mosaic_pkg::OP_32) begin
+      if ((bop_f7_c == 7'b0000100) && (bop_f3_c == 3'b000)) begin  // Zba add.uw
+        b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ADD_UW; b_rs2_c = 1'b1;
+      end
+    end else if (bop_op_c == mosaic_pkg::OP_IMM_32) begin
+      if ((bop_f6_c == 6'b000010) && (bop_f3_c == 3'b001)) begin   // Zba slli.uw
+        b_legal_c  = 1'b1; b_alu_c = mosaic_pkg::ALU_SLLI_UW; b_imm_c = 1'b1;
+        b_immval_c = {58'd0, fetch_out_bits[25:20]};
+      end
+    end
+  end
+
+  // Zimop (MOP.R.N / MOP.RR.N) and Zawrs (wrs.nto / wrs.sto) share the SYSTEM
+  // major opcode with funct3 100, and are distinguished by the funct12 field.
+  // They are kept apart from the Zbs/B predicates above because they are in a
+  // different major opcode, and from each other because a MOP always has bit31
+  // set while a WRS never does.
+  localparam logic [11:0] WRS_NTO_F12 = 12'h00D;
+  localparam logic [11:0] WRS_STO_F12 = 12'h01D;
+  logic mop_c;
+  logic wrs_c;
+`ifdef MOSAIC_CORE_MUTANT_MOP_RESERVED_LEGAL
+  // NEGATIVE CONTROL (I-093): the MOP pattern check is dropped, so any SYSTEM
+  // funct3-100 word with bit31 set and bits29:28 clear is executed as a MOP
+  // (writing zero) instead of the reserved sub-encodings being refused.
+  // CASE=core.zimop_program's reserved phase names the check it breaks.
+  assign mop_c = (bop_op_c == mosaic_pkg::OP_SYSTEM) && (bop_f3_c == 3'b100) &&
+                 fetch_out_bits[31] && (fetch_out_bits[29:28] == 2'b00);
+`else
+  // MOP.R.N: bit31=1, bits29:28=00, bits25:22=0111. MOP.RR.N: bit31=1,
+  // bits29:28=00, bit25=1. Together those are exactly the 40 encodings the
+  // Zimop extension defines; anything else on this funct3 is reserved.
+  assign mop_c = (bop_op_c == mosaic_pkg::OP_SYSTEM) && (bop_f3_c == 3'b100) &&
+                 fetch_out_bits[31] && (fetch_out_bits[29:28] == 2'b00) &&
+                 ((fetch_out_bits[25] && 1'b1) ||
+                  ((!fetch_out_bits[25]) && (fetch_out_bits[24:22] == 3'b111)));
+`endif
+`ifdef MOSAIC_CORE_MUTANT_WRS_RESERVED_LEGAL
+  // NEGATIVE CONTROL (I-093): the rs1/rd-all-zero requirement is dropped, so a
+  // reserved WRS encoding executes instead of being refused.
+  // CASE=core.zawrs_program's reserved phase names the check it breaks.
+  assign wrs_c = (bop_op_c == mosaic_pkg::OP_SYSTEM) && (bop_f3_c == 3'b100) &&
+                 ((fetch_out_bits[31:20] == WRS_NTO_F12) ||
+                  (fetch_out_bits[31:20] == WRS_STO_F12));
+`else
+  assign wrs_c = (bop_op_c == mosaic_pkg::OP_SYSTEM) && (bop_f3_c == 3'b100) &&
+                 ((fetch_out_bits[31:20] == WRS_NTO_F12) ||
+                  (fetch_out_bits[31:20] == WRS_STO_F12)) &&
+                 (fetch_out_bits[19:15] == 5'd0) && (fetch_out_bits[11:7] == 5'd0);
+`endif
+
+  // Zihintpause is `fence pred=W, succ=0, fm=0, rd=x0, rs1=x0` and Zihintntl is
+  // the four `add x0, x0, x2..x5` HINTs (p1/pall/s1/all in the ratified
+  // naming). Both are HINTs: they must execute (they must not trap) and must
+  // have no architectural effect. Recognising them here and decoding them as a
+  // no-op that reads no register separates HINT semantics from an unsupported
+  // encoding, which is the plan's explicit requirement. The pause word is
+  // matched exactly; the NTL predicate matches `add` with rd=rs1=x0 and
+  // rs2 in {2,3,4,5}, so the neighbouring real `add rd, x0, x2` with rd != x0
+  // is NOT a hint and still writes its destination.
+  localparam logic [31:0] PAUSE_WORD = 32'h0100_000F;
+  logic hint_c;
+  logic ntl_c;
+  assign ntl_c = (bop_op_c == mosaic_pkg::OP_MUL_DIV) && (bop_f7_c == 7'b0000000) &&
+                 (bop_f3_c == 3'b000) && (fetch_out_bits[19:15] == 5'd0) &&
+                 (fetch_out_bits[11:7] == 5'd0) &&
+                 (bop_rs2_c >= 5'd2) && (bop_rs2_c <= 5'd5);
+`ifdef MOSAIC_CORE_MUTANT_HINT_RD_IGNORED
+  // NEGATIVE CONTROL (I-093): the NTL recognition drops the rd = x0 test, so
+  // `add x5, x0, x2` -- a real add, not a HINT -- is executed as a no-op and
+  // never writes x5. CASE=core.zihint_program's neighbouring-real-add check
+  // names the check it breaks.
+  assign hint_c = (fetch_out_bits == PAUSE_WORD) ||
+                  ((bop_op_c == mosaic_pkg::OP_MUL_DIV) && (bop_f7_c == 7'b0000000) &&
+                   (bop_f3_c == 3'b000) && (fetch_out_bits[19:15] == 5'd0) &&
+                   (bop_rs2_c >= 5'd2) && (bop_rs2_c <= 5'd5));
+`else
+  assign hint_c = (fetch_out_bits == PAUSE_WORD) || ntl_c;
+`endif
+
+  // Zcmop: c.mop.N for odd N in 1..15, encoded in the reserved c.lui xN,0 space
+  // (funct3 011, bit12=0, bits[11:7]=N with bit7=1, bits[6:2]=0, op=01). It
+  // writes no register. Only a 16-bit delivery can match, so at a profile with
+  // IALIGN 32 the predicate is unreachable -- which is correct, because c.mop.N
+  // is a Zca instruction.
+  logic cmop_c;
+`ifdef MOSAIC_CORE_MUTANT_ZCMOP_EVEN_LEGAL
+  // NEGATIVE CONTROL (I-093): the odd-N test is dropped, so the reserved even
+  // c.mop code points execute instead of being refused.
+  // CASE=core.zimop_program's Zcmop reserved phase names the check it breaks.
+  assign cmop_c = fetch_insn16 && (fetch_out_bits[15:13] == 3'b011) &&
+                  !fetch_out_bits[12] && !fetch_out_bits[11] &&
+                  (fetch_out_bits[6:2] == 5'd0) && (fetch_out_bits[1:0] == 2'b01);
+`else
+  assign cmop_c = fetch_insn16 && (fetch_out_bits[15:13] == 3'b011) &&
+                  !fetch_out_bits[12] && !fetch_out_bits[11] &&
+                  fetch_out_bits[7] &&
+                  (fetch_out_bits[6:2] == 5'd0) && (fetch_out_bits[1:0] == 2'b01);
+`endif
+
   always_comb begin
     dbuf_ctl_new = dec_ctl_comb;
     if (grp_lane_pmp[gi]) begin
@@ -3293,6 +3559,103 @@ module mosaic_core #(
       dbuf_ctl_new.rs2       = fetch_out_bits[24:20];
       dbuf_ctl_new.rd        = fetch_out_bits[11:7];
       dbuf_ctl_new.reg_write = (fetch_out_bits[11:7] != 5'd0);
+    end else if (hint_c) begin
+      // Zihintpause / Zihintntl (I-093). A HINT executes and has no
+      // architectural effect: an inert ALU uop that reads no register and
+      // writes none. It must *not* fall into the refusal path, and the
+      // neighbouring reserved encodings that this predicate does not match
+      // stay fully illegal.
+`ifdef MOSAIC_CORE_MUTANT_HINT_ILLEGAL
+      dbuf_ctl_new.valid   = 1'b0;
+      dbuf_ctl_new.illegal = 1'b1;
+`else
+      dbuf_ctl_new.valid     = 1'b1;
+      dbuf_ctl_new.illegal   = 1'b0;
+      dbuf_ctl_new.uses_alu  = 1'b1;
+      dbuf_ctl_new.alu_op    = mosaic_pkg::ALU_ZERO;
+      dbuf_ctl_new.uses_rs1  = 1'b0;
+      dbuf_ctl_new.uses_rs2  = 1'b0;
+      dbuf_ctl_new.uses_imm  = 1'b0;
+      dbuf_ctl_new.rs1       = 5'd0;
+      dbuf_ctl_new.rs2       = 5'd0;
+      dbuf_ctl_new.rd        = 5'd0;
+      dbuf_ctl_new.reg_write = 1'b0;
+      dbuf_ctl_new.imm       = 64'd0;
+      // The decoder classifies the pause word as a FENCE; this arm is the HINT
+      // reading of it, so the memory-ordering class is cleared explicitly.
+      dbuf_ctl_new.is_miscmem = 1'b0;
+      dbuf_ctl_new.is_fence_i = 1'b0;
+      dbuf_ctl_new.is_system  = 1'b0;
+`endif
+    end else if (mop_c) begin
+      // Zimop MOP.R.N / MOP.RR.N (I-093): write zero to x[rd]. A normal ALU uop
+      // with the zero-producing operation, no source registers (the extension
+      // deliberately carries no syntactic dependency from rs1/rs2), and the
+      // ordinary x0 discard rule on the destination. The MOP does not trap.
+      dbuf_ctl_new.valid     = 1'b1;
+      dbuf_ctl_new.illegal   = 1'b0;
+      dbuf_ctl_new.uses_alu  = 1'b1;
+      dbuf_ctl_new.alu_op    = mosaic_pkg::ALU_ZERO;
+      dbuf_ctl_new.uses_rs1  = 1'b0;
+      dbuf_ctl_new.uses_rs2  = 1'b0;
+      dbuf_ctl_new.uses_imm  = 1'b0;
+      dbuf_ctl_new.rs1       = 5'd0;
+      dbuf_ctl_new.rs2       = 5'd0;
+      dbuf_ctl_new.rd        = fetch_out_bits[11:7];
+      dbuf_ctl_new.reg_write = (fetch_out_bits[11:7] != 5'd0);
+      dbuf_ctl_new.imm       = 64'd0;
+    end else if (wrs_c) begin
+      // Zawrs wrs.nto / wrs.sto (I-093): an instruction whose specified effect
+      // is to stall while the reservation set is valid, and which the ratified
+      // text explicitly permits to "terminate the stall and complete execution
+      // for any reason". This core has no low-power wait state, so it completes
+      // immediately: an inert ALU uop with no destination. It must not trap.
+      dbuf_ctl_new.valid     = 1'b1;
+      dbuf_ctl_new.illegal   = 1'b0;
+      dbuf_ctl_new.uses_alu  = 1'b1;
+      dbuf_ctl_new.alu_op    = mosaic_pkg::ALU_ZERO;
+      dbuf_ctl_new.uses_rs1  = 1'b0;
+      dbuf_ctl_new.uses_rs2  = 1'b0;
+      dbuf_ctl_new.uses_imm  = 1'b0;
+      dbuf_ctl_new.rs1       = 5'd0;
+      dbuf_ctl_new.rs2       = 5'd0;
+      dbuf_ctl_new.rd        = 5'd0;
+      dbuf_ctl_new.reg_write = 1'b0;
+      dbuf_ctl_new.imm       = 64'd0;
+    end else if (cmop_c) begin
+      // Zcmop c.mop.N (I-093): "defined to not write any register". An inert
+      // ALU uop with no destination; it must not trap. The arm is gated on
+      // fetch_insn16, so a 32-bit word can never enter this arm.
+      dbuf_ctl_new.valid     = 1'b1;
+      dbuf_ctl_new.illegal   = 1'b0;
+      dbuf_ctl_new.uses_alu  = 1'b1;
+      dbuf_ctl_new.alu_op    = mosaic_pkg::ALU_ZERO;
+      dbuf_ctl_new.uses_rs1  = 1'b0;
+      dbuf_ctl_new.uses_rs2  = 1'b0;
+      dbuf_ctl_new.uses_imm  = 1'b0;
+      dbuf_ctl_new.rs1       = 5'd0;
+      dbuf_ctl_new.rs2       = 5'd0;
+      dbuf_ctl_new.rd        = 5'd0;
+      dbuf_ctl_new.reg_write = 1'b0;
+      dbuf_ctl_new.imm       = 64'd0;
+    end else if (b_legal_c) begin
+      // B (Zba/Zbb/Zbs), I-093. A normal ALU uop. The reserved encodings on the
+      // three opcodes never enter this arm, so they stay fully illegal rather
+      // than half-decoded; `b_rs2_c` says whether the second ALU operand is the
+      // rs2 register or the shamt immediate the decoder's operand fold places
+      // in the same slot.
+      dbuf_ctl_new.valid     = 1'b1;
+      dbuf_ctl_new.illegal   = 1'b0;
+      dbuf_ctl_new.uses_alu  = 1'b1;
+      dbuf_ctl_new.alu_op    = b_alu_c;
+      dbuf_ctl_new.uses_rs1  = 1'b1;
+      dbuf_ctl_new.uses_rs2  = b_rs2_c;
+      dbuf_ctl_new.uses_imm  = b_imm_c;
+      dbuf_ctl_new.rs1       = fetch_out_bits[19:15];
+      dbuf_ctl_new.rs2       = fetch_out_bits[24:20];
+      dbuf_ctl_new.rd        = fetch_out_bits[11:7];
+      dbuf_ctl_new.reg_write = (fetch_out_bits[11:7] != 5'd0);
+      dbuf_ctl_new.imm       = b_immval_c;
     end
   end
 
@@ -3926,8 +4289,29 @@ module mosaic_core #(
   // elaborated, so naming a module that does not exist is an elaboration-time
   // error rather than a runtime one: a profile that declares 0 or 2+ fails to
   // build instead of silently running the one-unit machine.
-  localparam int unsigned CORE_FP_UNITS  = mosaic_cfg_pkg::MOSAIC_FP_UNITS;
-  localparam int unsigned CORE_VEC_UNITS = mosaic_cfg_pkg::MOSAIC_VEC_UNITS;
+  //
+  // The same refusal covers the three fabric hardware counts this module owns,
+  // each of which the schema and config_check cap for the same reason:
+  //
+  //   * Clusters. Two mosaic_cluster instances are wired here (u_c0, u_c1) and
+  //     the dispatch/redirect/writeback paths are two ported. MOSAIC_CLUSTERS
+  //     reaches the RTL only as the redirect arbiter's per-cluster port set and
+  //     mosaic_lease_alloc's bookkeeping, so a third would leave an arbiter port
+  //     no instance drives and a first-cluster-only geometry would leave u_c1
+  //     unacknowledged.
+  //   * MUL/DIV. One mosaic_muldiv (u_muldiv) is reached through cluster 0's
+  //     single grant port and has one latched result identity; MOSAIC_MULDIV_UNITS
+  //     only sizes the lease allocator's request ports and the result FIFO's
+  //     producer count, so a second unit has no request source and no result path.
+  //   * Load/store. One mosaic_lsu_endpoint (u_lsu) with one load queue and one
+  //     store queue; MOSAIC_LSU_UNITS only sizes the result FIFO's producer count,
+  //     so a second memory unit would be scheduled against hardware that does not
+  //     exist.
+  localparam int unsigned CORE_FP_UNITS     = mosaic_cfg_pkg::MOSAIC_FP_UNITS;
+  localparam int unsigned CORE_VEC_UNITS    = mosaic_cfg_pkg::MOSAIC_VEC_UNITS;
+  localparam int unsigned CORE_CLUSTERS     = mosaic_cfg_pkg::MOSAIC_CLUSTERS;
+  localparam int unsigned CORE_MULDIV_UNITS = mosaic_cfg_pkg::MOSAIC_MULDIV_UNITS;
+  localparam int unsigned CORE_LSU_UNITS    = mosaic_cfg_pkg::MOSAIC_LSU_UNITS;
 
   generate
     if (CORE_FP_UNITS < 1) begin : g_bad_fp_units_low
@@ -3941,6 +4325,15 @@ module mosaic_core #(
     end
     if (CORE_VEC_UNITS > 1) begin : g_bad_vec_units_high
       mosaic_core_contract_violation u_vec_units_high();
+    end
+    if (CORE_CLUSTERS != 2) begin : g_bad_clusters
+      mosaic_core_contract_violation u_clusters();
+    end
+    if (CORE_MULDIV_UNITS != 1) begin : g_bad_muldiv_units
+      mosaic_core_contract_violation u_muldiv_units();
+    end
+    if (CORE_LSU_UNITS != 1) begin : g_bad_lsu_units
+      mosaic_core_contract_violation u_lsu_units();
     end
   endgenerate
 

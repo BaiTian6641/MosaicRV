@@ -268,6 +268,24 @@ module mosaic_cluster #(
   assign iq_kill_younger = 1'b1;
 
   // ------------------------------------------------------------------- ALU
+  // The cluster owns exactly one integer ALU: the issue queue grants one macro
+  // per cycle on one port, and `u_alu` below is that ALU. `fabric.alu_per_cluster`
+  // is a configuration key, but its generated MOSAIC_ALU_PER_CLUSTER reaches the
+  // RTL only as mosaic_lease_alloc's ALU bookkeeping (mosaic_lease_alloc.sv:188)
+  // and mosaic_result_fifo's producer count (mosaic_result_fifo.sv:236), so any
+  // count other than 1 would size that bookkeeping for ALUs this module does not
+  // instantiate and has no second issue port to feed. A false branch of a
+  // generate is never elaborated, so naming a module that does not exist refuses
+  // the geometry at elaboration instead of silently building the one-ALU cluster.
+  localparam int unsigned CL_ALU_PER_CLUSTER =
+      mosaic_cfg_pkg::MOSAIC_ALU_PER_CLUSTER;
+
+  generate
+    if (CL_ALU_PER_CLUSTER != 1) begin : g_bad_alu_units
+      mosaic_cluster_contract_violation u_alu_units();
+    end
+  endgenerate
+
   logic [CL_XLEN-1:0] alu_result;
   logic               alu_zero_unused;
 

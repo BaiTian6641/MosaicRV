@@ -68,36 +68,103 @@ package mosaic_pkg;
   localparam logic [2:0] F3_AND      = 3'b111;
 
   // ---------------------------------------------------------------- ALU ops
-  // The RV64I/M arithmetic and logic operations, the five word forms, and the
-  // two Zicond conditional-zero operations (I-093). The word forms sign-extend
-  // their 32-bit result, as RV64 requires. The field is five bits rather than
-  // four because sixteen operations already filled a 4-bit field and Zicond
-  // adds ALU_CZERO_EQZ and ALU_CZERO_NEZ as ordinary dispatched ALU operations,
-  // not as a core special case; every consumer carries `alu_op_e`, so widening
-  // the enum is what keeps them all the same width.
-  typedef enum logic [4:0] {
-    ALU_ADD       = 5'd0,
-    ALU_SUB       = 5'd1,
-    ALU_SLL       = 5'd2,
-    ALU_SLT       = 5'd3,
-    ALU_SLTU      = 5'd4,
-    ALU_XOR       = 5'd5,
-    ALU_SRL       = 5'd6,
-    ALU_SRA       = 5'd7,
-    ALU_OR        = 5'd8,
-    ALU_AND       = 5'd9,
-    ALU_ADDW      = 5'd10,
-    ALU_SUBW      = 5'd11,
-    ALU_SLLW      = 5'd12,
-    ALU_SRLW      = 5'd13,
-    ALU_SRAW      = 5'd14,
-    ALU_PASSB     = 5'd15,
+  // The RV64I/M arithmetic and logic operations, the five word forms, the two
+  // Zicond conditional-zero operations, the A and B extension operations and
+  // the Zimop may-be-operation (all I-093). The word forms sign-extend their
+  // 32-bit result, as RV64 requires.
+  //
+  // The field is six bits rather than five because I-093's scalar groups need
+  // more than the 32 encodings a 5-bit field holds: I/M (16) plus Zicond (2)
+  // plus Zba (5) plus Zbb (18) plus Zbs (8) plus the Zimop zero-write (1) is
+  // 50 named operations. Every consumer carries `alu_op_e`, so widening the
+  // enum once is what keeps them all the same width -- the same argument that
+  // widened it from four bits to five for Zicond. Encodings 50..63 name no
+  // operation; no producer can emit one (the decoder and the core's overlays
+  // assign only named `ALU_*` values) and the ALU's default arm returns zero.
+  // CASE=alu.boundaries pins that reserved behaviour.
+  //
+  // The B operations' shift amounts are the ALU's `b` operand for both the
+  // register and the immediate form of an instruction, because the machine's
+  // operand fold (`alu_b = uses_rs2 ? rs2_val : imm`) puts the shamt immediate
+  // in the same slot. So `rori` and `ror` are separate named encodings even
+  // though the datapath is the same: the B extension defines them as distinct
+  // instructions with distinct encodings, and the decode overlay's mapping is
+  // the deliverable, not an internal sharing decision.
+  typedef enum logic [5:0] {
+    ALU_ADD       = 6'd0,
+    ALU_SUB       = 6'd1,
+    ALU_SLL       = 6'd2,
+    ALU_SLT       = 6'd3,
+    ALU_SLTU      = 6'd4,
+    ALU_XOR       = 6'd5,
+    ALU_SRL       = 6'd6,
+    ALU_SRA       = 6'd7,
+    ALU_OR        = 6'd8,
+    ALU_AND       = 6'd9,
+    ALU_ADDW      = 6'd10,
+    ALU_SUBW      = 6'd11,
+    ALU_SLLW      = 6'd12,
+    ALU_SRLW      = 6'd13,
+    ALU_SRAW      = 6'd14,
+    ALU_PASSB     = 6'd15,
     // Zicond (I-093): rd = (rs2 == 0) ? 0 : rs1, and the not-equal inverse.
     // The condition is on the full XLEN-bit rs2 -- the ALU's b operand -- and
     // the zero result is produced on the result bus, so `rd = x0` is handled by
     // the machine's ordinary hardwired-zero writeback rule and not here.
-    ALU_CZERO_EQZ = 5'd16,
-    ALU_CZERO_NEZ = 5'd17
+    ALU_CZERO_EQZ = 6'd16,
+    ALU_CZERO_NEZ = 6'd17,
+    // Zba (I-093, ratified B v1.0.0): shift a left by a constant 1/2/3 and add
+    // b, and the unsigned-word forms. `add.uw` zero-extends a's low word before
+    // the full-width add; `slli.uw` zero-extends a's low word and shifts it by
+    // the 6-bit shamt. They are RV64-only operations; the shift amounts are
+    // constants, never the b operand, except slli.uw which reads b[5:0].
+    ALU_SH1ADD    = 6'd18,
+    ALU_SH2ADD    = 6'd19,
+    ALU_SH3ADD    = 6'd20,
+    ALU_ADD_UW    = 6'd21,
+    ALU_SLLI_UW   = 6'd22,
+    // Zbb (I-093): logic-with-negate, the unary counts and extensions, the
+    // signed/unsigned min/max, the rotates, byte OR-combine and byte reverse.
+    // clz/ctz of zero answer XLEN, not XLEN-1. `b` is read only by the R-type
+    // forms (andn/orn/xnor/max*/min*/rol/ror); the unary forms' b operand is
+    // the folded constant zero and is ignored here.
+    ALU_ANDN      = 6'd23,
+    ALU_ORN       = 6'd24,
+    ALU_XNOR      = 6'd25,
+    ALU_CLZ       = 6'd26,
+    ALU_CTZ       = 6'd27,
+    ALU_CPOP      = 6'd28,
+    ALU_MAX       = 6'd29,
+    ALU_MAXU      = 6'd30,
+    ALU_MIN       = 6'd31,
+    ALU_MINU      = 6'd32,
+    ALU_SEXT_B    = 6'd33,
+    ALU_SEXT_H    = 6'd34,
+    ALU_ZEXT_H    = 6'd35,
+    ALU_ROL       = 6'd36,
+    ALU_ROR       = 6'd37,
+    ALU_RORI      = 6'd38,
+    ALU_ORC_B     = 6'd39,
+    ALU_REV8      = 6'd40,
+    // Zbs (I-093): single-bit set/clear/invert/extract, register and immediate
+    // forms. The bit index is `b` masked to log2(XLEN) bits, for both forms: on
+    // RV64 the immediate field is six bits wide, so no value is reserved and
+    // shamt=63 sets/clears/extracts bit 63. The immediate encodings are kept
+    // distinct from their register forms for the same reason rori is distinct
+    // from ror.
+    ALU_BCLR      = 6'd41,
+    ALU_BCLRI     = 6'd42,
+    ALU_BEXT      = 6'd43,
+    ALU_BEXTI     = 6'd44,
+    ALU_BINV      = 6'd45,
+    ALU_BINVI     = 6'd46,
+    ALU_BSET      = 6'd47,
+    ALU_BSETI     = 6'd48,
+    // Zimop (I-093): MOP.R.N and MOP.RR.N are defined to write zero to x[rd].
+    // A real ALU operation that reads neither operand, so the write flows
+    // through the ordinary rename/issue/ALU/writeback path and the x0 discard
+    // rule is the machine's, not this op's.
+    ALU_ZERO      = 6'd49
   } alu_op_e;
 
   // ------------------------------------------------------------- M extension

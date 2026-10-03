@@ -8,12 +8,14 @@
 //
 // Contract
 // --------
-//   * `op` is a `mosaic_pkg::alu_op_e` value carried as its 5-bit encoding.
-//     The eighteen named encodings (I-093's Zicond widened the field from four
-//     bits) are all decoded. The remaining 5-bit codes 18..31 name no operation:
-//     they fall into the `default` arm, which returns zero, and no producer can
-//     emit one -- the decoder and the core's overlays only ever assign a named
-//     `ALU_*` value. CASE=alu.boundaries pins that reserved behaviour.
+//   * `op` is a `mosaic_pkg::alu_op_e` value carried as its 6-bit encoding.
+//     The fifty named encodings (I-093 widened the field from four bits to
+//     five for Zicond and then to six for the B extension, Zimop's zero-write
+//     and the hint/WRS no-ops) are all decoded. The remaining 6-bit codes
+//     50..63 name no operation: they fall into the `default` arm, which returns
+//     zero, and no producer can emit one -- the decoder and the core's overlays
+//     only ever assign a named `ALU_*` value. CASE=alu.boundaries pins that
+//     reserved behaviour.
 //   * `result` is XLEN bits wide and holds the RV64 definition of the operation
 //     for every input pair.
 //   * `zero` is 1 exactly when `result == 0`, for every op and every input.
@@ -70,7 +72,7 @@ module mosaic_alu #(
 ) (
     input  wire  [XLEN-1:0]  a,
     input  wire  [XLEN-1:0]  b,
-    input  wire  [4:0]       op,      // mosaic_pkg::alu_op_e
+    input  wire  [5:0]       op,      // mosaic_pkg::alu_op_e
     output logic [XLEN-1:0]  result,
     output logic             zero     // result == 0
 );
@@ -101,6 +103,88 @@ module mosaic_alu #(
   logic [XLEN-1:0] sra_result;     // arithmetic shift right, XLEN bits
   logic lt_signed;                 // ($signed(a) <  $signed(b))
   logic lt_unsigned;               // (         a  <          b )
+  // I-093 additions. Every B/Zimop operation is computed from these, so there is
+  // one expression per rule (the rotate fill, the Zbs bit index, the byte loops)
+  // and no second spelling that could drift.
+  logic [XLEN-1:0] a_zx;           // a[31:0] zero-extended: the *.uw operand
+  logic [SHAMT_W-1:0] bit_index;   // the Zbs/rotate bit index, b masked to XLEN
+  logic [XLEN-1:0] bit_mask;       // 1 << bit_index
+  logic [6:0]      rot_right_amt;  // XLEN - shamt_wide, as a full 7-bit count
+  logic [XLEN-1:0] rol_result;     // a rotated left by shamt_wide
+  logic [XLEN-1:0] ror_result;     // a rotated right by shamt_wide
+  logic [XLEN-1:0] orc_b_result;   // per-byte OR-combine
+  logic [XLEN-1:0] rev8_result;    // byte-reverse
+  logic [6:0]      clz_v;          // count of leading zeros, 0..XLEN
+  logic [6:0]      ctz_v;          // count of trailing zeros, 0..XLEN
+  logic [6:0]      cpop_v;         // population count, 0..XLEN
+
+  // The unary counts. Written as loops rather than `$countones` / a leading-zero
+  // builtin so the reference is explicit and portable across the three
+  // synthesis families. `clz`/`ctz` of zero are XLEN, not XLEN-1: the B
+  // specification defines the count of a zero input as XLEN, and the mutant
+  // below restores the off-by-one that a naive loop produces.
+  function automatic logic [6:0] clz_of(input logic [XLEN-1:0] value);
+    clz_of = 7'(XLEN);
+    for (int i = 0; i < XLEN; i++) begin
+      if (value[XLEN-1-i]) begin
+        clz_of = 7'(i);
+        break;
+      end
+    end
+  endfunction
+
+  function automatic logic [6:0] ctz_of(input logic [XLEN-1:0] value);
+    ctz_of = 7'(XLEN);
+    for (int i = 0; i < XLEN; i++) begin
+      if (value[i]) begin
+        ctz_of = 7'(i);
+        break;
+      end
+    end
+  endfunction
+
+  function automatic logic [6:0] cpop_of(input logic [XLEN-1:0] value);
+    cpop_of = 7'd0;
+    for (int i = 0; i < XLEN; i++) begin
+      cpop_of = cpop_of + 7'(value[i]);
+    end
+  endfunction
+
+  assign a_zx = {{(XLEN - WLEN){1'b0}}, a[WLEN-1:0]};
+
+`ifdef MOSAIC_ALU_MUTANT_7
+  // NEGATIVE CONTROL (I-093): the Zbs single-bit instructions take their index
+  // from five bits of the ALU's second operand instead of log2(XLEN)=6, so
+  // bclri/bexti/binvi/bseti with shamt 32..63 (all legal on RV64) address the
+  // wrong bit -- and shamt 32 collapses onto bit 0. CASE=alu.boundaries and
+  // CASE=core.b_program name it.
+  assign bit_index = {1'b0, b[WSHAMT_W-1:0]};
+`else
+  assign bit_index = shamt_wide;
+`endif
+  assign bit_mask       = LOGIC_ONE << bit_index;
+  assign rot_right_amt  = 7'(XLEN) - {1'b0, shamt_wide};
+`ifdef MOSAIC_ALU_MUTANT_9
+  // NEGATIVE CONTROL (I-093): rol/ror shift zeros in instead of wrapping the
+  // shifted-out bits around, so they are not rotations at all.
+  // CASE=alu.boundaries and CASE=core.b_program name it.
+  assign rol_result = a << shamt_wide;
+  assign ror_result = a >> shamt_wide;
+`else
+  assign rol_result = (a << shamt_wide) | (a >> rot_right_amt);
+  assign ror_result = (a >> shamt_wide) | (a << rot_right_amt);
+`endif
+`ifdef MOSAIC_ALU_MUTANT_8
+  // NEGATIVE CONTROL (I-093): clz/ctz of a zero operand answer XLEN-1 instead
+  // of the XLEN the specification requires. CASE=alu.boundaries and
+  // CASE=core.b_program name it.
+  assign clz_v = (a == LOGIC_ZERO) ? 7'(XLEN-1) : clz_of(a);
+  assign ctz_v = (a == LOGIC_ZERO) ? 7'(XLEN-1) : ctz_of(a);
+`else
+  assign clz_v = clz_of(a);
+  assign ctz_v = ctz_of(a);
+`endif
+  assign cpop_v = cpop_of(a);
 
   // Sign-extend a W answer into the XLEN result lane. This is the single place
   // the RV64 W rule is implemented, so there is exactly one expression that has
@@ -131,6 +215,16 @@ module mosaic_alu #(
     // readings cannot silently drift apart.
     lt_signed    = ($signed(a) < $signed(b));
     lt_unsigned  = ($unsigned(a) < $unsigned(b));
+
+    // orc.b and rev8 are the two operations whose answer is a per-byte
+    // rearrangement of `a`; both are computed here so the case arms are single
+    // assignments and the byte loop exists once.
+    orc_b_result = LOGIC_ZERO;
+    rev8_result  = LOGIC_ZERO;
+    for (int bi = 0; bi < XLEN / 8; bi++) begin
+      orc_b_result[bi*8 +: 8] = (a[bi*8 +: 8] != 8'd0) ? 8'hFF : 8'h00;
+      rev8_result[bi*8 +: 8]  = a[(XLEN / 8 - 1 - bi)*8 +: 8];
+    end
 
 `ifdef MOSAIC_ALU_MUTANT_2
     // NEGATIVE CONTROL: sra implemented as a logical shift, so a negative value
@@ -211,7 +305,57 @@ module mosaic_alu #(
       mosaic_pkg::ALU_CZERO_NEZ: result = (b != LOGIC_ZERO) ? LOGIC_ZERO : a;
 `endif
 
-      // Unreachable: every one of the eighteen 5-bit encodings is covered above.
+      // Zba (I-093). sh1add/sh2add/sh3add are `b + (a << k)` with a constant k;
+      // b is rs2, a is rs1. add.uw zero-extends a's low word before an XLEN-wide
+      // add. slli.uw zero-extends a's low word and shifts it by the 6-bit shamt;
+      // it is *not* a W form (the answer is a full XLEN shift), so it does not
+      // go through extend_word.
+      mosaic_pkg::ALU_SH1ADD:  result = b + (a << 1);
+      mosaic_pkg::ALU_SH2ADD:  result = b + (a << 2);
+      mosaic_pkg::ALU_SH3ADD:  result = b + (a << 3);
+      mosaic_pkg::ALU_ADD_UW:  result = a_zx + b;
+      mosaic_pkg::ALU_SLLI_UW: result = a_zx << shamt_wide;
+
+      // Zbb (I-093): logic-with-negate, the unary counts/extensions, the
+      // min/max pair, the rotates and the byte operations.
+      mosaic_pkg::ALU_ANDN:    result = a & ~b;
+      mosaic_pkg::ALU_ORN:     result = a | ~b;
+      mosaic_pkg::ALU_XNOR:    result = ~(a ^ b);
+      // The counts are 0..XLEN and are zero-extended into the XLEN-bit answer;
+      // clz(0) and ctz(0) are XLEN, never XLEN-1.
+      mosaic_pkg::ALU_CLZ:     result = {{(XLEN - 7){1'b0}}, clz_v};
+      mosaic_pkg::ALU_CTZ:     result = {{(XLEN - 7){1'b0}}, ctz_v};
+      mosaic_pkg::ALU_CPOP:    result = {{(XLEN - 7){1'b0}}, cpop_v};
+      mosaic_pkg::ALU_MAX:     result = lt_signed   ? b : a;
+      mosaic_pkg::ALU_MAXU:    result = lt_unsigned ? b : a;
+      mosaic_pkg::ALU_MIN:     result = lt_signed   ? a : b;
+      mosaic_pkg::ALU_MINU:    result = lt_unsigned ? a : b;
+      mosaic_pkg::ALU_SEXT_B:  result = {{(XLEN - 8){a[7]}}, a[7:0]};
+      mosaic_pkg::ALU_SEXT_H:  result = {{(XLEN - 16){a[15]}}, a[15:0]};
+      mosaic_pkg::ALU_ZEXT_H:  result = {{(XLEN - 16){1'b0}}, a[15:0]};
+      mosaic_pkg::ALU_ROL:     result = rol_result;
+      mosaic_pkg::ALU_ROR:     result = ror_result;
+      mosaic_pkg::ALU_RORI:    result = ror_result;
+      mosaic_pkg::ALU_ORC_B:   result = orc_b_result;
+      mosaic_pkg::ALU_REV8:    result = rev8_result;
+
+      // Zbs (I-093). One bit, named by `bit_index` (b masked to log2(XLEN)); the
+      // immediate forms reach the same index through the operand fold. bclri
+      // with shamt 63 clears bit 63, and is *not* reserved.
+      mosaic_pkg::ALU_BCLR:    result = a & ~bit_mask;
+      mosaic_pkg::ALU_BCLRI:   result = a & ~bit_mask;
+      mosaic_pkg::ALU_BEXT:    result = (a >> bit_index) & LOGIC_ONE;
+      mosaic_pkg::ALU_BEXTI:   result = (a >> bit_index) & LOGIC_ONE;
+      mosaic_pkg::ALU_BINV:    result = a ^ bit_mask;
+      mosaic_pkg::ALU_BINVI:   result = a ^ bit_mask;
+      mosaic_pkg::ALU_BSET:    result = a | bit_mask;
+      mosaic_pkg::ALU_BSETI:   result = a | bit_mask;
+
+      // Zimop (I-093): MOP.R.N / MOP.RR.N write zero to x[rd]. The operands are
+      // ignored; the machine's rename path presents them as the ready x0.
+      mosaic_pkg::ALU_ZERO:    result = LOGIC_ZERO;
+
+      // Unreachable: every one of the fifty 6-bit encodings is covered above.
       // Present so that a future edit which adds an op cannot fall through
       // carrying the previous case's value.
       default:   result = LOGIC_ZERO;

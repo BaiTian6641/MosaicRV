@@ -3769,3 +3769,40 @@ clothing, but a configuration key the hardware ignores. The distinction the fix 
 report draws — **a constant that sizes bookkeeping is not a constant that instantiates hardware** — and a
 lane is auditing every axis in §2 against it, capping each to what the RTL actually does, rejecting the
 rest by name, and refusing unimplemented values at elaboration.
+
+---
+
+## 2026-10-02 — every §2 axis audited, four capped, and two structural facts found
+
+The audit classified every axis in `docs/scalability-plan.md` §2 by the distinction that matters — **(a)**
+instantiates hardware, **(b)** sizes bookkeeping only, **(c)** unused — with file:line for the consumer and
+the instantiation. Most are (a). Four fabric axes had schema ranges **wider than the RTL** and are now
+capped to the truth, each with a named rejection, a negative control and an **elaboration refusal** in the
+pattern already used for `fp_units`/`vec_units`/rename lanes:
+
+| axis | was | now |
+|---|---|---|
+| `fabric.clusters` | 1..8 | exactly what the core instantiates |
+| `fabric.alu_per_cluster` | 1..4 | one per cluster (`mosaic_cluster.sv:274` has one `mosaic_alu`) |
+| `fabric.mul_div_units` | 1..4 | one |
+| `lsu.units` | 1..4 | one endpoint |
+
+`tools/run_cfg_axis_controls.py` (new) proves both directions: **12/12 controls hold** — the shipping
+value elaborates, an unimplemented value is refused by name (`rejected: u_lsu_units`). `check_profile
+--negative` grew by 20 controls.
+
+**Two structural facts the audit turned up, both verified here, and both more interesting than the caps:**
+
+1. **`mosaic_lease_alloc` and `mosaic_result_fifo` are not integrated.** `grep -c` for each in
+   `mosaic_core.sv` returns **0**; each exists only with its own unit testbench. So the constants they
+   consume size bookkeeping *in a module the machine does not contain* — which is why the audit's
+   classification had to distinguish "sizes bookkeeping" from "instantiates hardware" in the first place.
+   This is the same shape as the QoS scheduler (unit-verified with four mutants, not instantiated) and it
+   means **the dynamic-ownership machinery has unit-level evidence but no machine-level presence**.
+2. **`MOSAIC_TARGET_QUANTUM` is unused by the RTL** — zero references under `rtl/`. It is consumed only
+   by the generator and the config rules, which is exactly the class (c) the audit was written to find: a
+   key that is checked, emitted, and does nothing.
+
+Also noted for correction: the `rob.commit_width` schema description still says "not yet consumed as a
+key" while it *is* consumed through the derived `MOSAIC_RETIRE_WIDTH` — stale text in a schema whose whole
+purpose is to say what is real.
