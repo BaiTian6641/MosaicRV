@@ -4420,3 +4420,27 @@ boundary is proven: **a case that passes does not prove a property the case neve
 The generated masks were cross-checked against `gen_manifest.py`'s `derived_writable_bits` /
 `COUNT_OVERFLOW_BIT`, so the RTL's view and the generator's model now agree by construction rather than by
 coincidence.
+
+---
+
+## 2026-10-02 — why `Zve64d` survived every gate: the case is unit-level, and its name says otherwise
+
+Before touching anything, the vector-FP lane was asked to establish the truth about `rvv.fp_flags_reduction`
+— a vector-FP case that passes, in a machine whose core cannot execute a vector-FP instruction. It answered
+immediately and correctly:
+
+```
+sim/tb/mosaic_vec_tb.sv:1178   instantiates mosaic_vec_fp DIRECTLY (a unit-level testbench)
+rtl/core/mosaic_core.sv:5377   mentions it only in a comment -- never instantiated
+```
+
+So **the case proves the unit works and says nothing about the core**. Both statements are true at once:
+`rvv.fp_flags_reduction` passes, and `Zve64d` is advertised while the core has no vector-FP path. That is
+the third instance today of the same lesson — a passing case is evidence about what it actually tests and
+nothing more — and the first one where the *name* of the case is what makes it misleading: a unit-level case
+carrying a vector-family name is exactly what a reader would take as core-level coverage.
+
+It is recorded rather than renamed, because renaming it would hide the fact that a reader was misled by it,
+and because the honest fix is the case that does not exist yet: a vector-FP instruction issued through
+`mosaic_core_tb` with a checked result and flags. That case is what would make `Zve64d` true, and it is in
+the lane's plan.

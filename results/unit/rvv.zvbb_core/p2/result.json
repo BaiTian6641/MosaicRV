@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "rvv.zvbb_core",
+  "verdict": "PASS",
+  "detail": "checks=48 phases=2 seed=1 arith_cycles=1016 arith_retire=24",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 49,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T13:19:52Z",
+  "first_mismatch": ""
+}
