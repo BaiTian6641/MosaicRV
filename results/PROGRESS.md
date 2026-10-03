@@ -4081,3 +4081,38 @@ Three sweeps were needed to get an honest number, and the difference between the
 
 **A sweep is only evidence about a fixed tree.** The first one measured the editor; recording it as a
 regression would have been wrong, and so would discarding it without saying why. Both are in this log.
+
+---
+
+## 2026-10-02 — I-094 pointer masking: delivered for the scalar path, with a gap the card itself names
+
+`senvcfg.PMM` (bits 33:32, WARL) is implemented with PMLEN=0 and PMLEN=7, canonicalising the reserved
+`01` and the unimplemented `11` (PMLEN=16) to `00`; the transform is applied at the data effective-address
+formation, with the transformed address entering both queues so the trap value falls out correctly
+(observed: PMM=10 with a tagged `0xFE000000DEADB000` faults with `mtval=0x00000000DEADB000`).
+
+**The lane corrected my task card against the spec, which is the fourth time today that checking beat
+following one.** I had written "Supm for M-mode, Ssnpm for S/U"; the ratified text says `Supm` and `Sspm`
+are execution-environment names with **no hardware**, while `Ssnpm` installs masking for the **next lower**
+mode (U here, via `senvcfg.PMM`), and S/HS would need `menvcfg.PMM` (Smnpm) and M would need `mseccfg.PMM`
+(Smmpm) — neither claimed. The hardware implemented is therefore the U-mode control, which is what the
+ladder's Supm+Ssnpm obligation means.
+
+Verified here: `pointer_mask.supm_ssnpm` **PASS** from a deleted build directory (4 scenarios, 21 checks);
+all 3 controls fail as required, including the WARL one (`writing PMM=11 reads back disabled`); and the
+three CSR regressions — `csr.rule_ledger`, `csr.precise_trap_mret`, `privilege.permission_matrix` — still
+pass.
+
+**The gap, and it is the one the card's own slice names.** §3.3's I-094 entry asks for an *address-source
+matrix*: "scalar/FP/**vector**/AMO/**CMO**/SS 与 CPU→MMIO 的 transform 正例；fetch/PTW/DMA 反例". The scalar,
+FP and AMO paths are covered and the fetch/PTW negatives are explicit — but I checked the vector path:
+
+```
+rtl/core/mosaic_core.sv:5406   assign vec_lsu_base = vec_src1_q;
+```
+
+**The vector LSU forms its address directly from the source register, so it never passes through the
+transform** — a vector load under U-mode with PMLEN=7 would use an untransformed address. That is a real
+gap in a mandatory capability rather than a documentation omission, and it is with the lane to confirm the
+vector and CMO address shapes and route them through the same single transform point. **A second copy of
+the ignore rule would drift**, so the fix belongs at the one place the rule already lives.

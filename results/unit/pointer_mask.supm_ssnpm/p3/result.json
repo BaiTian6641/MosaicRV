@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "pointer_mask.supm_ssnpm",
+  "verdict": "PASS",
+  "detail": "scenarios=4 checks=21 seed=1",
+  "seed": 1,
+  "max_cycles": 400000,
+  "checks": 21,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T09:53:37Z",
+  "first_mismatch": ""
+}
