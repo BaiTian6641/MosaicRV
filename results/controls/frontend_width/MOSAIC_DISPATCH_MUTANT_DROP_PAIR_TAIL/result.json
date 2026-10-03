@@ -10,6 +10,6 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T05:24:28Z",
+  "timestamp": "2026-10-03T05:31:34Z",
   "first_mismatch": "+prefetch on stream: the machine stopped on an instruction it refuses (unsupported=1 illegal=1): expected the equal-resource comparison, got contract violated"
 }

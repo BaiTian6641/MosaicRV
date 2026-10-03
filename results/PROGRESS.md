@@ -3459,3 +3459,54 @@ capabilities globally and the same set per profile (p0 six, p1 +A/C/Zaamo/Zalrsc
 must never advertise anything** — it can only make the gap visible, which is precisely what it did: the
 ladder now has 33 `rva23_mandatory` and 16 `rva23_s64_mandatory` entries, all waiting on packages that are
 not delivered, instead of 13 and 1.
+
+---
+
+## 2026-10-02 — the lane-1 defect: root cause found, fixed, and the second insert restored
+
+**This is the one the recorded attempt could not find, and it was not where anyone had looked.** The
+previous investigation held the same-cycle second insert because it produced a lane-1 retirement-order
+failure, and never located the cause. This one did, by instrumenting rather than re-reading:
+
+**The defect is in the core's lane-1 request suppression predicate**, `mosaic_core.sv`'s
+`head_sys_redirect_pending`, which covered a pending taken-branch redirect and `FENCE.I` but **not
+MRET/SRET/SFENCE.VMA**. In the retirement cycle of a redirecting system instruction at the ROB head, lane 1
+was therefore still requested — and because the redirect arbiter registers the redirect and applies it one
+cycle later, the entry behind the head retired, was flushed, re-fetched and **retired again**. A duplicate
+retirement is exactly the ordering break V-013 exists to catch.
+
+The instrumented evidence is the part that makes this a located cause rather than a plausible story:
+at the failing cycle the trace reads `ack1=1 ack0=1 req_next=1 sys_head=1 mret=1`, and with the fix **no
+`ack1` line exists with `mret=1`**. What was ruled out, by building each case rather than by argument:
+dispatcher insert ordering (the `NO_INSERT` and `NO_PAIR` mutants both pass), the ROB's two-slot
+occupancy/head update (the head advances by exactly the acks and the failing lane-1 PC is a live
+wrong-path entry, not a stale slot), and the retire acknowledgement chaining (which already requires
+`retire_ack`).
+
+**Why the insert exposed it and does not cause it**: the failure needs the wrong-path entry behind the MRET
+to be *complete* in the MRET's retirement cycle. With the insert held, dispatch is one macro per cycle and
+that entry is never ready in time. **The gate bug is latent** — which is the honest way to say it, and the
+reason the insert is now restored rather than continuing to be held.
+
+| what I ran | observed |
+|---|---|
+| `rm -rf build/p0/unit/retire.width_and_order && run_unit.py --profile p0 --case retire.width_and_order` | **PASS**, task V-013, from a deleted build directory |
+| `tools/run_retire_controls.py` | **all 6 mutants** mutate the binary, exit 1 and name the check they break, including the new `MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER` (two-slot ordering, younger placed at the head; hash `643cc1ad…` ≠ shipping); the 3 invisibility probes unchanged and still invisible, as recorded |
+| `tools/lint_rtl.py` for p0/p1/p2/p3 | **65/65 clean, all four** — the unused-signal breakage the lane's own mid-flight edit had introduced is gone |
+
+## S-1 and S-2 landed: decode width and queue depth are configuration inputs
+
+`mosaic_idec_queue`'s depth is `MOSAIC_IDEC_QUEUE_ENTRIES`, and its push side is now a **multi-lane group**
+that is accepted whole or refused whole — the property that stops a decode group being split across the
+handshake, which is where a naive widening would lose or reorder an instruction. `mosaic_core`'s decode
+body is wrapped in a generate loop over `CORE_DECODE_W` lanes, with the body text unchanged: only the
+width moved.
+
+**The shipping profile changed, deliberately**: p1's geometry now sets `decode_width: 2` and
+`idec_queue_entries: 32`; p0/p2/p3 keep the absent-key defaults and generate exactly what they generated
+before. The lane reports a 2-wide and a **6-wide** geometry both elaborating, linting clean and passing the
+corpus with identical retirement streams, and width 1 byte-identical to the pre-change baseline.
+
+I registered the queue case myself (it was built but left out of the registry, which is the integration
+lead's file) and re-ran it: **PASS, 96984 checks over 2664 cycles**, across three instances covering
+`(DEPTH,PUSH_W)` = (8,1), (8,2) and (32,2). I-014 now claims it as evidence.

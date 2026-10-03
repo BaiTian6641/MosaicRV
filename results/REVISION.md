@@ -144,7 +144,19 @@ should treat "the test passes" as a weaker statement than it looks.
   narrow vle8.v under SEW=32 takes no trap`, and the illegal direction still traps exactly once
   (`vsetvli e8,m8` + `vle64.v`, EMUL 64 > 8, one trap `mcause=2`). **EEW > SEW stays refused** — that is
   the widening-memory finding below, deliberately not relaxed to make the fix's own case pass.
-* **A latent defect in the retire/ROB lane-1 path (I-017's territory).** Found by the same-cycle second
+* ~~**A latent defect in the retire/ROB lane-1 path (I-017's territory).**~~ **FIXED and verified by the
+  integration lead.** The root cause was never in the dispatcher, the ROB or the retire chaining -- all
+  three were ruled out by builds -- but in `mosaic_core.sv`'s lane-1 request suppression predicate, which
+  covered a pending taken-branch redirect and `FENCE.I` but not MRET/SRET/SFENCE.VMA. The entry behind a
+  redirecting system instruction was still requested, and since the redirect arbiter applies the redirect a
+  cycle later it retired, was flushed, re-fetched and retired again. Observed: `retire.width_and_order`
+  **PASS** from a deleted build directory; all 6 retire mutants exit 1 naming their check, including the
+  new two-slot ordering mutant. **The same-cycle second insert is restored and ships** -- the gate bug was
+  latent, not created by the insert.
+* ~~**The held insert** (the machine ships allocation-only).~~ **No longer held** — see above; the machine
+  now dispatches a pair per cycle.
+* **The original text of this finding, kept because it shows what was ruled out:**
+  Found by the same-cycle second Found by the same-cycle second
   insert; with the insert kept and only the retire-side lane-1 request forced to zero, the program-order
   comparison passes and the wrong-PC failure disappears, so the defect is in the lane the insert exposes,
   not in the insert's identity. **The insert is held** (112 lines deleted) because it is a

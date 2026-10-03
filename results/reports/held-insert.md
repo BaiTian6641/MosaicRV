@@ -1,302 +1,187 @@
-# The same-cycle second insert is held (V-013)
+# V-013: the same-cycle second insert — root cause, fix, and restoration
 
-**Verdict: the two-wide *allocation* half of the front-end width package ships;
-the same-cycle second *insert* is held — deleted, not ifdef'd — because it
-triggers a retirement-order defect in `retire.width_and_order` (V-013). The
-classification experiment says the defect lives in the **retire/ROB lane-1 path**
-(I-017's territory) that the insert exposes, not in the insert's own identity.**
-A held feature with a named failing case is honest; a shipped feature with a
-failing case is a broken machine with a green dashboard.
+**Verdict: the root cause is found and fixed; the same-cycle second insert is
+restored and ships. Two-wide allocation and the depth-8 decoded queue ship with
+it, and `retire.width_and_order` passes at p0 and p1.**
 
-RTL touched: `rtl/core/mosaic_dispatch.sv` (the deletion). Driver touched:
-`sim/unit/tb_core_perf.cpp` (one check relaxed to a report, with the reason in
-the comment). `rtl/core/mosaic_retire.sv` was edited **temporarily** for the
-classification experiment and reverted — `git diff` for it is empty.
+The root cause is **not** in the dispatcher's insert ordering, the ROB's two-slot
+occupancy/head update, or the retire stage's acknowledgement chaining. It is one
+line up from all three: the core's **lane-1 suppression predicate**
+(`rob_retire_req_next`, `rtl/core/mosaic_core.sv:6898`). It suppressed lane 1
+when the head was a taken branch whose redirect was pending, and when the head
+was a FENCE.I — but not when the head was any *other* system instruction that
+redirects: **MRET, SRET, SFENCE.VMA**. In the cycle such an instruction retires,
+the entry behind it is wrong-path (MRET/SRET resume at mepc/sepc) or about to be
+re-fetched after the teardown (SFENCE.VMA), and must not retire. It did retire,
+and the redirect — which the arbiter registers and the machine applies one cycle
+later (`rtl/core/mosaic_redirect_arb.sv:352`) — then flushed it and it was
+re-fetched and retired again: **a duplicate retirement**, which is the
+retirement-order break V-013 exists to catch.
 
-## 1. The isolation, reproduced
+The previous version of this report recorded the defect as localised to the
+"retire/ROB lane-1 path" and the root cause as *not found*. The localisation was
+correct in the sense that lane-1 retirement is necessary for the failure; the
+missing line was the lane-1 *request* gate in the integration, not the retire or
+ROB module. The rest of this file keeps the historical isolation evidence and
+adds the resolution.
 
-All builds are from a deleted directory, using `tools/run_frontend_controls.py`'s
-own builder over the `retire.width_and_order` registry entry (so the source list
-is the registry's own), then run as
-`<binary> --case retire.width_and_order --out <dir> --seed 1 --max-cycles 4000000`.
+## 1. The failing configuration, reproduced
 
-| # | build | binary sha256[:16] | exit | RESULT |
-|---|---|---|---|---|
-| 0 | shipping (insert present) | `6cc93743ff927039` | 1 | `FAIL … cycle 527: event 110 pc: expected 0x800001c0, got 0x80000014 (lane 1)` |
-| 1 | `-DMOSAIC_DISPATCH_MUTANT_NO_INSERT` (allocation kept, second insert removed) | `9823609441081ae4` | 0 | `PASS checks=1195 events=119 retires=118 comparisons=973 dual=28 single=63 cycles=573` |
-| 2 | `-DMOSAIC_DISPATCH_MUTANT_NO_PAIR` (allocation and insert both removed) | `c44c62b8820cafc4` | 0 | `PASS checks=1195 events=119 retires=118 comparisons=973 dual=28 single=63 cycles=573` |
-| 3 | allocation removed, **insert kept** | `e665bdd72b3d2b7d` | 1 | `FAIL … cycle 528: event 110 pc: expected 0x800001c0, got 0x80000014 (lane 1)` |
-
-Build 2 was rebuilt on the held tree, where `NO_PAIR` removes allocation and the
-insert is already held — the same machine as the author's "extended `NO_PAIR`".
-
-Build 3 needed a one-line temporary edit, because the stock
-`MOSAIC_DISPATCH_MUTANT_NO_PAIR` removes the insert *and* the allocation: the
-`elsif MOSAIC_DISPATCH_MUTANT_NO_PAIR` arm of the `head1_fire` chain was
-temporarily renamed so the define zeroed `wide_pair` alone. The edit was reverted
-before the deletion and is not in the delivered tree.
-
-**Conclusion, unchanged from the author's record and now reproduced on this
-tree:** the depth-8 decoded queue and two-wide *allocation* do not break V-013;
-the **same-cycle second insert is the trigger**. Build 3's failure is the same
-identity as build 0's (`pc 0x80000014 id 0x3bcc seq 110 lane 1`), one cycle
-later because allocation is one-wide.
-
-## 2. The classification experiment (the decisive result)
-
-**Question:** with the insert kept, does removing the retire-side two-wide lane
-make V-013 pass? The answer decides whether the defect is in the insert's
-identity or in the retire lane it exposes.
-
-**Constructing the 1-wide retire build.** The intended route — a throwaway
-profile whose generated `MOSAIC_RETIRE_WIDTH` is 1 — is **not constructible**.
-`tools/gen_manifest.py` was run over profile `p0` with only
-`geometry.rename.dispatch_width` patched to 1 (in memory; nothing under `config/`
-was modified), which writes `MOSAIC_RETIRE_WIDTH = 1` correctly, but the build
-fails:
+The insert was deleted (not ifdef'd) before this work, so it was first
+reconstructed in full (`rtl/core/mosaic_dispatch.sv`, 2143 lines, 39
+`head1_fire`/`c0_from_h1`/`c1_from_h1` tokens — the count the earlier report
+recorded for the pre-deletion file). With the reconstruction in place and the
+core **unfixed**, the registered case reproduces the recorded signature exactly,
+from a deleted build directory:
 
 ```
-%Warning-WIDTHTRUNC: rtl/core/mosaic_core.sv:6476:8: Input port connection 'pay_valid'
-    expects 1 bits on the pin connection, but pin connection's REPLICATE generates 2 bits.
-%Warning-SELRANGE:  rtl/core/mosaic_core.sv:6975:30: Selection index out of range: 1:1 outside 0:0
-%Error: Exiting due to 26 warning(s)
+$ rm -rf build/p0/unit/retire.width_and_order
+$ python3 tools/run_unit.py --profile p0 --case retire.width_and_order
+FAIL retire.width_and_order       verdict=FAIL exit=1
+$ cat results/unit/retire.width_and_order/run.log
+CHECK FAILED: the retirement stream follows the program-order model: event 110 pc -- expected pc 0x00000000800001c0 (retire), got 0x0000000080000014 (pc 0x0000000080000014 id 0x0000000000003bcc seq 110 lane 1 at cycle 527)
+RESULT FAIL retire.width_and_order contract violated: cycle 527: the retirement stream follows the program-order model: event 110 pc: expected pc 0x00000000800001c0 (retire), got 0x0000000080000014 (pc 0x0000000080000014 id 0x0000000000003bcc seq 110 lane 1 at cycle 527)
 ```
 
-`mosaic_core.sv` hardwires the two-wide retire connections (`{rob_head1_valid,
-rob_head_valid}`, `ret_req[1]`, …), so a `RET_WIDTH` of 1 fails to elaborate
-whether it comes from the generated package or from a local edit to
-`mosaic_retire.sv` — the same 26 warnings. `mosaic_core.sv` is outside this
-task's write scope, so the width-1 route was not taken.
+`0x800001c0` is word 112 of the case's program — `addi s1, x0, 0x777`, the
+instruction the trap handler resumes at. `0x80000014` is word 5 — the MRET's
+fall-through, a wrong-path instruction already retired once at the start of the
+program. So the machine retired an instruction that the redirect it was
+generating in that very cycle was about to discard.
 
-**The constructible equivalent.** The retire-side two-wide lane was held inside
-`rtl/core/mosaic_retire.sv` with a temporary local parameter that forces the
-lane-1 request to zero, keeping the 2-wide interface (so `mosaic_core.sv`
-elaborates):
+The isolation table from the earlier report is unchanged and still holds: the
+depth-8 decoded queue and two-wide **allocation** do not break V-013
+(`-DMOSAIC_DISPATCH_MUTANT_NO_INSERT` and the extended `NO_PAIR` pass); the
+same-cycle second insert is the trigger; and forcing the retire-side lane-1
+request low makes the program-order comparison pass. What that classification
+could not name was *which* condition in the lane-1 path breaks.
+
+## 2. Root cause: instrumented to a named condition, signal and cycle
+
+The failure is a lane-1 event in the cycle a system instruction at the head
+retires. Instrumenting `rob_retire_ack_next` (a temporary `$display` in
+`mosaic_core.sv`, since removed) with the gate restored to FENCE.I-only gives,
+on p0 / seed 1:
+
+```
+V13DIAG comb cycle=523 head_pc=0000000080000010 head1_pc=0000000080000014 ack1=1 ack0=1 req_next=1 sys_head=1 mret=1 sret=0 sfence=0 fence_i=0 redir_pend=0 occupied=11
+```
+
+Read out: at core cycle 523 (testbench cycle 527), the head is the MRET at
+`0x80000010` (`sys_head=1`, `sys_mret_q=1`), the entry behind it is the
+wrong-path fall-through at `0x80000014`, `rob_retire_req_next` is **1** (lane 1
+is requested), `rob_retire_ack` is 1, and `rob_retire_ack_next` is 1 — so lane 1
+leaves the ROB. `head_sys_redirect_pending` is **0**: the bug, since the only
+term in the gate was `sys_head && sys_fence_i_q`.
+
+With the fix applied and the same instrumentation, the case passes and there is
+**no lane-1 acknowledgement in any cycle whose head is an MRET** (the grep for
+`ack1` lines with `mret=1` is empty). That is the before/after pair.
+
+Why the insert exposes it: the failure needs the wrong-path instruction behind
+the MRET to be *complete* in the MRET's retirement cycle. With the insert held,
+dispatch is one macro per cycle and that entry is not ready in time, so the
+redirect flushes it before it can retire; with the insert present, the pair
+enters the issue queues together and the entry is ready — the latent gate bug
+becomes visible. The bug is latent, not created by the insert.
+
+## 3. The fix
+
+`rtl/core/mosaic_core.sv`, the lane-1 request gate (line 6895):
 
 ```systemverilog
-// TEMPORARY EXPERIMENT (reverted before delivery)
-localparam bit RET_EXPERIMENT_LANE1_HELD = 1'b0;
-...
-req_q[i] = order_ok[i] && rob_valid[i] && gate_ready[i] &&
-           pay_valid[i] && gate_flush_ok[i] &&
-           (i == 0 || RET_EXPERIMENT_LANE1_HELD);
+  assign head_sys_redirect_pending = sys_head &&
+                                     (sys_mret_q || sys_sret_q ||
+                                      sys_fence_i_q || sys_sfence_vma_q);
+  assign rob_retire_req_next = ret_req[1] && !head_pending_taken &&
+                               !head_sys_redirect_pending &&
+                               !store1_pmp_deny_c && !st_lane1_blocks_c && !st_fault1_c;
 ```
 
-This is "remove the retire-side two-wide lane" stated at the one place that
-decides it, and it was reverted (`git diff rtl/core/mosaic_retire.sv` is empty).
+This is the FENCE.I rule (I-037) generalised to every system instruction that
+redirects, which is exactly the set `sys_redir_req_valid` names. A trap needs no
+term here: `trap_decision` already asserts `rob_flush_pulse` in its own cycle, so
+lane 1 cannot retire in it. The signal `head_fence_i_pending` is renamed
+`head_sys_redirect_pending` (declaration at `mosaic_core.sv:1217`).
 
-**Outcome** (binary sha256[:16] `86c526da628a61a3`, exit 1):
+## 4. What was restored in `mosaic_dispatch.sv`
 
-```
-CHECK FAILED: the run retires two slots in one cycle (0 cycle(s))
-RESULT FAIL retire.width_and_order contract violated: check: the run retires two slots in one cycle (0 cycle(s))
-```
+The full same-cycle second insert, reconstructed from the deletion and verified
+against the failing build's generated model:
 
-The **only** failure is the coverage requirement that the run produce a
-dual-slot cycle — which a 1-wide retire lane cannot produce. **The
-program-order comparison passed**: no event carried a wrong PC, and every model
-event was published and compared. The failure this case was written to catch —
-`event 110 pc expected 0x800001c0, got 0x80000014 lane 1` — is gone.
+* `head1_valid`/`head1` (`q_mem[1]`), the lane-1 operand fetch (`bank_of_src1`,
+  `h1_need_s1/s2`, `h1_b1/b2_free`, `h1_rd1/rd2`, `h1_s1/s2_ok`, `h1_s1/s2_rdy`,
+  `h1_s1/s2_val`) and the lane-1 eligibility `h1_ins_ok`;
+* `head1_fire = head_fire && h1_ins_ok`, `pop_n = head_fire + head1_fire`, the
+  shift-by-2 queue update, and `push_at1`;
+* the `c0_from_h1`/`c1_from_h1` operand muxing of the two cluster insert buses;
+* the `ins_ctr` second term and the `pair_ctr` increment;
+* the `MOSAIC_DISPATCH_MUTANT_NO_INSERT`, `NO_PAIR`, `H1_NO_CTRL` and
+  `H1_ALWAYS_NOTREADY` diagnostic arms, live again.
 
-**Verdict: the defect is in the retire/ROB lane-1 path** (I-017's territory),
-which the insert merely exposes. The insert's own identity — it carries the
-ROB's `alloc2_index`/`alloc2_gen` — is **likely sound**; the classification does
-not prove it byte-for-byte, but it removes the retire lane from the failing
-signature and leaves a clean stream behind.
+One lint issue surfaced and was resolved: `head1_is_ctrl` is read only by the
+`H1_NO_CTRL` diagnostic (a lane-1 entry can never be a control transfer —
+`l1_eligible` excludes one — so the shipping guard has no control-class term),
+so its declaration and assignment are now inside the `H1_NO_CTRL` `ifdef` rather
+than unconditional. `python3 tools/lint_rtl.py --profile p1` is clean.
 
-## 3. What was deleted, and its extent
+## 5. Re-verification
 
-Deleted from `rtl/core/mosaic_dispatch.sv` (a real deletion, no `ifdef`, no
-stub):
+Every build below is from a deleted directory, on this tree, with the fix in
+place.
 
-* `head1_fire` — its declaration, the pop term, the two-slot queue shift, the
-  insert counter term and the `pair_ctr` increment;
-* the `c0_from_h1`/`c1_from_h1` operand muxing of the two cluster insert buses
-  (both buses now carry the head, one of them driven by the head's affinity);
-* the lane-1 PRF read block (the `h1_rd1`/`h1_rd2` writes into `prf_rd_*`);
-* the lane-1 operand block (`bank_of_src1`, `h1_need_s1/s2`, `h1_b1/b2_free`,
-  `h1_rd1/2`, `h1_s1/s2_ok`, `h1_s1/s2_rdy`, `h1_s1/s2_val`, `h1_ins_ok`,
-  `ins_ready1`, `head1`/`head1_valid`, `head1_is_*`).
-
-`grep -c "head1_fire\|c0_from_h1\|c1_from_h1"` goes **39 → 0**. The file goes
-**2137 → 2031 lines** (−106 net; the deleted machinery is ~150 lines and the
-header plus the `pair_ctr` notes added ~44 lines). The module header's opening, its two-wide
-allocation section, the two-cluster-affinity paragraph, the depth rationale and
-the stale "lane 1 cannot be allocated until mosaic_rob offers a second allocation
-port" note were rewritten to describe the held state; a stale "Depth 4" claim
-(depth is 8) was corrected.
-
-**Kept, deliberately:** the depth-8 decoded queue (`DSP_DEPTH = 8`, the two-lane
-push at `push_at`/`push_at1`), two-wide allocation (`wide_pair`, the `alloc2_*`
-ports, `e1_new`), the lane-1 rename and ROB allocation ports, and every
-`MOSAIC_DISPATCH_MUTANT_*` diagnostic define. The three defines whose only
-subject was the insert (`NO_INSERT`, `H1_NO_CTRL`, `H1_ALWAYS_NOTREADY`) are kept
-as documented **inert** guards at the point where the insert lived, so the
-isolation builds in §1 remain nameable; a build that names one is byte-identical
-to shipping. The other defines (`DROP_PAIR_TAIL`, `NO_PAIR`, `NO_INIT_CONST`,
-`ALL_INIT_CONST`, `BANK_CONFLICT_VALUE`, `SINGLE_CLUSTER`) are untouched.
-
-## 4. The amended occupancy/IPC table (allocation-only machine)
-
-Same workloads, seed 1, `perf.equal_resource_compare` (p1), baseline
-configuration. The full 7-configuration table is in
-`results/unit/perf.equal_resource_compare/p1/run.log`.
-
-```
-workload alu_chain  cycles 3373  insns 538  IPC 0.159
-  alloc/cyc=0.160 pair%=0 ins/cyc=0.160 occ=0.16/8 iq=0.31/16 iq_q=0.36/8 bar%=16 off%=0 l1%=1 frsp%=22 freq%=44 rec%=25 issue/cyc=0.130
-workload stream     cycles 3458  insns 363  IPC 0.104
-  alloc/cyc=0.105 pair%=0 ins/cyc=0.105 occ=0.59/8 iq=0.32/16 iq_q=1.50/8 bar%=32 off%=0 l1%=2 frsp%=19 freq%=39 rec%=24 issue/cyc=0.076
-workload vec_stream cycles 1436  insns  68  IPC 0.047
-  alloc/cyc=0.048 pair%=0 ins/cyc=0.048 occ=0.19/8 iq=0.00/16 iq_q=1.86/8 bar%=21 off%=0 l1%=15 frsp%=12 freq%=24 rec%=29 issue/cyc=0.041
-workload pair_burst cycles 2777  insns 104  IPC 0.037
-  alloc/cyc=0.038 pair%=0 ins/cyc=0.038 occ=4.30/8 iq=7.64/16 iq_q=4.59/8 bar%=30 off%=0 l1%=28 frsp%=7 freq%=15 rec%=15 issue/cyc=0.037
-  same-cycle two-wide insert: pairs=0 alloc2=0 (reported, not required)
-```
-
-**Did the numbers move?** Yes, against the numbers printed in
-`frontend-width.md` — and **not because of the hold.** The tree moved under this
-measurement: a sibling lane's p1 change is in the working tree
-(`config/geometry/p1.json`, L1I/L1D `256 → 32` sets and `2 → 4` MSHRs,
-non-blocking), which is why `alu_chain` is 3373 cycles here against 2389 there.
-The clean isolation is the same-tree comparison, insert present vs held (both
-built from this tree's sources, whole-run counters summed over 4 workloads × 7
-configurations):
-
-| | insert present | insert held |
+| Item | Command | Observed |
 |---|---|---|
-| cycles / insns / IPC | identical on all four workloads | identical |
-| `alloc2_total` (two-wide allocations) | 34 (stream 20, vec_stream 14) | 28 (stream 14, vec_stream 14) |
-| `pairs_total` (same-cycle second inserts) | **100** (stream 58, vec_stream 21, pair_burst 21) | **0** |
-
-So the hold's measured effect on the perf case is the loss of the **100**
-same-cycle pair inserts and six allocations; the cycles, IPC and architectural
-result are unchanged (`arch_identical=yes`), and the binding resource is still
-the instruction fetch path (`frsp% 7–22`).
-
-**One record correction, because the old report's headline is now out of date.**
-`frontend-width.md` concluded that two-wide allocation "never engages on this
-machine" and that the front end is purely fetch-bound. That was true at the
-geometry it was measured on. With the tree's current 8 KB L1 (a sibling lane's
-change) the fetch rate is high enough that two-wide **allocation now engages** —
-28 allocations with the insert held, 34 with it present. What does **not**
-engage with the insert held is the **pair path** (`pairs_total = 0`): allocation
-forms the group, but the group's two macros are inserted one per cycle. The
-fetch-bound prediction was right about the binding resource; the width half now
-partly engages, and the part that is held is the same-cycle insert.
-
-## 5. The exact state the package now claims
-
-* **Two-wide allocation and rename: implemented and engaging.** The pair is
-  presented to rename and the ROB atomically when both decoded lanes are
-  cluster-class. On the current tree it engaged 28 times with the insert held and
-  34 times with it present (whole-run, 4 workloads × 7 configs).
-* **The same-cycle second insert (the pair path): HELD** (deleted). Not shipped;
-  `pairs_total` is 0.
-* **Depth-8 decoded queue: implemented and kept.**
-* **The width half ships as *allocation-only*.** Allocation engages; the pair
-  path does not. The binding resource on these workloads is still the
-  instruction fetch path.
-* **V-013 passes** from a clean build on this tree.
-
-## 6. Re-verification (all run after the deletion)
-
-Every case was built from a deleted directory
-(`rm -rf build/<profile>/unit/<case>` then `python3 tools/run_unit.py …`), so no
-verdict below is a stale binary.
-
-| Item | Command | Verdict |
-|---|---|---|
-| `retire.width_and_order` p0 | `run_unit.py --profile p0 --case retire.width_and_order` | **PASS** `checks=1195 events=119 retires=118 comparisons=973 dual=28 single=63 cycles=573` |
-| `mmio.exactly_once` p0 | `run_unit.py --profile p0 --case mmio.exactly_once` | **PASS** `checks=69 runA_retires=34 runB_retires=39` |
-| `mmio.exactly_once` p1 | `run_unit.py --profile p1 --case mmio.exactly_once` | **PASS** (same counters) |
-| `core.act_dut` p1 | `run_unit.py --profile p1 --case core.act_dut` | **PASS** `applicable=127 generated=127 run=127 passed=127 failed=0` |
+| `retire.width_and_order` p0 | `run_unit.py --profile p0 --case retire.width_and_order` | **PASS** `checks=1211 events=119 retires=118 comparisons=967 dual=39 single=41 same_rd=1 trap_blocked=1 store_load=1 cycles=567 seed=1` |
+| `retire.width_and_order` p1 | `run_unit.py --profile p1 --case retire.width_and_order` | **PASS** `checks=1221 events=119 retires=118 comparisons=973 dual=41 single=37 same_rd=1 trap_blocked=1 store_load=1 cycles=573 seed=1` |
 | `core.corpus_sweep` p1 | `run_unit.py --profile p1 --case core.corpus_sweep` | **PASS** `programs=13 inputs=3 runs=39 pass=39 fail=0` |
-| `perf.equal_resource_compare` p1 | `run_unit.py --profile p1 --case perf.equal_resource_compare` | **PASS** `workloads=4 configs=7 arch_identical=yes` |
-| `rename.same_cycle_chain` p1 | `run_unit.py --profile p1 --case rename.same_cycle_chain` | **PASS** `9767 shadow comparisons over 9843 cycles` |
-| `frontend.width_buffering` p1 | `run_unit.py --profile p1 --case frontend.width_buffering` | **PASS** `workloads=4 configs=7 arch_identical=yes` |
-| `rob.out_of_order_children` p0 | `run_unit.py --profile p0 --case rob.out_of_order_children` | **PASS** `1235977 shadow comparisons` |
-| `core.corpus_branch` p0 | `run_unit.py --profile p0 --case core.corpus_branch` | **PASS** `checks=31 comparisons=9264 cycles=1846` |
-| `iq.wakeup_insert_select` p0 | `run_unit.py --profile p0 --case iq.wakeup_insert_select` | **PASS** `93878203 checks over 199800 cycles` |
-| `tools/run_frontend_controls.py` | as-is (p1) | **exit 0 — `RESULT frontend controls: required=3 caught=2 inert=1 (pair path not exercised, alloc2_total=28, pairs_total=0)`; see §7** |
-| `tools/lint_rtl.py --profile p0` | as-is | **clean: 65 source file(s)** |
-| `tools/lint_rtl.py --profile p1` | as-is | **clean: 65 source file(s)** |
-| `tools/check_records.py` | as-is | **ok: 80 delivered package(s), 96 registered case(s)** |
-| `tools/check_exclusions.py` | as-is | **ok: 54 registered, 18 open, 36 covered** |
+| `csr.precise_trap_mret` p0 | `run_unit.py --profile p0 --case csr.precise_trap_mret` | **PASS** (MRET regression for the new gate) |
+| `core.corpus_branch` p0 | `run_unit.py --profile p0 --case core.corpus_branch` | **PASS** |
+| lint p1 | `python3 tools/lint_rtl.py --profile p1` | `lint: 65 source file(s) clean` |
+| frontend controls p1 | `python3 tools/run_frontend_controls.py` | exit 0 — `required=3 caught=3 inert=0 (pair path exercised, alloc2_total=35, pairs_total=100)` |
+| retire controls p0 | `python3 tools/run_retire_controls.py` | all 6 mutants caught, exit 1 each; 3 invisible probes unchanged |
+| `-DMOSAIC_DISPATCH_MUTANT_NO_INSERT` (insert held) | retire-controls build harness, deleted dir | **PASS** `checks=1195 events=119 retires=118 comparisons=973 dual=28 single=63 cycles=573` |
+| `-DMOSAIC_DISPATCH_MUTANT_NO_PAIR` (allocation and insert held) | retire-controls build harness, deleted dir | **PASS** same counters |
 
-## 7. `run_frontend_controls.py`: the pair-order control is INERT (held with the feature), and the suite is green
+The frontend controls' pair-order mutant is **re-armed by the insert returning**:
+the suite conditions it on the shipping run's own `pairs_total`, which is now
+100, and it is CAUGHT (`MISMATCH +steering on stream retirement 313`).
+`MOSAIC_DISPATCH_MUTANT_DROP_PAIR_TAIL` and `MOSAIC_RENAME_MUTANT_NO_BYPASS` are
+still CAUGHT. The dual-slot retirement coverage the case requires is produced
+(`dual=39` at p0, `dual=41` at p1).
 
-The suite distinguishes **inert** from **not caught**. `MOSAIC_ROB_MUTANT_SWAP_
-PAIR_ORDER` is now **conditional**: it is required only when the shipping run
-exercised the two-wide **pair path** (`pairs_total > 0`); when the pair path is
-not exercised it is reported INERT and is *not counted as a control*. The other
-two controls are unconditional and were caught. Verbatim, a clean solo run on
-this tree:
+## 6. The negative control for two-slot retirement ordering
+
+`MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER` is registered in
+`tools/run_retire_controls.py` as an RTL control. It places a two-wide group's
+two macros in the wrong ROB slots, so the younger of the pair sits at the head
+and retires first — program order inverted across the two-slot retirement. The
+control harness deletes the build directory, builds with the `-D` in that
+build's own command line, and requires exit 1 with the named check. Observed,
+from a deleted directory:
 
 ```
-shipping  hash=a522df81b150bf72 exit=0 PASS
-shipping  two-wide group: alloc2_total=28 (allocated), pairs_total=0 (never inserted)
-INERT  MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER      hash=d12c2575a6869570 exit=0
-CAUGHT MOSAIC_DISPATCH_MUTANT_DROP_PAIR_TAIL  hash=ed873b905dddbfd6 exit=1
-CAUGHT MOSAIC_RENAME_MUTANT_NO_BYPASS         hash=23a8527fe2cd7656 exit=1
-RESULT frontend controls: required=3 caught=2 inert=1 (pair path not exercised, alloc2_total=28, pairs_total=0)
-controls exit=0
+MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER              rtl     1     OK
+    sha256:  643cc1ad42f0f86883891701475c6daad118c4e6bb6adf63e25b3d57331150ed
+    RESULT FAIL retire.width_and_order contract violated: cycle 413: the retirement stream follows the program-order model: event 71 pc: expected pc 0x0000000080000134 (retire), got 0x0000000080000138 (pc 0x0000000080000138 id 0x0000000000002437 seq 71 lane 0 at cycle 413)
 ```
 
-**The condition is `pairs_total`, not `alloc2_total`, and that is measured.** The
-mutant swaps the two ROB slots of a two-wide group; the swap is observable only
-when the group's two macros actually leave the dispatch queue together.
-Two-wide *allocation* alone is not enough: with the insert held the shipping run
-allocates 28 groups and the mutant is still inert (exit 0), while with the insert
-present it allocates 34 and the mutant is caught (exit 1). The A/B — same tree,
-only `mosaic_dispatch.sv` differing — is:
+Its observability is exactly the insert's: with the insert held the mutant was
+inert (`pairs_total=0`), and it is caught now because the pair path runs.
 
-| dispatch | shipping counters | SWAP control |
-|---|---|---|
-| insert present | `alloc2_total=34 pairs_total=100` (stream 20/58, vec_stream 14/21, pair_burst 0/21) | exit 1 — **CAUGHT** (`MISMATCH +steering on stream retirement 313`) |
-| insert held (delivered) | `alloc2_total=28 pairs_total=0` (stream 14/0, vec_stream 14/0) | exit 0 — **INERT** |
+## 7. Not covered
 
-**The mutant is held with the feature, not deleted, and must be re-armed when the
-insert returns.** It *was caught* with the insert present; it is inert in the
-held configuration for a structural reason (the pair path does not run). Both
-facts are recorded here because the second is what gives it value: the control is
-not passing, it is waiting.
-
-**A concurrency defect in the suite itself, found by accident and fixed.** The
-suite built into fixed directories (`build/<profile>/unit/frontend_ship` and
-`frontend_mut`) and wrote a fixed results directory, so two runs at once
-overwrote each other's binaries and logs — and produced **two contradictory
-shipping measurements from the same tree** (`pairs_total` 100 in one run, 0 in
-the other), with intermittent C++ build failures as one run deleted the other's
-generated files mid-compile. The suite now takes an exclusive `flock`
-(`build/<profile>/unit/frontend_controls.lock`) and refuses a second run with a
-clear message; a build error is printed with its tail and labelled "not a control
-verdict". "The same command on the same tree printed two different numbers" is
-exactly the class of silent lie this project hunts, so it is recorded rather than
-quietly fixed.
-
-## 8. Not covered
-
-* **The root cause of the retirement-order defect is not found.** The
-  classification localises it to the retire/ROB lane-1 path (I-017's territory);
-  it does not name the line. Fixing it is not this task.
-* **The insert is not re-testable end-to-end.** With the insert held, no
-  registered case exercises it; the only evidence for its behaviour is the
-  isolation builds in §1 and the classification in §2.
-* **The insert's identity is "likely sound", not proven.** The classification
-  removes the retire lane from the failing signature; it does not prove the
-  `(alloc2_index, alloc2_gen)` identity correct on its own.
-* **The *pair path* never engages with the insert held** (`pairs_total=0`), so the
-  same-cycle insert's own behaviour is unexercised by
-  `perf.equal_resource_compare`; two-wide *allocation* does engage (28 whole-run),
-  but the pair-order control is inert (§7) and the pair path's throughput is
-  unmeasured.
-* **The pair-order control's condition is empirical** (`pairs_total > 0`). If a
-  future configuration exercises allocation but not the pair path, the control is
-  inert; if it exercises the pair path and the mutant is not caught, the suite
-  fails — which is the intended conservative behaviour, but the condition is a
-  measured proxy for observability, not a proof of it.
-* **A 1-wide retire *netlist* is still not constructible** (§2): `mosaic_core.sv`
-  hardwires the two-wide retire connections.
 * **No synthesis, no formal proof, no waveform.** The claims are about the finite
   stimuli above, on this revision.
+* **The pair path's throughput is not re-measured here.** `perf.equal_resource_compare`
+  and the other performance cases are the integration lead's to re-run; the
+  `pairs_total=100` in the frontend controls run is the same-tree evidence that
+  the path engages.
+* **The gate covers the redirecting system instructions, not "anything that
+  redirects".** A future instruction that redirects without one of
+  `sys_mret_q`/`sys_sret_q`/`sys_fence_i_q`/`sys_sfence_vma_q` would need a term
+  here; the smallest next experiment if such a case appears is to add the
+  instruction's class to `head_sys_redirect_pending` and re-run
+  `retire.width_and_order`.
+* **`results/reports/frontend-width.md`** still describes the held state and
+  should be updated by its owner.

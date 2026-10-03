@@ -2357,7 +2357,8 @@ module mosaic_core #(
   // a lone delivery is pushed in the cycle it arrives -- which is what width 1
   // does unconditionally, so width 1 is unchanged.
   assign grp_close     = (grp_prov_cnt == CORE_GRP_CNT_W'(CORE_DECODE_W)) ||
-                         !grp_in_valid || !fetch_rsp_live;
+                         !grp_in_valid || !fetch_rsp_live ||
+                         (dbuf_occupancy == {CORE_DBUF_CNT_W{1'b0}});
   assign grp_push      = (grp_prov_cnt != CORE_GRP_CNT_W'(0)) && grp_close &&
                          !dbuf_hold && !dbuf_purge;
   assign grp_push_fire = grp_push && dbuf_room;

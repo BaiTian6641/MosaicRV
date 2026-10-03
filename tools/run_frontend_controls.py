@@ -26,19 +26,22 @@ same-cycle pair in the wrong ROB slots, so the pair's two macros must actually
 leave the dispatch queue together for the defect to reach retirement. The
 condition is the shipping run's own `pairs_total` counter (the same-cycle second
 insert), printed by the case. `alloc2_total` alone does **not** imply the mutant
-can be caught: with the insert held pending V-013
-(`results/reports/held-insert.md`) the group is still allocated (`alloc2_total`
-28) but no pair is inserted together (`pairs_total` 0) and the mutant is inert.
-The mutant is held with the feature and must be re-armed when the insert
-returns.
+can be caught: while the insert was held pending V-013
+(`results/reports/held-insert.md`) the group was still allocated (`alloc2_total`
+28) but no pair was inserted together (`pairs_total` 0) and the mutant was inert.
+The insert now ships -- V-013's root cause was the core's lane-1 suppression
+predicate, which did not cover the system instructions that redirect, and it is
+fixed -- so the pair path is exercised (`pairs_total` 100) and the mutant is
+caught. The condition is kept as a structural guard: it makes "not caught"
+distinguishable from "no subject", which is the whole reason it exists.
 
 The controls exercise the paths the two-wide front end added:
 
   MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER   the ROB places a two-wide pair's two
       macros in the wrong slots, so the younger of the pair retires first. The
       absolute program-order check on `pair_burst` must catch it. **Conditional**
-      on the pair path being exercised (`pairs_total > 0`); with the insert held
-      it is inert.
+      on the pair path being exercised (`pairs_total > 0`); the insert now ships,
+      so it is exercised and the mutant is caught.
 
   MOSAIC_DISPATCH_MUTANT_DROP_PAIR_TAIL   when the second lane of a pair was
       *refused* (the ROB or the queue was nearly full) the decoded instruction
@@ -76,13 +79,15 @@ MUTANTS = [
     # The last field names the subject a mutant's catch is contingent on, or
     # None if it must be caught unconditionally. `two-wide-pair-path` means the
     # mutant's defect can only reach retirement when a same-cycle pair is
-    # actually inserted (`pairs_total > 0`); the same-cycle second insert is held
-    # pending V-013 (results/reports/held-insert.md). When the pair path is not
-    # exercised the mutant is reported INERT -- not caught, and not counted as a
-    # control -- rather than failing the suite; when it *is* exercised the mutant
-    # must be caught exactly as before. (Two-wide *allocation* alone is not the
-    # condition: with the insert held, alloc2_total is 28 and the mutant is still
-    # inert, because the allocated pair's macros do not reach the compared retire
+    # actually inserted (`pairs_total > 0`); the same-cycle second insert ships
+    # (V-013's root cause was the core's lane-1 system-redirect gate, fixed;
+    # results/reports/held-insert.md), so the pair path is exercised. When it is
+    # not -- a configuration with allocation but no pair insert -- the mutant is
+    # reported INERT -- not caught, and not counted as a control -- rather than
+    # failing the suite; when it *is* exercised the mutant must be caught exactly
+    # as before. (Two-wide *allocation* alone is not the condition: while the
+    # insert was held, alloc2_total was 28 and the mutant was still inert,
+    # because the allocated pair's macros did not reach the compared retire
     # window.)
     ("MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER", "rtl",
      "a two-wide group's two macros are placed in the wrong ROB slots, so the "
@@ -161,11 +166,12 @@ def parse_two_wide(log):
     Both are needed and they mean different things: `alloc2_total` counts groups
     the ROB accepted (allocation), `pairs_total` counts same-cycle second inserts.
     The pair-order mutant's subject is the *insert* -- the swap happens on the
-    second insert's way into the ROB -- and that is empirical, not assumed: in the
-    held configuration the shipping run reports `alloc2_total=28 pairs_total=0`
-    and the mutant is still inert, while with the insert present it is caught.
-    Conditioning on allocation alone therefore mislabels an inert control as a
-    missing catch, which is the failure this suite exists to prevent.
+    second insert's way into the ROB -- and that is empirical, not assumed: while
+    the insert was held the shipping run reported `alloc2_total=28 pairs_total=0`
+    and the mutant was still inert, while with the insert present (`pairs_total`
+    100) it is caught. Conditioning on allocation alone therefore mislabels an
+    inert control as a missing catch, which is the failure this suite exists to
+    prevent.
     """
     for line in log.splitlines():
         match = re.search(r"alloc2_total=(\d+) pairs_total=(\d+)", line)
@@ -268,11 +274,10 @@ def main():
             print("INERT  %-38s hash=%s exit=%d\n        defect: %s\n"
                   "        first failure: %s\n"
                   "        inert: the same-cycle second insert never fired in this "
-                  "configuration (alloc2_total=%d, pairs_total=0; the insert is held "
-                  "pending V-013, results/reports/held-insert.md). The pair this "
+                  "configuration (alloc2_total=%d, pairs_total=0). The pair this "
                   "mutant swaps is observable only when a pair's two macros leave "
                   "together, so it has no subject to break here and is not counted "
-                  "as a control"
+                  "as a control (see results/reports/held-insert.md)"
                   % (define, digest, code, defect, ff, ship_alloc2))
             if same_hash:
                 print("        (hash matches the shipping binary: the -D did not take)")

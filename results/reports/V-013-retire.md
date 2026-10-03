@@ -4,17 +4,35 @@ Work package V-013 (`docs/validation-plan.md` §5 V-013, "比较多退休宽度�
 Registered case **`retire.width_and_order`**, top `mosaic_core_tb`, seed 1,
 budget 4,000,000 cycles.
 
+## UPDATE — the same-cycle second insert is restored, and the case passes with it
+
+The body below was measured while the front end's same-cycle second insert was
+held pending V-013. That hold is lifted: the insert is restored in
+`mosaic_dispatch.sv`, and V-013's root cause is found and fixed in the core's
+lane-1 suppression predicate (`head_sys_redirect_pending`,
+`rtl/core/mosaic_core.sv:6895` — it did not cover MRET/SRET/SFENCE.VMA). The
+diagnosis, the fix and the evidence are in `results/reports/held-insert.md`.
+Current observed results, from deleted build directories on the restored tree:
+
+* p0: `PASS retire.width_and_order checks=1211 events=119 retires=118 comparisons=967 dual=39 single=41 same_rd=1 trap_blocked=1 store_load=1 cycles=567 seed=1`
+* p1: `PASS retire.width_and_order checks=1221 events=119 retires=118 comparisons=973 dual=41 single=37 same_rd=1 trap_blocked=1 store_load=1 cycles=573 seed=1`
+
+Two controls are RTL mutants now (the trap control and the new pair-order
+control, §5); four are driver-level. The numbers, hashes and per-mutant cycle
+stamps quoted in the body below are from the held revision unless a row says
+otherwise.
+
 | Artifact | Role |
 |---|---|
 | `sim/unit/tb_core_retire.cpp` | the case: the program, the independent per-slot model wiring, the comparison, the trace gap detector, the coverage assertions, four checker mutants |
 | `sim/unit/trap_ref.h` (unchanged) | the independent RV64IM_Zicsr interpreter the per-slot model is built from |
 | `sim/common/memory_model.cpp` (unchanged) | the platform memory each side owns a *separate* instance of |
-| `tools/run_retire_controls.py` | the controls: five mutants, each rebuilt from a deleted directory; three invisibility probes |
+| `tools/run_retire_controls.py` | the controls: six mutants, each rebuilt from a deleted directory; three invisibility probes |
 | `results/unit/retire.width_and_order/` | the observed run: `run.log`, `result.json` |
 | `build/p0/retire_controls/` | the control builds: `build_command.txt` and the binary of each mutant, plus `out-*/` |
 | `results/reports/V-013-retire.md` | this file |
 
-## STATUS: PASS — the case passes from a clean build, the five situations are produced and counted, five controls fail as required
+## STATUS: PASS — the case passes from a clean build, the five situations are produced and counted, six controls fail as required (see the UPDATE above for the restored-insert numbers)
 
 | Check | Observed |
 | --- | --- |
@@ -131,16 +149,26 @@ its binary differs from the shipping one, and it exits 1 naming the check.
 | `MOSAIC_RETIRE_CHECKER_LANE_REVERSED` | driver | the model is consumed in the order the slots were read rather than in lane order — the card's "slot order established by callback accident" | `the retirement stream follows the program-order model: event 24 pc: expected pc 0x0000000080000070, got 0x000000008000006c` (cycle 59) | `e6e5031974028dde53741f892b59a6413b29afb4969f1b2652b6e7473e8d6194` |
 | `MOSAIC_RETIRE_CHECKER_X0_WRITE` | driver | the expectation describes a write to `x0` as a real destination write | `the retirement stream follows the program-order model: event 0 destination: at 0x0000000080000000: expected rd x0 we=1, got x0 we=0` (cycle 11) | `debfaea6b26a9d534c8971b7e579a0f91b87a01e86a61774b4a9ef766641db9d` |
 | `MOSAIC_RETIRE_CHECKER_DROP_EVENT` | driver | the checker loses one event on the way to the comparison | `retire_order is dense and strictly increasing: cycle 59: expected seq 23 after (pc 0x000000008000006c id 0x0000000000000b80 seq 23 lane 0 at cycle 59), saw seq 24 (pc 0x0000000080000070 id 0x0000000000000c00 seq 24 lane 1 at cycle 59)` | `1b8991435241919d49c028f65e33197b3b0bf54c36db840967db0b8ee740d7a5` |
+| `MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER` | RTL | a two-wide allocation group's two macros are placed in the wrong ROB slots, so the younger of the pair sits at the head and retires first — program order inverted across the two-slot retirement | `the retirement stream follows the program-order model: event 71 pc: expected pc 0x0000000080000134 (retire), got 0x0000000080000138 (pc 0x0000000080000138 id 0x0000000000002437 seq 71 lane 0 at cycle 413)` | `643cc1ad42f0f86883891701475c6daad118c4e6bb6adf63e25b3d57331150ed` |
+
+The last row is the control for **two-slot retirement ordering**, added with the
+restoration of the same-cycle second insert (V-013's root cause — the core's
+lane-1 suppression predicate did not cover MRET/SRET/SFENCE.VMA — is recorded in
+`results/reports/held-insert.md`). It is observable only while the pair path
+runs, which the restored insert makes it do; with the insert held the same
+mutant was inert (`pairs_total=0`), and the frontend controls' copy of it is
+re-armed by the same counter.
 
 Mapping to the card's fail modes: "a cycle's end state contaminating an earlier
 slot" → `CYCLE_END`; "slot order established by callback accident" →
 `LANE_REVERSED`; "`x0` modified" → `X0_WRITE`; "an unreported trace gap" →
-`DROP_EVENT`. The fifth control, the only RTL mutant, covers the pass criterion
-"a slot-0 exception preventing illegal younger retirement" from the trap-identity
-side: emitted as an ordinary retire, the trap stops being a trap event and the
-stream disagrees with the trap handoff in the same cycle.
+`DROP_EVENT`; "older before younger" → `SWAP_PAIR_ORDER`. The trap control is the
+other RTL mutant and covers the pass criterion "a slot-0 exception preventing
+illegal younger retirement" from the trap-identity side: emitted as an ordinary
+retire, the trap stops being a trap event and the stream disagrees with the trap
+handoff in the same cycle.
 
-### 5.1 Why four of the five are driver-level, stated explicitly
+### 5.1 Why four of the six are driver-level, stated explicitly
 
 Three of the card's four fail modes are properties of the *checker* (an
 expectation taken from the wrong snapshot, an order taken from the wrong place, a
