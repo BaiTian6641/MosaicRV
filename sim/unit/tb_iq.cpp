@@ -125,7 +125,7 @@ bool IsMacro(uint32_t uop, uint32_t rob_index, uint32_t rob_gen) {
 struct Meta {
   uint32_t class_ = 0;       // uop_class_e, 3 bits
   uint64_t pc = 0;
-  uint32_t alu_op = 0;       // mosaic_pkg::alu_op_e, 4 bits
+  uint32_t alu_op = 0;       // mosaic_pkg::alu_op_e, 6 bits
   uint32_t md_op = 0;        // mosaic_pkg::md_op_e, 3 bits
   bool md_w = false;
   uint32_t br_funct = 0;     // 3 bits
@@ -147,7 +147,7 @@ inline Meta MakeMeta(uint32_t uop) {
   Meta m;
   m.class_ = uop % 6u;
   m.pc = 0x8000000000000000ull + (static_cast<uint64_t>(uop) << 4) + 0x4ull;
-  m.alu_op = uop % 16u;
+  m.alu_op = uop % 64u;
   m.md_op = uop % 8u;
   m.md_w = ((uop >> 0) & 1u) != 0;
   m.br_funct = uop % 8u;

@@ -36,7 +36,7 @@ module mosaic_decoder_tb (
     output logic [63:0]  o_imm,
 
     // ALU
-    output logic [4:0]   o_alu_op,
+    output logic [5:0]   o_alu_op,
     output logic         o_uses_alu,
     output logic         o_reg_write,
 
@@ -79,19 +79,21 @@ module mosaic_decoder_tb (
     // ports above carry exactly the bits of decode_ctl_t and that none of the
     // break-out assignments was fat-fingered. Field order is the declaration
     // order of mosaic_pkg::decode_ctl_t, with `valid` at the MSB. The width is
-    // taken from the package's declaration order, field by field. It is 300
+    // taken from the package's declaration order, field by field. It is 301
     // bits: 299 after the I-044 privilege fields (is_sret, is_fetch_fault,
     // is_sfence_vma, sfence_has_va, sfence_has_asid -- 5), the I-050 F/D fields
-    // (16) and the I-059 vector block (135), plus the one bit I-093 added when
+    // (16) and the I-059 vector block (135), plus the two bits I-093 added when
     // `alu_op` was widened from four bits to five for Zicond's eighteen
-    // operations. The vector block is the struct's least-significant 135 bits,
-    // with `vec_imm` at [63:0] on a 64-bit boundary, so the driver's word
-    // unpacking carries the whole widened tail. The decoder itself drives none
-    // of the fields added after the old 143-bit layout (SRET, SFENCE.VMA, WFI,
-    // OP-FP and OP-V are all recognised by the core's front end, not here), so
-    // they are zero in every comparison. tb_decoder.cpp derives the same layout
-    // from the same order, field by field, and fails if the two disagree.
-    output logic [299:0] o_ctl_bits
+    // operations and then to six for the B extension, Zimop's zero-write and
+    // the hint/WRS no-ops. The vector block is the struct's least-significant
+    // 135 bits, with `vec_imm` at [63:0] on a 64-bit boundary, so the driver's
+    // word unpacking carries the whole widened tail. The decoder itself drives
+    // none of the fields added after the old 143-bit layout (SRET, SFENCE.VMA,
+    // WFI, OP-FP and OP-V are all recognised by the core's front end, not
+    // here), so they are zero in every comparison. tb_decoder.cpp derives the
+    // same layout from the same order, field by field, and fails if the two
+    // disagree.
+    output logic [300:0] o_ctl_bits
 );
   mosaic_pkg::decode_ctl_t ctl;
 

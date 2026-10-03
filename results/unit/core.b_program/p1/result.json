@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "core.b_program",
+  "verdict": "PASS",
+  "detail": "case=core.b_program retires=46 cycles=62 reserved_phases=8 stopped=1 free=64",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 503,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T07:18:09Z",
+  "first_mismatch": ""
+}

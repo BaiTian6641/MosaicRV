@@ -3,9 +3,11 @@
 // Three units under test, all purely combinational, all checked against reference
 // models written independently of the RTL:
 //
-//   * rtl/core/mosaic_alu.sv           -- all eighteen `mosaic_pkg::alu_op_e`
+//   * rtl/core/mosaic_alu.sv           -- all fifty `mosaic_pkg::alu_op_e`
 //                                         encodings: add/sub/shift/compare/logic,
-//                                         the five RV64 word forms and ALU_PASSB;
+//                                         the five RV64 word forms, ALU_PASSB,
+//                                         Zicond, Zba/Zbb/Zbs and the Zimop
+//                                         zero-write;
 //   * rtl/core/mosaic_branch_target.sv -- link value, taken/not-taken target,
 //                                         and "does control transfer";
 //   * rtl/core/mosaic_branch_cmp.sv    -- the BEQ/BNE/BLT/BGE/BLTU/BGEU
@@ -80,22 +82,69 @@ enum AluOp : uint8_t {
   kSrlw = 13,
   kSraw = 14,
   kPassb = 15,
-  // Zicond (I-093). The enum is five bits wide in the package; these two
-  // encodings are the ones the widened field added.
+  // Zicond (I-093). The enum is six bits wide in the package; these two
+  // encodings are the ones the first widening (four to five bits) added.
   kCzeroEqz = 16,
   kCzeroNez = 17,
-  kOpCount = 18,
+  // Zba/Zbb/Zbs and Zimop (I-093), the encodings the second widening (five to
+  // six bits) added. Names follow the ratified mnemonics.
+  kSh1add = 18,
+  kSh2add = 19,
+  kSh3add = 20,
+  kAddUw = 21,
+  kSlliUw = 22,
+  kAndn = 23,
+  kOrn = 24,
+  kXnor = 25,
+  kClz = 26,
+  kCtz = 27,
+  kCpop = 28,
+  kMax = 29,
+  kMaxu = 30,
+  kMin = 31,
+  kMinu = 32,
+  kSextB = 33,
+  kSextH = 34,
+  kZextH = 35,
+  kRol = 36,
+  kRor = 37,
+  kRori = 38,
+  kOrcB = 39,
+  kRev8 = 40,
+  kBclr = 41,
+  kBclri = 42,
+  kBext = 43,
+  kBexti = 44,
+  kBinv = 45,
+  kBinvi = 46,
+  kBset = 47,
+  kBseti = 48,
+  kZero = 49,
+  kOpCount = 50,
 };
 
 const char* const kOpName[kOpCount] = {
     "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra",
     "or",  "and", "addw", "subw", "sllw", "srlw", "sraw", "passb",
     "czero.eqz", "czero.nez",
+    "sh1add", "sh2add", "sh3add", "add.uw", "slli.uw",
+    "andn", "orn", "xnor", "clz", "ctz", "cpop",
+    "max", "maxu", "min", "minu", "sext.b", "sext.h", "zext.h",
+    "rol", "ror", "rori", "orc.b", "rev8",
+    "bclr", "bclri", "bext", "bexti", "binv", "binvi", "bset", "bseti",
+    "zero",
 };
 
-// The six ops whose `b` is a shift amount. They get the dedicated sweep, because
-// they are the ops with a masking rule of their own.
-const uint8_t kShiftOps[] = {kSll, kSrl, kSra, kSllw, kSrlw, kSraw};
+// The ops whose `b` is a shift amount or a bit index. They get the dedicated
+// sweep, because they are the ops with a masking rule of their own: the base
+// shifts mask to 6 or 5 bits, the rotates to 6, and the Zbs single-bit
+// instructions to log2(XLEN)=6 (never 5, which is the RV64 defect the mutant
+// injects).
+const uint8_t kShiftOps[] = {
+    kSll, kSrl, kSra, kSllw, kSrlw, kSraw,
+    kRol, kRor, kRori, kSlliUw,
+    kBclr, kBclri, kBext, kBexti, kBinv, kBinvi, kBset, kBseti,
+};
 constexpr size_t kShiftOpCount = sizeof(kShiftOps) / sizeof(kShiftOps[0]);
 
 // RV64I branch funct3, as seen by the comparator. funct3 = 010 and 011 name no
@@ -119,7 +168,7 @@ const char* const kFunctName[8] = {"beq", "bne", "none", "none",
 
 constexpr uint64_t kSignBit64 = 0x8000000000000000ull;
 
-// Boundary operands. Every entry is a point where one of the eighteen ops, or the
+// Boundary operands. Every entry is a point where one of the fifty ops, or the
 // distinction between a signed and an unsigned reading of it, changes answer:
 // zero and the small integers, the all-ones mask, -2, INT64_MIN/INT64_MAX, the
 // values straddling bit 31 in all three possible extensions, the two 16-bit
@@ -228,6 +277,61 @@ bool SignedLessByBias(uint64_t a, uint64_t b) {
   return (a ^ kSignBit64) < (b ^ kSignBit64);
 }
 
+// Count leading/trailing zeros and population count. Written as loops so the
+// reference is explicit; clz(0) and ctz(0) are 64, never 63.
+uint64_t CountLeadingZeros64(uint64_t value) {
+  for (unsigned i = 0; i < 64; ++i) {
+    if ((value >> (63 - i)) & 1ull) return i;
+  }
+  return 64;
+}
+uint64_t CountTrailingZeros64(uint64_t value) {
+  for (unsigned i = 0; i < 64; ++i) {
+    if ((value >> i) & 1ull) return i;
+  }
+  return 64;
+}
+uint64_t PopulationCount64(uint64_t value) {
+  uint64_t count = 0;
+  for (unsigned i = 0; i < 64; ++i) count += (value >> i) & 1ull;
+  return count;
+}
+uint64_t SignExtend8(uint64_t value) {
+  const uint64_t byte = value & 0xFFull;
+  return (byte & 0x80ull) ? (0xFFFFFFFFFFFFFF00ull | byte) : byte;
+}
+uint64_t SignExtend16(uint64_t value) {
+  const uint64_t half = value & 0xFFFFull;
+  return (half & 0x8000ull) ? (0xFFFFFFFFFFFF0000ull | half) : half;
+}
+// Rotations. `(64 - s) & 63` keeps a shift amount of 0 from becoming a shift by
+// 64, which C++ leaves undefined.
+uint64_t RotateLeft64(uint64_t value, unsigned amount) {
+  const unsigned s = amount & 63u;
+  if (s == 0) return value;
+  return (value << s) | (value >> ((64u - s) & 63u));
+}
+uint64_t RotateRight64(uint64_t value, unsigned amount) {
+  const unsigned s = amount & 63u;
+  if (s == 0) return value;
+  return (value >> s) | (value << ((64u - s) & 63u));
+}
+uint64_t OrCombineBytes64(uint64_t value) {
+  uint64_t out = 0;
+  for (unsigned byte = 0; byte < 8; ++byte) {
+    const uint64_t b = (value >> (byte * 8)) & 0xFFull;
+    out |= (b != 0) ? (0xFFull << (byte * 8)) : 0ull;
+  }
+  return out;
+}
+uint64_t ByteReverse64(uint64_t value) {
+  uint64_t out = 0;
+  for (unsigned byte = 0; byte < 8; ++byte) {
+    out |= ((value >> (byte * 8)) & 0xFFull) << ((7 - byte) * 8);
+  }
+  return out;
+}
+
 uint64_t ReferenceAlu(uint8_t op, uint64_t a, uint64_t b) {
   const uint64_t ua = a;                         // the unsigned reading
   const uint64_t ub = b;
@@ -277,10 +381,75 @@ uint64_t ReferenceAlu(uint8_t op, uint64_t a, uint64_t b) {
       return (ub == 0) ? 0ull : ua;
     case kCzeroNez:
       return (ub != 0) ? 0ull : ua;
+    case kSh1add:
+      return ub + (ua << 1);
+    case kSh2add:
+      return ub + (ua << 2);
+    case kSh3add:
+      return ub + (ua << 3);
+    case kAddUw:
+      // Zero-extend the low word of rs1 (a), then add rs2 (b) at full width.
+      return static_cast<uint64_t>(aw) + ub;
+    case kSlliUw:
+      // Zero-extend the low word of rs1, then shift by the 6-bit shamt in b.
+      return static_cast<uint64_t>(aw) << (ub & 63);
+    case kAndn:
+      return ua & ~ub;
+    case kOrn:
+      return ua | ~ub;
+    case kXnor:
+      return ~(ua ^ ub);
+    case kClz:
+      return CountLeadingZeros64(ua);
+    case kCtz:
+      return CountTrailingZeros64(ua);
+    case kCpop:
+      return PopulationCount64(ua);
+    case kMax:
+      return SignedLess(ua, ub) ? ub : ua;
+    case kMaxu:
+      return (ua < ub) ? ub : ua;
+    case kMin:
+      return SignedLess(ua, ub) ? ua : ub;
+    case kMinu:
+      return (ua < ub) ? ua : ub;
+    case kSextB:
+      return SignExtend8(ua);
+    case kSextH:
+      return SignExtend16(ua);
+    case kZextH:
+      return ua & 0xFFFFull;
+    case kRol:
+      return RotateLeft64(ua, static_cast<unsigned>(ub & 63));
+    case kRor:
+      return RotateRight64(ua, static_cast<unsigned>(ub & 63));
+    case kRori:
+      return RotateRight64(ua, static_cast<unsigned>(ub & 63));
+    case kOrcB:
+      return OrCombineBytes64(ua);
+    case kRev8:
+      return ByteReverse64(ua);
+    // Zbs: the bit index is b masked to log2(XLEN)=6 bits, for the register and
+    // the immediate form alike (on RV64 the immediate shamt field is six bits,
+    // so no value is reserved and shamt=63 is bit 63).
+    case kBclr:
+    case kBclri:
+      return ua & ~(1ull << (ub & 63));
+    case kBext:
+    case kBexti:
+      return (ua >> (ub & 63)) & 1ull;
+    case kBinv:
+    case kBinvi:
+      return ua ^ (1ull << (ub & 63));
+    case kBset:
+    case kBseti:
+      return ua | (1ull << (ub & 63));
+    case kZero:
+      return 0ull;
     default:
       break;
   }
-  return 0xDEADBEEFDEADBEEFull;  // unreachable: every 5-bit op is covered above
+  return 0xDEADBEEFDEADBEEFull;  // unreachable: every 6-bit op is covered above
 }
 
 bool ReferenceBranchCmp(uint8_t funct, uint64_t rs1, uint64_t rs2) {
@@ -561,12 +730,28 @@ class Bench {
     for (uint8_t op = 0; op < kOpCount; ++op) {
       rep_->Check(per_op_[op] > 0,
                   std::string("coverage: op ") + kOpName[op] + " was exercised");
-      rep_->Check(zero_result_ops_[op] > 0,
-                  std::string("coverage: op ") + kOpName[op] +
-                      " produced a zero result");
-      rep_->Check(nonzero_result_ops_[op] > 0,
-                  std::string("coverage: op ") + kOpName[op] +
-                      " produced a non-zero result");
+      // Three ops cannot have both a zero and a non-zero result: ALU_ZERO's
+      // answer is always zero, and bset/bseti always set a bit so their answer
+      // is never zero. State the exact rule for those three rather than
+      // weakening the check for every op.
+      if (op == kZero) {
+        rep_->Check(nonzero_result_ops_[op] == 0,
+                    std::string("coverage: op ") + kOpName[op] +
+                        " is always zero");
+      } else {
+        rep_->Check(nonzero_result_ops_[op] > 0,
+                    std::string("coverage: op ") + kOpName[op] +
+                        " produced a non-zero result");
+      }
+      if (op == kBset || op == kBseti) {
+        rep_->Check(zero_result_ops_[op] == 0,
+                    std::string("coverage: op ") + kOpName[op] +
+                        " is never zero");
+      } else {
+        rep_->Check(zero_result_ops_[op] > 0,
+                    std::string("coverage: op ") + kOpName[op] +
+                        " produced a zero result");
+      }
       rep_->Check(both_zero_ops_[op] > 0, std::string("coverage: op ") +
                                               kOpName[op] +
                                               " was seen at a=b=0");
@@ -826,13 +1011,84 @@ int main(int argc, char** argv) {
                  "czero.eqz(rs1 == rs2 != 0) returns rs1");
     bench.Expect(kMinusOne, kMinusOne, kCzeroNez, 0, true,
                  "czero.nez(rs1 == rs2 != 0) returns zero");
-    // `alu_op_e` is five bits and names eighteen operations, so encodings 18..31
+    // ---- Zba (I-093) -------------------------------------------------------
+    bench.Expect(3, 4, kSh1add, 4 + (3 << 1), false, "sh1add = rs2 + (rs1 << 1)");
+    bench.Expect(3, 4, kSh2add, 4 + (3 << 2), false, "sh2add = rs2 + (rs1 << 2)");
+    bench.Expect(3, 4, kSh3add, 4 + (3 << 3), false, "sh3add = rs2 + (rs1 << 3)");
+    bench.Expect(0x0000000100000001ull, 0, kAddUw, 1, false,
+                 "add.uw zero-extends rs1's low word, dropping bit 32");
+    bench.Expect(kMinusOne, 0, kAddUw, 0x00000000FFFFFFFFull, false,
+                 "add.uw zero-extends, so the all-ones upper word does not reach the result");
+    bench.Expect(1, 63, kSlliUw, 0x8000000000000000ull, false,
+                 "slli.uw shifts the zero-extended word by 63");
+    bench.Expect(kMinusOne, 1, kSlliUw, 0x00000001FFFFFFFEull, false,
+                 "slli.uw ignores rs1's upper word: bit 63 is not shifted in");
+
+    // ---- Zbb (I-093) -------------------------------------------------------
+    bench.Expect(0xF0F0F0F0F0F0F0F0ull, 0x0F0F0F0F0F0F0F0Full, kAndn,
+                 0xF0F0F0F0F0F0F0F0ull, false, "andn = rs1 & ~rs2");
+    bench.Expect(0x0F0F0F0F0F0F0F0Full, 0xF0F0F0F0F0F0F0F0ull, kOrn,
+                 0x0F0F0F0F0F0F0F0Full, false, "orn = rs1 | ~rs2");
+    bench.Expect(0, kMinusOne, kXnor, 0, true, "xnor(0, all-ones) is 0");
+    bench.Expect(0, 0, kClz, 64, false, "clz(0) is XLEN (64), not 63");
+    bench.Expect(0x8000000000000000ull, 0, kClz, 0, true, "clz(INT64_MIN) is 0");
+    bench.Expect(1, 0, kClz, 63, false, "clz(1) is 63");
+    bench.Expect(0, 0, kCtz, 64, false, "ctz(0) is XLEN (64), not 63");
+    bench.Expect(1, 0, kCtz, 0, true, "ctz(1) is 0");
+    bench.Expect(0x8000000000000000ull, 0, kCtz, 63, false, "ctz(INT64_MIN) is 63");
+    bench.Expect(0, 0, kCpop, 0, true, "cpop(0) is 0");
+    bench.Expect(kMinusOne, 0, kCpop, 64, false, "cpop(all-ones) is 64");
+    bench.Expect(kMinusOne, 1, kMax, 1, false, "max(-1, 1) is 1 (signed)");
+    bench.Expect(kMinusOne, 1, kMaxu, kMinusOne, false,
+                 "maxu(-1, 1) is -1: it is the largest unsigned value");
+    bench.Expect(kMinusOne, 1, kMin, kMinusOne, false, "min(-1, 1) is -1 (signed)");
+    bench.Expect(kMinusOne, 1, kMinu, 1, false, "minu(-1, 1) is 1");
+    bench.Expect(0x00000000000000FFull, 0, kSextB, kMinusOne, false,
+                 "sext.b 0xFF is -1");
+    bench.Expect(0x000000000000007Full, 0, kSextB, 0x7Full, false,
+                 "sext.b 0x7F is 127");
+    bench.Expect(0x000000000000FFFFull, 0, kSextH, kMinusOne, false,
+                 "sext.h 0xFFFF is -1");
+    bench.Expect(0x0000000000008000ull, 0, kZextH, 0x0000000000008000ull, false,
+                 "zext.h zero-extends the halfword");
+    bench.Expect(1, 0, kRol, 1, false, "rol by 0 is the identity");
+    bench.Expect(0x8000000000000000ull, 1, kRol, 1, false,
+                 "rol(INT64_MIN, 1) wraps the shifted-out bit around to bit 0");
+    bench.Expect(1, 1, kRor, 0x8000000000000000ull, false,
+                 "ror(1, 1) wraps the shifted-out bit around to bit 63");
+    bench.Expect(1, 63, kRori, 2, false, "rori by 63 is a rotate by 63");
+    bench.Expect(0, 0, kOrcB, 0, true, "orc.b(0) is 0");
+    bench.Expect(1, 0, kOrcB, 0x00000000000000FFull, false,
+                 "orc.b sets a byte to all ones when any of its bits is set");
+    bench.Expect(0x0102030405060708ull, 0, kRev8, 0x0807060504030201ull, false,
+                 "rev8 reverses the byte order");
+
+    // ---- Zbs (I-093) -------------------------------------------------------
+    bench.Expect(kMinusOne, 63, kBclr, 0x7FFFFFFFFFFFFFFFull, false,
+                 "bclr bit 63 clears bit 63");
+    bench.Expect(kMinusOne, 32, kBclri, 0xFFFFFFFEFFFFFFFFull, false,
+                 "bclri shamt 32 clears bit 32, not bit 0: the index is six bits");
+    bench.Expect(kMinusOne, 63, kBclri, 0x7FFFFFFFFFFFFFFFull, false,
+                 "bclri shamt 63 clears bit 63");
+    bench.Expect(0x8000000000000000ull, 63, kBext, 1, false, "bext bit 63 is 1");
+    bench.Expect(kMinusOne, 63, kBexti, 1, false, "bexti shamt 63 extracts bit 63");
+    bench.Expect(0, 63, kBinv, 0x8000000000000000ull, false, "binv bit 63 inverts bit 63");
+    bench.Expect(0, 32, kBinvi, 0x0000000100000000ull, false,
+                 "binvi shamt 32 inverts bit 32, not bit 0");
+    bench.Expect(0, 63, kBset, 0x8000000000000000ull, false, "bset bit 63 sets bit 63");
+    bench.Expect(0, 32, kBseti, 0x0000000100000000ull, false,
+                 "bseti shamt 32 sets bit 32, not bit 0");
+
+    // ---- Zimop (I-093) -----------------------------------------------------
+    bench.Expect(0xDEADBEEFCAFEBABEull, 0x0123456789ABCDEFull, kZero, 0, true,
+                 "the Zimop zero-write ignores both operands");
+    // `alu_op_e` is six bits and names fifty operations, so encodings 50..63
     // are reserved. No producer can emit one (the decoder and the core's
     // overlays assign only named ALU_* values), and the ALU's default arm
     // returns zero rather than executing some other operation; this pins that
     // reserved behaviour so a future addition to the field has to acknowledge
     // the arm instead of silently widening the decode.
-    for (uint32_t op = kOpCount; op < 32; ++op) {
+    for (uint32_t op = kOpCount; op < 64; ++op) {
       const std::string what = "reserved alu_op " + std::to_string(op) +
                                " is not executed as an operation";
       bench.Expect(0xDEADBEEFCAFEBABEull, 0x0123456789ABCDEFull,

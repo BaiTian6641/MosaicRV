@@ -2,12 +2,14 @@
 """Negative controls for the integer ALU (work package I-093).
 
 CASE=alu.boundaries claims that every `mosaic_pkg::alu_op_e` operation answers
-the ISA's value, and CASE=core.zicond_program claims that the two Zicond
-instructions execute through the integrated core. A claim like that is evidence
-only if the defect it excludes would be caught, so this tool rebuilds a case with
-exactly one defect injected through a `-DMOSAIC_*_MUTANT_*` define -- from an
-empty build directory, so a mutant can never reuse the shipping object files --
-and runs it. Every mutant must:
+the ISA's value; CASE=core.zicond_program and the five I-093 scalar cases
+(`core.b_program`, `core.zimop_program`, `core.zcmop_program`,
+`core.zawrs_program`, `core.zihint_program`) claim that their instructions
+execute through the integrated core. A claim like that is evidence only if the
+defect it excludes would be caught, so this tool rebuilds a case with exactly
+one defect injected through a `-DMOSAIC_*_MUTANT_*` define -- from an empty
+build directory, so a mutant can never reuse the shipping object files -- and
+runs it. Every mutant must:
 
   * build cleanly into its own directory;
   * produce a binary that differs from the shipping one (`cmp`), so a stale
@@ -22,6 +24,7 @@ nothing if the case does not pass in the first place.
 
 Usage: run_alu_controls.py [--case alu.boundaries]
        run_alu_controls.py --case core.zicond_program
+       run_alu_controls.py --case core.b_program [--profile p1]
 """
 
 from __future__ import annotations
@@ -53,6 +56,56 @@ ZICOND_RESERVED_FUNCT3 = (
     "an illegal instruction",
 )
 
+# I-093's B/Zimop/Zcmop/Zawrs/hint groups. Each entry is one defect, the define
+# that injects it, and the text of the first failure it must produce.
+ZBS_INDEX_5BIT = (
+    "MOSAIC_ALU_MUTANT_7",
+    "the Zbs single-bit operations take their bit index from five bits of the "
+    "second operand instead of log2(XLEN)=6, so bclri/bexti/binvi/bseti with "
+    "shamt 32..63 (all legal on RV64) address the wrong bit",
+)
+CLZ_CTZ_ZERO = (
+    "MOSAIC_ALU_MUTANT_8",
+    "clz/ctz of a zero operand answer XLEN-1 (63) instead of the XLEN (64) the "
+    "B specification requires",
+)
+ROTATE_SHIFTS_ZEROS = (
+    "MOSAIC_ALU_MUTANT_9",
+    "rol/ror shift zeros in instead of wrapping the shifted-out bits around, so "
+    "they are not rotations at all",
+)
+ORCB_RS2_IGNORED = (
+    "MOSAIC_CORE_MUTANT_ORCB_RS2_IGNORED",
+    "the core's orc.b recognition drops the rs2 = 00111 test, so a reserved "
+    "funct3-101 encoding on OP executes as orc.b instead of being refused",
+)
+MOP_RESERVED_LEGAL = (
+    "MOSAIC_CORE_MUTANT_MOP_RESERVED_LEGAL",
+    "the Zimop MOP recognition drops the MOP.R/MOP.RR pattern test, so reserved "
+    "SYSTEM funct3-100 sub-encodings execute (writing zero) instead of being "
+    "refused",
+)
+WRS_RESERVED_LEGAL = (
+    "MOSAIC_CORE_MUTANT_WRS_RESERVED_LEGAL",
+    "the Zawrs recognition drops the rs1 = rd = x0 requirement, so a reserved "
+    "WRS encoding executes instead of being refused",
+)
+ZCMOP_EVEN_LEGAL = (
+    "MOSAIC_CORE_MUTANT_ZCMOP_EVEN_LEGAL",
+    "the Zcmop recognition drops the odd-N test, so the reserved even c.mop "
+    "code points execute instead of being refused",
+)
+HINT_RD_IGNORED = (
+    "MOSAIC_CORE_MUTANT_HINT_RD_IGNORED",
+    "the Zihintntl recognition drops the rd = x0 test, so `add x5, x0, x2` -- a "
+    "real add, not a HINT -- executes as a no-op and never writes x5",
+)
+HINT_ILLEGAL = (
+    "MOSAIC_CORE_MUTANT_HINT_ILLEGAL",
+    "the front end refuses every HINT it recognises as an illegal instruction "
+    "instead of executing it as a no-op",
+)
+
 MUTANTS_BY_CASE = {
     "alu.boundaries": [
         (
@@ -60,6 +113,10 @@ MUTANTS_BY_CASE = {
             ZICOND_CZERO_WIDTH[1],
             "czero.eqz tests all 64 bits of rs2",
         ),
+        (ZBS_INDEX_5BIT[0], ZBS_INDEX_5BIT[1], "bclr bit 63 clears bit 63"),
+        (CLZ_CTZ_ZERO[0], CLZ_CTZ_ZERO[1], "clz(0) is XLEN"),
+        (ROTATE_SHIFTS_ZEROS[0], ROTATE_SHIFTS_ZEROS[1],
+         "rol(INT64_MIN, 1) wraps the shifted-out bit"),
     ],
     "core.zicond_program": [
         (
@@ -73,6 +130,28 @@ MUTANTS_BY_CASE = {
             "czero.* with reserved funct3 0 is refused as an illegal decode",
         ),
     ],
+    "core.b_program": [
+        (ZBS_INDEX_5BIT[0], ZBS_INDEX_5BIT[1], "bclr x10, x2, x7 (index 63)"),
+        (CLZ_CTZ_ZERO[0], CLZ_CTZ_ZERO[1], "clz x18, x0"),
+        (ROTATE_SHIFTS_ZEROS[0], ROTATE_SHIFTS_ZEROS[1], "ror x31, x3, x3"),
+        (ORCB_RS2_IGNORED[0], ORCB_RS2_IGNORED[1],
+         "no orc.b) is refused as an illegal decode"),
+    ],
+    "core.zihint_program": [
+        (HINT_RD_IGNORED[0], HINT_RD_IGNORED[1],
+         "add x5, x0, x2 (real add, not a HINT)"),
+        (HINT_ILLEGAL[0], HINT_ILLEGAL[1], "no retire within"),
+    ],
+    "core.zimop_program": [
+        (MOP_RESERVED_LEGAL[0], MOP_RESERVED_LEGAL[1],
+         "reserved sub-encoding 0x80004073"),
+    ],
+    "core.zcmop_program": [
+        (ZCMOP_EVEN_LEGAL[0], ZCMOP_EVEN_LEGAL[1], "c.mop.0"),
+    ],
+    "core.zawrs_program": [
+        (WRS_RESERVED_LEGAL[0], WRS_RESERVED_LEGAL[1], "wrs.nto with rs1 != x0"),
+    ],
 }
 
 
@@ -80,7 +159,8 @@ def mutants_for(case_id: str) -> list:
     return MUTANTS_BY_CASE.get(case_id, [])
 
 
-def build(entry: dict, case_id: str, defines: list, build_dir: str) -> str:
+def build(entry: dict, case_id: str, defines: list, build_dir: str,
+          profile: str = "p0") -> str:
     """Build one configuration from an empty directory; returns the log."""
     shutil.rmtree(build_dir, ignore_errors=True)
     os.makedirs(build_dir, exist_ok=True)
@@ -95,12 +175,12 @@ def build(entry: dict, case_id: str, defines: list, build_dir: str) -> str:
     ]
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "sim")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "rtl")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]
-    cmd += ["-CFLAGS", "-I%s" % os.path.join(REPO_ROOT, "build", "p0", "sim")]
+    cmd += ["-CFLAGS", "-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
     for define in defines:
         # The mutation is in the RTL, so the define goes to Verilator and not to
         # the generated C++.
@@ -149,6 +229,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", default="alu.boundaries")
     parser.add_argument("--only", default=None)
+    parser.add_argument("--profile", default=None,
+                        help="profile to build (default: the case's first "
+                             "registered profile, else p0)")
     args = parser.parse_args()
 
     registry = run_unit.load_registry()["cases"]
@@ -157,11 +240,14 @@ def main() -> int:
         return 2
     entry = registry[args.case]
     max_cycles = entry.get("max_cycles", 200000)
+    registered = entry.get("profiles") or ["p0"]
+    profile = args.profile or registered[0]
 
-    root = os.path.join(REPO_ROOT, "build", "p0", "alu_controls")
+    root = os.path.join(REPO_ROOT, "build", profile, "alu_controls")
     shipping_dir = os.path.join(root, "shipping")
-    print("building the shipping case from an empty directory...")
-    build(entry, args.case, [], shipping_dir)
+    print("building the shipping case from an empty directory (profile %s)..."
+          % profile)
+    build(entry, args.case, [], shipping_dir, profile)
     shipping = os.path.join(shipping_dir, args.case)
     result = run_case(shipping, args.case, os.path.join(root, "out-shipping"),
                       max_cycles)
@@ -185,7 +271,7 @@ def main() -> int:
             continue
         mutant_dir = os.path.join(root, args.case, define)
         try:
-            build(entry, args.case, [define], mutant_dir)
+            build(entry, args.case, [define], mutant_dir, profile)
         except RuntimeError as error:
             print("%-46s BUILD FAILED" % define)
             print(error)

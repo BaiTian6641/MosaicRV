@@ -3806,3 +3806,50 @@ value elaborates, an unimplemented value is refused by name (`rejected: u_lsu_un
 Also noted for correction: the `rob.commit_width` schema description still says "not yet consumed as a
 key" while it *is* consumed through the derived `MOSAIC_RETIRE_WIDTH` — stale text in a schema whose whole
 purpose is to say what is real.
+
+---
+
+## 2026-10-02 — I-093's scalar instruction set: four of five groups delivered, verified here
+
+This is the largest single addition to the mandatory base so far, and the first time the machine has been
+able to execute **B** at all. Four groups are in and each has its own case and its own observed-failing
+control; the fifth is explicitly not delivered.
+
+| group | case | controls observed failing |
+|---|---|---|
+| Zihintpause + Zihintntl | `core.zihint_program` | `HINT_RD_IGNORED` (a real `add` treated as a hint), `HINT_ILLEGAL` (`pause` refused) |
+| Zimop | `core.zimop_program` | `MOP_RESERVED_LEGAL` (a reserved sub-encoding accepted) |
+| Zcmop | `core.zcmop_program` | `ZCMOP_EVEN_LEGAL` (even N accepted) |
+| Zawrs | `core.zawrs_program` | `WRS_RESERVED_LEGAL` |
+| **B** (Zba/Zbb/Zbs) | `core.b_program` | `ALU_MUTANT_7` (5-bit Zbs index), `_8` (`clz`/`ctz` of zero off by one), `_9` (rotate shifts in zeros), `ORCB_RS2_IGNORED` |
+
+**The encodings were confirmed against `riscv/riscv-opcodes` and the ISA manual, and the two places where a
+plausible guess would have been wrong are worth recording** because they are exactly the traps this project
+has paid for before:
+
+- **`bclri`/`bexti`/`binvi`/`bseti` with a shift amount of 32–63 are *legal* on RV64, not reserved.** The
+  index is `shamt & (XLEN-1)`; only RV32's `shamt[5]=1` is reserved. A rule written from the RV32 intuition
+  would have trapped legal instructions.
+- **`wrs.nto`/`wrs.sto` may complete the wait for any reason**, so a core that completes immediately is
+  conformant — the instructions must not trap, and must not be claimed to actually wait.
+
+`pause` is confirmed as the `fence` encoding `0x0100000F`, and the NTL hints as `add x0,x0,x2..x5` — the
+ratified names are `p1`/`pall`/`s1`/`all`, and the task card's older `.ntl.p1.all` is the `rs2=4` case.
+
+**The ALU op field widened again, 5 → 6 bits**, with 32 new named operations and codes 50–63 reserved, and
+the width migrated through every mirror (the remote link, and five testbenches whose width constants and
+masks moved with it). The reserved codes are checked the same way the Zicond ones are, so adding an
+operation later still fails a test rather than silently reusing a code.
+
+**Zcb is not delivered, and the half-wired code was removed rather than left in the tree** — the registry
+entry went with it. A group that is half-wired is worse than one that is absent, because the absence is
+visible and the half-wiring is not.
+
+| what I ran | observed |
+|---|---|
+| the five cases, each from a deleted build directory at p1 | **all PASS** — `core.zihint_program`, `core.zimop_program`, `core.zcmop_program`, `core.zawrs_program`, `core.b_program` |
+| `tools/run_alu_controls.py --case core.b_program` | **all 4 mutants** mutate the binary, exit 1 and name their check |
+| `check_records.py` / `make check` / `lint_rtl` p0–p3 | green; **111 registered cases**; lint clean at every profile |
+
+Advertisable set unchanged: these capabilities stay unadvertised until their verification packages are
+delivered, which is the ladder's rule and not something a passing case can substitute for.

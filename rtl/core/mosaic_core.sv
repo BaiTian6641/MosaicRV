@@ -3171,8 +3171,17 @@ module mosaic_core #(
         7'b0010100: begin                                   // Zbs bset, Zbb orc.b
           if (bop_f3_c == 3'b001) begin
             b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_BSET; b_rs2_c = 1'b1;
+`ifdef MOSAIC_CORE_MUTANT_ORCB_RS2_IGNORED
+            // NEGATIVE CONTROL (I-093): the orc.b recognition drops the rs2 =
+            // 00111 test, so a reserved funct3-101 encoding executes as orc.b
+            // instead of being refused. CASE=core.b_program's reserved phase
+            // names the check it breaks.
+          end else if (bop_f3_c == 3'b101) begin
+            b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ORC_B;
+`else
           end else if ((bop_f3_c == 3'b101) && (bop_rs2_c == 5'b00111)) begin
             b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ORC_B;
+`endif
           end
         end
         7'b0100100: begin                                   // Zbs bclr/bext

@@ -105,7 +105,7 @@ std::string Hex64(uint64_t value) {
 constexpr unsigned kEntries   = 8;   // MOSAIC_IQ_ENTRIES
 constexpr unsigned kIdW       = 17;  // macro_id_t: 1 + 6 + 7 + 3
 constexpr unsigned kDstW      = 15;  // prf tag (7) + generation (8)
-constexpr unsigned kOpW       = 5;   // mosaic_pkg::alu_op_e
+constexpr unsigned kOpW       = 6;   // mosaic_pkg::alu_op_e
 constexpr unsigned kWordW     = 64;  // MOSAIC_XLEN
 constexpr unsigned kLinkW     = 3;   // $clog2(kEntries)
 constexpr unsigned kPipeDepth = 4;   // MOSAIC_REMOTE_LATENCY
