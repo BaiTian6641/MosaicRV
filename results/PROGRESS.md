@@ -4116,3 +4116,52 @@ transform** — a vector load under U-mode with PMLEN=7 would use an untransform
 gap in a mandatory capability rather than a documentation omission, and it is with the lane to confirm the
 vector and CMO address shapes and route them through the same single transform point. **A second copy of
 the ignore rule would drift**, so the fix belongs at the one place the rule already lives.
+
+---
+
+## 2026-10-02 — Zicbom and Zicbop were advertised with no CBO instructions in the machine
+
+**The most consequential finding of this stretch, and it was found by accident.** The pointer-masking lane
+reported that it could not check the CMO address path because there is no CBO decode in the RTL. I checked,
+because "there is nothing to check" is a strange thing to hear about an advertised capability:
+
+```
+grep -rniE "cbo\.|cbo_|zicbom|zicboz|zicbop" rtl/ --include=*.sv    ->  (empty)
+python3 tools/check_coverage.py --verbose   ->  advertisable: ..., Zicbom, Zicbop
+build/p1/manifest.json                      ->  rv64acim_zaamo_zalrsc_zicbom_zicbop_zicntr_...
+```
+
+**The machine published an ISA string claiming two extensions it cannot execute.** A compiler reading that
+string would emit `cbo.clean`/`cbo.flush`/`cbo.inval` or `prefetch.i`/`prefetch.r`/`prefetch.w`, and every
+one of them would trap as an illegal instruction. This is worse than the Zicond misattribution earlier
+today: Zicond was *claimed* in the profiles but held back by its undelivered verification package, whereas
+these two were **actually advertised**.
+
+**Why every gate missed it.** The ladder attributed both to `impl_tasks: ["I-042", "I-043"]` — the L1 cache
+and MSHR packages — with `verify_tasks: ["V-019"]`, and all three are delivered. The coverage tool's rule is
+that a capability is advertisable when the packages it names are delivered; **it never checks that those
+packages implemented what the ladder credits them with.** The attribution is the only link between a
+capability and the RTL, and a wrong attribution is invisible to every gate in the repository.
+
+**The plan says otherwise, unambiguously.** §3.3's I-093 slice (line 246) reads: *"I-093 coherence/PMA …
+Ziccif/Ziccrse/Ziccamoa/Zicclsm/Za64rs、Zic64b/**Zicbom/Zicbop/Zicboz** 各出正常/负例…"* — all three CBO
+letters are I-093's, which is exactly what the ladder's own **Zicboz** row already said. Only Zicbom and
+Zicbop disagreed, and they disagreed in the direction that produced an advertisement.
+
+**Corrected**: both now read `impl_tasks: ["I-093"]`, `verify_tasks: ["V-086"]`, matching Zicboz and the
+plan. The effect is immediate and observable:
+
+| | before | after |
+|---|---|---|
+| advertisable capabilities | 18 | **16** |
+| p1 published ISA string | `rv64acim_zaamo_zalrsc_**zicbom_zicbop**_zicntr_zicsr_zifencei_zihpm` | `rv64acim_zaamo_zalrsc_zicntr_zicsr_zifencei_zihpm` |
+
+**The advertised set shrinking is the correct outcome, not a regression.** A smaller set of true claims
+beats a larger set containing two false ones, and the goal's criterion — that what is advertised is what
+the recorded evidence implies — is *better* satisfied at 16 than it was at 18. The two capabilities return
+to the advertised set when I-093 implements `cbo.*` and `prefetch.*` and V-086 verifies them.
+
+**The systemic lesson, which is the part worth keeping**: a capability's ladder attribution must name the
+package that implements it, and nothing in this repository checks that. Today it produced a false
+advertisement; the same hole could produce a false one tomorrow, and the only reason it was caught is that
+a lane said "there is nothing to check here" about something the machine claimed to have.

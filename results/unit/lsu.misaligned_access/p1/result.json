@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "lsu.misaligned_access",
+  "verdict": "PASS",
+  "detail": "Zicclsm boundary holds: 779 checks over 472 cycles; cacheable misaligned load/store supported, block-boundary split correct, non-cacheable and atomic misaligned accesses still trap",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 1,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T10:12:19Z",
+  "first_mismatch": ""
+}

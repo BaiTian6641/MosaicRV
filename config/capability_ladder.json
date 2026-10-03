@@ -388,11 +388,10 @@
    "min_profile": "p1",
    "kind": "rva23_mandatory",
    "impl_tasks": [
-    "I-042",
-    "I-043"
+    "I-093"
    ],
    "verify_tasks": [
-    "V-019"
+    "V-086"
    ],
    "spec_clause": "Cache block management operations (CBO.INVAL/CLEAN/FLUSH/ZAO)",
    "isa_string_token": "zicbom"
@@ -402,11 +401,10 @@
    "min_profile": "p1",
    "kind": "rva23_mandatory",
    "impl_tasks": [
-    "I-042",
-    "I-043"
+    "I-093"
    ],
    "verify_tasks": [
-    "V-019"
+    "V-086"
    ],
    "spec_clause": "Cache block prefetch operations",
    "isa_string_token": "zicbop"
