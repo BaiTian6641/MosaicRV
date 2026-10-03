@@ -402,6 +402,19 @@ class NegativeControls(object):
             self.patch_geometry(lambda d: d["rename"].update({"rename_width": 0})),
             ("rename.rename_width", "is not at least 1"),
         )
+        # The rename/dispatch RTL implements one or two lanes; a wider geometry
+        # must be rejected by name by *both* gates -- the schema enum and the
+        # semantic rule -- so the two cannot disagree about what the RTL does.
+        self.case(
+            "rename width wider than the RTL implements",
+            self.patch_geometry(lambda d: d["rename"].update({"rename_width": 4})),
+            ("rename.rename_width", "wider than the 2 lanes"),
+        )
+        self.case(
+            "dispatch width wider than the RTL implements",
+            self.patch_geometry(lambda d: d["rename"].update({"dispatch_width": 4})),
+            ("rename.dispatch_width", "wider than the 2 decoded lanes"),
+        )
         self.case(
             "decode width narrower than the rename width",
             self.patch_geometry(

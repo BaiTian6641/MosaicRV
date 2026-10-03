@@ -297,8 +297,11 @@ module mosaic_remote_link #(
     // rule belongs.
     localparam int unsigned DST_W = mosaic_uop_pkg::TAG_W + mosaic_uop_pkg::GEN_W,
 
-    // `mosaic_pkg::alu_op_e` has sixteen encodings, which is exactly four bits.
-    localparam int unsigned OP_W   = 4,
+    // `mosaic_pkg::alu_op_e` is eighteen encodings wide (I-093 added the two
+    // Zicond operations), so the field travels as the enum's own width rather
+    // than a second, hard-coded copy that a later widening would silently
+    // truncate.
+    localparam int unsigned OP_W   = $bits(mosaic_pkg::alu_op_e),
     localparam int unsigned WORD_W = mosaic_uop_pkg::XLEN,
 
     localparam int unsigned LINK_ID_W = (ENTRIES <= 1) ? 1 : $clog2(ENTRIES),

@@ -398,7 +398,7 @@ module mosaic_bringup_core #(
   // 5 bits for W), and comparisons are full-width 0/1 with per-op signedness.
   function automatic logic [XLEN-1:0] alu_eval(input logic [XLEN-1:0] a,
                                                 input logic [XLEN-1:0] b,
-                                                input logic [3:0]      op);
+                                                input mosaic_pkg::alu_op_e op);
     logic [31:0]     word;
     logic [XLEN-1:0] shifted;
 
@@ -438,6 +438,13 @@ module mosaic_bringup_core #(
       end
 
       mosaic_pkg::ALU_PASSB: alu_eval = b;
+
+      // Zicond (I-093). This reference core's decoder does not emit these two
+      // encodings, but the operation list is shared, so the model stays total
+      // and a future decode addition cannot fall into the default zero.
+      mosaic_pkg::ALU_CZERO_EQZ: alu_eval = (b == 64'd0) ? 64'd0 : a;
+      mosaic_pkg::ALU_CZERO_NEZ: alu_eval = (b != 64'd0) ? 64'd0 : a;
+
       default:   alu_eval = 64'd0;
     endcase
   endfunction
@@ -1022,7 +1029,7 @@ module mosaic_bringup_core #(
   logic [XLEN-1:0]  rs2_val;
   logic [XLEN-1:0]  alu_a;
   logic [XLEN-1:0]  alu_b;
-  logic [3:0]       alu_op;
+  mosaic_pkg::alu_op_e alu_op;
   logic [XLEN-1:0]  alu_result;
   logic [XLEN-1:0]  md_result;
   logic [XLEN-1:0]  eff_addr;

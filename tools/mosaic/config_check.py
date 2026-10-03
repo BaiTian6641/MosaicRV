@@ -1072,6 +1072,32 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             "allocates no physical register and is not a pipeline stage" % rename["rename_width"],
         )
 
+    # The rename/dispatch RTL implements one or two lanes and no more:
+    # rtl/core/mosaic_rename.sv and rtl/core/mosaic_dispatch.sv are parameterised
+    # over MOSAIC_RENAME_WIDTH / MOSAIC_DISPATCH_WIDTH and refuse any other width
+    # at elaboration. The machine cannot sustain a wider lane count either -- the
+    # decoded-instruction queue pops two lanes, the ROB has two allocation ports
+    # and the retire path is two wide -- so a geometry that declared 6 would be
+    # exactly the lie the schema enum exists to stop, told from the configuration
+    # side. Rejected here by name as well as by the schema, so the two gates agree
+    # on the same set.
+    if rename["rename_width"] > 2:
+        bundle.fail(
+            "geometry",
+            "rename.rename_width=%d is wider than the 2 lanes mosaic_rename.sv "
+            "implements; the decoded-instruction queue, the ROB allocation ports and "
+            "the retire path are all two wide, so the extra lanes could never be fed"
+            % rename["rename_width"],
+        )
+    if rename["dispatch_width"] > 2:
+        bundle.fail(
+            "geometry",
+            "rename.dispatch_width=%d is wider than the 2 decoded lanes "
+            "mosaic_dispatch.sv implements; the decoded-instruction queue pops two "
+            "lanes and the ROB has two allocation ports, so the extra lanes could "
+            "never be dispatched" % rename["dispatch_width"],
+        )
+
     if "decode_width" in frontend:
         decode_width = frontend["decode_width"]
         if decode_width < 1:

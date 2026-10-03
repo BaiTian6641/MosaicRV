@@ -190,7 +190,16 @@ localparam int unsigned DSP_VEC_W  = $bits(mosaic_pkg::vec_payload_t);
 // input is read in full: lane 1 is allocated and renamed on the second
 // allocation port this package added to mosaic_rob.
 /* verilator lint_off UNUSEDSIGNAL */
-module mosaic_dispatch (
+module mosaic_dispatch #(
+    // The number of decoded lanes this instance consumes, driven by the generated
+    // geometry (`MOSAIC_DISPATCH_WIDTH`) at the core. With LANES == 1 the module
+    // allocates one macro per cycle: the pair decision (`wide_pair`) is forced
+    // low, so lane 1 is never offered to rename, the ROB or a cluster, and the
+    // decoded lane 1 is ignored. A width the module does not implement is an
+    // elaboration-time refusal (see the lane-count check below), never a silently
+    // ignored knob.
+    parameter int unsigned LANES = mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH
+) (
     input  logic                        clk,
     input  logic                        rst,
 
@@ -625,6 +634,11 @@ module mosaic_dispatch (
 );
 /* verilator lint_on UNUSEDSIGNAL */
 
+  // The decoded-lane count of this instance, the module parameter's name inside
+  // the body. See the lane-count check at the end of the module for the widths it
+  // admits.
+  localparam int unsigned DSP_LANES = LANES;
+
   // --------------------------------------------------------------------------
   // Declarations. Every internal signal is declared here, before any block that
   // reads it: SystemVerilog requires declaration before use in compilation
@@ -899,7 +913,7 @@ module mosaic_dispatch (
   // this package -- the width and the depth.
   assign wide_pair = 1'b0;
 `else
-  assign wide_pair = alloc_now && l1_eligible && !l0_is_ctrl && !l0_is_mem &&
+  assign wide_pair = (DSP_LANES >= 2) && alloc_now && l1_eligible && !l0_is_ctrl && !l0_is_mem &&
                      !l0_is_sys && queue_has_room2 && rob_free_two;
 `endif
 
@@ -2153,6 +2167,19 @@ module mosaic_dispatch (
   assign o_queue_stall_ctr = queue_stall_ctr;
   assign o_queue_cnt       = q_cnt;
   assign o_queue_full      = !queue_has_room;
+
+  // ------------------------------------------------------------ lane count
+  // The module consumes one or two decoded lanes. A profile that declares
+  // anything else is refused here by name -- an undefined module is an
+  // elaboration-time error -- rather than silently dispatched at two lanes.
+  generate
+    if (DSP_LANES < 1) begin : g_bad_lanes_low
+      mosaic_dispatch_contract_violation u_lanes_low();
+    end
+    if (DSP_LANES > 2) begin : g_bad_lanes_high
+      mosaic_dispatch_contract_violation u_lanes_high();
+    end
+  endgenerate
 
 endmodule : mosaic_dispatch
 

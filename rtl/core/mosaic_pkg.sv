@@ -68,25 +68,36 @@ package mosaic_pkg;
   localparam logic [2:0] F3_AND      = 3'b111;
 
   // ---------------------------------------------------------------- ALU ops
-  // Sixteen operations, which is exactly what a 4-bit field holds. The word
-  // forms sign-extend their 32-bit result, as RV64 requires.
-  typedef enum logic [3:0] {
-    ALU_ADD   = 4'd0,
-    ALU_SUB   = 4'd1,
-    ALU_SLL   = 4'd2,
-    ALU_SLT   = 4'd3,
-    ALU_SLTU  = 4'd4,
-    ALU_XOR   = 4'd5,
-    ALU_SRL   = 4'd6,
-    ALU_SRA   = 4'd7,
-    ALU_OR    = 4'd8,
-    ALU_AND   = 4'd9,
-    ALU_ADDW  = 4'd10,
-    ALU_SUBW  = 4'd11,
-    ALU_SLLW  = 4'd12,
-    ALU_SRLW  = 4'd13,
-    ALU_SRAW  = 4'd14,
-    ALU_PASSB = 4'd15
+  // The RV64I/M arithmetic and logic operations, the five word forms, and the
+  // two Zicond conditional-zero operations (I-093). The word forms sign-extend
+  // their 32-bit result, as RV64 requires. The field is five bits rather than
+  // four because sixteen operations already filled a 4-bit field and Zicond
+  // adds ALU_CZERO_EQZ and ALU_CZERO_NEZ as ordinary dispatched ALU operations,
+  // not as a core special case; every consumer carries `alu_op_e`, so widening
+  // the enum is what keeps them all the same width.
+  typedef enum logic [4:0] {
+    ALU_ADD       = 5'd0,
+    ALU_SUB       = 5'd1,
+    ALU_SLL       = 5'd2,
+    ALU_SLT       = 5'd3,
+    ALU_SLTU      = 5'd4,
+    ALU_XOR       = 5'd5,
+    ALU_SRL       = 5'd6,
+    ALU_SRA       = 5'd7,
+    ALU_OR        = 5'd8,
+    ALU_AND       = 5'd9,
+    ALU_ADDW      = 5'd10,
+    ALU_SUBW      = 5'd11,
+    ALU_SLLW      = 5'd12,
+    ALU_SRLW      = 5'd13,
+    ALU_SRAW      = 5'd14,
+    ALU_PASSB     = 5'd15,
+    // Zicond (I-093): rd = (rs2 == 0) ? 0 : rs1, and the not-equal inverse.
+    // The condition is on the full XLEN-bit rs2 -- the ALU's b operand -- and
+    // the zero result is produced on the result bus, so `rd = x0` is handled by
+    // the machine's ordinary hardwired-zero writeback rule and not here.
+    ALU_CZERO_EQZ = 5'd16,
+    ALU_CZERO_NEZ = 5'd17
   } alu_op_e;
 
   // ------------------------------------------------------------- M extension

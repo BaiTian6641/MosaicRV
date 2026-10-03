@@ -1,16 +1,15 @@
 {
   "schema_version": 1,
   "case": "irq.replay_timeline",
-  "verdict": "FAIL",
-  "detail": "contract violated: irq-timeline: an unaccepted interrupt is not lost: the timer asserted while masked is accepted at the boundary immediately after its enable CSR: accept mepc=0x00000000800001b0 expected 0x00000000800001ac pre-retire pc=0x00000000800001ac expected 0x00000000800001a8",
+  "verdict": "PASS",
+  "detail": "checks=70 cycles=608 retires=319 traps=3 trace=0x1f1858dc4ae65fd3 seed=1",
   "seed": 1,
   "max_cycles": 4000000,
-  "checks": 17,
-  "failures": 2,
+  "checks": 71,
+  "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T05:46:25Z",
-  "first_mismatch": "irq-timeline: an unaccepted interrupt is not lost: the timer asserted while masked is accepted at the boundary immediately after its enable CSR: accept mepc=0x00000000800001b0 expected 0x00000000800001ac pre-retire pc=0x00000000800001ac expected 0x00000000800001a8: expected the interrupt boundary holds, got contract violated",
-  "failed_checks": ["irq-timeline: an unaccepted interrupt is not lost: the timer asserted while masked is accepted at the boundary immediately after its enable CSR -- accept mepc=0x00000000800001b0 expected 0x00000000800001ac pre-retire pc=0x00000000800001ac expected 0x00000000800001a8", "no contract violation"]
+  "timestamp": "2026-10-03T05:54:35Z",
+  "first_mismatch": ""
 }

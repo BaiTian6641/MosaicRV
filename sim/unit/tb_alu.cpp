@@ -3,7 +3,7 @@
 // Three units under test, all purely combinational, all checked against reference
 // models written independently of the RTL:
 //
-//   * rtl/core/mosaic_alu.sv           -- all sixteen `mosaic_pkg::alu_op_e`
+//   * rtl/core/mosaic_alu.sv           -- all eighteen `mosaic_pkg::alu_op_e`
 //                                         encodings: add/sub/shift/compare/logic,
 //                                         the five RV64 word forms and ALU_PASSB;
 //   * rtl/core/mosaic_branch_target.sv -- link value, taken/not-taken target,
@@ -80,12 +80,17 @@ enum AluOp : uint8_t {
   kSrlw = 13,
   kSraw = 14,
   kPassb = 15,
-  kOpCount = 16,
+  // Zicond (I-093). The enum is five bits wide in the package; these two
+  // encodings are the ones the widened field added.
+  kCzeroEqz = 16,
+  kCzeroNez = 17,
+  kOpCount = 18,
 };
 
 const char* const kOpName[kOpCount] = {
     "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra",
     "or",  "and", "addw", "subw", "sllw", "srlw", "sraw", "passb",
+    "czero.eqz", "czero.nez",
 };
 
 // The six ops whose `b` is a shift amount. They get the dedicated sweep, because
@@ -114,7 +119,7 @@ const char* const kFunctName[8] = {"beq", "bne", "none", "none",
 
 constexpr uint64_t kSignBit64 = 0x8000000000000000ull;
 
-// Boundary operands. Every entry is a point where one of the sixteen ops, or the
+// Boundary operands. Every entry is a point where one of the eighteen ops, or the
 // distinction between a signed and an unsigned reading of it, changes answer:
 // zero and the small integers, the all-ones mask, -2, INT64_MIN/INT64_MAX, the
 // values straddling bit 31 in all three possible extensions, the two 16-bit
@@ -267,10 +272,15 @@ uint64_t ReferenceAlu(uint8_t op, uint64_t a, uint64_t b) {
           ArithmeticShiftRight32(aw, static_cast<unsigned>(bw & 31)));
     case kPassb:
       return ub;
+    case kCzeroEqz:
+      // Zicond: the condition is the full 64-bit rs2 (`b`), never its low word.
+      return (ub == 0) ? 0ull : ua;
+    case kCzeroNez:
+      return (ub != 0) ? 0ull : ua;
     default:
       break;
   }
-  return 0xDEADBEEFDEADBEEFull;  // unreachable: the op field is 4 bits wide
+  return 0xDEADBEEFDEADBEEFull;  // unreachable: every 5-bit op is covered above
 }
 
 bool ReferenceBranchCmp(uint8_t funct, uint64_t rs1, uint64_t rs2) {
@@ -793,6 +803,29 @@ int main(int argc, char** argv) {
                  0xFFFFFFFFFFFFFFFFull, false, "xor of complementary patterns");
     bench.Expect(0xDEADBEEFCAFEBABEull, 0x0123456789ABCDEFull, kPassb,
                  0x0123456789ABCDEFull, false, "passb returns b unchanged");
+    // Zicond (I-093): the condition is the whole 64-bit rs2, and the answer is
+    // either the zero constant or rs1 (the `a` operand). The 0x1_0000_0000 pair
+    // is the case a 32-bit condition gets wrong: its low word is zero but the
+    // value is not.
+    bench.Expect(0xDEADBEEFCAFEBABEull, 0, kCzeroEqz, 0, true,
+                 "czero.eqz zeroes rd when rs2 is zero");
+    bench.Expect(0xDEADBEEFCAFEBABEull, 1, kCzeroEqz, 0xDEADBEEFCAFEBABEull, false,
+                 "czero.eqz copies rs1 when rs2 is nonzero");
+    bench.Expect(0xDEADBEEFCAFEBABEull, 0, kCzeroNez, 0xDEADBEEFCAFEBABEull, false,
+                 "czero.nez copies rs1 when rs2 is zero");
+    bench.Expect(0xDEADBEEFCAFEBABEull, 1, kCzeroNez, 0, true,
+                 "czero.nez zeroes rd when rs2 is nonzero");
+    bench.Expect(0xDEADBEEFCAFEBABEull, 0x0000000100000000ull, kCzeroEqz,
+                 0xDEADBEEFCAFEBABEull, false,
+                 "czero.eqz tests all 64 bits of rs2, not just the low word");
+    bench.Expect(0xDEADBEEFCAFEBABEull, 0x0000000100000000ull, kCzeroNez, 0, true,
+                 "czero.nez tests all 64 bits of rs2, not just the low word");
+    // rs1 == rs2 is the shape the card names: with a nonzero value the two
+    // instructions disagree, so an implementation that swapped them is caught.
+    bench.Expect(kMinusOne, kMinusOne, kCzeroEqz, kMinusOne, false,
+                 "czero.eqz(rs1 == rs2 != 0) returns rs1");
+    bench.Expect(kMinusOne, kMinusOne, kCzeroNez, 0, true,
+                 "czero.nez(rs1 == rs2 != 0) returns zero");
   }
 
   // ---- hand-written branch and comparison invariants ------------------------

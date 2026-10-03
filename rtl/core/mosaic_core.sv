@@ -3020,6 +3020,29 @@ module mosaic_core #(
     end
   end
 
+  // ------------------------------------------------------- Zicond decode (I-093)
+  // czero.eqz/czero.nez (funct7 0000111, funct3 101/111 on OP) are recognised
+  // here rather than in mosaic_decoder for exactly the reason WFI, SRET,
+  // SFENCE.VMA, AMO, OP-FP and OP-V are: CASE=decode.rv64im_reserved owns the
+  // decoder's reserved-encoding enumeration and pins every OP funct7 outside
+  // {0000000, 0100000, 0000001} illegal for all funct3, so teaching the decoder
+  // would falsify that case's reference model. The integration recognises the
+  // two encodings it builds from the raw word, per decode lane, and leaves the
+  // decoder's illegal set exactly as its owner asserts it.
+  //
+  // The operation is a normal dispatched ALU uop (uses_alu / alu_op), so it
+  // flows through rename, issue, the cluster ALU, writeback and retire like any
+  // other single-register-write instruction; `reg_write` carries the x0 discard
+  // rule the way every other decode arm states it, so `czero.* x0, ...` is
+  // handled by the machine's existing hardwired-zero path.
+  logic zicond_legal_c;
+  logic zicond_nez_c;
+  assign zicond_legal_c = (fetch_out_bits[6:0] == mosaic_pkg::OP_MUL_DIV) &&
+                          (fetch_out_bits[31:25] == 7'b0000111) &&
+                          ((fetch_out_bits[14:12] == 3'b101) ||
+                           (fetch_out_bits[14:12] == 3'b111));
+  assign zicond_nez_c   = (fetch_out_bits[14:12] == 3'b111);
+
   always_comb begin
     dbuf_ctl_new = dec_ctl_comb;
     if (grp_lane_pmp[gi]) begin
@@ -3238,6 +3261,23 @@ module mosaic_core #(
                                         (fp_dst_is_fp_c ? 1'b1
                                          : (fetch_out_bits[11:7] != 5'd0));
       dbuf_ctl_new.imm               = 64'd0;
+    end else if (zicond_legal_c) begin
+      // Zicond (I-093). A normal ALU uop: both sources are register reads, there
+      // is no immediate, and the destination obeys the x0 discard rule. The
+      // reserved encodings on this opcode never enter this arm, so they stay
+      // fully illegal rather than half-decoded.
+      dbuf_ctl_new.valid     = 1'b1;
+      dbuf_ctl_new.illegal   = 1'b0;
+      dbuf_ctl_new.uses_alu  = 1'b1;
+      dbuf_ctl_new.alu_op    = zicond_nez_c ? mosaic_pkg::ALU_CZERO_NEZ
+                                            : mosaic_pkg::ALU_CZERO_EQZ;
+      dbuf_ctl_new.uses_rs1  = 1'b1;
+      dbuf_ctl_new.uses_rs2  = 1'b1;
+      dbuf_ctl_new.uses_imm  = 1'b0;
+      dbuf_ctl_new.rs1       = fetch_out_bits[19:15];
+      dbuf_ctl_new.rs2       = fetch_out_bits[24:20];
+      dbuf_ctl_new.rd        = fetch_out_bits[11:7];
+      dbuf_ctl_new.reg_write = (fetch_out_bits[11:7] != 5'd0);
     end
   end
 
@@ -3309,7 +3349,7 @@ module mosaic_core #(
   // ==========================================================================
   // 3. Rename
   // ==========================================================================
-  mosaic_rename u_rename (
+  mosaic_rename #(.LANES(mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH)) u_rename (
       .clk              (clk),
       .rst              (rst),
       .alloc_req        (ren_alloc_req),
@@ -5326,7 +5366,7 @@ module mosaic_core #(
   // ==========================================================================
   // 10. Dispatch
   // ==========================================================================
-  mosaic_dispatch u_disp (
+  mosaic_dispatch #(.LANES(mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH)) u_disp (
       .clk              (clk),
       .rst              (rst),
       .fab_dyn          (fab_dyn_steer),
@@ -6903,9 +6943,48 @@ module mosaic_core #(
   assign head_sys_redirect_pending = sys_head &&
                                      (sys_mret_q || sys_sret_q ||
                                       sys_fence_i_q || sys_sfence_vma_q);
+`ifdef MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED
+  // NEGATIVE CONTROL (CASE=irq.replay_timeline): the interrupt boundary a CSR
+  // write creates is not held. This is the predicate exactly as it stood before
+  // `head_sys_irq_boundary` existed, so a CSR write that unmasks a pending
+  // interrupt can retire together with the instruction behind it -- the
+  // interrupt is then taken one instruction late and the case's "an unaccepted
+  // interrupt is not lost" check names it.
   assign rob_retire_req_next = ret_req[1] && !head_pending_taken &&
                                !head_sys_redirect_pending &&
                                !store1_pmp_deny_c && !st_lane1_blocks_c && !st_fault1_c;
+`else
+  // A CSR write is a third hazard, and the two comments above do not cover it.
+  // `core_can_trap` excludes a staged system macro, so while A -- here a
+  // `csrw`/`csrs` to mstatus, mie or mip -- is the head no interrupt can be
+  // offered in A's own cycle. A's write lands on its *retirement* edge, though,
+  // so the interrupt it unmasks is offered at the next cycle's boundary, which
+  // is the boundary immediately after A. If the instruction behind A retired in
+  // A's cycle it would already have committed when that boundary arrives, and
+  // mepc would name the instruction after the one the interrupt was taken
+  // before: the interrupt is taken one instruction late. A trap cannot leave
+  // this gap (it flushes in its own cycle) and a redirect cannot (the entry
+  // behind it is wrong-path), which is why neither comment above mentions it.
+  //
+  // The gate is deliberately conservative: it holds lane 1 on *any* CSR-writing
+  // system macro while *any* interrupt is pending, without deciding whether this
+  // particular write is the one that unmasks it. `irq_mip` is the interrupt
+  // unit's pending set *before* mie and mstatus masking, so a source asserted
+  // while its enable bit is still clear -- the timer-pending-while-masked case
+  // this guards -- keeps the term true. A precise "this write unmasked a
+  // pending interrupt" rule would have to re-derive the CSR write semantics and
+  // the delegation rule here, a second copy that could disagree with
+  // mosaic_csr/mosaic_interrupt; the cost of not doing so is that a CSR write
+  // retires alone while an interrupt is pending even when it cannot change
+  // enablement or pending state -- a throughput cost on a rare instruction, and
+  // never a correctness one.
+  logic head_sys_irq_boundary;
+  assign head_sys_irq_boundary = sys_head && sys_csr_writes_q && (|irq_mip);
+  assign rob_retire_req_next = ret_req[1] && !head_pending_taken &&
+                               !head_sys_redirect_pending &&
+                               !head_sys_irq_boundary &&
+                               !store1_pmp_deny_c && !st_lane1_blocks_c && !st_fault1_c;
+`endif
 
   always_comb begin
     retire_clr_valid[0] = rob_retire_ack;

@@ -1,0 +1,307 @@
+// Simulation wrapper for CASE=rename.width_lanes.
+//
+// `mosaic_rename` is parameterised over its allocation-lane count (LANES,
+// driven at the core from MOSAIC_RENAME_WIDTH). This wrapper instantiates the
+// *same module* twice with two different lane counts -- LANES=2 (the wider
+// configuration) and LANES=1 -- so the driver can prove the parameter selects
+// the lane count rather than being an ignored knob:
+//
+//   * at LANES=2 a group of two real destinations allocates two distinct tags
+//     and drops the free count by two;
+//   * at LANES=1 the same request allocates exactly one tag, reports lane 1 as
+//     refused, and presents lane 1's sources as x0 (inert);
+//   * both widths behave identically for a group of one and for x0 writes.
+//
+// The wrapper ties off every port this case does not drive (writeback, free,
+// commit, the FP namespace, the bank preference, the second source of each
+// lane), so the driver owns only the allocation group and the two source
+// addresses it checks. It generates no clock, no reset and no stimulus, and owns
+// no result reporting; per sim/common/sim_common.h.
+
+`default_nettype none
+`resetall
+
+/* verilator lint_off UNUSEDPARAM */
+/* verilator lint_off MODDUP */
+`include "mosaic_cfg_pkg.svh"
+/* verilator lint_on MODDUP */
+/* verilator lint_on UNUSEDPARAM */
+
+localparam int unsigned TBN_ENTRIES   = mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES;
+localparam int unsigned TBN_TAG_W     = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W;
+localparam int unsigned TBN_GEN_W     = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W;
+localparam int unsigned TBN_ARCH_REGS = mosaic_cfg_pkg::MOSAIC_ARCH_INT_REGS;
+localparam int unsigned TBN_BANK_W    = mosaic_cfg_pkg::MOSAIC_PRF_BANK_W;
+
+module mosaic_rename_width_tb (
+    input  logic                        clk,
+    input  logic                        rst,
+
+    // ---- LANES = 2 (the wider configuration) -------------------------------
+    input  logic                        w2_alloc_req,
+    input  logic [4:0]                  w2_alloc_rd,
+    input  logic                        w2_alloc2_req,
+    input  logic [4:0]                  w2_alloc2_rd,
+    input  logic [4:0]                  w2_rs1_addr,
+    input  logic [4:0]                  w2_rs3_addr,
+    input  logic                        w2_ckpt_valid,
+    input  logic                        w2_squash,
+    output logic                        w2_alloc_accepted,
+    output logic                        w2_alloc_is_x0,
+    output logic                        w2_alloc_new_valid,
+    output logic [TBN_TAG_W-1:0]        w2_alloc_new_tag,
+    output logic                        w2_alloc2_accepted,
+    output logic                        w2_alloc2_new_valid,
+    output logic [TBN_TAG_W-1:0]        w2_alloc2_new_tag,
+    output logic                        w2_rs1_is_x0,
+    output logic                        w2_rs3_is_x0,
+    output logic                        w2_rs3_ready,
+    output logic [TBN_TAG_W-1:0]        w2_rs3_tag,
+    output logic                        w2_squash_accepted,
+    output logic [TBN_TAG_W:0]          w2_free_count,
+    output logic [TBN_ENTRIES-1:0]      w2_dbg_free_mask,
+
+    // ---- LANES = 1 ---------------------------------------------------------
+    input  logic                        w1_alloc_req,
+    input  logic [4:0]                  w1_alloc_rd,
+    input  logic                        w1_alloc2_req,
+    input  logic [4:0]                  w1_alloc2_rd,
+    input  logic [4:0]                  w1_rs1_addr,
+    input  logic [4:0]                  w1_rs3_addr,
+    input  logic                        w1_ckpt_valid,
+    input  logic                        w1_squash,
+    output logic                        w1_alloc_accepted,
+    output logic                        w1_alloc_is_x0,
+    output logic                        w1_alloc_new_valid,
+    output logic [TBN_TAG_W-1:0]        w1_alloc_new_tag,
+    output logic                        w1_alloc2_accepted,
+    output logic                        w1_alloc2_new_valid,
+    output logic [TBN_TAG_W-1:0]        w1_alloc2_new_tag,
+    output logic                        w1_rs1_is_x0,
+    output logic                        w1_rs3_is_x0,
+    output logic                        w1_rs3_ready,
+    output logic [TBN_TAG_W-1:0]        w1_rs3_tag,
+    output logic                        w1_squash_accepted,
+    output logic [TBN_TAG_W:0]          w1_free_count,
+    output logic [TBN_ENTRIES-1:0]      w1_dbg_free_mask,
+
+    // the elaborated geometry, read back from the instances
+    output logic [31:0]                 o_entries,
+    output logic [31:0]                 o_arch_regs
+);
+
+  mosaic_rename #(.LANES(2)) u_w2 (
+/* verilator lint_off PINCONNECTEMPTY */
+      .clk              (clk),
+      .rst              (rst),
+      .alloc_req        (w2_alloc_req),
+      .alloc_rd         (w2_alloc_rd),
+      .alloc_is_fp      (1'b0),
+      .alloc_accepted   (w2_alloc_accepted),
+      .alloc_exhausted  (),
+      .alloc_squashed   (),
+      .alloc_is_x0      (w2_alloc_is_x0),
+      .alloc_new_valid  (w2_alloc_new_valid),
+      .alloc_new_tag    (w2_alloc_new_tag),
+      .alloc_new_gen    (),
+      .alloc_old_valid  (),
+      .alloc_old_tag    (),
+      .alloc_old_gen    (),
+      .alloc2_req       (w2_alloc2_req),
+      .alloc2_rd        (w2_alloc2_rd),
+      .alloc2_is_fp     (1'b0),
+      .alloc2_accepted  (w2_alloc2_accepted),
+      .alloc2_exhausted (),
+      .alloc2_squashed  (),
+      .alloc2_is_x0     (),
+      .alloc2_new_valid (w2_alloc2_new_valid),
+      .alloc2_new_tag   (w2_alloc2_new_tag),
+      .alloc2_new_gen   (),
+      .alloc2_old_valid (),
+      .alloc2_old_tag   (),
+      .alloc2_old_gen   (),
+      .alloc_bias_en    (1'b0),
+      .alloc_bias_bank  ({TBN_BANK_W{1'b0}}),
+      .rs1_addr         (w2_rs1_addr),
+      .rs2_addr         (5'd0),
+      .rs1_is_fp        (1'b0),
+      .rs2_is_fp        (1'b0),
+      .rs1_is_x0        (w2_rs1_is_x0),
+      .rs2_is_x0        (),
+      .rs1_ready        (),
+      .rs2_ready        (),
+      .rs1_tag          (),
+      .rs2_tag          (),
+      .rs1_gen          (),
+      .rs2_gen          (),
+      .rs3_addr         (w2_rs3_addr),
+      .rs4_addr         (5'd0),
+      .rs3_is_fp        (1'b0),
+      .rs4_is_fp        (1'b0),
+      .rs3_is_x0        (w2_rs3_is_x0),
+      .rs4_is_x0        (),
+      .rs3_ready        (w2_rs3_ready),
+      .rs4_ready        (),
+      .rs3_bypass       (),
+      .rs4_bypass       (),
+      .rs3_tag          (w2_rs3_tag),
+      .rs4_tag          (),
+      .rs3_gen          (),
+      .rs4_gen          (),
+      .wb_valid         (1'b0),
+      .wb_tag           ({TBN_TAG_W{1'b0}}),
+      .wb_gen           ({TBN_GEN_W{1'b0}}),
+      .wb_accepted      (),
+      .wb_stale         (),
+      .wb_duplicate     (),
+      .free_valid       (1'b0),
+      .free_tag         ({TBN_TAG_W{1'b0}}),
+      .free_gen         ({TBN_GEN_W{1'b0}}),
+      .free_accepted    (),
+      .free_stale       (),
+      .free_double      (),
+      .commit_valid     (1'b0),
+      .commit_rd        (5'd0),
+      .commit_is_fp     (1'b0),
+      .commit_tag       ({TBN_TAG_W{1'b0}}),
+      .commit_gen       ({TBN_GEN_W{1'b0}}),
+      .commit_accepted  (),
+      .commit_x0_dropped(),
+      .commit2_valid    (1'b0),
+      .commit2_rd       (5'd0),
+      .commit2_is_fp    (1'b0),
+      .commit2_tag      ({TBN_TAG_W{1'b0}}),
+      .commit2_gen      ({TBN_GEN_W{1'b0}}),
+      .commit2_accepted (),
+      .commit2_x0_dropped(),
+      .ckpt_valid       (w2_ckpt_valid),
+      .squash           (w2_squash),
+      .flush_restore    (1'b0),
+      .squash_accepted  (w2_squash_accepted),
+      .squash_underflow (),
+      .squash_not_committed (),
+      .ckpt_committed   (),
+      .journal_overflow (),
+      .free_count       (w2_free_count),
+      .dbg_free_mask    (w2_dbg_free_mask),
+      .dbg_gen_valid    (),
+      .dbg_wb_done      (),
+      .dbg_tag_gen      (),
+      .dbg_spec_map     (),
+      .dbg_cmt_map      (),
+      .dbg_spec_map_fp  (),
+      .dbg_cmt_map_fp   (),
+      .dbg_j_len        ()
+  );
+
+  mosaic_rename #(.LANES(1)) u_w1 (
+      .clk              (clk),
+      .rst              (rst),
+      .alloc_req        (w1_alloc_req),
+      .alloc_rd         (w1_alloc_rd),
+      .alloc_is_fp      (1'b0),
+      .alloc_accepted   (w1_alloc_accepted),
+      .alloc_exhausted  (),
+      .alloc_squashed   (),
+      .alloc_is_x0      (w1_alloc_is_x0),
+      .alloc_new_valid  (w1_alloc_new_valid),
+      .alloc_new_tag    (w1_alloc_new_tag),
+      .alloc_new_gen    (),
+      .alloc_old_valid  (),
+      .alloc_old_tag    (),
+      .alloc_old_gen    (),
+      .alloc2_req       (w1_alloc2_req),
+      .alloc2_rd        (w1_alloc2_rd),
+      .alloc2_is_fp     (1'b0),
+      .alloc2_accepted  (w1_alloc2_accepted),
+      .alloc2_exhausted (),
+      .alloc2_squashed  (),
+      .alloc2_is_x0     (),
+      .alloc2_new_valid (w1_alloc2_new_valid),
+      .alloc2_new_tag   (w1_alloc2_new_tag),
+      .alloc2_new_gen   (),
+      .alloc2_old_valid (),
+      .alloc2_old_tag   (),
+      .alloc2_old_gen   (),
+      .alloc_bias_en    (1'b0),
+      .alloc_bias_bank  ({TBN_BANK_W{1'b0}}),
+      .rs1_addr         (w1_rs1_addr),
+      .rs2_addr         (5'd0),
+      .rs1_is_fp        (1'b0),
+      .rs2_is_fp        (1'b0),
+      .rs1_is_x0        (w1_rs1_is_x0),
+      .rs2_is_x0        (),
+      .rs1_ready        (),
+      .rs2_ready        (),
+      .rs1_tag          (),
+      .rs2_tag          (),
+      .rs1_gen          (),
+      .rs2_gen          (),
+      .rs3_addr         (w1_rs3_addr),
+      .rs4_addr         (5'd0),
+      .rs3_is_fp        (1'b0),
+      .rs4_is_fp        (1'b0),
+      .rs3_is_x0        (w1_rs3_is_x0),
+      .rs4_is_x0        (),
+      .rs3_ready        (w1_rs3_ready),
+      .rs4_ready        (),
+      .rs3_bypass       (),
+      .rs4_bypass       (),
+      .rs3_tag          (w1_rs3_tag),
+      .rs4_tag          (),
+      .rs3_gen          (),
+      .rs4_gen          (),
+      .wb_valid         (1'b0),
+      .wb_tag           ({TBN_TAG_W{1'b0}}),
+      .wb_gen           ({TBN_GEN_W{1'b0}}),
+      .wb_accepted      (),
+      .wb_stale         (),
+      .wb_duplicate     (),
+      .free_valid       (1'b0),
+      .free_tag         ({TBN_TAG_W{1'b0}}),
+      .free_gen         ({TBN_GEN_W{1'b0}}),
+      .free_accepted    (),
+      .free_stale       (),
+      .free_double      (),
+      .commit_valid     (1'b0),
+      .commit_rd        (5'd0),
+      .commit_is_fp     (1'b0),
+      .commit_tag       ({TBN_TAG_W{1'b0}}),
+      .commit_gen       ({TBN_GEN_W{1'b0}}),
+      .commit_accepted  (),
+      .commit_x0_dropped(),
+      .commit2_valid    (1'b0),
+      .commit2_rd       (5'd0),
+      .commit2_is_fp    (1'b0),
+      .commit2_tag      ({TBN_TAG_W{1'b0}}),
+      .commit2_gen      ({TBN_GEN_W{1'b0}}),
+      .commit2_accepted (),
+      .commit2_x0_dropped(),
+      .ckpt_valid       (w1_ckpt_valid),
+      .squash           (w1_squash),
+      .flush_restore    (1'b0),
+      .squash_accepted  (w1_squash_accepted),
+      .squash_underflow (),
+      .squash_not_committed (),
+      .ckpt_committed   (),
+      .journal_overflow (),
+      .free_count       (w1_free_count),
+      .dbg_free_mask    (w1_dbg_free_mask),
+      .dbg_gen_valid    (),
+      .dbg_wb_done      (),
+      .dbg_tag_gen      (),
+      .dbg_spec_map     (),
+      .dbg_cmt_map      (),
+      .dbg_spec_map_fp  (),
+      .dbg_cmt_map_fp   (),
+      .dbg_j_len        ()
+  );
+/* verilator lint_on PINCONNECTEMPTY */
+
+  assign o_entries   = 32'(TBN_ENTRIES);
+  assign o_arch_regs = 32'(TBN_ARCH_REGS);
+
+endmodule : mosaic_rename_width_tb
+
+`resetall
+`default_nettype wire

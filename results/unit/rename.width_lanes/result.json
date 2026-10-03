@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "rename.width_lanes",
+  "verdict": "FAIL",
+  "detail": "4 of 36 checks failed: an x0 write does not move the free count",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 36,
+  "failures": 4,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T05:55:49Z",
+  "first_mismatch": "",
+  "failed_checks": ["an x0 write does not move the free count", "after the group, both widths hold their allocation", "the squash is accepted at both widths", "the squash restores the free count at both widths"]
+}

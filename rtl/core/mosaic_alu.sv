@@ -8,8 +8,8 @@
 //
 // Contract
 // --------
-//   * `op` is a `mosaic_pkg::alu_op_e` value carried as its 4-bit encoding.
-//     All sixteen encodings are decoded; there is no illegal `op`, because the
+//   * `op` is a `mosaic_pkg::alu_op_e` value carried as its 5-bit encoding.
+//     All eighteen encodings are decoded; there is no illegal `op`, because the
 //     field is exactly as wide as the enum.
 //   * `result` is XLEN bits wide and holds the RV64 definition of the operation
 //     for every input pair.
@@ -67,7 +67,7 @@ module mosaic_alu #(
 ) (
     input  wire  [XLEN-1:0]  a,
     input  wire  [XLEN-1:0]  b,
-    input  wire  [3:0]       op,      // mosaic_pkg::alu_op_e
+    input  wire  [4:0]       op,      // mosaic_pkg::alu_op_e
     output logic [XLEN-1:0]  result,
     output logic             zero     // result == 0
 );
@@ -191,7 +191,24 @@ module mosaic_alu #(
 
       mosaic_pkg::ALU_PASSB: result = b;
 
-      // Unreachable: every one of the sixteen 4-bit encodings is covered above.
+`ifdef MOSAIC_ALU_MUTANT_6
+      // NEGATIVE CONTROL (I-093): the conditional-zero test looks at the low
+      // 32 bits of the condition instead of all XLEN bits, so `rs2` holding
+      // any nonzero value whose low word is zero (0x1_0000_0000, for example)
+      // is treated as zero. CASE=alu.boundaries names it.
+      mosaic_pkg::ALU_CZERO_EQZ: result = (b[WLEN-1:0] == {WLEN{1'b0}}) ? LOGIC_ZERO : a;
+      mosaic_pkg::ALU_CZERO_NEZ: result = (b[WLEN-1:0] != {WLEN{1'b0}}) ? LOGIC_ZERO : a;
+`else
+      // Zicond (I-093). The condition is `b == 0` / `b != 0` over the *whole*
+      // XLEN-bit operand; the answer is either the zero constant or the `a`
+      // operand, both already XLEN bits wide. The zero result is a real result
+      // bus value, so `rd = x0` is discarded by the machine's ordinary
+      // hardwired-zero writeback rule, exactly as for every other ALU op.
+      mosaic_pkg::ALU_CZERO_EQZ: result = (b == LOGIC_ZERO) ? LOGIC_ZERO : a;
+      mosaic_pkg::ALU_CZERO_NEZ: result = (b != LOGIC_ZERO) ? LOGIC_ZERO : a;
+`endif
+
+      // Unreachable: every one of the eighteen 5-bit encodings is covered above.
       // Present so that a future edit which adds an op cannot fall through
       // carrying the previous case's value.
       default:   result = LOGIC_ZERO;

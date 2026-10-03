@@ -1413,7 +1413,7 @@ class Bench {
   // Without this, a typo in one of the break-out assignments would either hide
   // a decoder bug or invent one.
   bool CheckBreakout(const Ref& r, const std::string& where) {
-    // 299 bits. The first
+    // 300 bits. The first
     // field pushed lands at the most significant end, because that is how a
     // packed struct is laid out. `is_wfi` is one of the system bits: the
     // decoder leaves it 0 for every encoding (the core's front end recognises
@@ -1424,7 +1424,7 @@ class Bench {
     // constant's values, because the DUT drives its whole struct to
     // CTL_ILLEGAL for a reserved word and to a defined value otherwise, and
     // this check is about the break-out matching that struct bit for bit.
-    const int kTotalBits = 299;
+    const int kTotalBits = 300;
     uint64_t chunk[5] = {0, 0, 0, 0, 0};
     int nbits = 0;
     // Fields are laid out MSB first, and inside a field the value's bit 0 sits
@@ -1441,7 +1441,7 @@ class Bench {
     push(r.uses_rs1, 1);    push(r.uses_rs2, 1);   push(r.uses_imm, 1);
     push(r.rs1, 5);         push(r.rs2, 5);        push(r.rd, 5);
     push(r.imm, 64);
-    push(r.alu_op, 4);      push(r.uses_alu, 1);  push(r.reg_write, 1);
+    push(r.alu_op, 5);      push(r.uses_alu, 1);  push(r.reg_write, 1);
     push(r.mem_kind, 3);    push(r.mem_size, 3);   push(r.mem_signed, 1);
     // The A extension's fields sit here in the package's declaration order. The
     // decoder never drives them (AMO, LR and SC are decoded by the core, not
@@ -1487,8 +1487,8 @@ class Bench {
                "decode_ctl_t is " + std::to_string(kTotalBits) +
                    " bits wide and every one is accounted for");
 
-    // 299 bits is ten 32-bit Verilator words, grouped here as five 64-bit
-    // halves. The top half carries only the struct's top 43 bits ([298:256]),
+    // 300 bits is ten 32-bit Verilator words, grouped here as five 64-bit
+    // halves. The top half carries only the struct's top 44 bits ([299:256]),
     // so it is masked to them.
     const uint64_t w0 = top_->o_ctl_bits[0], w1 = top_->o_ctl_bits[1];
     const uint64_t w2 = top_->o_ctl_bits[2], w3 = top_->o_ctl_bits[3];
@@ -1499,9 +1499,9 @@ class Bench {
     const uint64_t dut_m0 = w2 | (w3 << 32);
     const uint64_t dut_m1 = w4 | (w5 << 32);
     const uint64_t dut_m2 = w6 | (w7 << 32);
-    const uint64_t dut_top = (w8 | (w9 << 32)) & 0x7FFFFFFFFFFull;
+    const uint64_t dut_top = (w8 | (w9 << 32)) & 0xFFFFFFFFFFFull;
     const uint64_t my_lo = chunk[0], my_m0 = chunk[1], my_m1 = chunk[2];
-    const uint64_t my_m2 = chunk[3], my_top = chunk[4] & 0x7FFFFFFFFFFull;
+    const uint64_t my_m2 = chunk[3], my_top = chunk[4] & 0xFFFFFFFFFFFull;
     if (my_lo == dut_lo && my_m0 == dut_m0 && my_m1 == dut_m1 &&
         my_m2 == dut_m2 && my_top == dut_top)
       return true;

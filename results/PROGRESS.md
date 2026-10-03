@@ -3536,3 +3536,51 @@ sweep rather than by inspection.** The general lesson is worth keeping: the inse
 latent bugs*, because it lets two instructions reach the retirement boundary in one cycle, and every
 architectural rule that is enforced "between cycles" has to be re-checked for the boundary that now exists
 *inside* a cycle. The fix is with a lane, with the reproduction above as its starting point.
+
+---
+
+## 2026-10-02 — the second lane-1 gap closed, and Zicond implemented
+
+**The interrupt-enable boundary (the defect the restored insert exposed).** A CSR write that unmasks a
+pending interrupt is an ordinary retirement — not a trap, not a redirect — so with the insert restored it
+could occupy slot 0 while the next instruction occupied slot 1 *in the same cycle*, letting that
+instruction retire past the boundary where the newly-enabled interrupt must be taken. The old predicate's
+comment explains why a trap needs no lane-1 term ("`trap_decision` already asserts `rob_flush_pulse` in its
+own cycle"); that reasoning never covered a CSR write.
+
+The fix adds `head_sys_irq_boundary = sys_head && sys_csr_writes_q && (|irq_mip)` beside
+`head_sys_redirect_pending`. Two details worth keeping:
+
+- **The pending signal had to be the pre-mask one.** `o_csr_mip` is unusable — `mosaic_csr` masks off
+  read-only pending bits such as MEIP (`mosaic_csr.sv:1395`), so a source asserted while its enable is
+  still clear would drop the term exactly when it is needed. The interrupt unit's own pre-mask pending set
+  is the right signal.
+- **The rule is deliberately conservative**, and the reason is stated rather than implied: a precise rule
+  would re-derive the prospective `mie`/`mip`/`mstatus` semantics and the delegation rule *inside the
+  core*, a second copy of `mosaic_csr`'s rules that could disagree with it. The cost is real and recorded —
+  a CSR write never dual-retires while any interrupt line is pending (the case's boundary numbering shifts,
+  608 cycles vs 607) — and it is a throughput cost on a rare instruction, never a correctness cost.
+
+| what I ran | observed |
+|---|---|
+| `rm -rf build/p0/unit/irq.replay_timeline && run_unit.py --profile p0 --case irq.replay_timeline` | **PASS**, task V-015; `mepc` and pre-retire exactly the model's expectation |
+| `tools/run_irq_controls.py --only MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED` | exit 1, reproducing the **original failure text verbatim** — the control restores the pre-fix predicate, which is the strongest form of this kind of check |
+
+**Zicond implemented end to end.** `czero.eqz`/`czero.nez` are now ordinary dispatched ALU uops. The
+encoding was confirmed against `riscv/riscv-opcodes` and the ratified text rather than taken from the task
+card (they agree: OP `0x33`, funct7 `0000111`, funct3 `101`/`111`). Two structural facts came out of it:
+
+- **The ALU op field was exactly full** — 4 bits, 16 operations, all used — so it was widened to 5 bits and
+  that width was migrated through every mirror of it: the remote link, the bring-up core, and six
+  testbenches including the decoder's total-bit-width constant. A field that is exactly full is a
+  configuration in disguise.
+- **The base decoder correctly still refuses the encoding.** `decode.rv64im_reserved` **PASSES** unchanged,
+  because Zicond is decoded in the core's front-end overlay the way AMO/FP/VEC are, and the base RV64IM
+  decoder treats `funct7=0x07` as reserved. Both statements are true at once, which is the point.
+
+Advertisable set unchanged: Zicond remains "not advertisable: waiting on I-093, V-086". A new case
+`core.zicond_program` (I-093) passes at p0 and p1 and its mutant exits 1 naming
+`czero.eqz tests all 64 bits of rs2, not just the low word`. **Sent back for one gap before I record it as
+complete**: the case proves the instructions execute but never checks that the *reserved* neighbours
+(`funct7=0000111` with funct3 000–100, 110) still trap — the same illegal-direction obligation I refused to
+let the EEW fix skip.

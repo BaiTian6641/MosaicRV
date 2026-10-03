@@ -35,7 +35,7 @@ module mosaic_alu_tb (
     // ---- ALU ---------------------------------------------------------------
     input  wire  [63:0] a,
     input  wire  [63:0] b,
-    input  wire  [3:0]  op,       // mosaic_pkg::alu_op_e encoding
+    input  wire  [4:0]  op,       // mosaic_pkg::alu_op_e encoding
     output wire  [63:0] result,
     output wire         zero,
 

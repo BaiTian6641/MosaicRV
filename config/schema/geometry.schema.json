@@ -48,8 +48,16 @@
       "additionalProperties": false,
       "required": ["rename_width", "dispatch_width"],
       "properties": {
-        "rename_width": { "type": "integer", "enum": [1, 2] },
-        "dispatch_width": { "type": "integer", "enum": [1, 2] }
+        "rename_width": {
+          "type": "integer",
+          "enum": [1, 2],
+          "description": "Allocation lanes, consumed by the RTL (docs/scalability-plan.md S-1/S-5): mosaic_rename.sv takes it as a module parameter (from MOSAIC_RENAME_WIDTH) and implements exactly that many lanes of its two-lane port set -- lane 1 is inert at width 1. Widths above 2 are refused by the RTL at elaboration and by config_check by name, because the rest of the machine is two wide: the decoded-instruction queue pops two lanes, the ROB has two allocation ports and the retire path is two wide. A geometry declaring 3+ would rename more macros than the machine can feed or retire."
+        },
+        "dispatch_width": {
+          "type": "integer",
+          "enum": [1, 2],
+          "description": "Decoded lanes, consumed by the RTL: mosaic_dispatch.sv takes it as a module parameter (from MOSAIC_DISPATCH_WIDTH) and consumes exactly that many decoded lanes -- the pair decision is forced low at width 1. Widths above 2 are refused by the RTL at elaboration and by config_check by name, because the decoded-instruction queue pops two lanes and the ROB has two allocation ports."
+        }
       }
     },
     "rob": {

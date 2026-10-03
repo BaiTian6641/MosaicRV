@@ -13,6 +13,15 @@ all three are injected here with `-CFLAGS -D...` into the driver:
   3. a pending interrupt lost at a boundary instead of staying pending, so the
      checker believes an interrupt asserted while masked is never taken.
 
+The fourth control is not a comparison mutant: the rule it breaks is in the RTL.
+The interrupt must be taken at the boundary immediately after the CSR write that
+enables it, and that boundary exists only because the retirement gate holds lane
+1 while a CSR-writing system macro is the head and an interrupt is pending. The
+mutant restores the predicate as it stood before that term (`head_sys_irq_boundary`
+in mosaic_core.sv), so the write retires together with the instruction behind it
+and the interrupt is offered one instruction late -- the case's own acceptance
+check names it. It is injected with `-D` into Verilator, not into the driver.
+
 Each mutant is built from a deleted build directory with its `-D` in that
 build's own `build_command.txt`, its binary is required to differ from the
 shipping one, and it must exit 1 with the named first failure below.
@@ -64,6 +73,17 @@ MUTANTS = [
         "the checker believes an interrupt asserted while masked is dropped at the "
         "boundary, so it requires that no acceptance follows the enable CSR; the "
         "machine takes it and the check fails.",
+        "an unaccepted interrupt is not lost",
+    ),
+    (
+        "MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED",
+        "rtl",
+        "4. the interrupt boundary a CSR write creates is not held",
+        "the lane-1 suppression term `head_sys_irq_boundary` is removed, restoring "
+        "the retirement predicate as it stood before that term: the CSR write that "
+        "unmasks the timer retires together with the instruction behind it, so the "
+        "interrupt is offered at the boundary one instruction late and mepc names "
+        "the instruction after the one it was taken before.",
         "an unaccepted interrupt is not lost",
     ),
 ]

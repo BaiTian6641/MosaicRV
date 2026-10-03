@@ -283,7 +283,7 @@
 //
 // I-014 widens *allocation* to two macros per cycle, in program order. The
 // single-width port set is unchanged and now means "a group of one": `alloc_req`
-// is lane 0's valid bit, `alloc2_req` is lane 1's, and a group with `alloc2_req`
+// is lane 0's valid bit, `alloc2_req_i` is lane 1's, and a group with `alloc2_req_i`
 // low behaves exactly as it did before this card -- the same scan, the same
 // journal, the same answers.
 //
@@ -466,13 +466,22 @@ localparam int unsigned REN_ROB       = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;     
 // list.
 localparam int unsigned REN_JLEN_W    = $clog2(REN_ROB + 1);
 
-module mosaic_rename (
+module mosaic_rename #(
+    // The number of allocation lanes this instance implements. It is driven by
+    // the generated geometry (`MOSAIC_RENAME_WIDTH`) at the core, so the lane
+    // count is a configuration fact rather than a literal that a profile could
+    // contradict. The port list is the machine's fixed two-lane interface: lane 1
+    // is inert when LANES is 1, and a width the module does not implement is an
+    // elaboration-time refusal (see the geometry rules below), never a silently
+    // ignored knob.
+    parameter int unsigned LANES = mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH
+) (
     input  logic                                  clk,
     input  logic                                  rst,
 
     // ---------------------------------------------------------- allocation
     // A group of up to two macros, one per lane, in program order. `alloc_req`
-    // is lane 0's valid bit and `alloc2_req` lane 1's; lane 1 without lane 0 is
+    // is lane 0's valid bit and `alloc2_req_i` lane 1's; lane 1 without lane 0 is
     // not a group the core can present (program order admits no second macro
     // without a first), and this module refuses it rather than inventing lane 0.
     //
@@ -727,6 +736,38 @@ module mosaic_rename (
   // to be able to say "full".
   localparam int unsigned REN_JIDX_W    = (REN_ROB <= 1) ? 1 : $clog2(REN_ROB);
 
+  // ------------------------------------------------------------- lane count
+  // The lane count is the generated geometry's, not a literal: `LANES` is the
+  // module parameter the core drives from MOSAIC_RENAME_WIDTH, and REN_LANES is
+  // its name inside the body. The module implements one or two lanes -- the
+  // machine's fixed two-lane port set -- and refuses any other width at
+  // elaboration (see the geometry rules below), so a profile cannot declare a
+  // width this module would silently ignore.
+  localparam int unsigned REN_LANES = LANES;
+
+  // Lane 1 is inert when the width is one. Its request is forced low and its
+  // source addresses to x0, so the whole lane-1 path below (its scan, its
+  // acceptance, its map write and its journal entry) is a no-op and the group is
+  // a group of one. The lane-1 ports remain because the machine's interface is
+  // fixed; a caller must not present lane 1 at this width, and these shadows make
+  // the module correct even if it does. A source that resolves to x0 is reported
+  // ready with the zero identity by the read path below, which is exactly the
+  // encoding an unused source already has.
+  logic                 alloc2_req_i;
+  logic [4:0]           alloc2_rd_i;
+  logic                 alloc2_is_fp_i;
+  logic [4:0]           rs3_addr_i;
+  logic [4:0]           rs4_addr_i;
+  logic                 rs3_is_fp_i;
+  logic                 rs4_is_fp_i;
+  assign alloc2_req_i   = (REN_LANES >= 2) ? alloc2_req   : 1'b0;
+  assign alloc2_rd_i    = (REN_LANES >= 2) ? alloc2_rd    : 5'd0;
+  assign alloc2_is_fp_i = (REN_LANES >= 2) ? alloc2_is_fp : 1'b0;
+  assign rs3_addr_i     = (REN_LANES >= 2) ? rs3_addr     : 5'd0;
+  assign rs4_addr_i     = (REN_LANES >= 2) ? rs4_addr     : 5'd0;
+  assign rs3_is_fp_i    = (REN_LANES >= 2) ? rs3_is_fp    : 1'b0;
+  assign rs4_is_fp_i    = (REN_LANES >= 2) ? rs4_is_fp    : 1'b0;
+
   // A false branch of a generate is never elaborated, so naming a module that
   // does not exist is an elaboration-time error rather than a runtime one.
   // These are the geometry preconditions the header promises; each violation
@@ -759,6 +800,15 @@ module mosaic_rename (
     end
     if ((1 << REN_FCNT_W) <= REN_ENTRIES) begin : g_bad_fcount_width
       mosaic_rename_contract_violation u_fcount_width();
+    end
+    // The module implements one or two lanes; the machine's port set is two. A
+    // profile that declares anything else is refused here by name rather than
+    // silently renamed at two lanes.
+    if (REN_LANES < 1) begin : g_bad_lanes_low
+      mosaic_rename_contract_violation u_lanes_low();
+    end
+    if (REN_LANES > 2) begin : g_bad_lanes_high
+      mosaic_rename_contract_violation u_lanes_high();
     end
   endgenerate
 
@@ -1001,7 +1051,7 @@ module mosaic_rename (
   logic [1:0] group_need;
   logic       group_enough;
 
-  assign alloc2_wants_tag = alloc2_req && (alloc2_is_fp || (alloc2_rd != 5'd0));
+  assign alloc2_wants_tag = alloc2_req_i && (alloc2_is_fp_i || (alloc2_rd_i != 5'd0));
 
   // "Allocation may not proceed this cycle": a squash owns the cycle, and so does
   // the trap path's full restore. Both are states in which the free set is being
@@ -1022,9 +1072,9 @@ module mosaic_rename (
   assign group_enough = (REN_FCNT_W'(free_count) >= REN_FCNT_W'(group_need));
 
   assign alloc_squashed  = alloc_req && alloc_blocked;
-  assign alloc2_squashed = alloc2_req && alloc_blocked;
+  assign alloc2_squashed = alloc2_req_i && alloc_blocked;
   assign alloc_is_x0     = alloc_req && (alloc_rd == 5'd0) && !alloc_is_fp && !alloc_blocked;
-  assign alloc2_is_x0    = alloc2_req && (alloc2_rd == 5'd0) && !alloc2_is_fp && !alloc_blocked;
+  assign alloc2_is_x0    = alloc2_req_i && (alloc2_rd_i == 5'd0) && !alloc2_is_fp_i && !alloc_blocked;
 
 `ifdef MOSAIC_RENAME_MUTANT_BIAS_DEADLOCK
   // NEGATIVE CONTROL (I-032): the preference becomes a requirement. When the
@@ -1035,10 +1085,10 @@ module mosaic_rename (
   assign bias_starved = alloc_bias_en && ((free_bits & bias_bank_mask) == {REN_ENTRIES{1'b0}});
   assign alloc_exhausted  = alloc_req && !alloc_blocked && (group_need != 2'd0) &&
                             (bias_starved || !group_enough);
-  assign alloc2_exhausted = alloc_req && alloc2_req && !alloc_blocked && (group_need != 2'd0) &&
+  assign alloc2_exhausted = alloc_req && alloc2_req_i && !alloc_blocked && (group_need != 2'd0) &&
                             (bias_starved || !group_enough);
   assign alloc_accepted   = alloc_req && !alloc_blocked && group_enough && !bias_starved;
-  assign alloc2_accepted  = alloc_req && alloc2_req && !alloc_blocked && group_enough &&
+  assign alloc2_accepted  = alloc_req && alloc2_req_i && !alloc_blocked && group_enough &&
                             !bias_starved;
 `elsif MOSAIC_RENAME_MUTANT_NO_EXHAUST_CHECK
   // NEGATIVE CONTROL 4 (I-013): exhaustion is not detected. A group is taken and
@@ -1048,7 +1098,7 @@ module mosaic_rename (
   assign alloc_exhausted  = 1'b0;
   assign alloc2_exhausted = 1'b0;
   assign alloc_accepted   = alloc_req && !alloc_blocked;
-  assign alloc2_accepted  = alloc_req && alloc2_req && !alloc_blocked;
+  assign alloc2_accepted  = alloc_req && alloc2_req_i && !alloc_blocked;
 `elsif MOSAIC_RENAME_MUTANT_NONATOMIC_GROUP
   // NEGATIVE CONTROL 7 (I-014): the group is not atomic. Each lane is accepted on
   // its *own* requirement, so a group that needs two tags and finds one allocates
@@ -1056,12 +1106,12 @@ module mosaic_rename (
   // is left holding a tag the ROB never records as allocated, and lane 1's
   // instruction is refused after its predecessor's tag has been consumed.
   assign alloc_exhausted  = alloc_req && !alloc_blocked && lane0_wants_tag && (free_count == 0);
-  assign alloc2_exhausted = alloc_req && alloc2_req && !alloc_blocked && alloc2_wants_tag &&
+  assign alloc2_exhausted = alloc_req && alloc2_req_i && !alloc_blocked && alloc2_wants_tag &&
                             (free_count == 0);
   assign alloc_accepted   = alloc_req && !alloc_blocked &&
                             ((free_count != 0) || (alloc_rd == 5'd0));
-  assign alloc2_accepted  = alloc_req && alloc2_req && !alloc_blocked &&
-                            ((free_count != 0) || (alloc2_rd == 5'd0));
+  assign alloc2_accepted  = alloc_req && alloc2_req_i && !alloc_blocked &&
+                            ((free_count != 0) || (alloc2_rd_i == 5'd0));
 `else
   // The two refusal reasons are mutually exclusive, and they have to be. A squash
   // is going to discard the group regardless of whether tags were available, so
@@ -1074,10 +1124,10 @@ module mosaic_rename (
   // tag it did not take is still free for the next cycle's single-width
   // allocation. Both lanes report the same refusal, because it is one decision.
   assign alloc_exhausted  = alloc_req && !alloc_blocked && (group_need != 2'd0) && !group_enough;
-  assign alloc2_exhausted = alloc_req && alloc2_req && !alloc_blocked && (group_need != 2'd0) &&
+  assign alloc2_exhausted = alloc_req && alloc2_req_i && !alloc_blocked && (group_need != 2'd0) &&
                             !group_enough;
   assign alloc_accepted   = alloc_req && !alloc_blocked && group_enough;
-  assign alloc2_accepted  = alloc_req && alloc2_req && !alloc_blocked && group_enough;
+  assign alloc2_accepted  = alloc_req && alloc2_req_i && !alloc_blocked && group_enough;
 `endif
 
 `ifdef MOSAIC_RENAME_MUTANT_X0_ALLOC
@@ -1089,7 +1139,7 @@ module mosaic_rename (
   assign alloc2_new_valid = alloc2_accepted;
 `else
   assign alloc_new_valid  = alloc_accepted  && (alloc_is_fp  || (alloc_rd  != 5'd0));
-  assign alloc2_new_valid = alloc2_accepted && (alloc2_is_fp || (alloc2_rd != 5'd0));
+  assign alloc2_new_valid = alloc2_accepted && (alloc2_is_fp_i || (alloc2_rd_i != 5'd0));
 `endif
 
   assign alloc_new_tag   = scan_tag;
@@ -1143,17 +1193,17 @@ module mosaic_rename (
 `ifdef MOSAIC_RENAME_MUTANT_WAW_OLD_FROM_MAP
   // NEGATIVE CONTROL 9 (I-014): lane 1 displaces the start-of-cycle mapping even
   // in a WAW pair, so both lanes name the same superseded tag.
-  assign alloc2_old_tag   = spec_map[alloc2_rd];
-  assign alloc2_old_gen   = spec_gen[alloc2_rd];
+  assign alloc2_old_tag   = spec_map[alloc2_rd_i];
+  assign alloc2_old_gen   = spec_gen[alloc2_rd_i];
 `else
-  assign alloc2_old_tag   = (alloc_new_valid && (alloc2_rd == alloc_rd) &&
-                             (alloc2_is_fp == alloc_is_fp))
+  assign alloc2_old_tag   = (alloc_new_valid && (alloc2_rd_i == alloc_rd) &&
+                             (alloc2_is_fp_i == alloc_is_fp))
                             ? alloc_new_tag
-                            : (alloc2_is_fp ? spec_map_fp[alloc2_rd] : spec_map[alloc2_rd]);
-  assign alloc2_old_gen   = (alloc_new_valid && (alloc2_rd == alloc_rd) &&
-                             (alloc2_is_fp == alloc_is_fp))
+                            : (alloc2_is_fp_i ? spec_map_fp[alloc2_rd_i] : spec_map[alloc2_rd_i]);
+  assign alloc2_old_gen   = (alloc_new_valid && (alloc2_rd_i == alloc_rd) &&
+                             (alloc2_is_fp_i == alloc_is_fp))
                             ? alloc_new_gen
-                            : (alloc2_is_fp ? spec_gen_fp[alloc2_rd] : spec_gen[alloc2_rd]);
+                            : (alloc2_is_fp_i ? spec_gen_fp[alloc2_rd_i] : spec_gen[alloc2_rd_i]);
 `endif
 
   // --------------------------------------------------------- source read ports
@@ -1183,10 +1233,10 @@ module mosaic_rename (
   assign rs3_hits_lane0 = 1'b0;
   assign rs4_hits_lane0 = 1'b0;
 `else
-  assign rs3_hits_lane0 = alloc_new_valid && (rs3_addr == alloc_rd) &&
-                          (rs3_is_fp == alloc_is_fp);
-  assign rs4_hits_lane0 = alloc_new_valid && (rs4_addr == alloc_rd) &&
-                          (rs4_is_fp == alloc_is_fp);
+  assign rs3_hits_lane0 = alloc_new_valid && (rs3_addr_i == alloc_rd) &&
+                          (rs3_is_fp_i == alloc_is_fp);
+  assign rs4_hits_lane0 = alloc_new_valid && (rs4_addr_i == alloc_rd) &&
+                          (rs4_is_fp_i == alloc_is_fp);
 `endif
 
   always_comb begin
@@ -1218,23 +1268,23 @@ module mosaic_rename (
     // Lane 1's sources. The bypass takes precedence over the map, and its
     // readiness is 0 by construction: the bypass *means* the producer has not
     // written back yet.
-    rs3_is_x0  = (rs3_addr == 5'd0) && !rs3_is_fp;
-    rs4_is_x0  = (rs4_addr == 5'd0) && !rs4_is_fp;
+    rs3_is_x0  = (rs3_addr_i == 5'd0) && !rs3_is_fp_i;
+    rs4_is_x0  = (rs4_addr_i == 5'd0) && !rs4_is_fp_i;
     rs3_bypass = rs3_hits_lane0;
     rs4_bypass = rs4_hits_lane0;
     if (rs3_bypass) begin
       rs3_tag = alloc_new_tag;
       rs3_gen = alloc_new_gen;
     end else begin
-      rs3_tag = rs3_is_fp ? spec_map_fp[rs3_addr] : spec_map[rs3_addr];
-      rs3_gen = rs3_is_fp ? spec_gen_fp[rs3_addr] : spec_gen[rs3_addr];
+      rs3_tag = rs3_is_fp_i ? spec_map_fp[rs3_addr_i] : spec_map[rs3_addr_i];
+      rs3_gen = rs3_is_fp_i ? spec_gen_fp[rs3_addr_i] : spec_gen[rs3_addr_i];
     end
     if (rs4_bypass) begin
       rs4_tag = alloc_new_tag;
       rs4_gen = alloc_new_gen;
     end else begin
-      rs4_tag = rs4_is_fp ? spec_map_fp[rs4_addr] : spec_map[rs4_addr];
-      rs4_gen = rs4_is_fp ? spec_gen_fp[rs4_addr] : spec_gen[rs4_addr];
+      rs4_tag = rs4_is_fp_i ? spec_map_fp[rs4_addr_i] : spec_map[rs4_addr_i];
+      rs4_gen = rs4_is_fp_i ? spec_gen_fp[rs4_addr_i] : spec_gen[rs4_addr_i];
     end
     rs3_ready = rs3_is_x0 || (!rs3_bypass && wb_done[rs3_tag]);
     rs4_ready = rs4_is_x0 || (!rs4_bypass && wb_done[rs4_tag]);
@@ -1718,12 +1768,12 @@ module mosaic_rename (
     // distinct tags, so the only entry they can both touch is the same rd, and
     // there the later write is the correct one.
     if (alloc2_new_valid) begin
-      if (alloc2_is_fp) begin
-        spec_map_fp_q[alloc2_rd] = alloc2_new_tag;
-        spec_gen_fp_q[alloc2_rd] = alloc2_new_gen;
+      if (alloc2_is_fp_i) begin
+        spec_map_fp_q[alloc2_rd_i] = alloc2_new_tag;
+        spec_gen_fp_q[alloc2_rd_i] = alloc2_new_gen;
       end else begin
-        spec_map_q[alloc2_rd] = alloc2_new_tag;
-        spec_gen_q[alloc2_rd] = alloc2_new_gen;
+        spec_map_q[alloc2_rd_i] = alloc2_new_tag;
+        spec_gen_q[alloc2_rd_i] = alloc2_new_gen;
       end
     end
   end
