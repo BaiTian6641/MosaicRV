@@ -486,6 +486,13 @@ class TlbBench {
     dut_->tlb_xl_mode_i = 0;
     dut_->tlb_xl_ppn_i = 0;
     dut_->tlb_xl_asid_i = 0;
+    dut_->tlb_xl_v_i = 0;
+    dut_->tlb_xl_vsatp_mode_i = 0;
+    dut_->tlb_xl_vsatp_ppn_i = 0;
+    dut_->tlb_xl_hgatp_mode_i = 0;
+    dut_->tlb_xl_hgatp_ppn_i = 0;
+    dut_->tlb_xl_vs_sum_i = 0;
+    dut_->tlb_xl_vs_mxr_i = 0;
     dut_->tlb_xl_sum_i = 0;
     dut_->tlb_xl_mxr_i = 0;
     dut_->tlb_xl_cancel_i = 0;

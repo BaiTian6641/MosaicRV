@@ -1629,6 +1629,30 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "hypervisor.two_stage": {
+   "task": "I-093",
+   "profiles": [
+    "p3"
+   ],
+   "profile_scope_reason": "The hypervisor extension is p3-only. The translation engine itself is not profile-gated, but the case belongs to the H block and is scoped with it.",
+   "top": "mosaic_mmu_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_ptw2.sv",
+    "rtl/core/mosaic_tlb.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_mmu_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_two_stage.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 4000000,
+   "seed": 1
+  },
   "idec_queue.depth_and_push": {
    "task": "I-014",
    "top": "mosaic_idec_queue_tb",

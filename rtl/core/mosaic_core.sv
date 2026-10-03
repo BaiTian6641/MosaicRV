@@ -9014,6 +9014,13 @@ module mosaic_core #(
       .xl_attr_o       (),
       .xl_pbmt_o       (ptw_xl_pbmt),
       .xl_bare_o       (),
+      // The guest-page-fault metadata (cause 20/21/23 and htval) is only
+      // produced when xl_v_i is 1. No core path raises V=1 yet -- the
+      // virtualization mode is not architecturally reachable from this core --
+      // so both outputs are named empty rather than wired to a trap path that
+      // does not exist. See the report for what remains.
+      .xl_guest_o      (),
+      .xl_htval_o      (),
       .sfence_valid_i  (tlb_sfence_valid),
       .sfence_va_i     (tlb_sfence_va),
       .sfence_has_va_i (sys_sfence_has_va_q),
@@ -9105,6 +9112,13 @@ module mosaic_core #(
       // is the half the memory path acts on today.
       .xl_pbmt_o       (),
       .xl_bare_o       (),
+      // The guest-page-fault metadata (cause 20/21/23 and htval) is only
+      // produced when xl_v_i is 1. No core path raises V=1 yet -- the
+      // virtualization mode is not architecturally reachable from this core --
+      // so both outputs are named empty rather than wired to a trap path that
+      // does not exist. See the report for what remains.
+      .xl_guest_o      (),
+      .xl_htval_o      (),
       .sfence_valid_i  (tlb_sfence_valid),
       .sfence_va_i     (tlb_sfence_va),
       .sfence_has_va_i (sys_sfence_has_va_q),

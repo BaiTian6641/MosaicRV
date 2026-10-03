@@ -4534,3 +4534,36 @@ for the same reason. So **the seven Sha sub-items split cleanly into "needs VS-m
 
 **Nothing half-wired was left behind**, and `Shvsatpa`/`Shgatpa` were not started rather than half-done —
 the same discipline that made Svinval and Zvfhmin clean cards instead of repair jobs.
+
+---
+
+## 2026-10-02 — the two-stage translation engine exists and is verified; H is still not claimable
+
+**The engine is real and unit-verified.** `hypervisor.two_stage` PASSES from a deleted build directory
+(verified here) and all **six** controls exit 1 naming their check on the first mismatch: the **VS-stage
+walk** through `vsatp` (`mosaic_ptw2.sv`), the **G-stage walk** through `hgatp` with Sv39x4's rules, and the
+composition VA → GPA → HPA.
+
+**Three spec facts it pinned are the ones a plausible implementation gets wrong**, and each is worth
+recording because each is counter-intuitive:
+
+- **Sv39x4 is not an extra level.** The input is 41 bits, bits 63:41 must be zero or it is a guest-page
+  fault, `VPN[2]` is 11 bits, and the root page table is **expanded to 16 KiB (2048 entries) and must be
+  16 KiB aligned**. "One more level" is the intuitive reading and it is wrong.
+- **`htval` is the faulting GPA shifted right by 2** (or zero), and for an implicit VS-stage access it is
+  *that PTE access's* GPA.
+- **The memory accesses that support VS-stage translation — reads and writes of VS-level page tables — are
+  themselves G-stage translated.** The verification for this is the strongest in the lane's report: an
+  **exact 15-read address trace** for a two-stage load, which is the kind of evidence that cannot be
+  satisfied by an implementation that is merely close.
+
+**And the lane refused to overstate it.** Its words: *"VS/VU mode state, core trap delivery/`htval` plumbing
+and CSR mode parity are deliberately NOT half-wired … **H is NOT claimable.**"* So the translation *engine*
+exists as a unit and the *machine* does not have guest modes, does not deliver traps to VS, and does not
+carry `htval` on a guest fault — which means the three Sha sub-items blocked on those (`Shvstvala`,
+`Shvsatpa`, `Shgatpa`) stay open, and the ladder must not be told otherwise.
+
+**This is the fourth lane today to hand back a clean foundation with a named remainder rather than a
+half-wired path**, and the contrast with the three that left unconnected ports and blocked their siblings
+is the whole argument for it: a clean edge costs one card; a half-wired one costs every other lane a
+rebuild and hides which step is actually missing.

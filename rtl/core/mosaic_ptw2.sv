@@ -1,0 +1,805 @@
+// ============================================================================
+// mosaic_ptw2 -- the two-stage (VS-stage -> G-stage) translation engine.
+//
+// This is the hypervisor extension's translation: whenever the virtualization
+// mode V is 1, a virtual address is converted by VS-stage translation
+// (vsatp) into a *guest physical address* and that guest physical address is
+// converted by G-stage translation (hgatp) into a supervisor physical address
+// (hypervisor.tex sec:two-stage-translation). Either stage may be disabled by
+// zeroing its register (Bare), so there are four combinations, and all four are
+// handled here:
+//
+//   vsatp Bare, hgatp Bare   VA is the supervisor physical address (identity)
+//   vsatp Bare, hgatp paged  G-stage walks the VA as a guest physical address
+//   vsatp paged, hgatp Bare  VS-stage walks the VA, the GPA is the address
+//   vsatp paged, hgatp paged VS-stage walks the VA, then G-stage walks the GPA
+//
+// ------------------------------------------------- implicit VS-stage accesses
+//
+// The hard part is that a VS-stage walk reads VS-level page-table entries at
+// *guest physical* addresses, and "when V=1, memory accesses that would
+// normally bypass address translation are subject to G-stage address
+// translation alone. This includes memory accesses made in support of VS-stage
+// address translation, such as reads and writes of VS-level page tables"
+// (hypervisor.tex L2479-L2482). So when hgatp is not Bare, every PTE read the
+// VS walker issues is itself G-stage translated before the physical read. That
+// is why this module owns the physical PTE port and intercepts the VS walker's
+// port: `u_vs` asks for a guest physical address, this controller runs `u_g`
+// on it to get a supervisor physical address, performs the physical read, and
+// returns the entry to `u_vs`.
+//
+// For those implicit accesses the permission check is a *load* and no D bit is
+// required, but "any exception is always reported for the original access type
+// (instruction, load, or store/AMO)" (hypervisor.tex L2688-L2696). The two
+// walkers model that distinction with `xl_perm_kind_i`: `u_g` is told the
+// outer access type for its cause and `load` for its permission and A/D checks.
+//
+// ------------------------------------------------------------------- faults
+//
+// When V=1 a failure of *either* stage is a guest-page fault great: cause
+// 20/21/23 rather than 12/13/15. An access fault (a refused implicit PTE read,
+// PMA/PMP) is still an access fault of the original access type, not a guest
+// fault. On a guest-page fault `htval` must carry the faulting guest physical
+// address shifted right by 2 bits (hypervisor.tex L1032-L1057):
+//
+//   * a G-stage fault reports the GPA that walk was given -- the final GPA for
+//     the data access, or the VS PTE's GPA for an implicit access;
+//   * a VS-stage fault has no determined GPA, and the ISA permits zero, so
+//     zero is reported (the ISA's own words: "The guest physical address
+//     corresponding to the original virtual address is unknown when VS-stage
+//     translation fails to complete").
+//
+// `htinst` is deliberately left to the core as zero: the ISA permits zero for
+// every case this machine implements, and none of the pseudoinstruction cases
+// (which concern HLV/HLVX/HSV and variable-length instruction fetch) apply.
+//
+// --------------------------------------------------------- transparency at V=0
+//
+// When V=0 this module is a wire in front of `u_vs`: the request, result and
+// physical PTE port pass through combinationally, so a machine that never
+// enters V=1 is bit-identical to one without this module.
+// ============================================================================
+
+module mosaic_ptw2 (
+    input  logic        clk,
+    input  logic        rst,
+
+    // ------------------------------------------------------- translation request
+    input  logic        xl_req_valid_i,
+    output logic        xl_req_ready_o,
+    input  logic [63:0] xl_va_i,
+    input  logic [1:0]  xl_kind_i,
+    input  logic [1:0]  xl_priv_i,
+    input  logic [3:0]  xl_satp_mode_i,
+    input  logic [43:0] xl_satp_ppn_i,
+    // The virtualization mode and the VS/G-stage roots. `xl_v_i` is ignored
+    // when `xl_priv_i` is M (M-mode is never virtualized).
+    input  logic        xl_v_i,
+    input  logic [3:0]  xl_vsatp_mode_i,
+    input  logic [43:0] xl_vsatp_ppn_i,
+    input  logic [3:0]  xl_hgatp_mode_i,
+    input  logic [43:0] xl_hgatp_ppn_i,
+    // HS-level SUM/MXR (V=0 and the HS-level MXR override) and the VS-level
+    // SUM/MXR. The VS-stage permission check uses vsstatus's SUM and
+    // `vsstatus.MXR | mstatus.MXR` -- "setting MXR at HS-level ... overrides
+    // both VS-stage and G-stage execute-only permissions" (hypervisor.tex
+    // L2476-L2481); G-stage uses only the HS-level MXR.
+    input  logic        xl_sum_i,
+    input  logic        xl_mxr_i,
+    input  logic        xl_vs_sum_i,
+    input  logic        xl_vs_mxr_i,
+    input  logic        xl_cancel_i,
+
+    // -------------------------------------------------------- translation result
+    output logic        xl_rsp_valid_o,
+    input  logic        xl_rsp_ready_i,
+    output logic [63:0] xl_pa_o,
+    output logic        xl_fault_o,
+    // 1/5/7 access fault, 12/13/15 page fault, 20/21/23 guest-page fault. The
+    // low four bits are the legacy encoding; 20/21/23 need the fifth bit.
+    output logic [4:0]  xl_cause_o,
+    output logic [63:0] xl_tval_o,      // the original virtual address
+    output logic [3:0]  xl_perms_o,
+    output logic [2:0]  xl_attr_o,
+    output logic [1:0]  xl_pbmt_o,
+    output logic        xl_bare_o,
+    // The fault is a guest-page fault (cause 20/21/23), and the faulting GPA.
+    output logic        xl_guest_o,
+    output logic [63:0] xl_htval_o,
+
+    // ------------------------------------------------------------ the PTE port
+    output logic        pte_req_valid_o,
+    input  logic        pte_req_ready_i,
+    output logic        pte_req_we_o,
+    output logic [63:0] pte_req_addr_o,
+    output logic [63:0] pte_req_wdata_o,
+    output logic [7:0]  pte_req_wstrb_o,
+    input  logic        pte_rsp_valid_i,
+    output logic        pte_rsp_ready_o,
+    input  logic [63:0] pte_rsp_rdata_i,
+    input  logic        pte_rsp_fault_i,
+
+    // ------------------------------------------------------------- observability
+    output logic        o_busy,
+    output logic [31:0] o_walk_ctr,        // requests accepted
+    output logic [31:0] o_guest_fault_ctr,  // guest-page faults raised
+    // The two walkers' counters, summed. At V=0 the G-stage walker never runs,
+    // so these are the single-stage walker's own counts and an existing caller
+    // sees exactly what it saw before this module existed.
+    output logic [31:0] o_leaf_ctr,
+    output logic [31:0] o_fault_ctr,
+    output logic [31:0] o_ad_fault_ctr,
+    output logic [31:0] o_cancel_ctr
+);
+
+  localparam logic [1:0] KIND_LOAD  = 2'd0;
+  localparam logic [1:0] KIND_STORE = 2'd1;
+  localparam logic [1:0] KIND_FETCH = 2'd2;
+  localparam logic [1:0] PRIV_M     = 2'b11;
+
+  localparam logic [3:0] MODE_BARE = 4'd0;
+
+  // ------------------------------------------------------- mutant switches
+  //   MOSAIC_PTW2_MUTANT_NO_IMPLICIT_G    the VS-level PTE reads are not
+  //                                       G-stage translated (the implicit
+  //                                       access is served from its raw GPA)
+  //   MOSAIC_PTW2_MUTANT_NO_G_DATA        the data access's G-stage walk is
+  //                                       skipped (the GPA is returned as the
+  //                                       host physical address)
+  //   MOSAIC_PTW2_MUTANT_GUEST_CAUSE_OFF  a two-stage page fault keeps the
+  //                                       page-fault class and is not reported
+  //                                       as a guest-page fault
+  //   MOSAIC_PTW2_MUTANT_HTVAL_ZERO       htval is never written with the
+  //                                       faulting guest physical address
+`ifdef MOSAIC_PTW2_MUTANT_NO_IMPLICIT_G
+  localparam logic IMPLICIT_G_ON = 1'b0;
+`else
+  localparam logic IMPLICIT_G_ON = 1'b1;
+`endif
+`ifdef MOSAIC_PTW2_MUTANT_NO_G_DATA
+  localparam logic G_DATA_ON = 1'b0;
+`else
+  localparam logic G_DATA_ON = 1'b1;
+`endif
+`ifdef MOSAIC_PTW2_MUTANT_GUEST_CAUSE_OFF
+  localparam logic GUEST_ON = 1'b0;
+`else
+  localparam logic GUEST_ON = 1'b1;
+`endif
+`ifdef MOSAIC_PTW2_MUTANT_HTVAL_ZERO
+  localparam logic HTPRESENT_ON = 1'b0;
+`else
+  localparam logic HTPRESENT_ON = 1'b1;
+`endif
+
+  // The architectural cause class of the access (used when a walk's 4-bit
+  // page/access class has to become an architectural cause).
+  function automatic logic [4:0] page_cause(input logic [1:0] k);
+    case (k)
+      KIND_STORE: page_cause = 5'd15;
+      KIND_FETCH: page_cause = 5'd12;
+      default:    page_cause = 5'd13;
+    endcase
+  endfunction
+  function automatic logic [4:0] guest_cause(input logic [1:0] k);
+    case (k)
+      KIND_STORE: guest_cause = 5'd23;
+      KIND_FETCH: guest_cause = 5'd20;
+      default:    guest_cause = 5'd21;
+    endcase
+  endfunction
+  // A guest physical address shifted right by 2 for htval; zero when the walk
+  // was given an address outside the 41-bit Sv39x4 guest physical space, for
+  // which there is no guest physical address to report.
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [63:0] htval_of(input logic [63:0] gpa);
+    htval_of = (gpa[63:41] == 23'd0) ? {2'b0, gpa[63:2]} : 64'd0;
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  // The cause and htval a two-stage page fault is reported with. The switches
+  // above let the control script remove each in turn.
+  function automatic logic [4:0] gcause(input logic [1:0] k);
+    gcause = GUEST_ON ? guest_cause(k) : page_cause(k);
+  endfunction
+  function automatic logic [63:0] htval_g(input logic [63:0] gpa);
+    htval_g = HTPRESENT_ON ? htval_of(gpa) : 64'd0;
+  endfunction
+
+  typedef enum logic [3:0] {
+    S_IDLE    = 4'd0,
+    S_VS_REQ  = 4'd1,   // presenting the VS-stage request to u_vs
+    S_VS_WAIT = 4'd2,   // u_vs walking; intercepting its PTE reads
+    S_VPTE_G  = 4'd3,   // G-stage walk of a VS-level PTE's guest physical address
+    S_VPTE_GW = 4'd4,
+    S_VPTE_RD = 4'd5,   // the physical read of the VS-level PTE at its host PA
+    S_G_DATA  = 4'd6,   // G-stage walk of the data access's guest physical address
+    S_G_DATAW = 4'd7,
+    S_DONE    = 4'd8
+  } state_e;
+
+  state_e state_q;
+
+  // ------------------------------------------------------------ request latch
+  logic [63:0] va_q;
+  logic [1:0]  kind_q;
+  logic [1:0]  priv_q;
+  logic [3:0]  vs_mode_q, hg_mode_q;
+  logic [43:0] vs_ppn_q, hg_ppn_q;
+  logic        vs_sum_q, vs_mxr_q, hs_mxr_q;
+  logic        g_active_q;
+  logic [63:0] gpa_q;        // the data access's guest physical address
+  logic [63:0] vpte_gpa_q;   // an implicit VS-stage PTE's guest physical address
+  logic [63:0] vpte_pa_q;    // ... and its host physical address
+  logic        vpte_sent_q;
+
+  // ----------------------------------------------------------- result registers
+  logic        rsp_valid_q, rsp_fault_q, rsp_bare_q, rsp_guest_q;
+  logic [63:0] rsp_pa_q, rsp_tval_q, rsp_htval_q;
+  logic [4:0]  rsp_cause_q;
+  logic [3:0]  rsp_perms_q;
+  logic [2:0]  rsp_attr_q;
+  logic [1:0]  rsp_pbmt_q;
+
+  logic [31:0] guest_fault_ctr_q;
+
+  // ------------------------------------------------------------- u_vs signals
+  logic        vs_req_valid, vs_req_ready;
+  logic [63:0] vs_va;
+  logic [1:0]  vs_kind, vs_priv;
+  logic [3:0]  vs_mode;
+  logic [43:0] vs_ppn;
+  logic        vs_sum, vs_mxr, vs_cancel;
+  logic        vs_rsp_valid, vs_rsp_ready, vs_fault, vs_bare;
+  logic [63:0] vs_pa, vs_tval;
+  logic [3:0]  vs_cause, vs_perms;
+  logic [2:0]  vs_attr;
+  logic [1:0]  vs_pbmt;
+  logic        vs_pte_req_valid, vs_pte_req_ready, vs_pte_req_we;
+  logic [63:0] vs_pte_req_addr, vs_pte_req_wdata;
+  logic [7:0]  vs_pte_req_wstrb;
+  logic        vs_pte_rsp_valid, vs_pte_rsp_fault;
+  logic [63:0] vs_pte_rsp_rdata;
+  logic        vs_busy;
+  logic [31:0] vs_walk_ctr, vs_leaf_ctr, vs_fault_ctr, vs_ad_fault_ctr, vs_cancel_ctr;
+
+  // -------------------------------------------------------------- u_g signals
+  logic        g_req_valid, g_req_ready;
+  logic [63:0] g_va;
+  logic [1:0]  g_kind, g_priv, g_perm_kind;
+  logic [3:0]  g_mode;
+  logic [43:0] g_ppn;
+  logic        g_sum, g_mxr, g_cancel, g_gstage;
+  logic        g_rsp_valid, g_rsp_ready, g_fault;
+  logic [63:0] g_pa;
+  logic [3:0]  g_cause, g_perms;
+  logic [2:0]  g_attr;
+  logic [1:0]  g_pbmt;
+  logic        g_pte_req_valid, g_pte_req_ready;
+  logic [63:0] g_pte_req_addr;
+  logic        g_pte_rsp_valid, g_pte_rsp_fault;
+  logic [63:0] g_pte_rsp_rdata;
+  logic [31:0] g_walk_ctr, g_leaf_ctr, g_fault_ctr, g_ad_fault_ctr, g_cancel_ctr;
+
+  // ------------------------------------------------- combinational controller
+  logic        v;
+  logic        g_next_c;
+  // Whether a VS-level PTE read is G-stage translated. The mutant drops the
+  // intercept in all three places it appears (the port mux, the ready and the
+  // response): a half-disabled intercept would deadlock rather than mis-translate.
+  logic        implicit_g_c;
+  logic        c_cancel, c_vs_cancel;
+  logic        c_vs_req_valid;
+  logic        c_pte_req_valid;
+  logic [63:0] c_pte_addr;
+  logic        c_vs_pte_ready;
+  logic        c_vs_pte_rsp_valid;
+  logic [63:0] c_vs_pte_rsp_rdata;
+  logic        c_vs_pte_rsp_fault;
+  logic        g_stage_sel;
+
+  assign v = xl_v_i;
+
+  // Whether the G stage is actually used. MOSAIC_PTW2_MUTANT_NO_G_DATA makes
+  // this false even when hgatp is paged, which drops both the implicit and the
+  // data G-stage walk -- the "a machine that accepts hgatp writes and ignores
+  // them" defect the negative control names.
+  assign g_next_c = (xl_hgatp_mode_i != MODE_BARE) && G_DATA_ON;
+  assign implicit_g_c = g_active_q && IMPLICIT_G_ON;
+
+  // ---------------------------------------------------------------- u_vs drive
+  assign c_vs_req_valid = (state_q == S_VS_REQ);
+  assign vs_req_valid   = v ? c_vs_req_valid : xl_req_valid_i;
+  assign vs_va          = v ? va_q           : xl_va_i;
+  assign vs_kind        = v ? kind_q         : xl_kind_i;
+  assign vs_priv        = v ? priv_q         : xl_priv_i;
+  assign vs_mode        = v ? vs_mode_q      : xl_satp_mode_i;
+  assign vs_ppn         = v ? vs_ppn_q       : xl_satp_ppn_i;
+  assign vs_sum         = v ? vs_sum_q       : xl_sum_i;
+  assign vs_mxr         = v ? (vs_mxr_q | hs_mxr_q) : xl_mxr_i;
+  assign vs_cancel      = v ? c_vs_cancel    : xl_cancel_i;
+  assign vs_rsp_ready   = v ? 1'b1           : xl_rsp_ready_i;
+
+  // ------------------------------------------------------------- u_vs PTE port
+  // When V=0 (or V=1 with hgatp Bare) the VS walker owns the physical port;
+  // when V=1 with hgatp paged, this controller owns it and answers u_vs.
+  assign c_vs_pte_ready = (state_q == S_VS_WAIT) &&
+                          (implicit_g_c ? vs_pte_req_valid : pte_req_ready_i);
+  assign c_vs_pte_rsp_valid =
+      pte_rsp_valid_i &&
+      (((state_q == S_VPTE_RD) && vpte_sent_q) ||
+       ((state_q == S_VS_WAIT) && !implicit_g_c));
+  assign c_vs_pte_rsp_rdata = pte_rsp_rdata_i;
+  assign c_vs_pte_rsp_fault = pte_rsp_fault_i;
+
+  assign vs_pte_req_ready = v ? c_vs_pte_ready      : pte_req_ready_i;
+  assign vs_pte_rsp_valid = v ? c_vs_pte_rsp_valid  : pte_rsp_valid_i;
+  assign vs_pte_rsp_rdata = v ? c_vs_pte_rsp_rdata  : pte_rsp_rdata_i;
+  assign vs_pte_rsp_fault = v ? c_vs_pte_rsp_fault  : pte_rsp_fault_i;
+
+  // -------------------------------------------------------------- u_g drive
+  assign g_stage_sel   = (state_q == S_VPTE_G) || (state_q == S_VPTE_GW);
+  assign g_req_valid   = v && ((state_q == S_VPTE_G) || (state_q == S_G_DATA));
+  assign g_va          = g_stage_sel ? vpte_gpa_q : gpa_q;
+  assign g_kind        = kind_q;
+  assign g_perm_kind   = g_stage_sel ? KIND_LOAD : kind_q;
+  assign g_priv        = 2'b00;             // G-stage is always a U-mode access
+  assign g_gstage      = 1'b1;
+  assign g_mode        = hg_mode_q;
+  assign g_ppn         = hg_ppn_q;
+  assign g_sum         = 1'b0;
+  assign g_mxr         = hs_mxr_q;
+  assign g_cancel      = v && c_cancel;
+  assign g_rsp_ready   = 1'b1;
+
+  // -------------------------------------------------------------- PTE port mux
+  always_comb begin
+    c_pte_req_valid = 1'b0;
+    c_pte_addr      = 64'd0;
+    case (state_q)
+      S_VS_WAIT: begin
+        // hgatp Bare: the VS-stage PTE reads are physical, straight through.
+        if (!implicit_g_c) begin
+          c_pte_req_valid = vs_pte_req_valid;
+          c_pte_addr      = vs_pte_req_addr;
+        end
+      end
+      S_VPTE_G, S_VPTE_GW, S_G_DATA, S_G_DATAW: begin
+        c_pte_req_valid = g_pte_req_valid;
+        c_pte_addr      = g_pte_req_addr;
+      end
+      S_VPTE_RD: begin
+        if (!vpte_sent_q) begin
+          c_pte_req_valid = 1'b1;
+          c_pte_addr      = vpte_pa_q;
+        end
+      end
+      default: ;
+    endcase
+  end
+
+  assign g_pte_req_ready = ((state_q == S_VPTE_G) || (state_q == S_VPTE_GW) ||
+                            (state_q == S_G_DATA) || (state_q == S_G_DATAW))
+                           ? pte_req_ready_i : 1'b0;
+  assign g_pte_rsp_valid = ((state_q == S_VPTE_G) || (state_q == S_VPTE_GW) ||
+                            (state_q == S_G_DATA) || (state_q == S_G_DATAW))
+                           ? pte_rsp_valid_i : 1'b0;
+  assign g_pte_rsp_rdata = pte_rsp_rdata_i;
+  assign g_pte_rsp_fault = pte_rsp_fault_i;
+
+  assign pte_req_valid_o = v ? c_pte_req_valid : vs_pte_req_valid;
+  assign pte_req_addr_o  = v ? c_pte_addr      : vs_pte_req_addr;
+  assign pte_req_we_o    = v ? 1'b0            : vs_pte_req_we;
+  assign pte_req_wdata_o = v ? 64'd0           : vs_pte_req_wdata;
+  assign pte_req_wstrb_o = v ? 8'd0            : vs_pte_req_wstrb;
+  // Both walkers own their single outstanding beat and have nowhere else to put
+  // it, so the response is always taken (mosaic_ptw does the same).
+  assign pte_rsp_ready_o = 1'b1;
+
+  // ------------------------------------------------------------------ outputs
+  assign c_cancel    = v && xl_cancel_i;
+  assign c_vs_cancel = c_cancel && (state_q != S_IDLE) && (state_q != S_DONE);
+
+  assign xl_req_ready_o = v ? (state_q == S_IDLE) : vs_req_ready;
+  assign xl_rsp_valid_o = v ? rsp_valid_q  : vs_rsp_valid;
+  assign xl_pa_o        = v ? rsp_pa_q     : vs_pa;
+  assign xl_fault_o     = v ? rsp_fault_q  : vs_fault;
+  assign xl_cause_o     = v ? rsp_cause_q  : {1'b0, vs_cause};
+  assign xl_tval_o      = v ? rsp_tval_q   : vs_tval;
+  assign xl_perms_o     = v ? rsp_perms_q  : vs_perms;
+  assign xl_attr_o      = v ? rsp_attr_q   : vs_attr;
+  assign xl_pbmt_o      = v ? rsp_pbmt_q   : vs_pbmt;
+  assign xl_bare_o      = v ? rsp_bare_q   : vs_bare;
+  assign xl_guest_o     = v ? rsp_guest_q  : 1'b0;
+  assign xl_htval_o     = v ? rsp_htval_q  : 64'd0;
+  assign o_busy         = v ? (state_q != S_IDLE) : vs_busy;
+  assign o_walk_ctr     = vs_walk_ctr + g_walk_ctr;
+  assign o_guest_fault_ctr = guest_fault_ctr_q;
+  assign o_leaf_ctr     = vs_leaf_ctr + g_leaf_ctr;
+  assign o_fault_ctr    = vs_fault_ctr + g_fault_ctr;
+  assign o_ad_fault_ctr = vs_ad_fault_ctr + g_ad_fault_ctr;
+  assign o_cancel_ctr   = vs_cancel_ctr + g_cancel_ctr;
+
+  // ==========================================================================
+  // The VS-stage walker. It is the shipping `mosaic_ptw` in Sv39 mode: for V=1
+  // its root is vsatp, and its PTE port is intercepted above. `xl_perm_kind_i`
+  // stays at its "same as kind" default, so its permission and A/D checks are
+  // the VS-stage ones (vsstatus.SUM and vsstatus.MXR|mstatus.MXR are the
+  // sum_q/mxr_q driven above).
+  // ==========================================================================
+  /* verilator lint_off PINCONNECTEMPTY */
+  mosaic_ptw u_vs (
+      .clk             (clk),
+      .rst             (rst),
+      .xl_req_valid_i  (vs_req_valid),
+      .xl_req_ready_o  (vs_req_ready),
+      .xl_va_i         (vs_va),
+      .xl_kind_i       (vs_kind),
+      .xl_priv_i       (vs_priv),
+      .xl_satp_mode_i  (vs_mode),
+      .xl_satp_ppn_i   (vs_ppn),
+      .xl_gstage_i     (1'b0),
+      .xl_perm_kind_i  (2'b11),
+      .xl_sum_i        (vs_sum),
+      .xl_mxr_i        (vs_mxr),
+      .xl_cancel_i     (vs_cancel),
+      .xl_rsp_valid_o  (vs_rsp_valid),
+      .xl_rsp_ready_i  (vs_rsp_ready),
+      .xl_pa_o         (vs_pa),
+      .xl_fault_o      (vs_fault),
+      .xl_cause_o      (vs_cause),
+      .xl_tval_o       (vs_tval),
+      .xl_perms_o      (vs_perms),
+      .xl_attr_o       (vs_attr),
+      .xl_pbmt_o       (vs_pbmt),
+      .xl_bare_o       (vs_bare),
+      .pte_req_valid_o (vs_pte_req_valid),
+      .pte_req_ready_i (vs_pte_req_ready),
+      .pte_req_we_o    (vs_pte_req_we),
+      .pte_req_addr_o  (vs_pte_req_addr),
+      .pte_req_wdata_o (vs_pte_req_wdata),
+      .pte_req_wstrb_o (vs_pte_req_wstrb),
+      .pte_rsp_valid_i (vs_pte_rsp_valid),
+      .pte_rsp_ready_o (),
+      .pte_rsp_rdata_i (vs_pte_rsp_rdata),
+      .pte_rsp_fault_i (vs_pte_rsp_fault),
+      .o_busy          (vs_busy),
+      .o_walk_ctr      (vs_walk_ctr),
+      .o_bare_ctr      (),
+      .o_leaf_ctr      (vs_leaf_ctr),
+      .o_fault_ctr     (vs_fault_ctr),
+      .o_ad_fault_ctr  (vs_ad_fault_ctr),
+      .o_cancel_ctr    (vs_cancel_ctr),
+      .o_last_fault_cause (),
+      .o_last_fault_tval  ()
+  );
+
+  // ==========================================================================
+  // The G-stage walker. `mosaic_ptw` with `xl_gstage_i` set: MODE 8 is Sv39x4
+  // (41-bit guest physical input, 16 KiB aligned 2048-entry root), and the
+  // permission check is a U-mode access with the HS-level MXR. `xl_kind_i`
+  // still carries the outer access type so a failure is reported for the
+  // original access; `xl_perm_kind_i` (driven above) is a load for an implicit
+  // VS-stage PTE access and the outer kind for the data access.
+  // ==========================================================================
+  mosaic_ptw u_g (
+      .clk             (clk),
+      .rst             (rst),
+      .xl_req_valid_i  (g_req_valid),
+      .xl_req_ready_o  (g_req_ready),
+      .xl_va_i         (g_va),
+      .xl_kind_i       (g_kind),
+      .xl_priv_i       (g_priv),
+      .xl_satp_mode_i  (g_mode),
+      .xl_satp_ppn_i   (g_ppn),
+      .xl_gstage_i     (g_gstage),
+      .xl_perm_kind_i  (g_perm_kind),
+      .xl_sum_i        (g_sum),
+      .xl_mxr_i        (g_mxr),
+      .xl_cancel_i     (g_cancel),
+      .xl_rsp_valid_o  (g_rsp_valid),
+      .xl_rsp_ready_i  (g_rsp_ready),
+      .xl_pa_o         (g_pa),
+      .xl_fault_o      (g_fault),
+      .xl_cause_o      (g_cause),
+      .xl_tval_o       (),
+      .xl_perms_o      (g_perms),
+      .xl_attr_o       (g_attr),
+      .xl_pbmt_o       (g_pbmt),
+      .xl_bare_o       (),
+      .pte_req_valid_o (g_pte_req_valid),
+      .pte_req_ready_i (g_pte_req_ready),
+      .pte_req_we_o    (),
+      .pte_req_addr_o  (g_pte_req_addr),
+      .pte_req_wdata_o (),
+      .pte_req_wstrb_o (),
+      .pte_rsp_valid_i (g_pte_rsp_valid),
+      .pte_rsp_ready_o (),
+      .pte_rsp_rdata_i (g_pte_rsp_rdata),
+      .pte_rsp_fault_i (g_pte_rsp_fault),
+      .o_busy          (),
+      .o_walk_ctr      (g_walk_ctr),
+      .o_bare_ctr      (),
+      .o_leaf_ctr      (g_leaf_ctr),
+      .o_fault_ctr     (g_fault_ctr),
+      .o_ad_fault_ctr  (g_ad_fault_ctr),
+      .o_cancel_ctr    (g_cancel_ctr),
+      .o_last_fault_cause (),
+      .o_last_fault_tval  ()
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+
+  // ==========================================================================
+  // The controller
+  // ==========================================================================
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      state_q         <= S_IDLE;
+      va_q            <= 64'd0;
+      kind_q          <= KIND_LOAD;
+      priv_q          <= 2'b01;
+      vs_mode_q       <= MODE_BARE;
+      hg_mode_q       <= MODE_BARE;
+      vs_ppn_q        <= 44'd0;
+      hg_ppn_q        <= 44'd0;
+      vs_sum_q        <= 1'b0;
+      vs_mxr_q        <= 1'b0;
+      hs_mxr_q        <= 1'b0;
+      g_active_q      <= 1'b0;
+      gpa_q           <= 64'd0;
+      vpte_gpa_q      <= 64'd0;
+      vpte_pa_q       <= 64'd0;
+      vpte_sent_q     <= 1'b0;
+      rsp_valid_q     <= 1'b0;
+      rsp_fault_q     <= 1'b0;
+      rsp_bare_q      <= 1'b0;
+      rsp_guest_q     <= 1'b0;
+      rsp_pa_q        <= 64'd0;
+      rsp_tval_q      <= 64'd0;
+      rsp_htval_q     <= 64'd0;
+      rsp_cause_q     <= 5'd0;
+      rsp_perms_q     <= 4'd0;
+      rsp_attr_q      <= 3'd0;
+      rsp_pbmt_q      <= 2'd0;
+      guest_fault_ctr_q <= 32'd0;
+    end else begin
+      if (rsp_valid_q && xl_rsp_ready_i) rsp_valid_q <= 1'b0;
+
+      case (state_q)
+        // ------------------------------------------------------------------
+        S_IDLE: begin
+          if (v && xl_req_valid_i) begin
+            va_q       <= xl_va_i;
+            kind_q     <= xl_kind_i;
+            priv_q     <= xl_priv_i;
+            vs_mode_q  <= xl_vsatp_mode_i;
+            hg_mode_q  <= xl_hgatp_mode_i;
+            vs_ppn_q   <= xl_vsatp_ppn_i;
+            hg_ppn_q   <= xl_hgatp_ppn_i;
+            vs_sum_q   <= xl_vs_sum_i;
+            vs_mxr_q   <= xl_vs_mxr_i;
+            hs_mxr_q   <= xl_mxr_i;
+            rsp_tval_q <= xl_va_i;
+            rsp_perms_q<= 4'd0;
+            rsp_attr_q <= 3'd0;
+            rsp_pbmt_q <= 2'd0;
+            rsp_guest_q<= 1'b0;
+            rsp_htval_q<= 64'd0;
+            g_active_q  <= g_next_c;
+            if (xl_priv_i == PRIV_M) begin
+              // M-mode is never virtualized: this is a passthrough.
+              rsp_pa_q    <= xl_va_i;
+              rsp_fault_q <= 1'b0;
+              rsp_cause_q <= 5'd0;
+              rsp_perms_q <= 4'hF;
+              rsp_bare_q  <= 1'b1;
+              rsp_valid_q <= 1'b1;
+              state_q     <= S_DONE;
+            end else if (!g_next_c && (xl_vsatp_mode_i == MODE_BARE)) begin
+              // Both stages disabled: the VA is the supervisor physical address
+              // and no protection applies.
+              rsp_pa_q    <= xl_va_i;
+              rsp_fault_q <= 1'b0;
+              rsp_cause_q <= 5'd0;
+              rsp_perms_q <= 4'hF;
+              rsp_bare_q  <= 1'b1;
+              rsp_valid_q <= 1'b1;
+              state_q     <= S_DONE;
+            end else if (xl_vsatp_mode_i == MODE_BARE) begin
+              // VS-stage disabled: the VA *is* the guest physical address, and
+              // only the G stage translates.
+              gpa_q   <= xl_va_i;
+              state_q <= S_G_DATA;
+            end else begin
+              state_q <= S_VS_REQ;
+            end
+          end
+        end
+
+        // ------------------------------------------------------------------
+        S_VS_REQ: begin
+          if (c_cancel) begin
+            state_q <= S_IDLE;
+          end else if (vs_req_ready) begin
+            state_q <= S_VS_WAIT;
+          end
+        end
+
+        // ------------------------------------------------------------------
+        S_VS_WAIT: begin
+          if (c_cancel) begin
+            state_q <= S_IDLE;
+          end else if (vs_rsp_valid) begin
+            // The VS stage finished. Its result is a GPA (or a fault).
+            if (vs_fault) begin
+              rsp_fault_q <= 1'b1;
+              rsp_bare_q  <= 1'b0;
+              if ((vs_cause == 4'd12) || (vs_cause == 4'd13) || (vs_cause == 4'd15)) begin
+                // A VS-stage failure with V=1 is a guest-page fault; the GPA
+                // is unknown when VS-stage translation does not complete, so
+                // htval is zero (the ISA permits it).
+                rsp_cause_q <= gcause(kind_q);
+                rsp_guest_q <= GUEST_ON;
+                rsp_htval_q <= 64'd0;
+                guest_fault_ctr_q <= guest_fault_ctr_q + 32'd1;
+              end else begin
+                // An implicit PTE physical access refused: an access fault of
+                // the original access type, not a guest fault.
+                rsp_cause_q <= {1'b0, vs_cause};
+                rsp_guest_q <= 1'b0;
+                rsp_htval_q <= 64'd0;
+              end
+              rsp_pa_q    <= 64'd0;
+              rsp_perms_q <= 4'd0;
+              rsp_attr_q  <= 3'd0;
+              rsp_pbmt_q  <= 2'd0;
+              rsp_valid_q <= 1'b1;
+              state_q     <= S_DONE;
+            end else begin
+              gpa_q <= vs_pa;
+              if (g_active_q) begin
+                state_q <= S_G_DATA;
+              end else begin
+                // G stage Bare: the GPA is the supervisor physical address.
+                rsp_pa_q    <= vs_pa;
+                rsp_fault_q <= 1'b0;
+                rsp_cause_q <= 5'd0;
+                rsp_perms_q <= vs_perms;
+                rsp_attr_q  <= vs_attr;
+                rsp_pbmt_q  <= vs_pbmt;
+                rsp_bare_q  <= 1'b0;
+                rsp_guest_q <= 1'b0;
+                rsp_htval_q <= 64'd0;
+                rsp_valid_q <= 1'b1;
+                state_q     <= S_DONE;
+              end
+            end
+          end else if (vs_pte_req_valid && implicit_g_c) begin
+            // An implicit VS-level PTE read at a guest physical address: run a
+            // G-stage walk on it before the physical read.
+            vpte_gpa_q <= vs_pte_req_addr;
+            state_q    <= S_VPTE_G;
+          end
+        end
+
+        // ------------------------------------------------------------------
+        S_VPTE_G: begin
+          if (c_cancel) begin
+            state_q <= S_IDLE;
+          end else if (g_req_ready) begin
+            state_q <= S_VPTE_GW;
+          end
+        end
+
+        S_VPTE_GW: begin
+          if (c_cancel) begin
+            state_q <= S_IDLE;
+          end else if (g_rsp_valid) begin
+            if (g_fault) begin
+              // The implicit access's G-stage translation failed: a guest-page
+              // fault (page class) or an access fault (refused G-stage PTE
+              // read), with htval the implicit access's guest physical address.
+              if ((g_cause == 4'd12) || (g_cause == 4'd13) || (g_cause == 4'd15)) begin
+                rsp_cause_q <= gcause(kind_q);
+                rsp_guest_q <= GUEST_ON;
+                rsp_htval_q <= htval_g(vpte_gpa_q);
+                guest_fault_ctr_q <= guest_fault_ctr_q + 32'd1;
+              end else begin
+                rsp_cause_q <= {1'b0, g_cause};
+                rsp_guest_q <= 1'b0;
+                rsp_htval_q <= 64'd0;
+              end
+              rsp_fault_q <= 1'b1;
+              rsp_pa_q    <= 64'd0;
+              rsp_perms_q <= 4'd0;
+              rsp_attr_q  <= 3'd0;
+              rsp_pbmt_q  <= 2'd0;
+              rsp_bare_q  <= 1'b0;
+              rsp_valid_q <= 1'b1;
+              state_q     <= S_DONE;
+            end else begin
+              vpte_pa_q   <= g_pa;
+              vpte_sent_q <= 1'b0;
+              state_q     <= S_VPTE_RD;
+            end
+          end
+        end
+
+        // ------------------------------------------------------------------
+        // The physical read of the VS-level PTE at its host physical address.
+        // Its response is fed back to `u_vs` combinationally above.
+        S_VPTE_RD: begin
+          if (c_cancel) begin
+            state_q <= S_IDLE;
+          end else if (!vpte_sent_q) begin
+            if (pte_req_ready_i) vpte_sent_q <= 1'b1;
+          end else if (pte_rsp_valid_i) begin
+            vpte_sent_q <= 1'b0;
+            state_q     <= S_VS_WAIT;
+          end
+        end
+
+        // ------------------------------------------------------------------
+        S_G_DATA: begin
+          if (c_cancel) begin
+            state_q <= S_IDLE;
+          end else if (g_req_ready) begin
+            state_q <= S_G_DATAW;
+          end
+        end
+
+        S_G_DATAW: begin
+          if (c_cancel) begin
+            state_q <= S_IDLE;
+          end else if (g_rsp_valid) begin
+            if (g_fault) begin
+              if ((g_cause == 4'd12) || (g_cause == 4'd13) || (g_cause == 4'd15)) begin
+                rsp_cause_q <= gcause(kind_q);
+                rsp_guest_q <= GUEST_ON;
+                rsp_htval_q <= htval_g(gpa_q);
+                guest_fault_ctr_q <= guest_fault_ctr_q + 32'd1;
+              end else begin
+                rsp_cause_q <= {1'b0, g_cause};
+                rsp_guest_q <= 1'b0;
+                rsp_htval_q <= 64'd0;
+              end
+              rsp_fault_q <= 1'b1;
+              rsp_pa_q    <= 64'd0;
+              rsp_perms_q <= 4'd0;
+              rsp_attr_q  <= 3'd0;
+              rsp_pbmt_q  <= 2'd0;
+              rsp_bare_q  <= 1'b0;
+              rsp_valid_q <= 1'b1;
+              state_q     <= S_DONE;
+            end else begin
+              rsp_pa_q    <= g_pa;
+              rsp_fault_q <= 1'b0;
+              rsp_cause_q <= 5'd0;
+              rsp_perms_q <= g_perms;
+              rsp_attr_q  <= g_attr;
+              rsp_pbmt_q  <= g_pbmt;
+              rsp_bare_q  <= 1'b0;
+              rsp_guest_q <= 1'b0;
+              rsp_htval_q <= 64'd0;
+              rsp_valid_q <= 1'b1;
+              state_q     <= S_DONE;
+            end
+          end
+        end
+
+        // ------------------------------------------------------------------
+        S_DONE: begin
+          if (c_cancel) begin
+            rsp_valid_q <= 1'b0;
+            state_q     <= S_IDLE;
+          end else if (rsp_valid_q && xl_rsp_ready_i) begin
+            state_q <= S_IDLE;
+          end
+        end
+
+        default: state_q <= S_IDLE;
+      endcase
+    end
+  end
+
+endmodule

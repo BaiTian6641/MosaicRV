@@ -193,6 +193,26 @@ module mosaic_ptw (
     // satp.MODE: 0 Bare, 8 Sv39 (the only value this profile's CSR can hold).
     input  logic [3:0]  xl_satp_mode_i,
     input  logic [43:0] xl_satp_ppn_i,
+    // G-stage identity (hypervisor.tex sec:guest-addr-translation). With
+    // `xl_gstage_i` set this is a G-stage walk for `hgatp`: the incoming address
+    // is a guest physical address whose bits 63:41 must be zero, MODE 8 means
+    // Sv39x4 -- the *root* index is 11 bits (2048 entries, a 16 KiB page table)
+    // instead of 9, and the root PPN is 16 KiB aligned -- and a page-fault
+    // failure is a guest-page fault (class 20/21/23) rather than 12/13/15,
+    // which this module reports in the same page-fault encoding for its caller
+    // to map (`mosaic_ptw2`). The superpage alignment rules are unchanged: the
+    // two extra bits are part of the root *index*, not of a leaf's offset, so
+    // the lower-level VPN widths that decide a leaf's alignment are still 9.
+    input  logic        xl_gstage_i = 1'b0,
+    // The access class the *permission and A/D* checks use. For an implicit
+    // access in support of VS-stage translation (a VS-level PTE read) the
+    // permission check is a load -- and no D bit is required -- even when the
+    // instruction that caused the access is a store (hypervisor.tex
+    // L2688-L2696). 2'b11 means "the same as xl_kind_i", the non-implicit
+    // default, so every existing instantiation is unchanged. The fault
+    // *cause* still follows `xl_kind_i` ("any exception is always reported for
+    // the original access type").
+    input  logic [1:0]  xl_perm_kind_i = 2'b11,
     input  logic        xl_sum_i,
     input  logic        xl_mxr_i,
 
@@ -280,6 +300,11 @@ module mosaic_ptw (
   // PPN, and the PTE being examined.
   logic [1:0]  level_q;
   logic [43:0] table_ppn_q;
+
+  // Which walk this is, and which access class its permission/A-D checks use.
+  // Both are latched with the request so one walk sees one answer.
+  logic        gstage_q;
+  logic [1:0]  perm_kind_q;
   // The walker reads the PTE's flag bits (7:0), the reserved/PBMT/N high bits
   // (63:54) and -- through `pte_ppn_q`, which is latched from the same read --
   // the PPN. The PPN is a separate latch because the pointer descent and the
@@ -319,7 +344,7 @@ module mosaic_ptw (
   // ==========================================================================
   // Combinatorial helpers on the current PTE and walk position
   // ==========================================================================
-  logic [8:0]  vpn_c;
+  logic [10:0] vpn_c;
   logic [43:0] ppn_eff_c;
   logic        align_bad_c;
   logic        perm_fail_c;
@@ -343,13 +368,16 @@ module mosaic_ptw (
 
   always_comb begin
     case (level_q)
-      2'd2:    vpn_c = va_q[38:30];
-      2'd1:    vpn_c = va_q[29:21];
-      default: vpn_c = va_q[20:12];
+      // The root index is 11 bits for Sv39x4 and 9 for Sv39; the lower levels
+      // are 9 bits in both. The other two bits are zero for Sv39, so the
+      // widened field is zero-extended and the address is unchanged.
+      2'd2:    vpn_c = gstage_q ? va_q[40:30] : {2'b0, va_q[38:30]};
+      2'd1:    vpn_c = {2'b0, va_q[29:21]};
+      default: vpn_c = {2'b0, va_q[20:12]};
     endcase
   end
 
-  assign pte_addr_c = {8'd0, table_ppn_q, 12'd0} | {52'd0, vpn_c, 3'd0};
+  assign pte_addr_c = {8'd0, table_ppn_q, 12'd0} | {50'd0, vpn_c, 3'd0};
 
   // Step 8's composition, and step 6's alignment test in the same units: a
   // superpage at level i takes the low i 9-bit VPN chunks of the PPN from the
@@ -415,7 +443,7 @@ module mosaic_ptw (
   // a walked one.
   always_comb begin
     perm_fail_c = !mosaic_pkg::leaf_perm_ok({pte_q[3], pte_q[2], pte_q[1], pte_q[4]},
-                                            kind_q, priv_q, sum_q, mxr_q);
+                                            perm_kind_q, priv_q, sum_q, mxr_q);
   end
 
   // Step 9 under Svade: the walk *faults* when a leaf needs an A (or, for a
@@ -432,7 +460,7 @@ module mosaic_ptw (
   assign ad_fault_c = 1'b0;
 `else
   assign ad_fault_c = (pte_q[6] == 1'b0) |
-                      ((kind_q == KIND_STORE) & (pte_q[7] == 1'b0));
+                      ((perm_kind_q == KIND_STORE) & (pte_q[7] == 1'b0));
 `endif
 
   // Request-time copies of the two decisions ST_IDLE makes *before* the request
@@ -441,7 +469,19 @@ module mosaic_ptw (
   logic        canonical_req_c;
   logic [3:0]  page_cause_req_c;
   always_comb begin
-    canonical_req_c = (xl_va_i[63:39] == {25{xl_va_i[38]}});
+    // Sv39 requires the virtual address to be sign-extended from bit 38; the
+    // Sv39x4 guest physical address is 41 bits wide, so its bits 63:41 must be
+    // zero and a violation is a guest-page fault (hypervisor.tex L2547-L2553).
+`ifdef MOSAIC_PTW_MUTANT_G_CANONICAL_OFF
+    // NEGATIVE CONTROL (Sv39x4): an out-of-range guest physical address is
+    // accepted instead of raising the guest-page fault. The two-stage case's
+    // out-of-range-GPA check names it.
+    canonical_req_c = xl_gstage_i ? 1'b1
+                                  : (xl_va_i[63:39] == {25{xl_va_i[38]}});
+`else
+    canonical_req_c = xl_gstage_i ? (xl_va_i[63:41] == 23'd0)
+                                  : (xl_va_i[63:39] == {25{xl_va_i[38]}});
+`endif
     case (xl_kind_i)
       KIND_STORE: page_cause_req_c = 4'd15;
       KIND_FETCH: page_cause_req_c = 4'd12;
@@ -507,6 +547,8 @@ module mosaic_ptw (
       table_ppn_q      <= 44'd0;
       va_q             <= 64'd0;
       kind_q           <= KIND_LOAD;
+      gstage_q         <= 1'b0;
+      perm_kind_q      <= KIND_LOAD;
       priv_q           <= 2'b01;
       sum_q            <= 1'b0;
       mxr_q            <= 1'b0;
@@ -534,6 +576,8 @@ module mosaic_ptw (
           if (xl_req_valid_i) begin
             va_q       <= xl_va_i;
             kind_q     <= xl_kind_i;
+            gstage_q   <= xl_gstage_i;
+            perm_kind_q<= (xl_perm_kind_i == 2'b11) ? xl_kind_i : xl_perm_kind_i;
             priv_q     <= xl_priv_i;
             sum_q      <= xl_sum_i;
             mxr_q      <= xl_mxr_i;
@@ -582,7 +626,19 @@ module mosaic_ptw (
                 state_q     <= ST_DONE;
               end else begin
                 level_q     <= 2'd2;
+                // The Sv39x4 root page table is 16 KiB aligned; hgatp.PPN[1:0]
+                // read as zero (hypervisor.tex L1256-L1264), and masking here
+                // makes the walk correct even if a caller presents them set.
+`ifdef MOSAIC_PTW_MUTANT_G_ROOT_UNALIGNED
+                // NEGATIVE CONTROL (Sv39x4): the root PPN is not masked, so a
+                // root page table that is not 16 KiB aligned is walked from the
+                // wrong base. The two-stage case's hgatp-root-align check names
+                // it.
                 table_ppn_q <= xl_satp_ppn_i;
+`else
+                table_ppn_q <= xl_gstage_i ? {xl_satp_ppn_i[43:2], 2'b0}
+                                           : xl_satp_ppn_i;
+`endif
                 beat_sent_q <= 1'b0;
                 state_q     <= ST_READ;
               end
@@ -761,5 +817,6 @@ module mosaic_ptw (
   end
 
 endmodule
+
 
 `endif  // MOSAIC_PTW_SV_

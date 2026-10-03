@@ -168,6 +168,20 @@ module mosaic_tlb (
     input  logic [3:0]  xl_satp_mode_i,
     input  logic [43:0] xl_satp_ppn_i,
     input  logic [15:0] xl_satp_asid_i,
+    // ------------------------------------------------- two-stage context (H)
+    // The virtualization mode and the VS/G-stage roots. Defaults keep every
+    // existing instantiation at V=0 with both stages Bare, which is the
+    // identity: the module is then a wire in front of the single-stage walker.
+    // A translation made with V=1 is never cached -- the entry tag has no
+    // virtualization identity -- so it is forwarded to the walker and the
+    // result returned uncached.
+    input  logic        xl_v_i = 1'b0,
+    input  logic [3:0]  xl_vsatp_mode_i = 4'd0,
+    input  logic [43:0] xl_vsatp_ppn_i = 44'd0,
+    input  logic [3:0]  xl_hgatp_mode_i = 4'd0,
+    input  logic [43:0] xl_hgatp_ppn_i = 44'd0,
+    input  logic        xl_vs_sum_i = 1'b0,
+    input  logic        xl_vs_mxr_i = 1'b0,
     input  logic        xl_sum_i,
     input  logic        xl_mxr_i,
     input  logic        xl_cancel_i,
@@ -186,6 +200,12 @@ module mosaic_tlb (
     // types are different translations.
     output logic [1:0]  xl_pbmt_o,
     output logic        xl_bare_o,
+    // The fault is a guest-page fault: `xl_cause_o` holds the page-fault class
+    // (12/13/15) and the architectural cause is class + 8 (20/21/23), with the
+    // faulting guest physical address >> 2 on `xl_htval_o` (zero for a fault
+    // with no determined GPA and for every non-guest fault).
+    output logic        xl_guest_o,
+    output logic [63:0] xl_htval_o,
 
     // --------------------------------------------------------- SFENCE.VMA
     // One pulse per executed SFENCE.VMA. `has_va`/`has_asid` are "rs1 != x0" /
@@ -304,8 +324,13 @@ module mosaic_tlb (
   logic [15:0] asid_q;
   logic        sum_q;
   logic        mxr_q;
-  logic        bypass_q;      // Bare / M: forward and never cache
+  logic        bypass_q;      // Bare / M / V=1: forward and never cache
   logic [15:0] walk_gen_q;
+  // The two-stage context, latched with the request.
+  logic        v_q;
+  logic [3:0]  vs_mode_q, hg_mode_q;
+  logic [43:0] vs_ppn_q, hg_ppn_q;
+  logic        vs_sum_q, vs_mxr_q;
 
   // ------------------------------------------------------------ the response
   logic        rsp_valid_q;
@@ -317,6 +342,8 @@ module mosaic_tlb (
   logic [2:0]  rsp_attr_q;
   logic [1:0]  rsp_pbmt_q;
   logic        rsp_bare_q;
+  logic        rsp_guest_q;
+  logic [63:0] rsp_htval_q;
 
   // ---------------------------------------------------------------- counters
   logic [31:0] hit_ctr_q, miss_ctr_q, perm_fault_ctr_q, install_ctr_q;
@@ -329,12 +356,14 @@ module mosaic_tlb (
   logic        ptw_xl_rsp_valid;
   logic [63:0] ptw_xl_pa;
   logic        ptw_xl_fault;
-  logic [3:0]  ptw_xl_cause;
+  logic [4:0]  ptw_xl_cause;
   logic [63:0] ptw_xl_tval;
   logic [3:0]  ptw_xl_perms;
   logic [2:0]  ptw_xl_attr;
   logic [1:0]  ptw_xl_pbmt;
   logic        ptw_xl_bare;
+  logic        ptw_xl_guest;
+  logic [63:0] ptw_xl_htval;
   logic        ptw_xl_cancel;
   logic [31:0] ptw_walk_ctr, ptw_leaf_ctr, ptw_fault_ctr, ptw_ad_fault_ctr;
   logic [31:0] ptw_cancel_ctr;
@@ -418,7 +447,8 @@ module mosaic_tlb (
   logic [1:0]  hit_pbmt_c;
   logic [3:0]  page_cause_req_c;
 
-  assign bypass_c = (xl_satp_mode_i != SATP_MODE_SV39) || (xl_priv_i == PRIV_M);
+  assign bypass_c = xl_v_i || (xl_satp_mode_i != SATP_MODE_SV39) ||
+                    (xl_priv_i == PRIV_M);
   assign set_c    = xl_va_i[15:13];
   assign idx0_c   = {set_c, 1'b0};
   assign idx1_c   = {set_c, 1'b1};
@@ -523,7 +553,7 @@ module mosaic_tlb (
   // The walker's unused observation pins are named empty rather than declared
   // as dead nets; nothing functional is routed through them.
   /* verilator lint_off PINCONNECTEMPTY */
-  mosaic_ptw u_ptw (
+  mosaic_ptw2 u_xl (
       .clk             (clk),
       .rst             (rst),
       .xl_req_valid_i  (ptw_xl_req_valid),
@@ -533,8 +563,15 @@ module mosaic_tlb (
       .xl_priv_i       (priv_q),
       .xl_satp_mode_i  (mode_q),
       .xl_satp_ppn_i   (ppn_q),
+      .xl_v_i          (v_q),
+      .xl_vsatp_mode_i (vs_mode_q),
+      .xl_vsatp_ppn_i  (vs_ppn_q),
+      .xl_hgatp_mode_i (hg_mode_q),
+      .xl_hgatp_ppn_i  (hg_ppn_q),
       .xl_sum_i        (sum_q),
       .xl_mxr_i        (mxr_q),
+      .xl_vs_sum_i     (vs_sum_q),
+      .xl_vs_mxr_i     (vs_mxr_q),
       .xl_cancel_i     (ptw_xl_cancel),
       .xl_rsp_valid_o  (ptw_xl_rsp_valid),
       .xl_rsp_ready_i  (1'b1),
@@ -546,6 +583,8 @@ module mosaic_tlb (
       .xl_attr_o       (ptw_xl_attr),
       .xl_pbmt_o       (ptw_xl_pbmt),
       .xl_bare_o       (ptw_xl_bare),
+      .xl_guest_o      (ptw_xl_guest),
+      .xl_htval_o      (ptw_xl_htval),
       .pte_req_valid_o (pte_req_valid_o),
       .pte_req_ready_i (pte_req_ready_i),
       .pte_req_we_o    (pte_req_we_o),
@@ -558,13 +597,11 @@ module mosaic_tlb (
       .pte_rsp_fault_i (pte_rsp_fault_i),
       .o_busy          (),
       .o_walk_ctr      (ptw_walk_ctr),
-      .o_bare_ctr      (),
+      .o_guest_fault_ctr (),
       .o_leaf_ctr      (ptw_leaf_ctr),
       .o_fault_ctr     (ptw_fault_ctr),
       .o_ad_fault_ctr  (ptw_ad_fault_ctr),
-      .o_cancel_ctr    (ptw_cancel_ctr),
-      .o_last_fault_cause (),
-      .o_last_fault_tval  ()
+      .o_cancel_ctr    (ptw_cancel_ctr)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
@@ -581,6 +618,8 @@ module mosaic_tlb (
   assign xl_attr_o      = rsp_attr_q;
   assign xl_pbmt_o      = rsp_pbmt_q;
   assign xl_bare_o      = rsp_bare_q;
+  assign xl_guest_o     = rsp_guest_q;
+  assign xl_htval_o     = rsp_htval_q;
 
   assign o_busy           = (state_q != ST_IDLE);
   assign o_hit_ctr        = hit_ctr_q;
@@ -626,6 +665,13 @@ module mosaic_tlb (
       asid_q      <= 16'd0;
       sum_q       <= 1'b0;
       mxr_q       <= 1'b0;
+      v_q         <= 1'b0;
+      vs_mode_q   <= 4'd0;
+      hg_mode_q   <= 4'd0;
+      vs_ppn_q    <= 44'd0;
+      hg_ppn_q    <= 44'd0;
+      vs_sum_q    <= 1'b0;
+      vs_mxr_q    <= 1'b0;
       bypass_q    <= 1'b0;
       walk_gen_q  <= 16'd0;
       rsp_valid_q <= 1'b0;
@@ -637,6 +683,8 @@ module mosaic_tlb (
       rsp_attr_q  <= 3'd0;
       rsp_pbmt_q  <= 2'd0;
       rsp_bare_q  <= 1'b0;
+      rsp_guest_q <= 1'b0;
+      rsp_htval_q <= 64'd0;
       hit_ctr_q        <= 32'd0;
       miss_ctr_q       <= 32'd0;
       perm_fault_ctr_q <= 32'd0;
@@ -704,6 +752,13 @@ module mosaic_tlb (
             asid_q  <= xl_satp_asid_i;
             sum_q   <= xl_sum_i;
             mxr_q   <= xl_mxr_i;
+            v_q       <= xl_v_i;
+            vs_mode_q <= xl_vsatp_mode_i;
+            hg_mode_q <= xl_hgatp_mode_i;
+            vs_ppn_q  <= xl_vsatp_ppn_i;
+            hg_ppn_q  <= xl_hgatp_ppn_i;
+            vs_sum_q  <= xl_vs_sum_i;
+            vs_mxr_q  <= xl_vs_mxr_i;
             bypass_q <= bypass_c;
             if (!bypass_c && !invalidate_any_c && hit_c) begin
               rsp_pa_q    <= hit_pa_c;
@@ -714,6 +769,8 @@ module mosaic_tlb (
               rsp_attr_q  <= 3'd0;
               rsp_pbmt_q  <= hit_pbmt_c;
               rsp_bare_q  <= 1'b0;
+              rsp_guest_q <= 1'b0;
+              rsp_htval_q <= 64'd0;
               rsp_valid_q <= 1'b1;
               hit_ctr_q   <= hit_ctr_q + 32'd1;
               state_q     <= ST_DONE;
@@ -728,6 +785,8 @@ module mosaic_tlb (
               rsp_attr_q  <= 3'd0;
               rsp_pbmt_q  <= 2'd0;
               rsp_bare_q  <= 1'b0;
+              rsp_guest_q <= 1'b0;
+              rsp_htval_q <= 64'd0;
               rsp_valid_q <= 1'b1;
               perm_fault_ctr_q <= perm_fault_ctr_q + 32'd1;
               state_q     <= ST_DONE;
@@ -759,7 +818,15 @@ module mosaic_tlb (
           end else if (ptw_xl_rsp_valid) begin
             rsp_pa_q    <= ptw_xl_pa;
             rsp_fault_q <= ptw_xl_fault;
-            rsp_cause_q <= ptw_xl_cause;
+            // A guest-page fault keeps its page-fault class in the 4-bit cause
+            // (20 -> 12, 21 -> 13, 23 -> 15) and raises `xl_guest_o`; the
+            // architectural cause is class + 8 and `xl_htval_o` is the
+            // faulting guest physical address >> 2.
+            rsp_cause_q <= (ptw_xl_cause == 5'd20) ? 4'd12 :
+                           (ptw_xl_cause == 5'd21) ? 4'd13 :
+                           (ptw_xl_cause == 5'd23) ? 4'd15 : ptw_xl_cause[3:0];
+            rsp_guest_q <= ptw_xl_guest;
+            rsp_htval_q <= ptw_xl_guest ? ptw_xl_htval : 64'd0;
             rsp_tval_q  <= ptw_xl_tval;
             rsp_perms_q <= ptw_xl_perms;
             rsp_attr_q  <= ptw_xl_attr;

@@ -1221,6 +1221,10 @@ module mosaic_core_tb (
       .xl_attr_o       (tlb_xl_attr_o),
       .xl_pbmt_o       (tlb_xl_pbmt_o),
       .xl_bare_o       (tlb_xl_bare_o),
+      // The two-stage guest-fault metadata is produced only when xl_v_i is 1,
+      // which this case's driver never drives; the ports are named empty.
+      .xl_guest_o      (),
+      .xl_htval_o      (),
       .sfence_valid_i  (tlb_sfence_valid_i),
       .sfence_va_i     (tlb_sfence_va_i),
       .sfence_has_va_i (tlb_sfence_has_va_i),
