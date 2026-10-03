@@ -1,16 +1,15 @@
 {
   "schema_version": 1,
   "case": "core.zicclsm_misaligned",
-  "verdict": "FAIL",
+  "verdict": "PASS",
   "detail": "Zicclsm at the core: misaligned load/store in cacheable RAM retire and produce the right bytes through the L1 path (cache on and off); no misaligned trap",
   "seed": 1,
   "max_cycles": 2000000,
   "checks": 17,
-  "failures": 16,
+  "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T10:19:19Z",
-  "first_mismatch": "exit-protocol: expected Zicclsm core result, got cache on: finished=0 passed=0 exit=0",
-  "failed_checks": ["exit-protocol", "exit-protocol-off", "no-trap", "no-trap-off", "no-misaligned-trap", "cache-on:result0", "cache-on:result1", "cache-on:result2", "cache-on:scratch", "cache-on:scratch+8", "cache-off:result0", "cache-off:result1", "cache-off:result2", "cache-off:scratch", "cache-off:scratch+8", "no Zicclsm core contract violation"]
+  "timestamp": "2026-10-03T10:39:00Z",
+  "first_mismatch": ""
 }

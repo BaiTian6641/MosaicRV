@@ -229,6 +229,10 @@ module mosaic_cache_tb (
     .flush_valid (dfl_valid), .flush_ready (dfl_ready), .flush_done (dfl_done),
     .flush_busy (dfl_busy),
     .inv_valid (1'b0), .inv_addr (32'd0),
+    // The CBO port is idle in this case: cache-block operations are exercised
+    // by CASE=core.cbo_program through the core, not through this direct DUT.
+    .cbo_valid (1'b0), .cbo_ready (), .cbo_op (2'd0), .cbo_addr (32'd0),
+    .cbo_done (),
     .dbg_index (ddbg_index), .dbg_way (1'b0), .dbg_valid (ddbg_valid),
     .dbg_dirty (ddbg_dirty), .dbg_tag (ddbg_tag), .dbg_data (ddbg_data),
     .ev_hit (dev_hit), .ev_miss (dev_miss), .ev_coalesce (dev_coalesce),
@@ -255,6 +259,8 @@ module mosaic_cache_tb (
     .flush_valid (ifl_valid), .flush_ready (ifl_ready), .flush_done (ifl_done),
     .flush_busy (ifl_busy),
     .inv_valid (1'b0), .inv_addr (32'd0),
+    .cbo_valid (1'b0), .cbo_ready (), .cbo_op (2'd0), .cbo_addr (32'd0),
+    .cbo_done (),
     .dbg_index (idbg_index), .dbg_way (1'b0), .dbg_valid (idbg_valid),
     .dbg_dirty (idbg_dirty), .dbg_tag (idbg_tag), .dbg_data (idbg_data),
     .ev_hit (iev_hit), .ev_miss (iev_miss), .ev_coalesce (iev_coalesce),

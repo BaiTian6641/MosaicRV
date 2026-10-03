@@ -4211,3 +4211,64 @@ ladder, and the ladder is not checked against the RTL.**
 I am not de-advertising Sv39 on an inference. A lane is writing the demonstration: a program that sets
 `satp` to a non-identity mapping and executes from a mapped page. If it faults or fetches the wrong bytes,
 the gap is proven rather than deduced, and the advertisement decision follows from evidence.
+
+---
+
+## 2026-10-02 — PROVEN: Sv39 is advertised and instruction fetch is not translated
+
+The inference from reading the RTL is now a **demonstration on the real machine**, and it is the most
+serious finding of this stretch.
+
+**The experiment.** An Sv39 page table maps VA `0x8000_1000` → PA `0x8000_2000`, where the real S-mode
+code lives. The *physical* page at `0x8000_1000` — the page the virtual address would denote if
+translation were ignored — holds a byte-identical **decoy** that differs only in the magic it stores.
+M-mode sets `satp`, PMP, and `mret`s into the S-mode stub at the **virtual** address.
+
+**What the machine did** (identical at p1, p2 and p3, with the L1I path as a wire and with the cache
+enabled):
+
+```
+first S-mode fetch:  cycle=91  addr=0x0000000080001000   <- THE VIRTUAL ADDRESS ITSELF
+fetches in the VA window: 44      in the mapped PA window: 0
+retire stream: ... dec00337 ...   <- LUI x6,0xDEC00, i.e. the DECOY instruction
+committed store at 0x8000_3000:  magic=0x00000000dec00001   (the real code stores 0xc0de0001)
+traps: 0
+```
+
+**The machine silently executed the decoy.** It ran whatever bytes happened to be at the untranslated
+address, with no page-table entry read for a fetch, and no fault.
+
+**And the kernel shape is worse.** Entering the same code at a canonical VA outside the physical map
+(`0x9000_0000`, which is what a kernel's own text looks like — Linux maps it far above RAM):
+
+```
+no instruction fetch at 0x9000_0000 was ever issued
+traps: 1   cause=1 (instruction access fault)   tval=0x90000000   epc=0x90000000
+```
+
+So a kernel takes an instruction access fault **at its first instruction**, with `mtval` equal to its own
+entry VA. Paging works for data and not for instruction fetch.
+
+**Why no case caught it: none would have.** Every existing test enters S-mode with an identity mapping, so
+the translated and untranslated worlds coincide — which is exactly why this survived every gate in the
+repository, including ACT4 and the p1 privilege cases.
+
+**The plan required it.** `docs/implementation-plan.md`'s I-046 card lists its Outputs as **"I/D TLB"** —
+an instruction TLB as well as a data one. I-046 is recorded as delivered and no I-TLB exists. This is the
+second hole the audit named, in its purest form: **the package was delivered, and the capability's name
+implies more than the package did.** The coverage tool checks that a named package is delivered; it cannot
+check that the package did what the capability means.
+
+**Recorded as a known-failing regression test.** `fetch.translation_required` (task I-045, profiles
+p1/p2/p3, registered `"pending": true`) asserts the **spec-correct** behaviour: it fails today, and it
+flips to PASS when fetch translation lands. Its own run log carries the demonstration above. It is
+deliberately left runnable rather than excluded, so that any sweep shows the failure rather than hiding it:
+**a sweep that reports 104 PASS and 1 FAIL is telling the truth about this machine.**
+
+**The advertisement question is now the user's**, and it is of the same class as V-063 and V-060: `Sv39`
+appears in the p1/p2/p3 ISA strings while the hardware cannot page instruction fetch. I have not
+de-advertised it, because unlike Zicbom — where the plan's own text gave the correct attribution and the
+ladder simply disagreed — here the packages are attributed *correctly* and are simply incomplete. The
+mechanism to express "delivered but incomplete" does not exist in the ladder, and inventing one is an
+architect's decision, not mine. The fix is commissioned; if it lands, the advertisement becomes true and
+the question disappears.

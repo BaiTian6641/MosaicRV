@@ -64,6 +64,13 @@ module mosaic_lsu_endpoint_tb (
     // the rest of this wrapper exists: the C++ driver must not know the packet
     // layout, and `lsu_req_t` is a frozen interface.
     input  logic        up_req_dev,
+    // The A-extension access class (I-039). A misaligned AMO/LR/SC is *not*
+    // Zicclsm -- misaligned AMO atomicity is the optional Zama16b -- so
+    // CASE=lsu.misaligned_access must be able to present one and require the
+    // trap. CASE=lsu.size_fault_boundaries drives all three low.
+    input  logic        up_req_is_amo,
+    input  logic        up_req_is_lr,
+    input  logic        up_req_is_sc,
 
     // ------------------------------------------------ upstream: the response
     output logic        up_rsp_valid,
@@ -159,13 +166,15 @@ module mosaic_lsu_endpoint_tb (
     up_req_s.size       = up_req_size[SIZE_W-1:0];
     up_req_s.signed_    = up_req_signed;
     up_req_s.store_data = up_req_store_data;
-    // The A-extension fields (I-039) exist in `lsu_req_t` and are driven here so
-    // the packet is fully assigned. This wrapper is CASE=lsu.size_fault_boundaries'
-    // and exercises no atomic access; the AMO path has its own case.
-    up_req_s.is_amo     = 1'b0;
+    // The A-extension fields (I-039) are driven by the driver so a case can
+    // present an AMO/LR/SC; the operation/ordering payload is not needed to
+    // exercise the misalignment boundary, so it stays constant.
+    up_req_s.is_amo     = up_req_is_amo;
     up_req_s.amo_op     = mosaic_pkg::AMO_ADD;
     up_req_s.aq         = 1'b0;
     up_req_s.rl         = 1'b0;
+    up_req_s.is_lr      = up_req_is_lr;
+    up_req_s.is_sc      = up_req_is_sc;
   end
 
   // The downstream response packet the driver presents.

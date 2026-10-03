@@ -570,6 +570,9 @@ class Bench {
     // addresses only, so the attribute is constant zero; the endpoint case that
     // covers the attribute itself is CASE=mmio.exactly_once on the core.
     dut_->up_req_dev = 0;
+    dut_->up_req_is_amo = 0;
+    dut_->up_req_is_lr = 0;
+    dut_->up_req_is_sc = 0;
     dut_->up_rsp_ready = s.rsp_ready ? 1 : 0;
     dut_->dn_req_ready = s.mem_req_ready ? 1 : 0;
     dut_->dn_rsp_valid = mem_.RspValid() ? 1 : 0;
