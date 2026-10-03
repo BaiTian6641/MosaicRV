@@ -48,7 +48,8 @@ ALLOWED_PREFIXES = ("results/", "tests/")
 # by rewriting the frozen checker in docs/verification.md. An added document is
 # held to every remaining check in that checker -- local links, git tracking and
 # whitespace included -- exactly like the documents the inventory names.
-ADDED_DOCS = ("docs/scalability-plan.md",)
+ADDED_DOCS = ("docs/scalability-plan.md", "docs/core-block-diagram.md",
+              "docs/configuration-plan.md")
 ADDED_DOCS_STATEMENT = 'new_docs = ["README.md", "docs/architecture-review.md", *plans,'
 ADDED_DOCS_REPLACEMENT = (
     'new_docs = ["README.md", "docs/architecture-review.md", *plans,\n'

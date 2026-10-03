@@ -1089,6 +1089,21 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
                 % (decode_width, rename["rename_width"]),
             )
 
+    # S-2/S-4. The decoded-instruction queue must be able to hold one decode
+    # group, or the decoder produces control words the queue can never accept and
+    # the front end stalls every cycle by construction. An absent key means the
+    # historical literal 8, matching what the generator emits.
+    if "idec_queue_entries" in frontend:
+        idec_queue_entries = frontend["idec_queue_entries"]
+        decode_width = frontend.get("decode_width", 1)
+        if idec_queue_entries < decode_width:
+            bundle.fail(
+                "geometry",
+                "frontend.idec_queue_entries=%d cannot hold one decode group of "
+                "frontend.decode_width=%d; the decoder would stall every cycle"
+                % (idec_queue_entries, decode_width),
+            )
+
     if rob["entries"] < rob["max_uops_per_macro"]:
         bundle.fail(
             "geometry",
@@ -1181,12 +1196,33 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
                 % (caches["l1d_ways"], caches["l1d_sets"]),
             )
 
+    # S-3/S-4. FP and vector unit counts are configuration keys, and a profile
+    # that advertises a capability must not declare zero units for it: the
+    # generated constant would then describe a machine that cannot execute what
+    # the same build advertises.
+    claimed_ext = bundle.profile["isa_target"]["extensions"]
+    fp_units = fabric.get("fp_units", 1)
+    if fp_units < 1 and ("F" in claimed_ext or "D" in claimed_ext):
+        bundle.fail(
+            "geometry",
+            "fabric.fp_units=%d while the profile advertises %s; the FP capability and the "
+            "unit count must agree, or the build advertises instructions it cannot execute"
+            % (fp_units, "F" if "F" in claimed_ext else "D"),
+        )
+
     if "V" in bundle.profile["isa_target"]["extensions"]:
         vector = geometry.get("vector")
         if vector is None:
             bundle.fail("geometry", "profile claims V but the geometry has no vector block")
         else:
             isa = bundle.profile["isa_target"]
+            if fabric.get("vec_units", 1) < 1:
+                bundle.fail(
+                    "geometry",
+                    "fabric.vec_units=%d with V advertised; the generated constant would "
+                    "describe a machine with no vector execution at all"
+                    % fabric.get("vec_units", 1),
+                )
             if vector["vlen"] != isa["vlen"]:
                 bundle.fail(
                     "geometry",

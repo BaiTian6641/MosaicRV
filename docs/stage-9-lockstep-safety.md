@@ -345,3 +345,7 @@ V-081–V-083逐模式冻结delay D、最大shadow服务/compare窗口、backpre
 物理DCLS另需V-084/H-048/H-049，同image/netlist/candidate/mode/corner验证两个副本及checker实际存在、未综合合并、floorplan/clock/power/shareddomain保护、routedtiming与test/DFT覆盖；simulation逻辑latency不是physicaltiming。privateL0不消除cache/PTW/interconnect侧信道，DIEL不等于fault或侧信道免疫，安全/ASILSIL结论仍需独立正式评估。
 
 初始新增推测模式均BLOCKED（无DCLS研究fault/physical证据），不会阻断未广告Safety的normalp0。Accept需要原I-091所声明profile和本节每启用研究mode的normal/fault/恢复/物理适用证据双owner签收；未验模式显式关闭/NOT_CLAIMED。本次仅文档整合，未执行faultcampaign、构建、测试、检查器或formatter；原DCLS检测-only、common-mode、cohort/p3/三板/ASIC独立claim边界不变。
+
+## 9. 配置家族交接：安全基础点与后置TMR
+
+详见[配置家族计划](configuration-plan.md) §3：MR-S-DCLS以两个独立one-wide/32-ROB replicas构成一个logical hart；MR-S-TMR以三个replicas和受保护的完整record多数投票形成后置研究点。共享TCM/ECC/输入/总线/clock-reset仍有独立故障域义务，TMR不自动修复坏副本或恢复冗余余量；预先compare/vote才允许外部transaction，MMIO不得每副本执行一次。该计划只细化I-087–I-091/V-081–V-084/H-048/H-049内的scope，不改变DCLS检测-only、不新增accepted TMR、不声称ASIL/SIL。普通非Safety profile不因这些可选义务被阻断。

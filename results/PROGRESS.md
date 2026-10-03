@@ -3217,3 +3217,27 @@ A throwaway documentation smoke verified the new source hash/2232 lines/52635 by
 roadmap indexing. The three completed read inventories cover 113/113 Markdown implementation
 reports with no unread report; all 19 design documents, original research and status/progress
 documents were read. Exact results and scope are in `docs/verification.md` §7.1.
+
+---
+
+## Configuration-family planning — safety, edge/control, balanced and explicit-SIMT beast
+
+User requested safety-first lockstep/TMR, edge/microcontroller and a balanced area/Fmax point,
+then explicitly added a full-SIMT performance-beast point. `docs/configuration-plan.md` now
+defines MR-S-DCLS, MR-S-TMR, MR-MCU, MR-EDGE, MR-B4 and MR-X; README, core-block-diagram,
+scalability, safety guide and documentation inventory link/register the plan.
+
+MR-B4 is four-wide/128-ROB/four64-bit-lane balanced research. MR-X is eight-wide/256-ROB with
+eight shared T tiles/64 physical32-bit lanes, 32-thread warps, resident registers/scoreboards,
+divergence/barriers, kernel launch/ABI/fault/preemption and separate CPU/SIMT demand reserves.
+Kernel threads are not extra standard RISC-V harts; explicit SIMT is separate from RVV/cohort.
+Occupancy is register/shared/whole-block bounded, not automatically2048 live threads.
+Safety uses conservative replicas with pre-effect comparison/voting; DCLS detects, TMR masks
+only the defined independent single-replica fault and needs protected voter/shared domains and
+degradation/reintegration. Neither claims certification.
+
+Observed: documentation/coverage/record checks PASS (25 docs,272 local links,239 packages,
+642 acyclic edges,85 delivered/102 registered cases); five compact sizing points and seven
+invalid-boundary controls, plus MR-X budget/occupancy checks PASS; four Mermaid diagrams
+rendered/visually inspected. Scope is design only: no profile/RTL/capability acceptance change,
+no CPU/kernel/fault/physical run, no PDF edit. Exact limits and evidence are in the new plan.

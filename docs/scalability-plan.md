@@ -188,3 +188,13 @@ both L1I/L1D can be64/128KB. Current uncharacterised pipeline depth/latency gues
 are not measurements. Report instruction IPC and useful vector/memory work separately, plus traffic,
 prefetch timeliness/pollution, tail stalls and fairness. Frequency/area/energy remain unmeasured until
 the physical platform track produces them; SRC-04 percentages are hypotheses, not acceptance scores.
+
+## 8. Configuration-family design points
+
+[configuration-plan.md](configuration-plan.md) specifies safety DCLS/TMR, RV64 MCU/edge and the
+recommended four-wide MR-B4 area/clock-balanced research candidates. Its five JSON points are
+documentation sizing models, not inputs already supported by this generator. One-cluster/ordered
+issue, omitted caches/vector hardware, independent replication and new lane/port/width axes need
+explicit schema-consumer and rejection evidence. Current p0–p3 contracts and advertised ISA remain
+unchanged. Physical MHz/mm² are unmeasured; raw payload arithmetic and relative ablation thresholds
+are not synthesis results. Follow the existing matched-configuration rule for Kunminghu comparisons.

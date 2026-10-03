@@ -20,6 +20,10 @@
 
 9. [2026-10-02 新研究覆盖](docs/source-inventory.md) §8：`New document(2).txt` 全文处置与原文hash；[架构审查](docs/architecture-review.md) §15定义L/T双速、MPP/IMC第二内存准备路径、token/LSQ/freshness、shadow/DVR、fusion、表示压缩与controller。[阶段指南](docs/stage-3-memory-system.md)及对应S1/S2/S4/S5/S10、[实施计划](docs/implementation-plan.md)、[验证计划](docs/validation-plan.md)提供18个MP/EF/VX研究子卡和分期门；它们不是新增已交付包。
 
+10. [完整目标核心框图与竞争配置](docs/core-block-diagram.md)：Mermaid 全核心、instruction→uOP→operation fusion、MPP/IMC 内存流程；MosaicRV-K 候选配置、资源账本、SIMT/RVV/cohort 边界、验证及18研究子卡交接。明确区分理想架构、候选尺寸与当前RTL，不声称已与Kunminghu竞争实测。
+
+11. [配置家族计划](docs/configuration-plan.md)：MR-S-DCLS/MR-S-TMR安全冗余、MR-MCU/MR-EDGE控制与边缘部署、MR-B4面积/Fmax平衡型、以及MR-X显式SIMT性能级配置；MR-X含32-thread warp、resident state/occupancy、divergence/barrier、kernel ABI/launch/fault/preemption和共享fabric/memory预算，不是加宽RVV。所有候选不是当前可运行profile，不改变p0–p3或能力广告。
+
 
 
 ## 核心修订

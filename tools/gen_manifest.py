@@ -138,11 +138,26 @@ def render_sv_package(bundle: config_check.Bundle, advertised) -> str:
     add("  localparam int unsigned MOSAIC_BPU_ENTRIES       = %d;" % geometry["frontend"]["bpu_entries"])
     add("  localparam int unsigned MOSAIC_RAS_ENTRIES       = %d;" % geometry["frontend"]["ras_entries"])
     add("  localparam int unsigned MOSAIC_TARGET_QUANTUM    = %d;" % geometry["frontend"]["target_quantum"])
+    # S-1/S-2. `decode_width` and `idec_queue_entries` are declared in
+    # config/schema/geometry.schema.json as "declared, not yet consumed"; these
+    # two lines are what makes them consumed. An absent key means the historical
+    # literal -- 1 control word per cycle and an 8-entry queue -- so a geometry
+    # that does not mention them generates exactly the machine it generated
+    # before the keys existed.
+    add("  localparam int unsigned MOSAIC_DECODE_WIDTH     = %d;"
+        % geometry["frontend"].get("decode_width", 1))
+    add("  localparam int unsigned MOSAIC_IDEC_QUEUE_ENTRIES = %d;"
+        % geometry["frontend"].get("idec_queue_entries", 8))
     add("")
     add("  // Rename / commit")
     add("  localparam int unsigned MOSAIC_RENAME_WIDTH = %d;" % geometry["rename"]["rename_width"])
     add("  localparam int unsigned MOSAIC_DISPATCH_WIDTH = %d;" % geometry["rename"]["dispatch_width"])
-    add("  localparam int unsigned MOSAIC_RETIRE_WIDTH = %d;" % geometry["rename"]["dispatch_width"])
+    # S-3. The retire width was `rename.dispatch_width` by derivation, which made
+    # the commit width impossible to set independently. `rob.commit_width` is now
+    # the source; an absent key still means dispatch_width, so every existing
+    # geometry generates the constant it generated before.
+    add("  localparam int unsigned MOSAIC_RETIRE_WIDTH = %d;"
+        % geometry["rob"].get("commit_width", geometry["rename"]["dispatch_width"]))
     add("  localparam int unsigned MOSAIC_ROB_ENTRIES = %d;" % geometry["rob"]["entries"])
     add("  localparam int unsigned MOSAIC_ROB_INDEX_W = $clog2(%d);" % geometry["rob"]["entries"])
     add("  localparam int unsigned MOSAIC_MAX_UOPS_PER_MACRO = %d;" % geometry["rob"]["max_uops_per_macro"])
@@ -160,6 +175,14 @@ def render_sv_package(bundle: config_check.Bundle, advertised) -> str:
     add("  localparam int unsigned MOSAIC_MULDIV_UNITS    = %d;" % geometry["fabric"]["mul_div_units"])
     add("  localparam int unsigned MOSAIC_RESULT_FIFO     = %d;" % geometry["fabric"]["result_fifo_per_cluster"])
     add("  localparam int unsigned MOSAIC_REMOTE_LATENCY  = %d;" % geometry["fabric"]["remote_link_latency"])
+    # S-3. FP and vector unit counts. An absent key means the one unit the machine
+    # has always instantiated, so the generated constant for every existing
+    # geometry is 1 -- the point of the key is that a geometry *can* say 2, and
+    # the RTL then instantiates what it said.
+    add("  localparam int unsigned MOSAIC_FP_UNITS        = %d;"
+        % geometry["fabric"].get("fp_units", 1))
+    add("  localparam int unsigned MOSAIC_VEC_UNITS       = %d;"
+        % geometry["fabric"].get("vec_units", 1))
     add("")
     add("  // LSU")
     add("  localparam int unsigned MOSAIC_LSU_UNITS  = %d;" % geometry["lsu"]["units"])
