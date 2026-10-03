@@ -3917,3 +3917,31 @@ this and re-pinning a stale expectation is whether the encoding's meaning actual
 | `tools/run_zcb_controls.py --profile p1` | **all 6 mutants** mutate the binary, exit 1 and name their check, including `quad1-f3-100-unary-c4-2-110 (reserved) is refused as an illegal decode` |
 
 Advertisable set unchanged: Zcb stays unadvertised until its verification package is delivered.
+
+---
+
+## 2026-10-02 — the I-092 matrix caught up with the machine
+
+`results/reports/I-092-rva23-matrix.md` was written before today's work, so nine of its rows said
+**Not implemented** about capabilities the machine can now execute. A tracking document that understates
+the machine is less dangerous than one that overstates it, but it is still wrong, and the whole point of
+this matrix is that a reader can trust a row without re-deriving it.
+
+Rows **M07, M08, M09** (Zba/Zbb/Zbs), **M11, M12** (Zihintpause/Zihintntl), **M13** (Zicond), **M14, M15**
+(Zimop/Zcmop) and **M16** (Zcb) now read **Impl., unverified**, each carrying the case that covers it, the
+controls observed failing, the encoding source it was confirmed against, and the honest note that its
+verification package (V-085 or V-086) is still undelivered — which is *why* none of them is advertised.
+
+**Nine rows moved from "not implemented" to "implemented but unverified"; the advertised set did not
+move at all.** That is the distinction the matrix exists to hold: implementing an instruction and being
+allowed to advertise it are two different things, and the gap between them is a verification package, not
+a judgement call.
+
+One row also records a correction rather than an addition: **M13's ladder attribution was wrong** — it
+credited I-011 (the integer ALU, delivered) with Zicond's implementation, so the coverage tool would have
+advertised Zicond the moment V-086 landed, on a machine with no `czero` in it. That is now recorded in the
+row itself, not only in this log.
+
+The row format was checked after editing: all 60 rows carry the same field count, and the edit was redone
+once because the first attempt left a row with an extra column — a malformed tracking table is worse than
+a stale one, since it can no longer be read by machine or eye.
