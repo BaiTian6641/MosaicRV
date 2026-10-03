@@ -3333,6 +3333,198 @@ module mosaic_core #(
                   (fetch_out_bits[6:2] == 5'd0) && (fetch_out_bits[1:0] == 2'b01);
 `endif
 
+  // --------------------------------------------- Zcb compressed decode (I-093)
+  // The Zcb instructions are 16-bit encodings whose base-ISA equivalents are
+  // all operations this machine already has: the byte/halfword loads and stores
+  // (c.lbu/c.lhu/c.lh/c.sb/c.sh), the Zbb unary extensions and the one's
+  // complement (c.zext.b/c.sext.b/c.zext.h/c.sext.h/c.not), the Zba word
+  // extension (c.zext.w) and the M multiply (c.mul). They are recognised from
+  // the raw 16-bit word here, per lane, for the same ownership reason every
+  // other overlay arm is: mosaic_decoder's RV64C expansion treats each of these
+  // encodings as reserved, and CASE=decode.rv64im_reserved owns the decoder's
+  // reserved set. Each arm below produces the control word the existing path
+  // consumes -- an ordinary MEM_LOAD/MEM_STORE macro for the memory forms, an
+  // ordinary ALU uop for the register forms, and the ordinary MUL macro for
+  // c.mul -- so no second datapath is introduced.
+  //
+  // Encodings, from the ratified Zcb text (riscv-isa-manual, src/unpriv/zcb.adoc,
+  // "Zcb Extension for Additional Compressed Instructions"), cross-checked
+  // against riscv-opcodes (`rv_zcb`, `rv64_zcb`) and LLVM's
+  // RISCVInstrInfoZc.td:
+  //
+  //   c.lbu    C0  funct3=100  c[12:10]=000            rd'=c[4:2] rs1'=c[9:7]
+  //   c.lhu    C0  funct3=100  c[12:10]=001  c[6]=0    rd'       rs1'
+  //   c.lh     C0  funct3=100  c[12:10]=001  c[6]=1    rd'       rs1'
+  //   c.sb     C0  funct3=100  c[12:10]=010            rs2'=c[4:2] rs1'
+  //   c.sh     C0  funct3=100  c[12:10]=011  c[6]=0    rs2'      rs1'
+  //   c.zext.b C1  funct3=100  c[12:10]=111  c[6:5]=11 c[4:2]=000
+  //   c.sext.b C1  funct3=100  c[12:10]=111  c[6:5]=11 c[4:2]=001
+  //   c.zext.h C1  funct3=100  c[12:10]=111  c[6:5]=11 c[4:2]=010
+  //   c.sext.h C1  funct3=100  c[12:10]=111  c[6:5]=11 c[4:2]=011
+  //   c.zext.w C1  funct3=100  c[12:10]=111  c[6:5]=11 c[4:2]=100
+  //   c.not    C1  funct3=100  c[12:10]=111  c[6:5]=11 c[4:2]=101
+  //   c.mul    C1  funct3=100  c[12:10]=111  c[6:5]=10 c[4:2]=rs2'
+  //
+  // The load/store immediate is *not* a plain slice of the encoding. The
+  // ratified text states uimm[1] = encoding[5] and uimm[0] = encoding[6] for
+  // c.lbu/c.sb (and uimm[1] = encoding[5], uimm[0] = 0 for the halfword forms),
+  // which LLVM writes as `Inst{6-5} = imm{0,1}`. Reading the field as c[6:5] --
+  // the obvious guess -- reverses the two bits and addresses the wrong byte, so
+  // the concatenation below is the spec's order, not the field's.
+  logic        zcb_ls_c;       // C0 funct3=100: the load/store group
+  logic        zcb_ls_legal_c;
+  logic        zcb_store_c;
+  logic        zcb_signed_c;
+  logic [2:0]  zcb_size_c;
+  logic [63:0] zcb_off_c;
+  logic [4:0]  zcb_rs1_c;
+  logic [4:0]  zcb_rsd_c;
+
+  assign zcb_ls_c  = fetch_insn16 && (fetch_out_bits[1:0] == 2'b00) &&
+                     (fetch_out_bits[15:13] == 3'b100);
+  // The compressed register fields name x8..x15 (the C "primed" set).
+  assign zcb_rs1_c = {2'b01, fetch_out_bits[9:7]};
+  assign zcb_rsd_c = {2'b01, fetch_out_bits[4:2]};
+
+  always_comb begin
+    zcb_ls_legal_c = 1'b0;
+    zcb_store_c    = 1'b0;
+    zcb_signed_c   = 1'b0;
+    zcb_size_c     = mosaic_pkg::SZ_BYTE;
+    zcb_off_c      = 64'd0;
+    if (zcb_ls_c) begin
+      case (fetch_out_bits[12:10])
+        3'b000: begin                                  // c.lbu
+          zcb_ls_legal_c = 1'b1;
+          zcb_size_c     = mosaic_pkg::SZ_BYTE;
+          zcb_signed_c   = 1'b0;
+`ifdef MOSAIC_CORE_MUTANT_ZCB_UIMM_SWAP
+          // NEGATIVE CONTROL (I-093): the byte immediate is read as the plain
+          // field slice c[6:5] instead of the spec's uimm[1]=c[5], uimm[0]=c[6],
+          // so c.lbu/c.sb address the wrong byte. CASE=core.zcb_program's first
+          // c.lbu names the check it breaks.
+          zcb_off_c = {62'd0, fetch_out_bits[6], fetch_out_bits[5]};
+`else
+          zcb_off_c = {62'd0, fetch_out_bits[5], fetch_out_bits[6]};
+`endif
+        end
+        3'b001: begin                                  // c.lhu (c[6]=0) / c.lh (c[6]=1)
+          zcb_ls_legal_c = 1'b1;
+          zcb_size_c     = mosaic_pkg::SZ_HALF;
+`ifdef MOSAIC_CORE_MUTANT_ZCB_LH_UNSIGNED
+          // NEGATIVE CONTROL (I-093): c.lh zero-extends like c.lhu, so a
+          // halfword with bit 15 set loses its sign. CASE=core.zcb_program's
+          // c.lh names the check it breaks.
+          zcb_signed_c   = 1'b0;
+`else
+          zcb_signed_c   = fetch_out_bits[6];
+`endif
+          zcb_off_c      = {62'd0, fetch_out_bits[5], 1'b0};
+        end
+        3'b010: begin                                  // c.sb
+          zcb_ls_legal_c = 1'b1;
+          zcb_store_c    = 1'b1;
+          zcb_size_c     = mosaic_pkg::SZ_BYTE;
+`ifdef MOSAIC_CORE_MUTANT_ZCB_UIMM_SWAP
+          zcb_off_c = {62'd0, fetch_out_bits[6], fetch_out_bits[5]};
+`else
+          zcb_off_c = {62'd0, fetch_out_bits[5], fetch_out_bits[6]};
+`endif
+        end
+        3'b011: begin                                  // c.sh (c[6]=0)
+          if (!fetch_out_bits[6]) begin
+            zcb_ls_legal_c = 1'b1;
+            zcb_store_c    = 1'b1;
+            zcb_size_c     = mosaic_pkg::SZ_HALF;
+            zcb_off_c      = {62'd0, fetch_out_bits[5], 1'b0};
+          end
+        end
+        default: ;                                     // c[12:10]=100..111 reserved
+      endcase
+    end
+  end
+
+  // The register group: C1, funct3=100, c[12:10]=111. c[6:5] selects the unary
+  // extension group (11) or c.mul (10); c[6:5]=00/01 are Zca's c.subw/c.addw,
+  // which mosaic_decoder already expands, so this overlay must leave them
+  // alone.
+  logic        zcb_arith_c;
+  logic        zcb_arith_legal_c;
+  logic        zcb_mul_c;
+  mosaic_pkg::alu_op_e zcb_alu_c;
+  logic        zcb_imm_c;
+  logic [63:0] zcb_immval_c;
+
+  assign zcb_arith_c = fetch_insn16 && (fetch_out_bits[1:0] == 2'b01) &&
+                       (fetch_out_bits[15:13] == 3'b100) &&
+                       (fetch_out_bits[12:10] == 3'b111);
+
+  always_comb begin
+    zcb_arith_legal_c = 1'b0;
+    zcb_mul_c         = 1'b0;
+    zcb_alu_c         = mosaic_pkg::ALU_ADD;
+    zcb_imm_c         = 1'b0;
+    zcb_immval_c      = 64'd0;
+    if (zcb_arith_c) begin
+      case (fetch_out_bits[6:5])
+        2'b11: begin
+          case (fetch_out_bits[4:2])
+            3'b000: begin  // c.zext.b -> andi rd', rd', 0xff
+              zcb_arith_legal_c = 1'b1; zcb_alu_c = mosaic_pkg::ALU_AND;
+              zcb_imm_c = 1'b1; zcb_immval_c = 64'h0000_0000_0000_00FF;
+            end
+            3'b001: begin  // c.sext.b -> Zbb sext.b
+              zcb_arith_legal_c = 1'b1; zcb_alu_c = mosaic_pkg::ALU_SEXT_B;
+            end
+            3'b010: begin  // c.zext.h -> Zbb zext.h
+              zcb_arith_legal_c = 1'b1; zcb_alu_c = mosaic_pkg::ALU_ZEXT_H;
+            end
+            3'b011: begin  // c.sext.h -> Zbb sext.h
+              zcb_arith_legal_c = 1'b1; zcb_alu_c = mosaic_pkg::ALU_SEXT_H;
+            end
+            3'b100: begin  // c.zext.w -> Zba add.uw rd', rd', x0
+`ifdef MOSAIC_CORE_MUTANT_ZCB_ZEXTW_16
+              // NEGATIVE CONTROL (I-093): c.zext.w extends only the low halfword
+              // (the zext.h operation) instead of the low word, so a value with
+              // bits 31:16 set answers the wrong value. CASE=core.zcb_program's
+              // c.zext.w names the check it breaks.
+              zcb_arith_legal_c = 1'b1; zcb_alu_c = mosaic_pkg::ALU_ZEXT_H;
+`else
+              zcb_arith_legal_c = 1'b1; zcb_alu_c = mosaic_pkg::ALU_ADD_UW;
+`endif
+            end
+            3'b101: begin  // c.not -> xori rd', rd', -1
+`ifdef MOSAIC_CORE_MUTANT_ZCB_NOT_COPY
+              // NEGATIVE CONTROL (I-093): c.not is a plain copy (add with a zero
+              // addend) instead of the one's complement, so the value passes
+              // through unchanged. CASE=core.zcb_program's c.not names the check
+              // it breaks.
+              zcb_arith_legal_c = 1'b1; zcb_alu_c = mosaic_pkg::ALU_ADD;
+`else
+              zcb_arith_legal_c = 1'b1; zcb_alu_c = mosaic_pkg::ALU_XOR;
+              zcb_imm_c = 1'b1; zcb_immval_c = {64{1'b1}};
+`endif
+            end
+`ifdef MOSAIC_CORE_MUTANT_ZCB_RESERVED_LEGAL
+            // NEGATIVE CONTROL (I-093): the reserved unary code points 110/111
+            // are accepted as c.not instead of being refused, so a reserved Zcb
+            // sub-encoding executes. CASE=core.zcb_program's reserved phase for
+            // c[4:2]=110 names the check it breaks.
+            default: begin
+              zcb_arith_legal_c = 1'b1; zcb_alu_c = mosaic_pkg::ALU_XOR;
+              zcb_imm_c = 1'b1; zcb_immval_c = {64{1'b1}};
+            end
+`else
+            default: ;     // c[4:2]=110/111 reserved
+`endif
+          endcase
+        end
+        2'b10: zcb_mul_c = 1'b1;   // c.mul
+        default: ;                 // c[6:5]=00/01: Zca's c.subw/c.addw
+      endcase
+    end
+  end
+
   always_comb begin
     dbuf_ctl_new = dec_ctl_comb;
     if (grp_lane_pmp[gi]) begin
@@ -3647,6 +3839,90 @@ module mosaic_core #(
       dbuf_ctl_new.rd        = 5'd0;
       dbuf_ctl_new.reg_write = 1'b0;
       dbuf_ctl_new.imm       = 64'd0;
+    end else if (zcb_ls_legal_c && !zcb_store_c) begin
+      // c.lbu / c.lhu / c.lh (I-093): an ordinary byte/halfword load. The
+      // control word is the one the decoder's own OP_LOAD arm produces -- base
+      // x[rs1'], zero-extended immediate, ALU_ADD for the effective address --
+      // so the existing load path performs the access and the extension.
+      dbuf_ctl_new.valid      = 1'b1;
+      dbuf_ctl_new.illegal    = 1'b0;
+      dbuf_ctl_new.uses_rs1   = 1'b1;
+      dbuf_ctl_new.uses_rs2   = 1'b0;
+      dbuf_ctl_new.uses_imm   = 1'b1;
+      dbuf_ctl_new.rs1        = zcb_rs1_c;
+      dbuf_ctl_new.rs2        = 5'd0;
+      dbuf_ctl_new.rd         = zcb_rsd_c;
+      dbuf_ctl_new.reg_write  = 1'b1;
+      dbuf_ctl_new.mem_kind   = mosaic_pkg::MEM_LOAD;
+      dbuf_ctl_new.mem_size   = zcb_size_c;
+      dbuf_ctl_new.mem_signed = zcb_signed_c;
+      dbuf_ctl_new.uses_alu   = 1'b1;
+      dbuf_ctl_new.alu_op     = mosaic_pkg::ALU_ADD;
+      dbuf_ctl_new.imm        = zcb_off_c;
+    end else if (zcb_ls_legal_c && zcb_store_c) begin
+      // c.sb / c.sh (I-093): an ordinary byte/halfword store, the control word
+      // the decoder's OP_STORE arm produces. rs2' is the stored datum.
+      dbuf_ctl_new.valid      = 1'b1;
+      dbuf_ctl_new.illegal    = 1'b0;
+      dbuf_ctl_new.uses_rs1   = 1'b1;
+      dbuf_ctl_new.uses_rs2   = 1'b1;
+      dbuf_ctl_new.uses_imm   = 1'b1;
+      dbuf_ctl_new.rs1        = zcb_rs1_c;
+      dbuf_ctl_new.rs2        = zcb_rsd_c;
+      dbuf_ctl_new.rd         = 5'd0;
+      dbuf_ctl_new.reg_write  = 1'b0;
+      dbuf_ctl_new.mem_kind   = mosaic_pkg::MEM_STORE;
+      dbuf_ctl_new.mem_size   = zcb_size_c;
+      dbuf_ctl_new.uses_alu   = 1'b1;
+      dbuf_ctl_new.alu_op     = mosaic_pkg::ALU_ADD;
+      dbuf_ctl_new.imm        = zcb_off_c;
+    end else if (zcb_arith_legal_c) begin
+      // c.zext.b / c.sext.b / c.zext.h / c.sext.h / c.zext.w / c.not (I-093):
+      // a register-to-register ALU uop whose source and destination are the
+      // same primed register (x8..x15), so rd'/rs1' is one field. Every
+      // operation is one this machine already has: andi for c.zext.b, Zbb's
+      // sext.b/zext.h/sext.h, Zba's add.uw with a zero addend for c.zext.w, and
+      // xori with -1 for c.not. The reserved code points never enter this arm,
+      // so they stay fully illegal rather than half-decoded.
+      dbuf_ctl_new.valid      = 1'b1;
+      dbuf_ctl_new.illegal    = 1'b0;
+      dbuf_ctl_new.uses_alu   = 1'b1;
+      dbuf_ctl_new.alu_op     = zcb_alu_c;
+      dbuf_ctl_new.uses_rs1   = 1'b1;
+      dbuf_ctl_new.uses_rs2   = 1'b0;
+      dbuf_ctl_new.uses_imm   = zcb_imm_c;
+      dbuf_ctl_new.rs1        = {2'b01, fetch_out_bits[9:7]};
+      dbuf_ctl_new.rs2        = 5'd0;
+      dbuf_ctl_new.rd         = {2'b01, fetch_out_bits[9:7]};
+      dbuf_ctl_new.reg_write  = 1'b1;
+      dbuf_ctl_new.imm        = zcb_immval_c;
+    end else if (zcb_mul_c) begin
+      // c.mul (I-093): the M extension's multiply, with rsd' as both the first
+      // source and the destination and rs2' as the second source. It is the
+      // ordinary MUL macro, so the existing muldiv unit executes it; no second
+      // multiplier is introduced.
+`ifdef MOSAIC_CORE_MUTANT_ZCB_MUL_ADD
+      // NEGATIVE CONTROL (I-093): c.mul is executed as an add, so the product
+      // is the sum of the operands. CASE=core.zcb_program's c.mul names the
+      // check it breaks.
+      dbuf_ctl_new.uses_alu   = 1'b1;
+      dbuf_ctl_new.alu_op     = mosaic_pkg::ALU_ADD;
+`else
+      dbuf_ctl_new.is_muldiv  = 1'b1;
+      dbuf_ctl_new.md_op      = mosaic_pkg::MD_MUL;
+      dbuf_ctl_new.md_signed  = 1'b1;
+      dbuf_ctl_new.md_w       = 1'b0;
+`endif
+      dbuf_ctl_new.valid      = 1'b1;
+      dbuf_ctl_new.illegal    = 1'b0;
+      dbuf_ctl_new.uses_rs1   = 1'b1;
+      dbuf_ctl_new.uses_rs2   = 1'b1;
+      dbuf_ctl_new.uses_imm   = 1'b0;
+      dbuf_ctl_new.rs1        = {2'b01, fetch_out_bits[9:7]};
+      dbuf_ctl_new.rs2        = {2'b01, fetch_out_bits[4:2]};
+      dbuf_ctl_new.rd         = {2'b01, fetch_out_bits[9:7]};
+      dbuf_ctl_new.reg_write  = 1'b1;
+      dbuf_ctl_new.imm        = 64'd0;
     end else if (b_legal_c) begin
       // B (Zba/Zbb/Zbs), I-093. A normal ALU uop. The reserved encodings on the
       // three opcodes never enter this arm, so they stay fully illegal rather

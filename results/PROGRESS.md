@@ -3875,3 +3875,45 @@ The audit found two schema entries that did not describe reality. Both are fixed
   discovered — the audit found it by grepping, which is not how the next reader should have to find it.
 
 `check_profile --all` and `gen_manifest` still pass after both edits.
+
+---
+
+## 2026-10-02 — Zcb delivered: I-093's scalar set is complete
+
+Twelve instructions — `c.lbu`, `c.lhu`, `c.lh`, `c.sb`, `c.sh`, `c.zext.b`, `c.sext.b`, `c.zext.h`,
+`c.sext.h`, `c.zext.w`, `c.not`, `c.mul` — implemented in the compressed decode overlay, with a case and
+**six controls observed to exit 1**. This closes the last group of I-093's scalar set: B, the
+hints, Zimop, Zcmop, Zawrs, Zicond and Zcb are all in.
+
+**The field trap was real and was found.** `c.lbu` and `c.sb` take their two immediate bits
+**reversed** relative to the obvious `c[6:5]` slice — the spec says `uimm[1]=encoding[5], uimm[0]=encoding[6]`,
+and LLVM's `RISCVInstrInfoZc.td` agrees (`Inst{6-5}=imm{0,1}`). A decoder written from the plain slice
+would have loaded from the wrong address while looking entirely reasonable. Two further subtleties are
+recorded: `c.lh`/`c.lhu` are selected by `encoding[6]` (sign vs zero extension), and **`c.sh` with
+`encoding[6]=1` is reserved — there is no `c.sw`**.
+
+**The encoding sources are worth noting for what one of them could not do.** The ratified Zcb text and
+`riscv-opcodes` (`rv_zcb`/`rv64_zcb` plus `arg_lut.csv`) were the primary sources, cross-checked against
+LLVM's instruction table. **binutils could not be used as an encoder**: `riscv64-elf-as` recognises the
+`zcb` extension name but does not implement the encodings — every `c.*` Zcb form is rejected. That is a
+tool limitation worth writing down, because "the assembler accepted it" is normally the cross-check, and
+here it would have been silently unavailable.
+
+**Every instruction reuses an existing path rather than adding semantics**, and the mapping is recorded:
+`c.zext.b`→`andi 0xff`, `c.sext.b`/`c.zext.h`/`c.sext.h`→the existing Zbb operations,
+`c.zext.w`→`add.uw` with a zero addend, `c.not`→`xori -1`, `c.mul`→the ordinary MUL macro, and the
+loads/stores→the ordinary memory control word. **No new ALU codes were needed** — codes 50–63 stay
+reserved, and the test that drives the unassigned range still holds.
+
+**Two encodings had to be *reclassified* rather than re-pinned**: `0x8000` and `0x9C41` were in
+`tb_core_compressed.cpp`'s reserved list and are now `c.lbu` and `c.mul`, so the list moved to `0x9000` and
+`0x9C79` with comments. That is the correct handling of a genuine status change — the difference between
+this and re-pinning a stale expectation is whether the encoding's meaning actually changed, and here it did.
+
+| what I ran | observed |
+|---|---|
+| `rm -rf build/p1/unit/core.zcb_program && run_unit.py --profile p1 --case core.zcb_program` | **PASS**, `retires=36 cycles=121 reserved_phases=6` |
+| `rm -rf build/p1/unit/compressed.cross_boundary && run_unit.py --profile p1 --case compressed.cross_boundary` | **PASS** — the reclassified reserved list is correct |
+| `tools/run_zcb_controls.py --profile p1` | **all 6 mutants** mutate the binary, exit 1 and name their check, including `quad1-f3-100-unary-c4-2-110 (reserved) is refused as an illegal decode` |
+
+Advertisable set unchanged: Zcb stays unadvertised until its verification package is delivered.

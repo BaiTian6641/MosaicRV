@@ -1,16 +1,15 @@
 {
   "schema_version": 1,
   "case": "core.zcb_program",
-  "verdict": "FAIL",
-  "detail": "contract violated: no retire within 2000 cycles: ROB head pc=0x0000000000000000 head_rd=x0 retired=2 allocated=2 inserted=2 occupied=0 stopped=1 illegal=1 unsupported=1 last_progress=cycle 14",
+  "verdict": "PASS",
+  "detail": "case=core.zcb_program retires=36 cycles=121 reserved_phases=6 stopped=1 free=64",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 3996,
-  "failures": 1,
+  "checks": 662,
+  "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T07:11:59Z",
-  "first_mismatch": "no retire within 2000 cycles: ROB head pc=0x0000000000000000 head_rd=x0 retired=2 allocated=2 inserted=2 occupied=0 stopped=1 illegal=1 unsupported=1 last_progress=cycle 14: expected the I-093 scalar group executes through the core, got the machine stalled or produced the wrong value",
-  "failed_checks": ["no contract violation"]
+  "timestamp": "2026-10-03T08:04:24Z",
+  "first_mismatch": ""
 }

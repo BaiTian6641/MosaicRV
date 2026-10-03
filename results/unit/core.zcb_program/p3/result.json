@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "core.zcb_program",
+  "verdict": "PASS",
+  "detail": "case=core.zcb_program retires=36 cycles=118 reserved_phases=6 stopped=1 free=64",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 656,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T08:01:45Z",
+  "first_mismatch": ""
+}

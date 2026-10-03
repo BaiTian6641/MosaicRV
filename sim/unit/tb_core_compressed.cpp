@@ -1354,10 +1354,16 @@ const ReservedCase kReserved[] = {
     {"c-lwsp-rd0", 0x4002u, "c.lwsp with rd == x0"},
     {"c-ldsp-rd0", 0x6002u, "c.ldsp with rd == x0"},
     {"c-jr-rs1-0", 0x8002u, "c.jr with rs1 == x0"},
-    {"quad0-f3-100", 0x8000u, "quadrant 0, funct3 == 100 (reserved)"},
-    {"quad1-f3-100-11", 0x9C41u,
-     "quadrant 1, funct3 == 100, the RV64 marker set and bits[6:5] == 10: the "
-     "reserved sub-case of the c.subw/c.addw group"},
+    {"quad0-f3-100-100", 0x9000u,
+     "quadrant 0, funct3 == 100, c[12:10] == 100: no Zcb load/store form. I-093 "
+     "added c.lbu/c.lhu/c.lh/c.sb/c.sh to this group, so the old "
+     "quad0-f3-100 value (0x8000) is now c.lbu and this code point is the "
+     "reserved one"},
+    {"quad1-f3-100-unary-110", 0x9C79u,
+     "quadrant 1, funct3 == 100, c[12:10] == 111, c[6:5] == 11, c[4:2] == 110: "
+     "the unary group's reserved code point. I-093 added the six unary forms "
+     "here, so the old quad1-f3-100-11 value (0x9C41, c[6:5] == 10) is now "
+     "c.mul and 110/111 are the reserved code points"},
 };
 
 }  // namespace
