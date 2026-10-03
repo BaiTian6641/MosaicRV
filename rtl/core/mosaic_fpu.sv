@@ -1284,6 +1284,589 @@ module mosaic_fpu (
     end
   endfunction
 
+  // ==========================================================================
+  // Zfhmin: the half-precision format (I-093)
+  // ==========================================================================
+  //
+  // A half value is 1 sign, 5 exponent (bias 15), 10 fraction. In a register it
+  // is NaN-boxed: bits 63:16 are all ones and bits 15:0 hold the value (Zfh,
+  // "NaN Boxing of Narrower Values"). The Zfhmin slice needs the format only
+  // for the four conversions; the load/store and the two moves are bit-level
+  // transfers handled outside this datapath or by the two move functions below.
+  //
+  // `fp_unpack_h` produces the *same* normalized (exponent, significand) record
+  // as `fp_unpack`, so half -> single/double can be handed to the existing
+  // `fp_round_pack` (the conversion is exact, so that call never rounds).
+  // `fp_round_pack_h` is the half-format instance of the same single rounding
+  // step `fp_round_pack` implements; the two are deliberately parallel, and the
+  // round-to-nearest-ties-to-even / tininess / overflow rules are the same, so a
+  // change to one is a change to both.
+  function automatic fp_unpack_t fp_unpack_h(input logic [63:0] bits);
+    fp_unpack_t r;
+    logic [4:0]  exp_raw;
+    logic [9:0]  frac;
+    logic [5:0]  pos;
+    logic        found;
+    logic [63:0] tmp;
+    begin
+      exp_raw = bits[14:10];
+      frac    = bits[9:0];
+      r.sign    = bits[15];
+      r.is_zero = 1'b0;
+      r.is_sub  = 1'b0;
+      r.is_inf  = 1'b0;
+      r.is_nan  = 1'b0;
+      r.is_snan = 1'b0;
+      r.exp     = 14'sd0;
+      r.mant    = 64'd0;
+      if (exp_raw == 5'd0) begin
+        if (frac == 10'd0) begin
+          r.is_zero = 1'b1;
+          r.exp     = -14'sd4096;
+        end else begin
+          r.is_sub = 1'b1;
+          pos   = 6'd0;
+          found = 1'b0;
+          for (int i = 9; i >= 0; i--) begin
+            if (!found && frac[i]) begin
+              pos   = 6'(i);
+              found = 1'b1;
+            end
+          end
+          tmp    = {54'd0, frac};
+          r.mant = tmp << (7'd63 - {1'b0, pos});
+          r.exp  = (14'sd1 - 14'sd15) + $signed({8'b0, pos}) - 14'sd10;
+        end
+      end else if (exp_raw == 5'd31) begin
+        r.is_inf  = (frac == 10'd0);
+        r.is_nan  = (frac != 10'd0);
+        r.is_snan = (frac != 10'd0) && !frac[9];
+        r.mant    = {54'd0, frac};
+      end else begin
+        tmp    = {54'd0, frac};
+        r.mant = 64'h8000_0000_0000_0000 | (tmp << (7'd63 - 7'd10));
+        r.exp  = $signed({9'b000000000, exp_raw}) - 14'sd15;
+      end
+      return r;
+    end
+  endfunction
+
+  function automatic logic [63:0] fp_inf_h(input logic sign);
+    fp_inf_h = {48'd0, sign, 5'h1F, 10'd0};
+  endfunction
+
+  function automatic logic [63:0] fp_zero_h(input logic sign);
+    fp_zero_h = {48'd0, sign, 15'd0};
+  endfunction
+
+  function automatic logic [63:0] fp_max_h(input logic sign);
+    fp_max_h = {48'd0, sign, 5'h1E, 10'h3FF};
+  endfunction
+
+  // The half-format rounding step: identical in structure to fp_round_pack,
+  // with fw = 10, bias = 15 and max = 31.
+  function automatic fp_round_t fp_round_pack_h(input logic               sign,
+                                                input logic signed [13:0] exp,
+                                                input logic [65:0]        sig,
+                                                input logic               sticky,
+                                                input logic [2:0]         rm);
+    fp_round_t r;
+    localparam logic [5:0] FPU_H_FW = 6'd10;
+    logic signed [15:0] bias_s, exp_s, emin_s, e_eff_s, drop_s, exp_field_s;
+    logic signed [15:0] max_s;
+    logic [15:0]        drop16;
+    logic [6:0]         dsh7;
+    logic [6:0]         hidx;
+    logic [65:0]        q;
+    logic               g, rb, sb, inexact, inc, carry;
+    logic [66:0]        sum;
+    logic [9:0]         frac;
+    logic [2:0]         rm_eff;
+    begin
+`ifdef MOSAIC_FPU_MUTANT_CVT_H_ALWAYS_RNE
+      // MUTANT (control for CASE=core.zfhmin_program): the narrowing half
+      // conversion ignores the instruction's rm field and always rounds to
+      // nearest-ties-to-even, so an RUP/RDN/RTZ vector is answered with the
+      // nearest result.
+      rm_eff = mosaic_pkg::FP_RM_RNE;
+`else
+      rm_eff = rm;
+`endif
+      bias_s    = 16'sd15;
+      exp_s     = fp_sext14(exp);
+      emin_s    = 16'sd1 - bias_s;
+      max_s     = 16'sd31;
+      e_eff_s   = (exp_s < emin_s) ? emin_s : exp_s;
+      drop_s    = (e_eff_s - exp_s) + (16'sd64 - $signed({10'b0, FPU_H_FW}));
+      hidx      = {1'b0, FPU_H_FW};
+
+      if (drop_s >= 16'sd66) begin
+        q  = 66'd0;
+        g  = 1'b0;
+        rb = 1'b0;
+        sb = (|sig) | sticky;
+      end else if (drop_s >= 16'sd3) begin
+        drop16 = drop_s[15:0];
+        dsh7   = drop16[6:0];
+        q      = sig >> dsh7;
+        g      = sig[dsh7 - 7'd1];
+        rb     = sig[dsh7 - 7'd2];
+        sb     = (|(sig & ((66'd1 << (dsh7 - 7'd2)) - 66'd1))) | sticky;
+      end else if (drop_s == 16'sd2) begin
+        q  = sig >> 6'd2;
+        g  = sig[1];
+        rb = sig[0];
+        sb = sticky;
+      end else if (drop_s == 16'sd1) begin
+        q  = sig >> 6'd1;
+        g  = sig[0];
+        rb = 1'b0;
+        sb = sticky;
+      end else begin
+        q  = sig;
+        g  = 1'b0;
+        rb = 1'b0;
+        sb = sticky;
+      end
+
+      inexact = g | rb | sb;
+      unique case (rm_eff)
+        mosaic_pkg::FP_RM_RNE: inc = MutTieAway ? g : (g & (rb | sb | q[0]));
+        mosaic_pkg::FP_RM_RTZ: inc = 1'b0;
+        mosaic_pkg::FP_RM_RDN: inc = (sign == 1'b1) & inexact;
+        mosaic_pkg::FP_RM_RUP: inc = (sign == 1'b0) & inexact;
+        mosaic_pkg::FP_RM_RMM: inc = g;
+        default:               inc = MutTieAway ? g : (g & (rb | sb | q[0]));
+      endcase
+
+      sum   = {1'b0, q} + {66'd0, inc};
+      carry = sum[hidx + 7'd1];
+      frac  = sum[9:0];
+
+      if (carry) begin
+        exp_field_s = e_eff_s - emin_s + 16'sd2;
+      end else if (sum[hidx]) begin
+        exp_field_s = e_eff_s - emin_s + 16'sd1;
+      end else begin
+        exp_field_s = 16'sd0;
+      end
+
+      if (exp_field_s >= max_s) begin
+        r.of = 1'b1;
+        r.nx = 1'b1;
+        r.uf = 1'b0;
+        if ((rm_eff == mosaic_pkg::FP_RM_RTZ) ||
+            ((rm_eff == mosaic_pkg::FP_RM_RUP) && (sign == 1'b1)) ||
+            ((rm_eff == mosaic_pkg::FP_RM_RDN) && (sign == 1'b0))) begin
+          r.bits = fp_max_h(sign);
+        end else begin
+          r.bits = fp_inf_h(sign);
+        end
+      end else begin
+        r.of = 1'b0;
+        r.nx = MutDropNx ? 1'b0 : inexact;
+        r.uf = (exp_s < emin_s) & inexact;
+        if (MutFlushSub && (exp_field_s == 16'sd0) && inexact) begin
+          r.bits = fp_zero_h(sign);
+        end else begin
+          r.bits = {48'd0, sign, exp_field_s[4:0], frac};
+        end
+      end
+      return r;
+    end
+  endfunction
+
+  // half -> single/double. Exact: a half significand is ten bits and every
+  // single/double exponent range covers a half exponent.
+  function automatic fp_result_t fp_cvt_h_to_fmt(input logic [63:0] a_bits,
+                                                 input logic        dst_fmt,
+                                                 input logic [2:0]  rm);
+    fp_result_t r;
+    fp_unpack_t ua;
+    fp_round_t  rnd;
+    logic [65:0] sig;
+    begin
+      ua = fp_unpack_h(a_bits);
+      r.bits = 64'd0; r.nv = 1'b0; r.dz = 1'b0;
+      r.of = 1'b0; r.uf = 1'b0; r.nx = 1'b0;
+      if (ua.is_nan) begin
+        r.nv   = ua.is_snan;
+        r.bits = fp_canon_nan(dst_fmt);
+      end else if (ua.is_inf) begin
+        r.bits = fp_inf_bits(ua.sign, dst_fmt);
+      end else if (ua.is_zero) begin
+        r.bits = fp_zero_bits(ua.sign, dst_fmt);
+      end else begin
+        sig = {1'b0, ua.mant, 1'b0};
+        rnd = fp_round_pack(ua.sign, ua.exp, sig, 1'b0, dst_fmt, rm);
+        r.bits = rnd.bits;
+        r.of   = rnd.of;
+        r.uf   = rnd.uf;
+        r.nx   = rnd.nx;
+      end
+      return r;
+    end
+  endfunction
+
+  // single/double -> half. Rounds once, in the half format.
+  function automatic fp_result_t fp_cvt_fmt_to_h(input logic [63:0] a_bits,
+                                                 input logic        src_fmt,
+                                                 input logic [2:0]  rm);
+    fp_result_t r;
+    fp_unpack_t ua;
+    fp_round_t  rnd;
+    logic [65:0] sig;
+    begin
+      ua = fp_unpack(a_bits, src_fmt);
+      r.bits = 64'd0; r.nv = 1'b0; r.dz = 1'b0;
+      r.of = 1'b0; r.uf = 1'b0; r.nx = 1'b0;
+      if (ua.is_nan) begin
+        r.nv   = ua.is_snan;
+        r.bits = {48'd0, 16'h7E00};
+      end else if (ua.is_inf) begin
+        r.bits = fp_inf_h(ua.sign);
+      end else if (ua.is_zero) begin
+        r.bits = fp_zero_h(ua.sign);
+      end else begin
+        sig = {1'b0, ua.mant, 1'b0};
+        rnd = fp_round_pack_h(ua.sign, ua.exp, sig, 1'b0, rm);
+        r.bits = rnd.bits;
+        r.of   = rnd.of;
+        r.uf   = rnd.uf;
+        r.nx   = rnd.nx;
+      end
+      return r;
+    end
+  endfunction
+
+  // fmv.x.h: the low 16 bits, sign-extended into XLEN.
+  function automatic fp_result_t fp_move_x_h(input logic [63:0] a_bits);
+    fp_result_t r;
+    begin
+      r.bits = 64'd0; r.nv = 1'b0; r.dz = 1'b0;
+      r.of = 1'b0; r.uf = 1'b0; r.nx = 1'b0;
+`ifdef MOSAIC_FPU_MUTANT_FMV_X_H_NOEXT
+      // MUTANT (control for CASE=core.zfhmin_program): fmv.x.h zero-extends
+      // instead of sign-extending, so a negative half loses its sign.
+      r.bits = {48'd0, a_bits[15:0]};
+`else
+      r.bits = {{48{a_bits[15]}}, a_bits[15:0]};
+`endif
+      return r;
+    end
+  endfunction
+
+  // fmv.h.x: the low 16 bits of the integer source. The result is NaN-boxed by
+  // the consumer, so the upper bits are zero here.
+  function automatic fp_result_t fp_move_h_x(input logic [63:0] a_bits);
+    fp_result_t r;
+    begin
+      r.bits = {48'd0, a_bits[15:0]};
+      r.nv = 1'b0; r.dz = 1'b0; r.of = 1'b0; r.uf = 1'b0; r.nx = 1'b0;
+      return r;
+    end
+  endfunction
+
+  // ==========================================================================
+  // Zfa: the scalar additions (I-093)
+  // ==========================================================================
+
+  // fli.s / fli.d. The 32 constants are the ratified Zfa Table 37 (FLI.S), with
+  // entry 1 replaced by the double minimum positive normal for FLI.D (Zfa
+  // §23.1) and entries 30/31 by +inf / canonical NaN in each format. FLI never
+  // sets a flag.
+  function automatic fp_result_t fp_fli(input logic [4:0] imm,
+                                        input logic       fmt);
+    fp_result_t r;
+    logic [63:0] v;
+    begin
+      v = 64'd0;
+      if (fmt) begin
+        unique case (imm)
+          5'd0:  v = 64'h0000_0000_BF80_0000;   // -1.0
+          5'd1:  v = 64'h0000_0000_0080_0000;   // min positive normal
+          5'd2:  v = 64'h0000_0000_3780_0000;   // 2^-16
+          5'd3:  v = 64'h0000_0000_3800_0000;   // 2^-15
+          5'd4:  v = 64'h0000_0000_3B80_0000;   // 2^-8
+          5'd5:  v = 64'h0000_0000_3C00_0000;   // 2^-7
+          5'd6:  v = 64'h0000_0000_3D80_0000;   // 0.0625
+          5'd7:  v = 64'h0000_0000_3E00_0000;   // 0.125
+          5'd8:  v = 64'h0000_0000_3E80_0000;   // 0.25
+`ifdef MOSAIC_FPU_MUTANT_FLI_WRONG
+          // MUTANT (control for CASE=core.zfa_program): entry 9 is the wrong
+          // constant (0.375 for 0.3125), so a directed fli.s imm=9 check fails.
+          5'd9:  v = 64'h0000_0000_3EC0_0000;
+`else
+          5'd9:  v = 64'h0000_0000_3EA0_0000;   // 0.3125
+`endif
+          5'd10: v = 64'h0000_0000_3EC0_0000;   // 0.375
+          5'd11: v = 64'h0000_0000_3EE0_0000;   // 0.4375
+          5'd12: v = 64'h0000_0000_3F00_0000;   // 0.5
+          5'd13: v = 64'h0000_0000_3F20_0000;   // 0.625
+          5'd14: v = 64'h0000_0000_3F40_0000;   // 0.75
+          5'd15: v = 64'h0000_0000_3F60_0000;   // 0.875
+          5'd16: v = 64'h0000_0000_3F80_0000;   // 1.0
+          5'd17: v = 64'h0000_0000_3FA0_0000;   // 1.25
+          5'd18: v = 64'h0000_0000_3FC0_0000;   // 1.5
+          5'd19: v = 64'h0000_0000_3FE0_0000;   // 1.75
+          5'd20: v = 64'h0000_0000_4000_0000;   // 2.0
+          5'd21: v = 64'h0000_0000_4020_0000;   // 2.5
+          5'd22: v = 64'h0000_0000_4040_0000;   // 3.0
+          5'd23: v = 64'h0000_0000_4080_0000;   // 4.0
+          5'd24: v = 64'h0000_0000_4100_0000;   // 8.0
+          5'd25: v = 64'h0000_0000_4180_0000;   // 16.0
+          5'd26: v = 64'h0000_0000_4300_0000;   // 128.0
+          5'd27: v = 64'h0000_0000_4380_0000;   // 256.0
+          5'd28: v = 64'h0000_0000_4700_0000;   // 2^15
+          5'd29: v = 64'h0000_0000_4780_0000;   // 2^16
+          5'd30: v = 64'h0000_0000_7F80_0000;   // +inf
+          5'd31: v = 64'h0000_0000_7FC0_0000;   // canonical NaN
+          default: ;
+        endcase
+      end else begin
+        unique case (imm)
+          5'd0:  v = 64'hBFF0_0000_0000_0000;   // -1.0
+          5'd1:  v = 64'h0010_0000_0000_0000;   // min positive normal
+          5'd2:  v = 64'h3EF0_0000_0000_0000;   // 2^-16
+          5'd3:  v = 64'h3F00_0000_0000_0000;   // 2^-15
+          5'd4:  v = 64'h3F70_0000_0000_0000;   // 2^-8
+          5'd5:  v = 64'h3F80_0000_0000_0000;   // 2^-7
+          5'd6:  v = 64'h3FB0_0000_0000_0000;   // 0.0625
+          5'd7:  v = 64'h3FC0_0000_0000_0000;   // 0.125
+          5'd8:  v = 64'h3FD0_0000_0000_0000;   // 0.25
+          5'd9:  v = 64'h3FD4_0000_0000_0000;   // 0.3125
+          5'd10: v = 64'h3FD8_0000_0000_0000;   // 0.375
+          5'd11: v = 64'h3FDC_0000_0000_0000;   // 0.4375
+          5'd12: v = 64'h3FE0_0000_0000_0000;   // 0.5
+          5'd13: v = 64'h3FE4_0000_0000_0000;   // 0.625
+          5'd14: v = 64'h3FE8_0000_0000_0000;   // 0.75
+          5'd15: v = 64'h3FEC_0000_0000_0000;   // 0.875
+          5'd16: v = 64'h3FF0_0000_0000_0000;   // 1.0
+          5'd17: v = 64'h3FF4_0000_0000_0000;   // 1.25
+          5'd18: v = 64'h3FF8_0000_0000_0000;   // 1.5
+          5'd19: v = 64'h3FFC_0000_0000_0000;   // 1.75
+          5'd20: v = 64'h4000_0000_0000_0000;   // 2.0
+          5'd21: v = 64'h4004_0000_0000_0000;   // 2.5
+          5'd22: v = 64'h4008_0000_0000_0000;   // 3.0
+          5'd23: v = 64'h4010_0000_0000_0000;   // 4.0
+          5'd24: v = 64'h4020_0000_0000_0000;   // 8.0
+          5'd25: v = 64'h4030_0000_0000_0000;   // 16.0
+          5'd26: v = 64'h4060_0000_0000_0000;   // 128.0
+          5'd27: v = 64'h4070_0000_0000_0000;   // 256.0
+          5'd28: v = 64'h40E0_0000_0000_0000;   // 2^15
+          5'd29: v = 64'h40F0_0000_0000_0000;   // 2^16
+          5'd30: v = 64'h7FF0_0000_0000_0000;   // +inf
+          5'd31: v = 64'h7FF8_0000_0000_0000;   // canonical NaN
+          default: ;
+        endcase
+      end
+      r.bits = v; r.nv = 1'b0; r.dz = 1'b0;
+      r.of = 1'b0; r.uf = 1'b0; r.nx = 1'b0;
+      return r;
+    end
+  endfunction
+
+  // fminm.s/d, fmaxm.s/d: IEEE 754-2019 minimumNumber/maximumNumber. Defined
+  // like fmin/fmax except that if *either* input is NaN the result is the
+  // canonical NaN (Zfa §23.2). The zero-sign rule is the same as fmin/fmax's
+  // (min of +0/-0 is -0, max is +0), so the non-NaN path is the existing
+  // fp_minmax.
+  function automatic fp_result_t fp_minmax_m(input logic [63:0] a_bits,
+                                             input logic [63:0] b_bits,
+                                             input logic        fmt,
+                                             input logic        is_min);
+    fp_result_t r;
+    fp_unpack_t ua, ub;
+    begin
+      ua = fp_unpack(a_bits, fmt);
+      ub = fp_unpack(b_bits, fmt);
+`ifdef MOSAIC_FPU_MUTANT_FMINM_NAN
+      // MUTANT (control for CASE=core.zfa_program): fminm/fmaxm return the
+      // non-NaN operand when one input is NaN, exactly like fmin/fmax, instead
+      // of the canonical NaN.
+      r = fp_minmax(a_bits, b_bits, fmt, is_min);
+`else
+      if (ua.is_nan || ub.is_nan) begin
+        r.bits = fp_canon_nan(fmt);
+        r.nv   = ua.is_snan | ub.is_snan;
+        r.dz   = 1'b0; r.of = 1'b0; r.uf = 1'b0; r.nx = 1'b0;
+      end else if (ua.is_zero && ub.is_zero) begin
+`ifdef MOSAIC_FPU_MUTANT_MINM_ZERO_SIGN
+        // MUTANT (control for CASE=core.zfa_program): the signed-zero rule is
+        // swapped, so fminm(+0,-0) returns +0 and fmaxm returns -0.
+        r.bits = fp_zero_bits(is_min ? (ua.sign & ub.sign) : (ua.sign | ub.sign),
+                              fmt);
+`else
+        r.bits = fp_zero_bits(is_min ? (ua.sign | ub.sign) : (ua.sign & ub.sign),
+                              fmt);
+`endif
+        r.nv = 1'b0; r.dz = 1'b0; r.of = 1'b0; r.uf = 1'b0; r.nx = 1'b0;
+      end else begin
+        r = fp_minmax(a_bits, b_bits, fmt, is_min);
+      end
+`endif
+      return r;
+    end
+  endfunction
+
+  // fleq.s/d, fltq.s/d: the quiet comparisons. Defined like fle/flt except that
+  // a *quiet* NaN input does not raise NV (Zfa §23.6); a signalling NaN still
+  // does, and any NaN operand still gives a zero result. This is the one place
+  // where "quiet" is a property of the instruction rather than of the operand.
+  function automatic fp_result_t fp_compare_quiet(input logic [63:0] a_bits,
+                                                  input logic [63:0] b_bits,
+                                                  input logic        fmt,
+                                                  input logic [1:0]  kind);
+    fp_result_t r;
+    fp_unpack_t ua, ub;
+    logic lt, eq;
+    begin
+      ua = fp_unpack(a_bits, fmt);
+      ub = fp_unpack(b_bits, fmt);
+      r.bits = 64'd0; r.nv = 1'b0; r.dz = 1'b0;
+      r.of = 1'b0; r.uf = 1'b0; r.nx = 1'b0;
+      if (ua.is_nan || ub.is_nan) begin
+`ifdef MOSAIC_FPU_MUTANT_FLEQ_SIGNALLING
+        // MUTANT (control for CASE=core.zfa_program): fleq/fltq raise NV for
+        // *any* NaN operand, the way fle/flt do, instead of only for a
+        // signalling NaN.
+        r.nv = 1'b1;
+`else
+        r.nv = ua.is_snan | ub.is_snan;
+`endif
+        r.bits = 64'd0;
+      end else begin
+        lt = fp_lt(ua, ub);
+        eq = fp_eq_val(ua, ub);
+        r.bits = (kind == 2'd1) ? {63'd0, lt} : {63'd0, lt | eq};
+      end
+      return r;
+    end
+  endfunction
+
+  // fround.s/d, froundnx.s/d: round to an integral value in the same format,
+  // using the instruction's rm field. Zero and infinite inputs are copied
+  // unmodified; a signalling NaN sets NV and returns the canonical NaN. Only
+  // froundnx sets NX, and only when the input differed from the rounded result
+  // (Zfa §23.3). The rounded integer is exact (its magnitude is below 2^(fw+1)
+  // whenever rounding happens), so it is re-encoded through fp_cvt_if.
+  function automatic fp_result_t fp_round_int(input logic [63:0] a_bits,
+                                              input logic        fmt,
+                                              input logic [2:0]  rm,
+                                              input logic        nx_enable);
+    fp_result_t r;
+    fp_result_t cvt;
+    fp_unpack_t ua;
+    logic [5:0]         fw;
+    logic signed [15:0] exp_s, sh16;
+    logic [63:0]        m, ipart, ip;
+    logic [5:0]         shift;
+    logic               g, rb, sb, inexact, inc;
+    begin
+      ua = fp_unpack(a_bits, fmt);
+      r.bits = 64'd0; r.nv = 1'b0; r.dz = 1'b0;
+      r.of = 1'b0; r.uf = 1'b0; r.nx = 1'b0;
+      if (ua.is_nan) begin
+        r.nv   = ua.is_snan;
+        r.bits = fp_canon_nan(fmt);
+      end else if (ua.is_zero) begin
+        r.bits = fp_zero_bits(ua.sign, fmt);
+      end else if (ua.is_inf) begin
+        r.bits = fp_inf_bits(ua.sign, fmt);
+      end else begin
+        fw    = fmt ? 6'd23 : 6'd52;
+        exp_s = fp_sext14(ua.exp);
+        m     = ua.mant >> (6'd63 - fw);
+        if (exp_s >= $signed({10'b0, fw})) begin
+          // Already an integer: copied unmodified, no NX.
+          r.bits = fmt ? {32'd0, a_bits[31:0]} : a_bits;
+        end else begin
+          sh16 = $signed({10'b0, fw}) - exp_s;
+          if (sh16 >= 16'sd64) begin
+            ipart = 64'd0;
+            g = 1'b0; rb = 1'b0; sb = 1'b1;
+          end else begin
+            shift = sh16[5:0];
+            ipart = m >> shift;
+            if (shift == 6'd1) begin
+              g = m[0]; rb = 1'b0; sb = 1'b0;
+            end else begin
+              g  = m[shift - 6'd1];
+              rb = m[shift - 6'd2];
+              sb = |(m & ((64'd1 << (shift - 6'd2)) - 64'd1));
+            end
+          end
+          inexact = g | rb | sb;
+          unique case (rm)
+            mosaic_pkg::FP_RM_RNE: inc = g & (rb | sb | ipart[0]);
+            mosaic_pkg::FP_RM_RTZ: inc = 1'b0;
+            mosaic_pkg::FP_RM_RDN: inc = (ua.sign == 1'b1) & inexact;
+            mosaic_pkg::FP_RM_RUP: inc = (ua.sign == 1'b0) & inexact;
+            mosaic_pkg::FP_RM_RMM: inc = g;
+            default:               inc = g & (rb | sb | ipart[0]);
+          endcase
+          ip  = ipart + {63'd0, inc};
+          cvt = fp_cvt_if(ip, fmt, mosaic_pkg::FP_RM_RNE, 1'b1, 1'b1);
+          r.bits = fp_with_sign(cvt.bits, ua.sign, fmt);
+`ifdef MOSAIC_FPU_MUTANT_ROUND_NX
+          // MUTANT (control for CASE=core.zfa_program): fround sets NX whenever
+          // the input was inexact, exactly like froundnx.
+          r.nx = inexact;
+`else
+          r.nx = nx_enable & inexact;
+`endif
+        end
+      end
+      return r;
+    end
+  endfunction
+
+  // fcvtmod.w.d: convert a double to a signed 32-bit integer, rounding toward
+  // zero, and take bits 31:0 of the *unbounded* two's complement result,
+  // sign-extended to XLEN. NaN and infinity become zero. The flags are the ones
+  // fcvt.w.d would raise for the same operand (Zfa §23.4) -- NV for NaN,
+  // infinity or an out-of-range value, NX for an in-range inexact one -- so they
+  // come from the existing fcvt.w.d path with RTZ; only the delivered value
+  // differs (no saturation).
+  function automatic fp_result_t fp_cvtmod_w_d(input logic [63:0] a_bits);
+    fp_result_t r;
+    fp_result_t ref_res;
+    fp_unpack_t ua;
+    logic signed [15:0] exp_s;
+    logic [63:0] m, low32;
+    logic [5:0]  sh;
+    begin
+      ua  = fp_unpack(a_bits, 1'b0);
+      ref_res = fp_cvt_fi(a_bits, 1'b0, mosaic_pkg::FP_RM_RTZ, 1'b0, 1'b1);
+      r.bits = 64'd0;
+      r.nv = ref_res.nv; r.dz = 1'b0; r.of = 1'b0; r.uf = 1'b0; r.nx = ref_res.nx;
+`ifdef MOSAIC_FPU_MUTANT_CVTMOD_SATURATE
+      // MUTANT (control for CASE=core.zfa_program): fcvtmod.w.d saturates like
+      // fcvt.w.d instead of taking the low 32 bits of the unbounded result.
+      r.bits = ref_res.bits;
+`else
+      if (ua.is_nan || ua.is_inf || ua.is_zero) begin
+        r.bits = 64'd0;
+      end else begin
+        exp_s = fp_sext14(ua.exp);
+        m     = ua.mant >> (6'd63 - 6'd52);
+        if (exp_s >= 16'sd52) begin
+          sh    = 6'((exp_s - 16'sd52) & 16'sd63);
+          low32 = m << sh;
+        end else if (exp_s >= 16'sd0) begin
+          sh    = 6'(16'sd52 - exp_s);
+          low32 = m >> sh;
+        end else begin
+          low32 = 64'd0;
+        end
+        if (ua.sign) low32 = (~low32) + 64'd1;
+        r.bits = {{32{low32[31]}}, low32[31:0]};
+      end
+`endif
+      return r;
+    end
+  endfunction
+
   // The declared marker for an operation this build does not implement: the
   // canonical quiet NaN with NV set, never a plausible number. See the header.
   function automatic fp_result_t fp_unimplemented(input logic fmt);
@@ -1328,6 +1911,25 @@ module mosaic_fpu (
                                                 req_iw_i, req_is_i);
       mosaic_pkg::FP_CVT_FS: op_res = fp_cvt_fmt(req_a_i, 1'b0, 1'b1, req_rm_i);
       mosaic_pkg::FP_CVT_SF: op_res = fp_cvt_fmt(req_a_i, 1'b1, 1'b0, req_rm_i);
+      // Zfhmin (I-093). The half operations name their formats, so they do not
+      // use req_fmt_i. `req_a_i` carries the fli table index for FP_FLI: the
+      // instruction's rs1 field is an immediate, not a register, and the core
+      // routes the decoded immediate to the operand port (see mosaic_cluster).
+      mosaic_pkg::FP_CVT_S_H: op_res = fp_cvt_h_to_fmt(req_a_i, 1'b1, req_rm_i);
+      mosaic_pkg::FP_CVT_D_H: op_res = fp_cvt_h_to_fmt(req_a_i, 1'b0, req_rm_i);
+      mosaic_pkg::FP_CVT_H_S: op_res = fp_cvt_fmt_to_h(req_a_i, 1'b1, req_rm_i);
+      mosaic_pkg::FP_CVT_H_D: op_res = fp_cvt_fmt_to_h(req_a_i, 1'b0, req_rm_i);
+      mosaic_pkg::FP_MV_X_H:  op_res = fp_move_x_h(req_a_i);
+      mosaic_pkg::FP_MV_H_X:  op_res = fp_move_h_x(req_a_i);
+      // Zfa (I-093).
+      mosaic_pkg::FP_FLI:     op_res = fp_fli(req_a_i[4:0], req_fmt_i);
+      mosaic_pkg::FP_MINM:    op_res = fp_minmax_m(req_a_i, req_b_i, req_fmt_i, 1'b1);
+      mosaic_pkg::FP_MAXM:    op_res = fp_minmax_m(req_a_i, req_b_i, req_fmt_i, 1'b0);
+      mosaic_pkg::FP_ROUND:   op_res = fp_round_int(req_a_i, req_fmt_i, req_rm_i, 1'b0);
+      mosaic_pkg::FP_ROUNDNX: op_res = fp_round_int(req_a_i, req_fmt_i, req_rm_i, 1'b1);
+      mosaic_pkg::FP_CVTMOD:  op_res = fp_cvtmod_w_d(req_a_i);
+      mosaic_pkg::FP_CMP_LEQ: op_res = fp_compare_quiet(req_a_i, req_b_i, req_fmt_i, 2'd0);
+      mosaic_pkg::FP_CMP_LTQ: op_res = fp_compare_quiet(req_a_i, req_b_i, req_fmt_i, 2'd1);
       default:               op_res = fp_unimplemented(req_fmt_i);
     endcase
     div_prep = fp_div_prep(req_a_i, req_b_i, req_fmt_i);

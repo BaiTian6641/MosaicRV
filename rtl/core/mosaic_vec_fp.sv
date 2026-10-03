@@ -336,7 +336,7 @@ module mosaic_vec_fp #(
   typedef struct packed {
     logic       swap;      // FPU operand order (a = the vs2 element)
     logic       invert;    // vmfne: invert the comparison result
-    logic [4:0] fop;       // mosaic_pkg::fp_op_e
+    logic [5:0] fop;       // mosaic_pkg::fp_op_e (six bits since I-093)
     logic       fmt;       // fp format operand for the FPU
     logic       iw;        // conversion: 1 = 64-bit integer side
     logic       is;        // conversion: 1 = signed integer side
@@ -654,7 +654,7 @@ module mosaic_vec_fp #(
     end
   end
 
-  logic [4:0]  fpu_op_c;
+  logic [5:0]  fpu_op_c;
   logic        fpu_fmt_c;
   always_comb begin
     fpu_op_c  = plan_c.fop;

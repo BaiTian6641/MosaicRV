@@ -1199,9 +1199,10 @@ module mosaic_core #(
   logic [4:0]                fp_fflags_or;
   logic                      fp_fs_dirty;
   logic [31:0]               fp_merge_ctr;
-  // The FP-load NaN-box predicate, per ROB slot: an flw word load has its upper
-  // 32 bits set on the way back from memory.
-  logic                      fp_load_box_mem [0:CORE_ROB_N-1];
+  // The FP-load NaN-box predicate, per ROB slot: 2'b00 no box, 2'b01 a 32-bit
+  // box for an flw, 2'b10 a 48-bit box for an flh (Zfhmin). Recorded at the
+  // load's memory insert and read when the load's completion is formed.
+  logic [1:0]                fp_load_box_mem [0:CORE_ROB_N-1];
   // Whether the instruction in a ROB slot writes an f-register (I-050's commit
   // namespace), recorded at allocation and read at retire.
   logic                      fp_dst_mem [0:CORE_ROB_N-1];
@@ -2515,6 +2516,24 @@ module mosaic_core #(
   logic        fp_load_c;
   logic        fp_store_c;
   logic [2:0]  fp_mem_size_c;
+  // The rm field of an OP-FP form that *has* one. 101 and 110 are reserved and
+  // must be refused (F §"Rounding Modes": the behaviour of an instruction that
+  // depends on rounding mode when executed with a reserved rounding mode is
+  // reserved, and this build chooses to trap rather than to pick one). 111 is
+  // the dynamic mode and is resolved from fcsr.frm at execution.
+  logic        fp_rm_bad_c;
+  // FLI.S/FLI.D: the rs1 field is an immediate (the table index), not a
+  // register, and the decoded immediate is what the FP unit needs.
+  logic        fp_fli_c;
+`ifdef MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL
+  // NEGATIVE CONTROL (I-093): the reserved rounding modes 101/110 are accepted,
+  // so a form whose rm field names one executes (as RNE) instead of being
+  // refused. CASE=core.zfhmin_program's "fcvt.s.h rm=101" phase and
+  // CASE=core.zfa_program's "fround.s rm=101" phase name the check it breaks.
+  assign fp_rm_bad_c = 1'b0;
+`else
+  assign fp_rm_bad_c = (fp_f3_c == 3'b101) || (fp_f3_c == 3'b110);
+`endif
 
   always_comb begin
     fp_legal_c     = 1'b0;
@@ -2533,6 +2552,7 @@ module mosaic_core #(
     fp_load_c      = 1'b0;
     fp_store_c     = 1'b0;
     fp_mem_size_c  = mosaic_pkg::SZ_WORD;
+    fp_fli_c       = 1'b0;
     if (!fetch_insn16) begin
       fp_rm_c  = fp_f3_c;
       fp_iw_c  = fp_rs2_c[1];
@@ -2551,19 +2571,19 @@ module mosaic_core #(
           fp_reg_write_c = 1'b1;
           fp_mod_c       = 1'b1;
           case (fp_f7_c)
-            7'b0000000: begin fp_op_c = mosaic_pkg::FP_ADD;   fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1; fp_legal_c = 1'b1; end
-            7'b0000001: begin fp_op_c = mosaic_pkg::FP_ADD;   fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1; fp_legal_c = 1'b1; end
-            7'b0000100: begin fp_op_c = mosaic_pkg::FP_SUB;   fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1; fp_legal_c = 1'b1; end
-            7'b0000101: begin fp_op_c = mosaic_pkg::FP_SUB;   fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1; fp_legal_c = 1'b1; end
-            7'b0001000: begin fp_op_c = mosaic_pkg::FP_MUL;   fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1; fp_legal_c = 1'b1; end
-            7'b0001001: begin fp_op_c = mosaic_pkg::FP_MUL;   fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1; fp_legal_c = 1'b1; end
-            7'b0001100: begin fp_op_c = mosaic_pkg::FP_DIV;   fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1; fp_legal_c = 1'b1; end
-            7'b0001101: begin fp_op_c = mosaic_pkg::FP_DIV;   fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1; fp_legal_c = 1'b1; end
+            7'b0000000: begin fp_op_c = mosaic_pkg::FP_ADD;   fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
+            7'b0000001: begin fp_op_c = mosaic_pkg::FP_ADD;   fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
+            7'b0000100: begin fp_op_c = mosaic_pkg::FP_SUB;   fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
+            7'b0000101: begin fp_op_c = mosaic_pkg::FP_SUB;   fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
+            7'b0001000: begin fp_op_c = mosaic_pkg::FP_MUL;   fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
+            7'b0001001: begin fp_op_c = mosaic_pkg::FP_MUL;   fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
+            7'b0001100: begin fp_op_c = mosaic_pkg::FP_DIV;   fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
+            7'b0001101: begin fp_op_c = mosaic_pkg::FP_DIV;   fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
             // fsqrt is a legal encoding whose datapath I-049 declared absent: it
             // is decoded and routed, and the unit returns the canonical quiet
             // NaN with NV rather than a plausible number.
-            7'b0101100: begin fp_op_c = mosaic_pkg::FP_SQRT;  fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0; fp_legal_c = 1'b1; end
-            7'b0101101: begin fp_op_c = mosaic_pkg::FP_SQRT;  fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b0; fp_legal_c = 1'b1; end
+            7'b0101100: begin fp_op_c = mosaic_pkg::FP_SQRT;  fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0; fp_legal_c = ~fp_rm_bad_c; end
+            7'b0101101: begin fp_op_c = mosaic_pkg::FP_SQRT;  fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b0; fp_legal_c = ~fp_rm_bad_c; end
             7'b0010000: begin
               fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1;
               case (fp_f3_c)
@@ -2583,28 +2603,40 @@ module mosaic_core #(
               endcase
             end
             7'b0010100: begin
+              // fmin/fmax (funct3 000/001) and, from Zfa, fminm/fmaxm
+              // (funct3 010/011 -- "encoded like FMIN/FMAX but with instruction
+              // bit 13 set", and bit 13 is the middle bit of funct3).
               fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1;
               case (fp_f3_c)
-                3'b000: begin fp_op_c = mosaic_pkg::FP_MIN; fp_legal_c = 1'b1; end
-                3'b001: begin fp_op_c = mosaic_pkg::FP_MAX; fp_legal_c = 1'b1; end
+                3'b000: begin fp_op_c = mosaic_pkg::FP_MIN;  fp_legal_c = 1'b1; end
+                3'b001: begin fp_op_c = mosaic_pkg::FP_MAX;  fp_legal_c = 1'b1; end
+                3'b010: begin fp_op_c = mosaic_pkg::FP_MINM; fp_legal_c = 1'b1; end
+                3'b011: begin fp_op_c = mosaic_pkg::FP_MAXM; fp_legal_c = 1'b1; end
                 default: ;
               endcase
             end
             7'b0010101: begin
               fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1;
               case (fp_f3_c)
-                3'b000: begin fp_op_c = mosaic_pkg::FP_MIN; fp_legal_c = 1'b1; end
-                3'b001: begin fp_op_c = mosaic_pkg::FP_MAX; fp_legal_c = 1'b1; end
+                3'b000: begin fp_op_c = mosaic_pkg::FP_MIN;  fp_legal_c = 1'b1; end
+                3'b001: begin fp_op_c = mosaic_pkg::FP_MAX;  fp_legal_c = 1'b1; end
+                3'b010: begin fp_op_c = mosaic_pkg::FP_MINM; fp_legal_c = 1'b1; end
+                3'b011: begin fp_op_c = mosaic_pkg::FP_MAXM; fp_legal_c = 1'b1; end
                 default: ;
               endcase
             end
             7'b1010000: begin
+              // feq/flt/fle (funct3 010/001/000) and, from Zfa, fleq/fltq
+              // (funct3 100/101 -- "encoded like FLE/FLT but with instruction
+              // bit 14 set").
               fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1;
               fp_dst_is_fp_c = 1'b0;   // the comparison result is an integer
               case (fp_f3_c)
-                3'b010: begin fp_op_c = mosaic_pkg::FP_CMP_EQ; fp_legal_c = 1'b1; end
-                3'b001: begin fp_op_c = mosaic_pkg::FP_CMP_LT; fp_legal_c = 1'b1; end
-                3'b000: begin fp_op_c = mosaic_pkg::FP_CMP_LE; fp_legal_c = 1'b1; end
+                3'b010: begin fp_op_c = mosaic_pkg::FP_CMP_EQ;  fp_legal_c = 1'b1; end
+                3'b001: begin fp_op_c = mosaic_pkg::FP_CMP_LT;  fp_legal_c = 1'b1; end
+                3'b000: begin fp_op_c = mosaic_pkg::FP_CMP_LE;  fp_legal_c = 1'b1; end
+                3'b100: begin fp_op_c = mosaic_pkg::FP_CMP_LEQ; fp_legal_c = 1'b1; end
+                3'b101: begin fp_op_c = mosaic_pkg::FP_CMP_LTQ; fp_legal_c = 1'b1; end
                 default: ;
               endcase
             end
@@ -2612,75 +2644,164 @@ module mosaic_core #(
               fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1;
               fp_dst_is_fp_c = 1'b0;
               case (fp_f3_c)
-                3'b010: begin fp_op_c = mosaic_pkg::FP_CMP_EQ; fp_legal_c = 1'b1; end
-                3'b001: begin fp_op_c = mosaic_pkg::FP_CMP_LT; fp_legal_c = 1'b1; end
-                3'b000: begin fp_op_c = mosaic_pkg::FP_CMP_LE; fp_legal_c = 1'b1; end
+                3'b010: begin fp_op_c = mosaic_pkg::FP_CMP_EQ;  fp_legal_c = 1'b1; end
+                3'b001: begin fp_op_c = mosaic_pkg::FP_CMP_LT;  fp_legal_c = 1'b1; end
+                3'b000: begin fp_op_c = mosaic_pkg::FP_CMP_LE;  fp_legal_c = 1'b1; end
+                3'b100: begin fp_op_c = mosaic_pkg::FP_CMP_LEQ; fp_legal_c = 1'b1; end
+                3'b101: begin fp_op_c = mosaic_pkg::FP_CMP_LTQ; fp_legal_c = 1'b1; end
                 default: ;
               endcase
             end
             7'b1110000: begin
               // fmv.x.w: a pure read of FP state; it writes no FP state, so it
-              // does not dirty FS.
+              // does not dirty FS. rs2 must be 0 (the whole funct7 is the
+              // instruction's).
               fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0;
               fp_dst_is_fp_c = 1'b0; fp_mod_c = 1'b0;
-              if (fp_f3_c == 3'b000) begin fp_op_c = mosaic_pkg::FP_MV_X; fp_legal_c = 1'b1; end
+              if ((fp_f3_c == 3'b000) && (fp_rs2_c == 5'b00000)) begin
+                fp_op_c = mosaic_pkg::FP_MV_X; fp_legal_c = 1'b1;
+              end
             end
             7'b1110001: begin
+              // fmv.x.d. rs2=1 is fmvh.x.d, which the ratified Zfa text defines
+              // "for RV32 only"; on this RV64 machine it is reserved and stays
+              // undecoded, exactly as it is on any RV64 implementation without Q.
               fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b0;
               fp_dst_is_fp_c = 1'b0; fp_mod_c = 1'b0;
-              if (fp_f3_c == 3'b000) begin fp_op_c = mosaic_pkg::FP_MV_X; fp_legal_c = 1'b1; end
+              if ((fp_f3_c == 3'b000) && (fp_rs2_c == 5'b00000)) begin
+                fp_op_c = mosaic_pkg::FP_MV_X; fp_legal_c = 1'b1;
+              end
+            end
+            7'b1110010: begin
+              // fmv.x.h (Zfhmin): half -> integer, sign-extended into XLEN.
+              // A pure read, like fmv.x.w. rs2=0, funct3=0.
+              fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0;
+              fp_dst_is_fp_c = 1'b0; fp_mod_c = 1'b0;
+              if ((fp_f3_c == 3'b000) && (fp_rs2_c == 5'b00000)) begin
+                fp_op_c = mosaic_pkg::FP_MV_X_H; fp_legal_c = 1'b1;
+              end
             end
             7'b1111000: begin
+              // fmv.w.x (rs2=0) and, from Zfa, fli.s (rs2=1) share this funct7.
               fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0;
               fp_s1_is_fp_c = 1'b0;   // the source is an integer register
-              if (fp_f3_c == 3'b000) begin fp_op_c = mosaic_pkg::FP_MV_W; fp_legal_c = 1'b1; end
+              if (fp_f3_c == 3'b000) begin
+                if (fp_rs2_c == 5'b00000) begin
+                  fp_op_c = mosaic_pkg::FP_MV_W; fp_legal_c = 1'b1;
+                end else if (fp_rs2_c == 5'b00001) begin
+                  fp_op_c = mosaic_pkg::FP_FLI; fp_legal_c = 1'b1;
+                  // fli's rs1 field is the immediate, so there is no register
+                  // source; the core passes the index through `imm`.
+                  fp_uses_rs1_c = 1'b0;
+                  fp_fli_c      = 1'b1;
+                end
+              end
             end
             7'b1111001: begin
+              // fmv.d.x (rs2=0) and, from Zfa, fli.d (rs2=1).
               fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b0;
               fp_s1_is_fp_c = 1'b0;
-              if (fp_f3_c == 3'b000) begin fp_op_c = mosaic_pkg::FP_MV_W; fp_legal_c = 1'b1; end
+              if (fp_f3_c == 3'b000) begin
+                if (fp_rs2_c == 5'b00000) begin
+                  fp_op_c = mosaic_pkg::FP_MV_W; fp_legal_c = 1'b1;
+                end else if (fp_rs2_c == 5'b00001) begin
+                  fp_op_c = mosaic_pkg::FP_FLI; fp_legal_c = 1'b1;
+                  fp_uses_rs1_c = 1'b0;
+                  fp_fli_c      = 1'b1;
+                end
+              end
+            end
+            7'b1111010: begin
+              // fmv.h.x (Zfhmin): integer -> half, NaN-boxed. rs2=0, funct3=0.
+              fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0;
+              fp_s1_is_fp_c = 1'b0;
+              if ((fp_f3_c == 3'b000) && (fp_rs2_c == 5'b00000)) begin
+                fp_op_c = mosaic_pkg::FP_MV_H_X; fp_legal_c = 1'b1;
+              end
             end
             7'b1100000: begin
               fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0;
               fp_dst_is_fp_c = 1'b0;   // fp -> integer
-              if (fp_rs2_c == 5'b00000 || fp_rs2_c == 5'b00001 ||
-                  fp_rs2_c == 5'b00010 || fp_rs2_c == 5'b00011) begin
+              if ((fp_rs2_c == 5'b00000 || fp_rs2_c == 5'b00001 ||
+                   fp_rs2_c == 5'b00010 || fp_rs2_c == 5'b00011) && !fp_rm_bad_c) begin
                 fp_op_c = mosaic_pkg::FP_CVT_FI; fp_legal_c = 1'b1;
               end
             end
             7'b1100001: begin
               fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b0;
               fp_dst_is_fp_c = 1'b0;
-              if (fp_rs2_c == 5'b00000 || fp_rs2_c == 5'b00001 ||
-                  fp_rs2_c == 5'b00010 || fp_rs2_c == 5'b00011) begin
+              if ((fp_rs2_c == 5'b00000 || fp_rs2_c == 5'b00001 ||
+                   fp_rs2_c == 5'b00010 || fp_rs2_c == 5'b00011) && !fp_rm_bad_c) begin
                 fp_op_c = mosaic_pkg::FP_CVT_FI; fp_legal_c = 1'b1;
+              end else if ((fp_rs2_c == 5'b01000) && (fp_f3_c == 3'b001)) begin
+                // fcvtmod.w.d (Zfa): "encoded like FCVT.W.D, but with the rs2
+                // field set to 8 and the rm field set to 1 (RTZ). Other rm
+                // values are reserved."
+                fp_op_c = mosaic_pkg::FP_CVTMOD; fp_legal_c = 1'b1;
               end
             end
             7'b1101000: begin
               fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0;
               fp_s1_is_fp_c = 1'b0;   // integer -> fp
-              if (fp_rs2_c == 5'b00000 || fp_rs2_c == 5'b00001 ||
-                  fp_rs2_c == 5'b00010 || fp_rs2_c == 5'b00011) begin
+              if ((fp_rs2_c == 5'b00000 || fp_rs2_c == 5'b00001 ||
+                   fp_rs2_c == 5'b00010 || fp_rs2_c == 5'b00011) && !fp_rm_bad_c) begin
                 fp_op_c = mosaic_pkg::FP_CVT_IF; fp_legal_c = 1'b1;
               end
             end
             7'b1101001: begin
               fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b0;
               fp_s1_is_fp_c = 1'b0;
-              if (fp_rs2_c == 5'b00000 || fp_rs2_c == 5'b00001 ||
-                  fp_rs2_c == 5'b00010 || fp_rs2_c == 5'b00011) begin
+              if ((fp_rs2_c == 5'b00000 || fp_rs2_c == 5'b00001 ||
+                   fp_rs2_c == 5'b00010 || fp_rs2_c == 5'b00011) && !fp_rm_bad_c) begin
                 fp_op_c = mosaic_pkg::FP_CVT_IF; fp_legal_c = 1'b1;
               end
             end
             7'b0100000: begin
-              // fcvt.s.d: double -> single, rounding in the single format.
+              // fcvt.s.d (rs2=1, double -> single), fcvt.s.h (rs2=2, half ->
+              // single, Zfhmin) and fround.s/froundnx.s (rs2=4/5, Zfa). All
+              // round in the single format.
               fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0;
-              if (fp_rs2_c == 5'b00001) begin fp_op_c = mosaic_pkg::FP_CVT_FS; fp_legal_c = 1'b1; end
+              if (!fp_rm_bad_c) begin
+                if (fp_rs2_c == 5'b00001) begin
+                  fp_op_c = mosaic_pkg::FP_CVT_FS; fp_legal_c = 1'b1;
+                end else if (fp_rs2_c == 5'b00010) begin
+                  fp_op_c = mosaic_pkg::FP_CVT_S_H; fp_legal_c = 1'b1;
+                end else if (fp_rs2_c == 5'b00100) begin
+                  fp_op_c = mosaic_pkg::FP_ROUND; fp_legal_c = 1'b1;
+                end else if (fp_rs2_c == 5'b00101) begin
+                  fp_op_c = mosaic_pkg::FP_ROUNDNX; fp_legal_c = 1'b1;
+                end
+              end
             end
             7'b0100001: begin
-              // fcvt.d.s: single -> double, exact.
+              // fcvt.d.s (rs2=0, single -> double), fcvt.d.h (rs2=2, half ->
+              // double, Zfhmin) and fround.d/froundnx.d (rs2=4/5, Zfa).
               fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b0;
-              if (fp_rs2_c == 5'b00000) begin fp_op_c = mosaic_pkg::FP_CVT_SF; fp_legal_c = 1'b1; end
+              if (!fp_rm_bad_c) begin
+                if (fp_rs2_c == 5'b00000) begin
+                  fp_op_c = mosaic_pkg::FP_CVT_SF; fp_legal_c = 1'b1;
+                end else if (fp_rs2_c == 5'b00010) begin
+                  fp_op_c = mosaic_pkg::FP_CVT_D_H; fp_legal_c = 1'b1;
+                end else if (fp_rs2_c == 5'b00100) begin
+                  fp_op_c = mosaic_pkg::FP_ROUND; fp_legal_c = 1'b1;
+                end else if (fp_rs2_c == 5'b00101) begin
+                  fp_op_c = mosaic_pkg::FP_ROUNDNX; fp_legal_c = 1'b1;
+                end
+              end
+            end
+            7'b0100010: begin
+              // fcvt.h.s (rs2=0, single -> half) and fcvt.h.d (rs2=1, double ->
+              // half), both Zfhmin. The destination is half; the fmt bit names
+              // the *source* format, which is the side the NaN-boxing operand
+              // rule applies to.
+              fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0;
+              if (!fp_rm_bad_c) begin
+                if (fp_rs2_c == 5'b00000) begin
+                  fp_op_c = mosaic_pkg::FP_CVT_H_S; fp_legal_c = 1'b1;
+                end else if (fp_rs2_c == 5'b00001) begin
+                  fp_op_c = mosaic_pkg::FP_CVT_H_D; fp_fmt_c = 1'b0; fp_legal_c = 1'b1;
+                end
+              end
             end
             default: ;
           endcase
@@ -2702,14 +2823,17 @@ module mosaic_core #(
           fp_s2_is_fp_c = fp_uses_rs2_c;
         end
         mosaic_pkg::OP_LOAD_FP: begin
-          // flw/fld. The load's address base is an integer register; its result
-          // is written to an f-register. flw's 32-bit result is NaN-boxed on the
-          // way in (the core ORs the upper half), so the register always holds a
-          // boxed single.
+          // flw/fld/flh. The load's address base is an integer register; its
+          // result is written to an f-register. flw's 32-bit result is NaN-boxed
+          // on the way in (the core ORs the upper half) and flh's 16-bit result
+          // is boxed the same way with a 48-bit box (Zfhmin), so the register
+          // always holds a boxed narrow value.
           if (fp_f3_c == 3'b010) begin
             fp_load_c = 1'b1; fp_mem_size_c = mosaic_pkg::SZ_WORD; fp_legal_c = 1'b1;
           end else if (fp_f3_c == 3'b011) begin
             fp_load_c = 1'b1; fp_mem_size_c = mosaic_pkg::SZ_DBL; fp_legal_c = 1'b1;
+          end else if (fp_f3_c == 3'b001) begin
+            fp_load_c = 1'b1; fp_mem_size_c = mosaic_pkg::SZ_HALF; fp_legal_c = 1'b1;
           end
           fp_dst_is_fp_c = 1'b1;
           fp_uses_rs1_c  = 1'b1;
@@ -2717,13 +2841,15 @@ module mosaic_core #(
           fp_mod_c       = 1'b1;
         end
         mosaic_pkg::OP_STORE_FP: begin
-          // fsw/fsd. The stored datum is an f-register; the address base is an
-          // integer register. A store reads FP state without modifying it, so it
-          // does not dirty FS.
+          // fsw/fsd/fsh. The stored datum is an f-register; the address base is
+          // an integer register. A store reads FP state without modifying it, so
+          // it does not dirty FS. fsh stores only the low 16 bits.
           if (fp_f3_c == 3'b010) begin
             fp_store_c = 1'b1; fp_mem_size_c = mosaic_pkg::SZ_WORD; fp_legal_c = 1'b1;
           end else if (fp_f3_c == 3'b011) begin
             fp_store_c = 1'b1; fp_mem_size_c = mosaic_pkg::SZ_DBL; fp_legal_c = 1'b1;
+          end else if (fp_f3_c == 3'b001) begin
+            fp_store_c = 1'b1; fp_mem_size_c = mosaic_pkg::SZ_HALF; fp_legal_c = 1'b1;
           end
           fp_s2_is_fp_c  = 1'b1;
           fp_uses_rs1_c  = 1'b1;
@@ -3742,7 +3868,12 @@ module mosaic_core #(
       dbuf_ctl_new.reg_write         = fp_reg_write_c &&
                                         (fp_dst_is_fp_c ? 1'b1
                                          : (fetch_out_bits[11:7] != 5'd0));
-      dbuf_ctl_new.imm               = 64'd0;
+      // FLI's rs1 field is the constant index, not a register: it travels to the
+      // FP unit as the operation's operand (see mosaic_cluster). Every other
+      // OP-FP form has no immediate.
+      dbuf_ctl_new.imm               = fp_fli_c
+                                        ? {59'd0, fetch_out_bits[19:15]}
+                                        : 64'd0;
     end else if (zicond_legal_c) begin
       // Zicond (I-093). A normal ALU uop: both sources are register reads, there
       // is no immediate, and the destination obeys the x0 discard rule. The
@@ -4752,7 +4883,7 @@ module mosaic_core #(
         fp_flag_gen_mem[fp_i]     <= {CORE_RGEN_W{1'b0}};
         fp_flag_mem[fp_i]         <= 5'd0;
         fp_state_wr_mem[fp_i]     <= 1'b0;
-        fp_load_box_mem[fp_i]     <= 1'b0;
+        fp_load_box_mem[fp_i]     <= 2'b00;
         fp_dst_mem[fp_i]          <= 1'b0;
       end
       fp_merge_ctr <= 32'd0;
@@ -4772,10 +4903,14 @@ module mosaic_core #(
         fp_flag_gen_mem[fp_wb_ev.id.rob_index] <= fp_wb_ev.id.rob_gen;
         fp_flag_mem[fp_wb_ev.id.rob_index]     <= fp_wb_fflags;
       end
-      // The FP-load NaN-box predicate, recorded at the load's memory insert.
+      // The FP-load NaN-box predicate, recorded at the load's memory insert:
+      // a word-sized FP load gets the 32-bit box, a half-sized one the 48-bit
+      // box (Zfhmin's flh), and anything else no box.
       if (disp_mem_valid && disp_mem_ready && !disp_mem_is_store) begin
         fp_load_box_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <=
-            disp_mem_is_fp && (disp_mem_size == mosaic_pkg::SZ_WORD);
+            !disp_mem_is_fp ? 2'b00
+            : (disp_mem_size == mosaic_pkg::SZ_WORD) ? 2'b01
+            : (disp_mem_size == mosaic_pkg::SZ_HALF) ? 2'b10 : 2'b00;
       end
       if (rob_flush_pulse) begin
         for (fp_i = 0; fp_i < CORE_ROB_N; fp_i++) begin
@@ -9269,13 +9404,26 @@ module mosaic_core #(
     lq_wb_ev.dst.gen     = {{(CORE_PGEN_W - CORE_IGEN_W){1'b0}}, lq_result_dst_gen};
     lq_wb_ev.dst.x0      = lq_result_dst_x0;
     lq_wb_ev.value_valid = !lq_result_dst_x0;
-    // F/D (I-050): an flw's 32-bit result is NaN-boxed on the way into the
-    // f-register -- the load itself zero-extends, and the upper half is set to
-    // all ones here. The predicate was recorded at the load's memory insert
-    // (word-sized FP load), so a double load and an integer load are untouched.
-    lq_wb_ev.value       = fp_load_box_mem[lq_result_id.rob_index]
+    // F/D (I-050) and Zfhmin (I-093): a narrow FP load's result is NaN-boxed on
+    // the way into the f-register -- the load itself zero-extends, and the box
+    // bits are set to all ones here (32 bits above an flw's word, 48 above an
+    // flh's halfword). The predicate was recorded at the load's memory insert,
+    // so a double load and an integer load are untouched.
+`ifdef MOSAIC_CORE_MUTANT_FP_HALF_NOBOX
+    // NEGATIVE CONTROL (I-093): an flh's 16-bit result is NOT NaN-boxed, so the
+    // f-register holds a value the register-file rule itself would read back as
+    // the canonical half NaN. CASE=core.zfhmin_program's "flh f1, 0(x9)" check
+    // names it.
+    lq_wb_ev.value       = (fp_load_box_mem[lq_result_id.rob_index] == 2'b01)
                            ? {32'hFFFF_FFFF, lq_result_data[31:0]}
                            : lq_result_data;
+`else
+    lq_wb_ev.value       = (fp_load_box_mem[lq_result_id.rob_index] == 2'b01)
+                           ? {32'hFFFF_FFFF, lq_result_data[31:0]}
+                           : (fp_load_box_mem[lq_result_id.rob_index] == 2'b10)
+                           ? {48'hFFFF_FFFF_FFFF, lq_result_data[15:0]}
+                           : lq_result_data;
+`endif
     lq_wb_ev.exc.valid   = lq_result_fault;
     lq_wb_ev.exc.cause   = lq_result_cause;
     lq_wb_ev.exc.tval    = lq_result_tval;

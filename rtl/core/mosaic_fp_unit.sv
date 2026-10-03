@@ -76,6 +76,10 @@ localparam int unsigned FPU_HART_W  = mosaic_id_pkg::MOSAIC_ID_W_HART;
 
 // The canonical single-precision quiet NaN, in the low half of the register.
 localparam logic [31:0] FPU_CANON_NAN_S = 32'h7FC0_0000;
+// The canonical half-precision quiet NaN, in the low half of the register.
+localparam logic [15:0] FPU_CANON_NAN_H = 16'h7E00;
+// A NaN-boxed value: the box is all ones above the format's own bits.
+localparam logic [47:0] FPU_BOX_H = 48'hFFFF_FFFF_FFFF;
 
 module mosaic_fp_unit #(
     // The hart this unit belongs to (I-064), carried in the completion identity.
@@ -129,43 +133,67 @@ module mosaic_fp_unit #(
     output logic [31:0]                     o_flags_ctr
 );
 
+  // Which side of an operation is half-precision. A half value is NaN-boxed
+  // inside a single-precision value, so its box is the upper 48 bits and its
+  // payload the low 16 (Zfh, "NaN Boxing of Narrower Values"). The half
+  // operations name their formats, so these two predicates are derived from the
+  // operation rather than from `fmt` (which is one bit and means single vs
+  // double for every operation that has a single format).
+  function automatic logic op_half_src(input mosaic_pkg::fp_op_e op);
+    op_half_src = (op == mosaic_pkg::FP_CVT_S_H) ||
+                  (op == mosaic_pkg::FP_CVT_D_H) ||
+                  (op == mosaic_pkg::FP_MV_X_H);
+  endfunction
+  function automatic logic op_half_dst(input mosaic_pkg::fp_op_e op);
+    op_half_dst = (op == mosaic_pkg::FP_CVT_H_S) ||
+                  (op == mosaic_pkg::FP_CVT_H_D) ||
+                  (op == mosaic_pkg::FP_MV_H_X);
+  endfunction
+
   // ------------------------------------------------------- operand boxing
-  // A single-precision FP operand that is not NaN-boxed is the canonical quiet
-  // NaN. An integer operand (a conversion's source) is never touched: the rule
-  // is about the FP register namespace.
+  // A narrow FP operand that is not NaN-boxed is the canonical quiet NaN. An
+  // integer operand (a conversion's source) is never touched: the rule is about
+  // the FP register namespace.
   function automatic logic [63:0] unbox(input logic [63:0] v,
                                         input logic     is_fp,
-                                        input logic     fmt);
+                                        input logic     fmt,
+                                        input logic     is_half);
     begin
 `ifdef MOSAIC_CORE_MUTANT_FP_NO_UNBOX
       // MUTANT (control for CASE=fp.precise_flags_and_boxing): the NaN-boxing
-      // operand rule is not applied, so a single-precision operand whose upper
-      // 32 bits are not all ones is treated as a number instead of the
-      // canonical quiet NaN.
+      // operand rule is not applied, so a narrow operand whose box bits are not
+      // all ones is treated as a number instead of the canonical quiet NaN.
       unbox = v;
 `else
       unbox = v;
-      if (is_fp && fmt && (v[63:32] != 32'hFFFF_FFFF)) begin
+      if (is_fp && is_half) begin
+        if (v[63:16] != FPU_BOX_H) begin
+          unbox = {FPU_BOX_H, FPU_CANON_NAN_H};
+        end
+      end else if (is_fp && fmt && (v[63:32] != 32'hFFFF_FFFF)) begin
         unbox = {32'h0000_0000, FPU_CANON_NAN_S};
       end
 `endif
     end
   endfunction
 
-  // A single-precision result is boxed: bits 63:32 become all ones.
+  // A narrow result is boxed: the bits above the format's own are all ones.
   function automatic logic [63:0] box(input logic [63:0] v,
                                       input logic     dst_fp,
-                                      input logic     fmt);
+                                      input logic     fmt,
+                                      input logic     is_half);
     begin
 `ifdef MOSAIC_CORE_MUTANT_FP_NO_BOX
-      // MUTANT (control for CASE=fp.precise_flags_and_boxing): a
-      // single-precision result is NOT NaN-boxed, so the machine writes an
-      // f-register whose upper half is not all ones -- a value the register-file
-      // rule itself would then read back as the canonical NaN.
+      // MUTANT (control for CASE=fp.precise_flags_and_boxing): a narrow result
+      // is NOT NaN-boxed, so the machine writes an f-register whose box bits are
+      // not all ones -- a value the register-file rule itself would then read
+      // back as the canonical NaN.
       box = v;
 `else
       box = v;
-      if (dst_fp && fmt) begin
+      if (dst_fp && is_half) begin
+        box = {FPU_BOX_H, v[15:0]};
+      end else if (dst_fp && fmt) begin
         box = {32'hFFFF_FFFF, v[31:0]};
       end
 `endif
@@ -183,8 +211,8 @@ module mosaic_fp_unit #(
 
   logic [63:0] a_eff, b_eff;
   always_comb begin
-    a_eff = unbox(req_a, req_src1_fp, req_fmt);
-    b_eff = unbox(req_b, req_src2_fp, req_fmt);
+    a_eff = unbox(req_a, req_src1_fp, req_fmt, op_half_src(req_op));
+    b_eff = unbox(req_b, req_src2_fp, req_fmt, op_half_src(req_op));
   end
 
   // ------------------------------------------------------------ the datapath
@@ -260,6 +288,7 @@ module mosaic_fp_unit #(
   logic [FPU_IGEN_W-1:0] dst_gen_q;
   logic                 dst_fp_q;
   logic                 dst_fmt_q;
+  logic                 dst_half_q;
   logic                 dst_x0_q;
 
   always_ff @(posedge clk) begin
@@ -269,6 +298,7 @@ module mosaic_fp_unit #(
       dst_gen_q   <= {FPU_IGEN_W{1'b0}};
       dst_fp_q    <= 1'b0;
       dst_fmt_q   <= 1'b0;
+      dst_half_q  <= 1'b0;
       dst_x0_q    <= 1'b1;
     end else if (req_valid && req_ready) begin
       dst_valid_q <= 1'b1;
@@ -276,6 +306,7 @@ module mosaic_fp_unit #(
       dst_gen_q   <= req_dst_gen;
       dst_fp_q    <= req_dst_fp;
       dst_fmt_q   <= req_fmt;
+      dst_half_q  <= op_half_dst(req_op);
       // Tag 0 is the "no destination" encoding rename uses for x0 and for an
       // integer-destination instruction whose rd is x0; it names no physical
       // register.
@@ -298,7 +329,7 @@ module mosaic_fp_unit #(
     wb_ev.dst.gen      = {{(FPU_PGEN_W - FPU_IGEN_W){1'b0}}, dst_gen_q};
     wb_ev.dst.x0       = dst_x0_q;
     wb_ev.value_valid  = !dst_x0_q;
-    wb_ev.value        = box(fpu_res_data, dst_fp_q, dst_fmt_q);
+    wb_ev.value        = box(fpu_res_data, dst_fp_q, dst_fmt_q, dst_half_q);
     wb_ev.exc.valid    = 1'b0;
     wb_ev.exc.cause    = {FPU_XLEN{1'b0}};
     wb_ev.exc.tval     = {FPU_XLEN{1'b0}};

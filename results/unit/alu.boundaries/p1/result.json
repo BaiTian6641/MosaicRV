@@ -2,14 +2,14 @@
   "schema_version": 1,
   "case": "alu.boundaries",
   "verdict": "PASS",
-  "detail": "109360 ALU and 49536 branch stimulus vectors (81 hand-written invariants, seed 1); alu_ops=add=4117 sub=4314 sll=9473 slt=4283 sltu=4347 xor=4311 srl=9607 sra=9642 or=4299 and=4291 addw=4400 subw=4364 sllw=9758 srlw=9799 sraw=9510 passb=4280 czero.eqz=4307 czero.nez=4258; branch_target=22816 compare=23200 chain=3520",
+  "detail": "126480 ALU and 49536 branch stimulus vectors (124 hand-written invariants, seed 1); alu_ops=add=1844 sub=1869 sll=3747 slt=1823 sltu=1768 xor=1784 srl=3919 sra=3888 or=1761 and=1741 addw=1865 subw=1786 sllw=3906 srlw=3955 sraw=3783 passb=1832 czero.eqz=1745 czero.nez=1810 sh1add=1811 sh2add=1856 sh3add=1756 add.uw=1848 slli.uw=3763 andn=1822 orn=1841 xnor=1847 clz=1745 ctz=1765 cpop=1743 max=1835 maxu=1755 min=1837 minu=1819 sext.b=1837 sext.h=1829 zext.h=1758 rol=3877 ror=3779 rori=3866 orc.b=1837 rev8=1759 bclr=3735 bclri=3812 bext=3685 bexti=3787 binv=3789 binvi=3784 bset=3898 bseti=3850 zero=1729; branch_target=22816 compare=23200 chain=3520",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 317674,
+  "checks": 352128,
   "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T06:01:12Z",
+  "timestamp": "2026-10-03T09:10:35Z",
   "first_mismatch": ""
 }

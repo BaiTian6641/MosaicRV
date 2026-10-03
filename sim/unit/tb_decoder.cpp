@@ -1413,7 +1413,7 @@ class Bench {
   // Without this, a typo in one of the break-out assignments would either hide
   // a decoder bug or invent one.
   bool CheckBreakout(const Ref& r, const std::string& where) {
-    // 300 bits. The first
+    // 302 bits. The first
     // field pushed lands at the most significant end, because that is how a
     // packed struct is laid out. `is_wfi` is one of the system bits: the
     // decoder leaves it 0 for every encoding (the core's front end recognises
@@ -1424,7 +1424,7 @@ class Bench {
     // constant's values, because the DUT drives its whole struct to
     // CTL_ILLEGAL for a reserved word and to a defined value otherwise, and
     // this check is about the break-out matching that struct bit for bit.
-    const int kTotalBits = 301;
+    const int kTotalBits = 302;
     uint64_t chunk[5] = {0, 0, 0, 0, 0};
     int nbits = 0;
     // Fields are laid out MSB first, and inside a field the value's bit 0 sits
@@ -1468,8 +1468,9 @@ class Bench {
     push(r.csr_writes, 1);  push(r.csr_reads, 1); push(r.csr_imm_form, 1);
     // I-050 F/D. The decoder rejects OP-FP (it is outside RV64IM), so every FP
     // field stays at the illegal constant, `fp_op` included (CTL_ILLEGAL names
-    // it FP_ADD, whose encoding is zero).
-    push(0, 1);             push(0, 5);            push(0, 1);
+    // it FP_ADD, whose encoding is zero). `fp_op` is six bits since the I-093
+    // Zfhmin/Zfa slice widened it.
+    push(0, 1);             push(0, 6);            push(0, 1);
     push(0, 3);             push(0, 1);            push(0, 1);
     push(0, 1);             push(0, 1);            push(0, 1);
     push(0, 1);
@@ -1487,8 +1488,8 @@ class Bench {
                "decode_ctl_t is " + std::to_string(kTotalBits) +
                    " bits wide and every one is accounted for");
 
-    // 301 bits is ten 32-bit Verilator words, grouped here as five 64-bit
-    // halves. The top half carries only the struct's top 45 bits ([300:256]),
+    // 302 bits is ten 32-bit Verilator words, grouped here as five 64-bit
+    // halves. The top half carries only the struct's top 46 bits ([301:256]),
     // so it is masked to them.
     const uint64_t w0 = top_->o_ctl_bits[0], w1 = top_->o_ctl_bits[1];
     const uint64_t w2 = top_->o_ctl_bits[2], w3 = top_->o_ctl_bits[3];
@@ -1499,9 +1500,9 @@ class Bench {
     const uint64_t dut_m0 = w2 | (w3 << 32);
     const uint64_t dut_m1 = w4 | (w5 << 32);
     const uint64_t dut_m2 = w6 | (w7 << 32);
-    const uint64_t dut_top = (w8 | (w9 << 32)) & 0x1FFFFFFFFFFFull;
+    const uint64_t dut_top = (w8 | (w9 << 32)) & 0x3FFFFFFFFFFFull;
     const uint64_t my_lo = chunk[0], my_m0 = chunk[1], my_m1 = chunk[2];
-    const uint64_t my_m2 = chunk[3], my_top = chunk[4] & 0x1FFFFFFFFFFFull;
+    const uint64_t my_m2 = chunk[3], my_top = chunk[4] & 0x3FFFFFFFFFFFull;
     if (my_lo == dut_lo && my_m0 == dut_m0 && my_m1 == dut_m1 &&
         my_m2 == dut_m2 && my_top == dut_top)
       return true;

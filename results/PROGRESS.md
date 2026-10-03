@@ -3945,3 +3945,48 @@ row itself, not only in this log.
 The row format was checked after editing: all 60 rows carry the same field count, and the edit was redone
 once because the first attempt left a row with an extra column — a malformed tracking table is worse than
 a stale one, since it can no longer be read by machine or eye.
+
+---
+
+## 2026-10-02 — Zfa and Zfhmin delivered, and five encoding traps found on the way
+
+I-093's FP group is in: **Zfhmin** (`flh`, `fsh`, `fmv.x.h`, `fmv.h.x`, `fcvt.s.h`, `fcvt.h.s`, `fcvt.d.h`,
+`fcvt.h.d`) and **Zfa** (`fli.s`/`fli.d`, `fminm`/`fmaxm`, `fround`/`froundnx`, `fcvtmod.w.d`, `fleq`/`fltq`),
+with two integrated-core cases and 11 controls observed to exit 1. The encodings came from
+`riscv/riscv-opcodes` (`rv_zfhmin`, `rv_d_zfhmin`, `rv_f_zfa`, `rv_d_zfa`, `rv32_d_zfa`) and the ISA manual,
+and **the FLI constant table is quoted in full** for both single and double — a wrong constant there is
+invisible until the one literal that uses it is exercised, so quoting it is the only way a reader can check.
+
+**Five traps were found, and they are the reason this work is worth reading rather than just recording:**
+
+1. **`fmvh.x.d`/`fmvp.d.x` are "For RV32 only"** — on this RV64 machine they are **reserved encodings, not
+   instructions to implement**. My own task card had listed them as forms to implement; the lane checked the
+   ratified text and drove both as *reserved* phases requiring exactly one illegal decode and no retire. A
+   card is not a specification, and this is the second time today that checking beat following.
+2. **`fcvtmod.w.d` is funct7 `0x61`, not `0x31`** — and the lane's *first* encoder used `0x31`. Its case
+   caught it: the word decoded as an unrelated reserved funct7 and the machine stalled at the following
+   `csrrw`. The test found its own author's mistake, which is what a test is for.
+3. **OP-FP-LOAD/STORE funct3 000/101/110/111 are *vector* loads/stores** — the vector decoder reuses the
+   scalar FP opcode, so the reserved scalar value is 100. A reserved phase built with funct3=000
+   **legalised a vector macro**; the mistake surfaced as a legalisation, not a trap.
+4. **`fminm`/`fmaxm`'s NaN rule is the opposite of `fmin`/`fmax`**: if *either* input is NaN the result is
+   the canonical NaN. And **`fleq`/`fltq` give a zero result with no invalid flag on a quiet NaN** — only a
+   signalling NaN sets NV. Both are exactly the "read the spec, not the neighbouring instruction" cases.
+5. **`fli.s`/`fli.d` share funct7 with `fmv.w.x`/`fmv.d.x`**, distinguished only by `rs2=1`.
+
+**A decision recorded rather than implied**: the F specification says the behaviour with a reserved `rm` is
+*reserved*; this build **refuses** it — `rm=101/110` on any rm-bearing OP-FP form is an illegal instruction,
+and `fcvtmod.w.d` is RTZ-only. That is a choice, and it is now a controlled one
+(`MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL` exits 1).
+
+| what I ran | observed |
+|---|---|
+| `core.zfhmin_program`, `core.zfa_program` at p2, each from a deleted build directory | **both PASS** |
+| `tools/run_fp_controls.py` | **all 6 mutants** exit 1 naming their check |
+| `tools/run_zfa_controls.py` | all mutants exit 1 naming their check, including the reserved-rounding-mode one |
+
+**A contaminated sweep, recorded because the distinction matters.** A p1 sweep started while this lane was
+mid-edit reported 90 PASS / 14 FAIL — and the failures were almost all *build* failures, not verdicts,
+because the lane was changing the FP unit and the control word underneath it. Re-run with the tree
+consistent, `core.corpus_sweep` passes and the sweep is repeated. **A sweep is only evidence about a fixed
+tree**; a sweep run across a moving one measures the editor.

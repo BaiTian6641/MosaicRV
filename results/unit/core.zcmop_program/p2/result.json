@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "core.zcmop_program",
+  "verdict": "PASS",
+  "detail": "case=core.zcmop_program retires=12 cycles=25 reserved_phases=3 stopped=1 free=64",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 145,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T08:55:55Z",
+  "first_mismatch": ""
+}

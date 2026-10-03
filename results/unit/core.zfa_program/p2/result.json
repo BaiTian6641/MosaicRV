@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "core.zfa_program",
+  "verdict": "PASS",
+  "detail": "case=core.zfa_program retires=173 cycles=558 reserved_phases=9 stopped=1 free=64",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2307,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T09:04:00Z",
+  "first_mismatch": ""
+}

@@ -244,27 +244,54 @@ package mosaic_pkg;
   // and a capability matrix has to name every operation in that list even when
   // the answer is "declared not implemented". It is declared absent, not faked:
   // see the header of rtl/core/mosaic_fpu.sv and the report.
-  typedef enum logic [4:0] {
-    FP_ADD     = 5'd0,   // fadd.s / fadd.d
-    FP_SUB     = 5'd1,   // fsub.s / fsub.d
-    FP_MUL     = 5'd2,   // fmul.s / fmul.d
-    FP_DIV     = 5'd3,   // fdiv.s / fdiv.d
-    FP_SQRT    = 5'd4,   // fsqrt.s / fsqrt.d -- DECLARED NOT IMPLEMENTED
-    FP_SGNJ    = 5'd5,   // fsgnj.s / fsgnj.d
-    FP_SGNJN   = 5'd6,   // fsgnjn.s / fsgnjn.d
-    FP_SGNJX   = 5'd7,   // fsgnjx.s / fsgnjx.d
-    FP_MIN     = 5'd8,   // fmin.s / fmin.d
-    FP_MAX     = 5'd9,   // fmax.s / fmax.d
-    FP_CMP_EQ  = 5'd10,  // feq.s / feq.d
-    FP_CMP_LT  = 5'd11,  // flt.s / flt.d
-    FP_CMP_LE  = 5'd12,  // fle.s / fle.d
-    FP_CLASS   = 5'd13,  // fclass.s / fclass.d
-    FP_MV_X    = 5'd14,  // fmv.x.w / fmv.x.d   (FP -> integer register)
-    FP_MV_W    = 5'd15,  // fmv.w.x / fmv.d.x   (integer register -> FP)
-    FP_CVT_FI  = 5'd16,  // fcvt.w[u].s / fcvt.l[u].s / .d  (FP -> integer)
-    FP_CVT_IF  = 5'd17,  // fcvt.s.w[u] / fcvt.s.l[u] / .d  (integer -> FP)
-    FP_CVT_FS  = 5'd18,  // fcvt.s.d             (double -> single, rounds)
-    FP_CVT_SF  = 5'd19   // fcvt.d.s             (single -> double, exact)
+  // The enumeration was widened from five to six bits by the I-093 FP slice
+  // (Zfhmin + Zfa), which adds fourteen operations to the twenty above. The
+  // widening was migrated through every mirror that hard-codes the struct's
+  // total width exactly as the ALU op field's 5->6-bit widening was.
+  //
+  // The half-precision operations name *both* of their formats in the
+  // operation rather than in a side-band field, because `fp_fmt` is one bit
+  // (1 = single, 0 = double) and a half value is a third format. A conversion
+  // such as fcvt.h.d therefore cannot be expressed as "the conversion op with
+  // fmt = H": the operation says which direction it converts. `fp_fmt` keeps
+  // its single/double meaning for every operation that has one format.
+  typedef enum logic [5:0] {
+    FP_ADD     = 6'd0,   // fadd.s / fadd.d
+    FP_SUB     = 6'd1,   // fsub.s / fsub.d
+    FP_MUL     = 6'd2,   // fmul.s / fmul.d
+    FP_DIV     = 6'd3,   // fdiv.s / fdiv.d
+    FP_SQRT    = 6'd4,   // fsqrt.s / fsqrt.d -- DECLARED NOT IMPLEMENTED
+    FP_SGNJ    = 6'd5,   // fsgnj.s / fsgnj.d
+    FP_SGNJN   = 6'd6,   // fsgnjn.s / fsgnjn.d
+    FP_SGNJX   = 6'd7,   // fsgnjx.s / fsgnjx.d
+    FP_MIN     = 6'd8,   // fmin.s / fmin.d
+    FP_MAX     = 6'd9,   // fmax.s / fmax.d
+    FP_CMP_EQ  = 6'd10,  // feq.s / feq.d
+    FP_CMP_LT  = 6'd11,  // flt.s / flt.d
+    FP_CMP_LE  = 6'd12,  // fle.s / fle.d
+    FP_CLASS   = 6'd13,  // fclass.s / fclass.d
+    FP_MV_X    = 6'd14,  // fmv.x.w / fmv.x.d   (FP -> integer register)
+    FP_MV_W    = 6'd15,  // fmv.w.x / fmv.d.x   (integer register -> FP)
+    FP_CVT_FI  = 6'd16,  // fcvt.w[u].s / fcvt.l[u].s / .d  (FP -> integer)
+    FP_CVT_IF  = 6'd17,  // fcvt.s.w[u] / fcvt.s.l[u] / .d  (integer -> FP)
+    FP_CVT_FS  = 6'd18,  // fcvt.s.d             (double -> single, rounds)
+    FP_CVT_SF  = 6'd19,  // fcvt.d.s             (single -> double, exact)
+    // ---- Zfhmin (I-093): the half-precision data transfer and conversions ----
+    FP_CVT_S_H = 6'd20,  // fcvt.s.h   (half  -> single, exact)
+    FP_CVT_H_S = 6'd21,  // fcvt.h.s   (single -> half, rounds)
+    FP_CVT_D_H = 6'd22,  // fcvt.d.h   (half  -> double, exact)
+    FP_CVT_H_D = 6'd23,  // fcvt.h.d   (double -> half, rounds)
+    FP_MV_X_H  = 6'd24,  // fmv.x.h    (half -> integer, sign-extended)
+    FP_MV_H_X  = 6'd25,  // fmv.h.x    (integer -> half, NaN-boxed)
+    // ---- Zfa (I-093): the scalar FP additions ----
+    FP_FLI     = 6'd26,  // fli.s / fli.d (rs1 field is the table index)
+    FP_MINM    = 6'd27,  // fminm.s / fminm.d (IEEE 754-2019 minimumNumber)
+    FP_MAXM    = 6'd28,  // fmaxm.s / fmaxm.d (IEEE 754-2019 maximumNumber)
+    FP_ROUND   = 6'd29,  // fround.s / fround.d (no NX)
+    FP_ROUNDNX = 6'd30,  // froundnx.s / froundnx.d (NX when inexact)
+    FP_CVTMOD  = 6'd31,  // fcvtmod.w.d (RTZ, modulo, no saturation)
+    FP_CMP_LEQ = 6'd32,  // fleq.s / fleq.d (quiet <=)
+    FP_CMP_LTQ = 6'd33   // fltq.s / fltq.d (quiet <)
   } fp_op_e;
 
   // The five rounding modes, in the encoding the instruction's rm field uses.

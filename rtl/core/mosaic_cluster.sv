@@ -431,7 +431,14 @@ module mosaic_cluster #(
   assign fp_req_src2_fp   = iq_grant_meta.fp_src2_fp;
   assign fp_req_iw        = iq_grant_meta.fp_iw;
   assign fp_req_is        = iq_grant_meta.fp_is;
-  assign fp_req_a         = iq_grant_a;
+  // FLI.S/FLI.D (Zfa) take no register source: the rs1 field is the index of a
+  // constant in the instruction's table, and the core's front end puts that
+  // index in the decoded immediate. So for that one operation the operand port
+  // carries the immediate; every other FP operation's operand is the register
+  // read. (The immediate travels in the issue queue exactly as it does for an
+  // ALU immediate, so nothing new is stored.)
+  assign fp_req_a         = (iq_grant_meta.fp_op == mosaic_pkg::FP_FLI)
+                            ? iq_grant_imm : iq_grant_a;
   assign fp_req_b         = iq_grant_b;
   assign fp_req_rob_index = iq_grant_uop[CL_UOP_ID_W-1 -: CL_IDX_W];
   assign fp_req_rob_gen   = iq_grant_uop[CL_IGEN_W + CL_UOP_W - 1 -: CL_RGEN_W];
