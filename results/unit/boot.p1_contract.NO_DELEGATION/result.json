@@ -2,7 +2,7 @@
   "schema_version": 1,
   "case": "boot.p1_contract",
   "verdict": "FAIL",
-  "detail": "contract violated: run: max-cycles (4000000) exhausted: head_pc=0x0000000080000294 retired=908875 traps=20653 priv=3",
+  "detail": "contract violated: run: max-cycles (4000000) exhausted: head_pc=0x00000000800002b0 retired=908090 traps=20635 priv=3",
   "seed": 1,
   "max_cycles": 4000000,
   "checks": 2,
@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-02T11:43:15Z",
+  "timestamp": "2026-10-03T16:43:48Z",
   "first_mismatch": "",
   "failed_checks": ["no contract violation"]
 }

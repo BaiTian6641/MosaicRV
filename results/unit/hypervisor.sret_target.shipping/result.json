@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.sret_target",
+  "verdict": "PASS",
+  "detail": "redirect_to_vs=yes redirect_to_vs2=yes magicA=0x000000005e7a0001 magicB=0x000000005e7b0002 traps=0",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 4,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T16:38:37Z",
+  "first_mismatch": ""
+}

@@ -273,6 +273,11 @@ module mosaic_csr #(
     output logic [63:0]            o_hcounteren_o,
     output logic [63:0]            o_vstvec_o,
     output logic [63:0]            o_htval_o,
+    // The VS exception PC. Unlike `o_sepc_o`, which is the V-substituted view a
+    // program sees at one address, this is the VS register itself, so the core
+    // can observe the target of an SRET executed *in* VS mode (V=1) -- the other
+    // half of the SRET-target evidence beside `sret_target_o`.
+    output logic [63:0]            o_vsepc_o,
     // This CSR access must raise a virtual instruction exception (cause 22)
     // rather than an illegal instruction (cause 2): the access is HS-qualified
     // but refused because V=1 (src/hypervisor.tex L2854-L2872). The core ORs it
@@ -1545,7 +1550,38 @@ module mosaic_csr #(
     `ifdef MOSAIC_CSR_HAS_H
       // In V=1 SRET returns to vsepc (src/hypervisor.tex L3566); at V=0 it is
       // the HS-level sepc as before.
+      //
+      // The target is *latched on the return's own commit*, not derived
+      // combinationally from the live `v_q`. That distinction is the whole
+      // reason this register exists: the SRET's architectural effect -- the
+      // privilege and V it writes -- lands in the cycle its completion is
+      // accepted by this file, so `v_q` has already flipped by the time the
+      // redirect that restarts the front end acts. That redirect is requested
+      // from the returning instruction's retirement and the redirect arbiter
+      // latches its PC a further cycle on, two cycles after this strobe. A
+      // combinational `v_q ? vsepc_q : sepc_q` therefore reads the *VS* CSR
+      // file for an HS->VS return -- vsepc_q, which an HS-mode return never
+      // wrote -- and resumes at zero. This is SRET from HS into VS, the one
+      // transition no other case in the tree exercises; MRET is unaffected
+      // because mepc has no V dependence.
+      //
+      // Between returns `sret_target_q` holds the last target, which is exactly
+      // what the arbiter is still reading during those two cycles. A profile
+      // without H has no V and keeps the direct read.
+`ifdef MOSAIC_CSR_MUTANT_SRET_TARGET_LIVE_V
+      // NEGATIVE CONTROL (hypervisor.sret_target): the pre-fix shape. The
+      // target is re-derived combinationally from the live `v_q`, so the HS->VS
+      // return reads vsepc (zero) once V has flipped and the case's SRET phase
+      // redirects to PC 0 instead of sepc.
       assign sret_target_o = v_q ? vsepc_q : sepc_q;
+`else
+      logic [63:0] sret_target_q;
+      always_ff @(posedge clk_i) begin
+        if (rst_i) sret_target_q <= 64'd0;
+        else if (sret_commit_o) sret_target_q <= v_q ? vsepc_q : sepc_q;
+      end
+      assign sret_target_o = sret_target_q;
+`endif
     `else
       assign sret_target_o = sepc_q;
     `endif
@@ -2862,6 +2898,7 @@ module mosaic_csr #(
     assign o_hcounteren_o   = hcounteren_q;
     assign o_vstvec_o       = vstvec_q;
     assign o_htval_o        = htval_q;
+    assign o_vsepc_o        = vsepc_q;
     assign o_virtual_insn_o = csr_virtual_insn_c;
   `else
     assign o_v_o            = 1'b0;
@@ -2874,6 +2911,7 @@ module mosaic_csr #(
     assign o_hcounteren_o   = 64'd0;
     assign o_vstvec_o       = 64'd0;
     assign o_htval_o        = 64'd0;
+    assign o_vsepc_o        = 64'd0;
     assign o_virtual_insn_o = 1'b0;
   `endif
   assign o_mstatus_o  = mstatus_q;

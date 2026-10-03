@@ -4675,3 +4675,39 @@ delivered, interrupt virtualisation is not started, and **H is not claimable**.
 **So the state is: the V=1 wiring exists, the bug that blocks proving it is root-caused with a proposed fix,
 and nothing is half-wired.** That is a better position than a green case over a shared-logic bug, and it is
 the fifth time today that a lane has chosen the clean edge.
+
+---
+
+## 2026-10-02 — the SRET bug fixed, the V=1 wiring proven, and **all seven Sha sub-items delivered**
+
+**The SRET fix works and is proven the right way round.** The target is now latched on the return's own
+commit (`mosaic_csr.sv:1571-1584`: `else if (sret_commit_o) sret_target_q <= v_q ? vsepc_q : sepc_q;`),
+and the reasoning is the sentence that matters: **the return target must be the value the *executing* mode
+produced.** `v_q` flips at the SRET commit edge while the redirect arbiter latches `sys_req_pc` two cycles
+later, so a combinational `v_q` select reads `vsepc` — reset 0, never written by an HS return — for an
+HS→VS return. Latching on commit holds the correct `sepc` across those two cycles.
+
+**And the control reproduces the original bug**: `MOSAIC_CSR_MUTANT_SRET_TARGET_LIVE_V` restores the pre-fix
+combinational assign and exits 1 with *"no magic committed"* and the log noting *"(a redirect to PC 0 was
+also observed -- the pre-fix vsepc read)"*. A fix whose control re-creates the exact original failure is the
+strongest form of this evidence, and it is the same shape as the fetch-translation control that reproduced
+the decoy.
+
+**The V=1 wiring is now proven end to end** (`hypervisor.v1_translation`, verified here from a deleted build
+directory): a V=1 data access translated through **both** stages with the host page observed at
+`0x5a1b2c3d` and `imem` carrying the host code page and **never the VA or GPA**; a V=1 fetch; a guest-page
+fault with cause **21** and `tval` the VA while **`htval` carries `0x10001400` — the faulting GPA shifted
+right by 2, neither the VA nor zero**; a store fault with cause 23; and the **implicit VS-stage PTE read**
+with `htval` = that access's own GPA. Six controls, each naming a distinct first check.
+
+**`Shtvala` is delivered** — the last of the seven Sha sub-items. **So the seven are complete**:
+`Ssstateen`, `Shcounterenw`, `Shvstvecd`, `Shvstvala`, `Shvsatpa`, `Shgatpa`, `Shtvala`.
+
+**Two cases were misattributed and I corrected them**: both were registered under **I-097**, which the plan
+defines as the *commercial security/platform option* (Sv48/Sv57/Svadu/Svvptc/Sspm/Zkr/Sdtrig/Ssstrict), while
+the ladder says H and every Sha sub-item are **I-093**. Same class as Svinval's and Zicbom's — harmless here
+because both cards are undelivered, but the registry must name the right owner for when I-093 lands.
+
+**What remains for H is named, not implied**: *interrupt virtualisation is NOT wired* — the `hvip`/`hideleg`
+sources for VS-level interrupts. The lane said so plainly rather than letting a proven translation imply a
+complete extension.

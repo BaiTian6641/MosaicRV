@@ -617,6 +617,23 @@ module mosaic_core #(
     output logic [31:0]                 o_csr_trap_s_ctr,
     output logic [31:0]                 o_csr_priv_illegal_ctr,
     output logic [31:0]                 o_csr_priv_change_ctr,
+    // ------------------------------------------- virtualization evidence (H)
+    // The V=1 context and its trap metadata, so a case states what mode the
+    // machine was in and what a guest-page fault left in htval instead of
+    // inferring either. `o_v`/`o_vsatp`/`o_hgatp` are exactly the context the
+    // translation path selects on; `o_vsepc` is the VS return target; `o_htval`
+    // is the faulting GPA (>> 2) the trap path handed the CSR file. Every one
+    // reads zero in a profile with no H.
+    output logic                        o_v,
+    output logic [63:0]                 o_vsatp,
+    output logic [63:0]                 o_hgatp,
+    output logic [63:0]                 o_hstatus,
+    output logic [63:0]                 o_vsstatus,
+    output logic [63:0]                 o_vstvec,
+    output logic [63:0]                 o_vsepc,
+    output logic [63:0]                 o_hedeleg,
+    output logic [63:0]                 o_hideleg,
+    output logic [63:0]                 o_htval,
     output logic [31:0]                 o_pmp_query_ctr,
     output logic [31:0]                 o_pmp_deny_ctr,
     output logic [31:0]                 o_pmp_fetch_deny_ctr,
@@ -1646,11 +1663,24 @@ module mosaic_core #(
   logic [63:0]                csr_sstatus, csr_stvec, csr_sepc, csr_scause, csr_stval;
   logic [63:0]                csr_sscratch, csr_satp;
   // M53 virtualization state from mosaic_csr. The mode bit V is consumed by the
-  // trap cause and the CSR-access virtual instruction below; the roots and
-  // delegation registers are surfaced for the translation integration that
-  // remains (the remainder named in the report).
+  // trap cause, the CSR-access virtual instruction below, and -- through
+  // `csr_v_xl` -- the two-stage translation context; the roots are fed to both
+  // TLBs. The delegation registers are surfaced for the interrupt-virtualization
+  // work that remains (see the note where the interrupt unit is instantiated).
   logic                       csr_v;
+  // NEGATIVE CONTROL (hypervisor.v1_translation): the V bit the translation
+  // path consumes is forced to zero, so a V=1 access is translated as a
+  // single-stage Sv39 access under `satp` (Bare here) instead of through
+  // vsatp/hgatp. The V=1 case's host-page check fails first. The V bit the
+  // *trap* path consumes (`csr_v` itself) is untouched, so the control isolates
+  // the wiring under test.
+  logic                       csr_v_xl;
   logic                       csr_virtual_insn;
+`ifdef MOSAIC_CORE_MUTANT_XL_V_IGNORED
+  assign csr_v_xl = 1'b0;
+`else
+  assign csr_v_xl = csr_v;
+`endif
   // M53: the two-stage translation roots and the VS permission bits are now the
   // input to the translation path — vsatp/hgatp are the VS/G-stage roots and
   // `vsstatus.SUM`/`MXR` are the VS-stage permission modifiers — so they are fed
@@ -1664,6 +1694,8 @@ module mosaic_core #(
   logic [63:0]                csr_vsstatus, csr_vsatp, csr_hgatp;
   logic [63:0]                csr_hstatus;
   logic [63:0]                csr_hedeleg, csr_hideleg, csr_hcounteren, csr_vstvec, csr_htval;
+  // The VS exception PC, observed for the SRET-target evidence (I-097).
+  logic [63:0]                csr_vsepc;
   /* verilator lint_on UNUSEDSIGNAL */
   // Ssnpm's pointer-masking control (I-094). senvcfg is an S-mode CSR and reads
   // as zero when the profile has no S mode, so a p0 build drives PMM=0 and the
@@ -7486,10 +7518,11 @@ module mosaic_core #(
       .o_mcounteren_o     (),
       // M53 virtualization state. The CSR owns V and the HS/VS registers; the
       // core consumes V for the ECALL-from-VS cause and the CSR-access virtual
-      // instruction below. The translation roots are not yet fed to the TLBs:
-      // that, with the guest-page-fault cause and GPA plumbing, is the named
-      // remainder -- H is therefore NOT claimed. The outputs are named so the
-      // state is observable and the signals are live rather than dangling.
+      // instruction below, and feeds vsatp/hgatp/vsstatus.SUM/MXR to both TLBs
+      // for two-stage translation. The remaining outputs are named so the state
+      // is observable and the signals are live rather than dangling. This is
+      // evidence plumbing, not an advertisement: whether the H extensions are
+      // *delivered* is the capability ladder's decision, not this file's.
       .o_v_o              (csr_v),
       .o_hstatus_o        (csr_hstatus),
       .o_vsstatus_o       (csr_vsstatus),
@@ -7500,6 +7533,7 @@ module mosaic_core #(
       .o_hcounteren_o     (csr_hcounteren),
       .o_vstvec_o         (csr_vstvec),
       .o_htval_o          (csr_htval),
+      .o_vsepc_o          (csr_vsepc),
       .o_virtual_insn_o   (csr_virtual_insn),
       .o_sret_ctr         (csr_sret_ctr),
       .o_trap_s_ctr       (csr_trap_s_ctr),
@@ -7547,6 +7581,13 @@ module mosaic_core #(
   // canonicalises to zero, and the generated write mask is 0. There is no value
   // this input could ever carry. A profile with an S mode would need the CSR
   // file to bring the register out, and this is where that would be wired.
+  //
+  // INTERRUPT VIRTUALIZATION IS NOT WIRED HERE (I-097 remainder). The unit sees
+  // only `mie`/`mip`/`mideleg` and the HS-level `priv`; it is not given V,
+  // `hvip`, `hideleg`, or the VS `vsie`/`vsip` view, so an interrupt destined
+  // for VS-mode cannot be selected or delivered. The H extension is therefore
+  // not claimable on this alone. The two-stage translation path above *is*
+  // wired and proven; this is the piece that remains.
   mosaic_interrupt u_irq (
       .clk_i              (clk),
       .rst_i              (rst),
@@ -8421,6 +8462,16 @@ module mosaic_core #(
   assign o_stval               = csr_stval;
   assign o_sscratch            = csr_sscratch;
   assign o_satp                = csr_satp;
+  assign o_v                   = csr_v;
+  assign o_vsatp               = csr_vsatp;
+  assign o_hgatp               = csr_hgatp;
+  assign o_hstatus             = csr_hstatus;
+  assign o_vsstatus            = csr_vsstatus;
+  assign o_vstvec              = csr_vstvec;
+  assign o_vsepc               = csr_vsepc;
+  assign o_hedeleg             = csr_hedeleg;
+  assign o_hideleg             = csr_hideleg;
+  assign o_htval               = csr_htval;
   assign o_csr_sret_ctr        = csr_sret_ctr;
   assign o_csr_trap_s_ctr      = csr_trap_s_ctr;
   assign o_csr_priv_illegal_ctr = csr_priv_illegal_ctr;
@@ -9150,7 +9201,7 @@ module mosaic_core #(
   // corresponding vsatp or hgatp register." So at V=1 the HS-level satp is
   // irrelevant and either non-Bare stage makes the access translated; at V=0 the
   // rule is the one it always was.
-  assign csr_xl_paged_c = csr_v
+  assign csr_xl_paged_c = csr_v_xl
                           ? ((csr_vsatp[63:60] != 4'd0) || (csr_hgatp[63:60] != 4'd0))
                           : (csr_satp[63:60] != 4'd0);
   assign xlate_active_c = (eff_priv_c != mosaic_csr_pkg::MOSAIC_PRIV_M) &&
@@ -9281,7 +9332,7 @@ module mosaic_core #(
       // no held access to carry it with: the fetch probe presents the current PC
       // and is cancelled outright when the context changes, so the current CSR
       // state is the right state.
-      .xl_v_i          (csr_v),
+      .xl_v_i          (csr_v_xl),
       .xl_vsatp_mode_i (csr_vsatp[63:60]),
       .xl_vsatp_ppn_i  (csr_vsatp[43:0]),
       .xl_hgatp_mode_i (csr_hgatp[63:60]),
@@ -9656,7 +9707,7 @@ module mosaic_core #(
   // the commit boundary, so the committed V and the committed vsatp/hgatp are
   // the store's own (no older instruction can still be in flight); a load
   // carries the context it latched when it entered the stage.
-  assign ptw_xl_v         = st_req_valid ? csr_v : lq_v_q;
+  assign ptw_xl_v         = st_req_valid ? csr_v_xl : lq_v_q;
   assign ptw_xl_vs_mode   = st_req_valid ? csr_vsatp[63:60] : lq_vs_mode_q;
   assign ptw_xl_vs_ppn    = st_req_valid ? csr_vsatp[43:0]  : lq_vs_ppn_q;
   assign ptw_xl_hg_mode   = st_req_valid ? csr_hgatp[63:60] : lq_hg_mode_q;
@@ -9803,7 +9854,7 @@ module mosaic_core #(
             // M53: the two-stage context is latched with the access, like the
             // satp context above, so a vsatp/hgatp write that follows cannot
             // retroactively change this load's translation.
-            lq_v_q         <= csr_v;
+            lq_v_q         <= csr_v_xl;
             lq_vs_mode_q   <= csr_vsatp[63:60];
             lq_vs_ppn_q    <= csr_vsatp[43:0];
             lq_hg_mode_q   <= csr_hgatp[63:60];

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.sret_target",
+  "verdict": "FAIL",
+  "detail": "redirect_to_vs=no redirect_to_vs2=no magicA=- magicB=- traps=0",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 4,
+  "failures": 3,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T16:39:11Z",
+  "first_mismatch": "sret.vs_entry.magic: expected the VS code entered by SRET stores 0x000000005e7a0001, got no magic committed (HS->VS SRET did not resume at 0x0000000080000300)",
+  "failed_checks": ["SRET from HS into VS resumes at the HS sepc", "the fetch redirect after the HS->VS SRET names sepc, not vsepc", "SRET executed in VS resumes at vsepc"]
+}

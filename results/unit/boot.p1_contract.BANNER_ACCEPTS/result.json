@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-02T11:44:10Z",
+  "timestamp": "2026-10-03T16:45:40Z",
   "first_mismatch": "signature word 0: expected 0x004c696e75782036 (independently computed), got 0x9e0c6d2f8eb81eb1",
   "failed_checks": ["no contract violation"]
 }
