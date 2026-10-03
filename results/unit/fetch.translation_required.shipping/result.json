@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "fetch.translation_required",
+  "verdict": "PASS",
+  "detail": "uncached: entry=0x0000000080002000 magic=0x00000000c0de0001; cached: entry=0x0000000080002000 magic=0x00000000c0de0001; kernel-shape: traps=0 cause=0 tval=0x0000000000000000; invalidation: magic=0x00000000c0de0002 traps=1",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 2,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T11:05:11Z",
+  "first_mismatch": ""
+}

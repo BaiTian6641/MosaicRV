@@ -4272,3 +4272,55 @@ ladder simply disagreed — here the packages are attributed *correctly* and are
 mechanism to express "delivered but incomplete" does not exist in the ladder, and inventing one is an
 architect's decision, not mine. The fix is commissioned; if it lands, the advertisement becomes true and
 the question disappears.
+
+---
+
+## 2026-10-02 — instruction fetch is translated: the Sv39 defect is fixed
+
+**`fetch.translation_required` PASSES**, and that case exists precisely to fail until the fetch path is
+translated. Verified here from a deleted build directory at p1. The defect it was written for was proven
+this morning by executing a decoy: the machine fetched at the virtual address, ran the decoy's instruction
+and read zero page-table entries for a fetch.
+
+The fix lands with the case as its acceptance test, and the case's own history is the proof — a test that
+was failing by design and now passes is stronger evidence than a test written after the fix.
+
+**Still being checked, and it is the check that matters most**: fetch is on the critical path for every
+case in the repository, so the regression bar is the whole corpus, not the new case. An identity-mapped
+program must behave *exactly* as it did before — `core.corpus_sweep`, `decode.rv64im_reserved`,
+`retire.width_and_order` and the rest. Those runs are in flight; the fetch fix is not recorded as
+delivered until they are green, because "the new case passes" and "nothing else broke" are different
+claims and only the second one is the interesting one.
+
+## CboImpl: Zicbom/Zicbop/Zicboz implemented, and verified in the real tree
+
+`core.cbo_program` **PASSES in the working tree** — not only in the scratch copy the lane used while the
+shared tree was broken by the fetch lane's in-flight edit. All five controls exit 1 with named first
+failures and hashes distinct from the shipping binary.
+
+The semantics are the part worth recording, because each was confirmed against `cmo.adoc`'s normative
+clauses rather than inferred from the instruction names:
+
+- **`cbo.inval` deallocates with no write transfer** — modified data is *dropped*, and the load-value
+  axiom permits the resulting stale read; **`cbo.clean` writes back and keeps**; **`cbo.flush` is
+  clean-then-invalidate**; **`cbo.zero`** zeroes a resident line in place and writes a whole block of zeros
+  when the line is absent.
+- **All four are store-class** for ordering and faults: a PMP/PMA refusal is a store access fault
+  (`cause 7`) with the effective address in `tval`, and **none may raise an address-misaligned exception** —
+  a non-block-aligned address names the block that contains it.
+- **`prefetch.i/r/w` are HINTs**: no illegal-instruction or virtual-instruction exception, and when access
+  is not permitted they raise nothing and touch nothing. The base ISA already defines the encoding as a
+  HINT with `rd=x0`, so this implementation is the permitted no-op.
+- The **CBO address goes through `pmm_data_addr`**, the one pointer-masking ignore rule — Zpm §17.1.2.6
+  names CMO among the covered accesses, so skipping it would have been a security hole rather than a
+  missing feature. `MOSAIC_CORE_MUTANT_CBO_IGNORE_PMM` is the control that would catch it.
+
+**One RTL finding came out of the controls**: the L1D's CPU-transaction evidence counter was counting a
+cache-block operation as a CPU-port cache transaction. A CBO is neither a load nor a store, so the counter
+now excludes it — a small correction, and the kind that only a test aimed at the evidence path would find.
+
+**And two test bugs the lane found in its own work**, recorded because the pattern is the useful part: a
+data block placed at `0x80001000` — which is `MOSAIC_TOHOST`, where the memory model intercepts a write as
+the exit protocol, so a preload silently never landed — and a prefetch encoder that put the hint selector
+in bits 4:0 (the offset's low half) instead of bits 24:20 (`ORI`'s `imm[4:0]`, which the spec's waveform
+blocks name). Both were the test being wrong about the machine, not the machine being wrong.

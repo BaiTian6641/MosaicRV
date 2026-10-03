@@ -1,16 +1,15 @@
 {
   "schema_version": 1,
   "case": "fetch.translation_required",
-  "verdict": "FAIL",
-  "detail": "uncached: entry=0x0000000080001000 magic=0x00000000dec00001; cached: entry=0x0000000080001000 magic=0x00000000dec00001; kernel-shape: traps=1 cause=1 tval=0x0000000090000000",
+  "verdict": "PASS",
+  "detail": "uncached: entry=0x0000000080002000 magic=0x00000000c0de0001; cached: entry=0x0000000080002000 magic=0x00000000c0de0001; kernel-shape: traps=0 cause=0 tval=0x0000000000000000; invalidation: magic=0x00000000c0de0002 traps=1",
   "seed": 1,
   "max_cycles": 4000000,
-  "checks": 1,
-  "failures": 1,
+  "checks": 2,
+  "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T10:38:29Z",
-  "first_mismatch": "fetch.translation: expected translated fetch, got S-mode entry fetch should read PA 0x0000000080002000 and store 0x00000000c0de0001; uncached entry fetch=0x0000000080001000 magic=0x00000000dec00001; cached entry fetch=0x0000000080001000 magic=0x00000000dec00001",
-  "failed_checks": ["an Sv39 mapping is applied to instruction fetch"]
+  "timestamp": "2026-10-03T11:05:21Z",
+  "first_mismatch": ""
 }

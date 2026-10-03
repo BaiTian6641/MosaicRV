@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fetch.translation_required",
+  "verdict": "FAIL",
+  "detail": "uncached: entry=0x0000000080002000 magic=0x00000000c0de0001; cached: entry=0x0000000080002000 magic=0x00000000c0de0001; kernel-shape: traps=0 cause=0 tval=0x0000000000000000; invalidation: magic=- traps=206",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 2,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T11:06:05Z",
+  "first_mismatch": "fetch.xlate.invalidate: expected SFENCE.VMA invalidates the I-TLB, got after SFENCE.VMA the remapped entry fetch should read PA 0x000000008000a000 and store 0x00000000c0de0002; observed magic=- over 206 trap(s)",
+  "failed_checks": ["an SFENCE.VMA invalidates the instruction TLB (a remapped code VA is refetched)"]
+}
