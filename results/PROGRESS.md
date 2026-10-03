@@ -4165,3 +4165,49 @@ to the advertised set when I-093 implements `cbo.*` and `prefetch.*` and V-086 v
 package that implements it, and nothing in this repository checks that. Today it produced a false
 advertisement; the same hole could produce a false one tomorrow, and the only reason it was caught is that
 a lane said "there is nothing to check here" about something the machine claimed to have.
+
+---
+
+## 2026-10-02 — the audit of every advertised capability, and two more incomplete ones
+
+After correcting Zicbom/Zicbop, the obvious question was **what else is advertised without the hardware**.
+A read-only audit checked all 16 advertisable capabilities against `rtl/`, and I verified its two serious
+findings directly — the same way Zicbom was caught, because an audit's verdict is a claim until it is
+checked.
+
+**1. `Sv39` is advertised while instruction fetch is not translated.** The audit reported Sv39 "wired only
+for data"; I confirmed it twice over:
+
+```
+rtl/core/mosaic_core.sv:2105   assign ic_cpu_req.addr = fetch_next_pc;      // the virtual PC, untranslated
+rtl/core/mosaic_core.sv:8375   assign ptw_xl_req_valid = ... (st_req_valid || lq_xl_req_valid);   // loads and stores only
+grep -rniE "itlb|i_tlb|if_xlate|fetch_xlate|ic_xlate" rtl/   ->  (empty)
+```
+
+The TLB is instantiated exactly once and the page-table walker serves **stores and loads, never fetch**.
+So a hart that sets `satp` to a non-identity mapping will fetch from the virtual address as though it were
+physical. This is the most serious of the three findings: it is not a missing instruction but a missing
+half of the translation architecture, and it means the p1 "privilege/S-mode" contract is met only for
+programs whose text happens to be identity-mapped — which is exactly what the existing tests use, which is
+why they pass.
+
+**2. `Zve64d` is advertised while vector FP is not instantiated.** `rtl/core/mosaic_vec_fp.sv` exists as a
+standalone implementation and **is never instantiated anywhere under `rtl/`** — the only mention outside
+its own file is a comment (`mosaic_core.sv:4971`). `Zve64d` includes vector FP, so p2/p3's ISA string
+(`..._zve64d`) claims an execution path the machine does not have.
+
+**3. Thin boundaries the audit also flagged**, which I have *not* verified and am recording as claims:
+illegal-instruction handling for I/C encodings and the LR encoding checks in A/Zalrsc. Those are lower
+consequence than the two above and are listed so the next reader knows where to look rather than because
+they are established.
+
+**What this says about the gate, and it is the real finding.** Zicbom got through because the ladder
+credited the wrong packages. Sv39 and Zve64d got through for a different reason: **the ladder credited the
+right packages, and those packages were delivered, but they did not implement the whole capability.** The
+coverage tool can only check that a named package is delivered; it cannot check that the package did what
+the capability name implies. Two different holes, one symptom: **the ISA string is generated from the
+ladder, and the ladder is not checked against the RTL.**
+
+I am not de-advertising Sv39 on an inference. A lane is writing the demonstration: a program that sets
+`satp` to a non-identity mapping and executes from a mapped page. If it faults or fetches the wrong bytes,
+the gap is proven rather than deduced, and the advertisement decision follows from evidence.
