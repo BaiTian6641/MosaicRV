@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.csr_block",
+  "verdict": "PASS",
+  "detail": "H CSR block holds: 21 H/VS CSRs, 201 cycles, every access and WARL rule checked",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 1,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T13:56:41Z",
+  "first_mismatch": ""
+}
