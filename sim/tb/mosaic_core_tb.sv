@@ -457,6 +457,11 @@ module mosaic_core_tb (
     output logic [31:0] o_core_tlb_sfence_ctr_o,
     output logic [31:0] o_core_tlb_satp_flush_ctr_o,
     output logic [15:0] o_core_tlb_gen_o,
+    // The instruction TLB's own view (I-092 M44), on the same terms as the data
+    // TLB's above.
+    output logic [31:0] o_core_itlb_sfence_ctr_o,
+    output logic [31:0] o_core_itlb_hit_ctr_o,
+    output logic [31:0] o_core_itlb_install_ctr_o,
     output logic [31:0] o_pmp_query_ctr_o,
     output logic [31:0] o_pmp_deny_ctr_o,
     output logic [31:0] o_pmp_fetch_deny_ctr_o,
@@ -613,6 +618,7 @@ module mosaic_core_tb (
     output logic [TB_XLEN-1:0] ptw_xl_tval_o,
     output logic [3:0]  ptw_xl_perms_o,
     output logic [2:0]  ptw_xl_attr_o,
+    output logic [1:0]  ptw_xl_pbmt_o,
     output logic        ptw_xl_bare_o,
     output logic        ptw_mem_req_valid_o,
     input  logic        ptw_mem_req_ready_i,
@@ -630,7 +636,6 @@ module mosaic_core_tb (
     output logic [31:0] o_ptw_fault_ctr_o,
     output logic [31:0] o_ptw_ad_ctr_o,
     output logic [31:0] o_ptw_cancel_ctr_o,
-    output logic [31:0] o_ptw_retry_ctr_o,
     output logic [31:0] o_ptw_bare_ctr_o,
 
     // -------------------------------------- standalone TLB (I-046)
@@ -657,6 +662,7 @@ module mosaic_core_tb (
     output logic [TB_XLEN-1:0] tlb_xl_tval_o,
     output logic [3:0]  tlb_xl_perms_o,
     output logic [2:0]  tlb_xl_attr_o,
+    output logic [1:0]  tlb_xl_pbmt_o,
     output logic        tlb_xl_bare_o,
     input  logic        tlb_sfence_valid_i,
     input  logic [TB_XLEN-1:0] tlb_sfence_va_i,
@@ -675,6 +681,7 @@ module mosaic_core_tb (
     input  logic [TB_XLEN-1:0] tlb_mem_rsp_rdata_i,
     input  logic        tlb_mem_rsp_fault_i,
     output logic        o_tlb_hit_o,
+    output logic [1:0]  o_tlb_hit_pbmt_o,
     output logic [31:0] o_tlb_hit_ctr_o,
     output logic [31:0] o_tlb_miss_ctr_o,
     output logic [31:0] o_tlb_perm_fault_ctr_o,
@@ -686,7 +693,7 @@ module mosaic_core_tb (
     output logic [31:0] o_tlb_cancel_ctr_o,
     output logic [15:0] o_tlb_gen_o,
     output logic [31:0] o_tlb_walk_ctr_o,
-    output logic [31:0] o_tlb_ad_ctr_o
+    output logic [31:0] o_tlb_ad_fault_ctr_o
 );
 
   // ------------------------------------------------------------------ core
@@ -863,6 +870,9 @@ module mosaic_core_tb (
       .o_tlb_sfence_ctr(o_core_tlb_sfence_ctr_o),
       .o_tlb_satp_flush_ctr(o_core_tlb_satp_flush_ctr_o),
       .o_tlb_gen       (o_core_tlb_gen_o),
+      .o_itlb_sfence_ctr(o_core_itlb_sfence_ctr_o),
+      .o_itlb_hit_ctr  (o_core_itlb_hit_ctr_o),
+      .o_itlb_install_ctr(o_core_itlb_install_ctr_o),
       .imem_req_valid  (imem_req_valid_int),
       .imem_req        (imem_req),
       .imem_req_ready  (imem_req_ready_i),
@@ -1159,6 +1169,7 @@ module mosaic_core_tb (
       .xl_tval_o       (ptw_xl_tval_o),
       .xl_perms_o      (ptw_xl_perms_o),
       .xl_attr_o       (ptw_xl_attr_o),
+      .xl_pbmt_o       (ptw_xl_pbmt_o),
       .xl_bare_o       (ptw_xl_bare_o),
       .pte_req_valid_o (ptw_mem_req_valid_o),
       .pte_req_ready_i (ptw_mem_req_ready_i),
@@ -1175,8 +1186,7 @@ module mosaic_core_tb (
       .o_bare_ctr      (o_ptw_bare_ctr_o),
       .o_leaf_ctr      (o_ptw_leaf_ctr_o),
       .o_fault_ctr     (o_ptw_fault_ctr_o),
-      .o_ad_upd_ctr    (o_ptw_ad_ctr_o),
-      .o_retry_ctr     (o_ptw_retry_ctr_o),
+      .o_ad_fault_ctr  (o_ptw_ad_ctr_o),
       .o_cancel_ctr    (o_ptw_cancel_ctr_o),
       .o_last_fault_cause (),
       .o_last_fault_tval  ()
@@ -1209,6 +1219,7 @@ module mosaic_core_tb (
       .xl_tval_o       (tlb_xl_tval_o),
       .xl_perms_o      (tlb_xl_perms_o),
       .xl_attr_o       (tlb_xl_attr_o),
+      .xl_pbmt_o       (tlb_xl_pbmt_o),
       .xl_bare_o       (tlb_xl_bare_o),
       .sfence_valid_i  (tlb_sfence_valid_i),
       .sfence_va_i     (tlb_sfence_va_i),
@@ -1228,6 +1239,8 @@ module mosaic_core_tb (
       .pte_rsp_fault_i (tlb_mem_rsp_fault_i),
       .o_busy          (),
       .o_hit           (o_tlb_hit_o),
+      .o_hit_pa        (),
+      .o_hit_pbmt      (o_tlb_hit_pbmt_o),
       .o_hit_ctr       (o_tlb_hit_ctr_o),
       .o_miss_ctr      (o_tlb_miss_ctr_o),
       .o_perm_fault_ctr(o_tlb_perm_fault_ctr_o),
@@ -1241,7 +1254,7 @@ module mosaic_core_tb (
       .o_walk_ctr      (o_tlb_walk_ctr_o),
       .o_leaf_ctr      (),
       .o_fault_ctr     (),
-      .o_ad_ctr        (o_tlb_ad_ctr_o),
+      .o_ad_fault_ctr  (o_tlb_ad_fault_ctr_o),
       .o_walk_cancel_ctr()
   );
 
@@ -1292,6 +1305,9 @@ module mosaic_core_tb (
       .clk             (clk),
       .rst             (rst),
       .en_i            (cache_en_i),
+      // The directed cache-path phases address physical memory directly, so they
+      // carry no translation and no Svpbmt attribute.
+      .cpu_req_pbmt_i  (2'b00),
       .flush_i         (cb_flush_i),
       .flush_done      (cb_flush_done_o),
       .inv_valid_i     (1'b0),

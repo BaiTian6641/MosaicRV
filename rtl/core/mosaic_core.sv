@@ -662,6 +662,14 @@ module mosaic_core #(
     output logic [31:0]                 o_tlb_sfence_ctr,
     output logic [31:0]                 o_tlb_satp_flush_ctr,
     output logic [15:0]                 o_tlb_gen,
+    // The instruction TLB is a second `mosaic_tlb` instance (I-046's fetch
+    // side), and until now its counters were unconnected. Svinval (I-092 M44)
+    // needs to say *which* caches a SINVAL.VMA reached, so the I-cache's
+    // invalidate pulse, its hits and its installs are exposed on the same terms
+    // the data TLB's are.
+    output logic [31:0]                 o_itlb_sfence_ctr,
+    output logic [31:0]                 o_itlb_hit_ctr,
+    output logic [31:0]                 o_itlb_install_ctr,
 
     // ------------------------------------------------------- debug observability
     // The instructions and the ROB head, so a failing case can say what the
@@ -810,6 +818,51 @@ module mosaic_core #(
   // than carried as a dead net.
   logic [127:0]              fetch_dbg_state;
 
+  // ==========================================================================
+  // Instruction-fetch translation (I-046, the fetch side)
+  // ==========================================================================
+  // The fetch address the I-cache request carries is translated through the same
+  // walker and the same permission rule the data path uses, but through its own
+  // translation cache. One I-TLB (`u_itlb`, a second `mosaic_tlb`) is consulted
+  // before every S/U-mode fetch; a hit costs nothing (the probe is
+  // combinational), and a miss holds the fetch until the walk resolves. The
+  // request/response handshake is the TLB's own; the stage below is the
+  // sequencing the fetch path needs that the data path's load stage already has.
+  //
+  // The states:
+  //   FX_IDLE   no walk pending. With translation off, or a probe hit, the fetch
+  //             may be issued this cycle with `fetch_xl_pa_c`.
+  //   FX_WALK   a walk for `fetch_xl_va_q` is in flight; nothing may issue.
+  //   FX_READY  the walk resolved to `fetch_xl_pa_q`; the fetch may issue once
+  //             the PC still matches the latched VA.
+  //   FX_FAULT  the walk faulted with `fetch_xl_cause_q`; the fault macro is
+  //             presented to the decode group with the VA as its PC and the
+  //             PC advances past it exactly as a PMP-refused fetch does.
+  localparam logic [1:0] FX_IDLE = 2'd0, FX_WALK = 2'd1, FX_READY = 2'd2,
+                         FX_FAULT = 2'd3;
+  logic [1:0]  fetch_xl_state_q;
+  logic [63:0] fetch_xl_va_q;      // the VA a pending walk is for
+  logic [63:0] fetch_xl_pa_q;      // the resolved physical address
+  logic [3:0]  fetch_xl_cause_q;   // the resolved fault cause
+  logic [63:0] fetch_xl_va_c, fetch_xl_pa_c;
+  logic        fetch_xl_ready_c, fetch_xl_go_c;
+  logic        fetch_xl_match_c, fetch_xl_want_c, fetch_xl_cancel_c;
+  logic        fetch_xl_deliver_c, fetch_xl_offer_c, fetch_xl_deliv_pending_c;
+  // The I-TLB's request/response and probe wires.
+  logic        itlb_xl_req_valid, itlb_xl_req_ready;
+  logic [63:0] itlb_xl_pa;
+  logic        itlb_xl_rsp_valid, itlb_xl_fault;
+  logic [3:0]  itlb_xl_cause;
+  logic        itlb_hit_c;
+  logic [63:0] itlb_hit_pa;
+  // The I-TLB's own PTE port, merged onto the core's `dmem` port beside the
+  // data-side walker's.
+  logic        iptw_mem_req_valid, iptw_mem_req_ready, iptw_mem_we;
+  logic [63:0] iptw_mem_addr, iptw_mem_wdata;
+  logic [7:0]  iptw_mem_wstrb;
+  logic        iptw_mem_rsp_valid, iptw_mem_rsp_ready, iptw_mem_fault;
+  logic [63:0] iptw_mem_rdata;
+
   // control
   logic                      redirect_valid;
   logic [CORE_XLEN-1:0]      redirect_pc;
@@ -845,6 +898,7 @@ module mosaic_core #(
   logic [CORE_DECODE_W-1:0]    grp_lane_illegal_q;
   logic [CORE_DECODE_W-1:0]    grp_lane_fault_q;
   logic [CORE_DECODE_W-1:0]    grp_lane_pmp_q;
+  logic [3:0]                  grp_lane_xcause_q [0:CORE_DECODE_W-1];
   logic [CORE_GRP_CNT_W-1:0]   grp_cnt_q;
   logic [CORE_XLEN-1:0]        grp_lane_pc   [0:CORE_DECODE_W-1];
   logic [31:0]                 grp_lane_bits [0:CORE_DECODE_W-1];
@@ -852,12 +906,14 @@ module mosaic_core #(
   logic [CORE_DECODE_W-1:0]    grp_lane_illegal;
   logic [CORE_DECODE_W-1:0]    grp_lane_fault;
   logic [CORE_DECODE_W-1:0]    grp_lane_pmp;
+  logic [3:0]                  grp_lane_xcause [0:CORE_DECODE_W-1];
   mosaic_pkg::decode_ctl_t     grp_ctl [0:CORE_DECODE_W-1];
   logic                        grp_in_valid;
   logic [CORE_XLEN-1:0]        grp_in_pc;
   logic [31:0]                 grp_in_bits;
   logic [2:0]                  grp_in_len;
   logic                        grp_in_illegal, grp_in_fault, grp_in_pmp;
+  logic [3:0]                  grp_in_xcause;
   logic                        grp_take;
   logic                        grp_can_accept;
   logic [CORE_GRP_CNT_W-1:0]   grp_prov_cnt;
@@ -1234,6 +1290,13 @@ module mosaic_core #(
   logic [CORE_XLEN-1:0]       disp_mem_base, disp_mem_imm, disp_mem_data;
   logic [2:0]                 disp_mem_size;
   logic                       disp_mem_signed;
+  // Pointer masking on the data path (I-094). The effective address is carried
+  // into both queues as `base_pm + imm_pm`; PMM_LSB is the senvcfg.PMM field and
+  // `vec_pmm_i` is the same field handed to the vector LSU. The ignore rule
+  // itself lives once in mosaic_pkg::pmm_data_addr.
+  localparam int unsigned PMM_LSB = 32;
+  logic [CORE_XLEN-1:0]       disp_mem_base_pm, disp_mem_imm_pm;
+  logic [1:0]                 vec_pmm_i;
   // The A extension (I-039). The memory insert bus already carries the operand
   // in `disp_mem_data`; these are the operation and the ordering bits.
   logic                       disp_mem_is_amo;
@@ -1315,6 +1378,8 @@ module mosaic_core #(
   logic [63:0] ptw_xl_pa;
   logic        ptw_xl_fault;
   logic [3:0]  ptw_xl_cause;
+  // Svpbmt: the translated access's page-based memory type, alongside the PA.
+  logic [1:0]  ptw_xl_pbmt;
   logic        ptw_busy_q, ptw_owner_q;
 
   // The PTE port and the endpoint's port, merged onto the core's `dmem` port by
@@ -1336,7 +1401,7 @@ module mosaic_core #(
   // with it.
   logic [2:0]  mem_owner_q;
   localparam logic [2:0] MEM_OWN_NONE = 3'd0, MEM_OWN_EP = 3'd1, MEM_OWN_PTW = 3'd2,
-                         MEM_OWN_VEC = 3'd3;
+                         MEM_OWN_VEC = 3'd3, MEM_OWN_IPTW = 3'd4;
 
   // The load translation stage. In Bare it is a wire (`lq_bypass_c`); with
   // paging it holds the offered load until its translation is known, then either
@@ -1351,6 +1416,8 @@ module mosaic_core #(
   logic        lq_xl_req_valid, lq_xl_req_accepted, lq_xl_wait_q;
   mosaic_uop_pkg::lsu_req_t lq_hold_q;
   logic [63:0] lq_hold_tval_q, lq_hold_pa_q;
+  logic [1:0]  lq_hold_pbmt_q;    // Svpbmt: the translated access's PBMT
+  logic [1:0]  lq_tx_pbmt_c;
   logic [1:0]  lq_priv_q;
   logic [3:0]  lq_mode_q;
   logic [43:0] lq_ppn_q;
@@ -1363,6 +1430,7 @@ module mosaic_core #(
   // FIFO of translated physical addresses for the drains that follow.
   logic        st_hit0_c, st_hit1_c, st_fault0_c, st_fault1_c;
   logic [63:0] st_pa0_c, st_pa1_c;
+  logic [1:0]  st_pbmt0_c, st_pbmt1_c;
   logic [3:0]  st_cause0_c;
   logic        st_lane0_blocks_c, st_lane1_blocks_c;
   logic        st_req_valid, st_req_lane1_c, st_req_lane1_q;
@@ -1374,11 +1442,15 @@ module mosaic_core #(
   logic [CORE_IDX_W-1:0]  st_r0_idx_q, st_r1_idx_q;
   logic [CORE_RGEN_W-1:0] st_r0_gen_q, st_r1_gen_q;
   logic [63:0] st_r0_pa_q, st_r1_pa_q;
+  logic [1:0]  st_r0_pbmt_q, st_r1_pbmt_q;
   logic        st_r0_fault_q, st_r1_fault_q;
   logic [3:0]  st_r0_cause_q;
   logic        st_push0_c, st_push1_c, st_pop_c;
   logic [63:0] sq_drain_pa_c;
   logic [63:0] st_fifo_pa [0:CORE_SQ_N-1];
+  // Svpbmt: the drain FIFO's parallel PBMT, pushed and popped with the address
+  // so a store drain carries the attribute its translation produced.
+  logic [1:0]  st_fifo_pbmt [0:CORE_SQ_N-1];
   logic [CORE_MEM_CNT_W-1:0] st_fifo_cnt_q;
   logic [ST_FIFO_PTR_W-1:0]  st_fifo_head_q, st_fifo_tail_q;
   logic [31:0] st_fifo_ovf_ctr_q, st_xl_alloc_ctr_q, st_xl_pop_ctr_q;
@@ -1391,6 +1463,10 @@ module mosaic_core #(
   logic [63:0] ep_tval_c, sq_drain_tval_c;
   logic [63:0] ser_hold_tval_q;
   logic        ptw_take_c;
+  // Svpbmt: the PBMT of the transaction the endpoint is presenting, registered
+  // at the endpoint's request acceptance so it is stable for the whole memory
+  // request the endpoint then issues (an AMO's read and write beats included).
+  logic [1:0]  ep_pbmt_c, ep_pbmt_q;
 
   // ------------------------------------------------------------ locality (I-060)
   // The core-side wires of the integrated locality path. Declared here, before
@@ -1513,6 +1589,14 @@ module mosaic_core #(
   logic [63:0]                csr_pmp_rdata, csr_pmp_wdata;
   logic [63:0]                csr_sstatus, csr_stvec, csr_sepc, csr_scause, csr_stval;
   logic [63:0]                csr_sscratch, csr_satp;
+  // Ssnpm's pointer-masking control (I-094). senvcfg is an S-mode CSR and reads
+  // as zero when the profile has no S mode, so a p0 build drives PMM=0 and the
+  // transform below is inert there. Only PMM (bits 33:32) is consumed here; the
+  // register's other fields are owned by other packages and are read directly
+  // from the CSR read port, so the rest of this wire is deliberately unread.
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [63:0]                csr_senvcfg;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [31:0]                csr_sret_ctr, csr_trap_s_ctr;
   logic [31:0]                csr_priv_illegal_ctr, csr_priv_change_ctr;
   // The PMP unit's answer to the two questions asked of it each cycle: may the
@@ -1543,6 +1627,11 @@ module mosaic_core #(
   logic [7:0]                 irq_ctr, halt_cycles, spurious_wake_ctr;
   logic                       wfi_halt;
   logic                       core_can_trap;
+  // RVA23 S timers/counters (I-093): the CSR file's Sstc/Sscofpmf outputs.
+  logic                       csr_stimecmp_pending;
+  logic                       csr_stip_locked;
+  logic                       csr_lcofi_req;
+  logic                       csr_irq_imminent;
 
   // the staging entry: one macro at a time, because a system macro is resolved
   // at the ROB head and only one entry can be the head
@@ -1555,6 +1644,7 @@ module mosaic_core #(
   logic                       sys_csr_reads_q, sys_csr_writes_q;
   logic                       sys_ecall_q, sys_ebreak_q, sys_mret_q, sys_wfi_q;
   logic                       sys_sret_q, sys_fetch_fault_q;
+  logic [3:0]                 sys_fetch_cause_q;
   // The two fence class bits, staged exactly like the rest of the system
   // payload. They are the whole of what the fence rule reads: this profile
   // treats fence's fm/pred/succ fields conservatively and does not distinguish
@@ -1564,6 +1654,11 @@ module mosaic_core #(
   // dimension, and both operand values.
   logic                       sys_sfence_vma_q;
   logic                       sys_sfence_has_va_q, sys_sfence_has_asid_q;
+  // Svinval's staged payload (I-092 M44). SINVAL.VMA reuses the two
+  // `sfence_has_*` bits; the two SFENCE ordering instructions carry only their
+  // identity.
+  logic                       sys_sinval_vma_q;
+  logic                       sys_sfence_w_inval_q, sys_sfence_inval_ir_q;
   logic [15:0]                sys_src2_q;       // SFENCE.VMA's rs2 (ASID)
   logic                       fence_like_q;      // a fence or fence.i is staged
   logic                       fence_pending;     // ... and its rule still binds
@@ -1626,9 +1721,12 @@ module mosaic_core #(
   logic                       disp_sys_is_ecall, disp_sys_is_ebreak;
   logic                       disp_sys_is_mret, disp_sys_is_sret, disp_sys_is_wfi;
   logic                       disp_sys_is_fetch_fault;
+  logic [3:0]                 disp_sys_fetch_cause;
   logic                       disp_sys_is_fence, disp_sys_is_fence_i;
   logic                       disp_sys_is_sfence_vma;
   logic                       disp_sys_sfence_has_va, disp_sys_sfence_has_asid;
+  logic                       disp_sys_is_sinval_vma;
+  logic                       disp_sys_is_sfence_w_inval, disp_sys_is_sfence_inval_ir;
   logic [CORE_XLEN-1:0]       disp_sys_src1_val;
   // SFENCE.VMA's rs2 is an XLEN-wide register, but the ASID it names is
   // ASIDLEN=16 bits (the spec's ASIDMAX for Sv39); bits above ASIDMAX are
@@ -2021,6 +2119,71 @@ module mosaic_core #(
   assign fetch_next_pc      = fetch_rsp_live
                               ? (fetch_pc_q + CORE_XLEN'(fetch_rsp_len))
                               : fetch_pc_q;
+
+  // ---------------------------------------------------- instruction translation
+  // The fetch's translation stage (see the declarations above for the states).
+  // Its whole job is to present, on `fetch_xl_pa_c`, the physical address the
+  // instruction port must carry, and to hold the fetch until a miss's walk has
+  // resolved it. With translation inactive that address is the PC itself, so the
+  // Bare/M-mode front end is the wire it always was.
+  // `itlb_hit_c`/`itlb_hit_pa` are the I-TLB's combinational probe outputs, valid
+  // in the cycle the PC is presented on its request port.
+  assign fetch_xl_va_c    = (fetch_xl_state_q == FX_IDLE) ? fetch_next_pc
+                                                          : fetch_xl_va_q;
+  assign fetch_xl_match_c = (fetch_next_pc == fetch_xl_va_q);
+  // A delivery the fetch unit has produced but the group has not taken yet. A
+  // walk's fault is delivered through the same one-slot group port, so it must
+  // not compete with that delivery: while one is pending, the stage neither
+  // starts a walk nor offers its own fault.
+  assign fetch_xl_deliv_pending_c = fetch_out_valid || fetch_out_illegal ||
+                                    fetch_out_fault;
+  assign fetch_xl_want_c  = want_imem_req && fetch_slot_free &&
+                            !fetch_xl_deliv_pending_c;
+`ifdef MOSAIC_CORE_MUTANT_FETCH_XLATE_OFF
+  // NEGATIVE CONTROL (I-046 fetch side): the fetch stage is bypassed and the
+  // instruction port carries the virtual PC again -- the very defect this
+  // package removes. An S-mode fetch reads the physical page the virtual address
+  // denotes rather than the mapped one, and PMP denies an address the VA puts
+  // outside RAM. CASE=fetch.translation_required's first check names it.
+  assign fetch_xl_ready_c = 1'b1;
+`else
+  assign fetch_xl_ready_c = (!xlate_active_c && (fetch_xl_state_q == FX_IDLE)) ||
+                            ( xlate_active_c &&
+                              (((fetch_xl_state_q == FX_READY) && fetch_xl_match_c) ||
+                               ((fetch_xl_state_q == FX_IDLE) && itlb_hit_c)));
+`endif
+  always_comb begin
+`ifdef MOSAIC_CORE_MUTANT_FETCH_XLATE_OFF
+    // NEGATIVE CONTROL: no translation, the VA *is* the PA (the original code).
+    fetch_xl_pa_c = fetch_next_pc;
+`else
+    fetch_xl_pa_c = fetch_next_pc;
+    if (fetch_xl_state_q == FX_READY) begin
+      fetch_xl_pa_c = fetch_xl_pa_q;
+    end else if (xlate_active_c && (fetch_xl_state_q == FX_IDLE) && itlb_hit_c) begin
+      fetch_xl_pa_c = itlb_hit_pa;
+    end
+`endif
+  end
+  // A miss enters the walk; the TLB's own ready is the handshake.
+  assign fetch_xl_go_c    = (fetch_xl_state_q == FX_IDLE) && xlate_active_c &&
+                            !itlb_hit_c && fetch_xl_want_c && itlb_xl_req_ready;
+  assign itlb_xl_req_valid = (fetch_xl_state_q == FX_WALK) ||
+                             ((fetch_xl_state_q == FX_IDLE) && xlate_active_c &&
+                              !itlb_hit_c && fetch_xl_want_c);
+  // A redirect, a mode transition, or a PC that has moved past the VA the walk
+  // is for withdraws the walk. The TLB then installs nothing (its own generation
+  // rule) and the stage re-probes the current PC.
+  assign fetch_xl_cancel_c = fetch_redir_valid || !xlate_active_c ||
+                             ((fetch_xl_state_q == FX_WALK) && !fetch_xl_match_c &&
+                              !itlb_xl_rsp_valid);
+  assign fetch_xl_offer_c = (fetch_xl_state_q == FX_FAULT) && fetch_xl_match_c &&
+                            !fetch_xl_deliv_pending_c && !fetch_pmp_deny_c;
+  assign fetch_xl_deliver_c = fetch_xl_offer_c && grp_can_accept && !dbuf_purge;
+  assign grp_in_xcause = ((fetch_xl_state_q == FX_FAULT) && fetch_xl_match_c)
+                         ? fetch_xl_cause_q
+                         : mosaic_pkg::EXC_INSN_ACCESS[3:0];
+
   // ---------------------------------------------------- the fetch permission
   //
   // The physical memory protection check on an instruction access is made
@@ -2033,11 +2196,15 @@ module mosaic_core #(
   // noticed one cycle later than it could be; the alternative is a second
   // delivery port.
   //
-  // Instruction address translation does not exist in this profile (I-045), and
-  // neither does MPRV for fetch ("Instruction address-translation and protection
-  // are unaffected by the setting of MPRV"), so the privilege the check uses is
-  // the current one.
-  assign fetch_pmp_deny_c = want_imem_req && fetch_slot_free &&
+  // Instruction address translation exists now (I-046, the fetch side), so the
+  // protection check is made on the *translated* physical address
+  // (`fetch_xl_pa_c`), exactly as the store-commit PMP check uses the translated
+  // address; PMP protects physical addresses. The check is only meaningful once
+  // the translation has resolved, so it is gated on `fetch_xl_ready_c`. MPRV
+  // still does not apply to fetch ("Instruction address-translation and
+  // protection are unaffected by the setting of MPRV"), so the privilege is the
+  // current one.
+  assign fetch_pmp_deny_c = want_imem_req && fetch_slot_free && fetch_xl_ready_c &&
                             (fetch_outstanding == {CORE_FETCH_CNT_W{1'b0}}) &&
                             !fetch_rsp_live && !pmp_fetch_allow;
 
@@ -2082,12 +2249,16 @@ module mosaic_core #(
   // The fetch request now goes to the L1 instruction cache path, which is a wire
   // when `cache_en_i` is low. `ic_*` is the fetch side of that wrapper and the
   // `imem_*` ports are its memory side (see the instance below).
-  assign ic_cpu_req_valid   = want_imem_req && fetch_slot_free && !fetch_pmp_deny_c &&
+  assign ic_cpu_req_valid   = want_imem_req && fetch_slot_free && fetch_xl_ready_c &&
+                              !fetch_pmp_deny_c &&
                               ((fetch_outstanding == {CORE_FETCH_CNT_W{1'b0}}) ||
                                fetch_rsp_live);
   assign fetch_req_valid_int= ic_cpu_req_valid && ic_cpu_req_ready;
   assign ic_cpu_req.we    = 1'b0;
-  assign ic_cpu_req.addr  = fetch_next_pc;
+  // The physical address the translation stage resolved: the PC itself when
+  // translation is inactive, the I-TLB's probe address on a hit, or the walk's
+  // result after a miss.
+  assign ic_cpu_req.addr  = fetch_xl_pa_c;
   assign ic_cpu_req.size  = mosaic_pkg::SZ_WORD;
   assign ic_cpu_req.wstrb = {(CORE_XLEN/8){1'b0}};
   assign ic_cpu_req.wdata = {CORE_XLEN{1'b0}};
@@ -2097,6 +2268,58 @@ module mosaic_core #(
   assign ic_cpu_req.amo_op = mosaic_pkg::AMO_ADD;
   assign ic_cpu_req.aq     = 1'b0;
   assign ic_cpu_req.rl     = 1'b0;
+
+  // --------------------------------------------------------- the translation
+  // The stage's own state. `fetch_pc_q` is not held: with no request issued the
+  // PC cannot move except by a redirect, a PMP refusal or a delivered fault, and
+  // each of those is handled here explicitly.
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      fetch_xl_state_q <= FX_IDLE;
+      fetch_xl_va_q    <= {CORE_XLEN{1'b0}};
+      fetch_xl_pa_q    <= {CORE_XLEN{1'b0}};
+      fetch_xl_cause_q <= mosaic_pkg::EXC_INSN_ACCESS[3:0];
+    end else if (fetch_redir_valid || !xlate_active_c) begin
+      fetch_xl_state_q <= FX_IDLE;
+    end else begin
+      unique case (fetch_xl_state_q)
+        FX_IDLE: begin
+          if (fetch_xl_go_c) begin
+            fetch_xl_va_q    <= fetch_next_pc;
+            fetch_xl_state_q <= FX_WALK;
+          end
+        end
+        FX_WALK: begin
+          if (itlb_xl_rsp_valid) begin
+            if (itlb_xl_fault) begin
+              fetch_xl_cause_q <= itlb_xl_cause;
+              fetch_xl_state_q <= FX_FAULT;
+            end else begin
+              fetch_xl_pa_q    <= itlb_xl_pa;
+              fetch_xl_state_q <= FX_READY;
+            end
+          end else if (!fetch_xl_match_c) begin
+            // The PC moved past this walk's VA; discard it and re-probe.
+            fetch_xl_state_q <= FX_IDLE;
+          end
+        end
+        FX_READY: begin
+          if (ic_cpu_req_valid && ic_cpu_req_ready) begin
+            fetch_xl_state_q <= FX_IDLE;
+          end else if (!fetch_xl_match_c || fetch_pmp_deny_c) begin
+            // A PMP refusal is delivered by the PMP path's own mechanism; the PC
+            // advances in the block below and the next address is translated
+            // afresh.
+            fetch_xl_state_q <= FX_IDLE;
+          end
+        end
+        FX_FAULT: begin
+          if (fetch_xl_deliver_c) fetch_xl_state_q <= FX_IDLE;
+        end
+        default: fetch_xl_state_q <= FX_IDLE;
+      endcase
+    end
+  end
 
   always_ff @(posedge clk) begin
     if (rst) begin
@@ -2112,14 +2335,16 @@ module mosaic_core #(
 `else
       fetch_pc_q <= redirect_pc;
 `endif
-    end else if (fetch_pmp_deny_c) begin
-      // A denied fetch never becomes an instruction. The PC advances by four --
-      // the length of the instruction the machine never saw -- and the value is
-      // never architecturally visible: the macro this delivery creates is an
-      // instruction access fault, and the trap it raises redirects the front end
-      // before anything fetched behind it can execute. Guessing 4 for an
-      // instruction whose length is unreadable is therefore safe *because* the
-      // instruction traps, and that is the reason rather than an approximation.
+    end else if (fetch_pmp_deny_c || fetch_xl_deliver_c) begin
+      // A fetch that could not be performed never becomes an instruction -- a
+      // PMP refusal, or a translation fault the walker reported. The PC advances
+      // by four -- the length of the instruction the machine never saw -- and
+      // the value is never architecturally visible: the macro this delivery
+      // creates is an instruction fault (access fault 1 or page fault 12), and
+      // the trap it raises redirects the front end before anything fetched
+      // behind it can execute. Guessing 4 for an instruction whose length is
+      // unreadable is therefore safe *because* the instruction traps, and that
+      // is the reason rather than an approximation.
       fetch_pc_q <= fetch_pc_q + CORE_XLEN'(4);
     end else if (fetch_rsp_live) begin
       // The PC advances by the instruction's *own* length -- 4 for a 32-bit
@@ -2232,6 +2457,11 @@ module mosaic_core #(
       .clk             (clk),
       .rst             (rst),
       .en_i            (cache_en_i),
+      // Svpbmt on the instruction side is carried by the I-TLB and the walker but
+      // is not yet consumed here; the fetch path pays the request handshake, and
+      // wiring its PBMT into this sideband is the follow-on. Tied low -- "the
+      // platform PMA decides" -- rather than left dangling.
+      .cpu_req_pbmt_i  (2'b00),
       .flush_i         (icache_flush),
       .flush_done      (icache_flush_done),
       .inv_valid_i     (1'b0),
@@ -2318,14 +2548,17 @@ module mosaic_core #(
   // could not be decoded instead of dropping it and continuing.
   //
   // ---------------------------------------------------------- the group (S-1)
-  // The incoming delivery. The PMP deny stands in for a delivery the front end
-  // was refused: it carries no response, so its PC is the one the request was
-  // about to be issued for and its bits are the stale fetch word, exactly as the
-  // single-lane front end treated it. Priority is the one the single-lane push
-  // had: the deny wins, then illegal/fault, then an instruction.
-  assign grp_in_pmp     = fetch_pmp_deny_c;
-  assign grp_in_illegal = !fetch_pmp_deny_c && fetch_out_illegal;
-  assign grp_in_fault   = !fetch_pmp_deny_c && fetch_out_fault;
+  // The incoming delivery. A PMP deny, or a fetch whose translation faulted,
+  // stands in for a delivery the front end was refused: it carries no response,
+  // so its PC is the one the request was about to be issued for and its bits are
+  // the stale fetch word, exactly as the single-lane front end treated it.
+  // Priority is the one the single-lane push had: the refusal wins, then
+  // illegal/fault, then an instruction. `grp_in_pmp` is that refusal lane, and
+  // `grp_in_xcause` is the cause it carries (1 for a PMP denial, the walker's
+  // cause -- 1 or 12 -- for a translation fault).
+  assign grp_in_pmp     = fetch_pmp_deny_c || fetch_xl_offer_c;
+  assign grp_in_illegal = !grp_in_pmp && fetch_out_illegal;
+  assign grp_in_fault   = !grp_in_pmp && fetch_out_fault;
   assign grp_in_valid   = grp_in_pmp || fetch_out_valid ||
                           fetch_out_illegal || fetch_out_fault;
   assign grp_in_pc      = grp_in_pmp ? fetch_next_pc : fetch_out_pc;
@@ -2374,6 +2607,7 @@ module mosaic_core #(
     assign grp_lane_illegal[gl] = (gl < grp_cnt_q) ? grp_lane_illegal_q[gl] : grp_in_illegal;
     assign grp_lane_fault[gl]   = (gl < grp_cnt_q) ? grp_lane_fault_q[gl]   : grp_in_fault;
     assign grp_lane_pmp[gl]     = (gl < grp_cnt_q) ? grp_lane_pmp_q[gl]     : grp_in_pmp;
+    assign grp_lane_xcause[gl]  = (gl < grp_cnt_q) ? grp_lane_xcause_q[gl]  : grp_in_xcause;
   end
 
   // ------------------------------------------------------- the decode lanes
@@ -2436,6 +2670,66 @@ module mosaic_core #(
   assign sfence_has_va_c   = (fetch_out_bits[19:15] != 5'd0);
   assign sfence_has_asid_c = (fetch_out_bits[24:20] != 5'd0);
 
+  // Svinval (I-092 M44) is recognised here for the same ownership reason
+  // SFENCE.VMA is: the decoder's case owns the reserved-encoding enumeration,
+  // and funct7 0001011/0001100 on OP-SYSTEM are outside RV64IM's set (only
+  // funct12 000/001/302 with rd = rs1 = 0 are legal there).
+  //
+  // Encodings, from the ratified text: riscv-isa-manual, `src/priv/svinval.adoc`,
+  // the wavedrom blocks for sinval.vma/sfence.w.inval/sfence.inval.ir, and
+  // cross-checked against riscv/riscv-opcodes `extensions/rv_svinval`:
+  //
+  //   SINVAL.VMA       opcode 1110011 (SYSTEM), funct3 000, rd = 00000,
+  //                    funct7 0001011, rs1 = the address, rs2 = the ASID. rs1/rs2
+  //                    being x0 is the "all" form of that dimension, exactly as
+  //                    for SFENCE.VMA.
+  //   SFENCE.W.INVAL   SYSTEM, funct3 000, rd = 00000, funct7 0001100,
+  //                    rs1 = 00000, rs2 = 00000.
+  //   SFENCE.INVAL.IR  SYSTEM, funct3 000, rd = 00000, funct7 0001100,
+  //                    rs1 = 00000, rs2 = 00001.
+  //
+  // Everything else on these funct7s -- funct7 0001100 with rs1 != x0 or with
+  // rs2 >= 2, funct7 0001011 with rd != x0 -- is a reserved encoding and stays
+  // illegal: the arms below are not entered, so the control word keeps the
+  // decoder's fully-illegal constant. MOSAIC_CORE_MUTANT_SVINVAL_RESERVED_LEGAL
+  // is the control that legalises one of them.
+  logic        sinval_vma_c;
+  logic        sfence_w_inval_c;
+  logic        sfence_inval_ir_c;
+
+  assign sinval_vma_c = (fetch_out_bits[31:25] == 7'b0001011) &&
+                        (fetch_out_bits[14:12] == 3'b000) &&
+                        (fetch_out_bits[11:7] == 5'd0) &&
+                        (fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM);
+`ifdef MOSAIC_CORE_MUTANT_SVINVAL_RESERVED_LEGAL
+  // NEGATIVE CONTROL: the rs1/rs2 fields of the 0001100 group are not checked,
+  // so a reserved encoding (rs2 >= 2) executes as one of the two ordering
+  // instructions instead of raising an illegal instruction. The case's
+  // reserved-encoding phase names it.
+  assign sfence_w_inval_c = (fetch_out_bits[31:25] == 7'b0001100) &&
+                            (fetch_out_bits[14:12] == 3'b000) &&
+                            (fetch_out_bits[11:7] == 5'd0) &&
+                            (fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM) &&
+                            (fetch_out_bits[24:20] != 5'd1);
+  assign sfence_inval_ir_c = (fetch_out_bits[31:25] == 7'b0001100) &&
+                             (fetch_out_bits[14:12] == 3'b000) &&
+                             (fetch_out_bits[11:7] == 5'd0) &&
+                             (fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM);
+`else
+  assign sfence_w_inval_c = (fetch_out_bits[31:25] == 7'b0001100) &&
+                            (fetch_out_bits[14:12] == 3'b000) &&
+                            (fetch_out_bits[11:7] == 5'd0) &&
+                            (fetch_out_bits[19:15] == 5'd0) &&
+                            (fetch_out_bits[24:20] == 5'd0) &&
+                            (fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM);
+  assign sfence_inval_ir_c = (fetch_out_bits[31:25] == 7'b0001100) &&
+                             (fetch_out_bits[14:12] == 3'b000) &&
+                             (fetch_out_bits[11:7] == 5'd0) &&
+                             (fetch_out_bits[19:15] == 5'd0) &&
+                             (fetch_out_bits[24:20] == 5'd1) &&
+                             (fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM);
+`endif
+
   // A-extension decode (I-039), also done here rather than in mosaic_decoder and
   // for the same ownership reason as WFI: the decoder's case asserts every
   // opcode outside RV64IM is illegal, and opcode 0101111 is outside RV64IM. The
@@ -2460,6 +2754,56 @@ module mosaic_core #(
   assign amo_size_ok_c = (amo_f3_c == 3'b010) || (amo_f3_c == 3'b011);
   assign lr_c = (amo_f5_c == 5'b00010);
   assign sc_c = (amo_f5_c == 5'b00011);
+
+  // Zicbom/Zicboz (I-093), recognised here for exactly the ownership reason WFI,
+  // SRET, SFENCE.VMA, AMO and LR/SC are: the encodings are outside RV64IM, so
+  // CASE=decode.rv64im_reserved pins the *decoder's* illegal set to RV64IM, and
+  // the integration recognises the encodings it implements from the raw word.
+  //
+  // Encodings, from the ratified text (riscv-isa-manual, src/unpriv/cmo.adoc,
+  // the wavedrom blocks for cbo.clean/cbo.flush/cbo.inval/cbo.zero):
+  //
+  //   opcode 0001111 (MISC-MEM), funct3 010 (CBO), rd = 00000,
+  //   imm[11:5] = 0000000, imm[4:0] (the rs2 field) = 00000 / 00001 / 00010 /
+  //   00100 for cbo.inval / cbo.clean / cbo.flush / cbo.zero.
+  //
+  // Everything else on this opcode and funct3 -- a different rs2, a non-zero
+  // imm[11:5], or a non-zero rd -- is a reserved encoding and stays illegal:
+  // this arm is not entered, so the control word is the decoder's fully-illegal
+  // constant rather than a half-decoded CBO. MOSAIC_CORE_MUTANT_CBO_RESERVED_LEGAL
+  // is the control that legalises them.
+  //
+  // The operation is carried in `mem_size` (4..7) rather than in a new field so
+  // that the whole path from here to the cache -- dispatch, ROB descriptor,
+  // store queue, drain, endpoint -- already carries it: `size` is the one field
+  // every one of those stages passes through, and it has four free codes.
+  logic        cbo_c;
+  logic [2:0]  cbo_size_c;
+`ifdef MOSAIC_CORE_MUTANT_CBO_RESERVED_LEGAL
+  // NEGATIVE CONTROL: any imm[4:0] is accepted, and a reserved code runs as
+  // cbo.zero. CASE=core.cbo_program's reserved phases name it.
+  assign cbo_c = (fetch_out_bits[6:0] == mosaic_pkg::OP_MISC_MEM) &&
+                 (fetch_out_bits[14:12] == 3'b010) &&
+                 (fetch_out_bits[11:7] == 5'd0) &&
+                 (fetch_out_bits[31:25] == 7'd0);
+`else
+  assign cbo_c = (fetch_out_bits[6:0] == mosaic_pkg::OP_MISC_MEM) &&
+                 (fetch_out_bits[14:12] == 3'b010) &&
+                 (fetch_out_bits[11:7] == 5'd0) &&
+                 (fetch_out_bits[31:25] == 7'd0) &&
+                 ((fetch_out_bits[24:20] == 5'd0) ||
+                  (fetch_out_bits[24:20] == 5'd1) ||
+                  (fetch_out_bits[24:20] == 5'd2) ||
+                  (fetch_out_bits[24:20] == 5'd4));
+`endif
+  always_comb begin
+    case (fetch_out_bits[24:20])
+      5'd0:    cbo_size_c = 3'd4;   // cbo.inval
+      5'd1:    cbo_size_c = 3'd5;   // cbo.clean
+      5'd2:    cbo_size_c = 3'd6;   // cbo.flush
+      default: cbo_size_c = 3'd7;   // cbo.zero (imm[4:0] = 00100)
+    endcase
+  end
 
   always_comb begin
     amo_op_ok_c = 1'b1;
@@ -3664,6 +4008,10 @@ module mosaic_core #(
       dbuf_ctl_new.illegal        = 1'b0;
       dbuf_ctl_new.is_system      = 1'b1;
       dbuf_ctl_new.is_fetch_fault = 1'b1;
+      // The cause travels with the macro: 1 for a PMP refusal or an implicit
+      // PTE-read fault, 12 for an address-translation fault. The system unit
+      // raises exactly this cause when the macro reaches the ROB head.
+      dbuf_ctl_new.fetch_fault_cause = grp_lane_xcause[gi];
     end else if (grp_lane_illegal[gi] || grp_lane_fault[gi]) begin
       dbuf_ctl_new.valid   = 1'b0;
       dbuf_ctl_new.illegal = 1'b1;
@@ -3698,6 +4046,78 @@ module mosaic_core #(
       dbuf_ctl_new.rs2             = fetch_out_bits[24:20];
       dbuf_ctl_new.rd              = 5'd0;
       dbuf_ctl_new.reg_write       = 1'b0;
+    end else if (sinval_vma_c) begin
+      // SINVAL.VMA (I-092 M44). Functionally the invalidate half of SFENCE.VMA:
+      // it carries the same rs1/rs2 operands through the same rename path, it
+      // is routed to the same TLB invalidate port on both caches, and it is
+      // ordered at its own point in program order exactly as SFENCE.VMA is.
+      // The spec's "simpler implementations may implement SINVAL.VMA ...
+      // identically to SFENCE.VMA" (svinval.adoc, NOTE) is what this machine
+      // does, which is stronger than the extension requires -- it never skips
+      // or reorders a SINVAL.VMA, not even inside a window.
+      dbuf_ctl_new.valid           = 1'b1;
+      dbuf_ctl_new.illegal         = 1'b0;
+      dbuf_ctl_new.is_system       = 1'b1;
+      dbuf_ctl_new.is_sinval_vma   = 1'b1;
+      dbuf_ctl_new.sfence_has_va   = sfence_has_va_c;
+      dbuf_ctl_new.sfence_has_asid = sfence_has_asid_c;
+      dbuf_ctl_new.uses_rs1        = sfence_has_va_c;
+      dbuf_ctl_new.uses_rs2        = sfence_has_asid_c;
+      dbuf_ctl_new.rs1             = fetch_out_bits[19:15];
+      dbuf_ctl_new.rs2             = fetch_out_bits[24:20];
+      dbuf_ctl_new.rd              = 5'd0;
+      dbuf_ctl_new.reg_write       = 1'b0;
+    end else if (sfence_w_inval_c) begin
+      // SFENCE.W.INVAL (I-092 M44). A pure ordering instruction with no
+      // operands, no destination and no CSR effect; "simpler implementations
+      // may implement SFENCE.W.INVAL ... as no-ops" (svinval.adoc, NOTE), which
+      // is what this machine does. This machine already orders an older PTE
+      // store before a younger SINVAL.VMA (both resolve at the ROB head in
+      // program order), so no drain is needed here.
+      dbuf_ctl_new.valid            = 1'b1;
+      dbuf_ctl_new.illegal          = 1'b0;
+      dbuf_ctl_new.is_system        = 1'b1;
+      dbuf_ctl_new.is_sfence_w_inval = 1'b1;
+      dbuf_ctl_new.rd               = 5'd0;
+      dbuf_ctl_new.reg_write        = 1'b0;
+    end else if (sfence_inval_ir_c) begin
+      // SFENCE.INVAL.IR (I-092 M44). The other half of the ordering pair, and
+      // the other no-op. It orders prior SINVAL.VMA before subsequent implicit
+      // page-table references; this machine's SINVAL.VMA already resolves its
+      // invalidation at its own point in program order, so the guarantee holds
+      // without a drain here too.
+      dbuf_ctl_new.valid             = 1'b1;
+      dbuf_ctl_new.illegal           = 1'b0;
+      dbuf_ctl_new.is_system         = 1'b1;
+      dbuf_ctl_new.is_sfence_inval_ir = 1'b1;
+      dbuf_ctl_new.rd                = 5'd0;
+      dbuf_ctl_new.reg_write         = 1'b0;
+    end else if (cbo_c) begin
+      // Zicbom/Zicboz (I-093). A cache-block operation is a *store-class* macro
+      // -- it behaves as a store for ordering and faults, and cbo.zero performs
+      // stores -- whose single source operand is the base register in rs1 and
+      // whose effective address is `rs1 + 0`. The assembly offset operand "may
+      // be omitted; otherwise, any expression that computes the offset shall
+      // evaluate to zero" (cmo.adoc), and the encoding carries no offset, so
+      // the immediate is zero by construction.
+      //
+      // `mem_size` carries the operation (4..7). That is a decoding decision
+      // worth stating: the block is 64 B, which does not fit the 3-bit size
+      // field, and nothing downstream needs the size of a CBO -- the endpoint
+      // and the wrapper both treat a size >= 4 as "the operation is the size".
+      dbuf_ctl_new.valid      = 1'b1;
+      dbuf_ctl_new.illegal    = 1'b0;
+      dbuf_ctl_new.uses_rs1   = 1'b1;
+      dbuf_ctl_new.uses_rs2   = 1'b0;
+      dbuf_ctl_new.uses_imm   = 1'b0;
+      dbuf_ctl_new.rs1        = fetch_out_bits[19:15];
+      dbuf_ctl_new.rs2        = 5'd0;
+      dbuf_ctl_new.rd         = 5'd0;
+      dbuf_ctl_new.reg_write  = 1'b0;
+      dbuf_ctl_new.mem_kind   = mosaic_pkg::MEM_STORE;
+      dbuf_ctl_new.mem_size   = cbo_size_c;
+      dbuf_ctl_new.mem_signed = 1'b0;
+      dbuf_ctl_new.imm        = 64'd0;
     end else if ((fetch_out_bits[6:0] == mosaic_pkg::OP_AMO) &&
                  (amo_op_ok_c || lr_c || sc_c)) begin
       // A legal AMO/lr/sc always overwrites the illegal constant's fields; the
@@ -4105,6 +4525,7 @@ module mosaic_core #(
       grp_lane_illegal_q[int'(grp_cnt_q)] <= grp_in_illegal;
       grp_lane_fault_q[int'(grp_cnt_q)]   <= grp_in_fault;
       grp_lane_pmp_q[int'(grp_cnt_q)]     <= grp_in_pmp;
+      grp_lane_xcause_q[int'(grp_cnt_q)]  <= grp_in_xcause;
       grp_cnt_q <= grp_prov_cnt;
     end
   end
@@ -5413,6 +5834,13 @@ module mosaic_core #(
       .exec_base_i        (vec_lsu_base),
       .exec_stride_i      (vec_lsu_stride),
       .exec_mask_en_i     (vec_lsu_mask_en),
+      // Pointer masking (I-094): the vector LSU applies the same ignore rule to
+      // each element's effective address. `vec_pmm_i` is senvcfg.PMM; the
+      // effective privilege and translation mode are the scalar path's, so a
+      // vector access under MPRV=1/MPP=U with PMLEN=7 is transformed as U-mode.
+      .pmm_i              (vec_pmm_i),
+      .pmm_priv_u_i       (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U),
+      .pmm_virt_i         (xlate_active_c),
       // I-061: same-hart, same-beat line coalescing for the core's vector memory
       // path. I-084 exposes it as a switch: `vec_coalesce_dis_i` low (the reset
       // value in every driver that predates I-084) enables it exactly as the
@@ -5785,8 +6213,9 @@ module mosaic_core #(
     // address eight times the real one for e32/lmul=1: the case drove a fault at
     // element 2 of a 32-bit unit-stride load at 0x801FFFF8 and the DUT named
     // 0x80200038 where the faulting element is at 0x80200000.
-    vec_trap_tval_mem = vec_lsu_base +
-        (64'(vec_rst_vstart) << (vec_pay_q.eew_sew - 3'd3));
+    vec_trap_tval_mem = mosaic_pkg::pmm_data_addr(
+        vec_lsu_base + (64'(vec_rst_vstart) << (vec_pay_q.eew_sew - 3'd3)),
+        vec_pmm_i, (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U), xlate_active_c);
   end
 
   // ---------------------------------------------------------- the FSM outputs
@@ -6376,11 +6805,15 @@ module mosaic_core #(
       .sys_ins_is_sret  (disp_sys_is_sret),
       .sys_ins_is_wfi   (disp_sys_is_wfi),
       .sys_ins_is_fetch_fault (disp_sys_is_fetch_fault),
+      .sys_ins_fetch_cause  (disp_sys_fetch_cause),
       .sys_ins_is_fence (disp_sys_is_fence),
       .sys_ins_is_fence_i(disp_sys_is_fence_i),
       .sys_ins_is_sfence_vma   (disp_sys_is_sfence_vma),
       .sys_ins_sfence_has_va   (disp_sys_sfence_has_va),
       .sys_ins_sfence_has_asid (disp_sys_sfence_has_asid),
+      .sys_ins_is_sinval_vma   (disp_sys_is_sinval_vma),
+      .sys_ins_is_sfence_w_inval (disp_sys_is_sfence_w_inval),
+      .sys_ins_is_sfence_inval_ir (disp_sys_is_sfence_inval_ir),
       .sys_ins_is_vec   (disp_sys_is_vec),
       .sys_ins_vec      (disp_sys_vec),
       .sys_ins_src1_val (disp_sys_src1_val),
@@ -6585,7 +7018,7 @@ module mosaic_core #(
       .o_sie_o            (),
       .o_sip_o            (),
       .o_satp_o           (csr_satp),
-      .o_senvcfg_o        (),
+      .o_senvcfg_o        (csr_senvcfg),
       .o_scounteren_o     (),
       .o_mcounteren_o     (),
       .o_sret_ctr         (csr_sret_ctr),
@@ -6597,6 +7030,13 @@ module mosaic_core #(
       .mip_op_o           (csr_mip_op),
       .mip_wdata_o        (csr_mip_wdata),
       .mtime_i            (mtime_i),
+      // RVA23 S timers/counters (I-093): the Sstc STIP source and its lock, the
+      // Sscofpmf overflow request, and "an interrupt becomes pending at this
+      // edge" for the retirement-boundary predicate below.
+      .o_stimecmp_pending_o (csr_stimecmp_pending),
+      .o_stip_locked_o      (csr_stip_locked),
+      .o_lcofi_req_o        (csr_lcofi_req),
+      .o_irq_imminent_o     (csr_irq_imminent),
       .o_mstatus_o        (o_csr_mstatus),
       .o_mtvec_o          (o_csr_mtvec),
       .o_mepc_o           (o_csr_mepc),
@@ -6644,6 +7084,9 @@ module mosaic_core #(
       .mip_op_i           (mosaic_pkg::csr_op_e'(csr_mip_op)),
       .mip_wdata_i        (csr_mip_wdata),
       .mip_o              (irq_mip),
+      .stimecmp_pending_i (csr_stimecmp_pending),
+      .stip_locked_i      (csr_stip_locked),
+      .lcofi_req_i        (csr_lcofi_req),
       .core_can_trap_i    (core_can_trap),
       .irq_valid_o        (irq_valid),
       .irq_cause_o        (irq_cause),
@@ -6734,7 +7177,7 @@ module mosaic_core #(
   // for the block, and both clear when the macro retires or a redirect discards
   // it (the staging entry's own lifetime).
   assign fence_like_q = sys_valid_q && (sys_fence_q || sys_fence_i_q ||
-                                        sys_sfence_vma_q);
+                                        sys_sfence_vma_q || sys_sinval_vma_q);
   assign fence_pending = fence_like_q;
 
   // The device serializer is part of the memory path for this rule (I-038): a
@@ -6799,10 +7242,42 @@ module mosaic_core #(
   // SFENCE.VMA ... while executing in S-mode will raise an illegal instruction
   // exception"). It is available in M-mode. The TVM bit is mstatus[20], the same
   // bit the CSR file reads for the satp-access rule.
+  //
+  // SINVAL.VMA is covered by the same rule: "SINVAL.VMA ... require[s] the same
+  // permissions and raise[s] the same exceptions as SFENCE.VMA ...
+  // an attempt to execute any of these instructions in U-mode always raises an
+  // illegal-instruction exception" and "an attempt to execute SINVAL.VMA ...
+  // in S-mode ... when mstatus.TVM=1 also raises an illegal-instruction
+  // exception" (svinval.adoc, norm:Svinval_illegal_instruction_u_mode /
+  // norm:Svinval_illegal_instruction_tvm). The core applies this predicate to
+  // both classes, which is why `csr_sfence_illegal` is named for the pair and
+  // not only for SFENCE.VMA.
   logic csr_sfence_illegal;
+`ifdef MOSAIC_CORE_MUTANT_SVINVAL_U_LEGAL
+  // NEGATIVE CONTROL: the U-mode refusal is removed for every Svinval
+  // instruction, so a U-mode attempt executes instead of raising an illegal
+  // instruction. The TVM rule is left intact: only the U-mode half is the
+  // defect. The case's U-mode phase names it.
+  assign csr_sfence_illegal = (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
+                              (o_csr_mstatus[20] == 1'b1);
+`else
   assign csr_sfence_illegal = (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
                               ((csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
                                (o_csr_mstatus[20] == 1'b1));
+`endif
+
+  // SFENCE.W.INVAL / SFENCE.INVAL.IR are *not* covered by TVM: "SFENCE.W.INVAL
+  // and SFENCE.INVAL.IR are unaffected by the mstatus.TVM and hstatus.VTVM
+  // fields and hence are always permitted in S-mode and VS-mode"
+  // (norm:Svinval_sfence_w_inval_inval_s_vs_mode). Only U-mode refuses them
+  // (norm:Svinval_sfence_w_inval_inval_u_mode). The note explains why: they have
+  // no visible side effects, so trapping SINVAL.VMA is sufficient for emulation.
+  logic csr_svinval_pair_illegal;
+`ifdef MOSAIC_CORE_MUTANT_SVINVAL_U_LEGAL
+  assign csr_svinval_pair_illegal = 1'b0;
+`else
+  assign csr_svinval_pair_illegal = (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U);
+`endif
 
   // The satp-write pulse is derived from the committed register itself rather
   // than from the write's address, because `satp` and its address constant
@@ -6820,7 +7295,51 @@ module mosaic_core #(
   logic [63:0] tlb_sfence_va;
   logic [15:0] tlb_sfence_asid;
 
+  // The invalidate pulse (I-046) and its Svinval extension (I-092 M44).
+  // SINVAL.VMA drives the *same* wire SFENCE.VMA does, with the same
+  // rs1/rs2 semantics, and that wire is connected to both `mosaic_tlb`
+  // instances in this module (`u_tlb` for data and `u_itlb` for instruction
+  // fetch) -- so one SINVAL.VMA invalidates exactly what one SFENCE.VMA with the
+  // same operands would, on both caches. This is norm:Svinval_sinval_vma_
+  // invalidates_same_as_sfence_vma.
+  //
+  // The ordering guarantee this machine makes is the spec's "simpler
+  // implementation" (svinval.adoc, NOTE): SINVAL.VMA is performed at its own
+  // point in program order, exactly like SFENCE.VMA. It is therefore never
+  // skipped and never reordered, whether or not it sits between SFENCE.W.INVAL
+  // and SFENCE.INVAL.IR. That is stronger than the extension requires -- inside
+  // the window the extension *permits* skipping or reordering, but does not
+  // require it, so performing the invalidation is always conforming. Outside
+  // the window the invalidation is mandatory, and the two mutants below are the
+  // controls for dropping it.
+`ifdef MOSAIC_CORE_MUTANT_SVINVAL_NOOP
+  // NEGATIVE CONTROL: SINVAL.VMA performs no invalidation at all -- it retires
+  // as a pure no-op. The case's window-equivalence phase names it (the bracketed
+  // SFENCE.W.INVAL/SINVAL.VMA/SFENCE.INVAL.IR sequence no longer has an
+  // SFENCE.VMA's effect).
   assign tlb_sfence_valid = sys_wb_valid && sys_sfence_vma_q && !sys_exc;
+`elsif MOSAIC_CORE_MUTANT_SVINVAL_WINDOW_ONLY
+  // NEGATIVE CONTROL: the invalidate pulse is gated on a window flag that only
+  // SFENCE.W.INVAL sets and only SFENCE.INVAL.IR clears, so a SINVAL.VMA that
+  // is *not* bracketed by the window is skipped. That is exactly the ordering
+  // the extension forbids outside the window, and the case's outside-window
+  // phase names it. (A bracketed SINVAL.VMA still works, which is what
+  // distinguishes this control from SVINVAL_NOOP.)
+  logic svinval_window_q;
+  always_ff @(posedge clk) begin
+    if (rst) svinval_window_q <= 1'b0;
+    else if (sys_wb_valid && !sys_exc) begin
+      if (sys_sfence_w_inval_q)      svinval_window_q <= 1'b1;
+      else if (sys_sfence_inval_ir_q) svinval_window_q <= 1'b0;
+    end
+  end
+  assign tlb_sfence_valid = sys_wb_valid &&
+                            (sys_sfence_vma_q ||
+                             (sys_sinval_vma_q && svinval_window_q)) && !sys_exc;
+`else
+  assign tlb_sfence_valid = sys_wb_valid &&
+                            (sys_sfence_vma_q || sys_sinval_vma_q) && !sys_exc;
+`endif
   assign tlb_satp_write   = (csr_satp != csr_satp_prev_q);
   assign tlb_sfence_va    = sys_src1_q;
   assign tlb_sfence_asid  = sys_src2_q[15:0];
@@ -6831,12 +7350,13 @@ module mosaic_core #(
     if (sys_head && !rob_head_complete) begin
       if (sys_fetch_fault_q) begin
         // The front end was not allowed to read this address. The cause is the
-        // instruction *access* fault (1), not the illegal-instruction exception
-        // (2): the machine never saw an encoding to call illegal, and the value
-        // the memory system would have refused is the PC, which is what
-        // mtval/stval receive for this cause.
+        // instruction *access* fault (1) for a PMP refusal or an implicit PTE
+        // read fault, or the instruction *page* fault (12) for an address
+        // translation fault -- never the illegal-instruction exception (2): the
+        // machine never saw an encoding to call illegal, and the value
+        // mtval/stval receive is the PC, which is the faulting virtual address.
         sys_exc       = 1'b1;
-        sys_exc_cause = mosaic_pkg::EXC_INSN_ACCESS;
+        sys_exc_cause = {60'd0, sys_fetch_cause_q};
       end else if (sys_ecall_q) begin
         // ECALL has one encoding and three causes: the code identifies the mode
         // the call was made *from*, which is the architectural privilege at the
@@ -6868,6 +7388,18 @@ module mosaic_core #(
       end else if (sys_sfence_vma_q && csr_sfence_illegal) begin
         // SFENCE.VMA in U-mode, or in S-mode with mstatus.TVM set: the
         // specification makes both an illegal instruction.
+        sys_exc       = 1'b1;
+        sys_exc_cause = mosaic_pkg::EXC_ILLEGAL_INSN;
+      end else if (sys_sinval_vma_q && csr_sfence_illegal) begin
+        // SINVAL.VMA takes SFENCE.VMA's exact legality (svinval.adoc):
+        // illegal in U-mode, and in S-mode when mstatus.TVM=1.
+        sys_exc       = 1'b1;
+        sys_exc_cause = mosaic_pkg::EXC_ILLEGAL_INSN;
+      end else if ((sys_sfence_w_inval_q || sys_sfence_inval_ir_q) &&
+                   csr_svinval_pair_illegal) begin
+        // SFENCE.W.INVAL / SFENCE.INVAL.IR in U-mode: an illegal instruction.
+        // They are permitted in S-mode regardless of mstatus.TVM, so this arm
+        // tests the U-only predicate and not the TVM one.
         sys_exc       = 1'b1;
         sys_exc_cause = mosaic_pkg::EXC_ILLEGAL_INSN;
       end
@@ -7146,7 +7678,7 @@ module mosaic_core #(
   // retirement stream, not a hang.
   assign sys_redir_pc = trap_decision ? csr_trap_target
                                       : (sys_fence_i_q ? (rob_head_pc + CORE_XLEN'(8))
-                                                       : (sys_sfence_vma_q ? (rob_head_pc + CORE_XLEN'(4))
+                                                       : ((sys_sfence_vma_q || sys_sinval_vma_q) ? (rob_head_pc + CORE_XLEN'(4))
                                                        : (sys_sret_q ? csr_sret_target
                                                                      : csr_mret_target)));
 `elsif MOSAIC_CORE_MUTANT_MRET_PC_WRONG
@@ -7154,13 +7686,13 @@ module mosaic_core #(
   // program's interrupt round trip then resumes one instruction late.
   assign sys_redir_pc = trap_decision ? csr_trap_target
                                       : (sys_fence_i_q ? (rob_head_pc + CORE_XLEN'(4))
-                                                       : (sys_sfence_vma_q ? (rob_head_pc + CORE_XLEN'(4))
+                                                       : ((sys_sfence_vma_q || sys_sinval_vma_q) ? (rob_head_pc + CORE_XLEN'(4))
                                                        : (sys_sret_q ? (csr_sret_target + CORE_XLEN'(4))
                                                                      : (csr_mret_target + CORE_XLEN'(4)))));
 `else
   assign sys_redir_pc = trap_decision ? csr_trap_target
                                       : (sys_fence_i_q ? (rob_head_pc + CORE_XLEN'(4))
-                                                       : (sys_sfence_vma_q ? (rob_head_pc + CORE_XLEN'(4))
+                                                       : ((sys_sfence_vma_q || sys_sinval_vma_q) ? (rob_head_pc + CORE_XLEN'(4))
                                                        : (sys_sret_q ? csr_sret_target
                                                                      : csr_mret_target)));
 `endif
@@ -7175,7 +7707,8 @@ module mosaic_core #(
   assign sys_redir_req_valid = trap_decision || (sys_head && sys_mret_q) ||
                                (sys_head && sys_sret_q) ||
                                (sys_head && sys_fence_i_q) ||
-                               (sys_head && sys_sfence_vma_q);
+                               (sys_head && sys_sfence_vma_q) ||
+                               (sys_head && sys_sinval_vma_q);
 `endif
   assign sys_redir_act_now   = trap_decision;
 
@@ -7218,10 +7751,14 @@ module mosaic_core #(
       sys_ecall_q        <= 1'b0;
       sys_ebreak_q       <= 1'b0;
       sys_mret_q         <= 1'b0;
+      sys_fetch_cause_q  <= mosaic_pkg::EXC_INSN_ACCESS[3:0];
       sys_wfi_q          <= 1'b0;
       sys_fence_q        <= 1'b0;
       sys_fence_i_q      <= 1'b0;
       sys_sfence_vma_q      <= 1'b0;
+      sys_sinval_vma_q      <= 1'b0;
+      sys_sfence_w_inval_q  <= 1'b0;
+      sys_sfence_inval_ir_q <= 1'b0;
       sys_sfence_has_va_q   <= 1'b0;
       sys_sfence_has_asid_q <= 1'b0;
       sys_src1_q         <= {CORE_XLEN{1'b0}};
@@ -7275,9 +7812,13 @@ module mosaic_core #(
         sys_sret_q       <= disp_sys_is_sret;
         sys_wfi_q        <= disp_sys_is_wfi;
         sys_fetch_fault_q <= disp_sys_is_fetch_fault;
+        sys_fetch_cause_q <= disp_sys_fetch_cause;
         sys_fence_q      <= disp_sys_is_fence;
         sys_fence_i_q    <= disp_sys_is_fence_i;
         sys_sfence_vma_q      <= disp_sys_is_sfence_vma;
+        sys_sinval_vma_q      <= disp_sys_is_sinval_vma;
+        sys_sfence_w_inval_q  <= disp_sys_is_sfence_w_inval;
+        sys_sfence_inval_ir_q <= disp_sys_is_sfence_inval_ir;
         sys_sfence_has_va_q   <= disp_sys_sfence_has_va;
         sys_sfence_has_asid_q <= disp_sys_sfence_has_asid;
         sys_src1_q       <= disp_sys_src1_val;
@@ -7855,8 +8396,53 @@ module mosaic_core #(
   // retires alone while an interrupt is pending even when it cannot change
   // enablement or pending state -- a throughput cost on a rare instruction, and
   // never a correctness one.
+  //
+  // `csr_irq_imminent` is the second half of the same rule, and it is not
+  // covered by `|irq_mip`: it is "an interrupt becomes pending at *this* edge",
+  // which `irq_mip` -- the state before the edge -- cannot see. Three sources
+  // create that state and each is a boundary of its own:
+  //
+  //   * an accepted stimecmp write whose value makes `time >= stimecmp` (Sstc):
+  //     the write lands on its retirement edge, so STIP becomes pending at the
+  //     boundary immediately after the write, exactly like a mie write;
+  //   * an accepted mip/sip write (software may raise a pending bit);
+  //   * a counter overflow generating a count-overflow request (Sscofpmf),
+  //     which is not a system macro at all -- the request appears on the edge an
+  //     instruction's own events wrap a counter, so this term is independent of
+  //     `sys_head` and `sys_csr_writes_q`.
+  //
+  // Without the term the interrupt each source creates is taken one instruction
+  // late, the defect this predicate was added for. Which half covers which
+  // source is a measurement, not an assumption, and the measurement is in
+  // tools/run_sstc_controls.py and tools/run_sscofpmf_controls.py:
+  //
+  //   * an accepted stimecmp write: the older `sys_head && sys_csr_writes_q &&
+  //     |irq_mip` half already covers the write's retirement cycle, because by
+  //     then mip.STIP is set. Removing the `csr_irq_imminent` half
+  //     (MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED) does not change what
+  //     CASE=sstc.supervisor_timer observes, and removing the whole term
+  //     (MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED) does not either: for this
+  //     source the trap decision's own retirement gate is sufficient, so those
+  //     two mutants are recorded as negative results rather than as controls.
+  //     That case proves the boundary *behaviour* for the write, not that this
+  //     term provides it.
+  //   * a counter overflow: the request appears on an edge that is not a system
+  //     macro's, so no other term can cover it; CASE=sscofpmf.count_overflow
+  //     carries the boundary check for it. Its mutants are negative results for
+  //     the same reason as above (the instruction behind that boundary is not
+  //     retired in the pending cycle either way in that program), which is
+  //     recorded in the control script rather than claimed here.
   logic head_sys_irq_boundary;
+`ifdef MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED
+  // NEGATIVE CONTROL: the "becomes pending at this edge" half of the predicate
+  // is dropped. Recorded as a negative result in both control scripts: neither
+  // this case nor the overflow case changes its verdict under it, so it is not
+  // listed as a control.
   assign head_sys_irq_boundary = sys_head && sys_csr_writes_q && (|irq_mip);
+`else
+  assign head_sys_irq_boundary = csr_irq_imminent ||
+                                 (sys_head && sys_csr_writes_q && (|irq_mip));
+`endif
   assign rob_retire_req_next = ret_req[1] && !head_pending_taken &&
                                !head_sys_redirect_pending &&
                                !head_sys_irq_boundary &&
@@ -8046,6 +8632,7 @@ module mosaic_core #(
       .xl_tval_o       (),
       .xl_perms_o      (),
       .xl_attr_o       (),
+      .xl_pbmt_o       (ptw_xl_pbmt),
       .xl_bare_o       (),
       .sfence_valid_i  (tlb_sfence_valid),
       .sfence_va_i     (tlb_sfence_va),
@@ -8064,7 +8651,15 @@ module mosaic_core #(
       .pte_rsp_rdata_i (ptw_mem_rdata),
       .pte_rsp_fault_i (ptw_mem_fault),
       .o_busy          (),
+      // The data path consumes the PBMT of a translation through the
+      // request/response handshake (`xl_pbmt_o`, above) rather than through the
+      // combinational probe: the data side always pays the request handshake, so
+      // the probe's copy is not needed here and is named empty deliberately. The
+      // instruction TLB *does* use it (the fetch side consults the probe without
+      // a handshake), and connects it below.
       .o_hit           (),
+      .o_hit_pa        (),
+      .o_hit_pbmt      (),
       .o_hit_ctr       (o_tlb_hit_ctr),
       .o_miss_ctr      (o_tlb_miss_ctr),
       .o_perm_fault_ctr(),
@@ -8078,7 +8673,92 @@ module mosaic_core #(
       .o_walk_ctr      (o_tlb_walk_ctr),
       .o_leaf_ctr      (),
       .o_fault_ctr     (),
-      .o_ad_ctr        (),
+      .o_ad_fault_ctr  (),
+      .o_walk_cancel_ctr()
+  );
+
+  // --------------------------------------------------- the instruction TLB
+  // I-046 finished the data side; this is the fetch side of the same card. A
+  // *separate* cache is instantiated rather than sharing `u_tlb`'s entries: the
+  // brief's own words are "I/D TLB" (an instruction TLB as well as a data one),
+  // and separation is what keeps a fetch from evicting a translation the store
+  // commit path is about to need. Each cache owns a walker, which means the two
+  // walkers contend for the one physical `dmem` port; that arbitration is below
+  // and is the only new coupling between the two sides.
+  //
+  // It is consulted *before* every S/U-mode fetch as a combinational probe
+  // (`o_hit`/`o_hit_pa`: the request port carries the PC under translation, and
+  // the hit is the answer). A hit costs no fetch latency at all; a miss drives
+  // `xl_req_valid_i` and waits for `xl_rsp_valid_o`, exactly the data side's
+  // handshake. Bare mode and M privilege bypass it inside the module.
+  //
+  // Invalidation is the specification's: `sfence_valid_i` carries the same four
+  // SFENCE.VMA forms the data cache implements (including the non-canonical rs1
+  // no-op), and `satp_write_i` flushes conservatively. Privilege/SUM/MXR changes
+  // are re-evaluated on every probe, so they take effect immediately.
+  mosaic_tlb u_itlb (
+      .clk             (clk),
+      .rst             (rst),
+      .xl_req_valid_i  (itlb_xl_req_valid),
+      .xl_req_ready_o  (itlb_xl_req_ready),
+      .xl_va_i         (fetch_xl_va_c),
+      .xl_kind_i       (2'd2),                 // KIND_FETCH
+      .xl_priv_i       (eff_priv_c),
+      .xl_satp_mode_i  (csr_satp[63:60]),
+      .xl_satp_ppn_i   (csr_satp[43:0]),
+      .xl_satp_asid_i  (csr_satp[59:44]),
+      .xl_sum_i        (o_csr_mstatus[18]),
+      .xl_mxr_i        (o_csr_mstatus[19]),
+      .xl_cancel_i     (fetch_xl_cancel_c),
+      .xl_rsp_valid_o  (itlb_xl_rsp_valid),
+      .xl_rsp_ready_i  (1'b1),
+      .xl_pa_o         (itlb_xl_pa),
+      .xl_fault_o      (itlb_xl_fault),
+      .xl_cause_o      (itlb_xl_cause),
+      .xl_tval_o       (),
+      .xl_perms_o      (),
+      .xl_attr_o       (),
+      // Svpbmt on the instruction side: the walker and the cache carry it, but
+      // the instruction-cache path does not yet consume it, so the port is
+      // named empty here rather than left to an implicit tie-off. The data side
+      // *does* consume the handshake PBMT (`xl_pbmt_o` on `u_tlb`, above), which
+      // is the half the memory path acts on today.
+      .xl_pbmt_o       (),
+      .xl_bare_o       (),
+      .sfence_valid_i  (tlb_sfence_valid),
+      .sfence_va_i     (tlb_sfence_va),
+      .sfence_has_va_i (sys_sfence_has_va_q),
+      .sfence_asid_i   (tlb_sfence_asid),
+      .sfence_has_asid_i(sys_sfence_has_asid_q),
+      .satp_write_i    (tlb_satp_write),
+      .pte_req_valid_o (iptw_mem_req_valid),
+      .pte_req_ready_i (iptw_mem_req_ready),
+      .pte_req_we_o    (iptw_mem_we),
+      .pte_req_addr_o  (iptw_mem_addr),
+      .pte_req_wdata_o (iptw_mem_wdata),
+      .pte_req_wstrb_o (iptw_mem_wstrb),
+      .pte_rsp_valid_i (iptw_mem_rsp_valid),
+      .pte_rsp_ready_o (iptw_mem_rsp_ready),
+      .pte_rsp_rdata_i (iptw_mem_rdata),
+      .pte_rsp_fault_i (iptw_mem_fault),
+      .o_busy          (),
+      .o_hit           (itlb_hit_c),
+      .o_hit_pa        (itlb_hit_pa),
+      .o_hit_pbmt      (),
+      .o_hit_ctr       (o_itlb_hit_ctr),
+      .o_miss_ctr      (),
+      .o_perm_fault_ctr(),
+      .o_install_ctr   (o_itlb_install_ctr),
+      .o_evict_ctr     (),
+      .o_stale_ctr     (),
+      .o_sfence_ctr    (o_itlb_sfence_ctr),
+      .o_satp_flush_ctr(),
+      .o_cancel_ctr    (),
+      .o_gen           (),
+      .o_walk_ctr      (),
+      .o_leaf_ctr      (),
+      .o_fault_ctr     (),
+      .o_ad_fault_ctr  (),
       .o_walk_cancel_ctr()
   );
 
@@ -8092,6 +8772,10 @@ module mosaic_core #(
   assign ptw_mem_rdata     = dmem_rsp.rdata;
   assign ptw_mem_fault     = dmem_rsp.fault;
   assign ptw_mem_rsp_valid = dmem_rsp_valid && (mem_owner_q == MEM_OWN_PTW);
+  // The instruction-side walker's own beat, routed by the same owner register.
+  assign iptw_mem_rdata     = dmem_rsp.rdata;
+  assign iptw_mem_fault     = dmem_rsp.fault;
+  assign iptw_mem_rsp_valid = dmem_rsp_valid && (mem_owner_q == MEM_OWN_IPTW);
   // The endpoint's slot on the arbiter is now the L1 data cache path's memory
   // side (`dc_mem_*`); the endpoint itself talks to that path's CPU side.
   assign dc_mem_rsp_valid  = dmem_rsp_valid && (mem_owner_q == MEM_OWN_EP);
@@ -8101,14 +8785,21 @@ module mosaic_core #(
   assign vec_mem_rsp_rdata = dmem_rsp.rdata;
   assign vec_mem_rsp_fault_raw = dmem_rsp.fault;
 
-  assign ptw_mem_req_ready = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE);
-  assign vec_mem_req_ready = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
-                             !ptw_mem_req_valid;
-  assign dc_mem_req_ready  = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
-                             !ptw_mem_req_valid && !vec_mem_req_valid;
+  // The data-side walker keeps its priority (it is on the critical path of a
+  // store's retirement); the instruction-side walker is next, then the vector
+  // engine, then the endpoint. Only one responds per cycle, because `mem_owner_q`
+  // is a register and every ready is gated on it being NONE.
+  assign ptw_mem_req_ready  = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE);
+  assign iptw_mem_req_ready = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                              !ptw_mem_req_valid;
+  assign vec_mem_req_ready  = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                              !ptw_mem_req_valid && !iptw_mem_req_valid;
+  assign dc_mem_req_ready   = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                              !ptw_mem_req_valid && !iptw_mem_req_valid &&
+                              !vec_mem_req_valid;
   assign dmem_req_valid    = (mem_owner_q == MEM_OWN_NONE) &&
-                             (ptw_mem_req_valid || vec_mem_req_valid ||
-                              dc_mem_req_valid);
+                             (ptw_mem_req_valid || iptw_mem_req_valid ||
+                              vec_mem_req_valid || dc_mem_req_valid);
   always_comb begin
     if (ptw_mem_req_valid) begin
       // A PTE access is always an 8-byte access to the PTE's physical address.
@@ -8117,6 +8808,17 @@ module mosaic_core #(
       dmem_req.size   = mosaic_pkg::SZ_DBL;
       dmem_req.wstrb  = ptw_mem_wstrb;
       dmem_req.wdata  = ptw_mem_wdata;
+      dmem_req.amo    = 1'b0;
+      dmem_req.amo_op = mosaic_pkg::AMO_ADD;
+      dmem_req.aq     = 1'b0;
+      dmem_req.rl     = 1'b0;
+    end else if (iptw_mem_req_valid) begin
+      // The instruction-side walker's PTE access: the same shape, its own port.
+      dmem_req.we     = iptw_mem_we;
+      dmem_req.addr   = iptw_mem_addr;
+      dmem_req.size   = mosaic_pkg::SZ_DBL;
+      dmem_req.wstrb  = iptw_mem_wstrb;
+      dmem_req.wdata  = iptw_mem_wdata;
       dmem_req.amo    = 1'b0;
       dmem_req.amo_op = mosaic_pkg::AMO_ADD;
       dmem_req.aq     = 1'b0;
@@ -8138,7 +8840,8 @@ module mosaic_core #(
       dmem_req = dc_mem_req;
     end
   end
-  assign dmem_rsp_ready = (mem_owner_q == MEM_OWN_PTW) ? ptw_mem_rsp_ready
+  assign dmem_rsp_ready = (mem_owner_q == MEM_OWN_PTW)  ? ptw_mem_rsp_ready
+                        : (mem_owner_q == MEM_OWN_IPTW) ? iptw_mem_rsp_ready
                         : (mem_owner_q == MEM_OWN_EP)  ? dc_mem_rsp_ready
                         : (mem_owner_q == MEM_OWN_VEC) ? 1'b1
                         : 1'b1;
@@ -8149,7 +8852,8 @@ module mosaic_core #(
     end else begin
       if (dmem_req_valid && dmem_req_ready) begin
         mem_owner_q <= ptw_mem_req_valid ? MEM_OWN_PTW
-                    : (vec_mem_req_valid ? MEM_OWN_VEC : MEM_OWN_EP);
+                    : (iptw_mem_req_valid ? MEM_OWN_IPTW
+                    : (vec_mem_req_valid ? MEM_OWN_VEC : MEM_OWN_EP));
       end
       if (dmem_rsp_valid && dmem_rsp_ready) begin
         mem_owner_q <= MEM_OWN_NONE;
@@ -8181,6 +8885,12 @@ module mosaic_core #(
       .clk             (clk),
       .rst             (rst),
       .en_i            (cache_en_i),
+      // The Svpbmt attribute of the transaction the endpoint is presenting: a
+      // non-zero value (NC or IO) makes this access non-cacheable, overriding a
+      // cacheable PMA. It is the registered per-transaction value, so it is
+      // valid for the whole of the endpoint's memory request (including an AMO's
+      // two beats), not only the cycle of its acceptance.
+      .cpu_req_pbmt_i  (ep_pbmt_q),
       .flush_i         (dcache_flush),
       .flush_done      (dcache_flush_done),
       .inv_valid_i     (dcache_inv_valid),
@@ -8269,13 +8979,15 @@ module mosaic_core #(
   assign loc_inv_store_valid_c = ep_mem_req_valid && ep_mem_req_ready &&
                                  (ep_mem_req.we || ep_mem_req.amo);
   assign loc_inv_store_pa_c = ep_mem_req.addr;
-  // The three fence-like system instructions, each as the system unit's own
-  // writeback pulse. A FENCE and a FENCE.I invalidate every entry; a
-  // SFENCE.VMA invalidates the ASID and/or page it names, and is never treated
-  // as a memory-data fence.
+  // The fence-like system instructions, each as the system unit's own writeback
+  // pulse. A FENCE and a FENCE.I invalidate every entry; an SFENCE.VMA or
+  // SINVAL.VMA invalidates the ASID and/or page it names (they have the same
+  // invalidation semantics), and is never treated as a memory-data fence.
   assign loc_fence_valid_c = sys_wb_valid &&
-                             (sys_fence_q || sys_fence_i_q || sys_sfence_vma_q) && !sys_exc;
-  assign loc_fence_kind_c  = sys_fence_i_q ? 2'd1 : (sys_sfence_vma_q ? 2'd2 : 2'd0);
+                             (sys_fence_q || sys_fence_i_q || sys_sfence_vma_q ||
+                              sys_sinval_vma_q) && !sys_exc;
+  assign loc_fence_kind_c  = sys_fence_i_q ? 2'd1
+                              : ((sys_sfence_vma_q || sys_sinval_vma_q) ? 2'd2 : 2'd0);
   assign loc_fence_vpn_c   = sys_src1_q[38:12];
 
   assign dc_cpu_req_valid = ep_mem_req_valid;
@@ -8375,6 +9087,14 @@ module mosaic_core #(
   assign st_cause0_c = st_r0_cause_q;
   assign st_pa0_c    = st_hit0_c ? st_r0_pa_q : sq_pay0_addr;
   assign st_pa1_c    = st_hit1_c ? st_r1_pa_q : sq_pay1_addr;
+  // Svpbmt: the drain's PBMT. A lane whose translation is not (or no longer) the
+  // current one carries no translation, so its attribute is the default (PMA).
+  assign st_pbmt0_c  = st_hit0_c ? st_r0_pbmt_q : 2'd0;
+  assign st_pbmt1_c  = st_hit1_c ? st_r1_pbmt_q : 2'd0;
+  // The attribute of the transaction the core offers the endpoint: a store drain
+  // takes the FIFO head's, a load the held translation's. Bare/M loads never
+  // held a translation, so `lq_hold_pbmt_q` is 0 for them.
+  assign lq_tx_pbmt_c = lq_bypass_c ? 2'd0 : lq_hold_pbmt_q;
 
   assign st_want0_c = xlate_active_c && rob_head_valid && desc_is_store0 &&
                       ret_req[0] && !st_hit0_c;
@@ -8415,6 +9135,9 @@ module mosaic_core #(
   assign sq_drain_pa_c = (st_fifo_cnt_q != {CORE_MEM_CNT_W{1'b0}})
                        ? st_fifo_pa[st_fifo_head_q]
                        : sq_drain_tval_c;
+  // Svpbmt: the same selection as the physical address and the tval -- a drain
+  // carries its FIFO entry's attribute, a load its held translation's.
+  assign ep_pbmt_c = sq_drain_valid ? st_fifo_pbmt[st_fifo_head_q] : lq_tx_pbmt_c;
 
   assign ep_tval_c = sq_drain_valid ? sq_drain_tval_c : lq_tx_tval;
 
@@ -8436,6 +9159,10 @@ module mosaic_core #(
       st_fifo_ovf_ctr_q <= 32'd0;
       st_xl_alloc_ctr_q <= 32'd0;
       st_xl_pop_ctr_q   <= 32'd0;
+      lq_hold_pbmt_q    <= 2'd0;
+      st_r0_pbmt_q      <= 2'd0;
+      st_r1_pbmt_q      <= 2'd0;
+      ep_pbmt_q         <= 2'd0;
     end else begin
       // ------------------------------------------------------- walker ownership
       if (ptw_take_c) begin
@@ -8468,6 +9195,7 @@ module mosaic_core #(
             if (xlate_active_c) lq_stg_state_q <= LS_XL;
             else begin
               lq_hold_pa_q   <= lq_req.base + lq_req.imm;
+              lq_hold_pbmt_q <= 2'd0;   // no translation: the platform PMA decides
               lq_stg_state_q <= LS_PRESENT;
             end
           end
@@ -8485,6 +9213,7 @@ module mosaic_core #(
               lq_stg_state_q <= LS_FAULT;
             end else begin
               lq_hold_pa_q   <= ptw_xl_pa;
+              lq_hold_pbmt_q <= ptw_xl_pbmt;
               lq_stg_state_q <= LS_PRESENT;
             end
           end
@@ -8513,12 +9242,14 @@ module mosaic_core #(
           st_r1_idx_q   <= st_req_idx_q;
           st_r1_gen_q   <= st_req_gen_q;
           st_r1_pa_q    <= ptw_xl_pa;
+          st_r1_pbmt_q  <= ptw_xl_pbmt;
           st_r1_fault_q <= ptw_xl_fault;
         end else begin
           st_r0_valid_q <= 1'b1;
           st_r0_idx_q   <= st_req_idx_q;
           st_r0_gen_q   <= st_req_gen_q;
           st_r0_pa_q    <= ptw_xl_pa;
+          st_r0_pbmt_q  <= ptw_xl_pbmt;
           st_r0_fault_q <= ptw_xl_fault;
           st_r0_cause_q <= ptw_xl_cause;
         end
@@ -8535,12 +9266,14 @@ module mosaic_core #(
       // ------------------------------------------------------- the drain FIFO
       if (st_push0_c) begin
         st_fifo_pa[st_fifo_tail_q] <= st_pa0_c;
+        st_fifo_pbmt[st_fifo_tail_q] <= st_pbmt0_c;
         st_xl_alloc_ctr_q <= st_xl_alloc_ctr_q + 32'd1;
       end
       if (st_push1_c) begin
         // The second lane's entry goes one past the first *only when the first
         // lane pushed too*; a lane-1-only commit appends at the tail itself.
         st_fifo_pa[st_fifo_tail_q + ST_FIFO_PTR_W'(st_push0_c)] <= st_pa1_c;
+        st_fifo_pbmt[st_fifo_tail_q + ST_FIFO_PTR_W'(st_push0_c)] <= st_pbmt1_c;
         st_xl_alloc_ctr_q <= st_xl_alloc_ctr_q + 32'd1;
       end
       if (st_pop_c) st_xl_pop_ctr_q <= st_xl_pop_ctr_q + 32'd1;
@@ -8554,6 +9287,13 @@ module mosaic_core #(
       st_fifo_cnt_q  <= st_fifo_cnt_q
                       + CORE_MEM_CNT_W'(st_push0_c) + CORE_MEM_CNT_W'(st_push1_c)
                       - CORE_MEM_CNT_W'(st_pop_c);
+
+      // ------------------------------------------------- Svpbmt attribute latch
+      // The PBMT of the transaction the endpoint accepted, held for the whole of
+      // the memory request that follows (the endpoint registers the request, so a
+      // combinational sideband would not survive). It is read only while
+      // `ep_mem_req_valid` is high, so the value between transactions is don't-care.
+      if (ep_req_valid && ep_req_ready) ep_pbmt_q <= ep_pbmt_c;
     end
   end
 
@@ -8858,7 +9598,17 @@ module mosaic_core #(
   // store access-fault exception". Those five instruction forms are exactly the
   // five this endpoint carries, and the same predicate the endpoint uses to pick
   // the cause (we || is_amo || is_sc) picks the class here.
-  assign lsu_req_bytes_c = 4'(mosaic_uop_pkg::size_bytes(ser_req.size));
+  // A cache-block operation's `size` is the operation, not a byte count: the
+  // block it operates on is a whole cache line, which does not fit this port's
+  // four bits, so the PMP question is asked of the eight bytes that contain the
+  // effective address. That is the permitted answer when a block's PMP bits are
+  // not uniform across it (cmo.adoc norm:cbo_rsv makes that UNSPECIFIED), and it
+  // is exact whenever the block lies inside one entry -- the ordinary case. The
+  // access is store-class (`lsu_req_w_c` below), which is what makes the refusal
+  // a store access fault, as norm:cbm_unperm_fault / norm:cbz_unperm_fault
+  // require.
+  assign lsu_req_bytes_c = ser_req.size[2] ? 4'd8
+                                           : 4'(mosaic_uop_pkg::size_bytes(ser_req.size));
   assign lsu_req_w_c     = ser_req.we | ser_req.is_amo | ser_req.is_sc;
   assign lsu_req_r_c     = ~lsu_req_w_c;
   assign eff_priv_c      = ((csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
@@ -8953,7 +9703,7 @@ module mosaic_core #(
       .allow_o            (pmp_data_allow),
       .matched_o          (pmp_data_matched),
       .locked_o           (pmp_data_locked),
-      .f_req_addr_i       (fetch_next_pc),
+      .f_req_addr_i       (fetch_xl_pa_c),
       .f_req_bytes_i      (4'd4),
       .f_req_priv_i       (csr_priv),
       .f_allow_o          (pmp_fetch_allow),
@@ -9071,8 +9821,8 @@ module mosaic_core #(
       .alloc_valid_i        (lq_alloc_valid),
       .alloc_ready_o        (lq_alloc_ready),
       .alloc_id_i           (disp_mem_full_id),
-      .alloc_base_i         (disp_mem_base),
-      .alloc_imm_i          (disp_mem_imm),
+      .alloc_base_i         (disp_mem_base_pm),
+      .alloc_imm_i          (disp_mem_imm_pm),
       .alloc_size_i         (disp_mem_size),
       .alloc_signed_i       (disp_mem_signed),
       .alloc_dst_tag_i      (disp_mem_dst_tag),
@@ -9148,8 +9898,8 @@ module mosaic_core #(
       .alloc_valid_i        (sq_alloc_valid),
       .alloc_ready_o        (sq_alloc_ready),
       .alloc_id_i           (disp_mem_full_id),
-      .alloc_base_i         (disp_mem_base),
-      .alloc_imm_i          (disp_mem_imm),
+      .alloc_base_i         (disp_mem_base_pm),
+      .alloc_imm_i          (disp_mem_imm_pm),
       .alloc_size_i         (sq_alloc_size),
       .alloc_addr_valid_i   (1'b1),
       .alloc_data_i         (disp_mem_data),
@@ -9323,8 +10073,83 @@ module mosaic_core #(
   logic [CORE_XLEN-1:0] disp_store_addr;
   logic [1:0]           disp_store_fault;
 
-  assign disp_store_addr  = disp_mem_base + disp_mem_imm;
-  assign disp_store_fault = store_fault_kind(disp_store_addr, disp_mem_size);
+  // ------------------------------------------- pointer masking on data (I-094)
+  //
+  // Supm/Ssnpm: when senvcfg.PMM selects a non-zero PMLEN, the CPU ignores the
+  // upper PMLEN bits of the *effective address* of every explicit data access
+  // (Zpm 17.1.2.2, 17.1.2.6): the transform sign-extends bit XLEN-PMLEN-1 for a
+  // virtual address and zero-extends it for a physical one. The transform is
+  // applied here, at the one point where the data effective address is formed
+  // and handed to both queues, so the transformed value is the single value that
+  // goes on to every downstream use -- translation (ptw_xl_va), permission and
+  // PMA checks, store-to-load forwarding, the physical-address FIFO, and the
+  // architectural trap value. The spec requires the *transformed* address in a
+  // hardware CSR write ("pointer masking ... is applied for hardware writes to a
+  // CSR (e.g., ... the transformed address to stval)", 17.1.2.6), which falls
+  // out of masking the operand rather than masking late: every tval copy is
+  // taken from these operands (lq_hold_tval_q, sq_pay* addr, disp_store_addr).
+  //
+  // Apply the *settings of the effective privilege mode*: eff_priv_c already
+  // folds MPRV/MPP, so an M-mode access with MPRV=1 and MPP=U is masked as the
+  // U-mode access it is. This profile implements Supm/Ssnpm only -- the U-mode
+  // control in senvcfg.PMM (PMLEN 0 and 7; 00 and 10) -- and does not claim
+  // Smnpm (menvcfg.PMM, S/HS) or Smmpm (mseccfg.PMM, M), so a non-U effective
+  // privilege gets no transform. MXR is not consulted: it is an S-mode
+  // permission modifier and is not "in effect" for a U-mode access, so it does
+  // not suppress Supm/Ssnpm masking (Zpm 17.1.2.6).
+  //
+  // Instruction fetch and page-table walks are implicit accesses and are NOT
+  // masked (Zpm 17.1.2.2, 17.1.2.6); they never flow through this point --
+  // fetch drives fetch_next_pc and the PTW drives ptw_mem_addr directly.
+  // The field position and PMLEN constants are declared with the memory path.
+`ifdef MOSAIC_CORE_MUTANT_PMM_VEC_IGNORE
+  // NEGATIVE CONTROL (vector path only): the vector LSU is handed PMM=00, so
+  // scalar masking still works and only the vector case fails. CASE=
+  // pointer_mask.supm_ssnpm's vector scenario names it.
+  assign vec_pmm_i = 2'b00;
+`else
+  assign vec_pmm_i = csr_senvcfg[PMM_LSB +: 2];
+`endif
+
+  always_comb begin
+    // base + imm is the effective address; it is carried as base alone with a
+    // zero immediate so both queues and the early store check see one value.
+    // mosaic_pkg::pmm_data_addr is the one ignore rule (Zpm 17.1.2.2), shared
+    // with the vector path below.
+    disp_mem_base_pm = mosaic_pkg::pmm_data_addr(
+        disp_mem_base + disp_mem_imm, csr_senvcfg[PMM_LSB +: 2],
+        (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U), xlate_active_c);
+`ifdef MOSAIC_CORE_MUTANT_CBO_IGNORE_PMM
+    // NEGATIVE CONTROL: a cache-block operation's effective address skips the
+    // pointer-masking transform, so a CBO on a tagged address names the tagged
+    // address instead of the one the program meant -- Zpm 17.1.2.6 lists CMO
+    // among the accesses that must be transformed, and skipping it is how a
+    // masked pointer becomes an out-of-region address. CASE=core.cbo_program's
+    // pointer-masking phase names it.
+    if (disp_mem_size[2]) disp_mem_base_pm = disp_mem_base + disp_mem_imm;
+`endif
+    disp_mem_imm_pm  = {CORE_XLEN{1'b0}};
+  end
+
+  assign disp_store_addr  = disp_mem_base_pm + disp_mem_imm_pm;
+  // A cache-block operation is a store-class macro whose *size* field names the
+  // operation (4..7), not a byte count, so `store_fault_kind`'s alignment test
+  // (which is `1 << size`) must not be applied to it: cmo.adoc's
+  // norm:no_addr_misaligned_excep says a CMO instruction never raises an
+  // address-misaligned exception. What is still checked is the region of the
+  // effective address: asking with a byte access gives `store_fault_kind`'s
+  // region/writability answer with no alignment demand, so a CBO to an address
+  // that lies in no region -- or in a region no store may write -- is a store
+  // access fault here, at the same point and with the same precision as the
+  // existing non-cacheable misaligned store, and never reaches the cache.
+  //
+  // The block's *uniformity* across the region is deliberately not tested: if
+  // the PMP/PMA of a cache block differ across it the behaviour is UNSPECIFIED
+  // (cmo.adoc norm:cbo_rsv), and the region of the effective address is the
+  // permitted choice.
+  assign disp_store_fault = disp_mem_size[2]
+                            ? store_fault_kind(disp_store_addr, mosaic_pkg::SZ_BYTE)
+                            : store_fault_kind(disp_store_addr, disp_mem_size);
   // The region check is a *physical* test, so with paging turned on it cannot be
   // made on the effective address: a valid Sv39 mapping may have a virtual
   // address that lands in no region at all. It is therefore made only when
@@ -9332,8 +10157,34 @@ module mosaic_core #(
   // (it is a property of the low offset bits and is unaffected by translation)
   // and the region/PMP decision moves to the store's commit boundary, where the
   // physical address is known.
+  //
+  // Zicclsm (RVA23U64): "misaligned loads and stores to main memory regions with
+  // both the cacheability and coherence PMAs must be supported". A misaligned
+  // non-atomic store to a cacheable region is therefore *performed* by the
+  // endpoint below (split across the 8-byte window), not refused here. A
+  // misaligned store to a non-cacheable region, and a misaligned atomic (which
+  // Zicclsm does not cover -- its atomicity is the optional Zama16b), keep the
+  // dispatch-time trap, so the precise-state trap the existing cases assert is
+  // preserved. With translation on the physical address is not known here, so
+  // the store is allowed to allocate and the endpoint decides on the translated
+  // address -- the same deferral the region check above already makes for a
+  // paged store.
+  logic disp_store_misalign_ok;
+`ifdef MOSAIC_CORE_MUTANT_TRAP_MISALIGN_STORE
+  // NEGATIVE CONTROL: the Zicclsm exemption is removed, so a misaligned store
+  // to cacheable main memory is refused at dispatch exactly as it was before
+  // the clause was implemented. CASE=core.zicclsm_misaligned must fail on the
+  // store's misaligned trap.
+  assign disp_store_misalign_ok = 1'b0;
+`else
+  assign disp_store_misalign_ok = (disp_store_fault == STORE_MISALIGN) &&
+      !(disp_mem_is_amo || disp_mem_is_lr || disp_mem_is_sc) &&
+      (xlate_active_c || mosaic_cfg_pkg::mosaic_pa_cacheable(disp_store_addr));
+`endif
+
   assign disp_store_faults = disp_mem_valid && disp_mem_is_store &&
-                             ((disp_store_fault == STORE_MISALIGN) ||
+                             (((disp_store_fault == STORE_MISALIGN) &&
+                               !disp_store_misalign_ok) ||
                               ((disp_store_fault == STORE_ACCESS) && !xlate_active_c));
 
   // A store that faults takes the *completion* path and not the queue's: it is

@@ -195,6 +195,20 @@ module mosaic_interrupt (
     input  logic [63:0]          mip_wdata_i,
     output logic [63:0]          mip_o,
 
+    // ------------------------------------------- RVA23 S timers/counters (I-093)
+    // Sstc: `stimecmp_pending_i` is the STIP level the supervisor timer compare
+    // produces (menvcfg.STCE=1 and `time >= stimecmp`), and `stip_locked_i` is
+    // menvcfg.STCE. While it is set, STIP is read-only and reflects that level;
+    // while it is clear, STIP is the pre-Sstc source (platform timer plus the
+    // software latch), which is the spec's "reverts to its defined behavior as
+    // if this extension is not implemented" (src/priv/machine.adoc
+    // norm:menvcfg_stce_zero_op).
+    input  logic                 stimecmp_pending_i,
+    input  logic                 stip_locked_i,
+    // Sscofpmf: a count-overflow interrupt request is generated at this edge.
+    // It sets mip.LCOFIP, which is read-write in mip: software clears it.
+    input  logic                 lcofi_req_i,
+
     // ------------------------------------------------------- decision boundary
     // `core_can_trap_i` is the architectural boundary: the integrator holds it
     // low in the middle of a macro and while a trap is already being taken, and
@@ -229,6 +243,11 @@ module mosaic_interrupt (
   localparam logic [5:0]  IRQ_CODE_MTI = 6'd7;   // machine timer interrupt
   localparam logic [5:0]  IRQ_CODE_SEI = 6'd9;   // supervisor external interrupt
   localparam logic [5:0]  IRQ_CODE_MEI = 6'd11;  // machine external interrupt
+  // Sscofpmf assigns the local count-overflow interrupt to bit 13 of
+  // mip/mie/sip/sie (src/priv/sscofpmf.adoc: "this count-overflow-interrupt-
+  // request signal is treated as a standard local interrupt that corresponds to
+  // bit 13 in the mip/mie/sip/sie registers").
+  localparam logic [5:0]  IRQ_CODE_LCOFI = 6'd13; // local count-overflow interrupt
 
   // Built by concatenation from the codes above, so the code is written down
   // once: bit 63 set, bits 62:6 zero, the code in bits 5:0.
@@ -238,6 +257,7 @@ module mosaic_interrupt (
   localparam logic [63:0] CAUSE_MTI = {1'b1, 57'd0, IRQ_CODE_MTI};
   localparam logic [63:0] CAUSE_SEI = {1'b1, 57'd0, IRQ_CODE_SEI};
   localparam logic [63:0] CAUSE_MEI = {1'b1, 57'd0, IRQ_CODE_MEI};
+  localparam logic [63:0] CAUSE_LCOFI = {1'b1, 57'd0, IRQ_CODE_LCOFI};
 
   // mip/mie bit positions, from the mcause table (cause number i is bit i in
   // both registers).
@@ -247,6 +267,17 @@ module mosaic_interrupt (
   localparam int unsigned BIT_MTIP = 7;
   localparam int unsigned BIT_SEIP = 9;
   localparam int unsigned BIT_MEIP = 11;
+  localparam int unsigned BIT_LCOFIP = 13;
+
+  // A profile with no S-mode has no STIP bit for the Sstc comparison to drive,
+  // so the input is consumed here rather than left dangling (the module is
+  // linted as its own top, and an unread input port is a warning there).
+  `ifndef MOSAIC_CSR_HAS_S
+    // verilator lint_off UNUSED
+    logic unused_stimecmp_pending_c;
+    assign unused_stimecmp_pending_c = stimecmp_pending_i;
+    // verilator lint_on UNUSED
+  `endif
 
   // The software-writable mip bits. This used to be a literal with a comment
   // saying that a profile which made another bit writable would have to move
@@ -314,10 +345,12 @@ module mosaic_interrupt (
   logic sw_msip_q;
   logic sw_stip_q;
   logic sw_mtip_q;
+  logic sw_lcofip_q;
   logic sw_ssip_d;
   logic sw_msip_d;
   logic sw_stip_d;
   logic sw_mtip_d;
+  logic sw_lcofip_d;
   logic [63:0] mip_write_data;
 
   // A write to a read-only bit is not a write: the mask is the one place the
@@ -330,31 +363,77 @@ module mosaic_interrupt (
     sw_msip_d = sw_msip_q;
     sw_stip_d = sw_stip_q;
     sw_mtip_d = sw_mtip_q;
+    sw_lcofip_d = sw_lcofip_q;
     if (mip_we_i) begin
+      `ifdef MOSAIC_INTERRUPT_MUTANT_STIP_WRITABLE
+      // NEGATIVE CONTROL (CASE=sstc.supervisor_timer): the Sstc lock on mip.STIP
+      // is ignored, so software can write the bit while menvcfg.STCE is set --
+      // which the specification forbids ("mip.STIP is read-only and reflects the
+      // supervisor-level timer interrupt signal resulting from stimecmp"). The
+      // case's read-only check names it.
       case (mip_op_i)
         mosaic_pkg::CSR_RW: begin
           sw_ssip_d = mip_write_data[BIT_SSIP];
           sw_msip_d = mip_write_data[BIT_MSIP];
           sw_stip_d = mip_write_data[BIT_STIP];
           sw_mtip_d = mip_write_data[BIT_MTIP];
+          sw_lcofip_d = mip_write_data[BIT_LCOFIP];
         end
         mosaic_pkg::CSR_RS: begin
           sw_ssip_d = sw_ssip_q | mip_write_data[BIT_SSIP];
           sw_msip_d = sw_msip_q | mip_write_data[BIT_MSIP];
           sw_stip_d = sw_stip_q | mip_write_data[BIT_STIP];
           sw_mtip_d = sw_mtip_q | mip_write_data[BIT_MTIP];
+          sw_lcofip_d = sw_lcofip_q | mip_write_data[BIT_LCOFIP];
         end
         mosaic_pkg::CSR_RC: begin
           sw_ssip_d = sw_ssip_q & ~mip_write_data[BIT_SSIP];
           sw_msip_d = sw_msip_q & ~mip_write_data[BIT_MSIP];
           sw_stip_d = sw_stip_q & ~mip_write_data[BIT_STIP];
           sw_mtip_d = sw_mtip_q & ~mip_write_data[BIT_MTIP];
+          sw_lcofip_d = sw_lcofip_q & ~mip_write_data[BIT_LCOFIP];
+        end
+        default: begin
+        end
+      endcase
+      `else
+      case (mip_op_i)
+        mosaic_pkg::CSR_RW: begin
+          sw_ssip_d = mip_write_data[BIT_SSIP];
+          sw_msip_d = mip_write_data[BIT_MSIP];
+          // Sstc: while menvcfg.STCE is set, mip.STIP is read-only and reflects
+          // stimecmp, so a software write to it is ignored. With STCE clear the
+          // pre-Sstc behaviour returns and the bit is writable again.
+          sw_stip_d = stip_locked_i ? sw_stip_q : mip_write_data[BIT_STIP];
+          sw_mtip_d = mip_write_data[BIT_MTIP];
+          sw_lcofip_d = mip_write_data[BIT_LCOFIP];
+        end
+        mosaic_pkg::CSR_RS: begin
+          sw_ssip_d = sw_ssip_q | mip_write_data[BIT_SSIP];
+          sw_msip_d = sw_msip_q | mip_write_data[BIT_MSIP];
+          sw_stip_d = stip_locked_i ? sw_stip_q
+                                    : (sw_stip_q | mip_write_data[BIT_STIP]);
+          sw_mtip_d = sw_mtip_q | mip_write_data[BIT_MTIP];
+          sw_lcofip_d = sw_lcofip_q | mip_write_data[BIT_LCOFIP];
+        end
+        mosaic_pkg::CSR_RC: begin
+          sw_ssip_d = sw_ssip_q & ~mip_write_data[BIT_SSIP];
+          sw_msip_d = sw_msip_q & ~mip_write_data[BIT_MSIP];
+          sw_stip_d = stip_locked_i ? sw_stip_q
+                                    : (sw_stip_q & ~mip_write_data[BIT_STIP]);
+          sw_mtip_d = sw_mtip_q & ~mip_write_data[BIT_MTIP];
+          sw_lcofip_d = sw_lcofip_q & ~mip_write_data[BIT_LCOFIP];
         end
         default: begin
           // CSR_NONE is not a write; the latch holds.
         end
       endcase
+      `endif
     end
+    // Sscofpmf: the hardware request sets LCOFIP. It is a set on top of the
+    // software write, so a same-cycle `csrw mip` that clears it loses to the
+    // overflow -- the pending request cannot be dropped by a racing clear.
+    sw_lcofip_d = sw_lcofip_d | lcofi_req_i;
   end
 
   always_ff @(posedge clk_i) begin
@@ -363,6 +442,7 @@ module mosaic_interrupt (
       sw_msip_q <= 1'b0;
       sw_stip_q <= 1'b0;
       sw_mtip_q <= 1'b0;
+      sw_lcofip_q <= 1'b0;
     end else begin
 `ifdef MOSAIC_INTERRUPT_MUTANT_IGNORE_SW_WRITE
       // Mutant: the write is decoded and then dropped, so software can no
@@ -371,11 +451,13 @@ module mosaic_interrupt (
       sw_msip_q <= sw_msip_q;
       sw_stip_q <= sw_stip_q;
       sw_mtip_q <= sw_mtip_q;
+      sw_lcofip_q <= sw_lcofip_q;
 `else
       sw_ssip_q <= sw_ssip_d;
       sw_msip_q <= sw_msip_d;
       sw_stip_q <= sw_stip_d;
       sw_mtip_q <= sw_mtip_d;
+      sw_lcofip_q <= sw_lcofip_d;
 `endif
     end
   end
@@ -404,8 +486,19 @@ module mosaic_interrupt (
     mip_comb[BIT_MTIP] = platform_mtip | sw_mtip_q;
     mip_comb[BIT_MEIP] = platform_meip;
 `ifdef MOSAIC_CSR_HAS_S
-    mip_comb[BIT_STIP] = platform_mtip | sw_stip_q;
+    // Sstc: while menvcfg.STCE is set, STIP *is* the stimecmp comparison and
+    // nothing else; the platform timer and the software latch are disconnected,
+    // which is what "STIP is read-only in mip and reflects the supervisor-level
+    // timer interrupt signal resulting from stimecmp" means
+    // (src/priv/machine.adoc norm:mip_stip_stimecmp_acc).
+    mip_comb[BIT_STIP] = stip_locked_i ? stimecmp_pending_i
+                                       : (platform_mtip | sw_stip_q);
 `endif
+    // Sscofpmf: LCOFIP is the software latch the overflow request sets. Its bit
+    // is read-only zero in a profile without the extension, because the
+    // generated mip write mask has no bit 13 there and `lcofi_req_i` is tied
+    // low, so the latch can never be set.
+    mip_comb[BIT_LCOFIP] = sw_lcofip_q;
   end
 
   assign mip_o = mip_comb;
@@ -453,6 +546,7 @@ module mosaic_interrupt (
   logic        cand_sei;
   logic        cand_ssi;
   logic        cand_sti;
+  logic        cand_lcofi;
   logic        any_take;
   logic        taken_in_m;
   logic        taken_in_s;
@@ -510,26 +604,32 @@ module mosaic_interrupt (
   assign cand_sei = cand_pending[BIT_SEIP];
   assign cand_ssi = cand_pending[BIT_SSIP];
   assign cand_sti = cand_pending[BIT_STIP];
+  assign cand_lcofi = cand_pending[BIT_LCOFIP];
   assign any_take = take_pending[BIT_MEIP] | take_pending[BIT_MSIP] |
                     take_pending[BIT_MTIP] | take_pending[BIT_SEIP] |
-                    take_pending[BIT_SSIP] | take_pending[BIT_STIP];
+                    take_pending[BIT_SSIP] | take_pending[BIT_STIP] |
+                    take_pending[BIT_LCOFIP];
 
-  // MEI > MSI > MTI > SEI > SSI > STI, the privileged spec's standard priority
-  // order. SEI has no source in this platform (there is no PLIC), so in
-  // practice the live set is MEI/MSI/MTI/SSI/STI; the chain still names SEI in
-  // its specification position rather than dropping it, because the position is
-  // what the ordering is. STI is a supervisor interrupt and is last: it is the
-  // lowest-priority standard interrupt. The cause is the winning *candidate*:
-  // it deliberately does not depend on mstatus.MIE or on core_can_trap_i.
-  // Those are the gates that decide whether a trap may be taken now
-  // (`irq_valid_o`), while the cause stays stable across a blocked window, so a
-  // core that latches the cause when the boundary opens cannot latch a value
-  // that was invalidated by the wait.
+  // MEI > MSI > MTI > SEI > SSI > STI > LCOFI, the privileged spec's standard
+  // priority order (src/priv/machine.adoc norm:intr_m_mode_pri; the supervisor
+  // order, norm:sip_sie_priority_bit_order, is the same list without the M-mode
+  // interrupts). SEI has no source in this platform (there is no PLIC), so in
+  // practice the live set is MEI/MSI/MTI/SSI/STI/LCOFI; the chain still names
+  // SEI in its specification position rather than dropping it, because the
+  // position is what the ordering is. LCOFI is last: it is the lowest-priority
+  // standard interrupt. The cause is the winning *candidate*: it deliberately
+  // does not depend on mstatus.MIE or on core_can_trap_i. Those are the gates
+  // that decide whether a trap may be taken now (`irq_valid_o`), while the
+  // cause stays stable across a blocked window, so a core that latches the
+  // cause when the boundary opens cannot latch a value that was invalidated by
+  // the wait.
   always_comb begin
     irq_cause_o = 64'd0;
 `ifdef MOSAIC_INTERRUPT_MUTANT_PRIORITY_REVERSED
     // Mutant: the order is inverted.
-    if (cand_sti) begin
+    if (cand_lcofi) begin
+      irq_cause_o = CAUSE_LCOFI;
+    end else if (cand_sti) begin
       irq_cause_o = CAUSE_STI;
     end else if (cand_ssi) begin
       irq_cause_o = CAUSE_SSI;
@@ -555,6 +655,8 @@ module mosaic_interrupt (
       irq_cause_o = CAUSE_SSI;
     end else if (cand_sti) begin
       irq_cause_o = CAUSE_STI;
+    end else if (cand_lcofi) begin
+      irq_cause_o = CAUSE_LCOFI;
     end
 `endif
   end

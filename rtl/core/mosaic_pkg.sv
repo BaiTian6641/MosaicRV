@@ -410,6 +410,13 @@ package mosaic_pkg;
     // access fault at its own PC, which is what makes the fault precise instead
     // of a machine that stops.
     logic        is_fetch_fault;
+    // The cause that fault takes: 1 (instruction access fault) for a PMP refusal
+    // or an implicit PTE-read fault, 12 (instruction page fault) for an address
+    // translation fault. It travels with the macro rather than being recomputed,
+    // because a fetch fault is discovered in the front end (possibly ahead of a
+    // redirect that later squashes it) and resolved at the ROB head; the cause
+    // must be the one the faulting fetch was actually found with.
+    logic [3:0]  fetch_fault_cause;
     // WFI is decoded by the *core's* front end rather than by mosaic_decoder:
     // the decoder's case (CASE=decode.rv64im_reserved) pins every funct3-000
     // imm12 other than 000/001/302 as reserved, and that enumeration belongs to
@@ -426,6 +433,17 @@ package mosaic_pkg;
     logic        is_sfence_vma;
     logic        sfence_has_va;
     logic        sfence_has_asid;
+    // Svinval (I-092's M44 clause), recognised by the core's front end exactly
+    // as WFI, SRET and SFENCE.VMA are. `is_sinval_vma` is the fine-grained
+    // invalidate half of SFENCE.VMA and carries the same rs1/rs2 operands (and
+    // reuses `sfence_has_va`/`sfence_has_asid`); the two ordering instructions
+    // have no operands and are pure no-ops in this machine. They get their own
+    // bits rather than folding into is_sfence_vma because their *legality*
+    // differs: SFENCE.W.INVAL/SFENCE.INVAL.IR are unaffected by mstatus.TVM
+    // while SINVAL.VMA (like SFENCE.VMA) is not runnable in S-mode with TVM=1.
+    logic        is_sinval_vma;
+    logic        is_sfence_w_inval;
+    logic        is_sfence_inval_ir;
     csr_op_e     csr_op;
     logic [11:0] csr_addr;
     logic        csr_writes;
@@ -573,6 +591,49 @@ package mosaic_pkg;
       if (priv == 2'b01) u_ok = 1'b1;
 `endif
       leaf_perm_ok = u_ok & perm_ok;
+    end
+  endfunction
+
+  // -------------------------------------------------------- pointer masking
+  // The "ignore" transformation of the RISC-V Pointer Masking Extensions
+  // (Zpm 17.1.2.2): the upper PMLEN bits of an effective address become the
+  // sign extension of bit XLEN-PMLEN-1 when the address is virtual, and zero
+  // when it is physical. This profile implements the mandatory Supm/Ssnpm
+  // PMLEN set -- 0 and 7 (senvcfg.PMM = 2'b00 and 2'b10) -- and this is the one
+  // rule every explicit data path calls: the scalar/FP/AMO effective address in
+  // mosaic_core (disp_mem_base_pm) and the per-element vector effective address
+  // in mosaic_vec_lsu. A second copy of the rule would be a second answer to the
+  // same question, and the vector path is exactly where such a copy would drift.
+  //
+  //   addr    the untransformed effective address
+  //   pmm     senvcfg.PMM (bits 33:32); only 2'b10 selects a non-zero PMLEN
+  //   priv_u  the access's EFFECTIVE privilege is U (MPRV/MPP already folded)
+  //   virt    the access uses a non-Bare translation mode
+  //
+  // The arithmetic below is written for RV64 and PMLEN=7 (the only non-zero
+  // value this profile defines), so the masked bits are 63:57 and the sign bit
+  // is 56. It is a pure function of its arguments; it holds no state and reads
+  // no signal.
+  function automatic logic [63:0] pmm_data_addr(input logic [63:0] addr,
+                                                input logic [1:0]  pmm,
+                                                input logic        priv_u,
+                                                input logic        virt);
+    begin
+      pmm_data_addr = addr;
+`ifdef MOSAIC_CORE_MUTANT_PMM_IGNORE
+      // NEGATIVE CONTROL: the field is ignored, so no effective address -- scalar
+      // or vector -- is ever transformed. CASE=pointer_mask.supm_ssnpm names it.
+      pmm_data_addr = addr;
+`elsif MOSAIC_CORE_MUTANT_PMM_ALWAYS
+      // NEGATIVE CONTROL: every address is transformed regardless of PMM and
+      // privilege. CASE=pointer_mask.supm_ssnpm names it.
+      pmm_data_addr = virt ? {{7{addr[56]}}, addr[56:0]} : {7'b0, addr[56:0]};
+`else
+      if (priv_u && (pmm == 2'b10)) begin
+        if (virt) pmm_data_addr = {{7{addr[56]}}, addr[56:0]};
+        else      pmm_data_addr = {7'b0, addr[56:0]};
+      end
+`endif
     end
   endfunction
 

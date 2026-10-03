@@ -180,6 +180,16 @@ module mosaic_csr_tb (
 
       .mtime_i         (mtime_i),
 
+      // RVA23 S timers/counters (I-093): these are the core's inputs, not this
+      // unit case's subject. The unit case drives mtime and the counter pulses
+      // and reads the CSRs back; the interrupt-side outputs are exercised by
+      // CASE=sstc.supervisor_timer / CASE=sscofpmf.count_overflow through the
+      // core, so they are left unconnected here.
+      .o_stimecmp_pending_o (),
+      .o_stip_locked_o      (),
+      .o_lcofi_req_o        (),
+      .o_irq_imminent_o     (),
+
       .o_mstatus_o     (o_mstatus_o),
       .o_mtvec_o       (o_mtvec_o),
       .o_mepc_o        (o_mepc_o),

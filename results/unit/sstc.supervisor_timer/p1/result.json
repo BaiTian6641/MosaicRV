@@ -1,16 +1,15 @@
 {
   "schema_version": 1,
   "case": "sstc.supervisor_timer",
-  "verdict": "FAIL",
-  "detail": "contract violated: sstc-level: mip.STIP is the level menvcfg.STCE && (time >= stimecmp) on every cycle before software touches mip -- including the exact equality stimecmp == time and the maximum stimecmp: cycle=123 STCE=0 time=0x0000000000001000 stimecmp=0x0000000000000000 mip.STIP=1, expected 0",
+  "verdict": "PASS",
+  "detail": "checks=57 seed=1",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 3,
-  "failures": 2,
+  "checks": 58,
+  "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T12:18:54Z",
-  "first_mismatch": "sstc-level: mip.STIP is the level menvcfg.STCE && (time >= stimecmp) on every cycle before software touches mip -- including the exact equality stimecmp == time and the maximum stimecmp: cycle=123 STCE=0 time=0x0000000000001000 stimecmp=0x0000000000000000 mip.STIP=1, expected 0: expected the contract holds, got contract violated",
-  "failed_checks": ["sstc-level: mip.STIP is the level menvcfg.STCE && (time >= stimecmp) on every cycle before software touches mip -- including the exact equality stimecmp == time and the maximum stimecmp -- cycle=123 STCE=0 time=0x0000000000001000 stimecmp=0x0000000000000000 mip.STIP=1, expected 0", "no contract violation"]
+  "timestamp": "2026-10-03T12:52:08Z",
+  "first_mismatch": ""
 }

@@ -334,6 +334,17 @@ module mosaic_vec_lsu #(
     input  logic [63:0]             exec_base_i,
     input  logic [63:0]             exec_stride_i,
     input  logic                    exec_mask_en_i,
+    // ------------------------------------------------- pointer masking (I-094)
+    // The per-element effective address is transformed by the one ignore rule
+    // (mosaic_pkg::pmm_data_addr) before beat formation, so the bus address, the
+    // coalescer's PMA decision and the fault address all see the transformed
+    // value. `pmm_i` is senvcfg.PMM; `pmm_priv_u_i` is "the effective privilege
+    // is U" (MPRV folded); `pmm_virt_i` is "the access uses a non-Bare
+    // translation mode". The defaults leave a machine that predates this wiring
+    // untransformed.
+    input  logic [1:0]              pmm_i = 2'b00,
+    input  logic                    pmm_priv_u_i = 1'b0,
+    input  logic                    pmm_virt_i = 1'b0,
     // ------------------------------------------------- coalescing (I-061)
     // `exec_coalesce_i` enables same-hart, same-beat line coalescing for a
     // macro; `exec_atomic_i` marks the macro as an atomic class access, which is
@@ -758,7 +769,13 @@ module mosaic_vec_lsu #(
       default:        off_c = elem64;              // mask: one byte per item
     endcase
 
-    addr_c  = base_q + off_c;
+    // The effective address of this element, with the pointer-masking ignore
+    // rule applied (Zpm 17.1.2.2). Everything downstream -- the lane, the beat,
+    // the byte mask, the coalesced group and the bus request -- is derived from
+    // this one transformed value, so the same rule cannot be applied twice or
+    // missed on one of them.
+    addr_c  = mosaic_pkg::pmm_data_addr(base_q + off_c, pmm_i, pmm_priv_u_i,
+                                        pmm_virt_i);
     lane_c  = addr_c[2:0];
     beat_c  = {addr_c[63:3], 3'b000};
     wmask_c = nm_byte_mask(4'(be64[3:0]), lane_c);

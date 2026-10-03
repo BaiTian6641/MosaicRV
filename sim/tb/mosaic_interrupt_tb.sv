@@ -82,6 +82,17 @@ module mosaic_interrupt_tb (
       .mip_wdata_i          (mip_wdata),
       .mip_o                (mip),
 
+      // RVA23 S timers/counters (I-093). This unit case models the interrupt
+      // unit's contract for the sources it drives, and it drives none of the
+      // new ones: Sstc's STIP level and its menvcfg.STCE lock, and Sscofpmf's
+      // overflow request. Tying them low is exactly "this profile implements
+      // neither extension", which is what the case's shadow models -- the
+      // extension's own cases (sstc.supervisor_timer / sscofpmf.count_overflow)
+      // drive them through the core.
+      .stimecmp_pending_i   (1'b0),
+      .stip_locked_i        (1'b0),
+      .lcofi_req_i          (1'b0),
+
       .core_can_trap_i      (core_can_trap),
       .irq_valid_o          (irq_valid),
       .irq_cause_o          (irq_cause),

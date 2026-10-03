@@ -136,6 +136,10 @@
 //                   the register (exercised through the core by
 //                   CASE=core.trap_csr_program, which reads mstatus back after
 //                   writing all ones)
+//   PMM_NO_WARL     senvcfg.PMM accepts a value this implementation does not
+//                   define -- the reserved 01 and the unimplemented PMLEN=16
+//                   encoding 11 -- so a read-back returns an illegal PMM.
+//                   CASE=pointer_mask.supm_ssnpm's legality check names it.
 // ============================================================================
 
 `default_nettype none
@@ -266,6 +270,30 @@ module mosaic_csr #(
     // platform time
     input  logic [63:0]            mtime_i,
 
+    // ------------------------------------------- RVA23 S timers/counters (I-093)
+    // Sstc: the supervisor timer compare. `o_stimecmp_pending_o` is the STIP
+    // source Sstc creates -- high only while menvcfg.STCE=1 and
+    // `time >= stimecmp` (src/priv/supervisor.adoc norm:mip_sip_stip_op).
+    // `o_stip_locked_o` is menvcfg.STCE itself: while it is 1, mip.STIP is
+    // read-only and reflects that comparison, and the platform/software STIP
+    // source is disconnected; while it is 0, STIP "reverts to its defined
+    // behavior as if this extension is not implemented"
+    // (src/priv/machine.adoc norm:menvcfg_stce_zero_op).
+    output logic                   o_stimecmp_pending_o,
+    output logic                   o_stip_locked_o,
+    // Sscofpmf: a count-overflow interrupt request is generated at this edge --
+    // an implemented hpmcounter overflowed while its OF bit was zero
+    // (src/priv/sscofpmf.adoc norm:count_overflow_interrupt). The interrupt unit
+    // latches it into mip/sip.LCOFIP.
+    output logic                   o_lcofi_req_o,
+    // "An interrupt becomes pending at this edge": an accepted stimecmp write
+    // that makes `time >= stimecmp`, an accepted mip/sip write (software may
+    // raise a pending bit), or a counter overflow. The integrator's lane-1
+    // suppression predicate uses it -- an interrupt that becomes pending at a
+    // retirement boundary must not let the instruction behind the boundary
+    // retire in the same cycle.
+    output logic                   o_irq_imminent_o,
+
     // --------------------------------------------------------- F/D state (I-050)
     // `o_fcsr_o`/`o_fflags_o`/`o_frm_o` are the FP control state as read by
     // software; `o_frm_o` is what the FP unit resolves a dynamic rounding mode
@@ -357,10 +385,30 @@ module mosaic_csr #(
   // is exactly the failure this file's header says it exists to avoid.
   localparam logic [63:0] SSTATUS_FIELDS = 64'h8000_0003_000d_e722;
 
-  // The supervisor interrupt bits inside mie/mip, and the writable parts of the
-  // sie/sip views, from the same generated table the registers come from.
-  localparam logic [63:0] SIE_VIEW_MASK = 64'h0000_0000_0000_0222;  // SEIE, STIE, SSIE
-  localparam logic [63:0] SIP_VIEW_MASK = 64'h0000_0000_0000_0222;  // SEIP, STIP, SSIP
+  // The supervisor interrupt bits inside mie/mip. The standard set is
+  // SEIE/STIE/SSIE (bits 9, 5, 1); when Sscofpmf is implemented it adds bit 13,
+  // exactly as the generated write masks MOSAIC_CSR_WMASK_SIE/_SIP already do
+  // (tools/gen_manifest.py `derived_writable_bits`, COUNT_OVERFLOW_BIT). The
+  // view and the write mask must be the same set: a bit the write mask accepts
+  // and the view hides is a bit software can set and never observe, and the
+  // Sscofpmf clause names all four registers -- "this count-overflow-interrupt-
+  // request signal is treated as a standard local interrupt that corresponds to
+  // bit 13 in the mip/mie/sip/sie registers" (src/priv/sscofpmf.adoc).
+  // CASE=sscofpmf.count_overflow's supervisor-view check is what caught the
+  // version of this mask that stopped at bit 9.
+`ifdef MOSAIC_CSR_MUTANT_SIP_NO_LCOFI
+  // NEGATIVE CONTROL: the pre-Sscofpmf masks, with bit 13 (LCOFIP/LCOFIE) left
+  // out of the supervisor view. CASE=sscofpmf.count_overflow's sip/sie check
+  // names it.
+  localparam logic [63:0] SIE_VIEW_MASK = 64'h0000_0000_0000_0222;
+  localparam logic [63:0] SIP_VIEW_MASK = 64'h0000_0000_0000_0222;
+`elsif MOSAIC_CSR_HAS_SSCOFPMF
+  localparam logic [63:0] SIE_VIEW_MASK = 64'h0000_0000_0000_2222;  // SEIE, STIE, SSIE, LCOFIE
+  localparam logic [63:0] SIP_VIEW_MASK = 64'h0000_0000_0000_2222;  // SEIP, STIP, SSIP, LCOFIP
+`else
+  localparam logic [63:0] SIE_VIEW_MASK = 64'h0000_0000_0000_0222;
+  localparam logic [63:0] SIP_VIEW_MASK = 64'h0000_0000_0000_0222;
+`endif
 
   // The U-level counter addresses this profile implements, and the mcounteren/
   // scounteren bit each one is gated by ("Interrupt cause number i ... bit i"):
@@ -444,6 +492,55 @@ module mosaic_csr #(
   logic [63:0] medeleg_d;
   logic [63:0] mideleg_d;
   logic [63:0] mcounteren_d;
+
+  // -------------------------------------- RVA23 S timers/counters (I-093)
+  //
+  // Sstc: menvcfg.STCE (bit 63) and the supervisor timer compare. stimecmp is
+  // storage, not a latch: STIP is the level `time >= stimecmp` for as long as
+  // that holds, and writing stimecmp above `time` clears it
+  // (src/priv/supervisor.adoc norm:mip_sip_stip_op).
+  logic irq_imminent_c;
+  `ifdef MOSAIC_CSR_HAS_STIMECMP
+    logic [63:0] menvcfg_q;
+    logic [63:0] menvcfg_d;
+    logic [63:0] stimecmp_q;
+    logic [63:0] stimecmp_d;
+    // "when the tm bit in the mcounteren register is clear, attempts to access
+    // the stimecmp or vstimecmp register while executing in a mode less
+    // privileged than M will cause an illegal-instruction exception"
+    // (src/priv/machine.adoc norm:mcounteren_tm_clr), and an S-mode access is
+    // illegal while menvcfg.STCE is zero (norm:menvcfg_stce_zero_op).
+    logic        stimecmp_pending_c;
+  `endif
+  // Sscofpmf: the event selectors of the four implemented counters, the sticky
+  // overflow status each owns, and the overflow/request detection. The counter
+  // storage is the same `hpmcounter3..7_q` the Zihpm shadows read; the writable
+  // mhpmcounter3..7 addresses are a second view of it, exactly as cycle is a
+  // read-only view of mcycle.
+  `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+    logic [63:0] mhpmevent3_q;
+    logic [63:0] mhpmevent4_q;
+    logic [63:0] mhpmevent5_q;
+    logic [63:0] mhpmevent6_q;
+    logic [63:0] mhpmevent7_q;
+    logic [63:0] mhpmevent3_d;
+    logic [63:0] mhpmevent4_d;
+    logic [63:0] mhpmevent5_d;
+    logic [63:0] mhpmevent6_d;
+    logic [63:0] mhpmevent7_d;
+    logic [4:0]  hpm_inc_c;      // event pulse after the xINH filter
+    logic [4:0]  hpm_ovf_c;      // this edge's unsigned overflow, per counter
+    logic [31:0] scountovf_c;    // the OF shadows before the mcounteren gate
+    logic [31:0] scountovf_view;
+    logic        lcofi_req_c;
+    `ifdef MOSAIC_CSR_HAS_HPM
+      logic [63:0] hpmcounter3_d;
+      logic [63:0] hpmcounter4_d;
+      logic [63:0] hpmcounter5_d;
+      logic [63:0] hpmcounter6_d;
+      logic [63:0] hpmcounter7_d;
+    `endif
+  `endif
 
   `ifdef MOSAIC_CSR_HAS_S
     logic [63:0] stvec_q;
@@ -573,6 +670,35 @@ module mosaic_csr #(
     // raising an illegal instruction.
     if (csr_is_hpm) addr_impl = 1'b1;
 
+    // RVA23 S timers/counters (I-093). These addresses come from the profile's
+    // own table, so a profile that does not load it compiles the arms out. The
+    // writable mhpmcounter3..7 addresses are the M-mode view of the same
+    // storage the read-only hpmcounter shadows expose; their write legality is
+    // the table's (rw), and the per-address privilege rule below still applies.
+    `ifdef MOSAIC_CSR_HAS_STIMECMP
+      case (csr_addr_i)
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MENVCFG:  begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MENVCFG; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_STIMECMP: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_STIMECMP; end
+        default: ;
+      endcase
+    `endif
+    `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+      case (csr_addr_i)
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTOVF:  begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_SCOUNTOVF; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT3: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMEVENT3; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT4: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMEVENT4; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT5: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMEVENT5; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT6: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMEVENT6; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT7: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMEVENT7; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER3: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMCOUNTER3; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER4: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMCOUNTER4; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER5: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMCOUNTER5; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER6: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMCOUNTER6; end
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER7: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMCOUNTER7; end
+        default: ;
+      endcase
+    `endif
+
     `ifdef MOSAIC_CSR_MUTANT_RO_WRITE_ACCEPTED
       // MUTANT: every implemented CSR is treated as writable, so a write to a
       // read-only register stops raising csr_wr_illegal_o.
@@ -685,14 +811,46 @@ module mosaic_csr #(
     assign satp_tvm_illegal = 1'b0;
   `endif
 
+  // Sstc (I-093): stimecmp is an S-mode CSR, but its access is additionally
+  // gated by menvcfg.STCE and mcounteren.TM. Both gates are "in a mode less
+  // privileged than M": M-mode software can always read and write it. The
+  // register is *implemented* (a read must not trap for the wrong reason), so
+  // this term is separate from the address decode above.
+  logic stimecmp_priv_illegal;
+  `ifdef MOSAIC_CSR_HAS_STIMECMP
+    `ifdef MOSAIC_CSR_MUTANT_STCE_NO_GATE
+      // NEGATIVE CONTROL (CASE=sstc.supervisor_timer): menvcfg.STCE no longer
+      // gates the access, so an S-mode read or write of stimecmp is legal with
+      // STCE=0. The case's disabled-extension check names it.
+      assign stimecmp_priv_illegal =
+          (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_STIMECMP) &&
+          (priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+          (~mcounteren_q[1]);
+    `elsif MOSAIC_CSR_MUTANT_STIMECMP_TM_NO_GATE
+      // NEGATIVE CONTROL (CASE=sstc.supervisor_timer): mcounteren.TM no longer
+      // gates the access, so an S-mode access is legal with TM=0.
+      assign stimecmp_priv_illegal =
+          (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_STIMECMP) &&
+          (priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+          (~menvcfg_q[63]);
+    `else
+      assign stimecmp_priv_illegal =
+          (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_STIMECMP) &&
+          (priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+          (~menvcfg_q[63] | ~mcounteren_q[1]);
+    `endif
+  `else
+    assign stimecmp_priv_illegal = 1'b0;
+  `endif
+
   assign csr_priv_ok_r = (priv_q >= csr_min_priv_r);
   assign csr_priv_ok_w = (priv_q >= csr_min_priv_w);
 
   assign csr_illegal_o    = ~addr_impl | ~csr_priv_ok_r | ~csr_counter_ok |
-                            satp_tvm_illegal;
+                            satp_tvm_illegal | stimecmp_priv_illegal;
   assign csr_wr_illegal_o = csr_we_i & (~addr_impl | ~wr_legal | ~csr_priv_ok_r |
                                         ~csr_priv_ok_w | ~csr_counter_ok |
-                                        satp_tvm_illegal);
+                                        satp_tvm_illegal | stimecmp_priv_illegal);
 
   // A write that is accepted by the ports and not pre-empted by the boundary.
   // The trap/mret terms are what make a trap outrank a retiring CSR instruction.
@@ -782,6 +940,36 @@ module mosaic_csr #(
 
     // The PMP registers live in mosaic_pmp; this port is their read value.
     if (pmp_sel_o) csr_rdata_stored = pmp_rdata_i;
+
+    // RVA23 S timers/counters (I-093). menvcfg and stimecmp are storage;
+    // scountovf is the OF shadows with the mcounteren gate S-mode requires;
+    // mhpmevent3..7 are the event selectors; mhpmcounter3..7 are the M-mode
+    // view of the same storage the read-only hpmcounter shadows expose.
+    `ifdef MOSAIC_CSR_HAS_STIMECMP
+      case (csr_addr_i)
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MENVCFG:  csr_rdata_stored = menvcfg_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_STIMECMP: csr_rdata_stored = stimecmp_q;
+        default: ;
+      endcase
+    `endif
+    `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+      case (csr_addr_i)
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTOVF:    csr_rdata_stored = {32'b0, scountovf_view};
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT3:   csr_rdata_stored = mhpmevent3_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT4:   csr_rdata_stored = mhpmevent4_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT5:   csr_rdata_stored = mhpmevent5_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT6:   csr_rdata_stored = mhpmevent6_q;
+        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT7:   csr_rdata_stored = mhpmevent7_q;
+        `ifdef MOSAIC_CSR_HAS_HPM
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER3: csr_rdata_stored = hpmcounter3_q;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER4: csr_rdata_stored = hpmcounter4_q;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER5: csr_rdata_stored = hpmcounter5_q;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER6: csr_rdata_stored = hpmcounter6_q;
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER7: csr_rdata_stored = hpmcounter7_q;
+        `endif
+        default: ;
+      endcase
+    `endif
   end
 
   `ifdef MOSAIC_CSR_MUTANT_READ_AFTER_WRITE
@@ -927,6 +1115,138 @@ module mosaic_csr #(
     assign mip_wdata_o = csr_wdata_i;
   `endif
 
+  // ------------------------------------ Sstc pending, Sscofpmf overflow (I-093)
+  //
+  // Sstc. STIP is the *level* `time >= stimecmp` and exists only while
+  // menvcfg.STCE is set: with STCE=0 the signal is zero and the interrupt unit
+  // falls back to its pre-Sstc source, which is exactly "reverts to its defined
+  // behavior as if this extension is not implemented" (machine.adoc
+  // norm:menvcfg_stce_zero_op).
+  `ifdef MOSAIC_CSR_HAS_STIMECMP
+    `ifdef MOSAIC_CSR_MUTANT_STIMECMP_NEVER_PENDING
+      // NEGATIVE CONTROL (CASE=sstc.supervisor_timer): the comparison never
+      // becomes pending, so STIP is never set. The case's every-cycle level
+      // check names it.
+      assign stimecmp_pending_c = 1'b0;
+    `elsif MOSAIC_CSR_MUTANT_STIMECMP_STUCK_PENDING
+      // NEGATIVE CONTROL (CASE=sstc.supervisor_timer): pending whenever STCE is
+      // set, and never un-pended, so writing stimecmp above `time` no longer
+      // clears STIP. The same level check names it, on the clear direction.
+      assign stimecmp_pending_c = menvcfg_q[63];
+    `else
+      assign stimecmp_pending_c = menvcfg_q[63] && (mtime_i >= stimecmp_q);
+    `endif
+    assign o_stimecmp_pending_o = stimecmp_pending_c;
+    assign o_stip_locked_o      = menvcfg_q[63];
+  `else
+    assign o_stimecmp_pending_o = 1'b0;
+    assign o_stip_locked_o      = 1'b0;
+  `endif
+
+  // Sscofpmf. Each counter's event pulse is filtered by its xINH bits against
+  // the mode the hart is in, and "overflow is defined as unsigned overflow of
+  // the implemented counter bits" -- 64 bits here, so a counter at all-ones
+  // overflows on its next event. A request is generated when a counter
+  // overflows while its OF bit is zero; the OF bit itself is sticky and is
+  // cleared only by software (sscofpmf.adoc norm:count_overflow_interrupt /
+  // norm:mhpmevent_of_op). The Sscofpmf table always accompanies the Zihpm
+  // hpmcounter rows (gen_manifest rejects the other combination), so the
+  // counters this block reads exist.
+  `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+    always_comb begin
+      hpm_inc_c[0] = cnt_hpm_i[0] & ~((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M && mhpmevent3_q[62]) ||
+                                      (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S && mhpmevent3_q[61]) ||
+                                      (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U && mhpmevent3_q[60]));
+      hpm_inc_c[1] = cnt_hpm_i[1] & ~((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M && mhpmevent4_q[62]) ||
+                                      (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S && mhpmevent4_q[61]) ||
+                                      (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U && mhpmevent4_q[60]));
+      hpm_inc_c[2] = cnt_hpm_i[2] & ~((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M && mhpmevent5_q[62]) ||
+                                      (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S && mhpmevent5_q[61]) ||
+                                      (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U && mhpmevent5_q[60]));
+      hpm_inc_c[3] = cnt_hpm_i[3] & ~((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M && mhpmevent6_q[62]) ||
+                                      (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S && mhpmevent6_q[61]) ||
+                                      (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U && mhpmevent6_q[60]));
+      hpm_inc_c[4] = cnt_hpm_i[4] & ~((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M && mhpmevent7_q[62]) ||
+                                      (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S && mhpmevent7_q[61]) ||
+                                      (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U && mhpmevent7_q[60]));
+      hpm_ovf_c[0] = hpm_inc_c[0] && (hpmcounter3_q == 64'hffff_ffff_ffff_ffff);
+      hpm_ovf_c[1] = hpm_inc_c[1] && (hpmcounter4_q == 64'hffff_ffff_ffff_ffff);
+      hpm_ovf_c[2] = hpm_inc_c[2] && (hpmcounter5_q == 64'hffff_ffff_ffff_ffff);
+      hpm_ovf_c[3] = hpm_inc_c[3] && (hpmcounter6_q == 64'hffff_ffff_ffff_ffff);
+      hpm_ovf_c[4] = hpm_inc_c[4] && (hpmcounter7_q == 64'hffff_ffff_ffff_ffff);
+      // scountovf: "a 32-bit read-only register that contains shadow copies of
+      // the OF bits in the 29 mhpmevent CSRs ... where scountovf bit X
+      // corresponds to mhpmevent X". Only the implemented selectors have an OF
+      // bit; the rest read zero.
+      scountovf_c    = 32'd0;
+      scountovf_c[3] = mhpmevent3_q[63];
+      scountovf_c[4] = mhpmevent4_q[63];
+      scountovf_c[5] = mhpmevent5_q[63];
+      scountovf_c[6] = mhpmevent6_q[63];
+      scountovf_c[7] = mhpmevent7_q[63];
+    end
+    // "In M-mode, scountovf bit X is always readable. In S/HS-mode, scountovf
+    // bit X is readable when mcounteren bit X is set, and otherwise reads as
+    // zero" (sscofpmf.adoc norm:scountovf_*). The gate is on the read value,
+    // not on the access: an S-mode read of scountovf never traps.
+    `ifdef MOSAIC_CSR_MUTANT_SCOUNTOVF_NO_GATE
+      // NEGATIVE CONTROL (CASE=sscofpmf.count_overflow): the supervisor gate on
+      // the scountovf read value is dropped, so S-mode sees the OF bits with
+      // mcounteren clear. The case's S-mode gate check names it.
+      assign scountovf_view = scountovf_c;
+    `else
+      assign scountovf_view = (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M)
+                              ? scountovf_c
+                              : (scountovf_c & mcounteren_q[31:0]);
+    `endif
+    // A count-overflow interrupt request: an overflow while OF is zero.
+    `ifdef MOSAIC_CSR_MUTANT_LCOFI_WHEN_OF_SET
+      // NEGATIVE CONTROL (CASE=sscofpmf.count_overflow): the request ignores
+      // whether OF was already set, so a second overflow re-requests. The
+      // case's "only when OF was previously zero" check names it.
+      assign lcofi_req_c = (|hpm_ovf_c);
+    `elsif MOSAIC_CSR_MUTANT_LCOFI_ON_WRITE
+      // NEGATIVE CONTROL (CASE=sscofpmf.count_overflow): a software write to an
+      // event selector or a counter raises the request, which the specification
+      // forbids -- only an overflow requests. The case's "a write raises no
+      // request" checks name it.
+      assign lcofi_req_c = (hpm_ovf_c[0] && !mhpmevent3_q[63]) ||
+                           (hpm_ovf_c[1] && !mhpmevent4_q[63]) ||
+                           (hpm_ovf_c[2] && !mhpmevent5_q[63]) ||
+                           (hpm_ovf_c[3] && !mhpmevent6_q[63]) ||
+                           (hpm_ovf_c[4] && !mhpmevent7_q[63]) ||
+                           (wr_accept &&
+                            ((csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT3) ||
+                             (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER3)));
+    `else
+      assign lcofi_req_c = (hpm_ovf_c[0] && !mhpmevent3_q[63]) ||
+                           (hpm_ovf_c[1] && !mhpmevent4_q[63]) ||
+                           (hpm_ovf_c[2] && !mhpmevent5_q[63]) ||
+                           (hpm_ovf_c[3] && !mhpmevent6_q[63]) ||
+                           (hpm_ovf_c[4] && !mhpmevent7_q[63]);
+    `endif
+    assign o_lcofi_req_o = lcofi_req_c;
+  `else
+    assign o_lcofi_req_o = 1'b0;
+  `endif
+
+  // "An interrupt becomes pending at this edge." Three ways, all of which the
+  // integrator's lane-1 predicate must see: an accepted mip/sip write (software
+  // may raise a pending bit), an accepted stimecmp write whose value makes
+  // `time >= stimecmp`, and a counter overflow that generates a request.
+  always_comb begin
+    irq_imminent_c = mip_we_o;
+    `ifdef MOSAIC_CSR_HAS_STIMECMP
+      irq_imminent_c = irq_imminent_c ||
+                       (wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_STIMECMP) &&
+                        menvcfg_q[63] && (csr_op_result <= mtime_i));
+    `endif
+    `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+      irq_imminent_c = irq_imminent_c || lcofi_req_c;
+    `endif
+  end
+  assign o_irq_imminent_o = irq_imminent_c;
+
   // ----------------------------------------------------------- next-state view
   //
   // Strict priority: trap, then MRET, then the retiring CSR write. The counters
@@ -946,6 +1266,24 @@ module mosaic_csr #(
     mideleg_d  = mideleg_q;
     mcounteren_d = mcounteren_q;
     fcsr_d     = fcsr_q;
+    `ifdef MOSAIC_CSR_HAS_STIMECMP
+      menvcfg_d  = menvcfg_q;
+      stimecmp_d = stimecmp_q;
+    `endif
+    `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+      mhpmevent3_d = mhpmevent3_q;
+      mhpmevent4_d = mhpmevent4_q;
+      mhpmevent5_d = mhpmevent5_q;
+      mhpmevent6_d = mhpmevent6_q;
+      mhpmevent7_d = mhpmevent7_q;
+      `ifdef MOSAIC_CSR_HAS_HPM
+        hpmcounter3_d = hpmcounter3_q;
+        hpmcounter4_d = hpmcounter4_q;
+        hpmcounter5_d = hpmcounter5_q;
+        hpmcounter6_d = hpmcounter6_q;
+        hpmcounter7_d = hpmcounter7_q;
+      `endif
+    `endif
     `ifdef MOSAIC_CSR_HAS_S
       stvec_d    = stvec_q;
       sscratch_d = sscratch_q;
@@ -1118,9 +1456,30 @@ module mosaic_csr #(
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTEREN:
             scounteren_d = (scounteren_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SCOUNTEREN)
                          | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SCOUNTEREN);
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_SENVCFG:
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_SENVCFG: begin
             senvcfg_d = (senvcfg_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SENVCFG)
                       | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SENVCFG);
+            // PMM (bits 33:32) is the pointer-masking enable Ssnpm installs in
+            // senvcfg (Zpm 17.1.2.7; Priv "Supervisor Environment
+            // Configuration (senvcfg) Register" Table 4). The field is WARL
+            // with legal values 00 (PMLEN=0), 10 (PMLEN=7 on RV64) and 11
+            // (PMLEN=16 on RV64), and 01 reserved. This profile implements the
+            // mandatory Supm/Ssnpm set -- PMLEN=0 and 7 -- and does not claim
+            // Sspm, so 11 is not a value this machine can execute either. Both
+            // 01 and 11 must therefore not read back: they canonicalise to
+            // disabled (00), which is the conservative legal value. The
+            // generated write mask alone would let an undefined PMLEN land,
+            // which is the defect CASE=pointer_mask.supm_ssnpm's legality check
+            // rejects.
+`ifdef MOSAIC_CSR_MUTANT_PMM_NO_WARL
+            // NEGATIVE CONTROL: the canonicalisation is dropped, so the
+            // reserved 01 and the unimplemented 11 read back as written and the
+            // pointer-masking case's PMM legality check names the value.
+`else
+            if (senvcfg_d[33:32] == 2'b01 || senvcfg_d[33:32] == 2'b11)
+              senvcfg_d[33:32] = 2'b00;
+`endif
+          end
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSCRATCH: sscratch_d = csr_op_result;
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SEPC:
             sepc_d = csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SEPC;
@@ -1156,6 +1515,43 @@ module mosaic_csr #(
           // MUTANT: the read-only shadows write through to the counters.
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_CYCLE:    mcycle_d = csr_op_result;
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_INSTRET:  minstret_d = csr_op_result;
+        `endif
+        // RVA23 S timers/counters (I-093). menvcfg is WARL over its one
+        // implemented field (STCE); stimecmp is full-width WARL storage;
+        // mhpmevent is WARL over OF/MINH/SINH/UINH; mhpmcounter is the
+        // writable backing of the hpmcounter shadow, and its write follows the
+        // mcycle rule -- the written value is what the counter has at this edge
+        // and the edge's own event tick is added on top (see the header).
+        `ifdef MOSAIC_CSR_HAS_STIMECMP
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MENVCFG:
+            menvcfg_d = (menvcfg_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MENVCFG)
+                      | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MENVCFG);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_STIMECMP:
+            stimecmp_d = csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_STIMECMP;
+        `endif
+        `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT3:
+            mhpmevent3_d = (mhpmevent3_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MHPMEVENT3)
+                         | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MHPMEVENT3);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT4:
+            mhpmevent4_d = (mhpmevent4_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MHPMEVENT4)
+                         | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MHPMEVENT4);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT5:
+            mhpmevent5_d = (mhpmevent5_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MHPMEVENT5)
+                         | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MHPMEVENT5);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT6:
+            mhpmevent6_d = (mhpmevent6_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MHPMEVENT6)
+                         | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MHPMEVENT6);
+          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT7:
+            mhpmevent7_d = (mhpmevent7_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MHPMEVENT7)
+                         | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MHPMEVENT7);
+          `ifdef MOSAIC_CSR_HAS_HPM
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER3: hpmcounter3_d = csr_op_result;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER4: hpmcounter4_d = csr_op_result;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER5: hpmcounter5_d = csr_op_result;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER6: hpmcounter6_d = csr_op_result;
+            mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER7: hpmcounter7_d = csr_op_result;
+          `endif
         `endif
         // medeleg and mideleg need no arm here: the generator gives them a write
         // mask of 0, because p0 has no S or U mode for a delegation target to be,
@@ -1232,6 +1628,29 @@ module mosaic_csr #(
     if (vec_vs_dirty_i) begin
       mstatus_d = mstatus_d | MSTATUS_VS;
     end
+
+    // Sscofpmf (I-093): a hardware overflow sets the counter's OF bit. Like FS
+    // and VS it is a set, never a clear, so a same-cycle software write that
+    // tried to clear OF loses to the overflow -- the conservative direction,
+    // and the one that keeps the sticky bit from being lost by a race.
+    `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+      `ifdef MOSAIC_CSR_MUTANT_OF_NOT_STICKY
+        // NEGATIVE CONTROL (CASE=sscofpmf.count_overflow): OF follows the
+        // overflow pulse instead of latching, so it clears itself on the next
+        // cycle and is not sticky. The case's OF check names it.
+        mhpmevent3_d[63] = hpm_ovf_c[0];
+        mhpmevent4_d[63] = hpm_ovf_c[1];
+        mhpmevent5_d[63] = hpm_ovf_c[2];
+        mhpmevent6_d[63] = hpm_ovf_c[3];
+        mhpmevent7_d[63] = hpm_ovf_c[4];
+      `else
+        if (hpm_ovf_c[0]) mhpmevent3_d[63] = 1'b1;
+        if (hpm_ovf_c[1]) mhpmevent4_d[63] = 1'b1;
+        if (hpm_ovf_c[2]) mhpmevent5_d[63] = 1'b1;
+        if (hpm_ovf_c[3]) mhpmevent6_d[63] = 1'b1;
+        if (hpm_ovf_c[4]) mhpmevent7_d[63] = 1'b1;
+      `endif
+    `endif
   end
 
   // ------------------------------------------------------------------ state
@@ -1260,6 +1679,17 @@ module mosaic_csr #(
       mideleg_q  <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MIDELEG;
       mcounteren_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MCOUNTEREN;
       fcsr_q     <= mosaic_csr_pkg::MOSAIC_CSR_RESET_FCSR[7:0];
+      `ifdef MOSAIC_CSR_HAS_STIMECMP
+        menvcfg_q  <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MENVCFG;
+        stimecmp_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_STIMECMP;
+      `endif
+      `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+        mhpmevent3_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MHPMEVENT3;
+        mhpmevent4_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MHPMEVENT4;
+        mhpmevent5_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MHPMEVENT5;
+        mhpmevent6_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MHPMEVENT6;
+        mhpmevent7_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MHPMEVENT7;
+      `endif
       // The hart starts in M-mode: reset is M-mode by definition ("M-mode is
       // used for low-level access to a hardware platform and is the first mode
       // entered at reset").
@@ -1295,6 +1725,17 @@ module mosaic_csr #(
       mcounteren_q <= mcounteren_d;
       fcsr_q     <= fcsr_d;
       priv_q     <= priv_d;
+      `ifdef MOSAIC_CSR_HAS_STIMECMP
+        menvcfg_q  <= menvcfg_d;
+        stimecmp_q <= stimecmp_d;
+      `endif
+      `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+        mhpmevent3_q <= mhpmevent3_d;
+        mhpmevent4_q <= mhpmevent4_d;
+        mhpmevent5_q <= mhpmevent5_d;
+        mhpmevent6_q <= mhpmevent6_d;
+        mhpmevent7_q <= mhpmevent7_d;
+      `endif
       `ifdef MOSAIC_CSR_HAS_S
         stvec_q      <= stvec_d;
         sscratch_q   <= sscratch_d;
@@ -1320,6 +1761,18 @@ module mosaic_csr #(
           hpmcounter5_q <= hpmcounter5_q;
           hpmcounter6_q <= hpmcounter6_q;
           hpmcounter7_q <= hpmcounter7_q;
+        `elsif MOSAIC_CSR_HAS_SSCOFPMF
+          // Sscofpmf (I-093): the increment is the xINH-filtered event pulse,
+          // and the counter's next value is the same `_d` the writable
+          // mhpmcounter address supplies -- so a write and an event in one
+          // cycle compose the way mcycle's do (write value plus this edge's
+          // tick). The overflow this edge detects is computed from the
+          // *pre-edge* counter, which is what "unsigned overflow" means.
+          hpmcounter3_q <= hpmcounter3_d + {63'd0, hpm_inc_c[0]};
+          hpmcounter4_q <= hpmcounter4_d + {63'd0, hpm_inc_c[1]};
+          hpmcounter5_q <= hpmcounter5_d + {63'd0, hpm_inc_c[2]};
+          hpmcounter6_q <= hpmcounter6_d + {63'd0, hpm_inc_c[3]};
+          hpmcounter7_q <= hpmcounter7_d + {63'd0, hpm_inc_c[4]};
         `else
           // One increment per event pulse. These counters are read-only by
           // address (csr[11:10] == 2'b11), so no `wr_accept` term appears here:

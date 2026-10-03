@@ -549,7 +549,14 @@ module mosaic_load_queue #(
         sel_off_c = 3'(sel_x_c - sq_addr_c[j]);
         if (sq_resident_c[j] && older && sq_c[j].addr_valid && covers &&
             !sq_dev_c[j] && !head_atomic_c) begin
-          if (sq_c[j].data_valid) begin
+          if (sq_c[j].size[2]) begin
+            // A cache-block operation (I-093) writes no data byte: it is never
+            // a forwarding source and it has no data to give, and a load whose
+            // byte it covers must wait for it to drain -- then the load is
+            // replayed and reads the cache/memory the operation just changed.
+            src_store_c[i]  = 1'b0;
+            src_nodata_c[i] = 1'b1;
+          end else if (sq_c[j].data_valid) begin
             src_store_c[i]  = 1'b1;
             src_nodata_c[i] = 1'b0;
             src_byte_c[i]   = (sq_c[j].data >> {sel_off_c, 3'b000}) & 64'hff;
@@ -924,6 +931,11 @@ module mosaic_load_queue #(
     q_lane_c    = 3'd0;
     for (int unsigned j = 0; j < SQ_ENTRIES; j++) begin
       if (sq_resident_c[j] && !sq_c[j].addr_valid) q_blocked_c = 1'b1;
+      // A cache-block operation (I-093) is not a forwarding source; the store
+      // queue's rule is exactly that, so this cross-check mirrors it. The
+      // age-aware wait a younger load owes it is `src_nodata_c` below, which has
+      // both identities.
+      if (sq_resident_c[j] && sq_c[j].size[2]) continue;
       if (sq_resident_c[j] && sq_c[j].addr_valid && sq_c[j].data_valid &&
           QueryCovers(sq_addr_c[j], sq_c[j].size)) begin
         q_valid_c = 1'b1;

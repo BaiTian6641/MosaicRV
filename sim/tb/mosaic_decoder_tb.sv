@@ -79,9 +79,10 @@ module mosaic_decoder_tb (
     // ports above carry exactly the bits of decode_ctl_t and that none of the
     // break-out assignments was fat-fingered. Field order is the declaration
     // order of mosaic_pkg::decode_ctl_t, with `valid` at the MSB. The width is
-    // taken from the package's declaration order, field by field. It is 302
-    // bits: 299 after the I-044 privilege fields (is_sret, is_fetch_fault,
-    // is_sfence_vma, sfence_has_va, sfence_has_asid -- 5), the I-050 F/D fields
+    // taken from the package's declaration order, field by field. It is 309
+    // bits: 306 after the I-044 privilege fields (is_sret, is_fetch_fault,
+    // is_sfence_vma, sfence_has_va, sfence_has_asid -- 5), the I-046
+    // fetch_fault_cause (4), the I-050 F/D fields
     // (16) and the I-059 vector block (135), plus the two bits I-093 added when
     // `alu_op` was widened from four bits to five for Zicond's eighteen
     // operations and then to six for the B extension, Zimop's zero-write and
@@ -94,7 +95,7 @@ module mosaic_decoder_tb (
     // OP-V are all recognised by the core's front end, not here), so they are
     // zero in every comparison. tb_decoder.cpp derives the same layout from the
     // same order, field by field, and fails if the two disagree.
-    output logic [301:0] o_ctl_bits
+    output logic [308:0] o_ctl_bits
 );
   mosaic_pkg::decode_ctl_t ctl;
 

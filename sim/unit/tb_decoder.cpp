@@ -1424,7 +1424,7 @@ class Bench {
     // constant's values, because the DUT drives its whole struct to
     // CTL_ILLEGAL for a reserved word and to a defined value otherwise, and
     // this check is about the break-out matching that struct bit for bit.
-    const int kTotalBits = 302;
+    const int kTotalBits = 309;
     uint64_t chunk[5] = {0, 0, 0, 0, 0};
     int nbits = 0;
     // Fields are laid out MSB first, and inside a field the value's bit 0 sits
@@ -1462,7 +1462,16 @@ class Bench {
     // than by mosaic_decoder, for the same ownership reason WFI is: this case
     // owns the decoder's illegal set. They are always the illegal constant.
     push(0, 1);             push(0, 1);
+    // I-046: the fetch fault's cause (4 bits, 1 for a PMP or implicit-PTE
+    // access fault, 12 for an instruction page fault). The decoder never drives
+    // it; the core's front end fills it on a fetch-fault macro.
+    push(0, 4);
     push(r.is_wfi, 1);
+    push(0, 1);             push(0, 1);            push(0, 1);
+    // I-092 Svinval. SINVAL.VMA, SFENCE.W.INVAL and SFENCE.INVAL.IR are
+    // recognised by the core's front end (their funct7s are outside RV64IM), so
+    // the decoder leaves these three bits at zero for every encoding, exactly as
+    // it does the SFENCE.VMA pair above.
     push(0, 1);             push(0, 1);            push(0, 1);
     push(r.csr_op, 2);      push(r.csr_addr, 12);
     push(r.csr_writes, 1);  push(r.csr_reads, 1); push(r.csr_imm_form, 1);
@@ -1488,8 +1497,8 @@ class Bench {
                "decode_ctl_t is " + std::to_string(kTotalBits) +
                    " bits wide and every one is accounted for");
 
-    // 302 bits is ten 32-bit Verilator words, grouped here as five 64-bit
-    // halves. The top half carries only the struct's top 46 bits ([301:256]),
+    // 309 bits is ten 32-bit Verilator words, grouped here as five 64-bit
+    // halves. The top half carries only the struct's top 53 bits ([308:256]),
     // so it is masked to them.
     const uint64_t w0 = top_->o_ctl_bits[0], w1 = top_->o_ctl_bits[1];
     const uint64_t w2 = top_->o_ctl_bits[2], w3 = top_->o_ctl_bits[3];
@@ -1500,9 +1509,9 @@ class Bench {
     const uint64_t dut_m0 = w2 | (w3 << 32);
     const uint64_t dut_m1 = w4 | (w5 << 32);
     const uint64_t dut_m2 = w6 | (w7 << 32);
-    const uint64_t dut_top = (w8 | (w9 << 32)) & 0x3FFFFFFFFFFFull;
+    const uint64_t dut_top = (w8 | (w9 << 32)) & 0x1FFFFFFFFFFFFFull;
     const uint64_t my_lo = chunk[0], my_m0 = chunk[1], my_m1 = chunk[2];
-    const uint64_t my_m2 = chunk[3], my_top = chunk[4] & 0x3FFFFFFFFFFFull;
+    const uint64_t my_m2 = chunk[3], my_top = chunk[4] & 0x1FFFFFFFFFFFFFull;
     if (my_lo == dut_lo && my_m0 == dut_m0 && my_m1 == dut_m1 &&
         my_m2 == dut_m2 && my_top == dut_top)
       return true;

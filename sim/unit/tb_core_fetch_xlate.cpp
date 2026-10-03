@@ -137,6 +137,15 @@ constexpr uint64_t kSatpSv39 = 8;
 constexpr uint64_t kMagicReal = 0xC0DE0001ull;
 constexpr uint64_t kMagicDecoy = 0xDEC00001ull;
 
+// The invalidation phase: the same entry VA kCodeVa is *remapped* from kCodePa
+// to a second physical page while the machine is running, under an SFENCE.VMA.
+// The page kCodeVa's own physical address holds a bare ECALL; the page the
+// remap sends it to holds the code that stores this second magic. A translated
+// fetch that honours the fence reads the second page; a stale I-TLB entry keeps
+// reading the first, and the machine loops in ECALL forever and stores nothing.
+constexpr uint64_t kCodePa2   = kRamBase + 0xa000;           // 0x8000_a000
+constexpr uint64_t kMagicReal2 = 0xC0DE0002ull;
+
 // The kernel-symptom phase: a canonical Sv39 virtual address that is *outside*
 // the platform's physical map, mapped to kCodePa. Under Sv39 a fetch of it must
 // walk and read the mapped page; an untranslated fetch would use the virtual
@@ -183,6 +192,11 @@ uint32_t Csrrw(uint32_t rd, uint32_t csr, uint32_t rs1) {
   return EncI(static_cast<int32_t>(csr), rs1, 1, rd, 0x73);
 }
 uint32_t Mret() { return EncI(0x302, 0, 0, 0, 0x73); }
+uint32_t Ecall() { return EncI(0x000, 0, 0, 0, 0x73); }
+// SFENCE.VMA x0, x0: funct7 0001001, rs1 = rs2 = x0 (all address spaces, all
+// addresses), rd = x0. It is the fence whose I-TLB invalidation this phase
+// proves.
+uint32_t SfenceVma() { return EncI(0x120, 0, 0, 0, 0x73); }
 uint32_t Jal(uint32_t rd, int32_t off) {
   const uint32_t o = static_cast<uint32_t>(off) & 0x1FFFFF;
   return ((o >> 20) & 1) << 31 | ((o >> 1) & 0x3FF) << 21 | ((o >> 11) & 1) << 20 |
@@ -272,6 +286,52 @@ void BuildImage(std::map<uint64_t, uint32_t>* img, uint64_t entry_va) {
   // The real code, and the decoy at the virtual address's own physical page.
   EmitSmode(img, kCodePa, kMagicReal);
   EmitSmode(img, kCodeVa, kMagicDecoy);
+}
+
+// The invalidation-phase program. M-mode enables Sv39 with the same tables the
+// experiment builds (kCodeVa -> kCodePa), and enters S-mode at kCodeVa, whose
+// physical page holds a bare `ecall`. The trap runs an M-mode handler that
+// (1) rewrites the level-0 PTE for kCodeVa to point at kCodePa2, (2) executes
+// SFENCE.VMA x0, x0, and (3) returns to S-mode at the *same* virtual address.
+// The next fetch must therefore use the new PTE; a stale I-TLB entry would send
+// it back to kCodePa, where the `ecall` repeats forever and the second magic is
+// never stored.
+void BuildImageSfence(std::map<uint64_t, uint32_t>* img) {
+  // ------------------------------------------------------------------ M-mode
+  {
+    Emitter e{img, kProgM};
+    e.Li(5, kProgH);                       e.W(Csrrw(0, kCsrMtvec, 5));
+    e.Li(5, 0x0F);                         e.W(Csrrw(0, kCsrPmpcfg0, 5));
+    e.Li(5, kRamEnd >> 2);                 e.W(Csrrw(0, kCsrPmpaddr0, 5));
+    e.Li(5, (kSatpSv39 << 60) | Pp(kRoot)); e.W(Csrrw(0, kCsrSatp, 5));
+    e.Li(5, kCodeVa);                      e.W(Csrrw(0, kCsrMepc, 5));
+    e.Li(5, 0x800);                        e.W(Csrrw(0, kCsrMstatus, 5));
+    e.W(Mret());
+    e.W(Jal(0, 0));
+  }
+  // ------------------------------------------------------------- the handler
+  {
+    Emitter e{img, kProgH};
+    // Rewrite kL0[1] (VPN0 = 1) to map kCodeVa to kCodePa2, an executable leaf
+    // with A=D=1 so the walk needs no further write. The tables are physical
+    // here: the handler runs in M-mode, where translation is off.
+    e.Li(5, kL0 + 8ull * 1);
+    e.Li(6, Pte(Pp(kCodePa2), true, true, false, true, false, false, true, true));
+    e.W(Sd(6, 5, 0));
+    e.W(SfenceVma());
+    // Return to S-mode at the virtual address whose mapping just changed.
+    e.Li(5, kCodeVa);                      e.W(Csrrw(0, kCsrMepc, 5));
+    e.Li(5, 0x800);                        e.W(Csrrw(0, kCsrMstatus, 5));
+    e.W(Mret());
+  }
+  // The page at kCodeVa's physical address: one ECALL, then a park.
+  {
+    Emitter e{img, kCodePa};
+    e.W(Ecall());
+    e.W(Jal(0, 0));
+  }
+  // The page the remap sends kCodeVa to: stores the second magic, then parks.
+  EmitSmode(img, kCodePa2, kMagicReal2);
 }
 
 // --------------------------------------------------------- 64-bit memory I/O
@@ -825,6 +885,12 @@ int main(int argc, char** argv) {
     ReportPhase(&reporter, "L1I cache enabled", true, cached);
     const RunResult kernel = RunOne(&dut, false, &img_high, kHighVa);
     ReportPhase(&reporter, "kernel text outside RAM", false, kernel);
+    // The invalidation phase has its own program: the entry VA is remapped
+    // under an SFENCE.VMA and the machine must refetch it through the new PTE.
+    std::map<uint64_t, uint32_t> img_sfence;
+    BuildImageSfence(&img_sfence);
+    const RunResult sfence = RunOne(&dut, false, &img_sfence, kCodeVa);
+    ReportPhase(&reporter, "entry VA remapped under SFENCE.VMA", false, sfence);
 
     // The decisive measurement is the un-cached phase: with the L1I path a wire
     // the memory address IS the address the I-cache request carries, so it is
@@ -833,6 +899,11 @@ int main(int argc, char** argv) {
     auto correct = [](const RunResult& r) {
       return r.store_seen && r.stored_magic == kMagicReal && r.entry_fetch_from_pa &&
              !r.entry_fetch_from_va;
+    };
+    // The invalidation phase: the remapped page's own magic, and never the
+    // first page's (whose code loops in ECALL and stores nothing).
+    auto invalidated = [](const RunResult& r) {
+      return r.store_seen && r.stored_magic == kMagicReal2;
     };
     auto untranslated = [](const RunResult& r) {
       return r.entry_fetch_from_va && r.stored_magic == kMagicDecoy;
@@ -846,6 +917,7 @@ int main(int argc, char** argv) {
              !r.store_seen;
     };
     const bool ok = correct(uncached);
+    const bool xl_fence_ok = invalidated(sfence);
 
     std::printf("  ---- verdict ----\n");
     std::printf("    uncached phase: entry fetch addr=%s magic=%s\n",
@@ -861,6 +933,10 @@ int main(int argc, char** argv) {
                   CauseName(kernel.trap_cause0), U64(kernel.trap_tval0).c_str());
     }
     std::printf("\n");
+    std::printf("    invalidation phase: entry fetch addr=%s magic=%s traps=%s\n",
+                U64(sfence.entry_fetch_addr).c_str(),
+                sfence.store_seen ? U64(sfence.stored_magic).c_str() : "-",
+                Dec(sfence.trap_count).c_str());
     if (ok) {
       std::printf("    VERDICT: instruction fetch is translated (Sv39 fetch works).\n");
     } else if (untranslated(uncached)) {
@@ -911,13 +987,28 @@ int main(int argc, char** argv) {
       reporter.Mismatch("fetch.translation", "translated fetch", mismatch);
     }
     reporter.Check(ok, "an Sv39 mapping is applied to instruction fetch");
+    if (!xl_fence_ok) {
+      std::string mismatch =
+          "after SFENCE.VMA the remapped entry fetch should read PA " + U64(kCodePa2) +
+          " and store " + U64(kMagicReal2) + "; observed magic=" +
+          (sfence.store_seen ? U64(sfence.stored_magic) : std::string("-")) +
+          " over " + Dec(sfence.trap_count) + " trap(s)";
+      reporter.Mismatch("fetch.xlate.invalidate", "SFENCE.VMA invalidates the I-TLB",
+                        mismatch);
+    }
+    reporter.Check(xl_fence_ok,
+                   "an SFENCE.VMA invalidates the instruction TLB (a remapped code"
+                   " VA is refetched)");
     detail = std::string("uncached: entry=") + U64(uncached.entry_fetch_addr) +
              " magic=" + (uncached.store_seen ? U64(uncached.stored_magic) : std::string("-")) +
              "; cached: entry=" + U64(cached.entry_fetch_addr) + " magic=" +
              (cached.store_seen ? U64(cached.stored_magic) : std::string("-")) +
              "; kernel-shape: traps=" + Dec(kernel.trap_count) + " cause=" +
-             Dec(kernel.trap_cause0) + " tval=" + U64(kernel.trap_tval0);
-    passed = ok;
+             Dec(kernel.trap_cause0) + " tval=" + U64(kernel.trap_tval0) +
+             "; invalidation: magic=" +
+             (sfence.store_seen ? U64(sfence.stored_magic) : std::string("-")) +
+             " traps=" + Dec(sfence.trap_count);
+    passed = ok && xl_fence_ok;
   } catch (const std::exception& f) {
     reporter.Mismatch("run", "the experiment completes", "contract violated");
     passed = false;

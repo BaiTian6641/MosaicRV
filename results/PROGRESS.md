@@ -4392,3 +4392,31 @@ window. That is now its own card, with the encodings the lane confirmed handed t
 Verified here: `sv39.walk_and_faults`, `tlb.sfence_vma` and `mmu.rva23_extensions` PASS from deleted build
 directories, and the controls (`AD_HW_UPDATE`, `PBMT_RESERVED_OK`, `NAPOT_ANY_PPN`) each exit 1 with a named
 first failure.
+
+---
+
+## 2026-10-02 — Sstc and Sscofpmf verified, and the case found a real bug in the implementation
+
+**Both cases PASS from deleted build directories** (verified here): `sstc.supervisor_timer` at 57 checks and
+`sscofpmf.count_overflow` at 35, both at p1, task I-093. Ten controls across the two — five each — were
+observed exiting 1 with named first failures and hashes distinct from the shipping binary, including
+`STCE_NO_GATE`, `STIMECMP_NEVER_PENDING`, `STIMECMP_STUCK_PENDING` and `STIP_WRITABLE`.
+
+**The case found a bug the implementation had**, which is what verification is for: **`sie`/`sip`'s read
+views hid bit 13 while their generated write masks already carried it.** So `LCOFIP` was invisible in `sip`
+and a bit that `sie` accepts did not read back. The evidence is before-and-after in the same case —
+`cof-s-view-closed` failed with `sip = 0x0 expected bit 13`, and after the fix reads `sip=0x2000 sie=0x2000`.
+The bug was then **re-injected as a control** (`MOSAIC_CSR_MUTANT_SIP_NO_LCOFI`), so the property is now
+pinned rather than merely repaired. A write mask and a read view that disagree is exactly the kind of defect
+that a case aimed only at the *behaviour* would miss — the interrupt would work while the CSR lied about it.
+
+**Two findings remain open, and the lane kept both cases `pending` because of them.** The card required
+proof that the **retirement-boundary predicate** covers the new interrupt sources — an `stimecmp` write that
+makes the interrupt pending, and a counter overflow — since that predicate is where the lane-1 defect was
+found today. That proof is not yet written, so by this project's rule the cases are *evidence-in-waiting*
+rather than I-093's evidence. Recording that as an open item rather than letting a green case imply the
+boundary is proven: **a case that passes does not prove a property the case never tests.**
+
+The generated masks were cross-checked against `gen_manifest.py`'s `derived_writable_bits` /
+`COUNT_OVERFLOW_BIT`, so the RTL's view and the generator's model now agree by construction rather than by
+coincidence.

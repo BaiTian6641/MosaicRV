@@ -359,6 +359,27 @@ module mosaic_lsu_endpoint (
 
   assign addr_c     = req_i.base + req_i.imm;
 
+  // ---------------------------------------------------- cache-block operation
+  // Zicbom/Zicboz (I-093). A cache-block operation travels on this port as a
+  // store-class request whose `size` field is the operation (4 = cbo.inval,
+  // 5 = cbo.clean, 6 = cbo.flush, 7 = cbo.zero), because `lsu_req_t` is a frozen
+  // interface and a CBO has no access size of its own. Three things follow from
+  // "this is not a load or a store", and they are the only places this module
+  // treats it differently:
+  //
+  //   * it is never misaligned (cmo.adoc, norm:no_addr_misaligned_excep), so
+  //     the alignment check above is bypassed -- `size_bytes` would otherwise
+  //     demand a 16/32/64/128-byte alignment the encoding does not carry;
+  //   * its byte strobes and write data are zero: the operation is named by
+  //     `size` alone and a stray full-window strobe must not be readable as
+  //     "this writes eight bytes" anywhere downstream;
+  //   * it is store-class for every permission question (`we` is 1), which is
+  //     what makes the PMP refusal a *store* access fault and what puts the
+  //     translation in the store class (accessed/dirty bits included) --
+  //     cmo.adoc norm:cbm_unperm_fault / norm:cbz_unperm_fault.
+  logic cbo_c;
+  assign cbo_c = req_i.size[2];
+
   // The effective address is published combinationally so the PMP check outside
   // this module is made on *this* adder's result. It depends only on the offered
   // request, and the refusal it feeds only affects registered state below, so the
@@ -377,14 +398,85 @@ module mosaic_lsu_endpoint (
     end
   endfunction
 
-  logic misaligned_c;
-`ifndef MOSAIC_LSU_MUTANT_NO_MISALIGN_CHECK
-  assign misaligned_c = is_misaligned(req_i.size, addr_c[2:0]);
+  // ---------------------------------------------------- Zicclsm: the boundary
+  // Ratified RVA23 v1.0 (rva23-profile.adoc): "*Zicclsm* Misaligned loads and
+  // stores to main memory regions with both the cacheability and coherence
+  // PMAs must be supported." Two things follow, and both are here rather than
+  // assumed:
+  //
+  //   * **which accesses** -- a misaligned *load or store*, not an atomic. The
+  //     A extension raises the misaligned exception for a misaligned AMO/LR/SC,
+  //     and Zicclsm does not cover atomics: misaligned AMO atomicity is the
+  //     optional Zama16b, which this profile does not claim. So an atomic keeps
+  //     the trap exactly as before.
+  //   * **which regions** -- only main memory: both the cacheability *and*
+  //     coherence PMAs set. `mosaic_pa_cacheable` is that platform map's
+  //     cacheability predicate (generated from each region's own `cacheable`
+  //     flag, and the RAM region is the idempotent/normal main memory). A
+  //     non-cacheable region -- MMIO, the boot ROM, an address no region covers
+  //     -- is not main memory and may still fault, so it does.
+  //
+  // The decision is made on the *physical* address: with Sv39 in the path the
+  // queues present the translated address here (`o_req_addr_o` is the physical
+  // one, `req_tval_i` the virtual), so the PMA the map is asked about is the
+  // one the access will actually use.
+  logic misaligned_raw_c;
+`ifdef MOSAIC_LSU_MUTANT_CBO_TRAP_MISALIGN
+  // NEGATIVE CONTROL: a cache-block operation is checked for alignment like a
+  // load or store, so an address that is not block-aligned traps instead of
+  // naming the block that contains it. CASE=core.cbo_program's block-boundary
+  // phase names it. cmo.adoc's norm:no_addr_misaligned_excep says CMO
+  // instructions do not generate address-misaligned exceptions.
+  assign misaligned_raw_c = is_misaligned(req_i.size, addr_c[2:0]);
 `else
-  // Mutant: the misalignment check never fires, so a misaligned access is
-  // forwarded to memory and silently served. This is exactly the failure the
-  // profile's trap policy exists to prevent, and the case must catch it.
+  assign misaligned_raw_c = !cbo_c && is_misaligned(req_i.size, addr_c[2:0]);
+`endif
+
+  logic misalign_atomic_c;
+  assign misalign_atomic_c = req_i.is_amo || req_i.is_lr || req_i.is_sc;
+
+  // A supported (supported by Zicclsm) misaligned access is performed; every
+  // other misaligned access keeps the trap. `misaligned_c` is that trap.
+  logic misalign_perform_c;
+  assign misalign_perform_c = misaligned_raw_c && !misalign_atomic_c &&
+                              mosaic_cfg_pkg::mosaic_pa_cacheable(addr_c);
+
+  logic misaligned_c;
+`ifdef MOSAIC_LSU_MUTANT_TRAP_ALL_MISALIGN
+  // NEGATIVE CONTROL: Zicclsm's support is removed and every misaligned access
+  // traps, exactly as the blanket policy did. CASE=lsu.misaligned_access's
+  // cacheable scenario names it.
+  assign misaligned_c = misaligned_raw_c;
+`elsif MOSAIC_LSU_MUTANT_NO_MISALIGN_CHECK
+  // Mutant: the misalignment check never fires, so even a non-cacheable
+  // misaligned access is forwarded to memory and silently served. This is
+  // exactly the failure the remaining fault exists to prevent, and the case
+  // must catch it.
   assign misaligned_c = 1'b0;
+`else
+  assign misaligned_c = misaligned_raw_c && !misalign_perform_c;
+`endif
+  // A supported access that crosses the naturally aligned 8-byte window the
+  // memory port carries is split into **two aligned beats** of one transaction:
+  // the low window (bytes `addr & ~7` .. +8) and the high one (`+8`). Each beat
+  // is 8-byte aligned, so neither can cross the 64 B cache block boundary (64 is
+  // a multiple of 8) -- the block-boundary case falls out of the split rather
+  // than needing a third rule. A supported access inside one window is issued as
+  // the single beat it always was. Splitting (rather than a widened single
+  // access) is what fits this memory path: the port's contract is one
+  // byte-strobed beat, and it is the one shape the L1 cache's word port and the
+  // byte-strobed memory service both already accept.
+  localparam logic [2:0] SZ_DOUBLE = 3'd3;
+
+  logic misalign_split_c;
+`ifdef MOSAIC_LSU_MUTANT_MISALIGN_NO_SPLIT
+  // NEGATIVE CONTROL: a crossing access is issued as one misaligned beat. The
+  // bytes beyond the first 8-byte window are lost, so the case's block-boundary
+  // scenario reads/writes the wrong bytes.
+  assign misalign_split_c = 1'b0;
+`else
+  assign misalign_split_c = misalign_perform_c &&
+      ((4'({1'b0, addr_c[2:0]}) + 4'(mosaic_uop_pkg::size_bytes(req_i.size))) > 4'd8);
 `endif
 
   // -------------------------------------------------------- request accept
@@ -415,6 +507,58 @@ module mosaic_lsu_endpoint (
   assign shifted_store_c = req_q.store_data;
 `endif
 
+  // ------------------------------------------------- the split beat's payload
+  // The registered split state (declared with the transaction state further
+  // down): `split_q` marks a crossing access being performed as two beats and
+  // `split_hi_q` marks the high one.
+  logic        split_q, split_hi_q, misalign_win_q;
+  logic [63:0] split_lo_q;
+
+  // The bytes of the access that fall in the high window: `bytes - (8 - low)`.
+  // A split access always has low + bytes > 8, so this is at least one.
+  logic [3:0] split_hi_bytes_c;
+  assign split_hi_bytes_c = 4'(mosaic_uop_pkg::size_bytes(req_q.size)) -
+                            (4'd8 - 4'({1'b0, addr_q[2:0]}));
+
+  // The window base of the beat being offered. An 8-byte-aligned window, so the
+  // beat never crosses a 64 B cache block.
+  logic [63:0] split_win_base_c;
+  assign split_win_base_c = {addr_q[63:3], 3'b000} + (split_hi_q ? 64'd8 : 64'd0);
+
+  // The high beat carries operand byte `(8 - low)` at lane 0.
+  logic [7:0] split_hi_shift_c;
+  assign split_hi_shift_c = {1'b0, (4'd8 - {1'b0, addr_q[2:0]}), 3'b000};
+
+  logic [2:0]  beat_size_c;
+  logic [7:0]  beat_wstrb_c;
+  logic [63:0] beat_wdata_c;
+
+  always_comb begin
+    if (req_q.size[2]) begin
+      // A cache-block operation: the operation is the size field, and no byte
+      // strobe or write data belongs to it.
+      beat_size_c  = req_q.size;
+      beat_wstrb_c = 8'd0;
+      beat_wdata_c = 64'd0;
+    end else if (split_q) begin
+      // One full-window beat, byte-strobed to exactly the access's bytes.
+      beat_size_c = SZ_DOUBLE;
+      if (split_hi_q) begin
+        beat_wstrb_c = 8'((8'd1 << split_hi_bytes_c) - 8'd1);
+        beat_wdata_c = req_q.store_data >> split_hi_shift_c;
+      end else begin
+        // `expected_wstrb` truncated to the low window marks exactly the bytes
+        // of the access that lie in it.
+        beat_wstrb_c = mosaic_uop_pkg::expected_wstrb(req_q.size, addr_q[2:0]);
+        beat_wdata_c = shifted_store_c;
+      end
+    end else begin
+      beat_size_c  = req_q.size;
+      beat_wstrb_c = mosaic_uop_pkg::expected_wstrb(req_q.size, addr_q[2:0]);
+      beat_wdata_c = shifted_store_c;
+    end
+  end
+
   // The read-modify-write datapath. It is fed the doubleword the read beat
   // returned and the operand, and produces the doubleword to write back. It is
   // stable in ST_AMO_W (both inputs are registered), so the write beat's payload
@@ -444,13 +588,14 @@ module mosaic_lsu_endpoint (
     // out by lane (the datapath already shifted the field into place). An
     // ordinary store keeps its own payload; only the atomic write uses the
     // datapath's output.
-    mem_req_o.wdata = amo_write_c ? amo_new_c : shifted_store_c;
+    mem_req_o.wdata = amo_write_c ? amo_new_c : beat_wdata_c;
     // An SC performs its write on the ST_REQ beat, which is a write for it even
     // though the load queue issued the request as a load class.
     mem_req_o.we    = amo_write_c ? 1'b1 : (req_q.we || req_q.is_sc);
-    mem_req_o.addr  = addr_q;
-    mem_req_o.size  = req_q.size;
-    mem_req_o.wstrb = mosaic_uop_pkg::expected_wstrb(req_q.size, addr_q[2:0]);
+    mem_req_o.addr  = split_q ? split_win_base_c
+                              : (misalign_win_q ? {addr_q[63:3], 3'b000} : addr_q);
+    mem_req_o.size  = beat_size_c;
+    mem_req_o.wstrb = beat_wstrb_c;
     // The atomic attribute travels with *both* beats, so the memory system --
     // and the case -- can attribute them to one atomic operation.
 `ifdef MOSAIC_AMO_MUTANT_SPLIT
@@ -555,9 +700,20 @@ module mosaic_lsu_endpoint (
   // state (the read is one beat behind there), the presented one everywhere else
   // -- including the read beat's own cycle, which is where a decomposed AMO
   // builds its response and where the still-latched `amo_old_q` would be a beat
-  // stale.
-  assign lane_shifted_c = ((state_q == ST_AMO_WAIT) ? amo_old_q : mem_rsp_i.rdata)
-                          >> {addr_q[2:0], 3'b000};
+  // stale. For a split access's high beat the two 8-byte windows are
+  // concatenated, so the shift by the original low offset reads across the
+  // window boundary and the extraction below is unchanged.
+  logic [127:0] split_merged_c;
+  assign split_merged_c = {mem_rsp_i.rdata, split_lo_q};
+
+  always_comb begin
+    if (split_q && split_hi_q)
+      lane_shifted_c = 64'(split_merged_c >> {addr_q[2:0], 3'b000});
+    else if (state_q == ST_AMO_WAIT)
+      lane_shifted_c = amo_old_q >> {addr_q[2:0], 3'b000};
+    else
+      lane_shifted_c = mem_rsp_i.rdata >> {addr_q[2:0], 3'b000};
+  end
 
 `ifndef MOSAIC_LSU_MUTANT_NO_SIGN_EXTEND
   always_comb begin
@@ -640,6 +796,10 @@ module mosaic_lsu_endpoint (
       tval_q             <= 64'd0;
       rsp_valid_q        <= 1'b0;
       amo_old_q          <= 64'd0;
+      split_q            <= 1'b0;
+      split_hi_q         <= 1'b0;
+      misalign_win_q     <= 1'b0;
+      split_lo_q         <= 64'd0;
 `ifdef MOSAIC_AMO_MUTANT_SPLIT
       amo_pending_q      <= 1'b0;
 `endif
@@ -768,7 +928,13 @@ module mosaic_lsu_endpoint (
               state_q       <= ST_DONE;
 `endif
             end else begin
-              state_q <= ST_REQ;
+              // A supported misaligned access that crosses the 8-byte window is
+              // performed as two aligned beats; every other access is one beat.
+              split_q          <= misalign_split_c;
+              misalign_win_q   <= misalign_perform_c;
+              split_hi_q       <= 1'b0;
+              split_lo_q       <= 64'd0;
+              state_q          <= ST_REQ;
             end
           end
         end
@@ -802,6 +968,16 @@ module mosaic_lsu_endpoint (
 `else
               state_q <= ST_AMO_W;
 `endif
+            end else if (split_q && !split_hi_q && !mem_rsp_i.fault) begin
+              // The low beat of a split misaligned access completed without a
+              // fault: latch its window and offer the high beat. The endpoint
+              // does not return to ST_IDLE in between, so the two beats are one
+              // transaction and no other access can interleave. A low beat that
+              // *faults* falls through to the completion below and reports the
+              // access fault without a second beat.
+              split_lo_q       <= mem_rsp_i.rdata;
+              split_hi_q       <= 1'b1;
+              state_q          <= ST_REQ;
             end else begin
             rsp_q.id    <= req_q.id;
 `ifdef MOSAIC_LSU_MUTANT_DEV_ERR_OK

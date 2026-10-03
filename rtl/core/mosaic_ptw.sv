@@ -52,25 +52,28 @@
 //
 // ------------------------------------------------------------- the A/D policy
 //
-// The ISA defines two schemes and forbids leaving the choice undefined. This
-// implementation takes the **hardware-update** scheme (not Svade):
+// The ISA defines two schemes and forbids leaving the choice undefined; RVA23S64
+// makes **Svade mandatory** and Svadu optional. This implementation takes Svade:
 //
-//   * a leaf with A=0 is *updated*: the walker re-reads the PTE, compares (the
-//     atomicity the spec requires of the update), and if the value is unchanged
-//     writes it back with A=1;
-//   * a leaf written by a store/AMO with D=0 is likewise written back with
-//     A=1 and D=1;
-//   * if the re-read does not match, the PTE changed under the walk and the
-//     walk re-evaluates the fresh value -- it never writes a stale update over
-//     a newer PTE;
-//   * if the write itself is refused by PMA/PMP, the exception is an **access
-//     fault** of the original type (step 7's own rule).
+//   * a leaf with A=0 is **not** updated -- the walk raises a page fault of the
+//     original access type before composing a physical address;
+//   * a leaf written by a store/AMO with D=0 is likewise a page fault;
+//   * consequently the walker never issues a PTE **write**. Its PTE port is
+//     read-only in this implementation, and the A/D bits are the software
+//     page-table handler's to set (which is the whole point of Svade: the fault
+//     is what lets the supervisor build the accessed/dirty accounting it wants).
 //
-// A cancelled walk that has not yet issued its write leaves **no** A/D update
-// behind: the update is the last act of a walk and it is issued only from
-// `ST_AD_WRITE` after the compare, so a cancel during the walk (the
-// wrong-path-load case) cannot have set a bit. This is the same class of
-// property as "a wrong-path store writes nothing", and the case checks it.
+// Source: Privileged Architecture "Page-Table Entries" (norm:Svade_access_ad_bit_clear):
+// "The Svade extension: when a virtual page is accessed and the A bit is clear,
+// or is written and the D bit is clear, a page-fault exception is raised"; and
+// the translation algorithm step 9: "If the Svade extension is implemented, stop
+// and raise a page-fault exception corresponding to the original access type."
+// Step 9's hardware-update arm (the compare-and-set PTE write) is the Svadu
+// scheme and is *not* implemented; Svadu is NOT_CLAIMED here.
+//
+// This is a deliberate behaviour change on every profile with S-mode (p1-p3):
+// the earlier I-045 walker implemented the hardware-update scheme. The profile
+// notes record the change.
 //
 // ------------------------------------------------------------- MXR and SUM
 //
@@ -81,14 +84,55 @@
 // Privilege M bypasses translation entirely (the caller is expected not to ask,
 // but a passthrough is the correct answer if it does), and Bare mode does too.
 //
+// ------------------------------------------------------- Svpbmt (bits 62:61)
+//
+// RVA23S64 mandates Svpbmt. Source: Privileged Architecture ext:svpbmt[],
+// "bits 62-61 of a leaf page table entry indicate the use of page-based memory
+// types that override the PMA(s) for the associated memory pages":
+//
+//   0 = PMA   the platform's own attributes (Svpbmt changes nothing)
+//   1 = NC    non-cacheable, idempotent, weakly ordered (RVWMO), main memory
+//   2 = IO    non-cacheable, non-idempotent, strongly ordered, I/O
+//   3 =       reserved for future standard use -> page fault on a leaf
+//
+// and, for the non-leaf and reserved cases (norm:Svpbmt_leaf_pte_pbmt_reserved_3_fault,
+// norm:Svpbmt_nonleaf_pte_pbmt_must_be_zero): "For non-leaf PTEs, bits 62-61 are
+// reserved ... they must be cleared by software ... or else a page-fault
+// exception is raised", and value 3 on a leaf "raises a page-fault exception".
+// The decoded value is carried out on `xl_pbmt_o` so the memory path can act on
+// it; a walk that faults reports 0.
+//
+// ------------------------------------------------------- Svnapot (bit 63)
+//
+// RVA23S64 mandates Svnapot. Source: Privileged Architecture ext:svnapot[],
+// "when a PTE has N=1, the PTE represents a translation that is part of a range
+// of contiguous virtual-to-physical translations ... of a NAPOT granularity
+// larger than the base page size". Only one size is standardized, 64 KiB, whose
+// PTE encoding is `pte.ppn[3:0] = 4'b1000` (norm:Svnapot_enc_tbl). "Implicit
+// reads of a NAPOT PTE return a copy of pte in which pte.ppn[i][napot_bits-1:0]
+// is replaced by vpn[i][napot_bits-1:0]"; "If the encoding in pte is reserved
+// according to the table, then a page-fault exception must be raised"
+// (norm:Svnapot_reserved_encoding_fault). So:
+//
+//   * N=1 must be on a **leaf** PTE; on a non-leaf it is reserved (fault);
+//   * the leaf must be at the last level (i = 0), because a 64 KiB region is
+//     composed from vpn[0][3:0];
+//   * `pte.ppn[3:0]` must be `1000`, i.e. the number of trailing zeros of the
+//     PPN plus one is exactly 4; any other value (including 0) is a reserved
+//     encoding and faults;
+//   * the composed physical address takes `ppn[43:4]` from the PTE and
+//     `ppn[3:0]` from `va[15:12]`.
+//
+// A NAPOT PTE that faults for a reserved encoding is indistinguishable, in the
+// cause it reports, from any other reserved PTE -- which is what the case's
+// "reserved NAPOT encoding" control observes.
+//
 // ------------------------------------------------------------- the PTE port
 //
-// The port is a plain 8-byte read/write beat (`pte_req_*`/`pte_rsp_*`). Reads
-// are issued for every level and for the compare of step 7; the only write this
-// module ever performs is the A/D update, always a full 8-byte store. Both
-// sides use the project-wide valid/ready rule and the walker holds the port for
-// one beat at a time, so a PTE read, a PTE write and an ordinary data access
-// cannot be confused by the memory system.
+// The port is a plain 8-byte read beat (`pte_req_*`/`pte_rsp_*`). Reads are
+// issued for every level; under Svade the walker issues **no writes at all**,
+// so `pte_req_we_o` is tied low and a PTE write can never be confused with an
+// ordinary data access. Both sides use the project-wide valid/ready rule.
 //
 // ------------------------------------------------------- cancellation
 //
@@ -96,9 +140,6 @@
 // in every state: the walker returns to `ST_IDLE`, drops any held response, and
 // issues no further PTE beat. If a beat is already on the memory port it is
 // allowed to complete (the memory system owns it) and its result is discarded.
-// A cancel that arrives while `ST_AD_WRITE`'s write is already on the port
-// cannot un-issue that write; the case cancels before the update (which is the
-// reachable wrong-path case) and the report says so.
 //
 // ------------------------------------------------------- mutant switches
 //
@@ -110,9 +151,17 @@
 //                                         from the PTE instead of faulting
 //   MOSAIC_PTW_MUTANT_SUM_IGNORED         S-mode is allowed to read a U page
 //                                         with SUM=0
-//   MOSAIC_PTW_MUTANT_AD_INVERTED         the A/D policy is inverted: a leaf
-//                                         that needs an update faults and one
-//                                         that does not is written anyway
+//   MOSAIC_PTW_MUTANT_AD_HW_UPDATE        NEGATIVE CONTROL for Svade: the A/D
+//                                         check performs the *hardware update*
+//                                         (the Svadu scheme) instead of raising
+//                                         the page fault the extension requires,
+//                                         so an A=0 leaf is served.
+//   MOSAIC_PTW_MUTANT_PBMT_RESERVED_OK    NEGATIVE CONTROL for Svpbmt: a PBMT
+//                                         value of 3 (reserved) is accepted
+//                                         instead of faulting.
+//   MOSAIC_PTW_MUTANT_NAPOT_ANY_PPN       NEGATIVE CONTROL for Svnapot: any
+//                                         N=1 leaf is accepted, so a reserved
+//                                         NAPOT encoding is translated.
 // ============================================================================
 
 `ifndef MOSAIC_PTW_SV_
@@ -166,6 +215,11 @@ module mosaic_ptw (
     // store as a hit on an entry whose cached D is still clear, so it needs
     // these three bits and not just the permission nibble. Zero when faulting.
     output logic [2:0]  xl_attr_o,
+    // Svpbmt: the leaf PTE's PBMT field (bits 62:61), 0 = PMA, 1 = NC, 2 = IO.
+    // Zero for Bare, for an M-mode passthrough and for every fault. The memory
+    // path consumes it: a non-zero value makes the access non-cacheable and, for
+    // IO, strongly ordered, overriding the platform PMA. See the Svpbmt section.
+    output logic [1:0]  xl_pbmt_o,
     output logic        xl_bare_o,      // the translation was a Bare passthrough
 
     // ------------------------------------------------------------ the PTE port
@@ -186,8 +240,7 @@ module mosaic_ptw (
     output logic [31:0] o_bare_ctr,     // passthroughs
     output logic [31:0] o_leaf_ctr,     // leaves reached
     output logic [31:0] o_fault_ctr,    // walks that produced a fault
-    output logic [31:0] o_ad_upd_ctr,   // A/D writes performed
-    output logic [31:0] o_retry_ctr,    // compare failures that re-evaluated
+    output logic [31:0] o_ad_fault_ctr, // Svade: faults raised by the A/D check
     output logic [31:0] o_cancel_ctr,   // walks cancelled
     output logic [63:0] o_last_fault_cause,
     output logic [63:0] o_last_fault_tval
@@ -204,20 +257,12 @@ module mosaic_ptw (
   localparam logic [3:0] SATP_MODE_BARE = 4'd0;
   localparam logic [3:0] SATP_MODE_SV39 = 4'd8;
 
-  // The compare-and-set of step 7 is a loop in the specification. It terminates
-  // because the PTE cannot change under a walk that is atomic with respect to
-  // concurrent writes; this profile has one hart and no other agent writing the
-  // tables, so the re-read is a formality. The bound turns a hypothetical
-  // livelock into a bounded number of attempts and then proceeds with the value
-  // it read, rather than hanging the hart.
-  localparam logic [2:0] RETRY_LIMIT = 3'd4;
-
+  // Svade leaves no compare-and-set loop: there is no step 7 update, so the
+  // walk ends at ST_COMPOSE or at a fault.
   typedef enum logic [2:0] {
     ST_IDLE     = 3'd0,
     ST_READ     = 3'd1,   // offering a PTE read and taking its response
-    ST_EVAL     = 3'd2,   // step 3/4/5/6/7 on the PTE just read
-    ST_AD_READ  = 3'd3,   // step 7's compare re-read
-    ST_AD_WRITE = 3'd4,   // offering the A/D write and taking its ack
+    ST_EVAL     = 3'd2,   // steps 3-6 and Svade's step 7 on the PTE just read
     ST_COMPOSE  = 3'd5,   // step 8
     ST_DONE     = 3'd6    // holding the result for the requester
   } state_e;
@@ -235,9 +280,17 @@ module mosaic_ptw (
   // PPN, and the PTE being examined.
   logic [1:0]  level_q;
   logic [43:0] table_ppn_q;
+  // The walker reads the PTE's flag bits (7:0), the reserved/PBMT/N high bits
+  // (63:54) and -- through `pte_ppn_q`, which is latched from the same read --
+  // the PPN. The PPN is a separate latch because the pointer descent and the
+  // composition both index it by level; bits 9:8 are the RSW field, which the
+  // specification requires the implementation to ignore. Bits 53:8 of `pte_q`
+  // are therefore deliberately not read again, and the suppression names that
+  // rather than hiding an accident.
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] pte_q;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [43:0] pte_ppn_q;
-  logic [2:0]  retry_q;
 
   // One PTE beat at a time: `beat_sent_q` is set when the memory accepted the
   // request and clears when the response has been consumed.
@@ -255,11 +308,12 @@ module mosaic_ptw (
   logic [63:0] tval_q;
   logic [3:0]  perms_q;
   logic [2:0]  attr_q;
+  logic [1:0]  pbmt_q;
   logic        bare_q;
 
   // ---------------------------------------------------------------- counters
   logic [31:0] walk_ctr_q, bare_ctr_q, leaf_ctr_q, fault_ctr_q;
-  logic [31:0] ad_upd_ctr_q, retry_ctr_q, cancel_ctr_q;
+  logic [31:0] ad_fault_ctr_q, cancel_ctr_q;
   logic [63:0] last_fault_cause_q, last_fault_tval_q;
 
   // ==========================================================================
@@ -271,10 +325,11 @@ module mosaic_ptw (
   logic        perm_fail_c;
   logic        leaf_c;
   logic        reserved_c;
-  logic        need_a_c;
-  logic        need_d_c;
+  logic [1:0]  pbmt_c;
+  logic        napot_c;
+  logic        napot_valid_c;
+  logic [43:0] napot_ppn_c;
   logic [63:0] pte_addr_c;
-  logic [63:0] pte_new_c;
   logic [3:0]  page_cause_c;
   logic [3:0]  access_cause_c;
 
@@ -298,7 +353,10 @@ module mosaic_ptw (
 
   // Step 8's composition, and step 6's alignment test in the same units: a
   // superpage at level i takes the low i 9-bit VPN chunks of the PPN from the
-  // virtual address, so those bits of the leaf PPN must be zero.
+  // virtual address, so those bits of the leaf PPN must be zero. A NAPOT leaf
+  // (Svnapot) is only legal at level 0 and takes ppn[3:0] from va[15:12]; its
+  // `napot_ppn_c` is the substituted PPN the specification's implicit read
+  // returns, and it is selected in the level-0 arm.
   always_comb begin
     case (level_q)
       2'd2: begin
@@ -310,15 +368,44 @@ module mosaic_ptw (
         align_bad_c = (pte_ppn_q[8:0] != 9'd0);
       end
       default: begin
-        ppn_eff_c   = pte_ppn_q;
+        ppn_eff_c   = napot_c ? napot_ppn_c : pte_ppn_q;
         align_bad_c = 1'b0;
       end
     endcase
   end
 
   // A leaf PTE has R=1 or X=1; W=1 with R=0 is the reserved encoding.
-  assign leaf_c     = pte_q[1] | pte_q[3];
-  assign reserved_c = (pte_q[63:54] != 10'd0) | (pte_q[2] & ~pte_q[1]);
+  assign leaf_c = pte_q[1] | pte_q[3];
+  assign pbmt_c = pte_q[62:61];
+  assign napot_c = pte_q[63];
+
+  // Svnapot: N=1 is the NAPOT marker. It is valid only at the last level
+  // (`level_q == 0`) with `pte.ppn[3:0] == 4'b1000` -- the only standardized
+  // size, 64 KiB, whose napot_bits is 4. Anything else is a reserved encoding.
+  assign napot_valid_c = (level_q == 2'd0) && (pte_ppn_q[3:0] == 4'b1000);
+  assign napot_ppn_c   = {pte_ppn_q[43:4], va_q[15:12]};
+
+  // The reserved-encoding test. Which bits are reserved depends on whether the
+  // PTE is a leaf, so it is computed per class:
+  //   * a *non-leaf* PTE reserves bits 63:54 (N, PBMT and the rest must be 0);
+  //   * a *leaf* PTE reserves bits 60:54, reserves the PBMT value 3, and
+  //     reserves an N=1 encoding whose PPN is not a valid NAPOT region.
+  // W=1 with R=0 is reserved in either class. W=1&R=0 with X=0 leaves `leaf_c`
+  // low, so it is tested explicitly here and not left to the class test.
+`ifdef MOSAIC_PTW_MUTANT_PBMT_RESERVED_OK
+  // NEGATIVE CONTROL (Svpbmt): PBMT=3 is accepted instead of faulting.
+  wire reserved_leaf_c = (pte_q[60:54] != 7'd0) | (napot_c & !napot_valid_c);
+`elsif MOSAIC_PTW_MUTANT_NAPOT_ANY_PPN
+  // NEGATIVE CONTROL (Svnapot): any N=1 leaf is accepted, so a reserved NAPOT
+  // PPN encoding is translated as a 64 KiB region.
+  wire reserved_leaf_c = (pte_q[60:54] != 7'd0) | (pbmt_c == 2'b11);
+`else
+  wire reserved_leaf_c = (pte_q[60:54] != 7'd0) | (pbmt_c == 2'b11) |
+                         (napot_c & !napot_valid_c);
+`endif
+  wire reserved_ptr_c = (pte_q[63:54] != 10'd0);
+  assign reserved_c   = (leaf_c ? reserved_leaf_c : reserved_ptr_c) |
+                        (pte_q[2] & ~pte_q[1]);
 
   // Step 5, with the U-bit rule in front: U-mode needs U=1; S-mode needs SUM=1
   // for a load/store on a U page and can never fetch from one; the class's own
@@ -331,22 +418,22 @@ module mosaic_ptw (
                                             kind_q, priv_q, sum_q, mxr_q);
   end
 
-  // The A/D need. The mutant inverts it: a leaf that needs no update is the one
-  // written, and one that does need it faults, which the case's A/D checks
-  // split.
-`ifdef MOSAIC_PTW_MUTANT_AD_INVERTED
-  assign need_a_c = pte_q[6];
-  assign need_d_c = (~(kind_q == KIND_STORE)) & pte_q[7];
+  // Step 9 under Svade: the walk *faults* when a leaf needs an A (or, for a
+  // store, a D) update; it never writes the PTE. The distinguishing observable
+  // of Svade versus the Svadu hardware-update scheme is exactly this fault: a
+  // hardware-update implementation serves the access (and sets the bit), while
+  // Svade stops with a page fault corresponding to the original access type.
+  // The mutant drops the fault, which is the pre-Svade behaviour, and the case's
+  // A/D checks name it.
+  logic ad_fault_c;
+`ifdef MOSAIC_PTW_MUTANT_AD_HW_UPDATE
+  // NEGATIVE CONTROL (Svade): the A/D fault is suppressed, so an A=0 leaf is
+  // served like a hardware-update walker would serve it.
+  assign ad_fault_c = 1'b0;
 `else
-  assign need_a_c = ~pte_q[6];
-  assign need_d_c = (kind_q == KIND_STORE) & ~pte_q[7];
+  assign ad_fault_c = (pte_q[6] == 1'b0) |
+                      ((kind_q == KIND_STORE) & (pte_q[7] == 1'b0));
 `endif
-
-  // Step 7's new value: A is always set; D only when the access is a store
-  // ("set pte.a to 1 and, if the original memory access is a store, also set
-  // pte.d to 1").
-  assign pte_new_c = pte_q | (need_d_c ? 64'h0000_0000_0000_00C0
-                                      : 64'h0000_0000_0000_0040);
 
   // Request-time copies of the two decisions ST_IDLE makes *before* the request
   // is latched: the canonicality test and the fault cause both depend on the
@@ -373,18 +460,17 @@ module mosaic_ptw (
   assign xl_tval_o      = tval_q;
   assign xl_perms_o     = perms_q;
   assign xl_attr_o      = attr_q;
+  assign xl_pbmt_o      = pbmt_q;
   assign xl_bare_o      = bare_q;
 
-  // A read is offered while the read states still need their beat; a write while
-  // `ST_AD_WRITE` needs its. `beat_sent_q` is the "the memory took it" latch, so
-  // the payload is stable from offer to acceptance.
-  assign pte_req_valid_o = !cancel_pending_q & !beat_sent_q &
-                           ((state_q == ST_READ) | (state_q == ST_AD_READ) |
-                            (state_q == ST_AD_WRITE));
-  assign pte_req_we_o    = (state_q == ST_AD_WRITE);
+  // Reads are offered while `ST_READ` still needs its beat. Svade performs no
+  // PTE write at all, so `pte_req_we_o` is tied low and the write payload is a
+  // constant: the port is read-only in this implementation.
+  assign pte_req_valid_o = !cancel_pending_q & !beat_sent_q & (state_q == ST_READ);
+  assign pte_req_we_o    = 1'b0;
   assign pte_req_addr_o  = pte_addr_c;
-  assign pte_req_wdata_o = pte_new_c;
-  assign pte_req_wstrb_o = 8'hFF;
+  assign pte_req_wdata_o = 64'd0;
+  assign pte_req_wstrb_o = 8'h00;
 
   // The response is always taken: the walker owns the single outstanding beat
   // and has nowhere else to put it.
@@ -395,8 +481,7 @@ module mosaic_ptw (
   assign o_bare_ctr         = bare_ctr_q;
   assign o_leaf_ctr         = leaf_ctr_q;
   assign o_fault_ctr        = fault_ctr_q;
-  assign o_ad_upd_ctr       = ad_upd_ctr_q;
-  assign o_retry_ctr        = retry_ctr_q;
+  assign o_ad_fault_ctr     = ad_fault_ctr_q;
   assign o_cancel_ctr       = cancel_ctr_q;
   assign o_last_fault_cause = last_fault_cause_q;
   assign o_last_fault_tval  = last_fault_tval_q;
@@ -416,6 +501,7 @@ module mosaic_ptw (
       pa_q             <= 64'd0;
       perms_q          <= 4'd0;
       attr_q           <= 3'd0;
+      pbmt_q           <= 2'd0;
       bare_q           <= 1'b0;
       level_q          <= 2'd2;
       table_ppn_q      <= 44'd0;
@@ -426,13 +512,11 @@ module mosaic_ptw (
       mxr_q            <= 1'b0;
       pte_q            <= 64'd0;
       pte_ppn_q        <= 44'd0;
-      retry_q          <= 3'd0;
       walk_ctr_q       <= 32'd0;
       bare_ctr_q       <= 32'd0;
       leaf_ctr_q       <= 32'd0;
       fault_ctr_q      <= 32'd0;
-      ad_upd_ctr_q     <= 32'd0;
-      retry_ctr_q      <= 32'd0;
+      ad_fault_ctr_q   <= 32'd0;
       cancel_ctr_q     <= 32'd0;
       last_fault_cause_q <= 64'd0;
       last_fault_tval_q  <= 64'd0;
@@ -456,8 +540,8 @@ module mosaic_ptw (
             tval_q     <= xl_va_i;
             perms_q    <= 4'd0;
             attr_q     <= 3'd0;
+            pbmt_q     <= 2'd0;
             walk_ctr_q <= walk_ctr_q + 32'd1;
-            retry_q    <= 3'd0;
 
             if ((xl_satp_mode_i == SATP_MODE_BARE) || (xl_priv_i == PRIV_M)) begin
               // Bare (or an M-mode access, which is not translated): the virtual
@@ -600,10 +684,19 @@ module mosaic_ptw (
               last_fault_tval_q  <= va_q;
               state_q     <= ST_DONE;
 `endif
-            end else if (need_a_c | need_d_c) begin
-              // Step 7: the compare-and-set. Re-read the PTE; the write is
-              // issued only from ST_AD_WRITE, after the compare.
-              state_q <= ST_AD_READ;
+            end else if (ad_fault_c) begin
+              // Svade step 9: A=0, or a store with D=0, is a page fault of the
+              // original access type. No PTE write is performed.
+              pa_q           <= 64'd0;
+              fault_q        <= 1'b1;
+              cause_q        <= page_cause_c;
+              bare_q         <= 1'b0;
+              rsp_valid_q    <= 1'b1;
+              fault_ctr_q    <= fault_ctr_q + 32'd1;
+              ad_fault_ctr_q <= ad_fault_ctr_q + 32'd1;
+              last_fault_cause_q <= {60'd0, page_cause_c};
+              last_fault_tval_q  <= va_q;
+              state_q        <= ST_DONE;
             end else begin
               state_q <= ST_COMPOSE;
             end
@@ -626,83 +719,6 @@ module mosaic_ptw (
         end
 
         // ------------------------------------------------------------------
-        // Step 7's compare: read the PTE again and require the same value.
-        ST_AD_READ: begin
-          if (xl_cancel_i) begin
-            cancel_ctr_q <= cancel_ctr_q + 32'd1;
-            state_q      <= ST_IDLE;
-          end else if (!beat_sent_q) begin
-            if (pte_req_ready_i) beat_sent_q <= 1'b1;
-          end else if (pte_rsp_valid_i) begin
-            beat_sent_q <= 1'b0;
-            if (pte_rsp_fault_i) begin
-              pa_q        <= 64'd0;
-              fault_q     <= 1'b1;
-              cause_q     <= access_cause_c;
-              bare_q      <= 1'b0;
-              rsp_valid_q <= 1'b1;
-              fault_ctr_q <= fault_ctr_q + 32'd1;
-              last_fault_cause_q <= {60'd0, access_cause_c};
-              last_fault_tval_q  <= va_q;
-              state_q     <= ST_DONE;
-            end else if (pte_rsp_rdata_i != pte_q) begin
-              // The PTE changed under the walk. Re-evaluate the fresh value
-              // rather than writing a stale update over it; the bound keeps the
-              // loop finite.
-              retry_ctr_q <= retry_ctr_q + 32'd1;
-              pte_q       <= pte_rsp_rdata_i;
-              pte_ppn_q   <= pte_rsp_rdata_i[53:10];
-              if (retry_q == RETRY_LIMIT) begin
-                // Bounded: accept what was just read without further update.
-                retry_q <= 3'd0;
-                state_q <= ST_COMPOSE;
-              end else begin
-                retry_q <= retry_q + 3'd1;
-                state_q <= ST_EVAL;
-              end
-            end else begin
-              state_q <= ST_AD_WRITE;
-            end
-          end
-        end
-
-        // ------------------------------------------------------------------
-        // Step 7's update: write the PTE back with A (and D) set.
-        ST_AD_WRITE: begin
-          if (xl_cancel_i) begin
-            // A cancel before the write is offered leaves no update behind. If
-            // the write is already on the port it completes (the memory owns
-            // it); the report states this explicitly.
-            cancel_ctr_q <= cancel_ctr_q + 32'd1;
-            if (beat_sent_q) cancel_pending_q <= 1'b1;
-            else             state_q <= ST_IDLE;
-          end else if (!beat_sent_q) begin
-            if (pte_req_ready_i) begin
-              beat_sent_q  <= 1'b1;
-              ad_upd_ctr_q <= ad_upd_ctr_q + 32'd1;
-            end
-          end else if (pte_rsp_valid_i) begin
-            beat_sent_q <= 1'b0;
-            if (pte_rsp_fault_i) begin
-              // Step 7's own rule: a refused PTE update is an access fault.
-              pa_q        <= 64'd0;
-              fault_q     <= 1'b1;
-              cause_q     <= access_cause_c;
-              bare_q      <= 1'b0;
-              rsp_valid_q <= 1'b1;
-              fault_ctr_q <= fault_ctr_q + 32'd1;
-              last_fault_cause_q <= {60'd0, access_cause_c};
-              last_fault_tval_q  <= va_q;
-              state_q     <= ST_DONE;
-            end else begin
-              pte_q     <= pte_new_c;
-              pte_ppn_q <= pte_new_c[53:10];
-              state_q   <= ST_COMPOSE;
-            end
-          end
-        end
-
-        // ------------------------------------------------------------------
         // Step 8: compose the physical address and present the result.
         ST_COMPOSE: begin
           pa_q        <= {8'd0, ppn_eff_c, va_q[11:0]};
@@ -710,6 +726,7 @@ module mosaic_ptw (
           cause_q     <= 4'd0;
           perms_q     <= {pte_q[3], pte_q[2], pte_q[1], pte_q[4]};
           attr_q      <= {pte_q[5], pte_q[6], pte_q[7]};
+          pbmt_q      <= pbmt_c;
           bare_q      <= 1'b0;
           rsp_valid_q <= 1'b1;
           state_q     <= ST_DONE;

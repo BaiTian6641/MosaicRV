@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
   "case": "sstc.supervisor_timer",
-  "verdict": "PASS",
-  "detail": "checks=56 seed=1",
+  "verdict": "FAIL",
+  "detail": "contract violated: sstc-level: the write ignored while menvcfg.STCE=1 left no pending bit behind: after STCE is cleared, STIP is still clear: mip after menvcfg.STCE=0 = 0x0000000000000020 expected STIP clear (the ignored write must not have latched)",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 57,
-  "failures": 0,
+  "checks": 6,
+  "failures": 2,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T12:33:54Z",
-  "first_mismatch": ""
+  "timestamp": "2026-10-03T12:42:56Z",
+  "first_mismatch": "sstc-level: the write ignored while menvcfg.STCE=1 left no pending bit behind: after STCE is cleared, STIP is still clear: mip after menvcfg.STCE=0 = 0x0000000000000020 expected STIP clear (the ignored write must not have latched): expected the contract holds, got contract violated",
+  "failed_checks": ["sstc-level: the write ignored while menvcfg.STCE=1 left no pending bit behind: after STCE is cleared, STIP is still clear -- mip after menvcfg.STCE=0 = 0x0000000000000020 expected STIP clear (the ignored write must not have latched)", "no contract violation"]
 }

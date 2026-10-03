@@ -57,6 +57,18 @@
 //      needs its way, or by an explicit flush. A clean line is simply dropped.
 //   4. A read-only cache never marks a line dirty; its flush only drops tags.
 //
+// ------------------------------------------------- cache-block operations
+//
+// Zicbom/Zicboz (I-093). `cbo_valid`/`cbo_op`/`cbo_addr` offer one cache-block
+// operation -- cbo.inval (2'd0), cbo.clean (2'd1), cbo.flush (2'd2),
+// cbo.zero (2'd3) -- and `cbo_done` pulses once when it has been performed.
+// `cbo_ready` requires the cache to be quiescent, so an operation never races a
+// refill. The block is the one that *contains* the address: the offset bits are
+// not compared, so an unaligned address names the same block its aligned
+// neighbour would, and a block (64 B) never crosses a 4 KiB page, so a
+// page-boundary address names the block inside its own page. The semantics and
+// the mutants are documented at the port.
+//
 // ------------------------------------------------- valid bits vs. data RAM
 //
 // `rst` clears exactly `valid`, `dirty`, the victim pointers, the miss table and
@@ -178,6 +190,45 @@ module mosaic_cache #(
   input  logic                        inv_valid,
   input  logic [ADDR_WIDTH-1:0]       inv_addr,
 
+  // ------------------------------------------------------ cache-block operation
+  // Zicbom/Zicboz (I-093). A CBO gets its own port rather than riding the CPU
+  // port because it is not a load and not a store: it operates on the *block
+  // that contains the effective address*, whatever that address's offset is,
+  // and its result is "the operation was performed", not a value. `cbo_ready`
+  // is high only while the cache is quiescent -- no live MSHR entry, no read in
+  // flight, no held hit response -- so an operation can never race a refill it
+  // would have to reason about (an invalidate accepted while a refill of the
+  // same line is in flight would be undone by the install that follows it).
+  //
+  // The four operations are the ratified semantics, not a convenience
+  // (riscv-isa-manual, src/unpriv/cmo.adoc):
+  //   cbo.inval  an *invalidate*: deallocate the copy. No write transfer is
+  //              performed, so modified data in the copy is dropped. The
+  //              load-value axiom permits that (norm:invalidate_load_val_*),
+  //              it is the security hole the spec's note warns software about,
+  //              and it is what distinguishes an invalidate from a clean.
+  //   cbo.clean  a *clean*: write the block back if the copy is modified, and
+  //              keep the copy (it is clean afterwards).
+  //   cbo.flush  a *flush*: atomically the clean followed by the invalidate.
+  //   cbo.zero   stores of zeros to the full set of bytes of the block. When
+  //              the block is resident the line is zeroed in place and dirtied
+  //              (the bytes are not written to memory now -- the write-back
+  //              happens when the line is evicted or flushed, exactly as for a
+  //              store). When it is *not* resident there is no copy to zero, so
+  //              the whole block of zeros is written to memory as one line
+  //              write: the architectural effect (the bytes are zero) must not
+  //              depend on whether a copy happened to be cached.
+  //
+  // cbo.clean is *permitted* to be implemented as a flush and cbo.inval as a
+  // flush (cmo.adoc's two notes say so). This implementation chooses the
+  // precise operation for each, which is what lets CASE=core.cbo_program and
+  // its controls tell them apart; that choice is within the permitted set.
+  input  logic                        cbo_valid,
+  output logic                        cbo_ready,
+  input  logic [1:0]                  cbo_op,
+  input  logic [ADDR_WIDTH-1:0]       cbo_addr,
+  output logic                        cbo_done,
+
   // ----------------------------------------------------------------- flush
   // Drain every dirty line, then invalidate the whole cache. `flush_ready` is
   // high only while the cache is idle, so a flush is a valid/ready transfer.
@@ -268,16 +319,47 @@ module mosaic_cache #(
   endgenerate
 
   // ---------------------------------------------------------------- FSM state
-  typedef enum logic [2:0] {
-    ST_RUN        = 3'd0,   // normal: accepting requests, issuing refills
-    ST_WB         = 3'd1,   // evicting a dirty victim before an install
-    ST_INSTALL    = 3'd2,   // writing the fetched line into the array
-    ST_FLUSH_SCAN = 3'd3,   // walking every (set, way) during a flush
-    ST_FLUSH_WB   = 3'd4,   // writing back one dirty line during a flush
-    ST_FLUSH_DONE = 3'd5,   // one-cycle flush completion pulse
-    ST_INV_WB     = 3'd6,   // writing back a dirty line before invalidating it
-    ST_INV_DROP   = 3'd7    // dropping the invalidated line
+  typedef enum logic [3:0] {
+    ST_RUN        = 4'd0,   // normal: accepting requests, issuing refills
+    ST_WB         = 4'd1,   // evicting a dirty victim before an install
+    ST_INSTALL    = 4'd2,   // writing the fetched line into the array
+    ST_FLUSH_SCAN = 4'd3,   // walking every (set, way) during a flush
+    ST_FLUSH_WB   = 4'd4,   // writing back one dirty line during a flush
+    ST_FLUSH_DONE = 4'd5,   // one-cycle flush completion pulse
+    ST_INV_WB     = 4'd6,   // writing back a dirty line before invalidating it
+    ST_INV_DROP   = 4'd7,   // dropping the invalidated line
+    ST_CBO_WB_CLEAN = 4'd8, // a clean's write-back; the line stays valid
+    ST_CBO_WB_FLUSH = 4'd9, // a flush's write-back; the line is dropped after
+    ST_CBO_DROP   = 4'd10,  // dropping the invalidated line (no write-back)
+    ST_CBO_ZERO_MEM = 4'd11 // cbo.zero on an absent block: zero the line in memory
   } state_e;
+
+  // The cache-block operation codes, as the wrapper's CPU port encodes them in
+  // `size` (4..7). Declared here so the FSM below reads a name, not a literal.
+  localparam logic [1:0] CBO_INVAL = 2'd0;
+  localparam logic [1:0] CBO_CLEAN = 2'd1;
+  localparam logic [1:0] CBO_FLUSH = 2'd2;
+  localparam logic [1:0] CBO_ZERO  = 2'd3;
+
+  // ------------------------------------------------------------------ mutants
+  // -DMOSAIC_CACHE_MUTANT_CBO_* selects a deliberately broken CBO behaviour so
+  // CASE=core.cbo_program can be shown to detect it. The shipping build defines
+  // neither.
+`ifdef MOSAIC_CACHE_MUTANT_CBO_INVAL_AS_CLEAN
+  // NEGATIVE CONTROL: an invalidate is performed as a clean -- the line is
+  // written back and KEPT valid -- so the "the invalidate drops the line" and
+  // "an invalidate performs no write transfer" checks both fail.
+  localparam bit CboInvalAsClean = 1'b1;
+`else
+  localparam bit CboInvalAsClean = 1'b0;
+`endif
+`ifdef MOSAIC_CACHE_MUTANT_CBO_ZERO_NOP
+  // NEGATIVE CONTROL: cbo.zero is a no-op, so the block keeps the bytes it had.
+  // CASE=core.cbo_program's "cbo.zero leaves zeros in the block" check names it.
+  localparam bit CboZeroNop = 1'b1;
+`else
+  localparam bit CboZeroNop = 1'b0;
+`endif
 
   state_e state;
 
@@ -464,6 +546,49 @@ module mosaic_cache #(
   end
   assign inv_idx = inv_index;
 
+  // -------------------------------------------------------- CBO line lookup
+  // The block is the one that *contains* the effective address: the offset bits
+  // are simply not compared, so a CBO at an address that is not block-aligned
+  // (and a CBO whose address is the last byte of a page, whose block is still
+  // wholly inside that page) both name the same block the aligned address
+  // would. Nothing here raises a misaligned exception -- cmo.adoc's
+  // norm:no_addr_misaligned_excep.
+  logic [INDEX_BITS-1:0]    cbo_index;
+  logic [TAG_WIDTH-1:0]     cbo_tag;
+  logic [ADDR_WIDTH-1:0]    cbo_line_addr;
+  logic [WAYS-1:0]          cbo_way_hit;
+  logic                     cbo_hit;
+  logic [WAY_BITS-1:0]      cbo_way;
+  logic [ADDR_WIDTH-1:0]    cbo_wb_addr;
+  assign cbo_index     = cbo_addr_q[OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
+  assign cbo_tag       = cbo_addr_q[ADDR_WIDTH - 1 : OFFSET_BITS + INDEX_BITS];
+  assign cbo_line_addr = {cbo_addr_q[ADDR_WIDTH - 1 : OFFSET_BITS], {OFFSET_BITS{1'b0}}};
+  assign cbo_wb_addr   = {tag_mem[cbo_index][cbo_way], cbo_index, {OFFSET_BITS{1'b0}}};
+  always_comb begin
+    cbo_way_hit = '0;
+    for (int unsigned w = 0; w < WAYS; w++) begin
+      if (valid[cbo_index][w] && (tag_mem[cbo_index][w] == cbo_tag)) cbo_way_hit[w] = 1'b1;
+    end
+    cbo_hit = |cbo_way_hit;
+    cbo_way = '0;
+    for (int unsigned w = 0; w < WAYS; w++) begin
+      if (!cbo_way[0] && cbo_way_hit[w]) cbo_way = w[WAY_BITS-1:0];
+    end
+  end
+
+  // The pending cache-block operation, latched on the port's handshake. `cbo_done`
+  // is a one-cycle pulse in the cycle the operation has been performed (or has
+  // been found to be a no-op), so the caller's level request is answered
+  // exactly once.
+  logic                    cbo_pending_q;
+  logic [1:0]              cbo_op_q;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [ADDR_WIDTH-1:0]   cbo_addr_q;   // only the set/tag bits are decoded
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  assign cbo_ready = (state == ST_RUN) && !cbo_pending_q && !inv_pending_q &&
+                     !flush_valid && !have_oldest && !rd_pending && !hit_resp_valid_r;
+
   // ------------------------------------------------------ install selection
   logic                    have_oldest;
   logic [ENT_IDX_BITS-1:0] oldest_idx;
@@ -493,33 +618,47 @@ module mosaic_cache #(
   logic [ADDR_WIDTH-1:0] inst_victim_addr;
   logic [LINE_BITS-1:0]  inst_victim_data;
   logic [ADDR_WIDTH-1:0] flush_addr;
+  // A CBO's write transfer: the clean's or flush's write-back of the block it
+  // names, or the whole-line write of zeros cbo.zero issues for a block that is
+  // not resident.
+  logic                  cbo_wb_active;
+  logic                  cbo_zero_mem;
+  assign cbo_wb_active  = (state == ST_CBO_WB_CLEAN) || (state == ST_CBO_WB_FLUSH);
+  assign cbo_zero_mem   = (state == ST_CBO_ZERO_MEM);
   assign flush_addr = {tag_mem[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]],
                        flush_set[INDEX_BITS-1:0], {OFFSET_BITS{1'b0}}};
   assign inst_victim_addr = (state == ST_FLUSH_WB)
                               ? flush_addr
                             : (state == ST_INV_WB)
                               ? {tag_mem[inv_idx][inv_way], inv_idx, {OFFSET_BITS{1'b0}}}
-                              : {tag_mem[inst_set][inst_way], inst_set, {OFFSET_BITS{1'b0}}};
+                            : cbo_wb_active
+                              ? cbo_wb_addr
+                            : {tag_mem[inst_set][inst_way], inst_set, {OFFSET_BITS{1'b0}}};
   assign inst_victim_data = (state == ST_FLUSH_WB)
                               ? data_mem[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]]
                             : (state == ST_INV_WB)
                               ? data_mem[inv_idx][inv_way]
-                              : data_mem[inst_set][inst_way];
+                            : cbo_wb_active
+                              ? data_mem[cbo_index][cbo_way]
+                            : data_mem[inst_set][inst_way];
 
-  // The memory port: a refill read, or a writeback.
+  // The memory port: a refill read, or a write transfer.
   logic wb_active;
-  assign wb_active = (state == ST_WB) || (state == ST_FLUSH_WB) || (state == ST_INV_WB);
+  assign wb_active = (state == ST_WB) || (state == ST_FLUSH_WB) || (state == ST_INV_WB) ||
+                     cbo_wb_active || cbo_zero_mem;
 
   assign mem_req_valid = wb_active ||
                          (rd_issue_valid && !rd_pending && !inst_avail && (state == ST_RUN));
   assign mem_req_we    = wb_active;
-  assign mem_req_addr  = wb_active ? inst_victim_addr : rd_addr_eff;
+  assign mem_req_addr  = cbo_zero_mem ? cbo_line_addr
+                       : wb_active      ? inst_victim_addr
+                       :                  rd_addr_eff;
 `ifdef MOSAIC_CACHE_MUTANT_DIRTY_DROP
   // MUTANT: the eviction is issued, but with zeroed data, so the dirty bytes
   // never reach memory.
   assign mem_req_wdata = {LINE_BITS{1'b0}};
 `else
-  assign mem_req_wdata = inst_victim_data;
+  assign mem_req_wdata = cbo_zero_mem ? {LINE_BITS{1'b0}} : inst_victim_data;
 `endif
 
   // The line the install in progress will write: the refill bytes with every
@@ -595,7 +734,7 @@ module mosaic_cache #(
 
   // ------------------------------------------------------------------ flush
   assign flush_ready = (state == ST_RUN) && !have_oldest && !rd_pending &&
-                       !hit_resp_valid_r && !inv_pending_q;
+                       !hit_resp_valid_r && !inv_pending_q && !cbo_pending_q;
   assign flush_busy  = (state == ST_FLUSH_SCAN) || (state == ST_FLUSH_WB);
 
   // ------------------------------------------------------------- debug view
@@ -623,6 +762,7 @@ module mosaic_cache #(
     ev_writeback <= 1'b0;
     ev_fault     <= 1'b0;
     flush_done   <= 1'b0;
+    cbo_done     <= 1'b0;
 
     if (rst) begin
       state            <= ST_RUN;
@@ -637,6 +777,9 @@ module mosaic_cache #(
       flush_way        <= '0;
       inv_pending_q    <= 1'b0;
       inv_addr_q       <= '0;
+      cbo_pending_q    <= 1'b0;
+      cbo_op_q         <= '0;
+      cbo_addr_q       <= '0;
       hit_resp_valid_r <= 1'b0;
       hit_resp_fault_r <= 1'b0;
       hit_resp_data_r  <= '0;
@@ -721,6 +864,15 @@ module mosaic_cache #(
         inv_addr_q    <= inv_addr;
       end
 
+      // ------------------------------------------------ cache-block operation
+      // Latched only when the cache is quiescent (`cbo_ready`), so the operation
+      // cannot interleave with a refill of the same line.
+      if (cbo_valid && cbo_ready) begin
+        cbo_pending_q <= 1'b1;
+        cbo_op_q      <= cbo_op;
+        cbo_addr_q    <= cbo_addr;
+      end
+
       // ------------------------------------------------------------- memory
       if (mem_req_valid && mem_req_ready && !wb_active) begin
         rd_pending             <= 1'b1;
@@ -768,6 +920,65 @@ module mosaic_cache #(
             end else begin
               inv_pending_q <= 1'b0;   // nothing cached for this line
             end
+          end else if (cbo_pending_q) begin
+            // ------------------------------------------------- cache-block op
+            // Each arm performs the ratified operation and then pulses
+            // `cbo_done` for exactly one cycle (directly for a no-op, or from
+            // the state that completes the operation).
+            case (cbo_op_q)
+              CBO_INVAL: begin
+                if (CboInvalAsClean) begin
+                  // NEGATIVE CONTROL: an invalidate performed as a clean.
+                  if (cbo_hit && dirty[cbo_index][cbo_way] && !READ_ONLY) begin
+                    state <= ST_CBO_WB_CLEAN;
+                  end else begin
+                    cbo_pending_q <= 1'b0;
+                    cbo_done      <= 1'b1;
+                  end
+                end else if (cbo_hit) begin
+                  state <= ST_CBO_DROP;      // no write transfer, by definition
+                end else begin
+                  cbo_pending_q <= 1'b0;
+                  cbo_done      <= 1'b1;
+                end
+              end
+              CBO_CLEAN: begin
+                if (cbo_hit && dirty[cbo_index][cbo_way] && !READ_ONLY) begin
+                  state <= ST_CBO_WB_CLEAN;  // write it back, keep the copy
+                end else begin
+                  cbo_pending_q <= 1'b0;
+                  cbo_done      <= 1'b1;
+                end
+              end
+              CBO_FLUSH: begin
+                if (cbo_hit && dirty[cbo_index][cbo_way] && !READ_ONLY) begin
+                  state <= ST_CBO_WB_FLUSH;  // clean, then drop
+                end else if (cbo_hit) begin
+                  state <= ST_CBO_DROP;
+                end else begin
+                  cbo_pending_q <= 1'b0;
+                  cbo_done      <= 1'b1;
+                end
+              end
+              CBO_ZERO: begin
+                if (CboZeroNop) begin
+                  // NEGATIVE CONTROL: zeros are never stored.
+                  cbo_pending_q <= 1'b0;
+                  cbo_done      <= 1'b1;
+                end else if (cbo_hit) begin
+                  // The block is resident: zero it in place and dirty it, so the
+                  // zeros reach memory on the line's own write-back exactly as a
+                  // store's bytes would.
+                  data_mem[cbo_index][cbo_way] <= {LINE_BITS{1'b0}};
+                  dirty[cbo_index][cbo_way]    <= 1'b1;
+                  cbo_pending_q <= 1'b0;
+                  cbo_done      <= 1'b1;
+                end else begin
+                  // No copy to zero: write the whole block of zeros to memory.
+                  state <= ST_CBO_ZERO_MEM;
+                end
+              end
+            endcase
           end else if (inst_avail) begin
             inst_idx <= oldest_idx;
             inst_way <= rr[oldest_set];
@@ -851,6 +1062,50 @@ module mosaic_cache #(
           dirty[inv_idx][inv_way] <= 1'b0;
           inv_pending_q <= 1'b0;
           state <= ST_RUN;
+        end
+
+        // ------------------------------------------------ cache-block ops
+        // A clean's write-back: the line stays valid and becomes clean, which is
+        // the whole difference between a clean and a flush.
+        ST_CBO_WB_CLEAN: begin
+          if (mem_req_ready) begin
+            ev_writeback <= 1'b1;
+            dirty[cbo_index][cbo_way] <= 1'b0;
+            cbo_pending_q <= 1'b0;
+            cbo_done      <= 1'b1;
+            state         <= ST_RUN;
+          end
+        end
+
+        // A flush's write-back: the data reaches memory and the line is dropped.
+        ST_CBO_WB_FLUSH: begin
+          if (mem_req_ready) begin
+            ev_writeback <= 1'b1;
+            dirty[cbo_index][cbo_way] <= 1'b0;
+            state <= ST_CBO_DROP;
+          end
+        end
+
+        // An invalidate's drop, and a flush's second half: the tag goes, and no
+        // write transfer is performed.
+        ST_CBO_DROP: begin
+          valid[cbo_index][cbo_way] <= 1'b0;
+          dirty[cbo_index][cbo_way] <= 1'b0;
+          cbo_pending_q <= 1'b0;
+          cbo_done      <= 1'b1;
+          state         <= ST_RUN;
+        end
+
+        // cbo.zero for a block that is not resident: one whole-line write of
+        // zeros to memory. Nothing is allocated, so a subsequent access still
+        // sees the line as absent and refills it -- which is correct, because
+        // the bytes it reads back are the zeros just written.
+        ST_CBO_ZERO_MEM: begin
+          if (mem_req_ready) begin
+            cbo_pending_q <= 1'b0;
+            cbo_done      <= 1'b1;
+            state         <= ST_RUN;
+          end
         end
 
         ST_FLUSH_DONE: begin

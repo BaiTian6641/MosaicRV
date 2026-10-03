@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "sscofpmf.count_overflow",
+  "verdict": "FAIL",
+  "detail": "contract violated: cof-s-view-closed: in S mode scountovf bit 3 reads as zero when mcounteren bit 3 is clear: scountovf in S = 0x0000000000000008 gate=0",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 28,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T12:45:35Z",
+  "first_mismatch": "cof-s-view-closed: in S mode scountovf bit 3 reads as zero when mcounteren bit 3 is clear: scountovf in S = 0x0000000000000008 gate=0: expected the contract holds, got contract violated",
+  "failed_checks": ["cof-s-view-closed: in S mode scountovf bit 3 reads as zero when mcounteren bit 3 is clear -- scountovf in S = 0x0000000000000008 gate=0", "no contract violation"]
+}

@@ -17,9 +17,10 @@ the negative controls for the A/D policy:
       from the virtual address.
   MOSAIC_PTW_MUTANT_SUM_IGNORED
       the SUM rule is dropped: S-mode reads a U page with SUM=0.
-  MOSAIC_PTW_MUTANT_AD_INVERTED
-      the A/D policy is inverted: the leaf that needs the update is the one that
-      does not get it, and a leaf that needs nothing is written.
+  MOSAIC_PTW_MUTANT_AD_HW_UPDATE
+      Svade's A/D fault is suppressed, so an A=0 leaf is served instead of
+      faulting -- the pre-Svade (Svadu hardware-update) behaviour this profile no
+      longer has.
 
 Each control is built from a deleted build directory with its -D on the
 Verilator command line (and passed to the C++ half too, so a control can also be
@@ -55,7 +56,7 @@ CONTROLS = [
     ("PTE_ERROR_OK", "MOSAIC_PTW_MUTANT_PTE_ERROR_OK"),
     ("SUPERPAGE_UNALIGNED", "MOSAIC_PTW_MUTANT_SUPERPAGE_UNALIGNED"),
     ("SUM_IGNORED", "MOSAIC_PTW_MUTANT_SUM_IGNORED"),
-    ("AD_INVERTED", "MOSAIC_PTW_MUTANT_AD_INVERTED"),
+    ("AD_HW_UPDATE", "MOSAIC_PTW_MUTANT_AD_HW_UPDATE"),
 ]
 
 

@@ -856,6 +856,15 @@ module mosaic_store_queue #(
       if (resident_c[i] && !ent_q[i].addr_valid) begin
         fwd_blocked_c = 1'b1;
       end
+      // Zicbom/Zicboz (I-093). A cache-block operation is a store-class entry
+      // that writes no data byte, so it can never be a forwarding source: it
+      // has no value to give. It is not a *blocker* either, because this query
+      // has no notion of age -- it sees the entry, not whether the querying
+      // load is older or younger than it. The age-aware wait a CBO does need
+      // (a load younger than the CBO must wait for it) lives in the load queue,
+      // which has both identities and already applies the youngest-older rule
+      // per byte.
+      if (resident_c[i] && ent_q[i].size[2]) continue;
       // The last match in program order is the youngest one, which is the one
       // the load must use.
       if (resident_c[i] && ent_q[i].addr_valid && ent_q[i].data_valid &&

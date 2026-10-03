@@ -694,8 +694,16 @@ def _ialign_writable_mask(csr, ialign: int) -> int:
 #   * mideleg[5] (STI) and mie[5]/mip[5] (STIE/STIP) -- the supervisor timer.
 #     They exist in a profile with S-mode, where the platform timer raises STIP;
 #     a profile without a less-privileged mode keeps them read-only zero.
+#   * mie[13]/mip[13] (LCOFIE/LCOFIP) and sie[13]/sip[13] -- the Sscofpmf local
+#     count-overflow interrupt. The signal that a profile implements it is the
+#     `scountovf` CSR in its own CSR tables, the same derivation as `satp` for
+#     translation: Sscofpmf is what makes LCOFIP/LCOFIE exist at all
+#     (src/priv/machine.adoc norm:mip_lcofip_mie_lcofie_rdonly0: "If the
+#     Sscofpmf extension is not implemented, mip.lcofip and mie.lcofie are
+#     read-only zeros").
 PAGE_FAULT_DELEGATION_BITS = (12, 13, 15)
 SUPERVISOR_TIMER_BIT = 5
+COUNT_OVERFLOW_BIT = 13
 
 
 def _bits_mask(bits) -> int:
@@ -717,7 +725,19 @@ def has_translation(csrs) -> bool:
     return any(csr["name"] == "satp" for csr in csrs)
 
 
-def derived_writable_bits(csr, less_privileged: bool, translation: bool) -> int:
+def has_count_overflow(csrs) -> bool:
+    """Whether this profile implements Sscofpmf.
+
+    The signal is the profile's own CSR table owning `scountovf`, the same
+    derivation as `has_translation` reading `satp`: the Sscofpmf extension is
+    exactly what adds that register, and LCOFIP/LCOFIE are read-only zero
+    without it.
+    """
+    return any(csr["name"] == "scountovf" for csr in csrs)
+
+
+def derived_writable_bits(csr, less_privileged: bool, translation: bool,
+                          count_overflow: bool = False) -> int:
     """Writable bits a profile's own capabilities add to a CSR's table mask.
 
     The tables are shared by every profile, so a bit whose legality depends on
@@ -731,11 +751,14 @@ def derived_writable_bits(csr, less_privileged: bool, translation: bool) -> int:
         extra |= _bits_mask(PAGE_FAULT_DELEGATION_BITS)
     if name in ("mideleg", "mie", "mip") and less_privileged:
         extra |= 1 << SUPERVISOR_TIMER_BIT
+    if name in ("mie", "mip", "sie", "sip") and count_overflow:
+        extra |= 1 << COUNT_OVERFLOW_BIT
     return extra
 
 
 def effective_csr_wmask(csr, less_privileged: bool, ialign: int,
-                        translation: bool = False) -> int:
+                        translation: bool = False,
+                        count_overflow: bool = False) -> int:
     """The write mask a profile actually gets for one CSR.
 
     Two rules narrow the table, both keyed on the profile and not on a
@@ -752,7 +775,7 @@ def effective_csr_wmask(csr, less_privileged: bool, ialign: int,
     wmask = _bit_mask(csr.get("writable_fields", []), width,
                       "csr %s writable_fields" % csr["name"])
     wmask |= _ialign_writable_mask(csr, ialign)
-    wmask |= derived_writable_bits(csr, less_privileged, translation)
+    wmask |= derived_writable_bits(csr, less_privileged, translation, count_overflow)
     if less_privileged:
         return wmask
     if csr["name"] in NO_TARGET_WITHOUT_LESS_PRIVILEGE:
@@ -800,6 +823,7 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
     ialign = config_check.ialign(bundle)
     csrs = collect_csrs(bundle)
     translation = has_translation(csrs)
+    count_overflow = has_count_overflow(csrs)
     modes_list = list(profile["privilege_modes"])
     # misa is *derived*, not table-frozen: its extension bits are exactly the
     # advertised capability list (the same derivation the build manifest uses),
@@ -818,6 +842,13 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
     if hpm_addrs and hpm_addrs != list(range(hpm_addrs[0], hpm_addrs[-1] + 1)):
         raise SystemExit("the hpmcounter rows of profile %s are not contiguous: %s"
                          % (bundle.name, hpm_addrs))
+    # Sscofpmf overflows the implemented hpmcounters, so a profile that declares
+    # scountovf without a single hpmcounter row is a configuration that cannot
+    # mean anything -- reject it here rather than compile RTL that names a
+    # counter the profile does not have.
+    if any(csr["name"] == "scountovf" for csr in csrs) and not hpm_addrs:
+        raise SystemExit("profile %s declares scountovf (Sscofpmf) but no hpmcounter row"
+                         % bundle.name)
 
     lines = []
     add = lines.append
@@ -858,6 +889,13 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
     # and the CSR file must not name a constant this package does not declare.
     if hpm_addrs:
         add("`define MOSAIC_CSR_HAS_HPM")
+    # Same compile-out rule for the two RVA23 supervisor extensions. `stimecmp`
+    # is the CSR Sstc adds; `scountovf` is the CSR Sscofpmf adds. A profile whose
+    # tables declare neither (p0) compiles their RTL out entirely.
+    if any(csr["name"] == "stimecmp" for csr in csrs):
+        add("`define MOSAIC_CSR_HAS_STIMECMP")
+    if count_overflow:
+        add("`define MOSAIC_CSR_HAS_SSCOFPMF")
     add("")
     add("package mosaic_csr_pkg;")
     add("")
@@ -896,7 +934,8 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
         width = csr["width"]
         access = csr["access"]
         write_legal = access != "ro"
-        wmask = effective_csr_wmask(csr, less_privileged, ialign, translation)
+        wmask = effective_csr_wmask(csr, less_privileged, ialign, translation,
+                                    count_overflow)
         note = ""
         table_wmask = 0
         if write_legal:
@@ -961,6 +1000,7 @@ def render_csr_header(bundle: config_check.Bundle) -> str:
     ialign = config_check.ialign(bundle)
     csrs = collect_csrs(bundle)
     translation = has_translation(csrs)
+    count_overflow = has_count_overflow(csrs)
 
     lines = []
     add = lines.append
@@ -993,7 +1033,8 @@ def render_csr_header(bundle: config_check.Bundle) -> str:
     for csr in csrs:
         access = csr["access"]
         write_legal = access != "ro"
-        wmask = effective_csr_wmask(csr, less_privileged, ialign, translation)
+        wmask = effective_csr_wmask(csr, less_privileged, ialign, translation,
+                                    count_overflow)
         add('  { "%s", "%s", 0x%03x, UINT64_C(0x%016x), UINT64_C(0x%016x), %d, %d, %d },'
             % (csr["name"], csr["role"], csr["address"], csr["reset"], wmask,
                1 if write_legal else 0, csr["min_priv_r"], csr["min_priv_w"]))

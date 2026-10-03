@@ -88,6 +88,16 @@ module mosaic_l1_cache_path #(
 
   // ------------------------------------------------------------- controls
   input  logic                          en_i,        // runtime cache enable
+
+  // Svpbmt: the translation's page-based memory type forces the access
+  // non-cacheable. It is a sideband and not part of `mem_req_t` because it is a
+  // property of the *translation*, which the walker probes are the only owner of;
+  // a request that does not carry a translation (Bare, M-mode, a fetch before the
+  // fetch path is wired) drives it low, which is exactly "the platform PMA
+  // decides" (PBMT=0). A non-zero value is NC or IO, both of which the ISA calls
+  // non-cacheable, so both bypass the cache; IO's stronger ordering is the
+  // serializer's and is applied where the access is issued.
+  input  logic [1:0]                    cpu_req_pbmt_i,
   input  logic                          flush_i,     // level: invalidate and hold off
   output logic                          flush_done,  // level: flush complete
   // A bypassed atomic to a cacheable address: drop the cached line (writing a
@@ -192,11 +202,12 @@ module mosaic_l1_cache_path #(
   localparam int LINE_BITS = LINE_BYTES * 8;
 
   // --------------------------------------------------------------- storage
-  typedef enum logic [1:0] {
-    S_IDLE  = 2'd0,
-    S_CWAIT = 2'd1,   // a cache transaction is in flight
-    S_BWAIT = 2'd2,   // a bypassed transaction is in flight
-    S_FLUSH = 2'd3
+  typedef enum logic [2:0] {
+    S_IDLE  = 3'd0,
+    S_CWAIT = 3'd1,   // a cache transaction is in flight
+    S_BWAIT = 3'd2,   // a bypassed transaction is in flight
+    S_FLUSH = 3'd3,
+    S_CBO   = 3'd4    // a cache-block operation is offered/being performed
   } state_e;
 
   state_e state;
@@ -223,6 +234,35 @@ module mosaic_l1_cache_path #(
   logic cache_offer_c;
   logic req_block_c;
   logic flush_pending_c;
+
+  // ------------------------------------------------- cache-block operations
+  // Zicbom/Zicboz (I-093). The endpoint presents a CBO on the CPU port with the
+  // operation in the request's `size` field (4..7), because `mem_req_t` is the
+  // frozen interface and a CBO has no access size of its own. It is *not* a
+  // load and not a store: it never takes the cache's CPU port (which is
+  // word-granular and byte-strobed) and it never bypasses to memory as a
+  // strobed beat. It goes to the cache's own CBO port, which performs it on the
+  // block -- and the cache instance exists whether or not `en_i` is set, so a
+  // machine with the L1 switched off still performs cbo.zero (management
+  // operations are no-ops there, which is architecturally correct: no copy
+  // exists). `cbo_done` is answered with a normal, non-faulting response.
+  localparam logic [1:0] CBO_INVAL = 2'd0;
+  localparam logic [1:0] CBO_CLEAN = 2'd1;
+  localparam logic [1:0] CBO_FLUSH = 2'd2;
+  localparam logic [1:0] CBO_ZERO  = 2'd3;
+
+  logic                    cbo_req_c;
+  logic [1:0]              cbo_op_c;
+  logic                    cbo_offer_c;
+  logic                    cbo_sent_q;
+  logic                    cbo_ack_q;
+  logic [1:0]              cbo_op_q;
+  logic [63:0]             cbo_addr_q;
+  logic                    cache_cbo_valid;
+  logic                    cache_cbo_ready;
+  logic [1:0]              cache_cbo_op;
+  logic [63:0]             cache_cbo_addr;
+  logic                    cache_cbo_done;
 
   // ------------------------------------------------------- cache and bridge
   logic                    cache_cpu_req_valid;
@@ -311,6 +351,17 @@ module mosaic_l1_cache_path #(
       logic unused_inv;
       assign unused_inv = inv_valid_i ^ (^inv_pa_i);
       /* verilator lint_on UNUSEDSIGNAL */
+      // Zicbom/Zicboz cannot reach the instruction side: CBO instructions are
+      // store-class macros, and only the data side of this wrapper is on their
+      // path. The port is nevertheless driven rather than left floating so the
+      // handshake is answerable if it ever is offered one, and the unused
+      // request is consumed so `-Wall` sees the same signal set on both sides.
+      assign cache_cbo_ready      = 1'b1;
+      assign cache_cbo_done       = 1'b1;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic unused_cbo;
+      assign unused_cbo = cache_cbo_valid ^ (^cache_cbo_op) ^ (^cache_cbo_addr);
+      /* verilator lint_on UNUSEDSIGNAL */
       // A read-only cache never writes back, and an instruction cache has no
       // store path: nothing drives these here.
       assign o_writeback          = 1'b0;
@@ -398,6 +449,16 @@ module mosaic_l1_cache_path #(
         .flush_busy     (),
         .inv_valid      (inv_valid_i),
         .inv_addr       (inv_pa_i),
+        // Zicbom/Zicboz (I-093): the cache-block operation port. A CBO is
+        // offered here whether or not `en_i` is set: the cache instance is what
+        // knows the arrays, and with the L1 switched off it simply never holds
+        // a line, so a management operation finds nothing to do and cbo.zero
+        // writes its block of zeros to memory.
+        .cbo_valid      (cache_cbo_valid),
+        .cbo_ready      (cache_cbo_ready),
+        .cbo_op         (cache_cbo_op),
+        .cbo_addr       (cache_cbo_addr),
+        .cbo_done       (cache_cbo_done),
         .dbg_index      (dbg_index_i),
         .dbg_way        ({WAY_BITS{1'b0}}),
         .dbg_valid      (dbg_valid_o),
@@ -511,7 +572,7 @@ module mosaic_l1_cache_path #(
   // service's on the bypass path -- so the context latched here is the context
   // of the access whose line request follows.
   assign cpu_accept_c = (state == S_IDLE) && !flush_pending_c && cpu_req_valid_i &&
-                        !hold_valid && !req_block_c &&
+                        !hold_valid && !req_block_c && !cbo_req_c &&
                         (cacheable_c ? cache_cpu_req_ready : mem_req_ready_i);
 
   // ------------------------------------------------------- classification
@@ -524,16 +585,34 @@ module mosaic_l1_cache_path #(
   assign cacheable_c = en_i && !cpu_req_i.amo;
 `else
   assign cacheable_c = en_i && mosaic_cfg_pkg::mosaic_pa_cacheable(cpu_req_i.addr) &&
-                       !cpu_req_i.amo;
+                       !cpu_req_i.amo && (cpu_req_pbmt_i == 2'b00);
 `endif
   assign req_block_c = flush_i;
   assign flush_pending_c = flush_i && !flush_ack_r;
 
+  // A cache-block operation is classified before cacheability: it is not a
+  // memory access whose region decides where it goes, it is an operation on the
+  // block that contains the address, and it must reach the cache's own CBO port
+  // whether or not the L1 is enabled.
+  assign cbo_req_c   = cpu_req_valid_i && cpu_req_i.size[2];
+  assign cbo_op_c    = (cpu_req_i.size[2:0] == 3'd4) ? CBO_INVAL
+                     : (cpu_req_i.size[2:0] == 3'd5) ? CBO_CLEAN
+                     : (cpu_req_i.size[2:0] == 3'd6) ? CBO_FLUSH
+                     :                                  CBO_ZERO;
+  assign cbo_offer_c = cbo_req_c && (state == S_IDLE) && !hold_valid && !req_block_c &&
+                       !flush_pending_c;
+
   assign bypass_offer_c = (state == S_IDLE) && !req_block_c && !hold_valid &&
-                          cpu_req_valid_i && en_i && !cacheable_c;
+                          cpu_req_valid_i && en_i && !cacheable_c && !cbo_req_c;
   assign cache_offer_c  = (state == S_IDLE) && !req_block_c && !hold_valid &&
-                          cpu_req_valid_i && en_i && cacheable_c;
+                          cpu_req_valid_i && en_i && cacheable_c && !cbo_req_c;
   assign cache_cpu_req_valid = cache_offer_c;
+
+  // The CBO handshake: the level request is pulsed once, and the cache answers
+  // with `cbo_done` when the operation has been performed.
+  assign cache_cbo_valid = (state == S_CBO) && !cbo_sent_q;
+  assign cache_cbo_op    = cbo_op_q;
+  assign cache_cbo_addr  = cbo_addr_q;
 
   // --------------------------------------------------------- memory mux
   mosaic_uop_pkg::mem_req_t wrap_mem_req;
@@ -572,29 +651,40 @@ module mosaic_l1_cache_path #(
                                  : mem_rsp_len_i;
 
   // --------------------------------------------------------------- outputs
-  assign cpu_req_ready_o = en_i
-    ? ((state == S_IDLE) && !req_block_c && !hold_valid
-       ? (cacheable_c ? cache_cpu_req_ready : mem_req_ready_i)
-       : 1'b0)
-    : mem_req_ready_i;
+  // A CBO is taken in the cycle it is offered (it is not a memory access that
+  // can be back-pressured by the memory service): what costs cycles is the
+  // operation itself, and the wrapper is in S_CBO for it, so no other request
+  // is accepted meanwhile.
+  assign cpu_req_ready_o = cbo_offer_c ? 1'b1
+    : (en_i
+      ? ((state == S_IDLE) && !req_block_c && !hold_valid && !cbo_req_c
+         ? (cacheable_c ? cache_cpu_req_ready : mem_req_ready_i)
+         : 1'b0)
+      : (cbo_req_c ? 1'b0 : mem_req_ready_i));
 
-  assign mem_req_valid_o = en_i ? wrap_mem_req_valid : cpu_req_valid_i;
+  assign mem_req_valid_o = en_i ? wrap_mem_req_valid : (cpu_req_valid_i && !cbo_req_c);
   assign mem_req_o       = en_i ? wrap_mem_req       : cpu_req_i;
   assign mem_req_id_o    = en_i ? (bypass_offer_c ? cpu_req_id_i : {ID_W{1'b0}})
                                 : cpu_req_id_i;
   assign mem_req_epoch_o = en_i ? (bypass_offer_c ? cpu_req_epoch_i : {EPOCH_W{1'b0}})
                                 : cpu_req_epoch_i;
+  // A cache-block operation's line write is answered by the memory service beat
+  // by beat, so the path must take those responses while it is in S_CBO -- the
+  // same rule (and for the same reason) as S_FLUSH above.
   assign mem_rsp_ready_o = en_i ? ((state == S_CWAIT) || (state == S_BWAIT) ||
-                                   (state == S_FLUSH))
-                                : cpu_rsp_ready_i;
+                                   (state == S_FLUSH) || (state == S_CBO))
+                                : (hold_valid ? 1'b0 : cpu_rsp_ready_i);
 
-  assign cpu_rsp_valid_o = en_i ? hold_valid : mem_rsp_valid_i;
-  assign cpu_rsp_id_o    = en_i ? hold_id    : mem_rsp_id_i;
-  assign cpu_rsp_epoch_o = en_i ? hold_epoch : mem_rsp_epoch_i;
-  assign cpu_rsp_len_o   = en_i ? hold_len   : mem_rsp_len_i;
+  // With `en_i` low the wrapper is otherwise a wire, but a CBO is not a memory
+  // transaction and must not be passed through as one: its response is the
+  // held one built when the operation completed.
+  assign cpu_rsp_valid_o = en_i ? hold_valid : (mem_rsp_valid_i || hold_valid);
+  assign cpu_rsp_id_o    = (en_i || hold_valid) ? hold_id    : mem_rsp_id_i;
+  assign cpu_rsp_epoch_o = (en_i || hold_valid) ? hold_epoch : mem_rsp_epoch_i;
+  assign cpu_rsp_len_o   = (en_i || hold_valid) ? hold_len   : mem_rsp_len_i;
   always_comb begin
     cpu_rsp_o = mem_rsp_i;
-    if (en_i) begin
+    if (en_i || hold_valid) begin
       cpu_rsp_o.rdata = hold_rdata;
       cpu_rsp_o.fault = hold_fault;
     end
@@ -606,8 +696,17 @@ module mosaic_l1_cache_path #(
   // beat is never acknowledged, `o_busy` never falls, `flush_done` never rises,
   // and the core's FENCE.I micro-FSM holds the front end off forever -- a
   // deadlock, not a slow path. Gating this on S_CWAIT alone is exactly that bug.
+  //
+  // A cache-block operation's write transfer (a clean's or flush's write-back,
+  // or the whole-line write cbo.zero issues for a block that is not cached)
+  // reaches memory through the same bridge and owes the same acknowledgement, so
+  // S_CBO is in the same set. Leaving it out is not a stall here but something
+  // worse: only the first beat of the line is written, and the run that follows
+  // has no data access to open an acknowledgement window, so the block is left
+  // half-written in memory with no error anywhere.
   assign bridge_mem_resp_valid = mem_rsp_valid_i && ((state == S_CWAIT) ||
-                                                     (state == S_FLUSH));
+                                                     (state == S_FLUSH) ||
+                                                     (state == S_CBO));
   assign flush_done = en_i ? (flush_ack_r && !bridge_mem_busy) : flush_i;
 
   assign o_cpu_txn    = cpu_txn_r;
@@ -639,6 +738,10 @@ module mosaic_l1_cache_path #(
       lat_asid_q    <= 16'd0;
       lat_perms_q   <= 4'd0;
       lat_pc_q      <= 64'd0;
+      cbo_sent_q    <= 1'b0;
+      cbo_ack_q     <= 1'b0;
+      cbo_op_q      <= '0;
+      cbo_addr_q    <= '0;
     end else begin
       // The context of the access just taken. The permission class of the
       // integrated path is the access's own read/write class ({x,w,r,u} with
@@ -670,7 +773,35 @@ module mosaic_l1_cache_path #(
         hold_valid <= 1'b0;
       end
 
-      if (en_i && cpu_req_valid_i && cpu_req_ready_o) cpu_txn_r <= cpu_txn_r + 32'd1;
+      // A cache-block operation's response is the held one, exactly as a
+      // transaction's: it is answered with no data and no fault. It is written
+      // after the `capture_c` chain above, and the two can never be live in the
+      // same cycle (a CBO is only executed from S_CBO).
+      if (cbo_offer_c) begin
+        cbo_op_q   <= cbo_op_c;
+        cbo_addr_q <= cpu_req_i.addr;
+        cbo_sent_q <= 1'b0;
+        cbo_ack_q  <= 1'b0;
+        lat_off    <= cpu_req_i.addr[2:0];
+        lat_id     <= cpu_req_id_i;
+        lat_epoch  <= cpu_req_epoch_i;
+      end else if ((state == S_CBO) && !cbo_sent_q && cache_cbo_ready) begin
+        cbo_sent_q <= 1'b1;
+      end else if ((state == S_CBO) && cbo_sent_q && cache_cbo_done) begin
+        cbo_ack_q  <= 1'b1;
+        hold_valid <= 1'b1;
+        hold_rdata <= '0;
+        hold_fault <= 1'b0;
+        hold_len   <= 3'd0;
+        hold_id    <= lat_id;
+        hold_epoch <= lat_epoch;
+      end
+
+      // A cache-block operation is not a CPU-port cache transaction (it never
+      // reaches the word port): the evidence port means "loads and stores the
+      // L1D accepted", so a CBO is not counted as one.
+      if (en_i && cpu_req_valid_i && cpu_req_ready_o && !cbo_req_c)
+        cpu_txn_r <= cpu_txn_r + 32'd1;
       if (en_i && mem_req_valid_o && mem_req_ready_i)  mem_beat_r <= mem_beat_r + 32'd1;
       if (en_i && cache_mem_req_valid && cache_mem_req_ready) line_txn_r <= line_txn_r + 32'd1;
       if (en_i && bypass_offer_c && mem_req_ready_i) bypass_txn_r <= bypass_txn_r + 32'd1;
@@ -680,7 +811,17 @@ module mosaic_l1_cache_path #(
           if (flush_pending_c) begin
             state      <= S_FLUSH;
             flush_sent <= 1'b0;
-          end else if (cpu_req_valid_i && !hold_valid && !req_block_c) begin
+          end else if (cbo_offer_c) begin
+            // The operation is offered to the cache from S_CBO, once.
+            state <= S_CBO;
+          end else if (en_i && cpu_req_valid_i && !hold_valid && !req_block_c &&
+                       !cbo_req_c) begin
+            // With `en_i` low this wrapper is a wire and this FSM must not run a
+            // transaction: the response would be held as well as passed
+            // through, and the held copy would then refuse the next pass-through
+            // response. (That defect is exactly what the cache-off half of
+            // CASE=cache.integrated_path catches.) The one thing the FSM still
+            // serves with `en_i` low is a cache-block operation, above.
             // The classification is stable while `valid && !ready`, so the
             // branch taken here is the branch the boundary saw.
             if (cacheable_c) begin
@@ -697,6 +838,19 @@ module mosaic_l1_cache_path #(
               state     <= S_BWAIT;
             end
           end
+        end
+
+        S_CBO: begin
+          // `cbo_sent_q` is set by the handshake above, and `cbo_ack_q` when the
+          // cache reports the operation complete. The operation is not *over*
+          // until the width adapter has drained: a write-back or a cbo.zero
+          // block write is issued as beats through the memory service, and each
+          // beat needs its acknowledgement taken here. Leaving as soon as the
+          // cache says "done" stops accepting those acknowledgements after the
+          // first beat, so the block reaches memory only partly written and
+          // nothing reports an error -- the same defect the flush path documents
+          // for S_FLUSH, and the same fix.
+          if (cbo_ack_q && !bridge_mem_busy) state <= S_IDLE;
         end
 
         S_CWAIT: begin

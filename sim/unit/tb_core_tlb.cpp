@@ -21,8 +21,9 @@
 //      * a cancelled walk installs nothing;
 //      * a walk that spans a fence installs nothing (the late/stale response
 //        rule);
-//      * the walker's A/D update is what the re-installed entry carries, so a
-//        store is never served from an entry whose D is clear.
+//      * under Svade the walker's A/D rule is a fault, not an update: a store
+//        is never served from an entry whose D is clear, it walks, and the walk
+//        faults with cause 15 without touching the PTE.
 //
 //   2. **The SFENCE.VMA instruction**, through the core. A small M-mode setup
 //      programs `satp` (Sv39, a nonzero ASID) and enters S-mode; the S-mode
@@ -664,12 +665,15 @@ void RunDirected(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, MemoryModel* 
     }
   }
 
-  // ---- 8. the walker's A/D update is what the entry carries -----------------
+  // ---- 8. Svade: a store to an entry whose D is clear faults, and the walk
+  //         writes nothing; software then sets D and the store is legal --------
   {
     (*coverage)["ad-dirty"]++;
     bench.Fence(false, 0, false, 0);
-    // kL0[0x1A] has A=1, D=0. A load installs with D clear; a store must not be
-    // served from that entry -- it must walk so the walker sets D.
+    // kL0[0x1A] has A=1, D=0. A load installs with D clear. A store must not be
+    // served from that entry: it must walk, and under Svade the walk *faults*
+    // (cause 15) rather than setting D, leaving the PTE untouched. That is the
+    // whole difference from the Svadu scheme this case used to pin.
     const uint64_t va = Va(0x1A);
     const TlbObs l = bench.Request(va, kKindLoad, kPrivS, kSatpSv39, RootPpn(), 0, false, false);
     if (l.fault || l.pa != kPageA) Fail("directed/ad-dirty", "setup load failed");
@@ -678,28 +682,32 @@ void RunDirected(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, MemoryModel* 
     if ((pte & 0x40) == 0 || (pte & 0x80) != 0) {
       Fail("directed/ad-dirty", "setup PTE is not A=1,D=0");
     }
-    // A store must miss (D clear), walk, and set D.
+    const uint64_t pte_before = pte;
     const uint64_t r0 = bench.pte_reads();
     const TlbObs s = bench.Request(va, kKindStore, kPrivS, kSatpSv39, RootPpn(), 0, false, false);
     (*comparisons)++;
-    if (s.fault || s.pa != kPageA || (bench.pte_reads() - r0) < 3) {
-      reporter->Mismatch("directed/ad-dirty", "a store walk (D clear)",
-                         Dec(bench.pte_reads() - r0) + " PTE reads");
-      Fail("directed/ad-dirty", "a store was served from an entry whose D was clear");
+    if (!s.fault || s.cause != 15 || (bench.pte_reads() - r0) < 3) {
+      reporter->Mismatch("directed/ad-dirty", "a store walk that faults with cause 15",
+                         "fault=" + Dec(s.fault) + " cause=" + Dec(s.cause) +
+                             " reads=" + Dec(bench.pte_reads() - r0));
+      Fail("directed/ad-dirty", "a store to a D-clear page did not fault under Svade");
     }
     MemRead8(mem, kL0 + 8ull * 0x1A, &pte);
-    if ((pte & 0x80) == 0) {
-      reporter->Mismatch("directed/ad-dirty", "the PTE's D set by the store", "D clear");
-      Fail("directed/ad-dirty", "the store did not mark the page dirty");
+    if (pte != pte_before) {
+      reporter->Mismatch("directed/ad-dirty", "the PTE unchanged by the walk", U64(pte));
+      Fail("directed/ad-dirty", "the Svade walk wrote the PTE");
     }
-    // Now the entry is dirty and a second store hits.
+    // The supervisor's half of Svade: set D in the page table, invalidate, and
+    // the store then walks to a legal translation.
+    SetLeaf(mem, kL0, 0x1A, kPageA, false, true, true);
+    bench.Fence(true, va, false, 0);
     const uint64_t r1 = bench.pte_reads();
     const TlbObs s2 = bench.Request(va, kKindStore, kPrivS, kSatpSv39, RootPpn(), 0, false, false);
     (*comparisons)++;
-    if (s2.fault || bench.pte_reads() != r1) {
-      reporter->Mismatch("directed/ad-dirty", "a hit on the now-dirty entry",
-                         Dec(bench.pte_reads() - r1) + " PTE reads");
-      Fail("directed/ad-dirty", "a store re-walked an entry the walker had made dirty");
+    if (s2.fault || s2.pa != kPageA || (bench.pte_reads() - r1) < 3) {
+      reporter->Mismatch("directed/ad-dirty", "a legal store after D was set",
+                         "fault=" + Dec(s2.fault) + " pa=" + U64(s2.pa));
+      Fail("directed/ad-dirty", "a store did not succeed after software set D");
     }
   }
 

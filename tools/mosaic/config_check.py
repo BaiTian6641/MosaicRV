@@ -106,6 +106,11 @@ CSR_ROLES = frozenset((
     "pmp-address",         # pmpaddr0..pmpaddr15
     "vector-state",        # vstart, vxsat, vxrm, vcsr, vl, vtype, vlenb
     "fp-state",            # fflags, frm, fcsr (work package I-050)
+    "timer-compare",       # stimecmp (Sstc)
+    "hpm-counter",         # mhpmcounter3..7, the writable backing of the
+                           # hpmcounter read-only shadows
+    "counter-event",       # mhpmevent3..7 (Sscofpmf OF/MINH/SINH/UINH)
+    "counter-overflow",    # scountovf (Sscofpmf)
 ))
 
 

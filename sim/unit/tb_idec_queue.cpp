@@ -70,10 +70,10 @@ static_assert(Ctl::Words == 10,
               "mosaic_pkg::decode_ctl_t width changed; update the top-word "
               "mask in RandomCtl()");
 
-// decode_ctl_t is 302 bits (verified from the generated header); bits 302..319
+// decode_ctl_t is 309 bits (verified from the generated header); bits 309..319
 // of the top 32-bit word do not exist, so they are kept zero on both the driven
 // and the read-back value.
-constexpr uint32_t kCtlTopMask = 0x3FFFu;
+constexpr uint32_t kCtlTopMask = 0x1FFFFFu;
 
 Ctl RandomCtl(mosaic::Rng& rng) {
   Ctl v;

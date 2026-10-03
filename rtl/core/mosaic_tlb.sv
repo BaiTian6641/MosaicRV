@@ -29,22 +29,30 @@
 //     a hit must still decide *this* access's permission, and it does so with
 //     the shared `mosaic_pkg::leaf_perm_ok`, so a cached permission result
 //     cannot drift from a walked one.
-//   * `a`, `d` = the leaf's A and D bits as the walk left them. They are not
-//     decoration: a *store* must not be served from an entry whose cached D is
-//     clear, because the hardware-update scheme this profile uses (I-045's
-//     compare-and-set, kept here unchanged) sets D in the page table at walk
-//     time. A store that hit such an entry would leave the PTE's D bit unset
-//     and the page would never be marked dirty -- so such a store misses,
-//     walks, and the walker's update is what the re-installed entry carries.
+//   * `a`, `d` = the leaf's A and D bits as the walk left them. Under Svade the
+//     walk faults rather than updating, so an *installed* entry always has A=1
+//     and, for a store, D=1 -- but a load can install an entry whose D is 0, and
+//     a *later store* to that page must not be served from it: Svade requires
+//     the store to walk and fault on the clear D. So the check stays: a store
+//     whose cached D is clear misses, walks, and faults with cause 15.
+//   * `pbmt` = the leaf's Svpbmt field (bits 62:61). It is part of the
+//     translation, not of the permission decision: two aliases of one page with
+//     different PBMT values must not share an entry, so it is cached and
+//     returned with the hit. The memory path consumes it.
 //
 // ---------------------------------------------------------------- invalidation
 //
 // Two sources, and neither is "a plain memory fence":
 //
-//   1. `sfence_valid_i` -- one pulse per executed SFENCE.VMA, with the rs1
-//      address (`sfence_va_i`/`sfence_has_va_i`) and the rs2 ASID
-//      (`sfence_asid_i`/`sfence_has_asid_i`). The four forms and what each
-//      invalidates here are the specification's own (priv v1.12 §4.2.1):
+//   1. `sfence_valid_i` -- one pulse per executed SFENCE.VMA *or* SINVAL.VMA,
+//      with the rs1 address (`sfence_va_i`/`sfence_has_va_i`) and the rs2 ASID
+//      (`sfence_asid_i`/`sfence_has_asid_i`). A SINVAL.VMA invalidates exactly
+//      what an SFENCE.VMA with the same rs1/rs2 would invalidate (Svinval:
+//      "The SINVAL.VMA instruction invalidates any address-translation cache
+//      entries that an SFENCE.VMA instruction with the same values of rs1 and
+//      rs2 would invalidate"), so it drives the same port; the core is what
+//      distinguishes the two for legality and ordering. The four forms and what
+//      each invalidates here are the specification's own (priv v1.12 §4.2.1):
 //
 //        rs1=x0, rs2=x0   all address spaces, all addresses, globals included
 //        rs1=x0, rs2!=x0  the address space of rs2, globals *excluded*
@@ -172,6 +180,11 @@ module mosaic_tlb (
     output logic [63:0] xl_tval_o,
     output logic [3:0]  xl_perms_o,
     output logic [2:0]  xl_attr_o,
+    // Svpbmt: the leaf's PBMT value (bits 62:61) of a successful translation,
+    // 0 for Bare/M and for a fault. It travels with the translation and is
+    // cached with it, because two aliases of one page with different memory
+    // types are different translations.
+    output logic [1:0]  xl_pbmt_o,
     output logic        xl_bare_o,
 
     // --------------------------------------------------------- SFENCE.VMA
@@ -204,6 +217,16 @@ module mosaic_tlb (
     // ------------------------------------------------------------- observability
     output logic        o_busy,
     output logic        o_hit,          // the presented request is a cache hit
+    // The translated physical address the presented request *would* hit at,
+    // combinationally, valid in the same cycle `o_hit` is high. It lets a
+    // fetch-side stage consult the cache without paying the request handshake's
+    // latency on the common (hit) path: the request port is driven with the PC
+    // under translation, `o_hit`/`o_hit_pa` are the answer, and only a miss
+    // enters the state machine. The data path does not use it and is unchanged.
+    output logic [63:0] o_hit_pa,
+    // The PBMT of the translation the combinational probe would hit at. Valid
+    // in the same cycle `o_hit` is high, for the same reason `o_hit_pa` is.
+    output logic [1:0]  o_hit_pbmt,
     output logic [31:0] o_hit_ctr,
     output logic [31:0] o_miss_ctr,
     output logic [31:0] o_perm_fault_ctr,
@@ -218,7 +241,7 @@ module mosaic_tlb (
     output logic [31:0] o_walk_ctr,
     output logic [31:0] o_leaf_ctr,
     output logic [31:0] o_fault_ctr,
-    output logic [31:0] o_ad_ctr,
+    output logic [31:0] o_ad_fault_ctr,
     output logic [31:0] o_walk_cancel_ctr
 );
 
@@ -263,6 +286,7 @@ module mosaic_tlb (
   logic [3:0]             ent_perms_q [0:TLB_ENTRIES-1];
   logic [TLB_ENTRIES-1:0] ent_a_q;
   logic [TLB_ENTRIES-1:0] ent_d_q;
+  logic [1:0]             ent_pbmt_q  [0:TLB_ENTRIES-1];
 
   // Per-set replacement bit: which way to replace when both are valid and
   // neither matches.
@@ -291,6 +315,7 @@ module mosaic_tlb (
   logic [63:0] rsp_tval_q;
   logic [3:0]  rsp_perms_q;
   logic [2:0]  rsp_attr_q;
+  logic [1:0]  rsp_pbmt_q;
   logic        rsp_bare_q;
 
   // ---------------------------------------------------------------- counters
@@ -308,9 +333,10 @@ module mosaic_tlb (
   logic [63:0] ptw_xl_tval;
   logic [3:0]  ptw_xl_perms;
   logic [2:0]  ptw_xl_attr;
+  logic [1:0]  ptw_xl_pbmt;
   logic        ptw_xl_bare;
   logic        ptw_xl_cancel;
-  logic [31:0] ptw_walk_ctr, ptw_leaf_ctr, ptw_fault_ctr, ptw_ad_ctr;
+  logic [31:0] ptw_walk_ctr, ptw_leaf_ctr, ptw_fault_ctr, ptw_ad_fault_ctr;
   logic [31:0] ptw_cancel_ctr;
 
   // ==========================================================================
@@ -389,6 +415,7 @@ module mosaic_tlb (
   logic        hit_way_c;
   logic [63:0] hit_pa_c;
   logic [3:0]  hit_perms_c;
+  logic [1:0]  hit_pbmt_c;
   logic [3:0]  page_cause_req_c;
 
   assign bypass_c = (xl_satp_mode_i != SATP_MODE_SV39) || (xl_priv_i == PRIV_M);
@@ -428,6 +455,7 @@ module mosaic_tlb (
   assign hit_way_c   = use0_c ? 1'b0 : 1'b1;
   assign hit_pa_c    = {8'd0, ent_ppn_q[hit_way_c ? idx1_c : idx0_c], xl_va_i[11:0]};
   assign hit_perms_c = ent_perms_q[hit_way_c ? idx1_c : idx0_c];
+  assign hit_pbmt_c  = ent_pbmt_q[hit_way_c ? idx1_c : idx0_c];
 
   always_comb begin : page_cause
     case (xl_kind_i)
@@ -438,6 +466,9 @@ module mosaic_tlb (
   end
 
   assign o_hit = hit_c;
+  // The combinational probe address, valid exactly when `o_hit` is high.
+  assign o_hit_pa = hit_pa_c;
+  assign o_hit_pbmt = hit_pbmt_c;
 
   // ==========================================================================
   // The install decision
@@ -513,6 +544,7 @@ module mosaic_tlb (
       .xl_tval_o       (ptw_xl_tval),
       .xl_perms_o      (ptw_xl_perms),
       .xl_attr_o       (ptw_xl_attr),
+      .xl_pbmt_o       (ptw_xl_pbmt),
       .xl_bare_o       (ptw_xl_bare),
       .pte_req_valid_o (pte_req_valid_o),
       .pte_req_ready_i (pte_req_ready_i),
@@ -529,8 +561,7 @@ module mosaic_tlb (
       .o_bare_ctr      (),
       .o_leaf_ctr      (ptw_leaf_ctr),
       .o_fault_ctr     (ptw_fault_ctr),
-      .o_ad_upd_ctr    (ptw_ad_ctr),
-      .o_retry_ctr     (),
+      .o_ad_fault_ctr  (ptw_ad_fault_ctr),
       .o_cancel_ctr    (ptw_cancel_ctr),
       .o_last_fault_cause (),
       .o_last_fault_tval  ()
@@ -548,6 +579,7 @@ module mosaic_tlb (
   assign xl_tval_o      = rsp_tval_q;
   assign xl_perms_o     = rsp_perms_q;
   assign xl_attr_o      = rsp_attr_q;
+  assign xl_pbmt_o      = rsp_pbmt_q;
   assign xl_bare_o      = rsp_bare_q;
 
   assign o_busy           = (state_q != ST_IDLE);
@@ -564,7 +596,7 @@ module mosaic_tlb (
   assign o_walk_ctr       = ptw_walk_ctr;
   assign o_leaf_ctr       = ptw_leaf_ctr;
   assign o_fault_ctr      = ptw_fault_ctr;
-  assign o_ad_ctr         = ptw_ad_ctr;
+  assign o_ad_fault_ctr   = ptw_ad_fault_ctr;
   assign o_walk_cancel_ctr = ptw_cancel_ctr;
 
   // ==========================================================================
@@ -584,6 +616,7 @@ module mosaic_tlb (
         ent_vpn_q[i]   <= 27'd0;
         ent_ppn_q[i]   <= 44'd0;
         ent_perms_q[i] <= 4'd0;
+        ent_pbmt_q[i]  <= 2'd0;
       end
       va_q        <= 64'd0;
       kind_q      <= KIND_LOAD;
@@ -602,6 +635,7 @@ module mosaic_tlb (
       rsp_tval_q  <= 64'd0;
       rsp_perms_q <= 4'd0;
       rsp_attr_q  <= 3'd0;
+      rsp_pbmt_q  <= 2'd0;
       rsp_bare_q  <= 1'b0;
       hit_ctr_q        <= 32'd0;
       miss_ctr_q       <= 32'd0;
@@ -648,6 +682,7 @@ module mosaic_tlb (
         ent_perms_q[inst_idx_c] <= ptw_xl_perms;
         ent_a_q[inst_idx_c]     <= ptw_xl_attr[1];
         ent_d_q[inst_idx_c]     <= ptw_xl_attr[0];
+        ent_pbmt_q[inst_idx_c]  <= ptw_xl_pbmt;
         install_ctr_q <= install_ctr_q + 32'd1;
       end else if (walk_rsp_take_c && !ptw_xl_fault && !ptw_xl_bare &&
                    !bypass_q) begin
@@ -677,6 +712,7 @@ module mosaic_tlb (
               rsp_tval_q  <= xl_va_i;
               rsp_perms_q <= hit_perms_c;
               rsp_attr_q  <= 3'd0;
+              rsp_pbmt_q  <= hit_pbmt_c;
               rsp_bare_q  <= 1'b0;
               rsp_valid_q <= 1'b1;
               hit_ctr_q   <= hit_ctr_q + 32'd1;
@@ -690,6 +726,7 @@ module mosaic_tlb (
               rsp_tval_q  <= xl_va_i;
               rsp_perms_q <= 4'd0;
               rsp_attr_q  <= 3'd0;
+              rsp_pbmt_q  <= 2'd0;
               rsp_bare_q  <= 1'b0;
               rsp_valid_q <= 1'b1;
               perm_fault_ctr_q <= perm_fault_ctr_q + 32'd1;
@@ -726,6 +763,7 @@ module mosaic_tlb (
             rsp_tval_q  <= ptw_xl_tval;
             rsp_perms_q <= ptw_xl_perms;
             rsp_attr_q  <= ptw_xl_attr;
+            rsp_pbmt_q  <= ptw_xl_pbmt;
             rsp_bare_q  <= ptw_xl_bare;
             rsp_valid_q <= 1'b1;
             state_q     <= ST_DONE;

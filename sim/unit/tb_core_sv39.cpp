@@ -28,12 +28,15 @@
 //
 // ---------------------------------------------------------------- the A/D policy
 //
-// The implementation takes the hardware-update scheme, not Svade: a leaf with
-// A=0 is updated (A set), and a leaf written by a store with D=0 is updated (A
-// and D set), each by a compare-and-set PTE write. The case checks the update
-// happened, that the update set only the bits the spec names (D only for a
-// store), that a leaf needing no update issues no write, and that a cancelled
-// walk leaves no update behind.
+// This profile implements **Svade** (RVA23S64 mandatory; Svadu is not claimed):
+// "when a virtual page is accessed and the A bit is clear, or is written and the
+// D bit is clear, a page-fault exception is raised" (Priv "Page-Table Entries",
+// norm:Svade_access_ad_bit_clear), and translation step 9's Svade arm says
+// "stop and raise a page-fault exception corresponding to the original access
+// type". The walk therefore updates nothing and issues no PTE write at all; the
+// case checks the fault, the cause, and that no write was ever offered. The
+// hardware-update scheme the earlier I-045 case recorded has been removed, and
+// this case was re-pinned deliberately.
 //
 // ---------------------------------------------------------------- not covered
 //
@@ -163,8 +166,7 @@ struct WalkResult {
   uint64_t pa = 0;
   uint64_t tval = 0;
   uint8_t perms = 0;          // {x, w, r, u}
-  bool ad_update = false;     // the PTE must have been updated
-  bool ad_dirty = false;      // ... with D set, not only A
+  bool ad_fault = false;      // Svade: the A/D rule must have faulted
   int pte_reads = 0;
 };
 
@@ -220,7 +222,21 @@ WalkResult ModelWalk(MemoryModel* mem, uint64_t va, int kind, int priv,
     const bool acc = (pte & 0x40) != 0;
     const bool dirty = (pte & 0x80) != 0;
     const uint64_t pte_ppn = (pte >> 10) & ((UINT64_C(1) << 44) - 1);
-    if (!v || (wr && !rd) || ((pte >> 54) != 0)) {
+    // The reserved-encoding test is now extension-aware: with Svpbmt and Svnapot
+    // implemented, bit 63 is the NAPOT N bit and bits 62:61 are the PBMT field on
+    // a *leaf*; on a non-leaf they all stay reserved. Bits 60:54 are reserved in
+    // both cases, and a leaf's PBMT value 3 or a reserved NAPOT encoding faults.
+    const bool leaf = rd || ex;
+    const unsigned pbmt = static_cast<unsigned>((pte >> 61) & 3);
+    const bool nbit = ((pte >> 63) & 1) != 0;
+    bool reserved;
+    if (leaf) {
+      const bool napot_ok = (i == 0) && ((pte_ppn & 0xF) == 0x8);
+      reserved = ((pte >> 54) & 0x7F) != 0 || pbmt == 3 || (nbit && !napot_ok);
+    } else {
+      reserved = (pte >> 54) != 0;
+    }
+    if (!v || (wr && !rd) || reserved) {
       r.fault = true;
       r.cause = PageCause(kind);
       return r;
@@ -247,9 +263,13 @@ WalkResult ModelWalk(MemoryModel* mem, uint64_t va, int kind, int priv,
         r.cause = PageCause(kind);
         return r;
       }
+      // Svade: A=0, or a store with D=0, is a page fault. The walk writes
+      // nothing, so there is no update to model.
       if (!acc || (kind == kKindStore && !dirty)) {
-        r.ad_update = true;
-        r.ad_dirty = (kind == kKindStore);
+        r.fault = true;
+        r.cause = PageCause(kind);
+        r.ad_fault = true;
+        return r;
       }
       uint64_t ppn_eff;
       if (i == 0) {
@@ -443,7 +463,7 @@ void BuildTables(MemoryModel* mem) {
   put(kRoot, 6, Pte((Pp(kRamBase) | 1), true, true, true, true, false, false, true, true));  // misaligned
   put(kRoot, 7, Pte(Pp(kRamBase), true, true, true, true, false, false, false, false));      // A=0
   put(kRoot, 8, Pte(Pp(kRamBase), true, true, true, true, false, false, true, true) |
-                  (UINT64_C(1) << 63));                                                      // reserved bit
+                  (UINT64_C(1) << 60));                                                      // reserved bit 60
   put(kRoot, 9, Pte(Pp(kRamBase), true, false, false, true, false, false, true, true));      // X-only
   // Level 1.
   put(kL1, 1, PteNonleaf(kL0));
@@ -472,8 +492,10 @@ void BuildTables(MemoryModel* mem) {
   put(kL0, 9, Pte(Pp(kPageA), true, true, false, false, false, false, true, true));    // no X
   put(kL0, 10, PteNonleaf(kL0));                                                      // non-leaf at last level
   put(kL0, 11, Pte(Pp(kPageB), true, true, true, true, false, false, false, false));   // A=0 (cancel)
+  // Bit 62 is no longer a reserved bit: with Svpbmt implemented it is PBMT[1].
+  // The "reserved bits are reserved" rule now names bit 60 (60:54).
   put(kL0, 12, Pte(Pp(kPageA), true, true, true, true, false, false, true, true) |
-                   (UINT64_C(1) << 62));                                              // reserved bit
+                   (UINT64_C(1) << 60));                                              // reserved bit 60
   put(kL0, 13, Pte(Pp(kPageA), true, true, true, true, false, false, true, true));     // plain
   put(kL0, 14, Pte(Pp(kPageA), true, true, true, true, false, false, false, false));    // A=0 (fetch)
   // The last-level non-leaf target.
@@ -496,8 +518,7 @@ struct Scenario {
   bool exp_ok = true;
   uint64_t exp_pa = 0;
   int exp_cause = 0;
-  bool exp_ad_update = false;
-  bool exp_ad_dirty = false;
+  bool exp_ad_fault = false;
   bool exp_no_pte_read = false;
 };
 
@@ -561,7 +582,7 @@ std::vector<Scenario> BuildScenarios() {
   }
   {
     Scenario s; s.key = "reserved-bit";
-    s.rule = "a bit reserved for future standard use (63:54) set -> page fault";
+    s.rule = "a bit reserved for future standard use (60:54; 63/62:61 are Svnapot/Svpbmt) set -> page fault";
     s.va = Va(1, 1, 12); s.exp_ok = false; s.exp_cause = kExcLoadPage; add(s);
   }
   {
@@ -652,34 +673,33 @@ std::vector<Scenario> BuildScenarios() {
   }
   {
     Scenario s; s.key = "ad-set-a";
-    s.rule = "a leaf with A=0 is updated with A=1 (not D) by a load";
-    s.va = Va(1, 1, 4); s.kind = kKindLoad; s.exp_ok = true; s.exp_pa = kPageA;
-    s.exp_ad_update = true; s.exp_ad_dirty = false; add(s);
+    s.rule = "Svade: a load of an A=0 leaf is a page fault, not an update";
+    s.va = Va(1, 1, 4); s.kind = kKindLoad; s.exp_ok = false;
+    s.exp_cause = kExcLoadPage; s.exp_ad_fault = true; add(s);
   }
   {
     Scenario s; s.key = "ad-set-d";
-    s.rule = "a leaf with D=0 written by a store is updated with A=1 and D=1";
-    s.va = Va(1, 1, 5); s.kind = kKindStore; s.exp_ok = true; s.exp_pa = kPageA;
-    s.exp_ad_update = true; s.exp_ad_dirty = true; add(s);
+    s.rule = "Svade: a store to an A=1 D=0 leaf is a page fault, not an update";
+    s.va = Va(1, 1, 5); s.kind = kKindStore; s.exp_ok = false;
+    s.exp_cause = kExcStorePage; s.exp_ad_fault = true; add(s);
   }
   {
     Scenario s; s.key = "ad-set-a-fetch";
-    s.rule = "a fetch with A=0 sets A and never D";
-    s.va = Va(1, 1, 14); s.kind = kKindFetch; s.exp_ok = true; s.exp_pa = kPageA;
-    s.exp_ad_update = true; s.exp_ad_dirty = false; add(s);
+    s.rule = "Svade: a fetch of an A=0 leaf is an instruction page fault";
+    s.va = Va(1, 1, 14); s.kind = kKindFetch; s.exp_ok = false;
+    s.exp_cause = kExcInsnPage; s.exp_ad_fault = true; add(s);
   }
   {
     Scenario s; s.key = "ad-noop";
-    s.rule = "a leaf with A=1 (and D=1) needs no update and no PTE write";
-    s.va = Va(1, 1, 13); s.exp_ok = true; s.exp_pa = kPageA; s.exp_ad_update = false;
+    s.rule = "Svade: a leaf with A=1 (and D=1) is legal and no PTE write happens";
+    s.va = Va(1, 1, 13); s.exp_ok = true; s.exp_pa = kPageA; s.exp_ad_fault = false;
     add(s);
   }
   {
     Scenario s; s.key = "ad-super-a";
-    s.rule = "a superpage leaf with A=0 is updated in place";
-    s.va = Va(1, 14, 0, 0x40); s.exp_ok = true;
-    s.exp_pa = kRamBase + 0x40; s.exp_ad_update = true;
-    s.exp_ad_dirty = false; add(s);
+    s.rule = "Svade: a superpage leaf with A=0 is a page fault";
+    s.va = Va(1, 14, 0, 0x40); s.exp_ok = false;
+    s.exp_cause = kExcLoadPage; s.exp_ad_fault = true; add(s);
   }
   {
     Scenario s; s.key = "bare";
@@ -722,14 +742,12 @@ void RunDirected(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, MemoryModel* 
     if (model.fault != !s.exp_ok ||
         (s.exp_ok && model.pa != s.exp_pa) ||
         (!s.exp_ok && model.cause != s.exp_cause) ||
-        model.ad_update != s.exp_ad_update ||
-        model.ad_dirty != s.exp_ad_dirty) {
+        model.ad_fault != s.exp_ad_fault) {
       Fail("directed/" + s.key,
            "the model says fault=" + Dec(model.fault) + " pa=" + U64(model.pa) +
-               " cause=" + Dec(model.cause) + " ad=" + Dec(model.ad_update) +
-               " dirty=" + Dec(model.ad_dirty) + ", the rule says ok=" +
-               Dec(s.exp_ok) + " pa=" + U64(s.exp_pa) + " cause=" + Dec(s.exp_cause) +
-               " ad=" + Dec(s.exp_ad_update) + " dirty=" + Dec(s.exp_ad_dirty));
+               " cause=" + Dec(model.cause) + " ad_fault=" + Dec(model.ad_fault) +
+               ", the rule says ok=" + Dec(s.exp_ok) + " pa=" + U64(s.exp_pa) +
+               " cause=" + Dec(s.exp_cause) + " ad_fault=" + Dec(s.exp_ad_fault));
     }
     // The PTE the walk will read, before it runs, so the A/D check is a
     // before/after comparison of the same word.
@@ -801,31 +819,20 @@ void RunDirected(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, MemoryModel* 
       Fail("directed/" + s.key, "permission metadata disagrees with the leaf");
     }
 
-    // The A/D policy, checked against the table itself.
+    // Svade: the walk must not have written the PTE, and the table word must be
+    // byte-identical before and after. `writes_before`/`pte_before` are the
+    // before/after witnesses of the same word.
     if (leaf_addr != 0 && s.mode == kSatpSv39) {
+      if (bench.pte_writes() != writes_before) {
+        reporter->Mismatch("directed/" + s.key, "no PTE write under Svade", "a write");
+        Fail("directed/" + s.key, "the Svade walker wrote a PTE");
+      }
       uint64_t pte_after = 0;
       MemRead8(mem, leaf_addr, &pte_after);
-      const bool wrote = bench.pte_writes() != writes_before;
-      if (s.exp_ad_update) {
-        if (!wrote) {
-          reporter->Mismatch("directed/" + s.key, "an A/D PTE write", "no write");
-          Fail("directed/" + s.key, "no A/D update was written");
-        }
-        if ((pte_after & 0x40) == 0) {
-          reporter->Mismatch("directed/" + s.key, "A set", "A clear");
-          Fail("directed/" + s.key, "A was not set");
-        }
-        if (s.exp_ad_dirty && (pte_after & 0x80) == 0) {
-          reporter->Mismatch("directed/" + s.key, "D set", "D clear");
-          Fail("directed/" + s.key, "D was not set for a store");
-        }
-        if (!s.exp_ad_dirty && (pte_after & 0x80) != (pte_before & 0x80)) {
-          reporter->Mismatch("directed/" + s.key, "D unchanged", "D changed");
-          Fail("directed/" + s.key, "D was changed by a non-store");
-        }
-      } else if (wrote) {
-        reporter->Mismatch("directed/" + s.key, "no A/D write", "a write happened");
-        Fail("directed/" + s.key, "an unnecessary A/D write was issued");
+      if (pte_after != pte_before) {
+        reporter->Mismatch("directed/" + s.key, "the PTE unchanged under Svade",
+                           U64(pte_after));
+        Fail("directed/" + s.key, "the Svade walker changed the PTE");
       }
     }
     if (Debug()) {
@@ -885,7 +892,8 @@ void RunDirected(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, MemoryModel* 
   if (dut->o_ptw_walk_ctr_o == 0) Fail("directed", "no walk was counted");
   if (dut->o_ptw_leaf_ctr_o == 0) Fail("directed", "no leaf was reached");
   if (dut->o_ptw_fault_ctr_o == 0) Fail("directed", "no fault was counted");
-  if (dut->o_ptw_ad_ctr_o == 0) Fail("directed", "no A/D update was counted");
+  if (dut->o_ptw_ad_ctr_o == 0) Fail("directed", "no Svade A/D fault was counted");
+  if (bench.pte_writes() != 0) Fail("directed", "a PTE write happened under Svade");
 }
 
 // ============================================================================

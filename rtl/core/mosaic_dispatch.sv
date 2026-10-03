@@ -471,6 +471,7 @@ module mosaic_dispatch #(
     output logic                        sys_ins_is_sret,
     output logic                        sys_ins_is_wfi,
     output logic                        sys_ins_is_fetch_fault,
+    output logic [3:0]                  sys_ins_fetch_cause,
     // FENCE and FENCE.I are the other two macros the system unit resolves; they
     // carry no operand the core uses (the ISA defines fence's fields as
     // ordering hints this profile does not interpret) so the two class bits are
@@ -483,6 +484,9 @@ module mosaic_dispatch #(
     output logic                        sys_ins_is_sfence_vma,
     output logic                        sys_ins_sfence_has_va,
     output logic                        sys_ins_sfence_has_asid,
+    output logic                        sys_ins_is_sinval_vma,
+    output logic                        sys_ins_is_sfence_w_inval,
+    output logic                        sys_ins_is_sfence_inval_ir,
     // V (I-059): a vector macro leaves through this same port, because it is
     // resolved at the same boundary -- the ROB head -- for the same reason a CSR
     // instruction is: its configuration (vtype/vl) must be the one left by every
@@ -684,6 +688,10 @@ module mosaic_dispatch #(
     // A fetch the PMP unit refused (I-044): a system instruction whose whole
     // effect is an instruction access fault at its own PC.
     logic                    sys_fetch_fault;
+    // The cause that fault takes, carried from the decode word so the system
+    // unit raises the cause the faulting fetch was found with (1 for a PMP or
+    // implicit-PTE access fault, 12 for an instruction page fault).
+    logic [3:0]              sys_fetch_cause;
     // FENCE / FENCE.I are resolved by the system unit too (I-037); the class
     // bits are all the payload the core reads, because this profile treats the
     // fm/pred/succ fields conservatively and ignores them.
@@ -692,6 +700,14 @@ module mosaic_dispatch #(
     logic                    sys_sfence_vma;
     logic                    sys_sfence_has_va;
     logic                    sys_sfence_has_asid;
+    // Svinval (I-092 M44): the three instructions. SINVAL.VMA carries the same
+    // rs1/rs2 operands as SFENCE.VMA and shares `sys_sfence_has_va`/
+    // `sys_sfence_has_asid`; the two ordering instructions are no-ops whose
+    // only payload is their identity (their legality differs from SFENCE.VMA's
+    // under mstatus.TVM).
+    logic                    sys_sinval_vma;
+    logic                    sys_sfence_w_inval;
+    logic                    sys_sfence_inval_ir;
     // V (I-059): the macro is a vector macro, and the reduced decode the core's
     // vector engine consumes.
     logic                    vec;
@@ -1465,11 +1481,15 @@ module mosaic_dispatch #(
     e0_new.sys_sret     = dec_ctl0.is_sret;
     e0_new.sys_wfi      = dec_ctl0.is_wfi;
     e0_new.sys_fetch_fault = dec_ctl0.is_fetch_fault;
+    e0_new.sys_fetch_cause = dec_ctl0.fetch_fault_cause;
     e0_new.sys_fence    = dec_ctl0.is_miscmem && !dec_ctl0.is_fence_i;
     e0_new.sys_fence_i  = dec_ctl0.is_fence_i;
     e0_new.sys_sfence_vma     = dec_ctl0.is_sfence_vma;
     e0_new.sys_sfence_has_va  = dec_ctl0.sfence_has_va;
     e0_new.sys_sfence_has_asid = dec_ctl0.sfence_has_asid;
+    e0_new.sys_sinval_vma     = dec_ctl0.is_sinval_vma;
+    e0_new.sys_sfence_w_inval = dec_ctl0.is_sfence_w_inval;
+    e0_new.sys_sfence_inval_ir = dec_ctl0.is_sfence_inval_ir;
     // V (I-059). The reduced decode, assembled once here from the control word
     // the front end produced, so the engine does not re-decode.
     e0_new.vec     = dec_ctl0.is_vec;
@@ -1537,11 +1557,15 @@ module mosaic_dispatch #(
     e1_new.sys_sret       = 1'b0;
     e1_new.sys_wfi        = 1'b0;
     e1_new.sys_fetch_fault = 1'b0;
+    e1_new.sys_fetch_cause = 4'd0;
     e1_new.sys_fence      = 1'b0;
     e1_new.sys_fence_i    = 1'b0;
     e1_new.sys_sfence_vma     = 1'b0;
     e1_new.sys_sfence_has_va  = 1'b0;
     e1_new.sys_sfence_has_asid = 1'b0;
+    e1_new.sys_sinval_vma     = 1'b0;
+    e1_new.sys_sfence_w_inval = 1'b0;
+    e1_new.sys_sfence_inval_ir = 1'b0;
     e1_new.vec            = 1'b0;
     e1_new.vec_pay        = {DSP_VEC_W{1'b0}};
   end
@@ -1899,7 +1923,8 @@ module mosaic_dispatch #(
   assign sys_src2_val   = head.s2_const ? head.s2_cval
                           : (head.s2_x0 ? {DSP_XLEN{1'b0}} : s2_val_sel);
   assign sys_ins_offer  = head_valid && !recovering && head_is_sys &&
-                          s1_val_ready && (s2_val_ready || !head.sys_sfence_vma);
+                          s1_val_ready && (s2_val_ready ||
+                                           !(head.sys_sfence_vma || head.sys_sinval_vma));
   assign sys_ins_valid  = sys_ins_offer;
   assign head_fire      = ins_ok_cluster || (mem_ins_offer && mem_ins_ready) ||
                           (sys_ins_offer && sys_ins_ready);
@@ -2049,11 +2074,15 @@ module mosaic_dispatch #(
     sys_ins_is_sret    = head.sys_sret;
     sys_ins_is_wfi     = head.sys_wfi;
     sys_ins_is_fetch_fault = head.sys_fetch_fault;
+    sys_ins_fetch_cause = head.sys_fetch_cause;
     sys_ins_is_fence   = head.sys_fence;
     sys_ins_is_fence_i = head.sys_fence_i;
     sys_ins_is_sfence_vma    = head.sys_sfence_vma;
     sys_ins_sfence_has_va    = head.sys_sfence_has_va;
     sys_ins_sfence_has_asid  = head.sys_sfence_has_asid;
+    sys_ins_is_sinval_vma    = head.sys_sinval_vma;
+    sys_ins_is_sfence_w_inval = head.sys_sfence_w_inval;
+    sys_ins_is_sfence_inval_ir = head.sys_sfence_inval_ir;
     sys_ins_src1_val   = sys_src1_val;
     sys_ins_src2_val   = sys_src2_val;
     sys_ins_is_vec     = head.vec;

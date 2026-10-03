@@ -335,7 +335,7 @@ module mosaic_cache_tb (
     .EPOCH_W        (1)
   ) u_l1_path (
     .clk (clk), .rst (rst),
-    .en_i (lp_en_i), .flush_i (lp_flush_i), .flush_done (lp_flush_done_o),
+    .en_i (lp_en_i), .cpu_req_pbmt_i (2'b00), .flush_i (lp_flush_i), .flush_done (lp_flush_done_o),
     .inv_valid_i (lp_inv_valid_i), .inv_pa_i (lp_inv_pa_i),
     .cpu_req_valid_i (lp_cpu_req_valid_i), .cpu_req_ready_o (lp_cpu_req_ready_o),
     .cpu_req_i (lp_cpu_req), .cpu_req_id_i (1'b0), .cpu_req_epoch_i (1'b0),
