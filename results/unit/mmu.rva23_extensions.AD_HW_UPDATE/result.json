@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "mmu.rva23_extensions",
+  "verdict": "FAIL",
+  "detail": "contract violated: svade/svade-load-a0: fault bit disagrees: Svade: an A=0 leaf raises a load page fault and is NOT updated",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 1,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T11:55:45Z",
+  "first_mismatch": "svade/svade-load-a0: expected fault=1, got fault=0 cause=0",
+  "failed_checks": ["no contract violation"]
+}

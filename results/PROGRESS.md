@@ -4355,3 +4355,40 @@ ladder is never checked against the RTL. Two different holes produce it — a ca
 package that never implemented it (Zicbom), and a capability whose correctly-credited package was
 delivered without doing all of it (Sv39, Zve64d). The coverage tool can only check that a named package is
 delivered.
+
+---
+
+## 2026-10-02 — Svade, Svpbmt and Svnapot delivered; Svinval deliberately not started
+
+**Svade is a removal, not an addition, and that is how it was done.** The machine implemented the **hardware
+A/D update** path (Svadu-style) and RVA23 mandates Svade, which requires an A/D update to **trap**. The
+implementation **removes** the compare-and-set step rather than disabling it — no `ST_AD_READ`/`ST_AD_WRITE`,
+`pte_req_we_o` tied to zero, the counter renamed from `o_ad_upd_ctr` to `o_ad_fault_ctr` and the retry counter
+gone — so the machine now does Svade and no longer does Svadu, which stays NOT_CLAIMED. **Two cases were
+re-pinned deliberately**, with the reason: `tlb.sfence_vma`'s ad-dirty scenario now walks and faults with
+cause 15 on a store to `D=0`, and the test sets D, fences, and stores again. That is a genuine status change
+and the correct treatment — unlike the stale-expectation deletions earlier today, where the encoding had not
+actually changed meaning. **The behaviour change is recorded in each profile's own `derived_notes`**, not
+only in this log.
+
+**Svpbmt answered the question I asked of it.** The PTE's bits 62:61 are the only source of the override;
+the platform's PMAs stay configured, and `PBMT=0` means "these PMAs decide". `NC` and `IO` both reach the L1
+data cache path as a per-transaction sideband and are bypassed — **and the lane stated the limitation
+plainly: IO's stronger ordering is not additionally applied to the serializer, only cacheability is.** The
+reserved value 3 faults on a leaf, a non-leaf with non-zero PBMT faults, and the TLB caches, returns and
+probes the attribute.
+
+**Svnapot** implements the N-bit rule with only the 64 KiB encoding legal (`pte.ppn[3:0] == 4'b1000`),
+everything else reserved and faulting — cross-checked against QEMU's accepted rule, which is the kind of
+second source that catches a plausible misreading of the encoding table.
+
+**Svinval was not started, and that is the right call rather than a gap in the work.** The lane confirmed the
+encodings and semantics from `riscv-opcodes` and the ratified Sail model first, saw that the instruction half
+was more than it had budget for, and **left nothing half-wired**. Its report also states exactly what *is*
+already true — the TLB's invalidate port keeps `SFENCE.VMA`'s four forms and its exactness, which is what
+Svinval's first clause requires — so the remaining work is the decoding, the legality, and the ordering
+window. That is now its own card, with the encodings the lane confirmed handed to it.
+
+Verified here: `sv39.walk_and_faults`, `tlb.sfence_vma` and `mmu.rva23_extensions` PASS from deleted build
+directories, and the controls (`AD_HW_UPDATE`, `PBMT_RESERVED_OK`, `NAPOT_ANY_PPN`) each exit 1 with a named
+first failure.

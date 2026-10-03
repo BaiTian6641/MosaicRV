@@ -54,7 +54,8 @@
     "csr/mode_m.json",
     "csr/mode_su.json",
     "csr/vector.json",
-    "csr/hypervisor.json"
+    "csr/hypervisor.json",
+    "csr/rva23_s.json"
   ],
   "memory_map_file": "memory/p3.json",
   "geometry_file": "geometry/p3.json",
@@ -73,6 +74,7 @@
     "Sha, Supm/Ssnpm PMLEN=0/7 and the two-stage guest VM obligations are RVA23S64 items tracked by I-092..I-098 and are NOT implied by this profile file; they remain unclaimed until their matrix rows pass.",
     "Sv48, CFI, Zvkng/Zvksg and the remaining S expansions stay NOT_CLAIMED unless separately selected and verified.",
     "The test protocol lives in RAM, not in the test_harness device region: HTIF, and therefore Spike, can only poll a tohost address that is real memory, and placing tohost in memory is the universal bare-metal convention. The test_harness region remains mapped for the harness to recognise, but TOHOST itself is an ordinary memory word the harness observes after the run.",
-    "Zicclsm (RVA23U64): misaligned loads and stores to main memory regions with both the cacheability and coherence PMAs are supported -- the endpoint performs them as one or two naturally aligned 8-byte beats, so a 64 B cache-block boundary is crossed by the split. A misaligned access to a non-cacheable/IO region, and a misaligned atomic, still raise the misaligned exception (causes 4/6) with stval/mtval = the access address. Case: lsu.misaligned_access (profile p1)."
+    "Zicclsm (RVA23U64): misaligned loads and stores to main memory regions with both the cacheability and coherence PMAs are supported -- the endpoint performs them as one or two naturally aligned 8-byte beats, so a 64 B cache-block boundary is crossed by the split. A misaligned access to a non-cacheable/IO region, and a misaligned atomic, still raise the misaligned exception (causes 4/6) with stval/mtval = the access address. Case: lsu.misaligned_access (profile p1).",
+    "Svade (I-093, RVA23S64 row M42): the Sv39 walker now implements the Svade A/D scheme. A leaf with A=0, or a store to a leaf with D=0, raises a page fault of the original access type, and the walk issues NO PTE write. This is a deliberate behaviour change on this profile: the I-045 walker implemented the Svadu hardware-update scheme (compare-and-set A/D write), and the cases that encoded it (`sv39.walk_and_faults`, `tlb.sfence_vma`) were re-pinned to Svade deliberately. Svadu remains NOT_CLAIMED. The hardware-update path was removed, not disabled."
   ]
 }

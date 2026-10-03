@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "mmu.rva23_extensions",
+  "verdict": "FAIL",
+  "detail": "contract violated: svinval/all: the invalidation form did not have SFENCE.VMA's effect",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 1,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T11:55:52Z",
+  "first_mismatch": "svinval/all: expected the entry is invalidated (a walk), got no walk happened",
+  "failed_checks": ["no contract violation"]
+}
