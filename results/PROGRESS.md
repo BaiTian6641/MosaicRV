@@ -3613,3 +3613,41 @@ being implied by "rename is configurable".
 The regression bar for a parameterisation is that width 2 does not move, and it did not: the five
 pre-existing rename cases and the core corpus cases keep **byte-identical counts** to the pre-change
 baseline, `run_rename_controls.py` still shows all 10 mutants failing, and `run_retire_controls.py` all 6.
+
+---
+
+## 2026-10-02 — Zicond complete in both directions, with the illegal half controlled
+
+The first pass proved `czero.eqz`/`czero.nez` execute. It did **not** prove their reserved neighbours still
+trap, which is the half the plan's §3.2.1 asks for ("正常、边界、reserved/非法判定") and the half that a
+new instruction is most likely to get wrong: a recognition written as "funct7 matches" rather than
+"funct7 matches **and** funct3 is 101 or 111" silently legalises six reserved encodings.
+
+**The RTL has the equality inside the predicate** (`mosaic_core.sv:3054-3057`):
+`zicond_legal_c = (opcode==OP_MUL_DIV) && (funct7==7'b0000111) && ((funct3==3'b101)||(funct3==3'b111))` —
+so a reserved funct3 leaves the predicate low, the base decoder's fully-illegal control word stands, and
+dispatch counts it illegal and stops the machine. The case now drives all six reserved funct3 values
+{0,1,2,3,4,6} and requires `stopped`, exactly one illegal, no commit and an empty ROB; the ten legal
+encodings are checked to retire with `o_illegal_o==0`.
+
+**The control that gives the rule teeth** is `MOSAIC_CORE_MUTANT_ZICOND_FUNCT3`, which drops the funct3
+test so a reserved funct3 executes as `czero.eqz`. It fails with the exact shape this was written to
+catch: *"czero.\* with reserved funct3 0 is refused as an illegal decode, not executed as a czero:
+illegal=0 (expected exactly 1)"*. An untested illegal-encoding rule is one refactor away from being
+untrue; it is no longer untested.
+
+| what I ran | observed |
+|---|---|
+| `rm -rf build/p0/unit/core.zicond_program && run_unit.py --profile p0 --case core.zicond_program` | **PASS**, `checks=298 cycles=33 retires=17 … reserved_phases=6 stopped=1` |
+| `tools/run_alu_controls.py --case core.zicond_program` | **both mutants** mutate the binary, exit 1 and name their check (`MOSAIC_ALU_MUTANT_6`, `MOSAIC_CORE_MUTANT_ZICOND_FUNCT3`) |
+
+**One more thing that came out of the widening, worth keeping.** The ALU op field grew from 4 bits to 5,
+which creates codes 18–31 that no producer assigns. Rather than leave that implicit, the ALU contract now
+states that the default arm returns zero and executes no operation, and `tb_alu.cpp` **drives 18..31 and
+requires exactly that** — so if someone later adds an operation to the field, the check fails and forces
+the decision instead of silently reusing a code. `alu.boundaries` grew from 67 to 81 hand-written
+invariants.
+
+Advertisable set unchanged: Zicond is still "not advertisable: waiting on I-093, V-086", and
+`decode.rv64im_reserved` still passes — the base decoder correctly treats `funct7=0x07` as reserved while
+the core's overlay recognises it as Zicond, which is the same layering AMO/FP/VEC already use.

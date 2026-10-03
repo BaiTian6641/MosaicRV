@@ -2,14 +2,14 @@
   "schema_version": 1,
   "case": "alu.boundaries",
   "verdict": "PASS",
-  "detail": "108560 ALU and 49536 branch stimulus vectors (59 hand-written invariants, seed 1); alu_ops=add=4895 sub=4738 sll=9855 slt=4767 sltu=4744 xor=4871 srl=10105 sra=10252 or=4732 and=4894 addw=4813 subw=4753 sllw=10288 srlw=10144 sraw=9986 passb=4723; branch_target=22816 compare=23200 chain=3520",
+  "detail": "109360 ALU and 49536 branch stimulus vectors (81 hand-written invariants, seed 1); alu_ops=add=4117 sub=4314 sll=9473 slt=4283 sltu=4347 xor=4311 srl=9607 sra=9642 or=4299 and=4291 addw=4400 subw=4364 sllw=9758 srlw=9799 sraw=9510 passb=4280 czero.eqz=4307 czero.nez=4258; branch_target=22816 compare=23200 chain=3520",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 316022,
+  "checks": 317674,
   "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T02:49:04Z",
+  "timestamp": "2026-10-03T06:01:12Z",
   "first_mismatch": ""
 }
