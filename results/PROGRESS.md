@@ -3730,3 +3730,42 @@ it needs a second FP request source (cluster 1's port un-tied), a second result 
 arbiter), and for vector a second ROB head and a second VRF port. None of that is required by RVA23S64 —
 multiple pipes are a scalability aspiration, not a mandatory clause — which is why the honest value set is
 the right outcome here rather than a shortfall.
+
+---
+
+## 2026-10-02 — S-5: the matched table is impossible, so the honest substitute is published
+
+`results/reports/S-5-configuration-characterisation.md` (312 lines) does what the card asks in the only
+way this machine allows. S-5's literal acceptance is "characterise a **Kunminghu-like** configuration and
+publish the table"; **no such configuration can be instantiated**, and the report's §2.1 establishes that
+axis by axis instead of asserting it: rename, dispatch, `fp_units` and `vec_units` are RTL enums capped at
+1–2; the ROB→retire wiring is two lanes while the gate would accept `commit_width=8`; ROB 160 is refused by
+the power-of-two rule; decode width is legal to 16 but the front end delivers at most one instruction per
+cycle. §4 rule 1 therefore cannot be satisfied, and the report says so on the same page as the numbers.
+
+**The most valuable thing in it is a trap it measured rather than asserted.** The normalised metric §4 rule
+2 offers — IPC per kilobyte of L1 — is **26.8× higher on the 256-byte machine than on the 8 KB one** for the
+streaming workload, because the metric rewards shrinking the cache. A normalised metric that improves when
+you delete the resource it divides by cannot rank machines, and the report draws no comparison from it.
+That is worth more than the number would have been.
+
+Also recorded, and worth keeping: the I-084 report text is **stale** (it describes 3 workloads / 132
+checks / a 256-byte L1 against the current 4 workloads / 188 checks / 8 KB), and the recorded memscale
+file's `imem` column is stale by +8 beats against a fresh run. Both are flagged in the report and the fresh
+values are used, with provenance: HEAD `2f9394a`, Verilator v5.052, Apple clang 21, macOS/arm64, seed 1.
+
+## A finding that came out of it: axes that are declared, emitted, and do not instantiate hardware
+
+The S-5 lane reported it and **I confirmed it in the RTL**: `mosaic_cluster.sv:274` instantiates exactly
+**one** `mosaic_alu` regardless of `MOSAIC_ALU_PER_CLUSTER`, while `mosaic_lease_alloc.sv:189` and
+`mosaic_result_fifo.sv:236` *do* size their bookkeeping from that constant. So a geometry declaring 2 would
+size the lease allocator and the result FIFO for two ALUs while the cluster has one — **worse than an
+unused key**, because the machine would be internally inconsistent in a way nothing rejects. The schema's
+own ranges are wider than the RTL in the same way (`clusters` 1–8, `alu_per_cluster` 1–4,
+`mul_div_units` 1–4).
+
+This is the mirror of the antipattern the scalability plan names: not a literal wearing a configuration's
+clothing, but a configuration key the hardware ignores. The distinction the fix depends on is the one the
+report draws — **a constant that sizes bookkeeping is not a constant that instantiates hardware** — and a
+lane is auditing every axis in §2 against it, capping each to what the RTL actually does, rejecting the
+rest by name, and refusing unimplemented values at elaboration.
