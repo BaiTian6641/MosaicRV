@@ -3265,3 +3265,35 @@ different jobs:
 So the order is fixed and is now recorded: **the rename/dispatch RTL becomes N-wide before the enum
 widens**, and until then the schema's `[1, 2]` is the honest guard rather than a missing feature. That
 lane collides with the held-insert diagnosis (both edit `mosaic_dispatch.sv`), so it runs after it.
+
+---
+
+## 2026-10-02 — the RVA23 mandatory matrix, and three findings I verified myself
+
+`results/reports/I-092-rva23-matrix.md` (265 lines) carries 60 mandatory rows M01–M60 with a strict status
+vocabulary — **8 Verified, 14 implemented-but-unverified, 35 not implemented, 3 blocked** — plus 10
+optional rows marked NOT_CLAIMED. A subagent wrote it; the integration lead verified its three most
+consequential claims directly rather than accepting them:
+
+1. **Zicond is claimed by p1, p2 and p3, and there is no `czero` RTL at all.** Confirmed: `grep -rn
+   "czero\|Zicond" rtl/ --include=*.sv` returns nothing, and all three profiles list Zicond in
+   `isa_target.extensions`. The only thing standing between this and an advertised instruction that
+   cannot execute is V-086 being undelivered — the coverage tool withholds the advertisement because the
+   *verification* package is missing, not because the capability is. **A claim in the profile is not the
+   same as an advertisement, and this one is wrong today.**
+2. **Zicclsm is not implemented, and it is RVA23-mandatory.** Confirmed in `config/profiles/p1.json`:
+   `misalignment` sets load, store and atomic to trap. Zicclsm requires misaligned accesses to work in
+   cacheable regions, so this is a mandatory gap rather than a configuration choice.
+3. **The three-way ACT4 verdict "conflict" is not a contradiction — it is a missing field.** The matrix
+   flagged `results/v043/dut_results.json` (PASS, 127) against `results/unit/core.act_dut/result.json`
+   (FAIL) as an unreconciled conflict, correctly refusing to average them. **Neither file records which
+   profile it ran.** The PASS is the p1 campaign (V-043's own artifact); the FAIL is the *p0* run of the
+   p1-configured case — the stale profile claim corrected earlier today. So the honest reconciliation is
+   "two different profiles", and the reason it could not be seen is that **a result file does not name the
+   profile it measured** — a reporting gap that will mislead the next reader the same way.
+
+Also worth recording from the matrix: `capability_ladder.json` is materially smaller than the §3.2.1
+obligation set (no entries for the eight Sha sub-items, Zba/Zbb/Zbs, Zihintpause, Zfa/Zfhmin, the Zic*
+memory-attribute letters, Supm/Ssnpm, Svade/Svpbmt/Svnapot and others), and I-044's report contradicts
+itself between its head ("not delivered") and its append ("D5 fixed, p1 passes"), with Sv39/TLB unit
+results that are vacuous p0 passes (`checks=1`, "profile has no supervisor mode") beside real p1 runs.

@@ -1,0 +1,265 @@
+# I-092 — Ratified RVA23S64 mandatory clause matrix
+
+**Scope.** The RVA23S64 **mandatory** obligations as `docs/implementation-plan.md`
+§3.2.1 defines them, one row per comma-separated item (Sha expanded to its eight
+sub-items), each with the plan's three-way requirement (implemented RTL / a
+negative case / software discovery), its current status, **one evidence pointer
+that can be followed**, and the exact next action when the row is not closed.
+RVA23S64 inherits **all** of RVA23U64; the U64 rows are therefore listed first
+and are also S64 obligations.
+
+**This is the matrix, not the implementation.** No RTL or config was changed by
+this work package.
+
+- Sources frozen for this matrix: `docs/implementation-plan.md` §3.2/§3.2.1/§3.3
+  (I-092, I-093, I-098), `docs/validation-plan.md` §V-085–V-087/V-090,
+  `config/capability_ladder.json`, `config/status/implementation_status.json`,
+  `config/profiles/p{0,1,2,3}.json`, `config/csr/{mode_m,mode_su,mode_pmp,hypervisor}.json`,
+  `config/csr/rule_ledger.json`, `config/validation/exclusion_ledger.json`,
+  `tests/unit/registry.json`, `results/v043/*`, `results/reports/*`.
+- Profile text quoted per row is the §3.2.1 cell for that group.
+- Snapshot taken 2026-10-03. RTL/CSR work for the Zihpm defect was **in flight**
+  (peer `ZihpmWiring`) and is not in the recorded ledger; row M24 says so.
+
+## Status vocabulary (strict)
+
+| status | means |
+|---|---|
+| **Verified** | A **registered case** or a **recorded report** demonstrates this item's own required behaviour — including a negative/control — on the profile that claims it. The item's `spec_clause`, an independent oracle or model, and a failing control are cited. Citations are to the item, never to a broader test. |
+| **Impl., unverified** | RTL/CSR for the item exists (or a delivered package covers it) but no case/report at the item's clause level exists, or the only record is on a profile where the item is inapplicable/vacuous. The pointer names the nearest evidence and the missing piece. |
+| **Not implemented** | No RTL behaviour and no delivered owner task; includes items whose `isa_target` claims them but whose implementation tasks are not delivered (an **advertisement defect** when the manifest would publish them). |
+| **Blocked** | Implementable, but closure waits on an artifact the plan names and the project does not have (an independent controllable coherent agent for V-086; a ratified differential oracle; the V-085/V-086/V-087 verifier packages). |
+
+**An item is never marked Verified because the RTL file exists, because a parent
+group passed, or because ACT4/a Linux boot passed.** Two consequences of that
+rule are already visible in the record and are called out per row:
+`results/v043/dut_results.json` records `core.act_dut` **PASS 127/127** while the
+narrative report `results/reports/V-043-act4.md` still says 122/127 (five
+divergences) — the machine verdicts are the later record. (`results/unit/core.act_dut/result.json`
+was separately rewritten to **FAIL 0/127** after those verdicts; it contradicts the
+14:49 machine run and is flagged for the lead, not treated as a DUT regression here.)
+`results/unit/{sv39.walk_and_faults,tlb.sfence_vma}/result.json` record **PASS
+`profile has no supervisor mode`, checks=1** — a vacuous p0 pass where the case
+must run with `--profile p1`, because the campaign ran p0 only (`EX-015`).
+
+### Advertisement is not implementation (U64/S64 mandatory)
+
+`python3 tools/check_profile.py --all` (advertising gated by
+`implementation_status.delivered_tasks` for **both** `impl_tasks` and
+`verify_tasks`; `tools/mosaic/config_check.py::advertised_capabilities`):
+
+| profile | advertised ISA string | claimed but **not** advertised |
+|---|---|---|
+| p0 | I, M, Zicsr, Zifencei, **Zicntr, Zihpm** | — |
+| p1 | + A, C, Zaamo, Zalrsc, Zicbom, Zicbop | Zicond, Zmmul, CMO |
+| p2 | + Zve64d | F, D, V, Zkt, Zvkt |
+| p3 | + (none) | Zimop, Zcmop |
+
+**The one mandatory U64 item advertised on every profile from p0 whose
+implementation does not behave as RVA23 requires is Zihpm** (row M24); Zicntr
+(row M23) is advertised and does count. Everything else mandatory is either
+advertised legitimately (base scalar, A, C) or — the larger finding — carries a
+`spec_clause` and a task ID with no implementation, no case, and no owner
+delivery (rows M07–M09, M11, M13–M15, M17–M19, M22, M25–M60).
+
+---
+
+## 1. RVA23U64 — base/scalar
+
+Plan text: *"RV64I little-endian、M/A/F/D/C、B（Zba/Zbb/Zbs）、Zicsr、Zihintpause/Zihintntl、Zicond/Zimop/Zcmop/Zcb、Zfa/Zfhmin/Zawrs；逐 opcode/CSR 覆盖正常、边界、异常和软件发现"* (owner I-001/I-093, verify V-085). Negative/observation: *remote FU/redirect/flush must not corrupt architectural values, CSR/fflags, x0 or trap priority; HINT/MOP semantics separated from unsupported encodings.*
+
+| # | Clause | Requirement (impl / negative / discovery) | Status | Evidence pointer | Next action |
+|---|---|---|---|---|---|
+| M01 | **RV64I little-endian** | per-opcode normal/boundary/exception; endianness; discovery | **Verified** | ACT4 `I` 51/51 — `results/v043/dut_results.json` (verdict PASS 127/127), per-suite in `results/reports/V-043-act4.md` §2; cases `decode.rv64im_reserved` (166734 instr, 0 mismatches), `alu.boundaries`; discovery `tests/programs/audit/check_p0_isa.py` (wired `tests/programs/Makefile:139`); negative = reserved-encoding mutants, `results/reports/I-010-011-decode-alu.md` | Fold into the V-085 per-clause manifest (I-098); add the §3.2.1 remote-FU pairing |
+| M02 | **M** | mul/div incl. W-forms, edges, div-by-zero | **Verified** | case `muldiv.kill_and_edges` (76192 shadow comparisons, `results/reports/I-012-muldiv.md`); ACT4 `M` 13/13 (`results/v043/dut_results.json`) | V-085 manifest; independent (non-DUT) oracle for the three unreachable W high-half combos |
+| M03 | **A** (AMO + LR/SC) | linearization, reservation progress, main-memory atomics | **Verified** | cases `amo.linearization`, `lrsc.reservation_progress` (`results/reports/I-039-amo.md`, `I-040-lrsc.md`); ACT4 `Zaamo` 18/18, `Zalrsc` 4/4 (`results/v043/dut_results.json`) | V-086 (Ziccamoa/Za64rs closure with an independent agent) |
+| M04 | **F** | single-precision op matrix, flags, boxes, NaN/rounding | **Impl., unverified** | cases `fp.operation_matrix`, `fp.precise_flags_and_boxing` (`results/reports/I-049-fpu.md`, `I-050-fp-state.md`); ACT4 F/D/Zfa* **skipped**, `EX-005`; verify task **V-060 not delivered** so F is not advertised (`check_profile.py --all`) | Deliver V-060 independent F/D corpus; add to V-085 |
+| M05 | **D** | double-precision op matrix, flags, boxes | **Impl., unverified** | as M04 — `results/reports/I-049-fpu.md`, `I-050-fp-state.md`; ACT4 D skipped `EX-005`; V-060 not delivered | Deliver V-060; V-085 manifest |
+| M06 | **C** | 16-bit encodings, boundaries, cross-boundary fetch | **Verified** | case `compressed.cross_boundary` (`results/reports/I-041-compressed.md`); ACT4 `Zca` 32/32; the recorded `mepc[1:0]` IALIGN defect `EX-034` is fixed and covered | V-085 manifest; keep EX-034's fix under the profile/CSR/harness triple |
+| M07 | **Zba** (B) | address-generation ops, encodings, negative | **Not implemented** | ALU opcode set has no Zba ops — `rtl/core/mosaic_pkg.sv` `alu_op_e` L74–89; no `sh1add/slli.uw`; ACT4 `Zba` skipped `EX-011`; **no ladder entry, no owner case** | I-093: implement + three-part evidence (V-085) |
+| M08 | **Zbb** (B) | clz/ctz/cpop/min/max/rev8/andn/orc/rol/rori | **Not implemented** | no `clz/cpop/rol/andn` in RTL (grep `rtl/core/` empty); ACT4 `Zbb` skipped `EX-011`; no ladder entry | I-093 + V-085 |
+| M09 | **Zbs** (B) | bset/bclr/binv/bext + immediates | **Not implemented** | no Zbs ops in RTL; ACT4 `Zbs` skipped `EX-011`; no ladder entry | I-093 + V-085 |
+| M10 | **Zicsr** | CSR read/write semantics, legality, trap precision, discovery | **Verified** | case `csr.precise_trap_mret` (21 CSRs, `results/reports/I-019-csr.md`); `csr.rule_ledger` 86 rules/172 examples (`results/reports/V-017-csr.md`); ACT4 `Zicsr` 6/6 | V-085 per-CSR manifest |
+| M11 | **Zihintpause** | PAUSE as a defined hint, discovery; HINT vs unsupported encoding | **Not implemented** | `pause` has no handling — it decodes as a generic FENCE (`rtl/core/mosaic_decoder.sv:671–678`); not advertised, not in the ladder; no case | I-093 + discovery; separate HINT from illegal encoding in the decoder evidence |
+| M12 | **Zihintntl** | NTL hints; Zicond-style negative | **Not implemented** | no RTL; ACT4 `Zihintntl`/`ZihintntlZca` skipped `EX-007`; no ladder entry | I-093 + V-085 |
+| M13 | **Zicond** | `czero.eqz/nez`, encodings, negative | **Not implemented** | no `czero` anywhere in `rtl/`; the ladder's `impl_tasks:["I-011"]` is the integer ALU, not Zicond; **claimed** in `config/profiles/p{1,2,3}.json`; not advertised (verify V-086 not delivered) | Implement `czero.*` or drop from the profiles; V-086 |
+| M14 | **Zimop** | MOP semantics (defined no-op), unsupported-encoding split | **Not implemented** | ladder `Zimop` impl I-093 **not delivered**; claimed in `config/profiles/p3.json`; no RTL, no case | I-093 + V-085/V-086 |
+| M15 | **Zcmop** | compressed MOP semantics | **Not implemented** | ladder impl I-093 not delivered; claimed p3; no RTL, no case | I-093 + V-086 |
+| M16 | **Zcb** | extra compressed loads/stores/bit ops | **Not implemented** | no additional compressed encodings beyond C; ACT4 `Zcb/ZcbM/ZcbZba/ZcbZbb` skipped `EX-007`; no ladder entry | I-093 + V-085 |
+| M17 | **Zfa** | scalar FP additions (fli/fminm/rounding-modifier forms) | **Not implemented** | no Zfa in RTL; ACT4 `Zfa*` skipped `EX-005`; no ladder entry | I-093 + V-085 |
+| M18 | **Zfhmin** | half-precision load/store/convert minimum | **Not implemented** | no half-precision RTL; ACT4 `Zfhmin*` skipped `EX-005`; no ladder entry | I-093 + V-085 |
+| M19 | **Zawrs** | `wrs.nto`/`wrs.sto`, wait-reservation semantics | **Not implemented** | no `wrs`/Zawrs in RTL; no case/owner | I-093 + V-085 |
+
+## 2. RVA23U64 — vector and counters
+
+Plan text: *"V（VLEN≥128、ELEN≥64、完整指令/状态）、Zvfhmin/Zvbb、Zicntr/Zihpm；每组追踪 vl/vtype/vstart、FP flags、计数权限/归属"*. Observation: *physical lane migration must not change VLEN/VRF; partial vector trap must be restartable; a uOP/element must not stand in for a per-hart architectural retirement/counter.*
+
+| # | Clause | Requirement | Status | Evidence pointer | Next action |
+|---|---|---|---|---|---|
+| M20 | **V** VLEN≥128, ELEN≥64, full ISA+state | full instruction/state matrix; vl/vtype/vstart tracking; lane migration invariants; discovery | **Impl., unverified** | impl I-051–I-059/I-059a; cases `rvv.integer_mask_permute`/`rvv.mask_prefix_semantics` (`results/reports/I-054-vector-integer.md`), `vec.integrated` (`results/reports/I-059-vector-integration.md`); VLEN=128/ELEN=64 in `config/profiles/p2.json`; **ladder verify V-063 not delivered → V not advertised**; `EX-015` skips p2/p3 unit builds so the recorded cases are p0-vacuous for V | Deliver V-063; V-085 manifest on a p2/p3 build; keep the VectorDefects follow-ups separate |
+| M21 | **Zvfhmin** | vector FP16 minimum (load/store/convert) | **Not implemented** | no vector FP16 in RTL; claimed p2/p3 but `Zvfhmin` is not a ladder entry either; no case | I-093/I-082 + V-085 |
+| M22 | **Zvbb** | vector basic bit-manipulation | **Not implemented** | no `vandn/vrol/…` in RTL; no ladder entry; no case | I-093 + V-085 |
+| M23 | **Zicntr** | mcycle/minstret/cycle/instret increment, permission, per-hart ownership | **Verified** | `csr.precise_trap_mret` counters phase (`results/reports/I-019-csr.md` §counters: write+tick, exact writes); `pmu.trace_accounting` reconciles `minstret` to the retire trace (`results/reports/pmu.trace_accounting.md`); advertised p0–p3; **ACT4 Zicntr skipped `EX-009`/`EX-012`** (no independent corpus) | Add the ACT4 Zicntr corpus or another independent oracle; V-085 |
+| M24 | **Zihpm** (hpmcounter3..31) | a counter that **counts a real event**; mhpmevent/mcountinhibit ownership; read-only-zero only where no counter **is** implemented; discovery | **Not implemented** (read-safe zero shadow, advertised) | `config/csr/rule_ledger.json` `hpmcounter3.value`…`hpmcounter31.value` (`read_only`, all 29); `config/pmu/p1.json` `zihpm_counter_shadow` = `"event": "none -- reads back zero"`, `"rtl_port": "none"`; `results/reports/V-017-csr.md` §8; RTL `rtl/core/mosaic_csr.sv` L542–547 ("implemented, read-only zero", `if (csr_is_hpm) addr_impl = 1'b1;` at 547), HPM decode L616–621, read mux `default 64'b0` at L717. ACT4 `Zihpm` 2/2 (`results/v043/dut_results.json`) exercises only `csrrw/csrrs` on the shadow (Sail expects 0) and is **not** counting evidence | Close the defect: I-093 + V-085 real counters, **or** remove `Zihpm` from `config/profiles/p0–p3.json` and the ladder's advertisement. Peer `ZihpmWiring` RTL not in the recorded ledger at snapshot |
+
+## 3. RVA23U64 — timing (DIEL)
+
+Plan text: *"**Zkt 与 Zvkt 均 mandatory**；按各自规范枚举实际已实现且在 DIEL 清单内的标量/向量指令… operand 值不得选择 FU 快慢、route、lease、replay、融合或不同完成策略"* (owner I-093/I-082, verify V-085).
+
+| # | Clause | Requirement | Status | Evidence pointer | Next action |
+|---|---|---|---|---|---|
+| M25 | **Zkt** (mandatory) | data-independent latency over the implemented scalar list (I/M/C/B…); fixed controls, data-only sweep, reproducible latency/waveform | **Not implemented** | only forward-looking RTL comments: `rtl/core/mosaic_muldiv.sv:20`, `rtl/core/mosaic_fpu.sv:161`; ladder impl I-093 not delivered; claimed p2/p3, not advertised; no DIEL list, no case | I-093: freeze the DIEL instruction list + implement; V-085 DIEL measurement |
+| M26 | **Zvkt** (mandatory) | DIEL for all implemented vector instructions incl. inactive masked lanes | **Not implemented** | no RTL DIEL work; no list; ladder impl I-093 not delivered; claimed p2/p3, not advertised; no case | I-093 + V-085 (must not be pushed to the optional crypto packages — the ladder already routes Zvkt to I-093) |
+
+## 4. RVA23U64 — memory (PMA, CMO, atomics)
+
+Plan text: *"Ziccif/Ziccrse/Ziccamoa/Zicclsm/Za64rs、Zic64b/Zicbom/Zicbop/Zicboz；外部 coherent agent、跨 line/page、错误权限/非幂等负例逐项"* (owner I-039/040/042/093, verify V-045/046/086).
+
+| # | Clause | Requirement | Status | Evidence pointer | Next action |
+|---|---|---|---|---|---|
+| M27 | **Ziccif** | naturally aligned 16/32-bit instruction fetch is single-copy atomic under concurrent modification | **Blocked** | V-086 (owner) **not delivered**; no registered case; needs the independent coherent agent V-086 names; the only fetch visibility evidence is DUT-internal (`V-016`, `results/reports/V-016-pc.md`) | Deliver V-086 + independent agent case |
+| M28 | **Ziccrse** | RsrvEventual for fair LR/SC loops in main memory | **Blocked** | `lrsc.reservation_progress` is the DUT's own model (`results/reports/I-040-lrsc.md`); V-086 absent; profile reservation set 8 B (`config/profiles/p1.json`) | V-086 with an independent memory/agent |
+| M29 | **Ziccamoa** | atomicity of AMOs to cacheable+coherent main memory (incl. misaligned load/store, ≤64 B reservation) | **Blocked** | V-086 requires an independent controllable coherent agent (V-086 inputs; `EX-019` single-hart); only `amo.linearization` (own model) exists | V-086 |
+| M30 | **Zicclsm** | misaligned **load/store** supported in main memory | **Not implemented** | p1/p2/p3 configure misaligned load **and** store to **trap** — `config/profiles/p1.json` `misalignment.load/store: "trap"`; ACT4 `Misalign*`/`Zicclsm` skipped `EX-008` | Implement misaligned load/store (or a compliant trap-handler path with profile text) + V-086 |
+| M31 | **Za64rs** | reservation set ≤ 64 B and eventually successful | **Impl., unverified** | reservation set 2^3 = 8 B, `require_exact_addr:false` (`config/profiles/p1.json`); `lrsc.reservation_progress` (own model); no Ziccrse/RsrvEventual case | V-086 |
+| M32 | **Zic64b** | consistent 64 B cache block | **Impl., unverified** | L1D "64 B line" (`config/pmu/p1.json` source note); no Zic64b case | Add case / V-086 |
+| M33 | **Zicbom** | CBO.INVAL/CLEAN/FLUSH/ZAO(+`cbo.*` legality) | **Impl., unverified** | impl I-042/I-043 (ladder), cases `cache.refill_evict_fault`, `cache.integrated_path` (`results/reports/I-042-cache.md`), `mmio.side_effect_model` (`V-019`); ACT4 CMO/`Zicbom` skipped `EX-012`; V-085/V-086 not delivered | V-085/V-086 closure; ACT4 CMO corpus |
+| M34 | **Zicbop** | prefetch hints as hints | **Impl., unverified** | impl I-042/I-043; case `prefetch.fault_and_pollution` (`results/reports/I-063-prefetch.md`); ACT4 `Zicbop` skipped `EX-012`; V-086 absent | V-086 |
+| M35 | **Zicboz** | CBO.ZERO | **Not implemented** | no `cbo.zero` in `rtl/` (grep empty); not a ladder/profile entry; ACT4 `Zicboz` skipped `EX-010` | I-093 + V-085 |
+
+## 5. RVA23U64/S64 — pointer masking
+
+Plan text: *"Supm 与 Ssnpm 的有效权限配置，至少 PMLEN=0/7，检查 senvcfg.PME/henvcfg.PME、CPU 显式 MMIO、向量/CMO 与 DMA/隐式取指/PTW 反例"* (owner I-094, verify V-087).
+
+| # | Clause | Requirement | Status | Evidence pointer | Next action |
+|---|---|---|---|---|---|
+| M36 | **Supm** | U-mode PMLEN=0 and 7, senvcfg.PME, CPU-explicit incl. MMIO; implicit/DMA must not mask | **Not implemented** | ladder `PMLEN0`/`PMLEN7` impl I-094, verify V-087 — **neither delivered**; `senvcfg` exists but no PME transform in RTL (`config/csr/mode_su.json`); no case | I-094 + V-087 (origin × access × mode × PMLEN 0/7 matrix) |
+| M37 | **Ssnpm** | S-mode PMLEN=0/7, henvcfg.PME, translation-order/privilege correctness | **Not implemented** | as M36; no `henvcfg.PME` (no H at all — `config/csr/hypervisor.json`); no case | I-094 + V-087 |
+
+## 6. RVA23S64 — privileged
+
+Plan text: *"Zifencei、Ss1p13、Svbare/Sv39/Svade/Svpbmt/Svinval/Svnapot、Ssccptr/Sstvecd/Sstvala/Sscounterenw/Sstc/Sscofpmf/Ssu64xl；guest/non-guest CSR 与 fault/translation 正反例"* (owner I-044–I-046/I-093, verify V-047–V-049/V-085).
+
+| # | Clause | Requirement | Status | Evidence pointer | Next action |
+|---|---|---|---|---|---|
+| M38 | **Zifencei** | `fence.i` makes self-modification visible | **Verified** | case `fence.code_and_data_order` (`results/reports/I-037-fence.md`); ACT4 `Zifencei` 1/1 (`results/v043/dut_results.json`) | V-085 manifest |
+| M39 | **Ss1p13** | supervisor privilege v1.13 baseline (CSR/permission/trap clauses) | **Impl., unverified** | impl I-044 (rep. `results/reports/I-044-privilege.md`; append "D5 fixed" → passes p0 **and p1**), V-017 (`results/reports/V-017-csr.md`); no Ss1p13-specific case | V-085 per-clause; record the p1 run of `privilege.permission_matrix` (currently `results/unit/…` is the p0 run) |
+| M40 | **Svbare** | `satp.MODE=Bare` passthrough | **Impl., unverified** | cell `bare` + `priv-m` in `results/reports/I-045-sv39.md`; no separate case | V-085 |
+| M41 | **Sv39** | 3-level walk, permissions, superpages, fault priority, ASID/TLB | **Verified** | `results/reports/I-045-sv39.md` (p1 run: 36 asserted cells, independent `ModelWalk`, 5 failing controls) and `results/reports/I-046-tlb.md` (p1: 33 comparisons, 5 failing controls); **caveat:** currently recorded unit results are p0-vacuous (`profile has no supervisor mode`, checks=1) | Re-record the p1 results into `results/unit/`; V-085 |
+| M42 | **Svade** | A=0 / store-with-D=0 **faults** (mandatory; Svadu optional and must not displace it) | **Not implemented** | `results/reports/I-045-sv39.md` §"The A/D policy (explicit)": *"The hardware-update scheme is implemented, **not Svade**"*; `rtl/core/mosaic_ptw.sv` sets A/D in hardware | I-093: implement the Svade fault path (or a selectable policy with Svade mandatory) + V-085; do not let Svadu stand in |
+| M43 | **Svpbmt** | PTE PBMT bits NCIO/IO semantics | **Not implemented** | no `pbmt` in `rtl/`; not in ladder/profile; no case | I-093 + V-085 |
+| M44 | **Svinval** | `sinval.vma`/`sfence.w.inval`/`sfence.inval.ir` | **Not implemented** | no `sinval` in RTL (`config/csr/mode_su.json` comment only); no case; I-046 implements plain SFENCE.VMA | I-093 + V-085 |
+| M45 | **Svnapot** | NAPOT PTE (64 KiB) translation | **Not implemented** | RTL `napot` is **PMP** (`rtl/core/mosaic_pmp.sv` Table 7), not Svnapot; no PTE NAPOT; no case | I-093 + V-085 |
+| M46 | **Ssccptr** | page-table reads are cacheable and coherent | **Impl., unverified** | PTW reads through the cacheable path but no Ssccptr case; V-085/V-086 not delivered | V-086 |
+| M47 | **Sstvecd** | direct (`MODE=0`) trap-vector entry supported | **Impl., unverified** | `stvec` MODE encoding pinned by `csr.rule_ledger` (`results/reports/V-017-csr.md`); direct-mode **use** exercised incidentally, not as a clause case | V-085 |
+| M48 | **Sstvala** | `stval` written for all address/access faults | **Impl., unverified** | `trap.precise_state` (`V-014`) and `sf39` fault-`tval` cells (`I-045`); no exhaustive Sstvala clause case | V-085 |
+| M49 | **Sscounterenw** | `scounteren` WARL; nonzero hpmcounter-enable bits writable | **Impl., unverified** | `config/csr/mode_su.json` `scounteren` (`warl`); no case; nonzero HPM enable not observed | V-085 |
+| M50 | **Sstc** | `stimecmp`/`menvcfg.STCE` supervisor timer compare | **Not implemented** | no `stimecmp` CSR in RTL/config; `mosaic_interrupt.sv` has only a software/host STI path | I-093 + V-085 |
+| M51 | **Sscofpmf** | HPM overflow + interrupt/filtering (`mhpmevent`, `mcountovf`, `scountovf`) | **Not implemented** | no `mhpmevent`/overflow RTL (CSR file returns zero shadows); no case | I-093 + V-085 (couples to M24) |
+| M52 | **Ssu64xl** | UXL reports 64-bit U-mode | **Impl., unverified** | XLEN=64 and `privilege_modes [M,S,U]` (`config/profiles/p1.json`); no UXL case | V-085 |
+
+## 7. RVA23S64 — Sha (eight sub-items, each separately accepted)
+
+Plan text: *"Sha=H+Ssstateen+Shcounterenw+Shvstvala+Shtvala+Shvstvecd+Shvsatpa+Shgatpa；VS/VU/HS 下 guest two-stage fault、CSR WARL/权限、vsatp 与 satp 各模式匹配、hgatp SvNNx4 与 Bare 逐条测"*. Observation: *host Linux or host Sv39 does **not** prove Sha.* Owner I-093, verify V-085. **All eight are Not implemented** for the same recorded reason: `config/csr/hypervisor.json` declares `profiles:["p3"]`, `modes:[]` and `absent_csr_ranges` for the whole VS band (0x200–0x2FF) and H band (0x600–0x6FF), stating p3 *"does NOT claim the H extension or two-stage translation … defines no hypervisor or Virtual Supervisor CSR at all"*; ladder `Sha` impl I-093 / verify V-085 are not delivered; no registered case exists.
+
+| # | Clause | Requirement | Status | Evidence pointer | Next action |
+|---|---|---|---|---|---|
+| M53 | **H** | hypervisor extension: two-stage translation, `hstatus`/`hedeleg`/`hideleg`/`hgatp`/`hip`/`hvip`, HS-mode traps | **Not implemented** | `config/csr/hypervisor.json` (`modes:[]`, absent ranges 0x200–0x2FF, 0x600–0x6FF); ladder `Sha` I-093 undelivered | I-093: H + two-stage VM + guest CSR/trap; then V-085 |
+| M54 | **Ssstateen** | state-enable CSRs (`mstateen*`/`sstateen*`) WARL and masking | **Not implemented** | no `stateen` CSR anywhere; `config/csr/hypervisor.json`; ladder I-093 undelivered | I-093 + V-085 |
+| M55 | **Shcounterenw** | `hcounteren` WARL, nonzero bits writable / guest counter permission | **Not implemented** | no `hcounteren`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
+| M56 | **Shvstvala** | `vstval` written for guest address/fault | **Not implemented** | no `vstval`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
+| M57 | **Shtvala** | `htval` written for guest two-stage faults | **Not implemented** | no `htval`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
+| M58 | **Shvstvecd** | guest direct trap vector (`vstvec.MODE=0`) | **Not implemented** | no `vstvec`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
+| M59 | **Shvsatpa** | `vsatp` supports the same modes as `satp` | **Not implemented** | no `vsatp`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
+| M60 | **Shgatpa** | `hgatp` SvNNx4 for each supported mode **and** Bare | **Not implemented** | no `hgatp`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
+
+---
+
+## 8. Options ledger (I-092 output, **not** mandatory Core)
+
+The complete ratified-option allocation from §3.2.1. None of these is mandatory
+for Core; each is `NOT_CLAIMED` today because its owner task is not delivered.
+`NOT_CLAIMED` is not an implementation PASS and does not block the mandatory
+Core — but it must not be presented as supported either.
+
+| class | option | impl owner | verify owner | status |
+|---|---|---|---|---|
+| Localized (U64) | Zvkng, Zvksg | I-096 | V-089 | NOT_CLAIMED — I-096/V-089 not delivered |
+| Development (U64) | Zabha, Zacas, Ziccamoc, Zama16b | I-039/I-040/I-093 | V-045/V-086 | NOT_CLAIMED; `Ziccamoc` PMA only if `Zacas` is also claimed |
+| Development (U64) | Zvbc (`vclmul[h]`) | I-096 | V-089 | NOT_CLAIMED (Zvkng/Zvksg GHASH must not stand in) |
+| U expansion | Zfh, Zbc, Zfbfmin | I-050/I-093 | V-050/V-085 | NOT_CLAIMED |
+| U expansion | Zicfilp, Zicfiss | I-095 | V-088 | NOT_CLAIMED — ladder p3, neither delivered |
+| U expansion | Zvfh, Zvfbfmin, Zvfbfwma | I-082 | V-052–V-059/V-085 | NOT_CLAIMED — I-082 not delivered |
+| S expansion | Sv48, Sv57, Svadu, Svvptc | I-093 VM | V-085 | NOT_CLAIMED; `Svadu` may not displace mandatory Svade (see M42) |
+| S expansion | Sspm (PMLEN=16) | I-094 | V-087 | NOT_CLAIMED |
+| S expansion | Zkr, Sdtrig, Ssstrict | I-097 | V-090 | NOT_CLAIMED; `Ssstrict` forbids custom-encoding reliance, not custom encodings |
+| Server Platform v1.0 | AIA, secure boot, RoT/TPM, IOPMP | (system) | V-090/V-073 | NOT_CLAIMED — **not** a ratified RVA23 optional extension; needs its own SoC/software owner |
+
+---
+
+## 9. The smallest set whose closure moves the most capability
+
+Ranked by capability unlocked per unit of work, with the dependency reason:
+
+1. **I-093 — RVA23 mandatory implementation** (one package). It is the sole
+   undelivered `impl_task` for **19 mandatory rows**: M07–M09, M11, M13–M15,
+   M17–M19, M21–M22, M25–M26, M35, M42–M45, M50–M51 and all of M53–M60
+   (Sha). Closing it — plus the already-partial I-082 for Zvfhmin/Zvbb — is what
+   turns the claimed-but-unimplemented mandatory set into real RTL. Nothing else
+   in the matrix unlocks as many rows.
+2. **V-085 — the mandatory verification manifest/clause checker** (one package).
+   It is the `verify_task` for essentially every mandatory row and is what makes
+   "Verified" mean "one clause, one oracle, one negative" rather than a group
+   verdict. Without it the project will keep producing per-package green lines
+   that cannot be rolled up (this report had to reconstruct status from 20+
+   files). V-085 alone converts the many *Impl., unverified* rows into either
+   passes or named failures.
+3. **The Zihpm/Zicntr counter close-out** (rows M23–M24, and M51 Sscofpmf). This
+   is the one *advertised* mandatory defect: p0–p3 publish `Zihpm` while every
+   `hpmcounter3..31` is a read-only zero shadow. Either implement real counters
+   (I-093) or remove `Zihpm` from the advertised set — but the two must be
+   decided, because today the advertisement is unconditional and the
+   implementation is absent.
+4. **I-094 + V-087 — pointer masking** (M36–M37). Self-contained (AGU/packetizer
+   transform + matrix), mandatory and currently entirely absent; it is the only
+   p3-class mandatory item whose implementation surface does not depend on Sha.
+5. **V-086 + an independent coherent agent** (M27–M29, M31–M34, M46). This is the
+   only way the memory/PMA/CMO rows move off *Blocked*; several RTL pieces
+   (Zicbom/Zicbop/Za64rs/Zic64b) already exist and are waiting only on an oracle
+   that is not the DUT itself.
+6. **A differential oracle** (Sail/NEMU, `EX-041`/`EX-043`). Not a clause, but it
+   is the multiplier: F/D (M04–M05), V (M20), Sv39 (M41) and the ACT4-only rows
+   currently rest on the DUT's own models, and `results/unit/*` shows how easily a
+   p0-vacuous PASS ("profile has no supervisor mode") can be mistaken for
+   evidence. One working differential adapter would let V-085 issue per-clause
+   verdicts with an external oracle.
+
+Deliberately **not** in the minimal set: the optional ledger (M§8). It is
+required output for I-092, but no option blocks a mandatory Core claim, and
+implementing crypto/CFI/Server Platform before B, Zkt/Zvkt, Sha, PMA and masking
+would be exactly the substitution §3.2.1 forbids.
+
+---
+
+## 10. For the integration lead to record (not recorded here)
+
+`config/status/implementation_status.json` and `results/PROGRESS.md` are the
+lead's to maintain. Recommended entries from this snapshot:
+
+- **I-092 evidence**: this file, 60 mandatory rows (M01–M60) + options appendix.
+- **Conflicts to resolve, not average**: `results/reports/V-043-act4.md` (122/127)
+  vs `results/v043/dut_results.json` (127/127); `I-044-privilege.md` head ("not
+  delivered") vs its append ("D5 fixed, p1 passes"); `sv39/tlb` unit results
+  (vacuous p0) vs their p1 reports.
+- **Advertisement decision (blocking a false claim)**: `Zihpm` is advertised on
+  p0–p3 with zero counters (M24). Either the counter implementation lands with a
+  registered case + report, or the ladder/profile advertisement must be withdrawn.
+- Cross-check gaps in `config/capability_ladder.json` vs §3.2.1: no entries for
+  Zba/Zbb/Zbs, Zihintpause/ntl, Zfa, Zfhmin, Zawrs, Zvfhmin, Zvbb,
+  Ziccif/Ziccrse/Ziccamoa/Zicclsm/Za64rs/Zic64b/Zicboz, Supm/Ssnpm (only PMLEN0/7
+  tokens), Ss1p13, Svbare/Svade/Svpbmt/Svinval/Svnapot,
+  Ssccptr/Sstvecd/Sstvala/Sscounterenw/Sstc/Sscofpmf/Ssu64xl, and the eight Sha
+  sub-items — the ladder is smaller than the §3.2.1 obligation set it claims to
+  derive from.
+
+**Row count: 60 mandatory rows (M01–M60); 10 option rows in §8.**
