@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "iq.wakeup_insert_select",
+  "verdict": "PASS",
+  "detail": "117829542 checks over 199999 cycles, 4 reset cycles, 2 isolated queues",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 117829542,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:15:03Z",
+  "first_mismatch": ""
+}

@@ -9,14 +9,10 @@
 // the ratified Privileged Spec v1.12 and the Hypervisor chapter state, so the
 // expectations are independent of the table the RTL reads.
 //
-// The block under test is the V=0 projection of the hypervisor extension: the
-// HS-level and VS-level CSRs exist and obey their access and WARL rules, but
-// this machine implements no virtualization mode, so the VS CSRs are inert
-// state. That is exactly the rule "when V=0, the VS CSRs do not ordinarily
-// affect the behavior of the machine other than being readable and writable by
-// CSR instructions" (src/hypervisor.tex L119-L121). The test proves the two
-// halves of that statement: the registers round-trip from M and HS, and no
-// access from U-mode or to an address this profile declares absent is accepted.
+// Exercises V=0 M/HS/U accesses and V=1 VS/VU entry, CSR substitution,
+// virtual-instruction exceptions, delegated trap state and virtual time.
+// This is the implemented CSR/mode/timer surface, not full H instruction,
+// G-stage permission, or core virtual timer interrupt acceptance.
 //
 // --------------------------------------------------------------- what it does
 //
@@ -24,12 +20,20 @@
 //   m-mode     every H/VS CSR is readable and (where writable) writable from M
 //   warl       hedeleg/hideleg/hstatus/hvip/hie/hcounteren/vs* round-trip their
 //              legal set; the read-only fields do not move
-//   hgatp      a write of any MODE reads back Bare (no G-stage exists), and
-//              vsatp reads back MODE=Bare with ASID/PPN preserved
+//   translation hgatp/vsatp WARL modes match the implemented translation modes
+//   time        guest time adds all 64 htimedelta bits modulo 2^64; host time
+//              remains unchanged and counter access gates still apply
+//   vs-timer    full64 offset-time compare, M/H enable hierarchy, HS/VS/VU/U
+//              access and refused-write preservation, separate alias banks,
+//              read-only automatic/manual pending OR, and write-edge arming
 //   alias      hip.VSSIP is the writable alias of hvip.VSSIP; VSTIP/VSEIP are
 //              read-only views; SGEIP is read-only zero
-//   absent     the H CSRs this block does not implement (hcontext, vstimecmp,
-//              henvcfg, the custom bands) raise illegal instruction
+//   vs-alias   vsip/vsie are hideleg-gated views of hvip/hie: a write through a
+//              view changes only the bits it exposes as writable aliases and
+//              preserves the read-only pending/enable bits; a V=1 sip write is
+//              the same alias
+//   absent     the H CSRs this block does not implement (hcontext and custom
+//              bands) raise illegal instruction
 //   hs         entering HS (MRET with MPP=S) lets HS reach the H/VS CSRs and
 //              denies it the M-mode CSRs; TVM denies hgatp but not vsatp
 //   u-mode     U-mode reaches neither the H/VS CSRs nor the supervisor CSRs
@@ -99,6 +103,8 @@ enum : uint16_t {
   kHstateen3 = 0x60F,
   kSstatus  = 0x100,
   kSie      = 0x104,
+  kScounteren = 0x106,
+  kSip      = 0x144,
   kStvec    = 0x105,
   kSepc     = 0x141,
   kScause   = 0x142,
@@ -107,12 +113,14 @@ enum : uint16_t {
   kMstatus  = 0x300,
   kMcause   = 0x342,
   kMedeleg  = 0x302,
+  kMideleg  = 0x303,
   kMtvec    = 0x305,
   kMcounteren = 0x306,
   kHstatus  = 0x600,
   kHedeleg  = 0x602,
   kHideleg  = 0x603,
   kHie      = 0x604,
+  kHtimedelta = 0x605,
   kHcounteren = 0x606,
   kHgeie    = 0x607,
   kHtval    = 0x643,
@@ -121,10 +129,13 @@ enum : uint16_t {
   kHtinst   = 0x64A,
   kHgatp    = 0x680,
   kHgeip    = 0xE12,
+  kTime     = 0xc01,
+  kMenvcfg = 0x30A,
+  kHenvcfg = 0x60A,
+  kStimecmp = 0x14D,
+  kVstimecmp = 0x24D,
   // Addresses this block deliberately leaves unimplemented.
-  kAbsentHenvcfg = 0x60A,
   kAbsentHcontext = 0x6A8,
-  kAbsentVstimecmp = 0x24D,
   kAbsentCustomH = 0x6C0,
   kAbsentUnallocH = 0x601,
   // Stateen addresses this RV64 hart does not declare: the RV32-only upper
@@ -140,16 +151,17 @@ enum : uint16_t {
 enum : uint8_t { kPrivU = 0, kPrivS = 1, kPrivM = 3 };
 
 // The field positions this test names, from the RV64 figures the clauses cite.
-constexpr uint64_t kMstatusMPP = 0x0000'0000'0000'1800ull;  // bits 12:11
 constexpr uint64_t kMstatusTVM = 0x0000'0000'0010'0000ull;  // bit 20
-constexpr uint64_t kMstatusMPIE = 0x0000'0000'0000'0080ull; // bit 7
-constexpr uint64_t kMstatusSIE = 0x0000'0000'0000'0002ull;  // bit 1
 
 // Ssstateen field positions (smstateen.adoc State Enable 0 figures): bit 62 is
 // ENVCFG, which mstateen0 uses to gate senvcfg, and bit 63 is SE0, which gates
 // the matching sstateen/hstateen CSRs (and is the general "bit 63" of mstateen0).
 constexpr uint64_t kStateenEnvcfg = 0x4000'0000'0000'0000ull;  // bit 62
 constexpr uint64_t kStateenBit63  = 0x8000'0000'0000'0000ull;  // bit 63 (SE0 in stateen0)
+// An interrupt cause: mcause bit 63 set with the code in the low bits. VSTI is
+// the virtual supervisor timer interrupt (code 6); translated for a VS delivery
+// it becomes STI (code 5).
+constexpr uint64_t kCauseVsti = (UINT64_C(1) << 63) | 6;
 
 struct Stim {
   uint16_t addr = 0;
@@ -183,16 +195,17 @@ struct Obs {
   uint64_t vstvec = 0;
   uint64_t htval = 0;
   uint64_t trap_target = 0;
-  bool virtual_insn_v = false;
   bool mret_commit = false;
   bool sret_commit = false;
+  uint64_t hip = 0;
+  bool irq_imminent = false;
+  bool stip = false;
 };
 
 class Harness {
  public:
-  Harness(Vmosaic_csr_tb* dut, mosaic::ClockDriver* clk, mosaic::Reporter* reporter,
-          uint64_t max_cycles)
-      : dut_(dut), clk_(clk), reporter_(reporter), max_cycles_(max_cycles) {}
+  Harness(Vmosaic_csr_tb* dut, mosaic::ClockDriver* clk, uint64_t max_cycles)
+      : dut_(dut), clk_(clk), max_cycles_(max_cycles) {}
 
   void Reset() {
     for (int i = 0; i < 4; ++i) Cycle(Stim{}, /*rst=*/true);
@@ -225,6 +238,9 @@ class Harness {
       o.vstvec = dut_->o_vstvec_o;
       o.htval = dut_->o_htval_o;
       o.trap_target = dut_->trap_target_o;
+      o.hip = dut_->o_hip_o;
+      o.irq_imminent = dut_->o_irq_imminent_o != 0;
+      o.stip = dut_->o_stimecmp_pending_o != 0;
     }
 
     dut_->clk = 1;
@@ -255,6 +271,26 @@ class Harness {
     s.addr = addr;
     s.we = true;
     s.op = 1;  // CSR_RW
+    s.wdata = value;
+    return Cycle(s);
+  }
+
+  // csrrs addr, rs1: set the bits of `value`, leaving every other bit alone.
+  Obs Set(uint16_t addr, uint64_t value) {
+    Stim s;
+    s.addr = addr;
+    s.we = true;
+    s.op = 2;  // mosaic_pkg::CSR_RS
+    s.wdata = value;
+    return Cycle(s);
+  }
+
+  // csrrc addr, rs1: clear the bits of `value`, leaving every other bit alone.
+  Obs Clear(uint16_t addr, uint64_t value) {
+    Stim s;
+    s.addr = addr;
+    s.we = true;
+    s.op = 3;  // mosaic_pkg::CSR_RC
     s.wdata = value;
     return Cycle(s);
   }
@@ -410,7 +446,6 @@ class Harness {
 
   Vmosaic_csr_tb* dut_;
   mosaic::ClockDriver* clk_;
-  mosaic::Reporter* reporter_;
   uint64_t max_cycles_;
   uint64_t cycles_ = 0;
   std::string phase_ = "init";
@@ -432,6 +467,7 @@ void PhaseReset(Harness* h) {
   h->ExpectValue(kHie, 0, where, "hie resets to 0");
   h->ExpectValue(kHvip, 0, where, "hvip resets to 0");
   h->ExpectValue(kHip, 0, where, "hip resets to 0");
+  h->ExpectValue(kHtimedelta, 0, where, "htimedelta resets to 0");
   h->ExpectValue(kHcounteren, 0, where, "hcounteren resets to 0");
   h->ExpectValue(kHgeip, 0, where, "hgeip is read-only zero (GEILEN=0)");
   h->ExpectValue(kHgeie, 0, where, "hgeie is zero (GEILEN=0)");
@@ -445,7 +481,7 @@ void PhaseMmodeAccess(Harness* h) {
   const std::string where = "m-mode";
   // Every implemented H/VS CSR is readable from M-mode without trapping.
   const uint16_t readable[] = {
-      kHstatus, kHedeleg, kHideleg, kHie, kHcounteren, kHgeie,
+      kHstatus, kHedeleg, kHideleg, kHie, kHtimedelta, kHcounteren, kHgeie,
       kHtval, kHip, kHvip, kHtinst, kHgeip, kHgatp,
       kVsstatus, kVsie, kVsip, kVstvec, kVsscratch, kVsepc, kVscause, kVstval, kVsatp,
   };
@@ -455,12 +491,73 @@ void PhaseMmodeAccess(Harness* h) {
   // ... and the addresses this block leaves out raise illegal instruction, even
   // from M-mode: they are not implemented at all.
   const uint16_t absent[] = {
-      kAbsentUnallocH, kAbsentHenvcfg, kAbsentHcontext, kAbsentVstimecmp, kAbsentCustomH,
+      kAbsentUnallocH, kAbsentHcontext, kAbsentCustomH,
       kAbsentMstateen0h, kAbsentHstateen0h, kAbsentSstateen4,
   };
   for (uint16_t addr : absent) {
     h->ReadIllegal(addr, where);
   }
+}
+
+void PhaseTimeOffset(Harness* h) {
+  const std::string where = "time-offset";
+  const auto expect_time = [&](uint64_t actual, uint64_t expected, const char* mode) {
+    Stim s;
+    s.addr = kTime;
+    s.mtime = actual;
+    const Obs o = h->Cycle(s);
+    Require(!o.illegal, where, std::string(mode) + " time read was refused");
+    Require(o.rdata == expected, where,
+            std::string(mode) + " time offset: got " + Hex(o.rdata) +
+                " expected " + Hex(expected));
+  };
+  // Full-width, positive, negative, and wraparound offsets; unsigned addition
+  // is the ISA's modulo-2^64 operation, independent of the DUT implementation.
+  const uint64_t offsets[] = {UINT64_C(0x8123456789abcdef), 37, UINT64_MAX - 41};
+  const uint64_t times[] = {0, 101, UINT64_MAX - 13};
+  for (uint64_t delta : offsets) {
+    h->Write(kMcounteren, 2);
+    h->Write(kHcounteren, 2);
+    h->Write(kScounteren, 2);
+    h->ExpectWrite(kHtimedelta, delta, UINT64_MAX, 0, where, "full-width time offset");
+    for (uint64_t time : times) expect_time(time, time, "M");
+    h->EnterMode(kPrivS, 0, where);
+    for (uint64_t time : times) expect_time(time, time, "HS");
+    h->TrapToM(where);
+    h->EnterMode(kPrivU, 0, where);
+    for (uint64_t time : times) expect_time(time, time, "U");
+    h->TrapToM(where);
+    h->EnterVs(where);
+    for (uint64_t time : times) expect_time(time, time + delta, "VS");
+    const Obs denied_read = h->ReadIllegal(kHtimedelta, where);
+    Require(denied_read.virtual_insn, where,
+            "VS htimedelta access must raise virtual instruction");
+    const Obs denied_write = h->Write(kHtimedelta, 0);
+    Require(denied_write.wr_illegal && denied_write.virtual_insn, where,
+            "VS must not overwrite the host time offset");
+    h->TrapToM(where);
+    h->ExpectValue(kHtimedelta, delta, where, "refused guest write preserves time offset");
+    h->EnterVu(where);
+    for (uint64_t time : times) expect_time(time, time + delta, "VU");
+    h->TrapToM(where);
+  }
+  // Offset storage does not bypass counter permissions or alter exception type.
+  h->Write(kHcounteren, 0);
+  h->EnterVs(where);
+  Require(h->ReadIllegal(kTime, where).virtual_insn, where,
+          "hcounteren.TM=0 must virtual-trap guest time");
+  h->TrapToM(where);
+  h->Write(kHcounteren, 2);
+  h->Write(kMcounteren, 0);
+  h->EnterVs(where);
+  Require(!h->ReadIllegal(kTime, where).virtual_insn, where,
+          "mcounteren.TM=0 must illegal-trap guest time");
+  h->TrapToM(where);
+  h->Write(kMcounteren, 2);
+  h->Write(kScounteren, 0);
+  h->EnterVu(where);
+  h->ReadIllegal(kTime, where);
+  h->TrapToM(where);
 }
 
 void PhaseHstatus(Harness* h) {
@@ -497,6 +594,19 @@ void PhaseDelegation(Harness* h) {
   h->ExpectWrite(kHideleg, UINT64_C(0x2) | (UINT64_C(0x1) << 5) | (UINT64_C(0x1) << 9) |
                                   (UINT64_C(0x1) << 12) | (UINT64_C(1) << 11),
                  0x444ull, 0, where, "hideleg S-level bits are read-only zero");
+  // mideleg: the three VS-level interrupt bits are read-only one with H
+  // ("When the hypervisor extension is implemented, bits 10, 6, and 2 of
+  // mideleg ... are each read-only one", src/hypervisor.tex L2263-L2268). The
+  // other writable bits still move.
+  h->ExpectValue(kMideleg, UINT64_C(0x444), where,
+                 "mideleg bits 2/6/10 are read-only one with H");
+  h->Write(kMideleg, 0);
+  h->ExpectValue(kMideleg, UINT64_C(0x444), where,
+                 "a mideleg write cannot clear the read-only-one bits");
+  h->Write(kMideleg, UINT64_C(0x22));
+  h->ExpectValue(kMideleg, UINT64_C(0x466), where,
+                 "mideleg keeps its writable bits alongside the read-only ones");
+  h->Write(kMideleg, 0);
   // hie: the VS-level enables are writable, SGEIE is read-only zero.
   h->ExpectWrite(kHie, ~UINT64_C(0), 0x444ull, 0, where, "hie writable set");
   h->ExpectWrite(kHie, UINT64_C(1) << 12, 0x444ull, 0, where, "hie.SGEIE is read-only zero");
@@ -616,8 +726,78 @@ void PhaseVsState(Harness* h) {
                  "vsstatus WARL set keeps UXL read-only");
   const uint64_t vs = h->ReadOk(kVsstatus, where);
   Require((vs >> 32 & 0x3) == 2, where, "vsstatus.UXL is not read-only 2");
-  h->ExpectWrite(kVsie, ~UINT64_C(0), 0x22ull, 0, where, "vsie writable set (SSIE/STIE)");
-  h->ExpectWrite(kVsip, ~UINT64_C(0), 0x2ull, 0, where, "vsip writable set (SSIP only)");
+  // vsie and vsip are *views* of hie and hip, not storage (src/hypervisor.tex
+  // L1585-L1598): while the matching hideleg bit is zero the VS bits are
+  // read-only zeros, and while it is set they alias hie/hip. So a write with
+  // hideleg clear changes nothing, and one with hideleg set lands in hie/hip.
+  h->ExpectWrite(kVsie, ~UINT64_C(0), 0, 0, where,
+                 "vsie is read-only zero while hideleg is clear");
+  h->ExpectWrite(kVsip, ~UINT64_C(0), 0, 0, where,
+                 "vsip is read-only zero while hideleg is clear");
+  // The gate has to hold in the other direction too: a write through a closed
+  // alias must leave the aliased register alone. Seeding hie/hvip and then
+  // writing all-ones through vsie/vsip must not clear the VS pending/enable
+  // bits the view cannot name.
+  h->Write(kHie, UINT64_C(0x444));
+  h->Write(kHvip, UINT64_C(0x4));
+  h->Write(kVsie, 0);
+  h->Write(kVsip, 0);
+  h->ExpectValue(kHie, UINT64_C(0x444), where,
+                 "a vsie write must not touch hie while hideleg is clear");
+  h->ExpectValue(kHvip, UINT64_C(0x4), where,
+                 "a vsip write must not touch hvip while hideleg is clear");
+  h->Write(kHie, 0);
+  h->Write(kHvip, 0);
+  h->Write(kHideleg, UINT64_C(0x444));
+  h->ExpectWrite(kVsie, ~UINT64_C(0), 0x222ull, 0, where,
+                 "vsie aliases hie.VSEIE/VSTIE/VSSIE when hideleg is set");
+  h->ExpectValue(kHie, UINT64_C(0x444), where, "a vsie write lands in hie");
+  // vsip.SEIP aliases the read-only hip.VSEIP, so a write of hvip.VSEIP is
+  // observable through vsip, and a vsip write must leave it alone. This is the
+  // preservation rule: the view may change only the bits it exposes as
+  // writable, so a vsip.SSIP write must not drop hvip.VSEIP.
+  h->Write(kHvip, UINT64_C(0x400));
+  h->ExpectValue(kVsip, UINT64_C(0x200), where, "vsip.SEIP aliases hip.VSEIP");
+  h->Write(kVsip, UINT64_C(0x202));          // vsip.SEIP | vsip.SSIP
+  h->ExpectValue(kHvip, UINT64_C(0x404), where,
+                 "a vsip.SSIP write must preserve hvip.VSEIP");
+  h->ExpectValue(kVsip, UINT64_C(0x202), where,
+                 "vsip.SEIP|SSIP reads back after a vsip write");
+  // vsip.SEIP is read-only (it aliases the read-only hip.VSEIP), so setting or
+  // clearing that one bit must leave hvip alone -- unlike a full csrw vsip,
+  // which also writes the writable vsip.SSIP.
+  h->Set(kVsip, UINT64_C(0x200));            // csrrs vsip.SEIP
+  h->ExpectValue(kHvip, UINT64_C(0x404), where,
+                 "csrrs vsip.SEIP is read-only and must not touch hvip.VSEIP");
+  h->Clear(kVsip, UINT64_C(0x200));          // csrrc vsip.SEIP
+  h->ExpectValue(kHvip, UINT64_C(0x404), where,
+                 "csrrc vsip.SEIP is read-only and must not touch hvip.VSEIP");
+  // csrrs/csrrc move only vsip.SSIP, and neither touches the pending VSEIP:
+  // set adds VSSIP, clear removes VSSIP, hvip.VSEIP survives both.
+  h->Write(kHvip, UINT64_C(0x400));
+  h->Set(kVsip, UINT64_C(0x2));              // csrrs vsip, 2
+  h->ExpectValue(kHvip, UINT64_C(0x404), where,
+                 "csrrs vsip.SSIP sets hvip.VSSIP and preserves hvip.VSEIP");
+  h->Clear(kVsip, UINT64_C(0x2));            // csrrc vsip, 2
+  h->ExpectValue(kHvip, UINT64_C(0x400), where,
+                 "csrrc vsip.SSIP clears hvip.VSSIP and preserves hvip.VSEIP");
+  h->ExpectValue(kVsip, UINT64_C(0x200), where,
+                 "vsip reads only hvip.VSEIP after the SSIP clear");
+  // The same preservation through vsie: setting one VS enable with csrrs must
+  // not clear the other two, and clearing one with csrrc must not clear them.
+  h->Write(kHie, 0);
+  h->Set(kVsie, UINT64_C(0x2));              // vsie.SSIE -> hie.VSSIE
+  h->ExpectValue(kHie, UINT64_C(0x4), where, "csrrs vsie.SSIE sets hie.VSSIE");
+  h->Set(kVsie, UINT64_C(0x200));            // vsie.SEIE -> hie.VSEIE
+  h->ExpectValue(kHie, UINT64_C(0x404), where,
+                 "csrrs vsie.SEIE adds hie.VSEIE and preserves hie.VSSIE");
+  h->Clear(kVsie, UINT64_C(0x2));            // clear only VSSIE
+  h->ExpectValue(kHie, UINT64_C(0x400), where,
+                 "csrrc vsie.SSIE clears hie.VSSIE and preserves hie.VSEIE");
+  // Leave the block as the next phase expects to find it.
+  h->Write(kHvip, 0);
+  h->Write(kHie, 0);
+  h->Write(kHideleg, 0);
   h->ExpectWrite(kVsscratch, ~UINT64_C(0), ~UINT64_C(0), 0, where, "vsscratch is full storage");
   h->ExpectWrite(kVscause, ~UINT64_C(0), ~UINT64_C(0), 0, where, "vscause is full storage");
   h->ExpectWrite(kVstval, ~UINT64_C(0), ~UINT64_C(0), 0, where, "vstval is full storage");
@@ -787,6 +967,8 @@ void PhaseHsMode(Harness* h) {
   h->ReadOk(kHedeleg, where);
   h->ReadOk(kVsstatus, where);
   h->ReadOk(kHcounteren, where);
+  h->ExpectWrite(kHtimedelta, UINT64_C(0x8123456789abcdef), UINT64_MAX, 0,
+                 where, "HS-mode can write all htimedelta bits");
   h->Write(kHcounteren, UINT64_C(0x7));
   h->ExpectValue(kHcounteren, UINT64_C(0x7), where, "HS-mode can write hcounteren");
   // ... and the supervisor CSRs it owns ...
@@ -829,6 +1011,7 @@ void PhaseUmode(Harness* h) {
   h->ReadIllegal(kHedeleg, where);
   h->ReadIllegal(kHvip, where);
   h->ReadIllegal(kHgatp, where);
+  h->ReadIllegal(kHtimedelta, where);
   h->ReadIllegal(kVsstatus, where);
   h->ReadIllegal(kVsatp, where);
   h->ReadIllegal(kSstatus, where);
@@ -967,6 +1150,52 @@ void PhaseVSubstitution(Harness* h) {
           "a V=1 write of stval did not land in vstval");
 }
 
+void PhaseSipAliasV(Harness* h) {
+  const std::string where = "v-sip-alias";
+  // The V=1 substitution of sip is the vsip alias (src/hypervisor.tex
+  // L109-L113, L1585-L1598): a V=1 sip write must land in hvip.VSSIP and must
+  // not drop the read-only pending hvip.VSEIP. The H state is seeded from HS
+  // (hvip is not accessible from VS), then the write goes through the
+  // supervisor address and the result is inspected back in HS.
+  h->EnterMode(kPrivS, 0, where);            // M -> HS (V=0)
+  h->Write(kHideleg, UINT64_C(0x444));       // expose the VS aliases
+  h->Write(kHvip, UINT64_C(0x400));          // VSEIP pending
+  h->SretToVs(where);                        // HS -> VS (V=1)
+  h->Write(kSip, UINT64_C(0x202));           // sip.SEIP | sip.SSIP, substituted
+  h->ExpectValue(kSip, UINT64_C(0x202), where,
+                 "a V=1 sip write must land in vsip");
+  h->TrapToM(where);                         // back to M to read hvip
+  h->EnterMode(kPrivS, 0, where);            // M -> HS
+  h->ExpectValue(kHvip, UINT64_C(0x404), where,
+                 "a V=1 sip.SSIP write lands in hvip.VSSIP and preserves hvip.VSEIP");
+  // The set/clear forms through the same substitution move only VSSIP.
+  h->Write(kHvip, UINT64_C(0x400));
+  h->SretToVs(where);
+  h->Set(kSip, UINT64_C(0x2));               // csrrs sip.SSIP in V=1
+  h->ExpectValue(kSip, UINT64_C(0x202), where,
+                 "csrrs sip.SSIP in V=1 sets vsip.SSIP");
+  h->Clear(kSip, UINT64_C(0x2));             // csrrc sip.SSIP in V=1
+  h->ExpectValue(kSip, UINT64_C(0x200), where,
+                 "csrrc sip.SSIP in V=1 clears vsip.SSIP");
+  h->TrapToM(where);
+  h->EnterMode(kPrivS, 0, where);
+  h->ExpectValue(kHvip, UINT64_C(0x400), where,
+                 "csrrs/csrrc sip in V=1 leave hvip.VSEIP pending");
+  // The gate through the substitution: with hideleg[2] clear, vsip.SSIP is
+  // read-only zero, so a V=1 sip write cannot clear the pending hvip.VSSIP.
+  h->Write(kHideleg, 0);
+  h->Write(kHvip, UINT64_C(0x4));
+  h->SretToVs(where);
+  h->Write(kSip, 0);
+  h->TrapToM(where);
+  h->EnterMode(kPrivS, 0, where);
+  h->ExpectValue(kHvip, UINT64_C(0x4), where,
+                 "a V=1 sip write must not touch hvip while hideleg is clear");
+  // Leave the block as the next phase expects to find it.
+  h->Write(kHvip, 0);
+  h->Write(kHideleg, 0);
+}
+
 void PhaseVirtualInstruction(Harness* h) {
   const std::string where = "v-virtual-insn";
   // "in VS-mode or VU-mode, attempts to access an implemented non-high-half
@@ -1035,6 +1264,34 @@ void PhaseTrapToVs(Harness* h) {
           "Shvstvala: vstval was not written with the VS-mode trap value");
   Require(h->ReadOk(kVsepc, where) == UINT64_C(0x1110), where,
           "vsepc was not written with the VS-mode trap PC");
+}
+
+void PhaseTrapToVsIrq(Harness* h) {
+  const std::string where = "v-trap-vs-irq";
+  // A virtual supervisor interrupt taken into VS-mode is translated: "a virtual
+  // supervisor timer interrupt (6) is translated into a supervisor timer
+  // interrupt (5) for VS-mode, including the value written to vscause on an
+  // interrupt trap" (src/hypervisor.tex L456-L465). mideleg bits 2/6/10 are
+  // read-only one, so the interrupt is delegated past M; hideleg[6] sends it on
+  // to VS. hideleg is an HS-level register, so it is written before entering VS.
+  h->Write(kHideleg, UINT64_C(1) << 6);
+  h->EnterMode(kPrivS, 0, where);
+  h->Write(kVstvec, UINT64_C(0x8000'0000));   // Direct
+  h->SretToVs(where);
+  Stim s;
+  s.trap = true;
+  s.cause = kCauseVsti;                        // interrupt bit 63 | code 6
+  s.epc = UINT64_C(0x2220);
+  const Obs trap_o = h->Cycle(s);
+  Require(trap_o.trap_target == UINT64_C(0x8000'0000), where,
+          "a VSTI delegated to VS must vector through vstvec (target " +
+              Hex(trap_o.trap_target) + ")");
+  // Leave VS to read vscause. A guest-page fault cannot be delegated to VS, so
+  // it takes the hart to M without touching vscause.
+  h->TrapToM(where, 21);
+  Require(h->ReadOk(kVscause, where) == ((UINT64_C(1) << 63) | 5), where,
+          "vscause must hold the translated VSTI cause (interrupt bit | 5), not the virtual 6 (read " +
+              Hex(h->ReadOk(kVscause, where)) + ")");
 }
 
 void PhaseTrapToHs(Harness* h) {
@@ -1141,6 +1398,229 @@ void PhaseTrapToM(Harness* h) {
           "mstatus.GVA must be clear for a trap taken with V=0");
 }
 
+// Sstc pin: 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9,
+// src/priv/sstc.adoc plus hypervisor vstimecmp/henvcfg and machine STCE/TM.
+void PhaseVsTimer(Harness* h) {
+  constexpr uint64_t stce = UINT64_C(1) << 63;
+  const std::string where = "vs-timer";
+  const auto timed = [&](uint16_t addr, uint64_t time, bool write,
+                         uint64_t value, uint8_t op = 1) {
+    Stim s;
+    s.addr = addr;
+    s.mtime = time;
+    s.we = write;
+    s.wdata = value;
+    s.op = op;
+    return h->Cycle(s);
+  };
+  const auto pending = [&](uint64_t time, bool expected, const char* name) {
+    const Obs o = timed(kHip, time, false, 0);
+    Require(!o.illegal && ((o.rdata & 0x40) != 0) == expected &&
+                ((o.hip & 0x40) != 0) == expected,
+            where, name);
+  };
+  const auto refuse = [&](uint16_t addr, bool virt, const char* name) {
+    const Obs r = h->Read(addr);
+    const Obs w = h->Write(addr, UINT64_C(0xdeadbeef01234567));
+    Require(r.illegal && r.virtual_insn == virt &&
+                w.wr_illegal && w.virtual_insn == virt && !w.irq_imminent,
+            where, name);
+  };
+  const auto arm = [&](uint16_t addr, uint64_t time, uint64_t value,
+                       bool expected, const char* name, uint8_t op = 1) {
+    const Obs o = timed(addr, time, true, value, op);
+    Require(!o.wr_illegal && o.irq_imminent == expected, where, name);
+  };
+
+  // M accesses ignore timer permission gates. Unsupported H environment
+  // features remain RO zero, and STCE itself is RO zero under the M hierarchy.
+  h->ExpectValue(kVstimecmp, UINT64_MAX, where, "virtual compare reset");
+  h->Write(kHenvcfg, UINT64_MAX);
+  h->ExpectValue(kHenvcfg, 0, where, "M-disabled H STCE is read-only zero");
+  h->Write(kMenvcfg, stce);
+  h->ExpectValue(kHenvcfg, 0, where, "disabled H STCE write did not arm later");
+  h->Write(kHenvcfg, UINT64_MAX);
+  h->ExpectValue(kHenvcfg, stce, where, "only the implemented H STCE field is writable");
+  h->Write(kMcounteren, 2);
+  h->Write(kHcounteren, 2);
+  h->Write(kMstateen0, kStateenEnvcfg);
+
+  // Guest CSRRS/CSRRC use the guest compare, never the HS operand or storage.
+  h->Write(kStimecmp, UINT64_C(0x1111222233334444));
+  h->Write(kVstimecmp, UINT64_C(0x8123456789abcdef));
+  h->EnterVs(where);
+  h->ExpectValue(kStimecmp, UINT64_C(0x8123456789abcdef), where, "timer-alias guest read");
+  h->Set(kStimecmp, UINT64_C(0x10));
+  h->Clear(kStimecmp, UINT64_C(0x100));
+  h->ExpectValue(kStimecmp, UINT64_C(0x8123456789abccff), where, "timer-alias guest read-modify-write");
+  h->TrapToM(where);
+  h->ExpectValue(kStimecmp, UINT64_C(0x1111222233334444), where, "timer-alias preserves HS storage");
+  h->ExpectValue(kVstimecmp, UINT64_C(0x8123456789abccff), where, "timer-alias writes guest storage");
+
+  // HS reaches both compares when machine gates allow, regardless of H gates.
+  h->Write(kHenvcfg, 0);
+  h->Write(kHcounteren, 0);
+  h->Write(kVstimecmp, 100);
+  pending(100, false, "timer-hierarchy H STCE disables automatic pending");
+  h->EnterMode(kPrivS, 0, where);
+  arm(kVstimecmp, 100, 100, false, "HS compare ignores H gates without arming");
+  h->ExpectValue(kStimecmp, UINT64_C(0x1111222233334444), where, "HS has separate compare");
+  h->TrapToM(where);
+
+  // Exhaust the permission hierarchy, including simultaneous machine/guest
+  // denial. Refused reads/writes must agree on cause and preserve both banks.
+  for (unsigned gates = 0; gates < 16; ++gates) {
+    const bool ms = (gates & 1) != 0;
+    const bool mt = (gates & 2) != 0;
+    const bool hs = (gates & 4) != 0;
+    const bool ht = (gates & 8) != 0;
+    h->Write(kMenvcfg, stce);
+    h->Write(kHenvcfg, hs ? stce : 0);
+    h->Write(kMenvcfg, ms ? stce : 0);
+    h->Write(kMcounteren, mt ? 2 : 0);
+    h->Write(kHcounteren, ht ? 2 : 0);
+    h->Write(kStimecmp, 700);
+    h->Write(kVstimecmp, 900);
+    h->EnterMode(kPrivS, 0, where);
+    if (ms && mt) {
+      h->ExpectValue(kStimecmp, 700, where, "HS timer gate allows supervisor compare");
+      h->ExpectValue(kVstimecmp, 900, where, "HS timer gate allows direct virtual compare");
+    } else {
+      refuse(kStimecmp, false, "HS compare machine gates raise illegal 2");
+      refuse(kVstimecmp, false, "HS virtual compare machine gates raise illegal 2");
+    }
+    h->TrapToM(where);
+    h->EnterVs(where);
+    if (ms && mt && hs && ht) {
+      h->ExpectValue(kStimecmp, 900, where, "VS timer hierarchy permits alias");
+    } else {
+      refuse(kStimecmp, ms && mt, "VS alias gate denial distinguishes illegal 2 from virtual 22");
+    }
+    refuse(kVstimecmp, ms && mt, "VS direct virtual compare is HS-qualified only with M gates");
+    refuse(kHenvcfg, true, "VS direct H environment access raises virtual 22");
+    h->TrapToM(where);
+    h->EnterVu(where);
+    refuse(kStimecmp, ms && mt, "VU cannot use supervisor timer alias");
+    refuse(kVstimecmp, ms && mt, "VU direct virtual compare respects HS qualification");
+    refuse(kHenvcfg, true, "VU direct H environment access raises virtual 22");
+    h->TrapToM(where);
+    h->EnterMode(kPrivU, 0, where);
+    refuse(kStimecmp, false, "U compare access is illegal 2");
+    refuse(kVstimecmp, false, "U virtual compare access is illegal 2");
+    refuse(kHenvcfg, false, "U H environment access is illegal 2");
+    h->TrapToM(where);
+    h->ExpectValue(kStimecmp, 700, where, "refused writes preserve HS compare");
+    h->ExpectValue(kVstimecmp, 900, where, "refused writes preserve virtual compare");
+    h->ExpectValue(kHenvcfg, ms && hs ? stce : 0, where, "refused writes preserve H environment");
+  }
+  h->Write(kMenvcfg, stce);
+  h->Write(kMcounteren, 2);
+  h->Write(kHcounteren, 2);
+  h->Write(kHenvcfg, stce);
+  h->Write(kMstateen0, 0);
+  h->EnterMode(kPrivS, 0, where);
+  refuse(kHenvcfg, false, "henvcfg is gated by mstateen0.ENVCFG");
+  h->TrapToM(where);
+  h->ExpectValue(kHenvcfg, stce, where, "state-enable refusal preserves H environment");
+  h->Write(kMstateen0, kStateenEnvcfg);
+
+  // Independently selected boundaries prove offset use, negative offsets,
+  // modulo wrap, equality and unsigned ordering; host compare stays unrelated.
+  h->Write(kHvip, 0);
+  h->Write(kHtimedelta, 37);
+  h->Write(kVstimecmp, 130);
+  pending(92, false, "timer-offset-positive future");
+  pending(93, true, "timer-offset-positive equality");
+  h->Write(kHtimedelta, UINT64_MAX - 40);  // -41
+  h->Write(kVstimecmp, 60);
+  pending(100, false, "timer-offset-negative future");
+  pending(101, true, "timer-offset-negative equality");
+  h->Write(kHtimedelta, 20);
+  h->Write(kVstimecmp, 6);
+  pending(UINT64_MAX - 14, false, "timer-offset-modwrap future");
+  pending(UINT64_MAX - 13, true, "timer-offset-modwrap equality");
+  h->Write(kHtimedelta, 0);
+  h->Write(kVstimecmp, stce);
+  pending(stce - 1, false, "timer-unsigned compare across bit63");
+  pending(stce, true, "timer-unsigned compare equality at bit63");
+  h->Write(kVstimecmp, stce - 1);
+  pending(stce, true, "timer-unsigned time above signed boundary");
+  h->Write(kHtimedelta, UINT64_C(0x8123456789abcdef));
+  h->Write(kVstimecmp, UINT64_C(0x8123456789abcdf0));
+  pending(0, false, "timer-full64 offset future");
+  pending(1, true, "timer-full64 offset equality");
+
+  // The automatic level works at V=0 and V=1, is read-only through HIP/VSIP,
+  // and never overwrites the software injection register.
+  h->Write(kHtimedelta, 0);
+  h->Write(kVstimecmp, 100);
+  h->Write(kHideleg, 0x40);
+  Require(timed(kVsip, 100, false, 0).rdata == 0x20, where, "automatic vsip hideleg-shifted view V0");
+  Require(timed(kHvip, 100, false, 0).rdata == 0, where, "automatic pending does not enter raw HVIP");
+  timed(kHip, 100, true, 0);
+  timed(kVsip, 100, true, 0);
+  pending(100, true, "HIP/VSIP writes cannot clear automatic pending");
+  h->Write(kHideleg, 0);
+  Require(timed(kVsip, 100, false, 0).rdata == 0, where, "hideleg hides automatic STIP");
+  h->Write(kHideleg, 0x40);
+  h->EnterVs(where);
+  Require(timed(kSip, 100, false, 0).rdata == 0x20, where, "automatic sip substituted view V1");
+  timed(kSip, 100, true, 0);
+  Require((timed(kSip, 100, false, 0).hip & 0x40) != 0, where, "guest SIP cannot clear automatic pending");
+  arm(kStimecmp, 100, 101, false, "future guest compare clears without arming imminent");
+  Require(timed(kSip, 100, false, 0).rdata == 0, where, "future guest compare clears timer level");
+  h->TrapToM(where);
+  h->Write(kHcounteren, 0);
+  h->EnterVs(where);
+  Require(timed(kSip, 101, false, 0).rdata == 0x20, where,
+          "hcounteren gates compare access, not the automatic timer level");
+  h->TrapToM(where);
+  h->Write(kHcounteren, 2);
+  h->Write(kHvip, 0x40);
+  pending(100, true, "timer-manual injection survives future compare");
+  h->ExpectValue(kHvip, 0x40, where, "raw HVIP retains manual timer injection");
+  h->Write(kHenvcfg, 0);
+  pending(100, true, "manual pending survives H timer disable");
+  h->Write(kHvip, 0);
+  pending(100, false, "clearing manual pending leaves no automatic H-disabled source");
+
+  // Arming prediction includes each CSR capable of creating timer pending,
+  // without predicting a refused or boundary-preempted write.
+  h->Write(kVstimecmp, 100);
+  arm(kHenvcfg, 100, stce, true, "henvcfg arming imminent");
+  arm(kHenvcfg, 100, stce, false, "clearing H STCE is not imminent", 3);
+  arm(kHenvcfg, 100, stce, true, "setting H STCE arms imminent", 2);
+  arm(kVstimecmp, 100, 101, false, "future direct compare is not imminent");
+  arm(kVstimecmp, 100, 100, true, "vstimecmp arming imminent");
+  arm(kVstimecmp, 100, 2, false, "setting compare bits moves timer into future", 2);
+  arm(kVstimecmp, 100, 2, true, "clearing compare bits arms timer imminent", 3);
+  arm(kHtimedelta, 50, 50, true, "htimedelta arming imminent");
+  arm(kHtimedelta, 50, 49, false, "future offset is not imminent");
+  h->Write(kStimecmp, UINT64_MAX);
+  h->Write(kMenvcfg, 0);
+  pending(51, false, "M STCE disables automatic pending even with stored H STCE");
+  h->ExpectValue(kHenvcfg, 0, where, "M STCE masks stored H STCE to read-only zero");
+  arm(kMenvcfg, 51, stce, true, "menvcfg reenable arms virtual timer imminent");
+  h->EnterVs(where);
+  arm(kStimecmp, 50, 99, true, "VS alias arming imminent");
+  arm(kStimecmp, 50, 100, false, "VS alias future is not imminent");
+  h->TrapToM(where);
+  h->Write(kHtimedelta, 0);
+  h->Write(kHenvcfg, 0);
+  h->Write(kMenvcfg, 0);
+  h->Write(kStimecmp, 100);
+  arm(kMenvcfg, 100, stce, true, "menvcfg reenable arms HS timer imminent");
+  Require(timed(kHip, 100, false, 0).stip, where, "HS timer remains independent of H gate");
+  Stim preempt;
+  preempt.addr = kVstimecmp;
+  preempt.we = true;
+  preempt.wdata = 0;
+  preempt.trap = true;
+  preempt.cause = 2;
+  Require(!h->Cycle(preempt).irq_imminent, where, "preempted timer write is not imminent");
+  h->ExpectValue(kVstimecmp, 100, where, "trap-preempted timer write preserves compare");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1155,7 +1635,7 @@ int main(int argc, char** argv) {
   mosaic::Reporter reporter(options, std::string("Verilator ") + Verilated::productVersion());
   mosaic::ClockDriver clk;
   Vmosaic_csr_tb dut;
-  Harness harness(&dut, &clk, &reporter, options.max_cycles);
+  Harness harness(&dut, &clk, options.max_cycles);
 
   std::string detail;
   bool passed = true;
@@ -1167,6 +1647,10 @@ int main(int argc, char** argv) {
     harness.Reset();
     harness.Phase("m-mode");
     PhaseMmodeAccess(&harness);
+
+    harness.Reset();
+    harness.Phase("time-offset");
+    PhaseTimeOffset(&harness);
 
     harness.Reset();
     harness.Phase("hstatus");
@@ -1236,12 +1720,20 @@ int main(int argc, char** argv) {
     PhaseVSubstitution(&harness);
 
     harness.Reset();
+    harness.Phase("v-sip-alias");
+    PhaseSipAliasV(&harness);
+
+    harness.Reset();
     harness.Phase("v-virtual-insn");
     PhaseVirtualInstruction(&harness);
 
     harness.Reset();
     harness.Phase("v-trap-vs");
     PhaseTrapToVs(&harness);
+
+    harness.Reset();
+    harness.Phase("v-trap-vs-irq");
+    PhaseTrapToVsIrq(&harness);
 
     harness.Reset();
     harness.Phase("v-trap-hs");
@@ -1255,11 +1747,16 @@ int main(int argc, char** argv) {
     harness.Phase("v-trap-m");
     PhaseTrapToM(&harness);
 
+    harness.Reset();
+    harness.Phase("vs-timer");
+    PhaseVsTimer(&harness);
+
     detail = "H mode and trap block holds: the virtualization mode V with SRET/MRET "
              "entry and exit, the V=1 CSR substitution, the virtual-instruction "
              "exception, trap delivery to VS/HS/M with hedeleg/hideleg, Shvstvala "
              "(vstval on a VS trap), Shtvala (htval on an HS guest-page fault), "
-             "Shvsatpa/Shgatpa mode parity, Ssstateen, Shcounterenw and Shvstvecd, " +
+             "Shvsatpa/Shgatpa mode parity, Ssstateen, Shcounterenw, Shvstvecd and "
+             "H-coupled Sstc CSR timers (not core IRQ acceptance), " +
              Dec(harness.cycles()) + " cycles, every access, WARL and trap rule checked";
   } catch (const Failure& f) {
     reporter.Mismatch(f.what, "contract holds", "contract violated");

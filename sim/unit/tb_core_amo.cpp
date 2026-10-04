@@ -336,10 +336,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 }
 inline uint64_t PayloadLane(uint64_t value, uint32_t /*lane*/) { return value; }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // One data-port transaction, as the memory system saw it.
@@ -610,8 +606,8 @@ class Harness {
       Retire r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
-      r.reg_we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
+      r.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
       retires_.push_back(r);
     }
     if (dut_->o_redirect_valid_o != 0) redirects_.push_back(dut_->o_redirect_pc_o);

@@ -563,10 +563,6 @@ template <typename Wide>
 uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
   return uint64_t(wide[lane * 2]) | (uint64_t(wide[lane * 2 + 1]) << 32);
 }
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 class CoreRun {
  public:
@@ -813,9 +809,9 @@ class CoreRun {
       Retire r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.rd = uint32_t(PackedLane(dut_->ev_rd_o, lane, 5));
-      r.we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
-      r.len = uint32_t(PackedLane(dut_->ev_len_o, lane, 3));
+      r.rd = uint32_t(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      r.we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+      r.len = uint32_t(mosaic::PackedField(dut_->ev_len_o, lane, 3));
       observed_.push_back(r);
     }
   }

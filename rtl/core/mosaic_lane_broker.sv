@@ -1,8 +1,8 @@
 // ============================================================================
 // mosaic_lane_broker -- runtime lane-quota reallocation (work package I-059).
 //
-// The vector engine has a *lane quota*: 2, 4 or 8 lanes' worth of the VRF read
-// share. The quota is a throughput knob and nothing else -- it never changes
+// The vector engine has a lane quota bounded by its configured physical slots.
+// The quota is a throughput knob and nothing else -- it never changes
 // which elements exist, only how many lanes work on them -- so a change to it
 // is safe exactly when it lands at a **vector instruction boundary**, after the
 // macro in flight has drained. A change that landed inside a macro would be
@@ -68,16 +68,16 @@
 /* verilator lint_on UNUSEDPARAM */
 
 module mosaic_lane_broker #(
-    // The quota in force out of reset. 8 is the widest legal share, so the
-    // machine starts at full width and only ever narrows on software's request.
-    parameter logic [3:0] QUOTA_RESET = 4'd8
+    // Out-of-reset share and physical resource bound; one is legal too.
+    parameter logic [3:0] QUOTA_RESET = 4'd8,
+    parameter int unsigned LANES_MAX = 8
 ) (
     input  logic             clk,
     input  logic             rst,
 
     // ------------------------------------------------------- runtime request
     input  logic             req_valid_i,
-    input  logic [3:0]       req_quota_i,   // 2, 4 or 8; anything else is ignored
+    input  logic [3:0]       req_quota_i,   // 1..LANES_MAX; others are ignored
 
     // ------------------------------------------- the engine's obligations
     // One event pair per settle class, exactly the FSM's three.
@@ -122,10 +122,8 @@ module mosaic_lane_broker #(
   localparam int unsigned FSM_CNT_W = $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES
                                              * mosaic_cfg_pkg::MOSAIC_MAX_UOPS_PER_MACRO + 1);
 
-  // The widest share this profile supports. The quota is a lane count, so it is
-  // bounded by the vector geometry's lane maximum; the profile declares eight.
-  localparam logic [3:0] QUOTA_MAX = 4'd8;
-  localparam logic [3:0] QUOTA_MIN = 4'd2;
+  localparam logic [3:0] QUOTA_MAX = 4'(LANES_MAX);
+  localparam logic [3:0] QUOTA_MIN = 4'd1;
 
   // ------------------------------------------------------------ FSM wires
   logic                    fsm_ctrl_valid;
@@ -149,9 +147,7 @@ module mosaic_lane_broker #(
   logic req_pending;
   always_comb begin
     req_pending = req_valid_i && (req_quota_i != last_req_q) &&
-                  (req_quota_i >= QUOTA_MIN) && (req_quota_i <= QUOTA_MAX) &&
-                  ((req_quota_i == 4'd2) || (req_quota_i == 4'd4) ||
-                   (req_quota_i == 4'd8));
+                  (req_quota_i >= QUOTA_MIN) && (req_quota_i <= QUOTA_MAX);
   end
 
   assign fsm_ctrl_valid = req_pending && fsm_ctrl_ready;

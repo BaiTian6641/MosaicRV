@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
   "case": "sscofpmf.count_overflow",
-  "verdict": "PASS",
-  "detail": "checks=35 seed=1",
+  "verdict": "FAIL",
+  "detail": "contract violated: cof-compete: with the count-overflow request pending, exactly lane 0 retires at the edge: the completed lane-1 competitor was held (the trap is not one instruction late): edge_cycle=479 pending_retires=[0x00000000800000f4 0x00000000800000f8] twin_retires=[0x00000000800000f4 0x00000000800000f8]",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 36,
-  "failures": 0,
+  "checks": 40,
+  "failures": 2,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T12:39:12Z",
-  "first_mismatch": ""
+  "timestamp": "2026-10-03T20:19:05Z",
+  "first_mismatch": "cof-compete: with the count-overflow request pending, exactly lane 0 retires at the edge: the completed lane-1 competitor was held (the trap is not one instruction late): edge_cycle=479 pending_retires=[0x00000000800000f4 0x00000000800000f8] twin_retires=[0x00000000800000f4 0x00000000800000f8]: expected the contract holds, got contract violated",
+  "failed_checks": ["cof-compete: with the count-overflow request pending, exactly lane 0 retires at the edge: the completed lane-1 competitor was held (the trap is not one instruction late) -- edge_cycle=479 pending_retires=[0x00000000800000f4 0x00000000800000f8] twin_retires=[0x00000000800000f4 0x00000000800000f8]", "no contract violation"]
 }

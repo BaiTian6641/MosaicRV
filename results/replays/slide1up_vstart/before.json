@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "rvv.integer_mask_permute",
+  "verdict": "FAIL",
+  "detail": "checks=99958 cycles=106862",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 99958,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T21:22:01Z",
+  "first_mismatch": "",
+  "failed_checks": ["slide1up-vstart: restart must read previous elements 1 and 2", "slide1up-vstart elem2: got 0x7fc12345 expected 0x33334444 (scalar belongs only at architectural element zero)"]
+}

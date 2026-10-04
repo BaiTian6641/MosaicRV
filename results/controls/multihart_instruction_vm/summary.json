@@ -1,0 +1,203 @@
+{
+ "scope": "per-hart Sv39 executable mappings and isolation",
+ "positive": {
+  "schema_version": 1,
+  "case": "multihart.isolation",
+  "verdict": "PASS",
+  "detail": "h0=102 h1=99 retires, shared_requests=321 contend=210 seed=1",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 30,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T19:42:09Z",
+  "first_mismatch": ""
+ },
+ "negative_controls": [
+  {
+   "control": "MOSAIC_MH_MUTANT_IGNORE_HART",
+   "result": {
+    "schema_version": 1,
+    "case": "multihart.isolation",
+    "verdict": "FAIL",
+    "detail": "h0=102 h1=0 retires, shared_requests=363701 contend=1454755 seed=1",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 30,
+    "failures": 11,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-03T19:54:44Z",
+    "first_mismatch": "stream/h0: expected seq=0 pc=0x0000000080002000 insn=0x00000000800022b7 len=4 we=1 rd=5 val=0xffffffff80002000 store=0 sa=0x0000000000000000 sd=0x0000000000000000 csrwe=0 csra=0x0000000000000000 csrv=0x0000000000000000 trap=0 cause=0 tval=0x0000000000000000, got seq=0 pc=0x0000000080002000 insn=0x00000000800042b7 len=4 we=1 rd=5 val=0xffffffff80004000 store=0 sa=0x0000000000000000 sd=0x0000000000000000 csrwe=0 csra=0x0000000000000000 csrv=0x0000000000000000 trap=0 cause=0 tval=0x0000000000000000",
+    "failed_checks": [
+     "hart 1 retired its program and parked",
+     "the two harts hold different ASIDs (1 and 0)",
+     "the same VA (0x4000_0000) translated to hart 0's page and hart 1's page",
+     "hart 0's concurrent stream equals its own reference (102 retires)",
+     "hart 1's signature equals the independently computed value",
+     "the solo references carry the same independently computed signatures",
+     "hart 0's trap is the load page fault on the unmapped VA",
+     "hart 1 kept committing after hart 0 redirected",
+     "hart 1 had in-flight ROB work while hart 0 redirected",
+     "hart 1's redirect count is its own",
+     "the shared service detected no ownership mismatch"
+    ]
+   },
+   "define_present": true
+  },
+  {
+   "control": "MOSAIC_MH_MUTANT_REUSE_TAG",
+   "result": {
+    "schema_version": 1,
+    "case": "multihart.isolation",
+    "verdict": "FAIL",
+    "detail": "h0=102 h1=0 retires, shared_requests=363698 contend=1454747 seed=1",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 30,
+    "failures": 10,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-03T19:56:14Z",
+    "first_mismatch": "",
+    "failed_checks": [
+     "hart 1 retired its program and parked",
+     "the two harts hold different ASIDs (1 and 0)",
+     "the same VA (0x4000_0000) translated to hart 0's page and hart 1's page",
+     "hart 1's signature equals the independently computed value",
+     "the solo references carry the same independently computed signatures",
+     "hart 1 kept committing after hart 0 redirected",
+     "hart 1 had in-flight ROB work while hart 0 redirected",
+     "hart 1's redirect count is its own",
+     "the shared service detected no ownership mismatch",
+     "both harts used the one shared memory service (h0=363698, h1=0)"
+    ]
+   },
+   "first_failure": "hart 1 retired its program and parked",
+   "define_present": true
+  },
+  {
+   "control": "MOSAIC_MH_MUTANT_GLOBAL_REDIRECT",
+   "result": {
+    "schema_version": 1,
+    "case": "multihart.isolation",
+    "verdict": "FAIL",
+    "detail": "h0=102 h1=636403 retires, shared_requests=1363695 contend=727377 seed=1",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 30,
+    "failures": 8,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-03T19:57:48Z",
+    "first_mismatch": "stream/h0: expected seq=48 pc=0x000000008000212c insn=0x00000000fe029ce3 len=4 we=0 rd=0 val=0x0000000000000000 store=0 sa=0x0000000000000000 sd=0x0000000000000000 csrwe=0 csra=0x0000000000000000 csrv=0x0000000000000000 trap=0 cause=0 tval=0x0000000000000000, got seq=96 pc=0x000000008000212c insn=0x00000000fe029ce3 len=4 we=0 rd=0 val=0x0000000000000000 store=0 sa=0x0000000000000000 sd=0x0000000000000000 csrwe=0 csra=0x0000000000000000 csrv=0x0000000000000000 trap=0 cause=0 tval=0x0000000000000000",
+    "failed_checks": [
+     "hart 1 retired its program and parked",
+     "the two harts hold different ASIDs (1 and 0)",
+     "the same VA (0x4000_0000) translated to hart 0's page and hart 1's page",
+     "hart 0's concurrent stream equals its own reference (102 retires)",
+     "hart 1's concurrent stream equals its own reference (636403 retires)",
+     "hart 1's signature equals the independently computed value",
+     "hart 1 kept committing after hart 0 redirected",
+     "hart 1's redirect count is its own"
+    ]
+   },
+   "first_failure": "stream/h0: expected seq=48 pc=0x000000008000212c insn=0x00000000fe029ce3 len=4 we=0 rd=0 val=0x0000000000000000 store=0 sa=0x0000000000000000 sd=0x0000000000000000 csrwe=0 csra=0x0000000000000000 csrv=0x0000000000000000 trap=0 cause=0 tval=0x0000000000000000, got seq=96 pc=0x000000008000212c insn=0x00000000fe029ce3 len=4 we=0 rd=0 val=0x0000000000000000 store=0 sa=0x0000000000000000 sd=0x0000000000000000 csrwe=0 csra=0x0000000000000000 csrv=0x0000000000000000 trap=0 cause=0 tval=0x0000000000000000",
+   "define_present": true
+  },
+  {
+   "control": "MOSAIC_MH_MUTANT_ONE_HART_BUS",
+   "result": {
+    "schema_version": 1,
+    "case": "multihart.isolation",
+    "verdict": "FAIL",
+    "detail": "h0=102 h1=0 retires, shared_requests=363697 contend=0 seed=1",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 30,
+    "failures": 10,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-03T19:59:22Z",
+    "first_mismatch": "",
+    "failed_checks": [
+     "hart 1 retired its program and parked",
+     "the two harts hold different ASIDs (1 and 0)",
+     "the same VA (0x4000_0000) translated to hart 0's page and hart 1's page",
+     "hart 1's signature equals the independently computed value",
+     "the solo references carry the same independently computed signatures",
+     "hart 1 kept committing after hart 0 redirected",
+     "hart 1 had in-flight ROB work while hart 0 redirected",
+     "hart 1's redirect count is its own",
+     "both harts used the one shared memory service (h0=363697, h1=0)",
+     "both harts had a request outstanding at the same time (0 cycles)"
+    ]
+   },
+   "first_failure": "hart 1 retired its program and parked",
+   "define_present": true
+  },
+  {
+   "control": "--control-swap-ref",
+   "result": {
+    "schema_version": 1,
+    "case": "multihart.isolation",
+    "verdict": "FAIL",
+    "detail": "h0=102 h1=99 retires, shared_requests=321 contend=210 seed=1",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 30,
+    "failures": 2,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-03T19:59:22Z",
+    "first_mismatch": "stream/h0: expected <end>, got seq=0 pc=0x0000000080002000 insn=0x00000000800022b7 len=4 we=1 rd=5 val=0xffffffff80002000 store=0 sa=0x0000000000000000 sd=0x0000000000000000 csrwe=0 csra=0x0000000000000000 csrv=0x0000000000000000 trap=0 cause=0 tval=0x0000000000000000",
+    "failed_checks": [
+     "hart 0's concurrent stream equals its own reference (102 retires)",
+     "hart 1's concurrent stream equals its own reference (99 retires)"
+    ]
+   },
+   "first_failure": "stream/h0: expected <end>, got seq=0 pc=0x0000000080002000 insn=0x00000000800022b7 len=4 we=1 rd=5 val=0xffffffff80002000 store=0 sa=0x0000000000000000 sd=0x0000000000000000 csrwe=0 csra=0x0000000000000000 csrv=0x0000000000000000 trap=0 cause=0 tval=0x0000000000000000",
+   "kind": "reference_or_mapping_input"
+  },
+  {
+   "control": "--control-no-exec",
+   "result": {
+    "schema_version": 1,
+    "case": "multihart.isolation",
+    "verdict": "FAIL",
+    "detail": "h0=38 h1=55 retires, shared_requests=103 contend=77 seed=1",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 30,
+    "failures": 11,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-03T19:59:22Z",
+    "first_mismatch": "stream/h0: expected seq=38 pc=0x0000000080002200 insn=0x0000000034202473 len=4 we=1 rd=8 val=0x000000000000000c store=0 sa=0x0000000000000000 sd=0x0000000000000000 csrwe=0 csra=0x0000000000000000 csrv=0x0000000000000000 trap=0 cause=0 tval=0x0000000000000000, got <end>",
+    "failed_checks": [
+     "hart 0 retired its program and parked",
+     "hart 1 retired its program and parked",
+     "hart 1 did not stop on an unsupported instruction",
+     "the same VA (0x4000_0000) translated to hart 0's page and hart 1's page",
+     "hart 0's concurrent stream equals its own reference (38 retires)",
+     "hart 0's signature equals the independently computed value",
+     "hart 1's signature equals the independently computed value",
+     "the solo references carry the same independently computed signatures",
+     "hart 0's S-mode entry (VA 0x8000_2100) is mapped executable: no instruction page fault on the entry fetch",
+     "hart 0's trap is the load page fault on the unmapped VA",
+     "hart 1 took no trap"
+    ]
+   },
+   "first_failure": "stream/h0: expected seq=38 pc=0x0000000080002200 insn=0x0000000034202473 len=4 we=1 rd=8 val=0x000000000000000c store=0 sa=0x0000000000000000 sd=0x0000000000000000 csrwe=0 csra=0x0000000000000000 csrv=0x0000000000000000 trap=0 cause=0 tval=0x0000000000000000, got <end>",
+   "kind": "reference_or_mapping_input"
+  }
+ ]
+}

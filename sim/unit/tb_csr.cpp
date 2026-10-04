@@ -99,6 +99,7 @@
 #include "sim_common.h"
 #include "Vmosaic_csr_tb.h"
 #include "mosaic_csr_table.h"
+#include "mosaic_platform.h"
 
 namespace {
 
@@ -252,7 +253,7 @@ struct Stim {
   uint64_t wdata = 0;
 
   bool     cnt_cycle = false;
-  bool     cnt_instret = false;
+  uint32_t cnt_instret = 0;
 
   bool     trap_valid = false;
   uint64_t trap_cause = 0;
@@ -267,7 +268,7 @@ struct Stim {
   std::string str() const {
     return "[addr=0x" + mosaic::Hex(addr, 3) + " we=" + Bool(we) + " op=" + Dec(op) +
            " wdata=0x" + mosaic::Hex(wdata) + " tick=" + Bool(cnt_cycle) + "/" +
-           Bool(cnt_instret) + " trap=" + Bool(trap_valid) + ":0x" + mosaic::Hex(trap_cause) +
+           Dec(cnt_instret) + " trap=" + Bool(trap_valid) + ":0x" + mosaic::Hex(trap_cause) +
            " mret=" + Bool(mret_valid) + "]";
   }
 };
@@ -512,7 +513,8 @@ class ShadowCsr {
     mcause_ = next_mcause;
     mtval_ = next_mtval;
     mcycle_ = next_mcycle + (s.cnt_cycle ? 1ull : 0ull);
-    minstret_ = next_minstret + (s.cnt_instret ? 1ull : 0ull);
+    // Explicit instret writes replace the writing instruction's implicit update.
+    minstret_ = next_minstret + ((wr_accept && role == kMinstret) ? 0 : s.cnt_instret);
 
     if (wr_accept) {
       wr_ctr_++;
@@ -659,7 +661,7 @@ class Harness {
     dut_->csr_op_i = static_cast<uint8_t>(s.op & 0x3);
     dut_->csr_wdata_i = s.wdata;
     dut_->cnt_cycle_i = s.cnt_cycle ? 1 : 0;
-    dut_->cnt_instret_i = s.cnt_instret ? 1 : 0;
+    dut_->cnt_instret_i = s.cnt_instret;
     // This case's DUT has no event source for the Zihpm counters (they are fed
     // by mosaic_core), so it holds every increment low and the hpmcounter
     // shadows it expects to read zero do read zero. CASE=pmu.zihpm_counts owns
@@ -1429,15 +1431,18 @@ void PhaseCounters(Harness* h, mosaic::Reporter* reporter) {
           "mcycle is " + Dec(h->Read(kTable.Addr(kMcycle))) + " after 7 ticks, expected 7");
   Require(h->Read(kTable.Addr(kCycle)) == 7, "counters", "cycle does not shadow mcycle");
 
-  // minstret ticks independently of mcycle.
-  for (int i = 0; i < 3; i++) {
+  // Count the complete configured retirement group, not a Boolean lane.
+  uint64_t retired = 0;
+  for (unsigned count = 0; count <= MOSAIC_CFG_RETIRE_WIDTH; ++count) {
     Stim s;
-    s.cnt_instret = true;
+    s.cnt_instret = count;
     h->Cycle(s);
+    retired += count;
   }
-  Require(h->Read(kTable.Addr(kMinstret)) == 3, "counters",
-          "minstret is " + Dec(h->Read(kTable.Addr(kMinstret))) + " after 3 ticks, expected 3");
-  Require(h->Read(kTable.Addr(kInstret)) == 3, "counters", "instret does not shadow minstret");
+  Require(h->Read(kTable.Addr(kMinstret)) == retired, "counters",
+          "minstret must count every retired member of each group");
+  Require(h->Read(kTable.Addr(kInstret)) == retired, "counters",
+          "instret must shadow the full group count");
   Require(h->Read(kTable.Addr(kMcycle)) == 7, "counters",
           "mcycle moved when only minstret ticked");
 
@@ -1460,11 +1465,10 @@ void PhaseCounters(Harness* h, mosaic::Reporter* reporter) {
   wi.we = true;
   wi.op = kOpRw;
   wi.wdata = UINT64_C(0x50);
-  wi.cnt_instret = true;
+  wi.cnt_instret = 1;
   h->Cycle(wi);
-  Require(h->Read(kTable.Addr(kMinstret)) == UINT64_C(0x51), "counters",
-          "a write and an instruction tick in one cycle left minstret at 0x" +
-              mosaic::Hex(h->Read(kTable.Addr(kMinstret))) + ", expected 0x51");
+  Require(h->Read(kTable.Addr(kMinstret)) == UINT64_C(0x50), "counters",
+          "explicit minstret write must suppress its own retirement increment");
 
   // A write with no tick lands exactly.
   WriteReg(h, kMcycle, UINT64_C(0xabc));
@@ -1546,7 +1550,7 @@ void PhaseRandom(Harness* h, mosaic::Reporter* reporter, uint32_t seed, uint32_t
     }
 
     s.cnt_cycle = rng.Chance(50);
-    s.cnt_instret = rng.Chance(30);
+    s.cnt_instret = static_cast<uint32_t>(rng.Next() % (MOSAIC_CFG_RETIRE_WIDTH + 1));
 
     // Traps and MRETs are rare and never simultaneous: a simultaneous pair is a
     // caller error the RTL asserts against, and the directed phase already shows

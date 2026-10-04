@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
-"""Negative controls for the capped fabric geometry axes (docs/scalability-plan.md S-4/S-5).
+"""Structural controls for real fabric geometry bounds (S-4/S-5).
 
-`fabric.clusters`, `fabric.alu_per_cluster`, `fabric.mul_div_units` and
-`lsu.units` are capped by `config/schema/geometry.schema.json` and rejected by
-name by `tools/mosaic/config_check.py`, because the RTL instantiates a fixed
-number of each unit and the generated constants only size bookkeeping (the
-redirect arbiter's port set, the lease allocator's pools and the result FIFO's
-producer count).  The schema/gate half is what `check_profile --negative`
-proves.  This is the RTL half: the same values must fail *elaboration*, so a
-hand-edited geometry -- or a generated package from before the cap existed --
-cannot silently build a machine narrower than its own configuration says it is.
+Cluster topology remains fixed pending its cutover.
+ALU count is a real physical pool: two is supported, zero and a count beyond
+the issue queue's distinct candidate capacity are not. The schema/semantic
+half is checked by check_profile --negative; this tool exercises the owning
+RTL elaboration contract, including acceptance of the supported second ALU.
 
 Each control rewrites one constant in a throwaway copy of the generated
 configuration package, elaborates the module that owns the corresponding
@@ -64,7 +60,8 @@ AXES = [
         "module": "rtl/core/mosaic_cluster.sv",
         "top": "mosaic_cluster",
         "shipping": 1,
-        "mutants": [0, 2],
+        "mutants": [0],
+        "accepted": [2],
         "token": "u_alu_units",
     },
     {
@@ -73,7 +70,8 @@ AXES = [
         "module": "rtl/core/mosaic_core.sv",
         "top": "mosaic_core",
         "shipping": 1,
-        "mutants": [0, 2],
+        "mutants": [0, 5],
+        "accepted": [2],
         "token": "u_muldiv_units",
     },
     {
@@ -82,8 +80,27 @@ AXES = [
         "module": "rtl/core/mosaic_core.sv",
         "top": "mosaic_core",
         "shipping": 1,
-        "mutants": [0, 2],
+        "mutants": [0, 3],
+        "accepted": [2],
         "token": "u_lsu_units",
+    },
+    {
+        "key": "fabric.vec_units",
+        "constant": "MOSAIC_VEC_UNITS",
+        "module": "rtl/core/mosaic_core.sv",
+        "top": "mosaic_core",
+        "shipping": 1,
+        "mutants": [0, 5],
+        "token": "u_vec_units",
+    },
+    {
+        "key": "vector.lanes",
+        "constant": "MOSAIC_VEC_LANES",
+        "module": "rtl/core/mosaic_core.sv",
+        "top": "mosaic_core",
+        "shipping": 1,
+        "mutants": [0, 9],
+        "token": "u_vec_units_high",
     },
 ]
 
@@ -199,14 +216,32 @@ def main() -> int:
     if args.self_test:
         return self_test(args.profile, shipping_pkg)
 
+    bundle = config_check.load(args.profile)
+    if not bundle.ok:
+        for problem in bundle.problems:
+            print(problem, file=sys.stderr)
+        return 1
+    axes = [dict(axis) for axis in AXES]
+    for axis in axes:
+        if axis["key"] == "fabric.alu_per_cluster":
+            axis["mutants"] = [0, bundle.geometry["fabric"]["iq_entries_per_cluster"] + 1]
+        section, key = axis["key"].split(".")
+        axis["shipping"] = (bundle.geometry.get(section) or {}).get(key, 1)
+        if axis["key"] == "fabric.vec_units":
+            lanes = (bundle.geometry.get("vector") or {}).get("lanes", 1)
+            axis["accepted"] = [value for value in (2, 3, 4) if value * lanes <= 8]
+        elif axis["key"] == "vector.lanes":
+            units = bundle.geometry["fabric"].get("vec_units", 1)
+            axis["accepted"] = [value for value in (1, 2, 3, 4, 8)
+                                if value != axis["shipping"] and value * units <= 8]
+
     failures = []
     total = 0
 
-    # The shipping value of every capped constant must elaborate clean in the
-    # module that owns it. Without this half a refusal that rejected every value
-    # -- including the supported one -- would look like a pass.
+    # A refusal of every value is not a correct geometry gate. The shipping
+    # configuration and each newly supported structural value must elaborate.
     print("shipping values (must elaborate clean):")
-    for axis in AXES:
+    for axis in axes:
         total += 1
         code, output = lint(axis["module"], axis["top"],
                             os.path.dirname(shipping_pkg), args.profile)
@@ -218,12 +253,23 @@ def main() -> int:
         else:
             print("  ok            %-28s %s=%d"
                   % (axis["key"], axis["constant"], axis["shipping"]))
+        for value in axis.get("accepted", []):
+            total += 1
+            verdict, output = check_mutant(axis, value, axis["token"],
+                                           shipping_pkg, args.profile)
+            if verdict != "clean":
+                failures.append("%s supported=%d" % (axis["key"], value))
+                print("  FAIL          %-28s supported value %d did not elaborate"
+                      % (axis["key"], value))
+                print(output)
+            else:
+                print("  ok            %-28s supported value %d" % (axis["key"], value))
 
     print()
-    print("unimplemented values (must fail elaboration):")
+    print("illegal values (must fail elaboration):")
     print("%-28s %-24s %-6s %s" % ("axis", "constant", "value", "result"))
     print("-" * 96)
-    for axis in AXES:
+    for axis in axes:
         for value in axis["mutants"]:
             total += 1
             verdict, output = check_mutant(axis, value, axis["token"],
@@ -247,8 +293,8 @@ def main() -> int:
         print("axis controls: %d of %d failed: %s"
               % (len(failures), total, ", ".join(failures)), file=sys.stderr)
         return 1
-    print("axis controls: %d/%d controls hold (shipping elaborates, "
-          "unimplemented values are refused)" % (total, total))
+    print("axis controls: %d/%d controls hold (legal values elaborate, "
+          "illegal values are refused)" % (total, total))
     return 0
 
 

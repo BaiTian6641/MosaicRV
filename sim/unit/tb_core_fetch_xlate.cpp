@@ -420,10 +420,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
          (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
 }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // Read `n` instruction bytes starting at `addr` out of the image. A word the
 // image does not define reads as `jal x0, 0` (the sv39 driver's convention), so
@@ -591,18 +587,16 @@ class Harness {
       }
     }
     const uint32_t ret_mask = static_cast<uint32_t>(dut_->ev_valid_o);
-    for (uint32_t lane = 0; lane < 2; lane++) {
+    for (uint32_t lane = 0; lane < dut_->o_geom_retire_width_o; lane++) {
       if (((ret_mask >> lane) & 1u) == 0u) continue;
       Retire r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
-      r.insn = static_cast<uint32_t>(PackedLane(
-          static_cast<uint64_t>(dut_->ev_insn_o), lane, 32));
-      r.len = static_cast<uint32_t>(PackedLane(
-          static_cast<uint64_t>(dut_->ev_len_o), lane, 3));
-      r.trap = PackedLane(static_cast<uint64_t>(dut_->ev_trap_o), lane, 1) != 0;
+      r.insn = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_insn_o, lane, 32));
+      r.len = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_len_o, lane, 3));
+      r.trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
       r.cause = PayloadLane(dut_->ev_trap_cause_o, lane);
       r.tval = PayloadLane(dut_->ev_trap_tval_o, lane);
-      r.store = PackedLane(static_cast<uint64_t>(dut_->ev_store_o), lane, 1) != 0;
+      r.store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
       r.store_addr = PayloadLane(dut_->ev_store_addr_o, lane);
       r.store_data = PayloadLane(dut_->ev_store_data_o, lane);
       retires_.push_back(r);

@@ -1,9 +1,11 @@
 // ============================================================================
 // tb_vec.cpp -- CASE=rvv.descriptor_legality (work package I-051),
-//               CASE=rvv.vset_boundaries (work package I-052) and
-//               CASE=rvv.vtype_layout (work package I-051).
+//               CASE=rvv.vset_boundaries (work package I-052),
+//               CASE=rvv.vtype_layout (work package I-051),
+//               CASE=rvv.fp_flags_reduction (work package I-055) and
+//               CASE=rvv.fp_half_conversions (work package I-082).
 //
-// The single binary serves all three cases; `--case` selects which phase set
+// The single binary serves all of these cases; `--case` selects which phase set
 // runs and the RESULT line names it (`mosaic::Reporter::Finish` prints
 // `options.case_id`).
 //
@@ -35,6 +37,7 @@
 
 #include <verilated.h>
 
+#include <array>
 #include <cfenv>
 #include <cmath>
 #include <cstdint>
@@ -47,6 +50,7 @@
 #include <utility>
 #include <vector>
 
+#include "fp_ref.h"
 #include "sim_common.h"
 #include "mask_prefix_ref.h"
 #include "Vmosaic_vec_tb.h"
@@ -1700,6 +1704,12 @@ ElemVal OracleElem(int fam, int op, int sew, int form, uint64_t vs2, uint64_t vs
       else o.result = (b - a) & m;                      // vrsub: scalar - vs2
       break;
     case VF_WIDE: {
+      if (op == 4) {
+        o.result = static_cast<uint64_t>(static_cast<u128>(a) <<
+                                        (static_cast<int>(b) & (2 * sew - 1))) &
+                   MaskW(2 * sew);
+        break;
+      }
       bool sgn = (op == 1 || op == 3);
       u128 av = sgn ? static_cast<u128>(SxW(a, sew)) : static_cast<u128>(a);
       u128 bv = sgn ? static_cast<u128>(SxW(b, sew)) : static_cast<u128>(b);
@@ -1725,7 +1735,30 @@ ElemVal OracleElem(int fam, int op, int sew, int form, uint64_t vs2, uint64_t vs
       sh = static_cast<int>(b) & (sew - 1);
       if (op == 0) o.result = (a << sh) & m;
       else if (op == 1) o.result = (a >> sh) & m;
-      else o.result = static_cast<uint64_t>(SxW(a, sew) >> sh) & m;
+      else if (op == 2) o.result = static_cast<uint64_t>(SxW(a, sew) >> sh) & m;
+      else if (op == 3 || op == 4) {
+        // Rotate by relocating each bit, avoiding both host-width shifts and
+        // an expression copied from the DUT's double-shift implementation.
+        for (int bit = 0; bit < sew; ++bit) {
+          int dst = (op == 3) ? (bit + sh) % sew : (bit + sew - sh) % sew;
+          o.result |= ((a >> bit) & 1ull) << dst;
+        }
+      } else if (op >= 5 && op <= 7) {
+        for (int bit = 0; bit < sew; ++bit) {
+          int dst = op == 5 ? sew - 1 - bit :
+                    (op == 6 ? (bit / 8) * 8 + 7 - bit % 8 :
+                               (sew / 8 - 1 - bit / 8) * 8 + bit % 8);
+          o.result |= ((a >> bit) & 1ull) << dst;
+        }
+      } else if (op == 8 || op == 9) {
+        o.result = sew;
+        for (int bit = 0; bit < sew; ++bit) {
+          int pos = op == 8 ? sew - 1 - bit : bit;
+          if (((a >> pos) & 1ull) != 0) { o.result = bit; break; }
+        }
+      } else {
+        for (int bit = 0; bit < sew; ++bit) o.result += (a >> bit) & 1ull;
+      }
       break;
     case VF_NARROW: {
       // The source of a narrowing form is 2*SEW wide: `a` is the SEW-masked
@@ -1754,6 +1787,7 @@ ElemVal OracleElem(int fam, int op, int sew, int form, uint64_t vs2, uint64_t vs
       if (op == 0) o.result = a & b;
       else if (op == 1) o.result = a | b;
       else if (op == 2) o.result = a ^ b;
+      else if (op == 4) o.result = a & (~b) & m;
       else o.result = (~a) & m;
       break;
     case VF_MINMAX: {
@@ -1944,11 +1978,23 @@ struct VecObs {
   int rows = 0, banks = 0;
 };
 
+// The selected VRF slot's combinational handshakes at the edge the executor
+// consumes them. Post-edge grants describe the NEXT request, not this transfer.
+struct VecBus {
+  bool alu_owner = false;
+  bool rd_grant = false, wr_grant = false;
+  bool response = false;
+  uint64_t response_tag = 0;
+  bool source_request = false;
+  int source_elem = 0;
+  bool packet_was_busy = false;
+};
+
 class Vec {
  public:
   Vec(Vmosaic_vec_tb* d, ClockDriver* clk) : d_(d), clk_(clk) {}
 
-  VecObs Cycle(const VecStim& s) {
+  VecObs Cycle(const VecStim& s, VecBus* bus = nullptr) {
     d_->rst = 0;
     // the configuration unit is quiescent while the ALU runs
     d_->cfg_vset_valid = 0;
@@ -1994,7 +2040,18 @@ class Vec {
     d_->el_index_i = static_cast<uint8_t>(s.el_index & 0xFF);
     d_->el_pfx_i = s.el_pfx ? 1 : 0;
 
+    d_->clk = 0;
     d_->eval();
+    if (bus != nullptr) {
+      bus->alu_owner = !s.mem_owner && !d_->lsu_busy_o && !d_->fp_busy_o;
+      bus->rd_grant = d_->mem_rd_gnt_o != 0;
+      bus->wr_grant = d_->mem_wr_gnt_o != 0;
+      bus->response = d_->mem_rd_rsp_valid_o != 0;
+      bus->response_tag = bus->response ? d_->mem_rd_rsp_tag_o : 0;
+      bus->source_request = d_->alu_trace_valid_o != 0;
+      bus->source_elem = static_cast<int>(d_->alu_trace_elem_o);
+      bus->packet_was_busy = d_->alu_busy_o != 0;
+    }
     d_->clk = 1;
     d_->eval();
     d_->clk = 0;
@@ -2723,7 +2780,7 @@ void ComputeExpected(int fam, int op, int form, int sew_l, int lmul_e, int vstar
           dval = (i + off) < vlmax ? HostGet(vf, L.vs2, i + off, s2w, s2l) : 0;
           dbit = true;
         } else if (op == 2) {
-          dval = (i == vstart) ? scalar : HostGet(vf, L.vs2, i - 1, s2w, s2l);
+          dval = (i == 0) ? scalar : HostGet(vf, L.vs2, i - 1, s2w, s2l);
           dbit = true;
         } else {
           dval = (i == (vl - 1)) ? scalar : HostGet(vf, L.vs2, i + 1, s2w, s2l);
@@ -2749,6 +2806,600 @@ void ComputeExpected(int fam, int op, int form, int sew_l, int lmul_e, int vstar
 
 bool MaskDstFamily(int fam) {
   return fam == VF_CMP || fam == VF_MASKLOG || fam == VF_MASKPFX;
+}
+
+// ============================================================================
+// I-082: mandatory Zvkt implemented-executor intersection.
+// Source: ratified v20260120 vector-crypto#zvkt and
+// v-st-ext#sec-agnostic / #sec-inactive-defs.
+// This is an executor boundary, NOT a core/profile attestation. `core_forms`
+// records the source-inspected decode intersection separately from executor
+// forms. Copy/extend/carry/macc/wide-source add-sub/Zvbc have no executor here.
+// Min/max, reductions, saturation, clip, compress and numeric FP are excluded
+// by the normative list, not by a capability switch in this test.
+struct DielOp {
+  const char* name;
+  int family, op;
+  unsigned forms, core_forms;  // bit 0=vv/mm, bit 1=vx, bit 2=vi
+};
+
+const DielOp kDielOps[] = {
+    {"vadd", VF_ADDSUB, 0, 7, 7},
+    {"vsub", VF_ADDSUB, 1, 3, 3},
+    {"vrsub", VF_ADDSUB, 2, 6, 0},
+    {"vwaddu", VF_WIDE, 0, 3, 3},
+    {"vwadd", VF_WIDE, 1, 3, 3},
+    {"vwsubu", VF_WIDE, 2, 3, 3},
+    {"vwsub", VF_WIDE, 3, 3, 3},
+    {"vwsll", VF_WIDE, 4, 7, 7},
+    {"vmul", VF_MUL, 0, 3, 3},
+    {"vmulh", VF_MUL, 1, 3, 3},
+    {"vmulhu", VF_MUL, 2, 3, 3},
+    {"vmulhsu", VF_MUL, 3, 3, 3},
+    {"vwmulu", VF_MULW, 0, 3, 3},
+    {"vwmulsu", VF_MULW, 1, 3, 3},
+    {"vwmul", VF_MULW, 2, 3, 3},
+    {"vsll", VF_SHIFT, 0, 7, 3},
+    {"vsrl", VF_SHIFT, 1, 7, 3},
+    {"vsra", VF_SHIFT, 2, 7, 3},
+    {"vrol", VF_SHIFT, 3, 3, 3},
+    {"vror", VF_SHIFT, 4, 7, 7},
+    {"vbrev", VF_SHIFT, 5, 1, 1},
+    {"vbrev8", VF_SHIFT, 6, 1, 1},
+    {"vrev8", VF_SHIFT, 7, 1, 1},
+    {"vclz", VF_SHIFT, 8, 1, 1},
+    {"vctz", VF_SHIFT, 9, 1, 1},
+    {"vcpop", VF_SHIFT, 10, 1, 1},
+    {"vnsrl", VF_NARROW, 0, 7, 0},
+    {"vnsra", VF_NARROW, 1, 7, 0},
+    {"vand", VF_LOGIC, 0, 7, 7},
+    {"vor", VF_LOGIC, 1, 7, 7},
+    {"vxor", VF_LOGIC, 2, 7, 7},
+    {"vnot-vxor.vi-alias-executor", VF_LOGIC, 3, 1, 0},
+    {"vandn", VF_LOGIC, 4, 3, 3},
+    {"vmseq", VF_CMP, 0, 7, 3},
+    {"vmsne", VF_CMP, 1, 7, 3},
+    {"vmsltu", VF_CMP, 2, 7, 3},
+    {"vmslt", VF_CMP, 3, 7, 3},
+    {"vmsleu", VF_CMP, 4, 7, 3},
+    {"vmsle", VF_CMP, 5, 7, 3},
+    {"vmsgtu", VF_CMP, 6, 7, 3},
+    {"vmsgt", VF_CMP, 7, 7, 3},
+    {"vmand.mm", VF_MASKLOG, 0, 1, 1},
+    {"vmnand.mm", VF_MASKLOG, 1, 1, 1},
+    {"vmor.mm", VF_MASKLOG, 2, 1, 1},
+    {"vmnor.mm", VF_MASKLOG, 3, 1, 1},
+    {"vmxor.mm", VF_MASKLOG, 4, 1, 1},
+    {"vmxnor.mm", VF_MASKLOG, 5, 1, 1},
+    {"vmandn.mm", VF_MASKLOG, 6, 1, 1},
+    {"vmorn.mm", VF_MASKLOG, 7, 1, 1},
+    {"vslideup", VF_SLIDE, 0, 6, 2},
+    {"vslidedown", VF_SLIDE, 1, 6, 2},
+    {"vslide1up", VF_SLIDE, 2, 2, 0},
+    {"vslide1down", VF_SLIDE, 3, 2, 0},
+    {"vrgather", VF_GATHER, 0, 7, 1},
+};
+constexpr size_t kDielOpCount = sizeof(kDielOps) / sizeof(kDielOps[0]);
+constexpr int kDielVariants = 21;
+constexpr int kDielScenarios = 5;
+
+struct DielCoverage {
+  // Source variants 0..8 retain the original region/whole-data sweeps;
+  // 9/10 isolate vs2/vs1 fractional padding. RMW-only variants 11..16
+  // isolate old-vd regions and 17..20 vary its complete physical register.
+  uint32_t reached[kDielOpCount][3][4][7][kDielScenarios] = {};
+  uint64_t packets = 0, cells = 0;
+  uint64_t active = 0, masked = 0, prestart = 0, tail = 0, wide_high = 0;
+  uint64_t source_padding[2] = {}, old_regions[6] = {};
+};
+
+// Diagnostic-only host-cycle trace. No architectural event gains a cycle field.
+// Values and accumulated arithmetic results deliberately do not enter this
+// record; identities, grants, responses, writes and element progress do.
+using DielStep = std::array<uint64_t, 18>;
+struct DielRun {
+  VecObs final;
+  std::vector<DielStep> steps;
+  bool accepted = false;
+  int rd = 0, wr = 0, bad = 0, responses = 0, source_grants = 0, source_responses = 0;
+  bool vrf_contract = true;
+};
+
+DielRun RunDielPacket(Vec* vec, VecStim s, bool competition) {
+  DielRun r;
+  const int bad0 = vec->RdBad();
+  // Count actual selected-port transfers at the consuming edge, independently
+  // of aggregate diagnostics; no expected grant/write total is waived.
+  s.mem_owner = false;
+  s.alu_exec_valid = true;
+  for (int cycle = 0; cycle < 40000; ++cycle) {
+    // Fixed, acceptance-relative single-slot competition: the external owner
+    // reserves the shared VRF port for one cycle without injecting a response.
+    // Thus a waiting executor retains its request/response identity and credits.
+    s.mem_owner = competition && cycle != 0 && cycle % 11 == 7;
+    VecBus bus;
+    VecObs o = vec->Cycle(s, &bus);
+    if (cycle == 0)
+      r.accepted = !bus.packet_was_busy && o.alu_busy && !o.alu_done;
+    r.vrf_contract &= bus.alu_owner == !s.mem_owner;
+    r.vrf_contract &= bus.alu_owner || (!bus.rd_grant && !bus.wr_grant);
+    if (bus.alu_owner && bus.rd_grant) ++r.rd;
+    if (bus.alu_owner && bus.wr_grant) ++r.wr;
+    const bool source_grant = bus.alu_owner && bus.rd_grant && bus.source_request;
+    if (source_grant) ++r.source_grants;
+    if (bus.response) {
+      ++r.responses;
+      if (bus.response_tag == 0x2000) ++r.source_responses;
+      r.vrf_contract &= bus.response_tag == 0x1000 || bus.response_tag == 0x2000 ||
+                        bus.response_tag == 0x3000 || bus.response_tag == 0x4000;
+    }
+    // Acceptance latches the opcode but cur_q still names the PREVIOUS packet
+    // until S_SETUP completes on the next edge. Expose validity rather than
+    // comparing stale prior-control state as if it belonged to this identity.
+    const bool cursor_valid = cycle != 0;
+    r.steps.push_back({static_cast<uint64_t>(o.alu_busy),
+                       static_cast<uint64_t>(o.alu_done),
+                       static_cast<uint64_t>(cursor_valid ? o.alu_cur : 0),
+                       static_cast<uint64_t>(o.alu_elems),
+                       static_cast<uint64_t>(o.src_rd_ctr),
+                       static_cast<uint64_t>(r.rd),
+                       static_cast<uint64_t>(r.wr),
+                       static_cast<uint64_t>(source_grant),
+                       static_cast<uint64_t>(source_grant ? bus.source_elem : 0),
+                       static_cast<uint64_t>(bus.response),
+                       bus.response_tag,
+                       static_cast<uint64_t>(s.mem_owner),
+                       static_cast<uint64_t>(bus.rd_grant),
+                       static_cast<uint64_t>(bus.wr_grant),
+                       static_cast<uint64_t>(r.responses),
+                       static_cast<uint64_t>(r.source_grants),
+                       static_cast<uint64_t>(r.source_responses),
+                       static_cast<uint64_t>(cursor_valid)});
+    r.final = o;
+    s.alu_exec_valid = false;  // all other opcode/register/control fields frozen
+    if (o.alu_done) break;
+  }
+  r.vrf_contract &= r.responses == r.rd && r.source_responses == r.source_grants;
+  r.bad = vec->RdBad() - bad0;
+  return r;
+}
+
+void DielFirstDifference(const std::string& name, int variant,
+                         const DielRun& baseline, const DielRun& run) {
+  const char* const fields[18] = {
+      "busy", "done", "cursor", "writes_completed", "source_attempt_counter",
+      "read_grants", "write_grants", "source_grant", "source_element",
+      "response_valid", "response_tag", "competition_owner", "read_grant",
+      "write_grant", "responses", "source_grants", "source_responses", "cursor_valid"};
+  for (size_t cycle = 0; cycle < baseline.steps.size() && cycle < run.steps.size(); ++cycle) {
+    for (size_t field = 0; field < run.steps[cycle].size(); ++field) {
+      if (run.steps[cycle][field] != baseline.steps[cycle][field]) {
+        std::printf("DIEL TRACE DIFFERENCE %s variant=%d cycle=%zu field=%s "
+                    "baseline=%llu actual=%llu\n", name.c_str(), variant, cycle, fields[field],
+                    static_cast<unsigned long long>(baseline.steps[cycle][field]),
+                    static_cast<unsigned long long>(run.steps[cycle][field]));
+        std::fflush(stdout);
+        return;
+      }
+    }
+  }
+}
+
+// Region-isolated sweeps distinguish inactive DATA from mask/index CONTROL.
+// Cases 5..8 also set every source bit (including wide-source high halves).
+uint64_t DielData(int variant, int region, int width, int elem, int operand) {
+  if (variant == 0 || (variant <= 4 && variant != region + 1)) return 0;
+  const uint64_t m = MaskW(width);
+  if (variant == 5) return m;
+  if (variant == 6) return 1ull << (width - 1);
+  if (variant == 7) return (operand ? 0x5555555555555555ull :
+                                      0xaaaaaaaaaaaaaaaaull) & m;
+  if (variant == 8) return 1ull << ((elem * 7 + operand * 3) % width);
+  return Pat(91 + elem * 11 + operand * 31) & m;
+}
+
+int DielRegion(int elem, int vstart, int vl, bool mask) {
+  if (elem < vstart) return 2;
+  if (elem >= vl) return 3;
+  if (mask && (elem % 3 == 2)) return 1;
+  return 0;
+}
+
+// Mask results occupy a full register. For fractional LMUL, separate the
+// normative element-padding tail from the remaining packed-mask neighbor bits.
+int DielOldRegion(int elem, int n, int sew_l, int lmul,
+                  int vstart, int vl, bool masked) {
+  if (elem < n) return DielRegion(elem, vstart, vl, masked);
+  if (lmul < 0 && elem < 128 / (1 << sew_l)) return 4;
+  return 5;
+}
+
+void RunVectorDielCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep,
+                       DielCoverage* cov, uint64_t max_cycles) {
+  Cfg cfg(dut, clk);
+  Vec vec(dut, clk);
+  std::printf("DIEL NOT_IMPLEMENTED executor: vadc/vmadc/vsbc/vmsbc; "
+              "vmacc/vmadd/vnmsac/vnmsub/vwmacc*; vmv.s.x/vmv.v.*/vmv[1248]r; "
+              "vmerge; vsext/vzext.vf[248]; vwadd/vwsub.w[vx]; "
+              "vrgatherei16; vclmul/vclmulh\n");
+  std::printf("DIEL CORE_GAP: executor forms outside core_forms are not decoded; "
+              "vfslide1up/down.vf need FP-scalar routing (integer slide1 bitlane "
+              "data is swept); "
+              "core accept/complete timestamps and arbitration instrumentation "
+              "are not covered by this executor case\n");
+  uint64_t expected_cells = 0, expected_packets = 0, expected_forms = 0;
+  bool semantic_coverage = true;
+  for (size_t oi = 0; oi < kDielOpCount; ++oi) {
+    const DielOp& op = kDielOps[oi];
+    std::printf("DIEL OP %s family=%d op=%d executor_forms=%u core_forms=%u\n",
+                op.name, op.family, op.op, op.forms, op.core_forms);
+    std::fflush(stdout);
+    for (int form = 0; form < 3; ++form) {
+      if ((op.forms & (1u << form)) == 0) continue;
+      ++expected_forms;
+      for (int sew_l = 3; sew_l <= 6; ++sew_l) {
+        if (!FamilySupportsSew(op.family, 1 << sew_l)) continue;
+        for (int li = 0; li < 7; ++li) {
+          int lmul = kLmulExps[li];
+          if (lmul + 6 < sew_l || !FamilySupportsLmul(op.family, lmul)) continue;
+          int n = VlmaxOf2(sew_l, lmul);
+          int s1w, s1l, s2w, s2l, dw, dl;
+          FamilyWidths(op.family, sew_l, lmul, &s1w, &s1l, &s2w, &s2l, &dw, &dl);
+          const bool maskdst = MaskDstFamily(op.family);
+          const bool need_vs1 = op.family == VF_MASKLOG ||
+              (form == 0 && op.family != VF_SLIDE &&
+               !(op.family == VF_SHIFT && op.op >= 5));
+          const bool vs1_data = need_vs1 && op.family != VF_GATHER;
+          const int source_elems[2] = {
+              op.family == VF_MASKLOG ? 128 : GrpSizeE(s2l) * 128 / (1 << s2w),
+              op.family == VF_MASKLOG ? 128 : GrpSizeE(s1l) * 128 / (1 << s1w)};
+          // Groups aligned at 8/16/24 never overlap each other or v0, even m8.
+          const Layout layout = {24, 16, 8, false};
+          for (int scenario = 0; scenario < kDielScenarios; ++scenario) {
+            ++expected_cells;
+            const bool short_vl = scenario == 1 || scenario == 2 || scenario == 4;
+            const int vl = short_vl ? (n > 4 ? n / 2 + 1 : n - 1) : n;
+            const int vstart = short_vl && vl > 1 ? 1 : 0;
+            const bool masked = scenario != 0 && op.family != VF_MASKLOG;
+            const int vta = scenario == 2 || scenario == 4;
+            const int vma = scenario == 2 || scenario == 3;
+            const bool competition = scenario >= 2;
+            std::string name = std::string(op.name) + " form" + Dec(form) +
+                               " sew" + Dec(1 << sew_l) + " lmul" +
+                               std::to_string(lmul) + " scenario" + Dec(scenario);
+            ConfigureVecVstart(&cfg, SewField(sew_l), VlmulOfExp(lmul), vta, vma, vl,
+                               vstart);
+            CfgObs config = cfg.Cycle(CfgStim{});
+            rep->Check(config.snap_valid && config.snap_vl == static_cast<uint64_t>(vl) &&
+                           config.snap_vstart == static_cast<uint64_t>(vstart) &&
+                           config.snap_vtype == Vtypei(SewField(sew_l), VlmulOfExp(lmul),
+                                                       vta, vma),
+                       "diel-control-freeze " + name + ": configuration was not captured");
+            DielRun baseline;
+            unsigned variants = 0x1e1u;  // baseline and whole-data variants 5..8
+            const int data_elems = op.family == VF_MASKLOG ? 128 : n;
+            for (int elem = 0; elem < data_elems; ++elem)
+              variants |= 1u << (DielRegion(elem, vstart, vl, masked) + 1);
+            if (op.family != VF_MASKLOG) {
+              if (source_elems[0] > n) variants |= 1u << 9;
+              if (vs1_data && source_elems[1] > n) variants |= 1u << 10;
+            }
+            bool rmw_bytes[16] = {};
+            if (maskdst) {
+              for (int elem = vstart; elem < n; ++elem) {
+                const bool active = elem < vl && (!masked || elem % 3 != 2);
+                if (elem >= vl ? vta : (active || vma)) rmw_bytes[elem / 8] = true;
+              }
+              bool has_rmw = false;
+              for (int elem = 0; elem < 128; ++elem) {
+                if (!rmw_bytes[elem / 8]) continue;
+                has_rmw = true;
+                variants |= 1u << (11 + DielOldRegion(
+                    elem, n, sew_l, lmul, vstart, vl, masked));
+              }
+              if (has_rmw) variants |= 0x1e0000u;  // old-vd whole patterns 17..20
+            }
+            int variant_count = 0;
+            for (int variant = 0; variant < kDielVariants; ++variant)
+              if ((variants & (1u << variant)) != 0) ++variant_count;
+            expected_packets += variant_count;
+            for (int variant = 0; variant < kDielVariants; ++variant) {
+              if ((variants & (1u << variant)) == 0) continue;
+              HostVrf vf;
+              // Prime every physical group. Old-vd-only packets freeze source
+              // DATA at baseline; the execution mask is fixed in every packet.
+              const int source_variant = variant <= 8 ? variant : 0;
+              for (int reg = 0; reg < 32; ++reg) {
+                for (int half = 0; half < 2; ++half)
+                  vec.Prime(vf, reg, half, 6, 0, Pat(200 + reg * 2 + half));
+              }
+              for (int byte = 0; byte < 16; ++byte) {
+                uint64_t bits = 0;
+                for (int bit = 0; bit < 8; ++bit)
+                  if ((byte * 8 + bit) % 3 != 2) bits |= 1ull << bit;
+                vec.Prime(vf, 0, byte, 3, 0, bits);  // control mask never varies
+              }
+              if (maskdst && variant >= 11) {
+                for (int byte = 0; byte < 16; ++byte) {
+                  uint64_t old = HostGet(vf, layout.vd, byte, 3, 0);
+                  uint64_t data = old;
+                  if (variant >= 17) {
+                    if (variant == 17) data = 0;
+                    if (variant == 18) data = 0xff;
+                    if (variant == 19) data = byte % 2 ? 0x55 : 0xaa;
+                    if (variant == 20) data = 1ull << (byte % 8);
+                  } else {
+                    for (int bit = 0; bit < 8; ++bit) {
+                      const int elem = byte * 8 + bit;
+                      if (DielOldRegion(elem, n, sew_l, lmul, vstart, vl, masked) ==
+                          variant - 11) data ^= 1ull << bit;
+                    }
+                  }
+                  vec.Prime(vf, layout.vd, byte, 3, 0, data);
+                }
+              }
+              if (op.family == VF_MASKLOG) {
+                for (int operand = 0; operand < 2; ++operand) {
+                  for (int byte = 0; byte < 16; ++byte) {
+                    uint64_t bits = 0;
+                    for (int bit = 0; bit < 8; ++bit) {
+                      int elem = byte * 8 + bit;
+                      int region = DielRegion(elem, vstart, vl, false);
+                      bits |= (DielData(source_variant, region, 1, elem, operand) & 1ull) << bit;
+                    }
+                    vec.Prime(vf, operand ? layout.vs1 : layout.vs2, byte, 3, 0, bits);
+                  }
+                }
+              } else {
+                for (int operand = 0; operand < 2; ++operand) {
+                  // Gather indices are exempt CONTROL, including padding:
+                  // keep them identical for every DATA variant.
+                  const int width = operand ? s1w : s2w;
+                  const int group = operand ? s1l : s2l;
+                  for (int elem = 0; elem < source_elems[operand]; ++elem) {
+                    const int region = DielRegion(elem, vstart, vl, masked);
+                    uint64_t data = DielData(source_variant, region, 1 << width,
+                                             elem, operand);
+                    if (variant == 9 + operand && elem >= n)
+                      data = MaskW(1 << width);
+                    if (operand && op.family == VF_GATHER)
+                      data = elem % 4 == 3 ? n + 1 : (elem < n ? n - 1 - elem : 0);
+                    vec.Prime(vf, operand ? layout.vs1 : layout.vs2,
+                              elem, width, group, data);
+                    if (operand == 0 && elem < n && variant == region + 1) {
+                      if (region == 0) ++cov->active;
+                      if (region == 1) ++cov->masked;
+                      if (region == 2) ++cov->prestart;
+                      if (region == 3) ++cov->tail;
+                    }
+                    if (operand == 0 && op.family == VF_NARROW && variant == 5 &&
+                        (data >> (1 << sew_l)) != 0) ++cov->wide_high;
+                  }
+                }
+              }
+              uint64_t scalar = form == 2 ? 3 : DielData(source_variant, 0, 64, 0, 1);
+              if (op.family == VF_GATHER || (op.family == VF_SLIDE && op.op < 2))
+                scalar = 1;  // gather/slide control values are fixed, not secret
+              std::vector<uint64_t> values;
+              std::vector<bool> bits;
+              ComputeExpected(op.family, op.op, form, sew_l, lmul, vstart, vl, vta, vma,
+                              masked, vf, layout, scalar, 0, n, &values, &bits);
+              std::vector<uint64_t> tail_values;
+              std::vector<bool> tail_bits;
+              if (maskdst) {
+                // Independently evaluate the permitted hypothetical mask result,
+                // retaining the real execution mask/vma for CMP. MASKLOG may
+                // compute all 128 bits as vl=VLEN, SEW=8, LMUL=8.
+                const bool logical = op.family == VF_MASKLOG;
+                ComputeExpected(op.family, op.op, form, logical ? 3 : sew_l,
+                                logical ? 3 : lmul, vstart, logical ? 128 : n,
+                                0, vma, masked, vf, layout, scalar, 0,
+                                logical ? 128 : n, &tail_values, &tail_bits);
+              }
+              HostVrf expected = vf;
+              int expected_writes = 0, expected_reads = 0, expected_source_reads = 0;
+              for (int elem = 0; elem < n; ++elem) {
+                if (maskdst) {
+                  int byte = elem / 8, bit = elem % 8;
+                  uint64_t old = HostGet(expected, layout.vd, byte, 3, 0);
+                  HostSet(expected, layout.vd, byte, 3, 0,
+                          (old & ~(1ull << bit)) | (static_cast<uint64_t>(bits[elem]) << bit));
+                } else {
+                  HostSet(expected, layout.vd, elem, dw, dl, values[elem]);
+                }
+                bool active = elem >= vstart && elem < vl &&
+                              (!masked || MaskBit(vf, elem));
+                bool write = elem >= vstart &&
+                             (elem >= vl ? vta : (active || vma));
+                if (op.family == VF_SLIDE && op.op == 0 && elem < 1) write = false;
+                if (write) ++expected_writes;
+                if (masked && elem >= vstart && elem < vl) ++expected_reads;
+                if (maskdst && write) ++expected_reads;  // destination-byte RMW
+                if (!active) continue;
+                // Source requests are planned from operand semantics, not counters.
+                if (need_vs1) ++expected_reads;
+                bool access = true;
+                if (op.family == VF_GATHER) {
+                  uint64_t index = form == 0 ? HostGet(vf, layout.vs1, elem, s1w, s1l) :
+                                             scalar;
+                  access = index < static_cast<uint64_t>(n);
+                } else if (op.family == VF_SLIDE) {
+                  if (op.op == 0) access = elem >= 1;
+                  if (op.op == 1 || op.op == 3) access = elem + 1 < n;
+                  if (op.op == 2) access = elem != 0;
+                  if (op.op == 3 && elem == vl - 1) access = false;
+                }
+                if (access) {
+                  ++expected_reads;
+                  ++expected_source_reads;
+                }
+              }
+              // Drain setup responses before the acceptance-relative trace.
+              VecObs idle = vec.Cycle(VecStim{});
+              rep->Check(!idle.alu_busy && !idle.mem_rd_rsp_valid,
+                         "diel-packet-boundary " + name + ": setup is still in flight");
+              VecStim launch;
+              launch.alu_family = op.family;
+              launch.alu_op = op.op;
+              launch.alu_form = form;
+              launch.alu_vd = layout.vd;
+              launch.alu_vs1 = layout.vs1;
+              launch.alu_vs2 = layout.vs2;
+              launch.alu_scalar = scalar;
+              launch.alu_mask_en = masked;
+              DielRun run = RunDielPacket(&vec, launch, competition);
+              const bool complete = run.accepted && run.final.alu_done &&
+                                    !run.final.alu_busy && !run.final.alu_illegal &&
+                                    !run.final.alu_trap && !run.final.alu_sat;
+              rep->Check(complete, "diel-packet-boundary " + name + ": no legal completion");
+              rep->Check(run.bad == 0 && run.rd == expected_reads &&
+                             run.wr == expected_writes &&
+                             run.final.alu_elems == expected_writes,
+                         "diel-vrf-progress " + name + " variant" + Dec(variant) +
+                             ": rd=" + Dec(run.rd) + "/" + Dec(expected_reads) +
+                             " wr=" + Dec(run.wr) + "/" + Dec(expected_writes));
+              rep->Check(run.vrf_contract &&
+                             run.source_grants == expected_source_reads,
+                         "diel-vrf-credit-identity " + name + " variant" + Dec(variant) +
+                             ": grants/responses=" + Dec(run.rd) + "/" + Dec(run.responses) +
+                             " source_grants/responses/expected=" +
+                             Dec(run.source_grants) + "/" + Dec(run.source_responses) + "/" +
+                             Dec(expected_source_reads));
+              bool functional = true;
+              const int dst_regs = maskdst ? 1 : GrpSizeE(dl);
+              HostVrf actual;
+              // Read every physical destination bit, not only the active prefix.
+              // Validate at destination-element granularity below: an agnostic
+              // multi-bit element must be wholly retained or wholly all ones,
+              // never an independently chosen mixture of those bits.
+              for (int reg = layout.vd; reg < layout.vd + dst_regs; ++reg) {
+                for (int half = 0; half < 2; ++half) {
+                  bool read_ok = false;
+                  uint64_t got = vec.MemRead(reg, half, 6, 0, &read_ok);
+                  HostSet(actual, reg, half, 6, 0, got);
+                  functional &= read_ok;
+                  rep->Check(read_ok, "diel-functional " + name + " variant" + Dec(variant) +
+                                         " v" + Dec(reg) + " half" + Dec(half) +
+                                         ": destination read did not complete");
+                }
+              }
+              const int physical_elems = maskdst ? 128 : dst_regs * 128 / (1 << dw);
+              const uint64_t ones = maskdst ? 1 : MaskW(1 << dw);
+              for (int elem = 0; elem < physical_elems; ++elem) {
+                const uint64_t got = maskdst ?
+                    ((HostGet(actual, layout.vd, elem / 8, 3, 0) >> (elem % 8)) & 1ull) :
+                    HostGet(actual, layout.vd, elem, dw, dl);
+                const uint64_t want = maskdst ?
+                    ((HostGet(expected, layout.vd, elem / 8, 3, 0) >> (elem % 8)) & 1ull) :
+                    HostGet(expected, layout.vd, elem, dw, dl);
+                const uint64_t old = maskdst ?
+                    ((HostGet(vf, layout.vd, elem / 8, 3, 0) >> (elem % 8)) & 1ull) :
+                    HostGet(vf, layout.vd, elem, dw, dl);
+                // Mask destination tails are agnostic regardless of vta.
+                // Fractional-register padding is tail DATA too. Prestart,
+                // active and undisturbed elements retain their exact oracle.
+                const bool agnostic = vstart < vl && elem >= vstart &&
+                    (elem >= vl ? (maskdst || vta) :
+                     (masked && !MaskBit(vf, elem) && vma));
+                const bool calculated_tail = agnostic && maskdst && elem >= vl &&
+                    elem < static_cast<int>(tail_bits.size());
+                const bool allowed = agnostic ?
+                    (got == old || got == ones ||
+                     (calculated_tail && got == static_cast<uint64_t>(tail_bits[elem]))) :
+                    got == want;
+                functional &= allowed;
+                rep->Check(allowed,
+                           "diel-functional " + name + " variant" + Dec(variant) +
+                               (maskdst ? " bit" : " elem") + Dec(elem) + ": got " +
+                               mosaic::Hex(got, 16) + " expected " +
+                               (agnostic ? "retained " + mosaic::Hex(old, 16) +
+                                            " or full-EEW ones " + mosaic::Hex(ones, 16) +
+                                            (calculated_tail ? " or calculated " +
+                                             mosaic::Hex(tail_bits[elem], 16) : "") :
+                                           mosaic::Hex(want, 16)));
+              }
+              if (variant == 0) {
+                baseline = std::move(run);
+              } else {
+                rep->Check(run.steps.size() == baseline.steps.size(),
+                           "diel-latency-equivalence " + name + " variant" + Dec(variant) +
+                               ": accept-to-done=" + Dec(run.steps.size() - 1) +
+                               " baseline=" + Dec(baseline.steps.size() - 1));
+                rep->Check(run.steps == baseline.steps,
+                           "diel-packet-progress-equivalence " + name + " variant" +
+                               Dec(variant) + ": cycle-indexed VRF/progress trace differs");
+                if (run.steps != baseline.steps)
+                  DielFirstDifference(name, variant, baseline, run);
+              }
+              if (complete && functional) {
+                cov->reached[oi][form][sew_l - 3][li][scenario] |= 1u << variant;
+                if (variant == 9 || variant == 10)
+                  cov->source_padding[variant - 9] += source_elems[variant - 9] - n;
+                if (variant >= 11 && variant <= 16) {
+                  for (int elem = 0; elem < 128; ++elem)
+                    if (rmw_bytes[elem / 8] &&
+                        DielOldRegion(elem, n, sew_l, lmul, vstart, vl, masked) ==
+                            variant - 11) ++cov->old_regions[variant - 11];
+                }
+              }
+              ++cov->packets;
+              rep->Check(clk->cycle() <= max_cycles, "diel-cycle-limit " + name);
+            }
+            rep->Check(cov->reached[oi][form][sew_l - 3][li][scenario] == variants,
+                       "diel-operation-width-form-coverage " + name + ": missing data sweep");
+            semantic_coverage &=
+                cov->reached[oi][form][sew_l - 3][li][scenario] == variants;
+            ++cov->cells;
+            std::printf("DIEL CELL %s vl=%d vstart=%d vta=%d vma=%d mask=%d "
+                        "competition=%d variants=%d planned=%u reached=%u "
+                        "accept_to_done=%zu samples=%zu\n",
+                        name.c_str(), vl, vstart, vta, vma, masked, competition,
+                        variant_count, variants,
+                        cov->reached[oi][form][sew_l - 3][li][scenario],
+                        baseline.steps.size() - 1, baseline.steps.size());
+            std::fflush(stdout);  // keep semantic records intact beside stderr failures
+          }
+        }
+      }
+    }
+  }
+  // Pin the normative intersection, not the incidental packet count. Each
+  // cell independently requires every applicable physical-DATA sweep above.
+  semantic_coverage &= kDielOpCount == 54 && expected_forms == 111 &&
+      expected_cells == 11405 && cov->cells == expected_cells &&
+      cov->packets == expected_packets;
+  rep->Check(semantic_coverage,
+             "diel-operation-width-form-coverage: executor intersection or planned sweeps missing");
+  const bool regions = cov->active && cov->masked && cov->prestart && cov->tail &&
+      cov->wide_high && cov->source_padding[0] && cov->source_padding[1] &&
+      cov->old_regions[0] && cov->old_regions[1] && cov->old_regions[2] &&
+      cov->old_regions[3] && cov->old_regions[4] && cov->old_regions[5];
+  rep->Check(regions,
+             "diel-secret-region-coverage: source/old-vd physical DATA region missing");
+  std::printf("DIEL COVERAGE ops=%zu forms=%llu cells=%llu packets=%llu "
+              "planned_packets=%llu active=%llu masked=%llu prestart=%llu tail=%llu "
+              "wide_high=%llu source_padding_vs2=%llu source_padding_vs1=%llu "
+              "old_active=%llu old_masked=%llu old_prestart=%llu old_tail=%llu "
+              "old_padding=%llu old_neighbor=%llu\n", kDielOpCount,
+              static_cast<unsigned long long>(expected_forms),
+              static_cast<unsigned long long>(cov->cells),
+              static_cast<unsigned long long>(cov->packets),
+              static_cast<unsigned long long>(expected_packets),
+              static_cast<unsigned long long>(cov->active),
+              static_cast<unsigned long long>(cov->masked),
+              static_cast<unsigned long long>(cov->prestart),
+              static_cast<unsigned long long>(cov->tail),
+              static_cast<unsigned long long>(cov->wide_high),
+              static_cast<unsigned long long>(cov->source_padding[0]),
+              static_cast<unsigned long long>(cov->source_padding[1]),
+              static_cast<unsigned long long>(cov->old_regions[0]),
+              static_cast<unsigned long long>(cov->old_regions[1]),
+              static_cast<unsigned long long>(cov->old_regions[2]),
+              static_cast<unsigned long long>(cov->old_regions[3]),
+              static_cast<unsigned long long>(cov->old_regions[4]),
+              static_cast<unsigned long long>(cov->old_regions[5]));
+  std::printf("DIEL SEMANTIC_COVERAGE %s\n",
+              semantic_coverage && regions ? "PASS" : "FAIL");
 }
 
 // --------------------------------------------------------------- the phases
@@ -2956,9 +3607,102 @@ void PhaseReductionOrder(Cfg* cfg, Vec* vec, Reporter* rep) {
   }
 }
 
+// Consumer-visible restart regression: vslide1up inserts its scalar ONLY at
+// element zero. Restarting at element two must copy vs2[1], not insert scalar
+// again. Expected words and source indices are fixed from that rule, independent
+// of both the RTL and ComputeExpected's general packet oracle.
+void PhaseSlide1UpVstart(Cfg* cfg, Vec* vec, Reporter* rep) {
+  ConfigureVecVstart(cfg, SewField(5), 0, 0, 0, 4, 2);
+  const uint64_t source[4] = {0x11112222, 0x33334444, 0x55556666, 0x77778888};
+  const uint64_t old[4] = {0xa0a0a0a0, 0xb1b1b1b1, 0xc2c2c2c2, 0xd3d3d3d3};
+  const uint64_t expected[4] = {old[0], old[1], source[1], source[2]};
+  for (int elem = 0; elem < 4; ++elem) {
+    vec->MemWrite(8, elem, 5, 0, source[elem]);
+    vec->MemWrite(24, elem, 5, 0, old[elem]);
+  }
+  std::vector<int> trace;
+  VecObs done = vec->RunPacket(VF_SLIDE, 2, kFormVx, 24, 16, 8, 0x7fc12345,
+                               false, kAllCaps, &trace);
+  rep->Check(done.alu_done && !done.alu_busy && !done.alu_illegal && !done.alu_trap,
+             "slide1up-vstart: restarted bit-move did not complete legally");
+  rep->Check(trace == std::vector<int>({1, 2}) && done.src_rd_ctr == 2,
+             "slide1up-vstart: restart must read previous elements 1 and 2");
+  for (int elem = 0; elem < 4; ++elem) {
+    uint64_t got = vec->MemRead(24, elem, 5, 0);
+    rep->Check(got == expected[elem],
+               "slide1up-vstart elem" + Dec(elem) + ": got " + mosaic::Hex(got, 8) +
+                   " expected " + mosaic::Hex(expected[elem], 8) +
+                   " (scalar belongs only at architectural element zero)");
+  }
+}
+
+// V v1.0 vta/vma act on complete destination elements, whose EEW is 2*SEW
+// for widening add/multiply. The ISA permits either retaining the old element
+// or replacing ALL its bits with ones; a zero-high-half/ones-low-half element
+// is neither choice. Check that allowed set, not an incidental implementation
+// preference, while checking active/prestart/undisturbed elements exactly.
+void PhaseWideAgnostic(Cfg* cfg, Vec* vec, Reporter* rep) {
+  for (int fam : {VF_WIDE, VF_MULW}) {
+    for (int sew_l = 3; sew_l <= 5; ++sew_l) {
+      const int n = VlmaxOf2(sew_l, 0);
+      const uint64_t ones = MaskW(2 << sew_l);
+      for (int vta = 0; vta < 2; ++vta) {
+        for (int vma = 0; vma < 2; ++vma) {
+          const std::string name = std::string("wide-agnostic ") + VecFamilyName(fam) +
+                                   " sew" + Dec(1 << sew_l) + " vta" + Dec(vta) +
+                                   " vma" + Dec(vma);
+          ConfigureVecVstart(cfg, SewField(sew_l), 0, vta, vma, 3, 1);
+          std::vector<uint64_t> old;
+          for (int elem = 0; elem < n; ++elem) {
+            old.push_back((ones ^ 1ull) - static_cast<uint64_t>(elem * 3));
+            vec->MemWrite(8, elem, sew_l, 0, 2);
+            vec->MemWrite(16, elem, sew_l, 0, 1);
+            vec->MemWrite(24, elem, sew_l + 1, 1, old.back());
+          }
+          vec->MemWrite(0, 0, 3, 0, 0xfb);  // only body element 2 is masked off
+          // The direct lane and packet engine share the overwrite rule. A
+          // policy may retain an element without writing, but if it overwrites,
+          // the complete destination EEW must be all ones.
+          for (int elem : {0, 2, 3}) {
+            VecStim lane;
+            lane.el_valid = true;
+            lane.el_family = fam;
+            lane.el_op = 0;
+            lane.el_form = kFormVv;
+            lane.el_vs2 = 2;
+            lane.el_vs1 = 1;
+            lane.el_index = elem;
+            lane.el_mask = elem != 2;
+            VecObs o = vec->Cycle(lane);
+            const bool agnostic = elem == 2 ? vma : (elem == 3 && vta);
+            rep->Check(!o.el_illegal && !o.el_access &&
+                           (!o.el_write || (agnostic && o.el_result == ones)),
+                       name + " lane" + Dec(elem) +
+                           ": inactive overwrite must cover complete destination EEW");
+          }
+          VecObs done = vec->RunPacket(fam, 0, kFormVv, 24, 16, 8, 0, true, kAllCaps);
+          rep->Check(done.alu_done && !done.alu_busy && !done.alu_illegal && !done.alu_trap,
+                     name + ": policy packet did not complete legally");
+          for (int elem = 0; elem < n; ++elem) {
+            uint64_t got = vec->MemRead(24, elem, sew_l + 1, 1);
+            const bool agnostic = elem == 2 ? vma : (elem >= 3 && vta);
+            const uint64_t expected = elem == 1 ? (fam == VF_WIDE ? 3 : 2) : old[elem];
+            rep->Check(got == expected || (agnostic && got == ones),
+                       name + " elem" + Dec(elem) + ": got " + mosaic::Hex(got, 16) +
+                           " expected retained/active " + mosaic::Hex(expected, 16) +
+                           (agnostic ? " or all-ones " + mosaic::Hex(ones, 16) : ""));
+          }
+        }
+      }
+    }
+  }
+}
+
 void RunVecIntCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep, Coverage* cov) {
   Cfg cfg(dut, clk);
   Vec vec(dut, clk);
+  PhaseSlide1UpVstart(&cfg, &vec, rep);
+  PhaseWideAgnostic(&cfg, &vec, rep);
   PhaseElementLane(&cfg, &vec, rep);
   PhaseMaskLane(&cfg, &vec, rep);
   PhasePermuteLane(&cfg, &vec, rep);
@@ -4262,6 +5006,108 @@ float F32From(uint32_t u) { float f = 0; std::memcpy(&f, &u, 4); return f; }
 uint64_t F64Bits(double d) { uint64_t u = 0; std::memcpy(&u, &d, 8); return u; }
 double F64From(uint64_t u) { double d = 0; std::memcpy(&d, &u, 8); return d; }
 
+// ------------------------------------------------ Zvfhmin half reference
+// CASE=rvv.fp_half_conversions (work package I-082). An independent
+// half<->single model, deliberately not a transcription of the RTL's
+// `fp_unpack_h` / `fp_round_pack_h` (rtl/core/mosaic_fpu.sv): the widening
+// direction builds the f32 value with `ldexp` and stores it exactly, and the
+// narrowing direction scales the (exactly representable) f32 value by the
+// destination quantum in double and rounds the scaled integer. A defect copied
+// from the DUT's shift-and-sticky rounder therefore cannot hide here. Tininess
+// is detected AFTER rounding, as RISC-V's F extension requires: the boundary
+// vector that distinguishes the two conventions (a nonzero value below 2^-14
+// that rounds up to 2^-14) is exercised explicitly in the narrow phase.
+constexpr uint32_t kHalfQNan = 0x7E00u;
+constexpr uint32_t kHalfInf = 0x7C00u;
+constexpr uint32_t kHalfMaxFin = 0x7BFFu;
+
+bool HalfIsSNaN(uint32_t h) {
+  return ((h & 0x7C00u) == 0x7C00u) && ((h & 0x03FFu) != 0) &&
+         ((h & 0x0200u) == 0);
+}
+
+uint32_t HalfToF32Ref(uint32_t h, uint32_t* flags) {
+  uint32_t sign = (h >> 15) & 1u;
+  uint32_t exp = (h >> 10) & 0x1Fu;
+  uint32_t frac = h & 0x3FFu;
+  *flags = 0;
+  if (exp == 0x1Fu) {
+    if (frac == 0) return (sign << 31) | 0x7F800000u;
+    if (HalfIsSNaN(h)) *flags |= FL_NV;
+    return 0x7FC00000u;                       // canonical quiet NaN
+  }
+  if (exp == 0 && frac == 0) return sign << 31;
+  double a = (exp == 0) ? std::ldexp(static_cast<double>(frac), -24)
+                        : std::ldexp(static_cast<double>(1024u + frac),
+                                     static_cast<int>(exp) - 25);
+  float v = static_cast<float>(sign ? -a : a);   // every half value is exact
+  return F32Bits(v);
+}
+
+uint32_t F32ToHalfRef(uint32_t f, int rm, uint32_t* flags) {
+  *flags = 0;
+  uint32_t sign = (f >> 31) & 1u;
+  uint32_t exp = (f >> 23) & 0xFFu;
+  uint32_t frac = f & 0x7FFFFFu;
+  uint32_t hsign = sign << 15;
+  if (exp == 0xFFu) {
+    if (frac == 0) return hsign | kHalfInf;
+    if ((frac & 0x400000u) == 0) *flags |= FL_NV;   // signalling NaN
+    return kHalfQNan;                               // canonical quiet NaN
+  }
+  if (exp == 0 && frac == 0) return hsign;          // signed zero
+  double a = (exp == 0) ? std::ldexp(static_cast<double>(frac), -149)
+                        : std::ldexp(static_cast<double>(0x800000u + frac),
+                                     static_cast<int>(exp) - 150);
+  int E = 0;
+  std::frexp(a, &E);
+  E -= 1;                                           // a in [2^E, 2^(E+1))
+  double q = (E >= -14) ? std::ldexp(1.0, E - 10) : std::ldexp(1.0, -24);
+  double t = a / q;                                 // exact
+  double fl = std::floor(t);
+  double fr = t - fl;
+  bool frac_nonzero = (fr != 0.0);
+  bool up;
+  switch (rm) {
+    case 1: up = false; break;                      // RTZ
+    case 2: up = (sign == 1) && frac_nonzero; break; // RDN
+    case 3: up = (sign == 0) && frac_nonzero; break; // RUP
+    case 4: up = (fr >= 0.5); break;                // RMM: ties away from zero
+    default: up = (fr > 0.5) || (fr == 0.5 && (static_cast<uint64_t>(fl) & 1u));
+             break;                                 // RNE
+  }
+  double n = up ? fl + 1.0 : fl;
+  bool inexact = (n != t);
+  // `mag` is the rounded magnitude with the exponent range unbounded. RISC-V
+  // (F, IEEE 754-2019) detects tininess AFTER rounding: a nonzero result that
+  // rounds up to the smallest normal is not tiny, so it is delivered with NX
+  // and no UF. (The shared FPU's rounder detects it before rounding, so it sets
+  // UF on that one boundary vector; that is a defect in the shared rounder, not
+  // something this oracle may copy.)
+  double mag = std::ldexp(n, (E >= -14) ? (E - 10) : -24);
+  bool tiny = (mag < std::ldexp(1.0, -14));
+  if (mag > 65504.0) {                              // larger than the max half
+    *flags |= FL_OF | FL_NX;
+    if (rm == 1 || (rm == 3 && sign == 1) || (rm == 2 && sign == 0)) {
+      return hsign | kHalfMaxFin;
+    }
+    return hsign | kHalfInf;
+  }
+  if (inexact) {
+    *flags |= FL_NX;
+    if (tiny) *flags |= FL_UF;
+  }
+  uint32_t magbits;
+  if (E >= -14) {
+    if (n >= 2048.0) magbits = static_cast<uint32_t>(E + 1 + 15) << 10;
+    else magbits = (static_cast<uint32_t>(E + 15) << 10) |
+                   (static_cast<uint32_t>(n) - 1024u);
+  } else {
+    magbits = (n >= 1024.0) ? 0x0400u : static_cast<uint32_t>(n);
+  }
+  return hsign | magbits;
+}
+
 uint64_t CanonNaN(bool fmt) {
   return fmt ? 0x0000'0000'7FC0'0000ull : 0x7FF8'0000'0000'0000ull;
 }
@@ -4339,7 +5185,8 @@ FpExp HostArithExp(int hop, bool fmt, uint64_t a, uint64_t b, int rm) {
     is_nan = std::isnan(r) != 0;
     e.bits = F64Bits(r);
   }
-  e.flags = MapFlags(fetestexcept(FE_ALL_EXCEPT));
+  e.flags = mosaic_ref::AfterRoundingFlags(
+      MapFlags(fetestexcept(FE_ALL_EXCEPT)), e.bits, fmt);
   fesetround(FE_TONEAREST);
   // 0*inf, inf-inf, 0/0, inf/inf: the design returns the canonical NaN and NV.
   if (is_nan) {
@@ -4540,7 +5387,8 @@ FpExp IntToFpExp(uint64_t value, bool is_signed, bool src64, bool fmt, int rm) {
     volatile double r = is_signed ? static_cast<double>(sv) : static_cast<double>(uv);
     e.bits = F64Bits(r);
   }
-  e.flags = MapFlags(fetestexcept(FE_ALL_EXCEPT));
+  e.flags = mosaic_ref::AfterRoundingFlags(
+      MapFlags(fetestexcept(FE_ALL_EXCEPT)), e.bits, fmt);
   fesetround(FE_TONEAREST);
   return e;
 }
@@ -4573,7 +5421,8 @@ FpExp FmtCvtExp(bool src_fmt, bool dst_fmt, uint64_t bits, int rm) {
     }
     e.bits = F64Bits(r);
   }
-  e.flags = MapFlags(fetestexcept(FE_ALL_EXCEPT));
+  e.flags = mosaic_ref::AfterRoundingFlags(
+      MapFlags(fetestexcept(FE_ALL_EXCEPT)), e.bits, dst_fmt);
   fesetround(FE_TONEAREST);
   return e;
 }
@@ -4582,6 +5431,20 @@ FpExp FmtCvtExp(bool src_fmt, bool dst_fmt, uint64_t bits, int rm) {
 // element, `b` is the second operand (vs1's element for .vv, the scalar for
 // .vf). Conversions ignore `b`.
 FpExp FpElemExp(int fam, int op, int sew_l, uint64_t vs2, uint64_t b, int rm) {
+  // Zvfhmin (I-082): the two SEW=16 conversions are the only element-wise FP
+  // operations defined below SEW=32, so their oracle comes from the independent
+  // half model above rather than the host f32/f64 path.
+  if (sew_l == 4) {
+    FpExp e;
+    if (fam == FF_WIDE && op == 4) {
+      e.bits = HalfToF32Ref(static_cast<uint32_t>(vs2 & 0xFFFFu), &e.flags);
+      return e;
+    }
+    if (fam == FF_NARROW && op == 4) {
+      e.bits = F32ToHalfRef(static_cast<uint32_t>(vs2 & 0xFFFFFFFFu), rm, &e.flags);
+      return e;
+    }
+  }
   // The oracle's convention matches the FPU's `req_fmt_i`: true is single
   // precision, which is SEW=32.
   bool fmt = (sew_l == 5);
@@ -5611,6 +6474,394 @@ void PhaseFpLatency(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
              "latency: the divide packet did not take longer than the add packet (" +
                  Dec(static_cast<int>(cd1 - cd0)) + " vs " +
                  Dec(static_cast<int>(ca1 - ca0)) + " cycles)");
+}
+
+// ============================================================================
+// CASE=rvv.fp_half_conversions (work package I-082): the Zvfhmin vector half
+// conversions. Only two SEW=16 floating-point operations exist: `vfwcvt.f.f.v`
+// (f16 -> f32, F_WIDE op 4) and `vfncvt.f.f.w` (f32 -> f16, F_NARROW op 4).
+// Every half-precision *arithmetic* operation stays illegal, which the legality
+// phase checks in the negative direction; a defect that legalised them would
+// otherwise pass.
+//
+// The expectations come from the independent half model above; the widening
+// direction is enumerated over all 2^16 half encodings and the narrowing
+// direction is swept over every legal rm on the rounding-decision boundaries.
+// ============================================================================
+
+// Every half encoding through one of the two conversions, batched by VLMAX.
+void RunFpHalfBatch(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov,
+                    int fam, int op, int rm, const std::vector<uint64_t>& vals,
+                    int lmul_e) {
+  const int vlmax = FpVlmax(4, lmul_e);   // SEW=16
+  for (size_t i = 0; i < vals.size(); i += static_cast<size_t>(vlmax)) {
+    std::vector<uint64_t> chunk(
+        vals.begin() + static_cast<long>(i),
+        vals.begin() + static_cast<long>(std::min(vals.size(),
+                                                  i + static_cast<size_t>(vlmax))));
+    while (static_cast<int>(chunk.size()) < vlmax) chunk.push_back(chunk.back());
+    std::vector<uint64_t> zero(chunk.size(), 0);
+    RunFpElemPacket(cfg, vec, fp, rep, cov, fam, op, 0, 4, lmul_e, chunk, zero, 0,
+                    rm, false, 0);
+  }
+}
+
+// ------------------------------------------------- phase 9a: width legality
+void PhaseFpHalfLegality(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
+  const int vd = 8, vs1 = 16, vs2 = 24;
+  FpConfig(cfg, 4, 0, 0, 0, 64);
+  HostVrf vf;
+  for (int i = 0; i < 8; ++i) {
+    vec->Prime(vf, vs2, i, 4, 0, 0x3C00u);      // half 1.0
+    vec->Prime(vf, vs1, i, 4, 0, 0x4000u);      // half 2.0
+  }
+  // The two Zvfhmin forms execute at SEW=16.
+  for (int k = 0; k < 2; ++k) {
+    FpStim s;
+    s.family = (k == 0) ? FF_WIDE : FF_NARROW;
+    s.op = 4; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
+    FpObs o = fp->Run(s);
+    rep->Check(!o.illegal, std::string("zvfhmin legality: ") +
+                               FpFamilyName(s.family) + " op4 was refused at SEW=16");
+  }
+  // Every other SEW=16 FP operation is refused, arithmetic included.
+  struct Neg { int fam; int op; const char* what; };
+  const Neg negs[] = {
+      {FF_ELEM, 0, "vfadd"},        {FF_ELEM, 3, "vfmul"},
+      {FF_MINMAX, 0, "vfmin"},      {FF_SGNJ, 0, "vfsgnj"},
+      {FF_CMP, 0, "vmfeq"},         {FF_CVT, 0, "vfcvt.f.x.v"},
+      {FF_WIDE, 0, "vfwcvt.xu.f.v"},{FF_WIDE, 2, "vfwcvt.f.xu.v"},
+      {FF_NARROW, 0, "vfncvt.xu.f.w"},{FF_NARROW, 2, "vfncvt.f.xu.w"},
+      {FF_REDSUM, 0, "vfredosum"},  {FF_REDWIDE, 0, "vfwredosum"},
+  };
+  for (const Neg& n : negs) {
+    FpStim s;
+    s.family = n.fam; s.op = n.op; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
+    FpObs o = fp->Run(s);
+    rep->Check(o.illegal, std::string("zvfhmin legality: SEW=16 ") + n.what +
+                              " was not refused");
+  }
+  // LMUL=8 at SEW=16 would make the effective LMUL 16 -- more than the VRF
+  // addresses -- so the half conversion is refused there too.
+  {
+    FpConfig(cfg, 4, 3, 0, 0, 64);
+    FpStim s;
+    s.family = FF_WIDE; s.op = 4; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
+    FpObs o = fp->Run(s);
+    rep->Check(o.illegal,
+               "zvfhmin legality: the half conversion at LMUL=8 was not refused");
+  }
+}
+
+// ------------------------------------------- phase 9b: f16 -> f32 (exhaustive)
+void PhaseFpHalfWide(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov) {
+  std::vector<uint64_t> all;
+  all.reserve(0x10000);
+  for (uint32_t h = 0; h < 0x10000u; ++h) all.push_back(h);
+  RunFpHalfBatch(cfg, vec, fp, rep, cov, FF_WIDE, 4, 0, all, 0);
+  // One LMUL=2 packet: the destination is 2*LMUL = 4 registers, so this
+  // exercises the destination group boundary the LMUL=1 sweep cannot.
+  std::vector<uint64_t> sample;
+  sample.push_back(0x0001u); sample.push_back(0x03FFu); sample.push_back(0x0400u);
+  sample.push_back(0x3C00u); sample.push_back(0x7BFFu); sample.push_back(0x7C00u);
+  sample.push_back(0x7E00u); sample.push_back(0x7D01u); sample.push_back(0xBC00u);
+  sample.push_back(0x0000u);
+  RunFpHalfBatch(cfg, vec, fp, rep, cov, FF_WIDE, 4, 0, sample, 1);
+}
+
+// ---------------------------------------------- phase 9c: f32 -> f16, all rm
+void PhaseFpHalfNarrow(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov) {
+  // ---------------------------------------------- the min-normal boundary
+  // RISC-V's F extension detects tininess AFTER rounding. 2^-14 - 2^-25 =
+  // 1023.5*2^-24 is a nonzero value below the smallest normal half; under
+  // RNE/RMM it is the exact tie that rounds up to 2^-14, and under RUP it
+  // rounds up too, so the result is NOT tiny and only NX is raised. Under
+  // RTZ/RDN it rounds down to 0x03FF and is tiny, so UF accompanies NX. A
+  // tininess-before-rounding detector sets UF for all five modes, which is what
+  // the shared rounder currently does -- this check names that difference.
+  {
+    const int vd = 8, vs1 = 16, vs2 = 24;
+    const uint32_t mid = F32Bits(static_cast<float>(std::ldexp(2047.0, -25)));
+    const int mode[5] = {0, 1, 2, 3, 4};            // RNE, RTZ, RDN, RUP, RMM
+    const uint32_t want_bits[5] = {0x0400u, 0x03FFu, 0x03FFu, 0x0400u, 0x0400u};
+    const bool want_uf[5] = {false, true, true, false, false};
+    for (int k = 0; k < 5; ++k) {
+      FpConfig(cfg, 4, 0, 0, 0, 4);
+      HostVrf vf;
+      for (int i = 0; i < 4; ++i) vec->Prime(vf, vs2, i, 5, 0, mid);
+      FpStim s;
+      s.family = FF_NARROW; s.op = 4; s.form = 0; s.vd = vd; s.vs1 = vs1;
+      s.vs2 = vs2;
+      s.rm = static_cast<uint8_t>(mode[k]);
+      FpObs o = fp->Run(s);
+      uint64_t got = vec->Peek(vd, 0, 4, 0);
+      rep->Check(got == want_bits[k], std::string("zvfhmin min-normal rm") +
+                                          Dec(mode[k]) + ": got " +
+                                          mosaic::Hex(got, 16) + " expected " +
+                                          mosaic::Hex(want_bits[k], 16));
+      bool uf = (o.pending & FL_UF) != 0;
+      rep->Check(uf == want_uf[k], std::string("zvfhmin min-normal rm") +
+                                       Dec(mode[k]) + ": UF is " +
+                                       (uf ? "set" : "clear") + ", expected " +
+                                       (want_uf[k] ? "set" : "clear") +
+                                       " (tininess after rounding)");
+      rep->Check((o.pending & FL_NX) != 0, std::string("zvfhmin min-normal rm") +
+                                               Dec(mode[k]) + ": NX not set");
+    }
+  }
+  std::vector<uint64_t> v;
+  v.push_back(0x00000000u);                        // +0
+  v.push_back(0x80000000u);                        // -0
+  v.push_back(0x00000001u);                        // min f32 subnormal
+  v.push_back(0x007FFFFFu);                        // max f32 subnormal
+  v.push_back(0x33000000u);                        // 2^-25: half of min half subnormal
+  v.push_back(0x33800000u);                        // 2^-24: min half subnormal, exact
+  v.push_back(0x33C00000u);                        // 1.5*2^-24: subnormal, inexact
+  v.push_back(F32Bits(static_cast<float>(std::ldexp(2047.0, -25))));  // up to 2^-14
+  v.push_back(0x38800000u);                        // 2^-14: min normal half, exact
+  v.push_back(0x3F800000u);                        // 1.0
+  v.push_back(0xBF800000u);                        // -1.0
+  v.push_back(0x3F801000u);                        // 1 + 2^-11: RNE tie
+  v.push_back(0x3F803000u);                        // 1 + 3*2^-11: RNE tie
+  v.push_back(0x3F801001u);                        // 1 + 2^-11 + 2^-23: sticky
+  v.push_back(0x477FE000u);                        // 65504: max finite half
+  v.push_back(0x477FF000u);                        // 65520: overflow midpoint
+  v.push_back(0x47800000u);                        // 65536: overflows
+  v.push_back(0xC77FF000u);                        // -65520
+  v.push_back(0x7F7FFFFFu);                        // max finite single
+  v.push_back(0x00800000u);                        // 2^-126: small normal
+  v.push_back(0x7F800000u);                        // +inf
+  v.push_back(0xFF800000u);                        // -inf
+  v.push_back(0x7FC00000u);                        // qNaN
+  v.push_back(0x7FFFFFFFu);                        // qNaN with payload
+  v.push_back(0x7F800001u);                        // sNaN
+  v.push_back(0xFFA00000u);                        // negative sNaN
+  const int modes[5] = {0, 1, 2, 3, 4};            // RNE, RTZ, RDN, RUP, RMM
+  for (int rm : modes) RunFpHalfBatch(cfg, vec, fp, rep, cov, FF_NARROW, 4, rm, v, 0);
+  // The same values on a 2*LMUL = 4-register destination group.
+  RunFpHalfBatch(cfg, vec, fp, rep, cov, FF_NARROW, 4, 0, v, 1);
+
+  // The instruction carries no rm field: a vector FP conversion resolves 111
+  // through the dynamic frm CSR. 65520 is the overflow midpoint, so RUP (3)
+  // must overflow it to infinity while RTZ (1) truncates to the max finite.
+  {
+    const int vd = 8, vs1 = 16, vs2 = 24;
+    FpConfig(cfg, 4, 0, 0, 0, 64);
+    HostVrf vf;
+    for (int i = 0; i < 8; ++i) vec->Prime(vf, vs2, i, 5, 0, 0x477FF000u);
+    FpStim s;
+    s.family = FF_NARROW; s.op = 4; s.form = 0; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
+    s.rm = 7;                 // dynamic
+    s.frm = 1;                // RTZ
+    FpObs o = fp->Run(s);
+    uint64_t got = vec->Peek(vd, 0, 4, 0);
+    rep->Check(got == 0x7BFFull, "zvfhmin frm: RTZ via frm gave " +
+                                     mosaic::Hex(got, 16) + " expected 0x7BFF");
+    rep->Check((o.pending & FL_OF) == 0,
+               "zvfhmin frm: RTZ via frm raised OF");
+    s.frm = 3;                // RUP
+    FpObs o2 = fp->Run(s);
+    got = vec->Peek(vd, 0, 4, 0);
+    rep->Check(got == 0x7C00ull, "zvfhmin frm: RUP via frm gave " +
+                                     mosaic::Hex(got, 16) + " expected infinity");
+    rep->Check((o2.pending & FL_OF) != 0,
+               "zvfhmin frm: RUP via frm did not raise OF");
+  }
+}
+
+// ------------------------------------- phase 9d: masked sNaN at SEW=16
+// The V start/mask policy is width-independent, but the flag rule has to hold
+// for the half path too: an active half sNaN sets NV and widens to the
+// canonical single NaN; a masked-off one performs no operation and sets nothing.
+void PhaseFpHalfMasked(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
+  const int vd = 8, vs1 = 16, vs2 = 24;
+  const uint64_t snan = 0x7D01ull;   // signalling half NaN
+  const uint64_t one = 0x3C00ull;    // half 1.0
+  // (a) active sNaN
+  {
+    FpConfig(cfg, 4, 0, 0, 0, 4);
+    HostVrf vf;
+    for (int i = 0; i < 4; ++i)
+      vec->Prime(vf, vs2, i, 4, 0, (i == 0) ? snan : one);
+    FpStim s;
+    s.family = FF_WIDE; s.op = 4; s.form = 0; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
+    const int i0 = fp->Issues();
+    FpObs o = fp->Run(s);
+    const int i1 = fp->Issues();
+    rep->Check((o.pending & FL_NV) != 0,
+               "zvfhmin masked active: an active half sNaN did not set NV");
+    uint64_t got = vec->Peek(vd, 0, 5, 1);
+    rep->Check(got == 0x7FC00000ull,
+               "zvfhmin masked active: result " + mosaic::Hex(got, 16) +
+                   " expected the canonical single NaN");
+    rep->Check(o.elems == 4, "zvfhmin masked active: 4 active elements expected, got " +
+                                 Dec(o.elems));
+    rep->Check(i1 - i0 == 4,
+               "zvfhmin masked active: 4 FPU operations expected, got " + Dec(i1 - i0));
+  }
+  // (b) the same sNaN masked off: no NV, no operation, destination undisturbed
+  {
+    FpConfig(cfg, 4, 0, 0, 0, 4);
+    HostVrf vf;
+    for (int i = 0; i < 4; ++i)
+      vec->Prime(vf, vs2, i, 4, 0, (i == 1) ? snan : one);
+    vec->Prime(vf, 0, 0, 3, 0, 0x0Dull);   // element 1 masked off
+    for (int i = 0; i < 4; ++i) vec->Prime(vf, vd, i, 5, 1, 0xDEADBEEFull);
+    FpStim s;
+    s.family = FF_WIDE; s.op = 4; s.form = 0; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
+    s.mask_en = true;
+    const int j0 = fp->Issues();
+    FpObs o = fp->Run(s);
+    const int j1 = fp->Issues();
+    rep->Check(o.pending == 0, "zvfhmin masked inactive: pending flags " +
+                                   FlagStr(o.pending) + " expected none");
+    rep->Check(o.elems == 3, "zvfhmin masked inactive: 3 active elements expected, got " +
+                                 Dec(o.elems));
+    rep->Check(j1 - j0 == 3,
+               "zvfhmin masked inactive: the masked-off element must not compute (got " +
+                   Dec(j1 - j0) + ")");
+    rep->Check(o.inactive_flag_ctr == 0,
+               "zvfhmin masked inactive: an inactive element contributed a flag");
+    uint64_t got = vec->Peek(vd, 1, 5, 1);
+    rep->Check(got == 0xDEADBEEFull,
+               "zvfhmin masked inactive: the masked-off destination was disturbed: " +
+                   mosaic::Hex(got, 16));
+  }
+}
+
+// ------------------------------- phase 9e: the half macro's commit boundary
+void PhaseFpHalfCommit(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
+  const int vd = 8, vs1 = 16, vs2 = 24;
+  const uint64_t snan = 0x7D01ull;
+  FpStim s;
+  s.family = FF_WIDE; s.op = 4; s.form = 0; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
+  FpConfig(cfg, 4, 0, 0, 0, 64);
+  HostVrf vf;
+  for (int i = 0; i < 4; ++i) vec->Prime(vf, vs2, i, 4, 0, snan);
+  FpObs o = fp->Run(s);
+  rep->Check(o.pending == FL_NV, "zvfhmin commit: pending NV expected, got " +
+                                     FlagStr(o.pending));
+  FpStim idle;
+  FpObs before = fp->Idle(idle);
+  rep->Check(before.arch == 0,
+             "zvfhmin commit: flags became architectural before the macro retired: " +
+                 FlagStr(before.arch));
+  rep->Check(before.macro_pending, "zvfhmin commit: a completed macro is not pending");
+  FpStim cm;
+  cm.commit_valid = true;
+  FpObs after = fp->Idle(cm);
+  rep->Check(after.commit, "zvfhmin commit: the commit did not take effect");
+  rep->Check(after.arch == FL_NV, "zvfhmin commit: architectural flags " +
+                                      FlagStr(after.arch) + " expected " + FlagStr(FL_NV));
+  rep->Check(after.pending == 0, "zvfhmin commit: pending flags were not cleared at commit");
+  fp->Quiesce();
+
+  // A flushed half-conversion macro is squashed: its NV is discarded.
+  FpConfig(cfg, 4, 0, 0, 0, 64);
+  HostVrf vf2;
+  for (int i = 0; i < 4; ++i) vec->Prime(vf2, vs2, i, 4, 0, snan);
+  FpObs o2 = fp->Run(s);
+  rep->Check(o2.pending == FL_NV, "zvfhmin flush: pending NV expected");
+  FpStim fl;
+  fl.flush = true;
+  FpObs af = fp->Idle(fl);
+  rep->Check(af.pending == 0, "zvfhmin flush: the flush did not clear pending");
+  rep->Check(af.arch == FL_NV, "zvfhmin flush: a squashed macro changed the "
+                               "architectural flags: " + FlagStr(af.arch));
+  rep->Check(af.flush_ctr == 1, "zvfhmin flush: flush counter " +
+                                    Dec(af.flush_ctr) + " expected 1");
+  fp->Quiesce();
+}
+
+// --------------------------- phase 9f: prestart, tail and vma for SEW=16
+// The active/tail policy is width-independent, but the half conversion has to
+// honour it too: elements below vstart are untouched, a vta tail is written
+// all-ones, and a vma masked-off element is written all-ones.
+void PhaseFpHalfVstartTail(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
+  const int vd = 8, vs1 = 16, vs2 = 24;
+  const uint64_t one = 0x3C00ull;   // half 1.0
+  const uint64_t two = 0x4000ull;   // half 2.0
+  const uint64_t sentinel = 0xDEADBEEFull;
+  const uint64_t ones32 = 0xFFFFFFFFull;
+  // vstart=2: the first two elements are prestart and must be unchanged.
+  {
+    ConfigureVecVstart(cfg, SewField(4), 0, 0, 0, 8, 2);
+    HostVrf vf;
+    for (int i = 0; i < 8; ++i)
+      vec->Prime(vf, vs2, i, 4, 0, (i & 1) ? two : one);
+    for (int i = 0; i < 8; ++i) vec->Prime(vf, vd, i, 5, 1, sentinel);
+    FpStim s;
+    s.family = FF_WIDE; s.op = 4; s.form = 0; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
+    FpObs o = fp->Run(s);
+    rep->Check(o.elems == 6,
+               "zvfhmin vstart: 6 active elements expected, got " + Dec(o.elems));
+    for (int i = 0; i < 8; ++i) {
+      uint32_t f = 0;
+      uint64_t want = (i < 2) ? sentinel
+                              : HalfToF32Ref(static_cast<uint32_t>((i & 1) ? two : one), &f);
+      uint64_t got = vec->Peek(vd, i, 5, 1);
+      rep->Check(got == want, "zvfhmin vstart e" + Dec(i) + ": got " +
+                                  mosaic::Hex(got, 16) + " expected " +
+                                  mosaic::Hex(want, 16));
+    }
+  }
+  // vta=1 tail: elements at and above vl are written all-ones.
+  {
+    ConfigureVec(cfg, SewField(4), 0, /*vta=*/1, 0, 4);
+    HostVrf vf;
+    for (int i = 0; i < 8; ++i) vec->Prime(vf, vs2, i, 4, 0, one);
+    for (int i = 0; i < 8; ++i) vec->Prime(vf, vd, i, 5, 1, sentinel);
+    FpStim s;
+    s.family = FF_WIDE; s.op = 4; s.form = 0; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
+    (void)fp->Run(s);
+    uint32_t f = 0;
+    uint64_t conv = HalfToF32Ref(static_cast<uint32_t>(one), &f);
+    for (int i = 0; i < 8; ++i) {
+      uint64_t want = (i < 4) ? conv : ones32;
+      uint64_t got = vec->Peek(vd, i, 5, 1);
+      rep->Check(got == want, "zvfhmin tail e" + Dec(i) + ": got " +
+                                  mosaic::Hex(got, 16) + " expected " +
+                                  mosaic::Hex(want, 16));
+    }
+  }
+  // vma=1 masked-off: the masked-off element is written all-ones.
+  {
+    ConfigureVec(cfg, SewField(4), 0, 0, /*vma=*/1, 4);
+    HostVrf vf;
+    for (int i = 0; i < 8; ++i) vec->Prime(vf, vs2, i, 4, 0, one);
+    vec->Prime(vf, 0, 0, 3, 0, 0x05ull);   // elements 0 and 2 masked off
+    for (int i = 0; i < 8; ++i) vec->Prime(vf, vd, i, 5, 1, sentinel);
+    FpStim s;
+    s.family = FF_WIDE; s.op = 4; s.form = 0; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
+    s.mask_en = true;
+    (void)fp->Run(s);
+    uint32_t f = 0;
+    uint64_t conv = HalfToF32Ref(static_cast<uint32_t>(one), &f);
+    for (int i = 0; i < 4; ++i) {
+      bool masked = ((0x05ull >> i) & 1ull) == 0;
+      uint64_t want = masked ? ones32 : conv;
+      uint64_t got = vec->Peek(vd, i, 5, 1);
+      rep->Check(got == want, "zvfhmin vma e" + Dec(i) + ": got " +
+                                  mosaic::Hex(got, 16) + " expected " +
+                                  mosaic::Hex(want, 16));
+    }
+  }
+}
+
+void RunVecFpHalfCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep, FpCov* cov) {
+  Cfg cfg(dut, clk);
+  Vec vec(dut, clk);
+  VecFp fp(dut, clk);
+  {
+    FpStim idle;
+    (void)fp.Cycle(idle);
+  }
+  PhaseFpHalfLegality(&cfg, &vec, &fp, rep);
+  PhaseFpHalfWide(&cfg, &vec, &fp, rep, cov);
+  PhaseFpHalfNarrow(&cfg, &vec, &fp, rep, cov);
+  PhaseFpHalfMasked(&cfg, &vec, &fp, rep);
+  PhaseFpHalfCommit(&cfg, &vec, &fp, rep);
+  PhaseFpHalfVstartTail(&cfg, &vec, &fp, rep);
 }
 
 // ------------------------------------------------------------------- runner
@@ -8142,9 +9393,9 @@ void CoalSetup(Cfg* cfg, Vec* vec, int sew_l, int lmul, int vl, HostVrf* vf, int
   }
 }
 
-CoalRes CoalExec(Vec* vec, Lsu* lsu, LsuMem* mem, int mode, int sew_l, int lmul, int vl,
-                 uint64_t base, int64_t stride, bool we, int vd, int data, bool coalesce,
-                 bool atomic) {
+CoalRes CoalExec(Vec* vec, Lsu* lsu, LsuMem* mem, int mode, int sew_l, int lmul,
+                 uint64_t base, int64_t stride, bool we, int vd, int data,
+                 bool coalesce, bool atomic) {
   CoalRes r;
   LsuObs o = lsu->Run(mode, we, false, 1, vd, data, 0, sew_l, base, stride, false,
                       40000, 0xFF, coalesce, atomic);
@@ -8246,11 +9497,9 @@ void PhaseCoalEquivalence(Cfg* cfg, Vec* vec, Lsu* lsu, LsuMem* mem, Reporter* r
     const std::vector<uint8_t> pristine = mem->mem;
 
     mem->mem = pristine;
-    CoalRes off = CoalExec(vec, lsu, mem, R.mode, R.sew_l, R.lmul, R.vl, base, R.stride,
-                           R.we, vd, data, false, false);
+    CoalRes off = CoalExec(vec, lsu, mem, R.mode, R.sew_l, R.lmul, base, R.stride, R.we, vd, data, false, false);
     mem->mem = pristine;
-    CoalRes on = CoalExec(vec, lsu, mem, R.mode, R.sew_l, R.lmul, R.vl, base, R.stride,
-                          R.we, vd, data, true, false);
+    CoalRes on = CoalExec(vec, lsu, mem, R.mode, R.sew_l, R.lmul, base, R.stride, R.we, vd, data, true, false);
 
     rep->Check(off.done && on.done, name + ": a macro never completed");
     rep->Check(!off.trap && !on.trap, name + ": a macro trapped");
@@ -8343,11 +9592,9 @@ void PhaseCoalFault(Cfg* cfg, Vec* vec, Lsu* lsu, LsuMem* mem, Reporter* rep,
         mem->FaultByteRange(faddr, be);
 
         mem->mem = pristine;
-        CoalRes off = CoalExec(vec, lsu, mem, R.mode, R.sew_l, R.lmul, R.vl, base, R.stride,
-                               we != 0, vd, data, false, false);
+        CoalRes off = CoalExec(vec, lsu, mem, R.mode, R.sew_l, R.lmul, base, R.stride, we != 0, vd, data, false, false);
         mem->mem = pristine;
-        CoalRes on = CoalExec(vec, lsu, mem, R.mode, R.sew_l, R.lmul, R.vl, base, R.stride,
-                              we != 0, vd, data, true, false);
+        CoalRes on = CoalExec(vec, lsu, mem, R.mode, R.sew_l, R.lmul, base, R.stride, we != 0, vd, data, true, false);
 
         rep->Check(off.done && on.done, name + ": a macro never completed");
         rep->Check(off.trap && on.trap, name + ": the fault was not reported");
@@ -8403,8 +9650,7 @@ void PhaseCoalDevice(Cfg* cfg, Vec* vec, Lsu* lsu, LsuMem* mem, Reporter* rep,
   std::vector<uint64_t> old;
   mem->ClearFaults();
   CoalSetup(cfg, vec, sew_l, lmul, vl, &vf, vd, data, &old);
-  CoalRes dev = CoalExec(vec, lsu, mem, LS_UNIT, sew_l, lmul, vl, kCoalDevBase, 0, false,
-                         vd, data, true, false);
+  CoalRes dev = CoalExec(vec, lsu, mem, LS_UNIT, sew_l, lmul, kCoalDevBase, 0, false, vd, data, true, false);
   rep->Check(dev.done && !dev.trap, "device: the macro did not complete cleanly");
   rep->Check(dev.requests == vl,
              "device: " + Dec(dev.requests) + " requests for " + Dec(vl) +
@@ -8419,8 +9665,7 @@ void PhaseCoalDevice(Cfg* cfg, Vec* vec, Lsu* lsu, LsuMem* mem, Reporter* rep,
   // the same shape in RAM does merge, so the check above is not vacuous
   mem->OneRam();
   CoalSetup(cfg, vec, sew_l, lmul, vl, &vf, vd, data, &old);
-  CoalRes ram = CoalExec(vec, lsu, mem, LS_UNIT, sew_l, lmul, vl, kCoalRamBase, 0, false,
-                         vd, data, true, false);
+  CoalRes ram = CoalExec(vec, lsu, mem, LS_UNIT, sew_l, lmul, kCoalRamBase, 0, false, vd, data, true, false);
   rep->Check(ram.requests == 1 && ram.merge_ctr == vl - 1,
              "device: the RAM contrast did not merge (" + Dec(ram.requests) + " requests)");
 
@@ -8428,22 +9673,19 @@ void PhaseCoalDevice(Cfg* cfg, Vec* vec, Lsu* lsu, LsuMem* mem, Reporter* rep,
   // atomic class does merge
   mem->OneRam();
   CoalSetup(cfg, vec, sew_l, lmul, vl, &vf, vd, data, &old);
-  CoalRes at = CoalExec(vec, lsu, mem, LS_UNIT, sew_l, lmul, vl, kCoalRamBase, 0, false,
-                        vd, data, true, true);
+  CoalRes at = CoalExec(vec, lsu, mem, LS_UNIT, sew_l, lmul, kCoalRamBase, 0, false, vd, data, true, true);
   rep->Check(at.requests == vl && at.merge_ctr == 0,
              "atomic: an atomic class access was coalesced (" + Dec(at.requests) +
                  " requests, merge_ctr " + Dec(at.merge_ctr) + ")");
   mem->OneRam();
   CoalSetup(cfg, vec, sew_l, lmul, vl, &vf, vd, data, &old);
-  CoalRes nat = CoalExec(vec, lsu, mem, LS_UNIT, sew_l, lmul, vl, kCoalRamBase, 0, false,
-                         vd, data, true, false);
+  CoalRes nat = CoalExec(vec, lsu, mem, LS_UNIT, sew_l, lmul, kCoalRamBase, 0, false, vd, data, true, false);
   rep->Check(nat.requests == 1, "atomic: the non-atomic contrast did not merge");
 
   // a device element among normal elements is not merged with them
   mem->OneRam();
   CoalSetup(cfg, vec, sew_l, lmul, 2, &vf, vd, data, &old);
-  CoalRes mixed = CoalExec(vec, lsu, mem, LS_STRIDED, 5, lmul, 2, kCoalDevBase, 0x7FF00000LL,
-                           false, vd, data, true, false);
+  CoalRes mixed = CoalExec(vec, lsu, mem, LS_STRIDED, 5, lmul, kCoalDevBase, 0x7FF00000LL, false, vd, data, true, false);
   rep->Check(mixed.done && !mixed.trap, "device: the mixed macro did not complete cleanly");
   rep->Check(mixed.requests == 2,
              "device: " + Dec(mixed.requests) + " requests for a device element among "
@@ -8471,11 +9713,9 @@ void PhaseCoalStoreOrder(Cfg* cfg, Vec* vec, Lsu* lsu, LsuMem* mem, Reporter* re
   const std::vector<uint8_t> pristine = mem->mem;
 
   mem->mem = pristine;
-  CoalRes off = CoalExec(vec, lsu, mem, LS_STRIDED, sew_l, lmul, vl, base, 0, true, vd, data,
-                         false, false);
+  CoalRes off = CoalExec(vec, lsu, mem, LS_STRIDED, sew_l, lmul, base, 0, true, vd, data, false, false);
   mem->mem = pristine;
-  CoalRes on = CoalExec(vec, lsu, mem, LS_STRIDED, sew_l, lmul, vl, base, 0, true, vd, data,
-                        true, false);
+  CoalRes on = CoalExec(vec, lsu, mem, LS_STRIDED, sew_l, lmul, base, 0, true, vd, data, true, false);
 
   const std::string name = "store-order same-address";
   rep->Check(off.done && on.done && !off.trap && !on.trap, name + ": a macro did not complete");
@@ -8506,12 +9746,10 @@ void PhaseCoalStoreOrder(Cfg* cfg, Vec* vec, Lsu* lsu, LsuMem* mem, Reporter* re
   // the bytes overlapping, not about the beat
   mem->OneRam();
   CoalSetup(cfg, vec, sew_l, lmul, vl, &vf, vd, data, &old);
-  CoalRes dis_off = CoalExec(vec, lsu, mem, LS_STRIDED, sew_l, lmul, vl, base, 4, true, vd,
-                             data, false, false);
+  CoalRes dis_off = CoalExec(vec, lsu, mem, LS_STRIDED, sew_l, lmul, base, 4, true, vd, data, false, false);
   mem->OneRam();
   CoalSetup(cfg, vec, sew_l, lmul, vl, &vf, vd, data, &old);
-  CoalRes dis = CoalExec(vec, lsu, mem, LS_STRIDED, sew_l, lmul, vl, base, 4, true, vd, data,
-                         true, false);
+  CoalRes dis = CoalExec(vec, lsu, mem, LS_STRIDED, sew_l, lmul, base, 4, true, vd, data, true, false);
   rep->Check(dis.requests == 2 &&
                  dis.merge_ctr == static_cast<uint32_t>(dis_off.requests - dis.requests),
              name + ": a disjoint pair in one beat did not merge (" + Dec(dis.requests) +
@@ -8674,6 +9912,7 @@ int main(int argc, char** argv) {
   VsetCounts vset_counts;
   LayoutCounts layout_counts;
   Coverage vec_cov;
+  DielCoverage diel_cov;
   LsuCoverage lsu_cov;
   FpCov fp_cov;
   RstCoverage rst_cov;
@@ -8703,10 +9942,14 @@ int main(int argc, char** argv) {
       RunVsetCase(&dut, &unit, &clk, &reporter, &vset_counts);
     } else if (options.case_id == "rvv.integer_mask_permute") {
       RunVecIntCase(&dut, &clk, &reporter, &vec_cov);
+    } else if (options.case_id == "diel.zvkt_executor") {
+      RunVectorDielCase(&dut, &clk, &reporter, &diel_cov, options.max_cycles);
     } else if (options.case_id == "rvv.memory_modes") {
       RunLsuCase(&dut, &clk, &reporter, &lsu_cov);
     } else if (options.case_id == "rvv.fp_flags_reduction") {
       RunVecFpCase(&dut, &clk, &reporter, &fp_cov);
+    } else if (options.case_id == "rvv.fp_half_conversions") {
+      RunVecFpHalfCase(&dut, &clk, &reporter, &fp_cov);
     } else if (options.case_id == "rvv.partial_fault_restart") {
       RunVecRestartCase(&dut, &clk, &reporter, &rst_cov);
     } else if (options.case_id == "rvv.stop_path_inflight") {
@@ -8766,10 +10009,26 @@ int main(int argc, char** argv) {
                                        Dec(vec_cov.cells) + " families=" + Dec(VF_COUNT) +
                                        " cycles=" + Dec(cycles));
   }
+  if (options.case_id == "diel.zvkt_executor") {
+    return reporter.Finish("PASS", "checks=" + Dec(reporter.checks()) + " ops=" +
+                                       Dec(kDielOpCount) + " cells=" + Dec(diel_cov.cells) +
+                                       " packets=" + Dec(diel_cov.packets) +
+                                       " active=" + Dec(diel_cov.active) +
+                                       " masked=" + Dec(diel_cov.masked) +
+                                       " prestart=" + Dec(diel_cov.prestart) +
+                                       " tail=" + Dec(diel_cov.tail) +
+                                       " wide_high=" + Dec(diel_cov.wide_high) +
+                                       " boundary=executor_only cycles=" + Dec(cycles));
+  }
   if (options.case_id == "rvv.fp_flags_reduction") {
     return reporter.Finish("PASS", "checks=" + Dec(reporter.checks()) + " families=" +
                                        Dec(FF_COUNT) + " cells=" + Dec(fp_cov.cells) +
                                        " cycles=" + Dec(cycles));
+  }
+  if (options.case_id == "rvv.fp_half_conversions") {
+    return reporter.Finish("PASS", "checks=" + Dec(reporter.checks()) + " half=65536" +
+                                       " cells=" + Dec(fp_cov.cells) + " cycles=" +
+                                       Dec(cycles));
   }
   if (options.case_id == "rvv.memory_modes") {
     return reporter.Finish("PASS", "checks=" + Dec(reporter.checks()) + " modes=" +

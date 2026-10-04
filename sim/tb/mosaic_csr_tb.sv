@@ -19,7 +19,10 @@
 `default_nettype none
 `resetall
 
-module mosaic_csr_tb (
+module mosaic_csr_tb #(
+    localparam int unsigned RETIRE_COUNT_W =
+        $clog2(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH + 1)
+) (
     input  logic        clk,
     input  logic        rst,
 
@@ -30,7 +33,7 @@ module mosaic_csr_tb (
     input  logic [63:0] csr_wdata_i,
 
     input  logic        cnt_cycle_i,
-    input  logic [1:0]  cnt_instret_i,
+    input  logic [RETIRE_COUNT_W-1:0] cnt_instret_i,
     // Zihpm event increments (I-076): bit (n-3) pulses hpmcounter_n.
     input  logic [4:0]  cnt_hpm_i,
 
@@ -107,6 +110,9 @@ module mosaic_csr_tb (
     output logic [63:0] o_htval_o,
     output logic [63:0] o_vsepc_o,
     output logic        o_virtual_insn_o,
+    output logic [63:0] o_hip_o,
+    output logic        o_irq_imminent_o,
+    output logic        o_stimecmp_pending_o,
     output logic [63:0] o_sstatus_o,
     output logic [63:0] o_stvec_o,
     output logic [63:0] o_sepc_o,
@@ -179,6 +185,8 @@ module mosaic_csr_tb (
       .o_hgatp_o       (o_hgatp_o),
       .o_hedeleg_o     (o_hedeleg_o),
       .o_hideleg_o     (o_hideleg_o),
+      .o_hie_o         (),
+      .o_hip_o         (o_hip_o),
       .o_hcounteren_o  (o_hcounteren_o),
       .o_vstvec_o      (o_vstvec_o),
       .o_htval_o       (o_htval_o),
@@ -208,15 +216,12 @@ module mosaic_csr_tb (
 
       .mtime_i         (mtime_i),
 
-      // RVA23 S timers/counters (I-093): these are the core's inputs, not this
-      // unit case's subject. The unit case drives mtime and the counter pulses
-      // and reads the CSRs back; the interrupt-side outputs are exercised by
-      // CASE=sstc.supervisor_timer / CASE=sscofpmf.count_overflow through the
-      // core, so they are left unconnected here.
-      .o_stimecmp_pending_o (),
+      // The H CSR case observes the actual timer level and arming predicate;
+      // interrupt delivery through the core remains a separate case.
+      .o_stimecmp_pending_o (o_stimecmp_pending_o),
       .o_stip_locked_o      (),
       .o_lcofi_req_o        (),
-      .o_irq_imminent_o     (),
+      .o_irq_imminent_o     (o_irq_imminent_o),
 
       .o_mstatus_o     (o_mstatus_o),
       .o_mtvec_o       (o_mtvec_o),

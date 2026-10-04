@@ -36,6 +36,15 @@ module mosaic_interrupt_tb (
     input  logic [1:0]           priv,
     input  logic                 mstatus_sie,
 
+    // interrupt virtualisation (M53/I-093): the VS-level sources. The
+    // interrupt.boundary_replay driver leaves these at zero (no H block in its
+    // profile); hypervisor.interrupt_virtualisation drives them.
+    input  logic [63:0]          hip,
+    input  logic [63:0]          hie,
+    input  logic [63:0]          hideleg,
+    input  logic                 vsstatus_sie,
+    input  logic                 v,
+
     // software write to mip
     input  logic                 mip_we,
     input  mosaic_pkg::csr_op_e  mip_op,
@@ -76,6 +85,12 @@ module mosaic_interrupt_tb (
       .mstatus_mie_i        (mstatus_mie),
       .priv_i               (priv),
       .mstatus_sie_i        (mstatus_sie),
+
+      .hip_i                (hip),
+      .hie_i                (hie),
+      .hideleg_i            (hideleg),
+      .vsstatus_sie_i       (vsstatus_sie),
+      .v_i                  (v),
 
       .mip_we_i             (mip_we),
       .mip_op_i             (mip_op),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Negative controls for CASE=vec.integrated (work package I-059).
+"""Negative controls for CASE=vec.integrated (supporting I-082 evidence).
 
 The case claims that the vector engine is *integrated*: its macros retire only
 with their element progress complete, a memory fault produces a precise

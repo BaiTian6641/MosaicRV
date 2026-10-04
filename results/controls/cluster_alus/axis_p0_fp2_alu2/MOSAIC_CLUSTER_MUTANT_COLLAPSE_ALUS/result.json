@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "cluster.alu_parallel_completion",
+  "verdict": "FAIL",
+  "detail": "48 cycles; configured ALUs=2; accepted physical execution and WB consumer checks",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 52,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:27:25Z",
+  "first_mismatch": "",
+  "failed_checks": ["cluster.parallel_same_edge: every configured ALU accepts an independent queued uop", "cluster.parallel_same_edge: two physical datapaths compute distinct correct values"]
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "iq.wakeup_insert_select",
+  "verdict": "FAIL",
+  "detail": "24737 failed of 65463962 checks over 199999 cycles",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 65463962,
+  "failures": 24737,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:32:52Z",
+  "first_mismatch": "",
+  "failed_checks": ["c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "dst-conflict: two live uops naming one destination are reported", "dst-conflict: the report was observed", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search", "c0: o_dst_conflict matches the shadow's duplicate-destination search", "c1: o_dst_conflict matches the shadow's duplicate-destination search"]
+}

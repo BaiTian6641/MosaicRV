@@ -1,12 +1,10 @@
 // ============================================================================
 // mosaic_cluster -- one execution cluster (work package I-023).
 //
-// An issue queue, an integer ALU, branch resolution, and the result path. The
-// cluster is deliberately one grant wide: the issue queue presents one ready
-// uop, the class of that uop decides which execution resource consumes it, and
-// the uop leaves the queue only when the resource accepts it (`grant_ready`).
-// A grant the unit did not accept is not a grant -- that is I-022's contract and
-// `MOSAIC_CLUSTER_MUTANT_IGNORE_GRANT_READY` is the negative control for it.
+// A configured-width issue queue, independent integer ALUs, branch resolution,
+// and a single fair result drain. Lane zero also routes branch/FP/MD operations;
+// additional lanes select ALUs only. Every ALU can accept a different ready uop
+// on the same edge, and each lane owns its result until the WB arbiter accepts.
 //
 // ------------------------------------------------------------- class routing
 //
@@ -63,6 +61,10 @@ localparam int unsigned CL_IGEN_W  = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W;
 localparam int unsigned CL_UOP_W   = 3;
 localparam int unsigned CL_UOP_ID_W = CL_IDX_W + CL_RGEN_W + CL_UOP_W;
 localparam int unsigned CL_IDX_L    = (CL_DEPTH <= 1) ? 1 : $clog2(CL_DEPTH);
+localparam int unsigned CL_ALU_PER_CLUSTER =
+    mosaic_cfg_pkg::MOSAIC_ALU_PER_CLUSTER;
+localparam int unsigned CL_LANE_W = (CL_ALU_PER_CLUSTER <= 1) ? 1 :
+                                   $clog2(CL_ALU_PER_CLUSTER);
 // I-064: the hart field width of the completion identity, from the frozen
 // identity package rather than re-derived.
 localparam int unsigned CL_HART_W   = mosaic_id_pkg::MOSAIC_ID_W_HART;
@@ -173,7 +175,7 @@ module mosaic_cluster #(
     output logic [31:0]                 o_purge_ctr,
     output logic [31:0]                 o_wu_miss_ctr,
 
-    // ---------------------------------------------------------- fabric (I-090)
+    // ---------------------------------------------------------- fabric (I-029)
     // The strategy this cluster's local bypass (I-027) is armed with, and what
     // it did. `o_wu2_matched` is the issue queue's own tally of operands the
     // earlier wakeup resolved; the other three are the bypass unit's, with
@@ -189,21 +191,18 @@ module mosaic_cluster #(
 
   // -------------------------------------------------------------------- IQ
   logic                    iq_ins_ready;
-  logic                    iq_grant_valid;
-  logic                    iq_grant_ready;
-  logic [CL_UOP_ID_W-1:0]  iq_grant_uop;
+  logic [CL_ALU_PER_CLUSTER-1:0] iq_grant_valid;
+  logic [CL_ALU_PER_CLUSTER-1:0] iq_grant_ready;
+  logic [CL_ALU_PER_CLUSTER-1:0] iq_grant_enable;
+  logic [CL_UOP_ID_W-1:0] iq_grant_uop [CL_ALU_PER_CLUSTER];
   /* verilator lint_off UNUSEDSIGNAL */
-  // The meta's memory class bits (mem_size/mem_signed/is_fence/is_fence_i) are
-  // not read here: this cluster does not service the memory or system classes
-  // (dispatch refuses them), and the grant routing uses the class, PC and the
-  // ALU/MUL/branch fields.
-  mosaic_uop_pkg::uop_meta_t iq_grant_meta;
+  mosaic_uop_pkg::uop_meta_t iq_grant_meta [CL_ALU_PER_CLUSTER];
   /* verilator lint_on UNUSEDSIGNAL */
-  logic [CL_XLEN-1:0]      iq_grant_imm;
-  logic [CL_XLEN-1:0]      iq_grant_a;
-  logic [CL_XLEN-1:0]      iq_grant_b;
-  logic [CL_TAG_W-1:0]     iq_grant_dst_tag;
-  logic [CL_IGEN_W-1:0]    iq_grant_dst_gen;
+  logic [CL_XLEN-1:0] iq_grant_imm [CL_ALU_PER_CLUSTER];
+  logic [CL_XLEN-1:0] iq_grant_a [CL_ALU_PER_CLUSTER];
+  logic [CL_XLEN-1:0] iq_grant_b [CL_ALU_PER_CLUSTER];
+  logic [CL_TAG_W-1:0] iq_grant_dst_tag [CL_ALU_PER_CLUSTER];
+  logic [CL_IGEN_W-1:0] iq_grant_dst_gen [CL_ALU_PER_CLUSTER];
   logic                    iq_kill_valid;
   logic [CL_IDX_W-1:0]     iq_kill_index;
   logic [CL_RGEN_W-1:0]    iq_kill_gen;
@@ -216,19 +215,19 @@ module mosaic_cluster #(
   logic [CL_UOP_ID_W-1:0]  iq_obs_uop;
   /* verilator lint_on UNUSEDSIGNAL */
   logic [31:0]             iq_wu_miss;
-  logic [3:0]              iq_count;
+  logic [$clog2(CL_DEPTH+1)-1:0] iq_count;
   // IQ outputs this cluster does not read. They are the queue's observation and
   // status surface; declaring them (rather than leaving the pins empty) keeps a
   // future consumer a wiring change and keeps the build free of empty-pin
   // warnings.
-  logic [2:0]              iq_unused_grant_index;
-  logic [4:0]              iq_unused_age;
-  logic [2:0]              iq_unused_alloc_idx;
+  logic [CL_IDX_L-1:0] iq_unused_grant_index [CL_ALU_PER_CLUSTER];
+  logic [$clog2(4*CL_DEPTH)-1:0] iq_unused_age;
+  logic [CL_IDX_L-1:0] iq_unused_alloc_idx;
   logic [31:0]             iq_unused_wu_total;
   logic [31:0]             iq_unused_wu_matched;
   logic [31:0]             iq_unused_wu_dup;
   logic [31:0]             iq_unused_wu_stale;
-  logic [4:0]              iq_unused_obs_age;
+  logic [$clog2(4*CL_DEPTH)-1:0] iq_unused_obs_age;
   logic                    iq_unused_obs_ready;
   logic                    iq_unused_obs_granted;
   logic [CL_TAG_W-1:0]     iq_unused_obs_s1t;
@@ -267,35 +266,24 @@ module mosaic_cluster #(
   assign iq_kill_gen     = kill_gen_q;
   assign iq_kill_younger = 1'b1;
 
-  // ------------------------------------------------------------------- ALU
-  // The cluster owns exactly one integer ALU: the issue queue grants one macro
-  // per cycle on one port, and `u_alu` below is that ALU. `fabric.alu_per_cluster`
-  // is a configuration key, but its generated MOSAIC_ALU_PER_CLUSTER reaches the
-  // RTL only as mosaic_lease_alloc's ALU bookkeeping (mosaic_lease_alloc.sv:188)
-  // and mosaic_result_fifo's producer count (mosaic_result_fifo.sv:236), so any
-  // count other than 1 would size that bookkeeping for ALUs this module does not
-  // instantiate and has no second issue port to feed. A false branch of a
-  // generate is never elaborated, so naming a module that does not exist refuses
-  // the geometry at elaboration instead of silently building the one-ALU cluster.
-  localparam int unsigned CL_ALU_PER_CLUSTER =
-      mosaic_cfg_pkg::MOSAIC_ALU_PER_CLUSTER;
-
+  // ------------------------------------------------------------------- ALUs
+  // Geometry is the generated count, bounded by the number of IQ candidates.
+  logic [CL_XLEN-1:0] alu_result [CL_ALU_PER_CLUSTER];
+  logic [CL_ALU_PER_CLUSTER-1:0] alu_zero_unused;
   generate
-    if (CL_ALU_PER_CLUSTER != 1) begin : g_bad_alu_units
+    if (CL_ALU_PER_CLUSTER < 1 || CL_ALU_PER_CLUSTER > CL_DEPTH) begin : g_bad_alu_units
       mosaic_cluster_contract_violation u_alu_units();
     end
+    for (genvar lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin : g_alu
+      mosaic_alu #(.XLEN(CL_XLEN)) u_alu (
+          .a      (iq_grant_a[lane]),
+          .b      (iq_grant_b[lane]),
+          .op     (iq_grant_meta[lane].alu_op),
+          .result (alu_result[lane]),
+          .zero   (alu_zero_unused[lane])
+      );
+    end
   endgenerate
-
-  logic [CL_XLEN-1:0] alu_result;
-  logic               alu_zero_unused;
-
-  mosaic_alu #(.XLEN(CL_XLEN)) u_alu (
-      .a      (iq_grant_a),
-      .b      (iq_grant_b),
-      .op     (iq_grant_meta.alu_op),
-      .result (alu_result),
-      .zero   (alu_zero_unused)
-  );
 
   // ------------------------------------------------------- branch resolution
   /* verilator lint_off UNUSEDSIGNAL */
@@ -310,9 +298,9 @@ module mosaic_cluster #(
   logic               br_is_taken;
 
   mosaic_branch_cmp #(.XLEN(CL_XLEN)) u_bcmp (
-      .rs1_value    (iq_grant_a),
-      .rs2_value    (iq_grant_b),
-      .branch_funct (iq_grant_meta.br_funct),
+      .rs1_value    (iq_grant_a[0]),
+      .rs2_value    (iq_grant_b[0]),
+      .branch_funct (iq_grant_meta[0].br_funct),
       .taken        (br_taken)
   );
 
@@ -324,15 +312,15 @@ module mosaic_cluster #(
   // where the rs1 operand is; `is_taken` still comes from the unit, because the
   // predicate does not depend on the base.
   mosaic_branch_target #(.XLEN(CL_XLEN)) u_btgt (
-      .pc           (iq_grant_meta.pc),
+      .pc           (iq_grant_meta[0].pc),
       // I-041: the link value and the sequential next PC are `pc + length`, and
       // the length is the delivered instruction's (2 for a compressed jump).
-      .insn_len     (iq_grant_meta.insn_len),
-      .imm          (iq_grant_imm),
-      .is_branch    (iq_grant_meta.class_ == mosaic_uop_pkg::UOP_BRANCH &&
-                     !iq_grant_meta.is_jal && !iq_grant_meta.is_jalr),
-      .is_jal       (iq_grant_meta.is_jal),
-      .is_jalr      (iq_grant_meta.is_jalr),
+      .insn_len     (iq_grant_meta[0].insn_len),
+      .imm          (iq_grant_imm[0]),
+      .is_branch    (iq_grant_meta[0].class_ == mosaic_uop_pkg::UOP_BRANCH &&
+                     !iq_grant_meta[0].is_jal && !iq_grant_meta[0].is_jalr),
+      .is_jal       (iq_grant_meta[0].is_jal),
+      .is_jalr      (iq_grant_meta[0].is_jalr),
       .branch_taken (br_taken),
       .link         (br_link),
       .target       (br_target),
@@ -340,20 +328,45 @@ module mosaic_cluster #(
   );
 
   always_comb begin
-    br_sum        = iq_grant_a + iq_grant_imm;
-    br_target_eff = iq_grant_meta.is_jalr ? {br_sum[CL_XLEN-1:1], 1'b0}
-                                          : br_target;
+    br_sum        = iq_grant_a[0] + iq_grant_imm[0];
+    br_target_eff = iq_grant_meta[0].is_jalr ? {br_sum[CL_XLEN-1:1], 1'b0}
+                                             : br_target;
   end
 
-  // --------------------------------------------------------- result register
-  mosaic_uop_pkg::wb_event_t wb_ev_q;
-  logic                      wb_v_q;
+  // ------------------------------------------------------- per-lane results
+  mosaic_uop_pkg::wb_event_t wb_ev_q [CL_ALU_PER_CLUSTER];
+  logic [CL_ALU_PER_CLUSTER-1:0] wb_v_q;
+  logic [CL_ALU_PER_CLUSTER-1:0] res_free;
+  logic [CL_LANE_W-1:0] wb_cursor_q, wb_lock_idx_q, wb_sel;
+  logic wb_lock_q, wb_found;
 
-  logic res_free;
-  assign res_free  = !wb_v_q || wb_ready;
-
-  assign wb_valid  = wb_v_q;
-  assign wb_ev     = wb_ev_q;
+  // Lock an offered packet under backpressure: a newly filled earlier lane must
+  // not replace the packet already presented. Advance only on acceptance.
+  always_comb begin
+    logic [CL_LANE_W-1:0] probe;
+    wb_found = 1'b0;
+    wb_sel = wb_cursor_q;
+    probe = wb_cursor_q;
+    if (wb_lock_q) begin
+      wb_found = wb_v_q[wb_lock_idx_q];
+      wb_sel = wb_lock_idx_q;
+    end else begin
+      for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
+        if (!wb_found && wb_v_q[probe]) begin
+          wb_found = 1'b1;
+          wb_sel = probe;
+        end
+        probe = (probe == CL_LANE_W'(CL_ALU_PER_CLUSTER-1)) ? '0 :
+                 probe + CL_LANE_W'(1);
+      end
+    end
+    wb_valid = wb_found && !rst && !flush && (purge_state == ST_RUN);
+    wb_ev = wb_ev_q[wb_sel];
+    for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
+      res_free[lane] = !wb_v_q[lane] ||
+                      (wb_valid && wb_ready && wb_sel == CL_LANE_W'(lane));
+    end
+  end
 
   // ------------------------------------------------------ redirect request reg
   logic              rr_v_q;
@@ -365,89 +378,82 @@ module mosaic_cluster #(
   logic rr_free;
   assign rr_free = !rr_v_q || redir_req_ack;
 
-  assign redir_req_valid     = rr_v_q;
+  assign redir_req_valid     = rr_v_q && !flush && (purge_state == ST_RUN);
   assign redir_req_pc        = rr_pc_q;
   assign redir_req_rob_index = rr_idx_q;
   assign redir_req_rob_gen   = rr_gen_q;
   assign redir_req_taken     = rr_taken_q;
 
   // ----------------------------------------------------------------- routing
-  logic is_alu, is_branch, is_md, is_fp, is_other;
-  logic unit_accepts;
-
+  logic [CL_ALU_PER_CLUSTER-1:0] is_alu, grant_fire;
+  logic is_branch, is_md, is_fp, is_other;
   always_comb begin
-    is_alu    = (iq_grant_meta.class_ == mosaic_uop_pkg::UOP_ALU);
-    is_branch = (iq_grant_meta.class_ == mosaic_uop_pkg::UOP_BRANCH);
-    is_md     = (iq_grant_meta.class_ == mosaic_uop_pkg::UOP_MULDIV);
-    is_fp     = (iq_grant_meta.class_ == mosaic_uop_pkg::UOP_FP);
-    is_other  = !(is_alu || is_branch || is_md || is_fp);
-  end
-
-  // The resource accepts only when it can take the result. The ALU and the
-  // branch resolver produce their answer combinationally, so "can take" is the
-  // result register being free (and, for a branch, the request slot too). The
-  // shared units state their own readiness.
-  always_comb begin
-    unit_accepts = 1'b0;
-    if (is_alu) begin
-      unit_accepts = res_free;
-    end else if (is_branch) begin
-      unit_accepts = res_free && rr_free;
-    end else if (is_md) begin
-      unit_accepts = md_req_ready;
-    end else if (is_fp) begin
-      unit_accepts = fp_req_ready;
-    end else begin
-      unit_accepts = 1'b0;   // refused: counted, never silently executed
+    is_branch = iq_grant_meta[0].class_ == mosaic_uop_pkg::UOP_BRANCH;
+    is_md = iq_grant_meta[0].class_ == mosaic_uop_pkg::UOP_MULDIV;
+    is_fp = iq_grant_meta[0].class_ == mosaic_uop_pkg::UOP_FP;
+    for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
+      is_alu[lane] = iq_grant_meta[lane].class_ == mosaic_uop_pkg::UOP_ALU;
+      iq_grant_enable[lane] = !flush && (purge_state == ST_RUN);
+      iq_grant_ready[lane] = iq_grant_enable[lane] && is_alu[lane] && res_free[lane];
+      if (lane == 0 && iq_grant_enable[lane]) begin
+        if (is_branch) iq_grant_ready[lane] = res_free[lane] && rr_free;
+        else if (is_md) iq_grant_ready[lane] = md_req_ready;
+        else if (is_fp) iq_grant_ready[lane] = fp_req_ready;
+      end
+`ifdef MOSAIC_CLUSTER_MUTANT_COLLAPSE_ALUS
+      // Real hardware control: extra IQ lanes cannot execute on their ALUs.
+      // cluster.alu_parallel_completion must fail its same-edge check.
+      if (lane != 0) begin
+        iq_grant_enable[lane] = 1'b0;
+        iq_grant_ready[lane] = 1'b0;
+      end
+`endif
     end
+    is_other = !(is_alu[0] || is_branch || is_md || is_fp);
   end
+  assign grant_fire = iq_grant_valid & iq_grant_ready;
+  assign ins_ready = iq_ins_ready && !flush && (purge_state == ST_RUN);
 
-  // A grant is consumed only when the receiving unit accepts it. No purge grant.
-  assign iq_grant_ready = (purge_state == ST_RUN) && unit_accepts;
-  assign ins_ready      = iq_ins_ready && (purge_state == ST_RUN);
+  // ------------------------------------------------------------- shared out
+  assign md_req_valid     = grant_fire[0] && is_md;
+  assign md_req_op        = iq_grant_meta[0].md_op;
+  assign md_req_w         = iq_grant_meta[0].md_w;
+  assign md_req_a         = iq_grant_a[0];
+  assign md_req_b         = iq_grant_b[0];
+  assign md_req_rob_index = iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W];
+  assign md_req_rob_gen   = iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W];
+  assign md_req_uop_index = iq_grant_uop[0][CL_UOP_W-1:0];
+  assign md_req_dst_tag   = iq_grant_dst_tag[0];
+  assign md_req_dst_gen   = iq_grant_dst_gen[0];
 
-  logic grant_fire;
-  assign grant_fire = iq_grant_valid && iq_grant_ready;
-
-  // ------------------------------------------------------------- MUL/DIV out
-  assign md_req_valid     = grant_fire && is_md;
-  assign md_req_op        = iq_grant_meta.md_op;
-  assign md_req_w         = iq_grant_meta.md_w;
-  assign md_req_a         = iq_grant_a;
-  assign md_req_b         = iq_grant_b;
-  assign md_req_rob_index = iq_grant_uop[CL_UOP_ID_W-1 -: CL_IDX_W];
-  assign md_req_rob_gen   = iq_grant_uop[CL_IGEN_W + CL_UOP_W - 1 -: CL_RGEN_W];
-  assign md_req_uop_index = iq_grant_uop[CL_UOP_W-1:0];
-  assign md_req_dst_tag   = iq_grant_dst_tag;
-  assign md_req_dst_gen   = iq_grant_dst_gen;
-
-  // -------------------------------------------------------------- FP out
-  assign fp_req_valid     = grant_fire && is_fp;
-  assign fp_req_op        = iq_grant_meta.fp_op;
-  assign fp_req_fmt       = iq_grant_meta.fp_fmt;
-  assign fp_req_rm        = iq_grant_meta.fp_rm;
-  assign fp_req_dst_fp    = iq_grant_meta.fp_dst_fp;
-  assign fp_req_src1_fp   = iq_grant_meta.fp_src1_fp;
-  assign fp_req_src2_fp   = iq_grant_meta.fp_src2_fp;
-  assign fp_req_iw        = iq_grant_meta.fp_iw;
-  assign fp_req_is        = iq_grant_meta.fp_is;
-  // FLI.S/FLI.D (Zfa) take no register source: the rs1 field is the index of a
-  // constant in the instruction's table, and the core's front end puts that
-  // index in the decoded immediate. So for that one operation the operand port
-  // carries the immediate; every other FP operation's operand is the register
-  // read. (The immediate travels in the issue queue exactly as it does for an
-  // ALU immediate, so nothing new is stored.)
-  assign fp_req_a         = (iq_grant_meta.fp_op == mosaic_pkg::FP_FLI)
-                            ? iq_grant_imm : iq_grant_a;
-  assign fp_req_b         = iq_grant_b;
-  assign fp_req_rob_index = iq_grant_uop[CL_UOP_ID_W-1 -: CL_IDX_W];
-  assign fp_req_rob_gen   = iq_grant_uop[CL_IGEN_W + CL_UOP_W - 1 -: CL_RGEN_W];
-  assign fp_req_uop_index = iq_grant_uop[CL_UOP_W-1:0];
-  assign fp_req_dst_tag   = iq_grant_dst_tag;
-  assign fp_req_dst_gen   = iq_grant_dst_gen;
+  assign fp_req_valid     = grant_fire[0] && is_fp;
+  assign fp_req_op        = iq_grant_meta[0].fp_op;
+  assign fp_req_fmt       = iq_grant_meta[0].fp_fmt;
+  assign fp_req_rm        = iq_grant_meta[0].fp_rm;
+  assign fp_req_dst_fp    = iq_grant_meta[0].fp_dst_fp;
+  assign fp_req_src1_fp   = iq_grant_meta[0].fp_src1_fp;
+  assign fp_req_src2_fp   = iq_grant_meta[0].fp_src2_fp;
+  assign fp_req_iw        = iq_grant_meta[0].fp_iw;
+  assign fp_req_is        = iq_grant_meta[0].fp_is;
+  // FLI carries its constant-table index in the decoded immediate.
+  assign fp_req_a         = iq_grant_meta[0].fp_op == mosaic_pkg::FP_FLI
+                            ? iq_grant_imm[0] : iq_grant_a[0];
+  assign fp_req_b         = iq_grant_b[0];
+  assign fp_req_rob_index = iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W];
+  assign fp_req_rob_gen   = iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W];
+  assign fp_req_uop_index = iq_grant_uop[0][CL_UOP_W-1:0];
+  assign fp_req_dst_tag   = iq_grant_dst_tag[0];
+  assign fp_req_dst_gen   = iq_grant_dst_gen[0];
 
   // ------------------------------------------------------------- counters
   logic [31:0] alu_ctr, branch_ctr, md_ctr, refuse_ctr, purge_ctr;
+  logic [31:0] alu_issued;
+  always_comb begin
+    alu_issued = '0;
+    for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
+      if (grant_fire[lane] && is_alu[lane]) alu_issued = alu_issued + 32'd1;
+    end
+  end
 
   always_ff @(posedge clk) begin
     if (rst) begin
@@ -457,10 +463,10 @@ module mosaic_cluster #(
       refuse_ctr <= 32'd0;
       purge_ctr  <= 32'd0;
     end else begin
-      if (grant_fire && is_alu)    alu_ctr    <= alu_ctr + 32'd1;
-      if (grant_fire && is_branch) branch_ctr <= branch_ctr + 32'd1;
-      if (grant_fire && is_md)     md_ctr     <= md_ctr + 32'd1;
-      if (iq_grant_valid && is_other && (purge_state == ST_RUN))
+      if (alu_issued != 0) alu_ctr <= alu_ctr + alu_issued;
+      if (grant_fire[0] && is_branch) branch_ctr <= branch_ctr + 32'd1;
+      if (grant_fire[0] && is_md) md_ctr <= md_ctr + 32'd1;
+      if (iq_grant_valid[0] && is_other && !flush && (purge_state == ST_RUN))
         refuse_ctr <= refuse_ctr + 32'd1;
       if (purge_kill) purge_ctr <= purge_ctr + 32'd1;
     end
@@ -469,41 +475,56 @@ module mosaic_cluster #(
   // --------------------------------------------------------- result capture
   always_ff @(posedge clk) begin
     if (rst) begin
-      wb_v_q  <= 1'b0;
+      wb_v_q <= '0;
+      wb_cursor_q <= '0;
+      wb_lock_q <= 1'b0;
+      wb_lock_idx_q <= '0;
       rr_v_q  <= 1'b0;
       rr_pc_q <= {CL_XLEN{1'b0}};
       rr_idx_q <= {CL_IDX_W{1'b0}};
       rr_gen_q <= {CL_RGEN_W{1'b0}};
       rr_taken_q <= 1'b0;
     end else begin
-      // The result register drains on its handshake; a new result is captured in
-      // the same cycle the previous one leaves.
-      if (wb_v_q && wb_ready) begin
-        wb_v_q <= 1'b0;
-      end
-      if (grant_fire && (is_alu || is_branch)) begin
-        wb_ev_q.dst.tag   <= iq_grant_dst_tag;
-        wb_ev_q.dst.gen   <= {{(mosaic_uop_pkg::GEN_W - CL_IGEN_W){1'b0}},
-                              iq_grant_dst_gen};
-        // `dst_tag == 0` is "no physical destination": rename's free list never
-        // contains tag 0 (it is the committed mapping of x0 and is never
-        // released), so a uop can never be allocated it. A uop that writes no
-        // register is flagged x0 here, which is the same statement the arbiter
-        // needs: nothing may be written.
-        wb_ev_q.dst.x0    <= (iq_grant_dst_tag == {CL_TAG_W{1'b0}});
-        wb_ev_q.value_valid <= (iq_grant_dst_tag != {CL_TAG_W{1'b0}}) &&
-                               (is_alu || iq_grant_meta.writes_link);
-        wb_ev_q.value     <= is_branch ? br_link : alu_result;
-        wb_ev_q.exc.valid <= 1'b0;
-        wb_ev_q.exc.cause <= {CL_XLEN{1'b0}};
-        wb_ev_q.exc.tval  <= {CL_XLEN{1'b0}};
-        wb_ev_q.is_store  <= 1'b0;
-        wb_ev_q.is_load   <= 1'b0;
-        wb_ev_q.id.hart      <= CL_HART_W'(HART_ID);
-        wb_ev_q.id.rob_index <= iq_grant_uop[CL_UOP_ID_W-1 -: CL_IDX_W];
-        wb_ev_q.id.rob_gen   <= iq_grant_uop[CL_IGEN_W + CL_UOP_W - 1 -: CL_RGEN_W];
-        wb_ev_q.id.uop_index <= iq_grant_uop[CL_UOP_W-1:0];
-        wb_v_q <= 1'b1;
+      if (flush || (purge_state != ST_RUN)) begin
+        wb_v_q <= '0;
+        wb_lock_q <= 1'b0;
+        rr_v_q <= 1'b0;
+      end else begin
+        if (wb_valid && wb_ready) begin
+          wb_v_q[wb_sel] <= 1'b0;
+          wb_cursor_q <= (wb_sel == CL_LANE_W'(CL_ALU_PER_CLUSTER-1)) ? '0 :
+                          wb_sel + CL_LANE_W'(1);
+          wb_lock_q <= 1'b0;
+        end else if (wb_valid) begin
+          wb_lock_q <= 1'b1;
+          wb_lock_idx_q <= wb_sel;
+        end
+        for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
+          if (grant_fire[lane] && (is_alu[lane] || (lane == 0 && is_branch))) begin
+            wb_ev_q[lane].dst.tag <= iq_grant_dst_tag[lane];
+            wb_ev_q[lane].dst.gen <= mosaic_uop_pkg::GEN_W'(iq_grant_dst_gen[lane]);
+            wb_ev_q[lane].dst.x0 <= iq_grant_dst_tag[lane] == '0;
+            wb_ev_q[lane].value_valid <= iq_grant_dst_tag[lane] != '0 &&
+                (is_alu[lane] || iq_grant_meta[lane].writes_link);
+            wb_ev_q[lane].value <= (lane == 0 && is_branch) ? br_link : alu_result[lane];
+            wb_ev_q[lane].exc.valid <= 1'b0;
+            wb_ev_q[lane].exc.cause <= '0;
+            wb_ev_q[lane].exc.tval <= '0;
+            wb_ev_q[lane].is_store <= 1'b0;
+            wb_ev_q[lane].is_load <= 1'b0;
+            wb_ev_q[lane].id.hart <= CL_HART_W'(HART_ID);
+            wb_ev_q[lane].id.rob_index <= iq_grant_uop[lane][CL_UOP_ID_W-1 -: CL_IDX_W];
+            wb_ev_q[lane].id.rob_gen <= iq_grant_uop[lane][CL_UOP_W +: CL_RGEN_W];
+            wb_ev_q[lane].id.uop_index <= iq_grant_uop[lane][CL_UOP_W-1:0];
+`ifdef MOSAIC_CLUSTER_MUTANT_DROP_EXTRA_RESULT
+            // Real completion loss: the uop executes and leaves the IQ, but its
+            // extra-lane result never becomes visible to the WB consumer.
+            if (lane == 0) wb_v_q[lane] <= 1'b1;
+`else
+            wb_v_q[lane] <= 1'b1;
+`endif
+          end
+        end
       end
 
       // A branch resolution is always raised (taken or not): the arbiter's
@@ -511,10 +532,10 @@ module mosaic_cluster #(
       if (rr_v_q && redir_req_ack) begin
         rr_v_q <= 1'b0;
       end
-      if (grant_fire && is_branch) begin
+      if (grant_fire[0] && is_branch) begin
         rr_pc_q    <= br_target_eff;
-        rr_idx_q   <= iq_grant_uop[CL_UOP_ID_W-1 -: CL_IDX_W];
-        rr_gen_q   <= iq_grant_uop[CL_IGEN_W + CL_UOP_W - 1 -: CL_RGEN_W];
+        rr_idx_q   <= iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W];
+        rr_gen_q   <= iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W];
 `ifdef MOSAIC_CLUSTER_MUTANT_IGNORE_TAKEN
         // NEGATIVE CONTROL: the resolution is raised as not taken whatever the
         // comparator said. The arbiter then never redirects, the fall-through
@@ -575,12 +596,13 @@ module mosaic_cluster #(
   end
 
   // ==========================================================================
-  // The local bypass (I-027), wired by I-090
+  // The local bypass (I-027), integrated with I-029 steering
   // ==========================================================================
-  // A consumer of an ALU or branch result does not have to wait for the durable
-  // writeback broadcast. The tap is the functional unit's result *before* the
-  // cluster's result register, registered once in the bypass slot; the slot's
-  // identity and value are offered to the issue queue as a second, earlier
+  // Lane zero retains the singleton local bypass: its ALU or branch result is
+  // tapped before the lane's result register and registered in the bypass slot.
+  // Extra lanes publish through the durable WB wakeup, preserving the single
+  // value-visible bypass port without dropping any completed producer.
+  // The bypass slot's identity and value are offered as a second, earlier
   // value-visible wakeup (see mosaic_iq's `wu2_*`). Every rule the unit states
   // is kept: the producer must write a value and not be a squashed macro (a
   // redirect clears the slot before it can forward), and the durable path is
@@ -588,7 +610,7 @@ module mosaic_cluster #(
   // and is still the duplicate the issue queue already ignores.
   //
   // Armed by the fabric strategy. With it low the slot is emptied and the wakeup
-  // port is idle, so the cluster is the pre-I-090 machine.
+  // port is idle, so the cluster uses the fixed baseline.
   logic                    bp_p_valid;
   logic                    bp_src_valid;
   logic [CL_TAG_W-1:0]     bp_src_tag;
@@ -624,9 +646,9 @@ module mosaic_cluster #(
   // The tap: a value-writing ALU or branch macro, in the cycle its functional
   // unit computed it, and before the result register. A branch that writes no
   // link and any uop with no destination contribute nothing.
-  assign bp_p_valid = grant_fire &&
-                      (iq_grant_dst_tag != {CL_TAG_W{1'b0}}) &&
-                      (is_alu || (is_branch && iq_grant_meta.writes_link));
+  assign bp_p_valid = grant_fire[0] &&
+                      (iq_grant_dst_tag[0] != {CL_TAG_W{1'b0}}) &&
+                      (is_alu[0] || (is_branch && iq_grant_meta[0].writes_link));
 
   mosaic_cluster_bypass u_bypass (
       .clk            (clk),
@@ -639,12 +661,12 @@ module mosaic_cluster #(
       // discipline (a withdrawn grant is never forwarded) is therefore not
       // narrowed here, and its own case drives the refusal directly.
       .p_authorised   (1'b1),
-      .p_tag          (iq_grant_dst_tag),
-      .p_gen          (mosaic_id_pkg::MOSAIC_ID_W_PRF_GEN'(iq_grant_dst_gen)),
-      .p_rob_index    (iq_grant_uop[CL_UOP_ID_W-1 -: CL_IDX_W]),
-      .p_rob_gen      (iq_grant_uop[CL_IGEN_W + CL_UOP_W - 1 -: CL_RGEN_W]),
-      .p_uop_index    (iq_grant_uop[CL_UOP_W-1:0]),
-      .p_value        (is_branch ? br_link : alu_result),
+      .p_tag          (iq_grant_dst_tag[0]),
+      .p_gen          (mosaic_id_pkg::MOSAIC_ID_W_PRF_GEN'(iq_grant_dst_gen[0])),
+      .p_rob_index    (iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W]),
+      .p_rob_gen      (iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W]),
+      .p_uop_index    (iq_grant_uop[0][CL_UOP_W-1:0]),
+      .p_value        (is_branch ? br_link : alu_result[0]),
       .flush          (flush),
       // The durable broadcast, so the unit's own fallback rule is the same one
       // the queue already takes.
@@ -708,7 +730,7 @@ module mosaic_cluster #(
       .clk             (clk),
       .rst             (rst),
 
-      .ins_valid       (ins_valid),
+      .ins_valid       (ins_valid && !flush && (purge_state == ST_RUN)),
       .ins_ready       (iq_ins_ready),
       .ins_uop         (ins_uop),
       .ins_meta        (ins_meta),
@@ -729,7 +751,7 @@ module mosaic_cluster #(
       .wu_gen          (wu_gen),
       .wu_val          (wu_val),
 
-      // The local bypass's earlier wakeup (I-090). Armed by the strategy; the
+      // The local bypass's earlier wakeup (I-029). Armed by the strategy; the
       // queue applies it with the durable port's own rules, so a later broadcast
       // for the same identity is still the duplicate it already ignores.
       .wu2_valid       (bp_wu2_valid),
@@ -737,6 +759,7 @@ module mosaic_cluster #(
       .wu2_gen         (bp_src_gen[CL_IGEN_W-1:0]),
       .wu2_val         (bp_src_value),
 
+      .grant_enable    (iq_grant_enable),
       .grant_valid     (iq_grant_valid),
       .grant_ready     (iq_grant_ready),
       .grant_uop       (iq_grant_uop),
@@ -794,8 +817,8 @@ module mosaic_cluster #(
   );
 
   assign o_count       = 32'(iq_count);
-  assign o_grant_valid = iq_grant_valid;
-  assign o_grant_uop   = iq_grant_uop;
+  assign o_grant_valid = iq_grant_valid[0];
+  assign o_grant_uop   = iq_grant_uop[0];
   assign o_alu_ctr     = alu_ctr;
   assign o_branch_ctr  = branch_ctr;
   assign o_md_ctr      = md_ctr;

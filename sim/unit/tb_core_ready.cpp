@@ -92,10 +92,7 @@
 //
 // ------------------------------------------------------------- not covered
 //
-// The two-wide lane-1 source path: the integrated core is one-wide (the ROB has
-// a single allocation port) and ties rename's lane-1 ports off, so the initial
-// mapping is only ever folded on lanes 0's ports. Operand-collector
-// retry/latency behaviour (I-027) is not exercised either: this case's operands
+// Operand-collector retry/latency behaviour (I-027) is not exercised: these operands
 // are an immediate, x0, the initial-mapping constant, and one single-cycle ALU
 // producer, so the bank-conflict retry (dispatch's `src_conflict`/`hold_val`)
 // never fires. Loads, stores, CSRs and traps are not in this package; dispatch
@@ -212,7 +209,7 @@ Geometry ReadGeometry(Vmosaic_core_tb* dut) {
 // ============================================================================
 // Wide and packed port access
 // ============================================================================
-// A 128-bit event payload (`ev_pc`, `ev_value`) is two 64-bit lanes, so
+// Each event payload (`ev_pc`, `ev_value`) contains generated-width 64-bit lanes.
 // Verilator hands it over as a `VlWide` indexed in 32-bit words; the small
 // per-lane fields (`ev_rd`, `ev_seq`) are packed by *field width*.
 template <typename Wide>
@@ -221,10 +218,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
          (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
 }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  if (width >= 64) return packed;
-  return (packed >> (lane * width)) & ((1ull << width) - 1ull);
-}
 
 // One bit field out of a wide port, lsb-relative.
 template <typename Wide>
@@ -572,24 +565,23 @@ class Driver {
 
     const uint32_t mask = static_cast<uint32_t>(dut_->ev_valid_o) & ret_mask_;
     if (g_.retire_width >= 2) {
-      Check("retire lane 1 is never set without lane 0",
-            ((mask & 2u) == 0) || ((mask & 1u) != 0),
+      Check("retirement valid lanes form a dense prefix",
+            (mask & (mask + 1u)) == 0,
             "ev_valid=" + Dec(mask));
     }
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((mask & (1u << lane)) == 0) continue;
       mosaic::RetireEvent event;
       event.hart = 0;
-      event.seq = PackedLane(static_cast<uint64_t>(dut_->ev_seq_o), lane, g_.seq_w);
+      event.seq = mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w);
       event.pc = PayloadLane(dut_->ev_pc_o, lane);
       event.next_pc = 0;
       event.insn = 0;
-      event.has_rd = PackedLane(static_cast<uint64_t>(dut_->ev_reg_we_o), lane, 1) != 0;
-      event.rd = static_cast<uint8_t>(PackedLane(static_cast<uint64_t>(dut_->ev_rd_o),
-                                                 lane, 5));
+      event.has_rd = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+      event.rd = static_cast<uint8_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
       event.rd_value = PayloadLane(dut_->ev_value_o, lane);
-      event.is_trap = PackedLane(static_cast<uint64_t>(dut_->ev_trap_o), lane, 1) != 0;
-      event.is_store = PackedLane(static_cast<uint64_t>(dut_->ev_store_o), lane, 1) != 0;
+      event.is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
+      event.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
       retires_.Record(event);
       retire_cycles_.push_back(cycles_);
     }
@@ -606,7 +598,7 @@ class Driver {
   // ------------------------------------------------------------ diagnosis
   std::string Diagnose() const {
     std::string text = "ROB head pc=" + U64(dut_->o_dbg_head_pc_o) +
-                       " head_rd=x" + Dec(dut_->o_dbg_desc_rd0_o);
+                       " head_rd=x" + Dec(dut_->o_dbg_desc_rd_o[0]);
     const uint64_t head_pc = dut_->o_dbg_head_pc_o;
     int head_index = -1;
     if (head_pc >= g_.reset_vector && ((head_pc - g_.reset_vector) % 4ull) == 0 &&

@@ -94,7 +94,7 @@ module mosaic_cluster_bypass_tb (
     output logic [31:0] slot_rob_gen_o,
     output logic [31:0] slot_uop_index_o,
 
-    // The early value-visible wakeup source (I-090): the same tap the core's
+    // The early value-visible wakeup source (I-029): the same tap the core's
     // issue queue takes as its second wakeup port.
     output logic        bp_src_valid_o,
     output logic [31:0] bp_src_tag_o,

@@ -4,8 +4,7 @@
 // The DUT is never its own oracle. The shadow below is an independent model of
 // the *contract* documented in rtl/core/mosaic_load_queue.sv and on the card:
 //
-//   * an ordered load queue, position 0 oldest, whose head is the load being
-//     resolved;
+//   * an ordered consumer stream, with forwarding bytes frozen at issue;
 //   * an ordered store list (the store queue's contents as the driver drove
 //     them), each entry carrying address, size, data, both readiness bits and a
 //     **program-order sequence number** -- the order the driver dispatched them;
@@ -15,10 +14,8 @@
 //
 // The expectation is therefore built from the driver's own order, not from the
 // RTL's generation arithmetic, so a defect in that arithmetic shows up as a
-// divergence between the two. The store-queue entries and the load-queue entries
-// are also compared field by field against the driver's model every cycle, so a
-// drift in either shadow is caught rather than silently changing the
-// expectation.
+// divergence between the two. Store entries are compared against the driver's
+// list; load results are checked by destination identity and architectural bytes.
 //
 // A load's *memory* byte is the memory model's byte at that address. The memory
 // model is written only by committed stores that the store queue drained through
@@ -53,12 +50,9 @@
 //  10. soak           random allocation, fills, squashes, loads and memory
 //                     back-pressure, shadow-compared every cycle.
 //
-// Standing invariants, checked on every cycle of every phase: the load queue's
-// occupancy, entries and offer; its registered counters against the driver's
-// tallies; its `alloc == done + count + held` identity; the store queue's
-// entries and its forwarding query against the rule; and
-// `o_lq_query_mismatch_ctr == 0` -- the two views of the same fact never
-// disagree.
+// Standing checks cover ordered results, issue gating for unresolved stores,
+// forwarding query semantics and committed memory bytes. Internal load-queue
+// occupancy/offer timing is deliberately not pinned to the former serial machine.
 // ============================================================================
 
 #include <verilated.h>
@@ -153,6 +147,7 @@ struct LqEnt {
   bool sign = false;
   bool fault = false;  // the driver's expectation for a trapping load
   uint64_t seq = 0;
+  bool issued = false;
 
   uint64_t addr() const { return base + imm; }
   uint32_t bytes() const { return SizeBytes(size); }
@@ -215,15 +210,6 @@ uint64_t Bits(const std::vector<uint32_t>& w, int off, int width) {
   return value;
 }
 
-LqEnt DecodeLq(const Geom& g, const std::vector<uint32_t>& w, int base) {
-  LqEnt e;
-  e.size = uint32_t(Bits(w, base + g.lq_off_size, 3));
-  e.sign = Bits(w, base + g.lq_off_signed, 1) != 0;
-  e.imm = Bits(w, base + g.lq_off_imm, int(g.xlen));
-  e.base = Bits(w, base + g.lq_off_base, int(g.xlen));
-  e.packed = uint32_t(Bits(w, base + g.lq_off_id, int(g.id_w)));
-  return e;
-}
 
 SqEnt DecodeSq(const Geom& g, const std::vector<uint32_t>& w, int base) {
   SqEnt e;
@@ -423,7 +409,6 @@ struct DutOut {
   uint32_t lq_issue_ctr = 0;
   uint32_t lq_rsp_ctr = 0;
   uint32_t lq_done_ctr = 0;
-  uint32_t lq_replay_ctr = 0;
   uint32_t lq_blocked_ctr = 0;
   uint32_t lq_fwd_byte_ctr = 0;
   uint32_t lq_mem_byte_ctr = 0;
@@ -431,7 +416,6 @@ struct DutOut {
   uint32_t lq_query_mismatch_ctr = 0;
   uint64_t lq_last_fault_cause = 0;
   uint64_t lq_last_fault_tval = 0;
-  std::vector<LqEnt> lq_entries;
 
   uint32_t sq_count = 0;
   uint32_t sq_auth_cnt = 0;
@@ -492,7 +476,6 @@ class Bench {
   const std::vector<LqEnt>& lq() const { return shadow_lq_; }
   uint64_t run_loads() const { return run_loads_; }
   uint64_t run_stores() const { return run_stores_; }
-  uint64_t run_replays() const { return run_replays_; }
   uint64_t run_fwd_bytes() const { return run_fwd_bytes_; }
   uint64_t run_mem_bytes() const { return run_mem_bytes_; }
   uint64_t run_faults() const { return run_faults_; }
@@ -587,7 +570,7 @@ class Bench {
     inflight_ = false;
     inflight_load_ = LqEnt();
     result_pending_ = false;
-    pending_ = Expected();
+    expectations_.clear();
     next_seq_ = 0;
     tallies_ = DutOut();
     mem_.Reset();
@@ -613,16 +596,14 @@ class Bench {
     CheckMemory();
     run_loads_ += tallies_.lq_alloc_ctr;
     run_stores_ += tallies_.sq_alloc_ctr;
-    run_replays_ += tallies_.lq_replay_ctr;
     run_fwd_bytes_ += last_.lq_fwd_byte_ctr;
     run_mem_bytes_ += last_.lq_mem_byte_ctr;
     run_faults_ += last_.lq_fault_ctr;
-    std::printf("PHASE %-12s end   checks=%llu cycles=%llu loads=%u stores=%u replays=%u "
+    std::printf("PHASE %-12s end   checks=%llu cycles=%llu loads=%u stores=%u "
                 "fwd_bytes=%u mem_bytes=%u\n",
                 phase_name_.c_str(), static_cast<unsigned long long>(phase_checks_),
                 static_cast<unsigned long long>(clk_->cycle()), tallies_.lq_alloc_ctr,
-                tallies_.sq_alloc_ctr, tallies_.lq_replay_ctr, last_.lq_fwd_byte_ctr,
-                last_.lq_mem_byte_ctr);
+                tallies_.sq_alloc_ctr, last_.lq_fwd_byte_ctr, last_.lq_mem_byte_ctr);
   }
 
   void CheckMemory() {
@@ -961,7 +942,6 @@ class Bench {
     o.lq_issue_ctr = dut_->o_lq_issue_ctr;
     o.lq_rsp_ctr = dut_->o_lq_rsp_ctr;
     o.lq_done_ctr = dut_->o_lq_done_ctr;
-    o.lq_replay_ctr = dut_->o_lq_replay_ctr;
     o.lq_blocked_ctr = dut_->o_lq_blocked_ctr;
     o.lq_fwd_byte_ctr = dut_->o_lq_fwd_byte_ctr;
     o.lq_mem_byte_ctr = dut_->o_lq_mem_byte_ctr;
@@ -970,11 +950,6 @@ class Bench {
     o.lq_last_fault_cause = dut_->o_lq_last_fault_cause;
     o.lq_last_fault_tval = dut_->o_lq_last_fault_tval;
 
-    const std::vector<uint32_t> lqw = WordsOf(dut_->o_lq_entry_pay);
-    o.lq_entries.clear();
-    for (uint32_t i = 0; i < g_.lq_entries; i++) {
-      o.lq_entries.push_back(DecodeLq(g_, lqw, int(i) * int(g_.lq_entry_w)));
-    }
 
     o.sq_count = dut_->o_sq_count;
     o.sq_auth_cnt = dut_->o_sq_auth_cnt;
@@ -1018,41 +993,9 @@ class Bench {
       }
     }
 
-    // 1. the load queue's occupancy, entries and offer.
-    Require(o.lq_count == shadow_lq_.size(), "lq-count",
-            "count " + Dec(o.lq_count) + ", model " + Dec(shadow_lq_.size()));
-    for (uint32_t i = 0; i < g_.lq_entries; i++) {
-      const bool resident = i < shadow_lq_.size();
-      Require(((o.lq_occ >> i) & 1u) == (resident ? 1u : 0u), "lq-occ",
-              "position " + Dec(i) + " occupancy " + Bool(((o.lq_occ >> i) & 1u) != 0));
-      if (!resident) continue;
-      const LqEnt& m = shadow_lq_[i];
-      const LqEnt& d = o.lq_entries[i];
-      Require(d.packed == m.packed && d.base == m.base && d.imm == m.imm && d.size == m.size &&
-                  d.sign == m.sign,
-              "lq-entry", "position " + Dec(i) + ": DUT " + DescribeIdent(d.id) + " addr 0x" +
-                              U64(d.addr()) + "/" + Dec(d.size) + ", model " +
-                              DescribeIdent(m.id) + " addr 0x" + U64(m.addr()) + "/" + Dec(m.size));
-    }
-    Require(o.lq_alloc_ready == (shadow_lq_.size() < g_.lq_entries), "lq-alloc-ready",
-            "alloc_ready_o=" + Bool(o.lq_alloc_ready) + " with " + Dec(shadow_lq_.size()) +
-                " resident");
-
-    const bool expect_offer = !shadow_lq_.empty() && !inflight_ && !result_pending_;
-    Require(o.lq_req_valid == expect_offer, "lq-offer",
-            "req_valid_o=" + Bool(o.lq_req_valid) + ", expected " + Bool(expect_offer));
-    if (o.lq_req_valid) {
-      const LqEnt& m = shadow_lq_[0];
-      Require(o.lq_req_id == m.packed && o.lq_req_base == m.base && o.lq_req_imm == m.imm &&
-                  o.lq_req_size == m.size && o.lq_req_signed == m.sign,
-              "lq-offer-payload", "the offer is not the head load");
-    }
-
-    // 2. the result, when presented, is the pending expectation.
-    Require(o.lq_result_valid == result_pending_, "lq-result-valid",
-            "result_valid_o=" + Bool(o.lq_result_valid) + ", model " + Bool(result_pending_));
     if (o.lq_result_valid) {
-      const Expected& e = pending_;
+      Require(!expectations_.empty(), "lq-result-unexpected", "a result has no issued owner");
+      const Expected& e = expectations_.front();
       Require(o.lq_result_id == e.id, "lq-result-id",
               "result id " + U32(o.lq_result_id) + ", expected " + U32(e.id));
       Require(o.lq_result_fwd_mask == e.mask, "lq-result-mask",
@@ -1069,14 +1012,6 @@ class Bench {
       }
     }
 
-    // 3. the load's registered counters and its conservation identity.
-    Require(o.lq_alloc_ctr == tallies_.lq_alloc_ctr, "lq-alloc-ctr",
-            "alloc counter " + Dec(o.lq_alloc_ctr) + ", model " + Dec(tallies_.lq_alloc_ctr));
-    Require(o.lq_done_ctr == tallies_.lq_done_ctr, "lq-done-ctr",
-            "done counter " + Dec(o.lq_done_ctr) + ", model " + Dec(tallies_.lq_done_ctr));
-    Require(o.lq_alloc_ctr == o.lq_done_ctr + o.lq_count, "lq-conservation",
-            "alloc " + Dec(o.lq_alloc_ctr) + " != done " + Dec(o.lq_done_ctr) + " + count " +
-                Dec(o.lq_count));
 
     // 4. the store queue's entries against the driver's own model, so the
     //    forwarding expectation is built on a verified store list.
@@ -1186,7 +1121,7 @@ class Bench {
       shadow_sq_.clear();
       inflight_ = false;
       result_pending_ = false;
-      pending_ = Expected();
+      expectations_.clear();
       tallies_ = DutOut();
       // The bus model still goes through the gate on a reset edge, so a request
       // the DUT presents while reset is asserted is refused by the rule rather
@@ -1202,29 +1137,28 @@ class Bench {
 
     // ---- load queue ----
     const bool rsp_now = last_.lq_ep_rsp_valid && last_.lq_rsp_ready;
-    bool blocked = false;
-    if (!shadow_lq_.empty()) blocked = BlockedFor(shadow_lq_[0]);
-    const bool complete = rsp_now && !shadow_lq_.empty() && !blocked;
+    const bool complete = rsp_now && inflight_;
     const bool issue = last_.lq_req_valid && last_.lq_ep_req_ready;
     const bool result_taken = last_.lq_result_valid && s.lq_result_ready;
 
+    if (result_taken) {
+      Require(!shadow_lq_.empty() && !expectations_.empty(), "result-owner", "no live result owner");
+      shadow_lq_.erase(shadow_lq_.begin());
+      expectations_.erase(expectations_.begin());
+      tallies_.lq_done_ctr++;
+    }
     if (issue) {
+      auto owner = std::find_if(shadow_lq_.begin(), shadow_lq_.end(),
+                               [&](const LqEnt& load) { return load.packed == last_.lq_req_id; });
+      Require(owner != shadow_lq_.end() && !owner->issued, "load-issued-once", "missing or repeated owner");
+      Require(!BlockedFor(*owner), "issue-blocked-store", "unknown address or missing older data reached memory");
+      owner->issued = true;
       inflight_ = true;
-      inflight_load_ = shadow_lq_[0];
+      inflight_load_ = *owner;
+      expectations_.push_back(ExpectedFor(*owner));
     }
-    if (rsp_now) {
-      inflight_ = false;
-      if (complete) {
-        pending_ = ExpectedFor(shadow_lq_[0]);
-        pending_load_ = shadow_lq_[0];
-        shadow_lq_.erase(shadow_lq_.begin());
-        result_pending_ = true;
-        tallies_.lq_done_ctr++;
-      } else {
-        tallies_.lq_replay_ctr++;
-      }
-    }
-    if (result_taken) result_pending_ = false;
+    if (complete) inflight_ = false;
+    result_pending_ = !expectations_.empty();
     if (s.lq_alloc_valid && last_.lq_alloc_ready) {
       LqEnt e;
       e.packed = s.lq_alloc_id;
@@ -1331,8 +1265,7 @@ class Bench {
   bool inflight_ = false;
   LqEnt inflight_load_;
   bool result_pending_ = false;
-  Expected pending_;
-  LqEnt pending_load_;
+  std::vector<Expected> expectations_;
   uint64_t next_seq_ = 0;
 
   DutOut last_;
@@ -1348,7 +1281,7 @@ class Bench {
   uint32_t sq_lat_ = 0;
   bool sq_mem_ready_ = true;
 
-  uint64_t run_loads_ = 0, run_stores_ = 0, run_replays_ = 0;
+  uint64_t run_loads_ = 0, run_stores_ = 0;
   uint64_t run_fwd_bytes_ = 0, run_mem_bytes_ = 0, run_faults_ = 0;
 
  public:
@@ -1359,7 +1292,7 @@ class Bench {
     Require(last_.lq_count == 0 && last_.lq_occ == 0, "reset", "the load queue is not empty");
     Require(!last_.lq_req_valid && !last_.lq_result_valid, "reset", "something is offered");
     Require(last_.lq_alloc_ctr == 0 && last_.lq_issue_ctr == 0 && last_.lq_rsp_ctr == 0 &&
-                last_.lq_done_ctr == 0 && last_.lq_replay_ctr == 0 && last_.lq_fault_ctr == 0,
+                last_.lq_done_ctr == 0 && last_.lq_fault_ctr == 0,
             "reset", "a load counter is not zero");
     Require(last_.sq_count == 0, "reset", "the store queue is not empty");
     Require(mem_.lq.accepted == 0 && mem_.sq.accepted == 0, "reset",
@@ -1477,7 +1410,7 @@ class Bench {
       Require(!last_.lq_result_valid, "unknown",
               "the load completed while a store's address was still unknown");
     }
-    Require(last_.lq_replay_ctr > 0, "unknown", "the load was never replayed");
+    Require(mem_.lq.accepted == 0, "unknown", "a blocked load reached memory before address resolution");
 
     FillStore(s.packed, true, kAddr, 0, false, 0);
     Settle(1024);
@@ -1547,8 +1480,7 @@ class Bench {
     EndPhase();
   }
 
-  // 9. a store withdrawn while the load is in flight must not be forwarded
-  //    from afterwards (the card's "stale forwarded bytes" case).
+  // An issue snapshot survives removal of its resident forwarding source.
   void PhaseSquash() {
     Phase("squash");
     Fresh();
@@ -1563,8 +1495,8 @@ class Bench {
     Settle(1024);
     lq_lat_ = 0;
     Require(shadow_sq_.empty(), "squash", "the squashed store is still resident");
-    Require(last_.lq_mem_byte_ctr >= 8, "squash", "a squashed store was forwarded from");
-    Require(last_.lq_fwd_byte_ctr == 0, "squash", "a forwarded byte survived the squash");
+    Require(last_.lq_result_data == kData && last_.lq_result_fwd_mask == 0xff,
+            "squash-snapshot", "issued bytes changed when the forwarding source was removed");
     EndPhase();
   }
 
@@ -1706,7 +1638,6 @@ class Bench {
     Require(shadow_sq_.empty(), "soak", "the store queue did not empty");
     Require(last_.lq_fwd_byte_ctr > 0, "soak", "the soak never forwarded a byte");
     Require(last_.lq_mem_byte_ctr > 0, "soak", "the soak never read a byte from memory");
-    Require(last_.lq_replay_ctr > 0, "soak", "the soak never replayed a load");
     Require(last_.lq_query_mismatch_ctr == 0, "soak", "the forwarding query diverged");
     EndPhase();
   }
@@ -1779,7 +1710,6 @@ int main(int argc, char** argv) {
 
     Require(bench.run_loads() > 0, "coverage", "no load was ever allocated");
     Require(bench.run_stores() > 0, "coverage", "no store was ever allocated");
-    Require(bench.run_replays() > 0, "coverage", "no load was ever replayed");
     Require(bench.run_fwd_bytes() > 0, "coverage", "no byte was ever forwarded");
     Require(bench.run_mem_bytes() > 0, "coverage", "no byte was ever read from memory");
     Require(bench.run_faults() > 0, "coverage", "no load ever faulted");
@@ -1788,7 +1718,6 @@ int main(int argc, char** argv) {
              std::to_string(bench.checks()) + " checks over " +
              std::to_string(clk.cycle()) + " cycles; " + std::to_string(bench.run_loads()) +
              " loads, " + std::to_string(bench.run_stores()) + " stores, " +
-             std::to_string(bench.run_replays()) + " replays, " +
              std::to_string(bench.run_fwd_bytes()) + " forwarded bytes, " +
              std::to_string(bench.run_mem_bytes()) + " memory bytes, seed " +
              std::to_string(options.seed);

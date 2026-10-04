@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-step measurement for CASE=fabric.integrated (work package I-090).
+"""Per-step measurement for CASE=fabric.integrated (I-029 integration evidence).
 
 The report `results/reports/I-090-fabric.md` states what each integration step
 did to the measured numbers. That table is measured here: each configuration is

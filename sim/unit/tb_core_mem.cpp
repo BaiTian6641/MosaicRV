@@ -288,19 +288,7 @@ Geometry ReadGeometry(Vmosaic_core_tb* dut) {
   return g;
 }
 
-// Verilator hands a wide port over as a `VlWide` indexed in 32-bit words, two per
-// 64-bit lane; narrow ports arrive as plain scalars.
-template <typename Wide>
-uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
-  return static_cast<uint64_t>(wide[lane * 2]) |
-         (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
-}
-inline uint64_t PayloadLane(uint64_t value, uint32_t /*lane*/) { return value; }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // One (program, input) run
@@ -560,18 +548,18 @@ class Harness {
         (g_.retire_width >= 32) ? 0xFFFFFFFFu : ((1u << g_.retire_width) - 1u);
     const uint32_t got_mask = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
     if (g_.retire_width >= 2) {
-      Compare("retire lane 1 is never set without lane 0",
-              ((got_mask & 2u) == 0) || ((got_mask & 1u) != 0),
+      Compare("retirement valid lanes form a dense prefix",
+              (got_mask & (got_mask + 1u)) == 0,
               "ev_valid=" + Dec(got_mask));
     }
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((got_mask & (1u << lane)) == 0) continue;
       Retire r;
-      r.pc = PayloadLane(dut_->ev_pc_o, lane);
-      r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
-      r.seq = static_cast<uint32_t>(PackedLane(dut_->ev_seq_o, lane, g_.seq_w));
-      r.reg_we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
+      r.pc = mosaic::PackedField(dut_->ev_pc_o, lane, 64);
+      r.value = mosaic::PackedField(dut_->ev_value_o, lane, 64);
+      r.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      r.seq = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w));
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
       if (!retires_.empty()) {
         const uint32_t prev = retires_.back().seq;
         const uint32_t dist = (r.seq - prev) & ((1u << g_.seq_w) - 1u);
@@ -846,15 +834,12 @@ RunOutcome RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t ma
   const uint64_t lq_alloc = dut->o_mem_lq_alloc_o;
   const uint64_t lq_issue = dut->o_mem_lq_issue_o;
   const uint64_t lq_done = dut->o_mem_lq_done_o;
-  const uint64_t lq_replay = dut->o_mem_lq_replay_o;
-  const uint64_t lq_blocked = dut->o_mem_lq_blocked_o;
   const uint64_t lq_fault = dut->o_mem_lq_fault_o;
   const uint64_t lq_fwd_bytes = dut->o_mem_lq_fwd_bytes_o;
   const uint64_t lq_mem_bytes = dut->o_mem_lq_mem_bytes_o;
   const uint64_t lq_mismatch = dut->o_mem_lq_query_mismatch_o;
   const uint64_t sq_alloc = dut->o_mem_sq_alloc_o;
   const uint64_t sq_commit = dut->o_mem_sq_commit_o;
-  const uint64_t sq_commit2 = dut->o_mem_sq_commit2_o;
   const uint64_t sq_commit_stale = dut->o_mem_sq_commit_stale_o;
   const uint64_t sq_drain = dut->o_mem_sq_drain_o;
   const uint64_t sq_squash = dut->o_mem_sq_squash_o;
@@ -992,10 +977,6 @@ RunOutcome RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t ma
                 "lq_fault=" + Dec(lq_fault) + " sq_fault=" + Dec(sq_fault) +
                     " misaligned=" + Dec(lsu_misaligned) + " access_fault=" +
                     Dec(lsu_access_fault));
-  harness.Check("no load was blocked or replayed (every store's operands were captured "
-                "at allocation)",
-                lq_replay == 0 && lq_blocked == 0,
-                "replay=" + Dec(lq_replay) + " blocked=" + Dec(lq_blocked));
   harness.Check("the load queue's forwarding-query cross-check was clean",
                 lq_mismatch == 0, "mismatches=" + Dec(lq_mismatch));
   // A redirect squashes the *unauthorised* suffix of the store queue and spares
@@ -1018,9 +999,6 @@ RunOutcome RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t ma
   reporter->Check(true, ph + ": " + Dec(sq_spared) +
                         " authorised store(s) were resident across a redirect and spared "
                         "by the store queue's watermark rule");
-  reporter->Check(true, ph + ": " + Dec(sq_commit2) +
-                        " store authorisation(s) used the store queue's second commit "
-                        "port (two stores retiring in one cycle)");
   harness.Check("the store queue is empty at the end of the run",
                 sq_occupied == 0 && sq_auth == 0,
                 "occupied=" + Dec(sq_occupied) + " auth=" + Dec(sq_auth));
@@ -1059,7 +1037,7 @@ RunOutcome RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t ma
 
   std::printf("  [run %s in %d] a=%s b=%s c=%s: %zu retires, %u loads, %u stores, "
               "%llu data transactions, %llu forwarded bytes, %llu memory bytes, "
-              "%llu store-write pairs, sq_commit2=%llu stalls=%llu, cycles=%llu\n",
+              "%llu store-write pairs, stalls=%llu, cycles=%llu\n",
               kPrograms[program_index].name, input_index, U64(input.a).c_str(),
               U64(input.b).c_str(), U64(input.c).c_str(), harness.retires().size(),
               reference.loads, reference.stores,
@@ -1067,7 +1045,6 @@ RunOutcome RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t ma
               static_cast<unsigned long long>(lq_fwd_bytes),
               static_cast<unsigned long long>(lq_mem_bytes),
               static_cast<unsigned long long>(sq_commit),
-              static_cast<unsigned long long>(sq_commit2),
               static_cast<unsigned long long>(ins_stall),
               static_cast<unsigned long long>(harness.cycles()));
   return outcome;

@@ -4,7 +4,7 @@
 // The DUT is the integrated p0 core -- the same top CASE=core.mem_program,
 // CASE=core.trap_csr_program and CASE=fence.code_and_data_order drive -- with
 // the memory path, the CSR file and the trap handoff all wired in. It retires up
-// to MOSAIC_RETIRE_WIDTH (2) instructions per cycle and publishes one event per
+// to generated MOSAIC_RETIRE_WIDTH instructions per cycle and publishes one event per
 // retiring slot on `ev_*`: a per-hart, per-slot architectural delta.
 //
 // ------------------------------------------------------------------ the claim
@@ -121,6 +121,8 @@ constexpr uint64_t kPub1 = 0x80002140ull;    // the two-writes-to-one-rd result
 constexpr uint64_t kPub2 = 0x80002180ull;    // the fall-through of a not-taken branch
 constexpr uint64_t kPub3 = 0x800021C0ull;    // the adjacent store/load values
 constexpr uint64_t kPub4 = 0x80002200ull;    // the instruction after the trap
+constexpr uint64_t kDelayAddr = 0x80002080ull;
+constexpr uint64_t kPub5 = 0x80002240ull;    // pressure burst RAW/WAW result
 
 struct Failure {
   std::string what;
@@ -298,12 +300,14 @@ struct Program {
   uint64_t jal_pc = 0;
   uint64_t jal_fallthrough_pc = 0;
   uint64_t branch_fallthrough_pc = 0;
+  uint64_t pressure_begin = 0, pressure_end = 0;
+  uint64_t pressure_store_pc = 0;
   std::map<uint64_t, std::string> x0_forms;   // pc -> the write form emitted there
   std::map<uint64_t, std::string> store_pcs;
   std::map<uint64_t, std::string> load_pcs;
 };
 
-Program BuildProgram() {
+Program BuildProgram(uint32_t retire_width, uint32_t rob_entries) {
   Program p;
   Asm a(MOSAIC_RAM_BASE);
 
@@ -329,6 +333,47 @@ Program BuildProgram() {
     p.x0_forms[a.Pc()] = "addi";
     a.Addi(X0, X0, 0);
   }
+
+  // An unresolved not-taken branch behind a delayed load blocks younger
+  // allocation while decoded ordinary work accumulates, without filling the
+  // ROB. The branch needs the load value but cannot redirect this path.
+  a.LiAbs(T3, kDelayAddr);
+  a.Ld(T5, T3, 0);
+  a.Bne(T5, T5, "allocation_probe_end");
+  for (uint32_t i = 0; i < 16; ++i) a.Addi(10 + i, X0, int32_t(0x40 + i));
+  a.Mark("allocation_probe_end");
+
+  // Hold a real load response until the ROB and decoded queue can fill.
+  // Independent ALUs supply completed ordinary prefixes, and accumulated
+  // decoded instructions supply generated-width allocation opportunities.
+  // Every instruction is checked by the independent architectural oracle.
+  a.LiAbs(T0, kDataA);
+  a.Addi(T1, X0, 0x135);
+  a.LiAbs(T3, kDelayAddr);
+  a.Ld(T5, T3, 0);
+  p.pressure_begin = a.Pc();
+  for (uint32_t i = 0; i < 4 * rob_entries + 32; ++i) {
+    a.Addi(10 + i % 16, X0, int32_t(i % 1024 + 1));
+    if (i == rob_entries / 2) {
+      p.pressure_store_pc = a.Pc();
+      p.store_pcs[a.Pc()] = "pressure boundary";
+      a.Sd(T1, T0, 0);              // resident behind the delayed head
+    }
+    if (i % 16 == 15) {
+      // Periodic RAW/WAW chains sample multiple allocation group boundaries.
+      a.Addi(S0, X0, int32_t(i % 1024));
+      a.Addi(S0, S0, 7);
+      a.Addi(S1, S0, 1);
+      a.Addi(S0, X0, int32_t(i % 1024 + 2));
+    }
+  }
+  p.pressure_end = a.Pc();
+  a.Addi(S0, X0, 0x111);
+  a.Addi(S0, S0, 7);                 // RAW and WAW in an allocation prefix
+  a.Addi(S0, X0, 0x222);             // independently renamed overwrite
+  a.Add(S1, S0, X0);                 // the youngest same-rd writer must win
+  a.LiAbs(T3, kPub5);
+  a.Sd(S1, T3, 0);
 
   // ------------------------------------------- (2) writes to x0, every form
   // One instruction per writeback arm the decoder implements, each with rd = x0.
@@ -380,17 +425,14 @@ Program BuildProgram() {
   // complete and retire in the same cycle. If the older slot's delta were taken
   // from the cycle's end state it would carry the younger one's value.
   //
-  // The `div` in front is what makes the two *pair*: it holds the head of the
-  // buffer for the divide's ~64 cycles, during which both adds execute and
-  // complete. The single `addi` between the divide and the pair is what puts
-  // them side by side: the divide's own retirement cycle consumes the filler in
-  // slot 1, so the next cycle presents the two writes to the same rd as slots 0
-  // and 1, both already complete. Without that, the divide's retirement takes
-  // slot 0 and the first write slot 1, and the pair is split across the width.
+  // Repeated adjacent WAWs also fit completed ordinary prefixes at widths
+  // three and four; the delayed divide gives both clusters time to finish.
   a.Addi(T6, X0, 7);
   a.Addi(T1, X0, 0x111);
   a.Div(T5, T1, T6);                  // slow: keeps the head busy
-  a.Addi(T4, X0, 0x55);               // takes the divide's second retire slot
+  for (uint32_t i = 1; i < retire_width; ++i) a.Addi(T4, X0, 0x55);
+  a.Addi(S0, X0, 0x111);
+  a.Addi(S0, X0, 0x222);
   a.Addi(S0, X0, 0x111);
   a.Addi(S0, X0, 0x222);
   a.Add(S1, S0, X0);                  // s1 = the younger write's value
@@ -415,11 +457,9 @@ Program BuildProgram() {
   a.Sd(T5, T3, 0);
 
   // -------------------------------- (5) an adjacent store and load
-  // The same shape as the same-rd pair above: the divide holds the head while
-  // the store reaches the store queue and the load behind it issues, is served
-  // (by forwarding, from the store's own captured operand) and completes. The
-  // filler takes the divide's second retire slot, so the next cycle presents the
-  // store to slot 0 and the load to slot 1, both already complete.
+  // The divide allows the store and dependent load to become resident. The
+  // store is a head-only retirement boundary; the load must remain younger and
+  // read the committed value even when ordinary ALUs can retire more widely.
   a.Addi(T6, X0, 7);
   a.LiAbs(T0, kDataA);
   a.Addi(T1, X0, 0x5A5);
@@ -532,33 +572,34 @@ class Imem {
 struct Geometry {
   uint32_t xlen = 0;
   uint32_t retire_width = 0;
+  uint32_t alloc_width = 0;
   uint32_t rob_entries = 0;
   uint32_t seq_w = 0;
   uint32_t ret_id_w = 0;
+  uint32_t prf_tag_w = 0, rob_gen_w = 0;
   uint64_t reset_vector = 0;
 };
 
 Geometry ReadGeometry(Vmosaic_core_tb* dut) {
   Geometry g;
   g.xlen = dut->o_geom_xlen_o;
-  g.retire_width = dut->o_geom_retire_width_o;
+  // The requested opportunity is independent of the DUT's geometry reports.
+  g.retire_width = MOSAIC_CFG_RETIRE_WIDTH;
+  g.alloc_width = std::min(MOSAIC_CFG_RENAME_WIDTH, MOSAIC_CFG_DISPATCH_WIDTH);
   g.rob_entries = dut->o_geom_rob_entries_o;
   g.seq_w = dut->o_geom_seq_w_o;
   g.ret_id_w = dut->o_geom_ret_id_w_o;
+  g.prf_tag_w = dut->o_geom_prf_tag_w_o;
+  g.rob_gen_w = dut->o_geom_rob_gen_w_o;
   g.reset_vector = dut->o_geom_reset_vector_o;
   return g;
 }
 
 template <typename Wide>
 uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
-  return static_cast<uint64_t>(wide[lane * 2]) |
-         (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
+  return mosaic::PackedField(wide, lane, 64);
 }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // The independent per-slot model
@@ -579,6 +620,19 @@ struct ModelEvent {
 // identity in the delta is established by the retired PC and this decode.
 bool IsStore(const ProgImage& img, uint64_t pc) {
   return (img.Word(pc) & 0x7Fu) == 0x23u;
+}
+
+// Architectural instruction classes that use the core's single-head service.
+bool IsSpecial(const ProgImage& img, uint64_t pc) {
+  switch (img.Word(pc) & 0x7Fu) {
+    case 0x03: case 0x23: case 0x2F:             // memory / atomic
+    case 0x63: case 0x67: case 0x6F:             // control transfer
+    case 0x0F: case 0x73:                       // fence / system / CSR
+    case 0x07: case 0x27: case 0x57:             // vector or FP memory
+      return true;
+    default:
+      return false;
+  }
 }
 
 // Whether the instruction word names a register destination of x0 -- the forms
@@ -670,7 +724,11 @@ struct Coverage {
   uint64_t trap_events = 0;
   uint64_t trap_cycles_with_younger_present = 0;
   uint64_t trap_cycles_that_blocked_younger = 0;
-  uint64_t store_load_pair_cycles = 0;
+  uint64_t delayed_head_full_cycles = 0;
+  uint64_t special_boundary_with_younger = 0;
+  uint64_t pressure_store_held_younger = 0;
+  uint64_t resource_partial_prefixes = 0;
+  std::vector<uint64_t> ordinary_retire_groups;
   uint64_t taken_branches = 0;        // `beq`/`bne` whose next event is the target
   uint64_t fallthrough_branches = 0;  // ... and whose next event is the next PC
   uint64_t ev_store_bits = 0;   // the DUT's own `ev_store` field, inert here
@@ -688,7 +746,10 @@ class Harness {
       : dut_(dut), reporter_(reporter), max_cycles_(max_cycles), imem_(img),
         dmem_(mem), img_(img), program_(program) {}
 
-  void Configure(const Geometry& g) { g_ = g; }
+  void Configure(const Geometry& g) {
+    g_ = g;
+    cov_.ordinary_retire_groups.resize(g.retire_width + 1);
+  }
   void SetModel(const std::vector<ModelEvent>* model) { model_ = model; }
 
   uint64_t cycles() const { return cycles_; }
@@ -746,7 +807,7 @@ class Harness {
     dut_->arb_head_retire_i = 0;
 
     dut_->dmem_req_ready_i = 1;
-    if (dmem_.HasResponse()) {
+    if (dmem_.HasResponse() && cycles_ >= release_response_at_) {
       const DataMem::Rsp& r = dmem_.CurrentResponse();
       dut_->dmem_rsp_valid_i = 1;
       dut_->dmem_rsp_rdata_i = r.rdata;
@@ -786,6 +847,8 @@ class Harness {
       r.wstrb = dut_->dmem_req_wstrb_o;
       r.wdata = dut_->dmem_req_wdata_o;
       dmem_.Accept(r, cycles_);
+      if (!r.we && r.addr == kDelayAddr)
+        release_response_at_ = cycles_ + 64ull * g_.rob_entries + 256;
     }
     if (bus_reset_.MayDeliver(rst) && (dut_->dmem_rsp_valid_i != 0) &&
         (dut_->dmem_rsp_ready_o != 0)) {
@@ -807,6 +870,19 @@ class Harness {
  private:
   // ------------------------------------------------------------ the comparison
   void Observe() {
+    if (cycles_ < release_response_at_ && dut_->o_rob_occupied_o == g_.rob_entries)
+      cov_.delayed_head_full_cycles++;
+    const uint64_t prefix_pc = dut_->o_dbg_prefix_pc_o;
+    const uint32_t eligible = dut_->o_dbg_prefix_eligible_o;
+    const uint32_t offered = dut_->o_dbg_prefix_offer_o;
+    const uint32_t accepted = dut_->o_dbg_prefix_accept_o;
+    if (prefix_pc >= program_->pressure_begin && prefix_pc < program_->pressure_end &&
+        !IsSpecial(*img_, prefix_pc) && accepted > 0 && accepted < eligible &&
+        offered == accepted) {
+      // A resident ordinary prefix was actually shortened by capacity. The
+      // architectural oracle must subsequently see every unconsumed tail PC.
+      cov_.resource_partial_prefixes++;
+    }
     // The core's commit counter counts retirements and nothing else, so it is a
     // second, independent statement that the stream the checker read is the
     // stream the machine produced.
@@ -831,20 +907,35 @@ class Harness {
       SlotEvent e;
       e.lane = lane;
       e.cycle = cycles_;
-      e.seq = PackedLane(dut_->ev_seq_o, lane, g_.seq_w);
+      e.seq = mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w);
       e.pc = PayloadLane(dut_->ev_pc_o, lane);
-      e.id = PackedLane(dut_->ev_id_o, lane, g_.ret_id_w);
-      e.trap = PackedLane(dut_->ev_trap_o, lane, 1) != 0;
+      e.id = mosaic::PackedField(dut_->ev_id_o, lane, g_.ret_id_w);
+      e.trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
       e.is_store = IsStore(*img_, e.pc);
-      e.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
-      e.reg_we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
+      e.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      e.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
       e.value = PayloadLane(dut_->ev_value_o, lane);
       // The event interface's store identity, which the integrated core does not
       // drive (`pay_is_store` is constant zero at the retire instance). Counted
       // so the report can say whether that is still true, never asserted on.
-      if (PackedLane(dut_->ev_store_o, lane, 1) != 0) cov_.ev_store_bits++;
+      if (mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0) cov_.ev_store_bits++;
       cycle_events.push_back(e);
     }
+    bool pressure_only = !cycle_events.empty();
+    for (const SlotEvent& e : cycle_events) {
+      const bool special = e.trap || IsSpecial(*img_, e.pc);
+      pressure_only &= !special && e.pc >= program_->pressure_begin &&
+                       e.pc < program_->pressure_end;
+      if (special) {
+        Check("a special retirement boundary holds every younger lane",
+              e.lane == 0 && cycle_events.size() == 1,
+              Identity(e) + " published with " + Dec(cycle_events.size()) + " lanes");
+        if (dut_->o_rob_occupied_o > 1) cov_.special_boundary_with_younger++;
+        if (e.pc == program_->pressure_store_pc && dut_->o_rob_occupied_o > 1)
+          cov_.pressure_store_held_younger++;
+      }
+    }
+    if (pressure_only) cov_.ordinary_retire_groups[cycle_events.size()]++;
 
     // ---- a slot-0 trap blocks the younger slot ----
     if (std::getenv("MOSAIC_RETIRE_TRACE") != nullptr && (!cycle_events.empty() || trap_pulse)) {
@@ -861,13 +952,13 @@ class Harness {
     }
     if (trap_pulse) {
       cov_.trap_events++;
-      const bool younger_retired = (valid & 0x2u) != 0;
+      const bool younger_retired = (valid & ~1u) != 0;
       // The trapping entry is at the head when the trap is taken, so an
       // occupancy of two or more says an ordinary instruction was physically
       // present behind it in the buffer.
       const bool younger_present = dut_->o_rob_occupied_o >= 2;
       Check("a slot-0 trap blocks the younger slot", !younger_retired,
-            "lane 1 was valid in the cycle the trap was taken: " + Diagnose());
+            "a younger lane was valid in the cycle the trap was taken: " + Diagnose());
       Check("the trap event occupies lane 0 of the stream",
             !cycle_events.empty() && cycle_events[0].trap && cycle_events[0].lane == 0,
             "the trap pulse and the event stream disagree: " + Diagnose());
@@ -947,6 +1038,17 @@ class Harness {
       Compare(label + " pc", e.pc == m.pc,
               "expected pc " + U64(m.pc) + " (" + (m.trap ? "trap" : "retire") +
                   "), got " + U64(e.pc) + " (" + Identity(e) + ")");
+      if (e.pc >= program_->pressure_begin && e.pc < program_->pressure_end) {
+        const uint64_t gen_mask = (UINT64_C(1) << g_.rob_gen_w) - 1;
+        const uint64_t gen = (e.id >> g_.prf_tag_w) & gen_mask;
+        if (pressure_gen_valid_) {
+          Compare("no-flush architectural events preserve allocation generation order",
+                  gen == ((pressure_gen_ + 1) & gen_mask),
+                  Identity(e) + " previous generation=" + Dec(pressure_gen_));
+        }
+        pressure_gen_ = gen;
+        pressure_gen_valid_ = true;
+      }
       Compare(label + " trap flag", e.trap == m.trap,
               "at " + U64(m.pc) + ": expected trap=" + Dec(m.trap) + ", got " +
                   Dec(e.trap));
@@ -1012,14 +1114,6 @@ class Harness {
     } else {
       cov_.dual_slot_cycles++;
     }
-    if (cycle_events.size() >= 2) {
-      const SlotEvent& first = cycle_events[0];
-      const SlotEvent& second = cycle_events[1];
-      if (first.is_store && !second.is_store &&
-          program_->load_pcs.count(second.pc) != 0) {
-        cov_.store_load_pair_cycles++;
-      }
-    }
   }
 
   // The value the youngest lane of this cycle wrote to `rd`, or `fallback`.
@@ -1040,7 +1134,7 @@ class Harness {
       last_progress_ = cycles_;
       return;
     }
-    if (cycles_ - last_progress_ > kStallCycles) {
+    if (cycles_ >= release_response_at_ && cycles_ - last_progress_ > kStallCycles) {
       Fail("cycle " + Dec(cycles_), "stalled: " + Diagnose());
     }
   }
@@ -1088,6 +1182,9 @@ class Harness {
   uint32_t last_commit_ = 0;
   uint32_t last_alloc_ = 0;
   uint64_t last_progress_ = 0;
+  uint64_t release_response_at_ = 0;
+  uint64_t pressure_gen_ = 0;
+  bool pressure_gen_valid_ = false;
   bool dropped_ = false;
 };
 
@@ -1137,9 +1234,11 @@ int main(int argc, char** argv) {
       Fail("geometry", "the retire width is not a workable value: " +
                            Dec(geometry.retire_width));
     }
+    std::printf("scalar opportunity geometry: alloc=%u retire=%u rob=%u\n",
+                geometry.alloc_width, geometry.retire_width, geometry.rob_entries);
 
     // ------------------------------------------------------------- the program
-    const Program program = BuildProgram();
+    const Program program = BuildProgram(geometry.retire_width, geometry.rob_entries);
     ProgImage image;
     for (size_t i = 0; i < program.words.size(); i++) {
       image.Put(geometry.reset_vector + 4ull * i, program.words[i]);
@@ -1193,37 +1292,53 @@ int main(int argc, char** argv) {
     for (int i = 0; i < kSettleCycles; i++) harness.Cycle(false);
 
     const Coverage& cov = harness.coverage();
+    std::printf("scalar architectural opportunities:");
+    for (uint32_t n = 1; n <= geometry.retire_width; ++n)
+      std::printf(" retire%u=%llu", n,
+                  static_cast<unsigned long long>(cov.ordinary_retire_groups[n]));
+    for (uint32_t n = 1; n <= geometry.alloc_width; ++n)
+      std::printf(" alloc%u=%u", n, dut.o_dbg_group_ctr_o[n]);
+    std::printf(" delayed_full=%llu special_held=%llu\n",
+                static_cast<unsigned long long>(cov.delayed_head_full_cycles),
+                static_cast<unsigned long long>(cov.special_boundary_with_younger));
 
     // ---- the comparison covered the model ----
     Require(harness.cursor() == model.size(),
                    "every event the model predicts was published and compared (" +
                        Dec(model.size()) + " events), got " + Dec(harness.cursor()));
-    Require(cov.events > 0, "the machine published retirement events");
-    Require(cov.retired <= cov.events,
-                   "the retirement events are a subset of the stream");
 
-    // ---- the five situations, produced and counted ----
-    Require(cov.dual_slot_cycles > 0,
-                   "the run retires two slots in one cycle (" +
-                       Dec(cov.dual_slot_cycles) + " cycle(s))");
+    // These opportunities are independent of the physical insert service.
+    // A collapsed group cannot pass on eventual ISA values alone.
+    Require(cov.ordinary_retire_groups[geometry.retire_width] > 0,
+            "genuine generated-width ordinary retirement opportunity: width=" +
+                Dec(geometry.retire_width));
+    Require(dut.o_dbg_group_ctr_o[geometry.alloc_width] > 0,
+            "genuine generated-width scalar allocation opportunity: width=" +
+                Dec(geometry.alloc_width));
+    Require(cov.delayed_head_full_cycles > 0,
+            "the delayed architectural head fills the ROB before releasing");
+    Require(cov.special_boundary_with_younger > 0,
+            "a special boundary retires alone with a younger ROB entry held");
+    Require(cov.pressure_store_held_younger > 0,
+            "the delayed-head store boundary holds resident younger ALUs");
+    if (geometry.alloc_width > 1) {
+      Require(cov.resource_partial_prefixes > 0,
+              "a capacity-limited ordinary prefix preserves its architectural tail");
+    }
     Require(cov.single_slot_cycles > 0,
-                   "the run also retires one slot in a cycle, so the comparison is "
-                   "exercised at width one as well as width two (" +
-                       Dec(cov.single_slot_cycles) + " cycle(s))");
-    Require(cov.same_rd_pair_cycles > 0,
-                   "two writes to the same rd retired in one cycle (" +
-                       Dec(cov.same_rd_pair_cycles) + " cycle(s))");
-    Require(cov.same_rd_pair_distinct > 0,
-                   "in that cycle the two writes disagree, so the older slot's delta "
-                   "cannot be the cycle's end state (" +
-                       Dec(cov.same_rd_pair_distinct) + " cycle(s))");
+            "head-only retirement boundaries are exercised");
+    if (geometry.retire_width > 1) {
+      Require(cov.same_rd_pair_cycles > 0,
+              "two writes to the same rd retired in one cycle (" +
+                  Dec(cov.same_rd_pair_cycles) + " cycle(s))");
+      Require(cov.same_rd_pair_distinct > 0,
+              "the older same-rd delta is not the cycle's end state (" +
+                  Dec(cov.same_rd_pair_distinct) + " cycle(s))");
+    }
     Require(cov.trap_cycles_with_younger_present > 0,
                    "a slot-0 trap retired with an ordinary instruction present behind "
                    "it in the ROB (" + Dec(cov.trap_cycles_with_younger_present) +
                        " cycle(s))");
-    Require(cov.store_load_pair_cycles > 0,
-                   "an adjacent store/load retired in one cycle, store lane 0 and load "
-                   "lane 1 (" + Dec(cov.store_load_pair_cycles) + " cycle(s))");
     Require(cov.taken_branches > 0,
                    "a taken conditional branch retired whose next event is its target (" +
                        Dec(cov.taken_branches) + ")");
@@ -1280,9 +1395,11 @@ int main(int argc, char** argv) {
     Require(!cov.x0_lane0.empty(),
                    "an x0-destination instruction retired in lane 0 (" +
                        Dec(cov.x0_lane0.size()) + " distinct)");
-    Require(!cov.x0_lane1.empty(),
-                   "an x0-destination instruction retired in lane 1 (" +
-                       Dec(cov.x0_lane1.size()) + " distinct)");
+    if (geometry.retire_width > 1) {
+      Require(!cov.x0_lane1.empty(),
+              "an x0-destination instruction retired in a younger lane (" +
+                  Dec(cov.x0_lane1.size()) + " distinct)");
+    }
 
     // The store identity the delta carries is the retired PC, and this is the
     // independent statement that each one really was a store the machine acted
@@ -1308,7 +1425,8 @@ int main(int argc, char** argv) {
     const uint64_t want[][2] = {{kPub0, 0ull},      {kPub0 + 8, 3ull},
                                 {kPub1, 0x222ull},   {kPub2, 0x777ull},
                                 {kPub3, 0x5A5ull},   {kPub3 + 8, 0x5A5ull},
-                                {kPub3 + 16, 0x5A5ull}, {kPub4, 0x777ull}};
+                                {kPub3 + 16, 0x5A5ull}, {kPub4, 0x777ull},
+                                {kPub5, 0x222ull}};
     // Each published value is checked against the literal the program is written
     // to produce *and* against the model's memory: the literal is what a reader
     // can check by reading the program, and the model is what catches a program
@@ -1352,14 +1470,13 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(reference.traps),
                 static_cast<unsigned long long>(harness.cycles()));
     std::printf("  dual=%llu single=%llu same_rd=%llu same_rd_distinct=%llu "
-                "trap_blocked=%llu store_load=%llu taken=%llu fallthrough=%llu "
+                "trap_blocked=%llu taken=%llu fallthrough=%llu "
                 "x0[l0=%zu l1=%zu]\n",
                 static_cast<unsigned long long>(cov.dual_slot_cycles),
                 static_cast<unsigned long long>(cov.single_slot_cycles),
                 static_cast<unsigned long long>(cov.same_rd_pair_cycles),
                 static_cast<unsigned long long>(cov.same_rd_pair_distinct),
                 static_cast<unsigned long long>(cov.trap_cycles_that_blocked_younger),
-                static_cast<unsigned long long>(cov.store_load_pair_cycles),
                 static_cast<unsigned long long>(cov.taken_branches),
                 static_cast<unsigned long long>(cov.fallthrough_branches),
                 cov.x0_lane0.size(), cov.x0_lane1.size());
@@ -1369,8 +1486,7 @@ int main(int argc, char** argv) {
              Dec(harness.comparisons()) + " dual=" + Dec(cov.dual_slot_cycles) +
              " single=" + Dec(cov.single_slot_cycles) + " same_rd=" +
              Dec(cov.same_rd_pair_cycles) + " trap_blocked=" +
-             Dec(cov.trap_cycles_that_blocked_younger) + " store_load=" +
-             Dec(cov.store_load_pair_cycles) + " cycles=" + Dec(harness.cycles()) +
+             Dec(cov.trap_cycles_that_blocked_younger) + " cycles=" + Dec(harness.cycles()) +
              " seed=" + Dec(options.seed);
   } catch (const Failure& f) {
     reporter.Mismatch(f.what, "the retirement path holds", "contract violated");

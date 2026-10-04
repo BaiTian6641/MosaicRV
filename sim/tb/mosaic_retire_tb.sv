@@ -12,18 +12,14 @@
 // Three modules, wired the way the real core wires them, and that is the point
 // of the case rather than an accident of convenience:
 //
-//   * `mosaic_rob`     -- supplies the head view, the second head view and the
-//                          two-lane pop acknowledgement. The DUT is therefore
-//                          tested against the *real* queue's idea of
-//                          `head_ready`, not against a driver's guess at it.
-//   * `mosaic_rename`  -- the committed map. Retire drives its two commit lanes
-//                          and the driver reads `dbg_cmt_map` back, so "the
-//                          committed map moved exactly once per retired
-//                          instruction" is checked against the state the map
-//                          owner actually holds, and not against a shadow of
-//                          retire's own output -- a shadow of its own output
-//                          would agree with a retire that simply never committed
-//                          anything.
+//   * `mosaic_rob`     -- supplies every retiring head view and the ordered
+//                          prefix acknowledgement. The DUT is tested against
+//                          the real queue's `head_ready`, not a driver's guess.
+//   * `mosaic_rename`  -- the committed integer and FP maps. Retire drives all
+//                          commit lanes and the driver reads the maps back, so
+//                          each architectural mapping is checked against its
+//                          owner after the edge, not merely against a shadow of
+//                          retire's own output.
 //   * `mosaic_retire`  -- the unit under test.
 //
 // The trap path is wired as the design intends: `trap_flush` ORs into the ROB's
@@ -138,6 +134,7 @@ module mosaic_retire_tb (
     // lane 0's -- which is the only way to reach the partial-width case at all.
     input  logic [31:0] pay_valid_i,
     input  logic [31:0] pay_reg_we_i,
+    input  logic [31:0] pay_is_fp_i,
     input  logic [TB_RET_WIDTH*32-1:0] pay_rd_i,
     input  logic [TB_RET_WIDTH*64-1:0] pay_value_i,
     input  logic [31:0] pay_csr_we_i,
@@ -205,29 +202,19 @@ module mosaic_retire_tb (
     output logic        o_order_fault_o,
 
     // ----------------------------------------------------- observe: the ROB
-    output logic        rob_retire_ack_o,
-    output logic        rob_retire_ack_next_o,
-    output logic        rob_head_valid_o,
-    output logic        rob_head_ready_o,
-    output logic        rob_head_exc_o,
-    output logic        rob_head_closed_o,
+    output logic rob_retire_ack_o [0:TB_RET_WIDTH-1],
+    output logic rob_head_valid_o [0:TB_RET_WIDTH-1],
+    output logic rob_head_ready_o [0:TB_RET_WIDTH-1],
+    output logic rob_head_exc_o [0:TB_RET_WIDTH-1],
+    output logic rob_head_closed_o [0:TB_RET_WIDTH-1],
     output logic        rob_cmp_accepted_o,
     output logic        rob_cmp_stale_o,
     output logic        rob_cmp_duplicate_o,
-    output logic        rob_head_complete_o,
-    output logic        rob_head1_complete_o,
-    output logic        rob_head1_closed_o,
-    output logic [63:0] rob_head_pc_o,
-    output logic [31:0] rob_head_tag_o,
-    output logic [31:0] rob_head_gen_o,
-    output logic [31:0] rob_head_index_o,
-    output logic        rob_head1_valid_o,
-    output logic        rob_head1_ready_o,
-    output logic        rob_head1_exc_o,
-    output logic [63:0] rob_head1_pc_o,
-    output logic [31:0] rob_head1_tag_o,
-    output logic [31:0] rob_head1_gen_o,
-    output logic [31:0] rob_head1_index_o,
+    output logic rob_head_complete_o [0:TB_RET_WIDTH-1],
+    output logic [63:0] rob_head_pc_o [0:TB_RET_WIDTH-1],
+    output logic [31:0] rob_head_tag_o [0:TB_RET_WIDTH-1],
+    output logic [31:0] rob_head_gen_o [0:TB_RET_WIDTH-1],
+    output logic [31:0] rob_head_index_o [0:TB_RET_WIDTH-1],
     output logic        rob_obs_valid_o,
     output logic [31:0] rob_obs_gen_o,
     output logic [31:0] rob_obs_tag_o,
@@ -250,11 +237,12 @@ module mosaic_retire_tb (
     // know how the map is packed inside the module.
     output logic [TB_RET_ARCH*32-1:0] o_cmt_tag_o,
     output logic [TB_RET_ARCH*32-1:0] o_cmt_gen_o,
+    output logic [TB_RET_ARCH*32-1:0] o_cmt_tag_fp_o,
+    output logic [TB_RET_ARCH*32-1:0] o_cmt_gen_fp_o,
     output logic [TB_RET_ARCH*32-1:0] o_spec_tag_o,
     output logic [TB_RET_ARCH*32-1:0] o_spec_gen_o,
     output logic [31:0] o_rename_free_o,
-    output logic        commit_accepted_o,
-    output logic        commit2_accepted_o,
+    output logic commit_accepted_o [0:TB_RET_WIDTH-1],
     // ------------------------------------------------------- read-back geometry
     output logic [31:0] o_retire_width_o,
     output logic [31:0] o_rob_entries_o,
@@ -278,9 +266,8 @@ module mosaic_retire_tb (
   logic [TB_ROB_GEN_W-1:0]  rob_cmp_gen;
   logic [TB_ROB_UOP_W-1:0]  rob_cmp_uop;
   logic [TB_RET_RB_W-1:0]   rob_obs_index;
-  logic [TB_RET_MAXU-1:0]   rob_head_done_mask;
+  logic [TB_RET_MAXU-1:0] rob_head_done_mask [0:TB_RET_WIDTH-1];
   logic [TB_RET_MAXU-1:0]   rob_obs_done_mask;
-  logic [TB_RET_MAXU-1:0]   rob_head1_done_mask;
   assign rob_alloc_num_uops = alloc_num_uops_i[TB_ROB_CNT_W-1:0];
   assign rob_alloc_tag      = alloc_tag_i[TB_ROB_TAG_W-1:0];
   assign rob_close_index    = close_index_i[TB_RET_RB_W-1:0];
@@ -298,92 +285,73 @@ module mosaic_retire_tb (
   logic n_trap_flush_o;
   logic rob_flush;
   assign rob_flush = rob_flush_i | flush_valid_i | n_trap_flush_o;
-  // The retire unit's view of the two heads. `rob_ready[0]` *is* the queue's
-  // `head_ready` and `rob_ready[1]` is the same predicate one slot on, so the
-  // unit cannot hold a private opinion about what is finished.
-  logic [TB_RET_WIDTH-1:0] rob_valid;
-  logic [TB_RET_WIDTH-1:0] rob_ready;
-  logic [TB_RET_WIDTH-1:0] rob_exc;
-  logic [TB_RET_WIDTH-1:0] rob_ack;
-  logic [TB_RET_WIDTH*TB_RET_ID_W-1:0]  rob_id;
-  logic [TB_RET_WIDTH*TB_RET_XLEN-1:0]  rob_pc;
-  // I-041: the retire unit now carries the instruction's own length and bits.
-  // This unit case drives base-ISA instructions only, so the length is four and
-  // the bits are left zero; the compressed forms are proved end-to-end by
-  // CASE=compressed.cross_boundary, which drives the real core.
-  logic [TB_RET_WIDTH*TB_RET_SIZE_W-1:0] rob_len;
-  logic [TB_RET_WIDTH*32-1:0]            rob_insn;
-  assign rob_len  = {(TB_RET_WIDTH*TB_RET_SIZE_W){1'b1}};   // every lane: 4 bytes
-  assign rob_insn = {(TB_RET_WIDTH*32){1'b0}};
+  // The real ROB supplies every head position; the wrapper adds no readiness.
+  logic rob_valid [0:TB_RET_WIDTH-1];
+  logic rob_ready [0:TB_RET_WIDTH-1];
+  logic rob_exc [0:TB_RET_WIDTH-1];
+  logic rob_ack [0:TB_RET_WIDTH-1];
+  logic [TB_RET_ID_W-1:0] rob_id [0:TB_RET_WIDTH-1];
+  logic [TB_RET_XLEN-1:0] rob_pc [0:TB_RET_WIDTH-1];
+  logic [TB_RET_SIZE_W-1:0] rob_len [0:TB_RET_WIDTH-1];
+  logic [31:0] rob_insn [0:TB_RET_WIDTH-1];
+  logic [TB_RET_RB_W-1:0] rob_head_index_n [0:TB_RET_WIDTH-1];
+  logic [TB_ROB_GEN_W-1:0] rob_head_gen_n [0:TB_RET_WIDTH-1];
+  logic [TB_ROB_TAG_W-1:0] rob_head_tag_n [0:TB_RET_WIDTH-1];
+  logic rob_head_replay [0:TB_RET_WIDTH-1];
+  logic rob_head_complete [0:TB_RET_WIDTH-1];
+  logic rob_head_closed [0:TB_RET_WIDTH-1];
+  logic [TB_ROB_CNT_W-1:0] rob_head_numuops_n [0:TB_RET_WIDTH-1];
+  logic [TB_ROB_CNT_W-1:0] rob_head_donecnt_n [0:TB_RET_WIDTH-1];
+  logic pay_valid [0:TB_RET_WIDTH-1];
+  logic pay_reg_we [0:TB_RET_WIDTH-1];
+  logic pay_is_fp [0:TB_RET_WIDTH-1];
+  logic [TB_RET_RD_W-1:0] pay_rd [0:TB_RET_WIDTH-1];
+  logic [TB_RET_XLEN-1:0] pay_value [0:TB_RET_WIDTH-1];
+  logic pay_csr_we [0:TB_RET_WIDTH-1];
+  logic [TB_RET_CSR_W-1:0] pay_csr_addr [0:TB_RET_WIDTH-1];
+  logic [TB_RET_XLEN-1:0] pay_csr_value [0:TB_RET_WIDTH-1];
+  logic pay_is_store [0:TB_RET_WIDTH-1];
+  logic [TB_RET_XLEN-1:0] pay_store_addr [0:TB_RET_WIDTH-1];
+  logic [TB_RET_XLEN-1:0] pay_store_data [0:TB_RET_WIDTH-1];
+  logic [TB_RET_SIZE_W-1:0] pay_store_size [0:TB_RET_WIDTH-1];
+  logic [TB_RET_XLEN-1:0] pay_exc_cause [0:TB_RET_WIDTH-1];
+  logic [TB_RET_XLEN-1:0] pay_exc_tval [0:TB_RET_WIDTH-1];
 
-  assign rob_valid[0] = rob_head_valid_o;
-  assign rob_ready[0] = rob_head_ready_o;
-  assign rob_exc[0]   = rob_head_exc_o;
-  assign rob_pc[TB_RET_XLEN-1:0] = rob_head_pc_o;
-  // Explicit slices rather than a concatenation that is then implicitly
-  // truncated: an implicit narrowing is a silent one, and a silent narrowing is
-  // how a driver ends up comparing a field the DUT never produced.
-  assign rob_id[TB_RET_ID_W-1:0] = {rob_head_gen_o[TB_RET_GEN_W-1:0],
-                                     rob_head_tag_o[TB_RET_TAG_W-1:0]};
-
-  generate
-    if (TB_RET_WIDTH > 1) begin : g_lane1
-      assign rob_valid[1] = rob_head1_valid_o;
-      assign rob_ready[1] = rob_head1_ready_o;
-      assign rob_exc[1]   = rob_head1_exc_o;
-      assign rob_pc[TB_RET_XLEN +: TB_RET_XLEN] = rob_head1_pc_o;
-      assign rob_id[TB_RET_ID_W +: TB_RET_ID_W] =
-          {rob_head1_gen_o[TB_RET_GEN_W-1:0], rob_head1_tag_o[TB_RET_TAG_W-1:0]};
-    end
-  endgenerate
-
-  // The payload bus, narrowed from the flat vectors.
-  logic [TB_RET_WIDTH-1:0]            pay_valid;
-  logic [TB_RET_WIDTH-1:0]            pay_reg_we;
-  logic [TB_RET_WIDTH*TB_RET_RD_W-1:0]   pay_rd;
-  logic [TB_RET_WIDTH*TB_RET_XLEN-1:0]   pay_value;
-  logic [TB_RET_WIDTH-1:0]            pay_csr_we;
-  logic [TB_RET_WIDTH*TB_RET_CSR_W-1:0]  pay_csr_addr;
-  logic [TB_RET_WIDTH*TB_RET_XLEN-1:0]   pay_csr_value;
-  logic [TB_RET_WIDTH-1:0]            pay_is_store;
-  logic [TB_RET_WIDTH*TB_RET_XLEN-1:0]   pay_store_addr;
-  logic [TB_RET_WIDTH*TB_RET_XLEN-1:0]   pay_store_data;
-  logic [TB_RET_WIDTH*TB_RET_SIZE_W-1:0] pay_store_size;
-  logic [TB_RET_WIDTH*TB_RET_XLEN-1:0]   pay_exc_cause;
-  logic [TB_RET_WIDTH*TB_RET_XLEN-1:0]   pay_exc_tval;
-
-  assign pay_valid      = pay_valid_i[TB_RET_WIDTH-1:0];
-  assign pay_reg_we     = pay_reg_we_i[TB_RET_WIDTH-1:0];
-  assign pay_csr_we     = pay_csr_we_i[TB_RET_WIDTH-1:0];
-  assign pay_is_store   = pay_is_store_i[TB_RET_WIDTH-1:0];
-  assign pay_rd[TB_RET_RD_W-1:0]        = pay_rd_i[TB_RET_RD_W-1:0];
-  assign pay_csr_addr[TB_RET_CSR_W-1:0]  = pay_csr_addr_i[TB_RET_CSR_W-1:0];
-  assign pay_store_size[TB_RET_SIZE_W-1:0] = pay_store_size_i[TB_RET_SIZE_W-1:0];
-  assign pay_value[TB_RET_XLEN-1:0]      = pay_value_i[TB_RET_XLEN-1:0];
-  assign pay_csr_value[TB_RET_XLEN-1:0]  = pay_csr_value_i[TB_RET_XLEN-1:0];
-  assign pay_store_addr[TB_RET_XLEN-1:0] = pay_store_addr_i[TB_RET_XLEN-1:0];
-  assign pay_store_data[TB_RET_XLEN-1:0] = pay_store_data_i[TB_RET_XLEN-1:0];
-  assign pay_exc_cause[TB_RET_XLEN-1:0]  = pay_exc_cause_i[TB_RET_XLEN-1:0];
-  assign pay_exc_tval[TB_RET_XLEN-1:0]   = pay_exc_tval_i[TB_RET_XLEN-1:0];
-
-  generate
-    if (TB_RET_WIDTH > 1) begin : g_lane1_payload
-      assign pay_rd[TB_RET_RD_W +: TB_RET_RD_W]          = pay_rd_i[LANE_W +: TB_RET_RD_W];
-      assign pay_csr_addr[TB_RET_CSR_W +: TB_RET_CSR_W]   = pay_csr_addr_i[LANE_W +: TB_RET_CSR_W];
-      assign pay_store_size[TB_RET_SIZE_W +: TB_RET_SIZE_W] = pay_store_size_i[LANE_W +: TB_RET_SIZE_W];
-      assign pay_value[TB_RET_XLEN +: TB_RET_XLEN]        = pay_value_i[64 +: TB_RET_XLEN];
-      assign pay_csr_value[TB_RET_XLEN +: TB_RET_XLEN]    = pay_csr_value_i[64 +: TB_RET_XLEN];
-      assign pay_store_addr[TB_RET_XLEN +: TB_RET_XLEN]   = pay_store_addr_i[64 +: TB_RET_XLEN];
-      assign pay_store_data[TB_RET_XLEN +: TB_RET_XLEN]   = pay_store_data_i[64 +: TB_RET_XLEN];
-      assign pay_exc_cause[TB_RET_XLEN +: TB_RET_XLEN]    = pay_exc_cause_i[64 +: TB_RET_XLEN];
-      assign pay_exc_tval[TB_RET_XLEN +: TB_RET_XLEN]     = pay_exc_tval_i[64 +: TB_RET_XLEN];
-    end
-  endgenerate
+  for (genvar lane = 0; lane < TB_RET_WIDTH; lane++) begin : g_lanes
+    assign rob_head_valid_o[lane] = rob_valid[lane];
+    assign rob_head_ready_o[lane] = rob_ready[lane];
+    assign rob_head_exc_o[lane] = rob_exc[lane];
+    assign rob_head_closed_o[lane] = rob_head_closed[lane];
+    assign rob_head_complete_o[lane] = rob_head_complete[lane];
+    assign rob_head_pc_o[lane] = 64'(rob_pc[lane]);
+    assign rob_head_tag_o[lane] = 32'(rob_head_tag_n[lane]);
+    assign rob_head_gen_o[lane] = 32'(rob_head_gen_n[lane]);
+    assign rob_head_index_o[lane] = 32'(rob_head_index_n[lane]);
+    assign rob_retire_ack_o[lane] = rob_ack[lane];
+    assign rob_id[lane] = {TB_RET_GEN_W'(rob_head_gen_n[lane]),
+                          TB_RET_TAG_W'(rob_head_tag_n[lane])};
+    assign rob_len[lane] = TB_RET_SIZE_W'(4);
+    assign rob_insn[lane] = 32'd0;
+    assign pay_valid[lane] = pay_valid_i[lane];
+    assign pay_reg_we[lane] = pay_reg_we_i[lane];
+    assign pay_is_fp[lane] = pay_is_fp_i[lane];
+    assign pay_csr_we[lane] = pay_csr_we_i[lane];
+    assign pay_is_store[lane] = pay_is_store_i[lane];
+    assign pay_rd[lane] = pay_rd_i[lane*LANE_W +: TB_RET_RD_W];
+    assign pay_csr_addr[lane] = pay_csr_addr_i[lane*LANE_W +: TB_RET_CSR_W];
+    assign pay_store_size[lane] = pay_store_size_i[lane*LANE_W +: TB_RET_SIZE_W];
+    assign pay_value[lane] = pay_value_i[lane*64 +: TB_RET_XLEN];
+    assign pay_csr_value[lane] = pay_csr_value_i[lane*64 +: TB_RET_XLEN];
+    assign pay_store_addr[lane] = pay_store_addr_i[lane*64 +: TB_RET_XLEN];
+    assign pay_store_data[lane] = pay_store_data_i[lane*64 +: TB_RET_XLEN];
+    assign pay_exc_cause[lane] = pay_exc_cause_i[lane*64 +: TB_RET_XLEN];
+    assign pay_exc_tval[lane] = pay_exc_tval_i[lane*64 +: TB_RET_XLEN];
+  end
 
   logic [TB_RET_CSR_W-1:0] csr_rd_addr;
   assign csr_rd_addr = csr_rd_addr_i[TB_RET_CSR_W-1:0];
 
-  logic [TB_RET_WIDTH*(1)-1:0] n_retire_req;
+  logic n_retire_req [0:TB_RET_WIDTH-1];
   logic [TB_RET_WIDTH*(1)-1:0] n_ev_valid;
   logic [TB_RET_WIDTH*(1)-1:0] n_ev_trap;
   logic [TB_RET_WIDTH*(TB_RET_SEQ_W)-1:0] n_ev_seq;
@@ -394,10 +362,11 @@ module mosaic_retire_tb (
   logic [TB_RET_WIDTH*(TB_RET_CSR_W)-1:0] n_ev_csr_addr;
   logic [TB_RET_WIDTH*(1)-1:0] n_ev_store;
   logic [TB_RET_WIDTH*(TB_RET_SIZE_W)-1:0] n_ev_store_size;
-  logic [TB_RET_WIDTH*(1)-1:0] n_commit_valid;
-  logic [TB_RET_WIDTH*(TB_RET_RD_W)-1:0] n_commit_rd;
-  logic [TB_RET_WIDTH*(TB_RET_TAG_W)-1:0] n_commit_tag;
-  logic [TB_RET_WIDTH*(TB_RET_GEN_W)-1:0] n_commit_gen;
+  logic n_commit_valid [0:TB_RET_WIDTH-1];
+  logic n_commit_is_fp [0:TB_RET_WIDTH-1];
+  logic [TB_RET_RD_W-1:0] n_commit_rd [0:TB_RET_WIDTH-1];
+  logic [TB_RET_TAG_W-1:0] n_commit_tag [0:TB_RET_WIDTH-1];
+  logic [TB_RET_GEN_W-1:0] n_commit_gen [0:TB_RET_WIDTH-1];
   logic [TB_RET_WIDTH*(1)-1:0] n_o_exc_queued;
   logic [TB_RET_WIDTH*(1)-1:0] n_o_pay_missing;
   logic [TB_RET_WIDTH*(1)-1:0] n_o_csr_unsupported;
@@ -443,7 +412,7 @@ module mosaic_retire_tb (
 
     for (genvar i = 0; i < TB_RET_WIDTH; i++) begin : g_pack
       assign retire_req_o[i*LANE_W +: LANE_W] =
-          {{(LANE_W-(1)) {1'b0}}, n_retire_req[i*(1) +: (1)]};
+          32'(n_retire_req[i]);
       assign ev_valid_o[i*LANE_W +: LANE_W] =
           {{(LANE_W-(1)) {1'b0}}, n_ev_valid[i*(1) +: (1)]};
       assign ev_trap_o[i*LANE_W +: LANE_W] =
@@ -465,13 +434,13 @@ module mosaic_retire_tb (
       assign ev_store_size_o[i*LANE_W +: LANE_W] =
           {{(LANE_W-(TB_RET_SIZE_W)) {1'b0}}, n_ev_store_size[i*(TB_RET_SIZE_W) +: (TB_RET_SIZE_W)]};
       assign commit_valid_o[i*LANE_W +: LANE_W] =
-          {{(LANE_W-(1)) {1'b0}}, n_commit_valid[i*(1) +: (1)]};
+          32'(n_commit_valid[i]);
       assign commit_rd_o[i*LANE_W +: LANE_W] =
-          {{(LANE_W-(TB_RET_RD_W)) {1'b0}}, n_commit_rd[i*(TB_RET_RD_W) +: (TB_RET_RD_W)]};
+          32'(n_commit_rd[i]);
       assign commit_tag_o[i*LANE_W +: LANE_W] =
-          {{(LANE_W-(TB_RET_TAG_W)) {1'b0}}, n_commit_tag[i*(TB_RET_TAG_W) +: (TB_RET_TAG_W)]};
+          32'(n_commit_tag[i]);
       assign commit_gen_o[i*LANE_W +: LANE_W] =
-          {{(LANE_W-(TB_RET_GEN_W)) {1'b0}}, n_commit_gen[i*(TB_RET_GEN_W) +: (TB_RET_GEN_W)]};
+          32'(n_commit_gen[i]);
       assign o_exc_queued_o[i*LANE_W +: LANE_W] =
           {{(LANE_W-(1)) {1'b0}}, n_o_exc_queued[i*(1) +: (1)]};
       assign o_pay_missing_o[i*LANE_W +: LANE_W] =
@@ -545,6 +514,7 @@ module mosaic_retire_tb (
 
       .pay_valid          (pay_valid),
       .pay_reg_we         (pay_reg_we),
+      .pay_is_fp          (pay_is_fp),
       .pay_rd             (pay_rd),
       .pay_value          (pay_value),
       .pay_csr_we         (pay_csr_we),
@@ -592,6 +562,7 @@ module mosaic_retire_tb (
       .trap_tval          (n_trap_tval_o),
 
       .commit_valid       (n_commit_valid),
+      .commit_is_fp       (n_commit_is_fp),
       .commit_rd          (n_commit_rd),
       .commit_tag         (n_commit_tag),
       .commit_gen         (n_commit_gen),
@@ -613,160 +584,62 @@ module mosaic_retire_tb (
       .o_order_fault      (n_o_order_fault_o)
   );
 
-  // The acks come back from the ROB: the unit emits what was *acknowledged*,
-  // not what it requested, and this is the wire that proves the two agree.
-  assign rob_ack[0] = rob_retire_ack_o;
-  generate
-    if (TB_RET_WIDTH > 1) begin : g_lane1_ack
-      assign rob_ack[1] = rob_retire_ack_next_o;
-    end
-  endgenerate
-
-  // --------------------------------------------------------- the committed map
-  logic [TB_RET_TAG_W-1:0] commit_tag_lane0;
-  logic [TB_RET_GEN_W-1:0] commit_gen_lane0;
-  logic [TB_RET_TAG_W-1:0] commit_tag_lane1;
-  logic [TB_RET_GEN_W-1:0] commit_gen_lane1;
-
-  assign commit_tag_lane0 = commit_tag_o[TB_RET_TAG_W-1:0];
-  assign commit_gen_lane0 = commit_gen_o[TB_RET_GEN_W-1:0];
-
-  // Lane 1's rename feeds come from the PACKED driver words (commit_tag_o[1]),
-  // not from the retire nets: the retire unit's narrow commit port and the
-  // 32-bit driver word are different signals after the zero-extending pack.
-  // Reading lane 1's tag from the narrow net aliases lane 0's tag into lane 1
-  // whenever TAG_W != 32, so a two-wide retire commits lane 0 twice and lane
-  // 1's architectural register never moves.
-  generate
-    if (TB_RET_WIDTH > 1) begin : g_lane1_commit
-      assign commit_tag_lane1 = commit_tag_o[LANE_W +: TB_RET_TAG_W];
-      assign commit_gen_lane1 = commit_gen_o[LANE_W +: TB_RET_GEN_W];
-    end
-  endgenerate
-
-
-  // The driver-facing 32-bit words built from the ROB's narrow nets. Only the
-  // fields the driver actually reads are packed; the rest are connected to
-  // narrow nets and left there, because packing a value nobody reads is a
-  // truncation with no observer.
-
-
-  logic [31:0] rob_head_num_uops;
-  logic [31:0] rob_head_done_cnt;
-  logic [31:0] rob_head1_num_uops;
-  logic [31:0] rob_head1_done_cnt;
-  // Every ROB output the driver does not compare is still connected, to a
-  // declared net. A dangling output is a `PINMISSING` warning, and this build
-  // treats warnings as errors.
-  logic [TB_ROB_GEN_W-1:0]  rob_alloc_gen_n;
-  logic [TB_RET_RB_W-1:0]  rob_alloc_index_n;
-  logic                 rob_alloc_refused;
-  logic                 rob_close_ok;
-  logic                 rob_close_stale;
-  logic                 rob_cmp_accepted;
-  logic                 rob_cmp_duplicate;
-  logic                 rob_cmp_stale;
-  logic                 rob_cmp_bad_uop;
-  logic                 rob_head_replay;
-  logic                 rob_head_complete;
-  logic                 rob_head1_replay;
-  logic                 rob_head1_complete;
-  logic                 rob_head1_closed;
-  logic                 rob_obs_valid;
-  logic [TB_ROB_GEN_W-1:0]  rob_obs_gen_n;
-  logic [TB_ROB_TAG_W-1:0]  rob_obs_tag_n;
-  logic [TB_RET_XLEN-1:0]  rob_obs_pc;
-  logic                 rob_obs_exc;
-  logic                 rob_obs_closed;
-  logic [TB_RET_RB_W-1:0]  rob_head_ptr_n;
-  logic [TB_RET_RB_W-1:0]  rob_alloc_ptr_n;
+  logic rob_alloc_ok_lane [0:0];
+  logic rob_alloc_bad_lane [0:0];
+  logic rob_alloc_refused [0:0];
+  logic [TB_ROB_GEN_W-1:0] rob_alloc_gen_n [0:0];
+  logic [TB_RET_RB_W-1:0] rob_alloc_index_n [0:0];
+  logic rob_close_ok;
+  logic rob_close_stale;
+  logic rob_cmp_accepted;
+  logic rob_cmp_duplicate;
+  logic rob_cmp_stale;
+  logic rob_cmp_bad_uop;
+  logic rob_obs_valid;
+  logic [TB_ROB_GEN_W-1:0] rob_obs_gen_n;
+  logic [TB_ROB_TAG_W-1:0] rob_obs_tag_n;
+  logic [TB_RET_XLEN-1:0] rob_obs_pc;
+  logic rob_obs_exc;
+  logic rob_obs_closed;
+  logic [TB_RET_RB_W-1:0] rob_head_ptr_n;
+  logic [TB_RET_RB_W-1:0] rob_alloc_ptr_n;
   logic [TB_ROB_OCC_W-1:0] rob_free;
-  logic [31:0]          rob_gen_counter;
-  // -------------------------------------- the ROB's observation nets
-  //
-  // The ROB's ports are narrower than the driver's 32-bit words. Every
-  // adaptation is an explicit zero-extended slice rather than an implicit
-  // assignment between widths, because an implicit one truncates silently
-  // and a silent truncation lets a driver compare a field against a value
-  // that was never produced.
-  logic [TB_RET_RB_W-1:0]  rob_head_index_n;
-  logic [TB_ROB_GEN_W-1:0]  rob_head_gen_n;
-  logic [TB_ROB_TAG_W-1:0]  rob_head_tag_n;
-  logic [TB_RET_RB_W-1:0]  rob_head1_index_n;
-  logic [TB_ROB_GEN_W-1:0]  rob_head1_gen_n;
-  logic [TB_ROB_TAG_W-1:0]  rob_head1_tag_n;
-  logic [TB_ROB_OCC_W-1:0]  rob_occupied_n;
-  logic [TB_ROB_CNT_W-1:0]  rob_head_numuops_n;
-  logic [TB_ROB_CNT_W-1:0]  rob_head_donecnt_n;
-  logic [TB_ROB_CNT_W-1:0]  rob_head1_numuops_n;
-  logic [TB_ROB_CNT_W-1:0]  rob_head1_donecnt_n;
-  logic [TB_ROB_CNT_W-1:0]  rob_obs_numuops_n;
-  logic [TB_ROB_CNT_W-1:0]  rob_obs_donecnt_n;
-
-  assign rob_head_index_o  = {{(32-TB_RET_RB_W) {1'b0}}, rob_head_index_n};
-  assign rob_alloc_index_o = {{(32-TB_RET_RB_W) {1'b0}}, rob_alloc_index_n};
-  assign rob_alloc_gen_o   = {{(32-TB_ROB_GEN_W) {1'b0}}, rob_alloc_gen_n};
-  // The completion and head-state reports the driver cross-checks: whether the
-  // buffer accepted this cycle's completion (and why not), and whether each
-  // head is complete and closed. Without them a completion the buffer files
-  // as stale is invisible, and the shadow alone marks the entry done.
-  assign rob_cmp_accepted_o  = rob_cmp_accepted;
-  assign rob_cmp_stale_o     = rob_cmp_stale;
+  logic [31:0] rob_gen_counter;
+  logic [TB_ROB_OCC_W-1:0] rob_occupied_n;
+  logic [TB_ROB_CNT_W-1:0] rob_obs_numuops_n;
+  logic [TB_ROB_CNT_W-1:0] rob_obs_donecnt_n;
+  assign rob_alloc_ok_o = rob_alloc_ok_lane[0];
+  assign rob_alloc_bad_o = rob_alloc_bad_lane[0];
+  assign rob_alloc_index_o = 32'(rob_alloc_index_n[0]);
+  assign rob_alloc_gen_o = 32'(rob_alloc_gen_n[0]);
+  assign rob_cmp_accepted_o = rob_cmp_accepted;
+  assign rob_cmp_stale_o = rob_cmp_stale;
   assign rob_cmp_duplicate_o = rob_cmp_duplicate;
-  assign rob_head_complete_o = rob_head_complete;
-  assign rob_head1_complete_o = rob_head1_complete;
-  assign rob_head1_closed_o  = rob_head1_closed;
-  assign rob_head_tag_o    = {{(32-TB_ROB_TAG_W) {1'b0}}, rob_head_tag_n};
-  assign rob_head_gen_o    = {{(32-TB_ROB_GEN_W) {1'b0}}, rob_head_gen_n};
-  assign rob_head1_gen_o   = {{(32-TB_ROB_GEN_W) {1'b0}}, rob_head1_gen_n};
-  assign rob_head1_tag_o   = {{(32-TB_ROB_TAG_W) {1'b0}}, rob_head1_tag_n};
-  assign rob_occupied_o    = {{(32-TB_ROB_OCC_W) {1'b0}}, rob_occupied_n};
-  // The slot observation the driver reconciles against: valid, generation,
-  // tag, child count, done mask, exception, and closed -- everything the
-  // shadow tracks per entry, read straight from the buffer's own arrays.
-  assign rob_obs_valid_o     = rob_obs_valid;
-  assign rob_obs_gen_o       = {{(32-TB_ROB_GEN_W) {1'b0}}, rob_obs_gen_n};
-  assign rob_obs_tag_o       = {{(32-TB_ROB_TAG_W) {1'b0}}, rob_obs_tag_n};
-  assign rob_obs_num_uops_o  = {{(32-TB_ROB_CNT_W) {1'b0}}, rob_obs_numuops_n};
-  assign rob_obs_done_mask_o = {{(32-TB_RET_MAXU) {1'b0}}, rob_obs_done_mask};
-  assign rob_obs_exc_o       = rob_obs_exc;
-  assign rob_obs_closed_o    = rob_obs_closed;
-  assign rob_head_num_uops = {{(32-TB_ROB_CNT_W) {1'b0}}, rob_head_numuops_n};
-  assign rob_head_done_cnt = {{(32-TB_ROB_CNT_W) {1'b0}}, rob_head_donecnt_n};
-  assign rob_head1_num_uops = {{(32-TB_ROB_CNT_W) {1'b0}}, rob_head1_numuops_n};
-  assign rob_head1_done_cnt = {{(32-TB_ROB_CNT_W) {1'b0}}, rob_head1_donecnt_n};
+  assign rob_occupied_o = 32'(rob_occupied_n);
+  assign rob_obs_valid_o = rob_obs_valid;
+  assign rob_obs_gen_o = 32'(rob_obs_gen_n);
+  assign rob_obs_tag_o = 32'(rob_obs_tag_n);
+  assign rob_obs_num_uops_o = 32'(rob_obs_numuops_n);
+  assign rob_obs_done_mask_o = 32'(rob_obs_done_mask);
+  assign rob_obs_exc_o = rob_obs_exc;
+  assign rob_obs_closed_o = rob_obs_closed;
 
-  mosaic_rob u_rob (
+  mosaic_rob #(.ALLOC_LANES(1), .RET_LANES(TB_RET_WIDTH)) u_rob (
       .clk              (clk),
       .rst              (rst),
 
-      .alloc_valid      (alloc_valid_i),
-      .alloc_tag        (rob_alloc_tag),
-      .alloc_pc         (alloc_pc_i),
-      .alloc_num_uops   (rob_alloc_num_uops),
-      .alloc_exc        (alloc_exc_i),
-      .alloc_open       (alloc_open_i),
-      .alloc_ok         (rob_alloc_ok_o),
+      .alloc_valid      ('{alloc_valid_i}),
+      .alloc_tag        ('{rob_alloc_tag}),
+      .alloc_pc         ('{alloc_pc_i}),
+      .alloc_num_uops   ('{rob_alloc_num_uops}),
+      .alloc_exc        ('{alloc_exc_i}),
+      .alloc_open       ('{alloc_open_i}),
+      .alloc_ok         (rob_alloc_ok_lane),
       .alloc_refused    (rob_alloc_refused),
       .alloc_full       (rob_alloc_full_o),
-      .alloc_bad_uops   (rob_alloc_bad_o),
+      .alloc_bad_uops   (rob_alloc_bad_lane),
       .alloc_index      (rob_alloc_index_n),
       .alloc_gen        (rob_alloc_gen_n),
-      // The second allocation port (added with the two-wide front end). This
-      // wrapper drives one allocation at a time, so lane 1 is tied off; the port
-      // is connected rather than left dangling so the module's full interface is
-      // visible here.
-      .alloc2_valid    (1'b0),
-      .alloc2_tag      ({TB_ROB_TAG_W{1'b0}}),
-      .alloc2_pc       ({TB_RET_XLEN{1'b0}}),
-      .alloc2_num_uops (TB_ROB_CNT_W'(1)),
-      .alloc2_exc      (1'b0),
-      .alloc2_open     (1'b0),
-      .alloc2_ok       (),
-      .alloc2_refused  (),
-      .alloc2_bad_uops (),
-      .alloc2_index    (),
-      .alloc2_gen      (),
 
       .close_valid      (close_valid_i),
       .close_index      (rob_close_index),
@@ -784,39 +657,21 @@ module mosaic_retire_tb (
       .cmp_stale        (rob_cmp_stale),
       .cmp_bad_uop      (rob_cmp_bad_uop),
 
-      // The retire unit drives both lanes of the pop.
-      .retire_req       (n_retire_req[0]),
-      .retire_ack       (rob_retire_ack_o),
-      .retire_req_next  (n_retire_req[1]),
-      .retire_ack_next  (rob_retire_ack_next_o),
-
-      .head_valid       (rob_head_valid_o),
-      .head_ready       (rob_head_ready_o),
+      .retire_req       (n_retire_req),
+      .retire_ack       (rob_ack),
+      .head_valid       (rob_valid),
+      .head_ready       (rob_ready),
       .head_replay      (rob_head_replay),
       .head_complete    (rob_head_complete),
-      .head_exc         (rob_head_exc_o),
-      .head_closed      (rob_head_closed_o),
+      .head_exc         (rob_exc),
+      .head_closed      (rob_head_closed),
       .head_index       (rob_head_index_n),
       .head_gen         (rob_head_gen_n),
       .head_tag         (rob_head_tag_n),
-      .head_pc          (rob_head_pc_o),
+      .head_pc          (rob_pc),
       .head_num_uops    (rob_head_numuops_n),
       .head_done_mask   (rob_head_done_mask),
       .head_done_cnt    (rob_head_donecnt_n),
-
-      .head1_valid      (rob_head1_valid_o),
-      .head1_ready      (rob_head1_ready_o),
-      .head1_replay     (rob_head1_replay),
-      .head1_complete   (rob_head1_complete),
-      .head1_exc        (rob_head1_exc_o),
-      .head1_closed     (rob_head1_closed),
-      .head1_index      (rob_head1_index_n),
-      .head1_gen        (rob_head1_gen_n),
-      .head1_tag        (rob_head1_tag_n),
-      .head1_pc         (rob_head1_pc_o),
-      .head1_num_uops   (rob_head1_numuops_n),
-      .head1_done_mask  (rob_head1_done_mask),
-      .head1_done_cnt   (rob_head1_donecnt_n),
 
       .flush_valid      (rob_flush),
 
@@ -844,74 +699,11 @@ module mosaic_retire_tb (
   );
 
 
-  logic                     ren_alloc_accepted;
-  logic                     ren_alloc_exhausted;
-  logic                     ren_alloc_squashed;
-  logic                     ren_alloc_is_x0;
-  logic                     ren_alloc_new_valid;
-  logic [TB_RET_TAG_W-1:0]     ren_alloc_new_tag;
-  logic [TB_RET_GEN_W-1:0]     ren_alloc_new_gen;
-  logic                     ren_alloc_old_valid;
-  logic [TB_RET_TAG_W-1:0]     ren_alloc_old_tag;
-  logic [TB_RET_GEN_W-1:0]     ren_alloc_old_gen;
-  logic                     ren_rs1_is_x0;
-  logic                     ren_rs2_is_x0;
-  logic [TB_RET_TAG_W-1:0]     ren_rs1_tag;
-  logic [TB_RET_TAG_W-1:0]     ren_rs2_tag;
-  logic [TB_RET_GEN_W-1:0]     ren_rs1_gen;
-  logic [TB_RET_GEN_W-1:0]     ren_rs2_gen;
-  logic                     ren_wb_accepted;
-  logic                     ren_wb_stale;
-  logic                     ren_wb_duplicate;
-  logic                     ren_free_accepted;
-  logic                     ren_free_stale;
-  logic                     ren_free_double;
-  logic                     ren_commit_x0_dropped;
-  logic                     ren_commit2_x0_dropped;
-  logic                     ren_squash_accepted;
-  logic                     ren_squash_underflow;
-  logic                     ren_journal_overflow;
-  logic [TB_RET_TAG_W:0]     ren_free_count;
-  assign o_rename_free_o = {{(32-(TB_RET_TAG_W+1)) {1'b0}}, ren_free_count};
-  logic [TB_RET_PRF-1:0]       ren_free_mask;
-  logic [TB_RET_PRF-1:0]       ren_gen_valid;
-  logic [TB_RET_PRF-1:0]       ren_wb_done;
-  logic [TB_RET_PRF*TB_RET_GEN_W-1:0] ren_tag_gen;
+  logic [TB_RET_TAG_W:0] ren_free_count;
+  assign o_rename_free_o = 32'(ren_free_count);
   logic [TB_RET_ARCH*(TB_RET_TAG_W+TB_RET_GEN_W)-1:0] ren_spec_map;
   logic [TB_RET_ARCH*(TB_RET_TAG_W+TB_RET_GEN_W)-1:0] ren_cmt_map;
-  // I-014 added a second allocation lane and a second source-read pair. This
-  // card tests retirement, so lane 1's allocation is tied inactive
-  // (`alloc2_req`/`rs3_addr`/`rs4_addr` = 0), which is exactly the single-width
-  // machine: every lane-1 output is then a refusal/idle and the committed map
-  // behaves as it did before. The outputs are still connected, because an
-  // omitted pin is a build error here (Verilator PINMISSING under -Wall) and
-  // because leaving an input unconnected would let it float.
-  logic                       ren_alloc2_accepted;
-  logic                       ren_alloc2_exhausted;
-  logic                       ren_alloc2_squashed;
-  logic                       ren_alloc2_is_x0;
-  logic                       ren_alloc2_new_valid;
-  logic [TB_RET_TAG_W-1:0]    ren_alloc2_new_tag;
-  logic [TB_RET_GEN_W-1:0]    ren_alloc2_new_gen;
-  logic                       ren_alloc2_old_valid;
-  logic [TB_RET_TAG_W-1:0]    ren_alloc2_old_tag;
-  logic [TB_RET_GEN_W-1:0]    ren_alloc2_old_gen;
-  logic                       ren_rs1_ready;
-  logic                       ren_rs2_ready;
-  logic                       ren_rs3_is_x0;
-  logic                       ren_rs4_is_x0;
-  logic                       ren_rs3_ready;
-  logic                       ren_rs4_ready;
-  logic                       ren_rs3_bypass;
-  logic                       ren_rs4_bypass;
-  logic [TB_RET_TAG_W-1:0]    ren_rs3_tag;
-  logic [TB_RET_TAG_W-1:0]    ren_rs4_tag;
-  logic [TB_RET_GEN_W-1:0]    ren_rs3_gen;
-  logic [TB_RET_GEN_W-1:0]    ren_rs4_gen;
-  // The undo-window depth's width is $clog2(entries+1) by the module's own rule;
-  // derived here from the same generated geometry rather than hardcoded.
-  localparam int unsigned TB_RET_JLEN_W = $clog2(TB_RET_ROB + 1);
-  logic [TB_RET_JLEN_W-1:0]   ren_j_len;
+  logic [TB_RET_ARCH*(TB_RET_TAG_W+TB_RET_GEN_W)-1:0] ren_cmt_map_fp;
 
   // The per-register slices the packing below reads, declared here because
   // SystemVerilog requires a declaration before use and a generate block cannot
@@ -921,128 +713,31 @@ module mosaic_retire_tb (
   logic [TB_RET_ARCH-1:0][TB_RET_GEN_W-1:0] map_gen;
   logic [TB_RET_ARCH-1:0][TB_RET_TAG_W-1:0] map_stag;
   logic [TB_RET_ARCH-1:0][TB_RET_GEN_W-1:0] map_sgen;
-  mosaic_rename u_ren (
 /* verilator lint_off PINCONNECTEMPTY */
-      .clk               (clk),
-      .rst               (rst),
-
-      // Allocation, writeback and free are idle: this card tests retirement, and
-      // an allocation moving the free set would make the committed map's free
-      // count move for a reason that has nothing to do with retiring.
-      .alloc_req         (1'b0),
-      .alloc_rd          (5'd0),
-      .alloc_accepted    (ren_alloc_accepted),
-      .alloc_exhausted   (ren_alloc_exhausted),
-      .alloc_squashed    (ren_alloc_squashed),
-      .alloc_is_x0       (ren_alloc_is_x0),
-      .alloc_new_valid   (ren_alloc_new_valid),
-      .alloc_new_tag     (ren_alloc_new_tag),
-      .alloc_new_gen     (ren_alloc_new_gen),
-      .alloc_old_valid   (ren_alloc_old_valid),
-      .alloc_old_tag     (ren_alloc_old_tag),
-      .alloc_old_gen     (ren_alloc_old_gen),
-
-      // Lane 1 of the allocation group is inactive, so every `alloc2_*` output
-      // is the module's refusal/idle answer and the group is single-width.
-      .alloc2_req        (1'b0),
-      .alloc2_rd         (5'd0),
-      .alloc2_accepted   (ren_alloc2_accepted),
-      .alloc2_exhausted  (ren_alloc2_exhausted),
-      .alloc2_squashed   (ren_alloc2_squashed),
-      .alloc2_is_x0      (ren_alloc2_is_x0),
-      .alloc2_new_valid  (ren_alloc2_new_valid),
-      .alloc2_new_tag    (ren_alloc2_new_tag),
-      .alloc2_new_gen    (ren_alloc2_new_gen),
-      .alloc2_old_valid  (ren_alloc2_old_valid),
-      .alloc2_old_tag    (ren_alloc2_old_tag),
-      .alloc2_old_gen    (ren_alloc2_old_gen),
-      // Optional bank preference (I-032) off: this card tests retirement, and the
-      // bias changes only which legal free tag an allocation takes.
-      .alloc_bias_en     (1'b0),
-      .alloc_bias_bank   (mosaic_cfg_pkg::MOSAIC_PRF_BANK_W'(0)),
-
-      .rs1_addr          (5'd0),
-      .rs2_addr          (5'd0),
-      .rs1_is_x0         (ren_rs1_is_x0),
-      .rs2_is_x0         (ren_rs2_is_x0),
-      .rs1_ready         (ren_rs1_ready),
-      .rs2_ready         (ren_rs2_ready),
-      .rs1_tag           (ren_rs1_tag),
-      .rs2_tag           (ren_rs2_tag),
-      .rs1_gen           (ren_rs1_gen),
-      .rs2_gen           (ren_rs2_gen),
-      // The second source-read pair is addressed at x0 for the same reason: no
-      // read, no bypass, no readiness dependency to model in this card.
-      .rs3_addr          (5'd0),
-      .rs4_addr          (5'd0),
-      .rs3_is_x0         (ren_rs3_is_x0),
-      .rs4_is_x0         (ren_rs4_is_x0),
-      .rs3_ready         (ren_rs3_ready),
-      .rs4_ready         (ren_rs4_ready),
-      .rs3_bypass        (ren_rs3_bypass),
-      .rs4_bypass        (ren_rs4_bypass),
-      .rs3_tag           (ren_rs3_tag),
-      .rs4_tag           (ren_rs4_tag),
-      .rs3_gen           (ren_rs3_gen),
-      .rs4_gen           (ren_rs4_gen),
-
-      .wb_valid          (1'b0),
-      .wb_tag            ('0),
-      .wb_gen            ('0),
-      .wb_accepted       (ren_wb_accepted),
-      .wb_stale          (ren_wb_stale),
-      .wb_duplicate      (ren_wb_duplicate),
-
-      .free_valid        (1'b0),
-      .free_tag          ('0),
-      .free_gen          ('0),
-      .free_accepted     (ren_free_accepted),
-      .free_stale        (ren_free_stale),
-      .free_double       (ren_free_double),
-
-      // The two commit lanes, straight from the retire unit and in lane order.
-      // All four lane-1 fields are sliced at LANE_W: the driver words are
-      // 32-bit-per-lane vectors, so bit 1 is lane 1's valid while bit 32 is
-      // lane 0's rd[1]. Reading valid/rd/tag/gen through mixed strides commits
-      // lane 0 under lane 1's name on every two-wide retire.
-      .commit_valid      (commit_valid_o[0]),
-      .commit_rd         (commit_rd_o[TB_RET_RD_W-1:0]),
-      .commit_tag        (commit_tag_lane0),
-      .commit_gen        (commit_gen_lane0),
-      .commit_accepted   (commit_accepted_o),
-      .commit_x0_dropped (ren_commit_x0_dropped),
-      .commit2_valid     (commit_valid_o[LANE_W]),
-      .commit2_rd        (commit_rd_o[LANE_W +: TB_RET_RD_W]),
-      .commit2_tag       (commit_tag_lane1),
-      .commit2_gen       (commit_gen_lane1),
-      .commit2_accepted  (commit2_accepted_o),
-      .commit2_x0_dropped(ren_commit2_x0_dropped),
-
-      // Recovery is I-018's card, so `squash` is tied low here. That is what
-      // makes "retire never disturbs the speculative map" checkable at all.
-      .ckpt_valid        (1'b0),
-      .squash            (1'b0),
-      .squash_accepted   (ren_squash_accepted),
-      .squash_underflow  (ren_squash_underflow),
-      .journal_overflow  (ren_journal_overflow),
-
-      .free_count        (ren_free_count),
-
-      .dbg_free_mask     (ren_free_mask),
-      .dbg_gen_valid     (ren_gen_valid),
-      .dbg_wb_done       (ren_wb_done),
-      .dbg_tag_gen       (ren_tag_gen),
-      .dbg_spec_map      (ren_spec_map),
-      .dbg_cmt_map       (ren_cmt_map),
-      .dbg_spec_map_fp   (),
-      .dbg_cmt_map_fp    (),
-      .dbg_j_len         (ren_j_len),
-      // Boundary reports the I-018 integration added after this wrapper was
-      // written: tied off here because this card never squashes the rename
-      // unit (its recovery ports above are tied inactive), so both are the
-      // module's idle answers and the committed map behaves as before.
-      .squash_not_committed (),
-      .ckpt_committed       ()
+  mosaic_rename #(.LANES(1), .COMMIT_LANES(TB_RET_WIDTH)) u_ren (
+      .clk(clk), .rst(rst),
+      .alloc_req('{1'b0}), .alloc_rd('{5'd0}), .alloc_is_fp('{1'b0}),
+      .alloc_accepted(), .alloc_exhausted(), .alloc_squashed(), .alloc_is_x0(),
+      .alloc_new_valid(), .alloc_new_tag(), .alloc_new_gen(),
+      .alloc_old_valid(), .alloc_old_tag(), .alloc_old_gen(),
+      .alloc_bias_en(1'b0), .alloc_bias_bank('0),
+      .rs_addr('{default:'0}), .rs_is_fp('{default:1'b0}),
+      .rs_is_x0(), .rs_ready(), .rs_bypass(), .rs_tag(), .rs_gen(),
+      .wb_valid(1'b0), .wb_tag('0), .wb_gen('0),
+      .wb_accepted(), .wb_stale(), .wb_duplicate(),
+      .free_valid(1'b0), .free_tag('0), .free_gen('0),
+      .free_accepted(), .free_stale(), .free_double(),
+      .commit_valid(n_commit_valid), .commit_rd(n_commit_rd),
+      .commit_is_fp(n_commit_is_fp), .commit_tag(n_commit_tag),
+      .commit_gen(n_commit_gen), .commit_accepted(commit_accepted_o),
+      .commit_x0_dropped(),
+      .ckpt_valid(1'b0), .squash(1'b0), .flush_restore(1'b0),
+      .squash_accepted(), .squash_underflow(), .squash_not_committed(),
+      .ckpt_committed(), .journal_overflow(),
+      .free_count(ren_free_count), .journal_free_count(),
+      .dbg_free_mask(), .dbg_gen_valid(), .dbg_wb_done(), .dbg_tag_gen(),
+      .dbg_spec_map(ren_spec_map), .dbg_cmt_map(ren_cmt_map),
+      .dbg_spec_map_fp(), .dbg_cmt_map_fp(ren_cmt_map_fp), .dbg_j_len()
   );
 
 
@@ -1073,6 +768,10 @@ module mosaic_retire_tb (
           {{(LANE_W-TB_RET_TAG_W) {1'b0}}, map_stag[a]};
       assign o_spec_gen_o[a*LANE_W +: LANE_W] =
           {{(LANE_W-TB_RET_GEN_W) {1'b0}}, map_sgen[a]};
+      assign o_cmt_tag_fp_o[a*LANE_W +: LANE_W] =
+          32'(ren_cmt_map_fp[a*MAP_W +: TB_RET_TAG_W]);
+      assign o_cmt_gen_fp_o[a*LANE_W +: LANE_W] =
+          32'(ren_cmt_map_fp[a*MAP_W + MAP_W-1 -: TB_RET_GEN_W]);
     end
   endgenerate
 

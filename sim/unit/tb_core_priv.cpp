@@ -1393,10 +1393,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
   return static_cast<uint64_t>(wide[lane * 2]) |
          (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
 }
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // The program
@@ -1853,10 +1849,10 @@ class Harness {
     const uint32_t got_mask = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
     for (uint32_t lane = 0; lane < g_retire_width_ && lane < 32; lane++) {
       if ((got_mask & (1u << lane)) == 0) continue;
-      if (PackedLane(dut_->ev_trap_o, lane, 1) != 0) continue;
+      if (mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0) continue;
       retires_++;
       if (Debug()) {
-        const bool st = PackedLane(dut_->ev_store_o, lane, 1) != 0;
+        const bool st = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
         std::printf("    [ret] cycle=%llu pc=%s%s%s\n",
                     static_cast<unsigned long long>(cycles_),
                     U64(PayloadLane(dut_->ev_pc_o, lane)).c_str(),

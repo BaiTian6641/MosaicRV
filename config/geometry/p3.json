@@ -46,6 +46,7 @@
   "vector": {
     "vlen": 128,
     "elen": 64,
+    "lanes": 8,
     "vrf_banks": 32,
     "vrf_bank_bytes": 16,
     "lane_groups_small": 2,

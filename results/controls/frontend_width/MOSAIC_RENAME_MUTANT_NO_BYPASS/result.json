@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
-  "case": "perf.equal_resource_compare",
+  "case": "retire.width_and_order",
   "verdict": "FAIL",
-  "detail": "contract violated: baseline on stream: the machine stopped on an instruction it refuses (unsupported=1 illegal=1)",
+  "detail": "contract violated: cycle 4454: the retirement stream follows the program-order model: event 42 value: at 0x00000000800000b8 x5: expected 0x0000000080002000, got 0x000000007fffff50",
   "seed": 1,
   "max_cycles": 4000000,
-  "checks": 0,
-  "failures": 0,
+  "checks": 4679,
+  "failures": 2,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T05:31:57Z",
-  "first_mismatch": "baseline on stream: the machine stopped on an instruction it refuses (unsupported=1 illegal=1): expected the equal-resource comparison, got contract violated"
+  "timestamp": "2026-10-04T03:56:57Z",
+  "first_mismatch": "cycle 4454: the retirement stream follows the program-order model: event 42 value: at 0x00000000800000b8 x5: expected 0x0000000080002000, got 0x000000007fffff50: expected the retirement path holds, got contract violated",
+  "failed_checks": ["the retirement stream follows the program-order model: event 42 value -- at 0x00000000800000b8 x5: expected 0x0000000080002000, got 0x000000007fffff50", "no contract violation"]
 }

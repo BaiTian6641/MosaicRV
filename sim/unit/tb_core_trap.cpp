@@ -508,10 +508,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 }
 inline uint64_t PayloadLane(uint64_t value, uint32_t /*lane*/) { return value; }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // The harness: one run against the DUT
@@ -793,12 +789,12 @@ class Harness {
     const uint32_t got_mask = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((got_mask & (1u << lane)) == 0) continue;
-      const bool is_trap = PackedLane(dut_->ev_trap_o, lane, 1) != 0;
+      const bool is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
       Retire r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
-      r.reg_we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
+      r.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
       r.is_trap = is_trap;
       if (is_trap) {
         if (std::getenv("TRAP_DEBUG") != nullptr) {

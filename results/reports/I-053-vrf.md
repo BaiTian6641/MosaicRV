@@ -301,3 +301,28 @@ No existing file was modified. `tests/unit/registry.json` and
   design).
 * **No timing, area, synthesis or Fmax claim.** The controller's arbitration is
   written for clarity, not for a critical path.
+
+## 2026-10-03 — accepted-request counter correction
+
+The read/write grant deltas were initialized to zero but never incremented at
+successful arbitration. The old C++ shadow repeated that omission, so its
+matching zero counters were not independent evidence.
+
+The consumer now accounts accepted logical requests from actual pre-edge grant
+masks, independently of the arbitration shadow. Against the old RTL it fails
+at cycle 54: eight accepted writes, counter zero. Shipping RTL now increments
+once per granted slot, including shared-row read consumers; rejected, inactive
+and hazard-blocked slots do not count.
+
+Parent clean p2 case PASS: 3806 per-cycle comparisons, 3846 cycles, 11 reporter
+checks. Separate restored-defect controls have different binaries and exit 1:
+read freeze fails at cycle 70, expected two accepted reads versus zero; write
+freeze fails at cycle 54, expected eight accepted writes versus zero.
+`run_vrf_grant_controls.py --profile p2` retains actual build commands, hashes,
+exit codes and result JSON in `results/controls/vrf_grants/p2/`.
+Before JSON is retained in `results/replays/vrf_grant_counters/before.json`.
+
+The vector DIEL observer continues to sample actual consuming-edge handshakes,
+not infer transfers from these cumulative counters. Its p2 and p3 shipping cases
+PASS after this correction. This closes the counter defect, not the physical
+lane-count/configuration or full RVV reference gates.

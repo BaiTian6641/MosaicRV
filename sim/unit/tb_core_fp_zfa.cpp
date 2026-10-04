@@ -750,10 +750,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
          (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
 }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  if (width >= 64) return packed;
-  return (packed >> (lane * width)) & ((1ull << width) - 1ull);
-}
 
 template <typename Wide>
 uint64_t WideBits(const Wide& wide, unsigned lsb, unsigned width) {
@@ -1134,16 +1130,15 @@ class Driver {
       if ((mask & (1u << lane)) == 0) continue;
       mosaic::RetireEvent event;
       event.hart = 0;
-      event.seq = PackedLane(static_cast<uint64_t>(dut_->ev_seq_o), lane, g_.seq_w);
+      event.seq = mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w);
       event.pc = PayloadLane(dut_->ev_pc_o, lane);
       event.insn_len = static_cast<uint8_t>(
-          PackedLane(static_cast<uint64_t>(dut_->ev_len_o), lane, 3));
-      event.has_rd = PackedLane(static_cast<uint64_t>(dut_->ev_reg_we_o), lane, 1) != 0;
-      event.rd = static_cast<uint8_t>(PackedLane(static_cast<uint64_t>(dut_->ev_rd_o),
-                                                 lane, 5));
+          mosaic::PackedField(dut_->ev_len_o, lane, 3));
+      event.has_rd = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+      event.rd = static_cast<uint8_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
       event.rd_value = PayloadLane(dut_->ev_value_o, lane);
-      event.is_trap = PackedLane(static_cast<uint64_t>(dut_->ev_trap_o), lane, 1) != 0;
-      event.is_store = PackedLane(static_cast<uint64_t>(dut_->ev_store_o), lane, 1) != 0;
+      event.is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
+      event.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
       retires_.Record(event);
     }
 
@@ -1190,7 +1185,7 @@ class Driver {
 
   std::string Diagnose() const {
     return "ROB head pc=" + U64(dut_->o_dbg_head_pc_o) +
-           " head_rd=r" + Dec(dut_->o_dbg_desc_rd0_o) +
+           " head_rd=r" + Dec(dut_->o_dbg_desc_rd_o[0]) +
            " retired=" + Dec(dut_->o_commit_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " inserted=" + Dec(dut_->o_dbg_ins_ctr_o) +

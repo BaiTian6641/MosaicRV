@@ -177,16 +177,15 @@ def render_sv_package(bundle: config_check.Bundle, advertised) -> str:
     add("  localparam int unsigned MOSAIC_MULDIV_UNITS    = %d;" % geometry["fabric"]["mul_div_units"])
     add("  localparam int unsigned MOSAIC_RESULT_FIFO     = %d;" % geometry["fabric"]["result_fifo_per_cluster"])
     add("  localparam int unsigned MOSAIC_REMOTE_LATENCY  = %d;" % geometry["fabric"]["remote_link_latency"])
-    # S-3. FP and vector unit counts. An absent key means the one unit the machine
-    # has always instantiated, so the generated constant for every existing
-    # geometry is 1. The RTL consumes the constant: mosaic_core.sv instantiates
-    # exactly one FP unit and one vector engine and refuses any other value at
-    # elaboration, and the schema/`config_check` accept only 1, so a geometry
-    # cannot declare a count the machine does not implement.
+    # Independent scalar FP and E-by-L vector executor pools.
     add("  localparam int unsigned MOSAIC_FP_UNITS        = %d;"
         % geometry["fabric"].get("fp_units", 1))
     add("  localparam int unsigned MOSAIC_VEC_UNITS       = %d;"
         % geometry["fabric"].get("vec_units", 1))
+    add("  localparam int unsigned MOSAIC_VEC_LANES       = %d;"
+        % (geometry.get("vector") or {}).get("lanes", 1))
+    add("  localparam int unsigned MOSAIC_VEC_VLEN        = %d;"
+        % (geometry.get("vector") or {}).get("vlen", 128))
     add("")
     add("  // LSU")
     add("  localparam int unsigned MOSAIC_LSU_UNITS  = %d;" % geometry["lsu"]["units"])
@@ -710,11 +709,18 @@ COUNT_OVERFLOW_BIT = 13
 MSTATUS_HYPERVISOR_BITS = (1 << 38) | (1 << 39)
 # The delegation bits the hypervisor extension adds. Guest-page faults may be
 # delegated from M to HS under medeleg (src/hypervisor.tex L2703-L2705), so
-# medeleg bits 20/21/23 become writable with H. The VS-level interrupts
-# (VSSIP/VSTIP/VSEIP, causes 2/6/10) may be delegated from HS to VS under
-# hideleg, and from M to HS under mideleg, so mideleg bits 2/6/10 become
-# writable with H (L3040-L3044).
+# medeleg bits 20/21/23 become writable with H.
 HYPERVISOR_MEDELEG_BITS = (1 << 20) | (1 << 21) | (1 << 23)
+# The VS-level interrupt bits run the other way. With H, mideleg bits 2/6/10
+# (VSSIP/VSTIP/VSEIP) are read-only one, not writable: "When the hypervisor
+# extension is implemented, bits 10, 6, and 2 of mideleg (corresponding to the
+# standard VS-level interrupts) are each read-only one ... VS-level interrupts
+# and guest external interrupts are always delegated past M-mode to HS-mode"
+# (src/hypervisor.tex L2263-L2271). A read-only-one bit is one in the reset
+# value and absent from the write mask, so the read view, the reset and the
+# write canonicalisation agree in a single build; the profiles without H keep
+# the bits read-only zero (not one), which is why this is a reset derivation
+# and not a table edit. Keyed on the same H signal as the rest.
 HYPERVISOR_MIDELEG_BITS = (1 << 2) | (1 << 6) | (1 << 10)
 
 
@@ -788,9 +794,24 @@ def derived_writable_bits(csr, less_privileged: bool, translation: bool,
         extra |= MSTATUS_HYPERVISOR_BITS
     if name == "medeleg" and hypervisor:
         extra |= HYPERVISOR_MEDELEG_BITS
-    if name == "mideleg" and hypervisor:
-        extra |= HYPERVISOR_MIDELEG_BITS
     return extra
+
+
+def derived_reset_bits(csr, hypervisor: bool = False) -> int:
+    """Bits a profile's own capabilities force set in a CSR's reset value.
+
+    The mirror of ``derived_writable_bits`` for a read-only-one field. The
+    tables are shared by every profile, so a bit whose value depends on the
+    profile cannot live in the table alone: with H, mideleg bits 2/6/10 are
+    read-only one (src/hypervisor.tex L2263-L2271), while without H the same
+    shared row must keep them read-only zero. Emitting them in the reset value
+    and keeping them out of the write mask is what makes the read view, the
+    reset and the write path agree from one build; the derivation reads the
+    profile's own H CSR table, the same signal ``has_hypervisor`` uses.
+    """
+    if csr["name"] == "mideleg" and hypervisor:
+        return HYPERVISOR_MIDELEG_BITS
+    return 0
 
 
 def effective_csr_wmask(csr, less_privileged: bool, ialign: int,
@@ -823,6 +844,19 @@ def effective_csr_wmask(csr, less_privileged: bool, ialign: int,
     return wmask & ~narrowed
 
 
+def effective_csr_reset(csr, misa_reset: int, hypervisor: bool = False) -> int:
+    """The reset value a profile actually gets for one CSR.
+
+    misa is derived from the advertised capability list, and a read-only-one
+    field a profile's own capabilities force (``derived_reset_bits``) is ORed
+    into the table's value. Both derivations are keyed on the profile, so the
+    emitted reset cannot disagree with the emitted write mask: a bit that is
+    read-only one here is absent from ``effective_csr_wmask``.
+    """
+    reset = misa_reset if csr["name"] == "misa" else csr["reset"]
+    return reset | derived_reset_bits(csr, hypervisor)
+
+
 def render_sv_csr_package(bundle: config_check.Bundle) -> str:
     """Emit the CSR implementation table as a synthesisable package.
 
@@ -846,6 +880,13 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
     TVM/TW/TSR to name, so those bits collapse to "the only legal value is 0".
     That is applied by ``effective_csr_wmask``, from the profile's own privilege
     list, rather than being written into the RTL as a second opinion.
+
+    The mirror rule is ``effective_csr_reset``: a bit a profile's own
+    capabilities force to a read-only value -- mideleg bits 2/6/10 are read-only
+    one with H (src/hypervisor.tex L2263-L2271) -- is set in the emitted reset
+    and kept out of the emitted write mask, so the read view, the reset and the
+    write canonicalisation agree from one build and the RTL carries no copy of
+    the value.
 
     Three further constants are emitted per register and they are the ones the
     access check reads:
@@ -1013,7 +1054,7 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
         for mode in csr["modes"]:
             modes_mask |= {"U": 1 << 0, "S": 1 << 1, "H": 1 << 2, "M": 1 << 3}[mode]
         add("  // ---------------------------------------------------------------- %s" % csr["name"])
-        reset_value = misa_reset if csr["name"] == "misa" else csr["reset"]
+        reset_value = effective_csr_reset(csr, misa_reset, hypervisor)
         add("  // 0x%03X, %d-bit, access %s, %s, reset 0x%X, modes %s"
             % (csr["address"], width, access, csr["behavior"], reset_value,
                "/".join(sorted(csr["modes"]))))
@@ -1097,8 +1138,9 @@ def render_csr_header(bundle: config_check.Bundle) -> str:
         write_legal = access != "ro"
         wmask = effective_csr_wmask(csr, less_privileged, ialign, translation,
                                     count_overflow, hypervisor)
+        reset = effective_csr_reset(csr, csr["reset"], hypervisor)
         add('  { "%s", "%s", 0x%03x, UINT64_C(0x%016x), UINT64_C(0x%016x), %d, %d, %d },'
-            % (csr["name"], csr["role"], csr["address"], csr["reset"], wmask,
+            % (csr["name"], csr["role"], csr["address"], reset, wmask,
                1 if write_legal else 0, csr["min_priv_r"], csr["min_priv_w"]))
     add("};")
     add("")
@@ -1246,6 +1288,25 @@ def render_platform_header(bundle: config_check.Bundle) -> str:
     add("")
     add("#define MOSAIC_PROFILE_NAME \"%s\"" % bundle.name)
     add("#define MOSAIC_RESET_VECTOR UINT64_C(0x%x)" % bundle.profile["reset"]["reset_vector"])
+    add("")
+    add("// ---- core sizing inputs (host reference models) ----")
+    for name, value in (
+        ("XLEN", bundle.profile["xlen"]),
+        ("RENAME_WIDTH", bundle.geometry["rename"]["rename_width"]),
+        ("DISPATCH_WIDTH", bundle.geometry["rename"]["dispatch_width"]),
+        ("IQ_ENTRIES", bundle.geometry["fabric"]["iq_entries_per_cluster"]),
+        ("ALU_PER_CLUSTER", bundle.geometry["fabric"]["alu_per_cluster"]),
+        ("MULDIV_UNITS", bundle.geometry["fabric"]["mul_div_units"]),
+        ("LSU_UNITS", bundle.geometry["lsu"]["units"]),
+        ("VEC_UNITS", bundle.geometry["fabric"].get("vec_units", 1)),
+        ("VEC_LANES", (bundle.geometry.get("vector") or {}).get("lanes", 1)),
+        ("ROB_ENTRIES", bundle.geometry["rob"]["entries"]),
+        ("RETIRE_WIDTH", bundle.geometry["rob"].get(
+            "commit_width", bundle.geometry["rename"]["dispatch_width"])),
+        ("MAX_UOPS_PER_MACRO", bundle.geometry["rob"]["max_uops_per_macro"]),
+        ("INT_PRF_ENTRIES", bundle.geometry["int_prf"]["entries"]),
+    ):
+        add("#define MOSAIC_CFG_%s %d" % (name, value))
     add("")
     add("// ---- instruction-address alignment (profile property) ----")
     add("// Derived from whether the profile claims C; the CSR write masks of the")

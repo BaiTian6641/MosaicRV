@@ -354,3 +354,12 @@ This package's files are `rtl/core/mosaic_vec_chain.sv` (new),
   PASS as an unregistered exclusion); that state has since been reverted and the
   gate is green again, which is why the line above reads as it does. I-058 owns
   none of the files involved and its own case is PASS throughout.
+
+## Concurrent producer width (2026-10-04)
+
+`S-3-vector-resources.md` records the Core multi-producer cutover.
+Official clean `rvv.packet_width` passes 29 checks with four producers;
+the stale-generation mutation fails at an architectural forwarded-byte error
+with a different binary. Physical pool/Core geometry has independent byte,
+identity and cancellation proof across all 16 legal engine/lane pairs.
+Full vector/reference and cross-macro acceptance remain separate requirements.

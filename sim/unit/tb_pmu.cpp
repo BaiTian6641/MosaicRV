@@ -450,12 +450,6 @@ template <typename Wide>
 uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
   return uint64_t(wide[lane * 2]) | (uint64_t(wide[lane * 2 + 1]) << 32);
 }
-uint64_t ScalarField(uint64_t value, uint32_t lane, uint32_t width) {
-  if (width == 0) return 0;
-  const uint64_t shift = uint64_t(lane) * width;
-  const uint64_t mask = (width >= 64) ? ~UINT64_C(0) : ((UINT64_C(1) << width) - 1);
-  return (value >> shift) & mask;
-}
 
 enum class OpClass { kAlu, kLoad, kStore, kCtrl, kSys, kOther };
 const char* ClassName(OpClass c) {
@@ -632,21 +626,21 @@ class Runner {
 
   void Observe() {
     const uint32_t valid = uint32_t(dut_->ev_valid_o);
-    const uint32_t retire_width = 2;
+    const uint32_t retire_width = dut_->o_geom_retire_width_o;
     for (uint32_t lane = 0; lane < retire_width; lane++) {
       if ((valid & (1u << lane)) == 0) continue;
       RetireRec r;
-      r.seq = ScalarField(dut_->ev_seq_o, lane, uint32_t(dut_->o_geom_seq_w_o));
+      r.seq = mosaic::PackedField(dut_->ev_seq_o, lane, uint32_t(dut_->o_geom_seq_w_o));
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
-      r.insn = ScalarField(dut_->ev_insn_o, lane, 32);
-      r.len = ScalarField(dut_->ev_len_o, lane, 3);
-      r.reg_we = ScalarField(dut_->ev_reg_we_o, lane, 1);
-      r.rd = ScalarField(dut_->ev_rd_o, lane, 5);
+      r.insn = mosaic::PackedField(dut_->ev_insn_o, lane, 32);
+      r.len = mosaic::PackedField(dut_->ev_len_o, lane, 3);
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1);
+      r.rd = mosaic::PackedField(dut_->ev_rd_o, lane, 5);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.csr_we = ScalarField(dut_->ev_csr_we_o, lane, 1);
-      r.csr_addr = ScalarField(dut_->ev_csr_addr_o, lane, 12);
+      r.csr_we = mosaic::PackedField(dut_->ev_csr_we_o, lane, 1);
+      r.csr_addr = mosaic::PackedField(dut_->ev_csr_addr_o, lane, 12);
       r.csr_value = PayloadLane(dut_->ev_csr_value_o, lane);
-      r.trap = ScalarField(dut_->ev_trap_o, lane, 1);
+      r.trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1);
       retires_.push_back(r);
       if (!snap_.taken && r.pc == park_pc_) Capture();
     }

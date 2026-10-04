@@ -52,10 +52,10 @@
 //     deadlocks with the front end held off forever. That was a real defect here,
 //     caught by this case's self-modifying-code phase.
 //
-// R5  **Disabled means absent.** With `en_i` low the module is a wire: request,
-//     response, and identity pass straight through with no added state. A profile
-//     or a run with the cache off therefore has the exact timing it had before
-//     this module existed.
+// R5  **Mode belongs to the accepted request.** Disabled accesses bypass the
+//     cache unchanged; live owners retain their cache/bypass selection, identity
+//     and response until consumed. Changing en_i cannot reroute an old response.
+//     Only ordinary cache loads overlap; stores and bypasses drain the owners.
 // ============================================================================
 
 `default_nettype none
@@ -80,6 +80,8 @@ module mosaic_l1_cache_path #(
   parameter int  CPU_DATA_WIDTH = 64,
   parameter int  ID_W         = 1,
   parameter int  EPOCH_W      = 1,
+  parameter int  MAX_OUTSTANDING = 1,
+  localparam int OWNER_W      = (MAX_OUTSTANDING > 1) ? $clog2(MAX_OUTSTANDING) : 1,
   localparam int INDEX_BITS   = $clog2(SETS),
   localparam int WAY_BITS     = (WAYS > 1) ? $clog2(WAYS) : 1
 ) (
@@ -126,6 +128,7 @@ module mosaic_l1_cache_path #(
   input  logic                          mem_req_ready_i,
   output mosaic_uop_pkg::mem_req_t      mem_req_o,
   output logic [ID_W-1:0]               mem_req_id_o,
+  output logic                          mem_req_cpu_o,
   output logic [EPOCH_W-1:0]            mem_req_epoch_o,
   input  logic                          mem_rsp_valid_i,
   output logic                          mem_rsp_ready_o,
@@ -202,26 +205,58 @@ module mosaic_l1_cache_path #(
   localparam int LINE_BITS = LINE_BYTES * 8;
 
   // --------------------------------------------------------------- storage
-  typedef enum logic [2:0] {
-    S_IDLE  = 3'd0,
-    S_CWAIT = 3'd1,   // a cache transaction is in flight
-    S_BWAIT = 3'd2,   // a bypassed transaction is in flight
-    S_FLUSH = 3'd3,
-    S_CBO   = 3'd4    // a cache-block operation is offered/being performed
+  typedef enum logic [1:0] {
+    S_IDLE, S_FLUSH, S_CBO, S_INV
   } state_e;
-
   state_e state;
-  logic   flush_sent;
-  logic   flush_ack_r;
-  logic [2:0]            lat_off;
-  logic [ID_W-1:0]       lat_id;
-  logic [EPOCH_W-1:0]    lat_epoch;
-  logic                  hold_valid;
-  logic [CPU_DATA_WIDTH-1:0] hold_rdata;
-  logic                  hold_fault;
-  logic [2:0]            hold_len;
-  logic [ID_W-1:0]       hold_id;
-  logic [EPOCH_W-1:0]    hold_epoch;
+  logic flush_sent;
+  logic flush_ack_r;
+  logic flush_requested_q;
+
+  // A slot remains allocated through response backpressure. Cancellation marks
+  // it killed, never free: the old cache/ID-less-memory response owns the slot
+  // until actually absorbed. Duplicate CPU IDs are refused, even across epochs.
+  logic owner_valid_q [MAX_OUTSTANDING];
+  logic owner_killed_q [MAX_OUTSTANDING];
+  logic owner_cached_q [MAX_OUTSTANDING];
+  logic owner_enabled_q [MAX_OUTSTANDING];
+  logic owner_serial_q [MAX_OUTSTANDING];
+  logic owner_rsp_q [MAX_OUTSTANDING];
+  logic [ID_W-1:0] owner_id_q [MAX_OUTSTANDING];
+  logic [EPOCH_W-1:0] owner_epoch_q [MAX_OUTSTANDING];
+  logic [2:0] owner_off_q [MAX_OUTSTANDING];
+  logic [ADDR_WIDTH-1:0] owner_addr_q [MAX_OUTSTANDING];
+  logic [CPU_DATA_WIDTH-1:0] owner_data_q [MAX_OUTSTANDING];
+  logic owner_fault_q [MAX_OUTSTANDING];
+  logic [2:0] owner_len_q [MAX_OUTSTANDING];
+  logic owner_load_q [MAX_OUTSTANDING];
+  logic [26:0] owner_vpn_q [MAX_OUTSTANDING];
+  logic [15:0] owner_asid_q [MAX_OUTSTANDING];
+  logic [3:0] owner_perms_q [MAX_OUTSTANDING];
+  logic [63:0] owner_pc_q [MAX_OUTSTANDING];
+  logic owner_llb_q [MAX_OUTSTANDING];
+  logic owner_pf_q [MAX_OUTSTANDING];
+  logic [1:0] owner_pf_thresh_q [MAX_OUTSTANDING];
+  logic rsp_selected_q;
+  logic [OWNER_W-1:0] rsp_slot_q;
+  logic [OWNER_W-1:0] cbo_owner_q;
+  logic inv_pending_q;
+  logic [ADDR_WIDTH-1:0] inv_addr_q;
+  logic kill_c;
+  logic owners_live_c, serial_live_c, duplicate_id_c, owner_free_c;
+  logic [OWNER_W-1:0] free_slot_c;
+  logic rsp_available_c;
+  logic [OWNER_W-1:0] rsp_next_c;
+  logic cache_owner_found_c, bypass_owner_found_c;
+  logic [OWNER_W-1:0] cache_owner_c, bypass_owner_c;
+  logic admission_c, serialized_c, direct_bypass_c;
+
+  generate
+    if ((MAX_OUTSTANDING < 1) || (MAX_OUTSTANDING > (2 ** ID_W)) ||
+        (IS_FETCH && (MAX_OUTSTANDING != 1))) begin : g_bad_owners
+      mosaic_l1_cache_path_owner_contract_violation u_owners ();
+    end
+  endgenerate
   logic [31:0]           cpu_txn_r;
   logic [31:0]           mem_beat_r;
   logic [31:0]           line_txn_r;
@@ -270,6 +305,8 @@ module mosaic_l1_cache_path #(
   logic                    cache_cpu_resp_valid;
   logic [CPU_DATA_WIDTH-1:0] cache_cpu_resp_rdata;
   logic                    cache_cpu_resp_fault;
+  logic [ID_W-1:0]          cache_cpu_resp_id;
+  logic [EPOCH_W-1:0]       cache_cpu_resp_epoch;
   logic                    cache_mem_req_valid;
   logic                    cache_mem_req_we;
   logic [ADDR_WIDTH-1:0]   cache_mem_req_addr;
@@ -285,6 +322,7 @@ module mosaic_l1_cache_path #(
   logic                    bridge_mem_busy;
   mosaic_uop_pkg::mem_req_t bridge_mem_req;
   logic                    bridge_mem_resp_valid;
+  logic                    bridge_line_req_ready;
 
   // The cache's line port is the locality path's port; the locality path's
   // memory-side port is the bridge's. `loc_*` names the segment between them.
@@ -297,15 +335,18 @@ module mosaic_l1_cache_path #(
   logic [LINE_BITS-1:0]    loc_line_rsp_rdata;
   logic                    loc_line_rsp_fault;
 
-  // The context of the CPU access the cache is serving, latched when the cache
-  // (or the bypass path) accepts it. The line request a miss produces comes
-  // several cycles later, so the context cannot be read from the live request.
-  logic                    cpu_accept_c;
-  logic                    lat_is_load_q;
-  logic [26:0]             lat_vpn_q;
-  logic [15:0]             lat_asid_q;
-  logic [3:0]              lat_perms_q;
-  logic [63:0]             lat_pc_q;
+  // Match each delayed line request to its accepted owner's locality context.
+  // Coalesced load waiters share a line; the first live owner supplies the
+  // translation/permission class captured for that refill, not the newest CPU
+  // request. Writebacks and management operations never masquerade as loads.
+  logic cpu_accept_c;
+  logic line_owner_found_c;
+  logic lat_is_load_c, lat_llb_c, lat_pf_c;
+  logic [26:0] lat_vpn_c;
+  logic [15:0] lat_asid_c;
+  logic [3:0] lat_perms_c;
+  logic [63:0] lat_pc_c;
+  logic [1:0] lat_pf_thresh_c;
 
   /* verilator lint_off PINCONNECTEMPTY */
   generate
@@ -332,6 +373,7 @@ module mosaic_l1_cache_path #(
       assign cache_cpu_resp_valid = mshr_rsp_valid;
       assign cache_cpu_resp_rdata = mshr_rsp_rdata;
       assign cache_cpu_resp_fault = mshr_rsp_fault;
+      assign cache_cpu_resp_epoch = owner_epoch_q[0];
 
       assign cache_mem_req_valid  = mshr_mem_req_valid;
       assign cache_mem_req_we     = 1'b0;
@@ -385,7 +427,7 @@ module mosaic_l1_cache_path #(
         .cancel_valid   (1'b0),
         .cancel_id      ({ID_W{1'b0}}),
         .resp_valid     (mshr_rsp_valid),
-        .resp_id        (),
+        .resp_id        (cache_cpu_resp_id),
         .resp_rdata     (mshr_rsp_rdata),
         .resp_fault     (mshr_rsp_fault),
         .mem_req_valid  (mshr_mem_req_valid),
@@ -422,7 +464,9 @@ module mosaic_l1_cache_path #(
         .WAYS           (WAYS),
         .ADDR_WIDTH     (ADDR_WIDTH),
         .READ_ONLY      (1'b0),
-        .MSHR_ENTRIES   (MSHR_ENTRIES)
+        .MSHR_ENTRIES   (MSHR_ENTRIES),
+        .ID_WIDTH       (ID_W),
+        .EPOCH_WIDTH    (EPOCH_W)
       ) u_cache (
         .clk            (clk),
         .rst            (rst),
@@ -431,10 +475,14 @@ module mosaic_l1_cache_path #(
         .cpu_req_addr   (cpu_req_i.addr),
         .cpu_req_wdata  (cpu_req_i.wdata),
         .cpu_req_wmask  (cpu_req_i.wstrb),
+        .cpu_req_id_i   (cpu_req_id_i),
+        .cpu_req_epoch_i(cpu_req_epoch_i),
         .cpu_req_ready  (cache_cpu_req_ready),
         .cpu_resp_valid (cache_cpu_resp_valid),
         .cpu_resp_rdata (cache_cpu_resp_rdata),
         .cpu_resp_fault (cache_cpu_resp_fault),
+        .cpu_resp_id_o  (cache_cpu_resp_id),
+        .cpu_resp_epoch_o(cache_cpu_resp_epoch),
         .mem_req_valid  (cache_mem_req_valid),
         .mem_req_we     (cache_mem_req_we),
         .mem_req_addr   (cache_mem_req_addr),
@@ -447,8 +495,8 @@ module mosaic_l1_cache_path #(
         .flush_ready    (cache_flush_ready),
         .flush_done     (cache_flush_done),
         .flush_busy     (),
-        .inv_valid      (inv_valid_i),
-        .inv_addr       (inv_pa_i),
+        .inv_valid      (1'b0),
+        .inv_addr       ({ADDR_WIDTH{1'b0}}),
         // Zicbom/Zicboz (I-093): the cache-block operation port. A CBO is
         // offered here whether or not `en_i` is set: the cache instance is what
         // knows the arrays, and with the L1 switched off it simply never holds
@@ -483,8 +531,8 @@ module mosaic_l1_cache_path #(
   ) u_bridge (
     .clk             (clk),
     .rst             (rst),
-    .line_req_valid  (loc_line_req_valid),
-    .line_req_ready  (loc_line_req_ready),
+    .line_req_valid  (loc_line_req_valid && !bypass_offer_c && !bypass_owner_found_c),
+    .line_req_ready  (bridge_line_req_ready),
     .line_req_we     (loc_line_req_we),
     .line_req_addr   (loc_line_req_addr),
     .line_req_wdata  (loc_line_req_wdata),
@@ -498,6 +546,7 @@ module mosaic_l1_cache_path #(
     .mem_rsp         (mem_rsp_i),
     .o_busy          (bridge_mem_busy)
   );
+  assign loc_line_req_ready = bridge_line_req_ready && !bypass_offer_c && !bypass_owner_found_c;
 
   // ------------------------------------------------------------ the locality
   // The line port runs through mosaic_locality_path on *both* sides. On the
@@ -511,9 +560,9 @@ module mosaic_l1_cache_path #(
   ) u_locality (
     .clk                         (clk),
     .rst                         (rst),
-    .llb_en_i                    (loc_llb_en_i && en_i && !IS_FETCH),
-    .pf_en_i                     (loc_pf_en_i && en_i && !IS_FETCH),
-    .pf_conf_thresh_i            (loc_pf_conf_thresh_i),
+    .llb_en_i                    (lat_llb_c && !IS_FETCH),
+    .pf_en_i                     (lat_pf_c && !IS_FETCH),
+    .pf_conf_thresh_i            (lat_pf_thresh_c),
     .cache_line_req_valid        (cache_mem_req_valid),
     .cache_line_req_ready        (cache_mem_req_ready),
     .cache_line_req_we           (cache_mem_req_we),
@@ -530,11 +579,11 @@ module mosaic_l1_cache_path #(
     .bridge_line_rsp_valid       (loc_line_rsp_valid),
     .bridge_line_rsp_rdata       (loc_line_rsp_rdata),
     .bridge_line_rsp_fault       (loc_line_rsp_fault),
-    .ctx_is_load_i               (lat_is_load_q),
-    .ctx_vpn_i                   (lat_vpn_q),
-    .ctx_asid_i                  (lat_asid_q),
-    .ctx_perms_i                 (lat_perms_q),
-    .ctx_pc_i                    (lat_pc_q),
+    .ctx_is_load_i               (lat_is_load_c),
+    .ctx_vpn_i                   (lat_vpn_c),
+    .ctx_asid_i                  (lat_asid_c),
+    .ctx_perms_i                 (lat_perms_c),
+    .ctx_pc_i                    (lat_pc_c),
     .inv_store_valid_i           (loc_inv_store_valid_i),
     .inv_store_pa_i              (loc_inv_store_pa_i),
     .inv_snoop_valid_i           (loc_inv_snoop_valid_i),
@@ -565,15 +614,87 @@ module mosaic_l1_cache_path #(
     .o_pf_mem_o                  (o_loc_pf_mem)
   );
 
-  assign cache_flush_valid    = (state == S_FLUSH) && !flush_sent;
+  assign cache_flush_valid = (state == S_FLUSH) && !flush_sent;
+  assign kill_c = flush_i || loc_ctx_flush_valid_i;
+  assign cpu_accept_c = cpu_req_valid_i && cpu_req_ready_o;
 
-  // The access the cache takes this cycle. It is the same conjunction the S_IDLE
-  // branch uses -- the cache's own ready on the cacheable path, the memory
-  // service's on the bypass path -- so the context latched here is the context
-  // of the access whose line request follows.
-  assign cpu_accept_c = (state == S_IDLE) && !flush_pending_c && cpu_req_valid_i &&
-                        !hold_valid && !req_block_c && !cbo_req_c &&
-                        (cacheable_c ? cache_cpu_req_ready : mem_req_ready_i);
+  always_comb begin
+    owners_live_c = 1'b0;
+    serial_live_c = 1'b0;
+    duplicate_id_c = 1'b0;
+    owner_free_c = 1'b0;
+    free_slot_c = '0;
+    rsp_available_c = 1'b0;
+    rsp_next_c = '0;
+    cache_owner_found_c = 1'b0;
+    cache_owner_c = '0;
+    bypass_owner_found_c = 1'b0;
+    bypass_owner_c = '0;
+    for (int p = 0; p < MAX_OUTSTANDING; p++) begin
+      if (owner_valid_q[p]) begin
+        owners_live_c = 1'b1;
+        serial_live_c |= owner_serial_q[p];
+        duplicate_id_c |= (owner_id_q[p] == cpu_req_id_i);
+        if (owner_rsp_q[p] && (!rsp_available_c ||
+            (owner_killed_q[p] && !owner_killed_q[rsp_next_c]))) begin
+          rsp_available_c = 1'b1;
+          rsp_next_c = OWNER_W'(p);
+        end
+        if (!cache_owner_found_c && owner_cached_q[p] && !owner_rsp_q[p] &&
+            owner_id_q[p] == cache_cpu_resp_id &&
+            owner_epoch_q[p] == cache_cpu_resp_epoch) begin
+          cache_owner_found_c = 1'b1;
+          cache_owner_c = OWNER_W'(p);
+        end
+        if (!bypass_owner_found_c && !owner_cached_q[p] && !owner_rsp_q[p] &&
+            state != S_CBO) begin
+          bypass_owner_found_c = 1'b1;
+          bypass_owner_c = OWNER_W'(p);
+        end
+      end else if (!owner_free_c) begin
+        owner_free_c = 1'b1;
+        free_slot_c = OWNER_W'(p);
+      end
+    end
+`ifdef MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER
+    // Lose the response owner and write the first live request's consumer slot.
+    cache_owner_found_c = 1'b0;
+    for (int p = 0; p < MAX_OUTSTANDING; p++) begin
+      if (!cache_owner_found_c && owner_valid_q[p] && owner_cached_q[p] && !owner_rsp_q[p]) begin
+        cache_owner_found_c = 1'b1;
+        cache_owner_c = OWNER_W'(p);
+      end
+    end
+`endif
+  end
+
+  always_comb begin
+    line_owner_found_c = 1'b0;
+    lat_is_load_c = 1'b0;
+    lat_vpn_c = '0;
+    lat_asid_c = '0;
+    lat_perms_c = '0;
+    lat_pc_c = '0;
+    lat_llb_c = loc_llb_en_i && en_i;
+    lat_pf_c = loc_pf_en_i && en_i;
+    lat_pf_thresh_c = loc_pf_conf_thresh_i;
+    for (int p = 0; p < MAX_OUTSTANDING; p++) begin
+      if (!line_owner_found_c && owner_valid_q[p] && owner_cached_q[p] &&
+          !owner_rsp_q[p] && !cache_mem_req_we &&
+          (owner_addr_q[p][ADDR_WIDTH-1:$clog2(LINE_BYTES)] ==
+           cache_mem_req_addr[ADDR_WIDTH-1:$clog2(LINE_BYTES)])) begin
+        line_owner_found_c = 1'b1;
+        lat_is_load_c = owner_load_q[p];
+        lat_vpn_c = owner_vpn_q[p];
+        lat_asid_c = owner_asid_q[p];
+        lat_perms_c = owner_perms_q[p];
+        lat_pc_c = owner_pc_q[p];
+        lat_llb_c = owner_llb_q[p];
+        lat_pf_c = owner_pf_q[p];
+        lat_pf_thresh_c = owner_pf_thresh_q[p];
+      end
+    end
+  end
 
   // ------------------------------------------------------- classification
 `ifdef MOSAIC_CACHE_MUTANT_DEVICE_CACHED
@@ -587,8 +708,8 @@ module mosaic_l1_cache_path #(
   assign cacheable_c = en_i && mosaic_cfg_pkg::mosaic_pa_cacheable(cpu_req_i.addr) &&
                        !cpu_req_i.amo && (cpu_req_pbmt_i == 2'b00);
 `endif
-  assign req_block_c = flush_i;
-  assign flush_pending_c = flush_i && !flush_ack_r;
+  assign req_block_c = kill_c || inv_pending_q || (!IS_FETCH && inv_valid_i);
+  assign flush_pending_c = flush_requested_q || (flush_i && !flush_ack_r);
 
   // A cache-block operation is classified before cacheability: it is not a
   // memory access whose region decides where it goes, it is an operation on the
@@ -599,20 +720,30 @@ module mosaic_l1_cache_path #(
                      : (cpu_req_i.size[2:0] == 3'd5) ? CBO_CLEAN
                      : (cpu_req_i.size[2:0] == 3'd6) ? CBO_FLUSH
                      :                                  CBO_ZERO;
-  assign cbo_offer_c = cbo_req_c && (state == S_IDLE) && !hold_valid && !req_block_c &&
-                       !flush_pending_c;
-
-  assign bypass_offer_c = (state == S_IDLE) && !req_block_c && !hold_valid &&
-                          cpu_req_valid_i && en_i && !cacheable_c && !cbo_req_c;
-  assign cache_offer_c  = (state == S_IDLE) && !req_block_c && !hold_valid &&
-                          cpu_req_valid_i && en_i && cacheable_c && !cbo_req_c;
+  assign serialized_c = cbo_req_c || !cacheable_c || cpu_req_i.we || cpu_req_i.amo;
+`ifdef MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY
+  assign admission_c = (state == S_IDLE) && !req_block_c && !flush_pending_c &&
+                       owner_free_c && !duplicate_id_c &&
+                       (!(serial_live_c && !cacheable_c)) &&
+                       (!(serialized_c && !cpu_req_i.we) || (!owners_live_c && !bridge_mem_busy));
+`elsif MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY
+  assign admission_c = (state == S_IDLE) && !req_block_c && !flush_pending_c &&
+                       owner_free_c && !duplicate_id_c && !serial_live_c;
+`else
+  assign admission_c = (state == S_IDLE) && !req_block_c && !flush_pending_c &&
+                       owner_free_c && !duplicate_id_c && !serial_live_c &&
+                       (!serialized_c || (!owners_live_c && !bridge_mem_busy));
+`endif
+  assign cbo_offer_c = cbo_req_c && admission_c;
+  assign bypass_offer_c = cpu_req_valid_i && admission_c && !cacheable_c && !cbo_req_c;
+  assign cache_offer_c = cpu_req_valid_i && admission_c && cacheable_c && !cbo_req_c;
   assign cache_cpu_req_valid = cache_offer_c;
 
   // The CBO handshake: the level request is pulsed once, and the cache answers
   // with `cbo_done` when the operation has been performed.
-  assign cache_cbo_valid = (state == S_CBO) && !cbo_sent_q;
-  assign cache_cbo_op    = cbo_op_q;
-  assign cache_cbo_addr  = cbo_addr_q;
+  assign cache_cbo_valid = ((state == S_CBO) || (state == S_INV)) && !cbo_sent_q;
+  assign cache_cbo_op = (state == S_INV) ? CBO_FLUSH : cbo_op_q;
+  assign cache_cbo_addr = (state == S_INV) ? inv_addr_q : cbo_addr_q;
 
   // --------------------------------------------------------- memory mux
   mosaic_uop_pkg::mem_req_t wrap_mem_req;
@@ -625,89 +756,48 @@ module mosaic_l1_cache_path #(
   end
 
   // ------------------------------------------------------- capture and hold
-  logic                  cap_cached;
-  logic [CPU_DATA_WIDTH-1:0] cap_word;
-  logic [31:0]           cap_shifted;
-  logic [CPU_DATA_WIDTH-1:0] cap_rdata;
-  logic                  cap_fault;
-  logic [2:0]            cap_len;
-  logic                  capture_c;
+  logic [31:0] cap_shifted;
+  assign cap_shifted = 32'(cache_cpu_resp_rdata >> (8 * owner_off_q[cache_owner_c]));
+  assign direct_bypass_c = bypass_owner_found_c && !owner_enabled_q[bypass_owner_c];
 
-  assign cap_cached = (state == S_CWAIT);
-  assign capture_c  = ((state == S_CWAIT) && cache_cpu_resp_valid) ||
-                      ((state == S_BWAIT) && mem_rsp_valid_i);
-  assign cap_word   = cap_cached ? cache_cpu_resp_rdata : mem_rsp_i.rdata;
-  assign cap_shifted= 32'(cap_word >> (8 * 3'(lat_off)));
-  assign cap_fault  = cap_cached ? cache_cpu_resp_fault : mem_rsp_i.fault;
-  // On the data side the doubleword is already lane-aligned to the address; on
-  // the instruction side the cache returns the doubleword containing the PC and
-  // the caller needs the four-byte window at the PC's byte offset.
-  assign cap_rdata  = IS_FETCH ? {32'b0, (cap_cached ? cap_shifted : cap_word[31:0])}
-                               : cap_word;
-  // The length is the instruction encoding's own (11 is four bytes). On the data
-  // side nothing reads it, but it is still computed from the same expression so
-  // the signal feeding it is never a dead net.
-  assign cap_len    = cap_cached ? ((cap_shifted[1:0] == 2'b11) ? 3'd4 : 3'd2)
-                                 : mem_rsp_len_i;
+  // The memory service is intentionally ID-less and single-outstanding. A
+  // bypass gets this port only after cache/bridge/held-owner drain; all bridge
+  // acknowledgements are consumed regardless of the current runtime mode.
+  assign cpu_req_ready_o = admission_c &&
+                          (cbo_req_c || (cacheable_c ? cache_cpu_req_ready : mem_req_ready_i));
+  assign mem_req_valid_o = wrap_mem_req_valid;
+  assign mem_req_o = wrap_mem_req;
+  assign mem_req_id_o = bypass_offer_c ? cpu_req_id_i : '0;
+  // Cache refill/writeback beats have no architectural CPU request identity.
+  assign mem_req_cpu_o = bypass_offer_c;
+  assign mem_req_epoch_o = bypass_offer_c ? cpu_req_epoch_i : '0;
+  assign mem_rsp_ready_o = bypass_owner_found_c
+    ? (!direct_bypass_c || cpu_rsp_ready_i)
+    : bridge_mem_busy;
+  assign bridge_mem_resp_valid = mem_rsp_valid_i && mem_rsp_ready_o && !bypass_owner_found_c;
 
-  // --------------------------------------------------------------- outputs
-  // A CBO is taken in the cycle it is offered (it is not a memory access that
-  // can be back-pressured by the memory service): what costs cycles is the
-  // operation itself, and the wrapper is in S_CBO for it, so no other request
-  // is accepted meanwhile.
-  assign cpu_req_ready_o = cbo_offer_c ? 1'b1
-    : (en_i
-      ? ((state == S_IDLE) && !req_block_c && !hold_valid && !cbo_req_c
-         ? (cacheable_c ? cache_cpu_req_ready : mem_req_ready_i)
-         : 1'b0)
-      : (cbo_req_c ? 1'b0 : mem_req_ready_i));
-
-  assign mem_req_valid_o = en_i ? wrap_mem_req_valid : (cpu_req_valid_i && !cbo_req_c);
-  assign mem_req_o       = en_i ? wrap_mem_req       : cpu_req_i;
-  assign mem_req_id_o    = en_i ? (bypass_offer_c ? cpu_req_id_i : {ID_W{1'b0}})
-                                : cpu_req_id_i;
-  assign mem_req_epoch_o = en_i ? (bypass_offer_c ? cpu_req_epoch_i : {EPOCH_W{1'b0}})
-                                : cpu_req_epoch_i;
-  // A cache-block operation's line write is answered by the memory service beat
-  // by beat, so the path must take those responses while it is in S_CBO -- the
-  // same rule (and for the same reason) as S_FLUSH above.
-  assign mem_rsp_ready_o = en_i ? ((state == S_CWAIT) || (state == S_BWAIT) ||
-                                   (state == S_FLUSH) || (state == S_CBO))
-                                : (hold_valid ? 1'b0 : cpu_rsp_ready_i);
-
-  // With `en_i` low the wrapper is otherwise a wire, but a CBO is not a memory
-  // transaction and must not be passed through as one: its response is the
-  // held one built when the operation completed.
-  assign cpu_rsp_valid_o = en_i ? hold_valid : (mem_rsp_valid_i || hold_valid);
-  assign cpu_rsp_id_o    = (en_i || hold_valid) ? hold_id    : mem_rsp_id_i;
-  assign cpu_rsp_epoch_o = (en_i || hold_valid) ? hold_epoch : mem_rsp_epoch_i;
-  assign cpu_rsp_len_o   = (en_i || hold_valid) ? hold_len   : mem_rsp_len_i;
+  // Killed responses still drain to their original endpoint identity. The
+  // endpoint's live bit suppresses architectural application; withholding this
+  // handshake would strand a DRAIN_KILLED endpoint forever. No slot is free
+  // until that actual response is consumed, including held cancelled responses.
+  assign cpu_rsp_valid_o = direct_bypass_c
+    ? mem_rsp_valid_i : (rsp_selected_q && owner_valid_q[rsp_slot_q]);
+  assign cpu_rsp_id_o = direct_bypass_c ? owner_id_q[bypass_owner_c] : owner_id_q[rsp_slot_q];
+  assign cpu_rsp_epoch_o = direct_bypass_c ? owner_epoch_q[bypass_owner_c] : owner_epoch_q[rsp_slot_q];
+  assign cpu_rsp_len_o = direct_bypass_c ? mem_rsp_len_i : owner_len_q[rsp_slot_q];
   always_comb begin
-    cpu_rsp_o = mem_rsp_i;
-    if (en_i || hold_valid) begin
-      cpu_rsp_o.rdata = hold_rdata;
-      cpu_rsp_o.fault = hold_fault;
-    end
+    cpu_rsp_o = '0;
+    cpu_rsp_o.rdata = direct_bypass_c ? mem_rsp_i.rdata : owner_data_q[rsp_slot_q];
+    cpu_rsp_o.fault = direct_bypass_c ? mem_rsp_i.fault : owner_fault_q[rsp_slot_q];
   end
+  assign flush_done = flush_ack_r && !owners_live_c && !bridge_mem_busy;
 
-  // The bridge waits for the memory service's acknowledgement of every beat it
-  // issues, writebacks included, so a flush's writeback beats must be answered
-  // while the wrapper is in S_FLUSH. Without this the flush's first writeback
-  // beat is never acknowledged, `o_busy` never falls, `flush_done` never rises,
-  // and the core's FENCE.I micro-FSM holds the front end off forever -- a
-  // deadlock, not a slow path. Gating this on S_CWAIT alone is exactly that bug.
-  //
-  // A cache-block operation's write transfer (a clean's or flush's write-back,
-  // or the whole-line write cbo.zero issues for a block that is not cached)
-  // reaches memory through the same bridge and owes the same acknowledgement, so
-  // S_CBO is in the same set. Leaving it out is not a stall here but something
-  // worse: only the first beat of the line is written, and the run that follows
-  // has no data access to open an acknowledgement window, so the block is left
-  // half-written in memory with no error anywhere.
-  assign bridge_mem_resp_valid = mem_rsp_valid_i && ((state == S_CWAIT) ||
-                                                     (state == S_FLUSH) ||
-                                                     (state == S_CBO));
-  assign flush_done = en_i ? (flush_ack_r && !bridge_mem_busy) : flush_i;
+  // These legacy service sidebands remain public for fetch/core callers; the
+  // bridge protocol correlates its one response by ownership, not these tags.
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic unused_mem_identity;
+  assign unused_mem_identity = (^mem_rsp_id_i) ^ (^mem_rsp_epoch_i);
+  /* verilator lint_on UNUSEDSIGNAL */
 
   assign o_cpu_txn    = cpu_txn_r;
   assign o_mem_beat   = mem_beat_r;
@@ -717,164 +807,161 @@ module mosaic_l1_cache_path #(
   // --------------------------------------------------------------- state
   always_ff @(posedge clk) begin
     if (rst) begin
-      state        <= S_IDLE;
-      flush_sent   <= 1'b0;
-      flush_ack_r  <= 1'b0;
-      lat_off      <= '0;
-      lat_id       <= '0;
-      lat_epoch    <= '0;
-      hold_valid   <= 1'b0;
-      hold_rdata   <= '0;
-      hold_fault   <= 1'b0;
-      hold_len     <= 3'd0;
-      hold_id      <= '0;
-      hold_epoch   <= '0;
-      cpu_txn_r    <= 32'd0;
-      mem_beat_r   <= 32'd0;
-      line_txn_r   <= 32'd0;
-      bypass_txn_r <= 32'd0;
-      lat_is_load_q <= 1'b0;
-      lat_vpn_q     <= 27'd0;
-      lat_asid_q    <= 16'd0;
-      lat_perms_q   <= 4'd0;
-      lat_pc_q      <= 64'd0;
-      cbo_sent_q    <= 1'b0;
-      cbo_ack_q     <= 1'b0;
-      cbo_op_q      <= '0;
-      cbo_addr_q    <= '0;
+      state <= S_IDLE;
+      flush_sent <= 1'b0;
+      flush_ack_r <= 1'b0;
+      flush_requested_q <= 1'b0;
+      rsp_selected_q <= 1'b0;
+      rsp_slot_q <= '0;
+      cbo_owner_q <= '0;
+      inv_pending_q <= 1'b0;
+      inv_addr_q <= '0;
+      cbo_sent_q <= 1'b0;
+      cbo_ack_q <= 1'b0;
+      cbo_op_q <= '0;
+      cbo_addr_q <= '0;
+      cpu_txn_r <= '0;
+      mem_beat_r <= '0;
+      line_txn_r <= '0;
+      bypass_txn_r <= '0;
+      for (int p = 0; p < MAX_OUTSTANDING; p++) begin
+        owner_valid_q[p] <= 1'b0;
+        owner_killed_q[p] <= 1'b0;
+        owner_cached_q[p] <= 1'b0;
+        owner_enabled_q[p] <= 1'b0;
+        owner_serial_q[p] <= 1'b0;
+        owner_rsp_q[p] <= 1'b0;
+        owner_id_q[p] <= '0;
+        owner_epoch_q[p] <= '0;
+        owner_off_q[p] <= '0;
+        owner_addr_q[p] <= '0;
+        owner_data_q[p] <= '0;
+        owner_fault_q[p] <= 1'b0;
+        owner_len_q[p] <= '0;
+        owner_load_q[p] <= 1'b0;
+        owner_vpn_q[p] <= '0;
+        owner_asid_q[p] <= '0;
+        owner_perms_q[p] <= '0;
+        owner_pc_q[p] <= '0;
+        owner_llb_q[p] <= 1'b0;
+        owner_pf_q[p] <= 1'b0;
+        owner_pf_thresh_q[p] <= '0;
+      end
     end else begin
-      // The context of the access just taken. The permission class of the
-      // integrated path is the access's own read/write class ({x,w,r,u} with
-      // x and u zero and r always set): it is the class the endpoint publishes,
-      // it is what a store can never reuse a load's copy under, and the LLB's
-      // key format is unchanged by it.
+      if (!flush_i) flush_ack_r <= 1'b0;
+      if (flush_i && !flush_ack_r) flush_requested_q <= 1'b1;
+      if (!IS_FETCH && inv_valid_i && !inv_pending_q) begin
+        inv_pending_q <= 1'b1;
+        inv_addr_q <= inv_pa_i;
+      end
+
+      if (kill_c) begin
+        for (int p = 0; p < MAX_OUTSTANDING; p++) begin
+          if (owner_valid_q[p]) begin
+            owner_killed_q[p] <= 1'b1;
+`ifdef MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL
+            owner_valid_q[p] <= 1'b0;
+`endif
+          end
+        end
+      end
+      if (rsp_selected_q) begin
+        if (cpu_rsp_valid_o && cpu_rsp_ready_i) begin
+          owner_valid_q[rsp_slot_q] <= 1'b0;
+          owner_rsp_q[rsp_slot_q] <= 1'b0;
+          rsp_selected_q <= 1'b0;
+        end
+      end else if (rsp_available_c) begin
+        rsp_selected_q <= 1'b1;
+        rsp_slot_q <= rsp_next_c;
+      end
+
       if (cpu_accept_c) begin
-        lat_is_load_q <= !cpu_req_i.we && !cpu_req_i.amo;
-        lat_vpn_q     <= loc_vpn_i;
-        lat_asid_q    <= loc_asid_i;
-        lat_perms_q   <= {1'b0, (cpu_req_i.we || cpu_req_i.amo), 1'b1, 1'b0};
-        lat_pc_q      <= loc_pc_i;
-      end
-      if (!flush_i) begin
-        flush_sent  <= 1'b0;
-        flush_ack_r <= 1'b0;
-      end else if (cache_flush_done) begin
-        flush_ack_r <= 1'b1;
-      end
-
-      if (capture_c) begin
-        hold_valid <= 1'b1;
-        hold_rdata <= cap_rdata;
-        hold_fault <= cap_fault;
-        hold_len   <= cap_len;
-        hold_id    <= lat_id;
-        hold_epoch <= lat_epoch;
-      end else if (hold_valid && cpu_rsp_ready_i) begin
-        hold_valid <= 1'b0;
+        owner_valid_q[free_slot_c] <= 1'b1;
+        owner_killed_q[free_slot_c] <= 1'b0;
+        owner_cached_q[free_slot_c] <= cacheable_c && !cbo_req_c;
+        owner_enabled_q[free_slot_c] <= en_i;
+        owner_serial_q[free_slot_c] <= serialized_c;
+        owner_rsp_q[free_slot_c] <= 1'b0;
+        owner_id_q[free_slot_c] <= cpu_req_id_i;
+        owner_epoch_q[free_slot_c] <= cpu_req_epoch_i;
+        owner_off_q[free_slot_c] <= cpu_req_i.addr[2:0];
+        owner_addr_q[free_slot_c] <= cpu_req_i.addr;
+        owner_load_q[free_slot_c] <= !cpu_req_i.we && !cpu_req_i.amo && !cbo_req_c;
+        owner_vpn_q[free_slot_c] <= loc_vpn_i;
+        owner_asid_q[free_slot_c] <= loc_asid_i;
+        owner_perms_q[free_slot_c] <= {1'b0, (cpu_req_i.we || cpu_req_i.amo), 1'b1, 1'b0};
+        owner_pc_q[free_slot_c] <= loc_pc_i;
+        owner_llb_q[free_slot_c] <= loc_llb_en_i;
+        owner_pf_q[free_slot_c] <= loc_pf_en_i;
+        owner_pf_thresh_q[free_slot_c] <= loc_pf_conf_thresh_i;
       end
 
-      // A cache-block operation's response is the held one, exactly as a
-      // transaction's: it is answered with no data and no fault. It is written
-      // after the `capture_c` chain above, and the two can never be live in the
-      // same cycle (a CBO is only executed from S_CBO).
-      if (cbo_offer_c) begin
-        cbo_op_q   <= cbo_op_c;
-        cbo_addr_q <= cpu_req_i.addr;
-        cbo_sent_q <= 1'b0;
-        cbo_ack_q  <= 1'b0;
-        lat_off    <= cpu_req_i.addr[2:0];
-        lat_id     <= cpu_req_id_i;
-        lat_epoch  <= cpu_req_epoch_i;
-      end else if ((state == S_CBO) && !cbo_sent_q && cache_cbo_ready) begin
-        cbo_sent_q <= 1'b1;
-      end else if ((state == S_CBO) && cbo_sent_q && cache_cbo_done) begin
-        cbo_ack_q  <= 1'b1;
-        hold_valid <= 1'b1;
-        hold_rdata <= '0;
-        hold_fault <= 1'b0;
-        hold_len   <= 3'd0;
-        hold_id    <= lat_id;
-        hold_epoch <= lat_epoch;
+      if (cache_cpu_resp_valid && cache_owner_found_c) begin
+        owner_rsp_q[cache_owner_c] <= 1'b1;
+        owner_data_q[cache_owner_c] <= IS_FETCH ? {32'b0, cap_shifted} : cache_cpu_resp_rdata;
+        owner_fault_q[cache_owner_c] <= cache_cpu_resp_fault;
+        owner_len_q[cache_owner_c] <= (cap_shifted[1:0] == 2'b11) ? 3'd4 : 3'd2;
+      end
+      if (bypass_owner_found_c && mem_rsp_valid_i && mem_rsp_ready_o) begin
+        if (direct_bypass_c) begin
+          owner_valid_q[bypass_owner_c] <= 1'b0;
+          owner_rsp_q[bypass_owner_c] <= 1'b0;
+        end else begin
+          owner_rsp_q[bypass_owner_c] <= 1'b1;
+          owner_data_q[bypass_owner_c] <= mem_rsp_i.rdata;
+          owner_fault_q[bypass_owner_c] <= mem_rsp_i.fault;
+          owner_len_q[bypass_owner_c] <= mem_rsp_len_i;
+        end
       end
 
-      // A cache-block operation is not a CPU-port cache transaction (it never
-      // reaches the word port): the evidence port means "loads and stores the
-      // L1D accepted", so a CBO is not counted as one.
-      if (en_i && cpu_req_valid_i && cpu_req_ready_o && !cbo_req_c)
-        cpu_txn_r <= cpu_txn_r + 32'd1;
-      if (en_i && mem_req_valid_o && mem_req_ready_i)  mem_beat_r <= mem_beat_r + 32'd1;
-      if (en_i && cache_mem_req_valid && cache_mem_req_ready) line_txn_r <= line_txn_r + 32'd1;
+      if (en_i && cpu_accept_c && !cbo_req_c) cpu_txn_r <= cpu_txn_r + 32'd1;
+      if (mem_req_valid_o && mem_req_ready_i &&
+          (!bypass_offer_c || en_i)) mem_beat_r <= mem_beat_r + 32'd1;
+      if (cache_mem_req_valid && cache_mem_req_ready) line_txn_r <= line_txn_r + 32'd1;
       if (en_i && bypass_offer_c && mem_req_ready_i) bypass_txn_r <= bypass_txn_r + 32'd1;
 
       case (state)
         S_IDLE: begin
-          if (flush_pending_c) begin
-            state      <= S_FLUSH;
+          if (flush_pending_c && !owners_live_c && !bridge_mem_busy) begin
+            state <= S_FLUSH;
             flush_sent <= 1'b0;
+          end else if (inv_pending_q && !owners_live_c && !bridge_mem_busy) begin
+            state <= S_INV;
+            cbo_sent_q <= 1'b0;
+            cbo_ack_q <= 1'b0;
           end else if (cbo_offer_c) begin
-            // The operation is offered to the cache from S_CBO, once.
             state <= S_CBO;
-          end else if (en_i && cpu_req_valid_i && !hold_valid && !req_block_c &&
-                       !cbo_req_c) begin
-            // With `en_i` low this wrapper is a wire and this FSM must not run a
-            // transaction: the response would be held as well as passed
-            // through, and the held copy would then refuse the next pass-through
-            // response. (That defect is exactly what the cache-off half of
-            // CASE=cache.integrated_path catches.) The one thing the FSM still
-            // serves with `en_i` low is a cache-block operation, above.
-            // The classification is stable while `valid && !ready`, so the
-            // branch taken here is the branch the boundary saw.
-            if (cacheable_c) begin
-              if (cache_cpu_req_ready) begin
-                lat_off   <= cpu_req_i.addr[2:0];
-                lat_id    <= cpu_req_id_i;
-                lat_epoch <= cpu_req_epoch_i;
-                state     <= S_CWAIT;
-              end
-            end else if (mem_req_ready_i) begin
-              lat_off   <= cpu_req_i.addr[2:0];
-              lat_id    <= cpu_req_id_i;
-              lat_epoch <= cpu_req_epoch_i;
-              state     <= S_BWAIT;
-            end
+            cbo_owner_q <= free_slot_c;
+            cbo_op_q <= cbo_op_c;
+            cbo_addr_q <= cpu_req_i.addr;
+            cbo_sent_q <= 1'b0;
+            cbo_ack_q <= 1'b0;
           end
         end
-
-        S_CBO: begin
-          // `cbo_sent_q` is set by the handshake above, and `cbo_ack_q` when the
-          // cache reports the operation complete. The operation is not *over*
-          // until the width adapter has drained: a write-back or a cbo.zero
-          // block write is issued as beats through the memory service, and each
-          // beat needs its acknowledgement taken here. Leaving as soon as the
-          // cache says "done" stops accepting those acknowledgements after the
-          // first beat, so the block reaches memory only partly written and
-          // nothing reports an error -- the same defect the flush path documents
-          // for S_FLUSH, and the same fix.
-          if (cbo_ack_q && !bridge_mem_busy) state <= S_IDLE;
-        end
-
-        S_CWAIT: begin
-          if (cache_cpu_resp_valid) state <= S_IDLE;
-        end
-
-        S_BWAIT: begin
-          if (mem_rsp_valid_i) state <= S_IDLE;
-        end
-
-        S_FLUSH: begin
-          if (!flush_sent) begin
-            if (cache_flush_ready) flush_sent <= 1'b1;
-          end else if (flush_ack_r && !bridge_mem_busy) begin
-            // The cache's flush is done (latched in `flush_ack_r`), and the width
-            // adapter has drained the writebacks it issued through the memory
-            // service. Only then is the flush complete: leaving earlier would
-            // stop accepting memory responses while a writeback beat is still
-            // awaiting its acknowledgement, and the beat would hang.
+        S_CBO, S_INV: begin
+          if (cache_cbo_valid && cache_cbo_ready) cbo_sent_q <= 1'b1;
+          if (cbo_sent_q && cache_cbo_done) cbo_ack_q <= 1'b1;
+          if (cbo_ack_q && !bridge_mem_busy) begin
+            if (state == S_INV) begin
+              inv_pending_q <= 1'b0;
+            end else begin
+              owner_rsp_q[cbo_owner_q] <= 1'b1;
+              owner_data_q[cbo_owner_q] <= '0;
+              owner_fault_q[cbo_owner_q] <= 1'b0;
+              owner_len_q[cbo_owner_q] <= '0;
+            end
             state <= S_IDLE;
           end
-          if (!flush_i) state <= S_IDLE;
         end
-
+        S_FLUSH: begin
+          if (cache_flush_valid && cache_flush_ready) flush_sent <= 1'b1;
+          if (cache_flush_done) flush_ack_r <= 1'b1;
+          if (flush_ack_r && !bridge_mem_busy) begin
+            flush_requested_q <= 1'b0;
+            state <= S_IDLE;
+          end
+        end
         default: state <= S_IDLE;
       endcase
     end

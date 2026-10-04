@@ -106,6 +106,7 @@ check-event-contract: check-valid-profile
 # two packages) that every test passed through.
 check-records:
 	$(PYTHON) tools/check_records.py
+	$(PYTHON) tools/run_record_controls.py
 
 # The exclusion ledger (V-020): every disabled checker, skipped case or suite,
 # waived field, unimplemented reference feature, timeout and generation failure

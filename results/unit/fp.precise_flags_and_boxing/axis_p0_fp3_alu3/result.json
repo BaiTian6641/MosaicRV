@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "fp.precise_flags_and_boxing",
+  "verdict": "PASS",
+  "detail": "checks=106 phases=7 seed=1",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 107,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T01:10:29Z",
+  "first_mismatch": ""
+}

@@ -373,10 +373,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
   return static_cast<uint64_t>(wide[lane * 2]) |
          (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
 }
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // The observed records
@@ -634,9 +630,12 @@ class Harness {
     const uint32_t mask =
         (g_.retire_width >= 32) ? 0xFFFFFFFFu : ((1u << g_.retire_width) - 1u);
     const uint32_t got_mask = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
+    Compare("an interrupt boundary holds every retirement lane",
+            !(dut_->o_trap_valid_o && dut_->o_trap_is_irq_o) || got_mask == 0,
+            "ev_valid=" + Dec(got_mask));
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((got_mask & (1u << lane)) == 0) continue;
-      if (PackedLane(dut_->ev_trap_o, lane, 1) != 0) continue;   // a trap event
+      if (mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0) continue;   // a trap event
       Retire r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
       r.cycle = cycles_;

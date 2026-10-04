@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "iq.wakeup_insert_select",
+  "verdict": "FAIL",
+  "detail": "693341 failed of 65463962 checks over 199999 cycles",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 65463962,
+  "failures": 693341,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:32:21Z",
+  "first_mismatch": "",
+  "failed_checks": ["c0 slot 1: age", "c0 slot 2: age", "c0 slot 3: age", "c0 slot 4: age", "c0 slot 5: age", "c0 slot 6: age", "c0 slot 7: age", "c1 slot 1: age", "c1 slot 2: age", "c1 slot 3: age", "c1 slot 4: age", "c1 slot 5: age", "c1 slot 6: age", "c1 slot 7: age", "c0 slot 1: age", "c0 slot 2: age", "c0 slot 3: age", "c0 slot 4: age", "c0 slot 5: age", "c0 slot 6: age", "c0 slot 7: age", "c1 slot 1: age", "c1 slot 2: age", "c1 slot 3: age", "c1 slot 4: age", "c1 slot 5: age", "c1 slot 6: age", "c1 slot 7: age", "c0 slot 0: age", "c0 slot 2: age", "c0 slot 3: age", "c0 slot 4: age"]
+}

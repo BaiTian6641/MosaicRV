@@ -675,13 +675,13 @@ class Harness {
  private:
   void Observe() {
     if (dut_->ev_valid_o != 0) {
-      for (uint32_t lane = 0; lane < 2; lane++) {
+      for (uint32_t lane = 0; lane < dut_->o_geom_retire_width_o; lane++) {
         if ((dut_->ev_valid_o & (1u << lane)) == 0) continue;
         Retire r;
         r.pc = PayloadLane(dut_->ev_pc_o, lane);
         r.value = PayloadLane(dut_->ev_value_o, lane);
-        r.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
-        r.reg_we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
+        r.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+        r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
         r.cycle = cycles_;
 
         if (std::getenv("MOSAIC_FENCE_TRACE") != nullptr) {
@@ -794,10 +794,6 @@ class Harness {
            (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
   }
   static uint64_t PayloadLane(uint64_t value, uint32_t /*lane*/) { return value; }
-  static uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-    const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-    return (packed >> (lane * width)) & mask;
-  }
 
   Vmosaic_core_tb* dut_;
   mosaic::Reporter* reporter_;

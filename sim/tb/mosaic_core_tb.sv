@@ -33,6 +33,10 @@ localparam int unsigned TB_REQ_ID_W = (TB_FETCH_N <= 1) ? 1 : $clog2(TB_FETCH_N)
 localparam int unsigned TB_EPOCH_W  = ((mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES <= 1)
                                        ? 2 : $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES) + 1);
 localparam int unsigned TB_RET_N    = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH;
+localparam int unsigned TB_ALLOC_N  = (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH <
+                                      mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH)
+                                     ? mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH
+                                     : mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH;
 localparam int unsigned TB_RET_ID_W = 2 * TB_TAG_W;
 localparam int unsigned TB_SEQ_W    = $clog2(2 * mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES + 1);
 localparam int unsigned TB_RD_W     = 5;
@@ -50,7 +54,7 @@ module mosaic_core_tb (
     input  logic        clk,
     input  logic        rst,
 
-    // I-090: the fabric strategy. Low is the fixed machine every case has always
+    // I-029: the fabric strategy. Low is the fixed machine every case has always
     // built; high enables dynamic steering and the cluster bypass. It defaults
     // to 0 in every driver that predates the fabric, so their behaviour is
     // unchanged.
@@ -278,16 +282,20 @@ module mosaic_core_tb (
     output logic [31:0] o_mem_lq_alloc_o,
     output logic [31:0] o_mem_lq_issue_o,
     output logic [31:0] o_mem_lq_done_o,
-    output logic [31:0] o_mem_lq_replay_o,
     output logic [31:0] o_mem_lq_blocked_o,
     output logic [31:0] o_mem_lq_fwd_bytes_o,
     output logic [31:0] o_mem_lq_mem_bytes_o,
     output logic [31:0] o_mem_lq_fault_o,
     output logic [31:0] o_mem_lq_query_mismatch_o,
     output logic [31:0] o_mem_lq_occupied_o,
+    // Actual tagged CPU-cache handshakes, used to prove physical LSU overlap.
+    output logic dbg_lsu_cpu_req_fire_o,
+    output logic dbg_lsu_cpu_rsp_fire_o,
+    output logic dbg_lsu_cpu_req_id_o,
+    output logic dbg_lsu_cpu_rsp_id_o,
+    output logic dbg_lsu_cpu_req_write_o,
     output logic [31:0] o_mem_sq_alloc_o,
     output logic [31:0] o_mem_sq_commit_o,
-    output logic [31:0] o_mem_sq_commit2_o,
     output logic [31:0] o_mem_sq_commit_stale_o,
     output logic [31:0] o_mem_sq_drain_o,
     output logic [31:0] o_mem_sq_squash_o,
@@ -505,17 +513,21 @@ module mosaic_core_tb (
     output logic        o_dbg_head_complete_o,
     output logic [TB_IDX_W-1:0] o_dbg_head_index_o,
     output logic [TB_XLEN-1:0]  o_dbg_head_pc_o,
-    output logic [4:0]  o_dbg_desc_rd0_o,
-    output logic [4:0]  o_dbg_desc_rd1_o,
+    output logic [4:0]  o_dbg_desc_rd_o [0:TB_RET_N-1],
     output logic [31:0] o_dbg_alloc_ctr_o,
-    output logic [31:0] o_dbg_alloc2_ctr_o,
-    output logic [31:0] o_dbg_pair_ctr_o,
+    output logic [31:0] o_dbg_alloc_lane_ctr_o [0:TB_ALLOC_N-1],
+    output logic [31:0] o_dbg_group_ctr_o [0:TB_ALLOC_N],
+    output logic [31:0] o_dbg_insert_group_ctr_o,
     output logic [31:0] o_dbg_disp_occ_sum_o,
     output logic [31:0] o_dbg_iq_occ_sum_o,
     output logic [31:0] o_dbg_iqueue_occ_sum_o,
     output logic [31:0] o_dbg_barrier_ctr_o,
-    output logic [31:0] o_dbg_pair_offer_ctr_o,
-    output logic [31:0] o_dbg_l1_elig_ctr_o,
+    output logic [31:0] o_dbg_group_offer_ctr_o,
+    output logic [31:0] o_dbg_prefix_eligible_ctr_o,
+    output logic [31:0] o_dbg_prefix_eligible_o,
+    output logic [31:0] o_dbg_prefix_offer_o,
+    output logic [31:0] o_dbg_prefix_accept_o,
+    output logic [TB_XLEN-1:0] o_dbg_prefix_pc_o,
     output logic [31:0] o_dbg_fetch_rsp_ctr_o,
     output logic [31:0] o_dbg_fetch_req_ctr_o,
     output logic [31:0] o_dbg_recover_ctr_o,
@@ -536,7 +548,7 @@ module mosaic_core_tb (
     output logic [31:0] o_pmu_dcache_wb_ctr_o,
     output logic [31:0] o_pmu_icache_miss_ctr_o,
 
-    // ---------------------------------------------------------- fabric (I-090)
+    // ---------------------------------------------------------- fabric (I-029)
     output logic [4*32-1:0] o_fab_unit_issues_o,
     output logic [6*32-1:0] o_fab_reason_ctr_o,
     output logic [31:0]     o_fab_grant_ctr_o,
@@ -565,6 +577,7 @@ module mosaic_core_tb (
     output logic [31:0] o_geom_xlen_o,
     output logic [31:0] o_geom_clusters_o,
     output logic [31:0] o_geom_retire_width_o,
+    output logic [31:0] o_geom_alloc_width_o,
     output logic [31:0] o_geom_rob_entries_o,
     output logic [31:0] o_geom_rob_index_w_o,
     output logic [31:0] o_geom_rob_gen_w_o,
@@ -978,7 +991,6 @@ module mosaic_core_tb (
       .o_mem_lq_alloc  (o_mem_lq_alloc_o),
       .o_mem_lq_issue  (o_mem_lq_issue_o),
       .o_mem_lq_done   (o_mem_lq_done_o),
-      .o_mem_lq_replay (o_mem_lq_replay_o),
       .o_mem_lq_blocked(o_mem_lq_blocked_o),
       .o_mem_lq_fwd_bytes(o_mem_lq_fwd_bytes_o),
       .o_mem_lq_mem_bytes(o_mem_lq_mem_bytes_o),
@@ -987,7 +999,6 @@ module mosaic_core_tb (
       .o_mem_lq_occupied(o_mem_lq_occupied_o),
       .o_mem_sq_alloc  (o_mem_sq_alloc_o),
       .o_mem_sq_commit (o_mem_sq_commit_o),
-      .o_mem_sq_commit2(o_mem_sq_commit2_o),
       .o_mem_sq_commit_stale(o_mem_sq_commit_stale_o),
       .o_mem_sq_drain  (o_mem_sq_drain_o),
       .o_mem_sq_squash (o_mem_sq_squash_o),
@@ -1043,17 +1054,17 @@ module mosaic_core_tb (
       .o_dbg_head_complete(o_dbg_head_complete_o),
       .o_dbg_head_index (o_dbg_head_index_o),
       .o_dbg_head_pc    (o_dbg_head_pc_o),
-      .o_dbg_desc_rd0   (o_dbg_desc_rd0_o),
-      .o_dbg_desc_rd1   (o_dbg_desc_rd1_o),
+      .o_dbg_desc_rd    (o_dbg_desc_rd_o),
       .o_dbg_alloc_ctr  (o_dbg_alloc_ctr_o),
-      .o_dbg_alloc2_ctr (o_dbg_alloc2_ctr_o),
-      .o_dbg_pair_ctr   (o_dbg_pair_ctr_o),
+      .o_dbg_alloc_lane_ctr (o_dbg_alloc_lane_ctr_o),
+      .o_dbg_group_ctr (o_dbg_group_ctr_o),
+      .o_dbg_insert_group_ctr (o_dbg_insert_group_ctr_o),
       .o_dbg_disp_occ_sum (o_dbg_disp_occ_sum_o),
       .o_dbg_iq_occ_sum (o_dbg_iq_occ_sum_o),
       .o_dbg_iqueue_occ_sum (o_dbg_iqueue_occ_sum_o),
       .o_dbg_barrier_ctr (o_dbg_barrier_ctr_o),
-      .o_dbg_pair_offer_ctr (o_dbg_pair_offer_ctr_o),
-      .o_dbg_l1_elig_ctr (o_dbg_l1_elig_ctr_o),
+      .o_dbg_group_offer_ctr (o_dbg_group_offer_ctr_o),
+      .o_dbg_prefix_eligible_ctr (o_dbg_prefix_eligible_ctr_o),
       .o_dbg_fetch_rsp_ctr (o_dbg_fetch_rsp_ctr_o),
       .o_dbg_fetch_req_ctr (o_dbg_fetch_req_ctr_o),
       .o_dbg_recover_ctr (o_dbg_recover_ctr_o),
@@ -1071,7 +1082,7 @@ module mosaic_core_tb (
       .o_dbg_spec_map   (o_dbg_spec_map_o),
       .o_dbg_gen_valid  (o_dbg_gen_valid_o),
       .o_dbg_wb_done    (o_dbg_wb_done_o),
-      // -------------------------------------------------------- fabric (I-090)
+      // -------------------------------------------------------- fabric (I-029)
       .o_fab_unit_issues(o_fab_unit_issues_o),
       .o_fab_reason_ctr (o_fab_reason_ctr_o),
       .o_fab_grant_ctr  (o_fab_grant_ctr_o),
@@ -1135,11 +1146,18 @@ module mosaic_core_tb (
       .o_nothing_ctr  ()
   );
 
+  // Existing functional admission decisions, not a second tally or model.
+  assign o_dbg_prefix_eligible_o = 32'(u_core.u_disp.eligible_count);
+  assign o_dbg_prefix_offer_o = 32'(u_core.u_disp.offer_count);
+  assign o_dbg_prefix_accept_o = 32'(u_core.u_disp.accepted_count);
+  assign o_dbg_prefix_pc_o = u_core.dbuf_pc[0];
+
   // Geometry, straight from the generated packages (and, for the widths the
   // core derives, from the elaborated core's own localparams).
   assign o_geom_xlen_o         = 32'(TB_XLEN);
   assign o_geom_clusters_o     = 32'(mosaic_cfg_pkg::MOSAIC_CLUSTERS);
   assign o_geom_retire_width_o = 32'(TB_RET_N);
+  assign o_geom_alloc_width_o  = 32'(TB_ALLOC_N);
   assign o_geom_rob_entries_o  = 32'(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES);
   assign o_geom_rob_index_w_o  = 32'(mosaic_id_pkg::MOSAIC_ID_W_ROB_INDEX);
   assign o_geom_rob_gen_w_o    = 32'(mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN);
@@ -1353,6 +1371,7 @@ module mosaic_core_tb (
       .mem_req_o       (cb_mem_req),
       .mem_req_id_o    (),
       .mem_req_epoch_o (),
+      .mem_req_cpu_o   (),
       .mem_rsp_valid_i (cb_mem_rsp_valid_i),
       .mem_rsp_ready_o (cb_mem_rsp_ready_o),
       .mem_rsp_i       (cb_mem_rsp),
@@ -1406,6 +1425,12 @@ module mosaic_core_tb (
       .dbg_valid_o     (cb_dbg_valid_o),
       .dbg_dirty_o     (cb_dbg_dirty_o)
   );
+
+  assign dbg_lsu_cpu_req_fire_o = u_core.ep_mem_req_valid && u_core.ep_mem_req_ready;
+  assign dbg_lsu_cpu_rsp_fire_o = u_core.ep_mem_rsp_valid && u_core.ep_mem_rsp_ready;
+  assign dbg_lsu_cpu_req_id_o = u_core.ep_mem_req_id;
+  assign dbg_lsu_cpu_rsp_id_o = u_core.ep_mem_rsp_id;
+  assign dbg_lsu_cpu_req_write_o = u_core.ep_mem_req.we;
 
 endmodule : mosaic_core_tb
 /* verilator lint_on PINCONNECTEMPTY */

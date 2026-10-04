@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "lsu.physical_count",
+  "verdict": "FAIL",
+  "detail": "younger_fault_cannot_retire_before_older_load",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 1,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T17:12:17Z",
+  "first_mismatch": "younger_fault_cannot_retire_before_older_load: expected architectural bytes, identities and reservation hold, got consumer contract violated",
+  "failed_checks": ["physical LSU resource consumer"]
+}

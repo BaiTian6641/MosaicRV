@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "csr.precise_trap_mret",
+  "verdict": "FAIL",
+  "detail": "contract violated: counters: cycle 879: o_minstret_o: expected 0x0x0000000000000003, saw 0x0x0000000000000002",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 8,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T04:01:53Z",
+  "first_mismatch": "counters: cycle 879 o_minstret_o: expected 0x0x0000000000000003, got 0x0x0000000000000002",
+  "failed_checks": ["no contract violation in any phase"]
+}

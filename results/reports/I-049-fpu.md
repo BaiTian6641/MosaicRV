@@ -413,3 +413,38 @@ Recorded because the same shape will recur in the F/D follow-on work.
 
 In every case the oracle (host FPU, or the exact dyadic tie proof) decided which
 side was wrong; the RTL was never taken as the reference.
+
+## 11. Tininess-after-rounding correction
+
+The earlier before-rounding policy and its host-based justification are superseded.
+[RISC-V F 2.2, Subnormal Arithmetic](https://docs.riscv.org/reference/isa/v20260120/unpriv/f-st-ext.html#20-1-4-subnormal-arithmetic)
+requires tininess detection **after rounding**. An inexact result that rounds up
+to the smallest normal raises NX without UF; an exact subnormal raises neither.
+
+Both `fp_round_pack` and `fp_round_pack_h` now derive UF from the rounded exponent
+field being zero AND inexactness. The ordinary S/D host references share
+`sim/unit/fp_ref.h` to apply the RISC-V policy to independently rounded host results;
+the host's own underflow-detection choice is no longer treated as the ISA oracle.
+Twenty explicit positive/negative S/D midpoint products cover all five rounding
+modes with independently determined result bits and flags.
+
+Parent verification from deleted build directories:
+
+| Run | Observed result |
+|---|---|
+| `run_unit.py --profile p0 --case fp.operation_matrix` | PASS, 4755 accepted operations, 20004 checks, 56564 cycles |
+| `run_unit.py --profile p2 --case rvv.fp_half_conversions` | PASS, all 65536 half encodings, 172645 checks, 707794 cycles |
+| `run_unit.py --profile p2 --case rvv.fp_flags_reduction` | PASS |
+| `run_fpu_controls.py` | Shipping PASS; all five mutants differ, exit 1 and name their first mismatch |
+| `run_zvfhmin_controls.py --profile p2` | Shipping PASS; all six mutants differ, exit 1 and name their failed checks |
+
+`MOSAIC_FPU_MUTANT_TININESS_BEFORE` restores the old rule. Scalar first failure:
+`subnormal.d.div.rounds-to-normal.rne.fflags: expected NX, got UF|NX`.
+Half first failure: `zvfhmin min-normal rm0: UF is set, expected clear`.
+The independent half model initially shared the wrong before-rounding doctrine;
+correcting that model exposed this defect rather than accepting the apparent PASS.
+
+This closes the shared rounder's boundary defect, not full F/D/V/Zvfhmin-core or
+RVA23 acceptance. New core conversion, alias and multihart candidates still require
+independent integration verification on their applicable profiles.
+

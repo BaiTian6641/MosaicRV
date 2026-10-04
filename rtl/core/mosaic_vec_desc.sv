@@ -169,7 +169,8 @@ module mosaic_vec_desc #(
     parameter int unsigned ELEN = 64,
     parameter int unsigned ROB_INDEX_W = 6,
     parameter int unsigned ROB_GEN_W   = 7,
-    parameter int unsigned UOP_INDEX_W = 3
+    parameter int unsigned UOP_INDEX_W = 3,
+    parameter int unsigned PACKETS = 1
 ) (
     input  logic                       clk_i,
     input  logic                       rst_i,
@@ -213,8 +214,8 @@ module mosaic_vec_desc #(
     input  logic [UOP_INDEX_W-1:0]     alloc_uop_index_i,
 
     // ---- element progress --------------------------------------------------
-    input  logic                       elem_done_valid_i,
-    input  logic [6:0]                 elem_done_index_i,
+    input  logic [PACKETS-1:0]         elem_done_valid_i,
+    input  logic [PACKETS*7-1:0]       elem_done_index_i,
 
     // ---- fault progress ----------------------------------------------------
     input  logic                       fault_valid_i,
@@ -700,6 +701,26 @@ module mosaic_vec_desc #(
     end
   end
 
+  // The bitmap describes validated producer packets, not masked-off coverage.
+  // Accumulate the whole cycle before updating state so concurrent completions
+  // cannot lose bitmap bits or counter increments. Repeated indices count once.
+  logic [VLEN-1:0] done_bitmap_c;
+  logic [7:0]      done_count_c;
+  always_comb begin
+    done_bitmap_c = '0;
+    done_count_c  = 8'd0;
+    for (int unsigned p = 0; p < PACKETS; p++) begin
+      if (elem_done_valid_i[p] && valid_q && !fault_valid_q &&
+          (int'(elem_done_index_i[p*7 +: 7]) < VLEN)) begin
+        if (!bitmap_q[elem_done_index_i[p*7 +: 7]] &&
+            !done_bitmap_c[elem_done_index_i[p*7 +: 7]]) begin
+          done_bitmap_c[elem_done_index_i[p*7 +: 7]] = 1'b1;
+          done_count_c = done_count_c + 8'd1;
+        end
+      end
+    end
+  end
+
   // ----------------------------------------------------------- descriptor FSM
   assign alloc_ready_o = (!valid_q) || release_i;
 
@@ -731,11 +752,10 @@ module mosaic_vec_desc #(
         fault_valid_q <= 1'b0;
         release_ctr_q <= release_ctr_q + 16'd1;
       end
-      if (elem_done_valid_i && valid_q && !fault_valid_q &&
-          !bitmap_q[elem_done_index_i]) begin
-        bitmap_q[elem_done_index_i] <= 1'b1;
-        done_ctr_q <= done_ctr_q + 8'd1;
+      for (int unsigned i = 0; i < VLEN; i++) begin
+        if (done_bitmap_c[i]) bitmap_q[i] <= 1'b1;
       end
+      if (|done_bitmap_c) done_ctr_q <= done_ctr_q + done_count_c;
 `ifdef MOSAIC_VEC_MUTANT_LOSE_PROGRESS
       // NEGATIVE CONTROL: every element completion is dropped from the bitmap,
       // so the descriptor loses progress and a restart would redo committed

@@ -98,10 +98,10 @@ module mosaic_store_queue_tb (
     output logic                        fill_stale,
 
     // ------------------------------------------------------ commit / squash
-    input  logic                        commit_valid,
-    input  logic [31:0]                 commit_id,
-    output logic                        commit_ok,
-    output logic                        commit_stale,
+    input  logic                        commit_valid [0:1],
+    input  logic [31:0]                 commit_id [0:1],
+    output logic                        commit_ok [0:1],
+    output logic                        commit_stale [0:1],
     input  logic                        squash_valid,
     input  logic                        squash_all,
     input  logic [31:0]                 squash_from_index,
@@ -219,7 +219,12 @@ module mosaic_store_queue_tb (
     ep_mem_rsp_s.fault = mem_rsp_fault;
   end
 
-  mosaic_store_queue u_sq (
+  mosaic_uop_pkg::uop_id_t sq_commit_id [0:1];
+  for (genvar lane = 0; lane < 2; lane++) begin : g_commit_id
+    assign sq_commit_id[lane] = mosaic_uop_pkg::uop_id_t'(commit_id[lane][TB_ID_W-1:0]);
+  end
+
+  mosaic_store_queue #(.COMMIT_LANES(2)) u_sq (
       .clk                  (clk),
       .rst                  (rst),
 
@@ -244,17 +249,9 @@ module mosaic_store_queue_tb (
       .fill_stale_o         (fill_stale),
 
       .commit_valid_i       (commit_valid),
-      .commit_id_i          (commit_id[TB_ID_W-1:0]),
+      .commit_id_i          (sq_commit_id),
       .commit_ok_o          (commit_ok),
       .commit_stale_o       (commit_stale),
-      // The second authorisation port exists for the core, whose ROB retires two
-      // instructions per cycle. This case drives one commit at a time, so a
-      // second is held idle; the two-at-once rule is exercised through
-      // CASE=core.mem_program, which retires consecutive stores two per cycle.
-      .commit2_valid_i      (1'b0),
-      .commit2_id_i         ({TB_ID_W{1'b0}}),
-      .commit2_ok_o         (),
-      .commit2_stale_o      (),
 
       .squash_valid_i       (squash_valid),
       .squash_all_i         (squash_all),
@@ -275,6 +272,7 @@ module mosaic_store_queue_tb (
       .fwd_data_o           (fwd_data),
       .fwd_blocked_o        (fwd_blocked),
 
+      .o_drain_inflight     (),
       .o_count              (o_count),
       .o_auth_cnt           (o_auth_cnt),
       .o_occ                (o_occ),
@@ -334,9 +332,9 @@ module mosaic_store_queue_tb (
 
       // I-040: this case drives ordinary stores only; no second agent writes and
       // nothing is flushed, so the reservation stays clear.
-      .ext_write_valid_i  (1'b0),
-      .ext_write_addr_i   ({TB_XLEN{1'b0}}),
-      .ext_write_bytes_i  (4'd0),
+      .pipe_id_i          ('0), .o_pipe_id(), .o_live(), .res_hit_i(1'b0),
+      .res_set_valid_o(), .res_set_addr_o(), .res_check_valid_o(), .res_check_addr_o(),
+      .res_consume_o(), .res_own_write_valid_o(), .res_own_write_addr_o(), .res_own_write_bytes_o(),
       .flush_i            (1'b0),
 
       .o_busy             (o_ep_busy),
@@ -358,16 +356,9 @@ module mosaic_store_queue_tb (
       // I-040's LR/SC observations; observed by CASE=lrsc.reservation_progress
       // on the integrated core, constant here.
       .o_txn_kind         (),
-      .o_res_valid        (),
-      .o_res_granule      (),
       .o_lr_ctr           (),
       .o_sc_ok_ctr        (),
-      .o_sc_fail_ctr      (),
-      .o_res_set_ctr      (),
-      .o_res_clear_ctr    (),
-      .o_res_ext_inval_ctr(),
-      .o_res_hit_ctr      (),
-      .o_res_miss_ctr     ()
+      .o_sc_fail_ctr      ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

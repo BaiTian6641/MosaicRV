@@ -1,0 +1,113 @@
+{
+  "pairs": [
+    {
+      "engines": 1,
+      "lanes_per_unit": 1,
+      "slots": 1,
+      "variant": "axis_p2_vec1_l1"
+    },
+    {
+      "engines": 1,
+      "lanes_per_unit": 2,
+      "slots": 2,
+      "variant": "axis_p2_vec1_l2"
+    },
+    {
+      "engines": 1,
+      "lanes_per_unit": 3,
+      "slots": 3,
+      "variant": "axis_p2_vec1_l3"
+    },
+    {
+      "engines": 1,
+      "lanes_per_unit": 4,
+      "slots": 4,
+      "variant": "axis_p2_vec1_l4"
+    },
+    {
+      "engines": 1,
+      "lanes_per_unit": 5,
+      "slots": 5,
+      "variant": "axis_p2_vec1_l5"
+    },
+    {
+      "engines": 1,
+      "lanes_per_unit": 6,
+      "slots": 6,
+      "variant": "axis_p2_vec1_l6"
+    },
+    {
+      "engines": 1,
+      "lanes_per_unit": 7,
+      "slots": 7,
+      "variant": "axis_p2_vec1_l7"
+    },
+    {
+      "engines": 1,
+      "lanes_per_unit": 8,
+      "slots": 8,
+      "variant": "axis_p2_vec1_l8"
+    },
+    {
+      "engines": 2,
+      "lanes_per_unit": 1,
+      "slots": 2,
+      "variant": "axis_p2_vec2_l1"
+    },
+    {
+      "engines": 2,
+      "lanes_per_unit": 2,
+      "slots": 4,
+      "variant": "axis_p2_vec2_l2"
+    },
+    {
+      "engines": 2,
+      "lanes_per_unit": 3,
+      "slots": 6,
+      "variant": "axis_p2_vec2_l3"
+    },
+    {
+      "engines": 2,
+      "lanes_per_unit": 4,
+      "slots": 8,
+      "variant": "axis_p2_vec2_l4"
+    },
+    {
+      "engines": 3,
+      "lanes_per_unit": 1,
+      "slots": 3,
+      "variant": "axis_p2_vec3_l1"
+    },
+    {
+      "engines": 3,
+      "lanes_per_unit": 2,
+      "slots": 6,
+      "variant": "axis_p2_vec3_l2"
+    },
+    {
+      "engines": 4,
+      "lanes_per_unit": 1,
+      "slots": 4,
+      "variant": "axis_p2_vec4_l1"
+    },
+    {
+      "engines": 4,
+      "lanes_per_unit": 2,
+      "slots": 8,
+      "variant": "axis_p2_vec4_l2"
+    }
+  ],
+  "new_variants": [
+    "axis_p2_vec1_l2",
+    "axis_p2_vec1_l3",
+    "axis_p2_vec1_l4",
+    "axis_p2_vec1_l5",
+    "axis_p2_vec1_l6",
+    "axis_p2_vec1_l7",
+    "axis_p2_vec1_l8",
+    "axis_p2_vec2_l3",
+    "axis_p2_vec2_l4",
+    "axis_p2_vec3_l1",
+    "axis_p2_vec3_l2"
+  ]
+}

@@ -28,6 +28,8 @@ Checks, each of which is a hard failure:
     error and also fails: the marker is then stale.
  4. every report path a delivered package names exists on disk;
  5. case names are unique and every entry carries a task, a top and a driver.
+ 6. registry owners and live delivery/evidence/block keys are exact canonical
+    task IDs from the plan, never a local alias or prefix-normalized name.
 
 What it deliberately does not check: whether the recorded result is *true*. That
 is what running the case from a deleted build directory, with its mutants, is for;
@@ -38,6 +40,8 @@ import argparse
 import json
 import os
 import sys
+
+from check_coverage import collect_tasks
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTRY = os.path.join(ROOT, "tests", "unit", "registry.json")
@@ -65,8 +69,16 @@ def main() -> int:
     evidence = status["evidence"]
 
     failures = []
+    defined = collect_tasks()
+    for field in ("delivered_tasks", "evidence", "blocked_tasks", "resolved_blocks"):
+        for task in status.get(field, []):
+            if not isinstance(task, str) or task not in defined:
+                failures.append("status: %s cites undefined task %r" % (field, task))
 
     for name, entry in sorted(cases.items()):
+        task = entry.get("task")
+        if not isinstance(task, str) or task not in defined:
+            failures.append("registry: case %s cites undefined task %r" % (name, task))
         for key in ("task", "top"):
             if not entry.get(key):
                 failures.append("registry: case %s has no %s" % (name, key))
@@ -93,6 +105,8 @@ def main() -> int:
     seen = {}
     for name, entry in sorted(cases.items()):
         task = entry.get("task")
+        if not isinstance(task, str) or task not in defined:
+            continue
         seen.setdefault(task, []).append(name)
 
     for task in delivered:

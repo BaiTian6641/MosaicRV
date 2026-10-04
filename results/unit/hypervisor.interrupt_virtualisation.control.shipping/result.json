@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.interrupt_virtualisation",
+  "verdict": "PASS",
+  "detail": "VS-level interrupt selection and gating held",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 44179,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T04:01:14Z",
+  "first_mismatch": ""
+}

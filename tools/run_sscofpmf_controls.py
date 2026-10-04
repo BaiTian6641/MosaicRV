@@ -20,10 +20,15 @@ case's own supervisor-view check found, and the retirement boundary:
   MOSAIC_CSR_MUTANT_SIP_NO_LCOFI        sip/sie hide bit 13 (the shipped defect:
                                         the view mask stopped at bit 9 while the
                                         write mask already carried bit 13)
-  MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED  the lane-1 predicate drops the
-                                        "becomes pending at this edge" half, so
-                                        the instruction behind the overflow
-                                        retires in the overflow's own cycle
+  MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED  the younger-lane predicate drops the
+                                        "becomes pending at this edge" half. A
+                                        counter overflow is not a system macro,
+                                        so no other half of the predicate can
+                                        cover it: the instruction behind the
+                                        overflow's edge now retires in that cycle
+                                        and the trap is one instruction late.
+  MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED  the whole younger-lane predicate is gone,
+                                        with the same consequence
 """
 
 from __future__ import annotations
@@ -66,20 +71,22 @@ CONTROLS = [
      "the supervisor interrupt view stops at bit 9, so LCOFIP/LCOFIE are "
      "invisible in sip/sie (the shipped defect this case found)",
      "LCOFIP is visible in sip"),
-    # NOTE, a negative result rather than a control: neither
-    # MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED (the "becomes pending at this
-    # edge" half of the lane-1 predicate removed) nor
-    # MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED (the whole predicate removed)
-    # makes this case fail -- measured, with the case exiting 0 and its boundary
-    # check ("the instruction behind the counter overflow ... does not retire in
-    # the cycle it makes the interrupt pending") satisfied. The reason is
-    # visible in the run's own evidence: the overflow's pending edge is the
-    # cycle the trigger load's hit is served, and in this program the
-    # instruction behind that boundary is not retired in that cycle whether the
-    # predicate is there or not (lane 1 cannot retire while lane 0, the load
-    # whose access raised the request, has not). The case therefore proves the
-    # boundary *behaviour* for the overflow but not that this predicate is what
-    # provides it. The controls that DO fail are the five CSR-level ones above.
+    ("MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED", "rtl/core/mosaic_core.sv",
+     "the younger-lane predicate drops its \"becomes pending at this edge\" half. A "
+     "count overflow is not a system macro, so the older `sys_head && "
+     "sys_csr_writes_q && |irq_pending_gate` half cannot cover it; the "
+     "instruction behind the overflow's pending edge retires in that cycle and "
+     "the trap is taken one instruction late",
+     "exactly lane 0 retires at the edge"),
+    ("MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED", "rtl/core/mosaic_core.sv",
+     "the whole younger-lane retirement-boundary predicate is removed: same "
+     "consequence, the instruction behind the overflow's pending edge retires "
+     "in that cycle",
+     "exactly lane 0 retires at the edge"),
+    # The posted-store drain can overflow independently of ordinary ALU
+    # retirement. The nonpending twin must publish a multi-lane ordinary prefix
+    # at that edge; the pending run must hold every younger member. A missing
+    # opportunity fails shipping and never excuses a surviving control.
 ]
 
 
@@ -112,6 +119,8 @@ def build(profile: str, define, build_dir: str, entry: dict):
             "-CFLAGS", "-I" + os.path.join(REPO_ROOT, "build", profile, "sim"),
             "-o", binary]
     cmd += sources(entry)
+    with open(os.path.join(build_dir, "build_command.txt"), "w") as handle:
+        handle.write(" ".join(cmd) + "\n")
     result = subprocess.run(cmd, cwd=REPO_ROOT, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
     log = result.stdout.decode("utf-8", "replace")

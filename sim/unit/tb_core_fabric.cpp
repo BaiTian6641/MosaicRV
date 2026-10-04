@@ -1,5 +1,5 @@
 // ============================================================================
-// tb_core_fabric.cpp -- CASE=fabric.integrated, work package I-090 (V-034).
+// tb_core_fabric.cpp -- CASE=fabric.integrated, I-029 integration evidence.
 //
 // The card: wire the verified fabric modules into the live core one at a time
 // and *measure* the fixed-versus-dynamic comparison on equal resources. This
@@ -236,13 +236,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
          (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
 }
 
-// A packed scalar field: lane `lane` of a `width`-bit-per-lane vector.
-uint64_t ScalarField(uint64_t value, uint32_t lane, uint32_t width) {
-  if (width == 0) return 0;
-  const uint64_t shift = static_cast<uint64_t>(lane) * width;
-  const uint64_t mask = (width >= 64) ? ~UINT64_C(0) : ((UINT64_C(1) << width) - 1);
-  return (value >> shift) & mask;
-}
 
 // The i-th 32-bit word of a wide (VlWide) observation port.
 template <typename Wide>
@@ -499,22 +492,22 @@ class Runner {
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((valid & (1u << lane)) == 0) continue;
       RetireRec r;
-      r.seq = ScalarField(dut_->ev_seq_o, lane, seq_width_);
+      r.seq = mosaic::PackedField(dut_->ev_seq_o, lane, seq_width_);
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
-      r.insn = ScalarField(dut_->ev_insn_o, lane, 32);
-      r.len = ScalarField(dut_->ev_len_o, lane, 3);
-      r.id = ScalarField(dut_->ev_id_o, lane, ret_id_width_);
-      r.reg_we = ScalarField(dut_->ev_reg_we_o, lane, 1);
-      r.rd = ScalarField(dut_->ev_rd_o, lane, 5);
+      r.insn = mosaic::PackedField(dut_->ev_insn_o, lane, 32);
+      r.len = mosaic::PackedField(dut_->ev_len_o, lane, 3);
+      r.id = mosaic::PackedField(dut_->ev_id_o, lane, ret_id_width_);
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1);
+      r.rd = mosaic::PackedField(dut_->ev_rd_o, lane, 5);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.store = ScalarField(dut_->ev_store_o, lane, 1);
+      r.store = mosaic::PackedField(dut_->ev_store_o, lane, 1);
       r.store_addr = PayloadLane(dut_->ev_store_addr_o, lane);
       r.store_data = PayloadLane(dut_->ev_store_data_o, lane);
-      r.store_size = ScalarField(dut_->ev_store_size_o, lane, 3);
-      r.csr_we = ScalarField(dut_->ev_csr_we_o, lane, 1);
-      r.csr_addr = ScalarField(dut_->ev_csr_addr_o, lane, 12);
+      r.store_size = mosaic::PackedField(dut_->ev_store_size_o, lane, 3);
+      r.csr_we = mosaic::PackedField(dut_->ev_csr_we_o, lane, 1);
+      r.csr_addr = mosaic::PackedField(dut_->ev_csr_addr_o, lane, 12);
       r.csr_value = PayloadLane(dut_->ev_csr_value_o, lane);
-      r.trap = ScalarField(dut_->ev_trap_o, lane, 1);
+      r.trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1);
       r.trap_cause = PayloadLane(dut_->ev_trap_cause_o, lane);
       r.trap_tval = PayloadLane(dut_->ev_trap_tval_o, lane);
       retires_.push_back(r);

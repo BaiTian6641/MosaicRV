@@ -27,9 +27,9 @@
 // --------------------------------------------------------- stale reads
 //
 // A read of an entry that no live macro owns is impossible to mistake for a
-// live one, and it is the ROB that makes it so: both read ports are indexed by
-// the ROB's own `head_index` / `head1_index`, and the top only assembles a
-// payload for a lane whose `head_valid` is high. Every allocation writes its
+// live one, and it is the ROB that makes it so: all read lanes are indexed by
+// the ROB's own head indices, and the top only assembles a
+// payload for a lane whose head is valid. Every allocation writes its
 // descriptor in the same cycle it allocates the ROB entry, so a live ROB head
 // always has a written descriptor. The array itself is deliberately **not
 // reset** -- it is DEPTH x WIDTH of storage and the project rule
@@ -44,11 +44,10 @@
 //
 // ------------------------------------------------------------------- ports
 //
-// Two write ports (the two-wide allocation the ROB will eventually allow) and
-// two read ports (the two retire lanes). The clear ports are separate from the
-// writes so that a same-cycle clear and write to one index has a single, stated
-// order: the write wins, because the write is the new macro and the clear is
-// the old one.
+// Independent allocation-write and retire-read/clear lane counts. The clear
+// lanes are separate from the writes so a same-cycle clear and write to one
+// index has a single, stated order: the write wins, because the write is the
+// new macro and the clear is the old one.
 // ============================================================================
 
 `default_nettype none
@@ -67,47 +66,42 @@ localparam int unsigned MD_TAG_W   = mosaic_id_pkg::MOSAIC_ID_W_PRF_TAG;
 localparam int unsigned MD_GEN_W   = mosaic_id_pkg::MOSAIC_ID_W_PRF_GEN;
 localparam int unsigned MD_RD_W    = 5;
 
-module mosaic_macro_desc (
+module mosaic_macro_desc #(
+    parameter int unsigned ALLOC_LANES = mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH,
+    parameter int unsigned RET_LANES   = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH
+) (
     input  logic                              clk,
     input  logic                              rst,
 
-    // -------------------------------------------------- two allocation writes
-    input  logic [1:0]                        wr_valid,
-    input  logic [1:0][MD_IDX_W-1:0]          wr_index,
-    input  logic [1:0][MD_TAG_W-1:0]          wr_tag,
-    input  logic [1:0][MD_GEN_W-1:0]          wr_gen,
-    input  logic [1:0][MD_RD_W-1:0]           wr_rd,
-    input  logic [1:0]                        wr_reg_we,
-    input  logic [1:0]                        wr_is_store,
-    // I-041: the retiring instruction's own length and bits, carried so the
-    // event stream can report them. They are retire-only facts with no other
-    // consumer, which is exactly what this store is for.
-    input  logic [1:0][2:0]                   wr_len,
-    input  logic [1:0][31:0]                  wr_insn,
+    // ----------------------------------------------------- allocation writes
+    input  logic                             wr_valid    [0:ALLOC_LANES-1],
+    input  logic [MD_IDX_W-1:0]               wr_index    [0:ALLOC_LANES-1],
+    input  logic [MD_TAG_W-1:0]               wr_tag      [0:ALLOC_LANES-1],
+    input  logic [MD_GEN_W-1:0]               wr_gen      [0:ALLOC_LANES-1],
+    input  logic [MD_RD_W-1:0]                wr_rd       [0:ALLOC_LANES-1],
+    input  logic                             wr_reg_we   [0:ALLOC_LANES-1],
+    input  logic                             wr_is_store [0:ALLOC_LANES-1],
+    // Core classifies branch, memory, system, vector and illegal macros.
+    input  logic                             wr_special  [0:ALLOC_LANES-1],
+    // The retiring instruction's own length and bits feed the event stream.
+    input  logic [2:0]                        wr_len      [0:ALLOC_LANES-1],
+    input  logic [31:0]                       wr_insn     [0:ALLOC_LANES-1],
 
-    // ------------------------------------------------------- two retire reads
-    input  logic [MD_IDX_W-1:0]               rd_index0,
-    input  logic [MD_IDX_W-1:0]               rd_index1,
-    output logic                              rd_valid0,
-    output logic [MD_TAG_W-1:0]               rd_tag0,
-    output logic [MD_GEN_W-1:0]               rd_gen0,
-    output logic [MD_RD_W-1:0]                rd_rd0,
-    output logic                              rd_reg_we0,
-    output logic                              rd_is_store0,
-    output logic                              rd_valid1,
-    output logic [MD_TAG_W-1:0]               rd_tag1,
-    output logic [MD_GEN_W-1:0]               rd_gen1,
-    output logic [MD_RD_W-1:0]                rd_rd1,
-    output logic                              rd_reg_we1,
-    output logic                              rd_is_store1,
-    output logic [2:0]                        rd_len0,
-    output logic [31:0]                       rd_insn0,
-    output logic [2:0]                        rd_len1,
-    output logic [31:0]                       rd_insn1,
+    // ---------------------------------------------------------- retire reads
+    input  logic [MD_IDX_W-1:0]               rd_index    [0:RET_LANES-1],
+    output logic                             rd_valid    [0:RET_LANES-1],
+    output logic [MD_TAG_W-1:0]               rd_tag      [0:RET_LANES-1],
+    output logic [MD_GEN_W-1:0]               rd_gen      [0:RET_LANES-1],
+    output logic [MD_RD_W-1:0]                rd_rd       [0:RET_LANES-1],
+    output logic                             rd_reg_we   [0:RET_LANES-1],
+    output logic                             rd_is_store [0:RET_LANES-1],
+    output logic                             rd_special  [0:RET_LANES-1],
+    output logic [2:0]                        rd_len      [0:RET_LANES-1],
+    output logic [31:0]                       rd_insn     [0:RET_LANES-1],
 
-    // ------------------------------------------------------ two retire clears
-    input  logic [1:0]                        clr_valid,
-    input  logic [1:0][MD_IDX_W-1:0]          clr_index,
+    // --------------------------------------------------------- retire clears
+    input  logic                             clr_valid   [0:RET_LANES-1],
+    input  logic [MD_IDX_W-1:0]               clr_index   [0:RET_LANES-1],
 
     // ------------------------------------------------------------- counters
     output logic [31:0]                       o_write_ctr,
@@ -122,6 +116,7 @@ module mosaic_macro_desc (
   logic [MD_RD_W-1:0]    rd_q      [0:MD_ENTRIES-1];
   logic                  reg_we_q  [0:MD_ENTRIES-1];
   logic                  store_q   [0:MD_ENTRIES-1];
+  logic                  special_q [0:MD_ENTRIES-1];
   logic [2:0]            len_q     [0:MD_ENTRIES-1];
   logic [31:0]           insn_q    [0:MD_ENTRIES-1];
   logic [MD_ENTRIES-1:0] live_q;
@@ -135,23 +130,17 @@ module mosaic_macro_desc (
   // since reset reports a zeroed descriptor rather than whatever the storage
   // powered up with, so the retire payload assembly is total.
   always_comb begin
-    rd_valid0     = live_q[rd_index0];
-    rd_tag0       = rd_valid0 ? tag_q[rd_index0]    : {MD_TAG_W{1'b0}};
-    rd_gen0       = rd_valid0 ? gen_q[rd_index0]    : {MD_GEN_W{1'b0}};
-    rd_rd0        = rd_valid0 ? rd_q[rd_index0]     : {MD_RD_W{1'b0}};
-    rd_reg_we0    = rd_valid0 && reg_we_q[rd_index0];
-    rd_is_store0  = rd_valid0 && store_q[rd_index0];
-    rd_len0       = rd_valid0 ? len_q[rd_index0]    : 3'd0;
-    rd_insn0      = rd_valid0 ? insn_q[rd_index0]   : 32'd0;
-
-    rd_valid1     = live_q[rd_index1];
-    rd_tag1       = rd_valid1 ? tag_q[rd_index1]    : {MD_TAG_W{1'b0}};
-    rd_gen1       = rd_valid1 ? gen_q[rd_index1]    : {MD_GEN_W{1'b0}};
-    rd_rd1        = rd_valid1 ? rd_q[rd_index1]     : {MD_RD_W{1'b0}};
-    rd_reg_we1    = rd_valid1 && reg_we_q[rd_index1];
-    rd_is_store1  = rd_valid1 && store_q[rd_index1];
-    rd_len1       = rd_valid1 ? len_q[rd_index1]    : 3'd0;
-    rd_insn1      = rd_valid1 ? insn_q[rd_index1]   : 32'd0;
+    for (int unsigned p = 0; p < RET_LANES; p++) begin
+      rd_valid[p]    = live_q[rd_index[p]];
+      rd_tag[p]      = rd_valid[p] ? tag_q[rd_index[p]]  : '0;
+      rd_gen[p]      = rd_valid[p] ? gen_q[rd_index[p]]  : '0;
+      rd_rd[p]       = rd_valid[p] ? rd_q[rd_index[p]]   : '0;
+      rd_reg_we[p]   = rd_valid[p] && reg_we_q[rd_index[p]];
+      rd_is_store[p] = rd_valid[p] && store_q[rd_index[p]];
+      rd_special[p]  = rd_valid[p] && special_q[rd_index[p]];
+      rd_len[p]      = rd_valid[p] ? len_q[rd_index[p]]  : '0;
+      rd_insn[p]     = rd_valid[p] ? insn_q[rd_index[p]] : '0;
+    end
   end
 
   // ------------------------------------------------------------- next state
@@ -159,18 +148,24 @@ module mosaic_macro_desc (
   // has a single answer (the write wins) instead of two non-blocking
   // assignments racing.
   logic [MD_ENTRIES-1:0] live_d;
+  logic [31:0] write_count;
+  logic [31:0] clear_count;
 
   always_comb begin
     live_d = live_q;
-    for (int unsigned p = 0; p < 2; p++) begin
+    clear_count = 32'd0;
+    write_count = 32'd0;
+    for (int unsigned p = 0; p < RET_LANES; p++) begin
       if (clr_valid[p]) begin
         live_d[clr_index[p]] = 1'b0;
+        clear_count = clear_count + 32'd1;
       end
     end
     // Allocation last: it is the newer statement.
-    for (int unsigned p = 0; p < 2; p++) begin
+    for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
       if (wr_valid[p]) begin
         live_d[wr_index[p]] = 1'b1;
+        write_count = write_count + 32'd1;
       end
     end
   end
@@ -184,22 +179,22 @@ module mosaic_macro_desc (
     end else begin
       live_q <= live_d;
 
-      for (int unsigned p = 0; p < 2; p++) begin
+      for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
         if (wr_valid[p]) begin
           tag_q[wr_index[p]]    <= wr_tag[p];
           gen_q[wr_index[p]]    <= wr_gen[p];
           rd_q[wr_index[p]]     <= wr_rd[p];
           reg_we_q[wr_index[p]] <= wr_reg_we[p];
           store_q[wr_index[p]]  <= wr_is_store[p];
+          special_q[wr_index[p]] <= wr_special[p];
           len_q[wr_index[p]]    <= wr_len[p];
           insn_q[wr_index[p]]   <= wr_insn[p];
         end
       end
 
-      write_ctr <= write_ctr + {31'd0, wr_valid[0]} + {31'd0, wr_valid[1]};
-      clear_ctr <= clear_ctr + {31'd0, clr_valid[0]} + {31'd0, clr_valid[1]};
-      live_ctr  <= live_ctr + {31'd0, wr_valid[0]} + {31'd0, wr_valid[1]}
-                            - {31'd0, clr_valid[0]} - {31'd0, clr_valid[1]};
+      write_ctr <= write_ctr + write_count;
+      clear_ctr <= clear_ctr + clear_count;
+      live_ctr  <= live_ctr + write_count - clear_count;
     end
   end
 

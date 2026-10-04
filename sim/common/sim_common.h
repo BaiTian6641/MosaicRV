@@ -23,6 +23,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <type_traits>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,31 @@
 #include "bus_reset_gate.h"
 
 namespace mosaic {
+
+// Read one unchanged packed event field from either a scalar Verilator port or
+// its 32-bit-word wide representation. Lane count is elaborated geometry; it
+// does not change the per-lane wire layout.
+template <typename Port>
+inline uint64_t PackedField(const Port& port, uint32_t lane, uint32_t width) {
+  const uint32_t start = lane * width;
+  if constexpr (std::is_integral<Port>::value) {
+    if (start >= sizeof(Port) * 8) return 0;
+    const uint64_t mask = width >= 64 ? UINT64_MAX : ((UINT64_C(1) << width) - 1);
+    return (uint64_t(port) >> start) & mask;
+  } else {
+    uint64_t value = 0;
+    for (uint32_t done = 0; done < width && done < 64;) {
+      const uint32_t bit = start + done;
+      const uint32_t available = 32 - bit % 32;
+      const uint32_t remaining = width - done < 64 - done ? width - done : 64 - done;
+      const uint32_t take = available < remaining ? available : remaining;
+      const uint64_t mask = (UINT64_C(1) << take) - 1;
+      value |= ((uint64_t(port[bit / 32]) >> (bit % 32)) & mask) << done;
+      done += take;
+    }
+    return value;
+  }
+}
 
 // Exit codes. Kept small and stable: tools/run_tests.py depends on them.
 enum ExitCode {

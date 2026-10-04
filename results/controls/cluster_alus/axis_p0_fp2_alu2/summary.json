@@ -1,0 +1,116 @@
+{
+  "case": "cluster.alu_parallel_completion",
+  "profile": "axis_p0_fp2_alu2",
+  "runs": [
+    {
+      "label": "shipping",
+      "sha256": "9377b45768b66bb341660f6a2e7792015392d02eedef8869af836cedc120436e",
+      "first_failure": "",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_cluster_tb -Mdir /Users/flare/MosaicRV/build/axis_p0_fp2_alu2/unit/cluster.alu_parallel_completion.control.shipping/obj_dir -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/sim -o /Users/flare/MosaicRV/build/axis_p0_fp2_alu2/unit/cluster.alu_parallel_completion.control.shipping/cluster.alu_parallel_completion.control.shipping /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_cmp.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_target.sv /Users/flare/MosaicRV/rtl/core/mosaic_iq.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster_bypass.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster.sv /Users/flare/MosaicRV/sim/tb/mosaic_cluster_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cluster.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/unit/cluster.alu_parallel_completion.control.shipping/cluster.alu_parallel_completion.control.shipping",
+        "--case",
+        "cluster.alu_parallel_completion",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/cluster_alus/axis_p0_fp2_alu2/shipping",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "10000"
+      ],
+      "exit": 0,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "cluster.alu_parallel_completion",
+        "verdict": "PASS",
+        "detail": "49 cycles; configured ALUs=2; accepted physical execution and WB consumer checks",
+        "seed": 1,
+        "max_cycles": 10000,
+        "checks": 54,
+        "failures": 0,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T02:27:22Z",
+        "first_mismatch": ""
+      }
+    },
+    {
+      "label": "MOSAIC_CLUSTER_MUTANT_COLLAPSE_ALUS",
+      "sha256": "0830a9e2b2cb05233528f3c58b190a0ca6f7ce894c6db3d857fbc48315df5314",
+      "first_failure": "cluster.parallel_same_edge: every configured ALU accepts an independent queued uop",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CLUSTER_MUTANT_COLLAPSE_ALUS --top-module mosaic_cluster_tb -Mdir /Users/flare/MosaicRV/build/axis_p0_fp2_alu2/unit/cluster.alu_parallel_completion.control.MOSAIC_CLUSTER_MUTANT_COLLAPSE_ALUS/obj_dir -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/sim -o /Users/flare/MosaicRV/build/axis_p0_fp2_alu2/unit/cluster.alu_parallel_completion.control.MOSAIC_CLUSTER_MUTANT_COLLAPSE_ALUS/cluster.alu_parallel_completion.control.MOSAIC_CLUSTER_MUTANT_COLLAPSE_ALUS /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_cmp.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_target.sv /Users/flare/MosaicRV/rtl/core/mosaic_iq.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster_bypass.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster.sv /Users/flare/MosaicRV/sim/tb/mosaic_cluster_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cluster.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/unit/cluster.alu_parallel_completion.control.MOSAIC_CLUSTER_MUTANT_COLLAPSE_ALUS/cluster.alu_parallel_completion.control.MOSAIC_CLUSTER_MUTANT_COLLAPSE_ALUS",
+        "--case",
+        "cluster.alu_parallel_completion",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/cluster_alus/axis_p0_fp2_alu2/MOSAIC_CLUSTER_MUTANT_COLLAPSE_ALUS",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "10000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "cluster.alu_parallel_completion",
+        "verdict": "FAIL",
+        "detail": "48 cycles; configured ALUs=2; accepted physical execution and WB consumer checks",
+        "seed": 1,
+        "max_cycles": 10000,
+        "checks": 52,
+        "failures": 2,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T02:27:25Z",
+        "first_mismatch": "",
+        "failed_checks": [
+          "cluster.parallel_same_edge: every configured ALU accepts an independent queued uop",
+          "cluster.parallel_same_edge: two physical datapaths compute distinct correct values"
+        ]
+      }
+    },
+    {
+      "label": "MOSAIC_CLUSTER_MUTANT_DROP_EXTRA_RESULT",
+      "sha256": "ecba4ebd98b63d8c6612781e746c5f77e2af172d684710e7acdec10799ce7586",
+      "first_failure": "cluster.parallel_completion_lossless: every simultaneous and dependent result is consumed once",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CLUSTER_MUTANT_DROP_EXTRA_RESULT --top-module mosaic_cluster_tb -Mdir /Users/flare/MosaicRV/build/axis_p0_fp2_alu2/unit/cluster.alu_parallel_completion.control.MOSAIC_CLUSTER_MUTANT_DROP_EXTRA_RESULT/obj_dir -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/sim -o /Users/flare/MosaicRV/build/axis_p0_fp2_alu2/unit/cluster.alu_parallel_completion.control.MOSAIC_CLUSTER_MUTANT_DROP_EXTRA_RESULT/cluster.alu_parallel_completion.control.MOSAIC_CLUSTER_MUTANT_DROP_EXTRA_RESULT /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_cmp.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_target.sv /Users/flare/MosaicRV/rtl/core/mosaic_iq.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster_bypass.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster.sv /Users/flare/MosaicRV/sim/tb/mosaic_cluster_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cluster.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/unit/cluster.alu_parallel_completion.control.MOSAIC_CLUSTER_MUTANT_DROP_EXTRA_RESULT/cluster.alu_parallel_completion.control.MOSAIC_CLUSTER_MUTANT_DROP_EXTRA_RESULT",
+        "--case",
+        "cluster.alu_parallel_completion",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/cluster_alus/axis_p0_fp2_alu2/MOSAIC_CLUSTER_MUTANT_DROP_EXTRA_RESULT",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "10000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "cluster.alu_parallel_completion",
+        "verdict": "FAIL",
+        "detail": "124 cycles; configured ALUs=2; accepted physical execution and WB consumer checks",
+        "seed": 1,
+        "max_cycles": 10000,
+        "checks": 50,
+        "failures": 2,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T02:27:27Z",
+        "first_mismatch": "",
+        "failed_checks": [
+          "cluster.parallel_completion_lossless: every simultaneous and dependent result is consumed once",
+          "cluster: old completed lanes drain before dependent refill traffic"
+        ]
+      }
+    }
+  ]
+}

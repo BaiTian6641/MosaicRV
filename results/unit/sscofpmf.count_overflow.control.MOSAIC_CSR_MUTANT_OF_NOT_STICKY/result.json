@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T12:43:59Z",
+  "timestamp": "2026-10-03T20:16:11Z",
   "first_mismatch": "cof-overflow: the overflow set the OF bit: mhpmevent3 reads bit 63: mhpmevent3 after the trap = 0x0000000000000000 (bit 63 must be set): expected the contract holds, got contract violated",
   "failed_checks": ["cof-overflow: the overflow set the OF bit: mhpmevent3 reads bit 63 -- mhpmevent3 after the trap = 0x0000000000000000 (bit 63 must be set)", "no contract violation"]
 }

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "rvv.exec_pool",
+  "verdict": "PASS",
+  "detail": "genuine-shared-vrf E=2 L=2 VLEN=128 architectural-byte-oracle",
+  "seed": 1,
+  "max_cycles": 100000,
+  "checks": 557,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T17:32:48Z",
+  "first_mismatch": ""
+}

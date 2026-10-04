@@ -1,0 +1,58 @@
+[
+  {
+    "profile": "p0",
+    "command": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "tools/run_unit.py",
+      "--profile",
+      "p0",
+      "--case",
+      "fp.engine_arbitration",
+      "--case",
+      "cluster.alu_parallel_completion"
+    ],
+    "exit": 0
+  },
+  {
+    "profile": "p1",
+    "command": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "tools/run_unit.py",
+      "--profile",
+      "p1",
+      "--case",
+      "fp.engine_arbitration",
+      "--case",
+      "cluster.alu_parallel_completion"
+    ],
+    "exit": 0
+  },
+  {
+    "profile": "p2",
+    "command": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "tools/run_unit.py",
+      "--profile",
+      "p2",
+      "--case",
+      "fp.engine_arbitration",
+      "--case",
+      "cluster.alu_parallel_completion"
+    ],
+    "exit": 0
+  },
+  {
+    "profile": "p3",
+    "command": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "tools/run_unit.py",
+      "--profile",
+      "p3",
+      "--case",
+      "fp.engine_arbitration",
+      "--case",
+      "cluster.alu_parallel_completion"
+    ],
+    "exit": 0
+  }
+]

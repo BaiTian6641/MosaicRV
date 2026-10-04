@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "iq.wakeup_insert_select",
+  "verdict": "FAIL",
+  "detail": "25587941 failed of 65395025 checks over 199999 cycles",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 65395025,
+  "failures": 25587941,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:32:39Z",
+  "first_mismatch": "",
+  "failed_checks": ["refused: o_alloc_index did not advance past the shadow's slot", "refused: o_age_ctr did not advance", "c0: alloc_index is the first free slot from the pointer", "c0: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c1: alloc_index is the first free slot from the pointer", "c1: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c0: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c1: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c0: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c0 slot 0: age", "c1: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c1 slot 0: age", "c0: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c0 slot 0: age", "c1: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c1 slot 0: age", "c0: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c0 slot 0: age", "c1: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c1 slot 0: age", "c0: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c0 slot 0: age", "c1: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c1 slot 0: age", "c0: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c0 slot 0: age", "c1: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c1 slot 0: age", "c0: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c0 slot 0: age", "c1: o_age_ctr is the shadow's absolute counter reduced modulo the age width", "c1 slot 0: age"]
+}

@@ -1,0 +1,48 @@
+[
+  {
+    "variant": "axis_p1_lsu1",
+    "logical_profile": "p1",
+    "lsu_pipes": 1,
+    "case": "lsu.physical_count",
+    "result": {
+      "schema_version": 1,
+      "case": "lsu.physical_count",
+      "verdict": "PASS",
+      "detail": "physical LSU count data/fault/ordering/reservation consumer: 56 checks, 157 cycles",
+      "seed": 1,
+      "max_cycles": 10000,
+      "checks": 1,
+      "failures": 0,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-04T17:12:11Z",
+      "first_mismatch": ""
+    },
+    "binary_sha256": "e807719a63f53f547a99d57764f4eaf41c453aff1ffc01cbf92c96f9a6b53277",
+    "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_lsu_count_tb -Mdir /Users/flare/MosaicRV/build/axis_p1_lsu1/unit/lsu.physical_count/obj_dir -I/Users/flare/MosaicRV/build/axis_p1_lsu1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p1_lsu1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p1_lsu1/sim -o /Users/flare/MosaicRV/build/axis_p1_lsu1/unit/lsu.physical_count/lsu.physical_count /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_amo_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_reservation.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_endpoint.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_load_queue.sv /Users/flare/MosaicRV/rtl/core/mosaic_store_queue.sv /Users/flare/MosaicRV/sim/tb/mosaic_lsu_count_tb.sv /Users/flare/MosaicRV/sim/unit/tb_lsu_count.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp"
+  },
+  {
+    "variant": "axis_p1_lsu2",
+    "logical_profile": "p1",
+    "lsu_pipes": 2,
+    "case": "lsu.physical_count",
+    "result": {
+      "schema_version": 1,
+      "case": "lsu.physical_count",
+      "verdict": "PASS",
+      "detail": "physical LSU count data/fault/ordering/reservation consumer: 58 checks, 162 cycles",
+      "seed": 1,
+      "max_cycles": 10000,
+      "checks": 1,
+      "failures": 0,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-04T17:12:14Z",
+      "first_mismatch": ""
+    },
+    "binary_sha256": "d34dc533f64eb710eaae5ddb0a9f3f61b381f4acaa55a4c0705c6a7a6099aa10",
+    "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_lsu_count_tb -Mdir /Users/flare/MosaicRV/build/axis_p1_lsu2/unit/lsu.physical_count/obj_dir -I/Users/flare/MosaicRV/build/axis_p1_lsu2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p1_lsu2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p1_lsu2/sim -o /Users/flare/MosaicRV/build/axis_p1_lsu2/unit/lsu.physical_count/lsu.physical_count /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_amo_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_reservation.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_endpoint.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_load_queue.sv /Users/flare/MosaicRV/rtl/core/mosaic_store_queue.sv /Users/flare/MosaicRV/sim/tb/mosaic_lsu_count_tb.sv /Users/flare/MosaicRV/sim/unit/tb_lsu_count.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp"
+  }
+]

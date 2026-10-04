@@ -1,0 +1,22 @@
+{
+  "fixture": "axis_p2_vec1_l3",
+  "result": {
+    "schema_version": 1,
+    "case": "rvv.exec_pool",
+    "verdict": "FAIL",
+    "detail": "genuine-shared-vrf E=1 L=3 VLEN=128 architectural-byte-oracle",
+    "seed": 1,
+    "max_cycles": 100000,
+    "checks": 558,
+    "failures": 1,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-04T17:22:58Z",
+    "first_mismatch": "",
+    "failed_checks": [
+      "integer-e32-alias-wave: write offered before every wave operand read was consumed"
+    ]
+  },
+  "cause": "The four-element e32 scenario asserted three read-done bits in its final one-element wave. Architectural destination and preserved-source byte checks passed; the failing assertion pinned an internal full-wave mask."
+}

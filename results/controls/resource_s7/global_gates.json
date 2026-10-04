@@ -1,0 +1,11 @@
+{
+  "command": "make check && python3 tools/check_records.py && python3 tools/check_coverage.py --verbose && python3 tools/check_event_contract.py --negative && python3 tools/check_docs.py",
+  "exit": 0,
+  "result": "PASS",
+  "event_negative_rejections": 36,
+  "delivered_packages": 83,
+  "registered_cases": 142,
+  "physical_H_packages_excluded": 51,
+  "coverage_scope": "Existing advertisement gates remain enforced; this is not full RVA23S64/U64 or all 188 I/V package completion.",
+  "full_output_artifact": "artifact://17758"
+}

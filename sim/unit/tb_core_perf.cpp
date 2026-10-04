@@ -13,7 +13,7 @@
 // the baseline by exactly one switch:
 //
 //   baseline      every policy switch off
-//   +steering     fab_dyn_i high (I-090's one strategy bit: dynamic steering +
+//   +steering     fab_dyn_i high (I-029's strategy bit: dynamic steering +
 //                 the bank preference it drives + the cluster bypass)
 //   +locality     loc_llb_en_i high (I-060's clean-copy locality buffer)
 //   +prefetch     loc_pf_en_i high (I-060's bounded prefetcher)
@@ -58,7 +58,7 @@
 //      required to be non-zero on the workload that exercises it -- steering
 //      granted macros, the LLB hit, the prefetcher issued, the coalescer merged,
 //      the broker published a share. This is the check that a "configuration"
-//      which is really the baseline under another name fails: it is the I-090
+//      which is really the baseline under another name fails: it is the I-029
 //      `NO_DELTA` idea, generalised to every variable.
 //   4. WORK RATE, NOT IPC. The table reports cycles, retired instructions, IPC
 //      *and* the raw work counters (data-port beats, vector elements, per-lane
@@ -636,17 +636,12 @@ struct Config {
   int primary;        // the workload index that exercises the feature
 };
 
-// W4: the two-wide workload. The point is to make dispatch *stall* while fetch
-// keeps delivering, so that two decoded instructions are waiting in the queue
-// when a slot frees -- which is the only situation in which a two-wide allocator
-// can do anything at all. It uses the one long-latency resource the front end
-// has that is not the memory path: the iterative MUL/DIV unit, reached only
-// through cluster 0's issue queue (see mosaic_core.sv). A stream of dependent
-// `mul`/`add` pairs therefore backs cluster 0's queue up; dispatch's head (a
-// `mul`) cannot insert, the decoded-instruction queue fills behind it, and when
-// cluster 0 frees a slot both macros of a pair go in the same cycle -- the `mul`
-// to cluster 0 and the `add` to the other cluster (lane 1 takes the complement
-// of lane 0's alternating affinity).
+// W4: an allocation-pressure workload. Dispatch stalls while fetch keeps
+// delivering, leaving a decoded prefix queued when resources free. The long
+// latency comes from the iterative MUL/DIV unit rather than the memory path.
+// Dependent `mul`/`add` instructions back up cluster 0's queue and accumulate a
+// decoded prefix. Physical insertion is still serviced by the two clusters and
+// is measured separately from accepted scalar group width.
 //
 // The program is straight-line and branch-free on purpose: its retire PCs are
 // absolutely checkable (strictly increasing) and its signature is an absolute
@@ -707,6 +702,7 @@ constexpr uint32_t kLaneQuotaVal = 4;
 // ============================================================================
 struct Geometry {
   uint32_t retire_width = 0;
+  uint32_t alloc_width = 0;
   uint32_t seq_w = 0;
   uint32_t ret_id_w = 0;
   uint32_t rob_entries = 0;
@@ -715,6 +711,7 @@ struct Geometry {
 Geometry ReadGeometry(Vmosaic_core_tb* dut) {
   Geometry g;
   g.retire_width = dut->o_geom_retire_width_o;
+  g.alloc_width = dut->o_geom_alloc_width_o;
   g.seq_w = dut->o_geom_seq_w_o;
   g.ret_id_w = dut->o_geom_ret_id_w_o;
   g.rob_entries = dut->o_geom_rob_entries_o;
@@ -808,12 +805,6 @@ template <typename Wide>
 uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
   return uint64_t(wide[lane * 2]) | (uint64_t(wide[lane * 2 + 1]) << 32);
 }
-uint64_t ScalarField(uint64_t value, uint32_t lane, uint32_t width) {
-  if (width == 0) return 0;
-  const uint64_t shift = uint64_t(lane) * width;
-  const uint64_t mask = (width >= 64) ? ~UINT64_C(0) : ((UINT64_C(1) << width) - 1);
-  return (value >> shift) & mask;
-}
 
 std::string DumpRec(const RetireRec& r) {
   return "seq=" + Dec(r.seq) + " pc=" + U64(r.pc) + " insn=" + U64(r.insn) +
@@ -852,12 +843,11 @@ struct RunRec {
   uint32_t lane_quota = 0, lane_publish = 0, lane_ack = 0, lane_gen = 0;
   uint32_t lane_elem[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   uint32_t c0_alu = 0, c1_alu = 0, c0_br = 0, c1_br = 0, muldiv = 0;
-  // Front-end width and the occupancy of the queue and the issue queues: what
-  // the two-wide change is measured by, and which resource binds if it does not
-  // pay off.
-  uint32_t alloc_ctr = 0, alloc2_ctr = 0, pair_ctr = 0, ins_ctr = 0;
+  // Allocation geometry is independent of the fixed physical insert service.
+  uint32_t alloc_ctr = 0, insert_group_ctr = 0, ins_ctr = 0;
+  std::vector<uint32_t> alloc_lane_ctr, group_ctr;
   uint32_t disp_occ_sum = 0, iq_occ_sum = 0;
-  uint32_t iqueue_occ_sum = 0, barrier_ctr = 0, pair_offer_ctr = 0, l1_elig_ctr = 0;
+  uint32_t iqueue_occ_sum = 0, barrier_ctr = 0, group_offer_ctr = 0, prefix_eligible_ctr = 0;
   uint32_t fetch_rsp_ctr = 0, fetch_req_ctr = 0, recover_ctr = 0;
 
   uint64_t lane_elem_total() const {
@@ -995,15 +985,20 @@ class Runner {
     rec.c1_br = dut_->o_c1_br_o;
     rec.muldiv = dut_->o_muldiv_o;
     rec.alloc_ctr     = dut_->o_dbg_alloc_ctr_o;
-    rec.alloc2_ctr    = dut_->o_dbg_alloc2_ctr_o;
-    rec.pair_ctr      = dut_->o_dbg_pair_ctr_o;
+    rec.alloc_lane_ctr.resize(g_.alloc_width);
+    rec.group_ctr.resize(g_.alloc_width + 1);
+    for (uint32_t lane = 0; lane < g_.alloc_width; ++lane)
+      rec.alloc_lane_ctr[lane] = dut_->o_dbg_alloc_lane_ctr_o[lane];
+    for (uint32_t count = 0; count <= g_.alloc_width; ++count)
+      rec.group_ctr[count] = dut_->o_dbg_group_ctr_o[count];
+    rec.insert_group_ctr = dut_->o_dbg_insert_group_ctr_o;
     rec.ins_ctr       = dut_->o_dbg_ins_ctr_o;
     rec.disp_occ_sum  = dut_->o_dbg_disp_occ_sum_o;
     rec.iq_occ_sum    = dut_->o_dbg_iq_occ_sum_o;
     rec.iqueue_occ_sum = dut_->o_dbg_iqueue_occ_sum_o;
     rec.barrier_ctr    = dut_->o_dbg_barrier_ctr_o;
-    rec.pair_offer_ctr = dut_->o_dbg_pair_offer_ctr_o;
-    rec.l1_elig_ctr    = dut_->o_dbg_l1_elig_ctr_o;
+    rec.group_offer_ctr = dut_->o_dbg_group_offer_ctr_o;
+    rec.prefix_eligible_ctr = dut_->o_dbg_prefix_eligible_ctr_o;
     rec.fetch_rsp_ctr  = dut_->o_dbg_fetch_rsp_ctr_o;
     rec.fetch_req_ctr  = dut_->o_dbg_fetch_req_ctr_o;
     rec.recover_ctr    = dut_->o_dbg_recover_ctr_o;
@@ -1039,21 +1034,21 @@ class Runner {
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((valid & (1u << lane)) == 0) continue;
       RetireRec r;
-      r.seq = ScalarField(dut_->ev_seq_o, lane, g_.seq_w);
+      r.seq = mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w);
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
-      r.insn = ScalarField(dut_->ev_insn_o, lane, 32);
-      r.len = ScalarField(dut_->ev_len_o, lane, 3);
-      r.reg_we = ScalarField(dut_->ev_reg_we_o, lane, 1);
-      r.rd = ScalarField(dut_->ev_rd_o, lane, 5);
+      r.insn = mosaic::PackedField(dut_->ev_insn_o, lane, 32);
+      r.len = mosaic::PackedField(dut_->ev_len_o, lane, 3);
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1);
+      r.rd = mosaic::PackedField(dut_->ev_rd_o, lane, 5);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.store = ScalarField(dut_->ev_store_o, lane, 1);
+      r.store = mosaic::PackedField(dut_->ev_store_o, lane, 1);
       r.store_addr = PayloadLane(dut_->ev_store_addr_o, lane);
       r.store_data = PayloadLane(dut_->ev_store_data_o, lane);
-      r.store_size = ScalarField(dut_->ev_store_size_o, lane, 3);
-      r.csr_we = ScalarField(dut_->ev_csr_we_o, lane, 1);
-      r.csr_addr = ScalarField(dut_->ev_csr_addr_o, lane, 12);
+      r.store_size = mosaic::PackedField(dut_->ev_store_size_o, lane, 3);
+      r.csr_we = mosaic::PackedField(dut_->ev_csr_we_o, lane, 1);
+      r.csr_addr = mosaic::PackedField(dut_->ev_csr_addr_o, lane, 12);
       r.csr_value = PayloadLane(dut_->ev_csr_value_o, lane);
-      r.trap = ScalarField(dut_->ev_trap_o, lane, 1);
+      r.trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1);
       r.trap_cause = PayloadLane(dut_->ev_trap_cause_o, lane);
       r.trap_tval = PayloadLane(dut_->ev_trap_tval_o, lane);
       retires_.push_back(r);
@@ -1342,27 +1337,22 @@ int main(int argc, char** argv) {
                     (unsigned long long)r.dmem_beats, (unsigned long long)r.imem_beats,
                     r.vec_elem, r.vec_lsu_merge);
       }
-      // Dispatch and issue occupancy. These are rates against the same cycle
-      // count the table reports: `alloc/cyc` is how many macros dispatch
-      // allocated per cycle (the two-wide ceiling is 2), `pair%` is the share of
-      // cycles that ceiling was actually reached, `occ` is the mean depth of the
-      // dispatch queue (of 8) and the mean issue-queue occupancy summed over the
-      // two clusters (each of 8, so 16 total), and `issue/cyc` is the mean uops
-      // issued per cycle across the two clusters (ceiling 2).
+      // Rates use the generated allocation width; physical insertion remains a
+      // separate service rate. Report every exact accepted group size below.
       for (int ci = 0; ci < kConfigCount; ci++) {
         const RunRec& r = runs[wi][ci];
-        std::printf("    %-12s %10s %8s %7s   alloc/cyc=%.3f pair%%=%.0f ins/cyc=%.3f"
-                    " occ=%.2f/8 iq=%.2f/16 iq_q=%.2f/8 bar%%=%.0f off%%=%.0f l1%%=%.0f frsp%%=%.0f freq%%=%.0f rec%%=%.0f issue/cyc=%.3f\n",
+        std::printf("    %-12s %10s %8s %7s   alloc/cyc=%.3f full%%=%.0f ins/cyc=%.3f"
+                    " occ=%.2f iq=%.2f iq_q=%.2f bar%%=%.0f off%%=%.0f prefix%%=%.0f frsp%%=%.0f freq%%=%.0f rec%%=%.0f issue/cyc=%.3f\n",
                     kConfigs[ci].name, "", "", "",
                     (double)r.alloc_ctr / (double)r.cycles,
-                    100.0 * (double)r.alloc2_ctr / (double)r.cycles,
+                    100.0 * (double)r.group_ctr[geom.alloc_width] / (double)r.cycles,
                     (double)r.ins_ctr / (double)r.cycles,
                     (double)r.disp_occ_sum / (double)r.cycles,
                     (double)r.iq_occ_sum / (double)r.cycles,
                     (double)r.iqueue_occ_sum / (double)r.cycles,
                     100.0 * (double)r.barrier_ctr / (double)r.cycles,
-                    100.0 * (double)r.pair_offer_ctr / (double)r.cycles,
-                    100.0 * (double)r.l1_elig_ctr / (double)r.cycles,
+                    100.0 * (double)r.group_offer_ctr / (double)r.cycles,
+                    100.0 * (double)r.prefix_eligible_ctr / (double)r.cycles,
                     100.0 * (double)r.fetch_rsp_ctr / (double)r.cycles,
                     100.0 * (double)r.fetch_req_ctr / (double)r.cycles,
                     100.0 * (double)r.recover_ctr / (double)r.cycles,
@@ -1371,35 +1361,17 @@ int main(int argc, char** argv) {
       }
     }
 
-    // The two-wide path's engagement over the whole run, summed over every
-    // workload and configuration. It is printed here -- before the checks, so it
-    // appears in the log even when a check fails -- because the front-end
-    // control suite reads it to tell "the pair-order mutant is inert in this
-    // configuration" from "the pair-order mutant was not caught". `alloc2_total`
-    // counts two-wide *allocations*; `pairs_total` counts the same-cycle second
-    // *inserts*, which is the pair path the front end's width added and the
-    // signal that tracks whether the pair-order mutant has a subject: with the
-    // insert held pending V-013 (results/reports/held-insert.md) pairs_total is
-    // 0 even when allocations happen, and the mutant is then inert.
-    {
-      unsigned long long alloc2_total = 0, pairs_total = 0;
-      std::string per_workload;
-      for (int wi = 0; wi < kWorkloads; wi++) {
-        unsigned long long a = 0, p = 0;
-        for (int ci = 0; ci < kConfigCount; ci++) {
-          a += runs[wi][ci].alloc2_ctr;
-          p += runs[wi][ci].pair_ctr;
-        }
-        alloc2_total += a;
-        pairs_total += p;
-        per_workload += (wi ? " " : "") + std::string(workloads[wi].name) + "=" +
-                        Dec(a) + "/" + Dec(p);
+    // Per-lane accepts and exact accepted-group histogram, not a two-lane alias.
+    for (int wi = 0; wi < kWorkloads; ++wi) {
+      for (int ci = 0; ci < kConfigCount; ++ci) {
+        const RunRec& r = runs[wi][ci];
+        std::printf("scalar groups %s/%s:", workloads[wi].name, kConfigs[ci].name);
+        for (uint32_t lane = 0; lane < geom.alloc_width; ++lane)
+          std::printf(" lane%u=%u", lane, r.alloc_lane_ctr[lane]);
+        for (uint32_t count = 1; count <= geom.alloc_width; ++count)
+          std::printf(" group%u=%u", count, r.group_ctr[count]);
+        std::printf(" insert_groups=%u\n", r.insert_group_ctr);
       }
-      std::printf("\ntwo-wide engagement over the whole run: alloc2_total=%llu "
-                  "pairs_total=%llu (pairs_total>0 means the same-cycle second "
-                  "insert -- the pair path -- was exercised)\n"
-                  "  per workload alloc2/pairs: %s\n",
-                  alloc2_total, pairs_total, per_workload.c_str());
     }
 
     // ----------------------------------------------- the per-config features
@@ -1540,19 +1512,9 @@ int main(int argc, char** argv) {
         const RunRec& r = runs[wi][ci];
         const std::string where =
             std::string(kConfigs[ci].name) + " on " + w.name;
-        // (a) the two-wide insert path: two decoded macros leaving the dispatch
-        // queue into the two clusters in one cycle. The same-cycle insert is
-        // HELD pending V-013 -- it triggers a retirement-order defect in
-        // `retire.width_and_order` that the retire-side lane-1 path exposes (see
-        // results/reports/held-insert.md) -- so this counter is legitimately 0.
-        // It is REPORTED, not required: requiring it would fail every
-        // configuration of this case on a correct machine. Two-wide *allocation*
-        // -- both macros allocated in one cycle -- is still implemented and is
-        // reported alongside it.
-        std::printf("    %-12s same-cycle two-wide insert: pairs=%s alloc2=%s "
-                    "(insert held pending V-013; reported, not required)\n",
-                    kConfigs[ci].name, Dec(r.pair_ctr).c_str(),
-                    Dec(r.alloc2_ctr).c_str());
+        std::printf("    %-12s physical insert groups=%u scalar full groups=%u\n",
+                    kConfigs[ci].name, r.insert_group_ctr,
+                    r.group_ctr[geom.alloc_width]);
         // (b) program order: the retire PCs strictly increase.
         // The architectural window ends at the park instruction (the self-loop
         // the program halts on), exactly as the cross-configuration comparison's

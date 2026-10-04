@@ -1,0 +1,75 @@
+{
+  "case": "hypervisor.csr_block",
+  "profile": "p3",
+  "shipping_binary_sha256": "81b514bf86400b083f60297d3d548993b399f84610462850ce24b729d5841bb7",
+  "shipping_result": {
+    "schema_version": 1,
+    "case": "hypervisor.csr_block",
+    "verdict": "PASS",
+    "detail": "H mode and trap block holds: the virtualization mode V with SRET/MRET entry and exit, the V=1 CSR substitution, the virtual-instruction exception, trap delivery to VS/HS/M with hedeleg/hideleg, Shvstvala (vstval on a VS trap), Shtvala (htval on an HS guest-page fault), Shvsatpa/Shgatpa mode parity, Ssstateen, Shcounterenw and Shvstvecd, 776 cycles, every access, WARL and trap rule checked",
+    "seed": 1,
+    "max_cycles": 200000,
+    "checks": 1,
+    "failures": 0,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-03T22:18:12Z",
+    "first_mismatch": ""
+  },
+  "runner_exit": 0,
+  "observed_mutant_exits": [
+    1,
+    1
+  ],
+  "controls": [
+    {
+      "label": "TIME_OFFSET_IGNORED",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_csr_tb -Mdir /Users/flare/MosaicRV/build/p3/irq_virt_controls/hypervisor_csr_block/TIME_OFFSET_IGNORED/obj_dir -DMOSAIC_CSR_MUTANT_TIME_OFFSET_IGNORED -I/Users/flare/MosaicRV/build/p3/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p3/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p3/sim -o /Users/flare/MosaicRV/build/p3/irq_virt_controls/hypervisor_csr_block/TIME_OFFSET_IGNORED/case /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_csr.sv /Users/flare/MosaicRV/sim/tb/mosaic_csr_tb.sv /Users/flare/MosaicRV/sim/unit/tb_csr_h.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp\n",
+      "define_present": true,
+      "binary_sha256": "290c3624f2d512f36f2f6ca445913fd94fc2fc25f24acdeb99604c88bd002b5e",
+      "result": {
+        "schema_version": 1,
+        "case": "hypervisor.csr_block",
+        "verdict": "FAIL",
+        "detail": "contract violated: time-offset: VS time offset: got 0x0 expected 0x8123456789abcdef",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 1,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-03T22:18:19Z",
+        "first_mismatch": "time-offset: VS time offset: got 0x0 expected 0x8123456789abcdef: expected contract holds, got contract violated",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    },
+    {
+      "label": "TIME_OFFSET_IN_HOST",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_csr_tb -Mdir /Users/flare/MosaicRV/build/p3/irq_virt_controls/hypervisor_csr_block/TIME_OFFSET_IN_HOST/obj_dir -DMOSAIC_CSR_MUTANT_TIME_OFFSET_IN_HOST -I/Users/flare/MosaicRV/build/p3/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p3/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p3/sim -o /Users/flare/MosaicRV/build/p3/irq_virt_controls/hypervisor_csr_block/TIME_OFFSET_IN_HOST/case /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_csr.sv /Users/flare/MosaicRV/sim/tb/mosaic_csr_tb.sv /Users/flare/MosaicRV/sim/unit/tb_csr_h.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp\n",
+      "define_present": true,
+      "binary_sha256": "ecf230033e55358ab7af928760853c76ea5aece5cd67e6106b80987ef7517977",
+      "result": {
+        "schema_version": 1,
+        "case": "hypervisor.csr_block",
+        "verdict": "FAIL",
+        "detail": "contract violated: time-offset: M time offset: got 0x8123456789abcdef expected 0x0",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 1,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-03T22:18:22Z",
+        "first_mismatch": "time-offset: M time offset: got 0x8123456789abcdef expected 0x0: expected contract holds, got contract violated",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    }
+  ]
+}

@@ -263,3 +263,11 @@ legality`, `rvv.vset_boundaries`, `rvv.vtype_layout`, `vrf.mapping_aliases`,
 `:678` (a `logic[4:0]` → `fp_op_e` implicit conversion). It is reported rather
 than worked around; this package owns neither file. On this package's files
 `slang-tidy` exits 0 with only the tree-wide STYLE-13 advisories.
+
+## Concurrent fault width (2026-10-04)
+
+`S-3-vector-resources.md` records the width-parametric descriptor/restart
+consumer. Official clean `rvv.fault_width` passes 25 checks with four fault
+lanes and validates the minimum restart fault and architectural state.
+All 16 legal physical engine/lane pairs also pass the pool/Core resource
+consumers. This does not close the full vector ISA/reference/profile gate.

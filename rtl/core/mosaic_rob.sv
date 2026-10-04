@@ -63,8 +63,8 @@
 //
 // ------------------------------------------------------ the ports, in order
 //
-//   allocate   one macro descriptor per cycle. `alloc_num_uops` is the child
-//              count of the expansion, so the expected bitmap is known from the
+//   allocate   up to ALLOC_LANES descriptors as an accepted prefix per cycle.
+//              `alloc_num_uops` is each expansion's child count, known from the
 //              moment the slot is written and the descriptor arrives **closed**.
 //              `alloc_open` allocates it open instead, for a caller that streams
 //              children and closes the macro with the `close` port when the last
@@ -89,9 +89,9 @@
 //                  cmp_bad_uop   the uop index is outside this macro's own
 //                                child count
 //
-//   retire     one in-order pop of the head, accepted only when the head is
-//              complete, not exceptional and closed. `head_ready` says so
-//              combinationally; `retire_ack` says whether the request was taken.
+//   retire     up to RET_LANES head entries as a completed, clean, closed prefix.
+//              One predicate supplies every head view; each acknowledgement
+//              requires all older lanes acknowledged on the same edge.
 //
 //   flush      drops every speculative macro -- everything at and above the head
 //              -- and leaves committed history alone. The architectural history
@@ -165,6 +165,8 @@ module mosaic_rob #(
     parameter int unsigned ROB_INDEX_W = mosaic_cfg_pkg::MOSAIC_ROB_INDEX_W,
     parameter int unsigned MAX_UOPS    = mosaic_cfg_pkg::MOSAIC_MAX_UOPS_PER_MACRO,
     parameter int unsigned XLEN        = mosaic_cfg_pkg::MOSAIC_XLEN,
+    parameter int unsigned ALLOC_LANES = mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH,
+    parameter int unsigned RET_LANES   = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH,
 
     // Derived, and therefore not overridable: a caller can change ROB_ENTRIES
     // or MAX_UOPS but can never create a width that disagrees with the geometry
@@ -203,39 +205,18 @@ module mosaic_rob #(
     input  logic                     rst,
 
     // -------------------------------------------------------------- allocate
-    input  logic                     alloc_valid,
-    input  logic [TAG_W-1:0]         alloc_tag,
-    input  logic [XLEN-1:0]          alloc_pc,
-    input  logic [CNT_W-1:0]         alloc_num_uops,  // 1..MAX_UOPS
-    input  logic                     alloc_exc,       // exception known at dispatch
-    input  logic                     alloc_open,      // expansion is still streaming
-    output logic                     alloc_ok,        // this allocation happened
-    output logic                     alloc_refused,   // a valid allocation was refused
-    output logic                     alloc_full,      // the ROB is at capacity
-    output logic                     alloc_bad_uops,  // num_uops outside 1..MAX_UOPS
-    output logic [ROB_INDEX_W-1:0]   alloc_index,     // identity of the new macro
-    output logic [GEN_W-1:0]         alloc_gen,
-
-    // ------------------------------------------------ allocate, lane 1 (I-084)
-    // The second allocation port. It is the other half of a two-wide rename
-    // group: the front end offers both lanes in the same cycle or neither, and
-    // the ROB takes both or reports that it cannot, so a pair is never half
-    // allocated. `alloc2_ok` additionally requires lane 0 to be taken in this
-    // cycle -- lane 1 is the entry behind lane 0 in program order -- and one
-    // entry of room to remain after lane 0 has taken its slot. An allocation
-    // the capacity cannot take is *refused* here, not dropped: the front end
-    // keeps that macro in its queue and offers it as next cycle's lane 0.
-    input  logic                     alloc2_valid = 1'b0,
-    input  logic [TAG_W-1:0]         alloc2_tag = {TAG_W{1'b0}},
-    input  logic [XLEN-1:0]          alloc2_pc = {XLEN{1'b0}},
-    input  logic [CNT_W-1:0]         alloc2_num_uops = CNT_W'(1),
-    input  logic                     alloc2_exc = 1'b0,
-    input  logic                     alloc2_open = 1'b0,
-    output logic                     alloc2_ok,
-    output logic                     alloc2_refused,
-    output logic                     alloc2_bad_uops,
-    output logic [ROB_INDEX_W-1:0]   alloc2_index,
-    output logic [GEN_W-1:0]         alloc2_gen,
+    input  logic                     alloc_valid [0:ALLOC_LANES-1],
+    input  logic [TAG_W-1:0]         alloc_tag [0:ALLOC_LANES-1],
+    input  logic [XLEN-1:0]          alloc_pc [0:ALLOC_LANES-1],
+    input  logic [CNT_W-1:0]         alloc_num_uops [0:ALLOC_LANES-1],
+    input  logic                     alloc_exc [0:ALLOC_LANES-1],
+    input  logic                     alloc_open [0:ALLOC_LANES-1],
+    output logic                     alloc_ok [0:ALLOC_LANES-1],
+    output logic                     alloc_refused [0:ALLOC_LANES-1],
+    output logic                     alloc_full,
+    output logic                     alloc_bad_uops [0:ALLOC_LANES-1],
+    output logic [ROB_INDEX_W-1:0]   alloc_index [0:ALLOC_LANES-1],
+    output logic [GEN_W-1:0]         alloc_gen [0:ALLOC_LANES-1],
 
     // ----------------------------------------------------------------- close
     input  logic                     close_valid,
@@ -256,58 +237,23 @@ module mosaic_rob #(
     output logic                     cmp_bad_uop,
 
     // ---------------------------------------------------------------- retire
-    //
-    // `retire_req` / `retire_ack` are lane 0. The pair `retire_req_next` /
-    // `retire_ack_next`, and the `head1_*` view, are the **second lane of the
-    // same in-order pop**, added by I-017 because MOSAIC_RETIRE_WIDTH is 2 and a
-    // buffer that can only pop one entry per cycle caps retirement at one
-    // instruction per cycle no matter what decides eligibility.
-    //
-    // Lane 1 is not a second, independent decision point. It is the entry
-    // immediately behind the head, qualified by **the same predicate as the
-    // head** -- `head1_ready = head1_valid && head1_complete && !head1_exc &&
-    // head1_closed` -- and `retire_ack_next` additionally requires lane 0 to be
-    // acknowledged in the same cycle. So the second lane can only ever extend a
-    // pop that is already happening; it can never start one, and it can never
-    // reach past a blocked head. A design that consulted `obs_*` from a retire
-    // consumer would be a functional read of a port this file documents as a
-    // verification surface, which is why the view is exported properly here
-    // instead.
-    //
-    // Both lanes are optional in the sense that a caller which drives
-    // `retire_req_next` low is unaffected: every `head1_*` field is total and
-    // gated on validity, and lane 1's state update is conditioned on
-    // `retire_ack_next`.
-    input  logic                     retire_req,
-    output logic                     retire_ack,
-    input  logic                     retire_req_next,
-    output logic                     retire_ack_next,
-    output logic                     head_valid,
-    output logic                     head_ready,      // complete, clean and closed
-    output logic                     head_replay,     // exceptional: replay here
-    output logic                     head_complete,
-    output logic                     head_exc,
-    output logic                     head_closed,
-    output logic [ROB_INDEX_W-1:0]   head_index,
-    output logic [GEN_W-1:0]         head_gen,
-    output logic [TAG_W-1:0]         head_tag,
-    output logic [XLEN-1:0]          head_pc,
-    output logic [CNT_W-1:0]         head_num_uops,
-    output logic [MAX_UOPS-1:0]      head_done_mask,
-    output logic [CNT_W-1:0]         head_done_cnt,
-    output logic                     head1_valid,
-    output logic                     head1_ready,     // the same predicate, one slot on
-    output logic                     head1_replay,
-    output logic                     head1_complete,
-    output logic                     head1_exc,
-    output logic                     head1_closed,
-    output logic [ROB_INDEX_W-1:0]   head1_index,
-    output logic [GEN_W-1:0]         head1_gen,
-    output logic [TAG_W-1:0]         head1_tag,
-    output logic [XLEN-1:0]          head1_pc,
-    output logic [CNT_W-1:0]         head1_num_uops,
-    output logic [MAX_UOPS-1:0]      head1_done_mask,
-    output logic [CNT_W-1:0]         head1_done_cnt,
+    // Every acknowledgement extends the completed head prefix; no lane can pop
+    // without all older lanes popping on this edge.
+    input  logic                     retire_req [0:RET_LANES-1],
+    output logic                     retire_ack [0:RET_LANES-1],
+    output logic                     head_valid [0:RET_LANES-1],
+    output logic                     head_ready [0:RET_LANES-1],
+    output logic                     head_replay [0:RET_LANES-1],
+    output logic                     head_complete [0:RET_LANES-1],
+    output logic                     head_exc [0:RET_LANES-1],
+    output logic                     head_closed [0:RET_LANES-1],
+    output logic [ROB_INDEX_W-1:0]   head_index [0:RET_LANES-1],
+    output logic [GEN_W-1:0]         head_gen [0:RET_LANES-1],
+    output logic [TAG_W-1:0]         head_tag [0:RET_LANES-1],
+    output logic [XLEN-1:0]          head_pc [0:RET_LANES-1],
+    output logic [CNT_W-1:0]         head_num_uops [0:RET_LANES-1],
+    output logic [MAX_UOPS-1:0]      head_done_mask [0:RET_LANES-1],
+    output logic [CNT_W-1:0]         head_done_cnt [0:RET_LANES-1],
 
     // ----------------------------------------------------------------- flush
     input  logic                     flush_valid,
@@ -380,6 +326,11 @@ module mosaic_rob #(
     if (MAX_UOPS <= 0) begin : g_bad_max_uops
       mosaic_rob_contract_violation u_max_uops();
     end
+    if (ALLOC_LANES < 1 || ALLOC_LANES > 4 ||
+        RET_LANES < 1 || RET_LANES > 4 ||
+        ALLOC_LANES > ROB_ENTRIES || RET_LANES > ROB_ENTRIES) begin : g_bad_lanes
+      mosaic_rob_contract_violation u_lanes();
+    end
   endgenerate
 
   // --------------------------------------------------------------- helpers
@@ -433,58 +384,60 @@ module mosaic_rob #(
   logic [31:0] gen_counter;
 
   // --------------------------------------------------------------- allocate
-  assign alloc_full     = (occ_cnt == OCC_W'(ROB_ENTRIES));
-  assign alloc_bad_uops = (alloc_num_uops == {CNT_W{1'b0}}) ||
-                          (alloc_num_uops > CNT_W'(MAX_UOPS));
-  assign alloc2_bad_uops = (alloc2_num_uops == {CNT_W{1'b0}}) ||
-                           (alloc2_num_uops > CNT_W'(MAX_UOPS));
-
-  // A flush has priority over an allocation offered in the same cycle: that
-  // macro was speculative and the flush decides its fate, so admitting it would
-  // leave a macro that is both squashed and alive.
+  logic [ROB_INDEX_W-1:0] alloc_cursor [0:ALLOC_LANES];
+  logic [31:0] alloc_count;
+  logic [31:0] retire_count;
+  assign alloc_full = (occ_cnt == OCC_W'(ROB_ENTRIES));
+  assign alloc_cursor[0] = alloc_ptr;
+  for (genvar lane = 0; lane < ALLOC_LANES; lane++) begin : g_alloc
+    logic prefix_ok;
+    logic room;
+    if (lane == 0) begin : g_first
+      assign prefix_ok = 1'b1;
+    end else begin : g_next
+      assign prefix_ok = alloc_ok[lane-1];
+    end
+    assign room = (int'(occ_cnt) + lane < ROB_ENTRIES);
+    assign alloc_bad_uops[lane] = (alloc_num_uops[lane] == CNT_W'(0)) ||
+                                  (alloc_num_uops[lane] > CNT_W'(MAX_UOPS));
 `ifdef MOSAIC_ROB_MUTANT_NO_FULL_CHECK
-  // NEGATIVE CONTROL 3: capacity is not consulted, so an allocation into a full
-  // ROB overwrites the slot at alloc_ptr -- which, at capacity, is the oldest
-  // live macro -- and the occupancy runs past ROB_ENTRIES.
-  assign alloc_ok      = alloc_valid && !alloc_bad_uops && !flush_valid;
+    // Keep the original lane-0 capacity negative control.
+    assign alloc_ok[lane] = alloc_valid[lane] && prefix_ok &&
+                            (lane == 0 || room) &&
+                            !alloc_bad_uops[lane] && !flush_valid;
 `else
-  assign alloc_ok      = alloc_valid && !alloc_full && !alloc_bad_uops && !flush_valid;
+    assign alloc_ok[lane] = alloc_valid[lane] && prefix_ok && room &&
+                            !alloc_bad_uops[lane] && !flush_valid;
 `endif
-  // `alloc_refused` reports a *resource or format* refusal, not a flush: an
-  // allocation discarded by a flush is not something the producer could have
-  // avoided, and counting it as a refusal would make the port's credit
-  // accounting describe events that never happened.
-  assign alloc_refused = alloc_valid && !flush_valid && (alloc_full || alloc_bad_uops);
-  assign alloc_gen     = gen_counter[GEN_W-1:0];
-
-  // Lane 1 needs one entry of room *after* lane 0 has taken its slot, so the
-  // live occupancy must be at most ROB_ENTRIES-2. The two lanes are one group:
-  // lane 1 is refused if lane 0 was refused for any reason (capacity, format or
-  // flush), which is why the format tests are in the conjunction rather than a
-  // second independent capacity test.
-  logic [GEN_W-1:0]     gen_counter_p1;
-  assign gen_counter_p1  = gen_counter[GEN_W-1:0] + GEN_W'(1);
-  assign alloc2_ok       = alloc_valid && alloc2_valid && !flush_valid &&
-                           !alloc_bad_uops && !alloc2_bad_uops &&
-                           (occ_cnt <= OCC_W'(ROB_ENTRIES - 2));
-  assign alloc2_refused  = alloc2_valid && !flush_valid &&
-                           (alloc_bad_uops || alloc2_bad_uops ||
-                            (occ_cnt > OCC_W'(ROB_ENTRIES - 2)));
+    assign alloc_refused[lane] = alloc_valid[lane] && !flush_valid &&
+                                 (!prefix_ok || !room || alloc_bad_uops[lane]);
+    assign alloc_gen[lane] = gen_counter[GEN_W-1:0] + GEN_W'(lane);
+    assign alloc_cursor[lane+1] = alloc_ok[lane]
+                                 ? NextIdx(alloc_cursor[lane]) : alloc_cursor[lane];
 `ifdef MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER
-  // NEGATIVE CONTROL (two-wide front end): the two lanes of a group are placed
-  // in the wrong slots -- lane 0 in the slot *behind* lane 1 -- so the younger
-  // macro of a pair sits at the head and retires first. Program order is
-  // inverted for the pair, and the front end's pair path (which fires only on a
-  // workload that backs the dispatch queue up: `alu_burst` in
-  // perf.equal_resource_compare) is what it breaks. The absolute program-order
-  // check on that workload's retire stream must fail.
-  assign alloc_index     = alloc2_ok ? NextIdx(alloc_ptr) : alloc_ptr;
-  assign alloc2_index    = alloc_ptr;
+    // Reorder the youngest two lanes of a full group, so N=3/4 controls probe
+    // the higher architectural lanes rather than only repeating a two-lane bug.
+    if (ALLOC_LANES > 1 && lane == ALLOC_LANES-2) begin : g_swap_first
+      assign alloc_index[lane] = alloc_ok[ALLOC_LANES-1]
+                                ? alloc_cursor[lane+1] : alloc_cursor[lane];
+    end else if (ALLOC_LANES > 1 && lane == ALLOC_LANES-1) begin : g_swap_second
+      assign alloc_index[lane] = alloc_cursor[lane-1];
+    end else begin : g_unswapped
+      assign alloc_index[lane] = alloc_cursor[lane];
+    end
 `else
-  assign alloc_index     = alloc_ptr;
-  assign alloc2_index    = NextIdx(alloc_ptr);
+    assign alloc_index[lane] = alloc_cursor[lane];
 `endif
-  assign alloc2_gen      = gen_counter_p1;
+  end
+
+  always_comb begin
+    alloc_count = 32'd0;
+    retire_count = 32'd0;
+    for (int unsigned lane = 0; lane < ALLOC_LANES; lane++)
+      alloc_count += 32'(alloc_ok[lane]);
+    for (int unsigned lane = 0; lane < RET_LANES; lane++)
+      retire_count += 32'(retire_ack[lane]);
+  end
 
   // ------------------------------------------------------------------ close
   assign close_ok    = close_valid && !flush_valid && slot_valid[close_idx] &&
@@ -560,82 +513,49 @@ module mosaic_rob #(
                         !cmp_uop_in_range;
 
   // -------------------------------------------------------------- head view
-  // Gated on `head_valid` for the same reason the observation view is: an empty
-  // ROB has no descriptor at the head, and reading one would report whatever
-  // the silicon powered up with. The gate costs the head no latency -- the view
-  // is combinational either way -- and it makes every head field total, which is
-  // what lets the testbench compare it on *every* cycle rather than only when
-  // the ROB happens to be non-empty.
-  logic [MAX_UOPS-1:0] head_raw_done;
-
-  assign head_raw_done  = slot_done[head_ptr] &
-                          ExpectedMask(slot_count[head_ptr]);
-  assign head_done_mask = head_valid ? head_raw_done : {MAX_UOPS{1'b0}};
-
+  // One implementation of completion/readiness for every head position.
+  logic [ROB_INDEX_W-1:0] head_cursor [0:RET_LANES];
+  assign head_cursor[0] = head_ptr;
+  for (genvar lane = 0; lane < RET_LANES; lane++) begin : g_head
+    logic [MAX_UOPS-1:0] raw_done;
+    assign head_cursor[lane+1] = NextIdx(head_cursor[lane]);
+    assign raw_done = slot_done[head_cursor[lane]] &
+                      ExpectedMask(slot_count[head_cursor[lane]]);
+    assign head_valid[lane] = (int'(occ_cnt) > lane) &&
+                              slot_valid[head_cursor[lane]];
+    assign head_index[lane] = head_cursor[lane];
+    assign head_done_mask[lane] = head_valid[lane] ? raw_done : '0;
+    assign head_done_cnt[lane] = PopCount(head_done_mask[lane]);
+    assign head_gen[lane] = head_valid[lane] ? slot_gen[head_cursor[lane]] : '0;
+    assign head_tag[lane] = head_valid[lane] ? slot_tag[head_cursor[lane]] : '0;
+    assign head_pc[lane] = head_valid[lane] ? slot_pc[head_cursor[lane]] : '0;
+    assign head_num_uops[lane] = head_valid[lane] ? slot_count[head_cursor[lane]] : '0;
+    assign head_exc[lane] = head_valid[lane] && slot_exc[head_cursor[lane]];
+    assign head_closed[lane] = head_valid[lane] && slot_closed[head_cursor[lane]];
 `ifdef MOSAIC_ROB_MUTANT_COMPLETE_ON_ANY_BIT
-  // NEGATIVE CONTROL 1: any child at all makes the macro complete. This is the
-  // card's "last-uop-arrives-is-treated-as-complete" failure in its most compact
-  // form: a three-child macro whose child 2 happens to report first is retired
-  // with children 0 and 1 still outstanding.
-  assign head_complete  = head_valid && (head_raw_done != {MAX_UOPS{1'b0}});
+    // Preserve the original head-only mutation.
+    assign head_complete[lane] = head_valid[lane] &&
+        ((lane == 0) ? (raw_done != '0)
+                     : (raw_done == ExpectedMask(slot_count[head_cursor[lane]])));
 `else
-  assign head_complete  = head_valid &&
-                          (head_raw_done == ExpectedMask(slot_count[head_ptr]));
+    assign head_complete[lane] = head_valid[lane] &&
+        (raw_done == ExpectedMask(slot_count[head_cursor[lane]]));
 `endif
-
-  assign head_done_cnt  = PopCount(head_done_mask);
-  assign head_valid     = slot_valid[head_ptr];
-  assign head_index     = head_ptr;
-  assign head_gen       = head_valid ? slot_gen[head_ptr]   : {GEN_W{1'b0}};
-  assign head_tag       = head_valid ? slot_tag[head_ptr]   : {TAG_W{1'b0}};
-  assign head_pc        = head_valid ? slot_pc[head_ptr]    : {XLEN{1'b0}};
-  assign head_num_uops  = head_valid ? slot_count[head_ptr] : {CNT_W{1'b0}};
-  assign head_exc       = head_valid && slot_exc[head_ptr];
-  assign head_closed    = head_valid && slot_closed[head_ptr];
-
 `ifdef MOSAIC_ROB_MUTANT_RETIRE_OVER_EXCEPTION
-  // NEGATIVE CONTROL 6: an exceptional macro retires like any other, so the
-  // head advances over the exacting instruction instead of blocking on it.
-  assign head_ready     = head_valid && head_complete && head_closed;
+    assign head_ready[lane] = head_valid[lane] && head_complete[lane] &&
+                              (lane == 0 || !head_exc[lane]) && head_closed[lane];
 `else
-  assign head_ready     = head_valid && head_complete && !head_exc && head_closed;
+    assign head_ready[lane] = head_valid[lane] && head_complete[lane] &&
+                              !head_exc[lane] && head_closed[lane];
 `endif
-
-  assign head_replay    = head_valid && head_exc;
-  assign retire_ack     = retire_req && head_ready && !flush_valid;
-
-  // ------------------------------------------------ second head view (I-017)
-  // The entry immediately behind the head, qualified by **the same predicate**:
-  // the same bitmap test, the same child-count mask, the same popcount, the same
-  // validity gate. It is not a restatement -- a restatement is exactly how two
-  // definitions of "done" come to exist, and the second one is the one that
-  // drifts out of step with the first.
-  logic [ROB_INDEX_W-1:0] head1_ptr;
-  logic [MAX_UOPS-1:0]    head1_raw_done;
-
-  assign head1_ptr       = NextIdx(head_ptr);
-  assign head1_raw_done  = slot_done[head1_ptr] &
-                           ExpectedMask(slot_count[head1_ptr]);
-  assign head1_done_mask = head1_valid ? head1_raw_done : {MAX_UOPS{1'b0}};
-  assign head1_done_cnt  = PopCount(head1_done_mask);
-  assign head1_valid     = slot_valid[head1_ptr];
-  assign head1_index     = head1_ptr;
-  assign head1_gen       = head1_valid ? slot_gen[head1_ptr]   : {GEN_W{1'b0}};
-  assign head1_tag       = head1_valid ? slot_tag[head1_ptr]   : {TAG_W{1'b0}};
-  assign head1_pc        = head1_valid ? slot_pc[head1_ptr]    : {XLEN{1'b0}};
-  assign head1_num_uops  = head1_valid ? slot_count[head1_ptr] : {CNT_W{1'b0}};
-  assign head1_complete  = head1_valid &&
-                           (head1_raw_done == ExpectedMask(slot_count[head1_ptr]));
-  assign head1_exc       = head1_valid && slot_exc[head1_ptr];
-  assign head1_closed    = head1_valid && slot_closed[head1_ptr];
-  assign head1_replay    = head1_valid && slot_exc[head1_ptr];
-  assign head1_ready     = head1_valid && head1_complete && !head1_exc &&
-                           head1_closed;
-
-  // Lane 1 rides **on top of** lane 0. `retire_ack` is the statement that the
-  // head is actually leaving this cycle; without it the "second" entry is just
-  // an unrelated slot, and acknowledging it would punch a hole in the queue.
-  assign retire_ack_next = retire_req_next && retire_ack && head1_ready && !flush_valid;
+    assign head_replay[lane] = head_valid[lane] && head_exc[lane];
+    if (lane == 0) begin : g_first
+      assign retire_ack[lane] = retire_req[lane] && head_ready[lane] && !flush_valid;
+    end else begin : g_next
+      assign retire_ack[lane] = retire_req[lane] && retire_ack[lane-1] &&
+                                head_ready[lane] && !flush_valid;
+    end
+  end
 
   // ------------------------------------------------------- observation view
   // The same shape as the head view, over an arbitrary index, and gated on
@@ -672,15 +592,7 @@ module mosaic_rob #(
     if (flush_valid) begin
       occ_cnt_next = {OCC_W{1'b0}};
     end else begin
-      occ_cnt_next = occ_cnt;
-      if (alloc_ok)         occ_cnt_next = occ_cnt_next + OCC_W'(1);
-      if (alloc2_ok)        occ_cnt_next = occ_cnt_next + OCC_W'(1);
-      // Lane 1's acknowledgement is a second, separate pop and is counted as
-      // one: a two-wide retire consumes two slots and must decrement twice, or
-      // the occupancy drifts up by one per two-wide retirement and the buffer
-      // reports itself full while it is not.
-      if (retire_ack)       occ_cnt_next = occ_cnt_next - OCC_W'(1);
-      if (retire_ack_next)  occ_cnt_next = occ_cnt_next - OCC_W'(1);
+      occ_cnt_next = occ_cnt + OCC_W'(alloc_count) - OCC_W'(retire_count);
     end
   end
 
@@ -694,16 +606,10 @@ module mosaic_rob #(
       head_ptr_next  = alloc_ptr;
       alloc_ptr_next = alloc_ptr;
     end else begin
-      // The head advances by exactly as many slots as were acknowledged. Two
-      // explicit steps rather than an addition of the two ack bits, so the
-      // increment function -- which is the one place a non-power-of-two entry
-      // count could alias -- is applied to a value it has already been proven to
-      // range-check.
-      head_ptr_next  = head_ptr;
-      if (retire_ack)      head_ptr_next = NextIdx(head_ptr_next);
-      if (retire_ack_next) head_ptr_next = NextIdx(head_ptr_next);
-      alloc_ptr_next = alloc_ok   ? NextIdx(alloc_ptr) : alloc_ptr;
-      if (alloc2_ok) alloc_ptr_next = NextIdx(alloc_ptr_next);
+      head_ptr_next = head_ptr;
+      for (int unsigned lane = 0; lane < RET_LANES; lane++)
+        if (retire_ack[lane]) head_ptr_next = NextIdx(head_ptr_next);
+      alloc_ptr_next = alloc_cursor[ALLOC_LANES];
     end
   end
 
@@ -724,30 +630,17 @@ module mosaic_rob #(
       if (flush_valid) begin
         slot_valid <= {ROB_ENTRIES{1'b0}};
       end else begin
-        if (alloc_ok) begin
-          slot_valid[alloc_index]  <= 1'b1;
-          slot_gen[alloc_index]    <= alloc_gen;
-          slot_tag[alloc_index]    <= alloc_tag;
-          slot_pc[alloc_index]     <= alloc_pc;
-          slot_count[alloc_index]  <= alloc_num_uops;
-          slot_done[alloc_index]   <= {MAX_UOPS{1'b0}};
-          slot_exc[alloc_index]    <= alloc_exc;
-          // An allocation with `alloc_open` leaves the expansion unclosed: the
-          // child count is known, but the producer has not said it has finished
-          // describing the macro, and an unclosed macro cannot retire because
-          // the set of children it waits for is not yet final.
-          slot_closed[alloc_index] <= !alloc_open;
-        end
-
-        if (alloc2_ok) begin
-          slot_valid[alloc2_index]  <= 1'b1;
-          slot_gen[alloc2_index]    <= alloc2_gen;
-          slot_tag[alloc2_index]    <= alloc2_tag;
-          slot_pc[alloc2_index]     <= alloc2_pc;
-          slot_count[alloc2_index]  <= alloc2_num_uops;
-          slot_done[alloc2_index]   <= {MAX_UOPS{1'b0}};
-          slot_exc[alloc2_index]    <= alloc2_exc;
-          slot_closed[alloc2_index] <= !alloc2_open;
+        for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+          if (alloc_ok[lane]) begin
+            slot_valid[alloc_index[lane]]  <= 1'b1;
+            slot_gen[alloc_index[lane]]    <= alloc_gen[lane];
+            slot_tag[alloc_index[lane]]    <= alloc_tag[lane];
+            slot_pc[alloc_index[lane]]     <= alloc_pc[lane];
+            slot_count[alloc_index[lane]]  <= alloc_num_uops[lane];
+            slot_done[alloc_index[lane]]   <= '0;
+            slot_exc[alloc_index[lane]]    <= alloc_exc[lane];
+            slot_closed[alloc_index[lane]] <= !alloc_open[lane];
+          end
         end
 
         if (close_ok) begin
@@ -759,14 +652,8 @@ module mosaic_rob #(
           if (cmp_exc) slot_exc[cmp_idx] <= 1'b1;
         end
 
-        // Both lanes clear a slot. Lane 1's slot is `head1_ptr`, captured from
-        // the same pre-edge `head_ptr` this block already reads, so a two-wide
-        // pop frees the head and the entry behind it in the one cycle they left.
-        if (retire_ack) begin
-          slot_valid[head_ptr] <= 1'b0;
-        end
-        if (retire_ack_next) begin
-          slot_valid[head1_ptr] <= 1'b0;
+        for (int unsigned lane = 0; lane < RET_LANES; lane++) begin
+          if (retire_ack[lane]) slot_valid[head_cursor[lane]] <= 1'b0;
         end
       end
 
@@ -774,16 +661,9 @@ module mosaic_rob #(
       alloc_ptr <= alloc_ptr_next;
       occ_cnt   <= occ_cnt_next;
 
-      alloc_total <= alloc_total + {31'd0, alloc_ok} + {31'd0, alloc2_ok};
-      gen_counter <= gen_counter + {31'd0, alloc_ok} + {31'd0, alloc2_ok};
-      // Two acks, two retirements: the conservation identity
-      // `alloc == retired + squashed + occupied` is only meaningful if the
-      // retirement counter and the occupancy move together, and lane 1 moves
-      // both. The two lanes are summed into ONE non-blocking write: two
-      // sequential `retired_total <= retired_total + 1` writes in the same
-      // `always_ff` both read the pre-edge value, so the second overwrites the
-      // first and a two-wide retire counts exactly one.
-      retired_total <= retired_total + {31'd0, retire_ack} + {31'd0, retire_ack_next};
+      alloc_total   <= alloc_total + alloc_count;
+      gen_counter   <= gen_counter + alloc_count;
+      retired_total <= retired_total + retire_count;
       // Explicitly widened rather than concatenated to 32 bits: OCC_W depends on
       // the entry count, so a fixed 24-bit pad is only the right width for a
       // 64-entry ROB and silently truncates for any other.

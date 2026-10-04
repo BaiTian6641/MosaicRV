@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "retire.width_and_order",
+  "verdict": "FAIL",
+  "detail": "contract violated: check: genuine generated-width scalar allocation opportunity: width=4",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 13204,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T03:55:50Z",
+  "first_mismatch": "check: genuine generated-width scalar allocation opportunity: width=4: expected the retirement path holds, got contract violated",
+  "failed_checks": ["genuine generated-width scalar allocation opportunity: width=4", "no contract violation"]
+}

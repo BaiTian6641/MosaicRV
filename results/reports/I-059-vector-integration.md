@@ -1,5 +1,13 @@
 # I-059 -- vector integration into the out-of-order core
 
+**Ownership erratum:** this report preserves the historical engine-integration run.
+`vec.integrated` now supplies partial **I-082** evidence; neither this historical
+filename nor the former local task alias delivers canonical I-059 or complete I-082.
+I-059's lane-quota evidence remains separate. Original delivery notes are preserved
+in `integration-ownership-history.json`; full FP/vector/reference/discovery acceptance
+is still required before I-082 or V/RVA23 can be claimed.
+
+
 **Status: DELIVERED** (the sections below §8 are the first attempt's record, kept
 as written; **§9 onwards is the closing evidence of the second attempt**).
 CASE=`vec.integrated` now passes in full -- 49 checks over all four phases from a
@@ -423,3 +431,13 @@ Two housekeeping notes for the lead, neither a defect:
 * `tests/unit/registry.json` still marks `vec.integrated` `"pending": true` and the
   ledger still has no entry for it; both are the integration lead's files and were
   not touched.
+
+## Physical engine/lane cutover (2026-10-04)
+
+`S-3-vector-resources.md` supersedes the earlier one-walker/attribution-only
+description for supported index-local execution. All 16 legal engine/lane
+pairs pass the shared-VRF architectural-byte consumer and actual Core program
+(32 clean-build passes) at fixed VLEN128. Raw generated geometry drives quota
+expectations; the singleton remains valid without synthetic resize activity.
+The macro barrier, ordered cross-element path and incomplete full V/F/D/RVA
+acceptance are not erased by this resource proof.

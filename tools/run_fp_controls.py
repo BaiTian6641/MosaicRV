@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Negative controls for CASE=fp.precise_flags_and_boxing (work package I-050).
+"""Negative controls for precise FP state and real per-core FP engine ownership.
 
 The case claims that the integrated core keeps FP state *precise*: an FP
 operation's flags reach the architectural `fflags` only when it retires, a
@@ -26,7 +26,13 @@ fail; this tool reports it as MISS rather than counting it.
 The shipping build is built and run first, from an empty directory: mutants mean
 nothing if the case does not pass in the first place.
 
-Usage: run_fp_controls.py [--only SUBSTRING]
+Usage:
+  run_fp_controls.py [--profile PROFILE] [--only SUBSTRING]
+  run_fp_controls.py --profile COUNT2_PROFILE --case fp.engine_arbitration
+
+The engine case requires a generated multi-engine profile to exercise its two
+resource/identity controls. Count means engines per mosaic_core instance, not
+the aggregate number of engines in a multi-hart chip.
 """
 
 from __future__ import annotations
@@ -43,11 +49,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_unit  # noqa: E402
 
 REPO_ROOT = run_unit.REPO_ROOT
-CASE_ID = "fp.precise_flags_and_boxing"
+STATE_CASE = "fp.precise_flags_and_boxing"
+ENGINE_CASE = "fp.engine_arbitration"
 
 # Each mutant: the define, the source file that must read it, the defect it
 # injects, and the text of the first failure the mutation must produce.
-MUTANTS = [
+STATE_MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_FFLAGS_EARLY",
         "rtl/core/mosaic_core.sv",
@@ -84,19 +91,27 @@ MUTANTS = [
         "an instruction that modifies FP state does not set mstatus.FS = Dirty",
         "an FP write sets mstatus.FS = Dirty",
     ),
+]
+
+ENGINE_MUTANTS = [
     (
-        "MOSAIC_CORE_MUTANT_FP_SECOND_UNIT",
+        "MOSAIC_CORE_MUTANT_FP_EXTRA_ENGINE_DISABLED",
         "rtl/core/mosaic_fp_unit.sv",
-        "the unit's issue evidence advances by two per accepted macro, so the "
-        "machine claims the issue bandwidth of two FP units while the datapath "
-        "accepts one -- the same lie as a geometry declaring fp_units: 2 over a "
-        "single instantiated unit, told in the evidence instead of the schema",
-        "one-unit: the FP issue evidence advances by at most one per cycle",
+        "only engine 0 can receive a request, so an independent short operation "
+        "cannot issue while a long division executes on that engine",
+        "overlap: a second independent operation is accepted while division executes",
+    ),
+    (
+        "MOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY",
+        "rtl/core/mosaic_fp_unit.sv",
+        "the result arbiter attaches engine 0's destination/boxing metadata to "
+        "a result selected from another engine",
+        "out-of-order fast operation: completion preserves hart, ROB/uop and PRF generations",
     ),
 ]
 
 
-def build(entry: dict, defines: list, build_dir: str) -> str:
+def build(profile: str, case_id: str, entry: dict, defines: list, build_dir: str) -> str:
     """Build one configuration from an empty directory; returns the log."""
     shutil.rmtree(build_dir, ignore_errors=True)
     os.makedirs(build_dir, exist_ok=True)
@@ -111,17 +126,17 @@ def build(entry: dict, defines: list, build_dir: str) -> str:
     ]
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "sim")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "rtl")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]
-    cmd += ["-CFLAGS", "-I%s" % os.path.join(REPO_ROOT, "build", "p0", "sim")]
+    cmd += ["-CFLAGS", "-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
     for define in defines:
         # The mutation is in the RTL, so the define goes to Verilator and not to
         # the generated C++.
         cmd += ["-D%s" % define]
-    cmd += ["-o", os.path.join(build_dir, CASE_ID)]
+    cmd += ["-o", os.path.join(build_dir, case_id)]
     cmd += sources
 
     with open(os.path.join(build_dir, "build_command.txt"), "w") as handle:
@@ -134,10 +149,10 @@ def build(entry: dict, defines: list, build_dir: str) -> str:
     return log
 
 
-def run_case(binary: str, out_dir: str, max_cycles: int):
+def run_case(binary: str, case_id: str, out_dir: str, max_cycles: int):
     os.makedirs(out_dir, exist_ok=True)
     return subprocess.run(
-        [binary, "--case", CASE_ID, "--out", out_dir, "--seed", "1",
+        [binary, "--case", case_id, "--out", out_dir, "--seed", "1",
          "--max-cycles", str(max_cycles)],
         cwd=REPO_ROOT,
         stdout=subprocess.PIPE,
@@ -174,19 +189,27 @@ def first_result_line(log: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", default=None)
+    parser.add_argument("--profile", default="p0")
+    parser.add_argument("--case", choices=[STATE_CASE, ENGINE_CASE], default=STATE_CASE)
     args = parser.parse_args()
 
     registry = run_unit.load_registry()["cases"]
-    if CASE_ID not in registry:
-        print("no such case: %s" % CASE_ID)
+    case_id = args.case
+    mutants = ENGINE_MUTANTS if case_id == ENGINE_CASE else STATE_MUTANTS
+    selected = [m for m in mutants if args.only is None or args.only in m[0]]
+    if not selected:
+        print("no mutant matches --only for case %s" % case_id)
         return 2
-    entry = registry[CASE_ID]
+    if case_id not in registry:
+        print("no such case: %s" % case_id)
+        return 2
+    entry = registry[case_id]
     max_cycles = entry.get("max_cycles", 200000)
 
     # The mutation must exist in the source before it is claimed to have been
     # built: a `-D` that no `ifdef` reads would build a shipping binary under a
     # mutant's name.
-    for define, source_rel, _defect, _expected in MUTANTS:
+    for define, source_rel, _defect, _expected in selected:
         source = os.path.join(REPO_ROOT, source_rel)
         if source_rel not in entry.get("rtl", []):
             print("FAIL: %s is not in the case's RTL list" % source_rel)
@@ -196,13 +219,15 @@ def main() -> int:
                 print("FAIL: %s does not occur in %s" % (define, source))
                 return 1
 
-    root = os.path.join(REPO_ROOT, "build", "p0", "fp_controls")
+    root = os.path.join(REPO_ROOT, "build", args.profile, "fp_controls", case_id)
     shipping_dir = os.path.join(root, "shipping")
     print("building the shipping case from an empty directory...")
-    build(entry, [], shipping_dir)
-    shipping = os.path.join(shipping_dir, CASE_ID)
-    result = run_case(shipping, os.path.join(root, "out-shipping"), max_cycles)
-    baseline_ok = result.returncode == 0 and b"RESULT PASS" in result.stdout
+    build(args.profile, case_id, entry, [], shipping_dir)
+    shipping = os.path.join(shipping_dir, case_id)
+    result = run_case(shipping, case_id, os.path.join(root, "out-shipping"), max_cycles)
+    baseline_log = result.stdout.decode("utf-8", "replace")
+    baseline_ok = (result.returncode == 0 and
+                   first_result_line(baseline_log).startswith("RESULT PASS " + case_id + " "))
     print("  baseline exit=%d %s" % (
         result.returncode, first_result_line(result.stdout.decode("utf-8", "replace"))))
     if not baseline_ok:
@@ -215,21 +240,19 @@ def main() -> int:
     print()
     print("%-42s %-5s %s" % ("mutant", "exit", "result"))
     print("-" * 118)
-    for define, _source_rel, defect, expected in MUTANTS:
-        if args.only is not None and args.only not in define:
-            continue
+    for define, _source_rel, defect, expected in selected:
         mutant_dir = os.path.join(root, define)
         try:
-            build(entry, [define], mutant_dir)
+            build(args.profile, case_id, entry, [define], mutant_dir)
         except RuntimeError as error:
             print("%-42s BUILD FAILED" % define)
             print(error)
             failures += 1
             continue
-        mutant = os.path.join(mutant_dir, CASE_ID)
+        mutant = os.path.join(mutant_dir, case_id)
         differs = subprocess.run(["cmp", "-s", shipping, mutant]).returncode != 0
         mutant_hash = sha256_of(mutant)
-        result = run_case(mutant, os.path.join(root, "out-" + define), max_cycles)
+        result = run_case(mutant, case_id, os.path.join(root, "out-" + define), max_cycles)
         log = result.stdout.decode("utf-8", "replace")
         caught = result.returncode == 1 and expected in log
         status = "OK" if (differs and caught) else "MISS"
@@ -255,7 +278,7 @@ def main() -> int:
         print("%d mutant(s) were not caught as required" % failures)
         return 1
     print("all %d mutants mutate the binary, exit 1 and name the check they break"
-          % (len(MUTANTS) if args.only is None else 1))
+          % len(selected))
     return 0
 
 

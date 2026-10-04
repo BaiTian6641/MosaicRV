@@ -107,6 +107,7 @@ CSR_ROLES = frozenset((
     "vector-state",        # vstart, vxsat, vxrm, vcsr, vl, vtype, vlenb
     "fp-state",            # fflags, frm, fcsr (work package I-050)
     "timer-compare",       # stimecmp (Sstc)
+    "time-offset",         # htimedelta: modulo-64-bit VS/VU time offset (H)
     "hpm-counter",         # mhpmcounter3..7, the writable backing of the
                            # hpmcounter read-only shadows
     "counter-event",       # mhpmevent3..7 (Sscofpmf OF/MINH/SINH/UINH)
@@ -1080,49 +1081,19 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             "allocates no physical register and is not a pipeline stage" % rename["rename_width"],
         )
 
-    # The rename/dispatch RTL implements one or two lanes and no more:
-    # rtl/core/mosaic_rename.sv and rtl/core/mosaic_dispatch.sv are parameterised
-    # over MOSAIC_RENAME_WIDTH / MOSAIC_DISPATCH_WIDTH and refuse any other width
-    # at elaboration. The machine cannot sustain a wider lane count either -- the
-    # decoded-instruction queue pops two lanes, the ROB has two allocation ports
-    # and the retire path is two wide -- so a geometry that declared 6 would be
-    # exactly the lie the schema enum exists to stop, told from the configuration
-    # side. Rejected here by name as well as by the schema, so the two gates agree
-    # on the same set.
-    if rename["rename_width"] > 2:
+    # Scalar interfaces are real lane arrays; allocation and retirement retain
+    # their independently configured budgets.
+    if rename["rename_width"] > 4:
         bundle.fail(
             "geometry",
-            "rename.rename_width=%d is wider than the 2 lanes mosaic_rename.sv "
-            "implements; the decoded-instruction queue, the ROB allocation ports and "
-            "the retire path are all two wide, so the extra lanes could never be fed"
+            "rename.rename_width=%d is wider than the 4 supported allocation lanes"
             % rename["rename_width"],
         )
-    if rename["dispatch_width"] > 2:
+    if rename["dispatch_width"] > 4:
         bundle.fail(
             "geometry",
-            "rename.dispatch_width=%d is wider than the 2 decoded lanes "
-            "mosaic_dispatch.sv implements; the decoded-instruction queue pops two "
-            "lanes and the ROB has two allocation ports, so the extra lanes could "
-            "never be dispatched" % rename["dispatch_width"],
-        )
-
-    # A one-wide rename/dispatch is supported by the RTL, but the core's retire
-    # path is two wide, so a geometry that narrows allocation must keep the
-    # retire width at two explicitly: otherwise the generated MOSAIC_RETIRE_WIDTH
-    # defaults to the one-wide dispatch width and the core's two-lane retire
-    # connection does not build. Verified: a one-wide rename/dispatch with
-    # rob.commit_width=2 elaborates and passes the corpus with the same
-    # retirement stream; the same geometry without the explicit key does not
-    # build. Rejected by name so the configuration cannot derive a retire width
-    # the RTL does not implement.
-    effective_commit = rob.get("commit_width", rename["dispatch_width"])
-    if effective_commit < 2:
-        bundle.fail(
-            "geometry",
-            "rob.commit_width=%d (defaulting to rename.dispatch_width=%d) is narrower "
-            "than the core's two-wide retire path; a one-wide rename/dispatch geometry "
-            "must declare rob.commit_width=2 explicitly"
-            % (effective_commit, rename["dispatch_width"]),
+            "rename.dispatch_width=%d is wider than the 4 supported decoded lanes"
+            % rename["dispatch_width"],
         )
 
     if "decode_width" in frontend:
@@ -1181,13 +1152,11 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             "rob.commit_width=%d is not at least 1; a machine that can never retire an "
             "instruction makes no forward progress" % commit_width,
         )
-    if commit_width > 2 * rob["max_uops_per_macro"]:
+    if commit_width > 4:
         bundle.fail(
             "geometry",
-            "rob.commit_width=%d exceeds 2 * rob.max_uops_per_macro=%d; retire bandwidth "
-            "beyond twice the largest macro retires more uops than the front end can ever "
-            "present in a window, so the extra lanes are unexercisable"
-            % (commit_width, 2 * rob["max_uops_per_macro"]),
+            "rob.commit_width=%d exceeds the 4 supported ordered retirement lanes"
+            % commit_width,
         )
 
     if lsu["lq_entries"] < lsu["units"]:
@@ -1205,22 +1174,11 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             % (lsu["sq_entries"], lsu["units"]),
         )
 
-    # The load/store unit count is a configuration key, but it is not a knob the
-    # machine can turn: mosaic_core.sv instantiates exactly one memory endpoint
-    # (mosaic_lsu_endpoint u_lsu) with one load queue and one store queue behind
-    # it, and MOSAIC_LSU_UNITS reaches the RTL only as mosaic_result_fifo's
-    # producer count. A count above 1 would make the result FIFO expect results
-    # from load/store units that do not exist -- bookkeeping sized for hardware
-    # the core does not build. So 1 is the only count either gate accepts, and it
-    # is named here as well as by the schema enum, so the two gates agree.
-    if lsu["units"] > 1:
+    # Independent ordinary-load pipes; stores/atomics retain ordered drain.
+    if lsu["units"] < 1 or lsu["units"] > 2:
         bundle.fail(
             "geometry",
-            "lsu.units=%d exceeds the 1 memory endpoint mosaic_core.sv instantiates "
-            "(mosaic_lsu_endpoint u_lsu, with one load queue and one store queue); "
-            "MOSAIC_LSU_UNITS only sizes mosaic_result_fifo's producer count, so a "
-            "second load/store unit would be scheduled against hardware that does not "
-            "exist" % lsu["units"],
+            "lsu.units=%d is outside the physical pipe range 1..2" % lsu["units"],
         )
 
     if fabric["clusters"] < 1:
@@ -1253,32 +1211,31 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             "with no integer execution unit can never issue or complete a uop"
             % (fabric["alu_per_cluster"], fabric["mul_div_units"]),
         )
-    # The per-cluster ALU count and the shared MUL/DIV count are configuration
-    # keys, but neither names hardware the machine can add: mosaic_cluster.sv
-    # instantiates exactly one mosaic_alu (u_alu) behind a single grant port, and
-    # mosaic_core.sv exactly one mosaic_muldiv (u_muldiv) with one latched result
-    # identity. MOSAIC_ALU_PER_CLUSTER and MOSAIC_MULDIV_UNITS reach the RTL only
-    # as mosaic_lease_alloc's pool sizes and mosaic_result_fifo's producer counts.
-    # A count above 1 would size that bookkeeping for execution units the fabric
-    # does not instantiate, so 1 is the only count either gate accepts for each.
-    if fabric["alu_per_cluster"] > 1:
+    if fabric["alu_per_cluster"] < 1:
         bundle.fail(
             "geometry",
-            "fabric.alu_per_cluster=%d exceeds the 1 integer ALU mosaic_cluster.sv "
-            "instantiates per cluster (u_alu); MOSAIC_ALU_PER_CLUSTER sizes the lease "
-            "allocator's ALU bookkeeping and the result FIFO's producer count, so a "
-            "count of %d would size those for ALUs the cluster does not instantiate and "
-            "has no second issue port to feed"
-            % (fabric["alu_per_cluster"], fabric["alu_per_cluster"]),
+            "fabric.alu_per_cluster=%d must be at least 1 for integer ALU grants"
+            % fabric["alu_per_cluster"],
         )
-    if fabric["mul_div_units"] > 1:
+    # Every physical ALU needs a distinct issue candidate and result slot.
+    if fabric["alu_per_cluster"] > fabric["iq_entries_per_cluster"]:
         bundle.fail(
             "geometry",
-            "fabric.mul_div_units=%d exceeds the 1 shared MUL/DIV unit mosaic_core.sv "
-            "instantiates (u_muldiv); MOSAIC_MULDIV_UNITS sizes the lease allocator's "
-            "request ports and the result FIFO's producer count, but the unit has one "
-            "request port and one latched result identity, so a second unit has no "
-            "request source and no result path" % fabric["mul_div_units"],
+            "fabric.alu_per_cluster=%d exceeds fabric.iq_entries_per_cluster=%d; "
+            "the queue cannot supply that many distinct simultaneous grants"
+            % (fabric["alu_per_cluster"], fabric["iq_entries_per_cluster"]),
+        )
+    if fabric["mul_div_units"] < 1 or fabric["mul_div_units"] > 4:
+        bundle.fail(
+            "geometry",
+            "fabric.mul_div_units=%d is outside the implemented engine pool range 1..4"
+            % fabric["mul_div_units"],
+        )
+    if fabric["mul_div_units"] > rob["entries"]:
+        bundle.fail(
+            "geometry",
+            "fabric.mul_div_units=%d exceeds rob.entries=%d; each engine owns one operation"
+            % (fabric["mul_div_units"], rob["entries"]),
         )
 
     if geometry.get("caches"):
@@ -1311,51 +1268,40 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
                 % (caches["l1d_ways"], caches["l1d_sets"]),
             )
 
-    # S-3/S-4. FP and vector unit counts are configuration keys and the RTL now
-    # consumes them: mosaic_core.sv instantiates exactly one FP unit and one
-    # vector engine and refuses any other value at elaboration. So 1 is the only
-    # count either gate accepts, and both directions are named here as well as by
-    # the schema's enum, so the two gates agree.
-    #
-    # Zero is a machine that cannot execute what an F/D build advertises -- and
-    # the FP unit is instantiated in *every* build, advertised or not, so the
-    # zero case is impossible in every profile. More than one names execution
-    # resources the fabric has no second route or port for: every OP-FP macro
-    # reaches the shared unit through cluster 0's single issue-queue grant port
-    # and the one FP completion shares writeback port 2 with the MUL/DIV unit; the
-    # vector engine resolves the one macro at the ROB head over one descriptor,
-    # one integer lane, one packetizer and a register file with a single read slot
-    # and a single write port.
-    claimed_ext = bundle.profile["isa_target"]["extensions"]
+    # FP engines are a real per-core pool behind one admission and WB port.
     fp_units = fabric.get("fp_units", 1)
     if fp_units < 1:
         bundle.fail(
             "geometry",
-            "fabric.fp_units=%d but mosaic_core.sv instantiates one FP unit in every "
-            "build%s; the FP capability and the unit count must agree, or the build "
-            "describes a machine that cannot execute what it advertises"
-            % (fp_units,
-               " and the profile advertises %s" % ("F" if "F" in claimed_ext else "D")
-               if ("F" in claimed_ext or "D" in claimed_ext) else ""),
+            "fabric.fp_units=%d must be at least 1; every core contains an FP pool"
+            % fp_units,
         )
-    if fp_units > 1:
+    if fp_units > 4:
         bundle.fail(
             "geometry",
-            "fabric.fp_units=%d exceeds the 1 FP unit mosaic_core.sv implements; every "
-            "OP-FP macro reaches the shared unit through cluster 0's single issue-queue "
-            "grant port and the one FP completion shares writeback port 2 with the "
-            "MUL/DIV unit, so a second unit would have no route in and no port out"
+            "fabric.fp_units=%d exceeds the implemented FP engine pool maximum 4"
             % fp_units,
+        )
+    if fp_units > geometry["rob"]["entries"]:
+        bundle.fail(
+            "geometry",
+            "fabric.fp_units=%d exceeds rob.entries=%d; each executing engine "
+            "must own a distinct speculative ROB operation"
+            % (fp_units, geometry["rob"]["entries"]),
         )
 
     vec_units = fabric.get("vec_units", 1)
-    if vec_units > 1:
+    vec_lanes = (geometry.get("vector") or {}).get("lanes", 1)
+    if vec_units < 1 or vec_units > 4:
         bundle.fail(
             "geometry",
-            "fabric.vec_units=%d exceeds the 1 vector engine mosaic_core.sv implements; "
-            "the engine resolves the one macro at the ROB head over one descriptor, one "
-            "integer lane, one packetizer and a vector register file with a single read "
-            "slot and a single write port, so a second engine could not be fed" % vec_units,
+            "fabric.vec_units=%d is outside the physical executor range 1..4" % vec_units,
+        )
+    if vec_lanes < 1 or vec_lanes > 8 or vec_units * vec_lanes > 8:
+        bundle.fail(
+            "geometry",
+            "fabric.vec_units=%d times vector.lanes=%d exceeds the physical slot "
+            "capacity 8 or uses an invalid lane count" % (vec_units, vec_lanes),
         )
 
     if "V" in bundle.profile["isa_target"]["extensions"]:

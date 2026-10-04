@@ -1,0 +1,44 @@
+[
+  {
+    "variant": "axis_p0_w1_c1",
+    "case": "core.mem_program",
+    "result": {
+      "schema_version": 1,
+      "case": "core.mem_program",
+      "verdict": "PASS",
+      "detail": "checks=113 comparisons=8622 cycles=1026 retires=306 loads=63 stores=84 data_txns=147 fwd_bytes=108 mem_bytes=294 programs=2 inputs=3 seed=1",
+      "seed": 1,
+      "max_cycles": 4000000,
+      "checks": 114,
+      "failures": 0,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-04T17:17:49Z",
+      "first_mismatch": ""
+    },
+    "binary_sha256": "d521993772d76fbdb3296591e382eb40b56a8234985b97115ba04607725997f8",
+    "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_core_tb -Mdir /Users/flare/MosaicRV/build/axis_p0_w1_c1/unit/core.mem_program/obj_dir -I/Users/flare/MosaicRV/build/axis_p0_w1_c1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p0_w1_c1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p0_w1_c1/sim -o /Users/flare/MosaicRV/build/axis_p0_w1_c1/unit/core.mem_program/core.mem_program /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_cmp.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_target.sv /Users/flare/MosaicRV/rtl/core/mosaic_predictor.sv /Users/flare/MosaicRV/rtl/core/mosaic_fetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_decoder.sv /Users/flare/MosaicRV/rtl/core/mosaic_rename.sv /Users/flare/MosaicRV/rtl/core/mosaic_rob.sv /Users/flare/MosaicRV/rtl/core/mosaic_iq.sv /Users/flare/MosaicRV/rtl/core/mosaic_prf.sv /Users/flare/MosaicRV/rtl/core/mosaic_wb_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_macro_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_dispatch.sv /Users/flare/MosaicRV/rtl/core/mosaic_steering.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster_bypass.sv /Users/flare/MosaicRV/rtl/core/mosaic_redirect_arb.sv /Users/flare/MosaicRV/rtl/core/mosaic_muldiv.sv /Users/flare/MosaicRV/rtl/core/mosaic_retire.sv /Users/flare/MosaicRV/rtl/core/mosaic_md_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_exec_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_core.sv /Users/flare/MosaicRV/rtl/core/mosaic_owner_fsm.sv /Users/flare/MosaicRV/rtl/core/mosaic_lane_broker.sv /Users/flare/MosaicRV/rtl/core/mosaic_fpu.sv /Users/flare/MosaicRV/rtl/core/mosaic_fp_unit.sv /Users/flare/MosaicRV/sim/tb/mosaic_core_tb.sv /Users/flare/MosaicRV/sim/unit/tb_core_mem.cpp /Users/flare/MosaicRV/sim/common/elf_loader.cpp /Users/flare/MosaicRV/sim/common/memory_model.cpp /Users/flare/MosaicRV/sim/common/event_tap.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp"
+  },
+  {
+    "variant": "axis_p0_w4_c4",
+    "case": "core.mem_program",
+    "result": {
+      "schema_version": 1,
+      "case": "core.mem_program",
+      "verdict": "PASS",
+      "detail": "checks=113 comparisons=9516 cycles=1014 retires=306 loads=63 stores=84 data_txns=147 fwd_bytes=108 mem_bytes=294 programs=2 inputs=3 seed=1",
+      "seed": 1,
+      "max_cycles": 4000000,
+      "checks": 114,
+      "failures": 0,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-04T17:18:03Z",
+      "first_mismatch": ""
+    },
+    "binary_sha256": "f993f51ef377c042cc5ced39d512fe3e3560ecfb562b8203b0f18b6d2ee97c6e",
+    "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_core_tb -Mdir /Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/core.mem_program/obj_dir -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/sim -o /Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/core.mem_program/core.mem_program /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_cmp.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_target.sv /Users/flare/MosaicRV/rtl/core/mosaic_predictor.sv /Users/flare/MosaicRV/rtl/core/mosaic_fetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_decoder.sv /Users/flare/MosaicRV/rtl/core/mosaic_rename.sv /Users/flare/MosaicRV/rtl/core/mosaic_rob.sv /Users/flare/MosaicRV/rtl/core/mosaic_iq.sv /Users/flare/MosaicRV/rtl/core/mosaic_prf.sv /Users/flare/MosaicRV/rtl/core/mosaic_wb_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_macro_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_dispatch.sv /Users/flare/MosaicRV/rtl/core/mosaic_steering.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster_bypass.sv /Users/flare/MosaicRV/rtl/core/mosaic_redirect_arb.sv /Users/flare/MosaicRV/rtl/core/mosaic_muldiv.sv /Users/flare/MosaicRV/rtl/core/mosaic_retire.sv /Users/flare/MosaicRV/rtl/core/mosaic_md_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_exec_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_core.sv /Users/flare/MosaicRV/rtl/core/mosaic_owner_fsm.sv /Users/flare/MosaicRV/rtl/core/mosaic_lane_broker.sv /Users/flare/MosaicRV/rtl/core/mosaic_fpu.sv /Users/flare/MosaicRV/rtl/core/mosaic_fp_unit.sv /Users/flare/MosaicRV/sim/tb/mosaic_core_tb.sv /Users/flare/MosaicRV/sim/unit/tb_core_mem.cpp /Users/flare/MosaicRV/sim/common/elf_loader.cpp /Users/flare/MosaicRV/sim/common/memory_model.cpp /Users/flare/MosaicRV/sim/common/event_tap.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp"
+  }
+]

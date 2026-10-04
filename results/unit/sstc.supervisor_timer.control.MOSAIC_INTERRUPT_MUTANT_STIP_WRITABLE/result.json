@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T12:42:56Z",
+  "timestamp": "2026-10-03T20:18:21Z",
   "first_mismatch": "sstc-level: the write ignored while menvcfg.STCE=1 left no pending bit behind: after STCE is cleared, STIP is still clear: mip after menvcfg.STCE=0 = 0x0000000000000020 expected STIP clear (the ignored write must not have latched): expected the contract holds, got contract violated",
   "failed_checks": ["sstc-level: the write ignored while menvcfg.STCE=1 left no pending bit behind: after STCE is cleared, STIP is still clear -- mip after menvcfg.STCE=0 = 0x0000000000000020 expected STIP clear (the ignored write must not have latched)", "no contract violation"]
 }

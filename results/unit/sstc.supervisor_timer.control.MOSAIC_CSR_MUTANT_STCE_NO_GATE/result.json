@@ -5,12 +5,12 @@
   "detail": "contract violated: sstc-stce-0: an S-mode access to stimecmp with menvcfg.STCE=0 is an illegal instruction (cause 2), for the read and the write: traps=0 (expected exactly the read and the write)",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 39,
+  "checks": 47,
   "failures": 2,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T12:40:53Z",
+  "timestamp": "2026-10-03T20:16:08Z",
   "first_mismatch": "sstc-stce-0: an S-mode access to stimecmp with menvcfg.STCE=0 is an illegal instruction (cause 2), for the read and the write: traps=0 (expected exactly the read and the write): expected the contract holds, got contract violated",
   "failed_checks": ["sstc-stce-0: an S-mode access to stimecmp with menvcfg.STCE=0 is an illegal instruction (cause 2), for the read and the write -- traps=0 (expected exactly the read and the write)", "no contract violation"]
 }

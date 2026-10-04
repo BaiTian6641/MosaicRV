@@ -18,13 +18,13 @@ The three controls exercise the three checks the package is *for*:
       place a real geometry change could enter the comparison), so it is passed
       through `-CFLAGS` rather than to Verilator's RTL preprocessor.
 
-  MOSAIC_FAB_MUTANT_DYN_SWAP_SRC  an RTL control that already exists (I-090):
+  MOSAIC_FAB_MUTANT_DYN_SWAP_SRC  an RTL control that already exists (I-029):
       the dynamic route's two operand-value wires cross, so a non-commutative
       ALU op computes a different result in the dynamic configuration only. The
       architectural-identity check must catch it. `alu_chain` is built with a
       `sub` precisely so this control has something to break.
 
-  MOSAIC_FAB_MUTANT_NO_DELTA  an RTL control that already exists (I-090): the
+  MOSAIC_FAB_MUTANT_NO_DELTA  an RTL control that already exists (I-029): the
       strategy the core sees is held low, so the "+steering" configuration *is*
       the baseline. The engagement check must catch it -- a "configuration" whose
       feature did no work is not a configuration.

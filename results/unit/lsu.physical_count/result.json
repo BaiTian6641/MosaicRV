@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "lsu.physical_count",
+  "verdict": "PASS",
+  "detail": "physical LSU count data/fault/ordering/reservation consumer: 56 checks, 157 cycles",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 1,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T17:32:16Z",
+  "first_mismatch": ""
+}

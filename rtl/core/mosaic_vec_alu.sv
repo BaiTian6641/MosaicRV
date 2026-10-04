@@ -130,6 +130,22 @@
 //                        search instead of being ignored
 //   MASKPFX_VMA          a masked-off destination under vma=1 is written with
 //                        0 instead of the mask-agnostic all-ones
+//
+// MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE (I-082): after accepting a zero-valued
+// vadd source response, insert one request-free bubble before normal execution.
+// Results, response identity and VRF credits are unchanged; only covered-data
+// latency changes. CASE=diel.zvkt_executor checks latency-equivalence separately
+// from bit-exact results.
+//
+// MOSAIC_VEC_ALU_MUTANT_DIEL_OLD_DST_BUBBLE inserts a request-free bubble
+// after a CMP/MASKLOG destination-byte RMW response whose low old-DATA bit
+// is zero. The old byte is captured normally: data, tags and credits remain
+// unchanged. Independent old-vd sweeps must catch this timing-only control.
+//
+// MOSAIC_VEC_ALU_MUTANT_AGNOSTIC_SOURCE_WIDTH restores the old SEW-only
+// agnostic overwrite, leaving the high half of a widening destination zero.
+// CASE=rvv.integer_mask_permute rejects this non-architectural partial overwrite
+// on wide-agnostic; it is a functional control, not DIEL timing evidence.
 // ============================================================================
 
 `default_nettype none
@@ -189,6 +205,15 @@ module mosaic_vec_alu #(
     input  logic [4:0]              exec_vs2_i,
     input  logic [63:0]             exec_scalar_i,
     input  logic                    exec_mask_en_i,
+    // Pool-owned element wave. Serial callers tie single=0 and ready/allow=1.
+    input  logic                    wv_single_i,
+    input  logic [7:0]              wv_elem_i,
+    input  logic                    wv_write_allowed_i,
+    output logic                    wv_read_done_o,
+    output logic                    wv_comp_valid_o,
+    output logic [6:0]              wv_comp_index_o,
+    output logic [63:0]             wv_comp_data_o,
+    input  logic                    wv_comp_ready_i,
     output logic                    exec_busy_o,
     output logic                    exec_done_o,
     output logic                    exec_illegal_o,
@@ -280,6 +305,12 @@ module mosaic_vec_alu #(
   localparam logic [3:0] E_DSTEXEC = 4'd10;
   localparam logic [3:0] E_WR      = 4'd11;
   localparam logic [3:0] E_NEXT    = 4'd12;
+`ifdef MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE
+  localparam logic [3:0] E_DIEL_BUBBLE = 4'd13;
+`endif
+`ifdef MOSAIC_VEC_ALU_MUTANT_DIEL_OLD_DST_BUBBLE
+  localparam logic [3:0] E_DIEL_OLD_DST_BUBBLE = 4'd14;
+`endif
 
   localparam logic [15:0] TAG_MASK = 16'h3000;
   localparam logic [15:0] TAG_SRC1 = 16'h1000;
@@ -495,6 +526,10 @@ module mosaic_vec_alu #(
   logic [63:0] op_scalar_q;
   logic [1:0]  op_vxrm_q;
   logic        masken_q;
+  logic        wv_single_q;
+  logic [7:0]  wv_elem_q;
+  logic        packet_q;
+  logic [6:0]  packet_index_q;
 
   logic [63:0] a_q;
   logic [63:0] b_q;
@@ -642,7 +677,16 @@ module mosaic_vec_alu #(
     aa    = ef_vs1 & m[63:0];
     bb    = ef_vs2 & m[63:0];
     bbw   = ef_vs2;
+    // vta/vma act on DESTINATION elements: widening results have EEW=2*SEW.
+    // V v1.0 sections 30.1.3.4.3 and 30.1.10.2 permit retaining a destination
+    // element or overwriting all its bits with ones, never a SEW-only partial
+    // overwrite. This engine chooses the full all-ones policy (header).
+`ifdef MOSAIC_VEC_ALU_MUTANT_AGNOSTIC_SOURCE_WIDTH
     zz    = m[63:0];
+`else
+    zz    = ((ef_family == F_WIDE) || (ef_family == F_MULW) ||
+             (ef_family == F_REDWIDE)) ? m2[63:0] : m[63:0];
+`endif
     mm    = ef_mask;
     bidx  = {3'b000, ef_index[2:0]};
     bbit  = bb[bidx];
@@ -998,7 +1042,11 @@ module mosaic_vec_alu #(
           end
         end else if (ef_op == 4'd2) begin // vslide1up
           rd2 = (idx >= 1) ? 64'(idx - 1) : 64'd0;
+`ifdef MOSAIC_VEC_ALU_MUTANT_SLIDE1UP_VSTART
           if (idx == int'(cfg_vstart_i)) begin
+`else
+          if (idx == 0) begin
+`endif
             v128 = uext(ef_scalar, sew);
           end
         end else begin                    // vslide1down
@@ -1103,7 +1151,11 @@ module mosaic_vec_alu #(
         sel_access = 1'b0;
       end else if (ef_op == 4'd1 && (idx + off) >= vlmax) begin
         sel_access = 1'b0;
+`ifdef MOSAIC_VEC_ALU_MUTANT_SLIDE1UP_VSTART
       end else if (ef_op == 4'd2 && idx == int'(cfg_vstart_i)) begin
+`else
+      end else if (ef_op == 4'd2 && idx == 0) begin
+`endif
         sel_access = 1'b0;
       end else if (ef_op == 4'd3 && idx == (int'(cfg_vl_i) - 1)) begin
         sel_access = 1'b0;
@@ -1209,7 +1261,11 @@ module mosaic_vec_alu #(
     mask_read_needed = 1'b0;
     mask_base        = 5'd0;
     need_vs1_read    = 1'b0;
+`ifdef MOSAIC_VEC_ALU_MUTANT_AGNOSTIC_SOURCE_WIDTH
     ones_val         = width_mask(sew)[63:0];
+`else
+    ones_val         = width_mask(1 << int'(dst_sew))[63:0];
+`endif
 
     if (is_compress) begin
       // the vcompress mask is the vs1 vector register
@@ -1360,7 +1416,7 @@ module mosaic_vec_alu #(
   assign vrf_rd_sew_o   = rd_sew_c;
   assign vrf_rd_lmul_o  = rd_lmul_c;
   assign vrf_rd_tag_o   = rd_tag_c;
-  assign vrf_wr_valid_o = wr_valid_c;
+  assign vrf_wr_valid_o = wr_valid_c && wv_write_allowed_i;
   assign vrf_wr_base_o  = wr_base_c;
   assign vrf_wr_elem_o  = wr_elem_c;
   assign vrf_wr_sew_o   = wr_sew_c;
@@ -1379,6 +1435,12 @@ module mosaic_vec_alu #(
   assign exec_trace_valid_o = trace_c;
   assign exec_trace_elem_o  = trace_elem_c;
   assign exec_src_rd_ctr_o  = srccnt_r;
+  // No operand read remains in WR/NEXT. Holding WR cannot hide a read.
+  assign wv_read_done_o = (state_q == S_DONE) ||
+      ((state_q == S_ELEM) && ((step_q == E_WR) || (step_q == E_NEXT)));
+  assign wv_comp_valid_o = (state_q == S_ELEM) && (step_q == E_NEXT) && packet_q;
+  assign wv_comp_index_o = packet_index_q;
+  assign wv_comp_data_o = is_red ? acc_q : dwdata_q;
 
   // ---------------------------------------------------------------- FSM
   always_ff @(posedge clk_i) begin
@@ -1394,6 +1456,10 @@ module mosaic_vec_alu #(
       op_scalar_q <= 64'd0;
       op_vxrm_q   <= 2'd0;
       masken_q    <= 1'b0;
+      wv_single_q <= 1'b0;
+      wv_elem_q <= 8'd0;
+      packet_q <= 1'b0;
+      packet_index_q <= 7'd0;
       a_q         <= 64'd0;
       b_q         <= 64'd0;
       dbyte_q     <= 8'd0;
@@ -1420,6 +1486,12 @@ module mosaic_vec_alu #(
       srccnt_r    <= 32'd0;
     end else begin
       done_r <= 1'b0;
+      // Only a genuinely accepted source packet creates completion progress.
+      // Masked/tail/prestart no-access elements never fabricate a bitmap bit.
+      if (trace_c && vrf_rd_gnt_i && ({1'b0, trace_elem_c[6:0]} < cfg_vl_i)) begin
+        packet_q <= 1'b1;
+        packet_index_q <= trace_elem_c[6:0];
+      end
 
       // ---- response capture -------------------------------------------
       if (vrf_rd_rsp_valid_i) begin
@@ -1453,6 +1525,9 @@ module mosaic_vec_alu #(
             op_scalar_q <= exec_scalar_i;
             op_vxrm_q   <= cfg_vxrm_i;
             masken_q    <= exec_mask_en_i;
+            wv_single_q <= wv_single_i;
+            wv_elem_q <= wv_elem_i;
+            packet_q <= 1'b0;
             illegal_r   <= 1'b0;
             trap_r      <= 1'b0;
             trap_elem_r <= 7'd0;
@@ -1499,7 +1574,7 @@ module mosaic_vec_alu #(
             redinit_q <= 1'b0;
             redfin_q  <= 1'b0;
             fill_q    <= 1'b0;
-            cur_q     <= 8'd0;
+            cur_q     <= wv_single_q ? wv_elem_q : 8'd0;
             count_q   <= 8'd0;
             if (vlmax_log >= 0) begin
               dst_n_q <= vlmax[7:0];
@@ -1645,9 +1720,26 @@ module mosaic_vec_alu #(
 
             E_VS2W: begin
               if (vrf_rd_rsp_valid_i) begin
+`ifdef MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE
+                if ((op_f_q == F_ADDSUB) && (op_op_q == 4'd0) &&
+                    (vrf_rd_rsp_data_i == 64'd0)) begin
+                  step_q <= E_DIEL_BUBBLE;
+                end else begin
+                  step_q <= E_EXEC;
+                end
+`else
                 step_q <= E_EXEC;
+`endif
               end
             end
+
+`ifdef MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE
+            E_DIEL_BUBBLE: begin
+              // No request is outstanding here: the source response was
+              // captured normally on entry. Resume with the same operands.
+              step_q <= E_EXEC;
+            end
+`endif
 
             E_EXEC: begin
               if (sel_active) begin
@@ -1679,9 +1771,26 @@ module mosaic_vec_alu #(
 
             E_DSTRDW: begin
               if (vrf_rd_rsp_valid_i) begin
+`ifdef MOSAIC_VEC_ALU_MUTANT_DIEL_OLD_DST_BUBBLE
+                if (((op_f_q == F_CMP) || (op_f_q == F_MASKLOG)) &&
+                    !vrf_rd_rsp_data_i[0]) begin
+                  step_q <= E_DIEL_OLD_DST_BUBBLE;
+                end else begin
+                  step_q <= E_DSTEXEC;
+                end
+`else
                 step_q <= E_DSTEXEC;
+`endif
               end
             end
+
+`ifdef MOSAIC_VEC_ALU_MUTANT_DIEL_OLD_DST_BUBBLE
+            E_DIEL_OLD_DST_BUBBLE: begin
+              // The RMW response was consumed on entry; no new request or
+              // response is introduced. Merge the same captured old byte.
+              step_q <= E_DSTEXEC;
+            end
+`endif
 
             E_DSTEXEC: begin
               dwdata_q <= {56'd0, byte_new};
@@ -1689,7 +1798,7 @@ module mosaic_vec_alu #(
             end
 
             E_WR: begin
-              if (vrf_wr_gnt_i) begin
+              if (vrf_wr_gnt_i && wv_write_allowed_i) begin
                 elems_r <= elems_r + 8'd1;
                 if (redfin_q) begin
                   state_q <= S_DONE;
@@ -1707,7 +1816,11 @@ module mosaic_vec_alu #(
             end
 
             E_NEXT: begin
-              if (is_compress) begin
+              if (!packet_q || wv_comp_ready_i) begin
+              packet_q <= 1'b0;
+              if (wv_single_q) begin
+                state_q <= S_DONE;
+              end else if (is_compress) begin
                 if (mbit_q) begin
                   count_q <= count_q + 8'd1;
                 end
@@ -1737,6 +1850,7 @@ module mosaic_vec_alu #(
                   cur_q  <= cur_q + 8'd1;
                   step_q <= E_MASK;
                 end
+              end
               end
             end
 

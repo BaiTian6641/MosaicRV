@@ -54,9 +54,9 @@
 // The element scoreboard here is *parallel* to the descriptor's element bitmap
 // (I-051) rather than an extension of it, and the two facts are different:
 //
-//   * the descriptor's bitmap is architectural progress -- it is bound to the
-//     restart controller (I-057) and to the committed prefix a trap resumes
-//     from, and it must never record a speculative or wrong-path packet;
+//   * when bound to the chain, the descriptor's bitmap records validated
+//     producer write packets, not full element coverage: masked-off no-access
+//     elements emit no packet, and stale or duplicate packets cannot advance it;
 //   * the chain's readiness also has to carry the *forwarded element data* and
 //     the *generation* the packet came from, which the descriptor does not hold,
 //     and it must advance on an element *write* rather than on architectural
@@ -91,7 +91,8 @@ module mosaic_vec_chain #(
     parameter int unsigned VLEN    = 128,
     parameter int unsigned ELEN    = 64,
     parameter int unsigned GEN_W   = 7,
-    parameter int unsigned GROUP_W = 5
+    parameter int unsigned GROUP_W = 5,
+    parameter int unsigned PACKETS = 1
 ) (
     input  logic                     clk_i,
     input  logic                     rst_i,
@@ -106,13 +107,13 @@ module mosaic_vec_chain #(
     input  logic [GROUP_W-1:0]       p_vd_i,
     input  logic [7:0]               p_vl_i,
 
-    input  logic                     p_wr_valid_i,
-    input  logic [6:0]               p_wr_index_i,
-    input  logic [ELEN-1:0]          p_wr_data_i,
+    input  logic [PACKETS-1:0]       p_wr_valid_i,
+    input  logic [PACKETS*7-1:0]     p_wr_index_i,
+    input  logic [PACKETS*ELEN-1:0]  p_wr_data_i,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic [GEN_W-1:0]         p_wr_gen_i,
+    input  logic [PACKETS*GEN_W-1:0] p_wr_gen_i,
     /* verilator lint_on UNUSEDSIGNAL */
-    output logic                     p_wr_accept_o,
+    output logic [PACKETS-1:0]       p_wr_accept_o,
 
     input  logic                     p_fault_valid_i,
     input  logic [6:0]               p_fault_elem_i,
@@ -120,8 +121,8 @@ module mosaic_vec_chain #(
     input  logic                     p_done_i,
 
     // ---- validated element completion handed to the descriptor --------------
-    output logic                     o_accept_valid_o,
-    output logic [6:0]               o_accept_index_o,
+    output logic [PACKETS-1:0]       o_accept_valid_o,
+    output logic [PACKETS*7-1:0]     o_accept_index_o,
 
     // ---- consumer 0 (a younger macro reading the produced group) -----------
     input  logic                     c0_alloc_valid_i,
@@ -200,21 +201,33 @@ module mosaic_vec_chain #(
   // ------------------------------------------------- producer packet identity
   // R2.  A packet names the descriptor generation that produced it; a packet
   // from a cancelled or superseded generation must not be accepted.
-  logic gen_match_c;
-`ifdef MOSAIC_VEC_CHAIN_MUTANT_STALE_PACKET
-  // NEGATIVE CONTROL: the generation check is dropped, so a cancelled macro's
-  // packet is accepted by the new descriptor (the card's second fail mode).
-  assign gen_match_c = 1'b1;
-`else
-  assign gen_match_c = (p_wr_gen_i == gen_q);
-`endif
-
-  logic idx_in_vl_c;
-  logic pkt_ok_c;
+  logic [PACKETS-1:0] pkt_ok_c;
+  logic [VLEN-1:0]   packet_seen_c;
+  logic [15:0]       accept_count_c;
+  logic [15:0]       refuse_count_c;
   always_comb begin
-    idx_in_vl_c = ({1'b0, p_wr_index_i} < vl_q);
-    pkt_ok_c    = p_wr_valid_i && valid_q && !fault_q && gen_match_c &&
-                  idx_in_vl_c && !rdq_q[p_wr_index_i];
+    pkt_ok_c       = '0;
+    packet_seen_c  = rdq_q;
+    accept_count_c = 16'd0;
+    refuse_count_c = 16'd0;
+    // Ascending packet slots give the first valid occurrence ownership of an
+    // index. Stale and out-of-vl packets do not reserve that index.
+    for (int unsigned p = 0; p < PACKETS; p++) begin
+      if (p_wr_valid_i[p] && valid_q && !fault_q &&
+`ifndef MOSAIC_VEC_CHAIN_MUTANT_STALE_PACKET
+          (p_wr_gen_i[p*GEN_W +: GEN_W] == gen_q) &&
+`endif
+          ({1'b0, p_wr_index_i[p*7 +: 7]} < vl_q) &&
+          (int'(p_wr_index_i[p*7 +: 7]) < VLEN)) begin
+        if (!packet_seen_c[p_wr_index_i[p*7 +: 7]]) begin
+          pkt_ok_c[p] = 1'b1;
+          packet_seen_c[p_wr_index_i[p*7 +: 7]] = 1'b1;
+        end
+      end
+      if (pkt_ok_c[p]) accept_count_c = accept_count_c + 16'd1;
+      if (p_wr_valid_i[p] && !pkt_ok_c[p])
+        refuse_count_c = refuse_count_c + 16'd1;
+    end
   end
 
   assign p_wr_accept_o    = pkt_ok_c;
@@ -372,10 +385,12 @@ module mosaic_vec_chain #(
         fault_elem_q <= p_fault_elem_i;
       end
 
-      // An accepted packet advances the element scoreboard and the buffer.
-      if (pkt_ok_c) begin
-        rdq_q[p_wr_index_i] <= 1'b1;
-        buf_q[p_wr_index_i] <= p_wr_data_i;
+      // Distinct accepted packets update distinct data and readiness slots.
+      for (int unsigned p = 0; p < PACKETS; p++) begin
+        if (pkt_ok_c[p]) begin
+          rdq_q[p_wr_index_i[p*7 +: 7]] <= 1'b1;
+          buf_q[p_wr_index_i[p*7 +: 7]] <= p_wr_data_i[p*ELEN +: ELEN];
+        end
       end
 
       // A granted overwrite lands the successor's value in the element slot.
@@ -419,8 +434,8 @@ module mosaic_vec_chain #(
       end
 
       // ---- counters ------------------------------------------------------
-      if (pkt_ok_c) accept_ctr_q <= accept_ctr_q + 16'd1;
-      if (p_wr_valid_i && !pkt_ok_c) refuse_ctr_q <= refuse_ctr_q + 16'd1;
+      accept_ctr_q <= accept_ctr_q + accept_count_c;
+      refuse_ctr_q <= refuse_ctr_q + refuse_count_c;
       if ((c0_acc_c || c1_acc_c) && chain_en_i && !done_q) begin
         fwd_ctr_q <= fwd_ctr_q + 16'd1;
       end

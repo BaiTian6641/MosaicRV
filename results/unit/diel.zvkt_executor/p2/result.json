@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "diel.zvkt_executor",
+  "verdict": "PASS",
+  "detail": "checks=9406035 ops=54 cells=11405 packets=116537 active=115330 masked=34379 prestart=5148 tail=59013 wide_high=6900 boundary=executor_only cycles=41292479",
+  "seed": 1,
+  "max_cycles": 80000000,
+  "checks": 9406035,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:06:23Z",
+  "first_mismatch": ""
+}

@@ -18,8 +18,10 @@ this work package.
   `config/csr/rule_ledger.json`, `config/validation/exclusion_ledger.json`,
   `tests/unit/registry.json`, `results/v043/*`, `results/reports/*`.
 - Profile text quoted per row is the §3.2.1 cell for that group.
-- Snapshot taken 2026-10-03. RTL/CSR work for the Zihpm defect was **in flight**
-  (peer `ZihpmWiring`) and is not in the recorded ledger; row M24 says so.
+- Original matrix snapshot taken 2026-10-03; later same-day source/evidence reconciliation
+  supersedes the old Zihpm and H/Sha absence statements below. `I-076` now records
+  `pmu.zihpm_counts`; live H CSR/two-stage/V=1 candidates exist. This refresh does not
+  deliver I-092/I-093/V-085 or establish same-build full-profile acceptance.
 
 ## Status vocabulary (strict)
 
@@ -51,16 +53,16 @@ must run with `--profile p1`, because the campaign ran p0 only (`EX-015`).
 | profile | advertised ISA string | claimed but **not** advertised |
 |---|---|---|
 | p0 | I, M, Zicsr, Zifencei, **Zicntr, Zihpm** | — |
-| p1 | + A, C, Zaamo, Zalrsc, Zicbom, Zicbop | Zicond, Zmmul, CMO |
-| p2 | + Zve64d | F, D, V, Zkt, Zvkt |
+| p1 | + A, C, Zaamo, Zalrsc | Zicond, Zmmul, CMO, Zicbom, Zicbop |
+| p2 | + (none) | F, D, V, Zve64d, Zkt, Zvkt |
 | p3 | + (none) | Zimop, Zcmop |
 
-**The one mandatory U64 item advertised on every profile from p0 whose
-implementation does not behave as RVA23 requires is Zihpm** (row M24); Zicntr
-(row M23) is advertised and does count. Everything else mandatory is either
-advertised legitimately (base scalar, A, C) or — the larger finding — carries a
-`spec_clause` and a task ID with no implementation, no case, and no owner
-delivery (rows M07–M09, M11, M13–M15, M17–M19, M22, M25–M60).
+The Zve64d false advertisement is removed: it now requires the complete declared
+V/F/D acceptance and I-082, rather than treating cache-coalescer V-062 as vector
+ISA proof. F/D use V-050/V-051; V uses V-050–V-060. The final V/RVA23 scope is unchanged.
+Zihpm's earlier zero-counter finding is fixed in the `I-076` evidence. Other mandatory
+items span accepted base behavior, live candidates and unimplemented/blocked work;
+their individual rows and same-build V-085/V-086/V-087 gates remain decisive.
 
 ---
 
@@ -96,8 +98,8 @@ Plan text: *"V（VLEN≥128、ELEN≥64、完整指令/状态）、Zvfhmin/Zvbb�
 
 | # | Clause | Requirement | Status | Evidence pointer | Next action |
 |---|---|---|---|---|---|
-| M20 | **V** VLEN≥128, ELEN≥64, full ISA+state | full instruction/state matrix; vl/vtype/vstart tracking; lane migration invariants; discovery | **Impl., unverified** | impl I-051–I-059/I-059a; cases `rvv.integer_mask_permute`/`rvv.mask_prefix_semantics` (`results/reports/I-054-vector-integer.md`), `vec.integrated` (`results/reports/I-059-vector-integration.md`); VLEN=128/ELEN=64 in `config/profiles/p2.json`; **ladder verify V-063 not delivered → V not advertised**; `EX-015` skips p2/p3 unit builds so the recorded cases are p0-vacuous for V | Deliver V-063; V-085 manifest on a p2/p3 build; keep the VectorDefects follow-ups separate |
-| M21 | **Zvfhmin** | vector FP16 minimum (load/store/convert) | **Not implemented** | no vector FP16 in RTL; claimed p2/p3 but `Zvfhmin` is not a ladder entry either; no case | I-093/I-082 + V-085 |
+| M20 | **V** VLEN≥128, ELEN≥64, full ISA+state | full instruction/state matrix; vl/vtype/vstart tracking; lane migration invariants; discovery | **Impl., unverified** | Canonical implementation I-049–I-059; verification V-050–V-060. `vec.integrated` is supporting I-082 evidence, not a locally invented work package. Core vector-FP integration exists, but sqrt/FMA/widen/move coverage, independent full-state reference and actual parallel lane configurations remain incomplete; older p0-only results do not establish p2/p3 acceptance. | Full V-050–V-060 matrix, I-082 discovery/core gate and V-085 same-build evidence; memory QoS remains its separate V-063 obligation |
+| M21 | **Zvfhmin** | `vfwcvt.f.f.v` f16→f32 and `vfncvt.f.f.w` f32→f16 at SEW=16 | **Impl., unverified** | Parent unit PASS over all 65536 half encodings; `rvv.fp_half_core` PASS at p2/p3 with 115 behavioral checks. Executor six and core five distinct mutants exit 1 with named failures, including the original selector bug and before-rounding UF defect. Report: `results/reports/I-082-zvfhmin.md`. This is verified conversion behavior, not complete Zve32f/V/I-082 or same-build profile discovery. | Complete FP/vector dependencies, discovery/reference and V-085 acceptance |
 | M22 | **Zvbb** | vector basic bit-manipulation | **Impl., unverified** | case `core.zvbb_program` (p1/p2/p3) with its controls; encodings confirmed against `riscv/riscv-opcodes` `rv_zvbb`. **V-085 not delivered**. | V-085 per-instruction evidence including the reserved direction |
 | M23 | **Zicntr** | mcycle/minstret/cycle/instret increment, permission, per-hart ownership | **Verified** | `csr.precise_trap_mret` counters phase (`results/reports/I-019-csr.md` §counters: write+tick, exact writes); `pmu.trace_accounting` reconciles `minstret` to the retire trace (`results/reports/pmu.trace_accounting.md`); advertised p0–p3; **ACT4 Zicntr skipped `EX-009`/`EX-012`** (no independent corpus) | Add the ACT4 Zicntr corpus or another independent oracle; V-085 |
 | M24 | **Zihpm** (hpmcounter3..31) | a counter that **counts a real event**; mhpmevent/mcountinhibit ownership; read-only-zero only where no counter **is** implemented; discovery | **Impl., unverified** | `hpmcounter3..7` count five real events (`dcache_hit`/`miss`/`refill`/`writeback`, `icache_miss`) in the order `config/pmu/p1.json` declares them; `hpmcounter8..31` remain read-only zero and are **recorded as unimplemented**. Case `pmu.zihpm_counts` PASS from a deleted build directory (8 checks, hand-derivable deltas hpm3 0->1, hpm4 0->1, hpm5 0->1, hpm6 0->0, hpm7 1->2, hpm8 0->0); two mutants exit 1. Checked against the specification rather than assumed: Zihpm "comprises **up to** 29" counters and an unimplemented one "may return a constant value". Access controls preserved (`csr.precise_trap_mret`, `privilege.permission_matrix` both PASS). **V-019/V-085 not delivered**. | V-085; the event-to-counter mapping is hardwired (no mhpmevent), which the config records |
@@ -108,8 +110,8 @@ Plan text: *"**Zkt 与 Zvkt 均 mandatory**；按各自规范枚举实际已实�
 
 | # | Clause | Requirement | Status | Evidence pointer | Next action |
 |---|---|---|---|---|---|
-| M25 | **Zkt** (mandatory) | data-independent latency over the implemented scalar list (I/M/C/B…); fixed controls, data-only sweep, reproducible latency/waveform | **Not implemented** | only forward-looking RTL comments: `rtl/core/mosaic_muldiv.sv:20`, `rtl/core/mosaic_fpu.sv:161`; ladder impl I-093 not delivered; claimed p2/p3, not advertised; no DIEL list, no case | I-093: freeze the DIEL instruction list + implement; V-085 DIEL measurement |
-| M26 | **Zvkt** (mandatory) | DIEL for all implemented vector instructions incl. inactive masked lanes | **Not implemented** | no RTL DIEL work; no list; ladder impl I-093 not delivered; claimed p2/p3, not advertised; no case | I-093 + V-085 (must not be pushed to the optional crypto packages — the ladder already routes Zvkt to I-093) |
+| M25 | **Zkt** (mandatory) | DIEL for the implemented normative scalar subset; fixed opcode/control/competition, vary secret data | **Implemented-scope timing verified; V-085 open** | `diel.scalar_core` actual p2/p3 core PASS:140 instruction/control records,281 DATA pairs,two routes,78680 phases/78400 comparisons. Independent RV64 results and exact issue/writeback/retire timing; correct-zero MUL early-out control differs/exit1/named. [DIEL evidence](I-093-diel.md). Missing mandatory B word rotates and optional unimplemented crypto/Zkr are not claimed covered. | Same-build full mandatory discovery/reference and V-085 closure |
+| M26 | **Zvkt** (mandatory) | DIEL for implemented instructions in the normative list, including inactive/prestart/tail DATA | **Executor timing verified; core boundary open** | Expanded `diel.zvkt_executor` p2/p3 PASS:54 ops/111 forms/11405 cells/116537 packets,9406035 checks. Independent old-vd RMW and fractional source padding sweeps; normative mask-tail allowed calculations. Both correct-result timing controls differ/exit1 and preserve all results/credits/semantic coverage. [DIEL evidence](I-093-diel.md). | Core vector admission/arbitration/completion timing, missing V forms and V-085 full acceptance |
 
 ## 4. RVA23U64 — memory (PMA, CMO, atomics)
 
@@ -134,7 +136,7 @@ Plan text: *"Supm 与 Ssnpm 的有效权限配置，至少 PMLEN=0/7，检查 se
 | # | Clause | Requirement | Status | Evidence pointer | Next action |
 |---|---|---|---|---|---|
 | M36 | **Supm** | U-mode PMLEN=0 and 7, senvcfg.PME, CPU-explicit incl. MMIO; implicit/DMA must not mask | **Impl., unverified** | case `pointer_mask.supm_ssnpm` (`scenarios=4 checks=21`, p3) + 3 controls observed exit 1, incl. the WARL one (`writing PMM=11 reads back disabled`). Field is **`senvcfg.PMM`** bits 33:32 WARL, not the draft-era `PME` the plan text uses; PMLEN=0/7 implemented, reserved `01` and unimplemented `11` canonicalise to 00. Transform sits at the data effective-address formation, so the transformed address enters both queues and the trap value follows (PMM=10 with a tagged `0xFE000000DEADB000` faults with `mtval=0x00000000DEADB000`). **Gap, being closed**: `mosaic_core.sv:5406` has `vec_lsu_base = vec_src1_q`, so the **vector** LSU bypasses the transform; CMO addresses unverified. **V-087 not delivered**. | Close the vector (and CMO) address path through the same single transform point, then V-087's origin x access x mode x PMLEN matrix |
-| M37 | **Ssnpm** | S-mode PMLEN=0/7, henvcfg.PME, translation-order/privilege correctness | **Impl., unverified** | same hardware: per the ratified text `Ssnpm` is the supervisor-level control that installs masking for the **next lower** mode, so `senvcfg.PMM` *is* this obligation for U-mode. `henvcfg.PMM` does not exist here because H does not (`config/csr/hypervisor.json`), and `menvcfg.PMM` (Smnpm, S/HS) and `mseccfg.PMM` (Smmpm, M) are separate extensions this build does not claim. **V-087 not delivered**. | V-087; `henvcfg`/`menvcfg`/`mseccfg` PMM stay NOT_CLAIMED with H, Smnpm and Smmpm |
+| M37 | **Ssnpm** | S-mode PMLEN=0/7, henvcfg.PME, translation-order/privilege correctness | **Impl., unverified** | Per the ratified text `Ssnpm` installs masking for the next lower mode, so `senvcfg.PMM` is the existing U-mode obligation. The partial H CSR implementation now has `henvcfg.STCE`, but not `henvcfg.PMM`; `menvcfg.PMM` (Smnpm, S/HS) and `mseccfg.PMM` (Smmpm, M) are separate unclaimed extensions. **V-087 not delivered**. | V-087; H/Smnpm/Smmpm PMM consumers and controls remain NOT_CLAIMED |
 
 ## 6. RVA23S64 — privileged
 
@@ -154,24 +156,24 @@ Plan text: *"Zifencei、Ss1p13、Svbare/Sv39/Svade/Svpbmt/Svinval/Svnapot、Sscc
 | M47 | **Sstvecd** | direct (`MODE=0`) trap-vector entry supported | **Impl., unverified** | `stvec` MODE encoding pinned by `csr.rule_ledger` (`results/reports/V-017-csr.md`); direct-mode **use** exercised incidentally, not as a clause case | V-085 |
 | M48 | **Sstvala** | `stval` written for all address/access faults | **Impl., unverified** | `trap.precise_state` (`V-014`) and `sf39` fault-`tval` cells (`I-045`); no exhaustive Sstvala clause case | V-085 |
 | M49 | **Sscounterenw** | `scounteren` WARL; nonzero hpmcounter-enable bits writable | **Impl., unverified** | `config/csr/mode_su.json` `scounteren` (`warl`); no case; nonzero HPM enable not observed | V-085 |
-| M50 | **Sstc** | `stimecmp`/`menvcfg.STCE` supervisor timer compare | **Impl., unverified** | `stimecmp` (0x14D) + `menvcfg.STCE` (bit 63) implemented; case `sstc.supervisor_timer` PASS from a deleted build directory (57 checks); five controls exit 1 naming their check (`STCE_NO_GATE`, `STIMECMP_TM_NO_GATE`, `STIMECMP_NEVER_PENDING`, `STIMECMP_STUCK_PENDING`, `STIP_WRITABLE`). Semantics confirmed against `sstc.adoc`'s norms. **Case kept `pending`: the retirement-boundary proof is not written** (an `stimecmp` write that makes the interrupt pending). **V-085 not delivered**. | Write the retirement-boundary proof, then V-085 |
-| M51 | **Sscofpmf** | HPM overflow + interrupt/filtering (`mhpmevent`, `mcountovf`, `scountovf`) | **Impl., unverified** | `mhpmevent3..7` OF/MINH/SINH/UINH, sticky OF with set-never-clear precedence, a request only when OF was zero and never from a write, `mip`/`mie` bit 13, `scountovf` gated by `mcounteren`; case `sscofpmf.count_overflow` PASS from a deleted build directory (35 checks); five controls exit 1. **The case found a real bug**: `sie`/`sip`'s read views hid bit 13 while their write masks carried it, so LCOFIP was invisible in `sip` -- fixed and re-injected as a control. **Case kept `pending`: the retirement-boundary proof is not written** (an overflow). **V-085 not delivered**. | Write the retirement-boundary proof, then V-085 |
+| M50 | **Sstc** | supervisor/VS timer compare and enable/permission rules | **Impl., unverified** | Historical p1 ready-competitor boundary: 66 total checks and seven controls. Parent p3 H CSR case now PASS1812 cycles: henvcfg.STCE/vstimecmp bank/access hierarchy, modulo64 htimedelta comparison, unsigned/manual/automatic pending and write-edge arming; five different-binary exit1 controls. `results/reports/I-093-interrupt-boundaries.md` and `results/controls/hypervisor_vs_timer/summary.json`. Wide cutover isolates CSR heads, so obsolete dual-CSR controls are not re-pinned. | Core virtual-source retirement boundary plus same-build V-085 discovery/reference acceptance |
+| M51 | **Sscofpmf** | HPM overflow/interrupt/filtering and precise boundary | **Impl., unverified** | Parent p1 `sscofpmf.count_overflow` PASS: 42 behavioral/43 total checks; seven distinct controls exit 1. Posted-store overflow and a nonoverflow twin establish a real dual-retire opportunity; whole-boundary/imminent-half mutants release the younger member. OF/gate/read-view controls remain active. Report `results/reports/I-093-interrupt-boundaries.md`. This is not exhaustive guest filtering/discovery/profile evidence. | Guest/privilege filtering and same-build V-085 acceptance |
 | M52 | **Ssu64xl** | UXL reports 64-bit U-mode | **Impl., unverified** | XLEN=64 and `privilege_modes [M,S,U]` (`config/profiles/p1.json`); no UXL case | V-085 |
 
 ## 7. RVA23S64 — Sha (eight sub-items, each separately accepted)
 
-Plan text: *"Sha=H+Ssstateen+Shcounterenw+Shvstvala+Shtvala+Shvstvecd+Shvsatpa+Shgatpa；VS/VU/HS 下 guest two-stage fault、CSR WARL/权限、vsatp 与 satp 各模式匹配、hgatp SvNNx4 与 Bare 逐条测"*. Observation: *host Linux or host Sv39 does **not** prove Sha.* Owner I-093, verify V-085. **All eight are Not implemented** for the same recorded reason: `config/csr/hypervisor.json` declares `profiles:["p3"]`, `modes:[]` and `absent_csr_ranges` for the whole VS band (0x200–0x2FF) and H band (0x600–0x6FF), stating p3 *"does NOT claim the H extension or two-stage translation … defines no hypervisor or Virtual Supervisor CSR at all"*; ladder `Sha` impl I-093 / verify V-085 are not delivered; no registered case exists.
+Plan text: *"Sha=H+Ssstateen+Shcounterenw+Shvstvala+Shtvala+Shvstvecd+Shvsatpa+Shgatpa；VS/VU/HS 下 guest two-stage fault、CSR WARL/权限、vsatp 与 satp 各模式匹配、hgatp SvNNx4 与 Bare 逐条测"*. Observation: *host Linux or host Sv39 does **not** prove Sha.* Owner I-093, verify V-085. The earlier all-absent snapshot is superseded: `config/csr/hypervisor.json` now contains H CSR definitions and live virtualization/mode-parity state. The registered CSR, two-stage, SRET and V=1 translation candidates have recorded p3 results. All rows remain **Impl., unverified** at the complete-profile gate: I-093/V-085 are not delivered; remaining H instructions/source delivery, per-clause controls/discovery and same-build acceptance must be closed. InterruptVirtualisation owns the current interrupt candidate; its unfinished work is not inherited as PASS.
 
 | # | Clause | Requirement | Status | Evidence pointer | Next action |
 |---|---|---|---|---|---|
-| M53 | **H** | hypervisor extension: two-stage translation, `hstatus`/`hedeleg`/`hideleg`/`hgatp`/`hip`/`hvip`, HS-mode traps | **Not implemented** | `config/csr/hypervisor.json` (`modes:[]`, absent ranges 0x200–0x2FF, 0x600–0x6FF); ladder `Sha` I-093 undelivered | I-093: H + two-stage VM + guest CSR/trap; then V-085 |
-| M54 | **Ssstateen** | state-enable CSRs (`mstateen*`/`sstateen*`) WARL and masking | **Not implemented** | no `stateen` CSR anywhere; `config/csr/hypervisor.json`; ladder I-093 undelivered | I-093 + V-085 |
-| M55 | **Shcounterenw** | `hcounteren` WARL, nonzero bits writable / guest counter permission | **Not implemented** | no `hcounteren`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
-| M56 | **Shvstvala** | `vstval` written for guest address/fault | **Not implemented** | no `vstval`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
-| M57 | **Shtvala** | `htval` written for guest two-stage faults | **Not implemented** | no `htval`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
-| M58 | **Shvstvecd** | guest direct trap vector (`vstvec.MODE=0`) | **Not implemented** | no `vstvec`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
-| M59 | **Shvsatpa** | `vsatp` supports the same modes as `satp` | **Not implemented** | no `vsatp`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
-| M60 | **Shgatpa** | `hgatp` SvNNx4 for each supported mode **and** Bare | **Not implemented** | no `hgatp`; `config/csr/hypervisor.json`; no case | I-093 + V-085 |
+| M53 | **H** | full hypervisor instruction/CSR/translation/trap/interrupt environment | **Impl., unverified** | Parent H CSR/IRQ selector evidence includes aliases, htimedelta and H-coupled Sstc; the latest CSR consumer PASS1812 cycles with five timer controls. HFENCE/HLV/HLVX/HSV, VTVM/VTW/VTSR/HU/SPVP consumers and guest PBMT/CMO/masking controls remain incomplete. Core virtual-source retirement-boundary proof and complete discovery are open. `results/reports/I-093-interrupt-boundaries.md`. | Close missing H/coupled clauses; core boundary/discovery/reference and V-085; never infer complete H from selector/CSR tests |
+| M54 | **Ssstateen** | state-enable CSRs (`mstateen*`/`sstateen*`) WARL and masking | **Impl., unverified** | `config/csr/stateen.json`; `hypervisor.csr_block` candidate covers WARL/gating. I-093/V-085 remain undelivered. | Per-clause controls/discovery and same-build V-085 |
+| M55 | **Shcounterenw** | `hcounteren` WARL, nonzero bits writable / guest counter permission | **Impl., unverified** | Live `hcounteren` definition in `config/csr/hypervisor.json`; `hypervisor.csr_block` candidate. | Guest permission/writable-bit controls and V-085 |
+| M56 | **Shvstvala** | `vstval` written for guest address/fault | **Impl., unverified** | `hypervisor.csr_block` candidate records VS trap delivery and `vstval`; no complete-profile verdict. | Complete address/fault matrix and V-085 |
+| M57 | **Shtvala** | `htval` written for guest two-stage faults | **Impl., unverified** | `hypervisor.v1_translation` p3 result records load cause 21/`htval=0x10001400`, store cause 23, implicit VS-PTE `htval=0x10001800`; `results/unit/hypervisor.v1_translation.HTVAL_ZERO/result.json` records the corresponding named faulting-GPA mismatch. This is recorded candidate evidence, not a fresh run or full I-093/V-085 acceptance. | Same-build clause/discovery/control bundle and V-085 |
+| M58 | **Shvstvecd** | guest direct trap vector (`vstvec.MODE=0`) | **Impl., unverified** | Live `vstvec` definition; `hypervisor.csr_block` candidate covers direct-mode support. | Explicit direct-target/control/discovery evidence and V-085 |
+| M59 | **Shvsatpa** | `vsatp` supports the same modes as `satp` | **Impl., unverified** | Live Bare/Sv39 mode parity in `config/csr/hypervisor.json`; CSR-block and V=1 translation candidates. | Parity/WARL/translation controls and V-085 |
+| M60 | **Shgatpa** | `hgatp` SvNNx4 for each supported mode **and** Bare | **Impl., unverified** | Live Bare/Sv39x4 mode support; `hypervisor.csr_block` and `hypervisor.two_stage` p3 candidate records. | Mode parity, root alignment/GPA/fault controls, discovery and V-085 |
 
 ---
 

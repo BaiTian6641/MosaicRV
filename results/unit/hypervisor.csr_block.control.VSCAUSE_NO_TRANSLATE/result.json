@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.csr_block",
+  "verdict": "FAIL",
+  "detail": "contract violated: v-trap-vs-irq: vscause must hold the translated VSTI cause (interrupt bit | 5), not the virtual 6 (read 0x8000000000000006)",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 1,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T04:01:33Z",
+  "first_mismatch": "v-trap-vs-irq: vscause must hold the translated VSTI cause (interrupt bit | 5), not the virtual 6 (read 0x8000000000000006): expected contract holds, got contract violated",
+  "failed_checks": ["no contract violation in any phase"]
+}

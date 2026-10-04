@@ -5,7 +5,7 @@
 // macro per cycle, alternating cluster affinity) -> two issue queues with one
 // ALU and one branch resolver each, cluster 0's queue also routing to the
 // shared iterative MUL/DIV -> the writeback arbiter -> the ROB -> in-order
-// retire over two lanes. The wrapper `sim/tb/mosaic_core_tb.sv` flattens the
+// retire over generated-width lanes. The wrapper `sim/tb/mosaic_core_tb.sv` flattens the
 // core and adds a standalone `mosaic_redirect_arb` the driver also exercises.
 //
 // The case drives a program and proves four things, each of which fails by
@@ -361,7 +361,7 @@ Geometry ReadGeometry(Vmosaic_core_tb* dut) {
 // Two different layouts appear on this DUT's ports and confusing them reports
 // the wrong lane, which looks like a design decision rather than a bug:
 //
-//   * a 128-bit event payload (`ev_pc`, `ev_value`) is two 64-bit lanes, so
+//   * event payloads (`ev_pc`, `ev_value`) contain 64-bit lanes, so
 //     Verilator hands it over as a `VlWide` indexed in 32-bit words and lane i
 //     is words 2i and 2i+1;
 //   * the small per-lane fields (`ev_rd`, `ev_seq`, `ev_id`) are packed by
@@ -373,10 +373,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 }
 inline uint64_t PayloadLane(uint64_t value, uint32_t /*lane*/) { return value; }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // The instruction memory
@@ -704,8 +700,8 @@ class Harness {
     const uint32_t mask = static_cast<uint32_t>(dut_->ev_valid_o) & ret_mask_;
     // Lane 1 retiring without lane 0 is an out-of-order retire, by definition.
     if (g_.retire_width >= 2) {
-      Compare("retire lane 1 is never set without lane 0",
-              ((mask & 2u) == 0) || ((mask & 1u) != 0),
+      Compare("retirement valid lanes form a dense prefix",
+              (mask & (mask + 1u)) == 0,
               "ev_valid=" + std::to_string(mask));
     }
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
@@ -713,11 +709,11 @@ class Harness {
       Retire r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
-      r.seq = static_cast<uint32_t>(PackedLane(dut_->ev_seq_o, lane, g_.seq_w));
-      r.reg_we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
-      r.trap = PackedLane(dut_->ev_trap_o, lane, 1) != 0;
-      r.store = PackedLane(dut_->ev_store_o, lane, 1) != 0;
+      r.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      r.seq = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w));
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+      r.trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
+      r.store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
       r.cycle = cycles_;
       if (!retires_.empty()) {
         const uint32_t prev = retires_.back().seq;
@@ -1440,7 +1436,7 @@ int main(int argc, char** argv) {
                   "XLEN=" + std::to_string(g.xlen));
     harness.Check("there are exactly two clusters to be used", g.clusters == 2,
                   "MOSAIC_CLUSTERS=" + std::to_string(g.clusters));
-    harness.Check("the retire window is two lanes wide", g.retire_width >= 2,
+    harness.Check("the retire window has generated lanes", g.retire_width > 0,
                   "retire width=" + std::to_string(g.retire_width));
     harness.Check("the uop id is exactly {rob_index, rob_gen, uop_index}",
                   g.uop_id_w == g.rob_index_w + g.rob_gen_w + g.uop_index_w,

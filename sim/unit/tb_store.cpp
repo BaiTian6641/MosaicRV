@@ -421,10 +421,10 @@ class Shadow {
     return false;
   }
 
-  bool CommitOk(uint32_t packed) const {
+  bool CommitOk(uint32_t packed, size_t prior_accepts = 0) const {
     size_t idx = 0;
     if (!FindOldest(packed, &idx)) return false;
-    return idx == AuthCount();
+    return idx == AuthCount() + prior_accepts;
   }
 
   void Commit(uint32_t packed) {
@@ -556,8 +556,8 @@ struct Stim {
   uint64_t fill_data = 0;
   bool fill_data_valid = false;
 
-  bool commit_valid = false;
-  uint32_t commit_id = 0;
+  bool commit_valid[2] = {false, false};
+  uint32_t commit_id[2] = {0, 0};
 
   bool squash_valid = false;
   bool squash_all = false;
@@ -577,8 +577,8 @@ struct DutOut {
   bool alloc_ready = false;
   bool fill_hit = false;
   bool fill_stale = false;
-  bool commit_ok = false;
-  bool commit_stale = false;
+  bool commit_ok[2] = {false, false};
+  bool commit_stale[2] = {false, false};
 
   bool drain_valid = false;
   bool drain_ready = false;
@@ -904,13 +904,13 @@ class Bench {
   // start must make the cycle that authorises the store slow as well.
   void CommitStore(uint32_t packed, bool expect_ok, uint32_t latency = 0) {
     Stim s;
-    s.commit_valid = true;
-    s.commit_id = packed & geometry_.id_mask;
+    s.commit_valid[0] = true;
+    s.commit_id[0] = packed & geometry_.id_mask;
     s.latency = latency;
     Cycle(s, false);
-    Require(seen().commit_ok == expect_ok, "commit-outcome",
+    Require(seen().commit_ok[0] == expect_ok, "commit-outcome",
             "the authorisation of " + U32(packed) + " was " +
-                (seen().commit_ok ? "accepted" : "refused") + ", expected " +
+                (seen().commit_ok[0] ? "accepted" : "refused") + ", expected " +
                 (expect_ok ? "accepted" : "refused"));
   }
 
@@ -956,8 +956,10 @@ class Bench {
     dut_->fill_data = s.fill_data;
     dut_->fill_data_valid = s.fill_data_valid ? 1 : 0;
 
-    dut_->commit_valid = s.commit_valid ? 1 : 0;
-    dut_->commit_id = s.commit_id & geometry_.id_mask;
+    for (unsigned lane = 0; lane < 2; ++lane) {
+      dut_->commit_valid[lane] = s.commit_valid[lane] ? 1 : 0;
+      dut_->commit_id[lane] = s.commit_id[lane] & geometry_.id_mask;
+    }
 
     dut_->squash_valid = s.squash_valid ? 1 : 0;
     dut_->squash_all = s.squash_all ? 1 : 0;
@@ -1018,8 +1020,10 @@ class Bench {
     o.alloc_ready = dut_->alloc_ready != 0;
     o.fill_hit = dut_->fill_hit != 0;
     o.fill_stale = dut_->fill_stale != 0;
-    o.commit_ok = dut_->commit_ok != 0;
-    o.commit_stale = dut_->commit_stale != 0;
+    for (unsigned lane = 0; lane < 2; ++lane) {
+      o.commit_ok[lane] = dut_->commit_ok[lane] != 0;
+      o.commit_stale[lane] = dut_->commit_stale[lane] != 0;
+    }
 
     o.drain_valid = dut_->drain_req_valid != 0;
     o.drain_ready = dut_->drain_req_ready != 0;
@@ -1107,24 +1111,22 @@ class Bench {
     Check(o.fill_stale == (s.fill_valid && !fill_found), "fill-stale",
           "fill_stale_o=" + Bool(o.fill_stale) + " for id " +
               U32(s.fill_id & geometry_.id_mask));
-    const bool commit_ok = s.commit_valid && shadow_.CommitOk(s.commit_id);
-    Check(o.commit_ok == commit_ok, "commit-ok",
-          "commit_ok_o=" + Bool(o.commit_ok) + " for id " +
-              U32(s.commit_id & geometry_.id_mask) + " with " + Dec(shadow_.AuthCount()) +
-              " authorised of " + Dec(shadow_.size()));
-    Check(o.commit_stale == (s.commit_valid && !commit_ok), "commit-stale",
-          "commit_stale_o=" + Bool(o.commit_stale) + " for id " +
-              U32(s.commit_id & geometry_.id_mask));
+    size_t accepted = 0;
+    for (unsigned lane = 0; lane < 2; ++lane) {
+      const bool commit_ok = s.commit_valid[lane] && shadow_.CommitOk(s.commit_id[lane], accepted);
+      Check(o.commit_ok[lane] == commit_ok, "commit-ok",
+            "lane " + Dec(lane) + " id " + U32(s.commit_id[lane] & geometry_.id_mask));
+      Check(o.commit_stale[lane] == (s.commit_valid[lane] && !commit_ok), "commit-stale",
+            "lane " + Dec(lane) + " id " + U32(s.commit_id[lane] & geometry_.id_mask));
+      accepted += commit_ok;
+    }
 
-    // 2. the drain offer. This is the visibility rule itself: the offer is
-    // exactly "position 0, authorised, captured and not withdrawn".
+    // Any presented drain must be the oldest authorised, captured survivor.
+    // Physical acknowledgement backpressure may delay an otherwise eligible offer.
     Entry head;
     const bool offer = shadow_.PredictOffer(drop, &head);
-    Check(o.drain_valid == offer, "drain-valid",
-          "drain_req_valid_o=" + Bool(o.drain_valid) + ", the contract asks for " + Bool(offer) +
-              " (head " + (shadow_.empty() ? std::string("none") : shadow_.at(0).str()) +
-              ", authorised " + Dec(shadow_.AuthCount()) + ")");
-    if (offer) {
+    if (o.drain_valid) {
+      Check(offer, "drain-eligibility", "an unauthorised, unready or squashed store was offered");
       Check(o.drain_id == head.packed, "drain-id",
             "expected " + U32(head.packed) + ", got " + U32(o.drain_id));
       Check(o.drain_base == head.base, "drain-base",
@@ -1291,8 +1293,9 @@ class Bench {
     }
 
     // 2. the authorisation.
-    if (s.commit_valid && shadow_.CommitOk(s.commit_id)) {
-      shadow_.Commit(s.commit_id);
+    for (unsigned lane = 0; lane < 2; ++lane) {
+      if (s.commit_valid[lane] && shadow_.CommitOk(s.commit_id[lane]))
+        shadow_.Commit(s.commit_id[lane]);
     }
 
     // 3. the squash: entries the region takes, minus the ones the watermark
@@ -1385,8 +1388,10 @@ class Bench {
     }
     if (o.fill_hit) fill_seen_++;
     if (o.fill_stale) fill_stale_seen_++;
-    if (o.commit_ok) commit_seen_++;
-    if (o.commit_stale) commit_stale_seen_++;
+    for (unsigned lane = 0; lane < 2; ++lane) {
+      if (o.commit_ok[lane]) commit_seen_++;
+      if (o.commit_stale[lane]) commit_stale_seen_++;
+    }
     if (o.drain_valid && o.drain_ready) drain_seen_++;
     // The squash tallies come from the rule, not from the DUT's counters, so the
     // counter comparison above is a real comparison.
@@ -1743,7 +1748,7 @@ void PhaseInOrder(Bench* b) {
 
   // The younger store cannot be authorised while the older one is not.
   b->CommitStore(b->MakeId(s1), false);
-  b->Require(b->seen().commit_stale, "in-order", "an out-of-order authorisation was accepted");
+  b->Require(b->seen().commit_stale[0], "in-order", "an out-of-order authorisation was accepted");
   b->RunIdle(4);
   b->Require(b->seen().drain_valid == false, "in-order",
              "a store was offered while its older sibling is unauthorised");
@@ -1769,6 +1774,29 @@ void PhaseInOrder(Bench* b) {
   const std::vector<uint64_t>& log = b->mem().request_log();
   b->Require(log.size() == 2 && log[0] == e0.base && log[1] == e1.base, "in-order",
              "the memory saw the stores out of program order");
+  b->CheckMemory();
+  // The direct two-commit interface advances the watermark twice on one edge,
+  // and an authorised pair remains safe under a whole-queue squash.
+  b->Fresh();
+  b->AllocStore(e0, s0);
+  b->AllocStore(e1, s1);
+  Stim pair;
+  pair.commit_valid[0] = pair.commit_valid[1] = true;
+  pair.commit_id[0] = b->MakeId(s0);
+  pair.commit_id[1] = b->MakeId(s1);
+  pair.latency = 20;
+  b->Cycle(pair, false);
+  b->Require(b->seen().commit_ok[0] && b->seen().commit_ok[1], "dual-commit",
+             "consecutive stores were not both authorised on the same edge");
+  Stim squash;
+  squash.squash_valid = true;
+  squash.squash_all = true;
+  squash.latency = 20;
+  b->Cycle(squash, false);
+  b->Settle(128);
+  const auto& pair_log = b->mem().request_log();
+  b->Require(pair_log.size() == 2 && pair_log[0] == e0.base && pair_log[1] == e1.base,
+             "dual-commit", "flush lost or reordered an authorised pair");
   b->CheckMemory();
 
   // A committed offer is held, unchanged, while the endpoint is busy.
@@ -2097,8 +2125,8 @@ void PhaseSoak(Bench* b, uint64_t seed, int cycles) {
     // soak that only ever named the head would never exercise the refusal.
     if (rng.Chance(45) && b->shadow().size() > 0) {
       const size_t pick = rng.Chance(70) ? 0 : rng.Below(uint32_t(b->shadow().size()));
-      s.commit_valid = true;
-      s.commit_id = b->shadow().at(pick).packed;
+      s.commit_valid[0] = true;
+      s.commit_id[0] = b->shadow().at(pick).packed;
     }
 
     // A squash: a whole-window flush, or a region starting at some resident

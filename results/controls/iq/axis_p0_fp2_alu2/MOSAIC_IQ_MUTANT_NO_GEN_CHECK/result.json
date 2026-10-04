@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "iq.wakeup_insert_select",
+  "verdict": "FAIL",
+  "detail": "27619860 failed of 66136097 checks over 199999 cycles",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 66136097,
+  "failures": 27619860,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:31:11Z",
+  "first_mismatch": "",
+  "failed_checks": ["c0 lane 0: oldest-ready / held grant valid", "c1 lane 0: oldest-ready / held grant valid", "stale: the rejection is counted", "c0 lane 0: operands", "c0: o_wu_matched", "c0: o_wu_stale", "c0 slot 4: readiness", "c0 slot 4: held ownership bit", "c0 slot 4: source 1 readiness", "c0 slot 4: source 1 value", "c1 lane 0: operands", "c1: o_wu_matched", "c1: o_wu_stale", "c1 slot 4: readiness", "c1 slot 4: held ownership bit", "c1 slot 4: source 1 readiness", "c1 slot 4: source 1 value", "c0 lane 0: operands", "c0: o_wu_dup", "c0: o_wu_stale", "c0 slot 4: source 1 value", "c1 lane 0: operands", "c1: o_wu_dup", "c1: o_wu_stale", "c1 slot 4: source 1 value", "c0: o_wu_dup", "c0: o_wu_stale", "c0 slot 4: source 1 value", "c1: o_wu_dup", "c1: o_wu_stale", "c1 slot 4: source 1 value", "c0: o_wu_dup"]
+}

@@ -163,6 +163,9 @@ void QuietBlockingCaches(Vmosaic_cache_tb* dut) {
   // input low means that wire carries nothing.
   dut->lp_en_i = 0; dut->lp_flush_i = 0; dut->lp_inv_valid_i = 0;
   dut->lp_inv_pa_i = 0;
+  dut->lp_cancel_i = 0; dut->lp_cpu_req_pbmt_i = 0;
+  dut->lp_cpu_req_id_i = 0; dut->lp_cpu_req_epoch_i = 0;
+  dut->lp_cpu_rsp_ready_i = 1;
   dut->lp_cpu_req_valid_i = 0; dut->lp_cpu_req_we_i = 0;
   dut->lp_cpu_req_addr_i = 0; dut->lp_cpu_req_size_i = 0;
   dut->lp_cpu_req_wstrb_i = 0; dut->lp_cpu_req_wdata_i = 0;
@@ -549,6 +552,11 @@ class Harness {
     dut_->lp_flush_i         = lp_flush_m_ ? 1 : 0;
     dut_->lp_inv_valid_i     = lp_inv_valid_m_ ? 1 : 0;
     dut_->lp_inv_pa_i        = lp_inv_pa_m_;
+    dut_->lp_cancel_i = 0;
+    dut_->lp_cpu_req_pbmt_i = 0;
+    dut_->lp_cpu_req_id_i = 0;
+    dut_->lp_cpu_req_epoch_i = 0;
+    dut_->lp_cpu_rsp_ready_i = 1;
     dut_->lp_cpu_req_valid_i = lp_cpu_valid_m_ ? 1 : 0;
     dut_->lp_cpu_req_we_i    = lp_cpu_we_m_ ? 1 : 0;
     dut_->lp_cpu_req_addr_i  = lp_cpu_addr_m_;
@@ -2277,6 +2285,402 @@ void RunCancelKeepsOthers(MshrHarness* h, mosaic::Reporter* rep) {
   rep->Check(h->ExpEmpty(), "cancel-keeps-others: the survivor got a response for its own id");
 }
 
+// I-043 consumer proof for the tagged write-back cache path. The oracle owns
+// destination buffers and an ID-less byte memory; it never infers response
+// ownership from arrival order. Controls corrupt those buffers/side effects,
+// rather than merely comparing echoed request and response wires.
+class TaggedPathCampaign {
+ public:
+  TaggedPathCampaign(Vmosaic_cache_tb* dut, mosaic::ClockDriver* clk,
+                     mosaic::Reporter* rep, uint64_t max_cycles)
+      : d_(dut), clk_(clk), rep_(rep), max_cycles_(max_cycles) {}
+
+  std::string Run() {
+    QuietBlockingCaches(d_);
+    QuietMshr(d_);
+    d_->rst = 1;
+    for (int i = 0; i < 4; ++i) Edge();
+    d_->rst = 0;
+    d_->lp_en_i = 1;
+    Tick();
+
+    const uint64_t hot = kRam + 0x20;
+    Load(hot, 6, 2);
+    OutOfOrder(hot, kRam + 0x100, false);
+    OutOfOrder(hot, kRam + 0x180, true);
+    Coalesced(kRam + 0x240, false);
+    Coalesced(kRam + 0x2c0, true);
+    HeldAndMode(hot, kRam + 0x340);
+    KillReuse(kRam + 0x400, 0, 0);
+    KillReuse(kRam + 0x480, 0, 1);
+    FlushDrain(kRam + 0x500, hot);
+    Stores(hot, kRam + 0x600);
+    Serialized(kRam + 0x700, kDevice, false, 0);
+    Serialized(kRam + 0x780, kRam + 0x880, true, 0);
+    Serialized(kRam + 0x900, kRam + 0x980, false, 1);
+    CboDrain(kRam + 0xa00, kRam + 0xa40, kRam + 0xb00);
+    InvalidateDrain(hot, kRam + 0xc00, kRam + 0xc40);
+    DisabledMode(kRam + 0xd00);
+    Check(!pending_mem_ && active_.empty(), "all memory owners and consumer records drain");
+    return "tagged consumer buffers: out-of-order data/fault, coalesced waiters, held/mode, "
+           "killed-ID reuse, flush, ordered stores, device/AMO/PBMT, CBO/invalidate drain";
+  }
+
+ private:
+  static constexpr uint64_t kRam = 0x80001000ull;
+  static constexpr uint64_t kDevice = 0x100000ull;
+  static constexpr uint64_t kSentinel = 0xdecafbadbaadf00dull;
+  struct Destination {
+    uint64_t value = kSentinel;
+    uint64_t expected = 0;
+    bool fault = false;
+    bool expected_fault = false;
+    bool done = false;
+    bool check_data = true;
+    bool cancelled = false;
+    int epoch = 0;
+  };
+  struct Offered {
+    bool valid = false;
+    int id = 0;
+    int epoch = 0;
+    uint64_t expected = 0;
+    bool fault = false;
+    bool check_data = true;
+  } offered_;
+  struct Beat {
+    uint64_t data = 0;
+    bool fault = false;
+  } beat_;
+
+  void Check(bool ok, const std::string& text) {
+    rep_->Check(ok, "tagged-path: " + text);
+    if (!ok) throw Failure{"tagged-path: " + text};
+  }
+  uint8_t Byte(uint64_t a) const {
+    const auto it = memory_.find(a);
+    return it == memory_.end()
+      ? static_cast<uint8_t>((a * 131u) ^ (a >> 8) ^ (a >> 19) ^ 0x5a) : it->second;
+  }
+  uint64_t Word(uint64_t a) const {
+    uint64_t v = 0;
+    for (int b = 0; b < 8; ++b) v |= uint64_t(Byte(a + b)) << (8 * b);
+    return v;
+  }
+  void Write(uint64_t a, uint64_t v, uint8_t mask = 0xff) {
+    for (int b = 0; b < 8; ++b)
+      if ((mask >> b) & 1) memory_[a + b] = uint8_t(v >> (8 * b));
+  }
+  void Edge() {
+    d_->clk = 1; d_->eval(); clk_->Tick();
+    d_->clk = 0; d_->eval();
+  }
+  void Tick() {
+    Check(clk_->cycle() < max_cycles_, "campaign completes before max-cycles");
+    d_->lp_mem_req_ready_i = accept_memory_ && !pending_mem_;
+    d_->lp_mem_rsp_valid_i = pending_mem_ && deliver_memory_;
+    d_->lp_mem_rsp_rdata_i = beat_.data;
+    d_->lp_mem_rsp_fault_i = beat_.fault;
+    d_->eval();
+    accepted_ = d_->lp_cpu_req_valid_i && d_->lp_cpu_req_ready_o;
+    if (accepted_) {
+      Check(offered_.valid && (!active_.count(offered_.id) ||
+            destinations_[active_.at(offered_.id)].cancelled),
+            "accepted request has one live consumer owner");
+      Destination dest;
+      dest.expected = offered_.expected;
+      dest.expected_fault = offered_.fault;
+      dest.check_data = offered_.check_data;
+      dest.epoch = offered_.epoch;
+      destinations_.push_back(dest);
+      last_destination_ = destinations_.size() - 1;
+      active_[offered_.id] = last_destination_;
+    }
+    if (d_->lp_cpu_rsp_valid_o && d_->lp_cpu_rsp_ready_i) {
+      const auto it = active_.find(d_->lp_cpu_rsp_id_o);
+      Check(it != active_.end(), "response owns a live or explicitly killed consumer record");
+      Destination& dest = destinations_[it->second];
+      Check(!dest.done && dest.epoch == d_->lp_cpu_rsp_epoch_o,
+            "response targets its accepted consumer epoch");
+      if (!dest.cancelled) {
+        dest.value = d_->lp_cpu_rsp_rdata_o;
+        dest.fault = d_->lp_cpu_rsp_fault_o;
+        dest.done = true;
+        // Applying a wrong response has already changed consumer state here.
+        Check(dest.fault == dest.expected_fault &&
+              (!dest.check_data || dest.value == dest.expected),
+              "completed destination contains its own bytes and fault");
+        if (ordered_after_ == it->second)
+          Check(destinations_[ordered_before_].done, "younger store cannot complete before older store");
+      }
+      active_.erase(it);
+    }
+    if (pending_mem_ && deliver_memory_ && d_->lp_mem_rsp_ready_o) {
+      pending_mem_ = false;
+    }
+    if (d_->lp_mem_req_valid_o && d_->lp_mem_req_ready_i) {
+      Check(!pending_mem_, "external memory remains one-outstanding");
+      const uint64_t a = d_->lp_mem_req_addr_o;
+      beat_.data = Word(a);
+      beat_.fault = poison_.count(a & ~uint64_t(31)) != 0;
+      if (!d_->lp_mem_req_we_o) ++reads_[a & ~uint64_t(31)];
+      if (d_->lp_mem_req_amo_o) {
+        Write(a, beat_.data + d_->lp_mem_req_wdata_o);
+        ++atomic_effects_;
+      } else if (d_->lp_mem_req_we_o) {
+        Write(a, d_->lp_mem_req_wdata_o, d_->lp_mem_req_wstrb_o);
+        if (a == kDevice) ++device_effects_;
+      }
+      if (a == protected_address_)
+        Check(destinations_[protected_before_].done, "serialized memory side effect waits for consumer drain");
+      pending_mem_ = true;
+    }
+    Edge();
+  }
+  void Ticks(int n) { for (int i = 0; i < n; ++i) Tick(); }
+  void Offer(uint64_t address, int id, int epoch, bool we = false,
+             uint64_t data = 0, uint8_t mask = 0xff, bool amo = false,
+             int pbmt = 0, int size = 3) {
+    d_->lp_cpu_req_valid_i = 1;
+    d_->lp_cpu_req_we_i = we;
+    d_->lp_cpu_req_addr_i = address;
+    d_->lp_cpu_req_size_i = size;
+    d_->lp_cpu_req_wstrb_i = we ? mask : 0;
+    d_->lp_cpu_req_wdata_i = data;
+    d_->lp_cpu_req_amo_i = amo;
+    d_->lp_cpu_req_pbmt_i = pbmt;
+    d_->lp_cpu_req_id_i = id;
+    d_->lp_cpu_req_epoch_i = epoch;
+    offered_ = {true, id, epoch, Word(address),
+                !we && !amo && size < 4 && poison_.count(address & ~uint64_t(31)) != 0,
+                !we && size < 4};
+    if (offered_.fault) offered_.expected = 0;
+    if (size >= 4) offered_.check_data = false;
+  }
+  void Withdraw() {
+    d_->lp_cpu_req_valid_i = 0;
+    offered_.valid = false;
+  }
+  size_t Accept() {
+    for (int n = 0; n < 4000; ++n) {
+      Tick();
+      if (accepted_) {
+        Withdraw();
+        return last_destination_;
+      }
+    }
+    Check(false, "offered request eventually accepts");
+    return 0;
+  }
+  void Wait(size_t p) {
+    for (int n = 0; n < 4000 && !destinations_[p].done; ++n) Tick();
+    Check(destinations_[p].done, "consumer destination eventually completes");
+  }
+  size_t Load(uint64_t a, int id = 0, int epoch = 0) {
+    Offer(a, id, epoch);
+    const size_t p = Accept();
+    Wait(p);
+    return p;
+  }
+  void OutOfOrder(uint64_t hot, uint64_t cold, bool fault) {
+    if (fault) poison_.insert(cold & ~uint64_t(31));
+    accept_memory_ = false;
+    Offer(cold, 0, 1);
+    const size_t a = Accept();
+    Offer(hot, 1, 1);
+    const size_t b = Accept();
+    Wait(b);
+    Check(!destinations_[a].done && destinations_[b].done,
+          "younger hit fills its buffer while older miss is unresolved");
+    accept_memory_ = true;
+    Wait(a);
+    poison_.erase(cold & ~uint64_t(31));
+  }
+  void Coalesced(uint64_t line, bool fault) {
+    if (fault) poison_.insert(line);
+    accept_memory_ = false;
+    const unsigned before = reads_[line];
+    Offer(line, 2, 1); const size_t a = Accept();
+    Offer(line + 8, 3, 2); const size_t b = Accept();
+    accept_memory_ = true;
+    Wait(a); Wait(b);
+    Check(reads_[line] == before + (fault ? 1u : 4u),
+          "coalesced destinations share exactly one ID-less line refill");
+    poison_.erase(line);
+  }
+  void HeldAndMode(uint64_t hot, uint64_t cold) {
+    deliver_memory_ = false;
+    Offer(cold, 0, 0); const size_t a = Accept();
+    Offer(hot, 1, 3); const size_t b = Accept();
+    d_->lp_cpu_rsp_ready_i = 0;
+    for (int n = 0; n < 100 && !d_->lp_cpu_rsp_valid_o; ++n) Tick();
+    Check(d_->lp_cpu_rsp_valid_o, "younger hit becomes a held response");
+    const uint64_t held_data = d_->lp_cpu_rsp_rdata_o;
+    const unsigned held_id = d_->lp_cpu_rsp_id_o, held_epoch = d_->lp_cpu_rsp_epoch_o;
+    d_->lp_en_i = 0;  // Existing cached owners must not turn into bypass owners.
+    deliver_memory_ = true;
+    for (int n = 0; n < 40; ++n) {
+      Tick();
+      Check(d_->lp_cpu_rsp_valid_o && d_->lp_cpu_rsp_rdata_o == held_data &&
+            d_->lp_cpu_rsp_id_o == held_id && d_->lp_cpu_rsp_epoch_o == held_epoch,
+            "held response remains the same consumer while older miss completes and mode changes");
+    }
+    Check(!destinations_[a].done && !destinations_[b].done, "backpressure applies neither buffer early");
+    d_->lp_cpu_rsp_ready_i = 1;
+    Wait(b); Wait(a);
+    d_->lp_en_i = 1;
+  }
+  void Cancel(size_t p, int id) {
+    destinations_[p].cancelled = true;
+    Check(active_.count(id) && active_.at(id) == p, "cancel retains the old drain owner until absorption");
+  }
+  void KillReuse(uint64_t line, int old_epoch, int new_epoch) {
+    deliver_memory_ = false;
+    Offer(line, 0, old_epoch); const size_t old = Accept();
+    Ticks(8);
+    Cancel(old, 0);
+    d_->lp_cancel_i = 1; Tick(); d_->lp_cancel_i = 0;
+    Offer(line + 8, 0, new_epoch);
+    // In the early-free control the new waiter accepts before the old response
+    // and will consume the old word when epochs wrap/repeat. Shipping holds ID0.
+    bool early = false;
+    size_t next = 0;
+    for (int n = 0; n < 8 && !early; ++n) {
+      Tick();
+      if (accepted_) { early = true; next = last_destination_; Withdraw(); }
+    }
+    deliver_memory_ = true;
+    if (!early) next = Accept();
+    Wait(next);
+    Check(!destinations_[old].done && destinations_[old].value == kSentinel,
+          "killed destination remains untouched after actual old-response drain and ID reuse");
+  }
+  void FlushDrain(uint64_t cold, uint64_t hot) {
+    deliver_memory_ = false;
+    Offer(cold, 0, 0); const size_t a = Accept();
+    Offer(hot, 1, 0); const size_t b = Accept();
+    d_->lp_cpu_rsp_ready_i = 0;
+    Ticks(8);
+    Cancel(a, 0); Cancel(b, 1);
+    d_->lp_flush_i = 1;
+    Ticks(8);
+    Check(!d_->lp_flush_done_o, "flush cannot acknowledge an unabsorbed old refill");
+    deliver_memory_ = true;
+    d_->lp_cpu_rsp_ready_i = 1;
+    for (int n = 0; n < 4000 && !d_->lp_flush_done_o; ++n) Tick();
+    Check(d_->lp_flush_done_o && destinations_[a].value == kSentinel &&
+          destinations_[b].value == kSentinel, "flush drains old owners without applying their buffers");
+    d_->lp_flush_i = 0; d_->lp_cpu_rsp_ready_i = 1; Tick();
+    Load(hot, 0, 1);
+  }
+  void Stores(uint64_t hot, uint64_t cold) {
+    Load(hot);
+    const uint64_t old_hot = Word(hot), old_cold = Word(cold);
+    const uint64_t va = 0x8877665544332211ull, vb = 0xfedcba9876543210ull;
+    accept_memory_ = false;
+    Offer(cold, 0, 0, true, va, 0x0f); const size_t a = Accept();
+    Offer(hot, 1, 1, true, vb, 0xf0);
+    ordered_before_ = a;
+    ordered_after_ = destinations_.size();
+    bool early = false; size_t b = 0;
+    for (int n = 0; n < 12; ++n) {
+      Tick();
+      if (accepted_) { early = true; b = last_destination_; Withdraw(); }
+    }
+    accept_memory_ = true;
+    if (!early) b = Accept();
+    Wait(a); Wait(b);
+    ordered_after_ = size_t(-1);
+    Offer(cold, 2, 0); offered_.expected = (old_cold & 0xffffffff00000000ull) | (va & 0xffffffffull);
+    Wait(Accept());
+    Offer(hot, 3, 0); offered_.expected = (old_hot & 0xffffffffull) | (vb & 0xffffffff00000000ull);
+    Wait(Accept());
+    // Clean both dirty blocks to make the memory oracle authoritative again.
+    Offer(cold, 0, 0, false, 0, 0, false, 0, 5); Wait(Accept());
+    Offer(hot, 0, 0, false, 0, 0, false, 0, 5); Wait(Accept());
+    Check(Word(cold) == ((old_cold & 0xffffffff00000000ull) | (va & 0xffffffffull)) &&
+          Word(hot) == ((old_hot & 0xffffffffull) | (vb & 0xffffffff00000000ull)),
+          "ordered partial stores preserve untouched bytes through writeback");
+  }
+  void Serialized(uint64_t cold, uint64_t address, bool amo, int pbmt) {
+    accept_memory_ = false;
+    Offer(cold, 0, 0); const size_t a = Accept();
+    protected_before_ = a; protected_address_ = address;
+    const unsigned devices = device_effects_, atomics = atomic_effects_;
+    const uint64_t before = Word(address);
+    Offer(address, 1, 1, !amo, amo ? 7 : 0x0123456789abcdefull, 0xff, amo, pbmt);
+    accept_memory_ = true;
+    const size_t b = Accept();
+    Wait(a); Wait(b);
+    protected_address_ = uint64_t(-1);
+    if (amo)
+      Check(atomic_effects_ == atomics + 1 && Word(address) == before + 7,
+            "atomic bypass applies exactly one indivisible memory update");
+    else if (address == kDevice)
+      Check(device_effects_ == devices + 1 && Word(address) == 0x0123456789abcdefull,
+            "device store applies exactly one side effect after ordinary drain");
+    else
+      Check(Word(address) == 0x0123456789abcdefull, "PBMT bypass remains a serialized byte-memory access");
+  }
+  void CboDrain(uint64_t aa, uint64_t bb, uint64_t zero) {
+    deliver_memory_ = false;
+    Offer(aa, 0, 0); const size_t a = Accept();
+    Offer(bb, 1, 0); const size_t b = Accept();
+    d_->lp_cpu_rsp_ready_i = 0;
+    protected_before_ = b; protected_address_ = zero;
+    Offer(zero, 2, 1, false, 0, 0, false, 0, 7);
+    Ticks(12);
+    deliver_memory_ = true; d_->lp_cpu_rsp_ready_i = 1;
+    const size_t cbo = Accept();
+    Wait(a); Wait(b); Wait(cbo);
+    protected_address_ = uint64_t(-1);
+    for (int n = 0; n < 32; ++n) Check(Byte(zero + n) == 0, "CBO completion includes every zero-write beat");
+    Load(zero, 3, 2);
+  }
+  void InvalidateDrain(uint64_t target, uint64_t aa, uint64_t bb) {
+    Offer(target, 0, 0, true, 0xa5a55a5af0f00f0full); Wait(Accept());
+    deliver_memory_ = false;
+    Offer(aa, 0, 0); const size_t a = Accept();
+    Offer(bb, 1, 0); const size_t b = Accept();
+    d_->lp_inv_pa_i = target; d_->lp_inv_valid_i = 1; Tick(); d_->lp_inv_valid_i = 0;
+    deliver_memory_ = true;
+    Wait(a); Wait(b);
+    // A new request is held until invalidate/writeback drains, then must refill
+    // from memory rather than retain the old dirty cache copy.
+    Offer(target, 2, 0);
+    offered_.expected = 0xa5a55a5af0f00f0full;
+    Wait(Accept());
+    Check(Word(target) == 0xa5a55a5af0f00f0full, "invalidate retains dirty bytes after all live owners drain");
+    Write(target, 0x1020304050607080ull);
+    d_->lp_inv_valid_i = 1; Tick(); d_->lp_inv_valid_i = 0;
+    Load(target, 3, 0);
+  }
+  void DisabledMode(uint64_t a) {
+    d_->lp_en_i = 0;
+    deliver_memory_ = false;
+    Offer(a, 4, 3); const size_t p = Accept();
+    d_->lp_en_i = 1;
+    deliver_memory_ = true;
+    Wait(p);
+    Check(destinations_[p].value == Word(a), "disabled-mode owner completes unchanged after enabling cache");
+  }
+
+  Vmosaic_cache_tb* d_;
+  mosaic::ClockDriver* clk_;
+  mosaic::Reporter* rep_;
+  uint64_t max_cycles_;
+  std::map<uint64_t, uint8_t> memory_;
+  std::map<uint64_t, unsigned> reads_;
+  std::set<uint64_t> poison_;
+  std::vector<Destination> destinations_;
+  std::map<int, size_t> active_;
+  bool pending_mem_ = false, accept_memory_ = true, deliver_memory_ = true, accepted_ = false;
+  size_t last_destination_ = 0;
+  size_t ordered_before_ = 0, ordered_after_ = size_t(-1), protected_before_ = 0;
+  uint64_t protected_address_ = uint64_t(-1);
+  unsigned device_effects_ = 0, atomic_effects_ = 0;
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2298,13 +2702,17 @@ int main(int argc, char** argv) {
   const bool mshr_case = options.case_id == "cache.mshr_nonblocking";
   const bool cache_case = options.case_id == "cache.refill_evict_fault";
   const bool coalescer_case = options.case_id == "cache.coalescer_boundaries";
-  if (!mshr_case && !cache_case && !coalescer_case) {
+  const bool tagged_case = options.case_id == "cache.tagged_ownership";
+  if (!mshr_case && !cache_case && !coalescer_case && !tagged_case) {
     std::fprintf(stderr, "unknown case %s\n", options.case_id.c_str());
     return mosaic::kExitUsage;
   }
 
   try {
-    if (mshr_case) {
+    if (tagged_case) {
+      TaggedPathCampaign campaign(&dut, &clk, &reporter, options.max_cycles);
+      detail = campaign.Run();
+    } else if (mshr_case) {
       MshrHarness harness(&dut, &clk, &reporter, options.max_cycles);
       MshrCampaign campaign(&harness, &reporter);
       detail = campaign.Run();

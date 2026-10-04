@@ -395,7 +395,6 @@ module mosaic_multihart #(
       .o_mem_lq_alloc       (),
       .o_mem_lq_issue       (),
       .o_mem_lq_done        (),
-      .o_mem_lq_replay      (),
       .o_mem_lq_blocked     (),
       .o_mem_lq_fwd_bytes   (),
       .o_mem_lq_mem_bytes   (),
@@ -404,7 +403,6 @@ module mosaic_multihart #(
       .o_mem_lq_occupied    (),
       .o_mem_sq_alloc       (),
       .o_mem_sq_commit      (),
-      .o_mem_sq_commit2     (),
       .o_mem_sq_commit_stale(),
       .o_mem_sq_drain       (),
       .o_mem_sq_squash      (),
@@ -425,22 +423,23 @@ module mosaic_multihart #(
       .o_mem_dmem_dev       (),
       .o_mem_dmem_id        (h0_dmem_id),
       .o_dbg_mmio           (),
-      // The per-core measurement counters (front-end width, queue occupancy and
-      // the redirect/pair counters added for the two-wide allocation study) are
+      // The per-core measurement counters (allocation group width, queue
+      // occupancy and redirects) are
       // tapped by the single-core testbench. This wrapper is a two-hart container
       // and does not surface them, so they are named-and-unconnected here rather
       // than left missing -- an unnamed pin is a lint failure, and a lint failure
       // that is "just the wrapper" is how a real port mistake gets ignored.
-      .o_dbg_alloc2_ctr     (),
+      .o_dbg_alloc_lane_ctr (),
+      .o_dbg_group_ctr      (),
+      .o_dbg_insert_group_ctr (),
       .o_dbg_barrier_ctr    (),
       .o_dbg_disp_occ_sum   (),
       .o_dbg_fetch_req_ctr  (),
       .o_dbg_fetch_rsp_ctr  (),
       .o_dbg_iq_occ_sum     (),
       .o_dbg_iqueue_occ_sum (),
-      .o_dbg_l1_elig_ctr    (),
-      .o_dbg_pair_ctr       (),
-      .o_dbg_pair_offer_ctr (),
+      .o_dbg_prefix_eligible_ctr (),
+      .o_dbg_group_offer_ctr (),
       .o_dbg_recover_ctr    (),
       .o_commit_ctr         (h0_commit_ctr),
       .o_unsupported_ctr    (),
@@ -636,8 +635,7 @@ module mosaic_multihart #(
       .o_dbg_head_complete  (),
       .o_dbg_head_index     (),
       .o_dbg_head_pc        (),
-      .o_dbg_desc_rd0       (),
-      .o_dbg_desc_rd1       (),
+      .o_dbg_desc_rd        (),
       .o_dbg_alloc_ctr      (),
       .o_dbg_ins_ctr        (),
       .o_dbg_spec_map       (),
@@ -755,7 +753,6 @@ module mosaic_multihart #(
       .o_mem_lq_alloc       (),
       .o_mem_lq_issue       (),
       .o_mem_lq_done        (),
-      .o_mem_lq_replay      (),
       .o_mem_lq_blocked     (),
       .o_mem_lq_fwd_bytes   (),
       .o_mem_lq_mem_bytes   (),
@@ -764,7 +761,6 @@ module mosaic_multihart #(
       .o_mem_lq_occupied    (),
       .o_mem_sq_alloc       (),
       .o_mem_sq_commit      (),
-      .o_mem_sq_commit2     (),
       .o_mem_sq_commit_stale(),
       .o_mem_sq_drain       (),
       .o_mem_sq_squash      (),
@@ -785,22 +781,23 @@ module mosaic_multihart #(
       .o_mem_dmem_dev       (),
       .o_mem_dmem_id        (h1_dmem_id),
       .o_dbg_mmio           (),
-      // The per-core measurement counters (front-end width, queue occupancy and
-      // the redirect/pair counters added for the two-wide allocation study) are
+      // The per-core measurement counters (allocation group width, queue
+      // occupancy and redirects) are
       // tapped by the single-core testbench. This wrapper is a two-hart container
       // and does not surface them, so they are named-and-unconnected here rather
       // than left missing -- an unnamed pin is a lint failure, and a lint failure
       // that is "just the wrapper" is how a real port mistake gets ignored.
-      .o_dbg_alloc2_ctr     (),
+      .o_dbg_alloc_lane_ctr (),
+      .o_dbg_group_ctr      (),
+      .o_dbg_insert_group_ctr (),
       .o_dbg_barrier_ctr    (),
       .o_dbg_disp_occ_sum   (),
       .o_dbg_fetch_req_ctr  (),
       .o_dbg_fetch_rsp_ctr  (),
       .o_dbg_iq_occ_sum     (),
       .o_dbg_iqueue_occ_sum (),
-      .o_dbg_l1_elig_ctr    (),
-      .o_dbg_pair_ctr       (),
-      .o_dbg_pair_offer_ctr (),
+      .o_dbg_prefix_eligible_ctr (),
+      .o_dbg_group_offer_ctr (),
       .o_dbg_recover_ctr    (),
       .o_commit_ctr         (h1_commit_ctr),
       .o_unsupported_ctr    (),
@@ -996,8 +993,7 @@ module mosaic_multihart #(
       .o_dbg_head_complete  (),
       .o_dbg_head_index     (),
       .o_dbg_head_pc        (),
-      .o_dbg_desc_rd0       (),
-      .o_dbg_desc_rd1       (),
+      .o_dbg_desc_rd        (),
       .o_dbg_alloc_ctr      (),
       .o_dbg_ins_ctr        (),
       .o_dbg_spec_map       (),

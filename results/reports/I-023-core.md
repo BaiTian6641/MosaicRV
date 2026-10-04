@@ -446,3 +446,18 @@ case proves, and is named so the green line is not read as more than it is.
   committed map* is keyed on, deliberately not the event identity the retire
   lane's own case documents).
 * **Timing, area and synthesis.** No claim.
+
+## 2026-10-04 — configured physical ALUs and multi-grant consumers
+
+`fabric.alu_per_cluster` now controls real independent datapaths and pending
+result slots, not only bookkeeping. IQ lanes select unique ready uops; extra
+lanes are ALU-only; stalled and purged completions retain precise identities.
+The new cluster consumer requires simultaneous physical execution, lossless
+distinct results, dependency wakeup, held WB and post-purge reuse.
+
+Parent acceptance includes six FP/ALU sizing variations, actual core-memory
+reference/signature checks, two biting ALU controls, full-depth 4/4 purge and
+16 physical ALUs at IQ depth16/64. Fixture insertion and purge deadlines are
+capacity-derived rather than the old fixed assumptions. All default p0..p3
+cluster cases PASS. The bounded acceptance and remaining topology/width gates
+are in [S-3 real execution counts](S-3-real-execution-counts.md).

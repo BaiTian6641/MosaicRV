@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "cluster.alu_parallel_completion",
+  "verdict": "FAIL",
+  "detail": "4 cycles; configured ALUs=4; accepted physical execution and WB consumer checks",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 1,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-03T23:17:31Z",
+  "first_mismatch": "",
+  "failed_checks": ["cluster: configured consumer scenarios cover one and two physical ALUs"]
+}

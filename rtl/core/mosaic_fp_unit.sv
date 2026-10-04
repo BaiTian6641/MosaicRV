@@ -21,6 +21,11 @@
 //     physical register file, the wakeup network and the ROB exactly as an ALU
 //     or MUL/DIV result does -- and it carries the operation's `fflags` beside
 //     the completion for the core to record against the ROB entry.
+//   * it instantiates MOSAIC_FP_UNITS independent `mosaic_fpu` engines per
+//     mosaic_core instance, with one destination owner per engine. The existing
+//     single request/WB interfaces use fair arbitration; a stalled WB winner
+//     remains selected until consumption or flush. This is an execution-count
+//     knob, not an increase in request or writeback port width.
 //
 // ------------------------------------------------- why the flags ride beside
 //
@@ -229,116 +234,206 @@ module mosaic_fp_unit #(
   logic        flush_eff;
   assign flush_eff = flush_i && FPU_FLUSH_ENABLE;
 
-  logic        fpu_req_ready;
-  logic        fpu_res_valid;
-  logic        fpu_res_ready;
-  logic [63:0] fpu_res_data;
-  logic [4:0]  fpu_res_fflags;
-  logic [FPU_IDX_W-1:0]  fpu_res_idx;
-  logic [FPU_RGEN_W-1:0] fpu_res_gen;
-  logic [FPU_UOP_W-1:0]  fpu_res_uop;
+  // Each generated engine owns one operation from acceptance through writeback.
+  // A single request port limits admission to one per cycle, not execution to
+  // one in flight. Likewise the single WB port serializes completed operations
+  // without imposing completion order on independent requests.
+  localparam int unsigned FP_ENGINES = mosaic_cfg_pkg::MOSAIC_FP_UNITS;
+  localparam int unsigned ENGINE_W = (FP_ENGINES > 1) ? $clog2(FP_ENGINES) : 1;
 
-  assign fpu_res_ready = wb_ready;
+  typedef struct packed {
+    logic [FPU_TAG_W-1:0]      tag;
+    logic [FPU_IGEN_W-1:0]     gen;
+    logic                     fp;
+    logic                     fmt;
+    logic                     half_fmt;
+    logic                     x0;
+  } destination_t;
 
+  destination_t dst_q [FP_ENGINES];
+  logic [FP_ENGINES-1:0] dst_valid_q;
+  logic [FP_ENGINES-1:0] fpu_req_ready, fpu_res_valid, fpu_res_ready;
+  logic [FP_ENGINES-1:0] fpu_req_valid, fpu_busy;
+  logic [63:0] fpu_res_data [FP_ENGINES];
+  logic [4:0] fpu_res_fflags [FP_ENGINES];
+  logic [FPU_IDX_W-1:0] fpu_res_idx [FP_ENGINES];
+  logic [FPU_RGEN_W-1:0] fpu_res_gen [FP_ENGINES];
+  logic [FPU_UOP_W-1:0] fpu_res_uop [FP_ENGINES];
+
+  logic [ENGINE_W-1:0] req_rr_q, res_rr_q;
+  logic [ENGINE_W-1:0] req_sel, res_sel, res_hold_q;
+  logic req_sel_valid, res_sel_valid, res_hold_valid_q;
+  logic req_fire, wb_fire;
+
+  function automatic logic [ENGINE_W-1:0] next_engine(
+      input logic [ENGINE_W-1:0] engine);
+    next_engine = (engine == ENGINE_W'(FP_ENGINES - 1)) ?
+                  '0 : engine + ENGINE_W'(1);
+  endfunction
+
+  // Deterministic round-robin admission advances only on a real acceptance.
+  // The destination slot remains owned until WB consumes the engine's result.
+  always_comb begin
+    req_sel = '0;
+    req_sel_valid = 1'b0;
+    for (int unsigned offset = 0; offset < FP_ENGINES; offset++) begin
+      int unsigned candidate;
+      candidate = int'(req_rr_q) + offset;
+      if (candidate >= FP_ENGINES) candidate = candidate - FP_ENGINES;
+`ifdef MOSAIC_CORE_MUTANT_FP_EXTRA_ENGINE_DISABLED
+      // Real resource control: only engine 0 can receive requests. No counter
+      // is altered; a second independent operation must wait for engine 0.
+      if (!req_sel_valid && (candidate == 0) &&
+          fpu_req_ready[candidate] && !dst_valid_q[candidate]) begin
+`else
+      if (!req_sel_valid && fpu_req_ready[candidate] &&
+          !dst_valid_q[candidate]) begin
+`endif
+        req_sel = ENGINE_W'(candidate);
+        req_sel_valid = 1'b1;
+      end
+    end
+  end
+  // Ready is state-only. Keep valid routing out of that combinational cone:
+  // cluster valid is a consumed IQ grant and therefore depends on this ready.
+  assign req_ready = req_sel_valid && !rst && !flush_eff;
+  always_comb begin
+    fpu_req_valid = '0;
+    if (req_valid && req_ready) fpu_req_valid[req_sel] = 1'b1;
+  end
+
+  // A presented but stalled result locks its winner. Without this lock a new
+  // completion earlier in the rotating order could replace the WB payload
+  // while valid remains high. Every engine holds its own data/flags/identity.
+  always_comb begin
+    int unsigned candidate;
+    candidate = 0;
+    res_sel = res_hold_q;
+    res_sel_valid = 1'b0;
+    if (res_hold_valid_q) begin
+      res_sel_valid = fpu_res_valid[res_hold_q] && dst_valid_q[res_hold_q];
+    end else begin
+      res_sel = '0;
+      for (int unsigned offset = 0; offset < FP_ENGINES; offset++) begin
+        candidate = int'(res_rr_q) + offset;
+        if (candidate >= FP_ENGINES) candidate = candidate - FP_ENGINES;
+        if (!res_sel_valid && fpu_res_valid[candidate] &&
+            dst_valid_q[candidate]) begin
+          res_sel = ENGINE_W'(candidate);
+          res_sel_valid = 1'b1;
+        end
+      end
+    end
+  end
+  assign wb_valid = res_sel_valid && !rst && !flush_eff;
+  always_comb begin
+    fpu_res_ready = '0;
+    if (wb_valid && wb_ready) fpu_res_ready[res_sel] = 1'b1;
+  end
+
+  assign req_fire = req_valid && req_ready;
+  assign wb_fire = wb_valid && wb_ready;
+  assign o_busy = |fpu_busy;
+
+  generate
+    for (genvar engine = 0; engine < FP_ENGINES; engine++) begin : g_fpu
 /* verilator lint_off PINCONNECTEMPTY */
-  mosaic_fpu u_fpu (
-      .clk_i           (clk),
-      .rst_i           (rst),
-      .req_valid_i     (req_valid),
-      .req_ready_o     (fpu_req_ready),
-      .req_op_i        (req_op),
-      .req_fmt_i       (req_fmt),
-      .req_rm_i        (rm_eff),
-      .req_iw_i        (req_iw),
-      .req_is_i        (req_is),
-      .req_a_i         (a_eff),
-      .req_b_i         (b_eff),
-      .req_rob_index_i (req_rob_index),
-      .req_rob_gen_i   (req_rob_gen),
-      .req_uop_index_i (req_uop_index),
-      .flush_i         (flush_eff),
-      .res_valid_o     (fpu_res_valid),
-      .res_ready_i     (fpu_res_ready),
-      .res_data_o      (fpu_res_data),
-      .res_fflags_o    (fpu_res_fflags),
-      .res_rob_index_o (fpu_res_idx),
-      .res_rob_gen_o   (fpu_res_gen),
-      .res_uop_index_o (fpu_res_uop),
-      .o_busy          (o_busy),
-      .o_latency_o     (),
-      .o_iter          (),
-      .o_accepted_ctr  (),
-      .o_completed_ctr (),
-      .o_cancelled_ctr (),
-      .o_killed_res_ctr()
-  );
+      mosaic_fpu u_fpu (
+          .clk_i           (clk),
+          .rst_i           (rst),
+          .req_valid_i     (fpu_req_valid[engine]),
+          .req_ready_o     (fpu_req_ready[engine]),
+          .req_op_i        (req_op),
+          .req_fmt_i       (req_fmt),
+          .req_rm_i        (rm_eff),
+          .req_iw_i        (req_iw),
+          .req_is_i        (req_is),
+          .req_a_i         (a_eff),
+          .req_b_i         (b_eff),
+          .req_rob_index_i (req_rob_index),
+          .req_rob_gen_i   (req_rob_gen),
+          .req_uop_index_i (req_uop_index),
+          .flush_i         (flush_eff),
+          .res_valid_o     (fpu_res_valid[engine]),
+          .res_ready_i     (fpu_res_ready[engine]),
+          .res_data_o      (fpu_res_data[engine]),
+          .res_fflags_o    (fpu_res_fflags[engine]),
+          .res_rob_index_o (fpu_res_idx[engine]),
+          .res_rob_gen_o   (fpu_res_gen[engine]),
+          .res_uop_index_o (fpu_res_uop[engine]),
+          .o_busy          (fpu_busy[engine]),
+          .o_latency_o     (),
+          .o_iter          (),
+          .o_accepted_ctr  (),
+          .o_completed_ctr (),
+          .o_cancelled_ctr (),
+          .o_killed_res_ctr()
+      );
 /* verilator lint_on PINCONNECTEMPTY */
 
-  // The grant is consumed exactly when the datapath accepts it. A grant the
-  // datapath did not accept is not a grant: the issue queue holds the entry and
-  // offers it again.
-  assign req_ready = fpu_req_ready;
-
-  // ------------------------------------------------- destination identity
-  // One operation in flight, so one latched destination identity, taken in the
-  // accept cycle and held until the completion is handed over. It is what lets
-  // the writeback path deliver the result to the rename-allocated tag.
-  logic                 dst_valid_q;
-  logic [FPU_TAG_W-1:0] dst_tag_q;
-  logic [FPU_IGEN_W-1:0] dst_gen_q;
-  logic                 dst_fp_q;
-  logic                 dst_fmt_q;
-  logic                 dst_half_q;
-  logic                 dst_x0_q;
+      always_ff @(posedge clk) begin
+        if (rst || flush_eff) begin
+          dst_q[engine] <= '0;
+          dst_valid_q[engine] <= 1'b0;
+        end else if (fpu_req_valid[engine] && fpu_req_ready[engine]) begin
+          dst_valid_q[engine]    <= 1'b1;
+          dst_q[engine].tag      <= req_dst_tag;
+          dst_q[engine].gen      <= req_dst_gen;
+          dst_q[engine].fp       <= req_dst_fp;
+          dst_q[engine].fmt      <= req_fmt;
+          dst_q[engine].half_fmt <= op_half_dst(req_op);
+          // Tag 0 names no physical destination, but still owes the ROB a WB.
+          dst_q[engine].x0       <= (req_dst_tag == {FPU_TAG_W{1'b0}});
+        end else if (fpu_res_valid[engine] && fpu_res_ready[engine]) begin
+          dst_valid_q[engine] <= 1'b0;
+        end
+      end
+    end
+  endgenerate
 
   always_ff @(posedge clk) begin
-    if (rst) begin
-      dst_valid_q <= 1'b0;
-      dst_tag_q   <= {FPU_TAG_W{1'b0}};
-      dst_gen_q   <= {FPU_IGEN_W{1'b0}};
-      dst_fp_q    <= 1'b0;
-      dst_fmt_q   <= 1'b0;
-      dst_half_q  <= 1'b0;
-      dst_x0_q    <= 1'b1;
-    end else if (req_valid && req_ready) begin
-      dst_valid_q <= 1'b1;
-      dst_tag_q   <= req_dst_tag;
-      dst_gen_q   <= req_dst_gen;
-      dst_fp_q    <= req_dst_fp;
-      dst_fmt_q   <= req_fmt;
-      dst_half_q  <= op_half_dst(req_op);
-      // Tag 0 is the "no destination" encoding rename uses for x0 and for an
-      // integer-destination instruction whose rd is x0; it names no physical
-      // register.
-      dst_x0_q    <= (req_dst_tag == {FPU_TAG_W{1'b0}});
-    end else if (flush_eff) begin
-      dst_valid_q <= 1'b0;
+    if (rst || flush_eff) begin
+      req_rr_q         <= '0;
+      res_rr_q         <= '0;
+      res_hold_q       <= '0;
+      res_hold_valid_q <= 1'b0;
+    end else begin
+      if (req_fire) req_rr_q <= next_engine(req_sel);
+      if (wb_fire) begin
+        res_rr_q         <= next_engine(res_sel);
+        res_hold_valid_q <= 1'b0;
+      end else if (wb_valid) begin
+        res_hold_q       <= res_sel;
+        res_hold_valid_q <= 1'b1;
+      end
     end
   end
 
-  // -------------------------------------------------------- the completion
-  // Formed combinationally from the datapath's response and the latched
-  // destination. `value_valid` is low for a destination-less operation, which
-  // still owes the ROB an answer.
+  // All completion fields come from the same winning engine. Flags remain
+  // speculative sideband; the core alone makes them architectural at retire.
+  destination_t wb_dst;
   always_comb begin
+`ifdef MOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY
+    // Real arbitration defect: a nonzero engine's result carries engine 0's
+    // destination/format record instead of the record belonging to its winner.
+    wb_dst = dst_q[0];
+`else
+    wb_dst = dst_q[res_sel];
+`endif
+    wb_ev = '0;
     wb_ev.id.hart      = FPU_HART_W'(HART_ID);
-    wb_ev.id.rob_index = fpu_res_idx;
-    wb_ev.id.rob_gen   = fpu_res_gen;
-    wb_ev.id.uop_index = fpu_res_uop;
-    wb_ev.dst.tag      = dst_tag_q;
-    wb_ev.dst.gen      = {{(FPU_PGEN_W - FPU_IGEN_W){1'b0}}, dst_gen_q};
-    wb_ev.dst.x0       = dst_x0_q;
-    wb_ev.value_valid  = !dst_x0_q;
-    wb_ev.value        = box(fpu_res_data, dst_fp_q, dst_fmt_q, dst_half_q);
-    wb_ev.exc.valid    = 1'b0;
-    wb_ev.exc.cause    = {FPU_XLEN{1'b0}};
-    wb_ev.exc.tval     = {FPU_XLEN{1'b0}};
-    wb_ev.is_store     = 1'b0;
-    wb_ev.is_load      = 1'b0;
+    wb_ev.id.rob_index = fpu_res_idx[res_sel];
+    wb_ev.id.rob_gen   = fpu_res_gen[res_sel];
+    wb_ev.id.uop_index = fpu_res_uop[res_sel];
+    wb_ev.dst.tag      = wb_dst.tag;
+    wb_ev.dst.gen      = {{(FPU_PGEN_W - FPU_IGEN_W){1'b0}}, wb_dst.gen};
+    wb_ev.dst.x0       = wb_dst.x0;
+    wb_ev.value_valid  = !wb_dst.x0;
+    wb_ev.value        = box(fpu_res_data[res_sel], wb_dst.fp,
+                            wb_dst.fmt, wb_dst.half_fmt);
+    wb_fflags         = fpu_res_fflags[res_sel];
   end
 
-  assign wb_valid      = fpu_res_valid && dst_valid_q;
-  assign wb_fflags     = fpu_res_fflags;
   assign wb_modifies_fs = 1'b1;
 
   // ---------------------------------------------------------------- evidence
@@ -349,18 +444,7 @@ module mosaic_fp_unit #(
       o_flags_ctr  <= 32'd0;
     end else begin
       if (req_valid && req_ready) begin
-`ifdef MOSAIC_CORE_MUTANT_FP_SECOND_UNIT
-        // MUTANT (control for CASE=fp.precise_flags_and_boxing): the unit's
-        // issue evidence advances by two per accepted macro, so the machine
-        // claims the issue bandwidth of two FP units while the datapath accepts
-        // one. The case's one-unit phase requires the evidence to move by at
-        // most one per cycle, so a claim of two is caught as the fabrication it
-        // is -- the same lie as a geometry that declares `fp_units: 2` over a
-        // single instantiated unit.
-        o_issue_ctr <= o_issue_ctr + 32'd2;
-`else
         o_issue_ctr <= o_issue_ctr + 32'd1;
-`endif
       end
       if (wb_valid && wb_ready) begin
         o_commit_ctr <= o_commit_ctr + 32'd1;

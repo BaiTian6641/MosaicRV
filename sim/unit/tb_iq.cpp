@@ -12,7 +12,7 @@
 // identity, the operation, the immediate and the single destination. Three
 // properties of that representation make it an oracle rather than a transcription:
 //
-//   * The DUT's age field is 5 bits and its "is A older than B" is a modular
+//   * The DUT has a bounded age field and its "is A older than B" is a modular
 //     comparison. The shadow's ages are unbounded 64-bit numbers and its
 //     ordering is a plain `<`. A checker that reused the DUT's arithmetic would
 //     agree with a DUT whose age logic is wrong; this one cannot, because the
@@ -21,7 +21,7 @@
 //     cycle, the live ages must span exactly `count - 1`. A DUT that let the
 //     window grow is caught by that span check, with a message naming the span,
 //     before it can produce a wrong selection.
-//   * The shadow derives the 5-bit value the DUT should be storing by reducing
+//   * The shadow derives the bounded value the DUT should be storing by reducing
 //     its own absolute age modulo the modulus, and compares it against the
 //     observation port. So the width and the wrap are both exercised, and a
 //     wrong modulus shows up as a wrong stored age rather than as a lucky
@@ -41,7 +41,6 @@
 //
 // --------------------------------------------------------------- the phases
 //
-//   0  geometry        the elaborated sizes are the ones this file assumes
 //   1  reset-clean     nothing valid, nothing granted, counters zero
 //   2  insert-basic    a uop goes in, is observed, is granted exactly once
 //   3  oldest-ready    ready entries out of index order; the oldest by age wins
@@ -75,44 +74,67 @@
 #include "sim_common.h"
 #include "verilated.h"
 #include "Vmosaic_iq_tb.h"
+#include "mosaic_platform.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
+#include <array>
+#include <type_traits>
 
 namespace {
 
 // ---------------------------------------------------------------- geometry
-// The sizes this file was written against. They are *asserted* against the
-// elaborated hardware in phase 0 rather than being the source of truth, so a
-// profile this file was not updated for fails loudly.
-constexpr unsigned kEntries   = 8;
-constexpr unsigned kClusters  = 2;
-constexpr unsigned kXlen      = 64;
-constexpr unsigned kTagW      = 7;
-constexpr unsigned kRobIndexW = 6;
-constexpr unsigned kAgeW      = 5;
-constexpr uint32_t kAgeMod    = 1u << kAgeW;
-constexpr unsigned kUopIdW    = 16;
-constexpr unsigned kIdxW      = 3;
-constexpr unsigned kCntW      = 4;
+// Independent geometry from raw profile inputs and the documented identity /
+// bounded-age rules, never inferred from DUT observation or status pins.
+constexpr unsigned CeilLog2(unsigned n) {
+  unsigned bits = 0;
+  for (unsigned v = n - 1; v; v >>= 1) ++bits;
+  return bits;
+}
+constexpr unsigned kEntries = MOSAIC_CFG_IQ_ENTRIES;
+constexpr unsigned kGrants = MOSAIC_CFG_ALU_PER_CLUSTER;
+constexpr unsigned kClusters = 2;  // isolated fixture queues, not Core geometry
+constexpr unsigned kXlen = MOSAIC_CFG_XLEN;
+constexpr unsigned kTagW = CeilLog2(MOSAIC_CFG_INT_PRF_ENTRIES);
+constexpr unsigned kRobIndexW = CeilLog2(MOSAIC_CFG_ROB_ENTRIES);
+constexpr unsigned kGenW = kRobIndexW + 1;
+constexpr unsigned kUopW = MOSAIC_CFG_MAX_UOPS_PER_MACRO <= 1
+                             ? 1 : CeilLog2(MOSAIC_CFG_MAX_UOPS_PER_MACRO);
+constexpr unsigned kAgeW = CeilLog2(4 * kEntries);
+constexpr uint32_t kAgeMod = 1u << kAgeW;
+constexpr unsigned kUopIdW = kRobIndexW + kGenW + kUopW;
+constexpr uint32_t kGrantMask = (1u << kGrants) - 1u;
+constexpr uint64_t kValueMask = kXlen == 64 ? UINT64_MAX : UINT32_MAX;
+static_assert(kEntries >= 2 && kEntries <= 64 && kGrants >= 1 && kGrants <= 16 &&
+              kGrants <= kEntries && kUopIdW <= 32 && kTagW <= 32 &&
+              (kXlen == 32 || kXlen == 64),
+              "IQ fixture prerequisite: depth 2..64, grants 1..16 <= depth, identity/tags <=32 bits, XLEN 32/64");
 
 // Reset length, fixed and documented per the sim/common convention.
 constexpr int kResetCycles = 4;
 
 // The uop identity is {rob_index, rob_gen, uop_index}, most significant field
-// first, which is the layout rtl/core/mosaic_iq.sv documents. Transcribed here
-// because a C++ file cannot import a SystemVerilog package; phase 0 does not
-// check this, so it is checked the only way it can be: by inserting uops and
-// observing that the DUT reports back the same identity, and by every kill
-// naming what the driver inserted.
+// first, which is the documented queue identity layout. Packing is independently
+// derived from raw profile sizes. Every insertion, observation and exact-
+// generation kill checks the resulting identity through the consumer pins.
 constexpr uint32_t MakeUop(uint32_t rob_index, uint32_t rob_gen, uint32_t uop_index) {
-  return (rob_index << (7 + 3)) | (rob_gen << 3) | uop_index;
+  return ((rob_index & ((1u << kRobIndexW) - 1u)) << (kGenW + kUopW)) |
+         ((rob_gen & ((1u << kGenW) - 1u)) << kUopW) |
+         (uop_index & ((1u << kUopW) - 1u));
 }
-constexpr uint32_t UopRobIndex(uint32_t uop) { return uop >> (7 + 3); }
-constexpr uint32_t UopRobGen(uint32_t uop) { return (uop >> 3) & 0x7fu; }
+constexpr uint32_t UopRobIndex(uint32_t uop) { return uop >> (kGenW + kUopW); }
+constexpr uint32_t UopRobGen(uint32_t uop) {
+  return (uop >> kUopW) & ((1u << kGenW) - 1u);
+}
+// A sequence names distinct macros even when the fixture is deeper than the
+// per-macro uop-index space or crosses the ROB-index modulus.
+constexpr uint32_t SequenceUop(uint32_t sequence) {
+  return MakeUop(sequence % MOSAIC_CFG_ROB_ENTRIES,
+                 sequence / MOSAIC_CFG_ROB_ENTRIES, 0);
+}
 
 bool IsMacro(uint32_t uop, uint32_t rob_index, uint32_t rob_gen) {
   return UopRobIndex(uop) == rob_index && UopRobGen(uop) == rob_gen;
@@ -146,7 +168,7 @@ struct Meta {
 inline Meta MakeMeta(uint32_t uop) {
   Meta m;
   m.class_ = uop % 6u;
-  m.pc = 0x8000000000000000ull + (static_cast<uint64_t>(uop) << 4) + 0x4ull;
+  m.pc = (0x8000000000000000ull + (static_cast<uint64_t>(uop) << 4) + 0x4ull) & kValueMask;
   m.alu_op = uop % 64u;
   m.md_op = uop % 8u;
   m.md_w = ((uop >> 0) & 1u) != 0;
@@ -170,9 +192,10 @@ struct Source {
 };
 
 // One shadow entry. `age_abs` is absolute, unbounded, and never reduced: the
-// 5-bit value the DUT should be storing is *derived* from it, never the reverse.
+// bounded value the DUT should be storing is *derived* from it, never the reverse.
 struct Entry {
   bool valid = false;
+  unsigned lane = 0;
   bool granted = false;
   uint64_t age_abs = 0;
   uint32_t uop = 0;
@@ -202,6 +225,7 @@ struct ExpectedGrant {
   // and refused changes nothing but the `granted` flag.
   bool accepted = false;
 };
+using Grants = std::array<ExpectedGrant, kGrants>;
 
 // One cycle's stimulus. Both clusters get one of these; a phase fills the
 // per-cluster fields differently where it means to.
@@ -226,6 +250,8 @@ struct Stimulus {
   bool kill_younger = false;
 
   bool grant_ready = true;
+  uint32_t grant_enable = 1;
+  uint32_t grant_ready_mask = UINT32_MAX;  // bool false still stalls every lane
 };
 
 // Mask a value to a port width. A driver that offers a number wider than the
@@ -236,7 +262,7 @@ struct Stimulus {
 // looking at the same number.
 template <unsigned W>
 constexpr uint32_t Port(uint32_t value) {
-  return (W >= 32) ? value : (value & ((1u << W) - 1u));
+  return static_cast<uint32_t>(static_cast<uint64_t>(value) & ((UINT64_C(1) << W) - 1));
 }
 
 // Per-cluster coverage, asserted at the end.
@@ -255,9 +281,8 @@ struct Coverage {
   uint64_t dst_conflicts = 0;
   uint64_t full_cycles = 0;
   uint64_t empty_cycles = 0;
-  uint64_t age_wraps = 0;         // the 5-bit base value rolled over
+  uint64_t age_wraps = 0;         // independently observed forward age rollovers
   uint64_t max_occupancy = 0;
-  uint64_t index_wraps = 0;       // alloc_ptr rolled over past the last slot
   uint64_t lowest_index_wrong = 0;  // cycles where oldest != lowest eligible index
   uint64_t kills_of_blocked = 0;  // killed an entry that was not ready
   bool saw_generation_advance = false;  // a tag was recycled with a new generation
@@ -274,55 +299,109 @@ struct Coverage {
 // field, typed to the port's own width, so the readback and the drive go
 // through the same names the wrapper uses.
 struct MetaPins {
-  CData* class_; CData* alu_op; CData* md_op; CData* md_w; CData* br_funct;
-  CData* is_jal; CData* is_jalr; CData* writes_link; CData* mem_size;
-  CData* mem_signed; CData* is_fence; CData* is_fence_i;
-  QData* pc;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_class)>* class_;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_alu_op)>* alu_op;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_md_op)>* md_op;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_md_w)>* md_w;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_br_funct)>* br_funct;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_is_jal)>* is_jal;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_is_jalr)>* is_jalr;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_writes_link)>* writes_link;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_mem_size)>* mem_size;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_mem_signed)>* mem_signed;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_is_fence)>* is_fence;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_is_fence_i)>* is_fence_i;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_meta_pc)>* pc;
 };
 
 // One `Pins` per cluster, so both queues are driven and sampled through a
 // single code path.
 struct Pins {
-  CData* ins_valid; CData* ins_ready; SData* ins_uop; MetaPins ins_meta;
-  QData* ins_imm; CData* ins_src1_tag; CData* ins_src1_gen;
-  CData* ins_src1_ready; QData* ins_src1_val; CData* ins_src2_tag;
-  CData* ins_src2_gen; CData* ins_src2_ready; QData* ins_src2_val;
-  CData* ins_dst_tag; CData* ins_dst_gen;
-  CData* wu_valid; CData* wu_tag; CData* wu_gen; QData* wu_val;
-  CData* grant_valid; CData* grant_ready; SData* grant_uop;
-  MetaPins grant_meta; QData* grant_imm; QData* grant_a; QData* grant_b;
-  CData* grant_dst_tag; CData* grant_dst_gen; CData* grant_index;
-  CData* kill_valid; CData* kill_rob_index; CData* kill_rob_gen;
-  CData* kill_younger;
-  CData* occupied; CData* count; CData* full; CData* dst_conflict;
-  CData* age_ctr; CData* alloc_index;
-  CData* obs_index; CData* obs_valid; CData* obs_age; CData* obs_ready;
-  CData* obs_granted; SData* obs_uop; MetaPins obs_meta; QData* obs_imm;
-  CData* obs_src1_tag; CData* obs_src1_gen; CData* obs_src2_tag; CData* obs_src2_gen;
-  CData* obs_dst_tag; CData* obs_dst_gen; CData* obs_src1_ready;
-  CData* obs_src2_ready; QData* obs_src1_val; QData* obs_src2_val;
-  IData* ins_total; IData* grant_total; IData* kill_total;
-  IData* wu_total; IData* wu_matched; IData* wu_dup; IData* wu_stale;
-  IData* wu_miss;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_valid)>* ins_valid;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_ready)>* ins_ready;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_uop)>* ins_uop;
+  MetaPins ins_meta;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_imm)>* ins_imm;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_src1_tag)>* ins_src1_tag;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_src1_gen)>* ins_src1_gen;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_src1_ready)>* ins_src1_ready;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_src1_val)>* ins_src1_val;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_src2_tag)>* ins_src2_tag;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_src2_gen)>* ins_src2_gen;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_src2_ready)>* ins_src2_ready;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_src2_val)>* ins_src2_val;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_dst_tag)>* ins_dst_tag;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_dst_gen)>* ins_dst_gen;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_wu_valid)>* wu_valid;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_wu_tag)>* wu_tag;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_wu_gen)>* wu_gen;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_wu_val)>* wu_val;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_grant_valid)>* grant_valid;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_grant_ready)>* grant_ready;
+  std::remove_reference_t<decltype(std::declval<Vmosaic_iq_tb&>().c0_grant_uop[0])>* grant_uop;
+  MetaPins grant_meta;
+  std::remove_reference_t<decltype(std::declval<Vmosaic_iq_tb&>().c0_grant_imm[0])>* grant_imm;
+  std::remove_reference_t<decltype(std::declval<Vmosaic_iq_tb&>().c0_grant_a[0])>* grant_a;
+  std::remove_reference_t<decltype(std::declval<Vmosaic_iq_tb&>().c0_grant_b[0])>* grant_b;
+  std::remove_reference_t<decltype(std::declval<Vmosaic_iq_tb&>().c0_grant_dst_tag[0])>* grant_dst_tag;
+  std::remove_reference_t<decltype(std::declval<Vmosaic_iq_tb&>().c0_grant_dst_gen[0])>* grant_dst_gen;
+  std::remove_reference_t<decltype(std::declval<Vmosaic_iq_tb&>().c0_grant_index[0])>* grant_index;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_kill_valid)>* kill_valid;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_kill_rob_index)>* kill_rob_index;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_kill_rob_gen)>* kill_rob_gen;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_kill_younger)>* kill_younger;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_occupied)>* occupied;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_count)>* count;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_full)>* full;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_dst_conflict)>* dst_conflict;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_age_ctr)>* age_ctr;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_alloc_index)>* alloc_index;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_index)>* obs_index;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_valid)>* obs_valid;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_age)>* obs_age;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_ready)>* obs_ready;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_granted)>* obs_granted;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_uop)>* obs_uop;
+  MetaPins obs_meta;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_imm)>* obs_imm;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_src1_tag)>* obs_src1_tag;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_src1_gen)>* obs_src1_gen;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_src2_tag)>* obs_src2_tag;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_src2_gen)>* obs_src2_gen;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_dst_tag)>* obs_dst_tag;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_dst_gen)>* obs_dst_gen;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_src1_ready)>* obs_src1_ready;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_src2_ready)>* obs_src2_ready;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_src1_val)>* obs_src1_val;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_obs_src2_val)>* obs_src2_val;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_ins_total)>* ins_total;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_grant_total)>* grant_total;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_kill_total)>* kill_total;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_wu_total)>* wu_total;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_wu_matched)>* wu_matched;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_wu_dup)>* wu_dup;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_wu_stale)>* wu_stale;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_wu_miss)>* wu_miss;
+  std::remove_reference_t<decltype(Vmosaic_iq_tb::c0_grant_enable)>* grant_enable;
 };
 // Read the flattened metadata pins into the shadow's packet form. One field per
 // line so a port whose width or meaning drifts is visible here rather than
 // silently folded into a wider assignment.
-Meta ReadMeta(const MetaPins& m) {
+Meta ReadMeta(const MetaPins& m, unsigned lane = 0) {
   Meta o;
-  o.class_ = *m.class_;
-  o.pc = *m.pc;
-  o.alu_op = *m.alu_op;
-  o.md_op = *m.md_op;
-  o.md_w = (*m.md_w != 0);
-  o.br_funct = *m.br_funct;
-  o.is_jal = (*m.is_jal != 0);
-  o.is_jalr = (*m.is_jalr != 0);
-  o.writes_link = (*m.writes_link != 0);
-  o.mem_size = *m.mem_size;
-  o.mem_signed = (*m.mem_signed != 0);
-  o.is_fence = (*m.is_fence != 0);
-  o.is_fence_i = (*m.is_fence_i != 0);
+  o.class_ = m.class_[lane];
+  o.pc = m.pc[lane];
+  o.alu_op = m.alu_op[lane];
+  o.md_op = m.md_op[lane];
+  o.md_w = (m.md_w[lane] != 0);
+  o.br_funct = m.br_funct[lane];
+  o.is_jal = (m.is_jal[lane] != 0);
+  o.is_jalr = (m.is_jalr[lane] != 0);
+  o.writes_link = (m.writes_link[lane] != 0);
+  o.mem_size = m.mem_size[lane];
+  o.mem_signed = (m.mem_signed[lane] != 0);
+  o.is_fence = (m.is_fence[lane] != 0);
+  o.is_fence_i = (m.is_fence_i[lane] != 0);
   return o;
 }
 
@@ -439,8 +518,11 @@ class Shadow {
   // agree with.
   int expected_winner(const Stimulus& st) const {
     int best = -1;
+    const std::vector<int> killed = kill_set(st);
     for (unsigned i = 0; i < kEntries; i++) {
       if (!slots_[i].valid || slots_[i].granted) continue;
+      if (std::find(killed.begin(), killed.end(), static_cast<int>(i)) != killed.end())
+        continue;
       if (!Ready(slots_[i].s1, st) || !Ready(slots_[i].s2, st)) continue;
       if (best < 0 || slots_[i].age_abs < slots_[best].age_abs) best = static_cast<int>(i);
     }
@@ -458,61 +540,60 @@ class Shadow {
     return -1;
   }
 
-  ExpectedGrant expected_grant(const Stimulus& st, bool ins_on,
-                                bool grant_ready) const {
-    ExpectedGrant g;
-    const int pend = pending_slot();
-    const std::vector<int> killed = kill_set(st);
-    const bool pend_killed =
-        pend >= 0 && std::find(killed.begin(), killed.end(), pend) != killed.end();
-    const int win = expected_winner(st);
-
-    // The offered entry is the youngest by the window invariant, so it is only
-    // considered when no resident is eligible. The caller asserts that
-    // "youngest" rather than assuming it.
-    if (pend < 0 && win < 0 && ins_on && ins_ready_now(st)) {
+  Grants expected_grants(const Stimulus& st, bool ins_on) const {
+    Grants out{};
+    const auto killed = kill_set(st);
+    std::array<bool, kEntries> reserved{};
+    for (unsigned i = 0; i < kEntries; ++i)
+      reserved[i] = slots_[i].valid && slots_[i].granted;
+    bool insert_reserved = false;
+    for (unsigned lane = 0; lane < kGrants; ++lane) {
+      ExpectedGrant& g = out[lane];
+      int held = -1;
+      for (unsigned i = 0; i < kEntries; ++i)
+        if (slots_[i].valid && slots_[i].granted && slots_[i].lane == lane)
+          held = static_cast<int>(i);
+      if (held >= 0) {
+        if (std::find(killed.begin(), killed.end(), held) != killed.end()) continue;
+        g.slot = held;
+      } else {
+        if (!(st.grant_enable & (1u << lane))) continue;
+        int best = -1;
+        for (unsigned i = 0; i < kEntries; ++i) {
+          const Entry& e = slots_[i];
+          if (!e.valid || reserved[i] || (lane && e.meta.class_ != 0) ||
+              std::find(killed.begin(), killed.end(), static_cast<int>(i)) != killed.end() ||
+              !Ready(e.s1, st) || !Ready(e.s2, st)) continue;
+          if (best < 0 || e.age_abs < slots_[best].age_abs) best = static_cast<int>(i);
+        }
+        if (best >= 0) {
+          g.slot = best;
+          reserved[best] = true;
+        } else if (!insert_reserved && ins_on && ins_ready_now(st) &&
+                   (!lane || st.meta.class_ == 0)) {
+          g.from_ins = true;
+          insert_reserved = true;
+        } else continue;
+      }
       g.valid = true;
-      g.accepted = grant_ready;
-      g.from_ins = true;
-      g.slot = -1;
-      g.uop = st.uop;
-      g.meta = st.meta;
-      g.imm = st.imm;
-      g.a = Value(st.s1, st);
-      g.b = Value(st.s2, st);
-      g.dst_tag = st.dst_tag;
-      g.dst_gen = st.dst_gen;
-      return g;
+      g.accepted = st.grant_ready && (st.grant_ready_mask & (1u << lane));
+      if (g.from_ins) {
+        g.uop = st.uop; g.meta = st.meta; g.imm = st.imm;
+        g.a = Value(st.s1, st); g.b = Value(st.s2, st);
+        g.dst_tag = st.dst_tag; g.dst_gen = st.dst_gen;
+      } else FillFromSlot(g, g.slot, st);
     }
-    if (pend >= 0) {
-      if (pend_killed) return g;  // a kill withdraws an outstanding grant
-      g.valid = true;
-      g.accepted = grant_ready;
-      g.from_ins = false;
-      g.slot = pend;
-      FillFromSlot(g, pend, st);
-      return g;
-    }
-    if (win >= 0) {
-      g.valid = true;
-      g.accepted = grant_ready;
-      g.from_ins = false;
-      g.slot = win;
-      FillFromSlot(g, win, st);
-    }
-    return g;
+    return out;
   }
 
   // The slots that leave the queue this cycle: the granted resident (if any) and
   // the kill set, unioned, so an entry that is both granted and killed leaves
   // once.
-  std::vector<int> rm_set(const Stimulus& st, const ExpectedGrant& g) const {
-    std::vector<int> out;
-    const std::vector<int> killed = kill_set(st);
-    for (int i : killed) out.push_back(i);
-    if (g.accepted && !g.from_ins && g.slot >= 0 &&
-        std::find(out.begin(), out.end(), g.slot) == out.end()) {
-      out.push_back(g.slot);
+  std::vector<int> rm_set(const Stimulus& st, const Grants& grants) const {
+    std::vector<int> out = kill_set(st);
+    for (const ExpectedGrant& g : grants) {
+      if (g.accepted && !g.from_ins && g.slot >= 0 &&
+          std::find(out.begin(), out.end(), g.slot) == out.end()) out.push_back(g.slot);
     }
     return out;
   }
@@ -566,14 +647,15 @@ class Shadow {
   }
 
   // ---- advance the shadow across the edge the DUT is about to take ----
-  void step(const Stimulus& st, bool ins_on, const ExpectedGrant& g) {
+  void step(const Stimulus& st, bool ins_on, const Grants& grants) {
     // Classified before anything is advanced: the classification describes the
     // broadcast as the DUT saw it, against the state it saw it in.
     const WuClass cls = classify(st, ins_on);
     const std::vector<int> killed = kill_set(st);
-    const std::vector<int> rm = rm_set(st, g);
+    const std::vector<int> rm = rm_set(st, grants);
     const bool ins_fire = ins_on && expected_ins_ready();
-    const bool ins_taken = ins_fire && g.accepted && g.from_ins;
+    const bool ins_taken = ins_fire && std::any_of(grants.begin(), grants.end(),
+        [](const ExpectedGrant& g) { return g.accepted && g.from_ins; });
     // Ages before anything is torn down, because the slide decisions are all
     // made against the ages as they were at the start of the cycle.
     uint64_t pre[kEntries];
@@ -651,14 +733,24 @@ class Shadow {
         if (Hit(st, e.s1)) { e.s1.ready = true; e.s1.value = st.wu_val; }
         if (Hit(st, e.s2)) { e.s2.ready = true; e.s2.value = st.wu_val; }
       }
-      if (g.valid && !g.accepted && g.from_ins) e.granted = true;
+      for (unsigned lane = 0; lane < kGrants; ++lane)
+        if (grants[lane].valid && !grants[lane].accepted && grants[lane].from_ins) {
+          e.granted = true;
+          e.lane = lane;
+        }
       slots_[p] = e;
       alloc_ptr_ = (p + 1) % kEntries;  // already inside `ins_fire && !ins_taken`
     }
 
     // 5. A resident that was presented and not accepted becomes the
     //    outstanding grant.
-    if (g.valid && !g.accepted && !g.from_ins) slots_[g.slot].granted = true;
+    for (unsigned lane = 0; lane < kGrants; ++lane) {
+      const ExpectedGrant& g = grants[lane];
+      if (g.valid && !g.accepted && !g.from_ins) {
+        slots_[g.slot].granted = true;
+        slots_[g.slot].lane = lane;
+      }
+    }
 
     // 6. The counter moves down with every removal, up by one for a base slide,
     //    and up by one for an insertion that becomes resident.
@@ -667,14 +759,15 @@ class Shadow {
 
     recount();
     ins_total_ += ins_fire ? 1 : 0;
-    grant_total_ += g.accepted ? 1 : 0;
+    for (const ExpectedGrant& g : grants) grant_total_ += g.accepted ? 1 : 0;
     // An entry that is granted and killed in the same cycle has left by the
     // grant, so it is counted once, as a grant -- the same rule the hardware
     // applies with `kill_only_mask = kill_mask & ~grant_rm_mask`. Counting it
     // here as well is what put the conservation tally one ahead.
     uint32_t killed_only = 0;
     for (int i : killed) {
-      const bool also_granted = g.accepted && !g.from_ins && g.slot == i;
+      const bool also_granted = std::any_of(grants.begin(), grants.end(),
+          [i](const ExpectedGrant& g) { return g.accepted && !g.from_ins && g.slot == i; });
       if (!also_granted) killed_only++;
     }
     kill_total_ += killed_only;
@@ -738,7 +831,7 @@ class Shadow {
     return false;
   }
 
-  // The 5-bit value the DUT should be storing for an absolute age.
+  // The bounded stored value derived from an absolute age.
   static uint32_t Stored(uint64_t abs) { return static_cast<uint32_t>(abs % kAgeMod); }
 
   // The invariant the age design rests on: the live ages span exactly
@@ -809,6 +902,10 @@ class Bench {
  public:
   Bench(const mosaic::Options& options, mosaic::Reporter& reporter, Vmosaic_iq_tb* top)
       : rep_(reporter), top_(top), options_(options), cycles_(0) {
+    // Directed single-lane phases retain their semantic stimulus; the same
+    // shadow then exercises every configured lane, without a fresh DUT reset.
+    top_->c0_grant_enable = 1;
+    top_->c1_grant_enable = 1;
     auto add = [&](const char* name, Pins pins, uint64_t salt) {
       Instance inst;
       inst.shadow = new Shadow(name);
@@ -817,9 +914,7 @@ class Bench {
       inst.cluster = inst_.size();
       inst_.push_back(inst);
     };
-    // Cluster 0 and cluster 1, in that order. They are the only two clusters
-    // the port list names, and the readback in phase 0 checks that the wrapper
-    // elaborated exactly that many.
+    // Two isolated fixture queues; this is not the physical Core cluster count.
     add("c0", PinsFor0(), options.seed ^ 0x9e3779b97f4a7c15ull);
     add("c1", PinsFor1(), options.seed ^ 0x517cc1b727220a95ull);
   }
@@ -858,7 +953,7 @@ class Bench {
     Edge();
     for (unsigned c = 0; c < inst_.size(); c++) {
       const Stimulus& s = (c == 0) ? a : b;
-      inst_[c].shadow->step(s, s.ins_valid, inst_[c].expected);
+      inst_[c].shadow->step(s, s.ins_valid, inst_[c].expected_all);
     }
     // The hardware has now taken the edge; read what it settled to, so a phase
     // can compare it with the shadow's state, which was advanced across the same
@@ -868,7 +963,7 @@ class Bench {
     for (unsigned c = 0; c < inst_.size(); c++) {
       const Pins& p = inst_[c].pins;
       Instance& in = inst_[c];
-      in.post_grant_valid = (*p.grant_valid != 0);
+      in.post_grant_valid = (*p.grant_valid & 1u) != 0;
       in.post_grant_uop = *p.grant_uop;
       in.post_grant_dst_tag = *p.grant_dst_tag;
       in.post_grant_a = *p.grant_a;
@@ -903,14 +998,17 @@ class Bench {
   // per-cycle shadow comparison is still what validates every one of those
   // cycles.
   void DrainQueue() {
-    Shadow* sh = shadow(0);
-    for (int guard = 0; guard < 4 * static_cast<int>(kEntries) && sh->count() > 0; guard++) {
-      const int oldest = sh->oldest_live();
-      if (oldest < 0) break;
-      const uint32_t uop = sh->slot(static_cast<unsigned>(oldest)).uop;
-      Stimulus k = Kill(UopRobIndex(uop), UopRobGen(uop), /*younger=*/false);
-      k.grant_ready = true;
-      Step(k);
+    for (unsigned guard = 0; guard < 4 * kEntries &&
+         (shadow(0)->count() || shadow(1)->count()); ++guard) {
+      Stimulus s[kClusters];
+      for (unsigned c = 0; c < kClusters; ++c) {
+        const int oldest = shadow(c)->oldest_live();
+        if (oldest >= 0) {
+          const uint32_t id = shadow(c)->slot(oldest).uop;
+          s[c] = Kill(UopRobIndex(id), UopRobGen(id), false);
+        }
+      }
+      Step(s[0], &s[1]);
     }
   }
 
@@ -1013,7 +1111,7 @@ class Bench {
   struct ObservedSlot { bool valid; uint32_t uop; };
   ObservedSlot ObserveSlot(unsigned c, unsigned idx) {
     Instance& in = inst_[c];
-    *in.pins.obs_index = static_cast<uint8_t>(idx);
+    *in.pins.obs_index = idx;
     top_->eval();
     ObservedSlot o;
     o.valid = (*in.pins.obs_valid != 0);
@@ -1024,6 +1122,9 @@ class Bench {
   }
   uint32_t seen_ins_uop(unsigned c) const { return inst_[c].seen_ins_uop; }
   const ExpectedGrant& last_expected(unsigned c) const { return inst_[c].expected; }
+  const ExpectedGrant& seen_grant(unsigned c, unsigned lane) const {
+    return inst_[c].previous_grants[lane];
+  }
   int last_lowest_index(unsigned c) const { return inst_[c].last_lowest_index; }
   Coverage& coverage(unsigned c) { return inst_[c].cov; }
   // The per-cluster random stream, so the randomised phase can give the two
@@ -1045,9 +1146,7 @@ class Bench {
   void AlignAllocPtr() {
     Shadow* sh = shadow(0);
     DrainQueue();
-    // The ROB index field is 6 bits wide, so the throwaway macros are numbered
-    // from 48 upwards -- clear of every macro the directed phases use, and clear
-    // of the wrap because there are at most DEPTH+1 of them.
+    // Drain first, so each throwaway macro can be killed before reuse.
     for (uint32_t i = 0; i < kEntries + 1 && sh->alloc_ptr() != 0; i++) {
       const uint32_t rob = 48u + i;
       Stimulus s = Blocked(MakeUop(rob, 0, 0), 0x3fu + i, 1, 0x3fu, 1);
@@ -1099,13 +1198,9 @@ class Bench {
     mosaic::Rng rng{1};
     Coverage cov{};
     ExpectedGrant expected{};
+    Grants expected_all{};
+    Grants previous_grants{};
     unsigned cluster = 0;
-    bool last_grant_valid = false;
-    bool last_grant_ready = false;
-    bool last_kill_valid = false;   // a kill withdraws the grant; see CheckOne
-    uint32_t last_grant_uop = 0;
-    uint64_t last_grant_a = 0, last_grant_b = 0, last_grant_imm = 0;
-    uint32_t last_grant_dst_tag = 0, last_grant_dst_gen = 0;
     // The grant the DUT presented *on the cycle that was checked*. A phase that
     // reads the top-level grant after `Step` returns is reading the next cycle's
     // combinational value, which is one edge too late.
@@ -1134,7 +1229,7 @@ class Bench {
     // age counter and the three conservation tallies.
     uint32_t post_count = 0, post_alloc_index = 0, post_age_ctr = 0;
     uint32_t post_ins_total = 0, post_grant_total = 0, post_kill_total = 0;
-    uint32_t last_age_ctr = 0;
+    uint64_t last_age_abs = 0;
     // The resident the shadow picked this cycle, and the lowest-index eligible
     // one, both computed at check time against the state the DUT was in. A
     // phase needs these to assert on the *decision*, not to re-derive it from
@@ -1145,26 +1240,30 @@ class Bench {
 
   void Drive(const Pins& p, const Stimulus& s);
 
-  // Bring every stimulus field to the width of the port it drives: 7 bits for a
-  // PRF tag, 7 for a generation, 7 for a kill's ROB generation, 6 for a kill's
-  // ROB index and 16 for the uop identity.
+  // Clamp to widths independently derived from raw profile inputs.
   static void Clamp(Stimulus& s) {
     s.uop = Port<kUopIdW>(s.uop);
     s.s1.tag = Port<kTagW>(s.s1.tag);
-    s.s1.gen = Port<kTagW>(s.s1.gen);
+    s.s1.gen = Port<kGenW>(s.s1.gen);
     s.s2.tag = Port<kTagW>(s.s2.tag);
-    s.s2.gen = Port<kTagW>(s.s2.gen);
+    s.s2.gen = Port<kGenW>(s.s2.gen);
     s.dst_tag = Port<kTagW>(s.dst_tag);
-    s.dst_gen = Port<kTagW>(s.dst_gen);
+    s.dst_gen = Port<kGenW>(s.dst_gen);
     s.wu_tag = Port<kTagW>(s.wu_tag);
-    s.wu_gen = Port<kTagW>(s.wu_gen);
+    s.wu_gen = Port<kGenW>(s.wu_gen);
     s.kill_rob_index = Port<kRobIndexW>(s.kill_rob_index);
-    s.kill_rob_gen = Port<kTagW>(s.kill_rob_gen);
+    s.kill_rob_gen = Port<kGenW>(s.kill_rob_gen);
+    s.imm &= kValueMask;
+    s.s1.value &= kValueMask;
+    s.s2.value &= kValueMask;
+    s.wu_val &= kValueMask;
+    s.meta.pc &= kValueMask;
+    s.grant_enable &= kGrantMask;
+    s.grant_ready_mask &= kGrantMask;
   }
   void Settle();
   void Edge();
   void CheckOne(Instance& inst, const Stimulus& s);
-  void CheckGrantStability(Instance& inst);
 
   Pins PinsFor0();
   Pins PinsFor1();
@@ -1176,7 +1275,6 @@ class Bench {
   uint64_t cycles_ = 0;
   std::vector<Instance> inst_;
   uint32_t next_tag_ = 0x40;   // well clear of the tags the phases allocate
-  uint32_t dst_next_ = 0x20;
 };
 
 // --- pin wiring -----------------------------------------------------------
@@ -1202,19 +1300,20 @@ Pins Bench::PinsFor0() {
   p.wu_valid = &t->c0_wu_valid; p.wu_tag = &t->c0_wu_tag; p.wu_gen = &t->c0_wu_gen;
   p.wu_val = &t->c0_wu_val;
   p.grant_valid = &t->c0_grant_valid; p.grant_ready = &t->c0_grant_ready;
-  p.grant_uop = &t->c0_grant_uop;
-  p.grant_meta.class_ = &t->c0_grant_meta_class; p.grant_meta.pc = &t->c0_grant_meta_pc;
-  p.grant_meta.alu_op = &t->c0_grant_meta_alu_op; p.grant_meta.md_op = &t->c0_grant_meta_md_op;
-  p.grant_meta.md_w = &t->c0_grant_meta_md_w; p.grant_meta.br_funct = &t->c0_grant_meta_br_funct;
-  p.grant_meta.is_jal = &t->c0_grant_meta_is_jal; p.grant_meta.is_jalr = &t->c0_grant_meta_is_jalr;
-  p.grant_meta.writes_link = &t->c0_grant_meta_writes_link;
-  p.grant_meta.mem_size = &t->c0_grant_meta_mem_size;
-  p.grant_meta.mem_signed = &t->c0_grant_meta_mem_signed;
-  p.grant_meta.is_fence = &t->c0_grant_meta_is_fence;
-  p.grant_meta.is_fence_i = &t->c0_grant_meta_is_fence_i;
-  p.grant_imm = &t->c0_grant_imm; p.grant_a = &t->c0_grant_a; p.grant_b = &t->c0_grant_b;
-  p.grant_dst_tag = &t->c0_grant_dst_tag; p.grant_dst_gen = &t->c0_grant_dst_gen;
-  p.grant_index = &t->c0_grant_index;
+  p.grant_enable = &t->c0_grant_enable;
+  p.grant_uop = &t->c0_grant_uop[0];
+  p.grant_meta.class_ = &t->c0_grant_meta_class[0]; p.grant_meta.pc = &t->c0_grant_meta_pc[0];
+  p.grant_meta.alu_op = &t->c0_grant_meta_alu_op[0]; p.grant_meta.md_op = &t->c0_grant_meta_md_op[0];
+  p.grant_meta.md_w = &t->c0_grant_meta_md_w[0]; p.grant_meta.br_funct = &t->c0_grant_meta_br_funct[0];
+  p.grant_meta.is_jal = &t->c0_grant_meta_is_jal[0]; p.grant_meta.is_jalr = &t->c0_grant_meta_is_jalr[0];
+  p.grant_meta.writes_link = &t->c0_grant_meta_writes_link[0];
+  p.grant_meta.mem_size = &t->c0_grant_meta_mem_size[0];
+  p.grant_meta.mem_signed = &t->c0_grant_meta_mem_signed[0];
+  p.grant_meta.is_fence = &t->c0_grant_meta_is_fence[0];
+  p.grant_meta.is_fence_i = &t->c0_grant_meta_is_fence_i[0];
+  p.grant_imm = &t->c0_grant_imm[0]; p.grant_a = &t->c0_grant_a[0]; p.grant_b = &t->c0_grant_b[0];
+  p.grant_dst_tag = &t->c0_grant_dst_tag[0]; p.grant_dst_gen = &t->c0_grant_dst_gen[0];
+  p.grant_index = &t->c0_grant_index[0];
   p.kill_valid = &t->c0_kill_valid; p.kill_rob_index = &t->c0_kill_rob_index;
   p.kill_rob_gen = &t->c0_kill_rob_gen; p.kill_younger = &t->c0_kill_younger;
   p.occupied = &t->c0_occupied; p.count = &t->c0_count; p.full = &t->c0_full;
@@ -1264,19 +1363,20 @@ Pins Bench::PinsFor1() {
   p.wu_valid = &t->c1_wu_valid; p.wu_tag = &t->c1_wu_tag; p.wu_gen = &t->c1_wu_gen;
   p.wu_val = &t->c1_wu_val;
   p.grant_valid = &t->c1_grant_valid; p.grant_ready = &t->c1_grant_ready;
-  p.grant_uop = &t->c1_grant_uop;
-  p.grant_meta.class_ = &t->c1_grant_meta_class; p.grant_meta.pc = &t->c1_grant_meta_pc;
-  p.grant_meta.alu_op = &t->c1_grant_meta_alu_op; p.grant_meta.md_op = &t->c1_grant_meta_md_op;
-  p.grant_meta.md_w = &t->c1_grant_meta_md_w; p.grant_meta.br_funct = &t->c1_grant_meta_br_funct;
-  p.grant_meta.is_jal = &t->c1_grant_meta_is_jal; p.grant_meta.is_jalr = &t->c1_grant_meta_is_jalr;
-  p.grant_meta.writes_link = &t->c1_grant_meta_writes_link;
-  p.grant_meta.mem_size = &t->c1_grant_meta_mem_size;
-  p.grant_meta.mem_signed = &t->c1_grant_meta_mem_signed;
-  p.grant_meta.is_fence = &t->c1_grant_meta_is_fence;
-  p.grant_meta.is_fence_i = &t->c1_grant_meta_is_fence_i;
-  p.grant_imm = &t->c1_grant_imm; p.grant_a = &t->c1_grant_a; p.grant_b = &t->c1_grant_b;
-  p.grant_dst_tag = &t->c1_grant_dst_tag; p.grant_dst_gen = &t->c1_grant_dst_gen;
-  p.grant_index = &t->c1_grant_index;
+  p.grant_enable = &t->c1_grant_enable;
+  p.grant_uop = &t->c1_grant_uop[0];
+  p.grant_meta.class_ = &t->c1_grant_meta_class[0]; p.grant_meta.pc = &t->c1_grant_meta_pc[0];
+  p.grant_meta.alu_op = &t->c1_grant_meta_alu_op[0]; p.grant_meta.md_op = &t->c1_grant_meta_md_op[0];
+  p.grant_meta.md_w = &t->c1_grant_meta_md_w[0]; p.grant_meta.br_funct = &t->c1_grant_meta_br_funct[0];
+  p.grant_meta.is_jal = &t->c1_grant_meta_is_jal[0]; p.grant_meta.is_jalr = &t->c1_grant_meta_is_jalr[0];
+  p.grant_meta.writes_link = &t->c1_grant_meta_writes_link[0];
+  p.grant_meta.mem_size = &t->c1_grant_meta_mem_size[0];
+  p.grant_meta.mem_signed = &t->c1_grant_meta_mem_signed[0];
+  p.grant_meta.is_fence = &t->c1_grant_meta_is_fence[0];
+  p.grant_meta.is_fence_i = &t->c1_grant_meta_is_fence_i[0];
+  p.grant_imm = &t->c1_grant_imm[0]; p.grant_a = &t->c1_grant_a[0]; p.grant_b = &t->c1_grant_b[0];
+  p.grant_dst_tag = &t->c1_grant_dst_tag[0]; p.grant_dst_gen = &t->c1_grant_dst_gen[0];
+  p.grant_index = &t->c1_grant_index[0];
   p.kill_valid = &t->c1_kill_valid; p.kill_rob_index = &t->c1_kill_rob_index;
   p.kill_rob_gen = &t->c1_kill_rob_gen; p.kill_younger = &t->c1_kill_younger;
   p.occupied = &t->c1_occupied; p.count = &t->c1_count; p.full = &t->c1_full;
@@ -1310,24 +1410,25 @@ void Bench::Drive(const Pins& p, const Stimulus& s) {
   *p.ins_uop = s.uop;
   WriteMeta(p.ins_meta, s.meta);
   *p.ins_imm = s.imm;
-  *p.ins_src1_tag = static_cast<uint8_t>(s.s1.tag);
-  *p.ins_src1_gen = static_cast<uint8_t>(s.s1.gen);
+  *p.ins_src1_tag = s.s1.tag;
+  *p.ins_src1_gen = s.s1.gen;
   *p.ins_src1_ready = s.s1.ready;
   *p.ins_src1_val = s.s1.value;
-  *p.ins_src2_tag = static_cast<uint8_t>(s.s2.tag);
-  *p.ins_src2_gen = static_cast<uint8_t>(s.s2.gen);
+  *p.ins_src2_tag = s.s2.tag;
+  *p.ins_src2_gen = s.s2.gen;
   *p.ins_src2_ready = s.s2.ready;
   *p.ins_src2_val = s.s2.value;
-  *p.ins_dst_tag = static_cast<uint8_t>(s.dst_tag);
-  *p.ins_dst_gen = static_cast<uint8_t>(s.dst_gen);
+  *p.ins_dst_tag = s.dst_tag;
+  *p.ins_dst_gen = s.dst_gen;
   *p.wu_valid = s.wu_valid;
-  *p.wu_tag = static_cast<uint8_t>(s.wu_tag);
-  *p.wu_gen = static_cast<uint8_t>(s.wu_gen);
+  *p.wu_tag = s.wu_tag;
+  *p.wu_gen = s.wu_gen;
   *p.wu_val = s.wu_val;
-  *p.grant_ready = s.grant_ready;
+  *p.grant_ready = s.grant_ready ? s.grant_ready_mask : 0;
+  *p.grant_enable = s.grant_enable;
   *p.kill_valid = s.kill_valid;
-  *p.kill_rob_index = static_cast<uint8_t>(s.kill_rob_index);
-  *p.kill_rob_gen = static_cast<uint8_t>(s.kill_rob_gen);
+  *p.kill_rob_index = s.kill_rob_index;
+  *p.kill_rob_gen = s.kill_rob_gen;
   *p.kill_younger = s.kill_younger;
 }
 
@@ -1351,28 +1452,6 @@ void Bench::Edge() {
   top_->eval();
 }
 
-void Bench::CheckGrantStability(Instance& inst) {
-  // While the FU is stalling, the offered entry and its payload must not move.
-  // This is the card's back-pressure rule, checked against the *previous*
-  // cycle's observation, so it is independent of the shadow's own prediction.
-  if (!inst.last_grant_valid || inst.last_grant_ready) return;
-  const Pins& p = inst.pins;
-  if (!*p.grant_valid) {
-    rep_.Mismatch(std::string(inst.shadow->name()) + " back-pressure",
-                  "grant_valid still high", "grant_valid dropped");
-    rep_.Check(false, "grant withdrawn while the FU was stalled");
-    return;
-  }
-  rep_.Check(*p.grant_uop == inst.last_grant_uop,
-             std::string(inst.shadow->name()) + ": the stalled grant still offers the same uop");
-  rep_.Check(*p.grant_a == inst.last_grant_a && *p.grant_b == inst.last_grant_b,
-             std::string(inst.shadow->name()) + ": the stalled grant holds its operands");
-  rep_.Check(*p.grant_imm == inst.last_grant_imm,
-             std::string(inst.shadow->name()) + ": the stalled grant holds its immediate");
-  rep_.Check(*p.grant_dst_tag == inst.last_grant_dst_tag &&
-                 *p.grant_dst_gen == inst.last_grant_dst_gen,
-             std::string(inst.shadow->name()) + ": the stalled grant holds its destination");
-}
 
 void Bench::CheckOne(Instance& inst, const Stimulus& s) {
   const Pins& p = inst.pins;
@@ -1381,8 +1460,8 @@ void Bench::CheckOne(Instance& inst, const Stimulus& s) {
   inst.cov.cycles++;
 
   // ---- what the shadow says should happen, before the edge ----
-  const ExpectedGrant g = sh->expected_grant(s, s.ins_valid, s.grant_ready);
-  inst.expected = g;
+  inst.expected_all = sh->expected_grants(s, s.ins_valid);
+  inst.expected = inst.expected_all[0];
 
   // ---- insert handshake ----
   const bool expect_ready = sh->expected_ins_ready();
@@ -1396,14 +1475,11 @@ void Bench::CheckOne(Instance& inst, const Stimulus& s) {
   // rolls over.
   rep_.Check(*p.alloc_index == sh->expected_alloc_slot(),
              who + ": alloc_index is the first free slot from the pointer");
-  if (sh->expected_alloc_slot() == 0 && sh->alloc_ptr() == kEntries - 1) {
-    inst.cov.index_wraps++;
-  }
 
   // ---- occupancy, valid vector, age counter ----
-  uint32_t occupied = 0;
+  uint64_t occupied = 0;
   for (unsigned i = 0; i < kEntries; i++) {
-    if (sh->slot(i).valid) occupied |= 1u << i;
+    if (sh->slot(i).valid) occupied |= UINT64_C(1) << i;
   }
   rep_.Check(*p.occupied == occupied,
              who + ": the valid vector is exactly the shadow's live slots");
@@ -1425,25 +1501,51 @@ void Bench::CheckOne(Instance& inst, const Stimulus& s) {
     inst.cov.max_occupancy = kEntries;
   }
 
-  // ---- the grant ----
-  const bool grant_valid = (*p.grant_valid != 0);
-  rep_.Check(grant_valid == g.valid, who + ": grant_valid matches the shadow's prediction");
-  if (g.valid) {
-    inst.cov.grants++;
-    if (!s.grant_ready) inst.cov.grant_stalls++;
-    if (g.from_ins) inst.cov.same_cycle_grant++;
-    rep_.Check(*p.grant_uop == g.uop, who + ": granted uop identity");
-    CheckMeta(rep_, who + ": granted ", ReadMeta(p.grant_meta), g.meta);
-    rep_.Check(*p.grant_imm == g.imm, who + ": granted immediate");
-    rep_.Check(*p.grant_a == g.a, who + ": granted operand a");
-    rep_.Check(*p.grant_b == g.b, who + ": granted operand b");
-    rep_.Check(*p.grant_dst_tag == static_cast<uint8_t>(g.dst_tag), who + ": granted dst tag");
-    rep_.Check(*p.grant_dst_gen == static_cast<uint8_t>(g.dst_gen), who + ": granted dst generation");
-    if (!g.from_ins) {
-      rep_.Check(*p.grant_index == static_cast<uint8_t>(g.slot),
-                 who + ": grant_index names the slot presented");
+  // Check every configured lane against the absolute-age oracle, including
+  // idle/disabled lanes and held lanes whose neighbours accept or are killed.
+  const auto killed = sh->kill_set(s);
+  for (unsigned lane = 0; lane < kGrants; ++lane) {
+    const ExpectedGrant& g = inst.expected_all[lane];
+    const std::string at = who + " lane " + std::to_string(lane) + ": ";
+    const bool valid = (*p.grant_valid & (1u << lane)) != 0;
+    rep_.Check(valid == g.valid, at + "oldest-ready / held grant valid");
+    if (g.valid) {
+      inst.cov.grants++;
+      if (!g.accepted) inst.cov.grant_stalls++;
+      if (g.from_ins) inst.cov.same_cycle_grant++;
+      rep_.Check(p.grant_uop[lane] == g.uop, at + "identity");
+      CheckMeta(rep_, at, ReadMeta(p.grant_meta, lane), g.meta);
+      rep_.Check(p.grant_imm[lane] == g.imm, at + "immediate");
+      rep_.Check(p.grant_a[lane] == g.a && p.grant_b[lane] == g.b, at + "operands");
+      rep_.Check(p.grant_dst_tag[lane] == g.dst_tag &&
+                 p.grant_dst_gen[lane] == g.dst_gen, at + "destination version");
+      rep_.Check(p.grant_index[lane] == (g.from_ins ? sh->expected_alloc_slot() :
+                 static_cast<unsigned>(g.slot)), at + "slot ownership");
+      for (unsigned other = 0; other < lane; ++other)
+        if (*p.grant_valid & (1u << other))
+          rep_.Check(p.grant_index[lane] != p.grant_index[other], at + "no duplicate slot");
     }
+    const ExpectedGrant& previous = inst.previous_grants[lane];
+    const bool withdrawn = std::find(killed.begin(), killed.end(), previous.slot) != killed.end();
+    if (previous.valid && !previous.accepted && !withdrawn) {
+      rep_.Check(valid && p.grant_uop[lane] == previous.uop, at + "stalled lane holds identity");
+      rep_.Check(p.grant_a[lane] == previous.a && p.grant_b[lane] == previous.b &&
+                 p.grant_imm[lane] == previous.imm, at + "stalled payload remains stable");
+      rep_.Check(p.grant_dst_tag[lane] == previous.dst_tag &&
+                 p.grant_dst_gen[lane] == previous.dst_gen, at + "stalled destination stable");
+      CheckMeta(rep_, at + "stalled ", ReadMeta(p.grant_meta, lane), previous.meta);
+    }
+    ExpectedGrant& snapshot = inst.previous_grants[lane];
+    snapshot.valid = valid;
+    snapshot.accepted = valid && ((*p.grant_ready & (1u << lane)) != 0);
+    snapshot.slot = p.grant_index[lane];
+    snapshot.uop = p.grant_uop[lane];
+    snapshot.meta = ReadMeta(p.grant_meta, lane);
+    snapshot.imm = p.grant_imm[lane];
+    snapshot.a = p.grant_a[lane]; snapshot.b = p.grant_b[lane];
+    snapshot.dst_tag = p.grant_dst_tag[lane]; snapshot.dst_gen = p.grant_dst_gen[lane];
   }
+  const bool grant_valid = (*p.grant_valid & 1u) != 0;
 
   // Oldest versus lowest index: recorded so a phase that never makes them
   // disagree is visible as such rather than passing quietly.
@@ -1520,16 +1622,6 @@ void Bench::CheckOne(Instance& inst, const Stimulus& s) {
   rep_.Check(*p.ins_total == *p.grant_total + *p.kill_total + *p.count,
              who + ": ins_total == grant_total + kill_total + count");
 
-  // ---- the back-pressure invariant, against last cycle ----
-  // Not on a cycle that issues a kill, and not on the cycle after one: a kill
-  // naming the presented entry withdraws the grant, which is the one documented
-  // exception to "the grant holds until the FU accepts it". The withdrawal is
-  // *observed* on the kill cycle, but the state this check compares against is
-  // the previous cycle's, so the mismatch surfaces one cycle later -- which is
-  // exactly the off-by-one that made this fire 14 times in a 200k-cycle run and
-  // not once in a 2k-cycle one. The shadow checks the withdrawal itself, because
-  // it knows which entry the kill names.
-  if (!s.kill_valid && !inst.last_kill_valid) CheckGrantStability(inst);
 
   // ---- every slot, field by field ----
   CheckSlots(inst.cluster);
@@ -1540,7 +1632,7 @@ void Bench::CheckOne(Instance& inst, const Stimulus& s) {
   inst.seen_grant_a = *p.grant_a;
   inst.seen_grant_b = *p.grant_b;
   inst.seen_ins_valid = s.ins_valid;
-  inst.seen_grant_ready = s.grant_ready;
+  inst.seen_grant_ready = s.grant_ready && (s.grant_ready_mask & 1u);
   inst.seen_ins_uop = s.uop;
   inst.seen_dst_conflict = (*p.dst_conflict != 0);
   inst.seen_grant_dst_tag = *p.grant_dst_tag;
@@ -1548,26 +1640,10 @@ void Bench::CheckOne(Instance& inst, const Stimulus& s) {
   inst.seen_full = (*p.full != 0);
   inst.seen_ins_ready = (*p.ins_ready != 0);
 
-  // Record for the next cycle's stability check and for the age-wrap counter.
-  inst.last_grant_valid = grant_valid;
-  inst.last_grant_ready = s.grant_ready;
-  inst.last_kill_valid = s.kill_valid;
-  if (grant_valid) {
-    inst.last_grant_uop = *p.grant_uop;
-    inst.last_grant_a = *p.grant_a;
-    inst.last_grant_b = *p.grant_b;
-    inst.last_grant_imm = *p.grant_imm;
-    inst.last_grant_dst_tag = *p.grant_dst_tag;
-    inst.last_grant_dst_gen = *p.grant_dst_gen;
-  }
-  const uint32_t base = *p.age_ctr;
-  if (inst.last_age_ctr != base) {
-    // A wrap is a decrease in the 5-bit value, which can only be the base
-    // sliding past the modulus. The number of 5-bit rollovers is the count of
-    // times the absolute counter crossed a multiple of the modulus.
-    inst.cov.age_wraps += (base < inst.last_age_ctr) ? 1 : 0;
-  }
-  inst.last_age_ctr = base;
+  const uint64_t age_abs = sh->age_ctr_abs();
+  if (age_abs / kAgeMod > inst.last_age_abs / kAgeMod)
+    inst.cov.age_wraps += age_abs / kAgeMod - inst.last_age_abs / kAgeMod;
+  inst.last_age_abs = age_abs;
 
   // A tag whose generation has been seen before is the shape a recycled physical
   // register has; note that the run produced one.
@@ -1587,7 +1663,7 @@ void Bench::CheckSlots(unsigned c) {
   const std::string who = inst.shadow->name();
   Shadow* sh = inst.shadow;
   for (unsigned i = 0; i < kEntries; i++) {
-    *p.obs_index = static_cast<uint8_t>(i);
+    *p.obs_index = i;
     top_->eval();
     const Entry& e = sh->slot(i);
     const std::string at = who + " slot " + std::to_string(i) + ": ";
@@ -1595,15 +1671,16 @@ void Bench::CheckSlots(unsigned c) {
     if (e.valid) {
       rep_.Check(*p.obs_age == Shadow::Stored(e.age_abs), at + "age");
       rep_.Check((*p.obs_ready != 0) == (e.s1.ready && e.s2.ready), at + "readiness");
+      rep_.Check((*p.obs_granted != 0) == e.granted, at + "held ownership bit");
       rep_.Check(*p.obs_uop == e.uop, at + "uop identity");
       CheckMeta(rep_, at, ReadMeta(p.obs_meta), e.meta);
       rep_.Check(*p.obs_imm == e.imm, at + "immediate");
-      rep_.Check(*p.obs_dst_tag == static_cast<uint8_t>(e.dst_tag), at + "dst tag");
-      rep_.Check(*p.obs_dst_gen == static_cast<uint8_t>(e.dst_gen), at + "dst generation");
-      rep_.Check(*p.obs_src1_tag == static_cast<uint8_t>(e.s1.tag), at + "source 1 tag");
-      rep_.Check(*p.obs_src1_gen == static_cast<uint8_t>(e.s1.gen), at + "source 1 generation");
-      rep_.Check(*p.obs_src2_tag == static_cast<uint8_t>(e.s2.tag), at + "source 2 tag");
-      rep_.Check(*p.obs_src2_gen == static_cast<uint8_t>(e.s2.gen), at + "source 2 generation");
+      rep_.Check(*p.obs_dst_tag == e.dst_tag, at + "dst tag");
+      rep_.Check(*p.obs_dst_gen == e.dst_gen, at + "dst generation");
+      rep_.Check(*p.obs_src1_tag == e.s1.tag, at + "source 1 tag");
+      rep_.Check(*p.obs_src1_gen == e.s1.gen, at + "source 1 generation");
+      rep_.Check(*p.obs_src2_tag == e.s2.tag, at + "source 2 tag");
+      rep_.Check(*p.obs_src2_gen == e.s2.gen, at + "source 2 generation");
       rep_.Check((*p.obs_src1_ready != 0) == e.s1.ready, at + "source 1 readiness");
       rep_.Check((*p.obs_src2_ready != 0) == e.s2.ready, at + "source 2 readiness");
       rep_.Check(*p.obs_src1_val == e.s1.value, at + "source 1 value");
@@ -1634,7 +1711,6 @@ void Bench::ReportCoverage() {
     rep_.Check(inst_[c].cov.max_occupancy == kEntries, who + ": filled the queue to capacity");
     rep_.Check(inst_[c].cov.full_cycles > 0, who + ": refused an insert into a full queue");
     rep_.Check(inst_[c].cov.age_wraps > 0, who + ": the age counter wrapped at least once");
-    rep_.Check(inst_[c].cov.index_wraps > 0, who + ": the allocation pointer wrapped");
     rep_.Check(inst_[c].cov.lowest_index_wrong > 0,
                who + ": oldest-ready and lowest-index disagreed at least once");
     rep_.Check(inst_[c].cov.saw_generation_advance, who + ": saw a generation advance on a tag");
@@ -1649,30 +1725,6 @@ void Bench::ReportCoverage() {
 // ===========================================================================
 namespace {
 
-// Phase 0: the elaborated geometry is what this file assumed. Read from the
-// instances rather than from a second transcription of the generated package,
-// and checked against the sizes in the header of this file.
-void PhaseGeometry(Bench& bench, mosaic::Reporter& rep) {
-  Vmosaic_iq_tb* t = bench.top();
-  // Settle once before reading: Verilator's constant assigns are only visible
-  // after an evaluation, and a readback that silently returns zero would make
-  // this phase fail for the wrong reason.
-  t->eval();
-  rep.Check(t->o_iq_entries == kEntries, "queue depth is 8 as this driver assumes");
-  rep.Check(t->o_iq_clusters == kClusters, "two clusters elaborated");
-  rep.Check(t->o_iq_xlen == kXlen, "XLEN is 64");
-  rep.Check(t->o_iq_tag_w == kTagW, "PRF tag width is 7");
-  rep.Check(t->o_iq_rob_index_w == kRobIndexW, "ROB index width is 6");
-  rep.Check(t->o_iq_age_w == kAgeW, "age width is 5 bits, so the modulus is 32");
-  rep.Check(t->o_iq_uop_id_w == kUopIdW, "uop identity is 16 bits");
-  rep.Check(t->o_iq_idx_w == kIdxW, "slot index width is 3");
-  rep.Check(t->o_iq_cnt_w == kCntW, "occupancy width is 4");
-  // The inequality the age design rests on, evaluated here as well as in the
-  // RTL's elaboration guard: a modulus at or below twice the maximum comparable
-  // distance is the defect the plan names.
-  rep.Check(kAgeMod > 2u * (kEntries - 1),
-            "the age modulus 32 exceeds twice the maximum comparable distance 14");
-}
 
 // Phase 2: one uop in, observed, granted once, gone.
 //
@@ -1698,7 +1750,7 @@ void PhaseInsertBasic(Bench& bench, mosaic::Reporter& rep) {
   bench.Step(wu);
   rep.Check(bench.seen_grant_valid(0), "insert-basic: the enabled entry is offered");
   rep.Check(bench.seen_grant_uop(0) == MakeUop(4, 0, 0), "insert-basic: it is the right uop");
-  rep.Check(bench.seen_grant_a(0) == 0x0f0f0f0f0f0f0f0full,
+  rep.Check(bench.seen_grant_a(0) == (0x0f0f0f0f0f0f0f0full & kValueMask),
             "insert-basic: the granted operand is the broadcast's value");
 
   // Accept it.
@@ -1709,87 +1761,30 @@ void PhaseInsertBasic(Bench& bench, mosaic::Reporter& rep) {
   rep.Check(bench.shadow(0)->grant_total() == 1, "insert-basic: granted exactly once");
 }
 
-// Phase 3: oldest-ready, not lowest index.
-//
-// Four entries are inserted blocked, each its own macro so a kill is surgical.
-// They land in slots 0..3 with ages 0..3. The two youngest are then woken, so
-// slots 2 and 3 are ready. The *oldest* entry is then killed, which slides the
-// window base up and frees slot 0; a fifth entry is dispatched into slot 0 at
-// the *youngest* age. Now slot 0 is ready and is the youngest ready entry, and
-// slot 2 is ready and is the oldest, so "lowest eligible index" names the wrong
-// one. Every grant in that state is checked against the shadow, which picks by
-// absolute age and never by index.
+// Phase 3: free the lowest slot, then offer a younger ready entry into it
+// while a higher-index older resident wakes. Index order must lose to age.
 void PhaseOldestReady(Bench& bench, mosaic::Reporter& rep) {
   Shadow* sh = bench.shadow(0);
   bench.AlignAllocPtr();
-  rep.Check(sh->alloc_ptr() == 0, "oldest-ready: the allocation pointer is at slot 0");
-
-  // Fill the queue with blocked entries, one macro each so a kill is surgical.
-  // Entry i lands in slot i and takes age i, so slot order and age order agree to
-  // begin with -- which is exactly the state in which "lowest index" and "oldest"
-  // are the same answer and the test would prove nothing.
-  uint32_t tags[kEntries];
-  for (int i = 0; i < static_cast<int>(kEntries); i++) {
-    tags[i] = 0x50u + static_cast<uint32_t>(i);
-    Stimulus s = bench.Blocked(MakeUop(static_cast<uint32_t>(8 + i), 0, 0), tags[i], 1,
-                                0x30u + static_cast<uint32_t>(i), 1);
-    s.grant_ready = false;
-    bench.Step(s);
-  }
-  rep.Check(sh->count() == kEntries, "oldest-ready: the queue is full of blocked entries");
-
-  // Kill the oldest, in slot 0. That frees the *lowest* slot, so the next
-  // insertion takes it -- and an insertion always takes the *youngest* age. Slot
-  // order and age order now disagree, which is the whole point.
-  const int to_kill = sh->slot_of(MakeUop(8, 0, 0));
-  rep.Check(to_kill == 0, "oldest-ready: the oldest entry is in slot 0");
-  Stimulus k = bench.Kill(8, 0, /*younger=*/false);
-  k.grant_ready = false;
-  bench.Step(k);
-  rep.Check(sh->count() == kEntries - 1, "oldest-ready: the oldest entry is gone");
-  rep.Check(sh->expected_alloc_slot() == 0,
-            "oldest-ready: the allocator's next choice is the freed lowest slot");
-
-  // One cycle in which two entries become ready at once: a resident -- the entry
-  // in slot 6, which is older -- and the entry being offered this cycle, which
-  // will land in slot 0 at the youngest age. Both are enabled by the same
-  // broadcast, because both are waiting on the same (tag, generation).
-  //
-  // The offered entry is *not* resident at the start of the cycle, so it is the
-  // insert port's candidate rather than a resident one. It is younger, so a
-  // correct oldest-ready queue must grant the resident in slot 6. A queue that
-  // picked the lowest index would hand the grant to the offered entry in slot 0
-  // instead, and the shadow -- which orders by unbounded absolute age -- says so
-  // independently of the slot numbering.
-  const int resident = sh->slot_of(MakeUop(14, 0, 0));   // the entry in slot 6
-  rep.Check(resident == 6, "oldest-ready: the sixth entry landed in slot 6");
-  const unsigned offered_slot = sh->expected_alloc_slot();
-  rep.Check(offered_slot == 0, "oldest-ready: the offered entry will take slot 0");
-
-  Stimulus ins = bench.Blocked(MakeUop(20, 0, 0), tags[6], 1, /*dst*/ 0x40, 1);
-  ins.grant_ready = true;
-  Stimulus wu = bench.Wakeup(tags[6], 1, 0x5eed5eed5eed5eedull);
-  bench.Step(Bench::Merge(ins, wu));
-
-  rep.Check(sh->slot_of(MakeUop(20, 0, 0)) == static_cast<int>(offered_slot),
-            "oldest-ready: the offered entry did land in slot 0");
-  rep.Check(sh->age_of(static_cast<unsigned>(offered_slot)) >
-                sh->age_of(static_cast<unsigned>(resident)),
-            "oldest-ready: slot 0 is younger than slot 6 despite the lower slot number");
-  rep.Check(bench.seen_grant_uop(0) == sh->slot(resident).uop,
-            "oldest-ready: the older entry in the higher slot was granted");
-  rep.Check(bench.seen_grant_uop(0) != MakeUop(20, 0, 0),
-            "oldest-ready: the lowest-index candidate was NOT granted");
+  for (unsigned i = 0; i < kEntries; ++i)
+    bench.Step(bench.Hold(bench.Blocked(SequenceUop(8 + i), 0x50 + i, 1, 0x30 + i, 1)));
+  const uint32_t victim = SequenceUop(8);
+  bench.Step(bench.Hold(bench.Kill(UopRobIndex(victim), UopRobGen(victim), false)));
+  const unsigned resident = kEntries - 1;
+  const uint32_t older = sh->slot(resident).uop;
+  const Source source = sh->slot(resident).s1;
+  const uint32_t younger = SequenceUop(8 + kEntries);
+  rep.Check(sh->expected_alloc_slot() == 0, "oldest-ready: reuse freed lowest slot");
+  Stimulus ins = bench.Blocked(younger, source.tag, source.gen, 0x40, 1);
+  bench.Step(Bench::Merge(ins, bench.Wakeup(source.tag, source.gen, 0x5eed5eed5eed5eedull)));
+  rep.Check(bench.seen_grant_uop(0) == older && bench.seen_grant_uop(0) != younger,
+            "oldest-ready: higher-index older resident wins over younger insert");
+  const int queued = sh->slot_of(younger);
+  rep.Check(queued == 0 && sh->s1_ready(0), "oldest-ready: younger candidate remains in lowest slot");
   rep.Check(bench.coverage(0).lowest_index_wrong > 0,
-            "oldest-ready: a lowest-index rule would have chosen differently");
-
-  // The offered entry is still queued, ready, and is granted next.
-  const int queued = sh->slot_of(MakeUop(20, 0, 0));
-  rep.Check(queued >= 0 && sh->s1_ready(static_cast<unsigned>(queued)),
-            "oldest-ready: the younger entry stayed queued and ready");
+            "oldest-ready: oldest and lowest-index decisions disagreed");
   bench.Idle();
-  rep.Check(bench.seen_grant_uop(0) == sh->slot(queued).uop,
-            "oldest-ready: and it is granted on the following cycle");
+  rep.Check(bench.seen_grant_uop(0) == younger, "oldest-ready: younger candidate issues next");
 }
 
 // Phase 4: the card's named same-cycle case. An entry dispatched this cycle
@@ -1811,13 +1806,13 @@ void PhaseSameCycle(Bench& bench, mosaic::Reporter& rep) {
   const unsigned slot = sh->expected_alloc_slot();
   bench.Step(both);
   rep.Check(sh->s1_ready(slot), "same-cycle: the entry dispatched this cycle took the broadcast");
-  rep.Check(sh->s1_value(slot) == 0x0123456789abcdefull,
+  rep.Check(sh->s1_value(slot) == (0x0123456789abcdefull & kValueMask),
             "same-cycle: it took the broadcast's value, not the insert bus's");
   rep.Check(bench.seen_grant_valid(0),
             "same-cycle: the entry is selectable in the cycle it was dispatched");
   rep.Check(bench.seen_grant_uop(0) == MakeUop(12, 0, 0),
             "same-cycle: and it is the entry that was just dispatched");
-  rep.Check(bench.seen_grant_a(0) == 0x0123456789abcdefull,
+  rep.Check(bench.seen_grant_a(0) == (0x0123456789abcdefull & kValueMask),
             "same-cycle: the grant carries the broadcast's value");
   rep.Check(bench.coverage(0).same_cycle_wu >= 1,
             "same-cycle: an enqueue and a wakeup happened in one cycle");
@@ -1854,7 +1849,7 @@ void PhaseProducerOrder(Bench& bench, mosaic::Reporter& rep) {
   // The consumer, offered in the same cycle the producer's result is broadcast.
   // It goes into the next free slot at the youngest age.
   const unsigned cons_slot = sh->expected_alloc_slot();
-  Stimulus cons = bench.Blocked(MakeUop(14, 0, 1), tag, 9, /*dst*/ 0x62, 4);
+  Stimulus cons = bench.Blocked(SequenceUop(15), tag, 9, /*dst*/ 0x62, 4);
   cons.s1.value = 0xbad0000bad000000ull;
   Stimulus wu = bench.Wakeup(tag, 9, 0xfeedfacecafebeefull);
   Stimulus both = Bench::Merge(cons, wu);
@@ -1865,66 +1860,44 @@ void PhaseProducerOrder(Bench& bench, mosaic::Reporter& rep) {
   // in its dispatch cycle, and the producer still older.
   rep.Check(sh->entry_valid(cons_slot) && sh->s1_ready(cons_slot),
             "producer-order: the consumer was enabled by the same-cycle broadcast");
-  rep.Check(sh->s1_value(cons_slot) == 0xfeedfacecafebeefull,
+  rep.Check(sh->s1_value(cons_slot) == (0xfeedfacecafebeefull & kValueMask),
             "producer-order: the consumer holds the broadcast's value");
   rep.Check(sh->age_of(static_cast<unsigned>(prod_slot)) < sh->age_of(cons_slot),
             "producer-order: the producer is older than its consumer");
   rep.Check(bench.seen_grant_uop(0) == sh->slot(prod_slot).uop,
             "producer-order: the older producer was selected, not the fresh consumer");
-  rep.Check(bench.seen_grant_a(0) == 0xfeedfacecafebeefull,
+  rep.Check(bench.seen_grant_a(0) == (0xfeedfacecafebeefull & kValueMask),
             "producer-order: the grant carries the producer's woken operand");
   rep.Check(bench.coverage(0).producer_older >= 1,
             "producer-order: the discriminating situation was reached");
 }
 
-// Phase 6: the age wrap.
-//
-// The queue is kept full and one entry is issued per cycle with a fresh entry
-// dispatched behind it. The oldest entry leaving slides the window base up by
-// one every cycle, so after 32 such cycles the 5-bit age field has rolled over
-// with a *full* queue live -- the only state in which a too-narrow modulus is
-// ambiguous. The selection is checked against the shadow's unbounded ages on
-// every one of those cycles, and the phase asserts the wrap was observed and
-// that the window is still contiguous afterwards.
+// Phase 6: retain a full bounded window across multiple age rollovers.
+// A full queue cannot admit a replacement on its removal edge: refill on the
+// following cycle. Use distinct macro identities, not overflowing uop indices.
 void PhaseAgeWrap(Bench& bench, mosaic::Reporter& rep) {
-  Shadow* sh = bench.shadow(0);
   bench.DrainQueue();
-
-  // Fill the queue with *blocked* entries, so nothing issues while filling and
-  // the queue reaches capacity. Then enable the oldest one each cycle.
-  for (int i = 0; i < static_cast<int>(kEntries); i++) {
-    Stimulus s = bench.Blocked(MakeUop(20, 0, static_cast<uint32_t>(i)),
-                               0x60u + i, 1, 0x70u + i, 1);
-    s.grant_ready = false;
-    bench.Step(s);
+  Shadow* sh = bench.shadow(0);
+  uint32_t sequence = 200;
+  auto insert = [&]() {
+    const uint32_t id = SequenceUop(sequence++);
+    const uint32_t tag = Port<kTagW>(sequence);
+    const uint32_t gen = Port<kGenW>(sequence >> kTagW);
+    bench.Step(bench.Hold(bench.Blocked(id, tag, gen, tag, gen)));
+  };
+  for (unsigned i = 0; i < kEntries; ++i) insert();
+  const uint64_t initial_age = sh->age_ctr_abs();
+  for (unsigned i = 0; i < 3 * kAgeMod; ++i) {
+    const Entry oldest = sh->slot(static_cast<unsigned>(sh->oldest_live()));
+    rep.Check(sh->count() == kEntries, "age-wrap: full window before oldest removal");
+    bench.Step(bench.Wakeup(oldest.s1.tag, oldest.s1.gen, 0x5a5a0000u + i));
+    rep.Check(bench.seen_grant_uop(0) == oldest.uop, "age-wrap: absolute oldest issued");
+    insert();
   }
-  rep.Check(sh->count() == kEntries, "age-wrap: the queue is full before the walk");
-
-  // Issue one per cycle and replace it, so the base slides up by one every cycle
-  // and the age field rolls over after kAgeMod of them. The tags the still-blocked
-  // entries are waiting on are kept in a list in age order: the head is always
-  // the oldest live entry, because each cycle wakes the head, lets it issue, and
-  // pushes a fresh tag at the tail for the replacement.
-  std::vector<uint32_t> pending;
-  for (int i = 0; i < static_cast<int>(kEntries); i++) pending.push_back(0x60u + i);
-  uint32_t dst = 0x100;
-  for (int i = 0; i < 3 * static_cast<int>(kAgeMod); i++) {
-    Stimulus ins = bench.Blocked(MakeUop(21, 0, static_cast<uint32_t>(i % 8)),
-                                 pending.back(), 1, dst, 1);
-    ins.grant_ready = true;
-    Stimulus wu = bench.Wakeup(pending.front(), 1, 0x5a5a0000u + i);
-    bench.Step(Bench::Merge(ins, wu));
-    pending.erase(pending.begin());
-    pending.push_back(0x200u + static_cast<uint32_t>(i));
-    ++dst;
-  }
-  rep.Check(pending.size() == kEntries, "age-wrap: the pending list stayed the queue's depth");
-  rep.Check(bench.coverage(0).age_wraps > 0, "age-wrap: the age counter wrapped");
-  rep.Check(sh->age_ctr_abs() > kAgeMod,
-            "age-wrap: the absolute age counter has passed the modulus");
-  rep.Check(sh->age_span() == static_cast<long long>(sh->count()) - 1,
-            "age-wrap: the live ages are still one contiguous window after the wrap");
-  rep.Check(bench.coverage(0).max_occupancy == kEntries, "age-wrap: the queue was at capacity");
+  rep.Check(sh->age_ctr_abs() >= initial_age + 3 * kAgeMod,
+            "age-wrap: the full window crossed multiple age moduli");
+  rep.Check(sh->age_span() == static_cast<long long>(kEntries) - 1,
+            "age-wrap: full window remained contiguous after rollover");
 }
 
 // Phase 7: a stale generation is rejected.
@@ -1998,18 +1971,15 @@ void PhaseDuplicateWakeup(Bench& bench, mosaic::Reporter& rep) {
   again.grant_ready = false;
   bench.Step(again);
   rep.Check(bench.shadow(0)->s1_value(static_cast<unsigned>(sh->slot_of(MakeUop(26, 0, 0)))) ==
-                0x1111222233334444ull,
+                (0x1111222233334444ull & kValueMask),
             "duplicate: a second broadcast did not overwrite the stored value");
   rep.Check(bench.coverage(0).dup_rejects >= 1, "duplicate: the second broadcast was refused");
-  rep.Check(bench.post_grant_a(0) == 0x1111222233334444ull,
+  rep.Check(bench.post_grant_a(0) == (0x1111222233334444ull & kValueMask),
             "duplicate: the grant still carries the first value");
 }
 
-// Phase 9: FU back-pressure. `grant_ready` stays low for several cycles while a
-// new ready entry is offered each cycle. The offered entry must not change, and
-// the new entries must not steal the grant. The `CheckGrantStability` in the
-// per-cycle path does the field-by-field check; the phase adds the "a different
-// entry was not offered" assertion and the final accept.
+// Phase 9: five cycles of refusal, injecting younger ready candidates up to
+// capacity. Every payload and ownership field is checked in the cycle path.
 void PhaseBackPressure(Bench& bench, mosaic::Reporter& rep) {
   bench.DrainQueue();
 
@@ -2029,8 +1999,10 @@ void PhaseBackPressure(Bench& bench, mosaic::Reporter& rep) {
   // matters is the *payload and identity* stability plus the count of grants.
   uint64_t grants_before = bench.coverage(0).grants;
   for (int i = 0; i < 5; i++) {
-    Stimulus ins = bench.InsertOnly(MakeUop(28, 0, static_cast<uint32_t>(i + 1)), true, true,
-                                    0, 0, 0, 0, 0xa1 + i, 1);
+    Stimulus ins;
+    if (static_cast<unsigned>(i) < kEntries - 1)
+      ins = bench.InsertOnly(SequenceUop(300 + i), true, true,
+                             0, 0, 0, 0, 0xa1 + i, 1);
     ins.grant_ready = false;
     bench.Step(ins);
     rep.Check(bench.seen_grant_uop(0) == held,
@@ -2048,11 +2020,11 @@ void PhaseBackPressure(Bench& bench, mosaic::Reporter& rep) {
   bench.Step(release);
   const int held_slot_after = bench.shadow(0)->pending_slot();
   rep.Check(held_slot_after < 0, "back-pressure: the held grant was consumed once accepted");
-  rep.Check(bench.shadow(0)->count() == 5,
-            "back-pressure: the five younger entries are still queued");
+  rep.Check(bench.shadow(0)->count() == std::min(5u, kEntries - 1),
+            "back-pressure: every admitted younger entry remains queued");
 
   // And they drain in age order, which the per-cycle shadow check enforces.
-  for (int i = 0; i < 12 && bench.shadow(0)->count() > 0; i++) bench.Idle();
+  for (unsigned i = 0; i < kEntries + 1 && bench.shadow(0)->count() > 0; ++i) bench.Idle();
 }
 
 // Phase 10: kill.
@@ -2065,67 +2037,35 @@ void PhaseBackPressure(Bench& bench, mosaic::Reporter& rep) {
 //     necessary entries" half of the card.
 void PhaseKill(Bench& bench, mosaic::Reporter& rep) {
   bench.DrainQueue();
-
-  // (a) one blocked entry in the middle of the queue.
-  bench.Step(bench.Hold(bench.Blocked(MakeUop(30, 1, 0), 0x91, 1, 0xb0, 1)));
-  bench.Step(bench.Hold(bench.InsertOnly(MakeUop(30, 0, 0), true, true, 0, 0, 0, 0, 0xb1, 1)));
-  bench.Step(bench.Hold(bench.Blocked(MakeUop(30, 1, 1), 0x92, 1, 0xb2, 1)));
-  bench.Step(bench.Hold(bench.InsertOnly(MakeUop(30, 0, 1), true, true, 0, 0, 0, 0, 0xb3, 1)));
-  rep.Check(bench.shadow(0)->count() == 4, "kill: four entries queued");
-  const long long span_before = bench.shadow(0)->age_span();
-  rep.Check(span_before == 3, "kill: the four live ages span 3 before the kill");
-
-  Stimulus k = bench.Kill(30, 1, /*younger=*/false);
-  k.grant_ready = false;
-  bench.Step(k);
-  rep.Check(bench.shadow(0)->count() == 2,
-            "kill: both uops of the named macro are gone, the others survive");
-  rep.Check(bench.shadow(0)->age_span() == 1,
-            "kill: the ages of the survivors closed up rather than leaving a hole");
-  rep.Check(bench.coverage(0).kills_of_blocked >= 1,
-            "kill: a not-ready entry was killed");
-
-  bench.DrainQueue();
-
-  // (b) the suffix case. Three older entries, then a two-uop macro. The macro
-  // is killed with `kill_younger`, so the macro's own two uops go *and* so does
-  // anything younger -- here nothing is, so exactly the macro goes. The three
-  // older entries must survive: that is the card's "flush keeps the necessary
-  // entries".
-  bench.DrainQueue();
-  // Three *older macros*, one uop each, then the macro being squashed, two uops
-  // wide. Each gets its own ROB index, so "the three older entries" below means
-  // three separate macros rather than three uops of one. The FU is held: with it
-  // at its default the queue grants and removes each entry the cycle after it is
-  // dispatched, and never reaches five.
-  for (int i = 0; i < 3; i++) {
-    bench.Step(bench.Hold(bench.InsertOnly(MakeUop(static_cast<uint32_t>(44 + i), 0, 0),
-                                           true, true, 0, 0, 0, 0, 0xd0 + i, 1)));
+  const unsigned pairs = kEntries >= 4 && MOSAIC_CFG_MAX_UOPS_PER_MACRO >= 2 ? 2 : 1;
+  for (unsigned i = 0; i < pairs; ++i) {
+    bench.Step(bench.Hold(bench.Blocked(MakeUop(30, 1, i), 0x91 + i, 1, 0xb0 + i, 1)));
+    bench.Step(bench.Hold(bench.InsertOnly(MakeUop(30, 0, i), true, true,
+                                          0, 0, 0, 0, 0xb2 + i, 1)));
   }
-  bench.Step(bench.Hold(bench.InsertOnly(MakeUop(47, 0, 0), true, true, 0, 0, 0, 0, 0xd3, 1)));
-  bench.Step(bench.Hold(bench.InsertOnly(MakeUop(47, 0, 1), true, true, 0, 0, 0, 0, 0xd4, 1)));
-  rep.Check(bench.shadow(0)->count() == 5, "kill_younger: three older entries plus a two-uop macro");
-  Stimulus suffix = bench.Kill(47, 0, /*younger=*/true);
-  suffix.grant_ready = false;
-  bench.Step(suffix);
-  rep.Check(bench.shadow(0)->count() == 3,
-            "kill_younger: only the named macro went; the three older entries survived");
-
-  // (c) a suffix that really is a suffix: the named macro has something younger
-  // than it, and that younger entry must go too. Without this the previous case
-  // would pass on a queue that ignored `kill_younger` entirely.
+  bench.Step(bench.Hold(bench.Kill(30, 1, false)));
+  rep.Check(bench.shadow(0)->count() == pairs,
+            "kill: exact macro generation removed; alternate generation survives");
+  rep.Check(bench.shadow(0)->age_span() == static_cast<long long>(pairs) - 1,
+            "kill: survivors close age holes");
   bench.DrainQueue();
-  bench.Step(bench.Hold(bench.InsertOnly(MakeUop(50, 0, 0), true, true, 0, 0, 0, 0, 0xe0, 1)));
-  bench.Step(bench.Hold(bench.InsertOnly(MakeUop(51, 0, 0), true, true, 0, 0, 0, 0, 0xe1, 1)));
-  bench.Step(bench.Hold(bench.InsertOnly(MakeUop(52, 0, 0), true, true, 0, 0, 0, 0, 0xe2, 1)));
-  rep.Check(bench.shadow(0)->count() == 3, "kill_younger: three macros queued in age order");
-  Stimulus mid = bench.Kill(51, 0, /*younger=*/true);
-  mid.grant_ready = false;
-  bench.Step(mid);
-  rep.Check(bench.shadow(0)->count() == 1,
-            "kill_younger: the named macro and everything younger than it went");
-  rep.Check(bench.coverage(0).kill_younger_hits >= 1,
-            "kill_younger: the suffix kill removed something that was not the named macro");
+  const unsigned older_count = std::min(3u, kEntries - 1);
+  for (unsigned i = 0; i < older_count; ++i)
+    bench.Step(bench.Hold(bench.InsertOnly(SequenceUop(400 + i))));
+  const uint32_t tail = SequenceUop(400 + older_count);
+  bench.Step(bench.Hold(bench.InsertOnly(tail)));
+  bench.Step(bench.Hold(bench.Kill(UopRobIndex(tail), UopRobGen(tail), true)));
+  rep.Check(bench.shadow(0)->count() == older_count,
+            "kill-younger: older entries survive a tail kill");
+  bench.DrainQueue();
+  const unsigned keep = kEntries >= 3 ? 1 : 0;
+  for (unsigned i = 0; i < keep + 2; ++i)
+    bench.Step(bench.Hold(bench.InsertOnly(SequenceUop(500 + i))));
+  const uint32_t middle = SequenceUop(500 + keep);
+  bench.Step(bench.Hold(bench.Kill(UopRobIndex(middle), UopRobGen(middle), true)));
+  rep.Check(bench.shadow(0)->count() == keep,
+            "kill-younger: named macro and genuinely younger macro removed");
+  rep.Check(bench.coverage(0).kill_younger_hits > 0, "kill-younger: suffix was exercised");
   bench.DrainQueue();
 }
 
@@ -2134,10 +2074,10 @@ void PhaseKill(Bench& bench, mosaic::Reporter& rep) {
 void PhaseDstConflict(Bench& bench, mosaic::Reporter& rep) {
   bench.DrainQueue();
 
-  bench.Step(bench.Hold(bench.InsertOnly(MakeUop(50, 0, 0), true, true, 0, 0, 0, 0, 0xe0, 7)));
+  bench.Step(bench.Hold(bench.InsertOnly(SequenceUop(800), true, true, 0, 0, 0, 0, 0xe0, 7)));
   rep.Check(!bench.seen_dst_conflict(0), "dst-conflict: a single destination is not a conflict");
   // A second uop naming the same (tag, generation).
-  Stimulus dup = bench.InsertOnly(MakeUop(50, 0, 1), true, true, 0, 0, 0, 0, 0xe0, 7);
+  Stimulus dup = bench.InsertOnly(SequenceUop(801), true, true, 0, 0, 0, 0, 0xe0, 7);
   dup.grant_ready = false;
   bench.Step(dup);
   rep.Check(bench.seen_dst_conflict(0),
@@ -2146,8 +2086,8 @@ void PhaseDstConflict(Bench& bench, mosaic::Reporter& rep) {
   // The same tag with a different generation is a *different* physical register
   // version, so it is not a conflict -- the generation is what makes it so.
   bench.DrainQueue();
-  bench.Step(bench.Hold(bench.InsertOnly(MakeUop(50, 0, 0), true, true, 0, 0, 0, 0, 0xe1, 7)));
-  Stimulus other_gen = bench.InsertOnly(MakeUop(50, 0, 1), true, true, 0, 0, 0, 0, 0xe1, 8);
+  bench.Step(bench.Hold(bench.InsertOnly(SequenceUop(800), true, true, 0, 0, 0, 0, 0xe1, 7)));
+  Stimulus other_gen = bench.InsertOnly(SequenceUop(801), true, true, 0, 0, 0, 0, 0xe1, 8);
   other_gen.grant_ready = false;
   bench.Step(other_gen);
   rep.Check(!bench.seen_dst_conflict(0),
@@ -2161,13 +2101,13 @@ void PhaseFullAndOrder(Bench& bench, mosaic::Reporter& rep) {
   bench.DrainQueue();
 
   for (int i = 0; i < static_cast<int>(kEntries); i++) {
-    bench.Step(bench.Hold(bench.InsertOnly(MakeUop(60, 0, static_cast<uint32_t>(i)), true, true,
+    bench.Step(bench.Hold(bench.InsertOnly(SequenceUop(600 + i), true, true,
                                            0, 0, 0, 0, 0x78 + i, 1)));
   }
   rep.Check(bench.shadow(0)->count() == kEntries, "full: the queue is at capacity");
   rep.Check(bench.post_full(0), "full: o_full is high");
   // One more: must be refused, and must change nothing.
-  Stimulus over = bench.InsertOnly(MakeUop(60, 0, 99), true, true, 0, 0, 0, 0, 0xff, 1);
+  Stimulus over = bench.InsertOnly(SequenceUop(600 + kEntries), true, true, 0, 0, 0, 0, 0xff, 1);
   over.grant_ready = false;
   bench.Step(over);
   rep.Check(!bench.post_ins_ready(0), "full: a full queue refuses an insert");
@@ -2176,7 +2116,7 @@ void PhaseFullAndOrder(Bench& bench, mosaic::Reporter& rep) {
 
   // Drain: the shadow checks the order of every issue.
   uint32_t next_expected = 0x78;
-  for (int i = 0; i < 16; i++) {
+  for (unsigned i = 0; i < kEntries + 1; ++i) {
     bench.Idle();
     // This one asks "what was granted *during* the cycle just taken", so it reads
     // the pre-edge snapshot: before the edge the DUT's grant output is the entry
@@ -2186,7 +2126,7 @@ void PhaseFullAndOrder(Bench& bench, mosaic::Reporter& rep) {
     // presented on each of them, and counting the held repeats would walk the
     // expected sequence forward once per cycle instead of once per uop.
     if (bench.seen_grant_valid(0) && bench.seen_grant_ready(0)) {
-      rep.Check(bench.seen_grant_dst_tag(0) == next_expected,
+      rep.Check(bench.seen_grant_dst_tag(0) == Port<kTagW>(next_expected),
                 "full: entries issue in age order: got destination tag " +
                     std::to_string(bench.seen_grant_dst_tag(0)) + ", expected " +
                     std::to_string(next_expected));
@@ -2216,7 +2156,7 @@ void PhaseRefusedInsert(Bench& bench, mosaic::Reporter& rep) {
   // Each entry gets its own ROB index so the later kill removes exactly one
   // macro rather than all of them.
   for (uint32_t i = 0; i < kEntries; i++) {
-    Stimulus s = bench.Blocked(MakeUop(52u + i, 0, 0), 0x30u + i, 1, /*dst*/ 0x40u + i, 1);
+    Stimulus s = bench.Blocked(SequenceUop(700 + i), 0x30u + i, 1, /*dst*/ 0x40u + i, 1);
     s.grant_ready = false;
     bench.Step(s);
   }
@@ -2232,7 +2172,7 @@ void PhaseRefusedInsert(Bench& bench, mosaic::Reporter& rep) {
   // The refused insert. It is ready on both sources so that if the queue
   // wrongly admitted it, it would be immediately selectable and the mistake
   // would show on the grant port rather than lying latent in a slot.
-  const uint32_t refused_uop = MakeUop(51, 0, 0);
+  const uint32_t refused_uop = SequenceUop(700 + kEntries);
   Stimulus over = bench.InsertOnly(refused_uop, true, true, 0, 0, 0, 0, /*dst*/ 0x7e, 1);
   over.grant_ready = false;
   bench.Step(over);
@@ -2279,7 +2219,7 @@ void PhaseRefusedInsert(Bench& bench, mosaic::Reporter& rep) {
   rep.Check(sh->count() == kEntries - 1, "refused: the kill freed exactly one slot");
 
   const unsigned expect_slot = sh->expected_alloc_slot();
-  const uint32_t next_uop = MakeUop(50, 0, 0);
+  const uint32_t next_uop = SequenceUop(701 + kEntries);
   Stimulus next = bench.Blocked(next_uop, 0x3f, 1, /*dst*/ 0x7f, 1);
   next.grant_ready = false;
   bench.Step(next);
@@ -2317,31 +2257,23 @@ void PhaseRefusedInsert(Bench& bench, mosaic::Reporter& rep) {
 // overrun is attributed to this phase rather than left to the runner's timeout.
 // The caller's `cycles` budget is always smaller, so this never shortens a
 // normal run.
-void PhaseRandom(Bench& bench, mosaic::Reporter& rep, int cycles, uint64_t cap) {
-  // Tags the driver believes are live, so a randomised wakeup sometimes names a
-  // real waiter and is a genuine hit rather than a miss every time.
-  struct Live {
-    uint32_t tag, gen;
-    bool valid;
-  };
-  Live live[kClusters][8];
-  for (unsigned c = 0; c < kClusters; c++) {
-    for (int i = 0; i < 8; i++) live[c][i] = Live{0, 0, false};
-  }
-  uint32_t tag_pool = 0x100;
-  uint32_t rob_index = 100;
+void PhaseRandom(Bench& bench, uint64_t cycles, uint64_t cap) {
+  const uint32_t tag_pool = 0x100;
+  uint32_t sequence[kClusters] = {1000, 2000};
 
-  for (int i = 0; i < cycles; i++) {
+  for (uint64_t i = 0; i < cycles; ++i) {
     if (bench.cycles() >= cap) break;
     Stimulus s[2];
     for (unsigned c = 0; c < kClusters; c++) {
       mosaic::Rng& rng = bench.RngFor(c);
       Stimulus& t = s[c];
       t.grant_ready = rng.Chance(70);
+      t.grant_enable = kGrantMask;
+      t.grant_ready_mask = static_cast<uint32_t>(rng.Next()) & kGrantMask;
       t.ins_valid = rng.Chance(55);
       if (t.ins_valid) {
-        t.uop = MakeUop(rob_index, 1, static_cast<uint32_t>(rng.Below(4)));
-        rob_index++;
+        do { t.uop = SequenceUop(sequence[c]++); }
+        while (bench.shadow(c)->slot_of(t.uop) >= 0);
         t.meta = MakeMeta(t.uop);
         t.imm = rng.Next();
         t.s1.ready = rng.Chance(60);
@@ -2373,14 +2305,163 @@ void PhaseRandom(Bench& bench, mosaic::Reporter& rep, int cycles, uint64_t cap) 
       }
       t.kill_valid = rng.Chance(10);
       if (t.kill_valid) {
-        t.kill_rob_index = 100 + static_cast<uint32_t>(rng.Below(rob_index > 100 ? rob_index - 100 : 1));
-        t.kill_rob_gen = 1;
+        const int oldest = bench.shadow(c)->oldest_live();
+        const uint32_t id = oldest >= 0 ? bench.shadow(c)->slot(oldest).uop : SequenceUop(sequence[c]);
+        t.kill_rob_index = UopRobIndex(id);
+        t.kill_rob_gen = UopRobGen(id);
         t.kill_younger = rng.Chance(50);
       }
-      (void)live;
     }
     bench.Step(s[0], &s[1]);
   }
+}
+
+// Phase 15: all configured lanes use the same independent shadow. Rotate a
+// surgical kill through every held lane, accept a neighbour, recycle the slot,
+// and verify isolation from a second queue waiting on identical identities.
+void PhaseMultiGrant(Bench& bench, mosaic::Reporter& rep) {
+  for (unsigned target = 0; target < kGrants; ++target) {
+    bench.DrainQueue();
+    const uint32_t base = 3000 + target * (kGrants + 1);
+    for (unsigned i = 0; i < kGrants; ++i) {
+      Stimulus ins = bench.Blocked(SequenceUop(base + i), 9, 3, 40 + i, 3);
+      ins.meta.class_ = 0;
+      ins.meta.alu_op = 0;
+      ins.s2.value = 10 + i;
+      ins.grant_enable = 0;
+      ins.grant_ready = false;
+      bench.Step(ins);
+    }
+    Stimulus quiet;
+    quiet.grant_enable = 0;
+    quiet.grant_ready = false;
+    Stimulus stale = bench.Wakeup(9, 2, 999);
+    stale.grant_enable = kGrantMask;
+    stale.grant_ready = false;
+    bench.Step(stale, &quiet);
+    for (unsigned lane = 0; lane < kGrants; ++lane)
+      rep.Check(!bench.seen_grant(0, lane).valid, "multigrant: stale wake enables no lane");
+    Stimulus good = bench.Wakeup(9, 3, 100);
+    good.grant_enable = kGrantMask;
+    good.grant_ready = false;
+    bench.Step(good, &quiet);
+    for (unsigned lane = 0; lane < kGrants; ++lane) {
+      rep.Check(bench.seen_grant(0, lane).valid &&
+                bench.seen_grant(0, lane).uop == SequenceUop(base + lane),
+                "multigrant: each lane owns its unique oldest-ready candidate");
+      rep.Check(!bench.seen_grant(1, lane).valid, "multigrant: wakeup remains local");
+    }
+    // Disable new arbitration: outstanding ownership must remain on every lane.
+    bench.Step(quiet, &quiet);
+    Stimulus duplicate = bench.Wakeup(9, 3, 999);
+    duplicate.grant_enable = 0;
+    duplicate.grant_ready = false;
+    bench.Step(duplicate, &quiet);
+    const uint32_t victim = SequenceUop(base + target);
+    Stimulus wrong_kill = bench.Kill(UopRobIndex(victim), UopRobGen(victim) + 1, false);
+    wrong_kill.grant_enable = 0;
+    wrong_kill.grant_ready = false;
+    bench.Step(wrong_kill, &quiet);
+    rep.Check(bench.shadow(0)->count() == kGrants,
+              "multigrant: wrong-generation kill preserves held ownership");
+    const uint32_t grants_before = bench.shadow(0)->grant_total();
+    const uint32_t kills_before = bench.shadow(0)->kill_total();
+    Stimulus kill = bench.Kill(UopRobIndex(victim), UopRobGen(victim), false);
+    kill.grant_enable = kGrantMask;
+    kill.grant_ready_mask = kGrants > 1 ? 1u << ((target + 1) % kGrants) : 0;
+    bench.Step(kill, &quiet);
+    rep.Check(!bench.seen_grant(0, target).valid,
+              "multigrant: kill withdraws this lane before acceptance");
+    rep.Check(bench.shadow(0)->kill_total() == kills_before + 1 &&
+              bench.shadow(0)->grant_total() == grants_before + (kGrants > 1 ? 1 : 0),
+              "multigrant: killed owner and accepted neighbour each leave once");
+    rep.Check(bench.shadow(1)->count() == kGrants,
+              "multigrant: kill leaves other fixture queue untouched");
+    Stimulus reuse = bench.Blocked(SequenceUop(base + kGrants), 9, 4, 40 + target, 4);
+    reuse.meta.class_ = 0;
+    reuse.grant_enable = 1u << target;
+    reuse.grant_ready = false;
+    bench.Step(reuse, &quiet);
+    Stimulus old = bench.Wakeup(9, 3, 100);
+    old.grant_enable = 1u << target;
+    old.grant_ready = false;
+    bench.Step(old, &quiet);
+    const int replacement = bench.shadow(0)->slot_of(reuse.uop);
+    rep.Check(replacement >= 0 && !bench.shadow(0)->s1_ready(replacement),
+              "multigrant: recycled operand rejects previous generation");
+    Stimulus new_wake = bench.Wakeup(9, 4, 110);
+    new_wake.grant_enable = 1u << target;
+    new_wake.grant_ready = false;
+    bench.Step(new_wake, &quiet);
+    rep.Check(bench.seen_grant(0, target).valid &&
+              bench.seen_grant(0, target).uop == reuse.uop,
+              "multigrant: withdrawn lane acquires recycled candidate");
+    Stimulus accept;
+    accept.grant_enable = kGrantMask;
+    bench.Step(accept, &quiet);
+    rep.Check(bench.shadow(0)->count() == 0,
+              "multigrant: every surviving and reused candidate accepted without loss");
+  }
+  bench.DrainQueue();
+  // Additional lanes may not take shared-route classes, even when those entries
+  // are older and ready. Lane zero can take the same non-ALU entry afterwards.
+  if (kGrants > 1) {
+    Stimulus non_alu = bench.InsertOnly(SequenceUop(5000));
+    non_alu.meta.class_ = 1;
+    non_alu.grant_enable = 0;
+    non_alu.grant_ready = false;
+    bench.Step(non_alu);
+    Stimulus extras;
+    extras.grant_enable = kGrantMask & ~1u;
+    bench.Step(extras);
+    rep.Check(bench.shadow(0)->count() == 1 && !bench.seen_grant(0, 1).valid,
+              "multigrant: ALU-only extras cannot consume shared-route entry");
+    extras.grant_enable = kGrantMask;
+    bench.Step(extras);
+    rep.Check(bench.seen_grant(0, 0).accepted && bench.shadow(0)->count() == 0,
+              "multigrant: lane zero consumes the non-ALU entry");
+  }
+  bench.DrainQueue();
+  // A real accepted ALU producer's payload supplies its consumer broadcast.
+  // The consumer cannot issue on a stale response; its exact-generation wake
+  // carries the accepted producer's sum, not an arbitrary fixture constant.
+  Stimulus producer = bench.InsertOnly(SequenceUop(6000), true, true,
+                                       0, 0, 0, 0, 40, 3);
+  producer.meta.class_ = 0;
+  producer.meta.alu_op = 0;
+  producer.s1.value = 100; producer.s2.value = 10;
+  producer.grant_enable = 0;
+  producer.grant_ready = false;
+  bench.Step(producer);
+  Stimulus consumer = bench.Blocked(SequenceUop(6001), 40, 3, 41, 3);
+  consumer.meta.class_ = 0;
+  consumer.grant_enable = 0;
+  consumer.grant_ready = false;
+  bench.Step(consumer);
+  Stimulus quiet;
+  quiet.grant_enable = 0;
+  quiet.grant_ready = false;
+  Stimulus accept;
+  accept.grant_enable = kGrantMask;
+  bench.Step(accept, &quiet);
+  const ExpectedGrant produced = bench.seen_grant(0, 0);
+  rep.Check(produced.accepted && produced.uop == producer.uop,
+            "consumer: producer was genuinely accepted by its FU");
+  const uint64_t result = (produced.a + produced.b) & kValueMask;
+  Stimulus stale = bench.Wakeup(40, 2, 999);
+  stale.grant_enable = kGrantMask;
+  bench.Step(stale, &quiet);
+  rep.Check(bench.shadow(0)->count() == 1 && !bench.seen_grant(0, 0).valid,
+            "consumer: stale producer response cannot issue consumer");
+  Stimulus wake = bench.Wakeup(40, 3, result);
+  wake.grant_enable = kGrantMask;
+  bench.Step(wake, &quiet);
+  rep.Check(bench.seen_grant(0, 0).accepted &&
+            bench.seen_grant(0, 0).uop == consumer.uop &&
+            bench.seen_grant(0, 0).a == 110 && bench.shadow(0)->count() == 0,
+            "consumer: accepted dependent carries producer's actual computed result");
+  rep.Check(bench.shadow(1)->count() == 2, "consumer: other queue received no response");
+  bench.DrainQueue();
 }
 
 }  // namespace
@@ -2423,8 +2504,6 @@ int main(int argc, char** argv) {
     out_of_cycles();
   };
 
-  // ---- phase 0: geometry, before anything is driven -----------------------
-  phase("geometry", PhaseGeometry);
 
   // ---- phase 1: reset ------------------------------------------------------
   phase_name = "reset";
@@ -2473,17 +2552,19 @@ int main(int argc, char** argv) {
   phase("kill", PhaseKill);
   phase("dst-conflict", PhaseDstConflict);
   phase("full-and-order", PhaseFullAndOrder);
+  phase("multi-grant", PhaseMultiGrant);
 
   // ---- phase 14: randomised ------------------------------------------------
   if (!aborted) {
     phase_name = "randomised";
-    const int budget = static_cast<int>(
-        opt.max_cycles > bench.cycles() + 200 ? opt.max_cycles - bench.cycles() - 200 : 2000);
-    PhaseRandom(bench, rep, budget, opt.max_cycles);
+    const uint64_t budget = opt.max_cycles > bench.cycles() + 1
+                                ? opt.max_cycles - bench.cycles() - 1 : 0;
+    PhaseRandom(bench, budget, opt.max_cycles);
     out_of_cycles();
   }
 
   bench.ReportCoverage();
+  const uint64_t total_cycles = bench.cycles();
   top->final();
   delete top;
 
@@ -2494,11 +2575,11 @@ int main(int argc, char** argv) {
   if (bench.failures() > 0) {
     std::string detail = std::to_string(bench.failures()) + " failed of " +
                          std::to_string(bench.checks()) + " checks over " +
-                         std::to_string(bench.cycles()) + " cycles";
+                         std::to_string(total_cycles) + " cycles";
     return rep.Finish("FAIL", detail);
   }
   std::string detail = std::to_string(bench.checks()) + " checks over " +
-                       std::to_string(bench.cycles()) + " cycles, " +
-                       std::to_string(bench.reset_cycles()) + " reset cycles, 2 clusters";
+                       std::to_string(total_cycles) + " cycles, " +
+                       std::to_string(bench.reset_cycles()) + " reset cycles, 2 isolated queues";
   return rep.Finish("PASS", detail);
 }

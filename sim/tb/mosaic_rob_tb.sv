@@ -125,45 +125,10 @@ module mosaic_rob_tb (
     output logic [31:0] o_gen_w_o,
     output logic [31:0] o_pc_w_o,
     output logic [31:0] o_num_uops_w_o,
-    output logic [31:0] o_occ_w_o,
-
-    // ------------------------------------------- I-017: the second retire lane
-    // Lane 1's qualification view, exported for observation. The case does not
-    // read it (it drives lane 1 inactive) but a floating *output* is harmless
-    // while a floating *input* would be random, and pinning every new pin is
-    // what keeps this build warning-free.
-    output logic        head1_valid_o,
-    output logic        head1_ready_o,
-    output logic        head1_replay_o,
-    output logic        head1_complete_o,
-    output logic        head1_exc_o,
-    output logic        head1_closed_o,
-    output logic [31:0] head1_index_o,
-    output logic [31:0] head1_gen_o,
-    output logic [31:0] head1_tag_o,
-    output logic [63:0] head1_pc_o,
-    output logic [31:0] head1_num_uops_o,
-    output logic [31:0] head1_done_mask_o,
-    output logic [31:0] head1_done_cnt_o,
-    output logic        retire_ack_next_o
+    output logic [31:0] o_occ_w_o
 );
 
 
-  // --------------------------------------------------------------- I-017 pins
-  //
-  // `mosaic_rob` gained a second retirement lane and the `head1_*` view beside
-  // it (see the "second head view" block in rtl/core/mosaic_rob.sv). This
-  // wrapper drives lane 1 **inactive** and exports the view, so this case keeps
-  // testing exactly what it tested before: single-lane retirement. The lane is
-  // exercised where its contract lives -- CASE=commit.head_block_and_dual
-  // (sim/tb/mosaic_retire_tb.sv), which instantiates the same `mosaic_rob` and
-  // drives both lanes against an independent shadow of the two-lane pop.
-  //
-  // Tying `retire_req_next` to a constant rather than to an undriven input is
-  // deliberate: the runner builds with `--x-initial unique`, so a pin left
-  // floating would be a random value every run rather than a reproducible
-  // zero.
-  // The second lane's view, declared here and exported to the observation side.
 
   // The same contract widths mosaic_rob takes from the same generated package.
   // TAG_W and GEN_W are separate constants on purpose: a port that carries a tag
@@ -193,21 +158,44 @@ module mosaic_rob_tb (
   logic [INDEX_W-1:0]  obs_index;
   logic [BIT_W-1:0]    head_done_mask;
   logic [BIT_W-1:0]    obs_done_mask;
-  logic [63:0]         head1_pc;
-
-  // The second lane's view, declared here and exported to the observation side.
-  logic                retire_req_next;
-  logic [INDEX_W-1:0]  head1_index;
-  logic [GEN_W-1:0]    head1_gen;
-  logic [TAG_W-1:0]    head1_tag;
-  logic [CNT_W-1:0]    head1_num_uops;
-  logic [BIT_W-1:0]    head1_done_mask;
-  logic [CNT_W-1:0]    head1_done_cnt;
-
-  // Tying the request to a constant rather than leaving the pin floating is
-  // deliberate: the runner builds with `--x-initial unique`, so an undriven
-  // input would be a random value every run instead of a reproducible zero.
-  assign retire_req_next = 1'b0;
+  logic alloc_ok_lane [0:0];
+  logic alloc_refused_lane [0:0];
+  logic alloc_bad_uops_lane [0:0];
+  logic [INDEX_W-1:0] alloc_index_lane [0:0];
+  logic [GEN_W-1:0] alloc_gen_lane [0:0];
+  logic retire_ack_lane [0:0];
+  logic head_valid_lane [0:0];
+  logic head_ready_lane [0:0];
+  logic head_replay_lane [0:0];
+  logic head_complete_lane [0:0];
+  logic head_exc_lane [0:0];
+  logic head_closed_lane [0:0];
+  logic [INDEX_W-1:0] head_index_lane [0:0];
+  logic [GEN_W-1:0] head_gen_lane [0:0];
+  logic [TAG_W-1:0] head_tag_lane [0:0];
+  logic [63:0] head_pc_lane [0:0];
+  logic [CNT_W-1:0] head_num_uops_lane [0:0];
+  logic [BIT_W-1:0] head_done_mask_lane [0:0];
+  logic [CNT_W-1:0] head_done_cnt_lane [0:0];
+  assign alloc_ok_o = alloc_ok_lane[0];
+  assign alloc_refused_o = alloc_refused_lane[0];
+  assign alloc_bad_uops_o = alloc_bad_uops_lane[0];
+  assign alloc_index_o = 32'(alloc_index_lane[0]);
+  assign alloc_gen_o = 32'(alloc_gen_lane[0]);
+  assign retire_ack_o = retire_ack_lane[0];
+  assign head_valid_o = head_valid_lane[0];
+  assign head_ready_o = head_ready_lane[0];
+  assign head_replay_o = head_replay_lane[0];
+  assign head_complete_o = head_complete_lane[0];
+  assign head_exc_o = head_exc_lane[0];
+  assign head_closed_o = head_closed_lane[0];
+  assign head_index_o = 32'(head_index_lane[0]);
+  assign head_gen_o = 32'(head_gen_lane[0]);
+  assign head_tag_o = 32'(head_tag_lane[0]);
+  assign head_pc_o = head_pc_lane[0];
+  assign head_num_uops_o = 32'(head_num_uops_lane[0]);
+  assign head_done_mask = head_done_mask_lane[0];
+  assign head_done_cnt_o = 32'(head_done_cnt_lane[0]);
   assign alloc_num_uops = alloc_num_uops_i[CNT_W-1:0];
   assign alloc_tag      = alloc_tag_i[TAG_W-1:0];
   assign close_index    = close_index_i[INDEX_W-1:0];
@@ -217,37 +205,22 @@ module mosaic_rob_tb (
   assign cmp_uop        = cmp_uop_i[UOP_W-1:0];
   assign obs_index      = obs_index_i[INDEX_W-1:0];
 
-  mosaic_rob u_rob (
+  mosaic_rob #(.ALLOC_LANES(1), .RET_LANES(1)) u_rob (
       .clk              (clk),
       .rst              (rst),
 
-      .alloc_valid      (alloc_valid_i),
-      .alloc_tag        (alloc_tag),
-      .alloc_pc         (alloc_pc_i),
-      .alloc_num_uops   (alloc_num_uops),
-      .alloc_exc        (alloc_exc_i),
-      .alloc_open       (alloc_open_i),
-      .alloc_ok         (alloc_ok_o),
-      .alloc_refused    (alloc_refused_o),
+      .alloc_valid      ('{alloc_valid_i}),
+      .alloc_tag        ('{alloc_tag}),
+      .alloc_pc         ('{alloc_pc_i}),
+      .alloc_num_uops   ('{alloc_num_uops}),
+      .alloc_exc        ('{alloc_exc_i}),
+      .alloc_open       ('{alloc_open_i}),
+      .alloc_ok         (alloc_ok_lane),
+      .alloc_refused    (alloc_refused_lane),
       .alloc_full       (alloc_full_o),
-      .alloc_bad_uops   (alloc_bad_uops_o),
-      .alloc_index      (alloc_index_o[INDEX_W-1:0]),
-      .alloc_gen        (alloc_gen_o[GEN_W-1:0]),
-      // The second allocation port (added with the two-wide front end). This
-      // wrapper drives one allocation at a time, so lane 1 is tied off; the port
-      // is connected rather than left dangling so the module's full interface is
-      // visible here.
-      .alloc2_valid    (1'b0),
-      .alloc2_tag      ({TAG_W{1'b0}}),
-      .alloc2_pc       (64'd0),
-      .alloc2_num_uops (CNT_W'(1)),
-      .alloc2_exc      (1'b0),
-      .alloc2_open     (1'b0),
-      .alloc2_ok       (),
-      .alloc2_refused  (),
-      .alloc2_bad_uops (),
-      .alloc2_index    (),
-      .alloc2_gen      (),
+      .alloc_bad_uops   (alloc_bad_uops_lane),
+      .alloc_index      (alloc_index_lane),
+      .alloc_gen        (alloc_gen_lane),
 
       .close_valid      (close_valid_i),
       .close_index      (close_index),
@@ -265,37 +238,21 @@ module mosaic_rob_tb (
       .cmp_stale        (cmp_stale_o),
       .cmp_bad_uop      (cmp_bad_uop_o),
 
-      .retire_req       (retire_req_i),
-      .retire_ack       (retire_ack_o),
-      .head_valid       (head_valid_o),
-      .head_ready       (head_ready_o),
-      .head_replay      (head_replay_o),
-      .head_complete    (head_complete_o),
-      .head_exc         (head_exc_o),
-      .head_closed      (head_closed_o),
-      .head_index       (head_index_o[INDEX_W-1:0]),
-      .head_gen         (head_gen_o[GEN_W-1:0]),
-      .head_tag         (head_tag_o[TAG_W-1:0]),
-      .head_pc          (head_pc_o),
-      .head_num_uops    (head_num_uops_o[CNT_W-1:0]),
-      .head_done_mask   (head_done_mask),
-      .head_done_cnt    (head_done_cnt_o[CNT_W-1:0]),
-      .head1_valid      (head1_valid_o),
-      .head1_ready      (head1_ready_o),
-      .head1_replay     (head1_replay_o),
-      .head1_complete   (head1_complete_o),
-      .head1_exc        (head1_exc_o),
-      .head1_closed     (head1_closed_o),
-      .head1_index      (head1_index),
-      .head1_gen        (head1_gen),
-      .head1_tag        (head1_tag),
-      .head1_pc         (head1_pc_o),
-      .head1_num_uops   (head1_num_uops),
-      .head1_done_mask  (head1_done_mask),
-      .head1_done_cnt   (head1_done_cnt),
-
-      .retire_req_next  (retire_req_next),
-      .retire_ack_next  (retire_ack_next_o),
+      .retire_req       ('{retire_req_i}),
+      .retire_ack       (retire_ack_lane),
+      .head_valid       (head_valid_lane),
+      .head_ready       (head_ready_lane),
+      .head_replay      (head_replay_lane),
+      .head_complete    (head_complete_lane),
+      .head_exc         (head_exc_lane),
+      .head_closed      (head_closed_lane),
+      .head_index       (head_index_lane),
+      .head_gen         (head_gen_lane),
+      .head_tag         (head_tag_lane),
+      .head_pc          (head_pc_lane),
+      .head_num_uops    (head_num_uops_lane),
+      .head_done_mask   (head_done_mask_lane),
+      .head_done_cnt    (head_done_cnt_lane),
 
       .flush_valid      (flush_valid_i),
 

@@ -234,3 +234,11 @@ A package that claims more than it implements is the card's own fail mode, so:
   through the permitted-set comparator; a future tree implementation would also
   be accepted, which is the point of enumerating the set instead of pinning the
   value.
+
+## Physical numeric lanes (2026-10-04)
+
+`S-3-vector-resources.md` records real independent numeric engine requests and
+shared-VRF byte/flag/cancellation consumers at all 16 legal engine/lane pairs.
+Pending NV/OF/NX only becomes architectural on commit; masked-off exceptions
+do not contribute. Full vector fused arithmetic, sqrt and F/D/V ISA closure
+remain open; physical replication alone does not advertise those capabilities.

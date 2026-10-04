@@ -1,32 +1,24 @@
 // ============================================================================
 // mosaic_dispatch -- the front of the machine (work package I-023).
 //
-// One or two decoded macros per cycle are allocated -- a rename group, a ROB
-// entry each -- and then inserted into their cluster's issue queues when those
+// Up to LANES decoded macros per cycle are allocated -- a rename group, a ROB
+// entry each -- and then inserted through the fixed service ports when their
 // queues can take them. The two steps are decoupled, because the allocation is
 // irrevocable (rename's free list, the ROB occupancy and the descriptor store
 // all move) while the insert may have to wait for issue-queue space. The macros
 // wait in a small dispatch queue whose depth is argued below.
 //
-// ------------------------------------------------------- two-wide allocation
+// ------------------------------------------------------- ordered allocation
 //
-// Up to two macros are allocated, renamed, operand-read and inserted per cycle.
-// The group is presented to `mosaic_rename` on its two-wide port (I-014) and to
-// `mosaic_rob` on the second allocation port this package added, and both take
-// the pair atomically: a group rename refuses is not offered to the ROB, and a
-// group the ROB has no room for is not offered to rename. The pair is presented
-// only when both decoded lanes are **cluster-class** macros (an ALU, branch,
-// MUL/DIV or FP macro, all of which enter a cluster's issue queue) and neither
-// is a control transfer.
+// Ordinary cluster macros form an ordered allocation prefix of up to LANES.
+// A branch, memory, system, vector or illegal macro ends a younger-lane prefix;
+// a special head uses its existing single service. Admission accounts for ROB,
+// dispatch queue, shared physical-tag and rename-journal capacity before rename
+// is offered anything. Only accepted macros leave decode; an unallocated tail
+// remains owned by the decode queue.
 //
-// The same-cycle second **insert** ships. It was held for a time because it
-// exposed a retirement-order defect in `retire.width_and_order` (V-013); the
-// defect was not in this package -- it was the core's lane-1 suppression
-// predicate, which did not cover the system instructions that redirect (MRET,
-// SRET, SFENCE.VMA) -- and with that fixed the insert is restored here in full.
-// The root cause, the experiments that localised it and the negative control
-// that still catches a two-slot ordering break are in
-// results/reports/held-insert.md.
+// Allocation width is independent of service width: the two cluster insert
+// ports still take at most one macro each, and memory/system remain serialized.
 //
 // What is deliberately one-wide, and why:
 //
@@ -43,17 +35,12 @@
 //     need two, and a machine that half-widened there would be worse than a
 //     narrow one.
 //
-// A macro the machine has no path for (`l0_unsupported`) is still refused before
-// anything is allocated, and still takes exactly the one lane-0 entry it always
-// did.
+// A macro the machine has no path for (`l0_unsupported`) is refused before
+// allocation and stops the machine at the held decode head.
 //
-// The two-cluster affinity is applied across the pair: lane 0 goes to the
-// alternating cluster (or, under the dynamic strategy, where the steering sends
-// it) and lane 1 to the other one. The two clusters each accept one insert per
-// cycle, so a pair whose two macros target different clusters inserts together;
-// a pair that collides on one cluster -- a MUL/DIV or FP lane 1, whose shared
-// unit is reached only through cluster 0's queue -- inserts one per cycle, in
-// program order, through the queue's back-pressure.
+// Fixed cluster affinity alternates once per allocated macro, except MUL/DIV
+// and FP use cluster 0's shared-unit path. Colliding queued macros insert on
+// separate cycles in program order, independent of allocation width.
 //
 // ------------------------------------------------------- unsupported macros
 //
@@ -173,38 +160,26 @@ localparam int unsigned DSP_UOP_W  = 3;
 localparam int unsigned DSP_UOP_ID_W = DSP_IDX_W + DSP_RGEN_W + DSP_UOP_W;
 localparam int unsigned DSP_BANKS  = mosaic_cfg_pkg::MOSAIC_PRF_BANKS;
 localparam int unsigned DSP_ENTRIES = mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES;
-// Depth 8: two allocations in flight per cycle, plus the insert latencies of two
-// clusters and the few cycles a bank conflict on the operand read can add, plus
-// the run-ahead the deeper instruction queue is there to create. The argument
-// that the depth cannot deadlock is in the header.
+// The fixed service queue absorbs allocation bursts while its two cluster
+// ports and serialized memory/system ports drain in order. Full means admission
+// stops, never that a decoded tail is dropped; the no-deadlock argument is above.
 localparam int unsigned DSP_DEPTH  = 8;
 localparam int unsigned DSP_CNT_W  = $clog2(DSP_DEPTH + 1);
-localparam int unsigned DSP_QW     = (DSP_DEPTH <= 1) ? 1 : $clog2(DSP_DEPTH);
-// The reduced vector decode's own width, so a lane-1 entry can zero it without
-// an assignment pattern (this project's RTL style forbids them).
-localparam int unsigned DSP_VEC_W  = $bits(mosaic_pkg::vec_payload_t);
-
-// The CSR/memory control bits of `decode_ctl_t` are not read here: this package
-// services ALU, branch and MUL/DIV macros only, and a memory or system macro
-// leaves through its own insert port (see the header). The two-wide decoded
-// input is read in full: lane 1 is allocated and renamed on the second
-// allocation port this package added to mosaic_rob.
+// Allocation width and the fixed service topology are separate contracts.
 /* verilator lint_off UNUSEDSIGNAL */
 module mosaic_dispatch #(
-    // The number of decoded lanes this instance consumes, driven by the generated
-    // geometry (`MOSAIC_DISPATCH_WIDTH`) at the core. With LANES == 1 the module
-    // allocates one macro per cycle: the pair decision (`wide_pair`) is forced
-    // low, so lane 1 is never offered to rename, the ROB or a cluster, and the
-    // decoded lane 1 is ignored. A width the module does not implement is an
-    // elaboration-time refusal (see the lane-count check below), never a silently
-    // ignored knob.
-    parameter int unsigned LANES = mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH
+    // The core selects min(rename width, dispatch width); neither generated
+    // width is required to equal the other.
+    parameter int unsigned LANES = (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH <
+                                   mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH)
+                                  ? mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH
+                                  : mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH
 ) (
     input  logic                        clk,
     input  logic                        rst,
 
     // ------------------------------------------------- the fabric strategy
-    // I-090. Low is the fixed baseline this core has always used: the first
+    // I-029 integration. Low is the fixed baseline: the first
     // macro of a fetched pair goes to cluster 0, the second to cluster 1, and
     // MUL/DIV and FP macros go to cluster 0 because that queue's grant is the
     // one routed to the shared units. High replaces that alternating toggle
@@ -219,161 +194,60 @@ module mosaic_dispatch #(
     input  logic                        fab_dyn,
 
     // ------------------------------------------------------ decoded macros in
-    // Lane 0 is the older macro. Lane 1 is offered in the same cycle and is
-    // allocated on the second allocation port in that same cycle when the pair
-    // is cluster-class (see the header).
-    input  logic [1:0]                  dec_valid,
-    input  mosaic_pkg::decode_ctl_t     dec_ctl0,
-    input  mosaic_pkg::decode_ctl_t     dec_ctl1,
-    input  logic [DSP_XLEN-1:0]         dec_pc0,
-    input  logic [DSP_XLEN-1:0]         dec_pc1,
-    // I-041: the decoded instruction's own length in bytes (2 or 4) and its own
-    // bits. The length is needed for the link value a compressed jump writes and
-    // for the event record; the bits are needed for the event record. Both come
-    // from the fetch unit through the decode buffer and neither is re-derived.
-    input  logic [2:0]                  dec_len0,
-    input  logic [31:0]                 dec_bits0,
-    // Lane 1's own length and bits, for the same reason lane 0's are here: a
-    // second macro allocated in the same cycle must carry its own instruction
-    // identity into the descriptor store, or the retire event for it would
-    // report lane 0's instruction.
-    input  logic [2:0]                  dec_len1,
-    input  logic [31:0]                 dec_bits1,
+    // Oldest-first decode lanes; every instruction keeps its own identity.
+    input  logic                        dec_valid [0:LANES-1],
+    input  mosaic_pkg::decode_ctl_t      dec_ctl [0:LANES-1],
+    input  logic [DSP_XLEN-1:0]          dec_pc [0:LANES-1],
+    input  logic [2:0]                   dec_len [0:LANES-1],
+    input  logic [31:0]                  dec_bits [0:LANES-1],
 
-    // ----------------------------------------------------- rename allocation
-    output logic                        alloc_req,
-    output logic [4:0]                  alloc_rd,
-    // F/D (I-050): the namespace each renamed operand lives in. `alloc_is_fp`
-    // selects the FP destination map; `rs1_is_fp`/`rs2_is_fp` select the FP
-    // source map. An instruction that does not use a source presents it in the
-    // integer namespace, exactly as it presents an unused source as x0.
-    output logic                        alloc_is_fp,
-    output logic                        rs1_is_fp,
-    output logic                        rs2_is_fp,
-    input  logic                        alloc_accepted,
-    input  logic                        alloc_exhausted,
-    input  logic                        alloc_squashed,
-    input  logic                        alloc_is_x0,
-    input  logic                        alloc_new_valid,
-    input  logic [DSP_TAG_W-1:0]        alloc_new_tag,
-    input  logic [DSP_IGEN_W-1:0]       alloc_new_gen,
+    // Rename shares its physical free pool across the integer/FP namespaces.
+    input  logic [DSP_TAG_W:0]           rename_free_count,
+    input  logic [$clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES+1)-1:0]
+                                        rename_journal_free_count,
+    output logic                        alloc_req [0:LANES-1],
+    output logic [4:0]                  alloc_rd [0:LANES-1],
+    output logic                        alloc_is_fp [0:LANES-1],
+    input  logic                        alloc_accepted [0:LANES-1],
+    input  logic                        alloc_exhausted [0:LANES-1],
+    input  logic                        alloc_squashed [0:LANES-1],
+    input  logic                        alloc_is_x0 [0:LANES-1],
+    input  logic                        alloc_new_valid [0:LANES-1],
+    input  logic [DSP_TAG_W-1:0]         alloc_new_tag [0:LANES-1],
+    input  logic [DSP_IGEN_W-1:0]        alloc_new_gen [0:LANES-1],
 
-    // ------------------------------------------------- lane 1 rename (I-014)
-    // The second allocation port. It is driven only when *both* decoded lanes
-    // are cluster-class macros and the queue and the ROB each have room for two,
-    // so the machine never presents a group rename must refuse half of. See the
-    // "two-wide allocation" section below for what is deliberately one-wide.
-    output logic                        alloc2_req,
-    output logic [4:0]                  alloc2_rd,
-    output logic                        alloc2_is_fp,
-    input  logic                        alloc2_accepted,
-    input  logic                        alloc2_exhausted,
-    input  logic                        alloc2_squashed,
-    input  logic                        alloc2_is_x0,
-    input  logic                        alloc2_new_valid,
-    input  logic [DSP_TAG_W-1:0]        alloc2_new_tag,
-    input  logic [DSP_IGEN_W-1:0]       alloc2_new_gen,
+    // Sources 2*k and 2*k+1 belong to decode lane k.
+    output logic [4:0]                  rs_addr [0:2*LANES-1],
+    output logic                        rs_is_fp [0:2*LANES-1],
+    input  logic                        rs_is_x0 [0:2*LANES-1],
+    input  logic                        rs_bypass [0:2*LANES-1],
+    input  logic [DSP_TAG_W-1:0]         rs_tag [0:2*LANES-1],
+    input  logic [DSP_IGEN_W-1:0]        rs_gen [0:2*LANES-1],
+    input  logic [DSP_ENTRIES-1:0]       gen_valid,
 
-    // -------------------------------------------------- rename source reads
-    output logic [4:0]                  rs1_addr,
-    output logic [4:0]                  rs2_addr,
-    input  logic                        rs1_is_x0,
-    input  logic                        rs2_is_x0,
-    input  logic [DSP_TAG_W-1:0]        rs1_tag,
-    input  logic [DSP_IGEN_W-1:0]       rs1_gen,
-    input  logic [DSP_TAG_W-1:0]        rs2_tag,
-    input  logic [DSP_IGEN_W-1:0]       rs2_gen,
-    // rename's per-tag allocation validity: `gen_valid[tag]` is high once an
-    // allocation has taken that tag since reset. The architectural initial
-    // mapping is recognised with `!gen_valid[tag]` -- see the operands section of
-    // the header for why this bit and not `(tag, generation)` is the exact test.
-    // rename exposes it on its `dbg_gen_valid` read-out.
-    input  logic [DSP_ENTRIES-1:0]      gen_valid,
+    // Capacity is checked before irreversible rename allocation.
+    input  logic [$clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES+1)-1:0]
+                                        rob_free_count,
+    output logic                        rob_alloc_valid [0:LANES-1],
+    output logic [DSP_TAG_W-1:0]         rob_alloc_tag [0:LANES-1],
+    output logic [DSP_XLEN-1:0]          rob_alloc_pc [0:LANES-1],
+    output logic [3:0]                  rob_alloc_num_uops [0:LANES-1],
+    output logic                        rob_alloc_exc [0:LANES-1],
+    output logic                        rob_alloc_open [0:LANES-1],
+    input  logic                        rob_alloc_ok [0:LANES-1],
+    input  logic                        rob_alloc_refused [0:LANES-1],
+    input  logic [DSP_IDX_W-1:0]         rob_alloc_index [0:LANES-1],
+    input  logic [DSP_RGEN_W-1:0]        rob_alloc_gen [0:LANES-1],
 
-    // ------------------------------------------------- lane 1 source reads
-    // rename's second pair of source ports (rs3/rs4), for the second macro of a
-    // two-wide group. `rs3_bypass`/`rs4_bypass` say the source names lane 0's
-    // destination and rename has resolved it to lane 0's new (tag, generation);
-    // the entry records that identity either way, so the flag is observation
-    // only and the insert never needs to wait for lane 0's value.
-    output logic [4:0]                  rs3_addr,
-    output logic [4:0]                  rs4_addr,
-    output logic                        rs3_is_fp,
-    output logic                        rs4_is_fp,
-    input  logic                        rs3_is_x0,
-    input  logic                        rs4_is_x0,
-    input  logic                        rs3_bypass,
-    input  logic                        rs4_bypass,
-    input  logic [DSP_TAG_W-1:0]        rs3_tag,
-    input  logic [DSP_IGEN_W-1:0]       rs3_gen,
-    input  logic [DSP_TAG_W-1:0]        rs4_tag,
-    input  logic [DSP_IGEN_W-1:0]       rs4_gen,
-
-    // ---------------------------------------------------------- ROB allocate
-    // "the ROB has room for one more entry". A single bit, not the occupancy
-    // count: the request is gated on it, and the ROB's own `alloc_ok` is the
-    // answer that matters.
-    input  logic                        rob_free_any,
-    // "the ROB has room for two more entries". A two-wide group is presented to
-    // the ROB only when this is high, so the ROB's own second-lane refusal is a
-    // resource statement the front end acts on *before* rename allocates: a pair
-    // whose second entry the ROB could not take would be a renamed instruction
-    // with no ROB slot. The second lane is refused, not dropped -- it stays in
-    // the queue and is the next cycle's lane 0.
-    input  logic                        rob_free_two,
-    output logic                        rob_alloc_valid,
-    output logic [DSP_TAG_W-1:0]        rob_alloc_tag,
-    output logic [DSP_XLEN-1:0]         rob_alloc_pc,
-    output logic [3:0]                  rob_alloc_num_uops,
-    output logic                        rob_alloc_exc,
-    output logic                        rob_alloc_open,
-    input  logic                        rob_alloc_ok,
-    input  logic                        rob_alloc_refused,
-    input  logic [DSP_IDX_W-1:0]        rob_alloc_index,
-    input  logic [DSP_RGEN_W-1:0]       rob_alloc_gen,
-
-    // ------------------------------------------------- lane 1 ROB allocate
-    // The ROB's second allocation port (added by this package). It is offered
-    // only in a cycle `rob_free_two` says there is room, so `rob_alloc2_ok` is
-    // the ROB's acknowledgement and never a surprise refusal.
-    output logic                        rob_alloc2_valid,
-    output logic [DSP_TAG_W-1:0]        rob_alloc2_tag,
-    output logic [DSP_XLEN-1:0]         rob_alloc2_pc,
-    output logic [3:0]                  rob_alloc2_num_uops,
-    output logic                        rob_alloc2_exc,
-    output logic                        rob_alloc2_open,
-    input  logic                        rob_alloc2_ok,
-    input  logic                        rob_alloc2_refused,
-    input  logic [DSP_IDX_W-1:0]        rob_alloc2_index,
-    input  logic [DSP_RGEN_W-1:0]       rob_alloc2_gen,
-
-    // ----------------------------------------------------- descriptor store
-    output logic                        desc_wr_valid,
-    output logic [DSP_IDX_W-1:0]        desc_wr_index,
-    output logic [DSP_TAG_W-1:0]        desc_wr_tag,
-    output logic [DSP_PGEN_W-1:0]       desc_wr_gen,
-    output logic [4:0]                  desc_wr_rd,
-    output logic                        desc_wr_reg_we,
-    // "This macro is a store", so the ROB's commit path can name the store it
-    // is retiring and the store queue can authorise exactly that entry.
-    output logic                        desc_wr_is_store,
-    // I-041: the retire record's instruction identity -- the instruction's own
-    // length and its own bits -- written with the rest of the descriptor so the
-    // event stream can report what retired rather than only where.
-    output logic [2:0]                  desc_wr_len,
-    output logic [31:0]                 desc_wr_insn,
-    // Lane 1's descriptor write. `mosaic_macro_desc` already carries two write
-    // lanes (they were added with the two-wide retire lane); this package is what
-    // first drives the second one.
-    output logic                        desc_wr2_valid,
-    output logic [DSP_IDX_W-1:0]        desc_wr2_index,
-    output logic [DSP_TAG_W-1:0]        desc_wr2_tag,
-    output logic [DSP_PGEN_W-1:0]       desc_wr2_gen,
-    output logic [4:0]                  desc_wr2_rd,
-    output logic                        desc_wr2_reg_we,
-    output logic                        desc_wr2_is_store,
-    output logic [2:0]                  desc_wr2_len,
-    output logic [31:0]                 desc_wr2_insn,
+    output logic                        desc_wr_valid [0:LANES-1],
+    output logic [DSP_IDX_W-1:0]         desc_wr_index [0:LANES-1],
+    output logic [DSP_TAG_W-1:0]         desc_wr_tag [0:LANES-1],
+    output logic [DSP_PGEN_W-1:0]        desc_wr_gen [0:LANES-1],
+    output logic [4:0]                  desc_wr_rd [0:LANES-1],
+    output logic                        desc_wr_reg_we [0:LANES-1],
+    output logic                        desc_wr_is_store [0:LANES-1],
+    output logic [2:0]                  desc_wr_len [0:LANES-1],
+    output logic [31:0]                 desc_wr_insn [0:LANES-1],
 
     // ------------------------------------------- ready table query (arbiter)
     output logic [1:0]                  rq_valid,
@@ -535,7 +409,7 @@ module mosaic_dispatch #(
     output logic [DSP_IGEN_W-1:0]       c1_ins_dst_gen,
 
     // ------------------------------------------------ the fabric's own state
-    // I-090: the two clusters' issue-queue occupancy, which the dynamic policy
+    // I-029: the two clusters' issue-queue occupancy, which the dynamic policy
     // reads as the least-loaded key. They come straight from the clusters'
     // `o_count` ports; dispatch does not compute a second occupancy of its
     // own, because a policy that guesses the machine's load is not measuring
@@ -583,26 +457,17 @@ module mosaic_dispatch #(
     // whether an instruction traps.
     input  logic                        rob_empty_i,
     output logic                        stop,           // unsupported macro seen
-    // How many decoded macros left the input this cycle (0, 1 or 2). The
-    // instruction queue pops on this, so a macro that was refused as unsupported
-    // is consumed exactly once and a pair that both allocated is consumed in the
-    // one cycle they did. It is never 2 with a refusal, and never 2 unless both
-    // lanes were allocated: the two facts are the same decision.
-    output logic [1:0]                  o_pop_count,
+    // Only the accepted allocation prefix is consumed. Refusal holds lane 0.
+    output logic [$clog2(LANES+1)-1:0]  o_pop_count,
 
-    // ------------------------------------------------------------ counters
+    // Counts are actual allocation/service events, not declared geometry.
     output logic [31:0]                 o_alloc_ctr,
-    // Cycles in which the pair decision allocated two macros, and cycles in
-    // which the second macro of a pair was inserted in the same cycle as the
-    // first. These are what make "two-wide" a measurement rather than a claim:
-    // a front end that never fires them is single-wide whatever its ports say.
-    output logic [31:0]                 o_alloc2_ctr,
-    output logic [31:0]                 o_pair_ctr,
-    // The dispatch queue's occupancy summed over cycles, so the case can report
-    // a mean depth rather than only a rate.
+    output logic [31:0]                 o_alloc_lane_ctr [0:LANES-1],
+    output logic [31:0]                 o_group_ctr [0:LANES],
+    output logic [31:0]                 o_insert_group_ctr,
     output logic [31:0]                 o_occ_sum,
-    output logic [31:0]                 o_pair_offer_ctr,
-    output logic [31:0]                 o_l1_elig_ctr,
+    output logic [31:0]                 o_group_offer_ctr,
+    output logic [31:0]                 o_prefix_eligible_ctr,
     output logic [31:0]                 o_ins_ctr,
     output logic [31:0]                 o_unsupported_ctr,
     output logic [31:0]                 o_illegal_ctr,
@@ -618,7 +483,7 @@ module mosaic_dispatch #(
     output logic                        o_queue_full,
 
     // --------------------------------------------------- fabric observation
-    // I-090: what the steering decided, so the case reports the decisions
+    // I-029: what the steering decided, so the case reports the decisions
     // rather than inferring them. `o_fab_unit_issues` is one 32-bit counter per
     // routable target (0/1 the two clusters, 2 the shared MUL/DIV+FP route, 3
     // the LSU), `o_fab_reason_ctr` is one per `grant_reason` value (0 none,
@@ -719,65 +584,41 @@ module mosaic_dispatch #(
   disp_ent_t            head;
   logic                 head_valid;
   logic [DSP_CNT_W-1:0] q_cnt_next;
-  logic [DSP_QW-1:0]    push_at;
-  logic                 queue_has_room;
-  logic                 head_fire;
-  logic                 l0_unsupported;
-  logic                 l0_refused;
-  logic                 l0_illegal;
-  logic                 alloc_now;
-  logic                 alloc_ok;
-  logic                 alloc2_ok;
-  logic                 queue_has_room2;
-  logic [DSP_CNT_W-1:0] queue_room_after_pop;
-  // The lane class facts and the pair decision.
-  logic                 l0_is_mem, l0_is_sys, l0_is_ctrl;
-  logic                 l1_is_mem, l1_is_sys, l1_is_ctrl;
-  logic                 l1_eligible, wide_pair;
-  logic                 target_cluster, target_cluster1;
-  // Lane 1's source identities, latched from rename's second read port pair.
-  logic [DSP_TAG_W-1:0] rs3_tag_v, rs4_tag_v;
-  logic [DSP_IGEN_W-1:0] rs3_gen_v, rs4_gen_v;
-  logic                 s3_init_fold, s4_init_fold;
-  mosaic_uop_pkg::uop_meta_t new_meta1;
-  // The quantum of work dispatched this cycle.
-  logic [DSP_CNT_W-1:0] pop_n;
+    logic                 queue_has_room;
+    logic                 head_fire;
+    logic                 l0_unsupported;
+    logic                 l0_refused;
+    logic                 l0_illegal;
+    logic                 alloc_now;
+    logic                 alloc_ok [0:LANES-1];
+    logic [DSP_CNT_W-1:0] queue_room_after_pop;
+    logic                 lane_special [0:LANES-1];
+    logic                 target_cluster [0:LANES-1];
+    logic                 init_fold [0:2*LANES-1];
+    mosaic_uop_pkg::uop_meta_t new_meta [0:LANES-1];
+    disp_ent_t            e_new [0:LANES-1];
+    int unsigned          eligible_count, offer_count, accepted_count;
+    logic [DSP_CNT_W-1:0] pop_n;
   logic                 head1_valid;
-  // The second entry's system and vector payload fields are never read (lane 1
-  // is always a cluster macro), so this view of it is intentionally partial.
+  // The second service view is not an allocation lane: it may be a special
+  // macro queued by an earlier cycle, and must wait to become service head.
   /* verilator lint_off UNUSEDSIGNAL */
   disp_ent_t            head1;
   /* verilator lint_on UNUSEDSIGNAL */
   logic                 head1_is_mem, head1_is_sys;
 `ifdef MOSAIC_DISPATCH_MUTANT_H1_NO_CTRL
-  // Only the H1_NO_CTRL diagnostic reads this. A lane-1 entry can never be a
-  // control transfer -- `l1_eligible`, and so `wide_pair`, excludes one -- so
-  // the shipping lane-1 guard has no control-class term and this signal would
-  // be unused (and a lint error) if it were declared unconditionally. See the
-  // note at `h1_ins_ok` for why the guard is not needed in shipping.
   logic                 head1_is_ctrl;
 `endif
   logic                 head1_fire;
   logic                 h1_need_s1, h1_need_s2;
-  logic [DSP_QW-1:0]    push_at1;
-  disp_ent_t            e0_new, e1_new;
+    // Two service views are fixed by the two physical cluster insert ports.
   logic                 stop_q;
   logic                 aff_toggle;
-  logic [DSP_TAG_W-1:0] rs1_tag_v, rs2_tag_v;
-  logic [DSP_IGEN_W-1:0] rs1_gen_v, rs2_gen_v;
   logic                 s1_needs_read, s2_needs_read;
-  // "This macro's first operand is the CSR immediate form's zimm, not a
-  // register": decided from lane 0's decode at the head, and used both when the
-  // entry is built and when its operand is selected.
-  logic                 sys_imm_form;
   logic                 head_is_sys;
   logic                 sys_ins_offer;
   logic [DSP_XLEN-1:0]  sys_src1_val;
   logic [DSP_XLEN-1:0]  sys_src2_val;
-  // The initial-mapping fold stored in a queue entry: the shipping build passes
-  // rename's flag through, and the two negative controls replace it with one
-  // half of the wrong rule each. See the operands section of the header.
-  logic                 s1_init_fold, s2_init_fold;
   logic [1:0][1:0]      bank_of_src;
   // Lane 1's operand banks and read eligibility.
   logic [1:0][1:0]      bank_of_src1;
@@ -800,14 +641,16 @@ module mosaic_dispatch #(
   logic [DSP_XLEN-1:0]  ins_imm_v;
   logic [DSP_TAG_W-1:0] ins_dst_tag_v;
   logic [DSP_IGEN_W-1:0] ins_dst_gen_v;
-  mosaic_uop_pkg::uop_meta_t new_meta;
 
-  logic [31:0] alloc_ctr, alloc2_ctr, pair_ctr, pair_offer_ctr, l1_elig_ctr, ins_ctr, occ_sum, unsup_ctr, illegal_ctr, exhausted_ctr, squashed_ctr;
+  logic [31:0] alloc_ctr, insert_group_ctr, group_offer_ctr, prefix_eligible_ctr;
+  logic [31:0] alloc_lane_ctr [0:LANES-1];
+  logic [31:0] group_ctr [0:LANES];
+  logic [31:0] ins_ctr, occ_sum, unsup_ctr, illegal_ctr, exhausted_ctr, squashed_ctr;
   logic [31:0] stall_ctr, src_read_ctr, src_conflict_ctr, src_bad_ctr;
   logic [31:0] rob_full_ctr, queue_stall_ctr;
 
   // --------------------------------------------------------------------------
-  // The fabric: the dynamic steering policy (I-090 wiring of I-029)
+  // The fabric: the integrated dynamic steering policy (I-029)
   // --------------------------------------------------------------------------
   // The router is one macro wide, exactly like the dispatch queue it sits in:
   // the head is the macro about to leave for a cluster or the memory path, and
@@ -879,406 +722,173 @@ module mosaic_dispatch #(
   // front end that runs further ahead than the old two-entry buffer made
   // possible. `rob_empty_i` restores the rule the header states: refuse only
   // when it is the architectural next instruction.
-  assign l0_refused = l0_unsupported && !branch_in_flight &&
-                      (!l0_trap_unarmed || rob_empty_i);
-  // The decode input is consumed exactly once per instruction. A pair that both
-  // allocated is consumed in one cycle; a refusal consumes the one macro the
-  // machine is stopping at; nothing else consumes anything.
-`ifdef MOSAIC_DISPATCH_MUTANT_DROP_PAIR_TAIL
-  // NEGATIVE CONTROL (two-wide front end): when lane 1 was eligible but was not
-  // allocated -- the ROB or the dispatch queue was nearly full and *refused* the
-  // group, which is the correct behaviour -- the decode input is popped by two
-  // anyway. The second macro is consumed and never allocated: an instruction the
-  // machine silently drops. The absolute checks on the `alu_burst` workload of
-  // perf.equal_resource_compare (all 96 adds executed; retire PCs strictly
-  // increasing) must fail.
-  assign o_pop_count = {1'b0, alloc_ok} + {1'b0, alloc2_ok} + {1'b0, l0_refused} +
-                       {1'b0, (alloc_now && l1_eligible && !alloc2_ok && !l0_refused)};
-`else
-  assign o_pop_count = {1'b0, alloc_ok} + {1'b0, alloc2_ok} + {1'b0, l0_refused};
-`endif
-
   logic l0_trap_unarmed;
-
-  assign l0_trap_unarmed = dec_valid[0] && dec_ctl0.is_system &&
-                           (dec_ctl0.is_ecall || dec_ctl0.is_ebreak) &&
+  assign l0_refused = l0_unsupported && !stop_q && !branch_in_flight &&
+                      (!l0_trap_unarmed || rob_empty_i);
+  assign l0_trap_unarmed = dec_valid[0] && dec_ctl[0].is_system &&
+                           (dec_ctl[0].is_ecall || dec_ctl[0].is_ebreak) &&
                            !trap_vector_armed_i;
-
-  // ----------------------------------------------------------- lane classes
-  // Which insert path each decoded lane needs. Only a cluster-class pair is
-  // allocated two wide: a memory macro captures operands into a queue, a system
-  // or vector macro is resolved at the architectural boundary, and a control
-  // transfer allocates alone so the one in-flight-branch barrier stays one bit
-  // (see the header).
-  assign l0_is_mem  = dec_ctl0.mem_kind != mosaic_pkg::MEM_NONE;
-  assign l0_is_sys  = dec_ctl0.is_system || dec_ctl0.is_miscmem || dec_ctl0.is_vec;
-  assign l0_is_ctrl = dec_ctl0.is_branch || dec_ctl0.is_jal || dec_ctl0.is_jalr;
-  assign l1_is_mem  = dec_ctl1.mem_kind != mosaic_pkg::MEM_NONE;
-  assign l1_is_sys  = dec_ctl1.is_system || dec_ctl1.is_miscmem || dec_ctl1.is_vec;
-  assign l1_is_ctrl = dec_ctl1.is_branch || dec_ctl1.is_jal || dec_ctl1.is_jalr;
-  assign l1_eligible = dec_valid[1] && dec_ctl1.valid &&
-                       !l1_is_mem && !l1_is_sys && !l1_is_ctrl;
-  // The pair is offered to rename only when lane 0 is cluster-class too and is
-  // not a control transfer, and only when both the dispatch queue and the ROB
-  // can take two. `rob_free_two` is what makes the second lane a refusal rather
-  // than a drop: the ROB's own answer arrives in the same cycle, before rename
-  // has allocated anything.
-`ifdef MOSAIC_DISPATCH_MUTANT_NO_PAIR
-  // DIAGNOSTIC/CONTROL: the two-wide path is disabled (the deeper instruction
-  // queue stays). Used to attribute a behaviour change between the two halves of
-  // this package -- the width and the depth.
-  assign wide_pair = 1'b0;
-`else
-  assign wide_pair = (DSP_LANES >= 2) && alloc_now && l1_eligible && !l0_is_ctrl && !l0_is_mem &&
-                     !l0_is_sys && queue_has_room2 && rob_free_two;
-`endif
-
-  always_comb begin
-    l0_illegal     = dec_valid[0] && !dec_ctl0.valid;
-    // Memory macros are services now: a load or a store is executed by the LSU
-    // and allocated into its queue through the memory insert port below. A
-    // CSR/system macro is a service too: it is allocated into the ROB and
-    // resolved by the core's system unit at the architectural boundary (see the
-    // system insert port's note). FENCE and FENCE.I are on that same port: the
-    // core's system unit drains the memory path and, for FENCE.I, invalidates
-    // this hart's instruction view (I-037). What remains refused is everything
-    // the machine still has no path for: an invalid decode, and -- until a trap
-    // vector is installed -- the two system instructions whose entire
-    // architectural effect is to trap.
-    l0_unsupported = dec_valid[0] && !dec_ctl0.valid || l0_trap_unarmed;
-  end
-
-  // --------------------------------------------------------------------------
-  // Allocation
-  // --------------------------------------------------------------------------
-  // Two pushes need two free positions *after* this cycle's pops: the pair lands
-  // in the slots the head (and, when it fires, the second entry) are leaving.
-  // Counting the pop is what lets a pair allocate on the cycles a backed-up
-  // queue is actually draining -- which, on the workload that exercises the
-  // width, is most of the cycles the width could fire.
+  assign l0_illegal = dec_valid[0] && !dec_ctl[0].valid;
+  assign l0_unsupported = l0_illegal || l0_trap_unarmed;
   assign queue_room_after_pop = q_cnt - pop_n;
-  assign queue_has_room2 = (queue_room_after_pop <= DSP_CNT_W'(DSP_DEPTH - 2));
-  assign queue_has_room  = (queue_room_after_pop < DSP_CNT_W'(DSP_DEPTH));
+  assign queue_has_room = (queue_room_after_pop < DSP_CNT_W'(DSP_DEPTH));
 `ifdef MOSAIC_CORE_MUTANT_MEM_BEHIND_BRANCH
-  // NEGATIVE CONTROL: the branch barrier does not hold a *memory* macro, so the
-  // instructions after an unresolved branch are dispatched and their loads and
-  // stores are allocated into the queues and issued to the endpoint before the
-  // redirect discards them -- "a squashed access still reaching memory". The
-  // store side is still safe (the entry never retires, so it is never
-  // authorised and never writes), which is why an end-state comparison alone
-  // would not catch this: CASE=core.mem_program's "exactly one data transaction
-  // per load and per store reached the data port" is what names it.
-  assign alloc_now      = dec_valid[0] && !l0_unsupported && !recovering && !stop_q &&
-                          (!barrier ||
-                           (dec_ctl0.mem_kind != mosaic_pkg::MEM_NONE)) &&
-                          queue_has_room && rob_free_any;
+  assign alloc_now = dec_valid[0] && !l0_unsupported && !recovering && !stop_q &&
+                     (!barrier || (dec_ctl[0].mem_kind != mosaic_pkg::MEM_NONE)) &&
+                     queue_has_room && (rob_free_count != 0);
 `else
-  assign alloc_now      = dec_valid[0] && !l0_unsupported && !recovering && !stop_q &&
-                          !barrier && !vec_block_i && queue_has_room && rob_free_any;
+  assign alloc_now = dec_valid[0] && !l0_unsupported && !recovering && !stop_q &&
+                     !barrier && !vec_block_i && queue_has_room && (rob_free_count != 0);
 `endif
-  assign alloc_ok       = alloc_now && alloc_accepted && rob_alloc_ok;
-  // Lane 1 is allocated only when the pair decision said two, rename accepted
-  // the group (which it does as a group: `alloc_accepted` and `alloc2_accepted`
-  // are the same decision) and the ROB's second port took it.
-  assign alloc2_ok      = wide_pair && alloc2_accepted && rob_alloc2_ok;
 
-  assign alloc_req = alloc_now;
-  assign alloc_rd  = dec_ctl0.rd;
-
-  // ------------------------------------------------------ lane 1 allocation
-  assign alloc2_req   = wide_pair;
-  assign alloc2_rd    = dec_ctl1.rd;
-  assign alloc2_is_fp = dec_ctl1.fp_dst_fp && dec_ctl1.reg_write;
-
-  // Lane 1's four source addresses. A source the instruction does not use is
-  // addressed as x0, exactly as lane 0's are, so rename reports it ready with
-  // value zero and the queue entry needs no second rule.
-  assign rs3_addr  = dec_ctl1.uses_rs1 ? dec_ctl1.rs1 : 5'd0;
-  assign rs4_addr  = dec_ctl1.uses_rs2 ? dec_ctl1.rs2 : 5'd0;
-  assign rs3_is_fp = dec_ctl1.uses_rs1 && dec_ctl1.fp_src1_fp;
-  assign rs4_is_fp = dec_ctl1.uses_rs2 && dec_ctl1.fp_src2_fp;
-
-  assign rob_alloc2_valid    = wide_pair && alloc2_accepted;
-  assign rob_alloc2_tag      = alloc2_is_x0 ? {DSP_TAG_W{1'b0}} : alloc2_new_tag;
-  assign rob_alloc2_pc       = dec_pc1;
-  assign rob_alloc2_num_uops = 4'd1;
-  assign rob_alloc2_exc      = 1'b0;
-  assign rob_alloc2_open     = 1'b0;
-
-  // F/D (I-050): which architectural map each renamed operand selects. A
-  // destination is an f-register only for the FP instructions that write one
-  // (arithmetic, fsgnj/minmax, fmv.w.x, fcvt int-to-fp, an FP load); an
-  // FP-to-integer move, comparison, fclass or fcvt fp-to-int writes an integer
-  // register and must allocate from the integer map. A source the instruction
-  // does not use is presented in the integer namespace, so its address is x0 and
-  // rename reports it ready with value zero.
-  assign alloc_is_fp = dec_ctl0.fp_dst_fp && dec_ctl0.reg_write;
-  assign rs1_is_fp   = dec_ctl0.uses_rs1 && dec_ctl0.fp_src1_fp;
-  assign rs2_is_fp   = dec_ctl0.uses_rs2 && dec_ctl0.fp_src2_fp;
-
-  assign rob_alloc_valid    = alloc_now && alloc_accepted;
-  assign rob_alloc_tag      = alloc_is_x0 ? {DSP_TAG_W{1'b0}} : alloc_new_tag;
-  assign rob_alloc_pc       = dec_pc0;
-  assign rob_alloc_num_uops = 4'd1;
-  assign rob_alloc_exc      = 1'b0;
-  assign rob_alloc_open     = 1'b0;
-
-  // The descriptor store carries the identity of the physical destination, so
-  // `reg_we` here means "this macro owns a physical register". An x0 write is
-  // architecturally a write but owns nothing, and the flush path keys on this
-  // bit, so an x0 write must not be able to release tag 0.
-  assign desc_wr_valid  = alloc_ok;
-  assign desc_wr_index  = rob_alloc_index;
-  assign desc_wr_tag    = alloc_is_x0 ? {DSP_TAG_W{1'b0}} : alloc_new_tag;
-  assign desc_wr_gen    = {{(DSP_PGEN_W - DSP_IGEN_W){1'b0}}, alloc_new_gen};
-  assign desc_wr_rd     = dec_ctl0.rd;
-  assign desc_wr_reg_we = alloc_ok && alloc_new_valid && dec_ctl0.reg_write && !alloc_is_x0;
-  // Recorded for *every* allocated macro (not gated on `alloc_ok`) so a stale
-  // slot cannot keep an old "is a store" bit that the retire path would read.
-  assign desc_wr_is_store = (dec_ctl0.mem_kind == mosaic_pkg::MEM_STORE);
-  // The instruction's own length and bits, from the front end, recorded with the
-  // descriptor the retire event reads them back from.
-  assign desc_wr_len  = dec_len0;
-  assign desc_wr_insn = dec_bits0;
-
-  // Lane 1's descriptor, written in the cycle it allocated. It is not gated on
-  // `alloc2_ok` for the store/rd fields -- a stale slot must not keep an old
-  // "is a store" bit -- but the store bit is a constant 0 for lane 1 by
-  // construction, because a memory macro is never lane 1.
-  assign desc_wr2_valid   = alloc2_ok;
-  assign desc_wr2_index   = rob_alloc2_index;
-  assign desc_wr2_tag     = alloc2_is_x0 ? {DSP_TAG_W{1'b0}} : alloc2_new_tag;
-  assign desc_wr2_gen     = {{(DSP_PGEN_W - DSP_IGEN_W){1'b0}}, alloc2_new_gen};
-  assign desc_wr2_rd      = dec_ctl1.rd;
-  assign desc_wr2_reg_we  = alloc2_ok && alloc2_new_valid && dec_ctl1.reg_write &&
-                            !alloc2_is_x0;
-  assign desc_wr2_is_store = (dec_ctl1.mem_kind == mosaic_pkg::MEM_STORE);
-  assign desc_wr2_len     = dec_len1;
-  assign desc_wr2_insn    = dec_bits1;
-
-  // --------------------------------------------------------------------------
-  // The meta
-  // --------------------------------------------------------------------------
-  always_comb begin
-    new_meta.class_ = mosaic_uop_pkg::UOP_ALU;
-    if (dec_ctl0.is_fp) begin
-      // F/D (I-050). An OP-FP macro is consumed by the shared floating-point
-      // unit through cluster 0's FP request port, exactly as a UOP_MULDIV is
-      // consumed by the shared iterative MUL/DIV unit.
-      new_meta.class_ = mosaic_uop_pkg::UOP_FP;
-    end else if (dec_ctl0.is_muldiv) begin
-      new_meta.class_ = mosaic_uop_pkg::UOP_MULDIV;
-    end else if (dec_ctl0.mem_kind == mosaic_pkg::MEM_LOAD) begin
-      new_meta.class_ = mosaic_uop_pkg::UOP_LOAD;
-    end else if (dec_ctl0.mem_kind == mosaic_pkg::MEM_AMO) begin
-      // An AMO is issued through the load queue: it returns a value to a
-      // destination register before retirement and, sitting at the queue head,
-      // it blocks a younger load to the same address from overtaking it. It
-      // must NOT be a store class: a store class completes at allocation and
-      // drains after retirement, which would write memory before the atomic
-      // read was even performed.
-      new_meta.class_ = mosaic_uop_pkg::UOP_LOAD;
-    end else if ((dec_ctl0.mem_kind == mosaic_pkg::MEM_LR) ||
-                 (dec_ctl0.mem_kind == mosaic_pkg::MEM_SC)) begin
-      // LR/SC (I-040) take exactly the AMO's route and for the same reasons: an
-      // SC returns a *status* to rd and must never complete at allocation, and
-      // an LR/SC must be serialized at the ROB head so a reservation is not
-      // established on a path that can be squashed and a conditional write is
-      // not performed speculatively.
-      new_meta.class_ = mosaic_uop_pkg::UOP_LOAD;
-    end else if (dec_ctl0.mem_kind == mosaic_pkg::MEM_STORE) begin
-      new_meta.class_ = mosaic_uop_pkg::UOP_STORE;
-    end else if (dec_ctl0.is_branch || dec_ctl0.is_jal || dec_ctl0.is_jalr) begin
-      new_meta.class_ = mosaic_uop_pkg::UOP_BRANCH;
-    end else if (dec_ctl0.is_system || dec_ctl0.is_miscmem) begin
-      new_meta.class_ = mosaic_uop_pkg::UOP_SYSTEM;
-    end else if (dec_ctl0.is_vec) begin
-      // V (I-059). A vector macro is resolved at the architectural boundary like
-      // a system macro -- the class is the same because the route is the same
-      // (the system insert port below), not because the execution is: the core
-      // resolves it with the vector engine.
-      new_meta.class_ = mosaic_uop_pkg::UOP_SYSTEM;
+  // Capacity-bounded prefix independent of rename's combinational answer.
+  // Integer x0 needs no tag/journal record; FP f0 is a real destination.
+  always_comb begin : admit_prefix
+    int unsigned tag_need;
+    logic prefix_open;
+    logic needs_tag;
+    tag_need = 0;
+    eligible_count = 0;
+    offer_count = 0;
+    prefix_open = 1'b1;
+    needs_tag = 1'b0;
+    for (int unsigned k = 0; k < LANES; k++) begin
+      lane_special[k] = !dec_ctl[k].valid ||
+                        (dec_ctl[k].mem_kind != mosaic_pkg::MEM_NONE) ||
+                        dec_ctl[k].is_system || dec_ctl[k].is_miscmem ||
+                        dec_ctl[k].is_vec || dec_ctl[k].is_branch ||
+                        dec_ctl[k].is_jal || dec_ctl[k].is_jalr;
+      if (prefix_open && dec_valid[k] && ((k == 0) || !lane_special[k]))
+        eligible_count = eligible_count + 1;
+      else prefix_open = 1'b0;
+      if ((k == 0) && lane_special[k]) prefix_open = 1'b0;
     end
-    new_meta.pc          = dec_pc0;
-    new_meta.insn_len    = dec_len0;
-    new_meta.alu_op      = dec_ctl0.alu_op;
-    new_meta.md_op       = dec_ctl0.md_op;
-    new_meta.md_w        = dec_ctl0.md_w;
-    new_meta.br_funct    = dec_ctl0.branch_funct;
-    new_meta.is_jal      = dec_ctl0.is_jal;
-    new_meta.is_jalr     = dec_ctl0.is_jalr;
-    new_meta.writes_link = dec_ctl0.writes_link;
-    new_meta.mem_size    = dec_ctl0.mem_size;
-    new_meta.mem_signed  = dec_ctl0.mem_signed;
-    new_meta.is_amo      = (dec_ctl0.mem_kind == mosaic_pkg::MEM_AMO);
-    new_meta.amo_op      = dec_ctl0.amo_op;
-    new_meta.amo_aq      = dec_ctl0.amo_aq;
-    new_meta.amo_rl      = dec_ctl0.amo_rl;
-    new_meta.is_lr       = (dec_ctl0.mem_kind == mosaic_pkg::MEM_LR);
-    new_meta.is_sc       = (dec_ctl0.mem_kind == mosaic_pkg::MEM_SC);
-    new_meta.is_fence    = dec_ctl0.is_miscmem && !dec_ctl0.is_fence_i;
-    new_meta.is_fence_i  = dec_ctl0.is_fence_i;
-    // F/D (I-050). The FP unit needs the operation, the format, the rm field and
-    // the namespace of each operand (for NaN-boxing); all four ride in the meta
-    // so the issue queue carries them to the grant without a second decode.
-    new_meta.fp_op       = dec_ctl0.fp_op;
-    new_meta.fp_fmt      = dec_ctl0.fp_fmt;
-    new_meta.fp_rm       = dec_ctl0.fp_rm;
-    new_meta.fp_dst_fp   = dec_ctl0.fp_dst_fp;
-    new_meta.fp_src1_fp  = dec_ctl0.fp_src1_fp;
-    new_meta.fp_src2_fp  = dec_ctl0.fp_src2_fp;
-    new_meta.fp_iw       = dec_ctl0.fp_iw;
-    new_meta.fp_is       = dec_ctl0.fp_is;
+    prefix_open = alloc_now;
+    for (int unsigned k = 0; k < LANES; k++) begin
+      needs_tag = (dec_ctl[k].rd != 0) ||
+                  (dec_ctl[k].fp_dst_fp && dec_ctl[k].reg_write);
+      if (prefix_open && (k < eligible_count) &&
+          (k < int'(rob_free_count)) &&
+          (int'(queue_room_after_pop) + k < DSP_DEPTH) &&
+          (tag_need + int'(needs_tag) <= int'(rename_free_count)) &&
+          (tag_need + int'(needs_tag) <= int'(rename_journal_free_count))) begin
+        offer_count = offer_count + 1;
+        tag_need = tag_need + int'(needs_tag);
+      end else prefix_open = 1'b0;
+`ifdef MOSAIC_DISPATCH_MUTANT_NO_PAIR
+      prefix_open = 1'b0;
+`elsif MOSAIC_DISPATCH_MUTANT_GROUP2_ONLY
+      if (k == 1) prefix_open = 1'b0;
+`endif
+      alloc_req[k] = (k < offer_count);
+    end
   end
 
-  // Lane 1's meta. It is built with the same rules from lane 1's own control
-  // word: the two lanes are different instructions and must not be allowed to
-  // share a decode. A memory or system class cannot reach here (the pair is only
-  // offered for cluster-class lanes), but the mem/vec tests are kept so the
-  // builder does not quietly assume it.
   always_comb begin
-    new_meta1.class_ = mosaic_uop_pkg::UOP_ALU;
-    if (dec_ctl1.is_fp) begin
-      new_meta1.class_ = mosaic_uop_pkg::UOP_FP;
-    end else if (dec_ctl1.is_muldiv) begin
-      new_meta1.class_ = mosaic_uop_pkg::UOP_MULDIV;
-    end else if (dec_ctl1.mem_kind != mosaic_pkg::MEM_NONE) begin
-      new_meta1.class_ = (dec_ctl1.mem_kind == mosaic_pkg::MEM_STORE)
-                         ? mosaic_uop_pkg::UOP_STORE : mosaic_uop_pkg::UOP_LOAD;
-    end else if (dec_ctl1.is_branch || dec_ctl1.is_jal || dec_ctl1.is_jalr) begin
-      new_meta1.class_ = mosaic_uop_pkg::UOP_BRANCH;
-    end else if (dec_ctl1.is_system || dec_ctl1.is_miscmem || dec_ctl1.is_vec) begin
-      new_meta1.class_ = mosaic_uop_pkg::UOP_SYSTEM;
+    accepted_count = 0;
+    for (int unsigned k = 0; k < LANES; k++) begin
+      alloc_ok[k] = alloc_req[k] && alloc_accepted[k] && rob_alloc_ok[k] &&
+                    (accepted_count == k);
+      if (alloc_ok[k]) accepted_count = accepted_count + 1;
     end
-    new_meta1.pc          = dec_pc1;
-    new_meta1.insn_len    = dec_len1;
-    new_meta1.alu_op      = dec_ctl1.alu_op;
-    new_meta1.md_op       = dec_ctl1.md_op;
-    new_meta1.md_w        = dec_ctl1.md_w;
-    new_meta1.br_funct    = dec_ctl1.branch_funct;
-    new_meta1.is_jal      = dec_ctl1.is_jal;
-    new_meta1.is_jalr     = dec_ctl1.is_jalr;
-    new_meta1.writes_link = dec_ctl1.writes_link;
-    new_meta1.mem_size    = dec_ctl1.mem_size;
-    new_meta1.mem_signed  = dec_ctl1.mem_signed;
-    new_meta1.is_amo      = (dec_ctl1.mem_kind == mosaic_pkg::MEM_AMO);
-    new_meta1.amo_op      = dec_ctl1.amo_op;
-    new_meta1.amo_aq      = dec_ctl1.amo_aq;
-    new_meta1.amo_rl      = dec_ctl1.amo_rl;
-    new_meta1.is_lr       = (dec_ctl1.mem_kind == mosaic_pkg::MEM_LR);
-    new_meta1.is_sc       = (dec_ctl1.mem_kind == mosaic_pkg::MEM_SC);
-    new_meta1.is_fence    = dec_ctl1.is_miscmem && !dec_ctl1.is_fence_i;
-    new_meta1.is_fence_i  = dec_ctl1.is_fence_i;
-    new_meta1.fp_op       = dec_ctl1.fp_op;
-    new_meta1.fp_fmt      = dec_ctl1.fp_fmt;
-    new_meta1.fp_rm       = dec_ctl1.fp_rm;
-    new_meta1.fp_dst_fp   = dec_ctl1.fp_dst_fp;
-    new_meta1.fp_src1_fp  = dec_ctl1.fp_src1_fp;
-    new_meta1.fp_src2_fp  = dec_ctl1.fp_src2_fp;
-    new_meta1.fp_iw       = dec_ctl1.fp_iw;
-    new_meta1.fp_is       = dec_ctl1.fp_is;
   end
+`ifdef MOSAIC_DISPATCH_MUTANT_DROP_PAIR_TAIL
+  // Consume an eligible but unallocated tail: architecture must detect the loss.
+  assign o_pop_count = $clog2(LANES+1)'(
+      (alloc_now && (eligible_count > accepted_count) && !l0_refused)
+      ? eligible_count : accepted_count);
+`else
+  assign o_pop_count = $clog2(LANES+1)'(accepted_count);
+`endif
 
-  // --------------------------------------------------------------------------
-  // Operands at allocation
-  // --------------------------------------------------------------------------
-  // A source the instruction does not use is addressed as x0, so rename reports
-  // it ready with value zero and the issue queue sees exactly one readiness
-  // rule.
-  //
-  // The CSR *immediate* forms are the one exception to "uses_rs1 means read
-  // rs1": there the 5-bit field is a zimm, and the decoder says so with
-  // `csr_imm_form`. Reading it as a register index would make `csrrwi t0, mscratch,
-  // 17` read x17, so the address is forced to x0 and the value is folded as a
-  // ready constant below (the same slot the AUIPC PC uses).
-  assign rs1_addr = (dec_ctl0.is_system && dec_ctl0.csr_imm_form) ? 5'd0
-                    : (dec_ctl0.uses_rs1 ? dec_ctl0.rs1 : 5'd0);
-  assign rs2_addr = dec_ctl0.uses_rs2 ? dec_ctl0.rs2 : 5'd0;
-
-  assign sys_imm_form = dec_ctl0.is_system && dec_ctl0.csr_imm_form;
-
-  assign rs1_tag_v = rs1_tag;
-  assign rs2_tag_v = rs2_tag;
-  assign rs1_gen_v = rs1_gen;
-  assign rs2_gen_v = rs2_gen;
-
-  // ------------------------------------------------- the initial-mapping fold
-  // A source that resolves to the architectural initial mapping is a ready
-  // constant zero: waiting for its wakeup is the deadlock this fold removes.
+  for (genvar k = 0; k < LANES; k++) begin : g_alloc_lane
+    assign alloc_rd[k] = dec_ctl[k].rd;
+    assign alloc_is_fp[k] = dec_ctl[k].fp_dst_fp && dec_ctl[k].reg_write;
+    assign rs_addr[2*k] = (dec_ctl[k].is_system && dec_ctl[k].csr_imm_form)
+                         ? 5'd0 : (dec_ctl[k].uses_rs1 ? dec_ctl[k].rs1 : 5'd0);
+    assign rs_addr[2*k+1] = dec_ctl[k].uses_rs2 ? dec_ctl[k].rs2 : 5'd0;
+    assign rs_is_fp[2*k] = dec_ctl[k].uses_rs1 && dec_ctl[k].fp_src1_fp;
+    assign rs_is_fp[2*k+1] = dec_ctl[k].uses_rs2 && dec_ctl[k].fp_src2_fp;
+    assign rob_alloc_valid[k] = alloc_req[k] && alloc_accepted[k];
+    assign rob_alloc_tag[k] = alloc_is_x0[k] ? '0 : alloc_new_tag[k];
+    assign rob_alloc_pc[k] = dec_pc[k];
+    assign rob_alloc_num_uops[k] = 4'd1;
+    assign rob_alloc_exc[k] = 1'b0;
+    assign rob_alloc_open[k] = 1'b0;
+    assign desc_wr_valid[k] = alloc_ok[k];
+    assign desc_wr_index[k] = rob_alloc_index[k];
+    assign desc_wr_tag[k] = alloc_is_x0[k] ? '0 : alloc_new_tag[k];
+    assign desc_wr_gen[k] = {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, alloc_new_gen[k]};
+    assign desc_wr_rd[k] = dec_ctl[k].rd;
+    assign desc_wr_reg_we[k] = alloc_ok[k] && alloc_new_valid[k] &&
+                               dec_ctl[k].reg_write && !alloc_is_x0[k];
+    assign desc_wr_is_store[k] = (dec_ctl[k].mem_kind == mosaic_pkg::MEM_STORE);
+    assign desc_wr_len[k] = dec_len[k];
+    assign desc_wr_insn[k] = dec_bits[k];
+    assign target_cluster[k] = (dec_ctl[k].is_muldiv || dec_ctl[k].is_fp)
+                               ? 1'b0 : (aff_toggle ^ 1'(k));
+    for (genvar s = 0; s < 2; s++) begin : g_source
 `ifdef MOSAIC_DISPATCH_MUTANT_NO_INIT_CONST
-  // NEGATIVE CONTROL: the initial mapping is not folded, so a never-written
-  // register is inserted not-ready and waits for a writeback that cannot
-  // arrive. CASE=core.unwritten_reg_read must fail on it.
-  assign s1_init_fold = 1'b0;
-  assign s2_init_fold = 1'b0;
+      assign init_fold[2*k+s] = (k == 0) ? 1'b0 :
+          (!rs_is_x0[2*k+s] && !rs_bypass[2*k+s] && !gen_valid[rs_tag[2*k+s]]);
 `elsif MOSAIC_DISPATCH_MUTANT_ALL_INIT_CONST
-  // NEGATIVE CONTROL: *every* source is folded, so a register a real producer
-  // wrote is shadowed by the constant zero and its consumer reads 0 instead of
-  // the produced value. CASE=core.unwritten_reg_read must fail on it.
-  assign s1_init_fold = !rs1_is_x0;
-  assign s2_init_fold = !rs2_is_x0;
+      assign init_fold[2*k+s] = (k == 0) ? !rs_is_x0[2*k+s] :
+          (!rs_is_x0[2*k+s] && !rs_bypass[2*k+s] && !gen_valid[rs_tag[2*k+s]]);
 `else
-  // The architectural initial mapping: a source that does not address x0 and
-  // whose mapping is a tag no allocation has taken since reset. It has no
-  // producer, so its architectural value -- zero -- is supplied as a ready
-  // constant instead of waiting for a wakeup that cannot arrive. `gen_valid` is
-  // set by allocation and cleared only by the undo of that same allocation, which
-  // also rolls the mapping back, so this test is exact; see the header.
-  assign s1_init_fold = !rs1_is_x0 && !gen_valid[rs1_tag];
-  assign s2_init_fold = !rs2_is_x0 && !gen_valid[rs2_tag];
+      assign init_fold[2*k+s] = !rs_is_x0[2*k+s] && !rs_bypass[2*k+s] &&
+                               !gen_valid[rs_tag[2*k+s]];
 `endif
-
-  // Lane 1's source identity, taken from rename's second pair of ports. The
-  // `*_bypass` flags are observation only: a bypassed source is reported by
-  // rename as lane 0's new (tag, generation), which the entry records like any
-  // other identity, and the issue queue's own wakeup fills the value when lane 0
-  // writes back. `rs3_tag_v`/`rs4_tag_v` therefore already carry the bypass
-  // result and the insert path does not need to know which it was.
-  assign rs3_tag_v = rs3_tag;
-  assign rs4_tag_v = rs4_tag;
-  assign rs3_gen_v = rs3_gen;
-  assign rs4_gen_v = rs4_gen;
-
-  // Lane 1's initial-mapping fold: the same rule as lane 0's, applied to lane
-  // 1's own mapping. It has to exist -- a lane-1 source that names a register
-  // the program has not written is a source with no producer, and inserting it
-  // not-ready would wait for a wakeup that can never arrive.
-  // `rs3_bypass`/`rs4_bypass` suppresses the fold: a bypassed source is lane 0's
-  // destination, whose tag was allocated *this cycle*, so `gen_valid` for it is
-  // still clear at this edge and the fold would wrongly turn a real
-  // same-cycle-dependent operand into a constant zero. The bypass is a real
-  // producer; only a source with no producer at all is folded.
-  assign s3_init_fold = !rs3_is_x0 && !rs3_bypass && !gen_valid[rs3_tag];
-  assign s4_init_fold = !rs4_is_x0 && !rs4_bypass && !gen_valid[rs4_tag];
-
-  // ------------------------------------------------------- cluster affinity
-  // Fixed, deterministic, and stated rather than emergent: the first macro of a
-  // fetched pair goes to cluster 0 and the second to cluster 1, and a MUL/DIV
-  // macro always goes to cluster 0's queue because that queue's grant is the
-  // one routed to the shared unit. An FP macro goes to cluster 0 for the same
-  // reason: cluster 0's queue is the one whose grant is routed to the shared
-  // floating-point unit (I-050).
-  //
-  // Lane 1 takes the *other* alternation slot, so a pair that both allocate
-  // lands one macro in each cluster's queue. The toggle advances once per macro,
-  // which is why the pair's two allocations cancel: lane 0 keeps this cycle's
-  // value and lane 1 takes its complement, so the next pair starts where this
-  // one did.
-  always_comb begin
-    target_cluster  = (dec_ctl0.is_muldiv || dec_ctl0.is_fp) ? 1'b0 : aff_toggle;
-    target_cluster1 = (dec_ctl1.is_muldiv || dec_ctl1.is_fp) ? 1'b0 : ~aff_toggle;
+    end
+    always_comb begin
+      new_meta[k].class_ = mosaic_uop_pkg::UOP_ALU;
+      if (dec_ctl[k].is_fp) new_meta[k].class_ = mosaic_uop_pkg::UOP_FP;
+      else if (dec_ctl[k].is_muldiv) new_meta[k].class_ = mosaic_uop_pkg::UOP_MULDIV;
+      else if (dec_ctl[k].mem_kind != mosaic_pkg::MEM_NONE)
+        new_meta[k].class_ = (dec_ctl[k].mem_kind == mosaic_pkg::MEM_STORE)
+                             ? mosaic_uop_pkg::UOP_STORE : mosaic_uop_pkg::UOP_LOAD;
+      else if (dec_ctl[k].is_branch || dec_ctl[k].is_jal || dec_ctl[k].is_jalr)
+        new_meta[k].class_ = mosaic_uop_pkg::UOP_BRANCH;
+      else if (dec_ctl[k].is_system || dec_ctl[k].is_miscmem || dec_ctl[k].is_vec)
+        new_meta[k].class_ = mosaic_uop_pkg::UOP_SYSTEM;
+      new_meta[k].pc = dec_pc[k];
+      new_meta[k].insn_len = dec_len[k];
+      new_meta[k].alu_op = dec_ctl[k].alu_op;
+      new_meta[k].md_op = dec_ctl[k].md_op;
+      new_meta[k].md_w = dec_ctl[k].md_w;
+      new_meta[k].br_funct = dec_ctl[k].branch_funct;
+      new_meta[k].is_jal = dec_ctl[k].is_jal;
+      new_meta[k].is_jalr = dec_ctl[k].is_jalr;
+      new_meta[k].writes_link = dec_ctl[k].writes_link;
+      new_meta[k].mem_size = dec_ctl[k].mem_size;
+      new_meta[k].mem_signed = dec_ctl[k].mem_signed;
+      new_meta[k].is_amo = (dec_ctl[k].mem_kind == mosaic_pkg::MEM_AMO);
+      new_meta[k].amo_op = dec_ctl[k].amo_op;
+      new_meta[k].amo_aq = dec_ctl[k].amo_aq;
+      new_meta[k].amo_rl = dec_ctl[k].amo_rl;
+      new_meta[k].is_lr = (dec_ctl[k].mem_kind == mosaic_pkg::MEM_LR);
+      new_meta[k].is_sc = (dec_ctl[k].mem_kind == mosaic_pkg::MEM_SC);
+      new_meta[k].is_fence = dec_ctl[k].is_miscmem && !dec_ctl[k].is_fence_i;
+      new_meta[k].is_fence_i = dec_ctl[k].is_fence_i;
+      new_meta[k].fp_op = dec_ctl[k].fp_op;
+      new_meta[k].fp_fmt = dec_ctl[k].fp_fmt;
+      new_meta[k].fp_rm = dec_ctl[k].fp_rm;
+      new_meta[k].fp_dst_fp = dec_ctl[k].fp_dst_fp;
+      new_meta[k].fp_src1_fp = dec_ctl[k].fp_src1_fp;
+      new_meta[k].fp_src2_fp = dec_ctl[k].fp_src2_fp;
+      new_meta[k].fp_iw = dec_ctl[k].fp_iw;
+      new_meta[k].fp_is = dec_ctl[k].fp_is;
+    end
   end
-
-  assign o_target_cluster = target_cluster;
+  assign o_target_cluster = target_cluster[0];
 
   // --------------------------------------------------------------------------
-  // The dynamic route (I-029, wired by I-090)
+  // The dynamic route (I-029 integration)
   // --------------------------------------------------------------------------
   // The steering answers "which of the machine's routable targets takes this
   // macro". Its eligibility, capability and capacity inputs are the core's real
   // ones, and its answer is used only while `fab_dyn` is high: with it low the
   // policy is idle (`req_valid` is low) and the fixed affinity above is what
-  // routes, so the baseline is bit-for-bit the pre-I-090 machine.
+  // routes, so the baseline remains bit-for-bit the fixed machine.
   // A memory macro is not offered to the router. The router replaces the
   // *cluster* affinity, and the LSU is not a cluster a macro can be routed to:
   // it is the single path every load and store takes. Offering it would also
@@ -1430,144 +1040,79 @@ module mosaic_dispatch #(
   // --------------------------------------------------------------------------
   // Queue next state
   // --------------------------------------------------------------------------
-  // The head leaves (up to two macros), and the two newly allocated macros land
-  // at the tail the pop left. `pop_n` counts the *insert* pops, which is what the
-  // shift is: pushing is not a pop.
-  assign pop_n     = DSP_CNT_W'(head_fire) + DSP_CNT_W'(head1_fire);
-  assign push_at   = DSP_QW'(q_cnt - pop_n);
-  assign push_at1  = DSP_QW'(q_cnt - pop_n + DSP_CNT_W'(1));
+  // Fixed service pops and wide allocation pushes are independent quanta.
+  assign pop_n = DSP_CNT_W'(head_fire) + DSP_CNT_W'(head1_fire);
+  assign q_cnt_next = q_cnt - pop_n + DSP_CNT_W'(accepted_count);
 
-  always_comb begin
-    q_cnt_next = q_cnt - pop_n;
-    if (alloc_ok)  q_cnt_next = q_cnt_next + DSP_CNT_W'(1);
-    if (alloc2_ok) q_cnt_next = q_cnt_next + DSP_CNT_W'(1);
-  end
-
-  // ---------------------------------------------------- the lane-0 entry build
-  always_comb begin
-    e0_new.id       = {rob_alloc_index, rob_alloc_gen, {DSP_UOP_W{1'b0}}};
-    e0_new.age      = alloc_ctr[15:0];
-    e0_new.meta     = new_meta;
-    e0_new.imm      = dec_ctl0.imm;
-    e0_new.cluster  = target_cluster;
-    e0_new.dst_tag  = alloc_is_x0 ? {DSP_TAG_W{1'b0}} : alloc_new_tag;
-    e0_new.dst_gen  = alloc_new_gen;
-    e0_new.dst_x0   = alloc_is_x0;
-    e0_new.s1_tag   = rs1_is_x0 ? {DSP_TAG_W{1'b0}} : rs1_tag_v;
-    e0_new.s1_gen   = rs1_is_x0 ? {DSP_IGEN_W{1'b0}} : rs1_gen_v;
-    e0_new.s1_x0    = rs1_is_x0;
-    // The initial mapping is folded into the same ready-constant slot the AUIPC
-    // PC uses. `s1_init_fold` and `is_auipc` are mutually exclusive (AUIPC reads
-    // no rs1, so its rs1_addr is x0 and rename reports `rs1_is_x0`, which clears
-    // the fold), so the constant is unambiguous.
-    e0_new.s1_const = dec_ctl0.is_auipc || s1_init_fold || sys_imm_form;
-    e0_new.s1_cval  = sys_imm_form ? {59'd0, dec_ctl0.rs1}
-                      : (s1_init_fold ? {DSP_XLEN{1'b0}} : dec_pc0);
-    e0_new.s2_tag   = rs2_is_x0 ? {DSP_TAG_W{1'b0}} : rs2_tag_v;
-    e0_new.s2_gen   = rs2_is_x0 ? {DSP_IGEN_W{1'b0}} : rs2_gen_v;
-    e0_new.s2_x0    = rs2_is_x0;
-    // `alu_b = uses_rs2 ? rs2_val : imm`, as mosaic_bringup_core.sv states it for
-    // the ISA reference.
-    e0_new.s2_const = !dec_ctl0.uses_rs2 || s2_init_fold;
-    e0_new.s2_cval  = s2_init_fold ? {DSP_XLEN{1'b0}} : dec_ctl0.imm;
-    e0_new.sys          = dec_ctl0.is_system || dec_ctl0.is_miscmem;
-    e0_new.sys_csr_addr = dec_ctl0.csr_addr;
-    e0_new.sys_csr_op   = dec_ctl0.csr_op;
-    e0_new.sys_csr_reads = dec_ctl0.csr_reads;
-    e0_new.sys_csr_writes = dec_ctl0.csr_writes;
-    e0_new.sys_ecall    = dec_ctl0.is_ecall;
-    e0_new.sys_ebreak   = dec_ctl0.is_ebreak;
-    e0_new.sys_mret     = dec_ctl0.is_mret;
-    e0_new.sys_sret     = dec_ctl0.is_sret;
-    e0_new.sys_wfi      = dec_ctl0.is_wfi;
-    e0_new.sys_fetch_fault = dec_ctl0.is_fetch_fault;
-    e0_new.sys_fetch_cause = dec_ctl0.fetch_fault_cause;
-    e0_new.sys_fence    = dec_ctl0.is_miscmem && !dec_ctl0.is_fence_i;
-    e0_new.sys_fence_i  = dec_ctl0.is_fence_i;
-    e0_new.sys_sfence_vma     = dec_ctl0.is_sfence_vma;
-    e0_new.sys_sfence_has_va  = dec_ctl0.sfence_has_va;
-    e0_new.sys_sfence_has_asid = dec_ctl0.sfence_has_asid;
-    e0_new.sys_sinval_vma     = dec_ctl0.is_sinval_vma;
-    e0_new.sys_sfence_w_inval = dec_ctl0.is_sfence_w_inval;
-    e0_new.sys_sfence_inval_ir = dec_ctl0.is_sfence_inval_ir;
-    // V (I-059). The reduced decode, assembled once here from the control word
-    // the front end produced, so the engine does not re-decode.
-    e0_new.vec     = dec_ctl0.is_vec;
-    e0_new.vec_pay.op_class      = dec_ctl0.vec_class;
-    e0_new.vec_pay.kind          = dec_ctl0.vec_kind;
-    e0_new.vec_pay.vset_kind     = dec_ctl0.vec_vset_kind;
-    e0_new.vec_pay.vset_uimm     = dec_ctl0.vec_vset_uimm;
-    e0_new.vec_pay.vtypei        = dec_ctl0.vec_vtypei;
-    e0_new.vec_pay.vd            = dec_ctl0.vec_vd;
-    e0_new.vec_pay.vs1           = dec_ctl0.vec_vs1;
-    e0_new.vec_pay.vs2           = dec_ctl0.vec_vs2;
-    e0_new.vec_pay.data          = dec_ctl0.vec_vd;
-    e0_new.vec_pay.index         = dec_ctl0.vec_vs2;
-    e0_new.vec_pay.family        = dec_ctl0.vec_family;
-    e0_new.vec_pay.op            = dec_ctl0.vec_op;
-    e0_new.vec_pay.form          = dec_ctl0.vec_form;
-    e0_new.vec_pay.lsu_mode      = dec_ctl0.vec_lsu_mode;
-    e0_new.vec_pay.idx_sew       = dec_ctl0.vec_idx_sew;
-    e0_new.vec_pay.eew_sew       = dec_ctl0.vec_eew_sew;
-    e0_new.vec_pay.nf            = dec_ctl0.vec_nf;
-    e0_new.vec_pay.mask_en       = dec_ctl0.vec_mask_en;
-    e0_new.vec_pay.lsu_we        = dec_ctl0.vec_lsu_we;
-    e0_new.vec_pay.lsu_ordered   = dec_ctl0.vec_lsu_ordered;
-    e0_new.vec_pay.lsu_fof       = dec_ctl0.vec_lsu_fof;
-    e0_new.vec_pay.scalar_from_imm =
-        (dec_ctl0.vec_form == 2'd2) || (dec_ctl0.vec_kind == 3'd0);
-    e0_new.vec_pay.imm           = dec_ctl0.vec_imm;
-  end
-
-  // ---------------------------------------------------- the lane-1 entry build
-  // Lane 1 is a cluster-class macro by construction, so its system and vector
-  // payload fields are zero: no consumer can read them for a lane-1 entry, and
-  // driving them from lane 0's decode would be exactly the kind of cross-lane
-  // leak this package exists to avoid.
-  always_comb begin
-    e1_new.id       = {rob_alloc2_index, rob_alloc2_gen, {DSP_UOP_W{1'b0}}};
-    // Strictly greater than lane 0's age in the same cycle, and strictly less
-    // than the next cycle's: the age is the allocation counter before this
-    // allocation's increment, plus one for the second macro of the pair.
-    e1_new.age      = alloc_ctr[15:0] + 16'd1;
-    e1_new.meta     = new_meta1;
-    e1_new.imm      = dec_ctl1.imm;
-    e1_new.cluster  = target_cluster1;
-    e1_new.dst_tag  = alloc2_is_x0 ? {DSP_TAG_W{1'b0}} : alloc2_new_tag;
-    e1_new.dst_gen  = alloc2_new_gen;
-    e1_new.dst_x0   = alloc2_is_x0;
-    e1_new.s1_tag   = rs3_is_x0 ? {DSP_TAG_W{1'b0}} : rs3_tag_v;
-    e1_new.s1_gen   = rs3_is_x0 ? {DSP_IGEN_W{1'b0}} : rs3_gen_v;
-    e1_new.s1_x0    = rs3_is_x0;
-    e1_new.s1_const = dec_ctl1.is_auipc || s3_init_fold;
-    e1_new.s1_cval  = s3_init_fold ? {DSP_XLEN{1'b0}} : dec_pc1;
-    e1_new.s2_tag   = rs4_is_x0 ? {DSP_TAG_W{1'b0}} : rs4_tag_v;
-    e1_new.s2_gen   = rs4_is_x0 ? {DSP_IGEN_W{1'b0}} : rs4_gen_v;
-    e1_new.s2_x0    = rs4_is_x0;
-    e1_new.s2_const = !dec_ctl1.uses_rs2 || s4_init_fold;
-    e1_new.s2_cval  = s4_init_fold ? {DSP_XLEN{1'b0}} : dec_ctl1.imm;
-    e1_new.sys      = 1'b0;
-    e1_new.sys_csr_addr   = 12'd0;
-    e1_new.sys_csr_op     = mosaic_pkg::CSR_NONE;
-    e1_new.sys_csr_reads  = 1'b0;
-    e1_new.sys_csr_writes = 1'b0;
-    e1_new.sys_ecall      = 1'b0;
-    e1_new.sys_ebreak     = 1'b0;
-    e1_new.sys_mret       = 1'b0;
-    e1_new.sys_sret       = 1'b0;
-    e1_new.sys_wfi        = 1'b0;
-    e1_new.sys_fetch_fault = 1'b0;
-    e1_new.sys_fetch_cause = 5'd0;
-    e1_new.sys_fence      = 1'b0;
-    e1_new.sys_fence_i    = 1'b0;
-    e1_new.sys_sfence_vma     = 1'b0;
-    e1_new.sys_sfence_has_va  = 1'b0;
-    e1_new.sys_sfence_has_asid = 1'b0;
-    e1_new.sys_sinval_vma     = 1'b0;
-    e1_new.sys_sfence_w_inval = 1'b0;
-    e1_new.sys_sfence_inval_ir = 1'b0;
-    e1_new.vec            = 1'b0;
-    e1_new.vec_pay        = {DSP_VEC_W{1'b0}};
+  for (genvar k = 0; k < LANES; k++) begin : g_entry
+    always_comb begin
+      e_new[k].id = {rob_alloc_index[k], rob_alloc_gen[k], {DSP_UOP_W{1'b0}}};
+      e_new[k].age = alloc_ctr[15:0] + 16'(k);
+      e_new[k].meta = new_meta[k];
+      e_new[k].imm = dec_ctl[k].imm;
+      e_new[k].cluster = target_cluster[k];
+      e_new[k].dst_tag = alloc_is_x0[k] ? '0 : alloc_new_tag[k];
+      e_new[k].dst_gen = alloc_new_gen[k];
+      e_new[k].dst_x0 = alloc_is_x0[k];
+      e_new[k].s1_tag = rs_is_x0[2*k] ? '0 : rs_tag[2*k];
+      e_new[k].s1_gen = rs_is_x0[2*k] ? '0 : rs_gen[2*k];
+      e_new[k].s1_x0 = rs_is_x0[2*k];
+      e_new[k].s1_const = dec_ctl[k].is_auipc || init_fold[2*k] ||
+                         (dec_ctl[k].is_system && dec_ctl[k].csr_imm_form);
+      e_new[k].s1_cval = (dec_ctl[k].is_system && dec_ctl[k].csr_imm_form)
+                         ? {{(DSP_XLEN-5){1'b0}}, dec_ctl[k].rs1}
+                         : (init_fold[2*k] ? '0 : dec_pc[k]);
+      e_new[k].s2_tag = rs_is_x0[2*k+1] ? '0 : rs_tag[2*k+1];
+      e_new[k].s2_gen = rs_is_x0[2*k+1] ? '0 : rs_gen[2*k+1];
+      e_new[k].s2_x0 = rs_is_x0[2*k+1];
+      e_new[k].s2_const = !dec_ctl[k].uses_rs2 || init_fold[2*k+1];
+      e_new[k].s2_cval = init_fold[2*k+1] ? '0 : dec_ctl[k].imm;
+      e_new[k].sys = dec_ctl[k].is_system || dec_ctl[k].is_miscmem;
+      e_new[k].sys_csr_addr = dec_ctl[k].csr_addr;
+      e_new[k].sys_csr_op = dec_ctl[k].csr_op;
+      e_new[k].sys_csr_reads = dec_ctl[k].csr_reads;
+      e_new[k].sys_csr_writes = dec_ctl[k].csr_writes;
+      e_new[k].sys_ecall = dec_ctl[k].is_ecall;
+      e_new[k].sys_ebreak = dec_ctl[k].is_ebreak;
+      e_new[k].sys_mret = dec_ctl[k].is_mret;
+      e_new[k].sys_sret = dec_ctl[k].is_sret;
+      e_new[k].sys_wfi = dec_ctl[k].is_wfi;
+      e_new[k].sys_fetch_fault = dec_ctl[k].is_fetch_fault;
+      e_new[k].sys_fetch_cause = dec_ctl[k].fetch_fault_cause;
+      e_new[k].sys_fence = dec_ctl[k].is_miscmem && !dec_ctl[k].is_fence_i;
+      e_new[k].sys_fence_i = dec_ctl[k].is_fence_i;
+      e_new[k].sys_sfence_vma = dec_ctl[k].is_sfence_vma;
+      e_new[k].sys_sfence_has_va = dec_ctl[k].sfence_has_va;
+      e_new[k].sys_sfence_has_asid = dec_ctl[k].sfence_has_asid;
+      e_new[k].sys_sinval_vma = dec_ctl[k].is_sinval_vma;
+      e_new[k].sys_sfence_w_inval = dec_ctl[k].is_sfence_w_inval;
+      e_new[k].sys_sfence_inval_ir = dec_ctl[k].is_sfence_inval_ir;
+      e_new[k].vec = dec_ctl[k].is_vec;
+      e_new[k].vec_pay.op_class = dec_ctl[k].vec_class;
+      e_new[k].vec_pay.kind = dec_ctl[k].vec_kind;
+      e_new[k].vec_pay.vset_kind = dec_ctl[k].vec_vset_kind;
+      e_new[k].vec_pay.vset_uimm = dec_ctl[k].vec_vset_uimm;
+      e_new[k].vec_pay.vtypei = dec_ctl[k].vec_vtypei;
+      e_new[k].vec_pay.vd = dec_ctl[k].vec_vd;
+      e_new[k].vec_pay.vs1 = dec_ctl[k].vec_vs1;
+      e_new[k].vec_pay.vs2 = dec_ctl[k].vec_vs2;
+      e_new[k].vec_pay.data = dec_ctl[k].vec_vd;
+      e_new[k].vec_pay.index = dec_ctl[k].vec_vs2;
+      e_new[k].vec_pay.family = dec_ctl[k].vec_family;
+      e_new[k].vec_pay.op = dec_ctl[k].vec_op;
+      e_new[k].vec_pay.form = dec_ctl[k].vec_form;
+      e_new[k].vec_pay.lsu_mode = dec_ctl[k].vec_lsu_mode;
+      e_new[k].vec_pay.idx_sew = dec_ctl[k].vec_idx_sew;
+      e_new[k].vec_pay.eew_sew = dec_ctl[k].vec_eew_sew;
+      e_new[k].vec_pay.nf = dec_ctl[k].vec_nf;
+      e_new[k].vec_pay.mask_en = dec_ctl[k].vec_mask_en;
+      e_new[k].vec_pay.lsu_we = dec_ctl[k].vec_lsu_we;
+      e_new[k].vec_pay.lsu_ordered = dec_ctl[k].vec_lsu_ordered;
+      e_new[k].vec_pay.lsu_fof = dec_ctl[k].vec_lsu_fof;
+      e_new[k].vec_pay.scalar_from_imm =
+          (dec_ctl[k].vec_form == 2'd2) || (dec_ctl[k].vec_kind == 3'd0);
+      e_new[k].vec_pay.imm = dec_ctl[k].vec_imm;
+    end
   end
 
   always_ff @(posedge clk) begin
@@ -1598,21 +1143,13 @@ module mosaic_dispatch #(
     end else begin
       q_cnt <= q_cnt_next;
       // Shift down on a pop, then place the new entries at the tail.
-      if (head_fire) begin
-        for (int unsigned i = 0; i < DSP_DEPTH-1; i++) begin
-          q_mem[i] <= q_mem[i+1];
+      if (pop_n != 0) begin
+        for (int unsigned i = 0; i < DSP_DEPTH; i++) begin
+          if (i + int'(pop_n) < DSP_DEPTH) q_mem[i] <= q_mem[i+int'(pop_n)];
         end
       end
-      if (head1_fire) begin
-        for (int unsigned i = 0; i < DSP_DEPTH-2; i++) begin
-          q_mem[i] <= q_mem[i+2];
-        end
-      end
-      if (alloc_ok) begin
-        q_mem[push_at] <= e0_new;
-      end
-      if (alloc2_ok) begin
-        q_mem[push_at1] <= e1_new;
+      for (int unsigned k = 0; k < LANES; k++) begin
+        if (alloc_ok[k]) q_mem[int'(queue_room_after_pop)+k] <= e_new[k];
       end
     end
   end
@@ -1852,16 +1389,16 @@ module mosaic_dispatch #(
                         (!head_goes_clu || (fab_cluster_eff != head1.cluster));
 `else
   assign h1_ins_ok    = head1_valid && !recovering && !head1_is_mem &&
-                        !head1_is_sys && h1_s1_ok && h1_s2_ok && ins_ready1 &&
+                        !head1_is_sys &&
+                        (head1.meta.class_ != mosaic_uop_pkg::UOP_BRANCH) &&
+                        h1_s1_ok && h1_s2_ok && ins_ready1 &&
                         (!head_goes_clu || (fab_cluster_eff != head1.cluster));
 `endif
 `ifdef MOSAIC_DISPATCH_MUTANT_NO_INSERT
-  // CONTROL: the same-cycle second insert is removed; two-wide allocation stays.
+  // CONTROL: remove the second physical insert; wide allocation stays.
   assign head1_fire   = 1'b0;
 `elsif MOSAIC_DISPATCH_MUTANT_NO_PAIR
-  // CONTROL: the two-wide path is removed entirely -- neither two-wide
-  // allocation nor the same-cycle second insert. Used to attribute a behaviour
-  // change between the width and the depth.
+  // CONTROL: collapse all allocation groups to one and disable second insert.
   assign head1_fire   = 1'b0;
 `else
   assign head1_fire   = head_fire && h1_ins_ok;
@@ -1940,7 +1477,7 @@ module mosaic_dispatch #(
     s2_val_sel = prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN];
   end
 
-  // The operand values the *cluster* insert presents (I-090). They are the
+  // The operand values the *cluster* insert presents (I-029). They are the
   // source reads above, except under `MOSAIC_FAB_MUTANT_DYN_SWAP_SRC`, which
   // crosses the two lanes while the fabric is on: the negative control for "a
   // dynamic route must never change what the program computes", since a two
@@ -2098,7 +1635,7 @@ module mosaic_dispatch #(
   always_ff @(posedge clk) begin
     if (rst) begin
       aff_toggle <= 1'b0;
-    end else if (alloc_ok || alloc2_ok) begin
+    end else if (accepted_count != 0) begin
 `ifdef MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER
       // NEGATIVE CONTROL: the affinity never alternates, so every macro is
       // inserted into cluster 0's queue and the second cluster is never used.
@@ -2111,11 +1648,8 @@ module mosaic_dispatch #(
       // results/reports/I-023-core.md.
       aff_toggle <= 1'b0;
 `else
-      // One flip per *macro*, so a pair's two allocations cancel and the next
-      // pair starts on the same cluster as this one did. XOR-ing the two
-      // allocation bits is that statement: 0 macros -> no flip, 1 -> flip,
-      // 2 -> no flip.
-      aff_toggle <= aff_toggle ^ (alloc_ok ^ alloc2_ok);
+      // One affinity flip per macro, independent of allocation bundle width.
+      aff_toggle <= aff_toggle ^ 1'(accepted_count);
 `endif
     end
   end
@@ -2123,14 +1657,12 @@ module mosaic_dispatch #(
   always_ff @(posedge clk) begin
     if (rst) begin
       alloc_ctr        <= 32'd0;
-      alloc2_ctr       <= 32'd0;
-      // `pair_ctr` counts the cycles in which two macros left the dispatch
-      // queue together -- the same-cycle second insert. It is what makes
-      // "two-wide" a measurement rather than a claim.
-      pair_ctr         <= 32'd0;
+      for (int unsigned k = 0; k < LANES; k++) alloc_lane_ctr[k] <= 32'd0;
+      for (int unsigned k = 0; k <= LANES; k++) group_ctr[k] <= 32'd0;
+      insert_group_ctr <= 32'd0;
       occ_sum          <= 32'd0;
-      pair_offer_ctr   <= 32'd0;
-      l1_elig_ctr      <= 32'd0;
+      group_offer_ctr  <= 32'd0;
+      prefix_eligible_ctr <= 32'd0;
       ins_ctr          <= 32'd0;
       unsup_ctr        <= 32'd0;
       illegal_ctr      <= 32'd0;
@@ -2144,30 +1676,29 @@ module mosaic_dispatch #(
       queue_stall_ctr  <= 32'd0;
       stop_q           <= 1'b0;
     end else begin
-      // Two counters, two macros: a pair allocated in one cycle is two
-      // allocations, and its two inserts are two inserts. Collapsing either
-      // into one statement would hide the second macro from every rate the
-      // performance harness computes.
-      alloc_ctr <= alloc_ctr + {31'd0, alloc_ok} + {31'd0, alloc2_ok};
-      ins_ctr   <= ins_ctr   + {31'd0, head_fire} + {31'd0, head1_fire};
-      if (alloc2_ok) alloc2_ctr <= alloc2_ctr + 32'd1;
-      if (wide_pair) pair_offer_ctr <= pair_offer_ctr + 32'd1;
-      if (l1_eligible) l1_elig_ctr <= l1_elig_ctr + 32'd1;
+      alloc_ctr <= alloc_ctr + 32'(accepted_count);
+      ins_ctr <= ins_ctr + 32'(pop_n);
+      for (int unsigned k = 0; k < LANES; k++) begin
+        if (alloc_ok[k]) alloc_lane_ctr[k] <= alloc_lane_ctr[k] + 32'd1;
+      end
+      if (accepted_count != 0) group_ctr[accepted_count] <= group_ctr[accepted_count] + 32'd1;
+      if (offer_count > 1) group_offer_ctr <= group_offer_ctr + 32'd1;
+      if (eligible_count > 1) prefix_eligible_ctr <= prefix_eligible_ctr + 32'd1;
       occ_sum <= occ_sum + {{(32-DSP_CNT_W){1'b0}}, q_cnt};
-      if (head1_fire) pair_ctr  <= pair_ctr + 32'd1;
+      if (head1_fire) insert_group_ctr <= insert_group_ctr + 32'd1;
       if (l0_refused) begin
         unsup_ctr <= unsup_ctr + 32'd1;
         stop_q    <= 1'b1;
       end
       // Counted where the refusal happens, not every cycle the macro waits at
       // the head: a held macro is not yet a refusal.
-      if (l0_illegal && !branch_in_flight) illegal_ctr <= illegal_ctr + 32'd1;
-      if (alloc_now && alloc_exhausted) exhausted_ctr <= exhausted_ctr + 32'd1;
-      if (alloc_now && alloc_squashed)  squashed_ctr  <= squashed_ctr + 32'd1;
-      if (alloc_now && alloc_accepted && rob_alloc_refused)
+      if (l0_illegal && !stop_q && !branch_in_flight) illegal_ctr <= illegal_ctr + 32'd1;
+      if (alloc_now && alloc_exhausted[0]) exhausted_ctr <= exhausted_ctr + 32'd1;
+      if (alloc_now && alloc_squashed[0]) squashed_ctr <= squashed_ctr + 32'd1;
+      if (alloc_now && alloc_accepted[0] && rob_alloc_refused[0])
         exhausted_ctr <= exhausted_ctr + 32'd1;
       if (dec_valid[0] && !l0_unsupported && !recovering && !stop_q && !barrier &&
-          !rob_free_any) rob_full_ctr <= rob_full_ctr + 32'd1;
+          (rob_free_count == 0)) rob_full_ctr <= rob_full_ctr + 32'd1;
       if (head_valid && !recovering && !head_fire) stall_ctr <= stall_ctr + 32'd1;
       if (s1_needs_read || s2_needs_read) src_read_ctr <= src_read_ctr + 32'd1;
       if (s1_conflict || s2_conflict) src_conflict_ctr <= src_conflict_ctr + 32'd1;
@@ -2178,11 +1709,12 @@ module mosaic_dispatch #(
   end
 
   assign o_alloc_ctr       = alloc_ctr;
-  assign o_alloc2_ctr      = alloc2_ctr;
-  assign o_pair_ctr        = pair_ctr;
+  assign o_alloc_lane_ctr  = alloc_lane_ctr;
+  assign o_group_ctr       = group_ctr;
+  assign o_insert_group_ctr = insert_group_ctr;
   assign o_occ_sum         = occ_sum;
-  assign o_pair_offer_ctr  = pair_offer_ctr;
-  assign o_l1_elig_ctr     = l1_elig_ctr;
+  assign o_group_offer_ctr = group_offer_ctr;
+  assign o_prefix_eligible_ctr = prefix_eligible_ctr;
   assign o_ins_ctr         = ins_ctr;
   assign o_unsupported_ctr = unsup_ctr;
   assign o_illegal_ctr     = illegal_ctr;
@@ -2198,14 +1730,12 @@ module mosaic_dispatch #(
   assign o_queue_full      = !queue_has_room;
 
   // ------------------------------------------------------------ lane count
-  // The module consumes one or two decoded lanes. A profile that declares
-  // anything else is refused here by name -- an undefined module is an
-  // elaboration-time error -- rather than silently dispatched at two lanes.
+  // Initial scalar cutover supports N=1..4, including non-power-of-two N=3.
   generate
     if (DSP_LANES < 1) begin : g_bad_lanes_low
       mosaic_dispatch_contract_violation u_lanes_low();
     end
-    if (DSP_LANES > 2) begin : g_bad_lanes_high
+    if (DSP_LANES > 4) begin : g_bad_lanes_high
       mosaic_dispatch_contract_violation u_lanes_high();
     end
   endgenerate

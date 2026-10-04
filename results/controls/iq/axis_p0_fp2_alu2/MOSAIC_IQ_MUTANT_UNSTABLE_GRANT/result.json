@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "iq.wakeup_insert_select",
+  "verdict": "FAIL",
+  "detail": "36376346 failed of 63754711 checks over 199999 cycles",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 63754711,
+  "failures": 36376346,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:31:53Z",
+  "first_mismatch": "",
+  "failed_checks": ["c0 lane 0: identity", "c0 lane 0: meta class", "c0 lane 0: meta pc", "c0 lane 0: immediate", "c0 lane 0: operands", "c0 lane 0: destination version", "c1 lane 0: identity", "c1 lane 0: meta class", "c1 lane 0: meta pc", "c1 lane 0: immediate", "c1 lane 0: operands", "c1 lane 0: destination version", "oldest-ready: higher-index older resident wins over younger insert", "c0: alloc_index is the first free slot from the pointer", "c0: the valid vector is exactly the shadow's live slots", "c0 lane 0: identity", "c0 lane 0: meta class", "c0 lane 0: meta pc", "c0 lane 0: immediate", "c0 lane 0: operands", "c0 lane 0: destination version", "c0 lane 0: slot ownership", "c0 slot 0: valid bit", "c0 slot 0: age", "c0 slot 0: readiness", "c0 slot 0: uop identity", "c0 slot 0: meta class", "c0 slot 0: meta pc", "c0 slot 0: immediate", "c0 slot 0: dst tag", "c0 slot 0: source 1 tag", "c0 slot 0: source 1 readiness"]
+}

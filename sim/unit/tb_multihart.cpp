@@ -25,6 +25,13 @@
 //            operation (addi + xori), a translated store. It never faults, and
 //            its loop is longer, so it is mid-program while hart 0 faults.
 //
+// Each hart's S-mode body is *fetched through Sv39* (an S-mode fetch is
+// translated), so each root carries a precise 4 KiB executable (R=1,W=0,X=1,
+// A=1,D=1) leaf for that hart's own code page -- no RAM-wide executable
+// superpage, no bypass of the I-TLB. The two bodies live in different physical
+// pages at different virtual pages, so a shared or stale translation is visible
+// as a fault or a wrong stream, not as a coincidence.
+//
 // -------------------------------------------------------------- the references
 //
 // Each hart's reference is *its own solo run*: the same binary is run three
@@ -48,6 +55,10 @@
 //      are per hart and are actually used);
 //   4. each hart's concurrent stream equals its solo stream, field for field;
 //   5. each hart's signature equals its independently computed expected value;
+//   5b. hart 0's S-mode entry is mapped executable: its recorded trap is its
+//      load page fault, never an instruction page fault on the entry fetch (the
+//      observable that the executable mapping, not a fetch passthrough, is what
+//      makes the translated S-mode body fetchable);
 //   6. ISOLATION (a) fault: hart 0 took a load page fault and a redirect while
 //      hart 1 was mid-program, and hart 1's stream is unaffected (covered by 4)
 //      and hart 1 kept committing across hart 0's redirect;
@@ -71,9 +82,14 @@
 //   MOSAIC_MH_MUTANT_GLOBAL_REDIRECT   hart 0's redirect resets hart 1
 //   MOSAIC_MH_MUTANT_ONE_HART_BUS      the arbiter never grants hart 1
 //
-// plus one driver-side control, `--control-swap-ref`, which compares each hart
-// against the *other* hart's reference. The two programs differ, so that
-// comparison must fail: it is the falsifiability control on check 4.
+// plus two driver-side controls. `--control-swap-ref` compares each hart against
+// the *other* hart's reference. The two programs differ, so that comparison must
+// fail: it is the falsifiability control on check 4. `--control-no-exec` omits
+// the executable leaf that maps each hart's own S-mode code page, so the first
+// S-mode fetch faults: it is the control that proves the executable mapping (and
+// the ITLB consult behind it) is what makes the body fetchable, not an assumed
+// physical-address passthrough. The named mismatch it must produce is an
+// instruction page fault on hart 0's S-mode entry.
 // ============================================================================
 
 #include <verilated.h>
@@ -129,8 +145,22 @@ constexpr uint64_t kH0Sig    = 0x8000E000ull;
 constexpr uint64_t kH1Sig    = 0x8000F000ull;
 constexpr uint64_t kH0Trap   = 0x80010000ull;
 constexpr uint64_t kH1Trap   = 0x80011000ull;
+// The two S-mode bodies are *fetched through Sv39* (an S-mode fetch is
+// translated), so each hart's own code page needs its own executable leaf in
+// its own root. These four tables carry only that leaf -- a precise 4 KiB
+// mapping of the one page each body occupies, not a RAM-wide executable
+// superpage. The leaf PAs are the page-aligned reset PCs, because the bodies
+// are assembled at those physical addresses.
+constexpr uint64_t kH0CodePage = kH0Pc;         // VA 0x8000_2000 -> PA 0x8000_2000
+constexpr uint64_t kH1CodePage = kH1Pc;         // VA 0x8000_4000 -> PA 0x8000_4000
+constexpr uint64_t kH0CodeL1 = 0x80012000ull;
+constexpr uint64_t kH0CodeL0 = 0x80013000ull;
+constexpr uint64_t kH1CodeL1 = 0x80014000ull;
+constexpr uint64_t kH1CodeL0 = 0x80015000ull;
 
 // The shared virtual address both harts translate, and the two others they use.
+// All three live under root[1] (vpn2=1); the S-mode code above lives under
+// root[2] (vpn2=2), so the code leaf and the faulting VA never share an entry.
 constexpr uint64_t kVaData   = 0x40000000ull;   // vpn2=1 vpn1=0 vpn0=0
 constexpr uint64_t kVaSig    = 0x40001000ull;   // vpn0=1
 constexpr uint64_t kVaBad    = 0x40002000ull;   // vpn0=2, unmapped on hart 0
@@ -147,6 +177,9 @@ constexpr uint64_t kH1Add = 3;
 constexpr uint64_t kH1Xor = 0x55;
 
 constexpr uint32_t kExcLoadPage = 13;
+// The cause the S-mode entry fetch reports if its executable mapping is absent
+// or denied (an instruction page fault on the fetch, cause 12).
+constexpr uint32_t kExcInsnPage = 12;
 
 // The ISA's CSR numbers used by the two programs.
 constexpr uint32_t kCsrMstatus = 0x300, kCsrMtvec = 0x305, kCsrMepc = 0x341,
@@ -409,7 +442,7 @@ void WriteImage(MemoryModel* mem, const std::map<uint64_t, uint32_t>& img,
   }
 }
 
-void BuildTables(MemoryModel* mem) {
+void BuildTables(MemoryModel* mem, bool exec_map) {
   auto put = [&](uint64_t table, unsigned index, uint64_t value) {
     if (!MemWrite8(mem, table + 8ull * index, value, 0xFF)) {
       Fail("setup", "cannot write the PTE at " + U64(table + 8ull * index));
@@ -426,6 +459,22 @@ void BuildTables(MemoryModel* mem) {
   put(kH1L1, 0, PteNonleaf(kH1L0));
   put(kH1L0, 0, Pte(Pp(kH1Data), true, true, true, true, false, false, true, true));
   put(kH1L0, 1, Pte(Pp(kH1Sig), true, true, true, false, false, false, true, true));
+  // The S-mode code: an S-mode instruction fetch is translated, so each body's
+  // own page must be an executable leaf in that hart's own root. root[2]
+  // (vpn2=2) is disjoint from root[1] (vpn2=1, the data/fault VAs), so the code
+  // leaf and the intentionally unmapped kVaBad never collide. R=1, W=0, X=1
+  // with A=1,D=1 is the RX permission Svade expects software to install; it is
+  // a single 4 KiB page per hart, not a RAM superpage, so a wrong translation
+  // or a missing ITLB consult is still observable. `exec_map` is the negative
+  // control's switch: without it the entry fetch faults.
+  if (exec_map) {
+    put(kH0Root, 2, PteNonleaf(kH0CodeL1));
+    put(kH0CodeL1, 0, PteNonleaf(kH0CodeL0));
+    put(kH0CodeL0, 2, Pte(Pp(kH0CodePage), true, true, false, true, false, false, true, true));
+    put(kH1Root, 2, PteNonleaf(kH1CodeL1));
+    put(kH1CodeL1, 0, PteNonleaf(kH1CodeL0));
+    put(kH1CodeL0, 4, Pte(Pp(kH1CodePage), true, true, false, true, false, false, true, true));
+  }
 }
 
 // ============================================================================
@@ -556,7 +605,7 @@ struct RetireRec {
   bool operator==(const RetireRec& o) const {
     // `value` is architectural only for a register-writing instruction; for a
     // store the port carries a completion stash that is not part of the ISA, so
-    // it is excluded rather than compared (the same rule I-090 states for the
+    // it is excluded rather than compared (the same I-029 integration rule for the
     // physical destination identity).
     const bool val_ok = !reg_we || (value == o.value);
     return seq == o.seq && pc == o.pc && insn == o.insn && len == o.len &&
@@ -570,12 +619,6 @@ struct RetireRec {
 template <typename Wide>
 uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
   return uint64_t(wide[lane * 2]) | (uint64_t(wide[lane * 2 + 1]) << 32);
-}
-uint64_t ScalarField(uint64_t value, uint32_t lane, uint32_t width) {
-  if (width == 0) return 0;
-  const uint64_t shift = uint64_t(lane) * width;
-  const uint64_t mask = (width >= 64) ? ~UINT64_C(0) : ((UINT64_C(1) << width) - 1);
-  return (value >> shift) & mask;
 }
 
 struct PhaseObs {
@@ -609,10 +652,14 @@ class Runner {
  public:
   explicit Runner(Vmosaic_multihart_tb* dut) : dut_(dut) {}
 
+  // The negative control's switch: when false, BuildTables installs no
+  // executable leaf for either S-mode body, so the first S-mode fetch faults.
+  void SetExecMapControl(bool present) { exec_map_ = present; }
+
   PhaseObs Run(unsigned mask, const Program& p0, const Program& p1, uint64_t max_cycles) {
     PhaseObs obs;
     MemoryModel mem;
-    BuildTables(&mem);
+    BuildTables(&mem, exec_map_);
     WriteImage(&mem, p0.img, "hart0");
     WriteImage(&mem, p1.img, "hart1");
     if (!MemWrite8(&mem, kH0Data, kSeed0, 0xFF) ||
@@ -830,39 +877,39 @@ class Runner {
         if (pc == park) { obs->parked[h] = true; break; }
         RetireRec r;
         if (h == 0) {
-          r.seq = ScalarField(dut_->h0_ev_seq, lane, seq_w);
+          r.seq = mosaic::PackedField(dut_->h0_ev_seq, lane, seq_w);
           r.pc = pc;
-          r.insn = ScalarField(dut_->h0_ev_insn, lane, 32);
-          r.len = unsigned(ScalarField(dut_->h0_ev_len, lane, 3));
-          r.reg_we = ScalarField(dut_->h0_ev_reg_we, lane, 1) != 0;
-          r.rd = unsigned(ScalarField(dut_->h0_ev_rd, lane, 5));
+          r.insn = mosaic::PackedField(dut_->h0_ev_insn, lane, 32);
+          r.len = unsigned(mosaic::PackedField(dut_->h0_ev_len, lane, 3));
+          r.reg_we = mosaic::PackedField(dut_->h0_ev_reg_we, lane, 1) != 0;
+          r.rd = unsigned(mosaic::PackedField(dut_->h0_ev_rd, lane, 5));
           r.value = PayloadLane(dut_->h0_ev_value, lane);
-          r.store = ScalarField(dut_->h0_ev_store, lane, 1) != 0;
+          r.store = mosaic::PackedField(dut_->h0_ev_store, lane, 1) != 0;
           r.saddr = PayloadLane(dut_->h0_ev_store_addr, lane);
           r.sdata = PayloadLane(dut_->h0_ev_store_data, lane);
-          r.ssz = unsigned(ScalarField(dut_->h0_ev_store_size, lane, 3));
-          r.csr_we = ScalarField(dut_->h0_ev_csr_we, lane, 1) != 0;
-          r.caddr = ScalarField(dut_->h0_ev_csr_addr, lane, 12);
+          r.ssz = unsigned(mosaic::PackedField(dut_->h0_ev_store_size, lane, 3));
+          r.csr_we = mosaic::PackedField(dut_->h0_ev_csr_we, lane, 1) != 0;
+          r.caddr = mosaic::PackedField(dut_->h0_ev_csr_addr, lane, 12);
           r.cval = PayloadLane(dut_->h0_ev_csr_value, lane);
-          r.trap = ScalarField(dut_->h0_ev_trap, lane, 1) != 0;
+          r.trap = mosaic::PackedField(dut_->h0_ev_trap, lane, 1) != 0;
           r.tcause = PayloadLane(dut_->h0_ev_trap_cause, lane);
           r.tval = PayloadLane(dut_->h0_ev_trap_tval, lane);
         } else {
-          r.seq = ScalarField(dut_->h1_ev_seq, lane, seq_w);
+          r.seq = mosaic::PackedField(dut_->h1_ev_seq, lane, seq_w);
           r.pc = pc;
-          r.insn = ScalarField(dut_->h1_ev_insn, lane, 32);
-          r.len = unsigned(ScalarField(dut_->h1_ev_len, lane, 3));
-          r.reg_we = ScalarField(dut_->h1_ev_reg_we, lane, 1) != 0;
-          r.rd = unsigned(ScalarField(dut_->h1_ev_rd, lane, 5));
+          r.insn = mosaic::PackedField(dut_->h1_ev_insn, lane, 32);
+          r.len = unsigned(mosaic::PackedField(dut_->h1_ev_len, lane, 3));
+          r.reg_we = mosaic::PackedField(dut_->h1_ev_reg_we, lane, 1) != 0;
+          r.rd = unsigned(mosaic::PackedField(dut_->h1_ev_rd, lane, 5));
           r.value = PayloadLane(dut_->h1_ev_value, lane);
-          r.store = ScalarField(dut_->h1_ev_store, lane, 1) != 0;
+          r.store = mosaic::PackedField(dut_->h1_ev_store, lane, 1) != 0;
           r.saddr = PayloadLane(dut_->h1_ev_store_addr, lane);
           r.sdata = PayloadLane(dut_->h1_ev_store_data, lane);
-          r.ssz = unsigned(ScalarField(dut_->h1_ev_store_size, lane, 3));
-          r.csr_we = ScalarField(dut_->h1_ev_csr_we, lane, 1) != 0;
-          r.caddr = ScalarField(dut_->h1_ev_csr_addr, lane, 12);
+          r.ssz = unsigned(mosaic::PackedField(dut_->h1_ev_store_size, lane, 3));
+          r.csr_we = mosaic::PackedField(dut_->h1_ev_csr_we, lane, 1) != 0;
+          r.caddr = mosaic::PackedField(dut_->h1_ev_csr_addr, lane, 12);
           r.cval = PayloadLane(dut_->h1_ev_csr_value, lane);
-          r.trap = ScalarField(dut_->h1_ev_trap, lane, 1) != 0;
+          r.trap = mosaic::PackedField(dut_->h1_ev_trap, lane, 1) != 0;
           r.tcause = PayloadLane(dut_->h1_ev_trap_cause, lane);
           r.tval = PayloadLane(dut_->h1_ev_trap_tval, lane);
         }
@@ -873,6 +920,7 @@ class Runner {
 
   Vmosaic_multihart_tb* dut_;
   uint64_t cycles_ = 0;
+  bool exec_map_ = true;           // false = the absent-executable-mapping control
   mosaic::BusResetGate bus_gate_;  // V-010 reset-traffic rule
 };
 
@@ -905,14 +953,19 @@ std::string AsidOf(uint64_t satp) { return Dec((satp >> 44) & 0xFFFF); }
 int main(int argc, char** argv) {
   mosaic::Options options;
   std::string error;
-  // The one driver-side control. `Options::Parse` rejects unknown flags by
-  // design, so the control flag is removed from the argument vector first.
+  // The driver-side controls. `Options::Parse` rejects unknown flags by
+  // design, so the control flags are removed from the argument vector first.
   bool swap_ref = false;
+  bool no_exec_map = false;
   std::vector<char*> filtered;
   filtered.push_back(argv[0]);
   for (int i = 1; i < argc; i++) {
     if (std::strcmp(argv[i], "--control-swap-ref") == 0) {
       swap_ref = true;
+      continue;
+    }
+    if (std::strcmp(argv[i], "--control-no-exec") == 0) {
+      no_exec_map = true;
       continue;
     }
     filtered.push_back(argv[i]);
@@ -937,6 +990,7 @@ int main(int argc, char** argv) {
     const Program p0 = BuildHart0();
     const Program p1 = BuildHart1();
     Runner runner(&dut);
+    runner.SetExecMapControl(!no_exec_map);
     runner.CheckResetTraffic(&reporter);
 
     // ---------------------------------------------------------- the three runs
@@ -1012,6 +1066,19 @@ int main(int argc, char** argv) {
                    "hart 1's signature equals the independently computed value");
     reporter.Check(solo0.sig[0] == ExpectedHart0() && solo1.sig[1] == ExpectedHart1(),
                    "the solo references carry the same independently computed signatures");
+
+    // ------------------------------------------------------------ check 5b
+    // The executable mapping is load-bearing and observable: hart 0's recorded
+    // trap must be its own load page fault, never an instruction page fault on
+    // its S-mode entry. The single-hart reference is the deterministic
+    // observation (contention cannot change it), so the check is anchored there
+    // as well as on the concurrent run; under --control-no-exec (the code leaf
+    // absent) it is exactly the named mismatch that fires, which proves the
+    // mapping -- not an assumed fetch passthrough -- is what makes the S-mode
+    // body fetchable.
+    reporter.Check(solo0.trap_cause[0] != kExcInsnPage && both.trap_cause[0] != kExcInsnPage,
+                   "hart 0's S-mode entry (VA 0x8000_2100) is mapped executable: no "
+                   "instruction page fault on the entry fetch");
 
     // ------------------------------------------------------------ check 6
     // ISOLATION (a): a fault in hart 0 while hart 1 was mid-program.

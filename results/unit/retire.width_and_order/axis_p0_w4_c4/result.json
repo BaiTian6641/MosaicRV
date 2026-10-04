@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "retire.width_and_order",
+  "verdict": "PASS",
+  "detail": "checks=13260 events=517 retires=516 comparisons=12274 dual=54 single=353 same_rd=9 trap_blocked=1 cycles=9925 seed=1",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 13261,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T17:13:09Z",
+  "first_mismatch": ""
+}

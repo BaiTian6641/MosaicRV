@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "cluster.alu_parallel_completion",
+  "verdict": "PASS",
+  "detail": "102 cycles; configured ALUs=16; accepted physical execution and WB consumer checks",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 165,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:20:11Z",
+  "first_mismatch": ""
+}

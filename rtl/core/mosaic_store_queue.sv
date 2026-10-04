@@ -69,15 +69,11 @@
 // and it is what makes "a store behind an unauthorised one does not bypass it"
 // a checked property rather than an assumption about the caller.
 //
-// `commit2_valid_i` is the same rule applied to the *second* store the ROB
-// retires in one cycle (MOSAIC_RETIRE_WIDTH is 2), naming the entry after the
-// first. It exists because a store that retires must be authorised in that
-// cycle or the machine can enter the one state the squash rule cannot handle:
-// retired, resident and unauthorised. Such an entry is too old for the dead
-// window to take back (it has retired) and, being unauthorised, is not spared
-// by `SQUASH_SPARES_AUTHORISED` -- so a whole-queue flush would silently delete
-// a store that the architecture has already promised. Two stores retiring
-// together is the common case for back-to-back stores, not a corner.
+// Commit lanes apply this rule in program order against a watermark advanced
+// by each accepted lane. Every store that retires is authorised on that edge:
+// a retired, resident, unauthorised entry cannot be taken back by recovery and
+// would otherwise disappear on a whole-queue flush. Invalid non-store lanes
+// leave the watermark unchanged; later lanes still name the next store.
 //
 // `commit_valid_i` and `squash_valid_i` are not expected in the same cycle: the
 // ROB does not retire in a flush cycle (`mosaic_rob`: `retire_ack = retire_req &&
@@ -244,6 +240,7 @@
 /* verilator lint_on UNUSEDPARAM */
 
 module mosaic_store_queue #(
+    parameter int unsigned COMMIT_LANES = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH,
     // Geometry, from the generated packages only. `localparam`, not `parameter`:
     // a caller-supplied default would be a second geometry. The identity widths
     // come from mosaic_uop_pkg, which re-exports them from mosaic_id_pkg; this
@@ -308,30 +305,13 @@ module mosaic_store_queue #(
     output logic                          fill_stale_o,
 
     // ------------------------------------------------------ commit authorisation
-    // `commit_id_i` names the store the ROB is committing. It is applied only
-    // when it names the first unauthorised entry; anything else is refused and
-    // counted. In order, at most one per cycle, because commit is in order.
-    input  logic                          commit_valid_i,
-    input  mosaic_uop_pkg::uop_id_t       commit_id_i,
-    output logic                          commit_ok_o,
-    output logic                          commit_stale_o,
-
-    // The second authorisation of the same cycle. The ROB retires up to
-    // MOSAIC_RETIRE_WIDTH (2) instructions per cycle and stores are the
-    // instructions most likely to be back to back, so two consecutive stores
-    // retire together routinely; with one port the younger of the pair would
-    // retire *unauthorised*. That state is exactly the one the header says must
-    // not exist: the store is too old to be squashed (it has retired) and
-    // unauthorised, so a flush could neither spare it nor take it back --
-    // squash_all would delete it and the store would never reach memory.
-    // Authorising both retiring stores in their own retire cycle keeps
-    // "retired implies authorised" exact. `commit2_id_i` names the first
-    // unauthorised entry *after* the one `commit_valid_i` authorises, so the
-    // pair is the same prefix rule applied twice.
-    input  logic                          commit2_valid_i,
-    input  mosaic_uop_pkg::uop_id_t       commit2_id_i,
-    output logic                          commit2_ok_o,
-    output logic                          commit2_stale_o,
+    // Apply lane identities oldest-first against the advancing watermark.
+    // Invalid or refused lanes do not advance it; later lanes may still name
+    // the first unauthorised store (ordinary non-store retire lanes leave gaps).
+    input  logic                          commit_valid_i [0:COMMIT_LANES-1],
+    input  mosaic_uop_pkg::uop_id_t       commit_id_i [0:COMMIT_LANES-1],
+    output logic                          commit_ok_o [0:COMMIT_LANES-1],
+    output logic                          commit_stale_o [0:COMMIT_LANES-1],
 
     // ------------------------------------------------------------ squash/flush
     // `squash_all_i` is a whole-queue flush (mosaic_rob's `flush_valid` today).
@@ -371,6 +351,7 @@ module mosaic_store_queue #(
     output logic                          fwd_blocked_o,
 
     // -------------------------------------------------------------- status
+    output logic                          o_drain_inflight,
     output logic [CNT_W-1:0]              o_count,
     output logic [CNT_W-1:0]              o_auth_cnt,
     output logic [ENTRIES-1:0]            o_occ,
@@ -409,6 +390,9 @@ module mosaic_store_queue #(
     end
     if (TOO_FEW_INDEX_BITS) begin : g_bad_index_bits
       mosaic_store_queue_contract_violation u_index_bits();
+    end
+    if (COMMIT_LANES < 1 || COMMIT_LANES > 4) begin : g_bad_commit_lanes
+      mosaic_store_queue_contract_violation u_commit_lanes();
     end
   endgenerate
 
@@ -467,6 +451,15 @@ module mosaic_store_queue #(
   // the rule rtl/common/mosaic_ram.sv documents.
   sq_entry_t      ent_q [0:ENTRIES-1];
   logic [CNT_W-1:0] count_q;      // entries held
+  logic drain_inflight_q;
+  mosaic_uop_pkg::uop_id_t drain_id_q;
+  logic drain_slot_free_c;
+`ifdef MOSAIC_SQ_MUTANT_INFLIGHT_LIMIT_OFF
+  assign drain_slot_free_c = 1'b1;
+`else
+  assign drain_slot_free_c = !drain_inflight_q;
+`endif
+  assign o_drain_inflight = drain_inflight_q;
   logic [CNT_W-1:0] auth_cnt_q;   // entries from the head that are authorised
 
   // ------------------------------------------------------------- counters
@@ -580,62 +573,37 @@ module mosaic_store_queue #(
   end
 
   // -------------------------------------------------------- commit authority
-  logic             commit_found_c;
-  logic [IDX_W-1:0] commit_idx_c;
+  logic commit_found_c [0:COMMIT_LANES-1];
+  logic [IDX_W-1:0] commit_idx_c [0:COMMIT_LANES-1];
+  logic commit_ok_c [0:COMMIT_LANES-1];
+  logic [CNT_W-1:0] commit_watermark_c;
+  logic [31:0] commit_count_c;
+  logic [31:0] commit_stale_count_c;
   always_comb begin
-    commit_found_c = 1'b0;
-    commit_idx_c   = {IDX_W{1'b0}};
-    for (int unsigned i = 0; i < ENTRIES; i++) begin
-      if (!commit_found_c && resident_c[i] &&
-          mosaic_uop_pkg::uop_id_eq(ent_q[i].id, commit_id_i)) begin
-        commit_found_c = 1'b1;
-        commit_idx_c   = IDX_W'(i);
+    commit_watermark_c = auth_cnt_q;
+    commit_count_c = 32'd0;
+    commit_stale_count_c = 32'd0;
+    for (int unsigned lane = 0; lane < COMMIT_LANES; lane++) begin
+      commit_found_c[lane] = 1'b0;
+      commit_idx_c[lane] = '0;
+      for (int unsigned i = 0; i < ENTRIES; i++) begin
+        if (!commit_found_c[lane] && resident_c[i] &&
+            mosaic_uop_pkg::uop_id_eq(ent_q[i].id, commit_id_i[lane])) begin
+          commit_found_c[lane] = 1'b1;
+          commit_idx_c[lane] = IDX_W'(i);
+        end
       end
+      commit_ok_c[lane] = commit_valid_i[lane] && commit_found_c[lane] &&
+          (!COMMIT_NAMES_NEXT || CNT_W'(commit_idx_c[lane]) == commit_watermark_c);
+      commit_ok_o[lane] = commit_ok_c[lane];
+      commit_stale_o[lane] = commit_valid_i[lane] && !commit_ok_c[lane];
+      if (commit_ok_c[lane]) begin
+        commit_watermark_c += CNT_W'(1);
+        commit_count_c += 32'd1;
+      end
+      if (commit_stale_o[lane]) commit_stale_count_c += 32'd1;
     end
   end
-
-  // The second authorisation of the cycle, matched by its own identity. A
-  // `commit2_id_i` that names the entry `commit_valid_i` already names finds
-  // the same index, and the "next unauthorised" test below then refuses it, so
-  // one entry can never be authorised twice in one cycle.
-  logic             commit2_found_c;
-  logic [IDX_W-1:0] commit2_idx_c;
-  always_comb begin
-    commit2_found_c = 1'b0;
-    commit2_idx_c   = {IDX_W{1'b0}};
-    for (int unsigned i = 0; i < ENTRIES; i++) begin
-      if (!commit2_found_c && resident_c[i] &&
-          mosaic_uop_pkg::uop_id_eq(ent_q[i].id, commit2_id_i)) begin
-        commit2_found_c = 1'b1;
-        commit2_idx_c   = IDX_W'(i);
-      end
-    end
-  end
-
-  // The authorisation is applied only when it names the first unauthorised
-  // entry. Comparing in the count domain matters at the boundary: with every
-  // entry authorised, `auth_cnt_q == ENTRIES` and no resident index can equal
-  // it, so a re-authorisation is refused rather than wrapped onto entry 0.
-  logic commit_ok_c;
-  assign commit_ok_c = commit_valid_i && commit_found_c &&
-                       (COMMIT_NAMES_NEXT
-                          ? (CNT_W'(commit_idx_c) == auth_cnt_q)
-                          : 1'b1);
-  assign commit_ok_o    = commit_ok_c;
-  assign commit_stale_o = commit_valid_i && !commit_ok_c;
-
-  // The second authorisation must name the entry immediately after the one the
-  // first authorises this cycle: `auth_cnt_q` when the first was refused (or
-  // absent), `auth_cnt_q + 1` when it was accepted. In the count domain, so it
-  // cannot wrap onto a younger entry that happens to sit at index 0.
-  logic commit2_ok_c;
-  assign commit2_ok_c = commit2_valid_i && commit2_found_c &&
-                        (COMMIT_NAMES_NEXT
-                           ? (CNT_W'(commit2_idx_c) ==
-                              (auth_cnt_q + CNT_W'(commit_ok_c)))
-                           : 1'b1);
-  assign commit2_ok_o    = commit2_ok_c;
-  assign commit2_stale_o = commit2_valid_i && !commit2_ok_c;
 
   // The watermark after this cycle. It is *derived from the survivors* rather
   // than adjusted arithmetically: an entry counts only if it is still in the
@@ -650,8 +618,10 @@ module mosaic_store_queue #(
   logic [ENTRIES-1:0] auth_next_c;
   always_comb begin
     for (int unsigned i = 0; i < ENTRIES; i++) begin
-      auth_next_c[i] = auth_c[i] || (commit_ok_c && (IDX_W'(i) == commit_idx_c))
-                                 || (commit2_ok_c && (IDX_W'(i) == commit2_idx_c));
+      auth_next_c[i] = auth_c[i];
+      for (int unsigned lane = 0; lane < COMMIT_LANES; lane++) begin
+        auth_next_c[i] |= commit_ok_c[lane] && (IDX_W'(i) == commit_idx_c[lane]);
+      end
     end
   end
 
@@ -682,7 +652,7 @@ module mosaic_store_queue #(
 `ifdef MOSAIC_SQ_MUTANT_DRAIN_OUT_OF_ORDER
   // The selector above already encodes "resident, authorised and ready", so the
   // shipping validity terms are not applied a second time.
-  assign drain_req_valid_o = drain_found_c && !squash_drop_c[drain_idx_c];
+  assign drain_req_valid_o = drain_found_c && !squash_drop_c[drain_idx_c] && drain_slot_free_c;
 `else
   assign drain_req_valid_o = drain_found_c &&
                              (DRAIN_NEEDS_AUTH
@@ -692,7 +662,7 @@ module mosaic_store_queue #(
                                 ? (ent_q[drain_idx_c].addr_valid &&
                                    ent_q[drain_idx_c].data_valid)
                                 : 1'b1) &&
-                             !squash_drop_c[drain_idx_c];
+                             !squash_drop_c[drain_idx_c] && drain_slot_free_c;
 `endif
 
   // The request the memory side sees. Don't-care fields are don't-care when
@@ -726,12 +696,13 @@ module mosaic_store_queue #(
   logic drain_removes_c;
   assign drain_removes_c = DRAIN_REMOVES_ENTRY && drain_accept_c;
 
-  // The response is consumed unconditionally: the entry is gone, and the only
-  // thing left to do with the answer is tally a fault. A faulting store wrote
-  // nothing -- mosaic_lsu_endpoint traps it before the memory sees it.
+  // An accepted entry has left the resident forwarding view, but keeps its
+  // response identity until the actual acknowledgement. Squash never releases
+  // this ownership: the accepted store is already architecturally authorised.
   assign drain_rsp_ready_o = 1'b1;
   logic drain_rsp_c;
-  assign drain_rsp_c = drain_rsp_valid_i && drain_rsp_ready_o;
+  assign drain_rsp_c = drain_rsp_valid_i && drain_rsp_ready_o && drain_inflight_q &&
+                       mosaic_uop_pkg::uop_id_eq(drain_id_q, drain_rsp_i.id);
 
   // ------------------------------------------------------------- next state
   sq_entry_t        ent_next_c [0:ENTRIES-1];
@@ -887,6 +858,8 @@ module mosaic_store_queue #(
   // -------------------------------------------------------------- the edge
   always_ff @(posedge clk) begin
     if (rst) begin
+      drain_inflight_q    <= 1'b0;
+      drain_id_q          <= '0;
       count_q             <= {CNT_W{1'b0}};
       auth_cnt_q          <= {CNT_W{1'b0}};
       alloc_ctr_q         <= 32'd0;
@@ -902,6 +875,11 @@ module mosaic_store_queue #(
       last_fault_cause_q  <= {XLEN{1'b0}};
       last_fault_id_q     <= {ID_W{1'b0}};
     end else begin
+      if (drain_rsp_c) drain_inflight_q <= 1'b0;
+      if (drain_accept_c) begin
+        drain_inflight_q <= 1'b1;
+        drain_id_q <= drain_req_o.id;
+      end
       for (int unsigned i = 0; i < ENTRIES; i++) begin
         ent_q[i] <= ent_next_c[i];
       end
@@ -911,13 +889,10 @@ module mosaic_store_queue #(
       if (alloc_ok_c)         alloc_ctr_q        <= alloc_ctr_q + 32'd1;
       if (fill_apply_c)       fill_ctr_q         <= fill_ctr_q + 32'd1;
       if (fill_stale_o)       fill_stale_ctr_q   <= fill_stale_ctr_q + 32'd1;
-      // Both ports can authorise in one cycle, so the increment is the sum. Two
-      // separate non-blocking assignments to one signal would make the second
-      // overwrite the first, and the counter would silently under-count exactly
-      // the back-to-back stores the second port exists for.
-      commit_ctr_q       <= commit_ctr_q + {31'd0, commit_ok_c} + {31'd0, commit2_ok_c};
-      commit_stale_ctr_q <= commit_stale_ctr_q + {31'd0, commit_stale_o} +
-                            {31'd0, commit2_stale_o};
+      // Sum accepted/refused lane events once, so multiple authorisations on
+      // one edge advance the counters by the number of stores, not one.
+      commit_ctr_q       <= commit_ctr_q + commit_count_c;
+      commit_stale_ctr_q <= commit_stale_ctr_q + commit_stale_count_c;
       if (drain_accept_c)     drain_ctr_q        <= drain_ctr_q + 32'd1;
       if (squash_drop_cnt_c != {CNT_W{1'b0}}) begin
         squash_ctr_q <= squash_ctr_q + 32'(squash_drop_cnt_c);

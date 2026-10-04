@@ -43,6 +43,12 @@ SOURCE = os.path.join("rtl", "core", "mosaic_fpu.sv")
 # failure the mutation must produce.
 MUTANTS = [
     (
+        "MOSAIC_FPU_MUTANT_TININESS_BEFORE",
+        "underflow is detected before rounding, so a result rounding up to "
+        "minimum normal incorrectly raises UF",
+        "rounds-to-normal",
+    ),
+    (
         "MOSAIC_FPU_MUTANT_RM_TIE_AWAY",
         "round-to-nearest-even rounds an exact tie away from zero instead of to "
         "even, so a tie lands on the wrong neighbour -- the card's 'sets a "

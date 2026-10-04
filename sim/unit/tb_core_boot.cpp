@@ -959,7 +959,7 @@ class Harness {
 // ============================================================================
 struct Geometry {
   bool has_s = false;
-  uint32_t retire_width = 2;
+  uint32_t retire_width = 0;
   uint64_t reset_vector = 0;
 };
 

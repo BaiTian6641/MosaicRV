@@ -63,7 +63,7 @@
 //     descriptor's element bitmap records exactly those elements;
 //   * it drives `fault_valid_o`/`fault_elem_o`/`fault_code_o` with the earliest
 //     fault -- *after* the walk, because the descriptor freezes its bitmap once
-//     a fault is recorded (mosaic_vec_desc.sv L719-L736) and would otherwise
+//     a fault is recorded and would otherwise
 //     drop the element completions;
 //   * it reads back `desc_bitmap_i`/`desc_prefix_i`: the restart point
 //     `o_restart_vstart_o` is the first *clear* bit of the bitmap, and
@@ -106,7 +106,8 @@
 
 module mosaic_vec_restart #(
     parameter int unsigned VLEN = 128,
-    parameter int unsigned ELEN = 64
+    parameter int unsigned ELEN = 64,
+    parameter int unsigned FAULT_SLOTS = 1
 ) (
     input  logic                  clk_i,
     input  logic                  rst_i,
@@ -129,9 +130,9 @@ module mosaic_vec_restart #(
     input  logic                  lsu_busy_i,
     input  logic                  lsu_done_i,
     input  logic                  lsu_illegal_i,
-    input  logic                  lsu_trap_i,
-    input  logic [6:0]            lsu_trap_elem_i,
-    input  logic [3:0]            lsu_trap_code_i,
+    input  logic [FAULT_SLOTS-1:0]   lsu_trap_i,
+    input  logic [FAULT_SLOTS*7-1:0] lsu_trap_elem_i,
+    input  logic [FAULT_SLOTS*4-1:0] lsu_trap_code_i,
     input  logic                  lsu_stopped_i,
     input  logic [6:0]            lsu_stop_elem_i,
     /* verilator lint_off UNUSEDSIGNAL */
@@ -253,6 +254,42 @@ module mosaic_vec_restart #(
     endcase
   end
 
+  // Select the earliest element, not the earliest arriving physical slot.
+  // Equal-index reports retain the first slot's code. While responses drain,
+  // an earlier report can replace the latched fault; no later one can.
+  logic       trap_valid_c;
+  logic [6:0] trap_elem_c;
+  logic [3:0] trap_code_c;
+  logic       pf_next_c;
+  logic [6:0] pf_elem_next_c;
+  logic [3:0] pf_code_next_c;
+  always_comb begin
+    trap_valid_c = 1'b0;
+    trap_elem_c  = 7'd0;
+    trap_code_c  = RC_NONE;
+    for (int unsigned s = 0; s < FAULT_SLOTS; s++) begin
+      if (lsu_trap_i[s] &&
+          (!trap_valid_c || (lsu_trap_elem_i[s*7 +: 7] < trap_elem_c))) begin
+        trap_valid_c = 1'b1;
+        trap_elem_c  = lsu_trap_elem_i[s*7 +: 7];
+        trap_code_c  = lsu_trap_code_i[s*4 +: 4];
+      end
+    end
+    pf_next_c      = pf_q;
+    pf_elem_next_c = pf_elem_q;
+    pf_code_next_c = pf_code_q;
+    // Preserve the scalar interrupt-boundary handshake's priority.
+    if (lsu_stopped_i && !pf_q) begin
+      pf_next_c      = 1'b1;
+      pf_elem_next_c = lsu_stop_elem_i;
+      pf_code_next_c = RC_INTR;
+    end else if (trap_valid_c && (!pf_q || (trap_elem_c < pf_elem_q))) begin
+      pf_next_c      = 1'b1;
+      pf_elem_next_c = trap_elem_c;
+      pf_code_next_c = trap_code_c;
+    end
+  end
+
   // ---------------------------------------------------- derived: FOF absorb
   // R3: a unit-stride fault-only-first *load*, an absorbable class, and an
   // element index strictly above zero (element 0 raises the trap with `vl`
@@ -264,8 +301,8 @@ module mosaic_vec_restart #(
   assign fof_absorb_c = 1'b0;
 `else
   assign fof_absorb_c = run_fof_q && !run_we_q && (run_mode_q == LM_UNIT) &&
-                        ((pf_code_q == RC_PAGE) || (pf_code_q == RC_ACCESS)) &&
-                        (pf_elem_q != 7'd0);
+                        ((pf_code_next_c == RC_PAGE) || (pf_code_next_c == RC_ACCESS)) &&
+                        (pf_elem_next_c != 7'd0);
 `endif
 
   // --------------------------------------------------- derived: bitmap view
@@ -330,43 +367,38 @@ module mosaic_vec_restart #(
           // ------------------------------------------------------- running
           S_RUN: begin
             if (intr_i && !stopping_q && !lsu_done_i) stopping_q <= 1'b1;
-            if (lsu_stopped_i && !pf_q) begin
-              pf_q      <= 1'b1;
-              pf_elem_q <= lsu_stop_elem_i;
-              pf_code_q <= RC_INTR;
-            end else if (lsu_trap_i && !pf_q) begin
-              pf_q      <= 1'b1;
-              pf_elem_q <= lsu_trap_elem_i;
-              pf_code_q <= lsu_trap_code_i;
-            end
+            pf_q      <= pf_next_c;
+            pf_elem_q <= pf_elem_next_c;
+            pf_code_q <= pf_code_next_c;
             if (lsu_done_i) begin
               resolved_q <= 1'b1;
               illegal_q  <= lsu_illegal_i;
-              if (pf_q && !fof_absorb_c) begin
+              // Include faults arriving on the final drain cycle.
+              if (pf_next_c && !fof_absorb_c) begin
                 // R1: the precise partial trap.  `vstart` = the faulting index.
                 trap_q       <= 1'b1;
-                vstart_q     <= pf_elem_q;
-                tcode_q      <= pf_code_q;
+                vstart_q     <= pf_elem_next_c;
+                tcode_q      <= pf_code_next_c;
                 vlw_q        <= 1'b0;
                 vl_new_q     <= 8'd0;
                 fof_q        <= 1'b0;
                 comp_q       <= 1'b0;
                 ret_ok_q     <= 1'b0;
-                commit_end_q <= {1'b0, pf_elem_q};
-                committed_q  <= 8'({1'b0, pf_elem_q}) - 8'({1'b0, run_start_q});
-              end else if (pf_q) begin
+                commit_end_q <= {1'b0, pf_elem_next_c};
+                committed_q  <= 8'({1'b0, pf_elem_next_c}) - 8'({1'b0, run_start_q});
+              end else if (pf_next_c) begin
                 // R3: the fault-only-first trim.  `vl` = the faulting index,
                 // no trap, element k and later untouched.
                 trap_q       <= 1'b0;
-                vstart_q     <= pf_elem_q;
-                tcode_q      <= pf_code_q;
+                vstart_q     <= pf_elem_next_c;
+                tcode_q      <= pf_code_next_c;
                 vlw_q        <= 1'b1;
-                vl_new_q     <= {1'b0, pf_elem_q};
+                vl_new_q     <= {1'b0, pf_elem_next_c};
                 fof_q        <= 1'b1;
                 comp_q       <= 1'b1;
                 ret_ok_q     <= 1'b1;
-                commit_end_q <= {1'b0, pf_elem_q};
-                committed_q  <= 8'({1'b0, pf_elem_q}) - 8'({1'b0, run_start_q});
+                commit_end_q <= {1'b0, pf_elem_next_c};
+                committed_q  <= 8'({1'b0, pf_elem_next_c}) - 8'({1'b0, run_start_q});
               end else begin
                 // clean completion: every body element took effect
                 trap_q       <= 1'b0;
@@ -413,8 +445,11 @@ module mosaic_vec_restart #(
   assign fault_elem_o  = pf_elem_q[6:0];
   assign fault_code_o  = pf_code_q;
 
-  // the boundary stop the precise interrupt needs
-  assign stop_o = (state_q == S_RUN) && stopping_q && !pf_q;
+  // Broadcast a memory fault immediately and throughout drain. Interrupts
+  // retain their boundary-stop handshake; the LSU owns actual cancellation.
+  assign stop_o = (state_q == S_RUN) &&
+                  ((stopping_q && !pf_q) || trap_valid_c ||
+                   (pf_q && (pf_code_q != RC_INTR)));
 
   // ------------------------------------------------------------ architecture
   assign o_busy_o         = (state_q != S_IDLE) || lsu_busy_i;

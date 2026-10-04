@@ -10,18 +10,18 @@ exactly one `-D` on the Verilator command line, and each must:
   * exit exactly 1,
   * fail on the check the defect names, quoted from the run log.
 
-The controls are the card's failure modes for Sstc plus the one the whole case
-exists for -- the retirement boundary:
+The controls are the card's failure modes for Sstc. CSR arming instructions use
+the core's precise head-only service at every generated retirement width.
 
   MOSAIC_CSR_MUTANT_STCE_NO_GATE            menvcfg.STCE stops gating the CSR
   MOSAIC_CSR_MUTANT_STIMECMP_TM_NO_GATE     mcounteren.TM stops gating it
   MOSAIC_CSR_MUTANT_STIMECMP_NEVER_PENDING  the compare never becomes pending
   MOSAIC_CSR_MUTANT_STIMECMP_STUCK_PENDING  pending, and never un-pended
   MOSAIC_INTERRUPT_MUTANT_STIP_WRITABLE     software may write mip.STIP under Sstc
-  MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED   the lane-1 predicate drops the
-                                            "becomes pending at this edge" half,
-                                            so the interrupt is taken one
-                                            instruction late
+
+The former CSR lane-boundary mutation controls have no subject now: CSR writes
+retire alone even without the pending-IRQ younger-lane predicate. Ordinary ALU
+IRQ competition remains covered by the Sscofpmf posted-store-drain scenario.
 """
 
 from __future__ import annotations
@@ -65,22 +65,8 @@ CONTROLS = [
      "while menvcfg.STCE is set, and the latch it leaves is visible once STCE "
      "is cleared (while STCE is set the mip read is the comparison either way)",
      "left no pending bit behind"),
-    # NOTE, and it is a negative result rather than a control: neither
-    # MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED (the whole lane-1 predicate
-    # removed, exactly as it stood before `head_sys_irq_boundary` existed) nor
-    # MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED (its "becomes pending at this
-    # edge" half removed) makes this case fail. Measured, with the case's own
-    # boundary checks in place and exiting 0: `sstc-take-m` still names the
-    # instruction after the stimecmp write and `sstc-take-s` still names its
-    # S-mode counterpart. So for an stimecmp write this case proves the
-    # *behaviour* at the boundary -- the interrupt is taken at the boundary the
-    # write creates, and the instruction behind it has not retired by then --
-    # but it does not prove that predicate is what provides it: the trap
-    # decision's own retirement gate (`ret_req_gated = ret_req[0] &&
-    # !trap_decision`) is sufficient for this source, because the write's
-    # pending bit is already set by the time the write retires. The controls
-    # that DO fail are the two gate mutants, the two level mutants and the
-    # mip.STIP lock mutant above.
+    # IRQ competition over ordinary scalar prefixes belongs to Sscofpmf's
+    # posted-drain scenario. CSR writes use unconditional single-head service.
 ]
 
 
@@ -113,6 +99,8 @@ def build(profile: str, define, build_dir: str, entry: dict):
             "-CFLAGS", "-I" + os.path.join(REPO_ROOT, "build", profile, "sim"),
             "-o", binary]
     cmd += sources(entry)
+    with open(os.path.join(build_dir, "build_command.txt"), "w") as handle:
+        handle.write(" ".join(cmd) + "\n")
     result = subprocess.run(cmd, cwd=REPO_ROOT, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
     log = result.stdout.decode("utf-8", "replace")

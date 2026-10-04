@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "rvv.exec_pool",
+  "verdict": "FAIL",
+  "detail": "genuine-shared-vrf E=2 L=2 VLEN=128 architectural-byte-oracle",
+  "seed": 1,
+  "max_cycles": 100000,
+  "checks": 559,
+  "failures": 90,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T04:59:12Z",
+  "first_mismatch": "",
+  "failed_checks": ["alias-vadd-full: architectural-byte v4[1] expected=0x48 actual=0x18", "alias-vadd-full: architectural-byte v4[2] expected=0x56 actual=0x1f", "alias-vadd-full: architectural-byte v4[3] expected=0x64 actual=0x26", "alias-vadd-full: architectural-byte v4[5] expected=0x80 actual=0x34", "alias-vadd-full: architectural-byte v4[6] expected=0x8e actual=0x3b", "alias-vadd-full: architectural-byte v4[7] expected=0x9c actual=0x42", "alias-vadd-full: architectural-byte v4[9] expected=0xb8 actual=0x50", "alias-vadd-full: architectural-byte v4[10] expected=0xc6 actual=0x57", "alias-vadd-full: architectural-byte v4[11] expected=0xd4 actual=0x5e", "alias-vadd-full: architectural-byte v4[13] expected=0xf0 actual=0x6c", "alias-vadd-full: architectural-byte v4[14] expected=0xfe actual=0x73", "alias-vadd-full: architectural-byte v4[15] expected=0x0c actual=0x7a", "alias-vadd-shrink-deferred: architectural-byte v4[1] expected=0x48 actual=0x18", "alias-vadd-shrink-deferred: architectural-byte v4[2] expected=0x56 actual=0x1f", "alias-vadd-shrink-deferred: architectural-byte v4[3] expected=0x64 actual=0x26", "alias-vadd-shrink-deferred: architectural-byte v4[5] expected=0x80 actual=0x34", "alias-vadd-shrink-deferred: architectural-byte v4[6] expected=0x8e actual=0x3b", "alias-vadd-shrink-deferred: architectural-byte v4[7] expected=0x9c actual=0x42", "alias-vadd-shrink-deferred: architectural-byte v4[9] expected=0xb8 actual=0x50", "alias-vadd-shrink-deferred: architectural-byte v4[10] expected=0xc6 actual=0x57", "alias-vadd-shrink-deferred: architectural-byte v4[11] expected=0xd4 actual=0x5e", "alias-vadd-shrink-deferred: architectural-byte v4[13] expected=0xf0 actual=0x6c", "alias-vadd-shrink-deferred: architectural-byte v4[14] expected=0xfe actual=0x73", "alias-vadd-shrink-deferred: architectural-byte v4[15] expected=0x0c actual=0x7a", "quota-next-macro: architectural-byte v4[1] expected=0x48 actual=0x18", "quota-next-macro: architectural-byte v4[2] expected=0x56 actual=0x1f", "quota-next-macro: architectural-byte v4[3] expected=0x64 actual=0x26", "quota-next-macro: architectural-byte v4[5] expected=0x80 actual=0x34", "quota-next-macro: architectural-byte v4[6] expected=0x8e actual=0x3b", "quota-next-macro: architectural-byte v4[7] expected=0x9c actual=0x42", "quota-next-macro: architectural-byte v4[9] expected=0xb8 actual=0x50", "quota-next-macro: architectural-byte v4[10] expected=0xc6 actual=0x57"]
+}

@@ -1,0 +1,112 @@
+{
+  "case": "csr.precise_trap_mret",
+  "variant": "axis_p0_w4_c4",
+  "retire_width": 4,
+  "runs": [
+    {
+      "label": "shipping",
+      "sha256": "a4e6603f83627a1e593c1eaff72227e88364bb13b2f0cb7058e8135bb44a33ad",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_csr_tb -Mdir /Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/csr.precise_trap_mret.count_control.shipping/obj_dir -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/sim -o /Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/csr.precise_trap_mret.count_control.shipping/csr.precise_trap_mret.count_control.shipping /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_csr.sv /Users/flare/MosaicRV/sim/tb/mosaic_csr_tb.sv /Users/flare/MosaicRV/sim/unit/tb_csr.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/csr.precise_trap_mret.count_control.shipping/csr.precise_trap_mret.count_control.shipping",
+        "--case",
+        "csr.precise_trap_mret",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/csr_counts/axis_p0_w4_c4/shipping",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 0,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "csr.precise_trap_mret",
+        "verdict": "PASS",
+        "detail": "CSR contract holds: 6597 shadow comparisons over 6907 cycles, 21 CSRs, seed 1",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 10,
+        "failures": 0,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T04:01:49Z",
+        "first_mismatch": ""
+      }
+    },
+    {
+      "label": "MOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS",
+      "sha256": "33c67bf4c5aab8b11299db227d0dd11b761c1271e10469301f61b06b6eb99502",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS --top-module mosaic_csr_tb -Mdir /Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/csr.precise_trap_mret.count_control.MOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS/obj_dir -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/sim -o /Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/csr.precise_trap_mret.count_control.MOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS/csr.precise_trap_mret.count_control.MOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_csr.sv /Users/flare/MosaicRV/sim/tb/mosaic_csr_tb.sv /Users/flare/MosaicRV/sim/unit/tb_csr.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/csr.precise_trap_mret.count_control.MOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS/csr.precise_trap_mret.count_control.MOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS",
+        "--case",
+        "csr.precise_trap_mret",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/csr_counts/axis_p0_w4_c4/MOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "csr.precise_trap_mret",
+        "verdict": "FAIL",
+        "detail": "contract violated: counters: cycle 888: o_minstret_o: expected 0x0x0000000000000050, saw 0x0x0000000000000051",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 8,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T04:01:51Z",
+        "first_mismatch": "counters: cycle 888 o_minstret_o: expected 0x0x0000000000000050, got 0x0x0000000000000051",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    },
+    {
+      "label": "MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL",
+      "sha256": "70bccd2f9b2855f2855831b8492a8e5593f5ea6d47ac46b0a61ff992e31c1647",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL --top-module mosaic_csr_tb -Mdir /Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/csr.precise_trap_mret.count_control.MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL/obj_dir -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p0_w4_c4/sim -o /Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/csr.precise_trap_mret.count_control.MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL/csr.precise_trap_mret.count_control.MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_csr.sv /Users/flare/MosaicRV/sim/tb/mosaic_csr_tb.sv /Users/flare/MosaicRV/sim/unit/tb_csr.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/axis_p0_w4_c4/unit/csr.precise_trap_mret.count_control.MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL/csr.precise_trap_mret.count_control.MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL",
+        "--case",
+        "csr.precise_trap_mret",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/csr_counts/axis_p0_w4_c4/MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "csr.precise_trap_mret",
+        "verdict": "FAIL",
+        "detail": "contract violated: counters: cycle 879: o_minstret_o: expected 0x0x0000000000000003, saw 0x0x0000000000000002",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 8,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T04:01:53Z",
+        "first_mismatch": "counters: cycle 879 o_minstret_o: expected 0x0x0000000000000003, got 0x0x0000000000000002",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    }
+  ]
+}

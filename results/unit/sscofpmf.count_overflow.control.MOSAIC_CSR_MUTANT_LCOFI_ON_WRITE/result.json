@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T12:44:31Z",
+  "timestamp": "2026-10-03T20:16:46Z",
   "first_mismatch": "cof-overflow: a write to mhpmcounter does not raise a count-overflow request: the mip read between the counter write and the trigger has bit 13 clear: mip after the mhpmcounter3 write = 0x0000000000002000 (found=1; only an overflow requests): expected the contract holds, got contract violated",
   "failed_checks": ["cof-overflow: a write to mhpmcounter does not raise a count-overflow request: the mip read between the counter write and the trigger has bit 13 clear -- mip after the mhpmcounter3 write = 0x0000000000002000 (found=1; only an overflow requests)", "no contract violation"]
 }

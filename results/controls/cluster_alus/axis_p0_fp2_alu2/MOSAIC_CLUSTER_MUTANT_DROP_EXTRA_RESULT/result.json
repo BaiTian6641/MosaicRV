@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "cluster.alu_parallel_completion",
+  "verdict": "FAIL",
+  "detail": "124 cycles; configured ALUs=2; accepted physical execution and WB consumer checks",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 50,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:27:27Z",
+  "first_mismatch": "",
+  "failed_checks": ["cluster.parallel_completion_lossless: every simultaneous and dependent result is consumed once", "cluster: old completed lanes drain before dependent refill traffic"]
+}

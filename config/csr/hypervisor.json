@@ -3,7 +3,7 @@
   "profiles": [
     "p3"
   ],
-  "comment": "p3 implements the H extension's execution modes and two-stage translation. `modes` is the H block the H/VS CSRs are addressable from: every CSR here is reachable from M-mode and from HS-mode (the S-mode this machine executes when H is present), matching the CSR privilege ordering (src/hypervisor.tex L93-L147). The virtualization mode V is now real state: HS-mode enters VS/VU with an SRET whose hstatus.SPV=1 and sstatus.SPP selects VS or VU (L309-L319), and M-mode enters it with an MRET whose mstatus.MPV=1 and mstatus.MPP selects VS or VU (L2175-L2180). In V=1 the VS CSRs substitute for the corresponding supervisor CSRs (L109, L1295, L1480, L1605, L1635, L1663, L1694, L1727, L1759): an access to satp reads or writes vsatp, sstatus vsstatus, and likewise sie/sip/stvec/sscratch/sepc/scause/stval. A trap from V=1 is routed by medeleg/mideleg to HS-mode and then by hedeleg/hideleg to VS-mode (L3040-L3044); a trap into HS-mode writes hstatus.SPV/SPVP/GVA, sstatus.SPP/SPIE/SIE and sepc/scause/stval/htval and clears V (L3071-L3091), while a trap into VS-mode writes vsstatus.SPP/SPIE/SIE and vsepc/vscause/vstval and leaves V set (L3093-L3099). hgatp supports Bare and Sv39x4 (Shgatpa) and vsatp supports every mode satp does, Bare and Sv39 (Shvsatpa); the two-stage engine (rtl/core/mosaic_ptw2.sv) executes them. Guest-page faults (cause 20/21/23) carry the faulting guest physical address in htval, shifted right by 2 (L1053-L1057), including the implicit VS-stage PTE access (L1061-L1066). Not implemented and named in the crumbs: mtval2/mtinst, VMID tagging (VMIDLEN=0), VS-level interrupt sources and henvcfg; Shvstvala is delivered through vstval for every trap into VS-mode.",
+  "comment": "p3 H/VS CSRs are directly addressable from M and HS. V=1 substitutes the VS registers for their supervisor counterparts, including Sstc stimecmp -> vstimecmp. SRET/MRET enter VS/VU; medeleg/mideleg and hedeleg/hideleg route traps to M/HS/VS with the matching trap-state writes. hgatp supports Bare/Sv39x4 and vsatp Bare/Sv39 through the two-stage engine. Guest-page faults carry GPA>>2 in htval. Sstc uses the pinned ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9: henvcfg.STCE is hierarchically enabled by menvcfg.STCE, and hip.VSTIP ORs the automatic offset-time comparison with software hvip.VSTIP in V=0 and V=1. Other H environment feature enables stay read-only zero pending their real consumers; no full-H or core virtual-interrupt boundary claim follows from this CSR block. mtval2/mtinst and VMID tagging (VMIDLEN=0) remain unimplemented.",
   "modes": [
     {
       "mode": "H",
@@ -161,7 +161,8 @@
             "5:3",
             "1:0"
           ],
-          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L245 '0x644 & HRW & hip'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Interrupt Registers (hvip, hip, and hie)' L468-L709; Figure hipreg-standard L660-L679 (bits 15:13 0, bit 12 SGEIP, bit 11 0, bit 10 VSEIP, bits 9:7 0, bit 6 VSTIP, bits 5:3 0, bit 2 VSSIP, bits 1:0 0). L664-L681: 'Bits hip.SGEIP and hie.SGEIE are the interrupt-pending and interrupt-enable bits for guest external interrupts at supervisor level (HS-level). SGEIP is read-only in hip, and is 1 if and only if the bitwise logical-AND of CSRs hgeip and hgeie is nonzero in any bit.' L682-L692: 'Bits hip.VSEIP and hie.VSEIE ... VSEIP is read-only in hip, and is the logical-OR of these interrupt sources: bit VSEIP of hvip; the bit of hgeip selected by hstatus.VGEIN; and any other platform-specific external interrupt signal directed to VS-level.' L693-L698: 'Bits hip.VSTIP and hie.VSTIE ... VSTIP is read-only in hip, and is the logical-OR of hvip.VSTIP and any other platform-specific timer interrupt signal directed to VS-level.' L699-L701: 'Bits hip.VSSIP and hie.VSSIE ... VSSIP in hip is an alias (writable) of the same bit in hvip.' This machine has no guest external interrupt controller and no platform VS-level interrupt source, so the read view of hip is exactly hvip's three VS bits (bit 12 is 0 because hgeip=0), and only VSSIP is software-writable, as the writable alias of hvip.VSSIP. Bits 63:13, 11, 9:7, 5:3, 1:0 are WPRI and read zero."
+          "spec_clause":
+            "Privileged Spec v1.12 tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033 src/priv-csrs.tex hcsrnames: 0x644 HRW hip, M/HS accessible. VSSIP is the writable hvip.VSSIP alias; VSEIP is read-only external pending, SGEIP is read-only zero for GEILEN=0. Sstc ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9 src/priv/hypervisor.adoc hinterruptregs and vstimecmp: read-only VSTIP ORs hvip.VSTIP with unsigned ((time + htimedelta) mod 2^64) >= vstimecmp while M/H STCE enable the automatic source, defined at V=0 and V=1. Software cannot overwrite automatic pending through hip or vsip."
         },
         {
           "name": "hgeip",
@@ -192,6 +193,53 @@
           "writable_fields": [],
           "wpri_fields": [],
           "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L240 '0x607 & HRW & hgeie'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Guest External Interrupt Registers (hgeip and hgeie)' L710-L812; L717-L720: 'The hgeie register is an HSXLEN-bit read/write register ... that contains enable bits for the guest external interrupts at this hart.' L753-L761 (GEILEN): 'if GEILEN is nonzero, bits GEILEN:1 shall be writable in hgeie, and all other bit positions shall be read-only zeros in both hgeip and hgeie.' GEILEN=0 here (see hgeip), so every bit of hgeie is read-only zero; a write is accepted -- the register is not read-only in the address map -- and canonicalises to zero."
+        },
+        {
+          "name": "htimedelta",
+          "role": "time-offset",
+          "address": 1541,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "63:0"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex hcsrnames lists 0x605 HRW htimedelta. src/hypervisor.tex L981-L990 requires VS/VU time reads to return time + htimedelta, ignoring overflow; the full 64-bit read/write value also represents negative offsets. HSXLEN=64 has no htimedeltah."
+        },
+        {
+          "name": "henvcfg",
+          "role": "env-config",
+          "address": 1546,
+          "width": 64,
+          "access": "rwr",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [
+            "62:0"
+          ],
+          "writable_fields": [
+            "63"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9, src/priv/sstc.adoc norm:stce_bit_exist and src/priv/hypervisor.adoc sec:henvcfg: STCE (bit 63) enables VS stimecmp access and the automatic vstimecmp timer source. src/priv/machine.adoc norm:menvcfg_stce_zero_op makes henvcfg.STCE read-only zero while menvcfg.STCE is zero. src/priv/smstateen.adoc norm:mstateen0_envcfg_op gates HS access with mstateen0.ENVCFG. Only STCE has an implemented H environment consumer here; other feature fields remain read-only zero, not writable no-op enables."
+        },
+        {
+          "name": "vstimecmp",
+          "role": "timer-compare",
+          "address": 589,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 18446744073709551615,
+          "unmodifiable_bits": [],
+          "writable_fields": [
+            "63:0"
+          ],
+          "wpri_fields": [],
+          "spec_clause": "ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9, src/priv/sstc.adoc norm:vstimecmp_exist and src/priv/hypervisor.adoc vstimecmp: 0x24D is the full 64-bit VS timer compare; VS stimecmp accesses substitute this register. hip.VSTIP ORs software hvip.VSTIP with unsigned (time + htimedelta), truncated to 64 bits, >= vstimecmp, enabled by menvcfg.STCE and henvcfg.STCE. Direct accesses are M/HS only; less-than-M access additionally requires mcounteren.TM and menvcfg.STCE, and VS indirect access requires hcounteren.TM and henvcfg.STCE. A machine gate denial is illegal instruction; a guest-only denial is virtual instruction when HS-qualified."
         },
         {
           "name": "hcounteren",
@@ -436,24 +484,6 @@
   ],
   "absent_csr_ranges": [
     {
-      "first": 589,
-      "last": 589,
-      "reason": "vstimecmp, the VS-level timer compare CSR of the Sstc extension (ISA Manual main commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9, src/priv/csrs.adoc L364 '0x24D & HRW & csr:vstimecmp[] & Virtual supervisor timer compare'). Sstc is a separate RVA23S64 sub-item (I-092 row M50) and its hypervisor half is the VS timer, which is not part of this foundation block; the register is not in the ratified v1.12 table hcsrnames L226-L284 at all.",
-      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L226-L284 lists no vstimecmp, and the Sstc extension postdates v1.12; the address is allocated by the ratified Sstc extension in the ISA Manual main branch (src/priv/csrs.adoc L364)."
-    },
-    {
-      "first": 1541,
-      "last": 1541,
-      "reason": "htimedelta, the delta added to the time CSR for VS/VU-mode (Priv v1.12 src/hypervisor.tex L975-L1027). Not implemented: the machine's time CSR is mtime_i directly and no VS/VU timer virtualization exists.",
-      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L226-L284, '0x605 & HRW & htimedelta & Delta for VS/VU-mode timer'; src/hypervisor.tex section 'Hypervisor Time Delta Registers (htimedelta, htimedeltah)' L975-L1027."
-    },
-    {
-      "first": 1546,
-      "last": 1546,
-      "reason": "henvcfg, the hypervisor environment configuration register (Priv v1.12 src/hypervisor.tex L813-L917). Not implemented: its fields (FIOM, PBMTE, VSTCE, CBZE, CBCFE, CBIE) configure the VS execution environment, and this block implements no VS execution.",
-      "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L226-L284, '0x60A & HRW & henvcfg & Hypervisor environment configuration register'; src/hypervisor.tex section 'Hypervisor Environment Configuration Registers (henvcfg and henvcfgh)' L813-L917."
-    },
-    {
       "first": 1557,
       "last": 1557,
       "reason": "htimedeltah, the upper 32 bits of htimedelta on HSXLEN=32; not present at HSXLEN=64 and not implemented.",
@@ -462,7 +492,7 @@
     {
       "first": 1562,
       "last": 1562,
-      "reason": "henvcfgh, the upper 32 bits of henvcfg on HSXLEN=32; not present at HSXLEN=64 and not implemented (henvcfg itself is also absent).",
+      "reason": "henvcfgh, the upper 32 bits of henvcfg on HSXLEN=32; not present at HSXLEN=64 and not implemented.",
       "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033: src/priv-csrs.tex table hcsrnames L226-L284, '0x61A & HRW & henvcfgh & Additional hypervisor env. conf. register, RV32 only'."
     },
     {

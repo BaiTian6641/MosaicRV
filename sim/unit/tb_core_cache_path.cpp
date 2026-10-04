@@ -64,6 +64,7 @@
 #include "Vmosaic_core_tb.h"
 #include "memory_model.h"
 #include "sim_common.h"
+#include "mosaic_platform.h"
 
 using mosaic::AccessStatus;
 using mosaic::MemoryModel;
@@ -370,6 +371,10 @@ std::vector<uint8_t> BuildProgram() {
   a.Auipc(s0, 0);              // s0 = 0x80000000
   a.Addi(s0, s0, 0x7ff);       // s0 = 0x800007ff
   a.Addi(s0, s0, 1);           // s0 = 0x80000800 (data base)
+  // Independent loads enter before either is used: the real two-pipe cache
+  // path must admit both tagged owners while the first miss is still pending.
+  a.Ld(t0, s0, 0x40);
+  a.Ld(t1, s0, 0x60);
   a.Addi(s1, x0, 0);           // s1 = 0 (iteration counter)
   a.Addi(a1, x0, 256);         // a1 = 256 (iterations)
   const int loop = a.Label();
@@ -475,6 +480,7 @@ struct RunRec {
   uint64_t dev_dbl_reqs = 0;
   std::vector<uint64_t> sig;
   std::vector<uint64_t> words;      // DATA0, DATA1, MAGIC, IO_REC
+  unsigned peak_cpu_load_owners = 0;
   bool finished = false;
   bool passed = false;
   uint64_t exit_code = 0;
@@ -483,10 +489,6 @@ struct RunRec {
 template <typename Wide>
 uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
   return uint64_t(wide[lane * 2]) | (uint64_t(wide[lane * 2 + 1]) << 32);
-}
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
 }
 
 class CoreRun {
@@ -570,6 +572,7 @@ class CoreRun {
     rec.exit_code = mem.exit_code();
     rec.imem_beats = imem.accepted();
     rec.dmem_beats = dmem.accepted();
+    rec.peak_cpu_load_owners = peak_cpu_load_owners_;
     for (const auto& t : dmem.txns()) {
       if (IsDevice(t.req.addr)) {
         rec.dev_reqs++;
@@ -657,6 +660,26 @@ class CoreRun {
     dut_->cb_dbg_index_i = 0;
 
     dut_->eval();
+    if (rst) {
+      cpu_owner_mask_ = 0;
+      cpu_load_mask_ = 0;
+      peak_cpu_load_owners_ = 0;
+    } else {
+      if (dut_->dbg_lsu_cpu_rsp_fire_o) {
+        const unsigned bit = 1u << dut_->dbg_lsu_cpu_rsp_id_o;
+        rep_->Check((cpu_owner_mask_ & bit) != 0, "CPU cache response owns a previously accepted pipe");
+        cpu_owner_mask_ &= ~bit;
+        cpu_load_mask_ &= ~bit;
+      }
+      if (dut_->dbg_lsu_cpu_req_fire_o) {
+        const unsigned bit = 1u << dut_->dbg_lsu_cpu_req_id_o;
+        rep_->Check((cpu_owner_mask_ & bit) == 0, "CPU cache pipe cannot be reused before its actual response");
+        cpu_owner_mask_ |= bit;
+        if (!dut_->dbg_lsu_cpu_req_write_o) cpu_load_mask_ |= bit;
+      }
+      const unsigned loads = (cpu_load_mask_ & 1u) + ((cpu_load_mask_ >> 1) & 1u);
+      peak_cpu_load_owners_ = std::max(peak_cpu_load_owners_, loads);
+    }
 
     if (!rst && debug_ < 20 && dut_->o_trap_valid_o != 0) {
       std::printf("    [trap] cycle=%llu cause=%llu epc=0x%llx tval=0x%llx target=0x%llx\n",
@@ -744,27 +767,27 @@ class CoreRun {
     const uint32_t got = uint32_t(dut_->ev_valid_o) & mask;
     if (trace_ > 0 && rec_cycle_ >= uint64_t(trace_) &&
         rec_cycle_ < uint64_t(trace_) + uint64_t(trace_n_)) {
-      std::printf("    [trace] cyc=%llu valid=%x rd=%x pc=[%llx %llx] val=[%llx %llx] "
-                  "seq=[%llx %llx] len=[%llx %llx] we=%x commit=%u headv=%u headpc=%llx "
-                  "drd0=%u drd1=%u trap=%u cause=%llu epc=%llx tval=%llx redir=%u rpc=%llx\n",
+      std::printf("    [trace] cyc=%llu valid=%x commit=%u headv=%u headpc=%llx "
+                  "trap=%u cause=%llu epc=%llx tval=%llx redir=%u rpc=%llx\n",
                   (unsigned long long)rec_cycle_, got,
-                  unsigned(dut_->ev_rd_o),
-                  (unsigned long long)PayloadLane(dut_->ev_pc_o, 0),
-                  (unsigned long long)PayloadLane(dut_->ev_pc_o, 1),
-                  (unsigned long long)PayloadLane(dut_->ev_value_o, 0),
-                  (unsigned long long)PayloadLane(dut_->ev_value_o, 1),
-                  (unsigned long long)uint64_t(dut_->ev_seq_o), 0ull,
-                  (unsigned long long)uint64_t(dut_->ev_len_o), 0ull,
-                  unsigned(dut_->ev_reg_we_o),
                   unsigned(dut_->o_commit_o), unsigned(dut_->o_dbg_head_valid_o),
                   (unsigned long long)dut_->o_dbg_head_pc_o,
-                  unsigned(dut_->o_dbg_desc_rd0_o), unsigned(dut_->o_dbg_desc_rd1_o),
                   unsigned(dut_->o_trap_valid_o),
                   (unsigned long long)dut_->o_trap_cause_o,
                   (unsigned long long)dut_->o_trap_epc_o,
                   (unsigned long long)dut_->o_trap_tval_o,
                   unsigned(dut_->o_redirect_o),
                   (unsigned long long)dut_->o_redirect_pc_o);
+      for (uint32_t lane = 0; lane < dut_->o_geom_retire_width_o; ++lane) {
+        std::printf("      lane%u pc=%llx val=%llx seq=%llu len=%llu rd=%llu drd=%u\n",
+                    lane,
+                    (unsigned long long)mosaic::PackedField(dut_->ev_pc_o, lane, 64),
+                    (unsigned long long)mosaic::PackedField(dut_->ev_value_o, lane, 64),
+                    (unsigned long long)mosaic::PackedField(dut_->ev_seq_o, lane, dut_->o_geom_seq_w_o),
+                    (unsigned long long)mosaic::PackedField(dut_->ev_len_o, lane, 3),
+                    (unsigned long long)mosaic::PackedField(dut_->ev_rd_o, lane, 5),
+                    unsigned(dut_->o_dbg_desc_rd_o[lane]));
+      }
     }
     if (debug_ < 6 && got != 0) {
       std::printf("    [dbg] valid=%x rd=0x%llx pc0=0x%llx pc1=0x%llx v0=0x%llx v1=0x%llx\n",
@@ -780,9 +803,9 @@ class CoreRun {
       Retire r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.rd = uint32_t(PackedLane(dut_->ev_rd_o, lane, 5));
-      r.we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
-      r.len = uint32_t(PackedLane(dut_->ev_len_o, lane, 3));
+      r.rd = uint32_t(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      r.we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+      r.len = uint32_t(mosaic::PackedField(dut_->ev_len_o, lane, 3));
       observed_.push_back(r);
     }
   }
@@ -803,6 +826,9 @@ class CoreRun {
   int dbg_mem_ = 0;
   int trace_ = 0;
   int trace_n_ = 120;
+  unsigned cpu_owner_mask_ = 0;
+  unsigned cpu_load_mask_ = 0;
+  unsigned peak_cpu_load_owners_ = 0;
 };
 
 // ============================================================================
@@ -1013,6 +1039,10 @@ int main(int argc, char** argv) {
   reporter.Check(off.finished, "the cache-off run reaches the exit protocol");
   reporter.Check(on.finished, "the cache-on run reaches the exit protocol");
   reporter.Check(off.passed && on.passed, "both runs report PASS through tohost");
+  reporter.Check(on.peak_cpu_load_owners == MOSAIC_CFG_LSU_UNITS,
+                 "cacheable independent loads occupy every configured physical LSU pipe before response");
+  std::printf("cache CPU load overlap: physical_pipes=%u accepted_owners_before_response=%u\n",
+              unsigned(MOSAIC_CFG_LSU_UNITS), on.peak_cpu_load_owners);
 
   // The architectural result: the retirement stream, compared up to and
   // including the program's own park loop. Both runs retire the park and then

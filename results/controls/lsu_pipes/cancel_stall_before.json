@@ -1,0 +1,11 @@
+{
+  "case": "lsu.physical_count",
+  "fixture": "axis_p1_lsu2",
+  "binary_sha256": "5ddbe3c725a3a83b4399141ae772619c55dcb4ea5351c74a26acd54945610e79",
+  "exit": 1,
+  "verdict": "FAIL",
+  "detail": "cancelled_stalled_request_releases_memory_selection",
+  "result_path": "results/controls/lsu_pipes/axis_p1_lsu2/shipping.5ddbe3c725a3a83b/result.json",
+  "before_condition": "mem_hold_q releases only when mem_req_valid_o && mem_req_ready_i",
+  "scenario": "Stall an unaccepted load, flush, allocate a different load before the cancellation response drains, then make memory ready. The second request never reaches memory."
+}

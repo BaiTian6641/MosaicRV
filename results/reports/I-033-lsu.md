@@ -251,3 +251,14 @@ file that is not part of this case.) `slang-tidy` reports only the project-wide
 style warnings (`STYLE-2` port suffixes, `STYLE-7` `i_` instance prefix) that the
 RTL and the other wrappers already trigger, and which the project's `lint-slang`
 gate does not cover because it walks `rtl/` only.
+
+## Physical-pipe cutover (2026-10-04)
+
+The former single endpoint binding is superseded by real one/two-pipe Core
+execution. `S-3-LSU-pipes.md` records ownership, serial admission, forwarding
+snapshots, cache composition and six biting controls. A stalled speculative
+request/flush/reissue deadlock was independently reproduced and fixed by
+releasing memory arbitration on withdrawal, not by freeing accepted owners on
+flush. Both physical counts pass the permanent regression and the four Core
+cache/AMO/LRSC/MMIO consumers. Full QoS/mandatory-profile and physical sign-off
+claims remain outside this bounded acceptance.

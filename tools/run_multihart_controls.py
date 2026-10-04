@@ -78,12 +78,18 @@ MUTANTS = [
     ),
 ]
 
-# The one driver-side control: compare each hart against the other hart's
-# reference. The two programs differ, so the comparison must fail -- the
-# falsifiability control on the per-hart reference check.
+# The driver-side controls. `--control-swap-ref` compares each hart against the
+# other hart's reference: the two programs differ, so the comparison must fail --
+# the falsifiability control on the per-hart reference check. `--control-no-exec`
+# drops the executable leaf that maps each hart's own S-mode code page, so the
+# first S-mode fetch faults: the control must name an instruction page fault,
+# which is what proves the mapping (and the I-TLB consult behind it) is what
+# makes the body fetchable rather than an assumed physical-address passthrough.
 DRIVER_CONTROLS = [
     ("--control-swap-ref", "each hart is compared against the other hart's reference",
      "equals its own reference"),
+    ("--control-no-exec", "the executable leaf mapping each hart's S-mode code page is "
+     "absent, so hart 0's first S-mode fetch faults", "instruction page fault"),
 ]
 
 

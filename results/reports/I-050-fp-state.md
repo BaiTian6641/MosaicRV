@@ -485,3 +485,18 @@ green.
   program the phase builds, and the `fp_issue >= fp_commit + 1` check fails loudly if a future
   latency change moved the in-flight operation out of the window rather than passing
   vacuously.
+
+## 2026-10-04 — real FP engine-count cutover
+
+The singleton structural restriction and telemetry-only SECOND_UNIT control are
+obsolete. The configured per-core pool now contains independent physical FP
+engines, per-engine destination/format ownership, fair admission/result selection
+and stalled-WB locking. Counts 1/2/3/4, actual core FP consumers and two biting
+ownership controls were independently run by the parent. All default p0..p3
+engine cases PASS. Details and scope are in
+[S-3 real execution counts](S-3-real-execution-counts.md).
+
+The old one-unit/counter-only tests were removed, not repinned to a larger count.
+The implemented core case still has seven behavioral phases and 106 checks.
+This does not close the pre-existing dynamic-frm ordering, missing FMA/fsqrt,
+external FP suite or complete F/D advertisement gates listed above.

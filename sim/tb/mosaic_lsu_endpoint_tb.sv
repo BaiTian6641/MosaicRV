@@ -212,6 +212,20 @@ module mosaic_lsu_endpoint_tb (
   assign o_rob_gen_w    = 32'(mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN);
   assign o_uop_index_w  = 32'(mosaic_id_pkg::MOSAIC_ID_W_UOP_INDEX);
 
+  logic res_set, res_check, res_consume, res_write, res_hit;
+  logic [63:0] res_set_addr, res_check_addr, res_write_addr;
+  logic [3:0] res_write_bytes;
+  mosaic_reservation u_reservation (
+      .clk(clk), .rst(rst), .set_valid_i(res_set), .set_addr_i(res_set_addr),
+      .check_addr_i(res_check_addr), .check_valid_i(res_check), .hit_o(res_hit),
+      .consume_valid_i(res_consume), .flush_valid_i(1'b0),
+      .own_write_valid_i(res_write), .own_write_addr_i(res_write_addr), .own_write_bytes_i(res_write_bytes),
+      .ext_write_valid_i(1'b0), .ext_write_addr_i(64'd0), .ext_write_bytes_i(4'd0),
+      .valid_o(o_res_valid), .granule_o(o_res_granule), .set_ctr_o(o_res_set_ctr),
+      .clear_ctr_o(o_res_clear_ctr), .clear_ext_ctr_o(o_res_ext_inval_ctr),
+      .hit_ctr_o(o_res_hit_ctr), .miss_ctr_o(o_res_miss_ctr)
+  );
+
   mosaic_lsu_endpoint u_lsu (
       .clk                 (clk),
       .rst                 (rst),
@@ -245,9 +259,18 @@ module mosaic_lsu_endpoint_tb (
       // load/store boundary and exercises no atomic access, so no second agent
       // writes and nothing is flushed. The LR/SC path has its own case, and the
       // reservation it establishes is observed there.
-      .ext_write_valid_i   (1'b0),
-      .ext_write_addr_i    (64'd0),
-      .ext_write_bytes_i   (4'd0),
+      .pipe_id_i          ('0),
+      .o_pipe_id          (),
+      .o_live             (),
+      .res_hit_i          (res_hit),
+      .res_set_valid_o    (res_set),
+      .res_set_addr_o     (res_set_addr),
+      .res_check_valid_o  (res_check),
+      .res_check_addr_o   (res_check_addr),
+      .res_consume_o      (res_consume),
+      .res_own_write_valid_o(res_write),
+      .res_own_write_addr_o(res_write_addr),
+      .res_own_write_bytes_o(res_write_bytes),
       .flush_i             (1'b0),
 
       .o_busy              (o_busy),
@@ -265,16 +288,9 @@ module mosaic_lsu_endpoint_tb (
       .o_txn_dev           (o_txn_dev),
 
       .o_txn_kind          (o_txn_kind),
-      .o_res_valid         (o_res_valid),
-      .o_res_granule       (o_res_granule),
       .o_lr_ctr            (o_lr_ctr),
       .o_sc_ok_ctr         (o_sc_ok_ctr),
-      .o_sc_fail_ctr       (o_sc_fail_ctr),
-      .o_res_set_ctr       (o_res_set_ctr),
-      .o_res_clear_ctr     (o_res_clear_ctr),
-      .o_res_ext_inval_ctr (o_res_ext_inval_ctr),
-      .o_res_hit_ctr       (o_res_hit_ctr),
-      .o_res_miss_ctr      (o_res_miss_ctr)
+      .o_sc_fail_ctr       (o_sc_fail_ctr)
   );
 
   assign o_txn_id = {{(32 - ID_W) {1'b0}}, o_txn_id_s};

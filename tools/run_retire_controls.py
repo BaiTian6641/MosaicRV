@@ -64,14 +64,10 @@ MUTANTS = [
     (
         "MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER",
         "rtl",
-        "the two slots of a two-wide allocation group are placed in the wrong "
-        "order -- lane 0 in the slot behind lane 1 -- so the younger macro of a "
-        "pair sits at the head and retires *first*. Program order is inverted "
-        "across the two-slot retirement: the exact defect 'older before younger' "
-        "names. It is observable only while the pair path runs, which the "
-        "same-cycle second insert makes it do (V-013's own trigger); it is the "
-        "control the held-insert report recorded as INERT with the insert held "
-        "and CAUGHT with it present, re-armed here because the insert now ships.",
+        "the first two members of a generated-width allocation group are placed "
+        "in reverse ROB order, so a younger macro retires before its predecessor. "
+        "The delayed-head ALU burst exercises this subject and the independent "
+        "architectural PC/value model must reject it.",
         "the retirement stream follows the program-order model",
     ),
     (

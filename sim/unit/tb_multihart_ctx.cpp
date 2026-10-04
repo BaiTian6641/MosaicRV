@@ -649,12 +649,6 @@ template <typename Wide>
 uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
   return uint64_t(wide[lane * 2]) | (uint64_t(wide[lane * 2 + 1]) << 32);
 }
-uint64_t ScalarField(uint64_t value, uint32_t lane, uint32_t width) {
-  if (width == 0) return 0;
-  const uint64_t shift = uint64_t(lane) * width;
-  const uint64_t mask = (width >= 64) ? ~UINT64_C(0) : ((UINT64_C(1) << width) - 1);
-  return (value >> shift) & mask;
-}
 
 struct PhaseObs {
   std::vector<RetireRec> stream[2];
@@ -890,39 +884,39 @@ class Runner {
         if (pc == park) { obs->parked[h] = true; break; }
         RetireRec r;
         if (h == 0) {
-          r.seq = ScalarField(dut_->h0_ev_seq, lane, seq_w);
+          r.seq = mosaic::PackedField(dut_->h0_ev_seq, lane, seq_w);
           r.pc = pc;
-          r.insn = ScalarField(dut_->h0_ev_insn, lane, 32);
-          r.len = unsigned(ScalarField(dut_->h0_ev_len, lane, 3));
-          r.reg_we = ScalarField(dut_->h0_ev_reg_we, lane, 1) != 0;
-          r.rd = unsigned(ScalarField(dut_->h0_ev_rd, lane, 5));
+          r.insn = mosaic::PackedField(dut_->h0_ev_insn, lane, 32);
+          r.len = unsigned(mosaic::PackedField(dut_->h0_ev_len, lane, 3));
+          r.reg_we = mosaic::PackedField(dut_->h0_ev_reg_we, lane, 1) != 0;
+          r.rd = unsigned(mosaic::PackedField(dut_->h0_ev_rd, lane, 5));
           r.value = PayloadLane(dut_->h0_ev_value, lane);
-          r.store = ScalarField(dut_->h0_ev_store, lane, 1) != 0;
+          r.store = mosaic::PackedField(dut_->h0_ev_store, lane, 1) != 0;
           r.saddr = PayloadLane(dut_->h0_ev_store_addr, lane);
           r.sdata = PayloadLane(dut_->h0_ev_store_data, lane);
-          r.ssz = unsigned(ScalarField(dut_->h0_ev_store_size, lane, 3));
-          r.csr_we = ScalarField(dut_->h0_ev_csr_we, lane, 1) != 0;
-          r.caddr = ScalarField(dut_->h0_ev_csr_addr, lane, 12);
+          r.ssz = unsigned(mosaic::PackedField(dut_->h0_ev_store_size, lane, 3));
+          r.csr_we = mosaic::PackedField(dut_->h0_ev_csr_we, lane, 1) != 0;
+          r.caddr = mosaic::PackedField(dut_->h0_ev_csr_addr, lane, 12);
           r.cval = PayloadLane(dut_->h0_ev_csr_value, lane);
-          r.trap = ScalarField(dut_->h0_ev_trap, lane, 1) != 0;
+          r.trap = mosaic::PackedField(dut_->h0_ev_trap, lane, 1) != 0;
           r.tcause = PayloadLane(dut_->h0_ev_trap_cause, lane);
           r.tval = PayloadLane(dut_->h0_ev_trap_tval, lane);
         } else {
-          r.seq = ScalarField(dut_->h1_ev_seq, lane, seq_w);
+          r.seq = mosaic::PackedField(dut_->h1_ev_seq, lane, seq_w);
           r.pc = pc;
-          r.insn = ScalarField(dut_->h1_ev_insn, lane, 32);
-          r.len = unsigned(ScalarField(dut_->h1_ev_len, lane, 3));
-          r.reg_we = ScalarField(dut_->h1_ev_reg_we, lane, 1) != 0;
-          r.rd = unsigned(ScalarField(dut_->h1_ev_rd, lane, 5));
+          r.insn = mosaic::PackedField(dut_->h1_ev_insn, lane, 32);
+          r.len = unsigned(mosaic::PackedField(dut_->h1_ev_len, lane, 3));
+          r.reg_we = mosaic::PackedField(dut_->h1_ev_reg_we, lane, 1) != 0;
+          r.rd = unsigned(mosaic::PackedField(dut_->h1_ev_rd, lane, 5));
           r.value = PayloadLane(dut_->h1_ev_value, lane);
-          r.store = ScalarField(dut_->h1_ev_store, lane, 1) != 0;
+          r.store = mosaic::PackedField(dut_->h1_ev_store, lane, 1) != 0;
           r.saddr = PayloadLane(dut_->h1_ev_store_addr, lane);
           r.sdata = PayloadLane(dut_->h1_ev_store_data, lane);
-          r.ssz = unsigned(ScalarField(dut_->h1_ev_store_size, lane, 3));
-          r.csr_we = ScalarField(dut_->h1_ev_csr_we, lane, 1) != 0;
-          r.caddr = ScalarField(dut_->h1_ev_csr_addr, lane, 12);
+          r.ssz = unsigned(mosaic::PackedField(dut_->h1_ev_store_size, lane, 3));
+          r.csr_we = mosaic::PackedField(dut_->h1_ev_csr_we, lane, 1) != 0;
+          r.caddr = mosaic::PackedField(dut_->h1_ev_csr_addr, lane, 12);
           r.cval = PayloadLane(dut_->h1_ev_csr_value, lane);
-          r.trap = ScalarField(dut_->h1_ev_trap, lane, 1) != 0;
+          r.trap = mosaic::PackedField(dut_->h1_ev_trap, lane, 1) != 0;
           r.tcause = PayloadLane(dut_->h1_ev_trap_cause, lane);
           r.tval = PayloadLane(dut_->h1_ev_trap_tval, lane);
         }

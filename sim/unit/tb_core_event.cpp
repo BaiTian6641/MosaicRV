@@ -25,8 +25,8 @@
 //   * stores of all four sizes (sd/sw/sh/sb) with distinguishable data, one
 //     64-bit datum built by a shift so a truncation to 32 bits cannot pass, and
 //     a load between them that must carry no store payload;
-//   * a dual-retire cycle with a store in lane 0 and a store in lane 1, so the
-//     per-lane payloads have to be distinct rather than one snapshot;
+//   * distinct stores resident behind a delayed head; each retires through the
+//     precise single-head memory service with its own byte mask and data;
 //   * an `ecall`, which is a trap the *system unit* resolves: the trap entry
 //     publishes cause/tval/epc on the core's trap ports and the event stream
 //     must carry the same identity in the same cycle;
@@ -126,10 +126,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 }
 inline uint64_t PayloadLane(uint64_t value, uint32_t /*lane*/) { return value; }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // The assembler, and the architectural model it carries
@@ -480,21 +476,17 @@ DirectedProgram BuildProgram(uint64_t reset) {
   a.Lwu(19, 8, 8);              // x19 = lwu 8(s0)
   p.lwu_pc = a.Label("lwu");
 
-  // A divide holds the head for ~64 cycles, during which the two stores behind
-  // it complete; one filler instruction takes the divide's second lane, so the
-  // next cycle presents the two stores as lanes 0 and 1 -- the dual-retire
-  // shape in which the two payloads have to be distinct. Their operands are set
-  // up *before* the divide, so both stores are allocated and complete while the
-  // divide is still the head: a store whose base or datum was still being
-  // computed would enter the reorder buffer late and miss the pair.
+  // A delayed head lets both distinct stores become resident. Stores retire
+  // singly at the core boundary; their byte masks and data remain distinct and
+  // are checked against the interpreter for each instruction.
   a.Li(14, 0xABCDu);
   a.Li(15, 0x1234u);
   a.Li(30, 1);
   a.Li(20, 3);
   a.Div(30, 30, 20);
   a.Addi(29, 0, 0x111);         // the filler
-  a.Sh(14, 8, 48);              // 2 bytes at +48  (lane 0 of the pair)
-  a.Sb(15, 8, 56);              // 1 byte  at +56  (lane 1 of the pair)
+  a.Sh(14, 8, 48);              // 2 bytes at +48
+  a.Sb(15, 8, 56);              // 1 byte at +56
 
   a.Mark("ecall");
   a.Ecall();                    // the system-unit trap
@@ -673,7 +665,6 @@ class Harness {
   uint64_t trap_events() const { return trap_events_; }
   uint64_t store_events() const { return store_events_; }
   uint64_t csr_events() const { return csr_events_; }
-  uint64_t dual_store_cycles() const { return dual_store_cycles_; }
   uint64_t post_exit_retires() const { return post_exit_retires_; }
   size_t ref_retires_consumed() const { return ref_retires_consumed_; }
   size_t ref_retires_total() const { return ref_retires_.size(); }
@@ -848,8 +839,8 @@ class Harness {
 
     // The lane rule: lane i only exists on top of lane i-1.
     if (g_.retire_width >= 2) {
-      Compare("lane 1 is never published without lane 0",
-              ((valid & 2u) == 0) || ((valid & 1u) != 0),
+      Compare("retirement valid lanes form a dense prefix",
+              (valid & (valid + 1u)) == 0,
               "ev_valid=" + Dec(valid));
     }
 
@@ -859,26 +850,25 @@ class Harness {
       lanes++;
     }
 
-    uint32_t store_lanes_this_cycle = 0;
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((valid & (1u << lane)) == 0) continue;
       EvRecord e;
       e.cycle = cycles_;
       e.lane = lane;
-      e.trap = PackedLane(dut_->ev_trap_o, lane, 1) != 0;
-      e.seq = PackedLane(dut_->ev_seq_o, lane, g_.seq_w);
+      e.trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
+      e.seq = mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w);
       e.pc = PayloadLane(dut_->ev_pc_o, lane);
-      e.id = PackedLane(static_cast<uint64_t>(dut_->ev_id_o), lane, 2 * g_.seq_w);
-      e.reg_we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
-      e.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
+      e.id = mosaic::PackedField(dut_->ev_id_o, lane, dut_->o_geom_ret_id_w_o);
+      e.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+      e.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
       e.value = PayloadLane(dut_->ev_value_o, lane);
-      e.store = PackedLane(dut_->ev_store_o, lane, 1) != 0;
+      e.store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
       e.store_addr = PayloadLane(dut_->ev_store_addr_o, lane);
       e.store_data = PayloadLane(dut_->ev_store_data_o, lane);
       e.store_size =
-          static_cast<uint32_t>(PackedLane(dut_->ev_store_size_o, lane, 3));
-      e.csr_we = PackedLane(dut_->ev_csr_we_o, lane, 1) != 0;
-      e.csr_addr = static_cast<uint32_t>(PackedLane(dut_->ev_csr_addr_o, lane, 12));
+          static_cast<uint32_t>(mosaic::PackedField(dut_->ev_store_size_o, lane, 3));
+      e.csr_we = mosaic::PackedField(dut_->ev_csr_we_o, lane, 1) != 0;
+      e.csr_addr = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_csr_addr_o, lane, 12));
       e.csr_value = PayloadLane(dut_->ev_csr_value_o, lane);
       e.trap_cause = PayloadLane(dut_->ev_trap_cause_o, lane);
       e.trap_tval = PayloadLane(dut_->ev_trap_tval_o, lane);
@@ -899,11 +889,9 @@ class Harness {
         CheckTrapRecord(e);
         continue;
       }
-      if (e.store) store_lanes_this_cycle++;
       CheckRetireRecord(e);
     }
     seq_expected_ += lanes;
-    if (store_lanes_this_cycle == 2) dual_store_cycles_++;
   }
 
   // A TRAP record: the schema's trap_rule -- no register, no CSR and no store
@@ -1097,7 +1085,6 @@ class Harness {
   uint64_t trap_events_ = 0;
   uint64_t store_events_ = 0;
   uint64_t csr_events_ = 0;
-  uint64_t dual_store_cycles_ = 0;
   uint64_t post_exit_retires_ = 0;
   uint64_t seq_expected_ = 0;
   size_t store_index_ = 0;
@@ -1268,12 +1255,6 @@ static uint64_t RunCase(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                 dut->o_mem_sq_commit_o == program.stores.size(),
                 "sq commits=" + Dec(dut->o_mem_sq_commit_o) + ", the program "
                 "assembled " + Dec(program.stores.size()));
-  // The dual-retire shape: the case is written to produce it, so its absence is
-  // a statement about the program rather than a silent gap. (The two stores in
-  // one cycle are the only way to prove the payloads are per-lane.)
-  harness.Check("a cycle retired a store in lane 0 and a store in lane 1",
-                harness.dual_store_cycles() > 0,
-                "dual store cycles=" + Dec(harness.dual_store_cycles()));
   harness.Check("every retirement the interpreter predicted was published",
                 harness.ref_retires_consumed() == harness.ref_retires_total(),
                 "compared " + Dec(harness.ref_retires_consumed()) + " of " +
@@ -1334,13 +1315,12 @@ static uint64_t RunCase(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   }
 
   std::printf("core.event_payload: events=%llu retires=%llu stores=%llu csr=%llu "
-              "traps=%llu dual_store=%llu post_exit=%llu cycles=%llu\n",
+              "traps=%llu post_exit=%llu cycles=%llu\n",
               static_cast<unsigned long long>(harness.records().size()),
               static_cast<unsigned long long>(harness.retires()),
               static_cast<unsigned long long>(harness.store_events()),
               static_cast<unsigned long long>(harness.csr_events()),
               static_cast<unsigned long long>(harness.trap_events()),
-              static_cast<unsigned long long>(harness.dual_store_cycles()),
               static_cast<unsigned long long>(harness.post_exit_retires()),
               static_cast<unsigned long long>(harness.cycles()));
   return harness.comparisons();
@@ -1372,10 +1352,6 @@ int main(int argc, char** argv) {
     }
     if (geometry.xlen != 64) {
       Fail("geometry", "the profile is not 64-bit");
-    }
-    if (geometry.retire_width < 2) {
-      Fail("geometry", "the profile does not retire two lanes per cycle, so the "
-                       "per-lane payload rule cannot be exercised");
     }
     const uint64_t comparisons = RunCase(&dut, &reporter, geometry);
     detail = "checks=" + Dec(reporter.checks()) + " comparisons=" +

@@ -484,6 +484,16 @@ module mosaic_muldiv (
               div_zero_r  <= acc_div_zero;
               iter_r    <= 7'd0;
               state_r   <= acc_is_mul ? ST_MUL : ST_DIV;
+`ifdef MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT
+              // DIEL negative control only: preserve the accepted identity,
+              // working-width operands, zero accumulator and DONE ownership.
+              // A zero working-width operand makes every multiply result zero,
+              // including signed high halves. Only its latency is corrupted.
+              if (acc_is_mul && ((acc_a_eff == 64'd0) || (acc_b_eff == 64'd0))) begin
+                iter_r  <= acc_w ? 7'd32 : 7'd64;
+                state_r <= ST_DONE;
+              end
+`endif
             end
           end
 

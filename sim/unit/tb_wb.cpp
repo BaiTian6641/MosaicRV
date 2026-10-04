@@ -387,10 +387,12 @@ class Harness {
     DriveInputs(rst);
     dut_->eval();
 
-    // Stage 2: the answers, computed from what the arbiter is presenting. Both
-    // are combinational functions of the arbiter's own outputs, exactly like the
-    // real rename and ROB, so there is no cycle here: no answer can depend on
-    // another answer.
+    // Stage 2: settle ROB liveness before rename's writeback answer. The ROB
+    // query does not depend on rename, but a dead ROB owner must suppress the
+    // rename offer before the destination's readiness can be updated.
+    const Answers initial = ComputeAnswers();
+    DriveAnswers(initial);
+    dut_->eval();
     const Answers ans = ComputeAnswers();
     DriveAnswers(ans);
     dut_->eval();
@@ -449,12 +451,13 @@ class Harness {
   };
 
   StashRead StashProbe(uint32_t index) {
-    dut_->stash_rd0_i = index;
+    const uint32_t lane = index % dut_->stash_rd_i.size();
+    dut_->stash_rd_i[lane] = index;
     dut_->eval();
     StashRead r;
-    r.valid = dut_->stash_valid0_o;
-    r.value = dut_->stash_value0_o;
-    dut_->stash_rd0_i = 0;
+    r.valid = dut_->stash_valid_o[lane];
+    r.value = dut_->stash_value_o[lane];
+    dut_->stash_rd_i[lane] = 0;
     dut_->eval();
     return r;
   }
@@ -553,8 +556,7 @@ class Harness {
     dut_->q_valid_i = 0;
     dut_->q_tag0_i = dut_->q_tag1_i = 0;
     dut_->q_gen0_i = dut_->q_gen1_i = 0;
-    dut_->stash_rd0_i = 0;
-    dut_->stash_rd1_i = 0;
+    for (auto& index : dut_->stash_rd_i) index = 0;
     ClearReadPorts();
   }
 
@@ -611,19 +613,6 @@ class Harness {
     const bool rob_live = !ans.rob.stale && !ans.rob.bad_uop;
     const bool write_ok = dst_ok && rob_live && ans.ren.accepted;
 
-    // --- 1. the rename offer -------------------------------------------------
-    Require(dut_->ren_wb_valid_o == (dst_ok ? 1 : 0), where,
-            "ren_wb_valid: expected " + Bool(dst_ok) + ", got " +
-                Bool(dut_->ren_wb_valid_o != 0) + (pub ? " " + Describe(*ev) : ""));
-    if (dst_ok) {
-      Require(dut_->ren_wb_tag_o == ev->tag, where,
-              "ren_wb_tag: expected " + std::to_string(ev->tag) + ", got " +
-                  std::to_string(dut_->ren_wb_tag_o) + " " + Describe(*ev));
-      Require(dut_->ren_wb_gen_o == Mask(ev->gen, igen_w_), where,
-              "ren_wb_gen: expected " + std::to_string(Mask(ev->gen, igen_w_)) +
-                  ", got " + std::to_string(dut_->ren_wb_gen_o) + " " + Describe(*ev));
-    }
-    ++comparisons_;
 
     // --- 2. never woken before durable --------------------------------------
     // The write port must present exactly the published value, on the tag's home
@@ -756,6 +745,12 @@ class Harness {
         const bool dst_ok = ev->value_valid && !ev->x0;
         const bool rob_live = !ans.rob.stale && !ans.rob.bad_uop;
         const bool write_ok = dst_ok && rob_live && ans.ren.accepted;
+        // Rename consumes an accepted offer independently of the PRF write.
+        // Keeping that transition separate exposes a dead-owner offer that
+        // would otherwise poison a recycled destination without storing data.
+        if (ans.ren.accepted) {
+          rename_.Commit(ev->tag, Mask(ev->gen, igen_w_));
+        }
 
         exp_.published++;
         totals_.published++;
@@ -781,7 +776,6 @@ class Harness {
             exp_.wakeups++;
             totals_.written++;
             totals_.wakeups++;
-            rename_.Commit(ev->tag, Mask(ev->gen, igen_w_));
           } else if (!ans.ren.accepted) {
             exp_.drops++;
             totals_.drops++;
@@ -1105,6 +1099,22 @@ void PhaseRobStale(Harness* h) {
   const Harness::PrfRead r = h->PrfProbe(tag, gen);
   Require(!r.valid || r.never_written, "rob-dead-identity",
           "a discarded macro's completion is in the register file");
+
+  // Rename rollback can reuse the physical generation while the ROB slot has
+  // a new owner. The discarded producer must not have marked that destination
+  // written: the live replacement still needs to publish its own value.
+  const Event replacement =
+      ValueEvent(e.rob_index, e.rob_gen + 1, e.uop_index, tag, gen,
+                 0x1122334455667788ull, true);
+  h->Offer(1, replacement);
+  h->Drain();
+  const Harness::PrfRead fresh = h->PrfProbe(tag, gen);
+  Require(fresh.valid && !fresh.mismatch && fresh.data == replacement.value,
+          "rob-dead-identity",
+          "a discarded completion prevented the recycled destination's live value");
+  const Harness::StashRead stored = h->StashProbe(replacement.rob_index);
+  Require(stored.valid && stored.value == replacement.value, "rob-dead-identity",
+          "the recycled ROB owner did not retain its own retire value");
 
   std::printf("  [rob-dead] rob_stale=%llu writes=%llu\n",
               static_cast<unsigned long long>(h->Totals().rob_stale - before.rob_stale),

@@ -321,3 +321,33 @@ be taken before the work starts.
 **Feature-off builds stay valid.** The plan is explicit that optional speculation is never silently made
 mandatory for p0 publication, and that adding MPP cannot repair the held second-insert retirement defect
 or manufacture parallel vector lanes out of the existing lane-attribution broker.
+
+## 10. Architecture-management ownership correction
+
+This section supersedes earlier counts and prerequisite descriptions, without deleting
+their historical observations. The full objective remains active; no RVA23 completion
+or MR-* runnable profile is claimed.
+
+- Canonical I-090 is lockstep shared-domain protection, not fabric integration.
+  `fabric.integrated` now belongs to I-029; its full old evidence is preserved in
+  `results/reports/integration-ownership-history.json` and the historical fabric report.
+  No safety gate may consume that fabric campaign as I-090 delivery.
+- The undefined I-059a delivery is removed. `vec.integrated` supplies partial I-082
+  evidence; I-082 remains undelivered until its full FP/vector/reference/discovery gate.
+- F/D now require V-050/V-051. V requires V-050–V-060, including F/D acceptance.
+  Zve64d shares that closure plus I-082; a cache-coalescer result cannot advertise it.
+- Record validation and coverage share the canonical plan inventory. The new
+  `tools/run_record_controls.py` executes real checker commands against preserved
+  malformed snapshots; exact aliases/unknown delivery, evidence, blocked and resolved
+  owners fail by name with exit 1. It is part of `make check-records`.
+
+Observed control-run shipping results: **83 delivered ledger entries, 130 registered
+cases, 74 ladder entries, 15 advertisable**. Both shipping checkers exit 0; all six
+malformed-input checker runs exit 1 with named undefined-task failures and distinct
+input hashes. These are ownership/claim-gate checks, not a fresh full processor suite.
+
+The five-product architecture and active team owners are recorded in the latest
+`results/PROGRESS.md` management entry. The documented IMAC MCU base is not the goal's
+full-U64 MCU destination; complete-U64 mandatory implementation remains required.
+No physical performance, WCET, fault coverage or certification is implied.
+

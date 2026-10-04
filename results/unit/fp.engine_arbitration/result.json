@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "fp.engine_arbitration",
+  "verdict": "PASS",
+  "detail": "engines=1 overlap, arbitration, backpressure, flush",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 57,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:28:58Z",
+  "first_mismatch": ""
+}

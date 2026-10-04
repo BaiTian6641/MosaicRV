@@ -572,10 +572,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 }
 inline uint64_t PayloadLane(uint64_t value, uint32_t /*lane*/) { return value; }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // The harness
@@ -843,12 +839,12 @@ class Harness {
       if ((got & (1u << lane)) == 0) continue;
       DutRecord r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
-      r.len = static_cast<uint32_t>(PackedLane(dut_->ev_len_o, lane, 3));
-      r.insn = static_cast<uint32_t>(PackedLane(dut_->ev_insn_o, lane, 32));
-      r.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
-      r.we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
+      r.len = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_len_o, lane, 3));
+      r.insn = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_insn_o, lane, 32));
+      r.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      r.we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.trap = PackedLane(dut_->ev_trap_o, lane, 1) != 0;
+      r.trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
       r.cause = PayloadLane(dut_->ev_trap_cause_o, lane);
       r.tval = PayloadLane(dut_->ev_trap_tval_o, lane);
       if (std::getenv("MOSAIC_PC_TRACE") != nullptr) {

@@ -57,7 +57,9 @@
 `default_nettype none
 `resetall
 
-module mosaic_wb_arbiter_tb (
+module mosaic_wb_arbiter_tb #(
+    parameter int unsigned RET_LANES = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH
+) (
     input  logic        clk,
     input  logic        rst,
 
@@ -122,8 +124,7 @@ module mosaic_wb_arbiter_tb (
     input  logic [31:0] q_gen1_i,
 
     // ------------------------------------------------- durable value stash (read)
-    input  logic [31:0] stash_rd0_i,
-    input  logic [31:0] stash_rd1_i,
+    input  logic [31:0] stash_rd_i [0:RET_LANES-1],
 
     // --------------------------------------------------- register-file read ports
     input  logic [3:0]  prf_rd_valid_i,
@@ -180,10 +181,8 @@ module mosaic_wb_arbiter_tb (
 
     output logic [1:0]  q_written_o,
 
-    output logic        stash_valid0_o,
-    output logic [63:0] stash_value0_o,
-    output logic        stash_valid1_o,
-    output logic [63:0] stash_value1_o,
+    output logic        stash_valid_o [0:RET_LANES-1],
+    output logic [63:0] stash_value_o [0:RET_LANES-1],
 
     output logic [31:0] o_wr_ctr_o,
     output logic [31:0] o_wake_ctr_o,
@@ -254,6 +253,11 @@ module mosaic_wb_arbiter_tb (
   localparam int unsigned UOP_W  = mosaic_id_pkg::MOSAIC_ID_W_UOP_INDEX;    // 3
   localparam int unsigned BANKS  = mosaic_cfg_pkg::MOSAIC_PRF_BANKS;        // 4
   localparam int unsigned XLEN   = mosaic_cfg_pkg::MOSAIC_XLEN;             // 64
+  logic [IDX_W-1:0] stash_rd [0:RET_LANES-1];
+
+  for (genvar lane = 0; lane < RET_LANES; lane++) begin : g_stash_index
+    assign stash_rd[lane] = IDX_W'(stash_rd_i[lane]);
+  end
 
   // --------------------------------------------------------- assembled events
   mosaic_uop_pkg::wb_event_t ev0;
@@ -348,7 +352,7 @@ module mosaic_wb_arbiter_tb (
     rd_gen[3*PGEN_W +: PGEN_W] = PGEN_W'(prf_rd_gen3_i);
   end
 
-  mosaic_wb_arbiter u_arb (
+  mosaic_wb_arbiter #(.RET_LANES(RET_LANES)) u_arb (
       .clk              (clk),
       .rst              (rst),
 
@@ -405,12 +409,9 @@ module mosaic_wb_arbiter_tb (
       .q_gen            (q_gen),
       .q_written        (q_written_o),
 
-      .stash_rd0        (stash_rd0_i[IDX_W-1:0]),
-      .stash_rd1        (stash_rd1_i[IDX_W-1:0]),
-      .stash_valid0     (stash_valid0_o),
-      .stash_value0     (stash_value0_o),
-      .stash_valid1     (stash_valid1_o),
-      .stash_value1     (stash_value1_o),
+      .stash_rd         (stash_rd),
+      .stash_valid      (stash_valid_o),
+      .stash_value      (stash_value_o),
 
       .o_wr_ctr         (o_wr_ctr_o),
       .o_wake_ctr       (o_wake_ctr_o),

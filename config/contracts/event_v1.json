@@ -52,7 +52,7 @@
       "id": "retire_unit",
       "file": "rtl/core/mosaic_retire.sv",
       "declaration_selector": {"kind": "sv_lane_port_prefix", "prefix": "ev_"},
-      "lanes_expr": "rename_width",
+      "lanes_expr": "retire_width",
       "presentation": "combinational from the buffer's head view and the execution payload; the record for each acknowledged lane is presented in the same cycle the pop is acknowledged, gated on ev_valid",
       "presentation_latency_cycles": 0,
       "sampled": "settled_pre_edge",
@@ -100,7 +100,7 @@
 
   "rtl_constants": {
     "mosaic_cfg_pkg::MOSAIC_XLEN": "xlen",
-    "mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH": "rename_width",
+    "mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH": "retire_width",
     "mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES": "rob_entries",
     "mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W": "clog2(int_prf_entries)",
     "mosaic_cfg_pkg::MOSAIC_MAX_UOPS_PER_MACRO": "max_uops_per_macro"

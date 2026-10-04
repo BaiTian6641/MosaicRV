@@ -1,237 +1,71 @@
-// Simulation wrapper for CASE=idec_queue.depth_and_push.
-//
-// Built and driven by the Verilator harness; see tools/run_unit.py.
-// Three independent `mosaic_idec_queue` instances under a common clock and
-// reset, each with its own stimulus and observation ports:
-//
-//   u_d8w1   DEPTH=8,  PUSH_W=1  -- the one-lane push the queue always had
-//   u_d8w2   DEPTH=8,  PUSH_W=2  -- a two-lane group against a shallow,
-//                                    power-of-two depth
-//   u_d32w2  DEPTH=32, PUSH_W=2  -- a two-lane group against the generated
-//                                    default depth, where the occupancy counter
-//                                    is six bits and wraps nowhere near full
-//
-// The C++ driver (sim/unit/tb_idec_queue.cpp) drives all three in the same
-// cycle with the same-shaped stimulus but independently tracked shadow models,
-// so a bug that only appears at one depth or one push width cannot hide behind
-// the others.
-//
-// The push payload is exposed as plain flattened `logic` vectors, so the C++
-// side never has to know `mosaic_pkg::decode_ctl_t`'s layout: the wrapper
-// rebuilds the unpacked arrays with `decode_ctl_t'()` casts on the way in and
-// reads the output control words back out as flat vectors. This is the only
-// logic the wrapper contains -- it generates no clock, no reset and no stimulus,
-// and it owns no result reporting; per sim/common/sim_common.h.
-
+// Width-independent queue consumer regression: (depth,push,pop) =
+// (8,1,1), (8,2,2), (32,2,2), (8,3,3), (8,4,4).
 `default_nettype none
-
+/* verilator lint_off UNUSEDPARAM */
 `include "mosaic_cfg_pkg.svh"
+/* verilator lint_on UNUSEDPARAM */
 `include "mosaic_pkg.sv"
-
 module mosaic_idec_queue_tb (
-    input  wire  logic clk,
-    input  wire  logic rst,
-
-    // ---- mosaic_idec_queue DEPTH=8, PUSH_W=1 --------------------------------
-    input  wire  logic                                 d8w1_push_valid,
-    input  wire  logic [0:0]                           d8w1_push_count,
-    input  wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d8w1_push_lane_pc0,
-    input  wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d8w1_push_lane_ctl0,
-    input  wire  logic [2:0]                           d8w1_push_lane_len0,
-    input  wire  logic [31:0]                          d8w1_push_lane_bits0,
-    output wire  logic                                 d8w1_push_ready,
-    input  wire  logic [1:0]                           d8w1_pop_count,
-    output wire  logic                                 d8w1_out0_valid,
-    output wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d8w1_out0_pc,
-    output wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d8w1_out0_ctl,
-    output wire  logic [2:0]                           d8w1_out0_len,
-    output wire  logic [31:0]                          d8w1_out0_bits,
-    output wire  logic                                 d8w1_out1_valid,
-    output wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d8w1_out1_pc,
-    output wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d8w1_out1_ctl,
-    output wire  logic [2:0]                           d8w1_out1_len,
-    output wire  logic [31:0]                          d8w1_out1_bits,
-    input  wire  logic                                 d8w1_purge,
-    input  wire  logic                                 d8w1_hold,
-    output wire  logic [7:0]                           d8w1_count,
-    output wire  logic                                 d8w1_full,
-
-    // ---- mosaic_idec_queue DEPTH=8, PUSH_W=2 --------------------------------
-    input  wire  logic                                 d8w2_push_valid,
-    input  wire  logic [1:0]                           d8w2_push_count,
-    input  wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d8w2_push_lane_pc0,
-    input  wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d8w2_push_lane_pc1,
-    input  wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d8w2_push_lane_ctl0,
-    input  wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d8w2_push_lane_ctl1,
-    input  wire  logic [2:0]                           d8w2_push_lane_len0,
-    input  wire  logic [2:0]                           d8w2_push_lane_len1,
-    input  wire  logic [31:0]                          d8w2_push_lane_bits0,
-    input  wire  logic [31:0]                          d8w2_push_lane_bits1,
-    output wire  logic                                 d8w2_push_ready,
-    input  wire  logic [1:0]                           d8w2_pop_count,
-    output wire  logic                                 d8w2_out0_valid,
-    output wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d8w2_out0_pc,
-    output wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d8w2_out0_ctl,
-    output wire  logic [2:0]                           d8w2_out0_len,
-    output wire  logic [31:0]                          d8w2_out0_bits,
-    output wire  logic                                 d8w2_out1_valid,
-    output wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d8w2_out1_pc,
-    output wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d8w2_out1_ctl,
-    output wire  logic [2:0]                           d8w2_out1_len,
-    output wire  logic [31:0]                          d8w2_out1_bits,
-    input  wire  logic                                 d8w2_purge,
-    input  wire  logic                                 d8w2_hold,
-    output wire  logic [7:0]                           d8w2_count,
-    output wire  logic                                 d8w2_full,
-
-    // ---- mosaic_idec_queue DEPTH=32, PUSH_W=2 -------------------------------
-    input  wire  logic                                 d32w2_push_valid,
-    input  wire  logic [1:0]                           d32w2_push_count,
-    input  wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d32w2_push_lane_pc0,
-    input  wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d32w2_push_lane_pc1,
-    input  wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d32w2_push_lane_ctl0,
-    input  wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d32w2_push_lane_ctl1,
-    input  wire  logic [2:0]                           d32w2_push_lane_len0,
-    input  wire  logic [2:0]                           d32w2_push_lane_len1,
-    input  wire  logic [31:0]                          d32w2_push_lane_bits0,
-    input  wire  logic [31:0]                          d32w2_push_lane_bits1,
-    output wire  logic                                 d32w2_push_ready,
-    input  wire  logic [1:0]                           d32w2_pop_count,
-    output wire  logic                                 d32w2_out0_valid,
-    output wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d32w2_out0_pc,
-    output wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d32w2_out0_ctl,
-    output wire  logic [2:0]                           d32w2_out0_len,
-    output wire  logic [31:0]                          d32w2_out0_bits,
-    output wire  logic                                 d32w2_out1_valid,
-    output wire  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] d32w2_out1_pc,
-    output wire  logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] d32w2_out1_ctl,
-    output wire  logic [2:0]                           d32w2_out1_len,
-    output wire  logic [31:0]                          d32w2_out1_bits,
-    input  wire  logic                                 d32w2_purge,
-    input  wire  logic                                 d32w2_hold,
-    output wire  logic [7:0]                           d32w2_count,
-    output wire  logic                                 d32w2_full
+    input logic clk, rst,
+    input logic push_valid [0:4],
+    input logic [2:0] push_count [0:4],
+    input logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] push_pc [0:4][0:3],
+    input logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] push_ctl [0:4][0:3],
+    input logic [2:0] push_len [0:4][0:3],
+    input logic [31:0] push_bits [0:4][0:3],
+    input logic [2:0] pop_count [0:4],
+    input logic purge [0:4], hold [0:4],
+    output logic push_ready [0:4],
+    output logic out_valid [0:4][0:3],
+    output logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] out_pc [0:4][0:3],
+    output logic [$bits(mosaic_pkg::decode_ctl_t)-1:0] out_ctl [0:4][0:3],
+    output logic [2:0] out_len [0:4][0:3],
+    output logic [31:0] out_bits [0:4][0:3],
+    output logic [5:0] count [0:4],
+    output logic full [0:4]
 );
-
-  // Output control words are struct ports on the DUT; read them into struct
-  // nets and flatten them, so the C++ side sees a plain vector.
-  mosaic_pkg::decode_ctl_t d8w1_out0_ctl_w;
-  mosaic_pkg::decode_ctl_t d8w1_out1_ctl_w;
-  mosaic_pkg::decode_ctl_t d8w2_out0_ctl_w;
-  mosaic_pkg::decode_ctl_t d8w2_out1_ctl_w;
-  mosaic_pkg::decode_ctl_t d32w2_out0_ctl_w;
-  mosaic_pkg::decode_ctl_t d32w2_out1_ctl_w;
-
-  // `count` is exposed as a fixed 8-bit observation vector; the DUT's counter is
-  // narrower (4 bits at DEPTH=8, 6 at DEPTH=32), so read the exact width and
-  // zero-extend for the C++ side.
-  logic [3:0] d8w1_count_n;
-  logic [3:0] d8w2_count_n;
-  logic [5:0] d32w2_count_n;
-
-  assign d8w1_count  = {4'b0, d8w1_count_n};
-  assign d8w2_count  = {4'b0, d8w2_count_n};
-  assign d32w2_count = {2'b0, d32w2_count_n};
-
-  assign d8w1_out0_ctl  = d8w1_out0_ctl_w;
-  assign d8w1_out1_ctl  = d8w1_out1_ctl_w;
-  assign d8w2_out0_ctl  = d8w2_out0_ctl_w;
-  assign d8w2_out1_ctl  = d8w2_out1_ctl_w;
-  assign d32w2_out0_ctl = d32w2_out0_ctl_w;
-  assign d32w2_out1_ctl = d32w2_out1_ctl_w;
-
-  mosaic_idec_queue #(
-      .DEPTH (8),
-      .PUSH_W(1)
-  ) u_d8w1 (
-      .clk           (clk),
-      .rst           (rst),
-      .push_valid    (d8w1_push_valid),
-      .push_count    (d8w1_push_count),
-      .push_lane_pc  ('{d8w1_push_lane_pc0}),
-      .push_lane_ctl ('{mosaic_pkg::decode_ctl_t'(d8w1_push_lane_ctl0)}),
-      .push_lane_len ('{d8w1_push_lane_len0}),
-      .push_lane_bits('{d8w1_push_lane_bits0}),
-      .push_ready    (d8w1_push_ready),
-      .pop_count     (d8w1_pop_count),
-      .out0_valid    (d8w1_out0_valid),
-      .out0_pc       (d8w1_out0_pc),
-      .out0_ctl      (d8w1_out0_ctl_w),
-      .out0_len      (d8w1_out0_len),
-      .out0_bits     (d8w1_out0_bits),
-      .out1_valid    (d8w1_out1_valid),
-      .out1_pc       (d8w1_out1_pc),
-      .out1_ctl      (d8w1_out1_ctl_w),
-      .out1_len      (d8w1_out1_len),
-      .out1_bits     (d8w1_out1_bits),
-      .purge         (d8w1_purge),
-      .hold          (d8w1_hold),
-      .count         (d8w1_count_n),
-      .full          (d8w1_full)
-  );
-
-  mosaic_idec_queue #(
-      .DEPTH (8),
-      .PUSH_W(2)
-  ) u_d8w2 (
-      .clk           (clk),
-      .rst           (rst),
-      .push_valid    (d8w2_push_valid),
-      .push_count    (d8w2_push_count),
-      .push_lane_pc  ('{d8w2_push_lane_pc0, d8w2_push_lane_pc1}),
-      .push_lane_ctl ('{mosaic_pkg::decode_ctl_t'(d8w2_push_lane_ctl0),
-                       mosaic_pkg::decode_ctl_t'(d8w2_push_lane_ctl1)}),
-      .push_lane_len ('{d8w2_push_lane_len0, d8w2_push_lane_len1}),
-      .push_lane_bits('{d8w2_push_lane_bits0, d8w2_push_lane_bits1}),
-      .push_ready    (d8w2_push_ready),
-      .pop_count     (d8w2_pop_count),
-      .out0_valid    (d8w2_out0_valid),
-      .out0_pc       (d8w2_out0_pc),
-      .out0_ctl      (d8w2_out0_ctl_w),
-      .out0_len      (d8w2_out0_len),
-      .out0_bits     (d8w2_out0_bits),
-      .out1_valid    (d8w2_out1_valid),
-      .out1_pc       (d8w2_out1_pc),
-      .out1_ctl      (d8w2_out1_ctl_w),
-      .out1_len      (d8w2_out1_len),
-      .out1_bits     (d8w2_out1_bits),
-      .purge         (d8w2_purge),
-      .hold          (d8w2_hold),
-      .count         (d8w2_count_n),
-      .full          (d8w2_full)
-  );
-
-  mosaic_idec_queue #(
-      .DEPTH (32),
-      .PUSH_W(2)
-  ) u_d32w2 (
-      .clk           (clk),
-      .rst           (rst),
-      .push_valid    (d32w2_push_valid),
-      .push_count    (d32w2_push_count),
-      .push_lane_pc  ('{d32w2_push_lane_pc0, d32w2_push_lane_pc1}),
-      .push_lane_ctl ('{mosaic_pkg::decode_ctl_t'(d32w2_push_lane_ctl0),
-                       mosaic_pkg::decode_ctl_t'(d32w2_push_lane_ctl1)}),
-      .push_lane_len ('{d32w2_push_lane_len0, d32w2_push_lane_len1}),
-      .push_lane_bits('{d32w2_push_lane_bits0, d32w2_push_lane_bits1}),
-      .push_ready    (d32w2_push_ready),
-      .pop_count     (d32w2_pop_count),
-      .out0_valid    (d32w2_out0_valid),
-      .out0_pc       (d32w2_out0_pc),
-      .out0_ctl      (d32w2_out0_ctl_w),
-      .out0_len      (d32w2_out0_len),
-      .out0_bits     (d32w2_out0_bits),
-      .out1_valid    (d32w2_out1_valid),
-      .out1_pc       (d32w2_out1_pc),
-      .out1_ctl      (d32w2_out1_ctl_w),
-      .out1_len      (d32w2_out1_len),
-      .out1_bits     (d32w2_out1_bits),
-      .purge         (d32w2_purge),
-      .hold          (d32w2_hold),
-      .count         (d32w2_count_n),
-      .full          (d32w2_full)
-  );
-
-endmodule : mosaic_idec_queue_tb
-
+  for (genvar i = 0; i < 5; i++) begin : g_queue
+    localparam int W = (i == 0) ? 1 : ((i < 3) ? 2 : i);
+    localparam int D = (i == 2) ? 32 : 8;
+    localparam int CW = $clog2(W+1);
+    logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] pc [0:W-1];
+    mosaic_pkg::decode_ctl_t ctl [0:W-1], result_ctl [0:W-1];
+    logic [2:0] len [0:W-1];
+    logic [31:0] bits [0:W-1];
+    logic valid [0:W-1];
+    logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] result_pc [0:W-1];
+    logic [2:0] result_len [0:W-1];
+    logic [31:0] result_bits [0:W-1];
+    logic [$clog2(D+1)-1:0] occupancy;
+    assign count[i] = 6'(occupancy);
+    for (genvar k = 0; k < 4; k++) begin : g_lane
+      if (k < W) begin : g_live
+        assign pc[k] = push_pc[i][k];
+        assign ctl[k] = mosaic_pkg::decode_ctl_t'(push_ctl[i][k]);
+        assign len[k] = push_len[i][k];
+        assign bits[k] = push_bits[i][k];
+        assign out_valid[i][k] = valid[k];
+        assign out_pc[i][k] = result_pc[k];
+        assign out_ctl[i][k] = result_ctl[k];
+        assign out_len[i][k] = result_len[k];
+        assign out_bits[i][k] = result_bits[k];
+      end else begin : g_unused
+        assign out_valid[i][k] = 1'b0;
+        assign out_pc[i][k] = '0;
+        assign out_ctl[i][k] = '0;
+        assign out_len[i][k] = '0;
+        assign out_bits[i][k] = '0;
+      end
+    end
+    mosaic_idec_queue #(.DEPTH(D), .PUSH_W(W), .POP_W(W)) u_queue (
+        .clk(clk), .rst(rst), .push_valid(push_valid[i]),
+        .push_count(CW'(push_count[i])), .push_lane_pc(pc),
+        .push_lane_ctl(ctl), .push_lane_len(len), .push_lane_bits(bits),
+        .push_ready(push_ready[i]), .pop_count(CW'(pop_count[i])),
+        .out_valid(valid), .out_pc(result_pc), .out_ctl(result_ctl),
+        .out_len(result_len), .out_bits(result_bits), .purge(purge[i]),
+        .hold(hold[i]), .count(occupancy), .full(full[i])
+    );
+  end
+endmodule
 `default_nettype wire

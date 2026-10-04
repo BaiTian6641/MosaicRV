@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "iq.wakeup_insert_select",
+  "verdict": "FAIL",
+  "detail": "32344678 failed of 63981952 checks over 199999 cycles",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 63981952,
+  "failures": 32344678,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:32:15Z",
+  "first_mismatch": "",
+  "failed_checks": ["c0: the valid vector is exactly the shadow's live slots", "c0: o_count == the shadow's occupancy", "c0 lane 0: oldest-ready / held grant valid", "c0 lane 0: identity", "c0 lane 0: meta pc", "c0 lane 0: meta alu_op", "c0 lane 0: meta mem_signed", "c0 lane 0: meta is_fence_i", "c0 lane 0: immediate", "c0 lane 0: operands", "c0 lane 0: destination version", "c0 lane 0: slot ownership", "c0 lane 0: stalled lane holds identity", "c0 lane 0: stalled payload remains stable", "c0 lane 0: stalled destination stable", "c0 lane 0: stalled meta pc", "c0 lane 0: stalled meta alu_op", "c0 lane 0: stalled meta mem_signed", "c0 lane 0: stalled meta is_fence_i", "c0: o_grant_total", "c0 slot 1: valid bit", "c0 slot 1: age", "c0 slot 1: held ownership bit", "c1: the valid vector is exactly the shadow's live slots", "c1: o_count == the shadow's occupancy", "c1 lane 0: oldest-ready / held grant valid", "c1 lane 0: identity", "c1 lane 0: meta pc", "c1 lane 0: meta alu_op", "c1 lane 0: meta mem_signed", "c1 lane 0: meta is_fence_i", "c1 lane 0: immediate"]
+}

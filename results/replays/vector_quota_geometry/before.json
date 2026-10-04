@@ -1,0 +1,31 @@
+{
+  "case": "vec.integrated",
+  "variant": "axis_p2_vec1_l1",
+  "result": {
+    "schema_version": 1,
+    "case": "vec.integrated",
+    "verdict": "FAIL",
+    "detail": "checks=130 phases=8 seed=1 vec_cycles=242 scalar_cycles=111 lane8_quota=1 lane8_elems=32 lane4_quota=1 lane4_elems=32 lane4_high_elems=0 resize_quota=1 resizes=0 acks=0",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 131,
+    "failures": 8,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-04T06:00:16Z",
+    "first_mismatch": "",
+    "failed_checks": [
+      "lane-8: the committed quota is 8, got 1",
+      "lane-8: an eight-element workload used all eight lanes",
+      "lane-two-4: the committed quota is 4, got 1",
+      "lane-two-4: every resize was acknowledged (publish=0 ack_req=0 ack=0 abort=0)",
+      "lane-two-4: a four-lane share used lanes 0..3 and no lane above it",
+      "lane-resize: two quota changes were committed, got 0",
+      "lane-resize: every resize was acknowledged (publish=0 ack_req=0 ack=0 abort=0 mid_macro_publish=0 mid_macro_request=0)",
+      "lane-resize: the second change committed quota 8, got 1"
+    ]
+  },
+  "run_log": "# profile axis_p2_vec1_l1\n$ /Users/flare/MosaicRV/build/axis_p2_vec1_l1/unit/vec.integrated/vec.integrated --case vec.integrated --out /Users/flare/MosaicRV/results/unit/vec.integrated/axis_p2_vec1_l1 --seed 1 --max-cycles 4000000\nCHECK FAILED: lane-8: the committed quota is 8, got 1\nCHECK FAILED: lane-8: an eight-element workload used all eight lanes\nCHECK FAILED: lane-two-4: the committed quota is 4, got 1\nCHECK FAILED: lane-two-4: every resize was acknowledged (publish=0 ack_req=0 ack=0 abort=0)\nCHECK FAILED: lane-two-4: a four-lane share used lanes 0..3 and no lane above it\nCHECK FAILED: lane-resize: two quota changes were committed, got 0\nCHECK FAILED: lane-resize: every resize was acknowledged (publish=0 ack_req=0 ack=0 abort=0 mid_macro_publish=0 mid_macro_request=0)\nCHECK FAILED: lane-resize: the second change committed quota 8, got 1\nRESULT FAIL vec.integrated checks=130 phases=8 seed=1 vec_cycles=242 scalar_cycles=111 lane8_quota=1 lane8_elems=32 lane4_quota=1 lane4_elems=32 lane4_high_elems=0 resize_quota=1 resizes=0 acks=0\n",
+  "defect": "The fixture requested/pinned physical quotas8/4 on a generated one-slot machine; architecture byte checks passed. Incidental default/all-lanes-nonempty pins removed; actual legal quota transitions and byte/state invariance retained."
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "vec.integrated",
+  "verdict": "PASS",
+  "detail": "checks=127 phases=8 seed=1 vec_cycles=203 scalar_cycles=111 full_quota=6 full_elems=32 reduced_quota=3 reduced_elems=32 inactive_elems=0 resize_quota=6 resizes=2 acks=2",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 128,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T17:29:30Z",
+  "first_mismatch": ""
+}

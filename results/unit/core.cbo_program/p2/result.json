@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "core.cbo_program",
+  "verdict": "PASS",
+  "detail": "all CBO scenarios exercised",
+  "seed": 1,
+  "max_cycles": 2000000,
+  "checks": 4242,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T01:22:50Z",
+  "first_mismatch": ""
+}

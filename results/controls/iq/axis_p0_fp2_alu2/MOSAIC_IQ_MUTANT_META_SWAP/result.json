@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "iq.wakeup_insert_select",
+  "verdict": "FAIL",
+  "detail": "3967678 failed of 65463962 checks over 199999 cycles",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 65463962,
+  "failures": 3967678,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T02:32:47Z",
+  "first_mismatch": "",
+  "failed_checks": ["c0 slot 0: meta class", "c0 slot 0: meta pc", "c0 slot 0: meta alu_op", "c0 slot 0: meta mem_signed", "c0 slot 0: meta is_fence_i", "c1 slot 0: meta class", "c1 slot 0: meta pc", "c1 slot 0: meta alu_op", "c1 slot 0: meta mem_signed", "c1 slot 0: meta is_fence_i", "c0 slot 0: meta class", "c0 slot 0: meta pc", "c0 slot 1: meta class", "c0 slot 1: meta pc", "c1 slot 0: meta class", "c1 slot 0: meta pc", "c1 slot 1: meta class", "c1 slot 1: meta pc", "c0 slot 0: meta class", "c0 slot 0: meta pc", "c0 slot 1: meta class", "c0 slot 1: meta pc", "c0 slot 2: meta class", "c0 slot 2: meta pc", "c0 slot 2: meta alu_op", "c0 slot 2: meta mem_signed", "c0 slot 2: meta is_fence_i", "c1 slot 0: meta class", "c1 slot 0: meta pc", "c1 slot 1: meta class", "c1 slot 1: meta pc", "c1 slot 2: meta class"]
+}

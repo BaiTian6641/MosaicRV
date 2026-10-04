@@ -402,10 +402,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 }
 inline uint64_t PayloadLane(uint64_t value, uint32_t /*lane*/) { return value; }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 uint64_t SignExtend(uint64_t raw, unsigned bytes) {
   const int shift = 64 - static_cast<int>(8 * bytes);
@@ -988,18 +984,18 @@ class Harness {
       Retire r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
-      r.seq = static_cast<uint32_t>(PackedLane(dut_->ev_seq_o, lane, g_.seq_w));
+      r.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      r.seq = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w));
       r.rob_id = (g_.ret_id_w > 0 && g_.ret_id_w <= 64)
-                     ? PackedLane(dut_->ev_id_o, lane, g_.ret_id_w)
+                     ? mosaic::PackedField(dut_->ev_id_o, lane, g_.ret_id_w)
                      : 0;
-      r.insn_bits = static_cast<uint32_t>(PackedLane(dut_->ev_insn_o, lane, 32));
-      r.insn_len = static_cast<unsigned>(PackedLane(dut_->ev_len_o, lane, 3));
-      r.reg_we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
-      r.is_store = PackedLane(dut_->ev_store_o, lane, 1) != 0;
+      r.insn_bits = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_insn_o, lane, 32));
+      r.insn_len = static_cast<unsigned>(mosaic::PackedField(dut_->ev_len_o, lane, 3));
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+      r.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
       r.store_addr = PayloadLane(dut_->ev_store_addr_o, lane);
       r.store_data = PayloadLane(dut_->ev_store_data_o, lane);
-      r.store_size = static_cast<unsigned>(PackedLane(dut_->ev_store_size_o, lane, 3));
+      r.store_size = static_cast<unsigned>(mosaic::PackedField(dut_->ev_store_size_o, lane, 3));
 
       const RefInsn* expected = nullptr;
       if (expected_ != nullptr && retires_.size() < expected_->size()) {
@@ -1805,9 +1801,6 @@ int main(int argc, char** argv) {
                            U64(geometry.reset_vector));
     }
     if (geometry.xlen != 64) Fail("geometry", "the profile is not 64-bit");
-    reporter.Check(dut.o_geom_retire_width_o >= 2,
-                   "the profile retires at least two lanes, so a store and a load can "
-                   "retire together");
     reporter.Check(dut.o_geom_uop_id_w_o > 0,
                    "the profile has a memory-transaction identity");
 

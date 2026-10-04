@@ -1,0 +1,70 @@
+{
+  "case": "fp.engine_arbitration",
+  "variant": "axis_p0_fp2_alu2",
+  "shipping_sha256": "6d3de7d4a0c069bb6cc0bbd715f88365d5abc92e1d0c9aae4190defb3d4be08e",
+  "shipping_result": {
+    "schema_version": 1,
+    "case": "fp.engine_arbitration",
+    "verdict": "PASS",
+    "detail": "engines=2 overlap, arbitration, backpressure, flush",
+    "seed": 1,
+    "max_cycles": 10000,
+    "checks": 66,
+    "failures": 0,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-03T23:14:29Z",
+    "first_mismatch": ""
+  },
+  "controls": [
+    {
+      "define": "MOSAIC_CORE_MUTANT_FP_EXTRA_ENGINE_DISABLED",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_fp_unit_tb -Mdir /Users/flare/MosaicRV/build/axis_p0_fp2_alu2/fp_controls/fp.engine_arbitration/MOSAIC_CORE_MUTANT_FP_EXTRA_ENGINE_DISABLED/obj_dir -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/sim -DMOSAIC_CORE_MUTANT_FP_EXTRA_ENGINE_DISABLED -o /Users/flare/MosaicRV/build/axis_p0_fp2_alu2/fp_controls/fp.engine_arbitration/MOSAIC_CORE_MUTANT_FP_EXTRA_ENGINE_DISABLED/fp.engine_arbitration /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_fpu.sv /Users/flare/MosaicRV/rtl/core/mosaic_fp_unit.sv /Users/flare/MosaicRV/sim/tb/mosaic_fp_unit_tb.sv /Users/flare/MosaicRV/sim/unit/tb_fp_unit.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "sha256": "5f6515ea46a73d4bf6e2aafc2d67939f96149ecff8995a54b0e65ec776845bd8",
+      "observed_exit": 1,
+      "result": {
+        "schema_version": 1,
+        "case": "fp.engine_arbitration",
+        "verdict": "FAIL",
+        "detail": "overlap: a second independent operation is accepted while division executes",
+        "seed": 1,
+        "max_cycles": 10000,
+        "checks": 2,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-03T23:14:33Z",
+        "first_mismatch": "overlap: a second independent operation is accepted while division executes: expected FP engine ownership contract, got contract violated",
+        "failed_checks": [
+          "overlap: a second independent operation is accepted while division executes"
+        ]
+      }
+    },
+    {
+      "define": "MOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_fp_unit_tb -Mdir /Users/flare/MosaicRV/build/axis_p0_fp2_alu2/fp_controls/fp.engine_arbitration/MOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY/obj_dir -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/axis_p0_fp2_alu2/sim -DMOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY -o /Users/flare/MosaicRV/build/axis_p0_fp2_alu2/fp_controls/fp.engine_arbitration/MOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY/fp.engine_arbitration /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_fpu.sv /Users/flare/MosaicRV/rtl/core/mosaic_fp_unit.sv /Users/flare/MosaicRV/sim/tb/mosaic_fp_unit_tb.sv /Users/flare/MosaicRV/sim/unit/tb_fp_unit.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "sha256": "1a053bcc0129846a6ad41a7125498b3977e2cdb0df60f9ee2cbec7f1b2f1662c",
+      "observed_exit": 1,
+      "result": {
+        "schema_version": 1,
+        "case": "fp.engine_arbitration",
+        "verdict": "FAIL",
+        "detail": "out-of-order fast operation: completion preserves hart, ROB/uop and PRF generations",
+        "seed": 1,
+        "max_cycles": 10000,
+        "checks": 3,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-03T23:14:36Z",
+        "first_mismatch": "out-of-order fast operation: completion preserves hart, ROB/uop and PRF generations: expected FP engine ownership contract, got contract violated",
+        "failed_checks": [
+          "out-of-order fast operation: completion preserves hart, ROB/uop and PRF generations"
+        ]
+      }
+    }
+  ]
+}

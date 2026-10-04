@@ -446,7 +446,7 @@ class Harness {
     const uint32_t got_mask = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((got_mask & (1u << lane)) == 0) continue;
-      if (PackedLane(dut_->ev_trap_o, lane, 1) != 0) continue;   // lane-0 trap event
+      if (mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0) continue;   // lane-0 trap event
       retires_++;
     }
     ProgressCheck();
@@ -473,10 +473,6 @@ class Harness {
     }
   }
 
-  static uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-    const uint64_t m = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-    return (packed >> (lane * width)) & m;
-  }
 
  public:
   void Configure(const Geometry& g) { g_ = g; }

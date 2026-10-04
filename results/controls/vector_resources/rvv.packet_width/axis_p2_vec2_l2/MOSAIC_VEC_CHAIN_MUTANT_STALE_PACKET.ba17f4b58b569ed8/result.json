@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "rvv.packet_width",
+  "verdict": "FAIL",
+  "detail": "concurrent-producer-byte-oracle P=4",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 29,
+  "failures": 3,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T05:20:05Z",
+  "first_mismatch": "",
+  "failed_checks": ["current-generation-forwarded-byte: architectural-byte producer[3] expected=0x78 actual=0xba", "stale-first: valid later slot is not hidden by stale index", "refused-packets-preserve-byte: architectural-byte producer[3] expected=0x78 actual=0xba"]
+}

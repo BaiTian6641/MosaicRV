@@ -355,10 +355,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
   return static_cast<uint64_t>(wide[lane * 2]) |
          (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
 }
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  if (width >= 64) return packed;
-  return (packed >> (lane * width)) & ((1ull << width) - 1ull);
-}
 
 // The instruction port: a word fetch and a line-refill beat both ask for the
 // bytes at the address and expect them lane 0 upward (the cache path's bridge
@@ -578,19 +574,17 @@ class Machine {
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((mask & (1u << lane)) == 0) continue;
       Retire e;
-      e.seq = PackedLane(static_cast<uint64_t>(dut_->ev_seq_o), lane, g_.seq_w);
+      e.seq = mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w);
       e.pc = PayloadLane(dut_->ev_pc_o, lane);
-      e.len = static_cast<uint32_t>(PackedLane(static_cast<uint64_t>(dut_->ev_len_o),
-                                               lane, 3));
-      e.has_rd = PackedLane(static_cast<uint64_t>(dut_->ev_reg_we_o), lane, 1) != 0;
-      e.rd = static_cast<uint32_t>(PackedLane(static_cast<uint64_t>(dut_->ev_rd_o),
-                                              lane, 5));
+      e.len = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_len_o, lane, 3));
+      e.has_rd = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+      e.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
       e.value = PayloadLane(dut_->ev_value_o, lane);
-      e.is_trap = PackedLane(static_cast<uint64_t>(dut_->ev_trap_o), lane, 1) != 0;
-      e.is_store = PackedLane(static_cast<uint64_t>(dut_->ev_store_o), lane, 1) != 0;
+      e.is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
+      e.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
       e.store_addr = PayloadLane(dut_->ev_store_addr_o, lane);
       e.store_size = static_cast<unsigned>(
-          PackedLane(static_cast<uint64_t>(dut_->ev_store_size_o), lane, 3));
+          mosaic::PackedField(dut_->ev_store_size_o, lane, 3));
       if (e.is_trap) {
         // A trapping lane publishes the exception payload; the trap pulse
         // carries the same cause and tval, and the case checks both.

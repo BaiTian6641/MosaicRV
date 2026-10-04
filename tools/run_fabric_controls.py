@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Negative controls for CASE=fabric.integrated (work package I-090).
+"""Negative controls for CASE=fabric.integrated (I-029 integration evidence).
 
 The case claims three things: the fixed and dynamic configurations of one core
 retire the same architecture; the dynamic configuration demonstrably does

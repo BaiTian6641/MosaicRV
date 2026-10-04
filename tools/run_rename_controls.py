@@ -120,6 +120,18 @@ MUTANTS = [
         "an allocation in the checkpoint cycle is not journalled (I-013 control)",
         "random",
     ),
+    (
+        "MOSAIC_RENAME_MUTANT_GROUP2_ONLY",
+        "rename.width_lanes",
+        "allocation lanes 2/3 are dropped despite the real N-lane request",
+        "width 3: whole N-lane bundle accepted",
+    ),
+    (
+        "MOSAIC_RENAME_MUTANT_NO_BYPASS_LANE3",
+        "rename.width_lanes",
+        "lane 3 reads the old map instead of its youngest older producer",
+        "width 4: RAW youngest older writer",
+    ),
 ]
 
 

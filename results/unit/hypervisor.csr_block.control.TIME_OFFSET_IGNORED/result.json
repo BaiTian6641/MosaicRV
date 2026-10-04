@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.csr_block",
+  "verdict": "FAIL",
+  "detail": "contract violated: time-offset: VS time offset: got 0x0 expected 0x8123456789abcdef",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 1,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T04:01:37Z",
+  "first_mismatch": "time-offset: VS time offset: got 0x0 expected 0x8123456789abcdef: expected contract holds, got contract violated",
+  "failed_checks": ["no contract violation in any phase"]
+}

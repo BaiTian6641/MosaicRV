@@ -206,8 +206,8 @@
     "I-050"
    ],
    "verify_tasks": [
-    "V-060",
-    "V-061"
+    "V-050",
+    "V-051"
    ],
    "spec_clause": "Single-precision floating point, ISA manual v20260120",
    "isa_string_token": "f"
@@ -221,8 +221,8 @@
     "I-050"
    ],
    "verify_tasks": [
-    "V-060",
-    "V-061"
+    "V-050",
+    "V-051"
    ],
    "spec_clause": "Double-precision floating point, ISA manual v20260120",
    "isa_string_token": "d"
@@ -232,6 +232,8 @@
    "min_profile": "p2",
    "kind": "isa",
    "impl_tasks": [
+    "I-049",
+    "I-050",
     "I-051",
     "I-052",
     "I-053",
@@ -243,9 +245,17 @@
     "I-059"
    ],
    "verify_tasks": [
-    "V-062",
-    "V-063",
-    "V-064"
+    "V-050",
+    "V-051",
+    "V-052",
+    "V-053",
+    "V-054",
+    "V-055",
+    "V-056",
+    "V-057",
+    "V-058",
+    "V-059",
+    "V-060"
    ],
    "spec_clause": "Vector extension 1.0, VLEN>=128, ISA manual v20260120",
    "isa_string_token": "v"
@@ -255,11 +265,31 @@
    "min_profile": "p2",
    "kind": "isa",
    "impl_tasks": [
+    "I-049",
+    "I-050",
+    "I-051",
+    "I-052",
+    "I-053",
     "I-054",
-    "I-055"
+    "I-055",
+    "I-056",
+    "I-057",
+    "I-058",
+    "I-059",
+    "I-082"
    ],
    "verify_tasks": [
-    "V-062"
+    "V-050",
+    "V-051",
+    "V-052",
+    "V-053",
+    "V-054",
+    "V-055",
+    "V-056",
+    "V-057",
+    "V-058",
+    "V-059",
+    "V-060"
    ],
    "spec_clause": "Embedded vector profile implied by V with ELEN=64; advertised only with V",
    "isa_string_token": null

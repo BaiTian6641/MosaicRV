@@ -113,14 +113,11 @@
 // whose leading one sits at bit 63, so a subnormal *operand* is an ordinary
 // small value to every arithmetic path. A subnormal *result* falls out of the
 // same rounding step, which rounds at the subnormal precision and sets UF when
-// -- and only when -- the exact result is tiny and inexact. Tininess is
-// detected *before* rounding: the exact result is tiny when its own exponent is
-// below the minimum normal exponent, even if the rounded result reaches the
-// smallest normal. IEEE 754-2019 makes the choice of detection an
-// implementation decision and requires only consistency; this unit matches the
-// host FPU the case is measured against, which was checked on exactly that
-// boundary vector (the report's oracle section). An exact subnormal result
-// still carries no UF, because UF requires inexactness as well as tininess.
+// -- and only when -- the rounded result is tiny and the operation is inexact.
+// RISC-V F mandates tininess detection after rounding: an inexact value that
+// rounds up to the smallest normal raises NX without UF. The host FPU's
+// detection policy is not an architectural oracle for this boundary.
+// An exact subnormal result still carries no UF: underflow also needs inexactness.
 //
 // ---------------------------------------------------- the fflags contract
 //
@@ -557,15 +554,12 @@ module mosaic_fpu (
       end else begin
         r.of = 1'b0;
         r.nx = MutDropNx ? 1'b0 : inexact;
-        // Tininess is detected BEFORE rounding: the exact result is tiny when
-        // its own exponent is below the minimum normal exponent, whether or not
-        // the rounded result climbs back up to the smallest normal. IEEE
-        // 754-2019 leaves the choice of detection to the implementation and
-        // requires only that it be consistent; this unit matches the host FPU
-        // the case is measured against, which signals underflow for the exact
-        // midpoint below the smallest normal even though that midpoint rounds up
-        // to it (see the subnormal phase of the driver).
+        // RISC-V F requires tininess after rounding, not the host's policy.
+`ifdef MOSAIC_FPU_MUTANT_TININESS_BEFORE
         r.uf = (exp_s < emin_s) & inexact;
+`else
+        r.uf = (exp_field_s == 16'sd0) & inexact;
+`endif
         if (MutFlushSub && (exp_field_s == 16'sd0) && inexact) begin
           r.bits = fp_zero_bits(sign, fmt);
         end else if (fmt) begin
@@ -1465,7 +1459,11 @@ module mosaic_fpu (
       end else begin
         r.of = 1'b0;
         r.nx = MutDropNx ? 1'b0 : inexact;
+`ifdef MOSAIC_FPU_MUTANT_TININESS_BEFORE
         r.uf = (exp_s < emin_s) & inexact;
+`else
+        r.uf = (exp_field_s == 16'sd0) & inexact;
+`endif
         if (MutFlushSub && (exp_field_s == 16'sd0) && inexact) begin
           r.bits = fp_zero_h(sign);
         end else begin

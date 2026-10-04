@@ -2,7 +2,7 @@
   "schema_version": 1,
   "case": "hypervisor.csr_block",
   "verdict": "PASS",
-  "detail": "H mode and trap block holds: the virtualization mode V with SRET/MRET entry and exit, the V=1 CSR substitution, the virtual-instruction exception, trap delivery to VS/HS/M with hedeleg/hideleg, Shvstvala (vstval on a VS trap), Shtvala (htval on an HS guest-page fault), Shvsatpa/Shgatpa mode parity, Ssstateen, Shcounterenw and Shvstvecd, 487 cycles, every access, WARL and trap rule checked",
+  "detail": "H mode and trap block holds: the virtualization mode V with SRET/MRET entry and exit, the V=1 CSR substitution, the virtual-instruction exception, trap delivery to VS/HS/M with hedeleg/hideleg, Shvstvala (vstval on a VS trap), Shtvala (htval on an HS guest-page fault), Shvsatpa/Shgatpa mode parity, Ssstateen, Shcounterenw, Shvstvecd and H-coupled Sstc CSR timers (not core IRQ acceptance), 1812 cycles, every access, WARL and trap rule checked",
   "seed": 1,
   "max_cycles": 200000,
   "checks": 1,
@@ -10,6 +10,6 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T16:26:18Z",
+  "timestamp": "2026-10-04T04:01:10Z",
   "first_mismatch": ""
 }

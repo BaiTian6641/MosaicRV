@@ -452,6 +452,8 @@ def geometry_namespace(profile: str) -> Namespace:
         "max_uops_per_macro": geometry["rob"]["max_uops_per_macro"],
         "int_prf_entries": geometry["int_prf"]["entries"],
         "rename_width": geometry["rename"]["dispatch_width"],
+        "retire_width": geometry["rob"].get(
+            "commit_width", geometry["rename"]["dispatch_width"]),
         "fetch_outstanding": geometry["frontend"]["fetch_outstanding"],
         "iq_entries_per_cluster": geometry["fabric"]["iq_entries_per_cluster"],
         "result_fifo_per_cluster": geometry["fabric"]["result_fifo_per_cluster"],

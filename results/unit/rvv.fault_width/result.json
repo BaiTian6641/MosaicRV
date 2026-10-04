@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "rvv.fault_width",
+  "verdict": "PASS",
+  "detail": "minimum-fault-state-oracle F=4",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 25,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T17:32:26Z",
+  "first_mismatch": ""
+}

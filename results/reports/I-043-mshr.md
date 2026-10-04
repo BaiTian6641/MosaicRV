@@ -289,3 +289,15 @@ verilator --lint-only -Wall -Wno-DECLFILENAME --top-module mosaic_mshr \
   -Ibuild/p0/rtl -Irtl/core -Irtl/common rtl/core/mosaic_mshr.sv   # clean
 python3 tools/check_records.py                              # green
 ```
+
+## 2026-10-04 — tagged D-cache CPU correlation
+
+The cache CPU path now carries request id/epoch through hits and every
+miss/coalesced/fault waiter. A younger hit may complete ahead of an older miss
+without applying its data to the older consumer. Killed ownership drains the
+actual old response before reuse; side-effect classes remain serialized.
+Parent p1 `cache.tagged_ownership` PASS935checks and all five actual ownership/
+serialization controls differ/exit1/named. Existing MSHR/refill/coalescer
+consumers PASS. Scope and retained evidence are in
+[tagged ownership acceptance](I-043-tagged-ownership.md); this is not completed
+physical LSU-count scaling or an ISA/performance advertisement.

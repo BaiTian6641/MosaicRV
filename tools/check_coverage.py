@@ -93,6 +93,8 @@ def main() -> int:
         ladder = json.load(handle)
 
     problems = []
+    for task in sorted(delivered - defined):
+        problems.append("status delivered_tasks cites undefined task %s" % task)
     rows = []
     for capability in ladder["capabilities"]:
         name = capability["name"]

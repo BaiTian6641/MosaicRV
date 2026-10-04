@@ -1,0 +1,101 @@
+{
+ "scope": "canonical record namespace rejection",
+ "results": [
+  {
+   "scenario": "shipping",
+   "checker": "records",
+   "exit": 0,
+   "expected_exit": 0,
+   "input_hashes": [
+    "8545af0b402da7cb270dee0dcd6b29c99256c7495005aceb06d6e77fcf920912",
+    "2014bfbae1534dc8d3fb33a44325d3228457b20d600be388096c6eec645c5c96"
+   ],
+   "first_failure": "shipping input accepted",
+   "verdict": "PASS"
+  },
+  {
+   "scenario": "shipping",
+   "checker": "coverage",
+   "exit": 0,
+   "expected_exit": 0,
+   "input_hashes": [
+    "8545af0b402da7cb270dee0dcd6b29c99256c7495005aceb06d6e77fcf920912",
+    "2014bfbae1534dc8d3fb33a44325d3228457b20d600be388096c6eec645c5c96"
+   ],
+   "first_failure": "shipping input accepted",
+   "verdict": "PASS"
+  },
+  {
+   "scenario": "registry_alias",
+   "checker": "records",
+   "exit": 1,
+   "expected_exit": 1,
+   "input_hashes": [
+    "f82a8a12f5af5c3554a600c85f8f6fd8efcc32fc0226bd6df2f53071669bf157",
+    "2014bfbae1534dc8d3fb33a44325d3228457b20d600be388096c6eec645c5c96"
+   ],
+   "first_failure": "registry: case alu.boundaries cites undefined task 'I-059a'",
+   "verdict": "PASS"
+  },
+  {
+   "scenario": "delivered_unknown",
+   "checker": "records",
+   "exit": 1,
+   "expected_exit": 1,
+   "input_hashes": [
+    "8545af0b402da7cb270dee0dcd6b29c99256c7495005aceb06d6e77fcf920912",
+    "760b02722743901079f3c5158f51e1ffbe965e624a0409e09523218133b4839d"
+   ],
+   "first_failure": "status: delivered_tasks cites undefined task 'I-999'",
+   "verdict": "PASS"
+  },
+  {
+   "scenario": "delivered_unknown",
+   "checker": "coverage",
+   "exit": 1,
+   "expected_exit": 1,
+   "input_hashes": [
+    "8545af0b402da7cb270dee0dcd6b29c99256c7495005aceb06d6e77fcf920912",
+    "760b02722743901079f3c5158f51e1ffbe965e624a0409e09523218133b4839d"
+   ],
+   "first_failure": "ERROR status delivered_tasks cites undefined task I-999",
+   "verdict": "PASS"
+  },
+  {
+   "scenario": "evidence_unknown",
+   "checker": "records",
+   "exit": 1,
+   "expected_exit": 1,
+   "input_hashes": [
+    "8545af0b402da7cb270dee0dcd6b29c99256c7495005aceb06d6e77fcf920912",
+    "0f29483aacf1533356d977bed880d91b608a5636af920a99bc75984f83782746"
+   ],
+   "first_failure": "status: evidence cites undefined task 'I-999'",
+   "verdict": "PASS"
+  },
+  {
+   "scenario": "blocked_unknown",
+   "checker": "records",
+   "exit": 1,
+   "expected_exit": 1,
+   "input_hashes": [
+    "8545af0b402da7cb270dee0dcd6b29c99256c7495005aceb06d6e77fcf920912",
+    "822f91214931c3f8bc9d400ed5232c80b5de817276c3aa2b7c42289636f3d2f7"
+   ],
+   "first_failure": "status: blocked_tasks cites undefined task 'I-999'",
+   "verdict": "PASS"
+  },
+  {
+   "scenario": "resolved_unknown",
+   "checker": "records",
+   "exit": 1,
+   "expected_exit": 1,
+   "input_hashes": [
+    "8545af0b402da7cb270dee0dcd6b29c99256c7495005aceb06d6e77fcf920912",
+    "2cd0b745e00665ea4e662ac94873c2a4ba9324c9e32ba259fd58d842340e0af4"
+   ],
+   "first_failure": "status: resolved_blocks cites undefined task 'I-999'",
+   "verdict": "PASS"
+  }
+ ]
+}

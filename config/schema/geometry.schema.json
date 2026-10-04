@@ -96,19 +96,13 @@
    "properties": {
     "rename_width": {
      "type": "integer",
-     "enum": [
-      1,
-      2
-     ],
-     "description": "Allocation lanes, consumed by the RTL (docs/scalability-plan.md S-1/S-5): mosaic_rename.sv takes it as a module parameter (from MOSAIC_RENAME_WIDTH) and implements exactly that many lanes of its two-lane port set -- lane 1 is inert at width 1. Widths above 2 are refused by the RTL at elaboration and by config_check by name, because the rest of the machine is two wide: the decoded-instruction queue pops two lanes, the ROB has two allocation ports and the retire path is two wide. A geometry declaring 3+ would rename more macros than the machine can feed or retire."
+     "enum": [1, 2, 3, 4],
+     "description": "Physical rename allocation/source lanes. Clean array interfaces resolve an ordered requested group with precise intra-group mappings and rollback; supported widths 1..4 include non-power-of-two width3."
     },
     "dispatch_width": {
      "type": "integer",
-     "enum": [
-      1,
-      2
-     ],
-     "description": "Decoded lanes, consumed by the RTL: mosaic_dispatch.sv takes it as a module parameter (from MOSAIC_DISPATCH_WIDTH) and consumes exactly that many decoded lanes -- the pair decision is forced low at width 1. Widths above 2 are refused by the RTL at elaboration and by config_check by name, because the decoded-instruction queue pops two lanes and the ROB has two allocation ports."
+     "enum": [1, 2, 3, 4],
+     "description": "Decoded dispatch group width. The decoded queue and dispatcher preserve the accepted ordered prefix, retaining unallocated tails and serializing special classes; supported widths 1..4."
     }
    }
   },
@@ -132,9 +126,9 @@
     },
     "commit_width": {
      "type": "integer",
-     "minimum": 0,
-     "maximum": 256,
-     "description": "CONSUMED. tools/gen_manifest.py emits MOSAIC_RETIRE_WIDTH from this key (defaulting to rename.dispatch_width when absent), and the RTL consumes that constant: mosaic_core.sv's CORE_RET_N, mosaic_retire.sv's RET_WIDTH, mosaic_rob's slot logic and mosaic_store_queue's retire-width handling all size from it. When present it must be >= 1 and <= 2 * rob.max_uops_per_macro: a retire width of zero never retires, and one wider than twice the largest macro retires beyond anything the front end can ever present. (The earlier text saying it was 'not yet consumed as a key' was stale -- corrected 2026-10-02.)"
+     "minimum": 1,
+     "maximum": 4,
+     "description": "Independent architectural macro retirement width, emitted as MOSAIC_RETIRE_WIDTH (default dispatch width). Supports 1..4 complete ordered heads; special CSR/branch/vector/memory service remains head-only with precise preflight and interrupt boundaries."
     }
    }
   },
@@ -192,17 +186,15 @@
     },
     "alu_per_cluster": {
      "type": "integer",
-     "enum": [
-      1
-     ],
-     "description": "Integer ALUs per cluster, consumed by the RTL: mosaic_cluster.sv instantiates exactly one mosaic_alu per cluster (u_alu) and its issue queue offers one macro per cycle on a single grant port. MOSAIC_ALU_PER_CLUSTER only sizes bookkeeping -- mosaic_lease_alloc.sv and mosaic_result_fifo.sv -- so a count above 1 would size the lease allocator and the result FIFO for ALUs the cluster does not instantiate. The schema enum is exactly the implemented set; mosaic_cluster.sv refuses any other value at elaboration and config_check names it again."
+     "minimum": 1,
+     "maximum": 64,
+     "description": "Physical integer ALUs per cluster. Each owns an independent IQ grant and pending result; the cluster fairly drains completions through its existing WB port. The count must not exceed the issue-queue depth or configured result capacity."
     },
     "mul_div_units": {
      "type": "integer",
-     "enum": [
-      1
-     ],
-     "description": "Shared MUL/DIV units across the fabric, consumed by the RTL: mosaic_core.sv instantiates exactly one mosaic_muldiv (u_muldiv), reached through cluster 0's single grant port with one latched result identity. MOSAIC_MULDIV_UNITS only sizes bookkeeping -- mosaic_lease_alloc.sv and mosaic_result_fifo.sv -- so a second unit has no request source and no result path. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
+     "minimum": 1,
+     "maximum": 4,
+     "description": "Physical iterative MUL/DIV engines per core. Generated engine pool preserves independent destination ownership, fair admission/result arbitration, held WB and flush cancellation behind the existing single request/WB interface; count is bounded by ROB operation capacity."
     },
     "result_fifo_per_cluster": {
      "type": "integer",
@@ -211,17 +203,15 @@
     },
     "fp_units": {
      "type": "integer",
-     "enum": [
-      1
-     ],
-     "description": "FP units across the fabric, consumed by the RTL (docs/scalability-plan.md S-3): the generated MOSAIC_FP_UNITS is read by mosaic_core.sv, which instantiates exactly one mosaic_fp_unit and refuses any other value at elaboration. An absent key means the one unit. One is a structural limit, not a tuning choice -- every OP-FP macro is dispatched to cluster 0's single issue-queue grant port and the one FP completion shares writeback port 2 with the MUL/DIV unit, so a second unit has no request source and no result path. The schema enum is exactly the supported set; config_check names the count and the cap again."
+     "minimum": 1,
+     "maximum": 4,
+     "description": "Physical FP engines per mosaic_core instance. The generated MOSAIC_FP_UNITS instantiates independent mosaic_fpu datapaths with per-engine speculative identity, fair request/result arbitration and backpressure. Count must not exceed ROB entries. An absent key means one; multiple hart/core instances each have this private pool, not one aggregate shared-chip pool."
     },
     "vec_units": {
      "type": "integer",
-     "enum": [
-      1
-     ],
-     "description": "Vector engines across the fabric, consumed by the RTL (docs/scalability-plan.md S-3): the generated MOSAIC_VEC_UNITS is read by mosaic_core.sv, which instantiates exactly one vector engine and refuses any other value at elaboration. An absent key means the one engine. One is a structural limit: the engine resolves the one macro at the ROB head and owns one descriptor, one integer lane, one packetizer and a register file with a single read slot and a single write port, and mosaic_lane_broker treats lanes as an attribution rather than parallel datapaths. The schema enum is exactly the supported set; config_check names the count and the cap again."
+     "minimum": 1,
+     "maximum": 4,
+     "description": "Independent vector executor units sharing one architectural VRF and descriptor. Each unit has vector.lanes physical lanes; the product is bounded to eight supported slots."
     },
     "remote_link_latency": {
      "type": "integer",
@@ -242,10 +232,9 @@
    "properties": {
     "units": {
      "type": "integer",
-     "enum": [
-      1
-     ],
-     "description": "Load/store units, consumed by the RTL: mosaic_core.sv instantiates exactly one memory endpoint (mosaic_lsu_endpoint u_lsu) with one load queue and one store queue behind it. MOSAIC_LSU_UNITS only sizes mosaic_result_fifo's producer count (mosaic_result_fifo.sv), so a second unit would be scheduled against hardware that does not exist. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
+     "minimum": 1,
+     "maximum": 2,
+     "description": "Real independently occupied LSU endpoint pipes sharing tagged cache ownership, a central reservation and ordered store drain."
     },
     "lq_entries": {
      "type": "integer",
@@ -319,6 +308,12 @@
     "max_eu64_per_group"
    ],
    "properties": {
+    "lanes": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 8,
+     "description": "Physical lanes per vector executor unit. Architectural VLEN is independent; fabric.vec_units times lanes must not exceed eight."
+    },
     "vlen": {
      "type": "integer",
      "minimum": 128

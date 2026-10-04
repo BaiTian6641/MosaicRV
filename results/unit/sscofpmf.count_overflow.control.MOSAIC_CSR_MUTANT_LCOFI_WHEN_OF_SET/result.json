@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T12:45:03Z",
+  "timestamp": "2026-10-03T20:17:20Z",
   "first_mismatch": "cof-overflow: an overflow while OF is already set raises no new request: the request is generated only when OF was previously zero: mip after the second overflow = 0x0000000000002000 (LCOFIP must stay clear; OF is still set): expected the contract holds, got contract violated",
   "failed_checks": ["cof-overflow: an overflow while OF is already set raises no new request: the request is generated only when OF was previously zero -- mip after the second overflow = 0x0000000000002000 (LCOFIP must stay clear; OF is still set)", "no contract violation"]
 }

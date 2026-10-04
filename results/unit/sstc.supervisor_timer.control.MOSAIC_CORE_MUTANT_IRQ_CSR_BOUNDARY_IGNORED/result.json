@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
   "case": "sstc.supervisor_timer",
-  "verdict": "PASS",
-  "detail": "checks=57 seed=1",
+  "verdict": "FAIL",
+  "detail": "contract violated: sstc-take-m: the interrupt's mepc names the instruction after the stimecmp write: the interrupt is taken at that boundary, not one instruction later: epc=0x00000000800000dc expected 0x00000000800000d8 (arming write at 0x00000000800000d4)",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 58,
-  "failures": 0,
+  "checks": 18,
+  "failures": 2,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T12:39:13Z",
-  "first_mismatch": ""
+  "timestamp": "2026-10-03T20:18:55Z",
+  "first_mismatch": "sstc-take-m: the interrupt's mepc names the instruction after the stimecmp write: the interrupt is taken at that boundary, not one instruction later: epc=0x00000000800000dc expected 0x00000000800000d8 (arming write at 0x00000000800000d4): expected the contract holds, got contract violated",
+  "failed_checks": ["sstc-take-m: the interrupt's mepc names the instruction after the stimecmp write: the interrupt is taken at that boundary, not one instruction later -- epc=0x00000000800000dc expected 0x00000000800000d8 (arming write at 0x00000000800000d4)", "no contract violation"]
 }

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.interrupt_virtualisation",
+  "verdict": "FAIL",
+  "detail": "a VS-level interrupt is never offered in M-mode: irq_valid was high in M-mode",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 112,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T04:01:25Z",
+  "first_mismatch": "",
+  "failed_checks": ["a VS-level interrupt is never offered in M-mode", "soak: the decision matches the reference"]
+}

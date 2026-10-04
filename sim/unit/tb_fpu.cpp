@@ -74,6 +74,7 @@
 #include <string>
 #include <vector>
 
+#include "fp_ref.h"
 #include "sim_common.h"
 #include "Vmosaic_fpu_tb.h"
 
@@ -929,7 +930,7 @@ Expect ExpectArith(uint8_t op, bool fmt, uint64_t a, uint64_t b, uint8_t rm) {
   const HostResult h = HostArith(HostOp(op), fmt, a, b, rm);
   Expect e;
   e.bits = h.is_nan ? CanonNaN(fmt) : h.bits;
-  e.flags = h.flags;
+  e.flags = mosaic_ref::AfterRoundingFlags(h.flags, e.bits, fmt);
   return e;
 }
 
@@ -986,7 +987,8 @@ Expect OracleFor(uint8_t op, bool fmt, uint8_t rm, bool iw, bool is, uint64_t a,
         volatile float f = static_cast<float>(d);
         e.bits = F32Bits(f);
       }
-      e.flags = MapFlags(fetestexcept(FE_ALL_EXCEPT));
+      e.flags = mosaic_ref::AfterRoundingFlags(
+          MapFlags(fetestexcept(FE_ALL_EXCEPT)), e.bits, op == FP_CVT_FS);
       fesetround(FE_TONEAREST);
       return e;
     }
@@ -1208,6 +1210,36 @@ void PhaseFlagsAndSubnormal(Harness* h, Dut* d, mosaic::Reporter* rep) {
       const std::string name = std::string(v.name) + "." + RmName(rm);
       const Issued got = d->Issue(name, v.op, v.fmt, rm, false, false, v.a, v.b);
       d->Check(name, got, e);
+    }
+  }
+}
+
+// Exact products at the midpoint below min-normal. No host underflow flag is
+// used: the IEEE/RISC-V rounding rules determine both bits and UF/NX directly.
+void PhaseTininessAfterRounding(Harness* h, Dut* d, mosaic::Reporter* rep) {
+  (void)rep;
+  const uint8_t modes[] = {RM_RNE, RM_RTZ, RM_RDN, RM_RUP, RM_RMM};
+  for (bool fmt : {false, true}) {
+    const uint64_t min_normal = fmt ? 0x00800000ull : 0x0010000000000000ull;
+    const uint64_t below_one = fmt ? 0x3F7FFFFFull : 0x3FEFFFFFFFFFFFFFull;
+    const uint64_t sign_bit = fmt ? 0x80000000ull : 0x8000000000000000ull;
+    for (bool negative : {false, true}) {
+      for (uint8_t rm : modes) {
+        const bool normal = rm == RM_RNE || rm == RM_RMM ||
+                            (negative ? rm == RM_RDN : rm == RM_RUP);
+        Expect e;
+        e.bits = (normal ? min_normal : min_normal - 1) |
+                 (negative ? sign_bit : 0);
+        e.flags = FL_NX | (normal ? 0 : FL_UF);
+        const std::string name = std::string("tininess-after.") +
+                                 (fmt ? "s." : "d.") +
+                                 (negative ? "negative." : "positive.") + RmName(rm);
+        h->Context(name);
+        const Issued got = d->Issue(name, FP_MUL, fmt, rm, false, false,
+                                    min_normal | (negative ? sign_bit : 0),
+                                    below_one);
+        d->Check(name, got, e);
+      }
     }
   }
 }
@@ -1753,6 +1785,9 @@ int main(int argc, char** argv) {
 
     harness.Phase("subnormal-and-flags");
     PhaseFlagsAndSubnormal(&harness, &unit, &reporter);
+
+    harness.Phase("tininess-after-rounding");
+    PhaseTininessAfterRounding(&harness, &unit, &reporter);
 
     harness.Phase("nan-policy");
     PhaseNaN(&harness, &unit, &reporter);

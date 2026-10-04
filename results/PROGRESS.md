@@ -4711,3 +4711,339 @@ because both cards are undelivered, but the registry must name the right owner f
 **What remains for H is named, not implied**: *interrupt virtualisation is NOT wired* — the `hvip`/`hideleg`
 sources for VS-level interrupts. The lane said so plainly rather than letting a proven translation imply a
 complete extension.
+
+---
+
+## 2026-10-03 — project-manager architecture baseline and team ownership
+
+This is a management/architecture reconciliation, not a new RTL delivery or product claim.
+The active complete RVA23U64/RVA23S64 objective was checked and resumed unchanged.
+The 51 H-numbered physical packages remain excluded; the H ISA extension remains in scope.
+All 21 Markdown documents in `docs/` were reviewed across four subsystem scouts and the
+integration owner; omitted stage-1/stage-2 ranges were explicitly reread. Historical
+stage tables and report snapshots do not override current source or accepted evidence.
+
+### Architectural baseline
+
+Sources: `docs/architecture-review.md` §§3–9/15, `docs/core-block-diagram.md` §§2–5/8,
+`docs/configuration-plan.md` §§1–5/8/10, and `docs/scalability-plan.md` §§2–8.
+
+One precise control domain per architectural hart owns mappings, instruction order,
+traps and irreversible-effect authorization. Preserve executed → durable value →
+macro complete → retired as distinct events. Small local L-path islands serve scalar
+dependencies; capability-bound T tiles serve independent scalar, RVV and eligible cohort
+work. Fusion changes execution/transport, never macro identity or retirement count.
+Keep banked backing, bounded local schedulers and registered credit-accounted transport;
+do not introduce a global IQ/CDB or runtime-created pipeline stages.
+
+MPP/IMC/Tile-L0 and isolated shadow/DVR are gated research mechanisms, not substitutes
+for demand AGU/MMU/LSQ permission, forwarding, ordering and freshness validation.
+Start preview-only with hit-only/read-only protection checks, drop-on-pressure and
+demand/PTW reserves. Helpers cannot commit, store, raise architectural traps or alias
+architectural register/tag namespaces. RVV, independent harts, transparent cohort,
+explicit SIMT kernels and DCLS replicas retain distinct software/state contracts.
+
+### Five product destinations — sizing targets, not runnable profiles
+
+| User tier | Document destination | Resource/policy target and release boundary |
+|---|---|---|
+| Lockstep | MR-S-DCLS, later MR-S-TMR | One logical hart; 2 independently computing replicas for detect/fail-closed DCLS, 3 for protected whole-record TMR. Ordered one-wide control, 32 ROB/64 INT PRF per replica. Compare before bus acceptance/retirement/effect release. No certification, WCET or physical fault-coverage claim. |
+| Microcontroller | MR-MCU | One-wide, 16 ROB/64 INT PRF, TCM/interrupt/PMP focus; static routing and omitted costly performance blocks. The documented IMAC base explicitly omits F/D/V and is NOT RVA23U64. The goal's full-U64 MCU-family destination remains required; its mandatory resources/verification cannot be hidden inside this reduced sizing model. |
+| Edge | MR-EDGE E0 and separately validated overlays | Two-wide, 64 ROB/96 INT PRF, one two-lane T tile, Zve64x/VLEN128 candidate. Integer-vector E0 is not full V/F/D/RVA23. F/D, Linux and complete-profile overlays require their own backing, discovery and acceptance. |
+| Standard high performance | MR-B4 as first balanced target; MosaicRV-K as comparison ceiling | Four-wide, 128 ROB/192 INT PRF, 2 L islands + 2 two-lane T tiles, shared scalar-FP/vector capacity, VLEN256 and real concurrent memory service. Full-S64 overlay closes every mandatory row; Cortex-A/X/Kunminghu competitiveness remains a measured research objective. |
+| Extreme performance | MR-X | Eight-wide CPU/256 ROB plus 8 tiles × 8 physical 32-bit slices and separate 32-thread explicit-SIMT kernel semantics. Kernel ABI/runtime/reference, occupancy, divergence/barriers/fault/preemption and CPU/SIMT demand reserves are prerequisites, not already implemented GPU capabilities. CPU RVV stays fixed VLEN512, not the 2048-bit provisioned lane aggregate. |
+
+Only p0–p3 are current generator profiles. No MR-* or MosaicRV-K capability entry,
+manifest, `-march` token or performance number was added by this reconciliation.
+
+### Workstream ownership and active assignments
+
+| Owner | Owned write paths / finite job | Acceptance and dependency |
+|---|---|---|
+| InterruptVirtualisation | `mosaic_core.sv`, `mosaic_csr.sv`, `mosaic_interrupt.sv` and its interrupt driver | H virtual sources/delegation/frame/boundary behavior; shared-path owner until stable handoff. No implied whole-H acceptance. |
+| VectorHalfConversions | `mosaic_vec_fp.sv`, `sim/unit/tb_vec.cpp`, its conversion control runner | Zvfhmin f16↔f32 conversions reusing the scalar half datapath, exact rounding/flags/mask/flush tests. Core integration follows shared-path handoff; unit proof alone cannot close the mandatory row. |
+| TimerBoundaryTestbench | `tb_sstc_cofpmf.cpp` and Sstc/Sscofpmf control runners | Non-vacuous arming/overflow retirement scenarios with a completed younger competitor and precise EPC. Existing removed-predicate mutants are recorded survivors, not reclassified as successful controls. |
+| DeliveryGateReview | Independent read-only review | Canonical task ownership, capability verification dependencies and false release unlocks; recommendations must cite actual source, not stale matrix prose. |
+| Integration owner | Registry, ledger, capability claims, reports, shared-interface decisions | Review candidate changes, run clean shipping cases and biting controls independently after stable handoff, then record only observed evidence. |
+
+Subsystem reviews cover scalar/fabric/multihart, memory/vector/security, safety/platform,
+and verification/release. They are research findings, not implementation PASS records.
+Workers skip mid-flight build/lint/tests/formatters; verification is scheduled after
+stable edits. Shared ROB/rename/CSR/LSQ/interface mutations have one integration owner.
+
+### Priority and acceptance
+
+1. Repair canonical delivery/claim ownership, refresh stale matrix pointers without
+   upgrading verdicts, finish mandatory V/FP/half/DIEL/H/PMA/masking evidence.
+2. Widen queue pop → atomic rename/dispatch/ROB allocation → retirement/event/count
+   paths together. A wide decoder or lane label is not a wide backend.
+3. Resolve real lane/reference and unified memory-service/QoS prerequisites without
+   weakening V-060 or V-063. Then enable L/T, bounded fusion, preview/locality and
+   helpers through existing EF/MP/VX gates; all 18 subcards retain research status.
+4. Branch into safety/control/edge policies from the accepted common base; use MR-B4
+   fixed-mode experiments before adaptation, and require the separate kernel software
+   contract before MR-X.
+
+Every configuration axis needs schema → generated constant → RTL consumer → rejection
+control and same architectural results across legal geometries. Every accepted claim
+needs same-build specification/discovery/positive/negative evidence; a single boot or
+green bookkeeping tool is insufficient. Compare fixed/dynamic/locality/fusion/MPP at
+matched resources with adverse workloads and useful-work/traffic/tail/fairness metrics.
+Clock, area, energy, safety certification and physical release remain unmeasured here.
+
+### Findings and observed checks
+
+`I-090` is currently claimed as `fabric.integrated` in the ledger, but the canonical
+plan card is lockstep shared-domain protection (`implementation-plan.md` §I-090).
+This is a false safety-unlock risk; preserve the historical fabric evidence but do
+not treat it as safety delivery. `I-059a` is also outside the 98 canonical I IDs.
+The delivery-gate reviewer owns the independent correction assessment.
+
+The current source has a live vector-FP core instance and H CSR/two-stage/V=1 paths.
+Reports saying no vector-FP instance or empty H CSR modes are superseded. Conversely,
+missing vector sqrt/FMA/widen/move coverage still prevents a complete Zve64d/full-V
+claim. Earlier prose calling seven Sha companions “delivered” is candidate-level
+evidence, not delivered I-093/V-085 or complete H/profile acceptance.
+
+Observed in this reconciliation:
+- `python3 tools/check_coverage.py --verbose`: 239 defined packages (98 I/90 V/51 H),
+  85 ledger entries, 74 capability entries, 16 advertisable under the current gate.
+  These counts do not prove semantic task ownership; the collision above remains open.
+- `python3 tools/check_records.py`: record consistency PASS, 129 registered cases.
+- `python3 tools/check_docs.py`: PASS, 25 planning documents, 272 local links,
+  642 acyclic dependency edges; documentation/provenance scope only.
+
+No new processor simulation, lint, physical run or capability delivery is claimed
+by this management entry. Candidate integration and the full objective remain open.
+
+---
+
+## 2026-10-03 — canonical ownership repaired; numeric review rejects a shared wrong oracle
+
+The independent delivery-gate review found four real acceptance defects, not new
+processor capabilities. Corrected: F/D verification now uses V-050/V-051; V uses
+V-050–V-060 and F/D prerequisites; Zve64d requires that coverage plus I-082, not
+cache-coalescer V-062. `fabric.integrated` now belongs to canonical I-029 rather
+than safety I-090. The undefined vector-integration task alias was removed;
+`vec.integrated` is partial I-082 evidence, with I-082 still undelivered.
+The full original integration records are preserved in
+`results/reports/integration-ownership-history.json`, with historical report errata.
+
+Actual checker/control output: 83 delivered ledger entries, 130 registered cases,
+74 ladder entries and 15 advertisable capabilities. Shipping records/coverage
+commands exit 0; all six malformed-input checker runs exit 1 with named unknown
+task failures and input hashes differing from shipping. Exact registry aliases
+and unknown delivered/evidence/blocked/resolved IDs are rejected. The new runner
+is part of `make check-records`. No instruction implementation was removed and
+the final full-U64/S64 objective was not reduced.
+
+All four manifests regenerated successfully. p0 publishes
+`rv64im_zicntr_zicsr_zifencei_zihpm`; p1/p2/p3 publish
+`rv64acim_zaamo_zalrsc_zicntr_zicsr_zifencei_zihpm`. Incomplete Zve64d no longer
+appears. Those strings remain intermediate capability statements, not RVA23.
+
+`make check` reached records, record controls and 36/36 event-contract negative
+controls, then FAILED the exclusion gate because `multihart.isolation` has no
+recorded PASS. Direct inspection found both historical and p3 FAIL artifacts;
+the p3 stream ends in its trap handler before the expected cause read, with
+ten failed checks. No skip, fabricated PASS or evidence deletion was added.
+The shared core owner did not produce those artifacts in the current work.
+Fresh p3 verification must follow its stable handoff and a real diagnosis/fix.
+
+The Zvfhmin unit candidate exposed a second shared-oracle defect. Its initial
+oracle copied the FPU's documented tininess-before-rounding policy. RISC-V F 2.2
+Subnormal Arithmetic (ratified v20260120) instead requires AFTER rounding.
+Correcting the independent oracle made the candidate fail: f32 `0x387FE000`
+must round to half `0x0400` with NX only under RNE/RUP/RMM, but the shared FPU
+also raised UF. The parent corrected both common S/D and half rounders, rather
+than special-casing that input; host-based S/D references now derive UF from
+the independently rounded result under the RISC-V policy.
+
+Parent smoke runs from deleted build directories: `fp.operation_matrix` p0
+PASS (4755 accepted operations, 20004 checks, 56564 cycles), and
+`rvv.fp_half_conversions` p2 PASS (65536 half encodings, 172645 checks,
+707794 cycles). Final shared-reference regression/control runs are separately
+in flight; no whole-I-082, full-V, Zvfhmin-core or profile delivery follows from
+these unit results.
+
+The timer/overflow testbench handoff now contains deterministic twin programs
+that prove a ready younger retirement competitor. Scratch-tree results are not
+shipping evidence: the parent will run these cases and controls only after the
+virtual-interrupt owner's actual-tree handoff. Core half-conversion selector
+mapping, real H interrupt delivery, the recorded multihart failure, and the
+full mandatory/reference/lane/QoS gates remain open.
+
+## 2026-10-03 — progress check: numeric controls closed; three integration candidates returned
+
+The goal was checked and resumed unchanged. Current ledger: 83 delivered entries;
+the registry now has 131 cases, 16 pending. The last completed coverage gate reports
+74 capabilities, 15 advertisable; these counts are not full-profile compliance.
+
+The parent's final scalar controls PASS: shipping plus five distinct mutant binaries,
+each mutant exit 1 with its named mismatch. Final half controls likewise PASS:
+shipping plus six distinct mutant binaries, each exit 1 with its named failed check.
+The tininess-before mutant reproduces the original UF error in both scalar and half
+consumers. `rvv.fp_flags_reduction` also PASSes after the shared-reference update.
+Details and normative correction are appended to the I-049 report.
+
+Three owners returned stable candidates: executable S-mode page mappings for the
+two-hart fixture; preservation of non-writable H pending/enable alias bits plus
+generated H-specific mideleg masks/reset; and the core half-conversion selector
+remap with `rvv.fp_half_core`. Their handoff claims are not parent acceptance.
+The new core case remains pending and must run at p2/p3; its worker's p0 result
+does not establish the target profile. H source boundary/discovery/full-clause
+acceptance remains open even with interrupt-unit evidence.
+
+Last global `make check` is still FAILED on the recorded p3 multihart case.
+No skip or fabricated PASS was added. Next integration wave: regenerate selected
+CSR tables, independently exercise the returned core/CSR/multihart/timer candidates
+and their controls, then run the full gates. No new product/profile/performance
+or physical-safety claim is made.
+
+
+## 2026-10-03 — current stage check and independently accepted fixes
+
+Recorded ledger remains 66/98 I packages and 17/90 V packages (83 total);
+51 H-numbered physical packages are excluded, not delivered. Registry: 136
+cases, 16 pending. The last completed coverage gate has 15/74 capabilities
+advertisable. No full RVA23 or MR product-profile claim follows from these counts.
+
+The parent accepted p2/p3 core Zvfhmin conversions, p1 timer/overflow
+ready-competitor boundaries, p3 H aliases/interrupt selection, and the corrected
+p3 multihart executable mappings. The subsequent global `make check` passed;
+that is the gate before the current resource-count cutover, not its acceptance.
+
+Further direct evidence: htimedelta guest-only offsets pass modulo/wraparound
+and permission cases; both time controls bite. Nonzero-vstart slide1up,
+destination-EEW widening agnostic writes, and formerly frozen VRF grant counters
+have independently observed defects, passing fixes and different biting binaries.
+Vector executor DIEL passes p2/p3; its correct-result timing control fails 1636
+latency checks and no functional/credit/coverage checks. Full core Zvkt remains open.
+
+| Stage | Current status | Accepted progress / remaining gate |
+|---|---|---|
+| 0 Contracts/bring-up | Baseline established | Manifest, event contracts and rejection controls; complete upstream gates remain separate |
+| 1 Scalar control | Partial | Scalar/precise boundary baseline; width beyond two remains open |
+| 2 Execution fabric | Active integration | Steering/bypass baseline; real FP/ALU count cutover under parent checks |
+| 3 Memory | Partial | Memory/cache/MMU baseline, two-hart RX mappings; QoS and LSU count remain open |
+| 4 Vector/locality | Partial | Core half conversions and executor DIEL; whole V, physical lanes and reference remain open |
+| 5 Multihart/aggregation | Partial | Two-hart isolation/traps; complete cohort/pod gates remain open |
+| 6 Verification quality | Incomplete | Structural gates exist; full same-build matrix/discovery/reference remain open |
+| 7 FPGA | Excluded | Physical H-package work outside this goal |
+| 8 ASIC | Excluded | Physical sign-off outside this goal; no silicon claim |
+| 9 Lockstep safety | Not accepted | Architecture reviewed; shared-domain RTL/safety acceptance remains open |
+| 10 RVA23/security | Active | Bounded timer/H cases accepted; complete I-092..I-098 gates remain open |
+
+The new FP pool and multi-grant ALUs instantiate real datapaths. Count2 unit
+controls pass for disabled-extra-engine, result identity, collapsed ALUs and
+dropped extra results. A full-core build exposed a combinational ready/valid
+dependency; the handshake cone was split without suppression. Its fresh core
+sizing/consumer sweep is running. No new package delivery is recorded until
+the applicable runtime and global gates finish.
+
+## 2026-10-04 — real execution counts and expanded DIEL accepted
+
+Six checker-generated FP/ALU sizing variations pass all five selected consumers
+(30 passes), preserving independent core-memory reference/signatures and core
+FP values/flags. FP engines are real 1/2/3/4 pools; ALUs independently execute
+simultaneous queued work. Default p0..p3 engine/cluster cases pass. Wide IQ tests
+now use raw configuration inputs and every grant lane, including 16-lane masks;
+depth/grants 2/2,8/8,16/9,16/16,64/16 pass. Sixteen-ALU cluster consumers pass,
+including a configured-depth purge deadline. All eight hardware IQ controls and
+both FP/ALU pool controls bite with distinct binaries and named failures.
+
+Independent review exposed missing old-vd DATA, fractional source padding and
+legal mask-tail calculations in the original vector DIEL pass. Expanded p2/p3
+cases now pass 9406035 checks/116537 packets/41292479 cycles; separate zero-vadd
+and old-destination timing mutants preserve full results/credits/coverage and
+fail timing. The original 88053-packet pass remains bounded historical evidence.
+Actual scalar p2/p3 DIEL still passes 15567966 checks/78680 phases; its correct-zero
+multiply early-out control bites. Core Zvkt and full V-085 remain open.
+
+Verilator and slang pass 66 RTL files at p0..p3 and the six exercised sizing
+variations. Eight changed C++ consumers pass strict project diagnostics; external
+simulator headers are system dependencies, not warning suppressions on project
+code. Source-forward declarations and dead helpers were corrected without a
+warning waiver. Latest `make check` passes; upstream/reference inventory blocks
+are not converted into full-profile evidence.
+
+The four newly proven case pending flags are cleared. Ledger package delivery
+remains 66 I /17 V; I-082 and I-093 remain explicitly partial. No new ISA/product,
+performance, safety-certification or physical-hardware claim. Real LSU, vector
+engine/lane, MUL/DIV and cluster topology, width beyond two and full same-build
+mandatory/reference/discovery gates remain next work.
+
+## 2026-10-04 — scalar widths, arithmetic pool and H-coupled timer proof
+
+Parent scalar allocation/independent retirement matrix1/1,2/2,3/3,4/4,1/4,4/1:
+24/24 clean width/order, memory, FP and CSR consumers PASS. Five actual frontend
+mutants differ, exit1 and name lost-width or architectural PC/value errors.
+The mixed4/1 opportunity fixture passes its third rebuild using a real delayed
+load/dependent not-taken branch; no resource or width assertion was weakened.
+Bounded evidence: `results/reports/S-3-scalar-widths.md`.
+
+MUL/DIV now instantiates real independent1..4 arithmetic engines with retained
+identities and locked WB arbitration. Parent leaf/Core matrix12/12 and raw
+host-count-model reruns8/8 PASS; two admission/identity controls bite.
+`results/reports/S-3-md-pool.md` records the shared-port limits. H CSR evidence
+now includes henvcfg.STCE/vstimecmp permissions, VS alias banks, unsigned
+modulo64 guest-time comparison, manual/automatic pending and write-edge arming:
+1812-cycle consumer PASS, five timer controls and ten original H alias/offset
+controls PASS. No core virtual-source boundary/full-H claim.
+
+New physical vector pool leaf fixtures E/L1/1,2/1,2/2,4/1,4/2 pass shared-VRF
+byte/state/flags and real concurrency consumers; wide packet and fault consumers
+also pass. LSU physical-count consumers1/2 PASS, with five different-binary
+exit1 forwarding/response/store/reservation/cancellation controls. These are
+bounded leaf results, not accepted Core cutovers. Core bindings, actual cache
+composition, legacy controls/callers, strict all-configuration checks and global
+mandatory/reference/discovery gates are still being exercised.
+
+Package delivery remains66 I /17 V. No new ISA/product advertisement,
+cross-resource IPC, physical timing/area or hardware-certification claim.
+
+
+## 2026-10-04 — physical resource acceptance and staged continuation
+
+The full 98 I /90 V objective remains unchanged; 51 physical H packages remain
+excluded. User authorized uncapped continuation and local verified-stage commits.
+The exhausted goal-controller entry was cleared, but recreation failed because
+the goal tool became unavailable. Exact objective preserved at
+`local://UncappedGoalObjective.txt`; QA issue filed. This is a controller blocker,
+not processor completion, and repository implementation continues directly.
+
+Physical LSU1/2 now passes the parent official case, both raw-count fixtures,
+eight actual Core cache/AMO/LRSC/MMIO consumers and six distinct biting controls.
+Review exposed a real stalled-unaccepted-load/flush/reissue deadlock; failing
+shipping result is preserved, the hold-release fix passes both physical counts,
+and its negative control reintroduces the named failure. Actual cache handshakes
+observe one/two accepted owners before response. Report: `S-3-LSU-pipes.md`.
+
+Every legal vector E/L pair (E1..4, L1..8, E*L<=8) passes shared-VRF byte/state/
+flag/cancellation proof and the actual Core program:32 clean-build passes at
+fixed architectural VLEN128. Singleton and odd-count configurations are included.
+The odd-count false failure pinned an internal full-wave mask in a partial final
+wave; that incidental assertion was deleted, not repinned. Both physical-lane
+byte-corruption controls still bite. Official pool/packet/fault cases also PASS;
+four new resource-case pending flags are cleared. Report: `S-3-vector-resources.md`.
+
+Verilator/slang:88/88 PASS over44 explicitly emitted configurations (four default
+profiles plus40 resource fixtures),70 working-tree sources each. This is not an
+exhaustive Cartesian claim for every legal cache/MMU/resource combination; the
+unintegrated H helper in the inventory is not delivered or staged with this
+resource work. Nineteen changed C++ consumers pass strict project diagnostics.
+Actual singleton/wide retirement and independent Core memory-event consumers
+PASS after replacing duplicated payload helpers with the shared scalar/wide
+extractor. Final global contract/records/coverage/event/docs chain PASS after
+all four case records were accepted. Post-cutover p2/p3 scalar DIEL each PASS:
+14677758 checks,78680 phases,78400 comparisons,3088190 host cycles. The p3
+multihart consumer PASSes30 checks with102/99 retirements and321 shared requests.
+Parent-owned resource smoke scaffolds were removed after input/result archival.
+
+Package ledger remains66 I /17 V (83 total), with no new ISA/product/performance/
+safety claim. Next-stage arithmetic and H candidates remain UNRUN and unstaged.
+Independent reviews found mandatory FMA NV suppression with a qNaN addend and
+missing M-mode GVA for explicit H faults; candidate contracts were corrected,
+but those corrections are not processor acceptance. Real scalar R4 rs3, vector
+fused arithmetic/sqrt, H Core execution/interrupts, cluster count, QoS,
+RVV-reference/corpus and complete same-build mandatory discovery remain required.

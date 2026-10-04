@@ -243,3 +243,26 @@ Passing gates for this package: `make check`, `make lint PROFILE=p0`,
 `make lint PROFILE=p2` (Verilator `--lint-only -Wall`, both profiles),
 `python3 tools/check_records.py`, `python3 tools/check_exclusions.py` and
 `--negative` (13/13 controls rejected).
+
+## 2026-10-03 — nonzero-vstart slide1up correction
+
+The previous slide1up source predicate treated `vstart` as the scalar insertion
+element. The architectural insertion element is zero; a resumed element at
+index two must read source element one, not the scalar.
+
+An independent e32/m1, VL=4, vstart=2 regression preserves destination elements
+zero/one and requires destination two/three to equal source one/two. It also
+requires the actual source-read trace `[1, 2]`. Before the RTL correction, the
+parent's p2 integer case failed both checks: element two contained scalar
+`0x7fc12345` instead of source `0x33334444`.
+
+Both the element source-access predicate and packet read-index predicate now use
+architectural index zero. Parent clean-build after result: PASS, 99958 checks,
+346 cells, 17 families, 106863 cycles. Before/after JSON is retained under
+`results/replays/slide1up_vstart/`. The dedicated
+`MOSAIC_VEC_ALU_MUTANT_SLIDE1UP_VSTART` restores both old predicates; its different
+binary exits 1 at `slide1up-vstart: restart must read previous elements 1 and 2`.
+
+This supersedes the historical “vstart restart is not exercised” statement for
+this specific operation only. It does not close descriptor restart, whole-V
+acceptance, or currently pending vector DIEL/widening-policy integration.

@@ -189,7 +189,6 @@ module mosaic_load_queue_tb (
     output logic [31:0]                 o_lq_issue_ctr,
     output logic [31:0]                 o_lq_rsp_ctr,
     output logic [31:0]                 o_lq_done_ctr,
-    output logic [31:0]                 o_lq_replay_ctr,
     output logic [31:0]                 o_lq_blocked_ctr,
     output logic [31:0]                 o_lq_fwd_byte_ctr,
     output logic [31:0]                 o_lq_mem_byte_ctr,
@@ -200,6 +199,7 @@ module mosaic_load_queue_tb (
     output logic [TB_LQ_ENTRIES*TB_LQ_ENTRY_W-1:0] o_lq_entry_pay,
 
     output logic [TB_SQ_CNT_W-1:0]      o_sq_count,
+    output logic                        o_sq_inflight,
     output logic [TB_SQ_CNT_W-1:0]      o_sq_auth_cnt,
     output logic [TB_SQ_ENTRIES-1:0]    o_sq_occ,
     output logic [TB_SQ_ENTRIES-1:0]    o_sq_entry_authorised,
@@ -305,6 +305,7 @@ module mosaic_load_queue_tb (
 
       .sq_entry_pay_i         (o_sq_entry_pay),
       .sq_count_i             (o_sq_count),
+      .sq_inflight_i          (o_sq_inflight),
 
       .sq_query_addr_o        (lq_query_addr),
       .sq_query_size_o        (lq_query_size),
@@ -313,7 +314,7 @@ module mosaic_load_queue_tb (
       .sq_query_blocked_i     (sq_fwd_blocked_s),
 
       .req_valid_o            (lq_req_valid_s),
-      .req_ready_i            (ep_lq_req_ready),
+      .req_ready_i            (ep_lq_req_ready && !o_sq_inflight),
       .req_o                  (lq_req_s),
       .rsp_valid_i            (ep_lq_rsp_valid),
       .rsp_ready_o            (lq_rsp_ready),
@@ -332,12 +333,12 @@ module mosaic_load_queue_tb (
       .result_fwd_mask_o      (lq_result_fwd_mask_s),
 
       .o_count                (o_lq_count),
+      .o_inflight_count       (),
       .o_occ                  (o_lq_occ),
       .o_alloc_ctr            (o_lq_alloc_ctr),
       .o_issue_ctr            (o_lq_issue_ctr),
       .o_rsp_ctr              (o_lq_rsp_ctr),
       .o_done_ctr             (o_lq_done_ctr),
-      .o_replay_ctr           (o_lq_replay_ctr),
       .o_blocked_ctr          (o_lq_blocked_ctr),
       .o_fwd_byte_ctr         (o_lq_fwd_byte_ctr),
       .o_mem_byte_ctr         (o_lq_mem_byte_ctr),
@@ -359,13 +360,18 @@ module mosaic_load_queue_tb (
   assign o_lq_req_imm      = lq_req_s.imm;
   assign o_lq_req_size     = {{(32 - TB_SIZE_W) {1'b0}}, lq_req_s.size};
   assign o_lq_req_signed   = lq_req_s.signed_;
-  assign o_lq_ep_req_ready = ep_lq_req_ready;
+  assign o_lq_ep_req_ready = ep_lq_req_ready && !o_sq_inflight;
   assign o_lq_ep_rsp_valid = ep_lq_rsp_valid;
   assign o_lq_rsp_ready    = lq_rsp_ready;
   assign o_sq_ep_req_ready = ep_sq_req_ready;
 
   // ------------------------------------------------------------ the store queue
-  mosaic_store_queue u_sq (
+  logic sq_commit_ok_lane [0:0];
+  logic sq_commit_stale_lane [0:0];
+  assign sq_commit_ok = sq_commit_ok_lane[0];
+  assign sq_commit_stale = sq_commit_stale_lane[0];
+
+  mosaic_store_queue #(.COMMIT_LANES(1)) u_sq (
       .clk                  (clk),
       .rst                  (rst),
 
@@ -389,18 +395,10 @@ module mosaic_load_queue_tb (
       .fill_hit_o           (sq_fill_hit),
       .fill_stale_o         (sq_fill_stale),
 
-      .commit_valid_i       (sq_commit_valid),
-      .commit_id_i          (sq_commit_id[TB_ID_W-1:0]),
-      .commit_ok_o          (sq_commit_ok),
-      .commit_stale_o       (sq_commit_stale),
-      // The second authorisation port is a core-integration requirement (the
-      // ROB retires two instructions per cycle); this case drives one
-      // authorisation at a time, so the second is held idle rather than
-      // duplicated.
-      .commit2_valid_i      (1'b0),
-      .commit2_id_i         ({TB_ID_W{1'b0}}),
-      .commit2_ok_o         (),
-      .commit2_stale_o      (),
+      .commit_valid_i       ('{sq_commit_valid}),
+      .commit_id_i          ('{mosaic_uop_pkg::uop_id_t'(sq_commit_id[TB_ID_W-1:0])}),
+      .commit_ok_o          (sq_commit_ok_lane),
+      .commit_stale_o       (sq_commit_stale_lane),
 
       .squash_valid_i       (sq_squash_valid),
       .squash_all_i         (sq_squash_all),
@@ -421,6 +419,7 @@ module mosaic_load_queue_tb (
       .fwd_data_o           (sq_fwd_data_s),
       .fwd_blocked_o        (sq_fwd_blocked_s),
 
+      .o_drain_inflight     (o_sq_inflight),
       .o_count              (o_sq_count),
       .o_auth_cnt           (o_sq_auth_cnt),
       .o_occ                (o_sq_occ),
@@ -459,7 +458,7 @@ module mosaic_load_queue_tb (
       .clk                (clk),
       .rst                (rst),
 
-      .req_valid_i        (lq_req_valid_s),
+      .req_valid_i        (lq_req_valid_s && !o_sq_inflight),
       .req_ready_o        (ep_lq_req_ready),
       .req_i              (lq_req_s),
       .req_tval_i         (lq_req_s.base + lq_req_s.imm),
@@ -485,9 +484,9 @@ module mosaic_load_queue_tb (
       .mem_rsp_i          (ep_lq_mem_rsp_s),
 
       // I-040: this case drives no LR/SC and no second agent.
-      .ext_write_valid_i  (1'b0),
-      .ext_write_addr_i   ({TB_XLEN{1'b0}}),
-      .ext_write_bytes_i  (4'd0),
+      .pipe_id_i('0), .o_pipe_id(), .o_live(), .res_hit_i(1'b0),
+      .res_set_valid_o(), .res_set_addr_o(), .res_check_valid_o(), .res_check_addr_o(),
+      .res_consume_o(), .res_own_write_valid_o(), .res_own_write_addr_o(), .res_own_write_bytes_o(),
       .flush_i            (1'b0),
 
       .o_busy             (),
@@ -507,16 +506,9 @@ module mosaic_load_queue_tb (
       // Observed by CASE=lrsc.reservation_progress on the integrated core
       // (I-040); this case drives no atomic access.
       .o_txn_kind         (),
-      .o_res_valid        (),
-      .o_res_granule      (),
       .o_lr_ctr           (),
       .o_sc_ok_ctr        (),
-      .o_sc_fail_ctr      (),
-      .o_res_set_ctr      (),
-      .o_res_clear_ctr    (),
-      .o_res_ext_inval_ctr(),
-      .o_res_hit_ctr      (),
-      .o_res_miss_ctr     ()
+      .o_sc_fail_ctr      ()
   );
 
   mosaic_lsu_endpoint u_ep_sq (
@@ -544,9 +536,9 @@ module mosaic_load_queue_tb (
       .mem_rsp_i          (ep_sq_mem_rsp_s),
 
       // I-040: this case drives no LR/SC and no second agent.
-      .ext_write_valid_i  (1'b0),
-      .ext_write_addr_i   ({TB_XLEN{1'b0}}),
-      .ext_write_bytes_i  (4'd0),
+      .pipe_id_i('0), .o_pipe_id(), .o_live(), .res_hit_i(1'b0),
+      .res_set_valid_o(), .res_set_addr_o(), .res_check_valid_o(), .res_check_addr_o(),
+      .res_consume_o(), .res_own_write_valid_o(), .res_own_write_addr_o(), .res_own_write_bytes_o(),
       .flush_i            (1'b0),
 
       .o_busy             (),
@@ -566,16 +558,9 @@ module mosaic_load_queue_tb (
       // Observed by CASE=lrsc.reservation_progress on the integrated core
       // (I-040); this case drives no atomic access.
       .o_txn_kind         (),
-      .o_res_valid        (),
-      .o_res_granule      (),
       .o_lr_ctr           (),
       .o_sc_ok_ctr        (),
-      .o_sc_fail_ctr      (),
-      .o_res_set_ctr      (),
-      .o_res_clear_ctr    (),
-      .o_res_ext_inval_ctr(),
-      .o_res_hit_ctr      (),
-      .o_res_miss_ctr     ()
+      .o_sc_fail_ctr      ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

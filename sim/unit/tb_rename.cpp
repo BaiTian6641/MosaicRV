@@ -402,7 +402,9 @@ class ShadowRename {
     const bool wants0 = s.alloc_req && (s.alloc_rd != 0);
     const bool wants1 = s.alloc2_req && (s.alloc2_rd != 0);
     const uint32_t need = (wants0 ? 1u : 0u) + (wants1 ? 1u : 0u);
-    const bool has_enough = free_count() >= need;
+    const bool clears_window = (s.ckpt_valid && !s.squash) || s.flush_restore;
+    const bool has_enough = free_count() >= need &&
+                            (clears_window ? journal_ : journal_ - j_len_) >= need;
     // A squash and the trap path's full restore both own the cycle: each is
     // recomputing the free set, and an allocation landing inside that would race
     // the recomputation. The module reports both refusals on `alloc_squashed`,
@@ -627,7 +629,7 @@ class ShadowRename {
     if (o.alloc_new_valid) {
       if (len_base < journal_) {
         undo_[(head_base + len_base) % journal_] =
-            UndoEntry{o.alloc_new.tag, o.alloc_new.gen, gen_valid_[o.alloc_new.tag]};
+            UndoEntry{o.alloc_new.tag, o.alloc_new.gen, gen_valid_[o.alloc_new.tag], wb_done_[o.alloc_new.tag]};
         j_len_++;
       } else {
         // More allocations than the journal can hold. The contract is that this is
@@ -642,7 +644,7 @@ class ShadowRename {
       const size_t lane1_slot = head_base + len_base + (o.alloc_new_valid ? 1u : 0u);
       if (len_base + (o.alloc_new_valid ? 1u : 0u) < journal_) {
         undo_[lane1_slot % journal_] =
-            UndoEntry{o.alloc2_new.tag, o.alloc2_new.gen, gen_valid_[o.alloc2_new.tag]};
+            UndoEntry{o.alloc2_new.tag, o.alloc2_new.gen, gen_valid_[o.alloc2_new.tag], wb_done_[o.alloc2_new.tag]};
         j_len_++;
       } else {
         j_overflow_ = true;
@@ -709,15 +711,17 @@ class ShadowRename {
     std::vector<Dest> cmt_after_commits = cmt_after_lane0;
     if (o.commit2_accepted) cmt_after_commits[s.commit2_rd] = s.commit2;
 
-    // 6. A squash undoes every allocation in the window, oldest entry first so
-    //    that the newest is applied last. The walk starts at the pre-edge head,
-    //    which step 1 has already moved on from when it began the next window.
+    // Squash applies inverse allocations newest first, including repeated
+    // allocations of the same physical tag within the live window.
     if (o.squash_accepted) {
       for (size_t k = 0; k < undo_len; k++) {
-        const UndoEntry& e = undo_[(undo_head + k) % journal_];
+        const UndoEntry& e = undo_[(undo_head + undo_len - 1 - k) % journal_];
+        if ((o.commit_accepted && e.tag == s.commit.tag && e.gen == s.commit.gen) ||
+            (o.commit2_accepted && e.tag == s.commit2.tag && e.gen == s.commit2.gen)) continue;
         free_next[e.tag] = true;
         gen_[e.tag] = e.prev_valid ? ((gen_[e.tag] - 1) & gen_mask_) : 0;
         gen_valid_[e.tag] = e.prev_valid;
+        wb_done_[e.tag] = e.prev_wb;
       }
     }
 
@@ -770,6 +774,7 @@ class ShadowRename {
     // owner is the instruction retiring.
     uint32_t gen = 0;
     bool prev_valid = false;
+    bool prev_wb = false;
   };
 
   // The documented rotating scan: the first free tag at or after the rotation
@@ -937,30 +942,30 @@ class Harness {
 
     dut_->clk = 0;
     dut_->rst = rst ? 1 : 0;
-    dut_->alloc_req = s.alloc_req ? 1 : 0;
-    dut_->alloc_rd = static_cast<uint8_t>(s.alloc_rd & 0x1f);
-    dut_->alloc2_req = s.alloc2_req ? 1 : 0;
-    dut_->alloc2_rd = static_cast<uint8_t>(s.alloc2_rd & 0x1f);
+    dut_->alloc_req[0] = s.alloc_req ? 1 : 0;
+    dut_->alloc_rd[0] = static_cast<uint8_t>(s.alloc_rd & 0x1f);
+    dut_->alloc_req[1] = s.alloc2_req ? 1 : 0;
+    dut_->alloc_rd[1] = static_cast<uint8_t>(s.alloc2_rd & 0x1f);
     dut_->alloc_bias_en = s.alloc_bias_en ? 1 : 0;
     dut_->alloc_bias_bank = static_cast<uint8_t>(s.alloc_bias_bank & 0x3);
-    dut_->rs1_addr = static_cast<uint8_t>(s.rs1_addr & 0x1f);
-    dut_->rs2_addr = static_cast<uint8_t>(s.rs2_addr & 0x1f);
-    dut_->rs3_addr = static_cast<uint8_t>(s.rs3_addr & 0x1f);
-    dut_->rs4_addr = static_cast<uint8_t>(s.rs4_addr & 0x1f);
+    dut_->rs_addr[0] = static_cast<uint8_t>(s.rs1_addr & 0x1f);
+    dut_->rs_addr[1] = static_cast<uint8_t>(s.rs2_addr & 0x1f);
+    dut_->rs_addr[2] = static_cast<uint8_t>(s.rs3_addr & 0x1f);
+    dut_->rs_addr[3] = static_cast<uint8_t>(s.rs4_addr & 0x1f);
     dut_->wb_valid = s.wb_valid ? 1 : 0;
     dut_->wb_tag = static_cast<uint8_t>(s.wb.tag & 0x7f);
     dut_->wb_gen = static_cast<uint8_t>(s.wb.gen & 0x7f);
     dut_->free_valid = s.free_valid ? 1 : 0;
     dut_->free_tag = static_cast<uint8_t>(s.free_.tag & 0x7f);
     dut_->free_gen = static_cast<uint8_t>(s.free_.gen & 0x7f);
-    dut_->commit_valid = s.commit_valid ? 1 : 0;
-    dut_->commit_rd = static_cast<uint8_t>(s.commit_rd & 0x1f);
-    dut_->commit_tag = static_cast<uint8_t>(s.commit.tag & 0x7f);
-    dut_->commit_gen = static_cast<uint8_t>(s.commit.gen & 0x7f);
-    dut_->commit2_valid = s.commit2_valid ? 1 : 0;
-    dut_->commit2_rd = static_cast<uint8_t>(s.commit2_rd & 0x1f);
-    dut_->commit2_tag = static_cast<uint8_t>(s.commit2.tag & 0x7f);
-    dut_->commit2_gen = static_cast<uint8_t>(s.commit2.gen & 0x7f);
+    dut_->commit_valid[0] = s.commit_valid ? 1 : 0;
+    dut_->commit_rd[0] = static_cast<uint8_t>(s.commit_rd & 0x1f);
+    dut_->commit_tag[0] = static_cast<uint8_t>(s.commit.tag & 0x7f);
+    dut_->commit_gen[0] = static_cast<uint8_t>(s.commit.gen & 0x7f);
+    dut_->commit_valid[1] = s.commit2_valid ? 1 : 0;
+    dut_->commit_rd[1] = static_cast<uint8_t>(s.commit2_rd & 0x1f);
+    dut_->commit_tag[1] = static_cast<uint8_t>(s.commit2.tag & 0x7f);
+    dut_->commit_gen[1] = static_cast<uint8_t>(s.commit2.gen & 0x7f);
     dut_->ckpt_valid = s.ckpt_valid ? 1 : 0;
     dut_->squash = s.squash ? 1 : 0;
     dut_->flush_restore = s.flush_restore ? 1 : 0;
@@ -1115,46 +1120,46 @@ class Harness {
   // would only ever agree with itself, and a phase written against it would pass
   // no matter what the DUT did.
   void CaptureObserved(const Stim& s) {
-    observed_.alloc_accepted = dut_->alloc_accepted != 0;
-    observed_.alloc_exhausted = dut_->alloc_exhausted != 0;
-    observed_.alloc_squashed = dut_->alloc_squashed != 0;
-    observed_.alloc_is_x0 = dut_->alloc_is_x0 != 0;
-    observed_.alloc_new_valid = dut_->alloc_new_valid != 0;
-    observed_.alloc_new = Dest{dut_->alloc_new_tag, dut_->alloc_new_gen};
-    observed_.alloc_old_valid = dut_->alloc_old_valid != 0;
-    observed_.alloc_old = Dest{dut_->alloc_old_tag, dut_->alloc_old_gen};
-    observed_.alloc2_accepted = dut_->alloc2_accepted != 0;
-    observed_.alloc2_exhausted = dut_->alloc2_exhausted != 0;
-    observed_.alloc2_squashed = dut_->alloc2_squashed != 0;
-    observed_.alloc2_is_x0 = dut_->alloc2_is_x0 != 0;
-    observed_.alloc2_new_valid = dut_->alloc2_new_valid != 0;
-    observed_.alloc2_new = Dest{dut_->alloc2_new_tag, dut_->alloc2_new_gen};
-    observed_.alloc2_old_valid = dut_->alloc2_old_valid != 0;
-    observed_.alloc2_old = Dest{dut_->alloc2_old_tag, dut_->alloc2_old_gen};
-    observed_.rs1_is_x0 = dut_->rs1_is_x0 != 0;
-    observed_.rs2_is_x0 = dut_->rs2_is_x0 != 0;
-    observed_.rs1_ready = dut_->rs1_ready != 0;
-    observed_.rs2_ready = dut_->rs2_ready != 0;
-    observed_.rs1 = Dest{dut_->rs1_tag, dut_->rs1_gen};
-    observed_.rs2 = Dest{dut_->rs2_tag, dut_->rs2_gen};
-    observed_.rs3_is_x0 = dut_->rs3_is_x0 != 0;
-    observed_.rs4_is_x0 = dut_->rs4_is_x0 != 0;
-    observed_.rs3_ready = dut_->rs3_ready != 0;
-    observed_.rs4_ready = dut_->rs4_ready != 0;
-    observed_.rs3_bypass = dut_->rs3_bypass != 0;
-    observed_.rs4_bypass = dut_->rs4_bypass != 0;
-    observed_.rs3 = Dest{dut_->rs3_tag, dut_->rs3_gen};
-    observed_.rs4 = Dest{dut_->rs4_tag, dut_->rs4_gen};
+    observed_.alloc_accepted = dut_->alloc_accepted[0] != 0;
+    observed_.alloc_exhausted = dut_->alloc_exhausted[0] != 0;
+    observed_.alloc_squashed = dut_->alloc_squashed[0] != 0;
+    observed_.alloc_is_x0 = dut_->alloc_is_x0[0] != 0;
+    observed_.alloc_new_valid = dut_->alloc_new_valid[0] != 0;
+    observed_.alloc_new = Dest{dut_->alloc_new_tag[0], dut_->alloc_new_gen[0]};
+    observed_.alloc_old_valid = dut_->alloc_old_valid[0] != 0;
+    observed_.alloc_old = Dest{dut_->alloc_old_tag[0], dut_->alloc_old_gen[0]};
+    observed_.alloc2_accepted = dut_->alloc_accepted[1] != 0;
+    observed_.alloc2_exhausted = dut_->alloc_exhausted[1] != 0;
+    observed_.alloc2_squashed = dut_->alloc_squashed[1] != 0;
+    observed_.alloc2_is_x0 = dut_->alloc_is_x0[1] != 0;
+    observed_.alloc2_new_valid = dut_->alloc_new_valid[1] != 0;
+    observed_.alloc2_new = Dest{dut_->alloc_new_tag[1], dut_->alloc_new_gen[1]};
+    observed_.alloc2_old_valid = dut_->alloc_old_valid[1] != 0;
+    observed_.alloc2_old = Dest{dut_->alloc_old_tag[1], dut_->alloc_old_gen[1]};
+    observed_.rs1_is_x0 = dut_->rs_is_x0[0] != 0;
+    observed_.rs2_is_x0 = dut_->rs_is_x0[1] != 0;
+    observed_.rs1_ready = dut_->rs_ready[0] != 0;
+    observed_.rs2_ready = dut_->rs_ready[1] != 0;
+    observed_.rs1 = Dest{dut_->rs_tag[0], dut_->rs_gen[0]};
+    observed_.rs2 = Dest{dut_->rs_tag[1], dut_->rs_gen[1]};
+    observed_.rs3_is_x0 = dut_->rs_is_x0[2] != 0;
+    observed_.rs4_is_x0 = dut_->rs_is_x0[3] != 0;
+    observed_.rs3_ready = dut_->rs_ready[2] != 0;
+    observed_.rs4_ready = dut_->rs_ready[3] != 0;
+    observed_.rs3_bypass = dut_->rs_bypass[2] != 0;
+    observed_.rs4_bypass = dut_->rs_bypass[3] != 0;
+    observed_.rs3 = Dest{dut_->rs_tag[2], dut_->rs_gen[2]};
+    observed_.rs4 = Dest{dut_->rs_tag[3], dut_->rs_gen[3]};
     observed_.wb_accepted = dut_->wb_accepted != 0;
     observed_.wb_stale = dut_->wb_stale != 0;
     observed_.wb_duplicate = dut_->wb_duplicate != 0;
     observed_.free_accepted = dut_->free_accepted != 0;
     observed_.free_stale = dut_->free_stale != 0;
     observed_.free_double = dut_->free_double != 0;
-    observed_.commit_accepted = dut_->commit_accepted != 0;
-    observed_.commit_x0_dropped = dut_->commit_x0_dropped != 0;
-    observed_.commit2_accepted = dut_->commit2_accepted != 0;
-    observed_.commit2_x0_dropped = dut_->commit2_x0_dropped != 0;
+    observed_.commit_accepted = dut_->commit_accepted[0] != 0;
+    observed_.commit_x0_dropped = dut_->commit_x0_dropped[0] != 0;
+    observed_.commit2_accepted = dut_->commit_accepted[1] != 0;
+    observed_.commit2_x0_dropped = dut_->commit_x0_dropped[1] != 0;
     observed_.squash_accepted = dut_->squash_accepted != 0;
     observed_.squash_underflow = dut_->squash_underflow != 0;
     observed_.squash_not_committed = dut_->squash_not_committed != 0;
@@ -1174,79 +1179,79 @@ class Harness {
               std::string(name) + ": expected " + Bool(want) + ", got " + Bool(got) + stim);
     };
 
-    need(dut_->alloc_accepted, e.alloc_accepted, "alloc_accepted");
-    need(dut_->alloc_exhausted, e.alloc_exhausted, "alloc_exhausted");
-    need(dut_->alloc_squashed, e.alloc_squashed, "alloc_squashed");
-    need(dut_->alloc_is_x0, e.alloc_is_x0, "alloc_is_x0");
-    need(dut_->alloc_new_valid, e.alloc_new_valid, "alloc_new_valid");
-    need(dut_->alloc_old_valid, e.alloc_old_valid, "alloc_old_valid");
+    need(dut_->alloc_accepted[0], e.alloc_accepted, "alloc_accepted");
+    need(dut_->alloc_exhausted[0], e.alloc_exhausted, "alloc_exhausted");
+    need(dut_->alloc_squashed[0], e.alloc_squashed, "alloc_squashed");
+    need(dut_->alloc_is_x0[0], e.alloc_is_x0, "alloc_is_x0");
+    need(dut_->alloc_new_valid[0], e.alloc_new_valid, "alloc_new_valid");
+    need(dut_->alloc_old_valid[0], e.alloc_old_valid, "alloc_old_valid");
     if (e.alloc_new_valid) {
-      Require(dut_->alloc_new_tag == e.alloc_new.tag, where,
+      Require(dut_->alloc_new_tag[0] == e.alloc_new.tag, where,
               "alloc_new_tag: expected " + Dec(e.alloc_new.tag) + ", got " +
-                  Dec(dut_->alloc_new_tag) + stim);
-      Require(dut_->alloc_new_gen == e.alloc_new.gen, where,
+                  Dec(dut_->alloc_new_tag[0]) + stim);
+      Require(dut_->alloc_new_gen[0] == e.alloc_new.gen, where,
               "alloc_new_gen: expected " + Dec(e.alloc_new.gen) + ", got " +
-                  Dec(dut_->alloc_new_gen) + stim);
+                  Dec(dut_->alloc_new_gen[0]) + stim);
     }
     if (e.alloc_old_valid) {
-      Require(dut_->alloc_old_tag == e.alloc_old.tag, where,
+      Require(dut_->alloc_old_tag[0] == e.alloc_old.tag, where,
               "alloc_old_tag: expected " + Dec(e.alloc_old.tag) + ", got " +
-                  Dec(dut_->alloc_old_tag) + stim);
-      Require(dut_->alloc_old_gen == e.alloc_old.gen, where,
+                  Dec(dut_->alloc_old_tag[0]) + stim);
+      Require(dut_->alloc_old_gen[0] == e.alloc_old.gen, where,
               "alloc_old_gen: expected " + Dec(e.alloc_old.gen) + ", got " +
-                  Dec(dut_->alloc_old_gen) + stim);
+                  Dec(dut_->alloc_old_gen[0]) + stim);
     }
 
-    need(dut_->alloc2_accepted, e.alloc2_accepted, "alloc2_accepted");
-    need(dut_->alloc2_exhausted, e.alloc2_exhausted, "alloc2_exhausted");
-    need(dut_->alloc2_squashed, e.alloc2_squashed, "alloc2_squashed");
-    need(dut_->alloc2_is_x0, e.alloc2_is_x0, "alloc2_is_x0");
-    need(dut_->alloc2_new_valid, e.alloc2_new_valid, "alloc2_new_valid");
-    need(dut_->alloc2_old_valid, e.alloc2_old_valid, "alloc2_old_valid");
+    need(dut_->alloc_accepted[1], e.alloc2_accepted, "alloc2_accepted");
+    need(dut_->alloc_exhausted[1], e.alloc2_exhausted, "alloc2_exhausted");
+    need(dut_->alloc_squashed[1], e.alloc2_squashed, "alloc2_squashed");
+    need(dut_->alloc_is_x0[1], e.alloc2_is_x0, "alloc2_is_x0");
+    need(dut_->alloc_new_valid[1], e.alloc2_new_valid, "alloc2_new_valid");
+    need(dut_->alloc_old_valid[1], e.alloc2_old_valid, "alloc2_old_valid");
     if (e.alloc2_new_valid) {
-      Require(dut_->alloc2_new_tag == e.alloc2_new.tag, where,
+      Require(dut_->alloc_new_tag[1] == e.alloc2_new.tag, where,
               "alloc2_new_tag: expected " + Dec(e.alloc2_new.tag) + ", got " +
-                  Dec(dut_->alloc2_new_tag) + stim);
-      Require(dut_->alloc2_new_gen == e.alloc2_new.gen, where,
+                  Dec(dut_->alloc_new_tag[1]) + stim);
+      Require(dut_->alloc_new_gen[1] == e.alloc2_new.gen, where,
               "alloc2_new_gen: expected " + Dec(e.alloc2_new.gen) + ", got " +
-                  Dec(dut_->alloc2_new_gen) + stim);
+                  Dec(dut_->alloc_new_gen[1]) + stim);
     }
     if (e.alloc2_old_valid) {
-      Require(dut_->alloc2_old_tag == e.alloc2_old.tag, where,
+      Require(dut_->alloc_old_tag[1] == e.alloc2_old.tag, where,
               "alloc2_old_tag: expected " + Dec(e.alloc2_old.tag) + ", got " +
-                  Dec(dut_->alloc2_old_tag) + stim);
-      Require(dut_->alloc2_old_gen == e.alloc2_old.gen, where,
+                  Dec(dut_->alloc_old_tag[1]) + stim);
+      Require(dut_->alloc_old_gen[1] == e.alloc2_old.gen, where,
               "alloc2_old_gen: expected " + Dec(e.alloc2_old.gen) + ", got " +
-                  Dec(dut_->alloc2_old_gen) + stim);
+                  Dec(dut_->alloc_old_gen[1]) + stim);
     }
 
-    need(dut_->rs1_is_x0, e.rs1_is_x0, "rs1_is_x0");
-    need(dut_->rs2_is_x0, e.rs2_is_x0, "rs2_is_x0");
-    need(dut_->rs1_ready, e.rs1_ready, "rs1_ready");
-    need(dut_->rs2_ready, e.rs2_ready, "rs2_ready");
-    Require(dut_->rs1_tag == e.rs1.tag, where,
-            "rs1_tag: expected " + Dec(e.rs1.tag) + ", got " + Dec(dut_->rs1_tag) + stim);
-    Require(dut_->rs2_tag == e.rs2.tag, where,
-            "rs2_tag: expected " + Dec(e.rs2.tag) + ", got " + Dec(dut_->rs2_tag) + stim);
-    Require(dut_->rs1_gen == e.rs1.gen, where,
-            "rs1_gen: expected " + Dec(e.rs1.gen) + ", got " + Dec(dut_->rs1_gen) + stim);
-    Require(dut_->rs2_gen == e.rs2.gen, where,
-            "rs2_gen: expected " + Dec(e.rs2.gen) + ", got " + Dec(dut_->rs2_gen) + stim);
+    need(dut_->rs_is_x0[0], e.rs1_is_x0, "rs1_is_x0");
+    need(dut_->rs_is_x0[1], e.rs2_is_x0, "rs2_is_x0");
+    need(dut_->rs_ready[0], e.rs1_ready, "rs1_ready");
+    need(dut_->rs_ready[1], e.rs2_ready, "rs2_ready");
+    Require(dut_->rs_tag[0] == e.rs1.tag, where,
+            "rs1_tag: expected " + Dec(e.rs1.tag) + ", got " + Dec(dut_->rs_tag[0]) + stim);
+    Require(dut_->rs_tag[1] == e.rs2.tag, where,
+            "rs2_tag: expected " + Dec(e.rs2.tag) + ", got " + Dec(dut_->rs_tag[1]) + stim);
+    Require(dut_->rs_gen[0] == e.rs1.gen, where,
+            "rs1_gen: expected " + Dec(e.rs1.gen) + ", got " + Dec(dut_->rs_gen[0]) + stim);
+    Require(dut_->rs_gen[1] == e.rs2.gen, where,
+            "rs2_gen: expected " + Dec(e.rs2.gen) + ", got " + Dec(dut_->rs_gen[1]) + stim);
 
-    need(dut_->rs3_is_x0, e.rs3_is_x0, "rs3_is_x0");
-    need(dut_->rs4_is_x0, e.rs4_is_x0, "rs4_is_x0");
-    need(dut_->rs3_ready, e.rs3_ready, "rs3_ready");
-    need(dut_->rs4_ready, e.rs4_ready, "rs4_ready");
-    need(dut_->rs3_bypass, e.rs3_bypass, "rs3_bypass");
-    need(dut_->rs4_bypass, e.rs4_bypass, "rs4_bypass");
-    Require(dut_->rs3_tag == e.rs3.tag, where,
-            "rs3_tag: expected " + Dec(e.rs3.tag) + ", got " + Dec(dut_->rs3_tag) + stim);
-    Require(dut_->rs4_tag == e.rs4.tag, where,
-            "rs4_tag: expected " + Dec(e.rs4.tag) + ", got " + Dec(dut_->rs4_tag) + stim);
-    Require(dut_->rs3_gen == e.rs3.gen, where,
-            "rs3_gen: expected " + Dec(e.rs3.gen) + ", got " + Dec(dut_->rs3_gen) + stim);
-    Require(dut_->rs4_gen == e.rs4.gen, where,
-            "rs4_gen: expected " + Dec(e.rs4.gen) + ", got " + Dec(dut_->rs4_gen) + stim);
+    need(dut_->rs_is_x0[2], e.rs3_is_x0, "rs3_is_x0");
+    need(dut_->rs_is_x0[3], e.rs4_is_x0, "rs4_is_x0");
+    need(dut_->rs_ready[2], e.rs3_ready, "rs3_ready");
+    need(dut_->rs_ready[3], e.rs4_ready, "rs4_ready");
+    need(dut_->rs_bypass[2], e.rs3_bypass, "rs3_bypass");
+    need(dut_->rs_bypass[3], e.rs4_bypass, "rs4_bypass");
+    Require(dut_->rs_tag[2] == e.rs3.tag, where,
+            "rs3_tag: expected " + Dec(e.rs3.tag) + ", got " + Dec(dut_->rs_tag[2]) + stim);
+    Require(dut_->rs_tag[3] == e.rs4.tag, where,
+            "rs4_tag: expected " + Dec(e.rs4.tag) + ", got " + Dec(dut_->rs_tag[3]) + stim);
+    Require(dut_->rs_gen[2] == e.rs3.gen, where,
+            "rs3_gen: expected " + Dec(e.rs3.gen) + ", got " + Dec(dut_->rs_gen[2]) + stim);
+    Require(dut_->rs_gen[3] == e.rs4.gen, where,
+            "rs4_gen: expected " + Dec(e.rs4.gen) + ", got " + Dec(dut_->rs_gen[3]) + stim);
 
     need(dut_->wb_accepted, e.wb_accepted, "wb_accepted");
     need(dut_->wb_stale, e.wb_stale, "wb_stale");
@@ -1256,10 +1261,10 @@ class Harness {
     need(dut_->free_stale, e.free_stale, "free_stale");
     need(dut_->free_double, e.free_double, "free_double");
 
-    need(dut_->commit_accepted, e.commit_accepted, "commit_accepted");
-    need(dut_->commit_x0_dropped, e.commit_x0_dropped, "commit_x0_dropped");
-    need(dut_->commit2_accepted, e.commit2_accepted, "commit2_accepted");
-    need(dut_->commit2_x0_dropped, e.commit2_x0_dropped, "commit2_x0_dropped");
+    need(dut_->commit_accepted[0], e.commit_accepted, "commit_accepted");
+    need(dut_->commit_x0_dropped[0], e.commit_x0_dropped, "commit_x0_dropped");
+    need(dut_->commit_accepted[1], e.commit2_accepted, "commit2_accepted");
+    need(dut_->commit_x0_dropped[1], e.commit2_x0_dropped, "commit2_x0_dropped");
 
     need(dut_->squash_accepted, e.squash_accepted, "squash_accepted");
     need(dut_->squash_underflow, e.squash_underflow, "squash_underflow");

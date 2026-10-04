@@ -144,7 +144,6 @@ constexpr uint64_t kB     = kRamBase + kBOff;
 constexpr uint64_t kBIn   = kRamBase + kBOff + kInSetOff;
 constexpr uint64_t kBOut  = kRamBase + kBOff + kOutSetOff;
 constexpr uint64_t kAtt   = kRamBase + kAttOff;
-constexpr uint64_t kTohost = 0x80001000;         // the frozen exit protocol
 
 // The values the program moves around, named so an expectation is readable.
 constexpr uint64_t kSeedVal  = 0x11;
@@ -192,11 +191,6 @@ uint32_t EncB(uint32_t op, uint32_t f3, uint32_t rs1, uint32_t rs2, int32_t off)
          (rs1 << 15) | (rs2 << 20) | (((u >> 5) & 0x3Fu) << 25) |
          (((u >> 12) & 1u) << 31);
 }
-uint32_t EncJ(uint32_t op, uint32_t rd, int32_t off) {
-  const uint32_t u = static_cast<uint32_t>(off);
-  return op | (rd << 7) | (((u >> 12) & 0xFFu) << 12) | (((u >> 11) & 1u) << 20) |
-         (((u >> 1) & 0x3FFu) << 21) | (((u >> 20) & 1u) << 31);
-}
 uint32_t EncR(uint32_t op, uint32_t f3, uint32_t rd, uint32_t rs1, uint32_t rs2,
               uint32_t f7) {
   return op | (rd << 7) | (f3 << 12) | (rs1 << 15) | (rs2 << 20) | (f7 << 25);
@@ -213,10 +207,9 @@ uint32_t EncCsr(uint32_t f3, uint32_t rd, uint32_t rs1, uint32_t csr) {
 constexpr uint32_t OP_IMM    = 0x13u;
 constexpr uint32_t OP_STORE  = 0x23u;
 constexpr uint32_t OP_BRANCH = 0x63u;
-constexpr uint32_t OP_JAL    = 0x6Fu;
 constexpr uint32_t OP_ALU    = 0x33u;
 
-constexpr uint32_t F3_B = 0, F3_H = 1, F3_W = 2, F3_D = 3;
+constexpr uint32_t F3_W = 2, F3_D = 3;
 constexpr uint32_t F5_LR = 0x02, F5_SC = 0x03, F5_AMOADD = 0x00;
 constexpr uint32_t CSR_MTVEC = 0x305, CSR_MEPC = 0x341;
 
@@ -520,17 +513,7 @@ Geometry ReadGeometry(Vmosaic_core_tb* dut) {
   return g;
 }
 
-template <typename Wide>
-uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
-  return static_cast<uint64_t>(wide[lane * 2]) |
-         (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
-}
-inline uint64_t PayloadLane(uint64_t value, uint32_t /*lane*/) { return value; }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // One data-port beat, as the memory system saw it
@@ -580,9 +563,9 @@ class Shadow {
 // ============================================================================
 class Harness {
  public:
-  Harness(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, const ProgImage* img,
+  Harness(Vmosaic_core_tb* dut, const ProgImage* img,
           mosaic::MemoryModel* mem, uint64_t max_cycles)
-      : dut_(dut), reporter_(reporter), imem_(img), dmem_(mem),
+      : dut_(dut), imem_(img), dmem_(mem),
         max_cycles_(max_cycles) {}
 
   void Configure(const Geometry& g) { g_ = g; }
@@ -733,15 +716,14 @@ class Harness {
     dmem_.Advance();
 
     // ---------------------------------------------------------- second agent
-    // A cooperative second master on the single-port memory: it acts exactly
-    // when the hart holds a reservation and the port is free, which is the only
-    // window in which a conflicting write can be ordered between the LR and the
-    // SC without racing the port. The write is performed in the shared memory
-    // model *and* notified to the DUT: the model alone would leave the hart's
-    // reservation standing, which is the failure this run exists to catch.
+    // A cooperative second master acts while a reservation is live and the
+    // external memory port is idle. Aggregate LSU busy includes already queued
+    // instructions, so it is not an external-port occupancy predicate.
+    // The write is performed in shared memory and notified to the DUT; changing
+    // memory alone would incorrectly leave the architectural reservation live.
     if (agent_ && !rst && (agent_budget_ > 0) &&
         (dut_->o_mem_res_valid_o != 0) && (dut_->dmem_req_valid_o == 0) &&
-        (dut_->o_mem_lsu_busy_o == 0)) {
+        (pending_idx_ < 0)) {
       agent_budget_--;
       injected_++;
       agent_value_ += UINT64_C(0x0100000000000001);
@@ -824,11 +806,11 @@ class Harness {
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((got_mask & (1u << lane)) == 0) continue;
       Retire r;
-      r.pc = PayloadLane(dut_->ev_pc_o, lane);
-      r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
-      r.reg_we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
-      r.trap = PackedLane(dut_->ev_trap_o, lane, 1) != 0;
+      r.pc = mosaic::PackedField(dut_->ev_pc_o, lane, 64);
+      r.value = mosaic::PackedField(dut_->ev_value_o, lane, 64);
+      r.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+      r.trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
       retires_.push_back(r);
     }
     // The declared granule is checked as state: whenever a reservation stands,
@@ -843,7 +825,6 @@ class Harness {
   }
 
   Vmosaic_core_tb* dut_;
-  mosaic::Reporter* reporter_;
   Imem imem_;
   DataMem dmem_;
   // The reset-traffic rule (V-010, sim/common/bus_reset_gate.h): while reset
@@ -965,7 +946,7 @@ RunResult RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                   uint64_t agent_budget, const std::string& label) {
   mosaic::MemoryModel dut_mem;
 
-  Harness harness(dut, reporter, &prog.img, &dut_mem, kMaxRunCycles);
+  Harness harness(dut, &prog.img, &dut_mem, kMaxRunCycles);
   harness.Configure(geometry);
   harness.Reset(kResetCycles);
   if (agent_budget > 0) harness.EnableSecondAgent(kA, agent_budget);

@@ -38,6 +38,13 @@
 // exactly when its last waiter has been answered. The conservation identity
 // `accepted misses == responses + live waiters` therefore holds by construction.
 //
+// Every accepted request carries parameterized id/epoch context. A hit saves
+// it with the hit response; each coalesced miss waiter saves its own pair,
+// including faults. Consumers must use cpu_resp_id_o/cpu_resp_epoch_o, never
+// acceptance-order FIFO guesses: a younger hit can answer before an older miss.
+// The response is a one-cycle pulse without backpressure; the owning cache
+// path reserves one response buffer per accepted request.
+//
 // The L1I side of the core is served by `mosaic_mshr` directly (the same rules,
 // id-tagged, clean read-only storage); this module is the L1D because a data
 // cache needs the store/writeback policy below, which a clean read-only table
@@ -128,6 +135,8 @@ module mosaic_cache #(
   parameter int  ADDR_WIDTH     = 32,     // physical address width
   parameter bit  READ_ONLY      = 1'b0,   // 1 = instruction cache
   parameter int  MSHR_ENTRIES   = 4,      // outstanding-miss (MSHR) entries
+  parameter int  ID_WIDTH      = 1,
+  parameter int  EPOCH_WIDTH   = 1,
   // Derived, and therefore not overridable.
   localparam int CPU_BYTES     = CPU_DATA_WIDTH / 8,
   localparam int LINE_BITS     = LINE_BYTES * 8,
@@ -162,10 +171,14 @@ module mosaic_cache #(
   /* verilator lint_on UNUSEDSIGNAL */
   input  logic [CPU_DATA_WIDTH-1:0]   cpu_req_wdata,
   input  logic [CPU_BYTES-1:0]        cpu_req_wmask,
+  input  logic [ID_WIDTH-1:0]         cpu_req_id_i,
+  input  logic [EPOCH_WIDTH-1:0]      cpu_req_epoch_i,
   output logic                        cpu_req_ready,
   output logic                        cpu_resp_valid,
   output logic [CPU_DATA_WIDTH-1:0]   cpu_resp_rdata,
   output logic                        cpu_resp_fault,
+  output logic [ID_WIDTH-1:0]         cpu_resp_id_o,
+  output logic [EPOCH_WIDTH-1:0]      cpu_resp_epoch_o,
 
   // ----------------------------------------------------------- memory port
   output logic                        mem_req_valid,
@@ -289,11 +302,15 @@ module mosaic_cache #(
   logic                       wwe    [MSHR_ENTRIES][W];
   logic [CPU_BYTES-1:0]       wmask  [MSHR_ENTRIES][W];
   logic [CPU_DATA_WIDTH-1:0]  wdata  [MSHR_ENTRIES][W];
+  logic [ID_WIDTH-1:0]       wid    [MSHR_ENTRIES][W];
+  logic [EPOCH_WIDTH-1:0]    wepoch [MSHR_ENTRIES][W];
 
   // One-deep hit response register (see "response channel" in the header).
   logic                      hit_resp_valid_r;
   logic                      hit_resp_fault_r;
   logic [CPU_DATA_WIDTH-1:0] hit_resp_data_r;
+  logic [ID_WIDTH-1:0]       hit_resp_id_r;
+  logic [EPOCH_WIDTH-1:0]    hit_resp_epoch_r;
 
   // Elaboration guards: a geometry this module cannot represent is an
   // elaboration error, not a silent misbuild.
@@ -553,6 +570,9 @@ module mosaic_cache #(
   // wholly inside that page) both name the same block the aligned address
   // would. Nothing here raises a misaligned exception -- cmo.adoc's
   // norm:no_addr_misaligned_excep.
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [ADDR_WIDTH-1:0]   cbo_addr_q;   // only the set/tag bits are decoded
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [INDEX_BITS-1:0]    cbo_index;
   logic [TAG_WIDTH-1:0]     cbo_tag;
   logic [ADDR_WIDTH-1:0]    cbo_line_addr;
@@ -582,16 +602,12 @@ module mosaic_cache #(
   // exactly once.
   logic                    cbo_pending_q;
   logic [1:0]              cbo_op_q;
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic [ADDR_WIDTH-1:0]   cbo_addr_q;   // only the set/tag bits are decoded
-  /* verilator lint_on UNUSEDSIGNAL */
-
-  assign cbo_ready = (state == ST_RUN) && !cbo_pending_q && !inv_pending_q &&
-                     !flush_valid && !have_oldest && !rd_pending && !hit_resp_valid_r;
 
   // ------------------------------------------------------ install selection
   logic                    have_oldest;
   logic [ENT_IDX_BITS-1:0] oldest_idx;
+  assign cbo_ready = (state == ST_RUN) && !cbo_pending_q && !inv_pending_q &&
+                     !flush_valid && !have_oldest && !rd_pending && !hit_resp_valid_r;
   always_comb begin
     have_oldest = 1'b0;
     oldest_idx  = '0;
@@ -726,6 +742,14 @@ module mosaic_cache #(
   assign cpu_resp_valid = hit_resp_valid_r || drain_valid;
   assign cpu_resp_fault = hit_resp_valid_r ? hit_resp_fault_r : drain_fault;
   assign cpu_resp_rdata = hit_resp_valid_r ? hit_resp_data_r : drain_rdata;
+`ifdef MOSAIC_CACHE_MUTANT_RESPONSE_ID
+  assign cpu_resp_id_o =
+    ((hit_resp_valid_r ? hit_resp_id_r : wid[oldest_idx][drain_slot]) == ID_WIDTH'(1))
+      ? '0 : (hit_resp_valid_r ? hit_resp_id_r : wid[oldest_idx][drain_slot]);
+`else
+  assign cpu_resp_id_o = hit_resp_valid_r ? hit_resp_id_r : wid[oldest_idx][drain_slot];
+`endif
+  assign cpu_resp_epoch_o = hit_resp_valid_r ? hit_resp_epoch_r : wepoch[oldest_idx][drain_slot];
 
   // The oldest entry, once installed or faulted, frees as soon as its last
   // waiter has been answered. `drain_free_c` is that last cycle.
@@ -783,6 +807,8 @@ module mosaic_cache #(
       hit_resp_valid_r <= 1'b0;
       hit_resp_fault_r <= 1'b0;
       hit_resp_data_r  <= '0;
+      hit_resp_id_r    <= '0;
+      hit_resp_epoch_r <= '0;
       for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
         e_valid[i]     <= 1'b0;
         e_line[i]      <= '0;
@@ -798,11 +824,17 @@ module mosaic_cache #(
           wwe[i][k]   <= 1'b0;
           wmask[i][k] <= '0;
           wdata[i][k] <= '0;
+          wid[i][k]   <= '0;
+          wepoch[i][k] <= '0;
         end
       end
       // data_mem and tag_mem are deliberately NOT reset (see header).
     end else begin
       // ---------------------------------------------------- hit response
+      if (cpu_accept_c && (is_icache_store || hit_c)) begin
+        hit_resp_id_r    <= cpu_req_id_i;
+        hit_resp_epoch_r <= cpu_req_epoch_i;
+      end
       if (cpu_accept_c && is_icache_store) begin
         hit_resp_valid_r <= 1'b1;
         hit_resp_fault_r <= 1'b1;
@@ -833,6 +865,8 @@ module mosaic_cache #(
           wwe[dup_idx][ap_slot]     <= cpu_req_we;
           wmask[dup_idx][ap_slot]   <= cpu_req_wmask;
           wdata[dup_idx][ap_slot]   <= cpu_req_wdata;
+          wid[dup_idx][ap_slot]     <= cpu_req_id_i;
+          wepoch[dup_idx][ap_slot]  <= cpu_req_epoch_i;
           wcnt[dup_idx]             <= wcnt[dup_idx] + {{(WCNT_BITS-1){1'b0}}, 1'b1};
         end else if (free_found) begin
           e_valid[free_idx]     <= 1'b1;
@@ -848,6 +882,8 @@ module mosaic_cache #(
           wwe[free_idx][0]      <= cpu_req_we;
           wmask[free_idx][0]    <= cpu_req_wmask;
           wdata[free_idx][0]    <= cpu_req_wdata;
+          wid[free_idx][0]      <= cpu_req_id_i;
+          wepoch[free_idx][0]   <= cpu_req_epoch_i;
         end
       end
 

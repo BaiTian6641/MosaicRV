@@ -132,7 +132,9 @@ localparam int unsigned WBA_IDX_W   = mosaic_id_pkg::MOSAIC_ID_W_ROB_INDEX;
 localparam int unsigned WBA_RGEN_W  = mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN;
 localparam int unsigned WBA_UOP_W   = 3;   // $clog2(MOSAIC_MAX_UOPS_PER_MACRO), p0
 
-module mosaic_wb_arbiter (
+module mosaic_wb_arbiter #(
+    parameter int unsigned RET_LANES = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH
+) (
     input  logic                     clk,
     input  logic                     rst,
 
@@ -207,12 +209,9 @@ module mosaic_wb_arbiter (
     output logic [1:0]               q_written,
 
     // ------------------------------------------- durable value stash (retire)
-    input  logic [WBA_IDX_W-1:0]     stash_rd0,
-    input  logic [WBA_IDX_W-1:0]     stash_rd1,
-    output logic                     stash_valid0,
-    output logic [WBA_XLEN-1:0]      stash_value0,
-    output logic                     stash_valid1,
-    output logic [WBA_XLEN-1:0]      stash_value1,
+    input  logic [WBA_IDX_W-1:0]     stash_rd    [0:RET_LANES-1],
+    output logic                     stash_valid [0:RET_LANES-1],
+    output logic [WBA_XLEN-1:0]      stash_value [0:RET_LANES-1],
 
     // ------------------------------------------------------ counters, reports
     output logic [31:0]              o_wr_ctr,
@@ -297,8 +296,8 @@ module mosaic_wb_arbiter (
   // The ROB is the authority on identity liveness: a completion whose macro has
   // been discarded, or whose child index the slot does not own, is not a
   // producer of anything this machine will ever retire, so its value must not
-  // reach a physical register. `cmp_accepted` is not required (a duplicate is
-  // still a live macro), only that the identity is live.
+  // reach a physical register or mark a recycled rename destination ready.
+  // `cmp_accepted` is not required (a duplicate is still a live macro).
   assign rob_live      = !rob_cmp_stale && !rob_cmp_bad_uop;
   assign wb_ok         = ren_offered && rob_live && ren_wb_accepted;
 
@@ -362,7 +361,12 @@ module mosaic_wb_arbiter (
   // Only a completion that owns a destination is offered: rename's port is
   // about a physical tag, and offering an x0 completion would be reported as a
   // stale producer for a tag that has nothing to do with this instruction.
+  // A discarded ROB owner must not mark a recycled (tag, generation) written.
+`ifdef MOSAIC_WB_MUTANT_ROB_STALE_WRITES
   assign ren_wb_valid = publish && ren_offered;
+`else
+  assign ren_wb_valid = publish && ren_offered && rob_live;
+`endif
   assign ren_wb_tag   = sel_tag;
   assign ren_wb_gen   = sel_gen[WBA_IGEN_W-1:0];
 
@@ -412,12 +416,11 @@ module mosaic_wb_arbiter (
   logic [WBA_ROB_N-1:0]   stash_valid_q;
   logic [WBA_XLEN-1:0]    stash_value_q [0:WBA_ROB_N-1];
 
-  assign stash_valid0 = stash_valid_q[stash_rd0];
-  assign stash_value0 = stash_valid_q[stash_rd0] ? stash_value_q[stash_rd0]
-                                                 : {WBA_XLEN{1'b0}};
-  assign stash_valid1 = stash_valid_q[stash_rd1];
-  assign stash_value1 = stash_valid_q[stash_rd1] ? stash_value_q[stash_rd1]
-                                                 : {WBA_XLEN{1'b0}};
+  for (genvar lane = 0; lane < RET_LANES; lane++) begin : g_stash_read
+    assign stash_valid[lane] = stash_valid_q[stash_rd[lane]];
+    assign stash_value[lane] = stash_valid_q[stash_rd[lane]]
+                              ? stash_value_q[stash_rd[lane]] : '0;
+  end
 
   // --------------------------------------------------------- collision count
   // Two completions pending in one cycle whose destinations share a bank cannot

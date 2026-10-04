@@ -91,6 +91,66 @@
 // delegation changes who handles a pending interrupt, not whether one is
 // pending.
 //
+// -------------------------------------------------- interrupt virtualisation
+//
+// The hypervisor extension adds three VS-level interrupt sources, and they are
+// not bits of `mip`: they live in `hvip`/`hip`, are enabled by `hie`, and are
+// delegated from HS to VS by `hideleg`. The ratified rules this module implements
+// are, with pinned references:
+//
+//   * what is pending. `hvip` is "an HSXLEN-bit read/write register that a
+//     hypervisor can write to indicate virtual interrupts intended for VS-mode";
+//     "Bits VSEIP, VSTIP, and VSSIP of hvip are writable. Setting VSEIP=1 in
+//     hvip asserts a VS-level external interrupt; setting VSTIP asserts a
+//     VS-level timer interrupt; and setting VSSIP asserts a VS-level software
+//     interrupt" (src/hypervisor.tex L471-L497). `hip` shows the same bits:
+//     "Bits hip.VSEIP and hie.VSEIE are the interrupt-pending and
+//     interrupt-enable bits for VS-level external interrupts ... VSEIP is
+//     read-only in hip, and is the logical-OR of ... bit VSEIP of hvip [and
+//     other sources]" (L683-L701), and "VSSIP in hip is an alias (writable) of
+//     the same bit in hvip" (L704-L705). This machine implements no guest
+//     external interrupt controller (GEILEN=0, so hgeip=0) and has no
+//     platform-directed VS-level source, so `hip_i` is exactly `hvip` masked to
+//     VSSIP/VSTIP/VSEIP -- the mask is applied by the CSR file, which owns the
+//     register, and the unit consumes the already-masked view.
+//
+//   * how it is delegated. "An interrupt that has been delegated to HS-mode
+//     (using mideleg) is further delegated to VS-mode if the corresponding
+//     hideleg bit is set" (L449-L452), and "When the hypervisor extension is
+//     implemented, bits 10, 6, and 2 of mideleg (corresponding to the standard
+//     VS-level interrupts) are each read-only one ... VS-level interrupts ...
+//     are always delegated past M-mode to HS-mode" (L2263-L2271). The CSR file
+//     therefore reports mideleg bits 2/6/10 as one; the unit does not need to
+//     re-derive that, it simply never offers a VS-level interrupt in M-mode.
+//
+//   * how it is gated and where it is taken. "An interrupt i will trap to
+//     HS-mode whenever ... (a) either the current operating mode is HS-mode and
+//     the SIE bit in the sstatus register is set, or the current operating mode
+//     has less privilege than HS-mode; (b) bit i is set in both sip and sie, or
+//     in both hip and hie; and (c) bit i is not set in hideleg" (L580-L588).
+//     When `hideleg[i]` *is* set the interrupt is taken in VS-mode instead, and
+//     "When a virtual supervisor external interrupt (code 10) is delegated to
+//     VS-mode, it is automatically translated by the machine into a supervisor
+//     external interrupt (code 9) for VS-mode, including the value written to
+//     vscause on an interrupt trap. Likewise ... timer ... (6) into (5) ... and
+//     ... software ... (2) into (1)" (L456-L465). The unit reports the *virtual*
+//     cause (2/6/10) because that is what selects the route -- the CSR file's
+//     third delegation step reads `hideleg[cause]` -- and the CSR file performs
+//     the 2->1 / 6->5 / 10->9 translation when it writes the VS trap frame.
+//
+//   * the global enable of the VS-destined interrupt is `vsstatus.SIE` in
+//     VS-mode and unconditional in VU-mode, and "VS-mode interrupts are
+//     globally disabled when executing in U-mode" (L87), i.e. they are never
+//     taken while V=0.
+//
+// Priority. The specification's HS-level order is "SEI, SSI, STI, SGEI, VSEI,
+// VSSI, VSTI" (L706-L707); SGEI does not exist here (GEILEN=0), and the M-level
+// interrupts keep the M-mode order MEI > MSI > MTI above all of them because
+// interrupts for a higher-privilege mode are taken first. Note that VSEI(10) >
+// VSSI(2) > VSTI(6) -- the VS-level order is *not* numeric, and the chain below
+// names them in the specification's position. LCOFI stays last, as the lowest-
+// priority standard interrupt.
+//
 // --------------------------------------------------------------------- WFI
 //
 // Privileged spec v1.12 (machine.tex, "Wait for Interrupt"): if an enabled
@@ -187,6 +247,19 @@ module mosaic_interrupt (
     input  logic [1:0]           priv_i,
     input  logic                 mstatus_sie_i,
 
+    // ---------------------------------------------- interrupt virtualisation
+    // The VS-level sources (M53/I-093). `hip_i` is the hypervisor pending view
+    // the CSR file owns -- hvip's VSSIP/VSTIP/VSEIP, since hgeip is zero and
+    // there is no platform VS-level source -- `hie_i` the HS-level enables for
+    // those bits, `hideleg_i` the further delegation from HS to VS, and
+    // `vsstatus_sie_i` the VS global enable. `v_i` is the virtualization mode;
+    // with `priv_i` it selects the mode each VS-level interrupt is taken into.
+    input  logic [63:0]          hip_i,
+    input  logic [63:0]          hie_i,
+    input  logic [63:0]          hideleg_i,
+    input  logic                 vsstatus_sie_i,
+    input  logic                 v_i,
+
     // Software writes to mip[7]/mip[3], forwarded from mosaic_csr. They take
     // effect on the same clock edge the CSR file's own write does, which is the
     // edge at which the CSR would latch its value.
@@ -248,6 +321,15 @@ module mosaic_interrupt (
   // request signal is treated as a standard local interrupt that corresponds to
   // bit 13 in the mip/mie/sip/sie registers").
   localparam logic [5:0]  IRQ_CODE_LCOFI = 6'd13; // local count-overflow interrupt
+  // The hypervisor extension's VS-level interrupts, which live in hip/hvip and
+  // hie rather than in mip/mie: VSSI (2), VSTI (6) and VSEI (10)
+  // (src/hypervisor.tex Table hcauses, L2800-L2810, and the hvip/hip figures).
+  // When one is taken in VS-mode the machine reports the translated supervisor
+  // cause 1/5/9; the CSR file owns that translation, because it owns the
+  // register the translated value is written to.
+  localparam logic [5:0]  IRQ_CODE_VSSI = 6'd2;   // virtual supervisor software
+  localparam logic [5:0]  IRQ_CODE_VSTI = 6'd6;   // virtual supervisor timer
+  localparam logic [5:0]  IRQ_CODE_VSEI = 6'd10;  // virtual supervisor external
 
   // Built by concatenation from the codes above, so the code is written down
   // once: bit 63 set, bits 62:6 zero, the code in bits 5:0.
@@ -258,6 +340,9 @@ module mosaic_interrupt (
   localparam logic [63:0] CAUSE_SEI = {1'b1, 57'd0, IRQ_CODE_SEI};
   localparam logic [63:0] CAUSE_MEI = {1'b1, 57'd0, IRQ_CODE_MEI};
   localparam logic [63:0] CAUSE_LCOFI = {1'b1, 57'd0, IRQ_CODE_LCOFI};
+  localparam logic [63:0] CAUSE_VSSI = {1'b1, 57'd0, IRQ_CODE_VSSI};
+  localparam logic [63:0] CAUSE_VSTI = {1'b1, 57'd0, IRQ_CODE_VSTI};
+  localparam logic [63:0] CAUSE_VSEI = {1'b1, 57'd0, IRQ_CODE_VSEI};
 
   // mip/mie bit positions, from the mcause table (cause number i is bit i in
   // both registers).
@@ -268,6 +353,14 @@ module mosaic_interrupt (
   localparam int unsigned BIT_SEIP = 9;
   localparam int unsigned BIT_MEIP = 11;
   localparam int unsigned BIT_LCOFIP = 13;
+  // The same bit positions inside hip/hvip/hie/hideleg. The mask that selects
+  // them is applied by the CSR file, which owns hip; this unit consumes the
+  // masked view and only names the three bit numbers the priority chain needs.
+`ifdef MOSAIC_CSR_HAS_H
+  localparam int unsigned BIT_VSSIP = 2;
+  localparam int unsigned BIT_VSTIP = 6;
+  localparam int unsigned BIT_VSEIP = 10;
+`endif
 
   // A profile with no S-mode has no STIP bit for the Sstc comparison to drive,
   // so the input is consumed here rather than left dangling (the module is
@@ -554,6 +647,26 @@ module mosaic_interrupt (
   logic        s_priv;
   logic        u_priv;
 
+  // Interrupt virtualisation (M53). `vs_enabled_pending` is hip & hie -- the
+  // VS-level interrupts enabled at the HS level. `hv_cand_pending` is the
+  // subset with a mode to be taken into (never M-mode: the VS-level causes are
+  // read-only one in mideleg), and `hv_take_pending` adds the global enable of
+  // the destination mode `hideleg` selects.
+  logic [63:0] vs_enabled_pending;
+  logic        hv_cand_vsei;
+  logic        hv_cand_vssi;
+  logic        hv_cand_vsti;
+  logic        hv_gate_vsei;
+  logic        hv_gate_vssi;
+  logic        hv_gate_vsti;
+  logic        hv_take_vsei;
+  logic        hv_take_vssi;
+  logic        hv_take_vsti;
+  logic        any_hv_take;
+`ifdef MOSAIC_CSR_HAS_H
+  logic        taken_in_vs;
+`endif
+
   assign enabled_pending = mip_comb & mie_i;
 
   // The two gates, named per candidate below so that the priority chain reads
@@ -569,7 +682,30 @@ module mosaic_interrupt (
     assign s_priv = (priv_i == mosaic_csr_pkg::MOSAIC_PRIV_S);
     assign u_priv = (priv_i == mosaic_csr_pkg::MOSAIC_PRIV_U);
     assign taken_in_m = m_priv ? mstatus_mie_i : (s_priv | u_priv);
+  `ifdef MOSAIC_CSR_HAS_H
+    // With V, an interrupt destined for HS is taken while executing in VS- or
+    // VU-mode regardless of sstatus.SIE: those modes are less privileged than
+    // HS, and "interrupts for higher-privilege modes ... are always globally
+    // enabled regardless of the setting of the global yIE bit"
+    // (src/priv/machine.tex L573-L575). In HS-mode itself sstatus.SIE is the
+    // gate, exactly as it was before V existed.
+    assign taken_in_s = v_i ? 1'b1 : (s_priv ? mstatus_sie_i : u_priv);
+    // A VS-destined interrupt (hideleg bit set) is taken only in VS- or
+    // VU-mode: gated by vsstatus.SIE in VS-mode, unconditional in VU-mode, and
+    // "VS-mode interrupts are globally disabled when executing in U-mode"
+    // (src/hypervisor.tex L87), so never while V=0.
+`ifdef MOSAIC_INTERRUPT_MUTANT_HV_NO_VS_SIE
+    // NEGATIVE CONTROL (CASE=hypervisor.interrupt_virtualisation): the
+    // vsstatus.SIE gate is dropped, so a VS-destined interrupt is offered in
+    // VS-mode even with vsstatus.SIE clear. The case's "not offered while
+    // vsstatus.SIE is clear" check names it.
+    assign taken_in_vs = v_i;
+`else
+    assign taken_in_vs = v_i & (s_priv ? vsstatus_sie_i : 1'b1);
+`endif
+  `else
     assign taken_in_s = s_priv ? mstatus_sie_i : u_priv;
+  `endif
   `else
     // An M-only profile has nothing to consult: the mode is always M, and the
     // supervisor enable has no trap to gate. Saying so here -- rather than
@@ -586,6 +722,66 @@ module mosaic_interrupt (
     assign taken_in_m = mstatus_mie_i;
     assign taken_in_s = 1'b0;
   `endif
+
+  // The VS-level sources. The three bits are the only ones `hip_i` can carry
+  // (the CSR file masks it to hvip's VSSIP/VSTIP/VSEIP). A profile without the
+  // hypervisor block has no such source and no V; the ports are consumed here
+  // so the module still lints as its own top.
+  `ifdef MOSAIC_CSR_HAS_H
+`ifdef MOSAIC_INTERRUPT_MUTANT_HV_NO_HIE
+    // NEGATIVE CONTROL (CASE=hypervisor.interrupt_virtualisation): the hie
+    // enable is dropped, so a VS-level interrupt is offered while its HS-level
+    // enable is clear. The case's "an hie-masked VS-level timer interrupt is not
+    // offered" check names it.
+    assign vs_enabled_pending = hip_i;
+`else
+    assign vs_enabled_pending = hip_i & hie_i;
+`endif
+    // Never M-mode: mideleg bits 2/6/10 are read-only one, so these are always
+    // delegated past M ("VS-level interrupts ... are always delegated past
+    // M-mode to HS-mode", src/hypervisor.tex L2269-L2271).
+    assign hv_cand_vsei = vs_enabled_pending[BIT_VSEIP] & ~m_priv;
+    assign hv_cand_vssi = vs_enabled_pending[BIT_VSSIP] & ~m_priv;
+    assign hv_cand_vsti = vs_enabled_pending[BIT_VSTIP] & ~m_priv;
+`ifdef MOSAIC_INTERRUPT_MUTANT_HV_NO_HIDELEG
+    // NEGATIVE CONTROL (CASE=hypervisor.interrupt_virtualisation): the hideleg
+    // destination is dropped, so every VS-level interrupt is treated as
+    // HS-destined and a VS-delegated one can be offered in HS-mode (where it
+    // must be masked at its delegator) or with vsstatus.SIE clear. The case's
+    // "not offered while vsstatus.SIE is clear" and "not offered while V=0 in
+    // U-mode" checks name it.
+    assign hv_gate_vsei = taken_in_s;
+    assign hv_gate_vssi = taken_in_s;
+    assign hv_gate_vsti = taken_in_s;
+`else
+    assign hv_gate_vsei = hideleg_i[BIT_VSEIP] ? taken_in_vs : taken_in_s;
+    assign hv_gate_vssi = hideleg_i[BIT_VSSIP] ? taken_in_vs : taken_in_s;
+    assign hv_gate_vsti = hideleg_i[BIT_VSTIP] ? taken_in_vs : taken_in_s;
+`endif
+    assign hv_take_vsei = hv_cand_vsei & hv_gate_vsei;
+    assign hv_take_vssi = hv_cand_vssi & hv_gate_vssi;
+    assign hv_take_vsti = hv_cand_vsti & hv_gate_vsti;
+  `else
+    logic unused_hv_c;
+    /* verilator lint_off UNUSEDSIGNAL */
+    assign unused_hv_c = ^{hip_i, hie_i, hideleg_i, vsstatus_sie_i, v_i};
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign vs_enabled_pending = 64'd0;
+    assign hv_cand_vsei = 1'b0;
+    assign hv_cand_vssi = 1'b0;
+    assign hv_cand_vsti = 1'b0;
+    assign hv_gate_vsei = 1'b0;
+    assign hv_gate_vssi = 1'b0;
+    assign hv_gate_vsti = 1'b0;
+    // Written as the same expression the H branch uses so that a profile
+    // without H does not leave the source/gate names read nowhere (an unused
+    // signal is a lint failure in this project); every operand is a constant
+    // zero, so the result is exactly zero.
+    assign hv_take_vsei = hv_cand_vsei & hv_gate_vsei;
+    assign hv_take_vssi = hv_cand_vssi & hv_gate_vssi;
+    assign hv_take_vsti = hv_cand_vsti & hv_gate_vsti;
+  `endif
+  assign any_hv_take = hv_take_vsei | hv_take_vssi | hv_take_vsti;
 
   always_comb begin
     cand_pending = 64'd0;
@@ -610,25 +806,40 @@ module mosaic_interrupt (
                     take_pending[BIT_SSIP] | take_pending[BIT_STIP] |
                     take_pending[BIT_LCOFIP];
 
-  // MEI > MSI > MTI > SEI > SSI > STI > LCOFI, the privileged spec's standard
-  // priority order (src/priv/machine.adoc norm:intr_m_mode_pri; the supervisor
-  // order, norm:sip_sie_priority_bit_order, is the same list without the M-mode
-  // interrupts). SEI has no source in this platform (there is no PLIC), so in
-  // practice the live set is MEI/MSI/MTI/SSI/STI/LCOFI; the chain still names
-  // SEI in its specification position rather than dropping it, because the
-  // position is what the ordering is. LCOFI is last: it is the lowest-priority
-  // standard interrupt. The cause is the winning *candidate*: it deliberately
-  // does not depend on mstatus.MIE or on core_can_trap_i. Those are the gates
-  // that decide whether a trap may be taken now (`irq_valid_o`), while the
-  // cause stays stable across a blocked window, so a core that latches the
-  // cause when the boundary opens cannot latch a value that was invalidated by
-  // the wait.
+  // MEI > MSI > MTI > SEI > SSI > STI > VSEI > VSSI > VSTI > LCOFI, the
+  // privileged spec's standard priority order (src/priv/machine.adoc
+  // norm:intr_m_mode_pri; the supervisor order, norm:sip_sie_priority_bit_order,
+  // is the same list without the M-mode interrupts). The VS-level interrupts sit
+  // after the HS-level SEI/SSI/STI in the specification's own HS order -- "SEI,
+  // SSI, STI, SGEI, VSEI, VSSI, VSTI" (src/hypervisor.tex L706-L707), with SGEI
+  // absent because GEILEN=0 -- and note that the VS order is VSEI(10) > VSSI(2)
+  // > VSTI(6), not numeric. SEI itself has no source in this platform (there is
+  // no PLIC), so in practice the live set is MEI/MSI/MTI/SSI/STI/VSEI/VSSI/VSTI/
+  // LCOFI; the chain still names SEI in its specification position rather than
+  // dropping it, because the position is what the ordering is. LCOFI is last:
+  // it is the lowest-priority standard interrupt. The cause is the winning
+  // *candidate*: for the M/S bits it deliberately does not depend on
+  // mstatus.MIE or sstatus.SIE -- those gate whether a trap may be taken now
+  // (`irq_valid_o`), while the cause stays stable across a blocked window. The
+  // VS-level bits are different, and the difference is not cosmetic: their
+  // destination mode, and therefore *which* global enable applies, is chosen
+  // per bit by `hideleg`. One VS bit can be delegated to VS (gated by
+  // vsstatus.SIE) while another is still HS-destined (gated by sstatus.SIE), so
+  // two bits of the same class have different enables; the winner must
+  // therefore be the highest-priority *takeable* bit, or the machine would
+  // report a cause it is not taking. `hv_take_*` is that set.
   always_comb begin
     irq_cause_o = 64'd0;
 `ifdef MOSAIC_INTERRUPT_MUTANT_PRIORITY_REVERSED
     // Mutant: the order is inverted.
     if (cand_lcofi) begin
       irq_cause_o = CAUSE_LCOFI;
+    end else if (hv_take_vsti) begin
+      irq_cause_o = CAUSE_VSTI;
+    end else if (hv_take_vssi) begin
+      irq_cause_o = CAUSE_VSSI;
+    end else if (hv_take_vsei) begin
+      irq_cause_o = CAUSE_VSEI;
     end else if (cand_sti) begin
       irq_cause_o = CAUSE_STI;
     end else if (cand_ssi) begin
@@ -655,6 +866,12 @@ module mosaic_interrupt (
       irq_cause_o = CAUSE_SSI;
     end else if (cand_sti) begin
       irq_cause_o = CAUSE_STI;
+    end else if (hv_take_vsei) begin
+      irq_cause_o = CAUSE_VSEI;
+    end else if (hv_take_vssi) begin
+      irq_cause_o = CAUSE_VSSI;
+    end else if (hv_take_vsti) begin
+      irq_cause_o = CAUSE_VSTI;
     end else if (cand_lcofi) begin
       irq_cause_o = CAUSE_LCOFI;
     end
@@ -679,17 +896,29 @@ module mosaic_interrupt (
                         | take_pending_gated[BIT_SSIP];
 `endif
 
+`ifdef MOSAIC_INTERRUPT_MUTANT_HV_IN_M
+  // NEGATIVE CONTROL (CASE=hypervisor.interrupt_virtualisation): the "VS-level
+  // interrupts are always delegated past M-mode" rule is dropped, so they can
+  // be offered while executing in M-mode. Every other gate is preserved, so the
+  // case's M-mode check is the one that names it.
+  logic any_hv_take_mut;
+  assign any_hv_take_mut = any_hv_take | (|vs_enabled_pending & m_priv);
+`else
+  logic any_hv_take_mut;
+  assign any_hv_take_mut = any_hv_take;
+`endif
+
 `ifdef MOSAIC_INTERRUPT_MUTANT_MIE_IGNORED
   // Mutant: the global enable is dropped, so a masked interrupt is offered.
-  assign irq_valid_o = core_can_trap_i & any_take;
+  assign irq_valid_o = core_can_trap_i & (any_take | any_hv_take_mut);
 `elsif MOSAIC_INTERRUPT_MUTANT_IGNORE_MIDELEG
   assign irq_valid_o = core_can_trap_i & any_take_gated;
 `elsif MOSAIC_INTERRUPT_MUTANT_IRQ_OUTSIDE_BOUNDARY
   // Mutant: the architectural boundary is ignored and a trap is offered as
   // soon as an enabled interrupt is pending.
-  assign irq_valid_o = mstatus_mie_i & any_take;
+  assign irq_valid_o = mstatus_mie_i & (any_take | any_hv_take_mut);
 `else
-  assign irq_valid_o = core_can_trap_i & any_take;
+  assign irq_valid_o = core_can_trap_i & (any_take | any_hv_take_mut);
 `endif
 
   // --------------------------------------------------------------------------
@@ -707,7 +936,7 @@ module mosaic_interrupt (
   logic halted_q;
   logic halted_d;
 
-  assign wake_legal = |enabled_pending;
+  assign wake_legal = |enabled_pending | (|vs_enabled_pending);
 
 `ifdef MOSAIC_INTERRUPT_MUTANT_WFI_WAKE_DISABLED
   // Mutant: any pending bit ends the halt, enabled or not -- the classic WFI

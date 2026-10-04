@@ -454,6 +454,9 @@ module mosaic_vrf #(
           busy_c    = 1'b1;
         end else begin
           rd_gnt_c[s] = 1'b1;
+`ifndef MOSAIC_VRF_MUTANT_READ_GRANT_COUNTER_FROZEN
+          rd_gnt_d = rd_gnt_d + 32'd1;
+`endif
           rd_used_c[rd_ad[s].bank0] = rd_used_c[rd_ad[s].bank0] |
                                       (ROW_ONE << rd_ad[s].row);
           if (rd_ad[s].nbanks == 2) begin
@@ -551,6 +554,9 @@ module mosaic_vrf #(
           wr_conf_d = wr_conf_d + 32'd1;
         end else begin
           wr_gnt_c[s] = 1'b1;
+`ifndef MOSAIC_VRF_MUTANT_WRITE_GRANT_COUNTER_FROZEN
+          wr_gnt_d = wr_gnt_d + 32'd1;
+`endif
           wr_used_c[wr_ad[s].bank0] = wr_used_c[wr_ad[s].bank0] |
                                       (ROW_ONE << wr_ad[s].row);
           if (wr_ad[s].nbanks == 2) begin

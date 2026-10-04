@@ -465,3 +465,14 @@ quietly dropped.
 * **`cache_en_i` is a runtime enable**; there is no compile-time cacheless build.
 * A program whose sequential fall-through holds an unsupported encoding can stop the
   core even when the flow never reaches it (§2.3).
+
+## Physical LSU/cache ownership (2026-10-04)
+
+`S-3-LSU-pipes.md` records the latest one/two-pipe Core cutover. The real cache
+consumer observes accepted CPU-cache requests before supplying responses:
+physical count1 accepts one owner, count2 accepts two owners. Both configurations
+preserve independent cache-on/off retirement streams and final bytes, FENCE.I
+visibility and MMIO bypass. Cache-generated external refill/writeback beats are
+not labelled as architectural CPU requests. This bounded proof supersedes the
+old single-CPU-owner assumption; it does not establish full cache/MMU sizing,
+QoS, coherence or any performance/physical sign-off claim.

@@ -44,6 +44,20 @@ CASE_ID = "rvv.integer_mask_permute"
 # injects, and the text the failing check must contain.
 MUTANTS = [
     (
+        "MOSAIC_VEC_ALU_MUTANT_AGNOSTIC_SOURCE_WIDTH",
+        "rtl/core/mosaic_vec_alu.sv",
+        "a widening masked/tail agnostic element receives ones only across the "
+        "source SEW instead of across the destination's doubled EEW",
+        "wide-agnostic",
+    ),
+    (
+        "MOSAIC_VEC_ALU_MUTANT_SLIDE1UP_VSTART",
+        "rtl/core/mosaic_vec_alu.sv",
+        "a restarted slide1up inserts its scalar at vstart instead of reading "
+        "the preceding source element; the scalar belongs only at element zero",
+        "slide1up-vstart",
+    ),
+    (
         "MOSAIC_VEC_ALU_MUTANT_SAT_WRAP",
         "rtl/core/mosaic_vec_alu.sv",
         "a saturating add/sub/clip wraps at the element boundary instead of "

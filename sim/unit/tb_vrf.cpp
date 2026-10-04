@@ -192,7 +192,7 @@ class Shadow {
       rgnt_[s] = 0;
       wgnt_[s] = 0;
     }
-    c_rg_ = c_rc_ = c_rb_ = c_wg_ = c_wc_ = c_wh_ = c_wb_ = 0;
+    c_rc_ = c_rb_ = c_wc_ = c_wh_ = c_wb_ = 0;
     busy_ = false;
   }
 
@@ -201,7 +201,7 @@ class Shadow {
     const unsigned lane = std::min<unsigned>(s.lane_count, kLanes);
     unsigned rd_used[kBanks] = {};
     unsigned wr_used[kBanks] = {};
-    d_rg_ = d_rc_ = d_rb_ = d_wg_ = d_wc_ = d_wh_ = d_wb_ = 0;
+    d_rc_ = d_rb_ = d_wc_ = d_wh_ = d_wb_ = 0;
     busy_ = false;
 
     for (unsigned i = 0; i < kLanes; i++) {
@@ -325,19 +325,15 @@ class Shadow {
       }
     }
 
-    c_rg_ += d_rg_;
     c_rc_ += d_rc_;
     c_rb_ += d_rb_;
-    c_wg_ += d_wg_;
     c_wc_ += d_wc_;
     c_wh_ += d_wh_;
     c_wb_ += d_wb_;
   }
 
-  uint32_t rg() const { return c_rg_; }
   uint32_t rc() const { return c_rc_; }
   uint32_t rb() const { return c_rb_; }
-  uint32_t wg() const { return c_wg_; }
   uint32_t wc() const { return c_wc_; }
   uint32_t wh() const { return c_wh_; }
   uint32_t wb() const { return c_wb_; }
@@ -368,8 +364,8 @@ class Shadow {
   Stage st_[kLatMax];
   Addr rad_[kLanes], wad_[kLanes];
   unsigned rgnt_[kLanes], wgnt_[kLanes];
-  uint32_t d_rg_ = 0, d_rc_ = 0, d_rb_ = 0, d_wg_ = 0, d_wc_ = 0, d_wh_ = 0, d_wb_ = 0;
-  uint32_t c_rg_ = 0, c_rc_ = 0, c_rb_ = 0, c_wg_ = 0, c_wc_ = 0, c_wh_ = 0, c_wb_ = 0;
+  uint32_t d_rc_ = 0, d_rb_ = 0, d_wc_ = 0, d_wh_ = 0, d_wb_ = 0;
+  uint32_t c_rc_ = 0, c_rb_ = 0, c_wc_ = 0, c_wh_ = 0, c_wb_ = 0;
   bool busy_ = false;
 };
 
@@ -389,6 +385,8 @@ class Harness {
 
   void Reset(int cycles) {
     shadow_.Reset();
+    expected_read_grants_ = 0;
+    expected_write_grants_ = 0;
     for (int i = 0; i < cycles; i++) Cycle(Stim{}, /*rst=*/true);
   }
 
@@ -416,6 +414,10 @@ class Harness {
     ++cycles_;
 
     if (!rst) {
+      // Count actual accepted logical requests independently of arbitration's
+      // shadow deltas; the old shadow shared the RTL's never-incremented zero.
+      expected_read_grants_ += Popcount(o.rd_gnt);
+      expected_write_grants_ += Popcount(o.wr_gnt);
       shadow_.Apply(s);
       CaptureCounters(&o);
       CompareCounters(o, where);
@@ -643,10 +645,10 @@ class Harness {
   }
 
   void CompareCounters(const Obs& o, const std::string& where) const {
-    CmpU(where, "rd_gnt_ctr", shadow_.rg(), o.rg_ctr);
+    CmpU(where, "rd_gnt_event_accounting", expected_read_grants_, o.rg_ctr);
     CmpU(where, "rd_conflict_ctr", shadow_.rc(), o.rc_ctr);
     CmpU(where, "rd_bad_ctr", shadow_.rb(), o.rb_ctr);
-    CmpU(where, "wr_gnt_ctr", shadow_.wg(), o.wg_ctr);
+    CmpU(where, "wr_gnt_event_accounting", expected_write_grants_, o.wg_ctr);
     CmpU(where, "wr_conflict_ctr", shadow_.wc(), o.wc_ctr);
     CmpU(where, "wr_hazard_ctr", shadow_.wh(), o.wh_ctr);
     CmpU(where, "wr_bad_ctr", shadow_.wb(), o.wb_ctr);
@@ -681,6 +683,8 @@ class Harness {
   uint64_t cycles_ = 0;
   uint64_t comparisons_ = 0;
   uint64_t hash_ = 0;
+  uint32_t expected_read_grants_ = 0;
+  uint32_t expected_write_grants_ = 0;
   std::string phase_;
   Shadow shadow_;
 };

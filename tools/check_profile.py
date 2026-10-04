@@ -402,28 +402,17 @@ class NegativeControls(object):
             self.patch_geometry(lambda d: d["rename"].update({"rename_width": 0})),
             ("rename.rename_width", "is not at least 1"),
         )
-        # The rename/dispatch RTL implements one or two lanes; a wider geometry
-        # must be rejected by name by *both* gates -- the schema enum and the
-        # semantic rule -- so the two cannot disagree about what the RTL does.
+        # Lane arrays support 1..4; out-of-range geometry must be rejected by
+        # both schema and semantic gates with its actual resource bound.
         self.case(
             "rename width wider than the RTL implements",
-            self.patch_geometry(lambda d: d["rename"].update({"rename_width": 4})),
-            ("rename.rename_width", "wider than the 2 lanes"),
+            self.patch_geometry(lambda d: d["rename"].update({"rename_width": 5})),
+            ("rename.rename_width", "wider than the 4 supported allocation lanes"),
         )
         self.case(
             "dispatch width wider than the RTL implements",
-            self.patch_geometry(lambda d: d["rename"].update({"dispatch_width": 4})),
-            ("rename.dispatch_width", "wider than the 2 decoded lanes"),
-        )
-        # A one-wide rename/dispatch is supported, but only when the retire width
-        # is kept at two: the core's retire path is two wide, and the default
-        # commit width would otherwise follow the one-wide dispatch down.
-        self.case(
-            "one-wide dispatch with the default one-wide retire width",
-            self.patch_geometry(
-                lambda d: d["rename"].update({"rename_width": 1, "dispatch_width": 1})
-            ),
-            ("rob.commit_width", "two-wide retire path"),
+            self.patch_geometry(lambda d: d["rename"].update({"dispatch_width": 5})),
+            ("rename.dispatch_width", "wider than the 4 supported decoded lanes"),
         )
         self.case(
             "decode width narrower than the rename width",
@@ -452,10 +441,10 @@ class NegativeControls(object):
             ("rob.commit_width",),
         )
         self.case(
-            "commit width beyond twice the macro width",
+            "commit width beyond the supported ordered lanes",
             self.patch_geometry(
                 lambda d: d["rob"].update(
-                    {"commit_width": 2 * d["rob"]["max_uops_per_macro"] + 1}
+                    {"commit_width": 5}
                 )
             ),
             ("rob.commit_width",),
@@ -503,23 +492,25 @@ class NegativeControls(object):
             ),
             ("frontend.idec_queue_entries", "frontend.decode_width"),
         )
-        # The unit-count rules bind in every profile now, so the controls are not
-        # gated on a claim: mosaic_core.sv instantiates exactly one FP unit and
-        # one vector engine in every build (the FP unit is present even where F/D
-        # is not advertised) and refuses any other declared count at elaboration.
-        # Each direction is a control: zero units cannot execute the advertised
-        # capability, and more than one names resources the fabric has no second
-        # route or port for (the FP macro route and writeback port 2; the vector
-        # engine's ROB head and single-port register file).
+        # Counts bind even before an ISA extension is advertisable. FP uses a
+        # real bounded engine pool; vector descriptor/VRF concurrency is pending.
         self.case(
             "FP unit count of zero",
             self.patch_geometry(lambda d: d["fabric"].update({"fp_units": 0})),
             ("fabric.fp_units",),
         )
         self.case(
-            "FP unit count beyond the single implemented unit",
-            self.patch_geometry(lambda d: d["fabric"].update({"fp_units": 2})),
-            ("fabric.fp_units", "no route in and no port out"),
+            "FP unit count beyond the implemented engine pool",
+            self.patch_geometry(lambda d: d["fabric"].update({"fp_units": 5})),
+            ("fabric.fp_units", "FP engine pool maximum 4"),
+        )
+        self.case(
+            "FP engines exceed speculative ROB capacity",
+            self.patch_geometry(
+                lambda d: (d["fabric"].update({"fp_units": 4}),
+                           d["rob"].update({"entries": 2}))
+            ),
+            ("fabric.fp_units", "exceeds rob.entries"),
         )
         self.case(
             "vector unit count of zero",
@@ -527,23 +518,31 @@ class NegativeControls(object):
             ("fabric.vec_units",),
         )
         self.case(
-            "vector unit count beyond the single implemented engine",
-            self.patch_geometry(lambda d: d["fabric"].update({"vec_units": 2})),
-            ("fabric.vec_units", "second engine could not be fed"),
+            "vector unit count beyond the implemented executor pool",
+            self.patch_geometry(lambda d: d["fabric"].update({"vec_units": 5})),
+            ("fabric.vec_units", "physical executor range 1..4"),
         )
+        if geom.get("vector"):
+            self.case(
+                "physical vector lane count zero",
+                self.patch_geometry(lambda d: d["vector"].update({"lanes": 0})),
+                ("vector.lanes",),
+            )
+            self.case(
+                "physical vector lane count beyond supported slots",
+                self.patch_geometry(lambda d: d["vector"].update({"lanes": 9})),
+                ("vector.lanes", "physical slot"),
+            )
+            self.case(
+                "vector executor times lane product beyond physical capacity",
+                self.patch_geometry(
+                    lambda d: (d["fabric"].update({"vec_units": 4}),
+                               d["vector"].update({"lanes": 3}))
+                ),
+                ("fabric.vec_units", "vector.lanes", "physical slot"),
+            )
 
-        # The four fabric hardware counts are caps now, not ranges.
-        # mosaic_core.sv instantiates exactly two clusters, exactly one shared
-        # MUL/DIV unit and exactly one memory endpoint; mosaic_cluster.sv
-        # instantiates exactly one ALU per cluster. The generated
-        # MOSAIC_CLUSTERS / MOSAIC_ALU_PER_CLUSTER / MOSAIC_MULDIV_UNITS /
-        # MOSAIC_LSU_UNITS reach the RTL only as mosaic_redirect_arb's port set
-        # and mosaic_lease_alloc's / mosaic_result_fifo's bookkeeping, so a wider
-        # count would size that bookkeeping for hardware the core does not build.
-        # Each control mutates one axis to a value wider (or narrower, for the
-        # clusters) than the RTL implements and requires the rejection to name
-        # both the key and the structural reason -- the schema enum and the
-        # semantic rule must agree on the same set.
+        # Cluster topology remains fixed; execution pools have physical bounds.
         self.case(
             "cluster count beyond the two the core instantiates",
             self.patch_geometry(lambda d: d["fabric"].update({"clusters": 4})),
@@ -555,19 +554,29 @@ class NegativeControls(object):
             ("fabric.clusters", "exactly 2 clusters"),
         )
         self.case(
-            "ALU count beyond the single ALU per cluster",
-            self.patch_geometry(lambda d: d["fabric"].update({"alu_per_cluster": 2})),
-            ("fabric.alu_per_cluster", "no second issue port"),
+            "ALU count zero with a remaining MUL/DIV unit",
+            self.patch_geometry(lambda d: d["fabric"].update({"alu_per_cluster": 0})),
+            ("fabric.alu_per_cluster", "at least 1 for integer ALU grants"),
         )
         self.case(
-            "MUL/DIV count beyond the single shared unit",
-            self.patch_geometry(lambda d: d["fabric"].update({"mul_div_units": 2})),
-            ("fabric.mul_div_units", "no request source and no result path"),
+            "ALU count exceeds distinct issue candidates",
+            self.patch_geometry(
+                lambda d: (d["fabric"].update({"alu_per_cluster": 3,
+                                              "iq_entries_per_cluster": 2,
+                                              "result_fifo_per_cluster": 4}))
+            ),
+            ("fabric.alu_per_cluster", "fabric.iq_entries_per_cluster",
+             "distinct simultaneous grants"),
         )
         self.case(
-            "load/store unit count beyond the single memory endpoint",
-            self.patch_geometry(lambda d: d["lsu"].update({"units": 2})),
-            ("lsu.units", "scheduled against hardware that does not exist"),
+            "MUL/DIV count beyond the implemented engine pool",
+            self.patch_geometry(lambda d: d["fabric"].update({"mul_div_units": 5})),
+            ("fabric.mul_div_units", "engine pool range 1..4"),
+        )
+        self.case(
+            "load/store unit count beyond the implemented pipe pool",
+            self.patch_geometry(lambda d: d["lsu"].update({"units": 3})),
+            ("lsu.units", "physical pipe range 1..2"),
         )
 
         # The cache rules only apply to a geometry that declares caches; p0

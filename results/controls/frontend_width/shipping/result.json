@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "case": "perf.equal_resource_compare",
+  "case": "retire.width_and_order",
   "verdict": "PASS",
-  "detail": "workloads=4 configs=7 baseline_cycles=3373/3458/1436/2777 resources=rob=64 iq=8 prf=96 banks=4 clusters=2 l1=64B/32sets/4way lanes=8 reset=8 vlenb=16 arch_identical=yes",
+  "detail": "checks=13258 events=517 retires=516 comparisons=12272 dual=54 single=353 same_rd=9 trap_blocked=1 cycles=9923 seed=1",
   "seed": 1,
   "max_cycles": 4000000,
-  "checks": 188,
+  "checks": 13259,
   "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T05:30:46Z",
+  "timestamp": "2026-10-04T03:55:34Z",
   "first_mismatch": ""
 }

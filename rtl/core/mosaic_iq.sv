@@ -1,21 +1,21 @@
 // ============================================================================
 // mosaic_iq -- work package I-022: the local issue queue of one cluster, with
-// oldest-ready arbitration to that cluster's local functional unit.
+// oldest-ready arbitration to that cluster's configured execution lanes.
 //
 // Sized entirely from the generated configuration package. Nothing here names a
-// depth: MOSAIC_IQ_ENTRIES, MOSAIC_XLEN, MOSAIC_INT_PRF_TAG_W,
-// MOSAIC_MAX_UOPS_PER_MACRO and MOSAIC_ROB_ENTRIES are the geometry file's
-// values, and they are read as `localparam`s rather than as parameters with
-// defaults, because a parameter default is a second place for the geometry to
+// depth or grant count: MOSAIC_IQ_ENTRIES, MOSAIC_ALU_PER_CLUSTER, MOSAIC_XLEN,
+// MOSAIC_INT_PRF_TAG_W, MOSAIC_MAX_UOPS_PER_MACRO and MOSAIC_ROB_ENTRIES are the
+// geometry file's values, read as `localparam`s rather than overridable parameter
+// defaults. A parameter default is a second place for the geometry to
 // be written down and a parameter a caller may override is a second geometry.
 // There is deliberately no `MOSAIC_CLUSTERS` here either: this module is one
 // cluster's queue and knows nothing about how many of them the fabric has.
 //
 // ------------------------------------------------- what one entry holds, why
 //
-// One entry per **uop**, not per macro-instruction: the local FU consumes one uop
-// at a time and a macro that expands into three children occupies three slots,
-// each with its own identity. An entry carries
+// One entry per **uop**, not per macro-instruction: each execution lane consumes
+// one uop at a time, and a macro expanding into three children occupies three
+// slots, each with its own identity. An entry carries
 //
 //   * `uop_id`  {rob_index, rob_gen, uop_index}. The ROB index alone is a
 //               wrapping pointer and cannot name an in-flight uop; the
@@ -132,14 +132,12 @@
 //         takes the ready bit and the value from the operand collector, not from
 //         this port. Nothing here is a speculative ready.
 //
-// grant   one issue per cycle to the local FU. `grant_valid` holds the chosen
-//         entry and its payload is stable until the FU accepts it, and the entry
-//         leaves the queue on the accepting edge and not before it. "An entry
-//         must not disappear until the FU has taken it" is the card's blocking
-//         rule; the per-slot `granted` bit is the register that enforces it,
-//         because a granted entry is excluded from selection while it is
-//         outstanding, so it can be neither lost nor issued twice. The single
-//         documented exception is a kill, below.
+// grant   configured-width issue lanes. Lane 0 accepts every class; additional
+//         lanes select only ALU entries so shared branch/MD/FP routes remain
+//         single port. Each lane holds its own grant until accepted. Selection
+//         excludes every outstanding or already selected slot, even when a
+//         neighbouring lane stalls. `grant_enable` disables new selection, not
+//         an outstanding offer; the per-slot granted bit retains ownership.
 //
 // kill    removes the named macro's uops and, with `kill_younger`, every entry
 //         younger than the oldest of them. Kill has priority over an
@@ -163,11 +161,10 @@
 // selectable this cycle, and the value it presents is the broadcast one rather
 // than whatever the insert bus happened to carry. Both halves matter: readiness
 // and payload. The offered entry is always the *youngest* -- its age is the top
-// of the window by the invariant above -- so it is considered only when no
-// resident entry is eligible, which is the correct oldest-ready answer. It is
-// also why a naive "a same-cycle producer jumps the queue" rule is wrong: the
-// producer is *older* than the consumer it feeds, so the consumer must not
-// overtake it, and a directed test asserts exactly that ordering.
+// of the window by the invariant above -- so a lane considers it only after
+// every eligible resident is already owned by another lane or selected first.
+// A same-cycle insertion therefore cannot overtake an older eligible resident,
+// and only one lane can own that insertion.
 //
 // ------------------------------------------------------- reset and storage
 //
@@ -243,6 +240,7 @@ module mosaic_iq #(
   // Geometry, from the generated package only. `localparam` and not `parameter`
   // on purpose: see the note above the port list.
   localparam int unsigned DEPTH       = mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES,
+  localparam int unsigned GRANTS      = mosaic_cfg_pkg::MOSAIC_ALU_PER_CLUSTER,
   localparam int unsigned XLEN        = mosaic_cfg_pkg::MOSAIC_XLEN,
   localparam int unsigned TAG_W       = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W,
   localparam int unsigned ROB_INDEX_W = mosaic_cfg_pkg::MOSAIC_ROB_INDEX_W,
@@ -294,7 +292,7 @@ module mosaic_iq #(
   input  logic [TAG_GEN_W-1:0]     wu_gen,
   input  logic [XLEN-1:0]          wu_val,
 
-  // ------------------------------------- an earlier value-visible wakeup (I-090)
+  // ------------------------------------- an earlier value-visible wakeup (I-029)
   // The cluster's local bypass (I-027) taps its own functional unit's result one
   // cycle before the durable writeback broadcast reaches this queue, and offers
   // it here. The rule is the durable port's exactly -- an exact (tag,
@@ -310,16 +308,17 @@ module mosaic_iq #(
   input  logic [XLEN-1:0]          wu2_val   = '0,
 
   // ------------------------------------------------------------------- grant
-  output logic                     grant_valid,
-  input  logic                     grant_ready,
-  output logic [UOP_ID_W-1:0]      grant_uop,
-  output mosaic_uop_pkg::uop_meta_t grant_meta,
-  output logic [XLEN-1:0]          grant_imm,
-  output logic [XLEN-1:0]          grant_a,
-  output logic [XLEN-1:0]          grant_b,
-  output logic [TAG_W-1:0]         grant_dst_tag,
-  output logic [TAG_GEN_W-1:0]     grant_dst_gen,
-  output logic [IDX_W-1:0]         grant_index,     // slot presented; see below
+  input  logic [GRANTS-1:0]         grant_enable,
+  output logic [GRANTS-1:0]         grant_valid,
+  input  logic [GRANTS-1:0]         grant_ready,
+  output logic [UOP_ID_W-1:0]      grant_uop [GRANTS],
+  output mosaic_uop_pkg::uop_meta_t grant_meta [GRANTS],
+  output logic [XLEN-1:0]          grant_imm [GRANTS],
+  output logic [XLEN-1:0]          grant_a [GRANTS],
+  output logic [XLEN-1:0]          grant_b [GRANTS],
+  output logic [TAG_W-1:0]         grant_dst_tag [GRANTS],
+  output logic [TAG_GEN_W-1:0]     grant_dst_gen [GRANTS],
+  output logic [IDX_W-1:0]         grant_index [GRANTS],
 
   // -------------------------------------------------------------------- kill
   input  logic                     kill_valid,
@@ -371,7 +370,7 @@ module mosaic_iq #(
   output logic [31:0]              o_wu_stale,
   output logic [31:0]              o_wu_miss,
   // Operands resolved by the second, earlier wakeup port (I-027 wired by
-  // I-090). It is a separate counter from `o_wu_matched` because it counts a
+  // I-029). It is a separate counter from `o_wu_matched` because it counts a
   // different port: the durable broadcast's own counters keep their meaning.
   output logic [31:0]              o_wu2_matched
 );
@@ -409,6 +408,9 @@ module mosaic_iq #(
     end
     if (MAX_UOPS < 1) begin : g_bad_uops
       mosaic_iq_contract_violation u_uops();
+    end
+    if (GRANTS < 1 || GRANTS > DEPTH) begin : g_bad_grants
+      mosaic_iq_contract_violation u_grants();
     end
   endgenerate
 
@@ -518,6 +520,8 @@ module mosaic_iq #(
   // prescribes.
   logic [DEPTH-1:0] slot_valid;
   logic [DEPTH-1:0] slot_granted;
+  logic [GRANTS-1:0] pend_valid_q;
+  logic [IDX_W-1:0] pend_idx_q [GRANTS];
 
   logic [IDX_W-1:0] alloc_ptr;
   logic [CNT_W-1:0] occ_cnt;
@@ -668,7 +672,7 @@ module mosaic_iq #(
                     (ins_src2_tag == wu_tag) && (ins_src2_gen == wu_gen);
 `endif
 
-  // The second port's same-cycle insert path (I-027 wired by I-090): a uop
+  // The second port's same-cycle insert path (I-027 integrated with I-029): a uop
   // dispatched this cycle whose operand the local bypass publishes this cycle is
   // ready in that cycle, exactly as for the durable port. It is unconditional
   // because it is a different port from the one the NO_SAME_CYCLE_WAKEUP
@@ -751,112 +755,85 @@ module mosaic_iq #(
     end
   end
 
-  // An entry that has been presented and not yet accepted is not eligible.
-  // That is what stops it being issued twice, and it is what makes "hold the
-  // grant until the FU accepts it" a property of the arbitration and not only of
-  // the output wires.
-  logic [DEPTH-1:0] eligible;
+  // A lane owns its stalled entry. Reserve all outstanding entries before
+  // selecting new lanes, then reserve each new winner before scanning the next.
+  // This excludes duplicates independently of neighbouring ready signals.
+  logic [GRANTS-1:0] grant_from_ins;
+  logic [IDX_W-1:0] grant_idx [GRANTS];
+  logic [GRANTS-1:0] grant_fire;
+  logic [GRANTS-1:0] grant_taken;
+  logic [DEPTH-1:0] grant_present_mask;
+  logic ins_present;
+  logic ins_taken;
+  logic [DEPTH-1:0] grant_rm_mask;
+  logic [CNT_W-1:0] grant_count;
 
   always_comb begin
-    for (int unsigned i = 0; i < DEPTH; i++) eligible[i] = entry_ready[i] && !slot_granted[i];
-  end
-
-  // Oldest-ready, by age, over the resident entries. A lowest-index scan is
-  // simpler and wrong: a slot index says nothing about age, and the allocation
-  // pointer cycles, so the oldest live entry is regularly not the lowest slot.
-  logic            win_found;
-  logic [IDX_W-1:0] win_idx;
-
-  always_comb begin
-    logic [AGE_W-1:0] best_age;
-    win_found = 1'b0;
-    win_idx   = {IDX_W{1'b0}};
-    best_age  = {AGE_W{1'b0}};
-    for (int unsigned i = 0; i < DEPTH; i++) begin
-      if (eligible[i] && (!win_found || IsOlder(ent_age[i], best_age))) begin
-        win_found = 1'b1;
-        win_idx   = IDX_W'(i);
-        best_age  = ent_age[i];
+    logic [DEPTH-1:0] reserved;
+    logic insert_reserved;
+    reserved = slot_granted;
+    insert_reserved = 1'b0;
+    grant_valid = '0;
+    grant_from_ins = '0;
+    for (int unsigned lane = 0; lane < GRANTS; lane++) begin
+      logic found;
+      logic [AGE_W-1:0] best_age;
+      found = 1'b0;
+      best_age = '0;
+      grant_idx[lane] = alloc_slot;
+      if (pend_valid_q[lane]) begin
+        grant_idx[lane] = pend_idx_q[lane];
+        grant_valid[lane] = !rst && !kill_mask[pend_idx_q[lane]];
+      end else if (grant_enable[lane]) begin
+        for (int unsigned i = 0; i < DEPTH; i++) begin
+          if (entry_ready[i] && !reserved[i] && !kill_mask[i] &&
+              ((lane == 0) || ent_meta[i].class_ == mosaic_uop_pkg::UOP_ALU) &&
+              (!found || IsOlder(ent_age[i], best_age))) begin
+            found = 1'b1;
+            best_age = ent_age[i];
+            grant_idx[lane] = IDX_W'(i);
+          end
+        end
+        if (found) begin
+          reserved[grant_idx[lane]] = 1'b1;
+          grant_valid[lane] = !rst;
+        end else if (ins_ready_now && !insert_reserved &&
+                     ((lane == 0) || ins_meta.class_ == mosaic_uop_pkg::UOP_ALU)) begin
+          grant_from_ins[lane] = 1'b1;
+          insert_reserved = 1'b1;
+          grant_valid[lane] = !rst;
+        end
       end
-    end
-  end
-
-  // The entry currently presented and not yet accepted. At most one exists, by
-  // construction: a fresh selection is only made while none is outstanding.
-  logic            pend_found;
-  logic [IDX_W-1:0] pend_idx;
-
-  always_comb begin
-    pend_found = 1'b0;
-    pend_idx   = {IDX_W{1'b0}};
-    for (int unsigned i = 0; i < DEPTH; i++) begin
-      if (slot_granted[i]) begin
-        pend_found = 1'b1;
-        pend_idx   = IDX_W'(i);
-      end
-    end
-  end
-
-  // A kill naming the presented entry withdraws the grant: a squashed uop must
-  // not issue. This is the one documented exception to "grant_valid holds until
-  // accepted", and it exists because the alternative issues a uop that is not
-  // live.
-  logic pend_killed;
-  assign pend_killed = pend_found && kill_mask[pend_idx];
-
-  // The offered entry is the youngest of all, by the window invariant, so it is
-  // considered only when no resident entry is eligible.
-  logic win_is_ins;
-  assign win_is_ins = !pend_found && !win_found && ins_ready_now;
-
-  assign grant_valid = !rst && (pend_found ? !pend_killed : (win_found || ins_ready_now));
-
-  // Which entry is presented, and whether its payload is read from the store or
-  // from the insert bus.
-  logic             grant_from_ins;
-  logic [IDX_W-1:0] grant_idx;
-
 `ifdef MOSAIC_IQ_MUTANT_UNSTABLE_GRANT
-  // NEGATIVE CONTROL 4: the outstanding grant is not held. An entry offered on
-  // the insert port takes the grant away even while one is already outstanding
-  // and unaccepted, so the functional unit is offered a different entry each
-  // cycle of a stall, the entry it was looking at is never issued, and it leaks
-  // in the queue. An earlier version of this mutant only removed the
-  // `granted` exclusion from the arbitration, which is *not* a defect: the
-  // outstanding entry is still the oldest ready one, so oldest-ready selection
-  // re-picks it and the mutant was vacuous. The hold's observable consequence is
-  // that a fresh candidate must not overtake an outstanding grant, and that is
-  // what is broken here.
-  assign grant_from_ins = ins_ready_now;
-`else
-  assign grant_from_ins = !pend_found && win_is_ins;
+      if (lane == 0 && ins_ready_now) grant_from_ins[lane] = 1'b1;
 `endif
-  assign grant_idx      = pend_found ? pend_idx : (win_found ? win_idx : alloc_slot);
+    end
+  end
 
-  logic grant_fire;
-  logic grant_taken;
-  assign grant_fire = grant_valid && grant_ready;
-
-
-  // An entry accepted by the FU leaves the queue on this edge, and not before.
+  assign grant_fire = grant_valid & grant_ready;
 `ifdef MOSAIC_IQ_MUTANT_DROP_ON_GRANT
-  // NEGATIVE CONTROL 5: the entry is removed as soon as it is *presented*, so a
-  // grant the functional unit never accepts loses the uop. This is the card's
-  // blocking rule, "grant 未被 FU 接受就移除 entry", stated as a defect.
-  assign grant_taken = grant_fire || grant_valid;
+  assign grant_taken = grant_fire | grant_valid;
 `else
   assign grant_taken = grant_fire;
 `endif
 
-  // The offered entry leaves the queue in the same cycle it was offered, so it
-  // never becomes resident and must not be counted a second time.
-  logic ins_taken;
-  assign ins_taken = ins_fire && grant_taken && grant_from_ins;
-
-  logic [DEPTH-1:0] grant_rm_mask;
   always_comb begin
-    grant_rm_mask = {DEPTH{1'b0}};
-    if (grant_taken && !grant_from_ins) grant_rm_mask[grant_idx] = 1'b1;
+    grant_rm_mask = '0;
+    grant_present_mask = '0;
+    ins_present = 1'b0;
+    ins_taken = 1'b0;
+    grant_count = '0;
+    for (int unsigned lane = 0; lane < GRANTS; lane++) begin
+      if (grant_valid[lane]) begin
+        if (grant_from_ins[lane]) ins_present = 1'b1;
+        else grant_present_mask[grant_idx[lane]] = 1'b1;
+      end
+      if (grant_taken[lane]) begin
+        grant_count = grant_count + CNT_W'(1);
+        if (grant_from_ins[lane]) ins_taken = ins_fire;
+        else grant_rm_mask[grant_idx[lane]] = 1'b1;
+      end
+    end
   end
 
   // A resident entry leaves once. An entry that is both granted and killed in
@@ -947,8 +924,8 @@ module mosaic_iq #(
   // this cycle's removals have closed their holes and after any base slide.
   // There is no combinational loop: the removal count and the base slide depend
   // on the resident selection, which never depends on the offered entry's age --
-  // the offered entry is always the youngest and is considered only when nothing
-  // resident is eligible.
+  // the offered entry is always the youngest and enters arbitration only after
+  // the lane's remaining eligible residents have been selected.
   logic [AGE_W-1:0] ins_age;
   logic [AGE_W-1:0] age_ctr_next;
   // Whether the insertion path advances the allocator and takes an age.
@@ -971,43 +948,45 @@ module mosaic_iq #(
   // with a grant -- and the metadata the observation port shows -- belongs to a
   // different uop. That is the defect `MOSAIC_IQ_MUTANT_META_SWAP` injects; the
   // width stays the type's, only the index moves.
-  logic [IDX_W-1:0] grant_meta_idx;
   logic [IDX_W-1:0] obs_meta_idx;
 `ifdef MOSAIC_IQ_MUTANT_META_SWAP
-  assign grant_meta_idx = grant_idx ^ IDX_W'(1);
-  assign obs_meta_idx   = obs_index_s ^ IDX_W'(1);
+  assign obs_meta_idx = obs_index_s ^ IDX_W'(1);
 `else
-  assign grant_meta_idx = grant_idx;
-  assign obs_meta_idx   = obs_index_s;
+  assign obs_meta_idx = obs_index_s;
 `endif
 
   // ---------------------------------------------------------- grant payload
   always_comb begin
-    if (grant_from_ins) begin
-      grant_uop     = ins_uop;
-      grant_meta    = ins_meta;
-      grant_imm     = ins_imm;
-      grant_a       = ins_hit1 ? wu_val : (ins2_hit1 ? wu2_val : ins_src1_val);
-      grant_b       = ins_hit2 ? wu_val : (ins2_hit2 ? wu2_val : ins_src2_val);
-      grant_dst_tag = ins_dst_tag;
-      grant_dst_gen = ins_dst_gen;
-    end else begin
-      grant_uop     = ent_uop[grant_idx];
-      grant_meta    = ent_meta[grant_meta_idx];
-      grant_imm     = ent_imm[grant_idx];
-      grant_a       = wu_hit1[grant_idx] ? wu_val
-                      : (wu2_hit1[grant_idx] ? wu2_val : ent_s1_val[grant_idx]);
-      grant_b       = wu_hit2[grant_idx] ? wu_val
-                      : (wu2_hit2[grant_idx] ? wu2_val : ent_s2_val[grant_idx]);
-      grant_dst_tag = ent_dst_tag[grant_idx];
-      grant_dst_gen = ent_dst_gen[grant_idx];
+    for (int unsigned lane = 0; lane < GRANTS; lane++) begin
+      logic [IDX_W-1:0] meta_idx;
+`ifdef MOSAIC_IQ_MUTANT_META_SWAP
+      meta_idx = grant_idx[lane] ^ IDX_W'(1);
+`else
+      meta_idx = grant_idx[lane];
+`endif
+      if (grant_from_ins[lane]) begin
+        grant_uop[lane] = ins_uop;
+        grant_meta[lane] = ins_meta;
+        grant_imm[lane] = ins_imm;
+        grant_a[lane] = ins_hit1 ? wu_val : (ins2_hit1 ? wu2_val : ins_src1_val);
+        grant_b[lane] = ins_hit2 ? wu_val : (ins2_hit2 ? wu2_val : ins_src2_val);
+        grant_dst_tag[lane] = ins_dst_tag;
+        grant_dst_gen[lane] = ins_dst_gen;
+      end else begin
+        grant_uop[lane] = ent_uop[grant_idx[lane]];
+        grant_meta[lane] = ent_meta[meta_idx];
+        grant_imm[lane] = ent_imm[grant_idx[lane]];
+        grant_a[lane] = wu_hit1[grant_idx[lane]] ? wu_val
+            : (wu2_hit1[grant_idx[lane]] ? wu2_val : ent_s1_val[grant_idx[lane]]);
+        grant_b[lane] = wu_hit2[grant_idx[lane]] ? wu_val
+            : (wu2_hit2[grant_idx[lane]] ? wu2_val : ent_s2_val[grant_idx[lane]]);
+        grant_dst_tag[lane] = ent_dst_tag[grant_idx[lane]];
+        grant_dst_gen[lane] = ent_dst_gen[grant_idx[lane]];
+      end
+      grant_index[lane] = grant_valid[lane] ? grant_idx[lane] : alloc_ptr;
     end
   end
 
-  // The presented slot. Meaningful when `grant_valid` is high, which is the only
-  // time a consumer may look at the grant at all; otherwise it is the current
-  // winner's slot, or the allocation pointer when there is no winner.
-  assign grant_index = grant_valid ? grant_idx : (win_found ? win_idx : alloc_ptr);
 
   // -------------------------------------------------- duplicate destinations
   // Exactly-once ownership in hardware: no two live entries may name the same
@@ -1071,6 +1050,7 @@ module mosaic_iq #(
     if (rst) begin
       slot_valid    <= {DEPTH{1'b0}};
       slot_granted  <= {DEPTH{1'b0}};
+      pend_valid_q <= '0;
       occ_cnt       <= {CNT_W{1'b0}};
       alloc_ptr     <= {IDX_W{1'b0}};
       age_ctr       <= {AGE_W{1'b0}};
@@ -1141,10 +1121,17 @@ module mosaic_iq #(
           slot_valid[i] <= 1'b1;
           // Presented in the cycle it was created and not accepted: it becomes
           // the outstanding grant from here on.
-          if (grant_valid && grant_from_ins) slot_granted[i] <= 1'b1;
-        end else if (grant_valid && !pend_found && !grant_from_ins &&
-                     (win_idx == IDX_W'(i))) begin
+          slot_granted[i] <= ins_present;
+        end else if (grant_present_mask[i]) begin
           slot_granted[i] <= 1'b1;
+        end
+      end
+      for (int unsigned lane = 0; lane < GRANTS; lane++) begin
+        if (pend_valid_q[lane] && kill_mask[pend_idx_q[lane]]) begin
+          pend_valid_q[lane] <= 1'b0;
+        end else if (grant_valid[lane]) begin
+          pend_valid_q[lane] <= !grant_taken[lane];
+          pend_idx_q[lane] <= grant_idx[lane];
         end
       end
 
@@ -1168,7 +1155,7 @@ module mosaic_iq #(
       age_ctr <= age_ctr_next;
 
       if (ins_fire) ins_total_q <= ins_total_q + 32'd1;
-      if (grant_taken) grant_total_q <= grant_total_q + 32'd1;
+      if (grant_count != '0) grant_total_q <= grant_total_q + 32'(grant_count);
       if (kill_only_mask != {DEPTH{1'b0}}) begin
         kill_total_q <= kill_total_q + 32'(PopCount(kill_only_mask));
       end

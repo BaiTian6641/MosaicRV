@@ -208,7 +208,7 @@ module mosaic_cluster_bypass #(
     output logic [RGEN_W-1:0]  slot_rob_gen,
     output logic [UOP_W-1:0]   slot_uop_index,
 
-    // ------------------------------------- the early value-visible wakeup (I-090)
+    // ------------------------------------- the early value-visible wakeup (I-029)
     // The source this unit offers a consumer one cycle before the durable
     // broadcast: the registered slot in the shipping build (the producer's own
     // result under the EARLY_TAP control). It is the same selection the match
@@ -360,7 +360,7 @@ module mosaic_cluster_bypass #(
   assign slot_rob_gen   = slot_rgen_q;
   assign slot_uop_index = slot_uop_q;
 
-  // The early wakeup a consumer takes (I-090): the same source the match reads.
+  // The early wakeup a consumer takes (I-029): the same source the match reads.
   assign bp_src_valid = bsrc_valid;
   assign bp_src_tag   = bsrc_tag;
   assign bp_src_gen   = bsrc_gen;

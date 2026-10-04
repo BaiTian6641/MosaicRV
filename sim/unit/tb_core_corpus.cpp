@@ -391,10 +391,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 }
 inline uint64_t PayloadLane(uint64_t value, uint32_t /*lane*/) { return value; }
 
-uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-  const uint64_t mask = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-  return (packed >> (lane * width)) & mask;
-}
 
 class Harness {
  public:
@@ -699,17 +695,17 @@ class Harness {
                   static_cast<unsigned>(fbits(96, 127)));
     }
     if (g_.retire_width >= 2) {
-      Compare("retire lane 1 is never set without lane 0",
-              ((mask & 2u) == 0) || ((mask & 1u) != 0), "ev_valid=" + Dec(mask));
+      Compare("retirement valid lanes form a dense prefix",
+              (mask & (mask + 1u)) == 0, "ev_valid=" + Dec(mask));
     }
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((mask & (1u << lane)) == 0) continue;
       Retire r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.rd = static_cast<uint32_t>(PackedLane(dut_->ev_rd_o, lane, 5));
-      r.seq = static_cast<uint32_t>(PackedLane(dut_->ev_seq_o, lane, g_.seq_w));
-      r.reg_we = PackedLane(dut_->ev_reg_we_o, lane, 1) != 0;
+      r.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+      r.seq = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w));
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
       r.cycle = cycles_;
       if (!retires_.empty()) {
         const uint32_t prev = retires_.back().seq;

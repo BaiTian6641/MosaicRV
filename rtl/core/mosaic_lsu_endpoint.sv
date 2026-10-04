@@ -98,12 +98,10 @@
 //         step, and the SC is one beat on the port by construction rather than
 //         by a second rule.
 //
-// The reservation manager (`mosaic_reservation`) sits beside the port because
-// this module is the only place that can see every event the reservation is a
-// function of: this hart's stores, AMOs and SCs, another agent's writes
-// (`ext_write_valid_i`), and a trap or context switch (`flush_i`). Its contract
-// -- the granule, the invalidation set, and why over-invalidation is a defect
-// here rather than a liberty -- is documented in that module.
+// Reservation state belongs to the hart, not a physical endpoint. This module
+// exports check/set/consume/write events to the central reservation manager.
+// Cancellation clears architectural liveness but retains physical ownership
+// until the old memory response and the endpoint result have both drained.
 // ============================================================================
 
 `ifndef MOSAIC_LSU_ENDPOINT_SV_
@@ -116,7 +114,10 @@
 `include "mosaic_cfg_pkg.svh"
 /* verilator lint_on UNUSEDPARAM */
 
-module mosaic_lsu_endpoint (
+module mosaic_lsu_endpoint #(
+    localparam int unsigned PIPE_ID_W = mosaic_cfg_pkg::MOSAIC_LSU_UNITS <= 1
+        ? 1 : $clog2(mosaic_cfg_pkg::MOSAIC_LSU_UNITS)
+) (
     input  logic                          clk,
     input  logic                          rst,
 
@@ -167,20 +168,18 @@ module mosaic_lsu_endpoint (
     output logic                          mem_rsp_ready_o,
     input  mosaic_uop_pkg::mem_rsp_t      mem_rsp_i,
 
-    // ------------------------------------------ the coherence notification (A)
-    // Work package I-040. A write another agent performed, delivered to the
-    // reservation manager so a reservation that a conflicting write has
-    // invalidated cannot outlive it. In this profile there is no cache and one
-    // hart on the port, so there is no fabric to snoop and the notification is a
-    // port: a deeper design drives it from the same invalidation traffic its
-    // caches see, and the case drives it from the second agent it models. It has
-    // no effect on any access -- it is neither a request nor a response -- so an
-    // ordinary machine that ties it low is unchanged.
-    input  logic                          ext_write_valid_i,
-    input  logic [63:0]                   ext_write_addr_i,
-    input  logic [3:0]                    ext_write_bytes_i,
-
-    // A trap or a context switch: the hart's reservation does not survive it.
+    input  logic [PIPE_ID_W-1:0]           pipe_id_i,
+    output logic [PIPE_ID_W-1:0]           o_pipe_id,
+    output logic                          o_live,
+    input  logic                          res_hit_i,
+    output logic                          res_set_valid_o,
+    output logic [63:0]                   res_set_addr_o,
+    output logic                          res_check_valid_o,
+    output logic [63:0]                   res_check_addr_o,
+    output logic                          res_consume_o,
+    output logic                          res_own_write_valid_o,
+    output logic [63:0]                   res_own_write_addr_o,
+    output logic [3:0]                    res_own_write_bytes_o,
     input  logic                          flush_i,
 
     // ------------------------------------------------------------ observability
@@ -212,20 +211,9 @@ module mosaic_lsu_endpoint (
     // attribute, so a case can attribute every data-port beat to the access
     // class the instruction asked for instead of inferring it from the address.
     output logic [1:0]                    o_txn_kind,
-    // The reservation, and what happened to it. `o_res_valid`/`o_res_granule`
-    // are the state itself, so a case can require an LR to establish it and each
-    // invalidation source to destroy it rather than only observing the SC status
-    // it produces.
-    output logic                          o_res_valid,
-    output logic [63:0]                   o_res_granule,
     output logic [31:0]                   o_lr_ctr,
     output logic [31:0]                   o_sc_ok_ctr,
-    output logic [31:0]                   o_sc_fail_ctr,
-    output logic [31:0]                   o_res_set_ctr,
-    output logic [31:0]                   o_res_clear_ctr,
-    output logic [31:0]                   o_res_ext_inval_ctr,
-    output logic [31:0]                   o_res_hit_ctr,
-    output logic [31:0]                   o_res_miss_ctr
+    output logic [31:0]                   o_sc_fail_ctr
 );
 
   // --------------------------------------------------------------- localparams
@@ -277,6 +265,8 @@ module mosaic_lsu_endpoint (
   } state_e;
 
   state_e state_q;
+  logic live_q;
+  logic [PIPE_ID_W-1:0] pipe_id_q;
 
   // The transaction being served. Held across the memory round trip, so the
   // response can name the uop it belongs to even if that uop has since been
@@ -487,9 +477,9 @@ module mosaic_lsu_endpoint (
   // The endpoint holds the port free but refuses the *next real* request until
   // the deferred write has gone, so the only thing that can use the window is
   // the competing agent the case models.
-  assign req_ready_o = (state_q == ST_IDLE) && !amo_pending_q;
+  assign req_ready_o = (state_q == ST_IDLE) && !amo_pending_q && !flush_i;
 `else
-  assign req_ready_o = (state_q == ST_IDLE);
+  assign req_ready_o = (state_q == ST_IDLE) && !flush_i;
 `endif
   assign accept_c    = req_valid_i && req_ready_o;
 
@@ -577,7 +567,8 @@ module mosaic_lsu_endpoint (
   // The read beat is offered in ST_REQ, the atomic write beat in ST_AMO_W.
   // Nothing else is offered from any other state, so the two beats of one AMO
   // are adjacent on the port with no other access between them.
-  assign mem_req_valid_o = (state_q == ST_REQ) || (state_q == ST_AMO_W);
+  assign mem_req_valid_o = ((state_q == ST_REQ) || (state_q == ST_AMO_W)) &&
+                           (live_q || req_q.we || flush_i);
 
   // `ST_AMO_W` is always a write; `ST_REQ` is whatever the transaction is.
   logic amo_write_c;
@@ -622,71 +613,29 @@ module mosaic_lsu_endpoint (
   // The memory response is taken in the read-wait and the write-ack states.
   assign mem_rsp_ready_o = (state_q == ST_WAIT) || (state_q == ST_AMO_WAIT);
 
-  // ==========================================================================
-  // I-040: the LR/SC reservation manager
-  // ==========================================================================
-  // The reservation lives next to the only structure that can see every event
-  // the ISA makes it a function of: the endpoint performs this hart's stores,
-  // AMOs and SCs, and it is where another agent's writes are notified to.
-  //
-  // The four sources, and where each comes from:
-  //
-  //   own write    `mem_req_valid_o && mem_req_o.we` -- the offered write beat.
-  //                One strobe covers an ordinary store, an AMO's write beat and
-  //                an SC's write beat, so "a store, an AMO, or an SC" cannot be
-  //                three rules that disagree.
-  //   external     `ext_write_valid_i`, the notification described at the port.
-  //   SC consumed  `accept_c && req_i.is_sc`: an SC pairs with the most recent
-  //                LR whether it succeeds or fails, so it consumes the
-  //                reservation either way.
-  //   flush        `flush_i`: an exception or context switch, wired from the
-  //                core's redirect.
-  //
-  // The LR's establishment is the read's completion -- the cycle the memory
-  // returns the old value -- and only when that read did not fault: a faulting
-  // LR has not read the location, so it cannot reserve it.
-  logic        res_valid_c;
-  logic [63:0] res_granule_c;
-  logic        res_hit_c;
-  logic        res_set_c;
-  logic        res_consume_c;
-  logic        res_check_c;
-  logic        res_own_write_c;
-  logic [3:0]  res_own_bytes_c;
-  logic [31:0] res_set_ctr_c, res_clear_ctr_c, res_ext_inval_ctr_c;
-  logic [31:0] res_hit_ctr_c, res_miss_ctr_c;
-
-  assign res_set_c     = (state_q == ST_WAIT) && mem_rsp_valid_i &&
-                         req_q.is_lr && !mem_rsp_i.fault;
-  assign res_consume_c = accept_c && req_i.is_sc;
-  assign res_check_c   = accept_c && req_i.is_sc;
-  assign res_own_write_c   = mem_req_valid_o && mem_req_o.we;
-  assign res_own_bytes_c   = 4'(mosaic_uop_pkg::size_bytes(req_q.size));
-
-  mosaic_reservation u_reservation (
-      .clk                (clk),
-      .rst                (rst),
-      .set_valid_i        (res_set_c),
-      .set_addr_i         (addr_q),
-      .check_addr_i       (addr_c),
-      .check_valid_i      (res_check_c),
-      .hit_o              (res_hit_c),
-      .own_write_valid_i  (res_own_write_c),
-      .own_write_addr_i   (addr_q),
-      .own_write_bytes_i  (res_own_bytes_c),
-      .ext_write_valid_i  (ext_write_valid_i),
-      .ext_write_addr_i   (ext_write_addr_i),
-      .ext_write_bytes_i  (ext_write_bytes_i),
-      .flush_valid_i      (flush_i),
-      .consume_valid_i    (res_consume_c),
-      .valid_o            (res_valid_c),
-      .granule_o          (res_granule_c),
-      .set_ctr_o          (res_set_ctr_c),
-      .clear_ctr_o        (res_clear_ctr_c),
-      .clear_ext_ctr_o    (res_ext_inval_ctr_c),
-      .hit_ctr_o          (res_hit_ctr_c),
-      .miss_ctr_o         (res_miss_ctr_c)
-  );
+  // Architectural LR/SC events are suppressed for cancelled transactions.
+  // Acceptance itself establishes liveness: testing live_q while IDLE would
+  // incorrectly suppress every SC. A flush prevents acceptance entirely.
+  logic res_hit_c;
+  assign res_hit_c = res_hit_i && !flush_i;
+`ifdef MOSAIC_LSU_MUTANT_KILLED_LR_SET
+  assign res_set_valid_o = (state_q == ST_WAIT) && mem_rsp_valid_i &&
+                           req_q.is_lr && !mem_rsp_i.fault;
+`else
+  assign res_set_valid_o = (state_q == ST_WAIT) && mem_rsp_valid_i &&
+                           req_q.is_lr && !mem_rsp_i.fault && live_q && !flush_i;
+`endif
+  assign res_set_addr_o = addr_q;
+  assign res_check_valid_o = accept_c && req_i.is_sc && !flush_i;
+  assign res_check_addr_o = addr_c;
+  assign res_consume_o = res_check_valid_o;
+  // Real write beats invalidate even if their architectural owner was killed.
+  assign res_own_write_valid_o = mem_req_valid_o && mem_req_o.we;
+  assign res_own_write_addr_o = mem_req_o.addr;
+  assign res_own_write_bytes_o = split_q || misalign_win_q
+      ? 4'd8 : (req_q.size[2] ? 4'd8 : 4'(mosaic_uop_pkg::size_bytes(req_q.size)));
+  assign o_live = live_q;
+  assign o_pipe_id = pipe_id_q;
 
   // ------------------------------------------------------- value extraction
   // The load's architectural value: the addressed byte lanes, sign- or
@@ -761,16 +710,10 @@ module mosaic_lsu_endpoint (
                          : req_q.is_sc  ? KIND_SC
                          : KIND_ORDINARY;
 
-  assign o_res_valid           = res_valid_c;
-  assign o_res_granule         = res_granule_c;
+  // Reservation observations are published by the central hart manager.
   assign o_lr_ctr              = lr_ctr_q;
   assign o_sc_ok_ctr           = sc_ok_ctr_q;
   assign o_sc_fail_ctr         = sc_fail_ctr_q;
-  assign o_res_set_ctr         = res_set_ctr_c;
-  assign o_res_clear_ctr       = res_clear_ctr_c;
-  assign o_res_ext_inval_ctr   = res_ext_inval_ctr_c;
-  assign o_res_hit_ctr         = res_hit_ctr_c;
-  assign o_res_miss_ctr        = res_miss_ctr_c;
 
   assign o_load_ctr         = load_ctr_q;
   assign o_store_ctr        = store_ctr_q;
@@ -787,6 +730,8 @@ module mosaic_lsu_endpoint (
   always_ff @(posedge clk) begin
     if (rst) begin
       state_q            <= ST_IDLE;
+      live_q             <= 1'b0;
+      pipe_id_q          <= '0;
       // `req_q` and `rsp_q` are deliberately NOT reset: neither is read
       // before it is written, because the state machine's state is the
       // validity of both. Resetting them would cost 200 bits of reset fanout
@@ -818,6 +763,11 @@ module mosaic_lsu_endpoint (
       sc_ok_ctr_q        <= 32'd0;
       sc_fail_ctr_q      <= 32'd0;
     end else begin
+      if (accept_c) begin
+        live_q <= 1'b1;
+        pipe_id_q <= pipe_id_i;
+      end
+      if (flush_i || commit_rsp_c) live_q <= 1'b0;
       // A held response leaves only when the consumer takes it. This is the
       // one transition that is not a function of the memory or of a new
       // request, and it is deliberately outside the case below so a response
@@ -948,7 +898,7 @@ module mosaic_lsu_endpoint (
 
         ST_WAIT: begin
           if (mem_rsp_valid_i) begin
-            if (req_q.is_amo) begin
+            if (req_q.is_amo && live_q && !flush_i) begin
               // The read beat returned. Latch the old doubleword and move to the
               // write beat in the very next cycle -- the endpoint is not idle in
               // between, so nothing else can touch the location.
@@ -968,7 +918,8 @@ module mosaic_lsu_endpoint (
 `else
               state_q <= ST_AMO_W;
 `endif
-            end else if (split_q && !split_hi_q && !mem_rsp_i.fault) begin
+            end else if (split_q && !split_hi_q && !mem_rsp_i.fault &&
+                         (req_q.we || (live_q && !flush_i))) begin
               // The low beat of a split misaligned access completed without a
               // fault: latch its window and offer the high beat. The endpoint
               // does not return to ST_IDLE in between, so the two beats are one
@@ -1086,6 +1037,25 @@ module mosaic_lsu_endpoint (
 
         default: state_q <= ST_IDLE;
       endcase
+      // An unaccepted speculative beat can be cancelled without a memory
+      // response. Accepted beats remain in WAIT and keep their original owner.
+      // Committed ordinary stores are irreversible and continue across flush.
+      if (!live_q && !req_q.we && (state_q == ST_REQ || state_q == ST_AMO_W) &&
+          !mem_req_valid_o) begin
+        rsp_q.id <= req_q.id;
+        rsp_q.fault <= 1'b0;
+        rsp_q.data <= 64'd0;
+        rsp_q.cause <= 64'd0;
+        rsp_q.tval <= tval_q;
+        rsp_valid_q <= 1'b1;
+        state_q <= ST_DONE;
+      end
+`ifdef MOSAIC_LSU_MUTANT_FREE_ON_FLUSH
+      if (flush_i) begin
+        state_q <= ST_IDLE;
+        rsp_valid_q <= 1'b0;
+      end
+`endif
     end
   end
 

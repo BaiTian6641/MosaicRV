@@ -360,3 +360,15 @@ the Makefile documents as not `-Wextra` clean.
 
 No check was weakened, no phase shortened, and no seed tuned to reach green in
 any of this.
+
+## Genuine configurable engine-pool cutover (2026-10-04)
+
+The one-engine Core bridge is replaced by `mosaic_md_unit`, instantiating real
+`fabric.mul_div_units` engines (1..4 within ROB capacity), independent retained
+destination identities and locked completion arbitration. The arithmetic leaf
+remains the implementation proved above. Parent clean count/Core matrix12/12,
+independent raw count-model reruns8/8, and two distinct exit1 admission/identity
+controls PASS. Exact bounded scope and preserved commands/hashes/results:
+`results/reports/S-3-md-pool.md`. This is not an ISA, vector, physical-timing or
+unmatched-resource performance claim.
+

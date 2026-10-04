@@ -399,3 +399,25 @@ Two conventions from this package that a future reader of the progress log needs
    `mret_valid_i` together will abort the simulation rather than take a defined
    branch. That is deliberate, but it is worth knowing before someone writes a
    random stimulus generator against this module.
+
+## 2026-10-04 — full retirement counts and explicit instret write precedence
+
+The retire-count port now derives its width from `MOSAIC_RETIRE_WIDTH + 1`;
+the C++ stimulus/model carries the complete integer count, not a Boolean.
+The directed counter sequence exercises every group count zero through the
+configured width, with independent accumulated expectation.
+
+Research of [ratified Zicsr ordering](https://docs.riscv.org/reference/isa/v20260120/unpriv/zicsr.html)
+exposed a real shared-oracle defect: an explicit minstret write must replace
+the writing instruction's implicit increment. The old RTL and model both added
+one after writing 0x50. The corrected oracle first fails at cycle886, expected
+0x50 versus actual0x51; shipping now suppresses the increment on the accepted
+write. Clock ticks remain a separate mechanism.
+
+Parent clean p0 case PASS:6595 shadow comparisons/6905cycles. Configured
+retire-width4 CSR case also PASS. Two different restored-defect controls exit1:
+old write-plus-increment fails0x50/0x51; Boolean group collapse fails expected3
+versus2 after counts1+2. Actual commands/hashes/results are retained by
+`run_csr_count_controls.py` under `results/controls/csr_counts/`.
+This supersedes the historical instret write-plus-tick expectation, without
+re-pinning an incidental test or claiming complete processor counter acceptance.

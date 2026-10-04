@@ -1,0 +1,71 @@
+{
+  "case": "diel.zvkt_executor",
+  "profile": "p3",
+  "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "tools/run_vector_diel_controls.py",
+    "--profile",
+    "p3"
+  ],
+  "source_sha256": {
+    "rtl/core/mosaic_vec_alu.sv": "be486033eef8d9adc1ebf6585cb6e13dc91304b395731cadb909dd6ff4887835",
+    "sim/unit/tb_vec.cpp": "945d9578fef66dde33142199abfe1bd2a8802b5c631d80c405826e177a5527e8",
+    "tools/run_vector_diel_controls.py": "dbadfebe9813d9e670b3eac1a75962a5df157c323b98919339fa6df2d16d6752"
+  },
+  "shipping": {
+    "sha256": "2b4ff204c11bbf131da09ab4236bb1f5fff76df74af7756efed4fa577c73bd48",
+    "exit": 0,
+    "pass": true,
+    "coverage": {
+      "ops": 54,
+      "forms": 111,
+      "cells": 11405,
+      "packets": 116537,
+      "planned_packets": 116537,
+      "active": 115330,
+      "masked": 34379,
+      "prestart": 5148,
+      "tail": 59013,
+      "wide_high": 6900,
+      "source_padding_vs2": 22670,
+      "source_padding_vs1": 7820,
+      "old_active": 43744,
+      "old_masked": 8976,
+      "old_prestart": 1728,
+      "old_tail": 15824,
+      "old_padding": 3520,
+      "old_neighbor": 2880
+    }
+  },
+  "controls": [
+    {
+      "mutant": "MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE",
+      "sha256": "f03379bc8b8ed2777956473dbd05e6bf7a82381f43e85a0e56f89f20f3ea9f39",
+      "different_binary": true,
+      "exit": 1,
+      "full_planned_record_region_coverage": true,
+      "coverage_error": "",
+      "latency_failures": 1650,
+      "progress_failures": 1650,
+      "non_timing_failures": 0,
+      "independent_operand_caught": true,
+      "first_latency_failure": "CHECK FAILED: diel-latency-equivalence vadd form0 sew8 lmul-3 scenario0 variant1: accept-to-done=21 baseline=23",
+      "caught": true
+    },
+    {
+      "mutant": "MOSAIC_VEC_ALU_MUTANT_DIEL_OLD_DST_BUBBLE",
+      "sha256": "6bd00a41fc03a30bf37f68da1507cf2d0356f27934377cea024cbb7d8f662501",
+      "different_binary": true,
+      "exit": 1,
+      "full_planned_record_region_coverage": true,
+      "coverage_error": "",
+      "latency_failures": 15847,
+      "progress_failures": 19257,
+      "non_timing_failures": 0,
+      "independent_operand_caught": true,
+      "first_latency_failure": "CHECK FAILED: diel-latency-equivalence vmseq form0 sew8 lmul-3 scenario0 variant1: accept-to-done=29 baseline=28",
+      "caught": true
+    }
+  ],
+  "pass": true
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "muldiv.engine_arbitration",
+  "verdict": "PASS",
+  "detail": "engines=1 overlap, held WB, capacity/reuse, simultaneous admission/WB, flush, generations, arithmetic",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 125,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T03:59:46Z",
+  "first_mismatch": ""
+}

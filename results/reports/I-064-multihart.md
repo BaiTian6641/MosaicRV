@@ -288,3 +288,32 @@ either parameter.
 * **No timing, area or Fmax claim.** The arbiter is combinational over four
   slots and the two cores are two full copies of the single-hart machine; the
   cost of the second domain is not measured here.
+
+## 9. Executable mappings after real instruction translation
+
+The fixture's data/signature tree was present at root[1], but its S-mode code at
+0x80002100/0x80004100 had no root[2] mapping. Instruction-fetch passthrough hid
+that omission before the real ITLB/walker integration. Correct fetch translation
+therefore produced instruction page faults, not the intended later load fault.
+
+Each root now has its own 4 KiB RX code mapping, with A/D set, through separate
+L1/L0 tables at 0x80012000..0x80015000. No blanket executable RAM superpage or
+translation bypass was added. The original data tree, separate ASIDs/PAs,
+independent signatures, and intentionally unmapped 0x40002000 remain unchanged.
+
+Parent clean-build p3 run: PASS, 30 checks, h0=102/h1=99 retires, 321 shared
+requests and 210 contention cycles. `run_multihart_controls.py` independently
+rebuilt shipping and all four RTL mutants; all mutant binaries differ and exit 1.
+Reference-swap and absent-executable-mapping controls also exit 1.
+
+The no-executable control reproduces the original failure: h0=38/h1=55 retires
+and a cause-12 instruction fetch fault. IGNORE_HART first corrupts `stream/h0`
+with hart1's instruction; GLOBAL_REDIRECT corrupts that stream's sequence.
+REUSE_TAG and ONE_HART_BUS first fail `hart 1 retired its program and parked`.
+Their structured result artifacts, including actual first mismatches or failed
+checks, are preserved in `results/controls/multihart_instruction_vm/summary.json`.
+Every RTL mutant's actual `-D` appears in its `build_command.txt`.
+
+This repairs the fixture and closes the recorded p3 regression, not full p3
+coherence, borrowing/cohort, four-hart, ISA or physical-performance acceptance.
+

@@ -3,15 +3,14 @@
 // package I-022.
 //
 // This is simulation-only glue and it contains no behaviour of its own. It
-// instantiates **two** `mosaic_iq` instances, one per cluster:
+// instantiates **two** isolated `mosaic_iq` fixture queues:
 //
 //   c0  the queue under test
 //   c1  an identical second queue, driven identically in the directed phases
 //       and differently in the randomised phase
 //
-// Two instances buy three things at once. The card says "initial: local FUs
-// only", and MOSAIC_CLUSTERS = 2 is the geometry that claim has to be true in,
-// so the two queues must be genuinely independent: a wakeup aimed at cluster 0
+// Two instances demonstrate local-FU isolation independently of the physical
+// Core cluster count: a wakeup aimed at fixture queue 0
 // must not make anything ready in cluster 1, and a kill in cluster 0 must not
 // free a slot in cluster 1. A single instance cannot demonstrate that, because
 // there is no other queue to *not* disturb. And because both instances run the
@@ -48,6 +47,18 @@
 
 `default_nettype none
 `resetall
+localparam int unsigned TB_GRANTS = mosaic_cfg_pkg::MOSAIC_ALU_PER_CLUSTER;
+localparam int unsigned TB_DEPTH = mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES;
+localparam int unsigned TB_XLEN = mosaic_cfg_pkg::MOSAIC_XLEN;
+localparam int unsigned TB_TAG_W = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W;
+localparam int unsigned TB_ROB_W = mosaic_cfg_pkg::MOSAIC_ROB_INDEX_W;
+localparam int unsigned TB_GEN_W = $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES) + 1;
+localparam int unsigned TB_UOP_W = (mosaic_cfg_pkg::MOSAIC_MAX_UOPS_PER_MACRO <= 1)
+    ? 1 : $clog2(mosaic_cfg_pkg::MOSAIC_MAX_UOPS_PER_MACRO);
+localparam int unsigned TB_ID_W = TB_ROB_W + TB_GEN_W + TB_UOP_W;
+localparam int unsigned TB_AGE_W = $clog2(4 * TB_DEPTH);
+localparam int unsigned TB_IDX_W = (TB_DEPTH <= 1) ? 1 : $clog2(TB_DEPTH);
+localparam int unsigned TB_CNT_W = $clog2(TB_DEPTH + 1);
 
 
 module mosaic_iq_tb (
@@ -57,9 +68,9 @@ module mosaic_iq_tb (
   // ================= cluster 0: insert =======================================
   input  logic         c0_ins_valid,
   output logic         c0_ins_ready,
-  input  logic [15:0]  c0_ins_uop,
+  input  logic [TB_ID_W-1:0]  c0_ins_uop,
   input  logic [2:0]   c0_ins_meta_class,
-  input  logic [63:0]  c0_ins_meta_pc,
+  input  logic [TB_XLEN-1:0]  c0_ins_meta_pc,
   input  logic [5:0]   c0_ins_meta_alu_op,
   input  logic [2:0]   c0_ins_meta_md_op,
   input  logic         c0_ins_meta_md_w,
@@ -71,75 +82,76 @@ module mosaic_iq_tb (
   input  logic         c0_ins_meta_mem_signed,
   input  logic         c0_ins_meta_is_fence,
   input  logic         c0_ins_meta_is_fence_i,
-  input  logic [63:0]  c0_ins_imm,
-  input  logic [6:0]   c0_ins_src1_tag,
-  input  logic [6:0]   c0_ins_src1_gen,
+  input  logic [TB_XLEN-1:0]  c0_ins_imm,
+  input  logic [TB_TAG_W-1:0]   c0_ins_src1_tag,
+  input  logic [TB_GEN_W-1:0]   c0_ins_src1_gen,
   input  logic         c0_ins_src1_ready,
-  input  logic [63:0]  c0_ins_src1_val,
-  input  logic [6:0]   c0_ins_src2_tag,
-  input  logic [6:0]   c0_ins_src2_gen,
+  input  logic [TB_XLEN-1:0]  c0_ins_src1_val,
+  input  logic [TB_TAG_W-1:0]   c0_ins_src2_tag,
+  input  logic [TB_GEN_W-1:0]   c0_ins_src2_gen,
   input  logic         c0_ins_src2_ready,
-  input  logic [63:0]  c0_ins_src2_val,
-  input  logic [6:0]   c0_ins_dst_tag,
-  input  logic [6:0]   c0_ins_dst_gen,
+  input  logic [TB_XLEN-1:0]  c0_ins_src2_val,
+  input  logic [TB_TAG_W-1:0]   c0_ins_dst_tag,
+  input  logic [TB_GEN_W-1:0]   c0_ins_dst_gen,
 
   // ================= cluster 0: wakeup =======================================
   input  logic         c0_wu_valid,
-  input  logic [6:0]   c0_wu_tag,
-  input  logic [6:0]   c0_wu_gen,
-  input  logic [63:0]  c0_wu_val,
+  input  logic [TB_TAG_W-1:0]   c0_wu_tag,
+  input  logic [TB_GEN_W-1:0]   c0_wu_gen,
+  input  logic [TB_XLEN-1:0]  c0_wu_val,
 
   // ================= cluster 0: grant ========================================
-  output logic         c0_grant_valid,
-  input  logic         c0_grant_ready,
-  output logic [15:0]  c0_grant_uop,
-  output logic [2:0]   c0_grant_meta_class,
-  output logic [63:0]  c0_grant_meta_pc,
-  output logic [5:0]   c0_grant_meta_alu_op,
-  output logic [2:0]   c0_grant_meta_md_op,
-  output logic         c0_grant_meta_md_w,
-  output logic [2:0]   c0_grant_meta_br_funct,
-  output logic         c0_grant_meta_is_jal,
-  output logic         c0_grant_meta_is_jalr,
-  output logic         c0_grant_meta_writes_link,
-  output logic [2:0]   c0_grant_meta_mem_size,
-  output logic         c0_grant_meta_mem_signed,
-  output logic         c0_grant_meta_is_fence,
-  output logic         c0_grant_meta_is_fence_i,
-  output logic [63:0]  c0_grant_imm,
-  output logic [63:0]  c0_grant_a,
-  output logic [63:0]  c0_grant_b,
-  output logic [6:0]   c0_grant_dst_tag,
-  output logic [6:0]   c0_grant_dst_gen,
-  output logic [2:0]   c0_grant_index,
+  input  logic [TB_GRANTS-1:0] c0_grant_enable,
+  output logic [TB_GRANTS-1:0] c0_grant_valid,
+  input  logic [TB_GRANTS-1:0] c0_grant_ready,
+  output logic [TB_ID_W-1:0] c0_grant_uop [TB_GRANTS],
+  output logic [2:0] c0_grant_meta_class [TB_GRANTS],
+  output logic [TB_XLEN-1:0] c0_grant_meta_pc [TB_GRANTS],
+  output logic [5:0] c0_grant_meta_alu_op [TB_GRANTS],
+  output logic [2:0] c0_grant_meta_md_op [TB_GRANTS],
+  output logic c0_grant_meta_md_w [TB_GRANTS],
+  output logic [2:0] c0_grant_meta_br_funct [TB_GRANTS],
+  output logic c0_grant_meta_is_jal [TB_GRANTS],
+  output logic c0_grant_meta_is_jalr [TB_GRANTS],
+  output logic c0_grant_meta_writes_link [TB_GRANTS],
+  output logic [2:0] c0_grant_meta_mem_size [TB_GRANTS],
+  output logic c0_grant_meta_mem_signed [TB_GRANTS],
+  output logic c0_grant_meta_is_fence [TB_GRANTS],
+  output logic c0_grant_meta_is_fence_i [TB_GRANTS],
+  output logic [TB_XLEN-1:0] c0_grant_imm [TB_GRANTS],
+  output logic [TB_XLEN-1:0] c0_grant_a [TB_GRANTS],
+  output logic [TB_XLEN-1:0] c0_grant_b [TB_GRANTS],
+  output logic [TB_TAG_W-1:0] c0_grant_dst_tag [TB_GRANTS],
+  output logic [TB_GEN_W-1:0] c0_grant_dst_gen [TB_GRANTS],
+  output logic [TB_IDX_W-1:0] c0_grant_index [TB_GRANTS],
 
   // ================= cluster 0: kill ========================================
   input  logic         c0_kill_valid,
-  input  logic [5:0]   c0_kill_rob_index,
-  input  logic [6:0]   c0_kill_rob_gen,
+  input  logic [TB_ROB_W-1:0]   c0_kill_rob_index,
+  input  logic [TB_GEN_W-1:0]   c0_kill_rob_gen,
   input  logic         c0_kill_younger,
 
   // ================= cluster 0: status ======================================
-  output logic [7:0]   c0_occupied,
-  output logic [3:0]   c0_count,
+  output logic [TB_DEPTH-1:0]   c0_occupied,
+  output logic [TB_CNT_W-1:0]   c0_count,
   output logic         c0_full,
   output logic         c0_dst_conflict,
-  output logic [4:0]   c0_age_ctr,
-  output logic [2:0]   c0_alloc_index,
+  output logic [TB_AGE_W-1:0]   c0_age_ctr,
+  output logic [TB_IDX_W-1:0]   c0_alloc_index,
 
   // ================= cluster 0: observation ================================
-  input  logic [2:0]   c0_obs_index,
+  input  logic [TB_IDX_W-1:0]   c0_obs_index,
   output logic         c0_obs_valid,
-  output logic [4:0]   c0_obs_age,
+  output logic [TB_AGE_W-1:0]   c0_obs_age,
   output logic         c0_obs_ready,
   output logic         c0_obs_granted,
-  output logic [6:0]   c0_obs_src1_tag,
-  output logic [6:0]   c0_obs_src1_gen,
-  output logic [6:0]   c0_obs_src2_tag,
-  output logic [6:0]   c0_obs_src2_gen,
-  output logic [15:0]  c0_obs_uop,
+  output logic [TB_TAG_W-1:0]   c0_obs_src1_tag,
+  output logic [TB_GEN_W-1:0]   c0_obs_src1_gen,
+  output logic [TB_TAG_W-1:0]   c0_obs_src2_tag,
+  output logic [TB_GEN_W-1:0]   c0_obs_src2_gen,
+  output logic [TB_ID_W-1:0]  c0_obs_uop,
   output logic [2:0]   c0_obs_meta_class,
-  output logic [63:0]  c0_obs_meta_pc,
+  output logic [TB_XLEN-1:0]  c0_obs_meta_pc,
   output logic [5:0]   c0_obs_meta_alu_op,
   output logic [2:0]   c0_obs_meta_md_op,
   output logic         c0_obs_meta_md_w,
@@ -151,13 +163,13 @@ module mosaic_iq_tb (
   output logic         c0_obs_meta_mem_signed,
   output logic         c0_obs_meta_is_fence,
   output logic         c0_obs_meta_is_fence_i,
-  output logic [63:0]  c0_obs_imm,
-  output logic [6:0]   c0_obs_dst_tag,
-  output logic [6:0]   c0_obs_dst_gen,
+  output logic [TB_XLEN-1:0]  c0_obs_imm,
+  output logic [TB_TAG_W-1:0]   c0_obs_dst_tag,
+  output logic [TB_GEN_W-1:0]   c0_obs_dst_gen,
   output logic         c0_obs_src1_ready,
   output logic         c0_obs_src2_ready,
-  output logic [63:0]  c0_obs_src1_val,
-  output logic [63:0]  c0_obs_src2_val,
+  output logic [TB_XLEN-1:0]  c0_obs_src1_val,
+  output logic [TB_XLEN-1:0]  c0_obs_src2_val,
 
   // ================= cluster 0: counters ====================================
   output logic [31:0]  c0_ins_total,
@@ -172,9 +184,9 @@ module mosaic_iq_tb (
   // ================= cluster 1: insert ======================================
   input  logic         c1_ins_valid,
   output logic         c1_ins_ready,
-  input  logic [15:0]  c1_ins_uop,
+  input  logic [TB_ID_W-1:0]  c1_ins_uop,
   input  logic [2:0]   c1_ins_meta_class,
-  input  logic [63:0]  c1_ins_meta_pc,
+  input  logic [TB_XLEN-1:0]  c1_ins_meta_pc,
   input  logic [5:0]   c1_ins_meta_alu_op,
   input  logic [2:0]   c1_ins_meta_md_op,
   input  logic         c1_ins_meta_md_w,
@@ -186,75 +198,76 @@ module mosaic_iq_tb (
   input  logic         c1_ins_meta_mem_signed,
   input  logic         c1_ins_meta_is_fence,
   input  logic         c1_ins_meta_is_fence_i,
-  input  logic [63:0]  c1_ins_imm,
-  input  logic [6:0]   c1_ins_src1_tag,
-  input  logic [6:0]   c1_ins_src1_gen,
+  input  logic [TB_XLEN-1:0]  c1_ins_imm,
+  input  logic [TB_TAG_W-1:0]   c1_ins_src1_tag,
+  input  logic [TB_GEN_W-1:0]   c1_ins_src1_gen,
   input  logic         c1_ins_src1_ready,
-  input  logic [63:0]  c1_ins_src1_val,
-  input  logic [6:0]   c1_ins_src2_tag,
-  input  logic [6:0]   c1_ins_src2_gen,
+  input  logic [TB_XLEN-1:0]  c1_ins_src1_val,
+  input  logic [TB_TAG_W-1:0]   c1_ins_src2_tag,
+  input  logic [TB_GEN_W-1:0]   c1_ins_src2_gen,
   input  logic         c1_ins_src2_ready,
-  input  logic [63:0]  c1_ins_src2_val,
-  input  logic [6:0]   c1_ins_dst_tag,
-  input  logic [6:0]   c1_ins_dst_gen,
+  input  logic [TB_XLEN-1:0]  c1_ins_src2_val,
+  input  logic [TB_TAG_W-1:0]   c1_ins_dst_tag,
+  input  logic [TB_GEN_W-1:0]   c1_ins_dst_gen,
 
   // ================= cluster 1: wakeup ======================================
   input  logic         c1_wu_valid,
-  input  logic [6:0]   c1_wu_tag,
-  input  logic [6:0]   c1_wu_gen,
-  input  logic [63:0]  c1_wu_val,
+  input  logic [TB_TAG_W-1:0]   c1_wu_tag,
+  input  logic [TB_GEN_W-1:0]   c1_wu_gen,
+  input  logic [TB_XLEN-1:0]  c1_wu_val,
 
   // ================= cluster 1: grant =======================================
-  output logic         c1_grant_valid,
-  input  logic         c1_grant_ready,
-  output logic [15:0]  c1_grant_uop,
-  output logic [2:0]   c1_grant_meta_class,
-  output logic [63:0]  c1_grant_meta_pc,
-  output logic [5:0]   c1_grant_meta_alu_op,
-  output logic [2:0]   c1_grant_meta_md_op,
-  output logic         c1_grant_meta_md_w,
-  output logic [2:0]   c1_grant_meta_br_funct,
-  output logic         c1_grant_meta_is_jal,
-  output logic         c1_grant_meta_is_jalr,
-  output logic         c1_grant_meta_writes_link,
-  output logic [2:0]   c1_grant_meta_mem_size,
-  output logic         c1_grant_meta_mem_signed,
-  output logic         c1_grant_meta_is_fence,
-  output logic         c1_grant_meta_is_fence_i,
-  output logic [63:0]  c1_grant_imm,
-  output logic [63:0]  c1_grant_a,
-  output logic [63:0]  c1_grant_b,
-  output logic [6:0]   c1_grant_dst_tag,
-  output logic [6:0]   c1_grant_dst_gen,
-  output logic [2:0]   c1_grant_index,
+  input  logic [TB_GRANTS-1:0] c1_grant_enable,
+  output logic [TB_GRANTS-1:0] c1_grant_valid,
+  input  logic [TB_GRANTS-1:0] c1_grant_ready,
+  output logic [TB_ID_W-1:0] c1_grant_uop [TB_GRANTS],
+  output logic [2:0] c1_grant_meta_class [TB_GRANTS],
+  output logic [TB_XLEN-1:0] c1_grant_meta_pc [TB_GRANTS],
+  output logic [5:0] c1_grant_meta_alu_op [TB_GRANTS],
+  output logic [2:0] c1_grant_meta_md_op [TB_GRANTS],
+  output logic c1_grant_meta_md_w [TB_GRANTS],
+  output logic [2:0] c1_grant_meta_br_funct [TB_GRANTS],
+  output logic c1_grant_meta_is_jal [TB_GRANTS],
+  output logic c1_grant_meta_is_jalr [TB_GRANTS],
+  output logic c1_grant_meta_writes_link [TB_GRANTS],
+  output logic [2:0] c1_grant_meta_mem_size [TB_GRANTS],
+  output logic c1_grant_meta_mem_signed [TB_GRANTS],
+  output logic c1_grant_meta_is_fence [TB_GRANTS],
+  output logic c1_grant_meta_is_fence_i [TB_GRANTS],
+  output logic [TB_XLEN-1:0] c1_grant_imm [TB_GRANTS],
+  output logic [TB_XLEN-1:0] c1_grant_a [TB_GRANTS],
+  output logic [TB_XLEN-1:0] c1_grant_b [TB_GRANTS],
+  output logic [TB_TAG_W-1:0] c1_grant_dst_tag [TB_GRANTS],
+  output logic [TB_GEN_W-1:0] c1_grant_dst_gen [TB_GRANTS],
+  output logic [TB_IDX_W-1:0] c1_grant_index [TB_GRANTS],
 
   // ================= cluster 1: kill =======================================
   input  logic         c1_kill_valid,
-  input  logic [5:0]   c1_kill_rob_index,
-  input  logic [6:0]   c1_kill_rob_gen,
+  input  logic [TB_ROB_W-1:0]   c1_kill_rob_index,
+  input  logic [TB_GEN_W-1:0]   c1_kill_rob_gen,
   input  logic         c1_kill_younger,
 
   // ================= cluster 1: status =====================================
-  output logic [7:0]   c1_occupied,
-  output logic [3:0]   c1_count,
+  output logic [TB_DEPTH-1:0]   c1_occupied,
+  output logic [TB_CNT_W-1:0]   c1_count,
   output logic         c1_full,
   output logic         c1_dst_conflict,
-  output logic [4:0]   c1_age_ctr,
-  output logic [2:0]   c1_alloc_index,
+  output logic [TB_AGE_W-1:0]   c1_age_ctr,
+  output logic [TB_IDX_W-1:0]   c1_alloc_index,
 
   // ================= cluster 1: observation ================================
-  input  logic [2:0]   c1_obs_index,
+  input  logic [TB_IDX_W-1:0]   c1_obs_index,
   output logic         c1_obs_valid,
-  output logic [4:0]   c1_obs_age,
+  output logic [TB_AGE_W-1:0]   c1_obs_age,
   output logic         c1_obs_ready,
   output logic         c1_obs_granted,
-  output logic [6:0]   c1_obs_src1_tag,
-  output logic [6:0]   c1_obs_src1_gen,
-  output logic [6:0]   c1_obs_src2_tag,
-  output logic [6:0]   c1_obs_src2_gen,
-  output logic [15:0]  c1_obs_uop,
+  output logic [TB_TAG_W-1:0]   c1_obs_src1_tag,
+  output logic [TB_GEN_W-1:0]   c1_obs_src1_gen,
+  output logic [TB_TAG_W-1:0]   c1_obs_src2_tag,
+  output logic [TB_GEN_W-1:0]   c1_obs_src2_gen,
+  output logic [TB_ID_W-1:0]  c1_obs_uop,
   output logic [2:0]   c1_obs_meta_class,
-  output logic [63:0]  c1_obs_meta_pc,
+  output logic [TB_XLEN-1:0]  c1_obs_meta_pc,
   output logic [5:0]   c1_obs_meta_alu_op,
   output logic [2:0]   c1_obs_meta_md_op,
   output logic         c1_obs_meta_md_w,
@@ -266,13 +279,13 @@ module mosaic_iq_tb (
   output logic         c1_obs_meta_mem_signed,
   output logic         c1_obs_meta_is_fence,
   output logic         c1_obs_meta_is_fence_i,
-  output logic [63:0]  c1_obs_imm,
-  output logic [6:0]   c1_obs_dst_tag,
-  output logic [6:0]   c1_obs_dst_gen,
+  output logic [TB_XLEN-1:0]  c1_obs_imm,
+  output logic [TB_TAG_W-1:0]   c1_obs_dst_tag,
+  output logic [TB_GEN_W-1:0]   c1_obs_dst_gen,
   output logic         c1_obs_src1_ready,
   output logic         c1_obs_src2_ready,
-  output logic [63:0]  c1_obs_src1_val,
-  output logic [63:0]  c1_obs_src2_val,
+  output logic [TB_XLEN-1:0]  c1_obs_src1_val,
+  output logic [TB_XLEN-1:0]  c1_obs_src2_val,
 
   // ================= cluster 1: counters ====================================
   output logic [31:0]  c1_ins_total,
@@ -282,31 +295,11 @@ module mosaic_iq_tb (
   output logic [31:0]  c1_wu_matched,
   output logic [31:0]  c1_wu_dup,
   output logic [31:0]  c1_wu_stale,
-  output logic [31:0]  c1_wu_miss,
-
-  // ================= geometry readback =====================================
-  // The elaborated geometry, read out of the instance hierarchy rather than out
-  // of a second copy of the generated package. sim/unit/tb_iq.cpp asserts these
-  // against the sizes it was written for, so a profile change that this wrapper
-  // was not updated for fails loudly instead of quietly testing the wrong
-  // number of entries.
-  output logic [31:0]  o_iq_entries,
-  output logic [31:0]  o_iq_clusters,
-  output logic [31:0]  o_iq_xlen,
-  output logic [31:0]  o_iq_tag_w,
-  output logic [31:0]  o_iq_rob_index_w,
-  output logic [31:0]  o_iq_age_w,
-  output logic [31:0]  o_iq_uop_id_w,
-  output logic [31:0]  o_iq_idx_w,
-  output logic [31:0]  o_iq_cnt_w
+  output logic [31:0]  c1_wu_miss
 );
 
 
-  // The number of clusters instantiated below. This is the one number the
-  // wrapper cannot read back, because it is what the readback is counted
-  // against -- so it is written out, and `o_iq_clusters` reports the count the
-  // loop actually produced so the driver can check it. The p0 profile's
-  // MOSAIC_CLUSTERS is 2 and this is that number.
+  // Two isolated fixture queues, independent of configured Core cluster count.
   localparam int unsigned TB_CLUSTERS = 2;
 
   // A generate loop rather than two hand-written instances, so the selector
@@ -318,49 +311,53 @@ module mosaic_iq_tb (
     // Selector for the current cluster: driven from the top-level pins of the
     // matching prefix by the two assign blocks below.
     logic ins_valid_s, ins_ready_s;
-    logic [15:0] ins_uop_s;
+    logic [TB_ID_W-1:0] ins_uop_s;
     mosaic_uop_pkg::uop_meta_t ins_meta_s;
-    logic [63:0] ins_imm_s;
-    logic [6:0] ins_src1_tag_s, ins_src2_tag_s, ins_dst_tag_s;
-    logic [6:0] ins_src1_gen_s, ins_src2_gen_s, ins_dst_gen_s;
+    logic [TB_XLEN-1:0] ins_imm_s;
+    logic [TB_TAG_W-1:0] ins_src1_tag_s, ins_src2_tag_s, ins_dst_tag_s;
+    logic [TB_GEN_W-1:0] ins_src1_gen_s, ins_src2_gen_s, ins_dst_gen_s;
     logic ins_src1_ready_s, ins_src2_ready_s;
-    logic [63:0] ins_src1_val_s, ins_src2_val_s;
+    logic [TB_XLEN-1:0] ins_src1_val_s, ins_src2_val_s;
 
     logic wu_valid_s;
-    logic [6:0] wu_tag_s, wu_gen_s;
-    logic [63:0] wu_val_s;
+    logic [TB_TAG_W-1:0] wu_tag_s;
+    logic [TB_GEN_W-1:0] wu_gen_s;
+    logic [TB_XLEN-1:0] wu_val_s;
 
-    logic grant_valid_s, grant_ready_s;
-    logic [15:0] grant_uop_s;
-    mosaic_uop_pkg::uop_meta_t grant_meta_s;
-    logic [63:0] grant_imm_s, grant_a_s, grant_b_s;
-    logic [6:0] grant_dst_tag_s, grant_dst_gen_s;
-    logic [2:0] grant_index_s;
+    logic [TB_GRANTS-1:0] grant_enable_s, grant_valid_s, grant_ready_s;
+    logic [TB_ID_W-1:0] grant_uop_s [TB_GRANTS];
+    mosaic_uop_pkg::uop_meta_t grant_meta_s [TB_GRANTS];
+    logic [TB_XLEN-1:0] grant_imm_s [TB_GRANTS], grant_a_s [TB_GRANTS], grant_b_s [TB_GRANTS];
+    logic [TB_TAG_W-1:0] grant_dst_tag_s [TB_GRANTS];
+    logic [TB_GEN_W-1:0] grant_dst_gen_s [TB_GRANTS];
+    logic [TB_IDX_W-1:0] grant_index_s [TB_GRANTS];
 
     logic kill_valid_s, kill_younger_s;
-    logic [5:0] kill_rob_index_s;
-    logic [6:0] kill_rob_gen_s;
+    logic [TB_ROB_W-1:0] kill_rob_index_s;
+    logic [TB_GEN_W-1:0] kill_rob_gen_s;
 
-    logic [7:0] occupied_s;         // one bit per slot; DEPTH = 8 for p0
-    logic [3:0] count_s;
+    logic [TB_DEPTH-1:0] occupied_s;
+    logic [TB_CNT_W-1:0] count_s;
     logic full_s, dst_conflict_s;
-    logic [4:0] age_ctr_s;
-    logic [2:0] alloc_index_s;
+    logic [TB_AGE_W-1:0] age_ctr_s;
+    logic [TB_IDX_W-1:0] alloc_index_s;
 
-    logic [2:0] obs_index_s;
+    logic [TB_IDX_W-1:0] obs_index_s;
     logic obs_valid_s, obs_ready_s, obs_granted_s;
-    logic [6:0] obs_src1_tag_s, obs_src1_gen_s, obs_src2_tag_s, obs_src2_gen_s;
-    logic [4:0] obs_age_s;
-    logic [15:0] obs_uop_s;
+    logic [TB_TAG_W-1:0] obs_src1_tag_s, obs_src2_tag_s;
+    logic [TB_GEN_W-1:0] obs_src1_gen_s, obs_src2_gen_s;
+    logic [TB_AGE_W-1:0] obs_age_s;
+    logic [TB_ID_W-1:0] obs_uop_s;
     mosaic_uop_pkg::uop_meta_t obs_meta_s;
-    logic [63:0] obs_imm_s;
-    logic [6:0] obs_dst_tag_s, obs_dst_gen_s;
+    logic [TB_XLEN-1:0] obs_imm_s;
+    logic [TB_TAG_W-1:0] obs_dst_tag_s;
+    logic [TB_GEN_W-1:0] obs_dst_gen_s;
     logic obs_src1_ready_s, obs_src2_ready_s;
-    logic [63:0] obs_src1_val_s, obs_src2_val_s;
+    logic [TB_XLEN-1:0] obs_src1_val_s, obs_src2_val_s;
 
     logic [31:0] ins_total_s, grant_total_s, kill_total_s;
     logic [31:0] wu_total_s, wu_matched_s, wu_dup_s, wu_stale_s, wu_miss_s;
-    // The second (earlier) wakeup port's tally (I-090). The port itself is
+    // The second (earlier) wakeup port's tally (I-029). The port itself is
     // left at its inactive default by this wrapper, so the case exercises the
     // durable path exactly as before.
     logic [31:0] wu2_matched_s;
@@ -369,6 +366,7 @@ module mosaic_iq_tb (
       assign ins_valid_s    = c0_ins_valid;
       assign ins_uop_s      = c0_ins_uop;
       always_comb begin
+        ins_meta_s = '0;
         ins_meta_s.class_      = mosaic_uop_pkg::uop_class_e'(c0_ins_meta_class);
         ins_meta_s.pc          = c0_ins_meta_pc;
         ins_meta_s.alu_op      = mosaic_pkg::alu_op_e'(c0_ins_meta_alu_op);
@@ -404,6 +402,7 @@ module mosaic_iq_tb (
       assign wu_gen_s       = c0_wu_gen;
       assign wu_val_s       = c0_wu_val;
       assign grant_ready_s  = c0_grant_ready;
+      assign grant_enable_s = c0_grant_enable;
       assign kill_valid_s   = c0_kill_valid;
       assign kill_rob_index_s = c0_kill_rob_index;
       assign kill_rob_gen_s = c0_kill_rob_gen;
@@ -412,19 +411,21 @@ module mosaic_iq_tb (
       assign c0_ins_ready   = ins_ready_s;
       assign c0_grant_valid = grant_valid_s;
       assign c0_grant_uop   = grant_uop_s;
-      assign c0_grant_meta_class      = grant_meta_s.class_;
-      assign c0_grant_meta_pc         = grant_meta_s.pc;
-      assign c0_grant_meta_alu_op     = grant_meta_s.alu_op;
-      assign c0_grant_meta_md_op      = grant_meta_s.md_op;
-      assign c0_grant_meta_md_w       = grant_meta_s.md_w;
-      assign c0_grant_meta_br_funct   = grant_meta_s.br_funct;
-      assign c0_grant_meta_is_jal     = grant_meta_s.is_jal;
-      assign c0_grant_meta_is_jalr    = grant_meta_s.is_jalr;
-      assign c0_grant_meta_writes_link= grant_meta_s.writes_link;
-      assign c0_grant_meta_mem_size   = grant_meta_s.mem_size;
-      assign c0_grant_meta_mem_signed = grant_meta_s.mem_signed;
-      assign c0_grant_meta_is_fence   = grant_meta_s.is_fence;
-      assign c0_grant_meta_is_fence_i = grant_meta_s.is_fence_i;
+      for (genvar lane = 0; lane < TB_GRANTS; lane++) begin : g_meta
+        assign c0_grant_meta_class[lane] = grant_meta_s[lane].class_;
+        assign c0_grant_meta_pc[lane] = grant_meta_s[lane].pc;
+        assign c0_grant_meta_alu_op[lane] = grant_meta_s[lane].alu_op;
+        assign c0_grant_meta_md_op[lane] = grant_meta_s[lane].md_op;
+        assign c0_grant_meta_md_w[lane] = grant_meta_s[lane].md_w;
+        assign c0_grant_meta_br_funct[lane] = grant_meta_s[lane].br_funct;
+        assign c0_grant_meta_is_jal[lane] = grant_meta_s[lane].is_jal;
+        assign c0_grant_meta_is_jalr[lane] = grant_meta_s[lane].is_jalr;
+        assign c0_grant_meta_writes_link[lane] = grant_meta_s[lane].writes_link;
+        assign c0_grant_meta_mem_size[lane] = grant_meta_s[lane].mem_size;
+        assign c0_grant_meta_mem_signed[lane] = grant_meta_s[lane].mem_signed;
+        assign c0_grant_meta_is_fence[lane] = grant_meta_s[lane].is_fence;
+        assign c0_grant_meta_is_fence_i[lane] = grant_meta_s[lane].is_fence_i;
+      end
       assign c0_grant_imm   = grant_imm_s;
       assign c0_grant_a     = grant_a_s;
       assign c0_grant_b     = grant_b_s;
@@ -478,6 +479,7 @@ module mosaic_iq_tb (
       assign ins_valid_s    = c1_ins_valid;
       assign ins_uop_s      = c1_ins_uop;
       always_comb begin
+        ins_meta_s = '0;
         ins_meta_s.class_      = mosaic_uop_pkg::uop_class_e'(c1_ins_meta_class);
         ins_meta_s.pc          = c1_ins_meta_pc;
         ins_meta_s.alu_op      = mosaic_pkg::alu_op_e'(c1_ins_meta_alu_op);
@@ -513,6 +515,7 @@ module mosaic_iq_tb (
       assign wu_gen_s       = c1_wu_gen;
       assign wu_val_s       = c1_wu_val;
       assign grant_ready_s  = c1_grant_ready;
+      assign grant_enable_s = c1_grant_enable;
       assign kill_valid_s   = c1_kill_valid;
       assign kill_rob_index_s = c1_kill_rob_index;
       assign kill_rob_gen_s = c1_kill_rob_gen;
@@ -521,19 +524,21 @@ module mosaic_iq_tb (
       assign c1_ins_ready   = ins_ready_s;
       assign c1_grant_valid = grant_valid_s;
       assign c1_grant_uop   = grant_uop_s;
-      assign c1_grant_meta_class      = grant_meta_s.class_;
-      assign c1_grant_meta_pc         = grant_meta_s.pc;
-      assign c1_grant_meta_alu_op     = grant_meta_s.alu_op;
-      assign c1_grant_meta_md_op      = grant_meta_s.md_op;
-      assign c1_grant_meta_md_w       = grant_meta_s.md_w;
-      assign c1_grant_meta_br_funct   = grant_meta_s.br_funct;
-      assign c1_grant_meta_is_jal     = grant_meta_s.is_jal;
-      assign c1_grant_meta_is_jalr    = grant_meta_s.is_jalr;
-      assign c1_grant_meta_writes_link= grant_meta_s.writes_link;
-      assign c1_grant_meta_mem_size   = grant_meta_s.mem_size;
-      assign c1_grant_meta_mem_signed = grant_meta_s.mem_signed;
-      assign c1_grant_meta_is_fence   = grant_meta_s.is_fence;
-      assign c1_grant_meta_is_fence_i = grant_meta_s.is_fence_i;
+      for (genvar lane = 0; lane < TB_GRANTS; lane++) begin : g_meta
+        assign c1_grant_meta_class[lane] = grant_meta_s[lane].class_;
+        assign c1_grant_meta_pc[lane] = grant_meta_s[lane].pc;
+        assign c1_grant_meta_alu_op[lane] = grant_meta_s[lane].alu_op;
+        assign c1_grant_meta_md_op[lane] = grant_meta_s[lane].md_op;
+        assign c1_grant_meta_md_w[lane] = grant_meta_s[lane].md_w;
+        assign c1_grant_meta_br_funct[lane] = grant_meta_s[lane].br_funct;
+        assign c1_grant_meta_is_jal[lane] = grant_meta_s[lane].is_jal;
+        assign c1_grant_meta_is_jalr[lane] = grant_meta_s[lane].is_jalr;
+        assign c1_grant_meta_writes_link[lane] = grant_meta_s[lane].writes_link;
+        assign c1_grant_meta_mem_size[lane] = grant_meta_s[lane].mem_size;
+        assign c1_grant_meta_mem_signed[lane] = grant_meta_s[lane].mem_signed;
+        assign c1_grant_meta_is_fence[lane] = grant_meta_s[lane].is_fence;
+        assign c1_grant_meta_is_fence_i[lane] = grant_meta_s[lane].is_fence_i;
+      end
       assign c1_grant_imm   = grant_imm_s;
       assign c1_grant_a     = grant_a_s;
       assign c1_grant_b     = grant_b_s;
@@ -607,6 +612,7 @@ module mosaic_iq_tb (
       .wu_tag        (wu_tag_s),
       .wu_gen        (wu_gen_s),
       .wu_val        (wu_val_s),
+      .grant_enable (grant_enable_s),
       .grant_valid   (grant_valid_s),
       .grant_ready   (grant_ready_s),
       .grant_uop     (grant_uop_s),
@@ -657,19 +663,6 @@ module mosaic_iq_tb (
     );
   end
 
-  // Geometry readback. `g_cluster[0].u_iq` and `g_cluster[1].u_iq` are the same
-  // module with the same generated localparams, so reading the first is reading
-  // both; the loop count is reported separately so a profile with a different
-  // MOSAIC_CLUSTERS is caught rather than assumed away.
-  assign o_iq_entries    = 32'(g_cluster[0].u_iq.DEPTH);
-  assign o_iq_clusters   = 32'(TB_CLUSTERS);
-  assign o_iq_xlen       = 32'(g_cluster[0].u_iq.XLEN);
-  assign o_iq_tag_w      = 32'(g_cluster[0].u_iq.TAG_W);
-  assign o_iq_rob_index_w= 32'(g_cluster[0].u_iq.ROB_INDEX_W);
-  assign o_iq_age_w      = 32'(g_cluster[0].u_iq.AGE_W);
-  assign o_iq_uop_id_w   = 32'(g_cluster[0].u_iq.UOP_ID_W);
-  assign o_iq_idx_w      = 32'(g_cluster[0].u_iq.IDX_W);
-  assign o_iq_cnt_w      = 32'(g_cluster[0].u_iq.CNT_W);
 
 endmodule : mosaic_iq_tb
 

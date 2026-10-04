@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "cache.tagged_ownership",
+  "verdict": "FAIL",
+  "detail": "first failure: tagged-path: younger store cannot complete before older store",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 443,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T03:20:54Z",
+  "first_mismatch": "",
+  "failed_checks": ["tagged-path: younger store cannot complete before older store"]
+}

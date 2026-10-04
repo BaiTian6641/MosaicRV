@@ -1,0 +1,225 @@
+{
+  "case": "cache.tagged_ownership",
+  "profile": "p1",
+  "runs": [
+    {
+      "label": "shipping",
+      "sha256": "50cda74b6b813fbc0504986f8200437f5623f2636a39dbfca38663c8f0d06a8b",
+      "first_failure": "",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.shipping/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.shipping/cache.tagged_ownership.control.shipping /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.shipping/cache.tagged_ownership.control.shipping",
+        "--case",
+        "cache.tagged_ownership",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/cache_ownership/p1/shipping",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 0,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "cache.tagged_ownership",
+        "verdict": "PASS",
+        "detail": "tagged consumer buffers: out-of-order data/fault, coalesced waiters, held/mode, killed-ID reuse, flush, ordered stores, device/AMO/PBMT, CBO/invalidate drain",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 935,
+        "failures": 0,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T03:20:44Z",
+        "first_mismatch": ""
+      }
+    },
+    {
+      "label": "MOSAIC_CACHE_MUTANT_RESPONSE_ID",
+      "sha256": "2a5861dca510f839b8397628830206eb8137c85f638024f119d28467071fd11b",
+      "first_failure": "tagged-path: completed destination contains its own bytes and fault",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CACHE_MUTANT_RESPONSE_ID --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_MUTANT_RESPONSE_ID/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_MUTANT_RESPONSE_ID/cache.tagged_ownership.control.MOSAIC_CACHE_MUTANT_RESPONSE_ID /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_MUTANT_RESPONSE_ID/cache.tagged_ownership.control.MOSAIC_CACHE_MUTANT_RESPONSE_ID",
+        "--case",
+        "cache.tagged_ownership",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/cache_ownership/p1/MOSAIC_CACHE_MUTANT_RESPONSE_ID",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "cache.tagged_ownership",
+        "verdict": "FAIL",
+        "detail": "first failure: tagged-path: completed destination contains its own bytes and fault",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 36,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T03:20:47Z",
+        "first_mismatch": "",
+        "failed_checks": [
+          "tagged-path: completed destination contains its own bytes and fault"
+        ]
+      }
+    },
+    {
+      "label": "MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER",
+      "sha256": "8589667ba1d24cb08ed43a9cafed5fdd94b024b99b257bc996c9ed03c5320e18",
+      "first_failure": "tagged-path: completed destination contains its own bytes and fault",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER",
+        "--case",
+        "cache.tagged_ownership",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/cache_ownership/p1/MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "cache.tagged_ownership",
+        "verdict": "FAIL",
+        "detail": "first failure: tagged-path: completed destination contains its own bytes and fault",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 36,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T03:20:49Z",
+        "first_mismatch": "",
+        "failed_checks": [
+          "tagged-path: completed destination contains its own bytes and fault"
+        ]
+      }
+    },
+    {
+      "label": "MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL",
+      "sha256": "26ec5097b4aa30d02c0487d5d5f22caeb922f4015d5fbaad8486a5d43f6907ad",
+      "first_failure": "tagged-path: completed destination contains its own bytes and fault",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL",
+        "--case",
+        "cache.tagged_ownership",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/cache_ownership/p1/MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "cache.tagged_ownership",
+        "verdict": "FAIL",
+        "detail": "first failure: tagged-path: completed destination contains its own bytes and fault",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 275,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T03:20:52Z",
+        "first_mismatch": "",
+        "failed_checks": [
+          "tagged-path: completed destination contains its own bytes and fault"
+        ]
+      }
+    },
+    {
+      "label": "MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY",
+      "sha256": "29f84a2eeeda1c637a84fe0b9a4f7f161e7735f7e12af5c49aef2741f2ea0428",
+      "first_failure": "tagged-path: younger store cannot complete before older store",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CACHE_PATH_MUTANT_STORE_EARLY --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY",
+        "--case",
+        "cache.tagged_ownership",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/cache_ownership/p1/MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "cache.tagged_ownership",
+        "verdict": "FAIL",
+        "detail": "first failure: tagged-path: younger store cannot complete before older store",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 443,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T03:20:54Z",
+        "first_mismatch": "",
+        "failed_checks": [
+          "tagged-path: younger store cannot complete before older store"
+        ]
+      }
+    },
+    {
+      "label": "MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY",
+      "sha256": "682a01cf225cc086ce6b899350f7b459fb82c6d1939b66fcf7127a44540580cd",
+      "first_failure": "tagged-path: serialized memory side effect waits for consumer drain",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY",
+        "--case",
+        "cache.tagged_ownership",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/cache_ownership/p1/MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "cache.tagged_ownership",
+        "verdict": "FAIL",
+        "detail": "first failure: tagged-path: serialized memory side effect waits for consumer drain",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 551,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-04T03:20:57Z",
+        "first_mismatch": "",
+        "failed_checks": [
+          "tagged-path: serialized memory side effect waits for consumer drain"
+        ]
+      }
+    }
+  ]
+}

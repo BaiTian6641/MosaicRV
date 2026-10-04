@@ -149,7 +149,7 @@
 //
 // The per-lease drain the architecture review describes (FREEZE, DRAIN,
 // REVOKED, INSTALL) is a *reconfiguration* protocol: it exists so a lease can be
-// handed to another owner without losing old work. It belongs to I-090, not here,
+// handed to another owner without losing old work. It belongs to I-031, not here,
 // and a module that pretended to implement it would need a state machine no test
 // in this case could distinguish from a cold reset. What a reset must guarantee
 // here is exactly what the case checks: the post-reset ledger equals the cold

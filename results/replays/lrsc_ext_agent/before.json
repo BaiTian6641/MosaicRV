@@ -1,0 +1,30 @@
+{
+  "case": "lrsc.reservation_progress",
+  "variant": "axis_p1_lsu1",
+  "result": {
+    "schema_version": 1,
+    "case": "lrsc.reservation_progress",
+    "verdict": "FAIL",
+    "detail": "checks=79 seed=1",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 80,
+    "failures": 7,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-04T05:18:33Z",
+    "first_mismatch": "",
+    "failed_checks": [
+      "progress: 3 external writes must clear the reservation, the endpoint counted 0",
+      "progress: exactly one read beat per LR -- the ISA says 4, the port saw 1",
+      "progress: the hart executed 4 LRs, the endpoint counted 1",
+      "progress: 3 SCs must fail, the endpoint counted 0",
+      "progress: the program executes 4 store-conditionals, the retire stream shows 1",
+      "progress: the second agent performed exactly 3 writes (saw 0)",
+      "progress: the constrained loop succeeded on attempt 1, one per interfering write plus one (4 expected)"
+    ]
+  },
+  "run_log": "# profile axis_p1_lsu1\n$ /Users/flare/MosaicRV/build/axis_p1_lsu1/unit/lrsc.reservation_progress/lrsc.reservation_progress --case lrsc.reservation_progress --out /Users/flare/MosaicRV/results/unit/lrsc.reservation_progress/axis_p1_lsu1 --seed 1 --max-cycles 4000000\nCHECK FAILED: progress: 3 external writes must clear the reservation, the endpoint counted 0\nCHECK FAILED: progress: exactly one read beat per LR -- the ISA says 4, the port saw 1\nCHECK FAILED: progress: the hart executed 4 LRs, the endpoint counted 1\nCHECK FAILED: progress: 3 SCs must fail, the endpoint counted 0\nCHECK FAILED: progress: the program executes 4 store-conditionals, the retire stream shows 1\nCHECK FAILED: progress: the second agent performed exactly 3 writes (saw 0)\nCHECK FAILED: progress: the constrained loop succeeded on attempt 1, one per interfering write plus one (4 expected)\nlrsc run A: 51 retires, 18 txns, 293 cycles, lr=7 sc_ok=3 sc_fail=6 sc_beats=3 lr_beats=7 granule_samples=68\nlrsc run B: 24 retires, 4 txns, 78 cycles, injected=0 attempts=1 lr=1 sc_ok=1 sc_fail=0 sc_beats=1\nRESULT FAIL lrsc.reservation_progress checks=79 seed=1\n",
+  "defect": "Second-agent fixture wrongly equated aggregate LSU busy with external-port occupancy; no interfering writes were scheduled."
+}

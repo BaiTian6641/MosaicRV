@@ -87,6 +87,9 @@
 // whose instruction is squashed never happens; and because every CSR read is a
 // read of the pre-edge state, a write that retires in cycle N is first read in
 // cycle N+1 -- visible from the cycle after retirement, never before it.
+// CSR writes retire only at the head and alone. A younger CSR terminates the
+// ordinary ready prefix and waits to become lane 0; ALU/FP/MD payloads can use
+// every available retirement lane on the same edge.
 //
 // An address outside the three registers is **reported**, not absorbed
 // (`o_csr_unsupported`), and forwarded to I-019 by the event stream. Silently
@@ -151,19 +154,14 @@ module mosaic_retire (
     // positions behind it. `rob_ready` is the buffer's own `head_ready`, handed
     // over rather than recomputed: this module defines nothing about what
     // "finished" means.
-    input  logic [RET_WIDTH-1:0]            rob_valid,
-    input  logic [RET_WIDTH-1:0]            rob_ready,
-    input  logic [RET_WIDTH-1:0]            rob_exc,
-    input  logic [RET_WIDTH-1:0]            rob_ack,
-    input  logic [RET_WIDTH*RET_ID_W-1:0]   rob_id,    // {gen, tag}
-    input  logic [RET_WIDTH*RET_XLEN-1:0]   rob_pc,
-    // I-041: the retiring instruction's own length (2 or 4 bytes) and its own
-    // bits, from the macro descriptor. The event stream is the architectural
-    // record, so an instruction's true length belongs on it -- a consumer must
-    // not have to infer it from the PC (alignment does not decide it) or from
-    // the previous instruction (a compressed instruction's PC is not pc+4).
-    input  logic [RET_WIDTH*RET_SIZE_W-1:0] rob_len,
-    input  logic [RET_WIDTH*32-1:0]         rob_insn,
+    input  logic                          rob_valid [0:RET_WIDTH-1],
+    input  logic                          rob_ready [0:RET_WIDTH-1],
+    input  logic                          rob_exc [0:RET_WIDTH-1],
+    input  logic                          rob_ack [0:RET_WIDTH-1],
+    input  logic [RET_ID_W-1:0]           rob_id [0:RET_WIDTH-1],
+    input  logic [RET_XLEN-1:0]           rob_pc [0:RET_WIDTH-1],
+    input  logic [RET_SIZE_W-1:0]         rob_len [0:RET_WIDTH-1],
+    input  logic [31:0]                   rob_insn [0:RET_WIDTH-1],
 
     // -------------------------------------- what the instruction did execute
     // The payload bus: what the retiring instruction's architectural effects
@@ -171,19 +169,20 @@ module mosaic_retire (
     // module adds is *when* they may be believed. A payload belonging to an
     // instruction that is not retirable is not looked at, and a payload whose
     // instruction is squashed is discarded with it.
-    input  logic [RET_WIDTH-1:0]            pay_valid,
-    input  logic [RET_WIDTH-1:0]            pay_reg_we,
-    input  logic [RET_WIDTH*RET_RD_W-1:0]   pay_rd,
-    input  logic [RET_WIDTH*RET_XLEN-1:0]   pay_value,
-    input  logic [RET_WIDTH-1:0]            pay_csr_we,
-    input  logic [RET_WIDTH*RET_CSR_W-1:0]  pay_csr_addr,
-    input  logic [RET_WIDTH*RET_XLEN-1:0]   pay_csr_value,
-    input  logic [RET_WIDTH-1:0]            pay_is_store,
-    input  logic [RET_WIDTH*RET_XLEN-1:0]   pay_store_addr,
-    input  logic [RET_WIDTH*RET_XLEN-1:0]   pay_store_data,
-    input  logic [RET_WIDTH*RET_SIZE_W-1:0] pay_store_size,
-    input  logic [RET_WIDTH*RET_XLEN-1:0]   pay_exc_cause,
-    input  logic [RET_WIDTH*RET_XLEN-1:0]   pay_exc_tval,
+    input  logic                          pay_valid [0:RET_WIDTH-1],
+    input  logic                          pay_reg_we [0:RET_WIDTH-1],
+    input  logic                          pay_is_fp [0:RET_WIDTH-1],
+    input  logic [RET_RD_W-1:0]           pay_rd [0:RET_WIDTH-1],
+    input  logic [RET_XLEN-1:0]           pay_value [0:RET_WIDTH-1],
+    input  logic                          pay_csr_we [0:RET_WIDTH-1],
+    input  logic [RET_CSR_W-1:0]          pay_csr_addr [0:RET_WIDTH-1],
+    input  logic [RET_XLEN-1:0]           pay_csr_value [0:RET_WIDTH-1],
+    input  logic                          pay_is_store [0:RET_WIDTH-1],
+    input  logic [RET_XLEN-1:0]           pay_store_addr [0:RET_WIDTH-1],
+    input  logic [RET_XLEN-1:0]           pay_store_data [0:RET_WIDTH-1],
+    input  logic [RET_SIZE_W-1:0]         pay_store_size [0:RET_WIDTH-1],
+    input  logic [RET_XLEN-1:0]           pay_exc_cause [0:RET_WIDTH-1],
+    input  logic [RET_XLEN-1:0]           pay_exc_tval [0:RET_WIDTH-1],
 
     // ------------------------------------------------- a system-unit trap
     // The buffer's exception bit is the memory path's record: a fault is
@@ -208,7 +207,7 @@ module mosaic_retire (
     input  logic                            flush_valid,
 
     // --------------------------------------------------------- to the buffer
-    output logic [RET_WIDTH-1:0]            retire_req,
+    output logic                          retire_req [0:RET_WIDTH-1],
     // The trap path: the trapping entry and everything younger leave the buffer
     // in this cycle. This is the only statement I-017 makes about a squash.
     output logic                            trap_flush,
@@ -246,10 +245,11 @@ module mosaic_retire (
     // One lane per retired instruction that wrote an architectural register.
     // Lane order is program order, which is what makes two commits to the same
     // rd in one cycle install the younger mapping and release the older tag.
-    output logic [RET_WIDTH-1:0]            commit_valid,
-    output logic [RET_WIDTH*RET_RD_W-1:0]   commit_rd,
-    output logic [RET_WIDTH*RET_TAG_W-1:0]  commit_tag,
-    output logic [RET_WIDTH*RET_GEN_W-1:0]  commit_gen,
+    output logic                          commit_valid [0:RET_WIDTH-1],
+    output logic                          commit_is_fp [0:RET_WIDTH-1],
+    output logic [RET_RD_W-1:0]           commit_rd [0:RET_WIDTH-1],
+    output logic [RET_TAG_W-1:0]          commit_tag [0:RET_WIDTH-1],
+    output logic [RET_GEN_W-1:0]          commit_gen [0:RET_WIDTH-1],
 
     // -------------------------------------------------------------- CSR reads
     // Combinational, and a read of the **pre-edge** state: a CSR write that
@@ -306,11 +306,11 @@ module mosaic_retire (
   assign trap_flush  = trap_now;
 
   assign trap_valid  = trap_now;
-  assign trap_pc     = trap_now ? rob_pc[RET_XLEN-1:0] : {RET_XLEN{1'b0}};
-  assign trap_cause  = head_trap ? pay_exc_cause[RET_XLEN-1:0]
-                      : (sys_trap_valid ? sys_trap_cause : {RET_XLEN{1'b0}});
-  assign trap_tval   = head_trap ? pay_exc_tval[RET_XLEN-1:0]
-                      : (sys_trap_valid ? sys_trap_tval : {RET_XLEN{1'b0}});
+  assign trap_pc     = trap_now ? rob_pc[0] : '0;
+  assign trap_cause  = head_trap ? pay_exc_cause[0]
+                      : (sys_trap_valid ? sys_trap_cause : '0);
+  assign trap_tval   = head_trap ? pay_exc_tval[0]
+                      : (sys_trap_valid ? sys_trap_tval : '0);
 
   // --------------------------------------------------------------- requests
   // A lane is requested when its entry exists, the buffer says it is retirable,
@@ -336,7 +336,9 @@ module mosaic_retire (
   // edit, because in this module they are the same mistake.
   assign gate_ready = {RET_WIDTH{1'b1}};
 `else
-  assign gate_ready = rob_ready;
+  for (genvar lane = 0; lane < RET_WIDTH; lane++) begin : g_ready
+    assign gate_ready[lane] = rob_ready[lane];
+  end
 `endif
 
 `ifdef MOSAIC_RETIRE_MUTANT_RETIRE_IN_FLUSH
@@ -377,19 +379,22 @@ module mosaic_retire (
     for (int unsigned i = 0; i < RET_WIDTH; i++) begin
       if (i == 0) begin
         req_q[0] = rob_valid[0] && gate_ready[0] && pay_valid[0] &&
-                   gate_flush_ok[0] && !head_trap;
+                   gate_flush_ok[0] && !trap_now;
       end else begin
         // `req_prior` is the lane in front, and `order_ok` says that lane in
         // front was itself requested -- so the two lanes cannot race and lane i
         // is never popped on its own.
         req_prior[i] = req_q[i-1];
         req_q[i]     = order_ok[i] && rob_valid[i] && gate_ready[i] &&
-                       pay_valid[i] && gate_flush_ok[i];
+                       pay_valid[i] && gate_flush_ok[i] && !pay_csr_we[0] &&
+                       !pay_csr_we[i];
       end
     end
   end
 
-  assign retire_req = req_q;
+  for (genvar lane = 0; lane < RET_WIDTH; lane++) begin : g_request
+    assign retire_req[lane] = req_q[lane];
+  end
 
   // ------------------------------------------------------- what actually left
   // Events follow the acknowledgement, not the request: a request the buffer
@@ -450,7 +455,9 @@ module mosaic_retire (
   logic [RET_WIDTH-1:0] gate_commit;
 
 `ifdef MOSAIC_RETIRE_MUTANT_COMMIT_ON_SQUASH
-  assign gate_commit = pay_valid;
+  for (genvar lane = 0; lane < RET_WIDTH; lane++) begin : g_commit_on_squash
+    assign gate_commit[lane] = pay_valid[lane];
+  end
 `else
   assign gate_commit = lane_effect;
 `endif
@@ -461,7 +468,9 @@ module mosaic_retire (
   logic [RET_WIDTH-1:0] gate_csr;
 
 `ifdef MOSAIC_RETIRE_MUTANT_CSR_AT_EXECUTE
-  assign gate_csr = pay_valid;
+  for (genvar lane = 0; lane < RET_WIDTH; lane++) begin : g_csr_at_execute
+    assign gate_csr[lane] = pay_valid[lane];
+  end
 `else
   assign gate_csr = lane_effect;
 `endif
@@ -494,7 +503,11 @@ module mosaic_retire (
   logic [RET_XLEN-1:0] instret_delta;
 
 `ifdef MOSAIC_RETIRE_MUTANT_INSTRET_COUNTS_EXEC
-  assign instret_delta = RET_XLEN'(|rob_valid);
+  always_comb begin
+    instret_delta = '0;
+    for (int unsigned lane = 0; lane < RET_WIDTH; lane++)
+      instret_delta |= RET_XLEN'(rob_valid[lane]);
+  end
 `else
   assign instret_delta = RET_XLEN'(ev_count);
 `endif
@@ -508,13 +521,13 @@ module mosaic_retire (
     ev_len        = '0;
     ev_insn       = '0;
     ev_id         = '0;
-    ev_reg_we     = lane_effect & pay_reg_we;
+    ev_reg_we     = '0;
     ev_rd         = '0;
     ev_value      = '0;
-    ev_csr_we     = lane_effect & pay_csr_we;
+    ev_csr_we     = '0;
     ev_csr_addr   = '0;
     ev_csr_value  = '0;
-    ev_store      = lane_effect & pay_is_store;
+    ev_store      = '0;
     ev_store_addr = '0;
     ev_store_data = '0;
     ev_store_size = '0;
@@ -522,16 +535,19 @@ module mosaic_retire (
     ev_trap_tval  = '0;
 
     for (int unsigned i = 0; i < RET_WIDTH; i++) begin
+      ev_reg_we[i] = lane_effect[i] && pay_reg_we[i];
+      ev_csr_we[i] = lane_effect[i] && pay_csr_we[i];
+      ev_store[i] = lane_effect[i] && pay_is_store[i];
       // Lane order is event order, so lane i's sequence number is the counter
       // plus i: the younger instruction of a two-wide retire carries the larger
       // number, which is the property a difftest checks first.
       ev_seq[i*RET_SEQ_W +: RET_SEQ_W] = retire_seq[RET_SEQ_W-1:0] + RET_SEQ_W'(i);
 
       if (ev_valid_q[i]) begin
-        ev_pc[i*RET_XLEN +: RET_XLEN] = rob_pc[i*RET_XLEN +: RET_XLEN];
-        ev_len[i*RET_SIZE_W +: RET_SIZE_W] = rob_len[i*RET_SIZE_W +: RET_SIZE_W];
-        ev_insn[i*32 +: 32]        = rob_insn[i*32 +: 32];
-        ev_id[i*RET_ID_W  +: RET_ID_W]  = rob_id[i*RET_ID_W  +: RET_ID_W];
+        ev_pc[i*RET_XLEN +: RET_XLEN] = rob_pc[i];
+        ev_len[i*RET_SIZE_W +: RET_SIZE_W] = rob_len[i];
+        ev_insn[i*32 +: 32] = rob_insn[i];
+        ev_id[i*RET_ID_W +: RET_ID_W] = rob_id[i];
       end
 
       // Every payload field is gated on the lane actually having retired, so an
@@ -541,13 +557,13 @@ module mosaic_retire (
       // review -- including the fields a squashed instruction's payload would
       // otherwise have supplied.
       if (lane_effect[i]) begin
-        ev_rd[i*RET_RD_W +: RET_RD_W]             = pay_rd[i*RET_RD_W +: RET_RD_W];
-        ev_value[i*RET_XLEN +: RET_XLEN]          = pay_value[i*RET_XLEN +: RET_XLEN];
-        ev_csr_addr[i*RET_CSR_W +: RET_CSR_W]     = pay_csr_addr[i*RET_CSR_W +: RET_CSR_W];
-        ev_csr_value[i*RET_XLEN +: RET_XLEN]      = pay_csr_value[i*RET_XLEN +: RET_XLEN];
-        ev_store_addr[i*RET_XLEN +: RET_XLEN]     = pay_store_addr[i*RET_XLEN +: RET_XLEN];
-        ev_store_data[i*RET_XLEN +: RET_XLEN]     = pay_store_data[i*RET_XLEN +: RET_XLEN];
-        ev_store_size[i*RET_SIZE_W +: RET_SIZE_W] = pay_store_size[i*RET_SIZE_W +: RET_SIZE_W];
+        ev_rd[i*RET_RD_W +: RET_RD_W] = pay_rd[i];
+        ev_value[i*RET_XLEN +: RET_XLEN] = pay_value[i];
+        ev_csr_addr[i*RET_CSR_W +: RET_CSR_W] = pay_csr_addr[i];
+        ev_csr_value[i*RET_XLEN +: RET_XLEN] = pay_csr_value[i];
+        ev_store_addr[i*RET_XLEN +: RET_XLEN] = pay_store_addr[i];
+        ev_store_data[i*RET_XLEN +: RET_XLEN] = pay_store_data[i];
+        ev_store_size[i*RET_SIZE_W +: RET_SIZE_W] = pay_store_size[i];
       end
 
       // A trap event carries the cause and the faulting value, and nothing
@@ -557,9 +573,9 @@ module mosaic_retire (
       // payload, or the trap entry's own, which the core supplies.
       if (ev_trap[i]) begin
         ev_trap_cause[i*RET_XLEN +: RET_XLEN] = head_trap
-            ? pay_exc_cause[i*RET_XLEN +: RET_XLEN] : sys_trap_cause;
+            ? pay_exc_cause[i] : sys_trap_cause;
         ev_trap_tval[i*RET_XLEN  +: RET_XLEN]  = head_trap
-            ? pay_exc_tval[i*RET_XLEN  +: RET_XLEN]  : sys_trap_tval;
+            ? pay_exc_tval[i] : sys_trap_tval;
       end
     end
   end
@@ -568,9 +584,9 @@ module mosaic_retire (
   // One commit per retired instruction that wrote an architectural register,
   // and no other source of a commit exists: an instruction that is still
   // executing, one that was squashed, and one that traps all leave
-  // `commit_valid` low. A write to x0 retires and commits nothing -- x0 is not
-  // a physical register, so there is no mapping to install and no tag to
-  // release -- but it is counted, because the instruction did retire.
+  // `commit_valid` low. Integer x0 retires without committing a mapping; FP f0
+  // is an ordinary destination. The namespace travels with every commit so
+  // same-number integer and FP writes cannot overwrite each other's maps.
   logic [RET_WIDTH-1:0] x0_retired_q;
 
   // Scratch used to name one lane's destination identity. It is declared outside
@@ -581,10 +597,11 @@ module mosaic_retire (
   logic [RET_RD_W-1:0] commit_rd_scratch;
 
   always_comb begin
-    commit_valid = '0;
-    commit_rd    = '0;
-    commit_tag   = '0;
-    commit_gen   = '0;
+    commit_valid = '{default: '0};
+    commit_is_fp = '{default: '0};
+    commit_rd    = '{default: '0};
+    commit_tag   = '{default: '0};
+    commit_gen   = '{default: '0};
     x0_retired_q = '0;
 
     commit_id       = '0;
@@ -594,15 +611,16 @@ module mosaic_retire (
     // payload supplies: a payload that disagreed with the entry's own identity
     // would commit a mapping the instruction never allocated.
     for (int unsigned i = 0; i < RET_WIDTH; i++) begin
-      commit_id         = rob_id[i*RET_ID_W +: RET_ID_W];
-      commit_rd_scratch = pay_rd[i*RET_RD_W +: RET_RD_W];
+      commit_id = rob_id[i];
+      commit_rd_scratch = pay_rd[i];
 
       if (gate_commit[i] && pay_reg_we[i]) begin
-        commit_rd[i*RET_RD_W +: RET_RD_W]    = commit_rd_scratch;
-        commit_tag[i*RET_TAG_W +: RET_TAG_W] = commit_id[RET_TAG_W-1:0];
-        commit_gen[i*RET_GEN_W +: RET_GEN_W] = commit_id[RET_ID_W-1 -: RET_GEN_W];
+        commit_rd[i] = commit_rd_scratch;
+        commit_tag[i] = commit_id[RET_TAG_W-1:0];
+        commit_gen[i] = commit_id[RET_ID_W-1 -: RET_GEN_W];
+        commit_is_fp[i] = pay_is_fp[i];
 
-        if (commit_rd_scratch == {RET_RD_W{1'b0}}) begin
+        if (!pay_is_fp[i] && commit_rd_scratch == {RET_RD_W{1'b0}}) begin
           x0_retired_q[i] = 1'b1;
         end else begin
           commit_valid[i] = 1'b1;
@@ -649,7 +667,7 @@ module mosaic_retire (
 
     for (int unsigned i = 0; i < RET_WIDTH; i++) begin
       if (gate_csr[i] && pay_csr_we[i]) begin
-        case (pay_csr_addr[i*RET_CSR_W +: RET_CSR_W])
+        case (pay_csr_addr[i])
           CSR_MCYCLE:   begin csr_is_mcycle_q[i]   = 1'b1; end
           CSR_MINSTRET: begin csr_is_minstret_q[i] = 1'b1; end
           CSR_MSCRATCH: begin csr_is_mscratch_q[i] = 1'b1; end
@@ -693,9 +711,9 @@ module mosaic_retire (
     //    younger instruction's value is the one that survives.
     mscratch_q = mscratch;
     for (int unsigned i = 0; i < RET_WIDTH; i++) begin
-      if (csr_is_mcycle_q[i])   mcycle_q   = pay_csr_value[i*RET_XLEN +: RET_XLEN];
-      if (csr_is_minstret_q[i]) minstret_q = pay_csr_value[i*RET_XLEN +: RET_XLEN];
-      if (csr_is_mscratch_q[i]) mscratch_q = pay_csr_value[i*RET_XLEN +: RET_XLEN];
+      if (csr_is_mcycle_q[i])   mcycle_q   = pay_csr_value[i];
+      if (csr_is_minstret_q[i]) minstret_q = pay_csr_value[i];
+      if (csr_is_mscratch_q[i]) mscratch_q = pay_csr_value[i];
     end
   end
 

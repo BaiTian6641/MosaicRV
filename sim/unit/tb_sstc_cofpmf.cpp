@@ -43,8 +43,8 @@
 // (`irq_mip` is the pending set *before* the edge, so it cannot see a source
 // that becomes pending at the edge, and a counter overflow is not a system
 // macro at all). Each case therefore has a boundary scenario that names the
-// instruction after the arming event and fails loudly if lane 1 retires in the
-// cycle the interrupt became pending.
+// instruction after the arming event and rejects every younger retirement lane
+// in the cycle the interrupt becomes pending.
 //
 // ------------------------------------------------------------- how it runs
 //
@@ -93,7 +93,13 @@
 //     core's own observability ports is a mismatch rather than a hidden one.
 //   * the boundary of each interrupt is located from the DUT too: the cycle the
 //     interrupt became pending is the cycle before its pending bit rose, and
-//     that is the cycle in which the lane-1 predicate must have held.
+//     that is the cycle in which the lane-1 predicate must have held. Each
+//     boundary scenario is run twice -- once with the arming event making the
+//     interrupt pending, once with a nonpending value and the same instruction
+//     stream. CSR arming writes retire alone in both runs; ROB samples establish
+//     a resident younger instruction and the twin must retire it later.
+//     Ordinary ALU competition at a posted-store-drain overflow edge remains a
+//     genuine multi-lane opportunity in the nonpending twin.
 //
 // ---------------------------------------------------------------- the mutants
 //
@@ -116,6 +122,17 @@
 //                                           driver's sip/sie check found)
 //   MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED the boundary predicate drops the
 //                                           "becomes pending at this edge" half
+//   MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED
+//                                           the whole lane-1 boundary predicate
+//                                           is gone (both cases now catch it)
+//   MOSAIC_CORE_MUTANT_IRQ_PENDING_HALF_IGNORED
+//                                           (proposed; inserted by the shared RTL
+//                                           owner) only the "becomes pending at
+//                                           this edge" half is kept, which
+//                                           isolates the Sstc coverage that the
+//                                           older pending-set half
+//                                           (`sys_head && sys_csr_writes_q &&
+//                                           |irq_pending_gate`) provides
 // ============================================================================
 
 #include <verilated.h>
@@ -284,6 +301,12 @@ class Asm {
   void Csrs(uint32_t csr, uint32_t rs1) { Csrrs(0, csr, rs1); }
   void Csrc(uint32_t csr, uint32_t rs1) { Csrrc(0, csr, rs1); }
   void Csrr(uint32_t rd, uint32_t csr) { Csrrs(rd, csr, 0); }
+  // A 64-bit divide. The MUL/DIV unit is iterative: one operation in flight,
+  // ~65 cycles, so this is the long-latency instruction the boundary scenarios
+  // use to hold retirement while the instructions behind it dispatch.
+  void Div(uint32_t rd, uint32_t rs1, uint32_t rs2) {
+    Emit(R(0x01, rs2, rs1, 4, rd, 0x33));
+  }
   void FenceI() { Emit(0x0000100fu); }
   void Mret() { Emit(0x30200073u); }
   void Sret() { Emit(0x10200073u); }
@@ -470,11 +493,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
   return static_cast<uint64_t>(wide[lane * 2]) |
          (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
 }
-uint64_t ScalarField(uint64_t packed, uint32_t lane, uint32_t width) {
-  if (width == 0 || width >= 64) return packed;
-  const uint64_t mask = (1ull << width) - 1ull;
-  return (packed >> (lane * width)) & mask;
-}
 
 // ============================================================================
 // The observed records
@@ -512,6 +530,7 @@ struct SampleRec {
   uint64_t irq_valid = 0;
   uint64_t trap_valid = 0;
   uint64_t trap_s_ctr = 0;
+  uint64_t rob_occupied = 0;
 };
 
 struct RunRec {
@@ -692,26 +711,30 @@ class Harness {
     s.irq_valid = dut_->o_irq_valid_o;
     s.trap_valid = dut_->o_trap_valid_o;
     s.trap_s_ctr = dut_->o_csr_trap_s_ctr_o;
+    s.rob_occupied = dut_->o_rob_occupied_o;
     samples_.push_back(s);
 
     // The retirement stream. Lane order is program order.
     const uint32_t mask =
         (g_.retire_width >= 32) ? 0xFFFFFFFFu : ((1u << g_.retire_width) - 1u);
     const uint32_t got = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
+    Check("an interrupt boundary holds every retirement lane",
+          !(dut_->o_trap_valid_o && dut_->o_trap_is_irq_o) || got == 0,
+          "ev_valid=" + Dec(got));
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((got & (1u << lane)) == 0) continue;
-      if (ScalarField(dut_->ev_trap_o, lane, 1) != 0) continue;   // a trap event
+      if (mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0) continue;   // a trap event
       RetireRec r;
       r.pc = PayloadLane(dut_->ev_pc_o, lane);
       r.cycle = cycles_;
       r.commit = dut_->o_commit_o;
-      r.csr_we = ScalarField(dut_->ev_csr_we_o, lane, 1);
-      r.csr_addr = ScalarField(dut_->ev_csr_addr_o, lane, 12);
+      r.csr_we = mosaic::PackedField(dut_->ev_csr_we_o, lane, 1);
+      r.csr_addr = mosaic::PackedField(dut_->ev_csr_addr_o, lane, 12);
       r.csr_value = PayloadLane(dut_->ev_csr_value_o, lane);
-      r.reg_we = ScalarField(dut_->ev_reg_we_o, lane, 1);
-      r.rd = ScalarField(dut_->ev_rd_o, lane, 5);
+      r.reg_we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1);
+      r.rd = mosaic::PackedField(dut_->ev_rd_o, lane, 5);
       r.value = PayloadLane(dut_->ev_value_o, lane);
-      r.store = ScalarField(dut_->ev_store_o, lane, 1);
+      r.store = mosaic::PackedField(dut_->ev_store_o, lane, 1);
       r.store_addr = PayloadLane(dut_->ev_store_addr_o, lane);
       r.store_data = PayloadLane(dut_->ev_store_data_o, lane);
       retires_.push_back(r);
@@ -986,9 +1009,17 @@ Program BuildLevel() {
 
 // Scenario "take-m": the arming stimecmp write is the last instruction before
 // the boundary, and the interrupt must be taken at it. The instruction after
-// the write is the one the trap must name; if lane 1 retired in the write's own
-// cycle the trap would name the instruction after that instead.
-Program BuildTakeM() {
+// the write is the one the trap must name; any younger retirement in the write's
+// cycle would make the trap name a later instruction instead.
+//
+// `pending` selects the armed value: `time` (the interrupt becomes pending, so
+// the boundary is exercised) or `time + 1` (it does not, so the *same*
+// instruction stream is a nonpending twin. Both use precise single-head CSR
+// retirement; the programs differ only in one `addi` immediate.
+//
+// The divide ahead of the arm gives the front end time to allocate its younger
+// instruction. Sampled ROB occupancy checks that residency at the boundary.
+Program BuildTakeM(bool pending) {
   Program p;
   Asm& a = p.a;
   EmitPmp(a);
@@ -1014,8 +1045,10 @@ Program BuildTakeM() {
   a.LiAbs(5, BIT_MSTATUS_MIE | BIT_MSTATUS_MPP_M);
   a.Csrw(CSR_MSTATUS, 5);            // MIE=1, MPP=M
   for (int i = 0; i < 8; i++) a.Addi(0, 0, 0);
+  a.Div(10, 6, 6);                   // fills the ROB: ~65 cycles to retire
+  a.Addi(7, 6, pending ? 0 : 1);     // == time: pending / == time+1: not pending
   a.Mark("arm");
-  a.Csrw(CSR_STIMECMP, 6);           // == time: pending at this write's edge
+  a.Csrw(CSR_STIMECMP, 7);           // pending at this write's edge (or not)
   a.Mark("after_arm");
   a.Addi(0, 0, 0);
   for (int i = 0; i < 12; i++) a.Addi(0, 0, 0);
@@ -1027,8 +1060,9 @@ Program BuildTakeM() {
 // Scenario "take-s": the same boundary, one level down. STI is delegated by
 // mideleg[5] and the hart runs in S, so the trap must be taken in S with
 // scause = 0x8000000000000005, stval = 0, and sepc naming the instruction after
-// the arming write.
-Program BuildTakeS() {
+// the arming write. `pending` and the ROB-filling divide are exactly as in
+// BuildTakeM, so the same twin argument applies one privilege level down.
+Program BuildTakeS(bool pending) {
   Program p;
   Asm& a = p.a;
   EmitPmp(a);
@@ -1063,8 +1097,10 @@ Program BuildTakeS() {
   a.Csrr(5, CSR_SIP);
   a.Sd(5, 28, 8);                    // sip before arming: STIP is the level
   for (int i = 0; i < 8; i++) a.Addi(0, 0, 0);
+  a.Div(10, 6, 6);                   // fills the ROB: ~65 cycles to retire
+  a.Addi(7, 6, pending ? 0 : 1);     // == time: pending / == time+1: not pending
   a.Mark("arm");
-  a.Csrw(CSR_STIMECMP, 6);
+  a.Csrw(CSR_STIMECMP, 7);
   a.Mark("after_arm");
   a.Addi(0, 0, 0);
   for (int i = 0; i < 12; i++) a.Addi(0, 0, 0);
@@ -1303,6 +1339,52 @@ Program BuildOverflow() {
   return p;
 }
 
+// Scenario "cof-compete": an L1D hit that overflows the counter while the ROB
+// holds a full pair of ready instructions, so lane 1 is a genuine competitor.
+// The overflow is a *store*'s posted drain (decoupled from the ROB head), and a
+// long-latency divide ahead of it fills the ROB so lane 0 and lane 1 are both
+// complete when the drain's hit pulse arrives.
+Program BuildCofCompetition(bool overflow) {
+  Program p;
+  Asm& a = p.a;
+  const uint32_t x3 = 3, x4 = 4, x5 = 5, x6 = 6, x11 = 11, x28 = 28, x29 = 29;
+  EmitPmp(a);
+  a.LaAddr(5, "m_handler");
+  a.Csrw(CSR_MTVEC, 5);
+  a.LaAddr(5, "s_handler");
+  a.Csrw(CSR_STVEC, 5);
+  a.Csrw(CSR_MSTATUS, 0);
+  a.Csrw(CSR_MIE, 0);
+  a.Csrw(CSR_MEDELEG, 0);
+  a.Csrw(CSR_MIDELEG, 0);
+  a.LiAbs(x11, kDataAddr);
+  a.LiAbs(x28, kResAddr);
+  a.Csrw(CSR_MHPMEVENT3, 0);         // OF = 0, counter enabled
+  a.FenceI();                        // known cache state
+  a.Ld(x3, x11, 0);                  // cold miss + refill
+  a.Ld(x3, x11, 0);                  // resident: a hit, harmless (counter small)
+  a.LiAbs(x5, 0x2000);               // mie.LCOFIE
+  a.Csrw(CSR_MIE, x5);
+  a.LiAbs(x5, BIT_MSTATUS_MIE | BIT_MSTATUS_MPP_M);
+  a.Csrw(CSR_MSTATUS, x5);
+  a.LiAbs(x6, 3);
+  // Arm the counter to its maximum. One more hit overflows: OFF by one in the
+  // twin run (arm to max-1) and the very same store's drain is a plain hit, so
+  // the twin proves the drain cycle had lane 1 ready.
+  a.LiAllOnes(x29);
+  a.Addi(x29, x29, overflow ? 0 : -1);
+  a.Csrw(CSR_MHPMCOUNTER3, x29);
+  a.LiAbs(x4, 0xC0FFEE);
+  a.Div(10, 6, 6);                   // fills the ROB: ~65 cycles to retire
+  a.Mark("store_pc");
+  a.Sd(x4, x11, 0);                  // the posting store whose drain hit overflows
+  a.Mark("after_store");
+  for (int i = 0; i < 24; i++) a.Addi(0, 0, 0);
+  EmitExit(a);
+  FinishProgram(&p);
+  return p;
+}
+
 // Scenario "s-view": what S-mode may see of an overflow that already happened.
 // `gate` sets mcounteren bit 3, which is the bit scountovf bit 3 is gated by in
 // S. The program also reads sip and sie, which are the supervisor views of the
@@ -1514,6 +1596,37 @@ std::vector<const RetireRec*> RetiresIn(const RunRec& rr, uint64_t cycle) {
   return out;
 }
 
+// The PCs that retired in `cycle`, in program order (lane order).
+std::vector<uint64_t> RetirePcsIn(const RunRec& rr, uint64_t cycle) {
+  std::vector<uint64_t> out;
+  for (const RetireRec& r : rr.retires) {
+    if (r.cycle == cycle) out.push_back(r.pc);
+  }
+  return out;
+}
+
+// Every retire strictly before `cycle`, as "pc@cycle", for the twin-alignment
+// check: two runs of the same program must have identical history up to the
+// boundary, or comparing them is not evidence.
+std::vector<std::string> RetireHistoryBefore(const RunRec& rr, uint64_t cycle) {
+  std::vector<std::string> out;
+  for (const RetireRec& r : rr.retires) {
+    if (r.cycle >= cycle) break;
+    out.push_back(U64(r.pc) + "@" + Dec(r.cycle));
+  }
+  return out;
+}
+
+// A PC vector as one bracketed string, for check details and the scenario log.
+std::string PcList(const std::vector<uint64_t>& pcs) {
+  std::string s = "[";
+  for (size_t i = 0; i < pcs.size(); i++) {
+    if (i != 0) s += " ";
+    s += U64(pcs[i]);
+  }
+  return s + "]";
+}
+
 // The first cycle whose mip has `bit` set, or UINT64_MAX.
 uint64_t FirstMipRise(const RunRec& rr, uint64_t bit) {
   for (const SampleRec& s : rr.samples) {
@@ -1629,7 +1742,7 @@ void CheckArmBoundary(mosaic::Reporter* reporter, const std::string& phase,
   Expect(reporter, phase,
          "the instruction behind the " + source +
              " does not retire in the cycle it makes the interrupt pending "
-             "(lane 1 is held, so the trap is not one instruction late)",
+             "(every younger lane is held, so the trap is not one instruction late)",
          in_cycle.size() <= 1, detail);
   // The consequence, as its own statement: the instruction the trap names must
   // not have committed in the window between the pending edge and the trap.
@@ -1649,6 +1762,166 @@ void CheckArmBoundary(mosaic::Reporter* reporter, const std::string& phase,
              ") has not retired by the time the trap is taken",
          !named_retired_early,
          "it retired in cycle " + Dec(when) + ", trap cycle " + Dec(t.cycle));
+  for (const RetireRec& r : rr.retires) {
+    if (r.cycle > edge && r.cycle < t.cycle) {
+      Expect(reporter, phase,
+             "no younger event retires between the pending edge and the interrupt",
+             false, "pc=" + U64(r.pc) + " cycle=" + Dec(r.cycle));
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The competing-retire boundary
+// ---------------------------------------------------------------------------
+// CSR arming instructions are special head-only retirements in both runs.
+// The twin checks the same architectural history and the next instruction's
+// later retirement; sampled ROB occupancy proves a younger entry was resident.
+//
+// `arm_pc` is the arming instruction, `after_pc` the instruction behind it (the
+// one the trap must name), and `source` names the arming event for the log.
+void CheckArmCompetitor(mosaic::Reporter* reporter, const std::string& phase,
+                        const RunRec& rr, const RunRec& twin, uint64_t arm_pc,
+                        uint64_t after_pc, const std::string& source) {
+  const uint64_t edge = RetireCycleOf(rr, arm_pc);
+  Expect(reporter, phase,
+         "the " + source + " retired, so its retire cycle is the boundary the "
+         "younger-lane predicate must hold",
+         edge != UINT64_MAX, "arm pc=" + U64(arm_pc) + " never retired");
+  if (edge == UINT64_MAX) return;
+
+  const std::vector<uint64_t> twin_pcs = RetirePcsIn(twin, edge);
+  const std::vector<uint64_t> held_pcs = RetirePcsIn(rr, edge);
+
+  // The twin proves the two runs are the same program up to the boundary. If
+  // they diverged before it, the comparison is not evidence and this fails
+  // rather than silently weakening.
+  Expect(reporter, phase,
+         "the twin run's retirement history up to the boundary is identical to "
+         "the pending run's (the two programs differ only in one immediate)",
+         RetireHistoryBefore(rr, edge) == RetireHistoryBefore(twin, edge),
+         "pending history=" + Dec(RetireHistoryBefore(rr, edge).size()) +
+             " twin history=" + Dec(RetireHistoryBefore(twin, edge).size()));
+
+  bool younger_resident = false;
+  for (const SampleRec& s : twin.samples) {
+    if (s.cycle == edge && s.rob_occupied > 1) younger_resident = true;
+  }
+  Expect(reporter, phase,
+         "the CSR boundary has a resident younger instruction and retires alone "
+         "in the nonpending twin",
+         twin.traps.empty() && twin_pcs.size() == 1 &&
+             twin_pcs[0] == arm_pc && younger_resident &&
+             RetireCycleOf(twin, after_pc) > edge &&
+             RetireCycleOf(twin, after_pc) != UINT64_MAX,
+         "twin traps=" + Dec(twin.traps.size()) + " boundary_cycle=" +
+             Dec(edge) + " twin_retires=" + PcList(twin_pcs));
+
+  Expect(reporter, phase,
+         "with the " + source + " pending, exactly the arming instruction "
+         "retires at that boundary: every younger instruction was held "
+         "(the trap is not one instruction late)",
+         held_pcs.size() == 1 && held_pcs[0] == arm_pc,
+         "boundary_cycle=" + Dec(edge) + " pending_retires=" + PcList(held_pcs) +
+             " expected only " + U64(arm_pc));
+
+  for (const RetireRec& r : rr.retires) {
+    if (r.pc == after_pc && r.cycle <= edge) {
+      Expect(reporter, phase,
+             "the instruction the interrupt is taken before (" + U64(after_pc) +
+                 ") has not retired at or before the boundary",
+             false, "it retired in cycle " + Dec(r.cycle));
+      break;
+    }
+  }
+}
+
+// The same competing-retire proof for the Sscofpmf count-overflow source. The
+// arming event is not an instruction's retirement: it is the L1D hit a *store's*
+// posted drain takes, so the boundary cycle is located from the request's rise
+// (the pending edge is the cycle before mip.LCOFIP rises). The twin run arms the
+// counter one short of overflow, which makes the very same drain a plain hit, so
+// the twin's pair at that cycle is the competitor the pending run held.
+void CheckCofCompetition(mosaic::Reporter* reporter, const RunRec& rr,
+                         const RunRec& twin, const Program& prog) {
+  const std::string phase = "cof-compete";
+  const uint64_t store_pc = prog.a.Label("store_pc");
+  const uint64_t rise = FirstMipRise(rr, BIT_LCOFIP);
+  Expect(reporter, phase,
+         "the store's posted L1D hit raised the count-overflow request at a "
+         "located cycle",
+         rise != UINT64_MAX && rise > 0,
+         "mip.LCOFIP rise=" + Dec(rise));
+  if (rise == UINT64_MAX || rise == 0) return;
+  const uint64_t edge = rise - 1;
+
+  const std::vector<uint64_t> twin_pcs = RetirePcsIn(twin, edge);
+  const std::vector<uint64_t> held_pcs = RetirePcsIn(rr, edge);
+
+  Expect(reporter, phase,
+         "the twin run's retirement history up to the request's edge is "
+         "identical to the pending run's (the two programs differ only in one "
+         "immediate)",
+         RetireHistoryBefore(rr, edge) == RetireHistoryBefore(twin, edge),
+         "pending history=" + Dec(RetireHistoryBefore(rr, edge).size()) +
+             " twin history=" + Dec(RetireHistoryBefore(twin, edge).size()));
+
+  Expect(reporter, phase,
+         "the ordinary-prefix competitor was genuine: the nonpending twin "
+         "retires multiple instructions at the request's edge",
+         twin.traps.empty() && twin_pcs.size() >= 2,
+         "twin traps=" + Dec(twin.traps.size()) + " edge_cycle=" + Dec(edge) +
+             " twin_retires=" + PcList(twin_pcs));
+
+  Expect(reporter, phase,
+         "with the count-overflow request pending, exactly lane 0 retires at "
+         "the edge: every completed younger competitor was held",
+         held_pcs.size() == 1 && (twin_pcs.empty() || held_pcs[0] == twin_pcs[0]),
+         "edge_cycle=" + Dec(edge) + " pending_retires=" + PcList(held_pcs) +
+             " twin_retires=" + PcList(twin_pcs));
+
+  Expect(reporter, phase,
+         "exactly the count-overflow interrupt was taken at the boundary after "
+         "the request's edge",
+         rr.traps.size() == 1 && rr.traps[0].is_irq &&
+             rr.traps[0].cause == kCauseLCOFI && rr.traps[0].cycle == edge + 1,
+         "traps=" + Dec(rr.traps.size()) +
+             (rr.traps.empty() ? std::string()
+                               : " cause=" + U64(rr.traps[0].cause) +
+                                     " cycle=" + Dec(rr.traps[0].cycle) +
+                                     " edge=" + Dec(edge)));
+  if (rr.traps.size() != 1) return;
+  const TrapRec& t = rr.traps[0];
+  Expect(reporter, phase,
+         "the interrupt's mepc names the instruction that was lane 1 at the "
+         "count-overflow edge (the store at " + U64(store_pc) + " is older and "
+         "already drained), so the lane-1 predicate held exactly the "
+         "instruction the trap must be taken before",
+         twin_pcs.size() >= 2 && t.epc == twin_pcs[1],
+         "epc=" + U64(t.epc) + " first_younger_at_edge=" +
+             (twin_pcs.size() >= 2 ? U64(twin_pcs[1]) : std::string("(none)")) +
+             " store_pc=" + U64(store_pc));
+  for (const RetireRec& r : rr.retires) {
+    if (r.pc == t.epc && r.cycle <= edge) {
+      Expect(reporter, phase,
+             "the instruction the interrupt is taken before (" + U64(t.epc) +
+                 ") has not retired at or before the request's edge",
+             false, "it retired in cycle " + Dec(r.cycle));
+      break;
+    }
+  }
+  Expect(reporter, phase,
+         "the handler logged the same cause and epc the trap decision published",
+         rr.log_count == 1 && rr.log.size() >= 3 && rr.log[0] == t.cause &&
+             rr.log[1] == t.epc,
+         "log_count=" + Dec(rr.log_count));
+
+  std::printf("  cof-compete: request edge=%llu (rise=%llu), pending retires=%s, "
+              "twin retires=%s, trap epc=%s\n",
+              static_cast<unsigned long long>(edge),
+              static_cast<unsigned long long>(rise),
+              PcList(held_pcs).c_str(), PcList(twin_pcs).c_str(),
+              U64(t.epc).c_str());
 }
 
 // ============================================================================
@@ -2081,22 +2354,48 @@ void RunSstcCase(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                 rr.traps.size());
   }
   {
-    const Program prog = BuildTakeM();
+    const Program prog = BuildTakeM(true);
+    const Program twin = BuildTakeM(false);
     const RunRec rr = RunOnce(dut, reporter, g, prog, "sstc-take-m", 1);
+    const RunRec rr_twin = RunOnce(dut, reporter, g, twin, "sstc-take-m-twin", 1);
     CheckSstcTake(reporter, rr, prog, false);
+    CheckArmCompetitor(reporter, "sstc-take-m", rr, rr_twin,
+                       prog.a.Label("arm"), prog.a.Label("after_arm"),
+                       "stimecmp write that makes STIP pending");
+    const uint64_t edge = RetireCycleOf(rr, prog.a.Label("arm"));
     std::printf("  sstc-take-m: %llu cycles, %zu retires, %zu traps, mepc=%s\n",
                 static_cast<unsigned long long>(rr.cycles), rr.retires.size(),
                 rr.traps.size(),
                 rr.traps.empty() ? "-" : U64(rr.traps[0].epc).c_str());
+    std::printf("    arm=%s after_arm=%s boundary_cycle=%llu "
+                "pending@edge=%s twin@edge=%s\n",
+                U64(prog.a.Label("arm")).c_str(),
+                U64(prog.a.Label("after_arm")).c_str(),
+                static_cast<unsigned long long>(edge),
+                PcList(RetirePcsIn(rr, edge)).c_str(),
+                PcList(RetirePcsIn(rr_twin, edge)).c_str());
   }
   {
-    const Program prog = BuildTakeS();
+    const Program prog = BuildTakeS(true);
+    const Program twin = BuildTakeS(false);
     const RunRec rr = RunOnce(dut, reporter, g, prog, "sstc-take-s", 2);
+    const RunRec rr_twin = RunOnce(dut, reporter, g, twin, "sstc-take-s-twin", 2);
     CheckSstcTake(reporter, rr, prog, true);
+    CheckArmCompetitor(reporter, "sstc-take-s", rr, rr_twin,
+                       prog.a.Label("arm"), prog.a.Label("after_arm"),
+                       "S-mode stimecmp write that makes STIP pending");
+    const uint64_t edge = RetireCycleOf(rr, prog.a.Label("arm"));
     std::printf("  sstc-take-s: %llu cycles, %zu retires, %zu traps, sepc=%s\n",
                 static_cast<unsigned long long>(rr.cycles), rr.retires.size(),
                 rr.traps.size(),
                 rr.traps.empty() ? "-" : U64(rr.traps[0].epc).c_str());
+    std::printf("    arm=%s after_arm=%s boundary_cycle=%llu "
+                "pending@edge=%s twin@edge=%s\n",
+                U64(prog.a.Label("arm")).c_str(),
+                U64(prog.a.Label("after_arm")).c_str(),
+                static_cast<unsigned long long>(edge),
+                PcList(RetirePcsIn(rr, edge)).c_str(),
+                PcList(RetirePcsIn(rr_twin, edge)).c_str());
   }
   {
     const Program prog = BuildSGate(false);
@@ -2148,6 +2447,20 @@ void RunCofCase(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
     std::printf("  %s: scountovf(M)=%s scountovf(S)=%s sip=%s sie=%s\n",
                 phase.c_str(), U64(rr.res[0]).c_str(), U64(rr.res[1]).c_str(),
                 U64(rr.res[2]).c_str(), U64(rr.res[3]).c_str());
+  }
+  {
+    const Program prog = BuildCofCompetition(true);
+    const Program twin_prog = BuildCofCompetition(false);
+    const RunRec rr = RunOnce(dut, reporter, g, prog, "cof-compete", 1);
+    const RunRec rr_twin =
+        RunOnce(dut, reporter, g, twin_prog, "cof-compete-twin", 1);
+    std::printf("  cof-compete: %llu cycles, %zu retires, %zu traps\n",
+                static_cast<unsigned long long>(rr.cycles), rr.retires.size(),
+                rr.traps.size());
+    std::printf("    store=%s after_store=%s\n",
+                U64(prog.a.Label("store_pc")).c_str(),
+                U64(prog.a.Label("after_store")).c_str());
+    CheckCofCompetition(reporter, rr, rr_twin, prog);
   }
 }
 

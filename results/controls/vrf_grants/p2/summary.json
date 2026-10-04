@@ -1,0 +1,111 @@
+{
+  "case": "vrf.mapping_aliases",
+  "profile": "p2",
+  "runs": [
+    {
+      "label": "shipping",
+      "sha256": "902c6ca38aec317d9aff35376c606554e60dbcd929876e38223814e3f90b8df3",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_vrf_tb -Mdir /Users/flare/MosaicRV/build/p2/unit/vrf.mapping_aliases.grant_control.shipping/obj_dir -I/Users/flare/MosaicRV/build/p2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p2/sim -o /Users/flare/MosaicRV/build/p2/unit/vrf.mapping_aliases.grant_control.shipping/vrf.mapping_aliases.grant_control.shipping /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_vrf.sv /Users/flare/MosaicRV/sim/tb/mosaic_vrf_tb.sv /Users/flare/MosaicRV/sim/unit/tb_vrf.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/p2/unit/vrf.mapping_aliases.grant_control.shipping/vrf.mapping_aliases.grant_control.shipping",
+        "--case",
+        "vrf.mapping_aliases",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/vrf_grants/p2/shipping",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 0,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "vrf.mapping_aliases",
+        "verdict": "PASS",
+        "detail": "vrf contract holds: 3806 per-cycle comparisons over 3846 cycles; read latency 1 cycle; lane counts 2/4/8 read the same logical vector; seed 1",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 11,
+        "failures": 0,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-03T22:42:20Z",
+        "first_mismatch": ""
+      }
+    },
+    {
+      "label": "MOSAIC_VRF_MUTANT_READ_GRANT_COUNTER_FROZEN",
+      "sha256": "e95911d9676b526c0676ad10416228af5b1ce8d3df15fb9883d5f84a117f96df",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_VRF_MUTANT_READ_GRANT_COUNTER_FROZEN --top-module mosaic_vrf_tb -Mdir /Users/flare/MosaicRV/build/p2/unit/vrf.mapping_aliases.grant_control.MOSAIC_VRF_MUTANT_READ_GRANT_COUNTER_FROZEN/obj_dir -I/Users/flare/MosaicRV/build/p2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p2/sim -o /Users/flare/MosaicRV/build/p2/unit/vrf.mapping_aliases.grant_control.MOSAIC_VRF_MUTANT_READ_GRANT_COUNTER_FROZEN/vrf.mapping_aliases.grant_control.MOSAIC_VRF_MUTANT_READ_GRANT_COUNTER_FROZEN /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_vrf.sv /Users/flare/MosaicRV/sim/tb/mosaic_vrf_tb.sv /Users/flare/MosaicRV/sim/unit/tb_vrf.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/p2/unit/vrf.mapping_aliases.grant_control.MOSAIC_VRF_MUTANT_READ_GRANT_COUNTER_FROZEN/vrf.mapping_aliases.grant_control.MOSAIC_VRF_MUTANT_READ_GRANT_COUNTER_FROZEN",
+        "--case",
+        "vrf.mapping_aliases",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/vrf_grants/p2/MOSAIC_VRF_MUTANT_READ_GRANT_COUNTER_FROZEN",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "vrf.mapping_aliases",
+        "verdict": "FAIL",
+        "detail": "contract violated after 58 comparisons: lane-count: cycle 70: rd_gnt_event_accounting: expected 2 (0x0x0000000000000002), got 0 (0x0x0000000000000000)",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 3,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-03T22:42:23Z",
+        "first_mismatch": "lane-count: cycle 70: rd_gnt_event_accounting: expected 2 (0x0x0000000000000002), got 0 (0x0x0000000000000000): expected contract holds, got contract violated",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    },
+    {
+      "label": "MOSAIC_VRF_MUTANT_WRITE_GRANT_COUNTER_FROZEN",
+      "sha256": "b5cf7abc86222b6e2509288000b4df0a5ba9da8d75fe50e85951b8d9020c0f3c",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_VRF_MUTANT_WRITE_GRANT_COUNTER_FROZEN --top-module mosaic_vrf_tb -Mdir /Users/flare/MosaicRV/build/p2/unit/vrf.mapping_aliases.grant_control.MOSAIC_VRF_MUTANT_WRITE_GRANT_COUNTER_FROZEN/obj_dir -I/Users/flare/MosaicRV/build/p2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p2/sim -o /Users/flare/MosaicRV/build/p2/unit/vrf.mapping_aliases.grant_control.MOSAIC_VRF_MUTANT_WRITE_GRANT_COUNTER_FROZEN/vrf.mapping_aliases.grant_control.MOSAIC_VRF_MUTANT_WRITE_GRANT_COUNTER_FROZEN /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_vrf.sv /Users/flare/MosaicRV/sim/tb/mosaic_vrf_tb.sv /Users/flare/MosaicRV/sim/unit/tb_vrf.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "run_command": [
+        "/Users/flare/MosaicRV/build/p2/unit/vrf.mapping_aliases.grant_control.MOSAIC_VRF_MUTANT_WRITE_GRANT_COUNTER_FROZEN/vrf.mapping_aliases.grant_control.MOSAIC_VRF_MUTANT_WRITE_GRANT_COUNTER_FROZEN",
+        "--case",
+        "vrf.mapping_aliases",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/vrf_grants/p2/MOSAIC_VRF_MUTANT_WRITE_GRANT_COUNTER_FROZEN",
+        "--seed",
+        "1",
+        "--max-cycles",
+        "200000"
+      ],
+      "exit": 1,
+      "caught": true,
+      "result": {
+        "schema_version": 1,
+        "case": "vrf.mapping_aliases",
+        "verdict": "FAIL",
+        "detail": "contract violated after 42 comparisons: lane-count: cycle 54: wr_gnt_event_accounting: expected 8 (0x0x0000000000000008), got 0 (0x0x0000000000000000)",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 3,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-03T22:42:25Z",
+        "first_mismatch": "lane-count: cycle 54: wr_gnt_event_accounting: expected 8 (0x0x0000000000000008), got 0 (0x0x0000000000000000): expected contract holds, got contract violated",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    }
+  ]
+}

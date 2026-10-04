@@ -1,0 +1,15 @@
+[
+  {
+    "profile": "axis_p0_w1_c1",
+    "kind": "verilator",
+    "command": [
+      "python3",
+      "tools/lint_rtl.py",
+      "--profile",
+      "axis_p0_w1_c1"
+    ],
+    "exit": 1,
+    "source_count": 70,
+    "cfg_pkg_sha256": "d7b851c3145219c6d72bf695a48c947dcc7efa539ebdf0f2e4b12fae4fc00831"
+  }
+]

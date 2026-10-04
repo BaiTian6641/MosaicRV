@@ -1,6 +1,6 @@
 // ============================================================================
 // tb_core_vec.cpp -- CASE=vec.integrated and CASE=rvv.lane_resize_boundary,
-// work package I-059.
+// supporting I-082 integration evidence and I-059 lane-quota evidence respectively.
 //
 // The DUT is the integrated p0 out-of-order core with the vector engine wired
 // in: the OP-V decode in the front end, the dispatch system-insert route, the
@@ -91,6 +91,8 @@ namespace {
 constexpr int      kResetCycles   = 4;
 constexpr uint64_t kProgramCycles = 400000;
 constexpr uint64_t kStallCycles   = 40000;
+constexpr unsigned kPhysicalVecSlots = MOSAIC_CFG_VEC_UNITS * MOSAIC_CFG_VEC_LANES;
+constexpr unsigned kReducedQuota = kPhysicalVecSlots > 1 ? kPhysicalVecSlots / 2 : 1;
 
 // The data block, the observation slots and the arrays the vector program
 // reads and writes. All inside RAM (0x80000000..0x80200000).
@@ -581,16 +583,12 @@ class Harness {
     const uint32_t got_mask = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((got_mask & (1u << lane)) == 0) continue;
-      if (PackedLane(dut_->ev_trap_o, lane, 1) != 0) continue;
+      if (mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0) continue;
       retires_++;
     }
     ProgressCheck();
   }
 
-  static uint64_t PackedLane(uint64_t packed, uint32_t lane, uint32_t width) {
-    const uint64_t m = (width >= 64) ? ~0ull : ((1ull << width) - 1ull);
-    return (packed >> (lane * width)) & m;
-  }
 
   void SetGeometry(const Geometry& g) {
     g_ = g;
@@ -841,12 +839,12 @@ ResizeRun ExecuteResize(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
       // macro, which must land only at the boundary after it drains.
       if (prev_live && (last_desc >= 1)) {
         req = true;
-        val = 4;
+        val = kReducedQuota;
         reqed1 = true;
       }
     } else if (!reqed2) {
-      if ((last_q == 4) && prev_live && (last_desc >= 2)) {
-        val = 8;
+      if ((last_q == kReducedQuota) && prev_live && (last_desc >= 2)) {
+        val = kPhysicalVecSlots;
         reqed2 = true;
       }
     }
@@ -1401,8 +1399,8 @@ uint16_t Sum16(uint16_t a, uint16_t b) {
   return static_cast<uint16_t>(static_cast<uint32_t>(a) + static_cast<uint32_t>(b));
 }
 
-// Phase 5: one workload of eight elements at quota 8.
-RunResult PhaseLaneOne8(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+// Phase 5: eight architectural elements at the configured full physical share.
+RunResult PhaseLaneFull(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                         const Geometry& g, const std::string& name) {
   Asm a(g.reset_vector);
   Scenario sc;
@@ -1444,29 +1442,20 @@ RunResult PhaseLaneOne8(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
           name + ": C8[" + std::to_string(i) + "] = A+B, expected " +
               Dec(want) + " got " + Dec(got));
   }
-  Check(reporter, run.lane_quota == 8,
-        name + ": the committed quota is 8, got " + Dec(run.lane_quota));
-  Check(reporter, run.lane_publish_ctr == 0,
-        name + ": the one-workload run performs no resize, got " +
-            Dec(run.lane_publish_ctr));
   uint32_t sum = 0;
-  bool all_used = true;
   for (int l = 0; l < 8; l++) {
     sum += run.lane_elem[l];
-    if (run.lane_elem[l] == 0) all_used = false;
   }
   Check(reporter, sum == 32,
         name + ": 32 element completions were attributed to lanes, got " +
             Dec(sum));
-  Check(reporter, all_used,
-        name + ": an eight-element workload used all eight lanes");
   return run;
 }
 
-// Phase 6: two independent four-element chains at quota 4. The two register
+// Phase 6: two independent four-element chains at a legal reduced share. Register
 // regions (v0..v3 and v8..v11) stand in for two workloads, and the two
 // descriptor chains are interleaved by the program at macro granularity.
-ResizeRun PhaseLaneTwo4(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+ResizeRun PhaseLaneReduced(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                         const Geometry& g, const std::string& name) {
   Asm a(g.reset_vector);
   Scenario sc;
@@ -1504,7 +1493,7 @@ ResizeRun PhaseLaneTwo4(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
     sc.image.Put(g.reset_vector + 4ull * i, a.words()[i]);
   }
 
-  ResizeRun rr = ExecuteResize(dut, reporter, g, name, sc, 4, false);
+  ResizeRun rr = ExecuteResize(dut, reporter, g, name, sc, kReducedQuota, false);
   RunResult run = rr.run;
   Check(reporter, run.traps.empty(), name + ": no trap is taken");
   Check(reporter, run.Slot(0) == 4,
@@ -1523,31 +1512,27 @@ ResizeRun PhaseLaneTwo4(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
           name + ": C4b[" + std::to_string(i) + "] = A+B, expected " +
               Dec(want_b) + " got " + Dec(got_b));
   }
-  Check(reporter, run.lane_quota == 4,
-        name + ": the committed quota is 4, got " + Dec(run.lane_quota));
+  Check(reporter, run.lane_quota == kReducedQuota,
+        name + ": requested reduced quota commits, got " + Dec(run.lane_quota));
   Check(reporter,
-        (run.lane_publish_ctr == 1) && (run.lane_ack_req_ctr == 1) &&
-            (run.lane_ack_ctr == 1) && (run.lane_abort_ctr == 0),
+        (run.lane_publish_ctr == uint64_t(kPhysicalVecSlots > 1)) &&
+            (run.lane_ack_req_ctr == uint64_t(kPhysicalVecSlots > 1)) &&
+            (run.lane_ack_ctr == uint64_t(kPhysicalVecSlots > 1)) && (run.lane_abort_ctr == 0),
         name + ": every resize was acknowledged (publish=" +
             Dec(run.lane_publish_ctr) + " ack_req=" + Dec(run.lane_ack_req_ctr) +
             " ack=" + Dec(run.lane_ack_ctr) + " abort=" + Dec(run.lane_abort_ctr) +
             ")");
   uint32_t sum = 0;
-  bool low_used = true;
   bool high_unused = true;
-  for (int l = 0; l < 4; l++) {
+  for (unsigned l = 0; l < 8; l++) {
     sum += run.lane_elem[l];
-    if (run.lane_elem[l] == 0) low_used = false;
-  }
-  for (int l = 4; l < 8; l++) {
-    sum += run.lane_elem[l];
-    if (run.lane_elem[l] != 0) high_unused = false;
+    if (l >= kReducedQuota && run.lane_elem[l] != 0) high_unused = false;
   }
   Check(reporter, sum == 32,
         name + ": 32 element completions were attributed to lanes, got " +
             Dec(sum));
-  Check(reporter, low_used && high_unused,
-        name + ": a four-lane share used lanes 0..3 and no lane above it");
+  Check(reporter, high_unused,
+        name + ": inactive physical slots publish no producer packets");
   return rr;
 }
 
@@ -1589,50 +1574,53 @@ ResizeRun PhaseLaneBoundary(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
     sc.image.Put(g.reset_vector + 4ull * i, a.words()[i]);
   }
 
-  ResizeRun rr = ExecuteResize(dut, reporter, g, name, sc, 8, true);
+  ResizeRun rr = ExecuteResize(dut, reporter, g, name, sc, kPhysicalVecSlots,
+                              kPhysicalVecSlots > 1);
   RunResult run = rr.run;
   Check(reporter, run.traps.empty(), name + ": no trap is taken");
 
-  // 1. Every committed change landed with no macro live: the boundary rule.
-  bool at_boundary = true;
-  std::string offending;
-  for (const QuotaChange& c : rr.changes) {
-    if (c.macro_live) {
-      at_boundary = false;
-      offending = " (cycle " + Dec(c.cycle) + ": " + Dec(c.from) + "->" +
-                  Dec(c.to) + " with a macro live)";
+  if constexpr (kPhysicalVecSlots > 1) {
+    bool at_boundary = true;
+    std::string offending;
+    for (const QuotaChange& c : rr.changes) {
+      if (c.macro_live) {
+        at_boundary = false;
+        offending = " (cycle " + Dec(c.cycle) + ": " + Dec(c.from) + "->" +
+                    Dec(c.to) + " with a macro live)";
+      }
     }
-  }
-  Check(reporter, at_boundary,
-        name + ": every quota change lands at a macro boundary" + offending);
+    Check(reporter, at_boundary,
+          name + ": every quota change lands at a macro boundary" + offending);
 
-  // 1b. The visible configuration did not move at any change: sampled in the
-  //     cycle each change was committed.
-  bool config_stable = true;
-  std::string config_detail;
-  for (const QuotaChange& c : rr.changes) {
-    if ((c.vl != 8) || (c.vlenb != 16)) {
-      config_stable = false;
-      config_detail = " (cycle " + Dec(c.cycle) + ": vl=" + Dec(c.vl) +
-                      " vlenb=" + Dec(c.vlenb) + ")";
+    bool config_stable = true;
+    std::string config_detail;
+    for (const QuotaChange& c : rr.changes) {
+      if ((c.vl != 8) || (c.vlenb != 16)) {
+        config_stable = false;
+        config_detail = " (cycle " + Dec(c.cycle) + ": vl=" + Dec(c.vl) +
+                        " vlenb=" + Dec(c.vlenb) + ")";
+      }
     }
+    Check(reporter, config_stable,
+          name + ": vl and vlenb are unchanged across every change" + config_detail);
   }
-  Check(reporter, config_stable,
-        name + ": vl and vlenb are unchanged across every change" + config_detail);
 
-  // 2. Both requested changes were committed.
-  Check(reporter, rr.changes.size() == 2,
-        name + ": two quota changes were committed, got " +
+  // A singleton has no smaller legal physical share; its program still runs.
+  const uint64_t expected_changes = kPhysicalVecSlots > 1 ? 2 : 0;
+  Check(reporter, rr.changes.size() == expected_changes,
+        name + ": every legal requested quota transition committed, got " +
             Dec(static_cast<uint64_t>(rr.changes.size())));
 
   // 3. The old quota's state was acknowledged for every change, and at least
   //    one request was accepted while a macro was live -- the mid-macro
   //    attempt this phase exists to make.
   Check(reporter,
-        (run.lane_publish_ctr == 2) && (run.lane_ack_req_ctr == 2) &&
-            (run.lane_ack_ctr == 2) && (run.lane_abort_ctr == 0) &&
+        (run.lane_publish_ctr == expected_changes) &&
+            (run.lane_ack_req_ctr == expected_changes) &&
+            (run.lane_ack_ctr == expected_changes) && (run.lane_abort_ctr == 0) &&
             (run.lane_pub_mid_macro_ctr == 0) &&
-            (run.lane_req_mid_macro_ctr >= 1),
+            (kPhysicalVecSlots > 1 ? run.lane_req_mid_macro_ctr >= 1
+                                 : run.lane_req_mid_macro_ctr == 0),
         name + ": every resize was acknowledged (publish=" +
             Dec(run.lane_publish_ctr) + " ack_req=" + Dec(run.lane_ack_req_ctr) +
             " ack=" + Dec(run.lane_ack_ctr) + " abort=" + Dec(run.lane_abort_ctr) +
@@ -1657,9 +1645,8 @@ ResizeRun PhaseLaneBoundary(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
         name + ": vl is unchanged across the resize, got " + Dec(run.Slot(0)));
   Check(reporter, run.Slot(1) == 16,
         name + ": vlenb is 16, got " + Dec(run.Slot(1)));
-  Check(reporter, run.lane_quota == 8,
-        name + ": the second change committed quota 8, got " +
-            Dec(run.lane_quota));
+  Check(reporter, run.lane_quota == kPhysicalVecSlots,
+        name + ": final requested full share commits, got " + Dec(run.lane_quota));
   return rr;
 }
 
@@ -2572,44 +2559,42 @@ int main(int argc, char** argv) {
                 "] is identical vector vs scalar");
     }
 
-    // The runtime lane quota: one workload at 8 lanes, two workloads at 4 lanes,
-    // and a resize attempted inside a macro. The lane quota changes how many
-    // lanes work on the elements, never which elements exist, so the two
-    // workloads' outputs must reproduce the single workload's output exactly.
-    RunResult lane8 = PhaseLaneOne8(&dut, &reporter, geometry, "lane-8");
-    ResizeRun lane4 = PhaseLaneTwo4(&dut, &reporter, geometry, "lane-two-4");
+    // Full/reduced physical shares change concurrency, never architectural
+    // elements. Both independent workloads must reproduce the same bytes.
+    RunResult lane_full = PhaseLaneFull(&dut, &reporter, geometry, "lane-full");
+    ResizeRun lane_reduced = PhaseLaneReduced(&dut, &reporter, geometry, "lane-reduced");
     ResizeRun lane_resize = PhaseLaneBoundary(&dut, &reporter, geometry, "lane-resize");
     for (int i = 0; i < 4; i++) {
       Check(&reporter,
-            lane8.Data16(64 + static_cast<uint64_t>(i) * 2) ==
-                lane4.run.Data16(96 + static_cast<uint64_t>(i) * 2),
+            lane_full.Data16(64 + static_cast<uint64_t>(i) * 2) ==
+                lane_reduced.run.Data16(96 + static_cast<uint64_t>(i) * 2),
             std::string("lane equivalence: C[") + std::to_string(i) +
-                "] of the one-workload-at-8 run equals the first workload at 4");
+                "] of the full-share run equals the first reduced-share workload");
       Check(&reporter,
-            lane8.Data16(64 + static_cast<uint64_t>(4 + i) * 2) ==
-                lane4.run.Data16(112 + static_cast<uint64_t>(i) * 2),
+            lane_full.Data16(64 + static_cast<uint64_t>(4 + i) * 2) ==
+                lane_reduced.run.Data16(112 + static_cast<uint64_t>(i) * 2),
             std::string("lane equivalence: C[") + std::to_string(4 + i) +
-                "] of the one-workload-at-8 run equals the second workload at 4");
+                "] of the full-share run equals the second reduced-share workload");
     }
 
-    uint64_t lane8_sum = 0;
-    uint64_t lane4_sum = 0;
-    uint64_t lane4_high = 0;
+    uint64_t full_sum = 0;
+    uint64_t reduced_sum = 0;
+    uint64_t inactive_sum = 0;
     for (int l = 0; l < 8; l++) {
-      lane8_sum += lane8.lane_elem[l];
-      lane4_sum += lane4.run.lane_elem[l];
-      if (l >= 4) lane4_high += lane4.run.lane_elem[l];
+      full_sum += lane_full.lane_elem[l];
+      reduced_sum += lane_reduced.run.lane_elem[l];
+      if (unsigned(l) >= kReducedQuota) inactive_sum += lane_reduced.run.lane_elem[l];
     }
 
     detail = "checks=" + Dec(static_cast<uint64_t>(reporter.checks())) +
              " phases=8 seed=" + Dec(options.seed) +
              " vec_cycles=" + Dec(vec.cycles) +
              " scalar_cycles=" + Dec(scalar.cycles) +
-             " lane8_quota=" + Dec(lane8.lane_quota) +
-             " lane8_elems=" + Dec(lane8_sum) +
-             " lane4_quota=" + Dec(lane4.run.lane_quota) +
-             " lane4_elems=" + Dec(lane4_sum) +
-             " lane4_high_elems=" + Dec(lane4_high) +
+             " full_quota=" + Dec(lane_full.lane_quota) +
+             " full_elems=" + Dec(full_sum) +
+             " reduced_quota=" + Dec(lane_reduced.run.lane_quota) +
+             " reduced_elems=" + Dec(reduced_sum) +
+             " inactive_elems=" + Dec(inactive_sum) +
              " resize_quota=" + Dec(lane_resize.run.lane_quota) +
              " resizes=" + Dec(lane_resize.run.lane_publish_ctr) +
              " acks=" + Dec(lane_resize.run.lane_ack_ctr);

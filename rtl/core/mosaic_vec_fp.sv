@@ -20,11 +20,10 @@
 // written a second time: this module contains no adder, no rounder and no NaN
 // classifier. The element engine issues one FPU request, waits for `res_valid`
 // with `res_ready` held high, and consumes the value and the five flag bits
-// beside it. A second FPU instance was considered and rejected: one packet is
-// in flight at a time in this unit, the operations are serialised by the VRF's
-// single read slot anyway, and a second datapath would double the area of a
-// unit whose throughput is bounded elsewhere (I-027/I-059). That decision is
-// recorded in results/reports/I-055-vector-fp.md.
+// beside it. The execution pool instantiates this complete sequencer and numeric
+// datapath once per physical slot: eligible waves therefore have independently
+// busy FP engines, not inert lanes feeding one serial arithmetic unit. Ordered
+// families continue using the slot-zero walker and its existing accumulation.
 //
 // The FPU's own declared latency (`o_latency_o`) is captured with every
 // response and exposed as `o_last_latency_o`, so the case can check the
@@ -78,10 +77,14 @@
 // `vfnmsac`, `vfmadd`, `vfnmadd`, `vfmsub`, `vfnmsub`, `vfwmacc*`, `vfwmsac`,
 // `vfw*` with the same shapes -- the scalar fmadd family is declared absent by
 // I-049); `vfncvt.rod.f.f.w` (round-to-odd is not one of the five rounding modes
-// the shared FPU implements); `vfmerge`/`vfmv.*`; and every half-precision
-// operation -- SEW=16 is refused because the F/D datapath this unit reuses has
-// no half format, so this machine supports vector FP at SEW=32 and SEW=64 only.
-// The widening/narrowing forms therefore exist for SEW=32 (2*SEW = 64 = ELEN).
+// the shared FPU implements); and `vfmerge`/`vfmv.*`.
+//
+// SEW=16 is refused for every operation except the two Zvfhmin conversions --
+// `vfwcvt.f.f.v` (f16 -> f32, F_WIDE op 4) and `vfncvt.f.f.w` (f32 -> f16,
+// F_NARROW op 4) -- which ride the FPU's existing half unpack/round path
+// (I-093). Half-precision *arithmetic* stays illegal, so the F/D datapath is
+// not widened into a general half unit. Outside SEW=16 the widening/narrowing
+// forms exist for SEW=32 (2*SEW = 64 = ELEN).
 //
 // `o_illegal_o` is set, and the packet issues no VRF transaction and no FPU
 // request, for an unknown family, a family whose capability bit is clear, an
@@ -167,6 +170,18 @@ module mosaic_vec_fp #(
     input  logic                    exec_mask_en_i,
     // The instruction's own rm field; 111 means "take frm".
     input  logic [2:0]              exec_rm_i,
+    // A pool wave executes exactly one logical element with an external
+    // read-consumed barrier. Every slot owns its own mosaic_fpu below.
+    input  logic                    wv_single_i,
+    input  logic [7:0]              wv_elem_i,
+    input  logic                    wv_write_allowed_i,
+    output logic                    wv_read_done_o,
+    output logic                    wv_comp_valid_o,
+    output logic [6:0]              wv_comp_index_o,
+    output logic [63:0]             wv_comp_data_o,
+    input  logic                    wv_comp_ready_i,
+    output logic                    numeric_req_o,
+    output logic                    numeric_rsp_o,
 
     // ---------------------------------------------------- the commit boundary
     // "The macro this unit last executed retires." Flags become architectural
@@ -253,6 +268,30 @@ module mosaic_vec_fp #(
 `else
   localparam bit MutRmIgnore = 1'b0;
 `endif
+`ifdef MOSAIC_VEC_FP_MUTANT_HALF_SRC_SINGLE
+  // NEGATIVE CONTROL (Zvfhmin control 1): the widening half conversion reads a
+  // single-precision source instead of a half, so f16 -> f32 is decoded as
+  // f32 -> f64 and every half operand is misread.
+  localparam bit MutHalfSrcSingle = 1'b1;
+`else
+  localparam bit MutHalfSrcSingle = 1'b0;
+`endif
+`ifdef MOSAIC_VEC_FP_MUTANT_HALF_NARROW_RNE
+  // NEGATIVE CONTROL (Zvfhmin control 2): the narrowing half conversion ignores
+  // the rounding mode and always rounds to nearest-even, so an RUP/RTZ/RDN/RMM
+  // vfncvt.f.f.w at SEW=16 is answered with the nearest result.
+  localparam bit MutHalfNarrowRne = 1'b1;
+`else
+  localparam bit MutHalfNarrowRne = 1'b0;
+`endif
+`ifdef MOSAIC_VEC_FP_MUTANT_HALF_ARITH_LEGAL
+  // NEGATIVE CONTROL (Zvfhmin control 3): every SEW=16 floating-point operation
+  // is accepted, not only the two Zvfhmin conversion forms, so half-precision
+  // arithmetic the unit does not implement becomes legal.
+  localparam bit MutHalfArithLegal = 1'b1;
+`else
+  localparam bit MutHalfArithLegal = 1'b0;
+`endif
 
   // ------------------------------------------------------------- families
   localparam logic [4:0] F_ELEM      = 5'd0;
@@ -311,6 +350,7 @@ module mosaic_vec_fp #(
   logic              vma;
   logic              sew64;
   logic              sew32;
+  logic              sew16;
 
   always_comb begin
     // cfg_vtype_i[5:3] is the RVV 1.0 vsew field (0..3); the width exponent is
@@ -330,6 +370,7 @@ module mosaic_vec_fp #(
     vma   = cfg_vtype_i[7];
     sew64 = (sew_l == 3'd6);
     sew32 = (sew_l == 3'd5);
+    sew16 = (sew_l == 3'd4);
   end
 
   // ------------------------------------------------------------- the plan
@@ -367,7 +408,8 @@ module mosaic_vec_fp #(
   // FPU's (a, b): vfsub is vs2 - vs1 and vfdiv is vs2 / vs1, while vfrsub and
   // vfrdiv put the scalar first; vfsgnj* take the magnitude from vs2.
   function automatic fp_plan_t fp_plan(input logic [4:0] fam, input logic [3:0] op,
-                                       input logic is64, input logic [2:0] rm_instr);
+                                       input logic is64, input logic is16,
+                                       input logic [2:0] rm_instr);
     fp_plan_t p;
     begin
       p.swap     = 1'b0;
@@ -436,7 +478,18 @@ module mosaic_vec_fp #(
                         p.iw = 1'b0; p.is = 1'b0; end
             4'd3: begin p.fop = mosaic_pkg::FP_CVT_IF; p.fmt = 1'b0;
                         p.iw = 1'b0; p.is = 1'b1; end
-            4'd4: begin p.fop = mosaic_pkg::FP_CVT_SF; p.fmt = 1'b0; end
+            4'd4: begin
+              // vfwcvt.f.f.v. At SEW=32 the source is single and this is the
+              // exact f32 -> f64 promotion; at SEW=16 (Zvfhmin) the source is
+              // half and it is the exact f16 -> f32 promotion. The datapath is
+              // the FPU's existing half unpack/round path, not a second one.
+              if (is16 && !MutHalfSrcSingle) begin
+                p.fop = mosaic_pkg::FP_CVT_S_H;
+              end else begin
+                p.fop = mosaic_pkg::FP_CVT_SF;
+              end
+              p.fmt = 1'b0;
+            end
             // vfwcvt.rtz.xu.f.v / vfwcvt.rtz.x.f.v: fixed-rounding widening.
             4'd5: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = 1'b1; p.is = 1'b0;
                         p.rm = 3'b001; end
@@ -453,7 +506,22 @@ module mosaic_vec_fp #(
                         p.iw = 1'b1; p.is = 1'b0; end
             4'd3: begin p.fop = mosaic_pkg::FP_CVT_IF; p.fmt = 1'b1;
                         p.iw = 1'b1; p.is = 1'b1; end
-            4'd4: begin p.fop = mosaic_pkg::FP_CVT_FS; p.fmt = 1'b1; end
+            4'd4: begin
+              // vfncvt.f.f.w. At SEW=32 the source is double and this is the
+              // rounding f64 -> f32 narrowing; at SEW=16 (Zvfhmin) the source
+              // is single and it is the rounding f32 -> f16 narrowing. Both go
+              // through the FPU's one-round conversion path; the half case is
+              // FP_CVT_H_S, whose half rounder already exists (I-093).
+              if (is16) begin
+                p.fop = mosaic_pkg::FP_CVT_H_S;
+                if (MutHalfNarrowRne) begin
+                  p.rm = 3'b000;      // MUTANT: nearest-even regardless of rm
+                end
+              end else begin
+                p.fop = mosaic_pkg::FP_CVT_FS;
+              end
+              p.fmt = 1'b1;
+            end
             4'd5: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = 1'b0; p.is = 1'b0;
                         p.rm = 3'b001; end   // vfncvt.rtz.xu
             default: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = 1'b0; p.is = 1'b1;
@@ -503,6 +571,9 @@ module mosaic_vec_fp #(
   logic [7:0]        vl_q;
   logic [6:0]        vstart_q;
   logic [2:0]        rm_eff_q;
+  logic              wv_single_q;
+  logic [7:0]        wv_elem_q;
+  logic              packet_q;
 
   logic [7:0]        dst_n_q;
   logic [7:0]        cur_q;
@@ -557,7 +628,7 @@ module mosaic_vec_fp #(
     if (MutRmIgnore) begin
       plan_rm = 3'b000;                     // MUTANT: always round to nearest-even
     end
-    plan_c = fp_plan(op_f_q, op_op_q, (sew_l_q == 3'd6), plan_rm);
+    plan_c = fp_plan(op_f_q, op_op_q, (sew_l_q == 3'd6), (sew_l_q == 3'd4), plan_rm);
   end
 
   always_comb begin
@@ -581,10 +652,24 @@ module mosaic_vec_fp #(
       legal_c = 1'b0;
     end else if (op_op_q >= 4'(op_count_c)) begin
       legal_c = 1'b0;
-    end else if (!(sew32 || sew64)) begin
-      legal_c = 1'b0;                       // half precision is not implemented
+    end else if (!(sew16 || sew32 || sew64)) begin
+      legal_c = 1'b0;
     end else if ((1 << sew_l) > ELEN) begin
       legal_c = 1'b0;
+    end else if (sew16) begin
+      // Zvfhmin: at SEW=16 only the two half <-> single conversion forms are
+      // defined -- vfwcvt.f.f.v (F_WIDE op 4) and vfncvt.f.f.w (F_NARROW op 4).
+      // Half-precision *arithmetic* (vfadd.h, vfmul.h, ...) and every other
+      // conversion stay illegal, so this does not widen the F/D datapath into a
+      // general half unit. The effective width is 2*SEW (32) and the effective
+      // LMUL is 2*LMUL, exactly as at SEW=32; the VRF addresses at most eight
+      // registers, so LMUL>4 is refused.
+      if (!MutHalfArithLegal &&
+          !(((op_f_q == F_WIDE) || (op_f_q == F_NARROW)) && (op_op_q == 4'd4))) begin
+        legal_c = 1'b0;
+      end else if (lmul > 4'sd2) begin
+        legal_c = 1'b0;
+      end
     end else if ((op_f_q == F_WIDE) || (op_f_q == F_NARROW) ||
                  (op_f_q == F_REDWIDE)) begin
       // The effective element width is 2*SEW and the effective LMUL is 2*LMUL.
@@ -799,7 +884,7 @@ module mosaic_vec_fp #(
     vrf_wr_data_o  = 64'd0;
     case (state_q)
       S_WR: begin
-        vrf_wr_valid_o = 1'b1;
+        vrf_wr_valid_o = wv_write_allowed_i;
         vrf_wr_base_o  = op_vd_q;
         vrf_wr_elem_o  = cur_q[6:0];
         vrf_wr_sew_o   = dst_sew_l;
@@ -807,7 +892,7 @@ module mosaic_vec_fp #(
         vrf_wr_data_o  = result_q & wmask(1 << dst_sew_l);
       end
       S_MWR: begin
-        vrf_wr_valid_o = 1'b1;
+        vrf_wr_valid_o = wv_write_allowed_i;
         vrf_wr_base_o  = op_vd_q;
         vrf_wr_elem_o  = {3'd0, cur_q[6:3]};
         vrf_wr_sew_o   = 3'd3;
@@ -815,7 +900,7 @@ module mosaic_vec_fp #(
         vrf_wr_data_o  = {56'd0, byte_new_q};
       end
       S_RWR: begin
-        vrf_wr_valid_o = 1'b1;
+        vrf_wr_valid_o = wv_write_allowed_i;
         vrf_wr_base_o  = op_vd_q;
         vrf_wr_elem_o  = 7'd0;
         vrf_wr_sew_o   = dst_sew_l;
@@ -827,6 +912,14 @@ module mosaic_vec_fp #(
       end
     endcase
   end
+  assign wv_read_done_o = (state_q == S_WR) || (state_q == S_MWR) ||
+      (state_q == S_RWR) || (state_q == S_NEXT) || (state_q == S_DONE);
+  assign wv_comp_valid_o = (state_q == S_NEXT) && packet_q;
+  assign wv_comp_index_o = cur_q[6:0];
+  assign wv_comp_data_o = is_red_c ? acc_q :
+      (dst_mask_c ? {56'd0, byte_new_q} : result_q);
+  assign numeric_req_o = fpu_req_c && fpu_req_ready && !flush_i;
+  assign numeric_rsp_o = fpu_rsp_v && fpu_rsp_ready && !flush_i;
 
   // ------------------------------------------------------------ the engine
   logic        enter_done;
@@ -861,6 +954,9 @@ module mosaic_vec_fp #(
       vl_q           <= 8'd0;
       vstart_q       <= 7'd0;
       rm_eff_q       <= 3'd0;
+      wv_single_q    <= 1'b0;
+      wv_elem_q      <= 8'd0;
+      packet_q       <= 1'b0;
       dst_n_q        <= 8'd0;
       cur_q          <= 8'd0;
       rcount_q       <= 8'd0;
@@ -932,6 +1028,9 @@ module mosaic_vec_fp #(
             op_vs2_q    <= exec_vs2_i;
             op_scalar_q <= exec_scalar_i;
             masken_q    <= exec_mask_en_i;
+            wv_single_q <= wv_single_i;
+            wv_elem_q <= wv_elem_i;
+            packet_q <= 1'b0;
             sew_l_q     <= sew_l;
             lmul_q      <= lmul;
             vta_q       <= vta;
@@ -954,8 +1053,8 @@ module mosaic_vec_fp #(
             illegal_r <= 1'b1;
             state_q   <= S_DONE;
           end else begin
-            cur_q    <= (MutReduceReassoc && is_red_c) ? (vl_q - 8'd1)
-                                                       : {1'b0, vstart_q};
+            cur_q    <= wv_single_q ? wv_elem_q :
+                ((MutReduceReassoc && is_red_c) ? (vl_q - 8'd1) : {1'b0, vstart_q});
             sub_q    <= 2'd0;
             acc_q    <= 64'd0;
             if (is_red_c) begin
@@ -993,6 +1092,11 @@ module mosaic_vec_fp #(
             end
           end else if (cur_q >= dst_n_q) begin
             state_q <= S_FINAL;
+          end else if (cur_q < {1'b0, vstart_q}) begin
+            // Wave slots below vstart are architecturally untouched, without
+            // mask, source, old-destination or numeric access.
+            active_q <= 1'b0;
+            state_q <= S_NEXT;
           end else if (cur_q >= vl_q) begin
             // tail element
             if (vta_q) begin
@@ -1085,6 +1189,7 @@ module mosaic_vec_fp #(
               state_q <= S_FPU;
             end else begin
               if (merge_ok) begin
+                packet_q <= active_q && (cur_q < vl_q);
                 pending_q      <= pending_q | fpu_rsp_flags;
                 ftrace_v_r     <= 1'b1;
                 ftrace_elem_r  <= cur_q;
@@ -1150,7 +1255,11 @@ module mosaic_vec_fp #(
         end
 
         S_NEXT: begin
-          if (is_red_c) begin
+          if (!packet_q || wv_comp_ready_i) begin
+          packet_q <= 1'b0;
+          if (wv_single_q) begin
+            state_q <= S_DONE;
+          end else if (is_red_c) begin
             if (rcount_q <= 8'd1) begin
               rcount_q <= 8'd0;
               state_q  <= S_FINAL;
@@ -1171,6 +1280,7 @@ module mosaic_vec_fp #(
               cur_q   <= cur_q + 8'd1;
               state_q <= S_ELEM;
             end
+          end
           end
         end
 

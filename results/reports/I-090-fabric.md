@@ -1,5 +1,13 @@
 # I-090 / V-034 — the fabric integration: bank-aware allocation, bypass and steering, wired and measured — **PASS**
 
+**Ownership erratum:** this filename and the original run text are historical.
+The campaign now supplies **I-029 integration evidence**, not canonical safety I-090
+and not V-034 reconfiguration verification. The full original delivery record is
+preserved in `integration-ownership-history.json`; no logs or measurements were deleted.
+Canonical I-090 remains undelivered. The same correction applies to historical
+citations in I-024, I-031, I-060, I-064, I-084 and p0.prototype_gate reports.
+
+
 Work package I-090 (`docs/implementation-plan.md` §3.1 integration obligations; the
 `fabric.integrated`/V-034 card). Case `CASE=fabric.integrated` (top
 `mosaic_core_tb`, driver `sim/unit/tb_core_fabric.cpp`).

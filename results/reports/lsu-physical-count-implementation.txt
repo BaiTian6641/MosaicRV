@@ -1,0 +1,46 @@
+LSU physical-count implementation handoff
+
+Scope
+- Configurable one/two ordinary-memory endpoints in rtl/core/mosaic_lsu_pool.sv.
+- LQ issues eligible ordinary loads independently, freezes youngest-older byte forwarding at issue, matches responses by full uop identity, buffers done entries and drains results in program order.
+- SQ removes an accepted store from resident forwarding while retaining its drain identity/inflight bit until the matching acknowledgement; second store and new memory loads wait for that acknowledgement.
+- Endpoint reservation state is hoisted to the caller. Per-pipe live bits gate LR set and SC events; physical ownership survives cancellation until response/result drain. Accepted committed stores continue across flush; killed speculative multi-beat accesses generate no later beat.
+- Pool retains request/response arbitration selections under stall, tags downstream requests by physical pipe and routes tagged replies. Serialized accesses wait for all physical endpoints idle. PBMT/tval and per-pipe architectural metadata survive independently.
+- Owned direct wrappers migrate the public ports. Existing byte-forwarding consumer now takes independent issue snapshots and checks result identities/bytes rather than pinning old serial offer/occupancy timing. Store consumer retains drain eligibility/order/bytes checks without requiring an eligible store to offer before an older acknowledgement.
+
+Cutover
+The replay path/output and old STALE_FORWARD control are removed, not re-labelled as count-only telemetry. Parent must remove Core o_mem_lq_replay and update direct Core fixtures/registry; replace STALE_FORWARD control with COMPLETION_FORWARD.
+Exact parent-owned Core replacement/gates/central reservation/cache tag/PBMT changes are in local://LsuCoreIntegration.patch. Additional binding/cancellation/DIEL requirements and acceptance expectations are in local://LsuCoreIntegration.txt.
+Core/cache/config/registry/status were not edited by this slice. Architectural VLEN is unchanged. No full RVA23 ISA-closure or unmatched-resource performance claim.
+
+Consumer
+sim/tb/mosaic_lsu_count_tb.sv and sim/unit/tb_lsu_count.cpp exercise:
+1. Two distinct long-latency load pipes; younger fault responds first but cannot retire first; destination tag/generation and older data/younger fault are exact.
+2. Forwarding snapshot survives accepted store removal before the load response, with exact consumer bytes/mask and committed memory bytes.
+3. An older store miss cannot be overtaken by a younger store hit; final memory bytes and subsequent load value preserve order; loads wait accepted stores.
+4. LR waits ordinary drain; a live LR establishes the single reservation.
+5. Flush cancels LR architectural liveness without releasing its physical response owner; no early tag reuse or late reservation resurrection; killed SC on flush emits no consume.
+N1 runs equivalent stream/byte outcomes without claiming two-pipe acceptance.
+
+Parent commands (not executed here)
+After generating an accepted profile/config whose MOSAIC_LSU_UNITS is 1 or 2:
+  make unit PROFILE=<profile> CASE=lsu.byte_forwarding
+  make unit PROFILE=<profile> CASE=store.wrong_path_visibility
+  make unit PROFILE=<profile> CASE=lsu.size_fault_boundaries
+After registering the new top/source/RTL helper:
+  python3 tools/run_unit.py --profile <profile> --case lsu.physical_count --seed 1 --out results/unit/lsu-count-<unique-name>
+Standalone equivalent build, with PROFILE and BUILD set to existing generated configuration and unique output directory:
+  verilator --cc --exe --build --top-module mosaic_lsu_count_tb -Mdir "$BUILD/obj_dir" -I"build/$PROFILE/rtl" -Irtl/core -Irtl/common -CFLAGS "-O2 -std=c++17 -Wall -I$PWD/sim/common -I$PWD/build/$PROFILE/sim" -o "$PWD/$BUILD/lsu_count" rtl/core/mosaic_uop_pkg.sv rtl/core/mosaic_amo_alu.sv rtl/core/mosaic_reservation.sv rtl/core/mosaic_lsu_endpoint.sv rtl/core/mosaic_lsu_pool.sv rtl/core/mosaic_store_queue.sv rtl/core/mosaic_load_queue.sv sim/tb/mosaic_lsu_count_tb.sv "$PWD/sim/unit/tb_lsu_count.cpp" "$PWD/sim/common/sim_common.cpp"
+  "$BUILD/lsu_count" --case lsu.physical_count --seed 1 --max-cycles 10000 --out "results/unit/lsu-count-<unique-name>"
+Build each N2 control with a separate binary/output directory and exactly one RTL define:
+  -DMOSAIC_LQ_MUTANT_COMPLETION_FORWARD: consumer forwarding bytes fail.
+  -DMOSAIC_LQ_MUTANT_RESPONSE_HEAD: ordered data/fault owner/result progress fails.
+  -DMOSAIC_SQ_MUTANT_INFLIGHT_LIMIT_OFF: final store-byte order fails.
+  -DMOSAIC_LSU_MUTANT_KILLED_LR_SET: reservation is resurrected by a killed LR.
+  -DMOSAIC_LSU_MUTANT_FREE_ON_FLUSH: physical owner/tag ordering or late response delivery fails.
+Every control must exit 1 with a named failure and a binary distinct from positive; report hashes/exit codes in parent acceptance report.
+Parent also runs Core N1/N2 cacheable/bare/paging, device/AMO/fence aggregate drain and scalar/vector DIEL consumers once stabilized.
+
+Verification status and limits
+No builds, lint, tests, formatters or runtime checks were run by this slice, per explicit assignment. These are implementation and parent-run acceptance instructions, not observed PASS claims. C++ clangd tool requested by context was unavailable (xd://lsp returned no such tool; reported to tool QA).
+Main integration risks: serializer aggregate gate must exclude its own held translated load from LQ inflight count; held serial stores already set SQ inflight on serializer take, so presentation must allow that own owner. Cache external refill/writeback ID currently is not architectural CPU identity; bypass/MMIO trace attribution uses forwarded tag plus retained per-pipe metadata, while cached external events keep existing cache transaction semantics. Redirect must not be converted into architectural cache flush merely to mark a killed owner.

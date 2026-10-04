@@ -1,0 +1,10 @@
+{
+  "case": "csr.precise_trap_mret",
+  "observed_verdict": "FAIL",
+  "phase": "counters",
+  "cycle": 886,
+  "expected_minstret": "0x50",
+  "observed_minstret": "0x51",
+  "first_mismatch": "counters: cycle 886 o_minstret_o: expected 0x0x0000000000000050, got 0x0x0000000000000051",
+  "basis": "Parent tool result observed before RTL write-priority correction; retained observation, not reconstructed full result artifact."
+}

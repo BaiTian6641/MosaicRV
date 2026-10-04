@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.interrupt_virtualisation",
+  "verdict": "FAIL",
+  "detail": "invariant: an offered VS-level cause is the selected one: offered 0x8000000000000006 but the rules select 0x0000000000000000; priv=1 v=0 sie=1 vsie=0 hip=0x0000000000000040 hie=0x0000000000000000 hideleg=0x0000000000000000 cct=1",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 81,
+  "failures": 6,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-04T04:01:19Z",
+  "first_mismatch": "",
+  "failed_checks": ["invariant: an offered VS-level cause is the selected one", "an hie-masked VS-level timer interrupt is not offered", "invariant: an offered VS-level cause is the selected one", "a pending but disabled VSEI does not win the priority chain", "invariant: an offered VS-level cause is the selected one", "soak: the decision matches the reference"]
+}
