@@ -1,0 +1,30 @@
+NEMU source commit: f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c
+working tree clean: True
+VLEN=128 RVV=True RVH=True FPU quirks: FPU_NONE=False
+derived DIFFTEST_REG_SIZE=1400 over 143 named fields
+reference .so sha256: 7418e2eacffdc2729a855e2feaf860fe417d63d6f2c579dda8e141498f26eb42
+exported difftest symbols: 39; required: 9
+live DIFFTEST_REG_SIZE=1400
+wrote abi_manifest.json
+--- guest probe ---
+{
+  "checks": {
+    "dlopen": "ok",
+    "prototypes": "ok:regcpy(void*,bool),memcpy(u64,void*,size,bool),exec(u64)",
+    "reference_step": "ok:ADD=12,ADDI=42,pc+=12",
+    "reg_size": "ok:1400",
+    "state_roundtrip": "ok:gpr/pc/mtvec",
+    "store_direction": "ok:SD visible at 0x80001000",
+    "symbols_present": "ok:9"
+  },
+  "layout_spec": "riscv64-f39e307-xs-ref",
+  "probe": "nemu_guest_probe",
+  "ref_reg_size": 1400,
+  "ref_so": "mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so",
+  "verdict": "PASS"
+}
+guest probe PASS: {'dlopen': 'ok', 'prototypes': 'ok:regcpy(void*,bool),memcpy(u64,void*,size,bool),exec(u64)', 'reference_step': 'ok:ADD=12,ADDI=42,pc+=12', 'reg_size': 'ok:1400', 'state_roundtrip': 'ok:gpr/pc/mtvec', 'store_direction': 'ok:SD visible at 0x80001000', 'symbols_present': 'ok:9'}
+N1 missing-symbol library refused: missing=9
+N2 wrong-layout library refused (exit 1): }
+N3 three-parameter regcpy call refused (exit 2)
+RESULT PASS V-004 

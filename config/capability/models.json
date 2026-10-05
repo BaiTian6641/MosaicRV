@@ -103,7 +103,7 @@
         "load": "trap",
         "store": "trap"
       },
-      "evidence": "Built in the Lima guest mosaic-rosetta at ~/mosaic-ref/NEMU-f39e-pinned, commit f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c. Build product build/riscv64-nemu-interpreter-so, SHA-256 8a6f428dda7b6696fbc38a9413228a238c0fe59b0c08544d84f2d9c7d3417689, exporting difftest_init/difftest_exec/difftest_attach. Ran upstream CoreMark against XiangShan: HIT GOOD TRAP, 663692 instructions, 463152 cycles.",
+      "evidence": "Current independent-reference candidate is the live-verified V-004 build in existing Lima guest mosaic-x86 at mosaic-ref/NEMU-f39e, clean commit f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c; .so SHA-256 7418e2eacffdc2729a855e2feaf860fe417d63d6f2c579dda8e141498f26eb42. Parent tools/check_nemu_abi.py --out results/v004/current_acceptance --guest mosaic-x86 observed derived/live1400-byte state over143fields,39exports/9requiredAPI symbols, real ADD=12/ADDI=42/PC+12 and SD direction, plus3 refused malformed bindings. The mosaic-rosetta8a6f428d build remains separate historical XiangShan calibration and is not silently substituted.",
       "class_evidence": {
         "I": "CONFIG_ISA=\"riscv64\", CONFIG_ISA64=y",
         "M": "implicit in CONFIG_ISA=riscv64",
@@ -113,7 +113,7 @@
         "V": "CONFIG_RVV=y, CONFIG_RVV_AGNOSTIC=y in .config"
       },
       "limits": [
-        "NOT A DUT VERIFICATION PATH YET: no MosaicRV adapter produces or consumes the Difftest state layout. NEMU being built and running proves the reference works, not that MosaicRV has been compared against it.",
+        "NO ACCEPTED DUT DIFFERENTIAL VERDICT YET: candidate MosaicRV adapter source now exists, but independent review found comparison/capture defects and parent end-to-end Core/NEMU acceptance is pending. ABI/library execution proof is not a MosaicRV verdict.",
         "Zifencei NOT separately established for this build."
       ],
       "readonly_region_model": "unestablished"
@@ -244,7 +244,7 @@
         "V": "part of the ACT4 profile"
       },
       "limits": [
-        "NO MosaicRV DUT profile exists: no UDB, Sail, linker or rvmodel_macros.h profile for this core, and no DUT ELF runner. V-043 is BLOCKED."
+        "A MosaicRV p1 UDB/Sail/linker/rvmodel profile and integrated Core runner exist; V-043 has preserved127/127 applicable-ELF evidence in results/v043/dut_results.json. The separate0/127 unit failure was run on build/p0/unit/core.act_dut against mosaic-p1 ELFs (results/unit/core.act_dut/run.log), not the acceptedp1 build. Neither historical result proves the current changed Core or full RVA23/F/D/V/H."
       ],
       "readonly_region_model": "unestablished"
     }
