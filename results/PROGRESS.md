@@ -5047,3 +5047,177 @@ missing M-mode GVA for explicit H faults; candidate contracts were corrected,
 but those corrections are not processor acceptance. Real scalar R4 rs3, vector
 fused arithmetic/sqrt, H Core execution/interrupts, cluster count, QoS,
 RVV-reference/corpus and complete same-build mandatory discovery remain required.
+
+## 2026-10-04 — local resource commit; arithmetic/H advance; I-055 stop
+
+Verified resource stage committed locally as `69eb34da`
+(`Implement real processor resource axes and verify tagged ownership`); no push.
+The exact full objective remains unchanged and the unavailable goal-controller
+recreation remains recorded separately.
+
+Parent scalar numeric backend now passes7998 operations/125233 cycles with
+all8 same-build biting controls. Runtime acceptance exposed and fixed a
+truncated FMA leading index and a missing restoring-sqrt function return;
+failing evidence is preserved. A true fused cancellation and a division
+remainder-above-midpoint consumer ensure real arithmetic, not marker defaults.
+Canonical-NaN/NV for0*infinity+qNaN is an independent literal ISA anchor.
+Scalar Core R4 third-source decode/rename/collector/IQ/cluster wiring and
+its actual instruction program are under integration, not full F/D acceptance.
+
+H component consumers `h.exec_environment`, `hypervisor.csr_block` and
+`hypervisor.two_stage` PASS;14 independent H environment controls bite.
+Core H execution/context/interrupt delivery remains open. Parent added missing
+M trap-instruction/second-trap-value storage and environment WARL normalization
+from pinned normative requirements; full Core proof is still required.
+
+I-055 hit the user's required stop condition: three consecutive clean p2
+`rvv.fp_flags_reduction` rebuild failures (compiler error, fixture abort, then
+completed53failures/16331checks/94767cycles). Surfaced to the user, frozen and
+recorded blocked; no fourth attempt. Historical ten-family evidence is retained
+but I-055 is removed from current delivery. Ledger now65 I /17 V (82 total).
+Report: `results/reports/I-055-vector-fp-blocked.md`; reproduction:
+`results/replays/vector_fp_full/third.json`. No full V/RVA or product claim.
+Continue reachable scalar/H/configuration, cluster, QoS and reference work.
+
+## 2026-10-05 — machine guest-fault metadata stage
+
+Parent clean p3 H CSR case PASS1896cycles; the new machine-metadata-loss
+control is a different `-D` binary, exits1 and names missing0x3000 `mtinst`.
+Software observes M `mtinst`/`mtval2`, HS `htinst`/`htval`, ordinary-trap
+clearing, privilege restrictions and reset. A failed observer that itself
+trapped to M before expecting preserved M metadata was corrected by the
+architectural trap rule, not by changing RTL to preserve stale metadata.
+Reproduction and exact control evidence are retained. Full H/Core remains
+open; I-055 remains frozen at its three-failure stop.
+
+
+## 2026-10-05 — scalar Core FP stop; live PBMT permissions
+
+I-050 reached three consecutive actual p2 registered-case rebuild failures:
+missing debug TLB output connection, C++ const-access error, then runtime
+exit1 with8failures/215checks/8phases. First runtime failure is the missing
+wrong-path load trap; squash/flag/destination and FS-state checks also fail.
+No fourth attempt. I-050 is frozen and removed from current delivery:
+**64 I /17 V =81 delivered**. Historical component/p0 evidence is retained,
+not promoted to full F/D. Reproduction:
+`results/replays/scalar_core_fp_stop/third.json`.
+
+Parent clean p3 `mmu.rva23_extensions` and `hypervisor.two_stage` PASS after
+PBMTE becomes a real captured walker context. Cached nonzero PBMT faults
+when PBMTE is disabled and becomes usable again when reenabled. H Core
+execution, guest context, fences and virtual-interrupt acceptance remain open.
+
+
+## 2026-10-05 — finite QoS stage accepted
+
+Parent clean p0/p1 `memory.qos_no_starvation` PASS174570checks/8620cycles.
+All5controls independently rebuild, differ, exit1 and name their failure.
+New real queue cancellation preserves order and admission slots, including
+full-queue and aged withdrawals. Finite hotspot traffic has292dependent
+scalar links,106prefetch/188bulk grants and maximum waits31/39/39 below212.
+Evidence: `results/controls/qos_finite_flow/summary.json`.
+This is leaf service/cancellation acceptance; V-063 real Core bank/transaction
+and response topology remains open. No aggregate-latency or Core-IPC claim.
+
+## 2026-10-05 — renewed architecture and processor-team ownership
+
+User requested the project-manager/architect role, all five product tiers,
+subagent implementation/testbench/verification lanes and explicit goal tracking.
+The lead reviewed core/stage/configuration/platform contracts, integrated two
+read-only architecture/compliance reviews, and established
+`results/reports/project-management-architecture.md`.
+
+Four implementation/verification lanes are active: ClusterTopologyImplementation,
+VectorFpAcceptanceImplementation, ScalarFpAcceptanceImplementation and
+Rva23AcceptanceGate. Shared Core has one owner; registry/status/PROGRESS and
+acceptance commits remain the lead's. All five documented MR product candidates
+are distinguished from current p0..p3 builds. In particular the no-F/D/V compact
+MCU cannot claim RVA23U64; a full-standard MCU member retains all mandatory costs.
+Safety redundancy is not an automatic standard-ISA or certification claim.
+
+Native goal setup remains unavailable (`xd://goal`: No such tool). The full
+98I/90V objective is tracked persistently and with active todos; no controller
+restoration or processor completion is claimed. The51 physical H-numbered
+packages remain excluded; ISA H/Sha remain required. User-authorized retry-stop
+removal for I026/I050/I055/I093 is now reflected in current blocked-state notes.
+Historical stop reproductions remain unchanged.
+
+Current ledger:63I/17V=80 delivered, after I026 removal. Parent full vector FP
+leaf now PASSes16336checks/94817cycles with all4 distinct -D/exit1/named controls;
+evidence `results/controls/vector_fp_full/summary.json`. Scalar FP p2 own case
+PASSes212checks/8phases but two control-contract defects remain; source arities
+3..6 PASS but full Core topology remains open. No package is prematurely restored.
+
+A cached pre-topology Core diagnostic reproduces a real VU virtual-interrupt bug:
+trap3 targetsVS0x80002400 fromVU0x80006000, but post_priv remains0, then repeats
+at the handler address. CSR VS-entry next state wrongly retained the old privilege.
+The fix selectsSupervisor for VS entry. The standalone CSR regression now
+PASSes1959cycles for all3virtual sources fromVU and SRET return; a distinct
+-Dcontrol exits1 on the named old-privilege defect. Complete Core IRQ integration
+remains unaccepted. Records check PASSes80packages/145cases. Architecture/team/
+product goal setup committed locally as06801514; no push or full-profile claim.
+
+## 2026-10-05 — independent verification rejects false closure
+
+Manager/architect ownership remains active with disjoint implementation,
+testbench and independent-review lanes. Full98I/90V and allfive products remain
+the objective; current canonical delivery stays80, not fullRVA acceptance.
+Nativegoal controller remains unavailable; persistentroadmap/tasks trackwork.
+
+Parent expanded vectorFP leaf PASS17554checks/98960cycles with all11 distinct
+-D/exit1/named controls. CSR leaf PASS2056cycles with all19 first-named controls
+after realVU privilege,SD,dual guest/HS dirty andOff-state fixes. Oldrawstatus/
+unwritten-register/defaultpins are removed or replaced by actual normative
+stateviews; p0csr.precise_trap_mret PASS. VSfaults nowordinary12/13/15,
+Gfaults20/21/23,HLVX stillload forSUM/causes whilecheckingX:
+two-stage PASS26scenarios/245comparisons andall8 controls; normalMMU PASS.
+Failing-before reproductions are retained. Core-specific claims remain open.
+
+Independent reviewers found scalablemixed-FU affinityskip/singlebankhint,
+releasegate stalepositive/control-exit/oracle/buildbinding defects, and actual
+NEMU capture/comparator gaps. Repair lanes own them; none is converted to
+delivery from a worker's completion report. Parent releasegate negatives34/34
+caught; actual mandatorysoftwareprobes remainunbound/unaccepted.
+Core FP review rejects nonstandardinteger-source vfmv.v.f andSTOP-on-reserved
+behavior. ObservedCore syntax failure remains assigned to itsowner, nothidden
+by a reducedcase or rerun-to-confirm. Everylegalmove/Off/MMIO boundary isretained.
+
+The existingmosaic-x86 VM wasactivatedwithoutprovisioning/install/fetch.
+Parent realV004 ABI/ADD/ADDI/SD probes and3malformedbindings PASS:
+cleanf39e307,referenceSHA7418e2e...,1400bytes/143fields. This resolvesreference
+identity,notDUTdifferentialacceptance. ACT's apparent0/127 conflict is a proven
+p0DUT-versus-mosaic-p1 experiment; acceptedhistoricalp1=127/127 ispreserved.
+Bothmetadataandreport arecorrectedwithoutdeletingfailures. NoARM/XiangShan
+superiority,physicaltiming/area,safetycertificationorfullISA/product claim.
+
+## 2026-10-05 — real build binding and consumer integration
+
+Parent release-gate negatives remain34/34 caught. Actual inventory after current
+p3 manifest generation is0/60 mandatory accepted,23 options deferred; the tool
+names missing/stale/provenance/discovery/reference legs instead of accepting raw
+historical PASS records. This is evidence-tool completion, not profile sign-off.
+Real-Verilator provenance smoke proves clean compile/run, unchanged cache reuse,
+post-build and compile-window config drift, input-triggered recompilation, and
+corrupted-binary rebuild. Simulation headers and the complete production RTL
+snapshot are now tracked. Exact smoke evidence is archived and scaffolds removed.
+
+Allocation affinity/bank hints pass all13 geometry/control cells. Separating
+accepted-work cursor updates from offered-work hints removes the Core rename
+combinational cycle. Completion arities3/4/5/6 pass2006 comparisons over2230cycles.
+New vector Core six-phase173-check run isolates two remaining semantic defects:
+single-register vd31 is aligned down atLMUL2, and wideningVF scalar promotion.
+Fixtures now use legal12-bit immediates, fullFPR stores for NaN boxing, correct
+mask merge selection, completeLMUL2 output stores and a precise FSOff retry.
+Scalar FP trap/retry repair remains active under explicit user authorization.
+
+The188-observation p3 software-discovery case is registered but not accepted:
+first run exposed misaligned resume-target plants; second exhausted its M-program
+bound. Real NEMU scalar capture initializes geometry correctly but currently
+reaches an event cap without tohost; no differential PASS is claimed.
+
+Four-class bank-aware memory composition reached three consecutive clean shipping
+failures (SV, C++, then runtime admission-counter alignment) and is frozen pending
+explicit retry authorization. `results/replays/qos_fabric_stop/third.json` preserves
+the exact failing binary identity, result, command and candidate source snapshot.
+The accepted three-class QoS leaf is unchanged. Records check PASS80/146; no
+capability delivery is added by these candidate results.

@@ -10,6 +10,17 @@ wrapper plus a C++ testbench, compiled into ``build/<profile>/unit/<case-id>``.
 Exit status is 0 only when every requested case builds, runs, prints a matching
 ``RESULT`` line, and exits 0. A case that hangs, crashes, prints no RESULT line,
 or prints FAIL is a failure -- never a silent pass.
+
+Before each compile the runner captures a build-time identity (design inputs,
+generated RTL, every RTL/SV/C++ case source, the exact command) and persists it
+with the actual binary digest after a successful compile
+(``build/<profile>/unit/<case>/build_identity.json``); a cached binary is
+reused only against that recorded identity. After each observed run the runner
+stamps that identity into the result record (``provenance``, plus
+``input_drift`` when anything changed between build and run). The RVA23
+acceptance gate counts a recorded result only when this provenance is present
+and still matches the tree; runs before this stamping are raw verdicts the
+gate names as unaccepted.
 """
 
 from __future__ import annotations
@@ -21,9 +32,11 @@ import shlex
 import shutil
 import subprocess
 import sys
+from typing import Any, Dict, Optional, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from mosaic import build_identity  # noqa: E402
 from mosaic import config_check  # noqa: E402
 
 REPO_ROOT = config_check.REPO_ROOT
@@ -34,6 +47,8 @@ SIM_COMMON = os.path.join(REPO_ROOT, "sim", "common")
 # listed per case, so a new case cannot forget it and end up with a link error,
 # and cannot list it twice and end up with duplicate symbols.
 SHARED_CPP = ["sim/common/sim_common.cpp"]
+
+BUILD_IDENTITY_FILE = "build_identity.json"
 
 VERILATOR_FLAGS = [
     "--cc",
@@ -64,8 +79,53 @@ def run(cmd, cwd=REPO_ROOT):
     return subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
-def build_case(profile: str, case_id: str, entry: dict) -> str:
-    """Compile one case; returns the log text. Raises RuntimeError on failure."""
+def _case_identity(profile: str, case_id: str, entry: dict,
+                   build_command: str) -> Dict[str, Any]:
+    """Identity of what is ABOUT to be compiled: the design inputs, the
+    generated RTL packages, the case's own sources (RTL/SV/C++, including the
+    shared support code) and the exact command. Callers capture this BEFORE
+    verilator runs, so a source or config edit that lands during the compile
+    can never be described as part of the produced binary."""
+    description = build_identity.design_description(REPO_ROOT, profile)
+    return {
+        "schema_version": 1,
+        "tool": "tools/run_unit.py",
+        "profile": profile,
+        "case": case_id,
+        "design_build_id": build_identity.description_id(description),
+        "config_inputs": description["config_inputs"],
+        "generated_rtl": description["generated_rtl"],
+        "production_rtl": description["production_rtl"],
+        "source_sha256": build_identity.case_source_hashes(REPO_ROOT, entry,
+                                                           SHARED_CPP),
+        "build_command": build_command,
+    }
+
+
+def _identity_drift(recorded: Dict[str, Any], current: Dict[str, Any]) -> Dict[str, Any]:
+    """Per-file drift between a recorded identity and a fresh observation,
+    covering design inputs, generated RTL and case sources alike."""
+    drift: Dict[str, Any] = {}
+    for section in ("config_inputs", "generated_rtl", "production_rtl", "source_sha256"):
+        old = recorded.get(section) or {}
+        new = current.get(section) or {}
+        for rel in sorted(set(old) | set(new)):
+            if old.get(rel) != new.get(rel):
+                drift[rel] = {"at_build": old.get(rel), "now": new.get(rel)}
+    return drift
+
+
+def build_case(profile: str, case_id: str, entry: dict) -> Tuple[str, Dict[str, Any]]:
+    """Compile one case; returns (log, build-time identity). Raises
+    RuntimeError on failure.
+
+    The identity is captured BEFORE verilator runs and persisted (with the
+    actual binary digest) after a successful compile, so a result can never
+    attribute the binary to sources newer than the compile. A cached binary is
+    reused ONLY when its recorded identity still matches the tree -- same
+    command, same design inputs, same generated RTL, same every RTL/SV/C++
+    case source, same binary digest; anything else is wiped and rebuilt, never
+    silently attached to the old binary."""
     build_dir = os.path.join(REPO_ROOT, "build", profile, "unit", case_id)
     binary = os.path.join(build_dir, case_id)
     os.makedirs(build_dir, exist_ok=True)
@@ -109,34 +169,144 @@ def build_case(profile: str, case_id: str, entry: dict) -> str:
     # sources can look up to date and the *previous* binary is kept. One lane
     # saw a mutant's behaviour survive what looked like a clean rebuild, and a
     # mutant table built that way is not evidence. So: record the command that
-    # produced the directory and wipe the directory when the command differs.
-    # Cheap to compute, and it makes it impossible for a mutant run to be
-    # confused with the shipping build.
+    # produced the directory AND the full build-time identity, and wipe the
+    # directory when either the command or any identity component (design
+    # inputs, generated RTL, case sources) drifts from the recorded one. A
+    # cached binary is reused only against its own recorded build identity.
     stamp_path = os.path.join(build_dir, "build_command.txt")
+    identity_path = os.path.join(build_dir, BUILD_IDENTITY_FILE)
     stamp = " ".join(cmd)
-    previous = None
+    recorded_stamp = None
     if os.path.exists(stamp_path):
         with open(stamp_path) as handle:
-            previous = handle.read().strip()
-    if previous != stamp:
-        if os.path.isdir(os.path.join(build_dir, "obj_dir")):
-            shutil.rmtree(os.path.join(build_dir, "obj_dir"), ignore_errors=True)
-        if os.path.exists(binary):
-            os.remove(binary)
-        with open(stamp_path, "w") as handle:
-            handle.write(stamp)
+            recorded_stamp = handle.read().strip()
+    recorded: Optional[Dict[str, Any]] = None
+    if os.path.isfile(identity_path):
+        try:
+            with open(identity_path) as handle:
+                recorded = json.load(handle)
+        except ValueError:
+            recorded = None
+
+    # Captured BEFORE any compilation: this snapshot is what the binary is
+    # built from as far as this runner can observe.
+    identity = _case_identity(profile, case_id, entry, stamp)
+    reusable = (
+        recorded_stamp == stamp
+        and isinstance(recorded, dict)
+        and recorded.get("build_command") == stamp
+        and not _identity_drift(recorded, identity)
+        and os.path.exists(binary)
+        and recorded.get("test_binary_sha256") is not None
+        and build_identity.sha256_file(binary) == recorded["test_binary_sha256"]
+    )
+    if reusable:
+        return "", recorded
+
+    if os.path.isdir(os.path.join(build_dir, "obj_dir")):
+        shutil.rmtree(os.path.join(build_dir, "obj_dir"), ignore_errors=True)
+    if os.path.exists(binary):
+        os.remove(binary)
+    with open(stamp_path, "w") as handle:
+        handle.write(stamp)
 
     result = run(cmd)
     log = result.stdout.decode("utf-8", "replace")
     if result.returncode != 0 or not os.path.exists(binary):
         raise RuntimeError("build failed for case %s\n%s" % (case_id, log))
-    return log
+    identity["test_binary_sha256"] = build_identity.sha256_file(binary)
+    with open(identity_path, "w") as handle:
+        json.dump(identity, handle, indent=1)
+    return log, identity
+
+
+def stamp_provenance(profile: str, case_id: str, out_dir: str, binary: str,
+                     observed_exit: int, identity: Dict[str, Any]) -> None:
+    """Attach the BUILD-TIME identity to the observed run, written only AFTER
+    the run and never instead of it. The harness-written result fields
+    (verdict, failures, checks, ...) are preserved untouched; this only adds
+    the `provenance` object the acceptance gate requires:
+
+      - design_build_id, per-case source hashes, build command and test binary
+        digest come from the build-time identity recorded by build_case, so a
+        binary is never described by sources newer than its compile;
+      - `input_drift` rechecks the design inputs, generated RTL and case
+        sources after the run against that build-time record (and the binary
+        against its recorded digest), so an edit during the compile or during
+        the run is recorded, never absorbed.
+
+    A harness that wrote no result.json (crash, timeout, FAIL) gets a
+    provenance.json sidecar next to run.log: an observed failure is evidence
+    about a specific build too.
+    """
+    provenance = {
+        "schema_version": 1,
+        "tool": identity.get("tool", "tools/run_unit.py"),
+        "profile": profile,
+        "case": case_id,
+        "design_build_id": identity.get("design_build_id"),
+        "config_inputs": identity.get("config_inputs", {}),
+        "generated_rtl": identity.get("generated_rtl", {}),
+        "production_rtl": identity.get("production_rtl", {}),
+        "source_sha256": identity.get("source_sha256", {}),
+        "test_binary_sha256": identity.get("test_binary_sha256"),
+        "build_command": identity.get("build_command", ""),
+        "observed_exit": observed_exit,
+    }
+    description = build_identity.design_description(REPO_ROOT, profile)
+    current = {
+        "config_inputs": description["config_inputs"],
+        "generated_rtl": description["generated_rtl"],
+        "production_rtl": description["production_rtl"],
+        "source_sha256": build_identity.case_source_hashes(
+            REPO_ROOT, load_registry()["cases"].get(case_id, {}),
+            SHARED_CPP),
+    }
+    drift = _identity_drift(identity, current)
+    if os.path.isfile(binary):
+        actual = build_identity.sha256_file(binary)
+        if actual != identity.get("test_binary_sha256"):
+            drift["<test-binary>"] = {"at_build": identity.get("test_binary_sha256"),
+                                      "now": actual}
+    if drift:
+        provenance["input_drift"] = drift
+        print("WARN %-28s inputs changed since the build (%d files); "
+              "recorded in provenance.input_drift" % (case_id, len(drift)))
+
+    result_path = os.path.join(out_dir, "result.json")
+    target = result_path if os.path.isfile(result_path) \
+        else os.path.join(out_dir, "provenance.json")
+    document: Dict[str, Any] = {}
+    if os.path.isfile(target):
+        try:
+            with open(target) as handle:
+                document = json.load(handle)
+        except ValueError:
+            document = {}
+    document["provenance"] = provenance
+    with open(target, "w") as handle:
+        json.dump(document, handle, indent=1)
 
 
 def execute_case(profile: str, case_id: str, entry: dict, out_root: str,
-                  seed_override=None) -> bool:
+                  seed_override=None, identity: Optional[Dict[str, Any]] = None) -> bool:
     build_dir = os.path.join(REPO_ROOT, "build", profile, "unit", case_id)
     binary = os.path.join(build_dir, case_id)
+    # The run may only be attributed to a binary whose build-time identity is
+    # on record. A binary without one (legacy directory, wiped record) is not
+    # stampable: attaching the live tree to it would claim sources the binary
+    # was never built from, so the case fails named instead.
+    if identity is None and os.path.isfile(os.path.join(build_dir, BUILD_IDENTITY_FILE)):
+        try:
+            with open(os.path.join(build_dir, BUILD_IDENTITY_FILE)) as handle:
+                identity = json.load(handle)
+        except ValueError:
+            identity = None
+    if not isinstance(identity, dict) or not identity.get("design_build_id") \
+            or not identity.get("test_binary_sha256"):
+        print("FAIL %-28s has no build-time identity record (%s); rebuild "
+              "before running" % (case_id, BUILD_IDENTITY_FILE))
+        return False
     # Results are per profile. p0 keeps the historical path
     # (`results/unit/<case>/result.json`) because the delivery ledger, the
     # exclusion ledger and several reports cite it; every other profile gets its
@@ -155,12 +325,28 @@ def execute_case(profile: str, case_id: str, entry: dict, out_root: str,
            "--seed", str(seed), "--max-cycles", str(max_cycles)]
     log_path = os.path.join(out_dir, "run.log")
 
+    # Recheck after compile, before run: if the tree already drifted from the
+    # binary's build-time identity, say so now; stamp_provenance records the
+    # same drift into provenance.input_drift, and the gate rejects on it.
+    _description = build_identity.design_description(REPO_ROOT, profile)
+    _pre_drift = _identity_drift(identity, {
+        "config_inputs": _description["config_inputs"],
+        "production_rtl": _description["production_rtl"],
+        "generated_rtl": _description["generated_rtl"],
+        "source_sha256": build_identity.case_source_hashes(
+            REPO_ROOT, entry, SHARED_CPP)})
+    if _pre_drift:
+        print("WARN %-28s drifted from its build-time identity before the run "
+              "(%d files); the run proceeds but the provenance records it"
+              % (case_id, len(_pre_drift)))
+
     try:
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 timeout=max(60, int(max_cycles / 1000)))
     except subprocess.TimeoutExpired as exc:
         with open(log_path, "wb") as handle:
             handle.write((exc.output or b"") + b"\nHARNESS TIMEOUT\n")
+        stamp_provenance(profile, case_id, out_dir, binary, 124, identity)
         print("FAIL %-28s harness timed out" % case_id)
         return False
 
@@ -175,6 +361,13 @@ def execute_case(profile: str, case_id: str, entry: dict, out_root: str,
         # which one it measured, on the line above the command.
         handle.write("# profile %s\n$ %s\n%s"
                      % (profile, " ".join(shlex.quote(part) for part in cmd), log))
+
+    # Build provenance is stamped here and only here: after an observed run of
+    # this binary, with the exit the run actually returned, attributed to the
+    # binary's BUILD-TIME identity (never to the live tree). A result without
+    # it is a raw verdict the acceptance gate will not count.
+    stamp_provenance(profile, case_id, out_dir, binary,
+                     result.returncode, identity)
 
     verdict = None
     for line in log.splitlines():
@@ -247,12 +440,13 @@ def main() -> int:
             status = 1
             continue
         try:
-            build_case(args.profile, case_id, entry)
+            _build_log, build_identity_record = build_case(args.profile, case_id, entry)
         except RuntimeError as exc:
             print("FAIL %-28s %s" % (case_id, exc))
             status = 1
             continue
-        if not execute_case(args.profile, case_id, entry, args.out, args.seed):
+        if not execute_case(args.profile, case_id, entry, args.out, args.seed,
+                            build_identity_record):
             status = 1
 
     return status

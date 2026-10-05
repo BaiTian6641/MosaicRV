@@ -1,0 +1,718 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://mosaicrv.invalid/schema/rva23_acceptance.schema.json",
+  "title": "MosaicRV RVA23U64/S64 acceptance ledger",
+  "description": "The claim-and-binding ledger consumed by tools/check_rva23_acceptance.py. The ledger never decides acceptance: the tool owns the canonical clause/option denominator (docs/implementation-plan.md 3.2.1 as frozen by results/reports/I-092-rva23-matrix.md) and re-derives every verdict from the existing evidence conventions (tests/unit/registry.json, results/unit/*, results/controls/*, results/reference/*, config/status/implementation_status.json, build/<profile>/manifest.json, config/capability_ladder.json), with build identity recomputed via tools/mosaic/build_identity.py and recorded run provenance rechecked. A row in this file only binds which named evidence would close the clause and whether an optional extension is selected; anything unknown, unbound or unrecorded is rejected by name. Subschemas are inlined because tools/mosaic/jsonschema_mini.py enforces only the keywords it implements.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "source_freeze",
+    "release_claim",
+    "same_build",
+    "clauses",
+    "options"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "source_freeze": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_section",
+        "matrix_report",
+        "ratified_profile_revision",
+        "note"
+      ],
+      "properties": {
+        "plan_section": {
+          "type": "string",
+          "minLength": 1
+        },
+        "matrix_report": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ratified_profile_revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "release_claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "profile",
+        "claimed",
+        "note"
+      ],
+      "properties": {
+        "target": {
+          "enum": [
+            "RVA23U64",
+            "RVA23S64"
+          ]
+        },
+        "profile": {
+          "type": "string",
+          "pattern": "^p[0-3]$"
+        },
+        "claimed": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "same_build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifest",
+        "recheck_input_hashes"
+      ],
+      "properties": {
+        "manifest": {
+          "type": "string",
+          "pattern": "^build/[a-z0-9_]+/manifest\\.json$"
+        },
+        "recheck_input_hashes": {
+          "type": "boolean"
+        }
+      }
+    },
+    "reference_sources": {
+      "type": "object",
+      "description": "Pinned reference/oracle engines a clause's independent binding may cite. Each source declares class 'independent' (an oracle outside the DUT) or 'self_replay' (DUT-internal or same-model replay; can never close the independent leg), and 'bindable' false records a build that must not silently substitute the pinned one. Identity fields (commit, build_sha256, tool, note) are free-form strings the gate echoes against reference records.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "class"
+        ],
+        "properties": {
+          "class": {
+            "enum": [
+              "independent",
+              "self_replay"
+            ]
+          },
+          "bindable": {
+            "type": "boolean"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "build_sha256": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "abi_manifest": {
+            "type": "string",
+            "pattern": "^results/.*\\.json$"
+          },
+          "abi_manifest_sha256": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "clauses": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "positive",
+          "negative",
+          "evidence_note"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^M[0-9]{2}$"
+          },
+          "positive": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "case",
+                    "profile"
+                  ],
+                  "properties": {
+                    "case": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^p[0-3]$"
+                    },
+                    "min_checks": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "consumer_evidence": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "record",
+                        "contains"
+                      ],
+                      "properties": {
+                        "record": {
+                          "type": "string",
+                          "pattern": "^results/.*\\.(json|log)$"
+                        },
+                        "contains": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "record"
+                  ],
+                  "properties": {
+                    "record": {
+                      "type": "string",
+                      "pattern": "^results/.*\\.json$"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "case": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^p[0-3]$"
+                    },
+                    "min_checks": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "consumer_evidence": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "record",
+                        "contains"
+                      ],
+                      "properties": {
+                        "record": {
+                          "type": "string",
+                          "pattern": "^results/.*\\.(json|log)$"
+                        },
+                        "contains": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "negative": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "registered_case",
+                    "control_record"
+                  ]
+                },
+                "case": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "profile": {
+                  "type": "string",
+                  "pattern": "^p[0-3]$"
+                },
+                "record": {
+                  "type": "string",
+                  "pattern": "^results/.*\\.json$"
+                },
+                "control": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "expect_failure": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "min_checks": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "discovery_probe": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "case",
+              "profile",
+              "contains"
+            ],
+            "properties": {
+              "case": {
+                "type": "string",
+                "minLength": 1
+              },
+              "profile": {
+                "type": "string",
+                "pattern": "^p[0-3]$"
+              },
+              "contains": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "min_checks": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "consumer_evidence": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "record",
+                  "contains"
+                ],
+                "properties": {
+                  "record": {
+                    "type": "string",
+                    "pattern": "^results/.*\\.(json|log)$"
+                  },
+                  "contains": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "independent": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "source",
+                "record"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "reference_record"
+                },
+                "source": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]*$"
+                },
+                "record": {
+                  "type": "string",
+                  "pattern": "^results/.*\\.json$"
+                },
+                "case": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "profile": {
+                  "type": "string",
+                  "pattern": "^p[0-3]$"
+                }
+              }
+            }
+          },
+          "evidence_note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "options": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "selection"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "selection": {
+            "enum": [
+              "selected",
+              "deferred"
+            ]
+          },
+          "discovery": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "name"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "capability"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "field",
+                  "contains"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "manifest_field"
+                  },
+                  "field": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "contains": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "csr_file",
+                  "csr"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "csr_file"
+                  },
+                  "csr_file": {
+                    "type": "string",
+                    "pattern": "^config/csr/[A-Za-z0-9_]+\\.json$"
+                  },
+                  "csr": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            ]
+          },
+          "positive": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "case",
+                    "profile"
+                  ],
+                  "properties": {
+                    "case": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^p[0-3]$"
+                    },
+                    "min_checks": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "consumer_evidence": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "record",
+                        "contains"
+                      ],
+                      "properties": {
+                        "record": {
+                          "type": "string",
+                          "pattern": "^results/.*\\.(json|log)$"
+                        },
+                        "contains": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "record"
+                  ],
+                  "properties": {
+                    "record": {
+                      "type": "string",
+                      "pattern": "^results/.*\\.json$"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "case": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "profile": {
+                      "type": "string",
+                      "pattern": "^p[0-3]$"
+                    },
+                    "min_checks": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "consumer_evidence": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "record",
+                        "contains"
+                      ],
+                      "properties": {
+                        "record": {
+                          "type": "string",
+                          "pattern": "^results/.*\\.(json|log)$"
+                        },
+                        "contains": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "negative": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "registered_case",
+                    "control_record"
+                  ]
+                },
+                "case": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "profile": {
+                  "type": "string",
+                  "pattern": "^p[0-3]$"
+                },
+                "record": {
+                  "type": "string",
+                  "pattern": "^results/.*\\.json$"
+                },
+                "control": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "expect_failure": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "min_checks": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "discovery_probe": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "case",
+              "profile",
+              "contains"
+            ],
+            "properties": {
+              "case": {
+                "type": "string",
+                "minLength": 1
+              },
+              "profile": {
+                "type": "string",
+                "pattern": "^p[0-3]$"
+              },
+              "contains": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "min_checks": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "consumer_evidence": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "record",
+                  "contains"
+                ],
+                "properties": {
+                  "record": {
+                    "type": "string",
+                    "pattern": "^results/.*\\.(json|log)$"
+                  },
+                  "contains": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "independent": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "source",
+                "record"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "reference_record"
+                },
+                "source": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]*$"
+                },
+                "record": {
+                  "type": "string",
+                  "pattern": "^results/.*\\.json$"
+                },
+                "case": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "profile": {
+                  "type": "string",
+                  "pattern": "^p[0-3]$"
+                }
+              }
+            }
+          },
+          "evidence_note": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

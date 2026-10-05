@@ -1,0 +1,1197 @@
+{
+ "schema_version": 1,
+ "source_freeze": {
+  "plan_section": "docs/implementation-plan.md 3.2/3.2.1 (ratified RVA23S64 obligation expansion, I-092 frozen revision)",
+  "matrix_report": "results/reports/I-092-rva23-matrix.md (60 mandatory rows M01-M60, 23 ratified options)",
+  "ratified_profile_revision": "RVA23 v1.0 (riscv/riscv-profiles rva23-rvb23-ratified src/rva23-profile.adoc)",
+  "note": "This file binds claims to evidence; it never grants acceptance. tools/check_rva23_acceptance.py owns the canonical denominator and re-derives every verdict from tests/unit/registry.json, results/unit/*, results/controls/*, results/reference/*, config/status/implementation_status.json, build/<profile>/manifest.json and config/capability_ladder.json. A clause closes only with delivered implementation AND verification owners; a registered positive case that PASSes non-vacuously at the claim profile WITH build provenance (design_build_id from tools/mosaic/build_identity.py still matching the recomputed design identity, per-case source hashes unchanged, observed test binary digest); a machine-readable named negative control whose own observed nonzero exit, present -D, distinct binary digest, named first failure and baseline design identity are all recorded; software discovery corroborated by that observed claim-profile result rather than a copied manifest token; and clause-level independent reference/oracle evidence (results/reference/*) bound to a pinned source in reference_sources -- self-replay or DUT-internal models never close the independent leg. Rows whose canonical evidence cannot yet be bound are left with empty binding lists and an explicit note naming the exact missing dependency; they are unaccepted, never fake-PASS. Record-form positive bindings (results/controls summaries carrying a shipping result object) must name their registered case and profile, and use consumer_evidence substrings recorded by the run itself instead of arbitrary positive-count pins; the vacuous-marker and zero-failures requirements still apply, and the clause notes name the recorded run scale."
+ },
+ "release_claim": {
+  "target": "RVA23S64",
+  "profile": "p3",
+  "claimed": true,
+  "note": "The project advertises the RVA23U64/S64 mandatory-ISA work package (plan 3.2 row 'RVA23U64/S64 mandatory ISA', owner I-098); this ledger registers the FINAL TARGET evaluation of that claim, which the gate decides from named evidence only. It is NOT the already-advertised full-RVA claim: build manifests advertise a capability when its ladder implementation tasks are delivered (a projection of delivery bookkeeping), and such an advertisement never implies clause acceptance. The claim is registered so the gate reports the finite set of missing obligations; with V-085/V-086/V-087 and I-092/I-093/I-094 undelivered, provenance/stamping not yet re-recorded for bound cases, and clause-level independent reference evidence absent, the gate must emit a nonzero release verdict, not a PASS."
+ },
+ "same_build": {
+  "manifest": "build/p3/manifest.json",
+  "recheck_input_hashes": true
+ },
+ "reference_sources": {
+  "nemu_v004": {
+   "class": "independent",
+   "commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+   "build_sha256": "7418e2eacffdc2729a855e2feaf860fe417d63d6f2c579dda8e141498f26eb42",
+   "abi_manifest": "results/v004/abi_manifest.json",
+   "abi_manifest_sha256": "1c790bb2f0037a242be388533836c8bf3c39158bf8377d3f3b8a45f145a85383",
+   "note": "Pinned NEMU difftest build (MulanPSL-2.0), live-verified in guest mosaic-x86; reg_size 1400. Records must echo this commit and build_sha256 exactly."
+  },
+  "nemu_rosetta": {
+   "class": "independent",
+   "bindable": false,
+   "commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+   "build_sha256": "8a6f428dda7b6696fbc38a9413228a238c0fe59b0c08544d84f2d9c7d3417689",
+   "note": "Second record of the same pinned commit (guest mosaic-rosetta, models.json/check_upstream.py). NOT the live-verified V004 ABI build; bindable false so a record echoing it is rejected instead of silently substituting nemu_v004."
+  },
+  "sail_self_replay": {
+   "class": "self_replay",
+   "note": "sail-riscv-0.14.1 self-replay only (EX-043); never closes the independent leg."
+  },
+  "spike_source_inspection": {
+   "class": "self_replay",
+   "note": "Spike V metadata is source-inspection only, not an independent differential run (EX-039/EX-040); never closes the independent leg."
+  },
+  "host_oracle_model": {
+   "class": "independent",
+   "tool": "tools/host_oracle.py",
+   "note": "Independent Python model (no DUT/NEMU import); the only sanctioned corpus/golden writer. Reference records must pin the engine source hash (tool_sha256)."
+  }
+ },
+ "clauses": [
+  {
+   "id": "M01",
+   "positive": [
+    {
+     "case": "core.act_dut",
+     "profile": "p1",
+     "min_checks": 127
+    },
+    {
+     "case": "alu.boundaries",
+     "profile": "p1",
+     "min_checks": 1000
+    }
+   ],
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p1",
+     "min_checks": 1000
+    }
+   ],
+   "independent": [],
+   "evidence_note": "I-092: ACT4 I 51/51 via core.act_dut; decode.rv64im_reserved rejects 83819 illegal encodings. No p3-recorded positive yet; remote-FU pairing deferred to V-085."
+  },
+  {
+   "id": "M02",
+   "positive": [
+    {
+     "case": "muldiv.kill_and_edges",
+     "profile": "p1",
+     "min_checks": 100
+    }
+   ],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/md_engines/axis_p0_md2/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_MD_RESULT_IDENTITY",
+     "expect_failure": "out-of-order word multiply: completion preserves hart"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/md_engines/axis_p0_md2/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_MD_EXTRA_ENGINE_DISABLED",
+     "expect_failure": "overlap: a second independent operation is accepted while division executes"
+    }
+   ],
+   "independent": [],
+   "evidence_note": "I-092: muldiv.kill_and_edges 76192 shadow comparisons; md_engines controls exit 1. Independent non-DUT oracle for the three W high-half combos still owed by V-085."
+  },
+  {
+   "id": "M03",
+   "positive": [
+    {
+     "case": "amo.linearization",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "lrsc.reservation_progress",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092: amo.linearization and lrsc.reservation_progress are the DUT's own model; the named negative (independent-agent coherence refusal) belongs to V-086 and is not yet machine-readable, so the negative leg is unbound."
+  },
+  {
+   "id": "M04",
+   "positive": [
+    {
+     "case": "fp.operation_matrix",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "fp.precise_flags_and_boxing",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M04: Impl., unverified; V-060 not delivered; recorded p1 results currently FAIL, which the gate must surface rather than average away. ACT4 F skipped under EX-005."
+  },
+  {
+   "id": "M05",
+   "positive": [
+    {
+     "case": "fp.operation_matrix",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "fp.precise_flags_and_boxing",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M05: as M04; V-060 undelivered, F/D corpus open."
+  },
+  {
+   "id": "M06",
+   "positive": [
+    {
+     "case": "compressed.cross_boundary",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M06: Verified at package level; EX-034 IALIGN fix covered. Reserved-encoding negative re-check stays with V-085."
+  },
+  {
+   "id": "M07",
+   "positive": [
+    {
+     "case": "core.b_program",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "core.b_program",
+     "profile": "p2",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M07: controls MOSAIC_ALU_MUTANT_7/_8/_9 and MOSAIC_CORE_MUTANT_ORCB_RS2_IGNORED observed exit 1 in reports only; no machine-readable control record exists yet, so the negative leg is unbound."
+  },
+  {
+   "id": "M08",
+   "positive": [
+    {
+     "case": "core.b_program",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "core.b_program",
+     "profile": "p2",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M08: clz/ctz-of-zero control observed exit 1 in report only; machine-readable control record owed."
+  },
+  {
+   "id": "M09",
+   "positive": [
+    {
+     "case": "core.b_program",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "core.b_program",
+     "profile": "p2",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M09: Zbs immediate shamt boundary is legal on RV64 (index = shamt & (XLEN-1)); V-085 evidence owed."
+  },
+  {
+   "id": "M10",
+   "positive": [
+    {
+     "case": "csr.precise_trap_mret",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "csr.rule_ledger",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M10: csr.rule_ledger 86 rules/172 examples; the recorded p1 unit result currently FAILs (1 failure) and the gate must surface that."
+  },
+  {
+   "id": "M11",
+   "positive": [
+    {
+     "case": "core.zihint_program",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M11: HINT/illegal split controlled by MOSAIC_CORE_MUTANT_HINT_RD_IGNORED and _HINT_ILLEGAL (report-only); machine-readable record owed."
+  },
+  {
+   "id": "M12",
+   "positive": [
+    {
+     "case": "core.zihint_program",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M12: NTL hint encodings confirmed against riscv-opcodes; V-085 evidence owed."
+  },
+  {
+   "id": "M13",
+   "positive": [
+    {
+     "case": "core.zicond_program",
+     "profile": "p2",
+     "min_checks": 298
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M13: checks=298 with six reserved phases; controls MOSAIC_ALU_MUTANT_6 and MOSAIC_CORE_MUTANT_ZICOND_FUNCT3 report-only. Ladder impl owner corrected to I-093 (not I-011)."
+  },
+  {
+   "id": "M14",
+   "positive": [
+    {
+     "case": "core.zimop_program",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M14: MOP.R/MOP.RR write zero, rd=x0 discarded; MOSAIC_CORE_MUTANT_MOP_RESERVED_LEGAL report-only."
+  },
+  {
+   "id": "M15",
+   "positive": [
+    {
+     "case": "core.zcmop_program",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M15: c.mop.1..15 retire writing nothing, even N traps; MOSAIC_CORE_MUTANT_ZCMOP_EVEN_LEGAL report-only."
+  },
+  {
+   "id": "M16",
+   "positive": [
+    {
+     "case": "core.zcb_program",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M16: six controls exit 1 incl. reserved quad1 field; c.lbu/c.sb immediate bit reversal documented. Controls report-only."
+  },
+  {
+   "id": "M17",
+   "positive": [
+    {
+     "case": "core.zfa_program",
+     "profile": "p2",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M17: 11 controls via tools/run_zfa_controls.py observed exit 1 (report + runner output, no results/controls JSON yet); FLI table quoted in full."
+  },
+  {
+   "id": "M18",
+   "positive": [
+    {
+     "case": "core.zfhmin_program",
+     "profile": "p2",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M18: flh/fsh/fmv.x.h/fmv.h.x plus four half conversions, NaN-boxing semantics recorded."
+  },
+  {
+   "id": "M19",
+   "positive": [
+    {
+     "case": "core.zawrs_program",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M19: immediate completion is conformant; MOSAIC_CORE_MUTANT_WRS_RESERVED_LEGAL report-only."
+  },
+  {
+   "id": "M20",
+   "positive": [
+    {
+     "case": "vec.integrated",
+     "profile": "p3",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M20: Impl., unverified; vec.integrated is supporting I-082 evidence, not the full V matrix. V-050-V-060 and per-hart state reference remain the exact missing dependency."
+  },
+  {
+   "id": "M21",
+   "positive": [
+    {
+     "case": "rvv.fp_half_core",
+     "profile": "p2",
+     "min_checks": 115
+    },
+    {
+     "case": "rvv.fp_half_conversions",
+     "profile": "p2",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M21: executor six + core five distinct mutants exit 1 (report-only records); conversion behaviour verified, Zve32f/V/I-082 and same-build discovery open."
+  },
+  {
+   "id": "M22",
+   "positive": [
+    {
+     "case": "rvv.zvbb_core",
+     "profile": "p2",
+     "min_checks": 48
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M22: encodings confirmed against riscv-opcodes rv_zvbb; V-085 per-instruction evidence owed."
+  },
+  {
+   "id": "M23",
+   "positive": [
+    {
+     "case": "csr.precise_trap_mret",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "pmu.trace_accounting",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/csr_counts/p0/summary.json",
+     "control": "MOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS",
+     "expect_failure": "counters: cycle 886 o_minstret_o"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/csr_counts/p0/summary.json",
+     "control": "MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL",
+     "expect_failure": "counters: cycle 879 o_minstret_o"
+    }
+   ],
+   "independent": [],
+   "evidence_note": "I-092 M23: Verified at package level; ACT4 Zicntr corpus (independent oracle) still owed by V-085."
+  },
+  {
+   "id": "M24",
+   "positive": [
+    {
+     "case": "pmu.zihpm_counts",
+     "profile": "p1",
+     "min_checks": 8
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M24: hpmcounter3..7 count five wired events; hpmcounter8..31 read-only zero recorded unimplemented, which the ratified 'up to 29' text permits. Zihpm is advertised on p0-p3; gate cross-checks the advertisement against this row."
+  },
+  {
+   "id": "M25",
+   "positive": [
+    {
+     "case": "diel.scalar_core",
+     "profile": "p3",
+     "min_checks": 78400
+    }
+   ],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/scalar_diel/p2/summary.json",
+     "control": "MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT",
+     "expect_failure": "scalar-diel latency invariant mul route=fixed sweep=12"
+    }
+   ],
+   "independent": [],
+   "evidence_note": "I-092 M25: 140 instruction/control records, 281 DATA pairs, two routes, 78680 phases/78400 comparisons; correct-zero MUL early-out control caught. Missing mandatory B word rotates and unimplemented crypto/Zkr are not claimed covered."
+  },
+  {
+   "id": "M26",
+   "positive": [
+    {
+     "case": "diel.zvkt_executor",
+     "profile": "p3",
+     "min_checks": 11405
+    }
+   ],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/vector_diel/p2/summary.json",
+     "control": "MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE",
+     "expect_failure": "diel-latency-equivalence vadd form0 sew8 lmul-3 scenario0 variant1"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/vector_diel/p3/summary.json",
+     "control": "MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE",
+     "expect_failure": "diel-latency-equivalence vadd form0 sew8 lmul-3 scenario0 variant1"
+    }
+   ],
+   "independent": [],
+   "evidence_note": "I-092 M26: executor-level timing verified (54 ops/111 forms/11405 cells); core vector admission/arbitration/completion timing is the named open boundary."
+  },
+  {
+   "id": "M27",
+   "positive": [],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M27: Blocked. V-086 undelivered, no registered case; the only fetch-visibility evidence is DUT-internal (V-016). Missing dependency: V-086 with an independent coherent agent case."
+  },
+  {
+   "id": "M28",
+   "positive": [
+    {
+     "case": "lrsc.reservation_progress",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M28: the case is the DUT's own model; RsrvEventual under an independent agent is exactly what V-086 owes."
+  },
+  {
+   "id": "M29",
+   "positive": [
+    {
+     "case": "amo.linearization",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M29: Blocked on V-086's independent controllable coherent agent (EX-019 single-hart)."
+  },
+  {
+   "id": "M30",
+   "positive": [
+    {
+     "case": "core.zicclsm_misaligned",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "lsu.misaligned_access",
+     "profile": "p1",
+     "min_checks": 770
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M30: 779 checks over 472 cycles with four controls exiting 1 (report-only); two-beat 8-byte mechanism, cache-block boundary falls out since 64 is a multiple of 8."
+  },
+  {
+   "id": "M31",
+   "positive": [
+    {
+     "case": "lrsc.reservation_progress",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M31: reservation set 2^3=8 B, require_exact_addr false (config/profiles/p1.json); RsrvEventual case owed to V-086."
+  },
+  {
+   "id": "M32",
+   "positive": [],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M32: L1D 64 B line recorded in config/pmu/p1.json source note; no Zic64b case exists. Missing dependency: a registered case or V-086 row."
+  },
+  {
+   "id": "M33",
+   "positive": [
+    {
+     "case": "cache.refill_evict_fault",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "cache.integrated_path",
+     "profile": "p1",
+     "min_checks": 2
+    },
+    {
+     "case": "mmio.side_effect_model",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M33: ACT4 CMO/Zicbom skipped EX-012; V-085/V-086 closure plus CBO corpus owed."
+  },
+  {
+   "id": "M34",
+   "positive": [
+    {
+     "case": "prefetch.fault_and_pollution",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M34: prefetch as hints; V-086 absent."
+  },
+  {
+   "id": "M35",
+   "positive": [
+    {
+     "case": "core.cbo_program",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M35: five controls exit 1 with distinct hashes (report-only); cbo.zero is store-class, never misaligned, writes zeros to memory when the line is absent."
+  },
+  {
+   "id": "M36",
+   "positive": [
+    {
+     "case": "pointer_mask.supm_ssnpm",
+     "profile": "p3",
+     "min_checks": 21
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M36: scenarios=4 checks=21 at p3 with the WARL control observed exit 1 (report-only); field is senvcfg.PMM bits 33:32, not the draft-era PME the plan text names."
+  },
+  {
+   "id": "M37",
+   "positive": [
+    {
+     "case": "pointer_mask.supm_ssnpm",
+     "profile": "p3",
+     "min_checks": 21
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M37: henvcfg.PMM not implemented; Smnpm/Smmpm PMM consumers remain NOT_CLAIMED. V-087 is the exact missing dependency."
+  },
+  {
+   "id": "M38",
+   "positive": [
+    {
+     "case": "fence.code_and_data_order",
+     "profile": "p1",
+     "min_checks": 15
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M38: Verified at package level (ACT4 Zifencei 1/1)."
+  },
+  {
+   "id": "M39",
+   "positive": [
+    {
+     "case": "privilege.permission_matrix",
+     "profile": "p1",
+     "min_checks": 57
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M39: I-044 D5 fixed, passes p0 and p1; no Ss1p13-specific clause case yet."
+  },
+  {
+   "id": "M40",
+   "positive": [
+    {
+     "case": "sv39.walk_and_faults",
+     "profile": "p1",
+     "min_checks": 36
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M40: the 'bare' cell of the Sv39 matrix; no separate Svbare case."
+  },
+  {
+   "id": "M41",
+   "positive": [
+    {
+     "case": "sv39.walk_and_faults",
+     "profile": "p3",
+     "min_checks": 36
+    },
+    {
+     "case": "tlb.sfence_vma",
+     "profile": "p1",
+     "min_checks": 33
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M41: p1 runs with independent ModelWalk and five failing controls; the recorded p3 unit record had been p0-vacuous and was re-recorded (comparisons=36)."
+  },
+  {
+   "id": "M42",
+   "positive": [
+    {
+     "case": "sv39.walk_and_faults",
+     "profile": "p3",
+     "min_checks": 36
+    },
+    {
+     "case": "tlb.sfence_vma",
+     "profile": "p1",
+     "min_checks": 33
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M42: Svade implemented by removing the hardware A/D update path; control AD_HW_UPDATE exits 1 naming 'expected fault=1, got fault=0' (report-only). Svadu stays NOT_CLAIMED and must not displace this row."
+  },
+  {
+   "id": "M43",
+   "positive": [
+    {
+     "case": "mmu.rva23_extensions",
+     "profile": "p3",
+     "min_checks": 49
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M43: PBMT 0/1/2/3 on leaves at levels 0/1/2, non-leaf non-zero faulting; control PBMT_RESERVED_OK report-only. IO ordering beyond cacheability is not claimed."
+  },
+  {
+   "id": "M44",
+   "positive": [
+    {
+     "case": "core.svinval_program",
+     "profile": "p2",
+     "min_checks": 11
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M44: SINVAL.VMA funct7 0x0B, SFENCE.W.INVAL/IR funct7 0x0C rs2=0/1; TVM/VTVM asymmetry and both-direction controls documented report-only."
+  },
+  {
+   "id": "M45",
+   "positive": [
+    {
+     "case": "mmu.rva23_extensions",
+     "profile": "p3",
+     "min_checks": 49
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M45: only ppn[3:0]==1000 legal, cross-checked against QEMU; control NAPOT_ANY_PPN report-only."
+  },
+  {
+   "id": "M46",
+   "positive": [],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M46: PTW reads through the cacheable path but no Ssccptr case exists; V-085/V-086 undelivered."
+  },
+  {
+   "id": "M47",
+   "positive": [
+    {
+     "case": "csr.rule_ledger",
+     "profile": "p1",
+     "min_checks": 2
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M47: stvec MODE encoding pinned by the rule ledger; direct-mode use exercised incidentally, no clause case."
+  },
+  {
+   "id": "M48",
+   "positive": [
+    {
+     "case": "trap.precise_state",
+     "profile": "p1",
+     "min_checks": 1000
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M48: trap.precise_state (V-014) plus sf39 fault-tval cells; exhaustive Sstvala clause case owed to V-085."
+  },
+  {
+   "id": "M49",
+   "positive": [],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M49: config/csr/mode_su.json scounteren is WARL; nonzero HPM enable never observed. Missing dependency: a registered case."
+  },
+  {
+   "id": "M50",
+   "positive": [
+    {
+     "case": "sstc.supervisor_timer",
+     "profile": "p1",
+     "min_checks": 65
+    },
+    {
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "entry": "shipping",
+     "case": "hypervisor.csr_block",
+     "min_checks": 1,
+     "profile": "p3",
+     "consumer_evidence": {
+      "record": "results/controls/hypervisor_vs_timer/summary.json",
+      "contains": [
+       "cycles",
+       "checked"
+      ]
+     }
+    }
+   ],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "control": "MOSAIC_CSR_MUTANT_VSTIMECMP_ALIAS_TO_HS",
+     "expect_failure": "timer-alias guest read: CSR 0x14d"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "control": "MOSAIC_CSR_MUTANT_VSTIMECMP_IGNORE_HGATE",
+     "expect_failure": "timer-hierarchy H STCE disables automatic pending"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "control": "MOSAIC_CSR_MUTANT_VSTIMECMP_IGNORE_OFFSET",
+     "expect_failure": "timer-offset-positive equality"
+    }
+   ],
+   "independent": [],
+   "evidence_note": "I-092 M50: parent p3 H CSR case PASS 1812 cycles recorded in the vs-timer control summary with five named mutants each recorded FAIL; core virtual-source retirement boundary plus same-build V-085 acceptance remain open."
+  },
+  {
+   "id": "M51",
+   "positive": [
+    {
+     "case": "sscofpmf.count_overflow",
+     "profile": "p1",
+     "min_checks": 42
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M51: seven distinct controls exit 1 (report-only); guest/privilege filtering and same-build V-085 acceptance open."
+  },
+  {
+   "id": "M52",
+   "positive": [],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M52: XLEN=64 and privilege_modes [M,S,U] in config/profiles/p1.json; no UXL case exists."
+  },
+  {
+   "id": "M53",
+   "positive": [
+    {
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "entry": "shipping",
+     "case": "hypervisor.csr_block",
+     "min_checks": 1,
+     "profile": "p3",
+     "consumer_evidence": {
+      "record": "results/controls/hypervisor_vs_timer/summary.json",
+      "contains": [
+       "cycles",
+       "checked"
+      ]
+     }
+    }
+   ],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/machine_guest_trap_metadata/summary.json",
+     "control": "MOSAIC_CSR_MUTANT_MTINST_NO_TRAP_WRITE",
+     "expect_failure": "mtinst must record the implicit VS PTE read pseudoinstruction 0x3000"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/h_core_guest_access/summary.json",
+     "control": "HLVX_READ",
+     "expect_failure": "expected guest store/load and execute-only HLVX values"
+    }
+   ],
+   "independent": [],
+   "evidence_note": "I-092 M53: the 1812-cycle H run is recorded as the shipping entry of the vs-timer control summary while the results/unit record stays thin; HFENCE/HLV/HLVX/HSV breadth, VTVM/VTW/VTSR/HU/SPVP consumers and guest PBMT/CMO/masking controls remain incomplete. Never infer complete H from selector/CSR tests."
+  },
+  {
+   "id": "M54",
+   "positive": [
+    {
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "entry": "shipping",
+     "case": "hypervisor.csr_block",
+     "min_checks": 1,
+     "profile": "p3",
+     "consumer_evidence": {
+      "record": "results/controls/hypervisor_vs_timer/summary.json",
+      "contains": [
+       "cycles",
+       "checked"
+      ]
+     }
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M54: config/csr/stateen.json live; WARL/gating covered by the csr_block candidate; per-clause controls/discovery and V-085 owed."
+  },
+  {
+   "id": "M55",
+   "positive": [
+    {
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "entry": "shipping",
+     "case": "hypervisor.csr_block",
+     "min_checks": 1,
+     "profile": "p3",
+     "consumer_evidence": {
+      "record": "results/controls/hypervisor_vs_timer/summary.json",
+      "contains": [
+       "cycles",
+       "checked"
+      ]
+     }
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M55: live hcounteren definition; guest permission/writable-bit controls and V-085 owed."
+  },
+  {
+   "id": "M56",
+   "positive": [
+    {
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "entry": "shipping",
+     "case": "hypervisor.csr_block",
+     "min_checks": 1,
+     "profile": "p3",
+     "consumer_evidence": {
+      "record": "results/controls/hypervisor_vs_timer/summary.json",
+      "contains": [
+       "cycles",
+       "checked"
+      ]
+     }
+    },
+    {
+     "case": "hypervisor.v1_translation",
+     "profile": "p3",
+     "min_checks": 8
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M56: vstval on a VS trap recorded in the csr_block shipping detail; complete address/fault matrix and V-085 owed."
+  },
+  {
+   "id": "M57",
+   "positive": [
+    {
+     "case": "hypervisor.v1_translation",
+     "profile": "p3",
+     "min_checks": 8
+    }
+   ],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/h_core_guest_access/summary.json",
+     "control": "HTVAL_ZERO",
+     "expect_failure": "expected cause 21, tval 0x0000000000005000, htval 0x0000000010001400, got cause 0x0000000000000015"
+    }
+   ],
+   "independent": [],
+   "evidence_note": "I-092 M57: load cause 21/htval=0x10001400, store cause 23, implicit VS-PTE htval=0x10001800; the HTVAL_ZERO control (zeroed htval) is recorded FAIL in the guest-access control summary."
+  },
+  {
+   "id": "M58",
+   "positive": [
+    {
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "entry": "shipping",
+     "case": "hypervisor.csr_block",
+     "min_checks": 1,
+     "profile": "p3",
+     "consumer_evidence": {
+      "record": "results/controls/hypervisor_vs_timer/summary.json",
+      "contains": [
+       "cycles",
+       "checked"
+      ]
+     }
+    }
+   ],
+   "negative": [],
+   "independent": [],
+   "evidence_note": "I-092 M58: live vstvec definition; explicit direct-target/control/discovery evidence and V-085 owed."
+  },
+  {
+   "id": "M59",
+   "positive": [
+    {
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "entry": "shipping",
+     "case": "hypervisor.csr_block",
+     "min_checks": 1,
+     "profile": "p3",
+     "consumer_evidence": {
+      "record": "results/controls/hypervisor_vs_timer/summary.json",
+      "contains": [
+       "cycles",
+       "checked"
+      ]
+     }
+    },
+    {
+     "case": "hypervisor.v1_translation",
+     "profile": "p3",
+     "min_checks": 8
+    }
+   ],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/h_core_guest_access/summary.json",
+     "control": "VU_VSATP_BYPASS",
+     "expect_failure": "expected VU translation with HU=0 and U-page permissions, got traps=1"
+    }
+   ],
+   "independent": [],
+   "evidence_note": "I-092 M59: live Bare/Sv39 mode parity in config/csr/hypervisor.json; VU vsatp bypass control recorded FAIL; parity/WARL/translation controls and V-085 owed."
+  },
+  {
+   "id": "M60",
+   "positive": [
+    {
+     "record": "results/controls/hypervisor_vs_timer/summary.json",
+     "entry": "shipping",
+     "case": "hypervisor.csr_block",
+     "min_checks": 1,
+     "profile": "p3",
+     "consumer_evidence": {
+      "record": "results/controls/hypervisor_vs_timer/summary.json",
+      "contains": [
+       "cycles",
+       "checked"
+      ]
+     }
+    },
+    {
+     "case": "hypervisor.two_stage",
+     "profile": "p3",
+     "min_checks": 2
+    }
+   ],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/h_core_guest_access/summary.json",
+     "control": "NO_G_DATA",
+     "expect_failure": "a V=1 G-stage miss is a guest-page fault (21) whose htval is the faulting GPA, not the VA"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/h_core_guest_access/summary.json",
+     "control": "VM_V_LEGAL",
+     "expect_failure": "expected cause22, zero tval and no younger store"
+    }
+   ],
+   "independent": [],
+   "evidence_note": "I-092 M60: live Bare/Sv39x4 mode support; G-stage data and VM/V legality controls recorded FAIL; mode parity, root alignment/GPA/fault controls, discovery and V-085 owed. The hypervisor.two_stage record was re-recorded PASS under the corrected oracle (scenarios=26 comparisons=245; the VS-as-GUEST model bug was reproduced as a real DUT 13-vs-21 mismatch before the fix), so the outer checks=1 counter no longer measures it; full H stays unaccepted."
+  }
+ ],
+ "options": [
+  {
+   "name": "Zvkng",
+   "selection": "deferred",
+   "evidence_note": "Localized (U64); I-096/V-089; KAT plus DIEL per V-089; Zvbb/Zvkt mandatory results may not be first generated here."
+  },
+  {
+   "name": "Zvksg",
+   "selection": "deferred",
+   "evidence_note": "Localized (U64); I-096/V-089."
+  },
+  {
+   "name": "Zabha",
+   "selection": "deferred",
+   "evidence_note": "Development (U64); I-039/I-040/I-093, V-045/V-086; byte/half AMO."
+  },
+  {
+   "name": "Zacas",
+   "selection": "deferred",
+   "evidence_note": "Development (U64); I-039/I-040/I-093, V-045/V-086; CAS incl. AMOCASQ main-memory PMA."
+  },
+  {
+   "name": "Ziccamoc",
+   "selection": "deferred",
+   "evidence_note": "Development (U64); PMA acceptable only when Zacas is also claimed (V-090 constraint, enforced by the gate)."
+  },
+  {
+   "name": "Zama16b",
+   "selection": "deferred",
+   "evidence_note": "Development (U64); 16 B atomicity granule; must not be counted as Core misaligned-AMO evidence."
+  },
+  {
+   "name": "Zvbc",
+   "selection": "deferred",
+   "evidence_note": "Development (U64); I-096/V-089; vclmul[h] evidence must not be borrowed from Zvkng/Zvksg GHASH."
+  },
+  {
+   "name": "Zfh",
+   "selection": "deferred",
+   "evidence_note": "U expansion; I-050/I-093, V-050/V-085."
+  },
+  {
+   "name": "Zbc",
+   "selection": "deferred",
+   "evidence_note": "U expansion; I-050/I-093, V-050/V-085."
+  },
+  {
+   "name": "Zfbfmin",
+   "selection": "deferred",
+   "evidence_note": "U expansion; I-050/I-093, V-050/V-085."
+  },
+  {
+   "name": "Zicfilp",
+   "selection": "deferred",
+   "evidence_note": "U expansion; I-095/V-088; ladder p3, neither delivered."
+  },
+  {
+   "name": "Zicfiss",
+   "selection": "deferred",
+   "evidence_note": "U expansion; I-095/V-088; independent declaration and accounting from Zicfilp."
+  },
+  {
+   "name": "Zvfh",
+   "selection": "deferred",
+   "evidence_note": "U expansion; I-082, V-052-V-059/V-085; I-082 undelivered."
+  },
+  {
+   "name": "Zvfbfmin",
+   "selection": "deferred",
+   "evidence_note": "U expansion; I-082, V-052-V-059/V-085."
+  },
+  {
+   "name": "Zvfbfwma",
+   "selection": "deferred",
+   "evidence_note": "U expansion; I-082, V-052-V-059/V-085."
+  },
+  {
+   "name": "Sv48",
+   "selection": "deferred",
+   "evidence_note": "S expansion; I-093 VM, V-085."
+  },
+  {
+   "name": "Sv57",
+   "selection": "deferred",
+   "evidence_note": "S expansion; I-093 VM, V-085."
+  },
+  {
+   "name": "Svadu",
+   "selection": "deferred",
+   "evidence_note": "S expansion; I-093, V-085; may never displace mandatory Svade (M42), which the gate keeps enforcing."
+  },
+  {
+   "name": "Svvptc",
+   "selection": "deferred",
+   "evidence_note": "S expansion; I-093 VM, V-085; invalid-to-valid PTE bounded visibility."
+  },
+  {
+   "name": "Sspm",
+   "selection": "deferred",
+   "evidence_note": "S expansion (PMLEN=16); I-094/V-087; optional, never imposed on Core."
+  },
+  {
+   "name": "Zkr",
+   "selection": "deferred",
+   "evidence_note": "S expansion; I-097/V-090; entropy CSR behaviour."
+  },
+  {
+   "name": "Sdtrig",
+   "selection": "deferred",
+   "evidence_note": "S expansion; I-097/V-090; trigger CSRs."
+  },
+  {
+   "name": "Ssstrict",
+   "selection": "deferred",
+   "evidence_note": "S expansion; I-097/V-090; forbids custom-encoding reliance, not custom encodings; no Server Platform equivalence."
+  }
+ ]
+}

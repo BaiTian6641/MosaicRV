@@ -66,14 +66,49 @@ Global gates remain `make check`, records/coverage/capability/profile checks, ev
 ## Current evidence and risks
 
 - Canonical ledger currently contains **63 I + 17 V = 80 delivered packages**, out of the retained 188. This is a package count, not a processor-completeness percentage. I-026/I-050/I-055 are not restored; I-093 is partial; I-092/I-094..I-098 and V-085..V-090 are not delivered.
-- Latest parent vector FP leaf proof: p2 PASS **16336 checks / 94817 cycles / 15 families**, all four current controls independently rebuilt with different binaries, recorded `-D`, exit1 and named failure. Archived at `results/controls/vector_fp_full/summary.json`. This does not prove full Core V; pool/Core binding work continues.
-- Scalar Core FP p2 own case now passes **212 checks / 8 phases**. Two legacy control expectations remain unaccepted: cancellation must be observed at its real boundary, and FS-dirty runner wording is stale. Full F/D/state/discovery remains gated.
+- Latest expanded parent vector FP leaf proof: p2 PASS **17554 checks / 98960 cycles / 15 families**, all **11** controls independently rebuilt with different binaries, recorded `-D`, exit1 and named failure. Archived at `results/controls/vector_fp_full/expanded.json`. Full Core V is still unaccepted.
+- Scalar Core FP had a historical p2 PASS212checks/8phases. New activation/Off-state and full scalar/vector namespace integration is under review; wrong vector-splat encoding and STOP-on-reserved behavior were explicitly rejected. No F/D/state/discovery delivery is inferred.
 - Generic WB 3..6 source arity case passed after correcting a fixture that expected an overwritten physical tag to retain its old-generation value. This is not full 1..4-cluster Core acceptance.
-- Bounded H Core guest-access proof and finite QoS leaf service/cancellation proof are archived. Full virtual IRQ Core boundary, H/Sha matrix and Core memory-QoS composition remain open. The current virtual-user IRQ scenario fails with a repeated-trap/timeout; it is not delivered.
+- Bounded H guest-access and QoS leaf proofs are archived. Parent repaired delegated VU→VS privilege, derived SD, HS/guest dirty mirrors and FP CSR Off legality: CSR leaf PASS2056cycles with all19 controls. VS/G fault separation and HLVX SUM: PASS26scenarios/245comparisons with8 controls. Complete Core IRQ/H/Sha and real memory-fabric composition remain open.
 - I-044 is present in delivered_tasks. Its resolved_blocks entry is historical reproduction, not a current PMP blocker. Dated PROGRESS counts 83→82→81 are stage history; the current 80 reflects later removals.
-- V-043 has historical 127/127 machine evidence, a 122/127 narrative and a separate failed unit record. Preserve all evidence and reconcile exact build/corpus provenance before claiming current ACT acceptance; stale models metadata neither erases the delivered package nor proves the current Core.
+- ACT provenance is reconciled: the0/127 unit failure explicitly ran build/p0 against mosaic-p1 ELFs, whereas the preserved acceptedp1 machine run has127/127. Neither is current changed-Core acceptance. NEMU live reference identity is independently verified as the mosaic-x867418e2e... build,1400bytes/143fields; adapter comparison/capture remains under repair.
 - Existing vector LSU receives pointer-mask parameters and vector fault-address masking; a raw stored base alone is not evidence of bypass. Full address-source/H-context/permission coverage still needs architectural acceptance.
 
 ## Commit and reporting policy
 
 Commit locally at independently verified stage boundaries; do not push. Latest accepted resource commit: `69eb34da`. Latest finite QoS commit: `9be8f488`. Unaccepted changes remain candidates and cannot cause capability advertisement. Every stage report records exercised commands, binary/config/input identity, observed result and remaining scope; failures are preserved. The goal stops only at complete acceptance or genuinely unreachable, surfaced prerequisites—not at a green scaffold, a diagram or a component smoke.
+
+## Independent review handoffs
+
+- Cluster topology review found mixed shared-FU/ALU cursor starvation and one
+  scalar bank hint being applied to every allocation lane. Repair requires
+  per-lane pre-allocation affinity/bank hints without a rename/steering
+  combinational loop. No cluster-count completion is claimed before that proof.
+- Release-gate review found stale/raw-positive acceptance, misattributed
+  control exits, absent independent oracle and inadequate mutant binding.
+  Build-time provenance, explicit software probes and reference identity now
+  have executable fail-closed checks; the parent observed34/34 negatives caught.
+  Missing mandatory probes/verification remain unaccepted, not backfilled.
+- Reference review found last-PC, traced-tohost, FPR-class, AMO-classification
+  and RVV prestart/masked/widened-tail comparison errors. The reference lane is
+  reopened; library ABI PASS is not a DUT-differential PASS.
+- QoS architecture is fixed to real scalar/prefetch/bulk origins plus bounded
+  reserved WALK service, actual bank credit/service/return identity and safe
+  cancellation/drain. No placeholder prefetch, unconditional walker bypass or
+  bank labels over a flat test table may close V-063. A single external port
+  retains its real serialized bandwidth limit unless a full protocol cutover
+  and all callers are implemented and verified.
+
+- Parent allocation-hint runner now passes all13 geometry/control cells after
+  separating offered-work hint computation from accepted-work cursor updates.
+  Two actual Core FP builds subsequently elaborate without the former rename
+  combinational cycle. Full cluster-topology acceptance remains separate.
+- Build-provenance real-Verilator smoke proves cache reuse, compile/run input
+  drift reporting and corrupted-binary rebuild; gate negatives remain34/34.
+  The registered188-observation p3 discovery case is not yet accepted.
+- Four-class memory fabric reached its third clean shipping failure: SV
+  widths/latches, C++ model members, then cancellation-phase counter alignment
+  at cycle0. It is frozen under the retained retry rule. Read-only diagnosis
+  identifies a pre-edge DUT counter versus post-admission driver tally;
+  no fourth rebuild or Core integration is authorized. Exact evidence and
+  candidate source snapshot: `results/replays/qos_fabric_stop/third.json`.

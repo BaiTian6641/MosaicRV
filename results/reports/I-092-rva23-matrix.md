@@ -265,3 +265,33 @@ lead's to maintain. Recommended entries from this snapshot:
   derive from.
 
 **Row count: 60 mandatory rows (M01–M60); 10 option rows in §8.**
+
+## 11. Build-bound release gate — 2026-10-05 integration evidence
+
+The preceding matrix is a historical inventory, not a current full-profile
+acceptance claim. `tools/check_rva23_acceptance.py` now checks the canonical
+60 mandatory clauses and 23 separately selectable options. Parent execution
+of `--negative` rejects all 34 malformed evidence scenarios, including stale
+design/source/binary identities, wrong profiles, absent discovery observations,
+undelivered implementation owners, self-replay references, and controls without
+the exact define, distinct binary, exit 1, or expected first failure.
+
+`tools/run_unit.py` captures the design and case inputs before compilation.
+Reuse requires the recorded command, complete production RTL snapshot, generated
+packages, normalized configuration, case sources, simulation headers, and
+binary digest to match. Run records retain that build snapshot and report drift;
+they do not describe an old binary using the current sources.
+
+Parent isolated real-Verilator smoke exercised the completion consumer, not a
+mock compiler: initial compile/run PASS, unchanged cache hit, post-build config
+drift, config change after compiler return but before persistence, forced rebuild
+after input changes, and forced rebuild after cached-binary corruption. Every
+rebuilt consumer ran successfully. Evidence:
+`results/controls/build_provenance/summary.json`. The throwaway tree was removed.
+
+The new 188-observation firmware case `core.discovery` is registered for p3 but
+not accepted. Its first run rejected misaligned handler-resume preloads; its
+second run exhausted the M-program cycle bound. Clause discovery bindings remain
+unaccepted until actual same-build affirmative observations exist. The pinned
+NEMU ABI smoke does not substitute for a completed DUT/reference comparison.
+Neither these gate negatives nor provenance smoke closes I-092/V-085.
