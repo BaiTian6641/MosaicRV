@@ -1,0 +1,190 @@
+{
+  "case": "memory.qos_no_starvation",
+  "scope": "Leaf request-service and cancellation proof; not full V-063 bank/Core response topology",
+  "shipping": {
+    "binary": "build/p0/qos_controls/shipping/memory.qos_no_starvation",
+    "sha256": "0b9b20975b3888e56ff47611cccddb4d073885fc564ff4f30591c2b429dbc38e",
+    "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_qos_tb -Mdir /Users/flare/MosaicRV/build/p0/qos_controls/shipping/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -o /Users/flare/MosaicRV/build/p0/qos_controls/shipping/memory.qos_no_starvation /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_mem_qos.sv /Users/flare/MosaicRV/sim/tb/mosaic_qos_tb.sv /Users/flare/MosaicRV/sim/unit/tb_qos.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+    "observed_exit": 0,
+    "result": {
+      "schema_version": 1,
+      "case": "memory.qos_no_starvation",
+      "verdict": "PASS",
+      "detail": "QoS memory arbitration holds: 174570 per-cycle checks over 8620 cycles",
+      "seed": 1,
+      "max_cycles": 200000,
+      "checks": 14,
+      "failures": 0,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-05T05:24:12Z",
+      "first_mismatch": ""
+    }
+  },
+  "controls": [
+    {
+      "binary": "build/p0/qos_controls/MOSAIC_QOS_MUTANT_SCALAR_STARVE/memory.qos_no_starvation",
+      "sha256": "d940c4c8fea2d21ff29be7da03b2c7a58d6259e11ac4c22c9c903034f486146c",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_qos_tb -Mdir /Users/flare/MosaicRV/build/p0/qos_controls/MOSAIC_QOS_MUTANT_SCALAR_STARVE/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -DMOSAIC_QOS_MUTANT_SCALAR_STARVE -o /Users/flare/MosaicRV/build/p0/qos_controls/MOSAIC_QOS_MUTANT_SCALAR_STARVE/memory.qos_no_starvation /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_mem_qos.sv /Users/flare/MosaicRV/sim/tb/mosaic_qos_tb.sv /Users/flare/MosaicRV/sim/unit/tb_qos.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "observed_exit": 1,
+      "result": {
+        "schema_version": 1,
+        "case": "memory.qos_no_starvation",
+        "verdict": "FAIL",
+        "detail": "contract violated after 6414 checks: directed:fifo: starvation: only 0 of 3 BULK requests were delivered while the class held pending work throughout; a class with continuous work can be starved for ever",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 2,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-05T05:24:14Z",
+        "first_mismatch": "directed:fifo: starvation: only 0 of 3 BULK requests were delivered while the class held pending work throughout; a class with continuous work can be starved for ever: expected contract holds, got contract violated",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    },
+    {
+      "binary": "build/p0/qos_controls/MOSAIC_QOS_MUTANT_BULK_MONOPOLY/memory.qos_no_starvation",
+      "sha256": "546b159d887b1529b1dc2b19792d5059108a0bea845db653ff172b2250a168dc",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_qos_tb -Mdir /Users/flare/MosaicRV/build/p0/qos_controls/MOSAIC_QOS_MUTANT_BULK_MONOPOLY/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -DMOSAIC_QOS_MUTANT_BULK_MONOPOLY -o /Users/flare/MosaicRV/build/p0/qos_controls/MOSAIC_QOS_MUTANT_BULK_MONOPOLY/memory.qos_no_starvation /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_mem_qos.sv /Users/flare/MosaicRV/sim/tb/mosaic_qos_tb.sv /Users/flare/MosaicRV/sim/unit/tb_qos.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "observed_exit": 1,
+      "result": {
+        "schema_version": 1,
+        "case": "memory.qos_no_starvation",
+        "verdict": "FAIL",
+        "detail": "contract violated after 119 checks: directed:fifo: cycle 13 (quota): quota: class BULK was granted while already at 2 grant(s) in this window, and the DUT did not report an age escape; the class's ceiling was not enforced, so a streaming class can monopolise the port",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 2,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-05T05:24:16Z",
+        "first_mismatch": "directed:fifo: cycle 13 (quota): quota: class BULK was granted while already at 2 grant(s) in this window, and the DUT did not report an age escape; the class's ceiling was not enforced, so a streaming class can monopolise the port: expected contract holds, got contract violated",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    },
+    {
+      "binary": "build/p0/qos_controls/MOSAIC_QOS_MUTANT_NO_AGE_ESCAPE/memory.qos_no_starvation",
+      "sha256": "0f36a4c52965d0cbceda094cf14ef5f4f4125325fa6d66bf4d2fe23e2679a4f8",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_qos_tb -Mdir /Users/flare/MosaicRV/build/p0/qos_controls/MOSAIC_QOS_MUTANT_NO_AGE_ESCAPE/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -DMOSAIC_QOS_MUTANT_NO_AGE_ESCAPE -o /Users/flare/MosaicRV/build/p0/qos_controls/MOSAIC_QOS_MUTANT_NO_AGE_ESCAPE/memory.qos_no_starvation /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_mem_qos.sv /Users/flare/MosaicRV/sim/tb/mosaic_qos_tb.sv /Users/flare/MosaicRV/sim/unit/tb_qos.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "observed_exit": 1,
+      "result": {
+        "schema_version": 1,
+        "case": "memory.qos_no_starvation",
+        "verdict": "FAIL",
+        "detail": "contract violated after 3465 checks: directed:fifo: cycle 225 (escape): escape: the port has been idle for 213 consecutive cycles with a request that has aged past the trigger pending; the age escape did not fire, so the request has no waiting bound",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 2,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-05T05:24:19Z",
+        "first_mismatch": "directed:fifo: cycle 225 (escape): escape: the port has been idle for 213 consecutive cycles with a request that has aged past the trigger pending; the age escape did not fire, so the request has no waiting bound: expected contract holds, got contract violated",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    },
+    {
+      "binary": "build/p0/qos_controls/MOSAIC_QOS_MUTANT_DATA/memory.qos_no_starvation",
+      "sha256": "3eff5d35b2cce38f03c7b3a0f899c667ba2d269aa4ff8185978294e07d990f8f",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_qos_tb -Mdir /Users/flare/MosaicRV/build/p0/qos_controls/MOSAIC_QOS_MUTANT_DATA/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -DMOSAIC_QOS_MUTANT_DATA -o /Users/flare/MosaicRV/build/p0/qos_controls/MOSAIC_QOS_MUTANT_DATA/memory.qos_no_starvation /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_mem_qos.sv /Users/flare/MosaicRV/sim/tb/mosaic_qos_tb.sv /Users/flare/MosaicRV/sim/unit/tb_qos.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "observed_exit": 1,
+      "result": {
+        "schema_version": 1,
+        "case": "memory.qos_no_starvation",
+        "verdict": "FAIL",
+        "detail": "contract violated after 16 checks: directed:fifo: cycle 9 (data): data: class BULK delivered tag 17 with payload 2862612644, the request with that tag was offered with payload 2862612481; a scheduling choice changed a data result",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 2,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-05T05:24:21Z",
+        "first_mismatch": "directed:fifo: cycle 9 (data): data: class BULK delivered tag 17 with payload 2862612644, the request with that tag was offered with payload 2862612481; a scheduling choice changed a data result: expected contract holds, got contract violated",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    },
+    {
+      "binary": "build/p0/qos_controls/MOSAIC_QOS_MUTANT_NO_CANCEL/memory.qos_no_starvation",
+      "sha256": "a0c69ff6bcc4ed87db7bcea1becdd3ca4adc3c18a5a8d1089b6d9fe69ab9eb8a",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_qos_tb -Mdir /Users/flare/MosaicRV/build/p0/qos_controls/MOSAIC_QOS_MUTANT_NO_CANCEL/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -DMOSAIC_QOS_MUTANT_NO_CANCEL -o /Users/flare/MosaicRV/build/p0/qos_controls/MOSAIC_QOS_MUTANT_NO_CANCEL/memory.qos_no_starvation /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_mem_qos.sv /Users/flare/MosaicRV/sim/tb/mosaic_qos_tb.sv /Users/flare/MosaicRV/sim/unit/tb_qos.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "observed_exit": 1,
+      "result": {
+        "schema_version": 1,
+        "case": "memory.qos_no_starvation",
+        "verdict": "FAIL",
+        "detail": "contract violated after 157398 checks: directed:cancel: cycle 7826 (cancel): cancel: the DUT counted 0 withdrawal(s), the driver 1; a cancellation was ignored, removed the wrong request, or was counted twice",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 12,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-05T05:24:23Z",
+        "first_mismatch": "directed:cancel: cycle 7826 (cancel): cancel: the DUT counted 0 withdrawal(s), the driver 1; a cancellation was ignored, removed the wrong request, or was counted twice: expected contract holds, got contract violated",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      }
+    }
+  ],
+  "registered_runs": {
+    "p0": {
+      "schema_version": 1,
+      "case": "memory.qos_no_starvation",
+      "verdict": "PASS",
+      "detail": "QoS memory arbitration holds: 174570 per-cycle checks over 8620 cycles",
+      "seed": 1,
+      "max_cycles": 200000,
+      "checks": 14,
+      "failures": 0,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-05T05:24:07Z",
+      "first_mismatch": ""
+    },
+    "p1": {
+      "schema_version": 1,
+      "case": "memory.qos_no_starvation",
+      "verdict": "PASS",
+      "detail": "QoS memory arbitration holds: 174570 per-cycle checks over 8620 cycles",
+      "seed": 1,
+      "max_cycles": 200000,
+      "checks": 14,
+      "failures": 0,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-05T05:24:09Z",
+      "first_mismatch": ""
+    }
+  },
+  "run_log": "# profile p0\n$ /Users/flare/MosaicRV/build/p0/unit/memory.qos_no_starvation/memory.qos_no_starvation --case memory.qos_no_starvation --out /Users/flare/MosaicRV/results/unit/memory.qos_no_starvation --seed 1 --max-cycles 200000\n  [credit]  refused=10 admitted=6\n  [reserve] SCALAR share_min=4 BULK share_min=4 BULK max-wait=36 bound=212 windows=7\n  [age]     first-escape-cycle=346 escaped-wait=32 escapes=17 idles=168\n  [assume]  forced-not-ready=7 run-max=6 violation=1\n  [chain]   cycles=1200 scalar-links=344\n  [lat] SCALAR   n=344 p50=2 p99=6 max=6\n  [lat] PREFETCH n=172 p50=2 p99=4 max=5\n  [lat] BULK     n=172 p50=27 p99=27 max=27\n  [naive]   policy-off scalar-links=0 bulk-served=400\n  [data]    delivered=200 identical=yes order-differs=yes\n  [bound] SCALAR   waits=628 max-wait=32 bound=212 share_min=4 quota=4\n  [bound] PREFETCH waits=265 max-wait=23 bound=212 share_min=2 quota=2\n  [bound] BULK     waits=362 max-wait=33 bound=212 share_min=2 quota=2\n  [naive] SCALAR   grants=0 max-wait=0 stuck=4\n  [naive] PREFETCH grants=0 max-wait=0 stuck=4\n  [naive] BULK     grants=1200 max-wait=7 stuck=4\n  [dut]   grants=628/265/362 escapes=48 refuses=4799 idles=541\n  [mix]   cycles=2400 grants=1255 accepts=1263 refuses=4799 escapes=48 stalls=627 idles=541 windows=156\n  [lat] SCALAR   n=628 p50=11 p99=32 max=32\n  [lat] PREFETCH n=265 p50=23 p99=23 max=23\n  [lat] BULK     n=362 p50=23 p99=33 max=33\n  [bank]  0 n=56 max-wait=39\n  [bank]  1 n=341 max-wait=39\n  [bank]  2 n=38 max-wait=39\n  [bank]  3 n=151 max-wait=39\n  [naive] SCALAR   grants=0 max-wait=0 stuck=4\n  [naive] PREFETCH grants=0 max-wait=0 stuck=4\n  [naive] BULK     grants=453 max-wait=15 stuck=4\n  [dut]   grants=292/106/188 escapes=40 refuses=2102 idles=405\n  [hot]   cycles=1600 grants=586 bulk-hot=151/188 chain-links=292 escapes=40 windows=73\n  [lat] SCALAR   n=292 p50=1 p99=29 max=31\n  [lat] PREFETCH n=106 p50=35 p99=39 max=39\n  [lat] BULK     n=188 p50=34 p99=39 max=39\n  [cancel] accepted=13 delivered=11 cancelled=2\n  [cancel] aged-withdrawal tag=179 delivered=no escapes=9\n  [det]   grants=173 cycles=300\nRESULT PASS memory.qos_no_starvation QoS memory arbitration holds: 174570 per-cycle checks over 8620 cycles\n",
+  "strict_cpp": {
+    "verdict": "PASS",
+    "flags": "-std=c++17 -Wall -Wextra -Wshadow -Werror -fsyntax-only",
+    "source": "sim/unit/tb_qos.cpp"
+  },
+  "rtl_lint": {
+    "verdict": "PASS",
+    "tool": "Verilator5.052 --lint-only --Wall",
+    "top": "mosaic_mem_qos"
+  }
+}

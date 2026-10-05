@@ -2,14 +2,14 @@
   "schema_version": 1,
   "case": "memory.qos_no_starvation",
   "verdict": "PASS",
-  "detail": "QoS memory arbitration holds: 112152 per-cycle checks over 6819 cycles",
+  "detail": "QoS memory arbitration holds: 174570 per-cycle checks over 8620 cycles",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 12,
+  "checks": 14,
   "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T05:41:52Z",
+  "timestamp": "2026-10-05T05:24:07Z",
   "first_mismatch": ""
 }

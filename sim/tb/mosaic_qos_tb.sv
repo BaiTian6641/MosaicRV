@@ -42,6 +42,10 @@ module mosaic_qos_tb (
     input  logic [31:0] req_data0_i,
     input  logic [31:0] req_data1_i,
     input  logic [31:0] req_data2_i,
+    input  logic [2:0]  req_cancel_i,
+    input  logic [31:0] req_cancel0_i,
+    input  logic [31:0] req_cancel1_i,
+    input  logic [31:0] req_cancel2_i,
     output logic [2:0]  req_ready_o,
 
     // --------------------------------------------------------- service port
@@ -69,6 +73,7 @@ module mosaic_qos_tb (
     output logic [31:0] o_stall_ctr_o,
     output logic [31:0] o_idle_ctr_o,
     output logic [31:0] o_drop_ctr_o,
+    output logic [31:0] o_cancel_ctr_o,
     output logic [31:0] o_busy_run_max_o,
     output logic        o_assumption_violated_o,
 
@@ -85,6 +90,7 @@ module mosaic_qos_tb (
 
   logic [2:0][7:0]  req_tag_flat;
   logic [2:0][31:0] req_data_flat;
+  logic [2:0][7:0]  req_cancel_flat;
   logic [1:0]       srv_class_w;
   logic [7:0]       srv_tag_w;
   logic [2:0][31:0] used_flat;
@@ -93,6 +99,7 @@ module mosaic_qos_tb (
 
   assign req_tag_flat  = {8'(req_tag2_i), 8'(req_tag1_i), 8'(req_tag0_i)};
   assign req_data_flat = {req_data2_i, req_data1_i, req_data0_i};
+  assign req_cancel_flat = {8'(req_cancel2_i), 8'(req_cancel1_i), 8'(req_cancel0_i)};
 
   mosaic_mem_qos u_qos (
       .clk        (clk),
@@ -104,6 +111,8 @@ module mosaic_qos_tb (
       .req_ready  (req_ready_o),
       .req_tag    (req_tag_flat),
       .req_data   (req_data_flat),
+      .req_cancel (req_cancel_i),
+      .req_cancel_tag (req_cancel_flat),
 
       .srv_go     (srv_go_o),
       .srv_class  (srv_class_w),
@@ -122,7 +131,8 @@ module mosaic_qos_tb (
       .o_refuse_ctr   (o_refuse_ctr_o),
       .o_stall_ctr    (o_stall_ctr_o),
       .o_idle_ctr     (o_idle_ctr_o),
-      .o_drop_ctr     (o_drop_ctr_o),
+      .o_drop_ctr    (o_drop_ctr_o),
+      .o_cancel_ctr  (o_cancel_ctr_o),
       .o_busy_run_max (o_busy_run_max_o),
       .o_assumption_violated (o_assumption_violated_o),
 

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Negative controls for CASE=memory.qos_no_starvation (work package I-062).
 
-The case claims four things about the criticality/QoS memory scheduler: a class
+The case claims five things about the criticality/QoS memory scheduler: a class
 with pending work at every grant of a window receives at least its reserved
 share, so no class can be starved for ever while the downstream bound holds and
 the age escape fires; an over-quota grant is always an age escape for a request
 that actually aged, so the streaming class cannot monopolise the port; the age
-escape bounds the wait of an old request; and a scheduling choice never changes
-the data a request returns. Claims like those are evidence only if the defect
-each excludes would be caught, so this tool rebuilds the case with exactly one
-defect injected through a `-DMOSAIC_QOS_MUTANT_*` define -- from an empty build
-directory, so a mutant can never reuse the shipping object files -- and runs it.
-Every mutant must:
+escape bounds the wait of an old request; a scheduling choice never changes
+the data a request returns; and a withdrawal removes exactly the cancelled
+request, which is then never served. Claims like those are evidence only if the
+defect each excludes would be caught, so this tool rebuilds the case with
+exactly one defect injected through a `-DMOSAIC_QOS_MUTANT_*` define -- from an
+empty build directory, so a mutant can never reuse the shipping object files --
+and runs it. Every mutant must:
 
   * build cleanly into its own directory, with its `-D` on the recorded command
     line (`build_command.txt` next to the binary);
@@ -75,6 +76,13 @@ MUTANTS = [
         "a data result -- the card's second fail mode, 'a performance policy that changes a "
         "memory ordering'",
         "data:",
+    ),
+    (
+        "MOSAIC_QOS_MUTANT_NO_CANCEL",
+        "a withdrawal (req_cancel) is ignored, so a cancelled request is still served and a "
+        "producer cannot bound its outstanding set -- the 'a cancelled request was removed "
+        "twice, not at all, or the wrong one' defect",
+        "cancel:",
     ),
 ]
 

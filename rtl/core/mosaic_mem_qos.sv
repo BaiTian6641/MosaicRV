@@ -108,6 +108,17 @@
 //   AGE_LIMIT + (D_MAX + 1) * ( N*DEPTH + W * (ceil(DEPTH / min Q) + 1) ),
 // computed from this module's own constants and checked against the run.
 //
+// ---------------------------------------------------------- cancellation
+//
+// A producer may withdraw a request before it is served: `req_cancel[c]` with
+// `req_cancel_tag[c]` removes the oldest queued entry of class c carrying that
+// tag. The entry granted this cycle is never the one removed (it is served,
+// not cancelled), a withdrawal with no matching tag is a no-op, and every
+// removal is counted in `o_cancel_ctr`. A cancelled request is gone: it is not
+// re-queued, not re-presented, and not counted as a drop; its consumer sees no
+// grant and no waiting bound, because there is nothing left to wait for. Every
+// *noncancelled* demand still completes within the declared bound.
+
 // -------------------------------------------------------------- the control
 //
 // `qos_en` selects the policy. `qos_en = 1` is the rule above. `qos_en = 0` is
@@ -136,6 +147,9 @@
 //   DATA             the served request's data is corrupted, so a performance
 //                    policy has changed a data result -- the card's second fail
 //                    mode (an ordering/result change).
+//   NO_CANCEL        a withdrawal (`req_cancel`) is ignored, so a cancelled
+//                    request is still served and a producer cannot bound its
+//                    outstanding set.
 // ============================================================================
 
 `default_nettype none
@@ -158,6 +172,13 @@ module mosaic_mem_qos (
     output logic [2:0]       req_ready,
     input  logic [2:0][7:0]  req_tag,
     input  logic [2:0][31:0] req_data,
+
+    // ------------------------------------------------------- cancellation
+    // A producer withdraws a request it no longer wants served (see the header,
+    // *cancellation*): one pulse removes the oldest queued entry of that class
+    // carrying the tag.
+    input  logic [2:0]       req_cancel,
+    input  logic [2:0][7:0]  req_cancel_tag,
 
     // ------------------------------------------------------- service port
     // One request per ready opportunity. `srv_busy` is the memory's
@@ -182,6 +203,7 @@ module mosaic_mem_qos (
     output logic [31:0]      o_stall_ctr,      // pending work, port not ready
     output logic [31:0]      o_idle_ctr,       // pending work, nothing eligible yet aged
     output logic [31:0]      o_drop_ctr,       // must stay zero
+    output logic [31:0]      o_cancel_ctr,     // requests withdrawn before service
     output logic [31:0]      o_busy_run_max,   // longest !ready run with work
     output logic             o_assumption_violated,
 
@@ -274,6 +296,13 @@ module mosaic_mem_qos (
   logic [31:0]      run_next;
   logic [31:0]      refuse_now;
   logic [31:0]      accept_now;
+
+  // Cancellation. `kill[c][k]` marks the one queued entry of class c a
+  // withdrawal removes this cycle (see *cancellation* above); `kill_seen`
+  // carries the first-match rule across the scan.
+  logic [QOS_DEPTH-1:0] kill [QOS_N];
+  logic [QOS_DEPTH-1:0] kill_seen;
+  logic [31:0]          cancel_now;
 
   // A class queue is full at QOS_DEPTH; ready is a function of the registered
   // count alone (no combinational path from the service port, no same-cycle
@@ -398,17 +427,41 @@ module mosaic_mem_qos (
   assign srv_data  = q_data_q[sel][0];
 `endif
 
+  // ---------------------------------------------------------- cancellation
+  // The oldest valid entry whose tag matches the withdrawal, excluding an
+  // entry granted this cycle (it is served, not cancelled). A withdrawal
+  // removes at most one request per class per cycle.
+  always_comb begin
+    cancel_now = 32'd0;
+    for (int unsigned c = 0; c < QOS_N; c = c + 1) begin
+      kill_seen = '0;
+      for (int unsigned k = 0; k < QOS_DEPTH; k = k + 1) begin
+        kill[c][k] = req_cancel[c] && !kill_seen[k] &&
+                     (k < q_cnt_q[c]) &&
+                     (q_tag_q[c][k] == req_cancel_tag[c]) &&
+                     !(pop_tx && (sel == QOS_CLSW'(c)) && (k == 0));
+        kill_seen  = kill_seen | kill[c];
+      end
+`ifdef MOSAIC_QOS_MUTANT_NO_CANCEL
+      // MUTANT: a withdrawal is ignored, so a cancelled request is still
+      // served and the producer cannot bound its outstanding set.
+      kill[c] = '0;
+`endif
+      cancel_now = cancel_now + (|kill[c] ? 32'd1 : 32'd0);
+    end
+  end
+
   // -------------------------------------------------------------- next state
-  // Each class queue is rebuilt from its survivors (minus the granted head) and
-  // then the newly accepted request, so a same-cycle pop and push cannot alias
-  // and a refusal is never a loss.
+  // Each class queue is rebuilt from its survivors (minus the granted head and
+  // any cancelled entry) and then the newly accepted request, so a same-cycle
+  // pop, push and cancel cannot alias and a refusal is never a loss.
   always_comb begin
     int unsigned wr;
     for (int unsigned c = 0; c < QOS_N; c = c + 1) begin
       wr = 0;
       for (int unsigned k = 0; k < QOS_DEPTH; k = k + 1) begin
         if (k < q_cnt_q[c]) begin
-          if (!(pop_tx && (sel == QOS_CLSW'(c)) && (k == 0))) begin
+          if (!(pop_tx && (sel == QOS_CLSW'(c)) && (k == 0)) && !kill[c][k]) begin
             q_tag_d[c][wr]  = q_tag_q[c][k];
             q_data_d[c][wr] = q_data_q[c][k];
             q_ts_d[c][wr]   = q_ts_q[c][k];
@@ -448,7 +501,8 @@ module mosaic_mem_qos (
       o_refuse_ctr <= 32'd0;
       o_stall_ctr  <= 32'd0;
       o_idle_ctr   <= 32'd0;
-      o_drop_ctr   <= 32'd0;
+      o_drop_ctr  <= 32'd0;
+      o_cancel_ctr <= 32'd0;
       for (int unsigned c = 0; c < QOS_N; c = c + 1) begin
         q_cnt_q[c] <= QOS_CNTW'(0);
         used_q[c]  <= {QOS_QW{1'b0}};
@@ -490,6 +544,7 @@ module mosaic_mem_qos (
       if (pop_tx && !srv_go_t) begin
         o_drop_ctr <= o_drop_ctr + 32'd1;
       end
+      o_cancel_ctr <= o_cancel_ctr + cancel_now;
       o_accept_ctr <= o_accept_ctr + accept_now;
       o_refuse_ctr <= o_refuse_ctr + refuse_now;
       if (pend_any && srv_busy) begin

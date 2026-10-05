@@ -50,6 +50,11 @@
 //                 and, earlier, no such class can already be unable to reach
 //                 its quota in the rest of the window. This is the check that
 //                 fails loudly when a class is starved indefinitely.
+//   order         a normal grant serves the oldest pending request among the
+//                 eligible classes and an over-quota grant the oldest aged one
+//                 -- the rule the bound's proof rests on, checked per grant.
+//   cancel        the DUT's withdrawal counter equals the driver's own removal
+//                 tally, cycle by cycle.
 //   assumption    with work pending, the port is not ready for more than the
 //                 declared QOS_D_MAX consecutive cycles, and the DUT never
 //                 reports a violation the stimulus did not cause.
@@ -109,7 +114,17 @@
 //  10. saturation            the stress mix: every class a continuous stream,
 //                            2400 cycles, the reservation and bound checks, the
 //                            naive model control.
-//  11. determinism           the same stimulus and seed reproduce the grant
+//  11. hotspot-banks         a banked memory: the payload's low bits carry the
+//                            bank, bank 3 is the hotspot and the slow one. The
+//                            scheduler is bank-blind, so every guarantee stays
+//                            per request with the hotspot present; the busy
+//                            stretches come from the banks, not a flat table.
+//  12. directed:cancel       a producer withdraws requests: cancelled entries
+//                            are removed unserved, never delivered, never
+//                            dropped, and their slot is freed; a no-match
+//                            withdrawal changes nothing; noncancelled demand
+//                            still completes within the bound.
+//  13. determinism           the same stimulus and seed reproduce the grant
 //                            stream exactly.
 // ============================================================================
 
@@ -120,6 +135,7 @@
 #include <cstdio>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -147,6 +163,22 @@ constexpr uint32_t kMinQuota = 2;
 
 const char* kName[kN] = {"SCALAR", "PREFETCH", "BULK"};
 const char* ClassName(uint32_t c) { return c < static_cast<uint32_t>(kN) ? kName[c] : "?"; }
+
+// The hotspot-bank environment: the payload's low two bits carry the bank, bank
+// 3 is the hotspot and the slow bank (an open row other streams keep hitting),
+// so a grant to it holds the port 4 cycles -- the longest busy stretch this
+// environment produces, still within the declared D_MAX = 4. The scheduler is
+// bank-blind: the class is the identity and the port is one, so every
+// guarantee is per request and must hold with the hotspot present.
+constexpr uint32_t kBankCount = 4;
+constexpr uint32_t kHotBank = 3;
+constexpr uint32_t kBankCycles[kBankCount] = {1, 2, 2, 4};
+uint32_t BankOf(uint32_t payload) { return payload & 3u; }
+
+// Downstream service models. The class table is the flat one the earlier phases
+// use; the bank table is the hotspot environment.
+uint32_t ServiceClass(uint32_t cls, uint32_t) { return kService[cls]; }
+uint32_t ServiceBank(uint32_t, uint32_t payload) { return kBankCycles[BankOf(payload)]; }
 
 constexpr uint64_t CeilDiv(uint64_t a, uint64_t b) { return (a + b - 1) / b; }
 
@@ -178,6 +210,11 @@ struct Stim {
   bool req_valid[kN] = {false, false, false};
   uint8_t req_tag[kN] = {0, 0, 0};
   uint32_t req_data[kN] = {0, 0, 0};
+  // A withdrawal: one pulse removes the oldest queued entry of the class that
+  // carries the tag (no match: a no-op; the entry granted this cycle: served,
+  // not cancelled).
+  bool req_cancel[kN] = {false, false, false};
+  uint8_t cancel_tag[kN] = {0, 0, 0};
   // The directed assumption phase holds the port not-ready by hand; everywhere
   // else the driver's downstream model is the only source of `srv_busy`.
   bool force_busy = false;
@@ -203,6 +240,7 @@ struct Grant {
   uint8_t tag = 0;
   uint32_t data = 0;
   bool escape = false;
+  uint64_t wait = 0;
 };
 
 // The offer stream, recorded so the naive control can be replayed over exactly
@@ -245,6 +283,15 @@ class Harness {
 
   // The policy selector is a phase property, not a per-cycle one.
   void SetPolicy(bool on) { qos_en_ = on; }
+
+  // The downstream service model: false = the flat per-class table, true = the
+  // hotspot-bank table (a grant's bank is its payload's low two bits).
+  void SetBankService(bool on) { bank_service_ = on; }
+
+  // ------------------------------------------------------------ read-back
+  uint64_t cancelled() const { return cancelled_; }
+  const std::vector<uint8_t>& cancelled_tags() const { return cancelled_tags_; }
+  const std::deque<Pending>& queue(int c) const { return q_[c]; }
 
   // ------------------------------------------------------- measured numbers
   uint64_t granted_of(int c) const { return granted_[c]; }
@@ -295,13 +342,21 @@ class Harness {
     dut_->req_data0_i = s_in.req_data[0];
     dut_->req_data1_i = s_in.req_data[1];
     dut_->req_data2_i = s_in.req_data[2];
+    uint8_t cancel_mask = 0;
+    for (int c = 0; c < kN; c++) {
+      if (s_in.req_cancel[c]) cancel_mask = static_cast<uint8_t>(cancel_mask | (1u << c));
+    }
+    dut_->req_cancel_i = cancel_mask;
+    dut_->req_cancel0_i = s_in.cancel_tag[0];
+    dut_->req_cancel1_i = s_in.cancel_tag[1];
+    dut_->req_cancel2_i = s_in.cancel_tag[2];
     dut_->srv_busy_i = busy ? 1 : 0;
     dut_->eval();
 
     Obs o;
     if (!rst) {
       Capture(&o);
-      Check(o, s_in, busy, now);
+      Check(o, busy, now);
       Offer off;
       off.valid_mask = mask;
       for (int c = 0; c < kN; c++) {
@@ -338,6 +393,7 @@ class Harness {
     accepts_ = 0;
     grants_ = 0;
     stalls_ = 0;
+    cancelled_ = 0;
     busy_run_ = 0;
     busy_run_max_ = 0;
     idle_run_ = 0;
@@ -353,6 +409,7 @@ class Harness {
     for (int c = 0; c < kN; c++) waits_[c].clear();
     offers_.clear();
     stream_.clear();
+    cancelled_tags_.clear();
   }
 
   void Capture(Obs* o) {
@@ -388,7 +445,7 @@ class Harness {
   }
 
   // ------------------------------------------------- the pre-edge contract
-  void Check(const Obs& o, const Stim& s, bool busy, uint64_t now) {
+  void Check(const Obs& o, bool busy, uint64_t now) {
     const std::string where = phase_ + ": cycle " + Dec(now);
     const uint64_t pend_total = PendTotal();
 
@@ -407,6 +464,17 @@ class Harness {
                     ", the request with that tag was offered with payload " +
                     Dec(q_[o.srv_class].front().data) +
                     "; a scheduling choice changed a data result");
+        // Byte identity: every byte of the returned word is the byte that was
+        // offered, so the mismatch names the byte and not just the word.
+        for (int b = 0; b < 4; b++) {
+          const uint8_t got = static_cast<uint8_t>(o.srv_data >> (8 * b));
+          const uint8_t want = static_cast<uint8_t>(q_[o.srv_class].front().data >> (8 * b));
+          comparisons_++;
+          Require(got == want, where + " (data)",
+                  "data: byte " + Dec(b) + " of the payload returned for tag " + Dec(o.srv_tag) +
+                      " is " + Dec(got) + ", the offered byte was " + Dec(want) +
+                      "; a scheduling choice changed a data result");
+        }
       }
     }
 
@@ -473,6 +541,49 @@ class Harness {
                 "escape: the port has been idle for " + Dec(idle_run_) +
                     " consecutive cycles with a request that has aged past the trigger pending; "
                     "the age escape did not fire, so the request has no waiting bound");
+      }
+
+      // 4c. Service order, per grant. A normal grant (the granted class is
+      //     under its ceiling) must serve the oldest pending request among the
+      //     eligible classes; an over-quota grant must serve the oldest aged
+      //     request -- ties to the lowest class index, which is how the DUT's
+      //     selection loop breaks them. This is the rule the bound's proof
+      //     assumes, so the driver reconstructs both sets from the same
+      //     observed state (its own queues, its own window tally) and checks
+      //     the grant against them. A grant that is neither under-quota nor
+      //     aged is left to the quota check in Apply, which names it exactly.
+      if (o.srv_go && o.srv_class < static_cast<uint32_t>(kN) && !q_[o.srv_class].empty()) {
+        const Pending& g = q_[o.srv_class].front();
+        const bool normal = win_grants_c_[o.srv_class] < kQuota[o.srv_class];
+        const bool aged_head = (now - g.arrive) >= kAgeLimit;
+        if (normal || aged_head) {
+          const char* set_name = normal ? "eligible" : "aged";
+          bool any_set = false;
+          for (int j = 0; j < kN; j++) {
+            if (q_[j].empty()) continue;
+            const bool in_set = normal ? (win_grants_c_[j] < kQuota[j])
+                                       : ((now - q_[j].front().arrive) >= kAgeLimit);
+            if (!in_set) continue;
+            any_set = true;
+            const uint64_t key_j = q_[j].front().arrive;
+            comparisons_++;
+            Require(g.arrive < key_j ||
+                        (g.arrive == key_j && o.srv_class <= static_cast<uint32_t>(j)),
+                    where + " (order)",
+                    std::string("order: class ") + ClassName(o.srv_class) + " was served (tag " +
+                        Dec(o.srv_tag) + ", arrived at " + Dec(g.arrive) + ") while class " +
+                        ClassName(j) + " had an " + set_name + " request (tag " +
+                        Dec(q_[j].front().tag) + ", arrived at " + Dec(key_j) + ", " +
+                        Dec(g.arrive - key_j) +
+                        " cycle(s) earlier); the grant did not serve the oldest " + set_name +
+                        " request, so service order depends on more than the policy's rule");
+          }
+          comparisons_++;
+          Require(any_set, where + " (order)",
+                  std::string("order: class ") + ClassName(o.srv_class) +
+                      " was served but no pending request was eligible or aged; the grant does "
+                      "not follow from the policy's rule");
+        }
       }
     }
 
@@ -573,8 +684,10 @@ class Harness {
       g.tag = o.srv_tag;
       g.data = o.srv_data;
       g.escape = dut_escaped;
+      g.wait = w.wait;
       stream_.push_back(g);
-      busy_until_ = now + kService[o.srv_class];
+      busy_until_ = now + (bank_service_ ? ServiceBank(o.srv_class, o.srv_data)
+                                         : ServiceClass(o.srv_class, o.srv_data));
 
       if (qos_en_) {
         // A grant charges a class that was already at its ceiling only if the
@@ -627,6 +740,33 @@ class Harness {
       }
     }
 
+    // Cancellation, mirrored. The DUT removes the oldest remaining entry of the
+    // class whose tag matches the withdrawal -- never the entry granted this
+    // cycle, never one admitted this cycle. The driver applies the same rule to
+    // its own queue (after the grant's pop, before the cycle's admissions; the
+    // DUT's scan cannot see either), then requires the DUT's counter to agree,
+    // so an ignored, duplicated or misdirected withdrawal is named, not
+    // absorbed. A cancelled request's consumer ledger is reconciled by the
+    // cancellation phase; the generic occupancy and FIFO checks hold from the
+    // next cycle on.
+    for (int c = 0; c < kN; c++) {
+      if (!s.req_cancel[c]) continue;
+      for (size_t k = 0; k < q_[c].size(); k = k + 1) {
+        if (q_[c][k].tag == s.cancel_tag[c]) {
+          cancelled_tags_.push_back(q_[c][k].tag);
+          std::deque<Pending>::iterator it = q_[c].begin() + static_cast<long>(k);
+          q_[c].erase(it);
+          cancelled_++;
+          break;
+        }
+      }
+    }
+    comparisons_++;
+    Require(dut_->o_cancel_ctr_o == cancelled_, where + " (cancel)",
+            "cancel: the DUT counted " + Dec(dut_->o_cancel_ctr_o) +
+                " withdrawal(s), the driver " + Dec(cancelled_) +
+                "; a cancellation was ignored, removed the wrong request, or was counted twice");
+
     // Admissions and refusals: a full queue refuses and the producer holds.
     for (int c = 0; c < kN; c++) {
       if (s.req_valid[c] && o.req_ready[c]) {
@@ -672,6 +812,7 @@ class Harness {
   // the environment
   std::deque<Pending> q_[kN];
   uint64_t busy_until_ = 0;
+  bool bank_service_ = false;
   uint64_t accepted_[kN] = {0, 0, 0};
   uint64_t granted_[kN] = {0, 0, 0};
   uint64_t refused_ = 0;
@@ -680,6 +821,8 @@ class Harness {
   uint64_t stalls_ = 0;
   uint64_t escape_ctr_seen_ = 0;
   uint64_t idle_ctr_seen_ = 0;
+  uint64_t cancelled_ = 0;
+  std::vector<uint8_t> cancelled_tags_;
   uint32_t busy_run_ = 0;
   uint32_t busy_run_max_ = 0;
   uint64_t idle_run_ = 0;
@@ -713,8 +856,11 @@ struct NaiveResult {
 };
 
 // The selection rule the driver forbids: the throughput classes win, SCALAR
-// waits for a gap. Same queue depth, same service times, same downstream.
-NaiveResult ReplayNaive(const std::vector<Offer>& offers) {
+// waits for a gap. Same queue depth, same downstream service model (the flat
+// class table, or the hotspot-bank table for the banked mix).
+using ServiceFn = uint32_t (*)(uint32_t cls, uint32_t payload);
+
+NaiveResult ReplayNaive(const std::vector<Offer>& offers, ServiceFn service_of) {
   NaiveResult r;
   std::deque<Pending> q[kN];
   uint64_t busy_until = 0;
@@ -744,7 +890,7 @@ NaiveResult ReplayNaive(const std::vector<Offer>& offers) {
     if (wait > r.max_wait[pick]) r.max_wait[pick] = wait;
     r.grants[pick]++;
     r.total_grants++;
-    busy_until = t + kService[pick];
+    busy_until = t + service_of(static_cast<uint32_t>(pick), p.data);
   }
   for (int c = 0; c < kN; c++) r.stuck[c] = q[c].size();
   return r;
@@ -815,6 +961,8 @@ void PhaseGeometry(Harness* h, mosaic::Reporter* rep) {
           "geometry", "a class is not empty after reset");
   Require(d->o_window_index_o == 0 && d->o_window_grants_o == 0 && !d->o_assumption_violated_o,
           "geometry", "the window or assumption state is not clear after reset");
+  Require(d->o_cancel_ctr_o == 0, "geometry",
+          "the withdrawal counter is not clear after reset");
   rep->Check(true,
              "geometry: 3 classes with quotas 4/2/2 summing to a window of " + Dec(kWindow) +
                  " grants, depth " + Dec(kDepth) + ", age trigger " + Dec(kAgeLimit) +
@@ -1362,7 +1510,7 @@ void PhaseSaturation(Harness* h, mosaic::Reporter* rep, uint64_t seed) {
   }
 
   // --- the naive control on the same stimulus.
-  const NaiveResult naive = ReplayNaive(h->offers());
+  const NaiveResult naive = ReplayNaive(h->offers(), ServiceClass);
   bool naive_starved = false;
   for (int c = 0; c < kN; c++) {
     if (naive.stuck[c] > 0 || naive.max_wait[c] > kBound) naive_starved = true;
@@ -1394,10 +1542,459 @@ void PhaseSaturation(Harness* h, mosaic::Reporter* rep, uint64_t seed) {
                  "leaving a class unserved under a naive throughput-first scheme");
 }
 
-// -------------------------------------------------------- 11. determinism
+// ------------------------------------------------ 12. hotspot bank streams
+//
+// A banked downstream: the payload's low two bits carry the bank, bank 3 is the
+// hotspot (80% of the bulk offers) and the slow bank (4-cycle service), so most
+// streaming traffic queues on one bank while the scalar dependent chain and a
+// prefetch strider keep the others warm. The scheduler is bank-blind -- the
+// class is still the identity and the port is still one -- so every guarantee
+// is per request and must hold with the hotspot present: per-request wait
+// bound, oldest-first service order, byte-identical payload, quota ceiling,
+// age escape. The busy stretches now come from the banks (up to 3 consecutive
+// not-ready cycles), which is return backpressure the earlier phases' flat
+// service table did not produce.
+
+void PhaseHotspotBank(Harness* h, mosaic::Reporter* rep, uint64_t seed) {
+  h->Phase("hotspot-banks");
+  h->SetPolicy(true);
+  h->SetBankService(true);
+  h->Reset(4);
+
+  mosaic::Rng rng(seed ^ 0xb0a5ull);
+  bool outstanding = false;
+  uint32_t addr = 0x0040;
+  int link = 0;
+  bool bulk_on = false;
+  bool pref_on = false;
+  uint8_t bulk_tag = 0;
+  uint8_t pref_tag = 0;
+  const int kCycles = 1600;
+  for (int i = 0; i < kCycles; i++) {
+    Stim s;
+    // The scalar dependent chain: each link's result is the next link's
+    // address; the chain advances only when a scalar request is served. Its
+    // payloads spread over the banks through the address hash.
+    if (!outstanding) {
+      s.req_valid[CLS_SCALAR] = true;
+      s.req_tag[CLS_SCALAR] = static_cast<uint8_t>(0x20u + (link % 8));
+      s.req_data[CLS_SCALAR] = LoadValue(addr);
+    }
+    // Bulk streaming: 80% of the offers carry the hotspot bank in their low
+    // bits, 20% one of the others.
+    if (!bulk_on) {
+      const uint32_t bank =
+          rng.Chance(80u) ? kHotBank : static_cast<uint32_t>(rng.Below(kBankCount - 1));
+      s.req_valid[CLS_BULK] = true;
+      s.req_tag[CLS_BULK] = bulk_tag;
+      s.req_data[CLS_BULK] = 0xB0000000u | bank | ((static_cast<uint32_t>(i) & 0x3FFFFFFFu) << 2);
+    }
+    // A prefetch strider over the non-hotspot banks, on for a stretch and off
+    // for one -- long enough off that the port runs out of eligibility and the
+    // age escape has to fire.
+    if (!pref_on && (i / 200) % 2 == 0) {
+      const uint32_t bank = static_cast<uint32_t>(i % static_cast<int>(kBankCount - 1));
+      s.req_valid[CLS_PREFETCH] = true;
+      s.req_tag[CLS_PREFETCH] = pref_tag;
+      s.req_data[CLS_PREFETCH] = 0xC0000000u | bank | ((static_cast<uint32_t>(i) & 0x3FFFFFFFu) << 2);
+    }
+    const Obs o = h->Cycle(s);
+    if (!outstanding && s.req_valid[CLS_SCALAR] && o.req_ready[CLS_SCALAR]) outstanding = true;
+    if (o.srv_go && o.srv_class == static_cast<uint32_t>(CLS_SCALAR)) {
+      outstanding = false;
+      addr = NextAddr(o.srv_data);
+      link++;
+    }
+    if (s.req_valid[CLS_BULK] && o.req_ready[CLS_BULK]) {
+      bulk_on = false;  // re-arm: a new bulk request, next tag, next cycle
+      bulk_tag = static_cast<uint8_t>(bulk_tag + 1);
+    }
+    if (s.req_valid[CLS_PREFETCH] && o.req_ready[CLS_PREFETCH]) {
+      pref_on = false;
+      pref_tag = static_cast<uint8_t>(pref_tag + 1);
+    }
+  }
+
+  // Coverage: the mix reached every class, the chain advanced, and the bulk
+  // stream really was a hotspot.
+  Require(link > 50, "hotspot-banks",
+          "the scalar dependent chain advanced only " + Dec(link) +
+              " link(s) against the hotspot bulk stream; the chain must make progress");
+  for (int c = 0; c < kN; c++) {
+    Require(h->accepted_of(c) > 0, "hotspot-banks",
+            "class " + std::string(ClassName(c)) + " accepted no request in the hotspot mix");
+    Require(h->granted_of(c) > 20, "hotspot-banks",
+            "starvation: class " + std::string(ClassName(c)) + " was served only " +
+                Dec(h->granted_of(c)) + " time(s) in the hotspot mix; every class must make "
+                "progress");
+    for (const WaitRec& w : h->waits(c)) {
+      Require(w.wait <= kBound, "hotspot-banks",
+              "bound: class " + std::string(ClassName(c)) + " request tag " + Dec(w.tag) +
+                  " waited " + Dec(w.wait) + " cycles, above the declared bound " + Dec(kBound));
+    }
+  }
+  uint64_t bulk_grants = 0;
+  uint64_t bulk_hot = 0;
+  uint64_t bank_n[kBankCount] = {0, 0, 0, 0};
+  uint64_t bank_max[kBankCount] = {0, 0, 0, 0};
+  for (const Grant& g : h->stream()) {
+    const uint32_t b = BankOf(g.data);
+    bank_n[b]++;
+    if (g.wait > bank_max[b]) bank_max[b] = g.wait;
+    if (g.cls == static_cast<uint32_t>(CLS_BULK)) {
+      bulk_grants++;
+      if (b == kHotBank) bulk_hot++;
+    }
+  }
+  Require(bulk_hot * 2 > bulk_grants, "hotspot-banks",
+          "coverage: only " + Dec(bulk_hot) + " of " + Dec(bulk_grants) +
+              " bulk grant(s) hit the hotspot bank; this stream is not a hotspot");
+  Require(h->escapes() > 0, "hotspot-banks",
+          "escape: the age escape never fired in the hotspot mix, although the prefetch's off "
+          "stretch and the bulk ceiling leave the port without an eligible class");
+  Require(h->windows_closed() >= 4, "hotspot-banks",
+          "only " + Dec(h->windows_closed()) + " window(s) closed in the hotspot mix");
+  Require(!h->dut()->o_assumption_violated_o, "hotspot-banks",
+          "assumption: the hotspot mix violated the downstream bound");
+  Require(h->busy_run_max() <= kDMax, "hotspot-banks",
+          "assumption: the driver measured a not-ready run of " + Dec(h->busy_run_max()) +
+              " cycles with work pending, past the declared maximum " + Dec(kDMax));
+
+  for (uint32_t b = 0; b < kBankCount; b++) {
+    std::printf("  [bank]  %u n=%llu max-wait=%llu\n", b,
+                static_cast<unsigned long long>(bank_n[b]),
+                static_cast<unsigned long long>(bank_max[b]));
+  }
+
+  // The naive control over the same banked service model: bulk-first still
+  // starves a class, so this stimulus reaches the card's fail mode too.
+  const NaiveResult naive = ReplayNaive(h->offers(), ServiceBank);
+  bool naive_starved = false;
+  for (int c = 0; c < kN; c++) {
+    if (naive.stuck[c] > 0 || naive.max_wait[c] > kBound) naive_starved = true;
+  }
+  Require(naive_starved, "hotspot-banks",
+          "the hotspot stimulus starved no class under a naive throughput-first scheme, so the "
+          "case does not reach the card's fail mode");
+  ReportNaive(naive, h);
+
+  std::printf("  [hot]   cycles=%d grants=%llu bulk-hot=%llu/%llu chain-links=%llu escapes=%llu "
+              "windows=%llu\n",
+              kCycles, static_cast<unsigned long long>(h->grants()),
+              static_cast<unsigned long long>(bulk_hot),
+              static_cast<unsigned long long>(bulk_grants),
+              static_cast<unsigned long long>(link),
+              static_cast<unsigned long long>(h->escapes()),
+              static_cast<unsigned long long>(h->windows_closed()));
+  for (int c = 0; c < kN; c++) PrintLatency(ClassName(c), h->waits(c));
+
+  h->SetBankService(false);
+  rep->Check(true,
+             "hotspot-banks: an " + Dec(bulk_hot) + "/" + Dec(bulk_grants) +
+                 " bulk hotspot on the slow bank (payload bank bits) against a scalar dependent "
+                 "chain (" + Dec(link) + " links) and a prefetch strider: every measured wait "
+                 "within the declared bound " + Dec(kBound) + ", service order oldest-first, the "
+                 "age escape taken " + Dec(h->escapes()) + " time(s), not-ready runs within " +
+                 Dec(kDMax) + " cycle(s), and the same banked stimulus starving a class under a "
+                 "naive throughput-first scheme");
+}
+
+// ------------------------------------------------------ 13. cancellation
+//
+// A producer withdraws a request it no longer wants served: a flushed load, a
+// prefetch overtaken by demand. The contract checked here: a withdrawal removes
+// exactly the oldest queued entry carrying its tag; the entry granted the same
+// cycle is served, not cancelled; a withdrawal with no matching tag changes
+// nothing; a cancelled request is never delivered, never a grant, never a drop,
+// and its queue slot is freed immediately; the age and promotion machinery does
+// not resurrect it; and every noncancelled demand still completes within the
+// declared bound. The per-cycle counter equality in Apply carries the mutant:
+// an ignored or misdirected withdrawal is named the cycle it happens.
+
+void PhaseCancellation(Harness* h, mosaic::Reporter* rep) {
+  // ---- stage A: directed withdrawals on known queue contents.
+  h->Phase("directed:cancel");
+  h->SetPolicy(true);
+  h->SetBankService(false);
+  h->Reset(4);
+
+  std::map<uint32_t, std::vector<uint8_t>> offered_order;  // class -> tags, offer order
+  std::map<uint8_t, uint32_t> offered_data;                // tag -> payload (unique in stage A)
+  auto offer_until_accepted = [&](uint32_t cls, uint8_t tag, uint32_t data) {
+    for (int guard = 0; guard < 100; guard++) {
+      Stim s;
+      s.req_valid[cls] = true;
+      s.req_tag[cls] = tag;
+      s.req_data[cls] = data;
+      const Obs o = h->Cycle(s);
+      if (o.req_ready[cls]) {
+        offered_order[cls].push_back(tag);
+        offered_data[tag] = data;
+        return;
+      }
+    }
+    Fail("directed:cancel",
+         "a queue never admitted an offered request; backpressure never released");
+  };
+  auto withdraw = [&](uint32_t cls, uint8_t tag) {
+    Stim s;
+    s.req_cancel[cls] = true;
+    s.cancel_tag[cls] = tag;
+    h->Cycle(s);
+  };
+
+  const uint8_t scalar_tags[4] = {0x81, 0x82, 0x83, 0x84};
+  const uint8_t bulk_tags[4] = {0x91, 0x92, 0x93, 0x94};
+  bool attempted_scalar = false;
+  bool attempted_bulk = false;
+  for (int i = 0; i < 4; i++) {
+    offer_until_accepted(CLS_SCALAR, scalar_tags[i], 0xCA000001u + static_cast<uint32_t>(i));
+    if (i == 1) {  // 0x82: withdraw while it is certainly still queued
+      withdraw(CLS_SCALAR, scalar_tags[i]);
+      attempted_scalar = true;
+    }
+  }
+  for (int i = 0; i < 4; i++) {
+    offer_until_accepted(CLS_BULK, bulk_tags[i], 0xCB000001u + static_cast<uint32_t>(i));
+    if (i == 1) {  // 0x92: same, mid-queue or head by now
+      withdraw(CLS_BULK, bulk_tags[i]);
+      attempted_bulk = true;
+    }
+  }
+  Require(attempted_scalar && attempted_bulk, "directed:cancel",
+          "a mid-queue withdrawal was never issued for a queued entry");
+  Require(h->cancelled() <= 2, "directed:cancel",
+          Dec(h->cancelled()) + " withdrawal(s) landed from two issued; more than one entry was "
+          "removed per withdrawal");
+
+  // A withdrawal with a tag nobody queued is a no-op: nothing removed, nothing
+  // counted (the DUT/driver counter equality is checked every cycle).
+  {
+    Stim s;
+    s.req_cancel[CLS_BULK] = true;
+    s.cancel_tag[CLS_BULK] = 0x77;
+    h->Cycle(s);
+  }
+  Require(h->cancelled() <= 2, "directed:cancel",
+          "a withdrawal with no matching tag was counted");
+
+  // Reach a known point: nothing scalar or bulk queued.
+  uint64_t guard = 20000;
+  while (!h->queue(CLS_SCALAR).empty() || !h->queue(CLS_BULK).empty()) {
+    Require(guard-- > 0, "directed:cancel", "the queues did not drain before the full-queue fill");
+    h->Cycle(Stim());
+  }
+
+  // Queue-full x cancellation: fill BULK to depth with the port held busy (no
+  // grant can drain it meanwhile), withdraw the head under the same held port
+  // -- the withdrawal must land -- and then the next offer must be admitted:
+  // the cancelled request's slot is freed, not leaked. Four held-busy cycles
+  // plus the withdrawal reach exactly the declared D_MAX not-ready run and no
+  // further.
+  for (int i = 0; i < 4; i++) {
+    Stim s;
+    s.req_valid[CLS_BULK] = true;
+    s.req_tag[CLS_BULK] = static_cast<uint8_t>(0xA0u + i);
+    s.req_data[CLS_BULK] = 0xCC000000u + static_cast<uint32_t>(i);
+    s.force_busy = true;
+    const Obs o = h->Cycle(s);
+    Require(o.req_ready[CLS_BULK], h->Where(),
+            "cancel: a BULK queue with room refused a filler while the port was held busy");
+    offered_order[CLS_BULK].push_back(static_cast<uint8_t>(0xA0u + i));
+    offered_data[static_cast<uint8_t>(0xA0u + i)] = 0xCC000000u + static_cast<uint32_t>(i);
+  }
+  Require(h->queue(CLS_BULK).size() == static_cast<size_t>(kDepth), "directed:cancel",
+          "the BULK queue holds " + Dec(h->queue(CLS_BULK).size()) + " entries, not the depth " +
+              Dec(kDepth));
+  {
+    // The port is held busy for the withdrawal cycle too: no grant can race
+    // it, so the withdrawal must land. The held-busy run reaches exactly the
+    // declared D_MAX here and no further.
+    Stim s;
+    s.req_cancel[CLS_BULK] = true;
+    s.cancel_tag[CLS_BULK] = h->queue(CLS_BULK).front().tag;
+    s.force_busy = true;
+    h->Cycle(s);
+  }
+  Require(h->cancelled() >= 1, "directed:cancel",
+          "a withdrawal of the head of a full queue, issued while no grant could race it, "
+          "removed nothing");
+  {
+    Stim s;
+    s.req_valid[CLS_BULK] = true;
+    s.req_tag[CLS_BULK] = 0xAF;
+    s.req_data[CLS_BULK] = 0xCC0000FFu;
+    const Obs o = h->Cycle(s);
+    Require(o.req_ready[CLS_BULK], h->Where(),
+            "cancel: after withdrawing the head of a full queue the next offer was still "
+            "refused; the cancelled request's slot was not freed");
+    offered_order[CLS_BULK].push_back(0xAF);
+    offered_data[0xAF] = 0xCC0000FFu;
+  }
+
+  // Drain with nothing offered: every noncancelled demand completes.
+  guard = 20000;
+  while (h->pend_total() > 0) {
+    Require(guard-- > 0, "directed:cancel", "the queues did not drain after the withdrawals");
+    h->Cycle(Stim());
+  }
+
+  // The ledger: delivered and cancelled partition the accepted set; a cancelled
+  // tag is never delivered; every delivered payload is the offered one; and
+  // within a class the delivered order is the offer order minus the cancelled
+  // entries, so a cancellation reorders nothing.
+  uint64_t accepted_total = 0;
+  uint64_t granted_total = 0;
+  for (int c = 0; c < kN; c++) {
+    accepted_total += h->accepted_of(c);
+    granted_total += h->granted_of(c);
+  }
+  Require(h->cancelled() > 0, "directed:cancel", "no withdrawal ever landed");
+  Require(accepted_total == granted_total + h->cancelled(), "directed:cancel",
+          Dec(accepted_total) + " accepted request(s) account as " + Dec(granted_total) +
+              " delivered + " + Dec(h->cancelled()) +
+              " cancelled; a request was delivered and cancelled, or lost");
+  const std::set<uint8_t> cancelled_set(h->cancelled_tags().begin(), h->cancelled_tags().end());
+  std::map<uint32_t, std::vector<uint8_t>> delivered_order;
+  for (const Grant& g : h->stream()) {
+    delivered_order[g.cls].push_back(g.tag);
+    Require(offered_data.count(g.tag) == 1 && offered_data[g.tag] == g.data, "directed:cancel",
+            "data: tag " + Dec(g.tag) + " was delivered with payload " + Dec(g.data) +
+                ", not the offered payload; a withdrawal changed a data result");
+    Require(cancelled_set.count(g.tag) == 0, "directed:cancel",
+            "cancel: tag " + Dec(g.tag) + " was withdrawn and later delivered anyway");
+  }
+  size_t delivered_total = 0;
+  for (int c = 0; c < kN; c++) {
+    std::vector<uint8_t> expected;
+    for (uint8_t t : offered_order[c]) {
+      if (cancelled_set.count(t) == 0) expected.push_back(t);
+    }
+    Require(delivered_order[c] == expected, "directed:cancel",
+            "order: class " + std::string(ClassName(c)) + " delivered its requests in an order "
+            "that is not the offer order minus the withdrawn ones; a withdrawal reordered the "
+            "class queue");
+    delivered_total += delivered_order[c].size();
+    for (const WaitRec& w : h->waits(c)) {
+      Require(w.wait <= kBound, "directed:cancel",
+              "bound: class " + std::string(ClassName(c)) + " request tag " + Dec(w.tag) +
+                  " waited " + Dec(w.wait) + " cycles, above the declared bound " + Dec(kBound));
+    }
+  }
+  Require(delivered_total == granted_total, "directed:cancel",
+          "the driver's ledger delivered " + Dec(delivered_total) + " request(s), the DUT's "
+          "grant counter says " + Dec(granted_total));
+  std::printf("  [cancel] accepted=%llu delivered=%llu cancelled=%llu\n",
+              static_cast<unsigned long long>(accepted_total),
+              static_cast<unsigned long long>(granted_total),
+              static_cast<unsigned long long>(h->cancelled()));
+
+  // ---- stage B: withdraw an *aged* request -- the age and promotion machinery
+  // must not resurrect or serve it. The head of a continuously offered BULK
+  // queue ages in place once the ceiling closes the window (the directed age
+  // phase's mechanism); on the cycle its age crosses the trigger the port is
+  // held busy, so the escape cannot race the withdrawal.
+  h->Phase("cancel:aged");
+  h->Reset(4);
+  bool aged_cancel_done = false;
+  uint8_t aged_tag = 0;
+  bool offering = false;
+  uint8_t tag = 0xB0;
+  for (int i = 0; i < 200 && !aged_cancel_done; i++) {
+    const uint64_t pre = h->cycles();
+    Stim s;
+    bool crossing = false;
+    if (!h->queue(CLS_BULK).empty()) {
+      const Pending& front = h->queue(CLS_BULK).front();
+      crossing = (pre - front.arrive) == kAgeLimit;
+      if (crossing) {
+        s.force_busy = true;
+        s.req_cancel[CLS_BULK] = true;
+        s.cancel_tag[CLS_BULK] = front.tag;
+      }
+    }
+    if (!crossing) {
+      if (!offering) {
+        offering = true;
+        tag = static_cast<uint8_t>(tag + 1);
+      }
+      s.req_valid[CLS_BULK] = true;
+      s.req_tag[CLS_BULK] = tag;
+      s.req_data[CLS_BULK] = 0xCD000000u | tag;
+    }
+    const Obs o = h->Cycle(s);
+    if (crossing) {
+      aged_cancel_done = true;
+      aged_tag = s.cancel_tag[CLS_BULK];
+    } else if (s.req_valid[CLS_BULK] && o.req_ready[CLS_BULK]) {
+      offering = false;
+    }
+  }
+  Require(aged_cancel_done, "cancel:aged",
+          "no BULK request aged past the trigger while queued in 200 cycles; the withdrawal of "
+          "an aged request was never exercised");
+  // Keep the mix alive briefly, so a resurrected request would have every
+  // opportunity to be served, then drain.
+  for (int i = 0; i < 40; i++) {
+    Stim s;
+    if (!offering) {
+      offering = true;
+      tag = static_cast<uint8_t>(tag + 1);
+    }
+    s.req_valid[CLS_BULK] = true;
+    s.req_tag[CLS_BULK] = tag;
+    s.req_data[CLS_BULK] = 0xCD000000u | tag;
+    const Obs o = h->Cycle(s);
+    if (o.req_ready[CLS_BULK]) offering = false;
+  }
+  guard = 20000;
+  while (h->pend_total() > 0) {
+    Require(guard-- > 0, "cancel:aged", "the queue did not drain");
+    h->Cycle(Stim());
+  }
+  bool aged_in_cancelled = false;
+  bool aged_delivered = false;
+  for (uint8_t t : h->cancelled_tags()) {
+    if (t == aged_tag) aged_in_cancelled = true;
+  }
+  for (const Grant& g : h->stream()) {
+    if (g.tag == aged_tag) aged_delivered = true;
+  }
+  Require(aged_in_cancelled && !aged_delivered, "cancel:aged",
+          std::string("cancel: the request withdrawn at the age trigger (tag ") + Dec(aged_tag) +
+              ") was " +
+              (aged_delivered ? "delivered anyway" : "never recorded as withdrawn") +
+              "; the withdrawal of an aged request did not hold");
+  uint64_t aged_accepted = 0;
+  uint64_t aged_granted = 0;
+  for (int c = 0; c < kN; c++) {
+    aged_accepted += h->accepted_of(c);
+    aged_granted += h->granted_of(c);
+    for (const WaitRec& w : h->waits(c)) {
+      Require(w.wait <= kBound, "cancel:aged",
+              "bound: class " + std::string(ClassName(c)) + " request tag " + Dec(w.tag) +
+                  " waited " + Dec(w.wait) + " cycles, above the declared bound " + Dec(kBound));
+    }
+  }
+  Require(aged_accepted == aged_granted + h->cancelled(), "cancel:aged",
+          Dec(aged_accepted) + " accepted request(s) account as " + Dec(aged_granted) +
+              " delivered + " + Dec(h->cancelled()) + " cancelled; a request was delivered and "
+              "cancelled, or lost");
+  std::printf("  [cancel] aged-withdrawal tag=%u delivered=no escapes=%llu\n",
+              static_cast<uint32_t>(aged_tag),
+              static_cast<unsigned long long>(h->escapes()));
+  rep->Check(true,
+             "cancellation: an aged head withdrawn exactly at the trigger and never served; "
+             "mid-queue and full-queue withdrawals free their slot, a no-match withdrawal is a "
+             "no-op, and delivered/cancelled partition the accepted set with every noncancelled "
+             "wait within the bound " + Dec(kBound));
+}
+
+// -------------------------------------------------------- 14. determinism
 
 void PhaseDeterminism(Harness* h, mosaic::Reporter* rep, uint64_t seed) {
   h->SetPolicy(true);
+  h->SetBankService(false);
   h->Phase("determinism");
   h->Reset(4);
   const uint64_t start_a = h->cycles();
@@ -1461,6 +2058,8 @@ int main(int argc, char** argv) {
     PhaseDataIdentity(&harness, &reporter);
 
     PhaseSaturation(&harness, &reporter, options.seed);
+    PhaseHotspotBank(&harness, &reporter, options.seed);
+    PhaseCancellation(&harness, &reporter);
     PhaseDeterminism(&harness, &reporter, options.seed);
 
     detail = "QoS memory arbitration holds: " + Dec(harness.comparisons()) +

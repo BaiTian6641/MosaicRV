@@ -260,3 +260,33 @@ asks not to invent. The reuse is the model, and it is stated above.
   starvation of the scalar chain observable in the same DUT.
 * The idle the hard ceiling causes (see *The cost of a hard ceiling*) is
   measured but not optimised away.
+
+## Finite competing flows and cancellation extension
+
+Parent clean p0 and p1 registered-case runs PASS. Shipping and all five
+controls were independently rebuilt from empty directories. Shipping reports
+**174570 per-cycle checks over 8620 cycles**; each control has a different
+binary, its actual `-D` build command, exit **1**, and a named first failure.
+The added cancellation-loss control fails at the directed head withdrawal.
+Exact hashes, commands, results and runtime log:
+`results/controls/qos_finite_flow/summary.json`.
+
+Cancellation removes the oldest queued matching tag in a class, excludes an
+entry already granted that cycle, preserves remaining order, and frees the
+slot for admission. A nonexistent tag changes nothing. Directed full-queue
+and age-crossing withdrawals partition **13 accepted =11 delivered +2
+cancelled** requests; an aged withdrawn tag is never delivered.
+
+The finite hotspot service environment observes **292 scalar chain links,
+106 prefetch grants, 188 bulk grants**, with **151/188** bulk requests to the
+hot bank and **40 age escapes**. Measured maximum waits are **31/39/39**
+cycles by class, below the frozen **212-cycle per-request bound**. Exact
+payload bytes, service order and noncancelled completion are checked rather
+than inferred from average latency.
+
+The banked service environment is a test environment, not a bank-aware RTL
+fabric. The RTL still has one request port and no response-routing channel;
+Core demand/vector/prefetch classification and the real bank/transaction/PTW
+service contract remain integration work. This extension does **not** close
+V-063 or claim Core performance, coherence or bank topology.
+
