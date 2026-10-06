@@ -28,11 +28,9 @@
   "I-007",
   "I-009",
   "V-008",
-  "I-026",
   "I-013",
   "V-011",
   "V-009",
-  "I-023",
   "I-034",
   "V-012",
   "I-035",
@@ -62,7 +60,6 @@
   "V-020",
   "V-043",
   "I-043",
-  "I-050",
   "I-051",
   "I-047",
   "I-052",
@@ -71,22 +68,54 @@
   "I-054",
   "I-056",
   "I-057",
-  "I-055",
   "I-058",
   "I-060",
   "I-059",
   "I-061",
   "I-062",
   "I-063",
-  "I-084",
   "I-064",
   "V-061",
   "V-062",
-  "V-064",
   "I-076",
+  "I-050",
+  "I-055",
+  "I-026",
+  "I-087",
   "I-080"
  ],
  "evidence": {
+  "V-074": {
+   "cases": [
+    "programs.selfcheck_corpus"
+   ],
+   "commands": [
+    "python3 tools/host_oracle.py --record --programs",
+    "make -C tests/programs/prog/generated all",
+    "make -C tests/programs/prog/generated audit",
+    "python3 tools/host_oracle.py --all --programs",
+    "python3 tools/run_unit.py --profile p0 --case programs.selfcheck_corpus"
+   ],
+   "verdict": "FULL CORPUS VERIFIED -- V-025/V-036 PREREQUISITE ACCEPTANCE OPEN, V-074 NOT DELIVERED",
+   "notes": "Parent sanctioned record emits all12 workload algorithms times3 frozen inputs. Strict unsuppressed RX/RW-only LP64 links and36-ELF/25380-instruction ISA audits pass; independent Python double derivations/oracle/goldens agree. Actual OOO Core PASS36/36 with exact four-word signatures/work counts/full result bytes/64-byte guards/TOHOST1. Guards now physically straddle workload BSS rather than both following it. Six actual consumer controls catch missing/foreign/stale ELFs and executed multiply-to-add, doubled-work and passcode3 binary faults in temporary build artifacts; canonical sources/inputs/goldens unmodified. Registry and programs-v1 suite remain honest about unaccepted scalar/manifest prerequisite packages; no full ISA or competitive-performance claim.",
+   "report": "results/reports/project-management-architecture.md",
+   "evidence": "results/controls/programs_v1/acceptance.json",
+   "controls": "results/controls/programs_v1/summary.json"
+  },
+  "I-087": {
+   "cases": [],
+   "commands": [
+    "python3 tools/gen_manifest.py --profile p0",
+    "python3 tools/gen_manifest.py --profile p1",
+    "python3 tools/gen_manifest.py --profile p2",
+    "python3 tools/gen_manifest.py --profile p3",
+    "python3 results/controls/lockstep_contract/inputs/negative_contract.py"
+   ],
+   "verdict": "PASS -- optional safety definition and fail-closed declaration contract",
+   "notes": "All current profiles explicitly none;15 actual state/observation classes include stored GPR/PRF/FPR/VRF and logical-age counter/time effects, including instantiated but unadvertised FP/vector resources. Shared-domain protections versus residual common-mode risks, debug/reset/reconfiguration/fault actions and future cohort/coherence obligations are explicit. Parent38 malformed-declaration controls reject missing classes, unsupported mode/correction/voting/certification, bad delay/alignment/protection/policies. Generator also refuses a fully consistent DCLS request rather than emitting an ordinary core, with no files written. Safety definition/schema are buildidentity inputs. I-088..I-091/V-081..V-084 and all actual replica/fault/physical acceptance remain unimplemented/unaccepted, not inherited.",
+   "report": "results/reports/project-management-architecture.md",
+   "controls": "results/controls/lockstep_contract/summary.json"
+  },
   "I-001": {
    "cases": [],
    "commands": [
@@ -408,14 +437,20 @@
   },
   "I-026": {
    "cases": [
-    "wb.same_bank_many_producers"
+    "wb.same_bank_many_producers",
+    "wb.source_arity_3_to_6"
    ],
    "commands": [
-    "python3 tools/run_unit.py --profile p0 --case wb.same_bank_many_producers"
+    "python3 tools/run_unit.py --profile p0 --case wb.same_bank_many_producers",
+    "python3 tools/run_unit.py --profile p0 --case wb.source_arity_3_to_6"
    ],
-   "verdict": "PASS",
+   "verdict": "PASS -- generic completion arities and durable-value wakeup restored",
    "notes": "Case PASS from a clean build: 956 per-cycle comparisons over 522 cycles, 11 phases, 194 completions, 23 same-bank collisions, a full 0..127 generation sweep including the 127->0 wrap, all four banks covered, and a phase in which a consumer reads the woken (tag, generation) out of the elaborated register file on the cycle after its wakeup -- the value-visibility claim observed rather than argued. Both models the case uses are documented rules, not the modules: rename's write rule and the ROB's identity-liveness rule are C++ models (the case compiles neither mosaic_rename.sv nor mosaic_rob.sv), and the durable value is read back through the PRF's own read ports. Eight mutants, each ifdef-asserted present exactly once, each rebuilt from a wiped build directory with a binary hash differing from the shipping one, each exiting 1 with a distinct named first failure and cycle: EARLY_WAKE (stale-result cycle 21, a PRF write for a stale result), SAMEBANK_DROP (cycle 75, offered != published), STALE_WRITES, DUP_WRITES, ROB_STALE_WRITES, WAKE_NO_WRITE, RT_TAG_ONLY, WR_CTR_PUB. No mutant passes identically. Independently re-verified here: the base passes with the reported numbers, and SAMEBANK_DROP exits 1 at cycle 75 with the reported first failure. One limitation recorded rather than smoothed over: the ready table keys on the numeric generation and has no reallocation input, so a generation number recycled onto the same tag while its entry is still live answers 'written' until the new producer writes. That is correct under the table's literal contract and is a cross-module width property (7-bit rename generation against the number of allocations a tag can live through), not something this module's ports can fix; it is in the RTL header and the report. NOT verified: p0 and seed 1 only; rob_cmp_bad_uop never driven; store-heavy mixes not stressed; dispatch's actual use of the ready table and the retire consumer of the stash are other packages.",
-   "report": "results/reports/I-026-wb.md"
+   "report": "results/reports/I-026-wb.md",
+   "latest_block_report": "results/reports/I-026-source-arity-blocked.md",
+   "latest_acceptance": "Parent own matrix PASS2006 comparisons across3/4/5/6 completion sources; default WB PASS481 cycle comparisons/525cycles with195published,189durable writes/wakeups. Seven real distinct-D/binary/exit1/first-semantic controls cover holding, stale/duplicate/dead identities, wake without durable value, generation lookup and write accounting. The old EARLY_WAKE control was an unauthorized-write alias, not early value visibility, and is removed. Actual generated logical-p2 scalar/vector FP Core consumers PASS at cluster counts1/2/3/4. This closes I-026 resource/visibility scope, not frozen I-023/V-064, full RVA or all product gates.",
+   "latest_controls": "results/controls/writeback_boundaries/summary.json",
+   "topology_evidence": "results/controls/core_cluster_topology/summary.json"
   },
   "I-013": {
    "cases": [
@@ -833,11 +868,15 @@
     "python3 tools/run_unit.py --profile p0 --case fp.engine_arbitration",
     "python3 tools/run_fp_controls.py --profile axis_p0_fp2_alu2 --case fp.engine_arbitration"
    ],
-   "verdict": "PASS",
+   "verdict": "PASS -- precise scalar FP state acceptance restored after user-authorized retries",
    "notes": "FP rename/state and precise fflags commit, delivered on the third attempt. Case PASS from a clean build: 106 checks over 7 phases (verified here), and the external ACT4 suite stays 127/127 with it (verified here too). THE STATE DESIGN: rather than a second register file, the existing PRF's NAMESPACE was widened -- a parallel FP map family over the same 96-tag space, free list, generation table and undo journal, with 'an f-register never written' encoded as the x0 initial mapping (tag 0, gen 0) so it folds to ready-zero through dispatch's existing rule without pre-committing 32 extra tags, which would have violated the configuration checker's entry-count rule. THE FLAG RULE, which is the card's heart: the FP unit produces {NV,DZ,OF,UF,NX} with its speculative completion and never writes fcsr; the core records them against the ROB slot, clears the record at allocation and clears ALL records on rob_flush_pulse, and merges a slot's flags at retire only if the slot retires with the generation its record was written for. A squashed FP operation therefore contributes nothing, and the merge is ordered against a same-cycle csrw fcsr by ORing only lanes younger than that write. THE WRONG-PATH PHASE IS NON-VACUOUS, and building it produced a finding: the branch construction is IMPOSSIBLE in this machine, because dispatch's branch-in-flight barrier stops allocation for everything younger than an unresolved branch -- a mispredicted branch can only discard fetched-but-unallocated work (measured: the first stimulus had fp_issue=2, fp_flags=0). The phase is therefore built on a synchronous trap: an older divide delay, an older misaligned load that faults on its address, a younger fmul.s that completes with OF|NX, and a younger fdiv.s still in flight when the trap is taken -- and the shipping machine shows fp_issue=4, fp_commit=3, fp_flags=1, traps=1, wb_stale=0, fflags=0 and the destination register unwritten, which is the card's rule proven rather than asserted. The anti-vacuity check was kept and one more added (fp_issue >= fp_commit+1). FIVE controls, each rebuilt from a deleted build directory with its -D in the build command, a binary hash differing from the shipping one, and exit 1 with a named first failure: FFLAGS_EARLY (the card's fail mode -- architectural flags written when the FPU signals done), FP_SQUASH_WRITES (a squashed FP operation writing its destination), FP_NO_UNBOX, FP_NO_BOX (result NaN-boxing, added as a fifth) and FS_NO_DIRTY. Twelve cases were re-run green, including ACT4 (127/127), the corpus sweep, the privilege matrix and the translation cases. TWO REAL DEFECTS were found by the attempts and fixed: the frm CSR write took the operand's bits [7:5] (its place inside fcsr) instead of [2:0], so csrw frm silently did nothing -- a wrong rounding mode in the last bit of every result; and fp_s2_is_fp_c was never set for OP-FP, so dispatch resolved the second FP source through the INTEGER map and fadd.s f3,f1,f2 computed f1+x2. A third finding belongs to the CSR ledger rather than to FP: its stimulus used ld/sd displacements of 8*index, which overflow the signed 12-bit immediate past index 255, so the fflags example loaded from unwritten RAM and the hpmcounter rules had been passing vacuously -- fixed with two 256-entry windows and a permanent assembler displacement guard. NOT covered: fsqrt and the fmadd family are absent (I-049 declared them); frm is not renamed, so a dynamically-rounded operation younger than a pending frm write may use the old mode (the case makes its own frm ordering deterministic by indexing operands with the value the CSR read back); RMM is not driven because the host has no such mode; and NO EXTERNAL SUITE COVERS FP -- the p1 ACT4 configuration excludes F/D, so its 127 ELFs execute no FP instruction. Covering FP externally needs an F/D-enabled ACT4 configuration with a reference that executes F/D, or a dedicated FP conformance suite.",
    "execution_count_scope": "Generated FP count instantiates independent engines with per-engine ownership/destination/format, fair held-result arbitration and flush cancellation. Counts1/2/3/4 and actual core FP consumers PASS; count2 disable-extra-engine and wrong-identity controls differ/exit1/named. Full F/D, dynamic-frm ordering and external FP matrix remain open.",
    "execution_count_report": "results/reports/S-3-real-execution-counts.md",
-   "report": "results/reports/I-050-fp-state.md"
+   "report": "results/reports/I-050-fp-state.md",
+   "latest_acceptance": "Parent fp.precise_flags_and_boxing PASS223 behavioral checks/8phases under p0,p1,p2,p3, including defined preseeds, rejected FS-Off MMIO read with zero accepted device requests, destination preservation, precise arithmetic retry, fcsr/FS and FMA/sqrt. Registered default fp.engine_arbitration p0 PASS. Five state controls and three genuine FP2 engine cancellation/identity controls differ, carry recorded -D, exit1 and name their actual defect. This closes I-050, not V-050/V-051, I-093, full F/D numerical/ACT or RVA23 release acceptance.",
+   "latest_controls": "results/controls/precise_fp_integration/scalar_fp_state.json",
+   "latest_engine_controls": "results/controls/precise_fp_integration/scalar_fp_engines.json",
+   "latest_block_report": "results/reports/I-050-scalar-core-blocked.md"
   },
   "I-051": {
    "cases": [
@@ -953,9 +992,13 @@
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case rvv.fp_flags_reduction"
    ],
-   "verdict": "PASS",
+   "verdict": "PASS -- vector FP packet and precise flag acceptance restored",
+   "latest_acceptance": "Parent p0/p2 full15-family leaf PASS17554checks/98960cycles, all11 distinct -D/exit1/named controls; p2 Core six phases/173 behavioral checks and3 distinct controls; shared-VRF pool including FMA/widening/scalar/sqrt/merge/cancellation consumers PASS. Narrow-source sNaN promotion NV is retained per element, traced and merged at macro retirement. Component I-055 acceptance does not close whole V, V-050..V-060, I-082/I-093 or RVA23.",
+   "blocked_report": "results/reports/I-055-vector-fp-blocked.md",
    "notes": "Vector floating point with per-element exception flags. Case PASS from a clean build: 13828 checks over 10 families and 25 cells in 80930 cycles (verified here; lint 57 sources clean). IMPLEMENTED: element-wise add/sub/reversed-sub/mul/div/reversed-div in both register and scalar form at SEW 32 and 64, min/max, the sign-injection group, the six comparisons with a mask destination, the element-wise conversions, the widening and narrowing conversions (including the rtz forms), the ordered and unordered reductions, the min/max reductions and the widening ordered/unordered reductions. ABSENT WITH REASONS AND NO CAPABILITY BIT: vfsqrt (the scalar square root is absent per I-049), the whole fused multiply-accumulate family (the scalar fmadd is absent per I-049), vfncvt with round-to-odd (not one of the shared FPU's five modes), the merge and move forms, the widening arithmetic, and half precision (the F/D datapath has no half format, so SEW=16 is refused). THE FLAG RULE AS IMPLEMENTED: an element contributes its {NV,DZ,OF,UF,NX} to the macro's pending flags if and only if it is active (vstart <= i < vl and its mask bit set) and the operation raises flags; contributions fold in ascending element order and are published on a per-element trace; the pending flags become architectural only at retire, a flush before that discards them, and a squashed macro contributes nothing. An inactive element performs no source access and no FPU operation at all, which the case checks by requiring the FPU issue count to equal the active-element count. THE DETERMINISM TABLE is the package's most reusable product and it is implemented as a table rather than a tolerance: results are compared with == (never an epsilon) for the element-wise arithmetic, min/max, sign injection, all comparisons, all element-wise conversions, the min/max reductions and the ORDERED reductions; and only the unordered reductions are compared by membership in an enumerated permitted set that covers every binary-tree shape over the active elements at both permitted internal precisions plus the specification's signed-zero allowance. The ordered case is caught by construction: the chosen operands (1.0, 2^24, 1.0, -2^24) make the left fold 0 and a reassociated fold 1, and the case asserts that the two differ AND that the DUT is not the reassociated value -- so a machine that reassociates an ordered reduction fails rather than passing within an epsilon. Four mutants each exit 1 with a name: INACTIVE_FLAG (a masked-off sNaN polluting NV), EARLY_COMMIT (flags architectural at completion instead of retire), REDUCE_REASSOC and RM_IGNORE (rounding mode ignored). ACT4 stays 127/127 and all eight sibling cases pass. NOT covered, stated by the lane: the vector FP unit is not wired into the core (the driver stands in for retire); no phase drives a non-zero vstart into this unit, whose only use of it is the active-range gate (restart is I-057's); the descriptor is not driven by this unit; vfredusum is implemented as the ordered serial fold, which the specification permits and the permitted-set comparator accepts; and throughput and the lane quota are I-058/I-059.",
-   "report": "results/reports/I-055-vector-fp.md"
+   "report": "results/reports/I-055-vector-fp.md",
+   "latest_controls": "results/controls/precise_fp_integration/vector_fp_leaf.json",
+   "latest_core_controls": "results/controls/precise_fp_integration/vector_fp_core.json"
   },
   "I-058": {
    "cases": [
@@ -1069,8 +1112,20 @@
    "commands": [
     "python3 tools/run_unit.py --profile p1 --case perf.equal_resource_compare"
    ],
-   "verdict": "PASS -- and this is the package that satisfies the plan's measured-on-equal-resources criterion",
+   "verdict": "NOT DELIVERED -- bounded equal-resource measurement was misattributed",
    "notes": "THE EQUAL-RESOURCE COMPARISON, and the plan's actual success criterion for this project's differentiated half: not a feature list but a measurement, one variable at a time, with the fixed and dynamic configurations measured rather than assumed. Case PASS from a clean build (verified here, p1): three workloads across seven configurations -- baseline, +steering, +locality, +prefetch, +both, +coalescing, +lane quota -- with exactly one variable changed per configuration and the cache path held high in all of them. RESOURCES ARE ASSERTED EQUAL PER CELL AND ARE BYTE-IDENTICAL ACROSS ALL 21 CELLS, read from the core's OWN evidence ports rather than restated: 64 ROB entries, 8 issue-queue entries, 96 PRF entries in 4 banks, 2 clusters, a 32-byte 8-set 1-way L1, 8 lanes, an 8-entry reset window and vlenb 16 -- which is the card's fail mode ('a comparison that secretly changes the resource count to make the dynamic configuration look better') made detectable, and shown falsifiable by a mutant that drifts a resource. ARCHITECTURAL IDENTITY holds in all seven configurations -- the retire stream field by field through the park loop, all four signature words and the memory result -- and is shown falsifiable by a mutant that drifts the architecture. ENGAGEMENT IS CHECKED PER CONFIGURATION with the NO_DELTA idea: each configuration's own counter must be non-zero on its primary workload and the baseline's must be inert, so a table that reports a difference where none exists is caught. THE NEGATIVES ARE IN THE TABLE RATHER THAN AVERAGED AWAY, which is the point: on the streaming workload +prefetch ALONE is 143 cycles SLOWER than the baseline with zero of thirteen prefetches useful, while +both is 793 cycles FASTER with thirteen of thirteen useful; +coalescing costs five cycles on the vector workload even though the data-memory count falls from 40 to 22 (six elements merged); +steering is exactly neutral on the short ALU chain (396 grants, 0 cycles) while the fabric measurement had it balancing the clusters at neutral cost there too; and +lane-quota is zero cycles with the element-to-lane attribution moving to a different set of lanes (share changes WHICH lanes work, not how much work exists -- the property the lane broker's own package established). A table averaged over configurations would have hidden the prefetcher-alone pessimisation entirely, which is why the card says one variable at a time. 132 checks; ACT4 stays 127/127 (verified here). I-031's dynamic-ownership FSM is compiled but deliberately NOT instantiated, so RESOURCE RECONFIGURATION AND OWNERSHIP CHANGE ARE NOT PART OF THIS COMPARISON -- stated in the report, because a reader could otherwise conclude that reconfiguration was demonstrated. NOT covered, also stated: no area, Fmax, network-bytes, tail-latency or power claim; one seed and one profile (p1, because p0's RAM is non-cacheable and the locality configurations are inert there, which is why this case is registered p1-only); +steering is a single toggle gating three structures, with per-structure isolation living in I-090's step table; and the coalescing negative rests on one short workload.",
+   "report": "results/reports/I-084-equal-resource.md",
+   "ownership_correction": "The existing perf.equal_resource_compare experiment belongs to I-077 and is only a partial fixed/dynamic workload matrix. It does not execute I-084 centralized/segmented ROB, local/pod/inter-pod or collective frontend decisions. Preserve historical notes/report, but remove I-084 from delivery; all advanced research gates remain required."
+  },
+  "I-077": {
+   "cases": [
+    "perf.equal_resource_compare"
+   ],
+   "commands": [
+    "python3 tools/run_unit.py --profile p1 --case perf.equal_resource_compare"
+   ],
+   "verdict": "PARTIAL HISTORICAL MEASUREMENT -- I-077 NOT DELIVERED",
+   "notes": "Canonical owner corrected from I-084. Existing measured equal-resource scheduling/locality/prefetch/coalescing/lane-quota cells are preserved, not discarded or promoted. The complete named workload/MLP matrix, current-source controls and unavailable physical measurement columns remain outstanding. No distributed ROB/cohort/pod/fusion completion is inferred.",
    "report": "results/reports/I-084-equal-resource.md"
   },
   "I-064": {
@@ -1120,9 +1175,10 @@
     "python3 tools/run_unit.py --profile p3 --case multihart.context_isolation",
     "python3 tools/run_multihart_context_controls.py"
    ],
-   "verdict": "PASS",
+   "verdict": "BLOCKED -- post-cutover context/packet identity acceptance revoked",
    "notes": "Lead re-ran the case: RESULT PASS multihart.context_isolation h0=157 h1=12100 retires, fcsr=0x0000000000000010/0x0000000000000028 vl=1/3 seed=1 (41 checks, p3, seven Pass clauses covered). A REAL DEFECT WAS FOUND AND FIXED, not worked around: mosaic_csr read mhartid from the single generated constant MOSAIC_CSR_RESET_MHARTID and mosaic_core never wired HART_ID into it, so BOTH harts read 0 -- architecturally wrong for any multi-hart machine, since mhartid is a hart's own identifier. Fix: mosaic_csr gains a MHARTID_VALUE parameter whose default is the generated constant (single-hart builds stay bit-identical) and mosaic_core passes CORE_XLEN'(HART_ID); the shared-id behaviour survives only inside the MOSAIC_MUTANT_MHARTID_SHARED control branch. Three controls, each from a deleted build directory with a hash distinct from the shipping 26486c13bea91c5921c886b97239f97418076fbc4473ee52a582f9b08eb61015 and exit 1 with a named first failure: MOSAIC_MUTANT_MHARTID_SHARED 520c54d2cd4a9b27... ('hart 0 reads mhartid 0 and hart 1 reads mhartid 1'), MOSAIC_MH_CTX_MUTANT_HALT_ALL 487e9b16a4efedcc... ('hart 1 retired its program and parked'), and a driver-level --control-share-ref which compares hart 1 against hart 0's reference -- the card's own named failure mode, one shared reference state -- exit 1 with 'MISMATCH stream/h1'. The change was re-verified against every case it can move, each from a deleted build directory: core.act_dut (p1) PASS, core.corpus_sweep (p1) PASS, csr.precise_trap_mret (p0) PASS, core.trap_csr_program (p0) PASS, multihart.isolation (p3) PASS, lint_rtl 65/65 on both profiles. No ACT4 or corpus program reads mhartid, so no golden moved. NOT COVERED, with reasons: no 4-hart configuration (the wrapper hardcodes two harts and p3 declares two), no interrupt-controller topology (the IRQ is a self-raised mip/mie software interrupt, not CLINT/PLIC routing), instruction fetch is not translated in this core so 'the same PC' is a physical PC, no cross-hart memory ordering or coherence (disjoint pages; V-065..V-067 own it), vector register state is observed only through a vector store (vmv.x.s is not wired), and halt causes other than WFI plus park.",
-   "report": "results/reports/multihart.context_isolation.md"
+   "report": "results/reports/multihart.context_isolation.md",
+   "latest_block": "Three parent clean own-case failures after consumer cutover. Executable mappings/IRQ resume and pre-collection geometry were repaired; third run completes architectural contexts but reports12 packet-hart identity violations. No further related repairs/rebuilds until explicit user lift. Historical results remain preserved; reproduction results/replays/multihart_context_stop/third.json."
   },
   "I-076": {
    "cases": [
@@ -1157,7 +1213,8 @@
     "sscofpmf.count_overflow",
     "hypervisor.csr_block",
     "hypervisor.interrupt_virtualisation",
-    "diel.scalar_core"
+    "diel.scalar_core",
+    "hypervisor.core_interrupt_boundary"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p1 --case sstc.supervisor_timer --case sscofpmf.count_overflow",
@@ -1168,20 +1225,98 @@
     "python3 tools/run_vs_timer_controls.py",
     "python3 tools/run_unit.py --profile p2 --case diel.scalar_core",
     "python3 tools/run_unit.py --profile p3 --case diel.scalar_core",
-    "python3 tools/run_scalar_diel_controls.py --profile p2"
+    "python3 tools/run_scalar_diel_controls.py --profile p2",
+    "python3 tools/run_unit.py --profile p3 --case hypervisor.core_interrupt_boundary",
+    "python3 tools/run_virtual_irq_controls.py --profile p3"
    ],
    "verdict": "PARTIAL VERIFIED CASE EVIDENCE ONLY -- I-093 NOT DELIVERED",
    "notes": "Parent verified original p1 ready-competitor timer/overflow boundaries and p3 H aliases/IRQ selector/time offset. Latest H CSR PASS1812 cycles verifies henvcfg.STCE/vstimecmp hierarchy, VS alias banks, modulo64 unsigned guest-time/manual pending and arming; five different-binary exit1 controls archived. Wide cutover isolates CSR heads and removes obsolete dual-CSR controls rather than re-pinning. H instruction/environment paths and end-to-end virtual-source core boundaries remain open. Scalar DIEL p2/p3 DATA sweeps and correct-result early-out control pass; full mandatory discovery/reference/PMA/masking acceptance remains open.",
    "report": "results/reports/I-093-interrupt-boundaries.md",
    "diel_evidence_scope": "140 instruction/control records times281DATApairs times2routes:78680phases78400exact timing/issue/writeback comparisons; p2/p3 PASS15567966checks2952748cycles. Correct-zero multiply early-out binary differs/exit1/named latency failure. Unimplemented word rotates and optional crypto/Zkr are not DIEL-covered.",
-   "vs_timer_evidence_scope": "CSR/access/pending/arming only; summary results/controls/hypervisor_vs_timer/summary.json. Full H/I-093/V-085 and core virtual-interrupt delivery remain unaccepted.",
-   "diel_report": "results/reports/I-093-diel.md"
+   "vs_timer_evidence_scope": "CSR/access/pending/arming summary results/controls/hypervisor_vs_timer/summary.json. Actual Core virtual-source boundary is now independently accepted below; full H/I-093/V-085 remains open.",
+   "machine_trap_metadata_scope": "Parent clean p3 H CSR PASS1896cycles; implicit VS-PTE read into M records0x3000/GPA>>2, ordinary M trap clears both, HS software sees its own metadata bank, M-only accesses/reset are enforced. Distinct-binary -D MTINST_NO_TRAP_WRITE control exits1 with named first mismatch; results/controls/machine_guest_trap_metadata/summary.json. Full H/Core/Sha remains open.",
+   "diel_report": "results/reports/I-093-diel.md",
+   "core_irq_scope": "Parent actual Core PASS26698checks across10 architectural scenarios including VU-to-VS, manual/automatic virtual timer, STCE, HS routing, M-mode masking and delta wrap. Ten real distinct-D/binary/exit1/first-semantic controls: results/controls/virtual_irq_core/summary.json. Route/VS-SIE checks run at the first trap, not after a generic timeout. An inert CSR-isolation control is removed without weakening the architectural checks; the independently necessary ordinary overflow prefix gate still bites in run_sscofpmf_controls. Full H/Sha/mandatory discovery/reference/coherent PMA and I-093 delivery are not closed."
   }
  },
  "blocked_tasks": {
+  "V-064": {
+   "attempts": 3,
+   "retry_authorized": false,
+   "verdict": "BLOCKED -- multihart context packet identity unaccepted",
+   "case": "multihart.context_isolation",
+   "profile": "p3",
+   "command": "python3 tools/run_unit.py --profile p3 --case multihart.context_isolation",
+   "state": "Third clean own-case failure:12 encoded packet-hart identity violations. Freeze related source repairs and acceptance reruns until explicit user authorization; V-064 removed from delivery. Other architectural/context/reference checks reported no failure.",
+   "first_failure": "every packet's own identity named its hart; id_hart_bad=12",
+   "reproduction": "results/replays/multihart_context_stop/third.json",
+   "report": "results/reports/multihart.context_isolation.md"
+  },
+  "I-023": {
+   "attempts": 3,
+   "retry_authorized": false,
+   "verdict": "BLOCKED -- post-cutover Core consumers unaccepted",
+   "cases": [
+    "fabric.fixed_two_cluster",
+    "core.unwritten_reg_read"
+   ],
+   "profile": "p2",
+   "state": "Both registered cases reached three consecutive clean failures after architectural-trap migration. Freeze further repairs/rebuilds until explicit user authorization. I-023 is removed from current delivery; historical evidence is preserved.",
+   "first_failure": "fabric redirect counter classification; ready EventTap trap cause/EPC not captured",
+   "reproduction": "results/replays/foundation_trap_stop/third.json",
+   "report": "results/reports/project-management-architecture.md"
+  },
+  "I-098": {
+   "attempts": 3,
+   "retry_authorized": false,
+   "verdict": "BLOCKED -- mandatory same-build software discovery unaccepted",
+   "case": "core.discovery",
+   "profile": "p3",
+   "command": "python3 tools/run_discovery_probe.py --profile p3 --negative",
+   "state": "Third clean own-case run exhausts its M-program bound at insn.cmop.1. Freeze discovery repairs and acceptance rebuilds until the user explicitly lifts this package stop. All188 observations remain required; no absent probe is backfilled as accepted.",
+   "first_failure": "M-program budget2000000 exhausted; fetch loop8000128a..80001296 within insn.cmop.1,48traps",
+   "reproduction": "results/replays/discovery_stop/third.json",
+   "report": "results/reports/I-092-rva23-matrix.md"
+  },
+  "V-063": {
+   "attempts": 3,
+   "retry_authorized": false,
+   "verdict": "BLOCKED -- four-class bank-aware Core composition unaccepted",
+   "case": "memory.qos_fabric",
+   "profile": "p0",
+   "command": "python3 tools/run_qos_fabric_controls.py",
+   "state": "Three clean shipping rebuild failures: SV widths/latches, C++ member mismatches, then runtime cancellation admission accounting. Freeze candidate repairs and rebuilds until explicit user authorization. Existing accepted I-062 three-class leaf remains unchanged; no Core fabric integration is claimed.",
+   "first_failure": "directed:cancel: cycle0 admission: DUT0 acceptances vs driver1",
+   "reproduction": "results/replays/qos_fabric_stop/third.json",
+   "report": "results/reports/project-management-architecture.md"
+  },
   "I-999": {}
  },
  "resolved_blocks": {
+  "I-026": {
+   "attempts": 3,
+   "retry_authorized": true,
+   "verdict": "RESOLVED -- user-authorized generic completion acceptance restored",
+   "case": "wb.source_arity_3_to_6",
+   "profile": "p0",
+   "command": "python3 tools/run_unit.py --profile p0 --case wb.source_arity_3_to_6",
+   "state": "Historical third failure preserved. Parent non-aliasing generation fixture now passes all3..6 source arities, seven real visibility/identity controls and eight ordinary1..4-cluster Core consumer runs. No frozen package or full-profile acceptance is inferred.",
+   "first_failure": "all-banks-busy: tag5 (bank1) is not durable: holds0x1111000000000011",
+   "reproduction": "results/replays/wb_source_arity_stop/third.json",
+   "report": "results/reports/I-026-source-arity-blocked.md"
+  },
+  "I-050": {
+   "attempts": 3,
+   "verdict": "RESOLVED -- I-050 precise scalar state acceptance restored",
+   "case": "fp.precise_flags_and_boxing",
+   "profile": "p2",
+   "command": "python3 tools/run_unit.py --profile p2 --case fp.precise_flags_and_boxing",
+   "state": "Historical failure retained after explicit user retry authorization. Parent verifies all four profiles, five Core state controls and three real count2 engine cancellation/identity controls; full numerical/ACT and whole-profile verification remain separately unaccepted.",
+   "first_failure": "wrong-path: exactly the faulting load trapped at 0x0000000080000044 (got 0 trap(s))",
+   "observed": "Third rebuild exits1 with8failures/215checks/8phases; wrong-path cancellation and FS-state checks fail.",
+   "reproduction": "results/replays/scalar_core_fp_stop/third.json",
+   "report": "results/reports/I-050-scalar-core-blocked.md"
+  },
   "I-044": {
    "attempts": 2,
    "verdict": "NOT DELIVERED -- do not advertise S, U or PMP",
@@ -1191,6 +1326,18 @@
    "evidence_status": "The control table is recorded but explicitly marked NOT evidence, and the lane is right: under p1 the shipping build already fails, so a control that also fails proves nothing, and under p0 the PMP rows do not run. No control is counted until the shipping build passes the matrix.",
    "next_attempt": "One more attempt is permitted under the goal's three-strike rule: fix D5 in the memory path (the PMP check for a store must be non-speculative and its refusal must reach the ROB as a precise store-access fault, cause 7, with tval = the access address), then re-run the p1 matrix and the four delivered memory cases.",
    "report": "results/reports/I-044-privilege.md"
+  },
+  "I-055": {
+   "attempts": 3,
+   "verdict": "RESOLVED -- I-055 vector packet/flag acceptance restored",
+   "case": "rvv.fp_flags_reduction",
+   "profile": "p2",
+   "command": "python3 tools/run_unit.py --profile p2 --case rvv.fp_flags_reduction",
+   "state": "Historical three-rebuild failure retained after user-authorized retries. Parent verifies full15-family p0/p2 leaf,11 controls, shared-VRF pool and actual Core FP consumers/3controls; full V and mandatory same-build verification remain separately unaccepted.",
+   "first_failure": "fpnew widearith op3.vv sew32 l0 rm0 vs0 vl4 e2 trace flags ----X expected -----",
+   "observed": "Exit1,53 failures,16331checks,94767cycles on third attempt",
+   "reproduction": "results/replays/vector_fp_full/third.json",
+   "report": "results/reports/I-055-vector-fp-blocked.md"
   }
  }
 }

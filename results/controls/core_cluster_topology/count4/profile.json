@@ -1,0 +1,77 @@
+{
+ "schema_version": 1,
+ "profile": "p2",
+ "xlen": 64,
+ "isa_target": {
+  "extensions": [
+   "I",
+   "M",
+   "Zicsr",
+   "Zifencei",
+   "Zicntr",
+   "Zihpm",
+   "A",
+   "C",
+   "Zicond",
+   "Zmmul",
+   "Zaamo",
+   "Zalrsc",
+   "Zicbom",
+   "Zicbop",
+   "CMO",
+   "F",
+   "D",
+   "V",
+   "Zve64d",
+   "Zkt",
+   "Zvkt"
+  ],
+  "vlen": 128,
+  "elen": 64,
+  "source": "docs/implementation-plan.md#1.1 p2 row: p1 plus F/D and the full claimed set of RVV 1.0 instructions and CSRs, initial VLEN=128, ELEN=64"
+ },
+ "privilege_modes": [
+  "M",
+  "S",
+  "U"
+ ],
+ "harts": 1,
+ "clusters": 4,
+ "endianness": "little",
+ "misalignment": {
+  "instruction_fetch": "trap",
+  "load": "support",
+  "store": "support",
+  "atomic": "raise_misaligned_fault"
+ },
+ "reservation": {
+  "set_size_exp": 3,
+  "require_exact_addr": false
+ },
+ "csr_files": [
+  "csr/mode_m.json",
+  "csr/mode_su.json",
+  "csr/vector.json",
+  "csr/rva23_s.json"
+ ],
+ "memory_map_file": "memory/p2.json",
+ "geometry_file": "geometry/p2.json",
+ "test_protocol": {
+  "tohost": 2147487744,
+  "fromhost": 2147487752,
+  "signature": 2147484672,
+  "pass_code": 1,
+  "signature_words": 4
+ },
+ "reset": {
+  "reset_vector": 2147483648,
+  "boot_rom_bytes": 4096
+ },
+ "derived_notes": [
+  "VLEN is fixed for the whole life of a hart; runtime lane quota changes (I-059) must never change architectural VLEN.",
+  "Zkt/Zvkt apply only to instructions actually implemented; an unimplemented instruction cannot be excused by claiming Zkt.",
+  "The test protocol lives in RAM, not in the test_harness device region: HTIF, and therefore Spike, can only poll a tohost address that is real memory, and placing tohost in memory is the universal bare-metal convention. The test_harness region remains mapped for the harness to recognise, but TOHOST itself is an ordinary memory word the harness observes after the run.",
+  "Zicclsm (RVA23U64): misaligned loads and stores to main memory regions with both the cacheability and coherence PMAs are supported -- the endpoint performs them as one or two naturally aligned 8-byte beats, so a 64 B cache-block boundary is crossed by the split. A misaligned access to a non-cacheable/IO region, and a misaligned atomic, still raise the misaligned exception (causes 4/6) with stval/mtval = the access address. Case: lsu.misaligned_access (profile p1).",
+  "Svade (I-093, RVA23S64 row M42): the Sv39 walker now implements the Svade A/D scheme. A leaf with A=0, or a store to a leaf with D=0, raises a page fault of the original access type, and the walk issues NO PTE write. This is a deliberate behaviour change on this profile: the I-045 walker implemented the Svadu hardware-update scheme (compare-and-set A/D write), and the cases that encoded it (`sv39.walk_and_faults`, `tlb.sfence_vma`) were re-pinned to Svade deliberately. Svadu remains NOT_CLAIMED. The hardware-update path was removed, not disabled."
+ ]
+}

@@ -1,0 +1,491 @@
+// ============================================================================
+// mosaic_fp_unit -- the shared floating-point unit at the integration boundary
+// (work package I-050).
+//
+// ------------------------------------------------------------------ what it is
+//
+// I-049 delivered `mosaic_fpu`: a self-contained F/D datapath behind a tagged
+// request/response handshake that produces a value and the operation's five
+// `fflags` ({NV,DZ,OF,UF,NX}). It holds no architectural state. This module is
+// the integration that turns that datapath into a core resource:
+//
+//   * it consumes a *speculative* grant from cluster 0 -- the same shape the
+//     shared MUL/DIV unit consumes -- so the FP operation executes as soon as
+//     its sources are ready, out of order with respect to retirement;
+//   * it applies the *register-file* rules I-049 explicitly left to its
+//     consumer: a single-precision operand that is not NaN-boxed is treated as
+//     a NaN, and a single-precision result is NaN-boxed on the way out;
+//   * it resolves the instruction's rm field against the architectural
+//     `frm` (fcsr[7:5]) when the encoding says "dynamic";
+//   * it produces an ordinary `wb_event_t` completion, so the value reaches the
+//     physical register file, the wakeup network and the ROB exactly as an ALU
+//     or MUL/DIV result does -- and it carries the operation's `fflags` beside
+//     the completion for the core to record against the ROB entry.
+//   * it instantiates MOSAIC_FP_UNITS independent `mosaic_fpu` engines per
+//     mosaic_core instance, with one destination owner per engine. The existing
+//     single request/WB interfaces use fair arbitration; a stalled WB winner
+//     remains selected until consumption or flush. This is an execution-count
+//     knob, not an increase in request or writeback port width.
+//
+// ------------------------------------------------- why the flags ride beside
+//
+// The card's precise-`fflags` rule is that an operation's flags become
+// architectural only when the operation commits, in program order, and a
+// squashed operation contributes nothing. This module produces the flags of a
+// *speculative* execution; it never writes `fflags`. The core records the five
+// bits against the ROB slot when the completion is taken, and merges them into
+// fcsr at retire. So an FP operation that is executed and then squashed has
+// produced its flags and they are discarded with its ROB entry -- which is
+// exactly the property the case's wrong-path phase requires, and the property
+// the mutant MOSAIC_CORE_MUTANT_FFLAGS_EARLY removes.
+//
+// ---------------------------------------------------------------- NaN-boxing
+//
+// Registers are 64 bits for both formats. A single-precision value is
+// NaN-boxed: bits 63:32 are all ones. The rule this module implements, from the
+// F extension:
+//
+//   * a single-precision *operand* whose upper 32 bits are not all ones is
+//     treated as the canonical quiet NaN (the ISA permits any NaN handling that
+//     is consistent; this build treats it as a quiet NaN, which is why it raises
+//     no NV by itself);
+//   * a single-precision *result* is written with the upper 32 bits set to all
+//     ones, so every value this machine writes to an f-register is boxed.
+//
+// `fmv.w.x` is where the two rules meet: as an instruction it writes an
+// f-register, so its result is boxed; asked to move an unboxed source it copies
+// the canonical NaN's low half, because the source rule ran first.
+// ============================================================================
+
+`default_nettype none
+`resetall
+
+/* verilator lint_off UNUSEDPARAM */
+`include "mosaic_cfg_pkg.svh"
+/* verilator lint_on UNUSEDPARAM */
+/* verilator lint_off UNUSEDSIGNAL */
+`include "mosaic_id_pkg.svh"
+/* verilator lint_on UNUSEDSIGNAL */
+`include "mosaic_pkg.sv"
+`include "mosaic_uop_pkg.sv"
+
+localparam int unsigned FPU_IDX_W   = mosaic_id_pkg::MOSAIC_ID_W_ROB_INDEX;
+localparam int unsigned FPU_RGEN_W  = mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN;
+localparam int unsigned FPU_UOP_W   = mosaic_id_pkg::MOSAIC_ID_W_UOP_INDEX;
+localparam int unsigned FPU_TAG_W   = mosaic_id_pkg::MOSAIC_ID_W_PRF_TAG;
+localparam int unsigned FPU_PGEN_W  = mosaic_id_pkg::MOSAIC_ID_W_PRF_GEN;
+localparam int unsigned FPU_IGEN_W  = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W;
+localparam int unsigned FPU_XLEN    = mosaic_cfg_pkg::MOSAIC_XLEN;
+// I-064: the hart field width of the completion identity.
+localparam int unsigned FPU_HART_W  = mosaic_id_pkg::MOSAIC_ID_W_HART;
+
+// The canonical single-precision quiet NaN, in the low half of the register.
+localparam logic [31:0] FPU_CANON_NAN_S = 32'h7FC0_0000;
+// The canonical half-precision quiet NaN, in the low half of the register.
+localparam logic [15:0] FPU_CANON_NAN_H = 16'h7E00;
+// A NaN-boxed value: the box is all ones above the format's own bits.
+localparam logic [47:0] FPU_BOX_H = 48'hFFFF_FFFF_FFFF;
+
+module mosaic_fp_unit #(
+    // The hart this unit belongs to (I-064), carried in the completion identity.
+    parameter int unsigned HART_ID = 0
+) (
+    input  logic                            clk,
+    input  logic                            rst,
+
+    // ------------------------------------------- request from cluster 0
+    input  logic                            req_valid,
+    output logic                            req_ready,
+    input  mosaic_pkg::fp_op_e              req_op,
+    input  logic                            req_fmt,        // 1 = single
+    input  logic [2:0]                      req_rm,
+    input  logic                            req_dst_fp,
+    input  logic                            req_src1_fp,
+    input  logic                            req_src2_fp,
+    input  logic                            req_iw,
+    input  logic                            req_is,
+    input  logic [FPU_XLEN-1:0]             req_a,
+    input  logic [FPU_XLEN-1:0]             req_b,
+    input  logic [FPU_XLEN-1:0]             req_c,          // rs3 for the FMA family
+    input  logic [FPU_IDX_W-1:0]            req_rob_index,
+    input  logic [FPU_RGEN_W-1:0]           req_rob_gen,
+    input  logic [FPU_UOP_W-1:0]            req_uop_index,
+    input  logic [FPU_TAG_W-1:0]            req_dst_tag,
+    input  logic [FPU_IGEN_W-1:0]           req_dst_gen,
+
+    // The architectural fcsr.frm, for an instruction whose rm field says
+    // "dynamic" (111).
+    input  logic [2:0]                      frm_i,
+
+    // A redirect or trap: cancel the operation in flight and any completed
+    // result not yet taken.
+    input  logic                            flush_i,
+
+    // --------------------------------------------- completion (writeback port)
+    output mosaic_uop_pkg::wb_event_t       wb_ev,
+    output logic                            wb_valid,
+    input  logic                            wb_ready,
+    // The executed operation's flags, valid with `wb_valid`. The core records
+    // them against the ROB entry; this unit never writes fcsr.
+    output logic [4:0]                      wb_fflags,
+    // "The completed operation was a floating-point instruction that modifies
+    // FP state" -- the mstatus.FS dirty predicate, carried with the completion.
+    output logic                            wb_modifies_fs,
+
+    // ------------------------------------------------------------- evidence
+    output logic                            o_busy,
+    output logic [31:0]                     o_issue_ctr,
+    output logic [31:0]                     o_commit_ctr,
+    output logic [31:0]                     o_flags_ctr
+);
+
+  // Which side of an operation is half-precision. A half value is NaN-boxed
+  // inside a single-precision value, so its box is the upper 48 bits and its
+  // payload the low 16 (Zfh, "NaN Boxing of Narrower Values"). The half
+  // operations name their formats, so these two predicates are derived from the
+  // operation rather than from `fmt` (which is one bit and means single vs
+  // double for every operation that has a single format).
+  function automatic logic op_half_src(input mosaic_pkg::fp_op_e op);
+    op_half_src = (op == mosaic_pkg::FP_CVT_S_H) ||
+                  (op == mosaic_pkg::FP_CVT_D_H) ||
+                  (op == mosaic_pkg::FP_MV_X_H);
+  endfunction
+  function automatic logic op_half_dst(input mosaic_pkg::fp_op_e op);
+    op_half_dst = (op == mosaic_pkg::FP_CVT_H_S) ||
+                  (op == mosaic_pkg::FP_CVT_H_D) ||
+                  (op == mosaic_pkg::FP_MV_H_X);
+  endfunction
+
+  // The four R4 fused multiply-add forms, single/double or half.  An FMA is the
+  // only operation that consumes the third operand, and its rs3 is always an FP
+  // register, so the third operand's boxing is decided by this predicate.
+  function automatic logic op_is_fma(input mosaic_pkg::fp_op_e op);
+    op_is_fma = (op == mosaic_pkg::FP_MADD)  || (op == mosaic_pkg::FP_MSUB)  ||
+                (op == mosaic_pkg::FP_NMADD) || (op == mosaic_pkg::FP_NMSUB) ||
+                (op == mosaic_pkg::FP_MADD_H)  || (op == mosaic_pkg::FP_MSUB_H)  ||
+                (op == mosaic_pkg::FP_NMADD_H) || (op == mosaic_pkg::FP_NMSUB_H);
+  endfunction
+  function automatic logic op_half_src3(input mosaic_pkg::fp_op_e op);
+    op_half_src3 = (op == mosaic_pkg::FP_MADD_H)  || (op == mosaic_pkg::FP_MSUB_H) ||
+                   (op == mosaic_pkg::FP_NMADD_H) || (op == mosaic_pkg::FP_NMSUB_H);
+  endfunction
+  // Boxing classification of the internal vector-operation helpers
+  // (FP_CVT_F_F_ROD / FP_REC7 / FP_RSQRT7, fp_op_e 44..46): they carry no
+  // scalar encoding, so this integration boundary never issues them and they
+  // are deliberately absent from every predicate above. Their classification,
+  // should one ever appear here by mistake, is: single or double by req_fmt
+  // (never half, so op_half_src/op_half_dst correctly answer 0), a
+  // single-precision result is boxed by `fmt` exactly as every other S/D
+  // operation, and none consumes rs3 (so op_is_fma/op_half_src3 correctly
+  // answer 0 and req_c is never unboxed). The vector engine applies the
+  // element-side box rules itself: scalar VF sources are canonical-NaN'd when
+  // unboxed, and vfmv.f.s boxes its exec_acc_o result.
+
+  // ------------------------------------------------------- operand boxing
+  // A narrow FP operand that is not NaN-boxed is the canonical quiet NaN. An
+  // integer operand (a conversion's source) is never touched: the rule is about
+  // the FP register namespace.
+  function automatic logic [63:0] unbox(input logic [63:0] v,
+                                        input logic     is_fp,
+                                        input logic     fmt,
+                                        input logic     is_half);
+    begin
+`ifdef MOSAIC_CORE_MUTANT_FP_NO_UNBOX
+      // MUTANT (control for CASE=fp.precise_flags_and_boxing): the NaN-boxing
+      // operand rule is not applied, so a narrow operand whose box bits are not
+      // all ones is treated as a number instead of the canonical quiet NaN.
+      unbox = v;
+`else
+      unbox = v;
+      if (is_fp && is_half) begin
+        if (v[63:16] != FPU_BOX_H) begin
+          unbox = {FPU_BOX_H, FPU_CANON_NAN_H};
+        end
+      end else if (is_fp && fmt && (v[63:32] != 32'hFFFF_FFFF)) begin
+        unbox = {32'h0000_0000, FPU_CANON_NAN_S};
+      end
+`endif
+    end
+  endfunction
+
+  // A narrow result is boxed: the bits above the format's own are all ones.
+  function automatic logic [63:0] box(input logic [63:0] v,
+                                      input logic     dst_fp,
+                                      input logic     fmt,
+                                      input logic     is_half);
+    begin
+`ifdef MOSAIC_CORE_MUTANT_FP_NO_BOX
+      // MUTANT (control for CASE=fp.precise_flags_and_boxing): a narrow result
+      // is NOT NaN-boxed, so the machine writes an f-register whose box bits are
+      // not all ones -- a value the register-file rule itself would then read
+      // back as the canonical NaN.
+      box = v;
+`else
+      box = v;
+      if (dst_fp && is_half) begin
+        box = {FPU_BOX_H, v[15:0]};
+      end else if (dst_fp && fmt) begin
+        box = {32'hFFFF_FFFF, v[31:0]};
+      end
+`endif
+    end
+  endfunction
+
+  // ---------------------------------------------------------- rm resolution
+  // rm = 111 is the dynamic mode: the instruction takes fcsr.frm. The I-049 unit
+  // already treats the reserved modes 101/110 as RNE; the only field this
+  // integration has to resolve is the dynamic one.
+  logic [2:0] rm_eff;
+  always_comb begin
+    rm_eff = (req_rm == 3'b111) ? frm_i : req_rm;
+  end
+
+  logic [63:0] a_eff, b_eff, c_eff;
+  always_comb begin
+    a_eff = unbox(req_a, req_src1_fp, req_fmt, op_half_src(req_op));
+    b_eff = unbox(req_b, req_src2_fp, req_fmt, op_half_src(req_op));
+    // rs3 is only read by the FMA family, and it is always an FP register
+    // there; for every other operation the port is ignored.
+    c_eff = unbox(req_c, op_is_fma(req_op), req_fmt, op_half_src3(req_op));
+  end
+
+  // ------------------------------------------------------------ the datapath
+  // A redirect or trap cancels the operation in flight and invalidates the
+  // latched destination identity, so a squashed operation publishes no
+  // writeback. MOSAIC_CORE_MUTANT_FP_SQUASH_WRITES removes that cancellation:
+  // the operation completes after the squash and its (now stale) completion is
+  // published to the register file.
+`ifdef MOSAIC_CORE_MUTANT_FP_SQUASH_WRITES
+  localparam logic FPU_FLUSH_ENABLE = 1'b0;
+`else
+  localparam logic FPU_FLUSH_ENABLE = 1'b1;
+`endif
+  logic        flush_eff;
+  assign flush_eff = flush_i && FPU_FLUSH_ENABLE;
+
+  // Each generated engine owns one operation from acceptance through writeback.
+  // A single request port limits admission to one per cycle, not execution to
+  // one in flight. Likewise the single WB port serializes completed operations
+  // without imposing completion order on independent requests.
+  localparam int unsigned FP_ENGINES = mosaic_cfg_pkg::MOSAIC_FP_UNITS;
+  localparam int unsigned ENGINE_W = (FP_ENGINES > 1) ? $clog2(FP_ENGINES) : 1;
+
+  typedef struct packed {
+    logic [FPU_TAG_W-1:0]      tag;
+    logic [FPU_IGEN_W-1:0]     gen;
+    logic                     fp;
+    logic                     fmt;
+    logic                     half_fmt;
+    logic                     x0;
+  } destination_t;
+
+  destination_t dst_q [FP_ENGINES];
+  logic [FP_ENGINES-1:0] dst_valid_q;
+  logic [FP_ENGINES-1:0] fpu_req_ready, fpu_res_valid, fpu_res_ready;
+  logic [FP_ENGINES-1:0] fpu_req_valid, fpu_busy;
+  logic [63:0] fpu_res_data [FP_ENGINES];
+  logic [4:0] fpu_res_fflags [FP_ENGINES];
+  logic [FPU_IDX_W-1:0] fpu_res_idx [FP_ENGINES];
+  logic [FPU_RGEN_W-1:0] fpu_res_gen [FP_ENGINES];
+  logic [FPU_UOP_W-1:0] fpu_res_uop [FP_ENGINES];
+
+  logic [ENGINE_W-1:0] req_rr_q, res_rr_q;
+  logic [ENGINE_W-1:0] req_sel, res_sel, res_hold_q;
+  logic req_sel_valid, res_sel_valid, res_hold_valid_q;
+  logic req_fire, wb_fire;
+
+  function automatic logic [ENGINE_W-1:0] next_engine(
+      input logic [ENGINE_W-1:0] engine);
+    next_engine = (engine == ENGINE_W'(FP_ENGINES - 1)) ?
+                  '0 : engine + ENGINE_W'(1);
+  endfunction
+
+  // Deterministic round-robin admission advances only on a real acceptance.
+  // The destination slot remains owned until WB consumes the engine's result.
+  always_comb begin
+    req_sel = '0;
+    req_sel_valid = 1'b0;
+    for (int unsigned offset = 0; offset < FP_ENGINES; offset++) begin
+      int unsigned candidate;
+      candidate = int'(req_rr_q) + offset;
+      if (candidate >= FP_ENGINES) candidate = candidate - FP_ENGINES;
+`ifdef MOSAIC_CORE_MUTANT_FP_EXTRA_ENGINE_DISABLED
+      // Real resource control: only engine 0 can receive requests. No counter
+      // is altered; a second independent operation must wait for engine 0.
+      if (!req_sel_valid && (candidate == 0) &&
+          fpu_req_ready[candidate] && !dst_valid_q[candidate]) begin
+`else
+      if (!req_sel_valid && fpu_req_ready[candidate] &&
+          !dst_valid_q[candidate]) begin
+`endif
+        req_sel = ENGINE_W'(candidate);
+        req_sel_valid = 1'b1;
+      end
+    end
+  end
+  // Ready is state-only. Keep valid routing out of that combinational cone:
+  // cluster valid is a consumed IQ grant and therefore depends on this ready.
+  assign req_ready = req_sel_valid && !rst && !flush_eff;
+  always_comb begin
+    fpu_req_valid = '0;
+    if (req_valid && req_ready) fpu_req_valid[req_sel] = 1'b1;
+  end
+
+  // A presented but stalled result locks its winner. Without this lock a new
+  // completion earlier in the rotating order could replace the WB payload
+  // while valid remains high. Every engine holds its own data/flags/identity.
+  always_comb begin
+    int unsigned candidate;
+    candidate = 0;
+    res_sel = res_hold_q;
+    res_sel_valid = 1'b0;
+    if (res_hold_valid_q) begin
+      res_sel_valid = fpu_res_valid[res_hold_q] && dst_valid_q[res_hold_q];
+    end else begin
+      res_sel = '0;
+      for (int unsigned offset = 0; offset < FP_ENGINES; offset++) begin
+        candidate = int'(res_rr_q) + offset;
+        if (candidate >= FP_ENGINES) candidate = candidate - FP_ENGINES;
+        if (!res_sel_valid && fpu_res_valid[candidate] &&
+            dst_valid_q[candidate]) begin
+          res_sel = ENGINE_W'(candidate);
+          res_sel_valid = 1'b1;
+        end
+      end
+    end
+  end
+  assign wb_valid = res_sel_valid && !rst && !flush_eff;
+  always_comb begin
+    fpu_res_ready = '0;
+    if (wb_valid && wb_ready) fpu_res_ready[res_sel] = 1'b1;
+  end
+
+  assign req_fire = req_valid && req_ready;
+  assign wb_fire = wb_valid && wb_ready;
+  assign o_busy = |fpu_busy;
+
+  generate
+    for (genvar engine = 0; engine < FP_ENGINES; engine++) begin : g_fpu
+/* verilator lint_off PINCONNECTEMPTY */
+      mosaic_fpu u_fpu (
+          .clk_i           (clk),
+          .rst_i           (rst),
+          .req_valid_i     (fpu_req_valid[engine]),
+          .req_ready_o     (fpu_req_ready[engine]),
+          .req_op_i        (req_op),
+          .req_fmt_i       (req_fmt),
+          .req_rm_i        (rm_eff),
+          .req_iw_i        (req_iw),
+          .req_is_i        (req_is),
+          .req_a_i         (a_eff),
+          .req_b_i         (b_eff),
+          .req_c_i         (c_eff),
+          .req_rob_index_i (req_rob_index),
+          .req_rob_gen_i   (req_rob_gen),
+          .req_uop_index_i (req_uop_index),
+          .flush_i         (flush_eff),
+          .res_valid_o     (fpu_res_valid[engine]),
+          .res_ready_i     (fpu_res_ready[engine]),
+          .res_data_o      (fpu_res_data[engine]),
+          .res_fflags_o    (fpu_res_fflags[engine]),
+          .res_rob_index_o (fpu_res_idx[engine]),
+          .res_rob_gen_o   (fpu_res_gen[engine]),
+          .res_uop_index_o (fpu_res_uop[engine]),
+          .o_busy          (fpu_busy[engine]),
+          .o_latency_o     (),
+          .o_iter          (),
+          .o_accepted_ctr  (),
+          .o_completed_ctr (),
+          .o_cancelled_ctr (),
+          .o_killed_res_ctr()
+      );
+/* verilator lint_on PINCONNECTEMPTY */
+
+      always_ff @(posedge clk) begin
+        if (rst || flush_eff) begin
+          dst_q[engine] <= '0;
+          dst_valid_q[engine] <= 1'b0;
+        end else if (fpu_req_valid[engine] && fpu_req_ready[engine]) begin
+          dst_valid_q[engine]    <= 1'b1;
+          dst_q[engine].tag      <= req_dst_tag;
+          dst_q[engine].gen      <= req_dst_gen;
+          dst_q[engine].fp       <= req_dst_fp;
+          dst_q[engine].fmt      <= req_fmt;
+          dst_q[engine].half_fmt <= op_half_dst(req_op);
+          // Tag 0 names no physical destination, but still owes the ROB a WB.
+          dst_q[engine].x0       <= (req_dst_tag == {FPU_TAG_W{1'b0}});
+        end else if (fpu_res_valid[engine] && fpu_res_ready[engine]) begin
+          dst_valid_q[engine] <= 1'b0;
+        end
+      end
+    end
+  endgenerate
+
+  always_ff @(posedge clk) begin
+    if (rst || flush_eff) begin
+      req_rr_q         <= '0;
+      res_rr_q         <= '0;
+      res_hold_q       <= '0;
+      res_hold_valid_q <= 1'b0;
+    end else begin
+      if (req_fire) req_rr_q <= next_engine(req_sel);
+      if (wb_fire) begin
+        res_rr_q         <= next_engine(res_sel);
+        res_hold_valid_q <= 1'b0;
+      end else if (wb_valid) begin
+        res_hold_q       <= res_sel;
+        res_hold_valid_q <= 1'b1;
+      end
+    end
+  end
+
+  // All completion fields come from the same winning engine. Flags remain
+  // speculative sideband; the core alone makes them architectural at retire.
+  destination_t wb_dst;
+  always_comb begin
+`ifdef MOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY
+    // Real arbitration defect: a nonzero engine's result carries engine 0's
+    // destination/format record instead of the record belonging to its winner.
+    wb_dst = dst_q[0];
+`else
+    wb_dst = dst_q[res_sel];
+`endif
+    wb_ev = '0;
+    wb_ev.id.hart      = FPU_HART_W'(HART_ID);
+    wb_ev.id.rob_index = fpu_res_idx[res_sel];
+    wb_ev.id.rob_gen   = fpu_res_gen[res_sel];
+    wb_ev.id.uop_index = fpu_res_uop[res_sel];
+    wb_ev.dst.tag      = wb_dst.tag;
+    wb_ev.dst.gen      = {{(FPU_PGEN_W - FPU_IGEN_W){1'b0}}, wb_dst.gen};
+    wb_ev.dst.x0       = wb_dst.x0;
+    wb_ev.value_valid  = !wb_dst.x0;
+    wb_ev.value        = box(fpu_res_data[res_sel], wb_dst.fp,
+                            wb_dst.fmt, wb_dst.half_fmt);
+    wb_fflags         = fpu_res_fflags[res_sel];
+  end
+
+  assign wb_modifies_fs = 1'b1;
+
+  // ---------------------------------------------------------------- evidence
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      o_issue_ctr  <= 32'd0;
+      o_commit_ctr <= 32'd0;
+      o_flags_ctr  <= 32'd0;
+    end else begin
+      if (req_valid && req_ready) begin
+        o_issue_ctr <= o_issue_ctr + 32'd1;
+      end
+      if (wb_valid && wb_ready) begin
+        o_commit_ctr <= o_commit_ctr + 32'd1;
+      end
+      if (wb_valid && wb_ready && (wb_fflags != 5'd0)) begin
+        o_flags_ctr <= o_flags_ctr + 32'd1;
+      end
+    end
+  end
+
+endmodule : mosaic_fp_unit
+
+`resetall
+`default_nettype wire

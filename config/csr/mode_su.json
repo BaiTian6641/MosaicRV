@@ -78,10 +78,10 @@
           "access": "rwr",
           "behavior": "warl_wpri",
           "reset": 0,
-          "unmodifiable_bits": ["7"],
-          "writable_fields": ["6", "5:4", "0", "33:32"],
+          "unmodifiable_bits": [],
+          "writable_fields": ["7", "6", "5:4", "0", "33:32"],
           "wpri_fields": ["63:34", "31:8", "3:1"],
-          "spec_clause": "RISC-V Privileged Spec v1.12 for the base register (src/priv-csrs.tex L202 '0x10A & SRW & senvcfg'; src/supervisor.tex L808-L839: WPRI SXLEN-1:8, CBZE bit 7, CBCFE bit 6, CBIE bits 5:4, WPRI bits 3:1, FIOM bit 0; CBZE read-only zero because Zicboz is claimed by no profile; CBCFE/CBIE writable because Zicbom is claimed by p1-p3; FIOM writable because satp.MODE is a writable WARL field). PMM = bits 33:32, added by Ssnpm: RISC-V Pointer Masking Extensions v1.0.0, RISC-V Ratified Specifications Library v20260120, src/priv/zpm.html 17.1.2.4/17.1.2.7/17.1.2.8, and src/priv/supervisor.html 'Supervisor Environment Configuration (senvcfg) Register' L527-L540 'If the Ssnpm extension is implemented, the PMM field enables or disables pointer masking ... for the next-lower privilege mode (U/VU)' with Table 4 '{00: PMLEN=0, 01: Reserved, 10: PMLEN=XLEN-57=7, 11: PMLEN=XLEN-48=16}'. zpm 17.1.2.2 defines the ignore transform (sign-extend bit XLEN-PMLEN-1 for a virtual address, zero-extend for a physical one) and 17.1.2.6 lists the covered accesses. This profile implements the mandatory Supm/Ssnpm set PMLEN=0 and 7 only; Sspm/PMLEN=16 is not claimed, so 11 is WARL-canonicalised to 00 together with the reserved 01, which is the rule RTL applies and CASE=pointer_masking checks."
+          "spec_clause": "RISC-V ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9, src/priv/supervisor.adoc senvcfg: CSR0x10A controls FIOM0, CBIE5:4, CBCFE6, CBZE7 for U-mode. Ssnpm PMM33:32 supports00/10 (PMLEN0/7), with other encodings canonicalized to00. CBIE10 is reserved. The CBO/masking execution consumers and mstateen.ENVCFG access gate are required; writable storage alone is not full RVA23 acceptance."
         },
         {
           "name": "sscratch",

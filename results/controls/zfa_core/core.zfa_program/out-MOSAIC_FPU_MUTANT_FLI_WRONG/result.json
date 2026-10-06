@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "core.zfa_program",
+  "verdict": "FAIL",
+  "detail": "contract violated: fli.s f3, 0.3125 (retire 16) carries the ISA's value: r3=0xffffffff3ec00000 expected 0xffffffff3ea00000",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 1536,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T06:34:48Z",
+  "first_mismatch": "fli.s f3, 0.3125 (retire 16) carries the ISA's value: r3=0xffffffff3ec00000 expected 0xffffffff3ea00000: expected the I-093 floating-point scalar group executes through the core, got the machine stalled or produced the wrong value",
+  "failed_checks": ["fli.s f3, 0.3125 (retire 16) carries the ISA's value -- r3=0xffffffff3ec00000 expected 0xffffffff3ea00000", "no contract violation"]
+}

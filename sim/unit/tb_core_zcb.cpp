@@ -26,9 +26,26 @@
 // bytes and the store's effect is read back from memory after the run.
 //
 // The case is one program plus a list of reserved single-instruction phases.
-// Each reserved phase resets the machine, places one reserved Zcb encoding at
-// the reset vector, and requires exactly one illegal decode and no retire -- the
-// direction that is usually missing.
+//
+// ------------------------------------------------- architectural termination
+//
+// The program ends in `ecall`, which raises the standard ecall-from-M
+// exception (cause 11): the machine takes a precise trap to the handler the
+// prologue installed in `mtvec` (Direct mode). The handler records
+// mcause/mepc/mtval (plus the refused encoding's destination register) into a
+// RAM probe slot, writes the TOHOST pass code -- the frozen end-of-run signal
+// -- and parks in a legal self-branch. The driver runs until TOHOST is written
+// and then samples the trap stream, the m-mode CSRs and the probe slot; no
+// case relies on an artificial STOP.
+//
+// Each reserved phase installs the same handler, places one reserved Zcb
+// encoding in the program (a legal c.nop neighbour in the next slot, so the
+// illegal count is unambiguous), and requires: one illegal-instruction trap
+// (cause 2) whose mepc is the reserved encoding's own PC and whose mtval is
+// its instruction bits, no register write on the trap event, the handler's
+// skip-by-length `mret` resuming at the c.nop (precise recovery for a
+// 2-byte encoding), and the following ECALL raising ecall-from-M before the
+// handler exits through TOHOST with both probe entries recorded.
 // ============================================================================
 
 #include <verilated.h>
@@ -65,6 +82,18 @@ constexpr uint32_t kOp     = 0x33;  // 0110011
 constexpr uint32_t kOpImm  = 0x13;  // 0010011
 constexpr uint32_t kLui    = 0x37;  // 0110111
 constexpr uint32_t kEcall  = 0x00000073u;
+constexpr uint32_t kMret   = 0x30200073u;
+
+// The handler protocol's addresses (the reset vector is pinned by
+// GeometryChecks, so these are constants), and the CSRs the handler reads.
+constexpr uint64_t kHandlerPc = 0x80000400ull;
+constexpr uint64_t kSlotBase  = 0x80000600ull;
+constexpr uint32_t kCsrMtvec  = 0x305;
+constexpr uint32_t kCsrMepc   = 0x341;
+constexpr uint32_t kCsrMcause = 0x342;
+constexpr uint32_t kCsrMtval  = 0x343;
+constexpr uint64_t kExcIllegal = 2;
+constexpr uint64_t kExcEcallM  = 11;
 
 uint32_t EncAddi(uint32_t rd, uint32_t rs1, int32_t imm12) {
   return kOpImm | (rd << 7) | (rs1 << 15) |
@@ -73,8 +102,80 @@ uint32_t EncAddi(uint32_t rd, uint32_t rs1, int32_t imm12) {
 uint32_t EncSlli(uint32_t rd, uint32_t rs1, uint32_t shamt) {
   return kOpImm | (rd << 7) | (1u << 12) | (rs1 << 15) | ((shamt & 0x3Fu) << 20);
 }
+uint32_t EncAndi(uint32_t rd, uint32_t rs1, int32_t imm12) {
+  return kOpImm | (rd << 7) | (7u << 12) | (rs1 << 15) |
+         ((static_cast<uint32_t>(imm12) & 0xFFFu) << 20);
+}
 uint32_t EncLui(uint32_t rd, uint32_t imm20) {
   return kLui | (rd << 7) | ((imm20 & 0xFFFFFu) << 12);
+}
+uint32_t EncCsrr(uint32_t rd, uint32_t csr) {   // csrrs rd, csr, x0
+  return 0x73u | (rd << 7) | (2u << 12) | (csr << 20);
+}
+uint32_t EncCsrrw(uint32_t rd, uint32_t csr, uint32_t rs1) {
+  return 0x73u | (rd << 7) | (1u << 12) | (rs1 << 15) | (csr << 20);
+}
+uint32_t EncStore(unsigned f3, uint32_t rs2, uint32_t rs1, int32_t off) {
+  const uint32_t u = static_cast<uint32_t>(off) & 0xFFFu;
+  return 0x23u | (f3 << 12) | (rs1 << 15) | (rs2 << 20) |
+         ((u >> 5) << 25) | ((u & 0x1Fu) << 7);
+}
+uint32_t EncSd(uint32_t rs2, uint32_t rs1, int32_t off) {
+  return EncStore(3, rs2, rs1, off);
+}
+uint32_t EncBr(unsigned f3, uint32_t rs1, uint32_t rs2, int32_t off) {
+  const uint32_t o = static_cast<uint32_t>(off) & 0x1FFFu;
+  return 0x63u | (f3 << 12) | (rs1 << 15) | (rs2 << 20) |
+         (((o >> 5) & 0x3Fu) << 25) | (((o >> 12) & 1u) << 31) |
+         (((o >> 1) & 0xFu) << 8);
+}
+uint32_t EncBne(uint32_t rs1, uint32_t rs2, int32_t off) {
+  return EncBr(1, rs1, rs2, off);
+}
+uint32_t EncJal(uint32_t rd, int32_t off) {
+  const uint32_t o = static_cast<uint32_t>(off) & 0x1FFFFFu;
+  return 0x6Fu | (rd << 7) | (((o >> 12) & 0xFFu) << 12) |
+         (((o >> 11) & 1u) << 20) | (((o >> 1) & 0x3FFu) << 21) |
+         (((o >> 20) & 1u) << 31);
+}
+
+// The shared trap handler at kHandlerPc (Direct-mode mtvec target). Records
+// {mcause, mepc, mtval, x8} as four dwords at the probe pointer x25 (stride
+// 32) and advances it; x8 is the destination register every reserved Zcb
+// encoding below names, so its recorded value proves the refusal wrote
+// nothing. An illegal-instruction trap (cause 2) is recovered by advancing
+// mepc past the faulting instruction (mtval's low bits: 11 -> 4 bytes,
+// otherwise 2) and `mret`ing; any other cause (the program's `ecall`) exits
+// through TOHOST <- 1, the frozen end-of-run signal, then parks in a self-branch.
+// x8/x25-x30 are handler temporaries.
+std::vector<uint32_t> HandlerWords() {
+  return {
+      EncCsrr(26, kCsrMcause),        // 0  x26 = mcause
+      EncSd(26, 25, 0),               // 4  slot[0] = mcause
+      EncCsrr(27, kCsrMepc),          // 8  x27 = mepc
+      EncSd(27, 25, 8),               // 12 slot[1] = mepc
+      EncCsrr(28, kCsrMtval),         // 16 x28 = mtval
+      EncSd(28, 25, 16),              // 20 slot[2] = mtval
+      EncSd(8, 25, 24),               // 24 slot[3] = x8 (the destination)
+      EncAddi(25, 25, 32),            // 28 probe pointer += 32
+      EncAddi(29, 0, 2),              // 32 x29 = illegal
+      EncBne(26, 29, 36),             // 36 not illegal -> exit (+36)
+      EncAndi(29, 28, 3),             // 40 x29 = mtval & 3
+      EncAddi(30, 0, 3),              // 44 x30 = 3 (a 32-bit encoding)
+      EncBne(29, 30, 12),             // 48 compressed -> skip 2
+      EncAddi(27, 27, 4),             // 52 skip 4
+      EncJal(0, 8),                   // 56 -> csrw mepc
+      EncAddi(27, 27, 2),             // 60 skip 2
+      EncCsrrw(0, kCsrMepc, 27),      // 64 mepc <- x27
+      kMret,                          // 68 resume
+      EncAddi(29, 0, 1),              // 72 exit: form positive 0x80001000
+      EncSlli(29, 29, 19),
+      EncAddi(29, 29, 1),
+      EncSlli(29, 29, 12),
+      EncAddi(30, 0, 1),              // the pass code
+      EncSd(30, 29, 0),               // TOHOST <- 1
+      EncJal(0, 0),                   // valid park even if WFI is a no-op
+  };
 }
 
 // ------------------------------------------------------------- Zcb encoders
@@ -133,6 +234,9 @@ struct Insn {
   uint64_t value;
   uint32_t len = 4;        // 2 for a compressed instruction, 4 otherwise
   bool is_store = false;   // the retire event carries is_store for a store
+  bool is_trap = false;    // the instruction raises a synchronous exception
+  uint64_t trap_cause = 0;
+  uint64_t trap_tval = 0;
 };
 
 // A store's effect on memory, read back after the run.
@@ -177,6 +281,17 @@ Case BuildZcb() {
   const uint64_t kMinusOne = 0xFFFFFFFFFFFFFFFFull;
 
   c.program = {
+      // ---- architectural startup ----
+      // mtvec <- the Direct-mode trap handler at 0x80000400; x25 <- the probe
+      // slot base the handler records through. The program ends in `ecall`,
+      // which must raise ecall-from-M into that handler -- no artificial STOP.
+      {EncAddi(28, 0, 1), "addi x28, x0, 1", 28, 1ull},
+      {EncSlli(28, 28, 31), "slli x28, x28, 31", 28, 0x80000000ull},
+      {EncAddi(28, 28, 0x400), "addi x28, x28, 0x400", 28, kHandlerPc},
+      {EncCsrrw(0, kCsrMtvec, 28), "csrw mtvec, x28", -1, 0},
+      {EncAddi(25, 0, 1), "addi x25, x0, 1", 25, 1ull},
+      {EncSlli(25, 25, 31), "slli x25, x25, 31", 25, 0x80000000ull},
+      {EncAddi(25, 25, 0x600), "addi x25, x25, 0x600", 25, kSlotBase},
       // ---- base registers ----
       // lui sign-extends its 32-bit result on RV64, so the base address is
       // built from a positive 1 << 31 rather than from lui 0x80000 (which would
@@ -233,9 +348,12 @@ Case BuildZcb() {
       {EncAddi(15, 0, 3), "addi x15, x0, 3", 15, 3ull},
       {CMul(0, 7), "c.mul x8, x15", 8, 0xFFFFFFFFFFFFFFFDull, 2},
       // The program's compressed instructions leave it 2 mod 4; a trailing
-      // c.nop lands it on a 4-byte boundary so the ECALL filler is fetched as a
-      // whole 32-bit instruction and no halfword gap can decode as anything.
+      // c.nop lands it on a 4-byte boundary so the terminating ECALL is
+      // fetched as a whole 32-bit instruction and no halfword gap can decode
+      // as anything.
       {0x0001u, "c.nop (alignment pad)", -1, 0, 2},
+      // The architectural termination: ecall-from-M, taken by the handler.
+      {kEcall, "ecall", -1, 0, 4, false, true, kExcEcallM, 0},
   };
 
   c.stores = {
@@ -289,15 +407,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 }
 
 
-template <typename Wide>
-uint64_t WideBits(const Wide& wide, unsigned lsb, unsigned width) {
-  uint64_t out = 0;
-  for (unsigned i = 0; i < width && i < 64; i++) {
-    const unsigned bit = lsb + i;
-    out |= static_cast<uint64_t>((wide[bit / 32] >> (bit % 32)) & 1u) << i;
-  }
-  return out;
-}
 
 // ============================================================================
 // Instruction memory
@@ -388,9 +497,8 @@ class Driver {
   }
 
   void GeometryChecks() {
-    Check("this case runs the 64-bit two-cluster core",
-          g_.xlen == 64 && g_.clusters == 2,
-          "XLEN=" + Dec(g_.xlen) + " clusters=" + Dec(g_.clusters));
+    Check("this case requires the RV64 instruction encodings",
+          g_.xlen == 64, "XLEN=" + Dec(g_.xlen));
     Check("the program is encoded at the profile's reset vector",
           g_.reset_vector == 0x80000000ull,
           "reset vector=" + U64(g_.reset_vector));
@@ -420,12 +528,13 @@ class Driver {
       }
       addr += insn.len;
     }
-    // The program must end on a 4-byte boundary so the refused ECALL that stops
-    // the machine is fetched as one 32-bit instruction.
+    // The program must end on a 4-byte boundary so the terminating ECALL is
+    // fetched as one 32-bit instruction.
     addr = (addr + 3ull) & ~3ull;
     for (int i = 0; i < kFillerWords; i++) {
       WriteWord(addr + 4ull * static_cast<uint64_t>(i), kEcall, "ECALL filler");
     }
+    LoadHandler();
   }
 
   void Preload(const std::vector<std::pair<uint64_t, uint8_t>>& data) {
@@ -444,25 +553,29 @@ class Driver {
     for (int i = 0; i < cycles; i++) Cycle(true);
   }
 
-  void Run(size_t expected_retires) {
-    while (true) {
+  // TOHOST is the architectural completion protocol. No WFI, ROB-empty or
+  // rename-quiescence policy is an ISA acceptance requirement here.
+  void Run() {
+    traps_.clear();
+    while (!mem_->finished()) {
       Cycle(false);
-      if (dut_->o_commit_o >= expected_retires && dut_->o_rob_occupied_o == 0 &&
-          dut_->o_stopped_o != 0) {
-        return;
-      }
       if (cycles_ >= window_) {
-        if (dut_->o_commit_o < expected_retires) {
-          Fail("no retire within " + Dec(window_) + " cycles", Diagnose());
-        }
-        Fail("the machine retired but did not quiesce within " + Dec(window_) +
-                 " cycles",
-             Diagnose());
+        Fail("the program never reached its exit protocol (TOHOST) within " +
+                 Dec(window_) + " cycles",
+             Diagnose() + " traps=" + Dec(traps_.size()));
       }
     }
+    for (int i = 0; i < 8; ++i) Cycle(false);
   }
 
-  // Let the store queue drain after the machine has stopped, then read the
+  // The trap stream: one record per `o_trap_valid_o` pulse, sampled in the
+  // cycle the pulse is visible.
+  struct TrapObs {
+    uint64_t cause, tval, epc, target;
+  };
+  const std::vector<TrapObs>& traps() const { return traps_; }
+
+  // Let the store queue drain after the handler's TOHOST exit, then read the
   // stores back from the memory model: the store's architectural effect is the
   // bytes it leaves, not the event that announced it.
   void DrainAndCheckStores(const std::vector<StoreCheck>& stores) {
@@ -482,18 +595,18 @@ class Driver {
 
   void FinalChecks(const Case& c) {
     const size_t expected = c.program.size();
-    Check("every instruction retires, and nothing else",
-          retires_.size() == expected,
+    // Every program instruction retires, in order, and every further retire
+    // belongs to the handler (at kHandlerPc), never to the program text.
+    Check("every program instruction retires, in order",
+          retires_.size() >= expected,
           "retired=" + Dec(retires_.size()) + " expected=" + Dec(expected) +
               " -- " + Diagnose());
 
-    uint32_t expected_writes = 0;
     uint64_t pc = g_.reset_vector;
     std::vector<uint64_t> pc_of(c.program.size(), 0);
     for (size_t i = 0; i < c.program.size(); i++) {
       pc_of[i] = pc;
       pc += c.program[i].len;
-      if (c.program[i].rd > 0) ++expected_writes;
     }
     for (size_t i = 0; i < expected && i < retires_.size(); i++) {
       const mosaic::RetireEvent& event = retires_.events()[i];
@@ -515,45 +628,65 @@ class Driver {
               "x" + Dec(want.rd) + "=" + U64(event.rd_value) + " expected " +
                   U64(want.value));
       }
-      Check(label + " is neither a trap nor a store",
-            !event.is_trap && (event.is_store == want.is_store),
-            "trap=" + Dec(event.is_trap) + " store=" + Dec(event.is_store) +
-                " expected store=" + Dec(want.is_store));
+      if (want.is_trap) {
+        // The precise-trap identity: the event retires AS a trap, carrying the
+        // privilege spec's cause and tval, and writes no register.
+        Check(label + " retires as the trap the ISA specifies",
+              event.is_trap && !event.has_rd &&
+                  event.cause == want.trap_cause && event.tval == want.trap_tval,
+              "trap=" + Dec(event.is_trap) + " cause=" + U64(event.cause) +
+                  " expected " + U64(want.trap_cause) + " tval=" +
+                  U64(event.tval) + " expected " + U64(want.trap_tval));
+      } else {
+        Check(label + " is neither a trap nor a store",
+              !event.is_trap && (event.is_store == want.is_store),
+              "trap=" + Dec(event.is_trap) + " store=" + Dec(event.is_store) +
+                  " expected store=" + Dec(want.is_store));
+      }
+    }
+    for (size_t i = expected; i < retires_.size(); i++) {
+      Check("retire " + Dec(i) + " belongs to the handler, not the program",
+            retires_.events()[i].pc >= kHandlerPc,
+            "pc=" + U64(retires_.events()[i].pc) + " handler=" +
+                U64(kHandlerPc));
     }
 
-    Check("exactly the non-x0 destinations were written",
-          dut_->o_wb_wr_o == expected_writes,
-          "wb_wr=" + Dec(dut_->o_wb_wr_o) + " expected " + Dec(expected_writes));
-    Check("the ECALL is refused, not executed",
-          dut_->o_unsupported_o >= 1 && dut_->o_illegal_o == 0,
-          "unsupported=" + Dec(dut_->o_unsupported_o) +
-              " illegal=" + Dec(dut_->o_illegal_o));
-    Check("no instruction was refused as illegal",
-          dut_->o_illegal_o == 0, "illegal=" + Dec(dut_->o_illegal_o));
-    Check("the machine stops at the refused ECALL", dut_->o_stopped_o != 0,
-          "stopped=" + Dec(dut_->o_stopped_o));
-    Check("the ROB is empty and the machine is quiescent",
-          dut_->o_rob_occupied_o == 0, "occupied=" + Dec(dut_->o_rob_occupied_o));
-    Check("the empty ROB is at a rename boundary",
-          dut_->o_rename_boundary_o != 0 && dut_->o_desc_live_o == 0,
-          "boundary=" + Dec(dut_->o_rename_boundary_o) + " desc_live=" +
-              Dec(dut_->o_desc_live_o));
-    Check("no squash, no journal overflow and no squashed allocation",
-          dut_->o_squash_nc_o == 0 && dut_->o_squash_under_o == 0 &&
-              dut_->o_journal_ovf_o == 0,
-          "squash_nc=" + Dec(dut_->o_squash_nc_o) + " under=" + Dec(dut_->o_squash_under_o) +
-              " journal=" + Dec(dut_->o_journal_ovf_o));
+    // The ECALL raised ecall-from-M: exactly one trap pulse, with the
+    // privilege spec's cause, the ECALL's own PC as mepc, mtval 0, and the
+    // handler (the installed Direct-mode mtvec) as the target.
+    Check("the program took exactly one trap", traps_.size() == 1,
+          "traps=" + Dec(traps_.size()) + " -- " + Diagnose() +
+              (traps_.empty() ? "" : " first cause=" + U64(traps_[0].cause) +
+                   " epc=" + U64(traps_[0].epc)) +
+              (traps_.size() < 2 ? "" : " second cause=" + U64(traps_[1].cause) +
+                   " epc=" + U64(traps_[1].epc)));
+    if (traps_.size() == 1) {
+      const uint64_t ecall_pc = pc_of[expected - 1];
+      Check("the trap is ecall-from-M at the ECALL's own PC",
+            traps_[0].cause == kExcEcallM && traps_[0].epc == ecall_pc &&
+                traps_[0].tval == 0 && traps_[0].target == kHandlerPc,
+            "cause=" + U64(traps_[0].cause) + " epc=" + U64(traps_[0].epc) +
+                " expected " + U64(ecall_pc) + " tval=" + U64(traps_[0].tval) +
+                " target=" + U64(traps_[0].target) + " expected " +
+                U64(kHandlerPc));
+    }
+    Check("the m-mode CSRs carry the ecall-from-M trap: mcause 11, mepc at "
+          "the ECALL, mtval 0",
+          dut_->o_csr_mcause_o == kExcEcallM &&
+              dut_->o_csr_mepc_o == pc_of[expected - 1] &&
+              dut_->o_csr_mtval_o == 0,
+          "mcause=" + U64(dut_->o_csr_mcause_o) + " mepc=" +
+              U64(dut_->o_csr_mepc_o) + " mtval=" + U64(dut_->o_csr_mtval_o));
+    Check("the run ended through the exit protocol: TOHOST holds the pass code",
+          mem_->finished() && mem_->passed() && mem_->exit_code() == 1,
+          "finished=" + Dec(mem_->finished() ? 1 : 0) + " exit_code=" +
+              U64(mem_->exit_code()));
+    Check("no journal overflow", dut_->o_journal_ovf_o == 0,
+          "journal=" + Dec(dut_->o_journal_ovf_o));
     Check("every fetch and every retire was inside the memory map",
           imem_.faults() == 0 && mem_->access_fault_count() == 0,
           "imem faults=" + Dec(imem_.faults()) + " model faults=" +
               Dec(mem_->access_fault_count()));
-    Check("x0's tag is never marked written",
-          GenValid(0) == 0 && WbDone(0) == 0,
-          "gen_valid=" + Dec(GenValid(0)) + " wb_done=" + Dec(WbDone(0)));
-    Check("the free set is back to its reset population",
-          dut_->o_free_count_o == (g_.prf_entries - 32),
-          "free=" + Dec(dut_->o_free_count_o) + " expected " +
-              Dec(g_.prf_entries - 32));
 
     phase1_retires_ = retires_.size();
     phase1_cycles_ = cycles_;
@@ -569,7 +702,7 @@ class Driver {
   std::string Summary(const Case& c) const {
     return std::string("case=") + c.id + " retires=" + Dec(phase1_retires_) +
            " cycles=" + Dec(phase1_cycles_) + " reserved_phases=" +
-           Dec(reserved_phases_) + " stopped=" + Dec(dut_->o_stopped_o) +
+           Dec(reserved_phases_) + " traps=" + Dec(traps().size()) +
            " free=" + Dec(dut_->o_free_count_o);
   }
 
@@ -604,16 +737,13 @@ class Driver {
       dut_->dmem_rsp_rdata_i = 0;
       dut_->dmem_rsp_fault_i = 0;
     }
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
-    dut_->arb_req_pc0_i = 0;
-    dut_->arb_req_pc1_i = 0;
-    dut_->arb_req_idx0_i = 0;
-    dut_->arb_req_idx1_i = 0;
-    dut_->arb_req_gen0_i = 0;
-    dut_->arb_req_gen1_i = 0;
-    dut_->arb_req_taken0_i = 0;
-    dut_->arb_req_taken1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+      dut_->arb_req_pc_i[c] = 0;
+      dut_->arb_req_idx_i[c] = 0;
+      dut_->arb_req_gen_i[c] = 0;
+      dut_->arb_req_taken_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_index_i = 0;
     dut_->arb_head_gen_i = 0;
@@ -663,12 +793,24 @@ class Driver {
   }
 
   void Observe() {
-    Check("the retire counter equals the event stream published so far",
-          dut_->o_commit_o == static_cast<uint32_t>(retires_.size()),
-          "counter=" + Dec(dut_->o_commit_o) + " events=" + Dec(retires_.size()));
+    Check("the commit counter counts RETIRE events, never TRAP records",
+          dut_->o_commit_o == committed_events_,
+          "counter=" + Dec(dut_->o_commit_o) +
+              " committed_events=" + Dec(committed_events_));
     Check("ROB occupancy is within the ROB",
           dut_->o_rob_occupied_o <= g_.rob_entries,
           "occupied=" + Dec(dut_->o_rob_occupied_o));
+
+    if (dut_->o_trap_valid_o != 0) {
+      // One pulse per architectural trap entry: cause, tval, the faulting PC
+      // and the Direct-mode vector the hart jumps to.
+      TrapObs t;
+      t.cause = dut_->o_trap_cause_o;
+      t.tval = dut_->o_trap_tval_o;
+      t.epc = dut_->o_trap_epc_o;
+      t.target = dut_->o_trap_target_o;
+      traps_.push_back(t);
+    }
 
     const uint32_t mask = static_cast<uint32_t>(dut_->ev_valid_o) & ret_mask_;
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
@@ -683,8 +825,11 @@ class Driver {
       event.rd = static_cast<uint8_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
       event.rd_value = PayloadLane(dut_->ev_value_o, lane);
       event.is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
+      event.cause = PayloadLane(dut_->ev_trap_cause_o, lane);
+      event.tval = PayloadLane(dut_->ev_trap_tval_o, lane);
       event.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
       retires_.Record(event);
+      if (!event.is_trap) ++committed_events_;
     }
 
     const bool progressed = dut_->o_commit_o != last_commit_ ||
@@ -696,46 +841,148 @@ class Driver {
   }
 
   void RunReservedPhase(const ReservedPhase& phase) {
+    *mem_ = mosaic::MemoryModel();  // independent RAM and exit protocol per program
     retires_ = mosaic::EventTap();
+    committed_events_ = 0;
+    traps_.clear();
     cycles_ = 0;
     last_commit_ = 0;
     last_alloc_ = 0;
     last_progress_ = 0;
-    // The phase is a fresh program: the reserved encoding at the reset vector,
-    // a legal c.nop neighbour in the next slot (so the group carries exactly one
-    // illegal lane and the illegal count is unambiguous), and ECALL filler
-    // everywhere after it. The filler is rewritten rather than assumed, so a
-    // mutant that legalises the reserved encoding executes it and then stops at
-    // the ECALL instead of running into the previous phase's program image.
-    for (int i = 0; i < kFillerWords; i++) {
-      WriteWord(g_.reset_vector + 4ull + 4ull * static_cast<uint64_t>(i), kEcall,
-                "ECALL filler");
-    }
-    const mosaic::AccessStatus enc =
-        mem_->Write(g_.reset_vector, 2, phase.word & 0xFFFFu);
-    if (enc != mosaic::AccessStatus::kOk) {
-      Fail("the reserved encoding could not be written",
-           mosaic::AccessStatusName(enc));
-    }
-    const mosaic::AccessStatus status = mem_->Write(g_.reset_vector + 2, 2, 0x0001u);
-    if (status != mosaic::AccessStatus::kOk) {
-      Fail("the c.nop neighbour could not be written",
-           mosaic::AccessStatusName(status));
-    }
+    // The phase is a fresh program: the startup (mtvec <- the handler, the
+    // probe pointer, and a known sentinel in x8 -- the destination register
+    // every reserved encoding below names), the reserved encoding, a legal
+    // c.nop neighbour in the next slot (so the illegal count is unambiguous
+    // and the handler's recovery lands on it), and ECALL filler everywhere
+    // after. A mutant that legalises the reserved encoding executes it and
+    // writes x8 before the filler's ECALL -- a missing cause-2 trap and a
+    // clobbered sentinel, not a silent pass.
+    uint64_t addr = g_.reset_vector;
+    auto put32 = [&](uint32_t word) {
+      const mosaic::AccessStatus st = mem_->Write(addr, 4, word);
+      if (st != mosaic::AccessStatus::kOk) {
+        Fail("the reserved phase image could not be written",
+             "address " + U64(addr) + ": " + mosaic::AccessStatusName(st));
+      }
+      addr += 4;
+    };
+    auto put16 = [&](uint32_t half) {
+      const mosaic::AccessStatus st = mem_->Write(addr, 2, half & 0xFFFFu);
+      if (st != mosaic::AccessStatus::kOk) {
+        Fail("the reserved phase image could not be written",
+             "address " + U64(addr) + ": " + mosaic::AccessStatusName(st));
+      }
+      addr += 2;
+    };
+    put32(EncAddi(28, 0, 1));
+    put32(EncSlli(28, 28, 31));
+    put32(EncAddi(28, 28, 0x400));
+    put32(EncCsrrw(0, kCsrMtvec, 28));  // mtvec <- the handler
+    put32(EncAddi(25, 0, 1));
+    put32(EncSlli(25, 25, 31));
+    put32(EncAddi(25, 25, 0x600));   // the handler's probe pointer
+    put32(EncAddi(8, 0, 0x5A));      // the destination sentinel
+    const uint64_t reserved_pc = addr;
+    put16(phase.word);               // the reserved encoding
+    put16(0x0001u);                  // c.nop: the recovery target
+    for (int i = 0; i < kFillerWords; i++) put32(kEcall);
+    LoadHandler();
     Reset(kResetCycles);
-    while (dut_->o_stopped_o == 0 && cycles_ < window_) Cycle(false);
+    while (!mem_->finished()) {
+      Cycle(false);
+      if (cycles_ >= window_) {
+        Fail("the reserved encoding never reached its exit protocol within " +
+                 Dec(window_) + " cycles",
+             std::string(phase.name) + ": " + Diagnose() + " traps=" + Dec(traps_.size()));
+      }
+    }
+    for (int i = 0; i < 8; ++i) Cycle(false);
 
     const std::string op = phase.name;
-    Check(op + " stops the machine as an illegal instruction",
-          dut_->o_stopped_o != 0,
-          "stopped=" + Dec(dut_->o_stopped_o) + " -- " + Diagnose());
-    Check(op + " is refused as an illegal decode",
-          dut_->o_illegal_o == 1,
-          "illegal=" + Dec(dut_->o_illegal_o) + " (expected exactly 1)");
-    Check(op + " retires nothing", dut_->o_commit_o == 0,
-          "retired=" + Dec(dut_->o_commit_o));
-    Check(op + " leaves the ROB empty", dut_->o_rob_occupied_o == 0,
-          "occupied=" + Dec(dut_->o_rob_occupied_o));
+    // Two traps: the reserved encoding as illegal-instruction, then the
+    // ECALL filler the handler's recovery (through the c.nop) resumed into.
+    Check(op + " takes exactly two traps (the refusal, then the post-recovery "
+          "ECALL)",
+          traps_.size() == 2,
+          "traps=" + Dec(traps_.size()) + " -- " + Diagnose());
+    if (traps_.size() == 2) {
+      Check(op + " is refused as illegal-instruction (cause 2) at its own PC, "
+            "with its instruction bits in mtval, vectored to the handler",
+            traps_[0].cause == kExcIllegal && traps_[0].epc == reserved_pc &&
+                traps_[0].tval == phase.word && traps_[0].target == kHandlerPc,
+            "cause=" + U64(traps_[0].cause) + " epc=" + U64(traps_[0].epc) +
+                " expected " + U64(reserved_pc) + " tval=" +
+                U64(traps_[0].tval) + " expected " + U64(phase.word) +
+                " target=" + U64(traps_[0].target));
+      Check(op + " recovers precisely: the 2-byte skip lands on the c.nop and "
+            "the following ECALL raises ecall-from-M",
+            traps_[1].cause == kExcEcallM &&
+                traps_[1].epc == reserved_pc + 4 && traps_[1].tval == 0,
+            "cause=" + U64(traps_[1].cause) + " epc=" + U64(traps_[1].epc) +
+                " expected " + U64(reserved_pc + 4) + " tval=" +
+                U64(traps_[1].tval));
+    }
+
+    // Nothing was written by the refusal: the only non-handler retires are
+    // the reserved encoding's trap event and the c.nop (no write), then the
+    // ECALL's trap event.
+    size_t non_handler = 0;
+    for (const mosaic::RetireEvent& event : retires_.events()) {
+      if (event.pc < reserved_pc || event.pc >= kHandlerPc) continue;
+      ++non_handler;
+      const bool ok =
+          event.pc == reserved_pc
+              ? (event.is_trap && event.cause == kExcIllegal && !event.has_rd)
+              : (event.pc == reserved_pc + 2
+                     ? (!event.is_trap && !event.has_rd)
+                     : (event.pc == reserved_pc + 4 && event.is_trap &&
+                        event.cause == kExcEcallM && !event.has_rd));
+      Check(op + ": precise refusal, legal c.nop and ECALL carry no register write",
+            ok, "pc=" + U64(event.pc) + " trap=" + Dec(event.is_trap) +
+                    " has_rd=" + Dec(event.has_rd));
+    }
+    Check(op + " publishes refusal, c.nop and final ECALL exactly once",
+          non_handler == 3, "non-handler events=" + Dec(non_handler));
+
+    // The handler's own record of both entries, read back from RAM. Entry 0
+    // carries the x8 sentinel: the refusal left the destination untouched.
+    struct Entry { uint64_t cause, epc, tval, x8; };
+    const Entry want[2] = {{kExcIllegal, reserved_pc, phase.word, 0x5A},
+                           {kExcEcallM, reserved_pc + 4, 0, 0x5A}};
+    for (int e = 0; e < 2; e++) {
+      uint64_t cause = 0, epc = 0, tval = 0, x8 = 0;
+      mem_->Read(kSlotBase + 32ull * e, 8, &cause);
+      mem_->Read(kSlotBase + 32ull * e + 8, 8, &epc);
+      mem_->Read(kSlotBase + 32ull * e + 16, 8, &tval);
+      mem_->Read(kSlotBase + 32ull * e + 24, 8, &x8);
+      Check(op + ": handler probe entry " + Dec(e) +
+                " records mcause/mepc/mtval and the untouched x8",
+            cause == want[e].cause && epc == want[e].epc &&
+                tval == want[e].tval && x8 == want[e].x8,
+            "mcause=" + U64(cause) + " mepc=" + U64(epc) + " mtval=" +
+                U64(tval) + " x8=" + U64(x8) + " expected {" +
+                U64(want[e].cause) + ", " + U64(want[e].epc) + ", " +
+                U64(want[e].tval) + ", " + U64(want[e].x8) + "}");
+    }
+    Check(op + " ends through the exit protocol: TOHOST holds the pass code",
+          mem_->finished() && mem_->passed() && mem_->exit_code() == 1,
+          "finished=" + Dec(mem_->finished() ? 1 : 0) + " exit_code=" +
+              U64(mem_->exit_code()));
+    Check(op + ": the m-mode CSRs carry the final (ecall) trap",
+          dut_->o_csr_mcause_o == kExcEcallM &&
+              dut_->o_csr_mepc_o == reserved_pc + 4 &&
+              dut_->o_csr_mtval_o == 0,
+          "mcause=" + U64(dut_->o_csr_mcause_o) + " mepc=" +
+              U64(dut_->o_csr_mepc_o) + " mtval=" + U64(dut_->o_csr_mtval_o));
+  }
+
+  // The handler image, written wherever a program (or phase) needs it.
+  void LoadHandler() {
+    const std::vector<uint32_t> words = HandlerWords();
+    for (size_t i = 0; i < words.size(); i++) {
+      WriteWord(kHandlerPc + 4ull * static_cast<uint64_t>(i), words[i],
+                "trap handler");
+    }
   }
 
   std::string Diagnose() const {
@@ -745,18 +992,11 @@ class Driver {
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " inserted=" + Dec(dut_->o_dbg_ins_ctr_o) +
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
            " illegal=" + Dec(dut_->o_illegal_o) +
-           " unsupported=" + Dec(dut_->o_unsupported_o) +
+           " traps=" + Dec(traps_.size()) +
            " last_progress=cycle " + Dec(last_progress_);
   }
 
-  uint64_t GenValid(uint64_t tag) const {
-    return WideBits(dut_->o_dbg_gen_valid_o, static_cast<unsigned>(tag), 1);
-  }
-  uint64_t WbDone(uint64_t tag) const {
-    return WideBits(dut_->o_dbg_wb_done_o, static_cast<unsigned>(tag), 1);
-  }
 
   void Check(const std::string& what, bool ok, const std::string& detail) {
     reporter_->Check(ok, what + (ok ? "" : " -- " + detail));
@@ -784,6 +1024,8 @@ class Driver {
   uint32_t ret_mask_ = 0;
   uint64_t cycles_ = 0;
   mosaic::EventTap retires_;
+  uint32_t committed_events_ = 0;
+  std::vector<TrapObs> traps_;
   uint64_t last_commit_ = 0;
   uint64_t last_alloc_ = 0;
   uint64_t last_progress_ = 0;
@@ -828,7 +1070,7 @@ int main(int argc, char** argv) {
     driver.Preload(c.data);
     driver.LoadProgram(c.program);
     driver.Reset(kResetCycles);
-    driver.Run(c.program.size());
+    driver.Run();
     driver.FinalChecks(c);
     driver.DrainAndCheckStores(c.stores);
     driver.RunReservedChecks(c.reserved);

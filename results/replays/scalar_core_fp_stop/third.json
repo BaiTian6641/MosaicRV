@@ -1,0 +1,54 @@
+{
+  "package": "I-050",
+  "case": "fp.precise_flags_and_boxing",
+  "profile": "p2",
+  "attempts": 3,
+  "verdict": "BLOCKED",
+  "attempt_details": [
+    {
+      "attempt": 1,
+      "stage": "SV build",
+      "first_failure": "mosaic_core_tb u_tlb missing output pin xl_htinst_o"
+    },
+    {
+      "attempt": 2,
+      "stage": "C++ build",
+      "first_failure": "const RunResult used with non-const Slot accessor",
+      "compiler_output": "artifact://17991"
+    },
+    {
+      "attempt": 3,
+      "stage": "runtime",
+      "observed_exit": 1,
+      "result": {
+        "schema_version": 1,
+        "case": "fp.precise_flags_and_boxing",
+        "verdict": "FAIL",
+        "detail": "checks=214 phases=8 seed=1",
+        "seed": 1,
+        "max_cycles": 4000000,
+        "checks": 215,
+        "failures": 8,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-05T04:45:41Z",
+        "first_mismatch": "",
+        "failed_checks": [
+          "wrong-path: exactly the faulting load trapped at 0x0000000080000044 (got 0 trap(s))",
+          "wrong-path: an FP operation was in flight at the squash (4 issued, 4 completed)",
+          "wrong-path: a squashed FP operation contributes no fflags -- got OF|NX",
+          "wrong-path: a squashed FP operation writes no destination -- f5 reads 0x000000007f800000, and +inf would mean the squashed multiply had installed its result",
+          "fs-dirty: a software write of FS=Initial lands: mstatus reads 0x0000000000002000",
+          "fs-dirty: fmv.x.w does not dirty mstatus.FS: reads 0x0000000000002000",
+          "fs-dirty: an FP write sets mstatus.FS = Dirty: reads 0x0000000000006000",
+          "fs-dirty: fsw does not dirty mstatus.FS: reads 0x0000000000002000"
+        ]
+      },
+      "run_log": "# profile p2\n$ /Users/flare/MosaicRV/build/p2/unit/fp.precise_flags_and_boxing/fp.precise_flags_and_boxing --case fp.precise_flags_and_boxing --out /Users/flare/MosaicRV/results/unit/fp.precise_flags_and_boxing/p2 --seed 1 --max-cycles 4000000\nCHECK FAILED: wrong-path: exactly the faulting load trapped at 0x0000000080000044 (got 0 trap(s))\nCHECK FAILED: wrong-path: an FP operation was in flight at the squash (4 issued, 4 completed)\nCHECK FAILED: wrong-path: a squashed FP operation contributes no fflags -- got OF|NX\nCHECK FAILED: wrong-path: a squashed FP operation writes no destination -- f5 reads 0x000000007f800000, and +inf would mean the squashed multiply had installed its result\nCHECK FAILED: fs-dirty: a software write of FS=Initial lands: mstatus reads 0x0000000000002000\nCHECK FAILED: fs-dirty: fmv.x.w does not dirty mstatus.FS: reads 0x0000000000002000\nCHECK FAILED: fs-dirty: an FP write sets mstatus.FS = Dirty: reads 0x0000000000006000\nCHECK FAILED: fs-dirty: fsw does not dirty mstatus.FS: reads 0x0000000000002000\nRESULT FAIL fp.precise_flags_and_boxing checks=214 phases=8 seed=1\n",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_core_tb -Mdir /Users/flare/MosaicRV/build/p2/unit/fp.precise_flags_and_boxing/obj_dir -I/Users/flare/MosaicRV/build/p2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p2/sim -o /Users/flare/MosaicRV/build/p2/unit/fp.precise_flags_and_boxing/fp.precise_flags_and_boxing /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_cmp.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_target.sv /Users/flare/MosaicRV/rtl/core/mosaic_predictor.sv /Users/flare/MosaicRV/rtl/core/mosaic_fetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_decoder.sv /Users/flare/MosaicRV/rtl/core/mosaic_rename.sv /Users/flare/MosaicRV/rtl/core/mosaic_rob.sv /Users/flare/MosaicRV/rtl/core/mosaic_iq.sv /Users/flare/MosaicRV/rtl/core/mosaic_prf.sv /Users/flare/MosaicRV/rtl/core/mosaic_wb_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_macro_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_dispatch.sv /Users/flare/MosaicRV/rtl/core/mosaic_steering.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster_bypass.sv /Users/flare/MosaicRV/rtl/core/mosaic_redirect_arb.sv /Users/flare/MosaicRV/rtl/core/mosaic_muldiv.sv /Users/flare/MosaicRV/rtl/core/mosaic_retire.sv /Users/flare/MosaicRV/rtl/core/mosaic_md_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_exec_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_h_exec.sv /Users/flare/MosaicRV/rtl/core/mosaic_core.sv /Users/flare/MosaicRV/rtl/core/mosaic_owner_fsm.sv /Users/flare/MosaicRV/rtl/core/mosaic_lane_broker.sv /Users/flare/MosaicRV/rtl/core/mosaic_csr.sv /Users/flare/MosaicRV/rtl/core/mosaic_interrupt.sv /Users/flare/MosaicRV/rtl/core/mosaic_fpu.sv /Users/flare/MosaicRV/rtl/core/mosaic_fp_unit.sv /Users/flare/MosaicRV/sim/tb/mosaic_core_tb.sv /Users/flare/MosaicRV/sim/unit/tb_core_fp.cpp /Users/flare/MosaicRV/sim/common/elf_loader.cpp /Users/flare/MosaicRV/sim/common/memory_model.cpp /Users/flare/MosaicRV/sim/common/event_tap.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "binary_sha256": "8e823ef523bc6ee759e456645a2ba81c4a30ed37cb4d12912d6956fc0d8cb52c"
+    }
+  ],
+  "stop_rule": "No fourth own registered-case rebuild under unchanged instructions; continue independent work."
+}

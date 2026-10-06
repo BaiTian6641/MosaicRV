@@ -98,10 +98,6 @@ AccessStatus MemoryModel::Read(uint64_t address, unsigned size, uint64_t* value)
     return AccessStatus::kAccessFault;
   }
 
-  if (address == MOSAIC_TOHOST) {
-    *value = 0;  // reads as "still running"
-    return AccessStatus::kOk;
-  }
   if (address == MOSAIC_FROMHOST) {
     *value = input_word_;
     return AccessStatus::kOk;
@@ -145,17 +141,14 @@ AccessStatus MemoryModel::Write(uint64_t address, unsigned size, uint64_t value)
     return AccessStatus::kAccessFault;
   }
 
-  // The test protocol lives in ordinary RAM, because an external reference model
-  // (HTIF, and therefore Spike) can only poll a tohost that is real memory. It is
-  // therefore handled before the region-kind switch, not inside the device branch.
+  // Protocol notification observes an ordinary RAM store. The word must also
+  // remain readable as RAM for HTIF polling and independent memory comparison.
   if (address == MOSAIC_TOHOST) {
-    device_events_.push_back({address, value, true});
     if (value != 0) {
       finished_ = true;
       passed_ = (value & 1u) != 0;
       exit_code_ = value;
     }
-    return AccessStatus::kOk;
   }
   if (address == MOSAIC_FROMHOST) {
     device_events_.push_back({address, value, true});

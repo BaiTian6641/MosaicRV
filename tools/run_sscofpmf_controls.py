@@ -27,8 +27,6 @@ case's own supervisor-view check found, and the retirement boundary:
                                         cover it: the instruction behind the
                                         overflow's edge now retires in that cycle
                                         and the trap is one instruction late.
-  MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED  the whole younger-lane predicate is gone,
-                                        with the same consequence
 """
 
 from __future__ import annotations
@@ -72,16 +70,9 @@ CONTROLS = [
      "invisible in sip/sie (the shipped defect this case found)",
      "LCOFIP is visible in sip"),
     ("MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED", "rtl/core/mosaic_core.sv",
-     "the younger-lane predicate drops its \"becomes pending at this edge\" half. A "
-     "count overflow is not a system macro, so the older `sys_head && "
-     "sys_csr_writes_q && |irq_pending_gate` half cannot cover it; the "
-     "instruction behind the overflow's pending edge retires in that cycle and "
-     "the trap is taken one instruction late",
-     "exactly lane 0 retires at the edge"),
-    ("MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED", "rtl/core/mosaic_core.sv",
-     "the whole younger-lane retirement-boundary predicate is removed: same "
-     "consequence, the instruction behind the overflow's pending edge retires "
-     "in that cycle",
+     "the ordinary-retirement imminent-interrupt gate is removed, so a counter "
+     "overflow can retire a younger instruction at the same edge and the trap "
+     "is taken one instruction late",
      "exactly lane 0 retires at the edge"),
     # The posted-store drain can overflow independently of ordinary ALU
     # retirement. The nonpending twin must publish a multi-lane ordinary prefix

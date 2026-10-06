@@ -1,0 +1,410 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://mosaicrv.invalid/schema/lockstep.schema.json",
+  "title": "MosaicRV optional lockstep safety declaration (I-087)",
+  "description": "Shape contract for config/safety/lockstep.json: the per-profile none / dcls-lockstep / tmr-lockstep declaration, the fault model, the shared-domain protection classification and the residual common-mode list. Deliberately written against the dependency-free subset validator (tools/mosaic/jsonschema_mini.py): only keywords that validator implements appear here, so nothing in this schema can silently go unenforced. Cross-field consistency (mode vs. sections, delivery gating, fail-closed policy, delay/observation alignment) is enforced semantically by tools/mosaic/config_check.py, exactly like the Zicsr/Zifencei pairing rule.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "source",
+    "automatic_correction",
+    "safety_certification",
+    "mode_definitions",
+    "fault_model",
+    "observation_points",
+    "shared_domain_protections",
+    "profiles"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "source": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "automatic_correction": {
+      "type": "boolean",
+      "const": false,
+      "description": "No mode in this tree corrects, masks or automatically recovers a detected replica fault. A device claiming otherwise must change this file and the validator rejects it."
+    },
+    "safety_certification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claimed", "statement"],
+      "properties": {
+        "claimed": {
+          "type": "boolean",
+          "const": false,
+          "description": "No ASIL/SIL/IEC 61508/ISO 26262 claim exists anywhere in this tree. Component PASS on any case is ordinary ISA verification and never a safety acceptance."
+        },
+        "statement": { "type": "string", "minLength": 1 }
+      }
+    },
+    "mode_definitions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["none", "dcls-lockstep", "tmr-lockstep"],
+      "propertyNames": {
+        "enum": ["none", "dcls-lockstep", "tmr-lockstep"]
+      },
+      "properties": {
+        "none": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "summary", "replicas", "comparator", "fault_action", "voting",
+            "recovery", "automatic_correction", "shadow_delay_semantics", "backing"
+          ],
+          "properties": {
+            "summary": { "type": "string", "minLength": 1 },
+            "replicas": { "type": "integer", "const": 0 },
+            "comparator": { "type": "boolean", "const": false },
+            "fault_action": { "type": "string", "enum": ["none"] },
+            "voting": { "$ref": "#/properties/mode_definitions/properties/none/properties/unsupportedFeature" },
+            "recovery": { "$ref": "#/properties/mode_definitions/properties/none/properties/unsupportedFeature" },
+            "automatic_correction": { "type": "boolean", "const": false },
+            "shadow_delay_semantics": { "type": "string", "minLength": 1 },
+            "backing": { "$ref": "#/properties/mode_definitions/properties/none/properties/backingShape" },
+            "unsupportedFeature": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["supported", "statement"],
+              "properties": {
+                "supported": { "type": "boolean", "const": false },
+                "statement": { "type": "string", "minLength": 1 }
+              }
+            },
+            "backingShape": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["impl_tasks", "verify_tasks", "acceptance_gate", "open_requirements"],
+              "properties": {
+                "impl_tasks": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "type": "string", "pattern": "^[IVH]-[0-9]{3}$" }
+                },
+                "verify_tasks": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "type": "string", "pattern": "^[IVH]-[0-9]{3}$" }
+                },
+                "acceptance_gate": {
+                  "type": ["string", "null"],
+                  "pattern": "^[IVH]-[0-9]{3}$"
+                },
+                "open_requirements": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
+        "dcls-lockstep": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "summary", "replicas", "comparator", "fault_action", "voting",
+            "recovery", "automatic_correction", "shadow_delay_semantics", "backing"
+          ],
+          "properties": {
+            "summary": { "type": "string", "minLength": 1 },
+            "replicas": { "type": "integer", "const": 2 },
+            "comparator": { "type": "boolean", "const": true },
+            "fault_action": {
+              "type": "string",
+              "enum": ["fail_closed"],
+              "description": "The DCLS contract is fail-closed by definition: block every unpublished architectural effect, report to the fault controller, enter the safe state. Any other action is not DCLS and must not be declared."
+            },
+            "voting": { "$ref": "#/properties/mode_definitions/properties/none/properties/unsupportedFeature" },
+            "recovery": { "$ref": "#/properties/mode_definitions/properties/none/properties/unsupportedFeature" },
+            "automatic_correction": { "type": "boolean", "const": false },
+            "shadow_delay_semantics": { "type": "string", "minLength": 1 },
+            "backing": { "$ref": "#/properties/mode_definitions/properties/none/properties/backingShape" }
+          }
+        },
+        "tmr-lockstep": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "summary", "replicas", "comparator", "fault_action", "voting",
+            "recovery", "automatic_correction", "shadow_delay_semantics", "backing"
+          ],
+          "properties": {
+            "summary": { "type": "string", "minLength": 1 },
+            "replicas": { "type": "integer", "const": 3 },
+            "comparator": { "type": "boolean", "const": true },
+            "fault_action": {
+              "type": "string",
+              "enum": ["fail_closed"],
+              "description": "Until a voter with registered tasks exists, a TMR dissent can only fail closed; there is no supported quorum, masking or degraded-mode recovery to advertise."
+            },
+            "voting": { "$ref": "#/properties/mode_definitions/properties/none/properties/unsupportedFeature" },
+            "recovery": { "$ref": "#/properties/mode_definitions/properties/none/properties/unsupportedFeature" },
+            "automatic_correction": { "type": "boolean", "const": false },
+            "shadow_delay_semantics": { "type": "string", "minLength": 1 },
+            "backing": { "$ref": "#/properties/mode_definitions/properties/none/properties/backingShape" }
+          }
+        }
+      }
+    },
+    "fault_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "detected", "not_detected", "mismatch_action", "majority_voting", "certification_basis"
+      ],
+      "properties": {
+        "detected": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "not_detected": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "mismatch_action": {
+          "type": "string",
+          "enum": ["fail_closed"],
+          "description": "The fault-model-level default: a mismatch blocks unpublished effects. There is no automatic correction anywhere in the tree."
+        },
+        "majority_voting": { "type": "boolean", "const": false },
+        "certification_basis": { "type": "string", "minLength": 1 }
+      }
+    },
+    "observation_points": {
+      "type": "object",
+      "description": "The frozen comparison-point vocabulary. Profile declarations may only name points defined here, so a misspelled or invented point is a schema rejection, not a silent hole.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["description", "class"],
+        "properties": {
+          "description": { "type": "string", "minLength": 1 },
+          "class": {
+            "type": "string",
+            "enum": [
+              "replicated-architectural",
+              "stored-architectural-state",
+              "publication-gate"
+            ]
+          }
+        }
+      }
+    },
+    "shared_domain_protections": {
+      "type": "object",
+      "description": "The frozen protection vocabulary a shared domain may name. A domain may alternatively carry an explicit residual_risk record; carrying neither is inconsistent.",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "profiles": {
+      "type": "object",
+      "description": "One declaration per frozen profile. The validator additionally requires every profile p0..p3 to be present.",
+      "propertyNames": {
+        "enum": ["p0", "p1", "p2", "p3"]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode", "protected_harts", "protected_resources", "replicated_state",
+          "replicable_on_enable", "shared_domains", "noncomparable_state",
+          "observation_points", "shadow_delay_cycles", "policies",
+          "residual_common_mode_faults"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["none", "dcls-lockstep", "tmr-lockstep"]
+          },
+          "protected_harts": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^hart[0-9]+$" }
+          },
+          "protected_resources": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "replicated_state": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/properties/profiles/additionalProperties/properties/replicable_on_enable/items" }
+          },
+          "replicable_on_enable": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["point", "surfaces"],
+              "properties": {
+                "point": {
+                  "type": "string",
+                  "enum": [
+                    "pc-control-flow",
+                    "fetch-decode-metadata",
+                    "rename-ownership",
+                    "gpr-prf-stored-state",
+                    "rob-commit-decision",
+                    "csr-trap-interrupt-decision",
+                    "counter-time-state",
+                    "fu-result-flags",
+                    "fpr-stored-state",
+                    "lsq-address-data",
+                    "vector-descriptor-element-result",
+                    "vrf-stored-state",
+                    "memory-request",
+                    "commit-exception",
+                    "architectural-output"
+                  ]
+                },
+                "surfaces": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          },
+          "shared_domains": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "protection", "residual_risk"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "protection": {
+                  "type": ["string", "null"],
+                  "enum": [
+                    null,
+                    "ecc",
+                    "parity",
+                    "crc",
+                    "address-transaction-binding",
+                    "independent-monitor",
+                    "replicated-with-compare"
+                  ]
+                },
+                "residual_risk": { "type": ["string", "null"] }
+              }
+            }
+          },
+          "noncomparable_state": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "reason"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "reason": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "future_mode_obligations": {
+            "type": "array",
+            "uniqueItems": true,
+            "description": "Mode-relevant state classes that are NOT instantiated today and therefore must not appear in the current replicated/noncomparable classification. Each entry names the state, the obligation it will impose on a lockstep declaration, and the undelivered tasks that block it.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "statement", "blocked_by"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "statement": { "type": "string", "minLength": 1 },
+                "blocked_by": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": { "type": "string", "pattern": "^[IVH]-[0-9]{3}$" }
+                }
+              }
+            }
+          },
+          "observation_points": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "pc-control-flow",
+                "fetch-decode-metadata",
+                "rename-ownership",
+                "gpr-prf-stored-state",
+                "rob-commit-decision",
+                "csr-trap-interrupt-decision",
+                "counter-time-state",
+                "fu-result-flags",
+                "fpr-stored-state",
+                "lsq-address-data",
+                "vector-descriptor-element-result",
+                "vrf-stored-state",
+                "memory-request",
+                "commit-exception",
+                "architectural-output"
+              ]
+            }
+          },
+          "shadow_delay_cycles": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "description": "null only while mode is none. 0 is spatial lockstep; D > 0 is delayed lockstep with input and main-output alignment to the single comparison point."
+          },
+          "policies": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["debug", "reset", "reconfiguration", "fault_action"],
+            "properties": {
+              "debug": {
+                "type": "string",
+                "enum": [
+                  "normal-unrestricted",
+                  "pair-teardown-debug-withdrawn"
+                ]
+              },
+              "reset": {
+                "type": "string",
+                "enum": [
+                  "normal-single-replica",
+                  "joint-replica-reset-delay-drain"
+                ]
+              },
+              "reconfiguration": {
+                "type": "string",
+                "enum": [
+                  "normal-fabric-leasing",
+                  "quiescent-boundary-pair-atomic"
+                ]
+              },
+              "fault_action": {
+                "type": "string",
+                "enum": ["none", "fail_closed"]
+              }
+            }
+          },
+          "residual_common_mode_faults": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    }
+  }
+}

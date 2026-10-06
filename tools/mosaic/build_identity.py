@@ -12,7 +12,8 @@ determine the produced hardware:
       1. the normalized configuration inputs for that profile:
          config/profiles/<p>.json, config/geometry/<p>.json,
          config/memory/<p>.json, config/pmu/<p>.json (when present), plus the
-         shared feature inputs config/csr/*.json and config/capability/*.json.
+         shared feature inputs config/csr/*.json and config/capability/*.json,
+         plus config/safety/lockstep.json and its declaration schema.
          Files are hashed from their PARSED form (sorted-key canonical dump), so
          whitespace-only edits cannot rotate the identity;
       2. the generated RTL packages for that profile (build/<p>/rtl/**), i.e.
@@ -97,13 +98,17 @@ def config_inputs(root: str, profile: str) -> Dict[str, str]:
         os.path.join("config", "geometry", "%s.json" % profile),
         os.path.join("config", "memory", "%s.json" % profile),
         os.path.join("config", "pmu", "%s.json" % profile),
+        os.path.join("config", "safety", "lockstep.json"),
+        os.path.join("config", "schema", "lockstep.schema.json"),
     ]
     for rel in scoped:
         path = os.path.join(root, rel)
         if os.path.isfile(path):
             inputs[rel] = _canonical_config_hash(path)
-        elif rel.endswith("profiles/%s.json" % profile):
-            raise BuildIdentityError("profile config %s not found" % rel)
+        elif (rel.endswith("profiles/%s.json" % profile)
+              or rel.endswith("lockstep.json")
+              or rel.endswith("lockstep.schema.json")):
+            raise BuildIdentityError("required design config %s not found" % rel)
     for directory in ("csr", "capability"):
         base = os.path.join(root, "config", directory)
         for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:

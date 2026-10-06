@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "wb.same_bank_many_producers",
+  "verdict": "FAIL",
+  "detail": "contract violated: ready-table: q_written is 1 for the same tag at a different generation",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 1,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T03:54:02Z",
+  "first_mismatch": "ready-table: q_written is 1 for the same tag at a different generation: expected contract holds, got contract violated",
+  "failed_checks": ["no contract violation in any phase"]
+}

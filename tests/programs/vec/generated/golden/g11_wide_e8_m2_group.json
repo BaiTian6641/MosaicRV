@@ -1,0 +1,32 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "7e0081ff82ff7f003e0083ffc2ff7d0001007d0003ff8300fbffab0055ff700082ff7f007e0081ffc2ff7d003e0083ffffff83fffd007dff050055ffab0090ff",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x01 avl=vlmax -> vl=32 (vlmax=32)",
+    "vle8.v: 32 element(s) from a+0",
+    "vle8.v: 32 element(s) from b+0",
+    "vwsub.vv: vd[i] = sext(A[i]) - sext(B) at 2*SEW=16 -> [0x007e, 0xff81, 0xff82, 0x007f, 0x003e, 0xff83, 0xffc2, 0x007d, 0x0001, 0x007d, 0xff03, 0x0083, 0xfffb, 0x00ab, 0xff55, 0x0070, 0xff82, 0x007f, 0x007e, 0xff81, 0xffc2, 0x007d, 0x003e, 0xff83, 0xffff, 0xff83, 0x00fd, 0xff7d, 0x0005, 0xff55, 0x00ab, 0xff90]",
+    "vsetvli: vtypei=0x0a avl=vlmax -> vl=32 (vlmax=32)",
+    "vse16.v: 32 active element(s) to res+0"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g11_wide_e8_m2_group",
+  "sig": [
+    "0xc4f8a5923dfaed8b",
+    "0xce703ac8ef35081c",
+    "0x9a6a976c8de7a6bf",
+    "0x711cfe86d66eeac8"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 32,
+  "vlmax": 32,
+  "vtype": 1
+}

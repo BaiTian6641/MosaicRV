@@ -1,0 +1,37 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "807f807f427f427fff7f0183ffffff8e7e81827f3e83c27d017d0383fbab557080810200418203ff017f8304fe56ab8082810002c180ff0301837ffe04ac5782",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x00 avl=vlmax -> vl=16 (vlmax=16)",
+    "vle8.v: 16 element(s) from a+0",
+    "vle8.v: 16 element(s) from b+0",
+    "vadd.vv: vd[i] = A[i] + B, mod 2^8 -> [0x80, 0x7f, 0x80, 0x7f, 0x42, 0x7f, 0x42, 0x7f, 0xff, 0x7f, 0x01, 0x83, 0xff, 0xff, 0xff, 0x8e]",
+    "vsub.vv: vd[i] = A[i] - B, mod 2^8 -> [0x7e, 0x81, 0x82, 0x7f, 0x3e, 0x83, 0xc2, 0x7d, 0x01, 0x7d, 0x03, 0x83, 0xfb, 0xab, 0x55, 0x70]",
+    "vadd.vi: vd[i] = A[i] + B, mod 2^8 -> [0x80, 0x81, 0x02, 0x00, 0x41, 0x82, 0x03, 0xff, 0x01, 0x7f, 0x83, 0x04, 0xfe, 0x56, 0xab, 0x80]",
+    "vrsub.vi: vd[i] = A[i] scalar - A[i] B, mod 2^8 -> [0x82, 0x81, 0x00, 0x02, 0xc1, 0x80, 0xff, 0x03, 0x01, 0x83, 0x7f, 0xfe, 0x04, 0xac, 0x57, 0x82]",
+    "vse8.v: 16 active element(s) to res+0",
+    "vse8.v: 16 active element(s) to res+16",
+    "vse8.v: 16 active element(s) to res+32",
+    "vse8.v: 16 active element(s) to res+48"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g01_addsub_e8_wrap",
+  "sig": [
+    "0x9e12478b0c92cb43",
+    "0xb1d96a1ba5bb70cc",
+    "0x7294b1b2a24fc270",
+    "0x69b9509e5caee969"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 16,
+  "vlmax": 16,
+  "vtype": 0
+}

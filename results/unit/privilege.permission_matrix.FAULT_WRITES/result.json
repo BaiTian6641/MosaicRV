@@ -2,7 +2,7 @@
   "schema_version": 1,
   "case": "privilege.permission_matrix",
   "verdict": "FAIL",
-  "detail": "contract violated: priv-matrix at cycle 21129: s-load-deny-r (S/load/napot): the destination register is untouched: x5=0x00000000dead0014 expected the pre-value 0x8d30489b4a97a240",
+  "detail": "contract violated: priv-matrix at cycle 23653: s-load-deny-r (S/load/napot): the destination register is untouched: x5=0x00000000dead0014 expected the pre-value 0x8d30489b4a97a240",
   "seed": 1,
   "max_cycles": 4000000,
   "checks": 74,
@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T16:44:23Z",
-  "first_mismatch": "priv-matrix at cycle 21129: s-load-deny-r (S/load/napot): the destination register is untouched: x5=0x00000000dead0014 expected the pre-value 0x8d30489b4a97a240: expected every privilege/access/PMP cell matches the ISA, got contract violated",
+  "timestamp": "2026-10-06T03:08:05Z",
+  "first_mismatch": "priv-matrix at cycle 23653: s-load-deny-r (S/load/napot): the destination register is untouched: x5=0x00000000dead0014 expected the pre-value 0x8d30489b4a97a240: expected every privilege/access/PMP cell matches the ISA, got contract violated",
   "failed_checks": ["priv-matrix: s-load-deny-r (S/load/napot): the destination register is untouched -- x5=0x00000000dead0014 expected the pre-value 0x8d30489b4a97a240", "no contract violation"]
 }

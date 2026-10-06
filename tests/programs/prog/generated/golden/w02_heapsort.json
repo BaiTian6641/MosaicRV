@@ -1,0 +1,81 @@
+{
+  "guards": [
+    {
+      "bytes": 64,
+      "fill": "0xa5",
+      "symbol": "mosaic_guard_lo"
+    },
+    {
+      "bytes": 64,
+      "fill": "0x5a",
+      "symbol": "mosaic_guard_hi"
+    }
+  ],
+  "instances": [
+    {
+      "a": "0x8d3fa1c2e4b65709",
+      "b": "0x1f2e3d4c5b6a7988",
+      "c": "0x0000000000001000",
+      "derivation": [
+        "24 elements (same expander as w01); max-heap heapsort",
+        "work = child-selection + parent/child comparisons in build-heap and sort-down sift-downs",
+        "work=151 comparisons, 90 swaps"
+      ],
+      "input": 0,
+      "kind": "normal",
+      "result_hex": "47b954de1c8b4204f536f96a6ba65726059c09c99810fa301bb0d91f94e69b343e15754919b7f93ae73faa6df972e441464cf2b456e1284539c0a1e73dc5f04946001469c55d345d33d57be96e62e05ddc7022488e869c65b15dffd0c8a65a7558f877707bbdeb846a447b484fc2598c1fb5d4636c44788e9aeb83d9ad86f49574a3c01f239c2a981cc54c7682ca9f9a2401638466e6f39e98e7b72d6d0ecbaea67396ac723646c70abf9d34e0bc44e99d0fb44ce905afee4dcdfaab3e81e4fa",
+      "sig": [
+        "0x2c76212323c5510a",
+        "0x3bbd5ce7bc34ce05",
+        "0x5a59280730059157",
+        "0x0000000000000097"
+      ],
+      "work": 151
+    },
+    {
+      "a": "0x8000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001003",
+      "derivation": [
+        "24 elements (same expander as w01); max-heap heapsort",
+        "work = child-selection + parent/child comparisons in build-heap and sort-down sift-downs",
+        "work=66 comparisons, 23 swaps"
+      ],
+      "input": 1,
+      "kind": "boundary",
+      "result_hex": "000000000000008000000000000000800000000000000080000000000000008000000000000000800000000000000080000000000000008000000000000000800000000000000080000000000000008000000000000000800000000000000080000000000000008000000000000000800000000000000080000000000000008000000000000000800000000000000080000000000000008000000000000000800000000000000080000000000000008000000000000000800000000000000080",
+      "sig": [
+        "0xc3310f0fc7a1d225",
+        "0xe37fc813f06d7e57",
+        "0x0000000000000017",
+        "0x0000000000000042"
+      ],
+      "work": 66
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x7fffffffffffffff",
+      "c": "0x0000000000001002",
+      "derivation": [
+        "24 elements (same expander as w01); max-heap heapsort",
+        "work = child-selection + parent/child comparisons in build-heap and sort-down sift-downs",
+        "work=137 comparisons, 80 swaps"
+      ],
+      "input": 2,
+      "kind": "adversarial",
+      "result_hex": "e8ffffffffffffffe9ffffffffffffffeaffffffffffffffebffffffffffffffecffffffffffffffedffffffffffffffeeffffffffffffffeffffffffffffffff0fffffffffffffff1fffffffffffffff2fffffffffffffff3fffffffffffffff4fffffffffffffff5fffffffffffffff6fffffffffffffff7fffffffffffffff8fffffffffffffff9fffffffffffffffafffffffffffffffbfffffffffffffffcfffffffffffffffdfffffffffffffffeffffffffffffffffffffffffffffff",
+      "sig": [
+        "0x05d54bf1953046a5",
+        "0xafec31fc25c688db",
+        "0x0000000000000050",
+        "0x0000000000000089"
+      ],
+      "work": 137
+    }
+  ],
+  "program": "w02_heapsort",
+  "res_size": 192,
+  "res_symbol": "mosaic_res",
+  "source_of_truth": "tools/mosaic/prog_oracle.py",
+  "status_symbol": "mosaic_prog_status"
+}

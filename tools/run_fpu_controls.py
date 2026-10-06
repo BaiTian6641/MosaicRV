@@ -75,6 +75,25 @@ MUTANTS = [
         "excludes",
         "subnormal",
     ),
+    (
+        "MOSAIC_FPU_MUTANT_FMA_RS3_IGNORED",
+        "the fused multiply-add never presents its third operand, so a genuinely "
+        "fused operation is answered as if its addend were zero -- the constant "
+        "third-source defect the FMA path must not have",
+        "fma",
+    ),
+    (
+        "MOSAIC_FPU_MUTANT_SQRT_DROP_REM",
+        "the square root drops the integer remainder, so an irrational root is "
+        "rounded as though it were exact",
+        "sqrt",
+    ),
+    (
+        "MOSAIC_FPU_MUTANT_DIV_DROP_STICKY",
+        "division drops the quotient's sticky bit, so an inexact quotient that "
+        "lands on a rounding boundary is rounded as though it were exact",
+        "div",
+    ),
 ]
 
 

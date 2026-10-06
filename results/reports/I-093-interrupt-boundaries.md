@@ -94,9 +94,10 @@ This is CSR virtual-time evidence, not virtual timer interrupt delivery.
 
 ## H-coupled Sstc compare and permission hierarchy
 
-`henvcfg` (0x60A) implements STCE; unrelated environment fields remain read-only
-zero and are not claimed. `vstimecmp` (0x24D) stores all 64 bits. VS `stimecmp`
-reads and RW/RS/RC writes select this independent guest bank, not HS `stimecmp`.
+`henvcfg` (0x60A) implements STCE and the PBMTE/PMM/CBO/FIOM register fields;
+their Core execution effects still require separate acceptance. `vstimecmp`
+(0x24D) stores all 64 bits. VS `stimecmp` reads and RW/RS/RC writes select
+the independent guest bank, not HS `stimecmp`.
 Machine TM/STCE gates apply below M; indirect VS/VU access additionally requires
 H TM/STCE. Machine-denied accesses raise illegal instruction; guest-only denial
 raises virtual instruction only when the access is otherwise HS-qualified.
@@ -128,9 +129,132 @@ are measured CSR behavior, not a core virtual-interrupt-delivery verdict.
 
 ## Remaining H/profile work
 
-The selector and CSR cases are not a core virtual-source retirement-boundary case.
-That end-to-end proof and the full H instruction/CSR/environment surface remain
-open: HFENCE/HLV/HLVX/HSV, VTVM/VTW/VTSR/HU/SPVP use, guest PBMT/CMO/masking
-and state-enable controls, software discovery and V-085 acceptance.
+The selector and CSR cases do not close the full Core virtual-source retirement
+boundary. Basic HFENCE/HLV/HLVX/HSV and captured guest context now have bounded
+Core evidence in `I-093-h-core-guest-access.md`; the complete guest PBMT/CMO/
+masking/permission matrix, software discovery and V-085 acceptance remain open.
 HIP/HIE supplement SIP/SIE; no unproved MIP/MIE aliasing convention is imposed.
 No H/profile advertisement follows from this report.
+
+## Machine and HS guest-fault metadata boundary
+
+Parent clean p3 `hypervisor.csr_block` PASS: **1896 cycles**. Machine
+`mtinst` (0x34A) and `mtval2` (0x34B) now have software-visible storage,
+reset, access restrictions and M-trap capture. An implicit VS PTE read
+guest-page fault records pseudoinstruction **0x3000** and nonzero GPA>>2;
+an ordinary subsequent M trap clears both. HS delivery exposes the
+corresponding `htinst`/`htval` bank, and VS cannot access M-only registers
+as an HS-qualified virtual instruction.
+
+The first regression run failed because the observer entered M with a new
+ordinary trap and then expected the old machine metadata. That observation
+cannot measure pre-trap preservation: the observation trap itself overwrites
+both registers. The invalid assertion was removed; the consumer now verifies
+the real M-trap clearing boundary. Reproduction is retained in
+`results/replays/machine_guest_trap_metadata/`.
+
+`python3 tools/run_hypervisor_controls.py --only MTINST_NO_TRAP_WRITE`
+rebuilt shipping and control from empty directories: shipping PASS, control
+has a different binary, contains the `-D` in its build command, exits **1**
+and names the missing implicit-read `mtinst` value on the first mismatch.
+Exact commands, hashes and results:
+`results/controls/machine_guest_trap_metadata/summary.json`.
+This is bounded CSR acceptance, not full H, Sha or Core interrupt delivery.
+
+## VU interrupt entry privilege correction
+
+An actual cached pre-topology Core diagnostic reached VU0x80006000 and offered
+virtual software interrupt2 to VS handler0x80002400. Trap3 at cycle502 retained
+privilegeU after entry; interrupts then repeated at the handler address. The
+CSR VS-entry branch incorrectly used `priv_d = priv_q`. SelectingSupervisor
+is required even when the interrupted mode wasVU; SPP still recordsVU.
+
+The permanent CSR regression covers delegated virtual sources2/6/10: software
+in the VS handler reads the translated interrupt causes1/5/9 and savedVU PC,
+sees SPP=VU/SIE=0, and SRET returns toVU. Parent clean
+`hypervisor.csr_block` PASSes1959cycles. The exact old-privilege defect control
+rebuilds independently, differs, records its-D, exits1 and first fails
+`VU interrupt must enter VS privilege (v=1 priv=0)`.
+Evidence: `results/controls/vu_trap_privilege/summary.json`.
+
+This closes that CSR state transition, not the still-open complete Core
+interrupt-boundary case or fullH/Sha/profile acceptance.
+
+## Extension-state summary, guest mirrors and Off-state CSR access
+
+Parent reproduced software FS=Dirty with SD reading0, then corrected the
+status read views: SD summarizes FS/VS/XS independently for HS and VS state.
+FP state modification whileV=1 dirties both HS and guest FS; vector modifier
+pulses dirty both VS fields. FP CSR access is illegal-instruction2 when
+either effective FS bank isOff, never virtual-instruction22; refused writes
+preserve explicitly seeded FP state. The guest experiment checks actual
+VS entry before measuring state, not just an assumed mode.
+
+Parent clean CSR consumer PASSes **2056 cycles**. All **19** current controls
+independently differ, carry their-D, exit1 and name the first failure.
+The previously late HS-access control now names the actual refused Hstatus
+write used to arm SRET, rather than repinning a downstream mode symptom.
+Evidence: `results/controls/extension_state/summary.json`;
+failing-before proof: `results/replays/extension_state/before.json`.
+Legacy p0 CSR shadow now derives the architectural status view rather than
+pinning the stored rawword; the p0 registered CSR consumer also PASSes.
+This remains bounded CSR evidence, not full Core F/D/V/H/Sha.
+
+
+## Actual Core virtual-source boundary accepted
+
+Parent shipping consumer PASS **26698 checks / 10 scenarios**:
+VS software enable/injection, VU→VS entry/return, automatic/manual timer,
+STCE hierarchy, delegated VS and undelegated HS external sources, M-mode
+masking and unsigned time-delta wrap. Software trap frames and original source
+privilege are checked separately from post-edge landing state.
+
+All10 source controls have recorded `-D`, distinct binaries, exit1 and the
+intended first semantic failure:
+`results/controls/virtual_irq_core/summary.json`. Bad route/VS-SIE decisions
+are diagnosed at the first live trap rather than counted as generic timeouts.
+The hideleg mutation changes enable-gate selection, not the CSR destination
+state; its actual masked-VS re-entry failure is the intended gate defect.
+
+The old CSR-only suppression controls and a surviving special-head-isolation
+control are removed, not counted or forced to bite by illegal stimulus.
+Architectural CSR isolation remains checked positively. The distinct ordinary
+counter-overflow prefix gate remains necessary: parent shipping and all6
+Sscofpmf controls PASS; removing that gate retires the younger competitor at
+the wrong boundary. Full H/Sha, discovery/reference/PMA and I-093 package
+delivery remain open.
+
+## Scalar extension architectural consumers revalidated
+
+Parent clean p2 runs:
+
+| Case | Checks | Main cycles | Real reserved phases |
+|---|---:|---:|---:|
+| `core.zicond_program` | 4097 | 128 | 6 |
+| `core.zfa_program` | 6188 | 631 | 9 |
+| `core.zfhmin_program` | 5269 | 493 | 8 |
+
+The fixtures now execute fresh reserved programs, form positive RV64 addresses,
+write CSRs from real registers, distinguish RETIRE from TRAP counters and use
+exact architectural effects instead of physical reset/WB/decode-counter pins.
+The FP handler's enum-shadowed MRET and x25 probe-pointer collision are fixed.
+Instruction responses latch their actual data/fault; invalid reads no longer
+manufacture ECALL. Phase selection excludes startup/handler events without
+discarding global architectural sequence checks.
+
+Parent independently rebuilds two Zicond, seven Zfa and four Zfhmin defects:
+distinct binaries, recorded `-D`, exit1, intended first semantic failure.
+Canonical control-consumer checks accept all13 bindings in M13/M17/M18.
+Evidence: `results/controls/{zicond_core,zfa_core}/`; retained failed attempts:
+`results/replays/scalar_extension_fixtures/`. These are p2 component results,
+not I093 delivery or p3 discovery/independent-reference closure.
+
+The actual p3 scalar DIEL consumer initially exposed a sign-extended trap
+vector. Its PC-relative AUIPC preamble preserves the intended positive address;
+completion now uses retired WFI rather than physical ROB occupancy. Parent
+PASS24704400checks/78680phases/78400comparisons. Its real zero-MUL early-out
+control differs, exits1 and first fails the intended latency invariant after
+correct ISA results; the source-bound p3 record is accepted in M25. All6 current
+Zcb controls likewise accept through canonical M16 bindings. The p3 vector
+executor PASS9406035checks/11405cells remains explicitly executor-only:
+reported missing forms/Core timing gaps and full Zkt/Zvkt closure stay open.

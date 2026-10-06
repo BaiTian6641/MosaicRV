@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "programs.selfcheck_corpus",
+  "verdict": "FAIL",
+  "detail": "0/1 programs-v1 instances reached TOHOST == 1 with golden signatures, bytes and guards",
+  "seed": 0,
+  "max_cycles": 4000000,
+  "checks": 1,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T04:50:43Z",
+  "first_mismatch": "",
+  "failed_checks": ["w07_matmul.i0 (normal): sig3: DUT 0x0000000000000080, golden 0x0000000000000040 (the work count)"]
+}

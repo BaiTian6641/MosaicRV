@@ -5,12 +5,12 @@
   "detail": "contract violated: cof-overflow: a write to mhpmcounter does not raise a count-overflow request: the mip read between the counter write and the trigger has bit 13 clear: mip after the mhpmcounter3 write = 0x0000000000002000 (found=1; only an overflow requests)",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 4,
+  "checks": 3496,
   "failures": 2,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T20:16:46Z",
+  "timestamp": "2026-10-06T04:11:26Z",
   "first_mismatch": "cof-overflow: a write to mhpmcounter does not raise a count-overflow request: the mip read between the counter write and the trigger has bit 13 clear: mip after the mhpmcounter3 write = 0x0000000000002000 (found=1; only an overflow requests): expected the contract holds, got contract violated",
   "failed_checks": ["cof-overflow: a write to mhpmcounter does not raise a count-overflow request: the mip read between the counter write and the trigger has bit 13 clear -- mip after the mhpmcounter3 write = 0x0000000000002000 (found=1; only an overflow requests)", "no contract violation"]
 }

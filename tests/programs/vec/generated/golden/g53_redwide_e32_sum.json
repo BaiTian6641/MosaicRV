@@ -1,0 +1,43 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "01000080ffffffff",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x58 avl=vlmax -> vl=2 (vlmax=2)",
+    "vle64.v: 2 element(s) from acc+0",
+    "vle64.v: 2 element(s) from seed+0",
+    "vsetvli: vtypei=0x50 avl=vlmax -> vl=4 (vlmax=4)",
+    "vle32.v: 4 element(s) from a+0",
+    "vwredsum.vs: widening fold at 2*SEW=64 -> 0xffffffff80000001",
+    "vsetvli: vtypei=0x58 avl=vlmax -> vl=2 (vlmax=2)",
+    "vse64.v: 2 active element(s) to res+0"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [
+    {
+      "comp": "0000000000000000",
+      "count": 8,
+      "esize": 8,
+      "offset": 8,
+      "old": "0000000000000000",
+      "why": "tail-agnostic(vta=1)"
+    }
+  ],
+  "program": "g53_redwide_e32_sum",
+  "sig": [
+    "0xa91465d85534b280",
+    "0xb746e5c5222567d6",
+    "0xe80b6f125ed9572d",
+    "0x57f650f6d65e4d75"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 2,
+  "vlmax": 2,
+  "vtype": 88
+}

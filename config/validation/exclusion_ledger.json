@@ -1660,6 +1660,22 @@
       ],
       "affected_scope": "tests/unit/registry.json; results/unit/rvv.vset_boundaries/",
       "end_condition": "The driver lands, the case passes from a clean build, a result.json is recorded, and the pending marker is cleared by the integration lead."
+    },
+    {
+      "id": "EX-055",
+      "kind": "skip",
+      "subjects": ["V-064 multihart.context_isolation acceptance reruns after third failure"],
+      "reason": "The post-cutover parent case reached three clean own-case failures. The third run reports12 encoded packet-hart identity violations; related repairs/rebuilds are frozen until explicit user authorization. V-064 is removed from current delivery, not excused as a PASS.",
+      "spec_clause": "Retained user acceptance retry-stop rule; V-064 independent per-hart state and packet ownership requirements remain binding.",
+      "alternative_verification": {
+        "status": "open",
+        "cases": [],
+        "checks": [],
+        "note": "Nothing replaces the failed packet/context gate. Independent I-064 static-domain and Core H/FP proofs do not close V-064."
+      },
+      "affected_cases": [{"case": "multihart.context_isolation", "fields": ["packet_hart_identity", "acceptance"]}],
+      "affected_scope": "V-064; sim/unit/tb_multihart_ctx.cpp; results/replays/multihart_context_stop/third.json",
+      "end_condition": "The user explicitly lifts V-064's retry stop, the12 packet identity violations are adjudicated and repaired without weakening the gate, and clean own-case plus named controls PASS before delivery is restored."
     }
   ]
 }

@@ -289,7 +289,7 @@ module mosaic_vec_tb (
 
     // ------------- vector floating-point unit (I-055) ----------------------
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic [9:0]                 fp_caps_i,
+    input  logic [14:0]                fp_caps_i,
     input  logic                       fp_exec_valid_i,
     input  logic [4:0]                 fp_family_i,
     input  logic [3:0]                 fp_op_i,
@@ -301,6 +301,9 @@ module mosaic_vec_tb (
     input  logic                       fp_mask_en_i,
     input  logic [2:0]                 fp_rm_i,
     input  logic [2:0]                 fp_frm_i,
+    // The pool's read-consumed barrier. The case holds it low mid-packet to
+    // prove an element completion is held, not duplicated or dropped.
+    input  logic                       fp_wv_ready_i,
     input  logic                       fp_commit_valid_i,
     input  logic                       fp_flush_i,
     /* verilator lint_on UNUSEDSIGNAL */
@@ -470,6 +473,11 @@ module mosaic_vec_tb (
       .vs2_i                 (q_vs2),
       .vs3_i                 (q_vs3),
       .mask_en_i             (q_mask_en),
+      // The operand-shape statements are a caller-side encoding fact; this
+      // engine-level TB drives none of the encodings that need them, so both
+      // stay at the no-scalar, narrow-vs2 default.
+      .src1_scalar_i         (1'b0),
+      .src2_wide_i           (1'b0),
       .lane_count_i          (q_lane_count),
 
       .o_vtype_legal_o       (o_vtype_legal),
@@ -1186,7 +1194,7 @@ module mosaic_vec_tb (
   mosaic_vec_fp #(
       .VLEN (128),
       .ELEN (64),
-      .NFAM (10)
+      .NFAM (15)
   ) u_vec_fp (
       .clk_i              (clk),
       .rst_i              (rst),
@@ -1215,7 +1223,7 @@ module mosaic_vec_tb (
       .wv_comp_valid_o    (),
       .wv_comp_index_o    (),
       .wv_comp_data_o     (),
-      .wv_comp_ready_i    (1'b1),
+      .wv_comp_ready_i    (fp_wv_ready_i),
       .numeric_req_o      (),
       .numeric_rsp_o      (),
 

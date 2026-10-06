@@ -1,0 +1,32 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "f5a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x00 avl=vlmax -> vl=16 (vlmax=16)",
+    "vle8.v: 16 element(s) from acc+0",
+    "vle8.v: 16 element(s) from a+0",
+    "vle8.v: 16 element(s) from seed+0",
+    "vredsum.vs: vd[0] = vs1[0] + 16 element(s) -> 0xf5",
+    "vse8.v: 16 active element(s) to res+0"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g48_reduce_e8_sum",
+  "sig": [
+    "0x9f00392ab7671883",
+    "0xb1d96a1ba5bb70cc",
+    "0x81f4fef83adf8529",
+    "0x5b897bf006ec2293"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 16,
+  "vlmax": 16,
+  "vtype": 0
+}

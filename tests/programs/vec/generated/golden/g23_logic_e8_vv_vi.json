@@ -1,0 +1,37 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "0180018000800080000002000000000f7e7f7e7f427f427fff7ffd83ffffff700f00010f0001020e000e02030d050a0f807ffe00bf7efd01ff817dfc02aa5580",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x00 avl=vlmax -> vl=16 (vlmax=16)",
+    "vle8.v: 16 element(s) from a+0",
+    "vle8.v: 16 element(s) from b+0",
+    "vand.vv: bitwise -> [0x01, 0x80, 0x01, 0x80, 0x00, 0x80, 0x00, 0x80, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x0f]",
+    "vxor.vv: bitwise -> [0x7e, 0x7f, 0x7e, 0x7f, 0x42, 0x7f, 0x42, 0x7f, 0xff, 0x7f, 0xfd, 0x83, 0xff, 0xff, 0xff, 0x70]",
+    "vand.vi: bitwise -> [0x0f, 0x00, 0x01, 0x0f, 0x00, 0x01, 0x02, 0x0e, 0x00, 0x0e, 0x02, 0x03, 0x0d, 0x05, 0x0a, 0x0f]",
+    "vxor.vi: bitwise -> [0x80, 0x7f, 0xfe, 0x00, 0xbf, 0x7e, 0xfd, 0x01, 0xff, 0x81, 0x7d, 0xfc, 0x02, 0xaa, 0x55, 0x80]",
+    "vse8.v: 16 active element(s) to res+0",
+    "vse8.v: 16 active element(s) to res+16",
+    "vse8.v: 16 active element(s) to res+32",
+    "vse8.v: 16 active element(s) to res+48"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g23_logic_e8_vv_vi",
+  "sig": [
+    "0xe08f8b01779109d9",
+    "0xb1d96a1ba5bb70cc",
+    "0x7294b1b2a24fc270",
+    "0x3157438fbd4d14ba"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 16,
+  "vlmax": 16,
+  "vtype": 0
+}

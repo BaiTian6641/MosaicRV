@@ -32,18 +32,23 @@
 //     software path to fall back *to*. That is the whole verification of that
 //     claim: a fallback would need somewhere to live, and there is nowhere.
 //
-// What that costs is stated plainly: `fsqrt.s/d` is **not implemented**, and
-// `fdiv.s/d` -- which the card accepts as an alternative to `fsqrt` -- is. The
-// capability matrix gives every operation either an implementation or a
-// declared-absent line. The machine's advertised ISA still excludes F/D: this
-// package delivers the *unit*, and the decode/state/commit integration is
-// I-050/V-050's, so nothing in the advertised capability set changed.
+// What that costs is stated plainly: the operations below are implemented and
+// tested, and a request for any value the package does not name is answered
+// with the canonical quiet NaN and NV set -- a marker a later integration can
+// trap on -- and never with a plausible number. The machine's advertised ISA
+// still excludes F/D and half arithmetic: this package delivers the *unit*, and
+// the decode/state/commit integration is I-050/V-050's, so nothing in the
+// advertised capability set changed. Half arithmetic is backend-only here; it
+// is not permission to decode scalar half operations without an advertised
+// matching extension.
 //
 // ------------------------------------------------------- the operation set
 //
 // Implemented behind the tagged handshake below:
 //
-//   fadd.s/d, fsub.s/d, fmul.s/d, fdiv.s/d
+//   fadd.s/d, fsub.s/d, fmul.s/d, fdiv.s/d, fsqrt.s/d
+//   fmadd.s/d, fmsub.s/d, fnmadd.s/d, fnmsub.s/d
+//   fdiv.h, fsqrt.h, fmadd.h, fmsub.h, fnmadd.h, fnmsub.h
 //   fsgnj.s/d, fsgnjn.s/d, fsgnjx.s/d
 //   fmin.s/d, fmax.s/d
 //   feq.s/d, flt.s/d, fle.s/d
@@ -53,13 +58,11 @@
 //   fcvt.s.w, fcvt.s.wu, fcvt.s.l, fcvt.s.lu (and the .d forms)
 //   fcvt.s.d, fcvt.d.s
 //
-// Declared absent: fsqrt.s/d, and the fused multiply-add family
-// (fmadd/fmsub/fnmadd/fnmsub) -- the latter are not listed on this card;
-// fmadd is named in the capability matrix so that no reader assumes the list is
-// complete by omission. Both are reported, never computed. A request for
-// `FP_SQRT` (or any value the package does not name) is answered with the
-// canonical quiet NaN and NV set -- a marker a later integration can trap on --
-// and never with a plausible number.
+// The four fused multiply-add forms compute their infinitely precise `a*b + c`
+// with one rounding of the sum, never a rounded product followed by a rounded
+// add; the same datapath serves single, double and half through the internal
+// two-bit format code. Everything else that is not listed is reported, never
+// computed.
 //
 // -------------------------------------------------------- rounding policy
 //
@@ -139,6 +142,9 @@
 //   fadd/fsub   NV (inf-inf, sNaN), OF, UF, NX
 //   fmul        NV (0*inf, sNaN), OF, UF, NX
 //   fdiv        NV (0/0, inf/inf, sNaN), DZ (finite nonzero / 0), OF, UF, NX
+//   fsqrt       NV (negative nonzero, sNaN), DZ never, OF never, UF never, NX
+//   fmadd/fmsub/fnmadd/fnmsub
+//               NV (0*inf even with a quiet-NaN addend, inf-inf, sNaN), OF, UF, NX
 //   fsgnj*      none                          fmv.*    none
 //   fmin/fmax   NV (sNaN operand only)
 //   feq         NV (sNaN operand only)        flt/fle  NV (any NaN operand)
@@ -159,8 +165,9 @@
 // runs its full iteration count even when the operands make an early answer
 // possible):
 //
-//   every operation except fdiv   1 cycle
-//   fdiv.s/d                     66 cycles  (65 restoring steps, then pack)
+//   every operation except fdiv and fsqrt   1 cycle
+//   fdiv.s/d/fdiv.h                         66 cycles  (65 restoring steps, then pack)
+//   fsqrt.s/d/fsqrt.h                       58 cycles  (57 restoring steps, then pack)
 //
 // "Latency" is measured from the cycle in which `req_valid_i && req_ready_o`
 // accepts the request to the cycle in which `res_valid_o` is first high.
@@ -235,6 +242,7 @@ module mosaic_fpu (
     input  logic                        req_is_i,    // cvt: 1 = signed integer side
     input  logic [63:0]                 req_a_i,     // rs1 bits (FP or integer)
     input  logic [63:0]                 req_b_i,     // rs2 bits (FP)
+    input  logic [63:0]                 req_c_i,     // rs3 bits (FMA third operand)
     input  logic [FPU_ROB_INDEX_W-1:0]  req_rob_index_i,
     input  logic [FPU_ROB_GEN_W-1:0]    req_rob_gen_i,
     input  logic [FPU_UOP_INDEX_W-1:0]  req_uop_index_i,
@@ -280,6 +288,21 @@ module mosaic_fpu (
   localparam bit MutFlushSub   = 1'b1;   // a subnormal result is delivered as zero
 `else
   localparam bit MutFlushSub   = 1'b0;
+`endif
+`ifdef MOSAIC_FPU_MUTANT_FMA_RS3_IGNORED
+  localparam bit MutFmaRs3Ignored = 1'b1;  // the FMA third operand is dropped
+`else
+  localparam bit MutFmaRs3Ignored = 1'b0;
+`endif
+`ifdef MOSAIC_FPU_MUTANT_SQRT_DROP_REM
+  localparam bit MutSqrtDropRem   = 1'b1;  // the sqrt remainder sticky is lost
+`else
+  localparam bit MutSqrtDropRem   = 1'b0;
+`endif
+`ifdef MOSAIC_FPU_MUTANT_DIV_DROP_STICKY
+  localparam bit MutDivDropSticky = 1'b1;  // the division sticky bit is lost
+`else
+  localparam bit MutDivDropSticky = 1'b0;
 `endif
 
   // ------------------------------------------------------------------ types
@@ -1881,17 +1904,37 @@ module mosaic_fpu (
   endfunction
 
   // ---------------------------------------------------- combinational result
+  // The fused multiply-add, square root and half division/sqrt helpers.  The
+  // file is part of this module (it is included here, not compiled on its own),
+  // so its functions see the shared unpack/round helpers above.
+`include "mosaic_fpu_numeric.svh"
+
+  // The operation's two-bit format code, derived once and consumed by every
+  // path (the FMA dispatch, the division preparer and the square-root engine).
+  logic [1:0]    op_fmt_c;
+  fp_sqrt_prep_t sqrt_prep;
+
+  assign op_fmt_c = fpuc_op_fmt(req_op_i, req_fmt_i);
+
   /* verilator lint_on UNUSEDSIGNAL */
   fp_result_t   op_res;
   fp_div_prep_t div_prep;
 
   always_comb begin : op_dispatch
+    // The division and square-root preparers are combinationally derived here
+    // (blocking, before the case) so the FSM can latch them at accept time.
+    div_prep  = fp_div_prep_fmt(req_a_i, req_b_i, op_fmt_c);
+    sqrt_prep = fp_sqrt_prep(req_a_i, op_fmt_c);
     unique case (req_op_i)
       mosaic_pkg::FP_ADD:    op_res = fp_addsub(req_a_i, req_b_i, req_fmt_i, req_rm_i, 1'b0);
       mosaic_pkg::FP_SUB:    op_res = fp_addsub(req_a_i, req_b_i, req_fmt_i, req_rm_i, 1'b1);
       mosaic_pkg::FP_MUL:    op_res = fp_mul(req_a_i, req_b_i, req_fmt_i, req_rm_i);
-      mosaic_pkg::FP_DIV:    op_res = fp_unimplemented(req_fmt_i);
-      mosaic_pkg::FP_SQRT:   op_res = fp_unimplemented(req_fmt_i);
+      // The iterative engines own the value; these cases are the special-case
+      // result the FSM uses when the operands do not need the loop.
+      mosaic_pkg::FP_DIV:    op_res = div_prep.result;
+      mosaic_pkg::FP_DIV_H:  op_res = div_prep.result;
+      mosaic_pkg::FP_SQRT:   op_res = sqrt_prep.result;
+      mosaic_pkg::FP_SQRT_H: op_res = sqrt_prep.result;
       mosaic_pkg::FP_SGNJ:   op_res = fp_sgnj(req_a_i, req_b_i, req_fmt_i, 2'd0);
       mosaic_pkg::FP_SGNJN:  op_res = fp_sgnj(req_a_i, req_b_i, req_fmt_i, 2'd1);
       mosaic_pkg::FP_SGNJX:  op_res = fp_sgnj(req_a_i, req_b_i, req_fmt_i, 2'd2);
@@ -1928,21 +1971,49 @@ module mosaic_fpu (
       mosaic_pkg::FP_CVTMOD:  op_res = fp_cvtmod_w_d(req_a_i);
       mosaic_pkg::FP_CMP_LEQ: op_res = fp_compare_quiet(req_a_i, req_b_i, req_fmt_i, 2'd0);
       mosaic_pkg::FP_CMP_LTQ: op_res = fp_compare_quiet(req_a_i, req_b_i, req_fmt_i, 2'd1);
+      // The four R4 fused multiply-add sign variants, single and double via
+      // op_fmt_c and half via the format code the operation names. neg_p/neg_c
+      // are the ISA's table: fmadd (0,0), fmsub (0,1), fnmadd (1,1), fnmsub
+      // (1,0).
+      mosaic_pkg::FP_MADD:    op_res = fp_fma(req_a_i, req_b_i, req_c_i, op_fmt_c,
+                                              req_rm_i, 1'b0, 1'b0);
+      mosaic_pkg::FP_MSUB:    op_res = fp_fma(req_a_i, req_b_i, req_c_i, op_fmt_c,
+                                              req_rm_i, 1'b0, 1'b1);
+      mosaic_pkg::FP_NMADD:   op_res = fp_fma(req_a_i, req_b_i, req_c_i, op_fmt_c,
+                                              req_rm_i, 1'b1, 1'b1);
+      mosaic_pkg::FP_NMSUB:   op_res = fp_fma(req_a_i, req_b_i, req_c_i, op_fmt_c,
+                                              req_rm_i, 1'b1, 1'b0);
+      mosaic_pkg::FP_MADD_H:  op_res = fp_fma(req_a_i, req_b_i, req_c_i, FPU_FMT_H,
+                                              req_rm_i, 1'b0, 1'b0);
+      mosaic_pkg::FP_MSUB_H:  op_res = fp_fma(req_a_i, req_b_i, req_c_i, FPU_FMT_H,
+                                              req_rm_i, 1'b0, 1'b1);
+      mosaic_pkg::FP_NMADD_H: op_res = fp_fma(req_a_i, req_b_i, req_c_i, FPU_FMT_H,
+                                              req_rm_i, 1'b1, 1'b1);
+      mosaic_pkg::FP_NMSUB_H: op_res = fp_fma(req_a_i, req_b_i, req_c_i, FPU_FMT_H,
+                                              req_rm_i, 1'b1, 1'b0);
+      // Internal vector-operation helpers (no scalar encoding). The vector
+      // engine issues them per element; only fp_cvt_f_f_rod's D -> S form
+      // exists (the vector narrowing rod form is SEW=32: f64 source, f32
+      // destination). The estimates read req_fmt_i for S/D and, for vfrec7,
+      // req_rm_i for the mode-directed tiny-subnormal overflow value.
+      mosaic_pkg::FP_CVT_F_F_ROD: op_res = fp_cvt_f_f_rod(req_a_i, 1'b0, 1'b1);
+      mosaic_pkg::FP_REC7:        op_res = fp_rec7(req_a_i, req_fmt_i, req_rm_i);
+      mosaic_pkg::FP_RSQRT7:      op_res = fp_rsqrt7(req_a_i, req_fmt_i);
       default:               op_res = fp_unimplemented(req_fmt_i);
     endcase
-    div_prep = fp_div_prep(req_a_i, req_b_i, req_fmt_i);
   end
 
   // ------------------------------------------------------------------ state
   typedef enum logic [1:0] {
     ST_IDLE = 2'd0,
     ST_DIV  = 2'd1,
-    ST_DONE = 2'd2
+    ST_DONE = 2'd2,
+    ST_SQRT = 2'd3
   } state_e;
 
   state_e state_r;
 
-  logic                fmt_r;
+  logic [1:0]          fmt2_r;
   logic [2:0]          rm_r;
 
   logic [FPU_ROB_INDEX_W-1:0] id_rob_r;
@@ -1967,6 +2038,15 @@ module mosaic_fpu (
   // (1/2, 2)), and bits 64:0 are the restoring loop's own quotient.
   logic [65:0]         d_quot_r;
   logic [6:0]          iter_r;
+
+  // square-root state -- the same shape as the division state, one root bit per
+  // restoring step over the 114-bit radicand
+  logic                  s_special_r;
+  logic [63:0]           s_special_bits_r;
+  logic [4:0]            s_special_flags_r;
+  logic [FPU_SQRT_W-1:0] s_rad_r;
+  logic [63:0]           s_rem_r, s_root_r;
+  logic signed [13:0]    s_lroot_r;
 
   logic [31:0] accepted_r, completed_r, cancelled_r, killed_r;
 
@@ -2022,8 +2102,8 @@ module mosaic_fpu (
   fp_result_t  div_final;
 
   always_comb begin : div_pack
-    div_rnd   = fp_round_pack(d_sign_r, div_exp_s, div_sig, div_sticky,
-                              fmt_r, rm_r);
+    div_rnd   = fpuc_round(d_sign_r, div_exp_s, div_sig,
+                           MutDivDropSticky ? 1'b0 : div_sticky, fmt2_r, rm_r);
     div_bits  = div_rnd.bits;
     if (d_special_r) begin
       div_final.bits = d_special_bits_r;
@@ -2042,6 +2122,24 @@ module mosaic_fpu (
     end
   end
 
+  // The square root's final cycle reads the restoring step's own outputs, so
+  // `s_step` is the state after the last step and not a stored extra step.
+  fp_sqrt_step_t s_step;
+  fp_result_t    sqrt_final;
+
+  always_comb begin : sqrt_pack
+    s_step     = fp_sqrt_step(s_rad_r, s_rem_r, s_root_r);
+    sqrt_final = fp_sqrt_pack(s_step.root, s_step.rem, s_lroot_r, fmt2_r, rm_r);
+    if (s_special_r) begin
+      sqrt_final.bits = s_special_bits_r;
+      sqrt_final.nv   = s_special_flags_r[4];
+      sqrt_final.dz   = s_special_flags_r[3];
+      sqrt_final.of   = s_special_flags_r[2];
+      sqrt_final.uf   = s_special_flags_r[1];
+      sqrt_final.nx   = s_special_flags_r[0];
+    end
+  end
+
   // ------------------------------------------------------------------- FSM
   always_ff @(posedge clk_i) begin
     if (rst_i) begin
@@ -2056,6 +2154,13 @@ module mosaic_fpu (
       d_special_r  <= 1'b0;
       d_special_bits_r <= 64'd0;
       d_special_flags_r <= 5'd0;
+      s_special_r  <= 1'b0;
+      s_special_bits_r <= 64'd0;
+      s_special_flags_r <= 5'd0;
+      s_rem_r      <= 64'd0;
+      s_root_r     <= 64'd0;
+      s_rad_r      <= '0;
+      s_lroot_r    <= 14'sd0;
       accepted_r   <= 32'd0;
       completed_r  <= 32'd0;
       cancelled_r  <= 32'd0;
@@ -2064,7 +2169,7 @@ module mosaic_fpu (
       // A flush destroys an operation being computed and a computed result
       // waiting to be taken. The card's distinction is kept: the second is a
       // *killed result* and is counted separately.
-      if (state_r == ST_DIV) begin
+      if ((state_r == ST_DIV) || (state_r == ST_SQRT)) begin
         cancelled_r <= cancelled_r + 32'd1;
       end else if (res_valid_r) begin
         cancelled_r <= cancelled_r + 32'd1;
@@ -2076,17 +2181,19 @@ module mosaic_fpu (
       d_rem_r     <= 64'd0;
       d_quot_r    <= 66'd0;
       d_special_r <= 1'b0;
+      s_special_r <= 1'b0;
     end else begin
       unique case (state_r)
         ST_IDLE: begin
           if (req_valid_i) begin
             accepted_r <= accepted_r + 32'd1;
-            fmt_r <= req_fmt_i;
+            fmt2_r <= op_fmt_c;
             rm_r  <= req_rm_i;
             id_rob_r <= req_rob_index_i;
             id_gen_r <= req_rob_gen_i;
             id_uop_r <= req_uop_index_i;
-            if (req_op_i == mosaic_pkg::FP_DIV) begin
+            if ((req_op_i == mosaic_pkg::FP_DIV) ||
+                (req_op_i == mosaic_pkg::FP_DIV_H)) begin
               state_r      <= ST_DIV;
               iter_r       <= 7'd0;
               d_sign_r     <= div_prep.sign;
@@ -2114,6 +2221,25 @@ module mosaic_fpu (
                                     div_prep.result.nx};
               lat_r        <= FPU_LAT_DIV;
               res_valid_r  <= 1'b0;
+            end else if ((req_op_i == mosaic_pkg::FP_SQRT) ||
+                         (req_op_i == mosaic_pkg::FP_SQRT_H)) begin
+              // The radicand is the prepared significand scaled by 2^48 and
+              // padded to an even width; the loop then consumes two bits per
+              // cycle.  The root's last-place exponent is halved here so the
+              // packer needs no division.
+              state_r           <= ST_SQRT;
+              iter_r            <= 7'd0;
+              s_rad_r           <= fp_sqrt_radicand(sqrt_prep.a2);
+              s_rem_r           <= 64'd0;
+              s_root_r          <= 64'd0;
+              s_lroot_r         <= sqrt_prep.lroot;
+              s_special_r       <= sqrt_prep.special;
+              s_special_bits_r  <= sqrt_prep.result.bits;
+              s_special_flags_r <= {sqrt_prep.result.nv, sqrt_prep.result.dz,
+                                    sqrt_prep.result.of, sqrt_prep.result.uf,
+                                    sqrt_prep.result.nx};
+              lat_r             <= FPU_LAT_SQRT;
+              res_valid_r       <= 1'b0;
             end else begin
               state_r      <= ST_DONE;
               res_data_r   <= op_res.bits;
@@ -2135,6 +2261,20 @@ module mosaic_fpu (
             iter_r   <= iter_r + 7'd1;
             d_rem_r  <= div_rem_n[63:0];
             d_quot_r <= div_quot_n;
+          end
+        end
+        ST_SQRT: begin
+          if (iter_r == 7'(FPU_SQRT_BITS - 1)) begin
+            state_r     <= ST_DONE;
+            res_data_r  <= sqrt_final.bits;
+            res_flags_r <= {sqrt_final.nv, sqrt_final.dz, sqrt_final.of,
+                            sqrt_final.uf, sqrt_final.nx};
+            res_valid_r <= 1'b1;
+          end else begin
+            iter_r   <= iter_r + 7'd1;
+            s_rad_r  <= {s_rad_r[FPU_SQRT_W-3:0], 2'b00};
+            s_rem_r  <= s_step.rem;
+            s_root_r <= s_step.root;
           end
         end
         ST_DONE: begin

@@ -1,0 +1,44 @@
+{
+  "covers": [
+    "ADDI",
+    "SRL",
+    "BLT",
+    "BGE",
+    "JAL"
+  ],
+  "inputs": [
+    {
+      "a": "0x1122334455667788",
+      "b": "0x00ffeeddccbbaa99",
+      "c": "0x0000000000000005",
+      "expect": {
+        "mid_index": 13
+      },
+      "index": 0,
+      "kind": "normal"
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000000",
+      "expect": {
+        "mid_index": 8
+      },
+      "index": 1,
+      "kind": "boundary"
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0xffffffffffffffff",
+      "c": "0x000000000000000f",
+      "expect": {
+        "mid_index": 23
+      },
+      "index": 2,
+      "kind": "adversarial"
+    }
+  ],
+  "oracle": "w06_binary_search",
+  "program": "w06_binary_search",
+  "title": "binary search over a 32-entry increasing table; six keys: first/last/middle present, between/below/above absent; work = probes"
+}

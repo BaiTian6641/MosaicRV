@@ -1,0 +1,44 @@
+{
+  "covers": [
+    "MUL",
+    "ADD",
+    "BLTU",
+    "LD/SD",
+    "inner/outer loops"
+  ],
+  "inputs": [
+    {
+      "a": "0x0000000000000008",
+      "b": "0x0dda0dda0dda0dda",
+      "c": "0x0000000000000000",
+      "expect": {
+        "n": 200
+      },
+      "index": 0,
+      "kind": "normal"
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000000",
+      "expect": {
+        "n": 192
+      },
+      "index": 1,
+      "kind": "boundary"
+    },
+    {
+      "a": "0xfffffffffffffffb",
+      "b": "0xffffffffffffffff",
+      "c": "0xffffffffffffffff",
+      "expect": {
+        "n": 251
+      },
+      "index": 2,
+      "kind": "adversarial"
+    }
+  ],
+  "oracle": "w11_sieve",
+  "program": "w11_sieve",
+  "title": "sieve of Eratosthenes over N = 192 + (a&63); work = crossing-out stores"
+}

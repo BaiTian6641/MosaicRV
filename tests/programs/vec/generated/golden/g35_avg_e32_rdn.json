@@ -1,0 +1,33 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "03000000040000000000004003000000ffffffffffffffffffffffbf01000000",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x10 avl=vlmax -> vl=4 (vlmax=4)",
+    "vle32.v: 4 element(s) from a+0",
+    "vle32.v: 4 element(s) from b+0",
+    "vaaddu.vv: averaging vxrm=2 -> [0x00000003, 0x00000004, 0x40000000, 0x00000003]",
+    "vasub.vv: averaging vxrm=2 -> [0xffffffff, 0xffffffff, 0xbfffffff, 0x00000001]",
+    "vse32.v: 4 active element(s) to res+0",
+    "vse32.v: 4 active element(s) to res+16"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g35_avg_e32_rdn",
+  "sig": [
+    "0x23192949b05a1114",
+    "0xce855d72852ffd5b",
+    "0x5db2a4478ab93008",
+    "0x8e12527da065f31e"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 4,
+  "vlmax": 4,
+  "vtype": 16
+}

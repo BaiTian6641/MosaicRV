@@ -836,8 +836,9 @@ class Harness {
     }
 
     // The standalone redirect arbiter is not the subject of this case.
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
 
@@ -1058,8 +1059,6 @@ class Harness {
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " retired=" + Dec(dut_->o_commit_o) +
-           " unsupported=" + Dec(dut_->o_unsupported_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
            " redirects=" + Dec(dut_->o_redirect_o) +
            " recovering=" + Dec(dut_->o_recovering_o) +
            " sq=" + Dec(dut_->o_mem_sq_occupied_o) +
@@ -1290,8 +1289,6 @@ int main(int argc, char** argv) {
                     dev.uart() == std::string(1, static_cast<char>(ref.sig[0] & 0xff)) +
                                       std::string(1, static_cast<char>(ref.sig[1] & 0xff)),
                     "uart has " + Dec(dev.uart().size()) + " bytes");
-      harness.Check("no macro was refused as unsupported: " + Dec(dut.o_unsupported_o),
-                    dut.o_unsupported_o == 0, "unsupported " + Dec(dut.o_unsupported_o));
       harness.Check("the program wrote TOHOST = 1 (got " + Dec(harness.exit_code()) + ")",
                     harness.exit_code() == 1, "exit code " + Dec(harness.exit_code()));
     }
@@ -1361,8 +1358,6 @@ int main(int argc, char** argv) {
       harness.Check("the handler published mepc = the ecall's PC",
                     mem.Window(kSig) == program.ecall_pc,
                     U64(mem.Window(kSig)) + " vs " + U64(program.ecall_pc));
-      harness.Check("no macro was refused as unsupported: " + Dec(dut.o_unsupported_o),
-                    dut.o_unsupported_o == 0, "unsupported " + Dec(dut.o_unsupported_o));
       harness.Check("the program wrote TOHOST = 1 (got " + Dec(harness.exit_code()) + ")",
                     harness.exit_code() == 1, "exit code " + Dec(harness.exit_code()));
     }

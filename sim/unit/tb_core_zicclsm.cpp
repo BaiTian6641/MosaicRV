@@ -267,7 +267,7 @@ struct RunRec {
   uint64_t mem_scratch = 0;       // the doubleword at kScratch
   uint8_t mem_scratch_p8 = 0;     // byte kScratch+8 (written by the crossing sw)
   uint64_t result0 = 0, result1 = 0, result2 = 0;
-  uint64_t stopped = 0, illegal = 0, unsupported = 0, head_pc = 0, redirect = 0, commit = 0;
+  uint64_t illegal = 0, head_pc = 0, redirect = 0, commit = 0;
   uint64_t deliver_pc = 0, deliver_bits = 0, deliver_valid = 0, trap_epc = 0, trap_cause = 0, trap_tval = 0;
   uint64_t first_trap_cycle = 0, redir_pc = 0, head_valid = 0;
 };
@@ -330,9 +330,7 @@ class CoreRun {
     rec.result0 = ReadQ(&mem, kScratch + 0x20);
     rec.result1 = ReadQ(&mem, kScratch + 0x28);
     rec.result2 = ReadQ(&mem, kScratch + 0x30);
-    rec.stopped = dut_->o_stopped_o;
     rec.illegal = dut_->o_illegal_o;
-    rec.unsupported = dut_->o_unsupported_o;
     rec.head_pc = dut_->o_dbg_head_pc_o;
     rec.redirect = dut_->o_redirect_o;
     rec.commit = dut_->o_commit_o;
@@ -387,8 +385,9 @@ class CoreRun {
       dut_->dmem_rsp_fault_i = 0;
     }
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->irq_soft_i = 0;

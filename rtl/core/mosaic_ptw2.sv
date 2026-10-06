@@ -36,22 +36,18 @@
 //
 // ------------------------------------------------------------------- faults
 //
-// When V=1 a failure of *either* stage is a guest-page fault great: cause
-// 20/21/23 rather than 12/13/15. An access fault (a refused implicit PTE read,
-// PMA/PMP) is still an access fault of the original access type, not a guest
-// fault. On a guest-page fault `htval` must carry the faulting guest physical
+// VS-stage faults retain ordinary page-fault causes 12/13/15. Only a G-stage
+// translation failure is a guest-page fault (20/21/23), including G translation
+// of an implicit VS PTE access. Physical access faults retain the original
+// access type. On a guest-page fault `htval` carries the faulting GPA
 // address shifted right by 2 bits (hypervisor.tex L1032-L1057):
 //
 //   * a G-stage fault reports the GPA that walk was given -- the final GPA for
 //     the data access, or the VS PTE's GPA for an implicit access;
-//   * a VS-stage fault has no determined GPA, and the ISA permits zero, so
-//     zero is reported (the ISA's own words: "The guest physical address
-//     corresponding to the original virtual address is unknown when VS-stage
-//     translation fails to complete").
+//   * a VS-stage fault reports ordinary page-fault metadata, with htval zero.
 //
-// `htinst` is deliberately left to the core as zero: the ISA permits zero for
-// every case this machine implements, and none of the pseudoinstruction cases
-// (which concern HLV/HLVX/HSV and variable-length instruction fetch) apply.
+// Explicit accesses may report htinst zero. A G-stage fault on an implicit
+// RV64 VS PTE read with nonzero htval instead carries pseudoinstruction 0x3000.
 //
 // --------------------------------------------------------- transparency at V=0
 //
@@ -88,7 +84,16 @@ module mosaic_ptw2 (
     input  logic        xl_mxr_i,
     input  logic        xl_vs_sum_i,
     input  logic        xl_vs_mxr_i,
+    input  logic        xl_pbmte_i,
+    input  logic        xl_vs_pbmte_i,
     input  logic        xl_cancel_i,
+    // The permission kind when it differs from the fault-cause kind. HLVX is a
+    // *load* (its faults are load faults and its guest fault reports cause 21)
+    // whose translation requires *execute* permission in both stages
+    // (hypervisor.tex L1885-L1890), so the core drives kind=LOAD and
+    // perm_kind=FETCH. 2'b11 means "the same as xl_kind_i", which keeps every
+    // existing instantiation bit-identical.
+    input  logic [1:0]  xl_perm_kind_i = 2'b11,
 
     // -------------------------------------------------------- translation result
     output logic        xl_rsp_valid_o,
@@ -106,6 +111,12 @@ module mosaic_ptw2 (
     // The fault is a guest-page fault (cause 20/21/23), and the faulting GPA.
     output logic        xl_guest_o,
     output logic [63:0] xl_htval_o,
+    // The transformed instruction for htinst/mtinst. Zero except for the one
+    // case the ISA requires a nonzero value: a guest-page fault on an *implicit*
+    // VS-stage memory access with a nonzero htval must write the
+    // pseudoinstruction 0x3000 (64-bit read for VS-stage translation;
+    // hypervisor.tex Table "Special pseudoinstruction values").
+    output logic [63:0] xl_htinst_o,
 
     // ------------------------------------------------------------ the PTE port
     output logic        pte_req_valid_o,
@@ -181,6 +192,13 @@ module mosaic_ptw2 (
       default:    page_cause = 5'd13;
     endcase
   endfunction
+  function automatic logic [4:0] access_cause(input logic [1:0] k);
+    case (k)
+      KIND_STORE: access_cause = 5'd7;
+      KIND_FETCH: access_cause = 5'd1;
+      default:    access_cause = 5'd5;
+    endcase
+  endfunction
   function automatic logic [4:0] guest_cause(input logic [1:0] k);
     case (k)
       KIND_STORE: guest_cause = 5'd23;
@@ -223,10 +241,12 @@ module mosaic_ptw2 (
   // ------------------------------------------------------------ request latch
   logic [63:0] va_q;
   logic [1:0]  kind_q;
+  logic [1:0]  perm_kind_q;  // the permission kind (HLVX: FETCH while kind stays LOAD)
   logic [1:0]  priv_q;
   logic [3:0]  vs_mode_q, hg_mode_q;
   logic [43:0] vs_ppn_q, hg_ppn_q;
   logic        vs_sum_q, vs_mxr_q, hs_mxr_q;
+  logic        pbmte_q, vs_pbmte_q;
   logic        g_active_q;
   logic [63:0] gpa_q;        // the data access's guest physical address
   logic [63:0] vpte_gpa_q;   // an implicit VS-stage PTE's guest physical address
@@ -235,7 +255,7 @@ module mosaic_ptw2 (
 
   // ----------------------------------------------------------- result registers
   logic        rsp_valid_q, rsp_fault_q, rsp_bare_q, rsp_guest_q;
-  logic [63:0] rsp_pa_q, rsp_tval_q, rsp_htval_q;
+  logic [63:0] rsp_pa_q, rsp_tval_q, rsp_htval_q, rsp_htinst_q;
   logic [4:0]  rsp_cause_q;
   logic [3:0]  rsp_perms_q;
   logic [2:0]  rsp_attr_q;
@@ -246,7 +266,7 @@ module mosaic_ptw2 (
   // ------------------------------------------------------------- u_vs signals
   logic        vs_req_valid, vs_req_ready;
   logic [63:0] vs_va;
-  logic [1:0]  vs_kind, vs_priv;
+  logic [1:0]  vs_kind, vs_perm_kind, vs_priv;
   logic [3:0]  vs_mode;
   logic [43:0] vs_ppn;
   logic        vs_sum, vs_mxr, vs_cancel;
@@ -308,10 +328,14 @@ module mosaic_ptw2 (
   assign implicit_g_c = g_active_q && IMPLICIT_G_ON;
 
   // ---------------------------------------------------------------- u_vs drive
-  assign c_vs_req_valid = (state_q == S_VS_REQ);
-  assign vs_req_valid   = v ? c_vs_req_valid : xl_req_valid_i;
+  // Cancellation must win before an inner walker accepts a new request:
+  // otherwise the controller abandons S_VS_REQ while u_vs owns a PTE beat
+  // that only S_VS_WAIT can service, stranding the next guest translation.
+  assign c_vs_req_valid = (state_q == S_VS_REQ) && !c_cancel;
+  assign vs_req_valid   = v ? c_vs_req_valid : (xl_req_valid_i && !xl_cancel_i);
   assign vs_va          = v ? va_q           : xl_va_i;
   assign vs_kind        = v ? kind_q         : xl_kind_i;
+  assign vs_perm_kind   = v ? perm_kind_q    : xl_perm_kind_i;
   assign vs_priv        = v ? priv_q         : xl_priv_i;
   assign vs_mode        = v ? vs_mode_q      : xl_satp_mode_i;
   assign vs_ppn         = v ? vs_ppn_q       : xl_satp_ppn_i;
@@ -339,10 +363,11 @@ module mosaic_ptw2 (
 
   // -------------------------------------------------------------- u_g drive
   assign g_stage_sel   = (state_q == S_VPTE_G) || (state_q == S_VPTE_GW);
-  assign g_req_valid   = v && ((state_q == S_VPTE_G) || (state_q == S_G_DATA));
+  assign g_req_valid   = v && !c_cancel &&
+                         ((state_q == S_VPTE_G) || (state_q == S_G_DATA));
   assign g_va          = g_stage_sel ? vpte_gpa_q : gpa_q;
   assign g_kind        = kind_q;
-  assign g_perm_kind   = g_stage_sel ? KIND_LOAD : kind_q;
+  assign g_perm_kind   = g_stage_sel ? KIND_LOAD : perm_kind_q;
   assign g_priv        = 2'b00;             // G-stage is always a U-mode access
   assign g_gstage      = 1'b1;
   assign g_mode        = hg_mode_q;
@@ -412,6 +437,7 @@ module mosaic_ptw2 (
   assign xl_bare_o      = v ? rsp_bare_q   : vs_bare;
   assign xl_guest_o     = v ? rsp_guest_q  : 1'b0;
   assign xl_htval_o     = v ? rsp_htval_q  : 64'd0;
+  assign xl_htinst_o    = v ? rsp_htinst_q : 64'd0;
   assign o_busy         = v ? (state_q != S_IDLE) : vs_busy;
   assign o_walk_ctr     = vs_walk_ctr + g_walk_ctr;
   assign o_guest_fault_ctr = guest_fault_ctr_q;
@@ -439,9 +465,10 @@ module mosaic_ptw2 (
       .xl_satp_mode_i  (vs_mode),
       .xl_satp_ppn_i   (vs_ppn),
       .xl_gstage_i     (1'b0),
-      .xl_perm_kind_i  (2'b11),
+      .xl_perm_kind_i  (vs_perm_kind),
       .xl_sum_i        (vs_sum),
       .xl_mxr_i        (vs_mxr),
+      .xl_pbmte_i      (v ? vs_pbmte_q : xl_pbmte_i),
       .xl_cancel_i     (vs_cancel),
       .xl_rsp_valid_o  (vs_rsp_valid),
       .xl_rsp_ready_i  (vs_rsp_ready),
@@ -496,6 +523,7 @@ module mosaic_ptw2 (
       .xl_perm_kind_i  (g_perm_kind),
       .xl_sum_i        (g_sum),
       .xl_mxr_i        (g_mxr),
+      .xl_pbmte_i      (pbmte_q),
       .xl_cancel_i     (g_cancel),
       .xl_rsp_valid_o  (g_rsp_valid),
       .xl_rsp_ready_i  (g_rsp_ready),
@@ -537,6 +565,7 @@ module mosaic_ptw2 (
       state_q         <= S_IDLE;
       va_q            <= 64'd0;
       kind_q          <= KIND_LOAD;
+      perm_kind_q     <= KIND_LOAD;
       priv_q          <= 2'b01;
       vs_mode_q       <= MODE_BARE;
       hg_mode_q       <= MODE_BARE;
@@ -545,6 +574,8 @@ module mosaic_ptw2 (
       vs_sum_q        <= 1'b0;
       vs_mxr_q        <= 1'b0;
       hs_mxr_q        <= 1'b0;
+      pbmte_q         <= 1'b0;
+      vs_pbmte_q      <= 1'b0;
       g_active_q      <= 1'b0;
       gpa_q           <= 64'd0;
       vpte_gpa_q      <= 64'd0;
@@ -557,6 +588,7 @@ module mosaic_ptw2 (
       rsp_pa_q        <= 64'd0;
       rsp_tval_q      <= 64'd0;
       rsp_htval_q     <= 64'd0;
+      rsp_htinst_q    <= 64'd0;
       rsp_cause_q     <= 5'd0;
       rsp_perms_q     <= 4'd0;
       rsp_attr_q      <= 3'd0;
@@ -568,9 +600,10 @@ module mosaic_ptw2 (
       case (state_q)
         // ------------------------------------------------------------------
         S_IDLE: begin
-          if (v && xl_req_valid_i) begin
+          if (v && xl_req_valid_i && !xl_cancel_i) begin
             va_q       <= xl_va_i;
             kind_q     <= xl_kind_i;
+            perm_kind_q<= (xl_perm_kind_i == 2'b11) ? xl_kind_i : xl_perm_kind_i;
             priv_q     <= xl_priv_i;
             vs_mode_q  <= xl_vsatp_mode_i;
             hg_mode_q  <= xl_hgatp_mode_i;
@@ -579,12 +612,15 @@ module mosaic_ptw2 (
             vs_sum_q   <= xl_vs_sum_i;
             vs_mxr_q   <= xl_vs_mxr_i;
             hs_mxr_q   <= xl_mxr_i;
+            pbmte_q    <= xl_pbmte_i;
+            vs_pbmte_q <= xl_vs_pbmte_i;
             rsp_tval_q <= xl_va_i;
             rsp_perms_q<= 4'd0;
             rsp_attr_q <= 3'd0;
             rsp_pbmt_q <= 2'd0;
             rsp_guest_q<= 1'b0;
             rsp_htval_q<= 64'd0;
+            rsp_htinst_q<= 64'd0;
             g_active_q  <= g_next_c;
             if (xl_priv_i == PRIV_M) begin
               // M-mode is never virtualized: this is a passthrough.
@@ -634,21 +670,19 @@ module mosaic_ptw2 (
             if (vs_fault) begin
               rsp_fault_q <= 1'b1;
               rsp_bare_q  <= 1'b0;
-              if ((vs_cause == 4'd12) || (vs_cause == 4'd13) || (vs_cause == 4'd15)) begin
-                // A VS-stage failure with V=1 is a guest-page fault; the GPA
-                // is unknown when VS-stage translation does not complete, so
-                // htval is zero (the ISA permits it).
-                rsp_cause_q <= gcause(kind_q);
-                rsp_guest_q <= GUEST_ON;
-                rsp_htval_q <= 64'd0;
-                guest_fault_ctr_q <= guest_fault_ctr_q + 32'd1;
-              end else begin
-                // An implicit PTE physical access refused: an access fault of
-                // the original access type, not a guest fault.
-                rsp_cause_q <= {1'b0, vs_cause};
-                rsp_guest_q <= 1'b0;
-                rsp_htval_q <= 64'd0;
-              end
+              // The first-stage fault is not a guest-page fault. Report the
+              // original access kind even when HLVX checks execute permission.
+`ifdef MOSAIC_PTW2_MUTANT_VS_AS_GUEST
+              rsp_cause_q <= gcause(kind_q);
+              rsp_guest_q <= GUEST_ON;
+              guest_fault_ctr_q <= guest_fault_ctr_q + 32'd1;
+`else
+              rsp_cause_q <= ((vs_cause == 4'd12) || (vs_cause == 4'd13) ||
+                              (vs_cause == 4'd15)) ? page_cause(kind_q)
+                                                 : access_cause(kind_q);
+              rsp_guest_q <= 1'b0;
+`endif
+              rsp_htval_q <= 64'd0;
               rsp_pa_q    <= 64'd0;
               rsp_perms_q <= 4'd0;
               rsp_attr_q  <= 3'd0;
@@ -703,11 +737,20 @@ module mosaic_ptw2 (
                 rsp_cause_q <= gcause(kind_q);
                 rsp_guest_q <= GUEST_ON;
                 rsp_htval_q <= htval_g(vpte_gpa_q);
+                // An implicit VS-stage access that guest-page-faults with a
+                // nonzero htval must report the pseudoinstruction, not zero:
+                // 0x3000 is "64-bit read for VS-stage address translation"
+                // (hypervisor.tex Table "Special pseudoinstruction values").
+                // This machine uses Svade, so the write (0x3020) case cannot
+                // arise.
+                rsp_htinst_q <= (htval_g(vpte_gpa_q) != 64'd0)
+                                ? 64'h0000_0000_0000_3000 : 64'd0;
                 guest_fault_ctr_q <= guest_fault_ctr_q + 32'd1;
               end else begin
                 rsp_cause_q <= {1'b0, g_cause};
                 rsp_guest_q <= 1'b0;
                 rsp_htval_q <= 64'd0;
+                rsp_htinst_q <= 64'd0;
               end
               rsp_fault_q <= 1'b1;
               rsp_pa_q    <= 64'd0;

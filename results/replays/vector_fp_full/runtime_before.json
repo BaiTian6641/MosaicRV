@@ -1,0 +1,12 @@
+{
+  "case": "rvv.fp_flags_reduction",
+  "profile": "p2",
+  "clean_rebuild_attempt": 2,
+  "exit": -6,
+  "diagnosis": [
+    "Legacy scalar VF fixtures supplied unboxed single-precision values despite the architectural FLEN64 boxing rule.",
+    "NewFpCell.lmul_e was uninitialized, causing invalid dimensions and abort.",
+    "A host-only fused discriminator incorrectly demanded an exact multiply/add vector differ; removed the model-only assertion, retaining real byte comparisons."
+  ],
+  "remaining_rule": "A third consecutive own registered-case rebuild failure must be surfaced and recorded blocked; no fourth attempt."
+}

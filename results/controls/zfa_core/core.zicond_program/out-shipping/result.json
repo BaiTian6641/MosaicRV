@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "core.zicond_program",
+  "verdict": "PASS",
+  "detail": "checks=4097 cycles=128 retires=38 x5=0x0000000000000000 x8=0x0000000000000005 x11=0x0000000000000005 x12=0x0000000000000000 x21=0x0000000000000005 x22=0x0000000000000000 x16=0x0000000000000005 x17=0x0000000000000005 reserved_phases=6 traps=1",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 4098,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T07:03:18Z",
+  "first_mismatch": ""
+}

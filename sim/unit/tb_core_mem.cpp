@@ -386,8 +386,9 @@ class Harness {
       dut_->dmem_rsp_fault_i = 0;
     }
     // The standalone redirect arbiter is not driven by this case.
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->eval();
@@ -435,7 +436,7 @@ class Harness {
            " head_valid=" + Dec(dut_->o_dbg_head_valid_o) +
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
-           " retired=" + Dec(dut_->o_commit_o) + " stopped=" + Dec(dut_->o_stopped_o) +
+           " retired=" + Dec(dut_->o_commit_o) +
            " lq=" + Dec(dut_->o_mem_lq_occupied_o) +
            " sq=" + Dec(dut_->o_mem_sq_occupied_o) +
            " lq_alloc=" + Dec(dut_->o_mem_lq_alloc_o) +

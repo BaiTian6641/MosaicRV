@@ -916,7 +916,7 @@ module mosaic_interrupt (
 `elsif MOSAIC_INTERRUPT_MUTANT_IRQ_OUTSIDE_BOUNDARY
   // Mutant: the architectural boundary is ignored and a trap is offered as
   // soon as an enabled interrupt is pending.
-  assign irq_valid_o = mstatus_mie_i & (any_take | any_hv_take_mut);
+  assign irq_valid_o = any_take | any_hv_take_mut;
 `else
   assign irq_valid_o = core_can_trap_i & (any_take | any_hv_take_mut);
 `endif

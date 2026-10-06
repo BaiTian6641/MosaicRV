@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "h.exec_environment",
+  "verdict": "PASS",
+  "detail": "H instruction legality, guest context, VTVM/VTW/VTSR, envcfg and CBO",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 62,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-05T05:45:17Z",
+  "first_mismatch": ""
+}

@@ -174,10 +174,9 @@
    "properties": {
     "clusters": {
      "type": "integer",
-     "enum": [
-      2
-     ],
-     "description": "Issue clusters, consumed by the RTL: mosaic_core.sv instantiates exactly two (u_c0 and u_c1) as fixed instances. MOSAIC_CLUSTERS sizes the redirect arbiter's per-cluster port set (mosaic_redirect_arb.sv) and mosaic_lease_alloc's port and result-buffer bookkeeping (mosaic_lease_alloc.sv), not the cluster hardware -- so any value other than 2 sizes a fabric the core does not build. The schema enum is exactly the implemented set; mosaic_core.sv refuses any other value at elaboration and config_check names it again."
+     "minimum": 1,
+     "maximum": 4,
+     "description": "Issue clusters, consumed by the RTL: mosaic_core.sv generates one mosaic_cluster instance per value (the g_cluster fabric), and mosaic_dispatch.sv, the writeback arbiter's producer set, the redirect arbiter's per-cluster port set (mosaic_redirect_arb.sv) and mosaic_lease_alloc's bookkeeping all size themselves from the same MOSAIC_CLUSTERS constant -- so every value in 1..4 is a real elaborated topology with per-cluster request/grant/wakeup/result/redirect ownership. The shared MUL/DIV and FP units are reached through cluster 0's queue in every topology. Counts outside 1..4 fail at the schema, in config_check's impossible-combination gate and again at RTL elaboration (mosaic_core's g_bad_clusters)."
     },
     "iq_entries_per_cluster": {
      "type": "integer",

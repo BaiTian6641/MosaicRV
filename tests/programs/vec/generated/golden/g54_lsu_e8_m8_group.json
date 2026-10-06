@@ -1,0 +1,29 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x03 avl=vlmax -> vl=128 (vlmax=128)",
+    "vle8.v: 128 element(s) from img+0",
+    "vse8.v: 128 active element(s) to res+0"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g54_lsu_e8_m8_group",
+  "sig": [
+    "0x6cb8b5fe454cd225",
+    "0xfc651b410203e5e5",
+    "0x550494ac43d50e39",
+    "0x4b3d3255dd630386"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 128,
+  "vlmax": 128,
+  "vtype": 3
+}

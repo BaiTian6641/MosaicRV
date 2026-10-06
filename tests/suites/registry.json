@@ -51,6 +51,11 @@
         "interrupt.boundary_replay",
         "core.bringup_vs_reference"
       ]
+    },
+    "programs-v1": {
+      "intent": "All12 deterministic RV64IM workload algorithms times3 frozen inputs:36 actual Core instances, independent host signatures, work counts, full result bytes, straddling guards and exact TOHOST pass code. Missing, foreign or stale instances fail; V-025/V-036 prerequisite acceptance remains open.",
+      "gate": "V-074",
+      "cases": ["programs.selfcheck_corpus"]
     }
   },
   "not_yet_defined": {

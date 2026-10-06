@@ -177,12 +177,18 @@ class Consumer {
 
   Run Launch(bool fp, unsigned family, unsigned op, unsigned vd, unsigned vs1,
              unsigned vs2, unsigned sew_field, unsigned vl, unsigned start,
-             bool masked, unsigned policy, unsigned quota, unsigned effective_slots) {
+             bool masked, unsigned policy, unsigned quota, unsigned effective_slots,
+             unsigned form = 0) {
     if (d_->exec_busy_o) throw std::runtime_error("launch while pool busy");
     d_->mem_owner_i = 0;
     d_->quota_i = quota; d_->cfg_vtype_i = (sew_field << 3) | policy;
     d_->cfg_vl_i = vl; d_->cfg_vstart_i = start;
     d_->exec_fp_i = fp; d_->exec_family_i = family; d_->exec_op_i = op;
+    // The instruction form is part of the macro: form 0 is .vv (both sources
+    // are vector registers), form 1 is .vf/.vx (the scalar travels
+    // exec_scalar_i). It must be driven per launch like every other payload
+    // field -- a stale form silently retargets the operand mux.
+    d_->exec_form_i = form;
     d_->exec_vd_i = vd; d_->exec_vs1_i = vs1; d_->exec_vs2_i = vs2;
     d_->exec_mask_en_i = masked;
     d_->exec_gen_i = (++generation_) & WidthMask(d_->o_gen_w);
@@ -399,6 +405,214 @@ void FloatingPoint(Consumer* c, Vmosaic_vec_pool_tb* d, mosaic::Reporter* rep) {
   rep->Check(d->fflags_pending_o == 0, "fp-masked: inactive overflow/sNaN contribute no flags");
   c->Commit(); rep->Check(d->fflags_arch_o == 0x15, "fp-masked: architectural flags unchanged");
 }
+
+// The new floating-point families routed through the pool's wave path: every
+// physical active slot computes its own element on its own numeric engine,
+// completions pool per slot (and hold stable under backpressure), an exact
+// vd/source overlap stays exact across the wave barrier, a mid-macro flush
+// cancels every slot, and the aggregate flag is the active elements' union.
+void NewFpPool(Consumer* c, Vmosaic_vec_pool_tb* d, mosaic::Reporter* rep) {
+  // (1) vfmacc.vv wave with vd == vs2: the accumulator form reads its own
+  // destination element before any slot writes, so the overlap stays exact.
+  // e0..e2 are exact sums; e3's addend is a signalling NaN -> canonical NaN.
+  {
+    Bytes b{}, src{}, old{}, expected{};
+    Word(&b, 0, 0x3F800000); Word(&b, 1, 0x40000000);      // 1.0 2.0
+    Word(&b, 2, 0x40400000); Word(&b, 3, 0x3FC00000);      // 3.0 1.5
+    Word(&src, 0, 0x40000000); Word(&src, 1, 0x40400000);  // 2.0 3.0
+    Word(&src, 2, 0x40800000); Word(&src, 3, 0x3F800000);  // 4.0 1.0
+    Word(&old, 0, 0x40400000); Word(&old, 1, 0x3F800000);  // 3.0 1.0
+    Word(&old, 2, 0x40200000); Word(&old, 3, 0x7FA00000);  // 2.5 sNaN
+    // vfmacc: vd[i] = +(vs1[i] * vs2[i]) + vd[i], with vd == vs2, so the
+    // element is src*old + old: 2*3+3 = 9, 3*1+1 = 4, 4*2.5+2.5 = 12.5, and
+    // 1*1.5 + sNaN is the canonical NaN with NV.
+    Word(&expected, 0, 0x41100000); Word(&expected, 1, 0x40800000);
+    Word(&expected, 2, 0x41480000); Word(&expected, 3, 0x7FC00000);
+    c->Write(2, src); c->Write(4, old);
+    const uint32_t arch0 = d->fflags_arch_o;
+    Run run = c->Launch(true, 11, 0, 4, 2, 4, 2, 4, 0, false, 0, c->slots, c->slots);
+    c->Finish(&run);
+    c->CheckBytes("fp-fma-wave-overlap", 4, expected);
+    c->CheckRun("fp-fma-wave-overlap", run, Range(4), c->slots > 1);
+    rep->Check(d->fflags_pending_o == 0x10 && d->fflags_arch_o == arch0,
+               "fp-fma-wave: the sNaN addend's NV is pending, not architectural");
+    c->Commit();
+    rep->Check(d->fflags_arch_o == (arch0 | UINT32_C(0x10)),
+               "fp-fma-wave: the pooled macro's NV becomes architectural on commit");
+  }
+
+  // (1b) vfwadd.vf wave: the boxed f-register scalar rides exec_scalar_i and
+  // the promotion sub-op runs on every active slot's own engine.
+  {
+    Bytes x{}, lo{}, hi{};
+    Word(&x, 0, 0x40400000); Word(&x, 1, 0x40800000);      // 3.0 4.0
+    Word(&x, 2, 0xBF800000); Word(&x, 3, 0x40000000);      // -1.0 2.0
+    Word(&lo, 0, 0x00000000); Word(&lo, 1, 0x40120000);    // +4.5
+    Word(&lo, 2, 0x00000000); Word(&lo, 3, 0x40160000);    // +5.5
+    Word(&hi, 0, 0x00000000); Word(&hi, 1, 0x3FE00000);    // +0.5
+    Word(&hi, 2, 0x00000000); Word(&hi, 3, 0x400C0000);    // +3.5
+    c->Write(2, x); c->Write(4, Pattern(237)); c->Write(5, Pattern(239));
+    d->exec_scalar_i = UINT64_C(0xFFFFFFFF3FC00000);       // boxed 1.5
+    Run run = c->Launch(true, 14, 0, 4, 2, 2, 2, 4, 0, false, 0, c->slots,
+                        c->slots, 1);
+    c->Finish(&run);
+    d->exec_scalar_i = 0;
+    c->CheckBytes("fp-widearith-vf-wave-lo", 4, lo);
+    c->CheckBytes("fp-widearith-vf-wave-hi", 5, hi);
+    c->CheckRun("fp-widearith-vf-wave", run, Range(4), c->slots > 1);
+    rep->Check(d->fflags_pending_o == 0,
+               "fp-widearith-vf-wave: exact promotion and adds raise no flags");
+    c->Commit();
+  }
+
+  // (1c) the signalling-NaN scalar: the box passes it through, the promotion
+  // raises the macro's only flag, and every element reads the canonical NaN.
+  {
+    Bytes x{}, lo{}, hi{};
+    Word(&x, 0, 0x3F800000); Word(&x, 1, 0x40000000);
+    Word(&x, 2, 0x40400000); Word(&x, 3, 0x40800000);
+    Word(&lo, 0, 0x00000000); Word(&lo, 1, 0x7FF80000);
+    Word(&lo, 2, 0x00000000); Word(&lo, 3, 0x7FF80000);
+    Word(&hi, 0, 0x00000000); Word(&hi, 1, 0x7FF80000);
+    Word(&hi, 2, 0x00000000); Word(&hi, 3, 0x7FF80000);
+    c->Write(2, x); c->Write(4, Pattern(243)); c->Write(5, Pattern(245));
+    const uint32_t arch0 = d->fflags_arch_o;
+    d->exec_scalar_i = UINT64_C(0xFFFFFFFF7FA00000);       // boxed sNaN
+    Run run = c->Launch(true, 14, 0, 4, 2, 2, 2, 4, 0, false, 0, c->slots,
+                        c->slots, 1);
+    c->Finish(&run);
+    d->exec_scalar_i = 0;
+    c->CheckBytes("fp-widearith-vf-snan-lo", 4, lo);
+    c->CheckBytes("fp-widearith-vf-snan-hi", 5, hi);
+    c->CheckRun("fp-widearith-vf-snan", run, Range(4), c->slots > 1);
+    rep->Check(d->fflags_pending_o == 0x10 && d->fflags_arch_o == arch0,
+               "fp-widearith-vf-snan: the promoted sNaN's NV is pending, not architectural");
+    c->Commit();
+    rep->Check(d->fflags_arch_o == (arch0 | UINT32_C(0x10)),
+               "fp-widearith-vf-snan: the pooled NV becomes architectural on commit");
+  }
+
+  // (2) vfsqrt.v wave: exact roots answer exactly under any rounding mode and
+  // the negative element is invalid; the four slots answer independently.
+  {
+    Bytes x{}, expected{};
+    Word(&x, 0, 0x40800000); Word(&x, 1, 0x41100000);      // 4 9
+    Word(&x, 2, 0x41800000); Word(&x, 3, 0xC0400000);      // 16 -3
+    Word(&expected, 0, 0x40000000); Word(&expected, 1, 0x40400000);
+    Word(&expected, 2, 0x40800000); Word(&expected, 3, 0x7FC00000);
+    c->Write(2, x); c->Write(4, Pattern(233));
+    const uint32_t arch0 = d->fflags_arch_o;
+    Run run = c->Launch(true, 10, 0, 4, 2, 2, 2, 4, 0, false, 0, c->slots, c->slots);
+    c->Finish(&run);
+    c->CheckBytes("fp-sqrt-wave", 4, expected);
+    c->CheckRun("fp-sqrt-wave", run, Range(4), c->slots > 1);
+    rep->Check(d->fflags_pending_o == 0x10 && d->fflags_arch_o == arch0,
+               "fp-sqrt-wave: the negative element's NV is pending, not architectural");
+    c->Commit();
+    rep->Check(d->fflags_arch_o == (arch0 | UINT32_C(0x10)),
+               "fp-sqrt-wave: commit publishes the pooled NV");
+  }
+
+  // (3) vfwadd.vv wave: the widening destination spans two registers, the
+  // promoted arithmetic is exact, and the sNaN element is the macro's NV.
+  {
+    Bytes x{}, y{}, lo{}, hi{};
+    Word(&x, 0, 0x3F800000); Word(&x, 1, 0x40000000);      // 1.0 2.0
+    Word(&x, 2, 0xBF800000); Word(&x, 3, 0x7FA00000);      // -1.0 sNaN
+    Word(&y, 0, 0x40000000); Word(&y, 1, 0x40080000);      // 2.0 2.125
+    Word(&y, 2, 0xC0600000); Word(&y, 3, 0x3F800000);      // -3.5 1.0
+    Word(&lo, 0, 0x00000000); Word(&lo, 1, 0x40080000);    // +3.0
+    Word(&lo, 2, 0x00000000); Word(&lo, 3, 0x40108000);    // +4.125
+    Word(&hi, 0, 0x00000000); Word(&hi, 1, 0xC0120000);    // -4.5
+    Word(&hi, 2, 0x00000000); Word(&hi, 3, 0x7FF80000);    // qNaN
+    c->Write(2, x); c->Write(3, y); c->Write(4, Pattern(249)); c->Write(5, Pattern(251));
+    const uint32_t arch0 = d->fflags_arch_o;
+    Run run = c->Launch(true, 14, 0, 4, 3, 2, 2, 4, 0, false, 0, c->slots, c->slots);
+    c->Finish(&run);
+    c->CheckBytes("fp-widearith-wave-lo", 4, lo);
+    c->CheckBytes("fp-widearith-wave-hi", 5, hi);
+    c->CheckRun("fp-widearith-wave", run, Range(4), c->slots > 1);
+    rep->Check(d->fflags_pending_o == 0x10 && d->fflags_arch_o == arch0,
+               "fp-widearith-wave: the sNaN's NV is pending, not architectural");
+    c->Commit();
+    rep->Check(d->fflags_arch_o == (arch0 | UINT32_C(0x10)),
+               "fp-widearith-wave: the pooled NV becomes architectural on commit");
+  }
+
+  // (4) vfmerge.vfm wave: the mask selects the scalar, every body element is
+  // written whichever way the bit points, and the operand reads span slots.
+  {
+    Bytes src{}, expected{}, mask{};
+    for (unsigned e = 0; e < 4; ++e) Word(&src, e, 0x40490FDBu + e);
+    Word(&expected, 0, 0x3F800000); Word(&expected, 1, 0x40490FDCu);
+    Word(&expected, 2, 0x3F800000); Word(&expected, 3, 0x40490FDEu);
+    mask[0] = 0x05;                        // bits 0 and 2 select the scalar
+    c->Write(0, mask); c->Write(2, src); c->Write(4, Pattern(253));
+    d->exec_scalar_i = UINT64_C(0xFFFFFFFF3F800000);   // boxed 1.0
+    Run run = c->Launch(true, 13, 1, 4, 2, 2, 2, 4, 0, true, 0, c->slots,
+                        c->slots, 1);
+    c->Finish(&run);
+    d->exec_scalar_i = 0;
+    c->CheckBytes("fp-merge-wave", 4, expected);
+    // Raw data motion issues no numeric request and therefore no producer
+    // completion packet; the routed-work proof for this family is the
+    // multi-slot operand-read check below.
+    c->CheckRun("fp-merge-wave", run, {}, false);
+    rep->Check(run.max_reads > 1 || c->slots == 1,
+               "fp-merge-wave: the masked wave reads its operands from more than one slot");
+  }
+
+  // (5) cancellation: a flush while more than one slot's fsqrt is in flight
+  // leaves no pending flag, no architectural flag and no result (the 58-cycle
+  // square-root latency guarantees no element completes before the flush);
+  // the identical macro relaunched as a fresh generation delivers the full
+  // result and flags even against a replayed stale VRF response of the
+  // squashed generation. Only meaningful with more than one physical slot.
+  if (c->slots > 1) {
+    Bytes x{}, expected{}, primed{};
+    Word(&x, 0, 0x40800000); Word(&x, 1, 0x41100000);      // 4 9
+    Word(&x, 2, 0x41800000); Word(&x, 3, 0xC0400000);      // 16 -3
+    Word(&expected, 0, 0x40000000); Word(&expected, 1, 0x40400000);
+    Word(&expected, 2, 0x40800000); Word(&expected, 3, 0x7FC00000);
+    primed = Pattern(233);
+    c->Write(2, x); c->Write(4, primed);
+    const uint32_t arch0 = d->fflags_arch_o;
+    Run aborted = c->Launch(true, 10, 0, 4, 2, 2, 2, 4, 0, false, 0, c->slots, c->slots);
+    uint16_t old_tag = 0;
+    bool seen_tag = false;
+    unsigned n = 0;
+    while (Count(aborted.request_slots) < 2 && n < 400) {
+      d->clk = 0; d->eval();
+      if (((d->pool_rd_valid_o & d->pool_rd_gnt_o) & 1u) && !seen_tag) {
+        old_tag = d->pool_rd_tag0_o;
+        seen_tag = true;
+      }
+      c->Step(&aborted);
+      ++n;
+    }
+    rep->Check(Count(aborted.request_slots) >= 2,
+               "fp-sqrt-cancel: more than one slot issued numeric work before the flush");
+    d->flush_i = 1; c->Step(); d->flush_i = 0; c->Step();
+    rep->Check(!d->exec_busy_o && d->fflags_pending_o == 0,
+               "fp-sqrt-cancel: the flushed wave left no pending flag");
+    rep->Check(d->fflags_arch_o == arch0,
+               "fp-sqrt-cancel: the flushed wave changed no architectural flag");
+    c->CheckBytes("fp-sqrt-cancel", 4, primed);   // no element of the squashed macro landed
+    d->stale_tag_i = old_tag;
+    d->stale_data_i = UINT64_C(0xdeadbeefbad0cafe);
+    Run live = c->Launch(true, 10, 0, 4, 2, 2, 2, 4, 0, false, 0, c->slots, c->slots);
+    c->Finish(&live, -1, true);
+    for (unsigned i = 0; i < 80; ++i) c->Step(&live);
+    d->stale_tag_i = 0; d->stale_data_i = 0;
+    c->CheckBytes("fp-sqrt-relaunch", 4, expected);
+    c->CheckRun("fp-sqrt-relaunch", live, Range(4), c->slots > 1);
+    rep->Check(live.stale_injected,
+               "fp-sqrt-relaunch: replayed the squashed generation's VRF response");
+    c->Commit();
+    rep->Check(d->fflags_arch_o == (arch0 | UINT32_C(0x10)),
+               "fp-sqrt-relaunch: the fresh generation's NV becomes architectural");
+  }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -420,6 +634,7 @@ int main(int argc, char** argv) {
     Policies(&c);
     FlushRelaunch(&c, &d, &rep);
     FloatingPoint(&c, &d, &rep);
+    NewFpPool(&c, &d, &rep);
   } catch (const std::exception& e) {
     rep.Check(false, std::string("pool consumer aborted: ") + e.what());
   }

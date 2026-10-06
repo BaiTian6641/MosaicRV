@@ -164,6 +164,10 @@ module mosaic_tlb (
     output logic        xl_req_ready_o,
     input  logic [63:0] xl_va_i,
     input  logic [1:0]  xl_kind_i,
+    // The permission kind when it differs from the cause kind (HLVX: kind LOAD,
+    // permission FETCH). It is forwarded to the walker; a V=1 request bypasses
+    // this cache entirely, so the cached permission check below never sees it.
+    input  logic [1:0]  xl_perm_kind_i = 2'b11,
     input  logic [1:0]  xl_priv_i,
     input  logic [3:0]  xl_satp_mode_i,
     input  logic [43:0] xl_satp_ppn_i,
@@ -184,6 +188,8 @@ module mosaic_tlb (
     input  logic        xl_vs_mxr_i = 1'b0,
     input  logic        xl_sum_i,
     input  logic        xl_mxr_i,
+    input  logic        xl_pbmte_i,
+    input  logic        xl_vs_pbmte_i,
     input  logic        xl_cancel_i,
 
     output logic        xl_rsp_valid_o,
@@ -206,6 +212,11 @@ module mosaic_tlb (
     // with no determined GPA and for every non-guest fault).
     output logic        xl_guest_o,
     output logic [63:0] xl_htval_o,
+    // The transformed instruction for htinst/mtinst of a guest-page fault: the
+    // pseudoinstruction 0x3000 when the fault came from an implicit VS-stage
+    // access with a nonzero htval, zero otherwise (hypervisor.tex Table
+    // "Special pseudoinstruction values").
+    output logic [63:0] xl_htinst_o,
 
     // --------------------------------------------------------- SFENCE.VMA
     // One pulse per executed SFENCE.VMA. `has_va`/`has_asid` are "rs1 != x0" /
@@ -318,6 +329,7 @@ module mosaic_tlb (
   // --------------------------------------------------------- the request latch
   logic [63:0] va_q;
   logic [1:0]  kind_q;
+  logic [1:0]  perm_kind_q;
   logic [1:0]  priv_q;
   logic [3:0]  mode_q;
   logic [43:0] ppn_q;
@@ -331,6 +343,7 @@ module mosaic_tlb (
   logic [3:0]  vs_mode_q, hg_mode_q;
   logic [43:0] vs_ppn_q, hg_ppn_q;
   logic        vs_sum_q, vs_mxr_q;
+  logic        pbmte_q, vs_pbmte_q;
 
   // ------------------------------------------------------------ the response
   logic        rsp_valid_q;
@@ -344,6 +357,7 @@ module mosaic_tlb (
   logic        rsp_bare_q;
   logic        rsp_guest_q;
   logic [63:0] rsp_htval_q;
+  logic [63:0] rsp_htinst_q;
 
   // ---------------------------------------------------------------- counters
   logic [31:0] hit_ctr_q, miss_ctr_q, perm_fault_ctr_q, install_ctr_q;
@@ -364,6 +378,7 @@ module mosaic_tlb (
   logic        ptw_xl_bare;
   logic        ptw_xl_guest;
   logic [63:0] ptw_xl_htval;
+  logic [63:0] ptw_xl_htinst;
   logic        ptw_xl_cancel;
   logic [31:0] ptw_walk_ctr, ptw_leaf_ctr, ptw_fault_ctr, ptw_ad_fault_ctr;
   logic [31:0] ptw_cancel_ctr;
@@ -461,9 +476,11 @@ module mosaic_tlb (
                   (ent_g_q[idx1_c] || (ent_asid_q[idx1_c] == xl_satp_asid_i));
 
   assign perm0_c = mosaic_pkg::leaf_perm_ok(ent_perms_q[idx0_c], xl_kind_i,
-                                            xl_priv_i, xl_sum_i, xl_mxr_i);
+                                            xl_kind_i, xl_priv_i, xl_sum_i, xl_mxr_i) &&
+                   (xl_pbmte_i || ent_pbmt_q[idx0_c] == 0);
   assign perm1_c = mosaic_pkg::leaf_perm_ok(ent_perms_q[idx1_c], xl_kind_i,
-                                            xl_priv_i, xl_sum_i, xl_mxr_i);
+                                            xl_kind_i, xl_priv_i, xl_sum_i, xl_mxr_i) &&
+                   (xl_pbmte_i || ent_pbmt_q[idx1_c] == 0);
 
   assign d_ok0_c = (xl_kind_i != KIND_STORE) || ent_d_q[idx0_c];
   assign d_ok1_c = (xl_kind_i != KIND_STORE) || ent_d_q[idx1_c];
@@ -542,7 +559,7 @@ module mosaic_tlb (
   // ==========================================================================
   // The walker
   // ==========================================================================
-  assign ptw_xl_req_valid = (state_q == ST_REQ);
+  assign ptw_xl_req_valid = (state_q == ST_REQ) && !ptw_xl_cancel;
 `ifdef MOSAIC_TLB_MUTANT_CANCEL_IGNORED
   assign ptw_xl_cancel = 1'b0;
 `else
@@ -560,6 +577,7 @@ module mosaic_tlb (
       .xl_req_ready_o  (ptw_xl_req_ready),
       .xl_va_i         (va_q),
       .xl_kind_i       (kind_q),
+      .xl_perm_kind_i  (perm_kind_q),
       .xl_priv_i       (priv_q),
       .xl_satp_mode_i  (mode_q),
       .xl_satp_ppn_i   (ppn_q),
@@ -572,6 +590,8 @@ module mosaic_tlb (
       .xl_mxr_i        (mxr_q),
       .xl_vs_sum_i     (vs_sum_q),
       .xl_vs_mxr_i     (vs_mxr_q),
+      .xl_pbmte_i      (pbmte_q),
+      .xl_vs_pbmte_i   (vs_pbmte_q),
       .xl_cancel_i     (ptw_xl_cancel),
       .xl_rsp_valid_o  (ptw_xl_rsp_valid),
       .xl_rsp_ready_i  (1'b1),
@@ -585,6 +605,7 @@ module mosaic_tlb (
       .xl_bare_o       (ptw_xl_bare),
       .xl_guest_o      (ptw_xl_guest),
       .xl_htval_o      (ptw_xl_htval),
+      .xl_htinst_o     (ptw_xl_htinst),
       .pte_req_valid_o (pte_req_valid_o),
       .pte_req_ready_i (pte_req_ready_i),
       .pte_req_we_o    (pte_req_we_o),
@@ -620,6 +641,7 @@ module mosaic_tlb (
   assign xl_bare_o      = rsp_bare_q;
   assign xl_guest_o     = rsp_guest_q;
   assign xl_htval_o     = rsp_htval_q;
+  assign xl_htinst_o    = rsp_htinst_q;
 
   assign o_busy           = (state_q != ST_IDLE);
   assign o_hit_ctr        = hit_ctr_q;
@@ -659,6 +681,7 @@ module mosaic_tlb (
       end
       va_q        <= 64'd0;
       kind_q      <= KIND_LOAD;
+      perm_kind_q <= KIND_LOAD;
       priv_q      <= 2'b01;
       mode_q      <= 4'd0;
       ppn_q       <= 44'd0;
@@ -672,6 +695,8 @@ module mosaic_tlb (
       hg_ppn_q    <= 44'd0;
       vs_sum_q    <= 1'b0;
       vs_mxr_q    <= 1'b0;
+      pbmte_q     <= 1'b0;
+      vs_pbmte_q  <= 1'b0;
       bypass_q    <= 1'b0;
       walk_gen_q  <= 16'd0;
       rsp_valid_q <= 1'b0;
@@ -685,6 +710,7 @@ module mosaic_tlb (
       rsp_bare_q  <= 1'b0;
       rsp_guest_q <= 1'b0;
       rsp_htval_q <= 64'd0;
+      rsp_htinst_q <= 64'd0;
       hit_ctr_q        <= 32'd0;
       miss_ctr_q       <= 32'd0;
       perm_fault_ctr_q <= 32'd0;
@@ -746,6 +772,7 @@ module mosaic_tlb (
           if (xl_req_valid_i && ptw_xl_req_ready) begin
             va_q    <= xl_va_i;
             kind_q  <= xl_kind_i;
+            perm_kind_q <= (xl_perm_kind_i == 2'b11) ? xl_kind_i : xl_perm_kind_i;
             priv_q  <= xl_priv_i;
             mode_q  <= xl_satp_mode_i;
             ppn_q   <= xl_satp_ppn_i;
@@ -759,6 +786,8 @@ module mosaic_tlb (
             hg_ppn_q  <= xl_hgatp_ppn_i;
             vs_sum_q  <= xl_vs_sum_i;
             vs_mxr_q  <= xl_vs_mxr_i;
+            pbmte_q <= xl_pbmte_i;
+            vs_pbmte_q <= xl_vs_pbmte_i;
             bypass_q <= bypass_c;
             if (!bypass_c && !invalidate_any_c && hit_c) begin
               rsp_pa_q    <= hit_pa_c;
@@ -771,6 +800,7 @@ module mosaic_tlb (
               rsp_bare_q  <= 1'b0;
               rsp_guest_q <= 1'b0;
               rsp_htval_q <= 64'd0;
+              rsp_htinst_q<= 64'd0;
               rsp_valid_q <= 1'b1;
               hit_ctr_q   <= hit_ctr_q + 32'd1;
               state_q     <= ST_DONE;
@@ -787,6 +817,7 @@ module mosaic_tlb (
               rsp_bare_q  <= 1'b0;
               rsp_guest_q <= 1'b0;
               rsp_htval_q <= 64'd0;
+              rsp_htinst_q<= 64'd0;
               rsp_valid_q <= 1'b1;
               perm_fault_ctr_q <= perm_fault_ctr_q + 32'd1;
               state_q     <= ST_DONE;
@@ -827,6 +858,7 @@ module mosaic_tlb (
                            (ptw_xl_cause == 5'd23) ? 4'd15 : ptw_xl_cause[3:0];
             rsp_guest_q <= ptw_xl_guest;
             rsp_htval_q <= ptw_xl_guest ? ptw_xl_htval : 64'd0;
+            rsp_htinst_q<= ptw_xl_guest ? ptw_xl_htinst : 64'd0;
             rsp_tval_q  <= ptw_xl_tval;
             rsp_perms_q <= ptw_xl_perms;
             rsp_attr_q  <= ptw_xl_attr;

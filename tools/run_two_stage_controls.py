@@ -111,6 +111,22 @@ MUTANTS = [
         "scenario faults where it must translate.",
         "hgatp-root-align",
     ),
+    (
+        "MOSAIC_PTW2_MUTANT_VS_AS_GUEST",
+        "rtl",
+        "a VS-stage page fault is misclassified as a G-stage guest-page fault",
+        "first-stage invalid PTEs use causes20/21/23 instead of ordinary12/13/15, "
+        "preventing their normal guest exception delegation",
+        "vsstage-fault-kind0/cause-class",
+    ),
+    (
+        "MOSAIC_PTW_MUTANT_HLVX_PRIV_AS_FETCH",
+        "rtl",
+        "HLVX incorrectly receives instruction-fetch U-page exclusion",
+        "the R/X permission selector is also used as the privilege access kind, "
+        "so a legal VS HLVX load from an executable U page fails despite SUM=1",
+        "hlvx-vs-u-sum/no-fault",
+    ),
 ]
 
 

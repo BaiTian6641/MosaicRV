@@ -1,0 +1,1553 @@
+{
+  "abi": "lp64",
+  "commands": {
+    "build": "make -C tests/programs/prog/generated all",
+    "build_manifest": "make -C tests/programs/prog/generated buildmanifest",
+    "check": "python3 tools/host_oracle.py --check-golden-only --programs",
+    "consumer": "python3 tools/run_unit.py --case programs.selfcheck_corpus --profile p0",
+    "record": "python3 tools/host_oracle.py --record --programs"
+  },
+  "consumer_abi": {
+    "case": "programs.selfcheck_corpus",
+    "driver": "sim/unit/tb_core_programs.cpp",
+    "driver_flags": [
+      "--prog-dir tests/programs/prog/generated"
+    ],
+    "pass_condition": "all 36 instances: ELF/source hashes match build/buildmanifest.json, TOHOST == 1, mosaic_prog_status == 0, four signature words equal the golden, result buffer and both guard regions equal the golden byte-for-byte; any missing, duplicate or stale instance fails the run"
+  },
+  "corpus": "programs-v1-36",
+  "dependencies": {
+    "V-025": "declared, retained unaccepted; bound by the parent",
+    "V-036": "declared, retained unaccepted; bound by the parent"
+  },
+  "generated_by": "python3 tools/host_oracle.py --record --programs",
+  "isa": "rv64im_zicsr_zifencei",
+  "profile": "p0",
+  "program_count": 36,
+  "programs": [
+    {
+      "a": "0x0123456789abcdef",
+      "b": "0xfedcba9876543212",
+      "c": "0x0000000000001000",
+      "covers": [
+        "ADD",
+        "ADDI",
+        "LD/SD",
+        "BLTU",
+        "branches"
+      ],
+      "elf": "build/w01_insertion_sort.i0.elf",
+      "golden": "golden/w01_insertion_sort.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w01_insertion_sort.json",
+      "instance": "w01_insertion_sort.i0",
+      "kind": "normal",
+      "program": "w01_insertion_sort",
+      "res_size": 128,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xbfe5787f7953c925",
+        "0xb9214f417a01bb84",
+        "0x55e31f48d97903aa",
+        "0x000000000000004d"
+      ],
+      "source": "src/w01_insertion_sort.c",
+      "title": "insertion sort of 16 u64 elements; work = element comparisons",
+      "work": 77
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001003",
+      "covers": [
+        "ADD",
+        "ADDI",
+        "LD/SD",
+        "BLTU",
+        "branches"
+      ],
+      "elf": "build/w01_insertion_sort.i1.elf",
+      "golden": "golden/w01_insertion_sort.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w01_insertion_sort.json",
+      "instance": "w01_insertion_sort.i1",
+      "kind": "boundary",
+      "program": "w01_insertion_sort",
+      "res_size": 128,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x8421ae126c7ced25",
+        "0xa03b81c99f8afd16",
+        "0x0000000000000000",
+        "0x000000000000000f"
+      ],
+      "source": "src/w01_insertion_sort.c",
+      "title": "insertion sort of 16 u64 elements; work = element comparisons",
+      "work": 15
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x0000000000000001",
+      "c": "0x0000000000001002",
+      "covers": [
+        "ADD",
+        "ADDI",
+        "LD/SD",
+        "BLTU",
+        "branches"
+      ],
+      "elf": "build/w01_insertion_sort.i2.elf",
+      "golden": "golden/w01_insertion_sort.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w01_insertion_sort.json",
+      "instance": "w01_insertion_sort.i2",
+      "kind": "adversarial",
+      "program": "w01_insertion_sort",
+      "res_size": 128,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x74aeedc80024c2e5",
+        "0x26f97f2e8386cf47",
+        "0xffffffffffffff78",
+        "0x0000000000000078"
+      ],
+      "source": "src/w01_insertion_sort.c",
+      "title": "insertion sort of 16 u64 elements; work = element comparisons",
+      "work": 120
+    },
+    {
+      "a": "0x8d3fa1c2e4b65709",
+      "b": "0x1f2e3d4c5b6a7988",
+      "c": "0x0000000000001000",
+      "covers": [
+        "LD/SD",
+        "ADD",
+        "BLTU",
+        "shifts",
+        "JAL/JALR"
+      ],
+      "elf": "build/w02_heapsort.i0.elf",
+      "golden": "golden/w02_heapsort.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w02_heapsort.json",
+      "instance": "w02_heapsort.i0",
+      "kind": "normal",
+      "program": "w02_heapsort",
+      "res_size": 192,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x2c76212323c5510a",
+        "0x3bbd5ce7bc34ce05",
+        "0x5a59280730059157",
+        "0x0000000000000097"
+      ],
+      "source": "src/w02_heapsort.c",
+      "title": "max-heap heapsort of 24 u64 elements; work = sift comparisons",
+      "work": 151
+    },
+    {
+      "a": "0x8000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001003",
+      "covers": [
+        "LD/SD",
+        "ADD",
+        "BLTU",
+        "shifts",
+        "JAL/JALR"
+      ],
+      "elf": "build/w02_heapsort.i1.elf",
+      "golden": "golden/w02_heapsort.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w02_heapsort.json",
+      "instance": "w02_heapsort.i1",
+      "kind": "boundary",
+      "program": "w02_heapsort",
+      "res_size": 192,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xc3310f0fc7a1d225",
+        "0xe37fc813f06d7e57",
+        "0x0000000000000017",
+        "0x0000000000000042"
+      ],
+      "source": "src/w02_heapsort.c",
+      "title": "max-heap heapsort of 24 u64 elements; work = sift comparisons",
+      "work": 66
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x7fffffffffffffff",
+      "c": "0x0000000000001002",
+      "covers": [
+        "LD/SD",
+        "ADD",
+        "BLTU",
+        "shifts",
+        "JAL/JALR"
+      ],
+      "elf": "build/w02_heapsort.i2.elf",
+      "golden": "golden/w02_heapsort.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w02_heapsort.json",
+      "instance": "w02_heapsort.i2",
+      "kind": "adversarial",
+      "program": "w02_heapsort",
+      "res_size": 192,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x05d54bf1953046a5",
+        "0xafec31fc25c688db",
+        "0x0000000000000050",
+        "0x0000000000000089"
+      ],
+      "source": "src/w02_heapsort.c",
+      "title": "max-heap heapsort of 24 u64 elements; work = sift comparisons",
+      "work": 137
+    },
+    {
+      "a": "0xdeadbeefcafebabe",
+      "b": "0x1234567890abcdef",
+      "c": "0x0000000000001000",
+      "covers": [
+        "XOR",
+        "SRL",
+        "ANDI",
+        "LD",
+        "loop"
+      ],
+      "elf": "build/w03_crc32.i0.elf",
+      "golden": "golden/w03_crc32.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w03_crc32.json",
+      "instance": "w03_crc32.i0",
+      "kind": "normal",
+      "program": "w03_crc32",
+      "res_size": 128,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xb816f269c836de08",
+        "0x93ab1fcaf1685d88",
+        "0x00000000f18b81de",
+        "0x0000000000000280"
+      ],
+      "source": "src/w03_crc32.c",
+      "title": "bitwise CRC-32 (reflected 0xEDB88320) over a 64..95-byte message; work = bits processed",
+      "work": 640
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "covers": [
+        "XOR",
+        "SRL",
+        "ANDI",
+        "LD",
+        "loop"
+      ],
+      "elf": "build/w03_crc32.i1.elf",
+      "golden": "golden/w03_crc32.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w03_crc32.json",
+      "instance": "w03_crc32.i1",
+      "kind": "boundary",
+      "program": "w03_crc32",
+      "res_size": 128,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x8421ae126c7ced25",
+        "0xa03b81c99f8afd16",
+        "0x00000000758d6336",
+        "0x0000000000000200"
+      ],
+      "source": "src/w03_crc32.c",
+      "title": "bitwise CRC-32 (reflected 0xEDB88320) over a 64..95-byte message; work = bits processed",
+      "work": 512
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x5555555555555555",
+      "c": "0x0000000000001f02",
+      "covers": [
+        "XOR",
+        "SRL",
+        "ANDI",
+        "LD",
+        "loop"
+      ],
+      "elf": "build/w03_crc32.i2.elf",
+      "golden": "golden/w03_crc32.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w03_crc32.json",
+      "instance": "w03_crc32.i2",
+      "kind": "adversarial",
+      "program": "w03_crc32",
+      "res_size": 128,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x20813aee3e785508",
+        "0xa8889ddf85613003",
+        "0x00000000bfc8d976",
+        "0x00000000000002f8"
+      ],
+      "source": "src/w03_crc32.c",
+      "title": "bitwise CRC-32 (reflected 0xEDB88320) over a 64..95-byte message; work = bits processed",
+      "work": 760
+    },
+    {
+      "a": "0x0fedcba987654321",
+      "b": "0xa5a5a5a5a5a5a5a5",
+      "c": "0x0000000000000800",
+      "covers": [
+        "ADD",
+        "XOR",
+        "SRL/SRA",
+        "ROR-pattern",
+        "LD/LWU"
+      ],
+      "elf": "build/w04_sha256.i0.elf",
+      "golden": "golden/w04_sha256.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w04_sha256.json",
+      "instance": "w04_sha256.i0",
+      "kind": "normal",
+      "program": "w04_sha256",
+      "res_size": 64,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x74da11ba1b98c60c",
+        "0xe3023fd0338f96d0",
+        "0xacf9a734a94ffd5d",
+        "0x0000000000000058"
+      ],
+      "source": "src/w04_sha256.c",
+      "title": "one-block SHA-256 over a 16..46-byte message (hand compression, hashlib-checked truth); work = bytes + rounds",
+      "work": 88
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "covers": [
+        "ADD",
+        "XOR",
+        "SRL/SRA",
+        "ROR-pattern",
+        "LD/LWU"
+      ],
+      "elf": "build/w04_sha256.i1.elf",
+      "golden": "golden/w04_sha256.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w04_sha256.json",
+      "instance": "w04_sha256.i1",
+      "kind": "boundary",
+      "program": "w04_sha256",
+      "res_size": 64,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xafb0d899dccc7c21",
+        "0x21069c8ae7d74ee2",
+        "0x374708fff7719dd5",
+        "0x0000000000000050"
+      ],
+      "source": "src/w04_sha256.c",
+      "title": "one-block SHA-256 over a 16..46-byte message (hand compression, hashlib-checked truth); work = bytes + rounds",
+      "work": 80
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x0123456789abcdef",
+      "c": "0x0000000000001e02",
+      "covers": [
+        "ADD",
+        "XOR",
+        "SRL/SRA",
+        "ROR-pattern",
+        "LD/LWU"
+      ],
+      "elf": "build/w04_sha256.i2.elf",
+      "golden": "golden/w04_sha256.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w04_sha256.json",
+      "instance": "w04_sha256.i2",
+      "kind": "adversarial",
+      "program": "w04_sha256",
+      "res_size": 64,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xd3284979f4a4b195",
+        "0x49e7f133ca7c1fa2",
+        "0xcbff675e9513e3e9",
+        "0x000000000000006e"
+      ],
+      "source": "src/w04_sha256.c",
+      "title": "one-block SHA-256 over a 16..46-byte message (hand compression, hashlib-checked truth); work = bytes + rounds",
+      "work": 110
+    },
+    {
+      "a": "0x2468ace13579bd02",
+      "b": "0x9753186420fecadf",
+      "c": "0x0000000000001000",
+      "covers": [
+        "LD/SD",
+        "ADD",
+        "BEQ",
+        "JALR",
+        "pointer chase"
+      ],
+      "elf": "build/w05_linked_list.i0.elf",
+      "golden": "golden/w05_linked_list.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w05_linked_list.json",
+      "instance": "w05_linked_list.i0",
+      "kind": "normal",
+      "program": "w05_linked_list",
+      "res_size": 192,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x421d7e8bc0d13043",
+        "0x2d158bc59db0e9e8",
+        "0x9cccb5eec222458c",
+        "0x00000000000000c6"
+      ],
+      "source": "src/w05_linked_list.c",
+      "title": "sorted insert into an index-pool linked list, single deletion pass ((v&3)==2), traversal; work = comparisons + steps",
+      "work": 198
+    },
+    {
+      "a": "0xfffffffffffffffe",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001003",
+      "covers": [
+        "LD/SD",
+        "ADD",
+        "BEQ",
+        "JALR",
+        "pointer chase"
+      ],
+      "elf": "build/w05_linked_list.i1.elf",
+      "golden": "golden/w05_linked_list.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w05_linked_list.json",
+      "instance": "w05_linked_list.i1",
+      "kind": "boundary",
+      "program": "w05_linked_list",
+      "res_size": 192,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xab0c262759a1d225",
+        "0x213d85d1afab3d97",
+        "0x0000000000000000",
+        "0x000000000000002f"
+      ],
+      "source": "src/w05_linked_list.c",
+      "title": "sorted insert into an index-pool linked list, single deletion pass ((v&3)==2), traversal; work = comparisons + steps",
+      "work": 47
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x0000000000000003",
+      "c": "0x0000000000001002",
+      "covers": [
+        "LD/SD",
+        "ADD",
+        "BEQ",
+        "JALR",
+        "pointer chase"
+      ],
+      "elf": "build/w05_linked_list.i2.elf",
+      "golden": "golden/w05_linked_list.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w05_linked_list.json",
+      "instance": "w05_linked_list.i2",
+      "kind": "adversarial",
+      "program": "w05_linked_list",
+      "res_size": 192,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x6bd197ef21e56cc1",
+        "0x385ab426cc3443a3",
+        "0xffffffffffffff0a",
+        "0x0000000000000041"
+      ],
+      "source": "src/w05_linked_list.c",
+      "title": "sorted insert into an index-pool linked list, single deletion pass ((v&3)==2), traversal; work = comparisons + steps",
+      "work": 65
+    },
+    {
+      "a": "0x1122334455667788",
+      "b": "0x00ffeeddccbbaa99",
+      "c": "0x0000000000000005",
+      "covers": [
+        "ADDI",
+        "SRL",
+        "BLT",
+        "BGE",
+        "JAL"
+      ],
+      "elf": "build/w06_binary_search.i0.elf",
+      "golden": "golden/w06_binary_search.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w06_binary_search.json",
+      "instance": "w06_binary_search.i0",
+      "kind": "normal",
+      "program": "w06_binary_search",
+      "res_size": 48,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xf38352f1545216e8",
+        "0x80bda5bf37f97736",
+        "0x00000003ffffffcc",
+        "0x0000000000000021"
+      ],
+      "source": "src/w06_binary_search.c",
+      "title": "binary search over a 32-entry increasing table; six keys: first/last/middle present, between/below/above absent; work = probes",
+      "work": 33
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000000",
+      "covers": [
+        "ADDI",
+        "SRL",
+        "BLT",
+        "BGE",
+        "JAL"
+      ],
+      "elf": "build/w06_binary_search.i1.elf",
+      "golden": "golden/w06_binary_search.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w06_binary_search.json",
+      "instance": "w06_binary_search.i1",
+      "kind": "boundary",
+      "program": "w06_binary_search",
+      "res_size": 48,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xcec5269daf1adf9a",
+        "0xe0bda5ba11f977a6",
+        "0x00000004fffffff6",
+        "0x000000000000001e"
+      ],
+      "source": "src/w06_binary_search.c",
+      "title": "binary search over a 32-entry increasing table; six keys: first/last/middle present, between/below/above absent; work = probes",
+      "work": 30
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0xffffffffffffffff",
+      "c": "0x000000000000000f",
+      "covers": [
+        "ADDI",
+        "SRL",
+        "BLT",
+        "BGE",
+        "JAL"
+      ],
+      "elf": "build/w06_binary_search.i2.elf",
+      "golden": "golden/w06_binary_search.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w06_binary_search.json",
+      "instance": "w06_binary_search.i2",
+      "kind": "adversarial",
+      "program": "w06_binary_search",
+      "res_size": 48,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xe2cb234bf8882782",
+        "0x80bda5c92bf97736",
+        "0x00000003ffffffd6",
+        "0x0000000000000021"
+      ],
+      "source": "src/w06_binary_search.c",
+      "title": "binary search over a 32-entry increasing table; six keys: first/last/middle present, between/below/above absent; work = probes",
+      "work": 33
+    },
+    {
+      "a": "0x0f1e2d3c4b5a6978",
+      "b": "0x96785a4c3b2d1f0e",
+      "c": "0x0000000000001000",
+      "covers": [
+        "MUL",
+        "ADD",
+        "ADDI",
+        "LD/SD",
+        "branches"
+      ],
+      "elf": "build/w07_matmul.i0.elf",
+      "golden": "golden/w07_matmul.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w07_matmul.json",
+      "instance": "w07_matmul.i0",
+      "kind": "normal",
+      "program": "w07_matmul",
+      "res_size": 128,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x82319dc95253015f",
+        "0xfcba215505021a91",
+        "0x8abbf68bc5eb4f46",
+        "0x0000000000000040"
+      ],
+      "source": "src/w07_matmul.c",
+      "title": "4x4 integer matrix multiply mod 2^64; work = non-zero-B multiply-accumulates",
+      "work": 64
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001001",
+      "covers": [
+        "MUL",
+        "ADD",
+        "ADDI",
+        "LD/SD",
+        "branches"
+      ],
+      "elf": "build/w07_matmul.i1.elf",
+      "golden": "golden/w07_matmul.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w07_matmul.json",
+      "instance": "w07_matmul.i1",
+      "kind": "boundary",
+      "program": "w07_matmul",
+      "res_size": 128,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x4462c2b436bcc084",
+        "0x99ded13e52205528",
+        "0xb25c7ac99cf393f0",
+        "0x0000000000000010"
+      ],
+      "source": "src/w07_matmul.c",
+      "title": "4x4 integer matrix multiply mod 2^64; work = non-zero-B multiply-accumulates",
+      "work": 16
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001002",
+      "covers": [
+        "MUL",
+        "ADD",
+        "ADDI",
+        "LD/SD",
+        "branches"
+      ],
+      "elf": "build/w07_matmul.i2.elf",
+      "golden": "golden/w07_matmul.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w07_matmul.json",
+      "instance": "w07_matmul.i2",
+      "kind": "adversarial",
+      "program": "w07_matmul",
+      "res_size": 128,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xfe16e10a5876ffa5",
+        "0x2af96d2eb99ec72f",
+        "0xffffffffffffff80",
+        "0x0000000000000040"
+      ],
+      "source": "src/w07_matmul.c",
+      "title": "4x4 integer matrix multiply mod 2^64; work = non-zero-B multiply-accumulates",
+      "work": 64
+    },
+    {
+      "a": "0x05123456789abcde",
+      "b": "0x03edcba987654321",
+      "c": "0x0000000000002800",
+      "covers": [
+        "LB/SB",
+        "ADDI",
+        "BGEU",
+        "ANDI"
+      ],
+      "elf": "build/w08_memcpy.i0.elf",
+      "golden": "golden/w08_memcpy.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w08_memcpy.json",
+      "instance": "w08_memcpy.i0",
+      "kind": "normal",
+      "program": "w08_memcpy",
+      "res_size": 256,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x2d4ca8404af97797",
+        "0x9a37fd448fd777e3",
+        "0x62c9d63e63f2d87f",
+        "0x00000000000000a8"
+      ],
+      "source": "src/w08_memcpy.c",
+      "title": "non-overlapping byte copy, possibly unaligned offsets; in-program identity check; work = bytes copied",
+      "work": 168
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "covers": [
+        "LB/SB",
+        "ADDI",
+        "BGEU",
+        "ANDI"
+      ],
+      "elf": "build/w08_memcpy.i1.elf",
+      "golden": "golden/w08_memcpy.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w08_memcpy.json",
+      "instance": "w08_memcpy.i1",
+      "kind": "boundary",
+      "program": "w08_memcpy",
+      "res_size": 256,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xd80ac658736bb725",
+        "0xa23f89d9bfcb7e17",
+        "0xd80ac658736bb7a5",
+        "0x0000000000000080"
+      ],
+      "source": "src/w08_memcpy.c",
+      "title": "non-overlapping byte copy, possibly unaligned offsets; in-program identity check; work = bytes copied",
+      "work": 128
+    },
+    {
+      "a": "0x06ffffffffffffff",
+      "b": "0x07ffffffffffffff",
+      "c": "0x0000000000003f02",
+      "covers": [
+        "LB/SB",
+        "ADDI",
+        "BGEU",
+        "ANDI"
+      ],
+      "elf": "build/w08_memcpy.i2.elf",
+      "golden": "golden/w08_memcpy.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w08_memcpy.json",
+      "instance": "w08_memcpy.i2",
+      "kind": "adversarial",
+      "program": "w08_memcpy",
+      "res_size": 256,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x03542df1b3f59450",
+        "0xa22f89a5a00a6e16",
+        "0xdf3268b2a83d57ad",
+        "0x00000000000000bf"
+      ],
+      "source": "src/w08_memcpy.c",
+      "title": "non-overlapping byte copy, possibly unaligned offsets; in-program identity check; work = bytes copied",
+      "work": 191
+    },
+    {
+      "a": "0x7c0ffec0a5d31b92",
+      "b": "0x0015000000000000",
+      "c": "0x0000000000000800",
+      "covers": [
+        "LB/SB",
+        "BLTU",
+        "SUB",
+        "ADDI",
+        "overlap ordering"
+      ],
+      "elf": "build/w09_memmove.i0.elf",
+      "golden": "golden/w09_memmove.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w09_memmove.json",
+      "instance": "w09_memmove.i0",
+      "kind": "normal",
+      "program": "w09_memmove",
+      "res_size": 256,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x800fbcdf3656cc2c",
+        "0x4eff3704789b8d06",
+        "0x800fbcdf3656cc51",
+        "0x0000000000000068"
+      ],
+      "source": "src/w09_memmove.c",
+      "title": "overlapping memmove inside one buffer: forward overlap, full-overlap no-op, maximal backward overlap; work = bytes moved",
+      "work": 104
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "covers": [
+        "LB/SB",
+        "BLTU",
+        "SUB",
+        "ADDI",
+        "overlap ordering"
+      ],
+      "elf": "build/w09_memmove.i1.elf",
+      "golden": "golden/w09_memmove.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w09_memmove.json",
+      "instance": "w09_memmove.i1",
+      "kind": "boundary",
+      "program": "w09_memmove",
+      "res_size": 256,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xd80ac658736bb725",
+        "0xa23f89d9bfcb7e17",
+        "0xd80ac658736bb745",
+        "0x0000000000000060"
+      ],
+      "source": "src/w09_memmove.c",
+      "title": "overlapping memmove inside one buffer: forward overlap, full-overlap no-op, maximal backward overlap; work = bytes moved",
+      "work": 96
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x003f100000000000",
+      "c": "0x0000000000001f02",
+      "covers": [
+        "LB/SB",
+        "BLTU",
+        "SUB",
+        "ADDI",
+        "overlap ordering"
+      ],
+      "elf": "build/w09_memmove.i2.elf",
+      "golden": "golden/w09_memmove.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w09_memmove.json",
+      "instance": "w09_memmove.i2",
+      "kind": "adversarial",
+      "program": "w09_memmove",
+      "res_size": 256,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x1474ceef674fcd33",
+        "0xa43789b97fca956d",
+        "0x1474ceef674fcd73",
+        "0x000000000000007f"
+      ],
+      "source": "src/w09_memmove.c",
+      "title": "overlapping memmove inside one buffer: forward overlap, full-overlap no-op, maximal backward overlap; work = bytes moved",
+      "work": 127
+    },
+    {
+      "a": "0x15af03c88d92e147",
+      "b": "0x8e3bc91d6a54f207",
+      "c": "0x0000000000000800",
+      "covers": [
+        "ANDI",
+        "SRLI",
+        "LD",
+        "JAL",
+        "computed branch target"
+      ],
+      "elf": "build/w10_fsm_parser.i0.elf",
+      "golden": "golden/w10_fsm_parser.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w10_fsm_parser.json",
+      "instance": "w10_fsm_parser.i0",
+      "kind": "normal",
+      "program": "w10_fsm_parser",
+      "res_size": 64,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x62c74087f2a93ef4",
+        "0x2cb5fccd3f30d4f8",
+        "0x0000000000000020",
+        "0x0000000000000028"
+      ],
+      "source": "src/w10_fsm_parser.c",
+      "title": "4-state finite-state parser over a 32..63-byte stream; work = transitions",
+      "work": 40
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "covers": [
+        "ANDI",
+        "SRLI",
+        "LD",
+        "JAL",
+        "computed branch target"
+      ],
+      "elf": "build/w10_fsm_parser.i1.elf",
+      "golden": "golden/w10_fsm_parser.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w10_fsm_parser.json",
+      "instance": "w10_fsm_parser.i1",
+      "kind": "boundary",
+      "program": "w10_fsm_parser",
+      "res_size": 64,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x0752a69fb21f4f18",
+        "0xbd4dac6af24e9be2",
+        "0x0000000000000001",
+        "0x0000000000000020"
+      ],
+      "source": "src/w10_fsm_parser.c",
+      "title": "4-state finite-state parser over a 32..63-byte stream; work = transitions",
+      "work": 32
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0xffffffffffffffff",
+      "c": "0x0000000000001f02",
+      "covers": [
+        "ANDI",
+        "SRLI",
+        "LD",
+        "JAL",
+        "computed branch target"
+      ],
+      "elf": "build/w10_fsm_parser.i2.elf",
+      "golden": "golden/w10_fsm_parser.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w10_fsm_parser.json",
+      "instance": "w10_fsm_parser.i2",
+      "kind": "adversarial",
+      "program": "w10_fsm_parser",
+      "res_size": 64,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x8edd67f1326e6d00",
+        "0xe70ddddc805d2c3e",
+        "0xfffffffffffffffd",
+        "0x000000000000003f"
+      ],
+      "source": "src/w10_fsm_parser.c",
+      "title": "4-state finite-state parser over a 32..63-byte stream; work = transitions",
+      "work": 63
+    },
+    {
+      "a": "0x0000000000000008",
+      "b": "0x0dda0dda0dda0dda",
+      "c": "0x0000000000000000",
+      "covers": [
+        "MUL",
+        "ADD",
+        "BLTU",
+        "LD/SD",
+        "inner/outer loops"
+      ],
+      "elf": "build/w11_sieve.i0.elf",
+      "golden": "golden/w11_sieve.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w11_sieve.json",
+      "instance": "w11_sieve.i0",
+      "kind": "normal",
+      "program": "w11_sieve",
+      "res_size": 64,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x212317bce5b0a0ff",
+        "0x994e4f197ffe349b",
+        "0x000000000000006e",
+        "0x0000000000000099"
+      ],
+      "source": "src/w11_sieve.c",
+      "title": "sieve of Eratosthenes over N = 192 + (a&63); work = crossing-out stores",
+      "work": 153
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000000",
+      "covers": [
+        "MUL",
+        "ADD",
+        "BLTU",
+        "LD/SD",
+        "inner/outer loops"
+      ],
+      "elf": "build/w11_sieve.i1.elf",
+      "golden": "golden/w11_sieve.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w11_sieve.json",
+      "instance": "w11_sieve.i1",
+      "kind": "boundary",
+      "program": "w11_sieve",
+      "res_size": 64,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x77fbfb830c12d365",
+        "0x75397d86ad177747",
+        "0x00000000000000d0",
+        "0x0000000000000094"
+      ],
+      "source": "src/w11_sieve.c",
+      "title": "sieve of Eratosthenes over N = 192 + (a&63); work = crossing-out stores",
+      "work": 148
+    },
+    {
+      "a": "0xfffffffffffffffb",
+      "b": "0xffffffffffffffff",
+      "c": "0xffffffffffffffff",
+      "covers": [
+        "MUL",
+        "ADD",
+        "BLTU",
+        "LD/SD",
+        "inner/outer loops"
+      ],
+      "elf": "build/w11_sieve.i2.elf",
+      "golden": "golden/w11_sieve.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w11_sieve.json",
+      "instance": "w11_sieve.i2",
+      "kind": "adversarial",
+      "program": "w11_sieve",
+      "res_size": 64,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x80377a6ee201bb9e",
+        "0xe5229b9f6e47bd40",
+        "0x000000000000004c",
+        "0x00000000000000c4"
+      ],
+      "source": "src/w11_sieve.c",
+      "title": "sieve of Eratosthenes over N = 192 + (a&63); work = crossing-out stores",
+      "work": 196
+    },
+    {
+      "a": "0x9ce802b71d54a6f3",
+      "b": "0x0050000000000000",
+      "c": "0x0000000000000000",
+      "covers": [
+        "LB",
+        "SB",
+        "ADDI",
+        "BEQ",
+        "BLTU"
+      ],
+      "elf": "build/w12_rle.i0.elf",
+      "golden": "golden/w12_rle.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 0,
+      "inputs": "inputs/w12_rle.json",
+      "instance": "w12_rle.i0",
+      "kind": "normal",
+      "program": "w12_rle",
+      "res_size": 192,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x12ab4015bf187053",
+        "0xb009fceaeccf978b",
+        "0x553b030dd97e4683",
+        "0x00000000000000a0"
+      ],
+      "source": "src/w12_rle.c",
+      "title": "byte run-length encode with a 16..31 count cap over an 80-byte stream; work = bytes consumed + pairs",
+      "work": 160
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "covers": [
+        "LB",
+        "SB",
+        "ADDI",
+        "BEQ",
+        "BLTU"
+      ],
+      "elf": "build/w12_rle.i1.elf",
+      "golden": "golden/w12_rle.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 1,
+      "inputs": "inputs/w12_rle.json",
+      "instance": "w12_rle.i1",
+      "kind": "boundary",
+      "program": "w12_rle",
+      "res_size": 192,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0x5c87621db0d94835",
+        "0x417e04d3b3b34da7",
+        "0x3af384ca2b720a18",
+        "0x0000000000000055"
+      ],
+      "source": "src/w12_rle.c",
+      "title": "byte run-length encode with a 16..31 count cap over an 80-byte stream; work = bytes consumed + pairs",
+      "work": 85
+    },
+    {
+      "a": "0x00000000000000ff",
+      "b": "0x00f0000000000000",
+      "c": "0x0000000000000003",
+      "covers": [
+        "LB",
+        "SB",
+        "ADDI",
+        "BEQ",
+        "BLTU"
+      ],
+      "elf": "build/w12_rle.i2.elf",
+      "golden": "golden/w12_rle.json",
+      "guards": [
+        {
+          "bytes": 64,
+          "fill": "0xa5",
+          "symbol": "mosaic_guard_lo"
+        },
+        {
+          "bytes": 64,
+          "fill": "0x5a",
+          "symbol": "mosaic_guard_hi"
+        }
+      ],
+      "input": 2,
+      "inputs": "inputs/w12_rle.json",
+      "instance": "w12_rle.i2",
+      "kind": "adversarial",
+      "program": "w12_rle",
+      "res_size": 192,
+      "res_symbol": "mosaic_res",
+      "sig": [
+        "0xece49259aead2e35",
+        "0x2ec82bb9a5924a48",
+        "0x45488de84bc813e5",
+        "0x00000000000000a0"
+      ],
+      "source": "src/w12_rle.c",
+      "title": "byte run-length encode with a 16..31 count cap over an 80-byte stream; work = bytes consumed + pairs",
+      "work": 160
+    }
+  ],
+  "protocol": {
+    "fromhost": "0x80001008",
+    "pass_code": 1,
+    "pass_condition": "TOHOST word exactly 1; any other non-zero word with bit 0 clear is a FAIL code; traps record 0x80000000|mcause in mosaic_prog_status",
+    "signature": "0x80000400",
+    "signature_words": 4,
+    "tohost": "0x80001000"
+  },
+  "schema_version": 1,
+  "source_of_truth": [
+    "tools/mosaic/prog_corpus.py",
+    "tools/mosaic/prog_oracle.py",
+    "tools/mosaic/prog_emit.py"
+  ],
+  "task": "V-074"
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "programs.selfcheck_corpus",
+  "verdict": "FAIL",
+  "detail": "build: stale instance: build/w99_foreign.i0.elf is in the build directory but names no manifest row",
+  "seed": 0,
+  "max_cycles": 4000000,
+  "checks": 0,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T04:50:38Z",
+  "first_mismatch": ""
+}

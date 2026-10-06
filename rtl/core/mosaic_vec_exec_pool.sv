@@ -9,7 +9,7 @@ module mosaic_vec_exec_pool #(
     input logic clk_i, rst_i, flush_i,
     input logic [3:0] quota_i,
     input logic [16:0] caps_alu_i,
-    input logic [9:0] caps_fp_i,
+    input logic [14:0] caps_fp_i,
     input logic [63:0] cfg_vtype_i,
     input logic [7:0] cfg_vl_i,
     input logic [6:0] cfg_vstart_i,
@@ -68,6 +68,15 @@ module mosaic_vec_exec_pool #(
     assert (E >= 1 && E <= 4 && L >= 1 && S == E*L && S <= 8)
       else $fatal(1, "vector pool geometry must be E=1..4, L>=1, E*L<=8");
   end
+`ifdef MOSAIC_VEC_POOL_MUTANT_NEWFP_SERIAL
+  // NEGATIVE CONTROL: the new floating-point families (10..14) are forced back
+  // onto the slot-zero ordered walker, so no wave slot but slot zero ever
+  // issues numeric work for them. The pool consumer's new-family scenarios
+  // name the concurrent numeric-request/observation checks this breaks.
+  localparam bit MutNewFpSerial = 1'b1;
+`else
+  localparam bit MutNewFpSerial = 1'b0;
+`endif
   typedef enum logic [1:0] {IDLE, LAUNCH, RUN, FINISH} state_t;
   state_t state_q;
   logic fp_q, serial_q, mask_q;
@@ -124,9 +133,27 @@ module mosaic_vec_exec_pool #(
     endcase
     count_log_c = $clog2(VLEN) - (int'(cfg_vtype_i[5:3])+3) + lmul_c;
     elem_count_c = 8'((count_log_c >= 0 && count_log_c < 31) ? (1 << count_log_c) : 0);
+    // Wave-eligible macros are the index-local ones: every element's result
+    // depends only on sources at its own index, so one wave slot per element
+    // cannot see another slot's write. The wave barrier (all slots' reads --
+    // including a fused multiply-accumulate's old-destination read -- grant
+    // before any write) covers exact vd/source overlap; multi-wave ordering
+    // rests on the same VRF hazard rule the serial walker uses. The FP families
+    // that stay on the slot-zero ordered walker are the mask-destination
+    // compares (family 3: a mask byte is one RMW shared by eight elements),
+    // the three reductions (families 7/8/9 fold a cross-element accumulator),
+    // and vfmv.s.f (family 13 op 3: its tail-managed destination is one
+    // register at EMUL = 1, a range the pool's wave counter -- the configured
+    // VLMAX enumeration -- does not cover at fractional LMUL).
     eligible_c = exec_fp_i
-      ? ((exec_family_i == 0) || (exec_family_i == 1) ||
-         (exec_family_i == 2) || (exec_family_i == 4))
+      ? (((exec_family_i == 0) || (exec_family_i == 1) ||
+          (exec_family_i == 2) || (exec_family_i == 4) ||
+          (exec_family_i == 5) || (exec_family_i == 6) ||
+          (exec_family_i == 10) || (exec_family_i == 11) ||
+          (exec_family_i == 12) || (exec_family_i == 13) ||
+          (exec_family_i == 14)) &&
+         !((MutNewFpSerial && (exec_family_i >= 10)) ||
+           ((exec_family_i == 13) && (exec_op_i == 4'd3))))
       : ((exec_family_i == 0) || (exec_family_i == 2) ||
          (exec_family_i == 4) || (exec_family_i == 6) ||
          (exec_family_i == 7) || (exec_family_i == 9));

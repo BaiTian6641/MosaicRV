@@ -656,8 +656,9 @@ class Harness {
       dut_->dmem_rsp_fault_i = 0;
     }
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->eval();
@@ -759,7 +760,7 @@ class Harness {
     return "head_pc=" + U64(dut_->o_dbg_head_pc_o) +
            " head_valid=" + Dec(dut_->o_dbg_head_valid_o) +
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
-           " retired=" + Dec(dut_->o_commit_o) + " stopped=" + Dec(dut_->o_stopped_o) +
+           " retired=" + Dec(dut_->o_commit_o) +
            " res_valid=" + Dec(dut_->o_mem_res_valid_o) +
            " lr=" + Dec(dut_->o_mem_lr_ctr_o) + " sc_ok=" + Dec(dut_->o_mem_sc_ok_ctr_o) +
            " sc_fail=" + Dec(dut_->o_mem_sc_fail_ctr_o);

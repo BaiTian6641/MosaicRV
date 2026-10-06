@@ -108,10 +108,9 @@ MUTANTS = [
         "rtl",
         "HS-mode cannot reach the H and VS CSRs",
         "the effective-privilege elevation is dropped, so the nominal S mode "
-        "stops mapping to the hypervisor level and an HS-mode access to the H "
-        "block raises illegal instruction. The case's HS-mode check fails "
-        "first.",
-        "hs",
+        "cannot arm guest entry through hstatus. The first HS hstatus write "
+        "must be refused by the real permission defect and named directly.",
+        "hs-hstatus-write",
     ),
     (
         "MOSAIC_HCSR_MUTANT_HGATP_EXPECT_BARE",
@@ -182,6 +181,51 @@ MUTANTS = [
         "traps, htval is set to zero') and the write RVA23S64's Shtvala depends "
         "on are both violated, and the case's htval check fails first.",
         "htval",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_MTINST_NO_TRAP_WRITE",
+        "rtl",
+        "a trap into M-mode stops writing mtinst/mtval2",
+        "the mtinst/mtval2 write on the M-mode trap path is removed, so the "
+        "implicit VS-stage PTE read pseudoinstruction 0x3000 and the shifted GPA "
+        "of a guest-page fault taken into M-mode are lost to M-mode software, and "
+        "a stale software value survives every trap. The case's "
+        "'mtinst must record the implicit VS PTE read pseudoinstruction' check "
+        "fails first.",
+        "mtinst",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_VU_TRAP_STAYS_U",
+        "rtl",
+        "a delegated virtual interrupt enters the VS handler without raising privilege",
+        "the VS trap-entry privilege remains the interrupted VU mode, preventing "
+        "the handler from accessing supervisor CSRs and allowing immediate "
+        "repeated interrupts even though vsstatus.SIE was cleared",
+        "VU interrupt must enter VS privilege",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_SD_ZERO", "rtl",
+        "Dirty extension state is not summarized in SD",
+        "the software status view leaves SD zero when FS or VS is Dirty",
+        "Dirty FS must read SD=1",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_GUEST_FS_DIRTY_MISSING", "rtl",
+        "a guest FP modifier does not dirty its guest FS bank",
+        "HS FS becomes Dirty while vsstatus.FS remains Initial after real FP state modification",
+        "guest FP CSR modification must dirty VS FS",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_GUEST_VS_DIRTY_MISSING", "rtl",
+        "a guest vector modifier does not dirty its guest VS bank",
+        "HS VS becomes Dirty while vsstatus.VS remains Initial after a retiring vector modifier",
+        "guest retired FP/vector modifiers must dirty both guest fields",
+    ),
+    (
+        "MOSAIC_CSR_MUTANT_FP_OFF_ALLOWED", "rtl",
+        "FP CSR accesses ignore an Off HS or guest FS bank",
+        "a guest may access and modify fflags/frm/fcsr despite FS=Off in an effective state bank",
+        "CSR 0x1 was accepted in V=1 but must be refused",
     ),
 ]
 

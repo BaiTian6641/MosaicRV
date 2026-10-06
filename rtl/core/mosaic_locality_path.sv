@@ -113,11 +113,24 @@ module mosaic_locality_path #(
   output logic                        cache_line_rsp_fault,
 
   // ------------------------------------------------ the width adapter's port
+  // The origin identity rides the bridge port: a line request taken from the
+  // cache is demand (pf = 0), one taken from the prefetch request queue is a
+  // prefetch carrying the prefetcher's id as its tag. The cancel pair
+  // withdraws the bridge-carried prefetch line when an invalidation that
+  // names it (a FENCE-class flush, or a store/snoop/evict release of its own
+  // line) arrives while it is in flight: the bridge then stops issuing the
+  // line's remaining beats, absorbs the outstanding one and suppresses the
+  // line response, and the prefetcher is told the id is dead (so its slot
+  // frees and a later response can never alias it).
   output logic                        bridge_line_req_valid,
   input  logic                        bridge_line_req_ready,
   output logic                        bridge_line_req_we,
   output logic [ADDR_WIDTH-1:0]       bridge_line_req_addr,
   output logic [LINE_BITS-1:0]        bridge_line_req_wdata,
+  output logic                        bridge_line_req_pf_o,
+  output logic [7:0]                  bridge_line_req_tag_o,
+  output logic                        bridge_line_cancel_valid_o,
+  output logic [7:0]                  bridge_line_cancel_tag_o,
   input  logic                        bridge_line_rsp_valid,
   input  logic [LINE_BITS-1:0]        bridge_line_rsp_rdata,
   input  logic                        bridge_line_rsp_fault,
@@ -244,6 +257,12 @@ module mosaic_locality_path #(
   logic                 pfq_push_c;
   logic                 pfq_pop_c;
   logic [7:0]           pf_inflight_id_q;
+  // The prefetch line the bridge is carrying, identified by the line-address
+  // bits the release match consumes (the PA above the line offset), and the
+  // one-cycle cancellation pulse toward the bridge and the prefetcher.
+  logic [PA_LINE_W-1:0] pf_inflight_pa_q;
+  logic                 pf_cancel_cond_c;
+  logic                 pf_cancel_pulse_q;
 
   logic cache_to_bridge_valid_c;
   logic cache_bridge_accept_c;
@@ -384,8 +403,8 @@ module mosaic_locality_path #(
     .mem_resp_valid_i   (pf_rsp_c),
     .mem_resp_data_i    (bridge_line_rsp_rdata),
     .mem_resp_id_i      (pf_inflight_id_q),
-    .pf_cancel_i        (1'b0),
-    .pf_cancel_id_i     (8'b0),
+    .pf_cancel_i        (pf_cancel_pulse_q),
+    .pf_cancel_id_i     (pf_inflight_id_q),
     .pf_flush_i         (pf_flush_c),
     .pf_release_valid_i (pf_release_valid_c),
     .pf_release_line_i  (pf_release_line_c),
@@ -444,13 +463,19 @@ module mosaic_locality_path #(
 
   // The bridge's request side: the cache first, so a demand can never be held
   // behind a hint. The prefetch is taken only in a cycle the cache wants
-  // nothing.
+  // nothing. The origin identity travels with the request: a cache-owned line
+  // is demand (pf = 0, tag 0), a prefetch queue pop is a prefetch carrying the
+  // prefetcher's id as its tag -- the identity the memory QoS fabric
+  // classifies the line's beats by and the cancellation names.
   assign bridge_line_req_valid = cache_to_bridge_valid_c || !pfq_empty_c;
   assign bridge_line_req_we    = cache_to_bridge_valid_c ? cache_line_req_we : 1'b0;
   assign bridge_line_req_addr  = cache_to_bridge_valid_c ? cache_line_req_addr
                                                          : pfq_pa_q[pfq_head_q];
   assign bridge_line_req_wdata = cache_to_bridge_valid_c ? cache_line_req_wdata
                                                          : {LINE_BITS{1'b0}};
+  assign bridge_line_req_pf_o  = !cache_to_bridge_valid_c;
+  assign bridge_line_req_tag_o = cache_to_bridge_valid_c ? 8'd0
+                                                         : pfq_id_q[pfq_head_q];
   assign pfq_full_c            = (pfq_count_q == PFQ_CNT_W'(DEPTH));
   assign pfq_empty_c           = (pfq_count_q == PFQ_CNT_W'(0));
   assign pfq_push_c            = pf_mem_req_valid && !pfq_full_c;
@@ -511,6 +536,12 @@ module mosaic_locality_path #(
   // store's or a snoop's invalidation, or when a fill replaces it. A global
   // invalidation (FENCE, a context change, a shootdown) cancels every
   // outstanding prefetch instead, because naming one line would be a guess.
+  //
+  // The bridge-carried line participates in the same window: a flush, or a
+  // release naming the line the bridge is currently reading, cancels *that
+  // line* downstream -- the bridge stops issuing the remaining beats, absorbs
+  // the outstanding one and presents no line response -- and the prefetcher is
+  // told its id is dead, so its slot frees and no later response can alias it.
   assign pf_flush_c         = ctx_flush_valid_i || fence_valid_i || inv_snoop_all_i;
   assign pf_release_store_c = inv_store_valid_i;
   assign pf_release_snoop_c = inv_snoop_valid_i && !inv_snoop_all_i;
@@ -518,6 +549,14 @@ module mosaic_locality_path #(
   assign pf_release_line_c  = pf_release_store_c ? inv_store_pa_i
                             : pf_release_snoop_c ? inv_snoop_pa_i
                             : {{(64-32){1'b0}}, llb_evict_line_c, {OFFSET_BITS{1'b0}}};
+
+  assign pf_cancel_cond_c = (bridge_owner_q == OWN_PF) &&
+                            (pf_flush_c ||
+                             (pf_release_valid_c &&
+                              (pf_inflight_pa_q ==
+                               pf_release_line_c[31:OFFSET_BITS])));
+  assign bridge_line_cancel_valid_o = pf_cancel_pulse_q;
+  assign bridge_line_cancel_tag_o   = pf_inflight_id_q;
 
   // ==========================================================================
   // The edge
@@ -540,6 +579,8 @@ module mosaic_locality_path #(
       pfq_head_q         <= {PFQ_IDX_W{1'b0}};
       pfq_tail_q         <= {PFQ_IDX_W{1'b0}};
       pf_inflight_id_q   <= 8'd0;
+      pf_inflight_pa_q   <= '0;
+      pf_cancel_pulse_q  <= 1'b0;
     end else begin
       // The registered memory-side invalidation: one cycle after the cache
       // handed a line to the bridge.
@@ -573,7 +614,15 @@ module mosaic_locality_path #(
         pfq_pa_q[pfq_tail_q] <= pf_mem_req_pa;
         pfq_id_q[pfq_tail_q] <= pf_mem_req_id;
       end
-      if (pfq_pop_c) pf_inflight_id_q <= pfq_id_q[pfq_head_q];
+      if (pfq_pop_c) begin
+        pf_inflight_id_q <= pfq_id_q[pfq_head_q];
+        pf_inflight_pa_q <= pfq_pa_q[pfq_head_q][31:OFFSET_BITS];
+      end
+      // The downstream cancellation of the bridge-carried prefetch line: a
+      // one-cycle pulse per cancelling event, so an abort in flight is not
+      // re-pulsed into the bridge's idle state every cycle of a sustained
+      // flush (a second pulse would be a harmless no-op, but one is enough).
+      pf_cancel_pulse_q <= pf_cancel_cond_c && !pf_cancel_pulse_q;
       pfq_head_q <= pfq_head_q + PFQ_IDX_W'(pfq_pop_c);
       pfq_tail_q <= pfq_tail_q + PFQ_IDX_W'(pfq_push_c);
       pfq_count_q <= pfq_count_q + PFQ_CNT_W'(pfq_push_c) - PFQ_CNT_W'(pfq_pop_c);

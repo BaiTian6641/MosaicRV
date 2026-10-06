@@ -262,7 +262,8 @@ void SetLi32(std::map<uint64_t, uint32_t>* img, uint64_t at, uint32_t rd, uint32
 // ------------------------------------------------------------- the core harness
 struct CoreObs {
   uint64_t trap_count = 0;
-  std::vector<std::pair<uint64_t, uint64_t>> traps;  // (cause, epc)
+  // (cause, epc, tval) per entry, as the trap port published them.
+  std::vector<std::array<uint64_t, 3>> traps;
 };
 
 class CoreHarness {
@@ -304,7 +305,9 @@ class CoreHarness {
       dut_->dmem_rsp_rdata_i = 0; dut_->dmem_rsp_fault_i = 0;
     }
     dut_->ext_write_valid_i = 0; dut_->ext_write_addr_i = 0; dut_->ext_write_bytes_i = 0;
-    dut_->arb_req_valid0_i = 0; dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0; dut_->arb_head_retire_i = 0;
     // Park the standalone PTW and TLB the wrapper instantiates beside the core.
     dut_->ptw_xl_valid_i = 0; dut_->ptw_xl_va_i = 0; dut_->ptw_xl_kind_i = 0;
@@ -326,7 +329,8 @@ class CoreHarness {
     dut_->eval();
 
     if (dut_->o_trap_valid_o != 0 && !rst) {
-      obs_.traps.push_back({dut_->o_trap_cause_o, dut_->o_trap_epc_o});
+      obs_.traps.push_back(
+          {dut_->o_trap_cause_o, dut_->o_trap_epc_o, dut_->o_trap_tval_o});
       obs_.trap_count++;
     }
     const bool dmem_accept = bus_reset_.MayAccept(rst, (dut_->dmem_req_valid_o != 0) &&
@@ -469,7 +473,7 @@ void RunNormal(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t* compa
   if (run.harness->obs().trap_count != 0) {
     reporter->Mismatch("svinval/normal", "no trap",
                        Dec(run.harness->obs().trap_count) + " (first cause " +
-                           Dec(run.harness->obs().traps[0].first) + ")");
+                           Dec(run.harness->obs().traps[0][0]) + ")");
     Fail("svinval/normal", "an instruction of the group trapped in M-mode");
   }
   if (done != 0x1111) {
@@ -478,45 +482,81 @@ void RunNormal(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t* compa
   }
 }
 
-// ---- 2/3. a reserved encoding is still refused ------------------------------
+// ---- 2/3. a reserved encoding takes the illegal-instruction exception -------
 //
-// In this machine a *decoder-reserved* encoding is refused by the illegal-decode
-// stop (the front end stops, dispatch counts one illegal decode, nothing
-// retires), which is exactly how `decode.rv64im_reserved` and the Zicbom/Zcb
-// reserved encodings are refused. The U-mode and TVM directions below are the
-// architectural *trap*; this direction is the refusal that must not be lost when
-// the three legal encodings are added. A build that legalised the reserved word
-// would execute it as a no-op, reach the completion marker and count no illegal
-// decode.
-void RunReserved(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t* comparisons,
-                 uint32_t word, const std::string& where) {
+// A decoder-reserved encoding is an illegal instruction like any other: one
+// precise exception (cause 2) at the reserved word's own PC, the reserved word's
+// own bits in mtval, and nothing retired for it. The program installs the skip
+// handler, so the machine recovers the way the privileged text gives the
+// handler the choice to: mepc is advanced past the reserved word and MRET
+// resumes after it, which is how the completion marker gets written. A build
+// that legalised the reserved word would execute it as a no-op and reach the
+// marker with no exception taken -- the difference the checks below see. The
+// no-effect direction is named per encoding: a legalised SINVAL.VMA would have
+// pulsed both translation caches, and a legalised window instruction would
+// have been an sfence-class no-op that still reached the TLBs.
+void RunReserved(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                 uint64_t* comparisons, uint32_t word, const std::string& where) {
   Run run;
-  EmitSpinHandler(&run.img);
+  EmitSkipHandler(&run.img);
+  uint64_t rsv_pc = 0;
   {
     Emitter e{&run.img, kProgM};
-    EmitMPreamble(e, kSpinHandler);
+    EmitMPreamble(e, kSkipHandler);
+    e.Li(1, 0x5A5A);        // a known value in x1, the rd a legalised SINVAL.VMA
+                            // encoding would write
+    rsv_pc = e.pc;
     e.W(word);
     e.Li(5, kDone); e.Li(6, 0x9999); e.W(Sd(6, 5, 0));
     e.W(Jal(0, 0));
   }
-  RunCycles(dut, &run, 3000);
+  const uint64_t dtlb_before = dut->o_core_tlb_sfence_ctr_o;
+  const uint64_t itlb_before = dut->o_core_itlb_sfence_ctr_o;
+  RunToMarker(dut, &run, kDone, 8000, where);
   uint64_t done = 0;
   MemRead8(&run.mem, kDone, &done);
   (*comparisons)++;
-  if (dut->o_illegal_o != 1 || dut->o_stopped_o == 0) {
-    reporter->Mismatch(where, "one illegal decode and the machine stopped",
-                       "illegal=" + Dec(dut->o_illegal_o) + " stopped=" +
-                           Dec(dut->o_stopped_o));
-    Fail(where, "a reserved encoding was not refused as an illegal decode");
+  const auto& traps = run.harness->obs().traps;
+  if (traps.size() != 1 || traps[0][0] != kExcIllegal || traps[0][1] != rsv_pc) {
+    reporter->Mismatch(where,
+                       "one illegal-instruction exception at the reserved word",
+                       Dec(traps.size()) + " traps" +
+                           (traps.empty()
+                                ? ""
+                                : ", first cause " + Dec(traps[0][0]) + " at " +
+                                      U64(traps[0][1])));
+    Fail(where, "a reserved encoding did not take the precise illegal-instruction "
+                "exception");
   }
-  if (done != 0) {
-    reporter->Mismatch(where, "no instruction after the reserved word",
+  if (traps[0][2] != word || dut->o_csr_mtval_o != word) {
+    reporter->Mismatch(where, "the reserved encoding's own bits in mtval",
+                       "tval=" + U64(traps[0][2]) + " mtval=" +
+                           U64(dut->o_csr_mtval_o) + " expected " + U64(word));
+    Fail(where, "the illegal-instruction exception did not name the encoding");
+  }
+  if (done != 0x9999) {
+    reporter->Mismatch(where, "the skip handler recovered and execution continued",
                        U64(done));
-    Fail(where, "execution continued past a reserved encoding");
+    Fail(where, "execution did not continue past the reserved encoding");
   }
-  if (run.harness->obs().trap_count != 0) {
-    reporter->Mismatch(where, "no architectural trap", Dec(run.harness->obs().trap_count));
-    Fail(where, "a reserved encoding behaved as something other than a refusal");
+  if (dut->o_core_tlb_sfence_ctr_o != dtlb_before ||
+      dut->o_core_itlb_sfence_ctr_o != itlb_before) {
+    reporter->Mismatch(where, "neither translation cache was pulsed",
+                       Dec(dut->o_core_tlb_sfence_ctr_o - dtlb_before) + "/" +
+                           Dec(dut->o_core_itlb_sfence_ctr_o - itlb_before) +
+                           " pulses");
+    Fail(where, "a reserved encoding reached the translation caches");
+  }
+  if (dut->o_csr_mcause_o != kExcIllegal ||
+      dut->o_csr_mepc_o != rsv_pc + 4 ||
+      dut->o_csr_mtvec_o != kSkipHandler) {
+    reporter->Mismatch(where,
+                       "the CSR file holds the illegal-instruction entry and the "
+                       "handler's mepc write",
+                       "mcause=" + U64(dut->o_csr_mcause_o) + " mepc=" +
+                           U64(dut->o_csr_mepc_o) + " mtvec=" +
+                           U64(dut->o_csr_mtvec_o));
+    Fail(where, "the CSR file does not describe the illegal-instruction recovery");
   }
 }
 
@@ -553,10 +593,10 @@ void RunUMode(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t* compar
   }
   const uint64_t expected[3] = {u0, u1, u2};
   for (size_t i = 0; i < 3; i++) {
-    if (traps[i].first != kExcIllegal || traps[i].second != expected[i]) {
+    if (traps[i][0] != kExcIllegal || traps[i][1] != expected[i]) {
       reporter->Mismatch("svinval/u-mode",
                          "illegal instruction at " + U64(expected[i]),
-                         "cause " + Dec(traps[i].first) + " at " + U64(traps[i].second));
+                         "cause " + Dec(traps[i][0]) + " at " + U64(traps[i][1]));
       Fail("svinval/u-mode", "a U-mode Svinval instruction did not raise an illegal instruction");
     }
   }
@@ -588,11 +628,11 @@ void RunTvmSinval(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t* co
   RunCycles(dut, &run, 4000);
   (*comparisons)++;
   const auto& traps = run.harness->obs().traps;
-  if (traps.empty() || traps[0].first != kExcIllegal || traps[0].second != spc) {
+  if (traps.empty() || traps[0][0] != kExcIllegal || traps[0][1] != spc) {
     reporter->Mismatch("svinval/tvm-sinval",
                        "illegal instruction at " + U64(spc),
                        traps.empty() ? "no trap"
-                                     : "cause " + Dec(traps[0].first) + " at " + U64(traps[0].second));
+                                     : "cause " + Dec(traps[0][0]) + " at " + U64(traps[0][1]));
     Fail("svinval/tvm-sinval", "SINVAL.VMA in S-mode with mstatus.TVM=1 did not trap");
   }
 }

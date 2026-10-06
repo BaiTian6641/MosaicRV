@@ -1,0 +1,50 @@
+{
+  "covers": [
+    "ANDI",
+    "SRLI",
+    "LD",
+    "JAL",
+    "computed branch target"
+  ],
+  "inputs": [
+    {
+      "a": "0x15af03c88d92e147",
+      "b": "0x8e3bc91d6a54f207",
+      "c": "0x0000000000000800",
+      "expect": {
+        "accept_state": 1,
+        "len_field": 8,
+        "shape": 0
+      },
+      "index": 0,
+      "kind": "normal"
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "expect": {
+        "accept_state": 0,
+        "len_field": 0,
+        "shape": 1
+      },
+      "index": 1,
+      "kind": "boundary"
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0xffffffffffffffff",
+      "c": "0x0000000000001f02",
+      "expect": {
+        "accept_state": 3,
+        "len_field": 31,
+        "shape": 2
+      },
+      "index": 2,
+      "kind": "adversarial"
+    }
+  ],
+  "oracle": "w10_fsm_parser",
+  "program": "w10_fsm_parser",
+  "title": "4-state finite-state parser over a 32..63-byte stream; work = transitions"
+}

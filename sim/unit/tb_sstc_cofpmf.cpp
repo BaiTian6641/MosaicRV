@@ -30,21 +30,12 @@
 //
 // ------------------------------------------------- why a *core* case, twice
 //
-// A CSR write that unmasks a pending interrupt is an ordinary retirement and
-// can retire in the same cycle as the instruction behind it, letting that
-// instruction commit past the boundary the interrupt must be taken before -- so
-// mepc/sepc then names the instruction *after* the one the interrupt was taken
-// before. That defect was found in this tree by CASE=irq.replay_timeline, and
-// `mosaic_core.sv` carries `head_sys_irq_boundary` for it: a lane-1 suppression
-// whose second half is the CSR file's `o_irq_imminent_o` ("an interrupt becomes
-// pending at this edge"). Both of this driver's sources are members of that
-// set -- an accepted stimecmp write whose value makes `time >= stimecmp`, and a
-// counter overflow -- and neither is covered by the older `|irq_mip` half
-// (`irq_mip` is the pending set *before* the edge, so it cannot see a source
-// that becomes pending at the edge, and a counter overflow is not a system
-// macro at all). Each case therefore has a boundary scenario that names the
-// instruction after the arming event and rejects every younger retirement lane
-// in the cycle the interrupt becomes pending.
+// CSR writes retire as isolated special heads; their arming edge cannot publish
+// a younger instruction. Counter overflow can instead arise from an ordinary
+// multi-lane retirement. The CSR file's imminent-interrupt output must hold that
+// prefix at the precise overflow edge, so the trap names the unexecuted younger
+// instruction. The driver proves both contracts with architectural programs;
+// obsolete CSR-only suppression terms are not independent negative controls.
 //
 // ------------------------------------------------------------- how it runs
 //
@@ -120,19 +111,7 @@
 //   MOSAIC_CSR_MUTANT_SCOUNTOVF_NO_GATE     scountovf ignores mcounteren
 //   MOSAIC_CSR_MUTANT_SIP_NO_LCOFI          sip/sie hide bit 13 (the defect this
 //                                           driver's sip/sie check found)
-//   MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED the boundary predicate drops the
-//                                           "becomes pending at this edge" half
-//   MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED
-//                                           the whole lane-1 boundary predicate
-//                                           is gone (both cases now catch it)
-//   MOSAIC_CORE_MUTANT_IRQ_PENDING_HALF_IGNORED
-//                                           (proposed; inserted by the shared RTL
-//                                           owner) only the "becomes pending at
-//                                           this edge" half is kept, which
-//                                           isolates the Sstc coverage that the
-//                                           older pending-set half
-//                                           (`sys_head && sys_csr_writes_q &&
-//                                           |irq_pending_gate`) provides
+//   MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED ordinary overflow loses prefix hold
 // ============================================================================
 
 #include <verilated.h>
@@ -640,8 +619,9 @@ class Harness {
     dut_->irq_ext_i = 0;
     dut_->mtime_i = mtime_;
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->ext_write_valid_i = 0;
@@ -1476,8 +1456,7 @@ RunRec RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   dut->rst = 1;
   dut->eval();
   harness.Reset(kResetCycles);
-  while (!dut_mem.finished() && harness.cycles() < kRunCycles &&
-         dut->o_stopped_o == 0) {
+  while (!dut_mem.finished() && harness.cycles() < kRunCycles) {
     harness.Cycle(false);
   }
   // The exit protocol's `fence.i` writes the data cache back line by line, so
@@ -1545,9 +1524,7 @@ RunRec RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   if (!rr.finished || !rr.passed) {
     Fail(phase, "the program did not reach its exit protocol with the pass code: "
                 "finished=" + Dec(rr.finished ? 1 : 0) + " passed=" +
-                Dec(rr.passed ? 1 : 0) + " stopped=" +
-                Dec(dut->o_stopped_o) + " unsupported=" +
-                Dec(dut->o_unsupported_o) + " illegal=" + Dec(dut->o_illegal_o) +
+                Dec(rr.passed ? 1 : 0) + " illegal=" + Dec(dut->o_illegal_o) +
                 " cycles=" + Dec(rr.cycles));
   }
   return rr;

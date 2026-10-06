@@ -5,11 +5,11 @@
   "detail": "data: host=0x000000005a1b2c3d fetch_pa=yes; gpf: cause=0x0000000000000015 htval=0x0000000010001400; store: cause=0x0000000000000017; implicit: htval=0x0000000010001800",
   "seed": 1,
   "max_cycles": 4000000,
-  "checks": 4,
+  "checks": 8,
   "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T16:58:44Z",
+  "timestamp": "2026-10-05T06:09:13Z",
   "first_mismatch": ""
 }

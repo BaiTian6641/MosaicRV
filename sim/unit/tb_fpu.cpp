@@ -56,8 +56,7 @@
 //   8. latency        the measured latency against the unit's own declaration.
 //   9. backpressure   a held result keeps its value, its flags and its tag.
 //  10. flush          cancelling an operation in flight and a held result.
-//  11. unimplemented  fsqrt returns the declared marker, not a number.
-//  12. random         a seeded soak against the host oracle.
+//  11. random         a seeded soak against the host oracle.
 //
 // Mutation hooks: the shipping build passes; each `-DMOSAIC_FPU_MUTANT_*` build
 // must fail on the named check. See results/reports/I-049-fpu.md.
@@ -75,6 +74,7 @@
 #include <vector>
 
 #include "fp_ref.h"
+#include "fp_numeric_ref.h"
 #include "sim_common.h"
 #include "Vmosaic_fpu_tb.h"
 
@@ -104,7 +104,10 @@ enum : uint8_t {
   FP_SGNJ = 5, FP_SGNJN = 6, FP_SGNJX = 7, FP_MIN = 8, FP_MAX = 9,
   FP_CMP_EQ = 10, FP_CMP_LT = 11, FP_CMP_LE = 12, FP_CLASS = 13,
   FP_MV_X = 14, FP_MV_W = 15, FP_CVT_FI = 16, FP_CVT_IF = 17,
-  FP_CVT_FS = 18, FP_CVT_SF = 19
+  FP_CVT_FS = 18, FP_CVT_SF = 19,
+  FP_MADD = 34, FP_MSUB = 35, FP_NMADD = 36, FP_NMSUB = 37,
+  FP_DIV_H = 38, FP_SQRT_H = 39,
+  FP_MADD_H = 40, FP_MSUB_H = 41, FP_NMADD_H = 42, FP_NMSUB_H = 43
 };
 
 const char* OpName(uint8_t op) {
@@ -114,6 +117,16 @@ const char* OpName(uint8_t op) {
     case FP_MUL: return "fmul";
     case FP_DIV: return "fdiv";
     case FP_SQRT: return "fsqrt";
+    case FP_MADD: return "fmadd";
+    case FP_MSUB: return "fmsub";
+    case FP_NMADD: return "fnmadd";
+    case FP_NMSUB: return "fnmsub";
+    case FP_DIV_H: return "fdiv.h";
+    case FP_SQRT_H: return "fsqrt.h";
+    case FP_MADD_H: return "fmadd.h";
+    case FP_MSUB_H: return "fmsub.h";
+    case FP_NMADD_H: return "fnmadd.h";
+    case FP_NMSUB_H: return "fnmsub.h";
     case FP_SGNJ: return "fsgnj";
     case FP_SGNJN: return "fsgnjn";
     case FP_SGNJX: return "fsgnjx";
@@ -715,6 +728,7 @@ struct Stim {
   bool is = false;
   uint64_t a = 0;
   uint64_t b = 0;
+  uint64_t c = 0;   // rs3 for the FMA family
   Ident id{};
   bool flush = false;
   bool res_ready = true;
@@ -768,10 +782,8 @@ class Harness {
     dut_->clk = 0;
     dut_->rst = rst ? 1 : 0;
     dut_->req_valid = s.req_valid ? 1 : 0;
-    // Six bits: mosaic_pkg::fp_op_e was widened from five to six by the I-093
-    // Zfhmin/Zfa slice. A five-bit mask here silently aliased op 34 onto
-    // FP_MUL and op 63 onto FP_CVTMOD, which is why the `unimplemented` phase
-    // stopped seeing the default arm's marker.
+    // fp_op_e is six bits; truncating it would alias fused operations onto
+    // unrelated arithmetic opcodes.
     dut_->req_op = s.op & 0x3F;
     dut_->req_fmt = s.fmt ? 1 : 0;
     dut_->req_rm = s.rm & 0x7;
@@ -779,6 +791,7 @@ class Harness {
     dut_->req_is = s.is ? 1 : 0;
     dut_->req_a = s.a;
     dut_->req_b = s.b;
+    dut_->req_c = s.c;
     dut_->req_rob_index = s.id.rob_index & rob_mask_;
     dut_->req_rob_gen = s.id.rob_gen & gen_mask_;
     dut_->req_uop_index = s.id.uop_index & uop_mask_;
@@ -847,7 +860,8 @@ class Dut {
   // stale result would be caught by the tag even if the value happened to
   // match.
   Issued Issue(const std::string& name, uint8_t op, bool fmt, uint8_t rm, bool iw,
-               bool is, uint64_t a, uint64_t b, bool check_latency = true) {
+               bool is, uint64_t a, uint64_t b, uint64_t c = 0,
+               bool check_latency = true) {
     Stim s;
     s.req_valid = true;
     s.op = op;
@@ -857,6 +871,7 @@ class Dut {
     s.is = is;
     s.a = a;
     s.b = b;
+    s.c = c;
     s.id = NextId();
     s.res_ready = true;
     h_->Context(name);
@@ -1020,6 +1035,16 @@ const uint64_t D_TIE = 0x3CA0000000000000ull;     // 2^-53
 const uint64_t D_ONEP = 0x3FF0000000000001ull;    // 1 + 2^-52
 const uint64_t D_ROUND_TO_NORM_A = 0x3FFFFFFFFFFFFFFFull;
 const uint64_t D_ROUND_TO_NORM_B = 0x7FE0000000000000ull;
+
+// Half-precision patterns (the value in the low 16 bits; the rest of the
+// register is the consumer's NaN box and the unit ignores it).
+const uint16_t H_PZERO = 0x0000u, H_NZERO = 0x8000u;
+const uint16_t H_PINF = 0x7C00u, H_NINF = 0xFC00u;
+const uint16_t H_QNAN = 0x7E00u, H_SNAN = 0x7C01u;
+const uint16_t H_MINSUB = 0x0001u, H_MAXSUB = 0x03FFu;
+const uint16_t H_MINNORM = 0x0400u, H_MAXFIN = 0x7BFFu;
+const uint16_t H_ONE = 0x3C00u, H_TWO = 0x4000u, H_THREE = 0x4200u;
+const uint16_t H_FOUR = 0x4400u, H_TIE = 0x1400u;  // 2^-11
 
 const uint16_t RM_HOST[4] = {RM_RNE, RM_RTZ, RM_RDN, RM_RUP};
 
@@ -1195,6 +1220,9 @@ void PhaseFlagsAndSubnormal(Harness* h, Dut* d, mosaic::Reporter* rep) {
       {"fflags.uf.s.mul.minsub*minsub", FP_MUL, true, S_MINSUB, S_MINSUB},
       {"fflags.nx.d.div.one/three", FP_DIV, false, D_ONE, D_THREE},
       {"fflags.nx.d.div.two/three", FP_DIV, false, D_TWO, D_THREE},
+      // 1/(1-2^-53) = 1+2^-53+2^-106+...: the retained quotient lands
+      // on a midpoint, but the nonzero remainder requires rounding above it.
+      {"div.d.remainder-above-midpoint", FP_DIV, false, D_ONE, 0x3FEFFFFFFFFFFFFFull},
       {"fflags.nx.d.add.one+tie", FP_ADD, false, D_ONE, D_TIE},
       {"fflags.nx.s.div.one/three", FP_DIV, true, S_ONE, S_THREE},
       {"fflags.none.d.add.one+one", FP_ADD, false, D_ONE, D_ONE},
@@ -1552,11 +1580,16 @@ void PhaseLatency(Harness* h, Dut* d, mosaic::Reporter* rep) {
       {"lat.div.hard", FP_DIV, D_THREE, D_THREE},
       {"lat.div.denorm", FP_DIV, D_MINSUB, D_THREE},
       {"lat.div.zero", FP_DIV, D_PZERO, D_TWO},
+      {"lat.sqrt.easy", FP_SQRT, D_FOUR, 0},
+      {"lat.sqrt.irrational", FP_SQRT, D_THREE, 0},
+      {"lat.sqrt.denorm", FP_SQRT, D_MINSUB, 0},
   };
   for (const LV& v : lv) {
     const std::string name = v.name;
     const Issued got = d->Issue(name, v.op, false, RM_RNE, false, false, v.a, v.b);
-    rep->Check(got.latency == (v.op == FP_DIV ? 66u : 1u),
+    const uint64_t expected =
+        (v.op == FP_DIV) ? 66u : ((v.op == FP_SQRT) ? 58u : 1u);
+    rep->Check(got.latency == expected,
                name + ": measured " + Dec(got.latency) + " cycles");
   }
 }
@@ -1683,33 +1716,6 @@ void PhaseFlush(Harness* h, Dut* d, mosaic::Reporter* rep) {
              "flush: cancelled counter " + Dec(killed.cancelled));
 }
 
-void PhaseUnimplemented(Harness* h, Dut* d, mosaic::Reporter* rep) {
-  (void)h;
-  (void)rep;
-  // fsqrt is declared absent. It must not return a plausible number: the
-  // declared answer is the canonical quiet NaN with NV set, so a later
-  // integration can trap on it instead of computing with it.
-  //
-  // The two unnamed values here were 20 and 31 until 2026-10-02, when Zfhmin
-  // made 20 FP_CVT_S_H (fcvt.s.h) and Zfa made 31 FP_CVTMOD (fcvtmod.w.d).
-  // Both are implemented now, so asserting they return the marker had become
-  // false -- and it failed for exactly that reason. They are replaced by 34 and
-  // 63, which are still unnamed (fp_op_e ends at 33), so this phase keeps
-  // testing what it was written to test: the default arm answers a value the
-  // package does not name with the marker rather than computing something.
-  for (bool fmt : {false, true}) {
-    for (uint8_t op : {static_cast<uint8_t>(FP_SQRT), static_cast<uint8_t>(34),
-                       static_cast<uint8_t>(63)}) {
-      const std::string name = "unimplemented.op" + Dec(op) + (fmt ? ".s" : ".d");
-      const uint64_t a = fmt ? static_cast<uint64_t>(S_ONE) : D_ONE;
-      const Issued got = d->Issue(name, op, fmt, RM_RNE, false, false, a, 0);
-      Expect e;
-      e.bits = CanonNaN(fmt);
-      e.flags = FL_NV;
-      d->Check(name, got, e);
-    }
-  }
-}
 
 void PhaseRandom(Harness* h, Dut* d, mosaic::Reporter* rep, uint32_t seed,
                  uint32_t count) {
@@ -1736,11 +1742,359 @@ void PhaseRandom(Harness* h, Dut* d, mosaic::Reporter* rep, uint32_t seed,
     const Expect e = OracleFor(op, fmt, rm, false, false, a, b);
     const std::string name = std::string("random.") + OpName(op) + "." + Dec(i);
     h->Context(name);
-    const Issued got = d->Issue(name, op, fmt, rm, false, false, a, b, false);
+    const Issued got = d->Issue(name, op, fmt, rm, false, false, a, b, 0, false);
     d->Check(name, got, e);
     ++ops;
   }
   rep->Check(ops == count, "random: issued " + Dec(ops) + " of " + Dec(count));
+}
+
+// --------------------------------------------------------- numeric classes
+// The fused multiply-add, square root and half-instance coverage for the I-049
+// backend.  S/D RNE/RTZ/RDN/RUP come from the host's fma/sqrt; S/D RMM and all
+// H operations come from the exact 256-bit model; every S/D RNE vector also
+// cross-checks the model against the host, so a model bug cannot become the
+// expectation.
+
+int FmaVariant(uint8_t op) {
+  switch (op) {
+    case FP_MADD: case FP_MADD_H: return 0;
+    case FP_MSUB: case FP_MSUB_H: return 1;
+    case FP_NMADD: case FP_NMADD_H: return 2;
+    default: return 3;  // FP_NMSUB / FP_NMSUB_H
+  }
+}
+
+bool FmtIsH(uint8_t op) {
+  return op == FP_DIV_H || op == FP_SQRT_H || op == FP_MADD_H ||
+         op == FP_MSUB_H || op == FP_NMADD_H || op == FP_NMSUB_H;
+}
+
+bool EncZero(bool fmt, uint64_t b) {
+  if (fmt) return ((b >> 23) & 0xFF) == 0 && (b & 0x7FFFFF) == 0;
+  return ((b >> 52) & 0x7FF) == 0 && (b & 0xFFFFFFFFFFFFFull) == 0;
+}
+bool EncInf(bool fmt, uint64_t b) {
+  if (fmt) return ((b >> 23) & 0xFF) == 0xFF && (b & 0x7FFFFF) == 0;
+  return ((b >> 52) & 0x7FF) == 0x7FF && (b & 0xFFFFFFFFFFFFFull) == 0;
+}
+bool ZeroInfPair(bool fmt, uint64_t a, uint64_t b) {
+  return (EncZero(fmt, a) && EncInf(fmt, b)) || (EncInf(fmt, a) && EncZero(fmt, b));
+}
+
+int SdFmt(bool fmt) { return fmt ? mosaic_fpnum::FMT_S : mosaic_fpnum::FMT_D; }
+
+Expect ExpectFma(bool fmt, uint8_t op, uint64_t a, uint64_t b, uint64_t c, int rm) {
+  const int fc = SdFmt(fmt);
+  mosaic_fpnum::Ref r;
+  // 0*inf uses the exact model for every mode: the host's NaN/exception
+  // convention is not an architectural oracle for it (a quiet-NaN addend still
+  // has to raise NV).
+  if (rm == mosaic_fpnum::RM_RMM || ZeroInfPair(fmt, a, b)) {
+    r = mosaic_fpnum::ExactFma(fc, FmaVariant(op), a, b, c, rm);
+  } else {
+    r = mosaic_fpnum::HostFma(fc, FmaVariant(op), a, b, c, rm);
+  }
+  return Expect{r.bits, r.flags};
+}
+
+Expect ExpectSqrt(bool fmt, uint64_t a, int rm) {
+  const int fc = SdFmt(fmt);
+  mosaic_fpnum::Ref r = (rm == mosaic_fpnum::RM_RMM)
+                            ? mosaic_fpnum::ExactSqrt(fc, a, rm)
+                            : mosaic_fpnum::HostSqrt(fc, a, rm);
+  return Expect{r.bits, r.flags};
+}
+
+void PhaseFmaSD(Harness* h, Dut* d, mosaic::Reporter* rep) {
+  struct V { const char* name; uint8_t op; bool fmt; uint64_t a, b, c; };
+  const V v[] = {
+      {"fma.d.madd.tie", FP_MADD, false, D_ONE, D_ONE, D_TIE},
+      {"fma.s.madd.tie", FP_MADD, true, S_ONE, S_ONE, S_TIE},
+      {"fma.d.madd.cancel", FP_MADD, false, D_ONEP, D_ONE, 0xBFF0000000000001ull},
+      // (1+2^-p)*(1-2^-p)-1 is exactly -2^(-2p), not zero from
+      // separately rounding the product. p is52 for D and23 for S.
+      {"fma.d.madd.fused-low-product", FP_MADD, false, D_ONEP,
+       0x3FEFFFFFFFFFFFFEull, 0xBFF0000000000000ull},
+      {"fma.s.madd.fused-low-product", FP_MADD, true, 0x3F800001u,
+       0x3F7FFFFEu, 0xBF800000u},
+      {"fma.d.msub.zero", FP_MSUB, false, D_ONE, D_ONE, D_ONE},
+      {"fma.d.nmadd.zero", FP_NMADD, false, D_ONE, D_ONE, 0xBFF0000000000000ull},
+      {"fma.d.madd.underflow", FP_MADD, false, D_MINSUB, D_MINSUB, D_PZERO},
+      {"fma.d.madd.overflow", FP_MADD, false, D_MAXFIN, D_TWO, D_PZERO},
+      {"fma.d.madd.snan", FP_MADD, false, D_SNAN, D_ONE, D_ONE},
+      {"fma.d.madd.qnan", FP_MADD, false, D_QNAN, D_ONE, D_ONE},
+      {"fma.d.madd.infinf", FP_MADD, false, D_PINF, D_ONE, D_NINF},
+      {"fma.d.madd.inf.zero", FP_MADD, false, D_PINF, D_ONE, D_PZERO},
+      {"fma.d.madd.exact", FP_MADD, false, D_ONE, D_TWO, D_ONE},
+      {"fma.s.madd.underflow", FP_MADD, true, S_MINSUB, S_MINSUB, S_PZERO},
+      {"fma.s.msub.zero", FP_MSUB, true, S_ONE, S_ONE, S_ONE},
+  };
+  for (const V& e : v) {
+    for (int rm : {RM_RNE, RM_RTZ, RM_RDN, RM_RUP, RM_RMM}) {
+      const std::string name = std::string(e.name) + "." + RmName(uint8_t(rm));
+      const Expect exp = ExpectFma(e.fmt, e.op, e.a, e.b, e.c, rm);
+      d->Check(name, d->Issue(name, e.op, e.fmt, uint8_t(rm), false, false,
+                              e.a, e.b, e.c), exp);
+    }
+  }
+  mosaic::Rng rng(0xF3A5D1CEull);
+  for (int i = 0; i < 1200; ++i) {
+    const bool fmt = rng.Chance(50);
+    uint64_t a = rng.Next(), b = rng.Next(), c = rng.Next();
+    if (fmt) { a &= 0xFFFFFFFFull; b &= 0xFFFFFFFFull; c &= 0xFFFFFFFFull; }
+    if (ZeroInfPair(fmt, a, b)) continue;
+    const uint8_t op = uint8_t(FP_MADD + rng.Below(4));
+    const uint8_t rm = uint8_t(rng.Below(4));
+    const std::string name = "fma.soak." + Dec(i);
+    h->Context(name);
+    const Expect exp = ExpectFma(fmt, op, a, b, c, rm);
+    d->Check(name, d->Issue(name, op, fmt, rm, false, false, a, b, c), exp);
+    if (rm == RM_RNE) {
+      const int fc = SdFmt(fmt);
+      const mosaic_fpnum::Ref host =
+          mosaic_fpnum::HostFma(fc, FmaVariant(op), a, b, c, rm);
+      const mosaic_fpnum::Ref mdl =
+          mosaic_fpnum::ExactFma(fc, FmaVariant(op), a, b, c, rm);
+      rep->Check(host.bits == mdl.bits && host.flags == mdl.flags,
+                 name + ".model-rne: exact model disagrees with the host");
+    }
+  }
+}
+
+void PhaseFmaNvPrecedence(Harness* h, Dut* d, mosaic::Reporter* rep) {
+  (void)h;
+  struct V { const char* name; uint8_t op; bool fmt; uint64_t a, b, c, expect; };
+  const V v[] = {
+      {"nv.d.madd",        FP_MADD, false, D_PZERO, D_PINF, D_QNAN, 0x7FF8000000000000ull},
+      {"nv.d.madd.nzero",  FP_MADD, false, D_NZERO, D_PINF, D_QNAN, 0x7FF8000000000000ull},
+      {"nv.d.madd.ninf",   FP_MADD, false, D_PZERO, D_NINF, D_QNAN, 0x7FF8000000000000ull},
+      {"nv.d.madd.rev",    FP_MADD, false, D_PINF, D_PZERO, D_QNAN, 0x7FF8000000000000ull},
+      {"nv.d.msub",        FP_MSUB, false, D_PZERO, D_PINF, D_QNAN, 0x7FF8000000000000ull},
+      {"nv.d.nmadd",       FP_NMADD, false, D_PZERO, D_PINF, D_QNAN, 0x7FF8000000000000ull},
+      {"nv.d.nmsub",       FP_NMSUB, false, D_PZERO, D_PINF, D_QNAN, 0x7FF8000000000000ull},
+      {"nv.s.madd",        FP_MADD, true, S_PZERO, S_PINF, S_QNAN, 0x7FC00000ull},
+      {"nv.s.madd.rev",    FP_MADD, true, S_PINF, S_PZERO, S_QNAN, 0x7FC00000ull},
+      {"nv.h.madd",        FP_MADD_H, false, H_PZERO, H_PINF, H_QNAN, 0x7E00ull},
+      {"nv.h.madd.rev",    FP_MADD_H, false, H_PINF, H_PZERO, H_QNAN, 0x7E00ull},
+      {"nv.h.msub",        FP_MSUB_H, false, H_PZERO, H_PINF, H_QNAN, 0x7E00ull},
+      {"nv.h.nmadd",       FP_NMADD_H, false, H_PZERO, H_PINF, H_QNAN, 0x7E00ull},
+      {"nv.h.nmsub",       FP_NMSUB_H, false, H_PZERO, H_PINF, H_QNAN, 0x7E00ull},
+  };
+  for (const V& e : v) {
+    for (int rm : {RM_RNE, RM_RTZ, RM_RDN, RM_RUP, RM_RMM}) {
+      const std::string name = std::string(e.name) + "." + RmName(uint8_t(rm));
+      // The expectation is LITERAL ISA bits and NV=1; it is not derived from
+      // any oracle.
+      Expect exp;
+      exp.bits = e.expect;
+      exp.flags = FL_NV;
+      d->Check(name, d->Issue(name, e.op, e.fmt, uint8_t(rm), false, false,
+                              e.a, e.b, e.c), exp);
+      // Exact-model agreement is an ADDITIONAL cross-check, not the oracle.
+      const int fc = FmtIsH(e.op) ? mosaic_fpnum::FMT_H : SdFmt(e.fmt);
+      const mosaic_fpnum::Ref mdl =
+          mosaic_fpnum::ExactFma(fc, FmaVariant(e.op), e.a, e.b, e.c, rm);
+      rep->Check(mdl.bits == e.expect && mdl.flags == FL_NV,
+                 name + ".model: exact model disagrees with the literal ISA expectation");
+    }
+  }
+}
+
+void PhaseSqrtSD(Harness* h, Dut* d, mosaic::Reporter* rep) {
+  struct V { const char* name; bool fmt; uint64_t a; };
+  const V v[] = {
+      {"sqrt.d.one", false, D_ONE},       {"sqrt.d.four", false, D_FOUR},
+      {"sqrt.d.two", false, D_TWO},       {"sqrt.d.three", false, D_THREE},
+      {"sqrt.d.maxsub", false, D_MAXSUB}, {"sqrt.d.minnorm", false, D_MINNORM},
+      {"sqrt.d.minsub", false, D_MINSUB}, {"sqrt.d.maxfin", false, D_MAXFIN},
+      {"sqrt.d.pzero", false, D_PZERO},   {"sqrt.d.nzero", false, D_NZERO},
+      {"sqrt.d.pinf", false, D_PINF},     {"sqrt.d.ninf", false, D_NINF},
+      {"sqrt.d.negone", false, D_NEGONE}, {"sqrt.d.qnan", false, D_QNAN},
+      {"sqrt.d.snan", false, D_SNAN},     {"sqrt.s.one", true, S_ONE},
+      {"sqrt.s.two", true, S_TWO},        {"sqrt.s.three", true, S_THREE},
+      {"sqrt.s.minsub", true, S_MINSUB},  {"sqrt.s.maxfin", true, S_MAXFIN},
+      {"sqrt.s.ninf", true, S_NINF},      {"sqrt.s.qnan", true, S_QNAN},
+  };
+  for (const V& e : v) {
+    for (int rm : {RM_RNE, RM_RTZ, RM_RDN, RM_RUP, RM_RMM}) {
+      const std::string name = std::string(e.name) + "." + RmName(uint8_t(rm));
+      const Expect exp = ExpectSqrt(e.fmt, e.a, rm);
+      d->Check(name, d->Issue(name, FP_SQRT, e.fmt, uint8_t(rm), false, false,
+                              e.a, 0), exp);
+    }
+  }
+  mosaic::Rng rng(0x5EED1234ull);
+  for (int i = 0; i < 400; ++i) {
+    const bool fmt = rng.Chance(50);
+    uint64_t a = rng.Next();
+    if (fmt) a &= 0xFFFFFFFFull;
+    const uint8_t rm = uint8_t(rng.Below(4));
+    const std::string name = "sqrt.soak." + Dec(i);
+    h->Context(name);
+    const Expect exp = ExpectSqrt(fmt, a, rm);
+    d->Check(name, d->Issue(name, FP_SQRT, fmt, rm, false, false, a, 0), exp);
+    if (rm == RM_RNE) {
+      const int fc = SdFmt(fmt);
+      const mosaic_fpnum::Ref host = mosaic_fpnum::HostSqrt(fc, a, rm);
+      const mosaic_fpnum::Ref mdl = mosaic_fpnum::ExactSqrt(fc, a, rm);
+      rep->Check(host.bits == mdl.bits && host.flags == mdl.flags,
+                 name + ".model-rne: exact model disagrees with the host");
+    }
+  }
+}
+
+// H: every mode comes from the exact model; there is no host half type.
+Expect ExpectH(int kind, int variant, uint64_t a, uint64_t b, uint64_t c, int rm) {
+  mosaic_fpnum::Ref r;
+  if (kind == 0) {
+    r = mosaic_fpnum::ExactFma(mosaic_fpnum::FMT_H, variant, a, b, c, rm);
+  } else if (kind == 1) {
+    r = mosaic_fpnum::ExactSqrt(mosaic_fpnum::FMT_H, a, rm);
+  } else {
+    r = mosaic_fpnum::ExactDiv(mosaic_fpnum::FMT_H, a, b, rm);
+  }
+  return Expect{r.bits, r.flags};
+}
+
+void PhaseHalfNumeric(Harness* h, Dut* d, mosaic::Reporter* rep) {
+  (void)rep;
+  struct V { const char* name; uint8_t op; uint64_t a, b, c; };
+  const V fma[] = {
+      {"fma.h.madd.one", FP_MADD_H, H_ONE, H_ONE, H_ONE},
+      {"fma.h.madd.tie", FP_MADD_H, H_ONE, H_ONE, H_TIE},
+      {"fma.h.msub.zero", FP_MSUB_H, H_ONE, H_ONE, H_ONE},
+      {"fma.h.nmadd.zero", FP_NMADD_H, H_ONE, H_ONE, 0xBC00u},
+      {"fma.h.nmsub.two", FP_NMSUB_H, H_ONE, H_TWO, H_TWO},
+      {"fma.h.madd.sub", FP_MADD_H, H_MINSUB, H_MINSUB, H_PZERO},
+      {"fma.h.madd.ovf", FP_MADD_H, H_MAXFIN, H_TWO, H_PZERO},
+      {"fma.h.madd.snan", FP_MADD_H, H_SNAN, H_ONE, H_ONE},
+      {"fma.h.madd.infinf", FP_MADD_H, H_PINF, H_ONE, H_NINF},
+  };
+  for (const V& e : fma) {
+    for (int rm : {RM_RNE, RM_RTZ, RM_RDN, RM_RUP, RM_RMM}) {
+      const std::string name = std::string(e.name) + "." + RmName(uint8_t(rm));
+      const Expect exp = ExpectH(0, FmaVariant(e.op), e.a, e.b, e.c, rm);
+      d->Check(name, d->Issue(name, e.op, false, uint8_t(rm), false, false,
+                              e.a, e.b, e.c), exp);
+    }
+  }
+  struct SV { const char* name; uint64_t a; };
+  const SV sq[] = {
+      {"sqrt.h.one", H_ONE},     {"sqrt.h.four", H_FOUR},
+      {"sqrt.h.two", H_TWO},     {"sqrt.h.three", H_THREE},
+      {"sqrt.h.maxsub", H_MAXSUB}, {"sqrt.h.minnorm", H_MINNORM},
+      {"sqrt.h.minsub", H_MINSUB}, {"sqrt.h.pzero", H_PZERO},
+      {"sqrt.h.nzero", H_NZERO},   {"sqrt.h.pinf", H_PINF},
+      {"sqrt.h.ninf", H_NINF},     {"sqrt.h.negone", 0xBC00u},
+      {"sqrt.h.qnan", H_QNAN},     {"sqrt.h.snan", H_SNAN},
+  };
+  for (const SV& e : sq) {
+    for (int rm : {RM_RNE, RM_RTZ, RM_RDN, RM_RUP, RM_RMM}) {
+      const std::string name = std::string(e.name) + "." + RmName(uint8_t(rm));
+      const Expect exp = ExpectH(1, 0, e.a, 0, 0, rm);
+      d->Check(name, d->Issue(name, FP_SQRT_H, false, uint8_t(rm), false, false,
+                              e.a, 0), exp);
+    }
+  }
+  struct DV { const char* name; uint64_t a, b; };
+  const DV dv[] = {
+      {"div.h.one_three", H_ONE, H_THREE}, {"div.h.one_two", H_ONE, H_TWO},
+      {"div.h.three_two", H_THREE, H_TWO}, {"div.h.minsub_three", H_MINSUB, H_THREE},
+      {"div.h.one_zero", H_ONE, H_PZERO},  {"div.h.zero_zero", H_PZERO, H_PZERO},
+      {"div.h.inf_inf", H_PINF, H_PINF},   {"div.h.inf_two", H_PINF, H_TWO},
+      {"div.h.two_inf", H_TWO, H_PINF},    {"div.h.dz", H_ONE, H_NZERO},
+      {"div.h.zero_three", H_PZERO, H_THREE},
+      {"div.h.qnan", H_QNAN, H_ONE},       {"div.h.snan", H_SNAN, H_ONE},
+  };
+  for (const DV& e : dv) {
+    for (int rm : {RM_RNE, RM_RTZ, RM_RDN, RM_RUP, RM_RMM}) {
+      const std::string name = std::string(e.name) + "." + RmName(uint8_t(rm));
+      const Expect exp = ExpectH(2, 0, e.a, e.b, 0, rm);
+      d->Check(name, d->Issue(name, FP_DIV_H, false, uint8_t(rm), false, false,
+                              e.a, e.b), exp);
+    }
+  }
+  // Seeded soaks over the full 16-bit operand space.
+  mosaic::Rng rng(0xA1F5EEDull);
+  for (int i = 0; i < 800; ++i) {
+    const uint64_t a = rng.Next() & 0xFFFFull;
+    const uint64_t b = rng.Next() & 0xFFFFull;
+    const uint64_t c = rng.Next() & 0xFFFFull;
+    const uint8_t rm = uint8_t(rng.Below(5));
+    const uint8_t op = uint8_t(FP_MADD_H + rng.Below(4));
+    const std::string name = "fma.h.soak." + Dec(i);
+    h->Context(name);
+    const Expect exp = ExpectH(0, FmaVariant(op), a, b, c, rm);
+    d->Check(name, d->Issue(name, op, false, rm, false, false, a, b, c), exp);
+  }
+  for (int i = 0; i < 200; ++i) {
+    const uint64_t a = rng.Next() & 0xFFFFull;
+    const uint64_t b = rng.Next() & 0xFFFFull;
+    const uint8_t rm = uint8_t(rng.Below(5));
+    const std::string sn = "sqrt.soak.h." + Dec(i);
+    h->Context(sn);
+    const Expect se = ExpectH(1, 0, a, 0, 0, rm);
+    d->Check(sn, d->Issue(sn, FP_SQRT_H, false, rm, false, false, a, 0), se);
+    const std::string dn = "div.soak.h." + Dec(i);
+    h->Context(dn);
+    const Expect de = ExpectH(2, 0, a, b, 0, rm);
+    d->Check(dn, d->Issue(dn, FP_DIV_H, false, rm, false, false, a, b), de);
+  }
+}
+
+void PhaseNumericIdentity(Harness* h, Dut* d, mosaic::Reporter* rep) {
+  // A held H square root keeps its value, flags and tag, and a flush cancels an
+  // H division in flight -- the same contract the existing phases prove for D.
+  Ident id{5, 11, 7};
+  Stim s;
+  s.op = FP_SQRT_H;
+  s.a = H_TWO;
+  s.rm = RM_RNE;
+  s.id = id;
+  s.res_ready = true;
+  s.req_valid = true;
+  const Obs acc = h->Cycle(s);
+  rep->Check(acc.req_ready, "identity-h: the sqrt request was refused");
+  uint64_t bits = 0;
+  uint32_t flags = 0;
+  bool seen = false;
+  for (int i = 0; i < 100 && !seen; ++i) {
+    Stim idle;
+    idle.res_ready = true;
+    const Obs o = h->Cycle(idle);
+    if (o.res_valid) {
+      seen = true;
+      bits = o.res_data;
+      flags = o.res_flags;
+      rep->Check(o.res_id == h->MaskId(id), "identity-h: wrong tag");
+      const Expect e = ExpectH(1, 0, H_TWO, 0, 0, RM_RNE);
+      rep->Check(o.res_data == e.bits, "identity-h: wrong value");
+      rep->Check(o.res_flags == e.flags, "identity-h: wrong flags");
+    }
+  }
+  rep->Check(seen, "identity-h: no sqrt result");
+  (void)bits;
+  (void)flags;
+
+  const uint32_t before = h->Cycle(Stim{}).cancelled;
+  Stim ddiv;
+  ddiv.op = FP_DIV_H;
+  ddiv.a = H_ONE;
+  ddiv.b = H_THREE;
+  ddiv.id = Ident{9, 9, 9};
+  ddiv.req_valid = true;
+  const Obs acc2 = h->Cycle(ddiv);
+  rep->Check(acc2.req_ready && acc2.busy, "identity-h: the H division was not accepted");
+  Obs fo{};
+  for (int i = 0; i < 10; ++i) {
+    Stim f;
+    f.flush = true;
+    fo = h->Cycle(f);
+  }
+  rep->Check(!fo.busy, "identity-h: still busy after the flush");
+  rep->Check(!fo.res_valid, "identity-h: a result appeared after the flush");
+  rep->Check(fo.cancelled == before + 1, "identity-h: cancelled did not move once");
 }
 
 }  // namespace
@@ -1807,8 +2161,21 @@ int main(int argc, char** argv) {
     harness.Phase("flush");
     PhaseFlush(&harness, &unit, &reporter);
 
-    harness.Phase("unimplemented");
-    PhaseUnimplemented(&harness, &unit, &reporter);
+
+    harness.Phase("fma-sd");
+    PhaseFmaSD(&harness, &unit, &reporter);
+
+    harness.Phase("fma-nv-precedence");
+    PhaseFmaNvPrecedence(&harness, &unit, &reporter);
+
+    harness.Phase("sqrt-sd");
+    PhaseSqrtSD(&harness, &unit, &reporter);
+
+    harness.Phase("fma-sqrt-div-h");
+    PhaseHalfNumeric(&harness, &unit, &reporter);
+
+    harness.Phase("identity-h");
+    PhaseNumericIdentity(&harness, &unit, &reporter);
 
     harness.Phase("random");
     PhaseRandom(&harness, &unit, &reporter, static_cast<uint32_t>(options.seed), 4000);

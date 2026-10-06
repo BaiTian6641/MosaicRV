@@ -24,6 +24,7 @@
 namespace {
 constexpr uint64_t kPc = 0x80000000ull, kData = 0x80010000ull;
 constexpr uint32_t kStop = 0x00000073;
+constexpr uint64_t kExcEcallM = 11;  // the machine-mode environment-call cause
 struct Failure { std::string text; };
 void Require(mosaic::Reporter& r, bool ok, const std::string& label) {
   r.Check(ok, label);
@@ -191,9 +192,9 @@ std::vector<Op> Operations() {
   v.push_back({"c.nop.exempt",0x0001,Math::Nop,2,false,0,true});
   return v;
 }
-struct Insn { uint32_t word, len, rd; uint64_t value; };
-std::vector<Insn> Program(const Op& op, uint64_t a, uint64_t b) {
-  const uint64_t target_pc = kPc + 24;
+struct Insn { uint32_t word, len, rd; uint64_t value; bool trap = false; };
+std::vector<Insn> Program(const Op& op, uint64_t a, uint64_t b, uint64_t start) {
+  const uint64_t target_pc = start + 24;
   const uint64_t out = Answer(op,a,b,target_pc);
   std::vector<Insn> p = {
     {(0x80010u<<12)|(20<<7)|0x37,4,20,0xffffffff80010000ull},
@@ -226,15 +227,26 @@ template <typename W> uint64_t Lane(const W& w, unsigned i) { return Bits(w,i*64
 uint64_t Packed(uint64_t x, unsigned i, unsigned w) { return (x>>(i*w)) & ((1ull<<w)-1); }
 struct Fetch { uint64_t addr; uint32_t id,epoch; };
 struct Diagnostic { uint64_t cycle; unsigned kind; uint64_t identity; bool operator==(const Diagnostic& b) const { return cycle==b.cycle && kind==b.kind && identity==b.identity; } };
-struct Run { mosaic::EventTap architectural; std::vector<uint64_t> retired_at; std::vector<Diagnostic> execution; uint64_t cycles=0; };
+struct Run { mosaic::EventTap architectural; std::vector<uint64_t> retired_at; std::vector<Diagnostic> execution; uint64_t cycles=0; unsigned retired=0; };
 
 Run Execute(Vmosaic_core_tb& d, mosaic::Reporter& reporter, const Op& op,
             uint64_t a, uint64_t b, bool dynamic, uint64_t& total,
             uint64_t max_cycles) {
   mosaic::MemoryModel mem;
-  const auto program = Program(op,a,b);
+  const auto program = Program(op,a,b,kPc + 12);
+  // The trap vector and the handler the program installs: the ECALL is the
+  // machine-mode environment-call exception (cause 11), and the handler reads
+  // the entry back out of mcause/mepc and parks the machine with WFI. The
+  // preamble and handler are byte-identical in every phase, so the
+  // retire-timestamp invariance below covers them too.
+  const uint64_t handler_pc = kPc + 0x400;
+  std::vector<Insn> want;
+  want.push_back({(21u<<7)|0x17,4,21,kPc});                                   // auipc x21,0
+  want.push_back({I(0x13,0x400,0,21,21),4,21,handler_pc});                    // addi x21
+  want.push_back({I(0x73,0x305,1,0,21),4,0,0});                               // csrw mtvec
+  for (const auto& insn:program) want.push_back(insn);
   uint64_t pc=kPc;
-  for (const auto& insn:program) {
+  for (const auto& insn:want) {
     // Instructions obey IALIGN, not the data-port natural-alignment rule:
     // a legal 32-bit instruction may follow a compressed halfword at PC%4=2.
     for (unsigned byte=0;byte<insn.len;++byte)
@@ -244,9 +256,24 @@ Run Execute(Vmosaic_core_tb& d, mosaic::Reporter& reporter, const Op& op,
   }
   // A second 16-bit listed zero-data instruction aligns the stop word, without
   // leaving an uninitialised halfword that might become a different instruction.
-  auto want = program;
   if (pc & 3) { mem.Write(pc,2,1); want.push_back({1,2,0,0}); pc+=2; }
+  // The ECALL at `pc` is the program's architectural end: the trap entry's
+  // lane sits in the stream exactly there.
+  const uint64_t ecall_pc = pc;
+  want.push_back({kStop,4,0,0,true});
   for (unsigned i=0;i<64;++i) mem.Write(pc+i*4,4,kStop);
+  // The handler: read the entry back, then park. Park fillers behind it keep
+  // the fetch window servable; a parked machine fetches nothing more.
+  want.push_back({0x34202ef3u,4,29,kExcEcallM});
+  want.push_back({0x34102f73u,4,30,ecall_pc});
+  want.push_back({0x10500073u,4,0,0});
+  for (unsigned i=0;i<4;++i)
+    Require(reporter,mem.Write(handler_pc+4ull*i,4,(i==0 ? 0x34202ef3u :
+        i==1 ? 0x34102f73u : 0x10500073u))==mosaic::AccessStatus::kOk,
+        "scalar-diel handler image write");
+  for (unsigned i=4;i<20;++i)
+    Require(reporter,mem.Write(handler_pc+4ull*i,4,0x0000006fu)==
+        mosaic::AccessStatus::kOk,"scalar-diel handler park write");
   mem.Write(kData,8,a); mem.Write(kData+8,8,b);
   std::deque<Fetch> fetches;
   std::deque<uint64_t> loads;
@@ -254,13 +281,15 @@ Run Execute(Vmosaic_core_tb& d, mosaic::Reporter& reporter, const Op& op,
   Run run;
   unsigned phase_cycles=0;
   const unsigned rw=d.o_geom_retire_width_o, seqw=d.o_geom_seq_w_o;
+  unsigned trap_pulses=0; uint64_t trap_cause=0,trap_tval=0,trap_epc=0;
   while (phase_cycles < 2000) {
     const bool rst=phase_cycles<4;
     Require(reporter,total < max_cycles,"scalar-diel max-cycles budget");
     d.rst=rst; d.fab_dyn_i=dynamic; d.cache_en_i=0;
     d.loc_llb_en_i=0; d.loc_pf_en_i=0;
     d.irq_soft_i=0; d.irq_timer_i=0; d.irq_ext_i=0; d.mtime_i=0;
-    d.arb_req_valid0_i=0; d.arb_req_valid1_i=0; d.arb_head_valid_i=0; d.arb_head_retire_i=0;
+    d.arb_head_valid_i=0; d.arb_head_retire_i=0;
+    for (unsigned c=0;c<d.o_geom_clusters_o;++c) d.arb_req_valid_i[c]=0;
     d.lane_quota_req_i=0;
     d.imem_req_ready_i=!rst;
     d.imem_rsp_valid_i=!rst && !fetches.empty();
@@ -277,8 +306,12 @@ Run Execute(Vmosaic_core_tb& d, mosaic::Reporter& reporter, const Op& op,
     d.dmem_rsp_valid_i=!rst && !loads.empty();
     d.dmem_rsp_rdata_i=loads.empty()?0:loads.front(); d.dmem_rsp_fault_i=0;
     d.eval();
+    if (d.o_trap_valid_o) {
+      ++trap_pulses; trap_cause=d.o_trap_cause_o; trap_tval=d.o_trap_tval_o;
+      trap_epc=d.o_trap_epc_o;
+    }
     if (!rst) {
-      Require(reporter,d.o_commit_o==run.architectural.size(),"scalar-diel retire stream ownership");
+      Require(reporter,d.o_commit_o==run.retired,"scalar-diel retire stream ownership");
       for (unsigned lane=0;lane<rw;++lane) if ((d.ev_valid_o>>lane)&1) {
         mosaic::RetireEvent e;
         e.hart=0; e.seq=Packed(d.ev_seq_o,lane,seqw); e.pc=Lane(d.ev_pc_o,lane);
@@ -291,22 +324,40 @@ Run Execute(Vmosaic_core_tb& d, mosaic::Reporter& reporter, const Op& op,
         Require(reporter,pos<want.size(),"scalar-diel no extra retirement");
         uint64_t expected_pc=kPc;
         for (size_t j=0;j<pos;++j) expected_pc+=want[j].len;
+        // The trap entry redirects the stream into the handler at its own fixed
+        // address; the length sum above only covers straight-line execution.
+        const size_t handler_pos=want.size()-3;
+        if (pos>=handler_pos) expected_pc=handler_pc+4ull*(pos-handler_pos);
         const auto& insn=want[pos];
         Require(reporter,e.pc==expected_pc && e.seq==pos && e.insn==insn.word &&
-            Packed(d.ev_len_o,lane,3)==insn.len && !e.is_trap && !e.is_store,
+            Packed(d.ev_len_o,lane,3)==insn.len && e.is_trap==insn.trap && !e.is_store,
             "scalar-diel architectural identity "+op.name+" position="+std::to_string(pos));
-        Require(reporter,e.has_rd==(insn.rd!=0) && (!e.has_rd || (e.rd==insn.rd && e.rd_value==insn.value)),
-            "scalar-diel ISA result "+op.name+" position="+std::to_string(pos)+
-            " expected="+mosaic::Hex(insn.value)+" actual="+mosaic::Hex(e.rd_value));
+        if (insn.trap) {
+          // The trap entry: the ECALL's own identity, no register payload.
+          Require(reporter,e.pc==ecall_pc && !e.has_rd,
+              "scalar-diel trap entry "+op.name);
+        } else {
+          Require(reporter,e.has_rd==(insn.rd!=0) && (!e.has_rd || (e.rd==insn.rd && e.rd_value==insn.value)),
+              "scalar-diel ISA result "+op.name+" position="+std::to_string(pos)+
+              " expected="+mosaic::Hex(insn.value)+" actual="+mosaic::Hex(e.rd_value));
+          ++run.retired;
+        }
         run.architectural.Record(e); run.retired_at.push_back(phase_cycles);
       }
-      if (d.o_c0_grant_valid_o) run.execution.push_back({phase_cycles,0,d.o_c0_grant_uop_o});
-      if (d.o_c1_grant_valid_o) run.execution.push_back({phase_cycles,1,d.o_c1_grant_uop_o});
+      for (unsigned c=0;c<d.o_geom_clusters_o;++c)
+        if (d.o_c_grant_valid_o[c]) run.execution.push_back({phase_cycles,c,d.o_c_grant_uop_o[c]});
       if (d.o_wb_pub_valid_o) run.execution.push_back({phase_cycles,2,
           uint64_t(d.o_wb_pub_index_o)|(uint64_t(d.o_wb_pub_gen_o)<<32)});
-      if (d.o_stopped_o && d.o_rob_occupied_o==0) {
-        Require(reporter,run.architectural.size()==want.size() && d.o_illegal_o==0 &&
-            mem.access_fault_count()==0,"scalar-diel complete core execution "+op.name);
+      // The architectural end: the ECALL trapped once into the installed
+      // handler and WFI retired; completion does not pin physical ROB occupancy.
+      if (d.o_wfi_halt_o && run.architectural.size()==want.size()) {
+        Require(reporter,
+            trap_pulses==1 && trap_cause==kExcEcallM && trap_tval==0 &&
+            trap_epc==ecall_pc &&
+            d.o_csr_mcause_o==kExcEcallM && d.o_csr_mepc_o==ecall_pc &&
+            d.o_csr_mtvec_o==handler_pc && d.o_csr_mtval_o==0 &&
+            mem.access_fault_count()==0,
+            "scalar-diel complete core execution "+op.name);
         run.cycles=phase_cycles;
         return run;
       }
@@ -355,8 +406,8 @@ int main(int argc,char** argv) {
   bool passed=true; uint64_t total=0,comparisons=0,phases=0;
   std::ofstream diagnostics;
   try {
-    Require(reporter,dut.o_geom_xlen_o==64 && dut.o_geom_clusters_o==2 && dut.o_geom_reset_vector_o==kPc,
-        "scalar-diel RV64 two-cluster geometry");
+    Require(reporter,dut.o_geom_xlen_o==64 && dut.o_geom_reset_vector_o==kPc,
+        "scalar-diel RV64 execution environment");
     if (!opt.out_dir.empty()) {
       std::filesystem::create_directories(opt.out_dir);
       diagnostics.open(opt.out_dir+"/scalar_diel_timing.csv");

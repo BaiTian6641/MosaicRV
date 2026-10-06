@@ -1242,10 +1242,11 @@ module mosaic_vec_alu #(
       dst_sew  = 3'(sew_l + 3'd1);
       dst_lmul = 4'(lmul + 4'sd1);
     end
-    if (op_f_q == F_REDWIDE) begin
-      dst_kind = DST_SCALAR;
-    end
-    if (op_f_q == F_REDUCE) begin
+    if (is_red) begin
+      // Reduction vs1[0] and vd[0] name single registers, independent of LMUL.
+      src1_sew = is_redwide ? 3'(sew_l + 3'd1) : sew_l;
+      src1_lmul = 4'd0;
+      dst_lmul = 4'd0;
       dst_kind = DST_SCALAR;
     end
   end
@@ -1685,15 +1686,8 @@ module mosaic_vec_alu #(
                   // the reduction's initial accumulator is vs1[0]; it comes
                   // from the response directly, because a_q is captured on this
                   // same edge and would still hold the previous value.
-                  if (is_redwide) begin
-                    if (op_op_q == 4'd0) begin
-                      acc_q <= vrf_rd_rsp_data_i & width_mask(sew)[63:0];
-                    end else begin
-                      acc_q <= sext64(vrf_rd_rsp_data_i, sew);
-                    end
-                  end else begin
-                    acc_q <= vrf_rd_rsp_data_i & width_mask(sew)[63:0];
-                  end
+                  acc_q <= vrf_rd_rsp_data_i &
+                      width_mask(is_redwide ? 2 * sew : sew)[63:0];
                   redinit_q <= 1'b0;
                   rcount_q  <= 8'(cfg_vl_i) - 8'(cfg_vstart_i);
                   if (redup_q) begin

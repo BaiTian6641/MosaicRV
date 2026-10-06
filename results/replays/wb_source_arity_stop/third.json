@@ -1,0 +1,47 @@
+{
+  "package": "I-026",
+  "case": "wb.source_arity_3_to_6",
+  "profile": "p0",
+  "attempts": 3,
+  "attempt_details": [
+    {
+      "attempt": 1,
+      "stage": "SV build",
+      "first_failure": "PINMISSING geometry outputs and multiple drivers on o_sources_o"
+    },
+    {
+      "attempt": 2,
+      "stage": "C++ build",
+      "compiler_output": "artifact://18073",
+      "first_failure": "Unqualified Require/local phase namespace calls and obsolete collision diagnostic variable"
+    },
+    {
+      "attempt": 3,
+      "stage": "runtime",
+      "observed_exit": 1,
+      "result": {
+        "schema_version": 1,
+        "case": "wb.source_arity_3_to_6",
+        "verdict": "FAIL",
+        "detail": "contract violated: all-banks-busy: tag 5 (bank 1) is not durable: holds 0x1111000000000011",
+        "seed": 1,
+        "max_cycles": 200000,
+        "checks": 1,
+        "failures": 1,
+        "image": "",
+        "expect": "",
+        "tool": "Verilator 5.052 2026-09-05",
+        "timestamp": "2026-10-05T06:51:40Z",
+        "first_mismatch": "all-banks-busy: tag 5 (bank 1) is not durable: holds 0x1111000000000011: expected contract holds, got contract violated",
+        "failed_checks": [
+          "no contract violation in any phase"
+        ]
+      },
+      "run_log": "# profile p0\n$ /Users/flare/MosaicRV/build/p0/unit/wb.source_arity_3_to_6/wb.source_arity_3_to_6 --case wb.source_arity_3_to_6 --out /Users/flare/MosaicRV/results/unit/wb.source_arity_3_to_6 --seed 1 --max-cycles 200000\nMISMATCH all-banks-busy: tag 5 (bank 1) is not durable: holds 0x1111000000000011: expected contract holds, got contract violated\nCHECK FAILED: no contract violation in any phase\n  [arity 3] SOURCES=3\n  [same-bank] offered=2 writes=2 wakeups=2 collisions=1\n  [stale] stale=1 writes=1\n  [duplicate] dup=1 writes=1\n  [rob-dead] rob_stale=1 writes=1\n  [ready-table] q_written=01 / 00\n  [sustained] offered=48 published=48 writes=46 wakeups=46 collisions=22 max-held=3\n  [generation-wrap] swept=128 writes=130 wide=1\n  [all-banks] writes=6 banks=0,1,2,3\n  [post-wakeup-read] value=0xfeedfacecafebeef visible-on-next-cycle\n  [arity-held-burst] sources=3 offered=3 writes=3 collisions=3\n  [arity-stale-cancellation] stale=1 writes=1 wakeups=1\n  [arity-exactly-once] published=3 writes=1 dup=2 rob_dup=1\n  [arity 4] SOURCES=4\n  [same-bank] offered=2 writes=2 wakeups=2 collisions=1\n  [stale] stale=1 writes=1\n  [duplicate] dup=1 writes=1\n  [rob-dead] rob_stale=1 writes=1\n  [ready-table] q_written=01 / 00\n  [sustained] offered=48 published=48 writes=46 wakeups=46 collisions=66 max-held=4\n  [generation-wrap] swept=128 writes=130 wide=1\n  [all-banks] writes=8 banks=0,1,2,3\n  [post-wakeup-read] value=0xfeedfacecafebeef visible-on-next-cycle\n  [arity-held-burst] sources=4 offered=4 writes=4 collisions=6\n  [arity-stale-cancellation] stale=1 writes=1 wakeups=1\n  [arity-exactly-once] published=3 writes=1 dup=2 rob_dup=1\n  [arity 5] SOURCES=5\n  [same-bank] offered=2 writes=2 wakeups=2 collisions=1\n  [stale] stale=1 writes=1\n  [duplicate] dup=1 writes=1\n  [rob-dead] rob_stale=1 writes=1\n  [ready-table] q_written=01 / 00\n  [sustained] offered=48 published=48 writes=46 wakeups=46 collisions=73 max-held=5\n  [generation-wrap] swept=128 writes=130 wide=1\n  [all-banks] writes=10 banks=0,1,2,3\n  [post-wakeup-read] value=0xfeedfacecafebeef visible-on-next-cycle\n  [arity-held-burst] sources=5 offered=5 writes=5 collisions=10\n  [arity-stale-cancellation] stale=1 writes=1 wakeups=1\n  [arity-exactly-once] published=3 writes=1 dup=2 rob_dup=1\n  [arity 6] SOURCES=6\n  [same-bank] offered=2 writes=2 wakeups=2 collisions=1\n  [stale] stale=1 writes=1\n  [duplicate] dup=1 writes=1\n  [rob-dead] rob_stale=1 writes=1\n  [ready-table] q_written=01 / 00\n  [sustained] offered=48 published=48 writes=46 wakeups=46 collisions=113 max-held=6\n  [generation-wrap] swept=128 writes=130 wide=1\nRESULT FAIL wb.source_arity_3_to_6 contract violated: all-banks-busy: tag 5 (bank 1) is not durable: holds 0x1111000000000011\n",
+      "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_wb_arbiter_width_tb -Mdir /Users/flare/MosaicRV/build/p0/unit/wb.source_arity_3_to_6/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -o /Users/flare/MosaicRV/build/p0/unit/wb.source_arity_3_to_6/wb.source_arity_3_to_6 /Users/flare/MosaicRV/rtl/core/mosaic_wb_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_prf.sv /Users/flare/MosaicRV/sim/tb/mosaic_wb_arbiter_tb.sv /Users/flare/MosaicRV/sim/tb/mosaic_wb_arbiter_width_tb.sv /Users/flare/MosaicRV/sim/unit/tb_wb_width.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+      "binary_sha256": "09b4781e101aef62e0057f44efc1c661c99d9791e1ea942f160d2d37ad8c6247"
+    }
+  ],
+  "scope": "Arities3..5 completed; arity6 consumer failure; default4 registered case PASS retained historically, not full source-arity acceptance",
+  "stop_rule": "No fourth own registered-case rebuild; freeze arity source/driver repairs."
+}

@@ -1,0 +1,7 @@
+{
+ "case": "core.zfa_program",
+ "profile": "p2",
+ "observed_verdict": "FAIL",
+ "binary_sha256": "b395499e1a2c38c6a2275b707c7628fd35aacf505ff4452eaa61c74c86805499",
+ "source_snapshot_limit": "Only persisted build identity, if present, binds old inputs. Current sources have since changed; do not substitute their hash."
+}

@@ -5,12 +5,12 @@
   "detail": "contract violated: cof-overflow: the overflow set the OF bit: mhpmevent3 reads bit 63: mhpmevent3 after the trap = 0x0000000000000000 (bit 63 must be set)",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 11,
+  "checks": 3508,
   "failures": 2,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T20:16:11Z",
+  "timestamp": "2026-10-06T04:11:09Z",
   "first_mismatch": "cof-overflow: the overflow set the OF bit: mhpmevent3 reads bit 63: mhpmevent3 after the trap = 0x0000000000000000 (bit 63 must be set): expected the contract holds, got contract violated",
   "failed_checks": ["cof-overflow: the overflow set the OF bit: mhpmevent3 reads bit 63 -- mhpmevent3 after the trap = 0x0000000000000000 (bit 63 must be set)", "no contract violation"]
 }

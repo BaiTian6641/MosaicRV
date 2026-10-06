@@ -148,6 +148,8 @@ class Harness {
     dut_->req_is = 0;
     dut_->req_a = r.a;
     dut_->req_b = r.b;
+    // The fp_unit case drives no fused operation, so the third operand is zero.
+    dut_->req_c = 0;
     dut_->req_rob_index = r.id.rob;
     dut_->req_rob_gen = r.id.rob_gen;
     dut_->req_uop_index = r.id.uop;
@@ -327,6 +329,15 @@ void CapacityAndReuse(Harness* h) {
   h->Quiet("capacity drain");
 }
 
+// The FP unit's cancellation contract, and the oracle for the control runner's
+// MOSAIC_CORE_MUTANT_FP_SQUASH_WRITES, which runs against this case
+// (fp.engine_arbitration) -- not against the integrated core case: the core's
+// redundant WB guards legally reject a late result even where this
+// cancellation was removed, so only these ports can prove the mechanism.
+// Exact scope exercised below: cancelling an executing operation, invalidating
+// a held result, cancellation winning over a simultaneous request and WB
+// handshake, and recovery onto a new generation with the cancelled slot's
+// identity.
 void FlushAndRecovery(Harness* h) {
   h->Reset();
   const Request long_op = h->Op(3, kDiv, false, 0x3ff0000000000000ull, 0,
@@ -340,8 +351,8 @@ void FlushAndRecovery(Harness* h) {
   }
   const Observation killed = h->Cycle(&half, true, true);
   h->Check(!killed.ready && !killed.valid,
-           "flush: cancellation wins over simultaneous request and WB handshakes");
-  h->Quiet("flush of executing and held operations");
+           "FP_ENGINE_CANCEL: cancellation wins over simultaneous request and WB handshakes");
+  h->Quiet("FP_ENGINE_CANCEL: flush of executing and held operations");
 
   // Independently cancel a held result in singleton builds too. The post-flush
   // operation reuses its identity slot with a new generation and different format.

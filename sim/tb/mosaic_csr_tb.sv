@@ -36,6 +36,8 @@ module mosaic_csr_tb #(
     input  logic [RETIRE_COUNT_W-1:0] cnt_instret_i,
     // Zihpm event increments (I-076): bit (n-3) pulses hpmcounter_n.
     input  logic [4:0]  cnt_hpm_i,
+    input  logic        fp_fs_dirty_i = 1'b0,
+    input  logic        vec_vs_dirty_i = 1'b0,
 
     input  logic        trap_valid_i,
     input  logic [63:0] trap_cause_i,
@@ -43,6 +45,11 @@ module mosaic_csr_tb #(
     input  logic [63:0] trap_epc_i,
     // The faulting GPA>>2 of a guest-page fault (M53 htval plumbing).
     input  logic [63:0] trap_htval_i,
+    // The transformed instruction (or pseudoinstruction) for htinst on a trap
+    // into HS, and the flag that the faulting explicit access was an HLV/HLVX/
+    // HSV access (which sets GVA even though V=0 and SPV=0).
+    input  logic [63:0] trap_htinst_i,
+    input  logic        trap_gva_i,
 
     input  logic        mret_valid_i,
 
@@ -152,12 +159,16 @@ module mosaic_csr_tb #(
       .cnt_cycle_i     (cnt_cycle_i),
       .cnt_instret_i   (cnt_instret_i),
       .cnt_hpm_i       (cnt_hpm_i),
+      .fp_fs_dirty_i   (fp_fs_dirty_i),
+      .vec_vs_dirty_i  (vec_vs_dirty_i),
 
       .trap_valid_i    (trap_valid_i),
       .trap_cause_i    (trap_cause_i),
       .trap_tval_i     (trap_tval_i),
       .trap_epc_i      (trap_epc_i),
       .trap_htval_i    (trap_htval_i),
+      .trap_htinst_i   (trap_htinst_i),
+      .trap_gva_i      (trap_gva_i),
       .trap_commit_o   (trap_commit_o),
       .trap_target_o   (trap_target_o),
 
@@ -204,6 +215,10 @@ module mosaic_csr_tb #(
       .o_senvcfg_o     (o_senvcfg_o),
       .o_scounteren_o  (o_scounteren_o),
       .o_mcounteren_o  (o_mcounteren_o),
+      // The H environment views have no consumer in this CSR-only case; the
+      // core's mosaic_h_exec consumes them.
+      .o_menvcfg_o     (),
+      .o_henvcfg_o     (),
       .o_sret_ctr      (o_sret_ctr),
       .o_trap_s_ctr    (o_trap_s_ctr),
       .o_priv_illegal_ctr(o_priv_illegal_ctr),

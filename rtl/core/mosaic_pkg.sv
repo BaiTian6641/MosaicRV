@@ -50,6 +50,10 @@ package mosaic_pkg;
   localparam logic [6:0] OP_FP       = 7'b1010011;  // fadd.s .. fmv.d.x
   localparam logic [6:0] OP_LOAD_FP  = 7'b0000111;  // flw / fld
   localparam logic [6:0] OP_STORE_FP = 7'b0100111;  // fsw / fsd
+  localparam logic [6:0] OP_FMADD   = 7'h43;
+  localparam logic [6:0] OP_FMSUB   = 7'h47;
+  localparam logic [6:0] OP_FNMSUB  = 7'h4B;
+  localparam logic [6:0] OP_FNMADD  = 7'h4F;
   // V (I-059). OP-V carries the vector arithmetic and vset{i}vl{i} forms; the
   // vector loads and stores share the scalar FP load/store opcodes and are told
   // apart by funct3 (010/011 are the scalar forms). Named here for the same
@@ -240,10 +244,10 @@ package mosaic_pkg;
   // future compressed form, and `mosaic_fpu` is handed the format as a side
   // band (`req_fmt_i`) rather than re-deriving it from the instruction word.
   //
-  // FP_SQRT is enumerated because the F/D *instruction* list contains fsqrt.s/d
-  // and a capability matrix has to name every operation in that list even when
-  // the answer is "declared not implemented". It is declared absent, not faked:
-  // see the header of rtl/core/mosaic_fpu.sv and the report.
+  // FP_SQRT is enumerated because the F/D *instruction* list contains fsqrt.s/d;
+  // the I-049 datapath implements it, and the four R4 fused multiply-add forms,
+  // for single, double and half. The half instances name their format in the
+  // operation, exactly as the Zfhmin conversions below do.
   // The enumeration was widened from five to six bits by the I-093 FP slice
   // (Zfhmin + Zfa), which adds fourteen operations to the twenty above. The
   // widening was migrated through every mirror that hard-codes the struct's
@@ -260,7 +264,7 @@ package mosaic_pkg;
     FP_SUB     = 6'd1,   // fsub.s / fsub.d
     FP_MUL     = 6'd2,   // fmul.s / fmul.d
     FP_DIV     = 6'd3,   // fdiv.s / fdiv.d
-    FP_SQRT    = 6'd4,   // fsqrt.s / fsqrt.d -- DECLARED NOT IMPLEMENTED
+    FP_SQRT    = 6'd4,   // fsqrt.s / fsqrt.d
     FP_SGNJ    = 6'd5,   // fsgnj.s / fsgnj.d
     FP_SGNJN   = 6'd6,   // fsgnjn.s / fsgnjn.d
     FP_SGNJX   = 6'd7,   // fsgnjx.s / fsgnjx.d
@@ -291,7 +295,27 @@ package mosaic_pkg;
     FP_ROUNDNX = 6'd30,  // froundnx.s / froundnx.d (NX when inexact)
     FP_CVTMOD  = 6'd31,  // fcvtmod.w.d (RTZ, modulo, no saturation)
     FP_CMP_LEQ = 6'd32,  // fleq.s / fleq.d (quiet <=)
-    FP_CMP_LTQ = 6'd33   // fltq.s / fltq.d (quiet <)
+    FP_CMP_LTQ = 6'd33,  // fltq.s / fltq.d (quiet <)
+    // ---- the R4 fused multiply-add family and its half instances ----
+    // The half instances name their format in the operation for the same reason
+    // the Zfhmin conversions do (`fp_fmt` is one bit).  R4-type instructions
+    // have their own opcodes, not an OP-FP funct7; the decoder's own owner maps
+    // them.  The sign variants are the ISA's four: a*b+c, a*b-c, -(a*b)-c and
+    // -(a*b)+c.
+    FP_MADD     = 6'd34,  // fmadd.s / fmadd.d   (a*b + c)
+    FP_MSUB     = 6'd35,  // fmsub.s / fmsub.d   (a*b - c)
+    FP_NMADD    = 6'd36,  // fnmadd.s / fnmadd.d (-(a*b) - c)
+    FP_NMSUB    = 6'd37,  // fnmsub.s / fnmsub.d (-(a*b) + c)
+    FP_DIV_H    = 6'd38,  // fdiv.h
+    FP_SQRT_H   = 6'd39,  // fsqrt.h
+    FP_MADD_H   = 6'd40,  // fmadd.h
+    FP_MSUB_H   = 6'd41,  // fmsub.h
+    FP_NMADD_H  = 6'd42,  // fnmadd.h
+    FP_NMSUB_H  = 6'd43, // fnmsub.h
+    // Internal vector-operation helpers, not new scalar instruction encodings.
+    FP_CVT_F_F_ROD = 6'd44, // format conversion with round-to-odd
+    FP_REC7       = 6'd45,  // vector reciprocal estimate
+    FP_RSQRT7     = 6'd46   // vector reciprocal-square-root estimate
   } fp_op_e;
 
   // The five rounding modes, in the encoding the instruction's rm field uses.
@@ -365,9 +389,11 @@ package mosaic_pkg;
 
     logic        uses_rs1;
     logic        uses_rs2;
+    logic        uses_rs3;      // R4 fused floating-point third source
     logic        uses_imm;
     logic [4:0]  rs1;
     logic [4:0]  rs2;
+    logic [4:0]  rs3;
     logic [4:0]  rd;
     logic [63:0] imm;
 
@@ -460,6 +486,10 @@ package mosaic_pkg;
     logic        is_sinval_vma;
     logic        is_sfence_w_inval;
     logic        is_sfence_inval_ir;
+    logic        is_hfence_vvma;
+    logic        is_hfence_gvma;
+    logic        h_guest;       // Explicit HLV/HLVX/HSV guest-memory access
+    logic        h_exec;        // HLVX substitutes execute for read permission
     csr_op_e     csr_op;
     logic [11:0] csr_addr;
     logic        csr_writes;
@@ -575,12 +605,14 @@ package mosaic_pkg;
   //
   //   perms  {x, w, r, u} of the leaf, in that bit order
   //   kind   0 load, 1 store (and AMO/SC), 2 fetch
+  //   perm_kind  permission bits to require (HLVX checks X but is a load)
   //   priv   0 U, 1 S, 3 M (M does not reach here: it is a passthrough)
   //
   // It is a pure function of its arguments; it holds no state and reads no
   // signal, so both callers get the same answer from the same inputs.
   function automatic logic leaf_perm_ok(input logic [3:0] perms,
                                         input logic [1:0] kind,
+                                        input logic [1:0] perm_kind,
                                         input logic [1:0] priv,
                                         input logic       sum,
                                         input logic       mxr);
@@ -592,11 +624,15 @@ package mosaic_pkg;
         u_ok = perms[0];
       end else if (priv == 2'b01) begin
         if (perms[0]) begin
+`ifdef MOSAIC_PTW_MUTANT_HLVX_PRIV_AS_FETCH
+          if (perm_kind == 2'd2) u_ok = 1'b0;
+`else
           if (kind == 2'd2) u_ok = 1'b0;   // S-mode can never fetch a U page
+`endif
           else              u_ok = sum;
         end
       end
-      case (kind)
+      case (perm_kind)
         2'd1:    perm_ok = perms[2];
         2'd2:    perm_ok = perms[3];
         default: perm_ok = perms[1] | (mxr & perms[3]);

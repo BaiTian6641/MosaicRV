@@ -9,6 +9,12 @@
 // runs and the RESULT line names it (`mosaic::Reporter::Finish` prints
 // `options.case_id`).
 //
+// The fp_flags_reduction case consumes the whole 15-family vector-FP
+// interface: families 0..9 as first delivered, and the extension families
+// 10 SQRT, 11 FMA, 12 WIDEFMA, 13 MISC and 14 WIDEARITH (plus family 6 op 7,
+// vfncvt.rod.f.f.w) against the same shared VRF, with the op-ID contract
+// frozen in local://VectorFpFullContract.txt.
+//
 // This case freezes two things and proves both.
 //
 // 1. The legality matrix. `mosaic_vec_desc` answers, for one (vtype, operation
@@ -53,6 +59,7 @@
 #include "fp_ref.h"
 #include "sim_common.h"
 #include "mask_prefix_ref.h"
+#include "fp_numeric_ref.h"
 #include "Vmosaic_vec_tb.h"
 
 namespace {
@@ -2223,6 +2230,12 @@ void FamilyWidths(int fam, int sew_l, int lmul_e, int* s1w, int* s1l, int* s2w,
   if (fam == VF_COMPRESS) { *s1w = 3; *s1l = 0; }
   if (fam == VF_NARROW) { *s2w = sew_l + 1; *s2l = lmul_e + 1; }
   if (fam == VF_WIDE || fam == VF_MULW || fam == VF_REDWIDE) { *dw = sew_l + 1; *dl = lmul_e + 1; }
+  if (fam == VF_REDUCE || fam == VF_REDWIDE) {
+    // The seed and result are scalar elements in single vector registers.
+    *s1w = fam == VF_REDWIDE ? sew_l + 1 : sew_l;
+    *s1l = 0;
+    *dl = 0;
+  }
 }
 
 // A widening or narrowing form doubles the effective LMUL, so LMUL=8 would
@@ -2719,16 +2732,15 @@ void ComputeExpected(int fam, int op, int form, int sew_l, int lmul_e, int vstar
   }
 
   if (fam == VF_REDUCE || fam == VF_REDWIDE) {
-    // only element 0 is written; the rest of the destination group is
-    // undisturbed
+    // Observe the result register and independently primed adjacent registers.
+    // They are separate EMUL=1 registers, never an LMUL-sized reduction group.
+    const int reg_elems = 128 >> dw;
     for (int i = 0; i < n; ++i) {
-      ev->at(static_cast<size_t>(i)) = HostGet(vf, L.vd, i, dw, dl);
+      ev->at(static_cast<size_t>(i)) =
+          HostGet(vf, L.vd + i / reg_elems, i % reg_elems, dw, 0);
     }
     int acc_w = (fam == VF_REDWIDE) ? 2 * sew : sew;
-    uint64_t acc = HostGet(vf, L.vs1, 0, sew_l, lmul_e);
-    if (fam == VF_REDWIDE) {
-      acc = (op == 0) ? (acc & MaskW(sew)) : static_cast<uint64_t>(SxW(acc, sew)) & MaskW(acc_w);
-    }
+    uint64_t acc = HostGet(vf, L.vs1, 0, s1w, s1l) & MaskW(acc_w);
     for (int i = vstart; i < vl; ++i) {
       if (mask_en && !MaskBit(vf, i)) continue;   // masked-off elements are not read
       uint64_t src = HostGet(vf, L.vs2, i, s2w, s2l);
@@ -3448,7 +3460,14 @@ void PhaseCoverage(Cfg* cfg, Vec* vec, Reporter* rep, Coverage* cov) {
         if (MaskDstFamily(fam)) {
           PrimeMaskReg(vec, &vf, L.vd, nd, fam * 11 + li + 7);
         } else {
-          PrimeGroup(vec, &vf, L.vd, nd, fdw, fdl, fam * 11 + li + 7);
+          if (fam == VF_REDUCE || fam == VF_REDWIDE) {
+            const int reg_elems = 128 >> fdw;
+            for (int i = 0; i < nd; ++i)
+              vec->Prime(vf, L.vd + i / reg_elems, i % reg_elems, fdw, 0,
+                         Pat((fam * 11 + li + 7) * 131 + i));
+          } else {
+            PrimeGroup(vec, &vf, L.vd, nd, fdw, fdl, fam * 11 + li + 7);
+          }
         }
 
         std::vector<int> trace;
@@ -3474,7 +3493,11 @@ void PhaseCoverage(Cfg* cfg, Vec* vec, Reporter* rep, Coverage* cov) {
             int dw, dl;
             int t1, t2, t3, t4;
             FamilyWidths(fam, sew_l, lmul_e, &t1, &t2, &t3, &t4, &dw, &dl);
-            uint64_t got = vec->MemRead(L.vd, i, dw, dl);
+            const bool reduction = fam == VF_REDUCE || fam == VF_REDWIDE;
+            const int reg_elems = 128 >> dw;
+            uint64_t got = reduction
+                ? vec->MemRead(L.vd + i / reg_elems, i % reg_elems, dw, 0)
+                : vec->MemRead(L.vd, i, dw, dl);
             rep->Check(got == ev[static_cast<size_t>(i)],
                        name + " elem" + Dec(i) + ": " + mosaic::Hex(got, 16) + " expected " +
                            mosaic::Hex(ev[static_cast<size_t>(i)], 16));
@@ -4951,7 +4974,8 @@ void RunLsuCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep, LsuCoverag
 enum : int {
   FF_ELEM = 0, FF_MINMAX = 1, FF_SGNJ = 2, FF_CMP = 3, FF_CVT = 4,
   FF_WIDE = 5, FF_NARROW = 6, FF_REDSUM = 7, FF_REDMINMAX = 8, FF_REDWIDE = 9,
-  FF_COUNT = 10
+  FF_SQRT = 10, FF_FMA = 11, FF_WIDEFMA = 12, FF_MISC = 13,
+  FF_WIDEARITH = 14, FF_COUNT = 15
 };
 const uint64_t kAllFpCaps = (1ull << FF_COUNT) - 1ull;
 
@@ -4967,6 +4991,11 @@ const char* FpFamilyName(int f) {
     case FF_REDSUM: return "redsum";
     case FF_REDMINMAX: return "redminmax";
     case FF_REDWIDE: return "redwide";
+    case FF_SQRT: return "sqrt";
+    case FF_FMA: return "fma";
+    case FF_WIDEFMA: return "widefma";
+    case FF_MISC: return "misc";
+    case FF_WIDEARITH: return "widearith";
     default: return "?";
   }
 }
@@ -4977,14 +5006,57 @@ int FpFamilyOps(int f) {
     case FF_MINMAX: return 2;
     case FF_SGNJ: return 3;
     case FF_CMP: return 6;
-    case FF_CVT: return 4;
-    case FF_WIDE: return 5;
-    case FF_NARROW: return 7;
+    // The fixed-rounding conversions are table members, not rounding variants:
+    // a vector FP instruction has no rm field, so vfcvt/vfwcvt/vfncvt.rtz are
+    // their own operation ids and are swept like the rest.
+    case FF_CVT: return 6;
+    case FF_WIDE: return 7;
+    case FF_NARROW: return 8;   // op 7 is vfncvt.rod.f.f.w
     case FF_REDSUM: return 2;
     case FF_REDMINMAX: return 2;
     case FF_REDWIDE: return 2;
+    case FF_SQRT: return 1;
+    case FF_FMA: return 8;
+    case FF_WIDEFMA: return 4;
+    case FF_MISC: return 7;
+    case FF_WIDEARITH: return 5;
     default: return 0;
   }
+}
+
+// Family 11 op -> sign/operand roles, from the pinned v-spec FMA listing
+// (local://VectorFpFullContract.txt). neg_p negates the product, neg_c the
+// addend; c_is_vd selects where the addend comes from (old vd for the
+// overwrite-the-addend forms, vs2 for the overwrite-the-multiplicand forms).
+struct FmaForm { bool neg_p; bool neg_c; bool c_is_vd; };
+const FmaForm kFmaForms[8] = {
+    {false, false, true},   // 0 vfmacc   vd = +(vs1*vs2) + vd
+    {true,  true,  true},   // 1 vfnmacc  vd = -(vs1*vs2) - vd
+    {false, true,  true},   // 2 vfmsac   vd = +(vs1*vs2) - vd
+    {true,  false, true},   // 3 vfnmsac  vd = -(vs1*vs2) + vd
+    {false, false, false},  // 4 vfmadd   vd = +(vs1*vd) + vs2
+    {true,  true,  false},  // 5 vfnmadd  vd = -(vs1*vd) - vs2
+    {false, true,  false},  // 6 vfmsub   vd = +(vs1*vd) - vs2
+    {true,  false, false},  // 7 vfnmsub  vd = -(vs1*vd) + vs2
+};
+// Family 12: the addend (old vd, 2*SEW) is always the overwritten operand.
+const FmaForm kWideFmaForms[4] = {
+    {false, false, true}, // 0 vfwmacc   vd = +(vs1*vs2) + vd
+    {true,  true,  true}, // 1 vfwnmacc  vd = -(vs1*vs2) - vd
+    {false, true,  true}, // 2 vfwmsac   vd = +(vs1*vs2) - vd
+    {true,  false, true}, // 3 vfwnmsac  vd = -(vs1*vs2) + vd
+};
+
+// True when the op issues a numeric request, so a per-element flag trace is
+// expected. Class/merge/move never compute.
+bool FpFpuTraffic(int fam, int op) {
+  if (fam == FF_MISC) return op == 5 || op == 6;
+  if (fam == FF_SQRT || fam == FF_FMA || fam == FF_WIDEFMA ||
+      fam == FF_WIDEARITH) {
+    return true;
+  }
+  if (fam == FF_NARROW) return true;
+  return false;
 }
 
 // The five RISC-V flags in their CSR bit order, {NV,DZ,OF,UF,NX}.
@@ -5427,9 +5499,421 @@ FpExp FmtCvtExp(bool src_fmt, bool dst_fmt, uint64_t bits, int rm) {
   return e;
 }
 
-// One element's expectation for the element-wise families. `vs2` is the source
-// element, `b` is the second operand (vs1's element for .vv, the scalar for
-// .vf). Conversions ignore `b`.
+// ============================================================================
+// Families 10..14 oracles (and NARROW op 7). Written from the pinned normative
+// sources only -- riscv-v-spec v1.0 (commit 3570f998..., v-spec.adoc) for the
+// operation semantics and the rec7/rsqrt7 algorithms, the isa-manual commit
+// 1e0debba... for the vfrec7/vfrsqrt7 lookup tables and the fclass bit table,
+// and the F/D spec NaN-boxing rule for scalar operands. The FMA/sqrt value
+// path uses the host's fused unit plus the bit-level NaN/zero rules the host
+// cannot express; the round-to-odd conversion and the estimates are exact
+// integer models so a defect copied from any datapath cannot hide here.
+// ============================================================================
+
+// The pinned vfrec7.v lookup table (sig[MSB-:7] -> sig_out[MSB-:7]).
+const uint8_t kRec7Tbl[128] = {
+    127, 125, 123, 121, 119, 117, 116, 114,
+    112, 110, 109, 107, 105, 104, 102, 100,
+     99,  97,  96,  94,  93,  91,  90,  88,
+     87,  85,  84,  83,  81,  80,  79,  77,
+     76,  75,  74,  72,  71,  70,  69,  68,
+     66,  65,  64,  63,  62,  61,  60,  59,
+     58,  57,  56,  55,  54,  53,  52,  51,
+     50,  49,  48,  47,  46,  45,  44,  43,
+     42,  41,  40,  40,  39,  38,  37,  36,
+     35,  35,  34,  33,  32,  31,  31,  30,
+     29,  28,  28,  27,  26,  25,  25,  24,
+     23,  23,  22,  21,  21,  20,  19,  19,
+     18,  17,  17,  16,  15,  15,  14,  14,
+     13,  12,  12,  11,  11,  10,   9,   9,
+      8,   8,   7,   7,   6,   5,   5,   4,
+      4,   3,   3,   2,   2,   1,   1,   0,
+};
+
+// The pinned vfrsqrt7.v lookup table: [exp[0]][sig[MSB-:6]] -> sig_out[MSB-:7].
+const uint8_t kRsqrt7Tbl[2][64] = {
+    {
+     52, 51, 50, 48, 47, 46, 44, 43,
+     42, 41, 40, 39, 38, 36, 35, 34,
+     33, 32, 31, 30, 30, 29, 28, 27,
+     26, 25, 24, 23, 23, 22, 21, 20,
+     19, 19, 18, 17, 16, 16, 15, 14,
+     14, 13, 12, 12, 11, 10, 10,  9,
+      9,  8,  7,  7,  6,  6,  5,  4,
+      4,  3,  3,  2,  2,  1,  1,  0,
+    },
+    {
+    127, 125, 123, 121, 119, 118, 116, 114,
+    113, 111, 109, 108, 106, 105, 103, 102,
+    100,  99,  97,  96,  95,  93,  92,  91,
+     90,  88,  87,  86,  85,  84,  83,  82,
+     80,  79,  78,  77,  76,  75,  74,  73,
+     72,  71,  70,  70,  69,  68,  67,  66,
+     65,  64,  63,  63,  62,  61,  60,  59,
+     59,  58,  57,  56,  56,  55,  54,  53,
+    },
+};
+
+bool FpIsZeroBits(uint64_t bits, bool fmt) {
+  return (bits & (fmt ? 0x7FFFFFFFull : 0x7FFFFFFFFFFFFFFFull)) == 0;
+}
+bool FpIsInfBits(uint64_t bits, bool fmt) {
+  if (fmt) return ((bits >> 23) & 0xFFull) == 0xFFull && (bits & 0x7FFFFFull) == 0;
+  return ((bits >> 52) & 0x7FFull) == 0x7FFull && (bits & 0xFFFFFFFFFFFFFull) == 0;
+}
+uint64_t InfBits(bool sign, bool fmt) {
+  if (fmt) return sign ? 0xFF800000ull : 0x7F800000ull;
+  return sign ? 0xFFF0'0000'0000'0000ull : 0x7FF0'0000'0000'0000ull;
+}
+
+// The V spec's scalar-operand NaN-box rule: with FLEN > SEW a scalar is used
+// only when the upper bits are all ones; otherwise it reads as the canonical
+// NaN. At SEW=64 (FLEN == SEW) the whole register is the operand.
+uint64_t BoxScalar(int sew_l, uint64_t raw) {
+  if (sew_l == 5 && ((raw >> 32) != 0xFFFFFFFFull)) {
+    return 0x0000'0000'7FC0'0000ull;
+  }
+  return raw;
+}
+
+// One fused multiply-add element: a*b (sign-adjusted) + c, one rounding. The
+// ISA's special-value order is load-bearing: 0*inf is invalid even when the
+// addend is a quiet NaN, so that check precedes NaN propagation (an anchor
+// case below drives exactly that).
+FpExp FmaExp(bool neg_p, bool neg_c, bool fmt, uint64_t a, uint64_t b,
+             uint64_t c, int rm) {
+  FpExp e;
+  const bool sa = SignBitOf(a, fmt), sb = SignBitOf(b, fmt), sc = SignBitOf(c, fmt);
+  const bool p_sign = sa ^ sb ^ neg_p;
+  const bool c_sign = sc ^ neg_c;
+  const bool p_zero = FpIsZeroBits(a, fmt) || FpIsZeroBits(b, fmt);
+  const bool p_inf = FpIsInfBits(a, fmt) || FpIsInfBits(b, fmt);
+  const bool any_nan = IsNaNBits(a, fmt) || IsNaNBits(b, fmt) || IsNaNBits(c, fmt);
+  e.flags = 0;
+  if (p_zero && p_inf) {                       // 0 * inf: NV whatever c is
+    e.bits = CanonNaN(fmt);
+    e.flags = FL_NV;
+    return e;
+  }
+  if (any_nan) {
+    e.bits = CanonNaN(fmt);
+    e.flags = (IsSNaNBits(a, fmt) || IsSNaNBits(b, fmt) || IsSNaNBits(c, fmt))
+                  ? FL_NV : 0u;
+    return e;
+  }
+  if (p_inf) {
+    if (FpIsInfBits(c, fmt) && c_sign != p_sign) {   // inf * fin + (-inf)
+      e.bits = CanonNaN(fmt);
+      e.flags = FL_NV;
+      return e;
+    }
+    e.bits = InfBits(p_sign, fmt);
+    return e;
+  }
+  if (FpIsInfBits(c, fmt)) {
+    e.bits = InfBits(c_sign, fmt);
+    return e;
+  }
+  if (p_zero) {
+    if (FpIsZeroBits(c, fmt)) {
+      // exact zero + zero: RDN makes a cancelled sum -0, every other mode +0
+      const bool zsign = (p_sign == c_sign) ? p_sign : (rm == 2);
+      e.bits = zsign ? (fmt ? 0x8000'0000ull : 0x8000'0000'0000'0000ull) : 0ull;
+      return e;
+    }
+    e.bits = c_sign ? (c | (fmt ? 0x8000'0000ull : 0x8000'0000'0000'0000ull))
+                    : (c & (fmt ? 0x7FFFFFFFull : 0x7FFFFFFFFFFFFFFFull));
+    return e;                                  // exact: the addend survives
+  }
+  // finite * finite + finite. RNE/RTZ/RDN/RUP come from the host's own fused
+  // unit under fesetround (a second IEEE implementation on this machine);
+  // RMM -- which no host mode provides -- comes from the exact integer model
+  // in fp_numeric_ref.h. Negating inputs is exact and raises nothing. The
+  // exact model's op codes pair with the sign bits as (neg_p, neg_c):
+  // 0=(0,0), 1=(0,1), 2=(1,1), 3=(1,0).
+  feclearexcept(FE_ALL_EXCEPT);
+  fesetround(HostModeOf(rm));
+  const uint64_t sbit = fmt ? 0x8000'0000ull : 0x8000'0000'0000'0000ull;
+  if (rm == 4) {
+    const int fc = fmt ? mosaic_fpnum::FMT_S : mosaic_fpnum::FMT_D;
+    const int op = neg_p ? (neg_c ? 2 : 3) : (neg_c ? 1 : 0);
+    const mosaic_fpnum::Ref r =
+        mosaic_fpnum::ExactFma(fc, op, a, b, c, mosaic_fpnum::RM_RMM);
+    e.bits = r.bits;
+    e.flags = r.flags;
+    return e;
+  }
+  if (fmt) {
+    volatile float x = F32From(static_cast<uint32_t>(p_sign ? (a | sbit) : (a & ~sbit)));
+    volatile float y = F32From(static_cast<uint32_t>(b & ~sbit));
+    volatile float z = F32From(static_cast<uint32_t>(c_sign ? (c | sbit) : (c & ~sbit)));
+    volatile float r = std::fma(x, y, z);
+    e.bits = F32Bits(r);
+  } else {
+    volatile double x = F64From(p_sign ? (a | sbit) : (a & ~sbit));
+    volatile double y = F64From(b & ~sbit);
+    volatile double z = F64From(c_sign ? (c | sbit) : (c & ~sbit));
+    volatile double r = std::fma(x, y, z);
+    e.bits = F64Bits(r);
+  }
+  e.flags = mosaic_ref::AfterRoundingFlags(
+      MapFlags(fetestexcept(FE_ALL_EXCEPT)), e.bits, fmt);
+  fesetround(FE_TONEAREST);
+  return e;
+}
+
+// vfsqrt.v: the scalar fsqrt rules. Negative nonzero (including -inf) is
+// invalid; +-0 and +inf pass through; everything else is correctly rounded.
+FpExp SqrtExp(bool fmt, uint64_t x, int rm) {
+  FpExp e;
+  e.flags = 0;
+  if (IsNaNBits(x, fmt)) {
+    e.bits = CanonNaN(fmt);
+    e.flags = IsSNaNBits(x, fmt) ? FL_NV : 0u;
+    return e;
+  }
+  const bool neg = SignBitOf(x, fmt);
+  if (neg && !FpIsZeroBits(x, fmt)) {
+    e.bits = CanonNaN(fmt);
+    e.flags = FL_NV;
+    return e;
+  }
+  if (FpIsZeroBits(x, fmt) || FpIsInfBits(x, fmt)) {
+    e.bits = x;                                // +-0 and +inf are identities
+    return e;
+  }
+  // RNE/RTZ/RDN/RUP from the host's correctly rounded sqrt; RMM (no host
+  // mode) from the exact bit-by-bit integer model in fp_numeric_ref.h.
+  if (rm == 4) {
+    const mosaic_fpnum::Ref r = mosaic_fpnum::ExactSqrt(
+        fmt ? mosaic_fpnum::FMT_S : mosaic_fpnum::FMT_D, x, mosaic_fpnum::RM_RMM);
+    e.bits = r.bits;
+    e.flags = r.flags;
+    return e;
+  }
+  feclearexcept(FE_ALL_EXCEPT);
+  fesetround(HostModeOf(rm));
+  if (fmt) {
+    volatile float v = F32From(static_cast<uint32_t>(x));
+    volatile float r = std::sqrt(v);
+    e.bits = F32Bits(r);
+  } else {
+    volatile double v = F64From(x);
+    volatile double r = std::sqrt(v);
+    e.bits = F64Bits(r);
+  }
+  e.flags = mosaic_ref::AfterRoundingFlags(
+      MapFlags(fetestexcept(FE_ALL_EXCEPT)), e.bits, fmt);
+  fesetround(FE_TONEAREST);
+  return e;
+}
+
+// vfncvt.rod.f.f.w: f64 -> f32 round-to-odd, as an exact integer model.
+// Round to odd truncates the magnitude toward zero and sets the LSB when any
+// bit was lost; a finite value beyond the destination range becomes the
+// destination's largest finite value with the same sign (v-spec, narrowing
+// note). Tininess is detected after rounding (NX, and UF when inexact and
+// the result is subnormal).
+FpExp RodExp(uint64_t x) {
+  FpExp e;
+  e.flags = 0;
+  if (IsNaNBits(x, false)) {
+    e.bits = 0x0000'0000'7FC0'0000ull;         // f32 canonical NaN
+    e.flags = IsSNaNBits(x, false) ? FL_NV : 0u;
+    return e;
+  }
+  const bool sign = SignBitOf(x, false);
+  const uint64_t s32 = sign ? 0x8000'0000ull : 0ull;
+  if (FpIsInfBits(x, false)) { e.bits = s32 | 0x7F800000ull; return e; }
+  if (FpIsZeroBits(x, false)) { e.bits = s32; return e; }
+  const uint64_t m = (x & 0xFFFFFFFFFFFFFull) | 0x0010'0000'0000'0000ull;
+  const int e2 = static_cast<int>((x >> 52) & 0x7FFull) - 1075;  // |x| = m*2^e2
+  const int E = e2 + 52;                                          // floor(log2 |x|)
+  if (E >= 128) {                              // beyond the f32 range
+    e.bits = s32 | 0x7F7FFFFFull;
+    e.flags = FL_OF | FL_NX;
+    return e;
+  }
+  // quantum exponent s: |x| = k * 2^s with k in [2^23, 2^24) normalised, or
+  // k in [0, 2^23) for subnormal destinations. The shift d = s - e2 is at
+  // least 29 and grows without bound below the normal range.
+  const int s = (E >= -126) ? (E - 23) : -149;
+  const int d = s - e2;
+  int k;
+  bool inexact;
+  if (d >= 64) {
+    k = 0;
+    inexact = (m != 0);
+  } else {
+    k = static_cast<int>(m >> d);
+    inexact = (m & ((1ull << d) - 1ull)) != 0;
+  }
+  if (inexact) k |= 1;                         // round to odd
+  if (k == 0) { e.bits = s32; return e; }      // unreachable: odd => nonzero
+  if (s >= -126) {
+    e.bits = s32 | (static_cast<uint64_t>(E + 127) << 23) |
+             (static_cast<uint64_t>(k) & 0x7FFFFFull);
+    if (inexact) e.flags |= FL_NX;
+  } else {
+    e.bits = s32 | static_cast<uint64_t>(k);   // subnormal destination
+    if (inexact) e.flags |= FL_NX | FL_UF;     // tiny after rounding
+  }
+  return e;
+}
+
+// Common normalisation for the two estimates: returns the biased input
+// exponent (0 - clz for subnormals) and the normalized significand with the
+// leading one discarded.
+void EstNormalize(bool fmt, uint64_t x, int* norm_exp, uint64_t* norm_sig) {
+  const int fw = fmt ? 23 : 52;
+  const uint64_t frac = x & ((1ull << fw) - 1ull);
+  const int expf = static_cast<int>((x >> fw) & (fmt ? 0xFFull : 0x7FFull));
+  if (expf != 0) {
+    *norm_exp = expf;
+    *norm_sig = frac;
+    return;
+  }
+  int clz = fw;
+  for (int b = fw - 1; b >= 0; --b) {
+    if ((frac >> b) & 1ull) { clz = fw - 1 - b; break; }
+  }
+  *norm_exp = -clz;
+  *norm_sig = (frac << (1 - *norm_exp)) & ((1ull << fw) - 1ull);
+}
+
+// vfrec7.v. The output exponent lives in biased-field units; the only
+// exceptional value range for S/D inputs is the overflow side (tiny
+// subnormals), where the dynamic rounding mode picks between the signed
+// infinity and the largest finite value.
+FpExp Rec7Exp(bool fmt, uint64_t x, int eff_rm) {
+  FpExp e;
+  e.flags = 0;
+  const int fw = fmt ? 23 : 52;
+  const int bias = fmt ? 127 : 1023;
+  if (IsNaNBits(x, fmt)) {
+    e.bits = CanonNaN(fmt);
+    e.flags = IsSNaNBits(x, fmt) ? FL_NV : 0u;
+    return e;
+  }
+  if (FpIsZeroBits(x, fmt)) {
+    e.bits = (SignBitOf(x, fmt) ? (fmt ? 0xFF800000ull : 0xFFF0000000000000ull)
+                                : (fmt ? 0x7F800000ull : 0x7FF0000000000000ull));
+    e.flags = FL_DZ;
+    return e;
+  }
+  if (FpIsInfBits(x, fmt)) {
+    e.bits = SignBitOf(x, fmt) ? (fmt ? 0x80000000ull : 0x8000000000000000ull) : 0ull;
+    return e;                                  // -inf -> -0, +inf -> +0
+  }
+  const bool sign = SignBitOf(x, fmt);
+  const uint64_t sign_bit = sign ? (fmt ? 0x80000000ull : 0x8000000000000000ull) : 0;
+  int ne;
+  uint64_t ns;
+  EstNormalize(fmt, x, &ne, &ns);
+  const int out = 2 * bias - 1 - ne;
+  if (out > 2 * bias) {                        // tiny subnormal: overflows
+    e.flags = FL_OF | FL_NX;
+    const bool finite = eff_rm == 1 || (eff_rm == 2 && !sign) ||
+                        (eff_rm == 3 && sign);
+    e.bits = sign_bit | (finite
+                         ? (fmt ? 0x7F7FFFFFull : 0x7FEFFFFFFFFFFFFFull)
+                         : (fmt ? 0x7F800000ull : 0x7FF0000000000000ull));
+    return e;
+  }
+  const int idx = static_cast<int>(ns >> (fw - 7));
+  const uint64_t fo = kRec7Tbl[idx];
+  if (out <= 0) {                              // subnormal result
+    const uint64_t sig = ((1ull << fw) | (fo << (fw - 7))) >> (1 - out);
+    e.bits = sig;
+  } else {
+    e.bits = (static_cast<uint64_t>(out) << fw) | (fo << (fw - 7));
+  }
+  e.bits |= sign_bit;
+  return e;
+}
+
+// vfrsqrt7.v. All positive normal and subnormal inputs produce normal
+// outputs; the exponent halves the biased input exponent with the low bit
+// selecting the table half.
+FpExp Rsqrt7Exp(bool fmt, uint64_t x) {
+  FpExp e;
+  e.flags = 0;
+  const int fw = fmt ? 23 : 52;
+  const int bias = fmt ? 127 : 1023;
+  if (IsNaNBits(x, fmt)) {
+    e.bits = CanonNaN(fmt);
+    e.flags = IsSNaNBits(x, fmt) ? FL_NV : 0u;
+    return e;
+  }
+  if (FpIsZeroBits(x, fmt)) {
+    e.bits = (SignBitOf(x, fmt) ? (fmt ? 0xFF800000ull : 0xFFF0000000000000ull)
+                                : (fmt ? 0x7F800000ull : 0x7FF0000000000000ull));
+    e.flags = FL_DZ;
+    return e;
+  }
+  if (SignBitOf(x, fmt)) {                     // -inf and negative finite
+    e.bits = CanonNaN(fmt);
+    e.flags = FL_NV;
+    return e;
+  }
+  if (FpIsInfBits(x, fmt)) { e.bits = 0; return e; }
+  int ne;
+  uint64_t ns;
+  EstNormalize(fmt, x, &ne, &ns);
+  const int half = ne & 1;
+  const int idx = static_cast<int>(ns >> (fw - 6));
+  const uint64_t fo = kRsqrt7Tbl[half][idx];
+  const int out = (3 * bias - 1 - ne) / 2;
+  e.bits = (static_cast<uint64_t>(out) << fw) | (fo << (fw - 7));
+  return e;
+}
+
+// vfclass.v: the scalar fclass bit table (pinned F spec), no flags.
+uint64_t ClassExp(bool fmt, uint64_t x) {
+  const int fw = fmt ? 23 : 52;
+  const uint64_t expf = (x >> fw) & (fmt ? 0xFFull : 0x7FFull);
+  const uint64_t frac = x & (fmt ? 0x7FFFFFull : 0xFFFFFFFFFFFFFull);
+  const bool sign = SignBitOf(x, fmt);
+  if (expf == (fmt ? 0xFFull : 0x7FFull)) {
+    if (frac == 0) return sign ? 1ull : (1ull << 7);
+    return (frac & (1ull << (fw - 1))) ? (1ull << 9) : (1ull << 8);
+  }
+  if (expf == 0) {
+    if (frac == 0) return sign ? (1ull << 3) : (1ull << 4);
+    return sign ? (1ull << 2) : (1ull << 5);
+  }
+  return sign ? (1ull << 1) : (1ull << 6);
+}
+
+// Widening products fit the double significand, but add/sub may be inexact
+// when exponents differ widely, including the .w double-plus-single forms.
+// Exact integer FMA with a unit multiplier implements one add/sub rounding;
+// a same-sign zero addend preserves multiply's signed-zero rule.
+FpExp WideArithExp(int op, uint64_t a, uint64_t b, int rm) {
+  const bool multiply = op == 2;
+  const uint64_t c = multiply
+                     ? (((a ^ b) >> 63) ? UINT64_C(0x8000000000000000) : 0)
+                     : b;
+  const auto r = mosaic_fpnum::ExactFma(
+      mosaic_fpnum::FMT_D, (op == 1 || op == 4) ? 1 : 0, a,
+      multiply ? b : UINT64_C(0x3FF0000000000000), c, rm);
+  return FpExp{r.bits, r.flags};
+}
+
+// Family 12: the product of two f32 values is exact in f64, so the widening
+// FMA is one f64 rounding of an exact product plus an f64 addend: the host's
+// fused double unit is exactly the instruction's datapath. The special-value
+// order is FmaExp's (0*inf first, then NaN propagation).
+FpExp WideFmaExp(bool neg_p, bool neg_c, uint64_t a32, uint64_t b32,
+                 uint64_t c64, int rm) {
+  const FpExp a = FmtCvtExp(true, false, a32, 0);
+  const FpExp b = FmtCvtExp(true, false, b32, 0);
+  FpExp result = FmaExp(neg_p, neg_c, false, a.bits, b.bits, c64, rm);
+  result.flags |= a.flags | b.flags;
+  return result;
+}
+
+
 FpExp FpElemExp(int fam, int op, int sew_l, uint64_t vs2, uint64_t b, int rm) {
   // Zvfhmin (I-082): the two SEW=16 conversions are the only element-wise FP
   // operations defined below SEW=32, so their oracle comes from the independent
@@ -5470,7 +5954,12 @@ FpExp FpElemExp(int fam, int op, int sew_l, uint64_t vs2, uint64_t b, int rm) {
         case 0: FpToIntExp(vs2, fmt, rm, false, !fmt, &e.bits, &e.flags); return e;
         case 1: FpToIntExp(vs2, fmt, rm, true, !fmt, &e.bits, &e.flags); return e;
         case 2: return IntToFpExp(vs2, false, !fmt, fmt, rm);
-        default: return IntToFpExp(vs2, true, !fmt, fmt, rm);
+        case 3: return IntToFpExp(vs2, true, !fmt, fmt, rm);
+        // vfcvt.rtz.xu.f.v / vfcvt.rtz.x.f.v: the fixed-rounding ids. The
+        // drive's rm is irrelevant here -- the operation is RTZ whatever the
+        // packet carries, which is exactly what the sweep proves.
+        case 4: FpToIntExp(vs2, fmt, 1, false, !fmt, &e.bits, &e.flags); return e;
+        default: FpToIntExp(vs2, fmt, 1, true, !fmt, &e.bits, &e.flags); return e;
       }
     }
     case FF_WIDE: {
@@ -5480,7 +5969,10 @@ FpExp FpElemExp(int fam, int op, int sew_l, uint64_t vs2, uint64_t b, int rm) {
         case 1: FpToIntExp(vs2, true, rm, true, true, &e.bits, &e.flags); return e;
         case 2: return IntToFpExp(vs2, false, false, false, rm);
         case 3: return IntToFpExp(vs2, true, false, false, rm);
-        default: return FmtCvtExp(true, false, vs2, rm);   // vfwcvt.f.f.v
+        case 4: return FmtCvtExp(true, false, vs2, rm);   // vfwcvt.f.f.v
+        // vfwcvt.rtz.xu.f.v / vfwcvt.rtz.x.f.v: fixed RTZ to the 64-bit side.
+        case 5: FpToIntExp(vs2, true, 1, false, true, &e.bits, &e.flags); return e;
+        default: FpToIntExp(vs2, true, 1, true, true, &e.bits, &e.flags); return e;
       }
     }
     default: {  // FF_NARROW
@@ -5492,7 +5984,8 @@ FpExp FpElemExp(int fam, int op, int sew_l, uint64_t vs2, uint64_t b, int rm) {
         case 3: return IntToFpExp(vs2, true, true, true, rm);
         case 4: return FmtCvtExp(false, true, vs2, rm);    // vfncvt.f.f.w
         case 5: FpToIntExp(vs2, false, 1, false, false, &e.bits, &e.flags); return e;
-        default: FpToIntExp(vs2, false, 1, true, false, &e.bits, &e.flags); return e;
+        case 6: FpToIntExp(vs2, false, 1, true, false, &e.bits, &e.flags); return e;
+        default: return RodExp(vs2);                       // vfncvt.rod.f.f.w
       }
     }
   }
@@ -5573,6 +6066,10 @@ struct FpStim {
   int frm = 0;
   bool commit_valid = false;
   bool flush = false;
+  // cycle-scoped holds: keep the pool's element-completion barrier low, or
+  // own the shared VRF read/write slot so the engine's requests are held.
+  bool wv_ready = true;
+  bool vrf_hold = false;
 };
 
 struct FpObs {
@@ -5602,7 +6099,7 @@ class VecFp {
     d_->cfg_replay_valid = 0;
     d_->cfg_exec_valid = 0;
     d_->cfg_csr_valid = 0;
-    d_->mem_owner_i = 0;
+    d_->mem_owner_i = s.vrf_hold ? 1 : 0;
     d_->mem_rd_valid_i = 0;
     d_->mem_wr_valid_i = 0;
     d_->alu_caps_i = 0x1FFFF;
@@ -5613,7 +6110,7 @@ class VecFp {
     d_->lsu_mem_req_ready_i = 1;
     d_->lsu_mem_rsp_valid_i = 0;
 
-    d_->fp_caps_i = static_cast<uint16_t>(s.caps & 0x3FFull);
+    d_->fp_caps_i = static_cast<uint16_t>(s.caps & 0x7FFFull);
     d_->fp_exec_valid_i = s.exec_valid ? 1 : 0;
     d_->fp_family_i = static_cast<uint8_t>(s.family & 0x1F);
     d_->fp_op_i = static_cast<uint8_t>(s.op & 0xF);
@@ -5627,6 +6124,7 @@ class VecFp {
     d_->fp_frm_i = static_cast<uint8_t>(s.frm & 0x7);
     d_->fp_commit_valid_i = s.commit_valid ? 1 : 0;
     d_->fp_flush_i = s.flush ? 1 : 0;
+    d_->fp_wv_ready_i = s.wv_ready ? 1 : 0;
 
     d_->eval();
     d_->clk = 1;
@@ -5780,7 +6278,9 @@ void RunFpElemPacket(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov,
 
   FpStim s;
   s.family = fam; s.op = op; s.form = form; s.vd = vd; s.vs1 = vs1; s.vs2 = vs2;
-  s.scalar = scalar; s.mask_en = mask_en; s.rm = rm;
+  s.scalar = form == 1 && sew_l == 5
+                 ? (0xFFFFFFFF00000000ull | uint32_t(scalar)) : scalar;
+  s.mask_en = mask_en; s.rm = rm;
   std::vector<std::pair<int, uint32_t> > trace;
   FpObs o = fp->Run(s, &trace);
 
@@ -5994,10 +6494,10 @@ void PhaseFpMaskedSNaN(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
 
 // -------------------------------------------------------- phase 3: conversions
 void PhaseFpConversions(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov) {
-  // same-width conversions at both SEW widths
+  // same-width conversions at both SEW widths (ops 4/5 are the fixed-rtz ids)
   for (int sew_l = 5; sew_l <= 6; ++sew_l) {
     std::vector<uint64_t> vals = FpValues(sew_l);
-    for (int op = 0; op < 4; ++op) {
+    for (int op = 0; op < FpFamilyOps(FF_CVT); ++op) {
       for (size_t k = 0; k < vals.size(); ++k) {
         std::vector<uint64_t> va, vb;
         va.push_back(vals[k]);
@@ -6402,19 +6902,27 @@ void PhaseFpCapGate(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
     rep->Check(o.illegal, std::string("capgate: family ") + FpFamilyName(fam) +
                               " ran with its capability bit clear");
   }
-  // an unknown family id is refused
-  {
-    FpStim s;
-    s.family = 15; s.op = 0; s.vd = 8; s.vs1 = 16; s.vs2 = 24;
-    FpObs o = fp->Run(s);
-    rep->Check(o.illegal, "capgate: an unknown family id was not refused");
-  }
   // an operation outside the family's table is refused
   {
     FpStim s;
     s.family = FF_MINMAX; s.op = 5; s.vd = 8; s.vs1 = 16; s.vs2 = 24;
     FpObs o = fp->Run(s);
     rep->Check(o.illegal, "capgate: an unknown operation id was not refused");
+  }
+  // a family id at the first out-of-range boundary is refused, and the
+  // refusal touches nothing: the boundary derives from the family count, so
+  // a capability-table widening moves it instead of silently passing
+  {
+    FpConfig(cfg, 5, 0, 0, 0, 64);
+    const int rd0 = fp->Idle(FpStim()).rd_gnt;
+    FpStim s;
+    s.family = FF_COUNT; s.op = 0; s.vd = 8; s.vs1 = 16; s.vs2 = 24;
+    FpObs o = fp->Run(s);
+    rep->Check(o.illegal,
+               "capgate: the first out-of-range family id was not refused");
+    FpObs after = fp->Idle(FpStim());
+    rep->Check(after.rd_gnt == rd0,
+               "capgate: the out-of-range family id touched the VRF");
   }
   // SEW=16 is refused: the F/D datapath has no half format
   {
@@ -6431,6 +6939,67 @@ void PhaseFpCapGate(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
     s.family = FF_WIDE; s.op = 4; s.vd = 8; s.vs1 = 16; s.vs2 = 24;
     FpObs o = fp->Run(s);
     rep->Check(o.illegal, "capgate: widening at LMUL=8 was not refused");
+  }
+  // an operation id outside each new family's table is refused
+  {
+    FpConfig(cfg, 5, 0, 0, 0, 64);
+    struct NegOp { int fam; int op; const char* what; };
+    const NegOp negops[] = {
+        {FF_SQRT, 1, "sqrt op1"},       {FF_FMA, 8, "fma op8"},
+        {FF_WIDEFMA, 4, "widefma op4"}, {FF_MISC, 7, "misc op7"},
+        {FF_WIDEARITH, 5, "widearith op5"}, {FF_NARROW, 8, "narrow op8"},
+    };
+    for (const NegOp& n : negops) {
+      FpStim s;
+      s.family = n.fam; s.op = n.op; s.vd = 8; s.vs1 = 16; s.vs2 = 24;
+      FpObs o = fp->Run(s);
+      rep->Check(o.illegal, std::string("capgate: ") + n.what +
+                                " was not refused");
+    }
+  }
+  // the widening families stay inside ELEN: SEW=64 would need 2*SEW = 128
+  {
+    FpConfig(cfg, 6, 0, 0, 0, 64);
+    for (int fam : {FF_WIDEFMA, FF_WIDEARITH}) {
+      FpStim s;
+      s.family = fam; s.op = 0; s.vd = 8; s.vs1 = 16; s.vs2 = 24;
+      FpObs o = fp->Run(s);
+      rep->Check(o.illegal, "capgate: a widening family ran at SEW=64");
+    }
+  }
+  // and inside the register file: LMUL=8 doubling is refused there too
+  {
+    FpConfig(cfg, 5, 3, 0, 0, 64);
+    for (int fam : {FF_WIDEFMA, FF_WIDEARITH}) {
+      FpStim s;
+      s.family = fam; s.op = 0; s.vd = 8; s.vs1 = 16; s.vs2 = 24;
+      FpObs o = fp->Run(s);
+      rep->Check(o.illegal, "capgate: a widening family ran at LMUL=8");
+    }
+  }
+  // the MISC encoding rules: the reserved mask/vs2 fields are refused with
+  // no VRF transaction
+  {
+    FpConfig(cfg, 5, 0, 0, 0, 64);
+    const int rd0 = fp->Idle(FpStim()).rd_gnt;
+    struct NegEnc { int op; bool mask_en; int vs2; const char* what; };
+    const NegEnc negenc[] = {
+        {2, true, 0, "vfmv.v.f with vm=0"},
+        {2, false, 24, "vfmv.v.f with vs2 != v0"},
+        {3, false, 24, "vfmv.s.f with vs2 != v0"},
+        {4, true, 24, "vfmv.f.s with vm=0"},
+    };
+    for (const NegEnc& n : negenc) {
+      FpStim s;
+      s.family = FF_MISC; s.op = n.op; s.form = 1; s.vd = 8; s.vs1 = 16;
+      s.vs2 = n.vs2; s.mask_en = n.mask_en;
+      FpObs o = fp->Run(s);
+      rep->Check(o.illegal, std::string("capgate: ") + n.what +
+                                " was not refused");
+    }
+    FpObs after = fp->Idle(FpStim());
+    rep->Check(after.rd_gnt == rd0,
+               "capgate: a refused MISC encoding touched the VRF");
   }
 }
 
@@ -6474,6 +7043,1061 @@ void PhaseFpLatency(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
              "latency: the divide packet did not take longer than the add packet (" +
                  Dec(static_cast<int>(cd1 - cd0)) + " vs " +
                  Dec(static_cast<int>(ca1 - ca0)) + " cycles)");
+}
+
+// ============================================================================
+// Families 10..14 -- the actual shared-VRF/vector-FPU consumer extended to the
+// new interface (CASE=rvv.fp_flags_reduction). One packet runner drives every
+// new family through the same VRF the ALU/LSU/FP unit share, with exact
+// architectural destination bytes, per-element flag traces, source
+// preservation, the commit boundary and the vstart/mask/tail policy checked
+// against the oracles above. Op IDs and operand roles are the ones frozen in
+// local://VectorFpFullContract.txt (confirmed by the RTL owner).
+// ============================================================================
+
+// One new-family packet's full description.
+struct NewFpCell {
+  int fam = 0, op = 0, form = 0;
+  int sew_l = 5, lmul_e = 0;
+  int rm = 0, frm = 0;
+  int vta = 0, vma = 0;
+  int vstart = 0, vl = -1;            // vl < 0 => the whole destination group
+  bool mask_en = false;
+  uint64_t mbits = 0;
+  int vd = 8, vs1 = 16, vs2 = 24;
+  std::vector<uint64_t> a;            // vs2 element values (src width)
+  std::vector<uint64_t> b;            // vs1 element values, VV form
+  std::vector<uint64_t> old;          // old destination values (dst width)
+  uint64_t scalar = 0;                // the 64 bits driven on exec_scalar_i
+  bool alias_vs1 = false, alias_vs2 = false;   // exact vd overlap (FMA only)
+  bool check_src = false;
+  const char* tag = "fpnew";
+};
+
+// Per-family element widths. WIDEARITH's .w forms read vs2 at 2*SEW; the two
+// widening-accumulate/add families write 2*SEW.
+void NewFpWidths(int fam, int op, int sew_l, int lmul_e, int* s2w, int* s2l,
+                 int* s1w, int* s1l, int* dw, int* dl) {
+  *s2w = sew_l; *s2l = lmul_e;
+  *s1w = sew_l; *s1l = lmul_e;
+  *dw = sew_l; *dl = lmul_e;
+  if (fam == FF_WIDEARITH && (op == 3 || op == 4)) {
+    *s2w = sew_l + 1; *s2l = lmul_e + 1;
+  }
+  if (fam == FF_WIDEARITH || fam == FF_WIDEFMA) {
+    *dw = sew_l + 1; *dl = lmul_e + 1;
+  }
+}
+
+// One active element's expectation.
+FpExp NewFpElemExp(const NewFpCell& C, int i) {
+  const int rm_eff = (C.rm == 7) ? C.frm : C.rm;
+  const bool fmt = (C.sew_l == 5);
+  const uint64_t vs1_i =
+      C.b[static_cast<size_t>(i % static_cast<int>(C.b.size()))];
+  const uint64_t vs2_i =
+      C.a[static_cast<size_t>(i % static_cast<int>(C.a.size()))];
+  const uint64_t old_i =
+      C.old[static_cast<size_t>(i % static_cast<int>(C.old.size()))];
+  const uint64_t scalar = BoxScalar(C.sew_l, C.scalar);
+  FpExp e;
+  switch (C.fam) {
+    case FF_ELEM:
+    case FF_MINMAX:
+    case FF_SGNJ:
+      // element-wise families ride the existing oracle (used here only for
+      // the old-vd-alias cells)
+      return FpElemExp(C.fam, C.op, C.sew_l, vs2_i,
+                       (C.form == 0) ? vs1_i : scalar, rm_eff);
+    case FF_SQRT:
+      return SqrtExp(fmt, vs2_i, rm_eff);
+    case FF_FMA: {
+      const FmaForm& F = kFmaForms[C.op];
+      const uint64_t A = (C.form == 0) ? vs1_i : scalar;
+      const uint64_t B = F.c_is_vd ? vs2_i : old_i;
+      const uint64_t Cc = F.c_is_vd ? old_i : vs2_i;
+      return FmaExp(F.neg_p, F.neg_c, fmt, A, B, Cc, rm_eff);
+    }
+    case FF_WIDEFMA: {
+      const FmaForm& F = kWideFmaForms[C.op];
+      const uint64_t A = (C.form == 0) ? vs1_i : scalar;
+      return WideFmaExp(F.neg_p, F.neg_c, A, vs2_i, old_i, rm_eff);
+    }
+    case FF_WIDEARITH: {
+      const FpExp aw = C.op >= 3 ? FpExp{vs2_i, 0}
+                                : FmtCvtExp(true, false, vs2_i, 0);
+      const FpExp bw = FmtCvtExp(true, false, C.form == 0 ? vs1_i : scalar, 0);
+      FpExp r = WideArithExp(C.op, aw.bits, bw.bits, rm_eff);
+      r.flags |= aw.flags | bw.flags;
+      return r;
+    }
+    case FF_MISC:
+      if (C.op == 0) return FpExp{ClassExp(fmt, vs2_i), 0};
+      if (C.op == 2) return FpExp{scalar, 0};
+      if (C.op == 5) return Rec7Exp(fmt, vs2_i, rm_eff);
+      if (C.op == 6) return Rsqrt7Exp(fmt, vs2_i);
+      return FpExp{0, 0};
+    default:
+      e.bits = 0; e.flags = 0;               // merge/move: no computation
+      return e;
+  }
+}
+
+// Launch one new-family packet and compare every architectural effect with the
+// oracle: destination bytes (including untouched/tail/agnostic elements),
+// aggregate pending flags, the per-element trace, the active-element count,
+// and, when asked, byte-exact source preservation.
+void RunFpNewPacket(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov,
+                    const NewFpCell& C) {
+  int s2w, s2l, s1w, s1l, dw, dl;
+  NewFpWidths(C.fam, C.op, C.sew_l, C.lmul_e, &s2w, &s2l, &s1w, &s1l, &dw, &dl);
+  const int n = FpVlmax(dw, dl);
+  const int vl = (C.vl < 0) ? n : C.vl;
+  const uint64_t dmask = MaskW(1 << dw);
+  // FMA/WIDEFMA read the old destination as an operand; a declared vd alias
+  // shares its storage with a source, so both prime (and restore-check) with
+  // the old values rather than a sentinel.
+  const bool uses_old = (C.fam == FF_FMA) || (C.fam == FF_WIDEFMA) ||
+                        C.alias_vs1 || C.alias_vs2;
+  const bool computes = FpFpuTraffic(C.fam, C.op);
+  const std::string name = std::string(C.tag) + " " + FpFamilyName(C.fam) +
+                           " op" + Dec(C.op) + (C.form ? ".vf" : ".vv") +
+                           " sew" + Dec(1 << C.sew_l) + " l" + Dec(C.lmul_e) +
+                           " rm" + Dec(C.rm) + " vs" + Dec(C.vstart) +
+                           " vl" + Dec(vl) + (C.mask_en ? " m" : "") +
+                           (C.vta ? " ta" : "") + (C.vma ? " ma" : "");
+  // vstart rides the same I-052 snapshot the unit executes from, so it is
+  // written before the capture (ConfigureVecVstart), not after it.
+  ConfigureVecVstart(cfg, SewField(C.sew_l), VlmulOfExp(C.lmul_e), C.vta, C.vma,
+                     static_cast<uint64_t>(vl), C.vstart);
+
+  HostVrf vf;
+  std::vector<uint64_t> s2_prime, s1_prime;
+  // vs2, vs1 and old-vd groups at their own widths. A declared vd alias is an
+  // exact same-width overlap: one priming serves source and old destination.
+  // vfmv.v.f / vfmv.s.f reserve a nonzero vs2 field, so nothing is primed
+  // there and the drive below uses vs2 = 0.
+  const bool reserved_vs2 =
+      (C.fam == FF_MISC) && (C.op == 2 || C.op == 3);
+  for (int i = 0; i < n; ++i) {
+    const uint64_t a_i = C.a[static_cast<size_t>(i % static_cast<int>(C.a.size()))];
+    const uint64_t b_i = C.b[static_cast<size_t>(i % static_cast<int>(C.b.size()))];
+    const uint64_t o_i =
+        C.old[static_cast<size_t>(i % static_cast<int>(C.old.size()))];
+    if (!C.alias_vs2 && !reserved_vs2) {
+      vec->Prime(vf, C.vs2, i, s2w, s2l, a_i);
+      s2_prime.push_back(a_i);
+    }
+    if (C.form == 0 && !C.alias_vs1) {
+      vec->Prime(vf, C.vs1, i, s1w, s1l, b_i);
+      s1_prime.push_back(b_i);
+    }
+    const uint64_t dv = uses_old ? o_i : (0xDEADBEEFDEADBEEFull & dmask);
+    vec->Prime(vf, C.vd, i, dw, dl, dv);
+  }
+  if (C.mask_en) {
+    for (int byte = 0; byte * 8 < n; ++byte) {
+      vec->Prime(vf, 0, byte, 3, 0, (C.mbits >> (8 * byte)) & 0xFFull);
+    }
+  }
+
+  FpStim s;
+  s.family = C.fam; s.op = C.op; s.form = C.form;
+  s.vd = C.vd; s.vs1 = C.alias_vs1 ? C.vd : C.vs1;
+  s.vs2 = reserved_vs2 ? 0 : (C.alias_vs2 ? C.vd : C.vs2);
+  s.scalar = C.scalar; s.mask_en = C.mask_en; s.rm = C.rm; s.frm = C.frm;
+  std::vector<std::pair<int, uint32_t> > trace;
+  FpObs o = fp->Run(s, &trace);
+
+  rep->Check(!o.illegal, name + ": a declared family/op was refused");
+  rep->Check(!o.trap, name + ": the packet trapped");
+
+  // The per-element flag trace: only active elements may appear, each with
+  // exactly the oracle's flags for that element.
+  if (computes) {
+    int prev = -1;
+    for (size_t t = 0; t < trace.size(); ++t) {
+      const int idx = trace[t].first;
+      const bool body = idx >= C.vstart && idx < vl;
+      const bool act =
+          body && (!C.mask_en || (((C.mbits >> idx) & 1ull) != 0));
+      uint32_t ef = 0;
+      if (act) ef = NewFpElemExp(C, idx).flags;
+      rep->Check(act && trace[t].second == ef && idx > prev,
+                 name + " e" + Dec(idx) + " trace flags " +
+                     FlagStr(trace[t].second) + " expected " + FlagStr(ef));
+      prev = idx;
+    }
+  }
+
+  // Destination bytes, element by element, over the whole group. An agnostic
+  // element (masked-off body under vma=1, tail under vta=1) is legal in
+  // exactly two states -- the all-ones encoding or the retained old value --
+  // so the comparator accepts that pair and refuses every third value; the
+  // prestart range (below vstart) is always undisturbed, and vl=0 never
+  // touches the destination.
+  uint32_t exp_flags = 0;
+  int active = 0;
+  for (int i = 0; i < n; ++i) {
+    const bool body = i >= C.vstart && i < vl;
+    const bool merge = C.fam == FF_MISC && C.op == 1;
+    const bool act = body && (merge || !C.mask_en || ((C.mbits >> i) & 1ull) != 0);
+    const uint64_t prior = uses_old
+                            ? C.old[static_cast<size_t>(i % static_cast<int>(C.old.size()))]
+                            : (UINT64_C(0xDEADBEEFDEADBEEF) & dmask);
+    uint64_t want = prior;
+    bool agnostic = false;
+    if (act) {
+      if (merge) {
+        want = (((C.mbits >> i) & 1ull) != 0)
+                 ? BoxScalar(C.sew_l, C.scalar) & dmask
+                 : C.a[static_cast<size_t>(i % static_cast<int>(C.a.size()))] & dmask;
+      } else {
+        const FpExp e = NewFpElemExp(C, i);
+        want = e.bits & dmask;
+        exp_flags |= e.flags;
+      }
+      active++;
+    } else if (i >= C.vstart && vl != 0 &&
+               ((body && C.vma) || (i >= vl && C.vta))) {
+      want = dmask;
+      agnostic = true;
+    }
+    const uint64_t got = vec->Peek(C.vd, i, dw, dl);
+    rep->Check(got == want || (agnostic && got == prior),
+               name + " e" + Dec(i) + ": got " + mosaic::Hex(got, 16) +
+                   " expected " + mosaic::Hex(want, 16) +
+                   (agnostic ? " or the retained old value" : ""));
+  }
+
+  // The family's flags rule: an aggregate over active elements only. The
+  // byte, trace and pending checks above carry the inactive-element
+  // invariant behaviorally; no implementation counter is asserted.
+  rep->Check(o.pending == exp_flags,
+             name + ": pending flags " + FlagStr(o.pending) + " expected " +
+                 FlagStr(exp_flags));
+  rep->Check(o.elems == active,
+             name + ": " + Dec(o.elems) + " active elements, expected " +
+                 Dec(active));
+
+  // Source preservation: a packet may never write its sources.
+  if (C.check_src) {
+    for (size_t i = 0; i < s2_prime.size(); ++i) {
+      const uint64_t got = vec->Peek(C.vs2, i, s2w, s2l);
+      rep->Check(got == s2_prime[i],
+                 name + ": vs2 element " + Dec(static_cast<int>(i)) +
+                     " was disturbed: " + mosaic::Hex(got, 16));
+    }
+    for (size_t i = 0; i < s1_prime.size(); ++i) {
+      const uint64_t got = vec->Peek(C.vs1, i, s1w, s1l);
+      rep->Check(got == s1_prime[i],
+                 name + ": vs1 element " + Dec(static_cast<int>(i)) +
+                     " was disturbed: " + mosaic::Hex(got, 16));
+    }
+  }
+  if (cov != nullptr) {
+    const int wi = (C.sew_l == 6) ? 1 : 0;
+    if (!cov->cell[C.fam][wi][C.form]) {
+      cov->cell[C.fam][wi][C.form] = true;
+      cov->cells += 1;
+    }
+  }
+}
+
+// ------------------------------------------------- phase: square root (fam 10)
+// The exact model in fp_numeric_ref.h answers RMM, which no host mode
+// provides. Wherever the host can answer too, the model must agree with it
+// at RNE, so a model defect cannot hide behind the RMM-only path.
+// Overflow/underflow edges are skipped: the host's tininess/overflow flag
+// policy is its own and the model's is checked by its own driver.
+void CrossCheckModelRne(Reporter* rep, bool fmt, uint64_t a, uint64_t b,
+                        uint64_t c) {
+  const int fc = fmt ? mosaic_fpnum::FMT_S : mosaic_fpnum::FMT_D;
+  const mosaic_fpnum::Ref host =
+      mosaic_fpnum::HostFma(fc, 0, a, b, c, mosaic_fpnum::RM_RNE);
+  if ((host.flags & (mosaic_fpnum::F_OF | mosaic_fpnum::F_UF)) != 0) return;
+  const mosaic_fpnum::Ref ex =
+      mosaic_fpnum::ExactFma(fc, 0, a, b, c, mosaic_fpnum::RM_RNE);
+  rep->Check(host.bits == ex.bits && host.flags == ex.flags,
+             std::string("fma: the exact model disagrees with the host at "
+                         "RNE (") +
+                 mosaic::Hex(a, 16) + " " + mosaic::Hex(b, 16) + " " +
+                 mosaic::Hex(c, 16) + "): host " + mosaic::Hex(host.bits, 16) +
+                 "/" + FlagStr(host.flags) + " model " +
+                 mosaic::Hex(ex.bits, 16) + "/" + FlagStr(ex.flags));
+}
+
+void CrossCheckSqrtModelRne(Reporter* rep, bool fmt, uint64_t x) {
+  const int fc = fmt ? mosaic_fpnum::FMT_S : mosaic_fpnum::FMT_D;
+  const mosaic_fpnum::Ref host =
+      mosaic_fpnum::HostSqrt(fc, x, mosaic_fpnum::RM_RNE);
+  if ((host.flags & (mosaic_fpnum::F_OF | mosaic_fpnum::F_UF)) != 0) return;
+  const mosaic_fpnum::Ref ex =
+      mosaic_fpnum::ExactSqrt(fc, x, mosaic_fpnum::RM_RNE);
+  rep->Check(host.bits == ex.bits && host.flags == ex.flags,
+             std::string("sqrt: the exact model disagrees with the host at "
+                         "RNE (") +
+                 mosaic::Hex(x, 16) + "): host " + mosaic::Hex(host.bits, 16) +
+                 " model " + mosaic::Hex(ex.bits, 16));
+}
+
+void PhaseFpSqrt(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov) {
+  const std::vector<uint64_t> v32 = {
+      0x00000000ull, 0x80000000ull, 0x3F800000ull, 0x40800000ull,
+      0x40000000ull, 0x3FC00000ull, 0x7F7FFFFFull, 0x00000001ull,
+      0x00800000ull, 0x7F800000ull, 0x7FA00000ull, 0x7FC00000ull};
+  const std::vector<uint64_t> v64 = {
+      0x0000000000000000ull, 0x8000000000000000ull, 0x3FF0000000000000ull,
+      0x4010000000000000ull, 0x4000000000000000ull, 0x3FF8000000000000ull,
+      0x7FEFFFFFFFFFFFFFull, 0x0000000000000001ull, 0x0010000000000000ull,
+      0x7FF0000000000000ull, 0x7FF4000000000000ull, 0x7FF8000000000000ull};
+  for (int sew_l = 5; sew_l <= 6; ++sew_l) {
+    NewFpCell C;
+    C.fam = FF_SQRT; C.op = 0; C.form = 0;
+    const bool fmt = sew_l == 5;
+    C.sew_l = sew_l;
+    C.a = (sew_l == 5) ? v32 : v64;
+    C.b = {0};
+    C.old = {0};
+    C.check_src = true;
+    RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+    // every rounding mode on an inexact square root: sqrt(2) and sqrt(1.5)
+    // differ under RNE/RTZ/RDN/RUP/RMM. A tie -- the only thing that could
+    // separate RMM from RNE -- cannot occur for sqrt: an exact root of a
+    // representable square is exact and every other root is irrational, so
+    // RMM is always equal to RNE here; all five modes are still driven, and
+    // the exact model is cross-checked against the host at RNE below.
+    for (int rm = 0; rm < 5; ++rm) {
+      NewFpCell R = C;
+      R.rm = rm;
+      R.a = (sew_l == 5) ? std::vector<uint64_t>{0x40000000ull, 0x3FC00000ull,
+                                                 0x3F800000ull}
+                         : std::vector<uint64_t>{0x4000000000000000ull,
+                                                 0x3FF8000000000000ull,
+                                                 0x3FF0000000000000ull};
+      RunFpNewPacket(cfg, vec, fp, rep, cov, R);
+    }
+    for (uint64_t x : C.a) {
+      if (!IsNaNBits(x, fmt) && !FpIsZeroBits(x, fmt) && !FpIsInfBits(x, fmt) &&
+          !(SignBitOf(x, fmt))) {
+        CrossCheckSqrtModelRne(rep, fmt, x);
+      }
+    }
+    // a prestart window: elements below vstart stay untouched, the rest exact
+    NewFpCell V = C;
+    V.vstart = 2;
+    V.vl = 3;
+    RunFpNewPacket(cfg, vec, fp, rep, cov, V);
+  }
+}
+
+// ----------------------------------------------------- phase: FMA (family 11)
+// The value sets are chosen so the fused result differs from
+// round(round(a*b)+c) -- a two-rounding "FMA" fails them -- and so the NV
+// anchors appear with literal operands: 0*inf with a qNaN addend, inf*fin
+// with an opposite infinity, and a signalling NaN in each operand slot.
+void PhaseFpFma(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov) {
+  const uint64_t p1 = 0x3F800001ull;        // 1 + 2^-23
+  const uint64_t p2 = 0x3F800002ull;        // 1 + 2^-22
+  const uint64_t npr = 0xBF800003ull;       // -(the rounded product)       // -(the rounded product)
+  const uint64_t a64 = 0x3FF0000000000001ull;   // 1 + 2^-52
+  const uint64_t b64 = 0x3FF0000000000002ull;   // 1 + 2^-51
+  const uint64_t npr64 = 0xBFF0000000000003ull;
+  for (int sew_l = 5; sew_l <= 6; ++sew_l) {
+    const bool fmt = (sew_l == 5);
+    // fused-cancellation set: a = 1+ulp/2, b = 1+ulp, c = -(rounded product)
+    const std::vector<uint64_t> ca = fmt ? std::vector<uint64_t>{p1, 0x3F800000ull}
+                                         : std::vector<uint64_t>{a64, 0x3FF0000000000000ull};
+    const std::vector<uint64_t> cb = fmt ? std::vector<uint64_t>{p2, 0x40000000ull}
+                                         : std::vector<uint64_t>{b64, 0x4000000000000000ull};
+    const std::vector<uint64_t> cc = fmt ? std::vector<uint64_t>{npr, 0x40000000ull}
+                                         : std::vector<uint64_t>{npr64, 0x4000000000000000ull};
+    // a .vf scalar is a register value: properly boxed at SEW=32
+    const uint64_t scalar = fmt ? (0xFFFFFFFF00000000ull | p1) : a64;
+    const uint64_t scalar2 = fmt ? (0xFFFFFFFF00000000ull | p2) : b64;
+    for (int op = 0; op < 8; ++op) {
+      for (int form = 0; form <= 1; ++form) {
+        NewFpCell C;
+        C.fam = FF_FMA; C.op = op; C.form = form;
+        C.sew_l = sew_l;
+        C.a = ca; C.b = cb; C.old = cc;
+        C.scalar = scalar;
+        C.check_src = (form == 0);
+        RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+      }
+    }
+    // the four sign variants on the zero/inf/NaN anchors
+    const std::vector<uint64_t> na = fmt ? std::vector<uint64_t>{0x00000000ull,
+                                                                 0x7F800000ull,
+                                                                 0x7FA00000ull}
+                                         : std::vector<uint64_t>{0x0000000000000000ull,
+                                                                 0x7FF0000000000000ull,
+                                                                 0x7FF4000000000000ull};
+    const std::vector<uint64_t> nb = fmt ? std::vector<uint64_t>{0x7F800000ull,
+                                                                 0x3F800000ull,
+                                                                 0xFF800000ull}
+                                         : std::vector<uint64_t>{0x7FF0000000000000ull,
+                                                                 0x3FF0000000000000ull,
+                                                                 0xFFF0000000000000ull};
+    const std::vector<uint64_t> nc = fmt ? std::vector<uint64_t>{0x7FC00000ull,
+                                                                 0xFF800000ull,
+                                                                 0xBF800000ull}
+                                         : std::vector<uint64_t>{0x7FF8000000000000ull,
+                                                                 0xFFF0000000000000ull,
+                                                                 0xBFF0000000000000ull};
+    for (int op = 0; op < 8; ++op) {
+      NewFpCell C;
+      C.fam = FF_FMA; C.op = op; C.form = 0;
+      C.sew_l = sew_l;
+      C.a = na; C.b = nb; C.old = nc;
+      RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+    }
+    // all five rounding modes on the cancellation vectors, add and acc forms
+    for (int rm = 0; rm < 5; ++rm) {
+      for (int op : {0, 4}) {
+        NewFpCell C;
+        C.fam = FF_FMA; C.op = op; C.form = 0;
+        C.sew_l = sew_l; C.rm = rm;
+        C.a = ca; C.b = cb; C.old = cc;
+        RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+      }
+      // an exact midpoint: the infinitely precise sum lies halfway between
+      // two representable values, so RMM (away) must differ from RNE (to
+      // even) -- a five-mode sweep without such a vector cannot tell RMM
+      // from RNE. f32: 1.5 + 2^-24; f64: 1 + 2^-30 + 2^-53.
+      const std::vector<uint64_t> ma = fmt ? std::vector<uint64_t>{p1}
+                                           : std::vector<uint64_t>{0x3FF2000000000000ull};
+      const std::vector<uint64_t> mb = fmt ? std::vector<uint64_t>{0x3F000000ull}  // 0.5
+                                           : std::vector<uint64_t>{0x3E10000000000000ull};
+      const std::vector<uint64_t> mc = fmt ? std::vector<uint64_t>{0x3F800000ull}  // 1
+                                           : std::vector<uint64_t>{0x3FF0000000000000ull};
+      for (int op : {0, 4}) {
+        NewFpCell T;
+        T.fam = FF_FMA; T.op = op; T.form = 0;
+        T.sew_l = sew_l; T.rm = rm;
+        T.a = ma; T.b = mb; T.old = mc;
+        T.tag = "fmatie";
+        RunFpNewPacket(cfg, vec, fp, rep, cov, T);
+      }
+      CrossCheckModelRne(rep, fmt, ma[0], mb[0], mc[0]);
+    }
+    // a masked, vma-agnostic cell and an LMUL=2 group
+    NewFpCell M;
+    M.fam = FF_FMA; M.op = 0; M.form = 0;
+    M.sew_l = sew_l; M.mask_en = true; M.mbits = 0x0Bull; M.vma = 1; M.vl = 3;
+    M.a = ca; M.b = cb; M.old = cc;
+    RunFpNewPacket(cfg, vec, fp, rep, cov, M);
+    NewFpCell L;
+    L.fam = FF_FMA; L.op = 2; L.form = 1;
+    L.sew_l = sew_l; L.lmul_e = 1;
+    L.a = ca; L.b = cb; L.old = cc;
+    L.scalar = scalar2;
+    RunFpNewPacket(cfg, vec, fp, rep, cov, L);
+  }
+}
+
+// --------------------------------------------- phase: widening FMA (family 12)
+void PhaseFpWideFma(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov) {
+  const std::vector<uint64_t> a = {
+      0x3F800000ull, 0x3F800001ull, 0x00000000ull, 0x7F7FFFFFull,
+      0x7F800000ull, 0x7FA00000ull, 0x80000000ull, 0x007FFFFFull};
+  const std::vector<uint64_t> b = {
+      0x40000000ull, 0x3F800000ull, 0xBF800000ull, 0x3F800000ull,
+      0x3F800000ull, 0x3F800000ull, 0x00000000ull, 0x3F800000ull};
+  const std::vector<uint64_t> c = {
+      0x4024000000000000ull,   // 10: exact accumulate
+      0xC000000000000000ull,   // -2: exact cancellation with 2*(1+2^-23)
+      0x3FF0000000000001ull,   // 1 + 2^-53: inexact sum -> NX
+      0x7FEFFFFFFFFFFFFFull,   // max f64 + big product: overflow -> inf
+      0x7FF8000000000000ull,   // qNaN addend
+      0x7FF0000000000000ull,   // +inf addend
+      0x8000000000000000ull,   // -0 addend
+      0xBFF8000000000000ull};  // -1.5
+  for (int op = 0; op < 4; ++op) {
+    for (int form = 0; form <= 1; ++form) {
+      NewFpCell C;
+      C.fam = FF_WIDEFMA; C.op = op; C.form = form;
+      C.sew_l = 5;
+      C.a = a; C.b = b; C.old = c;
+      C.scalar = 0xFFFFFFFF3F800001ull;   // boxed 1+2^-23
+      C.check_src = (form == 0);
+      RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+    }
+  }
+  // masked and LMUL=2 cells
+  NewFpCell M;
+  M.fam = FF_WIDEFMA; M.op = 2; M.form = 0;
+  M.sew_l = 5; M.mask_en = true; M.mbits = 0x09ull; M.vma = 1;
+  M.a = a; M.b = b; M.old = c;
+  RunFpNewPacket(cfg, vec, fp, rep, cov, M);
+  NewFpCell L;
+  L.fam = FF_WIDEFMA; L.op = 3; L.form = 0;
+  L.sew_l = 5; L.lmul_e = 1;
+  L.a = a; L.b = b; L.old = c;
+  RunFpNewPacket(cfg, vec, fp, rep, cov, L);
+  // all five rounding modes over an exact f64 midpoint: (1+2^-23)*2^-30 is
+  // the exact product 2^-30 + 2^-53, so 1 + that sits halfway between
+  // 1+2^-30 and 1+2^-30+2^-52 -- RMM (away) must differ from RNE (to even).
+  for (int rm = 0; rm < 5; ++rm) {
+    NewFpCell T;
+    T.fam = FF_WIDEFMA; T.op = 0; T.form = 0;
+    T.sew_l = 5; T.rm = rm;
+    T.a = {0x3F800001ull};               // 1 + 2^-23
+    T.b = {0x2F800000ull};               // 2^-30
+    T.old = {0x3FF0000000000000ull};     // 1
+    T.tag = "wftie";
+    RunFpNewPacket(cfg, vec, fp, rep, cov, T);
+    CrossCheckModelRne(rep, false,
+                       F64Bits(static_cast<double>(F32From(0x3F800001u))),
+                       F64Bits(static_cast<double>(F32From(0x2F800000u))),
+                       0x3FF0000000000000ull);
+  }
+}
+
+// ------------------------------------------- phase: widening arithmetic (fam 14)
+void PhaseFpWideArith(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov) {
+  const std::vector<uint64_t> s = {
+      0x3F800000ull, 0xBF800000ull, 0x7F7FFFFFull, 0xFF7FFFFFull,
+      0x00000000ull, 0x80000000ull, 0x00000001ull, 0x807FFFFFull,
+      0x7F800000ull, 0xFF800000ull, 0x7FC00000ull, 0x7FA00000ull};
+  const std::vector<uint64_t> w = {
+      0x4024000000000000ull,   // 10.5
+      0xC086340000000000ull,   // -730
+      0x7FEFFFFFFFFFFFFFull,   // max f64
+      0x0010000000000000ull,   // min normal f64
+      0x7FF0000000000000ull,   // +inf
+      0x7FF8000000000000ull,   // qNaN
+      0x7FF4000000000000ull,   // sNaN
+      0x8000000000000000ull};  // -0
+  for (int op = 0; op < 5; ++op) {
+    for (int form = 0; form <= 1; ++form) {
+      NewFpCell C;
+      C.fam = FF_WIDEARITH; C.op = op; C.form = form;
+      C.sew_l = 5;
+      C.a = (op >= 3) ? w : s;
+      C.b = s;
+      C.old = {0};
+      C.scalar = 0xFFFFFFFFFF800000ull;   // boxed -inf
+      C.check_src = (form == 0);
+      RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+    }
+  }
+  NewFpCell M;
+  M.fam = FF_WIDEARITH; M.op = 4; M.form = 0;
+  M.sew_l = 5; M.mask_en = true; M.mbits = 0x06ull; M.vma = 1;
+  M.a = w; M.b = s; M.old = {0};
+  RunFpNewPacket(cfg, vec, fp, rep, cov, M);
+  NewFpCell L;
+  L.fam = FF_WIDEARITH; L.op = 0; L.form = 0;
+  L.sew_l = 5; L.lmul_e = 1;
+  L.a = s; L.b = s; L.old = {0};
+  RunFpNewPacket(cfg, vec, fp, rep, cov, L);
+}
+
+// ------------------------------------------------------ phase: misc (family 13)
+void PhaseFpMisc(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov) {
+  // vfclass: every class of the pinned F table, both formats, no flags
+  for (int sew_l = 5; sew_l <= 6; ++sew_l) {
+    const bool fmt = (sew_l == 5);
+    std::vector<uint64_t> cv = {
+        fmt ? 0xFF800000ull : 0xFFF0000000000000ull,   // -inf
+        fmt ? 0xC0400000ull : 0xC008000000000000ull,   // -normal
+        fmt ? 0x807FFFFFull : 0x800FFFFFFFFFFFFFull,   // -subnormal
+        fmt ? 0x80000000ull : 0x8000000000000000ull,   // -0
+        fmt ? 0x00000000ull : 0x0000000000000000ull,   // +0
+        fmt ? 0x00000001ull : 0x0000000000000001ull,   // +subnormal
+        fmt ? 0x3F800000ull : 0x3FF0000000000000ull,   // +normal
+        fmt ? 0x7F800000ull : 0x7FF0000000000000ull,   // +inf
+        fmt ? 0x7FA00000ull : 0x7FF4000000000000ull,   // sNaN
+        fmt ? 0x7FC00000ull : 0x7FF8000000000000ull};  // qNaN
+    NewFpCell C;
+    C.fam = FF_MISC; C.op = 0; C.form = 0;
+    C.sew_l = sew_l;
+    C.a = cv; C.b = {0}; C.old = {0};
+    C.check_src = true;
+    RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+  }
+
+  // vfmerge.vfm: the mask selects between scalar and vs2 over ALL body
+  // elements -- a masked-off body element copies vs2 even with vma=1 -- and
+  // the tail follows vta. vstart shifts the body.
+  for (int sew_l = 5; sew_l <= 6; ++sew_l) {
+    NewFpCell C;
+    C.fam = FF_MISC; C.op = 1; C.form = 1;
+    C.sew_l = sew_l;
+    C.a = {0x40490FDBull, 0x42F6E979ull, 0xC0F00000ull, 0x3FC00000ull};
+    C.b = {0};
+    C.old = {0};
+    C.scalar = (sew_l == 5) ? 0xFFFFFFFF3F800000ull
+                            : 0xFFFFFFFFFFFFFFFFull;  // boxed 1.0 / -1.0... raw
+    C.mask_en = true; C.mbits = 0x5ull; C.vma = 1; C.vta = 1;
+    C.vstart = 1; C.vl = 3;
+    C.check_src = true;
+    if (sew_l == 6) {
+      C.scalar = 0xBFF8000000000000ull;               // -1.5 double, unboxed
+      C.vl = 2;                                       // VLMAX at SEW=64
+    }
+    RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+    // vta=0 tail: untouched sentinels above vl
+    NewFpCell T = C;
+    T.vta = 0; T.vl = 2;
+    RunFpNewPacket(cfg, vec, fp, rep, cov, T);
+    // the encoding rule: vfmerge without a mask is the vfmv.v.f encoding
+    {
+      FpConfig(cfg, sew_l, 0, 0, 0, 64);
+      FpStim s;
+      s.family = FF_MISC; s.op = 1; s.form = 1; s.vd = 8; s.vs1 = 16; s.vs2 = 24;
+      s.mask_en = false;
+      FpObs o = fp->Run(s);
+      rep->Check(o.illegal, "misc: vfmerge.vfm without vm=0 was not refused");
+    }
+  }
+
+  // vfmv.v.f: splat of the (boxed) scalar; vma=1 writes masked-off elements
+  // all-ones; vta=1 writes the tail all-ones; a bad box reads the canonical
+  // NaN.
+  for (int sew_l = 5; sew_l <= 6; ++sew_l) {
+    NewFpCell C;
+    C.fam = FF_MISC; C.op = 2; C.form = 1;
+    C.sew_l = sew_l;
+    C.a = {0x41200000ull};
+    C.b = {0};
+    C.old = {0};
+    C.scalar = (sew_l == 5) ? 0xFFFFFFFF4A000000ull : 0x4059000000000000ull;
+    C.vma = 1; C.vta = 1;
+    RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+    NewFpCell B = C;
+    B.scalar = (sew_l == 5) ? 0x000000004A000000ull
+                            : 0x0000000000000000ull;   // bad box at SEW=32
+    RunFpNewPacket(cfg, vec, fp, rep, cov, B);
+    // the encoding rule: the splat must not carry a mask
+    {
+      FpConfig(cfg, sew_l, 0, 0, 0, 64);
+      FpStim s;
+      s.family = FF_MISC; s.op = 2; s.form = 1; s.vd = 8; s.vs1 = 16; s.vs2 = 24;
+      s.mask_en = true;
+      FpObs o = fp->Run(s);
+      rep->Check(o.illegal, "misc: vfmv.v.f with vm=0 was not refused");
+    }
+  }
+
+  // vfmv.s.f: writes element 0 (the boxed scalar), leaves the REST of the
+  // group to the tail policy, ignores the mask, and does nothing when
+  // vstart >= vl. The vs2 field is reserved and must be 0.
+  {
+    const int vd = 8;
+    const uint64_t sentinel = 0xDEADBEEFull;
+    struct MoveCase { int vta; int vl; int vstart; uint64_t scalar; const char* what; };
+    const MoveCase mcs[] = {
+        {0, 4, 0, 0xFFFFFFFF3F800000ull, "boxed one, vta=0"},
+        {1, 4, 0, 0xFFFFFFFF3F800000ull, "boxed one, vta=1"},
+        {1, 2, 0, 0x000000004A000000ull, "bad box, vta=1"},
+        {0, 4, 4, 0xFFFFFFFF3F800000ull, "vstart >= vl: no operation"},
+    };
+    for (const MoveCase& mc : mcs) {
+      ConfigureVecVstart(cfg, SewField(5), 0, mc.vta, 0,
+                         static_cast<uint64_t>(mc.vl),
+                         static_cast<uint64_t>(mc.vstart));
+      HostVrf vf;
+      for (int i = 0; i < 4; ++i) vec->Prime(vf, vd, i, 5, 0, sentinel);
+      FpStim s;
+      s.family = FF_MISC; s.op = 3; s.form = 1; s.vd = vd; s.vs1 = 16; s.vs2 = 0;
+      s.scalar = mc.scalar;
+      FpObs o = fp->Run(s);
+      rep->Check(!o.illegal,
+                 std::string("misc vfmv.s.f ") + mc.what + ": refused");
+      const uint64_t want0 =
+          (mc.vstart >= mc.vl)
+              ? sentinel
+              : (((mc.scalar >> 32) == 0xFFFFFFFFull) ? (mc.scalar & 0xFFFFFFFFull)
+                                                      : 0x7FC00000ull);
+      for (int i = 0; i < 4; ++i) {
+        const bool tail = (i != 0) && (mc.vta && mc.vstart < mc.vl);
+        const uint64_t got = vec->Peek(vd, i, 5, 0);
+        // The tail policy is agnostic: the all-ones encoding and the retained
+        // old element are both legal, so the comparator accepts exactly that
+        // pair (the body element 0 itself is always the move's value).
+        const uint64_t want = (i == 0) ? want0 : (tail ? 0xFFFFFFFFull
+                                                       : sentinel);
+        rep->Check(got == want || (tail && got == sentinel),
+                   std::string("misc vfmv.s.f ") + mc.what + " e" + Dec(i) +
+                       ": got " + mosaic::Hex(got, 16) + " expected " +
+                       mosaic::Hex(want, 16) + " or the retained old value");
+      }
+      rep->Check(o.pending == 0, std::string("misc vfmv.s.f ") + mc.what +
+                                     ": a move raised flags");
+    }
+    // SEW=64: the full register is the operand, no box concept
+    FpConfig(cfg, 6, 0, 1, 0, 4);
+    {
+      HostVrf vf;
+      for (int i = 0; i < 4; ++i) vec->Prime(vf, vd, i, 6, 0, 0x1122334455667788ull);
+      FpStim s;
+      s.family = FF_MISC; s.op = 3; s.form = 1; s.vd = vd; s.vs1 = 16; s.vs2 = 0;
+      s.scalar = 0x000123456789ABCFull;   // upper bits not all ones: still used
+      (void)fp->Run(s);
+      const uint64_t got = vec->Peek(vd, 0, 6, 0);
+      rep->Check(got == 0x000123456789ABCFull,
+                 std::string("misc vfmv.s.f sew64: got ") + mosaic::Hex(got, 16));
+    }
+    // reserved encodings: a mask on a vm=0 move, a nonzero vs2 on vfmv.*
+    struct NegCell { int op; bool mask_en; int vs2; const char* what; };
+    const NegCell negs[] = {
+        {3, true, 0, "vfmv.s.f with vm=0"},
+        {3, false, 24, "vfmv.s.f with vs2 != v0"},
+        {4, true, 0, "vfmv.f.s with vm=0"},
+    };
+    FpConfig(cfg, 5, 0, 0, 0, 64);
+    for (const NegCell& nc : negs) {
+      FpStim s;
+      s.family = FF_MISC; s.op = nc.op; s.form = 1; s.vd = 8; s.vs1 = 16;
+      s.vs2 = nc.vs2; s.mask_en = nc.mask_en;
+      FpObs o = fp->Run(s);
+      rep->Check(o.illegal, std::string("misc: ") + nc.what + " was not refused");
+    }
+  }
+
+  // vfmv.f.s: reads vs2 element 0 raw, boxes it, publishes on acc; no VRF
+  // transaction; performs even with vstart >= vl.
+  {
+    ConfigureVecVstart(cfg, SewField(5), 0, 0, 0, 0, 8);   // vstart >= vl(=0)
+    HostVrf vf;
+    vec->Prime(vf, 24, 0, 5, 0, 0x7FA00000ull);  // sNaN payload, raw
+    vec->Prime(vf, 24, 1, 5, 0, 0x40490FDBull);
+    FpObs base = fp->Idle(FpStim());             // counter baseline, post-prime
+    FpStim s;
+    s.family = FF_MISC; s.op = 4; s.form = 1; s.vd = 8; s.vs1 = 16; s.vs2 = 24;
+    FpObs o = fp->Run(s);
+    rep->Check(!o.illegal, "misc vfmv.f.s: refused");
+    rep->Check(o.acc == 0xFFFFFFFF7FA00000ull,
+               "misc vfmv.f.s: acc " + mosaic::Hex(o.acc, 16) +
+                   " expected the boxed raw payload");
+    FpObs after = fp->Idle(FpStim());
+    rep->Check(after.wr_gnt == base.wr_gnt,
+               "misc vfmv.f.s: the move wrote the VRF");
+    rep->Check(after.rd_gnt > base.rd_gnt,
+               "misc vfmv.f.s: the move never read vs2 through the shared VRF");
+    // SEW=64: raw 64-bit publish
+    ConfigureVecVstart(cfg, SewField(6), 0, 0, 0, 0, 0);
+    vec->Prime(vf, 24, 0, 6, 0, 0x7FF4000000000001ull);
+    FpObs o6 = fp->Run(s);
+    rep->Check(o6.acc == 0x7FF4000000000001ull,
+               "misc vfmv.f.s sew64: acc " + mosaic::Hex(o6.acc, 16));
+    ConfigureVecVstart(cfg, SewField(5), 0, 0, 0, 64, 0);
+  }
+
+  // vfrec7 / vfrsqrt7: every table row at one normal exponent, subnormal
+  // sweeps for each normalisation shift, the exception anchors, the overflow
+  // rounding split, and the pinned spec's worked examples as oracle
+  // self-checks (three of the four printed examples reconcile bit-exactly;
+  // the fourth's printed hex disagrees with the pinned table while its
+  // printed decimal agrees with it, so it is not used as an anchor).
+  {
+    // oracle self-checks from the pinned spec text
+    rep->Check(Rsqrt7Exp(true, 0x00718abcull).bits == 0x5f080000ull,
+               "misc: the rsqrt7 oracle disagrees with the pinned spec example");
+    rep->Check(Rsqrt7Exp(true, 0x7f765432ull).bits == 0x1f820000ull,
+               "misc: the rsqrt7 oracle disagrees with the pinned spec example");
+    rep->Check(Rec7Exp(true, 0x7f765432ull, 0).bits == 0x00214000ull,
+               "misc: the rec7 oracle disagrees with the pinned spec example");
+
+    for (int sew_l = 5; sew_l <= 6; ++sew_l) {
+      const bool fmt = (sew_l == 5);
+      const int fw = fmt ? 23 : 52;
+      // (a) all 128 rec7 rows at one normal exponent, all 64 rsqrt7 rows at
+      // BOTH exponent parities, plus a subnormal probe.
+      std::vector<uint64_t> sweep;
+      const int rec_e = fmt ? 0x7E : 0x3FE;      // a high normal exponent
+      for (int idx = 0; idx < 128; ++idx) {
+        sweep.push_back((static_cast<uint64_t>(rec_e) << fw) |
+                        (static_cast<uint64_t>(idx) << (fw - 7)));
+      }
+      const int rs_base = fmt ? 63 : 1022;       // parity selects the half
+      for (int half = 0; half < 2; ++half) {
+        for (int idx = 0; idx < 64; ++idx) {
+          sweep.push_back((static_cast<uint64_t>(rs_base + half) << fw) |
+                          (static_cast<uint64_t>(idx) << (fw - 6)));
+        }
+      }
+      sweep.push_back(0x00718abcull);            // the spec's subnormal probe
+      // the rec7 subnormal-output branch: normalized output exponent -1 and 0
+      sweep.push_back(fmt ? 0x7F7FFFFFull : 0x7FEFFFFFFFFFFFFFull);  // out -1
+      sweep.push_back(fmt ? 0x7E800000ull : 0x7FD0000000000000ull);  // out  0
+      std::vector<uint64_t> zeros(1, 0);
+      NewFpCell R;
+      R.fam = FF_MISC; R.op = 5; R.form = 0;
+      R.sew_l = sew_l; R.lmul_e = 1;             // batch eight per packet
+      R.a = sweep; R.b = zeros; R.old = zeros;
+      RunFpNewPacket(cfg, vec, fp, rep, cov, R);
+      NewFpCell Q = R;
+      Q.op = 6;
+      RunFpNewPacket(cfg, vec, fp, rep, cov, Q);
+
+      // (b) the exception anchors: +-0 -> DZ, negative -> NV, sNaN -> NV,
+      // qNaN -> canonical NaN, +-inf
+      const std::vector<uint64_t> anchors = fmt
+          ? std::vector<uint64_t>{0x80000000ull, 0x00000000ull, 0xBF800000ull,
+                                  0xFF800000ull, 0x7FA00000ull, 0xFFC00000ull,
+                                  0x7FC00000ull, 0x7F800000ull}
+          : std::vector<uint64_t>{0x8000000000000000ull, 0x0000000000000000ull,
+                                  0xBFF0000000000000ull, 0xFFF0000000000000ull,
+                                  0x7FF4000000000000ull, 0xFFF8000000000000ull,
+                                  0x7FF8000000000000ull, 0x7FF0000000000000ull};
+      NewFpCell A = R;
+      A.a = anchors;
+      RunFpNewPacket(cfg, vec, fp, rep, cov, A);
+      NewFpCell A6 = A; A6.op = 6;
+      RunFpNewPacket(cfg, vec, fp, rep, cov, A6);
+
+      // (c) the rec7 overflow split: tiny subnormals overflow, and the
+      // dynamic rounding mode picks the delivered value. The instruction has
+      // no rm field, so the drive is rm=7 (dynamic) with frm varying.
+      for (int frm = 0; frm < 5; ++frm) {
+        NewFpCell F = R;
+        F.rm = 7; F.frm = frm;
+        F.a = fmt ? std::vector<uint64_t>{0x00000001ull, 0x00100000ull,
+                                          0x00200000ull, 0x3F800000ull}
+                  : std::vector<uint64_t>{0x0000000000000001ull,
+                                          0x0008000000000000ull,
+                                          0x0010000000000000ull,
+                                          0x3FF0000000000000ull};
+        RunFpNewPacket(cfg, vec, fp, rep, cov, F);
+      }
+    }
+  }
+}
+
+// ----------------------------------------------- phase: the scalar NaN-box rule
+// Every scalar consumer: with FLEN > SEW a scalar whose upper bits are not
+// all ones reads as the canonical NaN; at SEW=64 the full register is used.
+void PhaseFpScalarBox(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
+  struct BoxCase { int fam; int op; const char* what; };
+  const BoxCase cases[] = {
+      {FF_ELEM, 0, "vfadd.vf"},       {FF_MINMAX, 0, "vfmin.vf"},
+      {FF_SGNJ, 0, "vfsgnj.vf"},      {FF_FMA, 0, "vfmacc.vf"},
+      {FF_WIDEFMA, 0, "vfwmacc.vf"},
+      {FF_WIDEARITH, 0, "vfwadd.vf"}, {FF_MISC, 1, "vfmerge.vfm"},
+  };
+  const uint64_t one = 0x3F800000ull;
+  const uint64_t two = 0x40000000ull;
+  for (const BoxCase& bc : cases) {
+    // a badly boxed scalar must behave exactly like the canonical NaN
+    NewFpCell bad;
+    bad.fam = bc.fam; bad.op = bc.op; bad.form = 1;
+    bad.sew_l = 5;
+    bad.a = {two};
+    bad.b = {two};
+    bad.old = {one};
+    bad.scalar = 0x00000000ull | one;          // upper 32 not all ones
+    bad.mask_en = (bc.fam == FF_MISC && bc.op == 1);
+    bad.mbits = 0xF;
+    bad.tag = "box";
+    NewFpCell ref = bad;
+    ref.scalar = 0xFFFFFFFF7FC00000ull;        // a properly boxed canonical NaN
+    ref.tag = "boxref";
+    RunFpNewPacket(cfg, vec, fp, rep, nullptr, bad);
+    RunFpNewPacket(cfg, vec, fp, rep, nullptr, ref);
+  }
+  // SEW=64: no box check -- garbage upper bits are meaningless because the
+  // whole 64-bit register is the operand, so a "0x0000..." scalar is a
+  // perfectly good small number, not a NaN.
+  NewFpCell W;
+  W.fam = FF_ELEM; W.op = 0; W.form = 1;
+  W.sew_l = 6;
+  W.a = {0x3FF0000000000000ull};
+  W.b = {0x3FF0000000000000ull};
+  W.old = {0};
+  W.scalar = 0x0000000000000001ull;            // min subnormal, upper bits zero
+  W.tag = "box64";
+  RunFpNewPacket(cfg, vec, fp, rep, nullptr, W);
+}
+
+// --------------------------------------------------- phase: exact old-vd alias
+// vd overlapping a source group exactly is legal and must be exact, for the
+// accumulator forms (vd is both addend and destination) and for the
+// multiplicand-overwrite forms alike.
+void PhaseFpOldVdAlias(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
+  for (int op = 0; op < 8; ++op) {
+    for (int alias = 0; alias < 2; ++alias) {
+      NewFpCell C;
+      C.fam = FF_FMA; C.op = op; C.form = 0;
+      C.sew_l = 5;
+      C.a = {0x3F800001ull, 0x40000000ull, 0xBF800000ull, 0x3FC00000ull};
+      C.b = {0x3F800002ull, 0xBF800003ull, 0x40400000ull, 0x3F800000ull};
+      // when vd aliases vs1, the a-values ARE the old values
+      C.old = alias ? C.a : C.b;
+      C.alias_vs1 = (alias == 0);
+      C.alias_vs2 = (alias == 1);
+      C.tag = "alias";
+      RunFpNewPacket(cfg, vec, fp, rep, nullptr, C);
+    }
+  }
+  // element-wise alias: vfsub writes vd while reading vs2 == vd
+  NewFpCell E;
+  E.fam = FF_ELEM; E.op = 1; E.form = 0;
+  E.sew_l = 5;
+  E.a = {0x3F800000ull, 0x40000000ull};
+  E.b = {0x3FC00000ull, 0xBF800000ull};
+  E.old = E.a;
+  E.alias_vs2 = true;
+  E.tag = "alias";
+  RunFpNewPacket(cfg, vec, fp, rep, nullptr, E);
+}
+
+// ------------------------------------------- phase: vl=0 changes no destination
+// A packet with vl=0 performs no element operation: the whole group is outside
+// the body, and the vl=0 rule is "no destination change", not an agnostic
+// tail fill -- under vta=1 as well. The comparator's vl!=0 guard already
+// expects the primed values to survive byte for byte.
+void PhaseFpZeroVl(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
+  struct ZeroVl { int fam; int op; int form; const char* what; };
+  const ZeroVl cells[] = {
+      {FF_FMA, 0, 0, "vfmacc"},         {FF_SQRT, 0, 0, "vfsqrt"},
+      {FF_WIDEARITH, 0, 0, "vfwadd"},   {FF_WIDEFMA, 2, 1, "vfwmsac"},
+      {FF_MISC, 2, 1, "vfmv.v.f"},      {FF_MISC, 1, 1, "vfmerge.vfm"},
+      {FF_MISC, 5, 0, "vfrec7"},
+  };
+  for (const ZeroVl& z : cells) {
+    NewFpCell C;
+    C.fam = z.fam; C.op = z.op; C.form = z.form;
+    C.sew_l = 5;
+    C.vta = 1; C.vma = 1;
+    C.vl = 0;
+    C.mask_en = (z.fam == FF_MISC && z.op == 1);
+    C.mbits = 0xF;
+    C.scalar = 0xFFFFFFFF3F800000ull;
+    C.a = {0x7FA00000ull, 0x7F800000ull};      // signalling NaN and +inf:
+    C.b = {0x3F800000ull};
+    C.old = {0x7FC00000ull};                   // any execution would raise flags
+    C.tag = "vl0";
+    RunFpNewPacket(cfg, vec, fp, rep, nullptr, C);
+  }
+}
+
+// ------------------------------- phase: held requests/completions and relaunch
+// One FMA macro (vd == vs2, so the accumulator forms read their own
+// destination) is driven through a held VRF slot, a held element completion,
+// and a mid-flight flush; the flushed prefix's flags must be discarded, the
+// walk must finish, and a relaunch of the identical packet must deliver the
+// full result and the full flag set as a fresh generation.
+void PhaseFpHoldFlushRelaunch(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
+  const int vd = 8, vs1 = 16, vl = 4;
+  const uint32_t arch0 = fp->Idle(FpStim()).arch;   // flags already committed
+  // per-element flags: e0 NV (sNaN in the overwritten addend), e1 NX (tie
+  // rounding), e2 OF (overflowing accumulate), e3 exact -- distinct enough
+  // that a discarded prefix is observable in the aggregate.
+  FpConfig(cfg, 5, 0, 0, 0, static_cast<uint64_t>(vl));
+  HostVrf vf;
+  const std::vector<uint64_t> bv = {0x3F800000ull, 0x3F800001ull,
+                                    0x3F800000ull, 0x3F800001ull};
+  const std::vector<uint64_t> ov = {0x7FA00000ull, 0x3FC00000ull,
+                                    0x7F7FFFFFull, 0x3F800002ull};
+  for (int i = 0; i < vl; ++i) {
+    vec->Prime(vf, vs1, i, 5, 0, bv[static_cast<size_t>(i)]);
+    // vd == vs2: one priming is both the old accumulator and vs2
+    vec->Prime(vf, vd, i, 5, 0, ov[static_cast<size_t>(i)]);
+  }
+  FpStim launch;
+  launch.exec_valid = true;
+  launch.family = FF_FMA; launch.op = 0; launch.form = 0;
+  launch.vd = vd; launch.vs1 = vs1; launch.vs2 = vd;
+  FpObs o = fp->Cycle(launch);
+
+  // (a) hold the shared VRF slot while element 0's reads are pending
+  int guard = 0;
+  while (o.busy && guard < 5) {
+    FpStim hold;
+    hold.vrf_hold = true;
+    ++guard;
+    FpObs h = fp->Cycle(hold);
+    rep->Check(h.busy, "hold: the packet died while the VRF slot was held");
+    o = h;
+  }
+
+  // (b) hold the element-completion barrier until element 0 has been written
+  // (the engine parks at its completion), then flush the macro while the
+  // completion is held. Element 0's NV is already accumulated, so the flush
+  // must discard exactly that NV.
+  guard = 0;
+  while (o.busy && o.writes < 1 && ++guard < 200) {
+    FpStim hold;
+    hold.wv_ready = false;
+    o = fp->Cycle(hold);
+  }
+  rep->Check(o.busy && o.writes >= 1,
+             "hold: element 0 never reached its held completion");
+  FpStim fl;
+  fl.wv_ready = false;
+  fl.flush = true;
+  o = fp->Cycle(fl);
+  for (int k = 0; k < 3; ++k) {
+    FpStim hold;
+    hold.wv_ready = false;
+    FpObs h = fp->Cycle(hold);
+    rep->Check(h.busy, "hold: the packet finished while completions were held");
+    rep->Check(h.writes == o.writes,
+               "hold: a duplicate write slipped through the held completion");
+    o = h;
+  }
+  while (o.busy && ++guard < 2000) o = fp->Cycle(FpStim());
+  rep->Check(!o.busy, "hold: the packet never completed");
+  // element 0's NV was flushed; elements 1..3 contribute NX, OF|NX, nothing
+  rep->Check(o.pending == (FL_NX | FL_OF),
+             "flush: pending flags " + FlagStr(o.pending) + " expected " +
+                 FlagStr(FL_NX | FL_OF));
+  rep->Check(o.arch == arch0,
+             "flush: flags became architectural before the commit: " +
+                 FlagStr(o.arch));
+  FpStim cm;
+  cm.commit_valid = true;
+  FpObs committed = fp->Idle(cm);
+  rep->Check(committed.commit, "flush: the commit did not take effect");
+  rep->Check(committed.arch == (arch0 | FL_NX | FL_OF),
+             "flush: the squashed prefix's flags reached the architectural set: " +
+                 FlagStr(committed.arch));
+  fp->Quiesce();
+
+  // (c) relaunch the identical packet as a fresh generation: every element
+  // exact, the full flag set pending, and the commit adds all four elements'
+  // flags on top of the flushed prefix's commit.
+  FpConfig(cfg, 5, 0, 0, 0, static_cast<uint64_t>(vl));
+  HostVrf vf2;
+  for (int i = 0; i < vl; ++i) {
+    vec->Prime(vf2, vs1, i, 5, 0, bv[static_cast<size_t>(i)]);
+    vec->Prime(vf2, vd, i, 5, 0, ov[static_cast<size_t>(i)]);
+  }
+  std::vector<std::pair<int, uint32_t> > trace;
+  FpObs r = fp->Run(launch, &trace);
+  rep->Check(!r.illegal && !r.trap, "relaunch: the fresh generation failed");
+  rep->Check(r.pending == (FL_NV | FL_NX | FL_OF),
+             "relaunch: pending flags " + FlagStr(r.pending) + " expected " +
+                 FlagStr(FL_NV | FL_NX | FL_OF));
+  rep->Check(r.elems == vl, "relaunch: the fresh generation lost elements");
+  rep->Check(trace.size() == static_cast<size_t>(vl),
+             "relaunch: the fresh generation's flag trace lost entries");
+  int prev = -1;
+  for (auto& t : trace) {
+    rep->Check(t.first > prev, "relaunch: the flag trace was not ascending");
+    prev = t.first;
+  }
+  // every destination byte: fused result vs oracle
+  for (int i = 0; i < vl; ++i) {
+    const FpExp e = FmaExp(false, false, true, bv[static_cast<size_t>(i)],
+                           ov[static_cast<size_t>(i)],
+                           ov[static_cast<size_t>(i)], 0);
+    const uint64_t got = vec->Peek(vd, i, 5, 0);
+    rep->Check(got == e.bits,
+               "relaunch e" + Dec(i) + ": got " + mosaic::Hex(got, 16) +
+                   " expected " + mosaic::Hex(e.bits, 16));
+  }
+  FpStim cm2;
+  cm2.commit_valid = true;
+  FpObs committed2 = fp->Idle(cm2);
+  rep->Check(committed2.commit, "relaunch: the commit did not take effect");
+  rep->Check(committed2.arch == (arch0 | FL_NV | FL_NX | FL_OF),
+             "relaunch: the full flag set did not reach the architectural CSR: " +
+                 FlagStr(committed2.arch));
+  fp->Quiesce();
 }
 
 // ============================================================================
@@ -6533,6 +8157,10 @@ void PhaseFpHalfLegality(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep) {
       {FF_WIDE, 0, "vfwcvt.xu.f.v"},{FF_WIDE, 2, "vfwcvt.f.xu.v"},
       {FF_NARROW, 0, "vfncvt.xu.f.w"},{FF_NARROW, 2, "vfncvt.f.xu.w"},
       {FF_REDSUM, 0, "vfredosum"},  {FF_REDWIDE, 0, "vfwredosum"},
+      {FF_SQRT, 0, "vfsqrt"},       {FF_FMA, 0, "vfmacc"},
+      {FF_WIDEFMA, 0, "vfwmacc"},   {FF_MISC, 0, "vfclass"},
+      {FF_MISC, 5, "vfrec7"},       {FF_MISC, 6, "vfrsqrt7"},
+      {FF_WIDEARITH, 0, "vfwadd"},  {FF_NARROW, 7, "vfncvt.rod.f.f.w"},
   };
   for (const Neg& n : negs) {
     FpStim s;
@@ -6883,6 +8511,16 @@ void RunVecFpCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep, FpCov* c
   PhaseFpReductions(&cfg, &vec, &fp, rep, cov);
   PhaseFpCapGate(&cfg, &vec, &fp, rep);
   PhaseFpLatency(&cfg, &vec, &fp, rep);
+  // families 10..14: the extended shared-VRF/vector-FPU consumer
+  PhaseFpSqrt(&cfg, &vec, &fp, rep, cov);
+  PhaseFpFma(&cfg, &vec, &fp, rep, cov);
+  PhaseFpWideFma(&cfg, &vec, &fp, rep, cov);
+  PhaseFpWideArith(&cfg, &vec, &fp, rep, cov);
+  PhaseFpMisc(&cfg, &vec, &fp, rep, cov);
+  PhaseFpScalarBox(&cfg, &vec, &fp, rep);
+  PhaseFpOldVdAlias(&cfg, &vec, &fp, rep);
+  PhaseFpHoldFlushRelaunch(&cfg, &vec, &fp, rep);
+  PhaseFpZeroVl(&cfg, &vec, &fp, rep);
 
   for (int f = 0; f < FF_COUNT; ++f) {
     bool any = cov->cell[f][0][0] || cov->cell[f][0][1] || cov->cell[f][1][0] ||

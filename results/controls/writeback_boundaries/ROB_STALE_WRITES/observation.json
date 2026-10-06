@@ -1,0 +1,41 @@
+{
+ "label": "ROB_STALE_WRITES",
+ "define": "MOSAIC_WB_MUTANT_ROB_STALE_WRITES",
+ "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_wb_arbiter_tb -Mdir /Users/flare/MosaicRV/build/p0/wb_boundary_controls/ROB_STALE_WRITES/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -DMOSAIC_WB_MUTANT_ROB_STALE_WRITES -o /Users/flare/MosaicRV/build/p0/wb_boundary_controls/ROB_STALE_WRITES/wb.same_bank_many_producers /Users/flare/MosaicRV/rtl/core/mosaic_wb_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_prf.sv /Users/flare/MosaicRV/sim/tb/mosaic_wb_arbiter_tb.sv /Users/flare/MosaicRV/sim/unit/tb_wb.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+ "run_command": [
+  "/Users/flare/MosaicRV/build/p0/wb_boundary_controls/ROB_STALE_WRITES/wb.same_bank_many_producers",
+  "--case",
+  "wb.same_bank_many_producers",
+  "--out",
+  "/Users/flare/MosaicRV/results/controls/writeback_boundaries/ROB_STALE_WRITES",
+  "--seed",
+  "1",
+  "--max-cycles",
+  "200000"
+ ],
+ "binary_sha256": "c126844ad0dca741be7f238f7f017b2bf7d1c4696998106bed1f546625db9082",
+ "observed_exit": 1,
+ "first_failure": "MISMATCH rob-dead-identity: cycle 38: PRF write port: expected mask 0, got 8 (write_ok=0, accepted=1, rob_live=0) [id=3.0x1.0 tag=7 gen=2 x0=0 vv=1 val=0xcafebabecafebabe exc=0 st=0 ld=1]: expected contract holds, got contract violated",
+ "design_build_id": "c7841fc59ee5955ba65f6bfbadcb77041cd6aa2790ed6f7d929dfb955dfaf0af",
+ "source_sha256": {
+  "rtl/core/mosaic_wb_arbiter.sv": "494ad4e1b08f4273d75e78ba985c2519fc737ba6c43032c05dc7aa3f791442c5",
+  "rtl/core/mosaic_prf.sv": "2e695d234e70a62381270433624d98a6b5a48f4fcf0f4aedbb775f218f3c82a6",
+  "sim/tb/mosaic_wb_arbiter_tb.sv": "f53a3870232e123ab81f2d6fb9429d5ac968732923637c1bc61f015fed6425db",
+  "sim/unit/tb_wb.cpp": "743ed73420ec8e1ca550fc68601545e3a95a388b41f5d86e03b6aa28f48c18be",
+  "sim/common/sim_common.cpp": "8902c767f7f0c63e4ed44f486962a40ee653332bad83ff89f18bae82c84c30b6",
+  "sim/common/bus_reset_gate.h": "687642f969339cbb66fe1e4fe0b0198ab1354eb4c03bd04668d3be6bc04b5cb0",
+  "sim/common/elf_loader.h": "bf6f087123b928b5bcffaf6a96b10c94ec62128ee8a8795984c6d99823143f1c",
+  "sim/common/event_codec.h": "c534f34bbccc060f6c57a895606deba69963375472a8925da1ca5fc101061b7d",
+  "sim/common/event_tap.h": "c4217757264fb81b803063756d996dd9c75941737e44e770a69aa9c9c9e37754",
+  "sim/common/memory_model.h": "c1b863bb040414f0f8f8641c25bb40f7e334e061501e951614d874c4f42ecab9",
+  "sim/common/sim_common.h": "df4c8017cb92987e360b0afdad5f60199045c8c3320f7dac19c2245fccb48a8a",
+  "sim/unit/fp_numeric_ref.h": "87739031cd3803d37bad543186161f24942c94468933ebb0a63f438fdccc57c7",
+  "sim/unit/fp_ref.h": "58956cf20ef20ac08c16b903084f3e1a495b43829b1a0eedf42750e05f028776",
+  "sim/unit/mask_prefix_ref.h": "79bcaefe7046e330690fa8a674fd61d788ca35980d0653a9ff59692e94e9cba2",
+  "sim/unit/mem_ref.h": "cbffe64e6b572ec2b06079e577849e7165b2fab0738cfe59fe58fd3aae9871b0",
+  "sim/unit/trap_ref.h": "b0ce3f2721a193bafedc0e76493e6531a749390268dc8e1b77bc2526e253f8d6",
+  "sim/unit/wb_env.h": "7941ae2c5aa01fe0f388543d77f8e04a17ad405698f129abc017c55b971c36d4"
+ },
+ "inputs_unchanged": true,
+ "accepted": true
+}

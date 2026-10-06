@@ -1,0 +1,36 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "feffffff0000000002000000feffffff000000800200000004000000fcffffff",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x11 avl=vlmax -> vl=8 (vlmax=8)",
+    "vle32.v: 8 element(s) from img+0",
+    "vadd.vv: vd[i] = A[i] + B, mod 2^32 -> [0xfffffffe, 0x00000000, 0x00000002, 0xfffffffe, 0x80000000, 0x00000002, 0x00000004, 0xfffffffc]",
+    "vse32.v: 8 active element(s) to res+0"
+  ],
+  "fill": [
+    {
+      "count": 32,
+      "offset": 32,
+      "reason": "bss-fill"
+    }
+  ],
+  "input": 0,
+  "policy": [],
+  "program": "g56_lsu_e32_m2_group",
+  "sig": [
+    "0x3b453d06cd5d3b36",
+    "0x1b81579ed98ac99e",
+    "0x0d78cef7f64b990a",
+    "0x18b69bc264de5932"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 8,
+  "vlmax": 8,
+  "vtype": 17
+}

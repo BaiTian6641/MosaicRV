@@ -228,17 +228,29 @@ class PmpModel {
   // implemented.
   bool Allow(uint64_t addr, unsigned bytes, bool r, bool w, bool x,
              unsigned priv) const {
+    // "The lowest-numbered PMP entry that matches *any byte* of an access
+    // determines whether that access succeeds or fails" -- so the search is
+    // over both ends, not the first byte alone: a NA4 entry covering only the
+    // last word of an 8-byte load governs that load even though it matches no
+    // leading byte. Every region is an interval of at least four bytes and
+    // every access here is at most eight aligned bytes, so matching the first
+    // and the last byte is exactly matching every byte.
+    const uint64_t last_addr = addr + bytes - 1;
     unsigned first = 0;
     bool have = false;
     for (unsigned i = 0; i < e_.size(); i++) {
-      if (MatchByte(i, addr)) { first = i; have = true; break; }
+      if (MatchByte(i, addr) || MatchByte(i, last_addr)) {
+        first = i;
+        have = true;
+        break;
+      }
     }
     if (!have) return priv == 3u;   // no matching entry
-    bool last_same = false;
-    for (unsigned i = 0; i < e_.size(); i++) {
-      if (MatchByte(i, addr + bytes - 1)) { last_same = (i == first); break; }
-    }
-    if (!last_same) return false;   // the governing entry must match every byte
+    // "The matching PMP entry must match all bytes of an access, or the access
+    // fails, irrespective of the L, R, W, and X bits" -- the *governing*
+    // entry's own coverage decides; other entries that also match the access
+    // are irrelevant, however broad or however denying they are.
+    if (!MatchByte(first, addr) || !MatchByte(first, last_addr)) return false;
     const uint8_t cfg = e_[first].cfg;
     if ((cfg & 0x80u) == 0 && priv == 3u) return true;
     return (r && (cfg & 1u)) || (w && (cfg & 2u)) || (x && (cfg & 4u));
@@ -308,6 +320,8 @@ struct Scenario {
   uint64_t access_pc = 0;
   uint64_t csr_fault_pc = 0;   // the CSR instruction itself, past its prologue
   uint64_t stub_pc = 0;
+  uint64_t keep_pc = 0;        // the keep label: everything from the previous
+                               // scenario's keep to here is this scenario's setup
   uint64_t expect_epc_fault = 0;
   uint64_t expect_epc_nofault = 0;
 
@@ -966,6 +980,36 @@ std::vector<Scenario> BuildScenarios() {
     add(s);
   }
 
+  {
+    // The lowest-numbered matching entry governs on the *fetch* path too. The
+    // overlap rows above decide the data path; this row decides a fetch, where
+    // the same question reaches the PMP through a second query port. Entry 1
+    // (X=1, exactly the target word) is the lowest match; entry 2 (X=0, the
+    // whole kDataB region) also matches every byte and denies. The access must
+    // be decided by entry 1 -- and is M-mode against unlocked entries besides,
+    // so it succeeds twice over. An implementation that lets the overlap deny
+    // -- or that lets *any* non-governing match refuse an access the governing
+    // entry permits -- fails here deterministically, at the exact sentence the
+    // live per-scenario PMP reprogramming elsewhere in this program depends
+    // on: every setup sequence transiently overlaps entry 0's code region with
+    // a stale denying entry, and a fetch during such a window is lawful
+    // because the lowest-numbered match (entry 0, X=1) governs it.
+    Scenario s;
+    s.name = "m-fetch-overlap-lower-allows";
+    s.mode = Mod::kM; s.cls = Cls::kFetch; s.cat = Cat::kOverlap;
+    s.skip_without_pmp = true;
+    s.addr = kFetch1;
+    s.rule = "the lowest-numbered matching entry decides (Priv v1.12, PMP "
+             "priority): entry 1 has X=1 and covers the target, entry 2 also "
+             "matches it with X=0, so the fetch is governed by entry 1 and, "
+             "the entries being unlocked, an M-mode access succeeds anyway";
+    s.entries.push_back(Ent{1, Cfg(false, kANa4, false, false, true), TorAddr(kFetch1)});
+    s.entries.push_back(
+        Ent{2, Cfg(false, kANapot, false, false, false), NapotAddr(kDataB, 0x8000)});
+    s.exp = Expect{false, 0};   // the ecall at the target executes in M-mode
+    add(s);
+  }
+
   // ------------------------------------------------------------------ group 6
   // Locked entries: L=1 makes an M-mode access subject to the entry's bits, and
   // makes the entry's configuration and address unwritable.
@@ -1473,7 +1517,8 @@ void EmitAccess(Asm* a, Scenario& s) {
 std::string KeepLabel(unsigned i) { return "keep" + std::to_string(i); }
 std::string StubLabel(unsigned i) { return "stub" + std::to_string(i); }
 
-ProgImage BuildProgram(std::vector<Scenario>* scs, const Geometry& g) {
+ProgImage BuildProgram(std::vector<Scenario>* scs, const Geometry& g,
+                       uint64_t* handler_pc) {
   Asm a(kCodeLo);
   const bool pmp = g.pmp_entries > 0;
 
@@ -1591,6 +1636,7 @@ ProgImage BuildProgram(std::vector<Scenario>* scs, const Geometry& g) {
       // scenario traps nothing at all in M-mode.
       s.expect_epc_nofault = (s.cls == Cls::kFetch) ? s.addr : 0;
     }
+    s.keep_pc = a.pc();
     a.Mark(KeepLabel(s.index));
     // A scenario that set MPRV clears it again before anything else in this
     // program runs, so its own effect is the only one MPRV has.
@@ -1633,6 +1679,7 @@ ProgImage BuildProgram(std::vector<Scenario>* scs, const Geometry& g) {
   }
 
   a.Mark("handler");
+  *handler_pc = a.Label("handler");
   EmitHandler(&a);
   a.Resolve();
 
@@ -1706,6 +1753,13 @@ class Harness {
         dmem_(mem) {}
 
   void Phase(const std::string& name) { phase_ = name; }
+  // The emitted program's landmarks, for naming which construct a trap PC
+  // belongs to. Optional: without them the diagnostics degrade to raw PCs.
+  void AttachProgram(const std::vector<Scenario>* scs, uint64_t handler_pc) {
+    scs_ = scs;
+    handler_pc_ = handler_pc;
+  }
+  std::string OwnerOf(uint64_t pc) const;
   uint64_t cycles() const { return cycles_; }
   const std::vector<TrapObs>& traps() const { return traps_; }
   uint32_t priv_mask() const { return priv_mask_; }
@@ -1773,8 +1827,9 @@ class Harness {
     dut_->ext_write_valid_i = 0;
     dut_->ext_write_addr_i = 0;
     dut_->ext_write_bytes_i = 0;
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->eval();
@@ -1875,6 +1930,55 @@ class Harness {
                     static_cast<unsigned long long>(t.cause), U64(t.epc).c_str(),
                     U64(t.tval).c_str(), static_cast<unsigned>(dut_->o_priv_o));
       }
+      // The trap-loop detector: the same trap repeating with nothing retired
+      // in between is a handler that cannot escape -- typically because the
+      // fetch at the mtvec target is itself refused, so taking the trap
+      // re-enters it. Name the repeating trap and the trap that opened the
+      // pattern, each with the program construct it belongs to, and fail here
+      // rather than at the cycle cap. The cap itself is untouched.
+      if (last_trap_valid_ && t.cause == last_trap_.cause &&
+          t.epc == last_trap_.epc && t.tval == last_trap_.tval &&
+          t.is_irq == last_trap_.is_irq) {
+        loop_repeat_++;
+      } else {
+        loop_repeat_ = 1;
+        loop_start_ = t.cycle;
+        loop_entry_ = last_trap_;
+        loop_entry_valid_ = last_trap_valid_;
+      }
+      last_trap_ = t;
+      last_trap_valid_ = true;
+      if (loop_repeat_ >= kTrapLoopLimit) {
+        std::printf(
+            "  [trap-loop] cause=%llu epc=%s tval=%s priv=%u repeated %llu "
+            "times since cycle %llu -- %s\n",
+            static_cast<unsigned long long>(t.cause), U64(t.epc).c_str(),
+            U64(t.tval).c_str(), static_cast<unsigned>(dut_->o_priv_o),
+            static_cast<unsigned long long>(loop_repeat_),
+            static_cast<unsigned long long>(loop_start_), OwnerOf(t.epc).c_str());
+        if (loop_entry_valid_) {
+          std::printf(
+              "  [trap-loop] the pattern opened with cause=%llu epc=%s "
+              "tval=%s at cycle %llu -- %s\n",
+              static_cast<unsigned long long>(loop_entry_.cause),
+              U64(loop_entry_.epc).c_str(), U64(loop_entry_.tval).c_str(),
+              static_cast<unsigned long long>(loop_entry_.cycle),
+              OwnerOf(loop_entry_.epc).c_str());
+        }
+        std::string entry = loop_entry_valid_
+                                ? "; the pattern opened with cause=" +
+                                      Dec(loop_entry_.cause) + " epc=" +
+                                      U64(loop_entry_.epc) + " (" +
+                                      OwnerOf(loop_entry_.epc) + ") at cycle " +
+                                      Dec(loop_entry_.cycle)
+                                : "";
+        Fail(phase_ + " at cycle " + Dec(cycles_),
+             "trap loop: " + State() + ": cause=" + Dec(t.cause) + " epc=" +
+                 U64(t.epc) + " (" + OwnerOf(t.epc) + ") tval=" + U64(t.tval) +
+                 " repeated " + Dec(loop_repeat_) + " times since cycle " +
+                 Dec(loop_start_) + " with no retirement between repeats" +
+                 entry);
+      }
     }
     // A program that stops making progress is a harness verdict as much as a
     // comparison is: the reason is named rather than left to the cycle cap.
@@ -1916,7 +2020,50 @@ class Harness {
   uint32_t g_retire_width_ = 2;
   std::vector<TrapObs> traps_;
   static constexpr uint64_t kStallCycles = 30000;
+  // The trap-loop detector: a trap whose cause/epc/tval/is_irq triple repeats
+  // this many times with no intervening retirement is a handler that cannot
+  // escape, and naming the pattern beats waiting for the cycle cap. The
+  // max-cycles bound itself is unchanged; this only fails a proven hang first.
+  static constexpr uint64_t kTrapLoopLimit = 32;
+  const std::vector<Scenario>* scs_ = nullptr;
+  uint64_t handler_pc_ = 0;
+  TrapObs last_trap_;
+  bool last_trap_valid_ = false;
+  uint64_t loop_repeat_ = 0;
+  uint64_t loop_start_ = 0;
+  TrapObs loop_entry_;
+  bool loop_entry_valid_ = false;
 };
+
+// Which built construct does a PC belong to? The handler is the mtvec target;
+// each emitted scenario owns [previous keep, its own keep) -- its setup, its
+// access and its record store -- and the stubs sit between the last keep and
+// the handler.
+std::string Harness::OwnerOf(uint64_t pc) const {
+  if (handler_pc_ != 0 && pc >= handler_pc_) {
+    return "the trap handler itself (the fetch at the mtvec target)";
+  }
+  if (scs_ == nullptr) return "pc " + U64(pc);
+  uint64_t next_stub = handler_pc_;
+  for (auto it = scs_->rbegin(); it != scs_->rend(); ++it) {
+    if (it->stub_pc == 0) continue;
+    if (pc >= it->stub_pc && pc < next_stub) return "the stub of " + it->name;
+    next_stub = it->stub_pc;
+  }
+  const Scenario* owner = nullptr;
+  const Scenario* prev = nullptr;
+  for (const Scenario& s : *scs_) {
+    if (s.keep_pc == 0) continue;   // not emitted under this profile
+    if (pc < s.keep_pc) { owner = &s; break; }
+    prev = &s;
+  }
+  if (owner == nullptr) return "the exit protocol (after the last keep label)";
+  if (pc == owner->stub_pc) return "the stub of " + owner->name;
+  if (pc == owner->access_pc) return "the access instruction of " + owner->name;
+  return "the setup of " + owner->name + " (after " +
+         (prev != nullptr ? prev->name : std::string("the bootstrap")) +
+         "'s keep label)";
+}
 
 bool ReadFrame(mosaic::MemoryModel* mem, uint64_t frame, Frame* out,
                std::string* detail) {
@@ -1969,7 +2116,8 @@ void RunCase(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, const Geometry& g
   }
   if (run.empty()) Fail(phase, "no scenario is applicable to this profile");
 
-  const ProgImage image = BuildProgram(&run, g);
+  uint64_t handler_pc = 0;
+  const ProgImage image = BuildProgram(&run, g, &handler_pc);
 
   mosaic::MemoryModel dut_mem;
   dut_mem.SetInputWord(0);
@@ -2002,6 +2150,7 @@ void RunCase(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, const Geometry& g
 
   Harness harness(dut, reporter, max_cycles, &image, &dut_mem);
   harness.SetRetireWidth(g.retire_width);
+  harness.AttachProgram(&run, handler_pc);
   harness.Phase(phase);
   dut->clk = 0;
   dut->rst = 1;

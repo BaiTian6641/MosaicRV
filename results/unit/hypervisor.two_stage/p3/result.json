@@ -2,7 +2,7 @@
   "schema_version": 1,
   "case": "hypervisor.two_stage",
   "verdict": "PASS",
-  "detail": "scenarios=19 comparisons=165 checks=0 seed=1",
+  "detail": "scenarios=26 comparisons=245 checks=0 seed=1",
   "seed": 1,
   "max_cycles": 4000000,
   "checks": 1,
@@ -10,6 +10,6 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T16:41:11Z",
+  "timestamp": "2026-10-05T16:57:28Z",
   "first_mismatch": ""
 }

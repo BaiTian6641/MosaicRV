@@ -720,7 +720,7 @@ module mosaic_retire_tb (
       .alloc_accepted(), .alloc_exhausted(), .alloc_squashed(), .alloc_is_x0(),
       .alloc_new_valid(), .alloc_new_tag(), .alloc_new_gen(),
       .alloc_old_valid(), .alloc_old_tag(), .alloc_old_gen(),
-      .alloc_bias_en(1'b0), .alloc_bias_bank('0),
+      .alloc_bias_en(1'b0), .alloc_bias_bank('{default:'0}),
       .rs_addr('{default:'0}), .rs_is_fp('{default:1'b0}),
       .rs_is_x0(), .rs_ready(), .rs_bypass(), .rs_tag(), .rs_gen(),
       .wb_valid(1'b0), .wb_tag('0), .wb_gen('0),

@@ -49,6 +49,16 @@
 // with the PRF generation width and the rename generation with the *rename*
 // generation width; the three are separate constants because they are separate
 // contracts, and p0 does not make them interchangeable.
+//
+// --------------------------------------------------------------- sources
+//
+// The completion-source arity is the SOURCES parameter, passed straight through
+// to the arbiter: sources 0..MOSAIC_CLUSTERS-1 are the cluster ALUs, source
+// MOSAIC_CLUSTERS is the shared MUL/DIV unit and source MOSAIC_CLUSTERS+1 is
+// the completion mux for the memory path and the out-of-band completions. The
+// per-source transport is one unpacked array of flat 32-bit (64-bit for value)
+// fields, so the arity matrix top can fan one wrapper per arity without
+// re-deriving any of it here.
 
 /* verilator lint_off UNUSEDPARAM */
 `include "mosaic_uop_pkg.sv"
@@ -58,52 +68,29 @@
 `resetall
 
 module mosaic_wb_arbiter_tb #(
-    parameter int unsigned RET_LANES = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH
+    parameter int unsigned RET_LANES = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH,
+    parameter int unsigned SOURCES   = mosaic_cfg_pkg::MOSAIC_CLUSTERS + 2
 ) (
     input  logic        clk,
     input  logic        rst,
 
     // ================================================================ producers
-    // One flattened completion per producer. `wb0` is cluster 0, `wb1` is
-    // cluster 1, `wb2` is the shared MUL/DIV unit; the case drives 0 and 1.
-    input  logic        wb_valid0_i,
-    input  logic [31:0] wb0_rob_index_i,
-    input  logic [31:0] wb0_rob_gen_i,
-    input  logic [31:0] wb0_uop_index_i,
-    input  logic [31:0] wb0_tag_i,
-    input  logic [31:0] wb0_gen_i,
-    input  logic        wb0_x0_i,
-    input  logic        wb0_value_valid_i,
-    input  logic [63:0] wb0_value_i,
-    input  logic        wb0_exc_valid_i,
-    input  logic        wb0_is_store_i,
-    input  logic        wb0_is_load_i,
-
-    input  logic        wb_valid1_i,
-    input  logic [31:0] wb1_rob_index_i,
-    input  logic [31:0] wb1_rob_gen_i,
-    input  logic [31:0] wb1_uop_index_i,
-    input  logic [31:0] wb1_tag_i,
-    input  logic [31:0] wb1_gen_i,
-    input  logic        wb1_x0_i,
-    input  logic        wb1_value_valid_i,
-    input  logic [63:0] wb1_value_i,
-    input  logic        wb1_exc_valid_i,
-    input  logic        wb1_is_store_i,
-    input  logic        wb1_is_load_i,
-
-    input  logic        wb_valid2_i,
-    input  logic [31:0] wb2_rob_index_i,
-    input  logic [31:0] wb2_rob_gen_i,
-    input  logic [31:0] wb2_uop_index_i,
-    input  logic [31:0] wb2_tag_i,
-    input  logic [31:0] wb2_gen_i,
-    input  logic        wb2_x0_i,
-    input  logic        wb2_value_valid_i,
-    input  logic [63:0] wb2_value_i,
-    input  logic        wb2_exc_valid_i,
-    input  logic        wb2_is_store_i,
-    input  logic        wb2_is_load_i,
+    // One flattened completion per source, indexed by source. The case drives
+    // the register-writing sources (the cluster ALUs and, in some phases, the
+    // shared MUL/DIV slot) and holds the memory-path mux idle, so an idle
+    // producer cannot mask a contention the active ones create.
+    input  logic        wb_valid_i       [0:SOURCES-1],
+    input  logic [31:0] wb_rob_index_i   [0:SOURCES-1],
+    input  logic [31:0] wb_rob_gen_i     [0:SOURCES-1],
+    input  logic [31:0] wb_uop_index_i   [0:SOURCES-1],
+    input  logic [31:0] wb_tag_i         [0:SOURCES-1],
+    input  logic [31:0] wb_gen_i         [0:SOURCES-1],
+    input  logic        wb_x0_i          [0:SOURCES-1],
+    input  logic        wb_value_valid_i [0:SOURCES-1],
+    input  logic [63:0] wb_value_i       [0:SOURCES-1],
+    input  logic        wb_exc_valid_i   [0:SOURCES-1],
+    input  logic        wb_is_store_i    [0:SOURCES-1],
+    input  logic        wb_is_load_i     [0:SOURCES-1],
 
     // ----------------------------------------------------- rename writeback
     input  logic        ren_wb_accepted_i,
@@ -117,11 +104,12 @@ module mosaic_wb_arbiter_tb #(
     input  logic        rob_cmp_bad_uop_i,
 
     // ------------------------------------------------------- ready-table query
-    input  logic [1:0]  q_valid_i,
+    input  logic [2:0]  q_valid_i,
     input  logic [31:0] q_tag0_i,
     input  logic [31:0] q_tag1_i,
     input  logic [31:0] q_gen0_i,
     input  logic [31:0] q_gen1_i,
+    input  logic [31:0] q_tag2_i, q_gen2_i,
 
     // ------------------------------------------------- durable value stash (read)
     input  logic [31:0] stash_rd_i [0:RET_LANES-1],
@@ -138,10 +126,7 @@ module mosaic_wb_arbiter_tb #(
     input  logic [31:0] prf_rd_gen3_i,
 
     // ================================================================ observe
-    output logic        wb_ready0_o,
-    output logic        wb_ready1_o,
-    output logic        wb_ready2_o,
-    output logic        wb_ready3_o,
+    output logic        wb_ready_o       [0:SOURCES-1],
 
     output logic        prf_wr_en0_o,
     output logic        prf_wr_en1_o,
@@ -179,7 +164,7 @@ module mosaic_wb_arbiter_tb #(
     output logic [31:0] wu_gen_o,
     output logic [63:0] wu_val_o,
 
-    output logic [1:0]  q_written_o,
+    output logic [2:0]  q_written_o,
 
     output logic        stash_valid_o [0:RET_LANES-1],
     output logic [63:0] stash_value_o [0:RET_LANES-1],
@@ -239,7 +224,8 @@ module mosaic_wb_arbiter_tb #(
     output logic [31:0] o_rob_entries_o,
     output logic [31:0] o_rob_index_w_o,
     output logic [31:0] o_rob_gen_w_o,
-    output logic [31:0] o_uop_w_o
+    output logic [31:0] o_uop_w_o,
+    output logic [31:0] o_sources_o
 );
 
   // The contract widths, each named from the package that owns it. A tag port is
@@ -260,65 +246,42 @@ module mosaic_wb_arbiter_tb #(
   end
 
   // --------------------------------------------------------- assembled events
-  mosaic_uop_pkg::wb_event_t ev0;
-  mosaic_uop_pkg::wb_event_t ev1;
-  mosaic_uop_pkg::wb_event_t ev2;
+  mosaic_uop_pkg::wb_event_t ev [0:SOURCES-1];
+  logic [SOURCES-1:0] prod_valid, prod_ready;
+  for (genvar source = 0; source < SOURCES; source++) begin : g_producer_bits
+    assign prod_valid[source] = wb_valid_i[source];
+    assign wb_ready_o[source] = prod_ready[source];
+  end
 
   always_comb begin
-    ev0.id.hart        = 1'b0;
-    ev0.id.rob_index   = IDX_W'(wb0_rob_index_i);
-    ev0.id.rob_gen     = RGEN_W'(wb0_rob_gen_i);
-    ev0.id.uop_index   = UOP_W'(wb0_uop_index_i);
-    ev0.dst.tag        = TAG_W'(wb0_tag_i);
-    ev0.dst.gen        = PGEN_W'(wb0_gen_i);
-    ev0.dst.x0         = wb0_x0_i;
-    ev0.value_valid    = wb0_value_valid_i;
-    ev0.value          = wb0_value_i;
-    ev0.exc.valid      = wb0_exc_valid_i;
-    ev0.exc.cause      = '0;
-    ev0.exc.tval       = '0;
-    ev0.is_store       = wb0_is_store_i;
-    ev0.is_load        = wb0_is_load_i;
-
-    ev1.id.hart        = 1'b0;
-    ev1.id.rob_index   = IDX_W'(wb1_rob_index_i);
-    ev1.id.rob_gen     = RGEN_W'(wb1_rob_gen_i);
-    ev1.id.uop_index   = UOP_W'(wb1_uop_index_i);
-    ev1.dst.tag        = TAG_W'(wb1_tag_i);
-    ev1.dst.gen        = PGEN_W'(wb1_gen_i);
-    ev1.dst.x0         = wb1_x0_i;
-    ev1.value_valid    = wb1_value_valid_i;
-    ev1.value          = wb1_value_i;
-    ev1.exc.valid      = wb1_exc_valid_i;
-    ev1.exc.cause      = '0;
-    ev1.exc.tval       = '0;
-    ev1.is_store       = wb1_is_store_i;
-    ev1.is_load        = wb1_is_load_i;
-
-    ev2.id.hart        = 1'b0;
-    ev2.id.rob_index   = IDX_W'(wb2_rob_index_i);
-    ev2.id.rob_gen     = RGEN_W'(wb2_rob_gen_i);
-    ev2.id.uop_index   = UOP_W'(wb2_uop_index_i);
-    ev2.dst.tag        = TAG_W'(wb2_tag_i);
-    ev2.dst.gen        = PGEN_W'(wb2_gen_i);
-    ev2.dst.x0         = wb2_x0_i;
-    ev2.value_valid    = wb2_value_valid_i;
-    ev2.value          = wb2_value_i;
-    ev2.exc.valid      = wb2_exc_valid_i;
-    ev2.exc.cause      = '0;
-    ev2.exc.tval       = '0;
-    ev2.is_store       = wb2_is_store_i;
-    ev2.is_load        = wb2_is_load_i;
+    for (int unsigned s = 0; s < SOURCES; s++) begin
+      ev[s].id.hart        = 1'b0;
+      ev[s].id.rob_index   = IDX_W'(wb_rob_index_i[s]);
+      ev[s].id.rob_gen     = RGEN_W'(wb_rob_gen_i[s]);
+      ev[s].id.uop_index   = UOP_W'(wb_uop_index_i[s]);
+      ev[s].dst.tag        = TAG_W'(wb_tag_i[s]);
+      ev[s].dst.gen        = PGEN_W'(wb_gen_i[s]);
+      ev[s].dst.x0         = wb_x0_i[s];
+      ev[s].value_valid    = wb_value_valid_i[s];
+      ev[s].value          = wb_value_i[s];
+      ev[s].exc.valid      = wb_exc_valid_i[s];
+      ev[s].exc.cause      = '0;
+      ev[s].exc.tval       = '0;
+      ev[s].is_store       = wb_is_store_i[s];
+      ev[s].is_load        = wb_is_load_i[s];
+    end
   end
 
   // ------------------------------------------------------------- ready table
-  logic [1:0][TAG_W-1:0]  q_tag;
-  logic [1:0][IGEN_W-1:0] q_gen;
+  logic [2:0][TAG_W-1:0]  q_tag;
+  logic [2:0][IGEN_W-1:0] q_gen;
   always_comb begin
     q_tag[0] = TAG_W'(q_tag0_i);
     q_tag[1] = TAG_W'(q_tag1_i);
     q_gen[0] = IGEN_W'(q_gen0_i);
     q_gen[1] = IGEN_W'(q_gen1_i);
+    q_tag[2] = TAG_W'(q_tag2_i);
+    q_gen[2] = IGEN_W'(q_gen2_i);
   end
 
   // ------------------------------------------------------- arbiter write port
@@ -352,26 +315,16 @@ module mosaic_wb_arbiter_tb #(
     rd_gen[3*PGEN_W +: PGEN_W] = PGEN_W'(prf_rd_gen3_i);
   end
 
-  mosaic_wb_arbiter #(.RET_LANES(RET_LANES)) u_arb (
+  mosaic_wb_arbiter #(
+      .RET_LANES(RET_LANES),
+      .SOURCES(SOURCES)
+  ) u_arb (
       .clk              (clk),
       .rst              (rst),
 
-      .wb_ev0           (ev0),
-      .wb_valid0        (wb_valid0_i),
-      .wb_ready0        (wb_ready0_o),
-      .wb_ev1           (ev1),
-      .wb_valid1        (wb_valid1_i),
-      .wb_ready1        (wb_ready1_o),
-      .wb_ev2           (ev2),
-      .wb_valid2        (wb_valid2_i),
-      .wb_ready2        (wb_ready2_o),
-      // The fourth producer is the memory path (I-023). This case is about the
-      // three register-writing producers and their same-bank contention, so the
-      // memory port is held idle: nothing about the rule under test changes, and
-      // an idle producer cannot mask a contention the three active ones create.
-      .wb_ev3           ('0),
-      .wb_valid3        (1'b0),
-      .wb_ready3        (wb_ready3_o),
+      .prod_valid       (prod_valid),
+      .prod_ev          (ev),
+      .prod_ready       (prod_ready),
 
       .prf_wr_en        (arb_wr_en),
       .prf_wr_gen_valid (arb_wr_gen_valid),
@@ -504,7 +457,9 @@ module mosaic_wb_arbiter_tb #(
   // values come from the same generated packages the DUTs read, which is the
   // single geometry in this compilation; the DUTs' own file-scope widths are not
   // hierarchical, so a `u_arb.WBA_*` reference would not be legal here and the
-  // package constant is what those widths were defined from.
+  // package constant is what those widths were defined from. The source count is
+  // exported with them so a driver cannot silently test a different arity than
+  // the one it assumes.
   assign o_banks_o       = 32'(mosaic_cfg_pkg::MOSAIC_PRF_BANKS);
   assign o_prf_entries_o = 32'(mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES);
   assign o_prf_tag_w_o   = 32'(mosaic_id_pkg::MOSAIC_ID_W_PRF_TAG);
@@ -515,6 +470,7 @@ module mosaic_wb_arbiter_tb #(
   assign o_rob_index_w_o = 32'(mosaic_id_pkg::MOSAIC_ID_W_ROB_INDEX);
   assign o_rob_gen_w_o   = 32'(mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN);
   assign o_uop_w_o       = 32'(mosaic_id_pkg::MOSAIC_ID_W_UOP_INDEX);
+  assign o_sources_o     = 32'(SOURCES);
 
 endmodule : mosaic_wb_arbiter_tb
 

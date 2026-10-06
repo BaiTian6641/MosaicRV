@@ -17,10 +17,9 @@ a *deleted* build directory, and must exit 1, print RESULT FAIL, and name the
 check it breaks (the first failure line). A mutant whose binary is identical to
 shipping is reported as MISS too: a control that cannot fail is not evidence.
 
-The core-level retire-boundary half of the card
-(MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED / MOSAIC_CORE_MUTANT_IRQ_PENDING_HALF_IGNORED)
-is exercised through CASE=interrupt.* by the integration owner's twin; the
-mutants live in mosaic_core.sv and are named there.
+Integrated guest-source delivery is controlled by tools/run_virtual_irq_controls.py.
+Ordinary counter-overflow retirement is controlled separately by
+tools/run_sscofpmf_controls.py.
 
 Usage:
     python3 tools/run_irq_virt_controls.py

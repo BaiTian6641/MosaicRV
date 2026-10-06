@@ -66,9 +66,32 @@ module mosaic_cache_line_bridge #(
   output logic                            line_rsp_fault,
 
   // --------------------------------------- toward memory (doubleword, mem_req_t)
+  // `line_req_pf_i` / `line_req_tag_i` are the request's origin identity: 1 =
+  // this line read is a prefetch (the tag is the prefetcher's id), 0 = a cache
+  // demand line (tag unused). The identity rides the line: every doubleword
+  // beat the bridge issues for the line carries it (`mem_pf_o`/`mem_tag_o`,
+  // valid while the bridge is busy with the line), which is what lets the
+  // memory QoS fabric classify a prefetch beat as PREFETCH and a demand beat
+  // as SCALAR instead of guessing.
+  //
+  // `line_cancel_valid_i` / `line_cancel_tag_i` cancel the *line* currently in
+  // flight when its origin is a prefetch whose tag matches. Cancellation stops
+  // the remaining beats from ever being issued (they never become memory
+  // traffic), lets the one outstanding beat complete, absorbs its response,
+  // and suppresses the line response -- a cancelled line is never installed
+  // and never presented. A writeback is never a prefetch (`pf` is forced 0 for
+  // writes) and a demand line's owner is the cache, so neither can be
+  // cancelled here. The beat accepted in the very cycle the cancel arrives is
+  // served, not cancelled; the rest of the line still dies.
+  input  logic                            line_req_pf_i,
+  input  logic [7:0]                      line_req_tag_i,
+  input  logic                            line_cancel_valid_i,
+  input  logic [7:0]                      line_cancel_tag_i,
   output logic                            mem_req_valid,
   input  logic                            mem_req_ready,
   output mosaic_uop_pkg::mem_req_t        mem_req,
+  output logic                            mem_pf_o,
+  output logic [7:0]                      mem_tag_o,
   input  logic                            mem_rsp_valid,
   input  mosaic_uop_pkg::mem_rsp_t        mem_rsp,
 
@@ -94,6 +117,13 @@ module mosaic_cache_line_bridge #(
   logic [LINE_BITS-1:0]  line_acc;
   logic [CNT_W-1:0]      beat;
   logic                  fault_r;
+  // The line's origin identity and its cancellation. `abort_r` latches a
+  // cancellation that arrived while a beat was outstanding: the outstanding
+  // beat completes, is absorbed, and the line ends without a response.
+  logic                  pf_r;
+  logic [7:0]            tag_r;
+  logic                  abort_r;
+  logic                  cancel_match_c;
 
   assign line_req_ready = (state == ST_IDLE);
   assign o_busy         = (state != ST_IDLE);
@@ -101,6 +131,13 @@ module mosaic_cache_line_bridge #(
   assign line_rsp_valid = (state == ST_RESP);
   assign line_rsp_rdata = line_acc;
   assign line_rsp_fault = fault_r;
+
+  // The origin of the beats on the memory side: the in-flight line's identity.
+  assign mem_pf_o  = pf_r;
+  assign mem_tag_o = tag_r;
+
+  // Only a prefetch line read can be cancelled, and only by its own tag.
+  assign cancel_match_c = line_cancel_valid_i && pf_r && (tag_r == line_cancel_tag_i);
 
   assign mem_req_valid = (state == ST_RD) || (state == ST_WR);
   always_comb begin
@@ -125,6 +162,9 @@ module mosaic_cache_line_bridge #(
       line_acc <= '0;
       beat     <= '0;
       fault_r  <= 1'b0;
+      pf_r     <= 1'b0;
+      tag_r    <= 8'd0;
+      abort_r  <= 1'b0;
     end else begin
       case (state)
         ST_IDLE: begin
@@ -133,17 +173,35 @@ module mosaic_cache_line_bridge #(
             wdata_r <= line_req_wdata;
             beat    <= '0;
             fault_r <= 1'b0;
+            abort_r <= 1'b0;
+            // The origin identity is forced 0 for a write: a writeback is a
+            // cache line leaving, never a prefetch.
+            pf_r    <= line_req_pf_i && !line_req_we;
+            tag_r   <= line_req_we ? 8'd0 : line_req_tag_i;
             state   <= line_req_we ? ST_WR : ST_RD;
           end
         end
 
         ST_RD: begin
-          if (mem_req_ready) state <= ST_RD_W;
+          if (cancel_match_c && !mem_req_ready) begin
+            // Retract the offered beat: it never entered the service, the
+            // rest of the line is never issued, and there is no response to
+            // suppress -- the line is simply gone.
+            state <= ST_IDLE;
+          end else if (mem_req_ready) begin
+            abort_r <= cancel_match_c;
+            state   <= ST_RD_W;
+          end
         end
 
         ST_RD_W: begin
           if (mem_rsp_valid) begin
-            if (mem_rsp.fault) begin
+            if (abort_r || cancel_match_c) begin
+              // The outstanding beat resolves and the dead line ends here:
+              // the assembled data is discarded and no line response is
+              // presented, so a cancelled line is never installed.
+              state <= ST_IDLE;
+            end else if (mem_rsp.fault) begin
               // A faulted beat abandons the whole line: the cache must not
               // install it, and the data assembled so far is meaningless.
               fault_r <= 1'b1;
@@ -157,6 +215,10 @@ module mosaic_cache_line_bridge #(
                 state <= ST_RD;
               end
             end
+          end else if (cancel_match_c) begin
+            // Latch the abort and keep waiting for the outstanding beat; no
+            // further beat is issued after it.
+            abort_r <= 1'b1;
           end
         end
 

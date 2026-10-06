@@ -355,7 +355,7 @@ module mosaic_cache_tb (
     .cpu_rsp_o (lp_cpu_rsp), .cpu_rsp_id_o (lp_cpu_rsp_id_o), .cpu_rsp_epoch_o (lp_cpu_rsp_epoch_o), .cpu_rsp_len_o (),
     .mem_req_valid_o (lp_mem_req_valid_o), .mem_req_ready_i (lp_mem_req_ready_i),
     .mem_req_o (lp_mem_req), .mem_req_id_o (), .mem_req_epoch_o (),
-    .mem_req_cpu_o (),
+    .mem_req_cpu_o (), .mem_req_pf_o (), .mem_req_tag_o (),
     .mem_rsp_valid_i (lp_mem_rsp_valid_i), .mem_rsp_ready_o (lp_mem_rsp_ready_o),
     .mem_rsp_i (lp_mem_rsp), .mem_rsp_id_i (3'd0), .mem_rsp_epoch_i (2'd0),
     .mem_rsp_len_i (3'd0),

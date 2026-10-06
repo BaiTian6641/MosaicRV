@@ -65,7 +65,6 @@
 #include <deque>
 #include <fstream>
 #include <map>
-#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -91,8 +90,6 @@ constexpr int kSettleCycles = 8;
 // No commit and no allocation for this long is a hang with a location, not a
 // timeout. ACT4 bodies are straight-line blocks with visible progress.
 constexpr uint64_t kStallCycles = 200000;
-// A bound on the delivered-instruction stream kept for the stop diagnosis.
-constexpr size_t kMaxDeliveries = 400000;
 
 struct Failure {
   std::string what;
@@ -257,13 +254,12 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 // ============================================================================
 // The run
 // ============================================================================
-enum class RunStatus { kPass, kFail, kStopped, kTimeout, kStalled, kSetupError };
+enum class RunStatus { kPass, kFail, kTimeout, kStalled, kSetupError };
 
 const char* StatusName(RunStatus status) {
   switch (status) {
     case RunStatus::kPass: return "PASS";
     case RunStatus::kFail: return "FAIL";
-    case RunStatus::kStopped: return "STOP";
     case RunStatus::kTimeout: return "TIMEOUT";
     case RunStatus::kStalled: return "STALL";
     case RunStatus::kSetupError: return "SETUP";
@@ -282,18 +278,13 @@ struct RunRecord {
   uint64_t retires = 0;
   uint64_t redirects = 0;
   uint64_t traps_taken = 0;
-  uint64_t unsupported = 0;
   uint64_t illegal = 0;
-  uint64_t stop_pc = 0;
-  uint32_t stop_bits = 0;
-  uint64_t stop_cycle = 0;
   uint64_t last_trap_cause = 0;
   uint64_t last_trap_pc = 0;
   uint64_t last_trap_tval = 0;
   uint64_t console_chars = 0;
   std::string console_text;
   std::vector<uint64_t> signature;
-  bool delivery_tracking_overflowed = false;
   std::string note;
 };
 
@@ -344,12 +335,6 @@ class Runner {
     last_commit_ = 0;
     last_alloc_ = 0;
     last_progress_ = 0;
-    stop_pc_ = 0;
-    stop_bits_ = 0;
-    stop_cycle_ = 0;
-    delivered_.clear();
-    retired_pcs_.clear();
-    delivery_tracking_overflowed_ = false;
     last_trap_cause_ = 0;
     last_trap_pc_ = 0;
     last_trap_tval_ = 0;
@@ -381,10 +366,6 @@ class Runner {
         record.tohost_value = exit_value_;
         break;
       }
-      if (dut_->o_stopped_o != 0) {
-        record.status = RunStatus::kStopped;
-        break;
-      }
       if (cycles_ >= max_cycles) {
         record.status = RunStatus::kTimeout;
         break;
@@ -394,40 +375,19 @@ class Runner {
         break;
       }
     }
-    if (record.status != RunStatus::kStopped && record.status != RunStatus::kTimeout &&
-        record.status != RunStatus::kStalled) {
-      for (int i = 0; i < kSettleCycles; i++) Cycle(false, &imem, &dmem);
-    } else if (record.status == RunStatus::kStopped) {
-      for (int i = 0; i < 8 * kSettleCycles; i++) Cycle(false, &imem, &dmem);
-    }
+    for (int i = 0; i < kSettleCycles; i++) Cycle(false, &imem, &dmem);
 
     record.cycles = cycles_;
     record.retires = dut_->o_commit_o;
     record.redirects = dut_->o_redirect_o;
     record.traps_taken = dut_->o_csr_trap_o;
-    record.unsupported = dut_->o_unsupported_o;
     record.illegal = dut_->o_illegal_o;
-    record.stop_pc = stop_pc_;
-    record.stop_bits = stop_bits_;
-    record.stop_cycle = stop_cycle_;
     record.last_trap_cause = last_trap_cause_;
     record.last_trap_pc = last_trap_pc_;
     record.last_trap_tval = last_trap_tval_;
     record.console_chars = console_chars_;
     record.console_text = console_text_;
-    record.delivery_tracking_overflowed = delivery_tracking_overflowed_;
 
-    if (record.status == RunStatus::kStopped && !saw_unsupported_) {
-      // Name the refused instruction: the oldest delivery whose PC never retired
-      // (the machine quiesces with an empty ROB).
-      for (const Delivery& d : delivered_) {
-        if (retired_pcs_.find(d.pc) == retired_pcs_.end()) {
-          record.stop_pc = d.pc;
-          record.stop_bits = d.bits;
-          break;
-        }
-      }
-    }
     if (exit_seen_) {
       // ACT4's exit protocol is exact: `RVMODEL_HALT_PASS` writes the value 1
       // and `RVMODEL_HALT_FAIL` writes 3 (rvmodel_macros.h). The value is not
@@ -470,24 +430,7 @@ class Runner {
   }
 
  private:
-  struct Delivery {
-    uint64_t pc;
-    uint32_t bits;
-  };
-
   void Observe() {
-    if (dut_->o_dbg_deliver_valid_o != 0) {
-      const uint64_t pc = dut_->o_dbg_deliver_pc_o;
-      const uint32_t bits = static_cast<uint32_t>(dut_->o_dbg_deliver_bits_o);
-      if (delivered_.empty() || delivered_.back().pc != pc ||
-          delivered_.back().bits != bits) {
-        if (delivered_.size() < kMaxDeliveries) {
-          delivered_.push_back(Delivery{pc, bits});
-        } else {
-          delivery_tracking_overflowed_ = true;
-        }
-      }
-    }
     const uint32_t mask =
         (g_.retire_width >= 32) ? 0xFFFFFFFFu : ((1u << g_.retire_width) - 1u);
     const uint32_t valid = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
@@ -495,7 +438,6 @@ class Runner {
     const uint32_t trap = static_cast<uint32_t>(dut_->ev_trap_o) & mask;
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((valid & (1u << lane)) == 0) continue;
-      retired_pcs_.insert(PayloadLane(dut_->ev_pc_o, lane));
       if ((trap & (1u << lane)) != 0) {
         last_trap_cause_ = PayloadLane(dut_->ev_trap_cause_o, lane);
         last_trap_tval_ = PayloadLane(dut_->ev_trap_tval_o, lane);
@@ -526,19 +468,6 @@ class Runner {
       } else if (addr == tohost_addr_ + 4) {
         ConsiderExit(pending_low_, data & 0xffffffffull);
       }
-    }
-    if (dut_->o_unsupported_o != 0) saw_unsupported_ = true;
-    if (std::getenv("MOSAIC_ACT_DEBUG") != nullptr && dut_->o_stopped_o != 0 &&
-        !debug_stopped_) {
-      debug_stopped_ = true;
-      std::printf("  [stop] cycle=%llu deliver_pc=%s deliver_bits=%s "
-                  "unsupported=%u illegal=%u rob=%u\n",
-                  static_cast<unsigned long long>(cycles_),
-                  U64(dut_->o_dbg_deliver_pc_o).c_str(),
-                  mosaic::Hex(static_cast<uint32_t>(dut_->o_dbg_deliver_bits_o), 8).c_str(),
-                  static_cast<unsigned>(dut_->o_unsupported_o),
-                  static_cast<unsigned>(dut_->o_illegal_o),
-                  static_cast<unsigned>(dut_->o_rob_occupied_o));
     }
     const bool progressed = (dut_->o_commit_o != last_commit_) ||
                             (dut_->o_wb_pub_valid_o != 0) ||
@@ -601,8 +530,9 @@ class Runner {
     }
 
     // The second DUT and the interrupt inputs are not used by this case.
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->irq_soft_i = 0;
@@ -669,10 +599,6 @@ class Runner {
   uint64_t last_commit_ = 0;
   uint64_t last_alloc_ = 0;
   uint64_t last_progress_ = 0;
-  uint64_t stop_pc_ = 0;
-  uint32_t stop_bits_ = 0;
-  uint64_t stop_cycle_ = 0;
-  bool saw_unsupported_ = false;
   bool exit_seen_ = false;
   uint64_t exit_value_ = 0;
   uint64_t pending_low_ = 0;
@@ -683,11 +609,7 @@ class Runner {
   uint64_t last_trap_pc_ = 0;
   uint64_t last_trap_tval_ = 0;
   uint64_t debug_traps_ = 0;
-  bool debug_stopped_ = false;
-  std::vector<Delivery> delivered_;
-  std::set<uint64_t> retired_pcs_;
   std::map<uint64_t, uint8_t> bytes_;
-  bool delivery_tracking_overflowed_ = false;
 };
 
 // ============================================================================
@@ -886,11 +808,9 @@ int main(int argc, char** argv) {
       } else {
         ++failed;
         if (first_fail.empty()) first_fail = name;
-        std::printf("  first failure: status=%s value=%s stop_pc=%s stop_word=%s "
+        std::printf("  first failure: status=%s value=%s "
                     "last_trap pc=%s cause=%s tval=%s note=%s\n",
                     StatusName(record.status), U64(record.tohost_value).c_str(),
-                    U64(record.stop_pc).c_str(),
-                    mosaic::Hex(record.stop_bits, 8).c_str(),
                     U64(record.last_trap_pc).c_str(),
                     U64(record.last_trap_cause).c_str(),
                     U64(record.last_trap_tval).c_str(), record.note.c_str());

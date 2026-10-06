@@ -2,14 +2,14 @@
   "schema_version": 1,
   "case": "fp.operation_matrix",
   "verdict": "PASS",
-  "detail": "operation matrix holds: 4755 operations (4755 accepted, 4753 completed, 2 cancelled), 56564 cycles, seed 1",
+  "detail": "operation matrix holds: 7984 operations (7984 accepted, 7981 completed, 3 cancelled), 124945 cycles, seed 1",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 20004,
+  "checks": 36631,
   "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T18:04:45Z",
+  "timestamp": "2026-10-04T18:13:19Z",
   "first_mismatch": ""
 }

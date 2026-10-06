@@ -185,6 +185,21 @@ module mosaic_vec_desc #(
     input  logic [4:0]                 vs2_i,
     input  logic [4:0]                 vs3_i,
     input  logic                       mask_en_i,
+    // Operand-shape statements the *caller* owns (they come from the
+    // instruction encoding, not from vtype):
+    //   src1_scalar_i -- the rs1/vs1 field names no vector register: it holds a
+    //     scalar operand's register number (.vx/.vf forms) or an operation
+    //     selector (the conversion/unary groups, the moves). A scalar has no
+    //     register group, so it takes no part in the group-overlap rules;
+    //     treating it as the like-numbered vector register would refuse legal
+    //     encodings (vfwadd.vf vd, vs2, f30 with vd's group containing v30 is
+    //     legal).
+    //   src2_wide_i  -- vs2 is read at the *destination* size: the .w widening
+    //     FP forms (vfwadd.wv/.wf, vfwsub.wv/.wf) take their wide operand from
+    //     vs2, so its group is EMUL 2*LMUL and vd == vs2 is the legal in-place
+    //     overlap the V spec states for the .w forms.
+    input  logic                       src1_scalar_i,
+    input  logic                       src2_wide_i,
     input  logic [3:0]                 lane_count_i,
 
     output logic                       o_vtype_legal_o,
@@ -509,7 +524,17 @@ module mosaic_vec_desc #(
         cls_vtype_free = 1'b1;
       end
       VOP_VSPECIAL: begin
-        // Scalar/vector moves: EEW = SEW, EMUL = LMUL.
+        // The scalar moves (vfmv.f.s / vfmv.s.f; vmv.x.s / vmv.s.x when they
+        // land). Neither reads nor writes a vector-register *group*: the
+        // destination of vfmv.f.s is the f register named by the vd field, the
+        // destination of vfmv.s.f is element 0 of ONE register at EMUL = 1
+        // independent of LMUL, and the source of vfmv.f.s is the single
+        // element vs2[0] of the one register the vs2 field names -- with the
+        // EMUL forced to 1 above, a vs2 = 31 source at any LMUL cannot
+        // overrun the register file. vfmv.f.s additionally ignores vstart and
+        // VL; vfmv.s.f writes element 0 only when vstart = 0, per the
+        // ratified element-walk rule.
+        cls_dst_kind = 2'd2;
       end
       default: begin
         // No family. A defined answer rather than a don't-care: the class is
@@ -570,6 +595,16 @@ module mosaic_vec_desc #(
     src_eew_l  = sew_l + $signed({3'b0, cls_src_sew_off});
     dst_emul_e = lmul_e5 + cls_dst_lmul_off;
     src_emul_e = lmul_e5 + cls_src_lmul_off;
+    if (op_class_i == VOP_VSPECIAL) begin
+      // A scalar move touches exactly ONE register at EMUL = 1 regardless of
+      // LMUL. The source of vfmv.f.s is the single element vs2[0] of the one
+      // register the vs2 field names -- modelling it at EMUL = LMUL would let
+      // a vs2 = 31 source group overrun the register file -- and the
+      // single-register destination of vfmv.s.f is not an LMUL group either
+      // (its group rules are disabled by cls_dst_kind above).
+      dst_emul_e = 5'sd0;
+      src_emul_e = 5'sd0;
+    end
 
     dst_eew_ok = (dst_eew_l >= 5'sd3) && (dst_eew_l <= $signed({1'b0, 4'(ELEN_LOG2)}));
     src_eew_ok = (src_eew_l >= 5'sd3) && (src_eew_l <= $signed({1'b0, 4'(ELEN_LOG2)}));
@@ -588,20 +623,28 @@ module mosaic_vec_desc #(
   end
 
   // ------------------------------------------------------------- mask / overlap
+  logic [3:0] vs2_exp;
   always_comb begin
+    // The wide operand of a .w widening form is at the destination size; every
+    // other vector source is at the source size. A scalar (src1_scalar_i)
+    // names no group at all and is excluded.
+    vs2_exp = src2_wide_i ? dst_emul_e[3:0] : src_emul_e[3:0];
+
     // A destination group includes v0 exactly when its aligned base is 0.
     mask_dst_overlap_c = (cls_dst_kind != 2'd2) &&
                          (grp_base(vd_i, dst_emul_e[3:0]) == 5'd0);
 
-    overlap_partial_c = grp_overlap(vd_i, dst_emul_e[3:0], vs1_i, src_emul_e[3:0]) &&
+    overlap_partial_c = !src1_scalar_i &&
+                        grp_overlap(vd_i, dst_emul_e[3:0], vs1_i, src_emul_e[3:0]) &&
                         !grp_equal(vd_i, dst_emul_e[3:0], vs1_i, src_emul_e[3:0]);
-    overlap_any_c     = grp_overlap(vd_i, dst_emul_e[3:0], vs1_i, src_emul_e[3:0]);
+    overlap_any_c     = !src1_scalar_i &&
+                        grp_overlap(vd_i, dst_emul_e[3:0], vs1_i, src_emul_e[3:0]);
 
     overlap_partial_c = overlap_partial_c ||
-                        (grp_overlap(vd_i, dst_emul_e[3:0], vs2_i, src_emul_e[3:0]) &&
-                         !grp_equal(vd_i, dst_emul_e[3:0], vs2_i, src_emul_e[3:0]));
+                        (grp_overlap(vd_i, dst_emul_e[3:0], vs2_i, vs2_exp) &&
+                         !grp_equal(vd_i, dst_emul_e[3:0], vs2_i, vs2_exp));
     overlap_any_c     = overlap_any_c ||
-                        grp_overlap(vd_i, dst_emul_e[3:0], vs2_i, src_emul_e[3:0]);
+                        grp_overlap(vd_i, dst_emul_e[3:0], vs2_i, vs2_exp);
 
     overlap_partial_c = overlap_partial_c ||
                         (grp_overlap(vd_i, dst_emul_e[3:0], vs3_i, src_emul_e[3:0]) &&

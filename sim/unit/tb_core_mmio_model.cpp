@@ -1291,8 +1291,9 @@ class Harness {
     }
 
     // The standalone redirect arbiter is not the subject of this case.
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
 
@@ -1475,8 +1476,6 @@ class Harness {
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " retired=" + Dec(dut_->o_commit_o) +
-           " unsupported=" + Dec(dut_->o_unsupported_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
            " redirects=" + Dec(dut_->o_redirect_o) +
            " recovering=" + Dec(dut_->o_recovering_o) +
            " sq=" + Dec(dut_->o_mem_sq_occupied_o) +
@@ -1647,8 +1646,6 @@ void CheckCommon(Vmosaic_core_tb* dut, Harness* h, const Device& dut_dev,
   CheckStream(h, ref);
   CheckDeviceLog(h, &dut_dev, &ref_dev);
   CheckCounters(dut, h, core_only_dev, core_only_ram);
-  h->Check("no macro was refused as unsupported: " + Dec(dut->o_unsupported_o),
-           dut->o_unsupported_o == 0, "unsupported " + Dec(dut->o_unsupported_o));
   h->Check("the program wrote the exit register with the locked pass code: " +
                Dec(dut_dev.exit_code()),
            dut_dev.exit_code() == ev.exit_value, "exit code " + Dec(dut_dev.exit_code()));

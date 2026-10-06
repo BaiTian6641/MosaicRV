@@ -1,0 +1,49 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "7f00807f7f00807f8000fe7f8000fe7f",
+      "offset": 0
+    },
+    {
+      "bytes": "7f0080007f0080008000fe008000fe00",
+      "offset": 32
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x00 avl=vlmax -> vl=16 (vlmax=16)",
+    "vle8.v: 16 element(s) from a+0",
+    "vle8.v: 16 element(s) from b+0",
+    "vwmulu.vv: widening product at 2*SEW=16 -> [0x007f, 0x7f80, 0x007f, 0x7f80, 0x0080, 0x7ffe, 0x0080, 0x7ffe, 0x0000, 0x007e, 0x407e, 0x0180, 0x01fa, 0x3872, 0x3872, 0x0771]",
+    "vwmul.vv: widening product at 2*SEW=16 -> [0x007f, 0x0080, 0x007f, 0x0080, 0x0080, 0x00fe, 0x0080, 0x00fe, 0x0000, 0x007e, 0xc17e, 0xfe80, 0xfffa, 0xe372, 0xe372, 0x0771]",
+    "vsetvli: vtypei=0x08 avl=vlmax -> vl=8 (vlmax=8)",
+    "vse16.v: 8 active element(s) to res+0",
+    "vse16.v: 8 active element(s) to res+32"
+  ],
+  "fill": [
+    {
+      "count": 16,
+      "offset": 16,
+      "reason": "bss-fill"
+    },
+    {
+      "count": 16,
+      "offset": 48,
+      "reason": "bss-fill"
+    }
+  ],
+  "input": 0,
+  "policy": [],
+  "program": "g16_mulw_e8_vv",
+  "sig": [
+    "0x1b6d53385bc16d8d",
+    "0xf140bf5bea517910",
+    "0x7294b1b2a24fc270",
+    "0xcddef9f08bf087e7"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 16,
+  "vlmax": 16,
+  "vtype": 0
+}

@@ -1,0 +1,81 @@
+{
+  "guards": [
+    {
+      "bytes": 64,
+      "fill": "0xa5",
+      "symbol": "mosaic_guard_lo"
+    },
+    {
+      "bytes": 64,
+      "fill": "0x5a",
+      "symbol": "mosaic_guard_hi"
+    }
+  ],
+  "instances": [
+    {
+      "a": "0x0fedcba987654321",
+      "b": "0xa5a5a5a5a5a5a5a5",
+      "c": "0x0000000000000800",
+      "derivation": [
+        "message length 24 = 16 + ((c>>8)&31), one SHA-256 block; bytes from the common shape selector seeded with mix(a, b)",
+        "hand compression cross-checked against hashlib; work = 24 message bytes + 64 rounds",
+        "digest = acf9a734a94ffd5d2f134c608b42bcd7e463cb204f0de91df23a4eccde7c178e"
+      ],
+      "input": 0,
+      "kind": "normal",
+      "result_hex": "acf9a734a94ffd5d2f134c608b42bcd7e463cb204f0de91df23a4eccde7c178e0000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x74da11ba1b98c60c",
+        "0xe3023fd0338f96d0",
+        "0xacf9a734a94ffd5d",
+        "0x0000000000000058"
+      ],
+      "work": 88
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "derivation": [
+        "message length 16 = 16 + ((c>>8)&31), one SHA-256 block; bytes from the common shape selector seeded with mix(a, b)",
+        "hand compression cross-checked against hashlib; work = 16 message bytes + 64 rounds",
+        "digest = 374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb"
+      ],
+      "input": 1,
+      "kind": "boundary",
+      "result_hex": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb0000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0xafb0d899dccc7c21",
+        "0x21069c8ae7d74ee2",
+        "0x374708fff7719dd5",
+        "0x0000000000000050"
+      ],
+      "work": 80
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x0123456789abcdef",
+      "c": "0x0000000000001e02",
+      "derivation": [
+        "message length 46 = 16 + ((c>>8)&31), one SHA-256 block; bytes from the common shape selector seeded with mix(a, b)",
+        "hand compression cross-checked against hashlib; work = 46 message bytes + 64 rounds",
+        "digest = cbff675e9513e3e961ce496b9d764a4526b3a44219628943fd49f00fcba9e67f"
+      ],
+      "input": 2,
+      "kind": "adversarial",
+      "result_hex": "cbff675e9513e3e961ce496b9d764a4526b3a44219628943fd49f00fcba9e67f0000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0xd3284979f4a4b195",
+        "0x49e7f133ca7c1fa2",
+        "0xcbff675e9513e3e9",
+        "0x000000000000006e"
+      ],
+      "work": 110
+    }
+  ],
+  "program": "w04_sha256",
+  "res_size": 64,
+  "res_symbol": "mosaic_res",
+  "source_of_truth": "tools/mosaic/prog_oracle.py",
+  "status_symbol": "mosaic_prog_status"
+}

@@ -1,0 +1,60 @@
+{
+ "before_duplicate_dut": {
+  "strict": true,
+  "first_mismatch": null,
+  "scope": "contradictory duplicate was silently overwritten"
+ },
+ "source_sha256": "f3ac3b7d20b714a8bda7f1a1ce62c362e110a97cb519c4ef7a67ed5b4e436c7e",
+ "observations": [
+  {
+   "control": "baseline",
+   "expected": null,
+   "observed": null,
+   "result": {
+    "strict": true,
+    "windows_compared": 1,
+    "bytes_compared": 1,
+    "first_mismatch": null
+   }
+  },
+  {
+   "control": "wrong_byte",
+   "expected": "BYTE_MISMATCH",
+   "observed": "BYTE_MISMATCH",
+   "result": {
+    "strict": true,
+    "windows_compared": 1,
+    "bytes_compared": 1,
+    "first_mismatch": {
+     "addr": 2147483648,
+     "dut_byte": 0,
+     "ref_byte": 1
+    }
+   }
+  },
+  {
+   "control": "missing_dut",
+   "expected": "MEMORY_UNOBSERVED",
+   "observed": "MEMORY_UNOBSERVED",
+   "result": {
+    "detail": "dut readback ranges differ from the requested windows"
+   }
+  },
+  {
+   "control": "duplicate_dut",
+   "expected": "MEMORY_UNOBSERVED",
+   "observed": "MEMORY_UNOBSERVED",
+   "result": {
+    "detail": "dut returned a duplicate RAM readback range"
+   }
+  },
+  {
+   "control": "duplicate_ref",
+   "expected": "MEMORY_UNOBSERVED",
+   "observed": "MEMORY_UNOBSERVED",
+   "result": {
+    "detail": "ref returned a duplicate RAM readback range"
+   }
+  }
+ ]
+}

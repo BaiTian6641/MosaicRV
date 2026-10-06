@@ -1,0 +1,81 @@
+{
+  "guards": [
+    {
+      "bytes": 64,
+      "fill": "0xa5",
+      "symbol": "mosaic_guard_lo"
+    },
+    {
+      "bytes": 64,
+      "fill": "0x5a",
+      "symbol": "mosaic_guard_hi"
+    }
+  ],
+  "instances": [
+    {
+      "a": "0x1122334455667788",
+      "b": "0x00ffeeddccbbaa99",
+      "c": "0x0000000000000005",
+      "derivation": [
+        "32-entry table t[i] = base + 4*i with base = mix(mix(a,0x5EED), b); six keys: first/last/middle present, between/below/above absent",
+        "work = total loop probes over the six searches; res[j] = (probes << 32) | index or 0xffffffff",
+        "middle index = 13; total probes = 33"
+      ],
+      "input": 0,
+      "kind": "normal",
+      "result_hex": "00000000060000001f000000050000000d00000005000000ffffffff06000000ffffffff06000000ffffffff05000000",
+      "sig": [
+        "0xf38352f1545216e8",
+        "0x80bda5bf37f97736",
+        "0x00000003ffffffcc",
+        "0x0000000000000021"
+      ],
+      "work": 33
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000000",
+      "derivation": [
+        "32-entry table t[i] = base + 4*i with base = mix(mix(a,0x5EED), b); six keys: first/last/middle present, between/below/above absent",
+        "work = total loop probes over the six searches; res[j] = (probes << 32) | index or 0xffffffff",
+        "middle index = 8; total probes = 30"
+      ],
+      "input": 1,
+      "kind": "boundary",
+      "result_hex": "00000000060000001f000000050000000800000002000000ffffffff06000000ffffffff06000000ffffffff05000000",
+      "sig": [
+        "0xcec5269daf1adf9a",
+        "0xe0bda5ba11f977a6",
+        "0x00000004fffffff6",
+        "0x000000000000001e"
+      ],
+      "work": 30
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0xffffffffffffffff",
+      "c": "0x000000000000000f",
+      "derivation": [
+        "32-entry table t[i] = base + 4*i with base = mix(mix(a,0x5EED), b); six keys: first/last/middle present, between/below/above absent",
+        "work = total loop probes over the six searches; res[j] = (probes << 32) | index or 0xffffffff",
+        "middle index = 23; total probes = 33"
+      ],
+      "input": 2,
+      "kind": "adversarial",
+      "result_hex": "00000000060000001f000000050000001700000005000000ffffffff06000000ffffffff06000000ffffffff05000000",
+      "sig": [
+        "0xe2cb234bf8882782",
+        "0x80bda5c92bf97736",
+        "0x00000003ffffffd6",
+        "0x0000000000000021"
+      ],
+      "work": 33
+    }
+  ],
+  "program": "w06_binary_search",
+  "res_size": 48,
+  "res_symbol": "mosaic_res",
+  "source_of_truth": "tools/mosaic/prog_oracle.py",
+  "status_symbol": "mosaic_prog_status"
+}

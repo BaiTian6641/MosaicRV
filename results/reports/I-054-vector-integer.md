@@ -266,3 +266,28 @@ binary exits 1 at `slide1up-vstart: restart must read previous elements 1 and 2`
 This supersedes the historical “vstart restart is not exercised” statement for
 this specific operation only. It does not close descriptor restart, whole-V
 acceptance, or currently pending vector DIEL/widening-policy integration.
+
+## 2026-10-06 — widened reduction seed and legal scalar/immediate forms
+
+The independently recorded64-program corpus exposed a real reduction-width
+defect: vwredsumu initial accumulator700 was truncated to188, producing955
+instead of1467. Reduction vs1[0] and vd[0] now name single registers independent
+of LMUL; a widening seed is read and retained at2*SEW. The old leaf oracle
+mirrored the truncation. Its corrected register extent checks retain the full
+observation span by separately priming and reading adjacent physical registers,
+not by demanding out-of-range EMUL1 element reads return another register's data.
+Parent p2 leaf PASS: **100281 checks,346 cells,17 families,109773 cycles**.
+
+Core decode now admits legal vrsub.vx/.vi, immediate shifts/slides and
+vrgather.vx/.vi. Shift/permutation immediates are unsigned; arithmetic immediates
+retain sign extension. Scalar/immediate fields are excluded from vector-group
+overlap checks. The corrected independently generated corpus PASSes **64/64**
+on the actual p2 Core, including VL0, trimmed VL and nonzero vstart.
+No configuration-snapshot defect was inferred from the earlier faulty VL CSR
+emitter (0xC00 cycle instead of0xC20 vl).
+
+All corpus/goldens were written only by
+`tools/host_oracle.py --record --vector`; --all/--check-golden-only pass in both
+scalar and vector modes. The original39 scalar cases and19 vector programs
+remain unchanged. This is bounded corpus/implementation proof, not whole V
+or all-lane/reference/RVA23 sign-off.

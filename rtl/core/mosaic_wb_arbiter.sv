@@ -1,10 +1,13 @@
 // ============================================================================
 // mosaic_wb_arbiter -- the completion path (work package I-026).
 //
-// Four producers deliver a `mosaic_uop_pkg::wb_event_t`: the two clusters, the
-// shared MUL/DIV unit (whose result arrives out of band with its identity), and
-// the memory path, whose producer port was added by I-023 when the LSU was
-// integrated into the core.
+// The completion sources deliver a `mosaic_uop_pkg::wb_event_t` each: the
+// cluster ALUs (sources 0..MOSAIC_CLUSTERS-1), the shared MUL/DIV unit (whose
+// result arrives out of band with its identity), and the memory path, whose
+// producer port was added by I-023 when the LSU was integrated into the core.
+// The arity is the SOURCES parameter; the default, MOSAIC_CLUSTERS+2, matches
+// the two-cluster core (two ALU sources, one MUL/DIV source, one completion
+// mux for the memory path and the out-of-band completions).
 // This module is the single place where a completion becomes architectural:
 // it writes the value into the physical register file, tells rename that the
 // producer for that (tag, generation) has written, tells the ROB the uop is
@@ -133,35 +136,31 @@ localparam int unsigned WBA_RGEN_W  = mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN;
 localparam int unsigned WBA_UOP_W   = 3;   // $clog2(MOSAIC_MAX_UOPS_PER_MACRO), p0
 
 module mosaic_wb_arbiter #(
-    parameter int unsigned RET_LANES = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH
+    parameter int unsigned RET_LANES = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH,
+    // Completion-source arity: one port per cluster ALU (0..MOSAIC_CLUSTERS-1),
+    // then the shared MUL/DIV unit, then the completion mux for the memory path
+    // and the out-of-band completions.
+    parameter int unsigned SOURCES   = mosaic_cfg_pkg::MOSAIC_CLUSTERS + 2
 ) (
     input  logic                     clk,
     input  logic                     rst,
 
-    // ------------------------------------------------- four completion producers
-    // Each is valid/ready with the payload held stable while valid. `wb_ready`
-    // is the arbiter's statement that it has taken the completion; a producer
-    // that is refused holds it, so nothing can be lost to a full arbiter.
+    // ------------------------------------------------- completion producers
+    // Each is valid/ready with the payload held stable while valid.
+    // `prod_ready` is the arbiter's statement that it has taken the completion;
+    // a producer that is refused holds it, so nothing can be lost to a full
+    // arbiter.
     //
-    // Producer 3 is the memory path (I-023's integration of I-033..I-038): a
-    // load's merged, extended value with its destination, and a store's
+    // The memory-path source is I-023's integration of I-033..I-038: a load's
+    // merged, extended value with its destination, and a store's
     // destination-less completion ("this uop is done, it has no value"). Both
     // are completions with a single identity, which is exactly what a producer
     // port is, so the memory path needs no second completion path at the ROB.
-    // It obeys the same contract as the other three: at most one completion
-    // outstanding until `wb_ready3` is seen.
-    input  mosaic_uop_pkg::wb_event_t wb_ev0,       // cluster 0
-    input  logic                     wb_valid0,
-    output logic                     wb_ready0,
-    input  mosaic_uop_pkg::wb_event_t wb_ev1,       // cluster 1
-    input  logic                     wb_valid1,
-    output logic                     wb_ready1,
-    input  mosaic_uop_pkg::wb_event_t wb_ev2,       // shared MUL/DIV
-    input  logic                     wb_valid2,
-    output logic                     wb_ready2,
-    input  mosaic_uop_pkg::wb_event_t wb_ev3,       // memory path (LSU)
-    input  logic                     wb_valid3,
-    output logic                     wb_ready3,
+    // Every source obeys the same contract: at most one completion outstanding
+    // until its `prod_ready` is seen.
+    input  logic [SOURCES-1:0]       prod_valid,
+    input  mosaic_uop_pkg::wb_event_t prod_ev [SOURCES],
+    output logic [SOURCES-1:0]       prod_ready,
 
     // -------------------------------------------------- PRF write ports (banks)
     output logic [WBA_BANKS-1:0]             prf_wr_en,
@@ -203,10 +202,10 @@ module mosaic_wb_arbiter #(
     output logic [WBA_XLEN-1:0]      wu_val,
 
     // ------------------------------------------------------- ready-table query
-    input  logic [1:0]               q_valid,
-    input  logic [1:0][WBA_TAG_W-1:0] q_tag,
-    input  logic [1:0][WBA_IGEN_W-1:0] q_gen,
-    output logic [1:0]               q_written,
+    input  logic [2:0]               q_valid,
+    input  logic [2:0][WBA_TAG_W-1:0] q_tag,
+    input  logic [2:0][WBA_IGEN_W-1:0] q_gen,
+    output logic [2:0]               q_written,
 
     // ------------------------------------------- durable value stash (retire)
     input  logic [WBA_IDX_W-1:0]     stash_rd    [0:RET_LANES-1],
@@ -233,24 +232,28 @@ module mosaic_wb_arbiter #(
 );
 
   // ------------------------------------------------------------- held events
-  // One holding slot per producer: a producer can have at most one completion
-  // outstanding (its own contract), so four slots are exactly enough and there
-  // is no queue whose full/empty state could lose a result.
-  localparam int unsigned WBA_PRODUCERS = 4;
+  // One holding slot per source: a source can have at most one completion
+  // outstanding (its own contract), so SOURCES slots are exactly enough and
+  // there is no queue whose full/empty state could lose a result.
+  localparam int unsigned WBA_PRODUCERS = SOURCES;
+  // The source-index width is clog2 of the arity, floored at one bit so
+  // SOURCES == 1 elaborates (clog2(1) is zero, which would leave `sel`
+  // zero-width). No source index is truncated.
+  localparam int unsigned WBA_SEL_W = (SOURCES > 1) ? $clog2(SOURCES) : 1;
   mosaic_uop_pkg::wb_event_t pend_ev [0:WBA_PRODUCERS-1];
   logic [WBA_PRODUCERS-1:0]  pend_v;
 
-  // The slot chosen to publish this cycle: lowest-numbered pending producer.
-  logic [1:0]                sel;
+  // The slot chosen to publish this cycle: lowest-numbered pending source.
+  logic [WBA_SEL_W-1:0]      sel;
   logic                      sel_found;
 
   always_comb begin
     sel_found = 1'b0;
-    sel       = 2'd0;
+    sel       = '0;
     for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
       if (!sel_found && pend_v[i]) begin
         sel_found = 1'b1;
-        sel       = 2'(i);
+        sel       = WBA_SEL_W'(i);
       end
     end
   end
@@ -259,25 +262,19 @@ module mosaic_wb_arbiter #(
   always_comb begin
     pub_ev = pend_ev[0];
     for (int unsigned i = 1; i < WBA_PRODUCERS; i++) begin
-      if (sel == 2'(i)) pub_ev = pend_ev[i];
+      if (sel == WBA_SEL_W'(i)) pub_ev = pend_ev[i];
     end
   end
 
   logic publish;
   assign publish = sel_found;
 
-  logic [WBA_PRODUCERS-1:0] wb_ready;
-  assign wb_ready0 = wb_ready[0];
-  assign wb_ready1 = wb_ready[1];
-  assign wb_ready2 = wb_ready[2];
-  assign wb_ready3 = wb_ready[3];
-
-  // A producer's slot is free unless it is occupied and not being published
-  // this cycle: the publish frees its own slot, and the completion replacing it
-  // can be taken in the same cycle.
+  // A source's slot is free unless it is occupied and not being published this
+  // cycle: the publish frees its own slot, and the completion replacing it can
+  // be taken in the same cycle.
   always_comb begin
     for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
-      wb_ready[i] = !pend_v[i] || (publish && (sel == 2'(i)));
+      prod_ready[i] = !pend_v[i] || (publish && (sel == WBA_SEL_W'(i)));
     end
   end
 
@@ -301,13 +298,7 @@ module mosaic_wb_arbiter #(
   assign rob_live      = !rob_cmp_stale && !rob_cmp_bad_uop;
   assign wb_ok         = ren_offered && rob_live && ren_wb_accepted;
 
-`ifdef MOSAIC_WB_MUTANT_EARLY_WAKE
-  // NEGATIVE CONTROL: the wakeup is published for every completion with a
-  // destination, whether or not the register file took the write. A consumer is
-  // then told a value is available for an identity the PRF never stored, and it
-  // computes with that value -- the card's "wakeup before the value is durable".
-  assign write_ok = dst_ok;
-`elsif MOSAIC_WB_MUTANT_STALE_WRITES
+`ifdef MOSAIC_WB_MUTANT_STALE_WRITES
   // MUTANT: the "not already written" half of rename's answer is ignored on the
   // stale side, so a completion of a *previous* owner of the tag writes the
   // register file and wakes a consumer with a value that is not this
@@ -397,7 +388,7 @@ module mosaic_wb_arbiter #(
   logic [WBA_IGEN_W-1:0]         rt_gen [0:WBA_PRF_N-1];
 
   always_comb begin
-    for (int unsigned q = 0; q < 2; q++) begin
+    for (int unsigned q = 0; q < 3; q++) begin
       q_written[q] = 1'b0;
       if (q_valid[q] && (32'(q_tag[q]) < 32'(WBA_PRF_N))) begin
 `ifdef MOSAIC_WB_MUTANT_RT_TAG_ONLY
@@ -428,20 +419,26 @@ module mosaic_wb_arbiter #(
   // the extra ones on a bank are the collisions that had to be delayed. Counted
   // on the pending set *before* this cycle's arrivals, so a cycle in which two
   // same-bank completions arrive is counted on the next cycle, when the second
-  // is still waiting -- which is exactly the delay the case must show.
-  logic [3:0]  bank_hits [0:WBA_BANKS-1];
+  // is still waiting -- which is exactly the delay the case must show. The
+  // per-bank counter is wide enough for every source to land on one bank, and
+  // the bank index is clog2 of the bank count, floored at one bit.
+  localparam int unsigned WBA_HIT_W =
+      (SOURCES < 15) ? 4 : $clog2(SOURCES + 1);
+  localparam int unsigned WBA_BANK_IDX_W =
+      (WBA_BANKS > 1) ? $clog2(WBA_BANKS) : 1;
+  logic [WBA_HIT_W-1:0] bank_hits [0:WBA_BANKS-1];
   logic [31:0] extra_on_bank;
-  logic [1:0]  pend_bank;
+  logic [WBA_BANK_IDX_W-1:0] pend_bank;
 
   always_comb begin
-    for (int unsigned b = 0; b < WBA_BANKS; b++) bank_hits[b] = 4'd0;
+    for (int unsigned b = 0; b < WBA_BANKS; b++) bank_hits[b] = '0;
     for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
-      pend_bank = 2'(32'(pend_ev[i].dst.tag) % 32'(WBA_BANKS));
-      if (pend_v[i]) bank_hits[pend_bank] = bank_hits[pend_bank] + 4'd1;
+      pend_bank = WBA_BANK_IDX_W'(32'(pend_ev[i].dst.tag) % 32'(WBA_BANKS));
+      if (pend_v[i]) bank_hits[pend_bank] = bank_hits[pend_bank] + 1'b1;
     end
     extra_on_bank = 32'd0;
     for (int unsigned b = 0; b < WBA_BANKS; b++) begin
-      if (bank_hits[b] > 4'd1) extra_on_bank = extra_on_bank + (32'(bank_hits[b]) - 32'd1);
+      if (bank_hits[b] > 1) extra_on_bank = extra_on_bank + 32'(bank_hits[b] - 1'b1);
     end
   end
 
@@ -523,19 +520,19 @@ module mosaic_wb_arbiter #(
       stash_valid_q <= {WBA_ROB_N{1'b0}};
     end else begin
       // Publish frees the selected slot; a new completion takes a slot whose
-      // `wb_ready` was high.
+      // `prod_ready` was high.
       for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
-        if (publish && (sel == 2'(i))) begin
+        if (publish && (sel == WBA_SEL_W'(i))) begin
           pend_v[i] <= 1'b0;
         end
       end
 `ifdef MOSAIC_WB_MUTANT_SAMEBANK_DROP
       // MUTANT: a pending completion that shares the selected completion's home
       // bank is discarded instead of being held for a later cycle. The producer
-      // was told `wb_ready`, so the completion is silently lost -- the card's
+      // was told `prod_ready`, so the completion is silently lost -- the card's
       // "conflicting results are lost, not delayed" stated as a defect.
       for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
-        if (publish && pend_v[i] && (sel != 2'(i))) begin
+        if (publish && pend_v[i] && (sel != WBA_SEL_W'(i))) begin
           if ((32'(pend_ev[i].dst.tag) % 32'(WBA_BANKS)) ==
               (32'(sel_tag) % 32'(WBA_BANKS))) begin
             pend_v[i] <= 1'b0;
@@ -543,21 +540,11 @@ module mosaic_wb_arbiter #(
         end
       end
 `endif
-      if (wb_valid0 && wb_ready0) begin
-        pend_ev[0] <= wb_ev0;
-        pend_v[0]  <= 1'b1;
-      end
-      if (wb_valid1 && wb_ready1) begin
-        pend_ev[1] <= wb_ev1;
-        pend_v[1]  <= 1'b1;
-      end
-      if (wb_valid2 && wb_ready2) begin
-        pend_ev[2] <= wb_ev2;
-        pend_v[2]  <= 1'b1;
-      end
-      if (wb_valid3 && wb_ready3) begin
-        pend_ev[3] <= wb_ev3;
-        pend_v[3]  <= 1'b1;
+      for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
+        if (prod_valid[i] && prod_ready[i]) begin
+          pend_ev[i] <= prod_ev[i];
+          pend_v[i]  <= 1'b1;
+        end
       end
 
       if (write_ok) begin

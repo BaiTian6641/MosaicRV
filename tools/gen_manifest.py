@@ -19,7 +19,14 @@ Produces, under ``build/<profile>/``:
 
 If the configuration does not check out, **no** manifest is written and the exit
 status is non-zero. A failed configuration must never leave behind a manifest
-that a later build could mistake for a good one.
+that a later build could mistake for a good one. The same holds for the lockstep
+declaration (config/safety/lockstep.json, I-087): while no replica/comparator
+implementation exists (I-088..I-091 undelivered), a profile that requests
+`dcls-lockstep` or `tmr-lockstep` fails the config gate, and this generator
+additionally refuses to emit anything rather than silently producing an
+ordinary single-core build for a requested lockstep profile. Pass
+``--config-root`` to point the check at a sandboxed config tree (the negative-
+control pattern); the default is the repository ``config/``.
 """
 
 from __future__ import annotations
@@ -1374,9 +1381,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", required=True)
     parser.add_argument("--out", help="output directory (default build/<profile>)")
+    parser.add_argument(
+        "--config-root",
+        help="config tree to check against (default: the repository config/); "
+        "used by sandboxed negative controls",
+    )
     args = parser.parse_args()
 
-    bundle = config_check.load(args.profile)
+    bundle = config_check.load(args.profile, config_root=args.config_root)
     if not bundle.ok:
         for problem in bundle.problems:
             print("ERROR %s" % problem, file=sys.stderr)
@@ -1385,6 +1397,23 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+
+    # Lockstep fail-closed gate (I-087). The config gate above already rejects
+    # an undelivered lockstep request; this second check is the generator's own
+    # contract: it must never emit the ordinary-core packages for a profile
+    # whose declaration requests redundancy hardware that does not exist.
+    safety_mode = config_check.declared_safety_mode(bundle)
+    if safety_mode != "none":
+        print(
+            "ERROR lockstep declaration for %s requests mode %r; no replica/comparator/"
+            "shared-domain implementation or acceptance exists (I-088..I-091, V-081..V-084 "
+            "undelivered), so this generator refuses to emit an ordinary single-core build "
+            "for a requested lockstep profile (docs/stage-9-lockstep-safety.md)"
+            % (args.profile, safety_mode),
+            file=sys.stderr,
+        )
+        return 1
+    safety_decl = bundle.safety["profiles"][args.profile]
 
     advertised, pending = config_check.advertised_capabilities(bundle)
     out_dir = args.out or os.path.join(BUILD_ROOT, args.profile)
@@ -1407,6 +1436,12 @@ def main() -> int:
         "privilege_modes": bundle.profile["privilege_modes"],
         "harts": bundle.profile["harts"],
         "misalignment": bundle.profile["misalignment"],
+        "safety": {
+            "mode": safety_mode,
+            "protected_harts": safety_decl["protected_harts"],
+            "protected_resources": safety_decl["protected_resources"],
+            "declaration": "config/safety/lockstep.json",
+        },
         "reset_vector": bundle.profile["reset"]["reset_vector"],
         "memory_map": [
             {
@@ -1462,6 +1497,7 @@ def main() -> int:
     print("profile %s: wrote %s" % (args.profile, os.path.relpath(manifest_path, config_check.REPO_ROOT)))
     print("  isa_string      : %s" % manifest["isa_string"])
     print("  misa reset      : 0x%016x" % manifest["misa_reset"])
+    print("  safety mode     : %s" % safety_mode)
     print("  advertised      : %s" % (", ".join(advertised) or "(none yet)"))
     print("  not yet impl    : %s" % (", ".join(pending) or "(none)"))
     print("  rtl sources     : %d" % len(sources))

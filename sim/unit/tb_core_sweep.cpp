@@ -109,7 +109,6 @@
 #include <deque>
 #include <fstream>
 #include <map>
-#include <set>
 #include <sstream>
 #include <string>
 #include <unistd.h>
@@ -138,11 +137,6 @@ constexpr int kSettleCycles = 8;
 // timeout. crt0 zeroes ~17 KiB of stack in a store loop, so forward progress is
 // visible almost every cycle when the machine is healthy.
 constexpr uint64_t kStallCycles = 50000;
-
-// A bound on the delivered-instruction stream the diagnostics keep. The corpus
-// runs deliver ~71k instructions; the cap only stops a runaway from growing the
-// log without bound.
-constexpr size_t kMaxDeliveries = 400000;
 
 // The corpus's own constant, from tests/programs/src/platform.h. Only p08's
 // canary verdict uses it.
@@ -426,18 +420,6 @@ void ApplyProgramRelation(const std::string& program, uint64_t c, uint64_t sig[4
   }
 }
 
-// A mnemonic for the instruction the machine refused. The corpus audit
-// (tests/programs/audit/check_p0_isa.py) proves every instruction in every image
-// is in rv64im_zicsr_zifencei, so a refusal here is either an ECALL/EBREAK
-// before the trap vector is armed, or a decode the machine does not accept.
-std::string DescribeStop(uint32_t bits) {
-  if (bits == 0x00000073u) return "ECALL";
-  if (bits == 0x00100073u) return "EBREAK";
-  char text[32];
-  std::snprintf(text, sizeof(text), "0x%08x", bits);
-  return std::string("instruction word ") + text;
-}
-
 // The frozen protocol's harness override of input word 0, seeded exactly as
 // CASE=core.trap_csr_program seeds it. The memory model serves FROMHOST as a
 // *device*: a read at exactly that address returns the input word, whatever its
@@ -461,13 +443,12 @@ void SeedFromhost(mosaic::MemoryModel* mem, uint64_t value) {
 // ============================================================================
 // The run
 // ============================================================================
-enum class RunStatus { kPass, kFail, kStopped, kTimeout, kStalled, kSetupError };
+enum class RunStatus { kPass, kFail, kTimeout, kStalled, kSetupError };
 
 const char* StatusName(RunStatus status) {
   switch (status) {
     case RunStatus::kPass: return "PASS";
     case RunStatus::kFail: return "FAIL";
-    case RunStatus::kStopped: return "STOP";
     case RunStatus::kTimeout: return "TIMEOUT";
     case RunStatus::kStalled: return "STALL";
     case RunStatus::kSetupError: return "SETUP";
@@ -495,12 +476,6 @@ struct RunRecord {
   uint64_t redirects = 0;
   uint64_t traps_taken = 0;
   int first_diverge = -1;
-  uint64_t stop_pc = 0;
-  uint32_t stop_bits = 0;
-  uint64_t stop_cycle = 0;
-  uint64_t stop_rob_occupied = 0;
-  bool delivery_tracking_overflowed = false;
-  uint64_t unsupported = 0;
   uint64_t illegal = 0;
   uint64_t invariant_violations = 0;
   std::string invariant_first;
@@ -613,17 +588,9 @@ class Sweep {
     cycles_ = 0;
     violations_ = 0;
     invariant_first_.clear();
-    last_unsupported_ = 0;
-    stop_pc_ = 0;
-    stop_bits_ = 0;
-    stop_cycle_ = 0;
-    saw_unsupported_ = false;
     last_commit_ = 0;
     last_alloc_ = 0;
     last_progress_ = 0;
-    delivered_.clear();
-    retired_pcs_.clear();
-    delivery_tracking_overflowed_ = false;
 
     dut_->clk = 0;
     dut_->rst = 1;
@@ -636,27 +603,6 @@ class Sweep {
         record.status = RunStatus::kPass;
         break;
       }
-      if (dut_->o_stopped_o != 0) {
-        record.status = RunStatus::kStopped;
-        // The refusal is registered (`stop_q`) and the counter that counts it
-        // rises on the same edge, so Observe() cannot see that transition. The
-        // refused instruction is named from the delivered/retired streams: it is
-        // the oldest instruction the front end delivered whose PC never retired,
-        // because the machine quiesces with an empty ROB (everything dispatched
-        // before the refusal retires) and the dispatch consumes in order.
-        if (!saw_unsupported_) {
-          saw_unsupported_ = true;
-          stop_cycle_ = cycles_;
-          for (const Delivery& d : delivered_) {
-            if (retired_pcs_.find(d.pc) == retired_pcs_.end()) {
-              stop_pc_ = d.pc;
-              stop_bits_ = d.bits;
-              break;
-            }
-          }
-        }
-        break;
-      }
       if (cycles_ >= max_cycles) {
         record.status = RunStatus::kTimeout;
         break;
@@ -666,31 +612,20 @@ class Sweep {
         break;
       }
     }
-    const bool finished = (record.status == RunStatus::kPass);
-    if (finished) {
+    if (record.status == RunStatus::kPass) {
+      // Let the last recovery/authorisation land before the signature is read.
       for (int i = 0; i < kSettleCycles; i++) Cycle(false, &imem, &dmem);
-    } else if (record.status == RunStatus::kStopped) {
-      // Let the machine quiesce (the refusal stops dispatch; the ROB drains) so
-      // the ROB occupancy describes the stop and the delivered/retired streams
-      // agree about what never retired.
-      for (int i = 0; i < 8 * kSettleCycles; i++) Cycle(false, &imem, &dmem);
     }
 
     record.cycles = cycles_;
     record.retires = dut_->o_commit_o;
     record.redirects = dut_->o_redirect_o;
     record.traps_taken = dut_->o_csr_trap_o;
-    record.unsupported = dut_->o_unsupported_o;
     record.illegal = dut_->o_illegal_o;
-    record.stop_pc = stop_pc_;
-    record.stop_bits = stop_bits_;
-    record.stop_cycle = stop_cycle_;
-    record.stop_rob_occupied = dut_->o_rob_occupied_o;
-    record.delivery_tracking_overflowed = delivery_tracking_overflowed_;
     record.invariant_violations = violations_;
     record.invariant_first = invariant_first_;
 
-    if (finished) {
+    if (record.status == RunStatus::kPass) {
       std::vector<uint64_t> words;
       if (dut_mem.ReadSignature(&words) && words.size() == 4) {
         record.signature_readable = true;
@@ -759,41 +694,6 @@ class Sweep {
 
  private:
   void Observe() {
-    // The front end's delivered stream, in order. A new delivery is the fetch
-    // output register holding an instruction it did not hold the cycle before.
-    if (dut_->o_dbg_deliver_valid_o != 0) {
-      const uint64_t pc = dut_->o_dbg_deliver_pc_o;
-      const uint32_t bits = static_cast<uint32_t>(dut_->o_dbg_deliver_bits_o);
-      if (delivered_.empty() || delivered_.back().pc != pc ||
-          delivered_.back().bits != bits) {
-        if (delivered_.size() < kMaxDeliveries) {
-          delivered_.push_back(Delivery{pc, bits});
-        } else {
-          delivery_tracking_overflowed_ = true;
-        }
-      }
-    }
-    {
-      const uint32_t mask =
-          (g_.retire_width >= 32) ? 0xFFFFFFFFu : ((1u << g_.retire_width) - 1u);
-      const uint32_t got = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
-      for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
-        if ((got & (1u << lane)) != 0) {
-          retired_pcs_.insert(PayloadLane(dut_->ev_pc_o, lane));
-        }
-      }
-    }
-
-    if (dut_->o_unsupported_o != last_unsupported_) {
-      if (!saw_unsupported_) {
-        saw_unsupported_ = true;
-        stop_pc_ = dut_->o_dbg_deliver_pc_o;
-        stop_bits_ = static_cast<uint32_t>(dut_->o_dbg_deliver_bits_o);
-        stop_cycle_ = cycles_;
-      }
-      last_unsupported_ = dut_->o_unsupported_o;
-    }
-
     // Invariants every other core case asserts, kept here so a sweep run that
     // corrupts the machine's bookkeeping fails where it happened.
     if (dut_->o_squash_nc_o != 0 || dut_->o_squash_under_o != 0 ||
@@ -862,8 +762,9 @@ class Sweep {
     }
 
     // The standalone redirect arbiter DUT is driven by CASE=fabric.fixed_two_cluster.
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     // No interrupt is asserted for any corpus program.
@@ -919,25 +820,10 @@ class Sweep {
   Geometry g_;
   uint64_t cycles_ = 0;
   uint64_t violations_ = 0;
-  uint64_t last_unsupported_ = 0;
-  uint64_t stop_pc_ = 0;
-  uint32_t stop_bits_ = 0;
-  uint64_t stop_cycle_ = 0;
-  bool saw_unsupported_ = false;
   uint64_t last_commit_ = 0;
   uint64_t last_alloc_ = 0;
   uint64_t last_progress_ = 0;
   std::string invariant_first_;
-  // For the STOP diagnosis: the front end's delivered instruction stream, in
-  // order, and the set of PCs that retired. The instruction the dispatch refused
-  // is the oldest delivery whose PC never retired (see the diagnosis in main()).
-  struct Delivery {
-    uint64_t pc;
-    uint32_t bits;
-  };
-  std::vector<Delivery> delivered_;
-  std::set<uint64_t> retired_pcs_;   // needs <set>
-  bool delivery_tracking_overflowed_ = false;
 };
 
 // ============================================================================
@@ -1074,7 +960,6 @@ int main(int argc, char** argv) {
     records.reserve(oracle.size());
 
     int failures = 0;
-    int stopped = 0;
     uint64_t total_cycles = 0;
     uint64_t total_retires = 0;
 
@@ -1168,11 +1053,7 @@ int main(int argc, char** argv) {
                     record.first_diverge < 0 ? "-"
                                              : Dec(static_cast<uint64_t>(record.first_diverge))
                                                    .c_str());
-        if (record.status == RunStatus::kStopped) {
-          ++stopped;
-        } else {
-          ++failures;
-        }
+        ++failures;
       }
       records.push_back(record);
     }
@@ -1187,23 +1068,6 @@ int main(int argc, char** argv) {
           record.program + " in" + Dec(static_cast<uint64_t>(record.input));
       if (record.status == RunStatus::kSetupError) {
         std::printf("SETUP %s: %s\n", label.c_str(), record.note.c_str());
-      } else if (record.status == RunStatus::kStopped) {
-        std::printf(
-            "STOP  %s: the machine refused %s at pc=%s (cycle %llu) and stopped "
-            "(unsupported=%llu, illegal=%llu, rob_occupied=%llu%s). The refused "
-            "instruction is the oldest the front end delivered whose PC never "
-            "retired.\n",
-            label.c_str(), DescribeStop(record.stop_bits).c_str(),
-            U64(record.stop_pc).c_str(),
-            static_cast<unsigned long long>(record.stop_cycle),
-            static_cast<unsigned long long>(record.unsupported),
-            static_cast<unsigned long long>(record.illegal),
-            static_cast<unsigned long long>(record.stop_rob_occupied),
-            record.delivery_tracking_overflowed ? ", delivery stream truncated" : "");
-        std::printf("      oracle expects sig = %s %s %s %s (traps=%s)\n",
-                    U64(record.expect[0]).c_str(), U64(record.expect[1]).c_str(),
-                    U64(record.expect[2]).c_str(), U64(record.expect[3]).c_str(),
-                    record.traps.c_str());
       } else if (record.status == RunStatus::kTimeout ||
                  record.status == RunStatus::kStalled) {
         std::printf(
@@ -1236,10 +1100,8 @@ int main(int argc, char** argv) {
                     U64(record.got[2]).c_str(), U64(record.got[3]).c_str(),
                     U64(record.ref_sig[0]).c_str(), U64(record.ref_sig[1]).c_str(),
                     U64(record.ref_sig[2]).c_str(), U64(record.ref_sig[3]).c_str());
-        std::printf("      machine counters: unsupported=%llu illegal=%llu stopped=%d\n",
-                    static_cast<unsigned long long>(record.unsupported),
-                    static_cast<unsigned long long>(record.illegal),
-                    dut.o_stopped_o != 0 ? 1 : 0);
+        std::printf("      machine counters: illegal=%llu\n",
+                    static_cast<unsigned long long>(record.illegal));
       }
       if (!record.note.empty()) {
         std::printf("      note: %s\n", record.note.c_str());
@@ -1256,17 +1118,14 @@ int main(int argc, char** argv) {
     }
 
     // ------------------------------------------------------------- summary
-    std::printf("\nsummary: %zu runs (%zu programs x %d inputs): %d PASS, %d FAIL, %d "
-                "STOPPED; cycles=%llu retires=%llu\n",
-                records.size(), oracle.size() / 3, 3,
-                static_cast<int>(records.size()) - failures - stopped, failures, stopped,
+    const int passed_count = static_cast<int>(records.size()) - failures;
+    std::printf("\nsummary: %zu runs (%zu programs x %d inputs): %d PASS, %d "
+                "FAIL; cycles=%llu retires=%llu\n",
+                records.size(), oracle.size() / 3, 3, passed_count, failures,
                 static_cast<unsigned long long>(total_cycles),
                 static_cast<unsigned long long>(total_retires));
 
-    // A stop is a corpus program the machine cannot run, and the machine is
-    // documented to run the whole corpus; so it fails the case too, but with its
-    // own name in the summary rather than being averaged into "FAIL".
-    const int bad = failures + stopped;
+    const int bad = failures;
     passed = (bad == 0) && (reporter.failures() == 0);
 
     // The relations this sweep applies are stated as checks so that a program
@@ -1289,9 +1148,8 @@ int main(int argc, char** argv) {
 
     detail = "programs=" + Dec(oracle.size() / 3) + " inputs=3 runs=" +
              Dec(static_cast<uint64_t>(records.size())) + " pass=" +
-             Dec(static_cast<uint64_t>(records.size()) - static_cast<uint64_t>(bad)) +
-             " fail=" + Dec(static_cast<uint64_t>(failures)) + " stopped=" +
-             Dec(static_cast<uint64_t>(stopped)) + " cycles=" + Dec(total_cycles) +
+             Dec(static_cast<uint64_t>(passed_count)) +
+             " fail=" + Dec(static_cast<uint64_t>(failures)) + " cycles=" + Dec(total_cycles) +
              " retires=" + Dec(total_retires) + " oracle=tools/host_oracle.py";
   } catch (const Failure& f) {
     reporter.Mismatch(f.what, "the sweep runs", "contract violated");

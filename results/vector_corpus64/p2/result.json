@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "vec.selfcheck_corpus",
+  "verdict": "FAIL",
+  "detail": "50/64 self-checking RVV programs reached the pass trap",
+  "seed": 1,
+  "max_cycles": 2000000,
+  "checks": 64,
+  "failures": 14,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-05T23:57:14Z",
+  "first_mismatch": "",
+  "failed_checks": ["g01_addsub_e8_wrap: wrote TOHOST=0x0000000000000002 (FAIL); trapped: mcause=2", "g04_addsub_e64_wrap_vx: wrote TOHOST=0x0000000000000002 (FAIL); trapped: mcause=2", "g06_addsub_e16_rsub_neg: wrote TOHOST=0x0000000000000002 (FAIL); trapped: mcause=2", "g20_shift_e16_vi: wrote TOHOST=0x0000000000000002 (FAIL); trapped: mcause=2", "g35_avg_e32_rdn: wrote TOHOST=0x0000000000000002 (FAIL); check 1 failed at byte offset 0", "g36_masklog_e8_all8: wrote TOHOST=0x0000000000000002 (FAIL); check 1 failed at byte offset 12", "g37_masklog_e8_vl8: wrote TOHOST=0x0000000000000002 (FAIL); check 3 failed at byte offset 0", "g42_slide_e8_vi: wrote TOHOST=0x0000000000000002 (FAIL); trapped: mcause=2", "g44_gather_e16_vx: wrote TOHOST=0x0000000000000002 (FAIL); trapped: mcause=2", "g45_gather_e8_vi: wrote TOHOST=0x0000000000000002 (FAIL); trapped: mcause=2", "g52_redwide_e8_sumu: wrote TOHOST=0x0000000000000002 (FAIL); check 1 failed at byte offset 1", "g53_redwide_e32_sum: wrote TOHOST=0x0000000000000002 (FAIL); trapped: mcause=2", "g62_state_e16_vl0: wrote TOHOST=0x0000000000000002 (FAIL); check 2 failed at byte offset 0", "g63_state_e32_m2_avl_trim: wrote TOHOST=0x0000000000000002 (FAIL); check 5 failed at byte offset 0"]
+}

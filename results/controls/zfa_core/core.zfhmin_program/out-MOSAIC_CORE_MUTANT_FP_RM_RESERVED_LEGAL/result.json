@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "core.zfhmin_program",
+  "verdict": "FAIL",
+  "detail": "contract violated: fcvt.s.h rm=101 (reserved rounding mode) takes exactly two traps (the refusal, then the post-recovery ECALL): traps=1 -- ROB head pc=0x0000000000000000 head_rd=r0 retired=26 allocated=28 inserted=27 occupied=0 illegal=0 traps=1 last_progress=cycle 94",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2145,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T06:47:53Z",
+  "first_mismatch": "fcvt.s.h rm=101 (reserved rounding mode) takes exactly two traps (the refusal, then the post-recovery ECALL): traps=1 -- ROB head pc=0x0000000000000000 head_rd=r0 retired=26 allocated=28 inserted=27 occupied=0 illegal=0 traps=1 last_progress=cycle 94: expected the I-093 floating-point scalar group executes through the core, got the machine stalled or produced the wrong value",
+  "failed_checks": ["fcvt.s.h rm=101 (reserved rounding mode) takes exactly two traps (the refusal, then the post-recovery ECALL) -- traps=1 -- ROB head pc=0x0000000000000000 head_rd=r0 retired=26 allocated=28 inserted=27 occupied=0 illegal=0 traps=1 last_progress=cycle 94", "no contract violation"]
+}

@@ -1,0 +1,38 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "00003c3c3c3c3c3c3c3c3c3c3c3c3c3cffff3c3c3c3c3c3c3c3c3c3c3c3c3c3cbd163c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x08 avl=vlmax -> vl=8 (vlmax=8)",
+    "vle16.v: 8 element(s) from acc+0",
+    "vle16.v: 8 element(s) from a+0",
+    "vle16.v: 8 element(s) from seed+0",
+    "vle16.v: 8 element(s) from seed+0",
+    "vle16.v: 8 element(s) from seed+0",
+    "vredand.vs: vd[0] = vs1[0] & 8 element(s) -> 0x00",
+    "vredor.vs: vd[0] = vs1[0] | 8 element(s) -> 0xffff",
+    "vredxor.vs: vd[0] = vs1[0] ^ 8 element(s) -> 0x16bd",
+    "vse16.v: 8 active element(s) to res+0",
+    "vse16.v: 8 active element(s) to res+16",
+    "vse16.v: 8 active element(s) to res+32"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g49_reduce_e16_logic",
+  "sig": [
+    "0x49353693c20ec764",
+    "0x51723695806d36d2",
+    "0x1b7f8c1e188f3d7c",
+    "0xc16d35aa02444b13"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 8,
+  "vlmax": 8,
+  "vtype": 8
+}

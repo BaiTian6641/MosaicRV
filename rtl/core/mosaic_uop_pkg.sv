@@ -150,6 +150,7 @@ package mosaic_uop_pkg;
   // identity. Kept as one packed struct so a consumer stores one field and
   // cannot accidentally store eight of them inconsistently.
   typedef struct packed {
+    logic              uses_rs3;   // Only a real third source participates in wakeup.
     uop_class_e        class_;      // `class` is a reserved word
     logic [XLEN-1:0]   pc;          // the macro's own PC
     // The instruction's own length in bytes: 4 for a base-ISA instruction, 2 for

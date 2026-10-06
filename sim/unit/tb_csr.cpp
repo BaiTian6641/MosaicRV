@@ -316,6 +316,12 @@ constexpr uint64_t kMstatusMpp = 3ull << 11;
 
 uint64_t Bit(uint64_t value, unsigned bit) { return (value >> bit) & 1ull; }
 
+uint64_t StatusView(uint64_t raw) {
+  bool dirty = false;
+  for (unsigned shift : {9u, 13u, 15u}) dirty |= ((raw >> shift) & 3u) == 3u;
+  return (raw & ~(UINT64_C(1) << 63)) | (dirty ? UINT64_C(1) << 63 : 0);
+}
+
 // ------------------------------------------------------------------- shadow
 
 class ShadowCsr {
@@ -348,7 +354,7 @@ class ShadowCsr {
   uint32_t traps_seen() const { return seen_traps_; }
   uint32_t mrets_seen() const { return seen_mrets_; }
 
-  uint64_t mstatus() const { return mstatus_; }
+  uint64_t mstatus() const { return StatusView(mstatus_); }
   uint64_t mtvec() const { return mtvec_; }
   uint64_t mepc() const { return mepc_; }
   uint64_t mcause() const { return mcause_; }
@@ -379,7 +385,7 @@ class ShadowCsr {
   // for mip, the shadow of the counter for cycle/instret, and mtime for time.
   uint64_t ReadValue(int role, uint64_t mip, uint64_t mtime) const {
     switch (role) {
-      case kMstatus: return mstatus_;
+      case kMstatus: return StatusView(mstatus_);
       case kMie: return mie_;
       case kMtvec: return mtvec_;
       case kMscratch: return mscratch_;
@@ -413,8 +419,9 @@ class ShadowCsr {
     const int row = kTable.RowOf(s.addr);
     const int role = kTable.RoleOf(s.addr);
 
-    c.illegal = row < 0;
-    c.wr_illegal = s.we && ((row < 0) || !kTable.WriteLegalRow(row));
+    const bool fp_off = s.addr >= 1 && s.addr <= 3 && ((mstatus_ >> 13) & 3u) == 0;
+    c.illegal = row < 0 || fp_off;
+    c.wr_illegal = s.we && ((row < 0) || !kTable.WriteLegalRow(row) || fp_off);
     // A row this model has no behaviour for (the Zihpm hpmcounter shadows) is
     // still an implemented address: it reads its table reset value -- zero --
     // rather than trapping, which is the whole point of the row existing.
@@ -536,7 +543,7 @@ class ShadowCsr {
 
   Regs Snapshot(uint64_t mip) const {
     Regs r;
-    r.mstatus = mstatus_;
+    r.mstatus = StatusView(mstatus_);
     r.mtvec = mtvec_;
     r.mepc = mepc_;
     r.mcause = mcause_;
@@ -998,7 +1005,9 @@ void PhaseReadOnly(Harness* h, mosaic::Reporter* reporter) {
 // The value a write of `value` must leave, given the table and the WARL rules.
 uint64_t ExpectedAfterWrite(int role, uint64_t value) {
   const uint64_t w = kTable.Wmask(role);
-  return (kTable.Reset(role) & ~w) | (ShadowCsr::CanonicalWrite(role, value) & w);
+  const uint64_t stored =
+      (kTable.Reset(role) & ~w) | (ShadowCsr::CanonicalWrite(role, value) & w);
+  return role == kMstatus ? StatusView(stored) : stored;
 }
 
 void PhaseWarl(Harness* h, mosaic::Reporter* reporter) {
@@ -1116,7 +1125,7 @@ void PhaseIllegalAddress(Harness* h, mosaic::Reporter* reporter) {
   // 0xb03 (mhpmevent3) is the deliberate opposite: it stays unimplemented,
   // because no HPM counter is implemented and so no event selector exists.
   const uint16_t candidates[] = {
-      0x000, 0x001, 0x100, 0x307, 0x30a, 0x310, 0x345, 0x346, 0x347, 0x348,
+      0x000, 0x100, 0x307, 0x30a, 0x310, 0x345, 0x346, 0x347, 0x348,
       0x3ff, 0x400, 0x600, 0x7ff, 0x800, 0x900, 0xa00, 0xb01, 0xb03, 0xc03,
       0xc04, 0xd00, 0xe12, 0xf00, 0xf15, 0xfff};
   const Regs before = ReadAllRegs(h);

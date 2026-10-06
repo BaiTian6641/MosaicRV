@@ -1,0 +1,44 @@
+{
+  "covers": [
+    "LD/SD",
+    "ADD",
+    "BLTU",
+    "shifts",
+    "JAL/JALR"
+  ],
+  "inputs": [
+    {
+      "a": "0x8d3fa1c2e4b65709",
+      "b": "0x1f2e3d4c5b6a7988",
+      "c": "0x0000000000001000",
+      "expect": {
+        "shape": 0
+      },
+      "index": 0,
+      "kind": "normal"
+    },
+    {
+      "a": "0x8000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001003",
+      "expect": {
+        "shape": 3
+      },
+      "index": 1,
+      "kind": "boundary"
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x7fffffffffffffff",
+      "c": "0x0000000000001002",
+      "expect": {
+        "shape": 2
+      },
+      "index": 2,
+      "kind": "adversarial"
+    }
+  ],
+  "oracle": "w02_heapsort",
+  "program": "w02_heapsort",
+  "title": "max-heap heapsort of 24 u64 elements; work = sift comparisons"
+}

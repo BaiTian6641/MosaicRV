@@ -1,0 +1,8 @@
+{
+  "case": "rvv.fp_flags_reduction",
+  "profile": "p2",
+  "clean_rebuild_attempt": 1,
+  "exit": 1,
+  "build_output": "artifact://17951",
+  "compiler_error": "PhaseFpSqrt uses undeclared fmt in exact-model cross-check; fixed by deriving it from sew_l. Strict diagnostics also exposed missing old-vd role initializers and one unused oracle constant; corrected without warning suppression."
+}

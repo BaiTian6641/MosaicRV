@@ -235,7 +235,6 @@ struct Outcome {
   uint64_t vec_vill = 0;
   uint64_t vec_alu_elems = 0;
   uint64_t vec_vrf_bad = 0;
-  bool stopped = false;
   bool timed_out = false;
   bool stalled = false;
   uint64_t cycles = 0;
@@ -265,10 +264,6 @@ class Runner {
       Cycle(false, &imem, &dmem);
       if (mem->finished()) {
         out.finished = true;
-        break;
-      }
-      if (dut_->o_stopped_o != 0) {
-        out.stopped = true;
         break;
       }
       if (cycles_ >= max_cycles) {
@@ -330,8 +325,9 @@ class Runner {
       dut_->dmem_rsp_fault_i = 0;
     }
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->irq_soft_i = 0;
@@ -523,8 +519,7 @@ int main(int argc, char** argv) {
       bool ok = true;
       if (!out.finished) {
         ok = false;
-        detail = out.stopped ? "the machine refused an instruction and stopped"
-               : out.timed_out ? "timed out after " + Dec(options.max_cycles) + " cycles"
+        detail = out.timed_out ? "timed out after " + Dec(options.max_cycles) + " cycles"
                : out.stalled ? "stalled with no forward progress"
                              : "did not reach the exit protocol";
       } else if (!out.passed) {

@@ -600,8 +600,9 @@ class Harness {
     }
 
     // The standalone redirect arbiter is not the subject of this case.
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
 
@@ -753,10 +754,10 @@ class Harness {
       }
       redirects_total_++;
       if (std::getenv("MOSAIC_FENCE_TRACE") != nullptr) {
-        std::printf("  [redir] cycle=%llu pc=%s sq=%u lq=%u busy=%u stopped=%u\n",
+        std::printf("  [redir] cycle=%llu pc=%s sq=%u lq=%u busy=%u\n",
                     static_cast<unsigned long long>(cycles_), U64(pc).c_str(),
                     dut_->o_mem_sq_occupied_o, dut_->o_mem_lq_occupied_o,
-                    dut_->o_mem_lsu_busy_o, dut_->o_stopped_o);
+                    dut_->o_mem_lsu_busy_o);
       }
     }
   }
@@ -779,8 +780,6 @@ class Harness {
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " retired=" + Dec(dut_->o_commit_o) +
-           " unsupported=" + Dec(dut_->o_unsupported_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
            " redirects=" + Dec(dut_->o_redirect_o) +
            " recovering=" + Dec(dut_->o_recovering_o) +
            " sq=" + Dec(dut_->o_mem_sq_occupied_o) +
@@ -908,8 +907,6 @@ int main(int argc, char** argv) {
                        Dec(harness.fence_i_redirects()));
 
     // ---- 4. the machinery stayed clean ----
-    reporter.Check(dut.o_unsupported_o == 0, "no macro was refused as unsupported: " +
-                                                  Dec(dut.o_unsupported_o));
     reporter.Check(dut.o_csr_trap_o == 0, "no exception trap was taken: " +
                                                Dec(dut.o_csr_trap_o));
     reporter.Check(harness.exit_code() == 1,

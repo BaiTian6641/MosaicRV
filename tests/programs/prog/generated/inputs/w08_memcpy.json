@@ -1,0 +1,52 @@
+{
+  "covers": [
+    "LB/SB",
+    "ADDI",
+    "BGEU",
+    "ANDI"
+  ],
+  "inputs": [
+    {
+      "a": "0x05123456789abcde",
+      "b": "0x03edcba987654321",
+      "c": "0x0000000000002800",
+      "expect": {
+        "dst_off": 5,
+        "len_field": 40,
+        "shape": 0,
+        "src_off": 3
+      },
+      "index": 0,
+      "kind": "normal"
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "expect": {
+        "dst_off": 0,
+        "len_field": 0,
+        "shape": 1,
+        "src_off": 0
+      },
+      "index": 1,
+      "kind": "boundary"
+    },
+    {
+      "a": "0x06ffffffffffffff",
+      "b": "0x07ffffffffffffff",
+      "c": "0x0000000000003f02",
+      "expect": {
+        "dst_off": 6,
+        "len_field": 63,
+        "shape": 2,
+        "src_off": 7
+      },
+      "index": 2,
+      "kind": "adversarial"
+    }
+  ],
+  "oracle": "w08_memcpy",
+  "program": "w08_memcpy",
+  "title": "non-overlapping byte copy, possibly unaligned offsets; in-program identity check; work = bytes copied"
+}

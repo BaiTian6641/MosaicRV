@@ -27,7 +27,7 @@
 //
 // The FPU's own declared latency (`o_latency_o`) is captured with every
 // response and exposed as `o_last_latency_o`, so the case can check the
-// declaration (1 cycle for everything but `fdiv`, 66 for `fdiv`) rather than
+// declaration (1 cycle for arithmetic, 66 for `fdiv`, 58 for `fsqrt`) rather than
 // hard-code it.
 //
 // ------------------------------------------------------------ the flag rule
@@ -55,7 +55,7 @@
 //
 // ------------------------------------------------------------ the families
 //
-// NFAM = 10 capability bits, one per family:
+// NFAM = 15 capability bits, one per family:
 //
 //   0 ELEM      vfadd, vfsub, vfrsub, vfmul, vfdiv, vfrdiv
 //   1 MINMAX    vfmin, vfmax
@@ -65,19 +65,41 @@
 //   5 WIDE      vfwcvt.xu.f.v, vfwcvt.x.f.v, vfwcvt.f.xu.v, vfwcvt.f.x.v,
 //               vfwcvt.f.f.v                                 (destination 2*SEW)
 //   6 NARROW    vfncvt.xu.f.w, vfncvt.x.f.w, vfncvt.f.xu.w, vfncvt.f.x.w,
-//               vfncvt.f.f.w, vfncvt.rtz.xu.f.w, vfncvt.rtz.x.f.w  (source 2*SEW)
+//               vfncvt.f.f.w, vfncvt.rtz.xu.f.w, vfncvt.rtz.x.f.w,
+//               vfncvt.rod.f.f.w                             (source 2*SEW)
 //   7 REDSUM    vfredosum (ordered), vfredusum (unordered)
 //   8 REDMINMAX vfredmin, vfredmax
 //   9 REDWIDE   vfwredosum (ordered), vfwredusum (unordered)  (accumulator 2*SEW)
+//  10 SQRT      vfsqrt.v
+//  11 FMA       vfmacc, vfnmacc, vfmsac, vfnmsac,
+//               vfmadd, vfnmadd, vfmsub, vfnmsub   (VV and VF, SEW = 32/64)
+//  12 WIDEFMA   vfwmacc, vfwnmacc, vfwmsac, vfwnmsac (VV and VF, SEW = 32 only;
+//               the old-destination element is the 2*SEW addend)
+//  13 MISC      vfclass, vfmerge.vfm, vfmv.v.f, vfmv.s.f, vfmv.f.s,
+//               vfrec7, vfrsqrt7
+//  14 WIDEARITH vfwadd, vfwsub, vfwmul, vfwadd.w, vfwsub.w (VV and VF;
+//               SEW = 32 only, destination 2*SEW)
 //
-// Deliberately NOT implemented, and therefore not claimable -- there is no bit
-// for them, so they cannot be advertised: `vfsqrt` (the scalar `fsqrt` is
-// declared absent by I-049 and this family would need a datapath that does not
-// exist); the fused multiply-accumulate family (`vfmacc`, `vfnmacc`, `vfmsac`,
-// `vfnmsac`, `vfmadd`, `vfnmadd`, `vfmsub`, `vfnmsub`, `vfwmacc*`, `vfwmsac`,
-// `vfw*` with the same shapes -- the scalar fmadd family is declared absent by
-// I-049); `vfncvt.rod.f.f.w` (round-to-odd is not one of the five rounding modes
-// the shared FPU implements); and `vfmerge`/`vfmv.*`.
+// The op id -> instruction table is the shared contract
+// (`local://VectorFpFullContract.txt`): family 11 ops 0..3 are the
+// accumulate forms (the old destination element is the *addend*, numeric
+// `req_c_i`), ops 4..7 the madd forms (the old destination element is the
+// *multiplicand*, and vs2 is the addend). The fused multiply-add is the
+// scalar datapath's one-rounding `fp_fma` -- never a rounded product plus an
+// add. Family 12 widens both multiplicands exactly (single->double
+// promotion) before the same fused datapath, so the 2*SEW addend sees one
+// rounding of the exact product. Family 13's merge and moves are raw data
+// motion: the mask *selects* the vfmerge source (it is not an inactivity
+// mask), and moves preserve the source payload bit-exactly; `vfmv.f.s`
+// publishes the NaN-boxed element 0 on `exec_acc_o` for the Core's
+// scalar-destination plumbing. Every vector-scalar (`VF`) source obeys the
+// F-extension box rule: at SEW=32 a scalar whose upper 32 bits are not all
+// ones *is* the canonical single NaN.
+//
+// Deliberately NOT implemented, and therefore not claimable: half-precision
+// arithmetic of every kind (families 10..14 are refused at SEW=16, leaving
+// only the two Zvfhmin conversions that families 5/6 already provide), and
+// the vector FP slide instructions.
 //
 // SEW=16 is refused for every operation except the two Zvfhmin conversions --
 // `vfwcvt.f.f.v` (f16 -> f32, F_WIDE op 4) and `vfncvt.f.f.w` (f32 -> f16,
@@ -142,7 +164,7 @@ localparam int unsigned VFP_UOP_W = mosaic_id_pkg::MOSAIC_ID_W_UOP_INDEX;
 module mosaic_vec_fp #(
     parameter int unsigned VLEN = 128,
     parameter int unsigned ELEN = 64,
-    parameter int unsigned NFAM = 10
+    parameter int unsigned NFAM = 15
 ) (
     input  logic                    clk_i,
     input  logic                    rst_i,
@@ -292,6 +314,70 @@ module mosaic_vec_fp #(
 `else
   localparam bit MutHalfArithLegal = 1'b0;
 `endif
+`ifdef MOSAIC_VEC_FP_MUTANT_FMA_THIRD_SRC
+  // NEGATIVE CONTROL (FMA control 1): the fused third source's role is
+  // swapped -- accumulate forms take vs2 as the addend and madd forms take the
+  // old destination as the addend -- so every family-11 element computes
+  // (a*b + wrong-c) with one genuine rounding. A pure `req_c_i`-tied-to-zero
+  // replacement would not distinguish a datapath that ignores rs3 from one
+  // that mis-selects it, so the mutant crosses the roles instead.
+  localparam bit MutFmaThirdSrc = 1'b1;
+`else
+  localparam bit MutFmaThirdSrc = 1'b0;
+`endif
+`ifdef MOSAIC_VEC_FP_MUTANT_FMA_SIGN_PERM
+  // NEGATIVE CONTROL (FMA control 2): the two accumulate-subtract forms
+  // exchange their sign permutations -- vfmsac is answered as vfnmsub's
+  // product/addend signs and vfnmsac as vfmsac's -- with the fused datapath
+  // and operand roles otherwise correct.
+  localparam bit MutFmaSignPerm = 1'b1;
+`else
+  localparam bit MutFmaSignPerm = 1'b0;
+`endif
+`ifdef MOSAIC_VEC_FP_MUTANT_MERGE_MASK_INV
+  // NEGATIVE CONTROL (MISC control 1): vfmerge selects the inverted mask bit,
+  // copying the scalar where v0 says vs2 and vice versa.
+  localparam bit MutMergeMaskInv = 1'b1;
+`else
+  localparam bit MutMergeMaskInv = 1'b0;
+`endif
+`ifdef MOSAIC_VEC_FP_MUTANT_MOVE_BOX_DROP
+  // NEGATIVE CONTROL (MISC control 2): vfmv.f.s publishes the element without
+  // the destination scalar's NaN box (upper 32 bits zero at SEW=32), so the
+  // Core's scalar destination receives a value the register-file rule itself
+  // would read back as the canonical NaN.
+  localparam bit MutMoveBoxDrop = 1'b1;
+`else
+  localparam bit MutMoveBoxDrop = 1'b0;
+`endif
+`ifdef MOSAIC_VEC_FP_MUTANT_REC7_RSQRT_SWAP
+  // NEGATIVE CONTROL (estimate control 1): vfrec7.v is answered with
+  // vfrsqrt7's datapath, so every reciprocal-estimate element carries the
+  // wrong estimate table. The estimate phases' literal anchors and table
+  // sweeps name the check this breaks.
+  localparam bit MutRec7RsqrtSwap = 1'b1;
+`else
+  localparam bit MutRec7RsqrtSwap = 1'b0;
+`endif
+`ifdef MOSAIC_VEC_FP_MUTANT_WIDE_SUB_SWAP
+  // NEGATIVE CONTROL (widening control 1): the widening subtract's operands
+  // are inverted -- vfwsub and vfwsub.w answer vs1-vs2 instead of vs2-vs1 --
+  // so every negative-exactness element flips sign. The widening-arithmetic
+  // destination checks name the element this breaks.
+  localparam bit MutWideSubSwap = 1'b1;
+`else
+  localparam bit MutWideSubSwap = 1'b0;
+`endif
+`ifdef MOSAIC_VEC_FP_MUTANT_ROD_RTZ
+  // NEGATIVE CONTROL (narrowing control 1): vfncvt.rod.f.f.w answers plain
+  // round-toward-zero, dropping the odd bit that makes the result exactly
+  // representable-in-the-destination's-neighborhood. Every inexact element
+  // whose truncated significand is even is answered differently; the
+  // conversion sweep names the check this breaks.
+  localparam bit MutRodRtz = 1'b1;
+`else
+  localparam bit MutRodRtz = 1'b0;
+`endif
 
   // ------------------------------------------------------------- families
   localparam logic [4:0] F_ELEM      = 5'd0;
@@ -304,8 +390,14 @@ module mosaic_vec_fp #(
   localparam logic [4:0] F_REDSUM    = 5'd7;
   localparam logic [4:0] F_REDMINMAX = 5'd8;
   localparam logic [4:0] F_REDWIDE   = 5'd9;
+  localparam logic [4:0] F_SQRT      = 5'd10;
+  localparam logic [4:0] F_FMA       = 5'd11;
+  localparam logic [4:0] F_WIDEFMA   = 5'd12;
+  localparam logic [4:0] F_MISC      = 5'd13;
+  localparam logic [4:0] F_WIDEARITH = 5'd14;
 
   localparam logic [1:0] FORM_VV = 2'd0;
+  localparam logic [1:0] FORM_VF = 2'd1;
 
   // ------------------------------------------------------------- VRF tags
   localparam logic [15:0] TAG_ACC  = 16'h1000;
@@ -313,6 +405,7 @@ module mosaic_vec_fp #(
   localparam logic [15:0] TAG_VS1  = 16'h3000;
   localparam logic [15:0] TAG_MASK = 16'h4000;
   localparam logic [15:0] TAG_DST  = 16'h5000;
+  localparam logic [15:0] TAG_VD   = 16'h6000;
 
   // --------------------------------------------------------------- states
   localparam logic [4:0] S_IDLE  = 5'd0;
@@ -327,6 +420,9 @@ module mosaic_vec_fp #(
   localparam logic [4:0] S_VS2W  = 5'd9;
   localparam logic [4:0] S_VS1R  = 5'd10;
   localparam logic [4:0] S_VS1W  = 5'd11;
+  localparam logic [4:0] S_VDR   = 5'd23;
+  localparam logic [4:0] S_VDW   = 5'd24;
+  localparam logic [4:0] S_RAW   = 5'd25;
   localparam logic [4:0] S_FPU   = 5'd12;
   localparam logic [4:0] S_FPUW  = 5'd13;
   localparam logic [4:0] S_DSTR  = 5'd14;
@@ -382,9 +478,20 @@ module mosaic_vec_fp #(
     logic       iw;        // conversion: 1 = 64-bit integer side
     logic       is;        // conversion: 1 = signed integer side
     logic [2:0] rm;        // rounding mode (instruction's, or fixed for rtz)
-    logic       two;       // a second FPU sub-operation is required
+    logic [1:0] nsub;      // FPU sub-operations per element (1 = the usual one;
+                           // 2 = REDWIDE's promote-then-add and WIDEARITH .w;
+                           // 3 = WIDEFMA / WIDEARITH widen-widen-operate)
+    logic       third;     // a third source (numeric req_c_i) is consumed
+    logic       third_wide; // ... and it is the old destination at 2*SEW
+    logic       wide_a;    // sub-op: promote the vs1/scalar source to 2*SEW
+    logic       wide_b;    // sub-op: promote the vs2 source to 2*SEW
+    logic       wide_b_src;// the vs2 source is already 2*SEW (.w forms)
+    logic       no_fpu;    // raw data motion: no FPU request at all
+    logic       sel_scalar;// vfmerge: the mask bit *selects* scalar vs vs2
+    logic       acc_out;   // vfmv.f.s: the element lands on exec_acc_o
   } fp_plan_t;
 
+  // The family's operation-table size; an op id at or above it is illegal.
   function automatic logic [4:0] fp_op_count(input logic [4:0] f);
     begin
       case (f)
@@ -394,10 +501,15 @@ module mosaic_vec_fp #(
         F_CMP:       fp_op_count = 5'd6;
         F_CVT:       fp_op_count = 5'd6;
         F_WIDE:      fp_op_count = 5'd7;
-        F_NARROW:    fp_op_count = 5'd7;
+        F_NARROW:    fp_op_count = 5'd8;
         F_REDSUM:    fp_op_count = 5'd2;
         F_REDMINMAX: fp_op_count = 5'd2;
         F_REDWIDE:   fp_op_count = 5'd2;
+        F_SQRT:      fp_op_count = 5'd1;
+        F_FMA:       fp_op_count = 5'd8;
+        F_WIDEFMA:   fp_op_count = 5'd4;
+        F_MISC:      fp_op_count = 5'd7;
+        F_WIDEARITH: fp_op_count = 5'd5;
         default:     fp_op_count = 5'd0;
       endcase
     end
@@ -421,7 +533,15 @@ module mosaic_vec_fp #(
       p.iw       = is64;
       p.is       = 1'b0;
       p.rm       = rm_instr;
-      p.two      = 1'b0;
+      p.nsub     = 2'd1;
+      p.third      = 1'b0;
+      p.third_wide = 1'b0;
+      p.wide_a   = 1'b0;
+      p.wide_b   = 1'b0;
+      p.wide_b_src = 1'b0;
+      p.no_fpu   = 1'b0;
+      p.sel_scalar = 1'b0;
+      p.acc_out  = 1'b0;
       case (fam)
         F_ELEM: begin
           case (op)
@@ -524,8 +644,20 @@ module mosaic_vec_fp #(
             end
             4'd5: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = 1'b0; p.is = 1'b0;
                         p.rm = 3'b001; end   // vfncvt.rtz.xu
-            default: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = 1'b0; p.is = 1'b1;
+            4'd6: begin p.fop = mosaic_pkg::FP_CVT_FI; p.iw = 1'b0; p.is = 1'b1;
                         p.rm = 3'b001; end   // vfncvt.rtz.x
+            default: begin
+              // op 7: vfncvt.rod.f.f.w. SEW=32 only (the SEW=16 case is not in
+              // Zvfhmin and is refused by the legality block), so the source is
+              // f64 and the destination f32: the round-to-odd helper's D -> S
+              // form, whose rounding is fixed regardless of rm.
+              p.fop = MutRodRtz ? mosaic_pkg::FP_CVT_FS
+                                : mosaic_pkg::FP_CVT_F_F_ROD;
+              if (MutRodRtz) begin
+                p.rm = 3'b001;      // MUTANT: plain round-toward-zero
+              end
+              p.fmt = 1'b1;
+            end
           endcase
         end
         F_REDSUM: begin
@@ -534,10 +666,85 @@ module mosaic_vec_fp #(
         F_REDMINMAX: begin
           p.fop = (op == 4'd0) ? mosaic_pkg::FP_MIN : mosaic_pkg::FP_MAX;
         end
+        F_SQRT: begin
+          // vfsqrt.v: the scalar fsqrt datapath, one rounding, instruction rm.
+          p.fop = mosaic_pkg::FP_SQRT;
+        end
+        F_FMA: begin
+          // Same-width fused multiply-add. Ops 0..3 are the accumulate forms
+          // (the old destination element is the *addend*: numeric req_c_i);
+          // ops 4..7 the madd forms (the old destination element is the
+          // multiplicand and vs2 is the addend). The sign table is the ISA's
+          // (neg_p, neg_c): fmadd (0,0), fmsub (0,1), fnmadd (1,1), fnmsub
+          // (1,0) -- op[1:0] selects it for both form groups.
+          p.third = 1'b1;
+          case (op[1:0])
+            2'd0: p.fop = mosaic_pkg::FP_MADD;
+            2'd1: p.fop = mosaic_pkg::FP_NMADD;
+            2'd2: p.fop = MutFmaSignPerm ? mosaic_pkg::FP_NMSUB
+                                         : mosaic_pkg::FP_MSUB;
+            default: p.fop = MutFmaSignPerm ? mosaic_pkg::FP_MSUB
+                                            : mosaic_pkg::FP_NMSUB;
+          endcase
+        end
+        F_WIDEFMA: begin
+          // Widening accumulate forms: both multiplicands are promoted
+          // exactly (single -> double) before the fused datapath consumes
+          // them with the 2*SEW old destination, so the product is never
+          // rounded on its way into the single-rounding add.
+          p.third      = 1'b1;
+          p.third_wide = 1'b1;
+          p.wide_a    = 1'b1;
+          p.wide_b    = 1'b1;
+          p.nsub      = 2'd3;
+          p.fmt       = 1'b0;              // the fused operation is double
+          case (op[1:0])
+            2'd0: p.fop = mosaic_pkg::FP_MADD;
+            2'd1: p.fop = mosaic_pkg::FP_NMADD;
+            2'd2: p.fop = mosaic_pkg::FP_MSUB;
+            default: p.fop = mosaic_pkg::FP_NMSUB;
+          endcase
+        end
+        F_MISC: begin
+          case (op)
+            4'd0: p.fop = mosaic_pkg::FP_CLASS;   // vfclass.v: no flags
+            4'd1: begin                           // vfmerge.vfm: mask selects
+              p.no_fpu     = 1'b1;
+              p.sel_scalar = 1'b1;
+            end
+            4'd2: p.no_fpu = 1'b1;                // vfmv.v.f: raw scalar splat
+            4'd3: p.no_fpu = 1'b1;                // vfmv.s.f: element 0 only
+            4'd4: begin                           // vfmv.f.s: scalar extract
+              p.no_fpu  = 1'b1;
+              p.acc_out = 1'b1;
+            end
+            4'd5: p.fop = MutRec7RsqrtSwap ? mosaic_pkg::FP_RSQRT7
+                                           : mosaic_pkg::FP_REC7;
+            default: p.fop = mosaic_pkg::FP_RSQRT7;
+          endcase
+        end
+        F_WIDEARITH: begin
+          // Widening add/sub/mul: 2*SEW = SEW op SEW (ops 0..2) or
+          // 2*SEW = 2*SEW op SEW (ops 3/4, the .w forms: vs2 is already wide).
+          // The narrow sources are promoted exactly; the wide operation is
+          // one FPU operation, so nothing is rounded twice.
+          p.fmt     = 1'b0;                // the wide operation is double
+          p.wide_a  = 1'b1;
+          p.wide_b  = (op <= 4'd2);
+          p.wide_b_src = (op >= 4'd3);
+          p.nsub    = (op <= 4'd2) ? 2'd3 : 2'd2;
+          case (op)
+            4'd0: p.fop = mosaic_pkg::FP_ADD;
+            4'd1: p.fop = mosaic_pkg::FP_SUB;
+            4'd2: p.fop = mosaic_pkg::FP_MUL;
+            4'd3: p.fop = mosaic_pkg::FP_ADD;
+            default: p.fop = mosaic_pkg::FP_SUB;
+          endcase
+        end
         default: begin                   // F_REDWIDE: promote, then add
           p.fop = mosaic_pkg::FP_CVT_SF;
           p.fmt = 1'b0;
-          p.two = 1'b1;
+          p.nsub = 2'd2;
         end
       endcase
       fp_plan = p;
@@ -581,9 +788,13 @@ module mosaic_vec_fp #(
   logic              mbit_q;
   logic              active_q;
   logic [1:0]        sub_q;
+  logic [4:0]        sub_flags_q;
 
   logic [63:0]       a_q;
   logic [63:0]       b_q;
+  logic [63:0]       c_q;         // the old-destination element (third source)
+  logic [63:0]       a_wide_q;    // the exactly promoted vs1/scalar element
+  logic [63:0]       b_wide_q;    // the exactly promoted vs2 element
   logic [63:0]       acc_q;
   logic [63:0]       result_q;
   logic [7:0]        byte_new_q;
@@ -618,8 +829,12 @@ module mosaic_vec_fp #(
   logic dst_mask_c;
   logic unary_c;
   logic binary_c;
-  logic two_c;
+  logic new_fam_c;
+  logic fma_acc_c;
+  logic misc_move_out_c;
+  logic [1:0] nsub_c;
   logic need_vs1_c;
+  logic need_vd_c;
   logic [3:0] op_count_c;
   logic legal_c;
 
@@ -639,8 +854,15 @@ module mosaic_vec_fp #(
     unary_c      = (op_f_q == F_CVT) || (op_f_q == F_WIDE) || (op_f_q == F_NARROW);
     binary_c     = (op_f_q == F_ELEM) || (op_f_q == F_MINMAX) ||
                    (op_f_q == F_SGNJ) || (op_f_q == F_CMP);
-    two_c        = plan_c.two;
-    need_vs1_c   = binary_c && (op_form_q == FORM_VV);
+    new_fam_c    = (op_f_q >= F_SQRT);
+    // Family 11 ops 0..3 are the accumulate forms (old vd is the addend);
+    // ops 4..7 the madd forms (old vd is the multiplicand).
+    fma_acc_c    = (op_f_q == F_FMA) && !op_op_q[2];
+    misc_move_out_c = (op_f_q == F_MISC) && plan_c.acc_out;
+    nsub_c       = plan_c.nsub;
+    need_vs1_c   = (binary_c || plan_c.third || plan_c.wide_a) &&
+                   (op_form_q == FORM_VV);
+    need_vd_c    = plan_c.third;
     op_count_c   = fp_op_count(op_f_q)[3:0];
   end
 
@@ -671,12 +893,31 @@ module mosaic_vec_fp #(
         legal_c = 1'b0;
       end
     end else if ((op_f_q == F_WIDE) || (op_f_q == F_NARROW) ||
-                 (op_f_q == F_REDWIDE)) begin
+                 (op_f_q == F_REDWIDE) || (op_f_q == F_WIDEFMA) ||
+                 (op_f_q == F_WIDEARITH)) begin
       // The effective element width is 2*SEW and the effective LMUL is 2*LMUL.
+      // Every widening family is SEW=32 only: 2*SEW = 64 = ELEN, and half
+      // arithmetic stays illegal without Zvfh.
       if (!sew32) begin
         legal_c = 1'b0;
       end else if (lmul > 4'sd2) begin
         legal_c = 1'b0;
+      end
+    end else if (new_fam_c) begin
+      // Families 10/11/13 (SQRT/FMA/MISC) are S/D only; the SEW=16 refusal
+      // above already covers them. Their forms are VV/VF only.
+      if (op_form_q > FORM_VF) begin
+        legal_c = 1'b0;
+      end else if (op_f_q == F_MISC) begin
+        case (op_op_q)
+          // vfmerge.vfm is encoded vm=0; vfmv.v.f is its vm=1 twin.
+          4'd1:    legal_c = masken_q;
+          // vfmv.v.f / vfmv.s.f / vfmv.f.s: the masked encodings are reserved,
+          // and the two splat forms must carry vs2 = v0.
+          4'd2, 4'd3: legal_c = !masken_q && (op_vs2_q == 5'd0);
+          4'd4:    legal_c = !masken_q;
+          default: legal_c = 1'b1;
+        endcase
       end
     end
   end
@@ -685,6 +926,10 @@ module mosaic_vec_fp #(
   logic signed [3:0] src_lmul;
   logic [2:0]        dst_sew_l;
   logic signed [3:0] dst_lmul;
+  logic [2:0]        vs2_sew_l;
+  logic signed [3:0] vs2_lmul_l;
+  logic [2:0]        vd_sew_l;
+  logic signed [3:0] vd_lmul_l;
   logic [2:0]        acc_sew_l;
   logic signed [3:0] acc_lmul;
 
@@ -697,9 +942,33 @@ module mosaic_vec_fp #(
       src_sew_l = sew_l_q + 3'd1;
       src_lmul  = lmul_q + 4'sd1;
     end
-    if ((op_f_q == F_WIDE) || (op_f_q == F_REDWIDE)) begin
+    if ((op_f_q == F_WIDE) || (op_f_q == F_REDWIDE) ||
+        (op_f_q == F_WIDEFMA) || (op_f_q == F_WIDEARITH)) begin
       dst_sew_l = sew_l_q + 3'd1;
       dst_lmul  = lmul_q + 4'sd1;
+    end
+    // The vs2 source width is the destination width for the two families that
+    // read a wide vs2 (narrowing, and the WIDEARITH .w forms); everything else
+    // -- including the widening families' narrow multiplicands -- reads vs2 at
+    // the configured SEW. The vs1 source is always at the configured SEW, and
+    // the old-destination element of a widening accumulate is read at the
+    // destination width.
+    if (op_f_q == F_NARROW) begin
+      vs2_sew_l  = src_sew_l;
+      vs2_lmul_l = src_lmul;
+    end else if (plan_c.wide_b_src) begin
+      vs2_sew_l  = dst_sew_l;
+      vs2_lmul_l = dst_lmul;
+    end else begin
+      vs2_sew_l  = sew_l_q;
+      vs2_lmul_l = lmul_q;
+    end
+    if (plan_c.third_wide) begin
+      vd_sew_l  = dst_sew_l;
+      vd_lmul_l = dst_lmul;
+    end else begin
+      vd_sew_l  = sew_l_q;
+      vd_lmul_l = lmul_q;
     end
     if (op_f_q == F_REDWIDE) begin
       acc_sew_l = sew_l_q + 3'd1;
@@ -707,6 +976,14 @@ module mosaic_vec_fp #(
     end else begin
       acc_sew_l = sew_l_q;
       acc_lmul  = lmul_q;
+    end
+    if ((op_f_q == F_MISC) && ((op_op_q == 4'd3) || (op_op_q == 4'd4))) begin
+      // Scalar moves name one physical vector register, not an LMUL group.
+      // The VRF's address mapper must therefore retain vd/vs2 exactly.
+      src_lmul = 4'sd0;
+      dst_lmul = 4'sd0;
+      vs2_lmul_l = 4'sd0;
+      vd_lmul_l = 4'sd0;
     end
   end
 
@@ -720,7 +997,12 @@ module mosaic_vec_fp #(
   end
 
   // --------------------------------------------------------- FPU operands
-  logic [63:0] op_a_c, op_b_c, fpu_a_c, fpu_b_c;
+  // Old families: op_a/op_b as before. New families select their operands per
+  // sub-operation below; `fpu_c_c` is the fused third source and is zero for
+  // every operation that does not consume one.
+  logic [63:0] op_a_c, op_b_c, fpu_a_c, fpu_b_c, fpu_c_c;
+  logic [5:0]  fpu_op_c;
+  logic        fpu_fmt_c;
   always_comb begin
     logic [63:0] vec_a;
     vec_a = (op_form_q == FORM_VV) ? a_q : op_scalar_q;
@@ -749,16 +1031,89 @@ module mosaic_vec_fp #(
       fpu_a_c = op_a_c;
       fpu_b_c = op_b_c;
     end
-  end
-
-  logic [5:0]  fpu_op_c;
-  logic        fpu_fmt_c;
-  always_comb begin
-    fpu_op_c  = plan_c.fop;
+    fpu_c_c  = 64'd0;
+    fpu_op_c = plan_c.fop;
     fpu_fmt_c = plan_c.fmt;
-    if (two_c && (sub_q == 2'd1)) begin
-      fpu_op_c  = mosaic_pkg::FP_ADD;
+    // REDWIDE's second sub-operation is the wide accumulator add.
+    if (is_redwide_c && (sub_q == 2'd1)) begin
+      fpu_op_c = mosaic_pkg::FP_ADD;
       fpu_fmt_c = 1'b0;
+    end
+    if (new_fam_c) begin
+      fpu_fmt_c = plan_c.fmt;
+      case (op_f_q)
+        // The unary operations (vfsqrt, vfclass, vfrec7, vfrsqrt7) and every
+        // raw-data-motion op take the vs2 element as their only operand.
+        F_SQRT, F_MISC: begin
+          fpu_a_c = b_q;
+          fpu_b_c = 64'd0;
+        end
+        F_FMA: begin
+          // a = multiplicand 1 (vs1 element or the boxed scalar), b =
+          // multiplicand 2, c = addend: accumulate forms multiply vs1*vs2 and
+          // add the old destination; madd forms multiply vs1*vd_old and add
+          // vs2. The roles do not share a third-source selection.
+          fpu_a_c = (op_form_q == FORM_VV) ? a_q : op_scalar_q;
+          fpu_b_c = fma_acc_c ? b_q : c_q;
+          fpu_c_c = MutFmaThirdSrc ? (fma_acc_c ? b_q : c_q)
+                                   : (fma_acc_c ? c_q : b_q);
+        end
+        F_WIDEFMA: begin
+          case (sub_q)
+            2'd0: begin                       // exact promotion of a
+              fpu_op_c = mosaic_pkg::FP_CVT_SF;
+              fpu_a_c  = vec_a;
+              fpu_b_c  = 64'd0;
+            end
+            2'd1: begin                       // exact promotion of b
+              fpu_op_c = mosaic_pkg::FP_CVT_SF;
+              fpu_a_c  = b_q;
+              fpu_b_c  = 64'd0;
+            end
+            default: begin                    // one rounding: a*b + old vd
+              fpu_a_c = a_wide_q;
+              fpu_b_c = b_wide_q;
+              fpu_c_c = c_q;
+            end
+          endcase
+        end
+        default: begin                        // F_WIDEARITH
+          if (plan_c.wide_b) begin
+            case (sub_q)
+              2'd0: begin                     // exact promotion of a
+                fpu_op_c = mosaic_pkg::FP_CVT_SF;
+                fpu_a_c  = vec_a;
+                fpu_b_c  = 64'd0;
+              end
+              2'd1: begin                     // exact promotion of b
+                fpu_op_c = mosaic_pkg::FP_CVT_SF;
+                fpu_a_c  = b_q;
+                fpu_b_c  = 64'd0;
+              end
+              default: begin                  // the wide operation
+                // vfwsub computes vs2 - vs1: the subtract's minuend is the
+                // promoted vs2 element, not the scalar side.
+                fpu_a_c = ((op_op_q == 4'd1) != MutWideSubSwap) ? b_wide_q
+                                                                : a_wide_q;
+                fpu_b_c = ((op_op_q == 4'd1) != MutWideSubSwap) ? a_wide_q
+                                                                : b_wide_q;
+              end
+            endcase
+          end else begin
+            case (sub_q)
+              2'd0: begin                     // exact promotion of the narrow a
+                fpu_op_c = mosaic_pkg::FP_CVT_SF;
+                fpu_a_c  = vec_a;
+                fpu_b_c  = 64'd0;
+              end
+              default: begin                  // wide vs2 op promoted a
+                fpu_a_c = ((op_op_q == 4'd4) && MutWideSubSwap) ? a_wide_q : b_q;
+                fpu_b_c = ((op_op_q == 4'd4) && MutWideSubSwap) ? b_q : a_wide_q;
+              end
+            endcase
+          end
+        end
+      endcase
     end
   end
 
@@ -786,6 +1141,13 @@ module mosaic_vec_fp #(
       .req_is_i        (plan_c.is),
       .req_a_i         (fpu_a_c),
       .req_b_i         (fpu_b_c),
+      // The third operand is the selected addend of a family-11 fused
+      // multiply-add (the old destination element for the accumulate forms,
+      // the vs2 element for the madd forms) or the 2*SEW old destination of a
+      // family-12 widening accumulate; it is zero for every other operation.
+      // No scalar FMA encoding is invented here: the fused datapath is the
+      // proven `fp_fma`, driven once per element.
+      .req_c_i         (fpu_c_c),
       .req_rob_index_i ({VFP_ROB_W{1'b0}}),
       .req_rob_gen_i   ({VFP_GEN_W{1'b0}}),
       .req_uop_index_i (cur_q[VFP_UOP_W-1:0]),
@@ -848,8 +1210,8 @@ module mosaic_vec_fp #(
         vrf_rd_valid_o = 1'b1;
         vrf_rd_base_o  = op_vs2_q;
         vrf_rd_elem_o  = cur_q[6:0];
-        vrf_rd_sew_o   = src_sew_l;
-        vrf_rd_lmul_o  = src_lmul;
+        vrf_rd_sew_o   = vs2_sew_l;
+        vrf_rd_lmul_o  = vs2_lmul_l;
         vrf_rd_tag_o   = TAG_VS2;
       end
       S_VS1R: begin
@@ -859,6 +1221,17 @@ module mosaic_vec_fp #(
         vrf_rd_sew_o   = src_sew_l;
         vrf_rd_lmul_o  = src_lmul;
         vrf_rd_tag_o   = TAG_VS1;
+      end
+      S_VDR: begin
+        // The old destination element: the accumulate forms' addend or the
+        // madd forms' multiplicand, read at the destination width before any
+        // write to this element can happen.
+        vrf_rd_valid_o = 1'b1;
+        vrf_rd_base_o  = op_vd_q;
+        vrf_rd_elem_o  = cur_q[6:0];
+        vrf_rd_sew_o   = vd_sew_l;
+        vrf_rd_lmul_o  = vd_lmul_l;
+        vrf_rd_tag_o   = TAG_VD;
       end
       S_DSTR: begin
         vrf_rd_valid_o = 1'b1;
@@ -927,14 +1300,19 @@ module mosaic_vec_fp #(
   logic        merge_ok;
   logic        vlmax_ok;
   logic [7:0]  dst_n_w;
+  logic [7:0]  emul1_n_w;
   logic [31:0] vlmax_shift;
 
   assign enter_done = (state_q == S_DONE);
-  assign fpu_final  = fpu_rsp_v && !(two_c && (sub_q == 2'd0));
+  assign fpu_final  = fpu_rsp_v && (sub_q == (nsub_c - 2'd1));
   assign merge_ok   = active_q || MutInactiveFlag;
   assign vlmax_ok   = (int'(VFP_VLEN_LOG2) + int'(lmul_q) - int'(sew_l_q)) >= 0;
   assign vlmax_shift = 32'(int'(VFP_VLEN_LOG2) + int'(lmul_q) - int'(sew_l_q));
   assign dst_n_w    = vlmax_ok ? 8'(32'd1 << vlmax_shift) : 8'd0;
+  // vfmv.s.f's destination group has EMUL = ceil(EEW/VLEN): LMUL is ignored,
+  // so its one register's elements are the tail-managed range.
+  assign emul1_n_w  = (int'(VFP_VLEN_LOG2) >= int'(sew_l_q))
+      ? 8'(32'd1 << (int'(VFP_VLEN_LOG2) - int'(sew_l_q))) : 8'd0;
 
   always_ff @(posedge clk_i) begin
     if (rst_i) begin
@@ -963,8 +1341,12 @@ module mosaic_vec_fp #(
       mbit_q         <= 1'b0;
       active_q       <= 1'b0;
       sub_q          <= 2'd0;
+      sub_flags_q    <= 5'd0;
       a_q            <= 64'd0;
       b_q            <= 64'd0;
+      c_q            <= 64'd0;
+      a_wide_q       <= 64'd0;
+      b_wide_q       <= 64'd0;
       acc_q          <= 64'd0;
       result_q       <= 64'd0;
       byte_new_q     <= 8'd0;
@@ -1001,6 +1383,7 @@ module mosaic_vec_fp #(
           TAG_MASK: begin mbit_q <= vrf_rd_rsp_data_i[{3'b000, cur_q[2:0]}]; end
           TAG_VS2: begin b_q    <= vrf_rd_rsp_data_i; end
           TAG_VS1: begin a_q    <= vrf_rd_rsp_data_i; end
+          TAG_VD:  begin c_q    <= vrf_rd_rsp_data_i; end
           TAG_DST: begin dbyte_q <= vrf_rd_rsp_data_i[7:0]; end
           default: begin b_q    <= vrf_rd_rsp_data_i; end
         endcase
@@ -1026,7 +1409,12 @@ module mosaic_vec_fp #(
             op_vd_q     <= exec_vd_i;
             op_vs1_q    <= exec_vs1_i;
             op_vs2_q    <= exec_vs2_i;
-            op_scalar_q <= exec_scalar_i;
+            // Vector-scalar FP sources obey the F-extension box rule: at
+            // SEW=32 a scalar whose upper 32 bits are not all ones *is* the
+            // canonical single NaN (a quiet NaN, so this raises no NV by
+            // itself); at SEW=64 all 64 bits are the operand.
+            op_scalar_q <= (sew32 && (exec_scalar_i[63:32] != 32'hFFFF_FFFF))
+                ? {32'h0000_0000, 32'h7FC0_0000} : exec_scalar_i;
             masken_q    <= exec_mask_en_i;
             wv_single_q <= wv_single_i;
             wv_elem_q <= wv_elem_i;
@@ -1052,15 +1440,37 @@ module mosaic_vec_fp #(
           if (!legal_c) begin
             illegal_r <= 1'b1;
             state_q   <= S_DONE;
+          end else if ((op_f_q == F_MISC) && (op_op_q == 4'd3) &&
+                       ({1'b0, vstart_q} >= vl_q)) begin
+            // vfmv.s.f with vstart >= vl performs no operation and does not
+            // touch the destination -- not even under the agnostic tail
+            // policy (norm:vfmv-s-f_vstart_ge_vl).
+            state_q <= S_DONE;
           end else begin
-            cur_q    <= wv_single_q ? wv_elem_q :
-                ((MutReduceReassoc && is_red_c) ? (vl_q - 8'd1) : {1'b0, vstart_q});
             sub_q    <= 2'd0;
             acc_q    <= 64'd0;
             if (is_red_c) begin
+              cur_q    <= wv_single_q ? wv_elem_q :
+                  ((MutReduceReassoc && is_red_c) ? (vl_q - 8'd1) : {1'b0, vstart_q});
               rcount_q <= (vl_q > {1'b0, vstart_q}) ? (vl_q - {1'b0, vstart_q}) : 8'd0;
               state_q  <= S_ACCRD;
+            end else if ((op_f_q == F_MISC) && (op_op_q == 4'd3)) begin
+              // vfmv.s.f: the body is element 0 alone; elements 1..VLEN/SEW-1
+              // of the single destination register are tail under the current
+              // vta policy. vstart < vl here, so the body element is index 0.
+              cur_q    <= 8'd0;
+              vl_q     <= 8'd1;
+              dst_n_q  <= emul1_n_w;
+              state_q  <= S_ELEM;
+            end else if ((op_f_q == F_MISC) && (op_op_q == 4'd4)) begin
+              // vfmv.f.s copies element 0 regardless of vstart and vl -- it
+              // performs its operation even when vstart >= vl or vl = 0.
+              cur_q    <= 8'd0;
+              dst_n_q  <= 8'd1;
+              state_q  <= S_ELEM;
             end else begin
+              cur_q    <= wv_single_q ? wv_elem_q :
+                  ((MutReduceReassoc && is_red_c) ? (vl_q - 8'd1) : {1'b0, vstart_q});
               dst_n_q <= dst_n_w;
               state_q <= S_ELEM;
             end
@@ -1080,6 +1490,7 @@ module mosaic_vec_fp #(
         end
 
         S_ELEM: begin
+          sub_flags_q <= 5'd0;
           if (is_red_c) begin
             if (rcount_q == 8'd0) begin
               state_q <= S_FINAL;
@@ -1092,14 +1503,23 @@ module mosaic_vec_fp #(
             end
           end else if (cur_q >= dst_n_q) begin
             state_q <= S_FINAL;
+          end else if (misc_move_out_c) begin
+            // vfmv.f.s ignores vstart, vl and the mask: it copies element 0
+            // whatever the configuration says (norm:vfmv-f-s_op).
+            active_q <= 1'b1;
+            sub_q    <= 2'd0;
+            state_q  <= S_VS2R;
           end else if (cur_q < {1'b0, vstart_q}) begin
             // Wave slots below vstart are architecturally untouched, without
             // mask, source, old-destination or numeric access.
             active_q <= 1'b0;
             state_q <= S_NEXT;
           end else if (cur_q >= vl_q) begin
-            // tail element
-            if (vta_q) begin
+            // tail element. A vl=0 packet changes no destination element at
+            // all, whatever vta says (the whole group is tail but the
+            // vl=0 rule is "no destination change", not agnostic fill), so
+            // the agnostic tail write below is reached only for vl > 0.
+            if (vta_q && (vl_q != 8'd0)) begin
               active_q <= 1'b0;
               result_q <= ones_c;
               state_q  <= dst_mask_c ? S_DSTR : S_WR;
@@ -1111,7 +1531,8 @@ module mosaic_vec_fp #(
           end else begin
             active_q <= 1'b1;
             sub_q    <= 2'd0;
-            state_q  <= S_VS2R;
+            // Raw data motion (vfmv.v.f / vfmv.s.f bodies) needs no sources.
+            state_q  <= plan_c.no_fpu ? S_RAW : S_VS2R;
           end
         end
 
@@ -1128,7 +1549,14 @@ module mosaic_vec_fp #(
         end
 
         S_PLAN: begin
-          if (mbit_q) begin
+          if (plan_c.sel_scalar) begin
+            // vfmerge: the mask value *selects* the source; it is not an
+            // inactivity mask. Every body element is processed and written,
+            // whatever the bit is (norm:vfmerge_op_mask).
+            active_q <= 1'b1;
+            sub_q    <= 2'd0;
+            state_q  <= S_VS2R;
+          end else if (mbit_q) begin
             active_q <= 1'b1;
             sub_q    <= 2'd0;
             state_q  <= S_VS2R;
@@ -1160,7 +1588,15 @@ module mosaic_vec_fp #(
 
         S_VS2W: begin
           if (vrf_rd_rsp_valid_i) begin
-            state_q <= need_vs1_c ? S_VS1R : S_FPU;
+            if (need_vs1_c) begin
+              state_q <= S_VS1R;
+            end else if (need_vd_c) begin
+              state_q <= S_VDR;
+            end else if (plan_c.no_fpu) begin
+              state_q <= S_RAW;
+            end else begin
+              state_q <= S_FPU;
+            end
           end
         end
 
@@ -1172,8 +1608,47 @@ module mosaic_vec_fp #(
 
         S_VS1W: begin
           if (vrf_rd_rsp_valid_i) begin
+            if (need_vd_c) begin
+              state_q <= S_VDR;
+            end else if (plan_c.no_fpu) begin
+              state_q <= S_RAW;
+            end else begin
+              state_q <= S_FPU;
+            end
+          end
+        end
+
+        S_VDR: begin
+          if (vrf_rd_gnt_i) begin
+            state_q <= S_VDW;
+          end
+        end
+
+        S_VDW: begin
+          if (vrf_rd_rsp_valid_i) begin
             state_q <= S_FPU;
           end
+        end
+
+        // Raw data motion (family 13): the mask bit selects vfmerge's source
+        // and the moves transfer the payload bit-exactly. No FPU request is
+        // issued, so the element contributes no flags and no flag trace.
+        S_RAW: begin
+          if (plan_c.sel_scalar) begin
+            result_q <= (mbit_q != MutMergeMaskInv) ? op_scalar_q : b_q;
+          end else if (misc_move_out_c) begin
+            // vfmv.f.s: the scalar destination value. A single-precision
+            // result is NaN-boxed on its way to the f register (the box rule
+            // of the F extension); a double-precision one is the raw 64 bits.
+            acc_q <= (MutMoveBoxDrop && (sew_l_q == 3'd5)) ? {32'd0, b_q[31:0]}
+                   : ((sew_l_q == 3'd5) ? {32'hFFFF_FFFF, b_q[31:0]} : b_q);
+          end else begin
+            result_q <= op_scalar_q;          // vfmv.v.f / vfmv.s.f
+          end
+          if (active_q) begin
+            elems_r <= elems_r + 8'd1;
+          end
+          state_q <= misc_move_out_c ? S_NEXT : S_WR;
         end
 
         S_FPU: begin
@@ -1185,16 +1660,27 @@ module mosaic_vec_fp #(
         S_FPUW: begin
           if (fpu_rsp_v) begin
             if (!fpu_final) begin
-              sub_q   <= 2'd1;
+              // An intermediate sub-operation: the exact 2*SEW promotions are
+              // captured for the wide operation that follows.
+              sub_q   <= sub_q + 2'd1;
+              // A narrow source sNaN is quietened by promotion; retain its
+              // NV for this element's final flags instead of losing it.
+              sub_flags_q <= sub_flags_q | fpu_rsp_flags;
+              if (plan_c.wide_a && (sub_q == 2'd0)) begin
+                a_wide_q <= fpu_rsp_data;
+              end
+              if (plan_c.wide_b && (sub_q == 2'd1)) begin
+                b_wide_q <= fpu_rsp_data;
+              end
               state_q <= S_FPU;
             end else begin
               if (merge_ok) begin
                 packet_q <= active_q && (cur_q < vl_q);
-                pending_q      <= pending_q | fpu_rsp_flags;
+                pending_q      <= pending_q | sub_flags_q | fpu_rsp_flags;
                 ftrace_v_r     <= 1'b1;
                 ftrace_elem_r  <= cur_q;
-                ftrace_flags_r <= fpu_rsp_flags;
-                if (!active_q && (fpu_rsp_flags != 5'd0)) begin
+                ftrace_flags_r <= sub_flags_q | fpu_rsp_flags;
+                if (!active_q && ((sub_flags_q | fpu_rsp_flags) != 5'd0)) begin
                   inact_flag_ctr_r <= inact_flag_ctr_r + 16'd1;
                 end
               end
@@ -1305,6 +1791,7 @@ module mosaic_vec_fp #(
       // ------------------------------------------- the flag commit boundary
       if (flush_i) begin
         pending_q       <= 5'd0;
+        sub_flags_q     <= 5'd0;
         macro_pending_q <= 1'b0;
         flush_ctr_r     <= flush_ctr_r + 16'd1;
       end else begin

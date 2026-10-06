@@ -1,0 +1,81 @@
+{
+  "guards": [
+    {
+      "bytes": 64,
+      "fill": "0xa5",
+      "symbol": "mosaic_guard_lo"
+    },
+    {
+      "bytes": 64,
+      "fill": "0x5a",
+      "symbol": "mosaic_guard_hi"
+    }
+  ],
+  "instances": [
+    {
+      "a": "0x05123456789abcde",
+      "b": "0x03edcba987654321",
+      "c": "0x0000000000002800",
+      "derivation": [
+        "n=168 bytes (128 + ((c>>8)&63)); source at +0x3, destination at +0x5 (both may be unaligned); the two 256-byte buffers never overlap",
+        "in-program check: destination equals source byte-for-byte (identity, not an oracle constant); work = bytes copied",
+        "result buffer holds the copy at +0x5; the untouched tail must stay the zero crt0 left"
+      ],
+      "input": 0,
+      "kind": "normal",
+      "result_hex": "00000000005fe1da62db8835012212bf9dad311859994bfbd9324abf3b08a891176fe3ba4064adda22a93c553303775202c251d79a02ceed78dae4050b9cc2b462273c317153f12f02a43b1ef6e4a58ac3b716663bc69a3e4fdece3ab20b24dae2cefeeee5990b775fa052f6cb313dbc586c198d8a2d9f547812abf1a7fe1dbdf91f42607ca66a8f93fe2b6ed7f6b21e21621da5d5f95aa7d0f7f5ef548f5a4801ef9f0e8ceed2d4bc6d88f6d90000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x2d4ca8404af97797",
+        "0x9a37fd448fd777e3",
+        "0x62c9d63e63f2d87f",
+        "0x00000000000000a8"
+      ],
+      "work": 168
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "derivation": [
+        "n=128 bytes (128 + ((c>>8)&63)); source at +0x0, destination at +0x0 (both may be unaligned); the two 256-byte buffers never overlap",
+        "in-program check: destination equals source byte-for-byte (identity, not an oracle constant); work = bytes copied",
+        "result buffer holds the copy at +0x0; the untouched tail must stay the zero crt0 left"
+      ],
+      "input": 1,
+      "kind": "boundary",
+      "result_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0xd80ac658736bb725",
+        "0xa23f89d9bfcb7e17",
+        "0xd80ac658736bb7a5",
+        "0x0000000000000080"
+      ],
+      "work": 128
+    },
+    {
+      "a": "0x06ffffffffffffff",
+      "b": "0x07ffffffffffffff",
+      "c": "0x0000000000003f02",
+      "derivation": [
+        "n=191 bytes (128 + ((c>>8)&63)); source at +0x7, destination at +0x6 (both may be unaligned); the two 256-byte buffers never overlap",
+        "in-program check: destination equals source byte-for-byte (identity, not an oracle constant); work = bytes copied",
+        "result buffer holds the copy at +0x6; the untouched tail must stay the zero crt0 left"
+      ],
+      "input": 2,
+      "kind": "adversarial",
+      "result_hex": "000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x03542df1b3f59450",
+        "0xa22f89a5a00a6e16",
+        "0xdf3268b2a83d57ad",
+        "0x00000000000000bf"
+      ],
+      "work": 191
+    }
+  ],
+  "program": "w08_memcpy",
+  "res_size": 256,
+  "res_symbol": "mosaic_res",
+  "source_of_truth": "tools/mosaic/prog_oracle.py",
+  "status_symbol": "mosaic_prog_status"
+}

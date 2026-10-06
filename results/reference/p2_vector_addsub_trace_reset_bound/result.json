@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "nemu.difftest_capture",
+  "verdict": "PASS",
+  "detail": "termination=tohost events=572 tohost=0x0000000000000001",
+  "seed": 0,
+  "max_cycles": 2000000,
+  "checks": 4,
+  "failures": 0,
+  "image": "tests/programs/vec/build/v01_addsub_e64.elf",
+  "expect": "",
+  "tool": "tb_core_nemu/1",
+  "timestamp": "2026-10-06T00:45:36Z",
+  "first_mismatch": ""
+}

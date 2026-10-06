@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Negative controls for the integrated core (work package I-023).
 
-CASE=fabric.fixed_two_cluster claims that the second cluster genuinely executes
+CASE=fabric.fixed_two_cluster claims that every built cluster genuinely executes
 its share of a program, and that a straight-line program retires in program
 order. A claim like that is evidence only if the defect it excludes would be
 caught, so this tool rebuilds the case with exactly one defect injected through
@@ -12,6 +12,12 @@ never reuse the shipping object files -- and runs it. Every mutant must:
   * produce a binary that differs from the shipping one (`cmp`), so a stale
     build cannot masquerade as a mutant;
   * exit 1, with the named check the mutation breaks as the first failure.
+
+The cluster-liveness control (`MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER`) is the
+shipping-geometry control: it bites when the build has more than one cluster,
+which the default two-cluster profile has -- cluster 1's own liveness check is
+the named first failure. On a one-cluster build nothing can starve a second
+cluster, so the control has no subject there by construction.
 
 A mutant that exits 0 is either an unobservable defect or a check that cannot
 fail; this tool reports it as NOT MET rather than counting it.
@@ -41,8 +47,9 @@ REPO_ROOT = run_unit.REPO_ROOT
 MUTANTS = [
     (
         "MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER",
-        "the dispatch affinity never alternates, so every macro is inserted into "
-        "cluster 0's queue and the second cluster is never used",
+        "the dispatch affinity never advances, so every macro is inserted into "
+        "cluster 0's queue and no cluster past cluster 0 is ever used; on the "
+        "default two-cluster shipping build this starves cluster 1",
         "cluster 1 executed at least one ALU uop",
     ),
     (
@@ -159,8 +166,10 @@ TRAP_MUTANTS = [
 PROTOTYPE_GATE_MUTANTS = [
     (
         "MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER",
-        "the dispatch affinity never alternates, so every macro is inserted into "
-        "cluster 0's queue and the second cluster is never used",
+        "the dispatch affinity never advances, so every macro is inserted into "
+        "cluster 0's queue and no cluster past cluster 0 is ever used; on the "
+        "default two-cluster shipping build the all-clusters-alive gate then "
+        "reads as the two-cluster liveness it must bite on",
         "two clusters were alive simultaneously",
     ),
     (

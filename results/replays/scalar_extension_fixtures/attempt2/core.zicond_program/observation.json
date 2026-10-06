@@ -1,0 +1,7 @@
+{
+ "case": "core.zicond_program",
+ "profile": "p2",
+ "observed_verdict": "FAIL",
+ "binary_sha256": "5f38ef82556be766d56b97864bc1029045904209165250cd5b9211585ca098e1",
+ "source_snapshot_limit": "Only persisted build identity, if present, binds old inputs. Current sources have since changed; do not substitute their hash."
+}

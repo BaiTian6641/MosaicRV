@@ -69,6 +69,7 @@
 
 #include <verilated.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -113,6 +114,7 @@ struct Failure {
 }
 
 std::string Dec(uint64_t v) { return std::to_string(v); }
+std::string U64(uint64_t value) { return mosaic::Hex(value); }
 
 // ------------------------------------------------------------------- asm
 class ProgImage {
@@ -172,6 +174,7 @@ class Asm {
   void Addi(uint32_t rd, uint32_t rs1, int32_t imm) { Emit(I(imm, rs1, 0, rd, 0x13)); }
   void Ori(uint32_t rd, uint32_t rs1, int32_t imm) { Emit(I(imm, rs1, 6, rd, 0x13)); }
   void Add(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x00, rs2, rs1, 0, rd, 0x33)); }
+  void Or(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x00, rs2, rs1, 6, rd, 0x33)); }
   void Lui(uint32_t rd, uint32_t imm20) { Emit(U(imm20, rd, 0x37)); }
   void Ld(uint32_t rd, uint32_t rs1, int32_t imm) {
     CheckDisp("ld", imm);
@@ -188,6 +191,10 @@ class Asm {
   void Sw(uint32_t rs2, uint32_t rs1, int32_t imm) {
     CheckDisp("sw", imm);
     Emit(S(imm, rs2, rs1, 2, 0x23));
+  }
+  void Fsd(uint32_t fs2, uint32_t rs1, int32_t imm) {
+    CheckDisp("fsd", imm);
+    Emit(S(imm, fs2, rs1, 3, 0x27));
   }
   void Bne(uint32_t rs1, uint32_t rs2, int32_t offset) {
     Emit(B(offset, rs2, rs1, 1, 0x63));
@@ -245,6 +252,80 @@ class Asm {
   // the vector FP instructions use the dynamic `frm`.
   void VfaddVv(uint32_t vd, uint32_t vs2, uint32_t vs1) {
     Emit((1u << 25) | (vs2 << 20) | (vs1 << 15) | (1u << 12) | (vd << 7) | 0x57);
+  }
+
+  // ------------------------------------------------- FP namespace moves
+  // fmv.w.x fd, rs1 (FMV.W.X): the scalar preload path -- a value the program
+  // built in an integer register becomes a boxed single in f[fd]. fmv.x.w is
+  // its read-back. Both are FP instructions (FS must be non-Off).
+  void FmvWX(uint32_t fd, uint32_t rs1) {
+    Emit(R(0x78, 0, rs1, 0, fd, 0x53));
+  }
+  void FmvXW(uint32_t rd, uint32_t fs1) {
+    Emit(R(0x70, 0, fs1, 0, rd, 0x53));
+  }
+
+  // ------------------------------------------------- the full OPFVV/OPFVF space
+  // One emitter for every vector-FP encoding the decode arm knows: `f6` is the
+  // funct6, `f3` the class (1 = OPFVV .vv, 5 = OPFVF .vf), `vm` the mask bit,
+  // and `vs1` whatever the encoding puts in the rs1 field -- a vector register
+  // number, an FP scalar's register number, or an operation selector.
+  void VfOp(uint32_t vd, uint32_t vs2, uint32_t vs1, uint32_t f6, uint32_t f3,
+            bool vm) {
+    Emit(((f6 & 0x3Fu) << 26) | ((vm ? 1u : 0u) << 25) | (vs2 << 20) |
+         (vs1 << 15) | (f3 << 12) | (vd << 7) | 0x57);
+  }
+  // vfadd.vf vd, vs2, rs1 -- the scalar is f[rs1].
+  void VfaddVf(uint32_t vd, uint32_t vs2, uint32_t rs1, bool vm) {
+    VfOp(vd, vs2, rs1, 0x00u, 5u, vm);
+  }
+  // vfmacc.vv / vfmacc.vf -- the accumulate form, old destination is the addend.
+  void VfmaccVv(uint32_t vd, uint32_t vs2, uint32_t vs1, bool vm) {
+    VfOp(vd, vs2, vs1, 0x2Cu, 1u, vm);
+  }
+  void VfmaccVf(uint32_t vd, uint32_t vs2, uint32_t rs1, bool vm) {
+    VfOp(vd, vs2, rs1, 0x2Cu, 5u, vm);
+  }
+  // vfwadd.wv / vfwsub.wv -- the .w forms: vs2 is already the wide operand.
+  void VfwaddWv(uint32_t vd, uint32_t vs2, uint32_t vs1, bool vm) {
+    VfOp(vd, vs2, vs1, 0x34u, 1u, vm);
+  }
+  void VfwsubWv(uint32_t vd, uint32_t vs2, uint32_t vs1, bool vm) {
+    VfOp(vd, vs2, vs1, 0x36u, 1u, vm);
+  }
+  // vfwadd.vf -- the widening add with the narrow scalar f[rs1].
+  void VfwaddVf(uint32_t vd, uint32_t vs2, uint32_t rs1, bool vm) {
+    VfOp(vd, vs2, rs1, 0x30u, 5u, vm);
+  }
+  // The conversion group selector (OPFVV only): vfncvt.rod.f.f.w is 0x15.
+  void VfncvtRod(uint32_t vd, uint32_t vs2, bool vm) {
+    VfOp(vd, vs2, 0x15u, 0x12u, 1u, vm);
+  }
+  // vfmerge.vfm vd, vs2, rs1, v0.t (OPFVF, vm=0 -- the masked form is the only
+  // merge form) and vfmv.v.f vd, rs1 (OPFVF, vm=1, vs2=v0). Both take the FP
+  // scalar f[rs1]; they share funct6 0x17, and every other field pattern of
+  // it is reserved.
+  void VfmergeVfm(uint32_t vd, uint32_t vs2, uint32_t rs1, bool vm) {
+    VfOp(vd, vs2, rs1, 0x17u, 5u, vm);
+  }
+  void VfmvVf(uint32_t vd, uint32_t rs1) {
+    VfOp(vd, 0u, rs1, 0x17u, 5u, true);
+  }
+  // vfmv.f.s rd, vs2 (OPFVV, vm=1, rs1=0) and vfmv.s.f vd, rs1 (OPFVF, vm=1,
+  // vs2=0). One register in, one f register (or one element) out.
+  void VfmvFs(uint32_t rd, uint32_t vs2) {
+    VfOp(rd, vs2, 0u, 0x10u, 1u, true);
+  }
+  void VfmvSf(uint32_t vd, uint32_t rs1) {
+    VfOp(vd, 0u, rs1, 0x10u, 5u, true);
+  }
+  // vfsqrt.v vd, vs2 (OPFVV, selector 0x00 in the rs1 field) and vfclass.v
+  // (selector 0x10). The OPFVF encodings of funct6 0x13 are reserved.
+  void VfsqrtV(uint32_t vd, uint32_t vs2, bool vm) {
+    VfOp(vd, vs2, 0x00u, 0x13u, 1u, vm);
+  }
+  void VfclassV(uint32_t vd, uint32_t vs2, bool vm) {
+    VfOp(vd, vs2, 0x10u, 0x13u, 1u, vm);
   }
   // ------------------------------------------------------------- Zvbb (I-093)
   // vandn.vv (OPIVV funct6 000001) and the two rotates (vror/vrol, funct6
@@ -509,8 +590,8 @@ class Harness {
       dut_->dmem_rsp_rdata_i = 0;
       dut_->dmem_rsp_fault_i = 0;
     }
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (unsigned c = 0; c < dut_->o_geom_clusters_o; ++c)
+      dut_->arb_req_valid_i[c] = 0;
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->lane_quota_req_i = resize_req_ ? 1 : 0;
@@ -2082,7 +2163,9 @@ void EmitFpProgram(Asm* asm_, const Geometry& g, uint64_t a_addr,
   // VS = Initial (1 << 9) and FS = Initial (1 << 13): vector state is enabled
   // and FP state is not Off.
   asm_->Csrr(5, csr_mstatus);
-  asm_->Ori(5, 5, 0x2200);
+  asm_->Lui(29, 2);
+  asm_->Or(5, 5, 29);
+  asm_->Ori(5, 5, 0x200);
   asm_->Csrrw(0, csr_mstatus, 5);
   asm_->Vsetvli(7, 0, 0x10);    // e32, m1 -> vl = 4
   asm_->Vle32(0, 10);           // v0 = A
@@ -2171,6 +2254,58 @@ RunResult PhaseFpArith(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   return run;
 }
 
+// Round-to-odd f64 -> f32, from the definition: the 29 dropped mantissa bits
+// leave a sticky bit that is OR-ed into the retained LSB, so an exact halfway
+// result rounds to odd rather than to even. The phase keeps its vector inside
+// f32 normals, so no subnormal or overflow exponent edge is exercised here.
+uint32_t Rod64to32(uint64_t d) {
+  const uint32_t sign = static_cast<uint32_t>(d >> 63);
+  const uint32_t e64 = static_cast<uint32_t>((d >> 52) & 0x7FF);
+  const uint64_t m64 = d & (0xFFFFFFFFFFFFFull);
+  if (e64 == 0x7FF) {
+    if (m64 == 0) return (sign << 31) | 0x7F800000u;      // +-inf
+    return (sign << 31) | 0x7FC00000u;                    // canonical qNaN
+  }
+  const uint32_t e32 = e64 - 1023u + 127u;
+  const uint32_t mant =
+      static_cast<uint32_t>(m64 >> 29) |
+      ((m64 & ((1ull << 29) - 1)) != 0 ? 1u : 0u);
+  return (sign << 31) | (e32 << 23) | mant;
+}
+
+// The fused multiply-add on bit patterns, through the host's fused operation.
+uint32_t Fma32(uint32_t abits, uint32_t bbits, uint32_t cbits) {
+  float a, b, c;
+  std::memcpy(&a, &abits, 4);
+  std::memcpy(&b, &bbits, 4);
+  std::memcpy(&c, &cbits, 4);
+  const float r = std::fmaf(a, b, c);
+  uint32_t rbits;
+  std::memcpy(&rbits, &r, 4);
+  return rbits;
+}
+
+// The widening .w forms: the wide operand plus/minus the exactly-promoted
+// narrow one -- a single double operation, so the host is bit-exact.
+uint64_t WideAdd64(uint64_t w, uint32_t n) {
+  double wd, nd;
+  std::memcpy(&wd, &w, 8);
+  const float nf = [n] { float f; std::memcpy(&f, &n, 4); return f; }();
+  nd = wd + static_cast<double>(nf);
+  uint64_t r;
+  std::memcpy(&r, &nd, 8);
+  return r;
+}
+uint64_t WideSub64(uint64_t w, uint32_t n) {
+  double wd, nd;
+  std::memcpy(&wd, &w, 8);
+  const float nf = [n] { float f; std::memcpy(&f, &n, 4); return f; }();
+  nd = wd - static_cast<double>(nf);
+  uint64_t r;
+  std::memcpy(&r, &nd, 8);
+  return r;
+}
+
 RunResult PhaseFpFlags(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                        const Geometry& g, const std::string& name) {
   Scenario sc;
@@ -2207,6 +2342,618 @@ RunResult PhaseFpFlags(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
             std::to_string(run.Slot(1) & 0x1Full));
   Check(reporter, run.vec_retire == 5,
         name + ": five vector macros retired, got " + Dec(run.vec_retire));
+  return run;
+}
+
+// ============================================================================
+// The full vector-FP family space at the core (rvv.fp_core phases 3..6).
+//
+// What these phases claim beyond phases 1/2, and the oracle for each:
+//   * the OPFVF scalar operand is f[rs1], read through the FP rename map --
+//     the fixture *preloads the f register* (lw + fmv.w.x) and the result
+//     changes when a different f register is named, which an x-preload cannot
+//     show;
+//   * the fused and widening families execute with old-destination RAW (the
+//     accumulate forms read vd), bit-exact against the host's fused operation;
+//   * the narrowing round-to-odd conversion binds to family 6 op 7 and its
+//     result follows the round-to-odd definition, not RNE;
+//   * vfmv.s.f / vfmv.f.s are legal for every LMUL and every register number
+//     including v31 (a single-register rule, not an EMUL group), and the
+//     source of vfmv.f.s is the single element vs2[0] of the one register --
+//     vs2 = 31 included. vfmv.f.s ignores vstart and VL; vfmv.s.f follows
+//     the element walk, so with vstart > 0 it writes nothing. vfmv.f.s
+//     writes f[rd] -- f0 included, which is a real register -- with the F
+//     extension's NaN box;
+//   * reserved encodings inside the decode arms trap illegal exactly once
+//     with no VRF or memory side effect;
+//   * a vector FP macro with FS = Off traps illegal, and the older `csrw
+//     mstatus` that enables FS in the handler retires first, so the very same
+//     macro commits when re-executed (the activation order).
+// ============================================================================
+
+constexpr uint32_t kFvA[8] = {0x3F800000u, 0x40000000u, 0x40400000u, 0x40800000u,
+                              0x40A00000u, 0x40C00000u, 0x40E00000u, 0x41000000u};
+constexpr uint32_t kFvB[8] = {0x3FC00000u, 0x3F800000u, 0xBF800000u, 0x40000000u,
+                              0x40400000u, 0xBF000000u, 0x3F000000u, 0x3E800000u};
+
+// --- phase 3: .vf forms, merge/splat, and the scalar-move boundaries --------
+RunResult PhaseFpVfScalar(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                          const Geometry& g, const std::string& name) {
+  Scenario sc;
+  const uint32_t csr_mstatus = 0x300, csr_mtvec = 0x305, csr_mepc = 0x341,
+                 csr_mcause = 0x342, csr_vstart = 0x008;
+  // Data map (offsets from kDataBase):
+  //   0   A[0..7]   (kFvA)         32  B[0..7]   (kFvB)
+  //   64  1.5f                     68  -2.5f
+  //   72  seed[0..7]               104 mask byte 0x5A
+  //   112 C (vfadd.vf)  144 D (merge)  176 E (vfmv.v.f)  208 F (v28 no-write)
+  //   224 G (v30:v31 m2 group)     256 H (v30, the vstart=0 move)
+  for (int i = 0; i < 8; i++) {
+    sc.Put32(static_cast<uint64_t>(i) * 4, kFvA[i]);
+    sc.Put32(32 + static_cast<uint64_t>(i) * 4, kFvB[i]);
+    sc.Put32(72 + static_cast<uint64_t>(i) * 4, 0x7FC00000u + static_cast<uint32_t>(i));
+  }
+  sc.Put32(64, 0x3FC00000u);          // 1.5f
+  sc.Put32(68, 0xC0200000u);          // -2.5f
+  sc.Put64(104, 0x5Aull);             // the merge mask, one byte
+
+  Asm asm_(g.reset_vector);
+  asm_.JalX0(0, 0);
+  const size_t handler_at = asm_.Here();
+  asm_.Csrr(5, csr_mcause);
+  asm_.LaAbs(6, kSlotBase);
+  asm_.Sd(5, 6, 64);
+  asm_.Csrr(5, csr_mepc);
+  asm_.Sd(5, 6, 72);
+  asm_.Addi(5, 5, 4);
+  asm_.Csrrw(0, csr_mepc, 5);
+  asm_.Mret();
+  const size_t main_at = asm_.Here();
+  asm_.LaAbs(5, asm_.AddrOf(handler_at));
+  asm_.Csrrw(0, csr_mtvec, 5);
+  asm_.LaAbs(10, kDataBase);
+  // VS = Initial and FS = Initial.
+  asm_.Csrr(5, csr_mstatus);
+  asm_.Lui(29, 2);
+  asm_.Or(5, 5, 29);
+  asm_.Ori(5, 5, 0x200);
+  asm_.Csrrw(0, csr_mstatus, 5);
+  // f10 = 1.5f, f11 = -2.5f: preloaded into the FP namespace through the
+  // F extension's own move, never through the vector unit.
+  asm_.Lw(9, 10, 64);
+  asm_.FmvWX(10, 9);
+  asm_.Lw(9, 10, 68);
+  asm_.FmvWX(11, 9);
+  asm_.Addi(20, 0, 7);                // x20 = 7 for vfmv.v.f
+  // e32/m2: vl = 8, register groups of two.
+  asm_.Vsetvli(7, 0, 0x11);
+  asm_.Addi(12, 10, 0);               // A
+  asm_.Addi(13, 10, 32);              // B
+  asm_.Addi(14, 10, 72);              // seed
+  asm_.Vle32(6, 14);                  // v6:v7 = seed (the merge's vs2)
+  asm_.Vle32(8, 12);                  // v8:v9  = A
+  asm_.Vle32(30, 14);                 // v30:v31 = seed (the move's target)
+  asm_.Addi(15, 10, 104);
+  asm_.Vle8(0, 15);                   // v0's byte 0 = the mask 0x5A
+  // .vf: v4:v5 = A + f10 -- the scalar must come from f10, not x10.
+  asm_.VfaddVf(4, 8, 10, true);
+  // merge (masked, v0.t): v12 = v6 where v0 says vs2, f11 where it says scalar.
+  asm_.VfmergeVfm(12, 6, 11, false);
+  // splat: v14 = f11's bits in every element. The scalar comes from the FP
+  // register (x20 holds a decoy 7 in the same field, never read).
+  asm_.VfmvVf(14, 11);
+  // vfmv.s.f at LMUL=2 with vd = v31 -- the single-register boundary: v31 is
+  // not a legal LMUL=2 *group* base, yet the move writes element 0 of the one
+  // register, legal at every LMUL and every register number.
+  asm_.VfmvSf(31, 10);
+  // vfmv.f.s ignores vstart (and VL): read element 0 out with vstart = 2 set.
+  asm_.Addi(5, 0, 2);
+  asm_.Csrrw(0, csr_vstart, 5);
+  // vfmv.f.s reads v31[0] back through the f namespace, into f12 and into f0
+  // (f0 is a real register).
+  asm_.VfmvFs(12, 31);
+  asm_.VfmvFs(0, 31);
+  asm_.Addi(5, 0, 0);
+  asm_.Csrrw(0, csr_vstart, 5);
+  // The aligned group store publishes both halves: v30 (untouched seed) and
+  // v31 (element 0 replaced, elements 1..3 still the seed).
+  asm_.Addi(16, 10, 224);
+  asm_.Vse32(30, 16);
+  // Now e32/m1: the vstart rule. v28 carries its own seed; with vstart = 2
+  // the move's only destination element (0) is below vstart, so NOTHING is
+  // written and the whole seeded register survives. v30 then proves the
+  // positive direction: with vstart = 0 the move places f10's bits in
+  // element 0.
+  asm_.Vsetvli(7, 0, 0x10);
+  asm_.Addi(16, 10, 72);
+  asm_.Vle32(30, 16);
+  asm_.Addi(16, 10, 88);
+  asm_.Vle32(28, 16);
+  asm_.Addi(5, 0, 2);
+  asm_.Csrrw(0, csr_vstart, 5);
+  asm_.VfmvSf(28, 10);                // vstart = 2: no element is written
+  asm_.Addi(5, 0, 0);
+  asm_.Csrrw(0, csr_vstart, 5);
+  asm_.VfmvSf(30, 10);                // vstart = 0: element 0 = f10's bits
+  // Store the vector results and the two scalar read-backs.
+  asm_.Vsetvli(7, 0, 0x11);          // publish the complete e32/m2 results
+  asm_.Addi(16, 10, 112);
+  asm_.Vse32(4, 16);                  // C = A + f10
+  asm_.Addi(16, 10, 144);
+  asm_.Vse32(12, 16);                 // D = merge
+  asm_.Addi(16, 10, 176);
+  asm_.Vse32(14, 16);                 // E = splat
+  asm_.Vsetvli(7, 0, 0x10);          // the remaining observations are single registers
+  asm_.Addi(16, 10, 208);
+  asm_.Vse32(28, 16);                 // F = v28 (the vstart=2 no-write proof)
+  asm_.Addi(16, 10, 256);
+  asm_.Vse32(30, 16);                 // G = v30 (the vstart=0 positive move)
+  asm_.LaAbs(6, kSlotBase);
+  asm_.Fsd(12, 6, 0);                 // full f12, including NaN boxing
+  asm_.Fsd(0, 6, 8);                  // full f0, which is not discarded
+  asm_.Csrr(5, 0x001);
+  asm_.Sd(5, 6, 16);                  // fflags
+  asm_.Csrr(5, csr_mstatus);
+  asm_.Sd(5, 6, 24);
+  asm_.Exit();
+  const int32_t entry = static_cast<int32_t>(asm_.AddrOf(main_at) - asm_.AddrOf(0));
+  const uint32_t u = static_cast<uint32_t>(entry);
+  asm_.Patch(0, (((u >> 20) & 1u) << 31) | (((u >> 1) & 0x3FFu) << 21) |
+                    (((u >> 11) & 1u) << 20) | (((u >> 12) & 0xFFu) << 12) | 0x6f);
+  for (size_t i = 0; i < asm_.words().size(); i++) {
+    sc.image.Put(g.reset_vector + 4ull * i, asm_.words()[i]);
+  }
+
+  RunResult run = Execute(dut, reporter, g, name, sc);
+  Check(reporter, run.traps.empty(),
+        name + ": no trap is taken, got mcause=" + Dec(run.mcause) +
+            " mepc=" + Dec(run.Slot(1)));
+  // .vf with the preloaded f scalar.
+  for (int i = 0; i < 8; i++) {
+    const uint32_t got = run.Data32(112 + static_cast<uint64_t>(i) * 4);
+    const uint32_t want = Fadd32(kFvA[i], 0x3FC00000u);
+    Check(reporter, got == want,
+          name + ": C[" + Dec(i) + "] = A + f10 (vf), expected 0x" +
+              std::to_string(want) + " got 0x" + std::to_string(got));
+  }
+  // merge: mask 0x5A selects the scalar when v0[i] = 1 and vs2 otherwise.
+  for (int i = 0; i < 8; i++) {
+    const uint32_t want = (((0x5Au >> i) & 1u) != 0)
+                              ? 0xC0200000u
+                              : (0x7FC00000u + static_cast<uint32_t>(i));
+    Check(reporter, run.Data32(144 + static_cast<uint64_t>(i) * 4) == want,
+          name + ": D[" + Dec(i) + "] = vfmerge with v0.t, expected 0x" +
+              std::to_string(want) + " got 0x" +
+              std::to_string(run.Data32(144 + static_cast<uint64_t>(i) * 4)));
+  }
+  // splat: every element is f11's bits (-2.5f). An x-register splat would
+  // deliver the integer 7 instead -- the consumer-visible f[rs1] direction.
+  for (int i = 0; i < 8; i++) {
+    Check(reporter, run.Data32(176 + static_cast<uint64_t>(i) * 4) == 0xC0200000u,
+          name + ": E[" + Dec(i) + "] = vfmv.v.f of f11, got 0x" +
+              std::to_string(run.Data32(176 + static_cast<uint64_t>(i) * 4)));
+  }
+  // vfmv.s.f at LMUL=2 on v31: element 0 holds f10's bits, elements 1..3 of
+  // v31 still read the seeded pattern, and v30 is untouched -- exactly one
+  // register, one element, legal where an LMUL-sized group could not be.
+  Check(reporter, run.Data32(240) == 0x3FC00000u,
+        name + ": vfmv.s.f wrote f10's bits to v31[0] (group store half at 240), got 0x" +
+            std::to_string(run.Data32(240)));
+  for (int i = 1; i < 4; i++) {
+    Check(reporter, run.Data32(240 + static_cast<uint64_t>(i) * 4) ==
+                        (0x7FC00004u + static_cast<uint32_t>(i)),
+          name + ": vfmv.s.f left v31[" + Dec(i) + "] seeded at LMUL=2");
+  }
+  for (int i = 0; i < 4; i++) {
+    Check(reporter, run.Data32(224 + static_cast<uint64_t>(i) * 4) ==
+                        (0x7FC00000u + static_cast<uint32_t>(i)),
+          name + ": vfmv.s.f did not touch v30[" + Dec(i) + "]");
+  }
+  // The vstart = 2 move: its only destination element (0) sits below vstart,
+  // so NOTHING was written -- every seeded element of v28 survives exactly.
+  for (int i = 0; i < 4; i++) {
+    Check(reporter, run.Data32(208 + static_cast<uint64_t>(i) * 4) ==
+                        (0x7FC00004u + static_cast<uint32_t>(i)),
+          name + ": vfmv.s.f with vstart = 2 wrote nothing -- v28[" + Dec(i) +
+              "] kept its seed, got 0x" +
+              std::to_string(run.Data32(208 + static_cast<uint64_t>(i) * 4)));
+  }
+  // The vstart = 0 move on v30: element 0 = f10's bits, the rest still seed.
+  Check(reporter, run.Data32(256) == 0x3FC00000u,
+        name + ": vfmv.s.f with vstart = 0 wrote element 0, got 0x" +
+            std::to_string(run.Data32(256)));
+  // vfmv.f.s: the extracted element, NaN-boxed -- and the same value through
+  // f0, which is a real register.
+  Check(reporter, run.Slot(0) == 0xFFFF'FFFF'3FC0'0000ull,
+        name + ": vfmv.f.s NaN-boxes into f12, got " + U64(run.Slot(0)));
+  Check(reporter, run.Slot(1) == 0xFFFF'FFFF'3FC0'0000ull,
+        name + ": vfmv.f.s into f0 is real (no discard), got " + U64(run.Slot(1)));
+  Check(reporter, (run.Slot(2) & 0x1Full) == 0,
+        name + ": the moves and merges raise no flag, got 0x" +
+            std::to_string(run.Slot(2) & 0x1Full));
+  Check(reporter, ((run.Slot(3) >> 9) & 3ull) == 3ull,
+        name + ": mstatus.VS is Dirty");
+  Check(reporter, ((run.Slot(3) >> 13) & 3ull) == 3ull,
+        name + ": mstatus.FS is Dirty after the vector FP macros");
+  Check(reporter, run.vec_trap == 0,
+        name + ": the engine counted no trap, got " + Dec(run.vec_trap));
+  return run;
+}
+
+// --- phase 4: FMA (both forms, old-destination RAW), widening .w/.vf, ROD ----
+RunResult PhaseFpWideFma(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                         const Geometry& g, const std::string& name) {
+  Scenario sc;
+  const uint32_t csr_mstatus = 0x300, csr_mtvec = 0x305, csr_mepc = 0x341,
+                 csr_mcause = 0x342;
+  //   0   P[0..3] (FMA vs1)       16  Q[0..3] (FMA vs2)   32  R[0..3] (old vd)
+  //   48  f10 block: 1.5f         52  0.5f
+  //   56  W[0..1] wide (f64)      72  N[0..1] narrow f32
+  //   80  D64[0..1] f64 ROD sources (element 0 a ROD/RNE tie, element 1 a
+  //       quarter that ROD rounds up and RNE does not)
+  //   96  C  (fma.vv)  112 D (fma.vf)  128 Wa (vfwadd.wv)  144 Wb (vfwsub.wv)
+  //   160 Wc (vfwadd.vf)           176 Ro (rod)
+  const uint32_t p[4] = {0x40000000u, 0x40400000u, 0xBF800000u, 0x3F800000u};   // 2 3 -1 1
+  const uint32_t q[4] = {0x40800000u, 0x3FA00000u, 0x40000000u, 0x40C00000u};   // 4 1.25 2 6
+  const uint32_t r[4] = {0x3F000000u, 0x40200000u, 0xBFC00000u, 0x3E800000u};   // .5 2.5 -1.5 .25
+  for (int i = 0; i < 4; i++) {
+    sc.Put32(static_cast<uint64_t>(i) * 4, p[i]);
+    sc.Put32(16 + static_cast<uint64_t>(i) * 4, q[i]);
+    sc.Put32(32 + static_cast<uint64_t>(i) * 4, r[i]);
+  }
+  sc.Put32(48, 0x3FC00000u);          // f10 = 1.5f
+  sc.Put32(52, 0x3F000000u);          // f11 = 0.5f
+  const uint64_t w[2] = {0x4004000000000000ull, 0xC004000000000000ull};  // 2.5 -2.5
+  const uint32_t nv[2] = {0x40400000u, 0x40800000u};                      // 3 4
+  sc.Put64(56, w[0]);
+  sc.Put64(64, w[1]);
+  sc.Put32(72, nv[0]);
+  sc.Put32(76, nv[1]);
+  // ROD sources: element 0 = 1.0 + 2^-24 (exact halfway: ROD -> 1+2^-23, RNE
+  // would keep 1.0), element 1 = 1.0 + 2^-25 (a quarter: ROD -> 1+2^-23, RNE
+  // keeps 1.0).
+  const uint64_t rod_src[2] = {0x3FF0000000000000ull + (1ull << 27),
+                               0x3FF0000000000000ull + (1ull << 26)};
+  sc.Put64(80, rod_src[0]);
+  sc.Put64(88, rod_src[1]);
+
+  Asm asm_(g.reset_vector);
+  asm_.JalX0(0, 0);
+  const size_t handler_at = asm_.Here();
+  asm_.Csrr(5, csr_mcause);
+  asm_.LaAbs(6, kSlotBase);
+  asm_.Sd(5, 6, 64);
+  asm_.Addi(5, 5, 4);
+  asm_.Csrrw(0, csr_mepc, 5);
+  asm_.Mret();
+  const size_t main_at = asm_.Here();
+  asm_.LaAbs(5, asm_.AddrOf(handler_at));
+  asm_.Csrrw(0, csr_mtvec, 5);
+  asm_.LaAbs(10, kDataBase);
+  asm_.Csrr(5, csr_mstatus);
+  asm_.Lui(29, 2);
+  asm_.Or(5, 5, 29);
+  asm_.Ori(5, 5, 0x200);
+  asm_.Csrrw(0, csr_mstatus, 5);
+  asm_.Lw(9, 10, 48);
+  asm_.FmvWX(10, 9);
+  asm_.Lw(9, 10, 52);
+  asm_.FmvWX(11, 9);
+  asm_.Vsetvli(7, 0, 0x10);           // e32/m1: vl = 4
+  asm_.Addi(12, 10, 0);
+  asm_.Addi(13, 10, 16);
+  asm_.Addi(14, 10, 32);
+  asm_.Vle32(2, 12);                  // v2 = P (vs1)
+  asm_.Vle32(3, 13);                  // v3 = Q (vs2)
+  asm_.Vle32(4, 14);                  // v4 = R
+  // vfmacc.vv v5, v2, v3 with the old destination seeded to 2*R: the seed is
+  // an exact self add of v4, so the accumulate form's third source is a known
+  // value distinct from every other operand -- old-destination RAW, in family
+  // 11's exact-overlap sense.
+  asm_.VfaddVv(5, 4, 4);              // v5 = R + R
+  asm_.VfmaccVv(5, 2, 3, true);       // v5 = v5 + v2*v3
+  asm_.VfaddVv(6, 4, 4);
+  asm_.VfmaccVf(6, 3, 10, true);      // v6 = v6 + f10*v3
+  // widening: the wide operand comes from an e64/m1 load (legal there:
+  // EEW == SEW); the narrow section runs at vl = 2 so every operand and both
+  // wide destination elements are defined.
+  asm_.Vsetvli(7, 0, 0x18);           // e64/m1: vl = 2
+  asm_.Addi(15, 10, 56);
+  asm_.Vle64(8, 15);                  // v8 = W (wide)
+  asm_.Addi(5, 0, 2);
+  asm_.Vsetvli(7, 5, 0x10);           // e32/m1, vl = 2
+  asm_.Addi(15, 10, 72);
+  asm_.Vle32(9, 15);                  // v9 = N (narrow)
+  asm_.VfwaddWv(10, 8, 9, true);      // v10:v11 = W + N (vd is a 2*SEW group)
+  asm_.VfwsubWv(12, 8, 9, true);      // v12:v13 = W - N
+  asm_.VfwaddVf(14, 9, 10, true);     // v14:v15 = N + f10 (the scalar is f10)
+  // narrowing round-to-odd: the f64 sources land in v2 (e64/m1), the convert
+  // runs at e32 with vl = 2 -- the source group is v2:v3, and only its first
+  // two elements carry the phase's values.
+  asm_.Vsetvli(7, 0, 0x18);
+  asm_.Addi(15, 10, 80);
+  asm_.Vle64(2, 15);                  // v2 = the two f64 ROD sources
+  asm_.Addi(5, 0, 2);
+  asm_.Vsetvli(7, 5, 0x10);           // e32/m1, vl = 2
+  asm_.VfncvtRod(4, 2, true);         // v4 = ROD(v2) (source group v2:v3)
+  // store everything: the wide results from e64/m1 (their two 64-bit
+  // elements are one register's worth), the rest at e32.
+  asm_.Vsetvli(7, 0, 0x18);           // e64/m1
+  asm_.Addi(16, 10, 128);
+  asm_.Vse64(10, 16);
+  asm_.Addi(16, 10, 144);
+  asm_.Vse64(12, 16);
+  asm_.Addi(16, 10, 160);
+  asm_.Vse64(14, 16);
+  asm_.Addi(5, 0, 2);
+  asm_.Vsetvli(7, 5, 0x10);           // e32/m1, vl = 2
+  asm_.Addi(16, 10, 176);
+  asm_.Vse32(4, 16);
+  asm_.Vsetvli(7, 0, 0x10);           // e32/m1, vl = 4, for the FMA results
+  asm_.Addi(16, 10, 96);
+  asm_.Vse32(5, 16);
+  asm_.Addi(16, 10, 112);
+  asm_.Vse32(6, 16);
+  asm_.LaAbs(6, kSlotBase);
+  asm_.Csrr(5, 0x001);
+  asm_.Sd(5, 6, 16);
+  asm_.Exit();
+  const int32_t entry = static_cast<int32_t>(asm_.AddrOf(main_at) - asm_.AddrOf(0));
+  const uint32_t u = static_cast<uint32_t>(entry);
+  asm_.Patch(0, (((u >> 20) & 1u) << 31) | (((u >> 1) & 0x3FFu) << 21) |
+                    (((u >> 11) & 1u) << 20) | (((u >> 12) & 0xFFu) << 12) | 0x6f);
+  for (size_t i = 0; i < asm_.words().size(); i++) {
+    sc.image.Put(g.reset_vector + 4ull * i, asm_.words()[i]);
+  }
+
+  RunResult run = Execute(dut, reporter, g, name, sc);
+  Check(reporter, run.traps.empty(),
+        name + ": no trap is taken, got mcause=" + Dec(run.mcause));
+  for (int i = 0; i < 4; i++) {
+    // The self-add seeds the old destination exactly (r + r would not), so
+    // the FMA's third source is 2*r.
+    const uint32_t seed = Fadd32(r[i], r[i]);
+    const uint32_t want = Fma32(p[i], q[i], seed);
+    Check(reporter, run.Data32(96 + static_cast<uint64_t>(i) * 4) == want,
+          name + ": vfmacc.vv[" + Dec(i) + "] with old-destination RAW");
+    const uint32_t wantvf = Fma32(0x3FC00000u, q[i], seed);
+    Check(reporter, run.Data32(112 + static_cast<uint64_t>(i) * 4) == wantvf,
+          name + ": vfmacc.vf[" + Dec(i) + "] with the f10 scalar and RAW");
+  }
+  for (int i = 0; i < 2; i++) {
+    Check(reporter, run.Data64(128 + static_cast<uint64_t>(i) * 8) ==
+                        WideAdd64(w[i], nv[i]),
+          name + ": vfwadd.wv[" + Dec(i) + "] = wide + narrow");
+    Check(reporter, run.Data64(144 + static_cast<uint64_t>(i) * 8) ==
+                        WideSub64(w[i], nv[i]),
+          name + ": vfwsub.wv[" + Dec(i) + "] = wide - narrow");
+    Check(reporter, run.Data64(160 + static_cast<uint64_t>(i) * 8) ==
+                        (i == 0 ? 0x4012000000000000ull : 0x4016000000000000ull),
+          name + ": vfwadd.vf[" + Dec(i) + "] = 3.0/4.0 + 1.5 promoted to double");
+    Check(reporter, run.Data32(176 + static_cast<uint64_t>(i) * 4) ==
+                        Rod64to32(rod_src[i]),
+          name + ": vfncvt.rod[" + Dec(i) + "] follows round-to-odd, got 0x" +
+              std::to_string(run.Data32(176 + static_cast<uint64_t>(i) * 4)) +
+              " want 0x" + std::to_string(Rod64to32(rod_src[i])));
+  }
+  Check(reporter, run.vec_trap == 0,
+        name + ": the engine counted no trap, got " + Dec(run.vec_trap));
+  return run;
+}
+
+// --- phase 5: every reserved and over-wide FP-space encoding refuses the
+// --- same precise way: exactly one illegal-instruction trap at the
+// --- instruction's own PC, counted by the engine, with no destination
+// --- element written. The full standard core does not stop on an undecoded
+// --- OP-V word -- reserved encodings decode as a refused vector macro.
+RunResult PhaseFpIllegalVec(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                            const Geometry& g, const std::string& name) {
+  struct Cell { const char* tag; bool seed; };
+  const std::vector<Cell> cells = {
+      {"sqrt-selector", false},   // 0x13 with a reserved selector (0x01)
+      {"vfmv-vf-vs2", true},      // vfmv.v.f's OPFVV neighbour (f3=001)
+      {"move-vm0", false},        // a scalar move with vm = 0
+      {"fmvfs-rs1", false},       // vfmv.f.s with rs1 != 0
+      {"fmvsf-vs2", true},        // vfmv.s.f with vs2 != 0
+      {"merge-opfvv", false},     // the merge group's OPFVV encoding
+      {"conv-opfvf", false},      // the conversion group's OPFVF encoding
+      {"vfmv-vf-nz-vs2", true},   // vfmv.v.f with vs2 != 0 (f3=101, vm=1)
+      {"merge-v0-masked", true},  // vfmerge.vfm v0, v0.t: mask-dst overlap
+      {"widefma-e64", true},      // vfwmacc.vv at SEW=64: 2*SEW leaves ELEN
+  };
+  for (size_t c = 0; c < cells.size(); c++) {
+    Asm tmp(g.reset_vector);
+    switch (c) {
+      case 0: tmp.VfOp(31, 2, 0x01, 0x13, 1, true); break;
+      case 1: tmp.VfOp(31, 3, 10, 0x17, 1, true); break;   // OPFVV 0x17
+      case 2: tmp.VfOp(31, 2, 0, 0x10, 1, false); break;   // vfmv.f.s vm=0
+      case 3: tmp.VfOp(31, 2, 5, 0x10, 1, true); break;    // vfmv.f.s rs1!=0
+      case 4: tmp.VfOp(31, 5, 10, 0x10, 5, true); break;   // vfmv.s.f vs2!=0
+      case 5: tmp.VfOp(31, 2, 10, 0x17, 1, false); break;  // 0x17 in OPFVV
+      case 6: tmp.VfOp(31, 2, 0x02, 0x12, 5, true); break; // conv in OPFVF
+      case 7: tmp.VfOp(31, 3, 10, 0x17, 5, true); break;   // splat vs2!=0
+      case 8: tmp.VfmergeVfm(0, 2, 11, false); break;      // masked vd = v0
+      default: tmp.VfOp(4, 2, 3, 0x3C, 1, true); break;    // widen at e64
+    }
+    const uint32_t bad = tmp.words()[0];
+    Scenario sc;
+    // The seed a confused macro would disturb (and the store-back region the
+    // seeded cells observe at +32).
+    for (int i = 0; i < 8; i++) {
+      sc.Put32(static_cast<uint64_t>(i) * 4, 0xA0000000u + static_cast<uint32_t>(i));
+    }
+    Asm asm_(g.reset_vector);
+    asm_.JalX0(0, 0);
+    const size_t handler_at = asm_.Here();
+    asm_.Csrr(5, 0x342);
+    asm_.LaAbs(6, kSlotBase);
+    asm_.Sd(5, 6, 64);
+    asm_.Csrr(5, 0x341);
+    asm_.Sd(5, 6, 72);
+    asm_.Addi(5, 5, 4);
+    asm_.Csrrw(0, 0x341, 5);
+    asm_.Mret();
+    const size_t main_at = asm_.Here();
+    asm_.LaAbs(5, asm_.AddrOf(handler_at));
+    asm_.Csrrw(0, 0x305, 5);
+    asm_.LaAbs(10, kDataBase);
+    asm_.Csrr(5, 0x300);
+    asm_.Lui(29, 2);
+    asm_.Or(5, 5, 29);
+    asm_.Ori(5, 5, 0x200);
+    asm_.Csrrw(0, 0x300, 5);
+    asm_.Vsetvli(7, 0, 0x11);         // e32/m2: vl = 8
+    asm_.Addi(14, 10, 0);
+    asm_.Vle32(30, 14);               // seed the destination group v30:v31
+    if (c == 9) {
+      asm_.Vsetvli(7, 0, 0x18);       // e64/m1 for the over-wide widen cell
+    }
+    asm_.Addi(0, 0, 0);
+    asm_.Patch(asm_.Here() - 1, bad);   // traps; the handler skips it
+    asm_.Vsetvli(7, 0, 0x11);         // back to e32/m2 for the check store
+    asm_.Addi(16, 10, 32);
+    asm_.Vse32(30, 16);               // publish the seeded group
+    asm_.LaAbs(6, kSlotBase);
+    asm_.Exit();
+    const int32_t entry = static_cast<int32_t>(asm_.AddrOf(main_at) - asm_.AddrOf(0));
+    const uint32_t uu = static_cast<uint32_t>(entry);
+    asm_.Patch(0, (((uu >> 20) & 1u) << 31) | (((uu >> 1) & 0x3FFu) << 21) |
+                      (((uu >> 11) & 1u) << 20) | (((uu >> 12) & 0xFFu) << 12) | 0x6f);
+    for (size_t i = 0; i < asm_.words().size(); i++) {
+      sc.image.Put(g.reset_vector + 4ull * i, asm_.words()[i]);
+    }
+    RunResult run;
+    bool stopped = false;
+    try {
+      run = Execute(dut, reporter, g,
+                    name + std::string(" (") + cells[c].tag + ")", sc);
+    } catch (const Failure&) {
+      stopped = true;
+    }
+    if (stopped) {
+      Check(reporter, false,
+            name + std::string(" (") + cells[c].tag +
+                "): the encoding stopped the front end -- the full standard "
+                "core must take a precise illegal-instruction trap instead");
+      continue;
+    }
+    Check(reporter, run.traps.size() == 1,
+          name + std::string(" (") + cells[c].tag + "): exactly one trap, got " +
+              Dec(static_cast<uint64_t>(run.traps.size())));
+    Check(reporter, run.mcause == 2,
+          name + std::string(" (") + cells[c].tag +
+              "): the reserved form is an illegal instruction, mcause=" +
+              Dec(run.mcause));
+    Check(reporter, run.vec_trap == 1,
+          name + std::string(" (") + cells[c].tag +
+              "): the vector engine counted the refused macro, got " +
+              Dec(run.vec_trap));
+    Check(reporter, run.vec_fault == 0,
+          name + std::string(" (") + cells[c].tag +
+              "): no element fault was reported, got " + Dec(run.vec_fault));
+    if (cells[c].seed) {
+      for (int i = 0; i < 8; i++) {
+        Check(reporter, run.Data32(static_cast<uint64_t>(i) * 4) ==
+                            (0xA0000000u + static_cast<uint32_t>(i)),
+              name + std::string(" (") + cells[c].tag + "): the refused macro "
+                     "wrote no destination element -- seed " + Dec(i) +
+                     " survived");
+      }
+    }
+  }
+  return RunResult{};
+}
+
+// --- phase 6: FS = Off traps a vector FP macro; the handler's older `csrw
+// --- mstatus` (FS <- Initial) retires first, so the same macro commits.
+RunResult PhaseFpFsOffVec(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                          const Geometry& g, const std::string& name) {
+  Scenario sc;
+  const uint32_t csr_mstatus = 0x300, csr_mtvec = 0x305, csr_mepc = 0x341,
+                 csr_mcause = 0x342;
+  const uint64_t a_addr = kDataBase + 0;
+  const uint64_t b_addr = kDataBase + 16;
+  const uint64_t c_addr = kDataBase + 32;
+  for (int i = 0; i < 4; i++) {
+    sc.Put32(static_cast<uint64_t>(i) * 4, kFpA[i]);
+    sc.Put32(16 + static_cast<uint64_t>(i) * 4, kFpB[i]);
+  }
+
+  Asm asm_(g.reset_vector);
+  asm_.JalX0(0, 0);
+  const size_t handler_at = asm_.Here();
+  // The handler records the trap, enables FS (an *older* instruction in the
+  // restart ordering: it retires before the retried macro), and returns.
+  asm_.Csrr(5, csr_mcause);
+  asm_.LaAbs(6, kSlotBase);
+  asm_.Sd(5, 6, 64);
+  asm_.Csrr(5, csr_mepc);
+  asm_.Sd(5, 6, 72);
+  asm_.Csrr(5, csr_mstatus);
+  asm_.Lui(29, 2);
+  asm_.Or(5, 5, 29);                  // FS = Initial; preserve trap privilege state
+  asm_.Csrrw(0, csr_mstatus, 5);
+  asm_.Mret();
+  const size_t main_at = asm_.Here();
+  asm_.LaAbs(5, asm_.AddrOf(handler_at));
+  asm_.Csrrw(0, csr_mtvec, 5);
+  asm_.LaAbs(10, a_addr);
+  asm_.LaAbs(11, b_addr);
+  asm_.LaAbs(12, c_addr);
+  // VS = Initial only: FP state stays Off at reset.
+  asm_.Csrr(5, csr_mstatus);
+  asm_.Ori(5, 5, 0x200);
+  asm_.Csrrw(0, csr_mstatus, 5);
+  asm_.Vsetvli(7, 0, 0x10);           // e32/m1 -- vset needs VS, not FS
+  asm_.Vle32(0, 10);
+  asm_.Vle32(1, 11);
+  asm_.VfaddVv(2, 0, 1);              // traps once (FS Off), commits on retry
+  // After activation: preload f10 with A[0]'s bits through the FP namespace,
+  // then vfmv.s.f moves that scalar into element 0 of v31.
+  asm_.Lw(9, 10, 0);
+  asm_.FmvWX(10, 9);
+  asm_.VfmvSf(31, 10);                // v31[0] = f10's bits
+  asm_.Vse32(2, 12);
+  asm_.Addi(13, 12, 16);
+  asm_.Vse32(31, 13);
+  asm_.LaAbs(6, kSlotBase);
+  asm_.Csrr(5, 0x001);
+  asm_.Sd(5, 6, 0);
+  asm_.Csrr(5, csr_mstatus);
+  asm_.Sd(5, 6, 8);
+  asm_.Exit();
+  const int32_t entry = static_cast<int32_t>(asm_.AddrOf(main_at) - asm_.AddrOf(0));
+  const uint32_t u = static_cast<uint32_t>(entry);
+  asm_.Patch(0, (((u >> 20) & 1u) << 31) | (((u >> 1) & 0x3FFu) << 21) |
+                    (((u >> 11) & 1u) << 20) | (((u >> 12) & 0xFFu) << 12) | 0x6f);
+  for (size_t i = 0; i < asm_.words().size(); i++) {
+    sc.image.Put(g.reset_vector + 4ull * i, asm_.words()[i]);
+  }
+
+  RunResult run = Execute(dut, reporter, g, name, sc);
+  Check(reporter, run.traps.size() == 1,
+        name + ": exactly one trap is taken, got " +
+            Dec(static_cast<uint64_t>(run.traps.size())));
+  Check(reporter, run.mcause == 2,
+        name + ": the FS=Off vector FP macro traps illegal, mcause=" +
+            Dec(run.mcause));
+  Check(reporter, run.vec_trap == 1,
+        name + ": the vector engine counted exactly one trap, got " +
+            Dec(run.vec_trap));
+  // After the activation the same computation commits.
+  for (int i = 0; i < 4; i++) {
+    const uint32_t got = run.Data32(32 + static_cast<uint64_t>(i) * 4);
+    const uint32_t want = Fadd32(kFpA[i], kFpB[i]);
+    Check(reporter, got == want,
+          name + ": C[" + Dec(i) + "] commits after the handler's csrw mstatus");
+  }
+  Check(reporter, run.Data32(48) == 0x3F800000u,
+        name + ": vfmv.s.f moved f10's bits (A[0]) into v31[0] after "
+                "activation, got 0x" + std::to_string(run.Data32(48)));
+  Check(reporter, ((run.Slot(1) >> 9) & 3ull) == 3ull,
+        name + ": mstatus.VS is Dirty");
+  Check(reporter, ((run.Slot(1) >> 13) & 3ull) == 3ull,
+        name + ": the vector FP macro dirtied mstatus.FS");
   return run;
 }
 
@@ -2405,10 +3152,10 @@ RunResult PhaseZvbbArith(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
 
 RunResult PhaseZvbbReserved(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                             const Geometry& g, const std::string& name) {
-  // A decoder-refused encoding stops this machine at the instruction (it does
-  // not trap -- that is the front end's rule for anything undecoded), so the
-  // observable reserved direction for Zvbb is the pair of encodings that
-  // *decode* but whose effective width the descriptor and the unit refuse: a
+  // Every reserved Zvbb encoding refuses the same precise way now: a word
+  // whose field pattern is undecoded decodes as a refused vector macro and
+  // traps illegal at the ROB head, and the encodings that *decode* but whose
+  // effective width the descriptor and the unit refuse trap the same way: a
   // 2*SEW element wider than ELEN (SEW=64) and a widening destination whose
   // 2*LMUL leaves the register-group range (LMUL=8). Both must trap illegal in
   // the vector engine, never execute.
@@ -2528,10 +3275,17 @@ int main(int argc, char** argv) {
     } else if (options.case_id == "rvv.fp_core") {
       RunResult arith = PhaseFpArith(&dut, &reporter, geometry, "fp-arith");
       RunResult flags = PhaseFpFlags(&dut, &reporter, geometry, "fp-flags");
+      RunResult vf = PhaseFpVfScalar(&dut, &reporter, geometry, "fp-vf-moves");
+      RunResult wide = PhaseFpWideFma(&dut, &reporter, geometry, "fp-wide-fma");
+      PhaseFpIllegalVec(&dut, &reporter, geometry, "fp-reserved");
+      RunResult fsoff = PhaseFpFsOffVec(&dut, &reporter, geometry, "fp-fs-off");
       detail = "checks=" + Dec(static_cast<uint64_t>(reporter.checks())) +
-               " phases=2 seed=" + Dec(options.seed) +
+               " phases=6 seed=" + Dec(options.seed) +
                " arith_cycles=" + Dec(arith.cycles) +
                " flags_cycles=" + Dec(flags.cycles) +
+               " vf_cycles=" + Dec(vf.cycles) +
+               " wide_cycles=" + Dec(wide.cycles) +
+               " fsoff_cycles=" + Dec(fsoff.cycles) +
                " arith_retire=" + Dec(arith.vec_retire) +
                " arith_flags=" + Dec(arith.Slot(1) & 0x1Full) +
                " flags_fflags=" + Dec(flags.Slot(1) & 0x1Full);

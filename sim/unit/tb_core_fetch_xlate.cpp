@@ -533,16 +533,13 @@ class Harness {
     dut_->tlb_mem_rsp_rdata_i = 0;
     dut_->tlb_mem_rsp_fault_i = 0;
     // The redirect arbiter, the external-write port and the cache-line bridge.
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
-    dut_->arb_req_pc0_i = 0;
-    dut_->arb_req_pc1_i = 0;
-    dut_->arb_req_idx0_i = 0;
-    dut_->arb_req_idx1_i = 0;
-    dut_->arb_req_gen0_i = 0;
-    dut_->arb_req_gen1_i = 0;
-    dut_->arb_req_taken0_i = 0;
-    dut_->arb_req_taken1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+      dut_->arb_req_pc_i[c] = 0;
+      dut_->arb_req_idx_i[c] = 0;
+      dut_->arb_req_gen_i[c] = 0;
+      dut_->arb_req_taken_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_index_i = 0;
     dut_->arb_head_gen_i = 0;

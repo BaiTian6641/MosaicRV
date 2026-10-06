@@ -359,6 +359,7 @@ class PtwBench {
     dut_->ptw_xl_ppn_i = 0;
     dut_->ptw_xl_sum_i = 0;
     dut_->ptw_xl_mxr_i = 0;
+    dut_->ptw_xl_pbmte_i = 1;
     dut_->ptw_xl_cancel_i = 0;
     dut_->ptw_xl_rsp_ready_i = 1;
     dut_->ptw_mem_req_ready_i = 1;
@@ -482,6 +483,7 @@ class TlbBench {
     dut_->tlb_xl_valid_i = 0;
     dut_->tlb_xl_va_i = 0;
     dut_->tlb_xl_kind_i = 0;
+    dut_->tlb_xl_perm_kind_i = 3;   // 2'b11: permission follows the cause kind
     dut_->tlb_xl_priv_i = 0;
     dut_->tlb_xl_mode_i = 0;
     dut_->tlb_xl_ppn_i = 0;
@@ -495,6 +497,8 @@ class TlbBench {
     dut_->tlb_xl_vs_mxr_i = 0;
     dut_->tlb_xl_sum_i = 0;
     dut_->tlb_xl_mxr_i = 0;
+    dut_->tlb_xl_pbmte_i = 1;
+    dut_->tlb_xl_vs_pbmte_i = 1;
     dut_->tlb_xl_cancel_i = 0;
     dut_->tlb_xl_rsp_ready_i = 1;
     dut_->tlb_sfence_valid_i = 0;
@@ -522,6 +526,7 @@ class TlbBench {
     dut_->tlb_xl_valid_i = 1;
     dut_->tlb_xl_va_i = va;
     dut_->tlb_xl_kind_i = static_cast<uint8_t>(kind);
+    dut_->tlb_xl_perm_kind_i = 3;   // no HLVX in this case: permission follows the kind
     dut_->tlb_xl_priv_i = static_cast<uint8_t>(priv);
     dut_->tlb_xl_mode_i = static_cast<uint8_t>(mode);
     dut_->tlb_xl_ppn_i = ppn & ((UINT64_C(1) << 44) - 1);
@@ -1110,6 +1115,7 @@ void RunTlb(Vmosaic_mmu_tb* dut, mosaic::Reporter* reporter, MemoryModel* mem,
     dut->tlb_xl_valid_i = 1;
     dut->tlb_xl_va_i = Va(1, 1, 2, 0x30);
     dut->tlb_xl_kind_i = kKindLoad;
+    dut->tlb_xl_perm_kind_i = 3;
     dut->tlb_xl_priv_i = kPrivS;
     dut->tlb_xl_mode_i = kSatpSv39;
     dut->tlb_xl_ppn_i = RootPpn();
@@ -1130,6 +1136,25 @@ void RunTlb(Vmosaic_mmu_tb* dut, mosaic::Reporter* reporter, MemoryModel* mem,
     }
     bench.Idle();
     bench.Cycle();
+  }
+  // PBMTE is a live permission, including for a translation cached while it
+  // was enabled. Disabling it must reject a nonzero PBMT without a fence.
+  {
+    const uint64_t va = Va(1, 1, 2, 0x30);
+    dut->tlb_xl_pbmte_i = 0;
+    const TlbObs denied = bench.Request(va, kKindLoad, kPrivS, kSatpSv39,
+                                       RootPpn(), kAsid, false, false);
+    (*coverage)["tlb/pbmte-disabled-cached"]++;
+    (*comparisons)++;
+    if (!denied.fault || denied.cause != 13 || denied.tval != va || denied.pbmt != 0)
+      Fail("tlb/pbmte-disabled-cached", "disabled PBMTE did not reject cached PBMT with a load page fault");
+    dut->tlb_xl_pbmte_i = 1;
+    const TlbObs restored = bench.Request(va, kKindLoad, kPrivS, kSatpSv39,
+                                         RootPpn(), kAsid, false, false);
+    (*coverage)["tlb/pbmte-reenabled"]++;
+    (*comparisons)++;
+    if (restored.fault || restored.pa != kPageA + 0x30 || restored.pbmt != 1)
+      Fail("tlb/pbmte-reenabled", "reenabling PBMTE did not restore the valid translation");
   }
 
   // ---- Svnapot: a NAPOT translation is cached per 4 KiB chunk ---------------

@@ -832,8 +832,9 @@ class Harness {
     dut_->ext_write_valid_i = 0;
     dut_->ext_write_addr_i = 0;
     dut_->ext_write_bytes_i = 0;
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->ptw_xl_valid_i = 0;
@@ -898,10 +899,10 @@ class Harness {
                                static_cast<unsigned long long>(cycles_), U64(pc).c_str());
     }
     if (Debug() && cycles_ > 2510) {
-      std::printf("    [st] c=%llu fpc=%s hv=%d hpc=%s priv=%d stop=%d rec=%u rob=%u commit=%u\n",
+      std::printf("    [st] c=%llu fpc=%s hv=%d hpc=%s priv=%d rec=%u rob=%u commit=%u\n",
                   static_cast<unsigned long long>(cycles_), U64(dut_->o_fetch_pc_o).c_str(),
                   dut_->o_dbg_head_valid_o, U64(dut_->o_dbg_head_pc_o).c_str(),
-                  static_cast<int>(dut_->o_priv_o), dut_->o_stopped_o,
+                  static_cast<int>(dut_->o_priv_o),
                   dut_->o_recovering_o, dut_->o_rob_occupied_o, dut_->o_commit_o);
     }
     // `o_sret_valid_o` is the pre-edge view of the return; the state it restores

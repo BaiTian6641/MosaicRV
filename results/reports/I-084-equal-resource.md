@@ -346,3 +346,17 @@ skipped, as the target documents). `make lint-cpp` for p0 skips
 `sim/unit/tb_core_perf.cpp` (the case is p1-only, so it has no p0 build
 directory) and is otherwise unaffected.
 
+
+## Current canonical ownership correction
+
+The experiment is retained as **partial I-077 fixed/dynamic measurement**, not
+the I-084 advanced-aggregation decision gate in the frozen implementation plan.
+`perf.equal_resource_compare` now declares I-077 and remains pending for the
+complete workload/MLP matrix and current-source controls. Historical records
+above retain their original labels and observations; they are not rewritten.
+
+I-084 is removed from current delivery. Centralized/segmented ROB,
+local/pod/inter-pod and collective frontend decision inputs were not executed
+by these scheduling/locality cells. All associated research cards/gates remain
+required. The old I-090 fabric attribution above is historical; the real
+fabric-integrated owner is I-029, not lockstep shared-domain protection.

@@ -1,0 +1,86 @@
+{
+ "scope": "five actual CLI requests plus explicit V063 candidate guard; no frozen compiler/simulator executed; custom frozen runner unchanged",
+ "observations": [
+  {
+   "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "tools/run_unit.py",
+    "--profile",
+    "p0",
+    "--case",
+    "core.corpus_sweep"
+   ],
+   "observed_exit": 1,
+   "stdout": "BLOCKED core.corpus_sweep            core.corpus_sweep belongs to frozen I-023; explicit user retry authorization required\n",
+   "stderr": "",
+   "binary_unmodified": true,
+   "owner": "I-023"
+  },
+  {
+   "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "tools/run_unit.py",
+    "--profile",
+    "p0",
+    "--case",
+    "core.mem_program"
+   ],
+   "observed_exit": 1,
+   "stdout": "BLOCKED core.mem_program             core.mem_program belongs to frozen I-023; explicit user retry authorization required\n",
+   "stderr": "",
+   "binary_unmodified": true,
+   "owner": "I-023"
+  },
+  {
+   "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "tools/run_unit.py",
+    "--profile",
+    "p2",
+    "--case",
+    "fabric.fixed_two_cluster"
+   ],
+   "observed_exit": 1,
+   "stdout": "BLOCKED fabric.fixed_two_cluster     fabric.fixed_two_cluster belongs to frozen I-023; explicit user retry authorization required\n",
+   "stderr": "",
+   "binary_unmodified": true,
+   "owner": "I-023"
+  },
+  {
+   "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "tools/run_unit.py",
+    "--profile",
+    "p3",
+    "--case",
+    "core.discovery"
+   ],
+   "observed_exit": 1,
+   "stdout": "BLOCKED core.discovery               core.discovery belongs to frozen I-098; explicit user retry authorization required\n",
+   "stderr": "",
+   "binary_unmodified": true,
+   "owner": "I-098"
+  },
+  {
+   "request": "memory.qos_fabric",
+   "entry_owner": "I-062",
+   "stopping_owner": "V-063",
+   "observed": "refused before compiler/simulator",
+   "detail": "memory.qos_fabric is frozen by V-063; explicit user retry authorization required"
+  },
+  {
+   "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "tools/run_unit.py",
+    "--profile",
+    "p3",
+    "--case",
+    "multihart.context_isolation"
+   ],
+   "observed_exit": 1,
+   "stdout": "BLOCKED multihart.context_isolation  multihart.context_isolation is frozen by V-064; explicit user retry authorization required\n",
+   "stderr": "",
+   "owner": "V-064"
+  }
+ ]
+}

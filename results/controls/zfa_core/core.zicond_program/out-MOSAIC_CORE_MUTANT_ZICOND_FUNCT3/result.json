@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "core.zicond_program",
+  "verdict": "FAIL",
+  "detail": "contract violated: czero.* with reserved funct3 0 takes exactly two traps (the refusal, then the post-recovery ECALL): traps=1 -- ROB head pc=0x0000000000000000 head_rd=x0 retired=23 allocated=25 inserted=24 occupied=0 illegal=0 wb_wr=15 wb_wake=15 last_progress=cycle 90",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 811,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T07:05:44Z",
+  "first_mismatch": "czero.* with reserved funct3 0 takes exactly two traps (the refusal, then the post-recovery ECALL): traps=1 -- ROB head pc=0x0000000000000000 head_rd=x0 retired=23 allocated=25 inserted=24 occupied=0 illegal=0 wb_wr=15 wb_wake=15 last_progress=cycle 90: expected the Zicond instructions execute through the core, got the machine stalled or produced the wrong value",
+  "failed_checks": ["czero.* with reserved funct3 0 takes exactly two traps (the refusal, then the post-recovery ECALL) -- traps=1 -- ROB head pc=0x0000000000000000 head_rd=x0 retired=23 allocated=25 inserted=24 occupied=0 illegal=0 wb_wr=15 wb_wake=15 last_progress=cycle 90", "no contract violation"]
+}

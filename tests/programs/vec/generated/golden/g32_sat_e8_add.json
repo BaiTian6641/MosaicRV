@@ -1,0 +1,33 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "80ff80ff42ff42ffff7fff83ffffff8e7f807f8042804280ff7f0183ffffff7f",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x00 avl=vlmax -> vl=16 (vlmax=16)",
+    "vle8.v: 16 element(s) from a+0",
+    "vle8.v: 16 element(s) from b+0",
+    "vsaddu.vv: saturating (vxsat=1) -> [0x80, 0xff, 0x80, 0xff, 0x42, 0xff, 0x42, 0xff, 0xff, 0x7f, 0xff, 0x83, 0xff, 0xff, 0xff, 0x8e]",
+    "vsadd.vv: saturating (vxsat=1) -> [0x7f, 0x80, 0x7f, 0x80, 0x42, 0x80, 0x42, 0x80, 0xff, 0x7f, 0x01, 0x83, 0xff, 0xff, 0xff, 0x7f]",
+    "vse8.v: 16 active element(s) to res+0",
+    "vse8.v: 16 active element(s) to res+16"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g32_sat_e8_add",
+  "sig": [
+    "0xbe93a24605db9724",
+    "0xb1d96a1ba5bb70cc",
+    "0x7294b1b2a24fc270",
+    "0x74e25cdce1b79f4b"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 16,
+  "vlmax": 16,
+  "vtype": 0
+}

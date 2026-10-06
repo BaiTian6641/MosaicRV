@@ -5,12 +5,12 @@
   "detail": "contract violated: cof-s-view-closed: LCOFIP is visible in sip: the count-overflow interrupt occupies bit 13 of mip/mie/sip/sie: sip = 0x0000000000000000 expected bit 13",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 30,
+  "checks": 5177,
   "failures": 2,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T20:18:29Z",
+  "timestamp": "2026-10-06T04:12:51Z",
   "first_mismatch": "cof-s-view-closed: LCOFIP is visible in sip: the count-overflow interrupt occupies bit 13 of mip/mie/sip/sie: sip = 0x0000000000000000 expected bit 13: expected the contract holds, got contract violated",
   "failed_checks": ["cof-s-view-closed: LCOFIP is visible in sip: the count-overflow interrupt occupies bit 13 of mip/mie/sip/sie -- sip = 0x0000000000000000 expected bit 13", "no contract violation"]
 }

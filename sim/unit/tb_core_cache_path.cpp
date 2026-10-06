@@ -445,7 +445,7 @@ std::vector<uint8_t> BuildProgram() {
   // The front end fetches ahead of the slot's `jalr` and delivers what it finds
   // before that jump's redirect lands. The image must therefore hold *valid*
   // encodings past the slot: unfilled memory reads as zero, and a zero word is a
-  // compressed illegal instruction, which stops the core (`disp_unsupported`)
+  // compressed illegal instruction, which would take an illegal-instruction trap
   // even though the flow never falls through to it.
   a.PadTo(int(kSlot - kRamBase) + 0x40);
   std::vector<uint8_t> bytes = a.Bytes();
@@ -542,12 +542,12 @@ class CoreRun {
       rec.cycles++;
       if (debug_ < 20 && dut_->o_commit_o == last_commit) {
         if (++stalled == 400) {
-          std::printf("    [stall] cycle=%llu commit=%u stopped=%u illegal=%u unsup=%u "
+          std::printf("    [stall] cycle=%llu commit=%u illegal=%u "
                       "head_pc=0x%llx deliver=%u deliver_pc=0x%llx deliver_bits=0x%x "
                       "trap=%u trap_cause=%llu trap_epc=0x%llx redir_pc=0x%llx redir=%u "
                       "lq=%u sq=%u lsu_busy=%u\n",
-                      (unsigned long long)rec.cycles, dut_->o_commit_o, dut_->o_stopped_o,
-                      dut_->o_illegal_o, dut_->o_unsupported_o,
+                      (unsigned long long)rec.cycles, dut_->o_commit_o,
+                      dut_->o_illegal_o,
                       (unsigned long long)dut_->o_dbg_head_pc_o, dut_->o_dbg_deliver_valid_o,
                       (unsigned long long)dut_->o_dbg_deliver_pc_o, dut_->o_dbg_deliver_bits_o,
                       dut_->o_trap_valid_o, (unsigned long long)dut_->o_trap_cause_o,
@@ -633,8 +633,9 @@ class CoreRun {
       dut_->dmem_rsp_fault_i = 0;
     }
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->irq_soft_i = 0;
@@ -911,8 +912,9 @@ class Directed {
     dut_->ext_write_valid_i = 0;
     dut_->ext_write_addr_i = 0;
     dut_->ext_write_bytes_i = 0;
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
 

@@ -1,0 +1,15 @@
+{
+ "cached_context": {
+  "case": "multihart.context_isolation",
+  "owner": "V-064",
+  "observed_result": false,
+  "output_created": false
+ },
+ "release_gate": {
+  "command": "python3 tools/check_rva23_acceptance.py --negative",
+  "observed_exit": 0,
+  "controls_caught": 35,
+  "controls_total": 35,
+  "new_control": "positive_acceptance_unauthorized"
+ }
+}

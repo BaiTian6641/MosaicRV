@@ -88,10 +88,10 @@ constexpr int kSettleCycles = 8;
 // timeout. A corpus program's crt0 makes visible progress almost every cycle.
 constexpr uint64_t kStallCycles = 50000;
 
-// The number of routable targets the steering's capability matrix describes
-// (the two clusters, the shared MUL/DIV+FP route and the LSU).
-constexpr uint32_t kFabUnits = 4;
-// The number of `grant_reason` values the steering can report.
+// The routable targets the steering's capability matrix describes: one entry
+// per built cluster, then the shared MUL/DIV+FP route and the LSU (see
+// mosaic_dispatch.sv's o_fab_unit_issues comment). The count comes from the
+// elaborated geometry, never a literal.
 constexpr uint32_t kFabReasons = 6;
 
 struct Failure {
@@ -210,6 +210,8 @@ class Imem {
 // ============================================================================
 struct Geometry {
   uint32_t xlen = 0;
+  uint32_t clusters = 0;
+  uint32_t prf_banks = 0;
   uint32_t retire_width = 0;
   uint32_t rob_entries = 0;
   uint64_t reset_vector = 0;
@@ -220,6 +222,8 @@ struct Geometry {
 Geometry ReadGeometry(Vmosaic_core_tb* dut) {
   Geometry g;
   g.xlen = dut->o_geom_xlen_o;
+  g.clusters = dut->o_geom_clusters_o;
+  g.prf_banks = dut->o_geom_prf_banks_o;
   g.retire_width = dut->o_geom_retire_width_o;
   g.rob_entries = dut->o_geom_rob_entries_o;
   g.reset_vector = dut->o_geom_reset_vector_o;
@@ -317,8 +321,6 @@ struct RunRecord {
   uint64_t retires_port = 0;    // o_commit_ctr
   uint64_t redirects = 0;
   uint64_t traps = 0;
-  uint64_t unsupported = 0;
-  uint64_t illegal = 0;
   uint64_t rob_occupied_end = 0;
   uint64_t desc_live_end = 0;
   uint64_t invariant_violations = 0;
@@ -326,15 +328,18 @@ struct RunRecord {
   bool signature_readable = false;
   uint64_t signature[4] = {0, 0, 0, 0};
 
-  uint32_t unit_issues[kFabUnits] = {0, 0, 0, 0};
+  // One entry per routable target: words 0..clusters-1 the built clusters,
+  // then the shared MUL/DIV+FP route and the LSU.
+  std::vector<uint32_t> unit_issues;
   uint32_t reason_ctr[kFabReasons] = {0, 0, 0, 0, 0, 0};
   uint32_t grant_ctr = 0;
   uint32_t stall_ctr = 0;
   uint32_t reject_ctr = 0;
   uint32_t fab_units = 0;
   uint32_t fab_classes = 0;
-  uint32_t alloc_bank0 = 0;
-  uint32_t alloc_bank1 = 0;
+  // The allocation-bank sample: one counter per PRF bank, incremented on the
+  // cycles the allocator advanced while the fabric was on.
+  std::vector<uint32_t> alloc_bank_hits;
   uint32_t bp_captured = 0;
   uint32_t bp_hit = 0;
   uint32_t bp_unauth = 0;
@@ -342,8 +347,11 @@ struct RunRecord {
 
   // The machine's own per-resource issue counts, observable in *both*
   // configurations (the router's `unit_issues` above exist only while the
-  // fabric is on). These are what "the issue distribution changed" has to mean.
-  uint32_t c0_alu = 0, c1_alu = 0, c0_br = 0, c1_br = 0, muldiv = 0;
+  // fabric is on). These are what "the issue distribution changed" has to
+  // mean: one entry per built cluster for the ALU and the branch counters.
+  std::vector<uint32_t> cluster_alu;
+  std::vector<uint32_t> cluster_br;
+  uint32_t muldiv = 0;
 
   std::vector<RetireRec> retires;
 };
@@ -381,8 +389,7 @@ class Runner {
     last_alloc_ = 0;
     last_progress_ = 0;
     retires_.clear();
-    alloc_bank0_ = 0;
-    alloc_bank1_ = 0;
+    alloc_bank_hits_.assign(g_.prf_banks, 0);
     last_alloc_ctr_ = 0;
     fab_dyn_ = fab_dyn;
 
@@ -399,10 +406,6 @@ class Runner {
         status = RunStatus::kPass;
         break;
       }
-      if (dut_->o_stopped_o != 0) {
-        status = RunStatus::kStopped;
-        break;
-      }
       if (cycles_ >= max_cycles) break;
       if (cycles_ - last_progress_ > kStallCycles) {
         status = RunStatus::kStalled;
@@ -417,8 +420,6 @@ class Runner {
     record.retires_port = dut_->o_commit_o;
     record.redirects = dut_->o_redirect_o;
     record.traps = dut_->o_csr_trap_o;
-    record.unsupported = dut_->o_unsupported_o;
-    record.illegal = dut_->o_illegal_o;
     record.rob_occupied_end = dut_->o_rob_occupied_o;
     record.desc_live_end = dut_->o_desc_live_o;
     record.invariant_violations = violations_;
@@ -433,7 +434,8 @@ class Runner {
       }
     }
 
-    for (uint32_t u = 0; u < kFabUnits; u++) {
+    record.unit_issues.assign(g_.clusters + 2, 0);
+    for (uint32_t u = 0; u < g_.clusters + 2; u++) {
       record.unit_issues[u] = WideWord(dut_->o_fab_unit_issues_o, u);
     }
     for (uint32_t r = 0; r < kFabReasons; r++) {
@@ -444,25 +446,22 @@ class Runner {
     record.reject_ctr = dut_->o_fab_reject_ctr_o;
     record.fab_units = dut_->o_fab_units_o;
     record.fab_classes = dut_->o_fab_classes_o;
-    record.alloc_bank0 = alloc_bank0_;
-    record.alloc_bank1 = alloc_bank1_;
+    record.alloc_bank_hits = alloc_bank_hits_;
     record.bp_captured = dut_->o_fab_bp_captured_o;
     record.bp_hit = dut_->o_fab_bp_hit_o;
     record.bp_unauth = dut_->o_fab_bp_unauth_o;
     record.bp_flush = dut_->o_fab_bp_flush_o;
-    record.c0_alu = dut_->o_c0_alu_o;
-    record.c1_alu = dut_->o_c1_alu_o;
-    record.c0_br = dut_->o_c0_br_o;
-    record.c1_br = dut_->o_c1_br_o;
+    record.cluster_alu.assign(g_.clusters, 0);
+    record.cluster_br.assign(g_.clusters, 0);
+    for (uint32_t c = 0; c < g_.clusters; c++) {
+      record.cluster_alu[c] = dut_->o_c_alu_o[c];
+      record.cluster_br[c] = dut_->o_c_br_o[c];
+    }
     record.muldiv = dut_->o_muldiv_o;
 
     if (!record.finished) {
       std::string why = "the run did not reach the program's exit protocol";
-      if (status == RunStatus::kStopped) {
-        why = "the machine stopped on an instruction it refuses (unsupported=" +
-              Dec(record.unsupported) + ", illegal=" + Dec(record.illegal) +
-              ", pc=" + U64(dut_->o_dbg_deliver_pc_o) + ")";
-      } else if (status == RunStatus::kStalled) {
+      if (status == RunStatus::kStalled) {
         why = "no commit and no allocation for " + Dec(kStallCycles) + " cycles";
       } else {
         why = "the cycle bound was reached";
@@ -473,7 +472,7 @@ class Runner {
   }
 
  private:
-  enum class RunStatus { kPass, kStopped, kStalled, kTimeout };
+  enum class RunStatus { kPass, kStalled, kTimeout };
 
   void Note(const std::string& text) {
     violations_++;
@@ -534,12 +533,15 @@ class Runner {
     }
 
     // The bank the I-032 preference was driven with, sampled on the cycles the
-    // allocator advanced. It proves both banks were exercised while the fabric
-    // was on, not that the preference changed anything (its case owns that).
+    // allocator advanced. It proves every bank home the built clusters map to
+    // (cluster % banks) was exercised while the fabric was on, not that the
+    // preference changed anything (its case owns that). A bank value outside
+    // the built banks cannot be sampled; the every-home check below then fails
+    // on the missing count instead of indexing out of range.
     if (dut_->o_dbg_alloc_ctr_o != last_alloc_ctr_) {
       last_alloc_ctr_ = dut_->o_dbg_alloc_ctr_o;
-      if (fab_dyn_ && dut_->o_fab_alloc_bank_o == 0) alloc_bank0_++;
-      if (fab_dyn_ && dut_->o_fab_alloc_bank_o == 1) alloc_bank1_++;
+      const uint32_t bank = dut_->o_fab_alloc_bank_o;
+      if (fab_dyn_ && bank < alloc_bank_hits_.size()) alloc_bank_hits_[bank]++;
     }
 
     const bool progressed = (dut_->o_commit_o != last_commit_) ||
@@ -584,8 +586,9 @@ class Runner {
       dut_->dmem_rsp_fault_i = 0;
     }
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->irq_soft_i = 0;
@@ -650,8 +653,7 @@ class Runner {
   uint64_t last_alloc_ctr_ = 0;
   uint64_t last_progress_ = 0;
   bool fab_dyn_ = false;
-  uint32_t alloc_bank0_ = 0;
-  uint32_t alloc_bank1_ = 0;
+  std::vector<uint32_t> alloc_bank_hits_;
   std::string invariant_first_;
   std::vector<RetireRec> retires_;
 };
@@ -718,9 +720,9 @@ int main(int argc, char** argv) {
                         " is not the profile's reset vector " + U64(geom.reset_vector));
     }
     std::printf("fabric.integrated: image=%s entry=%s retire_width=%u rob=%u "
-                "artifact=%s\n",
+                "clusters=%u artifact=%s\n",
                 elf_path.c_str(), U64(image.entry()).c_str(), geom.retire_width,
-                geom.rob_entries, kFabUnits == 4 ? "steering+bankbias+bypass" : "?");
+                geom.rob_entries, geom.clusters, "steering+bankbias+bypass");
 
     Runner runner(&dut, geom);
     RunRecord fixed = runner.Run(image, false, options.max_cycles);
@@ -728,21 +730,40 @@ int main(int argc, char** argv) {
     // state as the first, which is what makes them comparable.
     RunRecord dyn = runner.Run(image, fixed_is_dynamic ? false : true, options.max_cycles);
 
-    auto report_run = [](const char* label, const RunRecord& r) {
+    const uint32_t kFabUnits = geom.clusters + 2;
+    auto slash_list = [](const std::vector<uint32_t>& v) {
+      std::string s;
+      for (size_t i = 0; i < v.size(); i++) {
+        if (!s.empty()) s += "/";
+        s += Dec(v[i]);
+      }
+      return s;
+    };
+    auto space_list = [](const std::vector<uint32_t>& v) {
+      std::string s;
+      for (size_t i = 0; i < v.size(); i++) {
+        if (!s.empty()) s += " ";
+        s += Dec(v[i]);
+      }
+      return s;
+    };
+    auto report_run = [&](const char* label, const RunRecord& r) {
       std::printf(
           "  %-8s cycles=%-8llu retires=%-7llu redir=%-5llu traps=%-3llu "
-          "unit_issues=[%u %u %u %u] grants=%u stalls=%u rejects=%u "
+          "unit_issues=[%s] grants=%u stalls=%u rejects=%u "
           "reasons=[%u %u %u %u %u %u] bp_captured=%u bp_hit=%u bp_unauth=%u "
-          "bp_flush=%u banks=[%u %u] mt_issues=[alu %u/%u br %u/%u md %u]\n",
+          "bp_flush=%u banks=[%s] mt_issues=[alu %s br %s md %u]\n",
           label, static_cast<unsigned long long>(r.cycles),
           static_cast<unsigned long long>(r.retires_port),
           static_cast<unsigned long long>(r.redirects),
-          static_cast<unsigned long long>(r.traps), r.unit_issues[0], r.unit_issues[1],
-          r.unit_issues[2], r.unit_issues[3], r.grant_ctr, r.stall_ctr, r.reject_ctr,
-          r.reason_ctr[0], r.reason_ctr[1], r.reason_ctr[2], r.reason_ctr[3],
-          r.reason_ctr[4], r.reason_ctr[5], r.bp_captured, r.bp_hit, r.bp_unauth,
-          r.bp_flush, r.alloc_bank0, r.alloc_bank1,
-          r.c0_alu, r.c1_alu, r.c0_br, r.c1_br, r.muldiv);
+          static_cast<unsigned long long>(r.traps),
+          space_list(r.unit_issues).c_str(), r.grant_ctr, r.stall_ctr,
+          r.reject_ctr, r.reason_ctr[0], r.reason_ctr[1], r.reason_ctr[2],
+          r.reason_ctr[3], r.reason_ctr[4], r.reason_ctr[5], r.bp_captured,
+          r.bp_hit, r.bp_unauth, r.bp_flush,
+          space_list(r.alloc_bank_hits).c_str(),
+          slash_list(r.cluster_alu).c_str(), slash_list(r.cluster_br).c_str(),
+          r.muldiv);
     };
     std::printf("fixed  configuration:\n");
     report_run("fixed", fixed);
@@ -796,19 +817,26 @@ int main(int argc, char** argv) {
 
     // ---------------------------------------------------------------- check 2
     // The dynamic configuration changed something measurable.
-    const bool dist_differs = (fixed.c0_alu != dyn.c0_alu) ||
-                              (fixed.c1_alu != dyn.c1_alu) ||
-                              (fixed.c0_br != dyn.c0_br) ||
-                              (fixed.c1_br != dyn.c1_br) ||
-                              (fixed.muldiv != dyn.muldiv);
+    bool dist_differs = fixed.muldiv != dyn.muldiv;
+    for (uint32_t c = 0; c < geom.clusters; c++) {
+      dist_differs = dist_differs || fixed.cluster_alu[c] != dyn.cluster_alu[c] ||
+                     fixed.cluster_br[c] != dyn.cluster_br[c];
+    }
     const bool cycles_differ = fixed.cycles != dyn.cycles;
-    std::printf("  measurable difference: machine issue distribution differs=%d "
-                "(c0 alu %u->%u, c1 alu %u->%u), cycles differ=%d (fixed %llu, "
-                "dynamic %llu)\n",
-                dist_differs ? 1 : 0, fixed.c0_alu, dyn.c0_alu, fixed.c1_alu,
-                dyn.c1_alu, cycles_differ ? 1 : 0,
-                static_cast<unsigned long long>(fixed.cycles),
-                static_cast<unsigned long long>(dyn.cycles));
+    {
+      std::string alu_moves;
+      for (uint32_t c = 0; c < geom.clusters; c++) {
+        if (!alu_moves.empty()) alu_moves += ", ";
+        alu_moves += "c" + Dec(c) + " alu " + Dec(fixed.cluster_alu[c]) + "->" +
+                     Dec(dyn.cluster_alu[c]);
+      }
+      std::printf("  measurable difference: machine issue distribution differs=%d "
+                  "(%s), cycles differ=%d (fixed %llu, dynamic %llu)\n",
+                  dist_differs ? 1 : 0, alu_moves.c_str(),
+                  cycles_differ ? 1 : 0,
+                  static_cast<unsigned long long>(fixed.cycles),
+                  static_cast<unsigned long long>(dyn.cycles));
+    }
     reporter.Check(dist_differs || cycles_differ,
                    "the dynamic configuration changed something measurable: the "
                    "machine's per-resource issue distribution or the cycle count "
@@ -837,12 +865,31 @@ int main(int argc, char** argv) {
                    "no early wakeup");
     reporter.Check(fixed.fab_units == kFabUnits && dyn.fab_units == kFabUnits &&
                        dyn.fab_classes >= 7,
-                   "the steering's capability model is the core's (" + Dec(dyn.fab_units) +
-                       " units, " + Dec(dyn.fab_classes) + " classes)");
-    reporter.Check(!dyn.fab_dyn || (dyn.alloc_bank0 > 0 && dyn.alloc_bank1 > 0),
-                   "the I-032 bank preference was driven from the routing decision: "
-                   "both cluster banks appear in the allocation sample (" +
-                       Dec(dyn.alloc_bank0) + " / " + Dec(dyn.alloc_bank1) + ")");
+                   "the steering's capability model is the core's (" +
+                       Dec(dyn.fab_units) + " units = " + Dec(geom.clusters) +
+                       " clusters + the shared MUL/DIV+FP route and the LSU, " +
+                       Dec(dyn.fab_classes) + " classes)");
+    // The home the I-032 preference can drive is the routed cluster's home:
+    // cluster % banks (mosaic_core.sv). Requiring every *mapped* home to be
+    // exercised is the honest generalization -- a build whose clusters never
+    // map to a bank must not fail for that bank's absence.
+    {
+      bool all_homes_hit = true;
+      std::string home_detail;
+      for (uint32_t c = 0; c < geom.clusters; c++) {
+        const uint32_t home = c % geom.prf_banks;
+        if (dyn.alloc_bank_hits[home] == 0) all_homes_hit = false;
+      }
+      for (uint32_t b = 0; b < geom.prf_banks; b++) {
+        if (!home_detail.empty()) home_detail += " / ";
+        home_detail += "bank" + Dec(b) + "=" + Dec(dyn.alloc_bank_hits[b]);
+      }
+      reporter.Check(!dyn.fab_dyn || all_homes_hit,
+                     "the I-032 bank preference was driven from the routing "
+                     "decision: every bank home the built clusters map to "
+                     "(cluster % " + Dec(geom.prf_banks) +
+                     ") appears in the allocation sample (" + home_detail + ")");
+    }
 
     // ---------------------------------------------------------------- check 4
     // The invariants hold with the fabric enabled (and off).
@@ -872,13 +919,13 @@ int main(int argc, char** argv) {
              " fixed_cycles=" + Dec(fixed.cycles) + " dyn_cycles=" + Dec(dyn.cycles) +
              " fixed_retires=" + Dec(fixed.retires_port) +
              " dyn_retires=" + Dec(dyn.retires_port) +
-             " fixed_issues=" + Dec(fixed.c0_alu) + "/" + Dec(fixed.c1_alu) + "/" +
-             Dec(fixed.c0_br) + "/" + Dec(fixed.c1_br) + "/" + Dec(fixed.muldiv) +
-             " dyn_issues=" + Dec(dyn.c0_alu) + "/" + Dec(dyn.c1_alu) + "/" +
-             Dec(dyn.c0_br) + "/" + Dec(dyn.c1_br) + "/" + Dec(dyn.muldiv) +
-             " dyn_unit_issues=" + Dec(dyn.unit_issues[0]) + "/" +
-             Dec(dyn.unit_issues[1]) + "/" + Dec(dyn.unit_issues[2]) + "/" +
-             Dec(dyn.unit_issues[3]) + " dyn_reasons=" + Dec(dyn.reason_ctr[0]) + "," +
+             " clusters=" + Dec(geom.clusters) +
+             " fixed_issues=alu[" + slash_list(fixed.cluster_alu) + "] br[" +
+             slash_list(fixed.cluster_br) + "] md=" + Dec(fixed.muldiv) +
+             " dyn_issues=alu[" + slash_list(dyn.cluster_alu) + "] br[" +
+             slash_list(dyn.cluster_br) + "] md=" + Dec(dyn.muldiv) +
+             " dyn_unit_issues=[" + slash_list(dyn.unit_issues) + "]" +
+             " dyn_reasons=" + Dec(dyn.reason_ctr[0]) + "," +
              Dec(dyn.reason_ctr[1]) + "," + Dec(dyn.reason_ctr[2]) + "," +
              Dec(dyn.reason_ctr[3]) + "," + Dec(dyn.reason_ctr[4]) + "," +
              Dec(dyn.reason_ctr[5]) + " bp_captured=" + Dec(dyn.bp_captured) +

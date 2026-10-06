@@ -1,0 +1,30 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "ff7fff7fff7fff7fff7fff7fff7fff7f",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x08 avl=vlmax -> vl=8 (vlmax=8)",
+    "vle16.v: 8 element(s) from a+0",
+    "vrgather.vx: index >= VLMAX -> 0 -> [0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff]",
+    "vse16.v: 8 active element(s) to res+0"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g44_gather_e16_vx",
+  "sig": [
+    "0x505ff5c3a8fcd355",
+    "0x51723695806d36d2",
+    "0x7d269cb265d6c342",
+    "0xca60a39bcf0b4138"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 8,
+  "vlmax": 8,
+  "vtype": 8
+}

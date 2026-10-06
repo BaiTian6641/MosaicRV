@@ -248,38 +248,46 @@ module mosaic_pmp (
         end
       endfunction
 
-      // Does entry i match one byte at `byte_addr`?
-      function automatic logic byte_match(input int unsigned i, input logic [63:0] byte_addr);
-        logic [63:0] y;
-        logic [63:0] mask;
-        logic [6:0]  ones;
+      typedef struct packed {
+        logic any_byte;
+        logic all_bytes;
+      } pmp_span_match_t;
+
+      // Compare intervals once per entry. Endpoint-only selection misses a
+      // lower-priority-numbered region wholly inside a misaligned access.
+      function automatic pmp_span_match_t span_match(
+          input int unsigned i, input logic [63:0] first, input logic [63:0] last);
+        logic [63:0] lower, upper, mask, first_field, last_field;
+        logic enabled;
+        logic [6:0] ones;
+        pmp_span_match_t result;
         begin
-          y = addr_field(byte_addr);
+          lower = 64'd0;
+          upper = 64'd0;
+          mask = 64'd0;
+          ones = 7'd0;
+          enabled = 1'b1;
+          first_field = addr_field(first);
+          last_field = addr_field(last);
           case (cfg_q[i][4:3])
-            2'b00: byte_match = 1'b0;                                    // OFF
-            2'b10: byte_match = (y == addr_q[i]);                        // NA4
-            2'b11: begin                                                 // NAPOT
+            2'b00: enabled = 1'b0;
+            2'b10: begin lower = addr_q[i]; upper = addr_q[i]; end
+            2'b11: begin
               ones = trailing_ones(addr_q[i]);
-              // n trailing ones -> a 2^(n+3)-byte region: the address bits at
-              // and below bit n are free, everything above must agree. `mask`
-              // holds exactly the bits that must agree, so the comparison is
-              // against `mask` and not against its complement: comparing the
-              // *free* bits would match only addresses whose low bits happened
-              // to equal the entry's trailing-ones pattern -- one word of the
-              // region -- and CASE=privilege.permission_matrix found exactly
-              // that, as an S-mode fetch inside the code region being refused.
-              //
-              // The all-ones entry shifts a 64-bit vector by 64, which
-              // SystemVerilog defines as zero, so `mask` is zero, every address
-              // agrees on no bits at all, and the entry matches the whole space
-              // with no special case.
               mask = (~64'd0) << (ones + 7'd1);
-              byte_match = ((y & mask) == (addr_q[i] & mask));
+              lower = addr_q[i] & mask;
+              upper = lower | ~mask;
             end
-            default: begin                                               // TOR
-              byte_match = (y >= ((i == 0) ? 64'd0 : addr_q[i-1])) && (y < addr_q[i]);
+            default: begin
+              lower = (i == 0) ? 64'd0 : addr_q[i-1];
+              upper = addr_q[i] - 64'd1;
+              enabled = addr_q[i] > lower;
             end
           endcase
+          result.any_byte = enabled && (first_field <= upper) && (last_field >= lower);
+          result.all_bytes = enabled && (last >= first) &&
+              (first_field >= lower) && (last_field <= upper);
+          span_match = result;
         end
       endfunction
 
@@ -291,12 +299,8 @@ module mosaic_pmp (
       // search runs once per call and the two callers cannot disagree about
       // which entry matched.
       //
-      // "The matching PMP entry must match all bytes of an access, or the access
-      // fails" is checked on the first and the last byte. That is exact for the
-      // shapes this unit can meet: an access is at most eight bytes and every
-      // region is an interval of at least four bytes, so a region that
-      // intersects the access contains one of its ends -- there is no region
-      // that hides strictly inside one.
+      // The lowest-numbered entry intersecting ANY byte governs the access.
+      // It must contain the entire interval, even for misaligned accesses.
       typedef struct packed {
         logic allow;
         logic matched;
@@ -311,7 +315,11 @@ module mosaic_pmp (
                                                input logic [1:0]  priv);
         logic [63:0]      last;
         logic [NSLOT-1:0] first_onehot;
-        logic [NSLOT-1:0] last_onehot;
+`ifdef MOSAIC_PMP_MUTANT_OVERLAP_INVERTED
+        logic [NSLOT-1:0] any_matches;
+`endif
+        logic [NSLOT-1:0] all_matches;
+        pmp_span_match_t entry_match;
         logic             have_first;
         logic             locked_sel;
         logic             allows_sel;
@@ -319,18 +327,20 @@ module mosaic_pmp (
         begin
           last        = addr + {{60{1'b0}}, bytes} - 64'd1;
           first_onehot = {NSLOT{1'b0}};
-          last_onehot  = {NSLOT{1'b0}};
+`ifdef MOSAIC_PMP_MUTANT_OVERLAP_INVERTED
+          any_matches  = {NSLOT{1'b0}};
+`endif
+          all_matches  = {NSLOT{1'b0}};
           have_first   = 1'b0;
           for (int unsigned i = 0; i < NSLOT; i++) begin
-            // The first set slot in index order is the lowest-numbered match;
-            // later iterations must not overwrite it, which is what the
-            // `!have_first` guard does.
-            if (!have_first && byte_match(i, addr)) begin
+            entry_match = span_match(i, addr, last);
+`ifdef MOSAIC_PMP_MUTANT_OVERLAP_INVERTED
+            any_matches[i] = entry_match.any_byte;
+`endif
+            all_matches[i] = entry_match.all_bytes;
+            if (!have_first && entry_match.any_byte) begin
               first_onehot[i] = 1'b1;
-              have_first      = 1'b1;
-            end
-            if (byte_match(i, last)) begin
-              last_onehot[i] = 1'b1;
+              have_first = 1'b1;
             end
           end
 
@@ -353,11 +363,8 @@ module mosaic_pmp (
             result.allow = (priv == mosaic_csr_pkg::MOSAIC_PRIV_M);
           end else begin
             result.matched = 1'b1;
-            // The governing entry is the lowest-numbered one that matched any
-            // byte, and it must also be the one that matched the last byte,
-            // which means the same entry matched both ends and -- every region
-            // being an interval -- everything between them.
-            if (last_onehot != first_onehot) begin
+            // Other overlapping entries do not change the governing entry.
+            if ((all_matches & first_onehot) == {NSLOT{1'b0}}) begin
               result.allow = 1'b0;
             end else if (!locked_sel && (priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) begin
 `ifdef MOSAIC_PMP_MUTANT_M_MODE_ENFORCED
@@ -389,7 +396,7 @@ module mosaic_pmp (
             hi_locked = 1'b0;
             hi_allows = 1'b0;
             for (int unsigned i = 0; i < NSLOT; i++) begin
-              if (byte_match(i, addr)) begin
+              if (any_matches[i]) begin
                 hi_onehot = {NSLOT{1'b0}};
                 hi_onehot[i] = 1'b1;
               end
@@ -403,7 +410,7 @@ module mosaic_pmp (
             if (|hi_onehot) begin
               result.matched = 1'b1;
               result.locked  = hi_locked;
-              if (last_onehot != hi_onehot) result.allow = 1'b0;
+              if ((all_matches & hi_onehot) == {NSLOT{1'b0}}) result.allow = 1'b0;
               else if (!hi_locked && (priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) result.allow = 1'b1;
               else result.allow = hi_allows;
             end

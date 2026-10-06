@@ -106,6 +106,7 @@ module mosaic_fp_unit #(
     input  logic                            req_is,
     input  logic [FPU_XLEN-1:0]             req_a,
     input  logic [FPU_XLEN-1:0]             req_b,
+    input  logic [FPU_XLEN-1:0]             req_c,          // rs3 for the FMA family
     input  logic [FPU_IDX_W-1:0]            req_rob_index,
     input  logic [FPU_RGEN_W-1:0]           req_rob_gen,
     input  logic [FPU_UOP_W-1:0]            req_uop_index,
@@ -154,6 +155,31 @@ module mosaic_fp_unit #(
                   (op == mosaic_pkg::FP_CVT_H_D) ||
                   (op == mosaic_pkg::FP_MV_H_X);
   endfunction
+
+  // The four R4 fused multiply-add forms, single/double or half.  An FMA is the
+  // only operation that consumes the third operand, and its rs3 is always an FP
+  // register, so the third operand's boxing is decided by this predicate.
+  function automatic logic op_is_fma(input mosaic_pkg::fp_op_e op);
+    op_is_fma = (op == mosaic_pkg::FP_MADD)  || (op == mosaic_pkg::FP_MSUB)  ||
+                (op == mosaic_pkg::FP_NMADD) || (op == mosaic_pkg::FP_NMSUB) ||
+                (op == mosaic_pkg::FP_MADD_H)  || (op == mosaic_pkg::FP_MSUB_H)  ||
+                (op == mosaic_pkg::FP_NMADD_H) || (op == mosaic_pkg::FP_NMSUB_H);
+  endfunction
+  function automatic logic op_half_src3(input mosaic_pkg::fp_op_e op);
+    op_half_src3 = (op == mosaic_pkg::FP_MADD_H)  || (op == mosaic_pkg::FP_MSUB_H) ||
+                   (op == mosaic_pkg::FP_NMADD_H) || (op == mosaic_pkg::FP_NMSUB_H);
+  endfunction
+  // Boxing classification of the internal vector-operation helpers
+  // (FP_CVT_F_F_ROD / FP_REC7 / FP_RSQRT7, fp_op_e 44..46): they carry no
+  // scalar encoding, so this integration boundary never issues them and they
+  // are deliberately absent from every predicate above. Their classification,
+  // should one ever appear here by mistake, is: single or double by req_fmt
+  // (never half, so op_half_src/op_half_dst correctly answer 0), a
+  // single-precision result is boxed by `fmt` exactly as every other S/D
+  // operation, and none consumes rs3 (so op_is_fma/op_half_src3 correctly
+  // answer 0 and req_c is never unboxed). The vector engine applies the
+  // element-side box rules itself: scalar VF sources are canonical-NaN'd when
+  // unboxed, and vfmv.f.s boxes its exec_acc_o result.
 
   // ------------------------------------------------------- operand boxing
   // A narrow FP operand that is not NaN-boxed is the canonical quiet NaN. An
@@ -214,10 +240,13 @@ module mosaic_fp_unit #(
     rm_eff = (req_rm == 3'b111) ? frm_i : req_rm;
   end
 
-  logic [63:0] a_eff, b_eff;
+  logic [63:0] a_eff, b_eff, c_eff;
   always_comb begin
     a_eff = unbox(req_a, req_src1_fp, req_fmt, op_half_src(req_op));
     b_eff = unbox(req_b, req_src2_fp, req_fmt, op_half_src(req_op));
+    // rs3 is only read by the FMA family, and it is always an FP register
+    // there; for every other operation the port is ignored.
+    c_eff = unbox(req_c, op_is_fma(req_op), req_fmt, op_half_src3(req_op));
   end
 
   // ------------------------------------------------------------ the datapath
@@ -350,6 +379,7 @@ module mosaic_fp_unit #(
           .req_is_i        (req_is),
           .req_a_i         (a_eff),
           .req_b_i         (b_eff),
+          .req_c_i         (c_eff),
           .req_rob_index_i (req_rob_index),
           .req_rob_gen_i   (req_rob_gen),
           .req_uop_index_i (req_uop_index),

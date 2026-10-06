@@ -1,0 +1,129 @@
+{
+ "case": "rvv.fp_core",
+ "configuration": "logical p2 default geometry",
+ "observed_job": "bg_1591",
+ "shipping_sha256": "4a041134501ac7406d8f1cafaea2951340eee15d9faeea0acf7d079e1c05cc2f",
+ "shipping_result": {
+  "schema_version": 1,
+  "case": "rvv.fp_core",
+  "verdict": "PASS",
+  "detail": "checks=173 phases=6 seed=1 arith_cycles=235 flags_cycles=235 vf_cycles=973 wide_cycles=701 fsoff_cycles=359 arith_retire=5 arith_flags=0 flags_fflags=21",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 174,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T00:27:00Z",
+  "first_mismatch": ""
+ },
+ "shipping_build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_core_tb -Mdir /Users/flare/MosaicRV/build/p2/vec_fp_core_controls/shipping/obj_dir -I/Users/flare/MosaicRV/build/p2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p2/sim -o /Users/flare/MosaicRV/build/p2/vec_fp_core_controls/shipping/rvv.fp_core /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_cmp.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_target.sv /Users/flare/MosaicRV/rtl/core/mosaic_predictor.sv /Users/flare/MosaicRV/rtl/core/mosaic_fetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_decoder.sv /Users/flare/MosaicRV/rtl/core/mosaic_rename.sv /Users/flare/MosaicRV/rtl/core/mosaic_rob.sv /Users/flare/MosaicRV/rtl/core/mosaic_iq.sv /Users/flare/MosaicRV/rtl/core/mosaic_prf.sv /Users/flare/MosaicRV/rtl/core/mosaic_wb_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_macro_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_dispatch.sv /Users/flare/MosaicRV/rtl/core/mosaic_steering.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster_bypass.sv /Users/flare/MosaicRV/rtl/core/mosaic_redirect_arb.sv /Users/flare/MosaicRV/rtl/core/mosaic_muldiv.sv /Users/flare/MosaicRV/rtl/core/mosaic_retire.sv /Users/flare/MosaicRV/rtl/core/mosaic_md_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_exec_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_h_exec.sv /Users/flare/MosaicRV/rtl/core/mosaic_core.sv /Users/flare/MosaicRV/rtl/core/mosaic_owner_fsm.sv /Users/flare/MosaicRV/rtl/core/mosaic_lane_broker.sv /Users/flare/MosaicRV/rtl/core/mosaic_fpu.sv /Users/flare/MosaicRV/rtl/core/mosaic_fp_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_cfg.sv /Users/flare/MosaicRV/rtl/core/mosaic_vrf.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_lsu.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_restart.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_chain.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_fp.sv /Users/flare/MosaicRV/sim/tb/mosaic_core_tb.sv /Users/flare/MosaicRV/sim/unit/tb_core_vec.cpp /Users/flare/MosaicRV/sim/common/elf_loader.cpp /Users/flare/MosaicRV/sim/common/memory_model.cpp /Users/flare/MosaicRV/sim/common/event_tap.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+ "controls": [
+  {
+   "define": "MOSAIC_CORE_MUTANT_VEC_FP_CAPS_OFF",
+   "observed_exit": 1,
+   "command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_core_tb -Mdir /Users/flare/MosaicRV/build/p2/vec_fp_core_controls/MOSAIC_CORE_MUTANT_VEC_FP_CAPS_OFF/obj_dir -I/Users/flare/MosaicRV/build/p2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p2/sim -DMOSAIC_CORE_MUTANT_VEC_FP_CAPS_OFF -o /Users/flare/MosaicRV/build/p2/vec_fp_core_controls/MOSAIC_CORE_MUTANT_VEC_FP_CAPS_OFF/rvv.fp_core /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_cmp.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_target.sv /Users/flare/MosaicRV/rtl/core/mosaic_predictor.sv /Users/flare/MosaicRV/rtl/core/mosaic_fetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_decoder.sv /Users/flare/MosaicRV/rtl/core/mosaic_rename.sv /Users/flare/MosaicRV/rtl/core/mosaic_rob.sv /Users/flare/MosaicRV/rtl/core/mosaic_iq.sv /Users/flare/MosaicRV/rtl/core/mosaic_prf.sv /Users/flare/MosaicRV/rtl/core/mosaic_wb_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_macro_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_dispatch.sv /Users/flare/MosaicRV/rtl/core/mosaic_steering.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster_bypass.sv /Users/flare/MosaicRV/rtl/core/mosaic_redirect_arb.sv /Users/flare/MosaicRV/rtl/core/mosaic_muldiv.sv /Users/flare/MosaicRV/rtl/core/mosaic_retire.sv /Users/flare/MosaicRV/rtl/core/mosaic_md_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_exec_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_h_exec.sv /Users/flare/MosaicRV/rtl/core/mosaic_core.sv /Users/flare/MosaicRV/rtl/core/mosaic_owner_fsm.sv /Users/flare/MosaicRV/rtl/core/mosaic_lane_broker.sv /Users/flare/MosaicRV/rtl/core/mosaic_fpu.sv /Users/flare/MosaicRV/rtl/core/mosaic_fp_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_cfg.sv /Users/flare/MosaicRV/rtl/core/mosaic_vrf.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_lsu.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_restart.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_chain.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_fp.sv /Users/flare/MosaicRV/sim/tb/mosaic_core_tb.sv /Users/flare/MosaicRV/sim/unit/tb_core_vec.cpp /Users/flare/MosaicRV/sim/common/elf_loader.cpp /Users/flare/MosaicRV/sim/common/memory_model.cpp /Users/flare/MosaicRV/sim/common/event_tap.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+   "binary_sha256": "f979d1b9794b15e324a863113231907f68b9b88792d577c0eb70ae0a92ebf5fd",
+   "result": {
+    "schema_version": 1,
+    "case": "rvv.fp_core",
+    "verdict": "FAIL",
+    "detail": "contract violated: fp-wide-fma at cycle 400000: max-cycles (400000) exhausted",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 66,
+    "failures": 45,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-06T00:27:49Z",
+    "first_mismatch": "fp-wide-fma at cycle 400000: max-cycles (400000) exhausted: expected every vector-integration claim holds on this machine, got contract violated",
+    "failed_checks": [
+     "fp-arith: no trap is taken (a refused vector FP instruction would trap illegal here, got mcause=2)",
+     "fp-arith: C[0] = A+B (single), expected 0x1093664768 got 0x0",
+     "fp-arith: C[1] = A+B (single), expected 0x1102053376 got 0x0",
+     "fp-arith: C[2] = A+B (single), expected 0x1107558400 got 0x0",
+     "fp-arith: C[3] = A+B (single), expected 0x1110441984 got 0x0",
+     "fp-arith: five vector macros retired (vset, 2 loads, vfadd, store), got 4",
+     "fp-arith: sixteen element completions were accepted, got 12",
+     "fp-flags: no trap is taken, got mcause=2",
+     "fp-flags: inf + -inf is a NaN, got 0x0",
+     "fp-flags: 1 + 2 = 3.0, got 0x0",
+     "fp-flags: max + max overflows to +inf, got 0x0",
+     "fp-flags: a quiet NaN propagates, got 0x0",
+     "fp-flags: fflags = NV|OF|NX from the vector FP elements, got 0x0",
+     "fp-flags: five vector macros retired, got 4",
+     "fp-vf-moves: no trap is taken, got mcause=2 mepc=0",
+     "fp-vf-moves: C[0] = A + f10 (vf), expected 0x1075838976 got 0x0",
+     "fp-vf-moves: C[1] = A + f10 (vf), expected 0x1080033280 got 0x0",
+     "fp-vf-moves: C[2] = A + f10 (vf), expected 0x1083179008 got 0x0",
+     "fp-vf-moves: C[3] = A + f10 (vf), expected 0x1085276160 got 0x0",
+     "fp-vf-moves: C[4] = A + f10 (vf), expected 0x1087373312 got 0x0",
+     "fp-vf-moves: C[5] = A + f10 (vf), expected 0x1089470464 got 0x0",
+     "fp-vf-moves: C[6] = A + f10 (vf), expected 0x1091043328 got 0x0",
+     "fp-vf-moves: C[7] = A + f10 (vf), expected 0x1092091904 got 0x0",
+     "fp-vf-moves: D[0] = vfmerge with v0.t, expected 0x2143289344 got 0x0",
+     "fp-vf-moves: D[1] = vfmerge with v0.t, expected 0x3223322624 got 0x0",
+     "fp-vf-moves: D[2] = vfmerge with v0.t, expected 0x2143289346 got 0x0",
+     "fp-vf-moves: D[3] = vfmerge with v0.t, expected 0x3223322624 got 0x0",
+     "fp-vf-moves: D[4] = vfmerge with v0.t, expected 0x3223322624 got 0x0",
+     "fp-vf-moves: D[5] = vfmerge with v0.t, expected 0x2143289349 got 0x0",
+     "fp-vf-moves: D[6] = vfmerge with v0.t, expected 0x3223322624 got 0x0",
+     "fp-vf-moves: D[7] = vfmerge with v0.t, expected 0x2143289351 got 0x0",
+     "fp-vf-moves: E[0] = vfmv.v.f of f11, got 0x0"
+    ]
+   }
+  },
+  {
+   "define": "MOSAIC_CORE_MUTANT_VEC_FP_FLAGS_DROP",
+   "observed_exit": 1,
+   "command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_core_tb -Mdir /Users/flare/MosaicRV/build/p2/vec_fp_core_controls/MOSAIC_CORE_MUTANT_VEC_FP_FLAGS_DROP/obj_dir -I/Users/flare/MosaicRV/build/p2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p2/sim -DMOSAIC_CORE_MUTANT_VEC_FP_FLAGS_DROP -o /Users/flare/MosaicRV/build/p2/vec_fp_core_controls/MOSAIC_CORE_MUTANT_VEC_FP_FLAGS_DROP/rvv.fp_core /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_cmp.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_target.sv /Users/flare/MosaicRV/rtl/core/mosaic_predictor.sv /Users/flare/MosaicRV/rtl/core/mosaic_fetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_decoder.sv /Users/flare/MosaicRV/rtl/core/mosaic_rename.sv /Users/flare/MosaicRV/rtl/core/mosaic_rob.sv /Users/flare/MosaicRV/rtl/core/mosaic_iq.sv /Users/flare/MosaicRV/rtl/core/mosaic_prf.sv /Users/flare/MosaicRV/rtl/core/mosaic_wb_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_macro_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_dispatch.sv /Users/flare/MosaicRV/rtl/core/mosaic_steering.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster_bypass.sv /Users/flare/MosaicRV/rtl/core/mosaic_redirect_arb.sv /Users/flare/MosaicRV/rtl/core/mosaic_muldiv.sv /Users/flare/MosaicRV/rtl/core/mosaic_retire.sv /Users/flare/MosaicRV/rtl/core/mosaic_md_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_exec_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_h_exec.sv /Users/flare/MosaicRV/rtl/core/mosaic_core.sv /Users/flare/MosaicRV/rtl/core/mosaic_owner_fsm.sv /Users/flare/MosaicRV/rtl/core/mosaic_lane_broker.sv /Users/flare/MosaicRV/rtl/core/mosaic_fpu.sv /Users/flare/MosaicRV/rtl/core/mosaic_fp_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_cfg.sv /Users/flare/MosaicRV/rtl/core/mosaic_vrf.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_lsu.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_restart.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_chain.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_fp.sv /Users/flare/MosaicRV/sim/tb/mosaic_core_tb.sv /Users/flare/MosaicRV/sim/unit/tb_core_vec.cpp /Users/flare/MosaicRV/sim/common/elf_loader.cpp /Users/flare/MosaicRV/sim/common/memory_model.cpp /Users/flare/MosaicRV/sim/common/event_tap.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+   "binary_sha256": "cf61e7ce00977091296ea0e2a1084a8528e9b21e9b96cdd8f8520837e523fe1e",
+   "result": {
+    "schema_version": 1,
+    "case": "rvv.fp_core",
+    "verdict": "FAIL",
+    "detail": "checks=173 phases=6 seed=1 arith_cycles=235 flags_cycles=235 vf_cycles=973 wide_cycles=701 fsoff_cycles=359 arith_retire=5 arith_flags=0 flags_fflags=0",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 174,
+    "failures": 1,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-06T00:28:33Z",
+    "first_mismatch": "",
+    "failed_checks": [
+     "fp-flags: fflags = NV|OF|NX from the vector FP elements, got 0x0"
+    ]
+   }
+  },
+  {
+   "define": "MOSAIC_CORE_MUTANT_VEC_FP_FS_OFF_IGNORED",
+   "observed_exit": 1,
+   "command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_core_tb -Mdir /Users/flare/MosaicRV/build/p2/vec_fp_core_controls/MOSAIC_CORE_MUTANT_VEC_FP_FS_OFF_IGNORED/obj_dir -I/Users/flare/MosaicRV/build/p2/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p2/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p2/sim -DMOSAIC_CORE_MUTANT_VEC_FP_FS_OFF_IGNORED -o /Users/flare/MosaicRV/build/p2/vec_fp_core_controls/MOSAIC_CORE_MUTANT_VEC_FP_FS_OFF_IGNORED/rvv.fp_core /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_cmp.sv /Users/flare/MosaicRV/rtl/core/mosaic_branch_target.sv /Users/flare/MosaicRV/rtl/core/mosaic_predictor.sv /Users/flare/MosaicRV/rtl/core/mosaic_fetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_decoder.sv /Users/flare/MosaicRV/rtl/core/mosaic_rename.sv /Users/flare/MosaicRV/rtl/core/mosaic_rob.sv /Users/flare/MosaicRV/rtl/core/mosaic_iq.sv /Users/flare/MosaicRV/rtl/core/mosaic_prf.sv /Users/flare/MosaicRV/rtl/core/mosaic_wb_arbiter.sv /Users/flare/MosaicRV/rtl/core/mosaic_macro_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_dispatch.sv /Users/flare/MosaicRV/rtl/core/mosaic_steering.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster.sv /Users/flare/MosaicRV/rtl/core/mosaic_cluster_bypass.sv /Users/flare/MosaicRV/rtl/core/mosaic_redirect_arb.sv /Users/flare/MosaicRV/rtl/core/mosaic_muldiv.sv /Users/flare/MosaicRV/rtl/core/mosaic_retire.sv /Users/flare/MosaicRV/rtl/core/mosaic_md_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_lsu_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_exec_pool.sv /Users/flare/MosaicRV/rtl/core/mosaic_h_exec.sv /Users/flare/MosaicRV/rtl/core/mosaic_core.sv /Users/flare/MosaicRV/rtl/core/mosaic_owner_fsm.sv /Users/flare/MosaicRV/rtl/core/mosaic_lane_broker.sv /Users/flare/MosaicRV/rtl/core/mosaic_fpu.sv /Users/flare/MosaicRV/rtl/core/mosaic_fp_unit.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_cfg.sv /Users/flare/MosaicRV/rtl/core/mosaic_vrf.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_alu.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_lsu.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_restart.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_chain.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_fp.sv /Users/flare/MosaicRV/sim/tb/mosaic_core_tb.sv /Users/flare/MosaicRV/sim/unit/tb_core_vec.cpp /Users/flare/MosaicRV/sim/common/elf_loader.cpp /Users/flare/MosaicRV/sim/common/memory_model.cpp /Users/flare/MosaicRV/sim/common/event_tap.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+   "binary_sha256": "de6367190090a57490f9e6741933701c3a2a5addabed54b7d657b2d7c2efb6d1",
+   "result": {
+    "schema_version": 1,
+    "case": "rvv.fp_core",
+    "verdict": "FAIL",
+    "detail": "checks=173 phases=6 seed=1 arith_cycles=235 flags_cycles=235 vf_cycles=973 wide_cycles=701 fsoff_cycles=289 arith_retire=5 arith_flags=0 flags_fflags=21",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 174,
+    "failures": 3,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-06T00:29:24Z",
+    "first_mismatch": "",
+    "failed_checks": [
+     "fp-fs-off: exactly one trap is taken, got 0",
+     "fp-fs-off: the FS=Off vector FP macro traps illegal, mcause=0",
+     "fp-fs-off: the vector engine counted exactly one trap, got 0"
+    ]
+   }
+  }
+ ]
+}

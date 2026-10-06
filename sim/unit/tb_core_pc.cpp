@@ -588,7 +588,6 @@ class Harness {
   uint64_t cycles() const { return cycles_; }
   bool exited() const { return exited_; }
   uint64_t exit_code() const { return exit_code_; }
-  bool stopped() const { return dut_->o_stopped_o != 0; }
 
   std::string State() const {
     return "head_pc=" + U64(dut_->o_dbg_head_pc_o) +
@@ -596,9 +595,7 @@ class Harness {
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " retired=" + Dec(dut_->o_commit_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
-           " illegal=" + Dec(dut_->o_illegal_o) +
-           " unsupported=" + Dec(dut_->o_unsupported_o);
+           " illegal=" + Dec(dut_->o_illegal_o);
   }
 
   void Reset(int cycles) {
@@ -653,16 +650,13 @@ class Harness {
     dut_->ext_write_valid_i = 0;
     dut_->ext_write_addr_i = 0;
     dut_->ext_write_bytes_i = 0;
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
-    dut_->arb_req_pc0_i = 0;
-    dut_->arb_req_pc1_i = 0;
-    dut_->arb_req_idx0_i = 0;
-    dut_->arb_req_idx1_i = 0;
-    dut_->arb_req_gen0_i = 0;
-    dut_->arb_req_gen1_i = 0;
-    dut_->arb_req_taken0_i = 0;
-    dut_->arb_req_taken1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+      dut_->arb_req_pc_i[c] = 0;
+      dut_->arb_req_idx_i[c] = 0;
+      dut_->arb_req_gen_i[c] = 0;
+      dut_->arb_req_taken_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_index_i = 0;
     dut_->arb_head_gen_i = 0;
@@ -928,14 +922,12 @@ struct RunOut {
   uint64_t cycles = 0;
   bool exited = false;
   uint64_t exit_code = 0;
-  bool stopped = false;
   uint64_t illegal = 0;
-  uint64_t unsupported = 0;
   uint64_t traps = 0;
 };
 
 RunOut RunOnce(Vmosaic_core_tb* dut, const Geometry& geometry, Img* img,
-               size_t want, bool expect_stop, const std::string& label) {
+               size_t want, bool expect_fault_trap, const std::string& label) {
   Harness harness(dut, img, kMaxRunCycles);
   harness.SetGeometry(geometry);
   harness.Reset(kResetCycles);
@@ -943,11 +935,14 @@ RunOut RunOnce(Vmosaic_core_tb* dut, const Geometry& geometry, Img* img,
   uint64_t last_retired = 0;
   uint64_t last_progress = 0;
   while (true) {
-    if (harness.stopped()) {
+    if (harness.exited()) {
       for (int i = 0; i < kDrainCycles; i++) harness.Cycle(false);
       break;
     }
-    if (harness.exited()) {
+    // A run whose story ends on an unfetchable instruction has no exit store to
+    // reach: the machine takes the fault's precise exception instead, and the
+    // trap counter is what says the run arrived.
+    if (expect_fault_trap && dut->o_csr_trap_o > 0) {
       for (int i = 0; i < kDrainCycles; i++) harness.Cycle(false);
       break;
     }
@@ -962,7 +957,7 @@ RunOut RunOnce(Vmosaic_core_tb* dut, const Geometry& geometry, Img* img,
                       " instructions: " + harness.State());
     }
   }
-  if (!expect_stop && !harness.exited() && !harness.stopped()) {
+  if (!expect_fault_trap && !harness.exited()) {
     Fail(label, "the run did not reach its exit protocol in " +
                     Dec(harness.cycles()) + " cycles: " + harness.State());
   }
@@ -975,9 +970,7 @@ RunOut RunOnce(Vmosaic_core_tb* dut, const Geometry& geometry, Img* img,
   out.cycles = harness.cycles();
   out.exited = harness.exited();
   out.exit_code = harness.exit_code();
-  out.stopped = harness.stopped();
   out.illegal = dut->o_illegal_o;
-  out.unsupported = dut->o_unsupported_o;
   out.traps = dut->o_csr_trap_o;
   return out;
 }
@@ -1088,7 +1081,7 @@ void CompareStream(mosaic::Reporter* reporter, const std::string& label,
 // The structural facts the reference cannot state.
 void CheckStructure(mosaic::Reporter* reporter, const std::string& label,
                     const RunOut& got, const Img& img, const RefTrace& ref,
-                    bool expect_refusal = false) {
+                    bool expect_fault_trap = false) {
   // Every record's length agrees with the encoding it carries: this case's
   // programs are RV64IM, so every retired instruction must be four bytes and its
   // low two bits 11. A machine that privately executed a compressed instruction
@@ -1155,22 +1148,22 @@ void CheckStructure(mosaic::Reporter* reporter, const std::string& label,
                           "own length further on (" + Dec(got.advances.size()) +
                       " instruction/fetch pairs checked)");
 
-  // Nothing the machine did may be refused as undecodable or unsupported, and no
-  // trap may be taken, while a program is running its own story. The one
-  // exception is the correct-path fetch fault: that *is* refused, and it is what
-  // stops the machine, so that run asserts the refusal instead.
-  if (expect_refusal) {
-    reporter->Check(got.illegal >= 1 && got.unsupported >= 1,
-                    label + ": the fetch fault reaches dispatch as an undecodable "
-                            "macro and stops the machine: illegal=" +
-                        Dec(got.illegal) + " unsupported=" + Dec(got.unsupported));
+  // Nothing the machine did may be refused as undecodable, and no trap may be
+  // taken, while a program is running its own story. The one exception is the
+  // correct-path fetch fault: the faulted delivery becomes a precise exception,
+  // so that run asserts the trap instead and no refusal counter either way.
+  if (expect_fault_trap) {
+    reporter->Check(got.traps >= 1,
+                    label + ": the fetch fault reaches the machine's trap path: "
+                            "o_csr_trap=" +
+                        Dec(got.traps));
   } else {
-    reporter->Check(got.illegal == 0 && got.unsupported == 0,
+    reporter->Check(got.illegal == 0,
                     label + ": no macro is refused while the program runs: illegal=" +
-                        Dec(got.illegal) + " unsupported=" + Dec(got.unsupported));
+                        Dec(got.illegal));
+    reporter->Check(got.traps == 0,
+                    label + ": the machine takes no trap: o_csr_trap=" + Dec(got.traps));
   }
-  reporter->Check(got.traps == 0,
-                  label + ": the machine takes no trap: o_csr_trap=" + Dec(got.traps));
 }
 
 // ============================================================================
@@ -1691,13 +1684,9 @@ int main(int argc, char** argv) {
                      label + ": a wrong-path fetch leaves no architectural trace "
                              "(no instruction retires at any address a transfer "
                              "skipped)");
-      reporter.Check(!got.stopped,
-                     label + ": the machine never stops on a wrong-path fetch "
-                             "fault");
-      reporter.Check(got.illegal == 0 && got.unsupported == 0,
+      reporter.Check(got.illegal == 0,
                      label + ": the wrong-path fault never reaches dispatch as a "
-                             "refused macro: illegal=" + Dec(got.illegal) +
-                         " unsupported=" + Dec(got.unsupported));
+                             "refused macro: illegal=" + Dec(got.illegal));
       reporter.Check(got.traps == 0,
                      label + ": a wrong-path fetch fault takes no trap: "
                              "o_csr_trap=" + Dec(got.traps));
@@ -1723,11 +1712,8 @@ int main(int argc, char** argv) {
       const RunOut got = RunOnce(&dut, geometry, &img, ref.recs.size(), true,
                                  label);
       CompareStream(&reporter, label, got, ref);
-      CheckStructure(&reporter, label, got, img, ref, /*expect_refusal=*/true);
+      CheckStructure(&reporter, label, got, img, ref, /*expect_fault_trap=*/true);
 
-      reporter.Check(got.stopped,
-                     label + ": p0 stops at a correct-path instruction-access "
-                             "fault (it does not take a trap for it)");
       bool retired_at_fault = false;
       for (const DutRecord& r : got.records) {
         if (r.pc == sites.fault_pc) retired_at_fault = true;
@@ -1735,9 +1721,6 @@ int main(int argc, char** argv) {
       reporter.Check(!retired_at_fault,
                      label + ": nothing retires at the unfetchable address " +
                          U64(sites.fault_pc));
-      reporter.Check(got.traps == 0,
-                     label + ": the fetch fault takes no trap: o_csr_trap=" +
-                         Dec(got.traps));
       bool refused_delivery = false;
       std::string seen;
       for (const Delivery& d : got.deliveries) {
@@ -1752,7 +1735,7 @@ int main(int argc, char** argv) {
       total_records += got.records.size();
       total_cycles += got.cycles;
       runs++;
-      std::printf("  [%s] stop at %s, %zu retires, %llu cycles\n", label.c_str(),
+      std::printf("  [%s] fault at %s, %zu retires, %llu cycles\n", label.c_str(),
                   U64(sites.fault_pc).c_str(), got.records.size(),
                   static_cast<unsigned long long>(got.cycles));
     }

@@ -231,7 +231,7 @@ module mosaic_redirect_arb (
 
   always_comb begin
     win_found = 1'b0;
-    win_i     = 1'b0;
+    win_i     = '0;
     for (int unsigned i = 0; i < RDA_N; i++) begin
 `ifdef MOSAIC_REDIRECT_MUTANT_YOUNGEST_WINS
       // NEGATIVE CONTROL 1: the youngest live request is the winner, so a

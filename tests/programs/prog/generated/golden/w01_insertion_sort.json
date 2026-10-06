@@ -1,0 +1,81 @@
+{
+  "guards": [
+    {
+      "bytes": 64,
+      "fill": "0xa5",
+      "symbol": "mosaic_guard_lo"
+    },
+    {
+      "bytes": 64,
+      "fill": "0x5a",
+      "symbol": "mosaic_guard_hi"
+    }
+  ],
+  "instances": [
+    {
+      "a": "0x0123456789abcdef",
+      "b": "0xfedcba9876543212",
+      "c": "0x0000000000001000",
+      "derivation": [
+        "16 elements from mosaic_mix(mix(a,i), b^c); shape c&3 (1: a+i ascending, 2: a-i descending, 3: all a)",
+        "insertion sort ascending; work = element comparisons",
+        "work=77 comparisons over 16 elements"
+      ],
+      "input": 0,
+      "kind": "normal",
+      "result_hex": "c58dfe5cbf896922fd277c4fb94df125a58f04e19e33452d91693d3c50fb0938952848a775a3a745f4309a6e60bb365158f71275af6cc45674a7fc6640e2e163706bc5b36f698d757be7cd0e1a3b02960188771f157e28add5062f33ad09d1afc3105068eb91f8c379e10e9cf25f23c8223e544133067dcef29c957d0b5da1e0",
+      "sig": [
+        "0xbfe5787f7953c925",
+        "0xb9214f417a01bb84",
+        "0x55e31f48d97903aa",
+        "0x000000000000004d"
+      ],
+      "work": 77
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001003",
+      "derivation": [
+        "16 elements from mosaic_mix(mix(a,i), b^c); shape c&3 (1: a+i ascending, 2: a-i descending, 3: all a)",
+        "insertion sort ascending; work = element comparisons",
+        "work=15 comparisons over 16 elements"
+      ],
+      "input": 1,
+      "kind": "boundary",
+      "result_hex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x8421ae126c7ced25",
+        "0xa03b81c99f8afd16",
+        "0x0000000000000000",
+        "0x000000000000000f"
+      ],
+      "work": 15
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x0000000000000001",
+      "c": "0x0000000000001002",
+      "derivation": [
+        "16 elements from mosaic_mix(mix(a,i), b^c); shape c&3 (1: a+i ascending, 2: a-i descending, 3: all a)",
+        "insertion sort ascending; work = element comparisons",
+        "work=120 comparisons over 16 elements"
+      ],
+      "input": 2,
+      "kind": "adversarial",
+      "result_hex": "f0fffffffffffffff1fffffffffffffff2fffffffffffffff3fffffffffffffff4fffffffffffffff5fffffffffffffff6fffffffffffffff7fffffffffffffff8fffffffffffffff9fffffffffffffffafffffffffffffffbfffffffffffffffcfffffffffffffffdfffffffffffffffeffffffffffffffffffffffffffffff",
+      "sig": [
+        "0x74aeedc80024c2e5",
+        "0x26f97f2e8386cf47",
+        "0xffffffffffffff78",
+        "0x0000000000000078"
+      ],
+      "work": 120
+    }
+  ],
+  "program": "w01_insertion_sort",
+  "res_size": 128,
+  "res_symbol": "mosaic_res",
+  "source_of_truth": "tools/mosaic/prog_oracle.py",
+  "status_symbol": "mosaic_prog_status"
+}

@@ -130,6 +130,22 @@ constexpr uint32_t kLoad    = 0x03;  // 0000011
 constexpr uint32_t kStore   = 0x23;  // 0100011
 constexpr uint32_t kSystem  = 0x73;  // 1110011
 constexpr uint32_t kEcall   = 0x00000073u;
+constexpr uint32_t kPark    = 0x0000006Fu;  // jal x0, 0
+constexpr uint32_t kWfi     = 0x10500073u;
+
+// The handler every program installs in mtvec: the skip recovery. It reads the
+// trapping PC, skips one 32-bit instruction and returns -- the recovery the
+// reserved-encoding runs use to continue to the program's own exit protocol.
+constexpr uint64_t kExcEcallM            = 11;
+constexpr uint64_t kHandlerOffset        = 0x400;
+constexpr uint32_t kCsrMtvec             = 0x305;
+constexpr uint32_t kCsrMepc              = 0x341;
+constexpr uint32_t kInsnCsrrsMepc        = 0x34102FF3u;  // csrrs x31, mepc, x0
+constexpr uint32_t kInsnAddiMepc4        = 0x004F8F93u;  // addi x31, x31, 4
+constexpr uint32_t kInsnCsrwMepc         = 0x341F9073u;  // csrw mepc, x31
+constexpr uint32_t kInsnMret             = 0x30200073u;
+
+constexpr uint64_t kTohost = 0x80001000ull;   // MOSAIC_TOHOST
 
 uint32_t R(uint32_t op, uint32_t rd, uint32_t f3, uint32_t rs1, uint32_t rs2,
            uint32_t f7) {
@@ -286,6 +302,14 @@ void EmitConst64(Prog& p, uint32_t rd, uint32_t scratch, uint64_t v,
   p.Emit(EncSlli(rd, rd, 32), what, static_cast<int>(rd), 0, false, false);
   EmitConst32(p, scratch, v & 0xFFFFFFFFull, what);
   p.Emit(EncOr(rd, rd, scratch), what, static_cast<int>(rd), v);
+}
+
+// The mtvec install every program starts with: the skip handler's address in
+// x10, then the CSR write that points the trap vector at it. The ECALL that
+// ends a program, and any illegal-instruction trap, enters there.
+void EmitInstallVector(Prog& p, uint64_t reset) {
+  EmitConst32(p, 10, reset + kHandlerOffset, "x10 = the handler");
+  p.Emit(EncCsrrw(0, kCsrMtvec, 10), "csrw mtvec, x10 (install the vector)");
 }
 
 // ------------------------------------------------------------------ memory
@@ -476,16 +500,13 @@ class Machine {
       dut_->dmem_rsp_rdata_i = 0;
       dut_->dmem_rsp_fault_i = 0;
     }
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
-    dut_->arb_req_pc0_i = 0;
-    dut_->arb_req_pc1_i = 0;
-    dut_->arb_req_idx0_i = 0;
-    dut_->arb_req_idx1_i = 0;
-    dut_->arb_req_gen0_i = 0;
-    dut_->arb_req_gen1_i = 0;
-    dut_->arb_req_taken0_i = 0;
-    dut_->arb_req_taken1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+      dut_->arb_req_pc_i[c] = 0;
+      dut_->arb_req_idx_i[c] = 0;
+      dut_->arb_req_gen_i[c] = 0;
+      dut_->arb_req_taken_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_index_i = 0;
     dut_->arb_head_gen_i = 0;
@@ -558,10 +579,11 @@ class Machine {
   }
 
   void Observe() {
-    Check("the retire counter equals the event stream published so far",
-          dut_->o_commit_o == static_cast<uint32_t>(retires_.size()),
-          "counter=" + Dec(dut_->o_commit_o) + " events=" + Dec(retires_.size()));
-    if (dut_->o_trap_valid_o != 0) {
+    // The first trap entry ends the recorded story: everything the driver
+    // checks about the retire stream is the program's own execution, and the
+    // handler that runs after the trap is the termination protocol (its effect
+    // is asserted on the trap port and, for the exit-protocol runs, in memory).
+    if (traps_.empty() && dut_->o_trap_valid_o != 0) {
       TrapRec t;
       t.cause = dut_->o_trap_cause_o;
       t.tval = dut_->o_trap_tval_o;
@@ -570,27 +592,35 @@ class Machine {
       t.cycle = cycles_;
       traps_.push_back(t);
     }
-    const uint32_t mask = static_cast<uint32_t>(dut_->ev_valid_o);
-    for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
-      if ((mask & (1u << lane)) == 0) continue;
-      Retire e;
-      e.seq = mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w);
-      e.pc = PayloadLane(dut_->ev_pc_o, lane);
-      e.len = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_len_o, lane, 3));
-      e.has_rd = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
-      e.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
-      e.value = PayloadLane(dut_->ev_value_o, lane);
-      e.is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
-      e.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
-      e.store_addr = PayloadLane(dut_->ev_store_addr_o, lane);
-      e.store_size = static_cast<unsigned>(
-          mosaic::PackedField(dut_->ev_store_size_o, lane, 3));
-      if (e.is_trap) {
-        // A trapping lane publishes the exception payload; the trap pulse
-        // carries the same cause and tval, and the case checks both.
-        trap_events_.push_back(e);
-      } else {
-        retires_.push_back(e);
+    const bool sealed = !traps_.empty();
+    if (!sealed) {
+      Check("the retire counter equals the event stream published so far",
+            dut_->o_commit_o == static_cast<uint32_t>(retires_.size()),
+            "counter=" + Dec(dut_->o_commit_o) + " events=" + Dec(retires_.size()));
+    }
+    if (!sealed) {
+      const uint32_t mask = static_cast<uint32_t>(dut_->ev_valid_o);
+      for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
+        if ((mask & (1u << lane)) == 0) continue;
+        Retire e;
+        e.seq = mosaic::PackedField(dut_->ev_seq_o, lane, g_.seq_w);
+        e.pc = PayloadLane(dut_->ev_pc_o, lane);
+        e.len = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_len_o, lane, 3));
+        e.has_rd = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+        e.rd = static_cast<uint32_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
+        e.value = PayloadLane(dut_->ev_value_o, lane);
+        e.is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
+        e.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
+        e.store_addr = PayloadLane(dut_->ev_store_addr_o, lane);
+        e.store_size = static_cast<unsigned>(
+            mosaic::PackedField(dut_->ev_store_size_o, lane, 3));
+        if (e.is_trap) {
+          // A trapping lane publishes the exception payload; the trap pulse
+          // carries the same cause and tval, and the case checks both.
+          trap_events_.push_back(e);
+        } else {
+          retires_.push_back(e);
+        }
       }
     }
     const bool progressed = dut_->o_commit_o != last_commit_ ||
@@ -615,12 +645,13 @@ class Machine {
     for (int i = 0; i < kResetCycles; i++) Cycle(true);
   }
 
-  // Run until the machine stops (the trailing ECALL is refused), the trap pulse
-  // rises, or the window runs out. A stall is a failure, not a slow pass.
+  // Run until the run's story is over -- the program's terminating ECALL trap
+  // (StopOnTrap), or the handler's exit-protocol store (StopOnExit) -- or the
+  // window runs out. A stall is a failure, not a slow pass.
   void Run() {
     while (cycles_ < window_) {
       if (stop_on_trap_ && !traps_.empty()) break;
-      if (dut_->o_stopped_o != 0 && dut_->o_rob_occupied_o == 0) break;
+      if (stop_on_exit_ && mem_->finished()) break;
       if (cycles_ - last_progress_ > kStallCycles) {
         Fail(phase_ + " at cycle " + Dec(cycles_),
              "stalled: " + Diagnose());
@@ -653,14 +684,25 @@ class Machine {
         Fail("loading the program", "byte " + Dec(i) + " could not be written");
       }
     }
-    // After the program, ECALL words: the machine stops on the refused ECALL,
-    // which is neither part of the program nor an illegal encoding, so
-    // `p.Size()` is exactly the number of instructions that must retire.
+    // After the program, ECALL words: the first one is the program's
+    // architectural end -- the machine-mode environment-call exception into the
+    // installed handler -- and it is not part of the program, so `p.Size()` is
+    // exactly the number of instructions that must retire before the trap.
     for (int i = 0; i < kFillerWords; i++) {
       if (mem_->Write(g_.reset_vector + bytes_.size() +
                           4ull * static_cast<uint64_t>(i),
                       4, kEcall) != mosaic::AccessStatus::kOk) {
-        Fail("writing the stop filler", "word " + Dec(i));
+        Fail("writing the terminating ECALL", "word " + Dec(i));
+      }
+    }
+    // The handler every program installs in mtvec: the skip recovery, which
+    // the reserved-encoding runs use to continue to the exit protocol.
+    const uint32_t handler[4] = {kInsnCsrrsMepc, kInsnAddiMepc4, kInsnCsrwMepc,
+                                 kInsnMret};
+    for (int i = 0; i < 4; i++) {
+      if (mem_->Write(g_.reset_vector + kHandlerOffset + 4ull * i, 4,
+                      handler[i]) != mosaic::AccessStatus::kOk) {
+        Fail("writing the handler", "word " + Dec(i));
       }
     }
   }
@@ -696,9 +738,9 @@ class Machine {
   // operation in their store size (4..7), which is the evidence that the decode
   // produced a cache-block operation rather than an ordinary store.
   void ExpectRetires(const Prog& p) {
-    Check("no exception is taken", traps_.empty() && trap_events_.empty(),
-          "traps=" + Dec(traps_.size()) + " fault lanes=" +
-              Dec(trap_events_.size()) + " -- " + Diagnose());
+    Check("no fault lane among the program's retirements",
+          trap_events_.empty(),
+          "fault lanes=" + Dec(trap_events_.size()) + " -- " + Diagnose());
     Check("every instruction retires, and nothing else", retires_.size() == p.Size(),
           "retired=" + Dec(retires_.size()) + " expected=" + Dec(p.Size()) +
               " -- " + Diagnose());
@@ -738,6 +780,30 @@ class Machine {
     }
   }
 
+  // The program's own end: the ECALL filler raises the machine-mode
+  // environment-call exception into the handler the program installed.
+  void ExpectTerminatingEcall(const Prog& p) {
+    Check("the program ends in exactly one trap, the terminating ECALL",
+          traps_.size() == 1,
+          "traps=" + Dec(traps_.size()) + " -- " + Diagnose());
+    if (traps_.empty()) return;
+    const TrapRec& t = traps_.front();
+    const uint64_t ecall_pc = g_.reset_vector + 4ull * p.Size();
+    Check("the terminating trap is the machine-mode environment call",
+          t.cause == kExcEcallM,
+          "cause=" + Dec(t.cause) + " expected " + Dec(kExcEcallM));
+    Check("the ECALL trap names the ECALL's own PC", t.epc == ecall_pc,
+          "epc=" + U64(t.epc) + " expected " + U64(ecall_pc));
+    Check("an environment call carries no trap value", t.tval == 0,
+          "tval=" + U64(t.tval));
+    Check("the trap enters at the handler the program installed",
+          t.target == g_.reset_vector + kHandlerOffset,
+          "target=" + U64(t.target) + " expected " +
+              U64(g_.reset_vector + kHandlerOffset));
+    Check("no illegal allocation in the run", dut_->o_illegal_o == 0,
+          "illegal=" + Dec(dut_->o_illegal_o));
+  }
+
   void ExpectMem(const std::vector<MemCheck>& checks) {
     for (const MemCheck& c : checks) {
       uint64_t got = 0;
@@ -763,17 +829,17 @@ class Machine {
            " retired=" + Dec(dut_->o_commit_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
+           " traps=" + Dec(traps_.size()) +
            " illegal=" + Dec(dut_->o_illegal_o) +
-           " unsupported=" + Dec(dut_->o_unsupported_o) +
            " last_progress=cycle " + Dec(last_progress_);
   }
 
-  // ------------------------------------------------------------- accessors
+  // ------------------------------------------------------------ accessors
   size_t retired() const { return retires_.size(); }
   const std::vector<Retire>& retires() const { return retires_; }
   const std::vector<TrapRec>& traps() const { return traps_; }
   void StopOnTrap() { stop_on_trap_ = true; }
+  void StopOnExit() { stop_on_exit_ = true; }
   void SetPhase(const std::string& p) { phase_ = p; }
   uint64_t DmemAccepted() const { return dmem_.accepted(); }
   uint64_t ImemAccepted() const { return imem_.accepted(); }
@@ -798,6 +864,7 @@ class Machine {
   uint64_t last_alloc_ = 0;
   uint64_t last_progress_ = 0;
   bool stop_on_trap_ = false;
+  bool stop_on_exit_ = false;
   std::string phase_ = "run";
   std::vector<uint8_t> bytes_;
   std::vector<Retire> retires_;
@@ -820,6 +887,7 @@ void ScenarioClean(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   m.InitData({{kLineA + 0, 0x0102030405060708ull},
               {kLineA + 8, 0x1111111111111111ull}});
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   EmitConst32(p, 9, kLineA, "x9 = the block");
   p.Emit(EncLd(10, 9, 0), "ld x10, 0(x9)  (refill the line)", 10,
          0x0102030405060708ull);
@@ -829,6 +897,7 @@ void ScenarioClean(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   p.Emit(EncLd(13, 9, 0), "ld x13, 0(x9)  (must HIT the kept copy)", 13,
          0x1122334455667788ull);
   m.LoadProgram(p);
+  m.StopOnTrap();
   m.Reset();
   // The PMU counters are cleared by reset, so the baseline is taken after it.
   const Pmu before = m.Snapshot();
@@ -836,6 +905,7 @@ void ScenarioClean(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   const Pmu d = Shift(before, m.Snapshot());
   m.Drain();
   m.ExpectRetires(p);
+  m.ExpectTerminatingEcall(p);
   m.ExpectMem({{"the clean wrote the modified block back", kLineA + 0,
                 0x1122334455667788ull},
                {"the rest of the block is untouched", kLineA + 8,
@@ -857,6 +927,7 @@ void ScenarioFlush(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   m.SetPhase("cbo.flush");
   m.InitData({{kLineB + 0, 0x2222222222222222ull}});
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   EmitConst32(p, 9, kLineB, "x9 = the block");
   p.Emit(EncLd(10, 9, 0), "ld x10, 0(x9)", 10, 0x2222222222222222ull);
   EmitConst64(p, 11, 12, 0x8877665544332211ull, "x11 = the stored value");
@@ -865,6 +936,7 @@ void ScenarioFlush(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   p.Emit(EncLd(13, 9, 0), "ld x13, 0(x9)  (must MISS and refill)", 13,
          0x8877665544332211ull);
   m.LoadProgram(p);
+  m.StopOnTrap();
   m.Reset();
   // The PMU counters are cleared by reset, so the baseline is taken after it.
   const Pmu before = m.Snapshot();
@@ -872,6 +944,7 @@ void ScenarioFlush(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   const Pmu d = Shift(before, m.Snapshot());
   m.Drain();
   m.ExpectRetires(p);
+  m.ExpectTerminatingEcall(p);
   m.ExpectMem({{"the flush wrote the modified block back", kLineB + 0,
                 0x8877665544332211ull}});
   m.ExpectCounters({
@@ -892,6 +965,7 @@ void ScenarioInval(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   m.InitData({{kLineC + 0, 0x3333333333333333ull},
               {kLineC + 8, 0x4444444444444444ull}});
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   EmitConst32(p, 9, kLineC, "x9 = the block");
   // A *second* base register holds an address that is not block-aligned (the
   // block's byte 5): the operation must still name the whole block x9 points at.
@@ -904,6 +978,7 @@ void ScenarioInval(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   p.Emit(EncLd(13, 9, 8), "ld x13, 8(x9)  (miss: the copy is gone)", 13,
          0x4444444444444444ull);
   m.LoadProgram(p);
+  m.StopOnTrap();
   m.Reset();
   // The PMU counters are cleared by reset, so the baseline is taken after it.
   const Pmu before = m.Snapshot();
@@ -911,6 +986,7 @@ void ScenarioInval(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   const Pmu d = Shift(before, m.Snapshot());
   m.Drain();
   m.ExpectRetires(p);
+  m.ExpectTerminatingEcall(p);
   m.ExpectMem({{"the invalidate performed no write transfer: memory still holds "
                 "the preload",
                 kLineC + 8, 0x4444444444444444ull}});
@@ -933,12 +1009,14 @@ void ScenarioZeroAbsent(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   }
   m.InitData(data);
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   EmitConst32(p, 9, kLineD, "x9 = the block");
   p.Emit(EncCbo(kCboZero, 9), "cbo.zero 0(x9)  (the block is not cached)", -1, 0,
          true);
   p.Emit(EncLd(10, 9, 0), "ld x10, 0(x9)", 10, 0);
   p.Emit(EncLd(11, 9, 56), "ld x11, 56(x9)", 11, 0);
   m.LoadProgram(p);
+  m.StopOnTrap();
   m.Reset();
   // The PMU counters are cleared by reset, so the baseline is taken after it.
   const Pmu before = m.Snapshot();
@@ -946,6 +1024,7 @@ void ScenarioZeroAbsent(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   const Pmu d = Shift(before, m.Snapshot());
   m.Drain();
   m.ExpectRetires(p);
+  m.ExpectTerminatingEcall(p);
   std::vector<MemCheck> checks;
   for (int i = 0; i < 8; i++) {
     checks.push_back({"cbo.zero zeroed the whole block",
@@ -971,6 +1050,7 @@ void ScenarioZeroResident(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   }
   m.InitData(data);
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   EmitConst32(p, 9, kLineE, "x9 = the block");
   p.Emit(EncLd(10, 9, 0), "ld x10, 0(x9)  (make the block resident)", 10,
          0x0202020202020202ull);
@@ -981,6 +1061,7 @@ void ScenarioZeroResident(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   p.Emit(EncCbo(kCboFlush, 9), "cbo.flush 0(x9)  (force the zeros back)", -1, 0,
          true);
   m.LoadProgram(p);
+  m.StopOnTrap();
   m.Reset();
   // The PMU counters are cleared by reset, so the baseline is taken after it.
   const Pmu before = m.Snapshot();
@@ -988,6 +1069,7 @@ void ScenarioZeroResident(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   const Pmu d = Shift(before, m.Snapshot());
   m.Drain();
   m.ExpectRetires(p);
+  m.ExpectTerminatingEcall(p);
   std::vector<MemCheck> checks;
   for (int i = 0; i < 8; i++) {
     checks.push_back({"cbo.zero's zeros reached memory",
@@ -1012,6 +1094,7 @@ void ScenarioPageBoundary(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
               {kPageNext + 0, 0xAAAAAAAAAAAAAAAAull},
               {kPageNext + 8, 0xBBBBBBBBBBBBBBBBull}});
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   EmitConst32(p, 9, kPageLast, "x9 = the last block of the page");
   // The block's own last byte: the CBO must still name the block x9 points at.
   EmitConst32(p, 14, kPageLast + 0x3Full, "x14 = the block's last byte");
@@ -1025,10 +1108,12 @@ void ScenarioPageBoundary(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   EmitConst32(p, 14, kPageNext, "x14 = the first block of the next page");
   p.Emit(EncLd(15, 14, 0), "ld x15, 0(x14)", 15, 0xAAAAAAAAAAAAAAAAull);
   m.LoadProgram(p);
+  m.StopOnTrap();
   m.Reset();
   m.Run();
   m.Drain();
   m.ExpectRetires(p);
+  m.ExpectTerminatingEcall(p);
   m.ExpectMem({{"the page-boundary address acted on its own page's block",
                 kPageLast + 0, 0},
                {"the next page's block is untouched", kPageNext + 0,
@@ -1046,6 +1131,7 @@ void ScenarioDeviceNoFault(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   Machine m(dut, clk, rep, g, mem, kWindow);
   m.SetPhase("cbo on a device region");
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   EmitConst32(p, 9, kUartBase, "x9 = the UART region");
   p.Emit(EncCbo(kCboInval, 9), "cbo.inval 0(x9)  (a device: permitted, no-op)",
          -1, 0, true);
@@ -1061,6 +1147,7 @@ void ScenarioDeviceNoFault(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   const Pmu d = Shift(before, m.Snapshot());
   m.Drain();
   m.ExpectRetires(p);
+  m.ExpectTerminatingEcall(p);
   m.ExpectCounters({
       {"a CBO on an uncached device region performs no write transfer", d.wb, 0,
        false},
@@ -1087,6 +1174,7 @@ void ScenarioPrefetch(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   m.SetPhase("prefetch hints");
   m.InitData({{kLineA + 0, 0x0BADC0DE0BADC0DEull}});
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   EmitConst32(p, 9, kLineA, "x9 = a RAM block");
   p.Emit(EncPrefetch(0, 9), "prefetch.i 0(x9)");            // PREFETCH.I
   p.Emit(EncPrefetch(1, 9, 1), "prefetch.r 32(x9)");        // PREFETCH.R
@@ -1102,6 +1190,7 @@ void ScenarioPrefetch(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   p.Emit(EncPrefetch(2, 9), "ori x0, x9, 2  (a reserved prefetch point, a hint)");
   p.Emit(EncPrefetch(31, 9), "ori x0, x9, 31");
   m.LoadProgram(p);
+  m.StopOnTrap();
   m.Reset();
   // The PMU counters are cleared by reset, so the baseline is taken after it.
   const Pmu before = m.Snapshot();
@@ -1109,6 +1198,7 @@ void ScenarioPrefetch(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   const Pmu d = Shift(before, m.Snapshot());
   m.Drain();
   m.ExpectRetires(p);
+  m.ExpectTerminatingEcall(p);
   m.ExpectCounters({
       {"a prefetch performs no write transfer", d.wb, 0, false},
       {"a prefetch is not a cache transaction", d.txn, 0, false},
@@ -1129,6 +1219,7 @@ void ScenarioPointerMasking(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   m.SetPhase("pointer masking");
   m.InitData({{kLinePmm + 0, 0x0FEDCBA987654321ull}});
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   // The CBO runs in a U-mode window with senvcfg.PMM = 2'b10 (PMLEN = 7), so an
   // untagged U-mode access needs a PMP entry that permits it: PMP entry 0 is a
   // 16 KiB NAPOT region at 0x80000000 with R/W/X.
@@ -1159,6 +1250,7 @@ void ScenarioPointerMasking(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   p.Emit(EncLd(13, 9, 0), "ld x13, 0(x9)  (must MISS: the block was invalidated)",
          13, 0x0FEDCBA987654321ull);
   m.LoadProgram(p);
+  m.StopOnTrap();
   m.Reset();
   // The PMU counters are cleared by reset, so the baseline is taken after it.
   const Pmu before = m.Snapshot();
@@ -1166,6 +1258,7 @@ void ScenarioPointerMasking(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   const Pmu d = Shift(before, m.Snapshot());
   m.Drain();
   m.ExpectRetires(p);
+  m.ExpectTerminatingEcall(p);
   m.ExpectMem({{"the invalidate performed no write transfer", kLinePmm + 0,
                 0x0FEDCBA987654321ull}});
   m.ExpectCounters({
@@ -1175,44 +1268,80 @@ void ScenarioPointerMasking(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   });
 }
 
-// A reserved CBO encoding is an illegal instruction: the machine refuses it,
-// retires nothing and stops. The program is the encoding at the reset vector
-// followed by ECALL fillers, so a build that legalised the encoding would
-// execute it and then run into the filler rather than stopping with nothing
-// retired.
+// A reserved CBO encoding is an illegal instruction: it takes a precise
+// illegal-instruction exception (cause 2) at its own PC, with its own encoding
+// bits in mtval, and nothing retires for it. The program installs the skip
+// handler, so the machine recovers -- mepc is advanced past the reserved word
+// and MRET returns -- and continues into the program's own exit protocol: the
+// TOHOST store the memory model reports is the witness that execution resumed
+// after the reserved encoding. The preamble materialises a RAM base for the
+// operation's rs1, so a build that legalised the encoding would *execute* it
+// (and retire, and take no exception) -- the difference the checks below see.
 void ScenarioReserved(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
                       mosaic::Reporter* rep, const Geometry& g,
                       mosaic::MemoryModel* mem, uint32_t word,
                       const char* name) {
   Machine m(dut, clk, rep, g, mem, 4000);
   m.SetPhase(std::string("reserved encoding: ") + name);
-  // A RAM base for the operation's rs1, so a build that legalised the encoding
-  // would *execute* it (and retire) rather than faulting on address 0 -- the
-  // difference the check below has to see. The reserved word then sits
-  // immediately after this preamble, and ECALL fillers follow it.
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   EmitConst32(p, 9, kLineA, "x9 = a RAM block (a legalised encoding would run)");
   const size_t preamble = p.Size();
+  const uint64_t rsv_pc = g.reset_vector + 4ull * preamble;
+  // The reserved encoding itself...
+  p.Emit(word, name, -1, 0, true);
+  // ...and, after the handler skips it, the program's own exit protocol.
+  EmitConst64(p, 28, 29, kTohost, "x28 = TOHOST");
+  EmitConst32(p, 29, 1, "x29 = the pass code");
+  p.Emit(EncSd(29, 28, 0), "sd x29, 0(x28)  (the exit protocol)", -1, 0, true);
+  p.Emit(kWfi, "park: wfi", -1, 0, false);
   m.LoadProgram(p);
-  if (mem->Write(g.reset_vector + 4ull * preamble, 4, word) !=
-      mosaic::AccessStatus::kOk) {
+  if (mem->Write(rsv_pc, 4, word) != mosaic::AccessStatus::kOk) {
     Fail("writing the reserved encoding", name);
   }
+  m.StopOnExit();
   m.Reset();
   m.Run();
-  m.Check(std::string(name) + " stops the machine as an illegal instruction",
-          dut->o_stopped_o != 0, "stopped=" + Dec(dut->o_stopped_o) + " -- " +
-                                     m.Diagnose());
-  m.Check(std::string(name) + " is refused as an illegal decode",
-          dut->o_illegal_o == 1,
-          "illegal=" + Dec(dut->o_illegal_o) + " (expected exactly 1)");
-  m.Check(std::string(name) + " retires nothing", m.retired() == preamble,
+  m.Drain();
+  // The illegal-instruction exception, precise: one entry, at the reserved
+  // encoding's own PC, with its own bits as the trap value.
+  m.Check(std::string(name) + " takes exactly one illegal-instruction exception",
+          m.traps().size() == 1 && m.traps().front().cause == kCauseIllegalInsn,
+          "traps=" + Dec(m.traps().size()) + " cause=" +
+              (m.traps().empty() ? Dec(0) : Dec(m.traps().front().cause)) +
+              " expected 2 -- " + m.Diagnose());
+  if (m.traps().size() == 1) {
+    const TrapRec& t = m.traps().front();
+    m.Check(std::string(name) + " traps at its own PC",
+            t.epc == rsv_pc,
+            "epc=" + U64(t.epc) + " expected " + U64(rsv_pc));
+    m.Check(std::string(name) + " reports its own encoding bits in mtval",
+            t.tval == word && dut->o_csr_mtval_o == word,
+            "tval=" + U64(t.tval) + " mtval=" + U64(dut->o_csr_mtval_o) +
+                " expected " + U64(word));
+    m.Check(std::string(name) + " entered the handler the program installed",
+            t.target == g.reset_vector + kHandlerOffset,
+            "target=" + U64(t.target) + " expected " +
+                U64(g.reset_vector + kHandlerOffset));
+  }
+  m.Check(std::string(name) + " itself retires nothing",
+          m.retired() == preamble,
           "retired=" + Dec(m.retired()) + " expected only the " + Dec(preamble) +
               " preamble instruction(s)");
+  m.Check(std::string(name) +
+              ": the handler recovered and the program reached its exit protocol",
+          mem->finished() && mem->passed() && mem->exit_code() == 1,
+          "finished=" + Dec(mem->finished() ? 1 : 0) +
+              " exit=" + U64(mem->exit_code()));
+  m.Check(std::string(name) + ": the CSR file holds the illegal-instruction entry",
+          dut->o_csr_mcause_o == kCauseIllegalInsn &&
+              dut->o_csr_mtvec_o == g.reset_vector + kHandlerOffset,
+          "mcause=" + U64(dut->o_csr_mcause_o) + " mtvec=" +
+              U64(dut->o_csr_mtvec_o));
   m.Check(std::string(name) + " leaves the ROB empty", dut->o_rob_occupied_o == 0,
           "occupied=" + Dec(dut->o_rob_occupied_o));
-  m.Check(std::string(name) + " takes no exception", m.traps().empty(),
-          "traps=" + Dec(m.traps().size()));
+  m.Check(std::string(name) + " is parked in the exit protocol's WFI",
+          dut->o_wfi_halt_o != 0, "o_wfi_halt=0 -- " + m.Diagnose());
 }
 
 // An address a CBO must fault on: the operation is a store-class access, so the
@@ -1226,10 +1355,12 @@ void ScenarioAddressFault(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   m.SetPhase(std::string("address fault: ") + name);
   m.StopOnTrap();
   Prog p;
+  EmitInstallVector(p, g.reset_vector);
   EmitConst64(p, 9, 10, addr, "x9 = the faulting address");
   const size_t cbo_index = p.Size();
   p.Emit(word, name, -1, 0, true);
   m.LoadProgram(p);
+  m.StopOnTrap();
   m.Reset();
   m.Run();
   m.Check(std::string(name) + " raises exactly one trap", m.traps().size() == 1,

@@ -1,0 +1,31 @@
+{
+ "checks": [
+  {
+   "control": "MOSAIC_CORE_MUTANT_ZCB_UIMM_SWAP",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_CORE_MUTANT_ZCB_LH_UNSIGNED",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_CORE_MUTANT_ZCB_ZEXTW_16",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_CORE_MUTANT_ZCB_NOT_COPY",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_CORE_MUTANT_ZCB_MUL_ADD",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_CORE_MUTANT_ZCB_RESERVED_LEGAL",
+   "defects": []
+  }
+ ],
+ "command": "python3 build/smoke_zcb_controls.py",
+ "replay": "Copy inputs/run_controls.py to build/smoke_zcb_controls.py, then run the recorded command from the repository root",
+ "script_sha256": "62157ad499af4b8607c61a52b2b8198227f7b8270a39a607791b06e915820fd4"
+}

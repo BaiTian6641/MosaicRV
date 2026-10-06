@@ -1,0 +1,49 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "80007f0180007f0142007f0142007f01",
+      "offset": 0
+    },
+    {
+      "bytes": "7e0081ff82ff7f003e0083ffc2ff7d00",
+      "offset": 32
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x00 avl=vlmax -> vl=16 (vlmax=16)",
+    "vle8.v: 16 element(s) from a+0",
+    "vle8.v: 16 element(s) from b+0",
+    "vwaddu.vv: vd[i] = zext(A[i]) + zext(B) at 2*SEW=16 -> [0x0080, 0x017f, 0x0080, 0x017f, 0x0042, 0x017f, 0x0042, 0x017f, 0x00ff, 0x007f, 0x0101, 0x0083, 0x00ff, 0x00ff, 0x00ff, 0x008e]",
+    "vwsub.vv: vd[i] = sext(A[i]) - sext(B) at 2*SEW=16 -> [0x007e, 0xff81, 0xff82, 0x007f, 0x003e, 0xff83, 0xffc2, 0x007d, 0x0001, 0x007d, 0xff03, 0x0083, 0xfffb, 0x00ab, 0xff55, 0x0070]",
+    "vsetvli: vtypei=0x08 avl=vlmax -> vl=8 (vlmax=8)",
+    "vse16.v: 8 active element(s) to res+0",
+    "vse16.v: 8 active element(s) to res+32"
+  ],
+  "fill": [
+    {
+      "count": 16,
+      "offset": 16,
+      "reason": "bss-fill"
+    },
+    {
+      "count": 16,
+      "offset": 48,
+      "reason": "bss-fill"
+    }
+  ],
+  "input": 0,
+  "policy": [],
+  "program": "g07_wide_e8_vv",
+  "sig": [
+    "0x5d669d70b057a031",
+    "0xf140bf5bea517910",
+    "0x7294b1b2a24fc270",
+    "0x8c947b94d2e8e54b"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 16,
+  "vlmax": 16,
+  "vtype": 0
+}

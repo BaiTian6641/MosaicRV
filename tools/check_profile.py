@@ -471,7 +471,7 @@ class NegativeControls(object):
         self.case(
             "zero clusters",
             self.patch_geometry(lambda d: d["fabric"].update({"clusters": 0})),
-            ("fabric.clusters", "is zero"),
+            ("fabric.clusters", "is outside the implemented topology"),
         )
         self.case(
             "no integer execution unit in the fabric",
@@ -542,16 +542,13 @@ class NegativeControls(object):
                 ("fabric.vec_units", "vector.lanes", "physical slot"),
             )
 
-        # Cluster topology remains fixed; execution pools have physical bounds.
+        # Counts 1..4 are the implemented, legal topology (one generated
+        # mosaic_cluster per count); the only impossible cluster counts are
+        # outside that range, which the schema names before the semantic rule.
         self.case(
-            "cluster count beyond the two the core instantiates",
-            self.patch_geometry(lambda d: d["fabric"].update({"clusters": 4})),
-            ("fabric.clusters", "exactly 2 clusters"),
-        )
-        self.case(
-            "cluster count below the two the core instantiates",
-            self.patch_geometry(lambda d: d["fabric"].update({"clusters": 1})),
-            ("fabric.clusters", "exactly 2 clusters"),
+            "cluster count beyond the implemented topology",
+            self.patch_geometry(lambda d: d["fabric"].update({"clusters": 5})),
+            ("fabric.clusters", "value 5 > maximum 4"),
         )
         self.case(
             "ALU count zero with a remaining MUL/DIV unit",
@@ -620,6 +617,90 @@ class NegativeControls(object):
         return 0
 
 
+class TopologySweep(object):
+    """Prove every legal cluster count is a loadable configuration.
+
+    For each count in 1..4 this patches BOTH the geometry's fabric.clusters and
+    the profile's declared clusters in a throwaway copy of the real config and
+    requires the full config gate (schema + every semantic rule) to accept it.
+    A legal count that the gate refuses means the gate is still carrying a
+    fixed-topology assumption; a count outside 1..4 that the gate accepts means
+    the range rule is missing. This is the config-level half of the
+    cluster-topology acceptance; the RTL half is the elaboration axis control
+    (tools/run_cfg_axis_controls.py), which builds 1/2/3/4 instances.
+    """
+
+    def __init__(self, profile: str, config_root: str) -> None:
+        self.profile = profile
+        self.config_root = config_root
+        self.failures = []
+        self.total = 0
+
+    def run(self) -> int:
+        for count in (1, 2, 3, 4):
+            self.total += 1
+            name = "clusters=%d loads as a real topology" % count
+            workdir = tempfile.mkdtemp(prefix="mosaic-topology-")
+            try:
+                sandbox = os.path.join(workdir, "config")
+                shutil.copytree(self.config_root, sandbox)
+                profile_path = os.path.join(sandbox, "profiles",
+                                            "%s.json" % self.profile)
+                profile_doc = _read_json(profile_path)
+                geometry_path = os.path.join(sandbox, profile_doc["geometry_file"])
+                geometry_doc = _read_json(geometry_path)
+                geometry_doc["fabric"]["clusters"] = count
+                profile_doc["clusters"] = count
+                _write_json(geometry_path, geometry_doc)
+                _write_json(profile_path, profile_doc)
+                bundle = config_check.load(self.profile, config_root=sandbox)
+                if not bundle.ok:
+                    self.failures.append(name)
+                    print("  NOT ACCEPTED : %s" % name, file=sys.stderr)
+                    for problem in bundle.problems:
+                        print("      %s" % problem, file=sys.stderr)
+                else:
+                    print("  accepted : %-46s" % name)
+            finally:
+                shutil.rmtree(workdir, ignore_errors=True)
+        # And the range rule must refuse what the schema admits but no
+        # instance owns: 5 is the smallest such count once the schema cap and
+        # the semantic range agree.
+        self.total += 1
+        workdir = tempfile.mkdtemp(prefix="mosaic-topology-")
+        try:
+            sandbox = os.path.join(workdir, "config")
+            shutil.copytree(self.config_root, sandbox)
+            profile_path = os.path.join(sandbox, "profiles", "%s.json" % self.profile)
+            profile_doc = _read_json(profile_path)
+            geometry_path = os.path.join(sandbox, profile_doc["geometry_file"])
+            geometry_doc = _read_json(geometry_path)
+            geometry_doc["fabric"]["clusters"] = 5
+            profile_doc["clusters"] = 5
+            _write_json(geometry_path, geometry_doc)
+            _write_json(profile_path, profile_doc)
+            bundle = config_check.load(self.profile, config_root=sandbox)
+            if bundle.ok:
+                self.failures.append("clusters=5 rejected")
+                print("  NOT REJECTED : clusters=5 outside implemented range",
+                      file=sys.stderr)
+            else:
+                print("  rejected: %-46s %s"
+                      % ("clusters=5 outside implemented range",
+                         str(bundle.problems[0])))
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+        if self.failures:
+            print("topology sweep: %d of %d failed: %s"
+                  % (len(self.failures), self.total, ", ".join(self.failures)),
+                  file=sys.stderr)
+            return 1
+        print("topology sweep: %d/%d legal cluster counts load, range rule holds"
+              % (self.total - 1, self.total))
+        return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", help="profile name, e.g. p0")
@@ -629,12 +710,23 @@ def main() -> int:
         action="store_true",
         help="additionally prove the checker rejects illegal configurations",
     )
+    parser.add_argument(
+        "--topology",
+        action="store_true",
+        help="prove every legal cluster count 1..4 loads and 5 is refused",
+    )
     args = parser.parse_args()
 
-    if not args.profile and not args.all and not args.negative:
-        parser.error("one of --profile or --all is required")
+    if not args.profile and not args.all and not args.negative and not args.topology:
+        parser.error("one of --profile, --all, --negative or --topology is required")
 
     status = 0
+
+    if args.topology:
+        targets = [args.profile] if args.profile else config_check.PROFILE_ORDER
+        for name in targets:
+            print("cluster topology sweep for %s:" % name)
+            status |= TopologySweep(name, config_check.CONFIG_ROOT).run()
 
     if args.negative:
         # Without a named profile, the controls cover every profile: a control is

@@ -65,14 +65,19 @@ Global gates remain `make check`, records/coverage/capability/profile checks, ev
 
 ## Current evidence and risks
 
-- Canonical ledger currently contains **63 I + 17 V = 80 delivered packages**, out of the retained 188. This is a package count, not a processor-completeness percentage. I-026/I-050/I-055 are not restored; I-093 is partial; I-092/I-094..I-098 and V-085..V-090 are not delivered.
-- Latest expanded parent vector FP leaf proof: p2 PASS **17554 checks / 98960 cycles / 15 families**, all **11** controls independently rebuilt with different binaries, recorded `-D`, exit1 and named failure. Archived at `results/controls/vector_fp_full/expanded.json`. Full Core V is still unaccepted.
-- Scalar Core FP had a historical p2 PASS212checks/8phases. New activation/Off-state and full scalar/vector namespace integration is under review; wrong vector-splat encoding and STOP-on-reserved behavior were explicitly rejected. No F/D/state/discovery delivery is inferred.
-- Generic WB 3..6 source arity case passed after correcting a fixture that expected an overwritten physical tag to retain its old-generation value. This is not full 1..4-cluster Core acceptance.
-- Bounded H guest-access and QoS leaf proofs are archived. Parent repaired delegated VU→VS privilege, derived SD, HS/guest dirty mirrors and FP CSR Off legality: CSR leaf PASS2056cycles with all19 controls. VS/G fault separation and HLVX SUM: PASS26scenarios/245comparisons with8 controls. Complete Core IRQ/H/Sha and real memory-fabric composition remain open.
-- I-044 is present in delivered_tasks. Its resolved_blocks entry is historical reproduction, not a current PMP blocker. Dated PROGRESS counts 83→82→81 are stage history; the current 80 reflects later removals.
-- ACT provenance is reconciled: the0/127 unit failure explicitly ran build/p0 against mosaic-p1 ELFs, whereas the preserved acceptedp1 machine run has127/127. Neither is current changed-Core acceptance. NEMU live reference identity is independently verified as the mosaic-x867418e2e... build,1400bytes/143fields; adapter comparison/capture remains under repair.
+- Canonical ledger currently contains **65 I + 16 V = 81 delivered packages**, out of the retained188. I-026 is restored and I-087's definition/tool contract accepted. I-023 and V-064 retain third-failure stops; I-084's measurement is corrected to partial I-077. I-050/I-055 acceptance remains component-scoped, not whole F/D/V/RVA23. I-093/I-094..I-098 and V-074 prerequisite closure remain open. **Only51 H-numbered cards are excluded; physical-dependent I/V cards remain tracked.**
+- Parent vector FP leaf: p0/p2 PASS **17554 checks / 98960 cycles / 15 families**, all11 distinct `-D`/exit1/named controls; real execution pool PASS. Parent Core six-phase vector FP consumer PASS173 behavioral checks plus3 biting controls. Evidence: `results/controls/precise_fp_integration/`.
+- Scalar Core FP own case PASS allp0..p3,223 behavioral checks/8phases, all5 state controls;3 engine controls PASS on the actual two-FPU generated geometry. FS-Off MMIO proves zero accepted device reads, not merely destination survival. This restores I-050 state/component acceptance, not a complete numerical/reference/discovery claim.
+- I-026 own arities3..6 PASS2006 comparisons; default WB PASS481 comparisons/525cycles/all7 real controls. Ordinary generated logical-p2 Core scalar/vector FP consumers PASS at clusters1/2/3/4 (8 runs), and allocation hints pass13 geometry/control cells. No warning suppression or frozen I-023 alias verdict was used as acceptance. Whole-profile/all-product topology gates remain separate.
+- CSR leaf PASS2056cycles/all19 controls; VS/G faults/HLVX SUM PASS26scenarios/245comparisons/all8 controls. Actual Core virtual IRQ boundary PASS26698checks/10scenarios/all10 real source controls. Ordinary overflow prefix isolation remains independently controlled/all6 Sscofpmf controls bite. Full H/Sha/coherent PMA/reference/discovery remains open.
+- I-044 is delivered; current privilege/PMP Core consumer PASS6518 behavioral checks/58comparisons. Its M-mode control hit a generic bound and is not counted as named permission proof. I-023, I-098, V-063 and V-064 are explicitly frozen. V-064's third failure reports12 packet-hart violations; no other check reported failure, and no fourth repair/run is authorized.
+- ACT p0-versus-mosaic-p1 provenance is reconciled without erasing the0/127 failure or historical127/127 p1 acceptance. Real pinned NEMU ABI identity is7418e2e...,1400bytes/143fields. Parent scalar trace PASS71072 events and RVV trace PASS572 events/3 strict RAM windows/1664bytes, with actual vector-store bus-beat/reference-queue comparison. Per-instruction VRF/implicit flags/full H/VM remain outside this bounded proof.
 - Existing vector LSU receives pointer-mask parameters and vector fault-address masking; a raw stored base alone is not evidence of bypass. Full address-source/H-context/permission coverage still needs architectural acceptance.
+- Parent sanctioned `host_oracle.py --record --vector` emits the corrected64-program integer-vector corpus; host build/oracle/golden checks and actual p2 Core PASS64/64. Real widened-reduction seed truncation and Core immediate/permutation admission were corrected; scalar39/legacy vector19 goldens were not rewritten. `results/vector_corpus64/p2_corrected/result.json`.
+- Parent owns acceptance, registry/status/reports and record flows. Workers supplied safety definitions and corpus tooling; their unauthorized self-tests are not acceptance. Parent's accidental I-023-owned corpus/memory runs are explicitly unauthorized evidence, not a lifted stop. Common CLI/build/cached-execution gates now refuse frozen owners/named cases; the release gate rejects unauthorized recorded PASS results.
+- Parent independently proves strict reference boundaries: a contradictory duplicate RAM range formerly passed by dictionary overwrite; it now refuses `MEMORY_UNOBSERVED`. Wrong bytes, missing ranges and duplicate DUT/reference ranges bite. Real pinned NEMU also rejects a changed captured vector-store byte, missing bus beats, a wrong final post-PC and wrong end fcsr. `results/controls/nemu_dut_adapter/`. This remains bounded adapter evidence.
+- I-087 is accepted as the optional definition/tool contract:15 real state classes include stored GPR/PRF/FPR/VRF and logical-age counter/time effects, including unadvertised but instantiated resources. All current profiles are `none`; shared protections/residual faults, policies and future obligations are explicit. Parent38 malformed-input controls bite, and even a consistent DCLS request produces no ordinary-core output. No actual replica/voting/correction/certification is accepted.
+- Full V-074 corpus implementation is exercised: all12 algorithms×3 inputs, parent record/build/oracle,36 strict ISA-audited ELFs and actual Core36/36. Exact work/signatures/result bytes/straddling64-byte guards/passcode1 are checked;6 real manifest/binary-fault controls bite. V-025/V-036 prerequisite packages remain unaccepted; no V-074 delivery or ARM-comparison claim is inferred.
 
 ## Commit and reporting policy
 
@@ -112,3 +117,35 @@ Commit locally at independently verified stage boundaries; do not push. Latest a
   identifies a pre-edge DUT counter versus post-admission driver tally;
   no fourth rebuild or Core integration is authorized. Exact evidence and
   candidate source snapshot: `results/replays/qos_fabric_stop/third.json`.
+
+## programs-v1 implementation and independent proof
+
+Canonical parent flow:
+
+```text
+python3 tools/host_oracle.py --record --programs
+make -C tests/programs/prog/generated all
+make -C tests/programs/prog/generated audit
+python3 tools/host_oracle.py --all --programs
+python3 tools/host_oracle.py --check-golden-only --programs
+python3 tools/run_unit.py --profile p0 --case programs.selfcheck_corpus
+```
+
+The36 instances cover insertion sort, heapsort, CRC32, SHA256, linked-list
+traversal, binary search, integer matmul, memcpy, overlapping memmove,
+finite-state parsing, prime sieve and RLE. Independent double derivations
+include sorted(), zlib, hashlib, slicing and trial division. Generated C
+computes outputs; expected values are not executable answers.
+
+Parent corrected two tooling defects before acceptance: combined RX/RW image
+segments had been hidden by linker warning suppression; real guards both
+followed the buffers. Separate RX/RW LOAD ranges now leave protocol RAM outside
+every image segment, with fatal unsuppressed link diagnostics. Low/high guard
+sections straddle the complete workload BSS. All36 images link/audit/pass on
+Core. A binary multiply→add fault changes sig0; a doubled-step fault changes
+sig3; an actual passcode3 store fails the exact protocol. Missing/foreign/stale
+ELFs also fail before execution. Canonical sources/inputs/goldens were not
+altered by these controls, and original scalar goldens remain unchanged.
+
+Proof: `results/controls/programs_v1/acceptance.json` and `summary.json`.
+V-025/V-036 and full ISA/performance gates remain distinct and required.

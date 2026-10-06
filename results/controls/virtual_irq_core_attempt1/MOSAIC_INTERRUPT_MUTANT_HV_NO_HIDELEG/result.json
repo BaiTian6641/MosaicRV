@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.core_interrupt_boundary",
+  "verdict": "FAIL",
+  "detail": "contract violated: vs-soft-enable at cycle 400000: max-cycles (400000) exhausted: head_pc=0x0000000000000000 occupied=0 retired=77 traps=26651 priv=1 v=1 mstatus=0x0000000000000080 mip=0x0000000000000000",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 1599969,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T03:43:27Z",
+  "first_mismatch": "vs-soft-enable at cycle 400000: max-cycles (400000) exhausted: head_pc=0x0000000000000000 occupied=0 retired=77 traps=26651 priv=1 v=1 mstatus=0x0000000000000080 mip=0x0000000000000000: expected the contract holds, got contract violated",
+  "failed_checks": ["no contract violation"]
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "core.zfhmin_program",
+  "verdict": "FAIL",
+  "detail": "contract violated: flh f1, 0(x9) (retire 13) carries the ISA's value: r1=0x0000000000003c00 expected 0xffffffffffff3c00",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 1205,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T06:46:41Z",
+  "first_mismatch": "flh f1, 0(x9) (retire 13) carries the ISA's value: r1=0x0000000000003c00 expected 0xffffffffffff3c00: expected the I-093 floating-point scalar group executes through the core, got the machine stalled or produced the wrong value",
+  "failed_checks": ["flh f1, 0(x9) (retire 13) carries the ISA's value -- r1=0x0000000000003c00 expected 0xffffffffffff3c00", "no contract violation"]
+}

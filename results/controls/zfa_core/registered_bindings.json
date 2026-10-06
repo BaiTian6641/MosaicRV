@@ -1,0 +1,69 @@
+{
+ "checks": [
+  {
+   "clause": "M13",
+   "control": "MOSAIC_ALU_MUTANT_6",
+   "defects": []
+  },
+  {
+   "clause": "M13",
+   "control": "MOSAIC_CORE_MUTANT_ZICOND_FUNCT3",
+   "defects": []
+  },
+  {
+   "clause": "M17",
+   "control": "MOSAIC_FPU_MUTANT_FLEQ_SIGNALLING",
+   "defects": []
+  },
+  {
+   "clause": "M17",
+   "control": "MOSAIC_FPU_MUTANT_FMINM_NAN",
+   "defects": []
+  },
+  {
+   "clause": "M17",
+   "control": "MOSAIC_FPU_MUTANT_MINM_ZERO_SIGN",
+   "defects": []
+  },
+  {
+   "clause": "M17",
+   "control": "MOSAIC_FPU_MUTANT_FLI_WRONG",
+   "defects": []
+  },
+  {
+   "clause": "M17",
+   "control": "MOSAIC_FPU_MUTANT_CVTMOD_SATURATE",
+   "defects": []
+  },
+  {
+   "clause": "M17",
+   "control": "MOSAIC_FPU_MUTANT_ROUND_NX",
+   "defects": []
+  },
+  {
+   "clause": "M17",
+   "control": "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
+   "defects": []
+  },
+  {
+   "clause": "M18",
+   "control": "MOSAIC_FPU_MUTANT_FMV_X_H_NOEXT",
+   "defects": []
+  },
+  {
+   "clause": "M18",
+   "control": "MOSAIC_FPU_MUTANT_CVT_H_ALWAYS_RNE",
+   "defects": []
+  },
+  {
+   "clause": "M18",
+   "control": "MOSAIC_CORE_MUTANT_FP_HALF_NOBOX",
+   "defects": []
+  },
+  {
+   "clause": "M18",
+   "control": "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
+   "defects": []
+  }
+ ]
+}

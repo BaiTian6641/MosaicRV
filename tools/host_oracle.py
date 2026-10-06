@@ -6,6 +6,14 @@
     python3 tools/host_oracle.py --record
     python3 tools/host_oracle.py --check-golden-only
 
+and, for the workload corpora handled by their own emitter/check modules:
+
+    python3 tools/host_oracle.py --record --vector       (64-program RVV corpus)
+    python3 tools/host_oracle.py --record --programs     (36-instance programs-v1
+                                              workload corpus, suite programs-v1,
+                                              task V-074; --all/--check-golden-only
+                                              take the same selector)
+
 INDEPENDENCE
 
 This oracle computes the expected signature words and the expected trap trace
@@ -759,7 +767,65 @@ def main(argv: list) -> int:
                         help="rewrite the golden file from this oracle")
     parser.add_argument("--check-golden-only", action="store_true",
                         help="compare only against the golden file")
+    selector = parser.add_mutually_exclusive_group()
+    selector.add_argument("--vector", action="store_true",
+                        help="apply --record, --all or --check-golden-only "
+                             "to the 64-program vector corpus")
+    parser.add_argument("--vec-dir",
+                        default=os.path.join(REPO, "tests", "programs",
+                                             "vec", "generated"),
+                        help="vector corpus output directory "
+                             "(default tests/programs/vec/generated)")
+    selector.add_argument("--programs", action="store_true",
+                        help="apply --record, --all or --check-golden-only "
+                             "to the 36-instance programs-v1 workload corpus")
+    parser.add_argument("--prog-dir",
+                        default=os.path.join(REPO, "tests", "programs",
+                                             "prog", "generated"),
+                        help="programs-v1 corpus output directory "
+                             "(default tests/programs/prog/generated)")
     args = parser.parse_args(argv)
+
+    if args.vector:
+        modes = [args.all, args.record, args.check_golden_only]
+        if sum(bool(flag) for flag in modes) != 1 or args.program:
+            parser.error("--vector requires exactly one of --record, --all "
+                         "or --check-golden-only, without --program")
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from mosaic import vec_emit
+        try:
+            if args.record:
+                return vec_emit.record(args.vec_dir)
+            if args.check_golden_only:
+                return vec_emit.check(args.vec_dir)
+            return vec_emit.show_all(args.vec_dir)
+        except vec_emit.RecordError as exc:
+            sys.stderr.write("refused: %s\n" % exc)
+            return 2
+
+    if args.programs:
+        modes = [args.all, args.record, args.check_golden_only]
+        if sum(bool(flag) for flag in modes) != 1 or args.program:
+            parser.error("--programs requires exactly one of --record, --all "
+                         "or --check-golden-only, without --program")
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from mosaic import prog_emit
+        try:
+            if args.record:
+                return prog_emit.record(args.prog_dir)
+            if args.check_golden_only:
+                return prog_emit.check(args.prog_dir)
+            # --all prints the table AND verifies, like the p0 --all: it
+            # exits 0 only when the oracle agrees with the recorded manifest
+            # and the golden files (the consumer driver runs this mode as
+            # its subprocess self-check).
+            rc = prog_emit.show_all(args.prog_dir)
+            if rc != 0:
+                return rc
+            return prog_emit.check(args.prog_dir)
+        except prog_emit.RecordError as exc:
+            sys.stderr.write("refused: %s\n" % exc)
+            return 2
 
     if not args.all and not args.program and not args.record \
             and not args.check_golden_only:

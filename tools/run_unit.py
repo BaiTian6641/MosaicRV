@@ -11,6 +11,12 @@ Exit status is 0 only when every requested case builds, runs, prints a matching
 ``RESULT`` line, and exits 0. A case that hangs, crashes, prints no RESULT line,
 or prints FAIL is a failure -- never a silent pass.
 
+Packages frozen by the user-controlled acceptance retry stop are refused before
+compilation or cached execution. The ledger's explicit retry_authorized=false
+applies to every case of that owner and any specifically named blocked case;
+there is no command-line override. BLOCKED requests exit nonzero without
+executing the simulator.
+
 Before each compile the runner captures a build-time identity (design inputs,
 generated RTL, every RTL/SV/C++ case source, the exact command) and persists it
 with the actual binary digest after a successful compile
@@ -115,6 +121,24 @@ def _identity_drift(recorded: Dict[str, Any], current: Dict[str, Any]) -> Dict[s
     return drift
 
 
+class AcceptanceFrozenError(RuntimeError):
+    """The owning package reached its user-controlled acceptance retry stop."""
+
+
+def enforce_acceptance_stop(case_id: str, entry: dict) -> None:
+    """Reject every alias of a frozen owner before compiling or running it."""
+    status_path = os.path.join(REPO_ROOT, "config", "status", "implementation_status.json")
+    with open(status_path) as handle:
+        blocked = json.load(handle).get("blocked_tasks", {})
+    owner = entry.get("task")
+    for stopped_owner, block in blocked.items():
+        named = case_id == block.get("case") or case_id in block.get("cases", [])
+        if block.get("retry_authorized") is False and (owner == stopped_owner or named):
+            raise AcceptanceFrozenError(
+                "%s is frozen by %s; explicit user retry authorization required"
+                % (case_id, stopped_owner))
+
+
 def build_case(profile: str, case_id: str, entry: dict) -> Tuple[str, Dict[str, Any]]:
     """Compile one case; returns (log, build-time identity). Raises
     RuntimeError on failure.
@@ -126,6 +150,7 @@ def build_case(profile: str, case_id: str, entry: dict) -> Tuple[str, Dict[str, 
     command, same design inputs, same generated RTL, same every RTL/SV/C++
     case source, same binary digest; anything else is wiped and rebuilt, never
     silently attached to the old binary."""
+    enforce_acceptance_stop(case_id, entry)
     build_dir = os.path.join(REPO_ROOT, "build", profile, "unit", case_id)
     binary = os.path.join(build_dir, case_id)
     os.makedirs(build_dir, exist_ok=True)
@@ -290,6 +315,11 @@ def stamp_provenance(profile: str, case_id: str, out_dir: str, binary: str,
 
 def execute_case(profile: str, case_id: str, entry: dict, out_root: str,
                   seed_override=None, identity: Optional[Dict[str, Any]] = None) -> bool:
+    try:
+        enforce_acceptance_stop(case_id, entry)
+    except AcceptanceFrozenError as exc:
+        print("BLOCKED %-28s %s" % (case_id, exc))
+        return False
     build_dir = os.path.join(REPO_ROOT, "build", profile, "unit", case_id)
     binary = os.path.join(build_dir, case_id)
     # The run may only be attributed to a binary whose build-time identity is
@@ -441,6 +471,10 @@ def main() -> int:
             continue
         try:
             _build_log, build_identity_record = build_case(args.profile, case_id, entry)
+        except AcceptanceFrozenError as exc:
+            print("BLOCKED %-28s %s" % (case_id, exc))
+            status = 1
+            continue
         except RuntimeError as exc:
             print("FAIL %-28s %s" % (case_id, exc))
             status = 1

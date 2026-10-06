@@ -177,12 +177,13 @@ struct Res {
   int cause = 0;          // the class: 1/5/7 or 12/13/15
   uint64_t pa = 0;
   uint64_t htval = 0;
+  uint64_t htinst = 0;    // 0x3000 for an implicit VS-stage guest-page fault
 };
 
 int PageCause(int kind) { return kind == kKindStore ? 15 : (kind == kKindFetch ? 12 : 13); }
 int AccessCause(int kind) { return kind == kKindStore ? 7 : (kind == kKindFetch ? 1 : 5); }
 
-bool PermOk(uint64_t pte, int priv, int kind, bool sum, bool mxr) {
+bool PermOk(uint64_t pte, int priv, int kind, int perm_kind, bool sum, bool mxr) {
   const bool u = (pte & 0x10) != 0;
   const bool r = (pte & 0x2) != 0, w = (pte & 0x4) != 0, x = (pte & 0x8) != 0;
   if (priv == kPrivU) {
@@ -193,8 +194,8 @@ bool PermOk(uint64_t pte, int priv, int kind, bool sum, bool mxr) {
       if (!sum) return false;
     }
   }
-  if (kind == kKindStore) return w;
-  if (kind == kKindFetch) return x;
+  if (perm_kind == kKindStore) return w;
+  if (perm_kind == kKindFetch) return x;
   return r || (mxr && x);
 }
 
@@ -209,14 +210,16 @@ bool Reserved(uint64_t pte, bool leaf) {
   return false;
 }
 
-Res GWalk(MemoryModel* mem, uint64_t gpa, int kind, uint64_t hg_mode,
+Res GWalk(MemoryModel* mem, uint64_t gpa, int kind, int perm_kind, uint64_t hg_mode,
           uint64_t hg_ppn, bool hs_mxr);
 
 // One Sv39 / Sv39x4 page-table walk. `g_active` is "this is a VS-stage walk and
 // the G stage is on", in which case every PTE access is G-translated first.
+// `kind` is the fault class (load/store/fetch) and `perm_kind` the permission
+// the access needs; they differ only for HLVX (load class, execute permission).
 Res WalkGeneric(MemoryModel* mem, uint64_t addr, uint64_t root_ppn, bool gstage,
                 bool g_active, uint64_t hg_mode, uint64_t hg_ppn, bool hs_mxr,
-                int kind, int priv, bool sum, bool mxr) {
+                int kind, int perm_kind, int priv, bool sum, bool mxr) {
   Res r;
   const int root_bits = gstage ? 11 : 9;
   uint64_t idx[3];
@@ -229,16 +232,18 @@ Res WalkGeneric(MemoryModel* mem, uint64_t addr, uint64_t root_ppn, bool gstage,
     const uint64_t pte_gpa = (ppn << 12) | (idx[lvl] << 3);
     uint64_t hpa = pte_gpa;
     if (!gstage && g_active) {
-      Res g = GWalk(mem, pte_gpa, kKindLoad, hg_mode, hg_ppn, hs_mxr);
+      Res g = GWalk(mem, pte_gpa, kKindLoad, kKindLoad, hg_mode, hg_ppn, hs_mxr);
       if (g.page || g.access) {
         // The implicit access's own translation failed. A G-stage *page* fault
         // is a guest-page fault carrying that GPA; a refused physical read is
-        // an access fault of the original access type.
+        // an access fault of the original access type. A nonzero htval makes
+        // htinst the VS-stage read pseudoinstruction (0x3000 on RV64).
         if (g.page) {
           r.page = true;
           r.guest = true;
           r.cause = PageCause(kind);
           r.htval = g.htval;
+          r.htinst = (g.htval != 0) ? UINT64_C(0x3000) : 0;
         } else {
           r.access = true;
           r.guest = false;
@@ -261,7 +266,7 @@ Res WalkGeneric(MemoryModel* mem, uint64_t addr, uint64_t root_ppn, bool gstage,
     }
     const bool leaf = (pte & 0xA) != 0;
     if (leaf) {
-      if (!PermOk(pte, priv, kind, sum, mxr)) {
+      if (!PermOk(pte, priv, kind, perm_kind, sum, mxr)) {
         r.page = true;
         r.cause = PageCause(kind);
         return r;
@@ -290,7 +295,7 @@ Res WalkGeneric(MemoryModel* mem, uint64_t addr, uint64_t root_ppn, bool gstage,
   return r;
 }
 
-Res GWalk(MemoryModel* mem, uint64_t gpa, int kind, uint64_t hg_mode,
+Res GWalk(MemoryModel* mem, uint64_t gpa, int kind, int perm_kind, uint64_t hg_mode,
           uint64_t hg_ppn, bool hs_mxr) {
   Res r;
   if (hg_mode == kBare) {
@@ -304,13 +309,13 @@ Res GWalk(MemoryModel* mem, uint64_t gpa, int kind, uint64_t hg_mode,
     return r;
   }
   r = WalkGeneric(mem, gpa, hg_ppn & ~UINT64_C(3), true, false, hg_mode, hg_ppn,
-                  hs_mxr, kind, kPrivU, false, hs_mxr);
+                  hs_mxr, kind, perm_kind, kPrivU, false, hs_mxr);
   if (r.page) r.htval = gpa >> 2;
   return r;
 }
 
 // The full V=1 translation.
-Res Model(MemoryModel* mem, uint64_t va, int kind, int priv,
+Res Model(MemoryModel* mem, uint64_t va, int kind, int perm_kind, int priv,
           uint64_t vs_mode, uint64_t vs_ppn, uint64_t hg_mode, uint64_t hg_ppn,
           bool vs_sum, bool vs_mxr, bool hs_mxr) {
   Res r;
@@ -319,19 +324,15 @@ Res Model(MemoryModel* mem, uint64_t va, int kind, int priv,
     gpa = va;                       // the VA *is* the GPA; no VS canonical check
   } else {
     // Sv39 canonicality (sign extension from bit 38), before any access.
-    if ((va >> 39) != 0 && (va >> 39) != ((1ull << 25) - 1)) {
+    if ((va >> 39) != ((va & (UINT64_C(1) << 38)) ? ((1ull << 25) - 1) : 0)) {
       r.page = true;
       r.cause = PageCause(kind);
-      r.guest = true;
       return r;
     }
     const bool g_active = (hg_mode != kBare);
     r = WalkGeneric(mem, va, vs_ppn, false, g_active, hg_mode, hg_ppn, hs_mxr,
-                    kind, priv, vs_sum, vs_mxr || hs_mxr);
-    if (r.page || r.access) {
-      if (r.page) { r.guest = true; if (r.htval == 0) r.htval = 0; }
-      return r;
-    }
+                    kind, perm_kind, priv, vs_sum, vs_mxr || hs_mxr);
+    if (r.page || r.access) return r; // Only an actual G-stage failure is guest.
     gpa = r.pa;
     r = Res{};
   }
@@ -339,7 +340,7 @@ Res Model(MemoryModel* mem, uint64_t va, int kind, int priv,
     r.pa = gpa;
     return r;
   }
-  Res g = GWalk(mem, gpa, kind, hg_mode, hg_ppn, hs_mxr);
+  Res g = GWalk(mem, gpa, kind, perm_kind, hg_mode, hg_ppn, hs_mxr);
   if (g.page) g.guest = true;
   return g;
 }
@@ -350,6 +351,7 @@ Res Model(MemoryModel* mem, uint64_t va, int kind, int priv,
 struct Obs {
   bool ready = false, rsp_valid = false, fault = false, bare = false, guest = false;
   uint64_t pa = 0, tval = 0, htval = 0;
+  uint64_t htinst = 0;
   uint8_t cause = 0, perms = 0, pbmt = 0;
 };
 
@@ -365,6 +367,9 @@ struct Cfg {
   uint64_t hg_mode = kSv39;
   uint64_t hg_ppn = Pp(kGRoot);
   bool sum = false, mxr = false, vs_sum = false, vs_mxr = false;
+  // The permission kind when it differs from the cause kind (HLVX). -1 = the
+  // same as `kind`, which the harness drives as the 2'b11 sentinel.
+  int perm_kind = -1;
 };
 
 class Bench {
@@ -379,6 +384,7 @@ class Bench {
     dut_->ptw_xl_valid_i = 0; dut_->ptw_xl_va_i = 0; dut_->ptw_xl_kind_i = 0;
     dut_->ptw_xl_priv_i = 0; dut_->ptw_xl_mode_i = 0; dut_->ptw_xl_ppn_i = 0;
     dut_->ptw_xl_sum_i = 0; dut_->ptw_xl_mxr_i = 0; dut_->ptw_xl_cancel_i = 0;
+    dut_->ptw_xl_pbmte_i = 1;
     dut_->ptw_xl_rsp_ready_i = 1; dut_->ptw_mem_req_ready_i = 1;
     dut_->ptw_mem_rsp_valid_i = 0; dut_->ptw_mem_rsp_rdata_i = 0;
     dut_->ptw_mem_rsp_fault_i = 0;
@@ -386,6 +392,7 @@ class Bench {
     dut_->tlb_xl_valid_i = 0;
     dut_->tlb_xl_va_i = 0;
     dut_->tlb_xl_kind_i = 0;
+    dut_->tlb_xl_perm_kind_i = 3;   // 2'b11: the same as the cause kind
     dut_->tlb_xl_priv_i = 0;
     dut_->tlb_xl_mode_i = 0;
     dut_->tlb_xl_ppn_i = 0;
@@ -399,6 +406,8 @@ class Bench {
     dut_->tlb_xl_vs_mxr_i = 0;
     dut_->tlb_xl_sum_i = 0;
     dut_->tlb_xl_mxr_i = 0;
+    dut_->tlb_xl_pbmte_i = 1;
+    dut_->tlb_xl_vs_pbmte_i = 1;
     dut_->tlb_xl_cancel_i = 0;
     dut_->tlb_xl_rsp_ready_i = 1;
     dut_->tlb_sfence_valid_i = 0;
@@ -427,6 +436,7 @@ class Bench {
     dut_->tlb_xl_valid_i = 1;
     dut_->tlb_xl_va_i = c.va;
     dut_->tlb_xl_kind_i = static_cast<uint8_t>(c.kind);
+    dut_->tlb_xl_perm_kind_i = (c.perm_kind < 0) ? 3 : static_cast<uint8_t>(c.perm_kind);
     dut_->tlb_xl_priv_i = static_cast<uint8_t>(c.priv);
     dut_->tlb_xl_mode_i = static_cast<uint8_t>(c.satp_mode);
     dut_->tlb_xl_ppn_i = c.satp_ppn;
@@ -467,6 +477,7 @@ class Bench {
     o.cause = static_cast<uint8_t>(dut_->tlb_xl_cause_o);
     o.tval = dut_->tlb_xl_tval_o;
     o.htval = dut_->tlb_xl_htval_o;
+    o.htinst = dut_->tlb_xl_htinst_o;
     o.perms = static_cast<uint8_t>(dut_->tlb_xl_perms_o);
     o.pbmt = static_cast<uint8_t>(dut_->tlb_xl_pbmt_o);
     observed_ = o;
@@ -591,18 +602,21 @@ void Check(const std::string& name, const Obs& o, const Cfg& c, const Res& model
             static_cast<uint64_t>(expect_cause));
     CheckEq(name + "/guest", o.guest ? 1 : 0, expect_guest ? 1 : 0);
     CheckEq(name + "/htval", o.htval, model.htval);
+    CheckEq(name + "/htinst", o.htinst, model.htinst);
     CheckEq(name + "/tval", o.tval, c.va);
   } else {
     CheckTrue(name + "/no-fault", !o.fault);
     CheckEq(name + "/pa", o.pa, expect_pa);
     CheckEq(name + "/model-pa", model.pa, expect_pa);
     CheckEq(name + "/bare", o.bare ? 1 : 0, expect_bare ? 1 : 0);
+    CheckEq(name + "/htinst", o.htinst, 0);
     CheckEq(name + "/guest", o.guest ? 1 : 0, 0);
   }
 }
 
 Res Predict(const Cfg& c, MemoryModel* mem) {
-  return Model(mem, c.va, c.kind, c.priv, c.vs_mode, c.vs_ppn, c.hg_mode,
+  const int perm_kind = (c.perm_kind < 0) ? c.kind : c.perm_kind;
+  return Model(mem, c.va, c.kind, perm_kind, c.priv, c.vs_mode, c.vs_ppn, c.hg_mode,
                c.hg_ppn, c.vs_sum, c.vs_mxr, c.mxr);
 }
 
@@ -745,11 +759,13 @@ void RunScenarios(Vmosaic_mmu_tb* dut, std::map<std::string, int>* cov) {
     const Obs o = b.Request(c);
     Check("gstage-data-fault", o, c, m, true, 0, 8 + kExcLoadPage, true, false);
     CheckEq("gstage-data-fault/htval-hand", o.htval, (kDataGpa + kOff) >> 2);
+    // A data-access guest-page fault carries no transformed instruction here.
+    CheckEq("gstage-data-fault/htinst", o.htinst, 0);
     (*cov)["two-stage/gstage-data-fault"]++;
   }
 
-  // --- 7. a VS-stage fault: guest-page fault with htval zero -----------------
-  {
+  // --- 7. VS faults retain ordinary page-fault classes for every access -----
+  for (int kind : {kKindLoad, kKindStore, kKindFetch}) {
     MemoryModel mem;
     BuildGstage(&mem);
     BuildVsGpa(&mem, /*leaf_v=*/false);
@@ -757,10 +773,12 @@ void RunScenarios(Vmosaic_mmu_tb* dut, std::map<std::string, int>* cov) {
     b.Reset(4);
     Cfg c;
     c.vs_ppn = Pp(kVsRootGpa);
+    c.kind = kind;
     const Res m = Predict(c, &mem);
     const Obs o = b.Request(c);
-    Check("vsstage-fault", o, c, m, true, 0, 8 + kExcLoadPage, true, false);
-    CheckEq("vsstage-fault/htval-hand", o.htval, 0);
+    const std::string name = "vsstage-fault-kind" + Dec(kind);
+    Check(name, o, c, m, true, 0, PageCause(kind), false, false);
+    CheckEq(name + "/htval-hand", o.htval, 0);
     (*cov)["two-stage/vsstage-fault"]++;
   }
 
@@ -780,6 +798,9 @@ void RunScenarios(Vmosaic_mmu_tb* dut, std::map<std::string, int>* cov) {
     const Obs o = b.Request(c);
     Check("implicit-gstage-fault", o, c, m, true, 0, 8 + kExcLoadPage, true, false);
     CheckEq("implicit-gstage-fault/htval-hand", o.htval, kVsL1Gpa >> 2);
+    // The implicit VS-stage access guest-page-faulted with a nonzero htval, so
+    // htinst must be the RV64 VS-stage read pseudoinstruction, not zero.
+    CheckEq("implicit-gstage-fault/htinst", o.htinst, UINT64_C(0x3000));
     (*cov)["two-stage/implicit-gstage-fault"]++;
   }
 
@@ -810,7 +831,7 @@ void RunScenarios(Vmosaic_mmu_tb* dut, std::map<std::string, int>* cov) {
     c.vs_ppn = Pp(kVsRootGpa);
     const Res m = Predict(c, &mem);
     const Obs o = b.Request(c);
-    Check("vsstage-perm-fault", o, c, m, true, 0, 8 + kExcLoadPage, true, false);
+    Check("vsstage-perm-fault", o, c, m, true, 0, kExcLoadPage, false, false);
     CheckEq("vsstage-perm-fault/htval-hand", o.htval, 0);
     (*cov)["two-stage/vsstage-perm-fault"]++;
   }
@@ -872,7 +893,7 @@ void RunScenarios(Vmosaic_mmu_tb* dut, std::map<std::string, int>* cov) {
     c.vs_ppn = Pp(kVsRootGpa);
     c.kind = kKindLoad;
     const Obs o = b.Request(c);
-    Check("xonly-no-mxr", o, c, Predict(c, &mem), true, 0, 8 + kExcLoadPage, true, false);
+    Check("xonly-no-mxr", o, c, Predict(c, &mem), true, 0, kExcLoadPage, false, false);
     (*cov)["two-stage/xonly-no-mxr"]++;
   }
   // --- 12c. vsstatus.MXR overrides the VS stage too --------------------------
@@ -889,6 +910,31 @@ void RunScenarios(Vmosaic_mmu_tb* dut, std::map<std::string, int>* cov) {
     const Obs o = b.Request(c);
     Check("mxr-vs-override", o, c, Predict(c, &mem), false, kDataHost + kOff, 0, false, false);
     (*cov)["two-stage/mxr-vs-override"]++;
+  }
+
+  // HLVX changes R/X permissions, not the access's load privilege rules. SUM
+  // permits a VS load from an executable U page; a real S fetch still cannot.
+  {
+    MemoryModel mem;
+    BuildGstage(&mem);
+    BuildVsGpa(&mem, true, true, true, true, true, /*leaf_xonly=*/true);
+    Bench b(dut, &mem);
+    b.Reset(4);
+    Cfg c;
+    c.vs_ppn = Pp(kVsRootGpa);
+    c.kind = kKindLoad;
+    c.perm_kind = kKindFetch;
+    c.vs_sum = true;
+    Check("hlvx-vs-u-sum", b.Request(c), c, Predict(c, &mem),
+          false, kDataHost + kOff, 0, false, false);
+    c.vs_sum = false;
+    Check("hlvx-vs-u-no-sum", b.Request(c), c, Predict(c, &mem),
+          true, 0, kExcLoadPage, false, false);
+    c.kind = kKindFetch;
+    c.vs_sum = true;
+    Check("vs-fetch-u-even-with-sum", b.Request(c), c, Predict(c, &mem),
+          true, 0, kExcInsnPage, false, false);
+    (*cov)["two-stage/hlvx-sum"]++;
   }
 
   // --- 13. an access fault on an implicit VS-PTE physical read ---------------
@@ -908,6 +954,48 @@ void RunScenarios(Vmosaic_mmu_tb* dut, std::map<std::string, int>* cov) {
     Check("implicit-access-fault", o, c, m, true, 0, kExcLoadAccess, false, false);
     CheckEq("implicit-access-fault/htval-hand", o.htval, 0);
     (*cov)["two-stage/implicit-access-fault"]++;
+  }
+
+  // --- 13b. HLVX: execute permission replaces read, the class stays load -----
+  {
+    MemoryModel mem;
+    BuildGstage(&mem);
+    // An execute-only VS leaf (R=0, W=0, X=1). A plain load would fault; HLVX
+    // asks for execute permission in both stages while its faults stay load
+    // faults, so this must translate.
+    BuildVsGpa(&mem, true, false, /*leaf_r=*/false, /*leaf_w=*/false,
+               /*leaf_x=*/true);
+    Bench b(dut, &mem);
+    b.Reset(4);
+    Cfg c;
+    c.vs_ppn = Pp(kVsRootGpa);
+    c.kind = kKindLoad;
+    c.perm_kind = kKindFetch;   // HLVX
+    const Obs o = b.Request(c);
+    Check("hlvx-exec-perm", o, c, Predict(c, &mem), false, kDataHost + kOff, 0,
+          false, false);
+    (*cov)["two-stage/hlvx-exec-perm"]++;
+  }
+  // --- 13c. HLVX is not satisfied by read permission ------------------------
+  {
+    MemoryModel mem;
+    BuildGstage(&mem);
+    // A read-only VS leaf (R=1, X=0): read permission is not enough, and the
+    // fault keeps the *load* page class (13), not fetch (12) or guest (21).
+    BuildVsGpa(&mem, true, false, /*leaf_r=*/true, /*leaf_w=*/false,
+               /*leaf_x=*/false);
+    Bench b(dut, &mem);
+    b.Reset(4);
+    Cfg c;
+    c.vs_ppn = Pp(kVsRootGpa);
+    c.kind = kKindLoad;
+    c.perm_kind = kKindFetch;
+    const Obs o = b.Request(c);
+    Check("hlvx-not-readable", o, c, Predict(c, &mem), true, 0, kExcLoadPage,
+          false, false);
+    CheckEq("hlvx-not-readable/cause-not-fetch",
+            static_cast<uint64_t>(o.cause), static_cast<uint64_t>(kExcLoadPage));
+    (*cov)["two-stage/hlvx-not-readable"]++;
   }
 
   // --- 14. an out-of-range GPA: Sv39x4's bits 63:41 must be zero -------------
@@ -979,6 +1067,7 @@ void AssertCoverage(std::map<std::string, int>* cov) {
       "two-stage/mxr-vs-override", "two-stage/xonly-no-mxr",
       "two-stage/implicit-access-fault","two-stage/gpa-out-of-range",
       "two-stage/hgatp-root-align","two-stage/hgatp-unsupported",
+      "two-stage/hlvx-exec-perm","two-stage/hlvx-not-readable",
   };
   for (const char* k : kReq) {
     if (cov->count(k) == 0) Fail("coverage", std::string("no scenario covered ") + k);

@@ -1,0 +1,81 @@
+{
+  "guards": [
+    {
+      "bytes": 64,
+      "fill": "0xa5",
+      "symbol": "mosaic_guard_lo"
+    },
+    {
+      "bytes": 64,
+      "fill": "0x5a",
+      "symbol": "mosaic_guard_hi"
+    }
+  ],
+  "instances": [
+    {
+      "a": "0x7c0ffec0a5d31b92",
+      "b": "0x0015000000000000",
+      "c": "0x0000000000000800",
+      "derivation": [
+        "n=104 bytes at +0x40 moved to +0x55 (overlap shift 21, direction forward); shift 0 is the full-overlap no-op case",
+        "in-program check: the whole 256-byte buffer equals its pristine pre-move copy with the as-if-temp move applied",
+        "work = bytes moved"
+      ],
+      "input": 0,
+      "kind": "normal",
+      "result_hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000009838747ee662ffc074aa501757b3b04cd0e4fc00379838747ee662ffc074aa501757b3b04cd0e4fc00371b56b3cb64e6fd5efc1079c1bde009712bb7e9922e039f2b3fc832e7aff396d02f1bb3721633d3a811b30b6299bf732d3cac58083730c350cb7965a0de14ac9735d07902502b3d66a307d705285e3bff91616000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x800fbcdf3656cc2c",
+        "0x4eff3704789b8d06",
+        "0x800fbcdf3656cc51",
+        "0x0000000000000068"
+      ],
+      "work": 104
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "derivation": [
+        "n=96 bytes at +0x40 moved to +0x40 (overlap shift 0, direction forward); shift 0 is the full-overlap no-op case",
+        "in-program check: the whole 256-byte buffer equals its pristine pre-move copy with the as-if-temp move applied",
+        "work = bytes moved"
+      ],
+      "input": 1,
+      "kind": "boundary",
+      "result_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0xd80ac658736bb725",
+        "0xa23f89d9bfcb7e17",
+        "0xd80ac658736bb745",
+        "0x0000000000000060"
+      ],
+      "work": 96
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x003f100000000000",
+      "c": "0x0000000000001f02",
+      "derivation": [
+        "n=127 bytes at +0x40 moved to +0x1 (overlap shift 63, direction backward); shift 0 is the full-overlap no-op case",
+        "in-program check: the whole 256-byte buffer equals its pristine pre-move copy with the as-if-temp move applied",
+        "work = bytes moved"
+      ],
+      "input": 2,
+      "kind": "adversarial",
+      "result_hex": "00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x1474ceef674fcd33",
+        "0xa43789b97fca956d",
+        "0x1474ceef674fcd73",
+        "0x000000000000007f"
+      ],
+      "work": 127
+    }
+  ],
+  "program": "w09_memmove",
+  "res_size": 256,
+  "res_symbol": "mosaic_res",
+  "source_of_truth": "tools/mosaic/prog_oracle.py",
+  "status_symbol": "mosaic_prog_status"
+}

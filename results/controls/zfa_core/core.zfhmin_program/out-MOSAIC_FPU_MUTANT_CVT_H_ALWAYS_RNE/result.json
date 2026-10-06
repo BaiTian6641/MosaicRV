@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "core.zfhmin_program",
+  "verdict": "FAIL",
+  "detail": "contract violated: fcvt.h.s f3, f21, rup (retire 72) carries the ISA's value: r3=0xffffffffffff3c00 expected 0xffffffffffff3c01",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 1474,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T06:45:27Z",
+  "first_mismatch": "fcvt.h.s f3, f21, rup (retire 72) carries the ISA's value: r3=0xffffffffffff3c00 expected 0xffffffffffff3c01: expected the I-093 floating-point scalar group executes through the core, got the machine stalled or produced the wrong value",
+  "failed_checks": ["fcvt.h.s f3, f21, rup (retire 72) carries the ISA's value -- r3=0xffffffffffff3c00 expected 0xffffffffffff3c01", "no contract violation"]
+}

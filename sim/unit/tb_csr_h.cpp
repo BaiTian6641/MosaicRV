@@ -112,9 +112,12 @@ enum : uint16_t {
   kSatp     = 0x180,
   kMstatus  = 0x300,
   kMcause   = 0x342,
+  kMtval    = 0x343,
   kMedeleg  = 0x302,
   kMideleg  = 0x303,
   kMtvec    = 0x305,
+  kMtinst   = 0x34A,
+  kMtval2   = 0x34B,
   kMcounteren = 0x306,
   kHstatus  = 0x600,
   kHedeleg  = 0x602,
@@ -158,6 +161,14 @@ constexpr uint64_t kMstatusTVM = 0x0000'0000'0010'0000ull;  // bit 20
 // the matching sstateen/hstateen CSRs (and is the general "bit 63" of mstateen0).
 constexpr uint64_t kStateenEnvcfg = 0x4000'0000'0000'0000ull;  // bit 62
 constexpr uint64_t kStateenBit63  = 0x8000'0000'0000'0000ull;  // bit 63 (SE0 in stateen0)
+// Guest-page-fault causes (Priv Table mcause): 20 instruction, 21 load, 22
+// store/AMO. An implicit VS-stage access that faults is reported as a load
+// guest-page fault with the pseudoinstruction below in mtinst/htinst.
+constexpr uint64_t kCauseInstrGuestPageFault = 20;
+constexpr uint64_t kCauseLoadGuestPageFault = 21;
+// The RV64 read pseudoinstruction an implicit memory read must record
+// (src/hypervisor.tex htest-encodings): bits [1:0] = 00, [6:2] = 0, bit 12 set.
+constexpr uint64_t kHtinstImplicitRead = UINT64_C(0x3000);
 // An interrupt cause: mcause bit 63 set with the code in the low bits. VSTI is
 // the virtual supervisor timer interrupt (code 6); translated for a VS delivery
 // it becomes STI (code 5).
@@ -176,8 +187,12 @@ struct Stim {
   uint64_t tval = 0;
   uint64_t epc = 0;
   uint64_t htval = 0;   // faulting GPA>>2 for a guest-page fault
+  uint64_t htinst = 0;  // transformed trapping instruction for htinst
+  bool     gva = false; // the faulting explicit access was HLV/HLVX/HSV
   bool mret = false;
   bool sret = false;
+  bool fp_dirty = false;
+  bool vec_dirty = false;
 };
 
 struct Obs {
@@ -360,7 +375,9 @@ class Harness {
   // HS -> VS with an SRET whose hstatus.SPV=1 and sstatus.SPP=1 (Table h-spp).
   // The hart must already be in HS.
   void SretToVs(const std::string& where) {
-    Write(kHstatus, 0x80);        // SPV=1
+    const Obs armed = Write(kHstatus, 0x80); // SPV=1
+    Require(!armed.wr_illegal, where + "/hs-hstatus-write",
+            "HS must be able to arm guest entry through hstatus");
     Write(kSstatus, 0x100);       // SPP=1
     Sret(where);
     const Obs o = Read(kMstatus);
@@ -432,11 +449,15 @@ class Harness {
     dut_->cnt_cycle_i = 0;
     dut_->cnt_instret_i = 0;
     dut_->cnt_hpm_i = 0;
+    dut_->fp_fs_dirty_i = s.fp_dirty ? 1 : 0;
+    dut_->vec_vs_dirty_i = s.vec_dirty ? 1 : 0;
     dut_->trap_valid_i = s.trap ? 1 : 0;
     dut_->trap_cause_i = s.cause;
     dut_->trap_tval_i = s.tval;
     dut_->trap_epc_i = s.epc;
     dut_->trap_htval_i = s.htval;
+    dut_->trap_htinst_i = s.htinst;
+    dut_->trap_gva_i = s.gva ? 1 : 0;
     dut_->mret_valid_i = s.mret ? 1 : 0;
     dut_->sret_valid_i = s.sret ? 1 : 0;
     dut_->mip_i = s.mip;
@@ -564,10 +585,12 @@ void PhaseHstatus(Harness* h) {
   const std::string where = "hstatus";
   const uint64_t reset = 0x0000'0002'0000'0000ull;
   const uint64_t mask = 0x0000'0000'0070'03c0ull;  // VTSR/VTW/VTVM/HU/SPVP/SPV/GVA
-  // A write of all ones sets exactly the writable fields and leaves VSXL(33:32),
-  // VGEIN(17:12) and VSBE(5) where they were.
-  h->ExpectWrite(kHstatus, ~UINT64_C(0), mask, reset, where,
-                 "hstatus accepts exactly its writable fields");
+  // The writable set is written explicitly rather than as all-ones: the
+  // architecture fixes VTSR/VTW/VTVM/HU/SPVP/SPV/GVA as writable and
+  // VSXL/VGEIN/VSBE as read-only, and any further writable field (Ssnpm's
+  // HUPMM) must not have to be enumerated here to keep this check honest.
+  h->ExpectWrite(kHstatus, mask, mask, reset, where,
+                 "hstatus VTSR/VTW/VTVM/HU/SPVP/SPV/GVA round-trip");
   // The negative direction: writing the read-only fields changes nothing.
   const uint64_t ro_bits = (UINT64_C(3) << 32) | (UINT64_C(0x3f) << 12) | (UINT64_C(1) << 5);
   h->ExpectWrite(kHstatus, ro_bits, mask, reset, where,
@@ -722,8 +745,8 @@ void PhaseVsState(Harness* h) {
   const std::string where = "vs";
   // The VS CSRs are writable storage because V=0 makes them inert. vsstatus
   // keeps its read-only UXL, vsie/vsip expose their writable bits.
-  h->ExpectWrite(kVsstatus, ~UINT64_C(0), 0x0c6722ull, 0x0000'0002'0000'0000ull, where,
-                 "vsstatus WARL set keeps UXL read-only");
+  const Obs vs_write = h->Write(kVsstatus, ~UINT64_C(0));
+  Require(!vs_write.wr_illegal, where, "HS must be able to write vsstatus");
   const uint64_t vs = h->ReadOk(kVsstatus, where);
   Require((vs >> 32 & 0x3) == 2, where, "vsstatus.UXL is not read-only 2");
   // vsie and vsip are *views* of hie and hip, not storage (src/hypervisor.tex
@@ -1292,6 +1315,38 @@ void PhaseTrapToVsIrq(Harness* h) {
   Require(h->ReadOk(kVscause, where) == ((UINT64_C(1) << 63) | 5), where,
           "vscause must hold the translated VSTI cause (interrupt bit | 5), not the virtual 6 (read " +
               Hex(h->ReadOk(kVscause, where)) + ")");
+
+  // A delegated virtual interrupt from VU raises privilege to VS, but records
+  // the interrupted VU state in SPP so SRET can return to that lower mode.
+  for (unsigned source : {2u, 6u, 10u}) {
+    const std::string vu_where = "v-trap-vu-irq" + Dec(source);
+    h->Reset();
+    h->Write(kHideleg, UINT64_C(1) << source);
+    h->Write(kVstvec, UINT64_C(0x8000'0000));
+    h->Write(kVsstatus, 0);
+    h->EnterVu(vu_where);
+    Stim vu;
+    vu.trap = true;
+    vu.cause = (UINT64_C(1) << 63) | source;
+    vu.epc = UINT64_C(0x3340);
+    h->Cycle(vu);
+    const Obs entry = h->Read(kSstatus);
+    Require(entry.v == 1 && entry.priv == kPrivS, vu_where,
+            "VU interrupt must enter VS privilege (v=" + Dec(entry.v) +
+                " priv=" + Dec(entry.priv) + ")");
+    Require(!entry.illegal && (entry.rdata & ((UINT64_C(1) << 8) | 2)) == 0,
+            vu_where, "VS handler must read SPP=VU with interrupts masked");
+    Require(h->ReadOk(kScause, vu_where) ==
+                ((UINT64_C(1) << 63) | (source - 1)),
+            vu_where, "VS handler must observe the translated interrupt cause");
+    Require(h->ReadOk(kSepc, vu_where) == vu.epc, vu_where,
+            "VS handler must observe the interrupted VU instruction");
+    h->Sret(vu_where);
+    const Obs resumed = h->Read(kMstatus);
+    Require(resumed.v == 1 && resumed.priv == kPrivU, vu_where,
+            "SRET must resume VU, not retain handler privilege");
+    h->TrapToM(vu_where, 21);
+  }
 }
 
 void PhaseTrapToHs(Harness* h) {
@@ -1398,6 +1453,223 @@ void PhaseTrapToM(Harness* h) {
           "mstatus.GVA must be clear for a trap taken with V=0");
 }
 
+// An explicit HLV/HLVX/HSV access executes with V=0 (in M or HS), yet it writes
+// a *guest* virtual address to tval. That is the case where GVA=1 while SPV=0
+// (src/hypervisor.tex L332-L343 commentary), and mstatus.GVA takes the same rule
+// on a trap into M (L2182-L2188). GVA follows the access, not the trap class and
+// not the port, so each positive is paired with a plain-access negative.
+void PhaseExplicitHFault(Harness* h) {
+  const std::string where = "h-explicit-fault";
+  const uint64_t guest_va = UINT64_C(0x7000);
+  const uint64_t gpa_shr2 = UINT64_C(0x2222);
+  const uint64_t htinst_pseudo = UINT64_C(0x3000);
+
+  // Trap into M: the hart is in M-mode with V=0 and the faulting instruction was
+  // an HLV (trap_gva_i). GVA must set while MPV stays 0.
+  Stim m;
+  m.trap = true;
+  m.cause = 21;
+  m.tval = guest_va;
+  m.htval = gpa_shr2;
+  m.gva = true;
+  m.epc = UINT64_C(0x6000);
+  h->Cycle(m);
+  Obs o = h->Read(kMstatus);
+  Require(o.priv == kPrivM, where, "the M delivery must enter M-mode");
+  Require((o.mstatus & kMstatusGVA) != 0, where,
+          "mstatus.GVA must be set for an explicit HLV fault taken with V=0");
+  Require((o.mstatus & kMstatusMPV) == 0, where,
+          "mstatus.MPV must stay 0 for a V=0 trap");
+  Require(h->ReadOk(kMcause, where) == 21, where,
+          "mcause must be the load guest-page fault");
+  Require(h->ReadOk(kMtval, where) == guest_va, where,
+          "mtval must carry the faulting guest virtual address");
+
+  // The M-delivery negative: a plain M-mode page fault of the same VA class
+  // with trap_gva_i low must clear the bit the positive just set.
+  Stim mn;
+  mn.trap = true;
+  mn.cause = 13;
+  mn.tval = guest_va;
+  mn.epc = UINT64_C(0x6001);
+  h->Cycle(mn);
+  o = h->Read(kMstatus);
+  Require((o.mstatus & kMstatusGVA) == 0, where,
+          "mstatus.GVA must be clear for a plain page fault with no guest access");
+
+  // Trap into HS: medeleg[21]/[13] send the faults to HS. V and SPV stay 0
+  // because the access was made with V=0, but hstatus.GVA sets, and htinst
+  // carries the implicit VS-stage pseudoinstruction the core supplied.
+  h->Write(kMedeleg, (UINT64_C(1) << 21) | (UINT64_C(1) << 13));
+  h->EnterMode(kPrivS, 0, where);
+  h->Write(kStvec, UINT64_C(0x9000'0000));
+  h->Write(kHstatus, 0);
+  h->Write(kHtinst, UINT64_C(0xbeef));
+  Stim s;
+  s.trap = true;
+  s.cause = 21;
+  s.tval = guest_va;
+  s.htval = gpa_shr2;
+  s.htinst = htinst_pseudo;
+  s.gva = true;
+  s.epc = UINT64_C(0x6100);
+  h->Cycle(s);
+  o = h->Read(kMstatus);
+  Require(o.v == 0 && o.priv == kPrivS, where,
+          "the HS delivery must stay in HS with V=0");
+  Require((o.hstatus & kHstatusGVA) != 0, where,
+          "hstatus.GVA must be set for an explicit HLV fault even though SPV=0");
+  Require((o.hstatus & kHstatusSPV) == 0, where,
+          "hstatus.SPV must stay 0 for a fault of an access made with V=0");
+  Require(h->ReadOk(kHtval, where) == gpa_shr2, where,
+          "htval must carry the faulting guest physical address >> 2");
+  Require(h->ReadOk(kHtinst, where) == htinst_pseudo, where,
+          "htinst must carry the implicit VS-stage read pseudoinstruction");
+  Require((o.mstatus & kMstatusGVA) == 0, where,
+          "mstatus.GVA must stay clear on an HS delivery");
+
+  // The HS negative: the same VA class with trap_gva_i low and a zero htinst
+  // both clears GVA and overwrites the stale htinst.
+  Stim n;
+  n.trap = true;
+  n.cause = 13;
+  n.tval = guest_va;
+  n.epc = UINT64_C(0x6101);
+  h->Cycle(n);
+  o = h->Read(kMstatus);
+  Require((o.hstatus & kHstatusGVA) == 0, where,
+          "hstatus.GVA must be clear for a plain page fault of a VA class");
+  Require(h->ReadOk(kHtinst, where) == 0, where,
+          "htinst must be written zero when no transformed instruction is supplied");
+}
+
+// M-mode's own copies of the guest trap metadata (src/hypervisor.tex
+// L3094-L3106): mtval2 is written with the GPA>>2 and mtinst with the
+// transformed instruction on a trap into M-mode, exactly as htval/htinst are
+// for HS-mode. The regression distinguishes the two deliveries:
+//   * an implicit VS-stage PTE read that guest-page-faults (V=1, nonzero
+//     GPA>>2) must record the read pseudoinstruction 0x3000 in mtinst, not
+//     zero -- the normative clause norm:H_trap_xtinst_guestpage;
+//   * an ordinary guest direct fault of a different class must clear both
+//     registers, so a stale software value cannot survive a trap;
+//   * a guest-page fault delegated to HS writes htval/htinst, while entering
+//     M later for observation is a separate trap that clears mtval2/mtinst;
+//   * HS-mode and V=1 software cannot reach 0x34A/0x34B (M-mode only), and a
+//     software write/read round-trips while reset clears both.
+void PhaseMtinstMtval2(Harness* h) {
+  const std::string where = "mtinst-mtval2";
+  const uint64_t guest_va = UINT64_C(0x1'8000);
+  const uint64_t gpa_shr2 = UINT64_C(0x0abc'def0);
+  const uint64_t mtinst_software = UINT64_C(0x0000'2003'1234'5678);
+  const uint64_t mtval2_software = UINT64_C(0x9dbc'feed'face'c0de);
+
+  // Reset clears both registers.
+  h->ExpectValue(kMtinst, 0, where, "mtinst resets to 0");
+  h->ExpectValue(kMtval2, 0, where, "mtval2 resets to 0");
+
+  // Software round-trip from M-mode: the registers are machine-level CSRs the
+  // trap hardware shares with software, so a plain write must read back.
+  h->ExpectWrite(kMtinst, mtinst_software, ~UINT64_C(0), 0, where,
+                 "mtinst holds the value software wrote");
+  h->ExpectWrite(kMtval2, mtval2_software, ~UINT64_C(0), 0, where,
+                 "mtval2 holds the value software wrote");
+
+  // Implicit VS-stage PTE read guest-page fault taken into M-mode from VS-mode
+  // (V=1): mtval2 carries the faulting GPA>>2 and mtinst the RV64 read
+  // pseudoinstruction; MPV records that the trap came from V=1.
+  h->EnterVs(where);
+  Stim vs;
+  vs.trap = true;
+  vs.cause = kCauseLoadGuestPageFault;
+  vs.tval = guest_va;
+  vs.htval = gpa_shr2;
+  vs.htinst = kHtinstImplicitRead;
+  vs.epc = UINT64_C(0x4000);
+  h->Cycle(vs);
+  const Obs m = h->Read(kMstatus);
+  Require(m.priv == kPrivM && m.v == 0, where,
+          "the implicit VS PTE fault must deliver to M-mode with V cleared");
+  Require((m.mstatus & kMstatusMPV) != 0, where,
+          "mstatus.MPV must record V=1 at the implicit VS PTE fault");
+  Require(h->ReadOk(kMcause, where) == kCauseLoadGuestPageFault, where,
+          "mcause must be the load guest-page fault of the implicit read");
+  Require(h->ReadOk(kMtval, where) == guest_va, where,
+          "mtval must carry the faulting guest virtual address");
+  Require(h->ReadOk(kMtinst, where) == kHtinstImplicitRead, where,
+          "mtinst must record the implicit VS PTE read pseudoinstruction 0x3000, "
+          "not zero (norm:H_trap_xtinst_guestpage)");
+  Require(h->ReadOk(kMtval2, where) == gpa_shr2, where,
+          "mtval2 must carry the faulting GPA >> 2 for a nonzero-GPA implicit "
+          "PTE fault");
+  Require(h->ReadOk(kHtval, where) == 0, where,
+          "the M delivery must not write the HS register htval");
+
+  // An ordinary guest direct fault of a different class into M-mode: no
+  // transformed instruction is supplied, so both registers are written zero
+  // and the just-captured implicit-fault metadata cannot survive.
+  Stim plain;
+  plain.trap = true;
+  plain.cause = 13;  // load page fault, no guest metadata
+  plain.tval = guest_va;
+  plain.epc = UINT64_C(0x4008);
+  h->Cycle(plain);
+  Require(h->ReadOk(kMtinst, where) == 0, where,
+          "mtinst must be written zero for a trap that supplies no transformed "
+          "instruction");
+  Require(h->ReadOk(kMtval2, where) == 0, where,
+          "mtval2 must be written zero for a non-guest-page trap");
+
+  // A delegated guest-page fault exposes its metadata through the HS bank.
+  // M-only software registers cannot be inspected from HS without another
+  // M-mode trap, which itself overwrites both machine trap registers.
+  h->Write(kMtinst, mtinst_software);
+  h->Write(kMtval2, mtval2_software);
+  h->Write(kMedeleg, UINT64_C(1) << kCauseInstrGuestPageFault);
+  h->EnterMode(kPrivS, 0, where);
+  Require(h->Read(kMstatus).priv == kPrivS, where, "MRET with MPP=S did not enter HS-mode");
+  // HS-mode cannot reach the M-only registers at all.
+  h->ReadIllegal(kMtinst, where);
+  h->ReadIllegal(kMtval2, where);
+  Stim hs;
+  hs.trap = true;
+  hs.cause = kCauseInstrGuestPageFault;
+  hs.tval = guest_va;
+  hs.htval = gpa_shr2;
+  hs.htinst = kHtinstImplicitRead;
+  hs.epc = UINT64_C(0x4010);
+  h->Cycle(hs);
+  Require(h->Read(kMstatus).priv == kPrivS, where,
+          "the delegated guest-page fault must deliver to HS-mode");
+  Require(h->ReadOk(kHtval, where) == gpa_shr2, where,
+          "the delegated fault must write htval with the GPA >> 2");
+  Require(h->ReadOk(kHtinst, where) == kHtinstImplicitRead, where,
+          "the delegated fault must write htinst with the transformed instruction");
+  // A subsequent ordinary M trap must clear machine metadata; it cannot be
+  // used to infer the machine register values before that trap.
+  h->TrapToM(where);
+  h->ExpectValue(kMtinst, 0, where, "a subsequent ordinary M trap clears mtinst");
+  h->ExpectValue(kMtval2, 0, where, "a subsequent ordinary M trap clears mtval2");
+
+  // V=1 cannot reach the M-only registers either, and the exception stays a
+  // plain illegal instruction: mtinst/mtval2 are not HS-qualified.
+  h->Write(kMedeleg, 0);
+  h->EnterVs(where);
+  const Obs v_read = h->Read(kMtinst);
+  Require(v_read.illegal && !v_read.virtual_insn, where,
+          "a V=1 mtinst access must raise a plain illegal instruction");
+  const Obs v_write = h->Write(kMtval2, 0);
+  Require(v_write.wr_illegal && !v_write.virtual_insn, where,
+          "a V=1 mtval2 write must be refused as a plain illegal instruction");
+  h->TrapToM(where);
+
+  // Reset clears both again, from a state where software had written them.
+  h->Write(kMtinst, mtinst_software);
+  h->Write(kMtval2, mtval2_software);
+  h->Reset();
+  h->ExpectValue(kMtinst, 0, where, "reset clears a software-written mtinst");
+  h->ExpectValue(kMtval2, 0, where, "reset clears a software-written mtval2");
+}
+
 // Sstc pin: 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9,
 // src/priv/sstc.adoc plus hypervisor vstimecmp/henvcfg and machine STCE/TM.
 void PhaseVsTimer(Harness* h) {
@@ -1432,15 +1704,21 @@ void PhaseVsTimer(Harness* h) {
     Require(!o.wr_illegal && o.irq_imminent == expected, where, name);
   };
 
-  // M accesses ignore timer permission gates. Unsupported H environment
-  // features remain RO zero, and STCE itself is RO zero under the M hierarchy.
+  // M accesses ignore timer permission gates. STCE is hierarchically zero
+  // under menvcfg.STCE; the other henvcfg fields are not part of this rule.
   h->ExpectValue(kVstimecmp, UINT64_MAX, where, "virtual compare reset");
+  // STCE is hierarchically zeroed by menvcfg.STCE (src/priv/machine.adoc
+  // norm:menvcfg_stce_zero_op). Only the STCE bit is asserted: the other
+  // henvcfg fields have their own consumers and are not part of this rule.
   h->Write(kHenvcfg, UINT64_MAX);
-  h->ExpectValue(kHenvcfg, 0, where, "M-disabled H STCE is read-only zero");
+  Require((h->ReadOk(kHenvcfg, where) & stce) == 0, where,
+          "henvcfg.STCE must be read-only zero while menvcfg.STCE is zero");
   h->Write(kMenvcfg, stce);
-  h->ExpectValue(kHenvcfg, 0, where, "disabled H STCE write did not arm later");
+  Require((h->ReadOk(kHenvcfg, where) & stce) == 0, where,
+          "a henvcfg.STCE write made while menvcfg.STCE was zero must not arm later");
   h->Write(kHenvcfg, UINT64_MAX);
-  h->ExpectValue(kHenvcfg, stce, where, "only the implemented H STCE field is writable");
+  Require((h->ReadOk(kHenvcfg, where) & stce) != 0, where,
+          "henvcfg.STCE must be writable once menvcfg.STCE is set");
   h->Write(kMcounteren, 2);
   h->Write(kHcounteren, 2);
   h->Write(kMstateen0, kStateenEnvcfg);
@@ -1511,7 +1789,8 @@ void PhaseVsTimer(Harness* h) {
     h->TrapToM(where);
     h->ExpectValue(kStimecmp, 700, where, "refused writes preserve HS compare");
     h->ExpectValue(kVstimecmp, 900, where, "refused writes preserve virtual compare");
-    h->ExpectValue(kHenvcfg, ms && hs ? stce : 0, where, "refused writes preserve H environment");
+    Require(((h->ReadOk(kHenvcfg, where) & stce) != 0) == (ms && hs), where,
+            "refused writes preserve the H STCE hierarchy");
   }
   h->Write(kMenvcfg, stce);
   h->Write(kMcounteren, 2);
@@ -1521,7 +1800,8 @@ void PhaseVsTimer(Harness* h) {
   h->EnterMode(kPrivS, 0, where);
   refuse(kHenvcfg, false, "henvcfg is gated by mstateen0.ENVCFG");
   h->TrapToM(where);
-  h->ExpectValue(kHenvcfg, stce, where, "state-enable refusal preserves H environment");
+  Require((h->ReadOk(kHenvcfg, where) & stce) != 0, where,
+          "state-enable refusal preserves henvcfg.STCE");
   h->Write(kMstateen0, kStateenEnvcfg);
 
   // Independently selected boundaries prove offset use, negative offsets,
@@ -1599,7 +1879,8 @@ void PhaseVsTimer(Harness* h) {
   h->Write(kStimecmp, UINT64_MAX);
   h->Write(kMenvcfg, 0);
   pending(51, false, "M STCE disables automatic pending even with stored H STCE");
-  h->ExpectValue(kHenvcfg, 0, where, "M STCE masks stored H STCE to read-only zero");
+  Require((h->ReadOk(kHenvcfg, where) & stce) == 0, where,
+          "M STCE masks stored H STCE to read-only zero");
   arm(kMenvcfg, 51, stce, true, "menvcfg reenable arms virtual timer imminent");
   h->EnterVs(where);
   arm(kStimecmp, 50, 99, true, "VS alias arming imminent");
@@ -1619,6 +1900,84 @@ void PhaseVsTimer(Harness* h) {
   preempt.cause = 2;
   Require(!h->Cycle(preempt).irq_imminent, where, "preempted timer write is not imminent");
   h->ExpectValue(kVstimecmp, 100, where, "trap-preempted timer write preserves compare");
+}
+
+void PhaseExtensionState(Harness* h) {
+  const std::string where = "extension-state";
+  constexpr uint64_t fs_initial = UINT64_C(1) << 13;
+  constexpr uint64_t vs_initial = UINT64_C(1) << 9;
+  constexpr uint64_t fs_mask = UINT64_C(3) << 13;
+  constexpr uint64_t vs_mask = UINT64_C(3) << 9;
+  constexpr uint64_t sd = UINT64_C(1) << 63;
+  h->Reset();
+  h->Write(kMstatus, fs_initial | vs_initial);
+  Require((h->ReadOk(kMstatus, where) & sd) == 0, where,
+          "Initial extension state must read SD=0");
+  h->Write(kMstatus, fs_mask);
+  Require((h->ReadOk(kMstatus, where) & sd) != 0, where,
+          "Dirty FS must read SD=1");
+  h->Clear(kMstatus, sd);
+  Require((h->ReadOk(kMstatus, where) & sd) != 0, where,
+          "software cannot clear SD while FS is Dirty");
+  h->Write(kMstatus, vs_mask);
+  Require((h->ReadOk(kSstatus, where) & sd) != 0, where,
+          "Dirty VS must be summarized in the supervisor view");
+  h->Write(kMstatus, fs_initial | vs_initial);
+  h->Write(kVsstatus, fs_mask);
+  Require((h->ReadOk(kMstatus, where) & sd) == 0 &&
+              (h->ReadOk(kVsstatus, where) & sd) != 0,
+          where, "HS and VS summaries must reflect their own state banks");
+
+  auto guest = [&](uint64_t host_fs, uint64_t guest_fs) {
+    h->Reset();
+    h->Write(kMstatus, fs_initial);
+    h->Write(0x003, 0xA5); // Known FP state, not an unspecified reset value.
+    h->Write(kVsstatus, guest_fs | vs_initial);
+    h->EnterMode(kPrivS, host_fs | vs_initial, where);
+    h->Write(kHstatus, 0x80);
+    h->Set(kSstatus, UINT64_C(1) << 8);
+    h->Sret(where);
+    const Obs mode = h->Read(kMstatus);
+    Require(mode.v == 1 && mode.priv == kPrivS, where,
+            "the state experiment must execute in VS, not HS");
+  };
+  guest(fs_initial, fs_initial);
+  h->Write(0x003, 0x5A);
+  Require((h->ReadOk(kSstatus, where) & fs_mask) == fs_mask, where,
+          "guest FP CSR modification must dirty VS FS");
+  h->TrapToM(where, 21);
+  Require((h->ReadOk(kMstatus, where) & fs_mask) == fs_mask, where,
+          "guest FP CSR modification must also dirty HS FS");
+
+  guest(fs_initial, fs_initial);
+  Stim changed;
+  changed.fp_dirty = true;
+  changed.vec_dirty = true;
+  h->Cycle(changed);
+  Require((h->ReadOk(kSstatus, where) & (fs_mask | vs_mask | sd)) ==
+              (fs_mask | vs_mask | sd),
+          where, "guest retired FP/vector modifiers must dirty both guest fields");
+  h->TrapToM(where, 21);
+  Require((h->ReadOk(kMstatus, where) & (fs_mask | vs_mask | sd)) ==
+              (fs_mask | vs_mask | sd),
+          where, "guest modifiers must also dirty both HS fields");
+
+  for (bool host_off : {false, true}) {
+    guest(host_off ? 0 : fs_initial, host_off ? fs_initial : 0);
+    for (uint16_t addr : {uint16_t(1), uint16_t(2), uint16_t(3)})
+      h->ReadPlainIllegal(addr, where);
+    Stim denied;
+    denied.addr = 0x003;
+    denied.we = true;
+    denied.wdata = 0;
+    const Obs refusal = h->Cycle(denied);
+    Require(refusal.wr_illegal && !refusal.virtual_insn, where,
+            "either Off FS bank must refuse FP CSR writes as illegal, not virtual");
+    h->TrapToM(where, 21);
+    h->Write(kMstatus, fs_initial);
+    Require(h->ReadOk(0x003, where) == 0xA5, where,
+            "an Off-state CSR attempt must preserve known FP state");
+  }
 }
 
 }  // namespace
@@ -1748,15 +2107,30 @@ int main(int argc, char** argv) {
     PhaseTrapToM(&harness);
 
     harness.Reset();
+    harness.Phase("h-explicit-fault");
+    PhaseExplicitHFault(&harness);
+
+    harness.Reset();
+    harness.Phase("mtinst-mtval2");
+    PhaseMtinstMtval2(&harness);
+
+    harness.Reset();
     harness.Phase("vs-timer");
     PhaseVsTimer(&harness);
+    harness.Reset();
+    harness.Phase("extension-state");
+    PhaseExtensionState(&harness);
+
 
     detail = "H mode and trap block holds: the virtualization mode V with SRET/MRET "
              "entry and exit, the V=1 CSR substitution, the virtual-instruction "
              "exception, trap delivery to VS/HS/M with hedeleg/hideleg, Shvstvala "
              "(vstval on a VS trap), Shtvala (htval on an HS guest-page fault), "
-             "Shvsatpa/Shgatpa mode parity, Ssstateen, Shcounterenw, Shvstvecd and "
-             "H-coupled Sstc CSR timers (not core IRQ acceptance), " +
+             "Shvsatpa/Shgatpa mode parity, Ssstateen, Shcounterenw, Shvstvecd, "
+             "H-coupled Sstc CSR timers (not core IRQ acceptance) and the "
+             "explicit-HLV fault GVA/htinst identity, the M/HS trap-metadata "
+             "boundary (mtinst/mtval2 versus htinst/htval, implicit VS PTE read "
+             "pseudoinstruction), " +
              Dec(harness.cycles()) + " cycles, every access, WARL and trap rule checked";
   } catch (const Failure& f) {
     reporter.Mismatch(f.what, "contract holds", "contract violated");

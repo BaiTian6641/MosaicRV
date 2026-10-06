@@ -1,0 +1,52 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "0000010001007f00ff008000ff00ff01ffff0000",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x00 avl=vlmax -> vl=16 (vlmax=16)",
+    "vle8.v: 16 element(s) from p0+0",
+    "vle8.v: 16 element(s) from p7+0",
+    "vle8.v: 16 element(s) from p8+0",
+    "vle8.v: 16 element(s) from z+0",
+    "vmsbf.m: mask result over 16 element(s)",
+    "vmsif.m: mask result over 16 element(s)",
+    "vmsof.m: mask result over 16 element(s)",
+    "vmsbf.m: mask result over 16 element(s)",
+    "vmsif.m: mask result over 16 element(s)",
+    "vmsof.m: mask result over 16 element(s)",
+    "vmsbf.m: mask result over 16 element(s)",
+    "vmsif.m: mask result over 16 element(s)",
+    "vmsbf.m: mask result over 16 element(s)",
+    "vmsof.m: mask result over 16 element(s)",
+    "vsetvli: vtypei=0x00 avl=2 -> vl=2 (vlmax=16)",
+    "vse8.v: 2 active element(s) to res+0",
+    "vse8.v: 2 active element(s) to res+2",
+    "vse8.v: 2 active element(s) to res+4",
+    "vse8.v: 2 active element(s) to res+6",
+    "vse8.v: 2 active element(s) to res+8",
+    "vse8.v: 2 active element(s) to res+10",
+    "vse8.v: 2 active element(s) to res+12",
+    "vse8.v: 2 active element(s) to res+14",
+    "vse8.v: 2 active element(s) to res+16",
+    "vse8.v: 2 active element(s) to res+18"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g38_maskpfx_e8_patterns",
+  "sig": [
+    "0xfc6094db5c9d1520",
+    "0xdb37d7b983622053",
+    "0x5f2360981245b75d",
+    "0x81b977bf1ef3a588"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 16,
+  "vlmax": 16,
+  "vtype": 0
+}

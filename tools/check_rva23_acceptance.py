@@ -315,6 +315,8 @@ def _result_defects(where: str, record: Any, floor: int,
         return ["%s: record is not a result object" % where]
     if record.get("verdict") != "PASS":
         return ["%s: recorded verdict %r" % (where, record.get("verdict"))]
+    if (record.get("acceptance_authorization") or {}).get("authorized") is False:
+        return ["%s: acceptance run was not authorized" % where]
     if record.get("failures"):
         return ["%s: recorded %s failures" % (where, record["failures"])]
     text = str(record.get("detail") or "") + str(record.get("expect") or "")
@@ -1690,11 +1692,13 @@ def run_negative_controls() -> int:
         return "negative: control record results/controls/scalar_diel/p2/missing.json not found"
 
     def control_not_caught(sandbox: Sandbox) -> None:
+        record_rel = _write_selftest_control(sandbox)
         def mutate(document: Dict[str, Any]) -> None:
-            document["mutant_exit"] = 0
-            document["caught"] = False
-        sandbox.edit_json("results/controls/scalar_diel/p2/summary.json", mutate)
-        return "control MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT observed exit 0"
+            document["controls"][0]["observed_exit"] = 0
+        sandbox.edit_json(record_rel, mutate)
+        _bind_selftest_control(sandbox, record_rel, "SELFTEST_A",
+                               "scalar-diel latency invariant mul route=fixed sweep=12")
+        return "control SELFTEST_A observed exit 0"
 
     def selected_option_without_evidence(sandbox: Sandbox) -> None:
         def mutate(document: Dict[str, Any]) -> None:
@@ -1737,6 +1741,13 @@ def run_negative_controls() -> int:
                 "observed_exit": 0,
             }
         sandbox.edit_json("results/unit/alu.boundaries/p1/result.json", mutate)
+
+    def positive_acceptance_unauthorized(sandbox: Sandbox) -> None:
+        def mutate(document: Dict[str, Any]) -> None:
+            document["acceptance_authorization"] = {
+                "authorized": False, "reason": "owning package retry stop"}
+        sandbox.edit_json("results/unit/alu.boundaries/p1/result.json", mutate)
+        return "acceptance run was not authorized"
 
     def positive_design_identity_mismatch(sandbox: Sandbox) -> None:
         _stamp_unit_provenance(sandbox, "0" * 64)
@@ -1859,9 +1870,12 @@ def run_negative_controls() -> int:
     # --- discovery -------------------------------------------------------------
 
     def control_exit_two(sandbox: Sandbox) -> None:
+        record_rel = _write_selftest_control(sandbox)
         def mutate(document: Dict[str, Any]) -> None:
-            document["mutant_exit"] = 2
-        sandbox.edit_json("results/controls/scalar_diel/p2/summary.json", mutate)
+            document["controls"][0]["observed_exit"] = 2
+        sandbox.edit_json(record_rel, mutate)
+        _bind_selftest_control(sandbox, record_rel, "SELFTEST_A",
+                               "scalar-diel latency invariant mul route=fixed sweep=12")
         return "the runner's catch convention is exit 1"
 
     def discovery_probe_wrong_profile(sandbox: Sandbox) -> None:
@@ -1995,6 +2009,7 @@ def run_negative_controls() -> int:
         ("selected_option_without_evidence", selected_option_without_evidence),
         ("advertisement_defect", advertisement_defect),
         ("positive_design_identity_mismatch", positive_design_identity_mismatch),
+        ("positive_acceptance_unauthorized", positive_acceptance_unauthorized),
         ("positive_source_drift", positive_source_drift),
         ("positive_binary_mismatch", positive_binary_mismatch),
         ("record_binding_without_profile", record_binding_without_profile),

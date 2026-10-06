@@ -1,0 +1,924 @@
+{
+ "observations": [
+  {
+   "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "tools/check_upstream.py",
+    "--json",
+    "--require",
+    "riscv-isa-sim"
+   ],
+   "observed_exit": 0,
+   "stderr": "",
+   "required": "riscv-isa-sim",
+   "inventory": {
+    "implementations": [
+     {
+      "acceptance": "NOT_INFERRED",
+      "files": [
+       "tools/check_nemu_abi.py",
+       "tools/nemu_ref_replay.py",
+       "tools/run_nemu_difftest.py",
+       "sim/unit/tb_core_nemu.cpp"
+      ],
+      "gate": "V-004",
+      "missing_files": [],
+      "name": "MosaicRV-NEMU-Difftest-adapter",
+      "role": "DUT architectural-state/reference ABI",
+      "scope": "Bounded scalar GPR/PC/RAM and vector-store beat adapter; full ISA/reference acceptance is not inferred.",
+      "source_sha256": {
+       "sim/unit/tb_core_nemu.cpp": "44bd702b791b0f26e8866652dbfa925cb3cff3935952253dc8ca57fd6ca61a3b",
+       "tools/check_nemu_abi.py": "f044ad9ea3be80c7eb0fdae0e05276cb2d82b54dba193f50493b9009b856ef39",
+       "tools/nemu_ref_replay.py": "959efae9873a761d1d607d6e919303a3260e81ded4cd5c0ad4be75bc54ea42b5",
+       "tools/run_nemu_difftest.py": "f3ac3b7d20b714a8bda7f1a1ce62c362e110a97cb519c4ef7a67ed5b4e436c7e"
+      },
+      "status": "FILES_PRESENT"
+     },
+     {
+      "acceptance": "NOT_INFERRED",
+      "files": [
+       "tools/run_act_dut.py",
+       "sim/unit/tb_core_act.cpp"
+      ],
+      "gate": "V-043",
+      "missing_files": [],
+      "name": "MosaicRV-ACT4-DUT-runner",
+      "role": "ACT4 DUT profile and ELF execution",
+      "scope": "Actual DUT ELF runner exists; current per-profile ACT qualification must be checked separately.",
+      "source_sha256": {
+       "sim/unit/tb_core_act.cpp": "a3818046f59cc8d74f573cc8b1470649eaf950296498c7f41246458c2e860c1c",
+       "tools/run_act_dut.py": "a29dbe64ae6682c19bcc788b1191585461f6721a65dfc723122da45616f55988"
+      },
+      "status": "FILES_PRESENT"
+     }
+    ],
+    "policy": "Source revision, cleanliness and selected recursive gitlinks are probed live; tools report versions or exact pinned image/artifact identities. BLOCKED inputs remain explicit and do not imply MosaicRV DUT acceptance.",
+    "schema_version": 1,
+    "sources": [
+     {
+      "expected_commit": "e7bab53e66dfb3c4a1d11cf9519b0396f8576cae",
+      "licence": "MulanPSL-2.0",
+      "name": "XiangShan-e7bab53",
+      "path": "/home/flare.guest/mosaic-ref/XiangShan-e7bab53",
+      "reason": "cannot read source revision: time=\"2026-10-06T02:12:41-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "role": "XiangShan DUT-B source and Difftest host",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-005",
+       "V-075"
+      ]
+     },
+     {
+      "expected_commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+      "licence": "MulanPSL-2.0",
+      "name": "NEMU-f39e307",
+      "path": "/home/flare.guest/mosaic-ref/NEMU-f39e-pinned",
+      "reason": "cannot read source revision: time=\"2026-10-06T02:12:41-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "role": "Difftest architectural reference source",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-004",
+       "V-005"
+      ]
+     },
+     {
+      "expected_commit": "c4114ce3fffcd5c147c525014b40f1c841347238",
+      "licence": "UNSPECIFIED (GitHub repository license metadata is null)",
+      "name": "ready-to-run-c4114ce",
+      "path": "/home/flare.guest/mosaic-ref/XiangShan-e7bab53/ready-to-run",
+      "reason": "cannot read source revision: time=\"2026-10-06T02:12:41-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "role": "Upstream prebuilt workloads and Difftest samples",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-005"
+      ]
+     },
+     {
+      "commit": "0bff12123b1fd510e19e19634dd997dbade70e54",
+      "expected_commit": "0bff12123b1fd510e19e19634dd997dbade70e54",
+      "licence": "BSD-3-Clause",
+      "name": "riscv-isa-sim",
+      "path": "/Users/flare/mosaic-ref/riscv-isa-sim",
+      "role": "Spike: independent architectural reference",
+      "status": "PRESENT",
+      "subject": "Merge pull request #2450 from darthscsi/dev/darthscsi/2448",
+      "used_for": [
+       "I-007",
+       "I-008",
+       "V-001",
+       "V-002"
+      ],
+      "working_tree_clean": true
+     },
+     {
+      "commit": "2f68ef7256d6ec53e4d2bd7cb12862f406d64e34",
+      "expected_commit": null,
+      "licence": "CC-BY-4.0",
+      "name": "riscv-v-spec",
+      "path": "/Users/flare/mosaic-ref/riscv-v-spec",
+      "role": "vector extension specification",
+      "status": "PRESENT",
+      "subject": "Merge pull request #939 from riscv/csr-widths",
+      "used_for": [
+       "I-001"
+      ],
+      "working_tree_clean": true
+     },
+     {
+      "commit": "96493a91448ca50780013fd892daec2c204487ba",
+      "expected_commit": "96493a91448ca50780013fd892daec2c204487ba",
+      "licence": "Apache-2.0 / BSD-3-Clause / CC-BY-4.0 (per file)",
+      "name": "riscv-arch-test",
+      "path": "/Users/flare/mosaic-ref/riscv-arch-test",
+      "role": "ACT4 architectural certification test generator",
+      "status": "PRESENT",
+      "subject": "Sm: gate mstatush and mconfigptr on privileged 1.12 (#2654)",
+      "used_for": [
+       "V-002",
+       "V-043"
+      ],
+      "working_tree_clean": true
+     }
+    ],
+    "tools": [
+     {
+      "command": [
+       "verilator",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "LGPL-3.0 / Artistic-2.0",
+      "name": "verilator",
+      "status": "PRESENT",
+      "used_for": [
+       "I-004",
+       "I-005",
+       "I-006",
+       "I-008"
+      ],
+      "version": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905"
+     },
+     {
+      "command": [
+       "yosys",
+       "-V"
+      ],
+      "expected_output": null,
+      "licence": "ISC",
+      "name": "yosys",
+      "status": "PRESENT",
+      "used_for": [
+       "I-003",
+       "synth-generic"
+      ],
+      "version": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)"
+     },
+     {
+      "command": [
+       "slang-tidy",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "MIT",
+      "name": "slang-tidy",
+      "status": "PRESENT",
+      "used_for": [
+       "lint-slang"
+      ],
+      "version": "slang-tidy version 11.0.0+0"
+     },
+     {
+      "command": [
+       "sby",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "BSD-2-Clause",
+      "name": "sby",
+      "status": "PRESENT",
+      "used_for": [
+       "formal"
+      ],
+      "version": "SBY v0.69"
+     },
+     {
+      "command": [
+       "riscv64-elf-gcc",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "GPL-3.0 with GCC Runtime Library Exception",
+      "name": "riscv64-elf-gcc",
+      "status": "PRESENT",
+      "used_for": [
+       "I-007",
+       "V-043"
+      ],
+      "version": "riscv64-elf-gcc (GCC) 16.2.0"
+     },
+     {
+      "command": [
+       "riscv64-elf-objdump",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "GPL-3.0 with GCC Runtime Library Exception",
+      "name": "riscv64-elf-objdump",
+      "status": "PRESENT",
+      "used_for": [
+       "I-007",
+       "I-010",
+       "V-043"
+      ],
+      "version": "GNU objdump (GNU Binutils) 2.47.20260726"
+     },
+     {
+      "command": [
+       "/Users/flare/mosaic-ref/install/bin/spike",
+       "--help"
+      ],
+      "expected_output": null,
+      "licence": "BSD-3-Clause",
+      "name": "spike",
+      "status": "PRESENT",
+      "used_for": [
+       "V-002",
+       "V-006"
+      ],
+      "version": "Spike RISC-V ISA Simulator 1.1.1-dev"
+     },
+     {
+      "command": [
+       "/Users/flare/mosaic-ref/sail-riscv-0.14.1/bin/sail_riscv_sim",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "Other (see upstream LICENCE)",
+      "name": "sail_riscv_sim",
+      "status": "PRESENT",
+      "used_for": [
+       "V-002",
+       "V-006",
+       "V-043"
+      ],
+      "version": "0.14.1"
+     },
+     {
+      "command": [
+       "z3",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "MIT",
+      "name": "z3",
+      "status": "PRESENT",
+      "used_for": [
+       "V-043"
+      ],
+      "version": "Z3 version 5.1.0 - 64 bit"
+     },
+     {
+      "command": [
+       "limactl",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "Apache-2.0",
+      "name": "limactl",
+      "status": "PRESENT",
+      "used_for": [
+       "V-003",
+       "V-004",
+       "V-005"
+      ],
+      "version": "limactl version 2.2.0"
+     },
+     {
+      "command": [
+       "qemu-system-x86_64",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "GPL-2.0-only",
+      "name": "qemu-system-x86_64",
+      "status": "PRESENT",
+      "used_for": [
+       "V-003",
+       "V-004",
+       "V-005"
+      ],
+      "version": "QEMU emulator version 11.1.2"
+     },
+     {
+      "actual_output": "time=\"2026-10-06T02:12:42-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "expected_output": "linux/amd64 ghcr.io/openxiangshan/xs-env@sha256:a0aa7dc5554a7273a1f790bd1059b4624460c3191e94873697bbe6a20b0dc667",
+      "licence": "OpenXiangShan xs-env image; component licences vary",
+      "name": "xs-env-amd64-image",
+      "reason": "not installed or not runnable",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-005"
+      ]
+     },
+     {
+      "actual_output": "time=\"2026-10-06T02:12:42-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "expected_output": "x86_64",
+      "licence": "Rosetta (Apple proprietary); xs-env component licences vary",
+      "name": "Rosetta-x86-userland",
+      "reason": "not installed or not runnable",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-003",
+       "V-005"
+      ]
+     },
+     {
+      "actual_output": "time=\"2026-10-06T02:12:42-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "expected_output": "72186b6c089932c6cc7e1915dd0674f3971eda5f38918382b3c2f46a3f83a5ed  /home/flare.guest/mosaic-ref/XiangShan-e7bab53/build/verilator-compile/emu",
+      "licence": "MulanPSL-2.0 (XiangShan source)",
+      "name": "XiangShan-emu-artifact",
+      "reason": "not installed or not runnable",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-005"
+      ]
+     },
+     {
+      "actual_output": "time=\"2026-10-06T02:12:42-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "expected_output": "8a6f428dda7b6696fbc38a9413228a238c0fe59b0c08544d84f2d9c7d3417689  /home/flare.guest/mosaic-ref/NEMU-f39e-pinned/build/riscv64-nemu-interpreter-so",
+      "licence": "MulanPSL-2.0 (NEMU source)",
+      "name": "NEMU-reference-so",
+      "reason": "not installed or not runnable",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-004",
+       "V-005"
+      ]
+     },
+     {
+      "actual_output": "time=\"2026-10-06T02:12:42-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "expected_output": "c764afb8bfd69542620a4794b858867dd1e455efaac56c28eb477f1732f83e8e  /home/flare.guest/mosaic-ref/XiangShan-e7bab53/ready-to-run/coremark-2-iteration.bin",
+      "licence": "UNSPECIFIED (ready-to-run repository license metadata is null)",
+      "name": "CoreMark-2-iteration-ELF",
+      "reason": "not installed or not runnable",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-005"
+      ]
+     },
+     {
+      "actual_output": "2026.9.15 macos-arm64 (2026-09-27)\nmise WARN  mise version 2026.10.3 available\nmise WARN  self-update is disabled for this install, update mise the same way you installed it",
+      "expected_output": "2026.9.15 macos-arm64 (2026-09-27)",
+      "licence": "MIT",
+      "name": "mise",
+      "reason": "identity mismatch; expected '2026.9.15 macos-arm64 (2026-09-27)', found '2026.9.15 macos-arm64 (2026-09-27)\\nmise WARN  mise version 2026.10.3 available\\nmise WARN  self-update is disabled for this install, update mise the same way you installed it'",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-043"
+      ]
+     },
+     {
+      "command": [
+       "mise",
+       "exec",
+       "-C",
+       "/Users/flare/mosaic-ref/riscv-arch-test",
+       "--",
+       "uv",
+       "--version"
+      ],
+      "expected_output": "uv 0.11.33 (fece32fc5 2026-07-28 aarch64-apple-darwin)",
+      "licence": "Apache-2.0",
+      "name": "ACT4-uv",
+      "status": "PRESENT",
+      "used_for": [
+       "V-043"
+      ],
+      "version": "uv 0.11.33 (fece32fc5 2026-07-28 aarch64-apple-darwin)"
+     },
+     {
+      "command": [
+       "mise",
+       "exec",
+       "-C",
+       "/Users/flare/mosaic-ref/riscv-arch-test",
+       "--",
+       "ruby",
+       "-e",
+       "print RUBY_VERSION"
+      ],
+      "expected_output": "3.4.11",
+      "licence": "Ruby License / 2-Clause BSD; per-file notices apply",
+      "name": "ACT4-ruby",
+      "status": "PRESENT",
+      "used_for": [
+       "V-043"
+      ],
+      "version": "3.4.11"
+     },
+     {
+      "command": [
+       "mise",
+       "exec",
+       "-C",
+       "/Users/flare/mosaic-ref/riscv-arch-test",
+       "--",
+       "bundle",
+       "--version"
+      ],
+      "expected_output": "4.0.21",
+      "licence": "MIT",
+      "name": "ACT4-bundler",
+      "status": "PRESENT",
+      "used_for": [
+       "V-043"
+      ],
+      "version": "4.0.21"
+     },
+     {
+      "command": [
+       "mise",
+       "exec",
+       "-C",
+       "/Users/flare/mosaic-ref/riscv-arch-test",
+       "--",
+       "uv",
+       "run",
+       "act",
+       "--help"
+      ],
+      "expected_output": null,
+      "licence": "Apache-2.0 / BSD-3-Clause / CC-BY-4.0 (per file)",
+      "name": "act4-cli",
+      "status": "PRESENT",
+      "used_for": [
+       "V-002",
+       "V-043"
+      ],
+      "version": "Usage: act [OPTIONS] {config_files}...                                         "
+     }
+    ]
+   }
+  },
+  {
+   "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "tools/check_upstream.py",
+    "--json",
+    "--require",
+    "XiangShan-e7bab53"
+   ],
+   "observed_exit": 1,
+   "stderr": "FAIL required input(s) not present: XiangShan-e7bab53\n",
+   "required": "XiangShan-e7bab53",
+   "inventory": {
+    "implementations": [
+     {
+      "acceptance": "NOT_INFERRED",
+      "files": [
+       "tools/check_nemu_abi.py",
+       "tools/nemu_ref_replay.py",
+       "tools/run_nemu_difftest.py",
+       "sim/unit/tb_core_nemu.cpp"
+      ],
+      "gate": "V-004",
+      "missing_files": [],
+      "name": "MosaicRV-NEMU-Difftest-adapter",
+      "role": "DUT architectural-state/reference ABI",
+      "scope": "Bounded scalar GPR/PC/RAM and vector-store beat adapter; full ISA/reference acceptance is not inferred.",
+      "source_sha256": {
+       "sim/unit/tb_core_nemu.cpp": "44bd702b791b0f26e8866652dbfa925cb3cff3935952253dc8ca57fd6ca61a3b",
+       "tools/check_nemu_abi.py": "f044ad9ea3be80c7eb0fdae0e05276cb2d82b54dba193f50493b9009b856ef39",
+       "tools/nemu_ref_replay.py": "959efae9873a761d1d607d6e919303a3260e81ded4cd5c0ad4be75bc54ea42b5",
+       "tools/run_nemu_difftest.py": "f3ac3b7d20b714a8bda7f1a1ce62c362e110a97cb519c4ef7a67ed5b4e436c7e"
+      },
+      "status": "FILES_PRESENT"
+     },
+     {
+      "acceptance": "NOT_INFERRED",
+      "files": [
+       "tools/run_act_dut.py",
+       "sim/unit/tb_core_act.cpp"
+      ],
+      "gate": "V-043",
+      "missing_files": [],
+      "name": "MosaicRV-ACT4-DUT-runner",
+      "role": "ACT4 DUT profile and ELF execution",
+      "scope": "Actual DUT ELF runner exists; current per-profile ACT qualification must be checked separately.",
+      "source_sha256": {
+       "sim/unit/tb_core_act.cpp": "a3818046f59cc8d74f573cc8b1470649eaf950296498c7f41246458c2e860c1c",
+       "tools/run_act_dut.py": "a29dbe64ae6682c19bcc788b1191585461f6721a65dfc723122da45616f55988"
+      },
+      "status": "FILES_PRESENT"
+     }
+    ],
+    "policy": "Source revision, cleanliness and selected recursive gitlinks are probed live; tools report versions or exact pinned image/artifact identities. BLOCKED inputs remain explicit and do not imply MosaicRV DUT acceptance.",
+    "schema_version": 1,
+    "sources": [
+     {
+      "expected_commit": "e7bab53e66dfb3c4a1d11cf9519b0396f8576cae",
+      "licence": "MulanPSL-2.0",
+      "name": "XiangShan-e7bab53",
+      "path": "/home/flare.guest/mosaic-ref/XiangShan-e7bab53",
+      "reason": "cannot read source revision: time=\"2026-10-06T02:12:42-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "role": "XiangShan DUT-B source and Difftest host",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-005",
+       "V-075"
+      ]
+     },
+     {
+      "expected_commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+      "licence": "MulanPSL-2.0",
+      "name": "NEMU-f39e307",
+      "path": "/home/flare.guest/mosaic-ref/NEMU-f39e-pinned",
+      "reason": "cannot read source revision: time=\"2026-10-06T02:12:42-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "role": "Difftest architectural reference source",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-004",
+       "V-005"
+      ]
+     },
+     {
+      "expected_commit": "c4114ce3fffcd5c147c525014b40f1c841347238",
+      "licence": "UNSPECIFIED (GitHub repository license metadata is null)",
+      "name": "ready-to-run-c4114ce",
+      "path": "/home/flare.guest/mosaic-ref/XiangShan-e7bab53/ready-to-run",
+      "reason": "cannot read source revision: time=\"2026-10-06T02:12:42-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "role": "Upstream prebuilt workloads and Difftest samples",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-005"
+      ]
+     },
+     {
+      "commit": "0bff12123b1fd510e19e19634dd997dbade70e54",
+      "expected_commit": "0bff12123b1fd510e19e19634dd997dbade70e54",
+      "licence": "BSD-3-Clause",
+      "name": "riscv-isa-sim",
+      "path": "/Users/flare/mosaic-ref/riscv-isa-sim",
+      "role": "Spike: independent architectural reference",
+      "status": "PRESENT",
+      "subject": "Merge pull request #2450 from darthscsi/dev/darthscsi/2448",
+      "used_for": [
+       "I-007",
+       "I-008",
+       "V-001",
+       "V-002"
+      ],
+      "working_tree_clean": true
+     },
+     {
+      "commit": "2f68ef7256d6ec53e4d2bd7cb12862f406d64e34",
+      "expected_commit": null,
+      "licence": "CC-BY-4.0",
+      "name": "riscv-v-spec",
+      "path": "/Users/flare/mosaic-ref/riscv-v-spec",
+      "role": "vector extension specification",
+      "status": "PRESENT",
+      "subject": "Merge pull request #939 from riscv/csr-widths",
+      "used_for": [
+       "I-001"
+      ],
+      "working_tree_clean": true
+     },
+     {
+      "commit": "96493a91448ca50780013fd892daec2c204487ba",
+      "expected_commit": "96493a91448ca50780013fd892daec2c204487ba",
+      "licence": "Apache-2.0 / BSD-3-Clause / CC-BY-4.0 (per file)",
+      "name": "riscv-arch-test",
+      "path": "/Users/flare/mosaic-ref/riscv-arch-test",
+      "role": "ACT4 architectural certification test generator",
+      "status": "PRESENT",
+      "subject": "Sm: gate mstatush and mconfigptr on privileged 1.12 (#2654)",
+      "used_for": [
+       "V-002",
+       "V-043"
+      ],
+      "working_tree_clean": true
+     }
+    ],
+    "tools": [
+     {
+      "command": [
+       "verilator",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "LGPL-3.0 / Artistic-2.0",
+      "name": "verilator",
+      "status": "PRESENT",
+      "used_for": [
+       "I-004",
+       "I-005",
+       "I-006",
+       "I-008"
+      ],
+      "version": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905"
+     },
+     {
+      "command": [
+       "yosys",
+       "-V"
+      ],
+      "expected_output": null,
+      "licence": "ISC",
+      "name": "yosys",
+      "status": "PRESENT",
+      "used_for": [
+       "I-003",
+       "synth-generic"
+      ],
+      "version": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)"
+     },
+     {
+      "command": [
+       "slang-tidy",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "MIT",
+      "name": "slang-tidy",
+      "status": "PRESENT",
+      "used_for": [
+       "lint-slang"
+      ],
+      "version": "slang-tidy version 11.0.0+0"
+     },
+     {
+      "command": [
+       "sby",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "BSD-2-Clause",
+      "name": "sby",
+      "status": "PRESENT",
+      "used_for": [
+       "formal"
+      ],
+      "version": "SBY v0.69"
+     },
+     {
+      "command": [
+       "riscv64-elf-gcc",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "GPL-3.0 with GCC Runtime Library Exception",
+      "name": "riscv64-elf-gcc",
+      "status": "PRESENT",
+      "used_for": [
+       "I-007",
+       "V-043"
+      ],
+      "version": "riscv64-elf-gcc (GCC) 16.2.0"
+     },
+     {
+      "command": [
+       "riscv64-elf-objdump",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "GPL-3.0 with GCC Runtime Library Exception",
+      "name": "riscv64-elf-objdump",
+      "status": "PRESENT",
+      "used_for": [
+       "I-007",
+       "I-010",
+       "V-043"
+      ],
+      "version": "GNU objdump (GNU Binutils) 2.47.20260726"
+     },
+     {
+      "command": [
+       "/Users/flare/mosaic-ref/install/bin/spike",
+       "--help"
+      ],
+      "expected_output": null,
+      "licence": "BSD-3-Clause",
+      "name": "spike",
+      "status": "PRESENT",
+      "used_for": [
+       "V-002",
+       "V-006"
+      ],
+      "version": "Spike RISC-V ISA Simulator 1.1.1-dev"
+     },
+     {
+      "command": [
+       "/Users/flare/mosaic-ref/sail-riscv-0.14.1/bin/sail_riscv_sim",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "Other (see upstream LICENCE)",
+      "name": "sail_riscv_sim",
+      "status": "PRESENT",
+      "used_for": [
+       "V-002",
+       "V-006",
+       "V-043"
+      ],
+      "version": "0.14.1"
+     },
+     {
+      "command": [
+       "z3",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "MIT",
+      "name": "z3",
+      "status": "PRESENT",
+      "used_for": [
+       "V-043"
+      ],
+      "version": "Z3 version 5.1.0 - 64 bit"
+     },
+     {
+      "command": [
+       "limactl",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "Apache-2.0",
+      "name": "limactl",
+      "status": "PRESENT",
+      "used_for": [
+       "V-003",
+       "V-004",
+       "V-005"
+      ],
+      "version": "limactl version 2.2.0"
+     },
+     {
+      "command": [
+       "qemu-system-x86_64",
+       "--version"
+      ],
+      "expected_output": null,
+      "licence": "GPL-2.0-only",
+      "name": "qemu-system-x86_64",
+      "status": "PRESENT",
+      "used_for": [
+       "V-003",
+       "V-004",
+       "V-005"
+      ],
+      "version": "QEMU emulator version 11.1.2"
+     },
+     {
+      "actual_output": "time=\"2026-10-06T02:12:43-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "expected_output": "linux/amd64 ghcr.io/openxiangshan/xs-env@sha256:a0aa7dc5554a7273a1f790bd1059b4624460c3191e94873697bbe6a20b0dc667",
+      "licence": "OpenXiangShan xs-env image; component licences vary",
+      "name": "xs-env-amd64-image",
+      "reason": "not installed or not runnable",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-005"
+      ]
+     },
+     {
+      "actual_output": "time=\"2026-10-06T02:12:43-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "expected_output": "x86_64",
+      "licence": "Rosetta (Apple proprietary); xs-env component licences vary",
+      "name": "Rosetta-x86-userland",
+      "reason": "not installed or not runnable",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-003",
+       "V-005"
+      ]
+     },
+     {
+      "actual_output": "time=\"2026-10-06T02:12:43-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "expected_output": "72186b6c089932c6cc7e1915dd0674f3971eda5f38918382b3c2f46a3f83a5ed  /home/flare.guest/mosaic-ref/XiangShan-e7bab53/build/verilator-compile/emu",
+      "licence": "MulanPSL-2.0 (XiangShan source)",
+      "name": "XiangShan-emu-artifact",
+      "reason": "not installed or not runnable",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-005"
+      ]
+     },
+     {
+      "actual_output": "time=\"2026-10-06T02:12:43-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "expected_output": "8a6f428dda7b6696fbc38a9413228a238c0fe59b0c08544d84f2d9c7d3417689  /home/flare.guest/mosaic-ref/NEMU-f39e-pinned/build/riscv64-nemu-interpreter-so",
+      "licence": "MulanPSL-2.0 (NEMU source)",
+      "name": "NEMU-reference-so",
+      "reason": "not installed or not runnable",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-004",
+       "V-005"
+      ]
+     },
+     {
+      "actual_output": "time=\"2026-10-06T02:12:43-05:00\" level=fatal msg=\"instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance\"",
+      "expected_output": "c764afb8bfd69542620a4794b858867dd1e455efaac56c28eb477f1732f83e8e  /home/flare.guest/mosaic-ref/XiangShan-e7bab53/ready-to-run/coremark-2-iteration.bin",
+      "licence": "UNSPECIFIED (ready-to-run repository license metadata is null)",
+      "name": "CoreMark-2-iteration-ELF",
+      "reason": "not installed or not runnable",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-005"
+      ]
+     },
+     {
+      "actual_output": "2026.9.15 macos-arm64 (2026-09-27)\nmise WARN  mise version 2026.10.3 available\nmise WARN  self-update is disabled for this install, update mise the same way you installed it",
+      "expected_output": "2026.9.15 macos-arm64 (2026-09-27)",
+      "licence": "MIT",
+      "name": "mise",
+      "reason": "identity mismatch; expected '2026.9.15 macos-arm64 (2026-09-27)', found '2026.9.15 macos-arm64 (2026-09-27)\\nmise WARN  mise version 2026.10.3 available\\nmise WARN  self-update is disabled for this install, update mise the same way you installed it'",
+      "status": "BLOCKED",
+      "used_for": [
+       "V-043"
+      ]
+     },
+     {
+      "command": [
+       "mise",
+       "exec",
+       "-C",
+       "/Users/flare/mosaic-ref/riscv-arch-test",
+       "--",
+       "uv",
+       "--version"
+      ],
+      "expected_output": "uv 0.11.33 (fece32fc5 2026-07-28 aarch64-apple-darwin)",
+      "licence": "Apache-2.0",
+      "name": "ACT4-uv",
+      "status": "PRESENT",
+      "used_for": [
+       "V-043"
+      ],
+      "version": "uv 0.11.33 (fece32fc5 2026-07-28 aarch64-apple-darwin)"
+     },
+     {
+      "command": [
+       "mise",
+       "exec",
+       "-C",
+       "/Users/flare/mosaic-ref/riscv-arch-test",
+       "--",
+       "ruby",
+       "-e",
+       "print RUBY_VERSION"
+      ],
+      "expected_output": "3.4.11",
+      "licence": "Ruby License / 2-Clause BSD; per-file notices apply",
+      "name": "ACT4-ruby",
+      "status": "PRESENT",
+      "used_for": [
+       "V-043"
+      ],
+      "version": "3.4.11"
+     },
+     {
+      "command": [
+       "mise",
+       "exec",
+       "-C",
+       "/Users/flare/mosaic-ref/riscv-arch-test",
+       "--",
+       "bundle",
+       "--version"
+      ],
+      "expected_output": "4.0.21",
+      "licence": "MIT",
+      "name": "ACT4-bundler",
+      "status": "PRESENT",
+      "used_for": [
+       "V-043"
+      ],
+      "version": "4.0.21"
+     },
+     {
+      "command": [
+       "mise",
+       "exec",
+       "-C",
+       "/Users/flare/mosaic-ref/riscv-arch-test",
+       "--",
+       "uv",
+       "run",
+       "act",
+       "--help"
+      ],
+      "expected_output": null,
+      "licence": "Apache-2.0 / BSD-3-Clause / CC-BY-4.0 (per file)",
+      "name": "act4-cli",
+      "status": "PRESENT",
+      "used_for": [
+       "V-002",
+       "V-043"
+      ],
+      "version": "Usage: act [OPTIONS] {config_files}...                                         "
+     }
+    ]
+   }
+  }
+ ]
+}

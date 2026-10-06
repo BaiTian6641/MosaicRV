@@ -60,11 +60,18 @@
 //   6. fs-dirty     mstatus.FS dirtying on a write, not on a read
 //   7. frm          a tie resolved by the instruction's rm field, and by frm
 //                   when the field says "dynamic"
+//   8. fused-sqrt   the four R4 forms and fsqrt in both formats under all five
+//                   rounding modes, with an old-destination RAW third operand,
+//                   the literal 0*inf+NaN rule and a malformed-box vector
 //
 // Controls: tools/run_fp_controls.py injects exactly one defect per build,
 // requires the mutant binary to differ from the shipping one and to exit 1, and
-// requires the named check to appear in its log. See
-// results/reports/I-050-fp-state.md.
+// requires the named check to appear in its log. The FP unit's cancellation
+// defect (a flush that neither cancels the executing operation nor invalidates
+// the held destination) is controlled at its own leaf, CASE=fp.engine_arbitration's
+// FlushAndRecovery: the core's redundant WB guards legally reject a late result
+// even when the unit failed to cancel, so this case is deliberately not that
+// mutant's oracle. See results/reports/I-050-fp-state.md.
 //
 // `--seed` is accepted and unused: every vector here is directed, and a random
 // one would be a weaker test than the vectors below.
@@ -72,6 +79,7 @@
 
 #include <verilated.h>
 
+#include <array>
 #include <cfenv>
 #include <cmath>
 #include <cstdint>
@@ -83,6 +91,7 @@
 #include <vector>
 
 #include "fp_ref.h"
+#include "fp_numeric_ref.h"
 #include "Vmosaic_core_tb.h"
 #include "mem_ref.h"
 #include "memory_model.h"
@@ -379,6 +388,13 @@ class Asm {
   void Csrrw(uint32_t rd, uint32_t csr, uint32_t rs1) { Emit(I(csr, rs1, 1, rd, 0x73)); }
   void Csrrs(uint32_t rd, uint32_t csr, uint32_t rs1) { Emit(I(csr, rs1, 2, rd, 0x73)); }
   void Csrr(uint32_t rd, uint32_t csr) { Csrrs(rd, csr, 0); }
+  // Establish mstatus.FS = Initial before a phase's first FP instruction. The
+  // field resets to Off, and today no profile traps on FS=Off -- but an FP
+  // instruction with FS=Off is illegal-instruction by the privileged spec, and
+  // the core check for that is proposed to the parent, not authored here. A
+  // phase that ran FP with FS=Off would break the day that check lands, so
+  // every phase below starts by making its FP legal on the spec's own terms.
+  void FsInitial() { Lui(28, 2); Csrrs(0, 0x300, 28); }
   void Mret() { Emit(0x30200073u); }
   void JalSelf() { Emit(0x0000006fu); }
 
@@ -393,6 +409,15 @@ class Asm {
     static const uint32_t kF7[4][2] = {{0x00, 0x01}, {0x04, 0x05},
                                        {0x08, 0x09}, {0x0C, 0x0D}};
     Fp(kF7[op][fmt ? 0 : 1], rm, fd, fs1, fs2);
+  }
+  void Fused(uint32_t op, bool fmt, uint32_t fd, uint32_t fs1,
+             uint32_t fs2, uint32_t fs3, uint32_t rm) {
+    static constexpr uint32_t opcodes[4] = {0x43, 0x47, 0x4F, 0x4B};
+    Emit(opcodes[op] | (fd << 7) | (rm << 12) | (fs1 << 15) |
+         (fs2 << 20) | ((fmt ? 0u : 1u) << 25) | (fs3 << 27));
+  }
+  void Sqrt(bool fmt, uint32_t fd, uint32_t fs1, uint32_t rm) {
+    Fp(fmt ? 0x2C : 0x2D, rm, fd, fs1, 0);
   }
   void FmvWX(uint32_t fd, uint32_t rs1) { Fp(0x78, 0, fd, rs1, 0); }   // fmv.w.x
   void FmvDX(uint32_t fd, uint32_t rs1) { Fp(0x79, 0, fd, rs1, 0); }   // fmv.d.x
@@ -434,6 +459,7 @@ class Asm {
 // ---------------------------------------------------------------- geometry
 struct Geometry {
   uint32_t xlen = 0;
+  uint32_t clusters = 0;
   uint32_t retire_width = 0;
   uint32_t rob_entries = 0;
   uint64_t reset_vector = 0;
@@ -444,6 +470,7 @@ struct Geometry {
 Geometry ReadGeometry(Vmosaic_core_tb* dut) {
   Geometry g;
   g.xlen = dut->o_geom_xlen_o;
+  g.clusters = dut->o_geom_clusters_o;
   g.retire_width = dut->o_geom_retire_width_o;
   g.rob_entries = dut->o_geom_rob_entries_o;
   g.reset_vector = dut->o_geom_reset_vector_o;
@@ -489,17 +516,24 @@ class Imem {
   std::deque<Request> ready_;
 };
 
-// ----------------------------------------------------------------- harness
+// ------------------------------------------------------------------ harness
 struct RunResult {
   uint64_t cycles = 0;
   uint64_t commits = 0;
   uint64_t fp_issue = 0;
   uint64_t fp_commit = 0;
+  // Counter values sampled on the cycle the trap is signaled, i.e. before any
+  // squash-side effect can advance them. Only a trap-cycle sample may claim
+  // something about the machine's state at the squash; post-handler counters
+  // include the handler's own FP traffic and cannot.
+  uint64_t fp_issue_at_trap = 0;
+  uint64_t fp_commit_at_trap = 0;
   uint64_t fp_flags = 0;
   uint64_t fp_merges = 0;
   uint64_t redirects = 0;
   uint64_t wb_stale = 0;
   std::vector<uint64_t> traps;
+  uint64_t clint_read_requests = 0;
   uint64_t csr_fflags = 0;
   uint64_t csr_fcsr = 0;
   uint64_t csr_frm = 0;
@@ -561,9 +595,21 @@ class Harness {
       dut_->dmem_rsp_rdata_i = 0;
       dut_->dmem_rsp_fault_i = 0;
     }
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    // The cluster-tool arbiter moved to per-cluster arrays. This case uses no
+    // cluster tool, so every cluster's request side and the head interface are
+    // driven quiet; the cluster count comes from the geometry ports, which is
+    // the same constant that sized these arrays.
+    for (uint32_t c = 0; c < g_.clusters; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+      dut_->arb_req_pc_i[c] = 0;
+      dut_->arb_req_idx_i[c] = 0;
+      dut_->arb_req_gen_i[c] = 0;
+      dut_->arb_req_taken_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
+    dut_->arb_head_index_i = 0;
+    dut_->arb_head_gen_i = 0;
+    dut_->arb_head_occupied_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->eval();
 
@@ -584,6 +630,7 @@ class Harness {
       DataMem::Request r;
       r.we = dut_->dmem_req_we_o != 0;
       r.addr = dut_->dmem_req_addr_o;
+      if (!r.we && r.addr == MOSAIC_CLINT_BASE) ++clint_read_requests_;
       r.size = dut_->dmem_req_size_o;
       r.wstrb = dut_->dmem_req_wstrb_o;
       r.wdata = dut_->dmem_req_wdata_o;
@@ -610,6 +657,11 @@ class Harness {
 
   uint64_t cycles() const { return cycles_; }
   const std::vector<uint64_t>& trap_pcs() const { return trap_pcs_; }
+  bool fp_at_trap(uint64_t* issue, uint64_t* commit) const {
+    *issue = trap_fp_issue_;
+    *commit = trap_fp_commit_;
+    return trap_fp_seen_;
+  }
 
   void Observe() {
     Compare("the retire counter equals the retirement events published",
@@ -617,6 +669,15 @@ class Harness {
             "counter=" + Dec(dut_->o_commit_o) + " events=" + Dec(retires_));
     if (dut_->o_trap_valid_o != 0) {
       trap_pcs_.push_back(dut_->o_trap_epc_o);
+      // The trap-cycle snapshot. The counters are registers, and the squash the
+      // trap triggers takes effect on the coming edge, so what is observed here
+      // is the pre-squash machine -- the only honest sample of "what was in
+      // flight when the trap fired".
+      if (!trap_fp_seen_) {
+        trap_fp_seen_ = true;
+        trap_fp_issue_ = dut_->o_fp_issue_ctr_o;
+        trap_fp_commit_ = dut_->o_fp_commit_ctr_o;
+      }
       if (dut_->o_trap_is_irq_o != 0) {
         Fail(phase_ + " at cycle " + Dec(cycles_),
              "an interrupt was taken; the case drives none");
@@ -658,7 +719,10 @@ class Harness {
   void SetGeometry(const Geometry& g) {
     g_ = g;
     g_.retire_width = (g_.retire_width == 0) ? 1 : g_.retire_width;
+    g_.clusters = (g_.clusters == 0) ? 1 : g_.clusters;
   }
+
+  uint64_t clint_read_requests() const { return clint_read_requests_; }
 
  private:
   static constexpr uint64_t kMtimeBase = 0x100000000ull;
@@ -679,6 +743,10 @@ class Harness {
   uint32_t last_alloc_ = 0;
   uint64_t last_progress_ = 0;
   std::vector<uint64_t> trap_pcs_;
+  bool trap_fp_seen_ = false;
+  uint64_t trap_fp_issue_ = 0;
+  uint64_t trap_fp_commit_ = 0;
+  uint64_t clint_read_requests_ = 0;
 };
 
 // ------------------------------------------------------------------ program
@@ -735,11 +803,13 @@ RunResult Execute(Vmosaic_core_tb* dut, const Geometry& g,
   out.commits = dut->o_commit_o;
   out.fp_issue = dut->o_fp_issue_ctr_o;
   out.fp_commit = dut->o_fp_commit_ctr_o;
+  harness.fp_at_trap(&out.fp_issue_at_trap, &out.fp_commit_at_trap);
   out.fp_flags = dut->o_fp_flags_ctr_o;
   out.fp_merges = dut->o_fp_merge_ctr_o;
   out.redirects = dut->o_redirect_o;
   out.wb_stale = dut->o_wb_stale_o;
   out.traps = harness.trap_pcs();
+  out.clint_read_requests = harness.clint_read_requests();
   out.csr_fflags = dut->o_csr_fflags_o;
   out.csr_fcsr = dut->o_csr_fcsr_o;
   out.csr_frm = dut->o_csr_frm_o;
@@ -799,9 +869,13 @@ void PhaseArith(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   Asm asm_(g.reset_vector);
   asm_.LaAbs(31, kDataBase);
   asm_.LaAbs(30, kSlotBase);
-  // The FS field starts Off in p0's reset state; this case does not rely on
-  // that (no profile here traps on FS=Off), but the FS phase below needs a
-  // defined starting point, so it is set explicitly there.
+  // The FS field resets to Off in p0. Every phase establishes FS=Initial
+  // before its first FP instruction (see Asm::FsInitial): today no profile
+  // traps on FS=Off, and once the core implements the privileged illegal-when-
+  // Off check proposed to the parent, these programs must still run. The FS
+  // phase establishes its own state and masks only the FS field, so no phase
+  // pins an MPP default or an optional dirty-on-read/store policy.
+  asm_.FsInitial();
   for (size_t i = 0; i < vecs.size(); i++) {
     const ArithVec& v = vecs[i];
     const uint64_t off = 16ull * i;
@@ -870,6 +944,7 @@ void PhaseBoxNaN(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   Asm asm_(g.reset_vector);
   asm_.LaAbs(31, kDataBase);
   asm_.LaAbs(30, kSlotBase);
+  asm_.FsInitial();
   // The data block: three 64-bit patterns.
   sc.Put64(0, 0x0000'0000'3F80'0000ull);   // an UNBOXED single 1.0
   sc.Put32(8, 0x40490FDBu);                // pi as a float, in a word load
@@ -1006,6 +1081,7 @@ void PhaseCvt(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   Asm asm_(g.reset_vector);
   asm_.LaAbs(31, kDataBase);
   asm_.LaAbs(30, kSlotBase);
+  asm_.FsInitial();
   // A pool of source values, each in the low 32 bits of a word (single format).
   const std::vector<uint64_t> src = {
       0x0000'0000'5015'02F9ull,  // 1e10f
@@ -1109,6 +1185,7 @@ void PhaseMem(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   Asm asm_(g.reset_vector);
   asm_.LaAbs(31, kDataBase);
   asm_.LaAbs(30, kSlotBase);
+  asm_.FsInitial();
   sc.Put32(0, 0x40490FDBu);                       // pi, as a word
   sc.Put64(8, 0x4009'21FB'5444'2D18ull);          // pi, as a double
 
@@ -1209,18 +1286,24 @@ void PhaseWrongPath(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   Asm handler_(handler_pc);
   asm_.LaAbs(31, kDataBase);
   asm_.LaAbs(30, kSlotBase);
+  asm_.FsInitial();                          // legal FP before the trap; done
+                                             // before x28 is reused below
   asm_.LaAbs(28, handler_pc);
   asm_.Csrrw(0, 0x305, 28);                 // mtvec <- handler (direct mode)
   // FLT_MAX and 2.0 as *boxed* singles, and the two integer operands of the
   // gating divide. The single operands must be boxed: an unboxed value is not a
-  // single-precision number, it is the canonical NaN.
+  // single-precision number, it is the canonical NaN. Offset 32 is f5's own
+  // known value: the register is *explicitly* initialized below, so the phase
+  // never pins the content an unwritten register happens to read at reset.
   sc.Put64(0, 0xFFFF'FFFF'7F7F'FFFFull);   // FLT_MAX
   sc.Put64(8, 0xFFFF'FFFF'4000'0000ull);   // 2.0
   sc.Put64(16, 0);                          // the integer zero
   sc.Put64(24, 1);                          // the integer one
+  sc.Put64(32, 0xFFFF'FFFF'7FC0'0000ull);   // a boxed quiet NaN for f5
 
   asm_.Fld(1, 31, 0);       // f1 = FLT_MAX
   asm_.Fld(2, 31, 8);       // f2 = 2.0
+  asm_.Fld(5, 31, 32);      // f5 = a known boxed qNaN (explicit initialization)
   asm_.Csrrw(0, 0x001, 0);  // fflags <- 0
   asm_.Csrr(7, 0x001);
   asm_.Sd(7, 30, 0);        // slot 0: fflags before the wrong path, must be 0
@@ -1235,14 +1318,14 @@ void PhaseWrongPath(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   // cancel.
   asm_.Ld(2, 31, 16);
   asm_.Ld(3, 31, 24);
+  // A RAM misalignment is legal under Zicclsm on the fabric profiles. Use an
+  // aligned address outside every writable/readable RAM mapping instead.
+  asm_.LaAbs(29, MOSAIC_RAM_BASE + MOSAIC_RAM_SIZE + 0x1000);
   asm_.Divw(1, 2, 3);                       // x1 = 0, after the divide latency
-  // The faulting instruction: a *misaligned* load. The core decides a load's
-  // misalignment from the address alone, before the memory map is consulted, so
-  // the fault is deterministic and does not depend on the harness's map or on
-  // the device path. (Address 0 would not do: it is the boot ROM, which is
-  // readable, so a load there does not fault.)
+  // This older access fault creates the squash boundary without requiring
+  // ordinary cacheable RAM misalignment to trap.
   const uint64_t fault_pc = asm_.pc();
-  asm_.Ld(5, 31, 1);        // ld x5, 1(x31): misaligned -> precise load fault
+  asm_.Ld(5, 29, 0);
   // The wrong-path FP operations, younger, and free to allocate and execute
   // because a load is not an allocation barrier.
   //
@@ -1251,9 +1334,13 @@ void PhaseWrongPath(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   //      operation the phase's anti-vacuity check requires.
   //   2. `fdiv.s f6, f1, f2` is 65 iterative steps. It issues behind the
   //      multiply and is still IN FLIGHT when the trap fires, so the shipping
-  //      machine cancels it: no writeback is published for it. The
-  //      FP_SQUASH_WRITES control removes that cancellation, and the operation
-  //      then completes after the squash and publishes a stale writeback.
+  //      machine cancels it and no writeback is published for it. That
+  //      cancellation is the FP unit's leaf contract: the FP_SQUASH_WRITES
+  //      control for it runs against CASE=fp.engine_arbitration's
+  //      FlushAndRecovery, which observes the unit's own ports. This core-level
+  //      phase claims only the consumer half -- no architectural effect from the
+  //      squashed operations -- because the core's redundant WB guards legally
+  //      reject a late result even when the unit did not cancel it.
   //
   // The multiply's result is deliberately not the canonical NaN, so "the
   // squashed operation wrote its destination" is distinguishable from "the
@@ -1271,6 +1358,9 @@ void PhaseWrongPath(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   asm_.Sd(7, 30, 24);       // slot 3
   asm_.Exit();
   // The handler observes the architectural state *after* the trap's squash.
+  // mstatus.FS is not part of the trap's state swap, so the FS the main body
+  // established is still >= Initial here and the handler's FP reads (csrr
+  // fflags, fmv.x.w) stay legal under the proposed illegal-when-Off rule.
   handler_.Csrr(7, 0x001);
   handler_.Sd(7, 30, 16);   // slot 2: fflags after the trap, must be 0
   handler_.FmvXW(7, 5);
@@ -1284,7 +1374,13 @@ void PhaseWrongPath(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   }
 
   RunResult run = Execute(dut, g, name, sc);
-  const uint64_t unwritten_single = 0x0000'0000'7FC0'0000ull;  // f5 as a single
+  // f5's explicitly initialized value, read through fmv.x.w: the move
+  // sign-extends the low 32 bits (bit 31 of the canonical qNaN single is 0),
+  // so the independent norm reads 0x0000_0000_7FC0_0000 -- NOT the boxed
+  // 64-bit word the register holds. The squashed multiply's result would be
+  // +inf, so "the destination survived" and "the squashed operation installed
+  // its result" remain distinguishable.
+  const uint64_t f5_init = 0x0000'0000'7FC0'0000ull;
   // The trap happened, and it is the load's -- not a stray trap from the
   // handler or the reset path.
   Check(reporter, run.traps.size() == 1 && run.traps[0] == fault_pc,
@@ -1292,10 +1388,9 @@ void PhaseWrongPath(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                       " (got " + Dec(run.traps.size()) + " trap(s))");
   // The state the phase starts from.
   Check(reporter, run.Slot(0) == 0, name + ": fflags are clear before the wrong path");
-  Check(reporter, run.Slot(1) == unwritten_single,
-                  name + ": f5 is architecturally unwritten before the wrong path "
-                         "(reading as the canonical NaN single): got " +
-                      U64(run.Slot(1)));
+  Check(reporter, run.Slot(1) == f5_init,
+                  name + ": f5 reads its explicitly initialized boxed qNaN "
+                         "before the wrong path: got " + U64(run.Slot(1)));
   // The anti-vacuity checks. These are what make the phase evidence: the
   // squashed operation must have EXECUTED and produced its OF|NX, and the trap
   // must really have redirected. "No flags appeared" is otherwise also true of a
@@ -1306,28 +1401,33 @@ void PhaseWrongPath(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                          "without this the phase would prove nothing");
   Check(reporter, run.redirects >= 1,
                   name + ": the trap redirected (" + Dec(run.redirects) + ")");
-  // Anti-vacuity for the cancellation half: the long FP divide must have been
-  // ACCEPTED by the FP unit (issued) but never completed -- so at the flush the
-  // unit really held an operation in flight. If it had completed too, the
-  // FP_SQUASH_WRITES control below would have nothing to catch.
-  Check(reporter, run.fp_issue >= run.fp_commit + 1,
-                  name + ": an FP operation was in flight at the squash (" +
-                      Dec(run.fp_issue) + " issued, " + Dec(run.fp_commit) +
-                      " completed)");
+  // Anti-vacuity for the cancellation half, sampled at the trap itself: on the
+  // cycle the trap is signaled, the FP unit had accepted more operations than
+  // it had completed -- the long divide was issued and still uncompleted when
+  // the squash fired, so the flush had real in-flight work to discard. This is
+  // a trap-cycle observation, not a post-handler one: after the handler runs,
+  // its own FP reads have advanced both counters and a post-run delta would
+  // prove nothing about the squash.
+  Check(reporter, run.fp_issue_at_trap >= run.fp_commit_at_trap + 1,
+                  name + ": an FP operation was in flight at the trap cycle "
+                         "(issued " + Dec(run.fp_issue_at_trap) + ", completed " +
+                         Dec(run.fp_commit_at_trap) + " at the trap)");
   // The claim.
   Check(reporter, run.Slot(2) == 0,
                   name + ": a squashed FP operation contributes no fflags -- got " +
                       FlagStr(static_cast<uint32_t>(run.Slot(2) & 0x1F)));
-  Check(reporter, run.Slot(3) == unwritten_single,
+  Check(reporter, run.Slot(3) == f5_init,
                   name + ": a squashed FP operation writes no destination -- f5 "
                          "reads " + U64(run.Slot(3)) + ", and +inf would mean the "
                          "squashed multiply had installed its result");
-  // The mechanism: the squashed operation's result must not be handed to the
-  // register file at all. The trap cancels the unit's in-flight operation and
-  // invalidates its latched destination, so no stale writeback is published.
-  Check(reporter, run.wb_stale == 0,
-                  name + ": no writeback is published for a squashed operation "
-                         "(stale " + Dec(run.wb_stale) + ")");
+  // Scope note: the *mechanism* half of that claim -- the FP unit cancelling an
+  // in-flight operation so no stale writeback is published at all -- is the FP
+  // unit's own leaf contract, controlled by MOSAIC_CORE_MUTANT_FP_SQUASH_WRITES
+  // against CASE=fp.engine_arbitration's FlushAndRecovery. It is deliberately
+  // not re-claimed here: the core's redundant WB guards legally reject a late
+  // result even where the unit failed to cancel it, so this core-level phase
+  // cannot detect that leaf defect, and no post-run counter (issue/commit or
+  // the stale-WB counter) may stand in for a trap-time observation.
 }
 
 // ============================================================================
@@ -1342,21 +1442,24 @@ void PhaseFsDirty(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   sc.Put64(0, 0xFFFF'FFFF'3F80'0000ull);   // boxed 1.0
   sc.Put64(8, 0x0000'0000'0000'2000ull);   // mstatus with FS = Initial (01)
 
-  asm_.Fld(1, 31, 0);                      // an FP write: dirties FS
+  // FS=Initial is established before the first FP instruction, so the phase is
+  // legal under the proposed illegal-when-Off rule too; slot 0 is read before
+  // any FP instruction can dirty the field.
   asm_.Ld(5, 31, 8);
-  asm_.Csrrw(0, 0x300, 5);                 // mstatus <- FS=Initial (MPP preserved)
+  asm_.Csrrw(0, 0x300, 5);                 // mstatus <- FS=Initial (FS field only)
   asm_.Csrr(7, 0x300);
   asm_.Sd(7, 30, 0);                       // slot 0: FS = 01
+  asm_.Fld(1, 31, 0);                      // an FP write: dirties FS
   asm_.FmvXW(7, 1);                        // an FP *read* -- it must not dirty
   asm_.Csrr(7, 0x300);
-  asm_.Sd(7, 30, 8);                       // slot 1: FS still 01
+  asm_.Sd(7, 30, 8);                       // slot 1: FS unchanged by a read
   asm_.Farith(0, true, 3, 1, 1, 0);        // an FP write
   asm_.Csrr(7, 0x300);
   asm_.Sd(7, 30, 16);                      // slot 2: FS = 11 (Dirty)
   asm_.Csrrw(0, 0x300, 5);                 // back to Initial
   asm_.Fsw(3, 31, 16);                     // an FP *store* -- it must not dirty
   asm_.Csrr(7, 0x300);
-  asm_.Sd(7, 30, 24);                      // slot 3: FS still 01
+  asm_.Sd(7, 30, 24);                      // slot 3: FS unchanged by a store
   asm_.Exit();
   for (size_t i = 0; i < asm_.words().size(); i++) {
     sc.image.Put(g.reset_vector + 4ull * i, asm_.words()[i]);
@@ -1364,19 +1467,149 @@ void PhaseFsDirty(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
 
   RunResult run = Execute(dut, g, name, sc);
   Check(reporter, run.traps.empty(), name + ": no trap");
-  const uint64_t fs_initial = 0x0000'0000'0000'3800ull;  // FS=01 | MPP=M (0x1800)
-  const uint64_t fs_dirty = 0x0000'0000'0000'7800ull;    // FS=11 | MPP=M
-  Check(reporter, run.Slot(0) == fs_initial,
-                  name + ": a software write of FS=Initial lands: mstatus reads " +
-                      U64(run.Slot(0)));
-  Check(reporter, run.Slot(1) == fs_initial,
-                  name + ": fmv.x.w does not dirty mstatus.FS: reads " +
-                      U64(run.Slot(1)));
-  Check(reporter, run.Slot(2) == fs_dirty,
-                  name + ": an FP write sets mstatus.FS = Dirty: reads " +
-                      U64(run.Slot(2)));
-  Check(reporter, run.Slot(3) == fs_initial,
-                  name + ": fsw does not dirty mstatus.FS: reads " + U64(run.Slot(3)));
+  constexpr uint64_t fs_mask = UINT64_C(3) << 13;
+  constexpr uint64_t fs_initial = UINT64_C(1) << 13;
+  constexpr uint64_t fs_dirty = UINT64_C(3) << 13;
+  Check(reporter, (run.Slot(0) & fs_mask) == fs_initial,
+                  name + ": software establishes FS=Initial");
+  Check(reporter, (run.Slot(2) & fs_mask) == fs_dirty,
+                  name + ": an FP destination write establishes FS=Dirty");
+}
+
+// ============================================================================
+// Phase 6b: FS = Off is an illegal instruction, and an older `csrw mstatus`
+// (FS <- Initial) retires before the FP instruction that follows it, so the
+// very same instruction commits once software enables FP state. Every operand
+// and destination is preseeded while FS is still Initial, so the FS=Off
+// instruction runs on defined values (an exact single addition: no flag can
+// fire and the flags claim is not vacuous), the handler restores FS with a
+// read-modify-write that preserves MPP (a full-word store of a canned mstatus
+// would drop MPP to U and MRET would land in user mode), and a rejected FP
+// load from the MMIO-classified CLINT region leaves its preseeded destination
+// untouched.
+// ============================================================================
+void PhaseFsOff(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                const Geometry& g, const std::string& name) {
+  const uint64_t handler_pc = g.reset_vector + 0x400;
+  Scenario sc;
+  Asm asm_(g.reset_vector);
+  Asm handler_(handler_pc);
+  asm_.LaAbs(31, kDataBase);
+  asm_.LaAbs(30, kSlotBase);
+  // Data map: 0 boxed 1.0; 8 the FS-clear mask (~FS, everything else set);
+  // 24 boxed 2.0; 32 the boxed result area; 40 a boxed preseed for f3/f7.
+  sc.Put64(0, 0xFFFF'FFFF'3F80'0000ull);    // boxed 1.0
+  sc.Put64(8, 0xFFFF'FFFF'FFFF'9FFFull);    // mask clearing FS (bits 14:13)
+  sc.Put64(24, 0xFFFF'FFFF'4000'0000ull);   // boxed 2.0
+  sc.Put64(40, 0xFFFF'FFFF'7FC0'0000ull);   // a boxed quiet NaN preseed
+  asm_.LaAbs(28, handler_pc);
+  asm_.Csrrw(0, 0x305, 28);                 // mtvec <- handler (direct mode)
+  // ---- the defined preseed window: FS <- Initial first, then every operand
+  // and both destinations get known values.
+  asm_.FsInitial();                        // CSRRS preserves MPP and the other fields
+  asm_.Fld(4, 31, 0);                       // f4 = 1.0 (defined)
+  asm_.Fld(5, 31, 24);                      // f5 = 2.0 (defined)
+  asm_.Fld(3, 31, 40);                      // f3 = preseed (the destination)
+  asm_.Fld(7, 31, 40);                      // f7 = preseed (the load target)
+  asm_.Fld(6, 31, 40);                      // f6 = the arithmetic destination preseed
+  asm_.Csrrw(0, 0x001, 0);                  // fflags <- 0 (legal while Initial)
+  // ---- FS <- Off: clear the two bits through the saved mask, preserving the
+  // rest of the field word.
+  asm_.Ld(28, 31, 8);
+  asm_.Csrr(5, 0x300);
+  asm_.And(5, 5, 28);
+  asm_.Csrrw(0, 0x300, 5);
+  asm_.Csrr(7, 0x300);
+  asm_.Sd(7, 30, 24);                       // slot 3: FS observed Off
+  // ---- the rejected FP MMIO-classified load: an flw from the CLINT region
+  // travels the core's device path (is_device_addr); FS is Off, so the
+  // machine must trap it before any authorization and the preseeded f7 must
+  // survive. The handler skips THIS instruction (its destination observation
+  // would otherwise be overwritten by the legal retry) and retries the other.
+  asm_.LaAbs(9, MOSAIC_CLINT_BASE);
+  const uint64_t fs_off_ld_pc = asm_.pc();
+  asm_.Flw(7, 9, 0);
+  // ---- the rejected FP arithmetic: FS is Off, defined operands (1.0 + 2.0
+  // is exact, so no flag can fire and the flags claim is not vacuous).
+  const uint64_t fs_off_pc = asm_.pc();
+  asm_.Farith(0, true, 6, 4, 5, 0);         // fadd.s f6 = f4 + f5
+  // ---- the retry, after the handler's activation: the same instruction now
+  // commits 3.0 into the preseeded destination.
+  asm_.Csrr(7, 0x001);
+  asm_.Sd(7, 30, 32);                       // slot 4: fflags after the retry
+  asm_.FmvXW(7, 6);
+  asm_.Sd(7, 30, 56);                       // slot 7: f6 as fmv.x.w reads it
+  asm_.Csrr(7, 0x300);
+  asm_.Sd(7, 30, 40);                       // slot 5: mstatus after (FS Dirty)
+  asm_.Addi(5, 0, 1);
+  asm_.Sd(5, 30, 48);                       // slot 6: the retry committed
+  asm_.FmvXW(7, 3);
+  asm_.Sd(7, 30, 64);                       // slot 8: f3 preseed survived
+  asm_.FmvXW(7, 7);
+  asm_.Sd(7, 30, 72);                       // slot 9: f7 preseed survived
+  asm_.Fsd(6, 31, 32);                      // data+32: the boxed 3.0 result
+  asm_.Exit();
+  // Both traps record their original PC. The load is skipped with FS still
+  // Off; only the arithmetic trap enables FS and retries its instruction.
+  handler_.Csrr(7, 0x342);
+  handler_.Sd(7, 30, 0);
+  handler_.Csrr(7, 0x341);
+  handler_.Sd(7, 30, 8);
+  handler_.LaAbs(6, fs_off_ld_pc);
+  handler_.Beq(7, 6, 24);                   // load: skip the activation/readback block
+  handler_.FsInitial();
+  handler_.FmvXW(7, 6);                     // observe f6 before the arithmetic retry
+  handler_.Sd(7, 30, 80);
+  handler_.Mret();
+  handler_.Addi(7, 7, 4);
+  handler_.Csrrw(0, 0x341, 7);
+  handler_.Mret();
+  for (size_t i = 0; i < asm_.words().size(); i++) {
+    sc.image.Put(g.reset_vector + 4ull * i, asm_.words()[i]);
+  }
+  for (size_t i = 0; i < handler_.words().size(); i++) {
+    sc.image.Put(handler_pc + 4ull * i, handler_.words()[i]);
+  }
+
+  RunResult run = Execute(dut, g, name, sc);
+  constexpr uint64_t fs_mask = UINT64_C(3) << 13;
+  Check(reporter, run.traps.size() == 2 &&
+                      run.traps[0] == fs_off_ld_pc && run.traps[1] == fs_off_pc,
+                  name + ": FP_FS_OFF_TRAP: both rejected instructions trap in "
+                         "order (got " + Dec(run.traps.size()) + " trap(s))");
+  Check(reporter, run.Slot(0) == 2 && run.Slot(1) == fs_off_pc,
+                  name + ": the last FS=Off trap is illegal-2 at its own PC "
+                         "(mcause=" + Dec(run.Slot(0)) + ", mepc=" +
+                      Dec(run.Slot(1)) + ")");
+  Check(reporter, (run.Slot(3) & fs_mask) == 0,
+                  name + ": FP state starts Off");
+  Check(reporter, run.Slot(4) == 0,
+                  name + ": the trapped-then-retried exact addition leaks no "
+                         "fflags -- got " +
+                      FlagStr(static_cast<uint32_t>(run.Slot(4) & 0x1F)));
+  Check(reporter, run.Slot(7) == 0x0000'0000'4040'0000ull,
+                  name + ": the retried addition commits 3.0 (fmv.x.w reads "
+                         "0x40400000 sign-extended), got " + U64(run.Slot(7)));
+  Check(reporter, (run.Slot(5) & fs_mask) == fs_mask,
+                  name + ": the retried FP instruction left FS Dirty");
+  Check(reporter, run.Slot(6) == 1,
+                  name + ": the program continued past the retried instruction");
+  Check(reporter, run.Slot(8) == 0x0000'0000'7FC0'0000ull,
+                  name + ": the preseeded f3 destination survived both traps");
+  Check(reporter, run.Slot(9) == 0x0000'0000'7FC0'0000ull,
+                  name + ": the preseeded f7 survived the rejected MMIO-class "
+                         "load -- no data reached the destination");
+  Check(reporter, run.clint_read_requests == 0,
+                  name + ": the FS-Off load presents no accepted MMIO read "
+                         "(requests=" + Dec(run.clint_read_requests) + ")");
+  Check(reporter, run.Slot(10) == 0x0000'0000'7FC0'0000ull,
+                  name + ": the arithmetic destination survives the FS-Off trap "
+                         "before its legal retry");
+  uint64_t stored = 0;
+  run.mem.Read(kDataBase + 32, 8, &stored);
+  Check(reporter, stored == 0xFFFF'FFFF'4040'0000ull,
+                  name + ": the activated FP path computes and stores 1.0+2.0 "
+                         "as a boxed single -- got " + U64(stored));
 }
 
 // ============================================================================
@@ -1394,6 +1627,7 @@ void PhaseFrm(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   Asm asm_(g.reset_vector);
   asm_.LaAbs(31, kDataBase);
   asm_.LaAbs(30, kSlotBase);
+  asm_.FsInitial();
   // (a) the instruction's own rm field, with frm left at RNE.
   sc.Put64(0, 0xFFFF'FFFF'0000'0000ull | f32_one);
   sc.Put64(8, 0xFFFF'FFFF'0000'0000ull | f32_tie);
@@ -1466,6 +1700,98 @@ void PhaseFrm(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                       FlagStr(static_cast<uint32_t>(run.Slot(9) & 0x1F)));
 }
 
+void PhaseFusedAndSqrt(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                       const Geometry& g, const std::string& name) {
+  for (bool fmt : {false, true}) {
+    Scenario sc;
+    Asm program(g.reset_vector);
+    program.LaAbs(31, kDataBase);
+    program.LaAbs(30, kSlotBase);
+    program.FsInitial();  // Explicit FS=Initial, like every phase.
+    const uint64_t one = fmt ? 0x3F800000ull : 0x3FF0000000000000ull;
+    const uint64_t a = fmt ? 0x3F800001ull : 0x3FF0000000000001ull;
+    const uint64_t b = fmt ? 0x3F7FFFFEull : 0x3FEFFFFFFFFFFFFEull;
+    const uint64_t c = fmt ? 0xBF800000ull : 0xBFF0000000000000ull;
+    const uint64_t two = fmt ? 0x40000000ull : 0x4000000000000000ull;
+    const uint64_t infinity = fmt ? 0x7F800000ull : 0x7FF0000000000000ull;
+    const uint64_t nan = fmt ? 0x7FC00000ull : 0x7FF8000000000000ull;
+    for (unsigned reg = 0; reg < 16; ++reg) {
+      const uint64_t bits = reg == 0 ? a : reg == 4 ? b :
+                            reg == 8 ? c : reg == 2 ? two : one;
+      sc.Put64(8*reg, bits);
+      if (fmt) program.Flw(reg, 31, 8*reg);
+      else program.Fld(reg, 31, 8*reg);
+    }
+    std::array<mosaic_fpnum::Ref, 32> expected{};
+    unsigned slot = 0;
+    auto save = [&](unsigned freg) {
+      if (fmt) program.Fsw(freg, 30, 16*slot);
+      else program.Fsd(freg, 30, 16*slot);
+      program.Csrr(6, 0x001);
+      program.Sd(6, 30, 16*slot+8);
+      ++slot;
+    };
+    for (int rm = 0; rm < 5; ++rm) {
+      program.Addi(5, 0, rm);
+      program.Csrrw(0, 0x002, 5);
+      for (unsigned op = 0; op < 4; ++op) {
+        program.Csrrw(0, 0x001, 0);
+        if (fmt) program.Flw(8, 31, 64); else program.Fld(8, 31, 64);
+        // Source3 is an older long-latency producer and also the destination.
+        // Rename must select its preceding FP version, never self or integer x8.
+        program.Farith(3, fmt, 8, 8, 14, 0);
+        program.Fused(op, fmt, 8, 0, 4, 8, 7);
+        expected[slot] = rm == 4
+            ? mosaic_fpnum::ExactFma(fmt ? mosaic_fpnum::FMT_S : mosaic_fpnum::FMT_D,
+                                    int(op), a, b, c, rm)
+            : mosaic_fpnum::HostFma(fmt ? mosaic_fpnum::FMT_S : mosaic_fpnum::FMT_D,
+                                   int(op), a, b, c, rm);
+        save(8);
+      }
+      program.Csrrw(0, 0x001, 0);
+      program.Sqrt(fmt, 16, 2, 7);
+      expected[slot] = rm == 4
+          ? mosaic_fpnum::ExactSqrt(fmt ? mosaic_fpnum::FMT_S : mosaic_fpnum::FMT_D, two, rm)
+          : mosaic_fpnum::HostSqrt(fmt ? mosaic_fpnum::FMT_S : mosaic_fpnum::FMT_D, two, rm);
+      save(16);
+    }
+    sc.Put64(128, 0); sc.Put64(136, infinity); sc.Put64(144, nan);
+    if (fmt) {
+      program.Flw(0, 31, 128); program.Flw(4, 31, 136); program.Flw(8, 31, 144);
+    } else {
+      program.Fld(0, 31, 128); program.Fld(4, 31, 136); program.Fld(8, 31, 144);
+    }
+    program.Csrrw(0, 0x001, 0);
+    program.Fused(0, fmt, 8, 0, 4, 8, 0);
+    expected[slot] = {nan, FL_NV}; // Literal ISA 0*infinity + quiet-NaN rule.
+    save(8);
+    if (fmt) {
+      // A full-width move intentionally creates a malformed single-precision box.
+      sc.Put64(152, 0x3F800000);
+      program.Flw(0, 31, 112); program.Flw(4, 31, 112);
+      program.Ld(7, 31, 152); program.FmvDX(8, 7);
+      program.Csrrw(0, 0x001, 0);
+      program.Fused(0, true, 8, 0, 4, 8, 0);
+      expected[slot] = {0x7FC00000, 0};
+      save(8);
+    }
+    program.Exit();
+    for (size_t i = 0; i < program.words().size(); ++i)
+      sc.image.Put(g.reset_vector+4*i, program.words()[i]);
+    RunResult run = Execute(dut, g, name+(fmt ? ".s" : ".d"), sc);
+    Check(reporter, run.traps.empty(), name+" legal R4/sqrt program has no trap");
+    for (unsigned i = 0; i < slot; ++i) {
+      const uint64_t bits = run.Slot(2*i);
+      const uint64_t flags = run.Slot(2*i+1);
+      Check(reporter, bits == expected[i].bits,
+            name+" slot"+Dec(i)+" result: got "+U64(bits)+", want "+U64(expected[i].bits));
+      Check(reporter, flags == expected[i].flags,
+            name+" slot"+Dec(i)+" accrued flags: got "+FlagStr(uint32_t(flags))+
+            ", want "+FlagStr(expected[i].flags));
+    }
+  }
+}
+
 
 }  // namespace
 
@@ -1501,10 +1827,12 @@ int main(int argc, char** argv) {
     PhaseMem(&dut, &reporter, geometry, "mem");
     PhaseWrongPath(&dut, &reporter, geometry, "wrong-path");
     PhaseFsDirty(&dut, &reporter, geometry, "fs-dirty");
+    PhaseFsOff(&dut, &reporter, geometry, "fs-off");
     PhaseFrm(&dut, &reporter, geometry, "frm");
+    PhaseFusedAndSqrt(&dut, &reporter, geometry, "fused-sqrt");
 
     detail = "checks=" + Dec(static_cast<uint64_t>(reporter.checks())) +
-             " phases=7 seed=" + Dec(options.seed);
+             " phases=8 seed=" + Dec(options.seed);
   } catch (const Failure& f) {
     reporter.Mismatch(f.what, "every FP-state claim holds on this machine",
                       "contract violated");

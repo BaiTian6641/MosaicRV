@@ -1,0 +1,23 @@
+{
+  "case": "rename.same_cycle_chain",
+  "clean_rebuild_attempt": 1,
+  "result": {
+    "schema_version": 1,
+    "case": "rename.same_cycle_chain",
+    "verdict": "FAIL",
+    "detail": "contract violated: twowide-raw: cycle 5692: rs3_is_x0: expected 0, got 1 [alloc=1:x5 alloc2=1:x6 rs=x9,x20 | x5,x9 wb=0(0,0) free=0(0,0) commit=0:x0(0,0) commit2=0:x0(0,0) ckpt=0 squash=0 flush=0]",
+    "seed": 1,
+    "max_cycles": 200000,
+    "checks": 9,
+    "failures": 1,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-04T18:19:11Z",
+    "first_mismatch": "twowide-raw: cycle 5692: rs3_is_x0: expected 0, got 1 [alloc=1:x5 alloc2=1:x6 rs=x9,x20 | x5,x9 wb=0(0,0) free=0(0,0) commit=0:x0(0,0) commit2=0:x0(0,0) ckpt=0 squash=0 flush=0]: expected contract holds, got contract violated",
+    "failed_checks": [
+      "no contract violation in any phase"
+    ]
+  },
+  "cause": "Direct comparator still used the old two-source lane offsets after the driver and wrapper migrated to three."
+}

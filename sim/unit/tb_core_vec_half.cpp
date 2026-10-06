@@ -25,8 +25,9 @@
 //     canonical NaN.
 //   * the SEW=16 arithmetic that the engine does not implement (vfadd.h, and
 //     the widening/narrowing forms other than the two .f.f conversions) is
-//     refused as an illegal instruction, as is vfncvt.rod.f.f.w (0x15) -- which
-//     the decode refuses before the engine is reached.
+//     refused as an illegal instruction -- and so is vfncvt.rod.f.f.w (0x15),
+//     which the decode binds to the unit's table but whose Zvfhmin legality is
+//     SEW=32 only, so the engine refuses it at this width.
 //
 // The programs are hand-encoded RV64I + V (the corpus audit forbids V in
 // tests/programs) and driven through the core's instruction and data ports.
@@ -490,8 +491,8 @@ class Harness {
       dut_->dmem_rsp_rdata_i = 0;
       dut_->dmem_rsp_fault_i = 0;
     }
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; ++c)
+      dut_->arb_req_valid_i[c] = 0;
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->lane_quota_req_i = resize_req_ ? 1 : 0;
@@ -977,9 +978,9 @@ struct Prog {
     main_at = a.Here();
     a.LaAbs(5, a.AddrOf(handler_at));
     a.Csrrw(0, kCsrMtvec, 5);
-    a.Csrr(5, kCsrMstatus);
-    a.Ori(5, 5, 0x2200);            // VS = Initial, FS = Initial
-    a.Csrrw(0, kCsrMstatus, 5);
+    a.Lui(5, 2);
+    a.Ori(5, 5, 0x200);            // legal construction of FS/VS enable bits
+    a.Csrrs(0, kCsrMstatus, 5);     // preserve MPP and unrelated status fields
   }
 
   void ReadArch() {
@@ -1102,7 +1103,10 @@ RunResult RunRefusal(Vmosaic_core_tb* dut, mosaic::Reporter* rep,
   } else if (kind == 1) {
     p.a.VconvVv(2, 0, 0x08u, false);  // vfwcvt.xu.f.v at SEW=16
   } else {
-    p.a.VconvVv(2, 0, 0x15u, false);  // vfncvt.rod.f.f.w -- refused by decode
+    // 0x15 (round to odd) decodes since the full-family integration, but the
+    // unit's own Zvfhmin legality exists for SEW = 32 only, so at SEW = 16 it
+    // is refused by the engine -- an illegal instruction, never an execution.
+    p.a.VconvVv(2, 0, 0x15u, false);  // vfncvt.rod.f.f.w at SEW=16
   }
   p.a.LaAbs(6, kSlotBase);
   p.a.Addi(5, 0, 0xAA);
@@ -1123,6 +1127,12 @@ RunResult RunRefusal(Vmosaic_core_tb* dut, mosaic::Reporter* rep,
   Check(rep, r.Slot(8) == 0xAA,
         name + ": execution continued past the refused instruction, marker=" +
             Dec(r.Slot(8)));
+  if (kind == 2) {
+    Check(rep, r.vec_trap == 1,
+          name + ": the engine refused the round-to-odd narrowing at SEW=16 "
+                 "itself (the decode binds it; the unit's Zvfhmin legality "
+                 "refuses it), got " + Dec(r.vec_trap));
+  }
   return r;
 }
 
@@ -1321,38 +1331,18 @@ void PhaseActiveSnan(Vmosaic_core_tb* dut, mosaic::Reporter* rep,
   }
 }
 
-// 0x15 (vfncvt.rod.f.f.w) stays out of the conversion mapping, so the decoder
-// refuses it. The front end's rule for an encoding it does not decode is a stop
-// at the instruction rather than a trap (the same rule CASE=rvv.zvbb_core
-// records for a reserved widening encoding), so the refusal is observed as that
-// stop -- the direct statement that 0x15 was not executed as a conversion.
-void PhaseRodRefused(Vmosaic_core_tb* dut, mosaic::Reporter* rep,
-                     const Geometry& g) {
-  Prog p(g);
-  p.Begin();
-  p.a.Vsetvli(7, 0, VtypeE16(kLmulM1));
-  p.a.VconvVv(2, 0, 0x15u, false);
-  p.a.LaAbs(6, kSlotBase);
-  p.a.Addi(5, 0, 0xAA);
-  p.a.Sd(5, 6, 64);
-  p.a.Exit();
-  p.Place(g);
-  bool stopped = false;
-  try {
-    Execute(dut, rep, g, "refuse-rod", p.sc);
-  } catch (const Failure&) {
-    stopped = true;
-  }
-  Check(rep, stopped,
-        "refuse-rod: vfncvt.rod.f.f.w (0x15) is refused -- an undecoded vector "
-        "instruction stops the front end; a legalised 0x15 would execute");
-}
-
+// 0x15 (vfncvt.rod.f.f.w) binds to the conversion mapping since the
+// full-family integration, so the old "the decoder refuses it" stop is gone:
+// at this case's SEW = 16 the *unit's* Zvfhmin legality refuses it, which the
+// RunRefusal kind-2 cell now observes as exactly one illegal trap from the
+// engine (with the vector engine's own trap counter up). The round-to-odd
+// form's positive direction is SEW = 32 and lives in CASE=rvv.fp_core's
+// fp-wide-fma phase.
 void PhaseRefusals(Vmosaic_core_tb* dut, mosaic::Reporter* rep,
                    const Geometry& g) {
   RunRefusal(dut, rep, g, "refuse-vfadd", 0);
   RunRefusal(dut, rep, g, "refuse-wide-xu", 1);
-  PhaseRodRefused(dut, rep, g);
+  RunRefusal(dut, rep, g, "refuse-rod-sew16", 2);
 }
 
 }  // namespace

@@ -24,6 +24,7 @@ import json
 import os
 import subprocess
 import sys
+from mosaic import build_identity
 
 REF_ROOT = os.path.expanduser("~/mosaic-ref")
 ACT4_ROOT = os.path.join(REF_ROOT, "riscv-arch-test")
@@ -176,17 +177,17 @@ TOOLS = [
      "used_for": ["V-002", "V-043"]},
 ]
 
-# These are MosaicRV-specific gates, not missing upstream installations.
-ABSENT = [
+# Repository implementation presence is not upstream provenance or acceptance.
+IMPLEMENTATIONS = [
     {"name": "MosaicRV-NEMU-Difftest-adapter",
      "role": "DUT architectural-state/reference ABI", "gate": "V-004",
-     "unblocked_by": ("Implement the MosaicRV state serialization and Difftest ABI; validate round-trip, "
-                      "reference stepping, missing-symbol and wrong-layout negative controls. The pinned "
-                      "upstream NEMU library only establishes the XiangShan sample path.")},
+     "files": ["tools/check_nemu_abi.py", "tools/nemu_ref_replay.py",
+               "tools/run_nemu_difftest.py", "sim/unit/tb_core_nemu.cpp"],
+     "scope": "Bounded scalar GPR/PC/RAM and vector-store beat adapter; full ISA/reference acceptance is not inferred."},
     {"name": "MosaicRV-ACT4-DUT-runner",
      "role": "ACT4 DUT profile and ELF execution", "gate": "V-043",
-     "unblocked_by": ("Add the MosaicRV UDB/Sail/linker/rvmodel_macros.h profile and execute every applicable "
-                      "generated ELF on the DUT. The existing 51/51 Sail-max replay is calibration, not DUT PASS.")},
+     "files": ["tools/run_act_dut.py", "sim/unit/tb_core_act.cpp"],
+     "scope": "Actual DUT ELF runner exists; current per-profile ACT qualification must be checked separately."},
 ]
 
 
@@ -282,12 +283,31 @@ def probe_tool(entry):
             "version": version, "command": entry["cmd"], "expected_output": expected}
 
 
+def probe_implementation(entry):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    hashes = {}
+    missing = []
+    for relative in entry["files"]:
+        path = os.path.join(root, relative)
+        if os.path.isfile(path):
+            hashes[relative] = build_identity.sha256_file(path)
+        else:
+            missing.append(relative)
+    return {
+        **entry,
+        "status": "ABSENT" if missing else "FILES_PRESENT",
+        "source_sha256": hashes,
+        "missing_files": missing,
+        "acceptance": "NOT_INFERRED",
+    }
+
+
 def build_report():
     return {
         "schema_version": 1,
         "sources": [probe_source(entry) for entry in SOURCES],
         "tools": [probe_tool(entry) for entry in TOOLS],
-        "absent": ABSENT,
+        "implementations": [probe_implementation(entry) for entry in IMPLEMENTATIONS],
         "policy": ("Source revision, cleanliness and selected recursive gitlinks are probed live; "
                    "tools report versions or exact pinned image/artifact identities. BLOCKED inputs "
                    "remain explicit and do not imply MosaicRV DUT acceptance."),
@@ -302,9 +322,14 @@ def main() -> int:
     args = parser.parse_args()
 
     report = build_report()
+    present = {e["name"] for e in report["sources"] + report["tools"]
+               if e["status"] == "PRESENT"}
+    missing = [name for name in args.require if name not in present]
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
-        return 0
+        if missing:
+            print("FAIL required input(s) not present: %s" % ", ".join(missing), file=sys.stderr)
+        return 1 if missing else 0
 
     print("source checkouts")
     for entry in report["sources"]:
@@ -325,14 +350,11 @@ def main() -> int:
         else:
             print("  BLOCKED %-20s %s" % (entry["name"], entry["reason"]))
 
-    print("MosaicRV-specific gates still blocked")
-    for entry in report["absent"]:
-        print("  BLOCKED %-32s gate=%-6s %s"
-              % (entry["name"], entry["gate"], entry["unblocked_by"][:74]))
+    print("MosaicRV-specific implementation files (not acceptance)")
+    for entry in report["implementations"]:
+        print("  %-13s %-32s gate=%-6s %s"
+              % (entry["status"], entry["name"], entry["gate"], entry["scope"][:74]))
 
-    present = {e["name"] for e in report["sources"] + report["tools"]
-               if e["status"] == "PRESENT"}
-    missing = [name for name in args.require if name not in present]
     if missing:
         print("FAIL required input(s) not present: %s" % ", ".join(missing), file=sys.stderr)
         return 1

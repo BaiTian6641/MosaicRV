@@ -1,0 +1,44 @@
+{
+  "covers": [
+    "MUL",
+    "ADD",
+    "ADDI",
+    "LD/SD",
+    "branches"
+  ],
+  "inputs": [
+    {
+      "a": "0x0f1e2d3c4b5a6978",
+      "b": "0x96785a4c3b2d1f0e",
+      "c": "0x0000000000001000",
+      "expect": {
+        "shape": 0
+      },
+      "index": 0,
+      "kind": "normal"
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001001",
+      "expect": {
+        "shape": 1
+      },
+      "index": 1,
+      "kind": "boundary"
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001002",
+      "expect": {
+        "shape": 2
+      },
+      "index": 2,
+      "kind": "adversarial"
+    }
+  ],
+  "oracle": "w07_matmul",
+  "program": "w07_matmul",
+  "title": "4x4 integer matrix multiply mod 2^64; work = non-zero-B multiply-accumulates"
+}

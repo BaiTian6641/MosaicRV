@@ -1,0 +1,82 @@
+{
+ "method": "Canonical producer schema normalization of preserved parent observations; no DUT rerun or expectation change",
+ "checks": [
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_FLEQ_SIGNALLING",
+   "defects": [
+    "negative: control MOSAIC_FPU_MUTANT_FLEQ_SIGNALLING design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_FMINM_NAN",
+   "defects": [
+    "negative: control MOSAIC_FPU_MUTANT_FMINM_NAN design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_MINM_ZERO_SIGN",
+   "defects": [
+    "negative: control MOSAIC_FPU_MUTANT_MINM_ZERO_SIGN design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_FLI_WRONG",
+   "defects": [
+    "negative: control MOSAIC_FPU_MUTANT_FLI_WRONG design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_CVTMOD_SATURATE",
+   "defects": [
+    "negative: control MOSAIC_FPU_MUTANT_CVTMOD_SATURATE design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_ROUND_NX",
+   "defects": [
+    "negative: control MOSAIC_FPU_MUTANT_ROUND_NX design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
+   "defects": [
+    "negative: control MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  },
+  {
+   "case": "core.zfhmin_program",
+   "control": "MOSAIC_FPU_MUTANT_FMV_X_H_NOEXT",
+   "defects": [
+    "negative: control MOSAIC_FPU_MUTANT_FMV_X_H_NOEXT design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  },
+  {
+   "case": "core.zfhmin_program",
+   "control": "MOSAIC_FPU_MUTANT_CVT_H_ALWAYS_RNE",
+   "defects": [
+    "negative: control MOSAIC_FPU_MUTANT_CVT_H_ALWAYS_RNE design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  },
+  {
+   "case": "core.zfhmin_program",
+   "control": "MOSAIC_CORE_MUTANT_FP_HALF_NOBOX",
+   "defects": [
+    "negative: control MOSAIC_CORE_MUTANT_FP_HALF_NOBOX design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  },
+  {
+   "case": "core.zfhmin_program",
+   "control": "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
+   "defects": [
+    "negative: control MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL design_build_id b368af2e2a56b0e4653d95771d62f07325b0e1c558d66bcc7e3e75574de36676 is not the recomputed baseline design identity 697e9982d5c72c173f85035c8703d1eb8f22ae458f9696c79fcbeddfabfbbbf4 for profile p2 (inputs changed since the control ran)"
+   ]
+  }
+ ]
+}

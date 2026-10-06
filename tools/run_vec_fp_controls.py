@@ -70,6 +70,58 @@ MUTANTS = [
         "nearest-even, so a tie is rounded the wrong way",
         "round frm3",
     ),
+    (
+        "MOSAIC_VEC_FP_MUTANT_FMA_THIRD_SRC",
+        "rtl/core/mosaic_vec_fp.sv",
+        "the fused third source's role is swapped -- accumulate forms take "
+        "vs2 as the addend and madd forms take the old destination -- so "
+        "every family-11 element fuses the wrong addend",
+        "fma op0.vv",
+    ),
+    (
+        "MOSAIC_VEC_FP_MUTANT_FMA_SIGN_PERM",
+        "rtl/core/mosaic_vec_fp.sv",
+        "the two accumulate-subtract forms exchange their sign permutations "
+        "-- vfmsac is answered as vfnmsub and vfnmsac as vfmsac",
+        "fma op2.vv",
+    ),
+    (
+        "MOSAIC_VEC_FP_MUTANT_MERGE_MASK_INV",
+        "rtl/core/mosaic_vec_fp.sv",
+        "vfmerge selects the inverted mask bit, copying the scalar where v0 "
+        "says vs2 and vice versa",
+        "misc op1.vf",
+    ),
+    (
+        "MOSAIC_VEC_FP_MUTANT_MOVE_BOX_DROP",
+        "rtl/core/mosaic_vec_fp.sv",
+        "vfmv.f.s publishes the element without the destination scalar's NaN "
+        "box, so the scalar destination receives a value the register-file "
+        "rule itself would read back as the canonical NaN",
+        "misc vfmv.f.s: acc",
+    ),
+    (
+        "MOSAIC_VEC_FP_MUTANT_REC7_RSQRT_SWAP",
+        "rtl/core/mosaic_vec_fp.sv",
+        "vfrec7.v is answered with vfrsqrt7's datapath, so every "
+        "reciprocal-estimate element carries the wrong estimate table",
+        "misc op5",
+    ),
+    (
+        "MOSAIC_VEC_FP_MUTANT_WIDE_SUB_SWAP",
+        "rtl/core/mosaic_vec_fp.sv",
+        "the widening subtract's operands are inverted -- vfwsub and "
+        "vfwsub.w answer vs1-vs2 instead of vs2-vs1 -- so every "
+        "negative-exactness element flips sign",
+        "widearith op1",
+    ),
+    (
+        "MOSAIC_VEC_FP_MUTANT_ROD_RTZ",
+        "rtl/core/mosaic_vec_fp.sv",
+        "vfncvt.rod.f.f.w answers plain round-toward-zero, dropping the odd "
+        "bit that distinguishes round-to-odd from every rounding mode",
+        "fpelem narrow op7",
+    ),
 ]
 
 

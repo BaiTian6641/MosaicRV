@@ -7,7 +7,7 @@
 // dual-cluster path actually occurs* -- not that it could. Five trace
 // conditions must each be observed at least once, with a location:
 //
-//   1. two clusters were alive simultaneously;
+//   1. every built cluster was alive simultaneously;
 //   2. a remote route occurred;
 //   3. a writeback collision occurred;
 //   4. an out-of-order completion occurred;
@@ -50,7 +50,9 @@
 //
 // The check can fail: a mutant that disables the steering (`MOSAIC_FAB_MUTANT_NO_DELTA`)
 // leaves every position on its fixed cluster, and a mutant that pins every
-// macro to cluster 0 (`MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER`) empties cluster 1
+// macro to cluster 0 (`MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER`) starves every
+// cluster past cluster 0 -- on the shipping two-cluster build that empties
+// cluster 1, which is when the all-clusters-alive gate fails
 // -- both are registered as this case's negative controls.
 // ============================================================================
 
@@ -212,6 +214,7 @@ class Imem {
 // ============================================================================
 struct Geometry {
   uint32_t xlen = 0;
+  uint32_t clusters = 0;
   uint32_t retire_width = 0;
   uint32_t rob_entries = 0;
   uint32_t rob_index_w = 0;
@@ -225,6 +228,7 @@ struct Geometry {
 Geometry ReadGeometry(Vmosaic_core_tb* dut) {
   Geometry g;
   g.xlen = dut->o_geom_xlen_o;
+  g.clusters = dut->o_geom_clusters_o;
   g.retire_width = dut->o_geom_retire_width_o;
   g.rob_entries = dut->o_geom_rob_entries_o;
   g.rob_index_w = dut->o_geom_rob_index_w_o;
@@ -409,8 +413,8 @@ struct Observation {
 };
 
 struct TraceConditions {
-  Observation both_clusters_alive;   // both clusters hold un-retired in-flight work
-  Observation both_clusters_iq;      // both issue queues hold live uops at once
+  Observation all_clusters_alive;    // every built cluster holds un-retired in-flight work
+  Observation all_clusters_iq;       // every built issue queue holds live uops at once
   Observation remote_route;
   Observation wb_collision;
   Observation ooo_completion;
@@ -432,8 +436,6 @@ struct RunRecord {
   uint64_t retires_port = 0;
   uint64_t redirects = 0;
   uint64_t traps = 0;
-  uint64_t unsupported = 0;
-  uint64_t illegal = 0;
   uint64_t rob_occupied_end = 0;
   uint64_t desc_live_end = 0;
   uint64_t invariant_violations = 0;
@@ -441,8 +443,12 @@ struct RunRecord {
   bool signature_readable = false;
   uint64_t signature[4] = {0, 0, 0, 0};
 
-  uint32_t c0_alu = 0, c1_alu = 0, c0_br = 0, c1_br = 0, muldiv = 0;
-  uint32_t unit_issues[4] = {0, 0, 0, 0};
+  // One entry per built cluster, read from the per-cluster arrays.
+  std::vector<uint32_t> cluster_alu, cluster_br;
+  uint32_t muldiv = 0;
+  // One entry per routable target: words 0..clusters-1 the built clusters,
+  // then the shared MUL/DIV+FP route and the LSU.
+  std::vector<uint32_t> unit_issues;
   uint32_t wb_collision_ctr = 0;
 
   // Cache counters -- required to be zero for the frozen p0 no-cache build.
@@ -496,8 +502,7 @@ class Runner {
     fab_dyn_ = fab_dyn;
     cluster_by_index_.assign(static_cast<size_t>(g_.rob_entries), -1);
     grant_cycle_.assign(static_cast<size_t>(g_.rob_entries), 0);
-    inflight_[0] = 0;
-    inflight_[1] = 0;
+    inflight_.assign(g_.clusters, 0);
     trace_ = TraceConditions{};
     tap_ = tap;
 
@@ -507,16 +512,12 @@ class Runner {
     dut_->eval();
     for (int i = 0; i < kResetCycles; i++) Cycle(true, &imem, &dmem);
 
-    enum class RunStatus { kPass, kStopped, kStalled, kTimeout };
+    enum class RunStatus { kPass, kStalled, kTimeout };
     RunStatus status = RunStatus::kTimeout;
     while (true) {
       Cycle(false, &imem, &dmem);
       if (dut_mem_.finished()) {
         status = RunStatus::kPass;
-        break;
-      }
-      if (dut_->o_stopped_o != 0) {
-        status = RunStatus::kStopped;
         break;
       }
       if (cycles_ >= max_cycles) break;
@@ -533,8 +534,6 @@ class Runner {
     record.retires_port = dut_->o_commit_o;
     record.redirects = dut_->o_redirect_o;
     record.traps = dut_->o_csr_trap_o;
-    record.unsupported = dut_->o_unsupported_o;
-    record.illegal = dut_->o_illegal_o;
     record.rob_occupied_end = dut_->o_rob_occupied_o;
     record.desc_live_end = dut_->o_desc_live_o;
     record.invariant_violations = violations_;
@@ -547,12 +546,17 @@ class Runner {
     record.pmu_dcache_miss = dut_->o_pmu_dcache_miss_ctr_o;
     record.pmu_dcache_refill = dut_->o_pmu_dcache_refill_ctr_o;
     record.pmu_dcache_wb = dut_->o_pmu_dcache_wb_ctr_o;
-    record.c0_alu = dut_->o_c0_alu_o;
-    record.c1_alu = dut_->o_c1_alu_o;
-    record.c0_br = dut_->o_c0_br_o;
-    record.c1_br = dut_->o_c1_br_o;
+    record.cluster_alu.assign(g_.clusters, 0);
+    record.cluster_br.assign(g_.clusters, 0);
+    for (uint32_t c = 0; c < g_.clusters; c++) {
+      record.cluster_alu[c] = dut_->o_c_alu_o[c];
+      record.cluster_br[c] = dut_->o_c_br_o[c];
+    }
     record.muldiv = dut_->o_muldiv_o;
-    for (uint32_t u = 0; u < 4; ++u) record.unit_issues[u] = WideWord(dut_->o_fab_unit_issues_o, u);
+    record.unit_issues.assign(g_.clusters + 2, 0);
+    for (uint32_t u = 0; u < g_.clusters + 2; ++u) {
+      record.unit_issues[u] = WideWord(dut_->o_fab_unit_issues_o, u);
+    }
 
     for (const RetireRec& r : retires_) record.cluster_by_pos.push_back(r.cluster);
 
@@ -566,11 +570,7 @@ class Runner {
 
     if (!record.finished) {
       std::string why = "the run did not reach the program's exit protocol";
-      if (status == RunStatus::kStopped) {
-        why = "the machine stopped on an instruction it refuses (unsupported=" +
-              Dec(record.unsupported) + ", illegal=" + Dec(record.illegal) +
-              ", pc=" + U64(dut_->o_dbg_deliver_pc_o) + ")";
-      } else if (status == RunStatus::kStalled) {
+      if (status == RunStatus::kStalled) {
         why = "no commit and no allocation for " + Dec(kStallCycles) + " cycles";
       } else {
         why = "the cycle bound was reached";
@@ -595,24 +595,44 @@ class Runner {
     const uint32_t valid = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
 
     // ------------------------------------------------------- trace condition 1
-    // Both clusters held live work at the same instant. Two observations, both
-    // reported: the strong one is that each cluster has at least one granted,
-    // un-retired uop in flight (the "alive" the card means); the secondary one
-    // is the two issue queues' own occupancy counts being non-zero in one cycle.
-    if (!trace_.both_clusters_alive.seen && inflight_[0] > 0 && inflight_[1] > 0) {
-      trace_.both_clusters_alive.seen = true;
-      trace_.both_clusters_alive.cycle = cycles_;
-      trace_.both_clusters_alive.event = retires_.size();
-      trace_.both_clusters_alive.detail = "in flight c0=" + Dec(inflight_[0]) +
-                                          " c1=" + Dec(inflight_[1]);
+    // Every built cluster held live work at the same instant. Two observations,
+    // both reported: the strong one is that each cluster has at least one
+    // granted, un-retired uop in flight (the "alive" the card means); the
+    // secondary one is the built issue queues' own occupancy counts being
+    // non-zero in one cycle.
+    if (!trace_.all_clusters_alive.seen) {
+      bool all_alive = g_.clusters > 0;
+      for (uint32_t c = 0; c < g_.clusters; c++) {
+        if (inflight_[c] <= 0) all_alive = false;
+      }
+      if (all_alive) {
+        std::string in_flight;
+        for (uint32_t c = 0; c < g_.clusters; c++) {
+          if (!in_flight.empty()) in_flight += " ";
+          in_flight += Dec(inflight_[c]);
+        }
+        trace_.all_clusters_alive.seen = true;
+        trace_.all_clusters_alive.cycle = cycles_;
+        trace_.all_clusters_alive.event = retires_.size();
+        trace_.all_clusters_alive.detail = "in flight [" + in_flight + "]";
+      }
     }
-    if (!trace_.both_clusters_iq.seen && dut_->o_c0_count_o > 0 &&
-        dut_->o_c1_count_o > 0) {
-      trace_.both_clusters_iq.seen = true;
-      trace_.both_clusters_iq.cycle = cycles_;
-      trace_.both_clusters_iq.event = retires_.size();
-      trace_.both_clusters_iq.detail =
-          "c0_occ=" + Dec(dut_->o_c0_count_o) + " c1_occ=" + Dec(dut_->o_c1_count_o);
+    if (!trace_.all_clusters_iq.seen) {
+      bool all_live = g_.clusters > 0;
+      for (uint32_t c = 0; c < g_.clusters; c++) {
+        if (dut_->o_c_count_o[c] == 0) all_live = false;
+      }
+      if (all_live) {
+        std::string occ;
+        for (uint32_t c = 0; c < g_.clusters; c++) {
+          if (!occ.empty()) occ += " ";
+          occ += Dec(dut_->o_c_count_o[c]);
+        }
+        trace_.all_clusters_iq.seen = true;
+        trace_.all_clusters_iq.cycle = cycles_;
+        trace_.all_clusters_iq.event = retires_.size();
+        trace_.all_clusters_iq.detail = "iq_occ=[" + occ + "]";
+      }
     }
 
     // ------------------------------------------------------- trace condition 3
@@ -643,21 +663,14 @@ class Runner {
     // The cluster each uop is granted to, keyed by rob index. The ROB frees an
     // index only when its previous occupant retires, so an index-keyed map
     // cleared at retire is unambiguous.
-    if (dut_->o_c0_grant_valid_o != 0) {
-      const uint64_t index = GrantIndex(dut_->o_c0_grant_uop_o);
+    for (uint32_t c = 0; c < g_.clusters; c++) {
+      if (dut_->o_c_grant_valid_o[c] == 0) continue;
+      const uint64_t index = GrantIndex(dut_->o_c_grant_uop_o[c]);
       if (index < g_.rob_entries) {
-        cluster_by_index_[index] = 0;
+        cluster_by_index_[index] = static_cast<int>(c);
         grant_cycle_[index] = cycles_;
       }
-      inflight_[0]++;
-    }
-    if (dut_->o_c1_grant_valid_o != 0) {
-      const uint64_t index = GrantIndex(dut_->o_c1_grant_uop_o);
-      if (index < g_.rob_entries) {
-        cluster_by_index_[index] = 1;
-        grant_cycle_[index] = cycles_;
-      }
-      inflight_[1]++;
+      inflight_[c]++;
     }
 
     // --------------------------------------------------------- retire stream
@@ -802,8 +815,9 @@ class Runner {
       dut_->dmem_rsp_fault_i = 0;
     }
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->irq_soft_i = 0;
@@ -870,7 +884,7 @@ class Runner {
   std::vector<RetireRec> retires_;
   std::vector<int> cluster_by_index_;
   std::vector<uint64_t> grant_cycle_;
-  int inflight_[2] = {0, 0};
+  std::vector<int> inflight_;  // one un-retired-grant counter per built cluster
   TraceConditions trace_;
 };
 
@@ -1007,16 +1021,33 @@ int main(int argc, char** argv) {
         }
       }
 
-      std::printf("  %-14s in%d fixed(cycles=%llu c0/c1 alu=%u/%u br=%u/%u md=%u) "
-                  "dyn(cycles=%llu alu=%u/%u br=%u/%u md=%u grants=%u/%u/%u/%u "
+      auto slash_list = [](const std::vector<uint32_t>& v) {
+        std::string s;
+        for (size_t i = 0; i < v.size(); i++) {
+          if (!s.empty()) s += "/";
+          s += Dec(v[i]);
+        }
+        return s;
+      };
+      auto space_list = [](const std::vector<uint32_t>& v) {
+        std::string s;
+        for (size_t i = 0; i < v.size(); i++) {
+          if (!s.empty()) s += " ";
+          s += Dec(v[i]);
+        }
+        return s;
+      };
+      std::printf("  %-14s in%d fixed(cycles=%llu alu=[%s] br=[%s] md=%u) "
+                  "dyn(cycles=%llu alu=[%s] br=[%s] md=%u grants=[%s] "
                   "wbcoll=%u)\n",
                   prog.c_str(), choice.input,
-                  static_cast<unsigned long long>(fixed.cycles), fixed.c0_alu,
-                  fixed.c1_alu, fixed.c0_br, fixed.c1_br, fixed.muldiv,
-                  static_cast<unsigned long long>(dyn.cycles), dyn.c0_alu, dyn.c1_alu,
-                  dyn.c0_br, dyn.c1_br, dyn.muldiv, dyn.unit_issues[0],
-                  dyn.unit_issues[1], dyn.unit_issues[2], dyn.unit_issues[3],
-                  dyn.wb_collision_ctr);
+                  static_cast<unsigned long long>(fixed.cycles),
+                  slash_list(fixed.cluster_alu).c_str(),
+                  slash_list(fixed.cluster_br).c_str(), fixed.muldiv,
+                  static_cast<unsigned long long>(dyn.cycles),
+                  slash_list(dyn.cluster_alu).c_str(),
+                  slash_list(dyn.cluster_br).c_str(), dyn.muldiv,
+                  space_list(dyn.unit_issues).c_str(), dyn.wb_collision_ctr);
 
       // ---- the architecture: fixed == dynamic == the oracle -----------------
       const OracleRow* row = oracle_lookup(prog, choice.input);
@@ -1083,17 +1114,27 @@ int main(int argc, char** argv) {
                            "): the program's own exit protocol declares success");
       }
 
-      // The fixed baseline is a two-cluster machine too: a mutant that pins every
-      // macro to cluster 0 (the I-023 fail mode) must not pass this gate. The
-      // dynamic steering would route around it in the dynamic run, so the fixed
-      // run is where the two-cluster property is asserted.
-      reporter.Check(fixed.trace.both_clusters_alive.seen,
-                     "two clusters were alive simultaneously (fixed baseline, " + prog +
-                         "): both clusters held un-retired work" +
-                         (fixed.trace.both_clusters_alive.seen
-                              ? " -- first at cycle " +
-                                    Dec(fixed.trace.both_clusters_alive.cycle)
-                              : " -- never"));
+      // The fixed baseline is a live machine too: a mutant that pins every
+      // macro to cluster 0 (the I-023 fail mode) must not pass this gate,
+      // because a build with more than one cluster then never gets every
+      // cluster alive. The dynamic steering would route around it in the
+      // dynamic run, so the fixed run is where the property is asserted. The
+      // shipping profile's wording is kept bit-for-bit so the control keeps
+      // biting by name: on the default two-cluster build this check is the
+      // two-cluster liveness the card wrote, not a loosened all-of-N form.
+      {
+        const std::string alive_what =
+            (geom.clusters == 2)
+                ? std::string("two clusters were alive simultaneously")
+                : Dec(geom.clusters) + " built clusters were alive simultaneously";
+        reporter.Check(fixed.trace.all_clusters_alive.seen,
+                       alive_what + " (fixed baseline, " + prog +
+                           "): every built cluster held un-retired work" +
+                           (fixed.trace.all_clusters_alive.seen
+                                ? " -- first at cycle " +
+                                      Dec(fixed.trace.all_clusters_alive.cycle)
+                                : " -- never"));
+      }
 
       // ---- trace condition 5: in-order retirement within a hart -------------
       // The retire port's per-hart sequence is assigned in retirement order and
@@ -1124,14 +1165,14 @@ int main(int argc, char** argv) {
                          "all " + Dec(dyn.retires.size()) + " events" +
                          (in_order_why.empty() ? "" : " -- " + in_order_why));
 
-      // ---- the dynamic dual-cluster path actually occurred ------------------
-      if (!gate.both_clusters_alive.seen && dyn.trace.both_clusters_alive.seen) {
-        gate.both_clusters_alive = dyn.trace.both_clusters_alive;
-        gate.both_clusters_alive.detail += " (" + prog + ")";
+      // ---- the dynamic all-clusters path actually occurred ------------------
+      if (!gate.all_clusters_alive.seen && dyn.trace.all_clusters_alive.seen) {
+        gate.all_clusters_alive = dyn.trace.all_clusters_alive;
+        gate.all_clusters_alive.detail += " (" + prog + ")";
       }
-      if (!gate.both_clusters_iq.seen && dyn.trace.both_clusters_iq.seen) {
-        gate.both_clusters_iq = dyn.trace.both_clusters_iq;
-        gate.both_clusters_iq.detail += " (" + prog + ")";
+      if (!gate.all_clusters_iq.seen && dyn.trace.all_clusters_iq.seen) {
+        gate.all_clusters_iq = dyn.trace.all_clusters_iq;
+        gate.all_clusters_iq.detail += " (" + prog + ")";
       }
       if (!gate.wb_collision.seen && dyn.trace.wb_collision.seen) {
         gate.wb_collision = dyn.trace.wb_collision;
@@ -1174,9 +1215,11 @@ int main(int argc, char** argv) {
                   routes.first.c_str());
 
       // The dynamic configuration changed something measurable.
-      const bool changed = (fixed.c0_alu != dyn.c0_alu) || (fixed.c1_alu != dyn.c1_alu) ||
-                           (fixed.c0_br != dyn.c0_br) || (fixed.c1_br != dyn.c1_br) ||
-                           (fixed.muldiv != dyn.muldiv) || (fixed.cycles != dyn.cycles);
+      bool changed = fixed.muldiv != dyn.muldiv || fixed.cycles != dyn.cycles;
+      for (uint32_t c = 0; c < geom.clusters; c++) {
+        changed = changed || fixed.cluster_alu[c] != dyn.cluster_alu[c] ||
+                  fixed.cluster_br[c] != dyn.cluster_br[c];
+      }
       reporter.Check(changed,
                      "the dynamic p0 configuration changed something measurable (" +
                          prog + ")");
@@ -1192,15 +1235,21 @@ int main(int argc, char** argv) {
                                   Dec(remote_route_pos)
                             : std::string(" -- none occurred")));
 
-    // ---- trace condition 1: two clusters alive simultaneously -------------
-    reporter.Check(gate.both_clusters_alive.seen,
-                   "two clusters were alive simultaneously: both issue queues held live "
-                   "uops in the same cycle" +
-                       (gate.both_clusters_alive.seen
-                            ? std::string(" -- first at cycle ") +
-                                  Dec(gate.both_clusters_alive.cycle) + ", " +
-                                  gate.both_clusters_alive.detail
-                            : std::string(" -- never")));
+    // ---- trace condition 1: every built cluster alive simultaneously -------
+    {
+      const std::string alive_what =
+          (geom.clusters == 2)
+              ? std::string("two clusters were alive simultaneously")
+              : Dec(geom.clusters) + " built clusters were alive simultaneously";
+      reporter.Check(gate.all_clusters_alive.seen,
+                     alive_what + ": every built issue queue held live "
+                     "uops in the same cycle" +
+                         (gate.all_clusters_alive.seen
+                              ? std::string(" -- first at cycle ") +
+                                    Dec(gate.all_clusters_alive.cycle) + ", " +
+                                    gate.all_clusters_alive.detail
+                              : std::string(" -- never")));
+    }
 
     // ---- trace condition 3: a writeback collision --------------------------
     reporter.Check(gate.wb_collision.seen,
@@ -1233,15 +1282,15 @@ int main(int argc, char** argv) {
     // results/reports/p0.prototype_gate.md rather than asserted here.
 
     passed = (reporter.failures() == 0);
-    std::printf("[trace] both clusters alive (in flight): %s\n",
-                gate.both_clusters_alive.seen
-                    ? ("cycle " + Dec(gate.both_clusters_alive.cycle) + ", " +
-                       gate.both_clusters_alive.detail).c_str()
+    std::printf("[trace] all built clusters alive (in flight): %s\n",
+                gate.all_clusters_alive.seen
+                    ? ("cycle " + Dec(gate.all_clusters_alive.cycle) + ", " +
+                       gate.all_clusters_alive.detail).c_str()
                     : "never");
-    std::printf("[trace] both clusters alive (IQ occupancy): %s\n",
-                gate.both_clusters_iq.seen
-                    ? ("cycle " + Dec(gate.both_clusters_iq.cycle) + ", " +
-                       gate.both_clusters_iq.detail).c_str()
+    std::printf("[trace] all built clusters alive (IQ occupancy): %s\n",
+                gate.all_clusters_iq.seen
+                    ? ("cycle " + Dec(gate.all_clusters_iq.cycle) + ", " +
+                       gate.all_clusters_iq.detail).c_str()
                     : "never");
     std::printf("[trace] remote route: %s\n",
                 gate.remote_route.seen
@@ -1260,12 +1309,13 @@ int main(int argc, char** argv) {
                     : "never");
     std::printf("[trace] in-order retirement: %s\n", gate.in_order_detail.c_str());
     detail = "programs=" + Dec(sizeof(kPrograms) / sizeof(kPrograms[0])) +
-             " both_clusters_alive=" +
-             (gate.both_clusters_alive.seen ? "cycle " + Dec(gate.both_clusters_alive.cycle)
-                                            : "never") +
-             " both_clusters_iq=" +
-             (gate.both_clusters_iq.seen ? "cycle " + Dec(gate.both_clusters_iq.cycle)
-                                         : "never") +
+             " clusters=" + Dec(geom.clusters) +
+             " all_clusters_alive=" +
+             (gate.all_clusters_alive.seen ? "cycle " + Dec(gate.all_clusters_alive.cycle)
+                                           : "never") +
+             " all_clusters_iq=" +
+             (gate.all_clusters_iq.seen ? "cycle " + Dec(gate.all_clusters_iq.cycle)
+                                        : "never") +
              " remote_route=" +
              (gate.remote_route.seen ? gate.remote_route.detail : "never") +
              " wb_collision=" +

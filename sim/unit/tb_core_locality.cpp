@@ -603,10 +603,10 @@ class CoreRun {
       // A watchdog that says *where* the machine stopped, not just that it did.
       if (debug_ < 12 && dut_->o_commit_o == last_commit) {
         if (++stalled == 3000) {
-          std::printf("    [stall] cycle=%llu commit=%u stopped=%u illegal=%u unsup=%u "
+          std::printf("    [stall] cycle=%llu commit=%u illegal=%u "
                       "head_pc=0x%llx lq=%u sq=%u lsu_busy=%u\n",
-                      (unsigned long long)rec.cycles, dut_->o_commit_o, dut_->o_stopped_o,
-                      dut_->o_illegal_o, dut_->o_unsupported_o,
+                      (unsigned long long)rec.cycles, dut_->o_commit_o,
+                      dut_->o_illegal_o,
                       (unsigned long long)dut_->o_dbg_head_pc_o, dut_->o_mem_lq_occupied_o,
                       dut_->o_mem_sq_occupied_o, dut_->o_mem_lsu_busy_o);
           debug_++;
@@ -715,8 +715,9 @@ class CoreRun {
       dut_->dmem_rsp_fault_i = 0;
     }
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->irq_soft_i = 0;

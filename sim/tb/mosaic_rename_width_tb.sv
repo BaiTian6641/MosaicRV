@@ -24,11 +24,11 @@ module mosaic_rename_width_tb (
     output logic alloc_new_valid [0:3][0:3], alloc_old_valid [0:3][0:3],
     output logic [TBN_TAG_W-1:0] alloc_new_tag [0:3][0:3], alloc_old_tag [0:3][0:3],
     output logic [TBN_GEN_W-1:0] alloc_new_gen [0:3][0:3], alloc_old_gen [0:3][0:3],
-    input logic [4:0] rs_addr [0:3][0:7],
-    input logic rs_is_fp [0:3][0:7],
-    output logic rs_is_x0 [0:3][0:7], rs_ready [0:3][0:7], rs_bypass [0:3][0:7],
-    output logic [TBN_TAG_W-1:0] rs_tag [0:3][0:7],
-    output logic [TBN_GEN_W-1:0] rs_gen [0:3][0:7],
+    input logic [4:0] rs_addr [0:3][0:11],
+    input logic rs_is_fp [0:3][0:11],
+    output logic rs_is_x0 [0:3][0:11], rs_ready [0:3][0:11], rs_bypass [0:3][0:11],
+    output logic [TBN_TAG_W-1:0] rs_tag [0:3][0:11],
+    output logic [TBN_GEN_W-1:0] rs_gen [0:3][0:11],
     input logic wb_valid [0:3], free_valid [0:3],
     input logic [TBN_TAG_W-1:0] wb_tag [0:3], free_tag [0:3],
     input logic [TBN_GEN_W-1:0] wb_gen [0:3], free_gen [0:3],
@@ -57,8 +57,8 @@ module mosaic_rename_width_tb (
       .alloc_accepted(alloc_accepted[w][0:N-1]), .alloc_exhausted(alloc_exhausted[w][0:N-1]), .alloc_squashed(alloc_squashed[w][0:N-1]),
       .alloc_is_x0(alloc_is_x0[w][0:N-1]), .alloc_new_valid(alloc_new_valid[w][0:N-1]), .alloc_new_tag(alloc_new_tag[w][0:N-1]),
       .alloc_new_gen(alloc_new_gen[w][0:N-1]), .alloc_old_valid(alloc_old_valid[w][0:N-1]), .alloc_old_tag(alloc_old_tag[w][0:N-1]), .alloc_old_gen(alloc_old_gen[w][0:N-1]),
-      .alloc_bias_en(1'b0), .alloc_bias_bank('0), .rs_addr(rs_addr[w][0:2*N-1]), .rs_is_fp(rs_is_fp[w][0:2*N-1]),
-      .rs_is_x0(rs_is_x0[w][0:2*N-1]), .rs_ready(rs_ready[w][0:2*N-1]), .rs_bypass(rs_bypass[w][0:2*N-1]), .rs_tag(rs_tag[w][0:2*N-1]), .rs_gen(rs_gen[w][0:2*N-1]),
+      .alloc_bias_en(1'b0), .alloc_bias_bank('{default:'0}), .rs_addr(rs_addr[w][0:3*N-1]), .rs_is_fp(rs_is_fp[w][0:3*N-1]),
+      .rs_is_x0(rs_is_x0[w][0:3*N-1]), .rs_ready(rs_ready[w][0:3*N-1]), .rs_bypass(rs_bypass[w][0:3*N-1]), .rs_tag(rs_tag[w][0:3*N-1]), .rs_gen(rs_gen[w][0:3*N-1]),
       .wb_valid(wb_valid[w]), .wb_tag(wb_tag[w]), .wb_gen(wb_gen[w]), .wb_accepted(wb_accepted[w]), .wb_stale(wb_stale[w]), .wb_duplicate(wb_duplicate[w]),
       .free_valid(free_valid[w]), .free_tag(free_tag[w]), .free_gen(free_gen[w]), .free_accepted(free_accepted[w]), .free_stale(free_stale[w]), .free_double(free_double[w]),
       .commit_valid(commit_valid[w][0:C-1]), .commit_rd(commit_rd[w][0:C-1]), .commit_is_fp(commit_is_fp[w][0:C-1]), .commit_tag(commit_tag[w][0:C-1]), .commit_gen(commit_gen[w][0:C-1]),
@@ -73,7 +73,7 @@ module mosaic_rename_width_tb (
       assign alloc_new_valid[w][k] = 1'b0; assign alloc_old_valid[w][k] = 1'b0;
       assign alloc_new_tag[w][k] = '0; assign alloc_old_tag[w][k] = '0; assign alloc_new_gen[w][k] = '0; assign alloc_old_gen[w][k] = '0;
     end
-    for (genvar s = 2*N; s < 8; s++) begin : g_unused_source
+    for (genvar s = 3*N; s < 12; s++) begin : g_unused_source
       assign rs_is_x0[w][s] = 1'b0; assign rs_ready[w][s] = 1'b0; assign rs_bypass[w][s] = 1'b0; assign rs_tag[w][s] = '0; assign rs_gen[w][s] = '0;
     end
     for (genvar k = C; k < 4; k++) begin : g_unused_commit

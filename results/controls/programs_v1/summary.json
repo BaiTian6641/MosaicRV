@@ -1,0 +1,153 @@
+{
+ "scope": "real consumer with missing/foreign/stale ELF and executed arithmetic/work/protocol binary faults in temporary build artifacts; canonical sources/inputs/goldens untouched",
+ "observations": [
+  {
+   "control": "missing_elf",
+   "command": [
+    "/Users/flare/MosaicRV/build/p0/unit/programs.selfcheck_corpus/programs.selfcheck_corpus",
+    "--case",
+    "programs.selfcheck_corpus",
+    "--out",
+    "/Users/flare/MosaicRV/results/controls/programs_v1/missing_elf",
+    "--max-cycles",
+    "4000000",
+    "--prog-dir",
+    "/Users/flare/MosaicRV/build/programs_controls_yb439q03/missing_elf/generated",
+    "--programs",
+    "w07_matmul.i0"
+   ],
+   "observed_exit": 1,
+   "expected_semantic": "missing instance",
+   "accepted": true,
+   "first_named": "RESULT FAIL programs.selfcheck_corpus build: missing instance: the manifest names build/w07_matmul.i0.elf but it is not in the build directory",
+   "elf_fault": null,
+   "goldens_unchanged": true
+  },
+  {
+   "control": "foreign_elf",
+   "command": [
+    "/Users/flare/MosaicRV/build/p0/unit/programs.selfcheck_corpus/programs.selfcheck_corpus",
+    "--case",
+    "programs.selfcheck_corpus",
+    "--out",
+    "/Users/flare/MosaicRV/results/controls/programs_v1/foreign_elf",
+    "--max-cycles",
+    "4000000",
+    "--prog-dir",
+    "/Users/flare/MosaicRV/build/programs_controls_yb439q03/foreign_elf/generated",
+    "--programs",
+    "w07_matmul.i0"
+   ],
+   "observed_exit": 1,
+   "expected_semantic": "stale instance",
+   "accepted": true,
+   "first_named": "RESULT FAIL programs.selfcheck_corpus build: stale instance: build/w99_foreign.i0.elf is in the build directory but names no manifest row",
+   "elf_fault": null,
+   "goldens_unchanged": true
+  },
+  {
+   "control": "stale_elf",
+   "command": [
+    "/Users/flare/MosaicRV/build/p0/unit/programs.selfcheck_corpus/programs.selfcheck_corpus",
+    "--case",
+    "programs.selfcheck_corpus",
+    "--out",
+    "/Users/flare/MosaicRV/results/controls/programs_v1/stale_elf",
+    "--max-cycles",
+    "4000000",
+    "--prog-dir",
+    "/Users/flare/MosaicRV/build/programs_controls_yb439q03/stale_elf/generated",
+    "--programs",
+    "w07_matmul.i0"
+   ],
+   "observed_exit": 1,
+   "expected_semantic": "recorded ELF hash",
+   "accepted": true,
+   "first_named": "RESULT FAIL programs.selfcheck_corpus provenance:w07_matmul.i0: stale instance: build/w07_matmul.i0.elf does not match the recorded ELF hash",
+   "elf_fault": {
+    "address": 2147491076,
+    "original": 49743795,
+    "injected": 16189363
+   },
+   "goldens_unchanged": true
+  },
+  {
+   "control": "wrong_arithmetic",
+   "command": [
+    "/Users/flare/MosaicRV/build/p0/unit/programs.selfcheck_corpus/programs.selfcheck_corpus",
+    "--case",
+    "programs.selfcheck_corpus",
+    "--out",
+    "/Users/flare/MosaicRV/results/controls/programs_v1/wrong_arithmetic",
+    "--max-cycles",
+    "4000000",
+    "--prog-dir",
+    "/Users/flare/MosaicRV/build/programs_controls_yb439q03/wrong_arithmetic/generated",
+    "--programs",
+    "w07_matmul.i0"
+   ],
+   "observed_exit": 1,
+   "expected_semantic": "sig",
+   "accepted": true,
+   "first_named": "  FAIL w07_matmul.i0            sig0: DUT 0x9d13da7b7d31e795, golden 0x82319dc95253015f",
+   "elf_fault": {
+    "address": 2147491076,
+    "original": 49743795,
+    "injected": 16189363
+   },
+   "goldens_unchanged": true
+  },
+  {
+   "control": "wrong_work",
+   "command": [
+    "/Users/flare/MosaicRV/build/p0/unit/programs.selfcheck_corpus/programs.selfcheck_corpus",
+    "--case",
+    "programs.selfcheck_corpus",
+    "--out",
+    "/Users/flare/MosaicRV/results/controls/programs_v1/wrong_work",
+    "--max-cycles",
+    "4000000",
+    "--prog-dir",
+    "/Users/flare/MosaicRV/build/programs_controls_yb439q03/wrong_work/generated",
+    "--programs",
+    "w07_matmul.i0"
+   ],
+   "observed_exit": 1,
+   "expected_semantic": "sig3",
+   "accepted": true,
+   "first_named": "  FAIL w07_matmul.i0            sig3: DUT 0x0000000000000080, golden 0x0000000000000040 (the work count)",
+   "elf_fault": {
+    "address": 2147490996,
+    "original": 1541907,
+    "injected": 2590483
+   },
+   "goldens_unchanged": true
+  },
+  {
+   "control": "protocol_three",
+   "command": [
+    "/Users/flare/MosaicRV/build/p0/unit/programs.selfcheck_corpus/programs.selfcheck_corpus",
+    "--case",
+    "programs.selfcheck_corpus",
+    "--out",
+    "/Users/flare/MosaicRV/results/controls/programs_v1/protocol_three",
+    "--max-cycles",
+    "4000000",
+    "--prog-dir",
+    "/Users/flare/MosaicRV/build/programs_controls_yb439q03/protocol_three/generated",
+    "--programs",
+    "w07_matmul.i0"
+   ],
+   "observed_exit": 1,
+   "expected_semantic": "TOHOST word",
+   "accepted": true,
+   "first_named": "  FAIL w07_matmul.i0            protocol: TOHOST word is 0x0000000000000003, the pass code is exactly 1",
+   "elf_fault": {
+    "address": 2147483784,
+    "original": 1299,
+    "injected": 1049875
+   },
+   "goldens_unchanged": true
+  }
+ ]
+}

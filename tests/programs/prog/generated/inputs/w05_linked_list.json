@@ -1,0 +1,44 @@
+{
+  "covers": [
+    "LD/SD",
+    "ADD",
+    "BEQ",
+    "JALR",
+    "pointer chase"
+  ],
+  "inputs": [
+    {
+      "a": "0x2468ace13579bd02",
+      "b": "0x9753186420fecadf",
+      "c": "0x0000000000001000",
+      "expect": {
+        "shape": 0
+      },
+      "index": 0,
+      "kind": "normal"
+    },
+    {
+      "a": "0xfffffffffffffffe",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001003",
+      "expect": {
+        "shape": 3
+      },
+      "index": 1,
+      "kind": "boundary"
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x0000000000000003",
+      "c": "0x0000000000001002",
+      "expect": {
+        "shape": 2
+      },
+      "index": 2,
+      "kind": "adversarial"
+    }
+  ],
+  "oracle": "w05_linked_list",
+  "program": "w05_linked_list",
+  "title": "sorted insert into an index-pool linked list, single deletion pass ((v&3)==2), traversal; work = comparisons + steps"
+}

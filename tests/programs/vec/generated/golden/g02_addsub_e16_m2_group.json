@@ -1,0 +1,33 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "0080ff7f0080ff7f0240ff7f0240ff7f0080ff7f0080ff7f0240ff7f0240ff7ffe7f01800280ff7ffe3f038002c0fd7f0280ff7ffe7f018002c0fd7ffe3f0380",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x09 avl=vlmax -> vl=16 (vlmax=16)",
+    "vle16.v: 16 element(s) from a+0",
+    "vle16.v: 16 element(s) from b+0",
+    "vadd.vv: vd[i] = A[i] + B, mod 2^16 -> [0x8000, 0x7fff, 0x8000, 0x7fff, 0x4002, 0x7fff, 0x4002, 0x7fff, 0x8000, 0x7fff, 0x8000, 0x7fff, 0x4002, 0x7fff, 0x4002, 0x7fff]",
+    "vsub.vv: vd[i] = A[i] - B, mod 2^16 -> [0x7ffe, 0x8001, 0x8002, 0x7fff, 0x3ffe, 0x8003, 0xc002, 0x7ffd, 0x8002, 0x7fff, 0x7ffe, 0x8001, 0xc002, 0x7ffd, 0x3ffe, 0x8003]",
+    "vse16.v: 16 active element(s) to res+0",
+    "vse16.v: 16 active element(s) to res+32"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g02_addsub_e16_m2_group",
+  "sig": [
+    "0xd5bacc94341dc90d",
+    "0x2d39c609f47053e9",
+    "0x5a6356f28152783e",
+    "0xff383acce27a40a7"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 16,
+  "vlmax": 16,
+  "vtype": 9
+}

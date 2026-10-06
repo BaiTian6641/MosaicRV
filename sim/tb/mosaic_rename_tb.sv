@@ -25,11 +25,11 @@ module mosaic_rename_tb (
     output logic [TB_TAG_W-1:0] alloc_new_tag [0:1], alloc_old_tag [0:1],
     output logic [TB_GEN_W-1:0] alloc_new_gen [0:1], alloc_old_gen [0:1],
     input logic alloc_bias_en,
-    input logic [TB_BANK_W-1:0] alloc_bias_bank,
-    input logic [4:0] rs_addr [0:3],
-    output logic rs_is_x0 [0:3], rs_ready [0:3], rs_bypass [0:3],
-    output logic [TB_TAG_W-1:0] rs_tag [0:3],
-    output logic [TB_GEN_W-1:0] rs_gen [0:3],
+    input logic [TB_BANK_W-1:0] alloc_bias_bank [0:1],
+    input logic [4:0] rs_addr [0:5],
+    output logic rs_is_x0 [0:5], rs_ready [0:5], rs_bypass [0:5],
+    output logic [TB_TAG_W-1:0] rs_tag [0:5],
+    output logic [TB_GEN_W-1:0] rs_gen [0:5],
     input logic wb_valid,
     input logic [TB_TAG_W-1:0] wb_tag,
     input logic [TB_GEN_W-1:0] wb_gen,
@@ -52,7 +52,7 @@ module mosaic_rename_tb (
     output logic [TB_JLEN_W-1:0] dbg_j_len,
     output logic [31:0] o_entries, o_tag_w, o_gen_w, o_arch_regs, o_banks, o_bank_rows, o_journal, o_jlen_w
 );
-  logic alloc_is_fp [0:1], rs_is_fp [0:3], commit_is_fp [0:1];
+  logic alloc_is_fp [0:1], rs_is_fp [0:5], commit_is_fp [0:1];
   assign alloc_is_fp = '{default:1'b0};
   assign rs_is_fp = '{default:1'b0};
   assign commit_is_fp = '{default:1'b0};

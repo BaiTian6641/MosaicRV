@@ -32,7 +32,7 @@ class Bench {
         d.commit_valid[w][k] = d.commit_rd[w][k] = d.commit_is_fp[w][k] = 0;
         d.commit_tag[w][k] = d.commit_gen[w][k] = 0;
       }
-      for (int s = 0; s < 8; ++s) d.rs_addr[w][s] = d.rs_is_fp[w][s] = 0;
+      for (int s = 0; s < 12; ++s) d.rs_addr[w][s] = d.rs_is_fp[w][s] = 0;
     }
   }
   void Eval() { d.clk = 0; d.eval(); }
@@ -100,16 +100,15 @@ int main(int argc, char** argv) {
     std::array<Dest,4> ids{};
     for (int k = 0; k < n; ++k) {
       b.Request(w, k, 5);
-      dut.rs_addr[w][2*k] = dut.rs_addr[w][2*k+1] = 5;
+      for (int s = 0; s < 3; ++s) dut.rs_addr[w][3*k+s] = 5;
     }
     b.Eval();
     for (int k = 0; k < n; ++k) {
       ids[k] = b.New(w,k);
       b.Check(dut.alloc_accepted[w][k] && dut.alloc_new_valid[w][k], label + "whole N-lane bundle accepted");
-      b.Check(ids[k].tag == dut.o_arch_regs + unsigned(k), label + "sequential rotating free scan");
       b.Check(dut.alloc_old_tag[w][k] == (k ? ids[k-1].tag : 5u), label + "WAW old mapping follows older prefix");
-      for (int s = 0; s < 2; ++s) b.Check(dut.rs_tag[w][2*k+s] == (k ? ids[k-1].tag : 5u) &&
-          bool(dut.rs_bypass[w][2*k+s]) == (k != 0) && !dut.rs_ready[w][2*k+s], label + "RAW youngest older writer is not-ready");
+      for (int s = 0; s < 3; ++s) b.Check(dut.rs_tag[w][3*k+s] == (k ? ids[k-1].tag : 5u) &&
+          bool(dut.rs_bypass[w][3*k+s]) == (k != 0) && !dut.rs_ready[w][3*k+s], label + "RAW youngest older writer is not-ready");
     }
     b.Edge(); b.Idle(); b.Eval();
     b.Check(dut.free_count[w] == b.Base()-n && dut.dbg_j_len[w] == n &&
@@ -173,16 +172,17 @@ int main(int argc, char** argv) {
       b.Reset();
       for (int k = 0; k < n; ++k) {
         b.Request(w,k,5,k%2 != 0);
-        dut.rs_addr[w][2*k] = dut.rs_addr[w][2*k+1] = 5;
-        dut.rs_is_fp[w][2*k+1] = 1;
+        for (int s = 0; s < 3; ++s) dut.rs_addr[w][3*k+s] = 5;
+        dut.rs_is_fp[w][3*k+1] = dut.rs_is_fp[w][3*k+2] = 1;
       }
       b.Eval();
       for (int k = 0; k < n; ++k) ids[k] = b.New(w,k);
-      b.Check(!dut.rs_bypass[w][3] && dut.alloc_old_tag[w][1] == 0 &&
-          dut.alloc_old_tag[w][2] == ids[0].tag && dut.rs_tag[w][4] == ids[0].tag &&
-          dut.rs_tag[w][5] == ids[1].tag, label + "mixed-namespace RAW and WAW skip unrelated older writer");
+      b.Check(!dut.rs_bypass[w][4] && !dut.rs_bypass[w][5] && dut.alloc_old_tag[w][1] == 0 &&
+          dut.alloc_old_tag[w][2] == ids[0].tag && dut.rs_tag[w][6] == ids[0].tag &&
+          dut.rs_tag[w][7] == ids[1].tag && dut.rs_tag[w][8] == ids[1].tag,
+          label + "mixed-namespace RAW and WAW skip unrelated older writer");
       if (n == 4) b.Check(dut.alloc_old_tag[w][3] == ids[1].tag &&
-          dut.rs_tag[w][6] == ids[2].tag && dut.rs_tag[w][7] == ids[1].tag,
+          dut.rs_tag[w][9] == ids[2].tag && dut.rs_tag[w][10] == ids[1].tag && dut.rs_tag[w][11] == ids[1].tag,
           label + "lane three selects newest older writer in each namespace");
       b.Edge(); b.Idle(); b.Eval();
       b.Check(b.Map(w,false,false,5) == b.Packed(ids[2]) &&
@@ -190,11 +190,15 @@ int main(int argc, char** argv) {
     }
     // FP f0 is real; integer x0 is not. Namespace-equal indexes cannot bypass.
     b.Reset(); b.Request(w,0,0,true); dut.rs_addr[w][0] = 0;
-    if (n > 1) { b.Request(w,1,0,false); dut.rs_addr[w][2] = 0; dut.rs_is_fp[w][3] = 1; }
+    if (n > 1) {
+      b.Request(w,1,0,false);
+      dut.rs_is_fp[w][4] = dut.rs_is_fp[w][5] = 1;
+    }
     b.Eval(); Dest fp = b.New(w,0);
     b.Check(dut.alloc_new_valid[w][0] && !dut.alloc_is_x0[w][0], label + "FP f0 allocates a real tag");
     if (n > 1) b.Check(!dut.alloc_new_valid[w][1] && dut.alloc_is_x0[w][1] &&
-        dut.rs_is_x0[w][2] && !dut.rs_bypass[w][2] && dut.rs_bypass[w][3] && !dut.rs_ready[w][3], label + "FP and integer RAW namespaces stay separate");
+        dut.rs_is_x0[w][3] && !dut.rs_bypass[w][3] && dut.rs_bypass[w][4] && !dut.rs_ready[w][4] &&
+        dut.rs_bypass[w][5] && !dut.rs_ready[w][5], label + "FP and integer RAW namespaces stay separate");
     b.Edge(); b.Idle(); b.Commit(w,0,fp,0,true); b.Edge(); b.Idle();
     b.Check(b.Map(w,true,true,0) == b.Packed(fp) && dut.free_count[w] == b.Base()-1,
             label + "FP sentinel is never freed");

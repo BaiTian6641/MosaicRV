@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.core_interrupt_boundary",
+  "verdict": "FAIL",
+  "detail": "contract violated: vs-timer-manual: HV_TIMER_MANUAL_PENDING: hvip.VSTIP is pending with compare disarmed: vsip=0x0000000000000000",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 18564,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T03:52:18Z",
+  "first_mismatch": "vs-timer-manual: HV_TIMER_MANUAL_PENDING: hvip.VSTIP is pending with compare disarmed: vsip=0x0000000000000000: expected the contract holds, got contract violated",
+  "failed_checks": ["vs-timer-manual: HV_TIMER_MANUAL_PENDING: hvip.VSTIP is pending with compare disarmed -- vsip=0x0000000000000000", "no contract violation"]
+}

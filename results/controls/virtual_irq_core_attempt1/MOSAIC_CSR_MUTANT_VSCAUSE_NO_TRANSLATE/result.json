@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.core_interrupt_boundary",
+  "verdict": "FAIL",
+  "detail": "contract violated: vs-soft-enable: HV_IRQ_TRANSLATED_CAUSE: the VSSIP handler logged cause 0x8000000000000001: record cause=0x8000000000000002 log_count=1",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 2928,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T03:47:57Z",
+  "first_mismatch": "vs-soft-enable: HV_IRQ_TRANSLATED_CAUSE: the VSSIP handler logged cause 0x8000000000000001: record cause=0x8000000000000002 log_count=1: expected the contract holds, got contract violated",
+  "failed_checks": ["vs-soft-enable: HV_IRQ_TRANSLATED_CAUSE: the VSSIP handler logged cause 0x8000000000000001 -- record cause=0x8000000000000002 log_count=1", "no contract violation"]
+}

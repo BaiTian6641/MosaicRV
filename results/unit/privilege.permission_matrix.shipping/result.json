@@ -2,14 +2,14 @@
   "schema_version": 1,
   "case": "privilege.permission_matrix",
   "verdict": "PASS",
-  "detail": "checks=6411 comparisons=57 cycles=21129 retires=9427 traps=53 seed=1",
+  "detail": "checks=6518 comparisons=58 cycles=23653 retires=9554 traps=54 seed=1",
   "seed": 1,
   "max_cycles": 4000000,
-  "checks": 6412,
+  "checks": 6519,
   "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T16:41:34Z",
+  "timestamp": "2026-10-06T03:04:10Z",
   "first_mismatch": ""
 }

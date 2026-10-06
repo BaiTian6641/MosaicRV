@@ -1,0 +1,81 @@
+{
+  "guards": [
+    {
+      "bytes": 64,
+      "fill": "0xa5",
+      "symbol": "mosaic_guard_lo"
+    },
+    {
+      "bytes": 64,
+      "fill": "0x5a",
+      "symbol": "mosaic_guard_hi"
+    }
+  ],
+  "instances": [
+    {
+      "a": "0xdeadbeefcafebabe",
+      "b": "0x1234567890abcdef",
+      "c": "0x0000000000001000",
+      "derivation": [
+        "message length 80 = 64 + ((c>>8)&31); bytes from the common shape selector seeded with mix(a, b)",
+        "bitwise CRC-32 (reflected poly 0xEDB88320), init/final 0xFFFFFFFF; work = bits processed",
+        "CRC-32 = 0xf18b81de"
+      ],
+      "input": 0,
+      "kind": "normal",
+      "result_hex": "b7ad57e3cb9c1500499f64b4c87e7431db2aee86b465d1f7f4a32e6f94d89b9b75d87ced6e8b1de8f15e5030cbe2a4eb1c9e4877cc73f2e62056c94446e636a1e5e89631f66433c7cf6a8da146b88a76000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0xb816f269c836de08",
+        "0x93ab1fcaf1685d88",
+        "0x00000000f18b81de",
+        "0x0000000000000280"
+      ],
+      "work": 640
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "derivation": [
+        "message length 64 = 64 + ((c>>8)&31); bytes from the common shape selector seeded with mix(a, b)",
+        "bitwise CRC-32 (reflected poly 0xEDB88320), init/final 0xFFFFFFFF; work = bits processed",
+        "CRC-32 = 0x758d6336"
+      ],
+      "input": 1,
+      "kind": "boundary",
+      "result_hex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x8421ae126c7ced25",
+        "0xa03b81c99f8afd16",
+        "0x00000000758d6336",
+        "0x0000000000000200"
+      ],
+      "work": 512
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x5555555555555555",
+      "c": "0x0000000000001f02",
+      "derivation": [
+        "message length 95 = 64 + ((c>>8)&31); bytes from the common shape selector seeded with mix(a, b)",
+        "bitwise CRC-32 (reflected poly 0xEDB88320), init/final 0xFFFFFFFF; work = bits processed",
+        "CRC-32 = 0xbfc8d976"
+      ],
+      "input": 2,
+      "kind": "adversarial",
+      "result_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x20813aee3e785508",
+        "0xa8889ddf85613003",
+        "0x00000000bfc8d976",
+        "0x00000000000002f8"
+      ],
+      "work": 760
+    }
+  ],
+  "program": "w03_crc32",
+  "res_size": 128,
+  "res_symbol": "mosaic_res",
+  "source_of_truth": "tools/mosaic/prog_oracle.py",
+  "status_symbol": "mosaic_prog_status"
+}

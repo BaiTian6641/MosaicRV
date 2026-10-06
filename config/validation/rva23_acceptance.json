@@ -272,9 +272,22 @@
      "min_checks": 298
     }
    ],
-   "negative": [],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/zicond_core/summary.json",
+     "control": "MOSAIC_ALU_MUTANT_6",
+     "expect_failure": "retire 18 carries the ISA's value"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zicond_core/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_ZICOND_FUNCT3",
+     "expect_failure": "czero.* with reserved funct3 0 takes exactly two traps"
+    }
+   ],
    "independent": [],
-   "evidence_note": "I-092 M13: checks=298 with six reserved phases; controls MOSAIC_ALU_MUTANT_6 and MOSAIC_CORE_MUTANT_ZICOND_FUNCT3 report-only. Ladder impl owner corrected to I-093 (not I-011)."
+   "evidence_note": "Parent p2 Core PASS4097checks including6 real reserved phases; full-XLEN condition and reserved-funct3 controls have distinct binaries, exit1, exact first failures and accepted canonical machine bindings. Full I-093, p3 same-build discovery and independent reference remain open."
   },
   {
    "id": "M14",
@@ -311,9 +324,46 @@
      "min_checks": 2
     }
    ],
-   "negative": [],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/zcb_core/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_ZCB_UIMM_SWAP",
+     "expect_failure": "c.lbu x8, 1(x9)"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zcb_core/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_ZCB_LH_UNSIGNED",
+     "expect_failure": "c.lh x13, 2(x10)"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zcb_core/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_ZCB_ZEXTW_16",
+     "expect_failure": "c.zext.w x13"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zcb_core/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_ZCB_NOT_COPY",
+     "expect_failure": "c.not x14"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zcb_core/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_ZCB_MUL_ADD",
+     "expect_failure": "c.mul x8, x15"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zcb_core/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_ZCB_RESERVED_LEGAL",
+     "expect_failure": "quad1-f3-100-unary-c4-2-110 (reserved)"
+    }
+   ],
    "independent": [],
-   "evidence_note": "I-092 M16: six controls exit 1 incl. reserved quad1 field; c.lbu/c.sb immediate bit reversal documented. Controls report-only."
+   "evidence_note": "Parent current p1 Zcb Core consumer and6 fresh reserved phases PASS; all6 real distinct-D/binary/exit1/first-semantic controls pass canonical machine binding checks. c.lbu/c.sb immediate reversal, half sign extension, zext.w width, NOT/MUL and reserved unary code points are checked. Full I-093, p3 discovery/reference remain open."
   },
   {
    "id": "M17",
@@ -324,9 +374,52 @@
      "min_checks": 2
     }
    ],
-   "negative": [],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
+     "control": "MOSAIC_FPU_MUTANT_FLEQ_SIGNALLING",
+     "expect_failure": "after fleq.s x25, qNaN, 1.0"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
+     "control": "MOSAIC_FPU_MUTANT_FMINM_NAN",
+     "expect_failure": "fminm.s f23, qNaN, 1.0"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
+     "control": "MOSAIC_FPU_MUTANT_MINM_ZERO_SIGN",
+     "expect_failure": "fminm.s f27, +0, -0"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
+     "control": "MOSAIC_FPU_MUTANT_FLI_WRONG",
+     "expect_failure": "fli.s f3, 0.3125"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
+     "control": "MOSAIC_FPU_MUTANT_CVTMOD_SATURATE",
+     "expect_failure": "fcvtmod.w.d x10, 2^31"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
+     "control": "MOSAIC_FPU_MUTANT_ROUND_NX",
+     "expect_failure": "after fround.s f8, 1.5, rne"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
+     "expect_failure": "fround.s rm=101"
+    }
+   ],
    "independent": [],
-   "evidence_note": "I-092 M17: 11 controls via tools/run_zfa_controls.py observed exit 1 (report + runner output, no results/controls JSON yet); FLI table quoted in full."
+   "evidence_note": "Parent actual p2 Zfa Core PASS631cycles with9 real reserved phases; all7 source-defined controls rebuilt clean, distinct binaries, exit1 and intended first failures. Canonical machine bindings validated. Full I-093, p3 same-build discovery and independent per-clause reference remain open."
   },
   {
    "id": "M18",
@@ -337,9 +430,34 @@
      "min_checks": 2
     }
    ],
-   "negative": [],
+   "negative": [
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfhmin_program/summary.json",
+     "control": "MOSAIC_FPU_MUTANT_FMV_X_H_NOEXT",
+     "expect_failure": "fmv.x.h x10, f2"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfhmin_program/summary.json",
+     "control": "MOSAIC_FPU_MUTANT_CVT_H_ALWAYS_RNE",
+     "expect_failure": "fcvt.h.s f3, f21, rup"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfhmin_program/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_FP_HALF_NOBOX",
+     "expect_failure": "flh f1, 0(x9)"
+    },
+    {
+     "kind": "control_record",
+     "record": "results/controls/zfa_core/core.zfhmin_program/summary.json",
+     "control": "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
+     "expect_failure": "fcvt.s.h rm=101"
+    }
+   ],
    "independent": [],
-   "evidence_note": "I-092 M18: flh/fsh/fmv.x.h/fmv.h.x plus four half conversions, NaN-boxing semantics recorded."
+   "evidence_note": "Parent actual p2 Zfhmin Core PASS493cycles with8 real reserved phases; boxing, sign extension, conversions/rounding/flags and all4 named controls pass canonical machine binding checks. Full I-093 and p3 discovery/reference prerequisites remain open."
   },
   {
    "id": "M19",
@@ -454,13 +572,13 @@
    "negative": [
     {
      "kind": "control_record",
-     "record": "results/controls/scalar_diel/p2/summary.json",
+     "record": "results/controls/scalar_diel/p3/summary.json",
      "control": "MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT",
      "expect_failure": "scalar-diel latency invariant mul route=fixed sweep=12"
     }
    ],
    "independent": [],
-   "evidence_note": "I-092 M25: 140 instruction/control records, 281 DATA pairs, two routes, 78680 phases/78400 comparisons; correct-zero MUL early-out control caught. Missing mandatory B word rotates and unimplemented crypto/Zkr are not claimed covered."
+   "evidence_note": "Parent current p3 PASS24704400checks/78680phases/78400comparisons; correct-result zero-MUL early-out rebuilt with recorded-D, distinct binary, exit1 and exact timing failure, source-bound control accepted. Full I-093, mandatory word rotates/crypto scope and discovery/reference remain open."
   },
   {
    "id": "M26",

@@ -1,0 +1,81 @@
+{
+  "guards": [
+    {
+      "bytes": 64,
+      "fill": "0xa5",
+      "symbol": "mosaic_guard_lo"
+    },
+    {
+      "bytes": 64,
+      "fill": "0x5a",
+      "symbol": "mosaic_guard_hi"
+    }
+  ],
+  "instances": [
+    {
+      "a": "0x9ce802b71d54a6f3",
+      "b": "0x0050000000000000",
+      "c": "0x0000000000000000",
+      "derivation": [
+        "80-byte stream from the common shape selector; run-length encode into (count, byte) pairs with the count capped at 21 (long runs split)",
+        "work = bytes consumed + pairs written",
+        "80 pairs from 80 bytes"
+      ],
+      "input": 0,
+      "kind": "normal",
+      "result_hex": "018d010b01d6019101c301f8016101f301c20141016b01170189012c01b70147019d01a90153016a0186014201a001af01b901af017601b00138010d01fb01350173019f014b01cd01da015d013701330126019d013401db01500107012d017f01330152018f01580137011401b9013b015001e001a601960102015e01a4018e018901a1015801690127013b011501c701ba018901ff01500109014401a201240000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x12ab4015bf187053",
+        "0xb009fceaeccf978b",
+        "0x553b030dd97e4683",
+        "0x00000000000000a0"
+      ],
+      "work": 160
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "derivation": [
+        "80-byte stream from the common shape selector; run-length encode into (count, byte) pairs with the count capped at 16 (long runs split)",
+        "work = bytes consumed + pairs written",
+        "5 pairs from 80 bytes"
+      ],
+      "input": 1,
+      "kind": "boundary",
+      "result_hex": "100010001000100010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x5c87621db0d94835",
+        "0x417e04d3b3b34da7",
+        "0x3af384ca2b720a18",
+        "0x0000000000000055"
+      ],
+      "work": 85
+    },
+    {
+      "a": "0x00000000000000ff",
+      "b": "0x00f0000000000000",
+      "c": "0x0000000000000003",
+      "derivation": [
+        "80-byte stream from the common shape selector; run-length encode into (count, byte) pairs with the count capped at 31 (long runs split)",
+        "work = bytes consumed + pairs written",
+        "80 pairs from 80 bytes"
+      ],
+      "input": 2,
+      "kind": "adversarial",
+      "result_hex": "013d013c013f013e01390138013b013a01350134013701360131013001330132012d012c012f012e01290128012b012a01250124012701260121012001230122011d011c011f011e01190118011b011a01150114011701160111011001130112010d010c010f010e01090108010b010a01050104010701060101010001030102017d017c017f017e01790178017b017a017501740177017601710170017301720000000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0xece49259aead2e35",
+        "0x2ec82bb9a5924a48",
+        "0x45488de84bc813e5",
+        "0x00000000000000a0"
+      ],
+      "work": 160
+    }
+  ],
+  "program": "w12_rle",
+  "res_size": 192,
+  "res_symbol": "mosaic_res",
+  "source_of_truth": "tools/mosaic/prog_oracle.py",
+  "status_symbol": "mosaic_prog_status"
+}

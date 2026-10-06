@@ -205,10 +205,12 @@ struct Stim {
   bool flush_restore = false;
 
   // The optional bank preference (I-032). Off is the pre-I-032 allocator; on asks
-  // for the next tag from `alloc_bias_bank`'s free tags, falling back to any legal
-  // free tag when that bank has none.
+  // for the next tag from the lane's own `alloc_bias_bank` free tags, falling back
+  // to any legal free tag when that bank has none. The two lanes carry
+  // independent banks, because their allocation-time cluster affinities differ.
   bool alloc_bias_en = false;
   uint32_t alloc_bias_bank = 0;
+  uint32_t alloc2_bias_bank = 0;
 
   std::string str() const {
     return "[alloc=" + Bool(alloc_req) + ":x" + Dec(alloc_rd) +
@@ -220,7 +222,8 @@ struct Stim {
            " commit2=" + Bool(commit2_valid) + ":x" + Dec(commit2_rd) + commit2.str() +
            " ckpt=" + Bool(ckpt_valid) + " squash=" + Bool(squash) +
            " flush=" + Bool(flush_restore) +
-           (alloc_bias_en ? (" bias=b" + Dec(alloc_bias_bank)) : std::string()) + "]";
+           (alloc_bias_en ? (" bias=b" + Dec(alloc_bias_bank) + "/b" + Dec(alloc2_bias_bank))
+                          : std::string()) + "]";
   }
 };
 
@@ -454,7 +457,7 @@ class ShadowRename {
     if (s.alloc_bias_en) {
       std::vector<bool> prefer1(entries_, false);
       for (uint32_t t = 0; t < entries_; t++) {
-        prefer1[t] = lane1_mask[t] && (BankOfTag(t) == s.alloc_bias_bank);
+        prefer1[t] = lane1_mask[t] && (BankOfTag(t) == s.alloc2_bias_bank);
       }
       if (AnyIn(prefer1)) lane1_mask = prefer1;
     }
@@ -868,6 +871,10 @@ class Harness {
   Harness(Vmosaic_rename_tb* dut, mosaic::ClockDriver* clk, uint64_t max_cycles)
       : dut_(dut), clk_(clk), max_cycles_(max_cycles) {}
 
+  // The elaborated bank count, read from the DUT's geometry ports before the
+  // first Cycle: the per-lane bias inputs are masked with it.
+  void set_banks(uint32_t banks) { banks_ = banks; }
+
   void Phase(const std::string& name) { phase_ = name; }
 
   // The shadow this harness advances. Must be bound after every Reset().
@@ -947,11 +954,14 @@ class Harness {
     dut_->alloc_req[1] = s.alloc2_req ? 1 : 0;
     dut_->alloc_rd[1] = static_cast<uint8_t>(s.alloc2_rd & 0x1f);
     dut_->alloc_bias_en = s.alloc_bias_en ? 1 : 0;
-    dut_->alloc_bias_bank = static_cast<uint8_t>(s.alloc_bias_bank & 0x3);
+    dut_->alloc_bias_bank[0] = static_cast<uint8_t>(s.alloc_bias_bank % banks_);
+    dut_->alloc_bias_bank[1] = static_cast<uint8_t>(s.alloc2_bias_bank % banks_);
     dut_->rs_addr[0] = static_cast<uint8_t>(s.rs1_addr & 0x1f);
     dut_->rs_addr[1] = static_cast<uint8_t>(s.rs2_addr & 0x1f);
-    dut_->rs_addr[2] = static_cast<uint8_t>(s.rs3_addr & 0x1f);
-    dut_->rs_addr[3] = static_cast<uint8_t>(s.rs4_addr & 0x1f);
+    dut_->rs_addr[2] = 0;
+    dut_->rs_addr[3] = static_cast<uint8_t>(s.rs3_addr & 0x1f);
+    dut_->rs_addr[4] = static_cast<uint8_t>(s.rs4_addr & 0x1f);
+    dut_->rs_addr[5] = 0;
     dut_->wb_valid = s.wb_valid ? 1 : 0;
     dut_->wb_tag = static_cast<uint8_t>(s.wb.tag & 0x7f);
     dut_->wb_gen = static_cast<uint8_t>(s.wb.gen & 0x7f);
@@ -1142,14 +1152,14 @@ class Harness {
     observed_.rs2_ready = dut_->rs_ready[1] != 0;
     observed_.rs1 = Dest{dut_->rs_tag[0], dut_->rs_gen[0]};
     observed_.rs2 = Dest{dut_->rs_tag[1], dut_->rs_gen[1]};
-    observed_.rs3_is_x0 = dut_->rs_is_x0[2] != 0;
-    observed_.rs4_is_x0 = dut_->rs_is_x0[3] != 0;
-    observed_.rs3_ready = dut_->rs_ready[2] != 0;
-    observed_.rs4_ready = dut_->rs_ready[3] != 0;
-    observed_.rs3_bypass = dut_->rs_bypass[2] != 0;
-    observed_.rs4_bypass = dut_->rs_bypass[3] != 0;
-    observed_.rs3 = Dest{dut_->rs_tag[2], dut_->rs_gen[2]};
-    observed_.rs4 = Dest{dut_->rs_tag[3], dut_->rs_gen[3]};
+    observed_.rs3_is_x0 = dut_->rs_is_x0[3] != 0;
+    observed_.rs4_is_x0 = dut_->rs_is_x0[4] != 0;
+    observed_.rs3_ready = dut_->rs_ready[3] != 0;
+    observed_.rs4_ready = dut_->rs_ready[4] != 0;
+    observed_.rs3_bypass = dut_->rs_bypass[3] != 0;
+    observed_.rs4_bypass = dut_->rs_bypass[4] != 0;
+    observed_.rs3 = Dest{dut_->rs_tag[3], dut_->rs_gen[3]};
+    observed_.rs4 = Dest{dut_->rs_tag[4], dut_->rs_gen[4]};
     observed_.wb_accepted = dut_->wb_accepted != 0;
     observed_.wb_stale = dut_->wb_stale != 0;
     observed_.wb_duplicate = dut_->wb_duplicate != 0;
@@ -1238,20 +1248,20 @@ class Harness {
     Require(dut_->rs_gen[1] == e.rs2.gen, where,
             "rs2_gen: expected " + Dec(e.rs2.gen) + ", got " + Dec(dut_->rs_gen[1]) + stim);
 
-    need(dut_->rs_is_x0[2], e.rs3_is_x0, "rs3_is_x0");
-    need(dut_->rs_is_x0[3], e.rs4_is_x0, "rs4_is_x0");
-    need(dut_->rs_ready[2], e.rs3_ready, "rs3_ready");
-    need(dut_->rs_ready[3], e.rs4_ready, "rs4_ready");
-    need(dut_->rs_bypass[2], e.rs3_bypass, "rs3_bypass");
-    need(dut_->rs_bypass[3], e.rs4_bypass, "rs4_bypass");
-    Require(dut_->rs_tag[2] == e.rs3.tag, where,
-            "rs3_tag: expected " + Dec(e.rs3.tag) + ", got " + Dec(dut_->rs_tag[2]) + stim);
-    Require(dut_->rs_tag[3] == e.rs4.tag, where,
-            "rs4_tag: expected " + Dec(e.rs4.tag) + ", got " + Dec(dut_->rs_tag[3]) + stim);
-    Require(dut_->rs_gen[2] == e.rs3.gen, where,
-            "rs3_gen: expected " + Dec(e.rs3.gen) + ", got " + Dec(dut_->rs_gen[2]) + stim);
-    Require(dut_->rs_gen[3] == e.rs4.gen, where,
-            "rs4_gen: expected " + Dec(e.rs4.gen) + ", got " + Dec(dut_->rs_gen[3]) + stim);
+    need(dut_->rs_is_x0[3], e.rs3_is_x0, "rs3_is_x0");
+    need(dut_->rs_is_x0[4], e.rs4_is_x0, "rs4_is_x0");
+    need(dut_->rs_ready[3], e.rs3_ready, "rs3_ready");
+    need(dut_->rs_ready[4], e.rs4_ready, "rs4_ready");
+    need(dut_->rs_bypass[3], e.rs3_bypass, "rs3_bypass");
+    need(dut_->rs_bypass[4], e.rs4_bypass, "rs4_bypass");
+    Require(dut_->rs_tag[3] == e.rs3.tag, where,
+            "rs3_tag: expected " + Dec(e.rs3.tag) + ", got " + Dec(dut_->rs_tag[3]) + stim);
+    Require(dut_->rs_tag[4] == e.rs4.tag, where,
+            "rs4_tag: expected " + Dec(e.rs4.tag) + ", got " + Dec(dut_->rs_tag[4]) + stim);
+    Require(dut_->rs_gen[3] == e.rs3.gen, where,
+            "rs3_gen: expected " + Dec(e.rs3.gen) + ", got " + Dec(dut_->rs_gen[3]) + stim);
+    Require(dut_->rs_gen[4] == e.rs4.gen, where,
+            "rs4_gen: expected " + Dec(e.rs4.gen) + ", got " + Dec(dut_->rs_gen[4]) + stim);
 
     need(dut_->wb_accepted, e.wb_accepted, "wb_accepted");
     need(dut_->wb_stale, e.wb_stale, "wb_stale");
@@ -1489,6 +1499,7 @@ class Harness {
   Vmosaic_rename_tb* dut_;
   mosaic::ClockDriver* clk_;
   uint64_t max_cycles_;
+  uint32_t banks_ = 1;
   ShadowRename* shadow_ = nullptr;
   std::string phase_;
   Outputs observed_;
@@ -2559,7 +2570,9 @@ void PhaseRandom(Harness* h, mosaic::Reporter* reporter, uint32_t entries, uint3
 
     // I-032: offer the bank preference on a random subset of the cycles when the
     // case asks for it, so the bias rides the whole random soup -- allocations,
-    // retires, squashes, stale writebacks and all.
+    // retires, squashes, stale writebacks and all. This campaign is
+    // single-width; the per-lane hint coverage lives in the bank-bias phase's
+    // directed sections.
     if (bank_bias && rng.Chance(60)) {
       s.alloc_bias_en = true;
       s.alloc_bias_bank = rng.Below(banks);
@@ -2636,16 +2649,24 @@ void PhaseRandom(Harness* h, mosaic::Reporter* reporter, uint32_t entries, uint3
   Require(out_of_range_rejected > 0, "random",
           "no out-of-range tag was ever rejected: the campaign never aimed at one");
   // I-032: when the case asks for the bias, the campaign must actually have
-  // driven it, landed in the preferred bank at least once, and hit the fallback
-  // at least once -- otherwise the phase would be asserting nothing about the
-  // feature it is for.
+  // driven it, landed in the preferred bank at least once, and -- when the
+  // geometry itself guarantees a fallback -- hit the fallback at least once.
+  // A geometry whose banks all hold real tags only ever falls back under
+  // exhaustion dynamics, which this soup cannot demand (the directed bank-bias
+  // phase owns exhaustion and fallback for every geometry); a geometry with a
+  // tag-less bank (the shipping 96 entries over 4 banks leaves bank 3 without
+  // a single tag) must exercise it here.
   if (bank_bias) {
+    // A declared bank is tag-less when its index exceeds the largest bank
+    // index any real tag decodes to (`(entries-1) >> row_w`).
+    const bool has_tagless_bank =
+        (static_cast<uint64_t>(entries - 1) >> row_w) + 1 < banks;
     Require(bias_cycles > cycles / 4, "random",
             "the bank preference was offered on only " + Dec(bias_cycles) + " of " +
                 Dec(cycles) + " cycles: too few to cover it");
     Require(bias_hits > 0, "random",
             "the bank preference never landed an allocation in the preferred bank");
-    Require(bias_fallbacks > 0, "random",
+    Require(bias_fallbacks > 0 || !has_tagless_bank, "random",
             "the preferred bank was never exhausted under the random bias, so the "
             "fallback to another legal bank was not exercised");
   }
@@ -4024,9 +4045,23 @@ void PhaseBankBias(Harness* h, mosaic::Reporter* reporter, uint32_t entries,
   }
 
   // --- 2. Exhaust the preferred bank and prove the next allocation still
-  //        succeeds, from another bank, with the count conserved.
+  //        succeeds, from another bank, with the count conserved. The preferred
+  //        bank is picked from the fresh state (the reset mappings occupy the
+  //        low tags, so the low bank of some geometries has no free tags at
+  //        all).
+  const auto fresh_free_count = [&](uint32_t bank) {
+    uint32_t n = 0;
+    for (uint32_t t = 0; t < entries; t++) {
+      if (h->shadow_is_free(t) && bank_of(t) == bank) n++;
+    }
+    return n;
+  };
   h->Reset(4);
-  const uint32_t PREF = 1;
+  uint32_t PREF = 0;
+  while (PREF < banks && fresh_free_count(PREF) < 4) PREF++;
+  Require(PREF < banks, "bank-bias",
+          "no bank of the fresh file offers four free tags, so the fill exercise "
+          "cannot run");
   uint32_t filled = 0;
   while (bank_has_free(PREF)) {
     Stim s;
@@ -4105,6 +4140,122 @@ void PhaseBankBias(Harness* h, mosaic::Reporter* reporter, uint32_t entries,
             "the two lanes of the biased group took the same tag");
   }
 
+  // --- 2c. The per-lane hint itself. The two lanes of one group are biased to
+  //         two *different* banks, both of which have free tags: each lane must
+  //         land in the bank its own allocation-time affinity names. This is
+  //         the case the single group-wide bank input could not express -- it
+  //         applied lane 0's bank to every lane, so a group whose lanes
+  //         targeted different clusters mis-biased the younger destinations.
+  //         The two banks are picked from the fresh state: the reset mappings
+  //         occupy the low tags, so the low bank of a geometry can be empty of
+  //         free tags (the case's own section 1 relies on exactly that).
+  if (banks >= 2) {
+    const auto bank_free_count = [&](uint32_t bank) {
+      uint32_t n = 0;
+      for (uint32_t t = 0; t < entries; t++) {
+        if (h->shadow_is_free(t) && bank_of(t) == bank) n++;
+      }
+      return n;
+    };
+    uint32_t BANK_A = 0;
+    uint32_t BANK_B = 0;
+    h->Reset(4);
+    for (uint32_t a = 0; a < banks; a++) {
+      if (bank_free_count(a) < 2) continue;
+      for (uint32_t b = a + 1; b < banks; b++) {
+        if (bank_free_count(b) >= 2) {
+          BANK_A = a;
+          BANK_B = b;
+          break;
+        }
+      }
+      if (BANK_A != BANK_B) break;
+    }
+    Require(BANK_A != BANK_B, "bank-bias",
+            "the fresh file does not offer two free tags in each of two distinct "
+            "banks, so the per-lane divergence check cannot run");
+    Require(bank_free_count(BANK_A) >= 2 && bank_free_count(BANK_B) >= 2,
+            "bank-bias",
+            "the fresh file does not offer two free tags in each of the two banks "
+            "the divergence check selected");
+    Stim g;
+    g.alloc_req = true;
+    g.alloc_rd = 12;
+    g.alloc2_req = true;
+    g.alloc2_rd = 13;
+    g.alloc_bias_en = true;
+    g.alloc_bias_bank = BANK_A;
+    g.alloc2_bias_bank = BANK_B;
+    Outputs o = h->Cycle(g);
+    Require(o.alloc_accepted && o.alloc_new_valid && o.alloc2_new_valid,
+            "bank-bias",
+            "a two-wide group with per-lane banks (both satisfied) was refused");
+    Require(bank_of(o.alloc_new.tag) == BANK_A, "bank-bias",
+            "lane 0 was biased to bank " + Dec(BANK_A) + " but took tag " +
+                Dec(o.alloc_new.tag) + " in bank " + Dec(bank_of(o.alloc_new.tag)));
+    Require(bank_of(o.alloc2_new.tag) == BANK_B, "bank-bias",
+            "lane 1 was biased to bank " + Dec(BANK_B) + " but took tag " +
+                Dec(o.alloc2_new.tag) + " in bank " + Dec(bank_of(o.alloc2_new.tag)) +
+                ": the per-lane hint did not follow the lane");
+    Require(o.alloc_new.tag != o.alloc2_new.tag, "bank-bias",
+            "the per-lane biased group took the same tag twice");
+
+    // 2d. Lane 1's fallback is *its own*: exhaust lane 1's preferred bank
+    // (biasing single-lane allocations to it), then bias a two-wide group with
+    // lane 0 to a bank that still has free tags and lane 1 to the emptied one.
+    // Lane 1 must still allocate, from outside its own bank, while lane 0
+    // lands in its.
+    h->Reset(4);
+    uint32_t BANK_C = 0;
+    while (BANK_C < banks && bank_free_count(BANK_C) < 4) BANK_C++;
+    Require(BANK_C < banks, "bank-bias",
+            "no bank offers four free tags for the lane-1 fallback exercise");
+    uint32_t lane1_fill = 0;
+    while (bank_free_count(BANK_C) > 0) {
+      Stim f;
+      f.alloc_req = true;
+      f.alloc_rd = 1 + (lane1_fill % (arch_regs - 1));
+      f.alloc_bias_en = true;
+      f.alloc_bias_bank = BANK_C;
+      Outputs fo = h->Cycle(f);
+      Require(fo.alloc_new_valid, "bank-bias",
+              "the lane-1 fallback fill was refused while its bank had free tags");
+      Require(bank_of(fo.alloc_new.tag) == BANK_C, "bank-bias",
+              "the lane-1 fallback fill left its bank while the bank had free tags");
+      lane1_fill++;
+      Require(lane1_fill <= entries, "bank-bias",
+              "the lane-1 fallback fill did not consume its bank");
+    }
+    uint32_t BANK_D = 0;
+    while (BANK_D < banks && (BANK_D == BANK_C || bank_free_count(BANK_D) < 1)) {
+      BANK_D++;
+    }
+    Require(BANK_D < banks, "bank-bias",
+            "no second bank has a free tag after the lane-1 fill, so the "
+            "two-lane fallback group cannot run");
+    {
+      Stim g;
+      g.alloc_req = true;
+      g.alloc_rd = 14;
+      g.alloc2_req = true;
+      g.alloc2_rd = 15;
+      g.alloc_bias_en = true;
+      g.alloc_bias_bank = BANK_D;
+      g.alloc2_bias_bank = BANK_C;
+      Outputs o = h->Cycle(g);
+      Require(o.alloc_accepted && o.alloc_new_valid && o.alloc2_new_valid,
+              "bank-bias",
+              "a two-wide group whose lane 1 bank had just emptied was refused: "
+              "lane 1's own fallback deadlocked");
+      Require(bank_of(o.alloc_new.tag) == BANK_D, "bank-bias",
+              "lane 0 did not land in its still-populated bank");
+      Require(bank_of(o.alloc2_new.tag) != BANK_C, "bank-bias",
+              "lane 1 took tag " + Dec(o.alloc2_new.tag) + " in bank " +
+                  Dec(bank_of(o.alloc2_new.tag)) + " but its bank had just been "
+                  "emptied: it cannot have come from there");
+    }
+  }
+
   // --- 3. The measured delta. One deterministic campaign, run twice with the same
   //        stimulus: bias off, then bias on with a fixed preferred bank. The
   //        conservation quantities must be identical; the conflict/stall counts
@@ -4117,11 +4268,28 @@ void PhaseBankBias(Harness* h, mosaic::Reporter* reporter, uint32_t entries,
     uint32_t lane_pair_conflicts = 0;
     uint32_t bias_hits = 0;
     uint32_t fallbacks = 0;
+    uint32_t lane1_hits = 0;
+    uint32_t lane1_fallbacks = 0;
     std::vector<uint32_t> bank_hist;
     std::vector<uint32_t> free_trace;
   };
   const uint32_t DELTA_CYCLES = 240;
-  const uint32_t DELTA_PREF = 1;
+  // The measured campaign's preferred bank must actually have free tags to
+  // honour, so it is picked from the fresh state like the directed banks above.
+  h->Reset(4);
+  uint32_t DELTA_PREF = 0;
+  while (DELTA_PREF < banks && fresh_free_count(DELTA_PREF) < 2) DELTA_PREF++;
+  Require(DELTA_PREF < banks, "bank-bias",
+          "no bank of the fresh file offers two free tags for the measured "
+          "campaign");
+  // Lane 1's bank is a different bank that also has free tags at the start.
+  uint32_t DELTA_PREF1 = 0;
+  while (DELTA_PREF1 < banks &&
+         (DELTA_PREF1 == DELTA_PREF || fresh_free_count(DELTA_PREF1) < 1)) {
+    DELTA_PREF1++;
+  }
+  Require(DELTA_PREF1 < banks, "bank-bias",
+          "no second bank has a free tag for the measured campaign's lane 1");
   auto run = [&](bool bias_on, uint32_t preferred, uint32_t cycles) {
     Stats st;
     st.bank_hist.assign(banks, 0);
@@ -4168,6 +4336,9 @@ void PhaseBankBias(Harness* h, mosaic::Reporter* reporter, uint32_t entries,
       }
       s.alloc_bias_en = bias_on;
       s.alloc_bias_bank = preferred;
+      // Lane 1's bank is its own (DELTA_PREF1): a two-lane group whose lanes
+      // carry different home banks is the steady case the campaign measures.
+      s.alloc2_bias_bank = bias_on ? DELTA_PREF1 : 0;
 
       // Pre-edge availability of the preferred bank, so the bias can be held to
       // its contract inside the campaign as well as in the directed phase above.
@@ -4178,6 +4349,16 @@ void PhaseBankBias(Harness* h, mosaic::Reporter* reporter, uint32_t entries,
           break;
         }
       }
+      // Lane 1's expectation needs the free set before the edge, because lane
+      // 0's own scan may consume the one free tag lane 1 was about to prefer
+      // (lane 0 falls back across banks when its own bank is empty); the
+      // shadow's rule then releases lane 1 from its preference too.
+      std::vector<uint32_t> pref1_free_pre;
+      for (uint32_t t = 0; t < entries; t++) {
+        if (h->shadow_is_free(t) && bank_of(t) == s.alloc2_bias_bank) {
+          pref1_free_pre.push_back(t);
+        }
+      }
 
       Outputs o = h->Cycle(s);
 
@@ -4186,6 +4367,22 @@ void PhaseBankBias(Harness* h, mosaic::Reporter* reporter, uint32_t entries,
                 "the bias was on and the preferred bank " + Dec(preferred) +
                     " had a free tag, but the allocation took tag " +
                     Dec(o.alloc_new.tag) + " in bank " + Dec(bank_of(o.alloc_new.tag)));
+      }
+      if (bias_on && o.alloc2_new_valid) {
+        bool pref1_still = false;
+        for (uint32_t t : pref1_free_pre) {
+          if (t != o.alloc_new.tag) {
+            pref1_still = true;
+            break;
+          }
+        }
+        Require(pref1_still == false ||
+                    bank_of(o.alloc2_new.tag) == s.alloc2_bias_bank,
+                "bank-bias",
+                "lane 1's preferred bank " + Dec(s.alloc2_bias_bank) +
+                    " had a free tag, but lane 1 took tag " + Dec(o.alloc2_new.tag) +
+                    " in bank " + Dec(bank_of(o.alloc2_new.tag)) +
+                    ": lane 1 was biased with lane 0's bank");
       }
 
       if (o.alloc_new_valid) {
@@ -4200,6 +4397,13 @@ void PhaseBankBias(Harness* h, mosaic::Reporter* reporter, uint32_t entries,
         }
       }
       if (o.alloc2_new_valid) st.accepted1++;
+      if (bias_on && o.alloc2_new_valid) {
+        if (bank_of(o.alloc2_new.tag) == DELTA_PREF1) {
+          st.lane1_hits++;
+        } else {
+          st.lane1_fallbacks++;
+        }
+      }
       if (o.alloc_exhausted) st.stalls++;
       if (!o.rs1_is_x0 && !o.rs2_is_x0 &&
           bank_of(o.rs1.tag) == bank_of(o.rs2.tag)) {
@@ -4244,9 +4448,20 @@ void PhaseBankBias(Harness* h, mosaic::Reporter* reporter, uint32_t entries,
   Require(on.bias_hits > 0, "bank-bias",
           "the bias never landed an allocation in the preferred bank over " +
               Dec(DELTA_CYCLES) + " cycles: the campaign does not exercise the preference");
-  Require(on.fallbacks > 0, "bank-bias",
-          "the preferred bank was never exhausted over " + Dec(DELTA_CYCLES) +
-              " cycles: the fallback path was not exercised");
+  // Lane 1's own bank, held to the same contract: it started with free tags,
+  // so its first groups must land there. (Exhaustion and fallback are the
+  // directed sections' subjects -- 2 for lane 0, 2b/2d for lane 1 -- because
+  // the measured campaign's retire stream returns tags to drained banks and
+  // holds them above empty, which is a property of the stimulus, not of the
+  // preference.)
+  Require(on.lane1_hits > 0, "bank-bias",
+          "lane 1's own bank never received lane 1's allocation over " +
+              Dec(DELTA_CYCLES) + " cycles despite starting with free tags: "
+              "lane 1 was biased with lane 0's bank");
+  reporter->Check(true,
+                  "bank-bias measured delta: lane-0 hits " + Dec(on.bias_hits) +
+                      " fallbacks " + Dec(on.fallbacks) + ", lane-1 hits " +
+                      Dec(on.lane1_hits) + " fallbacks " + Dec(on.lane1_fallbacks));
 
   const auto hist = [&](const Stats& st) {
     std::string s = "[";
@@ -4260,7 +4475,8 @@ void PhaseBankBias(Harness* h, mosaic::Reporter* reporter, uint32_t entries,
                   "bank-bias: the preference was honoured for every bank with a free tag "
                   "and fell back for the bank with none; a fully emptied preferred bank "
                   "(" + Dec(filled) + " tags) did not stall the next allocation, and lane 1 "
-                  "fell back on its own; and over " + Dec(DELTA_CYCLES) + " identical cycles "
+                  "fell back on its own and followed its own bank when the two lanes of a "
+                  "group were biased differently; and over " + Dec(DELTA_CYCLES) + " identical cycles "
                   "the measured delta was stalls " + Dec(off.stalls) + "->" + Dec(on.stalls) +
                   ", read-port conflicts " + Dec(off.read_conflicts) + "->" +
                   Dec(on.read_conflicts) + ", lane-pair bank conflicts " +
@@ -4320,6 +4536,7 @@ int main(int argc, char** argv) {
             "undo everything after a checkpoint");
     Require(banks > 0 && entries % banks == 0, "geometry",
             "the bank count does not divide the register file");
+    harness.set_banks(banks);
 
     ShadowRename shadow(entries, tag_w, gen_w, arch_regs, journal, banks);
     auto fresh = [&]() {

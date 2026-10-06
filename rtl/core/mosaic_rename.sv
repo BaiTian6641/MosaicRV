@@ -39,14 +39,14 @@ module mosaic_rename #(
     output logic [REN_TAG_W-1:0] alloc_old_tag [0:LANES-1],
     output logic [REN_GEN_W-1:0] alloc_old_gen [0:LANES-1],
     input logic alloc_bias_en,
-    input logic [REN_BANK_W-1:0] alloc_bias_bank,
-    input logic [4:0] rs_addr [0:2*LANES-1],
-    input logic rs_is_fp [0:2*LANES-1],
-    output logic rs_is_x0 [0:2*LANES-1],
-    output logic rs_ready [0:2*LANES-1],
-    output logic rs_bypass [0:2*LANES-1],
-    output logic [REN_TAG_W-1:0] rs_tag [0:2*LANES-1],
-    output logic [REN_GEN_W-1:0] rs_gen [0:2*LANES-1],
+    input logic [REN_BANK_W-1:0] alloc_bias_bank [0:LANES-1],
+    input logic [4:0] rs_addr [0:3*LANES-1],
+    input logic rs_is_fp [0:3*LANES-1],
+    output logic rs_is_x0 [0:3*LANES-1],
+    output logic rs_ready [0:3*LANES-1],
+    output logic rs_bypass [0:3*LANES-1],
+    output logic [REN_TAG_W-1:0] rs_tag [0:3*LANES-1],
+    output logic [REN_GEN_W-1:0] rs_gen [0:3*LANES-1],
     input logic wb_valid,
     input logic [REN_TAG_W-1:0] wb_tag,
     input logic [REN_GEN_W-1:0] wb_gen,
@@ -107,7 +107,7 @@ module mosaic_rename #(
   logic j_push [0:LANES-1];
   logic [JIDX_W-1:0] j_idx [0:LANES-1];
   logic j_empty_now, spec_eq_cmt;
-  logic [REN_ENTRIES-1:0] bias_bank_mask;
+  logic [REN_ENTRIES-1:0] bias_bank_mask [0:LANES-1];
   logic wants_tag [0:LANES-1];
   logic group_prefix, group_enough, alloc_blocked;
   int unsigned group_need;
@@ -160,9 +160,17 @@ module mosaic_rename #(
     // undrained journal does not backpressure before the overflow is exposed.
     group_enough = group_need <= int'(free_count);
 `endif
-    bias_bank_mask = '0;
-    for (int unsigned t = 0; t < REN_ENTRIES; t++) begin
-      if ((t >> ROW_W) == int'(alloc_bias_bank)) bias_bank_mask[t] = 1'b1;
+    // The I-032 preference is per lane: each allocation lane of the group
+    // carries the home bank of *its own* allocation-time cluster affinity
+    // (dispatch exports one bank per lane), so a two-lane group whose lanes
+    // target different clusters is biased to two different banks. A single
+    // group-wide mask applied lane 0's bank to every lane and mis-biased the
+    // younger lanes' destinations whenever the lanes' affinities differed.
+    for (int unsigned k = 0; k < LANES; k++) begin
+      bias_bank_mask[k] = '0;
+      for (int unsigned t = 0; t < REN_ENTRIES; t++) begin
+        if ((t >> ROW_W) == int'(alloc_bias_bank[k])) bias_bank_mask[k][t] = 1'b1;
+      end
     end
   end
 
@@ -178,7 +186,7 @@ module mosaic_rename #(
     for (int unsigned k = 0; k < LANES; k++) begin
       enough = group_enough;
 `ifdef MOSAIC_RENAME_MUTANT_BIAS_DEADLOCK
-      enough = enough && !(alloc_bias_en && (free_bits & bias_bank_mask) == '0);
+      enough = enough && !(alloc_bias_en && (free_bits & bias_bank_mask[k]) == '0);
 `elsif MOSAIC_RENAME_MUTANT_NO_EXHAUST_CHECK
       enough = 1'b1;
 `elsif MOSAIC_RENAME_MUTANT_NONATOMIC_GROUP
@@ -199,9 +207,9 @@ module mosaic_rename #(
       alloc_new_valid[k] = alloc_accepted[k];
 `endif
       search = available;
-      if (alloc_bias_en && (available & bias_bank_mask) != '0) search = available & bias_bank_mask;
+      if (alloc_bias_en && (available & bias_bank_mask[k]) != '0) search = available & bias_bank_mask[k];
 `ifdef MOSAIC_RENAME_MUTANT_BIAS_UNRELEASED
-      if (k == 0 && alloc_bias_en) search = bias_bank_mask;
+      if (k == 0 && alloc_bias_en) search = bias_bank_mask[k];
 `endif
 `ifdef MOSAIC_RENAME_MUTANT_BIAS_ARCH
       unbiased = scan_free(available, ptr);
@@ -234,12 +242,12 @@ module mosaic_rename #(
   end
 
   always_comb begin
-    for (int unsigned s = 0; s < 2*LANES; s++) begin
+    for (int unsigned s = 0; s < 3*LANES; s++) begin
       rs_is_x0[s] = rs_addr[s] == 0 && !rs_is_fp[s];
       rs_tag[s] = rs_is_fp[s] ? spec_map_fp[rs_addr[s]] : spec_map[rs_addr[s]];
       rs_gen[s] = rs_is_fp[s] ? spec_gen_fp[rs_addr[s]] : spec_gen[rs_addr[s]];
       rs_bypass[s] = 1'b0;
-      for (int unsigned j = 0; j < s/2; j++) begin
+      for (int unsigned j = 0; j < s/3; j++) begin
 `ifndef MOSAIC_RENAME_MUTANT_NO_BYPASS
         if (alloc_new_valid[j] && alloc_rd[j] == rs_addr[s] && alloc_is_fp[j] == rs_is_fp[s]) begin
           rs_tag[s] = alloc_new_tag[j];
@@ -249,7 +257,7 @@ module mosaic_rename #(
 `endif
       end
 `ifdef MOSAIC_RENAME_MUTANT_NO_BYPASS_LANE3
-      if (s/2 == 3) begin
+      if (s/3 == 3) begin
         rs_bypass[s] = 1'b0;
         rs_tag[s] = rs_is_fp[s] ? spec_map_fp[rs_addr[s]] : spec_map[rs_addr[s]];
         rs_gen[s] = rs_is_fp[s] ? spec_gen_fp[rs_addr[s]] : spec_gen[rs_addr[s]];

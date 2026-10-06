@@ -328,6 +328,7 @@ module mosaic_iq_tb (
     logic [TB_ID_W-1:0] grant_uop_s [TB_GRANTS];
     mosaic_uop_pkg::uop_meta_t grant_meta_s [TB_GRANTS];
     logic [TB_XLEN-1:0] grant_imm_s [TB_GRANTS], grant_a_s [TB_GRANTS], grant_b_s [TB_GRANTS];
+    logic [TB_XLEN-1:0] unused_grant_c_s [TB_GRANTS];
     logic [TB_TAG_W-1:0] grant_dst_tag_s [TB_GRANTS];
     logic [TB_GEN_W-1:0] grant_dst_gen_s [TB_GRANTS];
     logic [TB_IDX_W-1:0] grant_index_s [TB_GRANTS];
@@ -590,6 +591,7 @@ module mosaic_iq_tb (
       assign c1_wu_miss     = wu_miss_s;
     end
 
+/* verilator lint_off PINCONNECTEMPTY */
     mosaic_iq u_iq (
       .clk           (clk),
       .rst           (rst),
@@ -606,6 +608,10 @@ module mosaic_iq_tb (
       .ins_src2_gen  (ins_src2_gen_s),
       .ins_src2_ready(ins_src2_ready_s),
       .ins_src2_val  (ins_src2_val_s),
+      .ins_src3_tag  ('0),
+      .ins_src3_gen  ('0),
+      .ins_src3_ready(1'b1),
+      .ins_src3_val  ('0),
       .ins_dst_tag   (ins_dst_tag_s),
       .ins_dst_gen   (ins_dst_gen_s),
       .wu_valid      (wu_valid_s),
@@ -620,6 +626,7 @@ module mosaic_iq_tb (
       .grant_imm     (grant_imm_s),
       .grant_a       (grant_a_s),
       .grant_b       (grant_b_s),
+      .grant_c       (unused_grant_c_s),
       .grant_dst_tag (grant_dst_tag_s),
       .grant_dst_gen (grant_dst_gen_s),
       .grant_index   (grant_index_s),
@@ -651,6 +658,10 @@ module mosaic_iq_tb (
       .obs_src2_ready(obs_src2_ready_s),
       .obs_src1_val  (obs_src1_val_s),
       .obs_src2_val  (obs_src2_val_s),
+      .obs_src3_tag  (),
+      .obs_src3_gen  (),
+      .obs_src3_ready(),
+      .obs_src3_val  (),
       .o_ins_total   (ins_total_s),
       .o_grant_total (grant_total_s),
       .o_kill_total  (kill_total_s),
@@ -661,6 +672,7 @@ module mosaic_iq_tb (
       .o_wu_miss     (wu_miss_s),
       .o_wu2_matched (wu2_matched_s)
     );
+/* verilator lint_on PINCONNECTEMPTY */
   end
 
 

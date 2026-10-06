@@ -624,7 +624,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 struct PhaseObs {
   std::vector<RetireRec> stream[2];
   bool parked[2] = {false, false};
-  bool stopped[2] = {false, false};
   uint64_t sig[2] = {0, 0};
   uint64_t trap_cause[2] = {0, 0};
   uint64_t trap_tval[2] = {0, 0};
@@ -740,9 +739,6 @@ class Runner {
       // enabled harts' completion is required.
       const bool all_parked = ((mask & 1u) == 0u || obs.parked[0]) &&
                               ((mask & 2u) == 0u || obs.parked[1]);
-      const bool any_stopped = ((mask & 1u) != 0u && obs.stopped[0]) ||
-                               ((mask & 2u) != 0u && obs.stopped[1]);
-      if (any_stopped) break;
       // The drain still drives the shared bus: a store retired just before the
       // park is still in flight, and stopping the bus here would lose it (which
       // is exactly how the solo reference's signature read back zero).
@@ -861,8 +857,6 @@ class Runner {
       const uint32_t occ = uint32_t(dut_->h1_rob_occupied);
       if (occ > obs->h1_rob_max_at_h0_redirect) obs->h1_rob_max_at_h0_redirect = occ;
     }
-    if (dut_->h0_stopped) obs->stopped[0] = true;
-    if (dut_->h1_stopped) obs->stopped[1] = true;
     if (dut_->h0_trap_valid) { obs->trap_seen[0] = true; }
     if (dut_->h1_trap_valid) { obs->trap_seen[1] = true; }
 
@@ -1004,8 +998,8 @@ int main(int argc, char** argv) {
     std::printf("  both: req h0=%u h1=%u (imem=%u dmem=%u) contend=%u mismatch=%u id_hart_bad=%u\n",
                 both.req_h0, both.req_h1, both.req_imem, both.req_dmem,
                 both.contend, both.mismatch, both.id_hart_bad);
-    std::printf("  solo: parked0=%d parked1=%d stopped0=%d stopped1=%d n0=%zu n1=%zu sig0=%s sig1=%s\n",
-                solo0.parked[0]?1:0, solo1.parked[1]?1:0, solo0.stopped[0]?1:0, solo1.stopped[1]?1:0,
+    std::printf("  solo: parked0=%d parked1=%d n0=%zu n1=%zu sig0=%s sig1=%s\n",
+                solo0.parked[0]?1:0, solo1.parked[1]?1:0,
                 solo0.stream[0].size(), solo1.stream[1].size(),
                 U64(solo0.sig[0]).c_str(), U64(solo1.sig[1]).c_str());
     std::printf("  solo: sig0=%s sig1=%s\n", U64(solo0.sig[0]).c_str(), U64(solo1.sig[1]).c_str());
@@ -1023,7 +1017,6 @@ int main(int argc, char** argv) {
     for (unsigned h = 0; h < 2; h++) {
       const std::string who = "hart " + Dec(h);
       reporter.Check(both.parked[h], who + " retired its program and parked");
-      reporter.Check(!both.stopped[h], who + " did not stop on an unsupported instruction");
     }
 
     // ------------------------------------------------------------ check 2

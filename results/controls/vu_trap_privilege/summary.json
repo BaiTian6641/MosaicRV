@@ -1,0 +1,74 @@
+{
+  "scope": "VU delegated VS interrupt privilege, translated causes2/6/10 and SRET lower-mode restoration; CSR leaf only",
+  "commands": [
+    "python3 tools/run_unit.py --profile p3 --case hypervisor.csr_block",
+    "python3 tools/run_hypervisor_controls.py --only VU_TRAP_STAYS_U"
+  ],
+  "profile": "p3",
+  "shipping": {
+    "define": null,
+    "binary_sha256": "00afa87833af9fc77e2827b4126b1a69a74f8a7699daf40f3a36f19d606d0113",
+    "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_csr_tb -Mdir /Users/flare/MosaicRV/build/p3/hypervisor_controls/shipping/obj_dir -I/Users/flare/MosaicRV/build/p3/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p3/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p3/sim -o /Users/flare/MosaicRV/build/p3/hypervisor_controls/shipping/hypervisor.csr_block /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_csr.sv /Users/flare/MosaicRV/sim/tb/mosaic_csr_tb.sv /Users/flare/MosaicRV/sim/unit/tb_csr_h.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+    "result": {
+      "schema_version": 1,
+      "case": "hypervisor.csr_block",
+      "verdict": "PASS",
+      "detail": "H mode and trap block holds: the virtualization mode V with SRET/MRET entry and exit, the V=1 CSR substitution, the virtual-instruction exception, trap delivery to VS/HS/M with hedeleg/hideleg, Shvstvala (vstval on a VS trap), Shtvala (htval on an HS guest-page fault), Shvsatpa/Shgatpa mode parity, Ssstateen, Shcounterenw, Shvstvecd, H-coupled Sstc CSR timers (not core IRQ acceptance) and the explicit-HLV fault GVA/htinst identity, the M/HS trap-metadata boundary (mtinst/mtval2 versus htinst/htval, implicit VS PTE read pseudoinstruction), 1959 cycles, every access, WARL and trap rule checked",
+      "seed": 1,
+      "max_cycles": 200000,
+      "checks": 1,
+      "failures": 0,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-05T15:39:45Z",
+      "first_mismatch": ""
+    },
+    "observed_exit_code": 0
+  },
+  "control": {
+    "define": "MOSAIC_CSR_MUTANT_VU_TRAP_STAYS_U",
+    "binary_sha256": "a65798181fcf31498d591b4c5334adc04c1aa78393815950b08a0def71fc4ce5",
+    "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_csr_tb -Mdir /Users/flare/MosaicRV/build/p3/hypervisor_controls/MOSAIC_CSR_MUTANT_VU_TRAP_STAYS_U/obj_dir -I/Users/flare/MosaicRV/build/p3/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p3/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p3/sim -DMOSAIC_CSR_MUTANT_VU_TRAP_STAYS_U -o /Users/flare/MosaicRV/build/p3/hypervisor_controls/MOSAIC_CSR_MUTANT_VU_TRAP_STAYS_U/hypervisor.csr_block /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_csr.sv /Users/flare/MosaicRV/sim/tb/mosaic_csr_tb.sv /Users/flare/MosaicRV/sim/unit/tb_csr_h.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+    "result": {
+      "schema_version": 1,
+      "case": "hypervisor.csr_block",
+      "verdict": "FAIL",
+      "detail": "contract violated: v-trap-vu-irq2: VU interrupt must enter VS privilege (v=1 priv=0)",
+      "seed": 1,
+      "max_cycles": 200000,
+      "checks": 1,
+      "failures": 1,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-05T15:39:47Z",
+      "first_mismatch": "v-trap-vu-irq2: VU interrupt must enter VS privilege (v=1 priv=0): expected contract holds, got contract violated",
+      "failed_checks": [
+        "no contract violation in any phase"
+      ]
+    },
+    "observed_exit_code": 1
+  },
+  "cached_core_reproduction": {
+    "binary_sha256": "d6f77a026a9210a245bea331cac1eefddbc85dc2833ec5ea9ef09023cc544bd8",
+    "program": "BuildSoftVu in tb_core_virtual_irq.cpp",
+    "observed": {
+      "trap3_cycle": 502,
+      "cause": "0x8000000000000002",
+      "epc": "0x80006000",
+      "target": "0x80002400",
+      "before_priv": 0,
+      "after_priv": 0,
+      "after_v": 1,
+      "subsequent_handler_irq_cycles": [
+        517,
+        532,
+        547,
+        562,
+        577
+      ]
+    },
+    "scope": "Pre-topology cached model, before CSR privilege repair; not current Core acceptance"
+  }
+}

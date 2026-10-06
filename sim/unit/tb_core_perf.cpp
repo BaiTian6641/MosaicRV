@@ -1,5 +1,5 @@
 // ============================================================================
-// tb_core_perf.cpp -- CASE=perf.equal_resource_compare, work package I-084.
+// tb_core_perf.cpp -- CASE=perf.equal_resource_compare, work package I-077.
 //
 // The card: change exactly one variable per measurement -- a scheduling,
 // locality or fusion variable -- and report the legal signature, the actual work
@@ -701,6 +701,8 @@ constexpr uint32_t kLaneQuotaVal = 4;
 // Geometry and the resource bundle
 // ============================================================================
 struct Geometry {
+  uint32_t clusters = 0;
+  uint32_t prf_banks = 0;
   uint32_t retire_width = 0;
   uint32_t alloc_width = 0;
   uint32_t seq_w = 0;
@@ -710,6 +712,8 @@ struct Geometry {
 
 Geometry ReadGeometry(Vmosaic_core_tb* dut) {
   Geometry g;
+  g.clusters = dut->o_geom_clusters_o;
+  g.prf_banks = dut->o_geom_prf_banks_o;
   g.retire_width = dut->o_geom_retire_width_o;
   g.alloc_width = dut->o_geom_alloc_width_o;
   g.seq_w = dut->o_geom_seq_w_o;
@@ -835,14 +839,18 @@ struct RunRec {
   Resources res;
 
   uint32_t fab_grant = 0, fab_stall = 0, fab_reject = 0, fab_bp_captured = 0,
-           fab_bp_hit = 0, fab_alloc_bank0 = 0, fab_alloc_bank1 = 0;
+           fab_bp_hit = 0;
+  // One allocation-bank sample counter per built PRF bank.
+  std::vector<uint32_t> fab_alloc_bank_hits;
   uint32_t llb_hit = 0, llb_miss = 0, llb_fill = 0, llb_inv = 0;
   uint32_t pf_issued = 0, pf_useful = 0, pf_useless = 0, pf_late = 0, pf_cancelled = 0;
   uint32_t vec_macro = 0, vec_elem = 0, vec_retire = 0, vec_lsu_req = 0,
            vec_lsu_merge = 0, vec_alu_elems = 0;
   uint32_t lane_quota = 0, lane_publish = 0, lane_ack = 0, lane_gen = 0;
   uint32_t lane_elem[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-  uint32_t c0_alu = 0, c1_alu = 0, c0_br = 0, c1_br = 0, muldiv = 0;
+  // One entry per built cluster, read from the per-cluster arrays.
+  std::vector<uint32_t> cluster_alu, cluster_br;
+  uint32_t muldiv = 0;
   // Allocation geometry is independent of the fixed physical insert service.
   uint32_t alloc_ctr = 0, insert_group_ctr = 0, ins_ctr = 0;
   std::vector<uint32_t> alloc_lane_ctr, group_ctr;
@@ -892,6 +900,7 @@ class Runner {
     retires_.clear();
     last_commit_ = 0;
     last_progress_ = 0;
+    alloc_bank_hits_.assign(g_.prf_banks, 0);
     cfg_ = &cfg;
 
     dut_->clk = 0;
@@ -906,7 +915,6 @@ class Runner {
         finished = true;
         break;
       }
-      if (dut_->o_stopped_o != 0) break;
       if (cycles_ - last_progress_ > uint64_t(kStallCycles)) break;
     }
     for (int d = 0; d < kDrainCycles; d++) Cycle(&imem, &dmem, false);
@@ -957,8 +965,7 @@ class Runner {
     rec.fab_reject = dut_->o_fab_reject_ctr_o;
     rec.fab_bp_captured = dut_->o_fab_bp_captured_o;
     rec.fab_bp_hit = dut_->o_fab_bp_hit_o;
-    rec.fab_alloc_bank0 = alloc_bank0_;
-    rec.fab_alloc_bank1 = alloc_bank1_;
+    rec.fab_alloc_bank_hits = alloc_bank_hits_;
     rec.llb_hit = dut_->o_loc_llb_hit_o;
     rec.llb_miss = dut_->o_loc_llb_miss_o;
     rec.llb_fill = dut_->o_loc_llb_fill_o;
@@ -979,10 +986,12 @@ class Runner {
     rec.lane_ack = dut_->o_lane_ack_ctr_o;
     rec.lane_gen = dut_->o_lane_gen_o;
     for (uint32_t l = 0; l < 8; l++) rec.lane_elem[l] = dut_->o_lane_elem_ctr_o[l];
-    rec.c0_alu = dut_->o_c0_alu_o;
-    rec.c1_alu = dut_->o_c1_alu_o;
-    rec.c0_br = dut_->o_c0_br_o;
-    rec.c1_br = dut_->o_c1_br_o;
+    rec.cluster_alu.assign(g_.clusters, 0);
+    rec.cluster_br.assign(g_.clusters, 0);
+    for (uint32_t c = 0; c < g_.clusters; c++) {
+      rec.cluster_alu[c] = dut_->o_c_alu_o[c];
+      rec.cluster_br[c] = dut_->o_c_br_o[c];
+    }
     rec.muldiv = dut_->o_muldiv_o;
     rec.alloc_ctr     = dut_->o_dbg_alloc_ctr_o;
     rec.alloc_lane_ctr.resize(g_.alloc_width);
@@ -1005,10 +1014,7 @@ class Runner {
 
     if (!rec.finished) {
       std::string why = "the run did not reach the exit protocol";
-      if (dut_->o_stopped_o != 0) {
-        why = "the machine stopped on an instruction it refuses (unsupported=" +
-              Dec(dut_->o_unsupported_o) + " illegal=" + Dec(dut_->o_illegal_o) + ")";
-      } else if (cycles_ >= max_cycles) {
+      if (cycles_ >= max_cycles) {
         why = "the cycle bound was reached";
       } else {
         why = "no commit and no allocation for " + Dec(kStallCycles) + " cycles";
@@ -1074,8 +1080,8 @@ class Runner {
 
     if (cfg_ != nullptr && cfg_->steering && dut_->o_dbg_alloc_ctr_o != last_alloc_ctr_) {
       last_alloc_ctr_ = dut_->o_dbg_alloc_ctr_o;
-      if (dut_->o_fab_alloc_bank_o == 0) alloc_bank0_++;
-      if (dut_->o_fab_alloc_bank_o == 1) alloc_bank1_++;
+      const uint32_t bank = dut_->o_fab_alloc_bank_o;
+      if (bank < alloc_bank_hits_.size()) alloc_bank_hits_[bank]++;
     }
 
     const bool progressed = (dut_->o_commit_o != last_commit_) ||
@@ -1130,8 +1136,9 @@ class Runner {
       dut_->dmem_rsp_fault_i = 0;
     }
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->irq_soft_i = 0;
@@ -1207,8 +1214,7 @@ class Runner {
   uint64_t last_alloc_ = 0;
   uint64_t last_alloc_ctr_ = 0;
   uint64_t last_progress_ = 0;
-  uint32_t alloc_bank0_ = 0;
-  uint32_t alloc_bank1_ = 0;
+  std::vector<uint32_t> alloc_bank_hits_;
   std::string invariant_first_;
   std::vector<RetireRec> retires_;
 };
@@ -1356,7 +1362,16 @@ int main(int argc, char** argv) {
                     100.0 * (double)r.fetch_rsp_ctr / (double)r.cycles,
                     100.0 * (double)r.fetch_req_ctr / (double)r.cycles,
                     100.0 * (double)r.recover_ctr / (double)r.cycles,
-                    (double)(r.c0_alu + r.c1_alu + r.c0_br + r.c1_br + r.muldiv) /
+                    (double)([&r] {
+                      uint64_t issues = r.muldiv;
+                      for (uint32_t c = 0; c < r.cluster_alu.size(); c++) {
+                        issues += r.cluster_alu[c];
+                      }
+                      for (uint32_t c = 0; c < r.cluster_br.size(); c++) {
+                        issues += r.cluster_br[c];
+                      }
+                      return issues;
+                    }()) /
                         (double)r.cycles);
       }
     }
@@ -1572,10 +1587,16 @@ int main(int argc, char** argv) {
         std::printf("    %-12s cycles %+8lld (%s) dmem %+8lld  work: ", kConfigs[ci].name,
                     dcyc, dcyc < 0 ? "faster" : (dcyc > 0 ? "slower" : "same"), ddmem);
         switch (kConfigs[ci].feature) {
-          case Feature::kSteering:
-            std::printf("grants=%u bp_hit=%u banks=%u/%u\n", r.fab_grant, r.fab_bp_hit,
-                        r.fab_alloc_bank0, r.fab_alloc_bank1);
+          case Feature::kSteering: {
+            std::string banks;
+            for (uint32_t b = 0; b < r.fab_alloc_bank_hits.size(); b++) {
+              if (!banks.empty()) banks += " ";
+              banks += Dec(r.fab_alloc_bank_hits[b]);
+            }
+            std::printf("grants=%u bp_hit=%u banks=[%s]\n", r.fab_grant,
+                        r.fab_bp_hit, banks.c_str());
             break;
+          }
           case Feature::kLocality:
             std::printf("llb hit=%u miss=%u fill=%u\n", r.llb_hit, r.llb_miss, r.llb_fill);
             break;

@@ -113,7 +113,8 @@
         "V": "CONFIG_RVV=y, CONFIG_RVV_AGNOSTIC=y in .config"
       },
       "limits": [
-        "NO ACCEPTED DUT DIFFERENTIAL VERDICT YET: candidate MosaicRV adapter source now exists, but independent review found comparison/capture defects and parent end-to-end Core/NEMU acceptance is pending. ABI/library execution proof is not a MosaicRV verdict.",
+        "BOUNDED REAL DUT VERDICTS: parent p0 p01_addsub trace PASS71072 events (results/reference/p0_addsub_current_trace/run.json); p2 v01_addsub_e64 trace PASS572 events with3 strict RAM windows/1664bytes and accepted vector-store bus-beat/reference-queue comparison (results/reference/p2_vector_addsub_store_beats/run.json). These are two programs, not full I/M/F/D/V/H/VM or RVA23 acceptance.",
+        "Adapter compares defined scalar destinations, per-event PCs and scalar stores, macro vector-store byte effects, requested end RAM and end fcsr. No per-instruction VRF/vl/vtype or implicit fflags comparison; no canonical per-element MEM_VISIBLE wire emission. Choice-dependent agnostic stores are outside the strict RAM intersection; counter/environment and CSR exclusions are explicit in each run record.",
         "Zifencei NOT separately established for this build."
       ],
       "readonly_region_model": "unestablished"

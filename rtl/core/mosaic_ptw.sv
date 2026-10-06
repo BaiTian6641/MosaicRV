@@ -215,6 +215,7 @@ module mosaic_ptw (
     input  logic [1:0]  xl_perm_kind_i = 2'b11,
     input  logic        xl_sum_i,
     input  logic        xl_mxr_i,
+    input  logic        xl_pbmte_i,
 
     // A redirect or a context change withdraws the request. Level-sensitive.
     input  logic        xl_cancel_i,
@@ -305,6 +306,7 @@ module mosaic_ptw (
   // Both are latched with the request so one walk sees one answer.
   logic        gstage_q;
   logic [1:0]  perm_kind_q;
+  logic        pbmte_q;
   // The walker reads the PTE's flag bits (7:0), the reserved/PBMT/N high bits
   // (63:54) and -- through `pte_ppn_q`, which is latched from the same read --
   // the PPN. The PPN is a separate latch because the pointer descent and the
@@ -433,7 +435,8 @@ module mosaic_ptw (
 `endif
   wire reserved_ptr_c = (pte_q[63:54] != 10'd0);
   assign reserved_c   = (leaf_c ? reserved_leaf_c : reserved_ptr_c) |
-                        (pte_q[2] & ~pte_q[1]);
+                        (pte_q[2] & ~pte_q[1]) |
+                        (!pbmte_q && pbmt_c != 0);
 
   // Step 5, with the U-bit rule in front: U-mode needs U=1; S-mode needs SUM=1
   // for a load/store on a U page and can never fetch from one; the class's own
@@ -443,7 +446,7 @@ module mosaic_ptw (
   // a walked one.
   always_comb begin
     perm_fail_c = !mosaic_pkg::leaf_perm_ok({pte_q[3], pte_q[2], pte_q[1], pte_q[4]},
-                                            perm_kind_q, priv_q, sum_q, mxr_q);
+                                            kind_q, perm_kind_q, priv_q, sum_q, mxr_q);
   end
 
   // Step 9 under Svade: the walk *faults* when a leaf needs an A (or, for a
@@ -549,6 +552,7 @@ module mosaic_ptw (
       kind_q           <= KIND_LOAD;
       gstage_q         <= 1'b0;
       perm_kind_q      <= KIND_LOAD;
+      pbmte_q          <= 1'b0;
       priv_q           <= 2'b01;
       sum_q            <= 1'b0;
       mxr_q            <= 1'b0;
@@ -578,6 +582,7 @@ module mosaic_ptw (
             kind_q     <= xl_kind_i;
             gstage_q   <= xl_gstage_i;
             perm_kind_q<= (xl_perm_kind_i == 2'b11) ? xl_kind_i : xl_perm_kind_i;
+            pbmte_q    <= xl_pbmte_i;
             priv_q     <= xl_priv_i;
             sum_q      <= xl_sum_i;
             mxr_q      <= xl_mxr_i;

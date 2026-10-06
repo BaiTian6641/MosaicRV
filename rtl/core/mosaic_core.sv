@@ -4,8 +4,9 @@
 // Fetch delivers one instruction per cycle; the decode group and queue batch
 // those deliveries. Allocation consumes an ordered capacity-bounded prefix of
 // up to min(rename_width, dispatch_width), leaving every refused tail resident.
-// The dispatch queue decouples that allocation bandwidth from the two clusters'
-// one insert port each and the shared, held single-completion writeback path.
+// The dispatch queue decouples that allocation bandwidth from the configured
+// clusters' one insert port each and the shared, held single-completion
+// writeback path.
 //
 // Retirement has its own independent configured width. Completed ordinary
 // ALU/FP/MD heads may retire together; branches, memory, system and vector
@@ -33,6 +34,7 @@
 /* verilator lint_off UNUSEDSIGNAL */
 `include "mosaic_pkg.sv"
 `include "mosaic_uop_pkg.sv"
+`include "mosaic_csr_pkg.svh"
 
 localparam int unsigned CORE_XLEN    = mosaic_cfg_pkg::MOSAIC_XLEN;
 localparam int unsigned CORE_TAG_W   = mosaic_id_pkg::MOSAIC_ID_W_PRF_TAG;
@@ -43,6 +45,17 @@ localparam int unsigned CORE_RGEN_W  = mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN;
 localparam int unsigned CORE_UOP_W   = 3;
 localparam int unsigned CORE_UOP_ID_W = CORE_IDX_W + CORE_RGEN_W + CORE_UOP_W;
 localparam int unsigned CORE_BANKS   = mosaic_cfg_pkg::MOSAIC_PRF_BANKS;
+// The elaborated cluster topology: one physical cluster per unit of this
+// constant, with per-cluster request/grant/wakeup/result/redirect ownership
+// generated below. One to four, exactly what config/schema/geometry.schema
+// admits and what config_check's impossible-combination gate models.
+localparam int unsigned CORE_CLUSTERS = mosaic_cfg_pkg::MOSAIC_CLUSTERS;
+localparam int unsigned CORE_BANK_W  = (CORE_BANKS <= 1) ? 1 : $clog2(CORE_BANKS);
+// The redirect-arbiter debug bundle's generated layout (see the port comment):
+// one window per cluster plus the arbiter's head/decision fields.
+localparam int unsigned CORE_RDW_WIN = 2 + CORE_IDX_W + CORE_RGEN_W;
+localparam int unsigned CORE_REDIR_DBG_W = CORE_RDW_WIN * CORE_CLUSTERS
+    + 2 + CORE_IDX_W + CORE_RGEN_W + 4 + CORE_OCC_W;
 localparam int unsigned CORE_ROB_N   = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;
 localparam int unsigned CORE_FETCH_N = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING;
 localparam int unsigned CORE_REQ_ID_W = (CORE_FETCH_N <= 1) ? 1 : $clog2(CORE_FETCH_N);
@@ -267,6 +280,9 @@ module mosaic_core #(
     // The class of the transaction the data port is carrying: 0 ordinary,
     // 1 AMO, 2 LR, 3 SC (valid while a transaction is in flight).
     output logic [1:0]                  o_mem_dmem_kind,
+    // Request mux owner, valid with dmem_req_valid: 1 endpoint, 2 PTW,
+    // 3 vector, 4 instruction PTW. This is the selector latched on acceptance.
+    output logic [2:0]                  o_mem_req_owner,
 
     // ------------------------------------------------- the locality path (I-060)
     // What the integrated locality structures did. They are counters, not
@@ -379,23 +395,19 @@ module mosaic_core #(
 
     // -------------------------------------------------------------- evidence
     output logic [31:0]                 o_commit_ctr,
-    output logic [31:0]                 o_unsupported_ctr,
     output logic [31:0]                 o_illegal_ctr,
     output logic [31:0]                 o_redirect_ctr,
     output logic [31:0]                 o_recovering_ctr,
-    output logic [31:0]                 o_stop_ctr,
-    output logic                        o_stopped,
     output logic [31:0]                 o_cycle_ctr,
-    output logic [31:0]                 o_c0_count,
-    output logic [31:0]                 o_c1_count,
-    output logic                        o_c0_grant_valid,
-    output logic                        o_c1_grant_valid,
-    output logic [CORE_UOP_ID_W-1:0]    o_c0_grant_uop,
-    output logic [CORE_UOP_ID_W-1:0]    o_c1_grant_uop,
-    output logic [31:0]                 o_c0_alu_ctr,
-    output logic [31:0]                 o_c1_alu_ctr,
-    output logic [31:0]                 o_c0_branch_ctr,
-    output logic [31:0]                 o_c1_branch_ctr,
+    // Per-cluster observation, one entry per elaborated cluster (indexed 0..
+    // MOSAIC_CLUSTERS-1): live IQ occupancy, the current grant and the
+    // per-class execution counters the fabric cases report. `o_muldiv_ctr` is
+    // the shared MUL/DIV route's counter, reached through cluster 0's queue.
+    output logic [31:0]                 o_c_count [0:CORE_CLUSTERS-1],
+    output logic                        o_c_grant_valid [0:CORE_CLUSTERS-1],
+    output logic [CORE_UOP_ID_W-1:0]    o_c_grant_uop [0:CORE_CLUSTERS-1],
+    output logic [31:0]                 o_c_alu_ctr [0:CORE_CLUSTERS-1],
+    output logic [31:0]                 o_c_branch_ctr [0:CORE_CLUSTERS-1],
     output logic [31:0]                 o_muldiv_ctr,
     output logic                        o_wb_pub_valid,
     output logic [CORE_IDX_W-1:0]       o_wb_pub_index,
@@ -433,12 +445,19 @@ module mosaic_core #(
     output logic [31:0]                 o_squash_acc_ctr,
     output logic [31:0]                 o_ckpt_ctr,
     // The redirect arbiter's inputs and decision, so a failing case can say
-    // which one of them was wrong instead of only that no redirect came:
-    // {61:54 occupied, 53 recovering, 52 barrier, 51 act_taken, 50 act_valid,
-    //  49:43 head_gen, 42:37 head_index, 36 head_retire, 35 head_valid,
-    //  34:28 c1_gen, 27:22 c1_idx, 21 c1_taken, 20 c1_valid,
-    //  19:13 c0_gen, 12:7 c0_idx, 6 c0_taken, 5 c0_valid, 4:0 reserved}
-    output logic [63:0]                 o_dbg_redir_bundle,
+    // which one of them was wrong instead of only that no redirect came.
+    // Generated layout: per cluster c (0..CORE_CLUSTERS-1), a window of
+    // CORE_RDW_WIN bits at [CORE_RDW_WIN*c +: CORE_RDW_WIN]:
+    //   {+0 valid, +1 taken, [+2 +: CORE_IDX_W] rob index,
+    //    [+2+CORE_IDX_W +: CORE_RGEN_W] rob generation}
+    // then, at base = CORE_RDW_WIN*CORE_CLUSTERS:
+    //   {base+0 head_valid, base+1 head_retire,
+    //    [base+2 +: CORE_IDX_W] head_index,
+    //    [base+2+CORE_IDX_W +: CORE_RGEN_W] head_gen,
+    //    base+2+CORE_IDX_W+CORE_RGEN_W+0 act_valid, +1 act_taken,
+    //    +2 barrier, +3 recovering,
+    //    [base+6+CORE_IDX_W+CORE_RGEN_W +: CORE_OCC_W] rob occupied}
+    output logic [CORE_REDIR_DBG_W-1:0] o_dbg_redir_bundle,
     // The fetch unit's own response classification and output register, so a
     // failing case can say why an instruction did or did not reach the decoder.
     output logic [127:0]                o_dbg_fetch_state,
@@ -694,7 +713,7 @@ module mosaic_core #(
     // from mosaic_dispatch's `o_fab_*` ports, plus the bank the I-032
     // preference was driven with. All zero and static while `fab_dyn_i` is
     // low. Nothing in the core reads them.
-    output logic [4*32-1:0]             o_fab_unit_issues,
+    output logic [(CORE_CLUSTERS+2)*32-1:0] o_fab_unit_issues,
     output logic [6*32-1:0]             o_fab_reason_ctr,
     output logic [31:0]                 o_fab_grant_ctr,
     output logic [31:0]                 o_fab_stall_ctr,
@@ -704,7 +723,7 @@ module mosaic_core #(
     output logic [31:0]                 o_fab_age_w,
     output logic [31:0]                 o_fab_occ_w,
     output logic [31:0]                 o_fab_unit_w,
-    output logic [1:0]                  o_fab_alloc_bank,
+    output logic [CORE_BANK_W-1:0]      o_fab_alloc_bank,
     // The cluster bypass (I-027), wired by I-029: what each cluster's slot did.
     // `o_fab_bp_hit_ctr` counts operands the slot resolved before the durable
     // wakeup, `o_fab_bp_captured_ctr` the producers it tapped, and
@@ -721,12 +740,12 @@ module mosaic_core #(
     // no ISA reference can reproduce one. The case states exactly that, so a
     // debug counter is never presented as architectural evidence.
     //
-    //   o_pmu_uop_insert_ctr  uops inserted into the two issue queues (a macro
-    //                         may produce more than one uop; the ROB counts
-    //                         macros, this counts uops). The IQ's exactly-once
-    //                         invariant, stated in mosaic_iq.sv, is
+    //   o_pmu_uop_insert_ctr  uops inserted into the cluster issue queues (a
+    //                         macro may produce more than one uop; the ROB
+    //                         counts macros, this counts uops). The IQ's
+    //                         exactly-once invariant, stated in mosaic_iq.sv, is
     //                         insert == issue + kill + live occupancy, so these
-    //                         three counters plus o_c0_count/o_c1_count are a
+    //                         three counters plus the o_c_count entries are a
     //                         closed account of every issued uop.
     //   o_pmu_uop_issue_ctr   uops granted (issued to an FU).
     //   o_pmu_uop_kill_ctr    uops killed in the IQ by a redirect.
@@ -823,6 +842,7 @@ module mosaic_core #(
   // the cause so the system macro that carries the fault to the trap can also
   // carry htval.
   logic [63:0] fetch_xl_htval_q;
+  logic [63:0] fetch_xl_htinst_q;
   logic [63:0] fetch_xl_va_c, fetch_xl_pa_c;
   logic        fetch_xl_ready_c, fetch_xl_go_c;
   logic        fetch_xl_match_c, fetch_xl_want_c, fetch_xl_cancel_c;
@@ -834,6 +854,7 @@ module mosaic_core #(
   logic [3:0]  itlb_xl_cause;
   logic        itlb_xl_guest;
   logic [63:0] itlb_xl_htval;
+  logic [63:0] itlb_xl_htinst;
   logic        itlb_hit_c;
   logic [63:0] itlb_hit_pa;
   // The I-TLB's own PTE port, merged onto the core's `dmem` port beside the
@@ -849,7 +870,6 @@ module mosaic_core #(
   logic [CORE_XLEN-1:0]      redirect_pc;
   logic                      rob_flush_pulse;
   logic                      cluster_flush_pulse;
-  logic                      core_stop;
   logic                      recovering;
   logic                      br_inflight;
   logic                      alloc_is_branch_macro;
@@ -911,11 +931,9 @@ module mosaic_core #(
 
   // dispatch
   logic [4:0]                alloc_rd_w [0:CORE_ALLOC_N-1];
-  logic                      disp_unsupported;
-  logic                      rob_empty;
-  logic [1:0]                disp_rq_valid, disp_rq_written;
-  logic [1:0][CORE_TAG_W-1:0]  disp_rq_tag;
-  logic [1:0][CORE_IGEN_W-1:0] disp_rq_gen;
+  logic [2:0]                disp_rq_valid, disp_rq_written;
+  logic [2:0][CORE_TAG_W-1:0]  disp_rq_tag;
+  logic [2:0][CORE_IGEN_W-1:0] disp_rq_gen;
 
   // rename
   logic ren_alloc_req [0:CORE_ALLOC_N-1];
@@ -927,12 +945,12 @@ module mosaic_core #(
   logic ren_alloc_is_fp [0:CORE_ALLOC_N-1];
   logic [CORE_TAG_W-1:0] ren_new_tag [0:CORE_ALLOC_N-1];
   logic [CORE_IGEN_W-1:0] ren_new_gen [0:CORE_ALLOC_N-1];
-  logic [4:0] ren_rs_addr [0:2*CORE_ALLOC_N-1];
-  logic ren_rs_is_fp [0:2*CORE_ALLOC_N-1];
-  logic ren_rs_is_x0 [0:2*CORE_ALLOC_N-1];
-  logic ren_rs_bypass [0:2*CORE_ALLOC_N-1];
-  logic [CORE_TAG_W-1:0] ren_rs_tag [0:2*CORE_ALLOC_N-1];
-  logic [CORE_IGEN_W-1:0] ren_rs_gen [0:2*CORE_ALLOC_N-1];
+  logic [4:0] ren_rs_addr [0:3*CORE_ALLOC_N-1];
+  logic ren_rs_is_fp [0:3*CORE_ALLOC_N-1];
+  logic ren_rs_is_x0 [0:3*CORE_ALLOC_N-1];
+  logic ren_rs_bypass [0:3*CORE_ALLOC_N-1];
+  logic [CORE_TAG_W-1:0] ren_rs_tag [0:3*CORE_ALLOC_N-1];
+  logic [CORE_IGEN_W-1:0] ren_rs_gen [0:3*CORE_ALLOC_N-1];
   logic [CORE_PRF_N-1:0] ren_gen_valid;
   logic                      ren_wb_valid;
   logic [CORE_TAG_W-1:0]     ren_wb_tag;
@@ -1006,41 +1024,83 @@ module mosaic_core #(
   logic [CORE_XLEN-1:0] rob_head_pc [0:CORE_RET_N-1];
   logic [CORE_OCC_W-1:0]     rob_occupied, rob_free_rob;
 
-  // clusters
-  logic                      c0_ins_valid, c0_ins_ready;
-  logic [CORE_UOP_ID_W-1:0]  c0_ins_uop;
-  mosaic_uop_pkg::uop_meta_t c0_ins_meta;
-  logic [CORE_XLEN-1:0]      c0_ins_imm;
-  logic [CORE_TAG_W-1:0]     c0_s1_tag, c0_s2_tag, c0_dst_tag;
-  logic [CORE_IGEN_W-1:0]    c0_s1_gen, c0_s2_gen, c0_dst_gen;
-  logic                      c0_s1_rdy, c0_s2_rdy;
-  logic [CORE_XLEN-1:0]      c0_s1_val, c0_s2_val;
-  logic                      c1_ins_valid, c1_ins_ready;
-  logic [CORE_UOP_ID_W-1:0]  c1_ins_uop;
-  mosaic_uop_pkg::uop_meta_t c1_ins_meta;
-  logic [CORE_XLEN-1:0]      c1_ins_imm;
-  logic [CORE_TAG_W-1:0]     c1_s1_tag, c1_s2_tag, c1_dst_tag;
-  logic [CORE_IGEN_W-1:0]    c1_s1_gen, c1_s2_gen, c1_dst_gen;
-  logic                      c1_s1_rdy, c1_s2_rdy;
-  logic [CORE_XLEN-1:0]      c1_s1_val, c1_s2_val;
-  mosaic_uop_pkg::wb_event_t c0_wb_ev, c1_wb_ev, md_wb_ev;
-  logic                      c0_wb_valid, c0_wb_ready;
-  logic                      c1_wb_valid, c1_wb_ready;
+  // clusters -- one bus set per elaborated cluster (0..CORE_CLUSTERS-1). The
+  // per-cluster insert, result, redirect and observation ownership is real for
+  // every configured count: the generate below builds one mosaic_cluster per
+  // index and every consumer here is indexed by the same cluster identity.
+  logic                      c_ins_valid [0:CORE_CLUSTERS-1];
+  logic                      c_ins_ready [0:CORE_CLUSTERS-1];
+  logic [CORE_UOP_ID_W-1:0]  c_ins_uop [0:CORE_CLUSTERS-1];
+  mosaic_uop_pkg::uop_meta_t c_ins_meta [0:CORE_CLUSTERS-1];
+  logic [CORE_XLEN-1:0]      c_ins_imm [0:CORE_CLUSTERS-1];
+  logic [CORE_TAG_W-1:0]     c_s1_tag [0:CORE_CLUSTERS-1];
+  logic [CORE_TAG_W-1:0]     c_s2_tag [0:CORE_CLUSTERS-1];
+  logic [CORE_TAG_W-1:0]     c_s3_tag [0:CORE_CLUSTERS-1];
+  logic [CORE_TAG_W-1:0]     c_dst_tag [0:CORE_CLUSTERS-1];
+  logic [CORE_IGEN_W-1:0]    c_s1_gen [0:CORE_CLUSTERS-1];
+  logic [CORE_IGEN_W-1:0]    c_s2_gen [0:CORE_CLUSTERS-1];
+  logic [CORE_IGEN_W-1:0]    c_s3_gen [0:CORE_CLUSTERS-1];
+  logic [CORE_IGEN_W-1:0]    c_dst_gen [0:CORE_CLUSTERS-1];
+  logic                      c_s1_rdy [0:CORE_CLUSTERS-1];
+  logic                      c_s2_rdy [0:CORE_CLUSTERS-1];
+  logic                      c_s3_rdy [0:CORE_CLUSTERS-1];
+  logic [CORE_XLEN-1:0]      c_s1_val [0:CORE_CLUSTERS-1];
+  logic [CORE_XLEN-1:0]      c_s2_val [0:CORE_CLUSTERS-1];
+  logic [CORE_XLEN-1:0]      c_s3_val [0:CORE_CLUSTERS-1];
+  mosaic_uop_pkg::wb_event_t c_wb_ev [0:CORE_CLUSTERS-1];
+  logic                      c_wb_valid [0:CORE_CLUSTERS-1];
+  logic                      c_wb_ready [0:CORE_CLUSTERS-1];
+  // The shared MUL/DIV unit's completion (merged with FP's onto one WB port).
+  mosaic_uop_pkg::wb_event_t md_wb_ev;
   logic                      md_wb_valid, md_wb_ready;
-  logic                      c0_redir_valid, c1_redir_valid;
-  logic [CORE_XLEN-1:0]      c0_redir_pc, c1_redir_pc;
-  logic [CORE_IDX_W-1:0]     c0_redir_idx, c1_redir_idx;
-  logic [CORE_RGEN_W-1:0]    c0_redir_gen, c1_redir_gen;
-  logic                      c0_redir_taken, c1_redir_taken;
-  logic [1:0]                redir_ack_vec;
-  logic                      c0_flush_busy, c1_flush_busy;
-  // I-029: the two clusters' bypass evidence, summed into the core's own
+  logic                      c_redir_valid [0:CORE_CLUSTERS-1];
+  logic [CORE_XLEN-1:0]      c_redir_pc [0:CORE_CLUSTERS-1];
+  logic [CORE_IDX_W-1:0]     c_redir_idx [0:CORE_CLUSTERS-1];
+  logic [CORE_RGEN_W-1:0]    c_redir_gen [0:CORE_CLUSTERS-1];
+  logic                      c_redir_taken [0:CORE_CLUSTERS-1];
+  logic [CORE_CLUSTERS-1:0]  redir_ack_vec;
+  logic                      c_flush_busy [0:CORE_CLUSTERS-1];
+  // The shared MUL/DIV and FP route. Dispatch pins those macros to cluster 0's
+  // queue, so cluster 0's grant ports are the ones the units see; the arrays
+  // exist so every cluster's ports are wired the same way and the others are
+  // structurally quiescent.
+  logic                      c_md_req_valid [0:CORE_CLUSTERS-1];
+  logic                      c_md_req_ready [0:CORE_CLUSTERS-1];
+  mosaic_pkg::md_op_e        c_md_req_op [0:CORE_CLUSTERS-1];
+  logic                      c_md_req_w [0:CORE_CLUSTERS-1];
+  logic [CORE_XLEN-1:0]      c_md_req_a [0:CORE_CLUSTERS-1];
+  logic [CORE_XLEN-1:0]      c_md_req_b [0:CORE_CLUSTERS-1];
+  logic [CORE_IDX_W-1:0]     c_md_req_rob_index [0:CORE_CLUSTERS-1];
+  logic [CORE_RGEN_W-1:0]    c_md_req_rob_gen [0:CORE_CLUSTERS-1];
+  logic [CORE_UOP_W-1:0]     c_md_req_uop_index [0:CORE_CLUSTERS-1];
+  logic [CORE_TAG_W-1:0]     c_md_req_dst_tag [0:CORE_CLUSTERS-1];
+  logic [CORE_IGEN_W-1:0]    c_md_req_dst_gen [0:CORE_CLUSTERS-1];
+  logic                      c_fp_req_valid [0:CORE_CLUSTERS-1];
+  logic                      c_fp_req_ready [0:CORE_CLUSTERS-1];
+  mosaic_pkg::fp_op_e        c_fp_req_op [0:CORE_CLUSTERS-1];
+  logic                      c_fp_req_fmt [0:CORE_CLUSTERS-1];
+  logic [2:0]                c_fp_req_rm [0:CORE_CLUSTERS-1];
+  logic                      c_fp_req_dst_fp [0:CORE_CLUSTERS-1];
+  logic                      c_fp_req_src1_fp [0:CORE_CLUSTERS-1];
+  logic                      c_fp_req_src2_fp [0:CORE_CLUSTERS-1];
+  logic                      c_fp_req_iw [0:CORE_CLUSTERS-1];
+  logic                      c_fp_req_is [0:CORE_CLUSTERS-1];
+  logic [CORE_XLEN-1:0]      c_fp_req_a [0:CORE_CLUSTERS-1];
+  logic [CORE_XLEN-1:0]      c_fp_req_b [0:CORE_CLUSTERS-1];
+  logic [CORE_XLEN-1:0]      c_fp_req_c [0:CORE_CLUSTERS-1];
+  logic [CORE_IDX_W-1:0]     c_fp_req_rob_index [0:CORE_CLUSTERS-1];
+  logic [CORE_RGEN_W-1:0]    c_fp_req_rob_gen [0:CORE_CLUSTERS-1];
+  logic [CORE_UOP_W-1:0]     c_fp_req_uop_index [0:CORE_CLUSTERS-1];
+  logic [CORE_TAG_W-1:0]     c_fp_req_dst_tag [0:CORE_CLUSTERS-1];
+  logic [CORE_IGEN_W-1:0]    c_fp_req_dst_gen [0:CORE_CLUSTERS-1];
+  logic [31:0]               c_md_ctr [0:CORE_CLUSTERS-1];
+  // I-029: the clusters' bypass evidence, summed into the core's own
   // fabric outputs below.
-  logic [31:0]               c0_wu2_matched, c1_wu2_matched;
-  logic [31:0]               c0_bp_captured, c1_bp_captured;
-  logic [31:0]               c0_bp_unauth, c1_bp_unauth;
-  logic [31:0]               c0_bp_flush, c1_bp_flush;
-  logic [31:0]               c0_count, c1_count;
+  logic [31:0]               c_wu2_matched [0:CORE_CLUSTERS-1];
+  logic [31:0]               c_bp_captured [0:CORE_CLUSTERS-1];
+  logic [31:0]               c_bp_unauth [0:CORE_CLUSTERS-1];
+  logic [31:0]               c_bp_flush [0:CORE_CLUSTERS-1];
+  logic [31:0]               c_count [0:CORE_CLUSTERS-1];
   // Issue-queue occupancy summed over cycles, so the case can report a mean
   // depth: the resource that becomes binding as allocation widens.
   logic [31:0]               iq_occ_sum;
@@ -1080,25 +1140,38 @@ module mosaic_core #(
 `else
   assign fab_dyn_bp = fab_dyn_use;
 `endif
-  // I-029: the cluster dispatch's allocation-time affinity pinned the oldest
-  // buffered macro to; the I-032 bank preference is driven from it while the
-  // fabric is on.
-  logic                      fab_alloc_cluster;
-  logic [1:0]                fab_alloc_bank;
-  assign fab_alloc_bank   = {1'b0, fab_alloc_cluster};
-  assign o_fab_alloc_bank = fab_alloc_bank;
-  // The bypass evidence, summed over the two clusters (I-029).
-  assign o_fab_bp_captured_ctr = c0_bp_captured + c1_bp_captured;
-  assign o_fab_bp_hit_ctr      = c0_wu2_matched + c1_wu2_matched;
-  assign o_fab_bp_unauth_ctr   = c0_bp_unauth + c1_bp_unauth;
-  assign o_fab_bp_flush_ctr    = c0_bp_flush + c1_bp_flush;
-  logic                      c0_grant_valid, c1_grant_valid;
-  logic [CORE_UOP_ID_W-1:0]  c0_grant_uop, c1_grant_uop;
-  logic [31:0]               c0_alu_ctr, c1_alu_ctr, c0_br_ctr, c1_br_ctr, md_ctr;
+  // I-029: the allocation-time affinity, one entry per allocation lane; the
+  // I-032 bank preference is driven from it while the fabric is on. Dispatch
+  // exports each lane's home bank itself (target cluster % PRF banks), so the
+  // core no longer folds the cluster index -- and never folds a renamed tag,
+  // which would close a combinational cycle through the allocator. The
+  // o_fab_alloc_bank observation keeps reporting lane 0's hint, the same
+  // scalar the fabric/perf cases sampled before the per-lane cutover.
+  localparam int unsigned CORE_TGT_W = (CORE_CLUSTERS <= 1) ? 1 : $clog2(CORE_CLUSTERS);
+  logic [CORE_TGT_W-1:0]     alloc_unused_target_cluster [0:CORE_ALLOC_N-1];
+  logic [CORE_BANK_W-1:0]    fab_alloc_bank [0:CORE_ALLOC_N-1];
+  assign o_fab_alloc_bank = fab_alloc_bank[0];
+  // The bypass evidence, summed over the elaborated clusters (I-029).
+  always_comb begin
+    o_fab_bp_captured_ctr = 32'd0;
+    o_fab_bp_hit_ctr      = 32'd0;
+    o_fab_bp_unauth_ctr   = 32'd0;
+    o_fab_bp_flush_ctr    = 32'd0;
+    for (int unsigned c = 0; c < CORE_CLUSTERS; c++) begin
+      o_fab_bp_captured_ctr = o_fab_bp_captured_ctr + c_bp_captured[c];
+      o_fab_bp_hit_ctr      = o_fab_bp_hit_ctr      + c_wu2_matched[c];
+      o_fab_bp_unauth_ctr   = o_fab_bp_unauth_ctr   + c_bp_unauth[c];
+      o_fab_bp_flush_ctr    = o_fab_bp_flush_ctr    + c_bp_flush[c];
+    end
+  end
+  logic                      c_grant_valid [0:CORE_CLUSTERS-1];
+  logic [CORE_UOP_ID_W-1:0]  c_grant_uop [0:CORE_CLUSTERS-1];
+  logic [31:0]               c_alu_ctr [0:CORE_CLUSTERS-1];
+  logic [31:0]               c_br_ctr [0:CORE_CLUSTERS-1];
   // I-076: the per-cluster IQ conservation counters (uops in, issued, killed).
-  logic [31:0]               c0_ins_total, c1_ins_total;
-  logic [31:0]               c0_grant_total, c1_grant_total;
-  logic [31:0]               c0_kill_total, c1_kill_total;
+  logic [31:0]               c_ins_total [0:CORE_CLUSTERS-1];
+  logic [31:0]               c_grant_total [0:CORE_CLUSTERS-1];
+  logic [31:0]               c_kill_total [0:CORE_CLUSTERS-1];
   // I-076: the cache demand-event pulses, counted into the PMU registers below.
   logic                      ic_miss_p;
   logic                      dc_hit_p, dc_miss_p, dc_refill_p, dc_wb_p;
@@ -1148,7 +1221,7 @@ module mosaic_core #(
   logic [2:0]                fp_req_rm;
   logic                      fp_req_dst_fp, fp_req_src1_fp, fp_req_src2_fp;
   logic                      fp_req_iw, fp_req_is;
-  logic [CORE_XLEN-1:0]      fp_req_a, fp_req_b;
+  logic [CORE_XLEN-1:0]      fp_req_a, fp_req_b, fp_req_c;
   logic [CORE_IDX_W-1:0]     fp_req_rob_index;
   logic [CORE_RGEN_W-1:0]    fp_req_rob_gen;
   logic [CORE_UOP_W-1:0]     fp_req_uop_index;
@@ -1174,6 +1247,13 @@ module mosaic_core #(
   logic [CORE_RGEN_W-1:0]    fp_flag_gen_mem [0:CORE_ROB_N-1];
   logic                      fp_flag_v_mem [0:CORE_ROB_N-1];
   logic                      fp_state_wr_mem [0:CORE_ROB_N-1];
+  // Whether the instruction in a ROB slot *reads or writes FP state* -- the
+  // mstatus.FS legality predicate. Recorded at allocation from the decode's FP
+  // namespace bits (an FP destination, an FP source either side, or an explicit
+  // FP-state modifier), and consulted when the slot reaches the retirement
+  // boundary: that is the one point where every older mstatus write has retired
+  // and the field is architectural, so a stale FS can never decide legality.
+  logic                      fp_state_dep_mem [0:CORE_ROB_N-1];
   logic [CORE_RET_N-1:0] fp_merge_valid;
   logic [4:0] fp_merge_flags;
   logic [4:0]                fp_fflags_or;
@@ -1186,6 +1266,7 @@ module mosaic_core #(
   // Whether the instruction in a ROB slot writes an f-register (I-050's commit
   // namespace), recorded at allocation and read at retire.
   logic                      fp_dst_mem [0:CORE_ROB_N-1];
+  logic h_guest_mem [0:CORE_ROB_N-1], h_exec_mem [0:CORE_ROB_N-1];
   logic                      disp_mem_is_fp;
 
   // retire
@@ -1200,7 +1281,7 @@ module mosaic_core #(
   logic [$clog2(CORE_RET_N+1)-1:0] retire_count;
 
   // evidence
-  logic [31:0] commit_ctr, redirect_ctr, recovering_ctr, stop_ctr, cycle_ctr;
+  logic [31:0] commit_ctr, redirect_ctr, recovering_ctr, cycle_ctr;
   logic [31:0] squash_under_ctr, journal_ovf_ctr;
   logic [31:0] squash_acc_ctr, ckpt_ctr;
   logic [31:0] disp_alloc_ctr, disp_ins_ctr;
@@ -1300,7 +1381,28 @@ module mosaic_core #(
   // than `satp` alone. `csr_v` is a constant 0 in a profile without H, so this
   // is bit-identical to the previous test there.
   logic        xlate_active_c;
+  logic        fetch_xlate_active_c;
   logic        csr_xl_paged_c;
+  logic h_load_c, h_store_c, h_context_paged_c, lq_exec_q;
+  logic [1:0] store_env_verdict_c;
+  logic [1:0] cbo_env_verdict_c;
+  logic [1:0] h_store_physical_fault_c;
+  assign h_load_c = lq_req_valid && h_guest_mem[lq_req.id.rob_index];
+  assign h_store_c = rob_head_valid[0] && desc_is_store[0] &&
+                      h_guest_mem[rob_head_index[0]];
+  assign h_context_paged_c = (h_guest_vs_active && csr_vsatp[63:60] != 0) ||
+                             csr_hgatp[63:60] != 0;
+  always_comb begin
+    cbo_env_verdict_c = (sq_pay0_size == 4) ? h_cbo_inval_verdict
+                       : (sq_pay0_size == 7) ? h_cbo_zero_verdict : h_cbo_cf_verdict;
+    if (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U && sq_pay0_size[2] &&
+        ((sq_pay0_size == 4 && csr_senvcfg[5:4] == 0) ||
+         ((sq_pay0_size == 5 || sq_pay0_size == 6) && !csr_senvcfg[6]) ||
+         (sq_pay0_size == 7 && !csr_senvcfg[7])))
+      cbo_env_verdict_c = csr_v && cbo_env_verdict_c != 1 ? 2'd2 : 2'd1;
+    store_env_verdict_c = h_store_c ? h_vm_verdict
+                         : (sq_pay0_size[2] ? cbo_env_verdict_c : 2'd0);
+  end
 
   // The PTW's request, result and PTE-port wires.
   logic        ptw_xl_req_valid, ptw_xl_req_ready;
@@ -1326,6 +1428,7 @@ module mosaic_core #(
   logic [3:0]  ptw_xl_cause;
   logic        ptw_xl_guest;
   logic [63:0] ptw_xl_htval;
+  logic [63:0] ptw_xl_htinst;
   // Svpbmt: the translated access's page-based memory type, alongside the PA.
   logic [1:0]  ptw_xl_pbmt;
   logic        ptw_busy_q, ptw_owner_q;
@@ -1378,6 +1481,7 @@ module mosaic_core #(
   logic [3:0]  lq_vs_mode_q, lq_hg_mode_q;
   logic [43:0] lq_vs_ppn_q, lq_hg_ppn_q;
   logic        lq_vs_sum_q, lq_vs_mxr_q;
+  logic lq_pbmte_q, lq_vs_pbmte_q;
   // The architectural cause of a load's translation fault: the class (12/13/15)
   // for a plain page fault, class+8 (20/21/23) for a guest-page fault.
   logic [4:0]  lq_xl_cause_q;
@@ -1388,6 +1492,7 @@ module mosaic_core #(
   // the head's.
   logic        lq_xl_htval_valid_q;
   logic [63:0] lq_xl_htval_q;
+  logic [63:0] lq_xl_htinst_q;
   logic [CORE_IDX_W-1:0]  lq_xl_htval_idx_q;
   logic [CORE_RGEN_W-1:0] lq_xl_htval_gen_q;
   logic        lq_xl_fault_valid;
@@ -1419,6 +1524,8 @@ module mosaic_core #(
   // (see `store0_xl_fault_c`), and a lane-1 store's translation is re-presented
   // as lane 0 on a later cycle.
   logic [63:0] st_r0_htval_q;
+  logic [63:0] st_r0_htinst_q;
+  logic st_fifo_inval_flush [0:CORE_SQ_N-1];
   logic st_push0_c, st_pop_c;
   logic [63:0] sq_drain_pa_c;
   logic [63:0] st_fifo_pa [0:CORE_SQ_N-1];
@@ -1543,7 +1650,6 @@ module mosaic_core #(
   logic [31:0] desc_wr_insn [0:CORE_ALLOC_N-1];
   logic [CORE_IDX_W-1:0]      rob_alloc_ptr;
   logic [31:0] squash_nc_ctr;
-  logic        core_stop_prev;
 
   // ---------------------------------------------------- the CSR/trap path
   // The CSR file (I-019), the interrupt decision (I-020), the single staging
@@ -1585,11 +1691,19 @@ module mosaic_core #(
   // *trap* path consumes (`csr_v` itself) is untouched, so the control isolates
   // the wiring under test.
   logic                       csr_v_xl;
+  logic                       data_v_xl;
   logic                       csr_virtual_insn;
 `ifdef MOSAIC_CORE_MUTANT_XL_V_IGNORED
   assign csr_v_xl = 1'b0;
+  assign data_v_xl = 1'b0;
 `else
   assign csr_v_xl = csr_v;
+  // MPRV/MPP/MPV change data accesses only. Instruction fetch still uses the
+  // nominal privilege and V; explicit H accesses separately use SPVP.
+  assign data_v_xl = csr_v ||
+                     ((csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+                      o_csr_mstatus[17] && o_csr_mstatus[39] &&
+                      o_csr_mstatus[12:11] != mosaic_csr_pkg::MOSAIC_PRIV_M);
 `endif
   // M53: the two-stage translation roots and the VS permission bits are now the
   // input to the translation path — vsatp/hgatp are the VS/G-stage roots and
@@ -1619,6 +1733,15 @@ module mosaic_core #(
   /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0]                csr_senvcfg;
   /* verilator lint_on UNUSEDSIGNAL */
+  logic [63:0] csr_menvcfg, csr_henvcfg;
+  logic [1:0] h_vm_verdict, h_hfence_verdict, h_sret_verdict, h_wfi_verdict;
+  logic [1:0] h_fence_verdict, h_pair_verdict, h_satp_verdict;
+  logic [1:0] h_cbo_cf_verdict, h_cbo_inval_verdict, h_cbo_zero_verdict;
+  logic h_cbo_inval_flush;
+  logic [1:0] h_guest_priv, h_guest_pmm;
+  logic h_guest_vs_active, h_guest_sum, h_guest_vs_sum, h_guest_mxr, h_guest_vs_mxr;
+  logic h_guest_exec_perm;
+  logic h_pbmte_s, h_pbmte_vs;
   logic [31:0]                csr_sret_ctr, csr_trap_s_ctr;
   logic [31:0]                csr_priv_illegal_ctr, csr_priv_change_ctr;
   // The PMP unit's answer to the two questions asked of it each cycle: may the
@@ -1692,6 +1815,7 @@ module mosaic_core #(
   // identity.
   logic                       sys_sinval_vma_q;
   logic                       sys_sfence_w_inval_q, sys_sfence_inval_ir_q;
+  logic sys_hfence_vvma_q, sys_hfence_gvma_q;
   logic [15:0]                sys_src2_q;       // SFENCE.VMA's rs2 (ASID)
   logic                       fence_like_q;      // a fence or fence.i is staged
   logic                       fence_pending;     // ... and its rule still binds
@@ -1717,6 +1841,7 @@ module mosaic_core #(
   // latched with the cause and presented on `trap_htval` only while the cause
   // is a guest-page fault, so a stale value can never reach htval.
   logic [63:0]                sys_trap_htval_q;
+  logic [63:0] sys_trap_htinst_q;
   // A staged system macro that writes mstatus. It is the only state change that
   // can alter the *effective* privilege of a later memory access without
   // redirecting, so it is named once here and used both to hold younger memory
@@ -1739,6 +1864,8 @@ module mosaic_core #(
   // rule for the register ("For other traps, htval is set to zero",
   // src/hypervisor.tex L1053-L1057).
   logic [63:0]                trap_htval;
+  logic [63:0] trap_htinst;
+  logic trap_gva;
   logic                       trap_is_guest_page;
   logic [63:0]                exc_cause_head, exc_tval_head;
   logic                       exc_capture;
@@ -1754,7 +1881,6 @@ module mosaic_core #(
   logic [63:0]                trap_epc_sync, trap_epc_irq;
   logic                       sys_redir_req_valid, sys_redir_act_now;
   logic [CORE_XLEN-1:0]       sys_redir_pc;
-  logic                       trap_vector_armed;
 
   // ------------------------------------------------------- dispatch's sys bus
   logic                       disp_sys_valid, sys_ins_ready_int;
@@ -1771,6 +1897,7 @@ module mosaic_core #(
   logic                       disp_sys_sfence_has_va, disp_sys_sfence_has_asid;
   logic                       disp_sys_is_sinval_vma;
   logic                       disp_sys_is_sfence_w_inval, disp_sys_is_sfence_inval_ir;
+  logic disp_sys_is_hfence_vvma, disp_sys_is_hfence_gvma;
   logic [CORE_XLEN-1:0]       disp_sys_src1_val;
   // SFENCE.VMA's rs2 is an XLEN-wide register, but the ASID it names is
   // ASIDLEN=16 bits (the spec's ASIDMAX for Sv39); bits above ASIDMAX are
@@ -1854,6 +1981,11 @@ module mosaic_core #(
   logic                       vec_desc_release;
   logic [4:0]                 vec_desc_class, vec_desc_vd, vec_desc_vs1, vec_desc_vs2;
   logic                       vec_desc_mask_en;
+  // Operand-shape statements the descriptor's group rules need: vs1 names no
+  // vector register (scalar or selector), and vs2 of a .w widening form is at
+  // the destination size.
+  logic                       vec_desc_src1_scalar;
+  logic                       vec_desc_vs2_wide;
   logic                       vec_desc_illegal, vec_desc_vtype_legal, vec_desc_cfg_legal;
   logic [3:0]                 vec_desc_reason;
   logic [2:0]                 vec_desc_sew_log2;
@@ -2049,17 +2181,17 @@ module mosaic_core #(
   // mosaic_vec_fp: the vector floating-point lane (I-055). Its family
   // numbering, its VRF protocol and its flag rule are the unit's own; the
   // engine routes a `kind == 4` macro to it and shares the VRF with it. The
-  // capability word enables all ten declared families -- the unit's own
-  // legality gate refuses a family it cannot execute at the configured SEW.
-  localparam logic [9:0]      VEC_FP_CAPS = 10'h3FF;
+  // capability word enables the fifteen declared families -- the unit's own
+  // legality gate refuses unsupported SEW/LMUL/form combinations.
+  localparam logic [14:0]     VEC_FP_CAPS = 15'h7FFF;
 `ifdef MOSAIC_CORE_MUTANT_VEC_FP_CAPS_OFF
   // NEGATIVE CONTROL: every vector-FP capability bit is clear, so the unit
   // refuses each family exactly as it did before the wiring and the core-level
   // FP case's first arithmetic check fails with the illegal-instruction trap it
   // names.
-  localparam logic [9:0]      VEC_FP_CAPS_EFF = 10'h000;
+  localparam logic [14:0]     VEC_FP_CAPS_EFF = 15'h0000;
 `else
-  localparam logic [9:0]      VEC_FP_CAPS_EFF = VEC_FP_CAPS;
+  localparam logic [14:0]     VEC_FP_CAPS_EFF = VEC_FP_CAPS;
 `endif
   logic                       vec_fp_exec_valid;
   logic vec_fp_done, vec_fp_illegal;
@@ -2179,7 +2311,7 @@ module mosaic_core #(
   // `want_imem_req` reads it and slang rejects a use that precedes its
   // declaration (Verilator accepts either order, so only the second tool sees it).
   logic                     cache_fence_busy;
-  assign want_imem_req      = !core_stop && !recovering && !wfi_halt && !cache_fence_busy;
+  assign want_imem_req      = !recovering && !wfi_halt && !cache_fence_busy;
   // The sequential program counter. RISC-V instructions are 2 or 4 bytes, so the
   // byte after the instruction being answered is `its PC + its own length` --
   // and the length only exists in the answer. `fetch_rsp_live` is high in the
@@ -2223,8 +2355,8 @@ module mosaic_core #(
   // outside RAM. CASE=fetch.translation_required's first check names it.
   assign fetch_xl_ready_c = 1'b1;
 `else
-  assign fetch_xl_ready_c = (!xlate_active_c && (fetch_xl_state_q == FX_IDLE)) ||
-                            ( xlate_active_c &&
+  assign fetch_xl_ready_c = (!fetch_xlate_active_c && (fetch_xl_state_q == FX_IDLE)) ||
+                            ( fetch_xlate_active_c &&
                               (((fetch_xl_state_q == FX_READY) && fetch_xl_match_c) ||
                                ((fetch_xl_state_q == FX_IDLE) && itlb_hit_c)));
 `endif
@@ -2236,21 +2368,21 @@ module mosaic_core #(
     fetch_xl_pa_c = fetch_next_pc;
     if (fetch_xl_state_q == FX_READY) begin
       fetch_xl_pa_c = fetch_xl_pa_q;
-    end else if (xlate_active_c && (fetch_xl_state_q == FX_IDLE) && itlb_hit_c) begin
+    end else if (fetch_xlate_active_c && (fetch_xl_state_q == FX_IDLE) && itlb_hit_c) begin
       fetch_xl_pa_c = itlb_hit_pa;
     end
 `endif
   end
   // A miss enters the walk; the TLB's own ready is the handshake.
-  assign fetch_xl_go_c    = (fetch_xl_state_q == FX_IDLE) && xlate_active_c &&
+  assign fetch_xl_go_c    = (fetch_xl_state_q == FX_IDLE) && fetch_xlate_active_c &&
                             !itlb_hit_c && fetch_xl_want_c && itlb_xl_req_ready;
   assign itlb_xl_req_valid = (fetch_xl_state_q == FX_WALK) ||
-                             ((fetch_xl_state_q == FX_IDLE) && xlate_active_c &&
+                             ((fetch_xl_state_q == FX_IDLE) && fetch_xlate_active_c &&
                               !itlb_hit_c && fetch_xl_want_c);
   // A redirect, a mode transition, or a PC that has moved past the VA the walk
   // is for withdraws the walk. The TLB then installs nothing (its own generation
   // rule) and the stage re-probes the current PC.
-  assign fetch_xl_cancel_c = fetch_redir_valid || !xlate_active_c ||
+  assign fetch_xl_cancel_c = fetch_redir_valid || !fetch_xlate_active_c ||
                              ((fetch_xl_state_q == FX_WALK) && !fetch_xl_match_c &&
                               !itlb_xl_rsp_valid);
   assign fetch_xl_offer_c = (fetch_xl_state_q == FX_FAULT) && fetch_xl_match_c &&
@@ -2282,7 +2414,7 @@ module mosaic_core #(
   // current one.
   assign fetch_pmp_deny_c = want_imem_req && fetch_slot_free && fetch_xl_ready_c &&
                             (fetch_outstanding == {CORE_FETCH_CNT_W{1'b0}}) &&
-                            !fetch_rsp_live && !pmp_fetch_allow;
+                            !fetch_rsp_live && !fetch_out_valid && !pmp_fetch_allow;
 
   // ------------------------------------------------------- the L1 cache path
   // The instruction side: fetch's request port is the wrapper's CPU side and the
@@ -2358,7 +2490,8 @@ module mosaic_core #(
       fetch_xl_pa_q    <= {CORE_XLEN{1'b0}};
       fetch_xl_cause_q <= mosaic_pkg::EXC_INSN_ACCESS[4:0];
       fetch_xl_htval_q <= 64'd0;
-    end else if (fetch_redir_valid || !xlate_active_c) begin
+      fetch_xl_htinst_q <= 64'd0;
+    end else if (fetch_redir_valid || !fetch_xlate_active_c) begin
       fetch_xl_state_q <= FX_IDLE;
     end else begin
       unique case (fetch_xl_state_q)
@@ -2376,6 +2509,7 @@ module mosaic_core #(
               // GPA rides with it.
               fetch_xl_cause_q <= itlb_xl_cause + (itlb_xl_guest ? 5'd8 : 5'd0);
               fetch_xl_htval_q <= itlb_xl_guest ? itlb_xl_htval : 64'd0;
+              fetch_xl_htinst_q <= itlb_xl_guest ? itlb_xl_htinst : 64'd0;
               fetch_xl_state_q <= FX_FAULT;
             end else begin
               fetch_xl_pa_q    <= itlb_xl_pa;
@@ -2564,6 +2698,8 @@ module mosaic_core #(
       .mem_req_ready_i (imem_req_ready),
       .mem_req_o       (imem_req),
       .mem_req_id_o    (imem_req_id),
+      .mem_req_pf_o    (),
+      .mem_req_tag_o   (),
       .mem_req_cpu_o   (),
       .mem_req_epoch_o (imem_req_epoch),
       .mem_rsp_valid_i (imem_rsp_valid),
@@ -2700,6 +2836,40 @@ module mosaic_core #(
   // declared lane-local here and bound to this lane's instruction, so the body
   // is unchanged and the width is the only thing that moved. `grp_ctl[gi]` is
   // this lane's control word.
+  // The vector floating-point families, in mosaic_vec_fp's own numbering (its
+  // NFAM table, I-055). They are a *different* numbering from the integer
+  // ALU's, which is why `vec_kind_c` (not `vec_family_c` alone) selects the
+  // unit that consumes a macro.
+  localparam logic [4:0] VECFP_ELEM      = 5'd0;
+  localparam logic [4:0] VECFP_MINMAX    = 5'd1;
+  localparam logic [4:0] VECFP_SGNJ      = 5'd2;
+  localparam logic [4:0] VECFP_CMP       = 5'd3;
+  localparam logic [4:0] VECFP_CVT       = 5'd4;
+  localparam logic [4:0] VECFP_WIDE      = 5'd5;
+  localparam logic [4:0] VECFP_NARROW    = 5'd6;
+  localparam logic [4:0] VECFP_REDSUM    = 5'd7;
+  localparam logic [4:0] VECFP_REDMINMAX = 5'd8;
+  localparam logic [4:0] VECFP_REDWIDE   = 5'd9;
+  // The I-051 descriptor classes those families map to. A widening FP
+  // conversion has a 2*SEW destination, a narrowing one a 2*SEW source, and an
+  // FP reduction writes vd[0] and may not overlap either source; the descriptor
+  // already carries each of those rules, so the mapping reuses them rather than
+  // duplicating them.
+  localparam logic [4:0] VOPC_VFP     = 5'd10;  // VOP_VFP
+  localparam logic [4:0] VOPC_VNARROW = 5'd4;   // VOP_VNARROW (src 2*SEW)
+  localparam logic [4:0] VOPC_VFPWIDE = 5'd11;  // VOP_VFPWIDE (dst 2*SEW)
+  localparam logic [4:0] VOPC_VFPRED  = 5'd12;  // VOP_VFPRED
+  // The full-family FP groups below map onto mosaic_vec_fp's families 10..14
+  // (the same NFAM numbering as the families above; confirmed against
+  // riscv-opcodes `rv_v`). The descriptor's class for the two scalar moves:
+  // a move's destination is one register (or the f register named by the vd
+  // field), never an LMUL-sized group.
+  localparam logic [4:0] VECFP_SQRT      = 5'd10;
+  localparam logic [4:0] VECFP_FMA       = 5'd11;
+  localparam logic [4:0] VECFP_WIDEFMA   = 5'd12;
+  localparam logic [4:0] VECFP_MISC      = 5'd13;
+  localparam logic [4:0] VECFP_WIDEARITH = 5'd14;
+  localparam logic [4:0] VOPC_VSPECIAL   = 5'd17;  // VOP_VSPECIAL (scalar moves)
   for (genvar gi = 0; gi < CORE_DECODE_W; gi++) begin : g_dec
     logic [31:0]             fetch_out_bits;
     logic                    fetch_insn16;
@@ -2813,6 +2983,29 @@ module mosaic_core #(
                              (fetch_out_bits[24:20] == 5'd1) &&
                              (fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM);
 `endif
+  // H encodings are decoded structurally here; privilege is checked at the
+  // architectural/memory boundary, never from speculative fetch state.
+  logic hlv_c, hlvx_c, hsv_c, hfence_vvma_c, hfence_gvma_c;
+  logic [1:0] h_width_c;
+  assign h_width_c = fetch_out_bits[27:26];
+  assign hlv_c = mosaic_csr_pkg::MOSAIC_CSR_HAS_H && !fetch_insn16 &&
+      fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM && fetch_out_bits[14:12] == 3'b100 &&
+      fetch_out_bits[31:28] == 4'b0110 && !fetch_out_bits[25] &&
+      (fetch_out_bits[24:20] == 0 || fetch_out_bits[24:20] == 1) &&
+      !(h_width_c == 2'b11 && fetch_out_bits[20]);
+  assign hlvx_c = mosaic_csr_pkg::MOSAIC_CSR_HAS_H && !fetch_insn16 &&
+      fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM && fetch_out_bits[14:12] == 3'b100 &&
+      fetch_out_bits[31:28] == 4'b0110 && !fetch_out_bits[25] &&
+      fetch_out_bits[24:20] == 3 && (h_width_c == 1 || h_width_c == 2);
+  assign hsv_c = mosaic_csr_pkg::MOSAIC_CSR_HAS_H && !fetch_insn16 &&
+      fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM && fetch_out_bits[14:12] == 3'b100 &&
+      fetch_out_bits[31:28] == 4'b0110 && fetch_out_bits[25] && fetch_out_bits[11:7] == 0;
+  assign hfence_vvma_c = mosaic_csr_pkg::MOSAIC_CSR_HAS_H && !fetch_insn16 &&
+      fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM && fetch_out_bits[14:12] == 0 &&
+      fetch_out_bits[11:7] == 0 && fetch_out_bits[31:25] == 7'b0010001;
+  assign hfence_gvma_c = mosaic_csr_pkg::MOSAIC_CSR_HAS_H && !fetch_insn16 &&
+      fetch_out_bits[6:0] == mosaic_pkg::OP_SYSTEM && fetch_out_bits[14:12] == 0 &&
+      fetch_out_bits[11:7] == 0 && fetch_out_bits[31:25] == 7'b0110001;
 
   // A-extension decode (I-039), also done here rather than in mosaic_decoder and
   // for the same ownership reason as WFI: the decoder's case asserts every
@@ -2913,12 +3106,10 @@ module mosaic_core #(
   // decoder's own case. The integration recognises the encodings it needs from
   // the raw word and leaves the decoder's illegal set untouched.
   //
-  // Two opcode families are decoded: OP-FP (1010011), which dispatch routes to
-  // the shared floating-point unit, and OP-FP-LOAD/OP-FP-STORE (0000111/0100111),
-  // which are ordinary memory macros whose register operand lives in the FP
-  // namespace. A reserved funct7/funct3/rs2 combination leaves `fp_legal_c` low,
-  // so the control word stays fully illegal and the machine stops at it, exactly
-  // as for a reserved AMO.
+  // OP-FP and the four R4 fused opcodes route to the shared floating-point
+  // unit. OP-FP-LOAD/OP-FP-STORE are ordinary memory macros with FP register
+  // operands. Reserved format, rounding and operand-field combinations remain
+  // illegal.
   logic        fp_legal_c;
   logic [6:0]  fp_f7_c;
   logic [2:0]  fp_f3_c;
@@ -2937,6 +3128,7 @@ module mosaic_core #(
   logic        fp_mod_c;
   logic        fp_uses_rs1_c;
   logic        fp_uses_rs2_c;
+  logic        fp_uses_rs3_c;
   logic        fp_reg_write_c;
   logic [2:0]  fp_rm_c;
   logic        fp_iw_c;
@@ -2973,6 +3165,7 @@ module mosaic_core #(
     fp_mod_c       = 1'b0;
     fp_uses_rs1_c  = 1'b0;
     fp_uses_rs2_c  = 1'b0;
+    fp_uses_rs3_c  = 1'b0;
     fp_reg_write_c = 1'b0;
     fp_rm_c        = 3'b000;
     fp_iw_c        = 1'b0;
@@ -2986,6 +3179,27 @@ module mosaic_core #(
       fp_iw_c  = fp_rs2_c[1];
       fp_is_c  = ~fp_rs2_c[0];
       case (fetch_out_bits[6:0])
+        mosaic_pkg::OP_FMADD, mosaic_pkg::OP_FMSUB,
+        mosaic_pkg::OP_FNMSUB, mosaic_pkg::OP_FNMADD: begin
+          // R4 fmt is bits26:25; rs3 is31:27, never an OP-FP funct7.
+          // Only S/D arithmetic is in this scalar ISA surface.
+          fp_legal_c = (fetch_out_bits[26:25] < 2) && !fp_rm_bad_c;
+          fp_fmt_c = fetch_out_bits[26:25] == 2'b00;
+          case (fetch_out_bits[6:0])
+            mosaic_pkg::OP_FMADD:  fp_op_c = mosaic_pkg::FP_MADD;
+            mosaic_pkg::OP_FMSUB:  fp_op_c = mosaic_pkg::FP_MSUB;
+            mosaic_pkg::OP_FNMSUB: fp_op_c = mosaic_pkg::FP_NMSUB;
+            default:              fp_op_c = mosaic_pkg::FP_NMADD;
+          endcase
+          fp_s1_is_fp_c = 1'b1;
+          fp_s2_is_fp_c = 1'b1;
+          fp_dst_is_fp_c = 1'b1;
+          fp_uses_rs1_c = 1'b1;
+          fp_uses_rs2_c = 1'b1;
+          fp_uses_rs3_c = 1'b1;
+          fp_reg_write_c = 1'b1;
+          fp_mod_c = 1'b1;
+        end
         mosaic_pkg::OP_FP: begin
           // Arithmetic, min/max, compare, classify, move and convert all read
           // an FP register as rs1; the arithmetic and min/max forms also read
@@ -3007,11 +3221,14 @@ module mosaic_core #(
             7'b0001001: begin fp_op_c = mosaic_pkg::FP_MUL;   fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
             7'b0001100: begin fp_op_c = mosaic_pkg::FP_DIV;   fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
             7'b0001101: begin fp_op_c = mosaic_pkg::FP_DIV;   fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b1; fp_legal_c = ~fp_rm_bad_c; end
-            // fsqrt is a legal encoding whose datapath I-049 declared absent: it
-            // is decoded and routed, and the unit returns the canonical quiet
-            // NaN with NV rather than a plausible number.
-            7'b0101100: begin fp_op_c = mosaic_pkg::FP_SQRT;  fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b0; fp_legal_c = ~fp_rm_bad_c; end
-            7'b0101101: begin fp_op_c = mosaic_pkg::FP_SQRT;  fp_fmt_c = 1'b0; fp_uses_rs2_c = 1'b0; fp_legal_c = ~fp_rm_bad_c; end
+            7'b0101100: begin
+              fp_op_c = mosaic_pkg::FP_SQRT; fp_fmt_c = 1'b1;
+              fp_legal_c = !fp_rm_bad_c && fp_rs2_c == 0;
+            end
+            7'b0101101: begin
+              fp_op_c = mosaic_pkg::FP_SQRT; fp_fmt_c = 1'b0;
+              fp_legal_c = !fp_rm_bad_c && fp_rs2_c == 0;
+            end
             7'b0010000: begin
               fp_fmt_c = 1'b1; fp_uses_rs2_c = 1'b1;
               case (fp_f3_c)
@@ -3308,11 +3525,15 @@ module mosaic_core #(
   //
   // Supported: vsetvli/vsetivli/vsetvl; unit-stride vector loads and stores;
   // the integer arithmetic and logical forms vadd/vsub/vand/vor/vxor in their
-  // vv/vx/vi shapes. Every other OP-V encoding (multiply, divide, widening,
-  // narrowing, extension, reduction, mask, slide, FP, the segmented/indexed/
-  // whole/mask memory modes, vector AMO) is refused -- the machine stops at it
-  // exactly as it stops at any undecoded instruction -- and the report names
-  // each as unreachable.
+  // vv/vx/vi shapes, and the full vector-FP families (arithmetic, compare,
+  // conversion, reduction, sign-injection, min/max, the fused and widening
+  // accumulate groups, sqrt/estimate/class, merge/splat and the two scalar
+  // moves). Every other OP-V encoding -- an integer group beyond its decoded
+  // lines, extension, slide, the segmented/indexed/whole/mask memory modes,
+  // vector AMO, and every reserved FP field pattern -- decodes as a vector
+  // macro the engine refuses, so the machine takes a precise
+  // illegal-instruction trap at the ROB head rather than stopping as an
+  // undecoded word; the report names each as unreachable.
   logic        vec_legal_c;
   logic [5:0]  vec_f6_c;
   logic [2:0]  vec_f3_c;
@@ -3331,29 +3552,6 @@ module mosaic_core #(
   logic [2:0]  vec_eew_sew_c;
   logic [63:0] vec_imm_c;
 
-  // The vector floating-point families, in mosaic_vec_fp's own numbering (its
-  // NFAM table, I-055). They are a *different* numbering from the integer
-  // ALU's, which is why `vec_kind_c` (not `vec_family_c` alone) selects the
-  // unit that consumes a macro.
-  localparam logic [4:0] VECFP_ELEM      = 5'd0;
-  localparam logic [4:0] VECFP_MINMAX    = 5'd1;
-  localparam logic [4:0] VECFP_SGNJ      = 5'd2;
-  localparam logic [4:0] VECFP_CMP       = 5'd3;
-  localparam logic [4:0] VECFP_CVT       = 5'd4;
-  localparam logic [4:0] VECFP_WIDE      = 5'd5;
-  localparam logic [4:0] VECFP_NARROW    = 5'd6;
-  localparam logic [4:0] VECFP_REDSUM    = 5'd7;
-  localparam logic [4:0] VECFP_REDMINMAX = 5'd8;
-  localparam logic [4:0] VECFP_REDWIDE   = 5'd9;
-  // The I-051 descriptor classes those families map to. A widening FP
-  // conversion has a 2*SEW destination, a narrowing one a 2*SEW source, and an
-  // FP reduction writes vd[0] and may not overlap either source; the descriptor
-  // already carries each of those rules, so the mapping reuses them rather than
-  // duplicating them.
-  localparam logic [4:0] VOPC_VFP     = 5'd10;  // VOP_VFP
-  localparam logic [4:0] VOPC_VNARROW = 5'd4;   // VOP_VNARROW (src 2*SEW)
-  localparam logic [4:0] VOPC_VFPWIDE = 5'd11;  // VOP_VFPWIDE (dst 2*SEW)
-  localparam logic [4:0] VOPC_VFPRED  = 5'd12;  // VOP_VFPRED
 
   always_comb begin
     vec_legal_c     = 1'b0;
@@ -3405,12 +3603,8 @@ module mosaic_core #(
             // OPIVX (100) and OPIVI (011), from riscv-opcodes' `rv_v`
             // extension: add/sub, logic, min/max, the mask-producing compares,
             // the saturating adds/subs, the shifts, the narrowing forms,
-            // vrgather.vv, vslideup.vx / vslidedown.vx and the widening
-            // reductions. Only the operations and forms that have delivered
-            // unit-level evidence are decoded here; every other encoding in
-            // these funct3 classes (vrsub, the carry/merge/move forms, the
-            // `.vi` forms, vrgatherei16.vv) falls through to `default` and is
-            // refused rather than mapped to something plausible.
+            // gathers, slides and widening reductions. Reserved forms still
+            // fall through rather than being mapped to a plausible operation.
             vec_kind_c   = 3'd1;
             vec_class_c  = 5'd0;   // VOP_IVV
             vec_mask_en_c = !fetch_out_bits[25];
@@ -3423,6 +3617,9 @@ module mosaic_core #(
                   vec_family_c = 5'd0; vec_op_c = 4'd1; vec_legal_c = 1'b1;
                 end
               end
+              6'b000011: if (vec_form_c != 2'd0) begin                                          // vrsub.vx/vi
+                vec_family_c = 5'd0; vec_op_c = 4'd2; vec_legal_c = 1'b1;
+              end
               6'b000001: if (vec_form_c != 2'd2) begin                                          // vandn (Zvbb)
                 vec_family_c = 5'd6; vec_op_c = 4'd4; vec_legal_c = 1'b1;
               end
@@ -3433,13 +3630,13 @@ module mosaic_core #(
               6'b001001: begin vec_family_c = 5'd6; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vand
               6'b001010: begin vec_family_c = 5'd6; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vor
               6'b001011: begin vec_family_c = 5'd6; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vxor
-              6'b001100: if (vec_form_c == 2'd0) begin                                          // vrgather.vv
+              6'b001100: begin                                                                // vrgather.vv/vx/vi
                 vec_family_c = 5'd13; vec_op_c = 4'd0; vec_class_c = 5'd9; vec_legal_c = 1'b1;
               end
-              6'b001110: if (vec_form_c == 2'd1) begin                                          // vslideup.vx
+              6'b001110: if (vec_form_c != 2'd0) begin                                          // vslideup.vx/vi
                 vec_family_c = 5'd12; vec_op_c = 4'd0; vec_class_c = 5'd9; vec_legal_c = 1'b1;
               end
-              6'b001111: if (vec_form_c == 2'd1) begin                                          // vslidedown.vx
+              6'b001111: if (vec_form_c != 2'd0) begin                                          // vslidedown.vx/vi
                 vec_family_c = 5'd12; vec_op_c = 4'd1; vec_class_c = 5'd9; vec_legal_c = 1'b1;
               end
               6'b011000, 6'b011001, 6'b011010, 6'b011011,
@@ -3453,9 +3650,9 @@ module mosaic_core #(
               6'b100001: if (vec_form_c != 2'd2) begin vec_family_c = 5'd9; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vsadd
               6'b100010: if (vec_form_c != 2'd2) begin vec_family_c = 5'd9; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vssubu
               6'b100011: if (vec_form_c != 2'd2) begin vec_family_c = 5'd9; vec_op_c = 4'd3; vec_legal_c = 1'b1; end  // vssub
-              6'b100101: if (vec_form_c != 2'd2) begin vec_family_c = 5'd4; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vsll
-              6'b101000: if (vec_form_c != 2'd2) begin vec_family_c = 5'd4; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vsrl
-              6'b101001: if (vec_form_c != 2'd2) begin vec_family_c = 5'd4; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vsra
+              6'b100101: begin vec_family_c = 5'd4; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vsll.vv/vx/vi
+              6'b101000: begin vec_family_c = 5'd4; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vsrl.vv/vx/vi
+              6'b101001: begin vec_family_c = 5'd4; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vsra.vv/vx/vi
               6'b010100: begin                                                                  // vror (Zvbb, vv/vx/vi)
                 vec_family_c = 5'd4; vec_op_c = 4'd4; vec_legal_c = 1'b1;
               end
@@ -3481,9 +3678,13 @@ module mosaic_core #(
               default: ;
             endcase
             if (vec_form_c == 2'd2) begin
-              // The immediate form's scalar operand is the sign-extended 5-bit
-              // `imm` field.
+              // Arithmetic immediates are signed; shifts and permutation
+              // indices are unsigned five-bit immediates.
               vec_imm_c = {{59{fetch_out_bits[19]}}, fetch_out_bits[19:15]};
+              if ((vec_family_c == 5'd4) || (vec_family_c == 5'd12) ||
+                  (vec_family_c == 5'd13)) begin
+                vec_imm_c = {59'd0, fetch_out_bits[19:15]};
+              end
               if ((vec_family_c == 5'd4) && (vec_op_c == 4'd4)) begin
                 // vror.vi (Zvbb): its shift amount is a 6-bit zimm formed from
                 // the low bit of the funct6 field and the rs1 field,
@@ -3611,19 +3812,22 @@ module mosaic_core #(
             // capability gate refuses a family it does not implement.
             //
             // funct3 001 = OPFVV (.vv, vector-vector) and 101 = OPFVF (.vf,
-            // vector-scalar, the scalar operand x[rs1]). An FP vector
-            // instruction carries *no* rounding-mode field: the dynamic `frm`
-            // applies, except the fixed-`rtz` conversions. So the operation is
-            // selected by the funct6 alone, except the conversion group
-            // (funct6 0x12) whose rs1 field names the operation -- that field
-            // is not a register for those encodings, which is why the .vv form
-            // (uses_rs1 = false) is the only legal one for them.
+            // vector-scalar, the scalar operand f[rs1], read through the FP
+            // rename map). An FP vector instruction carries *no* rounding-mode
+            // field: the dynamic `frm` applies, except the fixed-`rtz`
+            // conversions and the fixed round-to-odd narrowing form. So the
+            // operation is selected by the funct6 alone, except the groups
+            // whose rs1 field names an operation -- the conversion group
+            // (funct6 0x12) and the unary group (0x13) -- for which the .vv
+            // form (uses_rs1 = false) is the only legal one.
             //
-            // Deliberately refused (they fall to `default`): the fused
-            // multiply-accumulate forms (`vfmadd`, `vfmacc`, ...), the widening
-            // arithmetic (`vfwadd`, `vfwmul`, `vfwredosum`, ...), `vfsqrt`,
-            // `vfclass`, `vfmerge`/`vfmv.*`, and `vfncvt.rod.f.f.w` -- none has
-            // a family in mosaic_vec_fp, so none can be advertised.
+            // Deliberately refused (they fall to `default`): the reserved
+            // selectors inside the 0x12/0x13 groups, the OPFVF encodings of
+            // 0x13, every reserved merge/move form (an OPFVV 0x17 with vm=0, an
+            // OPFVF 0x17, a vfmv.v.f with vs2 != 0, any vm=0 scalar move,
+            // vfmv.f.s with rs1 != 0, vfmv.s.f with vs2 != 0), and the two
+            // widening reductions' OPFVF encodings. None of those is a defined
+            // instruction, so none is advertised.
             vec_kind_c    = 3'd4;
             vec_class_c   = VOPC_VFP;
             vec_form_c    = (vec_f3_c == 3'b101) ? 2'd1 : 2'd0;
@@ -3653,11 +3857,13 @@ module mosaic_core #(
                 // rs1 field naming the operation (rv_v's `vfcvt`/`vfwcvt`/
                 // `vfncvt` lines). The selector is *not* the operation id: the
                 // ids mosaic_vec_fp's table uses are dense (0..4 ordinary,
-                // 5/6 rtz) while the selector has reserved gaps (0x04/0x05,
-                // 0x0D, 0x15), so each group is remapped below rather than
-                // sliced. `vfncvt.rod.f.f.w` (0x15) is refused: round to odd is
-                // not one of the five modes the shared FPU implements.
-                case (vec_vs1_c)
+                // 5/6 rtz, 7 round-to-odd) while the selector has reserved
+                // gaps (0x04/0x05, 0x0D), so each group is remapped below
+                // rather than sliced. Every conversion exists in the .vv form
+                // only: the OPFVF encodings of this funct6 are reserved, so
+                // the whole arm is guarded to funct3 001.
+                if (vec_f3_c == 3'b001) begin
+                  case (vec_vs1_c)
                   5'h00: begin vec_family_c = VECFP_CVT; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vfcvt.xu.f.v
                   5'h01: begin vec_family_c = VECFP_CVT; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vfcvt.x.f.v
                   5'h02: begin vec_family_c = VECFP_CVT; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vfcvt.f.xu.v
@@ -3686,25 +3892,28 @@ module mosaic_core #(
 `endif
                     vec_legal_c = 1'b1;
                   end
-                  5'h10, 5'h11, 5'h12, 5'h13, 5'h14, 5'h16, 5'h17: begin  // vfncvt.*
+                  5'h10, 5'h11, 5'h12, 5'h13, 5'h14, 5'h15, 5'h16, 5'h17: begin  // vfncvt.*
                     // 0x10..0x14 name the five ordinary narrowing forms, ids
-                    // 0..4; 0x16/0x17 name the two fixed-rtz forms, ids 5/6.
-                    // 0x15 (round to odd) stays in `default`.
+                    // 0..4; 0x16/0x17 name the two fixed-rtz forms, ids 5/6;
+                    // 0x15 is the round-to-odd narrowing conversion, id 7.
                     vec_family_c = VECFP_NARROW; vec_class_c = VOPC_VNARROW;
 `ifdef MOSAIC_CORE_MUTANT_VEC_HALF_SEL_RAW
                     // NEGATIVE CONTROL: raw selector as the id, so 0x16/0x17
                     // name 6/7 -- 7 falls off the table's end and 6 answers the
-                    // wrong rtz form (x instead of xu).
+                    // wrong rtz form (x instead of xu), and 0x15 answers the
+                    // wrong rtz form too instead of the round-to-odd id.
                     vec_op_c = vec_vs1_c[3:0];
 `else
                     vec_op_c = (vec_vs1_c == 5'h16) ? 4'd5
                              : (vec_vs1_c == 5'h17) ? 4'd6
+                             : (vec_vs1_c == 5'h15) ? 4'd7
                              : vec_vs1_c[3:0];           // 0x10..0x14 -> 0..4
 `endif
                     vec_legal_c = 1'b1;
                   end
-                  default: ;   // vfncvt.rod.f.f.w (0x15) and every other id
+                  default: ;   // the reserved selectors (0x04/0x05, 0x0D, ...)
                 endcase
+                end
               end
               6'b011000: begin vec_family_c = VECFP_CMP; vec_op_c = 4'd0; vec_class_c = 5'd7; vec_legal_c = 1'b1; end  // vmfeq
               6'b011001: begin vec_family_c = VECFP_CMP; vec_op_c = 4'd3; vec_class_c = 5'd7; vec_legal_c = 1'b1; end  // vmfle
@@ -3729,6 +3938,85 @@ module mosaic_core #(
               end
               6'b100111: if (vec_f3_c == 3'b101) begin  // vfrsub.vf
                 vec_family_c = VECFP_ELEM; vec_op_c = 4'd2; vec_legal_c = 1'b1;
+              end
+              // -------- the fused multiply-accumulate group (rv_v, funct6
+              // 1010xx / 1011xx). Family 11, whose table has the accumulate
+              // forms at ops 0..3 (the old destination element is the addend)
+              // and the madd forms at ops 4..7; the low two selector bits pick
+              // the sign variant in both form groups. Both the .vv and the .vf
+              // form exist for all eight; the scalar of a .vf is f[rs1].
+              6'b101000: begin vec_family_c = VECFP_FMA; vec_op_c = 4'd4; vec_legal_c = 1'b1; end  // vfmadd
+              6'b101001: begin vec_family_c = VECFP_FMA; vec_op_c = 4'd5; vec_legal_c = 1'b1; end  // vfnmadd
+              6'b101010: begin vec_family_c = VECFP_FMA; vec_op_c = 4'd6; vec_legal_c = 1'b1; end  // vfmsub
+              6'b101011: begin vec_family_c = VECFP_FMA; vec_op_c = 4'd7; vec_legal_c = 1'b1; end  // vfnmsub
+              6'b101100: begin vec_family_c = VECFP_FMA; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vfmacc
+              6'b101101: begin vec_family_c = VECFP_FMA; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vfnmacc
+              6'b101110: begin vec_family_c = VECFP_FMA; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vfmsac
+              6'b101111: begin vec_family_c = VECFP_FMA; vec_op_c = 4'd3; vec_legal_c = 1'b1; end  // vfnmsac
+              // -------- the widening arithmetic group (family 14): SEW=32
+              // only at the unit (2*SEW = ELEN), destination 2*SEW / EMUL
+              // 2*LMUL (VOPC_VFPWIDE). 110000/110010 are the narrow-source
+              // add/sub (vs2 narrow), 110100/110110 the .w forms (vs2 already
+              // wide), 111000 the multiply; each in its .vv and .vf shape.
+              6'b110000: begin vec_family_c = VECFP_WIDEARITH; vec_op_c = 4'd0;
+                               vec_class_c = VOPC_VFPWIDE; vec_legal_c = 1'b1; end  // vfwadd.vv/vf
+              6'b110010: begin vec_family_c = VECFP_WIDEARITH; vec_op_c = 4'd1;
+                               vec_class_c = VOPC_VFPWIDE; vec_legal_c = 1'b1; end  // vfwsub.vv/vf
+              6'b110100: begin vec_family_c = VECFP_WIDEARITH; vec_op_c = 4'd3;
+                               vec_class_c = VOPC_VFPWIDE; vec_legal_c = 1'b1; end  // vfwadd.wv/wf
+              6'b110110: begin vec_family_c = VECFP_WIDEARITH; vec_op_c = 4'd4;
+                               vec_class_c = VOPC_VFPWIDE; vec_legal_c = 1'b1; end  // vfwsub.wv/wf
+              6'b111000: begin vec_family_c = VECFP_WIDEARITH; vec_op_c = 4'd2;
+                               vec_class_c = VOPC_VFPWIDE; vec_legal_c = 1'b1; end  // vfwmul.vv/vf
+              // -------- the widening fused accumulate group (family 12):
+              // 111100..111111, ops 0..3, .vv and .vf, destination 2*SEW.
+              6'b111100: begin vec_family_c = VECFP_WIDEFMA; vec_op_c = 4'd0;
+                               vec_class_c = VOPC_VFPWIDE; vec_legal_c = 1'b1; end  // vfwmacc
+              6'b111101: begin vec_family_c = VECFP_WIDEFMA; vec_op_c = 4'd1;
+                               vec_class_c = VOPC_VFPWIDE; vec_legal_c = 1'b1; end  // vfwnmacc
+              6'b111110: begin vec_family_c = VECFP_WIDEFMA; vec_op_c = 4'd2;
+                               vec_class_c = VOPC_VFPWIDE; vec_legal_c = 1'b1; end  // vfwmsac
+              6'b111111: begin vec_family_c = VECFP_WIDEFMA; vec_op_c = 4'd3;
+                               vec_class_c = VOPC_VFPWIDE; vec_legal_c = 1'b1; end  // vfwnmsac
+              // -------- the unary group (funct6 0x13): the vs1 field names the
+              // operation, so only the .vv form exists -- the OPFVF encodings
+              // of this funct6 are reserved. Reserved selectors stay illegal.
+              6'b010011: if (vec_f3_c == 3'b001) begin
+                case (vec_vs1_c)
+                  5'h00: begin vec_family_c = VECFP_SQRT; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vfsqrt.v
+                  5'h04: begin vec_family_c = VECFP_MISC; vec_op_c = 4'd6; vec_legal_c = 1'b1; end  // vfrsqrt7.v
+                  5'h05: begin vec_family_c = VECFP_MISC; vec_op_c = 4'd5; vec_legal_c = 1'b1; end  // vfrec7.v
+                  5'h10: begin vec_family_c = VECFP_MISC; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vfclass.v
+                  default: ;   // reserved selector: the whole encoding stays illegal
+                endcase
+              end
+              // -------- merge and splat (funct6 0x17, OPFVF only). The two
+              // share the encoding: vfmerge.vfm is the masked form (vm = 0,
+              // the v0.t form) and vfmv.v.f is vm = 1 with vs2 = v0. Both
+              // take the FP scalar f[rs1]. The OPFVV encodings of this
+              // funct6 are reserved, as is vm = 1 with vs2 != 0.
+              6'b010111: begin
+                if (vec_f3_c == 3'b101) begin
+                  if (!fetch_out_bits[25]) begin
+                    vec_family_c = VECFP_MISC; vec_op_c = 4'd1; vec_legal_c = 1'b1;  // vfmerge.vfm
+                  end else if (vec_vs2_c == 5'd0) begin
+                    vec_family_c = VECFP_MISC; vec_op_c = 4'd2; vec_legal_c = 1'b1;  // vfmv.v.f
+                  end
+                end
+              end
+              // -------- the scalar moves (funct6 0x10): always vm=1, one
+              // register in, one register (or f register) out, independent of
+              // LMUL. vfmv.f.s is OPFVV with rs1 = 0 and names f[rd]; vfmv.s.f
+              // is OPFVF with vs2 = 0 and reads f[rs1]. Any other field
+              // pattern in this funct6 is reserved.
+              6'b010000: if (fetch_out_bits[25]) begin
+                if ((vec_f3_c == 3'b001) && (vec_vs1_c == 5'd0)) begin
+                  vec_family_c = VECFP_MISC; vec_op_c = 4'd4; vec_legal_c = 1'b1;  // vfmv.f.s
+                  vec_class_c  = VOPC_VSPECIAL;
+                end else if ((vec_f3_c == 3'b101) && (vec_vs2_c == 5'd0)) begin
+                  vec_family_c = VECFP_MISC; vec_op_c = 4'd3; vec_legal_c = 1'b1;  // vfmv.s.f
+                  vec_class_c  = VOPC_VSPECIAL;
+                end
               end
               default: ;
             endcase
@@ -3770,6 +4058,28 @@ module mosaic_core #(
         end
         default: ;
       endcase
+      // A reserved or unsupported OP-V encoding does not fall to the front
+      // end's undecoded stop: the full standard core raises a precise
+      // illegal-instruction trap for it. The word decodes as a vector macro
+      // whose family no unit implements, so the engine refuses it during
+      // launch resolution -- no VRF write, no memory request, no FPU request,
+      // no flag -- and the trap is taken at the ROB head with the
+      // instruction's own PC. The scalar FP load/store widths (funct3 010/011
+      // on OP-LOAD-FP/OP-STORE-FP) are excluded: they belong to the FP arms
+      // of the control decode below.
+      if (!vec_legal_c &&
+          ((fetch_out_bits[6:0] == mosaic_pkg::OP_V) ||
+           (((fetch_out_bits[6:0] == mosaic_pkg::OP_LOAD_FP) ||
+             (fetch_out_bits[6:0] == mosaic_pkg::OP_STORE_FP)) &&
+            ((vec_f3_c == 3'b000) || (vec_f3_c == 3'b101) ||
+             (vec_f3_c == 3'b110) || (vec_f3_c == 3'b111))))) begin
+        vec_legal_c   = 1'b1;
+        vec_kind_c    = 3'd4;
+        vec_family_c  = 5'd31;   // no such family in mosaic_vec_fp's NFAM table
+        vec_class_c   = VOPC_VFP;
+        vec_form_c    = 2'd0;
+        vec_mask_en_c = 1'b0;
+      end
     end
   end
 
@@ -3999,10 +4309,14 @@ module mosaic_core #(
   end
 
   // Zimop (MOP.R.N / MOP.RR.N) and Zawrs (wrs.nto / wrs.sto) share the SYSTEM
-  // major opcode with funct3 100, and are distinguished by the funct12 field.
-  // They are kept apart from the Zbs/B predicates above because they are in a
-  // different major opcode, and from each other because a MOP always has bit31
-  // set while a WRS never does.
+  // major opcode but sit on DIFFERENT funct3 slots: a MOP is funct3 100 with
+  // bit31 set, while the ratified WRS encodings are funct3 000 --
+  // wrs.nto = 0x00D00073 and wrs.sto = 0x01D00073 (funct12 0x00D / 0x01D,
+  // rs1 = rd = 0). They are kept apart from the Zbs/B predicates above because
+  // they are in a different major opcode, and from each other because a MOP
+  // always has bit31 set while a WRS never does. A SYSTEM funct3-100 word
+  // without bit31 (or with reserved MOP sub-fields) and a SYSTEM funct3-000
+  // word that is not one of the two WRS encodings stay refused.
   localparam logic [11:0] WRS_NTO_F12 = 12'h00D;
   localparam logic [11:0] WRS_STO_F12 = 12'h01D;
   logic mop_c;
@@ -4027,11 +4341,11 @@ module mosaic_core #(
   // NEGATIVE CONTROL (I-093): the rs1/rd-all-zero requirement is dropped, so a
   // reserved WRS encoding executes instead of being refused.
   // CASE=core.zawrs_program's reserved phase names the check it breaks.
-  assign wrs_c = (bop_op_c == mosaic_pkg::OP_SYSTEM) && (bop_f3_c == 3'b100) &&
+  assign wrs_c = (bop_op_c == mosaic_pkg::OP_SYSTEM) && (bop_f3_c == 3'b000) &&
                  ((fetch_out_bits[31:20] == WRS_NTO_F12) ||
                   (fetch_out_bits[31:20] == WRS_STO_F12));
 `else
-  assign wrs_c = (bop_op_c == mosaic_pkg::OP_SYSTEM) && (bop_f3_c == 3'b100) &&
+  assign wrs_c = (bop_op_c == mosaic_pkg::OP_SYSTEM) && (bop_f3_c == 3'b000) &&
                  ((fetch_out_bits[31:20] == WRS_NTO_F12) ||
                   (fetch_out_bits[31:20] == WRS_STO_F12)) &&
                  (fetch_out_bits[19:15] == 5'd0) && (fetch_out_bits[11:7] == 5'd0);
@@ -4375,6 +4689,34 @@ module mosaic_core #(
       dbuf_ctl_new.is_sfence_inval_ir = 1'b1;
       dbuf_ctl_new.rd                = 5'd0;
       dbuf_ctl_new.reg_write         = 1'b0;
+    end else if (hfence_vvma_c || hfence_gvma_c) begin
+      dbuf_ctl_new.valid = 1'b1;
+      dbuf_ctl_new.illegal = 1'b0;
+      dbuf_ctl_new.is_system = 1'b1;
+      dbuf_ctl_new.is_hfence_vvma = hfence_vvma_c;
+      dbuf_ctl_new.is_hfence_gvma = hfence_gvma_c;
+      dbuf_ctl_new.uses_rs1 = 1'b1;
+      dbuf_ctl_new.uses_rs2 = 1'b1;
+      dbuf_ctl_new.rs1 = fetch_out_bits[19:15];
+      dbuf_ctl_new.rs2 = fetch_out_bits[24:20];
+      dbuf_ctl_new.rd = 0;
+      dbuf_ctl_new.reg_write = 1'b0;
+    end else if (hlv_c || hlvx_c || hsv_c) begin
+      dbuf_ctl_new.valid = 1'b1;
+      dbuf_ctl_new.illegal = 1'b0;
+      dbuf_ctl_new.uses_rs1 = 1'b1;
+      dbuf_ctl_new.uses_rs2 = hsv_c;
+      dbuf_ctl_new.uses_imm = 1'b0;
+      dbuf_ctl_new.rs1 = fetch_out_bits[19:15];
+      dbuf_ctl_new.rs2 = hsv_c ? fetch_out_bits[24:20] : 5'd0;
+      dbuf_ctl_new.rd = hsv_c ? 5'd0 : fetch_out_bits[11:7];
+      dbuf_ctl_new.reg_write = !hsv_c && fetch_out_bits[11:7] != 0;
+      dbuf_ctl_new.mem_kind = hsv_c ? mosaic_pkg::MEM_STORE : mosaic_pkg::MEM_LOAD;
+      dbuf_ctl_new.mem_size = {1'b0, h_width_c};
+      dbuf_ctl_new.mem_signed = !hsv_c && !hlvx_c && !fetch_out_bits[20];
+      dbuf_ctl_new.imm = 0;
+      dbuf_ctl_new.h_guest = 1'b1;
+      dbuf_ctl_new.h_exec = hlvx_c;
     end else if (cbo_c) begin
       // Zicbom/Zicboz (I-093). A cache-block operation is a *store-class* macro
       // -- it behaves as a store for ordering and faults, and cbo.zero performs
@@ -4493,6 +4835,23 @@ module mosaic_core #(
         dbuf_ctl_new.rs1               = (vec_form_c == 2'd1) ? vec_vs1_c : 5'd0;
         dbuf_ctl_new.rs2               = 5'd0;
         dbuf_ctl_new.fp_modifies_state = (vec_kind_c == 3'd4);
+        // The scalar operand of every .vf FP macro is f[rs1], read through the
+        // FP rename map -- vfmerge.vfm and vfmv.v.f included (the pinned text:
+        // vd[i] = v0.mask[i] ? f[rs1] : vs2[i], and vd[i] = f[rs1] for the
+        // splat). The reductions (a .vs shape, funct3 001) are form 0, so
+        // their vs1 stays a vector register.
+        dbuf_ctl_new.fp_src1_fp        = (vec_kind_c == 3'd4) && (vec_form_c == 2'd1);
+        // vfmv.f.s: the scalar destination is the f register named by the vd
+        // field. The unit reads vs2[0] through the shared VRF, NaN-boxes it and
+        // publishes it on exec_acc_o; the writeback event below carries it to
+        // the FP namespace. f0 is a real register, so reg_write is
+        // unconditional -- the x0 discard rule belongs to the integer namespace.
+        if ((vec_kind_c == 3'd4) && (vec_family_c == VECFP_MISC) &&
+            (vec_op_c == 4'd4)) begin
+          dbuf_ctl_new.rd        = vec_vd_c;
+          dbuf_ctl_new.reg_write = 1'b1;
+          dbuf_ctl_new.fp_dst_fp = 1'b1;
+        end
       end else begin
         // Vector load or store: the base address is x[rs1]; neither writes an
         // integer register. The element register is named by the instruction's
@@ -4565,9 +4924,11 @@ module mosaic_core #(
       dbuf_ctl_new.fp_modifies_state = fp_mod_c;
       dbuf_ctl_new.uses_rs1          = fp_uses_rs1_c;
       dbuf_ctl_new.uses_rs2          = fp_uses_rs2_c;
+      dbuf_ctl_new.uses_rs3          = fp_uses_rs3_c;
       dbuf_ctl_new.uses_imm          = 1'b0;
       dbuf_ctl_new.rs1               = fetch_out_bits[19:15];
       dbuf_ctl_new.rs2               = fetch_out_bits[24:20];
+      dbuf_ctl_new.rs3               = fetch_out_bits[31:27];
       dbuf_ctl_new.rd                = fetch_out_bits[11:7];
       // An integer destination for a comparison, classify, fp-to-integer
       // conversion or fmv.x.* obeys the x0 discard rule; an FP destination does
@@ -4793,7 +5154,7 @@ module mosaic_core #(
   // same cycle (the delivery is younger than the redirect that discards it), and
   // `grp_push` is already gated on `purge` and `hold`, so the two agree on which
   // cycle a delivery is accepted.
-  assign dbuf_hold = core_stop || wfi_halt;
+  assign dbuf_hold = wfi_halt;
 
   // The group register: deliveries the queue could not take yet. On a push the
   // whole prospective group (register lanes plus this cycle's delivery) leaves,
@@ -4863,15 +5224,16 @@ module mosaic_core #(
       .alloc_old_valid  (),
       .alloc_old_tag    (),
       .alloc_old_gen    (),
-      // I-032, wired by I-029: while the fabric is on, the destination is
-      // biased to the home bank of the cluster the macro was routed to
-      // (producer locality -- cluster c's home bank is bank c). It is a
-      // *preference with a fallback*, proven by CASE=rename.bank_bias_exhaustion
-      // to change only which legal free tag is chosen and never whether an
-      // allocation succeeds. With the fabric off it is the pre-I-032 allocator,
-      // bit for bit.
+      // I-032, wired by I-029: while the fabric is on, each allocation lane's
+      // destination is biased to the home bank of that lane's own
+      // allocation-time cluster (producer locality -- cluster c's home bank is
+      // bank c; dispatch exports the per-lane bank). It is a *preference with
+      // a fallback*, proven by CASE=rename.bank_bias_exhaustion to change only
+      // which legal free tag is chosen and never whether an allocation
+      // succeeds. With the fabric off it is the pre-I-032 allocator, bit for
+      // bit.
       .alloc_bias_en    (fab_dyn_bank),
-      .alloc_bias_bank  ({1'b0, fab_alloc_cluster}),
+      .alloc_bias_bank  (fab_alloc_bank),
       .rs_addr          (ren_rs_addr),
       .rs_is_fp         (ren_rs_is_fp),
       .rs_is_x0         (ren_rs_is_x0),
@@ -5059,179 +5421,161 @@ module mosaic_core #(
   // ==========================================================================
   // 6. Clusters
   // ==========================================================================
-  mosaic_cluster #(
-      .HART_ID (HART_ID)
-  ) u_c0 (
-      .clk             (clk),
-      .rst             (rst),
-      .ins_valid       (c0_ins_valid),
-      .ins_ready       (c0_ins_ready),
-      .ins_uop         (c0_ins_uop),
-      .ins_meta        (c0_ins_meta),
-      .ins_imm         (c0_ins_imm),
-      .ins_src1_tag    (c0_s1_tag),
-      .ins_src1_gen    (c0_s1_gen),
-      .ins_src1_ready  (c0_s1_rdy),
-      .ins_src1_val    (c0_s1_val),
-      .ins_src2_tag    (c0_s2_tag),
-      .ins_src2_gen    (c0_s2_gen),
-      .ins_src2_ready  (c0_s2_rdy),
-      .ins_src2_val    (c0_s2_val),
-      .ins_dst_tag     (c0_dst_tag),
-      .ins_dst_gen     (c0_dst_gen),
-      .wu_valid        (wu_valid),
-      .wu_tag          (wu_tag),
-      .wu_gen          (wu_gen),
-      .wu_val          (wu_val),
-      .flush           (cluster_flush_pulse),
-      .flush_busy      (c0_flush_busy),
-      .wb_ev           (c0_wb_ev),
-      .wb_valid        (c0_wb_valid),
-      .wb_ready        (c0_wb_ready),
-      .redir_req_valid (c0_redir_valid),
-      .redir_req_pc    (c0_redir_pc),
-      .redir_req_rob_index (c0_redir_idx),
-      .redir_req_rob_gen   (c0_redir_gen),
-      .redir_req_taken (c0_redir_taken),
-      .redir_req_ack   (redir_ack_vec[0]),
-      .md_req_valid    (md_req_valid),
-      .md_req_ready    (md_req_ready),
-      .md_req_op       (md_req_op),
-      .md_req_w        (md_req_w),
-      .md_req_a        (md_req_a),
-      .md_req_b        (md_req_b),
-      .md_req_rob_index(md_req_rob_index),
-      .md_req_rob_gen  (md_req_rob_gen),
-      .md_req_uop_index(md_req_uop_index),
-      .md_req_dst_tag  (md_req_dst_tag),
-      .md_req_dst_gen  (md_req_dst_gen),
-      // F/D (I-050): cluster 0's grant is the one routed to the shared FP unit.
-      .fp_req_valid    (fp_req_valid),
-      .fp_req_ready    (fp_req_ready),
-      .fp_req_op       (fp_req_op),
-      .fp_req_fmt      (fp_req_fmt),
-      .fp_req_rm       (fp_req_rm),
-      .fp_req_dst_fp   (fp_req_dst_fp),
-      .fp_req_src1_fp  (fp_req_src1_fp),
-      .fp_req_src2_fp  (fp_req_src2_fp),
-      .fp_req_iw       (fp_req_iw),
-      .fp_req_is       (fp_req_is),
-      .fp_req_a        (fp_req_a),
-      .fp_req_b        (fp_req_b),
-      .fp_req_rob_index(fp_req_rob_index),
-      .fp_req_rob_gen  (fp_req_rob_gen),
-      .fp_req_uop_index(fp_req_uop_index),
-      .fp_req_dst_tag  (fp_req_dst_tag),
-      .fp_req_dst_gen  (fp_req_dst_gen),
-      .o_occupied      (),
-      .o_count         (c0_count),
-      .o_full          (),
-      .o_dst_conflict  (),
-      .o_ins_total     (c0_ins_total),
-      .o_grant_total   (c0_grant_total),
-      .o_kill_total    (c0_kill_total),
-      .o_grant_valid   (c0_grant_valid),
-      .o_grant_uop     (c0_grant_uop),
-      .o_alu_ctr       (c0_alu_ctr),
-      .o_branch_ctr    (c0_br_ctr),
-      .o_md_ctr        (md_ctr),
-      .o_refuse_ctr    (),
-      .o_purge_ctr     (),
-      .o_wu_miss_ctr   (),
-      .fab_dyn         (fab_dyn_bp),
-      .o_wu2_matched   (c0_wu2_matched),
-      .o_bp_captured_ctr(c0_bp_captured),
-      .o_bp_unauth_ctr (c0_bp_unauth),
-      .o_bp_flush_ctr  (c0_bp_flush)
-  );
+  // One mosaic_cluster per configured index: the elaborated topology. Every
+  // cluster owns its own insert bus (from dispatch's per-cluster ports), its
+  // own wakeup input, flush, WB producer slot, redirect-arbiter request port
+  // and observation counters. The shared MUL/DIV and FP units are reached
+  // through cluster 0's queue -- dispatch pins those macros to cluster 0 -- so
+  // only cluster 0's md/fp grant ports carry the shared-unit request; every
+  // other cluster's ports are structurally quiescent and their ready inputs
+  // are held high.
+  logic [CORE_CLUSTERS-1:0]                 redir_req_valid_p;
+  logic [CORE_CLUSTERS-1:0][CORE_XLEN-1:0]  redir_req_pc_p;
+  logic [CORE_CLUSTERS-1:0][CORE_IDX_W-1:0] redir_req_idx_p;
+  logic [CORE_CLUSTERS-1:0][CORE_RGEN_W-1:0] redir_req_gen_p;
+  logic [CORE_CLUSTERS-1:0]                 redir_req_taken_p;
 
-  mosaic_cluster #(
-      .HART_ID (HART_ID)
-  ) u_c1 (
-      .clk             (clk),
-      .rst             (rst),
-      .ins_valid       (c1_ins_valid),
-      .ins_ready       (c1_ins_ready),
-      .ins_uop         (c1_ins_uop),
-      .ins_meta        (c1_ins_meta),
-      .ins_imm         (c1_ins_imm),
-      .ins_src1_tag    (c1_s1_tag),
-      .ins_src1_gen    (c1_s1_gen),
-      .ins_src1_ready  (c1_s1_rdy),
-      .ins_src1_val    (c1_s1_val),
-      .ins_src2_tag    (c1_s2_tag),
-      .ins_src2_gen    (c1_s2_gen),
-      .ins_src2_ready  (c1_s2_rdy),
-      .ins_src2_val    (c1_s2_val),
-      .ins_dst_tag     (c1_dst_tag),
-      .ins_dst_gen     (c1_dst_gen),
-      .wu_valid        (wu_valid),
-      .wu_tag          (wu_tag),
-      .wu_gen          (wu_gen),
-      .wu_val          (wu_val),
-      .flush           (cluster_flush_pulse),
-      .flush_busy      (c1_flush_busy),
-      .wb_ev           (c1_wb_ev),
-      .wb_valid        (c1_wb_valid),
-      .wb_ready        (c1_wb_ready),
-      .redir_req_valid (c1_redir_valid),
-      .redir_req_pc    (c1_redir_pc),
-      .redir_req_rob_index (c1_redir_idx),
-      .redir_req_rob_gen   (c1_redir_gen),
-      .redir_req_taken (c1_redir_taken),
-      .redir_req_ack   (redir_ack_vec[1]),
-      .md_req_valid    (),
-      .md_req_ready    (1'b1),
-      .md_req_op       (),
-      .md_req_w        (),
-      .md_req_a        (),
-      .md_req_b        (),
-      .md_req_rob_index(),
-      .md_req_rob_gen  (),
-      .md_req_uop_index(),
-      .md_req_dst_tag  (),
-      .md_req_dst_gen  (),
-      // F/D (I-050): cluster 1's queue never receives an FP macro (dispatch
-      // routes them all to cluster 0), so the port is quiescent and the unit
-      // always "ready".
-      .fp_req_valid    (),
-      .fp_req_ready    (1'b1),
-      .fp_req_op       (),
-      .fp_req_fmt      (),
-      .fp_req_rm       (),
-      .fp_req_dst_fp   (),
-      .fp_req_src1_fp  (),
-      .fp_req_src2_fp  (),
-      .fp_req_iw       (),
-      .fp_req_is       (),
-      .fp_req_a        (),
-      .fp_req_b        (),
-      .fp_req_rob_index(),
-      .fp_req_rob_gen  (),
-      .fp_req_uop_index(),
-      .fp_req_dst_tag  (),
-      .fp_req_dst_gen  (),
-      .o_occupied      (),
-      .o_count         (c1_count),
-      .o_full          (),
-      .o_dst_conflict  (),
-      .o_ins_total     (c1_ins_total),
-      .o_grant_total   (c1_grant_total),
-      .o_kill_total    (c1_kill_total),
-      .o_grant_valid   (c1_grant_valid),
-      .o_grant_uop     (c1_grant_uop),
-      .o_alu_ctr       (c1_alu_ctr),
-      .o_branch_ctr    (c1_br_ctr),
-      .o_md_ctr        (),
-      .o_refuse_ctr    (),
-      .o_purge_ctr     (),
-      .o_wu_miss_ctr   (),
-      .fab_dyn         (fab_dyn_bp),
-      .o_wu2_matched   (c1_wu2_matched),
-      .o_bp_captured_ctr(c1_bp_captured),
-      .o_bp_unauth_ctr (c1_bp_unauth),
-      .o_bp_flush_ctr  (c1_bp_flush)
-  );
+  for (genvar c = 0; c < CORE_CLUSTERS; c++) begin : g_cluster
+    mosaic_cluster #(
+        .HART_ID (HART_ID)
+    ) u_cluster (
+        .clk             (clk),
+        .rst             (rst),
+        .ins_valid       (c_ins_valid[c]),
+        .ins_ready       (c_ins_ready[c]),
+        .ins_uop         (c_ins_uop[c]),
+        .ins_meta        (c_ins_meta[c]),
+        .ins_imm         (c_ins_imm[c]),
+        .ins_src1_tag    (c_s1_tag[c]),
+        .ins_src1_gen    (c_s1_gen[c]),
+        .ins_src1_ready  (c_s1_rdy[c]),
+        .ins_src1_val    (c_s1_val[c]),
+        .ins_src2_tag    (c_s2_tag[c]),
+        .ins_src2_gen    (c_s2_gen[c]),
+        .ins_src2_ready  (c_s2_rdy[c]),
+        .ins_src2_val    (c_s2_val[c]),
+        .ins_src3_tag    (c_s3_tag[c]),
+        .ins_src3_gen    (c_s3_gen[c]),
+        .ins_src3_ready  (c_s3_rdy[c]),
+        .ins_src3_val    (c_s3_val[c]),
+        .ins_dst_tag     (c_dst_tag[c]),
+        .ins_dst_gen     (c_dst_gen[c]),
+        .wu_valid        (wu_valid),
+        .wu_tag          (wu_tag),
+        .wu_gen          (wu_gen),
+        .wu_val          (wu_val),
+        .flush           (cluster_flush_pulse),
+        .flush_busy      (c_flush_busy[c]),
+        .wb_ev           (c_wb_ev[c]),
+        .wb_valid        (c_wb_valid[c]),
+        .wb_ready        (c_wb_ready[c]),
+        .redir_req_valid (c_redir_valid[c]),
+        .redir_req_pc    (c_redir_pc[c]),
+        .redir_req_rob_index (c_redir_idx[c]),
+        .redir_req_rob_gen   (c_redir_gen[c]),
+        .redir_req_taken (c_redir_taken[c]),
+        .redir_req_ack   (redir_ack_vec[c]),
+        .md_req_valid    (c_md_req_valid[c]),
+        .md_req_ready    (c_md_req_ready[c]),
+        .md_req_op       (c_md_req_op[c]),
+        .md_req_w        (c_md_req_w[c]),
+        .md_req_a        (c_md_req_a[c]),
+        .md_req_b        (c_md_req_b[c]),
+        .md_req_rob_index(c_md_req_rob_index[c]),
+        .md_req_rob_gen  (c_md_req_rob_gen[c]),
+        .md_req_uop_index(c_md_req_uop_index[c]),
+        .md_req_dst_tag  (c_md_req_dst_tag[c]),
+        .md_req_dst_gen  (c_md_req_dst_gen[c]),
+        .fp_req_valid    (c_fp_req_valid[c]),
+        .fp_req_ready    (c_fp_req_ready[c]),
+        .fp_req_op       (c_fp_req_op[c]),
+        .fp_req_fmt      (c_fp_req_fmt[c]),
+        .fp_req_rm       (c_fp_req_rm[c]),
+        .fp_req_dst_fp   (c_fp_req_dst_fp[c]),
+        .fp_req_src1_fp  (c_fp_req_src1_fp[c]),
+        .fp_req_src2_fp  (c_fp_req_src2_fp[c]),
+        .fp_req_iw       (c_fp_req_iw[c]),
+        .fp_req_is       (c_fp_req_is[c]),
+        .fp_req_a        (c_fp_req_a[c]),
+        .fp_req_b        (c_fp_req_b[c]),
+        .fp_req_c        (c_fp_req_c[c]),
+        .fp_req_rob_index(c_fp_req_rob_index[c]),
+        .fp_req_rob_gen  (c_fp_req_rob_gen[c]),
+        .fp_req_uop_index(c_fp_req_uop_index[c]),
+        .fp_req_dst_tag  (c_fp_req_dst_tag[c]),
+        .fp_req_dst_gen  (c_fp_req_dst_gen[c]),
+        .o_occupied      (),
+        .o_count         (c_count[c]),
+        .o_full          (),
+        .o_dst_conflict  (),
+        .o_ins_total     (c_ins_total[c]),
+        .o_grant_total   (c_grant_total[c]),
+        .o_kill_total    (c_kill_total[c]),
+        .o_grant_valid   (c_grant_valid[c]),
+        .o_grant_uop     (c_grant_uop[c]),
+        .o_alu_ctr       (c_alu_ctr[c]),
+        .o_branch_ctr    (c_br_ctr[c]),
+        .o_md_ctr        (c_md_ctr[c]),
+        .o_refuse_ctr    (),
+        .o_purge_ctr     (),
+        .o_wu_miss_ctr   (),
+        .fab_dyn         (fab_dyn_bp),
+        .o_wu2_matched   (c_wu2_matched[c]),
+        .o_bp_captured_ctr(c_bp_captured[c]),
+        .o_bp_unauth_ctr (c_bp_unauth[c]),
+        .o_bp_flush_ctr  (c_bp_flush[c])
+    );
+
+    // The redirect arbiter's packed per-cluster request set.
+    assign redir_req_valid_p[c] = c_redir_valid[c];
+    assign redir_req_pc_p[c]    = c_redir_pc[c];
+    assign redir_req_idx_p[c]   = c_redir_idx[c];
+    assign redir_req_gen_p[c]   = c_redir_gen[c];
+    assign redir_req_taken_p[c] = c_redir_taken[c];
+
+    if (c == 0) begin : g_shared_route
+      // Cluster 0's queue holds the MUL/DIV and FP macros, so its grant is the
+      // shared units' request port.
+      assign md_req_valid     = c_md_req_valid[0];
+      assign c_md_req_ready[0] = md_req_ready;
+      assign md_req_op        = c_md_req_op[0];
+      assign md_req_w         = c_md_req_w[0];
+      assign md_req_a         = c_md_req_a[0];
+      assign md_req_b         = c_md_req_b[0];
+      assign md_req_rob_index = c_md_req_rob_index[0];
+      assign md_req_rob_gen   = c_md_req_rob_gen[0];
+      assign md_req_uop_index = c_md_req_uop_index[0];
+      assign md_req_dst_tag   = c_md_req_dst_tag[0];
+      assign md_req_dst_gen   = c_md_req_dst_gen[0];
+      assign fp_req_valid     = c_fp_req_valid[0];
+      assign c_fp_req_ready[0] = fp_req_ready;
+      assign fp_req_op        = c_fp_req_op[0];
+      assign fp_req_fmt       = c_fp_req_fmt[0];
+      assign fp_req_rm        = c_fp_req_rm[0];
+      assign fp_req_dst_fp    = c_fp_req_dst_fp[0];
+      assign fp_req_src1_fp   = c_fp_req_src1_fp[0];
+      assign fp_req_src2_fp   = c_fp_req_src2_fp[0];
+      assign fp_req_iw        = c_fp_req_iw[0];
+      assign fp_req_is        = c_fp_req_is[0];
+      assign fp_req_a         = c_fp_req_a[0];
+      assign fp_req_b         = c_fp_req_b[0];
+      assign fp_req_c         = c_fp_req_c[0];
+      assign fp_req_rob_index = c_fp_req_rob_index[0];
+      assign fp_req_rob_gen   = c_fp_req_rob_gen[0];
+      assign fp_req_uop_index = c_fp_req_uop_index[0];
+      assign fp_req_dst_tag   = c_fp_req_dst_tag[0];
+      assign fp_req_dst_gen   = c_fp_req_dst_gen[0];
+    end else begin : g_quiescent_shared
+      // F/D (I-050): clusters above 0 never receive an FP or MUL/DIV macro
+      // (dispatch pins them to cluster 0), so the ports are quiescent and the
+      // units are always "ready" for them.
+      assign c_md_req_ready[c] = 1'b1;
+      assign c_fp_req_ready[c] = 1'b1;
+    end
+  end
+  // The shared MUL/DIV route's execution counter is cluster 0's.
+  logic [31:0] md_ctr;
+  assign md_ctr = c_md_ctr[0];
 
   // ==========================================================================
   // 7. Independent iterative engines sharing one admission and WB port
@@ -5277,18 +5621,15 @@ module mosaic_core #(
   // The same refusal covers the three fabric hardware counts this module owns,
   // each of which the schema and config_check cap for the same reason:
   //
-  //   * Clusters. Two mosaic_cluster instances are wired here (u_c0, u_c1) and
-  //     the dispatch/redirect/writeback paths are two ported. MOSAIC_CLUSTERS
-  //     reaches the RTL only as the redirect arbiter's per-cluster port set and
-  //     mosaic_lease_alloc's bookkeeping, so a third would leave an arbiter port
-  //     no instance drives and a first-cluster-only geometry would leave u_c1
-  //     unacknowledged.
+  //   * Clusters. One mosaic_cluster instance is generated per configured
+  //     index, and the dispatch, redirect-arbiter and writeback paths own one
+  //     port set per instance (the generated g_cluster fabric). A count
+  //     outside the schema's 1..4 has no owner and fails elaboration.
   //   * MUL/DIV. The configured per-core pool retains independent identities
   //     and arbitrates completed engines through the existing shared WB port.
   //   * Load/store. Configured independent physical pipes share tagged cache
   //     ownership, one architectural reservation and serialized store drain.
   localparam int unsigned CORE_FP_UNITS     = mosaic_cfg_pkg::MOSAIC_FP_UNITS;
-  localparam int unsigned CORE_CLUSTERS     = mosaic_cfg_pkg::MOSAIC_CLUSTERS;
   localparam int unsigned CORE_MULDIV_UNITS = mosaic_cfg_pkg::MOSAIC_MULDIV_UNITS;
   localparam int unsigned CORE_LSU_UNITS    = mosaic_cfg_pkg::MOSAIC_LSU_UNITS;
 
@@ -5306,7 +5647,7 @@ module mosaic_core #(
         CORE_VEC_SLOTS > 8) begin : g_bad_vec_units_high
       mosaic_core_contract_violation u_vec_units_high();
     end
-    if (CORE_CLUSTERS != 2) begin : g_bad_clusters
+    if (CORE_CLUSTERS < 1 || CORE_CLUSTERS > 4) begin : g_bad_clusters
       mosaic_core_contract_violation u_clusters();
     end
     if (CORE_MULDIV_UNITS < 1 || CORE_MULDIV_UNITS > 4 ||
@@ -5344,6 +5685,7 @@ module mosaic_core #(
       .req_is          (fp_req_is),
       .req_a           (fp_req_a),
       .req_b           (fp_req_b),
+      .req_c           (fp_req_c),
       .req_rob_index   (fp_req_rob_index),
       .req_rob_gen     (fp_req_rob_gen),
       .req_uop_index   (fp_req_uop_index),
@@ -5448,6 +5790,7 @@ module mosaic_core #(
         fp_flag_gen_mem[fp_i]     <= {CORE_RGEN_W{1'b0}};
         fp_flag_mem[fp_i]         <= 5'd0;
         fp_state_wr_mem[fp_i]     <= 1'b0;
+        fp_state_dep_mem[fp_i]    <= 1'b0;
         fp_load_box_mem[fp_i]     <= 2'b00;
         fp_dst_mem[fp_i]          <= 1'b0;
       end
@@ -5457,7 +5800,28 @@ module mosaic_core #(
         if (desc_wr_valid[lane]) begin
           fp_flag_v_mem[desc_wr_index[lane]] <= 1'b0;
           fp_state_wr_mem[desc_wr_index[lane]] <= dbuf_ctl[lane].fp_modifies_state;
+          // The FS legality predicate. Vector macros are excluded: the vector
+          // engine gates its FP macros at launch, at the same architectural
+          // boundary, with the same field.
+          fp_state_dep_mem[desc_wr_index[lane]] <= !dbuf_ctl[lane].is_vec &&
+              (dbuf_ctl[lane].fp_dst_fp || dbuf_ctl[lane].fp_src1_fp ||
+               dbuf_ctl[lane].fp_src2_fp || dbuf_ctl[lane].fp_modifies_state);
+          // An undecoded word carries its exception from allocation: cause 2,
+          // tval = the ORIGINAL instruction encoding (the fetch unit delivers
+          // a compressed word zero-extended, so this is the raw encoded bits
+          // the ISA requires for a reserved compressed instruction). The
+          // slot's exc bit came from dispatch's allocation exception, so
+          // head_exc_trap takes the trap the moment the entry is the oldest
+          // instruction -- before any execution, retirement or destination
+          // publication -- and the redirect then discards the entry.
+          if (dbuf_ctl[lane].illegal) begin
+            exc_cause_q[desc_wr_index[lane]]   <= mosaic_pkg::EXC_ILLEGAL_INSN;
+            exc_tval_q[desc_wr_index[lane]]    <= CORE_XLEN'(dbuf_bits[lane]);
+            exc_rec_gen_q[desc_wr_index[lane]] <= rob_alloc_gen[lane];
+          end
           fp_dst_mem[desc_wr_index[lane]] <= dbuf_ctl[lane].fp_dst_fp && dbuf_ctl[lane].reg_write;
+          h_guest_mem[desc_wr_index[lane]] <= dbuf_ctl[lane].h_guest;
+          h_exec_mem[desc_wr_index[lane]] <= dbuf_ctl[lane].h_exec;
         end
       end
       if (fp_wb_valid && fp_wb_ready) begin
@@ -5516,12 +5880,11 @@ module mosaic_core #(
   //                bounds), so a packet from a cancelled macro cannot advance
   //                the descriptor
   //
-  // Still deliberately not wired: the families neither the ALU, the packetizer
-  // nor the FP lane implements -- the fused multiply-accumulate group, the
-  // widening arithmetic and widening reductions, `vfsqrt`/`vfcvt`'s
-  // `vfclass`, the moves, vector AMO, and the segmented/strided/indexed/whole
-  // memory modes. Each has no decode arm (or no capability bit) and is refused
-  // as an illegal instruction; the report names each.
+  // Still deliberately not wired: vector AMO and the segmented/strided/
+  // indexed/whole memory modes (no decode arm), and the integer moves
+  // vmv.x.s/vmv.s.x (no decode arm; the FP scalar moves vfmv.f.s/vfmv.s.f are
+  // wired and use the VOP_VSPECIAL descriptor class). Each is refused as an
+  // undecoded instruction; the report names each.
 
   // ---------------------------------------------------------- the stage
   assign vec_at_head = vec_valid_q && rob_head_valid[0] &&
@@ -5551,6 +5914,17 @@ module mosaic_core #(
   // it. A live, committed value is correct here precisely because the macro is
   // resolved at the head: no younger vset can be in flight (dispatch holds
   // allocation), so this *is* the configuration the macro was issued under.
+
+  // ------------------------------------------------------ FP/vector state gates
+  // The frozen H norm (docs.riscv.org hypervisor spec 14.1.2.11): with V=1 BOTH
+  // the HS-level sstatus field (mstatus.FS/VS) and the guest's vsstatus field
+  // must be non-Off, so the gate tests each field for the Off *encoding* (0)
+  // rather than ANDing the fields bit-wise -- Initial (01) and Clean (10) are
+  // both legal. The Off exception is an illegal instruction (cause 2), never a
+  // virtual instruction (22). A profile without H has csr_v tied low and the
+  // vsstatus view at zero, so the second arm is dead there.
+  logic fp_state_off_c;
+  logic vec_fp_fs_off;
 `ifdef MOSAIC_CORE_MUTANT_VEC_IGNORE_VS_OFF
   // NEGATIVE CONTROL: `mstatus.VS` == Off stops forbidding vector state, so a
   // vector instruction executes from a configuration the ISA says must trap
@@ -5559,7 +5933,33 @@ module mosaic_core #(
   // commits instead and both checks fail.
   assign vec_vset_vs_off = 1'b0;
 `else
-  assign vec_vset_vs_off = (o_csr_mstatus[10:9] == 2'b00);
+  assign vec_vset_vs_off = (o_csr_mstatus[10:9] == 2'b00) ||
+                           (csr_v && (csr_vsstatus[10:9] == 2'b00));
+`endif
+  // FP state: every scalar FP instruction (arithmetic, move, load, store) and
+  // every vector FP macro needs FS != Off. The vector engine checks its own
+  // macros at launch (below, at the ROB head); the scalar path checks at the
+  // instruction's retirement boundary, where every older mstatus write has
+  // retired and the field is architectural.
+`ifdef MOSAIC_CORE_MUTANT_FP_FS_OFF_IGNORED
+  // NEGATIVE CONTROL: FP state Off stops being illegal, so a scalar FP
+  // instruction executes and retires from a state the ISA says must trap.
+  // CASE=fp.precise_flags_and_boxing's fs-off phase requires exactly one trap
+  // at the FS=Off instruction; with this define the instruction commits and
+  // that check names the defect.
+  assign fp_state_off_c = 1'b0;
+`else
+  assign fp_state_off_c = (o_csr_mstatus[14:13] == 2'b00) ||
+                          (csr_v && (csr_vsstatus[14:13] == 2'b00));
+`endif
+`ifdef MOSAIC_CORE_MUTANT_VEC_FP_FS_OFF_IGNORED
+  // NEGATIVE CONTROL: the vector engine's FP half stops consulting FS, so a
+  // vector FP macro launches from FP-state-Off. CASE=rvv.fp_core's fp-fs-off
+  // phase requires exactly one trap; with this define the macro commits and
+  // that check names the defect.
+  assign vec_fp_fs_off = 1'b0;
+`else
+  assign vec_fp_fs_off  = fp_state_off_c;
 `endif
 
   mosaic_vec_cfg #(
@@ -5629,6 +6029,27 @@ module mosaic_core #(
                             ? vec_pay_q.vs1 : 5'd0;
   assign vec_desc_vs2     = ((vec_pay_q.kind == 3'd1) || (vec_pay_q.kind == 3'd4))
                             ? vec_pay_q.vs2 : 5'd0;
+  // vs1 names no vector register for: every scalar form (.vx/.vf -- the field
+  // holds the integer/FP scalar's register number, which has no group) and the
+  // OPFVV FP encodings whose rs1 field carries an operation *selector* or is
+  // the scalar of a move -- the conversion group and the unary/merge/move
+  // encodings all map to families 4/5/6/10/13. A scalar operand must not take
+  // part in the descriptor's register-group overlap rules: vfwadd.vf v28, v16,
+  // f30 at LMUL=2 is legal, and treating f30 as the vector register v30 would
+  // refuse it.
+  assign vec_desc_src1_scalar =
+      ((vec_pay_q.kind == 3'd1) && (vec_pay_q.form != 2'd0)) ||
+      ((vec_pay_q.kind == 3'd4) &&
+       ((vec_pay_q.form == 2'd1) ||
+        (vec_pay_q.family == VECFP_CVT)   || (vec_pay_q.family == VECFP_WIDE) ||
+        (vec_pay_q.family == VECFP_NARROW) || (vec_pay_q.family == VECFP_SQRT) ||
+        (vec_pay_q.family == VECFP_MISC)));
+  // The .w widening arithmetic forms (vfwadd.wv/.wf, vfwsub.wv/.wf) read vs2
+  // at the destination size: it is already the wide operand, so its group is
+  // EMUL 2*LMUL and vd == vs2 is the legal in-place overlap.
+  assign vec_desc_vs2_wide = (vec_pay_q.kind == 3'd4) &&
+                             (vec_pay_q.family == VECFP_WIDEARITH) &&
+                             (vec_pay_q.op >= 4'd3);
   assign vec_desc_mask_en = vec_pay_q.mask_en;
 
   mosaic_vec_desc #(
@@ -5648,6 +6069,8 @@ module mosaic_core #(
       .vs2_i                 (vec_desc_vs2),
       .vs3_i                 (5'd0),
       .mask_en_i             (vec_desc_mask_en),
+      .src1_scalar_i         (vec_desc_src1_scalar),
+      .src2_wide_i           (vec_desc_vs2_wide),
       .lane_count_i          (lane_quota),
       .o_vtype_legal_o       (vec_desc_vtype_legal),
       .o_cfg_legal_o         (vec_desc_cfg_legal),
@@ -6231,6 +6654,11 @@ module mosaic_core #(
                             ({1'b0, vec_pay_q.eew_sew} > ({1'b0, vec_vtype[5:3]} + 4'd3)));
 `endif
   assign vec_illegal_launch = vec_vset_vs_off || vec_eew_illegal ||
+                              // A vector FP macro (kind 4: arithmetic,
+                              // conversion, merge/splat and both scalar moves)
+                              // additionally needs FP state; a vector load or
+                              // store does not -- it is gated by VS alone.
+                              (vec_fp_fs_off && (vec_pay_q.kind == 3'd4)) ||
                               ((vec_pay_q.kind != 3'd0) && vec_desc_illegal);
 
   // Launch waits for the memory path to drain: the vector LSU drives the core's
@@ -6238,7 +6666,7 @@ module mosaic_core #(
   assign vec_launch = vec_at_head && (vec_state_q == VEC_IDLE) &&
                       !vec_wb_pending_q && !vec_done_q &&
                       !sys_head && !head_exc_trap && !irq_valid && !recovering &&
-                      !redirect_valid && !core_stop &&
+                      !redirect_valid &&
                       (!vec_is_mem || mem_path_idle) &&
                       vec_desc_alloc_ready;
 
@@ -6276,6 +6704,7 @@ module mosaic_core #(
   assign vec_lsu_owns_vrf = vec_lsu_busy;
 
   // The completion the arbiter publishes on port 3.
+  logic vec_pay_fmvfs;
   always_comb begin
     vec_wb_ev.id.hart      = CORE_HART_ID;
     vec_wb_ev.id.rob_index = vec_index_q;
@@ -6284,11 +6713,17 @@ module mosaic_core #(
     vec_wb_ev.dst.tag      = vec_dst_x0_q ? {CORE_TAG_W{1'b0}} : vec_dst_tag_q;
     vec_wb_ev.dst.gen      = {{(CORE_PGEN_W - CORE_IGEN_W){1'b0}}, vec_dst_gen_q};
     vec_wb_ev.dst.x0       = vec_dst_x0_q;
-    // Only vset{i}vl{i} carries a value: the new vl in the integer rd. Every
-    // other vector macro's architectural result is a vector register, which the
-    // engine wrote through the VRF.
-    vec_wb_ev.value_valid  = (vec_pay_q.kind == 3'd0) && !vec_dst_x0_q;
-    vec_wb_ev.value        = (vec_pay_q.kind == 3'd0) ? vec_vset_rd_val : {CORE_XLEN{1'b0}};
+    // vset{i}vl{i} carries the new vl in the integer rd; vfmv.f.s carries the
+    // NaN-boxed scalar the FP unit published on the pool's accumulator output
+    // (slot 0 of the selected unit) into the FP register named by the vd field.
+    // Every other vector macro's architectural result is a vector register,
+    // which the engine wrote through the VRF.
+    vec_pay_fmvfs = (vec_pay_q.kind == 3'd4) && (vec_pay_q.family == VECFP_MISC) &&
+                    (vec_pay_q.op == 4'd4);
+    vec_wb_ev.value_valid  = ((vec_pay_q.kind == 3'd0) || vec_pay_fmvfs) &&
+                             !vec_dst_x0_q;
+    vec_wb_ev.value        = (vec_pay_q.kind == 3'd0) ? vec_vset_rd_val
+                                                      : vec_alu_acc;
     // A vector macro's exception is taken by the trap controller, not by the
     // writeback path: the instruction does not retire, and the trap carries a
     // `vstart` the writeback event has no field for. So the payload is empty
@@ -6674,28 +7109,37 @@ module mosaic_core #(
   // ==========================================================================
   // 8. Writeback arbiter
   // ==========================================================================
-  mosaic_wb_arbiter u_wb (
+  // Sources 0..CORE_CLUSTERS-1 are the per-cluster completion ports (one
+  // mosaic_cluster each), source CORE_CLUSTERS is the shared-unit merge
+  // (MUL/DIV + FP) and source CORE_CLUSTERS+1 is the memory/CSR path. The
+  // producer set is generated from the configured cluster count, so every
+  // legal fabric has exactly one WB producer per physical cluster and no
+  // dangling or duplicated slot.
+  localparam int unsigned CORE_WB_SOURCES = CORE_CLUSTERS + 2;
+  localparam int unsigned CORE_WB_SHARED_SRC = CORE_CLUSTERS;
+  localparam int unsigned CORE_WB_LSU_SRC    = CORE_CLUSTERS + 1;
+  logic [CORE_WB_SOURCES-1:0] core_wb_prod_valid, core_wb_prod_ready;
+  mosaic_uop_pkg::wb_event_t core_wb_prod_ev [CORE_WB_SOURCES];
+  always_comb begin
+    core_wb_prod_valid = {CORE_WB_SOURCES{1'b0}};
+    for (int unsigned c = 0; c < CORE_CLUSTERS; c++) begin
+      core_wb_prod_valid[c] = c_wb_valid[c];
+      core_wb_prod_ev[c]    = c_wb_ev[c];
+      c_wb_ready[c]         = core_wb_prod_ready[c];
+    end
+    core_wb_prod_valid[CORE_WB_SHARED_SRC] = port2_valid;
+    core_wb_prod_ev[CORE_WB_SHARED_SRC]    = port2_ev;
+    port2_ready = core_wb_prod_ready[CORE_WB_SHARED_SRC];
+    core_wb_prod_valid[CORE_WB_LSU_SRC]    = wb3_valid;
+    core_wb_prod_ev[CORE_WB_LSU_SRC]       = wb3_ev;
+    lsu_wb_ready_int = core_wb_prod_ready[CORE_WB_LSU_SRC];
+  end
+  mosaic_wb_arbiter #(.SOURCES(CORE_WB_SOURCES)) u_wb (
       .clk                 (clk),
       .rst                 (rst),
-      .wb_ev0              (c0_wb_ev),
-      .wb_valid0           (c0_wb_valid),
-      .wb_ready0           (c0_wb_ready),
-      .wb_ev1              (c1_wb_ev),
-      .wb_valid1           (c1_wb_valid),
-      .wb_ready1           (c1_wb_ready),
-      .wb_ev2              (port2_ev),
-      .wb_valid2           (port2_valid),
-      .wb_ready2           (port2_ready),
-      // The memory path's producer: a load's merged value or a store's
-      // destination-less completion. One port, because the two can never be
-      // offered in the same cycle (the core holds the store insert while a load
-      // result waits, and vice versa). The CSR/system unit shares this port
-      // rather than adding a fifth one: its completion is offered in the same
-      // register-transfer shape, and the core keeps the two apart by
-      // construction -- see section 10b.
-      .wb_ev3              (wb3_ev),
-      .wb_valid3           (wb3_valid),
-      .wb_ready3           (lsu_wb_ready_int),
+      .prod_ev             (core_wb_prod_ev),
+      .prod_valid          (core_wb_prod_valid),
+      .prod_ready          (core_wb_prod_ready),
       .prf_wr_en           (prf_wr_en),
       .prf_wr_gen_valid    (prf_wr_gen_valid),
       .prf_wr_tag          (prf_wr_tag),
@@ -6870,6 +7314,8 @@ module mosaic_core #(
       .sys_ins_is_sinval_vma   (disp_sys_is_sinval_vma),
       .sys_ins_is_sfence_w_inval (disp_sys_is_sfence_w_inval),
       .sys_ins_is_sfence_inval_ir (disp_sys_is_sfence_inval_ir),
+      .sys_ins_is_hfence_vvma(disp_sys_is_hfence_vvma),
+      .sys_ins_is_hfence_gvma(disp_sys_is_hfence_gvma),
       .sys_ins_is_vec   (disp_sys_is_vec),
       .sys_ins_vec      (disp_sys_vec),
       .sys_ins_src1_val (disp_sys_src1_val),
@@ -6888,39 +7334,28 @@ module mosaic_core #(
       .prf_rsp_gen_mismatch (prf_rsp_bad),
       .prf_rsp_never_written(prf_rsp_never),
       .prf_rsp_data     (prf_rsp_data),
-      .c0_ins_valid     (c0_ins_valid),
-      .c0_ins_ready     (c0_ins_ready),
-      .c0_ins_uop       (c0_ins_uop),
-      .c0_ins_meta      (c0_ins_meta),
-      .c0_ins_imm       (c0_ins_imm),
-      .c0_ins_src1_tag  (c0_s1_tag),
-      .c0_ins_src1_gen  (c0_s1_gen),
-      .c0_ins_src1_ready(c0_s1_rdy),
-      .c0_ins_src1_val  (c0_s1_val),
-      .c0_ins_src2_tag  (c0_s2_tag),
-      .c0_ins_src2_gen  (c0_s2_gen),
-      .c0_ins_src2_ready(c0_s2_rdy),
-      .c0_ins_src2_val  (c0_s2_val),
-      .c0_ins_dst_tag   (c0_dst_tag),
-      .c0_ins_dst_gen   (c0_dst_gen),
-      .c0_count_i       (c0_count),
-      .c1_count_i       (c1_count),
-      .o_target_cluster (fab_alloc_cluster),
-      .c1_ins_valid     (c1_ins_valid),
-      .c1_ins_ready     (c1_ins_ready),
-      .c1_ins_uop       (c1_ins_uop),
-      .c1_ins_meta      (c1_ins_meta),
-      .c1_ins_imm       (c1_ins_imm),
-      .c1_ins_src1_tag  (c1_s1_tag),
-      .c1_ins_src1_gen  (c1_s1_gen),
-      .c1_ins_src1_ready(c1_s1_rdy),
-      .c1_ins_src1_val  (c1_s1_val),
-      .c1_ins_src2_tag  (c1_s2_tag),
-      .c1_ins_src2_gen  (c1_s2_gen),
-      .c1_ins_src2_ready(c1_s2_rdy),
-      .c1_ins_src2_val  (c1_s2_val),
-      .c1_ins_dst_tag   (c1_dst_tag),
-      .c1_ins_dst_gen   (c1_dst_gen),
+      .c_ins_valid     (c_ins_valid),
+      .c_ins_ready     (c_ins_ready),
+      .c_ins_uop       (c_ins_uop),
+      .c_ins_meta      (c_ins_meta),
+      .c_ins_imm       (c_ins_imm),
+      .c_ins_src1_tag  (c_s1_tag),
+      .c_ins_src1_gen  (c_s1_gen),
+      .c_ins_src1_ready(c_s1_rdy),
+      .c_ins_src1_val  (c_s1_val),
+      .c_ins_src2_tag  (c_s2_tag),
+      .c_ins_src2_gen  (c_s2_gen),
+      .c_ins_src2_ready(c_s2_rdy),
+      .c_ins_src2_val  (c_s2_val),
+      .c_ins_src3_tag  (c_s3_tag),
+      .c_ins_src3_gen  (c_s3_gen),
+      .c_ins_src3_ready(c_s3_rdy),
+      .c_ins_src3_val  (c_s3_val),
+      .c_ins_dst_tag   (c_dst_tag),
+      .c_ins_dst_gen   (c_dst_gen),
+      .c_count_i       (c_count),
+      .o_alloc_target_cluster (alloc_unused_target_cluster),
+      .o_alloc_bias_bank      (fab_alloc_bank),
       .recovering       (recovering),
       // A WFI halt holds allocation exactly as an unresolved branch does: the
       // front end has nothing to run until the wake event.
@@ -6932,9 +7367,6 @@ module mosaic_core #(
       // V (I-059): a vector macro is live, so nothing younger allocates. The
       // macro then reaches the head with the machine behind it empty.
       .vec_block_i      (vec_block),
-      .trap_vector_armed_i(trap_vector_armed),
-      .rob_empty_i      (rob_empty),
-      .stop             (disp_unsupported),
       .o_pop_count      (dbuf_pop_count),
       .o_alloc_ctr      (disp_alloc_ctr),
       .o_alloc_lane_ctr (disp_alloc_lane_ctr),
@@ -6944,7 +7376,6 @@ module mosaic_core #(
       .o_group_offer_ctr(disp_group_offer_ctr),
       .o_prefix_eligible_ctr(disp_prefix_eligible_ctr),
       .o_ins_ctr        (disp_ins_ctr),
-      .o_unsupported_ctr(o_unsupported_ctr),
       .o_illegal_ctr    (o_illegal_ctr),
       .o_exhausted_ctr  (),
       .o_squashed_ctr   (),
@@ -6970,7 +7401,6 @@ module mosaic_core #(
       .o_fab_unit_w     (o_fab_unit_w)
   );
 
-  assign core_stop = disp_unsupported;
 
 
   // ==========================================================================
@@ -6985,15 +7415,6 @@ module mosaic_core #(
   // The CSR read address is the staged macro's, always: the only consumer of the
   // read port is the system unit, and it presents one macro at a time.
 
-  // "Software has installed a trap vector": see mosaic_dispatch's refusal rule.
-  // p0's mtvec resets to 0, and a machine with no handler installed stops at a
-  // trap-raising system instruction instead of vectoring into address 0.
-  assign trap_vector_armed = (o_csr_mtvec != {CORE_XLEN{1'b0}});
-  // "Nothing older is in flight": the ROB's own occupancy. A macro in the
-  // dispatch queue always owns a ROB entry, so an empty ROB means the dispatch
-  // queue is empty too, and the decoded instruction at dispatch's input is the
-  // architectural next instruction.
-  assign rob_empty = (rob_occupied == {CORE_OCC_W{1'b0}});
 
   assign csr_addr = sys_csr_addr_q;
   // The write is strobed exactly when a system macro's completion is accepted by
@@ -7050,6 +7471,8 @@ module mosaic_core #(
       // CSR's "for other traps, htval is set to zero" rule is satisfied by the
       // value rather than by a second copy of the rule in the CSR file.
       .trap_htval_i       (trap_htval),
+      .trap_htinst_i      (trap_htinst),
+      .trap_gva_i         (trap_gva),
       .trap_commit_o      (),
       .trap_target_o      (csr_trap_target),
       .mret_valid_i       (csr_mret_valid),
@@ -7078,6 +7501,8 @@ module mosaic_core #(
       .o_sip_o            (),
       .o_satp_o           (csr_satp),
       .o_senvcfg_o        (csr_senvcfg),
+      .o_menvcfg_o        (csr_menvcfg),
+      .o_henvcfg_o        (csr_henvcfg),
       .o_scounteren_o     (),
       .o_mcounteren_o     (),
       // M53 virtualization state. The CSR owns V and the HS/VS registers; the
@@ -7140,6 +7565,44 @@ module mosaic_core #(
       .o_trap_ctr         (o_csr_trap_ctr),
       .o_mret_ctr         (o_csr_mret_ctr)
   );
+/* verilator lint_off PINCONNECTEMPTY */
+  mosaic_h_exec u_h_exec (
+      .priv_i(csr_priv), .v_i(csr_v), .hstatus_i(csr_hstatus),
+      .mstatus_i(o_csr_mstatus), .vsstatus_i(csr_vsstatus),
+      .menvcfg_i(csr_menvcfg), .henvcfg_i(csr_henvcfg),
+      .senvcfg_pmm_i(csr_senvcfg[33:32]),
+      .is_hlv_i(lq_req_valid && h_guest_mem[lq_req.id.rob_index] &&
+                !h_exec_mem[lq_req.id.rob_index]),
+      .is_hlvx_i(lq_req_valid && h_guest_mem[lq_req.id.rob_index] &&
+                 h_exec_mem[lq_req.id.rob_index]),
+      .is_hsv_i(rob_head_valid[0] && desc_is_store[0] &&
+                h_guest_mem[rob_head_index[0]]),
+      .is_hfence_vvma_i(sys_hfence_vvma_q), .is_hfence_gvma_i(sys_hfence_gvma_q),
+      .is_sfence_vma_i(sys_sfence_vma_q), .is_sinval_vma_i(sys_sinval_vma_q),
+      .is_sfence_w_inval_i(sys_sfence_w_inval_q),
+      .is_sfence_inval_ir_i(sys_sfence_inval_ir_q),
+      .is_sret_i(sys_sret_q), .is_wfi_i(sys_wfi_q),
+      .is_satp_access_i(sys_csr_addr_q == 12'h180 &&
+                       (sys_csr_reads_q || sys_csr_writes_q)),
+      .wfi_bounded_i(1'b0),
+      .cbo_valid_i(rob_head_valid[0] && desc_is_store[0] && sq_pay0_size[2]),
+      .cbo_size_i(sq_pay0_size),
+      .o_vm_verdict_o(h_vm_verdict), .o_hfence_verdict_o(h_hfence_verdict),
+      .o_sret_verdict_o(h_sret_verdict), .o_wfi_verdict_o(h_wfi_verdict),
+      .o_fence_verdict_o(h_fence_verdict), .o_svinval_pair_verdict_o(h_pair_verdict),
+      .o_satp_verdict_o(h_satp_verdict),
+      .o_cbo_clean_flush_verdict_o(h_cbo_cf_verdict),
+      .o_cbo_inval_verdict_o(h_cbo_inval_verdict),
+      .o_cbo_zero_verdict_o(h_cbo_zero_verdict),
+      .o_cbo_inval_flush_o(h_cbo_inval_flush),
+      .o_guest_priv_o(h_guest_priv), .o_guest_vsatp_active_o(h_guest_vs_active),
+      .o_guest_sum_o(h_guest_sum), .o_guest_vs_sum_o(h_guest_vs_sum),
+      .o_guest_mxr_hs_o(h_guest_mxr), .o_guest_mxr_vs_o(h_guest_vs_mxr),
+      .o_guest_exec_perm_o(h_guest_exec_perm), .o_hlv_pmm_o(h_guest_pmm),
+      .o_pbmte_s_o(h_pbmte_s), .o_pbmte_vs_o(h_pbmte_vs),
+      .o_henvcfg_stce_o(), .o_henvcfg_fiom_o()
+  );
+/* verilator lint_on PINCONNECTEMPTY */
 
   // `mideleg` is read out of the CSR file: with H it carries the VS-level bits
   // as read-only ones (see mosaic_csr), without H every legal value is 0.
@@ -7151,6 +7614,12 @@ module mosaic_core #(
   // virtual cause (2/6/10) the CSR file's third delegation step routes on. The
   // CSR file then writes the translated cause (1/5/9) into vscause for a VS
   // delivery.
+  // Diagnostic-only interrupt-unit pending/wake observation outputs this path
+  // does not read; named exact-width wires keep the build free of empty-pin
+  // warnings without adding hardware.
+  logic       irq_unused_timer_pending, irq_unused_soft_pending,
+              irq_unused_ext_pending;
+  logic [7:0] irq_unused_wake_ctr;
   mosaic_interrupt u_irq (
       .clk_i              (clk),
       .rst_i              (rst),
@@ -7179,14 +7648,14 @@ module mosaic_core #(
       .core_can_trap_i    (core_can_trap),
       .irq_valid_o        (irq_valid),
       .irq_cause_o        (irq_cause),
-      .irq_timer_pending_o(),
-      .o_irq_soft_pending (),
-      .o_irq_ext_pending  (),
+      .irq_timer_pending_o(irq_unused_timer_pending),
+      .o_irq_soft_pending (irq_unused_soft_pending),
+      .o_irq_ext_pending  (irq_unused_ext_pending),
       .wfi_valid_i        (sys_wb_valid && sys_wfi_q && !sys_exc),
       .wfi_halt_o         (wfi_halt),
       .o_irq_ctr          (irq_ctr),
       .o_halt_cycles      (halt_cycles),
-      .o_wake_ctr         (),
+      .o_wake_ctr         (irq_unused_wake_ctr),
       .o_spurious_wake_ctr(spurious_wake_ctr)
   );
 
@@ -7272,7 +7741,8 @@ module mosaic_core #(
   // for the block, and both clear when the macro retires or a redirect discards
   // it (the staging entry's own lifetime).
   assign fence_like_q = sys_valid_q && (sys_fence_q || sys_fence_i_q ||
-                                        sys_sfence_vma_q || sys_sinval_vma_q);
+                                        sys_sfence_vma_q || sys_sinval_vma_q ||
+                                        sys_hfence_vvma_q || sys_hfence_gvma_q);
   assign fence_pending = fence_like_q;
 
   // The device serializer is part of the memory path for this rule (I-038): a
@@ -7352,12 +7822,13 @@ module mosaic_core #(
   // instruction, so a U-mode attempt executes instead of raising an illegal
   // instruction. The TVM rule is left intact: only the U-mode half is the
   // defect. The case's U-mode phase names it.
-  assign csr_sfence_illegal = (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
+  assign csr_sfence_illegal = !csr_v && (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
                               (o_csr_mstatus[20] == 1'b1);
 `else
-  assign csr_sfence_illegal = (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
-                              ((csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
-                               (o_csr_mstatus[20] == 1'b1));
+  assign csr_sfence_illegal = !csr_v &&
+                              ((csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
+                               ((csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_S) &&
+                                (o_csr_mstatus[20] == 1'b1)));
 `endif
 
   // SFENCE.W.INVAL / SFENCE.INVAL.IR are *not* covered by TVM: "SFENCE.W.INVAL
@@ -7432,7 +7903,8 @@ module mosaic_core #(
                              (sys_sinval_vma_q && svinval_window_q)) && !sys_exc;
 `else
   assign tlb_sfence_valid = sys_wb_valid &&
-                            (sys_sfence_vma_q || sys_sinval_vma_q) && !sys_exc;
+                            (sys_sfence_vma_q || sys_sinval_vma_q ||
+                             sys_hfence_vvma_q || sys_hfence_gvma_q) && !sys_exc;
 `endif
   assign tlb_satp_write   = (csr_satp != csr_satp_prev_q);
   assign tlb_sfence_va    = sys_src1_q;
@@ -7468,6 +7940,14 @@ module mosaic_core #(
       end else if (sys_ebreak_q) begin
         sys_exc       = 1'b1;
         sys_exc_cause = mosaic_pkg::EXC_BREAKPOINT;
+      end else if (h_hfence_verdict != 0 || h_sret_verdict != 0 ||
+                   h_wfi_verdict != 0 || h_fence_verdict != 0 ||
+                   h_pair_verdict != 0 || h_satp_verdict != 0) begin
+        sys_exc = 1'b1;
+        sys_exc_cause = (h_hfence_verdict == 2 || h_sret_verdict == 2 ||
+                         h_wfi_verdict == 2 || h_fence_verdict == 2 ||
+                         h_pair_verdict == 2 || h_satp_verdict == 2)
+                        ? mosaic_pkg::EXC_VIRTUAL_INSN : mosaic_pkg::EXC_ILLEGAL_INSN;
       end else if (csr_access_illegal) begin
         // In V=1 an HS-qualified access that is refused is a *virtual*
         // instruction exception (cause 22), not an illegal instruction: "When
@@ -7525,11 +8005,16 @@ module mosaic_core #(
   // MRET twice.
   assign sys_exec = sys_head && !rob_head_complete[0] && !sys_wb_pending_q &&
                     !head_exc_trap && !irq_valid &&
-                    !sys_trap_q && !recovering && !redirect_valid && !core_stop &&
+                    !sys_trap_q && !recovering && !redirect_valid &&
                     fence_mem_ok;
   // The trap this macro resolves to, latched in the cycle its completion is
   // accepted so that the trap controller sees it at the boundary one cycle later.
-  assign sys_trap_now = sys_head && !rob_head_complete[0] && sys_exc;
+  // An excepting head -- an undecoded word carrying its allocation exception
+  // -- resolves through that exception (illegal, original encoding as tval),
+  // never as a fetch fault or a CSR access: this guard keeps the system unit's
+  // own trap latch out of the way on the same cycle.
+  assign sys_trap_now = sys_head && !rob_head_complete[0] && sys_exc &&
+                        !rob_head_exc[0];
 
   // The completion, on the writeback arbiter's memory port (port 3). That port is
   // shared rather than duplicated because the two producers can be kept apart by
@@ -7641,7 +8126,11 @@ module mosaic_core #(
   // younger memory macro may allocate while it is staged, so no access can be
   // checked against a privilege its instruction did not execute under.
   assign sys_priv_wr_q = sys_valid_q && sys_csr_writes_q &&
-                         (sys_csr_addr_q == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATUS);
+                         (sys_csr_addr_q == 12'h300 || sys_csr_addr_q == 12'h100 ||
+                          sys_csr_addr_q == 12'h600 || sys_csr_addr_q == 12'h200 ||
+                          sys_csr_addr_q == 12'h30a || sys_csr_addr_q == 12'h60a ||
+                          sys_csr_addr_q == 12'h10a || sys_csr_addr_q == 12'h180 ||
+                          sys_csr_addr_q == 12'h280 || sys_csr_addr_q == 12'h680);
 
   assign csr_mret_valid = sys_wb_valid && sys_mret_q && !sys_exc;
   // SRET is strobed exactly like MRET: the CSR file performs the supervisor
@@ -7761,6 +8250,17 @@ module mosaic_core #(
                             (lq_xl_htval_gen_q == rob_head_gen[0]))
                            ? lq_xl_htval_q : 64'd0)
                         : (sys_trap_take ? sys_trap_htval_q : 64'd0);
+  assign trap_htinst = !trap_is_guest_page ? 64'd0
+                       : head_exc_trap
+                         ? ((lq_xl_htval_valid_q &&
+                             lq_xl_htval_idx_q == rob_head_index[0] &&
+                             lq_xl_htval_gen_q == rob_head_gen[0])
+                            ? lq_xl_htinst_q : 64'd0)
+                         : (sys_trap_take ? sys_trap_htinst_q : 64'd0);
+  assign trap_gva = rob_head_valid[0] && h_guest_mem[rob_head_index[0]] &&
+                    (trap_cause == 4 || trap_cause == 5 || trap_cause == 13 ||
+                     trap_cause == 21 || trap_cause == 6 || trap_cause == 7 ||
+                     trap_cause == 15 || trap_cause == 23);
 
   assign csr_trap_valid = trap_decision;
 
@@ -7781,15 +8281,44 @@ module mosaic_core #(
   // response arrives as the head's exception, which `head_exc_trap` takes.
   assign core_can_trap = rob_head_valid[0] && !rob_head_exc[0] && !sys_head &&
                          !vec_valid_q &&
-                         !redirect_valid && !recovering && !core_stop && !wfi_halt &&
+                         !redirect_valid && !recovering && !wfi_halt &&
                          !dev_ser_busy;
 
   // Retirement is suppressed in the cycle a trap is decided, for the interrupt's
   // sake: a completed instruction at the head would otherwise retire in the same
   // cycle the interrupt was taken, and mepc would name an instruction that had
   // already committed. (`rob_head_ready` already excludes the exceptional case.)
+  //
+  // The FP-state conjunct (`fp_fs_trap_now`) is the scalar half of the FS
+  // legality rule: the retiring head is an FP-state instruction (arithmetic,
+  // move, load or store -- `fp_state_dep_mem`) and FP state is Off. The check
+  // lives at this boundary and nowhere earlier because it must not be decided
+  // from stale state: an older `csrw mstatus` that flips FS (either direction)
+  // retires strictly before this head, so here the field is the value the FP
+  // instruction's own architectural point must see. Suppression keeps every
+  // effect reversible: the store authorisation (and with it the drain) is this
+  // same retirement, the FP destination commits only at it, and the
+  // completion's flags merge only with its ack.
+  // The scalar FP-state Off check, evaluated at the ROB head. It does not
+  // wait for the instruction to complete: an FP load must be refused *before*
+  // its memory authorization, and once the FP-state instruction is the head,
+  // every older mstatus write has retired, so the field is architectural and
+  // the trap is due now. The store's translation and PMP decisions keep
+  // priority for a store head (their own branches take it), and the existing
+  // suppression terms still hold retirement so the redirect names the
+  // instruction's own PC.
+  logic fp_fs_trap_now;
+  assign fp_fs_trap_now = !trap_decision &&
+                          !store0_pmp_deny_c && !st_lane0_blocks_c &&
+                          !store0_xl_fault_c &&
+                          rob_head_valid[0] && !rob_head_exc[0] &&
+                          !sys_head && !vec_valid_q &&
+                          !redirect_valid && !recovering &&
+                          fp_state_dep_mem[rob_head_index[0]] && fp_state_off_c;
+
   assign ret_req_gated[0] = ret_req[0] && !trap_decision && !store0_pmp_deny_c &&
-                         !st_lane0_blocks_c && !store0_xl_fault_c;
+                         !st_lane0_blocks_c && !store0_xl_fault_c &&
+                         !fp_fs_trap_now;
 
   // The redirect request. A trap acts immediately (the trapping entry does not
   // retire); an MRET or a FENCE.I acts through the ordinary head-retire gate, in
@@ -7809,7 +8338,7 @@ module mosaic_core #(
   // retirement stream, not a hang.
   assign sys_redir_pc = trap_decision ? csr_trap_target
                                       : (sys_fence_i_q ? (rob_head_pc[0] + CORE_XLEN'(8))
-                                                       : ((sys_sfence_vma_q || sys_sinval_vma_q) ? (rob_head_pc[0] + CORE_XLEN'(4))
+                                                      : ((sys_sfence_vma_q || sys_sinval_vma_q || sys_hfence_vvma_q || sys_hfence_gvma_q) ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                        : (sys_sret_q ? csr_sret_target
                                                                      : csr_mret_target)));
 `elsif MOSAIC_CORE_MUTANT_MRET_PC_WRONG
@@ -7817,13 +8346,13 @@ module mosaic_core #(
   // program's interrupt round trip then resumes one instruction late.
   assign sys_redir_pc = trap_decision ? csr_trap_target
                                       : (sys_fence_i_q ? (rob_head_pc[0] + CORE_XLEN'(4))
-                                                       : ((sys_sfence_vma_q || sys_sinval_vma_q) ? (rob_head_pc[0] + CORE_XLEN'(4))
+                                                      : ((sys_sfence_vma_q || sys_sinval_vma_q || sys_hfence_vvma_q || sys_hfence_gvma_q) ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                        : (sys_sret_q ? (csr_sret_target + CORE_XLEN'(4))
                                                                      : (csr_mret_target + CORE_XLEN'(4)))));
 `else
   assign sys_redir_pc = trap_decision ? csr_trap_target
                                       : (sys_fence_i_q ? (rob_head_pc[0] + CORE_XLEN'(4))
-                                                       : ((sys_sfence_vma_q || sys_sinval_vma_q) ? (rob_head_pc[0] + CORE_XLEN'(4))
+                                                      : ((sys_sfence_vma_q || sys_sinval_vma_q || sys_hfence_vvma_q || sys_hfence_gvma_q) ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                        : (sys_sret_q ? csr_sret_target
                                                                      : csr_mret_target)));
 `endif
@@ -7839,7 +8368,8 @@ module mosaic_core #(
                                (sys_head && sys_sret_q) ||
                                (sys_head && sys_fence_i_q) ||
                                (sys_head && sys_sfence_vma_q) ||
-                               (sys_head && sys_sinval_vma_q);
+                               (sys_head && sys_sinval_vma_q) ||
+                               (sys_head && (sys_hfence_vvma_q || sys_hfence_gvma_q));
 `endif
   assign sys_redir_act_now   = trap_decision;
 
@@ -7890,6 +8420,8 @@ module mosaic_core #(
       sys_sinval_vma_q      <= 1'b0;
       sys_sfence_w_inval_q  <= 1'b0;
       sys_sfence_inval_ir_q <= 1'b0;
+      sys_hfence_vvma_q <= 1'b0;
+      sys_hfence_gvma_q <= 1'b0;
       sys_sfence_has_va_q   <= 1'b0;
       sys_sfence_has_asid_q <= 1'b0;
       sys_src1_q         <= {CORE_XLEN{1'b0}};
@@ -7903,6 +8435,7 @@ module mosaic_core #(
       sys_trap_q         <= 1'b0;
       sys_trap_cause_q   <= {CORE_XLEN{1'b0}};
       sys_trap_htval_q   <= 64'd0;
+      sys_trap_htinst_q <= 64'd0;
       sys_exec_ctr       <= 32'd0;
       exc_capture_ctr    <= 32'd0;
       exc_gen_mismatch_ctr <= 32'd0;
@@ -7951,6 +8484,8 @@ module mosaic_core #(
         sys_sinval_vma_q      <= disp_sys_is_sinval_vma;
         sys_sfence_w_inval_q  <= disp_sys_is_sfence_w_inval;
         sys_sfence_inval_ir_q <= disp_sys_is_sfence_inval_ir;
+        sys_hfence_vvma_q <= disp_sys_is_hfence_vvma;
+        sys_hfence_gvma_q <= disp_sys_is_hfence_gvma;
         sys_sfence_has_va_q   <= disp_sys_sfence_has_va;
         sys_sfence_has_asid_q <= disp_sys_sfence_has_asid;
         sys_src1_q       <= disp_sys_src1_val;
@@ -7982,6 +8517,7 @@ module mosaic_core #(
         // system trap (ECALL, EBREAK, an illegal CSR access, an illegal return)
         // writes zero, which is what the ISA requires of htval.
         sys_trap_htval_q <= sys_fetch_fault_q ? fetch_xl_htval_q : 64'd0;
+        sys_trap_htinst_q <= sys_fetch_fault_q ? fetch_xl_htinst_q : 64'd0;
       end else if (store_pmp_trap_now) begin
         // D5: the ROB was about to authorise a store whose PMP check refuses
         // it. The authorisation is suppressed this cycle (`ret_req_gated`) and
@@ -7997,6 +8533,25 @@ module mosaic_core #(
         // M53: a store translation guest-page fault carries its GPA; a PMP
         // refusal is an access fault and carries none.
         sys_trap_htval_q <= store0_xl_fault_c ? st_r0_htval_q : 64'd0;
+        sys_trap_htinst_q <= store0_xl_fault_c ? st_r0_htinst_q : 64'd0;
+      end else if (fp_fs_trap_now) begin
+        // The retiring head is an FP-state instruction (arithmetic, move, load
+        // or store) and FP state is Off -- mstatus.FS, and vsstatus.FS too
+        // under V=1. The retirement is suppressed this cycle and the
+        // illegal-instruction trap is latched here so the trap controller
+        // takes it next cycle, at the instruction's own PC, exactly the route
+        // an excepting system macro takes. The field is read at this boundary
+        // because every older mstatus write has retired here; a speculative
+        // read at execute time could see the FS an older `csrw mstatus` had
+        // not yet changed, in either direction. Nothing irreversible survives
+        // the suppressed retirement: a store is never authorised for drain,
+        // the FP destination never commits, and the completion's flags are
+        // never merged.
+        sys_trap_q       <= 1'b1;
+        sys_trap_cause_q <= mosaic_pkg::EXC_ILLEGAL_INSN;
+        sys_trap_tval_q  <= {CORE_XLEN{1'b0}};
+        sys_trap_htval_q <= 64'd0;
+        sys_trap_htinst_q <= 64'd0;
       end
 
       if (sys_wb_valid)     sys_exec_ctr <= sys_exec_ctr + 32'd1;
@@ -8067,14 +8622,19 @@ module mosaic_core #(
   // ==========================================================================
   // 11. Redirect arbitration
   // ==========================================================================
+  // Diagnostic-only redirect-arbiter observation outputs this path does not
+  // read. They are named exact-width wires (not empty pins) so the build stays
+  // free of empty-pin warnings; nothing here adds hardware.
+  logic        redir_unused_sys_act;
+  logic [31:0] redir_unused_req_ctr, redir_unused_drop_ctr, redir_unused_nothing_ctr;
   mosaic_redirect_arb u_redir (
       .clk             (clk),
       .rst             (rst),
-      .req_valid       ({c1_redir_valid, c0_redir_valid}),
-      .req_pc          ({c1_redir_pc, c0_redir_pc}),
-      .req_rob_index   ({c1_redir_idx, c0_redir_idx}),
-      .req_rob_gen     ({c1_redir_gen, c0_redir_gen}),
-      .req_taken       ({c1_redir_taken, c0_redir_taken}),
+      .req_valid       (redir_req_valid_p),
+      .req_pc          (redir_req_pc_p),
+      .req_rob_index   (redir_req_idx_p),
+      .req_rob_gen     (redir_req_gen_p),
+      .req_taken       (redir_req_taken_p),
       .req_ack         (redir_ack_vec),
       // The trap/MRET request. It is at the ROB head by construction and always
       // redirects; `act_now` is the trap's licence to act on a head that is not
@@ -8084,7 +8644,7 @@ module mosaic_core #(
       .sys_req_rob_index(rob_head_index[0]),
       .sys_req_rob_gen (rob_head_gen[0]),
       .sys_req_act_now (sys_redir_act_now),
-      .o_sys_act       (),
+      .o_sys_act       (redir_unused_sys_act),
       .o_sys_redirect  (arb_sys_redirect),
       .head_valid      (rob_head_valid[0]),
       .head_index      (rob_head_index[0]),
@@ -8100,12 +8660,12 @@ module mosaic_core #(
       .redirect_pc     (redirect_pc),
       .o_act_valid     (redir_act_valid),
       .o_act_taken     (redir_act_taken),
-      .o_req_ctr       (),
+      .o_req_ctr       (redir_unused_req_ctr),
       .o_act_ctr       (o_redir_act_ctr),
-      .o_drop_ctr      (),
+      .o_drop_ctr      (redir_unused_drop_ctr),
       .o_dead_ctr      (o_redir_dead_ctr),
       .o_wait_ctr      (o_redir_wait_ctr),
-      .o_nothing_ctr   ()
+      .o_nothing_ctr   (redir_unused_nothing_ctr)
   );
 
   // ==========================================================================
@@ -8153,9 +8713,19 @@ module mosaic_core #(
       // flush at the trap cycle has already emptied the buffer, and nothing may
       // allocate into it before the redirect has moved the fetch PC.
       recovering <= 1'b1;
-    end else if (recovering && !c0_flush_busy && !c1_flush_busy) begin
+    end else if (recovering && cluster_settled) begin
       recovering <= 1'b0;
     end
+  end
+
+  // "Every cluster's IQ has finished purging the flushed generation." The
+  // recovery barrier lifts only when no cluster still holds a stale entry, so
+  // the condition is a fold over the elaborated clusters, not a pair.
+  logic cluster_settled;
+  always_comb begin
+    cluster_settled = 1'b1;
+    for (int unsigned c = 0; c < CORE_CLUSTERS; c++)
+      cluster_settled = cluster_settled && !c_flush_busy[c];
   end
 
   // ------------------------------------------------------- the rename recovery
@@ -8228,14 +8798,23 @@ module mosaic_core #(
       // holds, so rename refuses the squash and the case's recovery counters
       // catch it. It is the control for the barrier being load-bearing rather
       // than decorative; see results/reports/I-023-branches.md.
-    end else if (c0_redir_valid || c1_redir_valid) begin
+    end else if (cluster_redirect_pending) begin
       br_inflight <= 1'b0;
 `endif
     end else if (dbuf_valid[0] && alloc_is_branch_macro && !recovering &&
-                 !core_stop && (ren_alloc_accepted[0] != 1'b0) &&
+                 (ren_alloc_accepted[0] != 1'b0) &&
                  (rob_free_rob != {CORE_OCC_W{1'b0}})) begin
       br_inflight <= 1'b1;
     end
+  end
+
+  // "Some cluster's branch resolution is still requesting." Used by the
+  // negative control above; a fold over the elaborated clusters.
+  logic cluster_redirect_pending;
+  always_comb begin
+    cluster_redirect_pending = 1'b0;
+    for (int unsigned c = 0; c < CORE_CLUSTERS; c++)
+      cluster_redirect_pending = cluster_redirect_pending || c_redir_valid[c];
   end
 
   // ==========================================================================
@@ -8408,34 +8987,56 @@ module mosaic_core #(
   // scalar heads retire as one prefix; a special younger head stays for its
   // own translation/PMP/system/vector/redirect preflight next cycle.
   if (CORE_RET_N > 1) begin : g_wide_retire_boundary
-    logic head_pending_taken, head_sys_redirect_pending, head_sys_irq_boundary;
-    logic [63:0] irq_pending_gate;
-    assign head_pending_taken =
-        (c0_redir_valid && c0_redir_taken &&
-         (c0_redir_idx == rob_head_index[0]) && (c0_redir_gen == rob_head_gen[0])) ||
-        (c1_redir_valid && c1_redir_taken &&
-         (c1_redir_idx == rob_head_index[0]) && (c1_redir_gen == rob_head_gen[0]));
+    logic head_pending_taken, head_sys_redirect_pending, irq_imminent;
+    // The ROB head's transfer has resolved in some cluster's queue: any
+    // cluster's taken request naming the head's slot and generation holds the
+    // wide-retire prefix, whatever the configured cluster count.
+    always_comb begin
+      head_pending_taken = 1'b0;
+      for (int unsigned c = 0; c < CORE_CLUSTERS; c++) begin
+        head_pending_taken = head_pending_taken ||
+            (c_redir_valid[c] && c_redir_taken[c] &&
+             (c_redir_idx[c] == rob_head_index[0]) &&
+             (c_redir_gen[c] == rob_head_gen[0]));
+      end
+    end
     assign head_sys_redirect_pending = sys_head &&
-        (sys_mret_q || sys_sret_q || sys_fence_i_q || sys_sfence_vma_q || sys_sinval_vma_q);
-    assign irq_pending_gate = irq_pending_all;
-`ifdef MOSAIC_CORE_MUTANT_IRQ_CSR_BOUNDARY_IGNORED
-    assign head_sys_irq_boundary = 1'b0;
-`elsif MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED
-    assign head_sys_irq_boundary = sys_head && sys_csr_writes_q && (|irq_pending_gate);
-`elsif MOSAIC_CORE_MUTANT_IRQ_PENDING_HALF_IGNORED
-    assign head_sys_irq_boundary = csr_irq_imminent;
+        (sys_mret_q || sys_sret_q || sys_fence_i_q || sys_sfence_vma_q ||
+         sys_sinval_vma_q || sys_hfence_vvma_q || sys_hfence_gvma_q);
+    // Special heads already retire alone. Only an imminent interrupt from an
+    // ordinary retirement (for example counter overflow) needs this extra gate.
+`ifdef MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED
+    assign irq_imminent = 1'b0;
 `else
-    assign head_sys_irq_boundary = csr_irq_imminent ||
-                                   (sys_head && sys_csr_writes_q && (|irq_pending_gate));
+    assign irq_imminent = csr_irq_imminent;
 `endif
     for (genvar lane = 1; lane < CORE_RET_N; lane++) begin : g_lane
       assign ret_req_gated[lane] = ret_req[lane] && ret_req_gated[lane-1] &&
-                                  !desc_special[lane] && !desc_special[lane-1] &&
+                                  !desc_special[lane] &&
+                                  !desc_special[lane-1] &&
                                   !head_pending_taken && !head_sys_redirect_pending &&
-                                  !head_sys_irq_boundary && !trap_decision;
+                                  !irq_imminent &&
+                                  !trap_decision;
     end
   end
 
+  // Diagnostic-only retire-unit observation outputs this path does not read:
+  // the trap report, the CSR readback and the retire/counter surface. Named
+  // exact-width wires (not empty pins) keep the build free of empty-pin
+  // warnings without adding hardware; widths mirror mosaic_retire's own
+  // geometry (RET_WIDTH/RET_XLEN/RET_GEN_W/RET_CNT_W from the generated
+  // configuration package).
+  logic                   retire_unused_trap_flush, retire_unused_trap_valid;
+  logic [CORE_XLEN-1:0]   retire_unused_trap_pc, retire_unused_trap_cause,
+                          retire_unused_trap_tval, retire_unused_csr_rd_data,
+                          retire_unused_retire_seq, retire_unused_minstret,
+                          retire_unused_mcycle, retire_unused_mscratch;
+  logic [CORE_IGEN_W-1:0] retire_unused_commit_gen [0:CORE_RET_N-1];
+  logic                   retire_unused_csr_rd_unsupported,
+                          retire_unused_x0_retired, retire_unused_order_fault;
+  logic [CORE_RET_N-1:0]  retire_unused_exc_queued, retire_unused_pay_missing,
+                          retire_unused_csr_unsupported;
+  logic [$clog2(CORE_RET_N+1)-1:0] retire_unused_event_count;
   mosaic_retire u_retire (
       .clk            (clk),
       .rst            (rst),
@@ -8466,7 +9067,7 @@ module mosaic_core #(
       .sys_trap_tval  (trap_tval),
       .flush_valid    (rob_flush_pulse),
       .retire_req     (ret_req),
-      .trap_flush     (),
+      .trap_flush     (retire_unused_trap_flush),
       .ev_valid       (ev_valid),
       .ev_trap        (ev_trap),
       .ev_seq         (ev_seq),
@@ -8486,10 +9087,10 @@ module mosaic_core #(
       .ev_store_size  (ev_store_size),
       .ev_trap_cause  (ev_trap_cause),
       .ev_trap_tval   (ev_trap_tval),
-      .trap_valid     (),
-      .trap_pc        (),
-      .trap_cause     (),
-      .trap_tval      (),
+      .trap_valid     (retire_unused_trap_valid),
+      .trap_pc        (retire_unused_trap_pc),
+      .trap_cause     (retire_unused_trap_cause),
+      .trap_tval      (retire_unused_trap_tval),
       .commit_valid   (ret_commit_valid),
       .commit_is_fp   (ret_commit_is_fp),
       .commit_rd      (ret_commit_rd),
@@ -8499,21 +9100,21 @@ module mosaic_core #(
       // generation, which comes from the descriptor store above. Left
       // unconnected deliberately, with the reason here rather than silently
       // rewired.
-      .commit_gen     (),
+      .commit_gen     (retire_unused_commit_gen),
       .csr_rd_valid   (1'b0),
       .csr_rd_addr    ({CORE_CSR_W{1'b0}}),
-      .csr_rd_data    (),
-      .csr_rd_unsupported (),
-      .o_retire_seq   (),
-      .o_minstret     (),
-      .o_mcycle       (),
-      .o_exc_queued   (),
-      .o_mscratch     (),
-      .o_event_count  (),
-      .o_x0_retired   (),
-      .o_pay_missing  (),
-      .o_csr_unsupported (),
-      .o_order_fault  ()
+      .csr_rd_data    (retire_unused_csr_rd_data),
+      .csr_rd_unsupported (retire_unused_csr_rd_unsupported),
+      .o_retire_seq   (retire_unused_retire_seq),
+      .o_minstret     (retire_unused_minstret),
+      .o_mcycle       (retire_unused_mcycle),
+      .o_exc_queued   (retire_unused_exc_queued),
+      .o_mscratch     (retire_unused_mscratch),
+      .o_event_count  (retire_unused_event_count),
+      .o_x0_retired   (retire_unused_x0_retired),
+      .o_pay_missing  (retire_unused_pay_missing),
+      .o_csr_unsupported (retire_unused_csr_unsupported),
+      .o_order_fault  (retire_unused_order_fault)
   );
 
   // ==========================================================================
@@ -8590,11 +9191,15 @@ module mosaic_core #(
   // corresponding vsatp or hgatp register." So at V=1 the HS-level satp is
   // irrelevant and either non-Bare stage makes the access translated; at V=0 the
   // rule is the one it always was.
-  assign csr_xl_paged_c = csr_v_xl
+  assign csr_xl_paged_c = data_v_xl
                           ? ((csr_vsatp[63:60] != 4'd0) || (csr_hgatp[63:60] != 4'd0))
                           : (csr_satp[63:60] != 4'd0);
   assign xlate_active_c = (eff_priv_c != mosaic_csr_pkg::MOSAIC_PRIV_M) &&
                           csr_xl_paged_c;
+  assign fetch_xlate_active_c = (csr_priv != mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+                                (csr_v_xl
+                                  ? ((csr_vsatp[63:60] != 0) || (csr_hgatp[63:60] != 0))
+                                  : csr_satp[63:60] != 0);
 
   // -------------------------------------------------- the translation cache
   // I-046 replaces the bare walker with the TLB that wraps it. The request and
@@ -8602,6 +9207,19 @@ module mosaic_core #(
   // port is the walker's unchanged. The fence inputs come from the staged
   // SFENCE.VMA macro, the satp pulse from the committed CSR write, and the
   // counters let a case see a hit without inferring it from a cycle count.
+  // Diagnostic-only TLB observation outputs the data side does not read: the
+  // fault detail copies (the data path consumes fault/cause/tval through the
+  // handshake ports above) and the counter surface. Named exact-width wires
+  // (not empty pins) keep the build free of empty-pin warnings without adding
+  // hardware. Widths mirror mosaic_tlb's port declarations.
+  logic [63:0] tlb_unused_tval, tlb_unused_hit_pa;
+  logic [3:0]  tlb_unused_perms;
+  logic [2:0]  tlb_unused_attr;
+  logic        tlb_unused_bare, tlb_unused_busy, tlb_unused_hit;
+  logic [1:0]  tlb_unused_hit_pbmt;
+  logic [31:0] tlb_unused_perm_fault_ctr, tlb_unused_evict_ctr,
+               tlb_unused_cancel_ctr, tlb_unused_leaf_ctr, tlb_unused_fault_ctr,
+               tlb_unused_ad_fault_ctr, tlb_unused_walk_cancel_ctr;
   mosaic_tlb u_tlb (
       .clk             (clk),
       .rst             (rst),
@@ -8609,6 +9227,7 @@ module mosaic_core #(
       .xl_req_ready_o  (ptw_xl_req_ready),
       .xl_va_i         (ptw_xl_va),
       .xl_kind_i       (ptw_xl_kind),
+      .xl_perm_kind_i  (st_req_valid ? 2'd1 : (lq_exec_q ? 2'd2 : ptw_xl_kind)),
       .xl_priv_i       (ptw_xl_priv),
       .xl_satp_mode_i  (ptw_xl_mode),
       .xl_satp_ppn_i   (ptw_xl_ppn),
@@ -8625,17 +9244,19 @@ module mosaic_core #(
       .xl_vs_mxr_i     (ptw_xl_vs_mxr),
       .xl_sum_i        (ptw_xl_sum),
       .xl_mxr_i        (ptw_xl_mxr),
+      .xl_pbmte_i      (st_req_valid ? h_pbmte_s : lq_pbmte_q),
+      .xl_vs_pbmte_i   (st_req_valid ? h_pbmte_vs : lq_vs_pbmte_q),
       .xl_cancel_i     (ptw_xl_cancel),
       .xl_rsp_valid_o  (ptw_xl_rsp_valid),
       .xl_rsp_ready_i  (ptw_xl_rsp_ready),
       .xl_pa_o         (ptw_xl_pa),
       .xl_fault_o      (ptw_xl_fault),
       .xl_cause_o      (ptw_xl_cause),
-      .xl_tval_o       (),
-      .xl_perms_o      (),
-      .xl_attr_o       (),
+      .xl_tval_o       (tlb_unused_tval),
+      .xl_perms_o      (tlb_unused_perms),
+      .xl_attr_o       (tlb_unused_attr),
       .xl_pbmt_o       (ptw_xl_pbmt),
-      .xl_bare_o       (),
+      .xl_bare_o       (tlb_unused_bare),
       // The guest-page-fault metadata: a V=1 failure of either stage raises
       // `xl_guest_o` (with the page-fault class still in `xl_cause_o`), and
       // `xl_htval_o` carries the faulting GPA >> 2 -- the data access's GPA for a
@@ -8644,11 +9265,12 @@ module mosaic_core #(
       // unknown). Both are consumed by the trap path below.
       .xl_guest_o      (ptw_xl_guest),
       .xl_htval_o      (ptw_xl_htval),
+      .xl_htinst_o     (ptw_xl_htinst),
       .sfence_valid_i  (tlb_sfence_valid),
       .sfence_va_i     (tlb_sfence_va),
-      .sfence_has_va_i (sys_sfence_has_va_q),
+      .sfence_has_va_i (sys_sfence_has_va_q && !sys_hfence_vvma_q && !sys_hfence_gvma_q),
       .sfence_asid_i   (tlb_sfence_asid),
-      .sfence_has_asid_i(sys_sfence_has_asid_q),
+      .sfence_has_asid_i(sys_sfence_has_asid_q && !sys_hfence_vvma_q && !sys_hfence_gvma_q),
       .satp_write_i    (tlb_satp_write),
       .pte_req_valid_o (ptw_mem_req_valid),
       .pte_req_ready_i (ptw_mem_req_ready),
@@ -8660,31 +9282,31 @@ module mosaic_core #(
       .pte_rsp_ready_o (ptw_mem_rsp_ready),
       .pte_rsp_rdata_i (ptw_mem_rdata),
       .pte_rsp_fault_i (ptw_mem_fault),
-      .o_busy          (),
+      .o_busy          (tlb_unused_busy),
       // The data path consumes the PBMT of a translation through the
       // request/response handshake (`xl_pbmt_o`, above) rather than through the
       // combinational probe: the data side always pays the request handshake, so
       // the probe's copy is not needed here and is named empty deliberately. The
       // instruction TLB *does* use it (the fetch side consults the probe without
       // a handshake), and connects it below.
-      .o_hit           (),
-      .o_hit_pa        (),
-      .o_hit_pbmt      (),
+      .o_hit           (tlb_unused_hit),
+      .o_hit_pa        (tlb_unused_hit_pa),
+      .o_hit_pbmt      (tlb_unused_hit_pbmt),
       .o_hit_ctr       (o_tlb_hit_ctr),
       .o_miss_ctr      (o_tlb_miss_ctr),
-      .o_perm_fault_ctr(),
+      .o_perm_fault_ctr(tlb_unused_perm_fault_ctr),
       .o_install_ctr   (o_tlb_install_ctr),
-      .o_evict_ctr     (),
+      .o_evict_ctr     (tlb_unused_evict_ctr),
       .o_stale_ctr     (o_tlb_stale_ctr),
       .o_sfence_ctr    (o_tlb_sfence_ctr),
       .o_satp_flush_ctr(o_tlb_satp_flush_ctr),
-      .o_cancel_ctr    (),
+      .o_cancel_ctr    (tlb_unused_cancel_ctr),
       .o_gen           (o_tlb_gen),
       .o_walk_ctr      (o_tlb_walk_ctr),
-      .o_leaf_ctr      (),
-      .o_fault_ctr     (),
-      .o_ad_fault_ctr  (),
-      .o_walk_cancel_ctr()
+      .o_leaf_ctr      (tlb_unused_leaf_ctr),
+      .o_fault_ctr     (tlb_unused_fault_ctr),
+      .o_ad_fault_ctr  (tlb_unused_ad_fault_ctr),
+      .o_walk_cancel_ctr(tlb_unused_walk_cancel_ctr)
   );
 
   // --------------------------------------------------- the instruction TLB
@@ -8706,6 +9328,23 @@ module mosaic_core #(
   // SFENCE.VMA forms the data cache implements (including the non-canonical rs1
   // no-op), and `satp_write_i` flushes conservatively. Privilege/SUM/MXR changes
   // are re-evaluated on every probe, so they take effect immediately.
+  // Diagnostic-only TLB observation outputs the fetch side does not read: the
+  // fault detail copies (the fetch FSM consumes fault/cause through the
+  // handshake ports above) and the counter surface. Named exact-width wires
+  // (not empty pins) keep the build free of empty-pin warnings without adding
+  // hardware. Widths mirror mosaic_tlb's port declarations.
+  logic [63:0]  itlb_unused_tval;
+  logic [3:0]   itlb_unused_perms;
+  logic [2:0]   itlb_unused_attr;
+  logic [1:0]   itlb_unused_pbmt, itlb_unused_hit_pbmt;
+  logic         itlb_unused_bare, itlb_unused_busy;
+  logic [15:0]  itlb_unused_gen;
+  logic [31:0]  itlb_unused_miss_ctr, itlb_unused_perm_fault_ctr,
+                itlb_unused_evict_ctr, itlb_unused_stale_ctr,
+                itlb_unused_satp_flush_ctr, itlb_unused_cancel_ctr,
+                itlb_unused_walk_ctr, itlb_unused_leaf_ctr,
+                itlb_unused_fault_ctr, itlb_unused_ad_fault_ctr,
+                itlb_unused_walk_cancel_ctr;
   mosaic_tlb u_itlb (
       .clk             (clk),
       .rst             (rst),
@@ -8713,7 +9352,7 @@ module mosaic_core #(
       .xl_req_ready_o  (itlb_xl_req_ready),
       .xl_va_i         (fetch_xl_va_c),
       .xl_kind_i       (2'd2),                 // KIND_FETCH
-      .xl_priv_i       (eff_priv_c),
+      .xl_priv_i       (csr_priv),
       .xl_satp_mode_i  (csr_satp[63:60]),
       .xl_satp_ppn_i   (csr_satp[43:0]),
       .xl_satp_asid_i  (csr_satp[59:44]),
@@ -8730,31 +9369,34 @@ module mosaic_core #(
       .xl_vs_mxr_i     (csr_vsstatus[19]),
       .xl_sum_i        (o_csr_mstatus[18]),
       .xl_mxr_i        (o_csr_mstatus[19]),
+      .xl_pbmte_i      (h_pbmte_s),
+      .xl_vs_pbmte_i   (h_pbmte_vs),
       .xl_cancel_i     (fetch_xl_cancel_c),
       .xl_rsp_valid_o  (itlb_xl_rsp_valid),
       .xl_rsp_ready_i  (1'b1),
       .xl_pa_o         (itlb_xl_pa),
       .xl_fault_o      (itlb_xl_fault),
       .xl_cause_o      (itlb_xl_cause),
-      .xl_tval_o       (),
-      .xl_perms_o      (),
-      .xl_attr_o       (),
+      .xl_tval_o       (itlb_unused_tval),
+      .xl_perms_o      (itlb_unused_perms),
+      .xl_attr_o       (itlb_unused_attr),
       // Svpbmt on the instruction side: the walker and the cache carry it, but
-      // the instruction-cache path does not yet consume it, so the port is
-      // named empty here rather than left to an implicit tie-off. The data side
-      // *does* consume the handshake PBMT (`xl_pbmt_o` on `u_tlb`, above), which
-      // is the half the memory path acts on today.
-      .xl_pbmt_o       (),
-      .xl_bare_o       (),
+      // the instruction-cache path does not yet consume it, so the port lands
+      // on a named diagnostic sink rather than a functional consumer. The data
+      // side *does* consume the handshake PBMT (`xl_pbmt_o` on `u_tlb`, above),
+      // which is the half the memory path acts on today.
+      .xl_pbmt_o       (itlb_unused_pbmt),
+      .xl_bare_o       (itlb_unused_bare),
       // M53: the fetch's guest-page-fault metadata, consumed by the fetch FSM
       // below and carried to the trap path with the fault macro.
       .xl_guest_o      (itlb_xl_guest),
       .xl_htval_o      (itlb_xl_htval),
+      .xl_htinst_o     (itlb_xl_htinst),
       .sfence_valid_i  (tlb_sfence_valid),
       .sfence_va_i     (tlb_sfence_va),
-      .sfence_has_va_i (sys_sfence_has_va_q),
+      .sfence_has_va_i (sys_sfence_has_va_q && !sys_hfence_vvma_q && !sys_hfence_gvma_q),
       .sfence_asid_i   (tlb_sfence_asid),
-      .sfence_has_asid_i(sys_sfence_has_asid_q),
+      .sfence_has_asid_i(sys_sfence_has_asid_q && !sys_hfence_vvma_q && !sys_hfence_gvma_q),
       .satp_write_i    (tlb_satp_write),
       .pte_req_valid_o (iptw_mem_req_valid),
       .pte_req_ready_i (iptw_mem_req_ready),
@@ -8766,25 +9408,25 @@ module mosaic_core #(
       .pte_rsp_ready_o (iptw_mem_rsp_ready),
       .pte_rsp_rdata_i (iptw_mem_rdata),
       .pte_rsp_fault_i (iptw_mem_fault),
-      .o_busy          (),
+      .o_busy          (itlb_unused_busy),
       .o_hit           (itlb_hit_c),
       .o_hit_pa        (itlb_hit_pa),
-      .o_hit_pbmt      (),
+      .o_hit_pbmt      (itlb_unused_hit_pbmt),
       .o_hit_ctr       (o_itlb_hit_ctr),
-      .o_miss_ctr      (),
-      .o_perm_fault_ctr(),
+      .o_miss_ctr      (itlb_unused_miss_ctr),
+      .o_perm_fault_ctr(itlb_unused_perm_fault_ctr),
       .o_install_ctr   (o_itlb_install_ctr),
-      .o_evict_ctr     (),
-      .o_stale_ctr     (),
+      .o_evict_ctr     (itlb_unused_evict_ctr),
+      .o_stale_ctr     (itlb_unused_stale_ctr),
       .o_sfence_ctr    (o_itlb_sfence_ctr),
-      .o_satp_flush_ctr(),
-      .o_cancel_ctr    (),
-      .o_gen           (),
-      .o_walk_ctr      (),
-      .o_leaf_ctr      (),
-      .o_fault_ctr     (),
-      .o_ad_fault_ctr  (),
-      .o_walk_cancel_ctr()
+      .o_satp_flush_ctr(itlb_unused_satp_flush_ctr),
+      .o_cancel_ctr    (itlb_unused_cancel_ctr),
+      .o_gen           (itlb_unused_gen),
+      .o_walk_ctr      (itlb_unused_walk_ctr),
+      .o_leaf_ctr      (itlb_unused_leaf_ctr),
+      .o_fault_ctr     (itlb_unused_fault_ctr),
+      .o_ad_fault_ctr  (itlb_unused_ad_fault_ctr),
+      .o_walk_cancel_ctr(itlb_unused_walk_cancel_ctr)
   );
 
   // --------------------------------------------------------- the PTE/dmem merge
@@ -8825,6 +9467,9 @@ module mosaic_core #(
   assign dmem_req_valid    = (mem_owner_q == MEM_OWN_NONE) &&
                              (ptw_mem_req_valid || iptw_mem_req_valid ||
                               vec_mem_req_valid || dc_mem_req_valid);
+  assign o_mem_req_owner = ptw_mem_req_valid ? MEM_OWN_PTW
+                         : (iptw_mem_req_valid ? MEM_OWN_IPTW
+                         : (vec_mem_req_valid ? MEM_OWN_VEC : MEM_OWN_EP));
   always_comb begin
     if (ptw_mem_req_valid) begin
       // A PTE access is always an 8-byte access to the PTE's physical address.
@@ -8876,9 +9521,7 @@ module mosaic_core #(
       mem_owner_q <= MEM_OWN_NONE;
     end else begin
       if (dmem_req_valid && dmem_req_ready) begin
-        mem_owner_q <= ptw_mem_req_valid ? MEM_OWN_PTW
-                    : (iptw_mem_req_valid ? MEM_OWN_IPTW
-                    : (vec_mem_req_valid ? MEM_OWN_VEC : MEM_OWN_EP));
+        mem_owner_q <= o_mem_req_owner;
       end
       if (dmem_rsp_valid && dmem_rsp_ready) begin
         mem_owner_q <= MEM_OWN_NONE;
@@ -8896,6 +9539,18 @@ module mosaic_core #(
   // atomic -- bypasses with its own size and strobes. The PTE walker is *not*
   // behind the cache: page tables are read directly, so a translation is never
   // served from a stale line (see the report's "not covered").
+  // Diagnostic-only dcache-path observation outputs this path does not read:
+  // the request/response identity copies (the core keys responses through the
+  // endpoint's own id, above) and the txn counter surface. Named exact-width
+  // wires (not empty pins) keep the build free of empty-pin warnings without
+  // adding hardware. Widths mirror mosaic_l1_cache_path's ports as instantiated
+  // (EPOCH_W=1 here).
+  logic        dc_unused_cpu_rsp_epoch, dc_unused_mem_req_pf,
+               dc_unused_mem_req_epoch, dc_unused_fault,
+               dc_unused_dbg_valid, dc_unused_dbg_dirty;
+  logic [2:0]  dc_unused_cpu_rsp_len;
+  logic [7:0]  dc_unused_mem_req_tag;
+  logic [31:0] dc_unused_mem_beat, dc_unused_line_txn, dc_unused_bypass_txn;
   mosaic_l1_cache_path #(
       .IS_FETCH      (1'b0),
       .LINE_BYTES    (CORE_CACHE_LINE_BYTES),
@@ -8930,14 +9585,16 @@ module mosaic_core #(
       .cpu_rsp_ready_i (dc_cpu_rsp_ready),
       .cpu_rsp_o       (dc_cpu_rsp),
       .cpu_rsp_id_o    (ep_mem_rsp_id),
-      .cpu_rsp_epoch_o (),
-      .cpu_rsp_len_o   (),
+      .cpu_rsp_epoch_o (dc_unused_cpu_rsp_epoch),
+      .cpu_rsp_len_o   (dc_unused_cpu_rsp_len),
       .mem_req_valid_o (dc_mem_req_valid),
       .mem_req_ready_i (dc_mem_req_ready),
       .mem_req_o       (dc_mem_req),
       .mem_req_id_o    (dc_mem_req_id),
+      .mem_req_pf_o    (dc_unused_mem_req_pf),
+      .mem_req_tag_o   (dc_unused_mem_req_tag),
       .mem_req_cpu_o   (dc_mem_req_cpu),
-      .mem_req_epoch_o (),
+      .mem_req_epoch_o (dc_unused_mem_req_epoch),
       .mem_rsp_valid_i (dc_mem_rsp_valid),
       .mem_rsp_ready_o (dc_mem_rsp_ready),
       .mem_rsp_i       (dc_mem_rsp),
@@ -8948,11 +9605,11 @@ module mosaic_core #(
       .o_miss          (dc_miss_p),
       .o_refill        (dc_refill_p),
       .o_writeback     (dc_wb_p),
-      .o_fault         (),
+      .o_fault         (dc_unused_fault),
       .o_cpu_txn       (dc_cpu_txn),
-      .o_mem_beat      (),
-      .o_line_txn      (),
-      .o_bypass_txn    (),
+      .o_mem_beat      (dc_unused_mem_beat),
+      .o_line_txn      (dc_unused_line_txn),
+      .o_bypass_txn    (dc_unused_bypass_txn),
       .loc_llb_en_i    (loc_llb_en_i),
       .loc_pf_en_i     (loc_pf_en_i),
       .loc_pf_conf_thresh_i (loc_pf_conf_thresh_i),
@@ -8988,8 +9645,8 @@ module mosaic_core #(
       .o_loc_pf_fill_refused      (o_loc_pf_fill_refused),
       .o_loc_pf_mem               (o_loc_pf_mem),
       .dbg_index_i     ('0),
-      .dbg_valid_o     (),
-      .dbg_dirty_o     ()
+      .dbg_valid_o     (dc_unused_dbg_valid),
+      .dbg_dirty_o     (dc_unused_dbg_dirty)
   );
 
   // --------------------------------------------------------------------------
@@ -9037,7 +9694,7 @@ module mosaic_core #(
   // In Bare it is transparent (`lq_bypass_c`), so a machine with no paging sees
   // exactly the wire it had. With paging it latches the offered load, walks, and
   // then either presents the physical request or returns the fault.
-  assign lq_bypass_c = !xlate_active_c && (lq_stg_state_q == LS_EMPTY);
+  assign lq_bypass_c = !xlate_active_c && !h_load_c && (lq_stg_state_q == LS_EMPTY);
 
   assign lq_tx_valid = lq_bypass_c ? lq_req_valid
                      : (lq_stg_state_q == LS_PRESENT);
@@ -9077,7 +9734,8 @@ module mosaic_core #(
     lq_xl_fault_rsp.id    = lq_hold_q.id;
     lq_xl_fault_rsp.fault = 1'b1;
     lq_xl_fault_rsp.cause = {59'd0, lq_xl_cause_q};
-    lq_xl_fault_rsp.tval  = lq_hold_tval_q;
+    lq_xl_fault_rsp.tval  = (lq_xl_cause_q == 2 || lq_xl_cause_q == 22)
+                           ? 64'd0 : lq_hold_tval_q;
     lq_xl_fault_rsp.data  = {CORE_XLEN{1'b0}};
   end
 
@@ -9088,21 +9746,23 @@ module mosaic_core #(
   assign ptw_xl_req_valid = !ptw_busy_q && (st_req_valid || lq_xl_req_valid);
   assign ptw_xl_va        = st_req_valid ? st_req_va : (lq_hold_q.base + lq_hold_q.imm);
   assign ptw_xl_kind      = st_req_valid ? 2'd1 : (lq_is_store_c ? 2'd1 : 2'd0);
-  assign ptw_xl_priv      = st_req_valid ? eff_priv_c : lq_priv_q;
+  assign ptw_xl_priv      = st_req_valid ? (h_store_c ? h_guest_priv : eff_priv_c) : lq_priv_q;
   assign ptw_xl_mode      = st_req_valid ? csr_satp[63:60] : lq_mode_q;
   assign ptw_xl_ppn       = st_req_valid ? csr_satp[43:0] : lq_ppn_q;
   // M53: the two-stage context, selected the same way. A store is translated at
   // the commit boundary, so the committed V and the committed vsatp/hgatp are
   // the store's own (no older instruction can still be in flight); a load
   // carries the context it latched when it entered the stage.
-  assign ptw_xl_v         = st_req_valid ? csr_v_xl : lq_v_q;
-  assign ptw_xl_vs_mode   = st_req_valid ? csr_vsatp[63:60] : lq_vs_mode_q;
+  assign ptw_xl_v         = st_req_valid ? (h_store_c || data_v_xl) : lq_v_q;
+  assign ptw_xl_vs_mode   = st_req_valid
+                            ? ((h_store_c && !h_guest_vs_active) ? 4'd0 : csr_vsatp[63:60])
+                            : lq_vs_mode_q;
   assign ptw_xl_vs_ppn    = st_req_valid ? csr_vsatp[43:0]  : lq_vs_ppn_q;
   assign ptw_xl_hg_mode   = st_req_valid ? csr_hgatp[63:60] : lq_hg_mode_q;
   assign ptw_xl_hg_ppn    = st_req_valid ? csr_hgatp[43:0]  : lq_hg_ppn_q;
-  assign ptw_xl_vs_sum    = st_req_valid ? csr_vsstatus[18] : lq_vs_sum_q;
-  assign ptw_xl_vs_mxr    = st_req_valid ? csr_vsstatus[19] : lq_vs_mxr_q;
-  assign ptw_xl_sum       = st_req_valid ? o_csr_mstatus[18] : lq_sum_q;
+  assign ptw_xl_vs_sum    = st_req_valid ? (h_store_c ? h_guest_vs_sum : csr_vsstatus[18]) : lq_vs_sum_q;
+  assign ptw_xl_vs_mxr    = st_req_valid ? (h_store_c ? h_guest_vs_mxr : csr_vsstatus[19]) : lq_vs_mxr_q;
+  assign ptw_xl_sum       = st_req_valid ? (h_store_c ? h_guest_sum : o_csr_mstatus[18]) : lq_sum_q;
   assign ptw_xl_mxr       = st_req_valid ? o_csr_mstatus[19] : lq_mxr_q;
   assign ptw_xl_rsp_ready = 1'b1;
   assign ptw_take_c       = ptw_xl_req_valid && ptw_xl_req_ready;
@@ -9116,7 +9776,16 @@ module mosaic_core #(
   assign st_hit0_c = st_r0_valid_q && rob_head_valid[0] &&
                      (st_r0_idx_q == rob_head_index[0]) && (st_r0_gen_q == rob_head_gen[0]);
   assign st_fault0_c = st_hit0_c && st_r0_fault_q;
-  assign st_cause0_c = st_r0_cause_q;
+  always_comb begin
+    h_store_physical_fault_c = store_fault_kind(pmp_store_addr0_c, sq_pay0_size);
+    if (h_store_physical_fault_c == STORE_MISALIGN &&
+        mosaic_cfg_pkg::mosaic_pa_cacheable(pmp_store_addr0_c))
+      h_store_physical_fault_c = STORE_OK;
+  end
+  assign st_cause0_c = store_env_verdict_c == 2 ? 5'd22
+                       : store_env_verdict_c == 1 ? 5'd2
+                       : st_fault0_c ? st_r0_cause_q
+                       : h_store_physical_fault_c == STORE_MISALIGN ? 5'd6 : 5'd7;
   assign st_pa0_c    = st_hit0_c ? st_r0_pa_q : sq_pay0_addr;
   // Svpbmt: the drain's PBMT. A lane whose translation is not (or no longer) the
   // current one carries no translation, so its attribute is the default (PMA).
@@ -9126,8 +9795,9 @@ module mosaic_core #(
   // held a translation, so `lq_hold_pbmt_q` is 0 for them.
   assign lq_tx_pbmt_c = lq_bypass_c ? 2'd0 : lq_hold_pbmt_q;
 
-  assign st_want0_c = xlate_active_c && rob_head_valid[0] && desc_is_store[0] &&
-                      ret_req[0] && !st_hit0_c;
+  assign st_want0_c = (h_store_c ? h_context_paged_c : xlate_active_c) &&
+                      rob_head_valid[0] && desc_is_store[0] && ret_req[0] &&
+                      !st_hit0_c && store_env_verdict_c == 0;
   assign st_lane0_blocks_c = st_want0_c;
   assign st_req_valid = st_want0_c;
   assign st_req_va = sq_pay0_addr;
@@ -9137,8 +9807,11 @@ module mosaic_core #(
   // The commit-boundary fault, and the PMP address the commit check must use:
   // the translated physical address when the store has one, its effective
   // address otherwise (Bare, where they are the same value).
-  assign store0_xl_fault_c = xlate_active_c && rob_head_valid[0] && desc_is_store[0] &&
-                             ret_req[0] && st_fault0_c;
+  assign store0_xl_fault_c = rob_head_valid[0] && desc_is_store[0] && ret_req[0] &&
+                             (store_env_verdict_c != 0 ||
+                              ((h_store_c ? h_context_paged_c : xlate_active_c) && st_fault0_c) ||
+                              (h_store_c && (!h_context_paged_c || st_hit0_c) &&
+                               h_store_physical_fault_c != STORE_OK));
   assign store0_xl_fault_now = store0_xl_fault_c && !trap_decision;
   assign pmp_store_addr0_c = (st_hit0_c && desc_is_store[0]) ? st_r0_pa_q : sq_pay0_addr;
 
@@ -9191,10 +9864,12 @@ module mosaic_core #(
       lq_vs_sum_q       <= 1'b0;
       lq_vs_mxr_q       <= 1'b0;
       lq_xl_htval_q     <= 64'd0;
+      lq_xl_htinst_q <= 64'd0;
       lq_xl_htval_valid_q <= 1'b0;
       lq_xl_htval_idx_q <= {CORE_IDX_W{1'b0}};
       lq_xl_htval_gen_q <= {CORE_RGEN_W{1'b0}};
       st_r0_htval_q     <= 64'd0;
+      st_r0_htinst_q <= 64'd0;
     end else begin
       // ------------------------------------------------------- walker ownership
       if (ptw_take_c) begin
@@ -9218,22 +9893,30 @@ module mosaic_core #(
           if (!lq_bypass_c && lq_req_valid) begin
             lq_hold_q      <= lq_req;
             lq_hold_tval_q <= lq_req.base + lq_req.imm;
-            lq_priv_q      <= eff_priv_c;
+            lq_priv_q      <= h_load_c ? h_guest_priv : eff_priv_c;
+            lq_exec_q      <= h_load_c && h_guest_exec_perm;
             lq_mode_q      <= csr_satp[63:60];
             lq_ppn_q       <= csr_satp[43:0];
-            lq_sum_q       <= o_csr_mstatus[18];
-            lq_mxr_q       <= o_csr_mstatus[19];
+            lq_sum_q       <= h_load_c ? h_guest_sum : o_csr_mstatus[18];
+            lq_mxr_q       <= h_load_c ? h_guest_mxr : o_csr_mstatus[19];
+            lq_pbmte_q <= h_pbmte_s;
+            lq_vs_pbmte_q <= h_pbmte_vs;
             // M53: the two-stage context is latched with the access, like the
             // satp context above, so a vsatp/hgatp write that follows cannot
             // retroactively change this load's translation.
-            lq_v_q         <= csr_v_xl;
-            lq_vs_mode_q   <= csr_vsatp[63:60];
+            lq_v_q         <= h_load_c || data_v_xl;
+            lq_vs_mode_q   <= (h_load_c && !h_guest_vs_active) ? 4'd0 : csr_vsatp[63:60];
             lq_vs_ppn_q    <= csr_vsatp[43:0];
             lq_hg_mode_q   <= csr_hgatp[63:60];
             lq_hg_ppn_q    <= csr_hgatp[43:0];
-            lq_vs_sum_q    <= csr_vsstatus[18];
-            lq_vs_mxr_q    <= csr_vsstatus[19];
-            if (xlate_active_c) lq_stg_state_q <= LS_XL;
+            lq_vs_sum_q    <= h_load_c ? h_guest_vs_sum : csr_vsstatus[18];
+            lq_vs_mxr_q    <= h_load_c ? h_guest_vs_mxr : csr_vsstatus[19];
+            if (h_load_c && h_vm_verdict != 0) begin
+              lq_xl_cause_q <= h_vm_verdict == 2 ? 5'd22 : 5'd2;
+              lq_xl_htval_valid_q <= 1'b0;
+              lq_stg_state_q <= LS_FAULT;
+            end else if (h_load_c ? h_context_paged_c : xlate_active_c)
+              lq_stg_state_q <= LS_XL;
             else begin
               lq_hold_pa_q   <= lq_req.base + lq_req.imm;
               lq_hold_pbmt_q <= 2'd0;   // no translation: the platform PMA decides
@@ -9258,6 +9941,7 @@ module mosaic_core #(
               // The faulting GPA, tagged with the load's own ROB identity so the
               // trap path can tell this fault's record from a younger one's.
               lq_xl_htval_q       <= ptw_xl_guest ? ptw_xl_htval : 64'd0;
+              lq_xl_htinst_q <= ptw_xl_guest ? ptw_xl_htinst : 64'd0;
               lq_xl_htval_idx_q   <= lq_hold_q.id.rob_index;
               lq_xl_htval_gen_q   <= lq_hold_q.id.rob_gen;
               lq_xl_htval_valid_q <= ptw_xl_guest;
@@ -9296,6 +9980,7 @@ module mosaic_core #(
         st_r0_fault_q <= ptw_xl_fault;
         st_r0_cause_q <= ptw_xl_cause + (ptw_xl_guest ? 5'd8 : 5'd0);
         st_r0_htval_q <= ptw_xl_guest ? ptw_xl_htval : 64'd0;
+        st_r0_htinst_q <= ptw_xl_guest ? ptw_xl_htinst : 64'd0;
       end
       // A result is consumed by the retirement it authorised, and a redirect
       // discards anything it might still be used for.
@@ -9312,6 +9997,10 @@ module mosaic_core #(
       if (st_push0_c) begin
         st_fifo_pa[st_fifo_tail_q] <= st_pa0_c;
         st_fifo_pbmt[st_fifo_tail_q] <= st_pbmt0_c;
+        st_fifo_inval_flush[st_fifo_tail_q] <= sq_pay0_size == 4 &&
+                                              (h_cbo_inval_flush ||
+                                               (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U &&
+                                                csr_senvcfg[5:4] == 1));
         st_xl_alloc_ctr_q <= st_xl_alloc_ctr_q + 32'd1;
       end
       if (st_pop_c) st_xl_pop_ctr_q <= st_xl_pop_ctr_q + 32'd1;
@@ -9354,6 +10043,7 @@ module mosaic_core #(
       ep_req      = sq_drain_req;
       ep_req.base = sq_drain_pa_c;
       ep_req.imm  = {CORE_XLEN{1'b0}};
+      if (st_fifo_inval_flush[st_fifo_head_q] && ep_req.size == 4) ep_req.size = 3'd6;
     end else begin
       // A load arrives already translated (the stage above), with the physical
       // address in `base` and `imm` zero.
@@ -9426,8 +10116,8 @@ module mosaic_core #(
 
   // A device is non-speculative when it cannot be squashed. `rob_boundary_ok` is
   // the same legal-boundary conjunction the system unit uses: not a redirect in
-  // flight, not recovering, not stopped.
-  assign rob_boundary_ok = !redirect_valid && !recovering && !core_stop;
+  // flight and not recovering.
+  assign rob_boundary_ok = !redirect_valid && !recovering;
 
 `ifdef MOSAIC_CORE_MUTANT_DEV_SPECULATIVE
   // NEGATIVE CONTROL: the non-speculation gate is removed, so a device load is
@@ -9442,6 +10132,19 @@ module mosaic_core #(
                                       mosaic_uop_pkg::uop_id_eq(ep_req.id, rob_head_id));
 `endif
 
+  // An FP load's device read is irreversible. The load reaches this window
+  // only as the ROB head (`ser_nonspec_c` already requires the whole head
+  // identity), so the FS verdict here is architectural: with FP state Off the
+  // head trap (`fp_fs_trap_now`) fires in this same cycle, and holding the
+  // presentation back keeps the device un-read while the trap's redirect
+  // flushes the queued access. Nothing else is delayed: FS non-Off releases
+  // the hold trivially, and the gate names loads only (`ep_req.we` stores
+  // drain after retirement, where their own suppression applies).
+  logic ser_fp_fs_hold_c;
+  assign ser_fp_fs_hold_c = !ep_req.we &&
+                            fp_state_dep_mem[ep_req.id.rob_index] &&
+                            fp_state_off_c;
+
   // A translated serial load already owns one issued LQ entry. Exclude only
   // that held presentation; every other ordinary owner must have drained.
   assign ordinary_pool_drained = !ep_busy && !sq_inflight &&
@@ -9449,8 +10152,9 @@ module mosaic_core #(
                               lq_stg_state_q == LS_PRESENT)
                             ? $bits(lq_inflight_count)'(1) : '0));
   assign ep_req_ready = ser_hold_valid_q || ser_dev_out_q ? 1'b0
+      : (ser_fp_fs_hold_c ? 1'b0
       : (ser_serialize_c ? (ser_nonspec_c && ordinary_pool_drained)
-                         : (ser_ep_req_ready && (sq_drain_valid || !sq_inflight)));
+                         : (ser_ep_req_ready && (sq_drain_valid || !sq_inflight))));
   // A device offer never passes through combinationally: it is always taken into
   // the hold first, so the access is presented to the endpoint in exactly one
   // cycle-window owned by this register -- the property the RETRY control below
@@ -9706,8 +10410,13 @@ module mosaic_core #(
   // store is simply re-fetched and checked again after the handler returns.
   assign store_pmp_trap_now    = (store0_pmp_deny_c || store0_xl_fault_now) &&
                                  !trap_decision;
-  assign store_pmp_trap_addr_c = sq_pay0_addr;
+  assign store_pmp_trap_addr_c = store_env_verdict_c != 0 ? 64'd0 : sq_pay0_addr;
 
+  // Diagnostic-only PMP observation output this path does not read (the second
+  // PMP entry's allowance, used only by dual-lookup consumers). Named
+  // exact-width wire (not an empty pin) keeps the build free of empty-pin
+  // warnings without adding hardware.
+  logic pmp_unused_sc_allow1;
   mosaic_pmp u_pmp (
       .clk_i              (clk),
       .rst_i              (rst),
@@ -9719,8 +10428,9 @@ module mosaic_core #(
       .req_bytes_i        (lsu_req_bytes_c),
       .req_r_i            (lsu_req_r_c),
       .req_w_i            (lsu_req_w_c),
-      .req_x_i            (1'b0),
-      .req_priv_i         (eff_priv_c),
+      .req_x_i            (!ser_req.we && h_guest_mem[ser_req.id.rob_index] &&
+                           h_exec_mem[ser_req.id.rob_index]),
+      .req_priv_i         (!ser_req.we && h_guest_mem[ser_req.id.rob_index] ? h_guest_priv : eff_priv_c),
       .allow_o            (pmp_data_allow),
       .matched_o          (pmp_data_matched),
       .locked_o           (pmp_data_locked),
@@ -9732,12 +10442,12 @@ module mosaic_core #(
       .f_locked_o         (pmp_fetch_locked),
       .sc_req_addr0_i     (pmp_store_addr0_c),
       .sc_req_bytes0_i    (pmp_store_bytes0_c),
-      .sc_req_priv0_i     (eff_priv_c),
+      .sc_req_priv0_i     (h_store_c ? h_guest_priv : eff_priv_c),
       .sc_req_addr1_i     ('0),
       .sc_req_bytes1_i    ('0),
       .sc_req_priv1_i     (eff_priv_c),
       .sc_allow0_o        (pmp_store_allow0_c),
-      .sc_allow1_o        (),
+      .sc_allow1_o        (pmp_unused_sc_allow1),
       .o_query_ctr        (pmp_query_ctr),
       .o_deny_ctr         (pmp_deny_ctr),
       .o_locked_ctr       (pmp_locked_ctr),
@@ -9746,6 +10456,9 @@ module mosaic_core #(
       .o_entry_addr_o     (o_pmp_addr)
   );
 
+  // Per-pipe status is diagnostic here; request readiness remains the pool's
+  // handshake. These exact-width sinks add no state.
+  logic [CORE_LSU_N-1:0] lsu_unused_pipe_busy, lsu_unused_pipe_live;
   mosaic_lsu_pool u_lsu (
       .clk                  (clk),
       .rst                  (rst),
@@ -9786,8 +10499,8 @@ module mosaic_core #(
       .res_own_write_addr_o (res_own_write_addr),
       .res_own_write_bytes_o(res_own_write_bytes),
       .o_busy               (ep_busy),
-      .o_pipe_busy          (),
-      .o_pipe_live          (),
+      .o_pipe_busy          (lsu_unused_pipe_busy),
+      .o_pipe_live          (lsu_unused_pipe_live),
       .o_pipe_txn_id        (ep_pipe_txn_id),
       .o_pipe_txn_dev       (ep_pipe_txn_dev),
       .o_pipe_txn_kind      (ep_pipe_txn_kind),
@@ -9799,6 +10512,11 @@ module mosaic_core #(
       .o_sc_fail_ctr        (ep_sc_fail_ctr)
   );
 
+  // Diagnostic-only reservation-set observation counters this path does not
+  // read. Named exact-width wires (not empty pins) keep the build free of
+  // empty-pin warnings without adding hardware.
+  logic [31:0] res_unused_set_ctr, res_unused_clear_ctr, res_unused_hit_ctr,
+               res_unused_miss_ctr;
   mosaic_reservation u_reservation (
       .clk                  (clk),
       .rst                  (rst),
@@ -9818,10 +10536,10 @@ module mosaic_core #(
       .valid_o              (ep_res_valid),
       .granule_o            (ep_res_granule),
       .clear_ext_ctr_o      (ep_res_ext_inval_ctr),
-      .set_ctr_o            (),
-      .clear_ctr_o          (),
-      .hit_ctr_o            (),
-      .miss_ctr_o           ()
+      .set_ctr_o            (res_unused_set_ctr),
+      .clear_ctr_o          (res_unused_clear_ctr),
+      .hit_ctr_o            (res_unused_hit_ctr),
+      .miss_ctr_o           (res_unused_miss_ctr)
   );
 
   // The selected pipe retains its queue owner through actual response drain,
@@ -9836,6 +10554,20 @@ module mosaic_core #(
   assign ep_rsp_ready = ep_owner_q ? sq_rsp_ready
                                    : (lq_rsp_ready && !lq_xl_fault_valid);
 
+  // Diagnostic-only load-queue observation outputs this path does not read:
+  // the per-byte forwarding mask, the occupancy bitmap, the counter surface and
+  // the whole-queue observation dump (the drain port is the interface). Named
+  // exact-width wires (not empty pins) keep the build free of empty-pin
+  // warnings without adding hardware. Widths mirror mosaic_load_queue's own
+  // layout localparams (OFF_SIZE=0, OFF_SIGNED=3, OFF_IMM=4, then base/id);
+  // the identity width is the same CORE_MEM_ID_W the SQ view names.
+  localparam int unsigned LQ_UNUSED_ENTRY_W =
+      4 + 2*CORE_XLEN + CORE_MEM_ID_W;
+  logic [CORE_XLEN/8-1:0]   lq_unused_fwd_mask;
+  logic [CORE_LQ_N-1:0]     lq_unused_occ;
+  logic [31:0]              lq_unused_rsp_ctr;
+  logic [CORE_XLEN-1:0]     lq_unused_last_fault_cause, lq_unused_last_fault_tval;
+  logic [CORE_LQ_N*LQ_UNUSED_ENTRY_W-1:0] lq_unused_entry_pay;
   mosaic_load_queue u_lq (
       .clk                  (clk),
       .rst                  (rst),
@@ -9879,21 +10611,21 @@ module mosaic_core #(
       .result_cause_o       (lq_result_cause),
       .result_tval_o        (lq_result_tval),
       .result_fault_o       (lq_result_fault),
-      .result_fwd_mask_o    (),
+      .result_fwd_mask_o    (lq_unused_fwd_mask),
       .o_count              (lq_count),
-      .o_occ                (),
+      .o_occ                (lq_unused_occ),
       .o_alloc_ctr          (lq_alloc_ctr),
       .o_issue_ctr          (lq_issue_ctr),
-      .o_rsp_ctr            (),
+      .o_rsp_ctr            (lq_unused_rsp_ctr),
       .o_done_ctr           (lq_done_ctr),
       .o_blocked_ctr        (lq_blocked_ctr),
       .o_fwd_byte_ctr       (lq_fwd_byte_ctr),
       .o_mem_byte_ctr       (lq_mem_byte_ctr),
       .o_fault_ctr          (lq_fault_ctr),
       .o_query_mismatch_ctr (lq_mismatch_ctr),
-      .o_last_fault_cause   (),
-      .o_last_fault_tval    (),
-      .o_entry_pay          ()
+      .o_last_fault_cause   (lq_unused_last_fault_cause),
+      .o_last_fault_tval    (lq_unused_last_fault_tval),
+      .o_entry_pay          (lq_unused_entry_pay)
   );
 
   // One access class gets the wrong size: the store queue is always told the
@@ -9908,6 +10640,20 @@ module mosaic_core #(
   assign sq_alloc_size = disp_mem_size;
 `endif
 
+  // Diagnostic-only store-queue observation outputs this path does not read:
+  // the occupancy/authorisation bitmaps, the counter surface, the whole-queue
+  // observation dump and the fill-port metadata (the store's operands are read
+  // before allocation, so the late-fill port is unused by design here). Named
+  // exact-width wires (not empty pins) keep the build free of empty-pin
+  // warnings without adding hardware. `o_entry_pay`'s width is the queue's own
+  // observation layout, already named once in this file as CORE_SQ_ENTRY_W.
+  logic                              sq_unused_fill_hit, sq_unused_fill_stale;
+  logic                              sq_unused_commit_stale [0:CORE_RET_N-1];
+  logic [CORE_SQ_N-1:0]              sq_unused_occ, sq_unused_entry_authorised;
+  logic [31:0]                       sq_unused_fill_ctr, sq_unused_fill_stale_ctr;
+  logic [CORE_XLEN-1:0]              sq_unused_last_fault_tval,
+                                     sq_unused_last_fault_cause;
+  mosaic_uop_pkg::uop_id_t           sq_unused_last_fault_id;
   mosaic_store_queue u_sq (
       .clk                  (clk),
       .rst                  (rst),
@@ -9933,12 +10679,12 @@ module mosaic_core #(
       .fill_addr_valid_i    (1'b0),
       .fill_data_i          ({CORE_XLEN{1'b0}}),
       .fill_data_valid_i    (1'b0),
-      .fill_hit_o           (),
-      .fill_stale_o         (),
+      .fill_hit_o           (sq_unused_fill_hit),
+      .fill_stale_o         (sq_unused_fill_stale),
       .commit_valid_i       (sq_commit_valid),
       .commit_id_i          (sq_commit_id),
       .commit_ok_o          (sq_commit_ok),
-      .commit_stale_o       (),
+      .commit_stale_o       (sq_unused_commit_stale),
       .squash_valid_i       (sq_squash_valid),
       .squash_all_i         (sq_squash_all),
       .squash_from_index_i  (sq_squash_from),
@@ -9958,20 +10704,20 @@ module mosaic_core #(
       .fwd_blocked_o        (lq_query_blocked),
       .o_count              (sq_count),
       .o_auth_cnt           (sq_auth_cnt),
-      .o_occ                (),
-      .o_entry_authorised   (),
+      .o_occ                (sq_unused_occ),
+      .o_entry_authorised   (sq_unused_entry_authorised),
       .o_alloc_ctr          (sq_alloc_ctr),
-      .o_fill_ctr           (),
-      .o_fill_stale_ctr     (),
+      .o_fill_ctr           (sq_unused_fill_ctr),
+      .o_fill_stale_ctr     (sq_unused_fill_stale_ctr),
       .o_commit_ctr         (sq_commit_ctr),
       .o_commit_stale_ctr   (sq_commit_stale_ctr),
       .o_drain_ctr          (sq_drain_ctr),
       .o_fault_ctr          (sq_fault_ctr),
       .o_squash_ctr         (sq_squash_ctr),
       .o_squash_spared_ctr  (sq_spared_ctr),
-      .o_last_fault_tval    (),
-      .o_last_fault_cause   (),
-      .o_last_fault_id      (),
+      .o_last_fault_tval    (sq_unused_last_fault_tval),
+      .o_last_fault_cause   (sq_unused_last_fault_cause),
+      .o_last_fault_id      (sq_unused_last_fault_id),
       .o_entry_pay          (sq_entry_pay)
   );
 
@@ -10136,8 +10882,13 @@ module mosaic_core #(
     // mosaic_pkg::pmm_data_addr is the one ignore rule (Zpm 17.1.2.2), shared
     // with the vector path below.
     disp_mem_base_pm = mosaic_pkg::pmm_data_addr(
-        disp_mem_base + disp_mem_imm, csr_senvcfg[PMM_LSB +: 2],
-        (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U), xlate_active_c);
+        disp_mem_base + disp_mem_imm,
+        h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
+          ? h_guest_pmm : csr_senvcfg[PMM_LSB +: 2],
+        h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] ||
+          (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U),
+        h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
+          ? h_context_paged_c : xlate_active_c);
 `ifdef MOSAIC_CORE_MUTANT_CBO_IGNORE_PMM
     // NEGATIVE CONTROL: a cache-block operation's effective address skips the
     // pointer-masking transform, so a CBO on a tagged address names the tagged
@@ -10201,7 +10952,11 @@ module mosaic_core #(
       (xlate_active_c || mosaic_cfg_pkg::mosaic_pa_cacheable(disp_store_addr));
 `endif
 
+  // HSV's address is a guest VA even while the CPU remains in HS/M. Its
+  // legality and physical PMP/PMA checks are resolved at the precise head,
+  // after guest translation, not against this virtual address at dispatch.
   assign disp_store_faults = disp_mem_valid && disp_mem_is_store &&
+                             !h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] &&
                              (((disp_store_fault == STORE_MISALIGN) &&
                                !disp_store_misalign_ok) ||
                               ((disp_store_fault == STORE_ACCESS) && !xlate_active_c));
@@ -10398,7 +11153,23 @@ module mosaic_core #(
   // 15. Core-level evidence
   // ==========================================================================
 
-  assign o_c0_count     = c0_count;
+  // Per-cluster evidence: one entry per elaborated cluster. The unpacked array
+  // copies are whole-object assignments, so no cluster's counters are folded
+  // into another's slot and no slot exists without an instance behind it.
+  assign o_c_count       = c_count;
+  assign o_c_grant_valid = c_grant_valid;
+  assign o_c_grant_uop   = c_grant_uop;
+  assign o_c_alu_ctr     = c_alu_ctr;
+  assign o_c_branch_ctr  = c_br_ctr;
+  assign o_muldiv_ctr    = md_ctr;
+
+  // The IQ occupancy the mean-depth case reports, summed over the clusters.
+  logic [31:0] c_count_sum;
+  always_comb begin
+    c_count_sum = 32'd0;
+    for (int unsigned c = 0; c < CORE_CLUSTERS; c++)
+      c_count_sum = c_count_sum + c_count[c];
+  end
 
   always_ff @(posedge clk) begin
     if (rst) begin
@@ -10409,7 +11180,7 @@ module mosaic_core #(
       fetch_req_ctr   <= 32'd0;
       recover_ctr     <= 32'd0;
     end else begin
-      iq_occ_sum     <= iq_occ_sum + c0_count + c1_count;
+      iq_occ_sum     <= iq_occ_sum + c_count_sum;
       iqueue_occ_sum <= iqueue_occ_sum +
                         {{(32-CORE_DBUF_CNT_W){1'b0}}, dbuf_occupancy};
       if (br_inflight | wfi_halt) barrier_ctr <= barrier_ctr + 32'd1;
@@ -10418,16 +11189,6 @@ module mosaic_core #(
       if (recovering)       recover_ctr   <= recover_ctr + 32'd1;
     end
   end
-  assign o_c1_count     = c1_count;
-  assign o_c0_grant_valid = c0_grant_valid;
-  assign o_c1_grant_valid = c1_grant_valid;
-  assign o_c0_grant_uop = c0_grant_uop;
-  assign o_c1_grant_uop = c1_grant_uop;
-  assign o_c0_alu_ctr   = c0_alu_ctr;
-  assign o_c1_alu_ctr   = c1_alu_ctr;
-  assign o_c0_branch_ctr= c0_br_ctr;
-  assign o_c1_branch_ctr= c1_br_ctr;
-  assign o_muldiv_ctr   = md_ctr;
   assign o_free_count   = ren_free_count;
   // rename's own boundary report: `speculative map == committed map`. The
   // barrier recovery claims this holds whenever the machine has no unretired
@@ -10441,29 +11202,30 @@ module mosaic_core #(
   assign o_ckpt_ctr        = ckpt_ctr;
 
   always_comb begin
-    o_dbg_redir_bundle                 = {CORE_XLEN{1'b0}};
-    o_dbg_redir_bundle[0]              = c0_redir_valid;
-    o_dbg_redir_bundle[1]              = c1_redir_valid;
-    o_dbg_redir_bundle[2]              = c0_redir_taken;
-    o_dbg_redir_bundle[3]              = c1_redir_taken;
-    o_dbg_redir_bundle[4]              = 1'b0;
-    o_dbg_redir_bundle[5]              = 1'b0;
-    o_dbg_redir_bundle[6]              = 1'b0;
-    o_dbg_redir_bundle[12:7]           = c0_redir_idx;
-    o_dbg_redir_bundle[19:13]          = c0_redir_gen;
-    o_dbg_redir_bundle[20]             = 1'b0;
-    o_dbg_redir_bundle[27:22]          = c1_redir_idx;
-    o_dbg_redir_bundle[34:28]          = c1_redir_gen;
-    o_dbg_redir_bundle[35]             = rob_head_valid[0];
-    o_dbg_redir_bundle[36]             = rob_retire_ack[0];
-    o_dbg_redir_bundle[42:37]          = rob_head_index[0];
-    o_dbg_redir_bundle[49:43]          = rob_head_gen[0];
-    o_dbg_redir_bundle[50]             = redir_act_valid;
-    o_dbg_redir_bundle[51]             = redir_act_taken;
-    o_dbg_redir_bundle[52]             = br_inflight;
-    o_dbg_redir_bundle[53]             = recovering;
-    o_dbg_redir_bundle[60:54]          = rob_occupied;
-    o_dbg_redir_bundle[63:61]          = 3'b000;
+    o_dbg_redir_bundle = {CORE_REDIR_DBG_W{1'b0}};
+    for (int unsigned c = 0; c < CORE_CLUSTERS; c++) begin
+      o_dbg_redir_bundle[c*CORE_RDW_WIN + 0] = c_redir_valid[c];
+      o_dbg_redir_bundle[c*CORE_RDW_WIN + 1] = c_redir_taken[c];
+      o_dbg_redir_bundle[c*CORE_RDW_WIN + 2 +: CORE_IDX_W] = c_redir_idx[c];
+      o_dbg_redir_bundle[c*CORE_RDW_WIN + 2 + CORE_IDX_W +: CORE_RGEN_W] =
+          c_redir_gen[c];
+    end
+    o_dbg_redir_bundle[CORE_RDW_WIN*CORE_CLUSTERS + 0] = rob_head_valid[0];
+    o_dbg_redir_bundle[CORE_RDW_WIN*CORE_CLUSTERS + 1] = rob_retire_ack[0];
+    o_dbg_redir_bundle[CORE_RDW_WIN*CORE_CLUSTERS + 2 +: CORE_IDX_W] =
+        rob_head_index[0];
+    o_dbg_redir_bundle[CORE_RDW_WIN*CORE_CLUSTERS + 2 + CORE_IDX_W +: CORE_RGEN_W] =
+        rob_head_gen[0];
+    o_dbg_redir_bundle[CORE_RDW_WIN*CORE_CLUSTERS + 2 + CORE_IDX_W + CORE_RGEN_W + 0] =
+        redir_act_valid;
+    o_dbg_redir_bundle[CORE_RDW_WIN*CORE_CLUSTERS + 2 + CORE_IDX_W + CORE_RGEN_W + 1] =
+        redir_act_taken;
+    o_dbg_redir_bundle[CORE_RDW_WIN*CORE_CLUSTERS + 2 + CORE_IDX_W + CORE_RGEN_W + 2] =
+        br_inflight | wfi_halt;
+    o_dbg_redir_bundle[CORE_RDW_WIN*CORE_CLUSTERS + 2 + CORE_IDX_W + CORE_RGEN_W + 3] =
+        recovering;
+    o_dbg_redir_bundle[CORE_RDW_WIN*CORE_CLUSTERS + 6 + CORE_IDX_W + CORE_RGEN_W +: CORE_OCC_W] =
+        rob_occupied;
   end
   assign o_dbg_fetch_state = fetch_dbg_state;
 
@@ -10473,7 +11235,6 @@ module mosaic_core #(
   assign o_rob_occupied = 32'(rob_occupied);
   assign o_rob_free     = 32'(rob_free_rob);
   assign o_desc_live    = desc_live_ctr;
-  assign o_stopped      = core_stop;
   assign o_wb_wr_ctr    = wb_wr_ctr;
   assign o_wb_wake_ctr  = wb_wake_ctr;
   assign o_wb_stale_ctr = wb_stale_ctr;
@@ -10486,26 +11247,22 @@ module mosaic_core #(
       commit_ctr     <= 32'd0;
       redirect_ctr   <= 32'd0;
       recovering_ctr <= 32'd0;
-      stop_ctr       <= 32'd0;
       cycle_ctr      <= 32'd0;
       squash_under_ctr <= 32'd0;
       squash_nc_ctr    <= 32'd0;
       journal_ovf_ctr  <= 32'd0;
       squash_acc_ctr   <= 32'd0;
       ckpt_ctr         <= 32'd0;
-      core_stop_prev   <= 1'b0;
     end else begin
       cycle_ctr      <= cycle_ctr + 32'd1;
       commit_ctr     <= commit_ctr + 32'(retire_count);
       redirect_ctr   <= redirect_ctr + {31'd0, redirect_valid};
       recovering_ctr <= recovering_ctr + {31'd0, recovering};
-      stop_ctr       <= stop_ctr + {31'd0, core_stop && !core_stop_prev};
       squash_under_ctr <= squash_under_ctr + {31'd0, ren_squash_underflow};
       squash_nc_ctr    <= squash_nc_ctr + {31'd0, ren_squash_not_committed};
       journal_ovf_ctr  <= journal_ovf_ctr + {31'd0, ren_journal_overflow};
       squash_acc_ctr   <= squash_acc_ctr + {31'd0, ren_squash_accepted};
       ckpt_ctr         <= ckpt_ctr + {31'd0, ren_ckpt_valid};
-      core_stop_prev   <= core_stop;
     end
   end
 
@@ -10533,15 +11290,22 @@ module mosaic_core #(
   assign o_dbg_ins_ctr       = disp_ins_ctr;
 
   // ---------------------------------------------------------------- PMU (I-076)
-  // The uop conservation triple, summed over the two clusters. Each cluster's
-  // own IQ exports `ins_total == grant_total + kill_total + count`; summing the
-  // two clusters preserves it, so `o_pmu_uop_insert_ctr` equals issue + kill +
-  // (o_c0_count + o_c1_count) at every instant. The counter is a register in
-  // mosaic_iq, not a pulse count re-derived here, so it cannot be one value
+  // The uop conservation triple, summed over the elaborated clusters. Each
+  // cluster's own IQ exports `ins_total == grant_total + kill_total + count`;
+  // summing every cluster preserves it, so `o_pmu_uop_insert_ctr` equals issue
+  // + kill + the sum of o_c_count at every instant. The counter is a register
+  // in mosaic_iq, not a pulse count re-derived here, so it cannot be one value
   // behind the state it names.
-  assign o_pmu_uop_insert_ctr = c0_ins_total + c1_ins_total;
-  assign o_pmu_uop_issue_ctr  = c0_grant_total + c1_grant_total;
-  assign o_pmu_uop_kill_ctr   = c0_kill_total + c1_kill_total;
+  always_comb begin
+    o_pmu_uop_insert_ctr = 32'd0;
+    o_pmu_uop_issue_ctr  = 32'd0;
+    o_pmu_uop_kill_ctr   = 32'd0;
+    for (int unsigned c = 0; c < CORE_CLUSTERS; c++) begin
+      o_pmu_uop_insert_ctr = o_pmu_uop_insert_ctr + c_ins_total[c];
+      o_pmu_uop_issue_ctr  = o_pmu_uop_issue_ctr  + c_grant_total[c];
+      o_pmu_uop_kill_ctr   = o_pmu_uop_kill_ctr   + c_kill_total[c];
+    end
+  end
 
   // The Zihpm event increments (I-076). One bit per implemented hpmcounter:
   // bit0 -> hpmcounter3 (L1D request hit), bit1 -> hpmcounter4 (L1D request
@@ -10605,7 +11369,6 @@ module mosaic_core #(
 
   assign o_redirect_ctr  = redirect_ctr;
   assign o_recovering_ctr= recovering_ctr;
-  assign o_stop_ctr      = stop_ctr;
   assign o_cycle_ctr     = cycle_ctr;
 
   /* verilator lint_on PINCONNECTEMPTY */

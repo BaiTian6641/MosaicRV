@@ -1,0 +1,111 @@
+// Simulation boundary for CASE=h.exec_environment. `mosaic_h_exec` is a pure
+// combinational decision table, so the wrapper is a wire: the driver sets the
+// architectural inputs, evaluates, and reads the typed outputs. There is no
+// clock because there is no state to advance.
+`default_nettype none
+`resetall
+
+module mosaic_h_exec_tb (
+    input  logic [1:0]  priv_i,
+    input  logic        v_i,
+    input  logic [63:0] hstatus_i,
+    input  logic [63:0] mstatus_i,
+    input  logic [63:0] vsstatus_i,
+    input  logic [63:0] menvcfg_i,
+    input  logic [63:0] henvcfg_i,
+    input  logic [1:0]  senvcfg_pmm_i,
+
+    input  logic        is_hlv_i,
+    input  logic        is_hlvx_i,
+    input  logic        is_hsv_i,
+    input  logic        is_hfence_vvma_i,
+    input  logic        is_hfence_gvma_i,
+    input  logic        is_sfence_vma_i,
+    input  logic        is_sinval_vma_i,
+    input  logic        is_sfence_w_inval_i,
+    input  logic        is_sfence_inval_ir_i,
+    input  logic        is_sret_i,
+    input  logic        is_wfi_i,
+    input  logic        is_satp_access_i,
+    input  logic        wfi_bounded_i,
+    input  logic        cbo_valid_i,
+    input  logic [2:0]  cbo_size_i,
+
+    output logic [1:0]  o_vm_verdict_o,
+    output logic [1:0]  o_hfence_verdict_o,
+    output logic [1:0]  o_sret_verdict_o,
+    output logic [1:0]  o_wfi_verdict_o,
+    output logic [1:0]  o_fence_verdict_o,
+    output logic [1:0]  o_svinval_pair_verdict_o,
+    output logic [1:0]  o_satp_verdict_o,
+    output logic [1:0]  o_cbo_clean_flush_verdict_o,
+    output logic [1:0]  o_cbo_inval_verdict_o,
+    output logic [1:0]  o_cbo_zero_verdict_o,
+    output logic        o_cbo_inval_flush_o,
+    output logic [1:0]  o_guest_priv_o,
+    output logic        o_guest_vsatp_active_o,
+    output logic        o_guest_sum_o,
+    output logic        o_guest_vs_sum_o,
+    output logic        o_guest_mxr_hs_o,
+    output logic        o_guest_mxr_vs_o,
+    output logic        o_guest_exec_perm_o,
+    output logic [1:0]  o_hlv_pmm_o,
+    output logic        o_pbmte_s_o,
+    output logic        o_pbmte_vs_o,
+    output logic        o_henvcfg_stce_o,
+    output logic        o_henvcfg_fiom_o
+);
+
+  mosaic_h_exec u_dut (
+      .priv_i                    (priv_i),
+      .v_i                       (v_i),
+      .hstatus_i                 (hstatus_i),
+      .mstatus_i                 (mstatus_i),
+      .vsstatus_i                (vsstatus_i),
+      .menvcfg_i                 (menvcfg_i),
+      .henvcfg_i                 (henvcfg_i),
+      .senvcfg_pmm_i             (senvcfg_pmm_i),
+      .is_hlv_i                  (is_hlv_i),
+      .is_hlvx_i                 (is_hlvx_i),
+      .is_hsv_i                  (is_hsv_i),
+      .is_hfence_vvma_i          (is_hfence_vvma_i),
+      .is_hfence_gvma_i          (is_hfence_gvma_i),
+      .is_sfence_vma_i           (is_sfence_vma_i),
+      .is_sinval_vma_i           (is_sinval_vma_i),
+      .is_sfence_w_inval_i       (is_sfence_w_inval_i),
+      .is_sfence_inval_ir_i      (is_sfence_inval_ir_i),
+      .is_sret_i                 (is_sret_i),
+      .is_wfi_i                  (is_wfi_i),
+      .is_satp_access_i          (is_satp_access_i),
+      .wfi_bounded_i             (wfi_bounded_i),
+      .cbo_valid_i               (cbo_valid_i),
+      .cbo_size_i                (cbo_size_i),
+      .o_vm_verdict_o            (o_vm_verdict_o),
+      .o_hfence_verdict_o        (o_hfence_verdict_o),
+      .o_sret_verdict_o          (o_sret_verdict_o),
+      .o_wfi_verdict_o           (o_wfi_verdict_o),
+      .o_fence_verdict_o         (o_fence_verdict_o),
+      .o_svinval_pair_verdict_o  (o_svinval_pair_verdict_o),
+      .o_satp_verdict_o          (o_satp_verdict_o),
+      .o_cbo_clean_flush_verdict_o (o_cbo_clean_flush_verdict_o),
+      .o_cbo_inval_verdict_o     (o_cbo_inval_verdict_o),
+      .o_cbo_zero_verdict_o      (o_cbo_zero_verdict_o),
+      .o_cbo_inval_flush_o       (o_cbo_inval_flush_o),
+      .o_guest_priv_o            (o_guest_priv_o),
+      .o_guest_vsatp_active_o    (o_guest_vsatp_active_o),
+      .o_guest_sum_o             (o_guest_sum_o),
+      .o_guest_vs_sum_o          (o_guest_vs_sum_o),
+      .o_guest_mxr_hs_o          (o_guest_mxr_hs_o),
+      .o_guest_mxr_vs_o          (o_guest_mxr_vs_o),
+      .o_guest_exec_perm_o       (o_guest_exec_perm_o),
+      .o_hlv_pmm_o               (o_hlv_pmm_o),
+      .o_pbmte_s_o               (o_pbmte_s_o),
+      .o_pbmte_vs_o              (o_pbmte_vs_o),
+      .o_henvcfg_stce_o          (o_henvcfg_stce_o),
+      .o_henvcfg_fiom_o          (o_henvcfg_fiom_o)
+  );
+
+endmodule : mosaic_h_exec_tb
+
+`resetall
+`default_nettype wire

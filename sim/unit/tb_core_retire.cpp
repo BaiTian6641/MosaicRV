@@ -801,8 +801,9 @@ class Harness {
     }
 
     // The standalone redirect arbiter is not the subject of this case.
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
 
@@ -1149,9 +1150,7 @@ class Harness {
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " retired=" + Dec(dut_->o_commit_o) +
-           " unsupported=" + Dec(dut_->o_unsupported_o) +
            " illegal=" + Dec(dut_->o_illegal_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
            " traps=" + Dec(dut_->o_csr_trap_o) +
            " mret=" + Dec(dut_->o_csr_mret_o) +
            " redirects=" + Dec(dut_->o_redirect_o) +
@@ -1447,12 +1446,8 @@ int main(int argc, char** argv) {
     }
 
     // ---- the machinery ----
-    Require(dut.o_unsupported_o == 0,
-                   "no macro was refused as unsupported: " + Dec(dut.o_unsupported_o));
     Require(dut.o_illegal_o == 0,
                    "no illegal instruction was seen: " + Dec(dut.o_illegal_o));
-    Require(dut.o_stopped_o == 0,
-                   "the machine did not stop on an unsupported macro");
     Require(dut.o_csr_trap_o == reference.traps,
                    "the CSR file counted the model's traps: got " +
                        Dec(dut.o_csr_trap_o) + ", model " + Dec(reference.traps));

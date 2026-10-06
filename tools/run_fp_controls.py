@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Negative controls for precise FP state and real per-core FP engine ownership.
 
-The case claims that the integrated core keeps FP state *precise*: an FP
+The core case claims that the integrated core keeps FP state *precise*: an FP
 operation's flags reach the architectural `fflags` only when it retires, a
-squashed operation contributes nothing (neither flags nor destination), an
-unboxed single-precision operand is the canonical quiet NaN, a single-precision
-result is NaN-boxed, and an FP-state-modifying instruction dirties
-`mstatus.FS`. A claim like that is evidence only if the defect it excludes would
-be caught, so this tool rebuilds the case with exactly one defect injected
-through a `-D` define -- from an empty build directory, so a mutant can never
-reuse the shipping object files -- and runs it. Every mutant must:
+squashed operation contributes nothing architectural (neither flags nor
+destination), an unboxed single-precision operand is the canonical quiet NaN, a
+single-precision result is NaN-boxed, and an FP-state-modifying instruction
+dirties `mstatus.FS`. The engine case claims the FP unit's own resource and
+cancellation contracts at its own ports. A claim like that is evidence only if
+the defect it excludes would be caught, so this tool rebuilds a case with
+exactly one defect injected through a `-D` define -- from an empty build
+directory, so a mutant can never reuse the shipping object files -- and runs
+it. Every mutant must:
 
   * build cleanly into its own directory, with its `-D` on the recorded command
     line (`build_command.txt` next to the binary);
@@ -23,6 +25,16 @@ reuse the shipping object files -- and runs it. Every mutant must:
 A mutant that exits 0 is either an unobservable defect or a check that cannot
 fail; this tool reports it as MISS rather than counting it.
 
+Scope split: the FP unit's cancellation defect (MOSAIC_CORE_MUTANT_FP_SQUASH_
+WRITES) is controlled on the engine case, whose FlushAndRecovery phase observes
+the unit's own ports while it cancels an executing and a held operation. The
+core case keeps only the consumer half -- a squashed operation has no
+architectural effect -- because the core's redundant WB guards legally reject a
+late result even when the unit failed to cancel, so the core case cannot and
+must not claim sensitivity to that leaf defect. No post-handler counter stands
+in for a trap-time observation there: the core phase samples the FP issue and
+completion counters on the cycle the trap is signaled.
+
 The shipping build is built and run first, from an empty directory: mutants mean
 nothing if the case does not pass in the first place.
 
@@ -30,9 +42,11 @@ Usage:
   run_fp_controls.py [--profile PROFILE] [--only SUBSTRING]
   run_fp_controls.py --profile COUNT2_PROFILE --case fp.engine_arbitration
 
-The engine case requires a generated multi-engine profile to exercise its two
-resource/identity controls. Count means engines per mosaic_core instance, not
-the aggregate number of engines in a multi-hart chip.
+The engine case requires a generated multi-engine profile to exercise its
+resource/identity controls and the relocated cancellation control (the
+singleton build takes a different path through FlushAndRecovery). Count means
+engines per mosaic_core instance, not the aggregate number of engines in a
+multi-hart chip.
 """
 
 from __future__ import annotations
@@ -64,14 +78,6 @@ STATE_MUTANTS = [
         "contributes no fflags",
     ),
     (
-        "MOSAIC_CORE_MUTANT_FP_SQUASH_WRITES",
-        "rtl/core/mosaic_fp_unit.sv",
-        "a redirect neither cancels the operation in flight nor invalidates its "
-        "latched destination, so a squashed operation completes after the squash "
-        "and publishes its destination",
-        "no writeback is published",
-    ),
-    (
         "MOSAIC_CORE_MUTANT_FP_NO_UNBOX",
         "rtl/core/mosaic_fp_unit.sv",
         "an unboxed single-precision operand is treated as a number instead of "
@@ -89,11 +95,32 @@ STATE_MUTANTS = [
         "MOSAIC_CSR_MUTANT_FS_NO_DIRTY",
         "rtl/core/mosaic_csr.sv",
         "an instruction that modifies FP state does not set mstatus.FS = Dirty",
-        "an FP write sets mstatus.FS = Dirty",
+        "an FP destination write establishes FS=Dirty",
+    ),
+    (
+        "MOSAIC_CORE_MUTANT_FP_FS_OFF_IGNORED",
+        "rtl/core/mosaic_core.sv",
+        "FS-Off FP instructions bypass the precise illegal-instruction traps, "
+        "including the rejected MMIO load and the arithmetic retry boundary",
+        "FP_FS_OFF_TRAP",
     ),
 ]
 
 ENGINE_MUTANTS = [
+    (
+        "MOSAIC_CORE_MUTANT_FP_SQUASH_WRITES",
+        "rtl/core/mosaic_fp_unit.sv",
+        "at the FP unit's own ports: a flush neither cancels the executing "
+        "operation nor invalidates the held destination, so a squashed "
+        "operation completes afterwards and its stale writeback is published "
+        "-- the cancellation contract of CASE=fp.engine_arbitration's "
+        "FlushAndRecovery (executing/held cancellation, simultaneous "
+        "request/WB, new-generation recovery). The integrated core masks the "
+        "same defect with redundant WB guards, so CASE=fp.precise_flags_and_"
+        "boxing claims only the consumer half -- no architectural effect from "
+        "a squashed operation -- and is deliberately not this mutant's oracle",
+        "FP_ENGINE_CANCEL",
+    ),
     (
         "MOSAIC_CORE_MUTANT_FP_EXTRA_ENGINE_DISABLED",
         "rtl/core/mosaic_fp_unit.sv",

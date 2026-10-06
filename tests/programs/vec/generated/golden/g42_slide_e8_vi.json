@@ -1,0 +1,33 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "eeeeeeeeee101112131415161718191a1718191a1b1c1d1e1f00000000000000",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x00 avl=vlmax -> vl=16 (vlmax=16)",
+    "vle8.v: 16 element(s) from a+0",
+    "vle8.v: 16 element(s) from seed+0",
+    "vslideup.vi: offset 5; prefix untouched",
+    "vslidedown.vi: offset 7; past-source elements zero-filled",
+    "vse8.v: 16 active element(s) to res+0",
+    "vse8.v: 16 active element(s) to res+16"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g42_slide_e8_vi",
+  "sig": [
+    "0x10fea28a4cccbb23",
+    "0xb1d96a1ba5bb70cc",
+    "0x09928b477c5b6491",
+    "0x23df383616e2258a"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 16,
+  "vlmax": 16,
+  "vtype": 0
+}

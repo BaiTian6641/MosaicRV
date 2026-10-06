@@ -46,12 +46,16 @@ VERILATOR_FLAGS = ["--lint-only", "-Wall", "-Wno-DECLFILENAME"]
 # name, which is what distinguishes one refusal from another in the same file.
 AXES = [
     {
+        # The topology axis: the shipping count must elaborate, every legal
+        # count 1..4 must elaborate as a real instance set, and only counts
+        # outside the implemented range must hit the named refusal.
         "key": "fabric.clusters",
         "constant": "MOSAIC_CLUSTERS",
         "module": "rtl/core/mosaic_core.sv",
         "top": "mosaic_core",
         "shipping": 2,
-        "mutants": [1, 3],
+        "mutants": [0, 5],
+        "accepted": [1, 3, 4],
         "token": "u_clusters",
     },
     {

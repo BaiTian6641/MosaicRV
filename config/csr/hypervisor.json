@@ -3,8 +3,39 @@
   "profiles": [
     "p3"
   ],
-  "comment": "p3 H/VS CSRs are directly addressable from M and HS. V=1 substitutes the VS registers for their supervisor counterparts, including Sstc stimecmp -> vstimecmp. SRET/MRET enter VS/VU; medeleg/mideleg and hedeleg/hideleg route traps to M/HS/VS with the matching trap-state writes. hgatp supports Bare/Sv39x4 and vsatp Bare/Sv39 through the two-stage engine. Guest-page faults carry GPA>>2 in htval. Sstc uses the pinned ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9: henvcfg.STCE is hierarchically enabled by menvcfg.STCE, and hip.VSTIP ORs the automatic offset-time comparison with software hvip.VSTIP in V=0 and V=1. Other H environment feature enables stay read-only zero pending their real consumers; no full-H or core virtual-interrupt boundary claim follows from this CSR block. mtval2/mtinst and VMID tagging (VMIDLEN=0) remain unimplemented.",
+  "comment": "p3 H/VS context, delegation, timer, environment, two-stage translation and transformed trap state. M/HS/VS delivery must preserve virtual addresses, shifted GPA and required implicit-PTE pseudoinstructions. Writable fields have execution/translation consumers; full H/Sha and Core interrupt acceptance remains ledger-gated.",
   "modes": [
+    {
+      "mode": "M",
+      "csrs": [
+        {
+          "name": "mtinst",
+          "role": "trap-value",
+          "address": 842,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": ["63:0"],
+          "wpri_fields": [],
+          "spec_clause": "ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9, src/priv/hypervisor.adoc machine trap instruction register mtinst0x34A and norm:H_trap_xtinst_guestpage: an implicit VS-stage PTE guest fault with nonzero mtval2 must record the RV64 read pseudoinstruction0x3000, not zero. Other traps may record zero."
+        },
+        {
+          "name": "mtval2",
+          "role": "trap-value",
+          "address": 843,
+          "width": 64,
+          "access": "rw",
+          "behavior": "warl",
+          "reset": 0,
+          "unmodifiable_bits": [],
+          "writable_fields": ["63:0"],
+          "wpri_fields": [],
+          "spec_clause": "ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9, src/priv/hypervisor.adoc machine second trap value register mtval2 0x34B: guest-page faults report known GPA shifted right by two; non-guest-page traps clear it. The H extension's M trap path owns the state, not an HS-only alias."
+        }
+      ]
+    },
     {
       "mode": "H",
       "csrs": [
@@ -22,6 +53,7 @@
             "5"
           ],
           "writable_fields": [
+            "49:48",
             "22",
             "21",
             "20",
@@ -31,13 +63,14 @@
             "6"
           ],
           "wpri_fields": [
-            "63:34",
+            "63:50",
+            "47:34",
             "31:23",
             "19:18",
             "11:10",
             "4:0"
           ],
-          "spec_clause": "RISC-V Privileged Spec v1.12, tag Priv-v1.12 commit 98964261c931d51884f733664b22efe43de93033. Address and privilege: src/priv-csrs.tex table hcsrnames L226-L284, L235 '0x600 & HRW & hstatus'; address band L83 '01 & 10 & 0XXX & 0x600-0x67F & Standard read/write' of Table csrrwpriv L80-L91, whose L36-L37 state csr[9:8] 'encode[s] the lowest privilege level that can access the CSR' (csr[9:8] = 2 is the hypervisor level H) and csr[11:10] = 11 marks read-only; access rule L114-L115: 'Attempts to access a non-existent CSR raise an illegal instruction exception. Attempts to access a CSR without appropriate privilege level or to write a read-only register also raise illegal instruction exceptions.' src/hypervisor.tex L93-L147: the H CSRs are 'provided to HS-mode, but not to VS-mode', and L113-L117: 'When V=1, an attempt to read or write a VS CSR directly by its own separate CSR address causes a virtual instruction exception. (Attempts from U-mode cause an illegal instruction exception as usual.) The VS CSRs can be accessed as themselves only from M-mode or HS-mode.' This block does not implement the virtualization mode (V is always 0), so an HS-mode access is the S-mode access this machine already executes and the VS CSRs are ordinary M/HS-accessible state. src/hypervisor.tex section 'Hypervisor Status Register (hstatus)' L149; RV64 figure hstatusreg L196-L215 (WPRI 63:34, VSXL 33:32, WPRI 31:23, VTSR 22, VTW 21, VTVM 20, WPRI 19:18, VGEIN 17:12, WPRI 11:10, HU 9, SPVP 8, SPV 7, GVA 6, VSBE 5, WPRI 4:0). VSXL L259-L269: 'When HSXLEN=64, VSXL is a WARL field that is encoded the same as the MXL field of misa' and 'an implementation may make VSXL be a read-only field whose value always ensures that VSXLEN=HSXLEN', so with HSXLEN fixed at 64 (config/profiles/p3.json xlen 64) VSXL is read-only 0b10 (Table misabase: 2 = 64) and the reset value carries bits 33:32 = 2. VTSR/VTW/VTVM L272-L283 are WRITABLE (defined analogously to mstatus.TSR/TW/TVM); since V is never 1 here they are software-only state. VGEIN L285-L295 is WLRL and 'must be able to hold values between zero and the maximum guest external interrupt number (known as GEILEN)', and 'GEILEN may be zero, in which case VGEIN may be read-only zero'; this machine implements no guest external interrupt controller (hgeip has no source), so GEILEN=0 and VGEIN is read-only 0. HU L296-L308 is WRITABLE. SPV L309-L315, SPVP L316-L331 and GVA L332-L338 are WRITABLE fields the implementation writes on a trap into HS-mode when V=1; V is never 1 in this block, so they are software-only state. VSBE L348-L356: 'An implementation may make VSBE be a read-only field that always specifies the same endianness as HS-mode'; endianness is frozen little (config/profiles/p3.json), so VSBE is read-only 0. Reset: src/machine.tex L2857-L2858, 'No WARL field contains an illegal value' and 'All other hart state is unspecified', so the reset value is exactly the read-only VSXL field."
+          "spec_clause": "RISC-V ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9, src/priv/hypervisor.adoc hstatus: CSR0x600 is M/HS read/write, VSXL is64, VSBE=0 and VGEIN=0. HU, SPV/SPVP, GVA and VTVM/VTW/VTSR have execution/trap consumers. Lines276-285 define HUPMM[49:48] for Ssnpm explicit H accesses in U-mode; this RV64 implementation supports PMM00/10 (PMLEN0/7), canonicalizing unsupported/reserved values to00."
         },
         {
           "name": "hedeleg",
@@ -218,13 +251,13 @@
           "behavior": "warl",
           "reset": 0,
           "unmodifiable_bits": [
-            "62:0"
+            "61", "59", "3", "2"
           ],
           "writable_fields": [
-            "63"
+            "63", "62", "33:32", "7", "6", "5:4", "0"
           ],
-          "wpri_fields": [],
-          "spec_clause": "ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9, src/priv/sstc.adoc norm:stce_bit_exist and src/priv/hypervisor.adoc sec:henvcfg: STCE (bit 63) enables VS stimecmp access and the automatic vstimecmp timer source. src/priv/machine.adoc norm:menvcfg_stce_zero_op makes henvcfg.STCE read-only zero while menvcfg.STCE is zero. src/priv/smstateen.adoc norm:mstateen0_envcfg_op gates HS access with mstateen0.ENVCFG. Only STCE has an implemented H environment consumer here; other feature fields remain read-only zero, not writable no-op enables."
+          "wpri_fields": ["60", "58:34", "31:8", "1"],
+          "spec_clause": "ISA Manual commit 1e0debba4a909dba7cce7a0e6879fd79b3b6e2b9, src/priv/hypervisor.adoc sec:henvcfg and norm:henvcfg_{fiom_op,pbmte_op,stce,cbze,cbcfe,cbie,pmm_op}: FIOM0, CBIE5:4, CBCFE6, CBZE7, PMM33:32, PBMTE62 and STCE63 have execution/translation/timer consumers. STCE/PBMTE/ADUE are hierarchically read-zeroed and write-gated by menvcfg; unimplemented ADUE and other optional feature enables remain read-only zero. CBIE10 is reserved; PMM supports00/10 only. Full H/RVA acceptance remains separately gated."
         },
         {
           "name": "vstimecmp",

@@ -1,0 +1,47 @@
+{
+  "covers": [
+    "ADD",
+    "XOR",
+    "SRL/SRA",
+    "ROR-pattern",
+    "LD/LWU"
+  ],
+  "inputs": [
+    {
+      "a": "0x0fedcba987654321",
+      "b": "0xa5a5a5a5a5a5a5a5",
+      "c": "0x0000000000000800",
+      "expect": {
+        "len_field": 8,
+        "shape": 0
+      },
+      "index": 0,
+      "kind": "normal"
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "expect": {
+        "len_field": 0,
+        "shape": 1
+      },
+      "index": 1,
+      "kind": "boundary"
+    },
+    {
+      "a": "0xffffffffffffffff",
+      "b": "0x0123456789abcdef",
+      "c": "0x0000000000001e02",
+      "expect": {
+        "len_field": 30,
+        "shape": 2
+      },
+      "index": 2,
+      "kind": "adversarial"
+    }
+  ],
+  "oracle": "w04_sha256",
+  "program": "w04_sha256",
+  "title": "one-block SHA-256 over a 16..46-byte message (hand compression, hashlib-checked truth); work = bytes + rounds"
+}

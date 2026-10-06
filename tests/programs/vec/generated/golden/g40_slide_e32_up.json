@@ -1,0 +1,31 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "efbeaddea1aaaaaaa2aaaaaaa3aaaaaa",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x10 avl=vlmax -> vl=4 (vlmax=4)",
+    "vle32.v: 4 element(s) from a+0",
+    "vle32.v: 4 element(s) from seed+0",
+    "vslideup.vx: offset 1; prefix untouched",
+    "vse32.v: 4 active element(s) to res+0"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g40_slide_e32_up",
+  "sig": [
+    "0x0fe6d57a8f654601",
+    "0xce855d72852ffd5b",
+    "0xe580d032b55fd8a1",
+    "0x6cfdc9d6cef7d815"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 4,
+  "vlmax": 4,
+  "vtype": 16
+}

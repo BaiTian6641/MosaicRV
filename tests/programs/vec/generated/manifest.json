@@ -1,0 +1,1333 @@
+{
+  "commands": {
+    "build": "make -C tests/programs/vec/generated all",
+    "build_case_driver": "python3 tools/run_unit.py --case vec.selfcheck_corpus --profile p2",
+    "check": "python3 tools/host_oracle.py --check-golden-only --vector --vec-dir tests/programs/vec/generated",
+    "record": "python3 tools/host_oracle.py --record --vector"
+  },
+  "consumer_abi": {
+    "case": "vec.selfcheck_corpus",
+    "driver": "sim/unit/tb_core_vecselfcheck.cpp",
+    "driver_flags": [
+      "--vec-dir tests/programs/vec/generated/build",
+      "--programs g01_addsub_e8_wrap,g02_addsub_e16_m2_group,g03_addsub_e32_masked_keep,g04_addsub_e64_wrap_vx,g05_addsub_e32_masked_agnostic,g06_addsub_e16_rsub_neg,g07_wide_e8_vv,g08_wide_e16_vv,g09_wide_e32_vv,g10_wide_e16_vx,g11_wide_e8_m2_group,g12_mul_e16_vv,g13_mul_e32_high_vv,g14_mul_e64_vv,g15_mul_e32_vx,g16_mulw_e8_vv,g17_mulw_e16_vv,g18_mulw_e32_vv,g19_shift_e8_vv,g20_shift_e16_vi,g21_shift_e32_vx,g22_shift_e64_vv,g23_logic_e8_vv_vi,g24_logic_e32_vx,g25_logic_e16_masked_keep,g26_minmax_e8_vv,g27_minmax_e32_vv,g28_minmax_e16_vx,g29_cmp_e8_mask_out,g30_cmp_e32_signed,g31_cmp_e64_vx,g32_sat_e8_add,g33_sat_e16_sub,g34_sat_e32_vx,g35_avg_e32_rdn,g36_masklog_e8_all8,g37_masklog_e8_vl8,g38_maskpfx_e8_patterns,g39_maskpfx_e8_masked_keep,g40_slide_e32_up,g41_slide_e32_down,g42_slide_e8_vi,g43_gather_e32_vv,g44_gather_e16_vx,g45_gather_e8_vi,g46_compress_e8_span,g47_compress_e32_single,g48_reduce_e8_sum,g49_reduce_e16_logic,g50_reduce_e32_minmax,g51_reduce_e64_sum_xor,g52_redwide_e8_sumu,g53_redwide_e32_sum,g54_lsu_e8_m8_group,g55_lsu_e16_m4_group,g56_lsu_e32_m2_group,g57_lsu_e64_masked_load,g58_lsu_e32_store_load_overlap,g59_lsu_e32_masked_store,g60_lsu_sew_transition,g61_lsu_e16_masked_keep_mem,g62_state_e16_vl0,g63_state_e32_m2_avl_trim,g64_state_e32_vstart_prestart"
+    ],
+    "pass_condition": "every program reaches vec_status == 1 and TOHOST == 1; a mismatch names check index and the first differing byte offset"
+  },
+  "corpus": "vec-consumer-64",
+  "elen": 64,
+  "generated_by": "python3 tools/host_oracle.py --record --vector",
+  "isa": "rv64imv_zicsr_zifencei",
+  "profile": "p2",
+  "program_count": 64,
+  "programs": [
+    {
+      "covers": [
+        "vadd.vv",
+        "vsub.vv",
+        "vadd.vi",
+        "vrsub.vi"
+      ],
+      "family": "ADDSUB",
+      "golden": "golden/g01_addsub_e8_wrap.json",
+      "inputs": "inputs/g01_addsub_e8_wrap.json",
+      "lmul": 0,
+      "name": "g01_addsub_e8_wrap",
+      "sew": 8,
+      "sig": [
+        "0x9e12478b0c92cb43",
+        "0xb1d96a1ba5bb70cc",
+        "0x7294b1b2a24fc270",
+        "0x69b9509e5caee969"
+      ],
+      "source": "src/g01_addsub_e8_wrap.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vadd.vv",
+        "vsub.vv"
+      ],
+      "family": "ADDSUB",
+      "golden": "golden/g02_addsub_e16_m2_group.json",
+      "inputs": "inputs/g02_addsub_e16_m2_group.json",
+      "lmul": 1,
+      "name": "g02_addsub_e16_m2_group",
+      "sew": 16,
+      "sig": [
+        "0xd5bacc94341dc90d",
+        "0x2d39c609f47053e9",
+        "0x5a6356f28152783e",
+        "0xff383acce27a40a7"
+      ],
+      "source": "src/g02_addsub_e16_m2_group.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vadd.vv",
+        "vsub.vv",
+        "vle8.v",
+        "vse32.v"
+      ],
+      "family": "ADDSUB",
+      "golden": "golden/g03_addsub_e32_masked_keep.json",
+      "inputs": "inputs/g03_addsub_e32_masked_keep.json",
+      "lmul": 0,
+      "name": "g03_addsub_e32_masked_keep",
+      "sew": 32,
+      "sig": [
+        "0xbab11b086b1d07a2",
+        "0x90165e6c761cbd01",
+        "0x8331dde00bd751cd",
+        "0xe5771b1ccd9aa74c"
+      ],
+      "source": "src/g03_addsub_e32_masked_keep.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vadd.vv",
+        "vrsub.vx",
+        "vsub.vx"
+      ],
+      "family": "ADDSUB",
+      "golden": "golden/g04_addsub_e64_wrap_vx.json",
+      "inputs": "inputs/g04_addsub_e64_wrap_vx.json",
+      "lmul": 0,
+      "name": "g04_addsub_e64_wrap_vx",
+      "sew": 64,
+      "sig": [
+        "0x77cf1d26609de91f",
+        "0xb43723c49c25e514",
+        "0x5d4d9e456ad35aab",
+        "0x5ebc15e2b8f65c9e"
+      ],
+      "source": "src/g04_addsub_e64_wrap_vx.S",
+      "vl": 2
+    },
+    {
+      "covers": [
+        "vadd.vv",
+        "vle8.v"
+      ],
+      "family": "ADDSUB",
+      "golden": "golden/g05_addsub_e32_masked_agnostic.json",
+      "inputs": "inputs/g05_addsub_e32_masked_agnostic.json",
+      "lmul": 0,
+      "name": "g05_addsub_e32_masked_agnostic",
+      "sew": 32,
+      "sig": [
+        "0xe0ecfcfc044e213d",
+        "0x238c32c94d12372c",
+        "0xe81d54abbaec679f",
+        "0x6bc49381e468c6df"
+      ],
+      "source": "src/g05_addsub_e32_masked_agnostic.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vrsub.vi",
+        "vadd.vx"
+      ],
+      "family": "ADDSUB",
+      "golden": "golden/g06_addsub_e16_rsub_neg.json",
+      "inputs": "inputs/g06_addsub_e16_rsub_neg.json",
+      "lmul": 0,
+      "name": "g06_addsub_e16_rsub_neg",
+      "sew": 16,
+      "sig": [
+        "0x660eff745b57bfb0",
+        "0x51723695806d36d2",
+        "0x75697e314880b759",
+        "0x8ef9a44792423df9"
+      ],
+      "source": "src/g06_addsub_e16_rsub_neg.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vwaddu.vv",
+        "vwsub.vv"
+      ],
+      "family": "WIDE",
+      "golden": "golden/g07_wide_e8_vv.json",
+      "inputs": "inputs/g07_wide_e8_vv.json",
+      "lmul": 0,
+      "name": "g07_wide_e8_vv",
+      "sew": 8,
+      "sig": [
+        "0x5d669d70b057a031",
+        "0xf140bf5bea517910",
+        "0x7294b1b2a24fc270",
+        "0x8c947b94d2e8e54b"
+      ],
+      "source": "src/g07_wide_e8_vv.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vwadd.vv",
+        "vwsubu.vv"
+      ],
+      "family": "WIDE",
+      "golden": "golden/g08_wide_e16_vv.json",
+      "inputs": "inputs/g08_wide_e16_vv.json",
+      "lmul": 0,
+      "name": "g08_wide_e16_vv",
+      "sew": 16,
+      "sig": [
+        "0x6f056a563c01b387",
+        "0xa764bf2f612e43f7",
+        "0x8cacbb21ea51fa07",
+        "0x26d47ec0e8ce8196"
+      ],
+      "source": "src/g08_wide_e16_vv.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vwaddu.vv",
+        "vwsub.vv"
+      ],
+      "family": "WIDE",
+      "golden": "golden/g09_wide_e32_vv.json",
+      "inputs": "inputs/g09_wide_e32_vv.json",
+      "lmul": 0,
+      "name": "g09_wide_e32_vv",
+      "sew": 32,
+      "sig": [
+        "0x41244e61e941bd08",
+        "0xd4f438b6110c799d",
+        "0xf022b681a6edbf20",
+        "0x803f44ac45cd6487"
+      ],
+      "source": "src/g09_wide_e32_vv.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vwadd.vx",
+        "vwsubu.vx"
+      ],
+      "family": "WIDE",
+      "golden": "golden/g10_wide_e16_vx.json",
+      "inputs": "inputs/g10_wide_e16_vx.json",
+      "lmul": 0,
+      "name": "g10_wide_e16_vx",
+      "sew": 16,
+      "sig": [
+        "0x6a84ae7d7c995bc5",
+        "0xa764bf2f612e43f7",
+        "0x81740114091fe0bc",
+        "0x3b1d2d83987252e8"
+      ],
+      "source": "src/g10_wide_e16_vx.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vwsub.vv"
+      ],
+      "family": "WIDE",
+      "golden": "golden/g11_wide_e8_m2_group.json",
+      "inputs": "inputs/g11_wide_e8_m2_group.json",
+      "lmul": 1,
+      "name": "g11_wide_e8_m2_group",
+      "sew": 8,
+      "sig": [
+        "0xc4f8a5923dfaed8b",
+        "0xce703ac8ef35081c",
+        "0x9a6a976c8de7a6bf",
+        "0x711cfe86d66eeac8"
+      ],
+      "source": "src/g11_wide_e8_m2_group.S",
+      "vl": 32
+    },
+    {
+      "covers": [
+        "vmul.vv",
+        "vmulh.vv"
+      ],
+      "family": "MUL",
+      "golden": "golden/g12_mul_e16_vv.json",
+      "inputs": "inputs/g12_mul_e16_vv.json",
+      "lmul": 0,
+      "name": "g12_mul_e16_vv",
+      "sew": 16,
+      "sig": [
+        "0x622ca722a8a9a08d",
+        "0x51723695806d36d2",
+        "0x8cacbb21ea51fa07",
+        "0x2ecc7fb92eb1eaa8"
+      ],
+      "source": "src/g12_mul_e16_vv.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vmulhu.vv",
+        "vmulhsu.vv"
+      ],
+      "family": "MUL",
+      "golden": "golden/g13_mul_e32_high_vv.json",
+      "inputs": "inputs/g13_mul_e32_high_vv.json",
+      "lmul": 0,
+      "name": "g13_mul_e32_high_vv",
+      "sew": 32,
+      "sig": [
+        "0x785d667969ebc3b9",
+        "0xce855d72852ffd5b",
+        "0x4c2d1f99c7cdb2e9",
+        "0x610d33b03ffbbeca"
+      ],
+      "source": "src/g13_mul_e32_high_vv.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vmul.vv",
+        "vmulh.vv"
+      ],
+      "family": "MUL",
+      "golden": "golden/g14_mul_e64_vv.json",
+      "inputs": "inputs/g14_mul_e64_vv.json",
+      "lmul": 0,
+      "name": "g14_mul_e64_vv",
+      "sew": 64,
+      "sig": [
+        "0xc854cee62f09911d",
+        "0xb43723c49c25e514",
+        "0xba962b0c80ffd8d6",
+        "0xef214ce8f051fe6f"
+      ],
+      "source": "src/g14_mul_e64_vv.S",
+      "vl": 2
+    },
+    {
+      "covers": [
+        "vmul.vx",
+        "vmulh.vx"
+      ],
+      "family": "MUL",
+      "golden": "golden/g15_mul_e32_vx.json",
+      "inputs": "inputs/g15_mul_e32_vx.json",
+      "lmul": 0,
+      "name": "g15_mul_e32_vx",
+      "sew": 32,
+      "sig": [
+        "0x00f13e83825b00c9",
+        "0xce855d72852ffd5b",
+        "0xea7bd5421a59feaf",
+        "0xfc5e19720dba7fdf"
+      ],
+      "source": "src/g15_mul_e32_vx.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vwmulu.vv",
+        "vwmul.vv"
+      ],
+      "family": "MULW",
+      "golden": "golden/g16_mulw_e8_vv.json",
+      "inputs": "inputs/g16_mulw_e8_vv.json",
+      "lmul": 0,
+      "name": "g16_mulw_e8_vv",
+      "sew": 8,
+      "sig": [
+        "0x1b6d53385bc16d8d",
+        "0xf140bf5bea517910",
+        "0x7294b1b2a24fc270",
+        "0xcddef9f08bf087e7"
+      ],
+      "source": "src/g16_mulw_e8_vv.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vwmulsu.vv",
+        "vwmul.vv"
+      ],
+      "family": "MULW",
+      "golden": "golden/g17_mulw_e16_vv.json",
+      "inputs": "inputs/g17_mulw_e16_vv.json",
+      "lmul": 0,
+      "name": "g17_mulw_e16_vv",
+      "sew": 16,
+      "sig": [
+        "0xf9be98d07963b0b3",
+        "0xa764bf2f612e43f7",
+        "0x8cacbb21ea51fa07",
+        "0xd0180d458afc296d"
+      ],
+      "source": "src/g17_mulw_e16_vv.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vwmul.vv"
+      ],
+      "family": "MULW",
+      "golden": "golden/g18_mulw_e32_vv.json",
+      "inputs": "inputs/g18_mulw_e32_vv.json",
+      "lmul": 0,
+      "name": "g18_mulw_e32_vv",
+      "sew": 32,
+      "sig": [
+        "0xe9f652f4f409c601",
+        "0xd4f438b6110c799d",
+        "0xf022b681a6edbf20",
+        "0x0bf9576516e18b70"
+      ],
+      "source": "src/g18_mulw_e32_vv.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vsll.vv",
+        "vsrl.vv"
+      ],
+      "family": "SHIFT",
+      "golden": "golden/g19_shift_e8_vv.json",
+      "inputs": "inputs/g19_shift_e8_vv.json",
+      "lmul": 0,
+      "name": "g19_shift_e8_vv",
+      "sew": 8,
+      "sig": [
+        "0xf9bedb22ab135eb5",
+        "0xb1d96a1ba5bb70cc",
+        "0xaf3e7385ee206ef0",
+        "0x58616519c42b98ac"
+      ],
+      "source": "src/g19_shift_e8_vv.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vsll.vi",
+        "vsra.vi"
+      ],
+      "family": "SHIFT",
+      "golden": "golden/g20_shift_e16_vi.json",
+      "inputs": "inputs/g20_shift_e16_vi.json",
+      "lmul": 0,
+      "name": "g20_shift_e16_vi",
+      "sew": 16,
+      "sig": [
+        "0x182d96d639d54e1a",
+        "0x51723695806d36d2",
+        "0x7d269cb265d6c342",
+        "0xeda4b43a412d277c"
+      ],
+      "source": "src/g20_shift_e16_vi.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vsra.vx",
+        "vsrl.vx"
+      ],
+      "family": "SHIFT",
+      "golden": "golden/g21_shift_e32_vx.json",
+      "inputs": "inputs/g21_shift_e32_vx.json",
+      "lmul": 0,
+      "name": "g21_shift_e32_vx",
+      "sew": 32,
+      "sig": [
+        "0xc9d701968647f655",
+        "0xce855d72852ffd5b",
+        "0x2b4ea52b785928a5",
+        "0x027ef0532180d6b6"
+      ],
+      "source": "src/g21_shift_e32_vx.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vsll.vv",
+        "vsra.vv"
+      ],
+      "family": "SHIFT",
+      "golden": "golden/g22_shift_e64_vv.json",
+      "inputs": "inputs/g22_shift_e64_vv.json",
+      "lmul": 0,
+      "name": "g22_shift_e64_vv",
+      "sew": 64,
+      "sig": [
+        "0x518a2079505dfecc",
+        "0xb43723c49c25e514",
+        "0x716dce003dd67c6d",
+        "0x490f739cd7da0444"
+      ],
+      "source": "src/g22_shift_e64_vv.S",
+      "vl": 2
+    },
+    {
+      "covers": [
+        "vand.vv",
+        "vxor.vv",
+        "vand.vi",
+        "vxor.vi"
+      ],
+      "family": "LOGIC",
+      "golden": "golden/g23_logic_e8_vv_vi.json",
+      "inputs": "inputs/g23_logic_e8_vv_vi.json",
+      "lmul": 0,
+      "name": "g23_logic_e8_vv_vi",
+      "sew": 8,
+      "sig": [
+        "0xe08f8b01779109d9",
+        "0xb1d96a1ba5bb70cc",
+        "0x7294b1b2a24fc270",
+        "0x3157438fbd4d14ba"
+      ],
+      "source": "src/g23_logic_e8_vv_vi.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vor.vx",
+        "vand.vx"
+      ],
+      "family": "LOGIC",
+      "golden": "golden/g24_logic_e32_vx.json",
+      "inputs": "inputs/g24_logic_e32_vx.json",
+      "lmul": 0,
+      "name": "g24_logic_e32_vx",
+      "sew": 32,
+      "sig": [
+        "0xee49346fd1239a54",
+        "0xce855d72852ffd5b",
+        "0x4c1e6938caa19ade",
+        "0xbf9de2339315ae75"
+      ],
+      "source": "src/g24_logic_e32_vx.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vxor.vv",
+        "vle8.v"
+      ],
+      "family": "LOGIC",
+      "golden": "golden/g25_logic_e16_masked_keep.json",
+      "inputs": "inputs/g25_logic_e16_masked_keep.json",
+      "lmul": 0,
+      "name": "g25_logic_e16_masked_keep",
+      "sew": 16,
+      "sig": [
+        "0x18202e3ded8d5585",
+        "0xf140bf5bea517910",
+        "0xf03724b02adf64cf",
+        "0x8063450aae98a0f5"
+      ],
+      "source": "src/g25_logic_e16_masked_keep.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vminu.vv",
+        "vmax.vv"
+      ],
+      "family": "MINMAX",
+      "golden": "golden/g26_minmax_e8_vv.json",
+      "inputs": "inputs/g26_minmax_e8_vv.json",
+      "lmul": 0,
+      "name": "g26_minmax_e8_vv",
+      "sew": 8,
+      "sig": [
+        "0xa43ceadb0a484b68",
+        "0xb1d96a1ba5bb70cc",
+        "0x7294b1b2a24fc270",
+        "0x580f6bbb9890c6cc"
+      ],
+      "source": "src/g26_minmax_e8_vv.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vmin.vv",
+        "vmaxu.vv"
+      ],
+      "family": "MINMAX",
+      "golden": "golden/g27_minmax_e32_vv.json",
+      "inputs": "inputs/g27_minmax_e32_vv.json",
+      "lmul": 0,
+      "name": "g27_minmax_e32_vv",
+      "sew": 32,
+      "sig": [
+        "0x0a2e649d26b42875",
+        "0xce855d72852ffd5b",
+        "0x4c2d1f99c7cdb2e9",
+        "0xe97f91d795642326"
+      ],
+      "source": "src/g27_minmax_e32_vv.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vmax.vx",
+        "vminu.vx"
+      ],
+      "family": "MINMAX",
+      "golden": "golden/g28_minmax_e16_vx.json",
+      "inputs": "inputs/g28_minmax_e16_vx.json",
+      "lmul": 0,
+      "name": "g28_minmax_e16_vx",
+      "sew": 16,
+      "sig": [
+        "0x0157d57b78b05658",
+        "0x51723695806d36d2",
+        "0x71d577fe1544fed5",
+        "0x3c006fc36eb63725"
+      ],
+      "source": "src/g28_minmax_e16_vx.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vmseq.vv",
+        "vmsne.vv",
+        "vmsltu.vv",
+        "vmsgt.vv"
+      ],
+      "family": "CMP",
+      "golden": "golden/g29_cmp_e8_mask_out.json",
+      "inputs": "inputs/g29_cmp_e8_mask_out.json",
+      "lmul": 0,
+      "name": "g29_cmp_e8_mask_out",
+      "sew": 8,
+      "sig": [
+        "0x4e8e5319ac1cb236",
+        "0xdb37d7b983622053",
+        "0x7294b1b2a24fc270",
+        "0x57bc143f35fbde53"
+      ],
+      "source": "src/g29_cmp_e8_mask_out.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vmslt.vv",
+        "vmsle.vv"
+      ],
+      "family": "CMP",
+      "golden": "golden/g30_cmp_e32_signed.json",
+      "inputs": "inputs/g30_cmp_e32_signed.json",
+      "lmul": 0,
+      "name": "g30_cmp_e32_signed",
+      "sew": 32,
+      "sig": [
+        "0x1c6bea4ecb098a05",
+        "0xa58ae44a2262f63d",
+        "0xc237d0525de19ac2",
+        "0xb67f99df2a1bc7ec"
+      ],
+      "source": "src/g30_cmp_e32_signed.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vmseq.vx",
+        "vmsne.vx"
+      ],
+      "family": "CMP",
+      "golden": "golden/g31_cmp_e64_vx.json",
+      "inputs": "inputs/g31_cmp_e64_vx.json",
+      "lmul": 0,
+      "name": "g31_cmp_e64_vx",
+      "sew": 64,
+      "sig": [
+        "0x08dc1d70d14ee242",
+        "0x18b0f77e95247b10",
+        "0xf0735897ed2c36f9",
+        "0xe2a7ab1f13862344"
+      ],
+      "source": "src/g31_cmp_e64_vx.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vsaddu.vv",
+        "vsadd.vv"
+      ],
+      "family": "SAT",
+      "golden": "golden/g32_sat_e8_add.json",
+      "inputs": "inputs/g32_sat_e8_add.json",
+      "lmul": 0,
+      "name": "g32_sat_e8_add",
+      "sew": 8,
+      "sig": [
+        "0xbe93a24605db9724",
+        "0xb1d96a1ba5bb70cc",
+        "0x7294b1b2a24fc270",
+        "0x74e25cdce1b79f4b"
+      ],
+      "source": "src/g32_sat_e8_add.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vssubu.vv",
+        "vssub.vv"
+      ],
+      "family": "SAT",
+      "golden": "golden/g33_sat_e16_sub.json",
+      "inputs": "inputs/g33_sat_e16_sub.json",
+      "lmul": 0,
+      "name": "g33_sat_e16_sub",
+      "sew": 16,
+      "sig": [
+        "0xdc21ec67f0f56253",
+        "0x51723695806d36d2",
+        "0x8cacbb21ea51fa07",
+        "0xee9830f291df2609"
+      ],
+      "source": "src/g33_sat_e16_sub.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vsadd.vx",
+        "vssub.vx"
+      ],
+      "family": "SAT",
+      "golden": "golden/g34_sat_e32_vx.json",
+      "inputs": "inputs/g34_sat_e32_vx.json",
+      "lmul": 0,
+      "name": "g34_sat_e32_vx",
+      "sew": 32,
+      "sig": [
+        "0x65bc982a75a2e9ba",
+        "0xce855d72852ffd5b",
+        "0x6510b5dd78b762e1",
+        "0xc940cf3d84cab1d7"
+      ],
+      "source": "src/g34_sat_e32_vx.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vaaddu.vv",
+        "vasub.vv"
+      ],
+      "family": "SAT",
+      "golden": "golden/g35_avg_e32_rdn.json",
+      "inputs": "inputs/g35_avg_e32_rdn.json",
+      "lmul": 0,
+      "name": "g35_avg_e32_rdn",
+      "sew": 32,
+      "sig": [
+        "0x23192949b05a1114",
+        "0xce855d72852ffd5b",
+        "0x5db2a4478ab93008",
+        "0x8e12527da065f31e"
+      ],
+      "source": "src/g35_avg_e32_rdn.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vmand.mm",
+        "vmnand.mm",
+        "vmor.mm",
+        "vmnor.mm",
+        "vmxor.mm",
+        "vmxnor.mm",
+        "vmandn.mm",
+        "vmorn.mm"
+      ],
+      "family": "MASKLOG",
+      "golden": "golden/g36_masklog_e8_all8.json",
+      "inputs": "inputs/g36_masklog_e8_all8.json",
+      "lmul": 0,
+      "name": "g36_masklog_e8_all8",
+      "sew": 8,
+      "sig": [
+        "0x71b92ee0930776a3",
+        "0xdb37d7b983622053",
+        "0x53b05762874c22db",
+        "0x3a55f332fca7a56a"
+      ],
+      "source": "src/g36_masklog_e8_all8.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vmnand.mm",
+        "vmxnor.mm",
+        "vmandn.mm"
+      ],
+      "family": "MASKLOG",
+      "golden": "golden/g37_masklog_e8_vl8.json",
+      "inputs": "inputs/g37_masklog_e8_vl8.json",
+      "lmul": 0,
+      "name": "g37_masklog_e8_vl8",
+      "sew": 8,
+      "sig": [
+        "0x60b2c9194a341f2d",
+        "0x0995539e8052a6c3",
+        "0xabe787be38ea6457",
+        "0x9cf27b92dc6a8052"
+      ],
+      "source": "src/g37_masklog_e8_vl8.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vmsbf.m",
+        "vmsif.m",
+        "vmsof.m"
+      ],
+      "family": "MASKPFX",
+      "golden": "golden/g38_maskpfx_e8_patterns.json",
+      "inputs": "inputs/g38_maskpfx_e8_patterns.json",
+      "lmul": 0,
+      "name": "g38_maskpfx_e8_patterns",
+      "sew": 8,
+      "sig": [
+        "0xfc6094db5c9d1520",
+        "0xdb37d7b983622053",
+        "0x5f2360981245b75d",
+        "0x81b977bf1ef3a588"
+      ],
+      "source": "src/g38_maskpfx_e8_patterns.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vmsbf.m",
+        "vle8.v"
+      ],
+      "family": "MASKPFX",
+      "golden": "golden/g39_maskpfx_e8_masked_keep.json",
+      "inputs": "inputs/g39_maskpfx_e8_masked_keep.json",
+      "lmul": 0,
+      "name": "g39_maskpfx_e8_masked_keep",
+      "sew": 8,
+      "sig": [
+        "0xc4c7115ce637462c",
+        "0xb1d96a1ba5bb70cc",
+        "0xa30b64b18bd90b9e",
+        "0x0ee9c367807a505b"
+      ],
+      "source": "src/g39_maskpfx_e8_masked_keep.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vslideup.vx"
+      ],
+      "family": "SLIDE",
+      "golden": "golden/g40_slide_e32_up.json",
+      "inputs": "inputs/g40_slide_e32_up.json",
+      "lmul": 0,
+      "name": "g40_slide_e32_up",
+      "sew": 32,
+      "sig": [
+        "0x0fe6d57a8f654601",
+        "0xce855d72852ffd5b",
+        "0xe580d032b55fd8a1",
+        "0x6cfdc9d6cef7d815"
+      ],
+      "source": "src/g40_slide_e32_up.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vslidedown.vx"
+      ],
+      "family": "SLIDE",
+      "golden": "golden/g41_slide_e32_down.json",
+      "inputs": "inputs/g41_slide_e32_down.json",
+      "lmul": 0,
+      "name": "g41_slide_e32_down",
+      "sew": 32,
+      "sig": [
+        "0x4c27c89914ab0361",
+        "0xce855d72852ffd5b",
+        "0xd0a8a32d1e5a4d9b",
+        "0x24348a72502763be"
+      ],
+      "source": "src/g41_slide_e32_down.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vslideup.vi",
+        "vslidedown.vi"
+      ],
+      "family": "SLIDE",
+      "golden": "golden/g42_slide_e8_vi.json",
+      "inputs": "inputs/g42_slide_e8_vi.json",
+      "lmul": 0,
+      "name": "g42_slide_e8_vi",
+      "sew": 8,
+      "sig": [
+        "0x10fea28a4cccbb23",
+        "0xb1d96a1ba5bb70cc",
+        "0x09928b477c5b6491",
+        "0x23df383616e2258a"
+      ],
+      "source": "src/g42_slide_e8_vi.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vrgather.vv"
+      ],
+      "family": "GATHER",
+      "golden": "golden/g43_gather_e32_vv.json",
+      "inputs": "inputs/g43_gather_e32_vv.json",
+      "lmul": 0,
+      "name": "g43_gather_e32_vv",
+      "sew": 32,
+      "sig": [
+        "0x398e5c0ad5187283",
+        "0xce855d72852ffd5b",
+        "0xd53a9ad0972728f4",
+        "0xd4ea890b027f24b5"
+      ],
+      "source": "src/g43_gather_e32_vv.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vrgather.vx"
+      ],
+      "family": "GATHER",
+      "golden": "golden/g44_gather_e16_vx.json",
+      "inputs": "inputs/g44_gather_e16_vx.json",
+      "lmul": 0,
+      "name": "g44_gather_e16_vx",
+      "sew": 16,
+      "sig": [
+        "0x505ff5c3a8fcd355",
+        "0x51723695806d36d2",
+        "0x7d269cb265d6c342",
+        "0xca60a39bcf0b4138"
+      ],
+      "source": "src/g44_gather_e16_vx.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vrgather.vi"
+      ],
+      "family": "GATHER",
+      "golden": "golden/g45_gather_e8_vi.json",
+      "inputs": "inputs/g45_gather_e8_vi.json",
+      "lmul": 0,
+      "name": "g45_gather_e8_vi",
+      "sew": 8,
+      "sig": [
+        "0x2c6e616b228d78d5",
+        "0xb1d96a1ba5bb70cc",
+        "0xbe23b163b1d12bd4",
+        "0x29d9b88758e7c16f"
+      ],
+      "source": "src/g45_gather_e8_vi.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vcompress.vm"
+      ],
+      "family": "COMPRESS",
+      "golden": "golden/g46_compress_e8_span.json",
+      "inputs": "inputs/g46_compress_e8_span.json",
+      "lmul": 0,
+      "name": "g46_compress_e8_span",
+      "sew": 8,
+      "sig": [
+        "0x1a829416554299e3",
+        "0xf6a57c4f9fb07fbe",
+        "0x43f60353a57d8d64",
+        "0x0eb82766ddecc427"
+      ],
+      "source": "src/g46_compress_e8_span.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vcompress.vm"
+      ],
+      "family": "COMPRESS",
+      "golden": "golden/g47_compress_e32_single.json",
+      "inputs": "inputs/g47_compress_e32_single.json",
+      "lmul": 0,
+      "name": "g47_compress_e32_single",
+      "sew": 32,
+      "sig": [
+        "0x0cdadef454be63e3",
+        "0xad298e67dfcd183e",
+        "0xcb0c909f99034a70",
+        "0x84b6d9cf3a203840"
+      ],
+      "source": "src/g47_compress_e32_single.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vredsum.vs"
+      ],
+      "family": "REDUCE",
+      "golden": "golden/g48_reduce_e8_sum.json",
+      "inputs": "inputs/g48_reduce_e8_sum.json",
+      "lmul": 0,
+      "name": "g48_reduce_e8_sum",
+      "sew": 8,
+      "sig": [
+        "0x9f00392ab7671883",
+        "0xb1d96a1ba5bb70cc",
+        "0x81f4fef83adf8529",
+        "0x5b897bf006ec2293"
+      ],
+      "source": "src/g48_reduce_e8_sum.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vredand.vs",
+        "vredor.vs",
+        "vredxor.vs"
+      ],
+      "family": "REDUCE",
+      "golden": "golden/g49_reduce_e16_logic.json",
+      "inputs": "inputs/g49_reduce_e16_logic.json",
+      "lmul": 0,
+      "name": "g49_reduce_e16_logic",
+      "sew": 16,
+      "sig": [
+        "0x49353693c20ec764",
+        "0x51723695806d36d2",
+        "0x1b7f8c1e188f3d7c",
+        "0xc16d35aa02444b13"
+      ],
+      "source": "src/g49_reduce_e16_logic.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vredminu.vs",
+        "vredmax.vs"
+      ],
+      "family": "REDUCE",
+      "golden": "golden/g50_reduce_e32_minmax.json",
+      "inputs": "inputs/g50_reduce_e32_minmax.json",
+      "lmul": 0,
+      "name": "g50_reduce_e32_minmax",
+      "sew": 32,
+      "sig": [
+        "0xec56db383e1c95e3",
+        "0xce855d72852ffd5b",
+        "0x5c2447e688fab7a3",
+        "0x5cb37f36af2e38c0"
+      ],
+      "source": "src/g50_reduce_e32_minmax.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vredsum.vs",
+        "vredxor.vs"
+      ],
+      "family": "REDUCE",
+      "golden": "golden/g51_reduce_e64_sum_xor.json",
+      "inputs": "inputs/g51_reduce_e64_sum_xor.json",
+      "lmul": 0,
+      "name": "g51_reduce_e64_sum_xor",
+      "sew": 64,
+      "sig": [
+        "0x89453e23bdd8a0ec",
+        "0xb43723c49c25e514",
+        "0x3d97aeeabfc7eca9",
+        "0xa81eec1631b50f94"
+      ],
+      "source": "src/g51_reduce_e64_sum_xor.S",
+      "vl": 2
+    },
+    {
+      "covers": [
+        "vwredsumu.vs"
+      ],
+      "family": "REDWIDE",
+      "golden": "golden/g52_redwide_e8_sumu.json",
+      "inputs": "inputs/g52_redwide_e8_sumu.json",
+      "lmul": 0,
+      "name": "g52_redwide_e8_sumu",
+      "sew": 8,
+      "sig": [
+        "0x28c5893973520beb",
+        "0xebb40df8e7bb4392",
+        "0xaeaedb8d0f542ce5",
+        "0xdb21aec9fbf9ca2a"
+      ],
+      "source": "src/g52_redwide_e8_sumu.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vwredsum.vs"
+      ],
+      "family": "REDWIDE",
+      "golden": "golden/g53_redwide_e32_sum.json",
+      "inputs": "inputs/g53_redwide_e32_sum.json",
+      "lmul": 0,
+      "name": "g53_redwide_e32_sum",
+      "sew": 32,
+      "sig": [
+        "0xa91465d85534b280",
+        "0xb746e5c5222567d6",
+        "0xe80b6f125ed9572d",
+        "0x57f650f6d65e4d75"
+      ],
+      "source": "src/g53_redwide_e32_sum.S",
+      "vl": 2
+    },
+    {
+      "covers": [
+        "vle8.v",
+        "vse8.v"
+      ],
+      "family": "LSU",
+      "golden": "golden/g54_lsu_e8_m8_group.json",
+      "inputs": "inputs/g54_lsu_e8_m8_group.json",
+      "lmul": 3,
+      "name": "g54_lsu_e8_m8_group",
+      "sew": 8,
+      "sig": [
+        "0x6cb8b5fe454cd225",
+        "0xfc651b410203e5e5",
+        "0x550494ac43d50e39",
+        "0x4b3d3255dd630386"
+      ],
+      "source": "src/g54_lsu_e8_m8_group.S",
+      "vl": 128
+    },
+    {
+      "covers": [
+        "vle16.v",
+        "vse16.v"
+      ],
+      "family": "LSU",
+      "golden": "golden/g55_lsu_e16_m4_group.json",
+      "inputs": "inputs/g55_lsu_e16_m4_group.json",
+      "lmul": 2,
+      "name": "g55_lsu_e16_m4_group",
+      "sew": 16,
+      "sig": [
+        "0x940ad745d3b72136",
+        "0x2dd5420553a6a9db",
+        "0x6c69a29de8b2e2f4",
+        "0x0a0555b3934f9ed4"
+      ],
+      "source": "src/g55_lsu_e16_m4_group.S",
+      "vl": 32
+    },
+    {
+      "covers": [
+        "vle32.v",
+        "vse32.v"
+      ],
+      "family": "LSU",
+      "golden": "golden/g56_lsu_e32_m2_group.json",
+      "inputs": "inputs/g56_lsu_e32_m2_group.json",
+      "lmul": 1,
+      "name": "g56_lsu_e32_m2_group",
+      "sew": 32,
+      "sig": [
+        "0x3b453d06cd5d3b36",
+        "0x1b81579ed98ac99e",
+        "0x0d78cef7f64b990a",
+        "0x18b69bc264de5932"
+      ],
+      "source": "src/g56_lsu_e32_m2_group.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vle64.v",
+        "vse64.v"
+      ],
+      "family": "LSU",
+      "golden": "golden/g57_lsu_e64_masked_load.json",
+      "inputs": "inputs/g57_lsu_e64_masked_load.json",
+      "lmul": 0,
+      "name": "g57_lsu_e64_masked_load",
+      "sew": 64,
+      "sig": [
+        "0x78f4f95be26dcdfb",
+        "0x761d5e33ef402c3a",
+        "0x445dc89cf5550ba8",
+        "0xd8e259169cd1aa4c"
+      ],
+      "source": "src/g57_lsu_e64_masked_load.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vse32.v",
+        "vle32.v"
+      ],
+      "family": "LSU",
+      "golden": "golden/g58_lsu_e32_store_load_overlap.json",
+      "inputs": "inputs/g58_lsu_e32_store_load_overlap.json",
+      "lmul": 0,
+      "name": "g58_lsu_e32_store_load_overlap",
+      "sew": 32,
+      "sig": [
+        "0x7a20f6d32820d8bd",
+        "0xce855d72852ffd5b",
+        "0x96c0a091007b5384",
+        "0x2a839f9f6554acdb"
+      ],
+      "source": "src/g58_lsu_e32_store_load_overlap.S",
+      "vl": 4
+    },
+    {
+      "covers": [
+        "vse32.v",
+        "vle8.v"
+      ],
+      "family": "LSU",
+      "golden": "golden/g59_lsu_e32_masked_store.json",
+      "inputs": "inputs/g59_lsu_e32_masked_store.json",
+      "lmul": 0,
+      "name": "g59_lsu_e32_masked_store",
+      "sew": 32,
+      "sig": [
+        "0xa02e668ef17ad6d1",
+        "0x90165e6c761cbd01",
+        "0xb535fc0c5f26a88f",
+        "0x6053068b581b28c9"
+      ],
+      "source": "src/g59_lsu_e32_masked_store.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vle8.v",
+        "vse8.v",
+        "vle32.v",
+        "vse32.v",
+        "vadd.vv"
+      ],
+      "family": "LSU",
+      "golden": "golden/g60_lsu_sew_transition.json",
+      "inputs": "inputs/g60_lsu_sew_transition.json",
+      "lmul": 0,
+      "name": "g60_lsu_sew_transition",
+      "sew": 8,
+      "sig": [
+        "0x260c7a1eb72b8378",
+        "0xa58ae44a2262f63d",
+        "0x7da236048304e065",
+        "0x4a9b007ee7a7073e"
+      ],
+      "source": "src/g60_lsu_sew_transition.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vle16.v",
+        "vse16.v"
+      ],
+      "family": "LSU",
+      "golden": "golden/g61_lsu_e16_masked_keep_mem.json",
+      "inputs": "inputs/g61_lsu_e16_masked_keep_mem.json",
+      "lmul": 0,
+      "name": "g61_lsu_e16_masked_keep_mem",
+      "sew": 16,
+      "sig": [
+        "0x8366dfdcd104b389",
+        "0xf140bf5bea517910",
+        "0xe20790554ce8e72b",
+        "0x0e66f2af2df32551"
+      ],
+      "source": "src/g61_lsu_e16_masked_keep_mem.S",
+      "vl": 16
+    },
+    {
+      "covers": [
+        "vsetvli",
+        "vadd.vv",
+        "csrr vl"
+      ],
+      "family": "STATE",
+      "golden": "golden/g62_state_e16_vl0.json",
+      "inputs": "inputs/g62_state_e16_vl0.json",
+      "lmul": 0,
+      "name": "g62_state_e16_vl0",
+      "sew": 16,
+      "sig": [
+        "0x37e49c9357b83935",
+        "0x9cc2b3d4f84dcaf2",
+        "0xfee143b0a6c958ef",
+        "0x0aa86dbd2a6eab94"
+      ],
+      "source": "src/g62_state_e16_vl0.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "vsetvli",
+        "vadd.vv",
+        "csrr vl"
+      ],
+      "family": "STATE",
+      "golden": "golden/g63_state_e32_m2_avl_trim.json",
+      "inputs": "inputs/g63_state_e32_m2_avl_trim.json",
+      "lmul": 1,
+      "name": "g63_state_e32_m2_avl_trim",
+      "sew": 32,
+      "sig": [
+        "0x996452f84139f0d7",
+        "0x897e9c586039a8ed",
+        "0xa005894772971f38",
+        "0xa3c95e6b8895ded7"
+      ],
+      "source": "src/g63_state_e32_m2_avl_trim.S",
+      "vl": 8
+    },
+    {
+      "covers": [
+        "csrw vstart",
+        "vadd.vv",
+        "csrr vstart"
+      ],
+      "family": "STATE",
+      "golden": "golden/g64_state_e32_vstart_prestart.json",
+      "inputs": "inputs/g64_state_e32_vstart_prestart.json",
+      "lmul": 0,
+      "name": "g64_state_e32_vstart_prestart",
+      "sew": 32,
+      "sig": [
+        "0xa8353876cdc75b68",
+        "0x2d063e3db21ff64e",
+        "0xa7cf63a7c29b5c23",
+        "0x2595c5dbc7da9097"
+      ],
+      "source": "src/g64_state_e32_vstart_prestart.S",
+      "vl": 4
+    }
+  ],
+  "protocol": {
+    "check": "VEC_CHECK got, want, nbytes, index (vec.h)",
+    "expected_values": "exp label inside each generated .S",
+    "legal_choice": "agnostic elements verified against {retained old, all-ones}; mask tails additionally permit computed-at-VLMAX bits; constraints in policy[]",
+    "signature": "4 digest words per program over defined bytes, state trajectory+traps, inputs, identity; choice-dependent policy bytes are never hashed",
+    "state_area": "8 bytes per captured CSR, checked like results",
+    "status_symbol": "vec_status",
+    "tohost_fail_nonzero_bit0_clear": 2,
+    "tohost_pass": 1
+  },
+  "schema_version": 1,
+  "source_of_truth": [
+    "tools/mosaic/vec_corpus.py",
+    "tools/mosaic/vec_oracle.py"
+  ],
+  "vlen": 128
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "core.zfhmin_program",
+  "verdict": "PASS",
+  "detail": "case=core.zfhmin_program retires=157 cycles=493 reserved_phases=8 traps=1",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 5269,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T06:43:00Z",
+  "first_mismatch": ""
+}

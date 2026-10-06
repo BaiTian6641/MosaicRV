@@ -1,0 +1,60 @@
+{
+ "method": "Canonical schema normalization of preserved observations, then current reloaded identity consumer check; no DUT rerun or expectation change",
+ "checks": [
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_FLEQ_SIGNALLING",
+   "defects": []
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_FMINM_NAN",
+   "defects": []
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_MINM_ZERO_SIGN",
+   "defects": []
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_FLI_WRONG",
+   "defects": []
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_CVTMOD_SATURATE",
+   "defects": []
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_FPU_MUTANT_ROUND_NX",
+   "defects": []
+  },
+  {
+   "case": "core.zfa_program",
+   "control": "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
+   "defects": []
+  },
+  {
+   "case": "core.zfhmin_program",
+   "control": "MOSAIC_FPU_MUTANT_FMV_X_H_NOEXT",
+   "defects": []
+  },
+  {
+   "case": "core.zfhmin_program",
+   "control": "MOSAIC_FPU_MUTANT_CVT_H_ALWAYS_RNE",
+   "defects": []
+  },
+  {
+   "case": "core.zfhmin_program",
+   "control": "MOSAIC_CORE_MUTANT_FP_HALF_NOBOX",
+   "defects": []
+  },
+  {
+   "case": "core.zfhmin_program",
+   "control": "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
+   "defects": []
+  }
+ ]
+}

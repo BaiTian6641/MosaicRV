@@ -61,6 +61,13 @@ MUTANTS = [
         "flags never reach the architectural fcsr",
         "fflags = NV|OF|NX",
     ),
+    (
+        "MOSAIC_CORE_MUTANT_VEC_FP_FS_OFF_IGNORED",
+        "rtl/core/mosaic_core.sv",
+        "the vector engine's FP half stops consulting mstatus.FS, so a vector "
+        "FP macro launches and commits from FP-state-Off",
+        "exactly one trap is taken",
+    ),
 ]
 
 

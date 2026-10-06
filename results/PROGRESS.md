@@ -5221,3 +5221,186 @@ explicit retry authorization. `results/replays/qos_fabric_stop/third.json` prese
 the exact failing binary identity, result, command and candidate source snapshot.
 The accepted three-class QoS leaf is unchanged. Records check PASS80/146; no
 capability delivery is added by these candidate results.
+
+## 2026-10-05 — precise FP restoration, real corpus/reference and retained stops
+
+Current canonical delivery is64I/17V=81, not fullprocessor/profile acceptance.
+I-050 is restored for precise scalar FP state: parent owncase PASS allp0..p3,
+223behavioral checks/8phases;5state controls and3actual two-engine controls
+PASS distinctbinary/recorded-D/exit1/namedfailure. FS-Off MMIO proves zero
+accepted device reads. I-055 is restored for vector packet/precise flags:
+p0/p2 leaf PASS17554checks/15families,11biting controls; Core sixphase
+PASS173behavioral checks/3controls; real executionpool PASS after independent
+promotion-NV, form and FMA-oracle corrections. WholeF/D/V remains unaccepted.
+Evidence: `results/controls/precise_fp_integration/`.
+
+Ordinary generated logical-p2 scalar/vector FP Core consumers PASS at cluster
+counts1/2/3/4 (8runs). The firstcluster3 build found `win_i=1'b0` width mismatch;
+the proper width-independent zero fixes it without warning suppression.
+Inputs, source identities and results are preserved in
+`results/controls/core_cluster_topology/`; parent sandbox/launcher removed.
+WB3..6source proof remains2006comparisons; full I-026/topology gates are separate.
+
+Parent sanctioned `host_oracle.py --record --vector` records the corrected
+64program integervector corpus. Host build/oracle/golden checks and actualp2
+Core PASS64/64: `results/vector_corpus64/p2_corrected/result.json`.
+Widened reduction retains the full2SEW seed; Core admits legal immediate and
+permutation forms. Original39scalar/19vector goldens remain unchanged.
+
+Real pinned NEMU currentp0 scalar trace PASS71072events,3RAMwindows:
+`results/reference/p0_addsub_current_trace/run.json`. Actualp2 RVV trace
+PASS572events/3strictwindows/1664bytes:
+`results/reference/p2_vector_addsub_store_beats/run.json`. The adapter compares
+actual vectorstore busbeats against independently executed reference queues,
+not reconstructed scalar beats. Ordinary protocolRAM now reads the written
+tohost value; a real throwaway readback/exitnotification smoke PASSed and was
+removed. PerinstructionVRF/implicitflags/fullH/VM/agnosticstore-policy limits
+remain explicit; no fullISA/referencegate is inferred.
+
+Parent Core H IRQ boundary PASS26701checks/10scenarios, including VU→VS,
+STCE, manual/automatic timer, HS delivery and wrappingdelta. The manualphase
+quietwindow permits exactly its separately checked synchronous cause22/PC
+bridge while still refusing any offered interrupt or other earlytrap; an absent
+arming retirement cannot pass vacuously. Core negativecontrols remain pending.
+Parent privilege/PMP consumer PASS6518behavioral checks/58comparisons after
+true anybyte governingentry/fullspan permissions and olderfetch preservation.
+
+I-023 was removed after bothowncases' third failures; exact reproduction:
+`results/replays/foundation_trap_stop/third.json`. I-098 discovery and V-063
+fourclassfabric retain their ownthirdfailure stops. No fourthrepair/run is
+authorized for anyofthese three; onlyI026/I050/I055/I093 have explicit lifts.
+User's full98I/90V objective remains unchanged; only51H-numbered physical cards
+are excluded. Physical-dependent I/V cards remain tracked, not silently dropped.
+New disjoint teams implement the complete I-087 optional safetycontract and
+V-074 twelvealgorithm/threeinput corpus tooling; parent alone records goldens,
+runs consumers/controls, owns ledger/reports and commits. Nativegoal remains
+unavailable. No safetycertification, physicaltiming/area or ARMsuperiority claim.
+
+## 2026-10-05 — canonical measurement scope and biting reference boundaries
+
+Canonical delivery is63I/17V=80 after removing the falsely attributed I-084
+advanced-aggregation gate. Its real scheduling/locality experiment is preserved
+as partial I-077, with the registered case now pending under that owner. It did
+not execute centralized/segmentedROB, pod/interpod or collectivefrontend decision
+inputs. Original measured results/failures remain unchanged; no full I-077 or
+advanced research delivery is inferred. Records check PASS80packages/146cases.
+
+Parent reproduces a false strict-memory acceptance: conflicting duplicate RAM
+observations were overwritten in a dictionary. The comparator now refuses
+duplicate DUT/reference ranges; a correct baseline, wrongbyte, missingrange and
+both duplicate cases have actual observed outcomes archived at
+`results/controls/nemu_dut_adapter/ram_boundaries.json`.
+Real pinned NEMU rejects a changed captured vectorstore byte, absent accepted
+busbeats, a wrong last post-PC and wrong endfcsr, with exit1/semantic mismatch.
+These are independent replay controls, not manipulated corpus/goldens:
+`vector_store_byte.json` and `replay_boundaries.json` in that same directory.
+
+Parent generated allfour ordinary profiles with safety mode none. Candidate
+I-087 declarations are not accepted: architectural counter/HPM state cannot be
+excluded as performance-only, and absent coherence/cohort mechanisms cannot be
+classified as present. Definition repairs are assigned; safety schema/manifest
+are now included in buildidentity rather than silently omitted.
+No DCLS/TMR replica, voting, correction or certification is claimed.
+
+The migrated multihart context consumer exposed missing executable Sv39
+identity mappings and an IRQ handler that incorrectly skipped the interrupted
+instruction. Parent corrects the fixture, defines the faulting-load destination
+and checks its preservation; confirmation remains pending at integration.
+IRQ control cleanup removes redundant old CSR-only suppression variants while
+retaining the ordinary counter-overflow imminent gate and controlling the real
+special-head isolation. No timeout-only PMP control is counted as a named
+permission proof: M_MODE_ENFORCED hit its generic bound, not the intended check.
+
+## Verified stage — generic completions, virtual IRQs and full workload corpus
+
+Current canonical ledger:65I/16V=81 delivered,147registered cases.
+I-026 is restored after own3/4/5/6-source PASS2006comparisons, defaultWB
+PASS481comparisons/525cycles and7 real named controls. The misleading
+EARLY_WAKE unauthorized-write alias is removed. Ordinary1/2/3/4-cluster
+scalar/vectorFP Core programs PASS8/8; no frozenI023 result substitutes for
+that scoped resource proof.
+
+I-087 definition/tool contract is accepted:15actual state classes include
+storedGPR/PRF/FPR/VRF and logical-age counter/time effects, evenwherehardware
+is instantiatedbutunadvertised. All4ordinaryprofiles remainnone. Parent38
+malformeddeclarations failfornamed reasons; evena consistentDCLS request
+is refusedwithoutordinaryCore output. Actualreplicas/voting/faultcoverage/
+certification andI088..091/V081..084 remain unaccepted.
+
+ActualCore virtualIRQ consumer PASS26698checks/10scenarios and10distinct-D/
+binary/exit1/firstsemantic controls. Diagnosticguards catchwrongroute/VS-SIE
+on thefirstlive trap ratherthan acceptinggenerictimeouts. An inertCSRisolation
+control is removedwithoutweakeningarchitectural checks; ordinaryoverflow
+prefixguard remainsnecessary andall6Sscofpmfcontrols bite. FullH/Sha remainsopen.
+
+Parent canonicalrecord/build/oracle/goldenchecks/audit coverall12programs-v1
+algorithms×3inputs. All36strictRX/RW-only ELFlinks/audits PASS25380instructions;
+actualCore PASS36/36 withsignature/work/fullbytes/guards/exactTOHOST1.
+Parent fixesrealguardplacement (bothguards formerlyfollowedbuffers) and
+RWXsegmentwarnings ratherthansuppressing them. Sixrealconsumercontrols catch
+missing/foreign/staleELFs, executedmultiply→add, doubledwork andpasscode3
+faults in temporarybuild artifacts; canonicalsources/inputs/goldens untouched.
+V025/V036 prerequisitesremainunaccepted, soV074 isnotpromoted.
+Proof: `results/controls/programs_v1/`.
+
+V064 reachedthreecleanownfailures andisremovedfromdelivery: finalrunreports12
+packet-hartviolations. Exactsource/binary/result archivedin
+`results/replays/multihart_context_stop/third.json`; nofourthrepair/run.
+I023/I098/V063 remainfrozen too. Parent accidentallyrantwootherI023-owned
+corpus/memorycases beforecheckingownership; theirPASS verdicts arepreserved
+butmarkedunauthorizedandnotaccepted. Commonrunner nowrefusesfrozenowners/
+namedcases beforecompileorcachedexecution, andreleasegate rejectsunauthorized
+recordedPASS; actualrefusalsand35/35releasecontrols arearchived.
+EX055 recordstheV064 stopwithoutwaivingownership orproducingPASS.
+
+Parent `make check` nowPASSesafterthat explicitexclusionupdate; inventorystill
+namesunacceptedreference/ACT/currentprofilelegs. IndependentI064 andI042Core
+consumers PASS. Zcb/scalarFP/Zicond/half fixture integrationcontinuesunder
+their realowners; nofullprocessor,RVA23,ARMcomparison orphysicalsignoff claim.
+
+## Verified stage — precise scalar extension consumers and current interfaces
+
+Parent p2 Core Zicond PASS4097checks/6reservedphases; Zfa PASS6188checks/
+9reservedphases/631cycles; Zfhmin PASS5269checks/8reservedphases/493cycles.
+Two Zicond, seven Zfa and four Zfhmin real controls rebuild from empty dirs,
+carry their-D, differ from shipping, exit1 and name the intended first semantic
+failure. Their canonical machine records validate through the actual RVA23
+control consumer; M13/M17/M18 now bind those records, without promoting I093
+or claiming p3 discovery/reference closure.
+
+Fixture repairs preserve architectural checks rather than physical reset/WB/
+decode-counter pins: real CSR sources and positive RV64 pointers, fresh exit
+state per phase, legal park, non-trap commit tally, phase-vs-startup/handler
+selection, and global architectural sequence accounting. Parent also fixes
+the handler's MRET enum-shadow opcode and moves its probe pointer away from
+Zfa's x25 comparison destination. Instruction responses latch real words and
+faults; failed reads no longer manufacture ECALL. All retained failures remain
+under `results/replays/scalar_extension_fixtures/`.
+
+Strict integrated shipping Core lint PASSes at p0/p1/p2/p3. Named unused sinks
+have exact widths and no new unused-warning pragmas; dead future-handoff text
+and an unconnected dump sink are removed. The frozen V063 candidate failures
+remain untouched and unaccepted. Current cache manifests include the shared
+wrapper's real L1/locality prerequisites and metadata outputs: p2 refill/evict
+PASS45checks, MSHR/nonblocking PASS96checks, no provenance drift.
+Evidence: `results/controls/shipping_hygiene/summary.json`.
+
+C++ lint no longer selects an arbitrary stale generated header by wildcard
+order. It uses current configuration/RTL/SV-bound build records: actual p2
+command checks57files, names60missing-current-header skips, and still emits
+project/upstream warnings. This is not a complete or warning-clean C++ gate.
+Upstream JSON `--require` previously returned0 for a blocked required source;
+it now returns1 while preserving JSON. Actual NEMU/ACT implementation files
+are hashed as present, separately from unaccepted execution/qualification
+gates; no false missing-implementation claim or new V001 delivery.
+
+Parent also accepts all6 current Zcb controls through the same canonical
+consumer; M16 now binds them. Current p3 scalar DIEL PASS24704400checks/
+78680phases/78400comparisons after correcting its RV64 trap-vector preamble.
+The real correct-result zero-MUL early-out differs, exits1 and first fails
+`scalar-diel latency invariant mul route=fixed sweep=12`; its p3 source-bound
+record is accepted and replaces the old p2 binding in M25. Vector DIEL p3
+PASS9406035checks/11405cells remains explicitly executor-only with printed
+missing-form/Core gaps. No full Zkt/Zvkt/RVA23 package acceptance is inferred.
+All active scalar control smoke scripts are removed after preserving replay
+inputs and observed results; canonical sources/inputs/goldens are unchanged.

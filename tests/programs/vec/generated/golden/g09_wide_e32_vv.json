@@ -1,0 +1,49 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "0000008000000000ffffff7f01000000",
+      "offset": 0
+    },
+    {
+      "bytes": "feffff7f0000000001000080ffffffff",
+      "offset": 32
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x10 avl=vlmax -> vl=4 (vlmax=4)",
+    "vle32.v: 4 element(s) from a+0",
+    "vle32.v: 4 element(s) from b+0",
+    "vwaddu.vv: vd[i] = zext(A[i]) + zext(B) at 2*SEW=64 -> [0x0000000080000000, 0x000000017fffffff, 0x0000000040000002, 0x000000017fffffff]",
+    "vwsub.vv: vd[i] = sext(A[i]) - sext(B) at 2*SEW=64 -> [0x000000007ffffffe, 0xffffffff80000001, 0x000000003ffffffe, 0xffffffff80000003]",
+    "vsetvli: vtypei=0x18 avl=vlmax -> vl=2 (vlmax=2)",
+    "vse64.v: 2 active element(s) to res+0",
+    "vse64.v: 2 active element(s) to res+32"
+  ],
+  "fill": [
+    {
+      "count": 16,
+      "offset": 16,
+      "reason": "bss-fill"
+    },
+    {
+      "count": 16,
+      "offset": 48,
+      "reason": "bss-fill"
+    }
+  ],
+  "input": 0,
+  "policy": [],
+  "program": "g09_wide_e32_vv",
+  "sig": [
+    "0x41244e61e941bd08",
+    "0xd4f438b6110c799d",
+    "0xf022b681a6edbf20",
+    "0x803f44ac45cd6487"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 4,
+  "vlmax": 4,
+  "vtype": 16
+}

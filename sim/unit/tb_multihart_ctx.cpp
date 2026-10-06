@@ -433,6 +433,7 @@ Program BuildProgram() {
     // Trap cell: the same translated load; hart 0's page is invalid, hart 1's
     // is mapped, so the same PC faults on one hart and retires on the other.
     e.Li(11, kVaTrapBase); e.W(Slli(5, 9, 12)); e.W(Add(11, 11, 5));
+    e.Li(12, 0x55443322);          // defined destination survives hart 0's fault
     p.trap_load_pc = e.pc;
     e.W(Ld(12, 11, 0));
     e.Li(13, kVaSig); e.W(Sd(12, 13, 8));
@@ -470,12 +471,13 @@ Program BuildProgram() {
     const int done = e.NewLabel();
     e.Blt(5, 0, irq_store);         // mcause<0 => interrupt
     e.W(Sd(5, 10, 0)); e.W(Sd(6, 10, 8));
+    e.W(Addi(7, 7, 4));            // skip only the synchronous faulting load
     e.Jmp(done);
     e.Bind(irq_store);
     e.W(Sd(5, 10, 16)); e.W(Sd(6, 10, 24));
     e.Bind(done);
     e.W(Csrrw(0, kCsrMip, 0));      // clear the pending interrupt
-    e.W(Addi(7, 7, 4)); e.W(Csrrw(0, kCsrMepc, 7));
+    e.W(Csrrw(0, kCsrMepc, 7));    // an interrupt resumes the unexecuted PC
     // Preserve MPP: the trap set it to the interrupted privilege, so mret must
     // return there (M for the prologue's interrupt, S for the S-mode fault).
     // Setting MPIE makes MIE come back set after mret.
@@ -505,6 +507,10 @@ void BuildTables(MemoryModel* mem) {
     }
   };
   for (unsigned h = 0; h < 2; h++) {
+    // Instruction fetch is translated too. Keep the common S-mode code in an
+    // executable identity superpage, distinct from each hart's data mappings.
+    put(kRootBase + h * 0x1000ull, 2,
+        Pte(Pp(kRamBase), true, true, false, true, false, false, true, false));
     put(kRootBase + h * 0x1000ull, 1, PteNonleaf(kL1[h]));
     put(kL1[h], 0, PteNonleaf(kL0[h]));
     put(kL0[h], 2, Pte(Pp(kSigBase + h * 0x1000ull), true, true, true, false, false, false, true, true));
@@ -653,7 +659,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
 struct PhaseObs {
   std::vector<RetireRec> stream[2];
   bool parked[2] = {false, false};
-  bool stopped[2] = {false, false};
   bool wfi_seen[2] = {false, false};
   std::vector<TrapEv> traps[2];
   uint64_t sig_fp[2] = {0, 0};       // stored FP result
@@ -704,6 +709,10 @@ class Runner {
     DriveIdleBus();
     dut_->eval();
     for (int i = 0; i < kResetCycles; i++) Clock();
+    obs.geom_hart_w = uint32_t(dut_->o_geom_hart_w);
+    obs.geom_mem_id_w = uint32_t(dut_->o_geom_mem_id_w);
+    obs.geom_ret_n = uint32_t(dut_->o_geom_ret_n);
+    obs.geom_seq_w = uint32_t(dut_->o_geom_seq_w);
     dut_->rst = 0;
 
     uint64_t last_progress = 0;
@@ -750,8 +759,8 @@ class Runner {
       Clock();
       obs.cycles = cycles_;
 
-      const bool finished = ((mask & 1u) == 0u || obs.parked[0] || obs.wfi_seen[0] || obs.stopped[0]) &&
-                            ((mask & 2u) == 0u || obs.parked[1] || obs.wfi_seen[1] || obs.stopped[1]);
+      const bool finished = ((mask & 1u) == 0u || obs.parked[0] || obs.wfi_seen[0]) &&
+                            ((mask & 2u) == 0u || obs.parked[1] || obs.wfi_seen[1]);
       if (finished && drain_left == 0) drain_left = kDrainCycles;
       if (drain_left > 0) {
         drain_left--;
@@ -768,10 +777,6 @@ class Runner {
     obs.req_imem = uint32_t(dut_->o_req_imem_ctr);
     obs.req_dmem = uint32_t(dut_->o_req_dmem_ctr);
     obs.contend = uint32_t(dut_->o_contend_ctr);
-    obs.geom_hart_w = uint32_t(dut_->o_geom_hart_w);
-    obs.geom_mem_id_w = uint32_t(dut_->o_geom_mem_id_w);
-    obs.geom_ret_n = uint32_t(dut_->o_geom_ret_n);
-    obs.geom_seq_w = uint32_t(dut_->o_geom_seq_w);
     obs.satp[0] = uint64_t(dut_->h0_satp);
     obs.satp[1] = uint64_t(dut_->h1_satp);
     obs.mstatus[0] = uint64_t(dut_->h0_mstatus);
@@ -834,8 +839,8 @@ class Runner {
   }
 
   void Observe(PhaseObs* obs, uint64_t park) {
-    const uint32_t ret_n = obs->geom_ret_n ? uint32_t(obs->geom_ret_n) : 2u;
-    const uint32_t seq_w = obs->geom_seq_w ? uint32_t(obs->geom_seq_w) : 7u;
+    const uint32_t ret_n = uint32_t(obs->geom_ret_n);
+    const uint32_t seq_w = uint32_t(obs->geom_seq_w);
     // The two harts' own packet identity must name them.
     if (dut_->h0_dmem_id_valid) {
       const uint32_t hw = obs->geom_hart_w, mw = obs->geom_mem_id_w;
@@ -857,8 +862,6 @@ class Runner {
       obs->wfi_seen[0] = true;
     }
     if (dut_->h1_wfi_halt) obs->wfi_seen[1] = true;
-    if (dut_->h0_stopped) obs->stopped[0] = true;
-    if (dut_->h1_stopped) obs->stopped[1] = true;
     if (dut_->h0_trap_valid) {
       TrapEv t;
       t.cause = uint64_t(dut_->h0_trap_cause);
@@ -1007,9 +1010,9 @@ int main(int argc, char** argv) {
     std::printf("  cycles: solo0=%llu solo1=%llu both=%llu\n",
                 (unsigned long long)solo0.cycles, (unsigned long long)solo1.cycles,
                 (unsigned long long)both.cycles);
-    std::printf("  both: parked=%d/%d wfi=%d/%d stopped=%d/%d n0=%zu n1=%zu\n",
+    std::printf("  both: parked=%d/%d wfi=%d/%d n0=%zu n1=%zu\n",
                 both.parked[0]?1:0, both.parked[1]?1:0, both.wfi_seen[0]?1:0,
-                both.wfi_seen[1]?1:0, both.stopped[0]?1:0, both.stopped[1]?1:0,
+                both.wfi_seen[1]?1:0,
                 both.stream[0].size(), both.stream[1].size());
     std::printf("  both: fcsr0=%s fcsr1=%s vl0=%u vl1=%u satp0=%s satp1=%s priv=%u/%u\n",
                 U64(both.fcsr[0]).c_str(), U64(both.fcsr[1]).c_str(),
@@ -1137,6 +1140,8 @@ int main(int argc, char** argv) {
     reporter.Check(h0_sync && both.trap_cause[0] == kExcLoadPage &&
                        both.trap_tval[0] == kVaTrapBase,
                    "hart 0's translated load faulted with the page-fault cause and its own VA");
+    reporter.Check(both.sig_ld[0] == 0x55443322,
+                   "the faulting hart preserves its defined load destination");
     reporter.Check(!h1_any && both.trap_cause[1] == 0,
                    "hart 1 took no trap: the same load at the same PC is mapped for it");
     const RetireRec* h0_load = FindPc(both.stream[0], prog.trap_load_pc);
@@ -1159,8 +1164,6 @@ int main(int argc, char** argv) {
     // ------------------------------------------------------- 10/11. WFI, halt
     reporter.Check(both.wfi_seen[0], "hart 0 halted in WFI");
     reporter.Check(!both.wfi_seen[1], "hart 1 never halted in WFI");
-    reporter.Check(!both.stopped[0] && !both.stopped[1],
-                   "neither hart stopped on an unsupported instruction");
     reporter.Check(both.parked[1], "hart 1 retired its program and parked");
     reporter.Check(both.h1_commit_at_h0_wfi < both.commit_end[1],
                    "hart 1 kept committing after hart 0 halted");

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.v1_translation",
+  "verdict": "FAIL",
+  "detail": "data: host=0x000000005a1b2c3d fetch_pa=yes; gpf: cause=0x0000000000000015 htval=0x0000000010001400; store: cause=0x0000000000000017; implicit: htval=0x0000000010001800",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 8,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-05T07:08:35Z",
+  "first_mismatch": "h.virtual: expected cause22, zero tval and no younger store, got cause=0x0000000000000015 tval=0x0000000000003000 data=0x0000000000000000",
+  "failed_checks": ["HLV in VS traps as virtual instruction before a younger store can become visible"]
+}

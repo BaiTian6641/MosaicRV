@@ -1,0 +1,40 @@
+{
+  "case": "hypervisor.v1_translation",
+  "profile": "p3",
+  "attempt": 2,
+  "observed_exit": 1,
+  "result": {
+    "schema_version": 1,
+    "case": "hypervisor.v1_translation",
+    "verdict": "FAIL",
+    "detail": "data: host=0x000000005a1b2c3d fetch_pa=yes; gpf: cause=0x0000000000000015 htval=0x0000000010001400; store: cause=0x0000000000000017; implicit: htval=0x0000000010001800",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 6,
+    "failures": 1,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-05T05:28:21Z",
+    "first_mismatch": "",
+    "failed_checks": [
+      "HS HFENCE/HSV.D/HLV.D/HLVX.WU use guest context and execute-only permissions"
+    ]
+  },
+  "run_log": "# profile p3\n$ /Users/flare/MosaicRV/build/p3/unit/hypervisor.v1_translation/hypervisor.v1_translation --case hypervisor.v1_translation --out /Users/flare/MosaicRV/results/unit/hypervisor.v1_translation/p3 --seed 1 --max-cycles 4000000\nCHECK FAILED: HS HFENCE/HSV.D/HLV.D/HLVX.WU use guest context and execute-only permissions\n  ---- phase data ----\n    host data page: [0]=0x000000005a1b2c3d [8]=0x000000005a1b2c3d (want 0x000000005a1b2c3d)\n    fetch carried the host code page 0x0000000080031000 : yes\n    fetch carried the VA/GPA as physical     : no\n    a data port access reached the host page : yes\n    traps: 0\n  ---- phase gpf (load of 0x0000000000005000) ----\n    cause=0x0000000000000015 tval=0x0000000000005000 htval=0x0000000010001400 traps=1\n  ---- phase store (store to 0x0000000000005000) ----\n    cause=0x0000000000000017 tval=0x0000000000005000 htval=0x0000000010001400 traps=1\n  ---- phase implicit (load of 0x0000000040000000) ----\n    cause=0x0000000000000015 tval=0x0000000040000000 htval=0x0000000010001800 traps=1\nRESULT FAIL hypervisor.v1_translation data: host=0x000000005a1b2c3d fetch_pa=yes; gpf: cause=0x0000000000000015 htval=0x0000000010001400; store: cause=0x0000000000000017; implicit: htval=0x0000000010001800\n",
+  "focused_hs_runtime": {
+    "done": true,
+    "traps": 1,
+    "commit": 73,
+    "pc": "0x80000100",
+    "priv": 3,
+    "v": 0,
+    "data": 0,
+    "data8": 0,
+    "data16": 0,
+    "cause": 7,
+    "tval": "0x3000",
+    "epc": "0x80000294"
+  },
+  "diagnosis": "HSV guest VA was treated as a physical address by dispatch-time store PMA classification while nominal V stayed0; legality and physical PMA must be deferred to the precise translated head."
+}

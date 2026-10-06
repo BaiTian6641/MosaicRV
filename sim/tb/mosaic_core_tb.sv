@@ -1,11 +1,12 @@
 // ============================================================================
-// Simulation wrapper for CASE=fabric.fixed_two_cluster (work package I-023).
-//
-// The wrapper adds no timing of its own. It flattens mosaic_core's ports to
-// plain vectors so the C++ driver contains no core geometry, and it exposes
-// every signal the case asserts on. It also instantiates a **second** DUT: a
+// Simulation wrapper for the fabric cases (work package I-023 and the
+// cluster-topology axis). The wrapper adds no timing of its own. It flattens
+// mosaic_core's ports to plain vectors so the C++ driver contains no core
+// geometry, and it exposes every signal the cases assert on -- per cluster,
+// one entry per elaborated cluster, so a one-, three- or four-cluster fabric
+// reports every queue it built. It also instantiates a **second** DUT: a
 // standalone `mosaic_redirect_arb`, driven directly by the driver, so the
-// oldest-wins rule can be examined with two simultaneous requests -- something
+// oldest-wins rule can be examined with simultaneous requests -- something
 // the core itself never produces, because a branch is a barrier and only one
 // can be outstanding (see mosaic_core.sv).
 //
@@ -48,6 +49,15 @@ localparam int unsigned TB_OCC_W    = $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES 
 localparam int unsigned TB_ARCH_N   = mosaic_cfg_pkg::MOSAIC_ARCH_INT_REGS;
 localparam int unsigned TB_PRF_N    = mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES;
 localparam int unsigned TB_MAP_W    = 2 * TB_TAG_W;
+// The elaborated cluster topology and PRF bank-index width, the TB-side views
+// of the same generated constants the core elaborates from.
+localparam int unsigned TB_CLUSTERS = mosaic_cfg_pkg::MOSAIC_CLUSTERS;
+localparam int unsigned TB_BANK_W   = mosaic_cfg_pkg::MOSAIC_PRF_BANK_W;
+// The redirect debug bundle's generated layout (see mosaic_core's port
+// comment): one window per cluster plus the arbiter's head/decision fields.
+localparam int unsigned TB_RDW_WIN  = 2 + TB_IDX_W + TB_RGEN_W;
+localparam int unsigned TB_REDIR_DBG_W = TB_RDW_WIN * TB_CLUSTERS
+    + 2 + TB_IDX_W + TB_RGEN_W + 4 + TB_OCC_W;
 
 /* verilator lint_off PINCONNECTEMPTY */
 module mosaic_core_tb (
@@ -203,23 +213,18 @@ module mosaic_core_tb (
 
     // ---------------------------------------------------------------- evidence
     output logic [31:0] o_commit_o,
-    output logic [31:0] o_unsupported_o,
     output logic [31:0] o_illegal_o,
     output logic [31:0] o_redirect_o,
     output logic [31:0] o_recovering_o,
-    output logic [31:0] o_stop_o,
-    output logic        o_stopped_o,
     output logic [31:0] o_cycle_o,
-    output logic [31:0] o_c0_count_o,
-    output logic [31:0] o_c1_count_o,
-    output logic        o_c0_grant_valid_o,
-    output logic        o_c1_grant_valid_o,
-    output logic [TB_UOP_ID_W-1:0] o_c0_grant_uop_o,
-    output logic [TB_UOP_ID_W-1:0] o_c1_grant_uop_o,
-    output logic [31:0] o_c0_alu_o,
-    output logic [31:0] o_c1_alu_o,
-    output logic [31:0] o_c0_br_o,
-    output logic [31:0] o_c1_br_o,
+    // One entry per elaborated cluster (0..MOSAIC_CLUSTERS-1): the per-cluster
+    // IQ occupancy, grant and execution counters the core exports. The C++
+    // fixtures index these arrays with the geometry's cluster count.
+    output logic [31:0] o_c_count_o [0:TB_CLUSTERS-1],
+    output logic        o_c_grant_valid_o [0:TB_CLUSTERS-1],
+    output logic [TB_UOP_ID_W-1:0] o_c_grant_uop_o [0:TB_CLUSTERS-1],
+    output logic [31:0] o_c_alu_o [0:TB_CLUSTERS-1],
+    output logic [31:0] o_c_br_o [0:TB_CLUSTERS-1],
     output logic [31:0] o_muldiv_o,
     output logic        o_wb_pub_valid_o,
     output logic [TB_IDX_W-1:0]  o_wb_pub_index_o,
@@ -247,27 +252,24 @@ module mosaic_core_tb (
     output logic [TB_XLEN-1:0] o_fetch_pc_o,
     output logic [31:0] o_squash_acc_o,
     output logic [31:0] o_ckpt_o,
-    output logic [63:0] o_dbg_redir_o,
+    output logic [TB_REDIR_DBG_W-1:0] o_dbg_redir_o,
     output logic [127:0] o_dbg_fetch_o,
 
     // ------------------------------- standalone redirect arbiter (directed test)
-    input  logic        arb_req_valid0_i,
-    input  logic        arb_req_valid1_i,
-    input  logic [TB_XLEN-1:0] arb_req_pc0_i,
-    input  logic [TB_XLEN-1:0] arb_req_pc1_i,
-    input  logic [TB_IDX_W-1:0]  arb_req_idx0_i,
-    input  logic [TB_IDX_W-1:0]  arb_req_idx1_i,
-    input  logic [TB_RGEN_W-1:0] arb_req_gen0_i,
-    input  logic [TB_RGEN_W-1:0] arb_req_gen1_i,
-    input  logic        arb_req_taken0_i,
-    input  logic        arb_req_taken1_i,
+    // One request slot per elaborated cluster, matching the arbiter's
+    // RDA_N = MOSAIC_CLUSTERS port set; the driver indexes the same cluster
+    // identity the core's queues own.
+    input  logic        arb_req_valid_i [0:TB_CLUSTERS-1],
+    input  logic [TB_XLEN-1:0] arb_req_pc_i [0:TB_CLUSTERS-1],
+    input  logic [TB_IDX_W-1:0]  arb_req_idx_i [0:TB_CLUSTERS-1],
+    input  logic [TB_RGEN_W-1:0] arb_req_gen_i [0:TB_CLUSTERS-1],
+    input  logic        arb_req_taken_i [0:TB_CLUSTERS-1],
+    output logic        arb_ack_o [0:TB_CLUSTERS-1],
     input  logic        arb_head_valid_i,
     input  logic [TB_IDX_W-1:0]  arb_head_index_i,
     input  logic [TB_RGEN_W-1:0] arb_head_gen_i,
     input  logic [TB_OCC_W-1:0]  arb_head_occupied_i,
     input  logic        arb_head_retire_i,
-    output logic        arb_ack0_o,
-    output logic        arb_ack1_o,
     output logic        arb_redirect_valid_o,
     output logic [TB_XLEN-1:0] arb_redirect_pc_o,
     output logic        arb_act_valid_o,
@@ -339,6 +341,7 @@ module mosaic_core_tb (
     output logic [31:0] o_mem_sc_fail_ctr_o,
     output logic [31:0] o_mem_res_ext_inval_ctr_o,
     output logic [1:0]  o_mem_dmem_kind_o,
+    output logic [2:0]  o_mem_req_owner_o,
 
     // ---------------------------------------- the locality path evidence (I-060)
     output logic [31:0] o_loc_llb_hit_o,
@@ -549,14 +552,14 @@ module mosaic_core_tb (
     output logic [31:0] o_pmu_icache_miss_ctr_o,
 
     // ---------------------------------------------------------- fabric (I-029)
-    output logic [4*32-1:0] o_fab_unit_issues_o,
+    output logic [(TB_CLUSTERS+2)*32-1:0] o_fab_unit_issues_o,
     output logic [6*32-1:0] o_fab_reason_ctr_o,
     output logic [31:0]     o_fab_grant_ctr_o,
     output logic [31:0]     o_fab_stall_ctr_o,
     output logic [31:0]     o_fab_reject_ctr_o,
     output logic [31:0]     o_fab_units_o,
     output logic [31:0]     o_fab_classes_o,
-    output logic [1:0]      o_fab_alloc_bank_o,
+    output logic [TB_BANK_W-1:0] o_fab_alloc_bank_o,
     output logic [31:0]     o_fab_bp_captured_o,
     output logic [31:0]     o_fab_bp_hit_o,
     output logic [31:0]     o_fab_bp_unauth_o,
@@ -944,23 +947,15 @@ module mosaic_core_tb (
       .ev_trap_cause   (ev_trap_cause_o),
       .ev_trap_tval    (ev_trap_tval_o),
       .o_commit_ctr    (o_commit_o),
-      .o_unsupported_ctr(o_unsupported_o),
       .o_illegal_ctr   (o_illegal_o),
       .o_redirect_ctr  (o_redirect_o),
       .o_recovering_ctr(o_recovering_o),
-      .o_stop_ctr      (o_stop_o),
-      .o_stopped       (o_stopped_o),
       .o_cycle_ctr     (o_cycle_o),
-      .o_c0_count      (o_c0_count_o),
-      .o_c1_count      (o_c1_count_o),
-      .o_c0_grant_valid(o_c0_grant_valid_o),
-      .o_c1_grant_valid(o_c1_grant_valid_o),
-      .o_c0_grant_uop  (o_c0_grant_uop_o),
-      .o_c1_grant_uop  (o_c1_grant_uop_o),
-      .o_c0_alu_ctr    (o_c0_alu_o),
-      .o_c1_alu_ctr    (o_c1_alu_o),
-      .o_c0_branch_ctr (o_c0_br_o),
-      .o_c1_branch_ctr (o_c1_br_o),
+      .o_c_count      (o_c_count_o),
+      .o_c_grant_valid(o_c_grant_valid_o),
+      .o_c_grant_uop  (o_c_grant_uop_o),
+      .o_c_alu_ctr    (o_c_alu_o),
+      .o_c_branch_ctr (o_c_br_o),
       .o_muldiv_ctr    (o_muldiv_o),
       .o_wb_pub_valid  (o_wb_pub_valid_o),
       .o_wb_pub_index  (o_wb_pub_index_o),
@@ -1029,6 +1024,7 @@ module mosaic_core_tb (
       .o_mem_sc_fail_ctr(o_mem_sc_fail_ctr_o),
       .o_mem_res_ext_inval_ctr(o_mem_res_ext_inval_ctr_o),
       .o_mem_dmem_kind (o_mem_dmem_kind_o),
+      .o_mem_req_owner (o_mem_req_owner_o),
       .o_loc_llb_hit              (o_loc_llb_hit_o),
       .o_loc_llb_miss             (o_loc_llb_miss_o),
       .o_loc_llb_bypass           (o_loc_llb_bypass_o),
@@ -1101,15 +1097,32 @@ module mosaic_core_tb (
   );
 
   // ------------------------------------------- standalone redirect arbiter DUT
+  // The directed fixture's per-cluster request slots, packed into the vector
+  // the arbiter port declares (RDA_N = MOSAIC_CLUSTERS, so the packing is the
+  // same cluster identity the core's queues own).
+  logic [TB_CLUSTERS-1:0]                  arb_req_valid_p;
+  logic [TB_CLUSTERS-1:0][TB_XLEN-1:0]     arb_req_pc_p;
+  logic [TB_CLUSTERS-1:0][TB_IDX_W-1:0]    arb_req_idx_p;
+  logic [TB_CLUSTERS-1:0][TB_RGEN_W-1:0]   arb_req_gen_p;
+  logic [TB_CLUSTERS-1:0]                  arb_req_taken_p;
+  logic [TB_CLUSTERS-1:0]                  arb_ack_p;
+  for (genvar c = 0; c < TB_CLUSTERS; c++) begin : g_arb_fixture
+    assign arb_req_valid_p[c] = arb_req_valid_i[c];
+    assign arb_req_pc_p[c]    = arb_req_pc_i[c];
+    assign arb_req_idx_p[c]   = arb_req_idx_i[c];
+    assign arb_req_gen_p[c]   = arb_req_gen_i[c];
+    assign arb_req_taken_p[c] = arb_req_taken_i[c];
+    assign arb_ack_o[c]       = arb_ack_p[c];
+  end
   mosaic_redirect_arb u_arb (
       .clk            (clk),
       .rst            (rst),
-      .req_valid      ({arb_req_valid1_i, arb_req_valid0_i}),
-      .req_pc         ({arb_req_pc1_i, arb_req_pc0_i}),
-      .req_rob_index  ({arb_req_idx1_i, arb_req_idx0_i}),
-      .req_rob_gen    ({arb_req_gen1_i, arb_req_gen0_i}),
-      .req_taken      ({arb_req_taken1_i, arb_req_taken0_i}),
-      .req_ack        ({arb_ack1_o, arb_ack0_o}),
+      .req_valid      (arb_req_valid_p),
+      .req_pc         (arb_req_pc_p),
+      .req_rob_index  (arb_req_idx_p),
+      .req_rob_gen    (arb_req_gen_p),
+      .req_taken      (arb_req_taken_p),
+      .req_ack        (arb_ack_p),
       // The standalone instance is the *cluster* directed test: the system/trap
       // request is tied off, because the trap path is exercised through the core
       // where a real exception or interrupt drives it.
@@ -1199,6 +1212,7 @@ module mosaic_core_tb (
       .xl_satp_ppn_i   (ptw_xl_ppn_i),
       .xl_sum_i        (ptw_xl_sum_i),
       .xl_mxr_i        (ptw_xl_mxr_i),
+      .xl_pbmte_i      (1'b1),
       .xl_cancel_i     (ptw_xl_cancel_i),
       .xl_rsp_valid_o  (ptw_xl_rsp_valid_o),
       .xl_rsp_ready_i  (ptw_xl_rsp_ready_i),
@@ -1249,6 +1263,8 @@ module mosaic_core_tb (
       .xl_satp_asid_i  (tlb_xl_asid_i),
       .xl_sum_i        (tlb_xl_sum_i),
       .xl_mxr_i        (tlb_xl_mxr_i),
+      .xl_pbmte_i      (1'b1),
+      .xl_vs_pbmte_i   (1'b1),
       .xl_cancel_i     (tlb_xl_cancel_i),
       .xl_rsp_valid_o  (tlb_xl_rsp_valid_o),
       .xl_rsp_ready_i  (tlb_xl_rsp_ready_i),
@@ -1264,6 +1280,7 @@ module mosaic_core_tb (
       // which this case's driver never drives; the ports are named empty.
       .xl_guest_o      (),
       .xl_htval_o      (),
+      .xl_htinst_o     (),
       .sfence_valid_i  (tlb_sfence_valid_i),
       .sfence_va_i     (tlb_sfence_va_i),
       .sfence_has_va_i (tlb_sfence_has_va_i),
@@ -1370,6 +1387,8 @@ module mosaic_core_tb (
       .mem_req_ready_i (cb_mem_req_ready_i),
       .mem_req_o       (cb_mem_req),
       .mem_req_id_o    (),
+      .mem_req_pf_o    (),
+      .mem_req_tag_o   (),
       .mem_req_epoch_o (),
       .mem_req_cpu_o   (),
       .mem_rsp_valid_i (cb_mem_rsp_valid_i),

@@ -1,0 +1,14 @@
+{
+ "checks": [
+  {
+   "control": "MOSAIC_ALU_MUTANT_6",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_CORE_MUTANT_ZICOND_FUNCT3",
+   "defects": []
+  }
+ ],
+ "command": "python3 build/smoke_zicond_controls.py",
+ "script_sha256": "f492caa2a52a1e59c92e16db58439e951f7cbe197537a13f835760d586d8f8fa"
+}

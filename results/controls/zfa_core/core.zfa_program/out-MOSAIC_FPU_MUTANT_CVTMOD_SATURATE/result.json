@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "core.zfa_program",
+  "verdict": "FAIL",
+  "detail": "contract violated: fcvtmod.w.d x10, 2^31 (retire 128) carries the ISA's value: r10=0x000000007fffffff expected 0xffffffff80000000",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2040,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T06:36:02Z",
+  "first_mismatch": "fcvtmod.w.d x10, 2^31 (retire 128) carries the ISA's value: r10=0x000000007fffffff expected 0xffffffff80000000: expected the I-093 floating-point scalar group executes through the core, got the machine stalled or produced the wrong value",
+  "failed_checks": ["fcvtmod.w.d x10, 2^31 (retire 128) carries the ISA's value -- r10=0x000000007fffffff expected 0xffffffff80000000", "no contract violation"]
+}

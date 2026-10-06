@@ -92,6 +92,10 @@ module mosaic_cluster #(
     input  logic [CL_IGEN_W-1:0]        ins_src2_gen,
     input  logic                        ins_src2_ready,
     input  logic [CL_XLEN-1:0]          ins_src2_val,
+    input  logic [CL_TAG_W-1:0]         ins_src3_tag,
+    input  logic [CL_IGEN_W-1:0]        ins_src3_gen,
+    input  logic                        ins_src3_ready,
+    input  logic [CL_XLEN-1:0]          ins_src3_val,
     input  logic [CL_TAG_W-1:0]         ins_dst_tag,
     input  logic [CL_IGEN_W-1:0]        ins_dst_gen,
 
@@ -152,6 +156,7 @@ module mosaic_cluster #(
     output logic                        fp_req_is,
     output logic [CL_XLEN-1:0]          fp_req_a,
     output logic [CL_XLEN-1:0]          fp_req_b,
+    output logic [CL_XLEN-1:0]          fp_req_c,
     output logic [CL_IDX_W-1:0]         fp_req_rob_index,
     output logic [CL_RGEN_W-1:0]        fp_req_rob_gen,
     output logic [CL_UOP_W-1:0]         fp_req_uop_index,
@@ -201,6 +206,7 @@ module mosaic_cluster #(
   logic [CL_XLEN-1:0] iq_grant_imm [CL_ALU_PER_CLUSTER];
   logic [CL_XLEN-1:0] iq_grant_a [CL_ALU_PER_CLUSTER];
   logic [CL_XLEN-1:0] iq_grant_b [CL_ALU_PER_CLUSTER];
+  logic [CL_XLEN-1:0] iq_grant_c [CL_ALU_PER_CLUSTER];
   logic [CL_TAG_W-1:0] iq_grant_dst_tag [CL_ALU_PER_CLUSTER];
   logic [CL_IGEN_W-1:0] iq_grant_dst_gen [CL_ALU_PER_CLUSTER];
   logic                    iq_kill_valid;
@@ -439,6 +445,7 @@ module mosaic_cluster #(
   assign fp_req_a         = iq_grant_meta[0].fp_op == mosaic_pkg::FP_FLI
                             ? iq_grant_imm[0] : iq_grant_a[0];
   assign fp_req_b         = iq_grant_b[0];
+  assign fp_req_c         = iq_grant_c[0];
   assign fp_req_rob_index = iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W];
   assign fp_req_rob_gen   = iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W];
   assign fp_req_uop_index = iq_grant_uop[0][CL_UOP_W-1:0];
@@ -726,6 +733,7 @@ module mosaic_cluster #(
   // mosaic_iq declares its geometry as `localparam` entries in its parameter
   // port list, so it cannot be overridden and is not: the generated package is
   // the only source of the geometry on both sides.
+/* verilator lint_off PINCONNECTEMPTY */
   mosaic_iq u_iq (
       .clk             (clk),
       .rst             (rst),
@@ -743,6 +751,10 @@ module mosaic_cluster #(
       .ins_src2_gen    (ins_src2_gen),
       .ins_src2_ready  (ins_src2_ready),
       .ins_src2_val    (ins_src2_val),
+      .ins_src3_tag    (ins_src3_tag),
+      .ins_src3_gen    (ins_src3_gen),
+      .ins_src3_ready  (ins_src3_ready),
+      .ins_src3_val    (ins_src3_val),
       .ins_dst_tag     (ins_dst_tag),
       .ins_dst_gen     (ins_dst_gen),
 
@@ -767,6 +779,7 @@ module mosaic_cluster #(
       .grant_imm       (iq_grant_imm),
       .grant_a         (iq_grant_a),
       .grant_b         (iq_grant_b),
+      .grant_c         (iq_grant_c),
       .grant_dst_tag   (iq_grant_dst_tag),
       .grant_dst_gen   (iq_grant_dst_gen),
       .grant_index     (iq_unused_grant_index),
@@ -804,6 +817,10 @@ module mosaic_cluster #(
       .obs_src2_ready  (iq_unused_obs_s2r),
       .obs_src1_val    (iq_unused_obs_s1v),
       .obs_src2_val    (iq_unused_obs_s2v),
+      .obs_src3_tag    (),
+      .obs_src3_gen    (),
+      .obs_src3_ready  (),
+      .obs_src3_val    (),
 
       .o_ins_total     (o_ins_total),
       .o_grant_total   (o_grant_total),
@@ -815,6 +832,7 @@ module mosaic_cluster #(
       .o_wu_miss       (iq_wu_miss),
       .o_wu2_matched   (o_wu2_matched)
   );
+/* verilator lint_on PINCONNECTEMPTY */
 
   assign o_count       = 32'(iq_count);
   assign o_grant_valid = iq_grant_valid[0];

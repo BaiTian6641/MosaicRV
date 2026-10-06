@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "hypervisor.core_interrupt_boundary",
+  "verdict": "FAIL",
+  "detail": "contract violated: vs-soft-enable: HV_IRQ_PENDING_WINDOW: vsip showed the injected VSSIP: res0=0x0000000000000000 expected 0x0000000000000002",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 2842,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T03:42:11Z",
+  "first_mismatch": "vs-soft-enable: HV_IRQ_PENDING_WINDOW: vsip showed the injected VSSIP: res0=0x0000000000000000 expected 0x0000000000000002: expected the contract holds, got contract violated",
+  "failed_checks": ["vs-soft-enable: HV_IRQ_PENDING_WINDOW: vsip showed the injected VSSIP -- res0=0x0000000000000000 expected 0x0000000000000002", "no contract violation"]
+}

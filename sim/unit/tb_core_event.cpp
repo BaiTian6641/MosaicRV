@@ -685,11 +685,6 @@ class Harness {
     if (!ok) Fail(phase_ + " at cycle " + Dec(cycles_), what + ": " + detail);
   }
 
-  bool Complete() const {
-    if (ref_ == nullptr) return dut_->o_stopped_o != 0;
-    return ref_retires_consumed_ >= ref_retires_.size() &&
-           ref_traps_consumed_ >= ref_->trap_causes.size();
-  }
   bool Finished() const { return mem_->finished(); }
   uint64_t exit_code() const { return mem_->exit_code(); }
   bool Passed() const { return mem_->passed(); }
@@ -737,8 +732,9 @@ class Harness {
       dut_->dmem_rsp_fault_i = 0;
     }
     // The standalone redirect arbiter is not driven by this case.
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->eval();
@@ -786,7 +782,7 @@ class Harness {
            " head_valid=" + Dec(dut_->o_dbg_head_valid_o) +
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
-           " retired=" + Dec(dut_->o_commit_o) + " stopped=" + Dec(dut_->o_stopped_o) +
+           " retired=" + Dec(dut_->o_commit_o) +
            " events=" + Dec(records_.size()) + " traps=" + Dec(trap_events_) +
            " mcause=" + U64(dut_->o_csr_mcause_o) + " mepc=" + U64(dut_->o_csr_mepc_o);
   }
@@ -1175,7 +1171,7 @@ static uint64_t RunCase(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   dut->rst = 1;
   dut->eval();
   harness.Reset(kResetCycles);
-  while (!harness.Finished() && !dut->o_stopped_o && harness.cycles() < kRunCycles) {
+  while (!harness.Finished() && harness.cycles() < kRunCycles) {
     harness.Cycle(false);
   }
   // The machine may retire a few more instructions between the exit store and
@@ -1185,15 +1181,13 @@ static uint64_t RunCase(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   for (int i = 0; i < 8; i++) harness.Cycle(false);
 
   // ---------------------------------------------------------- the exit
-  // The stop is checked first: a machine that refused a macro has not reached
-  // the exit protocol either, and "it stopped on this instruction" is the more
-  // specific diagnosis of the two.
-  harness.Check("the machine never stopped on a refused macro",
-                dut->o_unsupported_o == 0 && dut->o_illegal_o == 0 &&
-                    dut->o_stopped_o == 0,
-                "unsupported=" + Dec(dut->o_unsupported_o) + " illegal=" +
-                    Dec(dut->o_illegal_o) + " stopped=" + Dec(dut->o_stopped_o) +
-                    " (" + harness.State() + ")");
+  // The run ended one of two ways, and the more specific diagnosis is named
+  // first: a machine that took the wrong trap (or none) has not reached the
+  // exit protocol either, and the trap port is the authority for what happened.
+  harness.Check("the run's only trap is the ecall's, and no illegal allocation happened",
+                dut->o_illegal_o == 0 && harness.trap_events() == 1,
+                "illegal=" + Dec(dut->o_illegal_o) + " trap events=" +
+                    Dec(harness.trap_events()) + " (" + harness.State() + ")");
   harness.Check("the program wrote TOHOST with the pass code",
                 harness.Finished() && harness.Passed() &&
                     harness.exit_code() == 1,

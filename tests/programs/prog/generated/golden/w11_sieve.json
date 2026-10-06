@@ -1,0 +1,81 @@
+{
+  "guards": [
+    {
+      "bytes": 64,
+      "fill": "0xa5",
+      "symbol": "mosaic_guard_lo"
+    },
+    {
+      "bytes": 64,
+      "fill": "0x5a",
+      "symbol": "mosaic_guard_hi"
+    }
+  ],
+  "instances": [
+    {
+      "a": "0x0000000000000008",
+      "b": "0x0dda0dda0dda0dda",
+      "c": "0x0000000000000000",
+      "derivation": [
+        "sieve of Eratosthenes over N=200 (192 + (a&63)); work = crossing-out stores",
+        "res = prime count, xor of primes, largest prime, work, input tag u64(n*b)^xor(primes)^u64(c*gold)",
+        "46 primes <= 200; largest 199"
+      ],
+      "input": 0,
+      "kind": "normal",
+      "result_hex": "2e000000000000008700000000000000c7000000000000009900000000000000d7d25ad25ad25ad2000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x212317bce5b0a0ff",
+        "0x994e4f197ffe349b",
+        "0x000000000000006e",
+        "0x0000000000000099"
+      ],
+      "work": 153
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000000",
+      "derivation": [
+        "sieve of Eratosthenes over N=192 (192 + (a&63)); work = crossing-out stores",
+        "res = prime count, xor of primes, largest prime, work, input tag u64(n*b)^xor(primes)^u64(c*gold)",
+        "43 primes <= 192; largest 191"
+      ],
+      "input": 1,
+      "kind": "boundary",
+      "result_hex": "2b000000000000004400000000000000bf0000000000000094000000000000004400000000000000000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x77fbfb830c12d365",
+        "0x75397d86ad177747",
+        "0x00000000000000d0",
+        "0x0000000000000094"
+      ],
+      "work": 148
+    },
+    {
+      "a": "0xfffffffffffffffb",
+      "b": "0xffffffffffffffff",
+      "c": "0xffffffffffffffff",
+      "derivation": [
+        "sieve of Eratosthenes over N=251 (192 + (a&63)); work = crossing-out stores",
+        "res = prime count, xor of primes, largest prime, work, input tag u64(n*b)^xor(primes)^u64(c*gold)",
+        "54 primes <= 251; largest 251"
+      ],
+      "input": 2,
+      "kind": "adversarial",
+      "result_hex": "36000000000000008100000000000000fb00000000000000c4000000000000006f7c4a7fb979379e000000000000000000000000000000000000000000000000",
+      "sig": [
+        "0x80377a6ee201bb9e",
+        "0xe5229b9f6e47bd40",
+        "0x000000000000004c",
+        "0x00000000000000c4"
+      ],
+      "work": 196
+    }
+  ],
+  "program": "w11_sieve",
+  "res_size": 64,
+  "res_symbol": "mosaic_res",
+  "source_of_truth": "tools/mosaic/prog_oracle.py",
+  "status_symbol": "mosaic_prog_status"
+}

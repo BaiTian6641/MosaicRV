@@ -173,3 +173,23 @@ single-hart `HART_ID` is 0, so the change is inert outside the two-hart machine.
   is checked to be false on both harts; other halt causes are not driven.
 * **Randomised/seeded stress.** Every cell is directed; `--seed` is accepted and
   unused (a random program would be a weaker test than the directed cells above).
+
+## Current third-failure stop — acceptance revoked
+
+The post-cutover parent case reached three clean own-case failures:
+
+1. Missing executable Sv39 identity mappings prevented the S-mode body. The
+   IRQ handler also incorrectly skipped the unexecuted interrupted PC.
+2. Packet geometry was sampled after collection. A guessed7-bit sequence width
+   decoded the actual8-bit ordered packet stream incorrectly; ownership checks
+   were vacuous while their widths remained zero.
+3. With actual geometry sampled before collection, the architectural contexts
+   and solo/concurrent streams reach completion, but the packet-hart check
+   reports **12 violations**. No other check reported failure.
+
+V-064 is removed from delivery. Sources/repairs/reruns are frozen until explicit
+user authorization; no fourth attempt is permitted. Reproduction:
+`results/replays/multihart_context_stop/third.json` preserves the exact command,
+binary/source identity and result. Historical sections above are not current
+fetch/STOP or acceptance claims. The root cause of the remaining12 violations
+must be adjudicated without dropping the ownership gate.

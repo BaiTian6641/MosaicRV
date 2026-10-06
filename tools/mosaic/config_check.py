@@ -117,6 +117,70 @@ CSR_ROLES = frozenset((
                            # controlled at each level for the levels below it
 ))
 
+# ---------------------------------------------------------------------------
+# Optional lockstep / safety declaration (I-087).
+#
+# The declaration lives in config/safety/lockstep.json and is a required input
+# of every profile check, exactly like the capability ladder. A profile states
+# `none / dcls-lockstep / tmr-lockstep` there; nothing in this tree implements
+# replicas, a comparator or shared-domain protection (I-088..I-091 have not
+# delivered), so the gate below fails any non-`none` declaration instead of
+# letting a build silently emit an ordinary core for a requested lockstep.
+# ---------------------------------------------------------------------------
+
+SAFETY_MANIFEST_REL = os.path.join("safety", "lockstep.json")
+
+# The comparison-point vocabulary. `config/schema/lockstep.schema.json` pins
+# the same names; a point that is not in both places is a configuration error.
+# Stored-state points (gpr-prf/fpr/vrf) classify the stored VALUES and their
+# generation state, not merely the decisions that produce them.
+CANONICAL_OBSERVATION_POINTS = (
+    "pc-control-flow",
+    "fetch-decode-metadata",
+    "rename-ownership",
+    "gpr-prf-stored-state",
+    "rob-commit-decision",
+    "csr-trap-interrupt-decision",
+    "counter-time-state",
+    "fu-result-flags",
+    "fpr-stored-state",
+    "lsq-address-data",
+    "vector-descriptor-element-result",
+    "vrf-stored-state",
+    "memory-request",
+    "commit-exception",
+    "architectural-output",
+)
+
+# Points the ALWAYS-instantiated core structure demands, whatever the safety
+# mode and whatever the advertised ISA: every profile's geometry declares the
+# frontend/rename/ROB/int-PRF/LSU fabric and every profile's CSR tables carry
+# the Zicntr counter rows. A none-mode declaration may therefore not omit
+# RAT/ROB/GPR-PRF/FP/counter classes just because the future safety mode is
+# disabled. Stored FP state and the vector pair are demanded by the same
+# derivation the generator uses for its localparams: fabric.fp_units and
+# fabric.vec_units default to 1 when the geometry omits them (one unit
+# instantiated at every current profile), and the vector pair is additionally
+# demanded when the CSR tables declare vector state (role "vector-state",
+# today p2/p3) or the profile claims V.
+LOCKSTEP_REQUIRED_POINTS = (
+    "pc-control-flow",
+    "fetch-decode-metadata",
+    "rename-ownership",
+    "gpr-prf-stored-state",
+    "rob-commit-decision",
+    "csr-trap-interrupt-decision",
+    "counter-time-state",
+    "fu-result-flags",
+    "lsq-address-data",
+    "memory-request",
+    "commit-exception",
+    "architectural-output",
+)
+
+LOCKSTEP_FP_STORED_POINT = "fpr-stored-state"
+LOCKSTEP_VECTOR_POINTS = ("vector-descriptor-element-result", "vrf-stored-state")
+
 
 class Problem(object):
     __slots__ = ("where", "message")
@@ -145,6 +209,7 @@ class Bundle(object):
         self.csr_tables: List[Dict[str, Any]] = []
         self.csr_rules: Optional[Dict[str, Any]] = None
         self.status: Optional[Dict[str, Any]] = None
+        self.safety: Optional[Dict[str, Any]] = None
         self.input_hashes: Dict[str, str] = {}
 
     def fail(self, where: str, message: str) -> None:
@@ -234,6 +299,28 @@ def load(name: str, config_root: Optional[str] = None) -> Bundle:
     if os.path.exists(status_path):
         bundle.status = _load_json(status_path, bundle, "implementation status")
 
+    # The optional lockstep / safety declaration (I-087). It is not optional in
+    # the file system: every profile must carry an explicit none/DCLS/TMR
+    # statement, because the absence of a declaration is how a lockstep request
+    # would silently degrade into an ordinary core build.
+    safety_path = os.path.join(root, SAFETY_MANIFEST_REL)
+    if os.path.exists(safety_path):
+        bundle.safety = _load_json(safety_path, bundle, "lockstep declaration")
+        if bundle.safety is not None:
+            before = len(bundle.problems)
+            _validate(bundle, bundle.safety, "lockstep.schema.json", "lockstep declaration")
+            if len(bundle.problems) > before:
+                # Shape is invalid; the recorded schema errors are the
+                # diagnosis. Drop the document so the semantic layer cannot
+                # crash on fields the schema has already condemned.
+                bundle.safety = None
+    else:
+        bundle.fail(
+            "lockstep declaration",
+            "missing %s; every profile must carry an explicit lockstep/safety "
+            "declaration (I-087)" % SAFETY_MANIFEST_REL,
+        )
+
     # The CSR legality-relationship rule ledger (V-017). It is additive to the
     # implementation table: the table says which bits are writable, the ledger
     # says which *relationship* each bit obeys, which clause licenses it, and the
@@ -254,6 +341,7 @@ def load(name: str, config_root: Optional[str] = None) -> Bundle:
     _check_csr(bundle, name)
     _check_csr_rules(bundle, name)
     _check_cross_references(bundle)
+    _check_safety(bundle)
     return bundle
 
 
@@ -1181,29 +1269,19 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             "lsu.units=%d is outside the physical pipe range 1..2" % lsu["units"],
         )
 
-    if fabric["clusters"] < 1:
+    if fabric["clusters"] < 1 or fabric["clusters"] > 4:
         bundle.fail(
             "geometry",
-            "fabric.clusters=%d is zero; there is no issue fabric to schedule onto"
+            "fabric.clusters=%d is outside the implemented topology range 1..4; "
+            "mosaic_core.sv generates one mosaic_cluster instance per count in that "
+            "range and every cluster owns its own insert, grant, wakeup, result and "
+            "redirect port set, so a count outside it has no owner anywhere"
             % fabric["clusters"],
         )
-    # The cluster count is a configuration key, but the core instantiates exactly
-    # two clusters as fixed instances (u_c0 and u_c1), and MOSAIC_CLUSTERS reaches
-    # the RTL only as the redirect arbiter's per-cluster port set and
-    # mosaic_lease_alloc's port/result-bookkeeping sizes. A different count would
-    # size those for a fabric the core does not build: one cluster leaves the
-    # arbiter a port no cluster drives, and more than two leaves clusters with no
-    # instance. So 2 is the only count either gate accepts, and it is named here
-    # as well as by the schema enum.
-    if fabric["clusters"] != 2:
-        bundle.fail(
-            "geometry",
-            "fabric.clusters=%d but mosaic_core.sv instantiates exactly 2 clusters "
-            "(u_c0 and u_c1); MOSAIC_CLUSTERS sizes the redirect arbiter's per-cluster "
-            "ports and the lease allocator's bookkeeping, not the cluster hardware, so "
-            "a fabric sized for %d clusters would be scheduled onto the 2 the core "
-            "builds" % (fabric["clusters"], fabric["clusters"]),
-        )
+    # Any count in 1..4 is legal with any dispatch width: dispatch inserts at
+    # most one macro per cluster per cycle and holds the rest in program order,
+    # so a one-cluster fabric with a wide allocation prefix is slower, not
+    # wrong. The queue-vs-dispatch rule above already bounds the burst.
     if fabric["alu_per_cluster"] < 1 and fabric["mul_div_units"] < 1:
         bundle.fail(
             "geometry",
@@ -1447,6 +1525,295 @@ def _check_cross_references(bundle: Bundle) -> None:
             "reset.boot_rom_bytes=%d matches no rom region size (%s)"
             % (boot_bytes, ", ".join(str(r["size"]) for r in roms)),
         )
+
+
+# ---------------------------------------------------------------------------
+# lockstep / safety declaration semantics (I-087)
+# ---------------------------------------------------------------------------
+
+
+def _lockstep_backing_gaps(bundle: Bundle, safety: Dict[str, Any], mode: str) -> Tuple[List[str], List[str]]:
+    """Tasks of `mode` that have not delivered, plus its open requirements.
+
+    Same gate as `advertised_capabilities`: a mode may be configured only once
+    every implementation task, every verification task and the acceptance gate
+    named for it appear in config/status/implementation_status.json, and no
+    open requirement may remain.
+    """
+    backing = safety["mode_definitions"][mode]["backing"]
+    delivered = set(bundle.status.get("delivered_tasks", [])) if bundle.status else set()
+    required = list(backing.get("impl_tasks", [])) + list(backing.get("verify_tasks", []))
+    gate = backing.get("acceptance_gate")
+    if gate:
+        required.append(gate)
+    missing = [task for task in required if task not in delivered]
+    open_requirements = list(backing.get("open_requirements", []))
+    return missing, open_requirements
+
+
+def _lockstep_required_points(bundle: Bundle) -> List[str]:
+    """Observation points the profile's ACTUAL state demands, not its claims.
+
+    The base set covers the always-instantiated core structure (RAT/ROB/GPR
+    PRF/LSU/counter rows exist at every profile - see the
+    LOCKSTEP_REQUIRED_POINTS comment). Stored FP state follows the generator's
+    own derivation: `fabric.fp_units` defaults to 1 when the geometry omits
+    it, so the FP unit (and its register file with fflags/frm/fcsr) is
+    instantiated at every current profile, advertised or not. The vector pair
+    follows the same rule for `fabric.vec_units`, plus the CSR-table and
+    claimed-V signals: a declared CSR surface or a claimed extension is a
+    side-effect surface the comparison cannot skip
+    (docs/architecture-review.md §11.1).
+    """
+    required = list(LOCKSTEP_REQUIRED_POINTS)
+    roles = set()
+    for table in bundle.csr_tables:
+        for block in table.get("modes", []):
+            for csr in block.get("csrs", []):
+                roles.add(csr.get("role"))
+    fabric = (bundle.geometry or {}).get("fabric") or {}
+    if fabric.get("fp_units", 1) > 0 or "fp-state" in roles:
+        required.append(LOCKSTEP_FP_STORED_POINT)
+    if (fabric.get("vec_units", 1) > 0 or "vector-state" in roles
+            or "V" in bundle.profile["isa_target"]["extensions"]):
+        required.extend(LOCKSTEP_VECTOR_POINTS)
+    return required
+
+
+def _check_safety(bundle: Bundle) -> None:
+    """Semantic rules the lockstep schema cannot express.
+
+    Shape and enums are the schema's job; everything that ties the declaration
+    to the profile itself — delivery gating, the none/DCLS/TMR consistency
+    rules, fail-closed policy, delay and observation alignment — is checked
+    here, following the same pattern as `_check_capabilities`.
+    """
+    if not bundle.profile or bundle.safety is None:
+        return
+    safety = bundle.safety
+    where = "lockstep declaration"
+    profiles = safety.get("profiles") or {}
+
+    for name in PROFILE_ORDER:
+        if name not in profiles:
+            bundle.fail(
+                where,
+                "no declaration for profile %s; every profile p0..p3 must state its "
+                "lockstep mode explicitly" % name,
+            )
+    decl = profiles.get(bundle.name)
+    if decl is None:
+        return
+
+    mode = decl["mode"]
+    required_points = _lockstep_required_points(bundle)
+
+    # Delivery gating: a non-none mode is a *request* for redundancy hardware.
+    # Nothing in this tree implements replicas, a comparator, shared-domain
+    # protection or the acceptance gate, so a requested lockstep must fail the
+    # whole configuration check -- never degrade into an ordinary core build.
+    if mode != "none":
+        missing, open_requirements = _lockstep_backing_gaps(bundle, safety, mode)
+        if missing or open_requirements:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "requests %s but the safety implementation is not delivered: missing "
+                "tasks [%s]; open requirements: %s. No replica/comparator/shared-domain "
+                "implementation or acceptance exists (I-088..I-091, V-081..V-084), so the "
+                "config gate and the generator must fail closed instead of emitting an "
+                "ordinary core for a requested lockstep (docs/stage-9-lockstep-safety.md)"
+                % (mode, ", ".join(missing) or "none", "; ".join(open_requirements) or "none"),
+            )
+
+    none_policies = {
+        "debug": "normal-unrestricted",
+        "reset": "normal-single-replica",
+        "reconfiguration": "normal-fabric-leasing",
+        "fault_action": "none",
+    }
+    enabled_policies = {
+        "debug": "pair-teardown-debug-withdrawn",
+        "reset": "joint-replica-reset-delay-drain",
+        "reconfiguration": "quiescent-boundary-pair-atomic",
+        "fault_action": "fail_closed",
+    }
+    policies = decl["policies"]
+    if mode == "none":
+        if decl["replicated_state"]:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "mode none replicates nothing, but replicated_state names %d point(s)"
+                % len(decl["replicated_state"]),
+            )
+        if decl["observation_points"]:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "mode none has no comparator, but observation_points names %d point(s)"
+                % len(decl["observation_points"]),
+            )
+        if decl["shadow_delay_cycles"] is not None:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "mode none has no shadow, but shadow_delay_cycles is %r; only an enabled "
+                "mode may declare a delay" % (decl["shadow_delay_cycles"],),
+            )
+        if decl["protected_harts"] or decl["protected_resources"]:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "mode none protects nothing, but protected harts/resources are named; a "
+                "protection claim without an enabled mode is exactly the unsupported "
+                "safety build claim I-087 forbids",
+            )
+        if policies != none_policies:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "mode none must keep the ordinary policies %s, got %s"
+                % (none_policies, policies),
+            )
+    else:
+        if policies != enabled_policies:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "an enabled mode must declare the fail-closed policy set %s (debug "
+                "withdraws the lockstep capability, reset/reconfiguration stay pair-atomic "
+                "and mismatch blocks unpublished effects), got %s; a non-fail-closed DCLS "
+                "is not DCLS" % (enabled_policies, policies),
+            )
+        delay = decl["shadow_delay_cycles"]
+        if not isinstance(delay, int) or isinstance(delay, bool) or delay < 0:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "invalid shadow delay %r for enabled mode %s: an integer >= 0 is required "
+                "(0 = spatial, > 0 = delayed lockstep)" % (delay, mode),
+            )
+        points = decl["observation_points"]
+        if not points:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "enabled mode %s declares no observation points; a lockstep claim without "
+                "a comparison contract is empty" % mode,
+            )
+        missing_points = [p for p in required_points if p not in points]
+        if missing_points:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "observation alignment: enabled mode %s must compare the points the "
+                "profile's actual instantiated state demands, missing %s"
+                % (mode, missing_points),
+            )
+        replicable_points = [item["point"] for item in decl["replicable_on_enable"]]
+        replicated_points = [item["point"] for item in decl["replicated_state"]]
+        if set(replicated_points) - set(replicable_points):
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "replicated_state names point(s) %s outside the replicable_on_enable "
+                "classification" % sorted(set(replicated_points) - set(replicable_points)),
+            )
+        unreplicated = sorted(set(replicable_points) - set(replicated_points))
+        if unreplicated:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "replicable_on_enable classifies point(s) %s that replicated_state does not "
+                "replicate; a partial-replication lockstep claim is not allowed" % unreplicated,
+            )
+        replicated_surfaces = {
+            surface for item in decl["replicated_state"] for surface in item["surfaces"]
+        }
+        replicable_surfaces = {
+            surface for item in decl["replicable_on_enable"] for surface in item["surfaces"]
+        }
+        if replicable_surfaces != replicated_surfaces:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "replicated surfaces differ from the replicable classification: only-in-"
+                "replicable %s, only-in-replicated %s"
+                % (sorted(replicable_surfaces - replicated_surfaces),
+                   sorted(replicated_surfaces - replicable_surfaces)),
+            )
+        if not decl["protected_harts"]:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "enabled mode %s must state which logical harts it protects" % mode,
+            )
+        for hart in decl["protected_harts"]:
+            index = int(hart[len("hart"):])
+            if index >= bundle.profile["harts"]:
+                bundle.fail(
+                    "lockstep declaration profile %s" % bundle.name,
+                    "protects %s but the profile declares only %d hart(s); replicas are "
+                    "fault-containment members, not additional architectural harts"
+                    % (hart, bundle.profile["harts"]),
+                )
+        if not decl["protected_resources"]:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "enabled mode %s must state which resources (replica pair, comparator, "
+                "delay path) it protects" % mode,
+            )
+        residual_only = [
+            domain["name"] for domain in decl["shared_domains"] if domain["protection"] is None
+        ]
+        if residual_only:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "shared domain(s) %s carry no protection; enabling %s over an unprotected "
+                "shared domain is the AI-21 common-mode hole, so the declaration must name "
+                "a protection from shared_domain_protections first"
+                % (residual_only, mode),
+            )
+
+    # Cross-mode consistency rules.
+
+    # Classification completeness from ACTUAL instantiated state, in every
+    # mode: a none-mode declaration may not shrink the replicable
+    # classification below what the core really contains (RAT/ROB/GPR-PRF/FP/
+    # counter classes at every profile, vector state where the CSR tables
+    # declare it or V is claimed). Removing a real replicable state class is
+    # exactly how a future safety mode would silently start from a hole.
+    replicable_points = [item["point"] for item in decl["replicable_on_enable"]]
+    missing_classification = sorted(set(required_points) - set(replicable_points))
+    if missing_classification:
+        bundle.fail(
+            "lockstep declaration profile %s" % bundle.name,
+            "classification alignment: the instantiated core state requires observation "
+            "point(s) %s in replicable_on_enable; a none-mode declaration may not omit "
+            "real replicable state just because the safety mode is disabled"
+            % missing_classification,
+        )
+    for domain in decl["shared_domains"]:
+        if (domain["protection"] is None) == (domain["residual_risk"] is None):
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "shared domain %r must state exactly one of protection or residual_risk, "
+                "got protection=%r residual=%r"
+                % (domain["name"], domain["protection"], domain["residual_risk"]),
+            )
+    replicable_surfaces = {
+        surface for item in decl["replicable_on_enable"] for surface in item["surfaces"]
+    }
+    for item in decl["noncomparable_state"]:
+        if item["name"] in replicable_surfaces:
+            bundle.fail(
+                "lockstep declaration profile %s" % bundle.name,
+                "state %r is classified both replicable and noncomparable" % item["name"],
+            )
+    vocabulary = safety.get("observation_points") or {}
+    if sorted(vocabulary) != sorted(CANONICAL_OBSERVATION_POINTS):
+        bundle.fail(
+            where,
+            "observation_points vocabulary must define exactly the canonical points %s, "
+            "got %s" % (list(CANONICAL_OBSERVATION_POINTS), sorted(vocabulary)),
+        )
+
+
+def declared_safety_mode(bundle: Bundle) -> str:
+    """The declared lockstep mode of the bundle's profile.
+
+    Only meaningful for a bundle whose `load` reported no problems: a missing
+    declaration is itself a configuration failure, so callers after the `ok`
+    gate can rely on the field.
+    """
+    return bundle.safety["profiles"][bundle.name]["mode"]
 
 
 # ---------------------------------------------------------------------------

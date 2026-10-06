@@ -5,12 +5,12 @@
   "detail": "data: host=0x000000005a1b2c3d fetch_pa=yes; gpf: cause=0x000000000000000d htval=0x0000000000000000; store: cause=0x000000000000000f; implicit: htval=0x0000000000000000",
   "seed": 1,
   "max_cycles": 4000000,
-  "checks": 4,
+  "checks": 8,
   "failures": 3,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T16:43:49Z",
+  "timestamp": "2026-10-05T07:00:29Z",
   "first_mismatch": "v1.gpf.load: expected cause 21, tval 0x0000000000005000, htval 0x0000000010001400, got cause 0x000000000000000d, tval 0x0000000000005000, htval 0x0000000000000000 over 1 trap(s)",
   "failed_checks": ["a V=1 G-stage miss is a guest-page fault (21) whose htval is the faulting GPA, not the VA", "the guest-page-fault class follows the original access (store 23), and its htval is the same GPA", "an implicit VS-stage PTE read that the G stage cannot translate reports that PTE's GPA in htval (Shtvala)"]
 }

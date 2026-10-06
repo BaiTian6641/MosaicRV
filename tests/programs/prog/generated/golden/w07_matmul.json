@@ -1,0 +1,81 @@
+{
+  "guards": [
+    {
+      "bytes": 64,
+      "fill": "0xa5",
+      "symbol": "mosaic_guard_lo"
+    },
+    {
+      "bytes": 64,
+      "fill": "0x5a",
+      "symbol": "mosaic_guard_hi"
+    }
+  ],
+  "instances": [
+    {
+      "a": "0x0f1e2d3c4b5a6978",
+      "b": "0x96785a4c3b2d1f0e",
+      "c": "0x0000000000001000",
+      "derivation": [
+        "4x4 u64 matmul, wrap mod 2^64; A from a, B from b; shape c&3 (1: identity B, 2: A=all-ones B=all-2 wrap, 3: lower-triangular B)",
+        "work = multiply-accumulates with non-zero B factor",
+        "work=64 MACs"
+      ],
+      "input": 0,
+      "kind": "normal",
+      "result_hex": "b35954c4e432a7214992fec29452a921f17fce8c53a7691999209c9df7699cd05a96f57a1baec697ee6fe3517ca6d7c4f7bbbc4f461d544ef536da9405f2ea5fcfc4b097ce347e3dc66746ff6cde0d92e1d6883f3f8c794e6f9f50c07c7126e4fd26fba7741637ba45a9d2fb69c8565cae7cd925148e5bc8b6298cb62444dacc",
+      "sig": [
+        "0x82319dc95253015f",
+        "0xfcba215505021a91",
+        "0x8abbf68bc5eb4f46",
+        "0x0000000000000040"
+      ],
+      "work": 64
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001001",
+      "derivation": [
+        "4x4 u64 matmul, wrap mod 2^64; A from a, B from b; shape c&3 (1: identity B, 2: A=all-ones B=all-2 wrap, 3: lower-triangular B)",
+        "work = multiply-accumulates with non-zero B factor",
+        "work=16 MACs"
+      ],
+      "input": 1,
+      "kind": "boundary",
+      "result_hex": "60d6389c7568ed0b32754cd5fbfae6ed1f1641e7b3a01f7b185a8eff3224d6751a93155898fd8c74bf09d23be75a288afb462e4fdf1a6a45f7b017faf0a1b4153fcfa27e51854c3e0f8e849a595dacc2f3d0c89846fecd230a740b415232c502848993594247fca38c2b13dc4eb2a43befc787aa4da7e47eeb1f5482906acfb2",
+      "sig": [
+        "0x4462c2b436bcc084",
+        "0x99ded13e52205528",
+        "0xb25c7ac99cf393f0",
+        "0x0000000000000010"
+      ],
+      "work": 16
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000001002",
+      "derivation": [
+        "4x4 u64 matmul, wrap mod 2^64; A from a, B from b; shape c&3 (1: identity B, 2: A=all-ones B=all-2 wrap, 3: lower-triangular B)",
+        "work = multiply-accumulates with non-zero B factor",
+        "work=64 MACs"
+      ],
+      "input": 2,
+      "kind": "adversarial",
+      "result_hex": "f8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8fffffffffffffff8ffffffffffffff",
+      "sig": [
+        "0xfe16e10a5876ffa5",
+        "0x2af96d2eb99ec72f",
+        "0xffffffffffffff80",
+        "0x0000000000000040"
+      ],
+      "work": 64
+    }
+  ],
+  "program": "w07_matmul",
+  "res_size": 128,
+  "res_symbol": "mosaic_res",
+  "source_of_truth": "tools/mosaic/prog_oracle.py",
+  "status_symbol": "mosaic_prog_status"
+}

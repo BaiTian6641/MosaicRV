@@ -1,0 +1,60 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "020000000400000006000000080000000a000000",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x51 avl=vlmax -> vl=8 (vlmax=8)",
+    "vle32.v: 8 element(s) from seed+0",
+    "vle32.v: 8 element(s) from a+0",
+    "vsetvli: vtypei=0x51 avl=5 -> vl=5 (vlmax=8)",
+    "vadd.vv: vd[i] = A[i] + B, mod 2^32 -> [0x00000002, 0x00000004, 0x00000006, 0x00000008, 0x0000000a]",
+    "vsetvli: vtypei=0x51 avl=vlmax -> vl=8 (vlmax=8)",
+    "vse32.v: 8 active element(s) to res+0"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [
+    {
+      "comp": "00000000",
+      "count": 4,
+      "esize": 4,
+      "offset": 20,
+      "old": "00000000",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00000000",
+      "count": 4,
+      "esize": 4,
+      "offset": 24,
+      "old": "00000000",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00000000",
+      "count": 4,
+      "esize": 4,
+      "offset": 28,
+      "old": "00000000",
+      "why": "tail-agnostic(vta=1)"
+    }
+  ],
+  "program": "g63_state_e32_m2_avl_trim",
+  "sig": [
+    "0x996452f84139f0d7",
+    "0x897e9c586039a8ed",
+    "0xa005894772971f38",
+    "0xa3c95e6b8895ded7"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {
+    "vl": 5
+  },
+  "traps": [],
+  "vl": 8,
+  "vlmax": 8,
+  "vtype": 81
+}

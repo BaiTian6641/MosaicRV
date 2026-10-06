@@ -46,13 +46,37 @@
 //
 // ------------------------------------------------------------- structure
 //
-// Each case is one straight-line program plus a list of reserved
-// single-instruction phases. Every FP operation is followed by `csrr x7,
+// Each case is one straight-line program plus a list of reserved phases, each
+// its own run on a fresh reset and a fresh MemoryModel: the shared startup, a
+// defined preseed of the fault destination f1, the reserved encoding, then
+// ECALL filler. Every FP operation is followed by `csrr x7,
 // fflags` (the operation's precise flags, checked against a literal) and
 // `csrrw x0, fflags, x0` (clear for the next operation), so the flags of each
-// operation are observed separately rather than as a running OR. A reserved
-// phase resets the machine, places one reserved encoding at the reset vector,
-// and requires exactly one illegal decode and no retire.
+// operation are observed separately rather than as a running OR.
+//
+// ------------------------------------------------- architectural termination
+//
+// The program ends in `ecall`, which raises the standard ecall-from-M
+// exception (cause 11): the machine takes a precise trap to the handler the
+// prologue installed in `mtvec` (Direct mode), and the handler records
+// mcause/mepc/mtval into a RAM probe slot, writes the TOHOST pass code (the
+// frozen end-of-run signal) and parks in a `jal x0, 0` spin. The driver
+// therefore runs the machine until TOHOST is written, samples the trap stream
+// (`o_trap_valid_o` with cause/epc/tval/target), the m-mode CSRs, and the
+// probe slot. Nothing relies on an artificial STOP, on a WFI halt, or on any
+// quiescence/free-set observation.
+//
+// A reserved phase is its own run on a fresh reset and a fresh MemoryModel: it
+// installs the same handler, activates FS with a read-modify-write that
+// preserves MPP (so the reservation, not an FS=Off refusal, is what traps),
+// preseeds the fault destination f1 with the defined FLI 1.0 (so a wrong-path
+// write to it is a real change against a defined value), places one reserved
+// encoding in the program, and requires: one illegal-instruction trap (cause
+// 2) whose mepc is the reserved encoding's own PC and whose mtval is its
+// instruction bits, no register write on either trap event, and -- by the
+// handler's skip-by-length `mret` -- exact recovery: execution resumes at the
+// next instruction, the following ECALL filler raises ecall-from-M, and the
+// handler exits through TOHOST with both trap entries in the probe slot.
 // ============================================================================
 
 #include <verilated.h>
@@ -90,22 +114,87 @@ constexpr uint32_t kOpFp  = 0x53;  // 1010011
 constexpr uint32_t kLoadFp = 0x07; // 0000111
 constexpr uint32_t kStoreFp = 0x27;// 0100111
 constexpr uint32_t kEcall = 0x00000073u;
+constexpr uint32_t kMret  = 0x30200073u;
+constexpr uint32_t kPark  = 0x0000006Fu;  // jal x0, 0: the legal spin park
 
+// The handler protocol's addresses. The reset vector is pinned to 0x80000000
+// by GeometryChecks, so the handler (past the program text), the probe slot
+// the handler records into, and the frozen exit register are constants here.
+constexpr uint64_t kHandlerPc = 0x80000400ull;
+constexpr uint64_t kSlotBase  = 0x80000600ull;
+constexpr uint64_t kToHost    = 0x80001000ull;  // MOSAIC_TOHOST
+
+// mstatus's FS field (bits 14:13): 01 = Initial, the legal FP activation.
+constexpr uint32_t kCsrMstatus = 0x300;
+constexpr uint32_t kCsrMtvec   = 0x305;
+constexpr uint32_t kCsrMepc    = 0x341;
+constexpr uint32_t kCsrMcause  = 0x342;
+constexpr uint32_t kCsrMtval   = 0x343;
+// The privilege-spec exception causes this case drives.
+constexpr uint64_t kExcIllegal = 2;
+constexpr uint64_t kExcEcallM  = 11;
+
+// A signed 12-bit immediate field silently truncates on overflow, which once
+// made a CSR case drive its operand as zero without saying so (the
+// tb_core_fp.cpp convention this guard follows).
+[[noreturn]] void Imm12Fail(const char* what, int32_t imm) {
+  Fail("encoder", std::string(what) + ": immediate " + std::to_string(imm) +
+                      " does not fit the signed 12-bit field");
+}
 uint32_t EncAddi(uint32_t rd, uint32_t rs1, int32_t imm12) {
+  if (imm12 < -2048 || imm12 > 2047) Imm12Fail("addi", imm12);
   return kOpImm | (rd << 7) | (rs1 << 15) |
          ((static_cast<uint32_t>(imm12) & 0xFFFu) << 20);
 }
 uint32_t EncSlli(uint32_t rd, uint32_t rs1, uint32_t shamt) {
   return kOpImm | (rd << 7) | (1u << 12) | (rs1 << 15) | ((shamt & 0x3Fu) << 20);
 }
+uint32_t EncAndi(uint32_t rd, uint32_t rs1, int32_t imm12) {
+  if (imm12 < -2048 || imm12 > 2047) Imm12Fail("andi", imm12);
+  return kOpImm | (rd << 7) | (7u << 12) | (rs1 << 15) |
+         ((static_cast<uint32_t>(imm12) & 0xFFFu) << 20);
+}
 uint32_t EncLui(uint32_t rd, uint32_t imm20) {
   return 0x37u | (rd << 7) | ((imm20 & 0xFFFFFu) << 12);
+}
+uint32_t EncAuipc(uint32_t rd, uint32_t imm20) {
+  return 0x17u | (rd << 7) | ((imm20 & 0xFFFFFu) << 12);
 }
 uint32_t EncCsrr(uint32_t rd, uint32_t csr) {   // csrrs rd, csr, x0
   return 0x73u | (rd << 7) | (2u << 12) | (csr << 20);
 }
+uint32_t EncCsrrs(uint32_t rd, uint32_t csr, uint32_t rs1) {
+  return 0x73u | (rd << 7) | (2u << 12) | (rs1 << 15) | (csr << 20);
+}
+uint32_t EncCsrrw(uint32_t rd, uint32_t csr, uint32_t rs1) {
+  return 0x73u | (rd << 7) | (1u << 12) | (rs1 << 15) | (csr << 20);
+}
 uint32_t EncCsrrw0(uint32_t csr) {              // csrrw x0, csr, x0
-  return 0x73u | (0u << 7) | (1u << 12) | (csr << 20);
+  return EncCsrrw(0, csr, 0);
+}
+uint32_t EncStore(unsigned f3, uint32_t rs2, uint32_t rs1, int32_t off) {
+  if (off < -2048 || off > 2047) Imm12Fail("store", off);
+  const uint32_t u = static_cast<uint32_t>(off) & 0xFFFu;
+  return 0x23u | (f3 << 12) | (rs1 << 15) | (rs2 << 20) |
+         ((u >> 5) << 25) | ((u & 0x1Fu) << 7);
+}
+uint32_t EncSd(uint32_t rs2, uint32_t rs1, int32_t off) {
+  return EncStore(3, rs2, rs1, off);
+}
+uint32_t EncBr(unsigned f3, uint32_t rs1, uint32_t rs2, int32_t off) {
+  const uint32_t o = static_cast<uint32_t>(off) & 0x1FFFu;
+  return 0x63u | (f3 << 12) | (rs1 << 15) | (rs2 << 20) |
+         (((o >> 5) & 0x3Fu) << 25) | (((o >> 12) & 1u) << 31) |
+         (((o >> 1) & 0xFu) << 8);
+}
+uint32_t EncBne(uint32_t rs1, uint32_t rs2, int32_t off) {
+  return EncBr(1, rs1, rs2, off);
+}
+uint32_t EncJal(uint32_t rd, int32_t off) {
+  const uint32_t o = static_cast<uint32_t>(off) & 0x1FFFFFu;
+  return 0x6Fu | (rd << 7) | (((o >> 12) & 0xFFu) << 12) |
+         (((o >> 11) & 1u) << 20) | (((o >> 1) & 0x3FFu) << 21) |
+         (((o >> 20) & 1u) << 31);
 }
 
 // OP-FP: funct7 | rs2 | rs1 | funct3 | rd | 1010011.
@@ -114,10 +203,12 @@ uint32_t OpFp(uint32_t f7, uint32_t rs2, uint32_t f3, uint32_t rd, uint32_t rs1)
 }
 // LOAD-FP / STORE-FP.
 uint32_t EncLoadFp(uint32_t f3, uint32_t fd, uint32_t rs1, int32_t imm) {
+  if (imm < -2048 || imm > 2047) Imm12Fail("FP load", imm);
   return kLoadFp | (fd << 7) | (f3 << 12) | (rs1 << 15) |
          ((static_cast<uint32_t>(imm) & 0xFFFu) << 20);
 }
 uint32_t EncStoreFp(uint32_t f3, uint32_t fs2, uint32_t rs1, int32_t imm) {
+  if (imm < -2048 || imm > 2047) Imm12Fail("FP store", imm);
   const uint32_t u = static_cast<uint32_t>(imm) & 0xFFFu;
   return kStoreFp | (f3 << 12) | (rs1 << 15) | (fs2 << 20) |
          ((u >> 5) << 25) | ((u & 0x1Fu) << 7);
@@ -166,7 +257,61 @@ struct Insn {
   int rd;                 // the destination index when `writes`
   uint64_t value;         // the value the register must carry afterwards
   bool is_store = false;  // the retire event carries is_store
+  bool is_trap = false;   // the instruction raises a synchronous exception
+  uint64_t trap_cause = 0;
+  uint64_t trap_tval = 0;
 };
+
+// The shared trap handler, at kHandlerPc. M-mode, Direct-mode mtvec target.
+//   * records {mcause, mepc, mtval} as three dwords at the probe pointer x6
+//     and advances it by 24, so consecutive traps append distinct entries;
+//   * an illegal-instruction trap (cause 2) is RECOVERED: mepc is advanced by
+//     the faulting instruction's length (mtval's low two bits: 11 -> 4 bytes,
+//     otherwise 2) and `mret` resumes at the next instruction;
+//   * any other cause (the program's own `ecall`) exits: TOHOST <- 1, the
+//     frozen end-of-run signal, then a `jal x0, 0` spin parks the hart. No
+//     WFI, no STOP port: the exit protocol is exactly the TOHOST store.
+// Register use: x6 is reserved for the probe pointer; x26-x30 are handler
+// temporaries. The program's comparison results may use x25.
+// The exit materializes TOHOST PC-relative (auipc + addi), because LUI alone
+// sign-extends a bit-31 address into a fault.
+std::vector<uint32_t> HandlerWords() {
+  enum : uint32_t {
+    kRdMcause, kStMcause, kRdMepc, kStMepc, kRdMtval, kStMtval, kBumpProbe,
+    kLoadIllegal, kBrNotIllegal, kAndiLen, kLoadLen32, kBrCompressed, kSkip4,
+    kJmpWrEpc, kSkip2, kWrMepc, kReturnSlot, kExit,
+  };
+  std::vector<uint32_t> w(kExit);
+  w[kRdMcause]      = EncCsrr(26, kCsrMcause);        // x26 = mcause
+  w[kStMcause]      = EncSd(26, 6, 0);                // slot[0] = mcause
+  w[kRdMepc]        = EncCsrr(27, kCsrMepc);          // x27 = mepc
+  w[kStMepc]        = EncSd(27, 6, 8);                // slot[1] = mepc
+  w[kRdMtval]       = EncCsrr(28, kCsrMtval);         // x28 = mtval
+  w[kStMtval]       = EncSd(28, 6, 16);               // slot[2] = mtval
+  w[kBumpProbe]     = EncAddi(6, 6, 24);              // probe pointer += 24
+  w[kLoadIllegal]   = EncAddi(29, 0, 2);              // x29 = illegal
+  w[kBrNotIllegal]  = EncBne(26, 29, 4 * (kExit - kBrNotIllegal));
+  w[kAndiLen]       = EncAndi(29, 28, 3);             // x29 = mtval & 3
+  w[kLoadLen32]     = EncAddi(30, 0, 3);              // x30 = 3 (a 32-bit encoding)
+  w[kBrCompressed]  = EncBne(29, 30, 4 * (kSkip2 - kBrCompressed));
+  w[kSkip4]         = EncAddi(27, 27, 4);             // skip 4
+  w[kJmpWrEpc]      = EncJal(0, 4 * (kWrMepc - kJmpWrEpc));
+  w[kSkip2]         = EncAddi(27, 27, 2);             // skip 2
+  w[kWrMepc]        = EncCsrrw(0, kCsrMepc, 27);      // mepc <- next instruction
+  w[kReturnSlot]   = kMret;                          // resume
+  const int64_t delta =
+      static_cast<int64_t>(kToHost) -
+      static_cast<int64_t>(kHandlerPc + 4ull * kExit);
+  const uint32_t lo = static_cast<uint32_t>(delta) & 0xFFFu;
+  const uint32_t hi = (static_cast<uint32_t>(delta) + 0x800u) >> 12;
+  w.push_back(EncAuipc(29, hi & 0xFFFFFu));           // exit: x29 = TOHOST
+  w.push_back(EncAddi(29, 29,
+                      static_cast<int32_t>(lo) - ((lo & 0x800u) ? 0x1000 : 0)));
+  w.push_back(EncAddi(30, 0, 1));                     // the pass code
+  w.push_back(EncSd(30, 29, 0));                      // TOHOST <- 1
+  w.push_back(kPark);                                 // spin: the legal park
+  return w;
+}
 
 struct StoreCheck {
   const char* text;
@@ -219,7 +364,38 @@ struct Prog {
     I(EncSlli(9, 9, 31), "slli x9, x9, 31", 9, 0x80000000ull);
     I(EncAddi(9, 9, 0x700), "addi x9, x9, 0x700", 9, kDataBase);
   }
+  // The termination: the standard ecall-from-M exception, taken by the
+  // handler (cause 11, mtval 0).
+  void Ecall() {
+    insns.push_back(
+        Insn{kEcall, "ecall", false, 0, 0, false, true, kExcEcallM, 0});
+  }
 };
+
+// The architectural startup, shared verbatim by the main program and every
+// reserved phase (each phase runs it on a fresh reset): FS <- Initial by an
+// OR-in `csrrs` -- the field resets Off, so every FP instruction below needs
+// the legal activation first, and the read-modify-write preserves mstatus.MPP
+// where a raw `csrw` of a canned value would clobber it --, the Direct-mode
+// trap handler installed in mtvec from an explicitly encoded source register,
+// and the probe pointer the handler records through. All RAM pointers are
+// formed with the ADDI-1/SLLI-31 pattern, because RV64 LUI sign-extends a
+// bit-31 immediate.
+std::vector<Insn> StartupWords() {
+  Prog b;
+  b.I(EncAddi(31, 0, 1), "addi x31, x0, 1", 31, 1ull);
+  b.I(EncSlli(31, 31, 13), "slli x31, x31, 13", 31, 0x2000ull);
+  b.I(EncCsrrs(0, kCsrMstatus, 31),
+      "csrrs x0, mstatus, x31 (FS <- Initial, MPP preserved)", false, 0, 0);
+  b.I(EncAddi(31, 0, 1), "addi x31, x0, 1", 31, 1ull);
+  b.I(EncSlli(31, 31, 31), "slli x31, x31, 31", 31, 0x80000000ull);
+  b.I(EncAddi(31, 31, 0x400), "addi x31, x31, 0x400", 31, kHandlerPc);
+  b.I(EncCsrrw(0, kCsrMtvec, 31), "csrrw x0, mtvec, x31", false, 0, 0);
+  b.I(EncAddi(6, 0, 1), "addi x6, x0, 1", 6, 1ull);
+  b.I(EncSlli(6, 6, 31), "slli x6, x6, 31", 6, 0x80000000ull);
+  b.I(EncAddi(6, 6, 0x600), "addi x6, x6, 0x600", 6, kSlotBase);
+  return std::move(b.insns);
+}
 
 // ============================================================================
 // CASE=core.zfhmin_program
@@ -260,6 +436,7 @@ Case BuildZfhmin() {
   };
 
   Prog p;
+  p.insns = StartupWords();
   p.DataBase();
 
   // ---- flh: the 16-bit value is NaN-boxed with a 48-bit box ----
@@ -271,6 +448,11 @@ Case BuildZfhmin() {
   p.I(Flh(5, 9, 0x08), "flh f5, 8(x9)", 5, 0xFFFFFFFFFFFF8000ull);
   p.I(Flh(6, 9, 0x0A), "flh f6, 10(x9)", 6, 0xFFFFFFFFFFFF7BFFull);
   p.I(Flh(7, 9, 0x0C), "flh f7, 12(x9)", 7, 0xFFFFFFFFFFFF0001ull);
+  // f0 is a genuine FP destination: the retire event must carry a register
+  // write to index 0 with the boxed value, exactly as for f1..f31, so a
+  // mutant that folds f0 into the hardwired integer zero loses the write and
+  // the value in the event stream the driver checks.
+  p.I(Flh(0, 9, 0x0C), "flh f0, 12(x9)", 0, 0xFFFFFFFFFFFF0001ull);
 
   // ---- fsh: only the low 16 bits reach memory ----
   p.I(Fsh(1, 9, 0x70), "fsh f1, 0x70(x9)", 0, 0, false, true);
@@ -420,6 +602,8 @@ Case BuildZfhmin() {
   p.Flags(kFnv);
   p.FlagsClear();
 
+  p.Ecall();
+
   c.program = p.insns;
   c.stores = {
       {"fsh f1, 0x70(x9)", kDataBase + 0x70, 2, 0x3C00},
@@ -486,9 +670,13 @@ Case BuildZfa() {
   };
 
   Prog p;
+  p.insns = StartupWords();
   p.DataBase();
 
   // ---- fli.s / fli.d: the Table 37 constants (entry 1 differs by format) ----
+  // The clear makes the observation below independent of the CSR's reset
+  // value: fli itself never sets a flag.
+  p.FlagsClear();
   p.I(FliS(1, 0), "fli.s f1, -1.0", 1, 0xFFFFFFFFBF800000ull);
   p.I(FliS(2, 1), "fli.s f2, min normal", 2, 0xFFFFFFFF00800000ull);
   p.I(FliS(3, 9), "fli.s f3, 0.3125", 3, 0xFFFFFFFF3EA00000ull);
@@ -678,6 +866,8 @@ Case BuildZfa() {
   p.Flags(kFnv);
   p.FlagsClear();
 
+  p.Ecall();
+
   c.program = p.insns;
 
   c.reserved = {
@@ -703,29 +893,9 @@ Case BuildZfa() {
 // ============================================================================
 // Geometry, read out of the elaborated DUT
 // ============================================================================
-// Whether an instruction's architectural destination is an f-register. The
-// register-file's FP namespace allocates a physical register the first time an
-// f-register is written, so at quiescence the free pool holds one register per
-// integer architectural register plus one per *distinct* f-register the program
-// wrote -- which is why the free-set check below is not the integer-only
-// `prf_entries - 32` the Zcb case uses.
-bool WritesFp(const Insn& in) {
-  if (!in.writes) return false;
-  const uint32_t op = in.word & 0x7F;
-  if (op == kLoadFp) return true;
-  if (op != kOpFp) return false;                 // addi/slli/lui/csrr: integer
-  const uint32_t f7 = (in.word >> 25) & 0x7F;
-  const uint32_t rs2 = (in.word >> 20) & 0x1F;
-  if (f7 == 0x50 || f7 == 0x51) return false;    // feq/flt/fle/fleq/fltq
-  if (f7 == 0x70 || f7 == 0x71 || f7 == 0x72) return false;  // fmv.x.*, fclass
-  if (f7 == 0x60 || f7 == 0x61) return false;    // fcvt.*.x
-  if (f7 == 0x31 && rs2 == 8) return false;      // fcvtmod.w.d
-  return true;
-}
-
 struct Geometry {
   uint32_t xlen = 0, clusters = 0, retire_width = 0, rob_entries = 0;
-  uint32_t prf_entries = 0, prf_tag_w = 0, int_gen_w = 0;
+  uint32_t prf_tag_w = 0, int_gen_w = 0;
   uint32_t seq_w = 0;
   uint64_t reset_vector = 0;
 };
@@ -736,7 +906,6 @@ Geometry ReadGeometry(Vmosaic_core_tb* dut) {
   g.clusters = dut->o_geom_clusters_o;
   g.retire_width = dut->o_geom_retire_width_o;
   g.rob_entries = dut->o_geom_rob_entries_o;
-  g.prf_entries = dut->o_geom_prf_entries_o;
   g.prf_tag_w = dut->o_geom_prf_tag_w_o;
   g.int_gen_w = dut->o_geom_int_gen_w_o;
   g.seq_w = dut->o_geom_seq_w_o;
@@ -750,17 +919,6 @@ uint64_t PayloadLane(const Wide& wide, uint32_t lane) {
          (static_cast<uint64_t>(wide[lane * 2 + 1]) << 32);
 }
 
-
-template <typename Wide>
-uint64_t WideBits(const Wide& wide, unsigned lsb, unsigned width) {
-  uint64_t out = 0;
-  for (unsigned i = 0; i < width && i < 64; i++) {
-    const unsigned bit = lsb + i;
-    out |= static_cast<uint64_t>((wide[bit / 32] >> (bit % 32)) & 1u) << i;
-  }
-  return out;
-}
-
 // ============================================================================
 // Instruction memory
 // ============================================================================
@@ -770,6 +928,8 @@ class Imem {
     uint64_t addr = 0;
     uint32_t id = 0;
     uint32_t epoch = 0;
+    uint32_t word = 0;
+    bool fault = false;
   };
 
   Imem(mosaic::MemoryModel* mem, int latency) : mem_(mem), latency_(latency) {}
@@ -780,7 +940,8 @@ class Imem {
   }
   bool HasResponse() const { return !ready_.empty(); }
   const Request& Response() const { return ready_.front(); }
-  uint64_t ResponseWord() { return Word(ready_.front().addr); }
+  uint64_t ResponseWord() const { return ready_.front().word; }
+  bool ResponseFault() const { return ready_.front().fault; }
 
   void Accept(uint64_t addr, uint32_t id, uint32_t epoch) {
     Entry entry;
@@ -795,7 +956,9 @@ class Imem {
   void Advance() {
     for (size_t i = 0; i < inflight_.size();) {
       if (--inflight_[i].left == 0) {
-        ready_.push_back(inflight_[i].req);
+        Request& reply = inflight_[i].req;
+        reply.word = static_cast<uint32_t>(Word(reply.addr, &reply.fault));
+        ready_.push_back(reply);
         inflight_.erase(inflight_.begin() + static_cast<long>(i));
       } else {
         ++i;
@@ -805,16 +968,12 @@ class Imem {
 
   // The four bytes at `addr`, assembled from two aligned halfword reads: the
   // memory model refuses an unaligned four-byte read.
-  uint64_t Word(uint64_t addr) {
+  uint64_t Word(uint64_t addr, bool* fault) {
     uint64_t lo = 0, hi = 0;
-    if (mem_->Read(addr, 2, &lo) != mosaic::AccessStatus::kOk ||
-        mem_->Read(addr + 2, 2, &hi) != mosaic::AccessStatus::kOk) {
-      ++faults_;
-      return kEcall;
-    }
-    return ((lo & 0xffffull) | ((hi & 0xffffull) << 16)) & 0xffffffffull;
+    *fault = mem_->Read(addr, 2, &lo) != mosaic::AccessStatus::kOk ||
+             mem_->Read(addr + 2, 2, &hi) != mosaic::AccessStatus::kOk;
+    return *fault ? 0 : (lo & 0xffffull) | ((hi & 0xffffull) << 16);
   }
-  uint64_t faults() const { return faults_; }
 
  private:
   struct Entry {
@@ -825,7 +984,6 @@ class Imem {
   int latency_;
   std::deque<Entry> inflight_;
   std::deque<Request> ready_;
-  uint64_t faults_ = 0;
 };
 
 // The bounded observation window.
@@ -844,12 +1002,12 @@ class Driver {
       : dut_(dut), clk_(clk), reporter_(reporter), g_(g), mem_(mem), imem_(mem, 1),
         dmem_(mem, 1), window_(window) {
     ret_mask_ = (g.retire_width >= 32) ? 0xffffffffu : ((1u << g.retire_width) - 1u);
+    seq_mask_ = g.seq_w >= 64 ? ~0ull : ((1ull << g.seq_w) - 1ull);
   }
 
   void GeometryChecks() {
-    Check("this case runs the 64-bit two-cluster core",
-          g_.xlen == 64 && g_.clusters == 2,
-          "XLEN=" + Dec(g_.xlen) + " clusters=" + Dec(g_.clusters));
+    Check("this case requires the RV64 instruction encodings",
+          g_.xlen == 64, "XLEN=" + Dec(g_.xlen));
     Check("the program is encoded at the profile's reset vector",
           g_.reset_vector == 0x80000000ull,
           "reset vector=" + U64(g_.reset_vector));
@@ -867,6 +1025,7 @@ class Driver {
     for (int i = 0; i < kFillerWords; i++) {
       WriteWord(addr + 4ull * static_cast<uint64_t>(i), kEcall, "ECALL filler");
     }
+    LoadHandler();
   }
 
   void Preload(const std::vector<std::pair<uint64_t, uint8_t>>& data) {
@@ -885,23 +1044,28 @@ class Driver {
     for (int i = 0; i < cycles; i++) Cycle(true);
   }
 
-  void Run(size_t expected_retires) {
-    while (true) {
+  // Runs until the handler's TOHOST store (the frozen end-of-run signal). The
+  // ECALL does not stop the machine and the exit protocol is exactly the
+  // TOHOST write; nothing past it is sampled, so no quiescence or ROB-empty
+  // observation is needed.
+  void Run() {
+    traps_.clear();
+    while (!mem_->finished()) {
       Cycle(false);
-      if (dut_->o_commit_o >= expected_retires && dut_->o_rob_occupied_o == 0 &&
-          dut_->o_stopped_o != 0) {
-        return;
-      }
       if (cycles_ >= window_) {
-        if (dut_->o_commit_o < expected_retires) {
-          Fail("no retire within " + Dec(window_) + " cycles", Diagnose());
-        }
-        Fail("the machine retired but did not quiesce within " + Dec(window_) +
-                 " cycles",
-             Diagnose());
+        Fail("the program never reached its exit protocol (TOHOST) within " +
+                 Dec(window_) + " cycles",
+             Diagnose() + " traps=" + Dec(traps_.size()));
       }
     }
   }
+
+  // The trap stream: one record per `o_trap_valid_o` pulse, sampled in the
+  // cycle the pulse is visible.
+  struct TrapObs {
+    uint64_t cause, tval, epc, target;
+  };
+  const std::vector<TrapObs>& traps() const { return traps_; }
 
   void DrainAndCheckStores(const std::vector<StoreCheck>& stores) {
     for (int i = 0; i < kDrainCycles; i++) Cycle(false);
@@ -920,18 +1084,18 @@ class Driver {
 
   void FinalChecks(const Case& c) {
     const size_t expected = c.program.size();
-    Check("every instruction retires, and nothing else",
-          retires_.size() == expected,
+    // Every program instruction retires, in order, and every further retire
+    // belongs to the handler (at kHandlerPc), never to the program text.
+    Check("every program instruction retires, in order",
+          retires_.size() >= expected,
           "retired=" + Dec(retires_.size()) + " expected=" + Dec(expected) +
               " -- " + Diagnose());
 
-    uint32_t expected_writes = 0;
     uint64_t pc = g_.reset_vector;
     std::vector<uint64_t> pc_of(c.program.size(), 0);
     for (size_t i = 0; i < c.program.size(); i++) {
       pc_of[i] = pc;
       pc += 4;
-      if (c.program[i].writes) ++expected_writes;
     }
     for (size_t i = 0; i < expected && i < retires_.size(); i++) {
       const mosaic::RetireEvent& event = retires_.events()[i];
@@ -940,8 +1104,6 @@ class Driver {
       const std::string label = want.text + " (retire " + Dec(i) + ")";
       Check(label + " retires at its own PC", event.pc == want_pc,
             "pc=" + U64(event.pc) + " expected " + U64(want_pc));
-      Check(label + " carries sequence number " + Dec(i),
-            event.seq == static_cast<uint64_t>(i), "seq=" + Dec(event.seq));
       Check(label + (want.writes ? " writes a register" : " writes no register"),
             event.has_rd == want.writes,
             "has_rd=" + Dec(event.has_rd) + " expected " + Dec(want.writes));
@@ -954,61 +1116,65 @@ class Driver {
               "r" + Dec(want.rd) + "=" + U64(event.rd_value) + " expected " +
                   U64(want.value));
       }
-      Check(label + " is neither a trap nor a store",
-            !event.is_trap && (event.is_store == want.is_store),
-            "trap=" + Dec(event.is_trap) + " store=" + Dec(event.is_store) +
-                " expected store=" + Dec(want.is_store));
-    }
-
-    Check("exactly the architectural destinations were written",
-          dut_->o_wb_wr_o == expected_writes,
-          "wb_wr=" + Dec(dut_->o_wb_wr_o) + " expected " + Dec(expected_writes));
-    Check("the ECALL is refused, not executed",
-          dut_->o_unsupported_o >= 1 && dut_->o_illegal_o == 0,
-          "unsupported=" + Dec(dut_->o_unsupported_o) +
-              " illegal=" + Dec(dut_->o_illegal_o));
-    Check("no instruction was refused as illegal",
-          dut_->o_illegal_o == 0, "illegal=" + Dec(dut_->o_illegal_o));
-    Check("the machine stops at the refused ECALL", dut_->o_stopped_o != 0,
-          "stopped=" + Dec(dut_->o_stopped_o));
-    Check("the ROB is empty and the machine is quiescent",
-          dut_->o_rob_occupied_o == 0, "occupied=" + Dec(dut_->o_rob_occupied_o));
-    Check("the empty ROB is at a rename boundary",
-          dut_->o_rename_boundary_o != 0 && dut_->o_desc_live_o == 0,
-          "boundary=" + Dec(dut_->o_rename_boundary_o) + " desc_live=" +
-              Dec(dut_->o_desc_live_o));
-    Check("no squash, no journal overflow and no squashed allocation",
-          dut_->o_squash_nc_o == 0 && dut_->o_squash_under_o == 0 &&
-              dut_->o_journal_ovf_o == 0,
-          "squash_nc=" + Dec(dut_->o_squash_nc_o) + " under=" + Dec(dut_->o_squash_under_o) +
-              " journal=" + Dec(dut_->o_journal_ovf_o));
-    Check("every fetch and every retire was inside the memory map",
-          imem_.faults() == 0 && mem_->access_fault_count() == 0,
-          "imem faults=" + Dec(imem_.faults()) + " model faults=" +
-              Dec(mem_->access_fault_count()));
-    Check("x0's tag is never marked written",
-          GenValid(0) == 0 && WbDone(0) == 0,
-          "gen_valid=" + Dec(GenValid(0)) + " wb_done=" + Dec(WbDone(0)));
-    // At quiescence the free pool holds the 32 integer architectural registers
-    // plus one physical register for each distinct f-register the program wrote
-    // (the FP namespace allocates lazily and the architectural map is the only
-    // thing holding a register at the end).
-    std::vector<bool> fp_seen(32, false);
-    uint32_t fp_live = 0;
-    for (const Insn& in : c.program) {
-      if (WritesFp(in) && !fp_seen[in.rd]) {
-        fp_seen[in.rd] = true;
-        ++fp_live;
+      if (want.is_trap) {
+        // The precise-trap identity: the event retires AS a trap, carrying the
+        // privilege spec's cause and tval, and writes no register.
+        Check(label + " retires as the trap the ISA specifies",
+              event.is_trap && !event.has_rd &&
+                  event.cause == want.trap_cause &&
+                  event.tval == want.trap_tval,
+              "trap=" + Dec(event.is_trap) + " cause=" + U64(event.cause) +
+                  " expected " + U64(want.trap_cause) + " tval=" +
+                  U64(event.tval) + " expected " + U64(want.trap_tval));
+      } else {
+        Check(label + " is neither a trap nor a store",
+              !event.is_trap && (event.is_store == want.is_store),
+              "trap=" + Dec(event.is_trap) + " store=" + Dec(event.is_store) +
+                  " expected store=" + Dec(want.is_store));
       }
     }
-    Check("the free set holds the integer architectural registers and one per "
-          "distinct written f-register",
-          dut_->o_free_count_o == (g_.prf_entries - 32 - fp_live),
-          "free=" + Dec(dut_->o_free_count_o) + " expected " +
-              Dec(g_.prf_entries - 32 - fp_live) + " (fp live=" + Dec(fp_live) + ")");
+    for (size_t i = expected; i < retires_.size(); i++) {
+      Check("retire " + Dec(i) + " belongs to the handler, not the program",
+            retires_.events()[i].pc >= kHandlerPc,
+            "pc=" + U64(retires_.events()[i].pc) + " handler=" +
+                U64(kHandlerPc));
+    }
+
+    // The ECALL raised ecall-from-M: exactly one trap pulse, with the
+    // privilege spec's cause, the ECALL's own PC as mepc, mtval 0, and the
+    // handler (the installed Direct-mode mtvec) as the target.
+    Check("the program took exactly one trap", traps_.size() == 1,
+          "traps=" + Dec(traps_.size()) + " -- " + Diagnose());
+    if (traps_.size() == 1) {
+      const uint64_t ecall_pc = pc_of[expected - 1];
+      Check("the trap is ecall-from-M at the ECALL's own PC",
+            traps_[0].cause == kExcEcallM && traps_[0].epc == ecall_pc &&
+                traps_[0].tval == 0 && traps_[0].target == kHandlerPc,
+            "cause=" + U64(traps_[0].cause) + " epc=" + U64(traps_[0].epc) +
+                " expected " + U64(ecall_pc) + " tval=" + U64(traps_[0].tval) +
+                " target=" + U64(traps_[0].target) + " expected " +
+                U64(kHandlerPc));
+    }
+    Check("the m-mode CSRs carry the ecall-from-M trap: mcause 11, mepc at "
+          "the ECALL, mtval 0",
+          dut_->o_csr_mcause_o == kExcEcallM &&
+              dut_->o_csr_mepc_o == pc_of[expected - 1] &&
+              dut_->o_csr_mtval_o == 0,
+          "mcause=" + U64(dut_->o_csr_mcause_o) + " mepc=" +
+              U64(dut_->o_csr_mepc_o) + " mtval=" + U64(dut_->o_csr_mtval_o));
+    Check("the run ended through the exit protocol: TOHOST holds the pass code",
+          mem_->finished() && mem_->passed() && mem_->exit_code() == 1,
+          "finished=" + Dec(mem_->finished() ? 1 : 0) + " exit_code=" +
+              U64(mem_->exit_code()));
+    // The architectural fflags end clear because every flag observation is
+    // followed by an explicit clear; the FP register state itself is pinned by
+    // the per-instruction retire values above, not by power-on defaults.
     Check("the architectural fflags end clear (every check cleared them)",
           dut_->o_csr_fflags_o == 0,
           "fflags=" + Dec(dut_->o_csr_fflags_o));
+    Check("the FP operations left mstatus.FS Dirty",
+          (dut_->o_csr_mstatus_o & (3ull << 13)) == (3ull << 13),
+          "mstatus=" + U64(dut_->o_csr_mstatus_o));
 
     phase1_retires_ = retires_.size();
     phase1_cycles_ = cycles_;
@@ -1016,7 +1182,13 @@ class Driver {
 
   void RunReservedChecks(const std::vector<ReservedPhase>& phases) {
     for (const ReservedPhase& phase : phases) {
-      RunReservedPhase(phase);
+      // Each phase is its own run: a fresh MemoryModel (empty probe slots, a
+      // clear exit state, no inherited TOHOST) driven by a fresh Driver, and a
+      // fresh DUT reset, so the phase starts at the reset vector with reset
+      // CSRs and cannot inherit the previous run's state.
+      mosaic::MemoryModel fresh;
+      Driver phase_driver(dut_, clk_, reporter_, g_, &fresh, window_);
+      phase_driver.RunReservedPhase(phase);
       ++reserved_phases_;
     }
   }
@@ -1024,8 +1196,7 @@ class Driver {
   std::string Summary(const Case& c) const {
     return std::string("case=") + c.id + " retires=" + Dec(phase1_retires_) +
            " cycles=" + Dec(phase1_cycles_) + " reserved_phases=" +
-           Dec(reserved_phases_) + " stopped=" + Dec(dut_->o_stopped_o) +
-           " free=" + Dec(dut_->o_free_count_o);
+           Dec(reserved_phases_) + " traps=" + Dec(traps().size());
   }
 
  private:
@@ -1036,7 +1207,7 @@ class Driver {
       const Imem::Request& request = imem_.Response();
       dut_->imem_rsp_valid_i = 1;
       dut_->imem_rsp_rdata_i = static_cast<uint32_t>(imem_.ResponseWord());
-      dut_->imem_rsp_fault_i = 0;
+      dut_->imem_rsp_fault_i = imem_.ResponseFault() ? 1 : 0;
       dut_->imem_rsp_id_i = request.id;
       dut_->imem_rsp_epoch_i = request.epoch;
       dut_->imem_rsp_len_i = 4;
@@ -1059,16 +1230,13 @@ class Driver {
       dut_->dmem_rsp_rdata_i = 0;
       dut_->dmem_rsp_fault_i = 0;
     }
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
-    dut_->arb_req_pc0_i = 0;
-    dut_->arb_req_pc1_i = 0;
-    dut_->arb_req_idx0_i = 0;
-    dut_->arb_req_idx1_i = 0;
-    dut_->arb_req_gen0_i = 0;
-    dut_->arb_req_gen1_i = 0;
-    dut_->arb_req_taken0_i = 0;
-    dut_->arb_req_taken1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+      dut_->arb_req_pc_i[c] = 0;
+      dut_->arb_req_idx_i[c] = 0;
+      dut_->arb_req_gen_i[c] = 0;
+      dut_->arb_req_taken_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_index_i = 0;
     dut_->arb_head_gen_i = 0;
@@ -1118,12 +1286,29 @@ class Driver {
   }
 
   void Observe() {
-    Check("the retire counter equals the event stream published so far",
-          dut_->o_commit_o == static_cast<uint32_t>(retires_.size()),
-          "counter=" + Dec(dut_->o_commit_o) + " events=" + Dec(retires_.size()));
+    // The commit counter counts RETIRE only. The canonical event stream also
+    // carries TRAP events -- the tap records them (and their cause/tval are
+    // asserted on below), but they do not advance the counter -- so the
+    // counter is compared against the non-trap tally, never against the tap's
+    // raw size.
+    Check("the retire counter equals the non-trap events published so far",
+          dut_->o_commit_o == retire_only_,
+          "counter=" + Dec(dut_->o_commit_o) + " retire=" + Dec(retire_only_) +
+              " tap=" + Dec(retires_.size()));
     Check("ROB occupancy is within the ROB",
           dut_->o_rob_occupied_o <= g_.rob_entries,
           "occupied=" + Dec(dut_->o_rob_occupied_o));
+
+    if (dut_->o_trap_valid_o != 0) {
+      // One pulse per architectural trap entry: cause, tval, the faulting PC
+      // and the Direct-mode vector the hart jumps to.
+      TrapObs t;
+      t.cause = dut_->o_trap_cause_o;
+      t.tval = dut_->o_trap_tval_o;
+      t.epc = dut_->o_trap_epc_o;
+      t.target = dut_->o_trap_target_o;
+      traps_.push_back(t);
+    }
 
     const uint32_t mask = static_cast<uint32_t>(dut_->ev_valid_o) & ret_mask_;
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
@@ -1138,8 +1323,14 @@ class Driver {
       event.rd = static_cast<uint8_t>(mosaic::PackedField(dut_->ev_rd_o, lane, 5));
       event.rd_value = PayloadLane(dut_->ev_value_o, lane);
       event.is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
+      event.cause = PayloadLane(dut_->ev_trap_cause_o, lane);
+      event.tval = PayloadLane(dut_->ev_trap_tval_o, lane);
       event.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
+      Check("the architectural event sequence is contiguous",
+            event.seq == (retires_.size() & seq_mask_),
+            "seq=" + Dec(event.seq) + " event=" + Dec(retires_.size()));
       retires_.Record(event);
+      if (!event.is_trap) ++retire_only_;
     }
 
     const bool progressed = dut_->o_commit_o != last_commit_ ||
@@ -1152,35 +1343,160 @@ class Driver {
 
   void RunReservedPhase(const ReservedPhase& phase) {
     retires_ = mosaic::EventTap();
+    traps_.clear();
     cycles_ = 0;
+    retire_only_ = 0;
     last_commit_ = 0;
     last_alloc_ = 0;
     last_progress_ = 0;
-    // The phase is a fresh program: the reserved encoding at the reset vector
-    // and ECALL filler everywhere after it. The filler is rewritten rather than
-    // assumed, so a mutant that legalises the reserved encoding executes it and
-    // then stops at the ECALL instead of running into the previous phase's
-    // image.
-    for (int i = 0; i < kFillerWords; i++) {
-      WriteWord(g_.reset_vector + 4ull + 4ull * static_cast<uint64_t>(i), kEcall,
-                "ECALL filler");
-    }
-    WriteWord(g_.reset_vector, phase.word, phase.name);
+    // The phase is a fresh program on a fresh reset: the shared startup (FS <-
+    // Initial with MPP preserved, so the trap is attributable to the encoding,
+    // not to an FS=Off refusal; mtvec <- the handler; the probe pointer), a
+    // defined preseed of the fault destination f1, the reserved encoding, and
+    // ECALL filler everywhere after it. The preseed gives any wrong-path write
+    // to f1 a defined prior value, and the filler is rewritten rather than
+    // assumed, so a mutant that legalises the reserved encoding executes it
+    // and publishes an extra non-trap write before the filler's ECALL -- a
+    // failed event check, not a silent pass.
+    uint64_t addr = g_.reset_vector;
+    auto put = [&](uint32_t word) {
+      WriteWord(addr, word, "reserved phase image");
+      addr += 4;
+    };
+    for (const Insn& in : StartupWords()) put(in.word);
+    put(FliS(1, 16));  // the preseed: f1 <- FLI 1.0, a defined fault destination
+    const uint64_t reserved_pc = addr;
+    put(phase.word);
+    for (int i = 0; i < kFillerWords; i++) put(kEcall);
+    LoadHandler();
     Reset(kResetCycles);
-    while (dut_->o_stopped_o == 0 && cycles_ < window_) Cycle(false);
+    while (!mem_->finished()) {
+      Cycle(false);
+      if (cycles_ >= window_) {
+        Fail("the reserved encoding never reached its exit protocol within " +
+                 Dec(window_) + " cycles",
+             std::string(phase.name) + ": " + Diagnose() + " traps=" + Dec(traps_.size()));
+      }
+    }
 
     const std::string op = phase.name;
-    Check(op + " stops the machine as an illegal instruction",
-          dut_->o_stopped_o != 0,
-          "stopped=" + Dec(dut_->o_stopped_o) + " -- " + Diagnose());
-    Check(op + " is refused as an illegal decode",
-          dut_->o_illegal_o == 1,
-          "illegal=" + Dec(dut_->o_illegal_o) + " (expected exactly 1) -- " +
-              Diagnose());
-    Check(op + " retires nothing", dut_->o_commit_o == 0,
-          "retired=" + Dec(dut_->o_commit_o));
-    Check(op + " leaves the ROB empty", dut_->o_rob_occupied_o == 0,
-          "occupied=" + Dec(dut_->o_rob_occupied_o));
+    // Two traps: the reserved encoding as illegal-instruction, then the ECALL
+    // filler the handler's recovery resumed into.
+    Check(op + " takes exactly two traps (the refusal, then the post-recovery "
+          "ECALL)",
+          traps_.size() == 2, "traps=" + Dec(traps_.size()) + " -- " + Diagnose());
+    if (traps_.size() == 2) {
+      Check(op + " is refused as illegal-instruction (cause 2) at its own PC, "
+            "with its instruction bits in mtval, vectored to the handler",
+            traps_[0].cause == kExcIllegal && traps_[0].epc == reserved_pc &&
+                traps_[0].tval == phase.word && traps_[0].target == kHandlerPc,
+            "cause=" + U64(traps_[0].cause) + " epc=" + U64(traps_[0].epc) +
+                " expected " + U64(reserved_pc) + " tval=" +
+                U64(traps_[0].tval) + " expected " + U64(phase.word) +
+                " target=" + U64(traps_[0].target));
+      Check(op + " recovers precisely: the resume lands on the next "
+            "instruction and its ECALL raises ecall-from-M",
+            traps_[1].cause == kExcEcallM && traps_[1].epc == reserved_pc + 4 &&
+                traps_[1].tval == 0,
+            "cause=" + U64(traps_[1].cause) + " epc=" + U64(traps_[1].epc) +
+                " expected " + U64(reserved_pc + 4) + " tval=" +
+                U64(traps_[1].tval));
+    }
+
+    // The phase's own event stream, against a literal expectation: the
+    // preseed retires normally with the defined FLI value; the reserved
+    // encoding retires AS a trap (cause 2, its own bits in tval) with no
+    // register write; the recovered ECALL retires AS a trap likewise.
+    struct WantEv {
+      uint64_t pc;
+      bool writes;
+      uint64_t value;
+      bool is_trap;
+      uint64_t cause;
+      uint64_t tval;
+    };
+    // fli.s f1, 1.0, NaN-boxed in the 64-bit FP register.
+    constexpr uint64_t kPreseedValue = 0xFFFFFFFF3F800000ull;
+    const WantEv want_ev[3] = {
+        {reserved_pc - 4, true, kPreseedValue, false, 0, 0},
+        {reserved_pc, false, 0, true, kExcIllegal, phase.word},
+        {reserved_pc + 4, false, 0, true, kExcEcallM, 0},
+    };
+    const mosaic::RetireEvent* phase_events[3] = {};
+    size_t phase_count = 0;
+    for (const mosaic::RetireEvent& event : retires_.events()) {
+      if (event.pc < reserved_pc - 4 || event.pc >= kHandlerPc) continue;
+      if (phase_count < 3) phase_events[phase_count] = &event;
+      ++phase_count;
+    }
+    Check(op + " publishes exactly its three non-handler phase events (the "
+          "preseed, the refusal, the recovered ECALL)",
+          phase_count == 3, "events=" + Dec(phase_count) + " -- " + Diagnose());
+    for (size_t i = 0; i < 3; i++) {
+      const mosaic::RetireEvent& event = *phase_events[i];
+      const WantEv& w = want_ev[i];
+      const std::string label = op + ": event " + Dec(i);
+      Check(label + " retires at its own PC", event.pc == w.pc,
+            "pc=" + U64(event.pc) + " expected " + U64(w.pc));
+      Check(label + (w.writes ? " writes the preseed destination"
+                              : " writes no register"),
+            event.has_rd == w.writes,
+            "has_rd=" + Dec(event.has_rd) + " expected " + Dec(w.writes));
+      if (w.writes) {
+        Check(label + " carries the defined preseed value (f1 <- 1.0)",
+              event.rd == 1 && event.rd_value == w.value,
+              "r" + Dec(event.rd) + "=" + U64(event.rd_value) + " expected " +
+                  U64(w.value));
+      }
+      if (w.is_trap) {
+        Check(label + " retires as its trap with the original cause/tval and "
+              "no effect on the registers",
+              event.is_trap && !event.has_rd &&
+                  event.cause == w.cause && event.tval == w.tval,
+              "trap=" + Dec(event.is_trap) + " cause=" + U64(event.cause) +
+                  " expected " + U64(w.cause) + " tval=" + U64(event.tval) +
+                  " expected " + U64(w.tval));
+      } else {
+        Check(label + " is neither a trap nor a store",
+              !event.is_trap && !event.is_store,
+              "trap=" + Dec(event.is_trap) + " store=" + Dec(event.is_store));
+      }
+    }
+
+    // The handler's own record of both entries, read back from RAM.
+    struct Entry { uint64_t cause, epc, tval; };
+    const Entry want[2] = {{kExcIllegal, reserved_pc, phase.word},
+                           {kExcEcallM, reserved_pc + 4, 0}};
+    for (int e = 0; e < 2; e++) {
+      uint64_t cause = 0, epc = 0, tval = 0;
+      mem_->Read(kSlotBase + 24ull * e, 8, &cause);
+      mem_->Read(kSlotBase + 24ull * e + 8, 8, &epc);
+      mem_->Read(kSlotBase + 24ull * e + 16, 8, &tval);
+      Check(op + ": handler probe entry " + Dec(e) + " records mcause/mepc/mtval",
+            cause == want[e].cause && epc == want[e].epc && tval == want[e].tval,
+            "mcause=" + U64(cause) + " mepc=" + U64(epc) + " mtval=" +
+                U64(tval) + " expected {" + U64(want[e].cause) + ", " +
+                U64(want[e].epc) + ", " + U64(want[e].tval) + "}");
+    }
+    Check(op + " ends through the exit protocol: TOHOST holds the pass code",
+          mem_->finished() && mem_->passed() && mem_->exit_code() == 1,
+          "finished=" + Dec(mem_->finished() ? 1 : 0) + " exit_code=" +
+              U64(mem_->exit_code()));
+    Check(op + ": the m-mode CSRs carry the final (ecall) trap",
+          dut_->o_csr_mcause_o == kExcEcallM &&
+              dut_->o_csr_mepc_o == reserved_pc + 4 &&
+              dut_->o_csr_mtval_o == 0,
+          "mcause=" + U64(dut_->o_csr_mcause_o) + " mepc=" +
+              U64(dut_->o_csr_mepc_o) + " mtval=" + U64(dut_->o_csr_mtval_o));
+  }
+
+  // The handler image, written wherever a program (or phase) needs it.
+  void LoadHandler() {
+    const std::vector<uint32_t> words = HandlerWords();
+    for (size_t i = 0; i < words.size(); i++) {
+      WriteWord(kHandlerPc + 4ull * static_cast<uint64_t>(i), words[i],
+                "trap handler");
+    }
   }
 
   std::string Diagnose() const {
@@ -1190,17 +1506,9 @@ class Driver {
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " inserted=" + Dec(dut_->o_dbg_ins_ctr_o) +
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
            " illegal=" + Dec(dut_->o_illegal_o) +
-           " unsupported=" + Dec(dut_->o_unsupported_o) +
+           " traps=" + Dec(traps_.size()) +
            " last_progress=cycle " + Dec(last_progress_);
-  }
-
-  uint64_t GenValid(uint64_t tag) const {
-    return WideBits(dut_->o_dbg_gen_valid_o, static_cast<unsigned>(tag), 1);
-  }
-  uint64_t WbDone(uint64_t tag) const {
-    return WideBits(dut_->o_dbg_wb_done_o, static_cast<unsigned>(tag), 1);
   }
 
   void Check(const std::string& what, bool ok, const std::string& detail) {
@@ -1227,8 +1535,11 @@ class Driver {
   uint64_t window_;
 
   uint32_t ret_mask_ = 0;
+  uint64_t seq_mask_ = 0;
   uint64_t cycles_ = 0;
   mosaic::EventTap retires_;
+  uint64_t retire_only_ = 0;  // the tap's non-trap events: what o_commit_o counts
+  std::vector<TrapObs> traps_;
   uint64_t last_commit_ = 0;
   uint64_t last_alloc_ = 0;
   uint64_t last_progress_ = 0;
@@ -1277,7 +1588,7 @@ int main(int argc, char** argv) {
     driver.Preload(c.data);
     driver.LoadProgram(c.program);
     driver.Reset(kResetCycles);
-    driver.Run(c.program.size());
+    driver.Run();
     driver.FinalChecks(c);
     driver.DrainAndCheckStores(c.stores);
     driver.RunReservedChecks(c.reserved);

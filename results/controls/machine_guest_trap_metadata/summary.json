@@ -1,0 +1,51 @@
+{
+  "case": "hypervisor.csr_block",
+  "profile": "p3",
+  "scope": "M/HS software-visible trap metadata; not full H/Core acceptance",
+  "shipping": {
+    "binary": "build/p3/hypervisor_controls/shipping/hypervisor.csr_block",
+    "sha256": "ee4e899824cd77d64be0331fc075d837984c57ec4a66b24192889172330a33d7",
+    "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_csr_tb -Mdir /Users/flare/MosaicRV/build/p3/hypervisor_controls/shipping/obj_dir -I/Users/flare/MosaicRV/build/p3/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p3/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p3/sim -o /Users/flare/MosaicRV/build/p3/hypervisor_controls/shipping/hypervisor.csr_block /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_csr.sv /Users/flare/MosaicRV/sim/tb/mosaic_csr_tb.sv /Users/flare/MosaicRV/sim/unit/tb_csr_h.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+    "observed_exit": 0,
+    "result": {
+      "schema_version": 1,
+      "case": "hypervisor.csr_block",
+      "verdict": "PASS",
+      "detail": "H mode and trap block holds: the virtualization mode V with SRET/MRET entry and exit, the V=1 CSR substitution, the virtual-instruction exception, trap delivery to VS/HS/M with hedeleg/hideleg, Shvstvala (vstval on a VS trap), Shtvala (htval on an HS guest-page fault), Shvsatpa/Shgatpa mode parity, Ssstateen, Shcounterenw, Shvstvecd, H-coupled Sstc CSR timers (not core IRQ acceptance) and the explicit-HLV fault GVA/htinst identity, the M/HS trap-metadata boundary (mtinst/mtval2 versus htinst/htval, implicit VS PTE read pseudoinstruction), 1896 cycles, every access, WARL and trap rule checked",
+      "seed": 1,
+      "max_cycles": 200000,
+      "checks": 1,
+      "failures": 0,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-05T04:34:16Z",
+      "first_mismatch": ""
+    }
+  },
+  "mutant": {
+    "binary": "build/p3/hypervisor_controls/MOSAIC_CSR_MUTANT_MTINST_NO_TRAP_WRITE/hypervisor.csr_block",
+    "sha256": "682b911fe6227a3df51df9730e7350bbdc0653893582144d859ed165a3b44504",
+    "build_command": "verilator --cc --exe --build -j 0 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_csr_tb -Mdir /Users/flare/MosaicRV/build/p3/hypervisor_controls/MOSAIC_CSR_MUTANT_MTINST_NO_TRAP_WRITE/obj_dir -I/Users/flare/MosaicRV/build/p3/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p3/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p3/sim -DMOSAIC_CSR_MUTANT_MTINST_NO_TRAP_WRITE -o /Users/flare/MosaicRV/build/p3/hypervisor_controls/MOSAIC_CSR_MUTANT_MTINST_NO_TRAP_WRITE/hypervisor.csr_block /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_csr.sv /Users/flare/MosaicRV/sim/tb/mosaic_csr_tb.sv /Users/flare/MosaicRV/sim/unit/tb_csr_h.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+    "observed_exit": 1,
+    "result": {
+      "schema_version": 1,
+      "case": "hypervisor.csr_block",
+      "verdict": "FAIL",
+      "detail": "contract violated: mtinst-mtval2: mtinst must record the implicit VS PTE read pseudoinstruction 0x3000, not zero (norm:H_trap_xtinst_guestpage)",
+      "seed": 1,
+      "max_cycles": 200000,
+      "checks": 1,
+      "failures": 1,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-05T04:34:18Z",
+      "first_mismatch": "mtinst-mtval2: mtinst must record the implicit VS PTE read pseudoinstruction 0x3000, not zero (norm:H_trap_xtinst_guestpage): expected contract holds, got contract violated",
+      "failed_checks": [
+        "no contract violation in any phase"
+      ]
+    }
+  },
+  "oracle_failure": "results/replays/machine_guest_trap_metadata/before.json"
+}

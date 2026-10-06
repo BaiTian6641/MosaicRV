@@ -482,7 +482,7 @@ struct Snapshot {
   bool taken = false;
   uint64_t commit = 0, cycle = 0;
   uint32_t uop_insert = 0, uop_issue = 0, uop_kill = 0;
-  uint32_t c0_count = 0, c1_count = 0;
+  std::vector<uint32_t> iq_count;  // one entry per built cluster
   uint32_t dc_txn = 0, dc_hit = 0, dc_miss = 0, dc_refill = 0, dc_wb = 0;
   uint32_t ic_miss = 0;
   uint32_t wb_wr = 0, wb_wake = 0, wb_stale = 0, wb_dup = 0, wb_collision = 0,
@@ -491,7 +491,7 @@ struct Snapshot {
   uint32_t disp_occ_sum = 0, iq_occ_sum = 0, iqueue_occ_sum = 0;
   uint32_t fetch_req = 0, fetch_rsp = 0;
   uint32_t lsu_txn = 0;
-  uint32_t lq_alloc = 0, lq_done = 0, lq_replay = 0, lq_occupied = 0;
+  uint32_t lq_alloc = 0, lq_done = 0, lq_occupied = 0;
   uint32_t sq_alloc = 0, sq_drain = 0, sq_squash = 0, sq_occupied = 0;
   uint64_t imem_beats = 0;   // the harness's own instruction-beat count
 };
@@ -536,6 +536,7 @@ class Runner {
     cycles_ = 0;
     retires_.clear();
     snap_ = Snapshot();
+    clusters_ = dut_->o_geom_clusters_o;
     cache_on_ = cache_on;
     park_pc_ = prog.park_pc;
 
@@ -551,7 +552,6 @@ class Runner {
         finished = true;
         break;
       }
-      if (dut_->o_stopped_o != 0) break;
       if (snap_.taken && cycles_ > snap_cycle_ + uint64_t(kDrainCycles)) break;
     }
     for (int d = 0; d < kDrainCycles; d++) Cycle(&imem, &dmem, false);
@@ -559,8 +559,6 @@ class Runner {
     if (!snap_.taken) {
       Fail("run", "the park instruction at " + U64(prog.park_pc) +
                       " never retired (commits=" + Dec(dut_->o_commit_o) +
-                      " stopped=" + Dec(dut_->o_stopped_o) +
-                      " unsupported=" + Dec(dut_->o_unsupported_o) +
                       " illegal=" + Dec(dut_->o_illegal_o) +
                       " redirects=" + Dec(dut_->o_redirect_o) +
                       " recovering=" + Dec(dut_->o_recovering_o) +
@@ -588,8 +586,10 @@ class Runner {
     snap_.uop_insert = dut_->o_pmu_uop_insert_ctr_o;
     snap_.uop_issue = dut_->o_pmu_uop_issue_ctr_o;
     snap_.uop_kill = dut_->o_pmu_uop_kill_ctr_o;
-    snap_.c0_count = dut_->o_c0_count_o;
-    snap_.c1_count = dut_->o_c1_count_o;
+    snap_.iq_count.assign(clusters_, 0);
+    for (uint32_t c = 0; c < clusters_; c++) {
+      snap_.iq_count[c] = dut_->o_c_count_o[c];
+    }
     snap_.dc_txn = dut_->o_pmu_dcache_txn_ctr_o;
     snap_.dc_hit = dut_->o_pmu_dcache_hit_ctr_o;
     snap_.dc_miss = dut_->o_pmu_dcache_miss_ctr_o;
@@ -614,7 +614,6 @@ class Runner {
     snap_.lsu_txn = dut_->o_mem_lsu_txn_o;
     snap_.lq_alloc = dut_->o_mem_lq_alloc_o;
     snap_.lq_done = dut_->o_mem_lq_done_o;
-    snap_.lq_replay = dut_->o_mem_lq_replay_o;
     snap_.lq_occupied = dut_->o_mem_lq_occupied_o;
     snap_.sq_alloc = dut_->o_mem_sq_alloc_o;
     snap_.sq_drain = dut_->o_mem_sq_drain_o;
@@ -688,8 +687,9 @@ class Runner {
       dut_->dmem_rsp_fault_i = 0;
     }
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->irq_soft_i = 0;
@@ -761,6 +761,7 @@ class Runner {
   Vmosaic_core_tb* dut_;
   mosaic::BusResetGate bus_reset_;
   uint64_t cycles_ = 0;
+  uint32_t clusters_ = 0;  // elaborated cluster count, read once per run
   bool cache_on_ = false;
   uint64_t park_pc_ = 0;
   uint64_t snap_cycle_ = 0;
@@ -1104,7 +1105,10 @@ int main(int argc, char** argv) {
       }
 
       // 4. the uop domain closes (mosaic_iq's exactly-once conservation).
-      const uint64_t live = uint64_t(s.c0_count) + uint64_t(s.c1_count);
+      uint64_t live = 0;
+      for (uint32_t c = 0; c < s.iq_count.size(); c++) {
+        live += uint64_t(s.iq_count[c]);
+      }
       reporter.Check(uint64_t(s.uop_issue) + uint64_t(s.uop_kill) + live ==
                          uint64_t(s.uop_insert),
                      std::string(name) + ": uop insert " + Dec(s.uop_insert) +
@@ -1216,7 +1220,6 @@ int main(int argc, char** argv) {
     CounterRow("o_wb_wr_ctr (PRF writes)", on.snap.wb_wr, "writes", false, false);
     CounterRow("o_wb_collision_ctr", on.snap.wb_collision, "conflicts", false, false);
     CounterRow("o_mem_lsu_txn (cache_off)", off.snap.lsu_txn, "txns", false, false);
-    CounterRow("o_mem_lq_replay", on.snap.lq_replay, "replays", false, false);
     CounterRow("o_dbg_iq_occ_sum", on.snap.iq_occ_sum, "uop-cycles", false, false);
     CounterRow("o_redirect_ctr", on.snap.redirect, "redirects", false, false);
     std::printf("    (Zihpm: hpmcounter3..7 are implemented and CSR-visible, fed by\n"
@@ -1225,10 +1228,9 @@ int main(int argc, char** argv) {
 
     std::printf("\ncontrol observations (no vector IPC vs scalar IPC; no toggle "
                 "count as power):\n");
-    std::printf("    retired=%llu  WB conflicts=%u  redirects=%u  recover cycles=%u  "
-                "replays=%u\n",
+    std::printf("    retired=%llu  WB conflicts=%u  redirects=%u  recover cycles=%u\n",
                 (unsigned long long)on.snap.commit, on.snap.wb_collision,
-                on.snap.redirect, on.snap.recovering, on.snap.lq_replay);
+                on.snap.redirect, on.snap.recovering);
 
     const bool ok = reporter.failures() == 0;
     if (!ok) std::printf("\npmu.trace_accounting: %d check(s) failed\n",

@@ -1,0 +1,9 @@
+{
+ "scope": "first cluster-count3 scalar FP build failed; no rerun to confirm",
+ "case": "fp.precise_flags_and_boxing",
+ "clusters": 3,
+ "observed_exit": 1,
+ "diagnostic": "mosaic_redirect_arb.sv:234 win_i = 1'b0; WIDTHEXPAND RHS1bit vs RDA_WIN_W2bits",
+ "fix": "width-independent zero: win_i = '0",
+ "after_summary": "results/controls/core_cluster_topology/summary.json"
+}

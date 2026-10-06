@@ -196,9 +196,33 @@ uint64_t PteNonleaf(uint64_t next) {
   return Pte(next >> 12, true, false, false, false, false, false, false, false);
 }
 
-enum class Phase { kData, kGpf, kStore, kImplicit };
+enum class Phase { kData, kGpf, kStore, kImplicit, kHAccess, kHAccessVu, kHVirtual, kMprv };
 
 void BuildProgram(std::map<uint64_t, uint32_t>* img, Phase phase) {
+  if (phase == Phase::kMprv) {
+    const uint64_t handler = kRamBase + 0x8000;
+    Emitter e{img, kProgM};
+    e.Li(5, handler); e.W(Csrrw(0, kCsrMtvec, 5));
+    e.Li(5, 0x0F); e.W(Csrrw(0, kCsrPmpcfg0, 5));
+    e.Li(5, kRamEnd >> 2); e.W(Csrrw(0, kCsrPmpaddr0, 5));
+    e.Li(5, (kSv39x4 << 60) | Pp(kGRoot)); e.W(Csrrw(0, kCsrHgatp, 5));
+    e.Li(5, (kSv39 << 60) | Pp(kVsRootGpa)); e.W(Csrrw(0, kCsrVsatp, 5));
+    // MPRV=1, MPP=S, MPV=1: data accesses as VS; instruction fetch stays M.
+    e.Li(5, (UINT64_C(1) << 39) | (UINT64_C(1) << 17) | 0x800);
+    e.W(Csrrw(0, kCsrMstatus, 5));
+    e.Li(5, kDataVa);
+    e.Li(6, kMagic);
+    e.W(Sd(6, 5, 0));
+    e.W(0x0FF0000F);  // FENCE: prove the following load reaches memory.
+    e.W(Ld(7, 5, 0));
+    e.W(Csrrw(0, kCsrMstatus, 0)); // ordinary M data context restored
+    e.Li(5, kDataHost);
+    e.W(Sd(7, 5, 8));
+    e.W(Jal(0, 0));
+    Emitter trap{img, handler};
+    trap.W(Jal(0, 0));
+    return;
+  }
   // ------------------------------------------------------------------ M-mode
   {
     Emitter e{img, kProgM};
@@ -220,11 +244,30 @@ void BuildProgram(std::map<uint64_t, uint32_t>* img, Phase phase) {
     Emitter e{img, kHsCode};
     e.Li(5, (kSv39x4 << 60) | Pp(kGRoot));   e.W(Csrrw(0, kCsrHgatp, 5));
     e.Li(5, (kSv39   << 60) | Pp(kVsRootGpa)); e.W(Csrrw(0, kCsrVsatp, 5));
-    e.Li(5, 0x80);                 e.W(Csrrw(0, kCsrHstatus, 5));   // SPV=1
-    e.Li(5, 0x100);                e.W(Csrrw(0, kCsrSstatus, 5));   // SPP=1
-    e.Li(5, kVsCodeVa);            e.W(Csrrw(0, kCsrSepc, 5));
-    e.W(Sret());
-    e.W(Jal(0, 0));
+    if (phase == Phase::kHAccess || phase == Phase::kHAccessVu) {
+      // Both execute in HS with HU=0; SPVP distinguishes guest VS from VU.
+      e.Li(5, phase == Phase::kHAccessVu ? 0 : 0x100);
+      e.W(Csrrw(0, kCsrHstatus, 5));
+      e.W(0x22000073);  // HFENCE.VVMA x0,x0
+      e.W(0x62000073);  // HFENCE.GVMA x0,x0
+      e.Li(5, kDataVa);
+      e.Li(6, kMagic);
+      e.W(EncR(0x37, 6, 5, 4, 0, 0x73));  // HSV.D x6,(x5)
+      e.W(EncR(0x36, 0, 5, 4, 7, 0x73));  // HLV.D x7,(x5)
+      e.Li(5, kDataHost);
+      e.W(Sd(7, 5, 8));                    // ordinary HS store exposes HLV data
+      e.Li(5, kVsCodeVa);
+      e.W(EncR(0x34, 3, 5, 4, 7, 0x73));  // HLVX.WU x7,(x5)
+      e.Li(5, kDataHost);
+      e.W(Sd(7, 5, 16));                   // execute-only page, read permission absent
+      e.W(Jal(0, 0));
+    } else {
+      e.Li(5, 0x80); e.W(Csrrw(0, kCsrHstatus, 5));  // SPV=1
+      e.Li(5, 0x100); e.W(Csrrw(0, kCsrSstatus, 5)); // SPP=1
+      e.Li(5, kVsCodeVa); e.W(Csrrw(0, kCsrSepc, 5));
+      e.W(Sret());
+      e.W(Jal(0, 0));
+    }
   }
   // -------------------------------------------------------------------- VS
   // Emitted at the *host physical* page: instruction fetch at V=1 is
@@ -260,6 +303,20 @@ void BuildProgram(std::map<uint64_t, uint32_t>* img, Phase phase) {
         e.W(Jal(0, 0));
         break;
       }
+      case Phase::kHAccess:
+      case Phase::kHAccessVu:
+        e.W(Addi(9, 0, 123));
+        e.W(Jal(0, 0));
+        break;
+      case Phase::kHVirtual:
+        e.Li(5, kDataVa);
+        e.Li(6, kMagic);
+        e.W(EncR(0x36, 0, 5, 4, 7, 0x73)); // HLV.D while V=1 must trap
+        e.W(Sd(6, 5, 0));                   // younger side effect must stay invisible
+        e.W(Jal(0, 0));
+        break;
+      case Phase::kMprv:
+        throw std::logic_error("MPRV program must use the M-mode construction");
     }
   }
 }
@@ -399,11 +456,13 @@ class Harness {
     dut_->tlb_sfence_has_asid_i = 0; dut_->tlb_satp_write_i = 0;
     dut_->tlb_mem_req_ready_i = 1; dut_->tlb_mem_rsp_valid_i = 0;
     dut_->tlb_mem_rsp_rdata_i = 0; dut_->tlb_mem_rsp_fault_i = 0;
-    dut_->arb_req_valid0_i = 0; dut_->arb_req_valid1_i = 0;
-    dut_->arb_req_pc0_i = 0; dut_->arb_req_pc1_i = 0;
-    dut_->arb_req_idx0_i = 0; dut_->arb_req_idx1_i = 0;
-    dut_->arb_req_gen0_i = 0; dut_->arb_req_gen1_i = 0;
-    dut_->arb_req_taken0_i = 0; dut_->arb_req_taken1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+      dut_->arb_req_pc_i[c] = 0;
+      dut_->arb_req_idx_i[c] = 0;
+      dut_->arb_req_gen_i[c] = 0;
+      dut_->arb_req_taken_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0; dut_->arb_head_index_i = 0;
     dut_->arb_head_gen_i = 0; dut_->arb_head_occupied_i = 0;
     dut_->arb_head_retire_i = 0;
@@ -522,6 +581,7 @@ struct RunResult {
   bool imem_code_va = false;
   bool dmem_at_pa = false;
   uint64_t data_pa = 0, data_pa8 = 0;
+  uint64_t data_pa16 = 0;
   std::vector<Beat> imem_addrs;
 };
 
@@ -530,6 +590,13 @@ RunResult RunPhase(Vmosaic_core_tb* dut, Phase phase, uint64_t stop_addr) {
   std::map<uint64_t, uint32_t> img;
   BuildProgram(&img, phase);
   BuildTables(&mem);
+  if (phase == Phase::kHAccess || phase == Phase::kHAccessVu) {
+    const bool guest_u = phase == Phase::kHAccessVu;
+    mem.Write(kGL0 + 4*8, 8, Pte(Pp(kVsCodeHost), true, false, false, true, true, false, true, true));
+    mem.Write(kVsL0Host + 1*8, 8, Pte(Pp(kVsCodeGpa), true, false, false, true, guest_u, false, true, true));
+    mem.Write(kVsL0Host + 3*8, 8, Pte(Pp(kDataGpa), true, true, true, false, guest_u, false, true, true));
+    mem.Write(kVsCodeHost, 4, Addi(9, 0, 123));
+  }
   Harness h(dut, &mem, &img);
   h.Reset(8);
 
@@ -556,6 +623,7 @@ RunResult RunPhase(Vmosaic_core_tb* dut, Phase phase, uint64_t stop_addr) {
   out.dmem_at_pa = h.dmem_saw(kDataHost);
   MemRead8(&mem, kDataHost, &out.data_pa);
   MemRead8(&mem, kDataHost + 8, &out.data_pa8);
+  MemRead8(&mem, kDataHost + 16, &out.data_pa16);
   return out;
 }
 
@@ -696,7 +764,47 @@ int main(int argc, char** argv) {
                    "an implicit VS-stage PTE read that the G stage cannot translate"
                    " reports that PTE's GPA in htval (Shtvala)");
 
-    passed = data_ok && gpf_ok && store_ok && im_ok;
+    const RunResult haccess = RunPhase(&dut, Phase::kHAccess, kDataHost + 16);
+    const bool haccess_ok = haccess.done && haccess.traps == 0 &&
+                            haccess.data_pa == kMagic && haccess.data_pa8 == kMagic &&
+                            haccess.data_pa16 == Addi(9, 0, 123);
+    if (!haccess_ok)
+      reporter.Mismatch("h.guest.vs", "guest store/load and execute-only HLVX values",
+                        "traps=" + Dec(haccess.traps) + " data=" + U64(haccess.data_pa) +
+                        " load=" + U64(haccess.data_pa8) + " hlvx=" + U64(haccess.data_pa16));
+    reporter.Check(haccess_ok,
+                   "HS HFENCE/HSV.D/HLV.D/HLVX.WU use guest context and execute-only permissions");
+    const RunResult hvu = RunPhase(&dut, Phase::kHAccessVu, kDataHost + 16);
+    const bool hvu_ok = hvu.done && hvu.traps == 0 &&
+                        hvu.data_pa == kMagic && hvu.data_pa8 == kMagic &&
+                        hvu.data_pa16 == Addi(9, 0, 123);
+    if (!hvu_ok)
+      reporter.Mismatch("h.guest.vu", "VU translation with HU=0 and U-page permissions",
+                        "traps=" + Dec(hvu.traps) + " data=" + U64(hvu.data_pa) +
+                        " load=" + U64(hvu.data_pa8) + " hlvx=" + U64(hvu.data_pa16));
+    reporter.Check(hvu_ok,
+                   "HS guest VU access with HU=0 still uses vsatp and U-page permissions");
+    const RunResult hvirtual = RunPhase(&dut, Phase::kHVirtual, 0);
+    const bool hvirtual_ok = hvirtual.traps == 1 &&
+                             hvirtual.first_trap.cause == 22 &&
+                             hvirtual.first_trap.tval == 0 && hvirtual.data_pa == 0;
+    if (!hvirtual_ok)
+      reporter.Mismatch("h.virtual", "cause22, zero tval and no younger store",
+                        "cause=" + U64(hvirtual.first_trap.cause) +
+                        " tval=" + U64(hvirtual.first_trap.tval) + " data=" + U64(hvirtual.data_pa));
+    reporter.Check(hvirtual_ok,
+                   "HLV in VS traps as virtual instruction before a younger store can become visible");
+    const RunResult mprv = RunPhase(&dut, Phase::kMprv, kDataHost + 8);
+    const bool mprv_ok = mprv.done && mprv.traps == 0 &&
+                         mprv.data_pa == kMagic && mprv.data_pa8 == kMagic &&
+                         !mprv.imem_code_pa;
+    if (!mprv_ok)
+      reporter.Mismatch("h.mprv", "VS data translation with physical M fetch",
+                        "traps=" + Dec(mprv.traps) + " data=" + U64(mprv.data_pa) +
+                        " load=" + U64(mprv.data_pa8));
+    reporter.Check(mprv_ok,
+                   "MPRV/MPP/MPV translate M-mode data as VS without translating M instruction fetch");
+    passed = data_ok && gpf_ok && store_ok && im_ok && haccess_ok && hvu_ok && hvirtual_ok && mprv_ok;
     detail = "data: host=" + U64(data.data_pa) + " fetch_pa=" +
              std::string(data.imem_code_pa ? "yes" : "no") + "; gpf: cause=" +
              U64(gpf.first_trap.cause) + " htval=" + U64(gpf.first_trap.htval) +

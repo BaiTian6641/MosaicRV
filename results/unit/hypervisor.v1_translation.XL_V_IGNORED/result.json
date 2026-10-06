@@ -5,12 +5,12 @@
   "detail": "data: host=0x0000000000000000 fetch_pa=no; gpf: cause=0x0000000000000001 htval=0x0000000000000000; store: cause=0x0000000000000001; implicit: htval=0x0000000000000000",
   "seed": 1,
   "max_cycles": 4000000,
-  "checks": 4,
-  "failures": 4,
+  "checks": 8,
+  "failures": 6,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-03T16:42:49Z",
+  "timestamp": "2026-10-05T06:56:25Z",
   "first_mismatch": "v1.data.traps: expected 0 traps, got 1 (cause 0x0000000000000001 tval 0x0000000000001000)",
-  "failed_checks": ["a V=1 store and load reach the host physical page through both stages, and the fetch is translated", "a V=1 G-stage miss is a guest-page fault (21) whose htval is the faulting GPA, not the VA", "the guest-page-fault class follows the original access (store 23), and its htval is the same GPA", "an implicit VS-stage PTE read that the G stage cannot translate reports that PTE's GPA in htval (Shtvala)"]
+  "failed_checks": ["a V=1 store and load reach the host physical page through both stages, and the fetch is translated", "a V=1 G-stage miss is a guest-page fault (21) whose htval is the faulting GPA, not the VA", "the guest-page-fault class follows the original access (store 23), and its htval is the same GPA", "an implicit VS-stage PTE read that the G stage cannot translate reports that PTE's GPA in htval (Shtvala)", "HLV in VS traps as virtual instruction before a younger store can become visible", "MPRV/MPP/MPV translate M-mode data as VS without translating M instruction fetch"]
 }

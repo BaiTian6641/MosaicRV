@@ -105,7 +105,7 @@ uint32_t EncMopRR(uint32_t n, uint32_t rd, uint32_t rs1, uint32_t rs2) {
   return w;
 }
 uint32_t EncWrs(uint32_t f12, uint32_t rd, uint32_t rs1) {
-  return (f12 << 20) | (4u << 12) | (rd << 7) | (rs1 << 15) | kSystem;
+  return (f12 << 20) | (rd << 7) | (rs1 << 15) | kSystem;
 }
 uint32_t EncCmop(uint32_t n) { return 0x6000u | ((n & 0x1F) << 7) | 1u; }
 uint32_t EncCLi(uint32_t rd, uint32_t imm) {
@@ -228,6 +228,7 @@ Case BuildZcmop() {
       {EncCmop(0), true, "c.mop.0 (even N is reserved)"},
       {EncCmop(2), true, "c.mop.2 (even N is reserved)"},
       {EncCmop(14), true, "c.mop.14 (even N is reserved)"},
+      {0x0000u, true, "zero compressed halfword (reserved)"},
   };
   return c;
 }
@@ -244,8 +245,10 @@ Case BuildZawrs() {
   c.reserved = {
       {EncWrs(0x00D, 0, 1), false, "wrs.nto with rs1 != x0"},
       {EncWrs(0x01D, 1, 0), false, "wrs.sto with rd != x0"},
-      {EncWrs(0x01E, 0, 0), false, "SYSTEM funct3 100 funct12 0x01E (not a WRS)"},
-      {EncWrs(0x300, 0, 0), false, "SYSTEM funct3 100 funct12 0x300 (not a WRS)"},
+      {EncWrs(0x01E, 0, 0), false, "SYSTEM funct3 000 funct12 0x01E (not a WRS)"},
+      {EncWrs(0x300, 0, 0), false, "SYSTEM funct3 000 funct12 0x300 (not a WRS)"},
+      {0x00D04073u, false, "unratified WRS.NTO funct3 100"},
+      {0x01D04073u, false, "unratified WRS.STO funct3 100"},
   };
   return c;
 }
@@ -448,9 +451,8 @@ class Driver {
   }
 
   void GeometryChecks() {
-    Check("this case runs the 64-bit two-cluster core",
-          g_.xlen == 64 && g_.clusters == 2,
-          "XLEN=" + Dec(g_.xlen) + " clusters=" + Dec(g_.clusters));
+    Check("this case requires the RV64 instruction encodings",
+          g_.xlen == 64, "XLEN=" + Dec(g_.xlen));
     Check("the program is encoded at the profile's reset vector",
           g_.reset_vector == 0x80000000ull,
           "reset vector=" + U64(g_.reset_vector));
@@ -472,9 +474,9 @@ class Driver {
       }
       addr += insn.len;
     }
-    // The program must end on a 4-byte boundary so the refused ECALL that stops
-    // the machine is fetched as one 32-bit instruction.
+    // ECALL is an architectural terminal exception for this observation window.
     addr = (addr + 3ull) & ~3ull;
+    terminal_pc_ = addr;
     for (int i = 0; i < kFillerWords; i++) {
       WriteWord(addr + 4ull * static_cast<uint64_t>(i), kEcall, "ECALL filler");
     }
@@ -482,14 +484,21 @@ class Driver {
 
   void Reset(int cycles) {
     imem_.Reset();
+    trap_seen_ = false;
     for (int i = 0; i < cycles; i++) Cycle(true);
   }
 
   void Run(size_t expected_retires) {
     while (true) {
       Cycle(false);
-      if (dut_->o_commit_o >= expected_retires && dut_->o_rob_occupied_o == 0 &&
-          dut_->o_stopped_o != 0) {
+      if (trap_seen_) {
+        Check("ECALL occurs after the complete legal prefix",
+              dut_->o_commit_o == expected_retires,
+              "retired=" + Dec(dut_->o_commit_o) + " expected=" + Dec(expected_retires));
+        Check("terminal ECALL raises the M-mode exception at its own PC",
+              trap_cause_ == 11 && trap_epc_ == terminal_pc_ && trap_tval_ == 0,
+              "cause=" + Dec(trap_cause_) + " epc=" + U64(trap_epc_) +
+                  " tval=" + U64(trap_tval_));
         return;
       }
       if (cycles_ >= window_) {
@@ -505,10 +514,17 @@ class Driver {
 
   void FinalChecks(const Case& c) {
     const size_t expected = c.program.size();
-    Check("every instruction retires, and nothing else",
-          retires_.size() == expected,
-          "retired=" + Dec(retires_.size()) + " expected=" + Dec(expected) +
-              " -- " + Diagnose());
+    Check("the legal prefix retires and the terminal ECALL publishes its trap",
+          committed_events_ == expected && retires_.size() == expected + 1,
+          "committed=" + Dec(committed_events_) + " events=" + Dec(retires_.size()) +
+              " expected=" + Dec(expected) + " -- " + Diagnose());
+    if (retires_.size() == expected + 1) {
+      const auto& terminal = retires_.events()[expected];
+      Check("terminal ECALL is a non-writing trap event at its own PC",
+            terminal.is_trap && terminal.pc == terminal_pc_ &&
+                !terminal.has_rd && !terminal.is_store,
+            "pc=" + U64(terminal.pc) + " trap=" + Dec(terminal.is_trap));
+    }
 
     uint32_t expected_writes = 0;
     uint64_t pc = g_.reset_vector;
@@ -547,25 +563,11 @@ class Driver {
     Check("exactly the non-x0 destinations were written",
           dut_->o_wb_wr_o == expected_writes,
           "wb_wr=" + Dec(dut_->o_wb_wr_o) + " expected " + Dec(expected_writes));
-    Check("the ECALL is refused, not executed",
-          dut_->o_unsupported_o >= 1 && dut_->o_illegal_o == 0,
-          "unsupported=" + Dec(dut_->o_unsupported_o) +
-              " illegal=" + Dec(dut_->o_illegal_o));
-    Check("no instruction was refused as illegal",
-          dut_->o_illegal_o == 0, "illegal=" + Dec(dut_->o_illegal_o));
-    Check("the machine stops at the refused ECALL", dut_->o_stopped_o != 0,
-          "stopped=" + Dec(dut_->o_stopped_o));
-    Check("the ROB is empty and the machine is quiescent",
-          dut_->o_rob_occupied_o == 0, "occupied=" + Dec(dut_->o_rob_occupied_o));
-    Check("the empty ROB is at a rename boundary",
-          dut_->o_rename_boundary_o != 0 && dut_->o_desc_live_o == 0,
-          "boundary=" + Dec(dut_->o_rename_boundary_o) + " desc_live=" +
-              Dec(dut_->o_desc_live_o));
-    Check("no squash, no journal overflow and no squashed allocation",
-          dut_->o_squash_nc_o == 0 && dut_->o_squash_under_o == 0 &&
-              dut_->o_journal_ovf_o == 0,
-          "squash_nc=" + Dec(dut_->o_squash_nc_o) + " under=" + Dec(dut_->o_squash_under_o) +
-              " journal=" + Dec(dut_->o_journal_ovf_o));
+    Check("the legal prefix raises no illegal-instruction exception",
+          trap_seen_ && trap_cause_ == 11,
+          "terminal cause=" + Dec(trap_cause_));
+    Check("no allocation journal overflow occurs",
+          dut_->o_journal_ovf_o == 0, "journal=" + Dec(dut_->o_journal_ovf_o));
     Check("every fetch and every retire was inside the memory map",
           imem_.faults() == 0 && mem_->access_fault_count() == 0,
           "imem faults=" + Dec(imem_.faults()) + " model faults=" +
@@ -573,10 +575,6 @@ class Driver {
     Check("x0's tag is never marked written",
           GenValid(0) == 0 && WbDone(0) == 0,
           "gen_valid=" + Dec(GenValid(0)) + " wb_done=" + Dec(WbDone(0)));
-    Check("the free set is back to its reset population",
-          dut_->o_free_count_o == (g_.prf_entries - 32),
-          "free=" + Dec(dut_->o_free_count_o) + " expected " +
-              Dec(g_.prf_entries - 32));
 
     phase1_retires_ = retires_.size();
     phase1_cycles_ = cycles_;
@@ -592,8 +590,7 @@ class Driver {
   std::string Summary(const Case& c) const {
     return std::string("case=") + c.id + " retires=" + Dec(phase1_retires_) +
            " cycles=" + Dec(phase1_cycles_) + " reserved_phases=" +
-           Dec(reserved_phases_) + " stopped=" + Dec(dut_->o_stopped_o) +
-           " free=" + Dec(dut_->o_free_count_o);
+           Dec(reserved_phases_) + " free=" + Dec(dut_->o_free_count_o);
   }
 
  private:
@@ -620,16 +617,13 @@ class Driver {
     dut_->dmem_rsp_valid_i = 0;
     dut_->dmem_rsp_rdata_i = 0;
     dut_->dmem_rsp_fault_i = 0;
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
-    dut_->arb_req_pc0_i = 0;
-    dut_->arb_req_pc1_i = 0;
-    dut_->arb_req_idx0_i = 0;
-    dut_->arb_req_idx1_i = 0;
-    dut_->arb_req_gen0_i = 0;
-    dut_->arb_req_gen1_i = 0;
-    dut_->arb_req_taken0_i = 0;
-    dut_->arb_req_taken1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+      dut_->arb_req_pc_i[c] = 0;
+      dut_->arb_req_idx_i[c] = 0;
+      dut_->arb_req_gen_i[c] = 0;
+      dut_->arb_req_taken_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_index_i = 0;
     dut_->arb_head_gen_i = 0;
@@ -664,9 +658,15 @@ class Driver {
   }
 
   void Observe() {
-    Check("the retire counter equals the event stream published so far",
-          dut_->o_commit_o == static_cast<uint32_t>(retires_.size()),
-          "counter=" + Dec(dut_->o_commit_o) + " events=" + Dec(retires_.size()));
+    if (dut_->o_trap_valid_o && !trap_seen_) {
+      trap_seen_ = true;
+      trap_cause_ = dut_->o_trap_cause_o;
+      trap_epc_ = dut_->o_trap_epc_o;
+      trap_tval_ = dut_->o_trap_tval_o;
+    }
+    Check("the retire counter equals the committed instruction events",
+          dut_->o_commit_o == committed_events_,
+          "counter=" + Dec(dut_->o_commit_o) + " committed=" + Dec(committed_events_));
     Check("ROB occupancy is within the ROB",
           dut_->o_rob_occupied_o <= g_.rob_entries,
           "occupied=" + Dec(dut_->o_rob_occupied_o));
@@ -686,6 +686,7 @@ class Driver {
       event.is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
       event.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
       retires_.Record(event);
+      if (!event.is_trap) ++committed_events_;
     }
 
     const bool progressed = dut_->o_commit_o != last_commit_ ||
@@ -698,6 +699,7 @@ class Driver {
 
   void RunReservedPhase(const ReservedPhase& phase) {
     retires_ = mosaic::EventTap();
+    committed_events_ = 0;
     cycles_ = 0;
     last_commit_ = 0;
     last_alloc_ = 0;
@@ -715,19 +717,23 @@ class Driver {
       }
     }
     Reset(kResetCycles);
-    while (dut_->o_stopped_o == 0 && cycles_ < window_) Cycle(false);
+    while (!trap_seen_ && cycles_ < window_) Cycle(false);
 
     const std::string op = phase.name;
-    Check(op + " stops the machine as an illegal instruction",
-          dut_->o_stopped_o != 0,
-          "stopped=" + Dec(dut_->o_stopped_o) + " -- " + Diagnose());
-    Check(op + " is refused as an illegal decode",
-          dut_->o_illegal_o == 1,
-          "illegal=" + Dec(dut_->o_illegal_o) + " (expected exactly 1)");
-    Check(op + " retires nothing", dut_->o_commit_o == 0,
-          "retired=" + Dec(dut_->o_commit_o));
-    Check(op + " leaves the ROB empty", dut_->o_rob_occupied_o == 0,
-          "occupied=" + Dec(dut_->o_rob_occupied_o));
+    Check(op + " raises a precise illegal-instruction exception",
+          trap_seen_ && trap_cause_ == 2 && trap_epc_ == g_.reset_vector &&
+              trap_tval_ == (phase.is16 ? uint64_t(phase.word & 0xffffu)
+                                       : uint64_t(phase.word)),
+          "cause=" + Dec(trap_cause_) + " epc=" + U64(trap_epc_) +
+              " tval=" + U64(trap_tval_) + " -- " + Diagnose());
+    Check(op + " retires no instruction or destination write",
+          dut_->o_commit_o == 0 && committed_events_ == 0 && dut_->o_wb_wr_o == 0,
+          "retired=" + Dec(dut_->o_commit_o) + " writes=" + Dec(dut_->o_wb_wr_o));
+    Check(op + " publishes only the precise non-writing trap event",
+          retires_.size() == 1 && retires_.events()[0].is_trap &&
+              retires_.events()[0].pc == g_.reset_vector &&
+              !retires_.events()[0].has_rd && !retires_.events()[0].is_store,
+          "events=" + Dec(retires_.size()));
   }
 
   std::string Diagnose() const {
@@ -737,9 +743,7 @@ class Driver {
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " inserted=" + Dec(dut_->o_dbg_ins_ctr_o) +
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
            " illegal=" + Dec(dut_->o_illegal_o) +
-           " unsupported=" + Dec(dut_->o_unsupported_o) +
            " last_progress=cycle " + Dec(last_progress_);
   }
 
@@ -775,12 +779,18 @@ class Driver {
   uint32_t ret_mask_ = 0;
   uint64_t cycles_ = 0;
   mosaic::EventTap retires_;
+  uint64_t committed_events_ = 0;
   uint64_t last_commit_ = 0;
   uint64_t last_alloc_ = 0;
   uint64_t last_progress_ = 0;
   size_t phase1_retires_ = 0;
   uint64_t phase1_cycles_ = 0;
   uint32_t reserved_phases_ = 0;
+  uint64_t terminal_pc_ = 0;
+  bool trap_seen_ = false;
+  uint64_t trap_cause_ = 0;
+  uint64_t trap_epc_ = 0;
+  uint64_t trap_tval_ = 0;
 };
 
 const Case* SelectCase(const std::string& id) {

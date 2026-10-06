@@ -1,0 +1,11 @@
+{
+ "binding": {
+  "kind": "control_record",
+  "record": "results/controls/scalar_diel/p3/summary.json",
+  "control": "MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT",
+  "expect_failure": "scalar-diel latency invariant mul route=fixed sweep=12"
+ },
+ "defects": [],
+ "replay": "Copy inputs/run_control.py to build/smoke_scalar_diel_control.py; run python3 build/smoke_scalar_diel_control.py from repository root",
+ "script_sha256": "ad405e57c86ac48dee41ab533ceee623642a72f3e75a6289513572e314533f93"
+}

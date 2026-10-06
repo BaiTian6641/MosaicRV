@@ -1,0 +1,29 @@
+{
+  "case": "hypervisor.core_interrupt_boundary",
+  "profile": "p3",
+  "attempts_so_far": 2,
+  "first_attempt": "C++ compile failure: private geometry assignment and undefined unused trap_index_of",
+  "second_attempt": {
+    "observed_exit": 1,
+    "result": {
+      "schema_version": 1,
+      "case": "hypervisor.core_interrupt_boundary",
+      "verdict": "FAIL",
+      "detail": "contract violated: vs-soft-enable at cycle 60001: stalled: head_pc=0x0000000000000000 occupied=0 retired=0 traps=0 priv=3 v=0 mstatus=0x0000000000001800 mip=0x0000000000000000",
+      "seed": 1,
+      "max_cycles": 4000000,
+      "checks": 239977,
+      "failures": 1,
+      "image": "",
+      "expect": "",
+      "tool": "Verilator 5.052 2026-09-05",
+      "timestamp": "2026-10-05T06:53:00Z",
+      "first_mismatch": "vs-soft-enable at cycle 60001: stalled: head_pc=0x0000000000000000 occupied=0 retired=0 traps=0 priv=3 v=0 mstatus=0x0000000000001800 mip=0x0000000000000000: expected the contract holds, got contract violated",
+      "failed_checks": [
+        "no contract violation"
+      ]
+    },
+    "run_log": "# profile p3\n$ /Users/flare/MosaicRV/build/p3/unit/hypervisor.core_interrupt_boundary/hypervisor.core_interrupt_boundary --case hypervisor.core_interrupt_boundary --out /Users/flare/MosaicRV/results/unit/hypervisor.core_interrupt_boundary/p3 --seed 1 --max-cycles 4000000\nMISMATCH vs-soft-enable at cycle 60001: stalled: head_pc=0x0000000000000000 occupied=0 retired=0 traps=0 priv=3 v=0 mstatus=0x0000000000001800 mip=0x0000000000000000: expected the contract holds, got contract violated\nCHECK FAILED: no contract violation\nhypervisor.core_interrupt_boundary: geometry retire_width=2 rob=64\nRESULT FAIL hypervisor.core_interrupt_boundary contract violated: vs-soft-enable at cycle 60001: stalled: head_pc=0x0000000000000000 occupied=0 retired=0 traps=0 priv=3 v=0 mstatus=0x0000000000001800 mip=0x0000000000000000\n"
+  },
+  "repaired_prerequisites": "Instruction response advancement; actual M router; nonoverlapping stage/handler layout; log count separated from address; VS accesses use S CSR aliases; arming labels identify CSR instruction; undefined labels fail closed."
+}

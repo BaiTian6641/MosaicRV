@@ -83,6 +83,7 @@ module mosaic_cluster_tb (
   logic fp_fmt, fp_dst_fp, fp_src1_fp, fp_src2_fp, fp_iw, fp_is;
   logic [2:0] fp_rm;
   logic [CT_XLEN-1:0] fp_a, fp_b;
+  logic [CT_XLEN-1:0] unused_fp_c;
   logic [CT_ROB_W-1:0] fp_rob_index;
   logic [CT_GEN_W-1:0] fp_rob_gen, fp_dst_gen;
   logic [CT_UOP_W-1:0] fp_uop_index;
@@ -96,6 +97,7 @@ module mosaic_cluster_tb (
       .ins_src1_ready(ins_src1_ready), .ins_src1_val(ins_src1_val),
       .ins_src2_tag(ins_src2_tag), .ins_src2_gen(ins_src2_gen),
       .ins_src2_ready(ins_src2_ready), .ins_src2_val(ins_src2_val),
+      .ins_src3_tag('0), .ins_src3_gen('0), .ins_src3_ready(1'b1), .ins_src3_val('0),
       .ins_dst_tag(ins_dst_tag), .ins_dst_gen(ins_dst_gen),
       .wu_valid(wu_valid), .wu_tag(wu_tag), .wu_gen(wu_gen), .wu_val(wu_val),
       .flush(flush), .flush_busy(flush_busy),
@@ -111,6 +113,7 @@ module mosaic_cluster_tb (
       .fp_req_fmt(fp_fmt), .fp_req_rm(fp_rm), .fp_req_dst_fp(fp_dst_fp),
       .fp_req_src1_fp(fp_src1_fp), .fp_req_src2_fp(fp_src2_fp),
       .fp_req_iw(fp_iw), .fp_req_is(fp_is), .fp_req_a(fp_a), .fp_req_b(fp_b),
+      .fp_req_c(unused_fp_c),
       .fp_req_rob_index(fp_rob_index), .fp_req_rob_gen(fp_rob_gen),
       .fp_req_uop_index(fp_uop_index), .fp_req_dst_tag(fp_dst_tag), .fp_req_dst_gen(fp_dst_gen),
       .o_occupied(occupied), .o_count(count), .o_full(full), .o_dst_conflict(dst_conflict),

@@ -1,0 +1,26 @@
+{
+  "command": "python3 tools/run_unit.py --profile p3 --case hypervisor.two_stage",
+  "observed_exit_code": 1,
+  "result": {
+    "schema_version": 1,
+    "case": "hypervisor.two_stage",
+    "verdict": "FAIL",
+    "detail": "contract violated: hlvx-vs-u-sum/no-fault: expected the condition to hold",
+    "seed": 1,
+    "max_cycles": 4000000,
+    "checks": 1,
+    "failures": 1,
+    "image": "",
+    "expect": "",
+    "tool": "Verilator 5.052 2026-09-05",
+    "timestamp": "2026-10-05T16:47:57Z",
+    "first_mismatch": "hlvx-vs-u-sum/no-fault: expected the condition to hold: expected VS-stage and G-stage translate VA->GPA->HPA, guest-page faults carry the faulting GPA, and the two stages compose, got contract violated",
+    "failed_checks": [
+      "no contract violation"
+    ]
+  },
+  "run_log": "# profile p3\n$ /Users/flare/MosaicRV/build/p3/unit/hypervisor.two_stage/hypervisor.two_stage --case hypervisor.two_stage --out /Users/flare/MosaicRV/results/unit/hypervisor.two_stage/p3 --seed 1 --max-cycles 4000000\nMISMATCH hlvx-vs-u-sum/no-fault: expected the condition to hold: expected VS-stage and G-stage translate VA->GPA->HPA, guest-page faults carry the faulting GPA, and the two stages compose, got contract violated\nCHECK FAILED: no contract violation\nRESULT FAIL hypervisor.two_stage contract violated: hlvx-vs-u-sum/no-fault: expected the condition to hold\n",
+  "binary_sha256": "eb9727a4eff8fdadc944de3369b66d03aa065b09190658ea954cc5ffda931ca6",
+  "scope": "After VS fault-class repair, HLVX load wrongly receives instruction-fetch U-page exclusion despite SUM=1",
+  "normative_source": "https://docs.riscv.org/reference/isa/v20260120/priv/hypervisor.html#14-1-3-1-hypervisor-virtual-machine-load-and-store-instructions"
+}

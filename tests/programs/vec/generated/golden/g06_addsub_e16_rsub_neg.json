@@ -1,0 +1,32 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "0080ff7ffeff0000ffbffe7ffdff0100f87ff97ffafff8fff93ffa7ffbfff7ff",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x08 avl=vlmax -> vl=8 (vlmax=8)",
+    "vle16.v: 8 element(s) from a+0",
+    "vrsub.vi: vd[i] = A[i] scalar - A[i] B, mod 2^16 -> [0x8000, 0x7fff, 0xfffe, 0x0000, 0xbfff, 0x7ffe, 0xfffd, 0x0001]",
+    "vadd.vx: vd[i] = A[i] + B, mod 2^16 -> [0x7ff8, 0x7ff9, 0xfffa, 0xfff8, 0x3ff9, 0x7ffa, 0xfffb, 0xfff7]",
+    "vse16.v: 8 active element(s) to res+0",
+    "vse16.v: 8 active element(s) to res+16"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [],
+  "program": "g06_addsub_e16_rsub_neg",
+  "sig": [
+    "0x660eff745b57bfb0",
+    "0x51723695806d36d2",
+    "0x75697e314880b759",
+    "0x8ef9a44792423df9"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 8,
+  "vlmax": 8,
+  "vtype": 8
+}

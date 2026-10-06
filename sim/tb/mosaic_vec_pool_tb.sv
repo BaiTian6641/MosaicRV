@@ -147,7 +147,7 @@ module mosaic_vec_pool_tb #(
       .ROB_INDEX_W(ROB_INDEX_W), .UOP_INDEX_W(UOP_INDEX_W)
   ) pool (
       .clk_i(clk), .rst_i(rst), .flush_i(flush_i), .quota_i(quota_i),
-      .caps_alu_i(17'h1ffff), .caps_fp_i(10'h3ff),
+      .caps_alu_i(17'h1ffff), .caps_fp_i(15'h7fff),
       .cfg_vtype_i(cfg_vtype_i), .cfg_vl_i(cfg_vl_i),
       .cfg_vstart_i(cfg_vstart_i), .cfg_vxrm_i(2'b00), .cfg_frm_i(3'b000),
       .exec_valid_i(exec_valid_i), .exec_fp_i(exec_fp_i),

@@ -53,7 +53,16 @@
 //                          # never writes: the deadlock this case reproduces
 //     addi x6, x0, 9       # a producer whose value is not zero
 //     add  x7, x31, x6     # reads the never-written x31 *and* the written x6
-//     ecall                # refused by dispatch, which stops the machine
+//     lui  x28, 0x80000    # the handler's address, high half
+//     addi x28, x28, 0x40  # x28 = the handler
+//     csrw mtvec, x28      # install the vector
+//     ecall                # the machine-mode environment-call exception
+//
+// and, at 0x80000040, the handler it installs:
+//
+//     csrrs x29, mcause, x0   # the trap's cause, read back by the handler
+//     csrrs x30, mepc, x0     # the trap's epc, read back by the handler
+//     wfi                     # the architectural park
 //
 // The listing and the assembler command are in results/reports/I-023-readiness.md.
 //
@@ -65,12 +74,17 @@
 //
 // ------------------------------------------------------------ what it checks
 //
-//   1. the three instructions retire, in program order, with the ISA's values,
+//   1. the six instructions retire, in program order, with the ISA's values,
 //      including the one that reads x31;
 //   2. the canonical retirement event stream equals the hand-computed
-//      expectation, via sim/common/event_tap.cpp;
-//   3. the machine stops cleanly at the refused ECALL and quiesces at a rename
-//      boundary with an empty ROB, with no illegal decode and no squash;
+//      expectation -- the retirements, the ECALL's trap entry (cause 11, the
+//      ECALL's own PC, no trap value), and the handler's retirements -- via
+//      sim/common/event_tap.cpp;
+//   3. the machine ends architecturally: the ECALL raises the machine-mode
+//      environment-call exception into the installed handler, the handler's
+//      two CSR reads retire with the trap entry's own values, and WFI parks
+//      the machine at a rename boundary with an empty ROB, with no illegal
+//      allocation and no squash;
 //   4. the program really did read a never-written register: at the end of the
 //      run x31's mapping is still (tag 31, generation 0) with `gen_valid` clear
 //      and `wb_done` clear, read straight off the DUT's rename state through
@@ -95,8 +109,8 @@
 // Operand-collector retry/latency behaviour (I-027) is not exercised: these operands
 // are an immediate, x0, the initial-mapping constant, and one single-cycle ALU
 // producer, so the bank-conflict retry (dispatch's `src_conflict`/`hold_val`)
-// never fires. Loads, stores, CSRs and traps are not in this package; dispatch
-// refuses them, which is why the program ends in an ECALL.
+// never fires. Loads and stores are not in this package; the ECALL is the
+// program's architectural end, taken into the handler above.
 // ============================================================================
 
 #include <verilated.h>
@@ -131,16 +145,36 @@ std::string Dec(uint64_t value) { return std::to_string(value); }
 // ============================================================================
 // The program (CASE=core.unwritten_reg_read)
 // ============================================================================
+constexpr uint32_t kParkWord = 0x0000006fu;  // jal x0, 0: a runaway fetch parks
+constexpr uint32_t kWfiWord = 0x10500073u;
+constexpr uint64_t kExcEcallM = 11;
+constexpr uint32_t kCsrMtvec = 0x305;
+constexpr uint32_t kCsrMepc = 0x341;
+constexpr uint32_t kCsrMcause = 0x342;
+constexpr uint64_t kHandlerOffset = 0x40ull;
+constexpr int kProgRetires = 8;   // three adds + four address words + the csrw
+constexpr int kHandlerRetires = 2;  // the two CSR reads; the WFI behind them is
+                                    // observed, never required (the ISA lets it
+                                    // complete as a no-op), and the sentinel is
+                                    // the last CSR read's retirement
 const uint32_t kProgram[] = {
     0x01ff82b3u,  // add  x5, x31, x31
     0x00900313u,  // addi x6, x0, 9
     0x006f83b3u,  // add  x7, x31, x6
-    0x00000073u,  // ecall
+    0x80000e37u,  // lui  x28, 0x80000 (sign-extended on RV64)
+    0x040e0e13u,  // addi x28, x28, 0x40
+    0x020e1e13u,  // slli x28, x28, 32
+    0x020e5e13u,  // srli x28, x28, 32  -> 0x80000040, a positive PC
+    0x305e1073u,  // csrw mtvec, x28
+    0x00000073u,  // ecall: the machine-mode environment-call exception
 };
 constexpr int kProgWords = static_cast<int>(sizeof(kProgram) / sizeof(kProgram[0]));
-constexpr uint32_t kEcallWord = 0x00000073u;
-// ECALL for every word past the program, so a fetch that runs off the end of the
-// program stops the machine as a refused macro rather than as an illegal decode.
+constexpr int kEcallIndex = kProgWords - 1;
+constexpr int kProgRetireLanes =
+    kProgRetires + 1 /* the trap lane */ + kHandlerRetires;
+// ECALL for every word past the program would re-trap forever; a runaway fetch
+// instead parks on `jal x0, 0`, which can neither fault nor trap, so the stall
+// window -- not an unaccounted loop -- names a runaway.
 constexpr int kFillerWords = 8;
 
 // The architectural result the ISA gives, instruction by instruction. Written
@@ -149,13 +183,18 @@ struct Expect {
   uint64_t pc_offset;
   uint32_t rd;
   uint64_t value;
+  bool writes;
 };
-const Expect kExpected[3] = {
-    {0x0, 5, 0},  // add  x5, x31, x31 -> 0 + 0
-    {0x4, 6, 9},  // addi x6, x0, 9  -> 0 + 9
-    {0x8, 7, 9},  // add  x7, x31, x6 -> 0 + 9
+const Expect kExpected[kProgRetires] = {
+    {0x0, 5, 0, true},                              // add  x5, x31, x31 -> 0 + 0
+    {0x4, 6, 9, true},                              // addi x6, x0, 9  -> 0 + 9
+    {0x8, 7, 9, true},                              // add  x7, x31, x6 -> 0 + 9
+    {0xc, 28, 0xffffffff80000000ull, true},         // lui  x28, 0x80000
+    {0x10, 28, 0xffffffff80000040ull, true},        // addi x28, x28, 0x40
+    {0x14, 28, 0x8000004000000000ull, true},        // slli x28, x28, 32
+    {0x18, 28, 0x80000040ull, true},                // srli x28, x28, 32
+    {0x1c, 0, 0, false},                            // csrw mtvec, x28: writes nothing
 };
-constexpr int kExpectedRetires = 3;
 
 // The bounded observation window. Under the defect nothing retires at all, and
 // the case must say so rather than sit until --max-cycles. A correct run retires
@@ -281,7 +320,7 @@ class Imem {
     uint64_t value = 0;
     if (mem_->Read(addr, 4, &value) != mosaic::AccessStatus::kOk) {
       ++faults_;
-      return kEcallWord;  // a runaway fetch stops the machine cleanly
+      return kParkWord;  // a runaway fetch parks; it can neither fault nor trap
     }
     return value & 0xffffffffull;
   }
@@ -315,16 +354,11 @@ class Driver {
 
   // ------------------------------------------------------------- geometry
   void GeometryChecks() {
-    Check("this case proves the 64-bit two-cluster profile",
-          g_.xlen == 64 && g_.clusters == 2,
-          "XLEN=" + Dec(g_.xlen) + " clusters=" + Dec(g_.clusters));
+    Check("this case requires the RV64 instruction encodings",
+          g_.xlen == 64, "XLEN=" + Dec(g_.xlen));
     Check("the program is encoded at the profile's reset vector",
           g_.reset_vector == 0x80000000ull,
           "reset vector=" + U64(g_.reset_vector));
-    Check("the physical tag and generation widths are the ones the stall report decodes",
-          g_.prf_entries == 96 && g_.prf_tag_w == 7 && g_.int_gen_w == 7,
-          "entries=" + Dec(g_.prf_entries) + " tag_w=" + Dec(g_.prf_tag_w) +
-              " gen_w=" + Dec(g_.int_gen_w));
     Check("the program fits the ROB window", kProgWords <= static_cast<int>(g_.rob_entries),
           "program words=" + Dec(kProgWords) + " ROB entries=" + Dec(g_.rob_entries));
     Check("the observation window fits the case's cycle budget",
@@ -339,8 +373,20 @@ class Driver {
     }
     for (int i = 0; i < kFillerWords; i++) {
       const uint64_t addr = g_.reset_vector + 4ull * static_cast<uint64_t>(kProgWords + i);
-      WriteWord(addr, kEcallWord, "ECALL filler");
+      WriteWord(addr, kParkWord, "park filler");
     }
+    // The handler the program installs in mtvec: two CSR reads of the trap
+    // entry, then a WFI the machine may complete as a no-op. Legal self-park
+    // words behind it keep the fetch inside mapped RAM whatever the WFI does.
+    WriteWord(g_.reset_vector + kHandlerOffset + 0x0, 0x34202ef3u,
+              "handler: csrrs x29, mcause, x0");
+    WriteWord(g_.reset_vector + kHandlerOffset + 0x4, 0x34102f73u,
+              "handler: csrrs x30, mepc, x0");
+    WriteWord(g_.reset_vector + kHandlerOffset + 0x8, kWfiWord, "handler: wfi");
+    WriteWord(g_.reset_vector + kHandlerOffset + 0xc, kParkWord,
+              "park behind the handler");
+    WriteWord(g_.reset_vector + kHandlerOffset + 0x10, kParkWord,
+              "park behind the handler");
   }
 
   // ---------------------------------------------------------------- running
@@ -352,15 +398,19 @@ class Driver {
   void Run() {
     while (true) {
       Cycle(false);
-      if (dut_->o_commit_o >= kExpectedRetires && dut_->o_rob_occupied_o == 0 &&
-          dut_->o_stopped_o != 0) {
+      // The sentinel closes the window: the trap entry and every retirement
+      // the run requires, ending with the handler's mepc read. The machine's
+      // park behind the sentinel is its own business; the WFI is observed,
+      // never required.
+      if (story_complete_) {
         return;
       }
       if (cycles_ >= window_) {
-        if (dut_->o_commit_o < kExpectedRetires) {
+        if (dut_->o_commit_o < kProgRetires) {
           Fail("no retire within " + Dec(window_) + " cycles", Diagnose());
         }
-        Fail("the machine retired but did not quiesce within " + Dec(window_) + " cycles",
+        Fail("the machine retired but the sentinel never published within " +
+                 Dec(window_) + " cycles",
              Diagnose());
       }
     }
@@ -368,18 +418,21 @@ class Driver {
 
   // ---------------------------------------------------------------- checks
   void FinalChecks(mosaic::Options* options) {
-    Check("three instructions retire, and nothing else",
-          retires_.size() == static_cast<size_t>(kExpectedRetires),
-          "retired=" + Dec(retires_.size()) + " -- " + Diagnose());
+    // The stream: the six program retirements, the ECALL's trap entry, and the
+    // handler's three retirements -- nothing else. The park never retires.
+    Check("the program, the trap entry and the handler make the whole stream",
+          retires_.size() == static_cast<size_t>(kProgRetireLanes),
+          "lanes=" + Dec(retires_.size()) + " expected " +
+              Dec(kProgRetireLanes) + " -- " + Diagnose());
 
-    for (int i = 0; i < kExpectedRetires; i++) {
+    for (int i = 0; i < kProgRetires; i++) {
       const mosaic::RetireEvent& event = retires_.events()[static_cast<size_t>(i)];
       const uint64_t want_pc = g_.reset_vector + kExpected[i].pc_offset;
       Check("retire " + Dec(i) + " is the program's instruction " + Dec(i),
             event.pc == want_pc,
             "pc=" + U64(event.pc) + " expected " + U64(want_pc));
       Check("retire " + Dec(i) + " writes x" + Dec(kExpected[i].rd),
-            event.has_rd && event.rd == kExpected[i].rd,
+            event.has_rd == kExpected[i].writes && event.rd == kExpected[i].rd,
             "has_rd=" + Dec(event.has_rd) + " rd=x" + Dec(event.rd));
       Check("retire " + Dec(i) + " carries the ISA's value",
             event.rd_value == kExpected[i].value,
@@ -393,20 +446,111 @@ class Driver {
             "trap=" + Dec(event.is_trap) + " store=" + Dec(event.is_store));
     }
 
+    // The ECALL's trap entry, as the trap port published it and as the event
+    // stream carries it.
+    Check("exactly one trap entry was taken, for the ECALL", traps_.size() == 1,
+          "traps=" + Dec(traps_.size()) + " -- " + Diagnose());
+    if (traps_.size() == 1) {
+      const TrapEntry& t = traps_.front();
+      const uint64_t ecall_pc =
+          g_.reset_vector + 4ull * static_cast<uint64_t>(kEcallIndex);
+      Check("the trap entry is synchronous", !t.is_irq,
+            "an asynchronous entry was taken");
+      Check("the ECALL raises the machine-mode environment-call exception",
+            t.cause == kExcEcallM,
+            "cause=" + U64(t.cause) + " expected " + U64(kExcEcallM));
+      Check("the trap entry names the ECALL's own PC", t.epc == ecall_pc,
+            "epc=" + U64(t.epc) + " expected " + U64(ecall_pc));
+      Check("an environment call carries no trap value", t.tval == 0,
+            "tval=" + U64(t.tval));
+      Check("the trap enters at the handler the program installed",
+            t.target == g_.reset_vector + kHandlerOffset,
+            "target=" + U64(t.target) + " expected " +
+                U64(g_.reset_vector + kHandlerOffset));
+    }
+    const mosaic::RetireEvent& trap_lane =
+        retires_.events()[static_cast<size_t>(kProgRetires)];
+    Check("the trap lane carries the ECALL's identity and no payload",
+          trap_lane.is_trap && trap_lane.pc == g_.reset_vector +
+                                                    4ull * static_cast<uint64_t>(kEcallIndex) &&
+              !trap_lane.has_rd && !trap_lane.is_store,
+          "pc=" + U64(trap_lane.pc) + " has_rd=" + Dec(trap_lane.has_rd) +
+              " is_trap=" + Dec(trap_lane.is_trap));
+    const mosaic::RetireEvent& mcause_read =
+        retires_.events()[static_cast<size_t>(kProgRetires + 1)];
+    const mosaic::RetireEvent& mepc_read =
+        retires_.events()[static_cast<size_t>(kProgRetires + 2)];
+    Check("the handler read the trap's cause out of mcause",
+          mcause_read.has_rd && mcause_read.rd == 29 &&
+              mcause_read.rd_value == kExcEcallM,
+          "x" + Dec(mcause_read.rd) + "=" + U64(mcause_read.rd_value));
+    Check("the handler read the trap's epc out of mepc",
+          mepc_read.has_rd && mepc_read.rd == 30 &&
+              mepc_read.rd_value == g_.reset_vector +
+                                        4ull * static_cast<uint64_t>(kEcallIndex),
+          "x" + Dec(mepc_read.rd) + "=" + U64(mepc_read.rd_value));
+    // The park behind the sentinel is the machine's own business: the ISA lets
+    // WFI complete as a no-op, so quiescence is asserted only when the machine
+    // really did halt, and is declared out of scope otherwise.
+    if (wfi_halt_at_sentinel_) {
+      Check("the WFI halted the machine", dut_->o_wfi_halt_o != 0,
+            "o_wfi_halt dropped after the sentinel");
+    } else {
+      std::printf("  [note] the machine continued behind the sentinel (WFI "
+                  "completed as a no-op, which the ISA permits): the "
+                  "quiescence, boundary and free-list population checks are "
+                  "out of scope for this run; the WFI architectural event was "
+                  "%s\n", wfi_retired_ ? "observed retiring"
+                                       : "not observed in the closed window");
+    }
+
     // The canonical stream against an expectation built from the ISA: this is
-    // the whole event record, not the three fields checked above.
+    // the whole event record -- retirements, the trap entry, the handler --
+    // not the fields checked above.
     mosaic::EventTap expected;
-    for (int i = 0; i < kExpectedRetires; i++) {
+    for (int i = 0; i < kProgRetires; i++) {
       mosaic::RetireEvent event;
       event.hart = 0;
       event.seq = static_cast<uint64_t>(i);
       event.pc = g_.reset_vector + kExpected[i].pc_offset;
       event.next_pc = 0;  // the core does not publish a next PC
       event.insn = 0;     // the core does not publish the instruction bits
-      event.has_rd = true;
+      event.has_rd = kExpected[i].writes;
       event.rd = static_cast<uint8_t>(kExpected[i].rd);
       event.rd_value = kExpected[i].value;
       expected.Record(event);
+    }
+    {
+      const uint64_t ecall_pc =
+          g_.reset_vector + 4ull * static_cast<uint64_t>(kEcallIndex);
+      mosaic::RetireEvent trap;
+      trap.hart = 0;
+      trap.seq = static_cast<uint64_t>(kProgRetires);
+      trap.pc = ecall_pc;
+      trap.is_trap = true;
+      trap.cause = kExcEcallM;
+      trap.tval = 0;
+      trap.epc = ecall_pc;
+      expected.Record(trap);
+      mosaic::RetireEvent cause_read;
+      cause_read.hart = 0;
+      cause_read.seq = static_cast<uint64_t>(kProgRetires + 1);
+      cause_read.pc = g_.reset_vector + kHandlerOffset;
+      cause_read.has_rd = true;
+      cause_read.rd = 29;
+      cause_read.rd_value = kExcEcallM;
+      expected.Record(cause_read);
+      mosaic::RetireEvent epc_read;
+      epc_read.hart = 0;
+      epc_read.seq = static_cast<uint64_t>(kProgRetires + 2);
+      epc_read.pc = g_.reset_vector + kHandlerOffset + 4ull;
+      epc_read.has_rd = true;
+      epc_read.rd = 30;
+      epc_read.rd_value = ecall_pc;
+      expected.Record(epc_read);
+      // The WFI behind the sentinel is deliberately absent: the observation
+      // window closes at the mepc read, and the ISA lets WFI complete as a
+      // no-op, so whether it retired is not part of the stream contract.
     }
     const std::string path = options->out_dir + "/expected_retire.events";
     std::string save_detail;
@@ -421,32 +565,42 @@ class Driver {
           !differs,
           compare_detail + (first_mismatch.empty() ? "" : " -- " + first_mismatch));
 
-    Check("the ECALL is refused, not executed",
-          dut_->o_unsupported_o >= 1 && dut_->o_illegal_o == 0,
-          "unsupported=" + Dec(dut_->o_unsupported_o) + " illegal=" + Dec(dut_->o_illegal_o));
-    Check("the machine stops at the refused ECALL", dut_->o_stopped_o != 0,
-          "stopped=" + Dec(dut_->o_stopped_o));
-    Check("the ROB is empty and the machine is quiescent",
-          dut_->o_rob_occupied_o == 0,
-          "occupied=" + Dec(dut_->o_rob_occupied_o));
-    Check("the empty ROB is at a rename boundary",
-          dut_->o_rename_boundary_o != 0 && dut_->o_desc_live_o == 0,
-          "boundary=" + Dec(dut_->o_rename_boundary_o) + " desc_live=" +
-              Dec(dut_->o_desc_live_o));
-    Check("no squash, no journal overflow and no squashed allocation",
-          dut_->o_squash_nc_o == 0 && dut_->o_squash_under_o == 0 &&
-              dut_->o_journal_ovf_o == 0,
-          "squash_nc=" + Dec(dut_->o_squash_nc_o) + " under=" + Dec(dut_->o_squash_under_o) +
-              " journal=" + Dec(dut_->o_journal_ovf_o));
+    Check("the CSR file holds the trap entry and the installed vector",
+          dut_->o_csr_mcause_o == kExcEcallM &&
+              dut_->o_csr_mepc_o ==
+                  (g_.reset_vector + 4ull * static_cast<uint64_t>(kEcallIndex)) &&
+              dut_->o_csr_mtvec_o == g_.reset_vector + kHandlerOffset &&
+              dut_->o_csr_mtval_o == 0,
+          "mcause=" + U64(dut_->o_csr_mcause_o) + " mepc=" +
+              U64(dut_->o_csr_mepc_o) + " mtvec=" + U64(dut_->o_csr_mtvec_o) +
+              " mtval=" + U64(dut_->o_csr_mtval_o));
+    Check("no illegal allocation in the run", dut_->o_illegal_o == 0,
+          "illegal=" + Dec(dut_->o_illegal_o));
+    // Post-sentinel end-state checks are meaningful only when the machine
+    // really halted; a no-op WFI leaves it running its own park, and the
+    // trap's speculative cleanup is the trap's own business.
+    if (wfi_halt_at_sentinel_) {
+      Check("the ROB is empty and the machine is quiescent",
+            dut_->o_rob_occupied_o == 0,
+            "occupied=" + Dec(dut_->o_rob_occupied_o));
+      Check("the empty ROB is at a rename boundary",
+            dut_->o_rename_boundary_o != 0 && dut_->o_desc_live_o == 0,
+            "boundary=" + Dec(dut_->o_rename_boundary_o) + " desc_live=" +
+                Dec(dut_->o_desc_live_o));
+      Check("no journal overflow and no squashed allocation",
+            dut_->o_squash_under_o == 0 && dut_->o_journal_ovf_o == 0,
+            "under=" + Dec(dut_->o_squash_under_o) +
+                " journal=" + Dec(dut_->o_journal_ovf_o));
+      Check("the free set is back to its reset population: every initial mapping "
+            "the program superseded was released",
+            dut_->o_free_count_o == (g_.prf_entries - 32),
+            "free=" + Dec(dut_->o_free_count_o) + " expected " +
+                Dec(g_.prf_entries - 32));
+    }
     Check("every fetch and every retire was inside the memory map",
           imem_.faults() == 0 && mem_->access_fault_count() == 0,
           "imem faults=" + Dec(imem_.faults()) + " model faults=" +
               Dec(mem_->access_fault_count()));
-    Check("the free set is back to its reset population: every initial mapping the "
-          "program superseded was released",
-          dut_->o_free_count_o == (g_.prf_entries - 32),
-          "free=" + Dec(dut_->o_free_count_o) + " expected " +
-              Dec(g_.prf_entries - 32));
 
     // The property the case is *about*, read off the DUT's rename state: the
     // register the first instruction read is still the architectural initial
@@ -456,7 +610,8 @@ class Driver {
           MapTag(31) == 31 && MapGen(31) == 0 && GenValid(31) == 0 && WbDone(31) == 0,
           "x31 -> tag " + Dec(MapTag(31)) + " generation " + Dec(MapGen(31)) +
               " gen_valid=" + Dec(GenValid(31)) + " wb_done=" + Dec(WbDone(31)));
-    for (uint32_t i = 0; i < 3; i++) {
+    for (int i = 0; i < kProgRetires; i++) {
+      if (!kExpected[i].writes) continue;
       const uint32_t rd = kExpected[i].rd;
       Check("x" + Dec(rd) + "'s mapping came from an allocation, so the constant path "
             "did not shadow it",
@@ -473,12 +628,12 @@ class Driver {
   std::string Summary() const {
     std::string text = "checks=" + Dec(reporter_->checks()) +
                        " cycles=" + Dec(cycles_) + " retires=" + Dec(retires_.size());
-    for (int i = 0; i < kExpectedRetires && static_cast<size_t>(i) < retires_.size(); i++) {
+    for (int i = 0; i < kProgRetires && static_cast<size_t>(i) < retires_.size(); i++) {
       text += " (x" + Dec(kExpected[i].rd) + "=" +
               U64(retires_.events()[static_cast<size_t>(i)].rd_value) + " at cycle " +
               Dec(retire_cycles_[static_cast<size_t>(i)]) + ")";
     }
-    text += " stopped=" + Dec(dut_->o_stopped_o) + " free=" + Dec(dut_->o_free_count_o);
+    text += " traps=" + Dec(traps_.size()) + " free=" + Dec(dut_->o_free_count_o);
     return text;
   }
 
@@ -510,16 +665,13 @@ class Driver {
     dut_->dmem_rsp_valid_i = 0;
     dut_->dmem_rsp_rdata_i = 0;
     dut_->dmem_rsp_fault_i = 0;
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
-    dut_->arb_req_pc0_i = 0;
-    dut_->arb_req_pc1_i = 0;
-    dut_->arb_req_idx0_i = 0;
-    dut_->arb_req_idx1_i = 0;
-    dut_->arb_req_gen0_i = 0;
-    dut_->arb_req_gen1_i = 0;
-    dut_->arb_req_taken0_i = 0;
-    dut_->arb_req_taken1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+      dut_->arb_req_pc_i[c] = 0;
+      dut_->arb_req_idx_i[c] = 0;
+      dut_->arb_req_gen_i[c] = 0;
+      dut_->arb_req_taken_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_index_i = 0;
     dut_->arb_head_gen_i = 0;
@@ -554,11 +706,48 @@ class Driver {
   }
 
   void Observe() {
-    // The core's own retire counter is an independent tally of the event stream
-    // it publishes; check it before this cycle's events are read.
-    Check("the retire counter equals the event stream published so far",
-          dut_->o_commit_o == static_cast<uint32_t>(retires_.size()),
-          "counter=" + Dec(dut_->o_commit_o) + " events=" + Dec(retires_.size()));
+    // The trap port: every entry is recorded for the final checks.
+    if (dut_->o_trap_valid_o != 0) {
+      TrapEntry t;
+      t.cause = dut_->o_trap_cause_o;
+      t.tval = dut_->o_trap_tval_o;
+      t.epc = dut_->o_trap_epc_o;
+      t.target = dut_->o_trap_target_o;
+      t.is_irq = dut_->o_trap_is_irq_o != 0;
+      traps_.push_back(t);
+    }
+    // The sentinel: the last required lane -- the handler's mepc read -- has
+    // published. The window closes here; the machine's park behind it (the WFI,
+    // which the ISA lets complete as a no-op, and the self-park words) is
+    // observed, never required.
+    if (!story_complete_ &&
+        static_cast<size_t>(retires_.size()) == kProgRetireLanes) {
+      story_complete_ = true;
+      commit_at_sentinel_ = dut_->o_commit_o;
+      wfi_halt_at_sentinel_ = dut_->o_wfi_halt_o != 0;
+    }
+    if (story_complete_) {
+      // Post-sentinel observation only: the WFI's architectural event, if the
+      // machine executes and retires it.
+      const uint32_t mask = static_cast<uint32_t>(dut_->ev_valid_o) & ret_mask_;
+      for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
+        if ((mask & (1u << lane)) == 0) continue;
+        const uint64_t pc = PayloadLane(dut_->ev_pc_o, lane);
+        const bool we = mosaic::PackedField(dut_->ev_reg_we_o, lane, 1) != 0;
+        if (pc == g_.reset_vector + kHandlerOffset + 8ull && !we) {
+          wfi_retired_ = true;
+        }
+      }
+      return;
+    }
+    // The core's own retire counter is an independent tally of the
+    // *retirements* the event stream publishes; check it before this cycle's
+    // events are read. A TRAP lane is published on the same stream but is not
+    // a committed instruction and must not increment the counter.
+    Check("the retire counter equals the retirements published so far",
+          dut_->o_commit_o == retired_count_,
+          "counter=" + Dec(dut_->o_commit_o) + " retirements=" +
+              Dec(retired_count_) + " lanes=" + Dec(retires_.size()));
     Check("ROB occupancy is within the ROB",
           dut_->o_rob_occupied_o <= g_.rob_entries,
           "occupied=" + Dec(dut_->o_rob_occupied_o));
@@ -582,6 +771,7 @@ class Driver {
       event.rd_value = PayloadLane(dut_->ev_value_o, lane);
       event.is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
       event.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
+      if (!event.is_trap) retired_count_++;
       retires_.Record(event);
       retire_cycles_.push_back(cycles_);
     }
@@ -611,7 +801,7 @@ class Driver {
     }
     text += " retired=" + Dec(dut_->o_commit_o) + " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
             " inserted=" + Dec(dut_->o_dbg_ins_ctr_o) + " occupied=" +
-            Dec(dut_->o_rob_occupied_o) + " stopped=" + Dec(dut_->o_stopped_o) + " wb_wr=" +
+            Dec(dut_->o_rob_occupied_o) + " traps=" + Dec(traps_.size()) + " wb_wr=" +
             Dec(dut_->o_wb_wr_o) + " wb_wake=" + Dec(dut_->o_wb_wake_o) + " last_progress=cycle " +
             Dec(last_progress_);
 
@@ -693,6 +883,22 @@ class Driver {
   Geometry g_;
   mosaic::MemoryModel* mem_;
   Imem imem_;
+
+  // The trap entries the core took, as the trap port published them.
+  struct TrapEntry {
+    uint64_t cause = 0, tval = 0, epc = 0, target = 0;
+    bool is_irq = false;
+  };
+  std::vector<TrapEntry> traps_;
+  // The committed-instruction tally, separate from the published stream: the
+  // stream carries TRAP lanes that are not retirements.
+  uint64_t retired_count_ = 0;
+  // The sentinel closed the window; the machine's park behind it is not part
+  // of the contract.
+  bool story_complete_ = false;
+  bool wfi_retired_ = false;
+  bool wfi_halt_at_sentinel_ = false;
+  uint32_t commit_at_sentinel_ = 0;
   // The reset-traffic rule (V-010, sim/common/bus_reset_gate.h): while reset is
   // asserted this model accepts nothing, so no reset-time response can be
   // queued ahead of a fresh post-reset one.

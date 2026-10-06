@@ -1,0 +1,113 @@
+{
+  "defined_blocks": [
+    {
+      "bytes": "222425272b2d",
+      "offset": 0
+    }
+  ],
+  "derivation": [
+    "vsetvli: vtypei=0x40 avl=vlmax -> vl=16 (vlmax=16)",
+    "vle8.v: 16 element(s) from m+0",
+    "vle8.v: 16 element(s) from a+0",
+    "vle8.v: 16 element(s) from seed+0",
+    "vcompress.vm: packed 6 element(s) -> [0x22, 0x24, 0x25, 0x27, 0x2b, 0x2d]",
+    "vse8.v: 16 active element(s) to res+0"
+  ],
+  "fill": [],
+  "input": 0,
+  "policy": [
+    {
+      "comp": "00",
+      "count": 1,
+      "esize": 1,
+      "offset": 6,
+      "old": "77",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00",
+      "count": 1,
+      "esize": 1,
+      "offset": 7,
+      "old": "77",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00",
+      "count": 1,
+      "esize": 1,
+      "offset": 8,
+      "old": "77",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00",
+      "count": 1,
+      "esize": 1,
+      "offset": 9,
+      "old": "77",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00",
+      "count": 1,
+      "esize": 1,
+      "offset": 10,
+      "old": "77",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00",
+      "count": 1,
+      "esize": 1,
+      "offset": 11,
+      "old": "77",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00",
+      "count": 1,
+      "esize": 1,
+      "offset": 12,
+      "old": "77",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00",
+      "count": 1,
+      "esize": 1,
+      "offset": 13,
+      "old": "77",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00",
+      "count": 1,
+      "esize": 1,
+      "offset": 14,
+      "old": "77",
+      "why": "tail-agnostic(vta=1)"
+    },
+    {
+      "comp": "00",
+      "count": 1,
+      "esize": 1,
+      "offset": 15,
+      "old": "77",
+      "why": "tail-agnostic(vta=1)"
+    }
+  ],
+  "program": "g46_compress_e8_span",
+  "sig": [
+    "0x1a829416554299e3",
+    "0xf6a57c4f9fb07fbe",
+    "0x43f60353a57d8d64",
+    "0x0eb82766ddecc427"
+  ],
+  "source_of_truth": "tools/mosaic/vec_oracle.py run_program",
+  "state": {},
+  "traps": [],
+  "vl": 16,
+  "vlmax": 16,
+  "vtype": 64
+}

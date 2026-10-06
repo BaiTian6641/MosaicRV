@@ -13,6 +13,8 @@ CONTROLS = {
     "rvv.exec_pool": (
         ("MOSAIC_VEC_POOL_MUTANT_LOST_LANE", "rtl/core/mosaic_vec_exec_pool.sv", "alias-vadd-full: architectural-byte v4"),
         ("MOSAIC_VEC_POOL_MUTANT_ALIAS_CLOBBER", "rtl/core/mosaic_vec_exec_pool.sv", "alias-vadd-full: architectural-byte v4"),
+        ("MOSAIC_VEC_POOL_MUTANT_NEWFP_SERIAL", "rtl/core/mosaic_vec_exec_pool.sv",
+         "fp-fma-wave-overlap: simultaneous genuine granted VRF reads"),
     ),
     "rvv.packet_width": (
         ("MOSAIC_VEC_CHAIN_MUTANT_STALE_PACKET", "rtl/core/mosaic_vec_chain.sv", "current-generation-forwarded-byte: architectural-byte producer[3]"),

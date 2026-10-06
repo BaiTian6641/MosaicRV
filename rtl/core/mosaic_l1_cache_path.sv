@@ -124,9 +124,18 @@ module mosaic_l1_cache_path #(
   output logic [2:0]                    cpu_rsp_len_o,
 
   // -------------------------------------------------------- memory service
+  // `mem_req_pf_o` / `mem_req_tag_o` are the request's origin identity, carried
+  // from the line path: 1 = this beat belongs to a prefetch line read (the tag
+  // is the prefetcher's id), 0 = demand traffic (a cache refill/writeback beat
+  // or a bypass store/AMO, tag 0). The memory QoS fabric classifies the beat
+  // by it (PREFETCH vs SCALAR) and names it in a cancellation; the core wires
+  // it into the fabric's dc origin split. The identity is the request's own,
+  // not a scheduling choice.
   output logic                          mem_req_valid_o,
   input  logic                          mem_req_ready_i,
   output mosaic_uop_pkg::mem_req_t      mem_req_o,
+  output logic                          mem_req_pf_o,
+  output logic [7:0]                    mem_req_tag_o,
   output logic [ID_W-1:0]               mem_req_id_o,
   output logic                          mem_req_cpu_o,
   output logic [EPOCH_W-1:0]            mem_req_epoch_o,
@@ -323,6 +332,16 @@ module mosaic_l1_cache_path #(
   mosaic_uop_pkg::mem_req_t bridge_mem_req;
   logic                    bridge_mem_resp_valid;
   logic                    bridge_line_req_ready;
+  // The line path's origin identity and cancellation (I-060/QoS): declared
+  // here, driven by the locality path, consumed by the bridge; the bridge's
+  // beat-side identity (`bridge_mem_pf`/`bridge_mem_tag`) is what leaves on
+  // the memory service port.
+  logic                    loc_line_req_pf;
+  logic [7:0]              loc_line_req_tag;
+  logic                    loc_line_cancel_valid;
+  logic [7:0]              loc_line_cancel_tag;
+  logic                    bridge_mem_pf;
+  logic [7:0]              bridge_mem_tag;
 
   // The cache's line port is the locality path's port; the locality path's
   // memory-side port is the bridge's. `loc_*` names the segment between them.
@@ -536,12 +555,18 @@ module mosaic_l1_cache_path #(
     .line_req_we     (loc_line_req_we),
     .line_req_addr   (loc_line_req_addr),
     .line_req_wdata  (loc_line_req_wdata),
+    .line_req_pf_i   (loc_line_req_pf),
+    .line_req_tag_i  (loc_line_req_tag),
+    .line_cancel_valid_i (loc_line_cancel_valid),
+    .line_cancel_tag_i   (loc_line_cancel_tag),
     .line_rsp_valid  (loc_line_rsp_valid),
     .line_rsp_rdata  (loc_line_rsp_rdata),
     .line_rsp_fault  (loc_line_rsp_fault),
     .mem_req_valid   (bridge_mem_req_valid),
     .mem_req_ready   (mem_req_ready_i && !bypass_offer_c),
     .mem_req         (bridge_mem_req),
+    .mem_pf_o        (bridge_mem_pf),
+    .mem_tag_o       (bridge_mem_tag),
     .mem_rsp_valid   (bridge_mem_resp_valid),
     .mem_rsp         (mem_rsp_i),
     .o_busy          (bridge_mem_busy)
@@ -579,6 +604,10 @@ module mosaic_l1_cache_path #(
     .bridge_line_rsp_valid       (loc_line_rsp_valid),
     .bridge_line_rsp_rdata       (loc_line_rsp_rdata),
     .bridge_line_rsp_fault       (loc_line_rsp_fault),
+    .bridge_line_req_pf_o        (loc_line_req_pf),
+    .bridge_line_req_tag_o       (loc_line_req_tag),
+    .bridge_line_cancel_valid_o  (loc_line_cancel_valid),
+    .bridge_line_cancel_tag_o    (loc_line_cancel_tag),
     .ctx_is_load_i               (lat_is_load_c),
     .ctx_vpn_i                   (lat_vpn_c),
     .ctx_asid_i                  (lat_asid_c),
@@ -767,6 +796,10 @@ module mosaic_l1_cache_path #(
                           (cbo_req_c || (cacheable_c ? cache_cpu_req_ready : mem_req_ready_i));
   assign mem_req_valid_o = wrap_mem_req_valid;
   assign mem_req_o = wrap_mem_req;
+  // The origin identity: a bypass is demand by definition; a bridge beat is
+  // whatever its line was (prefetch or demand), carried by the line path.
+  assign mem_req_pf_o  = bypass_offer_c ? 1'b0 : bridge_mem_pf;
+  assign mem_req_tag_o = bypass_offer_c ? 8'd0 : bridge_mem_tag;
   assign mem_req_id_o = bypass_offer_c ? cpu_req_id_i : '0;
   // Cache refill/writeback beats have no architectural CPU request identity.
   assign mem_req_cpu_o = bypass_offer_c;

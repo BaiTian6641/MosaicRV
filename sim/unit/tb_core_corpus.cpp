@@ -2,7 +2,8 @@
 // tb_core_corpus.cpp -- CASE=core.corpus_branch, work package I-023.
 //
 // The DUT is the integrated p0 core (the same top CASE=fabric.fixed_two_cluster
-// drives): fetch -> decode buffer -> dispatch -> two clusters -> writeback
+// drives): fetch -> decode buffer -> dispatch -> one issue queue per built
+// cluster -> writeback
 // arbiter -> ROB -> retire -> commit to rename, with the redirect arbiter on the
 // branch-resolution side.
 //
@@ -504,8 +505,9 @@ class Harness {
       dut_->imem_rsp_epoch_i = 0;
       dut_->imem_rsp_len_i = 0;
     }
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
 
@@ -573,9 +575,6 @@ class Harness {
     ++cycles_;
   }
 
-  bool Stopped() const { return stopped_; }
-  bool Occupied() const { return occupied_ != 0; }
-
   // What the machine is doing, for a failure message.
   std::string State() const {
     return "head_pc=" + U64(dut_->o_dbg_head_pc_o) +
@@ -583,7 +582,6 @@ class Harness {
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " retired=" + Dec(dut_->o_commit_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
            " redirects=" + Dec(dut_->o_redirect_o) +
            " recovering=" + Dec(dut_->o_recovering_o);
   }
@@ -651,23 +649,48 @@ class Harness {
 
     const uint32_t mask = static_cast<uint32_t>(dut_->ev_valid_o) & ret_mask_;
     if (std::getenv("MOSAIC_CORPUS_TRACE") != nullptr) {
-      static uint64_t last = ~0ull;
-      const uint64_t b = dut_->o_dbg_redir_o;
-      if (b != last) {
-        last = b;
-        std::printf("  [redir] cycle=%5llu c0v=%llu c0t=%llu c0idx=%llu c0gen=%llu "
-                    "c1v=%llu c1t=%llu c1idx=%llu c1gen=%llu | hv=%llu hr=%llu "
-                    "hidx=%llu hgen=%llu occ=%llu act=%llu tak=%llu bar=%llu rec=%llu\n",
-                    static_cast<unsigned long long>(cycles_),
-                    (unsigned long long)(b >> 0 & 1), (unsigned long long)(b >> 2 & 1),
-                    (unsigned long long)(b >> 7 & 0x3F), (unsigned long long)(b >> 13 & 0x7F),
-                    (unsigned long long)(b >> 1 & 1), (unsigned long long)(b >> 3 & 1),
-                    (unsigned long long)(b >> 22 & 0x3F), (unsigned long long)(b >> 28 & 0x7F),
-                    (unsigned long long)(b >> 35 & 1), (unsigned long long)(b >> 36 & 1),
-                    (unsigned long long)(b >> 37 & 0x3F), (unsigned long long)(b >> 43 & 0x7F),
-                    (unsigned long long)(b >> 54 & 0xFF), (unsigned long long)(b >> 50 & 1),
-                    (unsigned long long)(b >> 51 & 1), (unsigned long long)(b >> 52 & 1),
-                    (unsigned long long)(b >> 53 & 1));
+      // The bundle's generated layout (mosaic_core.sv's o_dbg_redir_bundle
+      // comment): one {valid, taken, idx, gen} window per cluster, then the
+      // arbiter's shared head/decision fields. The windows' width comes from
+      // the geometry, never a literal, and PackedField reads both the scalar
+      // and the word-array representation the width elaborates to.
+      static uint64_t last_lo = ~0ull;
+      static uint64_t last_hi = ~0ull;
+      const uint64_t lo = mosaic::PackedField(dut_->o_dbg_redir_o, 0, 64);
+      const uint64_t hi = mosaic::PackedField(dut_->o_dbg_redir_o, 2, 32);
+      if (lo != last_lo || hi != last_hi) {
+        last_lo = lo;
+        last_hi = hi;
+        const uint32_t win = 2u + g_.rob_index_w + g_.rob_gen_w;
+        const uint64_t idx_mask = (1ull << g_.rob_index_w) - 1ull;
+        const uint64_t gen_mask = (1ull << g_.rob_gen_w) - 1ull;
+        const uint64_t occ_mask = (1ull << g_.occ_w) - 1ull;
+        std::printf("  [redir] cycle=%5llu ", static_cast<unsigned long long>(cycles_));
+        for (uint32_t c = 0; c < g_.clusters; c++) {
+          const uint64_t w = mosaic::PackedField(dut_->o_dbg_redir_o, c, win);
+          std::printf("c%uv=%llu c%ut=%llu c%uidx=%llu c%ugen=%llu ",
+                      c, static_cast<unsigned long long>(w & 1),
+                      c, static_cast<unsigned long long>((w >> 1) & 1),
+                      c, static_cast<unsigned long long>((w >> 2) & idx_mask),
+                      c, static_cast<unsigned long long>(
+                             (w >> (2u + g_.rob_index_w)) & gen_mask));
+        }
+        const uint64_t head =
+            mosaic::PackedField(dut_->o_dbg_redir_o, g_.clusters, win);
+        const uint64_t tail = mosaic::PackedField(dut_->o_dbg_redir_o,
+                                                  g_.clusters + 1, 4u + g_.occ_w);
+        std::printf("| hv=%llu hr=%llu hidx=%llu hgen=%llu occ=%llu "
+                    "act=%llu tak=%llu bar=%llu rec=%llu\n",
+                    static_cast<unsigned long long>(head & 1),
+                    static_cast<unsigned long long>((head >> 1) & 1),
+                    static_cast<unsigned long long>((head >> 2) & idx_mask),
+                    static_cast<unsigned long long>(
+                        (head >> (2u + g_.rob_index_w)) & gen_mask),
+                    static_cast<unsigned long long>((tail >> 4) & occ_mask),
+                    static_cast<unsigned long long>(tail & 1),
+                    static_cast<unsigned long long>((tail >> 1) & 1),
+                    static_cast<unsigned long long>((tail >> 2) & 1),
+                    static_cast<unsigned long long>((tail >> 3) & 1));
       }
     }
     if (std::getenv("MOSAIC_CORPUS_FETCH") != nullptr) {
@@ -747,17 +770,19 @@ class Harness {
         comparisons_++;
       }
       if (std::getenv("MOSAIC_CORPUS_TRACE") != nullptr) {
+        std::string brs;
+        for (uint32_t c = 0; c < g_.clusters; c++) {
+          if (!brs.empty()) brs += " ";
+          brs += Dec(dut_->o_c_br_o[c]);
+        }
         std::printf("  [trace] cycle=%5llu retire pc=%s rd=%2u we=%u value=%s "
-                    "c0br=%s c1br=%s act=%s wait=%s\n",
+                    "br=[%s] act=%s wait=%s\n",
                     static_cast<unsigned long long>(cycles_), U64(r.pc).c_str(), r.rd,
-                    r.reg_we ? 1 : 0, U64(r.value).c_str(),
-                    Dec(dut_->o_c0_br_o).c_str(), Dec(dut_->o_c1_br_o).c_str(),
+                    r.reg_we ? 1 : 0, U64(r.value).c_str(), brs.c_str(),
                     Dec(dut_->o_redir_act_o).c_str(), Dec(dut_->o_redir_wait_o).c_str());
       }
     }
 
-    stopped_ = dut_->o_stopped_o != 0;
-    occupied_ = dut_->o_rob_occupied_o;
     ProgressCheck();
   }
 
@@ -782,7 +807,6 @@ class Harness {
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " retired=" + Dec(dut_->o_commit_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
            " redirects=" + Dec(dut_->o_redirect_o) +
            " recovering=" + Dec(dut_->o_recovering_o);
   }
@@ -810,8 +834,6 @@ class Harness {
   uint64_t last_commit_ = 0;
   uint64_t last_alloc_ = 0;
   uint64_t last_progress_ = 0;
-  bool stopped_ = false;
-  uint64_t occupied_ = 0;
 };
 
 // ============================================================================
@@ -913,8 +935,6 @@ struct RunResult {
   uint64_t dead_ctr = 0;
   uint64_t squash_acc = 0;
   uint64_t ckpt = 0;
-  uint64_t unsupported_ctr = 0;
-  uint64_t stop_ctr = 0;
   uint64_t cycles = 0;
   uint64_t comparison_count = 0;
 };
@@ -1090,8 +1110,6 @@ RunResult RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t max
   result.dead_ctr = dut->o_redir_dead_o;
   result.squash_acc = dut->o_squash_acc_o;
   result.ckpt = dut->o_ckpt_o;
-  result.unsupported_ctr = dut->o_unsupported_o;
-  result.stop_ctr = dut->o_stop_o;
   const uint64_t redirects_at_end = harness.redirects().size();
 
   // Let the authorised stores drain. Nothing is compared from here on; the
@@ -1146,7 +1164,7 @@ RunResult RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter, uint64_t max
 
   // ---- 2. the per-instruction architectural stream ----
   if (!ref.stopped) {
-    Fail(ph, "the reference model never reached a refused macro");
+    Fail(ph, "the reference model did not reach its own termination");
   }
   if (got.size() != ref.trace.size()) {
     std::string ctx = "\n";

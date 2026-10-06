@@ -1,0 +1,47 @@
+{
+  "covers": [
+    "LB",
+    "SB",
+    "ADDI",
+    "BEQ",
+    "BLTU"
+  ],
+  "inputs": [
+    {
+      "a": "0x9ce802b71d54a6f3",
+      "b": "0x0050000000000000",
+      "c": "0x0000000000000000",
+      "expect": {
+        "cap": 21,
+        "shape": 0
+      },
+      "index": 0,
+      "kind": "normal"
+    },
+    {
+      "a": "0x0000000000000000",
+      "b": "0x0000000000000000",
+      "c": "0x0000000000000001",
+      "expect": {
+        "cap": 16,
+        "shape": 1
+      },
+      "index": 1,
+      "kind": "boundary"
+    },
+    {
+      "a": "0x00000000000000ff",
+      "b": "0x00f0000000000000",
+      "c": "0x0000000000000003",
+      "expect": {
+        "cap": 31,
+        "shape": 3
+      },
+      "index": 2,
+      "kind": "adversarial"
+    }
+  ],
+  "oracle": "w12_rle",
+  "program": "w12_rle",
+  "title": "byte run-length encode with a 16..31 count cap over an 80-byte stream; work = bytes consumed + pairs"
+}

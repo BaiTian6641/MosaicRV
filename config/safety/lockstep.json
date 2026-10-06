@@ -1,0 +1,387 @@
+{
+ "schema_version": 1,
+ "source": [
+  "docs/implementation-plan.md#I-087",
+  "docs/architecture-review.md (§11.1, invariants AI-19..AI-22)",
+  "docs/stage-9-lockstep-safety.md",
+  "docs/configuration-plan.md (§3 MR-S-DCLS / MR-S-TMR)"
+ ],
+ "automatic_correction": false,
+ "safety_certification": {
+  "claimed": false,
+  "statement": "No mode declared in this file is certified, qualified or independently assessed against any functional-safety standard (ASIL/SIL/IEC 61508/ISO 26262). Component PASS on any registered case remains ordinary ISA verification and never implies safety acceptance; I-091 is a functional lockstep gate, not a certification. Stating a safety level before a formal assessment exists is the exact over-claim I-087 forbids."
+ },
+ "mode_definitions": {
+  "none": {
+   "summary": "No replica exists. Each profile is one ordinary single-core design; its normative ISA and backend behaviour are exactly the non-safety behaviour and are unchanged by this declaration.",
+   "replicas": 0,
+   "comparator": false,
+   "fault_action": "none",
+   "voting": {
+    "supported": false,
+    "statement": "No redundancy exists to vote on."
+   },
+   "recovery": {
+    "supported": false,
+    "statement": "Nothing to recover: no replica, no comparator, no fault-controller state."
+   },
+   "automatic_correction": false,
+   "shadow_delay_semantics": "No shadow exists; shadow_delay_cycles must be null in every none-mode profile declaration.",
+   "backing": {
+    "impl_tasks": [],
+    "verify_tasks": [],
+    "acceptance_gate": null,
+    "open_requirements": []
+   }
+  },
+  "dcls-lockstep": {
+   "summary": "Two independent replicas execute one logical hart's legal input stream; a comparator compares the declared observation points before any irreversible architectural effect is published. Detection only: on a mismatch the comparator cannot know which replica is correct. The default and only declared contract is fail-closed. A main/shadow pair is one fault-containment pair, not two architectural harts and never an SMT pair or a cohort (docs/architecture-review.md §11.1).",
+   "replicas": 2,
+   "comparator": true,
+   "fault_action": "fail_closed",
+   "voting": {
+    "supported": false,
+    "statement": "DCLS has no majority: a single wrong replica output is detectable but not correctable (docs/architecture-review.md §11.1, fault model)."
+   },
+   "recovery": {
+    "supported": false,
+    "statement": "On mismatch: block every unpublished commit/store/AMO/MMIO, report to the fault controller, enter safe halt or controlled reset. No automatic resumption, repair, retry-past-fault or correction."
+   },
+   "automatic_correction": false,
+   "shadow_delay_semantics": "shadow_delay_cycles D >= 0 per profile: 0 is spatial lockstep (same-cycle pair), D > 0 is delayed lockstep with input and main-output alignment to one comparison point. Delay is a detection/common-cause property only; it never changes architectural order, and every pending main architectural effect is held until the shadow's evidence arrives (AI-20). The shadow must receive equivalent legal inputs and resources; a starved shadow must never be reported as a fault-free lockstep run.",
+   "backing": {
+    "impl_tasks": ["I-088", "I-089", "I-090"],
+    "verify_tasks": ["V-081", "V-082", "V-083", "V-084"],
+    "acceptance_gate": "I-091",
+    "open_requirements": []
+   }
+  },
+  "tmr-lockstep": {
+   "summary": "Three replicas of one logical hart with a protected pre-effect majority record vote (docs/configuration-plan.md §3.3). Future research definition only: I-087 declares the shape so it cannot be confused with DCLS, and nothing in this tree implements or verifies it.",
+   "replicas": 3,
+   "comparator": true,
+   "fault_action": "fail_closed",
+   "voting": {
+    "supported": false,
+    "statement": "No voter implementation or verification task exists in this tree. Advertising voting or recovery for TMR before its tasks are registered and delivered is the TMR-overclaim failure I-087 names; a bad replica is not voted away and redundancy margin is not automatically restored."
+   },
+   "recovery": {
+    "supported": false,
+    "statement": "No quorum-loss, voter-fault or bounded-degraded-mode policy is defined or implemented; recovery stays unsupported until dedicated tasks deliver."
+   },
+   "automatic_correction": false,
+   "shadow_delay_semantics": "Same D contract as dcls-lockstep (0 = spatial, D > 0 delayed); all three replicas align their records at the declared observation points before the (future) voter.",
+   "backing": {
+    "impl_tasks": ["I-088", "I-089", "I-090"],
+    "verify_tasks": ["V-081", "V-082", "V-083", "V-084"],
+    "acceptance_gate": "I-091",
+    "open_requirements": [
+     "A registered implementation and verification task pair for the TMR voter with protected pre-effect majority record vote (docs/configuration-plan.md §3.3) does not exist; tmr-lockstep is not selectable until such tasks are registered and delivered."
+    ]
+   }
+  }
+ },
+ "fault_model": {
+  "detected": [
+   "A single-replica permanent or transient fault in replicated state - PC/control flow, fetch/decode metadata, rename ownership, ROB commit decision, CSR/trap/interrupt decision, FU result/flags, LSQ address/data, vector descriptor/element result, memory request - that changes any declared observation point before publication.",
+   "A replica-internal fault that makes one replica raise a different trap, take a different interrupt boundary or produce a different memory-request record than its pair.",
+   "A fault that causes one replica to publish an architectural effect its pair did not authorize; the publication gate holds the effect until both replicas agree."
+  ],
+  "not_detected": [
+   "A common-mode fault in a shared domain that carries only a residual-risk record (RAM, clock/reset, bus/interconnect, debug/DFT, input distribution): it corrupts both replicas identically and the comparator sees agreement (AI-21).",
+   "A fault in the comparator, delay path or fault controller itself, unless those are independently protected (AI-22).",
+   "A fault confined to state whose raw values are not replica-comparable (HPM event counts, physical-time reads, debug metadata): value comparison excludes the raw values only. It does not excuse the architectural results derived from such state - any counter read result can feed a branch, store or trap, so counter reads and branches are never forbidden or narrowed; minstret/HPM/overflow-derived decisions are compared at the same logical age, and time/cycle inputs only against the declared synchronized source, whose shared distribution carries its own common-mode residual/protection requirement.",
+   "A differently-synchronized asynchronous input reaching the two replicas unequally when input-distribution protection is absent - both a false-mismatch and a corrupt-both hazard (AI-19).",
+   "Redundancy removed by synthesis/DFT/reconfiguration tooling: undetectable by any runtime comparator; only the per-target physical gates (V-084, H-048/H-049) can prove survival, and none has run in this tree."
+  ],
+  "mismatch_action": "fail_closed",
+  "majority_voting": false,
+  "certification_basis": "None. The detection statements above are design contracts binding future tasks (I-088..I-091, V-081..V-084); they are not evidence. No lockstep fault has ever been injected in this tree, and 'no error observed' is not fault coverage."
+ },
+ "observation_points": {
+  "pc-control-flow": {
+   "description": "PC and branch/control-flow resolution per instruction.",
+   "class": "replicated-architectural"
+  },
+  "fetch-decode-metadata": {
+   "description": "Fetched instruction bits/length and decode classification.",
+   "class": "replicated-architectural"
+  },
+  "rename-ownership": {
+   "description": "RAT/free-list ownership decisions.",
+   "class": "replicated-architectural"
+  },
+  "gpr-prf-stored-state": {
+   "description": "Stored integer state: architectural GPR values as held in the physical PRF, including the rename/allocation generation state that makes a stored value the committed one. A stored-value class, not merely the rename decision.",
+   "class": "stored-architectural-state"
+  },
+  "rob-commit-decision": {
+   "description": "In-order ROB commit/kill decisions.",
+   "class": "replicated-architectural"
+  },
+  "csr-trap-interrupt-decision": {
+   "description": "CSR read/write effects and trap/interrupt entry decisions, including translation and permission verdicts (satp/PMP/physical barriers).",
+   "class": "replicated-architectural"
+  },
+  "counter-time-state": {
+   "description": "Counter/time CSR read results and the events derived from them. Every architectural counter read result can feed a branch, store or trap, so counter reads are never forbidden or narrowed: minstret and HPM counts are compared at the same logical age; mcycle/time are compared only against the declared synchronized physical-time source distributed identically to both replicas, and that shared source's distribution carries its own common-mode residual/protection requirement (clint, AI-19).",
+   "class": "replicated-architectural"
+  },
+  "fu-result-flags": {
+   "description": "FU results and flags, including FP accrued flags.",
+   "class": "replicated-architectural"
+  },
+  "fpr-stored-state": {
+   "description": "Stored FP state: FP register file contents with fflags/frm/fcsr. The FP unit is instantiated in the core even where F/D is not ISA-advertised, so this stored-value class exists at every profile.",
+   "class": "stored-architectural-state"
+  },
+  "lsq-address-data": {
+   "description": "LSQ address/data records per memory operation, including AMO read-modify-write records.",
+   "class": "replicated-architectural"
+  },
+  "vector-descriptor-element-result": {
+   "description": "Vector descriptor progress and per-element results.",
+   "class": "replicated-architectural"
+  },
+  "vrf-stored-state": {
+   "description": "Stored vector state: VRF contents with the vector generation state (vtype/vstart/vl) that says which stored element values are committed. The vector unit/VRF is instantiated in the core even where V is not ISA-advertised.",
+   "class": "stored-architectural-state"
+  },
+  "memory-request": {
+   "description": "Outbound memory request records: address, width, byte mask, kind, permission verdict.",
+   "class": "replicated-architectural"
+  },
+  "commit-exception": {
+   "description": "Retirement and exception reporting decisions.",
+   "class": "replicated-architectural"
+  },
+  "architectural-output": {
+   "description": "The final architectural effect at the publication gate: commit, store, AMO and MMIO before irreversibility.",
+   "class": "publication-gate"
+  }
+ },
+ "shared_domain_protections": {
+  "ecc": "SECDED-class code on the shared storage instance.",
+  "parity": "Parity with detection (no correction) on the shared structure.",
+  "crc": "CRC over transferred records on the shared path.",
+  "address-transaction-binding": "Protected address/transaction binding so a response cannot be attributed to the wrong request.",
+  "independent-monitor": "An independent monitor/watchdog outside both replicas observes the shared domain.",
+  "replicated-with-compare": "The domain itself is duplicated with a comparator on its outputs."
+ },
+ "profiles": {
+  "p0": {
+   "mode": "none",
+   "protected_harts": [],
+   "protected_resources": [],
+   "replicated_state": [],
+   "replicable_on_enable": [
+    {"point": "pc-control-flow", "surfaces": ["hart0 PC and branch resolution"]},
+    {"point": "fetch-decode-metadata", "surfaces": ["hart0 fetched bits/length and decode class"]},
+    {"point": "rename-ownership", "surfaces": ["hart0 RAT and free-list ownership"]},
+    {"point": "rob-commit-decision", "surfaces": ["hart0 ROB commit decisions"]},
+    {"point": "csr-trap-interrupt-decision", "surfaces": ["hart0 M-mode CSR state", "hart0 trap/interrupt entry decisions", "hart0 FP CSRs fflags/frm/fcsr (csr/mode_m.json fp-state rows, present while F/D is unadvertised)"]},
+    {"point": "gpr-prf-stored-state", "surfaces": ["hart0 architectural GPR values as held in the physical PRF (config/geometry int_prf) with their rename/allocation generation state"]},
+    {"point": "fu-result-flags", "surfaces": ["hart0 ALU/MUL/DIV results", "hart0 FP unit results and flags (MOSAIC_FP_UNITS=1 in the generated config package, instantiated while F/D is not advertised)"]},
+    {"point": "fpr-stored-state", "surfaces": ["hart0 FP register file contents (present but F/D-unadvertised): stored FP values with fflags/frm/fcsr from the csr/mode_m.json fp-state rows"]},
+    {"point": "lsq-address-data", "surfaces": ["hart0 single-LSU address/data records"]},
+    {"point": "vector-descriptor-element-result", "surfaces": ["hart0 vector descriptor progress and per-element results (MOSAIC_VEC_UNITS=1, instantiated while V is not advertised)"]},
+    {"point": "vrf-stored-state", "surfaces": ["hart0 VRF contents with vector generation state vtype/vstart/vl (MOSAIC_VEC_UNITS=1, MOSAIC_VEC_LANES=1, MOSAIC_VEC_VLEN=128 in the generated config package, present but V-unadvertised)"]},
+    {"point": "counter-time-state", "surfaces": ["hart0 minstret: retired-instruction count, deterministic per legal input stream; replica read results compared at the same logical age", "hart0 mcycle/time: physical-time-driven reads, comparable only against the declared synchronized physical-time source distributed identically to both replicas; software reads of and branches on these counters are ordinary architecture and are never forbidden or narrowed; the shared source's distribution carries its own common-mode residual/protection requirement (clint, AI-19)", "hart0 hpmcounter3..5 read-shadow state (csr/mode_m.json) and any counting state behind it: values are implementation observability and not compared raw; a counter-derived controlling event follows the same logical-age or synchronized-source contract"]},
+    {"point": "memory-request", "surfaces": ["hart0 outbound request records to the ordered endpoint"]},
+    {"point": "commit-exception", "surfaces": ["hart0 retirement and exception decisions"]},
+    {"point": "architectural-output", "surfaces": ["hart0 commit/store/MMIO publication gate"]}
+   ],
+   "shared_domains": [
+    {"name": "ram@0x80000000+2MiB (single RAM instance, config/memory/p0.json)", "protection": null, "residual_risk": "One storage instance feeds every load and would feed both replicas; an uncorrected cell/word fault corrupts both identically. No ECC/parity exists in rtl/."},
+    {"name": "boot_rom@0x0+4KiB", "protection": null, "residual_risk": "Read-only, but a corruption replays identically in any future replica pair."},
+    {"name": "clint@0x2000000 (mtime/time/msip)", "protection": null, "residual_risk": "Shared asynchronous time and software-interrupt source; unsynchronized edges would be a false-mismatch and corrupt-both hazard (AI-19)."},
+    {"name": "uart@0x100000 and test_harness@0x102000 MMIO endpoints", "protection": null, "residual_risk": "Single external endpoint; irreversibility begins at its bus acceptance, so any future publication gate must sit before it."},
+    {"name": "clock/reset distribution", "protection": null, "residual_risk": "Single clock/reset domain; a shared disturbance reaches both replicas identically."},
+    {"name": "debug/DFT infrastructure", "protection": null, "residual_risk": "Debug or scan activity is outside the comparator and can mask or bypass detection (AI-22); no debug-mode safety claim exists."}
+   ],
+   "noncomparable_state": [
+    {"name": "mcycle and time CSR read values", "reason": "Physical-time-driven: raw values differ legally between replicas unless sampling is aligned to the declared synchronized physical-time source distributed identically to both replicas. Software reads of and branches on cycle/time are ordinary architecture and are never forbidden or narrowed; comparison happens only at the declared synchronized boundaries, and the shared source's distribution is itself a shared domain with a residual/protection obligation (clint, AI-19)."},
+    {"name": "hpmcounter3..31 event-counter state (Zihpm)", "reason": "Counter VALUES are implementation observability and differ legally between replicas, so raw counts are not compared; the counters remain architecturally readable and a counter-derived controlling event (a Sscofpmf-class overflow interrupt where implemented) is an architectural decision covered by the counter-time-state logical-age/synchronized-source contract, never by unaligned raw counts."},
+    {"name": "debug/trace observability metadata", "reason": "Debug-only; excluded from comparison and from authorization decisions."}
+   ],
+   "observation_points": [],
+   "shadow_delay_cycles": null,
+   "policies": {
+    "debug": "normal-unrestricted",
+    "reset": "normal-single-replica",
+    "reconfiguration": "normal-fabric-leasing",
+    "fault_action": "none"
+   },
+   "residual_common_mode_faults": [
+    "Uncorrected fault in the single RAM instance (no ECC/parity exists in rtl/).",
+    "Clock/reset disturbance reaches the whole design.",
+    "Asynchronous clint edges are not synchronized per replica.",
+    "Debug/scan activity can silently defeat any future detection claim (AI-22)."
+   ]
+  },
+  "p1": {
+   "mode": "none",
+   "protected_harts": [],
+   "protected_resources": [],
+   "replicated_state": [],
+   "replicable_on_enable": [
+    {"point": "pc-control-flow", "surfaces": ["hart0 PC and branch resolution"]},
+    {"point": "fetch-decode-metadata", "surfaces": ["hart0 fetched bits/length and decode class (16/32-bit boundary at p1)"]},
+    {"point": "rename-ownership", "surfaces": ["hart0 RAT and free-list ownership"]},
+    {"point": "rob-commit-decision", "surfaces": ["hart0 ROB commit decisions"]},
+    {"point": "csr-trap-interrupt-decision", "surfaces": ["hart0 M/S/U CSR state", "hart0 trap/interrupt/exception decisions", "hart0 Sv39 walk and PMP permission verdicts", "hart0 FP CSRs fflags/frm/fcsr (csr/mode_m.json fp-state rows, present while F/D is unadvertised)"]},
+    {"point": "gpr-prf-stored-state", "surfaces": ["hart0 architectural GPR values as held in the physical PRF (config/geometry int_prf) with their rename/allocation generation state"]},
+    {"point": "fu-result-flags", "surfaces": ["hart0 ALU/MUL/DIV results", "hart0 FP unit results and flags (MOSAIC_FP_UNITS=1 in the generated config package, instantiated while F/D is not advertised)"]},
+    {"point": "fpr-stored-state", "surfaces": ["hart0 FP register file contents (present but F/D-unadvertised): stored FP values with fflags/frm/fcsr from the csr/mode_m.json fp-state rows"]},
+    {"point": "lsq-address-data", "surfaces": ["hart0 LSU address/data records", "hart0 AMO/LR/SC records"]},
+    {"point": "vector-descriptor-element-result", "surfaces": ["hart0 vector descriptor progress and per-element results (MOSAIC_VEC_UNITS=1, instantiated while V is not advertised)"]},
+    {"point": "vrf-stored-state", "surfaces": ["hart0 VRF contents with vector generation state vtype/vstart/vl (MOSAIC_VEC_UNITS=1, MOSAIC_VEC_LANES=1, MOSAIC_VEC_VLEN=128 in the generated config package, present but V-unadvertised)"]},
+    {"point": "counter-time-state", "surfaces": ["hart0 minstret: retired-instruction count, deterministic per legal input stream; replica read results compared at the same logical age", "hart0 mcycle/time: physical-time-driven reads, comparable only against the declared synchronized physical-time source distributed identically to both replicas; software reads of and branches on these counters are ordinary architecture and are never forbidden or narrowed; the shared source's distribution carries its own common-mode residual/protection requirement (clint, AI-19)", "hart0 hpmcounter3..7 event counts per config/pmu/p1.json and hpmcounter8..31 shadow state: values are implementation observability and not compared raw; the Sscofpmf-class overflow interrupt decision derived from them is an architectural controlling event compared at the same logical age or against the declared synchronized source"]},
+    {"point": "memory-request", "surfaces": ["hart0 outbound request records incl. misaligned split beats"]},
+    {"point": "commit-exception", "surfaces": ["hart0 retirement and exception decisions"]},
+    {"point": "architectural-output", "surfaces": ["hart0 commit/store/AMO/MMIO publication gate"]}
+   ],
+   "shared_domains": [
+    {"name": "ram@0x80000000+2MiB (single cacheable RAM instance, config/memory/p1.json)", "protection": null, "residual_risk": "One storage instance behind the cacheable path; an uncorrected fault corrupts every consumer including both replicas of a future pair. No ECC/parity exists in rtl/."},
+    {"name": "cache maintenance path (Zicbom/Zicbop, cacheable flag on ram)", "protection": null, "residual_risk": "Cache-block maintenance operations act on shared storage outside any replica pair; a maintenance racing a comparison is a common-mode ordering hazard."},
+    {"name": "boot_rom@0x0+4KiB", "protection": null, "residual_risk": "Read-only, but a corruption replays identically in any future replica pair."},
+    {"name": "clint@0x2000000 and clint_msip@0xc0000", "protection": null, "residual_risk": "Shared asynchronous time and software-interrupt source; unsynchronized edges would be a false-mismatch and corrupt-both hazard (AI-19)."},
+    {"name": "uart@0x100000 and test_harness@0x102000 MMIO endpoints", "protection": null, "residual_risk": "Single external endpoint; irreversibility begins at its bus acceptance, so any future publication gate must sit before it."},
+    {"name": "clock/reset distribution", "protection": null, "residual_risk": "Single clock/reset domain; a shared disturbance reaches both replicas identically."},
+    {"name": "debug/DFT infrastructure", "protection": null, "residual_risk": "Debug or scan activity is outside the comparator and can mask or bypass detection (AI-22); no debug-mode safety claim exists."}
+   ],
+   "noncomparable_state": [
+    {"name": "mcycle and time CSR read values", "reason": "Physical-time-driven: raw values differ legally between replicas unless sampling is aligned to the declared synchronized physical-time source distributed identically to both replicas. Software reads of and branches on cycle/time are ordinary architecture and are never forbidden or narrowed; comparison happens only at the declared synchronized boundaries, and the shared source's distribution is itself a shared domain with a residual/protection obligation (clint, AI-19)."},
+    {"name": "hpmcounter3..31 and mhpmevent3..7 event-counter state (Zihpm)", "reason": "Counter VALUES are implementation observability and differ legally between replicas, so raw counts are not compared; the counters remain architecturally readable and a counter-derived controlling event (a Sscofpmf-class overflow interrupt where implemented) is an architectural decision covered by the counter-time-state logical-age/synchronized-source contract, never by unaligned raw counts."},
+    {"name": "debug/trace observability metadata", "reason": "Debug-only; excluded from comparison and from authorization decisions."}
+   ],
+   "observation_points": [],
+   "shadow_delay_cycles": null,
+   "policies": {
+    "debug": "normal-unrestricted",
+    "reset": "normal-single-replica",
+    "reconfiguration": "normal-fabric-leasing",
+    "fault_action": "none"
+   },
+   "residual_common_mode_faults": [
+    "Uncorrected fault in the single cacheable RAM instance (no ECC/parity exists in rtl/).",
+    "Cache/maintenance-path fault common to every consumer.",
+    "Clock/reset disturbance reaches the whole design.",
+    "Asynchronous clint edges are not synchronized per replica.",
+    "Debug/scan activity can silently defeat any future detection claim (AI-22)."
+   ]
+  },
+  "p2": {
+   "mode": "none",
+   "protected_harts": [],
+   "protected_resources": [],
+   "replicated_state": [],
+   "replicable_on_enable": [
+    {"point": "pc-control-flow", "surfaces": ["hart0 PC and branch resolution"]},
+    {"point": "fetch-decode-metadata", "surfaces": ["hart0 fetched bits/length and decode class"]},
+    {"point": "rename-ownership", "surfaces": ["hart0 RAT and free-list ownership"]},
+    {"point": "rob-commit-decision", "surfaces": ["hart0 ROB commit decisions incl. vector macro records"]},
+    {"point": "csr-trap-interrupt-decision", "surfaces": ["hart0 M/S/U CSR state", "hart0 trap/interrupt/exception decisions", "hart0 Sv39 walk and PMP permission verdicts", "hart0 vector CSR state (vstart/vl/vtype/vxsat/vxrm)"]},
+    {"point": "fu-result-flags", "surfaces": ["hart0 ALU/MUL/DIV results", "hart0 F/D results and accrued fflags"]},
+    {"point": "gpr-prf-stored-state", "surfaces": ["hart0 architectural GPR values as held in the physical PRF (config/geometry int_prf) with their rename/allocation generation state"]},
+    {"point": "fpr-stored-state", "surfaces": ["hart0 FP register file contents: stored FP values with fflags/frm/fcsr (instantiated F/D; advertisement remains delivery-gated)"]},
+    {"point": "lsq-address-data", "surfaces": ["hart0 LSU address/data records", "hart0 AMO/LR/SC records"]},
+    {"point": "vector-descriptor-element-result", "surfaces": ["hart0 vector descriptor progress", "hart0 per-element results and fault-only-first boundaries"]},
+    {"point": "vrf-stored-state", "surfaces": ["hart0 VRF contents with vector generation state vtype/vstart/vl (MOSAIC_VEC_LANES=8, MOSAIC_VEC_VLEN=128): stored vector register values"]},
+    {"point": "counter-time-state", "surfaces": ["hart0 minstret: retired-instruction count, deterministic per legal input stream; replica read results compared at the same logical age", "hart0 mcycle/time: physical-time-driven reads, comparable only against the declared synchronized physical-time source distributed identically to both replicas; software reads of and branches on these counters are ordinary architecture and are never forbidden or narrowed; the shared source's distribution carries its own common-mode residual/protection requirement (clint, AI-19)", "hart0 hpmcounter3..31 event-counter state (Zihpm): values are implementation observability and not compared raw; where a counting mapping and a Sscofpmf-class overflow interrupt are implemented, the derived interrupt decision is an architectural controlling event compared at the same logical age or against the declared synchronized source"]},
+    {"point": "memory-request", "surfaces": ["hart0 outbound request records incl. misaligned split beats and vector unit-stride/segment beats"]},
+    {"point": "commit-exception", "surfaces": ["hart0 retirement and exception decisions incl. vector prefix restart state"]},
+    {"point": "architectural-output", "surfaces": ["hart0 commit/store/AMO/MMIO publication gate"]}
+   ],
+   "shared_domains": [
+    {"name": "ram@0x80000000+2MiB (single cacheable RAM instance, config/memory/p2.json)", "protection": null, "residual_risk": "One storage instance behind the cacheable path; an uncorrected fault corrupts every consumer including both replicas of a future pair. No ECC/parity exists in rtl/."},
+    {"name": "cache maintenance path (Zicbom/Zicbop, cacheable flag on ram)", "protection": null, "residual_risk": "Cache-block maintenance operations act on shared storage outside any replica pair; a maintenance racing a comparison is a common-mode ordering hazard."},
+    {"name": "boot_rom@0x0+4KiB", "protection": null, "residual_risk": "Read-only, but a corruption replays identically in any future replica pair."},
+    {"name": "clint@0x2000000 and clint_msip@0xc0000", "protection": null, "residual_risk": "Shared asynchronous time and software-interrupt source; unsynchronized edges would be a false-mismatch and corrupt-both hazard (AI-19)."},
+    {"name": "uart@0x100000 and test_harness@0x102000 MMIO endpoints", "protection": null, "residual_risk": "Single external endpoint; irreversibility begins at its bus acceptance, so any future publication gate must sit before it."},
+    {"name": "clock/reset distribution", "protection": null, "residual_risk": "Single clock/reset domain; a shared disturbance reaches both replicas identically."},
+    {"name": "debug/DFT infrastructure", "protection": null, "residual_risk": "Debug or scan activity is outside the comparator and can mask or bypass detection (AI-22); no debug-mode safety claim exists."}
+   ],
+   "noncomparable_state": [
+    {"name": "mcycle and time CSR read values", "reason": "Physical-time-driven: raw values differ legally between replicas unless sampling is aligned to the declared synchronized physical-time source distributed identically to both replicas. Software reads of and branches on cycle/time are ordinary architecture and are never forbidden or narrowed; comparison happens only at the declared synchronized boundaries, and the shared source's distribution is itself a shared domain with a residual/protection obligation (clint, AI-19)."},
+    {"name": "hpmcounter3..31 and mhpmevent3..7 event-counter state (Zihpm)", "reason": "Counter VALUES are implementation observability and differ legally between replicas, so raw counts are not compared; the counters remain architecturally readable and a counter-derived controlling event (a Sscofpmf-class overflow interrupt where implemented) is an architectural decision covered by the counter-time-state logical-age/synchronized-source contract, never by unaligned raw counts."},
+    {"name": "vector lane-level throughput/scheduling state", "reason": "Microarchitectural element-group scheduling may legally differ between replicas; only descriptor progress and per-element results are comparable."},
+    {"name": "debug/trace observability metadata", "reason": "Debug-only; excluded from comparison and from authorization decisions."}
+   ],
+   "observation_points": [],
+   "shadow_delay_cycles": null,
+   "policies": {
+    "debug": "normal-unrestricted",
+    "reset": "normal-single-replica",
+    "reconfiguration": "normal-fabric-leasing",
+    "fault_action": "none"
+   },
+   "residual_common_mode_faults": [
+    "Uncorrected fault in the single cacheable RAM instance (no ECC/parity exists in rtl/).",
+    "Cache/maintenance-path fault common to every consumer.",
+    "Clock/reset disturbance reaches the whole design.",
+    "Asynchronous clint edges are not synchronized per replica.",
+    "Debug/scan activity can silently defeat any future detection claim (AI-22)."
+   ]
+  },
+  "p3": {
+   "mode": "none",
+   "protected_harts": [],
+   "protected_resources": [],
+   "replicated_state": [],
+   "replicable_on_enable": [
+    {"point": "pc-control-flow", "surfaces": ["hart0 PC and branch resolution", "hart1 PC and branch resolution"]},
+    {"point": "fetch-decode-metadata", "surfaces": ["hart0 fetched bits/length and decode class", "hart1 fetched bits/length and decode class"]},
+    {"point": "rename-ownership", "surfaces": ["hart0 RAT and free-list ownership", "hart1 RAT and free-list ownership"]},
+    {"point": "rob-commit-decision", "surfaces": ["hart0 ROB commit decisions incl. vector macro records", "hart1 ROB commit decisions incl. vector macro records"]},
+    {"point": "csr-trap-interrupt-decision", "surfaces": ["hart0 M/S/U/HS CSR state", "hart1 M/S/U/HS CSR state", "hart0/1 implemented translation, trap and interrupt state with H CSR banks; full Core H/Sha acceptance remains open", "hart0/1 Sv39 walk, PMP and Smstateen/Ssstateen verdicts"]},
+    {"point": "fu-result-flags", "surfaces": ["hart0 ALU/MUL/DIV results", "hart1 ALU/MUL/DIV results", "hart0/1 F/D results and accrued fflags"]},
+    {"point": "gpr-prf-stored-state", "surfaces": ["hart0 architectural GPR values as held in the physical PRF (config/geometry int_prf) with their rename/allocation generation state", "hart1 architectural GPR values as held in the physical PRF with their rename/allocation generation state"]},
+    {"point": "fpr-stored-state", "surfaces": ["hart0 FP register file contents: stored FP values with fflags/frm/fcsr (instantiated F/D; advertisement remains delivery-gated)", "hart1 FP register file contents: stored FP values with fflags/frm/fcsr"]},
+    {"point": "lsq-address-data", "surfaces": ["hart0 LSU address/data records", "hart1 LSU address/data records", "hart0/1 AMO/LR/SC records"]},
+    {"point": "vector-descriptor-element-result", "surfaces": ["hart0 vector descriptor progress", "hart1 vector descriptor progress", "hart0/1 per-element results and fault-only-first boundaries"]},
+    {"point": "vrf-stored-state", "surfaces": ["hart0 VRF contents with vector generation state vtype/vstart/vl (MOSAIC_VEC_LANES=8, MOSAIC_VEC_VLEN=128): stored vector register values", "hart1 VRF contents with vector generation state vtype/vstart/vl: stored vector register values"]},
+    {"point": "counter-time-state", "surfaces": ["hart0/1 minstret: retired-instruction count per hart, deterministic per legal input stream; replica read results compared at the same logical age", "hart0/1 mcycle/time: physical-time-driven reads, comparable only against the declared synchronized physical-time source distributed identically to both replicas; software reads of and branches on these counters are ordinary architecture and are never forbidden or narrowed; the shared source's distribution carries its own common-mode residual/protection requirement (clint, AI-19)", "hart0/1 hpmcounter3..31 event-counter state (Zihpm): values are implementation observability and not compared raw; where a counting mapping and a Sscofpmf-class overflow interrupt are implemented, the derived interrupt decision is an architectural controlling event compared at the same logical age or against the declared synchronized source"]},
+    {"point": "memory-request", "surfaces": ["hart0 outbound request records through the shared RAM", "hart1 outbound request records through the shared RAM (single shared arbitration; no coherence protocol is instantiated - I-065)"]},
+    {"point": "commit-exception", "surfaces": ["hart0 retirement and exception decisions", "hart1 retirement and exception decisions"]},
+    {"point": "architectural-output", "surfaces": ["hart0 commit/store/AMO/MMIO publication gate", "hart1 commit/store/AMO/MMIO publication gate"]}
+   ],
+   "shared_domains": [
+    {"name": "ram@0x80000000+2MiB (single shared RAM instance, config/memory/p3.json)", "protection": null, "residual_risk": "One storage instance shared by both architectural harts and, in a future mode, by every replica of both; an uncorrected fault corrupts all of them identically. No ECC/parity exists in rtl/."},
+    {"name": "cache maintenance path (Zicbom/Zicbop, cacheable flag on ram)", "protection": null, "residual_risk": "Cache-block maintenance operations act on shared storage outside any replica pair; a maintenance racing a comparison is a common-mode ordering hazard."},
+    {"name": "resource broker / execution fabric arbitration (lease, quota, route state)", "protection": null, "residual_risk": "One arbitration plane assigns resources to harts and would assign them to replicas; a broker fault can starve a shadow unequally, which must never be reported as a fault-free run (AI-19)."},
+    {"name": "boot_rom@0x0+4KiB", "protection": null, "residual_risk": "Read-only, but a corruption replays identically in any future replica pair."},
+    {"name": "clint@0x2000000 and clint_msip@0xc0000", "protection": null, "residual_risk": "Shared asynchronous time and software-interrupt source for both harts; unsynchronized edges would be a false-mismatch and corrupt-both hazard (AI-19)."},
+    {"name": "uart@0x100000 and test_harness@0x102000 MMIO endpoints", "protection": null, "residual_risk": "Single external endpoint; irreversibility begins at its bus acceptance, so any future publication gate must sit before it."},
+    {"name": "clock/reset distribution", "protection": null, "residual_risk": "Single clock/reset domain; a shared disturbance reaches all harts and replicas identically."},
+    {"name": "debug/DFT infrastructure", "protection": null, "residual_risk": "Debug or scan activity is outside the comparator and can mask or bypass detection (AI-22); no debug-mode safety claim exists."}
+   ],
+   "noncomparable_state": [
+    {"name": "mcycle and time CSR read values", "reason": "Physical-time-driven: raw values differ legally between replicas unless sampling is aligned to the declared synchronized physical-time source distributed identically to both replicas. Software reads of and branches on cycle/time are ordinary architecture and are never forbidden or narrowed; comparison happens only at the declared synchronized boundaries, and the shared source's distribution is itself a shared domain with a residual/protection obligation (clint, AI-19)."},
+    {"name": "hpmcounter3..31 and mhpmevent3..7 event-counter state (Zihpm)", "reason": "Counter VALUES are implementation observability and differ legally between replicas, so raw counts are not compared; the counters remain architecturally readable and a counter-derived controlling event (a Sscofpmf-class overflow interrupt where implemented) is an architectural decision covered by the counter-time-state logical-age/synchronized-source contract, never by unaligned raw counts."},
+    {"name": "vector lane-level throughput/scheduling state", "reason": "Microarchitectural element-group scheduling may legally differ between replicas; only descriptor progress and per-element results are comparable."},
+    {"name": "debug/trace observability metadata", "reason": "Debug-only; excluded from comparison and from authorization decisions."}
+   ],
+   "observation_points": [],
+   "shadow_delay_cycles": null,
+   "policies": {
+    "debug": "normal-unrestricted",
+    "reset": "normal-single-replica",
+    "reconfiguration": "normal-fabric-leasing",
+    "fault_action": "none"
+   },
+   "future_mode_obligations": [
+    {"name": "same-PC cohort membership state", "statement": "Not instantiated today, so it is not a current state class. When cohorts exist (docs/implementation-plan.md I-066..I-071), cohort membership is a future DISALLOWED combination for lockstep: a cohort member is an independent architectural hart with independent exception and memory state and is never a lockstep shadow (docs/architecture-review.md §11.1). A cohort-enabled profile must re-declare its classification before any lockstep mode may be enabled on it.", "blocked_by": ["I-066", "I-067", "I-068", "I-069", "I-070", "I-071"]},
+    {"name": "cross-hart coherence traffic", "statement": "Not instantiated today: memory requests are ordered through the single shared RAM. When coherence lands (docs/implementation-plan.md I-065), the coherence controller becomes a shared domain that needs a declared protection or explicit residual record, and coherence-ordered request records join the memory-request observation point's classification.", "blocked_by": ["I-065"]}
+   ],
+   "residual_common_mode_faults": [
+    "Uncorrected fault in the single shared RAM instance (no ECC/parity exists in rtl/).",
+    "Cache/maintenance-path fault common to every consumer.",
+    "Resource-broker fault starving or mispairing replicas without a mismatch signal.",
+    "Clock/reset disturbance reaches the whole design.",
+    "Asynchronous clint edges are not synchronized per replica.",
+    "Debug/scan activity can silently defeat any future detection claim (AI-22)."
+   ]
+  }
+ }
+}

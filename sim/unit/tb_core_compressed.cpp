@@ -31,14 +31,21 @@
 //   boundary  the same mix, arranged so a 32-bit instruction's four bytes cross
 //             a fetch "line" (the harness's memory model has an eight-byte
 //             line), and ending with an instruction whose *second halfword* is
-//             outside the mapped image: the fetch of it must fault, and the
-//             fault must be reported at the instruction's own start address.
+//             outside the mapped image: the fetch of it must fault, the fault
+//             must be an instruction access fault taken precisely at the
+//             instruction's own start address (the machine never saw an
+//             encoding, so it is not an illegal instruction), and the program's
+//             park handler is where the machine architecturally ends.
 //
 //   reserved  one run per reserved/unimplemented compressed encoding (six of
 //             them): the instructions before it retire, the reserved encoding
-//             itself does not, and the machine stops at it. The all-zero
-//             halfword is one of them, so "a fetch of padding does not execute"
-//             is stated and not implied.
+//             itself takes the precise illegal-instruction exception -- cause 2
+//             at its own PC, its own halfword in mtval -- and nothing retires
+//             for it. The all-zero halfword is one of them, so "a fetch of
+//             padding does not execute" is stated and not implied. The program
+//             installs the skip handler, so the machine recovers (mepc += 2,
+//             MRET) and continues into the exit protocol, whose TOHOST store is
+//             the memory-model witness that execution resumed.
 //
 //   trap      a misaligned c.lwsp with the trap vector installed: the trap
 //             record must name the compressed instruction's own PC and its own
@@ -336,6 +343,8 @@ struct RefTrace {
 };
 
 constexpr uint64_t kCauseLoadMisaligned = 4;   // the ISA's exception code
+constexpr uint64_t kCauseInsnAccess     = 1;   // the ISA's exception code
+constexpr uint64_t kCauseIllegalInsn    = 2;   // the ISA's exception code
 
 uint64_t SignExtend(uint64_t value, unsigned bits) {
   const uint64_t sign = UINT64_C(1) << (bits - 1);
@@ -375,6 +384,10 @@ RefTrace RunReference(const ProgImage& img, uint64_t start) {
             const uint32_t nzuimm = (((c >> 7) & 0xFu) << 6) | (((c >> 11) & 0x3u) << 4) |
                                     (((c >> 5) & 1u) << 3) | (((c >> 6) & 1u) << 2);
             if (nzuimm == 0u) {   // reserved (this is the all-zero halfword)
+              r.trap = true;
+              r.cause = kCauseIllegalInsn;
+              r.tval = bits;   // the 16-bit encoding: mtval holds its own bits
+              out.records.push_back(r);
               out.stopped = true;
               out.stop_pc = pc;
               out.stop_reason = "reserved compressed encoding: c.addi4spn with "
@@ -386,6 +399,10 @@ RefTrace RunReference(const ProgImage& img, uint64_t start) {
             r.value = regs[2] + nzuimm;
             regs[rdp] = r.value;
           } else {
+            r.trap = true;
+            r.cause = kCauseIllegalInsn;
+            r.tval = bits;
+            out.records.push_back(r);
             out.stopped = true;
             out.stop_pc = pc;
             out.stop_reason = "reserved or unimplemented quadrant-0 encoding";
@@ -428,6 +445,10 @@ RefTrace RunReference(const ProgImage& img, uint64_t start) {
             out.records.push_back(r);
             continue;
           } else {
+            r.trap = true;
+            r.cause = kCauseIllegalInsn;
+            r.tval = bits;
+            out.records.push_back(r);
             out.stopped = true;
             out.stop_pc = pc;
             out.stop_reason = "reserved or unimplemented quadrant-1 encoding";
@@ -446,6 +467,10 @@ RefTrace RunReference(const ProgImage& img, uint64_t start) {
             const uint32_t uimm = (((c >> 2) & 0x3u) << 6) | (((c >> 12) & 1u) << 5) |
                                   (((c >> 4) & 0x7u) << 2);
             if (rd == 0u) {
+              r.trap = true;
+              r.cause = kCauseIllegalInsn;
+              r.tval = bits;
+              out.records.push_back(r);
               out.stopped = true;
               out.stop_pc = pc;
               out.stop_reason = "reserved compressed encoding: c.lwsp with rd == x0";
@@ -471,6 +496,10 @@ RefTrace RunReference(const ProgImage& img, uint64_t start) {
             if (((c >> 12) & 1u) == 0u) {
               if (((c >> 2) & 0x1Fu) == 0u) {   // c.jr: jalr x0, 0(rs1)
                 if (rd == 0u) {
+                  r.trap = true;
+                  r.cause = kCauseIllegalInsn;
+                  r.tval = bits;
+                  out.records.push_back(r);
                   out.stopped = true;
                   out.stop_pc = pc;
                   out.stop_reason = "reserved compressed encoding: c.jr with rs1 == x0";
@@ -505,6 +534,10 @@ RefTrace RunReference(const ProgImage& img, uint64_t start) {
               if (r.we) regs[rd] = r.value;
             }
           } else {
+            r.trap = true;
+            r.cause = kCauseIllegalInsn;
+            r.tval = bits;
+            out.records.push_back(r);
             out.stopped = true;
             out.stop_pc = pc;
             out.stop_reason = "reserved or unimplemented quadrant-2 encoding";
@@ -513,6 +546,10 @@ RefTrace RunReference(const ProgImage& img, uint64_t start) {
           break;
         }
         default: {
+          r.trap = true;
+          r.cause = kCauseIllegalInsn;
+          r.tval = bits;
+          out.records.push_back(r);
           out.stopped = true;
           out.stop_pc = pc;
           out.stop_reason = "reserved compressed quadrant";
@@ -688,11 +725,16 @@ class Harness {
   const std::vector<Delivery>& deliveries() const { return deliveries_; }
   const std::vector<Advance>& advances() const { return advances_; }
   const std::vector<uint64_t>& requests() const { return requests_; }
-  bool stopped() const { return dut_->o_stopped_o != 0; }
+  // The trap entries the core took, as the trap port published them.
+  struct TrapEntry {
+    uint64_t cause = 0, tval = 0, epc = 0, cycle = 0;
+  };
+  const std::vector<TrapEntry>& traps() const { return traps_; }
+  bool finished() const { return mem_.finished(); }
   uint64_t cycles() const { return cycles_; }
   uint64_t illegal_ctr() const { return dut_->o_illegal_o; }
-  uint64_t unsupported_ctr() const { return dut_->o_unsupported_o; }
   uint64_t mepc() const { return PayloadLane(dut_->o_csr_mepc_o, 0); }
+  uint64_t mtval() const { return PayloadLane(dut_->o_csr_mtval_o, 0); }
   uint64_t mtvec() const { return PayloadLane(dut_->o_csr_mtvec_o, 0); }
 
   // The machine's own evidence counters at the cycle the run's story was
@@ -701,9 +743,7 @@ class Harness {
   // machine that has moved on.
   struct Snapshot {
     uint64_t illegal = 0;
-    uint64_t unsupported = 0;
     uint64_t fetch_pc = 0;
-    bool stopped = false;
     uint64_t cycle = 0;
   };
   void SetWant(size_t want) { want_ = want; }
@@ -715,7 +755,7 @@ class Harness {
            " occupied=" + Dec(dut_->o_rob_occupied_o) +
            " allocated=" + Dec(dut_->o_dbg_alloc_ctr_o) +
            " retired=" + Dec(dut_->o_commit_o) +
-           " stopped=" + Dec(dut_->o_stopped_o) +
+           " traps=" + Dec(traps_.size()) +
            " fetch_pc=" + U64(PayloadLane(dut_->o_fetch_pc_o, 0));
   }
 
@@ -762,8 +802,9 @@ class Harness {
       dut_->dmem_rsp_fault_i = 0;
     }
 
-    dut_->arb_req_valid0_i = 0;
-    dut_->arb_req_valid1_i = 0;
+    for (uint32_t c = 0; c < dut_->o_geom_clusters_o; c++) {
+      dut_->arb_req_valid_i[c] = 0;
+    }
     dut_->arb_head_valid_i = 0;
     dut_->arb_head_retire_i = 0;
     dut_->eval();
@@ -832,7 +873,7 @@ class Harness {
       if (!img_->Fetch(addr, wrong_line_, &bits, &len)) {
         rsp.fault = true;
         rsp.data = img_->Mapped(addr) ? static_cast<uint32_t>(img_->Half(addr))
-                                      : 0x00000073u;   // ECALL for a hole
+                                      : 0x0000006fu;   // park for a hole
       } else {
         rsp.data = bits;
       }
@@ -865,8 +906,22 @@ class Harness {
   };
 
   void Observe() {
+    // The trap port: the first entry is recorded, and the cycles after it are
+    // sealed -- the run's story ends at the trap, and whatever the handler does
+    // afterwards is the termination protocol, not the compared stream.
+    const bool pulse = dut_->o_trap_valid_o != 0;
+    if (pulse && !sealed_) {
+      TrapEntry t;
+      t.cause = dut_->o_trap_cause_o;
+      t.tval = dut_->o_trap_tval_o;
+      t.epc = dut_->o_trap_epc_o;
+      t.cycle = cycles_;
+      traps_.push_back(t);
+    }
+    const bool seal_now = pulse && !sealed_;
     const uint32_t mask =
         (g_.retire_width >= 32) ? 0xFFFFFFFFu : ((1u << g_.retire_width) - 1u);
+    if (!sealed_) {
     const uint32_t got = static_cast<uint32_t>(dut_->ev_valid_o) & mask;
     for (uint32_t lane = 0; lane < g_.retire_width && lane < 32; lane++) {
       if ((got & (1u << lane)) == 0) continue;
@@ -882,6 +937,8 @@ class Harness {
       r.tval = PayloadLane(dut_->ev_trap_tval_o, lane);
       records_.push_back(r);
     }
+    }
+    if (seal_now) sealed_ = true;
 
     const uint32_t f0 = dut_->o_dbg_fetch_o[0];
     const uint32_t f2 = dut_->o_dbg_fetch_o[2];
@@ -923,9 +980,7 @@ class Harness {
     if (!snap_taken_ && records_.size() >= want_) {
       snap_taken_ = true;
       snap_.illegal = dut_->o_illegal_o;
-      snap_.unsupported = dut_->o_unsupported_o;
       snap_.fetch_pc = PayloadLane(dut_->o_fetch_pc_o, 0);
-      snap_.stopped = dut_->o_stopped_o != 0;
       snap_.cycle = cycles_;
     }
   }
@@ -952,6 +1007,8 @@ class Harness {
   uint64_t obs_pc_ = 0;
   bool obs_is_insn_ = false;
   uint64_t req_prev_cycle_ = 0;
+  bool sealed_ = false;
+  std::vector<TrapEntry> traps_;
 };
 
 // ============================================================================
@@ -1042,33 +1099,57 @@ void BuildBoundary(ProgImage* img, Sites* sites) {
   e.W16(CAddi(8, 2));                   // 0x10  c.addi x8, 2
   e.W16(CNop());                        // 0x12
   e.W16(CAddi(6, -1));                  // 0x14  c.addi x6, -1
+  // The fetch fault is an instruction access fault: the program installs the
+  // park handler, so the machine ends architecturally in WFI after the trap.
+  e.W32(EncI(0x13u, 0, 5, 0, 0x40));    // 0x16  addi x5, x0, 0x40 (the handler)
+  e.W32(EncCsr(1u, 0, 0x305u, 5));      // 0x1a  csrw mtvec, x5
   if (((e.pc % kLineBytes) + 4u) <= kLineBytes) {
     Fail("setup", "the straddling instruction does not cross the line");
   }
   sites->straddles.push_back(e.pc);
-  e.W32(EncI(0x13u, 0, 9, 8, 3));       // 0x16  addi x9, x8, 3 (crosses the line)
-  e.W16(CNop());                        // 0x1a
-  e.W16(CNop());                        // 0x1c
+  e.W32(EncI(0x13u, 0, 9, 8, 3));       // 0x1e  addi x9, x8, 3 (crosses the line)
+  e.W16(CNop());                        // 0x22
+  e.W16(CNop());                        // 0x24
   sites->fault_pc = e.pc;
   // Only the first halfword of the instruction is in the image: this is the
   // second-halfword fault, and the low two bits say the instruction is a 32-bit
   // one, so the fetch cannot be served.
-  e.W16(static_cast<uint16_t>(EncI(0x13u, 0, 10, 9, 1) & 0xFFFFu));   // 0x1e
+  e.W16(static_cast<uint16_t>(EncI(0x13u, 0, 10, 9, 1) & 0xFFFFu));   // 0x26
+  // The handler the program installed: the architectural park.
+  Emitter h{img, kBase + 0x40};
+  h.W32(0x10500073u);                   // wfi
 }
 
-// -------------------------------------------------------------- reserved
-// The instructions before the reserved encoding, then the encoding itself at a
-// known address. Only the three instructions before it may retire.
+// ------------------------------------------------------------- reserved
+// The instructions before the reserved encoding (which install the skip
+// handler's address in mtvec), then the encoding itself at a known address.
+// The handler skips one 16-bit instruction -- mepc += 2, MRET -- and execution
+// resumes into the program's own exit protocol, whose TOHOST store is the
+// memory-model witness that the machine recovered.
 void BuildReserved(ProgImage* img, Sites* sites, uint16_t encoding, uint64_t addr) {
   Emitter e{img, kBase};
   e.W32(EncI(0x13u, 0, 5, 0, 1));       // 0x00  addi x5, x0, 1
   e.W16(CAddi(6, 3));                   // 0x04  c.addi x6, 3
   e.W16(CNop());                        // 0x06
+  e.W32(EncI(0x13u, 0, 5, 0, 0x40));    // 0x08  addi x5, x0, 0x40 (the handler)
+  e.W32(EncCsr(1u, 0, 0x305u, 5));      // 0x0c  csrw mtvec, x5
+  e.W16(CNop());                        // 0x10
   while (e.pc < addr) e.W16(CNop());
   sites->reserved_pc = e.pc;
   e.W16(encoding);
-  e.W16(CNop());                        // padding, so the window is servable
-  e.W16(CNop());
+  // After the handler skips it: the exit protocol and the park.
+  e.W32(EncU(0x37u, 28, 0x80001));      // lui  x28, 0x80001 (0x...80001000)
+  e.W32(EncI(0x13u, 1, 28, 28, 32));    // slli x28, x28, 32
+  e.W32(EncI(0x13u, 5, 28, 28, 32));    // srli x28, x28, 32 -> TOHOST
+  e.W32(EncI(0x13u, 0, 29, 0, 1));      // addi x29, x0, 1
+  e.W32(EncS(0x23u, 3, 28, 29, 0));     // sd x29, 0(x28)  (the exit protocol)
+  e.W32(0x10500073u);                   // wfi (the park)
+  // The skip handler: mepc += 2 (a 16-bit instruction), MRET.
+  Emitter h{img, kBase + 0x40};
+  h.W32(EncCsr(2u, 31, 0x341u, 0));     // csrrs x31, mepc, x0
+  h.W32(EncI(0x13u, 0, 31, 31, 2));     // addi x31, x31, 2
+  h.W32(EncCsr(1u, 0, 0x341u, 31));     // csrw mepc, x31
+  h.W32(0x30200073u);                   // mret
 }
 
 // ------------------------------------------------------------------ trap
@@ -1103,17 +1184,30 @@ struct RunOutcome {
   std::vector<Delivery> deliveries;
   std::vector<Advance> advances;
   std::vector<uint64_t> requests;
+  std::vector<Harness::TrapEntry> traps;
   Harness::Snapshot snapshot;
   uint64_t illegal = 0;
-  uint64_t unsupported = 0;
+  uint64_t mepc = 0;
+  uint64_t mtval = 0;
+  uint64_t mtvec = 0;
   uint64_t cycles = 0;
-  bool stopped = false;
-  bool stopped_recorded = false;
+  bool finished = false;        // the exit protocol landed in the memory model
+  bool snapshot_recorded = false;
 };
+
+// How a run's story ends, and so when the driver stops stepping:
+//   kRecords  the reference's stream is the whole story (the exit-protocol store
+//             is its last record; the misaligned-trap run stops at its trap
+//             record);
+//   kTrap     the first trap entry is the story's end (the boundary run);
+//   kExit     the handler's exit-protocol store is the story's end (the reserved
+//             runs, which recover and continue after the illegal-instruction
+//             trap).
+enum class Stop { kRecords, kTrap, kExit };
 
 RunOutcome RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                    const Geometry& geometry, const ProgImage& img, size_t want,
-                   bool expect_stop, bool wrong_line, const std::string& label) {
+                   Stop mode, bool wrong_line, const std::string& label) {
   Harness harness(dut, &img, wrong_line, kMaxRunCycles);
   harness.Configure(geometry);
   harness.SetWant(want);
@@ -1122,11 +1216,14 @@ RunOutcome RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   uint64_t last_records = 0;
   uint64_t last_progress = 0;
   while (true) {
-    if (harness.stopped()) {
-      for (int i = 0; i < kDrainCycles; i++) harness.Cycle(false);
-      break;
+    if (mode == Stop::kRecords && harness.records().size() >= want) break;
+    if (mode == Stop::kTrap && !harness.traps().empty()) break;
+    if (mode == Stop::kExit && harness.finished()) break;
+    if (mode == Stop::kExit && harness.traps().size() >= 2) {
+      Fail(label, "the run took " + Dec(harness.traps().size()) +
+                      " traps before reaching its exit protocol: " +
+                      harness.State());
     }
-    if (!expect_stop && harness.records().size() >= want) break;
     if (harness.records().size() >= cap) break;
     if (harness.cycles() > static_cast<uint64_t>(kMaxRunCycles)) {
       Fail(label, "the run did not finish in " + Dec(kMaxRunCycles) + " cycles: " +
@@ -1146,12 +1243,15 @@ RunOutcome RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   out.deliveries = harness.deliveries();
   out.advances = harness.advances();
   out.requests = harness.requests();
+  out.traps = harness.traps();
   out.snapshot = harness.snapshot();
   out.illegal = harness.illegal_ctr();
-  out.unsupported = harness.unsupported_ctr();
+  out.mepc = harness.mepc();
+  out.mtval = harness.mtval();
+  out.mtvec = harness.mtvec();
   out.cycles = harness.cycles();
-  out.stopped = harness.stopped();
-  out.stopped_recorded = harness.HaveSnapshot();
+  out.finished = harness.finished();
+  out.snapshot_recorded = harness.HaveSnapshot();
   return out;
 }
 
@@ -1421,8 +1521,8 @@ int main(int argc, char** argv) {
       reporter.Check(ref.exited,
                      label + ": the reference reaches the program's exit protocol");
       const RunOutcome got =
-          RunOnce(&dut, &reporter, geometry, img, ref.records.size(), false,
-                  wrong_line, label);
+          RunOnce(&dut, &reporter, geometry, img, ref.records.size(),
+                  Stop::kRecords, wrong_line, label);
       CompareStream(&reporter, label, got, ref);
       CheckStructure(&reporter, label, got, img, ref);
 
@@ -1477,13 +1577,9 @@ int main(int argc, char** argv) {
                            "and " + U64(bits));
       }
 
-      reporter.Check(got.snapshot.illegal == 0 && got.snapshot.unsupported == 0,
-                     label + ": no macro was refused while the program ran: illegal=" +
-                         Dec(got.snapshot.illegal) + " unsupported=" +
-                         Dec(got.snapshot.unsupported));
-      reporter.Check(!got.snapshot.stopped,
-                     label + ": the machine never stops on its own: it runs to the "
-                             "program's exit protocol");
+      reporter.Check(got.snapshot.illegal == 0,
+                     label + ": no illegal allocation while the program ran: illegal=" +
+                         Dec(got.snapshot.illegal));
 
       total_cycles += got.cycles;
       total_records += got.records.size();
@@ -1503,17 +1599,49 @@ int main(int argc, char** argv) {
       const RefTrace ref = RunReference(img, kBase);
       const std::string label = "boundary";
       const RunOutcome got =
-          RunOnce(&dut, &reporter, geometry, img, ref.records.size(), true,
-                  wrong_line, label);
+          RunOnce(&dut, &reporter, geometry, img, ref.records.size(),
+                  Stop::kTrap, wrong_line, label);
       CompareStream(&reporter, label, got, ref);
       CheckStructure(&reporter, label, got, img, ref);
 
-      reporter.Check(got.stopped,
-                     label + ": the machine stops at the instruction whose second "
-                             "halfword is outside the image");
-      // The delivered record the fetch unit was holding when it stopped: it must
-      // be the faulting instruction's *own start address*. A PC derived from the
-      // payload, or advanced by four, names a different address here.
+      // The unservable fetch is an instruction access fault: one precise entry
+      // at the faulting instruction's own start address, with that address as
+      // the trap value -- the machine never saw an encoding, so it is not an
+      // illegal instruction. The program installed the park handler, and the
+      // machine ends architecturally in its WFI.
+      reporter.Check(got.traps.size() == 1,
+                     label + ": the unservable fetch takes exactly one trap: got " +
+                         Dec(got.traps.size()));
+      if (got.traps.size() == 1) {
+        const Harness::TrapEntry& t = got.traps.front();
+        reporter.Check(t.cause == kCauseInsnAccess,
+                       label + ": the fetch fault is an instruction access fault "
+                               "(cause 1): got " + Dec(t.cause));
+        reporter.Check(t.epc == sites.fault_pc,
+                       label + ": the fault names the instruction's own start "
+                               "address in mepc: epc=" + U64(t.epc) + ", expected " +
+                           U64(sites.fault_pc));
+        reporter.Check(t.tval == sites.fault_pc,
+                       label + ": the faulting PC is the trap value: tval=" +
+                           U64(t.tval) + ", expected " + U64(sites.fault_pc));
+      }
+      bool fault_lane = false;
+      for (const DutRecord& r : got.records) {
+        if (r.trap && r.pc == sites.fault_pc) {
+          fault_lane = true;
+          reporter.Check(r.cause == kCauseInsnAccess && r.tval == sites.fault_pc,
+                         label + ": the event stream's trap lane carries the "
+                                 "fetch fault's cause and tval: cause=" +
+                             Dec(r.cause) + " tval=" + U64(r.tval));
+        }
+      }
+      reporter.Check(fault_lane,
+                     label + ": the trap entry is published on the event stream "
+                             "at the faulting instruction's own PC");
+      // The delivered record the fetch unit was holding when the trap was
+      // taken: it must be the faulting instruction's *own start address*. A PC
+      // derived from the payload, or advanced by four, names a different
+      // address here.
       bool fault_delivered = false;
       std::string seen;
       for (const Delivery& d : got.deliveries) {
@@ -1525,7 +1653,7 @@ int main(int argc, char** argv) {
       }
       reporter.Check(fault_delivered,
                      label + ": the second-halfword fault is reported at the "
-                             "instruction's own start address: expected a refused "
+                             "instruction's own start address: expected a faulting "
                              "delivery at " + U64(sites.fault_pc) +
                          ", the deliveries seen were " + seen);
       bool second_half_requested = false;
@@ -1537,20 +1665,21 @@ int main(int argc, char** argv) {
                              "halfword as if it were an instruction's start");
       bool faulted_retired = false;
       for (const DutRecord& r : got.records) {
-        if (r.pc == sites.fault_pc) faulted_retired = true;
+        if (r.pc == sites.fault_pc && !r.trap) faulted_retired = true;
       }
       reporter.Check(!faulted_retired,
                      label + ": the instruction that could not be fetched does not "
                              "retire");
-      reporter.Check(got.illegal >= 1 && got.unsupported >= 1,
-                     label + ": the refused fetch reaches dispatch as an undecodable "
-                             "macro: illegal=" + Dec(got.illegal) + " unsupported=" +
-                         Dec(got.unsupported));
+      reporter.Check(got.illegal == 0,
+                     label + ": the machine never saw an encoding to call illegal: "
+                             "illegal=" + Dec(got.illegal));
+      reporter.Check(got.mtvec == kBase + 0x40,
+                     label + ": the park handler the program installed is in mtvec: "
+                             "mtvec=" + U64(got.mtvec));
 
       total_cycles += got.cycles;
       total_records += got.records.size();
-      std::printf("  [%s] %zu retires, stop at the faulting instruction %s, "
-                  "%llu cycles\n",
+      std::printf("  [%s] %zu retires, fault at %s, %llu cycles\n",
                   label.c_str(), got.records.size(), U64(sites.fault_pc).c_str(),
                   static_cast<unsigned long long>(got.cycles));
     }
@@ -1559,38 +1688,62 @@ int main(int argc, char** argv) {
     for (const ReservedCase& rc : kReserved) {
       ProgImage img;
       Sites sites;
-      BuildReserved(&img, &sites, rc.encoding, kBase + 0x08);
+      BuildReserved(&img, &sites, rc.encoding, kBase + 0x14);
       const RefTrace ref = RunReference(img, kBase);
       const std::string label = std::string("reserved.") + rc.name;
       const RunOutcome got =
-          RunOnce(&dut, &reporter, geometry, img, ref.records.size(), true,
-                  wrong_line, label);
+          RunOnce(&dut, &reporter, geometry, img, ref.records.size(),
+                  Stop::kExit, wrong_line, label);
       CompareStream(&reporter, label, got, ref);
       CheckStructure(&reporter, label, got, img, ref);
 
-      reporter.Check(got.stopped,
-                     label + ": the machine stops at the reserved encoding (" +
-                         std::string(rc.why) + ")");
+      // The reserved encoding takes the precise illegal-instruction exception:
+      // one entry at its own PC, its own halfword as the trap value.
+      reporter.Check(got.traps.size() == 1 && got.traps.front().cause == kCauseIllegalInsn,
+                     label + ": the reserved encoding takes exactly one "
+                             "illegal-instruction exception (" +
+                         std::string(rc.why) + "): traps=" + Dec(got.traps.size()) +
+                         " cause=" + (got.traps.empty()
+                                          ? Dec(0)
+                                          : Dec(got.traps.front().cause)));
+      if (got.traps.size() == 1) {
+        const Harness::TrapEntry& t = got.traps.front();
+        reporter.Check(t.epc == sites.reserved_pc,
+                       label + ": the exception is taken at the reserved "
+                               "encoding's own PC: epc=" + U64(t.epc) + ", expected " +
+                           U64(sites.reserved_pc));
+        reporter.Check(t.tval == rc.encoding,
+                       label + ": the reserved encoding's own bits are the trap "
+                               "value: tval=" + U64(t.tval) + ", expected " +
+                           U64(rc.encoding));
+      }
+      reporter.Check(got.mtval == rc.encoding && got.mepc == sites.reserved_pc + kLen16,
+                     label + ": the CSR file holds the encoding's bits in mtval and "
+                             "the handler's skip in mepc: mtval=" + U64(got.mtval) +
+                         " mepc=" + U64(got.mepc) + ", expected " + U64(rc.encoding) +
+                         " and " + U64(sites.reserved_pc + kLen16));
       bool reserved_retired = false;
       for (const DutRecord& r : got.records) {
-        if (r.pc == sites.reserved_pc) reserved_retired = true;
+        if (r.pc == sites.reserved_pc && !r.trap) reserved_retired = true;
       }
       reporter.Check(!reserved_retired,
                      label + ": the reserved encoding at " + U64(sites.reserved_pc) +
                          " leaves no architectural trace (nothing retires at its PC)");
       reporter.Check(got.records.size() == ref.records.size(),
                      label + ": only the instructions before the reserved encoding "
-                             "retire (" + Dec(got.records.size()) + " retired, " +
-                         Dec(ref.records.size()) + " expected)");
-      reporter.Check(got.illegal >= 1 && got.unsupported >= 1,
-                     label + ": the decoder refuses the encoding and dispatch stops "
-                             "at it: illegal=" + Dec(got.illegal) + " unsupported=" +
-                         Dec(got.unsupported));
+                             "retire, plus the trap entry (" + Dec(got.records.size()) +
+                         " lanes, " + Dec(ref.records.size()) + " expected)");
+      reporter.Check(got.finished,
+                     label + ": the skip handler recovered and the program reached "
+                             "its exit protocol");
+      reporter.Check(got.illegal == 1,
+                     label + ": the illegal-allocation counter counts the one "
+                             "reserved encoding: illegal=" + Dec(got.illegal));
 
       reserved_runs++;
       total_cycles += got.cycles;
       total_records += got.records.size();
-      std::printf("  [%s] stop at %s, %zu retires, %llu cycles\n", label.c_str(),
+      std::printf("  [%s] trap at %s, %zu lanes, %llu cycles\n", label.c_str(),
                   U64(sites.reserved_pc).c_str(), got.records.size(),
                   static_cast<unsigned long long>(got.cycles));
     }
@@ -1603,8 +1756,8 @@ int main(int argc, char** argv) {
       const RefTrace ref = RunReference(img, kBase);
       const std::string label = "trap";
       const RunOutcome got =
-          RunOnce(&dut, &reporter, geometry, img, ref.records.size(), false,
-                  wrong_line, label);
+          RunOnce(&dut, &reporter, geometry, img, ref.records.size(),
+                  Stop::kRecords, wrong_line, label);
       CompareStream(&reporter, label, got, ref);
       CheckStructure(&reporter, label, got, img, ref);
 
