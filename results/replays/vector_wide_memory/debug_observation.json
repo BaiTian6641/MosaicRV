@@ -1,0 +1,7 @@
+{
+  "purpose": "same-source debug-symbol model used to inspect the initial vector-memory refusal",
+  "source_changed": false,
+  "diagnosis": "Core explicitly refused EEW32 under SEW16; the original instruction image, source and failing run are preserved under this replay directory.",
+  "after_fix": "Pinned NEMU comparison passed 61 events and 824 strict memory bytes.",
+  "evidence_limit": "This receipt does not include a debugger register dump. Run records, not reconstructed cycle observations, provide before/after evidence."
+}

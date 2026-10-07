@@ -1,0 +1,25 @@
+# profile p3
+$ /Users/flare/MosaicRV/build/p3/unit/rvv.descriptor_legality/rvv.descriptor_legality --case rvv.descriptor_legality --out results/replays/wide_operand_legality/before/rvv.descriptor_legality/p3 --seed 0 --max-cycles 200000
+CHECK FAILED: wide-operand overlap: highest narrow source register is legal
+CHECK FAILED: wide-operand overlap: a fractional narrow source cannot overlap destination
+CHECK FAILED: wide-operand overlap: one source register cannot be read at two EEWs
+CHECK FAILED: wide-operand grouping: unaligned wide destination is reserved
+CHECK FAILED: wide-operand grouping: unaligned wide source is reserved
+CHECK FAILED: wide-operand destination: unmasked v0 is legal without phantom vs3
+CHECK FAILED: wide-operand overlap: highest narrow source register is legal
+CHECK FAILED: wide-operand overlap: a fractional narrow source cannot overlap destination
+CHECK FAILED: wide-operand overlap: one source register cannot be read at two EEWs
+CHECK FAILED: wide-operand grouping: unaligned wide destination is reserved
+CHECK FAILED: wide-operand grouping: unaligned wide source is reserved
+CHECK FAILED: wide-operand destination: unmasked v0 is legal without phantom vs3
+CHECK FAILED: op-matrix VSPECIAL vsew=0 vlmul=0 reg=vd0 mask=1: expected MASK_DST_OVERLAP got OK
+CHECK FAILED: op-matrix VSPECIAL vsew=0 vlmul=1 reg=vd0 mask=1: expected MASK_DST_OVERLAP got OK
+CHECK FAILED: op-matrix VSPECIAL vsew=0 vlmul=2 reg=vd0 mask=1: expected MASK_DST_OVERLAP got OK
+CHECK FAILED: op-matrix VSPECIAL vsew=0 vlmul=3 reg=disjoint mask=1: expected MASK_DST_OVERLAP got OK
+CHECK FAILED: op-matrix VSPECIAL vsew=0 vlmul=3 reg=exact mask=1: expected MASK_DST_OVERLAP got OK
+CHECK FAILED: op-matrix VSPECIAL vsew=0 vlmul=3 reg=partial mask=1: expected MASK_DST_OVERLAP got OK
+CHECK FAILED: op-matrix VSPECIAL vsew=0 vlmul=3 reg=vd0 mask=1: expected MASK_DST_OVERLAP got OK
+CHECK FAILED: op-matrix VSPECIAL vsew=0 vlmul=5 reg=vd0 mask=1: expected MASK_DST_OVERLAP got OK
+CHECK FAILED: op-matrix: DUT legal count 2662 != oracle 2628
+CHECK FAILED: op-matrix: 34 combination(s) disagree
+RESULT FAIL rvv.descriptor_legality checks=360 cycles=28

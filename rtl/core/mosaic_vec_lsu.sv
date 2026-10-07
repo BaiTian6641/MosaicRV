@@ -595,12 +595,20 @@ module mosaic_vec_lsu #(
   // EEW = SEW identity the other mode cases rely on).
   logic [2:0]  eff_eew_l2;
   logic [3:0]  eff_emul_exp;
+  logic [4:0]  eff_data_reg;
+  logic [4:0]  eff_group_regs;
+  logic        eff_data_group_illegal;
   always_comb begin
-    eff_eew_l2  = (exec_eew_i >= 3'd3) ? exec_eew_i : cfg_vsew[2:0];
+    eff_eew_l2  = (exec_eew_i != 0) ? exec_eew_i : cfg_vsew[2:0];
     eff_emul_exp = nm_e4(cfg_lmul_exp);
     if ((exec_mode_i != LM_WHOLE) && (exec_mode_i != LM_MASK)) begin
       eff_emul_exp = nm_e4(cfg_lmul_exp + int'(eff_eew_l2) - int'(cfg_vsew));
     end
+    eff_data_reg = exec_we_i ? exec_data_i : exec_vd_i;
+    eff_group_regs = eff_emul_exp[3] ? 5'd1 : (5'd1 << eff_emul_exp[2:0]);
+    eff_data_group_illegal = (nm_i4(eff_emul_exp) < -3) ||
+        (nm_i4(eff_emul_exp) > 3) ||
+        ((eff_data_reg & (eff_group_regs - 5'd1)) != 0);
   end
   logic [3:0]  nf_q;
   logic [4:0]  vd_q;
@@ -1509,6 +1517,12 @@ module mosaic_vec_lsu #(
               state_q   <= ST_DONE;
             end else if ((int'(cfg_vsew) < 3) || (int'(cfg_vsew) > 6) ||
                          ((1 << int'(cfg_vsew)) > int'(ELEN))) begin
+              illegal_r <= 1'b1;
+              state_q   <= ST_DONE;
+            end else if ((exec_mode_i != LM_WHOLE) && (exec_mode_i != LM_MASK) &&
+                         ((eff_eew_l2 < 3'd3) || (eff_eew_l2 > 3'd6) ||
+                          ((1 << int'(eff_eew_l2)) > int'(ELEN)) ||
+                          eff_data_group_illegal)) begin
               illegal_r <= 1'b1;
               state_q   <= ST_DONE;
             end else if ((exec_mode_i == LM_WHOLE) &&

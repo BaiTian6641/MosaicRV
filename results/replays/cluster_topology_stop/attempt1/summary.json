@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "tool": "tools/run_cluster_topology.py",
+  "case": "core.configured_topology",
+  "profile": "p0",
+  "counts": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "parallel": {
+    "jobs": 1,
+    "build_jobs": 8,
+    "threads": 2
+  },
+  "control": "at clusters=2",
+  "source_identity": {
+    "repo_root": "/Users/flare/MosaicRV",
+    "git_head": "683267f7687352f566cd49ed64b26082724f7d2a",
+    "python": "3.14.7",
+    "host": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905"
+  },
+  "started": "2026-10-07T03:36:15Z",
+  "counts_results": [
+    {
+      "clusters": 1,
+      "verdict": "FAIL",
+      "observed_clusters": -1,
+      "failure": "the binary elaborated clusters=-1, requested 1 (stale build or patch lost?)",
+      "control": {
+        "applicable": false,
+        "reason": "the control runs once, at the first requested count >= 2"
+      },
+      "observation": "count1/observation.json"
+    },
+    {
+      "clusters": 2,
+      "verdict": "FAIL",
+      "observed_clusters": -1,
+      "failure": "the binary elaborated clusters=-1, requested 2 (stale build or patch lost?)",
+      "control": {
+        "applicable": true,
+        "command": [
+          "/Users/flare/MosaicRV/build/cluster_topology/sandbox_c2/build/p0/unit/core.configured_topology/core.configured_topology",
+          "--case",
+          "core.configured_topology",
+          "--out",
+          "results/controls/cluster_topology/current/count2/control",
+          "--seed",
+          "1",
+          "--max-cycles",
+          "4000000",
+          "--control-fixed-is-dynamic"
+        ],
+        "cwd": "build/cluster_topology/sandbox_c2",
+        "note": "direct rerun of the recorded build-identity binary; the exact command and exit are recorded here rather than in run_unit's provenance",
+        "exit": 1,
+        "log_tail": "MISMATCH setup: ELF refused: cannot-read: cannot read ./tests/programs/build/p02_branch.i0.elf (build the corpus with `make -C tests/programs all`): expected the fabric runs, got contract violated\nRESULT FAIL core.configured_topology contract violated: setup: ELF refused: cannot-read: cannot read ./tests/programs/build/p02_branch.i0.elf (build the corpus with `make -C tests/programs all`)\n",
+        "first_failed_check": "",
+        "caught": false,
+        "failure": "the control did not produce the expected consumer-visible failure (exit 1, phrase 'changed something measurable')"
+      },
+      "observation": "count2/observation.json"
+    },
+    {
+      "clusters": 3,
+      "verdict": "FAIL",
+      "observed_clusters": -1,
+      "failure": "the binary elaborated clusters=-1, requested 3 (stale build or patch lost?)",
+      "control": {
+        "applicable": false,
+        "reason": "the control runs once, at the first requested count >= 2"
+      },
+      "observation": "count3/observation.json"
+    },
+    {
+      "clusters": 4,
+      "verdict": "FAIL",
+      "observed_clusters": -1,
+      "failure": "the binary elaborated clusters=-1, requested 4 (stale build or patch lost?)",
+      "control": {
+        "applicable": false,
+        "reason": "the control runs once, at the first requested count >= 2"
+      },
+      "observation": "count4/observation.json"
+    }
+  ],
+  "verdict": "FAIL",
+  "finished": "2026-10-07T03:37:18Z"
+}

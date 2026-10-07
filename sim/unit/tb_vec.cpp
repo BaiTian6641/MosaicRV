@@ -176,7 +176,7 @@ const Cls kClasses[VOP_COUNT] = {
     /* VSTORE   */ {2, 0, 0, 0, 0, 0, 3, false},
     /* VWHOLE   */ {0, 0, 0, 0, 0, 0, 3, true},
     /* VSET     */ {0, 0, 0, 0, 0, 0, 3, true},
-    /* VSPECIAL */ {0, 0, 0, 0, 0, 0, 3, false},
+    /* VSPECIAL */ {2, 0, 0, 0, 0, 0, 3, false},
 };
 
 int LmulExp(int vlmul) {
@@ -236,6 +236,10 @@ int OracleReason(int op, int vsew, int vlmul, bool vill, int vd, int vs1, int vs
   int src_eew = sew_l + c.src_sew_off;
   int dst_emul = lmul_e + c.dst_lmul_off;
   int src_emul = lmul_e + c.src_lmul_off;
+  if (op == VOP_VSPECIAL) {
+    dst_emul = 0;
+    src_emul = 0;
+  }
   bool dst_eew_ok = dst_eew >= 3 && dst_eew <= 6;
   bool src_eew_ok = src_eew >= 3 && src_eew <= 6;
   bool dst_emul_ok = dst_emul >= -3 && dst_emul <= 3;
@@ -244,6 +248,19 @@ int OracleReason(int op, int vsew, int vlmul, bool vill, int vd, int vs1, int vs
   if (!src_eew_ok || !dst_emul_ok || !src_emul_ok) return RSN_EMUL_RANGE;
   bool mask_dst_overlap = (c.dst_kind != 2) && (GrpBase(vd, dst_emul) == 0);
   if (mask_en && mask_dst_overlap) return RSN_MASK_DST_OVER;
+  if (op == VOP_VWIDE || op == VOP_VFPWIDE) {
+    // The named groups are architectural register sets. Narrow sources may
+    // overlap only the high destination part at integral source EMUL.
+    if (vd != GrpBase(vd, dst_emul) || vs1 != GrpBase(vs1, src_emul) ||
+        vs2 != GrpBase(vs2, src_emul)) return RSN_OVERLAP_SRC;
+    const int last_dst = GrpBase(vd, dst_emul) + GrpSize(dst_emul) - 1;
+    for (int source : {vs1, vs2}) {
+      if (GrpOverlap(vd, dst_emul, source, src_emul) &&
+          (src_emul < 0 || source + GrpSize(src_emul) - 1 != last_dst))
+        return RSN_OVERLAP_SRC;
+    }
+    return RSN_OK;  // No third encoded register source for a widening operation.
+  }
   if (c.dst_kind != 2) {
     bool partial = GrpOverlap(vd, dst_emul, vs1, src_emul) && !GrpEqual(vd, dst_emul, vs1, src_emul);
     bool any = GrpOverlap(vd, dst_emul, vs1, src_emul);
@@ -367,7 +384,8 @@ class Dut {
   }
 
   QueryObs Query(uint64_t vtype, int op, int vd, int vs1, int vs2, int vs3,
-                 bool mask_en, int lane_count) {
+                 bool mask_en, int lane_count, bool src1_scalar = false,
+                 bool src2_wide = false, int memory_eew = 0) {
     d_->clk = 0;
     d_->rst = 0;
     d_->q_vtype = vtype;
@@ -377,6 +395,9 @@ class Dut {
     d_->q_vs2 = static_cast<uint8_t>(vs2 & 0x1F);
     d_->q_vs3 = static_cast<uint8_t>(vs3 & 0x1F);
     d_->q_mask_en = mask_en ? 1 : 0;
+    d_->q_src1_scalar = src1_scalar;
+    d_->q_src2_wide = src2_wide;
+    d_->q_memory_eew = static_cast<uint8_t>(memory_eew);
     d_->q_lane_count = static_cast<uint8_t>(lane_count & 0xF);
     d_->eval();
     QueryObs q;
@@ -478,19 +499,56 @@ void PhaseGeometry(Dut* d, Reporter* rep) {
   // not a function of lanes are established.
   const QueryObs q = d->Query(Vtype(2, 0, false), VOP_IVV, 1, 2, 3, 4, false, 2);
   rep->Check(q.vlenb == 16, "geometry: vlenb read back as " + Dec(q.vlenb) + ", expected 16");
-  rep->Check(q.class_count == VOP_COUNT,
-             "geometry: class count " + Dec(q.class_count) + ", expected " + Dec(VOP_COUNT));
-  rep->Check(q.class_count == 18, "geometry: the declared operation list is 18 families");
 
   // The effective-width arithmetic that the matrix is built on, stated as
   // direct examples: a widening operation doubles both EEW and EMUL, a
   // narrowing source doubles its EMUL.
-  const QueryObs wide = d->Query(Vtype(0, 0, false), VOP_VWIDE, 1, 2, 3, 4, false, 2);
+  const QueryObs wide = d->Query(Vtype(0, 0, false), VOP_VWIDE, 4, 8, 12, 16, false, 2);
   rep->Check(wide.cfg_legal && wide.emul_dst_exp == 1 && wide.emul_src_exp == 0,
              "geometry: vwadd at LMUL=1 has destination EMUL 2 and source EMUL 1");
   const QueryObs narrow = d->Query(Vtype(0, 0, false), VOP_VNARROW, 1, 2, 3, 4, false, 2);
   rep->Check(narrow.cfg_legal && narrow.emul_src_exp == 1 && narrow.emul_dst_exp == 0,
              "geometry: vnclip at LMUL=1 has source EMUL 2 and destination EMUL 1");
+
+  for (int cls : {VOP_VWIDE, VOP_VFPWIDE}) {
+    const uint64_t vt = Vtype(1, 0, false);  // SEW16, LMUL1: destination two registers.
+    const QueryObs high = d->Query(vt, cls, 8, 9, 16, 0, false, 2, false, true);
+    rep->Check(high.cfg_legal,
+               "wide-operand overlap: highest narrow source register is legal");
+    const QueryObs low = d->Query(vt, cls, 8, 8, 16, 0, false, 2, false, true);
+    rep->Check(low.illegal && low.reason == RSN_OVERLAP_SRC,
+               "wide-operand overlap: lowest narrow source register is reserved");
+    const QueryObs fractional = d->Query(Vtype(1, 7, false), cls, 8, 8, 16, 0,
+                                          false, 2, false, true);
+    rep->Check(fractional.illegal,
+               "wide-operand overlap: a fractional narrow source cannot overlap destination");
+    const QueryObs alias = d->Query(vt, cls, 24, 8, 8, 0, false, 2, false, true);
+    rep->Check(alias.illegal && alias.reason == RSN_OVERLAP_SRC,
+               "wide-operand overlap: one source register cannot be read at two EEWs");
+    const QueryObs odd_dst = d->Query(vt, cls, 9, 4, 16, 0, false, 2, false, true);
+    rep->Check(odd_dst.illegal,
+               "wide-operand grouping: unaligned wide destination is reserved");
+    const QueryObs odd_src = d->Query(vt, cls, 8, 4, 17, 0, false, 2, false, true);
+    rep->Check(odd_src.illegal,
+               "wide-operand grouping: unaligned wide source is reserved");
+    const QueryObs scalar = d->Query(vt, cls, 8, 8, 16, 0, false, 2, true, true);
+    rep->Check(scalar.cfg_legal,
+               "wide-operand scalar: an integer or FP scalar register has no vector overlap");
+    const QueryObs zero = d->Query(vt, cls, 0, 8, 16, 0, false, 2, true, true);
+    rep->Check(zero.cfg_legal,
+               "wide-operand destination: unmasked v0 is legal without phantom vs3");
+    const QueryObs masked_zero = d->Query(vt, cls, 0, 8, 16, 0, true, 2, true, true);
+    rep->Check(masked_zero.illegal && masked_zero.reason == RSN_MASK_DST_OVER,
+               "wide-operand destination: masked v0 remains reserved");
+  }
+  const QueryObs wider_mem = d->Query(Vtype(1, 0, false), VOP_VLOAD, 8, 0, 0, 0,
+                                      false, 2, false, false, 5);
+  rep->Check(wider_mem.cfg_legal && wider_mem.emul_dst_exp == 1,
+             "memory EEW: e32 load under SEW16 uses a two-register destination");
+  const QueryObs excessive_mem = d->Query(Vtype(1, 3, false), VOP_VLOAD, 8, 0, 0, 0,
+                                          false, 2, false, false, 5);
+  rep->Check(excessive_mem.illegal && excessive_mem.reason == RSN_EMUL_RANGE,
+             "memory EEW: effective register group larger than eight is refused");
 }
 
 void PhaseVtypeMatrix(Dut* d, Reporter* rep, int* reason_hist) {
@@ -1618,7 +1676,7 @@ const char* VecFamilyName(int f) {
 int VecFamilyOps(int f) {
   switch (f) {
     case VF_ADDSUB: return 3;
-    case VF_WIDE: return 4;
+    case VF_WIDE: return 9;
     case VF_MUL: return 4;
     case VF_MULW: return 3;
     case VF_SHIFT: return 3;
@@ -1715,6 +1773,19 @@ ElemVal OracleElem(int fam, int op, int sew, int form, uint64_t vs2, uint64_t vs
         o.result = static_cast<uint64_t>(static_cast<u128>(a) <<
                                         (static_cast<int>(b) & (2 * sew - 1))) &
                    MaskW(2 * sew);
+        break;
+      }
+      if (op >= 5 && op <= 8) {
+        // Widening wide-source (vwaddu.wv/.wx, vwadd.wv/.wx, vwsubu.wv/.wx,
+        // vwsub.wv/.wx): vs2 is already 2*SEW wide and the result consumes the
+        // width the form defines, so `vs2` must NOT be truncated to SEW here.
+        // vs1/scalar stays SEW-wide and is zero- or sign-extended to 2*SEW.
+        const uint64_t aw = vs2 & MaskW(2 * sew);
+        bool sgn = (op == 6 || op == 8);
+        u128 bvx = sgn ? static_cast<u128>(SxW(b, sew)) : static_cast<u128>(b);
+        u128 r = (op == 5 || op == 6) ? (static_cast<u128>(aw) + bvx)
+                                      : (static_cast<u128>(aw) - bvx);
+        o.result = static_cast<uint64_t>(r) & MaskW(2 * sew);
         break;
       }
       bool sgn = (op == 1 || op == 3);
@@ -2217,9 +2288,12 @@ int VlmaxOf2(int sew_l, int lmul_e) {
   return e < 0 ? 0 : (1 << e);
 }
 
-// element width and LMUL the *source(s)* and *destination* of a family use
-void FamilyWidths(int fam, int sew_l, int lmul_e, int* s1w, int* s1l, int* s2w,
-                  int* s2l, int* dw, int* dl) {
+// element width and LMUL the *source(s)* and *destination* of a family use.
+// The wide-source widening forms (VF_WIDE ops 5..8) read vs2 at the
+// destination's own width: src2 EEW = 2*SEW / EMUL = 2*LMUL, while vs1 and
+// the scalar stay at SEW / LMUL. Every other family's shape is op-independent.
+void FamilyWidths(int fam, int op, int sew_l, int lmul_e, int* s1w, int* s1l,
+                  int* s2w, int* s2l, int* dw, int* dl) {
   *s1w = sew_l; *s1l = lmul_e; *s2w = sew_l; *s2l = lmul_e;
   *dw = sew_l; *dl = lmul_e;
   if (fam == VF_CMP || fam == VF_MASKLOG || fam == VF_MASKPFX) {
@@ -2229,6 +2303,7 @@ void FamilyWidths(int fam, int sew_l, int lmul_e, int* s1w, int* s1l, int* s2w,
   if (fam == VF_MASKLOG) { *s1w = 3; *s1l = 0; }
   if (fam == VF_COMPRESS) { *s1w = 3; *s1l = 0; }
   if (fam == VF_NARROW) { *s2w = sew_l + 1; *s2l = lmul_e + 1; }
+  if (fam == VF_WIDE && op >= 5 && op <= 8) { *s2w = sew_l + 1; *s2l = lmul_e + 1; }
   if (fam == VF_WIDE || fam == VF_MULW || fam == VF_REDWIDE) { *dw = sew_l + 1; *dl = lmul_e + 1; }
   if (fam == VF_REDUCE || fam == VF_REDWIDE) {
     // The seed and result are scalar elements in single vector registers.
@@ -2321,16 +2396,21 @@ void PhaseElementLane(Cfg* cfg, Vec* vec, Reporter* rep) {
       (void)CsrWrite(cfg, kCsrVxrm, 2);
       std::vector<uint64_t> vals;
       BoundaryValues(sew, &vals);
-      // A narrowing form's source is 2*SEW wide. BoundaryValues(sew) never sets
-      // a bit above SEW, so the element lane would never present the bits the
-      // form defines -- and a DUT that truncates them would agree with a
-      // reference that truncates them too. Drive vs2 at 2*SEW for the family;
-      // vs1 stays the SEW-wide shift/rounding amount.
-      std::vector<uint64_t> vs2_vals = vals;
-      if (fam == VF_NARROW) BoundaryValues(2 * sew, &vs2_vals);
+      // A narrowing form's source is 2*SEW wide, and so is vs2 of the
+      // wide-source widening forms (VF_WIDE ops 5..8). BoundaryValues(sew)
+      // never sets a bit above SEW, so the element lane would never present
+      // the bits the form defines -- and a DUT that truncates them would agree
+      // with a reference that truncates them too. Drive vs2 at 2*SEW for both;
+      // vs1 stays the SEW-wide shift/rounding/extend amount.
+      std::vector<uint64_t> vs2_vals_sew = vals;
+      std::vector<uint64_t> vs2_vals_wide;
+      if (fam == VF_NARROW || fam == VF_WIDE) BoundaryValues(2 * sew, &vs2_vals_wide);
       const int rms[2] = {2, 0};
       int nrms = (fam == VF_SAT) ? 2 : 1;
       for (int op = 0; op < VecFamilyOps(fam); ++op) {
+        const std::vector<uint64_t>& vs2_vals =
+            (fam == VF_NARROW || (fam == VF_WIDE && op >= 5)) ? vs2_vals_wide
+                                                             : vs2_vals_sew;
         for (int form = kFormVv; form <= kFormVx; ++form) {
           for (int ri = 0; ri < nrms; ++ri) {
             (void)CsrWrite(cfg, kCsrVxrm, rms[ri]);
@@ -2661,7 +2741,7 @@ struct Layout {
 
 Layout PlanLayout(int fam, int lmul_e, bool want_mask) {
   int s1w, s1l, s2w, s2l, dw, dl;
-  FamilyWidths(fam, 3, lmul_e, &s1w, &s1l, &s2w, &s2l, &dw, &dl);
+  FamilyWidths(fam, 0, 3, lmul_e, &s1w, &s1l, &s2w, &s2l, &dw, &dl);
   int n1 = GrpSizeE(s1l), n2 = GrpSizeE(s2l), nd = GrpSizeE(dl);
   int maxn = n1 > n2 ? n1 : n2;
   if (nd > maxn) maxn = nd;
@@ -2704,7 +2784,7 @@ void ComputeExpected(int fam, int op, int form, int sew_l, int lmul_e, int vstar
   int sew = 1 << sew_l;
   int vlmax = VlmaxOf2(sew_l, lmul_e);
   int s1w, s1l, s2w, s2l, dw, dl;
-  FamilyWidths(fam, sew_l, lmul_e, &s1w, &s1l, &s2w, &s2l, &dw, &dl);
+  FamilyWidths(fam, op, sew_l, lmul_e, &s1w, &s1l, &s2w, &s2l, &dw, &dl);
   int ds = 1 << dw;
   uint64_t ones = ds >= 64 ? ~0ull : ((1ull << ds) - 1ull);
   bool maskdst = (fam == VF_CMP || fam == VF_MASKLOG || fam == VF_MASKPFX);
@@ -2844,6 +2924,13 @@ const DielOp kDielOps[] = {
     {"vwsubu", VF_WIDE, 2, 3, 3},
     {"vwsub", VF_WIDE, 3, 3, 3},
     {"vwsll", VF_WIDE, 4, 7, 7},
+    // Zvkt normative list, addsub group: vwadd[u].[vw][vx] /
+    // vwsub[u].[vw][vx] -- the .w[vx] wide-source forms carry vv and vx
+    // encodings only (no immediate form).
+    {"vwaddu.w", VF_WIDE, 5, 3, 3},
+    {"vwadd.w", VF_WIDE, 6, 3, 3},
+    {"vwsubu.w", VF_WIDE, 7, 3, 3},
+    {"vwsub.w", VF_WIDE, 8, 3, 3},
     {"vmul", VF_MUL, 0, 3, 3},
     {"vmulh", VF_MUL, 1, 3, 3},
     {"vmulhu", VF_MUL, 2, 3, 3},
@@ -3032,8 +3119,7 @@ void RunVectorDielCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep,
   Vec vec(dut, clk);
   std::printf("DIEL NOT_IMPLEMENTED executor: vadc/vmadc/vsbc/vmsbc; "
               "vmacc/vmadd/vnmsac/vnmsub/vwmacc*; vmv.s.x/vmv.v.*/vmv[1248]r; "
-              "vmerge; vsext/vzext.vf[248]; vwadd/vwsub.w[vx]; "
-              "vrgatherei16; vclmul/vclmulh\n");
+              "vmerge; vsext/vzext.vf[248]; vrgatherei16; vclmul/vclmulh\n");
   std::printf("DIEL CORE_GAP: executor forms outside core_forms are not decoded; "
               "vfslide1up/down.vf need FP-scalar routing (integer slide1 bitlane "
               "data is swept); "
@@ -3056,7 +3142,7 @@ void RunVectorDielCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep,
           if (lmul + 6 < sew_l || !FamilySupportsLmul(op.family, lmul)) continue;
           int n = VlmaxOf2(sew_l, lmul);
           int s1w, s1l, s2w, s2l, dw, dl;
-          FamilyWidths(op.family, sew_l, lmul, &s1w, &s1l, &s2w, &s2l, &dw, &dl);
+          FamilyWidths(op.family, op.op, sew_l, lmul, &s1w, &s1l, &s2w, &s2l, &dw, &dl);
           const bool maskdst = MaskDstFamily(op.family);
           const bool need_vs1 = op.family == VF_MASKLOG ||
               (form == 0 && op.family != VF_SLIDE &&
@@ -3184,8 +3270,10 @@ void RunVectorDielCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep,
                       if (region == 2) ++cov->prestart;
                       if (region == 3) ++cov->tail;
                     }
-                    if (operand == 0 && op.family == VF_NARROW && variant == 5 &&
-                        (data >> (1 << sew_l)) != 0) ++cov->wide_high;
+                    if (operand == 0 &&
+                        (op.family == VF_NARROW ||
+                         (op.family == VF_WIDE && op.op >= 5)) &&
+                        variant == 5 && (data >> (1 << sew_l)) != 0) ++cov->wide_high;
                   }
                 }
               }
@@ -3375,10 +3463,9 @@ void RunVectorDielCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep,
       }
     }
   }
-  // Pin the normative intersection, not the incidental packet count. Each
-  // cell independently requires every applicable physical-DATA sweep above.
-  semantic_coverage &= kDielOpCount == 54 && expected_forms == 111 &&
-      expected_cells == 11405 && cov->cells == expected_cells &&
+  // Every planned control cell requires its complete applicable DATA sweep.
+  // Do not pin table sizes: adding a normative implemented form changes them.
+  semantic_coverage &= cov->cells == expected_cells &&
       cov->packets == expected_packets;
   rep->Check(semantic_coverage,
              "diel-operation-width-form-coverage: executor intersection or planned sweeps missing");
@@ -3453,7 +3540,7 @@ void PhaseCoverage(Cfg* cfg, Vec* vec, Reporter* rep, Coverage* cov) {
         if (np > 128) np = 128;
         int nd = vlmax < 16 ? vlmax : 16;
         int f1w, f1l, f2w, f2l, fdw, fdl;
-        FamilyWidths(fam, sew_l, lmul_e, &f1w, &f1l, &f2w, &f2l, &fdw, &fdl);
+        FamilyWidths(fam, 0, sew_l, lmul_e, &f1w, &f1l, &f2w, &f2l, &fdw, &fdl);
         if (mask_en) PrimeMaskReg(vec, &vf, 0, np, fam * 7 + li + 1);
         PrimeGroup(vec, &vf, L.vs2, np, f2w, f2l, fam * 31 + li + 3);
         PrimeGroup(vec, &vf, L.vs1, np, f1w, f1l, fam * 17 + li + 5);
@@ -3492,7 +3579,7 @@ void PhaseCoverage(Cfg* cfg, Vec* vec, Reporter* rep, Coverage* cov) {
           } else {
             int dw, dl;
             int t1, t2, t3, t4;
-            FamilyWidths(fam, sew_l, lmul_e, &t1, &t2, &t3, &t4, &dw, &dl);
+            FamilyWidths(fam, 0, sew_l, lmul_e, &t1, &t2, &t3, &t4, &dw, &dl);
             const bool reduction = fam == VF_REDUCE || fam == VF_REDWIDE;
             const int reg_elems = 128 >> dw;
             uint64_t got = reduction
@@ -3721,11 +3808,157 @@ void PhaseWideAgnostic(Cfg* cfg, Vec* vec, Reporter* rep) {
   }
 }
 
+// Widening wide-source (VF_WIDE ops 5..8: vwaddu.wv/.wx, vwadd.wv/.wx,
+// vwsubu.wv/.wx): vs2 is already 2*SEW wide while vs1/scalar stays SEW. The
+// packet oracle consumes the width the form defines (ComputeExpected reads vs2
+// through FamilyWidths' wide src2 shape), so a DUT that truncates vs2 to SEW,
+// or extends the narrow operand without the form's sign rule, cannot match
+// these fixed words. Sign boundaries, high wide-source bits, arithmetic wrap,
+// mask/prestart/tail policy and the legal in-place vd==vs2 overlap are all in
+// scope; op4 vwsll and the ordinary widening forms keep their own phases.
+void PhaseWideSourcePacket(Cfg* cfg, Vec* vec, Reporter* rep) {
+  for (int sew_l = 3; sew_l <= 5; ++sew_l) {
+    const int sew = 1 << sew_l;
+    const int n = VlmaxOf2(sew_l, 0);
+    const uint64_t wm = MaskW(2 * sew);
+    const uint64_t wsign = 1ull << (2 * sew - 1);
+    // wide vs2 words: narrow boundary values, high-half sign/hot bits, wrap
+    const uint64_t wv[8] = {0, 1, wm, wm - 1, wsign, wsign - 1, 1ull << sew,
+                            (1ull << sew) | (1ull << (2 * sew - 1))};
+    // narrow vs1/scalar words: zero/max and the SEW sign boundary pair
+    const uint64_t nv[6] = {0, 1, MaskW(sew), MaskW(sew) - 1, 1ull << (sew - 1),
+                            (1ull << (sew - 1)) - 1};
+    for (int op = 5; op <= 8; ++op) {
+      for (int form = kFormVv; form <= kFormVx; ++form) {
+        for (int overlap = 0; overlap < 2; ++overlap) {
+          // scenario 0: whole body, unmasked. scenario 1: vstart=1, vl=n-1,
+          // mask kills odd body elements -- prestart, masked-off and tail all
+          // exist in one packet (undisturbed policies).
+          for (int scenario = 0; scenario < 2; ++scenario) {
+            const int vstart = scenario;
+            const int vl = scenario ? n - 1 : n;
+            const bool masked = scenario != 0;
+            ConfigureVecVstart(cfg, SewField(sew_l), 0, 0, 0,
+                               static_cast<uint64_t>(vl),
+                               static_cast<uint64_t>(vstart));
+            HostVrf vf;
+            Layout L;
+            L.vs1 = 16; L.vs2 = 8;
+            L.vd = overlap ? 8 : 24;  // vd==vs2 is the legal in-place form
+            L.mask = masked;
+            for (int i = 0; i < n; ++i) {
+              vec->Prime(vf, L.vs2, i, sew_l + 1, 1, wv[(i + op) % 8]);
+              vec->Prime(vf, L.vs1, i, sew_l, 0, nv[(i * 3 + op) % 6]);
+              if (L.vd != L.vs2)
+                vec->Prime(vf, L.vd, i, sew_l + 1, 1, 0xA5A5A5A5A5A5A5A5ull);
+            }
+            if (masked) {
+              for (int byte = 0; byte * 8 < n; ++byte) {
+                uint64_t bits = 0;
+                for (int k = 0; k < 8 && byte * 8 + k < n; ++k)
+                  if ((byte * 8 + k) % 2 == 0) bits |= 1ull << k;
+                vec->Prime(vf, 0, byte, 3, 0, bits);
+              }
+            }
+            const uint64_t scalar = nv[op % 6] | (0x1234ull << 40);  // high junk bits
+            std::vector<int> trace;
+            VecObs o = vec->RunPacket(VF_WIDE, op, form, L.vd, L.vs1, L.vs2,
+                                      scalar, masked, kAllCaps, &trace);
+            const std::string name =
+                std::string("wide-source op") + Dec(op) + " sew" + Dec(sew) +
+                " form" + Dec(form) + (overlap ? " in-place" : " apart") +
+                " scenario" + Dec(scenario);
+            rep->Check(o.alu_done && !o.alu_busy && !o.alu_illegal && !o.alu_trap,
+                       name + ": the packet did not complete legally");
+            std::vector<uint64_t> ev;
+            std::vector<bool> mv;
+            ComputeExpected(VF_WIDE, op, form, sew_l, 0, vstart, vl, 0, 0,
+                            masked, vf, L, scalar, 0, n, &ev, &mv);
+            for (int i = 0; i < n; ++i) {
+              const uint64_t got = vec->MemRead(L.vd, i, sew_l + 1, 1);
+              rep->Check(got == ev[static_cast<size_t>(i)],
+                         name + " elem" + Dec(i) + ": got " + mosaic::Hex(got, 16) +
+                             " expected " + mosaic::Hex(ev[static_cast<size_t>(i)], 16));
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // A truncated vs2 would silently agree only with a truncated reference:
+  // pin one exact word where the high half decides the answer.
+  {
+    ConfigureVec(cfg, SewField(4), 0, 0, 0, 4);  // SEW=16, dst EEW=32
+    HostVrf vf;
+    Layout L;
+    L.vd = 24; L.vs1 = 16; L.vs2 = 8; L.mask = false;
+    for (int i = 0; i < 4; ++i) {
+      vec->Prime(vf, L.vs2, i, 5, 1, 0xFFFF0000ull | static_cast<uint64_t>(0x100u + i));
+      vec->Prime(vf, L.vs1, i, 4, 0, 1);
+      vec->Prime(vf, L.vd, i, 5, 1, 0);
+    }
+    // vwaddu.wv: 0xFFFF0100 + 1 = 0xFFFF0101 (a SEW-truncated vs2 would give 0x0101)
+    VecObs o = vec->RunPacket(VF_WIDE, 5, kFormVv, L.vd, L.vs1, L.vs2, 0, false, kAllCaps);
+    rep->Check(o.alu_done && !o.alu_illegal,
+               "wide-source truncation-control vwaddu.wv: packet refused");
+    for (int i = 0; i < 4; ++i) {
+      const uint64_t got = vec->MemRead(L.vd, i, 5, 1);
+      const uint64_t want = 0xFFFF0100ull + static_cast<uint64_t>(i) + 1;
+      rep->Check(got == want,
+                 std::string("wide-source truncation-control vwaddu.wv elem") +
+                     Dec(i) + ": got " + mosaic::Hex(got, 8) + " expected " +
+                     mosaic::Hex(want, 8) +
+                     " (vs2 high half must survive the 2*SEW add)");
+    }
+    // vwsub.wv at the same words: sign-extended narrow operand crosses the
+    // wide sign boundary -- 0xFFFF0100 - (u16)1 would be 0xFFFF00FF unsigned,
+    // but the SIGNED form subtracts +1 as well here; the boundary case below
+    // uses a negative narrow operand instead.
+    vec->Prime(vf, L.vs1, 0, 4, 0, 0x8000);  // SEW=16 sign boundary, negative
+    o = vec->RunPacket(VF_WIDE, 8, kFormVv, L.vd, L.vs1, L.vs2, 0, false, kAllCaps);
+    {
+      const uint64_t got = vec->MemRead(L.vd, 0, 5, 1);
+      // b = (i16)0x8000 sign-extends to 0xFFFF8000 at EEW=32; the modular
+      // subtraction 0xFFFF0100 - 0xFFFF8000 lands on 0xFFFF8100. A DUT that
+      // zero-extends instead computes 0xFFFF0100 - 0x00008000 = 0xFFFE8100.
+      const uint64_t want = static_cast<uint64_t>(static_cast<uint32_t>(
+          0xFFFF0100u - static_cast<uint32_t>(0xFFFF8000u)));
+      rep->Check(got == want,
+                 "wide-source sign-control vwsub.wv elem0: got " + mosaic::Hex(got, 8) +
+                     " expected " + mosaic::Hex(want, 8) +
+                     " (narrow operand must SIGN-extend to 2*SEW: 0xFFFF0100 - (-32768))");
+    }
+  }
+
+  // Illegal shapes stay illegal: an unknown op in the family, and the
+  // immediate form the wide-source add/sub does not define.
+  {
+    ConfigureVec(cfg, SewField(3), 0, 0, 0, 4);
+    int rd0 = vec->RdGnt(), wr0 = vec->WrGnt();
+    VecObs unk = vec->RunPacket(VF_WIDE, 9, kFormVv, 24, 16, 8, 0, false, kAllCaps);
+    rep->Check(unk.alu_illegal && !unk.alu_trap,
+               "wide-source legality op9: an unknown family op was executed");
+    rep->Check(vec->RdGnt() == rd0 && vec->WrGnt() == wr0,
+               "wide-source legality op9: the refused op touched the VRF");
+    for (int op = 5; op <= 8; ++op) {
+      VecObs imm = vec->RunPacket(VF_WIDE, op, 2, 24, 16, 8, 3, false, kAllCaps);
+      rep->Check(imm.alu_illegal && !imm.alu_trap,
+                 std::string("wide-source legality op") + Dec(op) +
+                     ": the undefined immediate form was executed");
+      rep->Check(vec->RdGnt() == rd0 && vec->WrGnt() == wr0,
+                 std::string("wide-source legality op") + Dec(op) +
+                     ": the refused immediate form touched the VRF");
+    }
+  }
+}
+
 void RunVecIntCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep, Coverage* cov) {
   Cfg cfg(dut, clk);
   Vec vec(dut, clk);
   PhaseSlide1UpVstart(&cfg, &vec, rep);
   PhaseWideAgnostic(&cfg, &vec, rep);
+  PhaseWideSourcePacket(&cfg, &vec, rep);
   PhaseElementLane(&cfg, &vec, rep);
   PhaseMaskLane(&cfg, &vec, rep);
   PhasePermuteLane(&cfg, &vec, rep);

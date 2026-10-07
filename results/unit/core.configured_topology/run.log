@@ -1,0 +1,9 @@
+# profile p0
+$ /Users/flare/MosaicRV/build/p0/unit/core.configured_topology/core.configured_topology --case core.configured_topology --out /Users/flare/MosaicRV/results/unit/core.configured_topology --seed 1 --max-cycles 4000000
+topology leg p02_branch (clusters=2):
+  fixed  p02_branch cycles=448468   retires=71123   redir=17788 recovering=160090 alu=[8923/8915] br=[17764/17772] md=0 wb_wr=17854 wb_wake=17854 pubs=17854 grants=0 bp=0/0/0
+  dynamic p02_branch cycles=444640   retires=71123   redir=17788 recovering=160090 alu=[8206/9632] br=[16380/19156] md=0 wb_wr=17854 wb_wake=17854 pubs=17854 grants=53373 bp=17849/28/0
+topology leg p04_mul (clusters=2):
+  fixed  p04_mul    cycles=448265   retires=71061   redir=17765 recovering=159883 alu=[8900/8901] br=[17754/17752] md=5 wb_wr=17818 wb_wake=17818 pubs=17818 grants=0 bp=0/0/0
+  dynamic p04_mul    cycles=444438   retires=71061   redir=17765 recovering=159883 alu=[8206/9595] br=[16380/19126] md=5 wb_wr=17818 wb_wake=17818 pubs=17818 grants=53310 bp=17808/13/0
+RESULT PASS core.configured_topology clusters=2 legs=2 oracle=host_oracle.py p02_branch fixed/dyn cycles 448468/444640 retires 71123/71123 alu[8923/8915]/[8206/9632] p04_mul fixed/dyn cycles 448265/444438 retires 71061/71061 alu[8900/8901]/[8206/9595]

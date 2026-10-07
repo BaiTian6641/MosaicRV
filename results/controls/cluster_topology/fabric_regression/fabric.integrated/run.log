@@ -1,0 +1,9 @@
+# profile p0
+$ /Users/flare/MosaicRV/build/p0/unit/fabric.integrated/fabric.integrated --case fabric.integrated --out results/controls/cluster_topology/fabric_regression/fabric.integrated --seed 1 --max-cycles 4000000
+fabric.integrated: image=./tests/programs/build/p02_branch.i0.elf entry=0x0000000080000000 retire_width=2 rob=64 clusters=2 artifact=steering+bankbias+bypass
+fixed  configuration:
+  fixed    cycles=448468   retires=71123   redir=17788 traps=0   unit_issues=[0 0 0 0] grants=0 stalls=0 rejects=0 reasons=[0 0 0 0 0 0] bp_captured=0 bp_hit=0 bp_unauth=0 bp_flush=0 banks=[0 0 0 0] mt_issues=[alu 8923/8915 br 17764/17772 md 0]
+dynamic configuration:
+  dynamic  cycles=444640   retires=71123   redir=17788 traps=0   unit_issues=[24585 28788 0 0] grants=53373 stalls=0 rejects=0 reasons=[0 0 0 0 0 53373] bp_captured=17849 bp_hit=28 bp_unauth=0 bp_flush=17778 banks=[35566 35556 0 0] mt_issues=[alu 8206/9632 br 16380/19156 md 0]
+  measurable difference: machine issue distribution differs=1 (c0 alu 8923->8206, c1 alu 8915->9632), cycles differ=1 (fixed 448468, dynamic 444640)
+RESULT PASS fabric.integrated image=p02_branch.i0.elf fixed_cycles=448468 dyn_cycles=444640 fixed_retires=71123 dyn_retires=71123 clusters=2 fixed_issues=alu[8923/8915] br[17764/17772] md=0 dyn_issues=alu[8206/9632] br[16380/19156] md=0 dyn_unit_issues=[24585/28788/0/0] dyn_reasons=0,0,0,0,0,53373 bp_captured=17849 bp_hit=28 arch_identical=yes

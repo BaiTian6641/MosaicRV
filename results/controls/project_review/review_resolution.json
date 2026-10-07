@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "reviewers": ["BackendArchitectureReReview", "FiveProductComplianceReReview"],
+  "architecture_contract": "Precise per-hart architectural control; separate execution/durable-completion/retirement/side-effect authority; local L-path plus bounded T-path; actual finite resources/credits/generations; protected memory ordering/permissions/freshness; fixed-VLEN RVV distinct from cohorts/fusion/SIMT",
+  "finding": {
+    "task": "I-080",
+    "priority": 1,
+    "specification": "docs/implementation-plan.md:1063-1070; docs/validation-plan.md section4 and V-039; docs/stage-6-verification-quality.md I-080",
+    "evidence": "results/reports/p0.prototype_gate.md admits three finite suites and snapshot replay absent",
+    "resolution": "Canonical delivered list removes I-080. Bounded historical positive/negative/reset-replay observations remain preserved. Full-card gate cannot supply downstream acceptance."
+  },
+  "current_delivery": {"implementation": 64, "validation": 16, "total": 80, "objective_total": 188},
+  "products": "Five separate product contracts reviewed; no candidate sizing promoted to runnable or accepted product",
+  "native_goal_device": "Unavailable on current check; repository ledger, roadmap, PROGRESS and active tasks remain the tracking mechanism",
+  "verification_scope": "Document/repository reconciliation only; no full processor or product acceptance inferred"
+}

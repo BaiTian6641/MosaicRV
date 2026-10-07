@@ -1,0 +1,261 @@
+python3 tools/check_profile.py --all
+profile p0: configuration OK
+  claimed      : I, M, Zicsr, Zifencei, Zicntr, Zihpm
+  advertised   : I, M, Zicsr, Zifencei, Zicntr, Zihpm
+  not yet impl : (none)
+profile p1: configuration OK
+  claimed      : I, M, Zicsr, Zifencei, Zicntr, Zihpm, A, C, Zicond, Zmmul, Zaamo, Zalrsc, Zicbom, Zicbop, CMO
+  advertised   : I, M, Zicsr, Zifencei, Zicntr, Zihpm, A, C, Zaamo, Zalrsc
+  not yet impl : Zicond, Zmmul, Zicbom, Zicbop, CMO
+profile p2: configuration OK
+  claimed      : I, M, Zicsr, Zifencei, Zicntr, Zihpm, A, C, Zicond, Zmmul, Zaamo, Zalrsc, Zicbom, Zicbop, CMO, F, D, V, Zve64d, Zkt, Zvkt
+  advertised   : I, M, Zicsr, Zifencei, Zicntr, Zihpm, A, C, Zaamo, Zalrsc
+  not yet impl : Zicond, Zmmul, Zicbom, Zicbop, CMO, F, D, V, Zve64d, Zkt, Zvkt
+profile p3: configuration OK
+  claimed      : I, M, Zicsr, Zifencei, Zicntr, Zihpm, A, C, Zicond, Zmmul, Zaamo, Zalrsc, Zicbom, Zicbop, CMO, F, D, V, Zve64d, Zkt, Zvkt, Zimop, Zcmop
+  advertised   : I, M, Zicsr, Zifencei, Zicntr, Zihpm, A, C, Zaamo, Zalrsc
+  not yet impl : Zicond, Zmmul, Zicbom, Zicbop, CMO, F, D, V, Zve64d, Zkt, Zvkt, Zimop, Zcmop
+python3 tools/check_contracts.py --all
+profile p0: contracts OK
+profile p1: contracts OK
+profile p2: contracts OK
+profile p3: contracts OK
+python3 tools/check_event_contract.py --profile p0
+profile p0: event contract OK -- 22 fields, 101 octets/record, kinds RETIRE/TRAP/MEM_VISIBLE
+profile p0: fields with no RTL producer yet: ev_pc_after (pc_after), ev_trap_epc (trap_epc) (see rules F-3/F-4)
+python3 tools/check_event_contract.py --profile p0 --negative
+profile p0: event contract OK -- 22 fields, 101 octets/record, kinds RETIRE/TRAP/MEM_VISIBLE
+profile p0: fields with no RTL producer yet: ev_pc_after (pc_after), ev_trap_epc (trap_epc) (see rules F-3/F-4)
+  rejected: retire ev_store_size narrowed to 2 bits      [INV-RTLWIDTH] field insn_len: rtl/core/mosaic_retire.sv:ev_len is 2 bits per lane but the schema says 3
+  rejected: retire ev_store_data renamed                 [INV-TAPDECL] producer retire_unit: rtl/core/mosaic_retire.sv declares the event declaration 'ev_stdata' which the schema does not map to any field
+  rejected: retire ev_seq widened past the schema        [INV-RTLWIDTH] field retire_seq: rtl/core/mosaic_retire.sv:ev_seq is 12 bits per lane but the schema says 8
+  rejected: retire ev_len renamed                        [INV-TAPDECL] producer retire_unit: rtl/core/mosaic_retire.sv declares the event declaration 'ev_ilen' which the schema does not map to any field
+  rejected: bringup c_evt_pc narrowed to 32 bits         [INV-RTLWIDTH] field pc_before: the schema records sim/tb/mosaic_bringup_tb.sv:c_evt_pc as 64 bits but it is 32
+  rejected: bringup c_evt_next_pc renamed                [INV-TAPDECL] producer bringup_tap: sim/tb/mosaic_bringup_tb.sv declares the event declaration 'c_evt_npc' which the schema does not map to any field
+  rejected: host record store_size removed               [INV-TAPDECL] field mem_size: the schema says sim/common/event_tap.h declares 'store_size' but it does not
+  rejected: host record rd widened to 16 bits            [INV-RTLWIDTH] field rd: the schema records sim/common/event_tap.h:rd as 8 bits but it is 16
+  rejected: host record insn_len renamed                 [INV-TAPDECL] producer host_oracle_tap: sim/common/event_tap.h declares the event declaration 'insn_bytes' which the schema does not map to any field
+  rejected: codec pc_before encoded 32 bits wide         [INV-CPPFIELDS] field pc_before: sim/common/event_codec.h encodes it 32 bits wide, the schema says 64
+  rejected: codec insn_len encoded 4 bits wide           [INV-CPPFIELDS] field insn_len: sim/common/event_codec.h encodes it 4 bits wide, the schema says 3
+  rejected: codec trap_epc dropped from the field list   [INV-CPPFIELDS] field trap_epc: in the schema but not in sim/common/event_codec.h
+  rejected: codec field order changed                    [INV-CPPFIELDS] field order: sim/common/event_codec.h lists ['hart_id', 'retire_seq', 'cycle', 'kind', 'pc_before', 'pc_after', 'insn_bits', 'insn_len', 'rob_id', 'gpr_write_valid', 'rd', 'rd_value', 'csr_write_valid', 'csr_addr', 'csr_value', 'mem_is_store', 'mem_addr', 'mem_data', 'mem_size', 'trap_cause', 'trap_tval', 'trap_epc'] but the schema orders them ['retire_seq', 'hart_id', 'cycle', 'kind', 'pc_before', 'pc_after', 'insn_bits', 'insn_len', 'rob_id', 'gpr_write_valid', 'rd', 'rd_value', 'csr_write_valid', 'csr_addr', 'csr_value', 'mem_is_store', 'mem_addr', 'mem_data', 'mem_size', 'trap_cause', 'trap_tval', 'trap_epc']
+  rejected: codec field renamed without the schema       [INV-CPPFIELDS] field rd_value: in the schema but not in sim/common/event_codec.h
+  rejected: codec schema version bumped alone            [INV-VERSION] schema_version: the schema says 2 and sim/common/event_codec.h is compiled against 3; the encoder's version check would compare two different things
+  rejected: codec MEM_VISIBLE value changed              [INV-VERSION] event_kinds: sim/common/event_codec.h declares {'RETIRE': 1, 'TRAP': 2, 'MEM_VISIBLE': 9} but the schema declares {'RETIRE': 1, 'TRAP': 2, 'MEM_VISIBLE': 3}
+  rejected: field without a validity rule                [INV-COMPLETE] field rd_value: no validity rule (valid_when)
+  rejected: field without a sampling instant             [INV-COMPLETE] field pc_after: sampling instant None is not one of ['producer_constant', 'settled_pre_edge']
+  rejected: field with no group at all                   [INV-COMPLETE] field insn_bits: group None is not a declared group
+  rejected: width expression that does not resolve to the width [INV-COMPLETE] field csr_addr: width_expr '1' resolves to 1 for profile p0 but width_bits is 12
+  rejected: field without any source                     [INV-SOURCE] field csr_value: declares no source at all
+  rejected: pending source with no reason recorded       [INV-SOURCE] field pc_after: pending source without a reason
+  rejected: second field claiming the retirement order   [INV-IDENTITY] identity: ['retire_seq', 'cycle'] claim the 'retire_order' identity; a field may not claim an identity another field already carries
+  rejected: locating order field is a debug-only identity [INV-LOCATE] field rob_id: is named by locating.order_field but claims the 'microarch_identity' identity, not 'retire_order'
+  rejected: locating hart field named but absent         [INV-LOCATE] locating.hart_field: names 'hart_number', which is not a field in the list
+  rejected: trap payload marked valid on a retirement    [INV-COMPLETE] field trap_cause: group trap is valid in ['TRAP'] but the field claims ['RETIRE', 'TRAP']
+  rejected: store visibility without its identity        [INV-COMPLETE] field retire_seq: group identity is valid in ['RETIRE', 'TRAP', 'MEM_VISIBLE'] but the field claims ['RETIRE', 'TRAP']
+  rejected: architectural next PC marked observed        [INV-COMPLETE] field pc_after: group instruction is architectural but the field claims observed
+  rejected: event kind field too narrow for the kinds it must carry [INV-KINDS] field kind: is 1 bits wide and cannot hold kind value 3
+  rejected: active field named as a vector body in a fixed window [INV-VECTOR] field vbody: a vector body must take its width from vlen, not the literal '5': a fixed window truncates the body
+  rejected: deferred vector entry names an active field  [INV-VECTOR] deferred insn_bits: is also an active field
+  rejected: encoding offset drifted by one byte          [INV-ENCODING] field mem_data: encoding_offset_bytes is 69 but the layout puts it at 68
+  rejected: record size disagrees with the field layout  [INV-ENCODING] encoding: total_octets is 104 but the field layout is 101 octets wide
+  rejected: rule with no implemented check               [INV-RULES] rule retire_status_is_explicit: names 'INV-VIBES' as its check, which this tool does not implement
+  rejected: rule deleted from the schema                 [INV-RULES] rules: INV-RULES is implemented but no rule names it, so the check has no stated reason
+  rejected: reconciliation naming a field that does not exist [INV-SOURCE] reconciliation F-1: names field 'pc_future' which is not in the field list
+negative controls: 36/36 illegal interfaces rejected
+python3 tools/check_records.py
+ok   records agree: 80 delivered package(s), 148 registered case(s), every claimed case exists and belongs to the package claiming it
+python3 tools/run_record_controls.py
+PASS shipping/records exit=0 shipping input accepted
+PASS shipping/coverage exit=0 shipping input accepted
+PASS registry_alias/records exit=1 registry: case alu.boundaries cites undefined task 'I-059a'
+PASS delivered_unknown/records exit=1 status: delivered_tasks cites undefined task 'I-999'
+PASS delivered_unknown/coverage exit=1 ERROR status delivered_tasks cites undefined task I-999
+PASS evidence_unknown/records exit=1 status: evidence cites undefined task 'I-999'
+PASS blocked_unknown/records exit=1 status: blocked_tasks cites undefined task 'I-999'
+PASS resolved_unknown/records exit=1 status: resolved_blocks cites undefined task 'I-999'
+python3 tools/check_exclusions.py
+ok   exclusions: 55 registered, 19 open, 36 covered -- disabled checker=4, skip=24, waiver=7, unimplemented reference feature=15, timeout=3, generation failure=2
+ok   closure: checks disabled=4, cases skipped=35, fields waived=14
+python3 tools/check_exclusions.py --negative
+ok   exclusions: 55 registered, 19 open, 36 covered -- disabled checker=4, skip=24, waiver=7, unimplemented reference feature=15, timeout=3, generation failure=2
+ok   closure: checks disabled=4, cases skipped=35, fields waived=14
+  rejected: exclusion with no reason                             [schema] $.exclusions[0].reason: string is shorter than minLength 1
+  rejected: empty end condition                                  [schema] $.exclusions[0].end_condition: string is shorter than minLength 1
+  rejected: unknown kind                                         [schema] $.exclusions[0].kind: value 'vibes' not in enum ['disabled_checker', 'skip', 'waiver', 'unimplemented_reference_feature', 'timeout', 'generation_failure']
+  rejected: duplicate id                                         [EX-001] duplicate id (also at index 0)
+  rejected: exclusion with no subjects                           [schema] $.exclusions[0].subjects: array has 0 items, minItems is 1
+  rejected: covered alternative naming no case or check          [EX-001] covered but names neither a case nor a check; an alternative verification that names nothing covers nothing
+  rejected: alternative verification names a case that does not exist [EX-001] alternative verification names case no.such_case, which the registry does not define
+  rejected: alternative verification names a check that does not exist [EX-001] alternative verification names check tools/check_ghost.py, which does not exist
+  rejected: waiver with no independent verification              [EX-001] a waiver must name independent verification that passes (the pass criterion forbids accepting a committed feature by a waiver alone)
+  rejected: affected case that is not in the registry            [EX-001] affected_cases names case ghost.case, which the registry does not define
+  rejected: open exclusion that claims coverage                  [EX-002] open but names ['fifo.backpressure']; an open exclusion must not claim coverage -- say so in the note instead
+  rejected: alternative verification names a case that fails     [EX-001] alternative verification names case fifo.backpressure, whose recorded result is FAIL, not PASS
+  rejected: registered case with no result that the ledger does not name [EX-012] alternative verification names case core.act_dut, whose recorded result is FAIL, not PASS
+negative controls: 13/13 illegal ledgers rejected
+python3 tools/check_coverage.py
+plan work packages defined : 239 (98 I / 90 V / 51 H)
+delivered (tests passed)   : 80
+capabilities in the ladder  : 74
+advertisable now           : I, M, Zicsr, Zifencei, Zicntr, Zihpm, A, C, S, U, PMP, Sv39, Zicsr_Zifencei_pairing, Zaamo, Zalrsc
+PASS every capability resolves to real implementation and verification tasks
+python3 tools/check_capability_matrix.py --profile p0 --verbose
+profile p0 (MosaicRV DUT), from config/profiles/p0.json
+  XLEN=64 privilege=M classes=I,M,Zicsr,Zifencei,Zicntr,Zihpm
+
+model        status   XLEN   classes                misaligned load
+act4         PRESENT  64     I,M,Zicsr,A,C,F,D,V    trap
+mosaicrv     PRESENT  64     I,M,Zicsr,Zifencei     trap
+nemu         PRESENT  64     I,M,Zicsr,A,C,V        trap
+sail         PRESENT  64     I,M,Zicsr,A,C,F,D,V    trap
+spike        PRESENT  64     I,M,Zicsr,Zifencei,A,C,F,D,V service
+xiangshan    PRESENT  64     I,M,Zicsr,A,C,F,D,V    trap
+
+corpus ISA: rv64im_zicsr_zifencei (13 programs, 39 inputs)
+
+per-workload intersection
+  p01_addsub           requires=I,Zicsr                  runnable on all
+  p02_branch           requires=I,Zicsr                  runnable on all
+  p03_loadstore        requires=I,Zicsr                  runnable on all
+  p04_mul              requires=M,Zicsr                  runnable on all
+  p05_divrem           requires=M,Zicsr                  runnable on all
+  p06_shiftlogic       requires=I,Zicsr                  runnable on all
+  p07_byteops          requires=I,Zicsr                  runnable on all
+  p08_misaligned       requires=I,Zicsr                  limited to: mosaicrv,nemu,xiangshan,sail,act4
+      spike      outside: cannot adjudicate misaligned_trap
+  p09_storeload        requires=I,Zicsr                  runnable on all
+  p10_jalr_link        requires=I,Zicsr                  runnable on all
+  p11_bigmuldiv        requires=I,M,Zicsr                runnable on all
+  p12_memwalk          requires=I,Zicsr                  runnable on all
+  p13_romstore         requires=I,Zicsr                  limited to: mosaicrv
+      act4       outside: cannot adjudicate pma_readonly
+      nemu       outside: cannot adjudicate pma_readonly
+      sail       outside: cannot adjudicate pma_readonly
+      spike      outside: cannot adjudicate pma_readonly
+      xiangshan  outside: cannot adjudicate pma_readonly
+
+PASS the intersection is non-empty for every workload and every declared capability is backed by recorded evidence
+python3 tools/check_capability_matrix.py --negative
+  rejected: a model with no recorded evidence              model spike does not say how its capabilities were established
+  rejected: a claimed class with no evidence               model spike claims class M with no recorded evidence
+  rejected: a model claiming a class it gives no reason for model act4 claims class I with no recorded evidence
+  rejected: no model can adjudicate p08_misaligned         p08_misaligned has no model able to adjudicate it
+  rejected: p13_romstore excludes a model without true read-only regions unknown behaviour requirement is rejected
+negative controls: 5/5 unevidenced or unadjudicable states rejected
+python3 tools/check_upstream.py
+source checkouts
+  BLOCKED XiangShan-e7bab53 cannot read source revision: time="2026-10-07T03:31:18-05:00" level=fatal msg="instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance"
+  BLOCKED NEMU-f39e307     cannot read source revision: time="2026-10-07T03:31:18-05:00" level=fatal msg="instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance"
+  BLOCKED ready-to-run-c4114ce cannot read source revision: time="2026-10-07T03:31:18-05:00" level=fatal msg="instance `mosaic-rosetta` is stopped, run `limactl start mosaic-rosetta` to start the instance"
+  ok      riscv-isa-sim    0bff12123b1f  clean=True  Merge pull request #2450 from darthscsi/dev/dart
+  ok      riscv-v-spec     2f68ef7256d6  clean=True  Merge pull request #939 from riscv/csr-widths
+  ok      riscv-arch-test  96493a91448c  clean=True  Sm: gate mstatush and mconfigptr on privileged 1
+tools
+  ok      verilator            Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+  ok      yosys                Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c
+  ok      slang-tidy           slang-tidy version 11.0.0+0
+  ok      sby                  SBY v0.69
+  ok      riscv64-elf-gcc      riscv64-elf-gcc (GCC) 16.2.0
+  ok      riscv64-elf-objdump  GNU objdump (GNU Binutils) 2.47.20260726
+  ok      spike                Spike RISC-V ISA Simulator 1.1.1-dev
+  ok      sail_riscv_sim       0.14.1
+  ok      z3                   Z3 version 5.1.0 - 64 bit
+  ok      limactl              limactl version 2.2.0
+  ok      qemu-system-x86_64   QEMU emulator version 11.1.2
+  BLOCKED xs-env-amd64-image   not installed or not runnable
+  BLOCKED Rosetta-x86-userland not installed or not runnable
+  BLOCKED XiangShan-emu-artifact not installed or not runnable
+  BLOCKED NEMU-reference-so    not installed or not runnable
+  BLOCKED CoreMark-2-iteration-ELF not installed or not runnable
+  ok      mise                 2026.9.15 macos-arm64 (2026-09-27)
+  ok      ACT4-uv              uv 0.11.33 (fece32fc5 2026-07-28 aarch64-apple-darwin)
+  ok      ACT4-ruby            3.4.11
+  ok      ACT4-bundler         4.0.21
+  ok      act4-cli             Usage: act [OPTIONS] {config_files}...                            
+MosaicRV-specific implementation files (not acceptance)
+  FILES_PRESENT MosaicRV-NEMU-Difftest-adapter   gate=V-004  Bounded scalar GPR/PC/RAM and vector-store beat adapter; full ISA/referenc
+  FILES_PRESENT MosaicRV-ACT4-DUT-runner         gate=V-043  Actual DUT ELF runner exists; current per-profile ACT qualification must b
+inventory complete; BLOCKED entries above remain unverified
+python3 tools/check_isolation.py
+V-003 isolation and failure-exit checks
+ missing tool
+  ok      control: a valid profile generates a manifest
+  ok      a missing simulator is reported as a failure, not silently skipped
+  ok      the failure names the missing tool rather than reporting a pass
+  ok      an unknown profile is refused, with no fallback
+ wrong-architecture library
+  ok      the wrong-architecture fixture really is foreign (x86_64 vs aarch64)
+  ok      a foreign-architecture binary is rejected at the identification step
+  ok      a non-executable file is rejected by the same probe
+  ok      control: the running interpreter passes the same identification probe
+ unwritable output directory
+  ok      control: a writable output directory succeeds
+  ok      an output path that cannot be a directory fails instead of being redirected
+  ok      a refused run leaves no stray output behind
+PASS 11 isolation checks: every failure scenario is caught and every healthy control is clean
+python3 tools/check_docs.py
+DEVIATION: markdown under results/, tests/ is excluded from the planning inventory
+DEVIATION: docs/scalability-plan.md, docs/core-block-diagram.md, docs/configuration-plan.md is appended to the inventory (docs/ is append-only; the addition is made here, not in the frozen checker)
+          every other check in docs/verification.md runs unmodified
+{
+  "status": "PASS",
+  "original_documents": 3,
+  "original_lines": 5447,
+  "source_headings_covered": 102,
+  "tasks": 239,
+  "tasks_by_kind": {
+    "I": 98,
+    "V": 90,
+    "H": 51
+  },
+  "integration_rows": 90,
+  "dependency_edges": 642,
+  "dependency_graph": "acyclic",
+  "reference_ids": 62,
+  "local_links_checked": 272,
+  "external_urls_catalogued": 93,
+  "tracked_documents": 25,
+  "stage_guides": 11,
+  "stage_task_cards": 239,
+  "claim_gate_checks": 12,
+  "git_whitespace": "PASS",
+  "verification_scope": "documentation/provenance/graph/claim boundaries; no processor simulation or hardware run"
+}
+PASS plan document check
+  negative control unknown_clause_id                  caught: unknown clause binding M999
+  negative control missing_clause                     caught: canonical clause M60
+  negative control unknown_case                       caught: case core.not_a_case is not registered
+  negative control missing_positive_record            caught: positive: case alu.boundaries has no recorded result at p3
+  negative control vacuous_positive                   caught: vacuous for this profile
+  negative control undelivered_impl_owner             caught: impl owner I-012 not delivered
+  negative control stale_same_build                   caught: same-build manifest stale: config/profiles/p3.json
+  negative control unknown_option                     caught: unknown option Zvqdotq
+  negative control unknown_target                     caught: unknown release target 'RVA23 Secure'
+  negative control missing_negative_record            caught: negative: control record results/controls/scalar_diel/p2/missing.json not found
+  negative control control_not_caught                 caught: control SELFTEST_A observed exit 0
+  negative control selected_option_without_evidence   caught: Zvkng: 
+  negative control advertisement_defect               caught: advertised_without_clause_implementation: Zba
+  negative control positive_design_identity_mismatch  caught: is not the recomputed design identity
+  negative control positive_acceptance_unauthorized   caught: acceptance run was not authorized
+  negative control positive_source_drift              caught: recorded source sim/unit/tb_alu.cpp changed since the run
+  negative control positive_binary_mismatch           caught: stale binary
+  negative control record_binding_without_profile     caught: must name the profile the record
+  negative control record_binding_without_case        caught: must name the registered case
+  negative control control_index_exit_zero            caught: control SELFTEST_A observed exit 0
+  negative control control_index_exits_misaligned     caught: not index-aligned with the controls list
+  negative control control_missing_observed_exit      caught: has no observed exit
+  negative control control_define_absent              caught: absent -D
+  negative control control_same_binary                caught: same binary
+  negative control control_wrong_first_failure        caught: does not match the expected defect
+  negative control control_design_identity_mismatch   caught: is not the recomputed baseline design identity
+  negative control control_stale_source               caught: changed since the control ran
+  negative control control_exit_two                   caught: the runner's catch convention is exit 1
+  negative control discovery_not_advertised           caught: capability I is not advertised
+  negative control discovery_probe_wrong_profile      caught: software discovery must be same-build
+  negative control discovery_probe_evidence_missing   caught: records no evidence containing
+  negative control independent_reference_absent       caught: reference record results/reference/absent/ref.json not found
+  negative control independent_self_replay            caught: not an independent reference
+  negative control independent_not_bindable           caught: must not silently substitute
+  negative control independent_design_identity_mismatch caught: is not the recomputed design identity
+negative controls: 35/35 caught

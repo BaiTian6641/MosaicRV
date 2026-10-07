@@ -1,0 +1,3 @@
+# profile p3
+$ /Users/flare/MosaicRV/build/p3/unit/rvv.fp_core/rvv.fp_core --case rvv.fp_core --out results/controls/vector_wide_source/fp_regression_after/rvv.fp_core/p3 --seed 0 --max-cycles 4000000
+RESULT PASS rvv.fp_core checks=173 phases=6 seed=0 arith_cycles=235 flags_cycles=235 vf_cycles=973 wide_cycles=701 fsoff_cycles=359 arith_retire=5 arith_flags=0 flags_fflags=21

@@ -95,6 +95,7 @@ module mosaic_vec_packet_tb #(parameter int unsigned P=4) (
    .mask_en_i(1'b0),
    .src1_scalar_i(1'b0),
    .src2_wide_i(1'b0),
+   .memory_eew_i(3'd0),
    .lane_count_i(4'(P)),
    .alloc_valid_i(alloc_i),
    .alloc_ready_o(),

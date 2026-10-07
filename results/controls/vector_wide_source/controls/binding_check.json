@@ -1,0 +1,32 @@
+{
+  "checks": [
+    {
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/vector_wide_source/controls/summary.json",
+        "control": "MOSAIC_VEC_ALU_MUTANT_WIDE_SOURCE_TRUNCATE",
+        "expect_failure": "wide-source"
+      },
+      "defects": []
+    },
+    {
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/vector_wide_source/controls/summary.json",
+        "control": "MOSAIC_VEC_ALU_MUTANT_WIDE_NARROW_SIGN",
+        "expect_failure": "wide-source"
+      },
+      "defects": []
+    },
+    {
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/vector_wide_source/controls/summary.json",
+        "control": "MOSAIC_VEC_ALU_MUTANT_WIDE_SOURCE_EEW_NARROW",
+        "expect_failure": "wide-source"
+      },
+      "defects": []
+    }
+  ],
+  "verdict": "PASS"
+}

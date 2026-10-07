@@ -1,0 +1,11 @@
+{
+  "binding": {
+    "kind": "reference_record",
+    "source": "nemu_v004",
+    "profile": "p3",
+    "record": "results/reference/p3_vector_wide_source_after/run.json"
+  },
+  "defects": [],
+  "verdict": "PASS",
+  "scope": "eightwideformspluslegaloverlap andmixedEEWsetup/results; notfullV"
+}

@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "objective": "Complete standard RVA23U64/RVA23S64 processor; high-performance scalar-to-massive-parallel backend; five separately accepted product destinations",
+  "execution_denominator": {
+    "implementation": 98,
+    "validation": 90,
+    "total": 188
+  },
+  "physical_h_cards": {
+    "count": 51,
+    "execution": "EXCLUDED under retained boundary, not delivered"
+  },
+  "delivered_snapshot": {
+    "I": 64,
+    "V": 16
+  },
+  "status_sha256": "7f18d0f27109200ba58db154357f83f478def98fd90cdea8fcd7024bb648f8fe",
+  "documents": [
+    {
+      "path": "docs/architecture-review.md",
+      "sha256": "d63593ed681b11b82d1cb3be865609e3f82b2f36603be5c25d776533881456dc"
+    },
+    {
+      "path": "docs/configuration-plan.md",
+      "sha256": "cee0ea2805becaea22952974faf30993a3cbd2a3c5fae46500091a80fa0edb5d"
+    },
+    {
+      "path": "docs/core-block-diagram.md",
+      "sha256": "62f1d0b2f3201fcb55b3f3e6aaaa60efe1c3840b003d38021ad1494934f6fad0"
+    },
+    {
+      "path": "docs/implementation-plan.md",
+      "sha256": "2f0a504375abf9f781c271b2d42db7ca3fc49cdb1772abb054a64f2e2aa6fc7a"
+    },
+    {
+      "path": "docs/platform-plan.md",
+      "sha256": "e89225ea3312f215eb373d327ee6a5a3a0f146ba6cf8aa18daaa5eda3df65192"
+    },
+    {
+      "path": "docs/references.md",
+      "sha256": "158795107d13e3215e9a9136883ad1eab02418285a9dfd109c0f825d80bcd124"
+    },
+    {
+      "path": "docs/scalability-plan.md",
+      "sha256": "91b5e2d2e5fe13c164ac4b9c9fb3effddf48a4dafb21873f8d578fe388a005d5"
+    },
+    {
+      "path": "docs/source-inventory.md",
+      "sha256": "e870afa8493cc3035e66b6ac4381bc6eec1dac048040bf78056ed2af8bd2e6aa"
+    },
+    {
+      "path": "docs/stage-0-contracts-bringup.md",
+      "sha256": "ed0921499569f5d5124bec27ebc592ef87860327b3b5a010f68e88bcff8458a6"
+    },
+    {
+      "path": "docs/stage-1-scalar-control.md",
+      "sha256": "a47c9b6464bf72776de3a10518595c73ba1900726f41fc88a1565fcec8f78ce0"
+    },
+    {
+      "path": "docs/stage-10-rva23-security.md",
+      "sha256": "483618cb44684dde2718a4a5c65b719a779f66684d9c260e6251ce76a5ec9c56"
+    },
+    {
+      "path": "docs/stage-2-execution-fabric.md",
+      "sha256": "8ec9fe1752e5f856e072829610563a87c7e994f6a7b5bcf72df08baac8c74a6e"
+    },
+    {
+      "path": "docs/stage-3-memory-system.md",
+      "sha256": "53588c8604664b654b40a256ebe7aced35a9087dc15dab6c6133e8f67dded064"
+    },
+    {
+      "path": "docs/stage-4-vector-locality.md",
+      "sha256": "cb821adbe2a356eb20b7500a88c44dde3bcb020e1501612c74e3cb987f811f9e"
+    },
+    {
+      "path": "docs/stage-5-multihart-aggregation.md",
+      "sha256": "277d0a038b31662fcae4cf9efd3d1acc8b6e6449de2d5f3497804c59b23fd1bf"
+    },
+    {
+      "path": "docs/stage-6-verification-quality.md",
+      "sha256": "ee3d9c1421fba921901fcc812fd5a3ce7d1a21d0abdbd9217a4e9255ecc119aa"
+    },
+    {
+      "path": "docs/stage-7-fpga-hardware.md",
+      "sha256": "32199c990c450b95cf61e79991ff32313f33d4a19df91547210323c21776349b"
+    },
+    {
+      "path": "docs/stage-8-asic-release.md",
+      "sha256": "8a0cd320c91d8d98c8d70d19bfcde2cbb2968acb72326b0cf9080df64e689c11"
+    },
+    {
+      "path": "docs/stage-9-lockstep-safety.md",
+      "sha256": "8ee15d993b684c5c2bb1344ec26c2acf8879d20cbdc914accf5e5e948f0454a4"
+    },
+    {
+      "path": "docs/validation-plan.md",
+      "sha256": "776fde63a673019f635860f93fb4afee6ffe7065dfee1463feabd1ef340c4213"
+    },
+    {
+      "path": "docs/verification.md",
+      "sha256": "733d65cb8ad6dbea268101322c9824819eef2fe153dec7d53a1650eb5eefe524"
+    }
+  ],
+  "management_report": "results/reports/project-management-architecture.md",
+  "goal_tracking": {
+    "native_device": "UNAVAILABLE: No such tool xd://goal; mounted ast_edit/debug/lsp",
+    "active_tracking": [
+      "config/status/implementation_status.json",
+      "results/PROGRESS.md",
+      "results/reports/project-management-architecture.md",
+      "active todo list"
+    ],
+    "unchanged_objective": "local://UncappedGoalObjective.txt"
+  },
+  "review_findings": [
+    {
+      "task": "I-080",
+      "finding": "required finite suites and reset/snapshot replay absent despite full-card acceptance",
+      "resolution": "bounded historical PASS retained; removed from delivered"
+    }
+  ],
+  "product_order": [
+    "Lockstep",
+    "Microcontroller",
+    "Edge",
+    "Standard high-performance Cortex-A/X comparison",
+    "Extreme-performance CPU plus separate explicit SIMT"
+  ],
+  "acceptance": "No full profile or finished product inferred from this review",
+  "registered_cases_snapshot": 148
+}

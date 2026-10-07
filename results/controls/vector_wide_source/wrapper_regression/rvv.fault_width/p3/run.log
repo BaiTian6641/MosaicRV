@@ -1,0 +1,3 @@
+# profile p3
+$ /Users/flare/MosaicRV/build/p3/unit/rvv.fault_width/rvv.fault_width --case rvv.fault_width --out results/controls/vector_wide_source/wrapper_regression/rvv.fault_width/p3 --seed 0 --max-cycles 10000
+RESULT PASS rvv.fault_width minimum-fault-state-oracle F=4

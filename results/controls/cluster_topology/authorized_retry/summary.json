@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "tool": "tools/run_cluster_topology.py",
+  "case": "core.configured_topology",
+  "profile": "p0",
+  "counts": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "parallel": {
+    "jobs": 1,
+    "build_jobs": 8,
+    "threads": 2
+  },
+  "control": "at clusters=2",
+  "source_identity": {
+    "repo_root": "/Users/flare/MosaicRV",
+    "git_head": "683267f7687352f566cd49ed64b26082724f7d2a",
+    "python": "3.14.7",
+    "host": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905"
+  },
+  "started": "2026-10-07T05:12:43Z",
+  "counts_results": [
+    {
+      "clusters": 1,
+      "verdict": "PASS",
+      "observed_clusters": 1,
+      "failure": null,
+      "control": {
+        "applicable": false,
+        "reason": "the control runs once, at the first requested count >= 2"
+      },
+      "observation": "count1/observation.json"
+    },
+    {
+      "clusters": 2,
+      "verdict": "PASS",
+      "observed_clusters": 2,
+      "failure": null,
+      "control": {
+        "applicable": true,
+        "command": [
+          "/Users/flare/MosaicRV/build/cluster_topology/sandbox_c2/build/p0/unit/core.configured_topology/core.configured_topology",
+          "--case",
+          "core.configured_topology",
+          "--out",
+          "results/controls/cluster_topology/authorized_retry/count2/control",
+          "--seed",
+          "1",
+          "--max-cycles",
+          "4000000",
+          "--control-fixed-is-dynamic"
+        ],
+        "cwd": "build/cluster_topology/sandbox_c2",
+        "note": "direct rerun of the recorded build-identity binary; the exact command and exit are recorded here rather than in run_unit's provenance",
+        "exit": 1,
+        "log_tail": "CHECK FAILED: the dynamic configuration changed something measurable on p02_branch: the per-resource issue distribution or the cycle count differs from the fixed configuration (issues differ=no, cycles 448468 vs 448468)\ntopology leg p02_branch (clusters=2):\n  fixed  p02_branch cycles=448468   retires=71123   redir=17788 recovering=160090 alu=[8923/8915] br=[17764/17772] md=0 wb_wr=17854 wb_wake=17854 pubs=17854 grants=0 bp=0/0/0\n  dynamic p02_branch cycles=448468   retires=71123   redir=17788 recovering=160090 alu=[8923/8915] br=[17764/17772] md=0 wb_wr=17854 wb_wake=17854 pubs=17854 grants=0 bp=0/0/0\ntopology leg p04_mul (clusters=2):\n  fixed  p04_mul    cycles=448265   retires=71061   redir=17765 recovering=159883 alu=[8900/8901] br=[17754/17752] md=5 wb_wr=17818 wb_wake=17818 pubs=17818 grants=0 bp=0/0/0\n  dynamic p04_mul    cycles=448265   retires=71061   redir=17765 recovering=159883 alu=[8900/8901] br=[17754/17752] md=5 wb_wr=17818 wb_wake=17818 pubs=17818 grants=0 bp=0/0/0\nRESULT FAIL core.configured_topology clusters=2 legs=2 oracle=host_oracle.py p02_branch fixed/dyn cycles 448468/448468 retires 71123/71123 alu[8923/8915]/[8923/8915] p04_mul fixed/dyn cycles 448265/448265 retires 71061/71061 alu[8900/8901]/[8900/8901] CONTROL=--control-fixed-is-dynamic\n",
+        "first_failed_check": "CHECK FAILED: the dynamic configuration changed something measurable on p02_branch: the per-resource issue distribution or the cycle count differs from the fixed configuration (issues differ=no, cycles 448468 vs 448468)",
+        "caught": true
+      },
+      "observation": "count2/observation.json"
+    },
+    {
+      "clusters": 3,
+      "verdict": "PASS",
+      "observed_clusters": 3,
+      "failure": null,
+      "control": {
+        "applicable": false,
+        "reason": "the control runs once, at the first requested count >= 2"
+      },
+      "observation": "count3/observation.json"
+    },
+    {
+      "clusters": 4,
+      "verdict": "PASS",
+      "observed_clusters": 4,
+      "failure": null,
+      "control": {
+        "applicable": false,
+        "reason": "the control runs once, at the first requested count >= 2"
+      },
+      "observation": "count4/observation.json"
+    }
+  ],
+  "verdict": "PASS",
+  "finished": "2026-10-07T05:14:25Z"
+}

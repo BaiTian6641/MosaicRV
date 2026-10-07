@@ -1,0 +1,10 @@
+{
+  "commands": [
+    "riscv64-elf-as -march=rv64gcv -o build/vector_wide_reference.o build/vector_wide_reference.S",
+    "riscv64-elf-ld --no-relax --fatal-warnings -T build/vector_wide_reference.ld -o build/vector_wide_reference.elf build/vector_wide_reference.o",
+    "python3 tools/run_nemu_difftest.py --profile p3 --elf build/vector_wide_reference.elf --case-id nemu.vector_wide_source --guest mosaic-x86 --mode trace --out-dir results/reference/p3_vector_wide_source_after"
+  ],
+  "replay": "Copy preserved assembly/layout to recorded build paths before rebuilding",
+  "elf_sha256": "59fe9070031d072b32e49389ebfbd810596b591952687a76bc0da9a95ce1bb53",
+  "scope": "all8integerwide-source forms pluslegalinplace/highpartoverlap; notfullV"
+}

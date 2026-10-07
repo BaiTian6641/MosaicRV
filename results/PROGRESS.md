@@ -5501,3 +5501,103 @@ Evaluation uses the caller plus N-1 model workers; compile parallelism is
 independent. Keep default DPI safety and automatic task partitioning.
 Linux NUMA/affinity guidance is not applied on this Darwin host. No installations,
 upgrades, network reference substitutions or new corpus/golden records.
+
+## Current architecture/product goal review and acceptance correction
+
+Parent re-reads the current implementation/validation/verification contracts
+and coordinates independent architecture/product review across all21docs plans
+and the block-diagram PDF. Complete RVA23U64/S64, precise hart control,
+low-latency L-path plus bounded T-path and the full scalar-to-massive-parallel
+research objective remain unchanged. Five product contracts stay separate:
+lockstep, MCU, edge, standard Cortex-A/X comparison and extreme CPU+explicitSIMT.
+Reduced compact/safety ISA members do not substitute for mandatory standard
+profiles. No runnable finished product, ARM superiority, physical sign-off or
+certification is claimed.
+
+The reviews expose I-080's historical full-card overclaim. Its own report admits
+three required finite suites and V-039 snapshot replay absent. The ledger removes
+I-080 from delivered while preserving bounded prototype/reset-replay PASS evidence.
+Current canonical delivery is64I+16V=80/188; only51H-numbered physical packages
+are excluded, with physical-dependentI/V still tracked. No scope/denominator
+is reduced to make this green.
+
+`xd://goal` is checked and remains unavailable. Goal tracking is the active
+task list, canonical status, this progress log and G1–G7 management roadmap;
+no native controller is claimed. Review receipts:
+`results/controls/project_review/`; product/ownership/gates:
+`results/reports/project-management-architecture.md`.
+
+## Verified components — wide-source vector semantics and configured topology
+
+Parent adds all8 integer .wv/.wx add/subtract forms, reusing stable family1
+ops5..8 with actual wide source2/destination EEW/EMUL and narrow source1/scalar.
+Direct/packet references vary high source bits, sign boundaries, wrap,
+mask/vstart/tail and legal in-place behavior. Source-defined controls rebuild
+clean/distinct/exit1 and first fail the intended upperbits/sign/packetEEW check;
+all3 canonical control bindings PASS.
+
+Pinned V1.0 rules expose old descriptor and fixture errors: legal high-part
+narrow overlap was refused; fractional overlap, source-source EEW alias and
+unaligned wide groups were accepted; phantom vs3 made unmasked v0 illegal.
+Real failing-before diagnostics are preserved, then the architectural descriptor
+consumer passes. Core FP's old reserved wide/narrow-source alias and mcause-as-
+mepc handler are migrated; the actual six-phase FP regression passes again.
+
+The unchanged independently assembled wide-vector ELF initially fails at the
+explicit wider-memory refusal. Descriptor and LSU now carry instruction EEW,
+derive complete effective groups and reject invalid range/alignment before access.
+Actual Core/pinnedNEMU PASS61events/4strictRAMwindows/824bytes, including288result
+bytes from9vectors (all8forms plus legal high-overlap); no input/expected byte
+is weakened. New memory/descriptor consumers PASS; strict affected shipping RTL
+Core/descriptor/ALU/LSU PASS allp0..p3. No frozen candidate module is linted/repaired.
+
+Current executor DIEL PASS9545299checks/58ops/119forms/12005cells/
+121409packets/42655611cycles. Exact per-control DATA coverage remains; incidental
+intersection-count pins are removed. This is executor timing, not Core DIEL/fullV.
+Proof: `results/controls/vector_wide_source/`,
+`results/reference/p3_vector_wide_source_after/`; preserved failures:
+`results/replays/{wide_operand_legality,vector_wide_memory,vector_wide_fp_alias}/`.
+
+Topology implementation/testbench lane adds `core.configured_topology` and a
+reproducible isolated1..4 sweep. Initial sandbox copy wrongly excluded nested
+frozen corpusELFs, failing beforeDUTchecks at allcounts; the user explicitly
+authorizes this newcase's repair/retries only. The repaired sweep preserves
+corpus/goldens/sourceprofiles and actualfreshp0models PASS50checks at1 and51at2/3/4.
+Two frozen branch/MUL programs run fixed/dynamic with independent signatures,
+retire-stream identity and bounded conservation/progress. The count2 mode-control
+actually exits1 at its intended measurable-difference check.
+Ordinary current default topology case also PASS. Local bypass hits do not prove
+cross-cluster dependencies or standalone remote-link integration; otherprofiles,
+full-product topology and S-7axis closure remain open.
+
+Independent reviewers are read-only; worker stub/header/helper tests are not
+acceptance. Parent fixes reviewed generation-timeout recording, first-failure
+control recognition and truthful DRY-RUN accounting. Replay inputs/configuration/
+identity/results are preserved, and live topology sandboxes/smoke inputs are removed
+after proof. Corpus/golden bytes remain unchanged. I023/I098/V063/V064 freezes remain.
+
+## Integration boundary — current consumers and global gates
+
+After the descriptor memory-EEW cutover, actual p3 descriptor PASS354checks/
+9284combinations and memory modes PASS2350checks/61cells/3893cycles.
+The corrected legal FP fixture PASS173behavioralchecks/6phases (174 runner checks)
+with the same current design identity231473e9... as the independent reference.
+The remaining changed packet/fault wrappers PASS29/25checks. These exercise
+actual generated models, not interface-copy checks.
+
+`make check check-docs` now passes after registering I-029's bounded topology
+evidence and removing copied planning documents from retained live sandboxes.
+The RVA23 acceptance-gate negative campaign catches35/35. This proves checker
+behavior/record consistency, not mandatory-clause or product completion.
+Current preview reports DRY-RUN rather than PASS; its owned sandbox and the
+owned debugger build scaffolds are removed after preserving replay evidence.
+No frozen package is repaired or rerun; no corpus/golden changes or new full-ISA
+advertisement is made. Delivery remains80/188 with I-080's finite-suite/snapshot
+requirements explicitly open.
+
+The existing `fabric.integrated` consumer also passes after the testbench
+refactor:15checks,71123retires in each mode, fixed448468/dynamic444640cycles,
+architectural signatures/retire streams identical. Local bypass28hits remain
+local observations, not remote-link proof.
+`results/controls/cluster_topology/fabric_regression/`.
+

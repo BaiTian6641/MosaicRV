@@ -1,0 +1,4 @@
+# profile p0
+$ /Users/flare/MosaicRV/build/cluster_topology/sandbox_c3/build/p0/unit/core.configured_topology/core.configured_topology --case core.configured_topology --out /Users/flare/MosaicRV/build/cluster_topology/sandbox_c3/results/unit/core.configured_topology --seed 1 --max-cycles 4000000
+MISMATCH setup: ELF refused: cannot-read: cannot read ./tests/programs/build/p02_branch.i0.elf (build the corpus with `make -C tests/programs all`): expected the fabric runs, got contract violated
+RESULT FAIL core.configured_topology contract violated: setup: ELF refused: cannot-read: cannot read ./tests/programs/build/p02_branch.i0.elf (build the corpus with `make -C tests/programs all`)

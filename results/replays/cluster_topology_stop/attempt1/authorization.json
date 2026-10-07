@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "failure": "all configured counts fail beforeDUTchecks because recursive build exclusion omits frozen corpusELFs",
+  "third_failure": "count3/result.json",
+  "fourth_batch_result": "observed but not acceptance; batch had already queued count4",
+  "user_decision": "Authorize topology repair and retries",
+  "scope": "new core.configured_topology only; I023/I098/V063/V064 remain frozen",
+  "corpus_golden_changes": false
+}

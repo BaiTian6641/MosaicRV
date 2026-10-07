@@ -195,11 +195,12 @@ module mosaic_vec_desc #(
     //     encodings (vfwadd.vf vd, vs2, f30 with vd's group containing v30 is
     //     legal).
     //   src2_wide_i  -- vs2 is read at the *destination* size: the .w widening
-    //     FP forms (vfwadd.wv/.wf, vfwsub.wv/.wf) take their wide operand from
-    //     vs2, so its group is EMUL 2*LMUL and vd == vs2 is the legal in-place
-    //     overlap the V spec states for the .w forms.
+    //     integer or FP forms take vs2 at EEW2*SEW/EMUL2*LMUL; an in-place
+    //     vd==vs2 overlap uses the same EEW.
     input  logic                       src1_scalar_i,
     input  logic                       src2_wide_i,
+    // Memory operand EEW log2 from the instruction; zero is unused/non-memory.
+    input  logic [2:0]                 memory_eew_i,
     input  logic [3:0]                 lane_count_i,
 
     output logic                       o_vtype_legal_o,
@@ -428,6 +429,11 @@ module mosaic_vec_desc #(
     end
   endfunction
 
+  function automatic logic [5:0] grp_end (input logic [4:0] reg_num,
+                                         input logic signed [3:0] exp);
+    grp_end = {1'b0, grp_base(reg_num, exp)} + {1'b0, grp_size(exp)};
+  endfunction
+
   // ------------------------------------------------------- class decode table
   always_comb begin
     cls_dst_kind     = 2'd0;
@@ -449,10 +455,9 @@ module mosaic_vec_desc #(
         // Integer divide/remainder: EEW = SEW, EMUL = LMUL.
       end
       VOP_VWIDE: begin
-        // Widening: destination EEW = 2*SEW, destination EMUL = 2*LMUL,
-        // sources at EEW = SEW / EMUL = LMUL. The destination group cannot
-        // overlap a source group of a different size (V spec, vector register
-        // grouping: a widening destination cannot overlap its narrow sources).
+        // Widening: destination EEW/EMUL are twice the narrow operands.
+        // V1.0 section30.1.5.2 permits a narrow source with EMUL>=1 to
+        // overlap the highest-numbered destination registers, not the low part.
         cls_dst_sew_off  = 2'd1;
         cls_dst_lmul_off = 5'sd1;
         cls_overlap      = 2'd1;
@@ -595,6 +600,13 @@ module mosaic_vec_desc #(
     src_eew_l  = sew_l + $signed({3'b0, cls_src_sew_off});
     dst_emul_e = lmul_e5 + cls_dst_lmul_off;
     src_emul_e = lmul_e5 + cls_src_lmul_off;
+    if (((op_class_i == VOP_VLOAD) || (op_class_i == VOP_VSTORE)) &&
+        (memory_eew_i != 0)) begin
+      dst_eew_l = $signed({2'b0, memory_eew_i});
+      src_eew_l = dst_eew_l;
+      dst_emul_e = lmul_e5 + dst_eew_l - sew_l;
+      src_emul_e = dst_emul_e;
+    end
     if (op_class_i == VOP_VSPECIAL) begin
       // A scalar move touches exactly ONE register at EMUL = 1 regardless of
       // LMUL. The source of vfmv.f.s is the single element vs2[0] of the one
@@ -657,6 +669,26 @@ module mosaic_vec_desc #(
       overlap_ok_c = 1'b1;
     end else if (cls_overlap == 2'd2) begin
       overlap_ok_c = !overlap_any_c;
+    end else if ((op_class_i == VOP_VWIDE) || (op_class_i == VOP_VFPWIDE)) begin
+      // Two encoded operands; FMA's accumulator is vd itself, not vs3_i.
+      // Each group must name its aligned lowest register.
+      overlap_ok_c =
+          (vd_i == grp_base(vd_i, dst_emul_e[3:0])) &&
+          (src1_scalar_i || (vs1_i == grp_base(vs1_i, src_emul_e[3:0]))) &&
+          (vs2_i == grp_base(vs2_i, vs2_exp));
+      if (!src1_scalar_i && grp_overlap(vd_i, dst_emul_e[3:0], vs1_i, src_emul_e[3:0])) begin
+        overlap_ok_c = overlap_ok_c && (src_emul_e >= 0) &&
+            (grp_end(vd_i, dst_emul_e[3:0]) == grp_end(vs1_i, src_emul_e[3:0]));
+      end
+      if (!src2_wide_i && grp_overlap(vd_i, dst_emul_e[3:0], vs2_i, vs2_exp)) begin
+        overlap_ok_c = overlap_ok_c && (src_emul_e >= 0) &&
+            (grp_end(vd_i, dst_emul_e[3:0]) == grp_end(vs2_i, vs2_exp));
+      end
+      // A register cannot supply two source EEWs to the same instruction.
+      if (src2_wide_i && !src1_scalar_i &&
+          grp_overlap(vs1_i, src_emul_e[3:0], vs2_i, vs2_exp)) begin
+        overlap_ok_c = 1'b0;
+      end
     end else if (cls_overlap == 2'd1) begin
       overlap_ok_c = !overlap_partial_c;
     end else begin

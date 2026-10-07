@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "stage": "Wide-source vector semantics, instruction-EEW memory groups, bounded configured-topology proof and architecture/product acceptance reconciliation",
+  "canonical_delivery": {"implementation": 64, "validation": 16, "total": 80, "objective_total": 188},
+  "registered_cases": 148,
+  "source_design_id_p3": "231473e918af9e112fe21d255fb5ef1d9fab03b8403ca426bec2440c0f986b72",
+  "global_gates": {
+    "command": "make check check-docs && python3 tools/check_rva23_acceptance.py --negative",
+    "status": "PASS",
+    "negative_controls_caught": 35,
+    "negative_controls_total": 35,
+    "observed_wall_seconds": 23.80,
+    "transcript": "artifact://20090",
+    "preserved_log": "results/controls/project_review/integration_gate.log",
+    "scope": "configuration, contracts, records, claim consistency, checker negatives and planning inventory; not full processor or product acceptance"
+  },
+  "current_consumers": [
+    {"case": "rvv.descriptor_legality", "checks": 354, "combinations": 9284, "record": "results/controls/vector_wide_source/memory_positive/rvv.descriptor_legality/p3/result.json"},
+    {"case": "rvv.memory_modes", "checks": 2350, "cells": 61, "record": "results/controls/vector_wide_source/memory_positive/rvv.memory_modes/p3/result.json"},
+    {"case": "rvv.fp_core", "behavioral_checks": 173, "runner_checks": 174, "phases": 6, "record": "results/controls/vector_wide_source/fp_regression_after/rvv.fp_core/p3/result.json"},
+    {"case": "rvv.packet_width", "checks": 29, "record": "results/controls/vector_wide_source/wrapper_regression/rvv.packet_width/p3/result.json"},
+    {"case": "rvv.fault_width", "checks": 25, "record": "results/controls/vector_wide_source/wrapper_regression/rvv.fault_width/p3/result.json"},
+    {"case": "core.configured_topology", "profile": "p0", "checks": 51, "record": "results/unit/core.configured_topology/result.json"},
+    {"case": "fabric.integrated", "profile": "p0", "checks": 15, "record": "results/controls/cluster_topology/fabric_regression/fabric.integrated/result.json"}
+  ],
+  "independent_reference": {"status": "PASS", "events": 61, "strict_memory_windows": 4, "strict_memory_bytes": 824, "record": "results/reference/p3_vector_wide_source_after/run.json"},
+  "topology_sweep": {"status": "PASS", "profile": "p0", "counts": [1, 2, 3, 4], "checks": [50, 51, 51, 51], "mode_control_exit": 1, "record": "results/controls/cluster_topology/authorized_retry/summary.json", "scope": "two frozen branch/MUL programs in fixed/dynamic modes; not remote-link, all-profile, all-product or S-7 topology closure"},
+  "wide_source_controls": {"status": "PASS", "caught": 3, "record": "results/controls/vector_wide_source/controls/binding_check.json"},
+  "shipping_rtl_lint": {"status": "PASS", "cells": 16, "record": "results/controls/vector_wide_source/shipping_lint.json", "scope": "Core/vector ALU/descriptor/LSU at p0..p3; no frozen candidate module or all-RTL/slang closure"},
+  "preview": {"status": "DRY-RUN", "record": "results/controls/cluster_topology/preview/summary.json", "not_acceptance": true},
+  "preserved_stops": ["I-023", "I-098", "V-063", "V-064"],
+  "new_package_promotion": false,
+  "new_full_isa_advertisement": false,
+  "corpus_golden_changes": false,
+  "native_goal_controller": "UNAVAILABLE; repository roadmap/ledger/PROGRESS and active todo list retain the full goal",
+  "open_acceptance": ["I-080 frozen finite suites and V-039 snapshot replay", "full mandatory scalar/vector/FP/VM/H/Sha/PMA and DIEL clauses", "same-build reference/discovery/release binding", "coherent memory and protected QoS", "five runnable product implementations", "massive-parallel and matched-resource performance gates"]
+}

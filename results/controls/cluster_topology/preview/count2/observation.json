@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "tool": "tools/run_cluster_topology.py",
+  "case": "core.configured_topology",
+  "profile": "p0",
+  "clusters": 2,
+  "parallel": {
+    "jobs": 2,
+    "build_jobs": 8,
+    "threads": 1
+  },
+  "sandbox": "build/cluster_topology_preview/sandbox_c2",
+  "configuration": {
+    "profile_file": "config/profiles/p0.json",
+    "geometry_file": "config/geometry/p0.json",
+    "before": {
+      "profile_clusters": 2,
+      "geometry_fabric_clusters": 2
+    },
+    "after": {
+      "profile_clusters": 2,
+      "geometry_fabric_clusters": 2
+    },
+    "profile_sha256": "6e89e21cbcb9345b760d780e0ca48a5dc2df9e8cbd76522ba7ecfb0886a31217",
+    "geometry_sha256": "022c97b07d45e27ce5789c6fbe40bec4afd62f704a0a634eb936907a22d8df91"
+  },
+  "commands": {
+    "gen_manifest": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "tools/gen_manifest.py",
+      "--profile",
+      "p0"
+    ],
+    "run_unit": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "tools/run_unit.py",
+      "--profile",
+      "p0",
+      "--case",
+      "core.configured_topology",
+      "--jobs",
+      "2",
+      "--build-jobs",
+      "8",
+      "--threads",
+      "1"
+    ],
+    "control": "see the control record; the binary is rerun directly in the sandbox with --control-fixed-is-dynamic",
+    "note": "cwd for every command is the sandbox above"
+  },
+  "dry_run": true,
+  "verdict": "DRY-RUN"
+}

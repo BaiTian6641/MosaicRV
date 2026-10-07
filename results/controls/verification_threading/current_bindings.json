@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "profile": "p3",
+  "verdict": "PASS",
+  "bindings": [
+    {
+      "clause": "M07",
+      "kind": "positive",
+      "binding": {
+        "case": "core.b_program",
+        "profile": "p3",
+        "min_checks": 300
+      },
+      "defects": []
+    },
+    {
+      "clause": "M07",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/bitmanip_core/summary.json",
+        "control": "MOSAIC_ALU_MUTANT_SHADD_UW_FULL_WIDTH",
+        "expect_failure": "sh1add.uw x10, x2, x3"
+      },
+      "defects": []
+    },
+    {
+      "clause": "M08",
+      "kind": "positive",
+      "binding": {
+        "case": "core.b_program",
+        "profile": "p3",
+        "min_checks": 300
+      },
+      "defects": []
+    },
+    {
+      "clause": "M08",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/bitmanip_core/summary.json",
+        "control": "MOSAIC_ALU_MUTANT_8",
+        "expect_failure": "clz x18, x0"
+      },
+      "defects": []
+    },
+    {
+      "clause": "M08",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/bitmanip_core/summary.json",
+        "control": "MOSAIC_ALU_MUTANT_9",
+        "expect_failure": "ror x31, x3, x3"
+      },
+      "defects": []
+    },
+    {
+      "clause": "M08",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/bitmanip_core/summary.json",
+        "control": "MOSAIC_CORE_MUTANT_ORCB_RS2_IGNORED",
+        "expect_failure": "OP-IMM orc.b selector != 000111 (reserved) raises a precise illegal-instruction exception"
+      },
+      "defects": []
+    },
+    {
+      "clause": "M08",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/bitmanip_core/summary.json",
+        "control": "MOSAIC_CORE_MUTANT_ROL_UNARY_ALIAS",
+        "expect_failure": "rol x10, x3, x0"
+      },
+      "defects": []
+    },
+    {
+      "clause": "M08",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/bitmanip_core/summary.json",
+        "control": "MOSAIC_CORE_MUTANT_RORIW_BIT5_LEGAL",
+        "expect_failure": "roriw shamt[5]=1 (reserved) raises a precise illegal-instruction exception"
+      },
+      "defects": []
+    },
+    {
+      "clause": "M08",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/bitmanip_core/summary.json",
+        "control": "MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH",
+        "expect_failure": "rolw x10, x3, x7"
+      },
+      "defects": []
+    },
+    {
+      "clause": "M08",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/bitmanip_core/summary.json",
+        "control": "MOSAIC_ALU_MUTANT_WORD_ROTATE_ZERO_EXT",
+        "expect_failure": "rolw x10, x3, x7"
+      },
+      "defects": []
+    },
+    {
+      "clause": "M08",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/bitmanip_core/summary.json",
+        "control": "MOSAIC_ALU_MUTANT_WORD_COUNTS_FULL_WIDTH",
+        "expect_failure": "clzw x13, x5"
+      },
+      "defects": []
+    },
+    {
+      "clause": "M09",
+      "kind": "positive",
+      "binding": {
+        "case": "core.b_program",
+        "profile": "p3",
+        "min_checks": 300
+      },
+      "defects": []
+    },
+    {
+      "clause": "M09",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/bitmanip_core/summary.json",
+        "control": "MOSAIC_ALU_MUTANT_7",
+        "expect_failure": "bclr x10, x2, x7 (index 63)"
+      },
+      "defects": []
+    },
+    {
+      "clause": "M25",
+      "kind": "positive",
+      "binding": {
+        "case": "diel.scalar_core",
+        "profile": "p3",
+        "min_checks": 78400
+      },
+      "defects": []
+    },
+    {
+      "clause": "M25",
+      "kind": "negative",
+      "binding": {
+        "kind": "control_record",
+        "record": "results/controls/scalar_diel/p3/summary.json",
+        "control": "MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT",
+        "expect_failure": "scalar-diel latency invariant mul route=fixed sweep=12"
+      },
+      "defects": []
+    }
+  ],
+  "complete_timing_csvs": [
+    {
+      "path": "results/controls/verification_threading/baseline/diel.scalar_core/p3/scalar_diel_timing.csv",
+      "sha256": "a096009263053f62f44face3ab9877e41ef9aef9bd2417895b5c4bc4f780e97c"
+    },
+    {
+      "path": "results/controls/verification_threading/baseline_warm/diel.scalar_core/p3/scalar_diel_timing.csv",
+      "sha256": "a096009263053f62f44face3ab9877e41ef9aef9bd2417895b5c4bc4f780e97c"
+    },
+    {
+      "path": "results/controls/verification_threading/threaded_clean/diel.scalar_core/p3/scalar_diel_timing.csv",
+      "sha256": "a096009263053f62f44face3ab9877e41ef9aef9bd2417895b5c4bc4f780e97c"
+    },
+    {
+      "path": "results/controls/verification_threading/threaded_warm/diel.scalar_core/p3/scalar_diel_timing.csv",
+      "sha256": "a096009263053f62f44face3ab9877e41ef9aef9bd2417895b5c4bc4f780e97c"
+    }
+  ],
+  "timing_csvs_byte_identical": true,
+  "scope": "current positives and B/timing negatives only; full I093/V085/discovery/reference closure not inferred"
+}

@@ -1,0 +1,5 @@
+# profile p3
+$ /Users/flare/MosaicRV/build/p3/unit/rvv.fp_core/rvv.fp_core --case rvv.fp_core --out results/controls/vector_wide_source/fp_regression/rvv.fp_core/p3 --seed 0 --max-cycles 4000000
+MISMATCH fp-wide-fma at cycle 400000: max-cycles (400000) exhausted: expected every vector-integration claim holds on this machine, got contract violated
+CHECK FAILED: no contract violation
+RESULT FAIL rvv.fp_core contract violated: fp-wide-fma at cycle 400000: max-cycles (400000) exhausted

@@ -81,8 +81,7 @@
   "I-050",
   "I-055",
   "I-026",
-  "I-087",
-  "I-080"
+  "I-087"
  ],
  "evidence": {
   "V-074": {
@@ -618,18 +617,26 @@
   "I-029": {
    "cases": [
     "steering.capacity_locality",
-    "fabric.integrated"
+    "fabric.integrated",
+    "core.configured_topology"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case steering.capacity_locality",
     "python3 tools/run_unit.py --profile p0 --case fabric.integrated",
-    "python3 tools/run_fabric_steps.py"
+    "python3 tools/run_fabric_steps.py",
+    "python3 tools/run_cluster_topology.py --profile p0 --counts 1,2,3,4 --jobs 1 --threads 2 --build-jobs 8"
    ],
    "verdict": "PASS",
    "notes": "Dynamic steering baseline policy: deterministic locality-first, then least-loaded, then age -- no predictor, no learned state. Case PASS from a clean build: 3030 per-cycle comparisons over 3118 cycles, the fixed and dynamic modes agreeing on the architectural result while differing in time (572 cycles fixed against 379 dynamic in the comparison program), which is the shape the card asks for: identical architecture, measured schedule. Three mutants each exit 1 with a named first failure: IGNORE_CAPABILITY (a uop routed to an incompatible unit -- the card's first fail mode), SATURATION_ADMIT (saturation resolved by admitting work rather than stalling or retrying -- the card's second fail mode), and NONDET_AGE (a tie-break that the program's state does not explain, caught at the first unexplained decision, which is the premise of the fixed/dynamic comparison rather than an architectural difference -- the report says so explicitly instead of claiming a stronger catch). Eleven other cases re-run green, including the six core cases, the corpus sweep, MMIO, FENCE and the bypass. SCOPE, stated by the lane and recorded here: the policy is a new module (rtl/core/mosaic_steering.sv) and the lane changed ZERO lines in mosaic_core.sv, mosaic_dispatch.sv and mosaic_cluster.sv -- the shipping core still uses its alternating toggle. The policy is therefore verified in isolation; the report documents the integration point and the four things an integration needs (strategy select, producer-cluster locality, per-unit occupancy, and the capability matrix as configuration) and notes that making the shipping core use the fixed baseline would contradict fabric.fixed_two_cluster's claim. Also not covered: the occupancy the policy reads is the driver's model rather than measured cluster state; no timing/area characterisation; the 4096-macro age bound that makes the unsigned comparison exact is a driver bound, not a proof about an unbounded stream; saturation is exercised (the shared MUL/DIV queue fills to 2 of 2 with 20 stall cycles in the directed burst, and both cluster queues reach capacity in the dynamic run) but a stall caused by both clusters being full while the class has no shared fallback is not separately forced; two clusters contending for one unit in the same cycle is not exercised because this core dispatches one macro per cycle; and the SYSTEM class is only untested in the negative sense, its capability bit being clear in the matrix the driver hands over.",
    "integration_evidence": "results/reports/integration-ownership-history.json",
    "integration_report": "results/reports/I-090-fabric.md",
    "integration_scope": "Historical fixed/dynamic steering, bank-allocation and bypass campaign now belongs to canonical I-029, not safety I-090. Full original notes and commands are preserved in the historical evidence artifact. This is not lockstep/shared-domain protection delivery.",
+   "configured_topology_evidence": {
+    "record": "results/controls/cluster_topology/authorized_retry/summary.json",
+    "scope": "Actual clean p0 cluster1..4 models, two frozen corpus legs each in fixed/dynamic mode; independent host signatures, retire-stream equivalence and bounded conservation/progress. PASS50checks at1,51at2/3/4; same-binary mode control exits1 at the intended measurable-difference check for2. Local bypass hits are not cross-cluster witness or standalone remote-link integration. Other profiles, full-product topology, full p0/RVA gates and S-7 axis closure remain separate.",
+    "initial_failure": "results/replays/cluster_topology_stop/attempt1/authorization.json",
+    "retry_authority": "User explicitly authorized repair/retries for core.configured_topology only; I023/I098/V063/V064 remain frozen"
+   },
    "report": "results/reports/I-029-steering.md"
   },
   "V-015": {
@@ -1197,7 +1204,13 @@
     "python3 tools/run_unit.py --profile p0 --case p0.prototype_gate",
     "python3 tools/run_p0_replay.py"
    ],
-   "verdict": "PASS",
+   "verdict": "PARTIAL HISTORICAL CASE EVIDENCE -- I-080 NOT DELIVERED",
+   "acceptance_gaps": [
+    "docs/implementation-plan.md I-080 and stage-6 section5 require all4named suites; scalar-random-v1, metamorphic-v1 and fabric-transition-v1 remain not_yet_defined in tests/suites/registry.json",
+    "The frozen scalar-directed256-case, random1000-seed, metamorphic64x4 and fabric-transition matrices cannot be replaced by a smaller collection of existing unit/corpus cases without explicit user scope approval",
+    "V-039 requires the same real injected fault from reset and a complete snapshot; the historical report explicitly admits snapshot replay is absent",
+    "V-039/V-078 acceptance and full p0 reference/advertisement closure remain open; preserve the recorded bounded prototype PASS and controls but do not infer full I-080 from them"
+   ],
    "notes": "Lead re-ran the case: PASS. The gate asserts, with locations, what nobody had asserted as a group: two clusters alive simultaneously (cycle 11), a remote route (program position 1, pc 0x80000004, granted at cycle 9, fixed cluster 1 -> dynamic cluster 0), a writeback collision (cycle 1142), an out-of-order completion (cycle 1139, rob_index 55 completed while the head 54 is incomplete) and in-order retirement within a hart (284449 events, seq advancing by exactly one per event). Three controls, each from a deleted build directory, each exit 1 with a distinct hash and a named first failure: MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER (breaks the simultaneous-alive check), MOSAIC_FAB_MUTANT_NO_DELTA (breaks the remote-route check, remote_route=never) and MOSAIC_FAB_MUTANT_DYN_SWAP_SRC (makes the dynamic p0 configuration retire the wrong architecture). The injected-fault replay (tools/run_p0_replay.py, -DMOSAIC_FAB_MUTANT_DYN_SWAP_SRC built from an empty directory) reproduces its first divergence identically across three reset replays (replay.json reproducible=true; shipping sha256 1f74053753668264..., injected 49553acfaa2321bd...). EXCLUSION ACCOUNTING: make sim PROFILE=p0 runs 26 cases, 24 pass, 0 skipped, 0 excluded; the two failures were the same case (decode.rv64im_reserved failed to BUILD because the vector-family widening took decode_ctl_t to 299 bits while the decoder testbench still broke out 143 -- being fixed under its own package). NOT DELIVERED, and named rather than skipped: V-039's snapshot replay has no saveable DUT state (Verilator is not built --savable); the plan's scalar-random-v1, metamorphic-v1 and fabric-transition-v1 are not registered suites, and their intents are implemented piecewise by named cases (the mapping is in the report); 'remote route' means the cross-cluster route, because the core has no remote-link endpoint (I-028 standalone); the core's event port has no next_pc; one seed and four programs, so no timing or area claim of any kind.",
    "report": "results/reports/p0.prototype_gate.md"
   },

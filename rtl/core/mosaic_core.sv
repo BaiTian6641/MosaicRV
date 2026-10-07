@@ -3797,6 +3797,10 @@ module mosaic_core #(
               6'b110001: begin vec_family_c = 5'd1; vec_op_c = 4'd1; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwadd
               6'b110010: begin vec_family_c = 5'd1; vec_op_c = 4'd2; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwsubu
               6'b110011: begin vec_family_c = 5'd1; vec_op_c = 4'd3; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwsub
+              6'b110100: begin vec_family_c = 5'd1; vec_op_c = 4'd5; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwaddu.wv/wx
+              6'b110101: begin vec_family_c = 5'd1; vec_op_c = 4'd6; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwadd.wv/wx
+              6'b110110: begin vec_family_c = 5'd1; vec_op_c = 4'd7; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwsubu.wv/wx
+              6'b110111: begin vec_family_c = 5'd1; vec_op_c = 4'd8; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwsub.wv/wx
               6'b111000: begin vec_family_c = 5'd3; vec_op_c = 4'd0; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwmulu
               6'b111010: begin vec_family_c = 5'd3; vec_op_c = 4'd1; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwmulsu
               6'b111011: begin vec_family_c = 5'd3; vec_op_c = 4'd2; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwmul
@@ -6064,7 +6068,8 @@ module mosaic_core #(
   assign vec_desc_vs1     = ((vec_pay_q.kind == 3'd1) || (vec_pay_q.kind == 3'd4))
                             ? vec_pay_q.vs1 : 5'd0;
   assign vec_desc_vs2     = ((vec_pay_q.kind == 3'd1) || (vec_pay_q.kind == 3'd4))
-                            ? vec_pay_q.vs2 : 5'd0;
+                            ? vec_pay_q.vs2
+                            : (vec_pay_q.kind == 3'd3) ? vec_pay_q.vd : 5'd0;
   // vs1 names no vector register for: every scalar form (.vx/.vf -- the field
   // holds the integer/FP scalar's register number, which has no group) and the
   // OPFVV FP encodings whose rs1 field carries an operation *selector* or is
@@ -6080,12 +6085,13 @@ module mosaic_core #(
         (vec_pay_q.family == VECFP_CVT)   || (vec_pay_q.family == VECFP_WIDE) ||
         (vec_pay_q.family == VECFP_NARROW) || (vec_pay_q.family == VECFP_SQRT) ||
         (vec_pay_q.family == VECFP_MISC)));
-  // The .w widening arithmetic forms (vfwadd.wv/.wf, vfwsub.wv/.wf) read vs2
-  // at the destination size: it is already the wide operand, so its group is
-  // EMUL 2*LMUL and vd == vs2 is the legal in-place overlap.
-  assign vec_desc_vs2_wide = (vec_pay_q.kind == 3'd4) &&
-                             (vec_pay_q.family == VECFP_WIDEARITH) &&
-                             (vec_pay_q.op >= 4'd3);
+  // Widening .w arithmetic reads vs2 at destination EEW/EMUL; vd == vs2 is
+  // legal in-place overlap for both integer and FP forms.
+  assign vec_desc_vs2_wide =
+      ((vec_pay_q.kind == 3'd1) && (vec_pay_q.family == 5'd1) &&
+       (vec_pay_q.op >= 4'd5) && (vec_pay_q.op <= 4'd8)) ||
+      ((vec_pay_q.kind == 3'd4) && (vec_pay_q.family == VECFP_WIDEARITH) &&
+       (vec_pay_q.op >= 4'd3));
   assign vec_desc_mask_en = vec_pay_q.mask_en;
 
   mosaic_vec_desc #(
@@ -6107,6 +6113,7 @@ module mosaic_core #(
       .mask_en_i             (vec_desc_mask_en),
       .src1_scalar_i         (vec_desc_src1_scalar),
       .src2_wide_i           (vec_desc_vs2_wide),
+      .memory_eew_i          (vec_is_mem ? vec_pay_q.eew_sew : 3'd0),
       .lane_count_i          (lane_quota),
       .o_vtype_legal_o       (vec_desc_vtype_legal),
       .o_cfg_legal_o         (vec_desc_cfg_legal),
@@ -6672,12 +6679,9 @@ module mosaic_core #(
   // and EEW <= SEW keeps EMUL <= LMUL <= 8, so the supported-width and
   // direction tests below are exactly the EMUL-range rule.
   //
-  // This implementation's memory path carries the instruction EEW
-  // (`vec_lsu_eew` -> mosaic_vec_lsu, which derives EMUL = (EEW/SEW)*LMUL) in
-  // the narrowing direction only. A wider EEW (EMUL > LMUL) would need a
-  // multi-register destination group the path does not form, so it is still
-  // refused rather than mis-addressed -- the widening-memory limitation
-  // recorded as a separate open finding.
+  // The LSU consumes instruction EEW and the full effective register group in
+  // either direction. Descriptor/LSU legality bounds EMUL instead of refusing
+  // all wider-memory operands.
 `ifdef MOSAIC_CORE_MUTANT_VEC_EEW_EQUAL
   // NEGATIVE CONTROL: EEW is required to equal vtype.SEW again, so a legal
   // narrow load (vle8.v under SEW=32) traps as an illegal instruction.
@@ -6686,8 +6690,7 @@ module mosaic_core #(
 `else
   assign vec_eew_illegal = ((vec_pay_q.kind == 3'd2) || (vec_pay_q.kind == 3'd3)) &&
                            ((vec_pay_q.eew_sew < 3'd3) ||
-                            (vec_pay_q.eew_sew > 3'd6) ||
-                            ({1'b0, vec_pay_q.eew_sew} > ({1'b0, vec_vtype[5:3]} + 4'd3)));
+                            (vec_pay_q.eew_sew > 3'd6));
 `endif
   assign vec_illegal_launch = vec_vset_vs_off || vec_eew_illegal ||
                               // A vector FP macro (kind 4: arithmetic,

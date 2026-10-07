@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "tool": "tools/run_cluster_topology.py",
+  "case": "core.configured_topology",
+  "profile": "p0",
+  "counts": [
+    2
+  ],
+  "parallel": {
+    "jobs": 2,
+    "build_jobs": 8,
+    "threads": 1
+  },
+  "control": "at clusters=2",
+  "source_identity": {
+    "repo_root": "/Users/flare/MosaicRV",
+    "git_head": "683267f7687352f566cd49ed64b26082724f7d2a",
+    "python": "3.14.7",
+    "host": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905"
+  },
+  "started": "2026-10-07T08:31:16Z",
+  "counts_results": [
+    {
+      "clusters": 2,
+      "verdict": "DRY-RUN",
+      "observed_clusters": null,
+      "failure": null,
+      "control": null,
+      "observation": "count2/observation.json"
+    }
+  ],
+  "verdict": "DRY-RUN",
+  "finished": "2026-10-07T08:31:16Z"
+}

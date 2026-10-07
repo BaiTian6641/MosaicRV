@@ -99,6 +99,24 @@ MUTANTS = [
         "so the wide bits the form defines are never consumed",
         "wide-width narrow",
     ),
+    (
+        "MOSAIC_VEC_ALU_MUTANT_WIDE_SOURCE_TRUNCATE",
+        "rtl/core/mosaic_vec_alu.sv",
+        "a widening .w operation drops the upper half of its already-wide vs2",
+        "wide-source",
+    ),
+    (
+        "MOSAIC_VEC_ALU_MUTANT_WIDE_NARROW_SIGN",
+        "rtl/core/mosaic_vec_alu.sv",
+        "signed widening .w operations zero-extend the narrow operand",
+        "wide-source",
+    ),
+    (
+        "MOSAIC_VEC_ALU_MUTANT_WIDE_SOURCE_EEW_NARROW",
+        "rtl/core/mosaic_vec_alu.sv",
+        "the packet reads widening .w source2 at SEW/LMUL instead of double width",
+        "wide-source",
+    ),
 ]
 
 
@@ -178,6 +196,9 @@ def main() -> int:
     parser.add_argument("--only", default=None)
     parser.add_argument("--profile", default="p0")
     args = parser.parse_args()
+    selected = [cell for cell in MUTANTS if args.only is None or args.only in cell[0]]
+    if not selected:
+        parser.error("--only matches no control; an empty campaign cannot pass")
 
     registry = run_unit.load_registry()["cases"]
     if CASE_ID not in registry:
@@ -218,9 +239,7 @@ def main() -> int:
     print()
     print("%-42s %-5s %s" % ("mutant", "exit", "result"))
     print("-" * 118)
-    for define, _source_rel, defect, expected in MUTANTS:
-        if args.only is not None and args.only not in define:
-            continue
+    for define, _source_rel, defect, expected in selected:
         mutant_dir = os.path.join(root, define)
         try:
             build(entry, args.profile, [define], mutant_dir)
@@ -258,7 +277,7 @@ def main() -> int:
         print("%d mutant(s) were not caught as required" % failures)
         return 1
     print("all %d mutants mutate the binary, exit 1 and name the check they break"
-          % (len(MUTANTS) if args.only is None else 1))
+          % len(selected))
     return 0
 
 

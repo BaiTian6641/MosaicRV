@@ -1,0 +1,9 @@
+# profile p0
+$ /Users/flare/MosaicRV/build/cluster_topology/sandbox_c4/build/p0/unit/core.configured_topology/core.configured_topology --case core.configured_topology --out /Users/flare/MosaicRV/build/cluster_topology/sandbox_c4/results/unit/core.configured_topology --seed 1 --max-cycles 4000000
+topology leg p02_branch (clusters=4):
+  fixed  p02_branch cycles=448468   retires=71123   redir=17788 recovering=160090 alu=[4461/4456/4462/4459] br=[8883/8888/8881/8884] md=0 wb_wr=17854 wb_wake=17854 pubs=17854 grants=0 bp=0/0/0
+  dynamic p02_branch cycles=453397   retires=71123   redir=17788 recovering=160090 alu=[7537/6109/2095/2097] br=[6971/4194/12214/12157] md=0 wb_wr=17854 wb_wake=17854 pubs=17854 grants=62128 bp=17849/28/0
+topology leg p04_mul (clusters=4):
+  fixed  p04_mul    cycles=448265   retires=71061   redir=17765 recovering=159883 alu=[4450/4452/4450/4449] br=[8877/8875/8877/8877] md=5 wb_wr=17818 wb_wake=17818 pubs=17818 grants=0 bp=0/0/0
+  dynamic p04_mul    cycles=453194   retires=71061   redir=17765 recovering=159883 alu=[7496/6110/2095/2100] br=[6939/4194/12214/12159] md=5 wb_wr=17818 wb_wake=17818 pubs=17818 grants=62065 bp=17808/10/0
+RESULT PASS core.configured_topology clusters=4 legs=2 oracle=host_oracle.py p02_branch fixed/dyn cycles 448468/453397 retires 71123/71123 alu[4461/4456/4462/4459]/[7537/6109/2095/2097] p04_mul fixed/dyn cycles 448265/453194 retires 71061/71061 alu[4450/4452/4450/4449]/[7496/6110/2095/2100]

@@ -1,0 +1,3 @@
+# profile p3
+$ /Users/flare/MosaicRV/build/p3/unit/rvv.descriptor_legality/rvv.descriptor_legality --case rvv.descriptor_legality --out results/controls/vector_wide_source/positive/rvv.descriptor_legality/p3 --seed 0 --max-cycles 200000
+RESULT PASS rvv.descriptor_legality checks=352 combos=9284 cycles=28

@@ -1,0 +1,101 @@
+{
+  "records": [
+    {
+      "profile": "p0",
+      "module": "mosaic_core",
+      "pass": true,
+      "output": "rtl/core/mosaic_core.sv: clean as mosaic_core"
+    },
+    {
+      "profile": "p0",
+      "module": "mosaic_vec_desc",
+      "pass": true,
+      "output": "rtl/core/mosaic_vec_desc.sv: clean as mosaic_vec_desc"
+    },
+    {
+      "profile": "p0",
+      "module": "mosaic_vec_alu",
+      "pass": true,
+      "output": "rtl/core/mosaic_vec_alu.sv: clean as mosaic_vec_alu"
+    },
+    {
+      "profile": "p0",
+      "module": "mosaic_vec_lsu",
+      "pass": false,
+      "output": "rtl/core/mosaic_vec_lsu.sv: lint failed\n%Error: /Users/flare/MosaicRV/rtl/core/mosaic_vec_lsu.sv:785:15: Package/class for ':: reference' not found: 'mosaic_pkg'\n                                                               : ... Suggested alternative: 'mosaic_cfg_pkg'\n  785 |     addr_c  = mosaic_pkg::pmm_data_addr(base_q + off_c, pmm_i, pmm_priv_u_i,\n      |               ^~~~~~~~~~\n        ... See the manual at https://verilator.org/verilator_doc.html?v=5.052 for more assistance.\n%Error: Exiting due to 1 error(s)\n"
+    },
+    {
+      "profile": "p1",
+      "module": "mosaic_core",
+      "pass": true,
+      "output": "rtl/core/mosaic_core.sv: clean as mosaic_core"
+    },
+    {
+      "profile": "p1",
+      "module": "mosaic_vec_desc",
+      "pass": true,
+      "output": "rtl/core/mosaic_vec_desc.sv: clean as mosaic_vec_desc"
+    },
+    {
+      "profile": "p1",
+      "module": "mosaic_vec_alu",
+      "pass": true,
+      "output": "rtl/core/mosaic_vec_alu.sv: clean as mosaic_vec_alu"
+    },
+    {
+      "profile": "p1",
+      "module": "mosaic_vec_lsu",
+      "pass": false,
+      "output": "rtl/core/mosaic_vec_lsu.sv: lint failed\n%Error: /Users/flare/MosaicRV/rtl/core/mosaic_vec_lsu.sv:785:15: Package/class for ':: reference' not found: 'mosaic_pkg'\n                                                               : ... Suggested alternative: 'mosaic_cfg_pkg'\n  785 |     addr_c  = mosaic_pkg::pmm_data_addr(base_q + off_c, pmm_i, pmm_priv_u_i,\n      |               ^~~~~~~~~~\n        ... See the manual at https://verilator.org/verilator_doc.html?v=5.052 for more assistance.\n%Error: Exiting due to 1 error(s)\n"
+    },
+    {
+      "profile": "p2",
+      "module": "mosaic_core",
+      "pass": true,
+      "output": "rtl/core/mosaic_core.sv: clean as mosaic_core"
+    },
+    {
+      "profile": "p2",
+      "module": "mosaic_vec_desc",
+      "pass": true,
+      "output": "rtl/core/mosaic_vec_desc.sv: clean as mosaic_vec_desc"
+    },
+    {
+      "profile": "p2",
+      "module": "mosaic_vec_alu",
+      "pass": true,
+      "output": "rtl/core/mosaic_vec_alu.sv: clean as mosaic_vec_alu"
+    },
+    {
+      "profile": "p2",
+      "module": "mosaic_vec_lsu",
+      "pass": false,
+      "output": "rtl/core/mosaic_vec_lsu.sv: lint failed\n%Error: /Users/flare/MosaicRV/rtl/core/mosaic_vec_lsu.sv:785:15: Package/class for ':: reference' not found: 'mosaic_pkg'\n                                                               : ... Suggested alternative: 'mosaic_cfg_pkg'\n  785 |     addr_c  = mosaic_pkg::pmm_data_addr(base_q + off_c, pmm_i, pmm_priv_u_i,\n      |               ^~~~~~~~~~\n        ... See the manual at https://verilator.org/verilator_doc.html?v=5.052 for more assistance.\n%Error: Exiting due to 1 error(s)\n"
+    },
+    {
+      "profile": "p3",
+      "module": "mosaic_core",
+      "pass": true,
+      "output": "rtl/core/mosaic_core.sv: clean as mosaic_core"
+    },
+    {
+      "profile": "p3",
+      "module": "mosaic_vec_desc",
+      "pass": true,
+      "output": "rtl/core/mosaic_vec_desc.sv: clean as mosaic_vec_desc"
+    },
+    {
+      "profile": "p3",
+      "module": "mosaic_vec_alu",
+      "pass": true,
+      "output": "rtl/core/mosaic_vec_alu.sv: clean as mosaic_vec_alu"
+    },
+    {
+      "profile": "p3",
+      "module": "mosaic_vec_lsu",
+      "pass": false,
+      "output": "rtl/core/mosaic_vec_lsu.sv: lint failed\n%Error: /Users/flare/MosaicRV/rtl/core/mosaic_vec_lsu.sv:785:15: Package/class for ':: reference' not found: 'mosaic_pkg'\n                                                               : ... Suggested alternative: 'mosaic_cfg_pkg'\n  785 |     addr_c  = mosaic_pkg::pmm_data_addr(base_q + off_c, pmm_i, pmm_priv_u_i,\n      |               ^~~~~~~~~~\n        ... See the manual at https://verilator.org/verilator_doc.html?v=5.052 for more assistance.\n%Error: Exiting due to 1 error(s)\n"
+    }
+  ],
+  "verdict": "FAIL"
+}

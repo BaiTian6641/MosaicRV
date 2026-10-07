@@ -1,0 +1,13 @@
+# profile p0
+$ /Users/flare/MosaicRV/build/cluster_topology/sandbox_c1/build/p0/unit/core.configured_topology/core.configured_topology --case core.configured_topology --out /Users/flare/MosaicRV/build/cluster_topology/sandbox_c1/results/unit/core.configured_topology --seed 1 --max-cycles 4000000
+topology leg p02_branch (clusters=1):
+  fixed  p02_branch cycles=448467   retires=71123   redir=17788 recovering=160090 alu=[17838] br=[35536] md=0 wb_wr=17854 wb_wake=17854 pubs=17854 grants=0 bp=0/0/0
+  dynamic p02_branch cycles=444699   retires=71123   redir=17788 recovering=160090 alu=[17838] br=[35536] md=0 wb_wr=17854 wb_wake=17854 pubs=17854 grants=53437 bp=17849/56/0
+  clusters=1: fixed and dynamic steering are the same placement by
+  construction; the measurable-difference demand is not made. What is
+  proved at every count is architectural identity, bounded progress
+  and conservation, against the independent oracle.
+topology leg p04_mul (clusters=1):
+  fixed  p04_mul    cycles=448265   retires=71061   redir=17765 recovering=159883 alu=[17801] br=[35506] md=5 wb_wr=17818 wb_wake=17818 pubs=17818 grants=0 bp=0/0/0
+  dynamic p04_mul    cycles=444497   retires=71061   redir=17765 recovering=159883 alu=[17801] br=[35506] md=5 wb_wr=17818 wb_wake=17818 pubs=17818 grants=53374 bp=17808/41/0
+RESULT PASS core.configured_topology clusters=1 legs=2 oracle=host_oracle.py p02_branch fixed/dyn cycles 448467/444699 retires 71123/71123 alu[17838]/[17838] p04_mul fixed/dyn cycles 448265/444497 retires 71061/71061 alu[17801]/[17801]

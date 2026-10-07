@@ -2623,6 +2623,7 @@ RunResult PhaseFpWideFma(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   asm_.Csrr(5, csr_mcause);
   asm_.LaAbs(6, kSlotBase);
   asm_.Sd(5, 6, 64);
+  asm_.Csrr(5, csr_mepc);
   asm_.Addi(5, 5, 4);
   asm_.Csrrw(0, csr_mepc, 5);
   asm_.Mret();
@@ -2663,10 +2664,10 @@ RunResult PhaseFpWideFma(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   asm_.Addi(5, 0, 2);
   asm_.Vsetvli(7, 5, 0x10);           // e32/m1, vl = 2
   asm_.Addi(15, 10, 72);
-  asm_.Vle32(9, 15);                  // v9 = N (narrow)
-  asm_.VfwaddWv(10, 8, 9, true);      // v10:v11 = W + N (vd is a 2*SEW group)
-  asm_.VfwsubWv(12, 8, 9, true);      // v12:v13 = W - N
-  asm_.VfwaddVf(14, 9, 10, true);     // v14:v15 = N + f10 (the scalar is f10)
+  asm_.Vle32(16, 15);                 // narrow source disjoint from wide v8:v9
+  asm_.VfwaddWv(10, 8, 16, true);     // v10:v11 = W + N
+  asm_.VfwsubWv(12, 8, 16, true);     // v12:v13 = W - N
+  asm_.VfwaddVf(14, 16, 10, true);    // v14:v15 = N + f10 promoted to double
   // narrowing round-to-odd: the f64 sources land in v2 (e64/m1), the convert
   // runs at e32 with vl = 2 -- the source group is v2:v3, and only its first
   // two elements carry the phase's values.

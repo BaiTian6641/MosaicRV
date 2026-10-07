@@ -26,7 +26,7 @@ issue/route/writeback identities and terminal cycles must match across DATA
 variants; no histogram average substitutes for exact equality. Cycle diagnostics
 are not additions to the architectural event interface.
 
-Parent current p3 PASS:25567050 checks,5799278 host cycles.
+Parent B/threading-stage p3 PASS:25567050 checks,5799278 host cycles.
 `MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT` returns the correct zero multiply result
 early. Its binary differs and exits 1 at
 `scalar-diel latency invariant mul route=fixed sweep=12`.
@@ -43,7 +43,7 @@ implemented intersection; no optional ISA implementation is implied.
 
 ## Vector executor boundary
 
-54 operations, 111 executor forms, 11405 control cells; SEW/LMUL/VL/vstart,
+58 operations,119 executor forms,12005 control cells; SEW/LMUL/VL/vstart,
 mask/tail policy and deterministic port competition remain fixed within each
 cell. Accepted-packet-to-done latency and every cycle's actual VRF grants,
 responses/tags, source-element identity and progress must match DATA variants.
@@ -67,12 +67,13 @@ logical tails may calculate throughout the register. Active, prestart and
 undisturbed regions remain bit-exact, and partial source-SEW overwrites of a wider
 destination remain illegal.
 
-Parent clean p2 and p3 PASS: 9406035 checks, 116537 packets, 41292479 cycles each.
+Parent current clean p3 PASS:9545299checks/121409packets/42655611cycles.
+The earlier54-operation p2/p3 PASS9406035checks is historical, not the expanded scope.
 The packet count is observed, not repinned in a text/wiring test. Coverage checks
 require each control cell's complete planned/reached region bitmap and preserve
 those same records under mutation.
 
-Both separate timing controls differ and exit 1 on both profiles while preserving
+Earlier-scope separate timing controls differ and exit1 on p2/p3 while preserving
 results, response credits/tags and full semantic coverage:
 
 | Control | Latency failures | Progress failures | Non-timing failures |
@@ -86,6 +87,34 @@ old-destination requirement is checked separately, not inferred from that first
 source variant. Actual commands, exits, source/binary hashes and coverage records
 are stored by `run_vector_diel_controls.py` in each profile's vector control root
 and copied to `results/controls/vector_diel/` for retention.
+
+## Widening wide-source cutover and actual Core reference
+
+The four .wv/.wx add/subtract operations use family1 ops5..8; vs2/destination
+consume2*SEW and2*LMUL while vs1/scalar remain narrow. Actual per-cell DATA sweeps
+expand the normative intersection; no table-size/count pin substitutes for coverage.
+Three current clean/distinct/exit1 controls name the first upper-source-bit,
+narrow-sign or packet-EEW failure at `results/controls/vector_wide_source/controls/`.
+
+Pinned V1.0 operand rules expose illegal old descriptor assumptions:
+integral narrow sources may overlap only the high destination registers,
+fractional overlaps and two source EEWs in one register are reserved, and wide
+groups must be aligned. Real before-failure and the current354-check/9284-combination
+descriptor consumer are retained. Scalar moves have no phantom vector destination.
+
+The unchanged independently assembled ELF initially times out at Core's explicit
+EEW>SEW memory refusal. Descriptor/LSU now derive the complete memory effective
+group and reject out-of-range/unaligned groups before access. Actual pinned NEMU
+then PASS61events/4strictRAMwindows/824bytes, including288bytes of nine vector
+results: all8 .wv/.wx forms, in-place wide source and legal high narrow-source
+overlap. Initial capture/failure is preserved; no code input is weakened.
+This is bounded Core semantic/reference evidence, not Core vector DIEL or full V.
+
+The existing FP Core fixture also used reserved overlapping wide/narrow sources
+and a handler that incremented mcause rather than mepc. The legal disjoint source
+and true mepc handler are migrated; actual six-phase FP regression passes again.
+Evidence: `results/reference/p3_vector_wide_source_after/`,
+`results/replays/vector_wide_memory/`, `results/replays/vector_wide_fp_alias/`.
 
 ## Remaining acceptance
 

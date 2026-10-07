@@ -46,6 +46,9 @@ module mosaic_vec_tb (
     input  logic [4:0]                 q_vs2,
     input  logic [4:0]                 q_vs3,
     input  logic                       q_mask_en,
+    input  logic                       q_src1_scalar,
+    input  logic                       q_src2_wide,
+    input  logic [2:0]                 q_memory_eew,
     input  logic [3:0]                 q_lane_count,
 
     output logic                       o_vtype_legal,
@@ -473,11 +476,9 @@ module mosaic_vec_tb (
       .vs2_i                 (q_vs2),
       .vs3_i                 (q_vs3),
       .mask_en_i             (q_mask_en),
-      // The operand-shape statements are a caller-side encoding fact; this
-      // engine-level TB drives none of the encodings that need them, so both
-      // stay at the no-scalar, narrow-vs2 default.
-      .src1_scalar_i         (1'b0),
-      .src2_wide_i           (1'b0),
+      .src1_scalar_i         (q_src1_scalar),
+      .src2_wide_i           (q_src2_wide),
+      .memory_eew_i          (q_memory_eew),
       .lane_count_i          (q_lane_count),
 
       .o_vtype_legal_o       (o_vtype_legal),

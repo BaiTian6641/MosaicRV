@@ -57,7 +57,8 @@
 // Implemented here (NFAM = 17 bits, the capability word):
 //
 //   0  ADDSUB     vadd, vsub, vrsub
-//   1  WIDE       vwaddu, vwadd, vwsubu, vwsub            (dst 2*SEW)
+//   1  WIDE       vwaddu, vwadd, vwsubu, vwsub (.vv/.vx and .wv/.wx),
+//                 vwsll (Zvbb)                         (dst 2*SEW)
 //   2  MUL        vmul, vmulh, vmulhu, vmulhsu
 //   3  MULW       vwmulu, vwmulsu, vwmul                 (dst 2*SEW)
 //   4  SHIFT      vsll, vsrl, vsra
@@ -651,9 +652,8 @@ module mosaic_vec_alu #(
     logic [127:0] m;
     logic [127:0] m2;
     logic [127:0] v128;
-    // The narrow family's source is 2*SEW wide, so it must NOT be masked to
-    // SEW the way every single-width operand is. `bb` stays the single-width
-    // view; `bbw` is the full source, read at src2_sew = 2*SEW.
+    // NARROW and widening .w forms read vs2 at 2*SEW. `bb` is the narrow
+    // view; `bbw` preserves the complete wide source.
     logic [63:0]  bbw;
     logic [127:0] hi128;
     logic [127:0] lo128;
@@ -677,6 +677,11 @@ module mosaic_vec_alu #(
     aa    = ef_vs1 & m[63:0];
     bb    = ef_vs2 & m[63:0];
     bbw   = ef_vs2;
+`ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_SOURCE_TRUNCATE
+    if ((ef_family == F_WIDE) && (ef_op >= 4'd5) && (ef_op <= 4'd8)) begin
+      bbw = bb;
+    end
+`endif
     // vta/vma act on DESTINATION elements: widening results have EEW=2*SEW.
     // V v1.0 sections 30.1.3.4.3 and 30.1.10.2 permit retaining a destination
     // element or overwriting all its bits with ones, never a SEW-only partial
@@ -744,8 +749,9 @@ module mosaic_vec_alu #(
         endcase
       end
       F_WIDE: begin
-        if ((sew > int'(ELEN_HALF)) &&
-            !(MutZvbbWideOk && (ef_op == 4'd4))) begin
+        if ((ef_op > 4'd8) || ((ef_op >= 4'd5) && (ef_form >= FORM_VI)) ||
+            ((sew > int'(ELEN_HALF)) &&
+             !(MutZvbbWideOk && (ef_op == 4'd4)))) begin
           sel_illegal = 1'b1;
         end else begin
           if (ef_op == 4'd0) begin          // vwaddu
@@ -769,7 +775,23 @@ module mosaic_vec_alu #(
             // second operand; the source is zero-extended to 2*SEW first.
             sh   = int'(aa[6:0]) & (2 * sew - 1);
             v128 = (uext(bb, sew) << sh) & m2;
-          end else begin                   // vwsub
+          end else if (ef_op == 4'd5) begin // vwaddu.wv/wx
+            v128 = (uext(bbw, 2 * sew) + uext(aa, sew)) & m2;
+          end else if (ef_op == 4'd6) begin // vwadd.wv/wx
+`ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_NARROW_SIGN
+            v128 = (uext(bbw, 2 * sew) + uext(aa, sew)) & m2;
+`else
+            v128 = $unsigned(sext(bbw, 2 * sew) + sext(aa, sew)) & m2;
+`endif
+          end else if (ef_op == 4'd7) begin // vwsubu.wv/wx
+            v128 = (uext(bbw, 2 * sew) - uext(aa, sew)) & m2;
+          end else if (ef_op == 4'd8) begin // vwsub.wv/wx
+`ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_NARROW_SIGN
+            v128 = (uext(bbw, 2 * sew) - uext(aa, sew)) & m2;
+`else
+            v128 = $unsigned(sext(bbw, 2 * sew) - sext(aa, sew)) & m2;
+`endif
+          end else begin                   // vwsub.vv/vx
 `ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_WIDTH
             v128 = (uext(bb, sew) - uext(aa, sew)) & m2;
 `else
@@ -1234,10 +1256,17 @@ module mosaic_vec_alu #(
       src1_sew  = 3'd3;
       src1_lmul = 4'd0;
     end
-    if (op_f_q == F_NARROW) begin
+    if ((op_f_q == F_NARROW) ||
+        ((op_f_q == F_WIDE) && (op_op_q >= 4'd5) && (op_op_q <= 4'd8))) begin
       src2_sew  = 3'(sew_l + 3'd1);
       src2_lmul = 4'(lmul + 4'sd1);
     end
+`ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_SOURCE_EEW_NARROW
+    if ((op_f_q == F_WIDE) && (op_op_q >= 4'd5) && (op_op_q <= 4'd8)) begin
+      src2_sew = sew_l;
+      src2_lmul = 4'(lmul);
+    end
+`endif
     if ((op_f_q == F_WIDE) || (op_f_q == F_MULW) || (op_f_q == F_REDWIDE)) begin
       dst_sew  = 3'(sew_l + 3'd1);
       dst_lmul = 4'(lmul + 4'sd1);
@@ -1547,6 +1576,8 @@ module mosaic_vec_alu #(
 
         S_SETUP: begin
           if ((int'(op_f_q) >= NFAM) || (!caps_i[op_f_q]) ||
+              ((op_f_q == F_WIDE) &&
+               ((op_op_q > 4'd8) || ((op_op_q >= 4'd5) && (op_form_q >= FORM_VI)))) ||
               (((op_f_q == F_NARROW) || (op_f_q == F_WIDE) || (op_f_q == F_MULW) ||
                 (op_f_q == F_REDWIDE)) &&
                !(MutZvbbWideOk && (op_f_q == F_WIDE) && (op_op_q == 4'd4)) &&

@@ -39,13 +39,13 @@ Authority: `docs/configuration-plan.md` §§1–5/7–10, `docs/platform-plan.md
 | Lane | Responsibility | Current assignment / integration rule |
 |---|---|---|
 | Architecture / project lead | Product contracts, dependencies, shared interfaces, acceptance decisions and stage commits | Parent. Owns registry, delivery ledger, PROGRESS and final integration. |
-| Product/system architect | Five product matrices, sizing versus runnable state, platform and safety boundaries | ProductArchitectureReview: read-only review completed; lead corrected stale historical-block interpretation. |
-| Compliance/verification architect | I-092..I-098/V-085..V-090 coverage, discovery/reference/negative requirements | ComplianceValidationReview: read-only review completed. Historical status contradictions are findings, not automatic ledger changes. |
-| Backend topology implementation | Real 1..4 clusters, generic dispatch/result/redirect/wakeup and config rejection | ClusterTopologyImplementation owns Core/dispatch/topology/config/wrappers. Preserve H/FP/third-operand changes. No competing Core editor. |
-| Vector implementation + testbench | Full FP families, pooled execution, legal agnostic comparator, aliases/flags/rounding and real controls | VectorFpAcceptanceImplementation owns vector FP/pool/tb_vec/controls. Core bindings are proposed to the integration owner. |
-| Scalar FP testbench / state verification | Architectural wrong-path effects, genuine cancellation leaf proof, R4/sqrt/boxing/FS semantics and controls | ScalarFpAcceptanceImplementation owns scalar FP fixtures/runners; Core/CSR changes are proposals, not parallel edits. |
-| Mandatory acceptance verification | Finite clause denominator, same-build implementation/discovery/reference binding and fail-closed release gate | Rva23AcceptanceGate owns the machine manifest/checker; no fake acceptance of missing rows. |
-| H/interrupt and integration smoke | Actual guest instructions/traps, virtual interrupt boundaries, independent reruns and evidence capture | Parent while Core topology ownership is delegated; any RTL repair goes through the Core owner. |
+| Product/system architect | Five product matrices, sizing versus runnable state, platform and safety boundaries | FiveProductComplianceReReview completed current-doc independent review; all five remain candidate products, with reduced members separately named. |
+| Compliance/verification architect | Mandatory ISA, finite suites, reference/discovery and acceptance scope | BackendArchitectureReReview independently confirms I-080 overclaim; lead removes full-card acceptance while preserving bounded PASS. |
+| Backend topology implementation | Configured1..4 arithmetic steering, dependency visibility, redirects/WB and reproducible isolated builds | ConfiguredTopologyConsumer owns `tb_core_fabric.cpp` and its topology runner. Shared Core/dispatch/config/registry ownership stays with Parent. |
+| Mandatory vector RTL implementation | Widening wide-source decode, operand EEW/EMUL, legality and architectural effects | Parent owns Core/vector ALU/descriptor integration; existing family/op IDs stay stable. Carry/MACC/moves/extensions/gather16 remain separately tracked gaps. |
+| Vector testbench / timing reference | Independent wide-source arithmetic, DATA-region sweeps and consumer-visible controls | WideSourceVectorReference owns `tb_vec.cpp`; implementation cannot self-accept. All builds/controls are deferred to the stable parent integration. |
+| Independent verification / release | Real clean positives/controls, exact source/build identity and clause/reference/discovery boundaries | Parent performs actual consumers; independent reviewers audit contracts/evidence before promotion. No mock echo, absent probe or partial campaign closes a package. |
+| H/interrupt, memory and subsequent integration | Guest/privilege/PMA/coherence boundaries and dependency-ready work | Parent owns the shared state; further implementation/testbench lanes receive exclusive files and frozen interfaces rather than competing Core editors. |
 
 Implementation agents do not self-accept. Build/lint/test work is deferred until the integration boundary, then the lead runs actual consumer scenarios from clean build directories. Independent review verifies contracts and evidence before ledger promotion. Further memory/coherence, reference/runtime, safety and SIMT lanes are assigned after their shared prerequisites are locked, not by letting multiple agents rewrite shared Core state.
 
@@ -53,7 +53,7 @@ Implementation agents do not self-accept. Build/lint/test work is deferred until
 
 | Stage | Deliverable | Completion gate |
 |---|---|---|
-| G1: accepted resource/arithmetic base | Finish I-026/I-050/I-055 repairs and real cluster topology; preserve third operands, H context and tagged ownership. | Own registered clean-build cases, actual Core consumers at legal geometries, named biting controls, caller migration and strict diagnostics. |
+| G1: accepted resource/arithmetic base | I-026/I-050/I-055 component acceptance is restored; finish independent configured-cluster and full p0 gate evidence while preserving H/FP/tagged ownership. | Real consumer positives/controls at legal geometries plus all four frozen I-080 suite manifests and V-039 reset/snapshot replay; smaller unit/corpus collections do not replace them. |
 | G2: full mandatory semantics | Close I-092 matrix and I-093/I-094 mandatory scalar/FP/vector/VM/H/PMA/pointer/timing clauses. | Each mandatory clause has architectural positive/boundary/negative proof; component-only or vacuous-profile checks do not qualify. |
 | G3: independent verification | V-085/V-086/V-087, RVV-capable reference/corpus, real bank/transaction/response QoS and coherent external agent. | Same build binds implementation, finite corpus, comparator/reference, software discovery and named negative controls. |
 | G4: profile sign-off | I-098 full RVA23U64/S64 and every selected option's independent acceptance. | Mandatory denominator closes; advertised ISA/compiler/device/reference capability intersection agrees. Selected CFI/crypto/security options have I/V acceptance, not inherited claims. |
@@ -65,7 +65,7 @@ Global gates remain `make check`, records/coverage/capability/profile checks, ev
 
 ## Current evidence and risks
 
-- Canonical ledger currently contains **65 I + 16 V = 81 delivered packages**, out of the retained188. I-026 is restored and I-087's definition/tool contract accepted. I-023 and V-064 retain third-failure stops; I-084's measurement is corrected to partial I-077. I-050/I-055 acceptance remains component-scoped, not whole F/D/V/RVA23. I-093/I-094..I-098 and V-074 prerequisite closure remain open. **Only51 H-numbered cards are excluded; physical-dependent I/V cards remain tracked.**
+- Canonical ledger now contains **64 I +16 V =80 delivered packages**, out of the retained188. Current-doc reconciliation removes I-080's full-card overclaim: its report admits three required suites and snapshot replay are absent. Bounded historical prototype PASS remains evidence, not accepted p0 release. I-026/I-050/I-055/I-087 component/definition acceptance is retained. I-023/I-098/V-063/V-064 remain frozen; I-084 remains partial I-077. No full F/D/V/RVA23 or product claim. **Only51 H-numbered cards are excluded; physical-dependent I/V cards remain tracked.**
 - Parent vector FP leaf: p0/p2 PASS **17554 checks / 98960 cycles / 15 families**, all11 distinct `-D`/exit1/named controls; real execution pool PASS. Parent Core six-phase vector FP consumer PASS173 behavioral checks plus3 biting controls. Evidence: `results/controls/precise_fp_integration/`.
 - Scalar Core FP own case PASS allp0..p3,223 behavioral checks/8phases, all5 state controls;3 engine controls PASS on the actual two-FPU generated geometry. FS-Off MMIO proves zero accepted device reads, not merely destination survival. This restores I-050 state/component acceptance, not a complete numerical/reference/discovery claim.
 - I-026 own arities3..6 PASS2006 comparisons; default WB PASS481 comparisons/525cycles/all7 real controls. Ordinary generated logical-p2 Core scalar/vector FP consumers PASS at clusters1/2/3/4 (8 runs), and allocation hints pass13 geometry/control cells. No warning suppression or frozen I-023 alias verdict was used as acceptance. Whole-profile/all-product topology gates remain separate.
@@ -78,10 +78,13 @@ Global gates remain `make check`, records/coverage/capability/profile checks, ev
 - Parent independently proves strict reference boundaries: a contradictory duplicate RAM range formerly passed by dictionary overwrite; it now refuses `MEMORY_UNOBSERVED`. Wrong bytes, missing ranges and duplicate DUT/reference ranges bite. Real pinned NEMU also rejects a changed captured vector-store byte, missing bus beats, a wrong final post-PC and wrong end fcsr. `results/controls/nemu_dut_adapter/`. This remains bounded adapter evidence.
 - I-087 is accepted as the optional definition/tool contract:15 real state classes include stored GPR/PRF/FPR/VRF and logical-age counter/time effects, including unadvertised but instantiated resources. All current profiles are `none`; shared protections/residual faults, policies and future obligations are explicit. Parent38 malformed-input controls bite, and even a consistent DCLS request produces no ordinary-core output. No actual replica/voting/correction/certification is accepted.
 - Full V-074 corpus implementation is exercised: all12 algorithms×3 inputs, parent record/build/oracle,36 strict ISA-audited ELFs and actual Core36/36. Exact work/signatures/result bytes/straddling64-byte guards/passcode1 are checked;6 real manifest/binary-fault controls bite. V-025/V-036 prerequisite packages remain unaccepted; no V-074 delivery or ARM-comparison claim is inferred.
+- Current wide-source cutover: all8 integer .wv/.wx add/subtract forms; corrected operand overlap/alignment and instruction-EEW memory groups. Actual unchanged-ELF Core/pinned NEMU PASS61events/4strictRAMwindows/824bytes. Current descriptor PASS354checks/9284combinations; memory modes PASS2350checks/61cells; FP Core regression PASS173behavioralchecks/6phases (174 runner checks); packet/fault wrappers PASS29/25checks. Three clean distinct RTL controls fail the intended first semantic check and pass canonical bindings. Executor DIEL PASS9545299checks/12005cells, not Core DIEL/fullV.
+- Configured-topology component: real fresh p0 cluster counts1/2/3/4 PASS50/51/51/51checks using frozen branch/MUL images and independent signatures; the count2 fixed-as-dynamic control exits1 at the intended measurement check. Current default p0 case PASS51checks. Local bypass observations are not cross-cluster dependency proof; other profiles, remote-link integration and whole-product/S-7 topology acceptance remain open.
+- After integration, `make check check-docs` passes and RVA23 gate negatives catch35/35. Affected Core/vector ALU/descriptor/LSU strict Verilator lint passes allp0..p3 (16cells); this is not all-RTL/slang/all-configuration S-7 closure. Preview manifests correctly say DRY-RUN, never PASS. Owned sandboxes/debug scaffolds are removed after preserving evidence.
 
 ## Commit and reporting policy
 
-Commit locally at independently verified stage boundaries; do not push. Latest accepted resource commit: `69eb34da`. Latest finite QoS commit: `9be8f488`. Unaccepted changes remain candidates and cannot cause capability advertisement. Every stage report records exercised commands, binary/config/input identity, observed result and remaining scope; failures are preserved. The goal stops only at complete acceptance or genuinely unreachable, surfaced prerequisites—not at a green scaffold, a diagram or a component smoke.
+Commit locally at independently verified stage boundaries; do not push. The current wide-source/memory/topology component stage has actual parent consumer/control proof, recorded under `results/controls/vector_wide_source/` and `results/controls/cluster_topology/`, following `683267f7` (RV64 B conformance and bounded threaded verification) and `4d6e1e5f` (precise FP/trap components). Earlier resource/QoS commits remain historical. Every stage records exact source/config/input/binary identity, commands, observed results and remaining scope; failures are preserved. Completion means the full retained objective or genuinely unreachable, surfaced prerequisites—not a diagram or component smoke.
 
 ## Independent review handoffs
 
@@ -149,3 +152,51 @@ altered by these controls, and original scalar goldens remain unchanged.
 
 Proof: `results/controls/programs_v1/acceptance.json` and `summary.json`.
 V-025/V-036 and full ISA/performance gates remain distinct and required.
+
+## Current-document reconciliation and executable goal tracking
+
+Current review covers all21Markdown plans in `docs/` and the block-diagram PDF:
+Parent owns implementation/validation/verification/stage6 contracts;
+BackendArchitectureReReview covers architecture, blocks, scalability and stages0–5;
+FiveProductComplianceReReview covers configuration, platform, stages7–10 and
+source/reference inventories. The PDF adds no material conflicting contract.
+Historical document introductions and `Not started` tables are snapshots, not
+current delivery counts; later appendices explicitly retain the full239-card
+plan and all18 EF/MP/VX research subcards. The current execution denominator is
+98I+90V=188 under the previously retained physical-work boundary.
+
+The goal device is checked again and remains unavailable: `xd://goal` reports
+`No such tool`, with only ast_edit/debug/lsp mounted. No native background goal
+is claimed. Tracking is active through the task list, canonical delivery ledger,
+this G1–G7 roadmap and append-only `results/PROGRESS.md`; the unchanged complete
+objective/success/stop contract remains at `local://UncappedGoalObjective.txt`.
+No new smaller “goal” replaces the standard-profile obligation.
+
+Immediate integration order:
+
+1. Preserve precise scalar/hart/retirement and stable accepted component behavior;
+   finish configured topology and close I-080's real finite-suite/replay gaps.
+2. Complete mandatory scalar/vector/FP/VM/H/Sha/PMA/masking/timing semantics and
+   bind every I-092 clause to actual same-build positive/negative/discovery and
+   independent reference evidence. Optional crypto/security stays separately
+   selected and tracked, never a mandatory-ISA substitute.
+3. Close coherent memory/load replay and protected service before resource
+   borrowing/cohorts/pods/fusion/helpers/adaptation. Keep L-path dependencies local;
+   T-path supplies bounded throughput without moving architectural authority.
+4. Instantiate each product's actual configuration and platform obligations;
+   compact MR-MCU/E0/safety subsets remain separately named and cannot satisfy a
+   full RVA23U64/S64 product by omitting mandatory F/D/V/timing/memory requirements.
+5. Compare standard/extreme products only with matched ISA/work/input/compiler/
+   reference/physical-resource measurements. Cortex-A/X competitiveness is an
+   objective, not an observed result. MR-X SIMT needs its own ABI/compiler/runtime/
+   kernel reference; wider RVV or multiple normal harts is not that implementation.
+
+Parent also observes current p3 `rvv.fp_core` PASS174checks/6phases with two
+model threads: .vf/merge/splat sources use the FP namespace; scalar extraction
+includes real f0, NaN boxing, vstart and FS-Off behavior. This confirms the
+existing bounded routing path, not complete V/Sha/reference/discovery acceptance.
+Threaded B/scalar DIEL positives and11 real B/timing negative bindings pass their
+canonical consumers; complete issue/writeback/retire CSVs are byte-identical at
+one/two model threads. Evidence: `results/controls/verification_threading/` and
+`results/controls/core_vector_namespace/`.
+
