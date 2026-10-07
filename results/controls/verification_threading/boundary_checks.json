@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "host_cpus": 24,
+  "records": [
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/run_unit.py",
+        "--case",
+        "core.b_program",
+        "--jobs",
+        "0"
+      ],
+      "exit_code": 2,
+      "diagnostic": "must be positive",
+      "stderr": "usage: run_unit.py [-h] [--case CASE] [--profile PROFILE] [--all]\n                   [--seed SEED] [--out OUT] [--list] [--jobs JOBS]\n                   [--threads THREADS] [--build-jobs BUILD_JOBS]\nrun_unit.py: error: jobs, threads and build-jobs must be positive\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/run_unit.py",
+        "--case",
+        "core.b_program",
+        "--threads",
+        "0"
+      ],
+      "exit_code": 2,
+      "diagnostic": "must be positive",
+      "stderr": "usage: run_unit.py [-h] [--case CASE] [--profile PROFILE] [--all]\n                   [--seed SEED] [--out OUT] [--list] [--jobs JOBS]\n                   [--threads THREADS] [--build-jobs BUILD_JOBS]\nrun_unit.py: error: jobs, threads and build-jobs must be positive\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/run_unit.py",
+        "--case",
+        "core.b_program",
+        "--build-jobs",
+        "0"
+      ],
+      "exit_code": 2,
+      "diagnostic": "must be positive",
+      "stderr": "usage: run_unit.py [-h] [--case CASE] [--profile PROFILE] [--all]\n                   [--seed SEED] [--out OUT] [--list] [--jobs JOBS]\n                   [--threads THREADS] [--build-jobs BUILD_JOBS]\nrun_unit.py: error: jobs, threads and build-jobs must be positive\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/run_unit.py",
+        "--case",
+        "core.b_program",
+        "--jobs",
+        "25",
+        "--build-jobs",
+        "1"
+      ],
+      "exit_code": 2,
+      "diagnostic": "host CPUs",
+      "stderr": "usage: run_unit.py [-h] [--case CASE] [--profile PROFILE] [--all]\n                   [--seed SEED] [--out OUT] [--list] [--jobs JOBS]\n                   [--threads THREADS] [--build-jobs BUILD_JOBS]\nrun_unit.py: error: jobs * max(threads, build-jobs) exceeds 24 host CPUs\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/verify.py",
+        "--suite",
+        "scalar-decode-v1",
+        "--jobs",
+        "0"
+      ],
+      "exit_code": 2,
+      "diagnostic": "must be positive",
+      "stderr": "usage: verify.py [-h] [--profile PROFILE] [--suite SUITE] [--all]\n                 [--seed SEED] [--list] [--out OUT] [--jobs JOBS]\n                 [--threads THREADS] [--build-jobs BUILD_JOBS]\nverify.py: error: jobs, threads and build-jobs must be positive\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/verify.py",
+        "--suite",
+        "scalar-decode-v1",
+        "--threads",
+        "0"
+      ],
+      "exit_code": 2,
+      "diagnostic": "must be positive",
+      "stderr": "usage: verify.py [-h] [--profile PROFILE] [--suite SUITE] [--all]\n                 [--seed SEED] [--list] [--out OUT] [--jobs JOBS]\n                 [--threads THREADS] [--build-jobs BUILD_JOBS]\nverify.py: error: jobs, threads and build-jobs must be positive\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/verify.py",
+        "--suite",
+        "scalar-decode-v1",
+        "--build-jobs",
+        "0"
+      ],
+      "exit_code": 2,
+      "diagnostic": "must be positive",
+      "stderr": "usage: verify.py [-h] [--profile PROFILE] [--suite SUITE] [--all]\n                 [--seed SEED] [--list] [--out OUT] [--jobs JOBS]\n                 [--threads THREADS] [--build-jobs BUILD_JOBS]\nverify.py: error: jobs, threads and build-jobs must be positive\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/verify.py",
+        "--suite",
+        "scalar-decode-v1",
+        "--jobs",
+        "25",
+        "--build-jobs",
+        "1"
+      ],
+      "exit_code": 2,
+      "diagnostic": "host CPUs",
+      "stderr": "usage: verify.py [-h] [--profile PROFILE] [--suite SUITE] [--all]\n                 [--seed SEED] [--list] [--out OUT] [--jobs JOBS]\n                 [--threads THREADS] [--build-jobs BUILD_JOBS]\nverify.py: error: jobs * max(threads, build-jobs) exceeds 24 host CPUs\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/run_unit.py",
+        "--case",
+        "core.b_program",
+        "--case",
+        "core.b_program"
+      ],
+      "exit_code": 2,
+      "stderr": "usage: run_unit.py [-h] [--case CASE] [--profile PROFILE] [--all]\n                   [--seed SEED] [--out OUT] [--list] [--jobs JOBS]\n                   [--threads THREADS] [--build-jobs BUILD_JOBS]\nrun_unit.py: error: duplicate case IDs would share build/result paths\n"
+    },
+    {
+      "suite": "duplicate",
+      "verdict": "REFUSED",
+      "output_created": false
+    }
+  ],
+  "verdict": "PASS"
+}

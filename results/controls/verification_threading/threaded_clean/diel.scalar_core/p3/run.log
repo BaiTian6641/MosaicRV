@@ -1,0 +1,293 @@
+# profile p3
+$ /Users/flare/MosaicRV/build/p3/unit/diel.scalar_core/diel.scalar_core --case diel.scalar_core --out /Users/flare/MosaicRV/results/controls/verification_threading/threaded_clean/diel.scalar_core/p3 --seed 0 --max-cycles 40000000
+DIEL COVERED add route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sub route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sll route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slt route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sltu route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED xor route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srl route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sra route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED or route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED and route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED subw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sllw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srlw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sraw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED mul route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED mulh route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED mulhsu route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED mulhu route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED mulw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED andn route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED orn route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED xnor route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED rol route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED ror route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED rolw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED rorw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED rev8 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED czero.eqz route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED czero.nez route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addi.imm0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slti.imm0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sltiu.imm0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED xori.imm0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED ori.imm0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED andi.imm0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addiw.imm0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addi.imm1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slti.imm1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sltiu.imm1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED xori.imm1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED ori.imm1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED andi.imm1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addiw.imm1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addi.imm2047 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slti.imm2047 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sltiu.imm2047 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED xori.imm2047 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED ori.imm2047 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED andi.imm2047 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addiw.imm2047 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addi.imm2048 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slti.imm2048 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sltiu.imm2048 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED xori.imm2048 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED ori.imm2048 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED andi.imm2048 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addiw.imm2048 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addi.imm4095 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slti.imm4095 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sltiu.imm4095 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED xori.imm4095 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED ori.imm4095 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED andi.imm4095 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addiw.imm4095 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slli.sh0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srli.sh0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srai.sh0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED rori.sh0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slliw.sh0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srliw.sh0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sraiw.sh0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED roriw.sh0 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slli.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srli.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srai.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED rori.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slliw.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srliw.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sraiw.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED roriw.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slli.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srli.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srai.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED rori.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slliw.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srliw.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sraiw.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED roriw.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slli.sh32 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srli.sh32 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srai.sh32 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED rori.sh32 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slli.sh63 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srli.sh63 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srai.sh63 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED rori.sh63 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED lui.imm1 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED auipc.imm1 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED lui.imm524287 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED auipc.imm524287 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED lui.imm524288 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED auipc.imm524288 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED lui.imm1048575 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED auipc.imm1048575 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED c.addi.imm1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.addiw.imm1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.lui.imm1 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED c.andi.imm1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.addi.imm31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.addiw.imm31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.lui.imm31 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED c.andi.imm31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.addi.imm32 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.addiw.imm32 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.lui.imm32 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED c.andi.imm32 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.addi.imm63 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.addiw.imm63 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.lui.imm63 route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED c.andi.imm63 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.srli.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.srai.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.slli.sh1 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.srli.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.srai.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.slli.sh31 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.srli.sh32 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.srai.sh32 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.slli.sh32 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.srli.sh63 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.srai.sh63 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.slli.sh63 route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.sub route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.xor route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.or route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.and route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.subw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.addw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.mv route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.add route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.mul route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.not route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.zext.b route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED c.nop.exempt route=fixed data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED add route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sub route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sll route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slt route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sltu route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED xor route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srl route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sra route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED or route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED and route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addw route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED subw route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sllw route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srlw route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sraw route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED mul route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED mulh route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED mulhsu route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED mulhu route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED mulw route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED andn route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED orn route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED xnor route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED rol route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED ror route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED rolw route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED rorw route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED rev8 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED czero.eqz route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED czero.nez route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addi.imm0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slti.imm0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sltiu.imm0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED xori.imm0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED ori.imm0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED andi.imm0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addiw.imm0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addi.imm1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slti.imm1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sltiu.imm1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED xori.imm1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED ori.imm1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED andi.imm1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addiw.imm1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addi.imm2047 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slti.imm2047 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sltiu.imm2047 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED xori.imm2047 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED ori.imm2047 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED andi.imm2047 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addiw.imm2047 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addi.imm2048 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slti.imm2048 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sltiu.imm2048 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED xori.imm2048 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED ori.imm2048 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED andi.imm2048 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addiw.imm2048 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addi.imm4095 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slti.imm4095 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sltiu.imm4095 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED xori.imm4095 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED ori.imm4095 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED andi.imm4095 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED addiw.imm4095 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slli.sh0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srli.sh0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srai.sh0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED rori.sh0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slliw.sh0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srliw.sh0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sraiw.sh0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED roriw.sh0 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slli.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srli.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srai.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED rori.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slliw.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srliw.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sraiw.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED roriw.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slli.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srli.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srai.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED rori.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slliw.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srliw.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED sraiw.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED roriw.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slli.sh32 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srli.sh32 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srai.sh32 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED rori.sh32 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED slli.sh63 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srli.sh63 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED srai.sh63 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED rori.sh63 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED lui.imm1 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED auipc.imm1 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED lui.imm524287 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED auipc.imm524287 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED lui.imm524288 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED auipc.imm524288 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED lui.imm1048575 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED auipc.imm1048575 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED c.addi.imm1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.addiw.imm1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.lui.imm1 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED c.andi.imm1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.addi.imm31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.addiw.imm31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.lui.imm31 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED c.andi.imm31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.addi.imm32 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.addiw.imm32 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.lui.imm32 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED c.andi.imm32 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.addi.imm63 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.addiw.imm63 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.lui.imm63 route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+DIEL COVERED c.andi.imm63 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.srli.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.srai.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.slli.sh1 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.srli.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.srai.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.slli.sh31 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.srli.sh32 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.srai.sh32 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.slli.sh32 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.srli.sh63 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.srai.sh63 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.slli.sh63 route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.sub route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.xor route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.or route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.and route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.subw route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.addw route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.mv route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.add route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.mul route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.not route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.zext.b route=dynamic-local-bypass data_operands=register DATA sweeps=281
+DIEL COVERED c.nop.exempt route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
+RESULT PASS diel.scalar_core phases=81490 comparisons=81200 host_cycles=5799278

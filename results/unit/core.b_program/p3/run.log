@@ -1,0 +1,3 @@
+# profile p3
+$ /Users/flare/MosaicRV/build/p3/unit/core.b_program/core.b_program --case core.b_program --out /Users/flare/MosaicRV/results/unit/core.b_program/p3 --seed 1 --max-cycles 200000
+RESULT PASS core.b_program case=core.b_program retires=62 cycles=134 reserved_phases=11 free=64

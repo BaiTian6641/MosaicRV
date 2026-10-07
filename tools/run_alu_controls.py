@@ -76,8 +76,8 @@ ROTATE_SHIFTS_ZEROS = (
 )
 ORCB_RS2_IGNORED = (
     "MOSAIC_CORE_MUTANT_ORCB_RS2_IGNORED",
-    "the core's orc.b recognition drops the rs2 = 00111 test, so a reserved "
-    "funct3-101 encoding on OP executes as orc.b instead of being refused",
+    "the core's OP-IMM orc.b recognition drops the exact immediate selector, "
+    "so a reserved selector executes instead of being refused",
 )
 MOP_RESERVED_LEGAL = (
     "MOSAIC_CORE_MUTANT_MOP_RESERVED_LEGAL",
@@ -127,7 +127,7 @@ MUTANTS_BY_CASE = {
         (
             ZICOND_RESERVED_FUNCT3[0],
             ZICOND_RESERVED_FUNCT3[1],
-            "czero.* with reserved funct3 0 is refused as an illegal decode",
+            "czero.* with reserved funct3 0 takes exactly two traps",
         ),
     ],
     "core.b_program": [
@@ -135,7 +135,25 @@ MUTANTS_BY_CASE = {
         (CLZ_CTZ_ZERO[0], CLZ_CTZ_ZERO[1], "clz x18, x0"),
         (ROTATE_SHIFTS_ZEROS[0], ROTATE_SHIFTS_ZEROS[1], "ror x31, x3, x3"),
         (ORCB_RS2_IGNORED[0], ORCB_RS2_IGNORED[1],
-         "no orc.b) is refused as an illegal decode"),
+         "OP-IMM orc.b selector != 000111 (reserved) raises a precise illegal-instruction exception"),
+        ("MOSAIC_CORE_MUTANT_ROL_UNARY_ALIAS",
+         "ROL rs2=x0 is misdecoded as CLZ",
+         "rol x10, x3, x0"),
+        ("MOSAIC_CORE_MUTANT_RORIW_BIT5_LEGAL",
+         "reserved RORIW shamt bit5 is ignored",
+         "roriw shamt[5]=1 (reserved) raises a precise illegal-instruction exception"),
+        ("MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH",
+         "word rotation uses the full64-bit operand and shift",
+         "rolw x10, x3, x7"),
+        ("MOSAIC_ALU_MUTANT_WORD_ROTATE_ZERO_EXT",
+         "word rotation result is zero-extended instead of sign-extended",
+         "rolw x10, x3, x7"),
+        ("MOSAIC_ALU_MUTANT_WORD_COUNTS_FULL_WIDTH",
+         "word counts inspect high32 DATA bits",
+         "clzw x13, x5"),
+        ("MOSAIC_ALU_MUTANT_SHADD_UW_FULL_WIDTH",
+         "unsigned-word shift-add uses full64-bit rs1",
+         "sh1add.uw x10, x2, x3"),
     ],
     "core.zihint_program": [
         (HINT_RD_IGNORED[0], HINT_RD_IGNORED[1],

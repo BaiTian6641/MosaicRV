@@ -17,7 +17,10 @@ VALID_PROFILES := p0 p1 p2 p3
 BUILD_DIR := build/$(PROFILE)
 RESULTS_DIR := results/$(PROFILE)
 PYTHON ?= python3
-JOBS ?= 0
+JOBS ?= 2
+BUILD_JOBS ?= 8
+SIM_THREADS ?= 1
+VERIFY_PARALLEL_FLAGS := --jobs $(JOBS) --build-jobs $(BUILD_JOBS) --threads $(SIM_THREADS)
 
 RTL_SRCS := $(shell find rtl -name '*.sv' -not -path 'build/*' 2>/dev/null | sort)
 TB_SRCS := $(shell find sim -name '*_tb.sv' 2>/dev/null | sort)
@@ -60,6 +63,7 @@ help:
 	@echo "  make unit [CASE=...]   run registered unit testbench cases"
 	@echo "  make unit-all          run every registered unit case"
 	@echo "  make sim               run the directed simulation suites"
+	@echo "  parallelism: JOBS=$(JOBS) cases, BUILD_JOBS=$(BUILD_JOBS) compile jobs/case, SIM_THREADS=$(SIM_THREADS) eval threads/model"
 	@echo "  make synth-generic     Yosys generic synthesis smoke test"
 	@echo "  make test              everything a profile must pass before a gate"
 	@echo "  make clean             remove build/ and results/ for this profile"
@@ -178,14 +182,14 @@ lint-cpp: manifest
 
 unit: check-valid-profile manifest
 	@case "$(CASE)" in \
-	  "") $(PYTHON) tools/run_unit.py --profile $(PROFILE) --all ;; \
-	  *)  $(PYTHON) tools/run_unit.py --profile $(PROFILE) --case $(CASE) ;; \
+	  "") $(PYTHON) tools/run_unit.py --profile $(PROFILE) --all $(VERIFY_PARALLEL_FLAGS) ;; \
+	  *)  $(PYTHON) tools/run_unit.py --profile $(PROFILE) --case $(CASE) $(VERIFY_PARALLEL_FLAGS) ;; \
 	esac
 
 unit-all: unit
 
 sim: check-valid-profile manifest
-	$(PYTHON) tools/verify.py --profile $(PROFILE) --all
+	$(PYTHON) tools/verify.py --profile $(PROFILE) --all $(VERIFY_PARALLEL_FLAGS)
 
 # Exit 2 means BLOCKED: a tool limitation, not a design failure. Yosys 0.69 cannot
 # parse SystemVerilog assignment patterns. The check reports that honestly rather

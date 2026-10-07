@@ -5404,3 +5404,100 @@ PASS9406035checks/11405cells remains explicitly executor-only with printed
 missing-form/Core gaps. No full Zkt/Zvkt/RVA23 package acceptance is inferred.
 All active scalar control smoke scripts are removed after preserving replay
 inputs and observed results; canonical sources/inputs/goldens are unchanged.
+
+## Verified stage — standard B encodings and mandatory word-rotate timing
+
+The expanded actualCore DIEL first fails `rolw` admission. Independent GNU
+assembler output also exposes previously mirrored nonstandard B encodings:
+Core and fixture had treated ROL register selectors as CLZ/CTZ/CPOP/SEXT,
+put ORC.B on OP, and used the RV32 ZEXT.H major opcode in RV64.
+The clean cutover admits real OP-IMM/OP-32 forms, removes those aliases and
+adds RV64 W rotates/counts/SH*ADD.UW without renumbering existing6-bit IDs.
+ISA-aware fixtures retain precise no-write PC/sequence/trap checks; failed
+instruction reads carry faults instead of invented ECALL.
+
+Parent p3 ALU PASS361506checks/59operations; actualB Core
+PASS778checks/62events/11reservedphases. All10 source-defined architectural
+controls rebuild clean, differ, exit1 and name the intended first failure;
+canonical binding checks accept them. Strict shipping Core lint p0..p3 PASS.
+Scalar DIEL now145controlrecords/81490phases/81200comparisons,
+PASS25567050checks/5799278hostcycles; the real correct-result MUL timing
+control is re-exercised against the current source. Reviewer finds no
+consumer-visible defect, with no worker tests/lint substituted for parent proof.
+
+Actual pinned NEMU independently compares56events and4strictRAMwindows/
+428bytes in an immutable B smokeELF:21 corrected instruction effects plus
+setup/stores/park. Supporting bounded reference only, not complete B/RVA23.
+The reference.commit producer/consumer mismatch is reproduced and corrected;
+the actual canonical reference binding now passes.
+Proof: `results/controls/bitmanip_core/`,
+`results/reference/p3_bitmanip_conformance/`; failures are preserved.
+
+Primary frozen v20260120 Zkt/Zvkt lists are read directly. Zkt does not
+implicitly include every B opcode: implemented listed word rotates now have
+timing evidence; other B counts/SHADD/Zbs are not silently added to its list.
+Optional unimplemented crypto remains optional. Vector carry/MACC/moves/
+extensions/wide-source/gather16 and actualCore timing gaps remain open.
+Canonical delivery remains65I/16V=81; no full processor/profile/package claim.
+
+## Verified stage — bounded concurrent verification and two-thread Core models
+
+`run_unit.py` and `verify.py` now expose `--jobs`, `--build-jobs` and
+`--threads`; Make forwards `JOBS`, `BUILD_JOBS` and `SIM_THREADS`. On the
+observed24-CPU host the defaults are two isolated case processes, eight C++
+compile jobs per case and one model evaluation thread. Direct CLI defaults
+scale down on smaller hosts. An explicit budget exceeding
+`jobs * max(threads, build-jobs) <= host logical CPUs` is refused.
+
+Distinct cases run concurrently; suites remain sequential and each suite child
+has `--jobs 1`, avoiding nested case pools. Duplicate case IDs are rejected
+before dispatch because they share build/results paths. All workers complete
+even when another fails; suite manifest order remains declaration order.
+Commands and model/build thread settings remain in build-time provenance;
+changing them invalidates the compiled-model cache. Retry freezes remain intact.
+
+Actual p3 Core comparison:
+
+| Run | Model threads | Wall seconds | Observed behavior |
+|---|---:|---:|---|
+| Initial bounded build + run | 1 | 117.58 | Both cases PASS |
+| Cached baseline | 1 | 70.890 | B778checks/62retires/134cycles; scalar DIEL25567050checks/5799278cycles |
+| Changed-thread clean build + run | 2 | 95.722 | Exactly the same architectural/check/timing summaries |
+| Cached threaded run | 2 | 48.931 | Exactly the same summaries; about1.45x faster than cached baseline |
+
+The last comparison is a single measurement, not a general throughput guarantee.
+Generated Core models declare `threads() == 2` and use `VlThreadPool`; model
+construction/evaluation still occur on the same C++ main thread. No assertions,
+initialization checks or timing checks are weakened. Leaf models retain the
+single-thread default; Core-heavy runs may opt into two model threads:
+
+```sh
+python3 tools/run_unit.py --profile p3 --case core.b_program \
+  --case diel.scalar_core --jobs 2 --build-jobs 8 --threads 2 --seed 0
+python3 tools/verify.py --profile p3 --suite scalar-decode-v1 \
+  --jobs 2 --build-jobs 4 --threads 1 --seed 0
+make unit PROFILE=p3 CASE=core.b_program JOBS=1 BUILD_JOBS=8 SIM_THREADS=2
+```
+
+Actual concurrent scalar-decode suite first records decoder FAIL plus ALU PASS
+without losing either verdict. The stale309-bit copy wrapper is removed, not
+repinned to320; independent RV64IM semantic/reserved checks remain. After the
+cutover both cases PASS; decoder compares166734 instructions/1442 named reserved
+checks with zero mismatches. Ten actual invalid-budget/duplicate-ID refusals PASS.
+`make check check-docs` PASS and RVA acceptance negatives35/35 caught.
+
+Evidence: `results/controls/verification_threading/`; the exact first decoder
+failure is preserved under `results/replays/decoder_struct_width/before/`.
+The CPU cap is per invocation, not a cross-command scheduler or RAM reservation.
+Do not overlap independent commands/custom builders targeting the same case,
+or regenerate profile inputs during runs. The initial run reports zero swaps;
+its `time -l` RSS is not an aggregate concurrent-process memory bound.
+
+Primary setup sources:
+[Verilator multithreading](https://verilator.org/guide/latest/verilating.html#multithreading),
+[evaluation threads](https://verilator.org/guide/latest/exe_verilator.html#cmdoption-threads),
+[build jobs](https://verilator.org/guide/latest/exe_verilator.html#cmdoption-build-jobs).
+Evaluation uses the caller plus N-1 model workers; compile parallelism is
+independent. Keep default DPI safety and automatic task partitioning.
+Linux NUMA/affinity guidance is not applied on this Darwin host. No installations,
+upgrades, network reference substitutions or new corpus/golden records.

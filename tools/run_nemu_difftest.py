@@ -130,7 +130,7 @@ def bind_reference(manifest, source_key):
         )
     return {
         "source": source_key,
-        "nemu_commit": NEMU_COMMIT,
+        "commit": NEMU_COMMIT,
         "build_sha256": NEMU_BUILD_SHA256,
         "reg_size": int(manifest["reg_size"]),
         "guest_so_path": manifest["reference_so"],

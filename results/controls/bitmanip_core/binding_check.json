@@ -1,0 +1,46 @@
+{
+ "checks": [
+  {
+   "control": "MOSAIC_ALU_MUTANT_7",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_ALU_MUTANT_8",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_ALU_MUTANT_9",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_CORE_MUTANT_ORCB_RS2_IGNORED",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_CORE_MUTANT_ROL_UNARY_ALIAS",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_CORE_MUTANT_RORIW_BIT5_LEGAL",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_ALU_MUTANT_WORD_ROTATE_ZERO_EXT",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_ALU_MUTANT_WORD_COUNTS_FULL_WIDTH",
+   "defects": []
+  },
+  {
+   "control": "MOSAIC_ALU_MUTANT_SHADD_UW_FULL_WIDTH",
+   "defects": []
+  }
+ ],
+ "replay": "Copy inputs/run_controls.py to build/smoke_bitmanip_controls.py and run from repository root",
+ "script_sha256": "ab4a7337785692e660152f092840d1eac0f44c209f02664743baae0542908961"
+}

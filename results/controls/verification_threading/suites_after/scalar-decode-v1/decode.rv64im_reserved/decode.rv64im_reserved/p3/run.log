@@ -1,0 +1,3 @@
+# profile p3
+$ /Users/flare/MosaicRV/build/p3/unit/decode.rv64im_reserved/decode.rv64im_reserved --case decode.rv64im_reserved --out results/controls/verification_threading/suites_after/scalar-decode-v1/decode.rv64im_reserved/decode.rv64im_reserved/p3 --seed 0 --max-cycles 200000
+RESULT PASS decode.rv64im_reserved 166734 instructions (82984 legal, 83750 illegal), 0 mismatches, 1442 named reserved checks

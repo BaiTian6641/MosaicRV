@@ -297,9 +297,7 @@ module mosaic_remote_link #(
     // rule belongs.
     localparam int unsigned DST_W = mosaic_uop_pkg::TAG_W + mosaic_uop_pkg::GEN_W,
 
-    // `mosaic_pkg::alu_op_e` is fifty encodings wide (I-093 added Zicond, the
-    // B extension, Zimop's zero-write and the hint/WRS no-ops), so the field
-    // travels as the enum's own width rather
+    // The ALU operation travels at its enum's width rather
     // than a second, hard-coded copy that a later widening would silently
     // truncate.
     localparam int unsigned OP_W   = $bits(mosaic_pkg::alu_op_e),

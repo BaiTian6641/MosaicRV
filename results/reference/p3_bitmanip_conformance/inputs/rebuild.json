@@ -1,0 +1,10 @@
+{
+ "commands": [
+  "riscv64-elf-as -march=rv64im_zba_zbb_zbs -o build/bitmanip_reference_smoke.o build/bitmanip_reference_smoke.S",
+  "riscv64-elf-ld --no-relax --fatal-warnings -T build/bitmanip_reference_smoke.ld -o build/bitmanip_reference_smoke.elf build/bitmanip_reference_smoke.o",
+  "python3 tools/run_nemu_difftest.py --profile p3 --elf build/bitmanip_reference_smoke.elf --case-id nemu.bitmanip_conformance --guest mosaic-x86 --mode trace --out-dir results/reference/p3_bitmanip_conformance"
+ ],
+ "replay": "Copy preserved assembly/layout to the recorded build paths before rebuilding",
+ "elf_sha256": "17d102a66203fcbe96a7aef6a9ed53b471ba6ff501e1e41ad3be80887f66b2d8",
+ "scope": "21 corrected B instruction effects plus setup/store/park; not the complete B family or fullRVA23"
+}

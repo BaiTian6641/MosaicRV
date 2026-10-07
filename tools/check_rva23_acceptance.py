@@ -1633,6 +1633,9 @@ def run_negative_controls() -> int:
                     clause["positive"] = [{"case": "alu.boundaries", "profile": "p3",
                                            "min_checks": 2}]
         sandbox.ledger(mutate)
+        path = os.path.join(sandbox.root, UNIT_RESULTS, "alu.boundaries", "p3", "result.json")
+        if os.path.isfile(path):
+            os.unlink(path)
         return "positive: case alu.boundaries has no recorded result at p3"
 
     def vacuous_positive(sandbox: Sandbox) -> None:

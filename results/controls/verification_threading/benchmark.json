@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "stage": "baseline_warm",
+      "model_threads": 1,
+      "case_workers": 2,
+      "build_jobs_per_case": 8,
+      "wall_seconds": 70.890204,
+      "user_seconds": 70.363779,
+      "system_seconds": 0.524845,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/run_unit.py",
+        "--profile",
+        "p3",
+        "--jobs",
+        "2",
+        "--threads",
+        "1",
+        "--build-jobs",
+        "8",
+        "--seed",
+        "0",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/verification_threading/baseline_warm",
+        "--case",
+        "core.b_program",
+        "--case",
+        "diel.scalar_core"
+      ],
+      "exit_code": 0,
+      "cases": [
+        {
+          "case": "core.b_program",
+          "observed": {
+            "case": "core.b_program",
+            "verdict": "PASS",
+            "detail": "case=core.b_program retires=62 cycles=134 reserved_phases=11 free=64",
+            "seed": 0,
+            "max_cycles": 200000,
+            "checks": 778,
+            "failures": 0,
+            "first_mismatch": ""
+          },
+          "test_binary_sha256": "949ba3cf14d80e9a2a921912822163ab517b6711349edd77dc33235e8967c8fb",
+          "design_build_id": "15dc05571c65f385121c24d7da5aee4a2c5656bcc4e2bf4174a0bb170b774cc4"
+        },
+        {
+          "case": "diel.scalar_core",
+          "observed": {
+            "case": "diel.scalar_core",
+            "verdict": "PASS",
+            "detail": "phases=81490 comparisons=81200 host_cycles=5799278",
+            "seed": 0,
+            "max_cycles": 40000000,
+            "checks": 25567050,
+            "failures": 0,
+            "first_mismatch": ""
+          },
+          "test_binary_sha256": "6ce43731ef1564ad39db14fb23fca55baced15dac7aa408beee18c43c5f43b56",
+          "design_build_id": "15dc05571c65f385121c24d7da5aee4a2c5656bcc4e2bf4174a0bb170b774cc4"
+        }
+      ]
+    },
+    {
+      "stage": "threaded_clean",
+      "model_threads": 2,
+      "case_workers": 2,
+      "build_jobs_per_case": 8,
+      "wall_seconds": 95.721769,
+      "user_seconds": 410.316304,
+      "system_seconds": 18.976407,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/run_unit.py",
+        "--profile",
+        "p3",
+        "--jobs",
+        "2",
+        "--threads",
+        "2",
+        "--build-jobs",
+        "8",
+        "--seed",
+        "0",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/verification_threading/threaded_clean",
+        "--case",
+        "core.b_program",
+        "--case",
+        "diel.scalar_core"
+      ],
+      "exit_code": 0,
+      "cases": [
+        {
+          "case": "core.b_program",
+          "observed": {
+            "case": "core.b_program",
+            "verdict": "PASS",
+            "detail": "case=core.b_program retires=62 cycles=134 reserved_phases=11 free=64",
+            "seed": 0,
+            "max_cycles": 200000,
+            "checks": 778,
+            "failures": 0,
+            "first_mismatch": ""
+          },
+          "test_binary_sha256": "216a58db49c5ab58bda0d0ebe182cf3ccad5673d9f5a15c43262cd5b50d4330f",
+          "design_build_id": "15dc05571c65f385121c24d7da5aee4a2c5656bcc4e2bf4174a0bb170b774cc4"
+        },
+        {
+          "case": "diel.scalar_core",
+          "observed": {
+            "case": "diel.scalar_core",
+            "verdict": "PASS",
+            "detail": "phases=81490 comparisons=81200 host_cycles=5799278",
+            "seed": 0,
+            "max_cycles": 40000000,
+            "checks": 25567050,
+            "failures": 0,
+            "first_mismatch": ""
+          },
+          "test_binary_sha256": "4fb5851e208be6017a4a545584200da2be259fc8baf6dd35ca7fd14eee627b73",
+          "design_build_id": "15dc05571c65f385121c24d7da5aee4a2c5656bcc4e2bf4174a0bb170b774cc4"
+        }
+      ]
+    },
+    {
+      "stage": "threaded_warm",
+      "model_threads": 2,
+      "case_workers": 2,
+      "build_jobs_per_case": 8,
+      "wall_seconds": 48.930628,
+      "user_seconds": 97.037715,
+      "system_seconds": 0.598985,
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/run_unit.py",
+        "--profile",
+        "p3",
+        "--jobs",
+        "2",
+        "--threads",
+        "2",
+        "--build-jobs",
+        "8",
+        "--seed",
+        "0",
+        "--out",
+        "/Users/flare/MosaicRV/results/controls/verification_threading/threaded_warm",
+        "--case",
+        "core.b_program",
+        "--case",
+        "diel.scalar_core"
+      ],
+      "exit_code": 0,
+      "cases": [
+        {
+          "case": "core.b_program",
+          "observed": {
+            "case": "core.b_program",
+            "verdict": "PASS",
+            "detail": "case=core.b_program retires=62 cycles=134 reserved_phases=11 free=64",
+            "seed": 0,
+            "max_cycles": 200000,
+            "checks": 778,
+            "failures": 0,
+            "first_mismatch": ""
+          },
+          "test_binary_sha256": "216a58db49c5ab58bda0d0ebe182cf3ccad5673d9f5a15c43262cd5b50d4330f",
+          "design_build_id": "15dc05571c65f385121c24d7da5aee4a2c5656bcc4e2bf4174a0bb170b774cc4"
+        },
+        {
+          "case": "diel.scalar_core",
+          "observed": {
+            "case": "diel.scalar_core",
+            "verdict": "PASS",
+            "detail": "phases=81490 comparisons=81200 host_cycles=5799278",
+            "seed": 0,
+            "max_cycles": 40000000,
+            "checks": 25567050,
+            "failures": 0,
+            "first_mismatch": ""
+          },
+          "test_binary_sha256": "4fb5851e208be6017a4a545584200da2be259fc8baf6dd35ca7fd14eee627b73",
+          "design_build_id": "15dc05571c65f385121c24d7da5aee4a2c5656bcc4e2bf4174a0bb170b774cc4"
+        }
+      ]
+    }
+  ],
+  "scope": "actual unchanged architecture, seed and inputs; cached timings include CLI startup/identity checks",
+  "verdict": "PASS"
+}

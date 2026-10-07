@@ -1,0 +1,60 @@
+{
+ "checks": [
+  {
+   "clause": "M07",
+   "control": "MOSAIC_ALU_MUTANT_SHADD_UW_FULL_WIDTH",
+   "defects": []
+  },
+  {
+   "clause": "M08",
+   "control": "MOSAIC_ALU_MUTANT_8",
+   "defects": []
+  },
+  {
+   "clause": "M08",
+   "control": "MOSAIC_ALU_MUTANT_9",
+   "defects": []
+  },
+  {
+   "clause": "M08",
+   "control": "MOSAIC_CORE_MUTANT_ORCB_RS2_IGNORED",
+   "defects": []
+  },
+  {
+   "clause": "M08",
+   "control": "MOSAIC_CORE_MUTANT_ROL_UNARY_ALIAS",
+   "defects": []
+  },
+  {
+   "clause": "M08",
+   "control": "MOSAIC_CORE_MUTANT_RORIW_BIT5_LEGAL",
+   "defects": []
+  },
+  {
+   "clause": "M08",
+   "control": "MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH",
+   "defects": []
+  },
+  {
+   "clause": "M08",
+   "control": "MOSAIC_ALU_MUTANT_WORD_ROTATE_ZERO_EXT",
+   "defects": []
+  },
+  {
+   "clause": "M08",
+   "control": "MOSAIC_ALU_MUTANT_WORD_COUNTS_FULL_WIDTH",
+   "defects": []
+  },
+  {
+   "clause": "M09",
+   "control": "MOSAIC_ALU_MUTANT_7",
+   "defects": []
+  },
+  {
+   "clause": "M25",
+   "control": "MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT",
+   "defects": []
+  }
+ ],
+ "scope": "Component negative legs only; not complete package/profile acceptance"
+}

@@ -18,26 +18,28 @@ Specified gather/slide control operands and immediates remain frozen.
 
 ## Scalar actual-core boundary
 
-140 instruction/control records, 281 register-DATA pairs, fixed and dynamic
-local-bypass routing: 78680 reset/execution phases and 78400 exact comparisons.
+145 instruction/control records, including rolw/rorw/roriw, 281 register-DATA
+pairs and two routes:81490 reset/execution phases and81200 exact comparisons.
 Every retirement's PC, instruction bits/length, sequence and architectural value
 is checked against independently computed RV64 results. Retirement timestamps,
 issue/route/writeback identities and terminal cycles must match across DATA
 variants; no histogram average substitutes for exact equality. Cycle diagnostics
 are not additions to the architectural event interface.
 
-Parent clean p2 and p3 PASS: 15567966 checks each, 2952748 host cycles.
+Parent current p3 PASS:25567050 checks,5799278 host cycles.
 `MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT` returns the correct zero multiply result
 early. Its binary differs and exits 1 at
 `scalar-diel latency invariant mul route=fixed sweep=12`.
-Commands/hashes/results are preserved in `results/controls/scalar_diel/p2/`.
+Current commands/hashes/results are preserved in `results/controls/scalar_diel/p3/`.
 The image loader writes instruction bytes, permitting a legal 32-bit instruction
 following a compressed instruction at PC mod4=2; data-write alignment is not
 mistaken for instruction-image alignment.
 
-Missing word rotates and optional crypto/Zkr are explicitly logged as missing
-implementation, not declared DIEL-covered. Mandatory B implementation closure is
-separate from the timing guarantee for instructions currently present.
+The pinned v20260120 §31.1.5.5 lists the B cryptographic subset, not all of B:
+implemented rotates/word rotates, inverted logic and rev8 are swept. CLZ/counts,
+min/max, SH*ADD/UW and Zbs are not added to Zkt's list by their implementation.
+Optional unimplemented scalar crypto/pack/brev8/Zkr remain outside this
+implemented intersection; no optional ISA implementation is implied.
 
 ## Vector executor boundary
 

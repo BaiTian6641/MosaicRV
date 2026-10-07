@@ -3,9 +3,9 @@
 // Three units under test, all purely combinational, all checked against reference
 // models written independently of the RTL:
 //
-//   * rtl/core/mosaic_alu.sv           -- all fifty `mosaic_pkg::alu_op_e`
+//   * rtl/core/mosaic_alu.sv           -- all `mosaic_pkg::alu_op_e`
 //                                         encodings: add/sub/shift/compare/logic,
-//                                         the five RV64 word forms, ALU_PASSB,
+//                                         the RV64 word forms, ALU_PASSB,
 //                                         Zicond, Zba/Zbb/Zbs and the Zimop
 //                                         zero-write;
 //   * rtl/core/mosaic_branch_target.sv -- link value, taken/not-taken target,
@@ -120,7 +120,16 @@ enum AluOp : uint8_t {
   kBset = 47,
   kBseti = 48,
   kZero = 49,
-  kOpCount = 50,
+  kRolw = 50,
+  kRorw = 51,
+  kRoriw = 52,
+  kClzw = 53,
+  kCtzw = 54,
+  kCpopw = 55,
+  kSh1addUw = 56,
+  kSh2addUw = 57,
+  kSh3addUw = 58,
+  kOpCount = 59,
 };
 
 const char* const kOpName[kOpCount] = {
@@ -132,17 +141,18 @@ const char* const kOpName[kOpCount] = {
     "max", "maxu", "min", "minu", "sext.b", "sext.h", "zext.h",
     "rol", "ror", "rori", "orc.b", "rev8",
     "bclr", "bclri", "bext", "bexti", "binv", "binvi", "bset", "bseti",
-    "zero",
+    "zero", "rolw", "rorw", "roriw", "clzw", "ctzw", "cpopw",
+    "sh1add.uw", "sh2add.uw", "sh3add.uw",
 };
 
 // The ops whose `b` is a shift amount or a bit index. They get the dedicated
 // sweep, because they are the ops with a masking rule of their own: the base
-// shifts mask to 6 or 5 bits, the rotates to 6, and the Zbs single-bit
+// shifts and rotates mask to 6 or 5 bits, and the Zbs single-bit
 // instructions to log2(XLEN)=6 (never 5, which is the RV64 defect the mutant
 // injects).
 const uint8_t kShiftOps[] = {
     kSll, kSrl, kSra, kSllw, kSrlw, kSraw,
-    kRol, kRor, kRori, kSlliUw,
+    kRol, kRor, kRori, kRolw, kRorw, kRoriw, kSlliUw,
     kBclr, kBclri, kBext, kBexti, kBinv, kBinvi, kBset, kBseti,
 };
 constexpr size_t kShiftOpCount = sizeof(kShiftOps) / sizeof(kShiftOps[0]);
@@ -446,6 +456,27 @@ uint64_t ReferenceAlu(uint8_t op, uint64_t a, uint64_t b) {
       return ua | (1ull << (ub & 63));
     case kZero:
       return 0ull;
+    case kRolw: {
+      const unsigned shift = static_cast<unsigned>(ub & 31);
+      return SignExtend32(shift ? ((aw << shift) | (aw >> (32 - shift))) : aw);
+    }
+    case kRorw:
+    case kRoriw: {
+      const unsigned shift = static_cast<unsigned>(ub & 31);
+      return SignExtend32(shift ? ((aw >> shift) | (aw << (32 - shift))) : aw);
+    }
+    case kClzw:
+      return CountLeadingZeros64(aw) - 32;
+    case kCtzw:
+      return aw ? CountTrailingZeros64(aw) : 32;
+    case kCpopw:
+      return PopulationCount64(aw);
+    case kSh1addUw:
+      return (static_cast<uint64_t>(aw) << 1) + ub;
+    case kSh2addUw:
+      return (static_cast<uint64_t>(aw) << 2) + ub;
+    case kSh3addUw:
+      return (static_cast<uint64_t>(aw) << 3) + ub;
     default:
       break;
   }
@@ -1082,8 +1113,8 @@ int main(int argc, char** argv) {
     // ---- Zimop (I-093) -----------------------------------------------------
     bench.Expect(0xDEADBEEFCAFEBABEull, 0x0123456789ABCDEFull, kZero, 0, true,
                  "the Zimop zero-write ignores both operands");
-    // `alu_op_e` is six bits and names fifty operations, so encodings 50..63
-    // are reserved. No producer can emit one (the decoder and the core's
+    // `alu_op_e` is six bits; unnamed encodings remain reserved.
+    // No producer can emit one (the decoder and the core's
     // overlays assign only named ALU_* values), and the ALU's default arm
     // returns zero rather than executing some other operation; this pins that
     // reserved behaviour so a future addition to the field has to acknowledge

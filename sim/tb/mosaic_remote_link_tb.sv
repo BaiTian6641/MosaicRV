@@ -46,7 +46,7 @@
 localparam int unsigned TB_ID_W   = mosaic_uop_pkg::HART_W + mosaic_uop_pkg::ROB_INDEX_W
                                   + mosaic_uop_pkg::ROB_GEN_W + mosaic_uop_pkg::UOP_INDEX_W;
 localparam int unsigned TB_DST_W  = mosaic_uop_pkg::TAG_W + mosaic_uop_pkg::GEN_W;
-localparam int unsigned TB_OP_W   = 6;   // mosaic_pkg::alu_op_e, fifty encodings
+localparam int unsigned TB_OP_W   = $bits(mosaic_pkg::alu_op_e);
 localparam int unsigned TB_WORD_W = mosaic_uop_pkg::XLEN;
 localparam int unsigned TB_ENTRIES = mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES;
 localparam int unsigned TB_LINK_W  = (TB_ENTRIES <= 1) ? 1 : $clog2(TB_ENTRIES);

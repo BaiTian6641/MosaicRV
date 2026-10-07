@@ -1,0 +1,31 @@
+{
+  "cases": [
+    {
+      "case": "decode.rv64im_reserved",
+      "exit_code": 0,
+      "seconds": 2.495,
+      "verdict": "PASS"
+    },
+    {
+      "case": "alu.boundaries",
+      "exit_code": 0,
+      "seconds": 2.708,
+      "verdict": "PASS"
+    }
+  ],
+  "command": "python3 tools/verify.py --profile p3 --suite scalar-decode-v1 --seed 0 --jobs 2 --threads 1 --build-jobs 4",
+  "parallelism": {
+    "build_jobs_per_case": 4,
+    "case_workers": 2,
+    "model_threads": 1
+  },
+  "profile": "p3",
+  "schema_version": 1,
+  "seed": 0,
+  "suite": "scalar-decode-v1",
+  "tool_versions": {
+    "python": "3.14.7",
+    "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905"
+  },
+  "verdict": "PASS"
+}

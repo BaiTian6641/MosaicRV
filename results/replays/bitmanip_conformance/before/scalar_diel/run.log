@@ -1,0 +1,30 @@
+# profile p3
+$ /Users/flare/MosaicRV/build/p3/unit/diel.scalar_core/diel.scalar_core --case diel.scalar_core --out /Users/flare/MosaicRV/results/unit/diel.scalar_core/p3 --seed 1 --max-cycles 40000000
+CHECK FAILED: scalar-diel architectural identity rolw position=9
+MISMATCH scalar-diel architectural identity rolw position=9: expected correct architecture and identical timing for fixed control, got contract violated
+DIEL COVERED add route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sub route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sll route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED slt route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sltu route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED xor route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srl route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sra route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED or route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED and route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED addw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED subw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sllw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED srlw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED sraw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED mul route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED mulh route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED mulhsu route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED mulhu route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED mulw route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED andn route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED orn route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED xnor route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED rol route=fixed data_operands=register DATA sweeps=281
+DIEL COVERED ror route=fixed data_operands=register DATA sweeps=281
+RESULT FAIL diel.scalar_core phases=7025 comparisons=7000 host_cycles=572715 scalar-diel architectural identity rolw position=9

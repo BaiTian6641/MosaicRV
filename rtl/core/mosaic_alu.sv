@@ -9,10 +9,9 @@
 // Contract
 // --------
 //   * `op` is a `mosaic_pkg::alu_op_e` value carried as its 6-bit encoding.
-//     The fifty named encodings (I-093 widened the field from four bits to
-//     five for Zicond and then to six for the B extension, Zimop's zero-write
-//     and the hint/WRS no-ops) are all decoded. The remaining 6-bit codes
-//     50..63 name no operation: they fall into the `default` arm, which returns
+//     The named encodings are all decoded, including the RV64 B word forms.
+//     The remaining 6-bit codes 59..63 name no operation: they fall into the
+//     `default` arm, which returns
 //     zero, and no producer can emit one -- the decoder and the core's overlays
 //     only ever assign a named `ALU_*` value. CASE=alu.boundaries pins that
 //     reserved behaviour.
@@ -355,7 +354,50 @@ module mosaic_alu #(
       // ignored; the machine's rename path presents them as the ready x0.
       mosaic_pkg::ALU_ZERO:    result = LOGIC_ZERO;
 
-      // Unreachable: every one of the fifty 6-bit encodings is covered above.
+      mosaic_pkg::ALU_ROLW: begin
+`ifdef MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH
+        word = WLEN'(rol_result);
+`else
+        word = (a_low << shamt_w) | (a_low >> (6'(WLEN) - {1'b0, shamt_w}));
+`endif
+`ifdef MOSAIC_ALU_MUTANT_WORD_ROTATE_ZERO_EXT
+        result = {{(XLEN - WLEN){1'b0}}, word};
+`else
+        result = extend_word(word);
+`endif
+      end
+      mosaic_pkg::ALU_RORW, mosaic_pkg::ALU_RORIW: begin
+`ifdef MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH
+        word = WLEN'(ror_result);
+`else
+        word = (a_low >> shamt_w) | (a_low << (6'(WLEN) - {1'b0, shamt_w}));
+`endif
+`ifdef MOSAIC_ALU_MUTANT_WORD_ROTATE_ZERO_EXT
+        result = {{(XLEN - WLEN){1'b0}}, word};
+`else
+        result = extend_word(word);
+`endif
+      end
+`ifdef MOSAIC_ALU_MUTANT_WORD_COUNTS_FULL_WIDTH
+      mosaic_pkg::ALU_CLZW:  result = XLEN'(clz_of(a));
+      mosaic_pkg::ALU_CTZW:  result = XLEN'(ctz_of(a));
+      mosaic_pkg::ALU_CPOPW: result = XLEN'(cpop_of(a));
+`else
+      mosaic_pkg::ALU_CLZW:  result = XLEN'(clz_of(a_zx) - 7'(XLEN - WLEN));
+      mosaic_pkg::ALU_CTZW:  result = (a_low == '0) ? XLEN'(WLEN) : XLEN'(ctz_of(a_zx));
+      mosaic_pkg::ALU_CPOPW: result = XLEN'(cpop_of(a_zx));
+`endif
+`ifdef MOSAIC_ALU_MUTANT_SHADD_UW_FULL_WIDTH
+      mosaic_pkg::ALU_SH1ADD_UW: result = (a << 1) + b;
+      mosaic_pkg::ALU_SH2ADD_UW: result = (a << 2) + b;
+      mosaic_pkg::ALU_SH3ADD_UW: result = (a << 3) + b;
+`else
+      mosaic_pkg::ALU_SH1ADD_UW: result = (a_zx << 1) + b;
+      mosaic_pkg::ALU_SH2ADD_UW: result = (a_zx << 2) + b;
+      mosaic_pkg::ALU_SH3ADD_UW: result = (a_zx << 3) + b;
+`endif
+
+      // Reserved 6-bit encodings cannot carry the previous case's value.
       // Present so that a future edit which adds an op cannot fall through
       // carrying the previous case's value.
       default:   result = LOGIC_ZERO;

@@ -1,4 +1,24 @@
-# Decoder testbench layout widening: `decode_ctl_t` 143 -> 299 bits
+# Decoder packed-layout history — superseded by semantic-only observation
+
+## Current cutover
+
+The concurrent p3 scalar-decode suite exposes another stale packed layout:
+the wrapper exports309 bits while `decode_ctl_t` has320. The observed compiler
+failure and exact pre-cutover fixtures are preserved under
+`results/replays/decoder_struct_width/before/`.
+
+The packed `o_ctl_bits` port and C++ `CheckBreakout` copy-reconstruction test
+are removed rather than repinning another implementation width. The independent
+RV64IM field/result/legality oracle and named reserved-encoding checks remain.
+Actual p3 PASS:166734 instructions (82984 legal/83750 illegal), zero mismatches,
+1442 named reserved checks and2809 checks; the concurrently executed ALU also
+passes. Ordered results:
+`results/controls/verification_threading/suites_after/scalar-decode-v1/manifest.json`.
+
+## Historical 143-to-299 widening
+
+The remaining text records the earlier implementation-specific approach. It is
+not current acceptance evidence and its copy-perturbation control is obsolete.
 
 Work item: fix `CASE=decode.rv64im_reserved`, whose wrapper and driver still
 broke `mosaic_pkg::decode_ctl_t` out as the old 143-bit layout while the package

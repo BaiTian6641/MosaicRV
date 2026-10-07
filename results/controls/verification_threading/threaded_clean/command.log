@@ -1,0 +1,4 @@
+$ /opt/homebrew/opt/python@3.14/bin/python3.14 /Users/flare/MosaicRV/tools/run_unit.py --profile p3 --jobs 2 --threads 2 --build-jobs 8 --seed 0 --out /Users/flare/MosaicRV/results/controls/verification_threading/threaded_clean --case core.b_program --case diel.scalar_core
+verification: jobs=2 threads=2 build-jobs=8
+PASS core.b_program               task=I-093
+PASS diel.scalar_core             task=I-093

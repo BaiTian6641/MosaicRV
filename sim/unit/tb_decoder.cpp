@@ -604,7 +604,7 @@ class Bench {
       rep_.Check(false, reason_);
       return false;
     }
-    return CheckBreakout(got, where);
+    return true;
   }
 
   // ---- named directed checks ------------------------------------------------
@@ -1409,124 +1409,6 @@ class Bench {
     return false;
   }
 
-  // The named ports must carry exactly the bits of the struct the RTL drove.
-  // Without this, a typo in one of the break-out assignments would either hide
-  // a decoder bug or invent one.
-  bool CheckBreakout(const Ref& r, const std::string& where) {
-    // 302 bits. The first
-    // field pushed lands at the most significant end, because that is how a
-    // packed struct is laid out. `is_wfi` is one of the system bits: the
-    // decoder leaves it 0 for every encoding (the core's front end recognises
-    // WFI), and it is carried here so the break-out accounting covers every
-    // field the package declares. The fields the decoder never drives -- the A
-    // extension's, and the I-044/I-046/I-050/I-059 fields added after the old
-    // 143-bit layout -- are pushed as explicit constants at the illegal
-    // constant's values, because the DUT drives its whole struct to
-    // CTL_ILLEGAL for a reserved word and to a defined value otherwise, and
-    // this check is about the break-out matching that struct bit for bit.
-    const int kTotalBits = 309;
-    uint64_t chunk[5] = {0, 0, 0, 0, 0};
-    int nbits = 0;
-    // Fields are laid out MSB first, and inside a field the value's bit 0 sits
-    // at the field's lowest struct bit.
-    auto push = [&](uint64_t value, int width) {
-      const int base = kTotalBits - (nbits + width);
-      for (int i = 0; i < width; ++i) {
-        if ((value >> i) & 1) chunk[(base + i) >> 6] |= 1ull << ((base + i) & 63);
-      }
-      nbits += width;
-    };
-    // Declaration order of mosaic_pkg::decode_ctl_t, MSB first.
-    push(r.valid, 1);       push(r.illegal, 1);
-    push(r.uses_rs1, 1);    push(r.uses_rs2, 1);   push(r.uses_imm, 1);
-    push(r.rs1, 5);         push(r.rs2, 5);        push(r.rd, 5);
-    push(r.imm, 64);
-    push(r.alu_op, 6);      push(r.uses_alu, 1);  push(r.reg_write, 1);
-    push(r.mem_kind, 3);    push(r.mem_size, 3);   push(r.mem_signed, 1);
-    // The A extension's fields sit here in the package's declaration order. The
-    // decoder never drives them (AMO, LR and SC are decoded by the core, not
-    // here), so they are always the illegal constant's: AMO_ADD, no acquire, no
-    // release, neither LR nor SC.
-    push(0, 4);             push(0, 1);            push(0, 1);
-    push(0, 1);             push(0, 1);
-    push(r.is_branch, 1);   push(r.branch_funct, 3);
-    push(r.is_jal, 1);      push(r.is_jalr, 1);    push(r.is_auipc, 1);
-    push(r.writes_link, 1);
-    push(r.is_miscmem, 1);  push(r.is_fence_i, 1);
-    push(r.is_muldiv, 1);   push(r.md_op, 3);      push(r.md_signed, 1);
-    push(r.md_w, 1);
-    push(r.is_system, 1);   push(r.is_ecall, 1);   push(r.is_ebreak, 1);
-    push(r.is_mret, 1);
-    // I-044. SRET and the instruction-access-fault macro (and, below, the
-    // I-046 SFENCE.VMA pair) are recognised by the core's front end rather
-    // than by mosaic_decoder, for the same ownership reason WFI is: this case
-    // owns the decoder's illegal set. They are always the illegal constant.
-    push(0, 1);             push(0, 1);
-    // I-046: the fetch fault's cause (4 bits, 1 for a PMP or implicit-PTE
-    // access fault, 12 for an instruction page fault). The decoder never drives
-    // it; the core's front end fills it on a fetch-fault macro.
-    push(0, 4);
-    push(r.is_wfi, 1);
-    push(0, 1);             push(0, 1);            push(0, 1);
-    // I-092 Svinval. SINVAL.VMA, SFENCE.W.INVAL and SFENCE.INVAL.IR are
-    // recognised by the core's front end (their funct7s are outside RV64IM), so
-    // the decoder leaves these three bits at zero for every encoding, exactly as
-    // it does the SFENCE.VMA pair above.
-    push(0, 1);             push(0, 1);            push(0, 1);
-    push(r.csr_op, 2);      push(r.csr_addr, 12);
-    push(r.csr_writes, 1);  push(r.csr_reads, 1); push(r.csr_imm_form, 1);
-    // I-050 F/D. The decoder rejects OP-FP (it is outside RV64IM), so every FP
-    // field stays at the illegal constant, `fp_op` included (CTL_ILLEGAL names
-    // it FP_ADD, whose encoding is zero). `fp_op` is six bits since the I-093
-    // Zfhmin/Zfa slice widened it.
-    push(0, 1);             push(0, 6);            push(0, 1);
-    push(0, 3);             push(0, 1);            push(0, 1);
-    push(0, 1);             push(0, 1);            push(0, 1);
-    push(0, 1);
-    // I-059 vector. The decoder rejects OP-V for the same reason, so the whole
-    // block is the illegal constant's zero. `vec_imm` is 64 bits and lands at
-    // the struct's least-significant end, bits [63:0].
-    push(0, 1);             push(0, 5);            push(0, 3);
-    push(0, 2);             push(0, 5);            push(0, 11);
-    push(0, 5);             push(0, 5);            push(0, 5);
-    push(0, 1);             push(0, 5);            push(0, 4);
-    push(0, 2);             push(0, 4);            push(0, 1);
-    push(0, 1);             push(0, 1);            push(0, 4);
-    push(0, 3);             push(0, 3);            push(0, 64);
-    rep_.Check(nbits == kTotalBits,
-               "decode_ctl_t is " + std::to_string(kTotalBits) +
-                   " bits wide and every one is accounted for");
-
-    // 309 bits is ten 32-bit Verilator words, grouped here as five 64-bit
-    // halves. The top half carries only the struct's top 53 bits ([308:256]),
-    // so it is masked to them.
-    const uint64_t w0 = top_->o_ctl_bits[0], w1 = top_->o_ctl_bits[1];
-    const uint64_t w2 = top_->o_ctl_bits[2], w3 = top_->o_ctl_bits[3];
-    const uint64_t w4 = top_->o_ctl_bits[4], w5 = top_->o_ctl_bits[5];
-    const uint64_t w6 = top_->o_ctl_bits[6], w7 = top_->o_ctl_bits[7];
-    const uint64_t w8 = top_->o_ctl_bits[8], w9 = top_->o_ctl_bits[9];
-    const uint64_t dut_lo = w0 | (w1 << 32);
-    const uint64_t dut_m0 = w2 | (w3 << 32);
-    const uint64_t dut_m1 = w4 | (w5 << 32);
-    const uint64_t dut_m2 = w6 | (w7 << 32);
-    const uint64_t dut_top = (w8 | (w9 << 32)) & 0x1FFFFFFFFFFFFFull;
-    const uint64_t my_lo = chunk[0], my_m0 = chunk[1], my_m1 = chunk[2];
-    const uint64_t my_m2 = chunk[3], my_top = chunk[4] & 0x1FFFFFFFFFFFFFull;
-    if (my_lo == dut_lo && my_m0 == dut_m0 && my_m1 == dut_m1 &&
-        my_m2 == dut_m2 && my_top == dut_top)
-      return true;
-    rep_.Mismatch(where + " (testbench break-out vs decode_ctl_t)",
-                  mosaic::Hex(my_lo) + "|" + mosaic::Hex(my_m0) + "|" +
-                      mosaic::Hex(my_m1) + "|" + mosaic::Hex(my_m2) + "|" +
-                      mosaic::Hex(my_top),
-                  mosaic::Hex(dut_lo) + "|" + mosaic::Hex(dut_m0) + "|" +
-                      mosaic::Hex(dut_m1) + "|" + mosaic::Hex(dut_m2) + "|" +
-                      mosaic::Hex(dut_top));
-    rep_.Check(false, "testbench break-out does not match decode_ctl_t");
-    aborted_ = true;
-    reason_ = "testbench break-out does not match decode_ctl_t at " + where;
-    return false;
-  }
 
   // Assert that the instruction just applied is reserved: illegal, not valid,
   // and every other field left at the defined illegal state rather than

@@ -1,0 +1,10 @@
+{
+ "binding": {
+  "kind": "reference_record",
+  "source": "nemu_v004",
+  "record": "results/reference/p3_bitmanip_conformance/run.json",
+  "profile": "p3"
+ },
+ "defects": [],
+ "scope": "Supporting bounded reference only; no complete clause or package promotion"
+}

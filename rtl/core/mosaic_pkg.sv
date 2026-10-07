@@ -79,10 +79,9 @@ package mosaic_pkg;
   //
   // The field is six bits rather than five because I-093's scalar groups need
   // more than the 32 encodings a 5-bit field holds: I/M (16) plus Zicond (2)
-  // plus Zba (5) plus Zbb (18) plus Zbs (8) plus the Zimop zero-write (1) is
-  // 50 named operations. Every consumer carries `alu_op_e`, so widening the
-  // enum once is what keeps them all the same width -- the same argument that
-  // widened it from four bits to five for Zicond. Encodings 50..63 name no
+  // plus Zba/Zbb/Zbs and the Zimop zero-write needs 59 named operations.
+  // Every consumer carries `alu_op_e`; existing encodings remain stable.
+  // Encodings 59..63 name no
   // operation; no producer can emit one (the decoder and the core's overlays
   // assign only named `ALU_*` values) and the ALU's default arm returns zero.
   // CASE=alu.boundaries pins that reserved behaviour.
@@ -168,7 +167,16 @@ package mosaic_pkg;
     // A real ALU operation that reads neither operand, so the write flows
     // through the ordinary rename/issue/ALU/writeback path and the x0 discard
     // rule is the machine's, not this op's.
-    ALU_ZERO      = 6'd49
+    ALU_ZERO      = 6'd49,
+    ALU_ROLW      = 6'd50,
+    ALU_RORW      = 6'd51,
+    ALU_RORIW     = 6'd52,
+    ALU_CLZW      = 6'd53,
+    ALU_CTZW      = 6'd54,
+    ALU_CPOPW     = 6'd55,
+    ALU_SH1ADD_UW = 6'd56,
+    ALU_SH2ADD_UW = 6'd57,
+    ALU_SH3ADD_UW = 6'd58
   } alu_op_e;
 
   // ------------------------------------------------------------- M extension

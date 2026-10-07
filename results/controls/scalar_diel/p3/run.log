@@ -1,0 +1,13 @@
+{
+  "case": "diel.scalar_core",
+  "profile": "p3",
+  "shipping_pass": true,
+  "shipping_sha256": "6ce43731ef1564ad39db14fb23fca55baced15dac7aa408beee18c43c5f43b56",
+  "mutant": "MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT",
+  "mutant_sha256": "6733b9cf11e92cb46a1043a30a7351abdc2d0fefa4d5f49e7ac8429966f8d156",
+  "different_binary": true,
+  "mutant_exit": 1,
+  "first_failed_check": "CHECK FAILED: scalar-diel latency invariant mul route=fixed sweep=12",
+  "named_latency_check": true,
+  "caught": true
+}

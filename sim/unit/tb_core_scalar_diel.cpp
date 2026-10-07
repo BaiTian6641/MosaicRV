@@ -57,7 +57,7 @@ uint64_t Asr(uint64_t a, unsigned s, unsigned width = 64) {
 enum class Math {
   Add, Sub, Sll, Slt, Sltu, Xor, Srl, Sra, Or, And,
   Addw, Subw, Sllw, Srlw, Sraw, Lui, Auipc,
-  Mul, Mulh, Mulhsu, Mulhu, Mulw, Rol, Ror, Andn, Orn, Xnor, Rev8,
+  Mul, Mulh, Mulhsu, Mulhu, Mulw, Rol, Ror, Rolw, Rorw, Andn, Orn, Xnor, Rev8,
   Move, Not, Zextb, Eqz, Nez, Nop
 };
 struct Op {
@@ -100,6 +100,8 @@ uint64_t Answer(const Op& o, uint64_t a, uint64_t b, uint64_t pc) {
     case Math::Mulw: return Sext32(uint32_t(uint64_t(p)));
     case Math::Rol: return s ? ((a << s) | (a >> (64 - s))) : a;
     case Math::Ror: return s ? ((a >> s) | (a << (64 - s))) : a;
+    case Math::Rolw: return Sext32((uint32_t(a) << sw) | (uint32_t(a) >> ((32 - sw) & 31)));
+    case Math::Rorw: return Sext32((uint32_t(a) >> sw) | (uint32_t(a) << ((32 - sw) & 31)));
     case Math::Andn: return a & ~b;
     case Math::Orn: return a | ~b;
     case Math::Xnor: return ~(a ^ b);
@@ -136,6 +138,7 @@ std::vector<Op> Operations() {
   reg("andn",0x33,0x20,7,Math::Andn); reg("orn",0x33,0x20,6,Math::Orn);
   reg("xnor",0x33,0x20,4,Math::Xnor); reg("rol",0x33,0x30,1,Math::Rol);
   reg("ror",0x33,0x30,5,Math::Ror);
+  reg("rolw",0x3b,0x30,1,Math::Rolw); reg("rorw",0x3b,0x30,5,Math::Rorw);
   v.push_back({"rev8", I(0x13,0x6b8,5), Math::Rev8});
   reg("czero.eqz",0x33,7,5,Math::Eqz); reg("czero.nez",0x33,7,7,Math::Nez);
   // Immediate changes are separate control records, never secret-data sweeps.
@@ -156,6 +159,7 @@ std::vector<Op> Operations() {
       v.push_back({"slliw.sh"+std::to_string(s),I(0x1b,s,1),Math::Sllw,4,true,s});
       v.push_back({"srliw.sh"+std::to_string(s),I(0x1b,s,5),Math::Srlw,4,true,s});
       v.push_back({"sraiw.sh"+std::to_string(s),I(0x1b,0x400|s,5),Math::Sraw,4,true,s});
+      v.push_back({"roriw.sh"+std::to_string(s),I(0x1b,0x600|s,5),Math::Rorw,4,true,s});
     }
   }
   for (unsigned u : {1u,0x7ffffu,0x80000u,0xfffffu}) {

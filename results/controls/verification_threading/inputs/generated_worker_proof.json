@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "model_threads": 2,
+  "files": [
+    {
+      "path": "build/p3/unit/diel.scalar_core/obj_dir/Vmosaic_core_tb.cpp",
+      "sha256": "fa418f74dda419c0d23042755eb042220ca89759e02696a199f55f1854e27ffd",
+      "observed_lines": [
+        {
+          "line": 704,
+          "text": "unsigned Vmosaic_core_tb::threads() const { return 2; }"
+        }
+      ]
+    },
+    {
+      "path": "build/p3/unit/diel.scalar_core/obj_dir/Vmosaic_core_tb__Syms__Slow.cpp",
+      "sha256": "4dbc2a9ba89e214e6b1b5bd004afbcbf7e7640eb53d703e5339e2689bedb1fdc",
+      "observed_lines": [
+        {
+          "line": 11,
+          "text": "    , __Vm_threadPoolp{static_cast<VlThreadPool*>(contextp->threadPoolp())}"
+        }
+      ]
+    }
+  ],
+  "basis": "generated source compiled into the actually exercised two-thread Core binary"
+}

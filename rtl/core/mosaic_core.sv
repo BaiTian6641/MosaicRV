@@ -4206,45 +4206,24 @@ module mosaic_core #(
             default: ;
           endcase
         end
-        7'b0110000: begin                                   // Zbb clz/ctz/cpop/sext.b/sext.h, rol, ror
+        7'b0110000: begin                                   // Zbb register rotates
+          b_rs2_c = 1'b1;
           case (bop_f3_c)
             3'b001: begin
-              // The rs2 field selects the unary form; every other value is a
-              // real rol whose shift amount is the register in rs2.
-              case (bop_rs2_c)
-                5'b00000: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CLZ;    end
-                5'b00001: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CTZ;    end
-                5'b00010: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CPOP;   end
-                5'b00100: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SEXT_B; end
-                5'b00101: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SEXT_H; end
-                default:  begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ROL;
-                                 b_rs2_c   = 1'b1; end
-              endcase
+              b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ROL;
+`ifdef MOSAIC_CORE_MUTANT_ROL_UNARY_ALIAS
+              if (bop_rs2_c == '0) begin
+                b_alu_c = mosaic_pkg::ALU_CLZ; b_rs2_c = 1'b0;
+              end
+`endif
             end
             3'b101: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ROR; b_rs2_c = 1'b1; end
             default: ;
           endcase
         end
-        7'b0000100: begin                                   // Zbb zext.h
-          if ((bop_f3_c == 3'b100) && (bop_rs2_c == 5'b00000)) begin
-            b_legal_c = 1'b1;
-            b_alu_c   = mosaic_pkg::ALU_ZEXT_H;
-          end
-        end
-        7'b0010100: begin                                   // Zbs bset, Zbb orc.b
+        7'b0010100: begin                                   // Zbs bset
           if (bop_f3_c == 3'b001) begin
             b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_BSET; b_rs2_c = 1'b1;
-`ifdef MOSAIC_CORE_MUTANT_ORCB_RS2_IGNORED
-            // NEGATIVE CONTROL (I-093): the orc.b recognition drops the rs2 =
-            // 00111 test, so a reserved funct3-101 encoding executes as orc.b
-            // instead of being refused. CASE=core.b_program's reserved phase
-            // names the check it breaks.
-          end else if (bop_f3_c == 3'b101) begin
-            b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ORC_B;
-`else
-          end else if ((bop_f3_c == 3'b101) && (bop_rs2_c == 5'b00111)) begin
-            b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ORC_B;
-`endif
           end
         end
         7'b0100100: begin                                   // Zbs bclr/bext
@@ -4269,11 +4248,28 @@ module mosaic_core #(
             b_legal_c  = 1'b1; b_alu_c = mosaic_pkg::ALU_RORI; b_imm_c = 1'b1;
             b_immval_c = {58'd0, fetch_out_bits[25:20]};
           end
+          if (bop_f3_c == 3'b001) begin
+            case (fetch_out_bits[25:20])
+              6'd0: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CLZ; end
+              6'd1: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CTZ; end
+              6'd2: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CPOP; end
+              6'd4: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SEXT_B; end
+              6'd5: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SEXT_H; end
+              default: ;
+            endcase
+          end
         end
         6'b001010: begin                                    // Zbs bseti
           if (bop_f3_c == 3'b001) begin
             b_legal_c  = 1'b1; b_alu_c = mosaic_pkg::ALU_BSETI; b_imm_c = 1'b1;
             b_immval_c = {58'd0, fetch_out_bits[25:20]};
+          end
+`ifdef MOSAIC_CORE_MUTANT_ORCB_RS2_IGNORED
+          if (bop_f3_c == 3'b101) begin
+`else
+          if ((bop_f3_c == 3'b101) && (fetch_out_bits[25:20] == 6'd7)) begin
+`endif
+            b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ORC_B;
           end
         end
         6'b010010: begin                                    // Zbs bclri/bexti
@@ -4297,13 +4293,53 @@ module mosaic_core #(
         default: ;
       endcase
     end else if (bop_op_c == mosaic_pkg::OP_32) begin
-      if ((bop_f7_c == 7'b0000100) && (bop_f3_c == 3'b000)) begin  // Zba add.uw
-        b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ADD_UW; b_rs2_c = 1'b1;
-      end
+      b_rs2_c = 1'b1;
+      case (bop_f7_c)
+        7'b0000100: begin
+          if (bop_f3_c == 3'b000) begin
+            b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ADD_UW;
+          end else if ((bop_f3_c == 3'b100) && (bop_rs2_c == '0)) begin
+            b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ZEXT_H; b_rs2_c = 1'b0;
+          end
+        end
+        7'b0010000: begin
+          case (bop_f3_c)
+            3'b010: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SH1ADD_UW; end
+            3'b100: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SH2ADD_UW; end
+            3'b110: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_SH3ADD_UW; end
+            default: ;
+          endcase
+        end
+        7'b0110000: begin
+          case (bop_f3_c)
+            3'b001: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_ROLW; end
+            3'b101: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_RORW; end
+            default: ;
+          endcase
+        end
+        default: ;
+      endcase
     end else if (bop_op_c == mosaic_pkg::OP_IMM_32) begin
       if ((bop_f6_c == 6'b000010) && (bop_f3_c == 3'b001)) begin   // Zba slli.uw
         b_legal_c  = 1'b1; b_alu_c = mosaic_pkg::ALU_SLLI_UW; b_imm_c = 1'b1;
         b_immval_c = {58'd0, fetch_out_bits[25:20]};
+      end
+`ifdef MOSAIC_CORE_MUTANT_RORIW_BIT5_LEGAL
+      if (bop_f6_c == 6'b011000) begin
+`else
+      if (bop_f7_c == 7'b0110000) begin
+`endif
+        if (bop_f3_c == 3'b101) begin
+          b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_RORIW; b_imm_c = 1'b1;
+          b_immval_c = {59'd0, fetch_out_bits[24:20]};
+        end else if (bop_f3_c == 3'b001) begin
+          case (bop_rs2_c)
+            5'd0: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CLZW; end
+            5'd1: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CTZW; end
+            5'd2: begin b_legal_c = 1'b1; b_alu_c = mosaic_pkg::ALU_CPOPW; end
+            default: ;
+          endcase
+        end
       end
     end
   end

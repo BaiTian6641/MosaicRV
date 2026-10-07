@@ -1,0 +1,11 @@
+$ /opt/homebrew/opt/python@3.14/bin/python3.14 /Users/flare/MosaicRV/tools/run_unit.py --profile p3 --case decode.rv64im_reserved --seed 0 --out results/controls/verification_threading/suites/scalar-decode-v1/decode.rv64im_reserved --jobs 1 --threads 1 --build-jobs 8
+verification: jobs=1 threads=1 build-jobs=8
+FAIL decode.rv64im_reserved       build failed for case decode.rv64im_reserved
+%Warning-WIDTHTRUNC: /Users/flare/MosaicRV/sim/tb/mosaic_decoder_tb.sv:102:21: Operator ASSIGNW expects 309 bits on the Assign RHS, but Assign RHS's VARREF 'ctl' generates 320 bits.
+                                                                             : ... note: In instance 'mosaic_decoder_tb'
+  102 |   assign o_ctl_bits = ctl;
+      |                     ^
+                     ... For warning description see https://verilator.org/warn/WIDTHTRUNC?v=5.052
+                     ... Use "/* verilator lint_off WIDTHTRUNC */" and lint_on around source to disable this message.
+%Error: Exiting due to 1 warning(s)
+

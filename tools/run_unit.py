@@ -38,6 +38,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Optional, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -55,13 +56,18 @@ SIM_COMMON = os.path.join(REPO_ROOT, "sim", "common")
 SHARED_CPP = ["sim/common/sim_common.cpp"]
 
 BUILD_IDENTITY_FILE = "build_identity.json"
+HOST_CPUS = os.cpu_count() or 1
+DEFAULT_CASE_JOBS = min(2, HOST_CPUS)
+DEFAULT_BUILD_JOBS = min(8, max(1, HOST_CPUS // DEFAULT_CASE_JOBS))
 
 VERILATOR_FLAGS = [
     "--cc",
     "--exe",
     "--build",
-    "-j",
-    "0",
+    "--build-jobs",
+    str(DEFAULT_BUILD_JOBS),
+    "--threads",
+    "1",
     "-O2",
     # Only -Wall reaches the simulator build: Verilator's own runtime headers are
     # compiled with the same flags and are not warning-clean under -Wextra. Our
@@ -421,6 +427,15 @@ def execute_case(profile: str, case_id: str, entry: dict, out_root: str,
     return True
 
 
+def check_parallel_settings(jobs: int, threads: int, build_jobs: int) -> None:
+    """Bound aggregate per-command CPU fanout; memory is measured, not assumed."""
+    if min(jobs, threads, build_jobs) < 1:
+        raise ValueError("jobs, threads and build-jobs must be positive")
+    cpus = HOST_CPUS
+    if jobs * max(threads, build_jobs) > cpus:
+        raise ValueError("jobs * max(threads, build-jobs) exceeds %d host CPUs" % cpus)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", action="append", default=[])
@@ -429,6 +444,11 @@ def main() -> int:
     parser.add_argument("--seed", type=int)
     parser.add_argument("--out", default=os.path.join(REPO_ROOT, "results", "unit"))
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--jobs", type=int, default=DEFAULT_CASE_JOBS,
+                        help="concurrent isolated case processes")
+    parser.add_argument("--threads", type=int, default=1, help="Verilator evaluation threads per model")
+    parser.add_argument("--build-jobs", type=int, default=DEFAULT_BUILD_JOBS,
+                        help="C++ compile jobs per case; separate from evaluation threads")
     args = parser.parse_args()
 
     registry = load_registry()
@@ -445,13 +465,21 @@ def main() -> int:
         selected = args.case
     else:
         parser.error("one of --case or --all is required")
+    if len(selected) != len(set(selected)):
+        parser.error("duplicate case IDs would share build/result paths")
+    try:
+        check_parallel_settings(args.jobs, args.threads, args.build_jobs)
+    except ValueError as exc:
+        parser.error(str(exc))
+    VERILATOR_FLAGS[VERILATOR_FLAGS.index("--threads") + 1] = str(args.threads)
+    VERILATOR_FLAGS[VERILATOR_FLAGS.index("--build-jobs") + 1] = str(args.build_jobs)
+    print("verification: jobs=%d threads=%d build-jobs=%d"
+          % (args.jobs, args.threads, args.build_jobs), flush=True)
 
-    status = 0
-    for case_id in selected:
+    def run_selected(case_id: str) -> int:
         if case_id not in cases:
             print("FAIL %-28s not registered in tests/unit/registry.json" % case_id)
-            status = 1
-            continue
+            return 1
         entry = cases[case_id]
         # A case may declare the profiles it belongs to (`"profiles": ["p0"]`).
         # Some cases are machine-mode-only by construction -- their reference
@@ -464,26 +492,25 @@ def main() -> int:
         if profiles and args.profile not in profiles:
             if args.all:
                 print("skip %-28s registered for %s only" % (case_id, "/".join(profiles)))
-                continue
+                return 0
             print("FAIL %-28s is registered for %s only, not %s"
                   % (case_id, "/".join(profiles), args.profile))
-            status = 1
-            continue
+            return 1
         try:
             _build_log, build_identity_record = build_case(args.profile, case_id, entry)
         except AcceptanceFrozenError as exc:
             print("BLOCKED %-28s %s" % (case_id, exc))
-            status = 1
-            continue
+            return 1
         except RuntimeError as exc:
             print("FAIL %-28s %s" % (case_id, exc))
-            status = 1
-            continue
-        if not execute_case(args.profile, case_id, entry, args.out, args.seed,
-                            build_identity_record):
-            status = 1
+            return 1
+        return 0 if execute_case(args.profile, case_id, entry, args.out, args.seed,
+                                 build_identity_record) else 1
 
-    return status
+    if args.jobs == 1:
+        return max(map(run_selected, selected), default=0)
+    with ThreadPoolExecutor(max_workers=args.jobs) as workers:
+        return max(workers.map(run_selected, selected), default=0)
 
 
 if __name__ == "__main__":

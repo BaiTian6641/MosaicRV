@@ -258,3 +258,34 @@ correct ISA results; the source-bound p3 record is accepted in M25. All6 current
 Zcb controls likewise accept through canonical M16 bindings. The p3 vector
 executor PASS9406035checks/11405cells remains explicitly executor-only:
 reported missing forms/Core timing gaps and full Zkt/Zvkt closure stay open.
+
+## Standard B opcode placement and RV64 word forms
+
+Parent extended word-rotate DIEL first fails `rolw` architectural identity.
+The independent assembler audit also proves existing Core/fixture aliases
+wrong: CLZ/CTZ/CPOP/SEXT and ORC.B are OP-IMM forms, not the R-form ROL
+selectors; RV64 ZEXT.H uses OP-32. Core now accepts the real forms, ROL reads
+every RS2 normally (including x0/x1/x2/x4/x5), and reserved selector/shamt bits
+still trap precisely. Stable6-bit ALU IDs50..58 add word rotates/counts and
+SH*ADD.UW without renumbering existing operations or truncating source data.
+
+Actual parent p3 results: ALU PASS361506checks/59operations; B Core
+PASS778checks/62events/11reservedphases; scalar DIEL
+PASS25567050checks/145controlrecords/81490phases/81200comparisons.
+All10 B controls rebuild clean, differ, exit1 and name their first intended
+architectural failure. Strict shipping Core lint passes at p0/p1/p2/p3.
+Evidence: `results/controls/bitmanip_core/`; failing-before inputs:
+`results/replays/bitmanip_conformance/before/`.
+
+Real pinned NEMU f39e/7418 independently compares56events and4 strictRAM
+windows/428bytes for21 corrected B effects in an immutable smokeELF.
+This is supporting bounded reference evidence, not allB or fullRVA23.
+The adapter's record now emits canonical `reference.commit`, not an unbound
+`nemu_commit` output key; actual reference-consumer checking passes.
+Evidence: `results/reference/p3_bitmanip_conformance/`.
+
+The actual pinned Zkt/Zvkt specification lists are now read directly from the
+frozen v20260120 URLs. Scalar145records cover the implemented listed scalar
+intersection plus Zicond; wordcounts/SH*ADD/Zbs are not silently added to Zkt.
+Vector missing carry/MACC/moves/extensions/wide-source/gather16/Core timing
+remain real gaps; optional unimplemented crypto is not a mandatory ISA demand.
