@@ -1,0 +1,462 @@
+{
+  "schema_version": 1,
+  "suite": "calibration-v1",
+  "tasks": [
+    "V-021",
+    "V-022",
+    "V-023",
+    "V-024"
+  ],
+  "shipping": {
+    "calibration.integer_csr_faults": {
+      "exit_code": 0,
+      "result_line": "RESULT PASS calibration.integer_csr_faults cycles=159 checks=20 failures=0",
+      "test_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c",
+      "passed": true
+    },
+    "calibration.pc_trap_irq_faults": {
+      "exit_code": 0,
+      "result_line": "RESULT PASS calibration.pc_trap_irq_faults cycles=125 checks=18 failures=0",
+      "test_binary_sha256": "f244d6f413305bb1f078ecd98fdb98b7d14d232bd6e26cd833e90462ad4244c7",
+      "passed": true
+    },
+    "calibration.store_mmio_vec_faults": {
+      "exit_code": 0,
+      "result_line": "RESULT PASS calibration.store_mmio_vec_faults cycles=163 checks=15 failures=0",
+      "test_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56",
+      "passed": true
+    },
+    "calibration.trace_integrity_faults": {
+      "exit_code": 0,
+      "result_line": "RESULT PASS calibration.trace_integrity_faults cycles=41 checks=5 failures=0",
+      "test_binary_sha256": "2ec7cd7af2be59580e40b3eb8d34cb04a6fffb77edd23ee0e7bd975bd4ec470f",
+      "passed": true
+    }
+  },
+  "positive_controls": [
+    {
+      "id": "P01",
+      "case": "calibration.integer_csr_faults",
+      "description": "Simple ADD/ADDI program",
+      "passed": true,
+      "test_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c"
+    },
+    {
+      "id": "P02",
+      "case": "calibration.pc_trap_irq_faults",
+      "description": "Branch taken / not-taken + JAL/JALR",
+      "passed": true,
+      "test_binary_sha256": "f244d6f413305bb1f078ecd98fdb98b7d14d232bd6e26cd833e90462ad4244c7"
+    },
+    {
+      "id": "P03",
+      "case": "calibration.integer_csr_faults",
+      "description": "LW/SW and LD/SD at aligned addresses",
+      "passed": true,
+      "test_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c"
+    },
+    {
+      "id": "P04",
+      "case": "calibration.integer_csr_faults",
+      "description": "CSRRW/CSRRS on mscratch/mstatus",
+      "passed": true,
+      "test_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c"
+    },
+    {
+      "id": "P05",
+      "case": "calibration.store_mmio_vec_faults",
+      "description": "Store-to-load dependency at same address",
+      "passed": true,
+      "test_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56"
+    },
+    {
+      "id": "P06",
+      "case": "calibration.pc_trap_irq_faults",
+      "description": "Illegal instruction trap and MRET",
+      "passed": true,
+      "test_binary_sha256": "f244d6f413305bb1f078ecd98fdb98b7d14d232bd6e26cd833e90462ad4244c7"
+    },
+    {
+      "id": "P07",
+      "case": "calibration.pc_trap_irq_faults",
+      "description": "ECALL trap and MRET + timer IRQ",
+      "passed": true,
+      "test_binary_sha256": "f244d6f413305bb1f078ecd98fdb98b7d14d232bd6e26cd833e90462ad4244c7"
+    },
+    {
+      "id": "P08",
+      "case": "calibration.store_mmio_vec_faults",
+      "description": "MMIO non-idempotent access",
+      "passed": true,
+      "test_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56"
+    },
+    {
+      "id": "P09",
+      "case": "calibration.integer_csr_faults",
+      "description": "Multi-op same-cycle retirement",
+      "passed": true,
+      "test_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c"
+    },
+    {
+      "id": "P10",
+      "case": "calibration.integer_csr_faults",
+      "description": "Clean tohost exit 0",
+      "passed": true,
+      "test_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c"
+    },
+    {
+      "id": "P11",
+      "case": "calibration.pc_trap_irq_faults",
+      "description": "Compressed RVC 2-byte step",
+      "passed": true,
+      "test_binary_sha256": "f244d6f413305bb1f078ecd98fdb98b7d14d232bd6e26cd833e90462ad4244c7"
+    },
+    {
+      "id": "P12",
+      "case": "calibration.store_mmio_vec_faults",
+      "description": "Vector VLEN=128 basic operations",
+      "passed": true,
+      "test_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56"
+    }
+  ],
+  "negative_controls": [
+    {
+      "id": "N01",
+      "define": "MOSAIC_CALIB_MUTANT_N01",
+      "case": "calibration.integer_csr_faults",
+      "defect": "ALU add result 1-bit flip (^ 64'h1)",
+      "expected_prefix": "CHECK FAILED: N01:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N01: ALU_ADD result matches 64-bit reference without 1-bit flip",
+      "result_line": "RESULT FAIL calibration.integer_csr_faults cycles=159 checks=20 failures=3",
+      "test_binary_sha256": "7c39bd301ba7b8d85105cbede307bc6210d648624148495686504e9dde7b278f",
+      "shipping_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N02",
+      "define": "MOSAIC_CALIB_MUTANT_N02",
+      "case": "calibration.integer_csr_faults",
+      "defect": "x0 write not ignored on retire/writeback",
+      "expected_prefix": "CHECK FAILED: N02:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N02: retire unit suppresses x0 writeback (reg_we=0, value=0)",
+      "result_line": "RESULT FAIL calibration.integer_csr_faults cycles=159 checks=20 failures=2",
+      "test_binary_sha256": "c085afc95a71f3deaad3c7ed469269d75c2cc9becfca424a0e4f9cf6076c9d53",
+      "shipping_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N03",
+      "define": "MOSAIC_CALIB_MUTANT_N03",
+      "case": "calibration.integer_csr_faults",
+      "defect": "LW / ADDW 32-bit sign-extension dropped",
+      "expected_prefix": "CHECK FAILED: N03:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N03: ALU_ADDW sign-extends 32-bit negative sum into bits [63:32]",
+      "result_line": "RESULT FAIL calibration.integer_csr_faults cycles=159 checks=20 failures=4",
+      "test_binary_sha256": "e10eab8c89e7be3de12c6bbcbacc0bf02b6b44976fd3b66071cd93b985cac1e4",
+      "shipping_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N04",
+      "define": "MOSAIC_CALIB_MUTANT_N04",
+      "case": "calibration.integer_csr_faults",
+      "defect": "CSR read/write bit-0 flip on mscratch",
+      "expected_prefix": "CHECK FAILED: N04:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N04: CSR mscratch CSRRW write and readback match without bit flip",
+      "result_line": "RESULT FAIL calibration.integer_csr_faults cycles=159 checks=20 failures=3",
+      "test_binary_sha256": "a6189d9539307e062522e3c42d3ef6276238aa91da735147f5cadcdd41357293",
+      "shipping_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N19",
+      "define": "MOSAIC_CALIB_MUTANT_N19",
+      "case": "calibration.integer_csr_faults",
+      "defect": "FP fflags sticky NX bit not accumulated",
+      "expected_prefix": "CHECK FAILED: N19:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N19: inexact fadd.s sets NX flag (fflags[0]=1)",
+      "result_line": "RESULT FAIL calibration.integer_csr_faults cycles=159 checks=20 failures=2",
+      "test_binary_sha256": "88fb203ab2dc6f148f21e9f132665fcebd0dff8ede09b49c684e4ebc18d214ab",
+      "shipping_binary_sha256": "745f055f3fc6fe0699aba400e8816ad15b7401aa4ff555c21168b492f128629c",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N05",
+      "define": "MOSAIC_CALIB_MUTANT_N05",
+      "case": "calibration.pc_trap_irq_faults",
+      "defect": "Taken branch target 1-bit flip (^ 64'h4)",
+      "expected_prefix": "CHECK FAILED: N05:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N05: branch target unit computes exact taken BEQ target without 1-bit flip",
+      "result_line": "RESULT FAIL calibration.pc_trap_irq_faults cycles=125 checks=18 failures=2",
+      "test_binary_sha256": "1740f991a838bf7cc8fe505e02d73a432a90219e09856ad821a72ae90fd2e2fd",
+      "shipping_binary_sha256": "f244d6f413305bb1f078ecd98fdb98b7d14d232bd6e26cd833e90462ad4244c7",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N06",
+      "define": "MOSAIC_CALIB_MUTANT_N06",
+      "case": "calibration.pc_trap_irq_faults",
+      "defect": "Trap mepc off by +4",
+      "expected_prefix": "CHECK FAILED: N06:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N06: CSR mepc captures exact faulting PC without +4 offset",
+      "result_line": "RESULT FAIL calibration.pc_trap_irq_faults cycles=125 checks=18 failures=3",
+      "test_binary_sha256": "d2db15b066a30ecf096804a02a63299147fede28b8122ccb61d2b35379ab4c89",
+      "shipping_binary_sha256": "f244d6f413305bb1f078ecd98fdb98b7d14d232bd6e26cd833e90462ad4244c7",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N07",
+      "define": "MOSAIC_CALIB_MUTANT_N07",
+      "case": "calibration.pc_trap_irq_faults",
+      "defect": "Trap mcause bit-0 flip",
+      "expected_prefix": "CHECK FAILED: N07:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N07: CSR mcause captures exact trap cause 2 without bit 0 flip",
+      "result_line": "RESULT FAIL calibration.pc_trap_irq_faults cycles=125 checks=18 failures=3",
+      "test_binary_sha256": "e628e0416910a8c364e7cfdc18e4f93f0ec45894556fc5bd8439ee925a8c4deb",
+      "shipping_binary_sha256": "f244d6f413305bb1f078ecd98fdb98b7d14d232bd6e26cd833e90462ad4244c7",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N08",
+      "define": "MOSAIC_CALIB_MUTANT_N08",
+      "case": "calibration.pc_trap_irq_faults",
+      "defect": "Interrupt taken while mstatus.MIE == 0",
+      "expected_prefix": "CHECK FAILED: N08:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N08: timer interrupt is masked when mstatus.MIE=0 (not taken while disabled)",
+      "result_line": "RESULT FAIL calibration.pc_trap_irq_faults cycles=125 checks=18 failures=1",
+      "test_binary_sha256": "3f3d8d8e4885fd819336f334ba38be7a979ab1b79a58cc26c0e1f7bccb88b312",
+      "shipping_binary_sha256": "f244d6f413305bb1f078ecd98fdb98b7d14d232bd6e26cd833e90462ad4244c7",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N09",
+      "define": "MOSAIC_CALIB_MUTANT_N09",
+      "case": "calibration.pc_trap_irq_faults",
+      "defect": "Younger slot-1 instruction retires when older slot-0 traps",
+      "expected_prefix": "CHECK FAILED: N09:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N09: younger slot-1 instruction is squashed when older slot-0 traps",
+      "result_line": "RESULT FAIL calibration.pc_trap_irq_faults cycles=125 checks=18 failures=1",
+      "test_binary_sha256": "e0d89443b640269bb127b5d5a496c8d2ec20371f790c82e198fcffb7d34fd5de",
+      "shipping_binary_sha256": "f244d6f413305bb1f078ecd98fdb98b7d14d232bd6e26cd833e90462ad4244c7",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N10",
+      "define": "MOSAIC_CALIB_MUTANT_N10",
+      "case": "calibration.store_mmio_vec_faults",
+      "defect": "Store byte-enable wstrb rotated by 1 bit",
+      "expected_prefix": "CHECK FAILED: N10:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N10: LSU store byte-enable wstrb is 0x08 at byte offset 3 without rotation",
+      "result_line": "RESULT FAIL calibration.store_mmio_vec_faults cycles=163 checks=15 failures=1",
+      "test_binary_sha256": "d5fa7f7d00fd36c0dbf96498faa754c618e4867a53ae9a3ee3fc9379bfae9994",
+      "shipping_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N11",
+      "define": "MOSAIC_CALIB_MUTANT_N11",
+      "case": "calibration.store_mmio_vec_faults",
+      "defect": "Store physical address flipped (^ 64'h8)",
+      "expected_prefix": "CHECK FAILED: N11:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N11: LSU store physical address equals 0x80000203 without bit flip",
+      "result_line": "RESULT FAIL calibration.store_mmio_vec_faults cycles=163 checks=15 failures=4",
+      "test_binary_sha256": "65016f4e5073be053a2829a0590e0422a0ebde60393b2f47d63b33383580715b",
+      "shipping_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N12",
+      "define": "MOSAIC_CALIB_MUTANT_N12",
+      "case": "calibration.store_mmio_vec_faults",
+      "defect": "Store write data bit-0 flipped (^ 64'h1)",
+      "expected_prefix": "CHECK FAILED: N12:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N12: LSU store write data matches payload without bit-0 flip",
+      "result_line": "RESULT FAIL calibration.store_mmio_vec_faults cycles=163 checks=15 failures=4",
+      "test_binary_sha256": "b3c5a81535843b6d0eab54f1f15334d26b70636f29a46bdb9b71494c9ad043db",
+      "shipping_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N13",
+      "define": "MOSAIC_CALIB_MUTANT_N13",
+      "case": "calibration.store_mmio_vec_faults",
+      "defect": "MMIO side-effect executed twice for one access",
+      "expected_prefix": "CHECK FAILED: N13:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N13: MMIO write and read side-effect counters incremented exactly once",
+      "result_line": "RESULT FAIL calibration.store_mmio_vec_faults cycles=163 checks=15 failures=1",
+      "test_binary_sha256": "dab3cfa208fb731f7ee49612853f4ea816db5bf07ec58e7ef9dda3eb70dc9769",
+      "shipping_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N14",
+      "define": "MOSAIC_CALIB_MUTANT_N14",
+      "case": "calibration.store_mmio_vec_faults",
+      "defect": "Vector high 64b segment of 128b VRF zeroed on writeback",
+      "expected_prefix": "CHECK FAILED: N14:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N14: 128b vector vadd.vv high 64-bit element (elem 1) matches reference without zeroing",
+      "result_line": "RESULT FAIL calibration.store_mmio_vec_faults cycles=163 checks=15 failures=3",
+      "test_binary_sha256": "3cb88680fc434a74b43d0f2d2a36f08e789e0ea67d1c7f3cc9dee476b115fbc2",
+      "shipping_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N15",
+      "define": "MOSAIC_CALIB_MUTANT_N15",
+      "case": "calibration.store_mmio_vec_faults",
+      "defect": "Vector mask bit v0[i]==0 ignored",
+      "expected_prefix": "CHECK FAILED: N15:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N15: masked-off vector element 0 (v0[0]=0) is not overwritten with active ALU result",
+      "result_line": "RESULT FAIL calibration.store_mmio_vec_faults cycles=166 checks=15 failures=2",
+      "test_binary_sha256": "62354e69c3f4c2e3152493821cb61c8d0c763aefb49ae16a8042b8e78ed79c5f",
+      "shipping_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N16",
+      "define": "MOSAIC_CALIB_MUTANT_N16",
+      "case": "calibration.store_mmio_vec_faults",
+      "defect": "Vector vstart > 0 ignored (reset to 0)",
+      "expected_prefix": "CHECK FAILED: N16:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N16: vector operation with vstart=1 preserves prestart element 0 and updates element 1",
+      "result_line": "RESULT FAIL calibration.store_mmio_vec_faults cycles=170 checks=15 failures=1",
+      "test_binary_sha256": "4bff1e63d3e702c60397fbd39302f419e42bd3d0a7ded93fc2aa62007fd2a79b",
+      "shipping_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N17",
+      "define": "MOSAIC_CALIB_MUTANT_N17",
+      "case": "calibration.store_mmio_vec_faults",
+      "defect": "Vector undisturbed inactive element overwritten with all-ones",
+      "expected_prefix": "CHECK FAILED: N17:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N17: undisturbed inactive vector element 0 preserves prior value (not agnostic all-ones)",
+      "result_line": "RESULT FAIL calibration.store_mmio_vec_faults cycles=164 checks=15 failures=1",
+      "test_binary_sha256": "2be5b479356f57c16cbf132a8876b8eef652bf137b58ad976644f4442c2f5d17",
+      "shipping_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N18",
+      "define": "MOSAIC_CALIB_MUTANT_N18",
+      "case": "calibration.store_mmio_vec_faults",
+      "defect": "Fault-only-first load vl trimming off by +1",
+      "expected_prefix": "CHECK FAILED: N18:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N18: fault-only-first load fault on element 1 trims vl to exact k=1 without trapping",
+      "result_line": "RESULT FAIL calibration.store_mmio_vec_faults cycles=163 checks=15 failures=1",
+      "test_binary_sha256": "bf82692ab2587389d60c25a60f0c517a9b201e6bedee5ef28d5a2573583019c8",
+      "shipping_binary_sha256": "816cf7b9766a58a9f2b10688c793e0535ac728cc76823f96c13e4028f6aaff56",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N20",
+      "define": "MOSAIC_CALIB_MUTANT_N20",
+      "case": "calibration.trace_integrity_faults",
+      "defect": "Drop 1 commit event from retirement trace",
+      "expected_prefix": "CHECK FAILED: N20:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N20: retirement trace has contiguous seq numbers and no dropped commit event",
+      "result_line": "RESULT FAIL calibration.trace_integrity_faults cycles=41 checks=5 failures=1",
+      "test_binary_sha256": "61d92edd40021bb90973a103e7bba6171a754bcb08054cdf312723719bc15057",
+      "shipping_binary_sha256": "2ec7cd7af2be59580e40b3eb8d34cb04a6fffb77edd23ee0e7bd975bd4ec470f",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N21",
+      "define": "MOSAIC_CALIB_MUTANT_N21",
+      "case": "calibration.trace_integrity_faults",
+      "defect": "Duplicate 1 store event in retirement trace",
+      "expected_prefix": "CHECK FAILED: N21:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N21: retirement trace contains no duplicate store event",
+      "result_line": "RESULT FAIL calibration.trace_integrity_faults cycles=41 checks=5 failures=2",
+      "test_binary_sha256": "1895a164cb7a535e1ac77f89f8c2a201704df943157a2cc78da14282e3124043",
+      "shipping_binary_sha256": "2ec7cd7af2be59580e40b3eb8d34cb04a6fffb77edd23ee0e7bd975bd4ec470f",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N22",
+      "define": "MOSAIC_CALIB_MUTANT_N22",
+      "case": "calibration.trace_integrity_faults",
+      "defect": "Swap adjacent same-hart retirement events",
+      "expected_prefix": "CHECK FAILED: N22:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N22: adjacent same-hart retirement events preserve program order without swap",
+      "result_line": "RESULT FAIL calibration.trace_integrity_faults cycles=41 checks=5 failures=1",
+      "test_binary_sha256": "401c7933060d0dbc1ec510d75221bcbc7c2b7b113a8878c79902592741c3e75e",
+      "shipping_binary_sha256": "2ec7cd7af2be59580e40b3eb8d34cb04a6fffb77edd23ee0e7bd975bd4ec470f",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N23",
+      "define": "MOSAIC_CALIB_MUTANT_N23",
+      "case": "calibration.trace_integrity_faults",
+      "defect": "Wrong hart_id emitted on single-hart event",
+      "expected_prefix": "CHECK FAILED: N23:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N23: single-hart retirement trace events all carry valid hart_id == 0",
+      "result_line": "RESULT FAIL calibration.trace_integrity_faults cycles=41 checks=5 failures=1",
+      "test_binary_sha256": "8c410ea6af6ba5bbbf4a4837fbe7e4b8c991f815eb9fa3a412e5a588280b4a18",
+      "shipping_binary_sha256": "2ec7cd7af2be59580e40b3eb8d34cb04a6fffb77edd23ee0e7bd975bd4ec470f",
+      "binary_differs": true,
+      "caught": true
+    },
+    {
+      "id": "N24",
+      "define": "MOSAIC_CALIB_MUTANT_N24",
+      "case": "calibration.trace_integrity_faults",
+      "defect": "Truncate retirement trace before final tohost event",
+      "expected_prefix": "CHECK FAILED: N24:",
+      "exit_code": 1,
+      "first_failure": "CHECK FAILED: N24: retirement trace reaches final tohost completion event without truncation",
+      "result_line": "RESULT FAIL calibration.trace_integrity_faults cycles=41 checks=5 failures=2",
+      "test_binary_sha256": "13f887dc98ece9a3497674ce74b51a474deacbb8032102b22b9fa7e5b73536cb",
+      "shipping_binary_sha256": "2ec7cd7af2be59580e40b3eb8d34cb04a6fffb77edd23ee0e7bd975bd4ec470f",
+      "binary_differs": true,
+      "caught": true
+    }
+  ],
+  "all_positive_passed": true,
+  "all_negative_caught": true
+}

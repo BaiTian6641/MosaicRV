@@ -92,6 +92,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -179,7 +180,10 @@ class Asm {
   void Auipc(int rd, int imm20) { Emit(EncU(imm20, rd, kOpAuipc)); }
   void Lui(int rd, int imm20) { Emit(EncU(imm20, rd, 0x37)); }
   void Addi(int rd, int rs1, int imm) { Emit(EncI(imm, rs1, kF3Addi, rd, kOpImm)); }
+  void Andi(int rd, int rs1, int imm) { Emit(EncI(imm, rs1, 7, rd, kOpImm)); }
   void Ori(int rd, int rs1, int imm) { Emit(EncI(imm, rs1, 6, rd, kOpImm)); }
+  void Slli(int rd, int rs1, int shamt) { Emit(EncI(shamt & 0x3f, rs1, 1, rd, kOpImm)); }
+  void Srli(int rd, int rs1, int shamt) { Emit(EncI(shamt & 0x3f, rs1, 5, rd, kOpImm)); }
   void Add(int rd, int rs1, int rs2) { Emit(EncR(0, rs2, rs1, kF3Add, rd, kOpOp)); }
   void Sub(int rd, int rs1, int rs2) { Emit(EncR(0x20, rs2, rs1, 0, rd, kOpOp)); }
   void Mul(int rd, int rs1, int rs2) { Emit(EncR(1, rs2, rs1, 0, rd, kOpOp)); }
@@ -684,7 +688,266 @@ Workload BuildPairBurst() {
   return w;
 }
 
-constexpr int kWorkloads = 4;
+// W5: ILP_8 -- 8 independent ALU chains executing in parallel per iteration.
+Workload BuildIlp8() {
+  Workload w;
+  w.name = "ILP_8";
+  const int x0 = 0, t0 = 5, t1 = 6, a0 = 10, a1 = 11, a2 = 12, a3 = 13,
+            a4 = 14, a5 = 15, a6 = 16, a7 = 17, s1 = 9;
+  Asm a(kRamBase);
+  a.Addi(a0, x0, 1);
+  a.Addi(a1, x0, 3);
+  a.Addi(a2, x0, 5);
+  a.Addi(a3, x0, 7);
+  a.Addi(a4, x0, 11);
+  a.Addi(a5, x0, 13);
+  a.Addi(a6, x0, 17);
+  a.Addi(a7, x0, 19);
+  a.Addi(s1, x0, 24);
+  const int loop = a.Label();
+  a.Bind(loop);
+  a.Addi(a0, a0, 3);
+  a.Addi(a1, a1, 5);
+  a.Addi(a2, a2, 7);
+  a.Addi(a3, a3, 9);
+  a.Addi(a4, a4, 11);
+  a.Addi(a5, a5, 13);
+  a.Addi(a6, a6, 15);
+  a.Addi(a7, a7, 17);
+  a.Addi(s1, s1, -1);
+  a.Bne(s1, x0, loop);
+  a.Sub(a0, a0, a1);
+  a.Add(a0, a0, a2);
+  a.Sub(a0, a0, a3);
+  a.Add(a0, a0, a4);
+  a.Sub(a0, a0, a5);
+  a.Add(a0, a0, a6);
+  a.Sub(a0, a0, a7);
+  a.LaAbs(t0, MOSAIC_SIGNATURE_ADDR);
+  a.Sd(a0, t0, 0);
+  a.LaAbs(t0, MOSAIC_TOHOST);
+  a.Addi(t1, x0, 1);
+  a.Sd(t1, t0, 0);
+  a.FenceI();
+  const int park = a.Label();
+  a.Bind(park);
+  w.park_pc = a.AddrOf(a.off());
+  a.JalSelf();
+  w.image = a.Bytes();
+  return w;
+}
+
+// W6: WB_COLLISION -- multi-cycle MUL and single-cycle ALU ops completing on
+// adjacent / overlapping cycles to contend for writeback and PRF bank ports.
+Workload BuildWbCollision() {
+  Workload w;
+  w.name = "WB_COLLISION";
+  const int x0 = 0, t0 = 5, t1 = 6, t2 = 7, a0 = 10, a1 = 11, a2 = 12,
+            a3 = 13, a4 = 14, s1 = 9;
+  Asm a(kRamBase);
+  a.Addi(t1, x0, 5);
+  a.Addi(t2, x0, 9);
+  a.Addi(a0, x0, 2);
+  a.Addi(a1, x0, 3);
+  a.Addi(a2, x0, 4);
+  a.Addi(a3, x0, 7);
+  a.Addi(a4, x0, 0);
+  a.Addi(s1, x0, 24);
+  const int loop = a.Label();
+  a.Bind(loop);
+  a.Mul(a0, a0, t1);
+  a.Addi(a1, a1, 11);
+  a.Sub(a2, a2, t2);
+  a.Xor(a3, a3, a1);
+  a.Add(a4, a4, a0);
+  a.Add(a4, a4, a2);
+  a.Add(a4, a4, a3);
+  a.Addi(s1, s1, -1);
+  a.Bne(s1, x0, loop);
+  a.LaAbs(t0, MOSAIC_SIGNATURE_ADDR);
+  a.Sd(a4, t0, 0);
+  a.LaAbs(t0, MOSAIC_TOHOST);
+  a.Addi(t1, x0, 1);
+  a.Sd(t1, t0, 0);
+  a.FenceI();
+  const int park = a.Label();
+  a.Bind(park);
+  w.park_pc = a.AddrOf(a.off());
+  a.JalSelf();
+  w.image = a.Bytes();
+  return w;
+}
+
+// W7: BANK_CONFLICT -- registers targeting congruent architectural/PRF bank
+// indices (x5, x9, x13, x17, x21, x25, x29) to stress bank steering.
+Workload BuildBankConflict() {
+  Workload w;
+  w.name = "BANK_CONFLICT";
+  const int x0 = 0, r5 = 5, r6 = 6, r9 = 9, r13 = 13, r17 = 17, r21 = 21,
+            r25 = 25, r29 = 29, cnt = 12;
+  Asm a(kRamBase);
+  a.Addi(r5, x0, 3);
+  a.Addi(r9, x0, 7);
+  a.Addi(r13, x0, 11);
+  a.Addi(r17, x0, 15);
+  a.Addi(r21, x0, 19);
+  a.Addi(r25, x0, 23);
+  a.Addi(r29, x0, 27);
+  a.Addi(cnt, x0, 24);
+  const int loop = a.Label();
+  a.Bind(loop);
+  a.Add(r5, r5, r9);
+  a.Sub(r13, r13, r5);
+  a.Xor(r17, r17, r13);
+  a.Add(r21, r21, r17);
+  a.Sub(r25, r25, r21);
+  a.Add(r29, r29, r25);
+  a.Addi(cnt, cnt, -1);
+  a.Bne(cnt, x0, loop);
+  a.LaAbs(r6, MOSAIC_SIGNATURE_ADDR);
+  a.Sd(r29, r6, 0);
+  a.LaAbs(r6, MOSAIC_TOHOST);
+  a.Addi(r5, x0, 1);
+  a.Sd(r5, r6, 0);
+  a.FenceI();
+  const int park = a.Label();
+  a.Bind(park);
+  w.park_pc = a.AddrOf(a.off());
+  a.JalSelf();
+  w.image = a.Bytes();
+  return w;
+}
+
+// W8: REMOTE_CHAIN -- alternating cluster-0 MULDIV and ALU dependent chain
+// exercising cross-cluster operand routing and bypass.
+Workload BuildRemoteChain() {
+  Workload w;
+  w.name = "REMOTE_CHAIN";
+  const int x0 = 0, t0 = 5, t1 = 6, t2 = 7, a0 = 10, a1 = 11, cnt = 12;
+  Asm a(kRamBase);
+  a.Addi(t1, x0, 3);
+  a.Addi(t2, x0, 5);
+  a.Addi(a0, x0, 1);
+  a.Addi(a1, x0, 2);
+  a.Addi(cnt, x0, 20);
+  const int loop = a.Label();
+  a.Bind(loop);
+  a.Mul(a0, a0, t1);
+  a.Sub(a1, a0, t2);
+  a.Add(a0, a1, t1);
+  a.Xor(a1, a0, t2);
+  a.Add(a0, a0, a1);
+  a.Addi(cnt, cnt, -1);
+  a.Bne(cnt, x0, loop);
+  a.LaAbs(t0, MOSAIC_SIGNATURE_ADDR);
+  a.Sd(a0, t0, 0);
+  a.LaAbs(t0, MOSAIC_TOHOST);
+  a.Addi(t1, x0, 1);
+  a.Sd(t1, t0, 0);
+  a.FenceI();
+  const int park = a.Label();
+  a.Bind(park);
+  w.park_pc = a.AddrOf(a.off());
+  a.JalSelf();
+  w.image = a.Bytes();
+  return w;
+}
+
+// W9..W13: LOAD_MLP_{1,2,4,8,16} -- parameterized memory-level parallelism
+// sweep issuing `mlp` independent cache-line loads per loop body.
+Workload BuildLoadMlp(int mlp, const char* name) {
+  Workload w;
+  w.name = name;
+  const int x0 = 0, s1 = 9, acc = 12, cnt = 13, tmp = 28;
+  const int regs[16] = {5, 6, 7, 8, 10, 11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23};
+  const uint64_t kDataOff = 0x1000;
+  Asm a(kRamBase);
+  a.LaAbs(s1, kRamBase + kDataOff);
+  a.Addi(acc, x0, 0);
+  a.Addi(cnt, x0, 8);
+  const int loop = a.Label();
+  a.Bind(loop);
+  for (int m = 0; m < mlp; m++) {
+    a.Ld(regs[m], s1, m * 64);
+  }
+  for (int m = 0; m < mlp; m++) {
+    if ((m & 1) == 0) {
+      a.Add(acc, acc, regs[m]);
+    } else {
+      a.Sub(acc, acc, regs[m]);
+    }
+  }
+  a.Addi(s1, s1, 8);
+  a.Addi(cnt, cnt, -1);
+  a.Bne(cnt, x0, loop);
+  a.LaAbs(tmp, MOSAIC_SIGNATURE_ADDR);
+  a.Sd(acc, tmp, 0);
+  a.LaAbs(tmp, MOSAIC_TOHOST);
+  a.Addi(regs[0], x0, 1);
+  a.Sd(regs[0], tmp, 0);
+  a.FenceI();
+  const int park = a.Label();
+  a.Bind(park);
+  w.park_pc = a.AddrOf(a.off());
+  a.JalSelf();
+
+  w.image = a.Bytes();
+  const size_t need = size_t(kDataOff) + 16 * 64 + 8 * 8;
+  if (w.image.size() < need) w.image.resize(need, 0);
+  for (int m = 0; m < 16; m++) {
+    for (int it = 0; it < 8; it++) {
+      Put64(&w.image, kDataOff + uint64_t(m * 64 + it * 8),
+            uint64_t((m + 1) * 17 + it * 3));
+    }
+  }
+  return w;
+}
+
+// W14: BRANCH_RANDOM -- data-dependent LFSR branch stream exercising branch
+// prediction, recovery and dynamic scheduling under frequent control changes.
+Workload BuildBranchRandom() {
+  Workload w;
+  w.name = "BRANCH_RANDOM";
+  const int x0 = 0, t0 = 5, t1 = 6, t2 = 7, acc = 12, cnt = 13, lfsr = 18;
+  Asm a(kRamBase);
+  a.Addi(lfsr, x0, 0xACE);
+  a.Addi(acc, x0, 17);
+  a.Addi(cnt, x0, 32);
+  a.Addi(t2, x0, 9);
+  const int loop = a.Label();
+  const int taken = a.Label();
+  const int join = a.Label();
+  a.Bind(loop);
+  a.Andi(t0, lfsr, 1);
+  a.Srli(t1, lfsr, 1);
+  a.Slli(lfsr, lfsr, 3);
+  a.Xor(lfsr, lfsr, t1);
+  a.Addi(lfsr, lfsr, 5);
+  a.Beq(t0, x0, taken);
+  a.Sub(acc, acc, t2);
+  a.Add(acc, acc, lfsr);
+  a.Jal(x0, join);
+  a.Bind(taken);
+  a.Add(acc, acc, t2);
+  a.Sub(acc, acc, t1);
+  a.Bind(join);
+  a.Addi(cnt, cnt, -1);
+  a.Bne(cnt, x0, loop);
+  a.LaAbs(t0, MOSAIC_SIGNATURE_ADDR);
+  a.Sd(acc, t0, 0);
+  a.LaAbs(t0, MOSAIC_TOHOST);
+  a.Addi(t1, x0, 1);
+  a.Sd(t1, t0, 0);
+  a.FenceI();
+  const int park = a.Label();
+  a.Bind(park);
+  w.park_pc = a.AddrOf(a.off());
+  a.JalSelf();
+  w.image = a.Bytes();
+  return w;
+}
+
+constexpr int kWorkloads = 14;
 const Config kConfigs[] = {
     {"baseline", Feature::kNone, false, false, false, false, false, -1},
     {"+steering", Feature::kSteering, true, false, false, false, false, 0},
@@ -695,7 +958,8 @@ const Config kConfigs[] = {
     {"+lanequota", Feature::kLaneQuota, false, false, false, false, true, 2},
 };
 constexpr int kConfigCount = int(sizeof(kConfigs) / sizeof(kConfigs[0]));
-constexpr uint32_t kLaneQuotaVal = 4;
+constexpr uint32_t kPhysicalVecSlots = MOSAIC_CFG_VEC_UNITS * MOSAIC_CFG_VEC_LANES;
+constexpr uint32_t kLaneQuotaVal = kPhysicalVecSlots > 1 ? kPhysicalVecSlots / 2 : 1;
 
 // ============================================================================
 // Geometry and the resource bundle
@@ -1262,7 +1526,10 @@ bool Engaged(Feature f, const RunRec& r) {
     case Feature::kPrefetch: return r.pf_issued > 0;
     case Feature::kBoth: return (r.llb_hit + r.llb_miss) > 0 && r.pf_issued > 0;
     case Feature::kCoalesce: return r.vec_lsu_merge > 0;
-    case Feature::kLaneQuota: return r.lane_publish > 0 && r.lane_quota == kLaneQuotaVal;
+    case Feature::kLaneQuota:
+      return (kPhysicalVecSlots > 1)
+                 ? (r.lane_publish > 0 && r.lane_quota == kLaneQuotaVal)
+                 : (r.lane_quota == 1 && r.lane_publish == 0 && r.lane_elem[0] > 0);
   }
   return false;
 }
@@ -1312,8 +1579,22 @@ int main(int argc, char** argv) {
       Fail("setup", "the wrapper published no geometry");
     }
 
-    std::vector<Workload> workloads = {BuildAluChain(), BuildStream(), BuildVecStream(),
-                                       BuildPairBurst()};
+    std::vector<Workload> workloads = {
+        BuildAluChain(),
+        BuildStream(),
+        BuildVecStream(),
+        BuildPairBurst(),
+        BuildIlp8(),
+        BuildWbCollision(),
+        BuildBankConflict(),
+        BuildRemoteChain(),
+        BuildLoadMlp(1, "LOAD_MLP_1"),
+        BuildLoadMlp(2, "LOAD_MLP_2"),
+        BuildLoadMlp(4, "LOAD_MLP_4"),
+        BuildLoadMlp(8, "LOAD_MLP_8"),
+        BuildLoadMlp(16, "LOAD_MLP_16"),
+        BuildBranchRandom(),
+    };
 
     std::printf("perf.equal_resource_compare: retire_width=%u rob=%u workloads=%d "
                 "configurations=%d\n",
@@ -1652,6 +1933,104 @@ int main(int argc, char** argv) {
                       ? "slower"
                       : (runs[1][4].cycles < base.cycles ? "faster" : "the same"),
                   (long long)runs[1][4].cycles - (long long)base.cycles);
+    }
+
+    // ----------------------------------------- I-077 physical columns & files
+    std::printf("\nI-077 equal-resource summary (with physical synthesis columns "
+                "marked UNAVAILABLE when no FPGA/ASIC P&R is attached):\n");
+    std::printf("  %-14s %-12s %8s %7s %-34s %-34s %-34s %-34s\n", "workload",
+                "config", "cycles", "IPC", "actual_clock",
+                "useful_work_per_second", "LUT", "BRAM");
+    for (int wi = 0; wi < kWorkloads; wi++) {
+      const char* matrix_id =
+          (wi == 0) ? "ALU_CHAIN" : workloads[wi].name;
+      for (int ci = 0; ci < kConfigCount; ci++) {
+        const RunRec& r = runs[wi][ci];
+        std::printf("  %-14s %-12s %8llu %7s %-34s %-34s %-34s %-34s\n",
+                    matrix_id, kConfigs[ci].name,
+                    (unsigned long long)r.cycles,
+                    Ipc(r.retires.size(), r.cycles).c_str(),
+                    "UNAVAILABLE (no physical synthesis)",
+                    "UNAVAILABLE (no physical synthesis)",
+                    "UNAVAILABLE (no physical synthesis)",
+                    "UNAVAILABLE (no physical synthesis)");
+      }
+    }
+
+    if (!options.out_dir.empty()) {
+      {
+        std::ofstream mf(options.out_dir + "/experiment_matrix.json");
+        mf << "{\n";
+        mf << "  \"package\": \"I-077\",\n";
+        mf << "  \"case\": \"perf.equal_resource_compare\",\n";
+        mf << "  \"resources\": \"" << DescribeResources(base_res) << "\",\n";
+        mf << "  \"physical_synthesis\": {\n";
+        mf << "    \"actual_clock\": \"UNAVAILABLE (no physical synthesis)\",\n";
+        mf << "    \"useful_work_per_second\": \"UNAVAILABLE (no physical synthesis)\",\n";
+        mf << "    \"LUT\": \"UNAVAILABLE (no physical synthesis)\",\n";
+        mf << "    \"BRAM\": \"UNAVAILABLE (no physical synthesis)\"\n";
+        mf << "  },\n";
+        mf << "  \"workloads\": [\n";
+        for (int wi = 0; wi < kWorkloads; wi++) {
+          const char* matrix_id =
+              (wi == 0) ? "ALU_CHAIN" : workloads[wi].name;
+          mf << "    {\n";
+          mf << "      \"workload_id\": \"" << matrix_id << "\",\n";
+          mf << "      \"harness_name\": \"" << workloads[wi].name << "\",\n";
+          mf << "      \"park_pc\": \"" << U64(workloads[wi].park_pc) << "\",\n";
+          mf << "      \"signature_word0\": \"" << U64(runs[wi][0].sig[0]) << "\",\n";
+          mf << "      \"cells\": [\n";
+          for (int ci = 0; ci < kConfigCount; ci++) {
+            const RunRec& r = runs[wi][ci];
+            const long long dcyc =
+                (long long)r.cycles - (long long)runs[wi][0].cycles;
+            mf << "        {\n";
+            mf << "          \"config\": \"" << kConfigs[ci].name << "\",\n";
+            mf << "          \"cycles\": " << r.cycles << ",\n";
+            mf << "          \"delta_cycles_vs_baseline\": " << dcyc << ",\n";
+            mf << "          \"retired_insns\": " << r.retires.size() << ",\n";
+            mf << "          \"ipc\": \"" << Ipc(r.retires.size(), r.cycles) << "\",\n";
+            mf << "          \"dmem_beats\": " << r.dmem_beats << ",\n";
+            mf << "          \"imem_beats\": " << r.imem_beats << ",\n";
+            mf << "          \"fab_grant\": " << r.fab_grant << ",\n";
+            mf << "          \"llb_hit\": " << r.llb_hit << ",\n";
+            mf << "          \"pf_issued\": " << r.pf_issued << ",\n";
+            mf << "          \"pf_useful\": " << r.pf_useful << ",\n";
+            mf << "          \"vec_lsu_merge\": " << r.vec_lsu_merge << ",\n";
+            mf << "          \"lane_quota\": " << r.lane_quota << ",\n";
+            mf << "          \"lane_publish\": " << r.lane_publish << ",\n";
+            mf << "          \"actual_clock\": \"UNAVAILABLE (no physical synthesis)\",\n";
+            mf << "          \"useful_work_per_second\": \"UNAVAILABLE (no physical synthesis)\",\n";
+            mf << "          \"LUT\": \"UNAVAILABLE (no physical synthesis)\",\n";
+            mf << "          \"BRAM\": \"UNAVAILABLE (no physical synthesis)\"\n";
+            mf << "        }" << (ci + 1 < kConfigCount ? "," : "") << "\n";
+          }
+          mf << "      ]\n";
+          mf << "    }" << (wi + 1 < kWorkloads ? "," : "") << "\n";
+        }
+        mf << "  ]\n";
+        mf << "}\n";
+      }
+      {
+        std::ofstream rf(options.out_dir + "/replay_manifest.json");
+        rf << "{\n";
+        rf << "  \"package\": \"I-077\",\n";
+        rf << "  \"case\": \"perf.equal_resource_compare\",\n";
+        rf << "  \"seed\": " << options.seed << ",\n";
+        rf << "  \"max_cycles\": " << options.max_cycles << ",\n";
+        rf << "  \"workloads\": [\n";
+        for (int wi = 0; wi < kWorkloads; wi++) {
+          const char* matrix_id =
+              (wi == 0) ? "ALU_CHAIN" : workloads[wi].name;
+          rf << "    {\"id\": \"" << matrix_id << "\", \"name\": \""
+             << workloads[wi].name << "\", \"park_pc\": \""
+             << U64(workloads[wi].park_pc) << "\", \"sig0\": \""
+             << U64(runs[wi][0].sig[0]) << "\"}"
+             << (wi + 1 < kWorkloads ? "," : "") << "\n";
+        }
+        rf << "  ]\n";
+        rf << "}\n";
+      }
     }
 
     passed = (reporter.failures() == 0);

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "p0.finite_directed",
+  "verdict": "FAIL",
+  "detail": "0/1 directed instances reached TOHOST == 1 with the declared events, bytes and bins",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 1,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-12T02:12:42Z",
+  "first_mismatch": "",
+  "failed_checks": ["dir.int.add.00_plus_00: first difference at retire 93 field value: expected 0x7fffffffffffffff, got 0xfffffffff9e37000 (pc 0x0000000080002108)"]
+}

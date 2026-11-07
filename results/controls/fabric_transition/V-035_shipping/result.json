@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "fabric.reconfig_exception_cancel_races",
+  "verdict": "PASS",
+  "detail": "cells=128 reconfig_modes=16 race_stimuli=8 checks=2424 failures=0 cycles=9",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2424,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:01:53Z",
+  "first_mismatch": ""
+}

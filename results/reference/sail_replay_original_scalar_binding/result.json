@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "sail.p0_replay_original",
+  "verdict": "PASS",
+  "detail": "termination=tohost events=71072 tohost=0x0000000000000001",
+  "seed": 0,
+  "max_cycles": 2000000,
+  "checks": 4,
+  "failures": 0,
+  "image": "tests/programs/build/p01_addsub.i0.elf",
+  "expect": "",
+  "tool": "tb_core_nemu/1",
+  "timestamp": "2026-10-12T05:25:57Z",
+  "first_mismatch": ""
+}

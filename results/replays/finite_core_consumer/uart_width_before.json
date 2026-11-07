@@ -1,0 +1,13 @@
+{
+  "status": "FAIL",
+  "exit_code": 1,
+  "scope": "Actual FiniteDataMem included from live sim/unit/tb_core_finite.cpp; no copied or mocked bus implementation. Linked existing shipping p0 RTL archive and harness objects; only bus adapter exercised.",
+  "artifact": "artifact://20512 records initial standard-C++ narrowing compile errors; corrected explicit boolean casts before successful before-smoke compilation",
+  "observed": [
+    {"size_bytes": 1, "expected_hex": "4d", "actual_hex": "4d00000000000000", "fault": false},
+    {"size_bytes": 4, "expected_hex": "6f6d736f", "actual_hex": "6f6d736f00000000", "fault": false}
+  ],
+  "cause": "FiniteDataMem::Perform read-modify-writes every store as an eight-byte MemoryModel::Write, including UART stores.",
+  "existing_cases": ["dir.load_store.uart.sb_device", "dir.load_store.uart.sw_base"],
+  "recipe_source": "build/finite_bus_uart_smoke.cpp"
+}

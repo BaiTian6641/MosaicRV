@@ -89,15 +89,27 @@ def _hash_tree(base: str, predicate) -> Dict[str, str]:
 
 def config_inputs(root: str, profile: str) -> Dict[str, str]:
     """Normalized configuration inputs for `profile`, as {relpath: sha256}."""
+    cfg_prefix = "config"
+    logical_profile = profile
+    axis_cfg = os.path.join(root, "build", "execution_axis_inputs", profile, "config")
+    axis_manifest = os.path.join(root, "build", profile, "manifest.json")
     if profile not in PROFILES:
-        raise BuildIdentityError("unknown profile %r (expected one of %s)"
-                                 % (profile, ", ".join(PROFILES)))
+        if os.path.isdir(axis_cfg) and os.path.isfile(axis_manifest):
+            with open(axis_manifest, "r", encoding="utf-8") as handle:
+                logical_profile = json.load(handle).get("profile", "")
+            if logical_profile not in PROFILES:
+                raise BuildIdentityError("unknown profile %r (expected one of %s)"
+                                         % (profile, ", ".join(PROFILES)))
+            cfg_prefix = os.path.join("build", "execution_axis_inputs", profile, "config")
+        else:
+            raise BuildIdentityError("unknown profile %r (expected one of %s)"
+                                     % (profile, ", ".join(PROFILES)))
     inputs: Dict[str, str] = {}
     scoped = [
-        os.path.join("config", "profiles", "%s.json" % profile),
-        os.path.join("config", "geometry", "%s.json" % profile),
-        os.path.join("config", "memory", "%s.json" % profile),
-        os.path.join("config", "pmu", "%s.json" % profile),
+        os.path.join(cfg_prefix, "profiles", "%s.json" % logical_profile),
+        os.path.join(cfg_prefix, "geometry", "%s.json" % logical_profile),
+        os.path.join(cfg_prefix, "memory", "%s.json" % logical_profile),
+        os.path.join(cfg_prefix, "pmu", "%s.json" % logical_profile),
         os.path.join("config", "safety", "lockstep.json"),
         os.path.join("config", "schema", "lockstep.schema.json"),
     ]
@@ -105,15 +117,19 @@ def config_inputs(root: str, profile: str) -> Dict[str, str]:
         path = os.path.join(root, rel)
         if os.path.isfile(path):
             inputs[rel] = _canonical_config_hash(path)
-        elif (rel.endswith("profiles/%s.json" % profile)
+        elif (rel.endswith("profiles/%s.json" % logical_profile)
               or rel.endswith("lockstep.json")
               or rel.endswith("lockstep.schema.json")):
             raise BuildIdentityError("required design config %s not found" % rel)
     for directory in ("csr", "capability"):
-        base = os.path.join(root, "config", directory)
+        base = os.path.join(root, cfg_prefix, directory)
+        rel_dir = os.path.join(cfg_prefix, directory)
+        if not os.path.isdir(base):
+            base = os.path.join(root, "config", directory)
+            rel_dir = os.path.join("config", directory)
         for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
             path = os.path.join(base, name)
-            rel = os.path.join("config", directory, name)
+            rel = os.path.join(rel_dir, name)
             if os.path.isfile(path) and name.endswith(".json"):
                 inputs[rel] = _canonical_config_hash(path)
     return {key: inputs[key] for key in sorted(inputs)}

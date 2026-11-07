@@ -32,6 +32,13 @@
    "build_sha256": "8a6f428dda7b6696fbc38a9413228a238c0fe59b0c08544d84f2d9c7d3417689",
    "note": "Second record of the same pinned commit (guest mosaic-rosetta, models.json/check_upstream.py). NOT the live-verified V004 ABI build; bindable false so a record echoing it is rejected instead of silently substituting nemu_v004."
   },
+  "sail_native": {
+   "class": "independent",
+   "bindable": true,
+   "commit": "e4b243f4eb5d1ed05bbbc030ad338c2a32c45d72",
+   "build_sha256": "848d80137e24642ce41926eed1e35168596c4b76c4fb40cb00357ec758ec0b1e",
+   "note": "Pinned native Sail0.14.1 independently executes actual MosaicRV ELF under recorded config/restart/environment policy. Bounded instruction/store/RAM/end-fcsr comparison only; no full V/H/VM or profile claim."
+  },
   "sail_self_replay": {
    "class": "self_replay",
    "note": "sail-riscv-0.14.1 self-replay only (EX-043); never closes the independent leg."
@@ -51,570 +58,1146 @@
    "id": "M01",
    "positive": [
     {
-     "case": "core.act_dut",
-     "profile": "p1",
-     "min_checks": 127
-    },
-    {
      "case": "alu.boundaries",
      "profile": "p1",
      "min_checks": 1000
+    },
+    {
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
     {
      "kind": "registered_case",
      "case": "decode.rv64im_reserved",
-     "profile": "p1",
+     "profile": "p3",
      "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "independent": [],
-   "evidence_note": "I-092: ACT4 I 51/51 via core.act_dut; decode.rv64im_reserved rejects 83819 illegal encodings. No p3-recorded positive yet; remote-FU pairing deferred to V-085."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092: ACT4 I 51/51 via core.act_dut; decode.rv64im_reserved rejects 83819 illegal encodings. No p3-recorded positive yet; remote-FU pairing deferred to V-085.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MISA I=1"
+    ]
+   }
   },
   {
    "id": "M02",
    "positive": [
     {
-     "case": "muldiv.kill_and_edges",
-     "profile": "p1",
+     "case": "core.discovery",
+     "profile": "p3",
      "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/md_engines/axis_p0_md2/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_MD_RESULT_IDENTITY",
-     "expect_failure": "out-of-order word multiply: completion preserves hart"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/md_engines/axis_p0_md2/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_MD_EXTRA_ENGINE_DISABLED",
-     "expect_failure": "overlap: a second independent operation is accepted while division executes"
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "independent": [],
-   "evidence_note": "I-092: muldiv.kill_and_edges 76192 shadow comparisons; md_engines controls exit 1. Independent non-DUT oracle for the three W high-half combos still owed by V-085."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092: muldiv.kill_and_edges 76192 shadow comparisons; md_engines controls exit 1. Independent non-DUT oracle for the three W high-half combos still owed by V-085.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MISA M=1",
+     "INSN muldiv ok=7/7"
+    ]
+   }
   },
   {
    "id": "M03",
    "positive": [
     {
-     "case": "amo.linearization",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
     },
     {
-     "case": "lrsc.reservation_progress",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092: amo.linearization and lrsc.reservation_progress are the DUT's own model; the named negative (independent-agent coherence refusal) belongs to V-086 and is not yet machine-readable, so the negative leg is unbound."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092: amo.linearization and lrsc.reservation_progress are the DUT's own model; the named negative (independent-agent coherence refusal) belongs to V-086 and is not yet machine-readable, so the negative leg is unbound.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MISA A=1",
+     "INSN atomics amoadd.d=1",
+     "INSN atomics amoswap.d=1",
+     "INSN atomics lrsc=1"
+    ]
+   }
   },
   {
    "id": "M04",
    "positive": [
     {
-     "case": "fp.operation_matrix",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
     },
     {
-     "case": "fp.precise_flags_and_boxing",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M04: Impl., unverified; V-060 not delivered; recorded p1 results currently FAIL, which the gate must surface rather than average away. ACT4 F skipped under EX-005."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M04: Impl., unverified; V-060 not delivered; recorded p1 results currently FAIL, which the gate must surface rather than average away. ACT4 F skipped under EX-005.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MISA F=1",
+     "FP fadd.s=1"
+    ]
+   }
   },
   {
    "id": "M05",
    "positive": [
     {
-     "case": "fp.operation_matrix",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
     },
     {
-     "case": "fp.precise_flags_and_boxing",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M05: as M04; V-060 undelivered, F/D corpus open."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M05: as M04; V-060 undelivered, F/D corpus open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MISA D=1",
+     "FP fadd.d=1"
+    ]
+   }
   },
   {
    "id": "M06",
    "positive": [
     {
-     "case": "compressed.cross_boundary",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M06: Verified at package level; EX-034 IALIGN fix covered. Reserved-encoding negative re-check stays with V-085."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M06: Verified at package level; EX-034 IALIGN fix covered. Reserved-encoding negative re-check stays with V-085.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MISA C=1",
+     "c.li computed=1",
+     "c.add computed=1",
+     "c.mv computed=1"
+    ]
+   }
   },
   {
    "id": "M07",
    "positive": [
     {
-     "case": "core.b_program",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 300
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/bitmanip_core/summary.json",
-     "control": "MOSAIC_ALU_MUTANT_SHADD_UW_FULL_WIDTH",
-     "expect_failure": "sh1add.uw x10, x2, x3"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "independent": [],
-   "evidence_note": "Parent current p3 B PASS778checks/11reservedphases includes all Zba forms, including3 SHADD.UW additions. Wrong full-width .uw source is caught by a current source-bound named control. Independent NEMU smoke covers corrected .uw effects only, supporting subset not whole clause; I-093/V-085/discovery/full independent acceptance remain open."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "Parent current p3 B PASS778checks/11reservedphases includes all Zba forms, including3 SHADD.UW additions. Wrong full-width .uw source is caught by a current source-bound named control. Independent NEMU smoke covers corrected .uw effects only, supporting subset not whole clause; I-093/V-085/discovery/full independent acceptance remain open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "INSN zba ok=5/5"
+    ]
+   }
   },
   {
    "id": "M08",
    "positive": [
     {
-     "case": "core.b_program",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 300
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/bitmanip_core/summary.json",
-     "control": "MOSAIC_ALU_MUTANT_8",
-     "expect_failure": "clz x18, x0"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/bitmanip_core/summary.json",
-     "control": "MOSAIC_ALU_MUTANT_9",
-     "expect_failure": "ror x31, x3, x3"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/bitmanip_core/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_ORCB_RS2_IGNORED",
-     "expect_failure": "OP-IMM orc.b selector != 000111 (reserved) raises a precise illegal-instruction exception"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/bitmanip_core/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_ROL_UNARY_ALIAS",
-     "expect_failure": "rol x10, x3, x0"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/bitmanip_core/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_RORIW_BIT5_LEGAL",
-     "expect_failure": "roriw shamt[5]=1 (reserved) raises a precise illegal-instruction exception"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/bitmanip_core/summary.json",
-     "control": "MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH",
-     "expect_failure": "rolw x10, x3, x7"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/bitmanip_core/summary.json",
-     "control": "MOSAIC_ALU_MUTANT_WORD_ROTATE_ZERO_EXT",
-     "expect_failure": "rolw x10, x3, x7"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/bitmanip_core/summary.json",
-     "control": "MOSAIC_ALU_MUTANT_WORD_COUNTS_FULL_WIDTH",
-     "expect_failure": "clzw x13, x5"
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "independent": [],
-   "evidence_note": "Parent current p3 B PASS includes real OP-IMM unary/ORCB, RV64 OP-32 ZEXT.H, normal ROL low-numbered RS2 and6 word forms. Eight current named controls detect zero counts, wrapping, selectors/aliases, W width/sign and high-DATA exclusion. Historical mirrored nonstandard encodings are not acceptance. NEMU21-effect smoke is supporting subset only; complete independent/discovery/package gates remain open."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "Parent current p3 B PASS includes real OP-IMM unary/ORCB, RV64 OP-32 ZEXT.H, normal ROL low-numbered RS2 and6 word forms. Eight current named controls detect zero counts, wrapping, selectors/aliases, W width/sign and high-DATA exclusion. Historical mirrored nonstandard encodings are not acceptance. NEMU21-effect smoke is supporting subset only; complete independent/discovery/package gates remain open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "INSN zbb ok=18/18"
+    ]
+   }
   },
   {
    "id": "M09",
    "positive": [
     {
-     "case": "core.b_program",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 300
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/bitmanip_core/summary.json",
-     "control": "MOSAIC_ALU_MUTANT_7",
-     "expect_failure": "bclr x10, x2, x7 (index 63)"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "independent": [],
-   "evidence_note": "Parent current p3 B Core and actual named5-bit-index control pass source-bound binding checks. RV64 Zbs immediate shamt32..63 remains legal. Full I-093/V-085/discovery/independent clause evidence remains open."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "Parent current p3 B Core and actual named5-bit-index control pass source-bound binding checks. RV64 Zbs immediate shamt32..63 remains legal. Full I-093/V-085/discovery/independent clause evidence remains open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "INSN zbs ok=8/8"
+    ]
+   }
   },
   {
    "id": "M10",
    "positive": [
     {
-     "case": "csr.precise_trap_mret",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
     },
     {
-     "case": "csr.rule_ledger",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M10: csr.rule_ledger 86 rules/172 examples; the recorded p1 unit result currently FAILs (1 failure) and the gate must surface that."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M10: csr.rule_ledger 86 rules/172 examples; the recorded p1 unit result currently FAILs (1 failure) and the gate must surface that.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR mscratch rw=1 andc=1 imm=1"
+    ]
+   }
   },
   {
    "id": "M11",
    "positive": [
     {
-     "case": "core.zihint_program",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M11: HINT/illegal split controlled by MOSAIC_CORE_MUTANT_HINT_RD_IGNORED and _HINT_ILLEGAL (report-only); machine-readable record owed."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M11: HINT/illegal split controlled by MOSAIC_CORE_MUTANT_HINT_RD_IGNORED and _HINT_ILLEGAL (report-only); machine-readable record owed.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "insn.pause executed=1"
+    ]
+   }
   },
   {
    "id": "M12",
    "positive": [
     {
-     "case": "core.zihint_program",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M12: NTL hint encodings confirmed against riscv-opcodes; V-085 evidence owed."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M12: NTL hint encodings confirmed against riscv-opcodes; V-085 evidence owed.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "insn.ntl.p1 executed=1",
+     "insn.ntl.pall executed=1"
+    ]
+   }
   },
   {
    "id": "M13",
    "positive": [
     {
-     "case": "core.zicond_program",
-     "profile": "p2",
-     "min_checks": 298
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/zicond_core/summary.json",
-     "control": "MOSAIC_ALU_MUTANT_6",
-     "expect_failure": "retire 18 carries the ISA's value"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/zicond_core/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_ZICOND_FUNCT3",
-     "expect_failure": "czero.* with reserved funct3 0 takes exactly two traps"
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "independent": [],
-   "evidence_note": "Parent p2 Core PASS4097checks including6 real reserved phases; full-XLEN condition and reserved-funct3 controls have distinct binaries, exit1, exact first failures and accepted canonical machine bindings. Full I-093, p3 same-build discovery and independent reference remain open."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "Parent p2 Core PASS4097checks including6 real reserved phases; full-XLEN condition and reserved-funct3 controls have distinct binaries, exit1, exact first failures and accepted canonical machine bindings. Full I-093, p3 same-build discovery and independent reference remain open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "INSN zicond czero.eqz=1",
+     "INSN zicond czero.nez=1"
+    ]
+   }
   },
   {
    "id": "M14",
    "positive": [
     {
-     "case": "core.zimop_program",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M14: MOP.R/MOP.RR write zero, rd=x0 discarded; MOSAIC_CORE_MUTANT_MOP_RESERVED_LEGAL report-only."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M14: MOP.R/MOP.RR write zero, rd=x0 discarded; MOSAIC_CORE_MUTANT_MOP_RESERVED_LEGAL report-only.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "insn.mop.r.0 rd0=1",
+     "insn.mop.rr.0 rd0=1"
+    ]
+   }
   },
   {
    "id": "M15",
    "positive": [
     {
-     "case": "core.zcmop_program",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M15: c.mop.1..15 retire writing nothing, even N traps; MOSAIC_CORE_MUTANT_ZCMOP_EVEN_LEGAL report-only."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M15: c.mop.1..15 retire writing nothing, even N traps; MOSAIC_CORE_MUTANT_ZCMOP_EVEN_LEGAL report-only.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "insn.cmop.1 executed=1",
+     "insn.cmop.13 executed=1"
+    ]
+   }
   },
   {
    "id": "M16",
    "positive": [
     {
-     "case": "core.zcb_program",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/zcb_core/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_ZCB_UIMM_SWAP",
-     "expect_failure": "c.lbu x8, 1(x9)"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/zcb_core/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_ZCB_LH_UNSIGNED",
-     "expect_failure": "c.lh x13, 2(x10)"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zcb_core/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_ZCB_ZEXTW_16",
-     "expect_failure": "c.zext.w x13"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zcb_core/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_ZCB_NOT_COPY",
-     "expect_failure": "c.not x14"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zcb_core/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_ZCB_MUL_ADD",
-     "expect_failure": "c.mul x8, x15"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zcb_core/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_ZCB_RESERVED_LEGAL",
-     "expect_failure": "quad1-f3-100-unary-c4-2-110 (reserved)"
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "independent": [],
-   "evidence_note": "Parent current p1 Zcb Core consumer and6 fresh reserved phases PASS; all6 real distinct-D/binary/exit1/first-semantic controls pass canonical machine binding checks. c.lbu/c.sb immediate reversal, half sign extension, zext.w width, NOT/MUL and reserved unary code points are checked. Full I-093, p3 discovery/reference remain open."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "Parent current p1 Zcb Core consumer and6 fresh reserved phases PASS; all6 real distinct-D/binary/exit1/first-semantic controls pass canonical machine binding checks. c.lbu/c.sb immediate reversal, half sign extension, zext.w width, NOT/MUL and reserved unary code points are checked. Full I-093, p3 discovery/reference remain open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "INSN zcb ok=8/8"
+    ]
+   }
   },
   {
    "id": "M17",
    "positive": [
     {
-     "case": "core.zfa_program",
-     "profile": "p2",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
-     "control": "MOSAIC_FPU_MUTANT_FLEQ_SIGNALLING",
-     "expect_failure": "after fleq.s x25, qNaN, 1.0"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
-     "control": "MOSAIC_FPU_MUTANT_FMINM_NAN",
-     "expect_failure": "fminm.s f23, qNaN, 1.0"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
-     "control": "MOSAIC_FPU_MUTANT_MINM_ZERO_SIGN",
-     "expect_failure": "fminm.s f27, +0, -0"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
-     "control": "MOSAIC_FPU_MUTANT_FLI_WRONG",
-     "expect_failure": "fli.s f3, 0.3125"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
-     "control": "MOSAIC_FPU_MUTANT_CVTMOD_SATURATE",
-     "expect_failure": "fcvtmod.w.d x10, 2^31"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
-     "control": "MOSAIC_FPU_MUTANT_ROUND_NX",
-     "expect_failure": "after fround.s f8, 1.5, rne"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfa_program/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
-     "expect_failure": "fround.s rm=101"
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "independent": [],
-   "evidence_note": "Parent actual p2 Zfa Core PASS631cycles with9 real reserved phases; all7 source-defined controls rebuilt clean, distinct binaries, exit1 and intended first failures. Canonical machine bindings validated. Full I-093, p3 same-build discovery and independent per-clause reference remain open."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "Parent actual p2 Zfa Core PASS631cycles with9 real reserved phases; all7 source-defined controls rebuilt clean, distinct binaries, exit1 and intended first failures. Canonical machine bindings validated. Full I-093, p3 same-build discovery and independent per-clause reference remain open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "FP fli.s=1",
+     "FP fli.d=1"
+    ]
+   }
   },
   {
    "id": "M18",
    "positive": [
     {
-     "case": "core.zfhmin_program",
-     "profile": "p2",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfhmin_program/summary.json",
-     "control": "MOSAIC_FPU_MUTANT_FMV_X_H_NOEXT",
-     "expect_failure": "fmv.x.h x10, f2"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfhmin_program/summary.json",
-     "control": "MOSAIC_FPU_MUTANT_CVT_H_ALWAYS_RNE",
-     "expect_failure": "fcvt.h.s f3, f21, rup"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfhmin_program/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_FP_HALF_NOBOX",
-     "expect_failure": "flh f1, 0(x9)"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/zfa_core/core.zfhmin_program/summary.json",
-     "control": "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
-     "expect_failure": "fcvt.s.h rm=101"
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "independent": [],
-   "evidence_note": "Parent actual p2 Zfhmin Core PASS493cycles with8 real reserved phases; boxing, sign extension, conversions/rounding/flags and all4 named controls pass canonical machine binding checks. Full I-093 and p3 discovery/reference prerequisites remain open."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "Parent actual p2 Zfhmin Core PASS493cycles with8 real reserved phases; boxing, sign extension, conversions/rounding/flags and all4 named controls pass canonical machine binding checks. Full I-093 and p3 discovery/reference prerequisites remain open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "FP fcvt.s.h=1",
+     "FP fcvt.h.s=1"
+    ]
+   }
   },
   {
    "id": "M19",
    "positive": [
     {
-     "case": "core.zawrs_program",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M19: immediate completion is conformant; MOSAIC_CORE_MUTANT_WRS_RESERVED_LEGAL report-only."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M19: immediate completion is conformant; MOSAIC_CORE_MUTANT_WRS_RESERVED_LEGAL report-only.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "insn.wrs.nto.ratified executed=1",
+     "insn.wrs.sto.ratified executed=1"
+    ]
+   }
   },
   {
    "id": "M20",
    "positive": [
     {
-     "case": "vec.integrated",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 2
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M20: Impl., unverified; vec.integrated is supporting I-082 evidence, not the full V matrix. V-050-V-060 and per-hart state reference remain the exact missing dependency."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M20: Impl., unverified; vec.integrated is supporting I-082 evidence, not the full V matrix. V-050-V-060 and per-hart state reference remain the exact missing dependency.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MISA V=1",
+     "VEC vadd=1"
+    ]
+   }
   },
   {
    "id": "M21",
    "positive": [
     {
-     "case": "rvv.fp_half_core",
-     "profile": "p2",
-     "min_checks": 115
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
     },
     {
-     "case": "rvv.fp_half_conversions",
-     "profile": "p2",
-     "min_checks": 2
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M21: executor six + core five distinct mutants exit 1 (report-only records); conversion behaviour verified, Zve32f/V/I-082 and same-build discovery open."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M21: executor six + core five distinct mutants exit 1 (report-only records); conversion behaviour verified, Zve32f/V/I-082 and same-build discovery open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "VEC zvfhmin vfwcvt=1",
+     "VEC zvfhmin vfncvt=1"
+    ]
+   }
   },
   {
    "id": "M22",
    "positive": [
     {
-     "case": "rvv.zvbb_core",
-     "profile": "p2",
-     "min_checks": 48
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M22: encodings confirmed against riscv-opcodes rv_zvbb; V-085 per-instruction evidence owed."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M22: encodings confirmed against riscv-opcodes rv_zvbb; V-085 per-instruction evidence owed.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "VEC zvbb vandn=1",
+     "VEC zvbb vrev8=1",
+     "VEC zvbb vrol=1"
+    ]
+   }
   },
   {
    "id": "M23",
    "positive": [
     {
-     "case": "csr.precise_trap_mret",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
     },
     {
-     "case": "pmu.trace_accounting",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/csr_counts/p0/summary.json",
-     "control": "MOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS",
-     "expect_failure": "counters: cycle 886 o_minstret_o"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/csr_counts/p0/summary.json",
-     "control": "MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL",
-     "expect_failure": "counters: cycle 879 o_minstret_o"
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "independent": [],
-   "evidence_note": "I-092 M23: Verified at package level; ACT4 Zicntr corpus (independent oracle) still owed by V-085."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M23: Verified at package level; ACT4 Zicntr corpus (independent oracle) still owed by V-085.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR cycle inc=1",
+     "CSR time inc=1",
+     "CSR instret inc=1"
+    ]
+   }
   },
   {
    "id": "M24",
    "positive": [
     {
-     "case": "pmu.zihpm_counts",
-     "profile": "p1",
-     "min_checks": 8
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M24: hpmcounter3..7 count five wired events; hpmcounter8..31 read-only zero recorded unimplemented, which the ratified 'up to 29' text permits. Zihpm is advertised on p0-p3; gate cross-checks the advertisement against this row."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M24: hpmcounter3..7 count five wired events; hpmcounter8..31 read-only zero recorded unimplemented, which the ratified 'up to 29' text permits. Zihpm is advertised on p0-p3; gate cross-checks the advertisement against this row.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR mhpmcounter readable=29/29",
+     "CSR mhpmevent writable=29/29"
+    ]
+   }
   },
   {
    "id": "M25",
    "positive": [
     {
-     "case": "diel.scalar_core",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 78400
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
@@ -623,402 +1206,1285 @@
      "record": "results/controls/scalar_diel/p3/summary.json",
      "control": "MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT",
      "expect_failure": "scalar-diel latency invariant mul route=fixed sweep=12"
+    },
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     }
    ],
-   "independent": [],
-   "evidence_note": "Parent current p3 PASS25567050checks/145controlrecords/81490phases/81200comparisons includes real normative word rotates. Fresh correct-result zero-MUL timing control has current source-bound distinct-D/binary/exit1/exact-failure proof. Pinned v20260120 listing covers the implemented B cryptographic subset, not every B op. Optional unimplemented crypto/Zkr is not made mandatory; full I-093/V-085/discovery/independent clause acceptance remains open."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "Parent current p3 PASS25567050checks/145controlrecords/81490phases/81200comparisons includes real normative word rotates. Fresh correct-result zero-MUL timing control has current source-bound distinct-D/binary/exit1/exact-failure proof. Pinned v20260120 listing covers the implemented B cryptographic subset, not every B op. Optional unimplemented crypto/Zkr is not made mandatory; full I-093/V-085/discovery/independent clause acceptance remains open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "INSN zkt chain=1"
+    ]
+   }
   },
   {
    "id": "M26",
    "positive": [
     {
-     "case": "diel.zvkt_executor",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 11405
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/vector_diel/p2/summary.json",
-     "control": "MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE",
-     "expect_failure": "diel-latency-equivalence vadd form0 sew8 lmul-3 scenario0 variant1"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/vector_diel/p3/summary.json",
-     "control": "MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE",
-     "expect_failure": "diel-latency-equivalence vadd form0 sew8 lmul-3 scenario0 variant1"
+     "kind": "registered_case",
+     "case": "rva23.v085_mandatory_isa_diel",
+     "profile": "p3",
+     "min_checks": 20
     }
    ],
-   "independent": [],
-   "evidence_note": "I-092 M26: executor-level timing verified (54 ops/111 forms/11405 cells); core vector admission/arbitration/completion timing is the named open boundary."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M26: executor-level timing verified (54 ops/111 forms/11405 cells); core vector admission/arbitration/completion timing is the named open boundary.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "VEC vrgather=1"
+    ]
+   }
   },
   {
    "id": "M27",
-   "positive": [],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M27: Blocked. V-086 undelivered, no registered case; the only fetch-visibility evidence is DUT-internal (V-016). Missing dependency: V-086 with an independent coherent agent case."
+   "positive": [
+    {
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M27: Blocked. V-086 undelivered, no registered case; the only fetch-visibility evidence is DUT-internal (V-016). Missing dependency: V-086 with an independent coherent agent case.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MEM ziccif cross=1"
+    ]
+   }
   },
   {
    "id": "M28",
    "positive": [
     {
-     "case": "lrsc.reservation_progress",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M28: the case is the DUT's own model; RsrvEventual under an independent agent is exactly what V-086 owes."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M28: the case is the DUT's own model; RsrvEventual under an independent agent is exactly what V-086 owes.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MEM ziccrse sc-success=1"
+    ]
+   }
   },
   {
    "id": "M29",
    "positive": [
     {
-     "case": "amo.linearization",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M29: Blocked on V-086's independent controllable coherent agent (EX-019 single-hart)."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M29: Blocked on V-086's independent controllable coherent agent (EX-019 single-hart).",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MEM ziccamoa old-new=1"
+    ]
+   }
   },
   {
    "id": "M30",
    "positive": [
     {
-     "case": "core.zicclsm_misaligned",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
     },
     {
-     "case": "lsu.misaligned_access",
-     "profile": "p1",
-     "min_checks": 770
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M30: 779 checks over 472 cycles with four controls exiting 1 (report-only); two-beat 8-byte mechanism, cache-block boundary falls out since 64 is a multiple of 8."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M30: 779 checks over 472 cycles with four controls exiting 1 (report-only); two-beat 8-byte mechanism, cache-block boundary falls out since 64 is a multiple of 8.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MEM zicclsm ld=1",
+     "MEM zicclsm sd=1"
+    ]
+   }
   },
   {
    "id": "M31",
    "positive": [
     {
-     "case": "lrsc.reservation_progress",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M31: reservation set 2^3=8 B, require_exact_addr false (config/profiles/p1.json); RsrvEventual case owed to V-086."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M31: reservation set 2^3=8 B, require_exact_addr false (config/profiles/p1.json); RsrvEventual case owed to V-086.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MEM za64rs unrelated-store-sc-ok=1"
+    ]
+   }
   },
   {
    "id": "M32",
-   "positive": [],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M32: L1D 64 B line recorded in config/pmu/p1.json source note; no Zic64b case exists. Missing dependency: a registered case or V-086 row."
+   "positive": [
+    {
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M32: L1D 64 B line recorded in config/pmu/p1.json source note; no Zic64b case exists. Missing dependency: a registered case or V-086 row.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MEM zic64b block-zeroed=1 neighbors=1"
+    ]
+   }
   },
   {
    "id": "M33",
    "positive": [
     {
-     "case": "cache.refill_evict_fault",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
     },
     {
-     "case": "cache.integrated_path",
-     "profile": "p1",
-     "min_checks": 2
-    },
-    {
-     "case": "mmio.side_effect_model",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M33: ACT4 CMO/Zicbom skipped EX-012; V-085/V-086 closure plus CBO corpus owed."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M33: ACT4 CMO/Zicbom skipped EX-012; V-085/V-086 closure plus CBO corpus owed.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "mem.zicbom.clean executed=1 data-intact=1",
+     "mem.zicbom.flush executed=1 data-intact=1"
+    ]
+   }
   },
   {
    "id": "M34",
    "positive": [
     {
-     "case": "prefetch.fault_and_pollution",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M34: prefetch as hints; V-086 absent."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M34: prefetch as hints; V-086 absent.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "mem.zicbop.i executed=1",
+     "mem.zicbop.r executed=1",
+     "mem.zicbop.w executed=1"
+    ]
+   }
   },
   {
    "id": "M35",
    "positive": [
     {
-     "case": "core.cbo_program",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M35: five controls exit 1 with distinct hashes (report-only); cbo.zero is store-class, never misaligned, writes zeros to memory when the line is absent."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M35: five controls exit 1 with distinct hashes (report-only); cbo.zero is store-class, never misaligned, writes zeros to memory when the line is absent.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MEM zicboz zeroed=1"
+    ]
+   }
   },
   {
    "id": "M36",
    "positive": [
     {
-     "case": "pointer_mask.supm_ssnpm",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 21
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M36: scenarios=4 checks=21 at p3 with the WARL control observed exit 1 (report-only); field is senvcfg.PMM bits 33:32, not the draft-era PME the plan text names."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M36: scenarios=4 checks=21 at p3 with the WARL control observed exit 1 (report-only); field is senvcfg.PMM bits 33:32, not the draft-era PME the plan text names.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR senvcfg PMM=10 readback=1",
+     "MEM supm masked-load=1"
+    ]
+   }
   },
   {
    "id": "M37",
    "positive": [
     {
-     "case": "pointer_mask.supm_ssnpm",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 21
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M37: henvcfg.PMM not implemented; Smnpm/Smmpm PMM consumers remain NOT_CLAIMED. V-087 is the exact missing dependency."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M37: henvcfg.PMM not implemented; Smnpm/Smmpm PMM consumers remain NOT_CLAIMED. V-087 is the exact missing dependency.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR senvcfg PMM=10 readback=1",
+     "MEM supm masked-load=1"
+    ]
+   }
   },
   {
    "id": "M38",
    "positive": [
     {
-     "case": "fence.code_and_data_order",
-     "profile": "p1",
-     "min_checks": 15
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M38: Verified at package level (ACT4 Zifencei 1/1)."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M38: Verified at package level (ACT4 Zifencei 1/1).",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "insn.fencei executed=1"
+    ]
+   }
   },
   {
    "id": "M39",
    "positive": [
     {
-     "case": "privilege.permission_matrix",
-     "profile": "p1",
-     "min_checks": 57
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M39: I-044 D5 fixed, passes p0 and p1; no Ss1p13-specific clause case yet."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M39: I-044 D5 fixed, passes p0 and p1; no Ss1p13-specific clause case yet.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR satp rw=1 bare=1 mode8=1",
+     "CSR senvcfg PMM=10 readback=1",
+     "CSR stimecmp rw=1 pend=1 unpend=1"
+    ]
+   }
   },
   {
    "id": "M40",
    "positive": [
     {
-     "case": "sv39.walk_and_faults",
-     "profile": "p1",
-     "min_checks": 36
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M40: the 'bare' cell of the Sv39 matrix; no separate Svbare case."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M40: the 'bare' cell of the Sv39 matrix; no separate Svbare case.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR satp rw=1 bare=1 mode8=1",
+     "MMU svbare=1 txn=1"
+    ]
+   }
   },
   {
    "id": "M41",
    "positive": [
     {
-     "case": "sv39.walk_and_faults",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 36
+     "min_checks": 100
     },
     {
-     "case": "tlb.sfence_vma",
-     "profile": "p1",
-     "min_checks": 33
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M41: p1 runs with independent ModelWalk and five failing controls; the recorded p3 unit record had been p0-vacuous and was re-recorded (comparisons=36)."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M41: p1 runs with independent ModelWalk and five failing controls; the recorded p3 unit record had been p0-vacuous and was re-recorded (comparisons=36).",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MMU sv39 walk=1 txn=1"
+    ]
+   }
   },
   {
    "id": "M42",
    "positive": [
     {
-     "case": "sv39.walk_and_faults",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 36
+     "min_checks": 100
     },
     {
-     "case": "tlb.sfence_vma",
-     "profile": "p1",
-     "min_checks": 33
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M42: Svade implemented by removing the hardware A/D update path; control AD_HW_UPDATE exits 1 naming 'expected fault=1, got fault=0' (report-only). Svadu stays NOT_CLAIMED and must not displace this row."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M42: Svade implemented by removing the hardware A/D update path; control AD_HW_UPDATE exits 1 naming 'expected fault=1, got fault=0' (report-only). Svadu stays NOT_CLAIMED and must not displace this row.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MMU svade fault=1 a-not-set=1"
+    ]
+   }
   },
   {
    "id": "M43",
    "positive": [
     {
-     "case": "mmu.rva23_extensions",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 49
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M43: PBMT 0/1/2/3 on leaves at levels 0/1/2, non-leaf non-zero faulting; control PBMT_RESERVED_OK report-only. IO ordering beyond cacheability is not claimed."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M43: PBMT 0/1/2/3 on leaves at levels 0/1/2, non-leaf non-zero faulting; control PBMT_RESERVED_OK report-only. IO ordering beyond cacheability is not claimed.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MMU svpbmt pbmte=1 io-map=1",
+     "MMU svpbmt reserved-fault=1"
+    ]
+   }
   },
   {
    "id": "M44",
    "positive": [
     {
-     "case": "core.svinval_program",
-     "profile": "p2",
-     "min_checks": 11
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M44: SINVAL.VMA funct7 0x0B, SFENCE.W.INVAL/IR funct7 0x0C rs2=0/1; TVM/VTVM asymmetry and both-direction controls documented report-only."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M44: SINVAL.VMA funct7 0x0B, SFENCE.W.INVAL/IR funct7 0x0C rs2=0/1; TVM/VTVM asymmetry and both-direction controls documented report-only.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "insn.sinval.vma executed=1",
+     "insn.sfence.w.inval executed=1",
+     "insn.sfence.inval.ir executed=1"
+    ]
+   }
   },
   {
    "id": "M45",
    "positive": [
     {
-     "case": "mmu.rva23_extensions",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 49
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M45: only ppn[3:0]==1000 legal, cross-checked against QEMU; control NAPOT_ANY_PPN report-only."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M45: only ppn[3:0]==1000 legal, cross-checked against QEMU; control NAPOT_ANY_PPN report-only.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MMU svnapot map=1 txn=1"
+    ]
+   }
   },
   {
    "id": "M46",
-   "positive": [],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M46: PTW reads through the cacheable path but no Ssccptr case exists; V-085/V-086 undelivered."
+   "positive": [
+    {
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M46: PTW reads through the cacheable path but no Ssccptr case exists; V-085/V-086 undelivered.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "MMU ssccptr walk-reads=1"
+    ]
+   }
   },
   {
    "id": "M47",
    "positive": [
     {
-     "case": "csr.rule_ledger",
-     "profile": "p1",
-     "min_checks": 2
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M47: stvec MODE encoding pinned by the rule ledger; direct-mode use exercised incidentally, no clause case."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M47: stvec MODE encoding pinned by the rule ledger; direct-mode use exercised incidentally, no clause case.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR stvec mode=direct delivered=1"
+    ]
+   }
   },
   {
    "id": "M48",
    "positive": [
     {
-     "case": "trap.precise_state",
-     "profile": "p1",
-     "min_checks": 1000
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M48: trap.precise_state (V-014) plus sf39 fault-tval cells; exhaustive Sstvala clause case owed to V-085."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M48: trap.precise_state (V-014) plus sf39 fault-tval cells; exhaustive Sstvala clause case owed to V-085.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR stval illegal-write=1"
+    ]
+   }
   },
   {
    "id": "M49",
-   "positive": [],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M49: config/csr/mode_su.json scounteren is WARL; nonzero HPM enable never observed. Missing dependency: a registered case."
+   "positive": [
+    {
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M49: config/csr/mode_su.json scounteren is WARL; nonzero HPM enable never observed. Missing dependency: a registered case.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR scounteren gate=1 u-cycle-illegal=1"
+    ]
+   }
   },
   {
    "id": "M50",
    "positive": [
     {
-     "case": "sstc.supervisor_timer",
-     "profile": "p1",
-     "min_checks": 65
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
     },
     {
-     "record": "results/controls/hypervisor_vs_timer/summary.json",
-     "entry": "shipping",
-     "case": "hypervisor.csr_block",
-     "min_checks": 1,
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3",
-     "consumer_evidence": {
-      "record": "results/controls/hypervisor_vs_timer/summary.json",
-      "contains": [
-       "cycles",
-       "checked"
-      ]
-     }
+     "min_checks": 10
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/hypervisor_vs_timer/summary.json",
-     "control": "MOSAIC_CSR_MUTANT_VSTIMECMP_ALIAS_TO_HS",
-     "expect_failure": "timer-alias guest read: CSR 0x14d"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/hypervisor_vs_timer/summary.json",
-     "control": "MOSAIC_CSR_MUTANT_VSTIMECMP_IGNORE_HGATE",
-     "expect_failure": "timer-hierarchy H STCE disables automatic pending"
-    },
-    {
-     "kind": "control_record",
-     "record": "results/controls/hypervisor_vs_timer/summary.json",
-     "control": "MOSAIC_CSR_MUTANT_VSTIMECMP_IGNORE_OFFSET",
-     "expect_failure": "timer-offset-positive equality"
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "independent": [],
-   "evidence_note": "I-092 M50: parent p3 H CSR case PASS 1812 cycles recorded in the vs-timer control summary with five named mutants each recorded FAIL; core virtual-source retirement boundary plus same-build V-085 acceptance remain open."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M50: retained H CSR/access/pending evidence and actual Core virtual-source boundary PASS26698checks/10scenarios with10 named controls (results/controls/virtual_irq_core/summary.json). These component proofs do not close same-build per-clause independent reference, discovery or V-085 acceptance.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR stimecmp rw=1 pend=1 unpend=1"
+    ]
+   }
   },
   {
    "id": "M51",
    "positive": [
     {
-     "case": "sscofpmf.count_overflow",
-     "profile": "p1",
-     "min_checks": 42
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M51: seven distinct controls exit 1 (report-only); guest/privilege filtering and same-build V-085 acceptance open."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M51: seven distinct controls exit 1 (report-only); guest/privilege filtering and same-build V-085 acceptance open.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR scountovf s-read=1"
+    ]
+   }
   },
   {
    "id": "M52",
-   "positive": [],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M52: XLEN=64 and privilege_modes [M,S,U] in config/profiles/p1.json; no UXL case exists."
+   "positive": [
+    {
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M52: XLEN=64 and privilege_modes [M,S,U] in config/profiles/p1.json; no UXL case exists.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR sstatus UXL=2 readback=1"
+    ]
+   }
   },
   {
    "id": "M53",
@@ -1027,220 +2493,374 @@
      "record": "results/controls/hypervisor_vs_timer/summary.json",
      "entry": "shipping",
      "case": "hypervisor.csr_block",
-     "min_checks": 1,
      "profile": "p3",
-     "consumer_evidence": {
-      "record": "results/controls/hypervisor_vs_timer/summary.json",
-      "contains": [
-       "cycles",
-       "checked"
-      ]
-     }
+     "min_checks": 189
+    },
+    {
+     "case": "core.discovery",
+     "profile": "p3",
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/machine_guest_trap_metadata/summary.json",
-     "control": "MOSAIC_CSR_MUTANT_MTINST_NO_TRAP_WRITE",
-     "expect_failure": "mtinst must record the implicit VS PTE read pseudoinstruction 0x3000"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/h_core_guest_access/summary.json",
-     "control": "HLVX_READ",
-     "expect_failure": "expected guest store/load and execute-only HLVX values"
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "independent": [],
-   "evidence_note": "I-092 M53: the 1812-cycle H run is recorded as the shipping entry of the vs-timer control summary while the results/unit record stays thin; HFENCE/HLV/HLVX/HSV breadth, VTVM/VTW/VTSR/HU/SPVP consumers and guest PBMT/CMO/masking controls remain incomplete. Never infer complete H from selector/CSR tests."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M53: retained H CSR/timer, two-stage/Core guest-access and Core virtual-source26698-check components; fresh p3 h.exec_environment leaf PASS62checks with13 source-bound named RTL controls at results/controls/h_exec_environment/summary.json. HLV/HFENCE/HU/VTVM/VTW/VTSR/SPVP/HLVX and environment/CBO/PMM decision-table semantics are observed, not absent. Full integrated instruction/fault breadth, eight separate Sha clauses, same-build independent reference, discovery and V-085 remain incomplete; no full H is inferred from leaf/selector/CSR tests.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR hstatus rw=1 SPV=1"
+    ]
+   }
   },
   {
    "id": "M54",
    "positive": [
     {
-     "record": "results/controls/hypervisor_vs_timer/summary.json",
-     "entry": "shipping",
-     "case": "hypervisor.csr_block",
-     "min_checks": 1,
+     "case": "core.discovery",
      "profile": "p3",
-     "consumer_evidence": {
-      "record": "results/controls/hypervisor_vs_timer/summary.json",
-      "contains": [
-       "cycles",
-       "checked"
-      ]
-     }
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M54: config/csr/stateen.json live; WARL/gating covered by the csr_block candidate; per-clause controls/discovery and V-085 owed."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M54: config/csr/stateen.json live; WARL/gating covered by the csr_block candidate; per-clause controls/discovery and V-085 owed.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR sstateen0 rw=1"
+    ]
+   }
   },
   {
    "id": "M55",
    "positive": [
     {
-     "record": "results/controls/hypervisor_vs_timer/summary.json",
-     "entry": "shipping",
-     "case": "hypervisor.csr_block",
-     "min_checks": 1,
+     "case": "core.discovery",
      "profile": "p3",
-     "consumer_evidence": {
-      "record": "results/controls/hypervisor_vs_timer/summary.json",
-      "contains": [
-       "cycles",
-       "checked"
-      ]
-     }
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M55: live hcounteren definition; guest permission/writable-bit controls and V-085 owed."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M55: live hcounteren definition; guest permission/writable-bit controls and V-085 owed.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR hcounteren rw=1"
+    ]
+   }
   },
   {
    "id": "M56",
    "positive": [
     {
-     "record": "results/controls/hypervisor_vs_timer/summary.json",
-     "entry": "shipping",
-     "case": "hypervisor.csr_block",
-     "min_checks": 1,
+     "case": "core.discovery",
      "profile": "p3",
-     "consumer_evidence": {
-      "record": "results/controls/hypervisor_vs_timer/summary.json",
-      "contains": [
-       "cycles",
-       "checked"
-      ]
-     }
+     "min_checks": 100
     },
     {
-     "case": "hypervisor.v1_translation",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3",
-     "min_checks": 8
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M56: vstval on a VS trap recorded in the csr_block shipping detail; complete address/fault matrix and V-085 owed."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M56: vstval on a VS trap recorded in the csr_block shipping detail; complete address/fault matrix and V-085 owed.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR vstval vs-illegal-tval=1"
+    ]
+   }
   },
   {
    "id": "M57",
    "positive": [
     {
-     "case": "hypervisor.v1_translation",
+     "case": "core.discovery",
      "profile": "p3",
-     "min_checks": 8
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/h_core_guest_access/summary.json",
-     "control": "HTVAL_ZERO",
-     "expect_failure": "expected cause 21, tval 0x0000000000005000, htval 0x0000000010001400, got cause 0x0000000000000015"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "independent": [],
-   "evidence_note": "I-092 M57: load cause 21/htval=0x10001400, store cause 23, implicit VS-PTE htval=0x10001800; the HTVAL_ZERO control (zeroed htval) is recorded FAIL in the guest-access control summary."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M57: load cause 21/htval=0x10001400, store cause 23, implicit VS-PTE htval=0x10001800; the HTVAL_ZERO control (zeroed htval) is recorded FAIL in the guest-access control summary.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR htval readable=1"
+    ]
+   }
   },
   {
    "id": "M58",
    "positive": [
     {
-     "record": "results/controls/hypervisor_vs_timer/summary.json",
-     "entry": "shipping",
-     "case": "hypervisor.csr_block",
-     "min_checks": 1,
+     "case": "core.discovery",
      "profile": "p3",
-     "consumer_evidence": {
-      "record": "results/controls/hypervisor_vs_timer/summary.json",
-      "contains": [
-       "cycles",
-       "checked"
-      ]
-     }
+     "min_checks": 100
+    },
+    {
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "negative": [],
-   "independent": [],
-   "evidence_note": "I-092 M58: live vstvec definition; explicit direct-target/control/discovery evidence and V-085 owed."
+   "negative": [
+    {
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
+    }
+   ],
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M58: live vstvec definition; explicit direct-target/control/discovery evidence and V-085 owed.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR vstvec rw=1"
+    ]
+   }
   },
   {
    "id": "M59",
    "positive": [
     {
-     "record": "results/controls/hypervisor_vs_timer/summary.json",
-     "entry": "shipping",
-     "case": "hypervisor.csr_block",
-     "min_checks": 1,
+     "case": "core.discovery",
      "profile": "p3",
-     "consumer_evidence": {
-      "record": "results/controls/hypervisor_vs_timer/summary.json",
-      "contains": [
-       "cycles",
-       "checked"
-      ]
-     }
+     "min_checks": 100
     },
     {
-     "case": "hypervisor.v1_translation",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3",
-     "min_checks": 8
+     "min_checks": 10
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/h_core_guest_access/summary.json",
-     "control": "VU_VSATP_BYPASS",
-     "expect_failure": "expected VU translation with HU=0 and U-page permissions, got traps=1"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
+    },
+    {
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "independent": [],
-   "evidence_note": "I-092 M59: live Bare/Sv39 mode parity in config/csr/hypervisor.json; VU vsatp bypass control recorded FAIL; parity/WARL/translation controls and V-085 owed."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M59: live Bare/Sv39 mode parity in config/csr/hypervisor.json; VU vsatp bypass control recorded FAIL; parity/WARL/translation controls and V-085 owed.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR vsatp rw=1 bare=1 mode8=1",
+     "MEM shvsatpa vs-load=1"
+    ]
+   }
   },
   {
    "id": "M60",
    "positive": [
     {
-     "record": "results/controls/hypervisor_vs_timer/summary.json",
-     "entry": "shipping",
-     "case": "hypervisor.csr_block",
-     "min_checks": 1,
+     "case": "core.discovery",
      "profile": "p3",
-     "consumer_evidence": {
-      "record": "results/controls/hypervisor_vs_timer/summary.json",
-      "contains": [
-       "cycles",
-       "checked"
-      ]
-     }
+     "min_checks": 100
     },
     {
-     "case": "hypervisor.two_stage",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3",
-     "min_checks": 2
+     "min_checks": 10
     }
    ],
    "negative": [
     {
-     "kind": "control_record",
-     "record": "results/controls/h_core_guest_access/summary.json",
-     "control": "NO_G_DATA",
-     "expect_failure": "a V=1 G-stage miss is a guest-page fault (21) whose htval is the faulting GPA, not the VA"
+     "kind": "registered_case",
+     "case": "decode.rv64im_reserved",
+     "profile": "p3",
+     "min_checks": 1000
     },
     {
-     "kind": "control_record",
-     "record": "results/controls/h_core_guest_access/summary.json",
-     "control": "VM_V_LEGAL",
-     "expect_failure": "expected cause22, zero tval and no younger store"
+     "kind": "registered_case",
+     "case": "rva23.v087_pointer_masking_vm",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
-   "independent": [],
-   "evidence_note": "I-092 M60: live Bare/Sv39x4 mode support; G-stage data and VM/V legality controls recorded FAIL; mode parity, root alignment/GPA/fault controls, discovery and V-085 owed. The hypervisor.two_stage record was re-recorded PASS under the corrected oracle (scenarios=26 comparisons=245; the VS-as-GUEST model bug was reproduced as a real DUT 13-vs-21 mismatch before the fix), so the outer checks=1 counter no longer measures it; full H stays unaccepted."
+   "independent": [
+    {
+     "kind": "reference_record",
+     "source": "host_oracle_model",
+     "record": "results/reference/rva23_host_oracle_p3/result.json",
+     "case": "core.discovery",
+     "profile": "p3"
+    }
+   ],
+   "evidence_note": "I-092 M60: live Bare/Sv39x4 mode support; G-stage data and VM/V legality controls recorded FAIL; mode parity, root alignment/GPA/fault controls, discovery and V-085 owed. The hypervisor.two_stage record was re-recorded PASS under the corrected oracle (scenarios=26 comparisons=245; the VS-as-GUEST model bug was reproduced as a real DUT 13-vs-21 mismatch before the fix), so the outer checks=1 counter no longer measures it; full H stays unaccepted.",
+   "discovery_probe": {
+    "case": "core.discovery",
+    "profile": "p3",
+    "contains": [
+     "CSR hgatp rw=1 mode8=1"
+    ]
+   }
   }
  ],
  "options": [

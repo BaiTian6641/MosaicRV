@@ -1055,7 +1055,15 @@ module mosaic_csr #(
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER5: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMCOUNTER5; end
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER6: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMCOUNTER6; end
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER7: begin addr_impl = 1'b1; wr_legal = mosaic_csr_pkg::MOSAIC_CSR_WRITE_LEGAL_MHPMCOUNTER7; end
-        default: ;
+        default: begin
+          // norm:mhpmcounter_mhpmevent_rdonly0: counters 8..31 and their event
+          // selectors are WARL read-only-zero registers in M-mode.
+          if ((csr_addr_i >= 12'h328 && csr_addr_i <= 12'h33f) ||
+              (csr_addr_i >= 12'hb08 && csr_addr_i <= 12'hb1f)) begin
+            addr_impl = 1'b1;
+            wr_legal  = 1'b1;
+          end
+        end
       endcase
     `endif
 
@@ -1373,11 +1381,15 @@ module mosaic_csr #(
   assign fp_csr_access_c = (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_FFLAGS) ||
                            (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_FRM) ||
                            (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_FCSR);
+`ifdef MOSAIC_CSR_HAS_S
   assign fp_context_on_c = (mstatus_q[14:13] != 2'b00)
 `ifdef MOSAIC_CSR_HAS_H
                            && (!v_q || (vsstatus_q[14:13] != 2'b00))
 `endif
                            ;
+`else
+  assign fp_context_on_c = 1'b1;
+`endif
 `ifdef MOSAIC_CSR_MUTANT_FP_OFF_ALLOWED
   assign fp_state_illegal_c = 1'b0;
 `else
@@ -1448,9 +1460,11 @@ module mosaic_csr #(
   function automatic logic [63:0] status_read_view(input logic [62:0] state);
 `ifdef MOSAIC_CSR_MUTANT_SD_ZERO
     status_read_view = {1'b0, state};
-`else
+`elsif MOSAIC_CSR_HAS_S
     status_read_view = {(state[14:13] == 2'b11) || (state[10:9] == 2'b11) ||
                        (state[16:15] == 2'b11), state};
+`else
+    status_read_view = {1'b0, state};
 `endif
   endfunction
   logic [63:0] mstatus_view_c;
@@ -3074,7 +3088,12 @@ module mosaic_csr #(
   // ------------------------------------------------------------------ state
   always_ff @(posedge clk_i) begin
     if (rst_i) begin
-      mstatus_q  <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MSTATUS;
+      `ifdef MOSAIC_CSR_HAS_S
+        mstatus_q  <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MSTATUS
+                    | mosaic_csr_pkg::MOSAIC_CSR_RESET_SSTATUS;
+      `else
+        mstatus_q  <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MSTATUS;
+      `endif
       mie_q      <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MIE;
       mtvec_q    <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MTVEC;
       mscratch_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MSCRATCH;

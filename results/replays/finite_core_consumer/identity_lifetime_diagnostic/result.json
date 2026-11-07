@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "p0.finite_directed",
+  "verdict": "PASS",
+  "detail": "4/4 directed instances reached TOHOST == 1 with the declared events, bytes and bins",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 4,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-12T05:16:04Z",
+  "first_mismatch": ""
+}

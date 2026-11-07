@@ -142,9 +142,9 @@ module mosaic_vec_exec_pool #(
     // that stay on the slot-zero ordered walker are the mask-destination
     // compares (family 3: a mask byte is one RMW shared by eight elements),
     // the three reductions (families 7/8/9 fold a cross-element accumulator),
-    // and vfmv.s.f (family 13 op 3: its tail-managed destination is one
-    // register at EMUL = 1, a range the pool's wave counter -- the configured
-    // VLMAX enumeration -- does not cover at fractional LMUL).
+    // and the scalar move / FP slides (family 13 op 3/7/8): scalar moves
+    // have EMUL=1 tails; slides read neighboring elements and retain the
+    // same ascending ordered walker as the integer permutation families.
     eligible_c = exec_fp_i
       ? (((exec_family_i == 0) || (exec_family_i == 1) ||
           (exec_family_i == 2) || (exec_family_i == 4) ||
@@ -153,7 +153,8 @@ module mosaic_vec_exec_pool #(
           (exec_family_i == 12) || (exec_family_i == 13) ||
           (exec_family_i == 14)) &&
          !((MutNewFpSerial && (exec_family_i >= 10)) ||
-           ((exec_family_i == 13) && (exec_op_i == 4'd3))))
+           ((exec_family_i == 13) &&
+            ((exec_op_i == 4'd3) || (exec_op_i == 4'd7) || (exec_op_i == 4'd8)))))
       : ((exec_family_i == 0) || (exec_family_i == 2) ||
          (exec_family_i == 4) || (exec_family_i == 6) ||
          (exec_family_i == 7) || (exec_family_i == 9));

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "recovery.checkpoint_nested_branches",
+  "verdict": "FAIL",
+  "detail": "max_ckpt_depth=4 rand_steps=80 checks=130 failures=73 cycles=126",
+  "seed": 1,
+  "max_cycles": 500000,
+  "checks": 130,
+  "failures": 73,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T02:15:41Z",
+  "first_mismatch": "",
+  "failed_checks": ["rollback_B0: oldest branch rollback frees B0 and all nested B1..B7", "rollback_B0: free_count restored to B0 snapshot", "rollback_B0: spec_map[x1] matches B0 snapshot", "rollback_B0: spec_map[x2] matches B0 snapshot", "rollback_B0: spec_map[x3] matches B0 snapshot", "rollback_B0: spec_map[x4] matches B0 snapshot", "rollback_B0: spec_map[x5] matches B0 snapshot", "rollback_B0: spec_map[x6] matches B0 snapshot", "rollback_B0: spec_map[x7] matches B0 snapshot", "rollback_B0: spec_map[x8] matches B0 snapshot", "dual_redirect: all checkpoints cleared on older exception", "dual_redirect: all physical tags restored to free list", "rand_nested: ckpt_depth matches live branch stack depth", "rand_nested: free_count matches target branch snapshot", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth matches live branch stack depth", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth matches live branch stack depth", "rand_nested: free_count matches target branch snapshot", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth incremented on branch alloc", "rand_nested: ckpt_depth matches live branch stack depth", "rand_nested: ckpt_depth incremented on branch alloc"]
+}

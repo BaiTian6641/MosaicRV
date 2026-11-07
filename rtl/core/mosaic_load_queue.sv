@@ -43,6 +43,7 @@ module mosaic_load_queue #(
     input logic alloc_dst_x0_i,
     input mosaic_uop_pkg::uop_id_t atomic_id_i,
     input logic atomic_valid_i, flush_valid_i,
+    input logic spec_en_i,
     input logic [SQ_ENTRIES*SQ_ENTRY_W-1:0] sq_entry_pay_i,
     input logic [SQ_CNT_W-1:0] sq_count_i,
     input logic sq_inflight_i,
@@ -66,11 +67,13 @@ module mosaic_load_queue #(
     output logic [XLEN-1:0] result_data_o, result_cause_o, result_tval_o,
     output logic result_fault_o,
     output logic [BYTES-1:0] result_fwd_mask_o,
+    output logic violation_valid_o,
+    output mosaic_uop_pkg::uop_id_t violation_id_o,
     output logic [CNT_W-1:0] o_count, o_inflight_count,
     output logic [ENTRIES-1:0] o_occ,
     output logic [31:0] o_alloc_ctr, o_issue_ctr, o_rsp_ctr, o_done_ctr,
     output logic [31:0] o_blocked_ctr, o_fwd_byte_ctr, o_mem_byte_ctr,
-    output logic [31:0] o_fault_ctr, o_query_mismatch_ctr,
+    output logic [31:0] o_fault_ctr, o_query_mismatch_ctr, o_replay_ctr,
     output logic [XLEN-1:0] o_last_fault_cause, o_last_fault_tval,
     output logic [ENTRIES*ENTRY_W-1:0] o_entry_pay
 );
@@ -91,8 +94,10 @@ module mosaic_load_queue #(
     logic [TAG_W-1:0] dst_tag;
     logic [IGEN_W-1:0] dst_gen;
     logic dst_x0, issued, done, serial;
+    logic replayed, replay_pending, spec_bypassed;
     logic [BYTES-1:0] fwd_mask;
     logic [XLEN-1:0] fwd_data;
+    logic [BYTES*ID_W-1:0] fwd_src_id;
     completion_t response;
   } entry_t;
   typedef struct packed {
@@ -108,9 +113,12 @@ module mosaic_load_queue #(
   logic issue_found_c, rsp_found_c, older_serial_c;
   logic [IDX_W-1:0] issue_idx_c, rsp_idx_c;
   logic [XLEN-1:0] issue_addr_c;
-  logic issue_atomic_c, issue_device_c, blocked_c;
+  logic issue_atomic_c, issue_device_c, blocked_c, older_addr_unknown_c, head_older_addr_unknown_c;
   logic [BYTES-1:0] fwd_mask_c, missing_c;
   logic [XLEN-1:0] fwd_data_c;
+  logic [BYTES*ID_W-1:0] fwd_src_id_c;
+  logic [ENTRIES-1:0] raw_violation_c, violation_c;
+  logic [7:0] replay_inc_c, rollback_fwd_bytes_c, rollback_mem_bytes_c;
   logic q_valid_c, q_blocked_c, q_mismatch_c;
   logic [XLEN-1:0] q_data_c;
   logic issue_accept_c, complete_c, handoff_c;
@@ -119,9 +127,10 @@ module mosaic_load_queue #(
   logic [3:0] fwd_bytes_c, mem_bytes_c;
   logic result_valid_q;
   result_t result_q;
-  // No replay path: unavailable store bytes prevent the initial issue.
-  // A held offer's payload is independent of the store view. The pool must
-  // refuse load acceptance while SQ inflight is asserted, including held offers.
+  // In conservative mode (spec_en_i == 0), unavailable store bytes prevent the
+  // initial issue. In speculative disambiguation mode (spec_en_i == 1), a load
+  // that has not yet replayed may bypass older unknown-address stores and is
+  // replayed once if a late store address resolves to alias it.
   logic offer_q;
 
   function automatic logic older(input logic [ROB_GEN_W-1:0] store_gen, load_gen,
@@ -191,16 +200,21 @@ module mosaic_load_queue #(
   always_comb begin
     fwd_mask_c = '0;
     fwd_data_c = '0;
+    fwd_src_id_c = '0;
     missing_c = '0;
+    older_addr_unknown_c = 1'b0;
+    head_older_addr_unknown_c = 1'b0;
     q_valid_c = 1'b0;
     q_blocked_c = 1'b0;
     q_data_c = '0;
     for (int unsigned j = 0; j < SQ_ENTRIES; j++) begin
+      logic [ID_W-1:0] store_id_raw;
       logic [ROB_GEN_W-1:0] store_gen;
       logic [UOP_INDEX_W-1:0] store_uop;
       logic [XLEN-1:0] addr, data_;
       logic [2:0] size_;
-      logic av, dv, is_older;
+      logic av, dv, is_older, is_older_head;
+      store_id_raw = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ID +: ID_W];
       store_gen = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ID+UOP_INDEX_W +: ROB_GEN_W];
       store_uop = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ID +: UOP_INDEX_W];
       addr = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_BASE +: XLEN] +
@@ -211,12 +225,19 @@ module mosaic_load_queue #(
       dv = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_DATA_VALID];
 `ifdef MOSAIC_LQ_MUTANT_YOUNGER_FORWARDS
       is_older = 1'b1;
+      is_older_head = 1'b1;
 `else
       is_older = older(store_gen, ent_q[issue_idx_c].id.rob_gen,
                        store_uop, ent_q[issue_idx_c].id.uop_index);
+      is_older_head = older(store_gen, ent_q[0].id.rob_gen,
+                            store_uop, ent_q[0].id.uop_index);
 `endif
       if (SQ_CNT_W'(j) < sq_count_i && !mosaic_uop_pkg::is_device_addr(addr)) begin
-        if (!av) q_blocked_c = 1'b1;
+        if (!av) begin
+          q_blocked_c = 1'b1;
+          if (is_older) older_addr_unknown_c = 1'b1;
+          if (is_older_head) head_older_addr_unknown_c = 1'b1;
+        end
         if (av && dv && !size_[2] && addr[XLEN-1:3] == issue_addr_c[XLEN-1:3] &&
             {1'b0,addr[2:0]} <= {1'b0,issue_addr_c[2:0]} &&
             4'({1'b0,issue_addr_c[2:0]}) + 4'(mosaic_uop_pkg::size_bytes(ent_q[issue_idx_c].size)) <=
@@ -232,6 +253,7 @@ module mosaic_load_queue #(
             missing_c[b] = !dv || size_[2];
             fwd_data_c[b*8 +: 8] =
                 8'(data_ >> {3'(issue_addr_c + XLEN'(b) - addr), 3'b000});
+            fwd_src_id_c[b*ID_W +: ID_W] = store_id_raw;
           end
         end
       end
@@ -243,14 +265,95 @@ module mosaic_load_queue #(
 `ifdef MOSAIC_LQ_MUTANT_IGNORE_BLOCK
   assign blocked_c = |missing_c;
 `else
-  assign blocked_c = sq_query_blocked_i || (|missing_c);
+  assign blocked_c = (spec_en_i && !ent_q[issue_idx_c].replayed)
+      ? (|missing_c)
+      : ((spec_en_i ? older_addr_unknown_c : sq_query_blocked_i) || (|missing_c));
 `endif
   assign q_mismatch_c = sq_query_valid_i != q_valid_c || sq_query_blocked_i != q_blocked_c ||
                         (q_valid_c && sq_query_data_i != q_data_c);
+
+  always_comb begin
+    raw_violation_c = '0;
+    violation_c = '0;
+    violation_valid_o = 1'b0;
+    violation_id_o = '0;
+    replay_inc_c = '0;
+    rollback_fwd_bytes_c = '0;
+    rollback_mem_bytes_c = '0;
+    for (int unsigned i = 0; i < ENTRIES; i++) begin
+      logic [XLEN-1:0] laddr;
+      laddr = ent_q[i].base + ent_q[i].imm;
+      for (int unsigned j = 0; j < SQ_ENTRIES; j++) begin
+        logic [ROB_GEN_W-1:0] sgen;
+        logic [UOP_INDEX_W-1:0] suop;
+        logic [XLEN-1:0] saddr;
+        logic [2:0] ssize;
+        logic sav, is_older_store;
+        sgen = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ID+UOP_INDEX_W +: ROB_GEN_W];
+        suop = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ID +: UOP_INDEX_W];
+        saddr = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_BASE +: XLEN] +
+                sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_IMM +: XLEN];
+        ssize = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_SIZE +: 3];
+        sav = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ADDR_VALID];
+        is_older_store = older(sgen, ent_q[i].id.rob_gen, suop, ent_q[i].id.uop_index);
+        for (int unsigned b = 0; b < BYTES; b++) begin
+          logic byte_cov;
+          logic [ROB_GEN_W-1:0] snap_gen;
+          logic [UOP_INDEX_W-1:0] snap_uop;
+          snap_gen = ent_q[i].fwd_src_id[b*ID_W+UOP_INDEX_W +: ROB_GEN_W];
+          snap_uop = ent_q[i].fwd_src_id[b*ID_W +: UOP_INDEX_W];
+`ifdef MOSAIC_LQ_MUTANT_ALWAYS_REPLAY_LATE
+          byte_cov = 1'b1;
+`elsif MOSAIC_LQ_MUTANT_ALIAS_BYTE0_ONLY
+          byte_cov = (b == 0) && covers(saddr, ssize, laddr);
+`else
+          byte_cov = covers(saddr, ssize, laddr + XLEN'(b));
+`endif
+          if (CNT_W'(i) < count_q && ent_q[i].issued && ent_q[i].spec_bypassed &&
+              !ent_q[i].replay_pending && !ent_q[i].serial && !flush_valid_i &&
+              SQ_CNT_W'(j) < sq_count_i && sav && is_older_store &&
+              !mosaic_uop_pkg::is_device_addr(saddr) &&
+              byte_cov && 64'(b) < mosaic_uop_pkg::size_bytes(ent_q[i].size)) begin
+            if (!ent_q[i].fwd_mask[b] || older(snap_gen, sgen, snap_uop, suop)) begin
+              raw_violation_c[i] = 1'b1;
+            end
+          end
+        end
+      end
+`ifdef MOSAIC_LQ_MUTANT_NO_LATE_ALIAS_REPLAY
+      raw_violation_c[i] = 1'b0;
+`endif
+      if (raw_violation_c[i] && !violation_valid_o) begin
+        violation_valid_o = 1'b1;
+        violation_id_o = ent_q[i].id;
+      end
+      if (raw_violation_c[i]) begin
+        violation_c[i] = 1'b1;
+      end else if (violation_valid_o && CNT_W'(i) < count_q && ent_q[i].issued &&
+                   !ent_q[i].replay_pending && !ent_q[i].serial && !flush_valid_i) begin
+`ifndef MOSAIC_LQ_MUTANT_REPLAY_LOAD_ONLY
+        violation_c[i] = 1'b1;
+`endif
+      end
+      if (violation_c[i]) begin
+        replay_inc_c = replay_inc_c + 8'd1;
+        if (ent_q[i].done && !ent_q[i].response.fault) begin
+          for (int unsigned b = 0; b < BYTES; b++) begin
+            if (64'(b) < mosaic_uop_pkg::size_bytes(ent_q[i].size)) begin
+              if (ent_q[i].fwd_mask[b]) rollback_fwd_bytes_c = rollback_fwd_bytes_c + 8'd1;
+              else rollback_mem_bytes_c = rollback_mem_bytes_c + 8'd1;
+            end
+          end
+        end
+      end
+    end
+  end
+
   // Ordinary entries can issue past older issued entries, but not a serial
   // operation. Serial entries are only offered at position zero after drain.
   assign req_valid_o = issue_found_c && !flush_valid_i &&
-      (offer_q || (!sq_inflight_i && (!blocked_c || issue_atomic_c || issue_device_c) &&
+      (!blocked_c || issue_atomic_c || issue_device_c) &&
+      (offer_q || (!sq_inflight_i &&
        (!(issue_atomic_c || issue_device_c) || (issue_idx_c == '0 && o_inflight_count == '0))));
   always_comb begin
     req_o = '0;
@@ -264,7 +367,9 @@ module mosaic_load_queue #(
   assign rsp_ready_o = 1'b1;
   assign issue_accept_c = req_valid_o && req_ready_i;
   assign complete_c = rsp_valid_i && rsp_ready_o && rsp_found_c && !flush_valid_i;
-  assign handoff_c = count_q != '0 && ent_q[0].done &&
+  assign handoff_c = count_q != '0 && ent_q[0].done && !violation_c[0] &&
+                     !ent_q[0].replay_pending &&
+                     !(ent_q[0].spec_bypassed && head_older_addr_unknown_c) &&
                      (!result_valid_q || result_ready_i) && !flush_valid_i;
 
   always_comb begin
@@ -301,15 +406,39 @@ module mosaic_load_queue #(
         ent_d[issue_idx_c].issued = 1'b1;
         ent_d[issue_idx_c].fwd_mask = fwd_mask_c;
         ent_d[issue_idx_c].fwd_data = fwd_data_c;
+        ent_d[issue_idx_c].fwd_src_id = fwd_src_id_c;
+        ent_d[issue_idx_c].spec_bypassed = spec_en_i && older_addr_unknown_c;
         ent_d[issue_idx_c].serial = issue_atomic_c || issue_device_c;
       end
+      for (int unsigned i = 0; i < ENTRIES; i++) begin
+        if (violation_c[i]) begin
+`ifndef MOSAIC_LQ_MUTANT_REPLAY_NO_THROTTLE
+          ent_d[i].replayed = 1'b1;
+`endif
+          if (ent_q[i].done || (complete_c && rsp_idx_c == IDX_W'(i))) begin
+            ent_d[i].issued = 1'b0;
+            ent_d[i].done = 1'b0;
+            ent_d[i].replay_pending = 1'b0;
+            ent_d[i].spec_bypassed = 1'b0;
+          end else begin
+            ent_d[i].replay_pending = 1'b1;
+          end
+        end
+      end
       if (complete_c) begin
-        ent_d[rsp_idx_c].done = 1'b1;
-        ent_d[rsp_idx_c].response.cause = rsp_i.cause;
-        ent_d[rsp_idx_c].response.tval = rsp_i.tval;
-        ent_d[rsp_idx_c].response.fault = rsp_i.fault;
-        ent_d[rsp_idx_c].response.data = rsp_i.fault ? rsp_i.data : extended_c;
-        ent_d[rsp_idx_c].fwd_mask = rsp_i.fault ? '0 : response_mask_c;
+        if (ent_q[rsp_idx_c].replay_pending || violation_c[rsp_idx_c]) begin
+          ent_d[rsp_idx_c].issued = 1'b0;
+          ent_d[rsp_idx_c].done = 1'b0;
+          ent_d[rsp_idx_c].replay_pending = 1'b0;
+          ent_d[rsp_idx_c].spec_bypassed = 1'b0;
+        end else begin
+          ent_d[rsp_idx_c].done = 1'b1;
+          ent_d[rsp_idx_c].response.cause = rsp_i.cause;
+          ent_d[rsp_idx_c].response.tval = rsp_i.tval;
+          ent_d[rsp_idx_c].response.fault = rsp_i.fault;
+          ent_d[rsp_idx_c].response.data = rsp_i.fault ? rsp_i.data : extended_c;
+          ent_d[rsp_idx_c].fwd_mask = rsp_i.fault ? '0 : response_mask_c;
+        end
       end
       if (handoff_c) begin
         for (int unsigned i = 0; i < ENTRIES-1; i++) ent_d[i] = ent_d[i+1];
@@ -338,7 +467,7 @@ module mosaic_load_queue #(
       offer_q <= 1'b0;
       o_alloc_ctr <= '0; o_issue_ctr <= '0; o_rsp_ctr <= '0; o_done_ctr <= '0;
       o_blocked_ctr <= '0; o_fwd_byte_ctr <= '0; o_mem_byte_ctr <= '0;
-      o_fault_ctr <= '0; o_query_mismatch_ctr <= '0;
+      o_fault_ctr <= '0; o_query_mismatch_ctr <= '0; o_replay_ctr <= '0;
       o_last_fault_cause <= '0; o_last_fault_tval <= '0;
     end else begin
       count_q <= count_d;
@@ -348,7 +477,7 @@ module mosaic_load_queue #(
         offer_q <= 1'b0;
       end else begin
         if (req_valid_o && !req_ready_i) offer_q <= 1'b1;
-        if (issue_accept_c) offer_q <= 1'b0;
+        if (issue_accept_c || (blocked_c && !issue_atomic_c && !issue_device_c)) offer_q <= 1'b0;
         if (result_valid_q && result_ready_i) result_valid_q <= 1'b0;
         if (handoff_c) begin
           result_q.id <= ent_q[0].id;
@@ -366,15 +495,23 @@ module mosaic_load_queue #(
         if (alloc_valid_i && alloc_ready_o) o_alloc_ctr <= o_alloc_ctr + 32'd1;
         if (issue_accept_c) o_issue_ctr <= o_issue_ctr + 32'd1;
         if (issue_found_c && blocked_c) o_blocked_ctr <= o_blocked_ctr + 32'd1;
-        if (complete_c) begin
+`ifndef MOSAIC_LQ_MUTANT_NO_REPLAY_CTR
+        if (|violation_c) o_replay_ctr <= o_replay_ctr + 32'(replay_inc_c);
+`endif
+        if (complete_c && !(ent_q[rsp_idx_c].replay_pending || violation_c[rsp_idx_c])) begin
           if (rsp_i.fault) begin
             o_fault_ctr <= o_fault_ctr + 32'd1;
             o_last_fault_cause <= rsp_i.cause;
             o_last_fault_tval <= rsp_i.tval;
+            o_fwd_byte_ctr <= o_fwd_byte_ctr - 32'(rollback_fwd_bytes_c);
+            o_mem_byte_ctr <= o_mem_byte_ctr - 32'(rollback_mem_bytes_c);
           end else begin
-            o_fwd_byte_ctr <= o_fwd_byte_ctr + 32'(fwd_bytes_c);
-            o_mem_byte_ctr <= o_mem_byte_ctr + 32'(mem_bytes_c);
+            o_fwd_byte_ctr <= o_fwd_byte_ctr + 32'(fwd_bytes_c) - 32'(rollback_fwd_bytes_c);
+            o_mem_byte_ctr <= o_mem_byte_ctr + 32'(mem_bytes_c) - 32'(rollback_mem_bytes_c);
           end
+        end else if (|violation_c) begin
+          o_fwd_byte_ctr <= o_fwd_byte_ctr - 32'(rollback_fwd_bytes_c);
+          o_mem_byte_ctr <= o_mem_byte_ctr - 32'(rollback_mem_bytes_c);
         end
       end
       if (rsp_valid_i && rsp_ready_o) o_rsp_ctr <= o_rsp_ctr + 32'd1;

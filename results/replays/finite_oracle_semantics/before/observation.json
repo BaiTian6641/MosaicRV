@@ -1,0 +1,24 @@
+{
+  "failures": [
+    {
+      "case": "ecall redirect",
+      "actual": "0x80000004",
+      "expected": "0x80000200"
+    },
+    {
+      "case": "declared illegal 0xffffffff",
+      "actual": "MachineError instead of cause2 trap"
+    },
+    {
+      "case": "lui x1,0x80000",
+      "actual": "0x80000000",
+      "expected": "0xffffffff80000000"
+    },
+    {
+      "case": "auipc x1,0x80000 at0x80000000",
+      "actual": "0x100000000",
+      "expected": "0x0"
+    }
+  ],
+  "scope": "host ISA semantics; no DUT or golden input altered by probe"
+}

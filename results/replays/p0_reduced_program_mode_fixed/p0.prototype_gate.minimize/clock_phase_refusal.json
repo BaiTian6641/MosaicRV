@@ -1,0 +1,9 @@
+{
+  "scope": "Actual before-fix VCD passed to the current waveform inspector",
+  "observed_exception": "SystemExit",
+  "observed_exit": 1,
+  "observed_diagnostic": "REPLAY FAILED: ROI_CLOCK_PHASE_MISMATCH: odd rising/even falling tick",
+  "waveform_sha256": "372d946be57106fbd461102a9598ee4eaf9d11cb5c0852d79f224c8b0d0b4ca1",
+  "waveform": "results/replays/p0_reduced_program_mode_fixed/p0.prototype_gate.minimize/reduced_error_roi.vcd",
+  "probe_note": "The host probe incorrectly expected the reason in str(SystemExit); the actual inspector printed the named reason and exited1. No before-fix acceptance is claimed."
+}

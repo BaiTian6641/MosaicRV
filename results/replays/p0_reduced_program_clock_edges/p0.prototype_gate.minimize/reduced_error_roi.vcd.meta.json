@@ -1,0 +1,12 @@
+{
+  "file": "results/replays/p0_reduced_program_clock_edges/p0.prototype_gate.minimize/reduced_error_roi.vcd",
+  "format": "vcd",
+  "sha256": "4acd14dd055598e12c774ca8dc91eede05e463c1e52e7f1c918b5d8af73ccf82",
+  "dumps": 162,
+  "first_tick": 1,
+  "last_tick": 162,
+  "ticks_per_cycle": 2,
+  "sampling": "rising and falling clock edges",
+  "tool": "5.052 2026-09-05",
+  "scope": "bounded waveform ROI around the replay's first divergence; not a full-run trace"
+}

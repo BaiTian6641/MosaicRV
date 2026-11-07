@@ -69,6 +69,7 @@ module mosaic_core_tb (
     // to 0 in every driver that predates the fabric, so their behaviour is
     // unchanged.
     input  logic        fab_dyn_i,
+    input  logic [1:0]  fab_sched_mode_i,
 
     // I-042: the integrated L1 caches' runtime enable. Low is the cacheless
     // machine every case before `cache.integrated_path` built; high puts the
@@ -564,6 +565,7 @@ module mosaic_core_tb (
     output logic [31:0]     o_fab_bp_hit_o,
     output logic [31:0]     o_fab_bp_unauth_o,
     output logic [31:0]     o_fab_bp_flush_o,
+    output logic [31:0]     o_fab_reconfig_o,
 
     // ------------------------------------------- readiness state (diagnosis)
     // What rename believes, so a case that stops making progress names the
@@ -763,6 +765,7 @@ module mosaic_core_tb (
       .clk             (clk),
       .rst             (rst),
       .fab_dyn_i       (fab_dyn_i),
+      .fab_sched_mode_i(fab_sched_mode_i),
       .cache_en_i      (cache_en_i),
       .loc_llb_en_i    (loc_llb_en_i),
       .loc_pf_en_i     (loc_pf_en_i),
@@ -1093,7 +1096,8 @@ module mosaic_core_tb (
       .o_fab_bp_captured_ctr(o_fab_bp_captured_o),
       .o_fab_bp_hit_ctr (o_fab_bp_hit_o),
       .o_fab_bp_unauth_ctr(o_fab_bp_unauth_o),
-      .o_fab_bp_flush_ctr(o_fab_bp_flush_o)
+      .o_fab_bp_flush_ctr(o_fab_bp_flush_o),
+      .o_fab_reconfig_ctr(o_fab_reconfig_o)
   );
 
   // ------------------------------------------- standalone redirect arbiter DUT

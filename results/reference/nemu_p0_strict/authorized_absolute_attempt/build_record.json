@@ -1,0 +1,302 @@
+{
+  "abi_command_for_parent": "python3 tools/check_nemu_abi.py --guest mosaic-x86 --nemu-home /home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3 --out results/reference/nemu_p0_strict/authorized_absolute_attempt/abi",
+  "abi_verdict": "not_run_by_builder",
+  "baseline_so_sha256_after": "7418e2eacffdc2729a855e2feaf860fe417d63d6f2c579dda8e141498f26eb42",
+  "baseline_so_sha256_before": "7418e2eacffdc2729a855e2feaf860fe417d63d6f2c579dda8e141498f26eb42",
+  "baseline_untouched": true,
+  "baseline_working_tree_dirty_entries": 0,
+  "build": {
+    "command": "make -C '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3' -j6 SHARE=1 git_commit=true NEMU_HOME='/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3'",
+    "compile_git_control": "git_commit=true (make command-line override; no source patch)",
+    "exit": 0,
+    "jobs": 6
+  },
+  "builder": "tools/build_nemu_reference.py",
+  "config": {
+    "choice": "AC_SOFT=y with AC_NONE/AC_HOST unset",
+    "delta": {
+      "set": {
+        "CONFIG_AC_SOFT": "y"
+      },
+      "unset": {
+        "CONFIG_AC_NONE": "y"
+      }
+    },
+    "hashes": {
+      "Kconfig": "5afdf6a81719b7eb4e21ac5514822d833caf59dc09bd529f663103f3774920bf",
+      "baseline_config": "8e29d43a3d7ce1c77a98621f0cba771c64cee553c245c4554720d480ffe649fe",
+      "final_config": "49ecaf2d514c11e7fd8eb4d5057d73adc7b8c2f12073c7d56042d6af5d9bf32e",
+      "mmu_c": "51b1fe9bffbab1da396308cc72a0160cc4c5043a5cf3e1cadb33c1b027e95973"
+    },
+    "normalization": "tools/kconfig/build/conf --syncconfig Kconfig",
+    "observed_delta": {
+      "disabled": [
+        "CONFIG_AC_NONE"
+      ],
+      "enabled": [
+        "CONFIG_AC_SOFT"
+      ]
+    }
+  },
+  "dependencies": {
+    "resource/LibCheckpoint": {
+      "binding": "resource/LibCheckpoint/configure",
+      "copied_to": "resource/LibCheckpoint"
+    },
+    "resource/gcpt_restore": {
+      "binding": "resource/gcpt_restore/src/restore_rom_addr.h",
+      "copied_to": "resource/gcpt_restore"
+    },
+    "resource/nanopb": {
+      "binding": "resource/nanopb/LICENSE.txt",
+      "copied_to": "resource/nanopb"
+    },
+    "resource/softfloat/repo": {
+      "binding": "resource/softfloat/repo/COPYING.txt",
+      "copied_to": "resource/softfloat/repo"
+    }
+  },
+  "expected_commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+  "guest": "mosaic-x86",
+  "new_artifact": {
+    "differs_from_baseline": true,
+    "exported_difftest_symbols": 30,
+    "path_guest": "/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/build/riscv64-nemu-interpreter-so",
+    "sha256": "acb61a98561f4859e19ce15d38bf72a68a70f78ce9766fdfe4543b29a87b63a9",
+    "size_bytes": 563056
+  },
+  "paths": {
+    "baseline_artifact_guest": "/home/flare.guest/mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so",
+    "baseline_nemu_home_guest": "/home/flare.guest/mosaic-ref/NEMU-f39e",
+    "isolated_src_dir_guest": "/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3",
+    "logs_dir": "logs",
+    "new_artifact_guest": "/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/build/riscv64-nemu-interpreter-so",
+    "out_dir": "results/reference/nemu_p0_strict/authorized_absolute_attempt"
+  },
+  "ref_source": "nemu_p0_strict_v004",
+  "source_commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+  "steps": [
+    {
+      "command": "pwd",
+      "exit": 0,
+      "log": "logs/01_guest_workdir.log",
+      "step": "01_guest_workdir"
+    },
+    {
+      "command": "test ! -e '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3' && echo absent",
+      "exit": 0,
+      "log": "logs/02_preflight_src_dir.log",
+      "step": "02_preflight_src_dir"
+    },
+    {
+      "command": "git -C '/home/flare.guest/mosaic-ref/NEMU-f39e' rev-parse HEAD",
+      "exit": 0,
+      "log": "logs/03_baseline_head.log",
+      "step": "03_baseline_head"
+    },
+    {
+      "command": "git -C '/home/flare.guest/mosaic-ref/NEMU-f39e' status --porcelain | wc -l",
+      "exit": 0,
+      "log": "logs/04_baseline_status.log",
+      "step": "04_baseline_status"
+    },
+    {
+      "command": "sha256sum '/home/flare.guest/mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so'",
+      "exit": 0,
+      "log": "logs/05_hash_baseline_before.log",
+      "step": "05_hash_baseline_before"
+    },
+    {
+      "command": "git -C '/home/flare.guest/mosaic-ref/NEMU-f39e' worktree add --quiet --detach '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3' f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+      "exit": 0,
+      "log": "logs/06_create_worktree.log",
+      "step": "06_create_worktree"
+    },
+    {
+      "command": "git -C '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3' rev-parse HEAD",
+      "exit": 0,
+      "log": "logs/07_verify_iso_head.log",
+      "step": "07_verify_iso_head"
+    },
+    {
+      "command": "test -f '/home/flare.guest/mosaic-ref/NEMU-f39e/resource/softfloat/repo/COPYING.txt' && echo present",
+      "exit": 0,
+      "log": "logs/08_dep_probe.log",
+      "step": "08_dep_probe"
+    },
+    {
+      "command": "test -f '/home/flare.guest/mosaic-ref/NEMU-f39e/resource/gcpt_restore/src/restore_rom_addr.h' && echo present",
+      "exit": 0,
+      "log": "logs/09_dep_probe.log",
+      "step": "09_dep_probe"
+    },
+    {
+      "command": "test -f '/home/flare.guest/mosaic-ref/NEMU-f39e/resource/nanopb/LICENSE.txt' && echo present",
+      "exit": 0,
+      "log": "logs/10_dep_probe.log",
+      "step": "10_dep_probe"
+    },
+    {
+      "command": "test -f '/home/flare.guest/mosaic-ref/NEMU-f39e/resource/LibCheckpoint/configure' && echo present",
+      "exit": 0,
+      "log": "logs/11_dep_probe.log",
+      "step": "11_dep_probe"
+    },
+    {
+      "command": "mkdir -p '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource/softfloat' '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource' '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource' '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource'",
+      "exit": 0,
+      "log": "logs/12_dep_mkdirs.log",
+      "step": "12_dep_mkdirs"
+    },
+    {
+      "command": "cp -a '/home/flare.guest/mosaic-ref/NEMU-f39e/resource/softfloat/repo' '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource/softfloat'",
+      "exit": 0,
+      "log": "logs/13_dep_copy.log",
+      "step": "13_dep_copy"
+    },
+    {
+      "command": "cp -a '/home/flare.guest/mosaic-ref/NEMU-f39e/resource/gcpt_restore' '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource'",
+      "exit": 0,
+      "log": "logs/14_dep_copy.log",
+      "step": "14_dep_copy"
+    },
+    {
+      "command": "cp -a '/home/flare.guest/mosaic-ref/NEMU-f39e/resource/nanopb' '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource'",
+      "exit": 0,
+      "log": "logs/15_dep_copy.log",
+      "step": "15_dep_copy"
+    },
+    {
+      "command": "cp -a '/home/flare.guest/mosaic-ref/NEMU-f39e/resource/LibCheckpoint' '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource'",
+      "exit": 0,
+      "log": "logs/16_dep_copy.log",
+      "step": "16_dep_copy"
+    },
+    {
+      "command": "test -f '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource/softfloat/repo/COPYING.txt' && echo bound",
+      "exit": 0,
+      "log": "logs/17_dep_bind_check.log",
+      "step": "17_dep_bind_check"
+    },
+    {
+      "command": "test -f '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource/gcpt_restore/src/restore_rom_addr.h' && echo bound",
+      "exit": 0,
+      "log": "logs/18_dep_bind_check.log",
+      "step": "18_dep_bind_check"
+    },
+    {
+      "command": "test -f '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource/nanopb/LICENSE.txt' && echo bound",
+      "exit": 0,
+      "log": "logs/19_dep_bind_check.log",
+      "step": "19_dep_bind_check"
+    },
+    {
+      "command": "test -f '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/resource/LibCheckpoint/configure' && echo bound",
+      "exit": 0,
+      "log": "logs/20_dep_bind_check.log",
+      "step": "20_dep_bind_check"
+    },
+    {
+      "command": "cat '/home/flare.guest/mosaic-ref/NEMU-f39e'/.config",
+      "exit": 0,
+      "log": "logs/21_read_baseline_config.log",
+      "step": "21_read_baseline_config"
+    },
+    {
+      "command": "cat > '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3'/.config",
+      "exit": 0,
+      "log": "logs/22_write_iso_config.log",
+      "step": "22_write_iso_config"
+    },
+    {
+      "command": "make -s -j6 -C '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3'/tools/kconfig NAME=conf NEMU_HOME='/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3'",
+      "exit": 0,
+      "log": "logs/23_build_kconfig_conf.log",
+      "step": "23_build_kconfig_conf"
+    },
+    {
+      "command": "make -s -j6 -C '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3'/tools/fixdep NEMU_HOME='/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3'",
+      "exit": 0,
+      "log": "logs/24_build_fixdep.log",
+      "step": "24_build_fixdep"
+    },
+    {
+      "command": "cd '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3' && tools/kconfig/build/conf --syncconfig Kconfig",
+      "exit": 0,
+      "log": "logs/25_syncconfig.log",
+      "step": "25_syncconfig"
+    },
+    {
+      "command": "cat '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3'/.config",
+      "exit": 0,
+      "log": "logs/26_read_final_config.log",
+      "step": "26_read_final_config"
+    },
+    {
+      "command": "sha256sum '/home/flare.guest/mosaic-ref/NEMU-f39e/.config'",
+      "exit": 0,
+      "log": "logs/27_hash_baseline_config.log",
+      "step": "27_hash_baseline_config"
+    },
+    {
+      "command": "sha256sum '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/.config'",
+      "exit": 0,
+      "log": "logs/28_hash_final_config.log",
+      "step": "28_hash_final_config"
+    },
+    {
+      "command": "sha256sum '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/Kconfig'",
+      "exit": 0,
+      "log": "logs/29_hash_Kconfig.log",
+      "step": "29_hash_Kconfig"
+    },
+    {
+      "command": "sha256sum '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/src/isa/riscv64/system/mmu.c'",
+      "exit": 0,
+      "log": "logs/30_hash_mmu_c.log",
+      "step": "30_hash_mmu_c"
+    },
+    {
+      "command": "make -C '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3' -j6 SHARE=1 git_commit=true NEMU_HOME='/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3'",
+      "exit": 0,
+      "log": "logs/31_build.log",
+      "step": "31_build"
+    },
+    {
+      "command": "git -C '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3' rev-parse HEAD",
+      "exit": 0,
+      "log": "logs/32_verify_iso_head_after.log",
+      "step": "32_verify_iso_head_after"
+    },
+    {
+      "command": "sha256sum '/home/flare.guest/mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so'",
+      "exit": 0,
+      "log": "logs/33_hash_baseline_after.log",
+      "step": "33_hash_baseline_after"
+    },
+    {
+      "command": "test -f '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/build/riscv64-nemu-interpreter-so' && echo present",
+      "exit": 0,
+      "log": "logs/34_new_artifact_probe.log",
+      "step": "34_new_artifact_probe"
+    },
+    {
+      "command": "sha256sum '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/build/riscv64-nemu-interpreter-so'",
+      "exit": 0,
+      "log": "logs/35_hash_new_artifact.log",
+      "step": "35_hash_new_artifact"
+    },
+    {
+      "command": "stat -c %s '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/build/riscv64-nemu-interpreter-so'",
+      "exit": 0,
+      "log": "logs/36_new_artifact_size.log",
+      "step": "36_new_artifact_size"
+    },
+    {
+      "command": "nm -D --defined-only '/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/build/riscv64-nemu-interpreter-so' | grep -c ' difftest_'",
+      "exit": 0,
+      "log": "logs/37_new_artifact_symbols.log",
+      "step": "37_new_artifact_symbols"
+    }
+  ]
+}

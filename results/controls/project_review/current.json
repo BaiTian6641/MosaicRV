@@ -14,7 +14,32 @@
     "I": 64,
     "V": 16
   },
-  "status_sha256": "7f18d0f27109200ba58db154357f83f478def98fd90cdea8fcd7024bb648f8fe",
+  "status_sha256": "27d2e11d5da42fa3729abc9762e9612e728991166ab2092b9b40994028fba5e9",
+  "registered_cases": 151,
+  "current_component_receipts": {
+    "fp_slides": "results/controls/vector_fp_slide/binding_check.json",
+    "sail_native": "results/reference/sail_vector_fp_slide_current_adapter/run.json",
+    "sail_controls": "results/controls/sail_reference/current_mstatus_mask/summary.json",
+    "snapshot_replay": "results/replays/p0_snapshot_input_controls/p0.prototype_gate/replay.json",
+    "snapshot_input_controls": "results/replays/p0_snapshot_input_controls/p0.prototype_gate/snapshot_input_controls.json",
+    "h_environment": "results/controls/h_exec_environment/summary.json",
+    "default_prototype_contract": "results/replays/p0_default_contract_current/p0.prototype_gate/result.json",
+    "reduced_replay_prior": "results/replays/p0_reduced_program_mode_fixed/p0.prototype_gate.minimize/minimize.json",
+    "reduced_replay_current": "results/replays/p0_reduced_program_clock_edges/p0.prototype_gate.minimize/minimize.json",
+    "reduced_waveform_before": "results/replays/p0_reduced_program_mode_fixed/p0.prototype_gate.minimize/waveform_inspection_before.json",
+    "reduced_replay_scope": "Complete real source-reduction/reset/saved-state/12input-check/signal-inspected VCD component PASS;162ticks/161clock transitions and the actual failing retirement visible at159. No full finite-suite or I080promotion.",
+    "finite_reference_calibration": "NEMU seed0000 native first-trap divergence traced to reference-only RNMI reset state; explicit NMIE diagnostic proves real cause2/tvalb/mtvec delivery but current comparator refuses illegal encodings. Sail trap-bearing lane remains explicitly out of scope. No V037 reference promotion.",
+    "finite_input_denominator": {
+      "directed": 256,
+      "random_seeds": 1000,
+      "targets_per_seed": 2048,
+      "metamorphic_inputs": 64
+    },
+    "finite_actual_core": "Full scalar-random-v1 PASS1000/1000; full scalar-directed-v1 FAIL255/256, V025third-stop at genuine fetch fault; no I080promotion",
+    "finite_random_full": "results/suites/finite_core_identity_retry/scalar-random-v1/p0.finite_random/p0.finite_random/result.json",
+    "finite_directed_stop": "results/replays/finite_directed_stop/third.json",
+    "delivery_promotion": false
+  },
   "documents": [
     {
       "path": "docs/architecture-review.md",

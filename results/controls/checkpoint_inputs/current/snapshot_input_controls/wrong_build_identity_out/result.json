@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "p0.prototype_gate",
+  "verdict": "FAIL",
+  "detail": "contract violated: resume: snapshot source/config/build or injection identity mismatch",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 0,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-11T21:03:56Z",
+  "first_mismatch": "resume: snapshot source/config/build or injection identity mismatch: expected the p0 prototype gate, got contract violated"
+}

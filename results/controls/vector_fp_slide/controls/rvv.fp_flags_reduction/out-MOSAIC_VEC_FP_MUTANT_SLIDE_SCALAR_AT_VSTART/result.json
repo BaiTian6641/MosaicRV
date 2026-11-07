@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "rvv.fp_flags_reduction",
+  "verdict": "FAIL",
+  "detail": "checks=21141 cycles=112028",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 21141,
+  "failures": 9,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-11T17:58:58Z",
+  "first_mismatch": "",
+  "failed_checks": ["fp-slide misc op7.vf sew32 l18446744073709551615 rm0 vs1 vl2 e1: got 0x000000007faabcde expected 0x000000007fa12345", "fp-slide misc op7.vf sew32 l0 rm0 vs1 vl4 e1: got 0x000000007faabcde expected 0x000000007fa12345", "fp-slide misc op7.vf sew32 l1 rm0 vs1 vl8 e1: got 0x000000007faabcde expected 0x000000007fa12345", "fp-slide misc op7.vf sew32 l2 rm0 vs1 vl16 e1: got 0x000000007faabcde expected 0x000000007fa12345", "fp-slide misc op7.vf sew32 l3 rm0 vs1 vl32 e1: got 0x000000007faabcde expected 0x000000007fa12345", "fp-slide misc op7.vf sew64 l0 rm0 vs1 vl2 e1: got 0x7ff423456789abcd expected 0x7ff4123456789abc", "fp-slide misc op7.vf sew64 l1 rm0 vs1 vl4 e1: got 0x7ff423456789abcd expected 0x7ff4123456789abc", "fp-slide misc op7.vf sew64 l2 rm0 vs1 vl8 e1: got 0x7ff423456789abcd expected 0x7ff4123456789abc", "fp-slide misc op7.vf sew64 l3 rm0 vs1 vl16 e1: got 0x7ff423456789abcd expected 0x7ff4123456789abc"]
+}

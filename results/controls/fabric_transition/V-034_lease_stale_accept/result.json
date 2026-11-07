@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.reconfig_drain_publish",
+  "verdict": "FAIL",
+  "detail": "cells=128 drain_states=16 stimuli=8 checks=2796 failures=216 cycles=24",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2796,
+  "failures": 216,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:02:22Z",
+  "first_mismatch": "",
+  "failed_checks": ["S00_M1: old-generation lease release rejected as stale", "S00_M1: new-owner lease remains live after stale release attempt", "S00_M1: new-owner lease released", "S01_M1: old-generation lease release rejected as stale", "S01_M1: new-owner lease remains live after stale release attempt", "S01_M1: new-owner lease released", "S02_M1: old-generation lease release rejected as stale", "S02_M1: new-owner lease remains live after stale release attempt", "S02_M1: new-owner lease released", "S03_M1: old-generation lease release rejected as stale", "S03_M1: new-owner lease remains live after stale release attempt", "S03_M1: new-owner lease released", "S04_M0: old-generation lease release rejected as stale", "S04_M0: new-owner lease remains live after stale release attempt", "S04_M0: new-owner lease released", "S04_M1: old-generation lease release rejected as stale", "S04_M1: new-owner lease remains live after stale release attempt", "S04_M1: new-owner lease released", "S04_M2: old-generation lease release rejected as stale", "S04_M2: new-owner lease remains live after stale release attempt", "S04_M2: new-owner lease released", "S04_M3: old-generation lease release rejected as stale", "S04_M3: new-owner lease remains live after stale release attempt", "S04_M3: new-owner lease released", "S04_M4: old-generation lease release rejected as stale", "S04_M4: new-owner lease remains live after stale release attempt", "S04_M4: new-owner lease released", "S04_M5: old-generation lease release rejected as stale", "S04_M5: new-owner lease remains live after stale release attempt", "S04_M5: new-owner lease released", "S04_M6: old-generation lease release rejected as stale", "S04_M6: new-owner lease remains live after stale release attempt"]
+}

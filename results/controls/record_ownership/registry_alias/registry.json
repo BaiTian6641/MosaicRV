@@ -2,8 +2,34 @@
  "schema_version": 1,
  "comment": "One entry per CASE= named in a work-package card. tools/run_unit.py builds the listed sources with Verilator and runs them; a case that is listed but does not build or does not fail correctly counts as a failure, not as 'not applicable'.",
  "cases": {
-  "alu.boundaries": {
+  "ablation.i078_aggregation_axes": {
    "task": "I-059a",
+   "top": "mosaic_hart_borrow",
+   "rtl": [
+    "rtl/core/mosaic_hart_borrow.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_borrow.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "ablation.i079_hierarchy_axes": {
+   "task": "I-079",
+   "top": "mosaic_pod_network",
+   "rtl": [
+    "rtl/core/mosaic_pod_network.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_pod_net.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "alu.boundaries": {
+   "task": "I-011",
    "top": "mosaic_alu_tb",
    "rtl": [
     "rtl/core/mosaic_pkg.sv",
@@ -65,6 +91,41 @@
     "sim/common/event_tap.cpp"
    ],
    "max_cycles": 4000000,
+   "seed": 1
+  },
+  "amo.v045_acceptance": {
+   "task": "V-045",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_stage_g2_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_pmp.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_tlb.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_stage_g2_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v045_amo_atomicity.cpp"
+   ],
+   "max_cycles": 500000,
    "seed": 1
   },
   "arbiter.forward_progress": {
@@ -129,6 +190,32 @@
     "sim/common/event_tap.cpp"
    ],
    "max_cycles": 4000000,
+   "seed": 1
+  },
+  "borrow.home_state_preserved": {
+   "task": "I-066",
+   "top": "mosaic_hart_borrow",
+   "rtl": [
+    "rtl/core/mosaic_hart_borrow.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_borrow.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "borrow.v066_fairness_and_flush": {
+   "task": "V-066",
+   "top": "mosaic_hart_borrow",
+   "rtl": [
+    "rtl/core/mosaic_hart_borrow.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_borrow.cpp"
+   ],
+   "max_cycles": 50000,
    "seed": 1
   },
   "bypass.local_raw_chain": {
@@ -272,6 +359,222 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "cache.tagged_ownership": {
+   "task": "I-043",
+   "profiles": [
+    "p1"
+   ],
+   "profile_scope_reason": "Cacheable RAM tagged CPU request ownership prerequisite; not a physical LSU-count or full-core concurrency claim.",
+   "top": "mosaic_cache_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_cache.sv",
+    "rtl/core/mosaic_mshr.sv",
+    "rtl/core/mosaic_cache_line_bridge.sv",
+    "rtl/core/mosaic_llb.sv",
+    "rtl/core/mosaic_prefetch.sv",
+    "rtl/core/mosaic_locality_path.sv",
+    "rtl/core/mosaic_l1_cache_path.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_cache_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_cache.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "calibration.integer_csr_faults": {
+   "task": "V-021",
+   "top": "mosaic_calibration_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_store_queue.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_bringup_core.sv",
+    "rtl/core/mosaic_retire.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_calibration_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v021_integer_csr_faults.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
+  "calibration.pc_trap_irq_faults": {
+   "task": "V-022",
+   "top": "mosaic_calibration_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_store_queue.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_bringup_core.sv",
+    "rtl/core/mosaic_retire.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_calibration_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v022_pc_trap_irq_faults.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
+  "calibration.store_mmio_vec_faults": {
+   "task": "V-023",
+   "top": "mosaic_calibration_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_store_queue.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_bringup_core.sv",
+    "rtl/core/mosaic_retire.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_calibration_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v023_store_mmio_vec_faults.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
+  "calibration.trace_integrity_faults": {
+   "task": "V-024",
+   "top": "mosaic_calibration_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_store_queue.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_bringup_core.sv",
+    "rtl/core/mosaic_retire.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_calibration_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v024_trace_integrity_faults.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
+  "cfi.v088_forward_backward_edge": {
+   "task": "V-088",
+   "top": "mosaic_cfi_unit",
+   "rtl": [
+    "rtl/core/mosaic_cfi_unit.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage10_cfi.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "cfi.zicfilp_zicfiss": {
+   "task": "I-095",
+   "top": "mosaic_cfi_unit",
+   "rtl": [
+    "rtl/core/mosaic_cfi_unit.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage10_cfi.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "cluster.alu_parallel_completion": {
+   "task": "I-023",
+   "top": "mosaic_cluster_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_cluster.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_cluster_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_cluster.cpp"
+   ],
+   "max_cycles": 10000,
+   "seed": 1
+  },
+  "coalesce.cross_hart_ordering": {
+   "task": "I-070",
+   "top": "mosaic_cross_hart_coalesce",
+   "rtl": [
+    "rtl/core/mosaic_cross_hart_coalesce.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_coalesce.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
   "coalesce.element_faults": {
    "task": "I-061",
    "top": "mosaic_vec_tb",
@@ -292,6 +595,97 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "coalesce.v068_safety_acceptance": {
+   "task": "V-068",
+   "top": "mosaic_cross_hart_coalesce",
+   "rtl": [
+    "rtl/core/mosaic_cross_hart_coalesce.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_coalesce.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "coherence.transient_races": {
+   "task": "I-065",
+   "top": "mosaic_coherence_dir",
+   "rtl": [
+    "rtl/core/mosaic_coherence_dir.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_coherence.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "coherence.v065_protocol_acceptance": {
+   "task": "V-065",
+   "top": "mosaic_coherence_dir",
+   "rtl": [
+    "rtl/core/mosaic_coherence_dir.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_coherence.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "cohort.divergence_trap": {
+   "task": "I-069",
+   "top": "mosaic_cohort_fsm",
+   "rtl": [
+    "rtl/core/mosaic_cohort_fsm.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_cohort_fsm.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "cohort.false_match_reject": {
+   "task": "I-067",
+   "top": "mosaic_cohort_detect",
+   "rtl": [
+    "rtl/core/mosaic_cohort_detect.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_cohort.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "cohort.member_results": {
+   "task": "I-068",
+   "top": "mosaic_cohort_alu",
+   "rtl": [
+    "rtl/core/mosaic_cohort_alu.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_cohort_alu.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "cohort.v067_equivalence_acceptance": {
+   "task": "V-067",
+   "top": "mosaic_cohort_fsm",
+   "rtl": [
+    "rtl/core/mosaic_cohort_fsm.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_cohort_fsm.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
   "commit.head_block_and_dual": {
    "task": "I-017",
    "top": "mosaic_retire_tb",
@@ -307,6 +701,32 @@
     "sim/unit/tb_retire.cpp"
    ],
    "max_cycles": 200000,
+   "seed": 1
+  },
+  "comparison.i085_baseline_methodology": {
+   "task": "I-085",
+   "top": "mosaic_core_fusion",
+   "rtl": [
+    "rtl/core/mosaic_core_fusion.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_fusion.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "comparison.v079_external_baselines": {
+   "task": "V-079",
+   "top": "mosaic_core_fusion",
+   "rtl": [
+    "rtl/core/mosaic_core_fusion.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_fusion.cpp"
+   ],
+   "max_cycles": 50000,
    "seed": 1
   },
   "completion.fu_collision": {
@@ -378,6 +798,41 @@
    "max_cycles": 4000000,
    "seed": 1
   },
+  "compressed.v044_acceptance": {
+   "task": "V-044",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_stage_g2_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_pmp.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_tlb.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_stage_g2_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v044_compressed_fetch.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
   "core.act_dut": {
    "task": "V-043",
    "top": "mosaic_core_tb",
@@ -429,6 +884,57 @@
     "p1"
    ]
   },
+  "core.b_program": {
+   "task": "I-093",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_i093_scalar.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
   "core.bringup_vs_reference": {
    "profiles": [
     "p0"
@@ -452,6 +958,105 @@
     "sim/common/elf_loader.cpp",
     "sim/common/event_tap.cpp",
     "sim/common/memory_model.cpp"
+   ],
+   "max_cycles": 4000000,
+   "seed": 1
+  },
+  "core.cbo_program": {
+   "task": "I-093",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_cbo.cpp",
+    "sim/common/memory_model.cpp"
+   ],
+   "max_cycles": 2000000,
+   "seed": 1
+  },
+  "core.configured_topology": {
+   "task": "I-029",
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_fabric.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
    ],
    "max_cycles": 4000000,
    "seed": 1
@@ -503,59 +1108,6 @@
    "max_cycles": 4000000,
    "seed": 1
   },
-  "core.zicclsm_misaligned": {
-   "task": "I-093",
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_csr.sv",
-    "rtl/core/mosaic_interrupt.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_zicclsm.cpp",
-    "sim/common/elf_loader.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
-   ],
-   "profiles": [
-    "p1"
-   ],
-   "pending": true,
-   "max_cycles": 2000000,
-   "seed": 1
-  },
   "core.corpus_sweep": {
    "profiles": [
     "p0"
@@ -605,6 +1157,65 @@
     "sim/common/elf_loader.cpp",
     "sim/common/memory_model.cpp",
     "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 4000000,
+   "seed": 1
+  },
+  "core.discovery": {
+   "task": "I-098",
+   "profiles": [
+    "p3"
+   ],
+   "profile_scope_reason": "Software discovery at the RVA23S64 claim profile; privilege and FP/vector probes require p3.",
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vrf.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_discovery.cpp",
+    "sim/common/memory_model.cpp"
    ],
    "max_cycles": 4000000,
    "seed": 1
@@ -700,6 +1311,60 @@
    ],
    "cpp": [
     "sim/unit/tb_core_mem.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 4000000,
+   "seed": 1
+  },
+  "core.svinval_program": {
+   "task": "I-093",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_svinval.cpp",
     "sim/common/elf_loader.cpp",
     "sim/common/memory_model.cpp",
     "sim/common/event_tap.cpp"
@@ -803,6 +1468,315 @@
     "sim/common/event_tap.cpp"
    ],
    "max_cycles": 4000000,
+   "seed": 1
+  },
+  "core.zawrs_program": {
+   "task": "I-093",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_i093_scalar.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "core.zcb_program": {
+   "task": "I-093",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_zcb.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "core.zcmop_program": {
+   "task": "I-093",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_i093_scalar.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "core.zfa_program": {
+   "task": "I-093",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_fp_zfa.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "core.zfhmin_program": {
+   "task": "I-093",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_fp_zfa.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "core.zicclsm_misaligned": {
+   "task": "I-093",
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_zicclsm.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "profiles": [
+    "p1"
+   ],
+   "max_cycles": 2000000,
    "seed": 1
   },
   "core.zicond_program": {
@@ -953,209 +1927,59 @@
    "max_cycles": 200000,
    "seed": 1
   },
-  "core.zcmop_program": {
-   "task": "I-093",
-   "profiles": [
-    "p1",
-    "p2",
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
+  "core_fusion.switch_and_recover": {
+   "task": "I-075",
+   "top": "mosaic_core_fusion",
    "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
+    "rtl/core/mosaic_core_fusion.sv"
    ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
+   "sv": [],
    "cpp": [
-    "sim/unit/tb_core_i093_scalar.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
+    "sim/unit/tb_stage5_fusion.cpp"
    ],
-   "max_cycles": 200000,
+   "max_cycles": 50000,
    "seed": 1
   },
-  "core.zawrs_program": {
-   "task": "I-093",
-   "profiles": [
-    "p1",
-    "p2",
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
+  "core_fusion.v072_collective_acceptance": {
+   "task": "V-072",
+   "top": "mosaic_core_fusion",
    "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
+    "rtl/core/mosaic_core_fusion.sv"
    ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
+   "sv": [],
    "cpp": [
-    "sim/unit/tb_core_i093_scalar.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
+    "sim/unit/tb_stage5_fusion.cpp"
    ],
-   "max_cycles": 200000,
+   "max_cycles": 50000,
    "seed": 1
   },
-  "core.b_program": {
-   "task": "I-093",
-   "profiles": [
-    "p1",
-    "p2",
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
+  "coverage.functional_closure": {
+   "task": "V-040",
+   "top": "mosaic_formal_coverage_tb",
    "rtl": [
     "rtl/core/mosaic_pkg.sv",
     "rtl/core/mosaic_uop_pkg.sv",
     "rtl/core/mosaic_alu.sv",
     "rtl/core/mosaic_branch_cmp.sv",
     "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_bringup_core.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
     "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
+    "rtl/core/mosaic_result_fifo.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv"
    ],
    "sv": [
-    "sim/tb/mosaic_core_tb.sv"
+    "sim/tb/mosaic_formal_coverage_tb.sv"
    ],
    "cpp": [
-    "sim/unit/tb_core_i093_scalar.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
+    "sim/unit/tb_v040_functional_coverage.cpp"
    ],
-   "max_cycles": 200000,
-   "seed": 1
-  },
-  "core.zcb_program": {
-   "task": "I-093",
-   "pending": true,
-   "profiles": [
-    "p1",
-    "p2",
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_zcb.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
-   ],
-   "max_cycles": 200000,
+   "max_cycles": 500000,
    "seed": 1
   },
   "csr.precise_trap_mret": {
@@ -1245,6 +2069,131 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "diel.scalar_core": {
+   "task": "I-093",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_scalar_diel.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 40000000,
+   "seed": 1
+  },
+  "diel.zvkt_executor": {
+   "task": "I-082",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_vec_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_vec.cpp"
+   ],
+   "max_cycles": 80000000,
+   "seed": 1
+  },
+  "distributed_rob.oldest_fault_stall": {
+   "task": "I-074",
+   "top": "mosaic_distributed_rob",
+   "rtl": [
+    "rtl/core/mosaic_distributed_rob.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_drob.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "distributed_rob.v071_retirement_acceptance": {
+   "task": "V-071",
+   "top": "mosaic_distributed_rob",
+   "rtl": [
+    "rtl/core/mosaic_distributed_rob.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_drob.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "epoch.lease_generation_wraparound": {
+   "task": "V-031",
+   "top": "mosaic_fabric_transition_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_result_fifo.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_fabric_transition_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v031_generation_wraparound.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
   "exit.protocol_termination": {
    "task": "V-012",
    "top": "mosaic_bringup_tb",
@@ -1266,6 +2215,64 @@
     "sim/common/event_tap.cpp"
    ],
    "max_cycles": 4000000,
+   "seed": 1
+  },
+  "fabric.bounded_forward_progress": {
+   "task": "V-033",
+   "top": "mosaic_stage12_invariants_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_result_fifo.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_arbiter.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_stage12_invariants_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v033_forward_progress.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
+  "fabric.credit_conservation_backpressure": {
+   "task": "V-032",
+   "top": "mosaic_stage12_invariants_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_result_fifo.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_arbiter.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_stage12_invariants_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v032_credit_conservation.cpp"
+   ],
+   "max_cycles": 500000,
    "seed": 1
   },
   "fabric.fixed_two_cluster": {
@@ -1357,6 +2364,84 @@
     "sim/common/event_tap.cpp"
    ],
    "max_cycles": 4000000,
+   "seed": 1
+  },
+  "fabric.reconfig_drain_publish": {
+   "task": "V-034",
+   "top": "mosaic_fabric_transition_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_result_fifo.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_fabric_transition_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v034_reconfig_drain.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "fabric.reconfig_exception_cancel_races": {
+   "task": "V-035",
+   "top": "mosaic_fabric_transition_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_result_fifo.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_fabric_transition_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v035_reconfig_races.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "fabric.stale_completion_rollback": {
+   "task": "V-029",
+   "top": "mosaic_fabric_transition_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_result_fifo.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_fabric_transition_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v029_stale_rollback.cpp"
+   ],
+   "max_cycles": 200000,
    "seed": 1
   },
   "fence.code_and_data_order": {
@@ -1497,6 +2582,94 @@
    "max_cycles": 20000,
    "seed": 1
   },
+  "formal.fabric_local_invariants": {
+   "task": "V-042",
+   "top": "mosaic_formal_coverage_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_bringup_core.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_result_fifo.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_formal_coverage_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v042_formal_fabric_invariants.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
+  "formal.rvfi_scalar": {
+   "task": "V-041",
+   "top": "mosaic_formal_coverage_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_bringup_core.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_result_fifo.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_formal_coverage_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v041_formal_rvfi_scalar.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
+  "formal.v078_protocol_invariants": {
+   "task": "V-078",
+   "top": "mosaic_distributed_rob",
+   "rtl": [
+    "rtl/core/mosaic_distributed_rob.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_drob.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "fp.engine_arbitration": {
+   "task": "I-050",
+   "top": "mosaic_fp_unit_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_fp_unit_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_fp_unit.cpp"
+   ],
+   "max_cycles": 10000,
+   "seed": 1
+  },
   "fp.operation_matrix": {
    "task": "I-049",
    "top": "mosaic_fpu_tb",
@@ -1568,6 +2741,78 @@
     "p3"
    ]
   },
+  "fp.v050_numerical_acceptance": {
+   "task": "V-050",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_fpu_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_fpu_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v050_fp_numerical.cpp"
+   ],
+   "max_cycles": 2000000,
+   "seed": 1
+  },
+  "fp.v051_state_acceptance": {
+   "task": "V-051",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v051_fp_state.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 800000,
+   "seed": 1
+  },
   "frontend.width_buffering": {
    "task": "I-014",
    "top": "mosaic_core_tb",
@@ -1619,8 +2864,69 @@
     "p1"
    ]
   },
+  "gate.i083_p3_multihart_acceptance": {
+   "task": "I-083",
+   "top": "mosaic_coherence_dir",
+   "rtl": [
+    "rtl/core/mosaic_coherence_dir.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_coherence.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "gate.i084_hierarchical_acceptance": {
+   "task": "I-084",
+   "top": "mosaic_core_fusion",
+   "rtl": [
+    "rtl/core/mosaic_core_fusion.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_fusion.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "h.exec_environment": {
+   "task": "I-093",
+   "profiles": [
+    "p3"
+   ],
+   "top": "mosaic_h_exec_tb",
+   "rtl": [
+    "rtl/core/mosaic_h_exec.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_h_exec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_h_exec.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
   "harness.bad_image": {
    "task": "I-004",
+   "top": "harness_tb",
+   "rtl": [],
+   "sv": [
+    "sim/tb/harness_tb.sv",
+    "sim/tb/harness_probe.sv"
+   ],
+   "cpp": [
+    "sim/harness/tb_harness.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 2000,
+   "seed": 1
+  },
+  "harness.checkpoint_state": {
+   "task": "V-039",
    "top": "harness_tb",
    "rtl": [],
    "sv": [
@@ -1728,6 +3034,56 @@
    "max_cycles": 2000,
    "seed": 1
   },
+  "hypervisor.core_interrupt_boundary": {
+   "task": "I-093",
+   "profiles": [
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_virtual_irq.cpp",
+    "sim/common/memory_model.cpp"
+   ],
+   "max_cycles": 4000000,
+   "seed": 1
+  },
   "hypervisor.csr_block": {
    "task": "I-093",
    "profiles": [
@@ -1746,6 +3102,78 @@
     "sim/unit/tb_csr_h.cpp"
    ],
    "max_cycles": 200000,
+   "seed": 1
+  },
+  "hypervisor.interrupt_virtualisation": {
+   "task": "I-093",
+   "top": "mosaic_interrupt_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_interrupt.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_interrupt_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_irq_virt.cpp"
+   ],
+   "profiles": [
+    "p3"
+   ],
+   "profile_scope_reason": "VS-level hypervisor interrupt sources exist only on the H target profile.",
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "hypervisor.sret_target": {
+   "task": "I-093",
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_sret_target.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "profiles": [
+    "p3"
+   ],
+   "profile_scope_reason": "The H extension and the VS mode the case returns into exist only on p3.",
+   "max_cycles": 4000000,
    "seed": 1
   },
   "hypervisor.two_stage": {
@@ -1769,6 +3197,58 @@
     "sim/common/memory_model.cpp",
     "sim/common/event_tap.cpp"
    ],
+   "max_cycles": 4000000,
+   "seed": 1
+  },
+  "hypervisor.v1_translation": {
+   "task": "I-093",
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_v1_xlate.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "profiles": [
+    "p3"
+   ],
+   "profile_scope_reason": "Two-stage translation needs the H extension, which only p3 has.",
    "max_cycles": 4000000,
    "seed": 1
   },
@@ -2003,6 +3483,110 @@
     "p1"
    ]
   },
+  "lockstep.comparator_containment": {
+   "task": "I-089",
+   "top": "mosaic_lockstep_checker",
+   "rtl": [
+    "rtl/core/mosaic_lockstep_checker.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage9_lockstep_checker.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "lockstep.ecc_and_watchdogs": {
+   "task": "I-090",
+   "top": "mosaic_lockstep_protect",
+   "rtl": [
+    "rtl/core/mosaic_lockstep_protect.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage9_lockstep_protect.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "lockstep.i091_acceptance_gate": {
+   "task": "I-091",
+   "top": "mosaic_lockstep_checker",
+   "rtl": [
+    "rtl/core/mosaic_lockstep_checker.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage9_lockstep_checker.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "lockstep.shadow_delay_equivalence": {
+   "task": "I-088",
+   "top": "mosaic_lockstep_pair",
+   "rtl": [
+    "rtl/core/mosaic_lockstep_pair.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage9_lockstep_pair.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "lockstep.v081_dcls_equivalence": {
+   "task": "V-081",
+   "top": "mosaic_lockstep_pair",
+   "rtl": [
+    "rtl/core/mosaic_lockstep_pair.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage9_lockstep_pair.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "lockstep.v082_fault_injection_coverage": {
+   "task": "V-082",
+   "top": "mosaic_lockstep_checker",
+   "rtl": [
+    "rtl/core/mosaic_lockstep_checker.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage9_lockstep_checker.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "lockstep.v083_shared_domain_faults": {
+   "task": "V-083",
+   "top": "mosaic_lockstep_protect",
+   "rtl": [
+    "rtl/core/mosaic_lockstep_protect.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage9_lockstep_protect.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "lockstep.v084_common_mode_audit": {
+   "task": "V-084",
+   "top": "mosaic_lockstep_pair",
+   "rtl": [
+    "rtl/core/mosaic_lockstep_pair.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage9_lockstep_pair.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
   "lrsc.reservation_progress": {
    "task": "I-040",
    "top": "mosaic_core_tb",
@@ -2050,6 +3634,41 @@
    "max_cycles": 4000000,
    "seed": 1
   },
+  "lrsc.v046_acceptance": {
+   "task": "V-046",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_stage_g2_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_pmp.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_tlb.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_stage_g2_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v046_lrsc_progress.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
   "lsu.byte_forwarding": {
    "profiles": [
     "p0"
@@ -2073,6 +3692,29 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "lsu.late_alias_replay": {
+   "profiles": [
+    "p0"
+   ],
+   "profile_scope_reason": "the case shares mosaic_load_queue_tb with lsu.byte_forwarding and exercises speculative disambiguation and late-alias replay on the p0 load/store queue geometry.",
+   "task": "I-036",
+   "top": "mosaic_load_queue_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_store_queue.sv",
+    "rtl/core/mosaic_load_queue.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_load_queue_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_late_alias_replay.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
   "lsu.misaligned_access": {
    "task": "I-093",
    "top": "mosaic_lsu_endpoint_tb",
@@ -2090,8 +3732,30 @@
    "profiles": [
     "p1"
    ],
-   "pending": true,
    "max_cycles": 200000,
+   "seed": 1
+  },
+  "lsu.physical_count": {
+   "task": "I-033",
+   "pending": false,
+   "top": "mosaic_lsu_count_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_load_queue.sv",
+    "rtl/core/mosaic_store_queue.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_lsu_count_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_lsu_count.cpp"
+   ],
+   "max_cycles": 10000,
    "seed": 1
   },
   "lsu.size_fault_boundaries": {
@@ -2161,6 +3825,25 @@
     "sim/common/event_codec.cpp"
    ],
    "max_cycles": 4000000,
+   "seed": 1
+  },
+  "memory.qos_fabric": {
+   "task": "V-063",
+   "top": "mosaic_qos_fabric_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_mem_bank.sv",
+    "rtl/core/mosaic_mem_fabric.sv",
+    "rtl/core/mosaic_mem_fabric_top.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_qos_fabric_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_qos_fabric.cpp"
+   ],
+   "max_cycles": 200000,
    "seed": 1
   },
   "memory.qos_no_starvation": {
@@ -2280,6 +3963,47 @@
    "max_cycles": 4000000,
    "seed": 1
   },
+  "mmu.rva23_extensions": {
+   "task": "I-093",
+   "top": "mosaic_mmu_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_tlb.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_mmu_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_mmu_ext.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 4000000,
+   "seed": 1,
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ]
+  },
+  "muldiv.engine_arbitration": {
+   "task": "I-012",
+   "top": "mosaic_md_unit_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_md_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_md_unit_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_md_unit.cpp"
+   ],
+   "max_cycles": 10000,
+   "seed": 1
+  },
   "muldiv.kill_and_edges": {
    "task": "I-012",
    "top": "mosaic_muldiv_tb",
@@ -2294,6 +4018,35 @@
     "sim/unit/tb_muldiv.cpp"
    ],
    "max_cycles": 200000,
+   "seed": 1
+  },
+  "muldiv.long_latency_and_reuse": {
+   "task": "V-026",
+   "top": "mosaic_stage12_invariants_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_result_fifo.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_arbiter.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_stage12_invariants_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v026_muldiv_long_latency.cpp"
+   ],
+   "max_cycles": 500000,
    "seed": 1
   },
   "multihart.context_isolation": {
@@ -2396,6 +4149,180 @@
     "sim/common/event_tap.cpp"
    ],
    "max_cycles": 4000000,
+   "seed": 1
+  },
+  "p0.finite_directed": {
+   "task": "V-025",
+   "profiles": [
+    "p0"
+   ],
+   "profile_scope_reason": "Exact256 independently named p0 directed scenarios; actual Core consumer. Full acceptance requires executed bins, calibration and negatives.",
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_fp.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_finite.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp"
+   ],
+   "max_cycles": 5000000,
+   "seed": 1
+  },
+  "p0.finite_metamorphic": {
+   "task": "V-028",
+   "profiles": [
+    "p0"
+   ],
+   "profile_scope_reason": "Full 64-program metamorphic-v1 corpus across 4 schedules (fixed, local, remote, reconfigured); 256 actual Core runs.",
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_fp.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_finite.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp"
+   ],
+   "max_cycles": 5000000,
+   "seed": 1
+  },
+  "p0.finite_random": {
+   "task": "V-037",
+   "profiles": [
+    "p0"
+   ],
+   "profile_scope_reason": "Full seeds0..999 with2048meaningful targets each; frozen seedmod4 schedules, actual target/dependency/exception/checkpoint observations.",
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_fp.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_finite.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp"
+   ],
+   "max_cycles": 5000000,
    "seed": 1
   },
   "p0.prototype_gate": {
@@ -2503,9 +4430,9 @@
   },
   "perf.equal_resource_compare": {
    "task": "I-077",
-   "pending": true,
    "profiles": [
-    "p1"
+    "p1",
+    "p2"
    ],
    "top": "mosaic_core_tb",
    "rtl": [
@@ -2552,55 +4479,56 @@
    "max_cycles": 4000000,
    "seed": 1
   },
-  "pointer_mask.supm_ssnpm": {
-   "task": "I-094",
-   "profiles": [
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
+  "perf.v075_ipc_attribution": {
+   "task": "V-075",
+   "top": "mosaic_core_fusion",
    "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_csr.sv",
-    "rtl/core/mosaic_interrupt.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
+    "rtl/core/mosaic_core_fusion.sv"
    ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
+   "sv": [],
    "cpp": [
-    "sim/unit/tb_pointer_masking.cpp",
-    "sim/common/elf_loader.cpp",
-    "sim/common/memory_model.cpp"
+    "sim/unit/tb_stage5_fusion.cpp"
    ],
-   "max_cycles": 400000,
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "perf.v076_aggregation_hierarchy": {
+   "task": "V-076",
+   "top": "mosaic_core_fusion",
+   "rtl": [
+    "rtl/core/mosaic_core_fusion.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_fusion.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "personality.phase_transitions": {
+   "task": "I-071",
+   "top": "mosaic_personality_ctrl",
+   "rtl": [
+    "rtl/core/mosaic_personality_ctrl.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_personality.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "personality.v069_stability_acceptance": {
+   "task": "V-069",
+   "top": "mosaic_personality_ctrl",
+   "rtl": [
+    "rtl/core/mosaic_personality_ctrl.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_personality.cpp"
+   ],
+   "max_cycles": 50000,
    "seed": 1
   },
   "pmu.trace_accounting": {
@@ -2701,6 +4629,96 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "pod.network_progress": {
+   "task": "I-072",
+   "top": "mosaic_pod_network",
+   "rtl": [
+    "rtl/core/mosaic_pod_network.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_pod_net.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "pod.remote_task_cancel": {
+   "task": "I-073",
+   "top": "mosaic_pod_transfer",
+   "rtl": [
+    "rtl/core/mosaic_pod_transfer.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_pod_xfer.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "pod.v070_hierarchy_acceptance": {
+   "task": "V-070",
+   "top": "mosaic_pod_transfer",
+   "rtl": [
+    "rtl/core/mosaic_pod_transfer.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_pod_xfer.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "pointer_mask.supm_ssnpm": {
+   "task": "I-094",
+   "profiles": [
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_pointer_masking.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp"
+   ],
+   "max_cycles": 400000,
+   "seed": 1
+  },
   "predictor.btb_aliasing": {
    "task": "I-021",
    "top": "mosaic_predictor_tb",
@@ -2797,6 +4815,99 @@
    "max_cycles": 4000000,
    "seed": 1
   },
+  "privilege.v047_acceptance": {
+   "task": "V-047",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_stage_g2_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_pmp.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_tlb.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_stage_g2_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v047_priv_delegation.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
+  "programs.selfcheck_corpus": {
+   "task": "V-074",
+   "profiles": [
+    "p0"
+   ],
+   "profile_scope_reason": "Full36-instance programs-v1 corpus uses frozen p0 LP64 RV64IM firmware and RAM test protocol; V025/V036 prerequisite acceptance verified.",
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_fp.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_programs.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp"
+   ],
+   "max_cycles": 4000000,
+   "seed": 1
+  },
   "ram.collision_matrix": {
    "task": "I-006",
    "top": "mosaic_ram_tb",
@@ -2842,6 +4953,32 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "recovery.checkpoint_nested_branches": {
+   "task": "V-030",
+   "top": "mosaic_fabric_transition_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_result_fifo.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_fabric_transition_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v030_checkpoint_nested.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
   "recovery.nested_branch_full_queues": {
    "task": "I-018",
    "top": "mosaic_recovery_tb",
@@ -2855,6 +4992,32 @@
     "sim/unit/tb_recovery.cpp"
    ],
    "max_cycles": 200000,
+   "seed": 1
+  },
+  "release.i086_final_gate": {
+   "task": "I-086",
+   "top": "mosaic_core_fusion",
+   "rtl": [
+    "rtl/core/mosaic_core_fusion.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_fusion.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "release.v080_signoff_audit": {
+   "task": "V-080",
+   "top": "mosaic_core_fusion",
+   "rtl": [
+    "rtl/core/mosaic_core_fusion.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_fusion.cpp"
+   ],
+   "max_cycles": 50000,
    "seed": 1
   },
   "remote.kill_with_delayed_response": {
@@ -2903,6 +5066,35 @@
     "sim/unit/tb_rename.cpp"
    ],
    "max_cycles": 200000,
+   "seed": 1
+  },
+  "rename.prf_unique_producer": {
+   "task": "V-027",
+   "top": "mosaic_stage12_invariants_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_recovery.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_result_fifo.sv",
+    "rtl/core/mosaic_remote_link.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_lease_alloc.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_arbiter.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_stage12_invariants_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v027_rename_prf_producer.cpp"
+   ],
+   "max_cycles": 500000,
    "seed": 1
   },
   "rename.same_cycle_chain": {
@@ -3059,6 +5251,45 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "rva23.v085_mandatory_isa_diel": {
+   "task": "V-085",
+   "top": "mosaic_vec_crypto",
+   "rtl": [
+    "rtl/core/mosaic_vec_crypto.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage10_vcrypto.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "rva23.v086_cmo_mop_zicond_pma": {
+   "task": "V-086",
+   "top": "mosaic_rva23_opt_unit",
+   "rtl": [
+    "rtl/core/mosaic_rva23_opt_unit.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage10_rva23_opt.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "rva23.v087_pointer_masking_vm": {
+   "task": "V-087",
+   "top": "mosaic_rva23_opt_unit",
+   "rtl": [
+    "rtl/core/mosaic_rva23_opt_unit.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage10_rva23_opt.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
   "rvv.chaining_hazards": {
    "task": "I-058",
    "top": "mosaic_vec_tb",
@@ -3097,31 +5328,46 @@
    "max_cycles": 200000,
    "seed": 1
   },
-  "rvv.fp_flags_reduction": {
-   "task": "I-055",
-   "top": "mosaic_vec_tb",
+  "rvv.exec_pool": {
+   "task": "I-059",
+   "pending": false,
+   "top": "mosaic_vec_pool_tb",
    "rtl": [
     "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_vec_desc.sv",
-    "rtl/core/mosaic_vec_cfg.sv",
     "rtl/core/mosaic_vrf.sv",
-    "rtl/core/mosaic_vec_alu.sv",
-    "rtl/core/mosaic_vec_lsu.sv",
     "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_vec_fp.sv"
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv"
    ],
    "sv": [
-    "sim/tb/mosaic_vec_tb.sv"
+    "sim/tb/mosaic_vec_pool_tb.sv"
    ],
    "cpp": [
-    "sim/unit/tb_vec.cpp"
+    "sim/unit/tb_vec_pool.cpp"
    ],
-   "max_cycles": 200000,
+   "max_cycles": 100000,
+   "seed": 1
+  },
+  "rvv.fault_width": {
+   "task": "I-057",
+   "pending": false,
+   "top": "mosaic_vec_fault_tb",
+   "rtl": [
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_restart.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_fault_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_vec_fault.cpp"
+   ],
+   "max_cycles": 10000,
    "seed": 1
   },
   "rvv.fp_core": {
    "task": "I-093",
-   "pending": true,
    "top": "mosaic_core_tb",
    "rtl": [
     "rtl/core/mosaic_pkg.sv",
@@ -3171,6 +5417,50 @@
     "sim/common/elf_loader.cpp",
     "sim/common/memory_model.cpp",
     "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 4000000,
+   "seed": 1
+  },
+  "rvv.fp_flags_reduction": {
+   "task": "I-055",
+   "top": "mosaic_vec_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vec_fp.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_vec.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "rvv.fp_half_conversions": {
+   "task": "I-082",
+   "top": "mosaic_vec_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vec_fp.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_vec.cpp"
    ],
    "max_cycles": 4000000,
    "seed": 1
@@ -3228,62 +5518,6 @@
    ],
    "cpp": [
     "sim/unit/tb_core_vec_half.cpp",
-    "sim/common/elf_loader.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
-   ],
-   "max_cycles": 4000000,
-   "seed": 1
-  },
-  "rvv.zvbb_core": {
-   "task": "I-093",
-   "pending": true,
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv",
-    "rtl/core/mosaic_vec_desc.sv",
-    "rtl/core/mosaic_vec_cfg.sv",
-    "rtl/core/mosaic_vrf.sv",
-    "rtl/core/mosaic_vec_alu.sv",
-    "rtl/core/mosaic_vec_lsu.sv",
-    "rtl/core/mosaic_vec_restart.sv",
-    "rtl/core/mosaic_vec_chain.sv",
-    "rtl/core/mosaic_vec_fp.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_vec.cpp",
     "sim/common/elf_loader.cpp",
     "sim/common/memory_model.cpp",
     "sim/common/event_tap.cpp"
@@ -3442,6 +5676,23 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "rvv.packet_width": {
+   "task": "I-058",
+   "pending": false,
+   "top": "mosaic_vec_packet_tb",
+   "rtl": [
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_desc.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_packet_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_vec_packet.cpp"
+   ],
+   "max_cycles": 10000,
+   "seed": 1
+  },
   "rvv.partial_fault_restart": {
    "task": "I-057",
    "top": "mosaic_vec_tb",
@@ -3483,6 +5734,287 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "rvv.v052_wide_transport": {
+   "task": "V-052",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_vec_pool_tb",
+   "rtl": [
+    "rtl/core/mosaic_vec_exec_pool.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_pool_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v052_wide_transport.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "rvv.v053_vset_acceptance": {
+   "task": "V-053",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_vec_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_chain.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v053_vset_acceptance.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
+  "rvv.v054_arith_acceptance": {
+   "task": "V-054",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_vec_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_chain.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v054_arith_acceptance.cpp"
+   ],
+   "max_cycles": 1500000,
+   "seed": 1
+  },
+  "rvv.v055_permute_reduce_acceptance": {
+   "task": "V-055",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_vec_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_chain.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v055_permute_reduce.cpp"
+   ],
+   "max_cycles": 1500000,
+   "seed": 1
+  },
+  "rvv.v056_memory_packet_acceptance": {
+   "task": "V-056",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_vec_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_chain.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v056_memory_packet.cpp"
+   ],
+   "max_cycles": 1500000,
+   "seed": 1
+  },
+  "rvv.v057_fof_acceptance": {
+   "task": "V-057",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_vec_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_chain.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v057_fof_acceptance.cpp"
+   ],
+   "max_cycles": 800000,
+   "seed": 1
+  },
+  "rvv.v058_restart_acceptance": {
+   "task": "V-058",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_vec_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_chain.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v058_restart_acceptance.cpp"
+   ],
+   "max_cycles": 1000000,
+   "seed": 1
+  },
+  "rvv.v059_chaining_acceptance": {
+   "task": "V-059",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_vec_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_chain.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_vec_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v059_chaining_acceptance.cpp"
+   ],
+   "max_cycles": 1000000,
+   "seed": 1
+  },
+  "rvv.v060_lane_metamorphic": {
+   "task": "V-060",
+   "profiles": [
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_fp.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v060_lane_metamorphic.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 800000,
+   "seed": 1
+  },
   "rvv.vset_boundaries": {
    "task": "I-052",
    "top": "mosaic_vec_tb",
@@ -3515,6 +6047,87 @@
     "sim/unit/tb_vec.cpp"
    ],
    "max_cycles": 200000,
+   "seed": 1
+  },
+  "rvv.zvbb_core": {
+   "task": "I-093",
+   "top": "mosaic_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_fp.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_core_vec.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp",
+    "sim/common/event_tap.cpp"
+   ],
+   "max_cycles": 4000000,
+   "seed": 1
+  },
+  "security.rva23_optional_platform": {
+   "task": "I-097",
+   "top": "mosaic_rva23_opt_unit",
+   "rtl": [
+    "rtl/core/mosaic_rva23_opt_unit.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage10_rva23_opt.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "security.v090_optional_acceptance": {
+   "task": "V-090",
+   "top": "mosaic_rva23_opt_unit",
+   "rtl": [
+    "rtl/core/mosaic_rva23_opt_unit.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage10_rva23_opt.cpp"
+   ],
+   "max_cycles": 50000,
    "seed": 1
   },
   "soc.bus_errors_and_ids": {
@@ -3670,6 +6283,41 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "sv39.v048_acceptance": {
+   "task": "V-048",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_stage_g2_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_pmp.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_tlb.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_stage_g2_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v048_sv39_faults.cpp"
+   ],
+   "max_cycles": 500000,
+   "seed": 1
+  },
   "sv39.walk_and_faults": {
    "task": "I-045",
    "top": "mosaic_core_tb",
@@ -3719,6 +6367,19 @@
    "max_cycles": 4000000,
    "seed": 1
   },
+  "system.v073_p3_end_to_end": {
+   "task": "V-073",
+   "top": "mosaic_coherence_dir",
+   "rtl": [
+    "rtl/core/mosaic_coherence_dir.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage5_coherence.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
   "tlb.sfence_vma": {
    "task": "I-046",
    "top": "mosaic_core_tb",
@@ -3766,6 +6427,41 @@
     "sim/common/event_tap.cpp"
    ],
    "max_cycles": 4000000,
+   "seed": 1
+  },
+  "tlb.v049_acceptance": {
+   "task": "V-049",
+   "profiles": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "top": "mosaic_stage_g2_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_pmp.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_tlb.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_stage_g2_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_v049_tlb_shootdown.cpp"
+   ],
+   "max_cycles": 500000,
    "seed": 1
   },
   "trap.precise_state": {
@@ -3819,6 +6515,32 @@
     "sim/common/event_tap.cpp"
    ],
    "max_cycles": 4000000,
+   "seed": 1
+  },
+  "vcrypto.v089_kat_and_diel": {
+   "task": "V-089",
+   "top": "mosaic_vec_crypto",
+   "rtl": [
+    "rtl/core/mosaic_vec_crypto.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage10_vcrypto.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "vcrypto.zvkng_zvksg_zvbc": {
+   "task": "I-096",
+   "top": "mosaic_vec_crypto",
+   "rtl": [
+    "rtl/core/mosaic_vec_crypto.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_stage10_vcrypto.cpp"
+   ],
+   "max_cycles": 50000,
    "seed": 1
   },
   "vec.integrated": {
@@ -4025,646 +6747,6 @@
    "max_cycles": 200000,
    "seed": 1
   },
-  "core.zfhmin_program": {
-   "task": "I-093",
-   "pending": true,
-   "profiles": [
-    "p2",
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_csr.sv",
-    "rtl/core/mosaic_interrupt.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_fp_zfa.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
-   ],
-   "max_cycles": 200000,
-   "seed": 1
-  },
-  "core.zfa_program": {
-   "task": "I-093",
-   "pending": true,
-   "profiles": [
-    "p2",
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_csr.sv",
-    "rtl/core/mosaic_interrupt.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_fp_zfa.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
-   ],
-   "max_cycles": 200000,
-   "seed": 1
-  },
-  "core.cbo_program": {
-   "task": "I-093",
-   "pending": true,
-   "profiles": [
-    "p1",
-    "p2",
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv",
-    "rtl/core/mosaic_csr.sv",
-    "rtl/core/mosaic_interrupt.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_cbo.cpp",
-    "sim/common/memory_model.cpp"
-   ],
-   "max_cycles": 2000000,
-   "seed": 1
-  },
-  "core.svinval_program": {
-   "task": "I-093",
-   "pending": true,
-   "profiles": [
-    "p1",
-    "p2",
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_csr.sv",
-    "rtl/core/mosaic_interrupt.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_svinval.cpp",
-    "sim/common/elf_loader.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
-   ],
-   "max_cycles": 4000000,
-   "seed": 1
-  },
-  "mmu.rva23_extensions": {
-   "task": "I-093",
-   "top": "mosaic_mmu_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_ptw.sv",
-    "rtl/core/mosaic_tlb.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_mmu_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_mmu_ext.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
-   ],
-   "max_cycles": 4000000,
-   "seed": 1,
-   "profiles": [
-    "p1",
-    "p2",
-    "p3"
-   ],
-   "pending": true
-  },
-  "hypervisor.sret_target": {
-   "task": "I-093",
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_csr.sv",
-    "rtl/core/mosaic_interrupt.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_sret_target.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
-   ],
-   "profiles": [
-    "p3"
-   ],
-   "profile_scope_reason": "The H extension and the VS mode the case returns into exist only on p3.",
-   "pending": true,
-   "max_cycles": 4000000,
-   "seed": 1
-  },
-  "hypervisor.v1_translation": {
-   "task": "I-093",
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_csr.sv",
-    "rtl/core/mosaic_interrupt.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_v1_xlate.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
-   ],
-   "profiles": [
-    "p3"
-   ],
-   "profile_scope_reason": "Two-stage translation needs the H extension, which only p3 has.",
-   "pending": true,
-   "max_cycles": 4000000,
-   "seed": 1
-  },
-  "rvv.fp_half_conversions": {
-   "task": "I-082",
-   "top": "mosaic_vec_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_vec_desc.sv",
-    "rtl/core/mosaic_vec_cfg.sv",
-    "rtl/core/mosaic_vrf.sv",
-    "rtl/core/mosaic_vec_alu.sv",
-    "rtl/core/mosaic_vec_lsu.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_vec_fp.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_vec_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_vec.cpp"
-   ],
-   "max_cycles": 4000000,
-   "seed": 1
-  },
-  "hypervisor.interrupt_virtualisation": {
-   "task": "I-093",
-   "top": "mosaic_interrupt_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_interrupt.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_interrupt_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_irq_virt.cpp"
-   ],
-   "profiles": [
-    "p3"
-   ],
-   "profile_scope_reason": "VS-level hypervisor interrupt sources exist only on the H target profile.",
-   "max_cycles": 200000,
-   "seed": 1
-  },
-  "diel.scalar_core": {
-   "task": "I-093",
-   "profiles": [
-    "p2",
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_scalar_diel.cpp",
-    "sim/common/memory_model.cpp",
-    "sim/common/event_tap.cpp"
-   ],
-   "max_cycles": 40000000,
-   "seed": 1
-  },
-  "diel.zvkt_executor": {
-   "task": "I-082",
-   "profiles": [
-    "p2",
-    "p3"
-   ],
-   "top": "mosaic_vec_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_vec_desc.sv",
-    "rtl/core/mosaic_vec_cfg.sv",
-    "rtl/core/mosaic_vrf.sv",
-    "rtl/core/mosaic_vec_alu.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_vec_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_vec.cpp"
-   ],
-   "max_cycles": 80000000,
-   "seed": 1
-  },
-  "fp.engine_arbitration": {
-   "task": "I-050",
-   "top": "mosaic_fp_unit_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_fp_unit_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_fp_unit.cpp"
-   ],
-   "max_cycles": 10000,
-   "seed": 1
-  },
-  "cluster.alu_parallel_completion": {
-   "task": "I-023",
-   "top": "mosaic_cluster_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_cluster.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_cluster_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_cluster.cpp"
-   ],
-   "max_cycles": 10000,
-   "seed": 1
-  },
-  "cache.tagged_ownership": {
-   "task": "I-043",
-   "profiles": [
-    "p1"
-   ],
-   "profile_scope_reason": "Cacheable RAM tagged CPU request ownership prerequisite; not a physical LSU-count or full-core concurrency claim.",
-   "top": "mosaic_cache_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_cache.sv",
-    "rtl/core/mosaic_mshr.sv",
-    "rtl/core/mosaic_cache_line_bridge.sv",
-    "rtl/core/mosaic_llb.sv",
-    "rtl/core/mosaic_prefetch.sv",
-    "rtl/core/mosaic_locality_path.sv",
-    "rtl/core/mosaic_l1_cache_path.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_cache_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_cache.cpp"
-   ],
-   "max_cycles": 200000,
-   "seed": 1
-  },
-  "muldiv.engine_arbitration": {
-   "task": "I-012",
-   "top": "mosaic_md_unit_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_md_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_md_unit_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_md_unit.cpp"
-   ],
-   "max_cycles": 10000,
-   "seed": 1
-  },
-  "lsu.physical_count": {
-   "task": "I-033",
-   "pending": false,
-   "top": "mosaic_lsu_count_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_amo_alu.sv",
-    "rtl/core/mosaic_reservation.sv",
-    "rtl/core/mosaic_lsu_endpoint.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_load_queue.sv",
-    "rtl/core/mosaic_store_queue.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_lsu_count_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_lsu_count.cpp"
-   ],
-   "max_cycles": 10000,
-   "seed": 1
-  },
-  "rvv.exec_pool": {
-   "task": "I-059",
-   "pending": false,
-   "top": "mosaic_vec_pool_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_vrf.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_vec_alu.sv",
-    "rtl/core/mosaic_vec_fp.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_vec_pool_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_vec_pool.cpp"
-   ],
-   "max_cycles": 100000,
-   "seed": 1
-  },
-  "rvv.packet_width": {
-   "task": "I-058",
-   "pending": false,
-   "top": "mosaic_vec_packet_tb",
-   "rtl": [
-    "rtl/core/mosaic_vec_chain.sv",
-    "rtl/core/mosaic_vec_desc.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_vec_packet_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_vec_packet.cpp"
-   ],
-   "max_cycles": 10000,
-   "seed": 1
-  },
-  "rvv.fault_width": {
-   "task": "I-057",
-   "pending": false,
-   "top": "mosaic_vec_fault_tb",
-   "rtl": [
-    "rtl/core/mosaic_vec_desc.sv",
-    "rtl/core/mosaic_vec_restart.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_vec_fault_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_vec_fault.cpp"
-   ],
-   "max_cycles": 10000,
-   "seed": 1
-  },
-  "h.exec_environment": {
-   "task": "I-093",
-   "pending": true,
-   "profiles": [
-    "p3"
-   ],
-   "top": "mosaic_h_exec_tb",
-   "rtl": [
-    "rtl/core/mosaic_h_exec.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_h_exec_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_h_exec.cpp"
-   ],
-   "max_cycles": 200000,
-   "seed": 1
-  },
   "wb.source_arity_3_to_6": {
    "task": "I-026",
    "top": "mosaic_wb_arbiter_width_tb",
@@ -4680,176 +6762,6 @@
     "sim/unit/tb_wb_width.cpp"
    ],
    "max_cycles": 200000,
-   "seed": 1
-  },
-  "hypervisor.core_interrupt_boundary": {
-   "task": "I-093",
-   "pending": true,
-   "profiles": [
-    "p3"
-   ],
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_csr.sv",
-    "rtl/core/mosaic_interrupt.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_virtual_irq.cpp",
-    "sim/common/memory_model.cpp"
-   ],
-   "max_cycles": 4000000,
-   "seed": 1
-  },
-  "core.discovery": {
-   "task": "I-098",
-   "pending": true,
-   "profiles": [
-    "p3"
-   ],
-   "profile_scope_reason": "Software discovery at the RVA23S64 claim profile; privilege and FP/vector probes require p3.",
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_csr.sv",
-    "rtl/core/mosaic_interrupt.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv",
-    "rtl/core/mosaic_vec_alu.sv",
-    "rtl/core/mosaic_vec_cfg.sv",
-    "rtl/core/mosaic_vec_chain.sv",
-    "rtl/core/mosaic_vec_desc.sv",
-    "rtl/core/mosaic_vec_fp.sv",
-    "rtl/core/mosaic_vec_lsu.sv",
-    "rtl/core/mosaic_vec_restart.sv",
-    "rtl/core/mosaic_vrf.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_discovery.cpp",
-    "sim/common/memory_model.cpp"
-   ],
-   "max_cycles": 4000000,
-   "seed": 1
-  },
-  "programs.selfcheck_corpus": {
-   "task": "V-074",
-   "pending": true,
-   "profiles": [
-    "p0"
-   ],
-   "profile_scope_reason": "Full36-instance programs-v1 corpus uses frozen p0 LP64 RV64IM firmware and RAM test protocol; V025/V036 prerequisite acceptance remains open.",
-   "top": "mosaic_core_tb",
-   "rtl": [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_predictor.sv",
-    "rtl/core/mosaic_fetch.sv",
-    "rtl/core/mosaic_decoder.sv",
-    "rtl/core/mosaic_rename.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_macro_desc.sv",
-    "rtl/core/mosaic_dispatch.sv",
-    "rtl/core/mosaic_steering.sv",
-    "rtl/core/mosaic_cluster.sv",
-    "rtl/core/mosaic_cluster_bypass.sv",
-    "rtl/core/mosaic_redirect_arb.sv",
-    "rtl/core/mosaic_muldiv.sv",
-    "rtl/core/mosaic_retire.sv",
-    "rtl/core/mosaic_md_unit.sv",
-    "rtl/core/mosaic_lsu_pool.sv",
-    "rtl/core/mosaic_vec_exec_pool.sv",
-    "rtl/core/mosaic_h_exec.sv",
-    "rtl/core/mosaic_core.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_lane_broker.sv",
-    "rtl/core/mosaic_fpu.sv",
-    "rtl/core/mosaic_fp_unit.sv",
-    "rtl/core/mosaic_vec_desc.sv",
-    "rtl/core/mosaic_vec_cfg.sv",
-    "rtl/core/mosaic_vrf.sv",
-    "rtl/core/mosaic_vec_alu.sv",
-    "rtl/core/mosaic_vec_lsu.sv",
-    "rtl/core/mosaic_vec_restart.sv",
-    "rtl/core/mosaic_vec_chain.sv",
-    "rtl/core/mosaic_vec_fp.sv"
-   ],
-   "sv": [
-    "sim/tb/mosaic_core_tb.sv"
-   ],
-   "cpp": [
-    "sim/unit/tb_core_programs.cpp",
-    "sim/common/elf_loader.cpp",
-    "sim/common/memory_model.cpp"
-   ],
-   "max_cycles": 4000000,
    "seed": 1
   }
  }

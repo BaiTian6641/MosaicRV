@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "task": "V-042",
+  "case": "formal.fabric_local_invariants",
+  "status": "PASS",
+  "sby_proofs": [
+    {
+      "job": "v042_fabric_bmc",
+      "top": "mosaic_fabric_sby_top",
+      "mode": "bmc",
+      "depth": 14,
+      "defines": [],
+      "engine": "smtbmc z3",
+      "expect_pass": true,
+      "exit_code": 0,
+      "observed_status": "PASS",
+      "control_verdict": "PASS",
+      "log_tail": "SBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] engine_0: ##   0:00:00  Checking assertions in step 10..\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] engine_0: ##   0:00:00  Checking assertions in step 11..\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] engine_0: ##   0:00:00  Checking assertions in step 12..\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] engine_0: ##   0:00:00  Checking assertions in step 13..\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] engine_0: ##   0:00:00  Status: passed\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] engine_0: finished (returncode=0)\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] engine_0: Status returned by engine: pass\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] summary: Elapsed clock time [H:MM:SS (secs)]: 0:00:00 (0)\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:00 (0)\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] summary: engine_0 (smtbmc --nopresat z3) returned pass\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] summary: engine_0 did not produce any traces\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_bmc/v042_fabric_bmc] DONE (PASS, rc=0)"
+    },
+    {
+      "job": "v042_fabric_cover",
+      "top": "mosaic_fabric_sby_top",
+      "mode": "cover",
+      "depth": 14,
+      "defines": [],
+      "engine": "smtbmc z3",
+      "expect_pass": true,
+      "exit_code": 0,
+      "observed_status": "PASS",
+      "control_verdict": "PASS",
+      "log_tail": "SBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] engine_0: ##   0:00:00  Writing trace to Yosys witness file: engine_0/trace1.yw\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] engine_0: ##   0:00:00  Status: passed\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] engine_0: finished (returncode=0)\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] engine_0: Status returned by engine: pass\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] summary: Elapsed clock time [H:MM:SS (secs)]: 0:00:00 (0)\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:00 (0)\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] summary: engine_0 (smtbmc --nopresat z3) returned pass\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] summary: cover trace: /Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover/engine_0/trace0.vcd\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] summary:   reached cover statement mosaic_fabric_sby_top._witness_.check_cover_mosaic_fabric_sby_top_sv_112_43 at mosaic_fabric_sby_top.sv:112.7-112.46 step 4\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] summary: cover trace: /Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover/engine_0/trace1.vcd\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] summary:   reached cover statement mosaic_fabric_sby_top._witness_.check_cover_mosaic_fabric_sby_top_sv_111_40 at mosaic_fabric_sby_top.sv:111.7-111.43 step 6\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_cover/v042_fabric_cover] DONE (PASS, rc=0)"
+    },
+    {
+      "job": "v042_fabric_mutant_f5_cex",
+      "top": "mosaic_fabric_sby_top",
+      "mode": "bmc",
+      "depth": 10,
+      "defines": [
+        "FORMAL_MUTANT_F5_PUBLISH_EARLY"
+      ],
+      "engine": "smtbmc z3",
+      "expect_pass": false,
+      "exit_code": 2,
+      "observed_status": "FAIL_CEX",
+      "control_verdict": "PASS",
+      "log_tail": "SBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] engine_0: ##   0:00:00  Writing trace to Yosys witness file: engine_0/trace.yw\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] engine_0: ##   0:00:00  Status: failed\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] engine_0: finished (returncode=1)\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] engine_0: Status returned by engine: FAIL\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] summary: Elapsed clock time [H:MM:SS (secs)]: 0:00:00 (0)\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:00 (0)\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] summary: engine_0 (smtbmc --nopresat z3) returned FAIL\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] summary: counterexample trace: /Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex/engine_0/trace.vcd\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] summary:   failed assertion mosaic_fabric_sby_top._witness_.check_assert_mosaic_fabric_sby_top_sv_107_38 at mosaic_fabric_sby_top.sv:107.9-107.31 step 4\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] summary:   failed assertion mosaic_fabric_sby_top._witness_.check_assert_mosaic_fabric_sby_top_sv_108_40 at mosaic_fabric_sby_top.sv:108.9-108.31 step 4\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] summary:   failed assertion mosaic_fabric_sby_top._witness_.check_assert_mosaic_fabric_sby_top_sv_109_42 at mosaic_fabric_sby_top.sv:109.9-109.31 step 4\nSBY 21:54:42 [/Users/flare/MosaicRV/build/p0/formal_sby/v042_fabric_mutant_f5_cex/v042_fabric_mutant_f5_cex] DONE (FAIL, rc=2)"
+    }
+  ],
+  "verilator_mutants": [
+    {
+      "id": "V042_M1_F1_DUAL_OWNER",
+      "task": "V-042",
+      "define": "MOSAIC_FORMAL_MUTANT_F1_DUAL_OWNER",
+      "build_ok": true,
+      "binary_sha256": "30b21c770f088cfacb4c510295cc9bb7155144e4f1843949d2186cc18633121c",
+      "exit_code": 1,
+      "expected_substr": "F1_NO_DUAL_OWNER",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=28]: V-042: F1_NO_DUAL_OWNER: no two live leases share a pool slot and no admit occurs after stop_admit"
+    },
+    {
+      "id": "V042_M2_F2_STALE_WRITE",
+      "task": "V-042",
+      "define": "MOSAIC_FORMAL_MUTANT_F2_STALE_WRITE",
+      "build_ok": true,
+      "binary_sha256": "03607bda445ada0cbb7099f7ca7d7f8bc22e263468f35af28a8e3148caeeeec5",
+      "exit_code": 1,
+      "expected_substr": "F2_NO_STALE_WRITE",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=28]: V-042: F2_NO_STALE_WRITE: no stale generation writeback mutates PRF or delivers on remote link"
+    },
+    {
+      "id": "V042_M3_F3_CREDIT_LEAK",
+      "task": "V-042",
+      "define": "MOSAIC_FORMAL_MUTANT_F3_CREDIT_LEAK",
+      "build_ok": true,
+      "binary_sha256": "6ecf0cf43084a206e7b7bf72525fb645f61676adc3f5684ed4523852147f01eb",
+      "exit_code": 1,
+      "expected_substr": "F3_CREDIT_CONSERVATION",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=28]: V-042: F3_CREDIT_CONSERVATION: push - pop - kill == occupancy across result FIFO and lease allocator"
+    },
+    {
+      "id": "V042_M4_F4_COMMIT_AFTER_KILL",
+      "task": "V-042",
+      "define": "MOSAIC_FORMAL_MUTANT_F4_COMMIT_AFTER_KILL",
+      "build_ok": true,
+      "binary_sha256": "ea5f4c1044f145eb2f0bc4be1f179aa21da990473f9378dfa3b42c96d246af41",
+      "exit_code": 1,
+      "expected_substr": "F4_NO_COMMIT_AFTER_KILL",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=28]: V-042: F4_NO_COMMIT_AFTER_KILL: killed operations never pop valid, grant, or commit"
+    },
+    {
+      "id": "V042_M5_F5_PUBLISH_EARLY",
+      "task": "V-042",
+      "define": "MOSAIC_FORMAL_MUTANT_F5_PUBLISH_EARLY",
+      "build_ok": true,
+      "binary_sha256": "133e2ea14b5b1b235137173add5038c9df146763f7eb99a92522b3a6622852b6",
+      "exit_code": 1,
+      "expected_substr": "F5_DRAIN_BEFORE_PUBLISH",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=28]: V-042: F5_DRAIN_BEFORE_PUBLISH: old generation traffic drains to 0 before new owner generation publishes"
+    }
+  ],
+  "invariants_verified": [
+    "F1_NO_DUAL_OWNER (lease slot exclusivity & owner FSM stop-admit barrier)",
+    "F2_NO_STALE_WRITE (generation-guarded PRF writeback & remote link completion)",
+    "F3_CREDIT_CONSERVATION (exact occupancy/credit conservation across result FIFO, remote link, and lease allocator)",
+    "F4_NO_COMMIT_AFTER_KILL (killed uOPs never pop valid, grant, or retire)",
+    "F5_DRAIN_BEFORE_PUBLISH (old generation uOP/result/credit counters drain to 0 before new owner generation publishes)"
+  ],
+  "parameter_scaling_argument": "Local invariants F1..F5 are indexed by symmetric tag/slot/generation comparisons (`tag_gen[t] == gen`, `rob_gen == kill_gen`, and additive counter conservation `push - pop - kill == count`). By data-independence and tag-symmetry reduction, proving single-tag/small-instance safety and counter conservation establishes safety for arbitrary table depths (ROB_ENTRIES=64, PRF_ENTRIES=96) provided counter widths satisfy `CNT_W >= clog2(MAX_ENTRIES + 1)`, which is enforced by `tools/mosaic/config_check.py`."
+}

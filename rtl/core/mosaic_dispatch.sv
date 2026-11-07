@@ -221,6 +221,7 @@ module mosaic_dispatch #(
     // designs. The strategy is a runtime input and not a parameter so a case
     // can run the same program, with the same seed, through both.
     input  logic                        fab_dyn,
+    input  logic [1:0]                  fab_sched_mode,
 
     // ------------------------------------------------------ decoded macros in
     // Oldest-first decode lanes; every instruction keeps its own identity.
@@ -523,7 +524,8 @@ module mosaic_dispatch #(
     output logic [31:0]                 o_fab_classes,
     output logic [31:0]                 o_fab_age_w,
     output logic [31:0]                 o_fab_occ_w,
-    output logic [31:0]                 o_fab_unit_w
+    output logic [31:0]                 o_fab_unit_w,
+    output logic [31:0]                 o_fab_reconfig_ctr
 );
 /* verilator lint_on UNUSEDSIGNAL */
 
@@ -746,6 +748,41 @@ module mosaic_dispatch #(
   logic             head_goes_clu;     // the head takes a cluster insert path
   logic [5:0][31:0] fab_reason_hist;
 
+  // Producer cluster provenance per physical tag and scalar cluster ownership
+  // reconfiguration broker (V-028 schedule modes: 0=fixed, 1=local, 2=remote,
+  // 3=reconfigured). When fab_sched_mode == 2'd0, all signals reduce to the
+  // baseline I-029 behavior bit-for-bit.
+  localparam int unsigned DSP_OWN_GEN_W = $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES) + 1;
+  localparam int unsigned DSP_OWN_CNT_W = $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES
+                                                 * mosaic_cfg_pkg::MOSAIC_MAX_UOPS_PER_MACRO + 1);
+  logic [DSP_CLS_W-1:0]       tag_cluster_q [0:DSP_ENTRIES-1];
+  logic [DSP_ENTRIES-1:0]     tag_cluster_valid_q;
+  logic                       s1_has_cls, s2_has_cls, head_has_locality;
+  logic [DSP_CLS_W-1:0]       head_prod_cluster;
+  logic                       last_steered_cls_q;
+  logic                       steer_req_locality;
+  logic                       steer_req_locality_en;
+  logic                       clu_own_ctrl_valid;
+  logic [7:0]                 clu_own_ctrl_seq_q;
+  logic                       clu_own_ctrl_ready;
+  logic                       clu_own_ctrl_ok;
+  logic                       clu_own_ack_valid;
+  logic                       clu_own_ack_req;
+  logic                       clu_own_uop_new;
+  logic                       clu_own_uop_done;
+  logic                       clu_own_stop_admit;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic                       clu_own_busy;
+  logic                       clu_own_publish;
+  logic [DSP_OWN_GEN_W-1:0]   clu_own_gen;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [DSP_OWN_CNT_W-1:0]   clu_own_cnt_uop;
+  logic [31:0]                clu_own_publish_ctr;
+  logic [2:0]                 clu_lease_ins_q;
+  logic                       clu_lease_pending_q;
+  logic                       clu1_active;
+  logic                       clu1_blocked;
+
 
   // --------------------------------------------------------------------------
   // Classification
@@ -947,7 +984,9 @@ module mosaic_dispatch #(
                                             32'(DSP_CLUSTERS));
 `endif
     assign o_alloc_target_cluster[k] = target_cluster[k];
-    assign o_alloc_bias_bank[k] = DSP_BANK_W'(32'(target_cluster[k]) % 32'(DSP_BANKS));
+    assign o_alloc_bias_bank[k] = (fab_sched_mode == 2'd2)
+        ? DSP_BANK_W'((32'(target_cluster[k]) + 32'd1) % 32'(DSP_BANKS))
+        : DSP_BANK_W'(32'(target_cluster[k]) % 32'(DSP_BANKS));
     for (genvar s = 0; s < 3; s++) begin : g_source
 `ifdef MOSAIC_DISPATCH_MUTANT_NO_INIT_CONST
       assign init_fold[3*k+s] = (k == 0) ? 1'b0 :
@@ -1021,12 +1060,40 @@ module mosaic_dispatch #(
   // never asked.
   assign head_steerable = head_valid && !head.sys && !head_is_mem;
   assign head_age       = head.age;
+  assign clu1_blocked   = (fab_sched_mode == 2'd3) && (clu_own_stop_admit || clu_own_gen[0]);
+
+  always_comb begin
+    s1_has_cls        = !head.s1_x0 && !head.s1_const && tag_cluster_valid_q[head.s1_tag];
+    s2_has_cls        = !head.s2_x0 && !head.s2_const && tag_cluster_valid_q[head.s2_tag];
+    head_has_locality = s1_has_cls || s2_has_cls;
+    head_prod_cluster = s1_has_cls ? tag_cluster_q[head.s1_tag] : tag_cluster_q[head.s2_tag];
+    case (fab_sched_mode)
+      2'd1: begin
+        steer_req_locality_en = 1'b1;
+        steer_req_locality    = head_has_locality ? head_prod_cluster[0] : 1'b0;
+      end
+      2'd2: begin
+        steer_req_locality_en = 1'b1;
+        steer_req_locality    = head_has_locality ? ~head_prod_cluster[0] : ~last_steered_cls_q;
+      end
+      2'd3: begin
+        steer_req_locality_en = head_has_locality;
+        steer_req_locality    = head_prod_cluster[0];
+      end
+      default: begin
+        steer_req_locality_en = 1'b0;
+        steer_req_locality    = 1'b0;
+      end
+    endcase
+  end
 
   always_comb begin
     // Room: "this unit can take one more macro this cycle". The shared units
     // are reached through cluster 0's queue, so their room is that queue's.
+    // In schedule mode 3 (reconfigured), cluster 1's room is gated by the
+    // ownership FSM's stop-admit barrier and lease generation.
     for (int unsigned c = 0; c < DSP_CLUSTERS; c++)
-      fab_unit_room[c] = c_ins_ready[c];
+      fab_unit_room[c] = c_ins_ready[c] && !((c == 1) && clu1_blocked);
     fab_unit_room[DSP_SHARED_UNIT] = c_ins_ready[0];
     // Constant: the LSU is never a candidate (see `head_steerable`), and a
     // constant here is what keeps the memory path out of the router's
@@ -1058,7 +1125,7 @@ module mosaic_dispatch #(
     fab_unit_cap[DSP_SHARED_UNIT] = 7'b1000100;   // shared: MULDIV, FP
     fab_unit_cap[DSP_LSU_UNIT]    = 7'b0011000;   // LSU: LOAD, STORE
     for (int unsigned c = 0; c < DSP_CLUSTERS; c++)
-      fab_unit_locality[c] = 1'b1;    // unit c belongs to cluster c
+      fab_unit_locality[c] = (fab_sched_mode == 2'd0) ? 1'b1 : c[0];
     fab_unit_locality[DSP_SHARED_UNIT] = 1'b0;
     fab_unit_locality[DSP_LSU_UNIT]    = 1'b0;
     fab_unit_shared                    = '0;
@@ -1092,14 +1159,8 @@ module mosaic_dispatch #(
       .mode_dyn       (fab_dyn),
       .req_valid      (fab_dyn && head_steerable && !recovering),
       .req_class      (head.meta.class_),
-      // Dispatch does not carry the producing cluster of a macro's operands --
-      // rename hands back tags and generations, not provenance -- so no
-      // locality preference is expressed here and the locality key
-      // discriminates nothing in this integration. That is reported, not
-      // hidden: it is the difference between the policy as written and the
-      // policy as wired.
-      .req_locality   (1'b0),
-      .req_locality_en(1'b0),
+      .req_locality   (steer_req_locality),
+      .req_locality_en(steer_req_locality_en),
       .req_age        (head_age),
       .unit_room      (fab_unit_room),
       .unit_occ       (fab_unit_occ),
@@ -1123,16 +1184,124 @@ module mosaic_dispatch #(
       .o_occ_w        (fab_occ_w)
   );
 
-  assign o_fab_unit_issues = fab_unit_issues_steer;
-  assign o_fab_reason_ctr  = fab_reason_hist;
-  assign o_fab_grant_ctr   = fab_steer_grant_ctr;
-  assign o_fab_stall_ctr   = fab_steer_stall_ctr;
-  assign o_fab_reject_ctr  = fab_steer_reject_ctr;
-  assign o_fab_units       = fab_units;
-  assign o_fab_classes     = fab_classes;
-  assign o_fab_age_w       = fab_age_w;
-  assign o_fab_occ_w       = fab_occ_w;
-  assign o_fab_unit_w      = fab_unit_w;
+  // Scalar cluster ownership reconfiguration broker (I-031 / V-028 mode 3).
+  assign clu1_active = (DSP_CLUSTERS > 1)
+      ? ((c_count_i[1] != 32'd0) || (c_ins_valid[1] && c_ins_ready[1]))
+      : 1'b0;
+  assign clu_own_uop_new    = (fab_sched_mode == 2'd3) && !clu_own_stop_admit &&
+                              clu1_active && (clu_own_cnt_uop == {DSP_OWN_CNT_W{1'b0}});
+  assign clu_own_uop_done   = !clu1_active && (clu_own_cnt_uop != {DSP_OWN_CNT_W{1'b0}});
+  assign clu_own_ctrl_valid = (fab_sched_mode == 2'd3) && clu_lease_pending_q && clu_own_ctrl_ready;
+  assign clu_own_ack_valid  = clu_own_ack_req && !clu1_active;
+
+  /* verilator lint_off PINCONNECTEMPTY */
+  mosaic_owner_fsm u_clu_owner (
+      .clk                      (clk),
+      .rst                      (rst),
+      .ctrl_valid               (clu_own_ctrl_valid),
+      .ctrl_seq                 (clu_own_ctrl_seq_q),
+      .ctrl_ready               (clu_own_ctrl_ready),
+      .ctrl_ok                  (clu_own_ctrl_ok),
+      .ctrl_dup                 (),
+      .ctrl_reject              (),
+      .ack_valid                (clu_own_ack_valid),
+      .ack_req                  (clu_own_ack_req),
+      .ack_ok                   (),
+      .ack_unexpected           (),
+      .uop_new                  (clu_own_uop_new),
+      .uop_done                 (clu_own_uop_done),
+      .res_new                  (1'b0),
+      .res_done                 (1'b0),
+      .crd_new                  (1'b0),
+      .crd_done                 (1'b0),
+      .o_state                  (),
+      .o_stop_admit             (clu_own_stop_admit),
+      .o_busy                   (clu_own_busy),
+      .o_publish                (clu_own_publish),
+      .o_owner_gen              (clu_own_gen),
+      .o_old_gen                (),
+      .o_new_gen                (),
+      .o_cnt_uop                (clu_own_cnt_uop),
+      .o_cnt_res                (),
+      .o_cnt_crd                (),
+      .o_drain_cycles           (),
+      .o_drain_stall            (),
+      .o_ctrl_ok_count          (),
+      .o_ctrl_dup_count         (),
+      .o_ctrl_reject_count      (),
+      .o_ack_ok_count           (),
+      .o_ack_unexpected_count   (),
+      .o_admit_after_stop_count (),
+      .o_settle_unmatched_count (),
+      .o_publish_count          (clu_own_publish_ctr),
+      .o_abort_count            (),
+      .o_gen_w                  (),
+      .o_cnt_w                  (),
+      .o_seq_w                  (),
+      .o_drain_limit            (),
+      .o_states                 ()
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      tag_cluster_valid_q <= '0;
+      for (int unsigned i = 0; i < DSP_ENTRIES; i++) begin
+        tag_cluster_q[i] <= '0;
+      end
+      last_steered_cls_q  <= 1'b0;
+      clu_own_ctrl_seq_q  <= 8'd1;
+      clu_lease_ins_q     <= 3'd0;
+      clu_lease_pending_q <= 1'b0;
+    end else begin
+      for (int unsigned c = 0; c < DSP_CLUSTERS; c++) begin
+        if (c_ins_valid[c] && c_ins_ready[c] && (c_ins_dst_tag[c] != '0)) begin
+          if ((c_ins_meta[c].class_ == mosaic_uop_pkg::UOP_MULDIV) ||
+              (c_ins_meta[c].class_ == mosaic_uop_pkg::UOP_FP)) begin
+            tag_cluster_valid_q[c_ins_dst_tag[c]] <= 1'b0;
+          end else begin
+            tag_cluster_valid_q[c_ins_dst_tag[c]] <= 1'b1;
+            tag_cluster_q[c_ins_dst_tag[c]]       <= DSP_CLS_W'(c);
+          end
+        end
+      end
+      if (mem_ins_valid && mem_ins_ready && !mem_ins_dst_x0 && (mem_ins_dst_tag != '0)) begin
+        tag_cluster_valid_q[mem_ins_dst_tag] <= 1'b0;
+      end
+      if (sys_ins_valid && sys_ins_ready && !sys_ins_dst_x0 && (sys_ins_dst_tag != '0)) begin
+        tag_cluster_valid_q[sys_ins_dst_tag] <= 1'b0;
+      end
+      if (ins_ok_cluster) begin
+        last_steered_cls_q <= fab_cluster_eff[0];
+      end
+      if (fab_sched_mode == 2'd3) begin
+        if (clu_own_ctrl_ok) begin
+          clu_lease_pending_q <= 1'b0;
+          clu_own_ctrl_seq_q  <= clu_own_ctrl_seq_q + 8'd1;
+        end else if (ins_ok_cluster) begin
+          clu_lease_ins_q <= clu_lease_ins_q + 3'd1;
+          if (clu_lease_ins_q == 3'd7) begin
+            clu_lease_pending_q <= 1'b1;
+          end
+        end
+      end else begin
+        clu_lease_ins_q     <= 3'd0;
+        clu_lease_pending_q <= 1'b0;
+      end
+    end
+  end
+
+  assign o_fab_unit_issues  = fab_unit_issues_steer;
+  assign o_fab_reason_ctr   = fab_reason_hist;
+  assign o_fab_grant_ctr    = fab_steer_grant_ctr;
+  assign o_fab_stall_ctr    = fab_steer_stall_ctr;
+  assign o_fab_reject_ctr   = fab_steer_reject_ctr;
+  assign o_fab_units        = fab_units;
+  assign o_fab_classes      = fab_classes;
+  assign o_fab_age_w        = fab_age_w;
+  assign o_fab_occ_w        = fab_occ_w;
+  assign o_fab_unit_w       = fab_unit_w;
+  assign o_fab_reconfig_ctr = clu_own_publish_ctr;
 
   // The insert decision. The router's answer, when it is consulted, *is* the
   // path decision: a grant to a cluster unit is a cluster insert, and a grant to
@@ -1556,12 +1725,14 @@ module mosaic_dispatch #(
   // this machine has; the pair then splits across two cycles, in order.
 `ifdef MOSAIC_DISPATCH_MUTANT_H1_NO_CTRL
   // DIAGNOSTIC: lane 1 must not be a control transfer.
-  assign h1_ins_ok    = head1_valid && !recovering && !head1_is_mem &&
+  assign h1_ins_ok    = (fab_sched_mode == 2'd0) &&
+                        head1_valid && !recovering && !head1_is_mem &&
                         !head1_is_sys && !head1_is_ctrl && h1_s1_ok && h1_s2_ok && h1_s3_ok &&
                         ins_ready1 &&
                         (!head_goes_clu || (fab_cluster_eff != head1.cluster));
 `else
-  assign h1_ins_ok    = head1_valid && !recovering && !head1_is_mem &&
+  assign h1_ins_ok    = (fab_sched_mode == 2'd0) &&
+                        head1_valid && !recovering && !head1_is_mem &&
                         !head1_is_sys &&
                         (head1.meta.class_ != mosaic_uop_pkg::UOP_BRANCH) &&
                         h1_s1_ok && h1_s2_ok && h1_s3_ok && ins_ready1 &&
@@ -1578,7 +1749,8 @@ module mosaic_dispatch #(
 `endif
 
   always_comb begin
-    ins_ready_sel = c_ins_ready[fab_cluster_eff];
+    ins_ready_sel = c_ins_ready[fab_cluster_eff] &&
+                    !((fab_cluster_eff == DSP_CLS_W'(1)) && clu1_blocked);
   end
 
   // A memory macro does not enter a cluster: it is allocated into the load or

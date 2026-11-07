@@ -1,0 +1,48 @@
+{
+  "verdict": "PASS",
+  "guest_exit": 0,
+  "events": 71068,
+  "tohost": 1,
+  "dut_events_consumed": false,
+  "reference": {
+    "source": "nemu_v004",
+    "commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+    "build_sha256": "7418e2eacffdc2729a855e2feaf860fe417d63d6f2c579dda8e141498f26eb42",
+    "reg_size": 1400,
+    "guest_so_path": "mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so"
+  },
+  "first_effects": [
+    {
+      "csr_addr": 0,
+      "csr_value": 0,
+      "csr_we": false,
+      "insn": 24855,
+      "is_store": false,
+      "is_trap": false,
+      "pc": 2147483648,
+      "pc_after": 2147483652,
+      "rd": 2,
+      "rd_value": 2147508224,
+      "reg_we": true,
+      "store_addr": 0,
+      "store_data": 0,
+      "store_size_code": 0
+    },
+    {
+      "csr_addr": 0,
+      "csr_value": 0,
+      "csr_we": false,
+      "insn": 134283539,
+      "is_store": false,
+      "is_trap": false,
+      "pc": 2147483652,
+      "pc_after": 2147483656,
+      "rd": 2,
+      "rd_value": 2147508352,
+      "reg_we": true,
+      "store_addr": 0,
+      "store_data": 0,
+      "store_size_code": 0
+    }
+  ]
+}

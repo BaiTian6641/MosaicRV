@@ -1,0 +1,7 @@
+{
+  "source": "results/controls/checkpoint_external_state/harness.checkpoint_state/result.json",
+  "canonical": "results/unit/harness.checkpoint_state/result.json",
+  "sha256": "5f9dbe7d6df8c08c8c7560ff5df8b524f2dd07de14d1742941a5c53404a870f9",
+  "unchanged_observed_record": true,
+  "purpose": "The exclusion checker reads the canonical default result path; preserve the actual 24-check PASS and its original provenance, without claiming a new runtime run or changing delivery ownership."
+}

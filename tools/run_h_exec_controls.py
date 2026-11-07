@@ -10,9 +10,10 @@ the run to
   * name the clause it breaks on the *first* ``MISMATCH`` line.
 
 The driver is ordered so that every mutant breaks exactly one early named check
-before any later check; the expected substring below is that check's name. The
-binary is compared byte-for-byte against the shipping build, so a control that
-changed nothing cannot be counted as caught.
+before any later check; the expected substring below is that check's name.
+Recorded binary SHA256 values must differ from the normal build. Build-time
+source/configuration identities and named run failures are retained under
+``results/controls/h_exec_environment``; changed inputs cannot count as caught.
 
 The defects are the ways an H implementation can be plausible and wrong: the
 V=1 virtual-instruction refusals, the U-mode HU rule, the TVM/VTVM split, the
@@ -28,6 +29,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -180,25 +182,43 @@ def build(entry: dict, case_id: str, mutants: list, build_dir: str) -> str:
     cmd += ["-o", os.path.join(build_dir, case_id)]
     cmd += sources
 
+    command = " ".join(cmd)
+    identity = run_unit._case_identity(PROFILE, case_id, entry, command)
     with open(os.path.join(build_dir, "build_command.txt"), "w") as handle:
-        handle.write(" ".join(cmd))
+        handle.write(command)
 
     result = run_unit.run(cmd)
     log = result.stdout.decode("utf-8", "replace")
+    with open(os.path.join(build_dir, "build.log"), "w") as handle:
+        handle.write(log)
     if result.returncode != 0:
         raise RuntimeError("build failed for %s\n%s" % (mutants, log))
+    identity["test_binary_sha256"] = run_unit.build_identity.sha256_file(
+        os.path.join(build_dir, case_id))
+    with open(os.path.join(build_dir, "build_identity.json"), "w") as handle:
+        json.dump(identity, handle, indent=1)
     return log
 
 
 def run_case(binary: str, out_dir: str, max_cycles: int) -> subprocess.CompletedProcess:
     os.makedirs(out_dir, exist_ok=True)
-    return subprocess.run(
-        [binary, "--case", CASE, "--out", out_dir, "--seed", "1",
-         "--max-cycles", str(max_cycles)],
-        cwd=REPO_ROOT,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
+    result_path = os.path.join(out_dir, "result.json")
+    if os.path.isfile(result_path):
+        os.remove(result_path)
+    with open(os.path.join(os.path.dirname(binary), "build_identity.json")) as handle:
+        identity = json.load(handle)
+    command = [binary, "--case", CASE, "--out", out_dir, "--seed", "1",
+               "--max-cycles", str(max_cycles)]
+    result = subprocess.run(
+        command, cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    with open(os.path.join(out_dir, "run.log"), "w") as handle:
+        handle.write(result.stdout.decode("utf-8", "replace"))
+    with open(os.path.join(out_dir, "command.json"), "w") as handle:
+        json.dump({"command": command, "observed_exit": result.returncode},
+                  handle, indent=1)
+    run_unit.stamp_provenance(PROFILE, CASE, out_dir, binary,
+                              result.returncode, identity)
+    return result
 
 
 def first_line(log: str, prefix: str) -> str:
@@ -208,10 +228,33 @@ def first_line(log: str, prefix: str) -> str:
     return "(no %s line)" % prefix
 
 
+def observation(out_dir: str, run: subprocess.CompletedProcess) -> dict:
+    result_path = os.path.join(out_dir, "result.json")
+    document = {}
+    if os.path.isfile(result_path):
+        with open(result_path) as handle:
+            document = json.load(handle)
+    provenance = document.get("provenance", {})
+    log = run.stdout.decode("utf-8", "replace")
+    return {
+        "observed_exit": run.returncode,
+        "result": document,
+        "build_command": provenance.get("build_command"),
+        "binary_sha256": provenance.get("test_binary_sha256"),
+        "inputs_unchanged": bool(provenance) and not provenance.get("input_drift"),
+        "first_mismatch": first_line(log, "MISMATCH "),
+        "run_log": log,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", default=None)
     args = parser.parse_args()
+    selected = [cell for cell in MUTANTS
+                if args.only is None or args.only in cell[0]]
+    if not selected:
+        parser.error("no matching controls")
 
     registry = run_unit.load_registry()["cases"]
     if CASE not in registry:
@@ -219,17 +262,43 @@ def main() -> int:
               "sim/unit/tb_h_exec.cpp first)" % CASE)
         return 2
     entry = registry[CASE]
+    run_unit.enforce_acceptance_stop(CASE, entry)
     max_cycles = entry.get("max_cycles", 200000)
 
     root = os.path.join(REPO_ROOT, "build", PROFILE, "h_exec_controls")
+    out_root = os.path.join(REPO_ROOT, "results", "controls", "h_exec_environment")
+    os.makedirs(out_root, exist_ok=True)
+    summary = {
+        "schema_version": 1,
+        "case": CASE,
+        "profile": PROFILE,
+        "scope": "H instruction/environment decision-table component; not full Core H/Sha, independent-reference or discovery acceptance",
+        "selected_controls": [cell[0] for cell in selected],
+        "verdict": "FAIL",
+        "controls": {},
+    }
+
+    def persist() -> None:
+        with open(os.path.join(out_root, "summary.json"), "w") as handle:
+            json.dump(summary, handle, indent=1)
+            handle.write("\n")
+
     shipping_dir = os.path.join(root, "shipping")
-    print("building the shipping case from an empty directory...")
+    print("building the normal RTL case from an empty directory...", flush=True)
     build(entry, CASE, [], shipping_dir)
     shipping = os.path.join(shipping_dir, CASE)
-    result = run_case(shipping, os.path.join(root, "out-shipping"), max_cycles)
+    shipping_out = os.path.join(out_root, "shipping")
+    result = run_case(shipping, shipping_out, max_cycles)
     log = result.stdout.decode("utf-8", "replace")
-    baseline_ok = result.returncode == 0 and "RESULT PASS" in log
-    print("  baseline exit=%d %s" % (result.returncode, first_line(log, "RESULT ")))
+    summary["shipping"] = observation(shipping_out, result)
+    baseline_ok = (
+        result.returncode == 0 and ("RESULT PASS " + CASE) in log
+        and summary["shipping"]["result"].get("case") == CASE
+        and summary["shipping"]["result"].get("verdict") == "PASS"
+        and summary["shipping"]["inputs_unchanged"])
+    persist()
+    print("  baseline exit=%d %s" % (result.returncode, first_line(log, "RESULT ")),
+          flush=True)
     if not baseline_ok:
         print("BASELINE FAILED: the shipping build must pass before mutants mean "
               "anything")
@@ -240,9 +309,7 @@ def main() -> int:
     print("-" * 112)
     failures = 0
     ran = 0
-    for define, kind, mode, defect, expected in MUTANTS:
-        if args.only is not None and args.only not in define:
-            continue
+    for define, kind, mode, defect, expected in selected:
         ran += 1
         mutant_dir = os.path.join(root, define)
         try:
@@ -251,15 +318,29 @@ def main() -> int:
             print("%-42s %-7s BUILD FAILED" % (define, kind))
             print(error)
             failures += 1
+            summary["controls"][define] = {
+                "accepted": False, "expected_failure": expected,
+                "build_failure": str(error)}
+            persist()
             continue
         mutant = os.path.join(mutant_dir, CASE)
-        differs = subprocess.run(["cmp", "-s", shipping, mutant]).returncode != 0
-        result = run_case(mutant, os.path.join(root, "out-" + define), max_cycles)
+        control_out = os.path.join(out_root, define)
+        result = run_case(mutant, control_out, max_cycles)
+        record = observation(control_out, result)
+        summary["controls"][define] = record
         mlog = result.stdout.decode("utf-8", "replace")
-        first = first_line(mlog, "MISMATCH ")
-        caught = (result.returncode == 1 and "RESULT FAIL" in mlog
-                  and expected in first)
-        status = "OK" if (differs and caught) else "MISS"
+        first = record["first_mismatch"]
+        differs = (record["binary_sha256"] is not None and
+                   record["binary_sha256"] != summary["shipping"]["binary_sha256"])
+        caught = (
+            result.returncode == 1 and ("RESULT FAIL " + CASE) in mlog
+            and record["result"].get("case") == CASE
+            and record["result"].get("verdict") == "FAIL"
+            and expected in first and record["inputs_unchanged"])
+        record.update(expected_failure=expected, binary_differs=differs,
+                      accepted=bool(differs and caught))
+        persist()
+        status = "OK" if record["accepted"] else "MISS"
         if not differs:
             status += " (binary identical to shipping)"
         if result.returncode == 0:
@@ -284,6 +365,8 @@ def main() -> int:
         return 1
     print("all %d mutants mutate the binary, exit 1 and name the check they break "
           "on the first mismatch" % ran)
+    summary["verdict"] = "PASS"
+    persist()
     return 0
 
 

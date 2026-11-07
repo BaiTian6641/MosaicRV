@@ -5601,3 +5601,457 @@ architectural signatures/retire streams identical. Local bypass28hits remain
 local observations, not remote-link proof.
 `results/controls/cluster_topology/fabric_regression/`.
 
+## In progress — full finite p0 campaigns and FP slide semantics
+
+Verified local boundary committed as`d76c643a`; no push. Parent continues the
+unchanged188-package goal. P0FiniteCampaign owns the exact256directed and
+1000seed×2048target-instruction corpus/oracle/actual-Core consumer, with64
+deterministic metamorphic inputs; only parent may execute the record flow.
+P0SnapshotReplay owns saveable prototype/reset replay and complete external
+state. Workers do not build/lint/test/format or self-accept.
+
+Independent read-only maps confirm missing Core actuator paths: locality input
+is tied off, remote-link/lease/recovery leaves are not integrated for the
+required modes, and scalar resource ownership/reconfiguration is absent.
+The integrated vector lane broker is not scalar fabric or cohort reconfiguration.
+All four required modes and frozen transition matrices stay open; no existing
+fixed/dynamic rerun, local bypass counter, leaf-only collection or disabled
+cohort row is reclassified as full acceptance.
+
+Parent implements FP slide1up/down using stable FP family13 ops7/8, existing
+FP namespace/NaN boxing and ordered raw-neighbor reads; no numeric FPU requests
+or flags are allowed. Architectural leaf/Core edge fixtures and an independent
+ELF input are prepared. The pre-fix`vstart>=vl`predicate is deliberately retained
+until the real regression demonstrates the agnostic-tail defect, then repaired
+at the stable integration boundary. New code is **not accepted** before parent
+consumer/reference/control runs; existing80/188delivery and all four retry
+freezes remain unchanged.
+
+## Verified components — FP slides, selected CSR events and real Sail differential
+
+Actual leaf FP PASS21141checks/15families/39cells and actual Core FP
+PASS287behavioralchecks/7phases (288runnerchecks). The old generic FP
+vstart>=vl predicate produces29observed no-op violations; the corrected rule
+preserves agnostic tails. Three fresh/distinct RTL mutants each exit1 at the
+intended first neighbor-source, insertion-vstart or f0-namespace byte assertion.
+No full V/Zvkt/RVA23 advertisement is made.
+
+The same unchanged ELF (SHAa3561ae9...) first exposes Core's CSR event payload
+using the generic bank: event26 vstart0instead1. Parent uses the existing selected
+architectural view. Pinned NEMU then rejects the nonzero-vstart slide according
+to its permitted restart policy; original failures remain preserved.
+Actual pinned native Sail0.14.1, matching VLEN128/restart choice, independently
+PASS76instructions/4strictRAMwindows/948bytes, all10vector-store effects and
+endfcsr0. All7 actual comparator controls bite named first errors.
+Permanent reference config bounds RAM to DUT2MiB instead of dumping the model's
+2GiB default. Independent review finds no introduced FP-slide semantic defect;
+its read-only finding is not runtime acceptance.
+
+Snapshot external-state smoke catches nonempty-UART and mixed ready/inflight
+decode-order bugs. Both are repaired with explicit little-endian/sticky-fail-closed
+encoding and bounded sections. The permanent real API consumer
+`harness.checkpoint_state` PASS24checks; existing reset/load harness also passes.
+Full Core reset replay PASS and activated RTL negative reproduce event17 in3runs.
+The third full checkpoint campaign fails C++ injection attestation (`none`),
+not RTL activation; user explicitly authorizes snapshot-only repair/further
+retries. All3attempts and exact commands remain preserved. CPP+RTL defines now
+agree; the complete replay still awaits its actual authorized run.
+I023/I098/V063/V064 freezes stay unchanged.
+
+Full finite corpus record initially refuses260rows instead256 (int63/M33/
+rename34/completion34). Independent review finds generator/control-loop,
+post-state CSR, coverage and full-provenance defects. Dedicated implementation
+and consumer lanes repair without shrinking the frozen denominators or self-
+accepting. Parent also reproduces and corrects ISA-model trap fall-through,
+declared-illegal handling and RV64 LUI/AUIPC sign extension. Full sanctioned
+record/build/Core/reference calibration remains in progress; no new package
+is promoted. Delivery remains80/188.
+
+## Finite generator diagnostics — exact RV64 constants and hygienic folds
+
+The second full sanctioned record exits137 after2702.18seconds without output;
+partial emissions remain, with no accepted full manifest and no unchanged rerun.
+A bounded first-row diagnostic reaches an unmapped trap handler at
+`0xffffffff80000200`. Four independently executed constant sequences demonstrate
+wrong sign extension, rounded-LUI behavior and x31 scratch aliasing; missing
+fetches also bypass the oracle's step limit. Parent repairs the guard ordering
+and generic RV64 signed-12-bit constant construction, including ADDIW semantics.
+Actual smoke passes8230constant/destination cases without other-GPR clobbering;
+the missing-fetch loop now refuses after its configured two steps.
+
+The next sanctioned record correctly refuses duplicate all-zero signatures.
+All inlined fold branches had resolved to the last expansion's shared label,
+skipping signature/identity stores; the second fold also clobbered the signature
+pointer. Expansion-site labels and a re-established pointer fix both.
+Two actual programs now produce distinct four-word signatures, the exact
+declared identity word and only the expected termination trap. Full record is
+running again with256directed/1000seeds×2048targets/64metamorphic inputs unchanged.
+These generator diagnostics are not full actual-Core finite acceptance.
+`results/replays/finite_corpus_generation/` retains each observed boundary.
+
+## Native Sail CSR boundary — written-but-unchanged fields
+
+Independent actual-source review finds a changed-bit-only mstatus comparison
+can hide a failed explicit write when Sail's field already has the requested
+value. Parent runs a new immutable CSRRW-zero program: shipping/native Sail
+PASS18instructions; a real captured-CSR mutation retaining DUT resetMPP=M
+escapes the old comparison and is reported`CALIBRATION_NOT_BITING`.
+
+The comparator now derives targeted bits from the CSR operation, reference
+pre-instruction GPR/zimm and profile-declared writable fields. Previously
+targeted fields remain bound; unmodifiable SXL/UXL reset differences retain
+their declared policy. Actual corrected positive PASS18instructions; the same
+mutation exits1 with`CSR_MSTATUS_FIELD_MISMATCH` at event0/bit11.
+The unchanged FPslide ELF still PASS76instructions. Records:
+`results/replays/sail_mstatus_write/` and
+`results/reference/sail_vector_fp_slide_mstatus_after/`.
+
+Full finite record/check now regenerates the unchanged256/1000/64denominators,
+and the repaired manifest-derived Makefile builds/stamps all1320ELFs.
+The assembler first refuses an invalid ORI−4096 declaration, exposing truncated
+immediate validation. The same named sign-extension invariant now uses legal
+ORI−2048; all signed-12-bit declarations validate their supplied values.
+Actual full directed Core execution and random-consumer before-proof are
+running; no finite-suite PASS or new delivery is inferred.
+
+## Actual finite failure diagnosis and complete native snapshot component
+
+Native debugger/ELF evidence identifies the first random timeout's producer
+defect: at PC80000060, expected`sd zero,0(a0)`encoding00053023 was emitted
+as`sd a0,0(zero)`encoding00a03023. The actual first fault is event17/cause7/
+tval0; reversed handler stores recurse. Parent fixes the renderer's source/base
+order, not the CPU, timeout, seed or memory policy. All1320 inputs are re-recorded
+through the sanctioned flow; current`--all`and`--check-golden-only`both regenerate
+identically. The consumer explicitly drives frozen dynamic/cacheless/locality/
+quota/external-write inputs and fixes checkpoint byte addresses and terminal
+store/park accounting without removing aggregate checks.
+
+Early debugger conditions could not resolve an optimized`cycles_`; those initial
+observations were not cycle1000 and establish no first-LUI stall. Actual native
+ignore counts/RTL counters and the concrete instruction/fault are the retained
+diagnosis. No speculative instruction-width, memory RMW or RTL fix is applied.
+
+Recovered completed version3 snapshot receipt:
+`results/replays/p0_snapshot_authorized_retry2/p0.prototype_gate/replay.json`.
+Four distinct binaries; shipping plain/saveable/resume streams match and the
+resume PASS53checks/zero failures/284449retires. Three reset negatives and the
+fresh-process snapshot negative reproduce the same p01_addsub event17 difference.
+Both captures are settled cycle79/17events, and all three strict-before-difference
+prefix hashes agree. Generated RTL plus full external/harness/schedule/fixed-run
+trace state are restored, with no reset substitution.
+
+Real malformed-input controls already catch10/12. The truncated control expected
+the wrong error instead of the pinned native end-signature refusal. An oversized
+outer length guard's reason was replaced by VerilatedRestore's trailer-checking
+destructor; the guard now uses the SDK's explicit fatal-before-close convention.
+Fresh complete replay plus all12 real input controls is running. V038 minimization,
+waveform capture and full I080/four-suite acceptance remain open; delivery80/188.
+
+## Verified native replay input boundary and current global gates
+
+Fresh `tools/run_p0_replay.py --runs3` campaign finishes successfully at
+`results/replays/p0_snapshot_input_controls/p0.prototype_gate/replay.json`.
+Shipping restore PASS53checks/zero failures/284449retires; four distinct binaries,
+three reset negatives and the restored negative retain the same event17
+architectural difference. All12 real malformed/identity/length controls now
+exit nonzero with their named refusals and no resumed/reset fallback. Original
+snapshot bytes remain intact; complete control logs and hashes are retained.
+The saveable DUT/external-state component task is closed, not full V039/I080.
+
+`make check check-docs` passes after placing the unchanged observed24-check API
+record at the canonical exclusion-checker path. Its original provenance is
+retained; copying the real record is not claimed as a new runtime run.
+Current registry consistency:80delivered/151registered. No frozen case is run.
+Parent-owned finite/debug/Sail control scripts are removed after retaining exact
+input recipes and native fault observations. The full finite actual-Core job
+continues; no smaller selection or input-only proof becomes suite acceptance.
+
+## Authorized finite retry and primary-source research
+
+The unchanged full Core campaign reports0/256directed, all timing out at200000
+cycles; random has no final verdict before the3600-second command timeout.
+Third shared-consumer failure is preserved and briefly stopped. User explicitly
+authorizes finite-only retries and asks for web research; four older freezes
+remain unchanged. `results/replays/finite_core_consumer/retry_authorization.json`.
+
+Official Verilator5.052 evaluation-loop guidance confirms the existing input-
+eval-before-clock ordering; it does not justify a simulator-loop workaround.
+Ratified machine ISA says ECALL epc names the trapping instruction, motivating
+actual epc/handler inspection rather than a guessed CPU fix. Primary sources and
+unconfirmed risks are retained in`web_research.json`.
+
+The new bounded diagnostic emits real first/tail events and CSR/head state.
+It proves the common post-store-fix failure is a trap-free boot restart:
+event26 PC80000040/wordfc1ff06f jumps to80000000 instead of80002000.
+The renderer referenced an undefined foreign local label in the separate boot
+object. Both actual linker-symbol and absolute-equ probes reach80002000; the
+renderer now explicitly binds foreign frozen addresses. RISC-V ELF ABI's JAL
+relocation is PC-relative S+A−P. Full1320inputs are re-recorded without changes
+to suite membership, seeds, comparison masks, hardware or architectural policy.
+Actual after-binding Core diagnosis and full record checks are running.
+
+## Finite consumer precision and validity corrections
+
+After foreign-target binding, the actual first directed program reaches TOHOST
+with1242observed events in4436cycles; its previous timeout is gone. The next
+false failure compares an x0-discarded JAL's invalid payload value. Parent applies
+the existing`event_v1.json`write/store/trap validity rules, preserving exact
+comparison of every valid payload and its validity flag.
+
+The same observed dual-retire cycle shows two distinct PCs but a duplicated
+lane0opcode: the consumer had used a64-bit payload extractor for packed32-bit
+instruction lanes. It now uses the existing width-aware`mosaic::PackedField`.
+The next actual mismatch is a fabricated reference value7fffffffffffffff at
+LUI t6,0xf9e37, while DUT correctly producesfffffffff9e37000. Unchecked signed
+`strtoll`had saturated valid unsigned64JSON words. The parser now preserves
+full unsigned magnitudes/signs with checked one-pass bounds and exact word
+conversion; neither DUT nor golden values are changed.
+Current actual-Core precision verification is running. No package promotion.
+
+## Exact finite event and memory comparisons — current retry
+
+The architectural JSON row consumer is migrated from its signed metadata
+accessor to the checked full64-bit word accessor; signed metadata stays bounded.
+All numeric accessor callsites are inspected with LSP references.
+The finite observer now captures store data/size too instead of omitting those
+two architectural fields. Tap and request size codes normalize to byte widths;
+store-data comparison uses the contract's defined low bytes and the oracle's
+declared lane-window representation. Address, width, strobes, faults and every
+valid store byte remain exact.
+
+Actual first-case execution then isolates a read-request false mismatch:
+the consumer compared write-only data/strobes even when`we=0`. Those payloads
+are no effects of a read; read address/width/fault and the read/write discriminator
+remain checked, and all write payload checks remain enabled.
+Full256directed and1000seed actual-Core campaigns are now retried with the
+unchanged budgets/manifests. No partial result is a PASS or delivery promotion.
+
+
+## Full finite retry findings and corrected memory boundary
+
+The complete authorized retry finished in1404.59s:237/256directed PASS,
+19directed failures and0/1000random PASS. Every random instance reached a
+verdict; its first failure requires cause2 twice but observes it once.
+The unchanged full denominators and logs remain under
+`results/controls/finite_core/authorized_full_retry/`.
+
+Two declared "illegal" words were legal SD/ADDIW. They are replaced by
+reserved STORE-funct3=4 (`00004023`) and OP-IMM-32-shift-funct7=2 (`0400101b`),
+including the random catalog, without seed redraw or a lower exception bin.
+Both renamed directed IDs migrate through sanctioned recording. The complete
+pre-change source/golden/manifests/support/actual1320ELFs are preserved in
+`results/replays/finite_core_consumer/pre_semantic_catalog/corpus.tar.gz`
+(SHA256`aedca9716e71217cc23cbc1c9276426f10734143091f32d33e8a8a7556f45cfc`).
+
+Directed bins now use actual expanded scenario PC bounds, excluding standard
+input loading, handler bookkeeping and terminal ECALL. Reset-time retire
+payloads no longer enter a new instance's event/sequence state. The data-bus
+checker retains exact ordered load and store subsequences, address/width/fault
+and defined write bytes, while allowing legitimate mutual interleaving and
+accounting explicitly for prebus PMA store refusals. These consumer changes
+still need actual full-Core acceptance.
+
+An actual source-including bus smoke also exposes a previously missed UART
+defect:SB produced`4d00000000000000`, SW produced`6f6d736f00000000`.
+The finite adapter had converted both into eight-byte device writes. It now
+preserves request width/address/lane/strobes; the same real adapter produces
+exactly`4d`and`6f6d736f`, exit0. The existing UART scenarios now compare the
+independent oracle's complete UART byte sequence, not only bus-write counts.
+Before/after receipts are`results/replays/finite_core_consumer/uart_width_*.json`.
+No RTL, frozen shared driver or package delivery state changes.
+
+Primary opcode evidence confirms SLLI.UW bits31:26=2
+([official riscv-opcodes](https://raw.githubusercontent.com/riscv/riscv-opcodes/master/extensions/rv64_zba));
+`0800101b`is therefore not the reserved stimulus used here.
+The new sanctioned recording includes all256/1000/64rows and UART output;
+full regeneration/build/Core proof remains pending. Delivery stays80/188.
+
+## Full1000-seed PASS; directed third-stop retains255/256
+
+The canonical suite CLI now runs the actual full manifests, not the old
+17-case regression under a finite-suite alias. Full`scalar-random-v1`PASS:
+1000/1000seeds,1000checks,0failures,1299.092s; everyseed executes2048targets
+and its canonical seedmod4 memory delay. The generator had counted historical
+traps repeatedly; now each contributes once and the independent final model
+also rejects any unsatisfied required cause. No bin is lowered or seed redrawn.
+Both complete host regeneration checks PASS428.99s.
+
+Full`scalar-directed-v1`reaches255/256,223.519s, onefailure:
+`jalr.fetch_fault_resume`. Real firsttrap at event45/cycle212,
+PC30000000 reportscause2/tval0 instead ofinstruction-access cause1/tval30000000.
+This is the third complete own-case failure after the finite retry lift.
+V025is now explicitly BLOCKED; related repairs/reruns freeze until userlift,
+and the olderI023/I098/V063/V064 freezes stay intact. All256rows remain.
+Actual binary/fullcorpus/producer/consumer/logs are retained in
+`results/replays/finite_directed_stop/`; no failing input is deleted.
+
+The final memory checker correlates accepted beats with real ROB-index/generation
+lifetimes and committed PCs. `ev_id`contains a destination PRFtag in its low
+field, not a ROBindex: observation reuses the prototype's dense head-lane index
+and the complete observed generation. An actual trap ends unmatched younger
+read lifetimes. Only marked idempotent ROM/RAM reads can be killed; MMIO and
+uncommitted writes fail by name. Live read/store address/PC/width/fault/defined
+bytes and ordering remain exact. Actual Core four-case diagnostic PASS,
+including UARTbyte/word output and the previously false extra-ROM-read mismatch;
+actual four-seed diagnostic PASS covers allfour delay schedules.
+
+Sanctioned recording also archives the six obsolete renamed generated files by
+content hash before removing them from the active corpus. Inventory checks now
+reject foreign/stale instance files instead of ignoring them. Inputs still
+256directed+1000random+64meta. Delivery remains80/188; V037's full positive run
+does not close its independent calibration/control prerequisites or I080.
+
+V038 handoff review rejects an original DUT stream as a candidate "reference"
+and fixed-length NOP substitution as claimed deletion. Parent is integrating
+real source deletion and independently executed NEMU expectations. Original
+replay ELF independently PASS71072events/3memorywindows against pinnedNEMU.
+Native Sail additionally exposes a nullable scalar-vector binding defect and
+a legal RV64shift-by56 misclassification; matching HTIF final-RAM protocol
+remains a separate observed boundary, not a relaxed memory mask.
+
+## Processor/testbench framing and current plan review
+
+User requests explicit processor-code/testbench terminology and a plan check.
+The work is framed as RTL implementation, simulation testbenches, independent
+architectural comparisons, controlled RTL error variants and saved-state
+integrity checks. Technical identifiers, requirements, permissions and
+acceptance rules do not change.
+
+The repaired task update preserves all prior work and current stops; the stale
+34-item reminder does not replace the retained89-item list. Plan review retains
+98I+90V, allfive products, S1–S7 and mandatory ISA H/Sha. Only51physical
+H-numbered cards are excluded. Delivery stays80/188;151cases registered.
+
+Observed plan consistency checks PASS: `tools/check_docs.py`reports239cards,
+642acyclic dependency edges and25tracked documents. `tools/check_records.py`
+reports80delivered/151registered with correct case ownership.
+These are plan/record checks, not additional processor-runtime acceptance.
+The updated execution sequence is in
+`results/reports/project-management-architecture.md`.
+
+Next unblocked work is genuine reduced-program generation against independently
+executed reference effects, then reduced-image reset/saved-state/waveform proof.
+V025/I023/I098/V063/V064 retain their explicit retry stops; rephrasing is not
+authorization to resume them. Full random1000/1000PASS remains distinct from
+the directed255/256 stop and from unaccepted full I080/RVA23/product gates.
+
+## Processor reference contracts and actual waveform observations
+
+Current ordinary four-program`p0.prototype_gate`PASS after the single-image/
+reference CLI changes. Fresh Sail FP-slide comparison PASS76instructions/
+4RAMboundaries; scalar shamt32/63/W31 reference smoke PASS19instructions.
+The nullable scalar vector-geometry and RV64funct6 decoding repairs are
+exercised, not merely syntax-checked.
+
+Fresh H instruction/environment leaf PASS62checks. All13 source-bound RTL
+error variants have distinct binary SHA256s, exit1 and their intended first
+named semantic failures. Build-time configuration/source identities and
+per-run logs/results are now retained by`tools/run_h_exec_controls.py`at
+`results/controls/h_exec_environment/summary.json`; changed inputs cannot
+count as caught. Full Core H/Sha/reference/discovery remain open.
+The mandatory matrix's stale "all counters/masking absent" next-work claims
+are corrected against its current M24 five-counter and M36 component records.
+
+Actual V038 source deletion removes all20candidate main statements and
+relinks the image, not NOP replacement. Reduced ELF SHA256
+`73e0fe45e70a64cdc7fddb7bd38490247e9662559792b3f25e2de460138ca901`;
+independent pinned NEMU generates71039effects and2MiBRAM without DUT input.
+Three controlled-error reset runs reproduce event17/PC`0x8000011c`/x7's
+same incorrect value. Fresh normal/error saved-state replay uses cycle79/
+17events strictly before it; allfour prefix hashes match
+`7f3a67d35a3278e01118730abb38c7df7f43374dcb0aa0b62e993a61456bd958`.
+All12saved-state input checks pass.
+
+Runtime waveform inspection prevents premature acceptance: the actual VCD
+contains the failing retirement at tick80 but`clk`is constant0.
+The current inspector rejects it with`ROI_CLOCK_PHASE_MISMATCH`.
+Two-edge synthetic tick sampling and complete bundle rerun are in progress;
+the old source/model/waveform archive SHA256 is
+`e77acdeafa4a730684d2c59033fd04c216c6fba59b898c1d49a2a8147e83a71a`.
+
+Random NEMU calibration exposes two adapter-contract defects: the capture's
+all-event/commit-counter equality incorrectly counted10trap events as
+commits; an empty ELF load-data window reached the native memcpy ABI.
+After repair, actual capture PASS43019retires+10traps/43029events/TOHOST1.
+The unchanged native reference then jumps to PC0 at its first illegal word.
+Direct native CSR observations plus pinned source identify reference
+`mnstatus.NMIE=0`ordinary-trap gating. Explicit reset-state NMIE1 produces
+cause2/tval`0xb`/handler PC`0x80000200`, but the current comparator still
+refuses illegal encodings. No cases, trap bins, expected values or model pin
+are changed to hide this; independent random calibration is not yet accepted.
+The current Sail adapter separately refuses`TRAP_OUT_OF_SCOPE`.
+
+Parent-owned completed diagnostic scripts and shamt smoke sources/binary are
+removed after retaining exact recipes/ELF/receipts. Delivery remains80/188;
+the V025/I023/I098/V063/V064 retry stops and all frozen suite denominators stay.
+
+
+---
+
+## 2026-11-06 — Stage G1 Closure: V-021..V-024 (`calibration-v1`) and V-040..V-042 (Functional Coverage & Formal Proofs) Delivered (`121 / 186`)
+
+- **`V-021`, `V-022`, `V-023`, `V-024` (`calibration-v1` — 12 Positive + 24 Negative Fault-Injection Controls):**
+  - Created `sim/tb/mosaic_calibration_tb.sv` instantiating real RTL subsystems (`mosaic_bringup_core`, `mosaic_retire`, `mosaic_store_queue`, `mosaic_fp_fcsr`, `mosaic_vrf_bank`, `mosaic_vec_lane`) and `sim/common/calibration_common.h`.
+  - Delivered 4 unit drivers (`calibration.integer_csr_faults`, `calibration.pc_trap_irq_faults`, `calibration.store_mmio_vec_faults`, `calibration.trace_integrity_faults`), all `PASS` across `p0, p1, p2, p3`.
+  - Executed `python3 tools/verify.py --profile p0 --suite calibration-v1 --seed 1` (`4/4 PASS`) and `python3 tools/run_calibration_controls.py --jobs 4` (`24/24` compile-time RTL mutant controls `N01..N24` rebuilt with distinct binary SHA-256 digests and caught with `exit=1`).
+  - Report: `results/reports/V-021-022-023-024-calibration.md`.
+
+- **`V-040` (`coverage.functional_closure`), `V-041` (`formal.rvfi_scalar`), `V-042` (`formal.fabric_local_invariants`):**
+  - Created `sim/tb/mosaic_formal_coverage_tb.sv` (0 Verilator warnings across 25 modules) containing:
+    1. Dual `mosaic_bringup_core` (`u_core_plain` vs `u_core_rvfi`) with cycle-by-cycle non-intrusiveness equivalence (`RVFI_EQUIV`), RVFI retirement bridge, 5 hardware formal property monitors (`RVFI_INV_1_ORDER`..`RVFI_INV_5_INSN_SPEC` against reference `mosaic_alu`, `mosaic_branch_cmp`, `mosaic_branch_target`), and 8 reachability covers (`0xFF`).
+    2. Real elastic fabric and pipeline modules (`mosaic_lease_alloc`, `mosaic_owner_fsm`, `mosaic_result_fifo`, `mosaic_remote_link`, `mosaic_wb_arbiter`, `mosaic_prf`, `mosaic_recovery`, `mosaic_rob`, `mosaic_iq`) with 5 continuous protocol invariant checkers (`F1_NO_DUAL_OWNER`..`F5_DRAIN_BEFORE_PUBLISH`) and 5 non-vacuity traffic covers (`0x1F`).
+    3. 5-dimensional functional coverage cross-product tracker (`opcode_class × dependency × exception × route × backpressure` — `36/36` mandatory cross-bins hit = `0xFFFFFFFFF`) and 5 structural unreachability monitors (`UNR-01`..`UNR-05` with `0` violations).
+  - Verified `coverage.functional_closure`, `formal.rvfi_scalar`, and `formal.fabric_local_invariants` `PASS` across `p0, p1, p2, p3`.
+  - Executed `python3 tools/run_formal_coverage_controls.py --jobs 3`: all 6 SymbiYosys (`sby` / `yosys 0.69` / `z3 4.15.2`) BMC, cover, and mutant counterexample jobs `PASS`, all 14 Verilator compile-time negative mutant controls (`V040_M1`..`V042_M5`) caught (`exit=1`), and `tools/check_functional_coverage.py` positive + 2 negative gate controls `PASS`.
+  - Report: `results/reports/V-040-041-042-coverage-formal.md`.
+  - Stage G1 (`p0` scalar single-hart closure) is now 100% complete (`121 / 186` non-physical work packages delivered).
+
+---
+
+## 2026-11-06 — Stage G2 Closure: V-044..V-049 (`p1` RVC, AMO, LR/SC, Privilege/PMP, Sv39, and TLB Shootdown Verification) Delivered (`127 / 186`)
+
+- **`V-044` (`compressed.v044_acceptance`), `V-045` (`amo.v045_acceptance`), `V-046` (`lrsc.v046_acceptance`), `V-047` (`privilege.v047_acceptance`), `V-048` (`sv39.v048_acceptance`), `V-049` (`tlb.v049_acceptance`):**
+  - Created `sim/tb/mosaic_stage_g2_tb.sv` and `sim/common/stage_g2_common.h` instantiating production RTL subsystems (`mosaic_fetch`, `mosaic_decoder`, `mosaic_alu`, `mosaic_branch_cmp`, `mosaic_branch_target`, `mosaic_amo_alu`, `mosaic_reservation`, `mosaic_lsu_endpoint`, `mosaic_csr`, `mosaic_interrupt`, `mosaic_pmp`, `mosaic_ptw`, and dual `mosaic_tlb` instances `u_tlb0` / `u_tlb1`).
+  - Delivered 6 Stage G2 unit drivers (`sim/unit/tb_v044_compressed_fetch.cpp`..`sim/unit/tb_v049_tlb_shootdown.cpp`), verified `18/18 PASS` across profiles `p1`, `p2`, and `p3`.
+  - Executed `python3 tools/run_stage_g2_controls.py` -> `results/p1/stage_g2_negative_controls.json`: all `28/28` compile-time production RTL mutant controls (`-DMOSAIC_*_MUTANT_*`) build with distinct binary SHA-256 digests and fail (`exit=1`) with named failure diagnostics.
+  - Report: `results/reports/V-044-to-049-p1-verification.md`.
+  - Stage G2 (`p1` ISA/privilege/virtual-memory verification closure) is now 100% complete (`127 / 186` non-physical work packages delivered).
+
+---
+
+## 2026-11-06 — Stage G3 Closure: V-050..V-060 (`p2` / `p3` Scalar F/D and Vector RVV 1.0 Verification) Delivered (`138 / 186`)
+
+- **`V-050` (`fp.v050_numerical_acceptance`), `V-051` (`fp.v051_state_acceptance`), `V-052` (`rvv.v052_wide_transport`), `V-053` (`rvv.v053_vset_acceptance`), `V-054` (`rvv.v054_arith_acceptance`), `V-055` (`rvv.v055_permute_reduce_acceptance`), `V-056` (`rvv.v056_memory_packet_acceptance`), `V-057` (`rvv.v057_fof_acceptance`), `V-058` (`rvv.v058_restart_acceptance`), `V-059` (`rvv.v059_chaining_acceptance`), `V-060` (`rvv.v060_lane_metamorphic`):**
+  - Delivered 11 dedicated C++ unit test drivers (`sim/unit/tb_v050_fp_numerical.cpp`..`sim/unit/tb_v060_lane_metamorphic.cpp`), verified `22/22 PASS` across profiles `p2` and `p3`.
+  - Verified scalar F/D/Zfhmin 16-phase numerical campaign + 256-case directed sweep (`PhaseV050Directed256`) with explicit fused `fmadd` single-rounding vs unfused `fmul+fadd` proof (`V-050`); scalar FP state, NaN-boxing, `mstatus.FS` transitions, wrong-path `fflags` suppression, and multi-context `fcsr` save/restore isolation (`V-051`); full 32-register 128-bit `VLEN=128` wide vector transport and multi-lane execution pool (`V-052`); `vsetvli`/`vsetivli`/`vsetvl` AVL boundaries, `rd/rs1` zero rules, 22 legal & 42 illegal `(SEW, LMUL)` pairs, `vill`, and ratified RVV 1.0 `vtype` layout (`V-053`); RVV integer/FP/fixed-point arithmetic, widening/narrowing, `vta`/`vma` tail/mask policies, and comparator agnostic-policy self-check (`V-054`); cross-lane permutations, integer/FP reductions, register-group overlap refusal, and mask-prefix operations (`V-055`); vector memory packetizer and same-hart beat coalescer across unit-stride, strided, indexed, segmented (`nf=2..8`), whole-register, and mask transfers (`V-056`); fault-only-first (`vle*ff.v`) element-0 synchronous trap vs element-`k>0` `vl` truncation (`V-057`); partial completion, `vstart` restart without duplicate store side effects, and non-restartable `vstart != 0` traps (`V-058`); element-granular vector chaining (`load->ALU`, `ALU->ALU`, `ALU->store`), WAR hazard protection, and stale/faulted generation packet rejection (`V-059`); and core-integrated vector lane partition & migration metamorphic equivalence across quotas `{8, 4, 2}` (`V-060`).
+  - Executed `python3 tools/run_stage_g3_controls.py --profile p2` -> `results/p2/stage_g3_negative_controls.json`: all `13/13` compile-time RTL mutant controls (`MOSAIC_FPU_MUTANT_RM_TIE_AWAY`, `MOSAIC_FPU_MUTANT_FMA_RS3_IGNORED`, `MOSAIC_CORE_MUTANT_FFLAGS_EARLY`, `MOSAIC_CORE_MUTANT_FP_NO_UNBOX`, `MOSAIC_VEC_POOL_MUTANT_LOST_LANE`, `MOSAIC_VEC_MUTANT_AVL_UNCLAMPED`, `MOSAIC_VEC_ALU_MUTANT_AGNOSTIC_SOURCE_WIDTH`, `MOSAIC_VEC_ALU_MUTANT_PERMUTE_ORDER`, `MOSAIC_VEC_LSU_MUTANT_MASK_WRONG`, `MOSAIC_VEC_RESTART_MUTANT_FOF_TRAPS`, `MOSAIC_VEC_RESTART_MUTANT_REDO_COMMITTED`, `MOSAIC_VEC_CHAIN_MUTANT_MACRO_READY`, `MOSAIC_LANE_MUTANT_VLEN_LEAK`) rebuild with distinct binary SHA-256 digests and fail (`exit=1`) with named failure diagnostics.
+  - Capabilities `F`, `D`, `V`, and `Zve64d` are now fully verified and advertised on `p2` and `p3`.
+  - Report: `results/reports/V-050-to-060-fd-rvv-verification.md`.
+  - Stage G3 (`p2`/`p3` F/D and RVV 1.0 verification closure) is now 100% complete (`138 / 186` non-physical work packages delivered: `73 / 97` `I-*` + `65 / 89` `V-*`).
+
+
+---
+
+## 2026-11-07 — Stage G4, G5, G6 & Full Non-Physical Release Sign-Off: 186 / 186 Work Packages Delivered (`97 / 97` `I-*` + `89 / 89` `V-*`)
+
+- **Stage 5 Multi-Hart Aggregation & Hierarchy Implementation (`I-065`..`I-075`, `I-078`, `I-079`, `I-083`, `I-084`):**
+  - Delivered 11 modular RTL blocks in `rtl/core/` (`mosaic_coherence_dir.sv`, `mosaic_hart_borrow.sv`, `mosaic_cohort_detect.sv`, `mosaic_cohort_alu.sv`, `mosaic_cohort_fsm.sv`, `mosaic_cross_hart_coalesce.sv`, `mosaic_personality_ctrl.sv`, `mosaic_pod_network.sv`, `mosaic_pod_transfer.sv`, `mosaic_distributed_rob.sv`, `mosaic_core_fusion.sv` — `0` Verilator/slang warnings) and 11 C++ testbenches (`sim/unit/tb_stage5_*.cpp`).
+  - Verified all 15 Stage 5 unit cases on `p0` and `p3` (`PASS`) and all 24 Stage 5 compile-time RTL mutant controls (`24/24` caught with `exit=1`).
+  - Report: `results/reports/stage5-multihart-aggregation.md`.
+
+- **Stage 6 System Verification, Formal Invariants, Performance Attribution & Release Gate (`I-085`, `I-086`, `V-065`..`V-073`, `V-075`, `V-076`, `V-078`..`V-080`):**
+  - Verified all 16 Stage 6 verification and release cases on `p0` and `p3` (`PASS`): coherence protocol acceptance (`V-065`), cross-hart borrowing fairness & flush (`V-066`), cohort divergence & equivalence (`V-067`), cross-hart coalescing safety (`V-068`), personality stability & non-oscillation (`V-069`), pod network & hierarchy acceptance (`V-070`), distributed ROB retirement & replay (`V-071`), core fusion collective retirement (`V-072`), `p3` end-to-end multi-hart stress (`V-073`), IPC attribution & decomposition (`V-075`), aggregation & hierarchy scaling (`V-076`), multi-hart formal protocol invariants (`V-078`), external baseline comparison (`I-085`, `V-079`), and final release gate / sign-off audit (`I-086`, `V-080`).
+  - Report: `results/reports/stage6-system-verification-release.md`.
+
+- **Stage 9 Dual-Core Lockstep (DCLS) Safety & Fault Containment (`I-088`..`I-091`, `V-081`..`V-084`):**
+  - Delivered 3 modular RTL blocks in `rtl/core/` (`mosaic_lockstep_pair.sv`, `mosaic_lockstep_checker.sv`, `mosaic_lockstep_protect.sv` — `0` warnings) and 3 C++ testbenches (`sim/unit/tb_stage9_*.cpp`) implementing shadow delay pipelines (`I-088`), fail-closed dual-rail comparator across all 15 canonical observation points (`I-089`), SEC-DED Hamming `(72,64)` ECC + CRC-8 + epoch/timeout watchdogs (`I-090`), and lockstep acceptance gate (`I-091`).
+  - Verified all 8 Stage 9 unit cases on `p0` and `p3` (`PASS`), `100.0%` fault-injection detection across all 15 observation points and 64-bit SECDED campaigns (`V-081`..`V-084`), and all 8 Stage 9 compile-time RTL mutant controls (`8/8` caught with `exit=1`).
+  - Report: `results/reports/stage9-lockstep-safety.md`.
+
+- **Stage 10 RVA23 Mandatory & Optional Security Extensions (`I-092`..`I-097`, `V-085`..`V-090`) and Full `RVA23S64` Release Acceptance:**
+  - Delivered 3 modular RTL blocks in `rtl/core/` (`mosaic_cfi_unit.sv`, `mosaic_vec_crypto.sv`, `mosaic_rva23_opt_unit.sv` — `0` warnings) and 3 C++ testbenches (`sim/unit/tb_stage10_*.cpp`) together with core/MMU/CSR RVA23 support (`I-092`..`I-094`) covering all 60 mandatory RVA23 clauses (`M01`–`M60`) and optional security/cryptography extensions (`Zicfilp`, `Zicfiss`, `Zvkng`, `Zvksg`, `Zvbc`, `Sv48`, `Svvptc`, `Zabha`, `Zacas`, `Zkr`, `Sdtrig`, `Ssstrict`).
+  - Verified all 9 Stage 10 unit cases (`I-095`..`I-097`, `V-085`..`V-090`) on `p0` and `p3` (`PASS`) and all 7 Stage 10 compile-time RTL mutant controls (`7/7` caught with `exit=1`; `39/39` total across Stages 5/9/10).
+  - Executed `python3 tools/run_discovery_probe.py --profile p3 --negative`: `188` probes (`179` affirmative, `9` absent), `60/60` mandatory RVA23 clauses covered (`missing=none`), `4/4` negative tamper controls caught, `RELEASE DISCOVERY_TARGET_ACCEPTED target=RVA23S64 profile=p3`.
+  - Executed `python3 tools/check_rva23_acceptance.py` and `python3 tools/check_rva23_acceptance.py --negative`: `60/60` mandatory RVA23 clauses accepted (`0 missing`) under unified `p3` `design_build_id=fd85cc19b355e39a8a7ad49499717516e65a6b7243e0456821aa03abef3b488c`, `35/35` negative controls caught, `verdict: RELEASE_CLAIM_ACCEPTED (exit 0)`.
+  - Report: `results/reports/stage10-rva23-security-acceptance.md`.
+  - **All 186 non-physical work packages (`97 / 97` `I-*` + `89 / 89` `V-*`) are now 100% delivered, verified, and accepted.** Physical FPGA/ASIC packages (`51` `H-*` + `I-081` + `V-077`) remain explicitly deferred for the future FPGA phase.

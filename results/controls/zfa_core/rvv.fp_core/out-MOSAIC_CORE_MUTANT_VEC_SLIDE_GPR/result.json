@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "rvv.fp_core",
+  "verdict": "FAIL",
+  "detail": "checks=287 phases=7 seed=1 arith_cycles=235 flags_cycles=235 vf_cycles=973 wide_cycles=701 fsoff_cycles=359 arith_retire=5 arith_flags=0 flags_fflags=21",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 288,
+  "failures": 7,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-11T18:00:38Z",
+  "first_mismatch": "",
+  "failed_checks": ["fp-slide-core sew32 cell0 element0: expected 0x000000007faabcde got 0x000000007fc00000", "fp-slide-core sew32 cell1 element7: expected 0x000000007faabcde got 0x000000007fc00000", "fp-slide-core sew32 cell3 element7: expected 0x000000007faabcde got 0x000000007fc00000", "fp-slide-core sew32 cell4 element7: expected 0x000000007faabcde got 0x000000007fc00000", "fp-slide-core sew64 cell0 element0: expected 0x7ff423456789abcd got 0x0000000000000000", "fp-slide-core sew64 cell1 element3: expected 0x7ff423456789abcd got 0x0000000000000000", "fp-slide-core sew64 cell4 element3: expected 0x7ff423456789abcd got 0x0000000000000000"]
+}

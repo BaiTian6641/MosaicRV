@@ -26,6 +26,7 @@
 #include "memory_model.h"
 #include "mosaic_platform.h"
 #include "sim_common.h"
+#include "../unit/mem_ref.h"
 #include "verilated.h"
 
 namespace {
@@ -577,6 +578,117 @@ int RunInjectedMismatchCase(const mosaic::Options& options, mosaic::Reporter* re
   return reporter->Finish("PASS", "injected mismatch detected and located precisely");
 }
 
+int RunCheckpointStateCase(mosaic::Reporter* reporter) {
+  mosaic::MemoryModel memory;
+  const uint64_t address = MOSAIC_RAM_BASE + 0x3000;
+  memory.Write(address, 8, UINT64_C(0x1122334455667788));
+  memory.SetInputWord(UINT64_C(0xFEDCBA9876543210));
+  memory.Write(MOSAIC_UART_BASE, 1, 'A');
+  memory.Write(MOSAIC_UART_BASE, 1, 'B');
+  uint64_t value = 0;
+  memory.Read(UINT64_C(0x40000000), 8, &value);
+  memory.Write(MOSAIC_TOHOST, 8, MOSAIC_TEST_PASS_CODE);
+  mosaic::CheckpointWriter saved;
+  memory.SaveCheckpoint(&saved);
+  mosaic::MemoryModel resumed;
+  mosaic::CheckpointReader reader(saved.data().data(), saved.size());
+  std::string detail;
+  const bool restored = resumed.RestoreCheckpoint(&reader, &detail);
+  reporter->Check(restored, "nonempty UART/device/protocol checkpoint restores: " + detail);
+  if (restored) {
+    resumed.Read(address, 8, &value);
+    reporter->Check(value == UINT64_C(0x1122334455667788),
+                    "resumed memory preserves architectural RAM");
+    resumed.Read(MOSAIC_FROMHOST, 8, &value);
+    reporter->Check(value == UINT64_C(0xFEDCBA9876543210),
+                    "resumed input device preserves its value");
+    reporter->Check(resumed.uart_output() == "AB" && resumed.finished() &&
+                        resumed.passed() && resumed.exit_code() == 1 &&
+                        resumed.access_fault_count() == 1,
+                    "resumed UART, termination and access-fault state is exact");
+    const auto& events = resumed.device_events();
+    reporter->Check(events.size() == memory.device_events().size(),
+                    "resumed device event cursor is exact");
+    for (size_t i = 0; i < events.size() && i < memory.device_events().size(); ++i) {
+      const auto& expected = memory.device_events()[i];
+      reporter->Check(events[i].address == expected.address &&
+                          events[i].value == expected.value &&
+                          events[i].is_write == expected.is_write,
+                      "resumed consequential device event is exact");
+    }
+  }
+  mosaic::MemoryModel untouched;
+  untouched.Write(address, 8, 0x44);
+  mosaic::CheckpointReader truncated(saved.data().data(), saved.size() - 1);
+  reporter->Check(!untouched.RestoreCheckpoint(&truncated, &detail),
+                  "truncated external state is rejected");
+  untouched.Read(address, 8, &value);
+  reporter->Check(value == 0x44 && !untouched.finished() && untouched.uart_output().empty(),
+                  "rejected restore leaves the previous state intact");
+
+  mosaic::MemoryModel endpoint_memory;
+  mosaic_ref::DataMem endpoint(&endpoint_memory, 3);
+  mosaic_ref::DataMem::Request request;
+  request.addr = address;
+  request.size = 3;
+  endpoint_memory.Write(address, 8, 0x11);
+  endpoint.Accept(request, 9);
+  for (int i = 0; i < 3; ++i) endpoint.Advance();
+  endpoint_memory.Write(address, 8, 0x22);
+  endpoint.Accept(request, 10);
+  endpoint.Advance();
+  endpoint_memory.Write(address, 8, 0x33);
+  endpoint.Accept(request, 11);
+  mosaic::CheckpointWriter queues;
+  endpoint.SaveCheckpoint(&queues);
+  mosaic::CheckpointWriter ram;
+  endpoint_memory.SaveCheckpoint(&ram);
+  mosaic::MemoryModel resumed_memory;
+  mosaic::CheckpointReader ram_reader(ram.data().data(), ram.size());
+  reporter->Check(resumed_memory.RestoreCheckpoint(&ram_reader, &detail),
+                  "pending-transaction memory state restores");
+  mosaic_ref::DataMem resumed_endpoint(&resumed_memory, 3);
+  mosaic::CheckpointReader queue_reader(queues.data().data(), queues.size());
+  const bool queues_restored = resumed_endpoint.RestoreCheckpoint(&queue_reader, &detail);
+  reporter->Check(queues_restored, "mixed ready/inflight queues restore: " + detail);
+  if (queues_restored) {
+    const auto consume = [&](uint64_t expected) {
+      const bool ready = resumed_endpoint.HasResponse();
+      reporter->Check(ready, "resumed transaction has a response at its exact delay");
+      if (ready) {
+        reporter->Check(resumed_endpoint.CurrentResponse().rdata == expected &&
+                            !resumed_endpoint.CurrentResponse().fault,
+                        "resumed response retains its acceptance-time value and order");
+        resumed_endpoint.PopResponse();
+      }
+    };
+    consume(0x11);
+    resumed_endpoint.Advance();
+    reporter->Check(!resumed_endpoint.HasResponse(), "pending response does not arrive early");
+    resumed_endpoint.Advance();
+    consume(0x22);
+    resumed_endpoint.Advance();
+    consume(0x33);
+    reporter->Check(resumed_endpoint.Quiescent() &&
+                        resumed_endpoint.txns().size() == 3 &&
+                        resumed_endpoint.txns()[0].cycle == 9 &&
+                        resumed_endpoint.txns()[1].cycle == 10 &&
+                        resumed_endpoint.txns()[2].cycle == 11,
+                    "resumed drain and accepted-event cursors are exact");
+    resumed_endpoint.Accept(request, 12);
+    for (int i = 0; i < 3; ++i) resumed_endpoint.Advance();
+    consume(0x33);
+  }
+  const uint8_t invalid_bool[] = {2, 1};
+  mosaic::CheckpointReader malformed(invalid_bool, sizeof(invalid_bool));
+  bool flag = false;
+  uint8_t byte = 0;
+  reporter->Check(!malformed.Bool(&flag) && !malformed.U8(&byte) && !malformed.AtEnd(),
+                  "malformed boolean keeps the parser failed closed");
+  return reporter->Finish(reporter->failures() == 0 ? "PASS" : "FAIL",
+                          "complete external checkpoint state and transaction timing");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -592,6 +704,7 @@ int main(int argc, char** argv) {
 
   if (options.case_id == "harness.reset_load_exit") return RunPositiveCase(options, &reporter);
   if (options.case_id == "harness.bad_image") return RunBadImageCase(options, &reporter);
+  if (options.case_id == "harness.checkpoint_state") return RunCheckpointStateCase(&reporter);
   if (options.case_id == "harness.timeout") return RunTimeoutCase(options, &reporter);
   if (options.case_id == "harness.injected_mismatch") {
     return RunInjectedMismatchCase(options, &reporter);

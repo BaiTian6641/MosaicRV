@@ -1,0 +1,287 @@
+{
+  "concurrency": 2,
+  "corpus": {
+    "denominator": {
+      "directed": 256,
+      "meta": 64,
+      "random": 1000
+    },
+    "finite_dir": "tests/programs/p0_finite/generated",
+    "instance_count": 1320,
+    "producer_check": {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/flare/MosaicRV/tools/host_oracle.py",
+        "--check-golden-only",
+        "--p0-finite",
+        "--finite-dir",
+        "/Users/flare/MosaicRV/tests/programs/p0_finite/generated"
+      ],
+      "command_printable": "/opt/homebrew/opt/python@3.14/bin/python3.14 /Users/flare/MosaicRV/tools/host_oracle.py --check-golden-only --p0-finite --finite-dir /Users/flare/MosaicRV/tests/programs/p0_finite/generated",
+      "exit": 0,
+      "output_tail": "check OK: every finite manifest row, source and golden regenerates identically\n"
+    }
+  },
+  "failures": 0,
+  "first_failure": null,
+  "mode": "trace",
+  "profile": "p0",
+  "redraw": "forbidden",
+  "reference": {
+    "abi_manifest": "results/reference/nemu_p0_strict/authorized_absolute_attempt/abi/abi_manifest.json",
+    "abi_manifest_sha256": "511c1cde44dac5b20b0f8c1ef5a3569286f88a0228826731f4e3e79ace052072",
+    "artifact_path": "/home/flare.guest/mosaic-ref-build/nemu_p0_strict_v004-worktree-v3/build/riscv64-nemu-interpreter-so",
+    "artifact_sha256": "acb61a98561f4859e19ce15d38bf72a68a70f78ce9766fdfe4543b29a87b63a9",
+    "commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+    "reg_size": 1400,
+    "source": "nemu_p0_strict_v004"
+  },
+  "schema_version": 1,
+  "scope": "generator calibration on the frozen scalar-random-v1 seeds [0, 1, 2, 3] only; the full 1000-seed Core positives remain a separate denominator, unclaimed here",
+  "seed_records": [
+    {
+      "checks": {
+        "difftest_verdict": "PASS",
+        "event_count": 43029,
+        "events_compared": 43029,
+        "golden_signature_vs_window": true,
+        "golden_trap_bins_vs_events": true,
+        "memory_compare": {
+          "bytes_compared": 33968,
+          "first_mismatch": null,
+          "strict": true,
+          "windows_compared": 6
+        },
+        "native_capture_pass": "PASS",
+        "tohost_compare": {
+          "dut": 1,
+          "match": true,
+          "pass_code": 1,
+          "ref": 1,
+          "ref_source": "trace_read"
+        }
+      },
+      "difftest": {
+        "case_id": "nemu.finite_calib.seed_0000",
+        "command_printable": "/opt/homebrew/opt/python@3.14/bin/python3.14 /Users/flare/MosaicRV/tools/run_nemu_difftest.py --profile p0 --elf /Users/flare/MosaicRV/tests/programs/p0_finite/generated/build/rnd.0000.elf --case-id nemu.finite_calib.seed_0000 --abi-manifest results/reference/nemu_p0_strict/authorized_absolute_attempt/abi/abi_manifest.json --ref-source nemu_p0_strict_v004 --mode trace --guest mosaic-x86 --transport limactl --guest-timeout 1800 --max-cycles 2000000 --max-events 262144 --out-dir /Users/flare/MosaicRV/results/reference/p0_finite_calibration/seed_0000",
+        "elapsed_s": 95.3,
+        "exit": 0,
+        "stderr_tail": "",
+        "stdout_tail": "RESULT PASS nemu.finite_calib.seed_0000 events=43029 memory_windows=6\nrun.json: /Users/flare/MosaicRV/results/reference/p0_finite_calibration/seed_0000/run.json\n"
+      },
+      "inputs": {
+        "case_id": "rnd.0000",
+        "elf": "tests/programs/p0_finite/generated/build/rnd.0000.elf",
+        "elf_sha256": "b7adb852d633e61cf71ca923c63ddaaf9b467a2422a43cdbbf5e3602872eac67",
+        "generator_seeds": {
+          "external": 4987634272076375639,
+          "generator": 14028505330501749954,
+          "memory_delay": 716764458141526877
+        },
+        "golden": "tests/programs/p0_finite/generated/random/golden/seed_0000.json",
+        "golden_sha256": "c12844c817f62c5820da5d2c1c2fbde0c011b97cb63f461904aeb3b0eb90eadb",
+        "inputs": [
+          "0xe89cad6ae3b933c3",
+          "0xf9e15cc1144bb651",
+          "0x8199c0b591044c1f",
+          "0x790293259535fb41"
+        ],
+        "inputs_doc": "tests/programs/p0_finite/generated/random/inputs/seed_0000.json",
+        "inputs_doc_sha256": "b9fbbf6eaa6659fb2e64832a29c283f70cf6d1751b5d57f4db102a73887cfe35",
+        "schedule": 0,
+        "schedule_name": "s0_short",
+        "seed": 0,
+        "source": "tests/programs/p0_finite/generated/random/src/seed_0000.S",
+        "source_sha256": "9810faa10ce0e160f2ac5b72d531920c58e26da10d523345ded4073813242829",
+        "target_count": 2048
+      },
+      "seed": 0,
+      "verdict": "PASS"
+    },
+    {
+      "checks": {
+        "difftest_verdict": "PASS",
+        "event_count": 43064,
+        "events_compared": 43064,
+        "golden_signature_vs_window": true,
+        "golden_trap_bins_vs_events": true,
+        "memory_compare": {
+          "bytes_compared": 33976,
+          "first_mismatch": null,
+          "strict": true,
+          "windows_compared": 6
+        },
+        "native_capture_pass": "PASS",
+        "tohost_compare": {
+          "dut": 1,
+          "match": true,
+          "pass_code": 1,
+          "ref": 1,
+          "ref_source": "trace_read"
+        }
+      },
+      "difftest": {
+        "case_id": "nemu.finite_calib.seed_0001",
+        "command_printable": "/opt/homebrew/opt/python@3.14/bin/python3.14 /Users/flare/MosaicRV/tools/run_nemu_difftest.py --profile p0 --elf /Users/flare/MosaicRV/tests/programs/p0_finite/generated/build/rnd.0001.elf --case-id nemu.finite_calib.seed_0001 --abi-manifest results/reference/nemu_p0_strict/authorized_absolute_attempt/abi/abi_manifest.json --ref-source nemu_p0_strict_v004 --mode trace --guest mosaic-x86 --transport limactl --guest-timeout 1800 --max-cycles 2000000 --max-events 262144 --out-dir /Users/flare/MosaicRV/results/reference/p0_finite_calibration/seed_0001",
+        "elapsed_s": 58.6,
+        "exit": 0,
+        "stderr_tail": "",
+        "stdout_tail": "RESULT PASS nemu.finite_calib.seed_0001 events=43064 memory_windows=6\nrun.json: /Users/flare/MosaicRV/results/reference/p0_finite_calibration/seed_0001/run.json\n"
+      },
+      "inputs": {
+        "case_id": "rnd.0001",
+        "elf": "tests/programs/p0_finite/generated/build/rnd.0001.elf",
+        "elf_sha256": "bf339515ba654f8950f7a15f5595b253d4dfa1999de8c2a2c1981a2d3153a947",
+        "generator_seeds": {
+          "external": 1693152916819468075,
+          "generator": 531739210746399854,
+          "memory_delay": 9427190532239676703
+        },
+        "golden": "tests/programs/p0_finite/generated/random/golden/seed_0001.json",
+        "golden_sha256": "5eaab265297e9830728d438d66fc51c3911a3fd80dde1a50e4b23ae6f10cbb68",
+        "inputs": [
+          "0x18830731e6d9c3e8",
+          "0x218e10e738c95c83",
+          "0xe7a76a1cc02ddbd8",
+          "0x2fb9363cfb1526f4"
+        ],
+        "inputs_doc": "tests/programs/p0_finite/generated/random/inputs/seed_0001.json",
+        "inputs_doc_sha256": "c4f9a937b593c9c27ce6edfe022b22bad48f87cdeb29eb3bf475b17014278e11",
+        "schedule": 1,
+        "schedule_name": "s1_load_heavy",
+        "seed": 1,
+        "source": "tests/programs/p0_finite/generated/random/src/seed_0001.S",
+        "source_sha256": "75f55252f7f55b46ad7c8fd864b257315bb0bff3332ce286f7e2cac3efddd9a5",
+        "target_count": 2048
+      },
+      "seed": 1,
+      "verdict": "PASS"
+    },
+    {
+      "checks": {
+        "difftest_verdict": "PASS",
+        "event_count": 43051,
+        "events_compared": 43051,
+        "golden_signature_vs_window": true,
+        "golden_trap_bins_vs_events": true,
+        "memory_compare": {
+          "bytes_compared": 34080,
+          "first_mismatch": null,
+          "strict": true,
+          "windows_compared": 6
+        },
+        "native_capture_pass": "PASS",
+        "tohost_compare": {
+          "dut": 1,
+          "match": true,
+          "pass_code": 1,
+          "ref": 1,
+          "ref_source": "trace_read"
+        }
+      },
+      "difftest": {
+        "case_id": "nemu.finite_calib.seed_0002",
+        "command_printable": "/opt/homebrew/opt/python@3.14/bin/python3.14 /Users/flare/MosaicRV/tools/run_nemu_difftest.py --profile p0 --elf /Users/flare/MosaicRV/tests/programs/p0_finite/generated/build/rnd.0002.elf --case-id nemu.finite_calib.seed_0002 --abi-manifest results/reference/nemu_p0_strict/authorized_absolute_attempt/abi/abi_manifest.json --ref-source nemu_p0_strict_v004 --mode trace --guest mosaic-x86 --transport limactl --guest-timeout 1800 --max-cycles 2000000 --max-events 262144 --out-dir /Users/flare/MosaicRV/results/reference/p0_finite_calibration/seed_0002",
+        "elapsed_s": 97.1,
+        "exit": 0,
+        "stderr_tail": "",
+        "stdout_tail": "RESULT PASS nemu.finite_calib.seed_0002 events=43051 memory_windows=6\nrun.json: /Users/flare/MosaicRV/results/reference/p0_finite_calibration/seed_0002/run.json\n"
+      },
+      "inputs": {
+        "case_id": "rnd.0002",
+        "elf": "tests/programs/p0_finite/generated/build/rnd.0002.elf",
+        "elf_sha256": "910d86b1ecb4d1ecd57913ca1b46eef82a6cad09445c1371b6bb74ffce5ef55e",
+        "generator_seeds": {
+          "external": 12551275269606642811,
+          "generator": 16975796565118522133,
+          "memory_delay": 15544470541350996069
+        },
+        "golden": "tests/programs/p0_finite/generated/random/golden/seed_0002.json",
+        "golden_sha256": "5ff69fc9ea86b6d202fab0f40720824fab1e50bb62dee3b6c303927f4f4797e6",
+        "inputs": [
+          "0x3c98945c57764604",
+          "0x9ebdb46edac2ee71",
+          "0xbfd06dfac164356f",
+          "0x29f976d48e683b87"
+        ],
+        "inputs_doc": "tests/programs/p0_finite/generated/random/inputs/seed_0002.json",
+        "inputs_doc_sha256": "c288aa074cf74def189b807ea44bf120cc90ae5e903bc190fc896fc98c5b9801",
+        "schedule": 2,
+        "schedule_name": "s2_store_heavy",
+        "seed": 2,
+        "source": "tests/programs/p0_finite/generated/random/src/seed_0002.S",
+        "source_sha256": "a995b14ee67158cf36c969b0ed965d2c1be82a49fa305513e1abce78265d92b8",
+        "target_count": 2048
+      },
+      "seed": 2,
+      "verdict": "PASS"
+    },
+    {
+      "checks": {
+        "difftest_verdict": "PASS",
+        "event_count": 43041,
+        "events_compared": 43041,
+        "golden_signature_vs_window": true,
+        "golden_trap_bins_vs_events": true,
+        "memory_compare": {
+          "bytes_compared": 34260,
+          "first_mismatch": null,
+          "strict": true,
+          "windows_compared": 6
+        },
+        "native_capture_pass": "PASS",
+        "tohost_compare": {
+          "dut": 1,
+          "match": true,
+          "pass_code": 1,
+          "ref": 1,
+          "ref_source": "trace_read"
+        }
+      },
+      "difftest": {
+        "case_id": "nemu.finite_calib.seed_0003",
+        "command_printable": "/opt/homebrew/opt/python@3.14/bin/python3.14 /Users/flare/MosaicRV/tools/run_nemu_difftest.py --profile p0 --elf /Users/flare/MosaicRV/tests/programs/p0_finite/generated/build/rnd.0003.elf --case-id nemu.finite_calib.seed_0003 --abi-manifest results/reference/nemu_p0_strict/authorized_absolute_attempt/abi/abi_manifest.json --ref-source nemu_p0_strict_v004 --mode trace --guest mosaic-x86 --transport limactl --guest-timeout 1800 --max-cycles 2000000 --max-events 262144 --out-dir /Users/flare/MosaicRV/results/reference/p0_finite_calibration/seed_0003",
+        "elapsed_s": 119.5,
+        "exit": 0,
+        "stderr_tail": "",
+        "stdout_tail": "RESULT PASS nemu.finite_calib.seed_0003 events=43041 memory_windows=6\nrun.json: /Users/flare/MosaicRV/results/reference/p0_finite_calibration/seed_0003/run.json\n"
+      },
+      "inputs": {
+        "case_id": "rnd.0003",
+        "elf": "tests/programs/p0_finite/generated/build/rnd.0003.elf",
+        "elf_sha256": "8e04400021f573dead0d5081d34e2f48bae7685453766b97397d6285d2e78cad",
+        "generator_seeds": {
+          "external": 12644212744951879993,
+          "generator": 16593513471365250357,
+          "memory_delay": 17558118213248496126
+        },
+        "golden": "tests/programs/p0_finite/generated/random/golden/seed_0003.json",
+        "golden_sha256": "f24826ffda441b8f7dda0b3a5aad21c25e4f598fe448bdab89d4141888cf5b3f",
+        "inputs": [
+          "0xeed94ed29069c2bf",
+          "0x2abecad7eb78fe6d",
+          "0x70cbb2bf4f039e43",
+          "0x1a89c7ac1a74e6f9"
+        ],
+        "inputs_doc": "tests/programs/p0_finite/generated/random/inputs/seed_0003.json",
+        "inputs_doc_sha256": "f4611e98338e478cb9cddd02eadea50ee0d28fdf4d1ae047f013789775c3ead6",
+        "schedule": 3,
+        "schedule_name": "s3_heavy",
+        "seed": 3,
+        "source": "tests/programs/p0_finite/generated/random/src/seed_0003.S",
+        "source_sha256": "532f48b879edda39f537f799c062a6d977168eb678a13d678aa2ab23c8f26bf4",
+        "target_count": 2048
+      },
+      "seed": 3,
+      "verdict": "PASS"
+    }
+  ],
+  "seeds": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "tool": "tools/run_finite_reference_calibration.py",
+  "verdict": "PASS"
+}

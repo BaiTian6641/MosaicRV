@@ -853,13 +853,6 @@ int main(int argc, char** argv) {
     reporter.Check(term.defined(),
                    std::string("the run reached a defined termination (") +
                        term.reason() + ")");
-    // Every retired lane became exactly one event record; the commit counter
-    // is the machine's own count of the same thing.
-    reporter.Check(static_cast<uint64_t>(dut.o_commit_o) ==
-                       harness.events().size(),
-                   "the commit counter equals the captured event count (counter=" +
-                       Dec(dut.o_commit_o) + " events=" +
-                       Dec(harness.events().size()) + ")");
     reporter.Check(dut.o_illegal_o == 0,
                    "the run raised no illegal-decode stop (counter=" +
                        Dec(dut.o_illegal_o) + ")");

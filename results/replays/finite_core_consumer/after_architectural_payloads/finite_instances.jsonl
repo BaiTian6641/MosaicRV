@@ -1,0 +1,1 @@
+{"case_id":"dir.int.add.00_plus_00","status":"FAIL","cycles":4445,"events":1242,"first_difference":"memory request 2 differs from the declared stream (addr 0x00000000800001c0 we 0)"}

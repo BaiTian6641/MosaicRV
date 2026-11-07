@@ -1,0 +1,10 @@
+{
+  "case_id": "dir.csr_trap.illegal.store_f3_3",
+  "inputs": [
+    "0x0000000000000000",
+    "0x0000000000000000",
+    "0x0000000000000000",
+    "0x0000000000000000"
+  ],
+  "invariant": "STORE funct3=3 is reserved"
+}

@@ -1,0 +1,22 @@
+{
+  "package": "I-077",
+  "case": "perf.equal_resource_compare",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "workloads": [
+    {"id": "ALU_CHAIN", "name": "alu_chain", "park_pc": "0x0000000080000058", "sig0": "0x0000084000000480"},
+    {"id": "stream", "name": "stream", "park_pc": "0x00000000800000e4", "sig0": "0x0000000000000398"},
+    {"id": "vec_stream", "name": "vec_stream", "park_pc": "0x0000000080000058", "sig0": "0x0000000000000008"},
+    {"id": "pair_burst", "name": "pair_burst", "park_pc": "0x00000000800000e8", "sig0": "0x000000a46547ce31"},
+    {"id": "ILP_8", "name": "ILP_8", "park_pc": "0x0000000080000088", "sig0": "0xffffffffffffff38"},
+    {"id": "WB_COLLISION", "name": "WB_COLLISION", "park_pc": "0x0000000080000064", "sig0": "0x02116545850051e4"},
+    {"id": "BANK_CONFLICT", "name": "BANK_CONFLICT", "park_pc": "0x0000000080000060", "sig0": "0x0000000000018761"},
+    {"id": "REMOTE_CHAIN", "name": "REMOTE_CHAIN", "park_pc": "0x0000000080000050", "sig0": "0x0006ed7862b33335"},
+    {"id": "LOAD_MLP_1", "name": "LOAD_MLP_1", "park_pc": "0x0000000080000044", "sig0": "0x00000000000000c8"},
+    {"id": "LOAD_MLP_2", "name": "LOAD_MLP_2", "park_pc": "0x000000008000004c", "sig0": "0xffffffffffffff64"},
+    {"id": "LOAD_MLP_4", "name": "LOAD_MLP_4", "park_pc": "0x000000008000005c", "sig0": "0xfffffffffffffedc"},
+    {"id": "LOAD_MLP_8", "name": "LOAD_MLP_8", "park_pc": "0x000000008000007c", "sig0": "0xfffffffffffffdcc"},
+    {"id": "LOAD_MLP_16", "name": "LOAD_MLP_16", "park_pc": "0x00000000800000bc", "sig0": "0xfffffffffffffbac"},
+    {"id": "BRANCH_RANDOM", "name": "BRANCH_RANDOM", "park_pc": "0x0000000080000064", "sig0": "0xb85c0feef151fad6"}
+  ]
+}

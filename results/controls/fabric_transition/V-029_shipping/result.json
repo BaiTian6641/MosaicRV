@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "fabric.stale_completion_rollback",
+  "verdict": "PASS",
+  "detail": "cells=128 rollback_points=32 delay_perms=4 checks=4448 failures=0 cycles=164",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 4448,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:01:47Z",
+  "first_mismatch": ""
+}

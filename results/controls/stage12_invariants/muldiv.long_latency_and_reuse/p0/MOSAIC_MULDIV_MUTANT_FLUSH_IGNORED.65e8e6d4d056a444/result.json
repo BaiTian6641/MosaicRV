@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "muldiv.long_latency_and_reuse",
+  "verdict": "FAIL",
+  "detail": "directed=32 random=64 checks=765 failures=25 cycles=5996",
+  "seed": 1,
+  "max_cycles": 500000,
+  "checks": 765,
+  "failures": 25,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T02:15:12Z",
+  "first_mismatch": "",
+  "failed_checks": ["st_done_flush: held result killed cleanly and ready restored", "st_done_flush: killed_res_ctr incremented", "mid_flush: md immediately idle and ready after mid-iteration flush", "post_flush_mul: exact result", "mid_flush: only the post-flush MUL wrote PRF; killed DIV never wrote", "rand_md: mid_flush returns to ready", "rand_md: PRF matches oracle", "rand_md: mid_flush returns to ready", "rand_md: result matches oracle", "rand_md: PRF matches oracle", "rand_md: mid_flush returns to ready", "rand_md: result matches oracle", "rand_md: PRF matches oracle", "rand_md: mid_flush returns to ready", "rand_md: result matches oracle", "rand_md: PRF matches oracle", "rand_md: mid_flush returns to ready", "rand_md: result matches oracle", "rand_md: PRF matches oracle", "rand_md: mid_flush returns to ready", "rand_md: result matches oracle", "rand_md: PRF matches oracle", "rand_md: mid_flush returns to ready", "rand_md: result matches oracle", "rand_md: PRF matches oracle"]
+}

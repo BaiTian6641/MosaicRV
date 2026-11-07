@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "nemu.vector_wide_source",
+  "verdict": "FAIL",
+  "detail": "termination=timed_out events=117660 tohost=0x0000000000000000",
+  "seed": 0,
+  "max_cycles": 2000000,
+  "checks": 4,
+  "failures": 2,
+  "image": "build/vector_wide_reference.elf",
+  "expect": "",
+  "tool": "tb_core_nemu/1",
+  "timestamp": "2026-10-07T05:21:01Z",
+  "first_mismatch": "",
+  "failed_checks": ["the run reached a defined termination (timed_out)", "the commit counter equals the captured event count (counter=16 events=117660)"]
+}

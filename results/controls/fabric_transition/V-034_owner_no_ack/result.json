@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.reconfig_drain_publish",
+  "verdict": "FAIL",
+  "detail": "cells=128 drain_states=16 stimuli=8 checks=2796 failures=432 cycles=24",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2796,
+  "failures": 432,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:02:11Z",
+  "first_mismatch": "",
+  "failed_checks": ["S00_M0: FSM entered S_ACK and waits for ack_valid", "S00_M0: participant ack accepted", "S00_M0: atomic publish incremented owner_gen and cleared stop_admit", "S00_M1: FSM entered S_ACK and waits for ack_valid", "S00_M1: participant ack accepted", "S00_M1: atomic publish incremented owner_gen and cleared stop_admit", "S00_M2: FSM entered S_ACK and waits for ack_valid", "S00_M2: FSM holds S_ACK until participant ack_valid", "S00_M2: FSM holds S_ACK until participant ack_valid", "S00_M2: FSM holds S_ACK until participant ack_valid", "S00_M2: participant ack accepted", "S00_M2: atomic publish incremented owner_gen and cleared stop_admit", "S00_M3: FSM entered S_ACK and waits for ack_valid", "S00_M3: participant ack accepted", "S00_M3: atomic publish incremented owner_gen and cleared stop_admit", "S00_M4: FSM entered S_ACK and waits for ack_valid", "S00_M4: participant ack accepted", "S00_M4: atomic publish incremented owner_gen and cleared stop_admit", "S00_M5: FSM entered S_ACK and waits for ack_valid", "S00_M5: participant ack accepted", "S00_M5: atomic publish incremented owner_gen and cleared stop_admit", "S00_M6: FSM entered S_ACK and waits for ack_valid", "S00_M6: participant ack accepted", "S00_M6: atomic publish incremented owner_gen and cleared stop_admit", "S00_M7: FSM entered S_ACK and waits for ack_valid", "S00_M7: participant ack accepted", "S00_M7: atomic publish incremented owner_gen and cleared stop_admit", "S01_M0: FSM entered S_ACK and waits for ack_valid", "S01_M0: participant ack accepted", "S01_M0: atomic publish incremented owner_gen and cleared stop_admit", "S01_M1: FSM entered S_ACK and waits for ack_valid", "S01_M1: participant ack accepted"]
+}

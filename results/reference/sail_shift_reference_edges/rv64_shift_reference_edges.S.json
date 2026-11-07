@@ -1,0 +1,5 @@
+{
+  "source_path": "build/rv64_shift_reference_edges.S",
+  "source_sha256": "7c76088bc1f07dcbd8a7c837bd069ba9b4c5e7e2550b9361352227cf30613cd8",
+  "source": ".option norvc\n.section .text,\"ax\",@progbits\n.globl _start\n_start:\n    li t0, 1\n    slli t1, t0, 32\n    slli t2, t0, 63\n    srli t3, t2, 63\n    srai t4, t2, 63\n    slliw t5, t0, 31\n    li t6, 0x80020000\n    sd t1, 0(t6)\n    sd t2, 8(t6)\n    sd t3, 16(t6)\n    sd t4, 24(t6)\n    sd t5, 32(t6)\n    li t6, 0x80001000\n    li t0, 1\n    sd t0, 0(t6)\n.Lpark:\n    j .Lpark\n.section .results,\"aw\",@nobits\n.balign 8\n.space 40\n"
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "sail.rv64_shift_reference_edges",
+  "verdict": "PASS",
+  "detail": "termination=tohost events=23 tohost=0x0000000000000001",
+  "seed": 0,
+  "max_cycles": 2000000,
+  "checks": 4,
+  "failures": 0,
+  "image": "build/rv64_shift_reference_edges.elf",
+  "expect": "",
+  "tool": "tb_core_nemu/1",
+  "timestamp": "2026-10-12T16:53:45Z",
+  "first_mismatch": ""
+}

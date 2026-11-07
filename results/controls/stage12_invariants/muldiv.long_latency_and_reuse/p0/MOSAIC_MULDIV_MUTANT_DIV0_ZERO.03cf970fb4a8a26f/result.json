@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "muldiv.long_latency_and_reuse",
+  "verdict": "FAIL",
+  "detail": "directed=32 random=64 checks=766 failures=10 cycles=6037",
+  "seed": 1,
+  "max_cycles": 500000,
+  "checks": 766,
+  "failures": 10,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T02:12:11Z",
+  "first_mismatch": "",
+  "failed_checks": ["dir[16:div_by_zero]: md_wb_value_o matches oracle", "dir[16:div_by_zero]: PRF holds exact result with matching generation", "dir[19:divu_by_zero]: md_wb_value_o matches oracle", "dir[19:divu_by_zero]: PRF holds exact result with matching generation", "dir[29:divuw_by_zero]: md_wb_value_o matches oracle", "dir[29:divuw_by_zero]: PRF holds exact result with matching generation", "rand_md: result matches oracle", "rand_md: PRF matches oracle", "rand_md: result matches oracle", "rand_md: PRF matches oracle"]
+}

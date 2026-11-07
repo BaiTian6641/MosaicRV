@@ -90,6 +90,7 @@ module mosaic_load_queue_tb (
     input  logic [63:0]                 lq_alloc_imm,
     input  logic [31:0]                 lq_alloc_size,
     input  logic                        lq_alloc_signed,
+    input  logic                        lq_spec_en,
 
     // ---------------------------------------------------------- load result
     output logic                        lq_result_valid,
@@ -194,6 +195,9 @@ module mosaic_load_queue_tb (
     output logic [31:0]                 o_lq_mem_byte_ctr,
     output logic [31:0]                 o_lq_fault_ctr,
     output logic [31:0]                 o_lq_query_mismatch_ctr,
+    output logic [31:0]                 o_lq_replay_ctr,
+    output logic                        o_lq_violation_valid,
+    output logic [31:0]                 o_lq_violation_id,
     output logic [63:0]                 o_lq_last_fault_cause,
     output logic [63:0]                 o_lq_last_fault_tval,
     output logic [TB_LQ_ENTRIES*TB_LQ_ENTRY_W-1:0] o_lq_entry_pay,
@@ -274,6 +278,7 @@ module mosaic_load_queue_tb (
   logic [63:0]                 sq_fwd_data_s;
   logic                        sq_fwd_blocked_s;
   mosaic_uop_pkg::uop_id_t     lq_result_id_s;
+  mosaic_uop_pkg::uop_id_t     lq_violation_id_s;
   logic [TB_STRB_W-1:0]        lq_result_fwd_mask_s;
   logic [TB_ID_W-1:0]          sq_last_fault_id_s;
 
@@ -302,6 +307,7 @@ module mosaic_load_queue_tb (
       .atomic_id_i            ({TB_ID_W{1'b0}}),
       .atomic_valid_i         (1'b0),
       .flush_valid_i          (1'b0),
+      .spec_en_i              (lq_spec_en),
 
       .sq_entry_pay_i         (o_sq_entry_pay),
       .sq_count_i             (o_sq_count),
@@ -331,6 +337,8 @@ module mosaic_load_queue_tb (
       .result_tval_o          (lq_result_tval),
       .result_fault_o         (lq_result_fault),
       .result_fwd_mask_o      (lq_result_fwd_mask_s),
+      .violation_valid_o      (o_lq_violation_valid),
+      .violation_id_o         (lq_violation_id_s),
 
       .o_count                (o_lq_count),
       .o_inflight_count       (),
@@ -344,12 +352,14 @@ module mosaic_load_queue_tb (
       .o_mem_byte_ctr         (o_lq_mem_byte_ctr),
       .o_fault_ctr            (o_lq_fault_ctr),
       .o_query_mismatch_ctr   (o_lq_query_mismatch_ctr),
+      .o_replay_ctr           (o_lq_replay_ctr),
       .o_last_fault_cause     (o_lq_last_fault_cause),
       .o_last_fault_tval      (o_lq_last_fault_tval),
       .o_entry_pay            (o_lq_entry_pay)
   );
 
   assign lq_result_id = {{(32 - TB_ID_W) {1'b0}}, lq_result_id_s};
+  assign o_lq_violation_id = {{(32 - TB_ID_W) {1'b0}}, lq_violation_id_s};
   assign lq_result_fwd_mask = {{(32 - TB_STRB_W) {1'b0}}, lq_result_fwd_mask_s};
 
   // The load queue's offer and the endpoint handshakes, exported so the driver

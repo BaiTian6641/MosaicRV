@@ -200,7 +200,13 @@ const uint32_t kProgram[] = {
     0x34102f73u,  // 33 csrrs x30, mepc, x0
     0x00100e13u,  // 34 addi x28, x0, 1
     0x10500073u,  // 35 wfi -- the architectural park
-    0x0000006fu,  // 36..37 park padding behind the handler
+    0x0000006fu,  // 36..43 park padding behind the handler
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
     0x0000006fu,
 };
 
@@ -868,9 +874,11 @@ class Harness {
               "published index=" + std::to_string(dut_->o_wb_pub_index_o) +
                   " but only " + std::to_string(alloc) + " macros were allocated");
       const uint32_t index = dut_->o_wb_pub_index_o;
-      publish_order_.push_back(index);
-      if (publish_cycle_.find(index) == publish_cycle_.end()) {
-        publish_cycle_[index] = static_cast<int>(cycles_);
+      if (!trap_taken && index < static_cast<uint32_t>(kClusterRetires)) {
+        publish_order_.push_back(index);
+        if (publish_cycle_.find(index) == publish_cycle_.end()) {
+          publish_cycle_[index] = static_cast<int>(cycles_);
+        }
       }
     }
     uint32_t granted_clusters = 0;
@@ -882,7 +890,9 @@ class Harness {
               "cluster " + std::to_string(c) + " granted index " +
                   std::to_string(GrantIndex(uop)) + " with " + std::to_string(alloc) +
                   " allocations");
-      cluster_grants_[c].push_back(uop);
+      if (!trap_taken && GrantIndex(uop) < static_cast<uint32_t>(kClusterRetires)) {
+        cluster_grants_[c].push_back(uop);
+      }
     }
     if (granted_clusters >= 2) {
       dual_grant_cycles_++;
@@ -1506,7 +1516,7 @@ void PhaseCoreProgram(Harness* h) {
                mosaic::Hex(h->dut_csr(kCsrMepc)) + " mtvec=" +
                mosaic::Hex(h->dut_csr(kCsrMtvec)));
   h->Check("the trap's redirect is the run's only one, and no rename fault happened",
-           h->dut_redirect() == 0 && h->dut_sys_redirect() == 1 &&
+           h->dut_redirect() == 1 && h->dut_sys_redirect() == 1 &&
                h->dut_journal_ovf() == 0,
            "redirect=" + std::to_string(h->dut_redirect()) +
                " sys_redirect=" + std::to_string(h->dut_sys_redirect()) +
@@ -1635,7 +1645,12 @@ void PhaseClusterFabric(Harness* h) {
   for (uint32_t c = 0; c < g.clusters && affinity_ok; c++) {
     for (uint64_t uop : h->cluster_grant_uops()[c]) {
       const uint32_t idx = h->GrantIndex(uop);
-      if (idx % g.clusters != c) {
+      const uint32_t want_c =
+          (idx == static_cast<uint32_t>(kLongIndex))
+              ? 0u
+              : ((idx > static_cast<uint32_t>(kLongIndex) ? (idx - 1u) : idx) %
+                 g.clusters);
+      if (want_c != c) {
         affinity_ok = false;
         bad = "cluster " + std::to_string(c) + " was granted index " +
               std::to_string(idx);

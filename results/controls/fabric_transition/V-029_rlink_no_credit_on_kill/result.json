@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.stale_completion_rollback",
+  "verdict": "FAIL",
+  "detail": "cells=128 rollback_points=32 delay_perms=4 checks=4448 failures=64 cycles=164",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 4448,
+  "failures": 64,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:02:03Z",
+  "first_mismatch": "",
+  "failed_checks": ["RP01_D0: remote link freed credit on kill", "RP01_D1: remote link freed credit on kill", "RP01_D2: remote link freed credit on kill", "RP01_D3: remote link freed credit on kill", "RP03_D0: remote link freed credit on kill", "RP03_D1: remote link freed credit on kill", "RP03_D2: remote link freed credit on kill", "RP03_D3: remote link freed credit on kill", "RP05_D0: remote link freed credit on kill", "RP05_D1: remote link freed credit on kill", "RP05_D2: remote link freed credit on kill", "RP05_D3: remote link freed credit on kill", "RP07_D0: remote link freed credit on kill", "RP07_D1: remote link freed credit on kill", "RP07_D2: remote link freed credit on kill", "RP07_D3: remote link freed credit on kill", "RP09_D0: remote link freed credit on kill", "RP09_D1: remote link freed credit on kill", "RP09_D2: remote link freed credit on kill", "RP09_D3: remote link freed credit on kill", "RP11_D0: remote link freed credit on kill", "RP11_D1: remote link freed credit on kill", "RP11_D2: remote link freed credit on kill", "RP11_D3: remote link freed credit on kill", "RP13_D0: remote link freed credit on kill", "RP13_D1: remote link freed credit on kill", "RP13_D2: remote link freed credit on kill", "RP13_D3: remote link freed credit on kill", "RP15_D0: remote link freed credit on kill", "RP15_D1: remote link freed credit on kill", "RP15_D2: remote link freed credit on kill", "RP15_D3: remote link freed credit on kill"]
+}

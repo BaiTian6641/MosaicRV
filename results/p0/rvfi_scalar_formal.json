@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "task": "V-041",
+  "case": "formal.rvfi_scalar",
+  "status": "PASS",
+  "sby_proofs": [
+    {
+      "job": "v041_rvfi_bmc",
+      "top": "mosaic_rvfi_sby_top",
+      "mode": "bmc",
+      "depth": 6,
+      "defines": [],
+      "engine": "smtbmc z3",
+      "expect_pass": true,
+      "exit_code": 0,
+      "observed_status": "PASS",
+      "control_verdict": "PASS",
+      "log_tail": "SBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] engine_0: ##   0:00:00  Checking assertions in step 2..\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] engine_0: ##   0:00:00  Checking assertions in step 3..\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] engine_0: ##   0:00:00  Checking assertions in step 4..\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] engine_0: ##   0:00:00  Checking assertions in step 5..\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] engine_0: ##   0:00:00  Status: passed\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] engine_0: finished (returncode=0)\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] engine_0: Status returned by engine: pass\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] summary: Elapsed clock time [H:MM:SS (secs)]: 0:00:01 (1)\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:01 (1)\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] summary: engine_0 (smtbmc --nopresat z3) returned pass\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] summary: engine_0 did not produce any traces\nSBY 21:54:37 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_bmc/v041_rvfi_bmc] DONE (PASS, rc=0)"
+    },
+    {
+      "job": "v041_rvfi_cover",
+      "top": "mosaic_rvfi_sby_top",
+      "mode": "cover",
+      "depth": 6,
+      "defines": [],
+      "engine": "smtbmc z3",
+      "expect_pass": true,
+      "exit_code": 0,
+      "observed_status": "PASS",
+      "control_verdict": "PASS",
+      "log_tail": "SBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary: Elapsed clock time [H:MM:SS (secs)]: 0:00:02 (2)\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:02 (2)\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary: engine_0 (smtbmc --nopresat z3) returned pass\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary: cover trace: /Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover/engine_0/trace0.vcd\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary:   reached cover statement mosaic_rvfi_sby_top._witness_.check_cover_mosaic_rvfi_sby_top_sv_156_278 at mosaic_rvfi_sby_top.sv:156.7-156.81 step 2\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary: cover trace: /Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover/engine_0/trace1.vcd\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary:   reached cover statement mosaic_rvfi_sby_top._witness_.check_cover_mosaic_rvfi_sby_top_sv_157_285 at mosaic_rvfi_sby_top.sv:157.7-157.41 step 2\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary: cover trace: /Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover/engine_0/trace2.vcd\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary:   reached cover statement mosaic_rvfi_sby_top._witness_.check_cover_mosaic_rvfi_sby_top_sv_155_272 at mosaic_rvfi_sby_top.sv:155.7-155.77 step 2\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary: cover trace: /Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover/engine_0/trace3.vcd\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] summary:   reached cover statement mosaic_rvfi_sby_top._witness_.check_cover_mosaic_rvfi_sby_top_sv_158_287 at mosaic_rvfi_sby_top.sv:158.7-158.30 step 5\nSBY 21:54:40 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_cover/v041_rvfi_cover] DONE (PASS, rc=0)"
+    },
+    {
+      "job": "v041_rvfi_mutant_x0_cex",
+      "top": "mosaic_rvfi_sby_top",
+      "mode": "bmc",
+      "depth": 6,
+      "defines": [
+        "FORMAL_MUTANT_RVFI_X0"
+      ],
+      "engine": "smtbmc z3",
+      "expect_pass": false,
+      "exit_code": 2,
+      "observed_status": "FAIL_CEX",
+      "control_verdict": "PASS",
+      "log_tail": "SBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] engine_0: ##   0:00:00  Writing trace to Verilog testbench: engine_0/trace_tb.v\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] engine_0: ##   0:00:00  Writing trace to constraints file: engine_0/trace.smtc\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] engine_0: ##   0:00:00  Writing trace to Yosys witness file: engine_0/trace.yw\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] engine_0: ##   0:00:00  Status: failed\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] engine_0: finished (returncode=1)\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] engine_0: Status returned by engine: FAIL\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] summary: Elapsed clock time [H:MM:SS (secs)]: 0:00:01 (1)\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:01 (1)\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] summary: engine_0 (smtbmc --nopresat z3) returned FAIL\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] summary: counterexample trace: /Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex/engine_0/trace.vcd\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] summary:   failed assertion mosaic_rvfi_sby_top._witness_.check_assert_mosaic_rvfi_sby_top_sv_133_236 at mosaic_rvfi_sby_top.sv:133.9-133.39 step 2\nSBY 21:54:41 [/Users/flare/MosaicRV/build/p0/formal_sby/v041_rvfi_mutant_x0_cex/v041_rvfi_mutant_x0_cex] DONE (FAIL, rc=2)"
+    }
+  ],
+  "verilator_mutants": [
+    {
+      "id": "V041_M1_RVFI_INTRUSIVE",
+      "task": "V-041",
+      "define": "MOSAIC_FORMAL_MUTANT_RVFI_INTRUSIVE",
+      "build_ok": true,
+      "binary_sha256": "446feaf05025712226a111168ff4987dc0d06f8a11de1b77a2cadcc5754485c8",
+      "exit_code": 1,
+      "expected_substr": "RVFI_EQUIV: RVFI trace wrapper is strictly non-intrusive",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=564]: V-041: RVFI_EQUIV: RVFI trace wrapper is strictly non-intrusive (u_core_plain == u_core_rvfi)"
+    },
+    {
+      "id": "V041_M2_RVFI_ORDER",
+      "task": "V-041",
+      "define": "MOSAIC_FORMAL_MUTANT_RVFI_ORDER",
+      "build_ok": true,
+      "binary_sha256": "8d2d6f7fd4afc6910b77d976e63a8242bff9e31279a64c00edfe9eb7bb6cc3f5",
+      "exit_code": 1,
+      "expected_substr": "RVFI_INV_1_ORDER",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=564]: V-041: RVFI_INV_1_ORDER: rvfi_order is strictly unique and contiguous (0, 1, 2, ...)"
+    },
+    {
+      "id": "V041_M3_RVFI_X0",
+      "task": "V-041",
+      "define": "MOSAIC_FORMAL_MUTANT_RVFI_X0",
+      "build_ok": true,
+      "binary_sha256": "12fa37d2f4501552a25a278efd6a93085225526987882494178a8ee8317da32f",
+      "exit_code": 1,
+      "expected_substr": "RVFI_INV_2_X0",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=564]: V-041: RVFI_INV_2_X0: x0 reads/writes are hardwired 0 and traps never write rd"
+    },
+    {
+      "id": "V041_M4_RVFI_PC",
+      "task": "V-041",
+      "define": "MOSAIC_FORMAL_MUTANT_RVFI_PC",
+      "build_ok": true,
+      "binary_sha256": "81405edd3d25990f5835e24c6623ae9f3cc4c967f0757cf05405ebd94832fc1b",
+      "exit_code": 1,
+      "expected_substr": "RVFI_INV_3_PC_CAUSALITY",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=564]: V-041: RVFI_INV_3_PC_CAUSALITY: rvfi_pc_rdata matches previous rvfi_pc_wdata across sequential/branch/jump/trap"
+    },
+    {
+      "id": "V041_M5_RVFI_REG",
+      "task": "V-041",
+      "define": "MOSAIC_FORMAL_MUTANT_RVFI_REG",
+      "build_ok": true,
+      "binary_sha256": "32b2e076b7605cb4f6950cfb9f1aeaa1bcc39fb008328ff5c4bc5bad3bc22977",
+      "exit_code": 1,
+      "expected_substr": "RVFI_INV_4_REG_CAUSALITY",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=564]: V-041: RVFI_INV_4_REG_CAUSALITY: rvfi_rs1_rdata/rvfi_rs2_rdata match exact architectural register state"
+    },
+    {
+      "id": "V041_M6_RVFI_SPEC",
+      "task": "V-041",
+      "define": "MOSAIC_FORMAL_MUTANT_RVFI_SPEC",
+      "build_ok": true,
+      "binary_sha256": "68b855e188f1e6df4fb1581dc4b97a341f5f0661c63607239062fe218c20bf16",
+      "exit_code": 1,
+      "expected_substr": "RVFI_INV_5_INSN_SPEC",
+      "caught": true,
+      "output": "CHECK FAILED [cycle=564]: V-041: RVFI_INV_5_INSN_SPEC: retired rd/pc match reference mosaic_alu, mosaic_branch_cmp, and mosaic_branch_target"
+    }
+  ],
+  "properties_verified": [
+    "RVFI_EQUIV (non-intrusive trace wrapper equivalence: u_core_plain == u_core_rvfi)",
+    "RVFI_INV_1_ORDER (unique contiguous retirement order)",
+    "RVFI_INV_2_X0 (x0 hardwired zero & trap writeback suppression)",
+    "RVFI_INV_3_PC_CAUSALITY (sequential, branch, jump, and trap PC causality)",
+    "RVFI_INV_4_REG_CAUSALITY (architectural register read-after-write causality)",
+    "RVFI_INV_5_INSN_SPEC (instruction result & link specification against mosaic_alu, mosaic_branch_cmp, mosaic_branch_target)"
+  ]
+}

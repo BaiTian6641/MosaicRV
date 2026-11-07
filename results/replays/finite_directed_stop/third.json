@@ -1,0 +1,41 @@
+{
+  "task": "V-025",
+  "case": "p0.finite_directed",
+  "profile": "p0",
+  "attempts_after_authorization": 3,
+  "retry_authorized": false,
+  "full_attempts": [
+    {
+      "path": "results/controls/finite_core/authorized_full_retry",
+      "directed_pass": 237,
+      "directed_total": 256
+    },
+    {
+      "path": "results/controls/finite_core/semantic_boundary_retry",
+      "directed_pass": 254,
+      "directed_total": 256
+    },
+    {
+      "path": "results/suites/finite_core_identity_retry/scalar-directed-v1",
+      "directed_pass": 255,
+      "directed_total": 256
+    }
+  ],
+  "remaining_case": "dir.branch_fetch.jalr.fetch_fault_resume",
+  "observed_first_trap": {
+    "cycle": 212,
+    "event_index": 45,
+    "pc": "0x30000000",
+    "cause": 2,
+    "tval": 0
+  },
+  "expected_trap": {
+    "pc": "0x30000000",
+    "cause": 1,
+    "tval": "0x30000000"
+  },
+  "scope": "FreezeV025relatedrepairs/acceptancereruns; do notshrink256. UnderlyingI023RTLfreezeunchanged. IndependentV0371000/1000PASSisretainedwithoutI080promotion.",
+  "archive_sha256": "40bb528dcbdafe0481559b561cd4d43cd1534c4ef4347de562c5564a254ebccc",
+  "binary_sha256": "c22776c4c78c1a3fceda124550e2b0418b17891b1bfe4a539cb0fe94021cf69c",
+  "command": "python3 tools/verify.py --profile p0 --suite scalar-directed-v1 --suite scalar-random-v1 --seed 1 --jobs 2 --threads 1 --build-jobs 6 --out results/suites/finite_core_identity_retry"
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "p0.prototype_gate.component",
+  "verdict": "SNAPSHOT",
+  "detail": "checkpoint captured at cycle 79 with 17 retire events; envelope 9f39790d5dabccee4c82a068f6dca5172ef31a9bc608213450c9810407dae686",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 0,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-12T18:35:38Z",
+  "first_mismatch": ""
+}

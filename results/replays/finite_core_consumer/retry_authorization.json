@@ -1,0 +1,9 @@
+{
+  "user_instruction": "retry meanwhile use web seach to seek potential problems",
+  "decision": "Authorize finite-only diagnosis, repair and retries, with primary-source web research",
+  "scope": ["new finite p0 corpus/oracle/emitter/consumer", "fresh full finite p0 campaigns"],
+  "denominators_unchanged": {"directed":256,"random_seeds":1000,"targets_per_seed":2048,"metamorphic_inputs":64},
+  "does_not_lift": ["I-023","I-098","V-063","V-064"],
+  "failed_attempts_preserved": true,
+  "initial_retry_strategy": "Bounded diagnostic with new state/trace observations, not an unchanged full rerun to reaffirm timeouts"
+}

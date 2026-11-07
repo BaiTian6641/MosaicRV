@@ -1,0 +1,11 @@
+{
+  "date": "2026-10-13",
+  "authorization": "User selected: Allow the defined choice set",
+  "scope": "p0 reference calibration only, software EBREAK instruction",
+  "allowed_mtval": ["zero", "independently observed faulting instruction PC"],
+  "strict_unchanged": ["Core golden requires exact mtval zero", "mcause", "mepc", "pre/post PC", "illegal-instruction mtval", "address/access-fault mtval", "all external/hardware breakpoint comparisons", "all corpus cases and required bins"],
+  "basis": "REPORT_VA_IN_MTVAL_ON_BREAKPOINT",
+  "source": "https://riscv.github.io/riscv-unified-db/manual/html/isa/isa_20240411/exts/Sm.html",
+  "source_rule": "EBREAK may report virtual PC or zero; external breakpoints always report virtual PC",
+  "does_not_lift": ["V-025", "I-023", "I-098", "V-063", "V-064"]
+}

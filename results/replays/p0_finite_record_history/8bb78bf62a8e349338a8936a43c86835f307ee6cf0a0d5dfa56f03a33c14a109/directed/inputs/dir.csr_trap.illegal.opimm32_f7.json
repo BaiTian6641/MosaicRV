@@ -1,0 +1,10 @@
+{
+  "case_id": "dir.csr_trap.illegal.opimm32_f7",
+  "inputs": [
+    "0x0000000000000000",
+    "0x0000000000000000",
+    "0x0000000000000000",
+    "0x0000000000000000"
+  ],
+  "invariant": "OP-IMM-32 with funct7=0x30 is illegal"
+}

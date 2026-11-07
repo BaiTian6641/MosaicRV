@@ -1,0 +1,7 @@
+{
+  "command": "make -C tests/programs/p0_finite/generated -j4 all",
+  "exit": 2,
+  "wall_seconds": 0.13,
+  "error": "No rule to make target random/src/rnd.0000.S, needed by build/rnd.0000.o",
+  "acceptance": "No complete ELF build manifest; frozen denominators unchanged"
+}

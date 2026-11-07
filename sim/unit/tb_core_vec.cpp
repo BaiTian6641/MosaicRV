@@ -192,6 +192,10 @@ class Asm {
     CheckDisp("sw", imm);
     Emit(S(imm, rs2, rs1, 2, 0x23));
   }
+  void Fld(uint32_t fd, uint32_t rs1, int32_t imm) {
+    CheckDisp("fld", imm);
+    Emit(I(imm, rs1, 3, fd, 0x07));
+  }
   void Fsd(uint32_t fs2, uint32_t rs1, int32_t imm) {
     CheckDisp("fsd", imm);
     Emit(S(imm, fs2, rs1, 3, 0x27));
@@ -2580,6 +2584,132 @@ RunResult PhaseFpVfScalar(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   return run;
 }
 
+// FP slide-1 uses f0, not x0; raw vector NaNs never become numerical operands.
+void PhaseFpSlidesCore(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
+                       const Geometry& g, const std::string& name) {
+  for (const bool wide : {false, true}) {
+    const int n = wide ? 4 : 8;
+    const int bytes = wide ? 8 : 4;
+    const uint64_t mask = wide ? UINT64_MAX : UINT64_C(0xFFFFFFFF);
+    const uint64_t scalar = wide ? UINT64_C(0x7FF423456789ABCD)
+                                 : UINT64_C(0xFFFFFFFF7FAABCDE);
+    const uint64_t source[8] = {
+        wide ? UINT64_C(0x7FF4123456789ABC) : UINT64_C(0x7FA12345),
+        wide ? UINT64_C(0x8000000000000000) : UINT64_C(0x80000000),
+        1, wide ? UINT64_C(0xFFF0000000000000) : UINT64_C(0xFF800000),
+        0, UINT64_C(0x7FC98765), UINT64_C(0x40490FDB), UINT64_C(0xBF800000)};
+    Scenario sc;
+    for (int i = 0; i < n; ++i) {
+      if (wide) {
+        sc.Put64(static_cast<uint64_t>(i * bytes), source[i]);
+        sc.Put64(32 + static_cast<uint64_t>(i * bytes), UINT64_C(0xDEADBEEFDEADBEEF));
+      } else {
+        sc.Put32(static_cast<uint64_t>(i * bytes), static_cast<uint32_t>(source[i]));
+        sc.Put32(32 + static_cast<uint64_t>(i * bytes), 0xDEADBEEF);
+      }
+    }
+    sc.Put64(64, scalar);
+    sc.Put64(72, 0);
+    sc.Put64(80, 0xA5);
+    Asm a(g.reset_vector);
+    a.JalX0(0, 0);
+    const size_t handler = a.Here();
+    a.Csrr(5, 0x342);
+    a.LaAbs(6, kSlotBase);
+    a.Sd(5, 6, 64);
+    a.Csrr(5, 0x341);
+    a.Addi(5, 5, 4);
+    a.Csrrw(0, 0x341, 5);
+    a.Mret();
+    const size_t main = a.Here();
+    a.LaAbs(5, a.AddrOf(handler));
+    a.Csrrw(0, 0x305, 5);
+    a.Csrr(5, 0x300);
+    a.Lui(29, 2);
+    a.Or(5, 5, 29);
+    a.Ori(5, 5, 0x200);
+    a.Csrrw(0, 0x300, 5);
+    a.LaAbs(10, kDataBase);
+    const uint32_t vtype = wide ? 0x19 : 0x11;  // e32/e64, m2, tu, mu
+    for (int cell = 0; cell < 8; ++cell) {
+      a.Addi(11, 0, n);
+      a.Vsetvli(7, 11, vtype);
+      a.Addi(12, 10, 0);
+      if (wide) a.Vle64(8, 12); else a.Vle32(8, 12);
+      a.Addi(12, 10, 32);
+      if (wide) a.Vle64(16, 12); else a.Vle32(16, 12);
+      a.Addi(12, 10, 80);
+      a.Vle8(0, 12);
+      a.Fld(0, 10, cell == 5 ? 72 : 64);
+      if (cell == 6 || cell == 7) {
+        a.Addi(11, 0, cell == 6 ? n - 1 : 0);
+        a.Vsetvli(7, 11, vtype | 0x40);  // ta, but vstart>=vl is no-op
+      }
+      const int start = cell == 2 ? 1 : (cell == 6 ? n - 1 : 0);
+      a.Addi(5, 0, start);
+      a.Csrrw(0, 0x008, 5);
+      const bool down = cell == 1 || cell == 3 || cell == 4 || cell == 7;
+      const bool inplace = cell == 4;
+      a.VfOp(inplace ? 8 : 16, 8, 0, down ? 0x0F : 0x0E, 5, cell != 3);
+      a.Addi(11, 0, n);
+      a.Vsetvli(7, 11, vtype);
+      a.Addi(12, 10, 96 + cell * 32);
+      if (wide) a.Vse64(inplace ? 8 : 16, 12); else a.Vse32(inplace ? 8 : 16, 12);
+    }
+    a.LaAbs(6, kSlotBase);
+    a.Fsd(0, 6, 0);
+    a.Csrr(5, 0x001);
+    a.Sd(5, 6, 8);
+    // FS-Off must refuse a slide before any vector write. The older status
+    // write retires first; the trap handler skips exactly that instruction.
+    a.Addi(5, 0, 0x200);
+    a.Csrrw(0, 0x300, 5);
+    a.VfOp(16, 8, 0, 0x0E, 5, true);
+    a.Addi(11, 0, n);
+    a.Vsetvli(7, 11, vtype);
+    a.Addi(12, 10, 352);
+    if (wide) a.Vse64(16, 12); else a.Vse32(16, 12);
+    a.Exit();
+    const uint32_t delta = static_cast<uint32_t>(a.AddrOf(main) - a.AddrOf(0));
+    a.Patch(0, (((delta >> 20) & 1u) << 31) | (((delta >> 1) & 0x3FFu) << 21) |
+                   (((delta >> 11) & 1u) << 20) | (((delta >> 12) & 0xFFu) << 12) | 0x6f);
+    for (size_t i = 0; i < a.words().size(); ++i)
+      sc.image.Put(g.reset_vector + 4ull * i, a.words()[i]);
+    const std::string tag = name + (wide ? " sew64" : " sew32");
+    RunResult run = Execute(dut, reporter, g, tag, sc);
+    for (int cell = 0; cell < 8; ++cell) {
+      const bool down = cell == 1 || cell == 3 || cell == 4 || cell == 7;
+      for (int i = 0; i < n; ++i) {
+        uint64_t want = cell == 4 ? source[i] : UINT64_C(0xDEADBEEFDEADBEEF);
+        const bool active = cell != 6 && cell != 7 && !(cell == 2 && i == 0) &&
+                            !(cell == 3 && ((0xA5 >> i) & 1) == 0);
+        if (active) {
+          if (down ? i == n - 1 : i == 0)
+            want = cell == 5 ? (wide ? 0 : UINT64_C(0x7FC00000)) : scalar;
+          else want = source[down ? i + 1 : i - 1];
+        }
+        const uint64_t offset = 96 + static_cast<uint64_t>(cell * 32 + i * bytes);
+        uint64_t got = run.Data32(offset);
+        if (wide) got |= static_cast<uint64_t>(run.Data32(offset + 4)) << 32;
+        Check(reporter, got == (want & mask),
+              tag + " cell" + Dec(cell) + " element" + Dec(i) + ": expected " +
+                  U64(want & mask) + " got " + U64(got));
+      }
+    }
+    Check(reporter, run.traps.size() == 1 && run.Slot(8) == 2,
+          tag + ": exactly the FS-Off slide traps illegal");
+    Check(reporter, run.Slot(0) == scalar, tag + ": f0 raw payload is preserved");
+    Check(reporter, run.Slot(1) == 0, tag + ": raw slides preserve fflags");
+    for (int i = 0; i < n; ++i) {
+      const uint64_t offset = 352 + static_cast<uint64_t>(i * bytes);
+      uint64_t got = run.Data32(offset);
+      if (wide) got |= static_cast<uint64_t>(run.Data32(offset + 4)) << 32;
+      Check(reporter, got == (UINT64_C(0xDEADBEEFDEADBEEF) & mask),
+            tag + ": FS-Off slide leaves destination element" + Dec(i) + " unchanged");
+    }
+  }
+}
+
 // --- phase 4: FMA (both forms, old-destination RAW), widening .w/.vf, ROD ----
 RunResult PhaseFpWideFma(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                          const Geometry& g, const std::string& name) {
@@ -3279,9 +3409,10 @@ int main(int argc, char** argv) {
       RunResult vf = PhaseFpVfScalar(&dut, &reporter, geometry, "fp-vf-moves");
       RunResult wide = PhaseFpWideFma(&dut, &reporter, geometry, "fp-wide-fma");
       PhaseFpIllegalVec(&dut, &reporter, geometry, "fp-reserved");
+      PhaseFpSlidesCore(&dut, &reporter, geometry, "fp-slide-core");
       RunResult fsoff = PhaseFpFsOffVec(&dut, &reporter, geometry, "fp-fs-off");
       detail = "checks=" + Dec(static_cast<uint64_t>(reporter.checks())) +
-               " phases=6 seed=" + Dec(options.seed) +
+               " phases=7 seed=" + Dec(options.seed) +
                " arith_cycles=" + Dec(arith.cycles) +
                " flags_cycles=" + Dec(flags.cycles) +
                " vf_cycles=" + Dec(vf.cycles) +

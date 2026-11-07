@@ -1,0 +1,25 @@
+{
+  "observed_exit": 1,
+  "failures": [
+    "nonempty UART/device/protocol state restores: device events truncated",
+    "mixed ready and inflight transactions restore: container length exceeds its bound"
+  ],
+  "sha256_abc": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  "inputs": [
+    {
+      "source": "sim/common/memory_model.cpp",
+      "retained": "results/replays/checkpoint_state_order/before/memory_model.cpp",
+      "sha256": "da03414bebbb5fbf8ff8f4b5b85ac9b08654cc7c60009e7d9caa7d357df1d5d0"
+    },
+    {
+      "source": "sim/unit/mem_ref.h",
+      "retained": "results/replays/checkpoint_state_order/before/mem_ref.h",
+      "sha256": "0b7e4e51840b4178f2a317357575947022381c340b3a2630c31c7b30a94b148b"
+    },
+    {
+      "source": "build/checkpoint_state_smoke.cpp",
+      "retained": "results/replays/checkpoint_state_order/before/checkpoint_state_smoke.cpp",
+      "sha256": "2996bcfbf8986baca14c5edc75c42e4d79db2fa3d01092bd1f963f940836e9ab"
+    }
+  ]
+}

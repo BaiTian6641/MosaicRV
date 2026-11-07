@@ -44,9 +44,12 @@ def fail(out, msg):
 
 def main():
     out = {"probe": "nemu_guest_probe", "checks": {}}
-    if len(sys.argv) != 4:
-        return fail(out, "usage: nemu_guest_probe.py <ref-so> <offsets.json> <out.json>")
+    if len(sys.argv) not in (4, 5) or (
+            len(sys.argv) == 5 and sys.argv[4] != "--wrong-regcpy-arity"):
+        return fail(out, "usage: nemu_guest_probe.py <ref-so> <offsets.json> <out.json> [--wrong-regcpy-arity]")
     so_path, offsets_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+    wrong_arity = len(sys.argv) == 5
+    out["control"] = "three-argument regcpy" if wrong_arity else None
     with open(offsets_path) as handle:
         spec = json.load(handle)
     out["ref_so"] = so_path
@@ -133,13 +136,29 @@ def main():
     put(state, "pc", MBASE)
     state_c3 = (ctypes.c_char * reg_size).from_buffer(state)
     so.difftest_regcpy(state_c3, DIFFTEST_TO_REF)
+    expected_add = 12
+    if wrong_arity:
+        # A three-argument LightQS-style caller puts its transfer direction in
+        # slot3. This two-argument native ABI consumes slot2: a valid buffer
+        # with a requested x1=21 write is instead filled from the old state.
+        # Actual ADD/SD effects expose that wrong binding, without a null-pointer
+        # crash or pretending that C's calling convention checks extra arguments.
+        proposed = bytearray(state)
+        put(proposed, "gpr1", 21)
+        proposed_c = (ctypes.c_char * reg_size).from_buffer(proposed)
+        so.difftest_regcpy.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_bool]
+        so.difftest_regcpy(proposed_c, False, DIFFTEST_TO_REF)
+        so.difftest_regcpy.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+        expected_add = 28
     for _ in range(3):
         so.difftest_exec(1)
     got = bytearray(reg_size)
     got_c = (ctypes.c_char * reg_size).from_buffer(got)
     so.difftest_regcpy(got_c, DIFFTEST_TO_DUT)
-    if get(got, "gpr3") != 12:
-        return fail(out, "reference ADD produced x3=%#x, want 12" % get(got, "gpr3"))
+    if get(got, "gpr3") != expected_add:
+        reason = "REGCPY_DIRECTION_MISMATCH" if wrong_arity else "reference ADD"
+        return fail(out, "%s: x3=%#x, want %d" %
+                    (reason, get(got, "gpr3"), expected_add))
     if get(got, "gpr4") != 42:
         return fail(out, "reference ADDI produced x4=%#x, want 42" % get(got, "gpr4"))
     if get(got, "pc") != MBASE + 12:

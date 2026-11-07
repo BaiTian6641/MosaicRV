@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.stale_completion_rollback",
+  "verdict": "FAIL",
+  "detail": "cells=128 rollback_points=32 delay_perms=4 checks=4448 failures=256 cycles=164",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 4448,
+  "failures": 256,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:02:06Z",
+  "first_mismatch": "",
+  "failed_checks": ["RP00_D0: recovery dropped stale epoch response", "RP00_D0: recovery returned credit for stale response", "RP00_D1: recovery dropped stale epoch response", "RP00_D1: recovery returned credit for stale response", "RP00_D2: recovery dropped stale epoch response", "RP00_D2: recovery returned credit for stale response", "RP00_D3: recovery dropped stale epoch response", "RP00_D3: recovery returned credit for stale response", "RP01_D0: recovery dropped stale epoch response", "RP01_D0: recovery returned credit for stale response", "RP01_D1: recovery dropped stale epoch response", "RP01_D1: recovery returned credit for stale response", "RP01_D2: recovery dropped stale epoch response", "RP01_D2: recovery returned credit for stale response", "RP01_D3: recovery dropped stale epoch response", "RP01_D3: recovery returned credit for stale response", "RP02_D0: recovery dropped stale epoch response", "RP02_D0: recovery returned credit for stale response", "RP02_D1: recovery dropped stale epoch response", "RP02_D1: recovery returned credit for stale response", "RP02_D2: recovery dropped stale epoch response", "RP02_D2: recovery returned credit for stale response", "RP02_D3: recovery dropped stale epoch response", "RP02_D3: recovery returned credit for stale response", "RP03_D0: recovery dropped stale epoch response", "RP03_D0: recovery returned credit for stale response", "RP03_D1: recovery dropped stale epoch response", "RP03_D1: recovery returned credit for stale response", "RP03_D2: recovery dropped stale epoch response", "RP03_D2: recovery returned credit for stale response", "RP03_D3: recovery dropped stale epoch response", "RP03_D3: recovery returned credit for stale response"]
+}

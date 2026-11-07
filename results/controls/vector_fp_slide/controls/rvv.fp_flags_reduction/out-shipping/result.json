@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "rvv.fp_flags_reduction",
+  "verdict": "PASS",
+  "detail": "checks=21141 families=15 cells=39 cycles=112046",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 21141,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-11T17:58:42Z",
+  "first_mismatch": ""
+}

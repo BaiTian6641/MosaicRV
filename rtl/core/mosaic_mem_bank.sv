@@ -148,12 +148,16 @@ module mosaic_mem_bank #(
   logic [META_W-1:0]        q_meta_d [NBANKS][DEPTH];
   logic [TSW-1:0]           q_ts_q   [NBANKS][DEPTH];
   logic [TSW-1:0]           q_ts_d   [NBANKS][DEPTH];
+  logic [TSW-1:0]           q_pts_q  [NBANKS][DEPTH];
+  logic [TSW-1:0]           q_pts_d  [NBANKS][DEPTH];
   logic [CNTW-1:0]          q_cnt_q  [NBANKS];
   logic [CNTW-1:0]          q_cnt_d  [NBANKS];
 
   // The in-service register: the whole response identity of the tagless port.
   logic                          inf_valid_q;
+  /* verilator lint_off UNUSEDSIGNAL */
   mosaic_uop_pkg::mem_req_t      inf_req_q;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [META_W-1:0]             inf_meta_q;
   logic [TSW-1:0]                inf_ts_q;
 
@@ -171,7 +175,9 @@ module mosaic_mem_bank #(
   logic [NBANKS-1:0]         pop_now;
   logic [NBANKS-1:0]         kill;
   logic [DEPTH-1:0]          kill_lane [NBANKS];
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [LANES-1:0]          kill_seen;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic                      arb_found;
   logic [SELW-1:0]           arb_sel;
   logic [TSW-1:0]            arb_key;
@@ -193,7 +199,7 @@ module mosaic_mem_bank #(
     arb_sel   = {SELW{1'b0}};
     arb_key   = {TSW{1'b1}};
     for (int unsigned b = 0; b < NBANKS; b = b + 1) begin
-      cand_key = q_ts_q[b][0];
+      cand_key = q_pts_q[b][0];
       if ((q_cnt_q[b] != CNTW'(0)) && (!arb_found || (cand_key < arb_key))) begin
         arb_found = 1'b1;
         arb_sel   = SELW'(b);
@@ -205,7 +211,7 @@ module mosaic_mem_bank #(
   assign svc_valid = arb_found && !inf_valid_q;
   always_comb begin
     for (int unsigned b = 0; b < NBANKS; b = b + 1) begin
-      pop_now[b] = arb_found && svc_ready && (SELW'(b) == arb_sel);
+      pop_now[b] = svc_valid && svc_ready && (SELW'(b) == arb_sel);
     end
   end
   assign svc_req   = q_req_q[arb_sel][0];
@@ -281,6 +287,7 @@ module mosaic_mem_bank #(
         q_req_d[b][k]  = mosaic_uop_pkg::mem_req_t'('0);
         q_meta_d[b][k] = {META_W{1'b0}};
         q_ts_d[b][k]   = {TSW{1'b0}};
+        q_pts_d[b][k]  = {TSW{1'b0}};
       end
       for (int unsigned k = 0; k < DEPTH; k = k + 1) begin
         if (k < q_cnt_q[b]) begin
@@ -289,6 +296,7 @@ module mosaic_mem_bank #(
             q_req_d[b][wr]  = q_req_q[b][k];
             q_meta_d[b][wr] = cur_meta;
             q_ts_d[b][wr]   = q_ts_q[b][k];
+            q_pts_d[b][wr]  = q_pts_q[b][k];
             wr = wr + 1;
           end
         end
@@ -297,6 +305,7 @@ module mosaic_mem_bank #(
         q_req_d[b][wr]  = push_req;
         q_meta_d[b][wr] = push_meta;
         q_ts_d[b][wr]   = push_ts;
+        q_pts_d[b][wr]  = ts_q;
         wr = wr + 1;
       end
       q_cnt_d[b] = CNTW'(wr);
@@ -307,8 +316,10 @@ module mosaic_mem_bank #(
   always_comb begin
     kill_now = 32'd0;
     for (int unsigned b = 0; b < NBANKS; b = b + 1) begin
-      if (kill[b]) begin
-        kill_now = kill_now + 32'd1;
+      for (int unsigned k = 0; k < DEPTH; k = k + 1) begin
+        if (kill_lane[b][k]) begin
+          kill_now = kill_now + 32'd1;
+        end
       end
     end
   end
@@ -333,6 +344,7 @@ module mosaic_mem_bank #(
           q_req_q[b][k]  <= mosaic_uop_pkg::mem_req_t'('0);
           q_meta_q[b][k] <= {META_W{1'b0}};
           q_ts_q[b][k]   <= {TSW{1'b0}};
+          q_pts_q[b][k]  <= {TSW{1'b0}};
         end
       end
     end else begin
@@ -344,6 +356,7 @@ module mosaic_mem_bank #(
           q_req_q[b][k]  <= q_req_d[b][k];
           q_meta_q[b][k] <= q_meta_d[b][k];
           q_ts_q[b][k]   <= q_ts_d[b][k];
+          q_pts_q[b][k]  <= q_pts_d[b][k];
         end
       end
 
@@ -359,8 +372,8 @@ module mosaic_mem_bank #(
         inf_meta_q  <= q_meta_q[arb_sel][0];
         inf_ts_q    <= q_ts_q[arb_sel][0];
         svc_ctr_q[arb_sel] <= svc_ctr_q[arb_sel] + 32'd1;
-        if (maxw_q[arb_sel] < 32'(ts_q - q_ts_q[arb_sel][0])) begin
-          maxw_q[arb_sel] <= 32'(ts_q - q_ts_q[arb_sel][0]);
+        if (maxw_q[arb_sel] < 32'(ts_q - q_pts_q[arb_sel][0])) begin
+          maxw_q[arb_sel] <= 32'(ts_q - q_pts_q[arb_sel][0]);
         end
       end
 

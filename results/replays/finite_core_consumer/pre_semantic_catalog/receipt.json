@@ -1,0 +1,13 @@
+{
+  "archive": "results/replays/finite_core_consumer/pre_semantic_catalog/corpus.tar.gz",
+  "sha256": "aedca9716e71217cc23cbc1c9276426f10734143091f32d33e8a8a7556f45cfc",
+  "retained": "All emitted source/input/golden/manifests/runtime/build support plus1320actualELFs/buildmanifest; .o compiler intermediates excluded",
+  "before_change": "Correct misleading legal-as-illegal declarations and add directed target-region metadata",
+  "observed_directed": "237/256 PASS;19FAIL",
+  "observed_random": "0/1000 PASS;full campaign completed",
+  "denominators": {
+    "directed": 256,
+    "random": 1000,
+    "meta_inputs": 64
+  }
+}

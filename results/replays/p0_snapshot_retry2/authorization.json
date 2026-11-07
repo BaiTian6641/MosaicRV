@@ -1,0 +1,14 @@
+{
+  "scope": "New reset/snapshot replay campaign only: tools/run_p0_replay.py and its saveable p0.prototype_gate variants",
+  "user_selection": "Authorize snapshot-only repair and retries",
+  "authorization": "Repair and further clean retries authorized after three preserved failed attempts",
+  "prior_attempts": [
+    "results/replays/p0_snapshot_current",
+    "results/replays/p0_snapshot_retry1",
+    "results/replays/p0_snapshot_retry2"
+  ],
+  "third_failure": "Activated RTL mutant runs fail reproducibly at event17, but C++ checkpoint attestation incorrectly says none because the fault define is not passed to C++",
+  "unchanged_freezes": ["I-023", "I-098", "V-063", "V-064"],
+  "scope_not_reduced": true,
+  "original_failure_evidence_preserved": true
+}

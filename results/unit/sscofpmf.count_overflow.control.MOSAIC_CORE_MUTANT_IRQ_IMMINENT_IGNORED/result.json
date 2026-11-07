@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-10-06T04:13:20Z",
+  "timestamp": "2026-11-06T22:32:41Z",
   "first_mismatch": "cof-compete: with the count-overflow request pending, exactly lane 0 retires at the edge: every completed younger competitor was held: edge_cycle=535 pending_retires=[0x00000000800000f4 0x00000000800000f8] twin_retires=[0x00000000800000f4 0x00000000800000f8]: expected the contract holds, got contract violated",
   "failed_checks": ["cof-compete: with the count-overflow request pending, exactly lane 0 retires at the edge: every completed younger competitor was held -- edge_cycle=535 pending_retires=[0x00000000800000f4 0x00000000800000f8] twin_retires=[0x00000000800000f4 0x00000000800000f8]", "no contract violation"]
 }

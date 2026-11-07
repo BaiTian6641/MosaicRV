@@ -1,0 +1,7 @@
+{
+  "command": "python3 tools/run_unit.py --case p0.finite_directed --profile p0 --out results/controls/finite_core/current_directed --jobs 1 --build-jobs 6 --threads 1",
+  "status": "CANCELLED",
+  "reason": "Stopped parent-owned full directed run while investigating the first real random Core timeout in the shared new consumer; no directed PASS/FAIL totals inferred",
+  "denominator": 256,
+  "instruction_width_inference": "Not established: the proven prototype also returns one 32-bit instruction per response. No speculative widening fix applied."
+}

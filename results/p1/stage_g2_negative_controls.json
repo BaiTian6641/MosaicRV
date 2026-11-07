@@ -1,0 +1,297 @@
+{
+  "stage": "G2",
+  "tasks": [
+    "V-044",
+    "V-045",
+    "V-046",
+    "V-047",
+    "V-048",
+    "V-049"
+  ],
+  "profile": "p1",
+  "total_mutants": 28,
+  "caught_mutants": 28,
+  "all_caught": true,
+  "mutants": [
+    {
+      "task": "V-044",
+      "case": "compressed.v044_acceptance",
+      "macro": "MOSAIC_DECODER_MUTANT_C_RESERVED_EXEC",
+      "description": "Reserved c.addi4spn nzuimm=0 / 0x0000 decodes as legal instead of trapping",
+      "binary_sha256": "d6a71387b75ef422a9c91a6e6eb87534e5396986b645b6b65c6c6009b8b3a056",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-044 Phase 1 [illegal.zero_0000]: dec_illegal_o=0 expected=1"
+    },
+    {
+      "task": "V-044",
+      "case": "compressed.v044_acceptance",
+      "macro": "MOSAIC_DECODER_MUTANT_C_LUI_IMM",
+      "description": "c.lui immediate shifted by wrong bit offset",
+      "binary_sha256": "64e32bf8a48871432f7a5023c673b8f45a41586eb7d9552f99b992e738326ef8",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-044 Phase 1 [q1.c_lui_pos]: imm=16777216 expected=4096"
+    },
+    {
+      "task": "V-044",
+      "case": "compressed.v044_acceptance",
+      "macro": "MOSAIC_FETCH_MUTANT_DELIVER_16BIT",
+      "description": "mosaic_fetch advances sequential PC by +4 instead of +2 on 16-bit instruction",
+      "binary_sha256": "55ab5d0f14216131d15985229088599de0196896eb0eb31a8efea8c17c38cc7f",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-044 Phase 2: mosaic_fetch o_rsp_live/o_rsp_len mismatch"
+    },
+    {
+      "task": "V-044",
+      "case": "compressed.v044_acceptance",
+      "macro": "MOSAIC_BRANCH_TARGET_MUTANT_1",
+      "description": "JALR target calculation forgets to clear bit 0",
+      "binary_sha256": "305c85f3cb9163ed5e9aeb8968bb8bd039798256e1c9367b72cb204fbadbf113",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-044 Phase 1 [q2.c_jr]: JALR target bit-0 clear mismatch"
+    },
+    {
+      "task": "V-044",
+      "case": "compressed.v044_acceptance",
+      "macro": "MOSAIC_BRANCH_TARGET_MUTANT_2",
+      "description": "Link address uses fixed pc+2 instead of pc+insn_len",
+      "binary_sha256": "3e974d9632099f208d87b955844448b59ddb824e6aa4616de836e9bae8c9d836",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-044 Phase 1: 32-bit JALR at 2-byte aligned PC link/target mismatch"
+    },
+    {
+      "task": "V-045",
+      "case": "amo.v045_acceptance",
+      "macro": "MOSAIC_AMO_MUTANT_MINMAX_SIGNED",
+      "description": "AMOMIN/AMOMAX and AMOMINU/AMOMAXU swap signed and unsigned comparisons",
+      "binary_sha256": "1af1f9fd84f8f6e1667450cb922cfe8b4f3373324fbdd87efde8d434ebe21315",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-045 Phase 2: standalone mosaic_amo_alu .W mismatch"
+    },
+    {
+      "task": "V-045",
+      "case": "amo.v045_acceptance",
+      "macro": "MOSAIC_AMO_MUTANT_SPLIT",
+      "description": "Endpoint releases RMW serialization lock between AMO read and write beats",
+      "binary_sha256": "0b96d8d82e1ef0e2dcd307395a3b9112ca7f64afd36b60b39952040e3e5623f9",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-045 Phase 2: AMO.W lost RMW serialization / split across beats"
+    },
+    {
+      "task": "V-045",
+      "case": "amo.v045_acceptance",
+      "macro": "MOSAIC_AMO_MUTANT_IGNORE_AQR",
+      "description": "Endpoint drops aq/rl ordering attributes on downstream atomic request",
+      "binary_sha256": "3fdfd7ff4e39e17772a83f4b0817f82d68159a48849a6d3b1644a2d7e63a96d0",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-045 Phase 2: AMO.W downstream aq/rl/amo_op attribute mismatch"
+    },
+    {
+      "task": "V-045",
+      "case": "amo.v045_acceptance",
+      "macro": "MOSAIC_LSU_MUTANT_NO_SIGN_EXTEND",
+      "description": "Endpoint zero-extends 32-bit .W result instead of sign-extending from bit 31",
+      "binary_sha256": "dcad2f9c3efa6b1e23342558d884de0a43d2c8f5c86729a6e201b62122dd3223",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-045 Phase 2: AMO.W op=0 returned 0x80000000 expected sign-extended 0xffffffff80000000"
+    },
+    {
+      "task": "V-046",
+      "case": "lrsc.v046_acceptance",
+      "macro": "MOSAIC_LRSC_MUTANT_SC_WRITES_ON_FAIL",
+      "description": "Failed SC still issues a downstream memory write beat",
+      "binary_sha256": "b029190b283d25cd700c0aaeb347bc4bc94276d5b949701c8423dcd842b21462",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-046 Phase 1: SC without prior LR must return 1 and not write memory"
+    },
+    {
+      "task": "V-046",
+      "case": "lrsc.v046_acceptance",
+      "macro": "MOSAIC_LRSC_MUTANT_SC_DOUBLE_WRITE",
+      "description": "Successful SC issues two memory write beats instead of one",
+      "binary_sha256": "ceb6ab66db90b9b2c0c975908d1d43f0daaf8c446507974ee717d30e46c6dbcc",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-046 Phase 1: back-to-back SC.W must fail and leave memory unchanged"
+    },
+    {
+      "task": "V-046",
+      "case": "lrsc.v046_acceptance",
+      "macro": "MOSAIC_LRSC_MUTANT_GRANULE_OVERINVALIDATE",
+      "description": "External write to adjacent 8B granule over-invalidates active reservation",
+      "binary_sha256": "c3a5467d390ad917f4a51c35a12991d96fe48ea877378e0a8402f587df695a3a",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-046 Phase 2b: external write to neighboring 8B granule over-invalidated reservation"
+    },
+    {
+      "task": "V-046",
+      "case": "lrsc.v046_acceptance",
+      "macro": "MOSAIC_LRSC_MUTANT_NO_EXT_INVAL",
+      "description": "External coherence write to reserved granule fails to clear reservation",
+      "binary_sha256": "449118a73929de578b608d3a73d9c83f83350ff115c957fefc15e33360729309",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-046 Phase 2c: partial overlap external write failed to invalidate reservation"
+    },
+    {
+      "task": "V-047",
+      "case": "privilege.v047_acceptance",
+      "macro": "MOSAIC_CSR_MUTANT_MPP_CLEARED",
+      "description": "Trap into M-mode clears mstatus.MPP instead of recording previous privilege",
+      "binary_sha256": "dd64c71206209994559e4e17db17612e1ed71b7cbe468588287baf4493a669fb",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-047 Phase 1: non-delegated S-mode ECALL trap to M-mode failed"
+    },
+    {
+      "task": "V-047",
+      "case": "privilege.v047_acceptance",
+      "macro": "MOSAIC_CSR_MUTANT_MRET_NO_RESTORE",
+      "description": "MRET fails to restore mstatus.MIE from MPIE",
+      "binary_sha256": "e29d310ae4b4535356f4f5a132f5ee5c1dc21087e9ad6d46618d499ba63edae6",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-047 Phase 1: MRET M->S transition failed (priv/MIE/MPP mismatch)"
+    },
+    {
+      "task": "V-047",
+      "case": "privilege.v047_acceptance",
+      "macro": "MOSAIC_PMP_MUTANT_LOCK_IGNORED",
+      "description": "Locked PMP entry (L=1) allows M-mode overwrite",
+      "binary_sha256": "2836e82ac71c7d61412ed179904443f65ec9f68cab9d0f69620c876b4d2cd2b3",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-047 Phase 4a: locked PMP entry 2 was overwritten in M-mode"
+    },
+    {
+      "task": "V-047",
+      "case": "privilege.v047_acceptance",
+      "macro": "MOSAIC_PMP_MUTANT_OVERLAP_INVERTED",
+      "description": "Highest-numbered matching PMP entry wins instead of lowest-numbered entry",
+      "binary_sha256": "99a0f431bbab0f0cdbf01c59b70163c1e9e526c9f76971ed817681b50ea8bd04",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-047 Phase 4d: MPRV=1 with MPP=S failed to enforce S-mode PMP on Entry 0"
+    },
+    {
+      "task": "V-047",
+      "case": "privilege.v047_acceptance",
+      "macro": "MOSAIC_PMP_MUTANT_M_MODE_ENFORCED",
+      "description": "Unlocked PMP entry enforced against M-mode access when MPRV=0",
+      "binary_sha256": "36ba18bcbfb1f20b74f6a7271995f4e7eb2a170ff057b386287f421be9681969",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-047 Phase 4c: unlocked PMP entry 0 must allow M-mode write when MPRV=0"
+    },
+    {
+      "task": "V-048",
+      "case": "sv39.v048_acceptance",
+      "macro": "MOSAIC_PTW_MUTANT_ALLOW_NONCANONICAL",
+      "description": "Walker translates non-canonical Sv39 VA instead of faulting immediately",
+      "binary_sha256": "e2709dbcbfeb72e8786a60300d6f1441bdafcd74a21ffd9bb9d14ed085d15b7a",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-048 Phase 3a: non-canonical VA must fault immediately with 0 PTE reads"
+    },
+    {
+      "task": "V-048",
+      "case": "sv39.v048_acceptance",
+      "macro": "MOSAIC_PTW_MUTANT_PTE_ERROR_OK",
+      "description": "Walker accepts invalid/reserved W=1,R=0 PTE as valid translation",
+      "binary_sha256": "c7aa7e0c9aedd7752f5269851d8051fd1efe613b111dc5d3d9648eeed6d29124",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-048 Phase 3b: V=0 PTE must fault with EXC_LOAD_PAGE"
+    },
+    {
+      "task": "V-048",
+      "case": "sv39.v048_acceptance",
+      "macro": "MOSAIC_PTW_MUTANT_SUPERPAGE_UNALIGNED",
+      "description": "Walker accepts misaligned 2 MiB / 1 GiB superpage leaf",
+      "binary_sha256": "af0e0545daa46fc3f539d78e2ec7130b937e90e20f22438b324325ca3ab362c7",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-048 Phase 3e: misaligned 2 MiB superpage (PPN[8:0]!=0) must fault"
+    },
+    {
+      "task": "V-048",
+      "case": "sv39.v048_acceptance",
+      "macro": "MOSAIC_PTW_MUTANT_SUM_IGNORED",
+      "description": "S-mode load from U=1 page allowed even when sstatus.SUM=0",
+      "binary_sha256": "744f7db35c116773af967c6c09e9199d1248d4c6a9bc14e14d0515b189864aed",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-048 Phase 4b: S-mode U-page SUM=0/SUM=1/fetch permission mismatch"
+    },
+    {
+      "task": "V-048",
+      "case": "sv39.v048_acceptance",
+      "macro": "MOSAIC_PTW_MUTANT_AD_HW_UPDATE",
+      "description": "Walker mutates A=0/D=0 in hardware instead of raising Svade page fault",
+      "binary_sha256": "c154f56787c2dfe174e8b7a933afe4d30fa7b4a45d8b765636c18e870e28d891",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-048 Phase 5: Svade A=0/D=0 fault or hardware PTE write violation"
+    },
+    {
+      "task": "V-049",
+      "case": "tlb.v049_acceptance",
+      "macro": "MOSAIC_TLB_MUTANT_SFENCE_NOOP",
+      "description": "SFENCE.VMA fails to invalidate cached TLB entries",
+      "binary_sha256": "e26a5d6c794e8e668b48d1a7a22f37dba41570028bc444124b72430744f630aa",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-049 Phase 1: SFENCE.VMA failed to invalidate stale TLB entry"
+    },
+    {
+      "task": "V-049",
+      "case": "tlb.v049_acceptance",
+      "macro": "MOSAIC_TLB_MUTANT_FENCE_WRONG_ADDR",
+      "description": "SFENCE.VMA with VA invalidates wrong VPN",
+      "binary_sha256": "be051ac43f55d0863394062f731411e48163cd989367fb042931cf8d56b41b4d",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-049 Phase 1: SFENCE.VMA failed to invalidate stale TLB entry"
+    },
+    {
+      "task": "V-049",
+      "case": "tlb.v049_acceptance",
+      "macro": "MOSAIC_TLB_MUTANT_CANCEL_IGNORED",
+      "description": "Late PTW response across SFENCE.VMA/cancel installs stale PTE into TLB",
+      "binary_sha256": "da2aae1e559fb4c07c28090130acb60443654e09cb65fa5fc64bf6a928e47ec6",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-049 Phase 4a: cancelled PTW walk was not aborted or installed an entry"
+    },
+    {
+      "task": "V-049",
+      "case": "tlb.v049_acceptance",
+      "macro": "MOSAIC_TLB_MUTANT_SATP_NO_FLUSH",
+      "description": "satp write fails to flush non-ASID TLB entries",
+      "binary_sha256": "da59d619ee51053878827a2a42132b851a49593b884efe7c8c60d0ff070a44ce",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-049 Phase 3b: satp_write_i failed to flush TLB"
+    },
+    {
+      "task": "V-049",
+      "case": "tlb.v049_acceptance",
+      "macro": "MOSAIC_TLB_MUTANT_STORE_IGNORES_DIRTY",
+      "description": "Store hits cached TLB entry with D=0 instead of raising store page fault",
+      "binary_sha256": "79bfc1bd5638be2732b8ce733574ed725cfe0ca3d3e7f864cbb70af7e65a5410",
+      "exit_code": 1,
+      "caught": true,
+      "failure_reason": "V-049 Phase 3a: store to cached D=0 TLB entry must fault with EXC_STORE_PAGE"
+    }
+  ]
+}

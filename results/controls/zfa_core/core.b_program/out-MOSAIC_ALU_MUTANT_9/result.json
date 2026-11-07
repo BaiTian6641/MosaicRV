@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "core.b_program",
+  "verdict": "FAIL",
+  "detail": "contract violated: ror x31, x3, x3 (retire 38) carries the ISA's value: x31=0x0000000000000000 expected 0x8000000000000000",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 501,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T08:50:03Z",
+  "first_mismatch": "ror x31, x3, x3 (retire 38) carries the ISA's value: x31=0x0000000000000000 expected 0x8000000000000000: expected the I-093 scalar group executes through the core, got the machine stalled or produced the wrong value",
+  "failed_checks": ["ror x31, x3, x3 (retire 38) carries the ISA's value -- x31=0x0000000000000000 expected 0x8000000000000000", "no contract violation"]
+}

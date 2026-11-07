@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "p0.prototype_gate",
+  "verdict": "PASS",
+  "detail": "programs=4 clusters=2 all_clusters_alive=cycle 13 all_clusters_iq=cycle 444056 remote_route=program position 1 (pc 0x0000000080000004) granted at cycle 10: fixed cluster 1 -> dynamic cluster 0 wb_collision=cycle 444565 ooo_completion=cycle 444007 in_order_retires=284449",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 53,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-07T11:31:21Z",
+  "first_mismatch": ""
+}

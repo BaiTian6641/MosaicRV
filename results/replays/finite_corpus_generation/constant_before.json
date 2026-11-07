@@ -1,0 +1,13 @@
+{
+  "source_snapshot": "tools/mosaic/p0_finite_isa.py#FACE:366-395",
+  "actual_oracle_source": "tools/mosaic/p0_finite_oracle.py#651E",
+  "constant_failures": [
+    {"rd": 5, "requested": "0x80000200", "actual": "0xffffffff80000200"},
+    {"rd": 5, "requested": "0x7fffffff", "actual": "0xffffffff7fffffff"},
+    {"rd": 5, "requested": "0x8000000080000000", "actual": "0x7fffffff80000000"},
+    {"rd": 31, "requested": "0x1234567880000000", "actual": "0xffffffff00000000"}
+  ],
+  "bounded_directed_diagnostic": {"command": "python3 build/probe_finite_generation.py", "first_case": "dir.int.add.00_plus_00", "exit": 1, "wall_seconds": 1.12, "error": "MachineStuck: machine exceeded 400000 steps at pc 0xffffffff80000200"},
+  "missing_fetch_limit_before": {"configured_max_steps": 2, "actual_steps_without_refusal": 4},
+  "conclusion": "Incorrect RV64 constant construction sends the trap handler to an unmapped sign-extended address; the original missing-fetch path bypassed the oracle step bound. The complete exit137 resource cause was not instrumented."
+}

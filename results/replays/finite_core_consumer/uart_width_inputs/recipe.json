@@ -1,0 +1,11 @@
+{
+  "source_path": "build/finite_bus_uart_smoke.cpp",
+  "source_sha256": "a042e72cbb290a0a6c379172eb50e6760842ffcce0b2be8eebfbc2e896e7996d",
+  "source": "#define main finite_program_main_unused\n#include \"../sim/unit/tb_core_finite.cpp\"\n#undef main\n\nint main() {\n  unsigned failures = 0;\n  for (unsigned size_code : {0u, 2u}) {\n    mosaic::MemoryModel mem;\n    FiniteDataMem bus(&mem, 1, 1);\n    FiniteDataMem::Request req;\n    req.we = true;\n    req.addr = MOSAIC_UART_BASE;\n    req.size = size_code;\n    req.wstrb = size_code == 0 ? 1 : 15;\n    req.wdata = size_code == 0 ? UINT64_C(0x4d) : UINT64_C(0x6f736d6f);\n    bus.Accept(req, 0);\n    const std::string expected = size_code == 0 ? \"M\" : \"omso\";\n    const std::string& got = mem.uart_output();\n    std::printf(\"UART size=%u expected=\", 1u << size_code);\n    for (unsigned char byte : expected) std::printf(\"%02x\", byte);\n    std::printf(\" observed=\");\n    for (unsigned char byte : got) std::printf(\"%02x\", byte);\n    std::printf(\" fault=%u\\n\", bus.txns()[0].fault ? 1u : 0u);\n    if (got != expected || bus.txns()[0].fault) ++failures;\n  }\n  return failures == 0 ? 0 : 1;\n}\n",
+  "binary": "after_adapter_smoke",
+  "binary_sha256": "1a8f59f8b2d7ab3e97376e489b874dc4a74eb76dd68b47e4809c5139b7a96f45",
+  "compile": "clang++ -O2 -std=c++17 -Wl,-dead_strip -I/opt/homebrew/Cellar/verilator/5.052/share/verilator/include -I/opt/homebrew/Cellar/verilator/5.052/share/verilator/include/vltstd -Isim/common -Isim/unit -Ibuild/p0/sim -Ibuild/p0/unit/p0.finite_directed/obj_dir build/finite_bus_uart_smoke.cpp build/p0/unit/p0.finite_directed/obj_dir/Vmosaic_core_tb__ALL.a build/p0/unit/p0.finite_directed/obj_dir/memory_model.o build/p0/unit/p0.finite_directed/obj_dir/elf_loader.o build/p0/unit/p0.finite_directed/obj_dir/sim_common.o build/p0/unit/p0.finite_directed/obj_dir/verilated.o build/p0/unit/p0.finite_directed/obj_dir/verilated_threads.o -pthread -o build/finite_bus_uart_smoke",
+  "scope": "Actual source-including FiniteDataMem smoke; no copied implementation or full-Core acceptance claim",
+  "shipping_objects_at_build": "existing authorized_full_retry p0.finite_directed model/harness objects",
+  "source_snapshot_at_build": "tb_core_finite.cpp#8A54 adapter implementation, before later event-row/invariant/schema-only changes"
+}

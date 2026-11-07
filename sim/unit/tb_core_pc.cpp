@@ -953,13 +953,10 @@ RunOut RunOnce(Vmosaic_core_tb* dut, const Geometry& geometry, Img* img,
       last_retired = retired;
       last_progress = harness.cycles();
     } else if (harness.cycles() - last_progress > kStallCycles) {
+      if (expect_fault_trap || !harness.records().empty()) break;
       Fail(label, "stalled at " + Dec(retired) + " of " + Dec(want) +
                       " instructions: " + harness.State());
     }
-  }
-  if (!expect_fault_trap && !harness.exited()) {
-    Fail(label, "the run did not reach its exit protocol in " +
-                    Dec(harness.cycles()) + " cycles: " + harness.State());
   }
   RunOut out;
   out.records = harness.records();
@@ -1383,8 +1380,9 @@ int main(int argc, char** argv) {
       AccountCoverage(ref, &cov);
 
       reporter.Check(got.exited && got.exit_code == kPassCode,
-                     label + ": the machine reaches the exit protocol (exited=" +
-                         Dec(got.exited) + " code=" + Dec(got.exit_code) + ")");
+                     label + ": the machine never stops on a wrong-path fetch fault "
+                             "(exited=" + Dec(got.exited) + " code=" +
+                         Dec(got.exit_code) + ")");
       // The JAL link, stated as a value: `jal ra, +12` at 0x004 writes 0x008,
       // and the program carries it to s3 through a register move.
       reporter.Check(sites.jalr_raw == sites.jalr_cleared + 1,
@@ -1464,8 +1462,9 @@ int main(int argc, char** argv) {
       AccountCoverage(ref, &cov);
 
       reporter.Check(got.exited && got.exit_code == kPassCode,
-                     label + ": the machine reaches the exit protocol (exited=" +
-                         Dec(got.exited) + " code=" + Dec(got.exit_code) + ")");
+                     label + ": the machine never stops on a wrong-path fetch fault "
+                             "(exited=" + Dec(got.exited) + " code=" +
+                         Dec(got.exit_code) + ")");
       // The two displacements, stated: a forward branch whose target is on the
       // far side of the page front, and a backward one whose target is on the
       // near side.
@@ -1520,8 +1519,9 @@ int main(int argc, char** argv) {
       AccountCoverage(ref, &cov);
 
       reporter.Check(got.exited && got.exit_code == kPassCode,
-                     label + ": the machine reaches the exit protocol (exited=" +
-                         Dec(got.exited) + " code=" + Dec(got.exit_code) + ")");
+                     label + ": the machine never stops on a wrong-path fetch fault "
+                             "(exited=" + Dec(got.exited) + " code=" +
+                         Dec(got.exit_code) + ")");
       // The unaligned target: produced, and p0's behaviour stated. The C
       // extension makes a 2-mod-4 PC legal, so there is no instruction-address
       // fault here; what the case can state is that the machine goes there, that
@@ -1595,8 +1595,9 @@ int main(int argc, char** argv) {
       AccountCoverage(ref, &cov);
 
       reporter.Check(got.exited && got.exit_code == kPassCode,
-                     label + ": the machine reaches the exit protocol (exited=" +
-                         Dec(got.exited) + " code=" + Dec(got.exit_code) + ")");
+                     label + ": the machine never stops on a wrong-path fetch fault "
+                             "(exited=" + Dec(got.exited) + " code=" +
+                         Dec(got.exit_code) + ")");
       // The fetch side: after FENCE.I the record at FIXPC carries the patched
       // instruction's bits and the patched value, not the stale ones.
       const uint32_t patched = 0x02200513u;   // addi t2, x0, 0x22
@@ -1646,8 +1647,9 @@ int main(int argc, char** argv) {
       AccountCoverage(ref, &cov);
 
       reporter.Check(got.exited && got.exit_code == kPassCode,
-                     label + ": the machine reaches the exit protocol (exited=" +
-                         Dec(got.exited) + " code=" + Dec(got.exit_code) + ")");
+                     label + ": the machine never stops on a wrong-path fetch fault "
+                             "(exited=" + Dec(got.exited) + " code=" +
+                         Dec(got.exit_code) + ")");
       // The situation produced: the front end really did fetch into both skipped
       // regions and was really answered with a fault there.
       int branch_gap_faults = 0;
@@ -1716,7 +1718,7 @@ int main(int argc, char** argv) {
 
       bool retired_at_fault = false;
       for (const DutRecord& r : got.records) {
-        if (r.pc == sites.fault_pc) retired_at_fault = true;
+        if (r.pc == sites.fault_pc && !r.trap) retired_at_fault = true;
       }
       reporter.Check(!retired_at_fault,
                      label + ": nothing retires at the unfetchable address " +

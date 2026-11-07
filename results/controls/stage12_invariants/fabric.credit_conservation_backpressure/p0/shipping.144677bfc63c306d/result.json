@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "fabric.credit_conservation_backpressure",
+  "verdict": "PASS",
+  "detail": "checks=80 failures=0 cycles=109",
+  "seed": 1,
+  "max_cycles": 500000,
+  "checks": 80,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T02:17:27Z",
+  "first_mismatch": ""
+}

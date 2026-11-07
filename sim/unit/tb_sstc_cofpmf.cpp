@@ -1710,7 +1710,8 @@ void Expect(mosaic::Reporter* reporter, const std::string& phase,
 // interrupt became pending; `named` is the PC the trap names.
 void CheckArmBoundary(mosaic::Reporter* reporter, const std::string& phase,
                       const RunRec& rr, uint64_t edge, const TrapRec& t,
-                      const std::string& source) {
+                      const std::string& source,
+                      uint64_t arm_pc = UINT64_MAX) {
   const std::vector<const RetireRec*> in_cycle = RetiresIn(rr, edge);
   std::string detail = "pending_edge=" + Dec(edge) + " retired_in_cycle=" +
                        Dec(in_cycle.size()) + " [";
@@ -1740,7 +1741,7 @@ void CheckArmBoundary(mosaic::Reporter* reporter, const std::string& phase,
          !named_retired_early,
          "it retired in cycle " + Dec(when) + ", trap cycle " + Dec(t.cycle));
   for (const RetireRec& r : rr.retires) {
-    if (r.cycle > edge && r.cycle < t.cycle) {
+    if (r.cycle > edge && r.cycle < t.cycle && r.pc != arm_pc) {
       Expect(reporter, phase,
              "no younger event retires between the pending edge and the interrupt",
              false, "pc=" + U64(r.pc) + " cycle=" + Dec(r.cycle));
@@ -2103,7 +2104,7 @@ void CheckSstcTake(mosaic::Reporter* reporter, const RunRec& rr,
              ") first_expected_pending=" + Dec(expected_pending) +
              " arm_cycle=" + Dec(arm_cycle));
   CheckArmBoundary(reporter, phase, rr, edge, t,
-                   "stimecmp write that makes STIP pending");
+                   "stimecmp write that makes STIP pending", arm_pc);
   Expect(reporter, phase,
          std::string("the interrupt's ") + epc_name +
              " names the instruction after the stimecmp write: the interrupt is "

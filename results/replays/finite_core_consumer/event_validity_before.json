@@ -1,0 +1,11 @@
+{
+  "actual_after_linkage": {"case":"dir.int.add.00_plus_00","reached_tohost":true,"retire_events":1242,"first_failure":"retire19 invalid GPR value: model8000006c, DUT0, PC80000068"},
+  "defects": [
+    "Directed comparator checks rd/value even when GPR write-valid is false; x0-discarded JAL has no architectural destination value",
+    "SampleEvents applies the64-bit payload helper to packed32-bit instruction lanes; the helper's scalar overload ignores lane, duplicating lane0 into lane1",
+    "Observed dual-retire PCs80000304/80000308 both logged00ce9e93, though second destination x30/value1 belongs to a different instruction"
+  ],
+  "repairs": ["Use existing mosaic::PackedField(...,lane,32) for instruction bits", "Apply each payload group's validity after comparing its validity flag", "Remove unused local PackedField implementation"],
+  "no_dut_change": true,
+  "no_architectural_compare_weakened": "Every valid GPR/CSR/store-address/trap payload remains exact; invalid bus payload is not architectural state"
+}

@@ -1,0 +1,14 @@
+{
+ "command": [
+  "/Users/flare/MosaicRV/build/p3/h_exec_controls/MOSAIC_H_EXEC_MUTANT_ENVCFG_NO_MGATE/h.exec_environment",
+  "--case",
+  "h.exec_environment",
+  "--out",
+  "/Users/flare/MosaicRV/results/controls/h_exec_environment/MOSAIC_H_EXEC_MUTANT_ENVCFG_NO_MGATE",
+  "--seed",
+  "1",
+  "--max-cycles",
+  "200000"
+ ],
+ "observed_exit": 1
+}

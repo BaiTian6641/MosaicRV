@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.reconfig_drain_publish",
+  "verdict": "FAIL",
+  "detail": "cells=128 drain_states=16 stimuli=8 checks=2796 failures=256 cycles=24",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2796,
+  "failures": 256,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:02:14Z",
+  "first_mismatch": "",
+  "failed_checks": ["S00_M0: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S00_M0: duplicate ctrl_seq did not start a second transition", "S00_M1: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S00_M1: duplicate ctrl_seq did not start a second transition", "S00_M2: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S00_M2: duplicate ctrl_seq did not start a second transition", "S00_M3: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S00_M3: duplicate ctrl_seq did not start a second transition", "S00_M4: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S00_M4: duplicate ctrl_seq did not start a second transition", "S00_M5: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S00_M5: duplicate ctrl_seq did not start a second transition", "S00_M6: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S00_M6: duplicate ctrl_seq did not start a second transition", "S00_M7: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S00_M7: duplicate ctrl_seq did not start a second transition", "S01_M0: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S01_M0: duplicate ctrl_seq did not start a second transition", "S01_M1: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S01_M1: duplicate ctrl_seq did not start a second transition", "S01_M2: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S01_M2: duplicate ctrl_seq did not start a second transition", "S01_M3: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S01_M3: duplicate ctrl_seq did not start a second transition", "S01_M4: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S01_M4: duplicate ctrl_seq did not start a second transition", "S01_M5: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S01_M5: duplicate ctrl_seq did not start a second transition", "S01_M6: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S01_M6: duplicate ctrl_seq did not start a second transition", "S01_M7: repeating accepted ctrl_seq in S_IDLE is a no-op duplicate", "S01_M7: duplicate ctrl_seq did not start a second transition"]
+}

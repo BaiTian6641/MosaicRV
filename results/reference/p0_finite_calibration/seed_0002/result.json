@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "nemu.finite_calib.seed_0002",
+  "verdict": "PASS",
+  "detail": "termination=tohost events=43051 tohost=0x0000000000000001",
+  "seed": 0,
+  "max_cycles": 2000000,
+  "checks": 3,
+  "failures": 0,
+  "image": "/Users/flare/MosaicRV/tests/programs/p0_finite/generated/build/rnd.0002.elf",
+  "expect": "",
+  "tool": "tb_core_nemu/1",
+  "timestamp": "2026-11-06T21:29:11Z",
+  "first_mismatch": ""
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.bounded_forward_progress",
+  "verdict": "FAIL",
+  "detail": "windows=8 classes=4 checks=224 failures=5 cycles=269",
+  "seed": 1,
+  "max_cycles": 500000,
+  "checks": 224,
+  "failures": 5,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T02:17:50Z",
+  "first_mismatch": "",
+  "failed_checks": ["escape_path: request 1 served in FIFO order", "escape_path: request 2 served in FIFO order", "escape_path: request 3 served in FIFO order", "escape_path: all 4 requests granted (3 via escape), 0 dropped", "coupled_progress: arbiter reported zero assumption violations or drops"]
+}

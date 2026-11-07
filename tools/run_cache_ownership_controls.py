@@ -41,7 +41,7 @@ def main() -> int:
         flags = run_unit.VERILATOR_FLAGS
         run_unit.VERILATOR_FLAGS = flags + (["-D" + define] if define else [])
         try:
-            log = run_unit.build_case(args.profile, build_id, entry)
+            log, _ = run_unit.build_case(args.profile, build_id, entry)
         except RuntimeError as error:
             print("FAIL: " + str(error))
             return 1

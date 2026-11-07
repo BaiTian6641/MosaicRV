@@ -10,7 +10,37 @@ implementing
 > 而非粗略浮点容差。
 > Fail: 把 vector FP 顺序任意改变到规范不允许的结果。
 
-## STATUS: COMPLETE (unit); NOT WIRED INTO THE CORE
+## Current scope — integrated FP unit, not full V/RVA23 acceptance
+
+The current unit supports15stable families and is wired into Core. Family13
+now includes raw FP slide1up/down as ops7/8, preserving existing IDs and
+capability width. FP scalar f0 is real; valid single boxes retain raw payloads,
+invalid boxes yield canonical NaN, and double scalar operands retain all64bits.
+Slides use ordered neighboring reads, forbid up-overlap and permit in-place down.
+Masked insertion, nonzero vstart, VL0, group alignment and FS-Off have actual
+consumer checks; raw sNaNs never issue numeric work or change flags.
+
+Parent leaf PASS21141checks/15families/39cells/112046cycles; Core PASS287behavioral
+checks/7phases (288runnerchecks). All3 new clean/distinct RTL controls exit1 and
+first fail the intended neighbor/vstart/FP-namespace byte assertion.
+`results/controls/vector_fp_slide/`. Before regression preserves29violations:
+the old FP no-op predicate allowed agnostic-tail writes at vstart>=vl.
+All such operations now preserve the whole destination except vfmv.f.s,
+which architecturally ignores VL/vstart.
+
+The unchanged FP-slide ELF exposes and fixes Core's generic-bank CSR retirement
+payload: event26 vstart DUT0/ref1. NEMU then legally refuses nonzero arithmetic
+restart under its pinned policy; both failures remain recorded, not suppressed.
+Pinned Sail0.14.1 with matching VLEN128/restart policy independently executes the
+same immutable ELF and compares76instructions/4strictRAMwindows/948bytes,
+actual vector-store effects and end fcsr. All7 measured comparator calibrations
+bite. This is one bounded program, not full FP/V/H/VM/discovery or Core DIEL.
+`results/reference/sail_vector_fp_slide_after/`, `results/controls/sail_reference/`.
+
+The sections below retain the original10-family historical acceptance snapshot;
+their counts and “not wired” state are not current claims.
+
+## Original10-family acceptance (historical)
 
 | Acceptance item | Evidence |
 | --- | --- |

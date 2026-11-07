@@ -42,7 +42,7 @@ MUTANTS = [
         "rtl/core/mosaic_core.sv",
         "every imm[4:0] on the CBO opcode is accepted, so a reserved encoding "
         "runs as cbo.zero instead of being refused as an illegal instruction",
-        "cbo rs2=00011 (reserved) is refused as an illegal decode",
+        "cbo rs2=00011 (reserved) takes exactly one illegal-instruction exception",
     ),
     (
         "MOSAIC_CACHE_MUTANT_CBO_INVAL_AS_CLEAN",
@@ -64,7 +64,7 @@ MUTANTS = [
         "mosaic_pkg::pmm_data_addr, so a CBO on a tagged address names the "
         "tagged address -- an address in no region -- instead of the block the "
         "program meant",
-        "no exception is taken",
+        "every instruction retires, and nothing else",
     ),
     (
         "MOSAIC_LSU_MUTANT_CBO_TRAP_MISALIGN",

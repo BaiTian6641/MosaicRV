@@ -1,0 +1,7 @@
+{
+  "fixture": "build/sail_mstatus_write_unchanged.elf",
+  "positive": {"record": "results/replays/sail_mstatus_write/positive_before/run.json", "exit": 0, "instructions": 18},
+  "corrupted_capture": {"record": "results/replays/sail_mstatus_write/negative_before/run.json", "exit": 1, "first_failure": "CALIBRATION_NOT_BITING", "control": "mstatus_reset_retained", "effect": "retains DUT reset MPP=M after CSRRW mstatus,x0 while Sail MPP=U is unchanged"},
+  "observed_bug": "Changed-bit-only comparison accepts the altered architectural CSR value; explicit CALIBRATION_NOT_BITING prevents that undetected mutation becoming acceptance",
+  "repair": "Compare the profile-declared writable bits targeted by each CSR operation, preserving prior targeted-field binding; derive CSRRS/CSRRC masks from reference pre-instruction GPR values, never DUT values"
+}

@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "memory_model.h"
@@ -52,6 +53,13 @@ namespace mosaic_ref {
 // A bounded step count for the reference: a program that never reaches its exit
 // protocol is a harness error, and running for ever would hide it.
 constexpr int kMaxModelSteps = 100000;
+
+// Bounds for the V-039 checkpoint encoding of this endpoint (mem_ref.h): a
+// queue deeper than the run's cycle budget, or an audit trail longer than one
+// entry per accepted transaction, is a corrupt stream, not a big machine.
+constexpr uint64_t kMaxQueued = 1u << 24;
+constexpr uint64_t kMaxTransactions = 1u << 24;
+constexpr uint32_t kDataMemCheckpointVersion = 1;
 
 // ============================================================================
 // DataMem -- the memory the DUT's data port talks to
@@ -116,6 +124,129 @@ class DataMem {
 
   // The data word the DUT's memory model holds now, for end-of-run comparison.
   mosaic::MemoryModel* model() { return mem_; }
+
+  // True when no transaction is queued or in flight: the settled condition a
+  // mid-run checkpoint capture waits for (V-039).
+  bool Quiescent() const { return inflight_.empty() && ready_.empty(); }
+
+  // --------------------------------------------------------------------
+  // V-039 checkpoint round trip over the FULL state of this endpoint: every
+  // in-flight response with its remaining latency, the response queue, the
+  // fixed latency and the complete accepted-transaction audit trail. All of it
+  // is mutable state a fresh process cannot reconstruct from reset values.
+  // --------------------------------------------------------------------
+  void SaveCheckpoint(mosaic::CheckpointWriter* writer) const {
+    writer->U32(kDataMemCheckpointVersion);
+    writer->U32(static_cast<uint32_t>(latency_));
+    writer->U64(inflight_.size());
+    for (const Entry& entry : inflight_) {
+      writer->U64(entry.rsp.rdata);
+      writer->Bool(entry.rsp.fault);
+      writer->I32(static_cast<int32_t>(entry.left));
+    }
+    writer->U64(ready_.size());
+    for (const Rsp& rsp : ready_) {
+      writer->U64(rsp.rdata);
+      writer->Bool(rsp.fault);
+    }
+    writer->U64(txns_.size());
+    for (const Txn& txn : txns_) {
+      writer->Bool(txn.req.we);
+      writer->U64(txn.req.addr);
+      writer->U32(txn.req.size);
+      writer->U32(txn.req.wstrb);
+      writer->U64(txn.req.wdata);
+      writer->U64(txn.cycle);
+    }
+  }
+
+  bool RestoreCheckpoint(mosaic::CheckpointReader* reader, std::string* detail) {
+    uint32_t version = 0;
+    uint32_t latency = 0;
+    uint64_t inflight_count = 0;
+    uint64_t ready_count = 0;
+    uint64_t txn_count = 0;
+    if (!reader->U32(&version) || !reader->U32(&latency) ||
+        !reader->Count(&inflight_count, kMaxQueued)) {
+      *detail = "data-memory checkpoint header truncated: " + reader->error();
+      return false;
+    }
+    if (version != kDataMemCheckpointVersion) {
+      *detail = "data-memory checkpoint version " + std::to_string(version) +
+                " is not the supported version " +
+                std::to_string(kDataMemCheckpointVersion);
+      return false;
+    }
+    if (static_cast<int>(latency) != latency_) {
+      *detail = "data-memory checkpoint latency " + std::to_string(latency) +
+                " does not match this endpoint's " + std::to_string(latency_);
+      return false;
+    }
+    std::deque<Entry> inflight;
+    for (uint64_t i = 0; i < inflight_count; ++i) {
+      Entry entry;
+      bool fault = false;
+      int32_t left = 0;
+      if (!reader->U64(&entry.rsp.rdata) || !reader->Bool(&fault) || !reader->I32(&left)) {
+        *detail = "data-memory checkpoint in-flight queue truncated: " + reader->error();
+        return false;
+      }
+      if (left < 0 || left > latency_) {
+        *detail = "data-memory checkpoint in-flight entry has an invalid remaining delay";
+        return false;
+      }
+      entry.rsp.fault = fault;
+      entry.left = left;
+      inflight.push_back(entry);
+    }
+    if (!reader->Count(&ready_count, kMaxQueued)) {
+      *detail = "data-memory checkpoint ready count truncated: " + reader->error();
+      return false;
+    }
+    std::deque<Rsp> ready;
+    for (uint64_t i = 0; i < ready_count; ++i) {
+      Rsp rsp;
+      bool fault = false;
+      if (!reader->U64(&rsp.rdata) || !reader->Bool(&fault)) {
+        *detail = "data-memory checkpoint response queue truncated: " + reader->error();
+        return false;
+      }
+      rsp.fault = fault;
+      ready.push_back(rsp);
+    }
+    if (!reader->Count(&txn_count, kMaxTransactions)) {
+      *detail = "data-memory checkpoint transaction count truncated: " + reader->error();
+      return false;
+    }
+    std::vector<Txn> txns;
+    txns.reserve(static_cast<size_t>(txn_count));
+    for (uint64_t i = 0; i < txn_count; ++i) {
+      Txn txn;
+      uint8_t we = 0;
+      if (!reader->U8(&we) || !reader->U64(&txn.req.addr) || !reader->U32(&txn.req.size) ||
+          !reader->U32(&txn.req.wstrb) || !reader->U64(&txn.req.wdata) ||
+          !reader->U64(&txn.cycle)) {
+        *detail = "data-memory checkpoint transaction audit trail truncated: " +
+                  reader->error();
+        return false;
+      }
+      if (we > 1) {
+        *detail = "data-memory checkpoint transaction write flag is not 0 or 1";
+        return false;
+      }
+      txn.req.we = (we != 0);
+      txns.push_back(txn);
+    }
+    if (!reader->AtEnd()) {
+      *detail = "data-memory checkpoint section has " +
+                std::to_string(reader->remaining()) + " trailing bytes";
+      return false;
+    }
+    inflight_ = std::move(inflight);
+    ready_ = std::move(ready);
+    txns_ = std::move(txns);
+    return true;
+  }
 
  private:
   struct Entry {

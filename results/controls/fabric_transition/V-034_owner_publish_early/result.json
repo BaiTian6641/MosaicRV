@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.reconfig_drain_publish",
+  "verdict": "FAIL",
+  "detail": "cells=128 drain_states=16 stimuli=8 checks=2796 failures=172 cycles=24",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2796,
+  "failures": 172,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:02:09Z",
+  "first_mismatch": "",
+  "failed_checks": ["S00_M1: FSM stays in S_DRAIN while res/crd still outstanding", "S00_M1: FSM stays in S_DRAIN while crd still outstanding", "S01_M1: FSM stays in S_DRAIN while res/crd still outstanding", "S01_M1: FSM stays in S_DRAIN while crd still outstanding", "S02_M0: FSM stays in S_DRAIN while res/crd still outstanding", "S02_M1: FSM stays in S_DRAIN while res/crd still outstanding", "S02_M1: FSM stays in S_DRAIN while crd still outstanding", "S02_M2: FSM stays in S_DRAIN while res/crd still outstanding", "S02_M3: FSM stays in S_DRAIN while res/crd still outstanding", "S02_M4: FSM stays in S_DRAIN while res/crd still outstanding", "S02_M5: FSM stays in S_DRAIN while res/crd still outstanding", "S02_M6: FSM stays in S_DRAIN while res/crd still outstanding", "S02_M7: FSM stays in S_DRAIN while res/crd still outstanding", "S03_M0: FSM stays in S_DRAIN while res/crd still outstanding", "S03_M1: FSM stays in S_DRAIN while res/crd still outstanding", "S03_M1: FSM stays in S_DRAIN while crd still outstanding", "S03_M2: FSM stays in S_DRAIN while res/crd still outstanding", "S03_M3: FSM stays in S_DRAIN while res/crd still outstanding", "S03_M4: FSM stays in S_DRAIN while res/crd still outstanding", "S03_M5: FSM stays in S_DRAIN while res/crd still outstanding", "S03_M6: FSM stays in S_DRAIN while res/crd still outstanding", "S03_M7: FSM stays in S_DRAIN while res/crd still outstanding", "S04_M0: FSM stays in S_DRAIN while res/crd still outstanding", "S04_M0: FSM stays in S_DRAIN while crd still outstanding", "S04_M1: FSM stays in S_DRAIN while res/crd still outstanding", "S04_M1: FSM stays in S_DRAIN while crd still outstanding", "S04_M2: FSM stays in S_DRAIN while res/crd still outstanding", "S04_M2: FSM stays in S_DRAIN while crd still outstanding", "S04_M3: FSM stays in S_DRAIN while res/crd still outstanding", "S04_M3: FSM stays in S_DRAIN while crd still outstanding", "S04_M4: FSM stays in S_DRAIN while res/crd still outstanding", "S04_M4: FSM stays in S_DRAIN while crd still outstanding"]
+}

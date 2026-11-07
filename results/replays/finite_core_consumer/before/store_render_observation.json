@@ -1,0 +1,7 @@
+{
+  "actual_shipping_before": {"instance": "rnd.0000", "status": "TIMEOUT", "cycle_budget": 5000000},
+  "native_diagnostic": {"first_fault_event": 17, "pc": "0x80000060", "instruction_decimal": 10498083, "cause": 7, "tval": 0, "cycle": 63, "later_repeated_handler_fault": {"mepc": "0x8000023c", "cause": 6, "tval": 6}, "mode_note": "fab_dyn was manually changed from0 to1 at startup for diagnosis; not shipping acceptance evidence"},
+  "producer_defect": "STORE tuple (op,rs2,rs1,imm) is encoded and modeled correctly but rendered with rs2/rs1 reversed. Boot sd zero,0(a0) becomes sd a0,0(zero), faults at address0, and the handler stores likewise recurse.",
+  "not_a_bus_width_or_RMW_model_defect": "Proven prototype uses the same 32-bit instruction response and byte-window/RMW data-memory behavior; no speculative patch applied",
+  "debugger_limit": "Early cycles_ conditional breakpoints were unavailable under optimization; startup observations were not cycle1000. Native ignore counts and actual RTL counters were used afterward. No sustained first-LUI stall established."
+}

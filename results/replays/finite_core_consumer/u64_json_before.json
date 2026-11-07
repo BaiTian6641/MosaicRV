@@ -1,0 +1,8 @@
+{
+  "actual_case":"dir.int.add.00_plus_00",
+  "first_failure":{"event":93,"pc":"0x80002108","expected_by_consumer":"0x7fffffffffffffff","actual_dut":"0xfffffffff9e37000"},
+  "linked_instruction":"lui t6,0xf9e37",
+  "source_defect":"JParser stores every numeric JSON value in signed long long and uses unchecked strtoll. Architectural uint64 values above INT64_MAX saturate to INT64_MAX, fabricating an incorrect reference word.",
+  "repair":"Preserve full uint64 magnitude and sign, check range in one-pass parsing, and give signed metadata versus architectural word accessors their actual domains. Hexadecimal words also reject invalid/overflowing values.",
+  "no_dut_or_golden_change":true
+}

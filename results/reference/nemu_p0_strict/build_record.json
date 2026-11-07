@@ -1,0 +1,49 @@
+{
+  "abi_verdict": "not_run_by_builder",
+  "builder": "tools/build_nemu_reference.py",
+  "expected_commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+  "failure": "guest step 'clone_local' failed (exit 128); log retained",
+  "guest": "mosaic-x86",
+  "paths": {
+    "baseline_artifact_guest": "mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so",
+    "baseline_nemu_home_guest": "mosaic-ref/NEMU-f39e",
+    "isolated_src_dir_guest": "mosaic-ref-build/nemu_p0_strict_v004-src",
+    "logs_dir": "logs",
+    "new_artifact_guest": "mosaic-ref-build/nemu_p0_strict_v004-src/build/riscv64-nemu-interpreter-so",
+    "out_dir": "results/reference/nemu_p0_strict"
+  },
+  "ref_source": "nemu_p0_strict_v004",
+  "steps": [
+    {
+      "command": "test ! -e 'mosaic-ref-build/nemu_p0_strict_v004-src' && echo absent",
+      "exit": 0,
+      "log": "logs/01_preflight_src_dir.log",
+      "step": "01_preflight_src_dir"
+    },
+    {
+      "command": "git -C 'mosaic-ref/NEMU-f39e' rev-parse HEAD",
+      "exit": 0,
+      "log": "logs/02_baseline_head.log",
+      "step": "02_baseline_head"
+    },
+    {
+      "command": "git -C 'mosaic-ref/NEMU-f39e' status --porcelain | wc -l",
+      "exit": 0,
+      "log": "logs/03_baseline_status.log",
+      "step": "03_baseline_status"
+    },
+    {
+      "command": "sha256sum 'mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so'",
+      "exit": 0,
+      "log": "logs/04_hash_baseline_before.log",
+      "step": "04_hash_baseline_before"
+    },
+    {
+      "command": "git clone --quiet --no-hardlinks 'mosaic-ref/NEMU-f39e' 'mosaic-ref-build/nemu_p0_strict_v004-src'",
+      "exit": 128,
+      "log": "logs/05_clone_local.log",
+      "step": "05_clone_local"
+    }
+  ],
+  "verdict": "FAIL"
+}

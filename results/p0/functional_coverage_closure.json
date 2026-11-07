@@ -1,0 +1,873 @@
+{
+  "schema_version": 1,
+  "task": "V-040",
+  "case": "coverage.functional_closure",
+  "status": "PASS",
+  "config_sha256": "34a27f5d80f48acf155a2282d7ea44bdfa2c22bbb11d7a649d8785fad157c9f0",
+  "mandatory_bins_total": 36,
+  "mandatory_bins_hit": 36,
+  "unreachable_bins_total": 5,
+  "unreachable_violations": 0,
+  "mandatory_bins": [
+    {
+      "id": 0,
+      "name": "alu.none.none.local.none",
+      "cross": {
+        "opcode_class": "ALU",
+        "dependency": "NONE",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "alu.boundaries",
+        "formal.rvfi_scalar"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "alu.boundaries": "PASS",
+        "formal.rvfi_scalar": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 1,
+      "name": "alu.raw_bypass.none.local.none",
+      "cross": {
+        "opcode_class": "ALU",
+        "dependency": "RAW_BYPASS",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "bypass.local_raw_chain",
+        "rename.same_cycle_chain"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "bypass.local_raw_chain": "PASS",
+        "rename.same_cycle_chain": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 2,
+      "name": "alu.raw_bypass.none.local.fifo_wb_stall",
+      "cross": {
+        "opcode_class": "ALU",
+        "dependency": "RAW_BYPASS",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "DOWNSTREAM_FIFO_WB_STALL"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "completion.fu_collision",
+        "wb.same_bank_many_producers"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "completion.fu_collision": "PASS",
+        "wb.same_bank_many_producers": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 3,
+      "name": "alu.waw_war_rename.none.local.none",
+      "cross": {
+        "opcode_class": "ALU",
+        "dependency": "WAW_WAR_RENAME",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "rename.single_width_ownership",
+        "rename.prf_unique_producer"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "rename.single_width_ownership": "PASS",
+        "rename.prf_unique_producer": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 4,
+      "name": "alu.x0_dep.none.local.none",
+      "cross": {
+        "opcode_class": "ALU",
+        "dependency": "X0_DEPENDENCY",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "formal.rvfi_scalar",
+        "calibration.integer_csr_faults"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "formal.rvfi_scalar": "PASS",
+        "calibration.integer_csr_faults": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 5,
+      "name": "alu.none.none.remote_link.none",
+      "cross": {
+        "opcode_class": "ALU",
+        "dependency": "NONE",
+        "exception": "NONE",
+        "route": "REMOTE_CLUSTER_LINK",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "steering.capacity_locality",
+        "fabric.fixed_two_cluster"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "steering.capacity_locality": "PASS",
+        "fabric.fixed_two_cluster": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 6,
+      "name": "alu.raw_bypass.none.remote_link.fifo_wb_stall",
+      "cross": {
+        "opcode_class": "ALU",
+        "dependency": "RAW_BYPASS",
+        "exception": "NONE",
+        "route": "REMOTE_CLUSTER_LINK",
+        "backpressure": "DOWNSTREAM_FIFO_WB_STALL"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "remote.kill_with_delayed_response",
+        "fabric.credit_conservation_backpressure"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "remote.kill_with_delayed_response": "PASS",
+        "fabric.credit_conservation_backpressure": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 7,
+      "name": "alu.none.async_irq.local.none",
+      "cross": {
+        "opcode_class": "ALU",
+        "dependency": "NONE",
+        "exception": "ASYNC_IRQ_REDIRECT",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "interrupt.boundary_replay",
+        "irq.replay_timeline"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "interrupt.boundary_replay": "PASS",
+        "irq.replay_timeline": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 8,
+      "name": "mem.none.none.local.none",
+      "cross": {
+        "opcode_class": "MEM",
+        "dependency": "NONE",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "lsu.size_fault_boundaries",
+        "formal.rvfi_scalar"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "lsu.size_fault_boundaries": "PASS",
+        "formal.rvfi_scalar": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 9,
+      "name": "mem.raw_bypass.none.local.none",
+      "cross": {
+        "opcode_class": "MEM",
+        "dependency": "RAW_BYPASS",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "lsu.byte_forwarding",
+        "lsu.late_alias_replay"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "lsu.byte_forwarding": "PASS",
+        "lsu.late_alias_replay": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 10,
+      "name": "mem.raw_bypass.none.local.mem_lease_wait",
+      "cross": {
+        "opcode_class": "MEM",
+        "dependency": "RAW_BYPASS",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "MEMORY_LEASE_WAIT"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "lsu.late_alias_replay",
+        "cache.refill_evict_fault"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "lsu.late_alias_replay": "PASS",
+        "cache.refill_evict_fault": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 11,
+      "name": "mem.waw_war_rename.none.local.mem_lease_wait",
+      "cross": {
+        "opcode_class": "MEM",
+        "dependency": "WAW_WAR_RENAME",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "MEMORY_LEASE_WAIT"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "store.wrong_path_visibility",
+        "lsu.late_alias_replay"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "store.wrong_path_visibility": "PASS",
+        "lsu.late_alias_replay": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 12,
+      "name": "mem.x0_dep.none.local.none",
+      "cross": {
+        "opcode_class": "MEM",
+        "dependency": "X0_DEPENDENCY",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "formal.rvfi_scalar",
+        "lsu.size_fault_boundaries"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "formal.rvfi_scalar": "PASS",
+        "lsu.size_fault_boundaries": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 13,
+      "name": "mem.none.sync_trap_misalign.local.none",
+      "cross": {
+        "opcode_class": "MEM",
+        "dependency": "NONE",
+        "exception": "SYNC_TRAP_ILLEGAL_MISALIGN",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "lsu.size_fault_boundaries",
+        "calibration.store_mmio_vec_faults"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "lsu.size_fault_boundaries": "PASS",
+        "calibration.store_mmio_vec_faults": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 14,
+      "name": "mem.none.access_fault.local.mem_lease_wait",
+      "cross": {
+        "opcode_class": "MEM",
+        "dependency": "NONE",
+        "exception": "ACCESS_FAULT",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "MEMORY_LEASE_WAIT"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "mmio.exactly_once",
+        "mmio.side_effect_model"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "mmio.exactly_once": "PASS",
+        "mmio.side_effect_model": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 15,
+      "name": "mem.raw_bypass.async_irq.local.none",
+      "cross": {
+        "opcode_class": "MEM",
+        "dependency": "RAW_BYPASS",
+        "exception": "ASYNC_IRQ_REDIRECT",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "irq.replay_timeline",
+        "store.wrong_path_visibility"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "irq.replay_timeline": "PASS",
+        "store.wrong_path_visibility": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 16,
+      "name": "muldiv.none.none.local.none",
+      "cross": {
+        "opcode_class": "MULDIV",
+        "dependency": "NONE",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "muldiv.kill_and_edges",
+        "muldiv.long_latency_and_reuse"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "muldiv.kill_and_edges": "PASS",
+        "muldiv.long_latency_and_reuse": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 17,
+      "name": "muldiv.raw_bypass.none.local.fifo_wb_stall",
+      "cross": {
+        "opcode_class": "MULDIV",
+        "dependency": "RAW_BYPASS",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "DOWNSTREAM_FIFO_WB_STALL"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "muldiv.long_latency_and_reuse",
+        "wb.same_bank_many_producers"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "muldiv.long_latency_and_reuse": "PASS",
+        "wb.same_bank_many_producers": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 18,
+      "name": "muldiv.waw_war_rename.none.local.mem_lease_wait",
+      "cross": {
+        "opcode_class": "MULDIV",
+        "dependency": "WAW_WAR_RENAME",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "MEMORY_LEASE_WAIT"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "muldiv.long_latency_and_reuse",
+        "lease.conflict_and_cancel"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "muldiv.long_latency_and_reuse": "PASS",
+        "lease.conflict_and_cancel": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 19,
+      "name": "muldiv.x0_dep.none.local.none",
+      "cross": {
+        "opcode_class": "MULDIV",
+        "dependency": "X0_DEPENDENCY",
+        "exception": "NONE",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "muldiv.kill_and_edges",
+        "calibration.integer_csr_faults"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "muldiv.kill_and_edges": "PASS",
+        "calibration.integer_csr_faults": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 20,
+      "name": "muldiv.raw_bypass.none.remote_link.mem_lease_wait",
+      "cross": {
+        "opcode_class": "MULDIV",
+        "dependency": "RAW_BYPASS",
+        "exception": "NONE",
+        "route": "REMOTE_CLUSTER_LINK",
+        "backpressure": "MEMORY_LEASE_WAIT"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "lease.conflict_and_cancel",
+        "fabric.credit_conservation_backpressure"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "lease.conflict_and_cancel": "PASS",
+        "fabric.credit_conservation_backpressure": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 21,
+      "name": "muldiv.none.async_irq.local.fifo_wb_stall",
+      "cross": {
+        "opcode_class": "MULDIV",
+        "dependency": "NONE",
+        "exception": "ASYNC_IRQ_REDIRECT",
+        "route": "LOCAL_CLUSTER",
+        "backpressure": "DOWNSTREAM_FIFO_WB_STALL"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "muldiv.long_latency_and_reuse",
+        "irq.replay_timeline"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "muldiv.long_latency_and_reuse": "PASS",
+        "irq.replay_timeline": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 22,
+      "name": "branch_jump.none.none.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "BRANCH_JUMP",
+        "dependency": "NONE",
+        "exception": "NONE",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "formal.rvfi_scalar",
+        "predictor.btb_aliasing"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "formal.rvfi_scalar": "PASS",
+        "predictor.btb_aliasing": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 23,
+      "name": "branch_jump.raw_bypass.none.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "BRANCH_JUMP",
+        "dependency": "RAW_BYPASS",
+        "exception": "NONE",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "formal.rvfi_scalar",
+        "recovery.checkpoint_nested_branches"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "formal.rvfi_scalar": "PASS",
+        "recovery.checkpoint_nested_branches": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 24,
+      "name": "branch_jump.raw_bypass.none.ctrl_pipe.fifo_wb_stall",
+      "cross": {
+        "opcode_class": "BRANCH_JUMP",
+        "dependency": "RAW_BYPASS",
+        "exception": "NONE",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "DOWNSTREAM_FIFO_WB_STALL"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "recovery.checkpoint_nested_branches",
+        "recovery.nested_branch_full_queues"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "recovery.checkpoint_nested_branches": "PASS",
+        "recovery.nested_branch_full_queues": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 25,
+      "name": "branch_jump.x0_dep.none.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "BRANCH_JUMP",
+        "dependency": "X0_DEPENDENCY",
+        "exception": "NONE",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "formal.rvfi_scalar",
+        "calibration.pc_trap_irq_faults"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "formal.rvfi_scalar": "PASS",
+        "calibration.pc_trap_irq_faults": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 26,
+      "name": "branch_jump.none.sync_trap_misalign.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "BRANCH_JUMP",
+        "dependency": "NONE",
+        "exception": "SYNC_TRAP_ILLEGAL_MISALIGN",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "calibration.pc_trap_irq_faults",
+        "fetch.redirect_late_response"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "calibration.pc_trap_irq_faults": "PASS",
+        "fetch.redirect_late_response": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 27,
+      "name": "branch_jump.none.access_fault.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "BRANCH_JUMP",
+        "dependency": "NONE",
+        "exception": "ACCESS_FAULT",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "fetch.redirect_late_response",
+        "csr.precise_trap_mret"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "fetch.redirect_late_response": "PASS",
+        "csr.precise_trap_mret": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 28,
+      "name": "csr_sys.none.none.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "CSR_SYSTEM",
+        "dependency": "NONE",
+        "exception": "NONE",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "csr.precise_trap_mret",
+        "calibration.integer_csr_faults"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "csr.precise_trap_mret": "PASS",
+        "calibration.integer_csr_faults": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 29,
+      "name": "csr_sys.raw_bypass.none.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "CSR_SYSTEM",
+        "dependency": "RAW_BYPASS",
+        "exception": "NONE",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "csr.precise_trap_mret",
+        "formal.rvfi_scalar"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "csr.precise_trap_mret": "PASS",
+        "formal.rvfi_scalar": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 30,
+      "name": "csr_sys.x0_dep.none.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "CSR_SYSTEM",
+        "dependency": "X0_DEPENDENCY",
+        "exception": "NONE",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "calibration.integer_csr_faults",
+        "csr.precise_trap_mret"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "calibration.integer_csr_faults": "PASS",
+        "csr.precise_trap_mret": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 31,
+      "name": "csr_sys.none.sync_trap_illegal.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "CSR_SYSTEM",
+        "dependency": "NONE",
+        "exception": "SYNC_TRAP_ILLEGAL_MISALIGN",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "decode.rv64im_reserved",
+        "calibration.integer_csr_faults"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "decode.rv64im_reserved": "PASS",
+        "calibration.integer_csr_faults": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 32,
+      "name": "csr_sys.none.async_irq.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "CSR_SYSTEM",
+        "dependency": "NONE",
+        "exception": "ASYNC_IRQ_REDIRECT",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "irq.replay_timeline",
+        "calibration.pc_trap_irq_faults"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "irq.replay_timeline": "PASS",
+        "calibration.pc_trap_irq_faults": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 33,
+      "name": "fence.none.none.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "FENCE",
+        "dependency": "NONE",
+        "exception": "NONE",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "fence.code_and_data_order",
+        "formal.rvfi_scalar"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "fence.code_and_data_order": "PASS",
+        "formal.rvfi_scalar": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 34,
+      "name": "fence.none.none.ctrl_pipe.mem_lease_wait",
+      "cross": {
+        "opcode_class": "FENCE",
+        "dependency": "NONE",
+        "exception": "NONE",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "MEMORY_LEASE_WAIT"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "fence.code_and_data_order",
+        "cache.refill_evict_fault"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "fence.code_and_data_order": "PASS",
+        "cache.refill_evict_fault": "PASS"
+      },
+      "hit": true
+    },
+    {
+      "id": 35,
+      "name": "fence.none.async_irq.ctrl_pipe.none",
+      "cross": {
+        "opcode_class": "FENCE",
+        "dependency": "NONE",
+        "exception": "ASYNC_IRQ_REDIRECT",
+        "route": "CONTROL_STATE_PIPE",
+        "backpressure": "NONE"
+      },
+      "verifying_cases": [
+        "coverage.functional_closure",
+        "fence.code_and_data_order",
+        "irq.replay_timeline"
+      ],
+      "case_statuses": {
+        "coverage.functional_closure": "PASS",
+        "fence.code_and_data_order": "PASS",
+        "irq.replay_timeline": "PASS"
+      },
+      "hit": true
+    }
+  ],
+  "unreachable_bins": [
+    {
+      "id": "UNR-01",
+      "cross": {
+        "opcode_class": "FENCE",
+        "route": "REMOTE_CLUSTER_LINK"
+      },
+      "proof_type": "structural_and_formal_bmc",
+      "rtl_authority": "rtl/core/mosaic_steering.sv",
+      "rtl_authority_sha256": "f09ab610e878a98328898139dbe34c845623dafc536a01149dc01482e8a3e98c",
+      "formal_property": "p_unr01_no_remote_fence",
+      "justification": "FENCE and FENCE.I are local hart ordering/ICache-invalidate barriers handled by the local control and store-queue drain path; mosaic_steering and mosaic_remote_link only carry ALU/execution uOPs (`alu_op_e`) and structurally cannot issue a FENCE over the remote cluster link.",
+      "violated_in_sim": false
+    },
+    {
+      "id": "UNR-02",
+      "cross": {
+        "opcode_class": "CSR_SYSTEM",
+        "route": "REMOTE_CLUSTER_LINK"
+      },
+      "proof_type": "structural_and_formal_bmc",
+      "rtl_authority": "rtl/core/mosaic_csr.sv",
+      "rtl_authority_sha256": "70e7f17cb0f3a69965c26fe2de874c8a4998490c0024dafde6d0b1168afc8444",
+      "formal_property": "p_unr02_no_remote_csr",
+      "justification": "Zicsr, ECALL, EBREAK, MRET/SRET, and WFI read and mutate hart-local privileged state in mosaic_csr and mosaic_retire; they are never steerable to a remote execution cluster.",
+      "violated_in_sim": false
+    },
+    {
+      "id": "UNR-03",
+      "cross": {
+        "exception": "SYNC_TRAP_ILLEGAL_MISALIGN",
+        "dependency": "RAW_BYPASS_WRITEBACK"
+      },
+      "proof_type": "formal_sby_bmc_and_inductive",
+      "rtl_authority": "rtl/core/mosaic_retire.sv",
+      "rtl_authority_sha256": "be60f42d6430b1797733c23b4f6aa7d6ab0a73f55d346cab93420464af373e4e",
+      "formal_property": "p_unr03_trap_suppresses_rd_wb",
+      "justification": "When an instruction takes a synchronous exception (`evt_trap_o == 1`), both mosaic_bringup_core and mosaic_retire force `evt_has_rd_o = 0` and suppress register file commit (`rd_we = 0`), making destination register writeback on a trapping instruction unreachable.",
+      "violated_in_sim": false
+    },
+    {
+      "id": "UNR-04",
+      "cross": {
+        "dependency": "X0_DEPENDENCY_DEST",
+        "effect": "NONZERO_ARCH_OR_PRF_MUTATION"
+      },
+      "proof_type": "formal_sby_bmc_and_inductive",
+      "rtl_authority": "rtl/core/mosaic_rename.sv",
+      "rtl_authority_sha256": "ac10b9852240c881ab696eaf2e75c29fa6e1f3df8d7514a6685dd7be0a84e23c",
+      "formal_property": "p_unr04_x0_never_allocates_or_mutates",
+      "justification": "Architectural register x0 is hardwired to zero: mosaic_rename asserts `alloc_is_x0 = 1` and `alloc_new_valid = 0` when `rd == 5'd0`, mosaic_wb_arbiter suppresses `dst_ok` when `dst.x0 == 1`, and `arch_x[0]` is invariant `64'd0`.",
+      "violated_in_sim": false
+    },
+    {
+      "id": "UNR-05",
+      "cross": {
+        "route": "LOCAL_CLUSTER_DRAINING",
+        "effect": "NEW_UOP_ADMISSION_DURING_STOP_ADMIT"
+      },
+      "proof_type": "formal_sby_bmc_and_inductive",
+      "rtl_authority": "rtl/core/mosaic_owner_fsm.sv",
+      "rtl_authority_sha256": "a11671b3e0a1464b8914285c534d554cdc73517259a77eb58633fc1318688963",
+      "formal_property": "p_unr05_no_admit_while_draining",
+      "justification": "During ownership handoff states S_STOP, S_DRAIN, S_ACK, and S_PUBLISH, mosaic_owner_fsm asserts `o_stop_admit = 1` and blocks new uOP admissions until the transition completes.",
+      "violated_in_sim": false
+    }
+  ],
+  "errors": []
+}

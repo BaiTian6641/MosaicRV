@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.reconfig_drain_publish",
+  "verdict": "FAIL",
+  "detail": "cells=128 drain_states=16 stimuli=8 checks=2796 failures=16 cycles=24",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2796,
+  "failures": 16,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:02:17Z",
+  "first_mismatch": "",
+  "failed_checks": ["S00_M5: admit after stop_admit counted and tracked", "S01_M5: admit after stop_admit counted and tracked", "S02_M5: admit after stop_admit counted and tracked", "S03_M5: admit after stop_admit counted and tracked", "S04_M5: admit after stop_admit counted and tracked", "S05_M5: admit after stop_admit counted and tracked", "S06_M5: admit after stop_admit counted and tracked", "S07_M5: admit after stop_admit counted and tracked", "S08_M5: admit after stop_admit counted and tracked", "S09_M5: admit after stop_admit counted and tracked", "S10_M5: admit after stop_admit counted and tracked", "S11_M5: admit after stop_admit counted and tracked", "S12_M5: admit after stop_admit counted and tracked", "S13_M5: admit after stop_admit counted and tracked", "S14_M5: admit after stop_admit counted and tracked", "S15_M5: admit after stop_admit counted and tracked"]
+}

@@ -1,0 +1,21 @@
+{
+  "waveform_sha256": "372d946be57106fbd461102a9598ee4eaf9d11cb5c0852d79f224c8b0d0b4ca1",
+  "clock_values": [
+    0
+  ],
+  "clock_edges": [],
+  "target_retirement_samples": [
+    {
+      "tick": 80,
+      "clock": 0,
+      "lane": 0,
+      "pc": "0x8000011c",
+      "rd": 7,
+      "value": "0xfffffffffffffff8",
+      "insn": "0xff858393"
+    }
+  ],
+  "verdict": "FAIL",
+  "failure": "ROI_CLOCK_CONSTANT",
+  "scope": "actual emitted waveform inspection; reduction/reset/saved-state comparisons remain recorded PASS"
+}

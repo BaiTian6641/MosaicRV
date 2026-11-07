@@ -1,0 +1,5 @@
+{
+  "source_path": "build/rv64_shift_reference_edges.ld",
+  "source_sha256": "12638734e106f37039522a32147f48dc60ce556bb0d2c184b40ee44f99655825",
+  "source": "OUTPUT_ARCH(riscv)\nENTRY(_start)\nPHDRS { code PT_LOAD FLAGS(5); result PT_LOAD FLAGS(6); }\nSECTIONS {\n  . = 0x80000000;\n  .text : { *(.text) } :code\n  . = 0x80020000;\n  .results (NOLOAD) : { *(.results) } :result\n}\n"
+}

@@ -1,0 +1,10 @@
+{
+  "command": "make -C tests/programs/p0_finite/generated -j4 all && python3 tools/run_unit.py --case p0.finite_directed --case p0.finite_random --profile p0 --out results/controls/finite_core/current --jobs 2 --build-jobs 6 --threads 1",
+  "observed_wall_seconds": 3600.10,
+  "status": "COMMAND_TIMEOUT",
+  "observed_directed_verdict": "FAIL exit1",
+  "build_manifest_instances": 1320,
+  "random_full_verdict": "Not observed before command timeout; never PASS",
+  "denominators_unchanged": {"directed":256,"random_seeds":1000,"targets_per_seed":2048,"metamorphic_inputs":64},
+  "no_unchanged_rerun": true
+}

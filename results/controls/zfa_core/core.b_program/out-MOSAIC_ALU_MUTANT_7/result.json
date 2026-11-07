@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "core.b_program",
+  "verdict": "FAIL",
+  "detail": "contract violated: bclr x10, x2, x7 (index 63) (retire 53) carries the ISA's value: x10=0xffffffff7fffffff expected 0x7fffffffffffffff",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 591,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-06T08:47:35Z",
+  "first_mismatch": "bclr x10, x2, x7 (index 63) (retire 53) carries the ISA's value: x10=0xffffffff7fffffff expected 0x7fffffffffffffff: expected the I-093 scalar group executes through the core, got the machine stalled or produced the wrong value",
+  "failed_checks": ["bclr x10, x2, x7 (index 63) (retire 53) carries the ISA's value -- x10=0xffffffff7fffffff expected 0x7fffffffffffffff", "no contract violation"]
+}

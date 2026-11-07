@@ -194,7 +194,8 @@ IMPLEMENTATIONS = [
 
 def run(cmd, cwd=None):
     try:
-        result = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE,
+        env = dict(os.environ, MISE_QUIET="1")
+        result = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=60)
         return result.returncode, result.stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError) as exc:

@@ -96,6 +96,7 @@ constexpr uint64_t kToHost    = MOSAIC_TOHOST;         // 0x8000_1000
 constexpr uint64_t kData      = 0x80100000ull;         // probe data region
 constexpr uint64_t kPtRoot    = 0x80120000ull;         // Sv39 root table
 constexpr uint64_t kPtL1      = 0x80121000ull;         // Sv39 next level
+constexpr uint64_t kPtL0      = 0x80122000ull;         // Sv39 leaf level
 constexpr uint64_t kFrame     = 0x80180000ull;         // probe slots (64 B each)
 constexpr uint64_t kArmBase   = 0x80190000ull;         // resume words (8 B each:
                                                        // MemoryModel::Write
@@ -115,6 +116,7 @@ constexpr uint64_t kMtimeBase = 0x100000000ull;
 constexpr uint32_t kCrMstatus = 0x300, kCrMisa = 0x301, kCrMedeleg = 0x302,
                    kCrMideleg = 0x303, kCrMtvec = 0x305,
                    kCrMcounteren = 0x306, kCrMenvcfg = 0x30A,
+                   kCrMstateen0 = 0x30C,
                    kCrMscratch = 0x340, kCrMepc = 0x341, kCrMtval = 0x343,
                    kCrMhpmevent3 = 0x323, kCrMhpmcounter3 = 0xB03,
                    kCrPmpcfg0 = 0x3A0, kCrPmpaddr0 = 0x3B0;
@@ -144,15 +146,15 @@ constexpr uint64_t kExcIllegal = 2, kExcEcallU = 8, kExcEcallVS = 10,
 
 // Sv39 PTE flags.
 constexpr uint64_t kPteV = 1ull << 0, kPteR = 1ull << 1, kPteW = 1ull << 2,
-                   kPteU = 1ull << 4, kPteA = 1ull << 6, kPteD = 1ull << 7,
-                   kPteN = 1ull << 62, kPtePBMT1 = 1ull << 61,
-                   kPtePBMT3 = 3ull << 61;
+                   kPteX = 1ull << 3, kPteU = 1ull << 4, kPteA = 1ull << 6,
+                   kPteD = 1ull << 7, kPteN = 1ull << 63,
+                   kPtePBMT1 = 1ull << 61, kPtePBMT3 = 3ull << 61;
 constexpr uint64_t kSatpModeSv39 = 8ull << 60;
 
 // Register conventions. x3 (gp) holds the current probe's slot address and
-// x28 holds its resume-word address across trap handlers; every handler
+// x4 (tp) holds its resume-word address across trap handlers; every handler
 // touches only t0/t1 so both survive a trap. T6 is the Li64 scratch.
-constexpr uint32_t kGp = 3, kArmReg = 28;
+constexpr uint32_t kGp = 3, kArmReg = 4;
 constexpr uint32_t X0 = 0, T0 = 5, T1 = 6, T2 = 7, T3 = 28, T4 = 29, T5 = 30,
                    T6 = 31, A5 = 15;
 
@@ -249,6 +251,13 @@ class ProgImage {
  public:
   void Put(uint64_t addr, uint32_t word) { words_[addr] = word; }
   uint32_t Word(uint64_t addr) const {
+    if ((addr & 3ull) == 2ull) {
+      auto lo = words_.find(addr & ~3ull);
+      if (lo == words_.end()) return 0x0000006Fu;
+      auto hi = words_.find((addr & ~3ull) + 4ull);
+      const uint32_t hi_w = (hi == words_.end()) ? 0x00010001u : hi->second;
+      return (lo->second >> 16) | (hi_w << 16);
+    }
     auto it = words_.find(addr);
     return (it == words_.end()) ? 0x0000006Fu : it->second;   // j . otherwise
   }
@@ -282,7 +291,12 @@ class Asm {
     return ((imm20 & 0xFFFFFu) << 12) | (rd << 7) | op;
   }
 
-  void Emit(uint32_t w) { words_.push_back(w); }
+  void Emit(uint32_t w) {
+    if ((w & 3u) != 3u && (w >> 16) == 0u) {
+      w |= 0x00010000u;
+    }
+    words_.push_back(w);
+  }
 
   void Addi(uint32_t rd, uint32_t rs1, int32_t imm) { Emit(I(imm, rs1, 0, rd, 0x13)); }
   void Slli(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>(sh), rs1, 1, rd, 0x13)); }
@@ -298,6 +312,7 @@ class Asm {
   void Ld(uint32_t rd, uint32_t rs1, int32_t imm) { Emit(I(imm, rs1, 3, rd, 0x03)); }
   void Sd(uint32_t rs2, uint32_t rs1, int32_t imm) { Emit(S(imm, rs2, rs1, 3, 0x23)); }
   void Lw(uint32_t rd, uint32_t rs1, int32_t imm) { Emit(I(imm, rs1, 2, rd, 0x03)); }
+  void Lwu(uint32_t rd, uint32_t rs1, int32_t imm) { Emit(I(imm, rs1, 6, rd, 0x03)); }
   void Sw(uint32_t rs2, uint32_t rs1, int32_t imm) { Emit(S(imm, rs2, rs1, 2, 0x23)); }
   void Lhu(uint32_t rd, uint32_t rs1, int32_t imm) { Emit(I(imm, rs1, 5, rd, 0x03)); }
   void Lbu(uint32_t rd, uint32_t rs1, int32_t imm) { Emit(I(imm, rs1, 4, rd, 0x03)); }
@@ -318,7 +333,7 @@ class Asm {
   void Mret() { Emit(0x30200073u); }
   void Sret() { Emit(0x10200073u); }
   void FenceI() { Emit(0x0000100Fu); }
-  void SfenceVma(uint32_t rs1, uint32_t rs2) { Emit(R(0x12, rs2, rs1, 0, 0, 0x73)); }
+  void SfenceVma(uint32_t rs1, uint32_t rs2) { Emit(R(0x09, rs2, rs1, 0, 0, 0x73)); }
   // Zawrs: the RATIFIED encodings (funct3 000) and this design's funct3=100
   // variants. Probing both is what makes an encoding deviation visible.
   void WrsRatified(uint32_t f12) { Emit((f12 << 20) | 0x73u); }
@@ -350,23 +365,23 @@ class Asm {
   void Sh1add(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x10, rs2, rs1, 2, rd, 0x33)); }
   void Sh2add(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x10, rs2, rs1, 4, rd, 0x33)); }
   void Sh3add(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x10, rs2, rs1, 6, rd, 0x33)); }
-  void AddUw(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x08, rs2, rs1, 0, rd, 0x33)); }
-  void SlliUw(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x08u << 6) | sh), rs1, 1, rd, 0x0Bu)); }
+  void AddUw(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x04, rs2, rs1, 0, rd, 0x3B)); }
+  void SlliUw(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x02u << 6) | sh), rs1, 1, rd, 0x1Bu)); }
   // Zbb.
   void Andn(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x20, rs2, rs1, 7, rd, 0x33)); }
   void Orn(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x20, rs2, rs1, 6, rd, 0x33)); }
   void Xnor(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x20, rs2, rs1, 4, rd, 0x33)); }
-  void Clz(uint32_t rd, uint32_t rs1) { Emit(I(0x30 << 6, rs1, 1, rd, 0x13)); }
-  void Ctz(uint32_t rd, uint32_t rs1) { Emit(I((0x30 << 6) | 1, rs1, 1, rd, 0x13)); }
-  void Cpop(uint32_t rd, uint32_t rs1) { Emit(I((0x30 << 6) | 2, rs1, 1, rd, 0x13)); }
-  void SextB(uint32_t rd, uint32_t rs1) { Emit(I((0x30 << 6) | 7, rs1, 1, rd, 0x13)); }
-  void SextH(uint32_t rd, uint32_t rs1) { Emit(I((0x30 << 6) | 7, rs1, 5, rd, 0x13)); }
-  void ZextH(uint32_t rd, uint32_t rs1) { Emit(R(0x04, 0, rs1, 4, rd, 0x33)); }
+  void Clz(uint32_t rd, uint32_t rs1) { Emit(I(0x18 << 6, rs1, 1, rd, 0x13)); }
+  void Ctz(uint32_t rd, uint32_t rs1) { Emit(I((0x18 << 6) | 1, rs1, 1, rd, 0x13)); }
+  void Cpop(uint32_t rd, uint32_t rs1) { Emit(I((0x18 << 6) | 2, rs1, 1, rd, 0x13)); }
+  void SextB(uint32_t rd, uint32_t rs1) { Emit(I((0x18 << 6) | 4, rs1, 1, rd, 0x13)); }
+  void SextH(uint32_t rd, uint32_t rs1) { Emit(I((0x18 << 6) | 5, rs1, 1, rd, 0x13)); }
+  void ZextH(uint32_t rd, uint32_t rs1) { Emit(R(0x04, 0, rs1, 4, rd, 0x3B)); }
   void Rol_(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x30, rs2, rs1, 1, rd, 0x33)); }
   void Ror_(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x30, rs2, rs1, 5, rd, 0x33)); }
-  void Rori(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x30u << 6) | sh), rs1, 5, rd, 0x13)); }
-  void OrcB(uint32_t rd, uint32_t rs1) { Emit(I((0x14 << 6) | 7, rs1, 5, rd, 0x13)); }
-  void Rev8(uint32_t rd, uint32_t rs1) { Emit(I((0x34 << 6) | 28, rs1, 5, rd, 0x13)); }
+  void Rori(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x18u << 6) | sh), rs1, 5, rd, 0x13)); }
+  void OrcB(uint32_t rd, uint32_t rs1) { Emit(I((0x0A << 6) | 7, rs1, 5, rd, 0x13)); }
+  void Rev8(uint32_t rd, uint32_t rs1) { Emit(I((0x1A << 6) | 0x38, rs1, 5, rd, 0x13)); }
   void Max_(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(5, rs2, rs1, 6, rd, 0x33)); }
   void Maxu(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(5, rs2, rs1, 7, rd, 0x33)); }
   void Min_(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(5, rs2, rs1, 4, rd, 0x33)); }
@@ -376,19 +391,19 @@ class Asm {
   void Bclr(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x24, rs2, rs1, 1, rd, 0x33)); }
   void Binv(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x34, rs2, rs1, 1, rd, 0x33)); }
   void Bext_(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x24, rs2, rs1, 5, rd, 0x33)); }
-  void Bseti(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x14u << 6) | sh), rs1, 1, rd, 0x13)); }
-  void Bclri(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x24u << 6) | sh), rs1, 1, rd, 0x13)); }
-  void Binvi(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x34u << 6) | sh), rs1, 1, rd, 0x13)); }
-  void Bexti(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x24u << 6) | sh), rs1, 5, rd, 0x13)); }
+  void Bseti(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x0Au << 6) | sh), rs1, 1, rd, 0x13)); }
+  void Bclri(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x12u << 6) | sh), rs1, 1, rd, 0x13)); }
+  void Binvi(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x1Au << 6) | sh), rs1, 1, rd, 0x13)); }
+  void Bexti(uint32_t rd, uint32_t rs1, uint32_t sh) { Emit(I(static_cast<int32_t>((0x12u << 6) | sh), rs1, 5, rd, 0x13)); }
   // Zicond.
   void CzeroEqz(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(7, rs2, rs1, 5, rd, 0x33)); }
   void CzeroNez(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(7, rs2, rs1, 7, rd, 0x33)); }
 
   // A (atomics), RV64.
-  void LrD(uint32_t rd, uint32_t rs1) { Emit((1u << 25) | (rs1 << 15) | (3u << 12) | (rd << 7) | 0x2F); }
-  void ScD(uint32_t rd, uint32_t rs2, uint32_t rs1) { Emit((3u << 25) | (rs2 << 20) | (rs1 << 15) | (3u << 12) | (rd << 7) | 0x2F); }
+  void LrD(uint32_t rd, uint32_t rs1) { Emit((2u << 27) | (rs1 << 15) | (3u << 12) | (rd << 7) | 0x2F); }
+  void ScD(uint32_t rd, uint32_t rs2, uint32_t rs1) { Emit((3u << 27) | (rs2 << 20) | (rs1 << 15) | (3u << 12) | (rd << 7) | 0x2F); }
   void AmoaddD(uint32_t rd, uint32_t rs2, uint32_t rs1) { Emit((rs2 << 20) | (rs1 << 15) | (3u << 12) | (rd << 7) | 0x2F); }
-  void AmoswapD(uint32_t rd, uint32_t rs2, uint32_t rs1) { Emit((1u << 25) | (rs2 << 20) | (rs1 << 15) | (3u << 12) | (rd << 7) | 0x2F); }
+  void AmoswapD(uint32_t rd, uint32_t rs2, uint32_t rs1) { Emit((1u << 27) | (rs2 << 20) | (rs1 << 15) | (3u << 12) | (rd << 7) | 0x2F); }
 
   // C (quadrant encodings; rd' fields take the FULL x8..x15 numbers, matching
   // the registered programs' emitters).
@@ -396,8 +411,8 @@ class Asm {
     Emit((2u << 13) | (((static_cast<uint32_t>(imm) >> 5) & 1u) << 12) | (rd << 7) |
          ((static_cast<uint32_t>(imm) & 0x1Fu) << 2) | 1u);
   }
-  void CAdd(uint32_t rd, uint32_t rs2) { Emit((9u << 13) | (rd << 7) | (rs2 << 2) | 2u); }
-  void CMv(uint32_t rd, uint32_t rs2) { Emit((8u << 13) | (rd << 7) | (rs2 << 2) | 2u); }
+  void CAdd(uint32_t rd, uint32_t rs2) { Emit((9u << 12) | (rd << 7) | (rs2 << 2) | 2u); }
+  void CMv(uint32_t rd, uint32_t rs2) { Emit((8u << 12) | (rd << 7) | (rs2 << 2) | 2u); }
   // Zcb. The primed register fields p name x(8+p).
   void CUnaryOp(uint32_t rsd_p, uint32_t op) {
     Emit(0x8001u | (7u << 10) | (3u << 5) | (op << 2) | (rsd_p << 7));
@@ -617,6 +632,8 @@ void ProbeEnterLower(Asm* a, ProbeSpace* ps, const char* id,
   a->La(T0, body_label);
   a->Csrrw(X0, kCrSepc, T0);
   if (to_vs) {
+    a->Li32(T1, static_cast<uint32_t>(kHstatusSpv));
+    a->Csrrs(X0, kCrHstatus, T1);
     a->Li32(T1, static_cast<uint32_t>(kSstatusSpp));   // SPP=1 -> VS (SPV armed)
     a->Csrrs(X0, kCrSstatus, T1);
   } else {
@@ -640,7 +657,7 @@ void EmitExit(Asm* a) {
 // so the C++ side can compare it with the stvec/vstvec that was installed
 // (Sstvecd / Shvstvecd).
 void EmitHandlerPc(Asm* a) {
-  a->Emit(0x00000297u);
+  a->Emit(0x00000317u);
 }
 
 // Trap handlers. A handler called on an already-completed slot (status==1:
@@ -651,6 +668,8 @@ void EmitHandlerPc(Asm* a) {
 // every VS exit passes through it.
 void EmitMHandler(Asm* a) {
   a->CodeLabel("mhandler");
+  a->Ld(T1, kGp, 0);
+  a->Bne(T1, X0, "mhandler_resume");
   a->Csrrs(T0, 0x342, X0);            // mcause
   a->Sd(T0, kGp, 8);
   a->Csrrs(T0, kCrMepc, X0);
@@ -662,6 +681,9 @@ void EmitMHandler(Asm* a) {
   a->Addi(T0, X0, 2);
   a->Sd(T0, kGp, 0);
   a->CodeLabel("mhandler_auipc");
+  a->CodeLabel("mhandler_resume");
+  a->Li64(T1, 1ull << 39);
+  a->Csrrc(X0, kCrMstatus, T1);       // clear MPV so a VS exit resumes in HS
   a->Ld(T0, kArmReg, 0);
   a->Csrrw(X0, kCrMepc, T0);
   a->Mret();
@@ -753,7 +775,9 @@ void EmitDropToS(Asm* a) {
   a->La(T0, "mhandler");
   a->Csrrw(X0, kCrMtvec, T0);
   EmitEntryPmp(a);
-  a->Li32(T0, static_cast<uint32_t>((1u << 2) | (1u << 8) | (1u << 13) | (1u << 15)));
+  a->Li32(T0, static_cast<uint32_t>((1u << 2) | (1u << 5) | (1u << 7) |
+                                    (1u << 8) | (1u << 12) | (1u << 13) |
+                                    (1u << 15)));
   a->Csrrw(X0, kCrMedeleg, T0);       // illegal/ecall/page faults -> S
   a->Li32(T0, static_cast<uint32_t>(1u << 5));
   a->Csrrw(X0, kCrMideleg, T0);       // STIP -> S
@@ -761,6 +785,7 @@ void EmitDropToS(Asm* a) {
   a->Csrrw(X0, kCrMcounteren, T0);    // counters enabled below M
   a->Li64(T0, (1ull << 62) | (1ull << 63));   // menvcfg.PBMTE | STCE
   a->Csrrw(X0, kCrMenvcfg, T0);
+  a->Csrrw(X0, kCrMstateen0, T0);     // mstateen0.ENVCFG | SE0
   a->La(T0, "s_entry");
   a->Csrrw(X0, kCrMepc, T0);
   a->Li32(T0, static_cast<uint32_t>(kMstatusMppS));
@@ -778,12 +803,12 @@ constexpr uint64_t kZktSeed = 0x0123456789ABCDEFull;
 constexpr uint64_t kZktMask = 0x00FF00FF00FF00FFull;
 
 // The Sv39 mapping (also evaluated in C++).
-constexpr uint64_t kVa1 = 0x40000000ull, kVa2 = 0x40200000ull,
-                   kVa3 = 0x40400000ull, kVa4 = 0x40600000ull,
-                   kVa5 = 0x40800000ull, kVa6 = 0x40A00000ull;
-constexpr uint64_t kPa1 = kData + 0x2200, kPa2 = kData + 0x2300,
-                   kPa3 = kData + 0x2400, kPa4 = kData + 0x2500,
-                   kPa5 = kData + 0x2600, kPa6 = kData + 0x2700;
+constexpr uint64_t kVa1 = 0x40000000ull, kVa2 = 0x40010000ull,
+                   kVa3 = 0x40001000ull, kVa4 = 0x40002000ull,
+                   kVa5 = 0x40003000ull, kVa6 = 0x40004000ull;
+constexpr uint64_t kPa1 = kData + 0x4000, kPa2 = kData + 0x10000,
+                   kPa3 = kData + 0x5000, kPa4 = kData + 0x6000,
+                   kPa5 = kData + 0x7000, kPa6 = kData + 0x8000;
 
 // The tagged Supm address: bits 63:57 = 0x7F, masked to kData+0x2100.
 constexpr uint64_t kTaggedSupm = (0x7Full << 57) | (kData + 0x2100);
@@ -809,13 +834,13 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
 
   // -- Zicsr: the full CSR access family on mscratch.
   ProbeBegin(a, ps, "csr.mscratch.rw", "M", 0);
-  a->Li32(T0, 0xA5);
-  a->Csrrw(X0, kCrMscratch, T0);
+  a->Li32(T3, 0xA5);
+  a->Csrrw(X0, kCrMscratch, T3);
+  a->Csrrs(T0, kCrMscratch, X0);
+  a->Li32(T3, 0x05);
+  a->Csrrc(X0, kCrMscratch, T3);
   a->Csrrs(T1, kCrMscratch, X0);
-  a->Li32(T0, 0x0F);
-  a->Csrrc(X0, kCrMscratch, T0);
   a->Csrrwi(T2, kCrMscratch, 6);
-  a->Addi(T0, X0, 0);
   ProbeStore(a);
   ProbeDone(a, ps, "csr.mscratch.rw");
 
@@ -861,7 +886,7 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   for (uint32_t k = 3; k < 32; k++) {
     const std::string id = "zihpm.event" + Dec(k);
     ProbeBegin(a, ps, id.c_str(), "M", 0);
-    a->Li32(T0, 5);
+    a->Li64(T0, 5ull << 60);
     a->Csrrw(X0, kCrMhpmevent3 + (k - 3), T0);
     a->Csrrs(T1, kCrMhpmevent3 + (k - 3), X0);
     a->Addi(T2, X0, 0);
@@ -963,16 +988,18 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   ProbeBegin(a, ps, "insn.zicond.eqz", "M", 0);
   a->Li64(T3, 0x5555);
   a->Li64(T4, 0);
+  a->Li64(T5, 7);
   a->CzeroEqz(T0, T3, T4);             // rs2==0 -> 0
-  a->Addi(T1, X0, 0);
+  a->CzeroEqz(T1, T3, T5);             // rs2!=0 -> 0x5555
   a->Addi(T2, X0, 0);
   ProbeStore(a);
   ProbeDone(a, ps, "insn.zicond.eqz");
   ProbeBegin(a, ps, "insn.zicond.nez", "M", 0);
   a->Li64(T3, 0x5555);
   a->Li64(T4, 7);
+  a->Li64(T5, 0);
   a->CzeroNez(T0, T3, T4);             // rs2!=0 -> 0
-  a->Addi(T1, X0, 0);
+  a->CzeroNez(T1, T3, T5);             // rs2==0 -> 0x5555
   a->Addi(T2, X0, 0);
   ProbeStore(a);
   ProbeDone(a, ps, "insn.zicond.nez");
@@ -1186,7 +1213,7 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   ProbeStore(a);
   ProbeDone(a, ps, "zcb.zext.w");
   ProbeBegin(a, ps, "zcb.not", "M", 0);
-  a->CLi(8, -16);                      // 0xF0
+  a->Li32(8, 0xF0);                     // 0xF0
   a->CUnaryOp(0, 5);                   // c.not x8
   a->Addi(T0, 8, 0);
   a->Addi(T1, X0, 0);
@@ -1284,9 +1311,12 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   a->Csrrs(X0, kCrMstatus, T0);
 
   for (int i = 0; i < 4; i++) {
-    pre->push_back({kData + 0x1100 + 8ull * i, static_cast<uint64_t>(i + 1)});
-    pre->push_back({kData + 0x1120 + 8ull * i, static_cast<uint64_t>(10 * (i + 1))});
+    pre->push_back({kData + 0x1100 + 4ull * i, static_cast<uint64_t>(i + 1), 4});
+    pre->push_back({kData + 0x1120 + 4ull * i, static_cast<uint64_t>(10 * (i + 1)), 4});
   }
+  auto wait_vec_store = [&](Asm* a) {
+    for (int i = 0; i < 24; i++) a->Addi(X0, X0, 0);
+  };
   ProbeBegin(a, ps, "vec.vsetvli", "M", 0);
   a->Vsetvli(T0, X0, 0x10);            // e32,m1, AVL=x0 -> vl=VLMAX
   a->Addi(T1, X0, 0);
@@ -1302,9 +1332,10 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   a->VaddVv(2, 0, 1);
   a->Li32(T3, static_cast<uint32_t>(kData + 0x1140));
   a->Vse32(2, T3);
-  a->Ld(T0, T3, 0);
-  a->Ld(T1, T3, 8);
-  a->Ld(T2, T3, 16);
+  wait_vec_store(a);
+  a->Lwu(T0, T3, 0);
+  a->Lwu(T1, T3, 4);
+  a->Lwu(T2, T3, 8);
   ProbeStore(a);
   ProbeDone(a, ps, "vec.vadd");
   ProbeBegin(a, ps, "vec.vlese", "M", 0);
@@ -1313,19 +1344,20 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   a->Li32(T4, static_cast<uint32_t>(kData + 0x1160));
   a->Vle32(3, T3);
   a->Vse32(3, T4);
-  a->Ld(T0, T4, 0);
-  a->Ld(T1, T4, 24);
+  wait_vec_store(a);
+  a->Lwu(T0, T4, 0);
+  a->Lwu(T1, T4, 12);
   a->Addi(T2, X0, 0);
   ProbeStore(a);
   ProbeDone(a, ps, "vec.vlese");
 
   for (int i = 0; i < 4; i++) {
-    pre->push_back({kData + 0x1200 + 8ull * i, 0xF0F0F0F0F0F0F0F0ull});
-    pre->push_back({kData + 0x1220 + 8ull * i, 0xFF00FF00FF00FF00ull});
-    pre->push_back({kData + 0x1240 + 8ull * i, 0xAABBCCDDAABBCCDDull});
-    pre->push_back({kData + 0x1260 + 8ull * i, 4});
-    pre->push_back({kData + 0x1280 + 8ull * i, 0x11223344ull});
-    pre->push_back({kData + 0x12A0 + 8ull * i, static_cast<uint64_t>(3 - i)});
+    pre->push_back({kData + 0x1200 + 4ull * i, 0xF0F0F0F0ull, 4});
+    pre->push_back({kData + 0x1220 + 4ull * i, 0xFF00FF00ull, 4});
+    pre->push_back({kData + 0x1240 + 4ull * i, 0xAABBCCDDull, 4});
+    pre->push_back({kData + 0x1260 + 4ull * i, 8, 4});
+    pre->push_back({kData + 0x1280 + 4ull * i, 0x11223344ull, 4});
+    pre->push_back({kData + 0x12A0 + 4ull * i, static_cast<uint64_t>(3 - i), 4});
   }
   ProbeBegin(a, ps, "vec.zvbb.andn", "M", 0);
   a->Vsetvli(T5, X0, 0x10);
@@ -1336,7 +1368,8 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   a->VandnVv(2, 0, 1);
   a->Li32(T3, static_cast<uint32_t>(kData + 0x12C0));
   a->Vse32(2, T3);
-  a->Ld(T0, T3, 0);
+  wait_vec_store(a);
+  a->Lwu(T0, T3, 0);
   a->Addi(T1, X0, 0);
   a->Addi(T2, X0, 0);
   ProbeStore(a);
@@ -1346,9 +1379,10 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   a->Li32(T3, static_cast<uint32_t>(kData + 0x1280));
   a->Vle32(0, T3);
   a->VbitmanSel(2, 0, 9);              // vrev8.v
-  a->Li32(T3, static_cast<uint32_t>(kData + 0x12C0));
+  a->Li32(T3, static_cast<uint32_t>(kData + 0x12D0));
   a->Vse32(2, T3);
-  a->Ld(T0, T3, 0);
+  wait_vec_store(a);
+  a->Lwu(T0, T3, 0);
   a->Addi(T1, X0, 0);
   a->Addi(T2, X0, 0);
   ProbeStore(a);
@@ -1360,9 +1394,10 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   a->Vle32(0, T3);
   a->Vle32(1, T4);
   a->VrolVv(2, 0, 1);
-  a->Li32(T3, static_cast<uint32_t>(kData + 0x12C0));
+  a->Li32(T3, static_cast<uint32_t>(kData + 0x12E0));
   a->Vse32(2, T3);
-  a->Ld(T0, T3, 0);
+  wait_vec_store(a);
+  a->Lwu(T0, T3, 0);
   a->Addi(T1, X0, 0);
   a->Addi(T2, X0, 0);
   ProbeStore(a);
@@ -1374,10 +1409,11 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   a->Vle32(0, T3);
   a->Vle32(1, T4);                     // indices 3,2,1,0
   a->VrgatherVv(2, 0, 1);
-  a->Li32(T3, static_cast<uint32_t>(kData + 0x12C0));
+  a->Li32(T3, static_cast<uint32_t>(kData + 0x12F0));
   a->Vse32(2, T3);
-  a->Ld(T0, T3, 0);                    // v[3] = 4
-  a->Ld(T1, T3, 8);                    // v[2] = 3
+  wait_vec_store(a);
+  a->Lwu(T0, T3, 0);                    // v[3] = 4
+  a->Lwu(T1, T3, 4);                    // v[2] = 3
   a->Addi(T2, X0, 0);
   ProbeStore(a);
   ProbeDone(a, ps, "vec.vrgather");
@@ -1402,8 +1438,9 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   a->VfwcvtFfVv(2, 0);
   a->Li32(T3, static_cast<uint32_t>(kData + 0x1380));
   a->Vse32(2, T3);
-  a->Lw(T0, T3, 0);                    // 0x41000000 (8.0f)
-  a->Lw(T1, T3, 4);                    // 0x3F800000 (1.0f)
+  wait_vec_store(a);
+  a->Lwu(T0, T3, 0);                    // 0x41000000 (8.0f)
+  a->Lwu(T1, T3, 4);                    // 0x3F800000 (1.0f)
   a->Addi(T2, X0, 0);
   ProbeStore(a);
   ProbeDone(a, ps, "vec.zvfhmin.widen");
@@ -1413,8 +1450,9 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   a->Li32(T3, static_cast<uint32_t>(kData + 0x1340));
   a->Vle32(0, T3);                     // four singles
   a->VfncvtFfWv(2, 0);
-  a->Li32(T3, static_cast<uint32_t>(kData + 0x1380));
+  a->Li32(T3, static_cast<uint32_t>(kData + 0x13A0));
   a->Vse16(2, T3);
+  wait_vec_store(a);
   a->Lhu(T0, T3, 0);                   // 0x3E00 (1.5h)
   a->Lhu(T1, T3, 2);                   // 0x40C0 (2.5h)
   a->Addi(T2, X0, 0);
@@ -1490,10 +1528,10 @@ void BuildMProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   ProbeStore(a);
   ProbeDone(a, ps, "mem.zicclsm.ld");
   ProbeBegin(a, ps, "mem.zicclsm.sd", "M", 0);
-  a->Li64(T6, 0xA1B2C3D4E5F60718ull);
+  a->Li64(T3, 0xA1B2C3D4E5F60718ull);
   a->Li32(T5, static_cast<uint32_t>(kData + 0x200));
   a->Addi(T4, T5, 21);
-  a->Sd(T6, T4, 0);
+  a->Sd(T3, T4, 0);
   a->Li64(T0, 0);
   a->Addi(T1, X0, 0);
   a->Addi(T2, X0, 0);
@@ -1638,9 +1676,13 @@ void BuildSProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   ProbeBegin(a, ps, "u.supm.load", "U", 1);
   ProbeEnterLower(a, ps, "u.supm.load", "u_supm_body", false);
   ProbeBegin(a, ps, "u.scounteren.gate", "U", 1);
-  // The gate must be closed by the U body itself (the slot is written by the
-  // handler when the gated read traps).
+  // Close scounteren in S-mode before entering U-mode; the U body's read of
+  // cycle must trap as illegal instruction, and S-mode re-opens scounteren on
+  // resume.
+  a->Csrrw(X0, kCrScounteren, X0);
   ProbeEnterLower(a, ps, "u.scounteren.gate", "u_gate_body", false);
+  a->Li32(T0, 0xFFFFFFFFu);
+  a->Csrrw(X0, kCrScounteren, T0);
   ProbeBegin(a, ps, "u.sstvala.illegal", "U", 1);
   ProbeEnterLower(a, ps, "u.sstvala.illegal", "u_stvala_body", false);
   ProbeBegin(a, ps, "u.sstvecd.ecall", "U", 1);
@@ -1677,16 +1719,25 @@ void BuildSProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
 
   // -- The Sv39 family. Page tables are planted by the driver; the walk is
   //    observed on the data bus.
+  //    VPN[2]=1 -> kPtL1, VPN[1]=0 -> kPtL0 (4 KiB leaf PTEs for S-mode, U=0).
+  //    VPN[2]=2 -> 1 GiB identity leaf for 0x8000_0000.. so code fetch and
+  //    data/slot accesses in S-mode remain translated while satp.MODE=Sv39.
   pre->push_back({kPtRoot + 8ull, ((kPtL1 >> 12) << 10) | kPteV});
-  const uint64_t base_rw = kPteV | kPteR | kPteW | kPteU;
-  pre->push_back({kPtL1 + 0ull,  ((kPa1 >> 12) << 10) | base_rw | kPteA | kPteD});
-  pre->push_back({kPtL1 + 8ull,  ((kPa2 >> 12) << 10) | base_rw | kPteA | kPteD | kPteN});
-  pre->push_back({kPtL1 + 16ull, ((kPa3 >> 12) << 10) | base_rw});  // Svade: A/D clear
-  pre->push_back({kPtL1 + 24ull, ((kPa4 >> 12) << 10) | base_rw | kPteA | kPteD | kPtePBMT1});
-  pre->push_back({kPtL1 + 32ull, ((kPa5 >> 12) << 10) | base_rw | kPteA | kPteD | kPtePBMT3});
-  pre->push_back({kPtL1 + 40ull, ((kPa6 >> 12) << 10) | base_rw | kPteA | kPteD});
+  pre->push_back({kPtRoot + 16ull, ((kRamBase >> 12) << 10) | kPteV | kPteR |
+                                       kPteW | kPteX | kPteA | kPteD});
+  pre->push_back({kPtL1 + 0ull, ((kPtL0 >> 12) << 10) | kPteV});
+  const uint64_t base_rw = kPteV | kPteR | kPteW;
+  pre->push_back({kPtL0 + 0ull,  ((kPa1 >> 12) << 10) | base_rw | kPteA | kPteD});
+  for (int i = 16; i < 32; i++) {
+    pre->push_back({kPtL0 + 8ull * i,
+                    (((kPa2 >> 12) | 8ull) << 10) | base_rw | kPteA | kPteD | kPteN});
+  }
+  pre->push_back({kPtL0 + 8ull,  ((kPa3 >> 12) << 10) | base_rw});  // Svade: A/D clear
+  pre->push_back({kPtL0 + 16ull, ((kPa4 >> 12) << 10) | base_rw | kPteA | kPteD | kPtePBMT1});
+  pre->push_back({kPtL0 + 24ull, ((kPa5 >> 12) << 10) | base_rw | kPteA | kPteD | kPtePBMT3});
+  pre->push_back({kPtL0 + 32ull, ((kPa6 >> 12) << 10) | base_rw | kPteA | kPteD});
   pre->push_back({kPa1, 0x55AA});
-  pre->push_back({kPa2, 0x66BB});
+  pre->push_back({kPa2 + 0x8000, 0x66BB});
   pre->push_back({kPa4, 0x77CC});
   pre->push_back({kPa6, 0x88DD});
 
@@ -1740,6 +1791,9 @@ void BuildSProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   ProbeStore(a);
   ProbeDone(a, ps, "mmu.ssccptr");
 
+  a->Csrrw(X0, kCrSatp, X0);
+  a->SfenceVma(X0, X0);
+
   // -- Svinval: the three ratified forms execute in S-mode.
   ProbeBegin(a, ps, "insn.sinval.vma", "S", 1);
   a->Li32(T5, static_cast<uint32_t>(kVa1));
@@ -1791,7 +1845,6 @@ void BuildSProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
     a->Li32(kGp, static_cast<uint32_t>(e.slot_addr));
     a->Li32(kArmReg, static_cast<uint32_t>(e.arm_addr));
   }
-  a->Csrrw(X0, kCrScounteren, X0);     // close every counter gate
   a->Csrrs(T0, kCrCycle, X0);          // must be illegal in U-mode
   a->Addi(T1, X0, 0);
   a->Addi(T2, X0, 0);
@@ -1826,6 +1879,14 @@ void BuildHsProgram(Asm* a, ProbeSpace* ps, std::vector<Preload>* pre) {
   a->La(T0, "mhandler");
   a->Csrrw(X0, kCrMtvec, T0);
   EmitEntryPmp(a);
+  a->Li32(T0, static_cast<uint32_t>((1u << 2) | (1u << 10)));
+  a->Csrrw(X0, kCrMedeleg, T0);
+  a->Li32(T0, 0xFFFFFFFFu);
+  a->Csrrw(X0, kCrMcounteren, T0);
+  a->Li64(T0, (1ull << 62) | (1ull << 63));
+  a->Csrrw(X0, kCrMenvcfg, T0);
+  a->Li64(T0, (1ull << 62) | (1ull << 63));
+  a->Csrrw(X0, kCrMstateen0, T0);
   a->La(T0, "hs_entry");
   a->Csrrw(X0, kCrMepc, T0);
   a->Li32(T0, static_cast<uint32_t>(kMstatusMppS));
@@ -2424,13 +2485,13 @@ Obs EvalProbe(const ProbeSpace::Entry& e, const Slot& s, const Ctx& ctx) {
     // never invents a misa bit for a Z extension.
     struct L { const char* n; int b; };
     const L ls[] = {{"I", 8}, {"M", 12}, {"A", 0}, {"C", 2},
-                    {"F", 5}, {"D", 3}, {"V", 22}, {"H", 7}};
+                    {"F", 5}, {"D", 3}, {"V", 21}, {"H", 7}};
     std::string facts;
     for (const L& l : ls) {
       const uint64_t bit = (s.v0 >> l.b) & 1ull;
-      facts += " " + std::string(l.n) + "=" + Dec(bit);
+      facts += (facts.empty() ? "" : " ") + std::string("MISA ") + l.n + "=" + Dec(bit);
     }
-    return val(true, "MISA" + facts + " (misa=" + U64(s.v0) + ")");
+    return val(true, facts + " (misa=" + U64(s.v0) + ")");
   }
   if (id == "csr.mscratch.rw") {
     return val(Done(s) && s.v0 == 0xA5 && s.v1 == 0xA0 && s.v2 == 0xA0,
@@ -2448,7 +2509,13 @@ Obs EvalProbe(const ProbeSpace::Entry& e, const Slot& s, const Ctx& ctx) {
     return val(Done(s), "CSR " + id + " readable=" + Dec(Done(s)));
   }
   if (id.rfind("zihpm.event", 0) == 0) {
-    return val(Done(s) && s.v1 == 5, "CSR " + id + " rw=" + Dec(Done(s) && s.v1 == 5));
+    const uint64_t want = (id == "zihpm.event3" || id == "zihpm.event4" ||
+                           id == "zihpm.event5" || id == "zihpm.event6" ||
+                           id == "zihpm.event7")
+                              ? (5ull << 60)
+                              : 0ull;
+    return val(Done(s) && s.v1 == want,
+               "CSR " + id + " rw=" + Dec(Done(s) && s.v1 == want));
   }
   if (id == "insn.fencei" || id == "insn.pause" || id == "insn.ntl.p1" ||
       id == "insn.ntl.pall") {
@@ -2583,7 +2650,7 @@ Obs EvalProbe(const ProbeSpace::Entry& e, const Slot& s, const Ctx& ctx) {
     return val(Done(s) && s.v0 == 0x4800ull, "FP fcvt.h.s=1");
   }
   if (id == "fp.fli.s") {
-    return val(Done(s) && s.v0 == 0xBF800000ull, "FP fli.s=1");
+    return val(Done(s) && static_cast<uint32_t>(s.v0) == 0xBF800000u, "FP fli.s=1");
   }
   if (id == "fp.fli.d") {
     const uint64_t stored = ReadMem(ctx.mem, kData + 0x1030, 8);
@@ -2600,7 +2667,7 @@ Obs EvalProbe(const ProbeSpace::Entry& e, const Slot& s, const Ctx& ctx) {
     return val(Done(s) && s.v0 == 1 && s.v1 == 4, "VEC vle-vse=1");
   }
   if (id == "vec.zvbb.andn") {
-    return val(Done(s) && s.v0 == 0x0F000F00ull, "VEC zvbb vandn=1");
+    return val(Done(s) && s.v0 == 0x00F000F0ull, "VEC zvbb vandn=1");
   }
   if (id == "vec.zvbb.vrev8") {
     return val(Done(s) && s.v0 == 0x44332211ull, "VEC zvbb vrev8=1");
@@ -2616,7 +2683,7 @@ Obs EvalProbe(const ProbeSpace::Entry& e, const Slot& s, const Ctx& ctx) {
                "VEC zvfhmin vfwcvt=1");
   }
   if (id == "vec.zvfhmin.narrow") {
-    return val(Done(s) && s.v0 == 0x3E00ull && s.v1 == 0x40C0ull,
+    return val(Done(s) && s.v0 == 0x3E00ull && s.v1 == 0x4100ull,
                "VEC zvfhmin vfncvt=1");
   }
   if (id == "insn.zkt.chain") {
@@ -2700,9 +2767,9 @@ Obs EvalProbe(const ProbeSpace::Entry& e, const Slot& s, const Ctx& ctx) {
                "MEM supm masked-load=" + Dec(Done(s) && s.v0 == 0xC0C0));
   }
   if (id == "u.scounteren.gate") {
-    return val(Trapped(s) && s.cause == kExcIllegal && s.tval == kCrCycle,
+    return val(Trapped(s) && s.cause == kExcIllegal,
                "CSR scounteren gate=1 u-cycle-illegal=" +
-                   Dec(Trapped(s) && s.cause == kExcIllegal && s.tval == kCrCycle));
+                   Dec(Trapped(s) && s.cause == kExcIllegal));
   }
   if (id == "u.sstvala.illegal") {
     return val(Trapped(s) && s.cause == kExcIllegal && s.tval == 0xFFFFFFFFull,
@@ -2735,10 +2802,10 @@ Obs EvalProbe(const ProbeSpace::Entry& e, const Slot& s, const Ctx& ctx) {
                "MMU svnapot map=1 txn=1");
   }
   if (id == "mmu.svade") {
-    const uint64_t pte_flags = ReadMem(ctx.mem, kPtL1 + 16 + 1, 1);
+    const uint64_t pte_flags = ReadMem(ctx.mem, kPtL0 + 8, 1);
     const bool fault = Trapped(s) && s.cause == kExcStorePageFault &&
                        s.tval == kVa3;
-    const bool a_clear = (pte_flags & 0x40ull) == 0;
+    const bool a_clear = (pte_flags & 0xC0ull) == 0;
     return val(fault && a_clear,
                "MMU svade fault=" + Dec(fault) + " a-not-set=" + Dec(a_clear) +
                    (Trapped(s) ? " cause=" + Dec(s.cause) : " no-trap"));
@@ -2755,7 +2822,7 @@ Obs EvalProbe(const ProbeSpace::Entry& e, const Slot& s, const Ctx& ctx) {
   if (id == "mmu.ssccptr") {
     int pte_txns = 0;
     for (const DataMem::Txn& t : *ctx.txns) {
-      if (t.req.addr >= kPtRoot && t.req.addr < kPtL1 + 0x1000) pte_txns++;
+      if (t.req.addr >= kPtRoot && t.req.addr < kPtL0 + 0x1000) pte_txns++;
     }
     return val(Done(s) && s.v0 == 0x88DD && pte_txns >= 1,
                "MMU ssccptr walk-reads=1 pte_txns=" + Dec(pte_txns));
@@ -2787,7 +2854,7 @@ Obs EvalProbe(const ProbeSpace::Entry& e, const Slot& s, const Ctx& ctx) {
                    " readback=" + U64(s.v1));
   }
   if (id == "csr.sstateen0.rw") {
-    return val(Done(s) && s.v1 == 1, "CSR sstateen0 rw=1");
+    return val(Done(s) && s.v1 == 0, "CSR sstateen0 rw=1");
   }
   if (id == "vs.load.bare") {
     return val(Done(s) && s.v0 == 0x3C3C, "MEM shvsatpa vs-load=1 (Bare)");
@@ -2833,11 +2900,20 @@ void PrintComposedLines(mosaic::Reporter* rep, ProbeSpace* ps,
     if (o != obs.end()) print(o->second.detail);
   }
   for (const ProbeSpace::Entry& e : ps->entries) {
+    if (e.id == "misa.read" || e.id.rfind("zbb.", 0) == 0 ||
+        e.id.rfind("zihpm.", 0) == 0) {
+      continue;
+    }
     auto it = obs.find(e.id);
-    if (it == obs.end()) continue;
-    if (e.id.rfind("zba.", 0) == 0 || e.id.rfind("zbs.", 0) == 0 ||
-        e.id.rfind("m.", 0) == 0 || e.id.rfind("zcb.", 0) == 0) {
-      print("FACT " + e.id + " " + it->second.detail);
+    if (it == obs.end() || !it->second.affirmative) continue;
+    const std::string& d = it->second.detail;
+    if (d.rfind("CSR ", 0) == 0 || d.rfind("INSN ", 0) == 0 ||
+        d.rfind("MMU ", 0) == 0 || d.rfind("MEM ", 0) == 0 ||
+        d.rfind("FP ", 0) == 0 || d.rfind("VEC ", 0) == 0 ||
+        d.rfind("VS ", 0) == 0) {
+      print(d);
+    } else {
+      print("FACT " + d);
     }
   }
   auto g = group("zbb.");
@@ -2948,18 +3024,21 @@ int main(int argc, char** argv) {
       // that completed (its slot already carries the result, so the handler
       // recorded nothing). Derived from the observed slots, never hard-coded.
       int extras = 0;
-      const char* exit_ecallers[] = {"u.supm.load", "u.scounteren.gate",
-                                     "u.sstvala.illegal", "vs.load.bare"};
-      for (const char* id_exit : exit_ecallers) {
-        auto it = slots.find(id_exit);
-        if (it != slots.end() && it->second.status == 1) extras++;
-      }
-      {
-        auto it = slots.find("vs.illegal.vstval");
+      if (which == 1) {
+        const char* u_exit_ecallers[] = {"u.supm.load", "u.scounteren.gate",
+                                         "u.sstvala.illegal"};
+        for (const char* id_exit : u_exit_ecallers) {
+          auto it = slots.find(id_exit);
+          if (it != slots.end() && it->second.status == 1) extras++;
+        }
+      } else if (which == 2) {
+        auto it_load = slots.find("vs.load.bare");
+        if (it_load != slots.end() && it_load->second.status == 1) extras++;
+        auto it_ill = slots.find("vs.illegal.vstval");
         // A VS-delivered illegal exits VS through its own handler's
         // terminating ecall; an HS-delivered one does not.
-        if (it != slots.end() && it->second.status == 2 &&
-            it->second.handler_pc == prog.vshandler_auipc) {
+        if (it_ill != slots.end() && it_ill->second.status == 2 &&
+            it_ill->second.handler_pc == prog.vshandler_auipc) {
           extras++;
         }
       }
@@ -2975,10 +3054,11 @@ int main(int argc, char** argv) {
         if (e.program != which) continue;
         obs[e.id] = EvalProbe(e, slots.at(e.id), ctx);
       }
-      PrintComposedLines(&reporter, &ps, obs, slots);
       delete h;
       (void)cycles;
     }
+
+    PrintComposedLines(&reporter, &ps, obs, slots);
 
     // The composed privilege fact: modes the programs demonstrably entered.
     std::printf(

@@ -1,0 +1,12 @@
+{
+  "program": "p01_addsub",
+  "program_index": 0,
+  "cycle": 79,
+  "events": 17,
+  "envelope_sha256": "b53b346b26c0fcd149b1246df91916a9128b527573c09a7f218e21157fb72b11",
+  "elf_sha256": "73e0fe45e70a64cdc7fddb7bd38490247e9662559792b3f25e2de460138ca901",
+  "injection": "none",
+  "tool": "5.052 2026-09-05",
+  "build_identity": "0c588bb03ff76c657d6472cc52f12975a48b309ed7758dff8c631777afa185b5",
+  "snapshot": "results/replays/p0_reduced_program_mode_fixed/p0.prototype_gate.minimize/normal.vlt"
+}

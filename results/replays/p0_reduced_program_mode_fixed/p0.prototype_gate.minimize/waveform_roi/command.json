@@ -1,0 +1,26 @@
+{
+  "command": [
+    "/Users/flare/MosaicRV/build/p0/p0_gate_minimize/error_trace_vcd/p0.prototype_gate",
+    "--case",
+    "p0.prototype_gate.component",
+    "--out",
+    "results/replays/p0_reduced_program_mode_fixed/p0.prototype_gate.minimize/waveform_roi",
+    "--seed",
+    "1",
+    "--max-cycles",
+    "4000000",
+    "--single-image",
+    "results/replays/p0_reduced_program_mode_fixed/p0.prototype_gate.minimize/minimal.elf",
+    "--reference-input",
+    "results/replays/p0_reduced_program_mode_fixed/p0.prototype_gate.minimize/minimal_reference/reference.bin",
+    "--program-name",
+    "p01_addsub",
+    "--trace-vcd",
+    "results/replays/p0_reduced_program_mode_fixed/p0.prototype_gate.minimize/reduced_error_roi.vcd",
+    "--trace-begin",
+    "1",
+    "--trace-end",
+    "335"
+  ],
+  "exit": 1
+}

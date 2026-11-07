@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.bounded_forward_progress",
+  "verdict": "FAIL",
+  "detail": "windows=8 classes=4 checks=224 failures=33 cycles=306",
+  "seed": 1,
+  "max_cycles": 500000,
+  "checks": 224,
+  "failures": 33,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T02:17:54Z",
+  "first_mismatch": "",
+  "failed_checks": ["arb_win: class 0 received exact quota 4 in window 1", "arb_win: class 1 received exact quota 2 in window 1", "arb_win: class 2 received exact quota 1 in window 1", "arb_win: class 3 received exact quota 1 in window 1", "arb_win: class 0 received exact quota 4 in window 2", "arb_win: class 1 received exact quota 2 in window 2", "arb_win: class 2 received exact quota 1 in window 2", "arb_win: class 3 received exact quota 1 in window 2", "arb_win: class 0 received exact quota 4 in window 3", "arb_win: class 1 received exact quota 2 in window 3", "arb_win: class 2 received exact quota 1 in window 3", "arb_win: class 3 received exact quota 1 in window 3", "arb_win: class 0 received exact quota 4 in window 4", "arb_win: class 1 received exact quota 2 in window 4", "arb_win: class 2 received exact quota 1 in window 4", "arb_win: class 3 received exact quota 1 in window 4", "arb_win: class 0 received exact quota 4 in window 5", "arb_win: class 1 received exact quota 2 in window 5", "arb_win: class 2 received exact quota 1 in window 5", "arb_win: class 3 received exact quota 1 in window 5", "arb_win: class 0 received exact quota 4 in window 6", "arb_win: class 1 received exact quota 2 in window 6", "arb_win: class 2 received exact quota 1 in window 6", "arb_win: class 3 received exact quota 1 in window 6", "arb_win: class 0 received exact quota 4 in window 7", "arb_win: class 1 received exact quota 2 in window 7", "arb_win: class 2 received exact quota 1 in window 7", "arb_win: class 3 received exact quota 1 in window 7", "arb_totals: 8-window cumulative grants == {32, 16, 8, 8}", "arb_totals: window_index == 8 after 64 grants", "arb_bound: class 1 depth n=3 completed in 25 cycles <= bound 24", "arb_bound: class 2 depth n=3 completed in 41 cycles <= bound 40"]
+}

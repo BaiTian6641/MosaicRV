@@ -1,0 +1,10 @@
+{
+  "file": "results/replays/p0_reduced_program_mode_fixed/p0.prototype_gate.minimize/reduced_error_roi.vcd",
+  "format": "vcd",
+  "sha256": "372d946be57106fbd461102a9598ee4eaf9d11cb5c0852d79f224c8b0d0b4ca1",
+  "dumps": 81,
+  "first_tick": 1,
+  "last_tick": 81,
+  "tool": "5.052 2026-09-05",
+  "scope": "bounded waveform ROI around the replay's first divergence; not a full-run trace"
+}

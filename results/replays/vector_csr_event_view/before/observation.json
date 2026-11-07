@@ -1,0 +1,15 @@
+{
+  "command": "python3 tools/run_nemu_difftest.py --profile p3 --elf build/vector_fp_slide_reference.elf --case-id nemu.vector_fp_slide --guest mosaic-x86 --mode trace --out-dir results/reference/p3_vector_fp_slide",
+  "observed_exit": 1,
+  "record": "results/reference/p3_vector_fp_slide/run.json",
+  "elf_sha256": "a3561ae997fd28c133a74cbb49fbc279a1f21d2a07cce780d538cc158c648858",
+  "first_mismatch": {
+    "event_index": 26,
+    "field": "csr0x8",
+    "dut": 0,
+    "ref": 1
+  },
+  "core_sha256": "294deebed183b3231025ffe2b7d1962737c8383929c3774f8c587e0997ec884f",
+  "exact_core_source": "results/replays/fp_vstart_ge_vl/before/inputs/mosaic_core.sv",
+  "diagnosis": "retirement CSR payload uses generic csr_rdata rather than the existing selected architectural csr_rdata_final; actual vector behavior uses vstart correctly"
+}

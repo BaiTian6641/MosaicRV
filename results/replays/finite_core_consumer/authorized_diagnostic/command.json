@@ -1,0 +1,17 @@
+{
+  "command": [
+    "/Users/flare/MosaicRV/build/p0/unit/p0.finite_directed/p0.finite_directed",
+    "--case",
+    "p0.finite_directed",
+    "--seed",
+    "1",
+    "--max-cycles",
+    "10000",
+    "--finite-case",
+    "dir.int.add.00_plus_00",
+    "--out",
+    "/Users/flare/MosaicRV/results/replays/finite_core_consumer/authorized_diagnostic"
+  ],
+  "exit": 1,
+  "scope": "bounded diagnostic only; full256/1000/64 denominators remain unchanged"
+}

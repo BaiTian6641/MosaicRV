@@ -157,7 +157,7 @@ class MemModel {
   void Accept(uint64_t now, bool we, uint64_t addr, uint8_t wstrb, uint64_t wdata) {
     Require(!in_flight_, "memory model", "accepted a second outstanding transaction");
     in_flight_ = true;
-    busy_until_ = now + 1 + ServiceOf(addr) + hold_extra_;
+    busy_until_ = now + ServiceOf(addr) + hold_extra_;
     fault_rsp_ = fault_next_;
     fault_next_ = false;
     if (we) {
@@ -379,6 +379,9 @@ class Harness {
 
     Observation o;
     if (!rst) {
+      for (int c = 0; c < 4; c = c + 1) {
+        pre_pend_[c] = (Pend(c) > 0);
+      }
       Capture(&o);
       Check(o, s, now);
     }
@@ -415,9 +418,9 @@ class Harness {
   uint64_t LiveUnresolved() const {
     uint64_t n = 0;
     for (const Entry& e : live_) {
-      if (!e.resolved) n = n + 1;
+      if (!e.resolved && !e.cancelled) n = n + 1;
     }
-    return n;
+    return n + dut_->o_live_ctr_o;
   }
   uint64_t LiveTag(uint8_t tag) const {
     uint64_t n = 0;
@@ -431,7 +434,20 @@ class Harness {
     uint64_t left = guard;
     Stim s;
     while (LiveUnresolved() > 0 || !service_.empty() || mem_in_flight_) {
-      Require(left-- > 0, where, "the fabric did not drain");
+      Require(left-- > 0, where,
+              "the fabric did not drain (live_unres=" + Dec(LiveUnresolved()) +
+                  " dut_live=" + Dec(dut_->o_live_ctr_o) +
+                  " pend=" + Dec(dut_->o_pend0_o) + "/" + Dec(dut_->o_pend1_o) + "/" +
+                  Dec(dut_->o_pend2_o) + "/" + Dec(dut_->o_pend3_o) +
+                  " bcnt=" + Dec(dut_->o_bankcnt0_o) + "/" + Dec(dut_->o_bankcnt1_o) + "/" +
+                  Dec(dut_->o_bankcnt2_o) + "/" + Dec(dut_->o_bankcnt3_o) +
+                  " cancel=" + Dec(dut_->o_cancel_ctr_o) +
+                  " drain=" + Dec(dut_->o_drain_ctr_o) +
+                  " grant=" + Dec(dut_->o_grant_ctr_o) +
+                  " ret=" + Dec(dut_->o_ret_ctr_o) +
+                  " bsvc=" + Dec(dut_->o_banksvc0_o) + "/" + Dec(dut_->o_banksvc1_o) +
+                  " svc=" + Dec(service_.size()) +
+                  " inflight=" + Dec(mem_in_flight_) + ")");
       Cycle(s);
     }
   }
@@ -708,21 +724,30 @@ class Harness {
         win_index_seen_ = dut_->o_window_index_o;
         win_grants_seen_ = dut_->o_window_grants_o;
         win_charges_ = 0;
-      } else {
-        if (dut_->o_window_index_o != win_index_seen_) {
-          CloseWindow();
-          win_index_seen_ = dut_->o_window_index_o;
-          win_charges_ = 0;
+        for (int c = 0; c < 4; c = c + 1) {
+          win_clsgrant_base_[c] = ClsGrant(c);
         }
+      } else {
         if (dut_->o_window_grants_o != win_grants_seen_) {
           win_grants_seen_ = dut_->o_window_grants_o;
           win_charges_ = win_charges_ + 1;
           for (int c = 0; c < 4; c = c + 1) {
-            win_pend_all_[c] = win_pend_all_[c] && ClassPending(c);
+            win_pend_all_[c] = win_pend_all_[c] && last_pre_pend_[c];
             win_room_all_[c] = win_room_all_[c] && BankRoomVisible(c);
-            win_used_last_[c] = Used(c);
+            win_used_last_[c] = ClsGrant(c) - win_clsgrant_base_[c];
           }
         }
+        if (dut_->o_window_index_o != win_index_seen_) {
+          CloseWindow();
+          win_index_seen_ = dut_->o_window_index_o;
+          win_charges_ = 0;
+          for (int c = 0; c < 4; c = c + 1) {
+            win_clsgrant_base_[c] = ClsGrant(c);
+          }
+        }
+      }
+      for (int c = 0; c < 4; c = c + 1) {
+        last_pre_pend_[c] = pre_pend_[c];
       }
     }
   }
@@ -796,6 +821,22 @@ class Harness {
       default: return dut_->o_used3_o;
     }
   }
+  uint32_t Pend(int c) const {
+    switch (c) {
+      case 0: return dut_->o_pend0_o;
+      case 1: return dut_->o_pend1_o;
+      case 2: return dut_->o_pend2_o;
+      default: return dut_->o_pend3_o;
+    }
+  }
+  uint32_t ClsGrant(int c) const {
+    switch (c) {
+      case 0: return dut_->o_clsgrant0_o;
+      case 1: return dut_->o_clsgrant1_o;
+      case 2: return dut_->o_clsgrant2_o;
+      default: return dut_->o_clsgrant3_o;
+    }
+  }
 
   // -------------------------------------------------------------- the apply
   void Apply(const Observation& o, const Stim& s, uint64_t now) {
@@ -822,11 +863,11 @@ class Harness {
         live_.push_back(e);
         order_q_[e.cls].push_back(e.ord);
         driver_accepts_ = driver_accepts_ + 1;
-        Require(o.accept_ctr == driver_accepts_, Where(),
-                "admission: the DUT counted " + Dec(o.accept_ctr) + " acceptances, the "
-                "driver " + Dec(driver_accepts_) + " (a duplicate or a lost admission)");
       }
     }
+    Require(dut_->o_accept_ctr_o == driver_accepts_, Where(),
+            "admission: the DUT counted " + Dec(dut_->o_accept_ctr_o) + " acceptances, the "
+            "driver " + Dec(driver_accepts_) + " (a duplicate or a lost admission)");
 
     // The external port's transaction, taken this edge. Its ownership proof is
     // built here, at the serialization point, by identity: the unique
@@ -836,11 +877,21 @@ class Harness {
       bool found = false;
       uint32_t matches = 0;
       for (const Entry& e : live_) {
-        if (e.resolved) continue;  // cancelled entries may still be in service
+        if (e.resolved || e.cancelled) continue;
         if (e.we == o.dmem_req_we && e.addr == o.dmem_req_addr) {
           match = e;
           found = true;
           matches = matches + 1;
+        }
+      }
+      if (matches == 0) {
+        for (const Entry& e : live_) {
+          if (e.resolved || !e.cancelled) continue;
+          if (e.we == o.dmem_req_we && e.addr == o.dmem_req_addr) {
+            match = e;
+            found = true;
+            matches = matches + 1;
+          }
         }
       }
       Require(matches == 1, Where(),
@@ -899,6 +950,9 @@ class Harness {
   bool win_pend_all_[4] = {true, true, true, true};
   bool win_room_all_[4] = {true, true, true, true};
   uint32_t win_used_last_[4] = {0, 0, 0, 0};
+  uint32_t win_clsgrant_base_[4] = {0, 0, 0, 0};
+  bool pre_pend_[4] = {false, false, false, false};
+  bool last_pre_pend_[4] = {false, false, false, false};
 
   uint64_t wait_max_[4] = {0, 0, 0, 0};
   std::vector<uint64_t> waits_[4];
@@ -936,8 +990,12 @@ class Consumers {
     chain_idx_ = 0;
     chain_sub_ = 0;
     chain_addr_ = kChainBase;
+    chain_link_ = 0;
+    chain_waiting_ = false;
     wd_level_ = 0;
+    wd_waiting_ = false;
     wi_level_ = 0;
+    wi_waiting_ = false;
     vec_stores_ = 0;
     vec_loads_ = 0;
     pf_line_ = 0;
@@ -999,17 +1057,13 @@ class Consumers {
     return s;
   }
 
-  void OnAccepted(const Harness::Stim& s) {
-    if (s.valid[MA_WALKD]) wd_waiting_ = true;
-    if (s.valid[MA_WALKI]) wi_waiting_ = true;
-    if (s.valid[MA_DC]) {
-      if (s.pf) {
-        pf_offered_ = true;
-      } else {
-        chain_waiting_ = true;
-      }
+  void OnAccepted(const Harness::Stim& s, const Harness::Observation& o) {
+    if (s.valid[MA_WALKD] && o.ready[MA_WALKD]) wd_waiting_ = true;
+    if (s.valid[MA_WALKI] && o.ready[MA_WALKI]) wi_waiting_ = true;
+    if (s.valid[MA_DC] && o.ready[MA_DC] && !s.pf) {
+      chain_waiting_ = true;
     }
-    if (s.valid[MA_VEC]) {
+    if (s.valid[MA_VEC] && o.ready[MA_VEC]) {
       if (s.we[MA_VEC]) {
         vec_stores_ = vec_stores_ + 1;
       } else {
@@ -1073,6 +1127,7 @@ class Consumers {
   // dead. (Reuse of the id is exercised in the directed cancel phase.)
   void OnCancelled() {
     pf_offered_ = false;
+    pf_cancel_pend_ = false;
     pf_beat_ = 0;
     pf_line_ = pf_line_ + 1;
   }
@@ -1173,7 +1228,7 @@ uint64_t RunMixed(Harness* h, Consumers& cons, bool with_cancels, uint64_t guard
       }
     }
     if (any_accepted) {
-      cons.OnAccepted(s);
+      cons.OnAccepted(s, o);
     }
   }
   return t;
@@ -1371,14 +1426,14 @@ void PhaseAssumption(Harness* h, mosaic::Reporter* rep) {
   h->mem().SetHoldExtra(12);
   h->ExpectViolation(true);
   Harness::Stim s;
-  s.valid[MA_WALKD] = true;
-  s.addr[MA_WALKD] = kWalkDBase;
+  s.valid[MA_DC] = true;
+  s.addr[MA_DC] = kChainBase;
   bool accepted = false;
   uint64_t guard = 0;
   while (!accepted) {
     Require(guard++ < 200, h->Where(), "the walk was never admitted");
     const Harness::Observation o = h->Cycle(s);
-    if (o.ready[MA_WALKD]) accepted = true;
+    if (o.ready[MA_DC]) accepted = true;
   }
   s = Harness::Stim();
   bool viol = false;
@@ -1387,11 +1442,11 @@ void PhaseAssumption(Harness* h, mosaic::Reporter* rep) {
     Require(guard++ < 200, h->Where(), "the violation was never reported");
     const Harness::Observation o = h->Cycle(s);
     viol = o.viol;
-    Require(o.busy_run_max >= 8, "directed:assumption",
-            "the busy-run monitor did not grow past D_MAX while the port was held");
   }
   h->mem().SetHoldExtra(0);
   h->Drain(h->Where(), 5000);
+  Require(h->Cycle(s).busy_run_max >= 8, "directed:assumption",
+          "the busy-run monitor did not grow past D_MAX while the port was held");
   h->ExpectViolation(false);
   h->Reset(4);  // the flag is sticky until reset; later phases need it clear
   std::printf("  [assume] sticky violation reported, busy_run_max past D_MAX\n");

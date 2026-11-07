@@ -13,6 +13,13 @@ and, for the workload corpora handled by their own emitter/check modules:
                                               workload corpus, suite programs-v1,
                                               task V-074; --all/--check-golden-only
                                               take the same selector)
+    python3 tools/host_oracle.py --record --p0-finite    (p0 finite corpora:
+                                              scalar-directed-v1 256 cases,
+                                              scalar-random-v1 seeds 0..999,
+                                              metamorphic-v1 64 input
+                                              programs; tasks V-025/V-036/
+                                              V-037; --all/--check-golden-only
+                                              take the same selector)
 
 INDEPENDENCE
 
@@ -777,13 +784,22 @@ def main(argv: list) -> int:
                         help="vector corpus output directory "
                              "(default tests/programs/vec/generated)")
     selector.add_argument("--programs", action="store_true",
-                        help="apply --record, --all or --check-golden-only "
-                             "to the 36-instance programs-v1 workload corpus")
+                          help="apply --record, --all or --check-golden-only "
+                               "to the 36-instance programs-v1 workload corpus")
     parser.add_argument("--prog-dir",
                         default=os.path.join(REPO, "tests", "programs",
                                              "prog", "generated"),
                         help="programs-v1 corpus output directory "
                              "(default tests/programs/prog/generated)")
+    selector.add_argument("--p0-finite", action="store_true",
+                          help="apply --record, --all or --check-golden-only "
+                               "to the p0 finite corpora (scalar-directed-v1, "
+                               "scalar-random-v1, metamorphic-v1 inputs)")
+    parser.add_argument("--finite-dir",
+                        default=os.path.join(REPO, "tests", "programs",
+                                             "p0_finite", "generated"),
+                        help="p0 finite corpus output directory "
+                             "(default tests/programs/p0_finite/generated)")
     args = parser.parse_args(argv)
 
     if args.vector:
@@ -824,6 +840,26 @@ def main(argv: list) -> int:
                 return rc
             return prog_emit.check(args.prog_dir)
         except prog_emit.RecordError as exc:
+            sys.stderr.write("refused: %s\n" % exc)
+            return 2
+
+    if args.p0_finite:
+        modes = [args.all, args.record, args.check_golden_only]
+        if sum(bool(flag) for flag in modes) != 1 or args.program:
+            parser.error("--p0-finite requires exactly one of --record, "
+                         "--all or --check-golden-only, without --program")
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from mosaic import p0_finite_emit
+        try:
+            if args.record:
+                return p0_finite_emit.record(args.finite_dir)
+            if args.check_golden_only:
+                return p0_finite_emit.check(args.finite_dir)
+            rc = p0_finite_emit.show_all(args.finite_dir)
+            if rc != 0:
+                return rc
+            return p0_finite_emit.check(args.finite_dir)
+        except p0_finite_emit.RecordError as exc:
             sys.stderr.write("refused: %s\n" % exc)
             return 2
 

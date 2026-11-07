@@ -1,0 +1,3300 @@
+{
+ "advertisement": {
+  "advertised": [
+   "A",
+   "C",
+   "CMO",
+   "D",
+   "F",
+   "I",
+   "M",
+   "Ssnpm",
+   "Supm",
+   "V",
+   "Za64rs",
+   "Zaamo",
+   "Zalrsc",
+   "Zawrs",
+   "Zba",
+   "Zbb",
+   "Zbs",
+   "Zcb",
+   "Zcmop",
+   "Zfa",
+   "Zfhmin",
+   "Zic64b",
+   "Zicbom",
+   "Zicbop",
+   "Zicboz",
+   "Ziccamoa",
+   "Ziccif",
+   "Zicclsm",
+   "Ziccrse",
+   "Zicntr",
+   "Zicond",
+   "Zicsr",
+   "Zifencei",
+   "Zihintntl",
+   "Zihintpause",
+   "Zihpm",
+   "Zimop",
+   "Zkt",
+   "Zmmul",
+   "Zvbb",
+   "Zve64d",
+   "Zvfhmin",
+   "Zvkt"
+  ],
+  "mismatches": []
+ },
+ "claim": {
+  "profile": "p3",
+  "target": "RVA23S64"
+ },
+ "clauses": {
+  "M01": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MISA I=1",
+     "probe": "misa.read"
+    }
+   ]
+  },
+  "M02": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MISA M=1",
+     "probe": "misa.read"
+    },
+    {
+     "contains": "INSN muldiv ok=7/7",
+     "probe": "m.mul"
+    },
+    {
+     "contains": "INSN muldiv ok=7/7",
+     "probe": "m.mulh"
+    },
+    {
+     "contains": "INSN muldiv ok=7/7",
+     "probe": "m.mulhu"
+    },
+    {
+     "contains": "INSN muldiv ok=7/7",
+     "probe": "m.div"
+    },
+    {
+     "contains": "INSN muldiv ok=7/7",
+     "probe": "m.divu"
+    },
+    {
+     "contains": "INSN muldiv ok=7/7",
+     "probe": "m.rem"
+    },
+    {
+     "contains": "INSN muldiv ok=7/7",
+     "probe": "m.remu"
+    }
+   ]
+  },
+  "M03": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MISA A=1",
+     "probe": "misa.read"
+    },
+    {
+     "contains": "INSN atomics amoadd.d=1",
+     "probe": "a.amoadd.d"
+    },
+    {
+     "contains": "INSN atomics amoswap.d=1",
+     "probe": "a.amoswap.d"
+    },
+    {
+     "contains": "INSN atomics lrsc=1",
+     "probe": "a.lrsc"
+    }
+   ]
+  },
+  "M04": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MISA F=1",
+     "probe": "misa.read"
+    },
+    {
+     "contains": "FP fadd.s=1",
+     "probe": "fp.fadds"
+    }
+   ]
+  },
+  "M05": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MISA D=1",
+     "probe": "misa.read"
+    },
+    {
+     "contains": "FP fadd.d=1",
+     "probe": "fp.faddd"
+    }
+   ]
+  },
+  "M06": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MISA C=1",
+     "probe": "misa.read"
+    },
+    {
+     "contains": "c.li computed=1",
+     "probe": "c.li"
+    },
+    {
+     "contains": "c.add computed=1",
+     "probe": "c.add"
+    },
+    {
+     "contains": "c.mv computed=1",
+     "probe": "c.mv"
+    }
+   ]
+  },
+  "M07": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "INSN zba ok=5/5",
+     "probe": "zba.sh1add"
+    },
+    {
+     "contains": "INSN zba ok=5/5",
+     "probe": "zba.sh2add"
+    },
+    {
+     "contains": "INSN zba ok=5/5",
+     "probe": "zba.sh3add"
+    },
+    {
+     "contains": "INSN zba ok=5/5",
+     "probe": "zba.add.uw"
+    },
+    {
+     "contains": "INSN zba ok=5/5",
+     "probe": "zba.slli.uw"
+    }
+   ]
+  },
+  "M08": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.andn"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.orn"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.xnor"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.clz"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.ctz"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.cpop"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.min"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.max"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.minu"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.maxu"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.sext.b"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.sext.h"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.zext.h"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.rol"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.ror"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.rori"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.orc.b"
+    },
+    {
+     "contains": "INSN zbb ok=18/18",
+     "probe": "zbb.rev8"
+    }
+   ]
+  },
+  "M09": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "INSN zbs ok=8/8",
+     "probe": "zbs.bset"
+    },
+    {
+     "contains": "INSN zbs ok=8/8",
+     "probe": "zbs.bclr"
+    },
+    {
+     "contains": "INSN zbs ok=8/8",
+     "probe": "zbs.binv"
+    },
+    {
+     "contains": "INSN zbs ok=8/8",
+     "probe": "zbs.bext"
+    },
+    {
+     "contains": "INSN zbs ok=8/8",
+     "probe": "zbs.bseti"
+    },
+    {
+     "contains": "INSN zbs ok=8/8",
+     "probe": "zbs.bclri"
+    },
+    {
+     "contains": "INSN zbs ok=8/8",
+     "probe": "zbs.binvi"
+    },
+    {
+     "contains": "INSN zbs ok=8/8",
+     "probe": "zbs.bexti"
+    }
+   ]
+  },
+  "M10": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR mscratch rw=1 andc=1 imm=1",
+     "probe": "csr.mscratch.rw"
+    }
+   ]
+  },
+  "M11": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "insn.pause executed=1",
+     "probe": "insn.pause"
+    }
+   ]
+  },
+  "M12": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "insn.ntl.p1 executed=1",
+     "probe": "insn.ntl.p1"
+    },
+    {
+     "contains": "insn.ntl.pall executed=1",
+     "probe": "insn.ntl.pall"
+    }
+   ]
+  },
+  "M13": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "INSN zicond czero.eqz=1",
+     "probe": "insn.zicond.eqz"
+    },
+    {
+     "contains": "INSN zicond czero.nez=1",
+     "probe": "insn.zicond.nez"
+    }
+   ]
+  },
+  "M14": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "insn.mop.r.0 rd0=1",
+     "probe": "insn.mop.r.0"
+    },
+    {
+     "contains": "insn.mop.rr.0 rd0=1",
+     "probe": "insn.mop.rr.0"
+    }
+   ]
+  },
+  "M15": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "insn.cmop.1 executed=1",
+     "probe": "insn.cmop.1"
+    },
+    {
+     "contains": "insn.cmop.13 executed=1",
+     "probe": "insn.cmop.13"
+    }
+   ]
+  },
+  "M16": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "INSN zcb ok=8/8",
+     "probe": "zcb.zext.b"
+    },
+    {
+     "contains": "INSN zcb ok=8/8",
+     "probe": "zcb.sext.b"
+    },
+    {
+     "contains": "INSN zcb ok=8/8",
+     "probe": "zcb.zext.h"
+    },
+    {
+     "contains": "INSN zcb ok=8/8",
+     "probe": "zcb.sext.h"
+    },
+    {
+     "contains": "INSN zcb ok=8/8",
+     "probe": "zcb.zext.w"
+    },
+    {
+     "contains": "INSN zcb ok=8/8",
+     "probe": "zcb.not"
+    },
+    {
+     "contains": "INSN zcb ok=8/8",
+     "probe": "zcb.lbu"
+    },
+    {
+     "contains": "INSN zcb ok=8/8",
+     "probe": "zcb.sb"
+    }
+   ]
+  },
+  "M17": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "FP fli.s=1",
+     "probe": "fp.fli.s"
+    },
+    {
+     "contains": "FP fli.d=1",
+     "probe": "fp.fli.d"
+    }
+   ]
+  },
+  "M18": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "FP fcvt.s.h=1",
+     "probe": "fp.fcvt.sh"
+    },
+    {
+     "contains": "FP fcvt.h.s=1",
+     "probe": "fp.fcvt.hs"
+    }
+   ]
+  },
+  "M19": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "insn.wrs.nto.ratified executed=1",
+     "probe": "insn.wrs.nto.ratified"
+    },
+    {
+     "contains": "insn.wrs.sto.ratified executed=1",
+     "probe": "insn.wrs.sto.ratified"
+    }
+   ]
+  },
+  "M20": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MISA V=1",
+     "probe": "misa.read"
+    },
+    {
+     "contains": "VEC vadd=1",
+     "probe": "vec.vadd"
+    }
+   ]
+  },
+  "M21": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "VEC zvfhmin vfwcvt=1",
+     "probe": "vec.zvfhmin.widen"
+    },
+    {
+     "contains": "VEC zvfhmin vfncvt=1",
+     "probe": "vec.zvfhmin.widen"
+    },
+    {
+     "contains": "VEC zvfhmin vfwcvt=1",
+     "probe": "vec.zvfhmin.narrow"
+    },
+    {
+     "contains": "VEC zvfhmin vfncvt=1",
+     "probe": "vec.zvfhmin.narrow"
+    }
+   ]
+  },
+  "M22": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "VEC zvbb vandn=1",
+     "probe": "vec.zvbb.andn"
+    },
+    {
+     "contains": "VEC zvbb vrev8=1",
+     "probe": "vec.zvbb.andn"
+    },
+    {
+     "contains": "VEC zvbb vrol=1",
+     "probe": "vec.zvbb.andn"
+    },
+    {
+     "contains": "VEC zvbb vandn=1",
+     "probe": "vec.zvbb.vrev8"
+    },
+    {
+     "contains": "VEC zvbb vrev8=1",
+     "probe": "vec.zvbb.vrev8"
+    },
+    {
+     "contains": "VEC zvbb vrol=1",
+     "probe": "vec.zvbb.vrev8"
+    },
+    {
+     "contains": "VEC zvbb vandn=1",
+     "probe": "vec.zvbb.vrol"
+    },
+    {
+     "contains": "VEC zvbb vrev8=1",
+     "probe": "vec.zvbb.vrol"
+    },
+    {
+     "contains": "VEC zvbb vrol=1",
+     "probe": "vec.zvbb.vrol"
+    }
+   ]
+  },
+  "M23": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR cycle inc=1",
+     "probe": "csr.cycle.inc"
+    },
+    {
+     "contains": "CSR time inc=1",
+     "probe": "csr.time.inc"
+    },
+    {
+     "contains": "CSR instret inc=1",
+     "probe": "csr.instret.inc"
+    }
+   ]
+  },
+  "M24": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter3"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter4"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter5"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter6"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter7"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter8"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter9"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter10"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter11"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter12"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter13"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter14"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter15"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter16"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter17"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter18"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter19"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter20"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter21"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter22"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter23"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter24"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter25"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter26"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter27"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter28"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter29"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter30"
+    },
+    {
+     "contains": "CSR mhpmcounter readable=29/29",
+     "probe": "zihpm.counter31"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event3"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event4"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event5"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event6"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event7"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event8"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event9"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event10"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event11"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event12"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event13"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event14"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event15"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event16"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event17"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event18"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event19"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event20"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event21"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event22"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event23"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event24"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event25"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event26"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event27"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event28"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event29"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event30"
+    },
+    {
+     "contains": "CSR mhpmevent writable=29/29",
+     "probe": "zihpm.event31"
+    }
+   ]
+  },
+  "M25": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "INSN zkt chain=1",
+     "probe": "insn.zkt.chain"
+    }
+   ]
+  },
+  "M26": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "VEC vrgather=1",
+     "probe": "vec.vrgather"
+    }
+   ]
+  },
+  "M27": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MEM ziccif cross=1",
+     "probe": "mem.ziccif.cross"
+    }
+   ]
+  },
+  "M28": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MEM ziccrse sc-success=1",
+     "probe": "mem.ziccrse"
+    }
+   ]
+  },
+  "M29": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MEM ziccamoa old-new=1",
+     "probe": "mem.ziccamoa"
+    }
+   ]
+  },
+  "M30": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MEM zicclsm ld=1",
+     "probe": "mem.zicclsm.ld"
+    },
+    {
+     "contains": "MEM zicclsm sd=1",
+     "probe": "mem.zicclsm.sd"
+    }
+   ]
+  },
+  "M31": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MEM za64rs unrelated-store-sc-ok=1",
+     "probe": "mem.za64rs"
+    }
+   ]
+  },
+  "M32": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MEM zic64b block-zeroed=1 neighbors=1",
+     "probe": "mem.zic64b"
+    }
+   ]
+  },
+  "M33": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "mem.zicbom.clean executed=1 data-intact=1",
+     "probe": "mem.zicbom.clean"
+    },
+    {
+     "contains": "mem.zicbom.flush executed=1 data-intact=1",
+     "probe": "mem.zicbom.flush"
+    }
+   ]
+  },
+  "M34": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "mem.zicbop.i executed=1",
+     "probe": "mem.zicbop.i"
+    },
+    {
+     "contains": "mem.zicbop.r executed=1",
+     "probe": "mem.zicbop.r"
+    },
+    {
+     "contains": "mem.zicbop.w executed=1",
+     "probe": "mem.zicbop.w"
+    }
+   ]
+  },
+  "M35": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MEM zicboz zeroed=1",
+     "probe": "mem.zicboz"
+    }
+   ]
+  },
+  "M36": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR senvcfg PMM=10 readback=1",
+     "probe": "csr.senvcfg.pmm"
+    },
+    {
+     "contains": "MEM supm masked-load=1",
+     "probe": "u.supm.load"
+    }
+   ]
+  },
+  "M37": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR senvcfg PMM=10 readback=1",
+     "probe": "csr.senvcfg.pmm"
+    },
+    {
+     "contains": "MEM supm masked-load=1",
+     "probe": "u.supm.load"
+    }
+   ]
+  },
+  "M38": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "insn.fencei executed=1",
+     "probe": "insn.fencei"
+    }
+   ]
+  },
+  "M39": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR satp rw=1 bare=1 mode8=1",
+     "probe": "csr.satp.rw"
+    },
+    {
+     "contains": "CSR senvcfg PMM=10 readback=1",
+     "probe": "csr.senvcfg.pmm"
+    },
+    {
+     "contains": "CSR stimecmp rw=1 pend=1 unpend=1",
+     "probe": "csr.stimecmp.pending"
+    }
+   ]
+  },
+  "M40": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR satp rw=1 bare=1 mode8=1",
+     "probe": "csr.satp.rw"
+    },
+    {
+     "contains": "MMU svbare=1 txn=1",
+     "probe": "mmu.svbare"
+    }
+   ]
+  },
+  "M41": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MMU sv39 walk=1 txn=1",
+     "probe": "mmu.sv39.walk"
+    }
+   ]
+  },
+  "M42": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MMU svade fault=1 a-not-set=1",
+     "probe": "mmu.svade"
+    }
+   ]
+  },
+  "M43": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MMU svpbmt pbmte=1 io-map=1",
+     "probe": "mmu.svpbmt.io"
+    },
+    {
+     "contains": "MMU svpbmt reserved-fault=1",
+     "probe": "mmu.svpbmt.reserved"
+    }
+   ]
+  },
+  "M44": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "insn.sinval.vma executed=1",
+     "probe": "insn.sinval.vma"
+    },
+    {
+     "contains": "insn.sfence.w.inval executed=1",
+     "probe": "insn.sfence.w.inval"
+    },
+    {
+     "contains": "insn.sfence.inval.ir executed=1",
+     "probe": "insn.sfence.inval.ir"
+    }
+   ]
+  },
+  "M45": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MMU svnapot map=1 txn=1",
+     "probe": "mmu.svnapot"
+    }
+   ]
+  },
+  "M46": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "MMU ssccptr walk-reads=1",
+     "probe": "mmu.ssccptr"
+    }
+   ]
+  },
+  "M47": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR stvec mode=direct delivered=1",
+     "probe": "u.sstvecd.ecall"
+    }
+   ]
+  },
+  "M48": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR stval illegal-write=1",
+     "probe": "u.sstvala.illegal"
+    }
+   ]
+  },
+  "M49": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR scounteren gate=1 u-cycle-illegal=1",
+     "probe": "u.scounteren.gate"
+    }
+   ]
+  },
+  "M50": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR stimecmp rw=1 pend=1 unpend=1",
+     "probe": "csr.stimecmp.pending"
+    }
+   ]
+  },
+  "M51": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR scountovf s-read=1",
+     "probe": "csr.scountovf.read"
+    }
+   ]
+  },
+  "M52": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR sstatus UXL=2 readback=1",
+     "probe": "csr.sstatus.uxl"
+    }
+   ]
+  },
+  "M53": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR hstatus rw=1 SPV=1",
+     "probe": "csr.hstatus.rw"
+    }
+   ]
+  },
+  "M54": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR sstateen0 rw=1",
+     "probe": "csr.sstateen0.rw"
+    }
+   ]
+  },
+  "M55": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR hcounteren rw=1",
+     "probe": "csr.hcounteren.rw"
+    }
+   ]
+  },
+  "M56": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR vstval vs-illegal-tval=1",
+     "probe": "vs.illegal.vstval"
+    }
+   ]
+  },
+  "M57": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR htval readable=1",
+     "probe": "csr.htval.read"
+    }
+   ]
+  },
+  "M58": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR vstvec rw=1",
+     "probe": "csr.vstvec.rw"
+    }
+   ]
+  },
+  "M59": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR vsatp rw=1 bare=1 mode8=1",
+     "probe": "csr.vsatp.rw"
+    },
+    {
+     "contains": "MEM shvsatpa vs-load=1",
+     "probe": "vs.load.bare"
+    }
+   ]
+  },
+  "M60": {
+   "covered": true,
+   "missing": [],
+   "pairs": [
+    {
+     "contains": "CSR hgatp rw=1 mode8=1",
+     "probe": "csr.hgatp.rw"
+    }
+   ]
+  }
+ },
+ "defects": [],
+ "evidence": {
+  "manifest": "build/p3/manifest.json",
+  "result": "results/unit/core.discovery/p3/result.json",
+  "run_log": "results/unit/core.discovery/p3/run.log"
+ },
+ "independent": false,
+ "independent_note": "discovery-only software observations; no probe here claims an independent oracle",
+ "inventory": [
+  {
+   "advertisements": [
+    "I",
+    "M",
+    "A",
+    "C",
+    "F",
+    "D",
+    "V"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M01",
+    "M02",
+    "M03",
+    "M04",
+    "M05",
+    "M06",
+    "M20"
+   ],
+   "observed": "ok",
+   "probe": "misa.read"
+  },
+  {
+   "advertisements": [
+    "Zicsr"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M10"
+   ],
+   "observed": "ok",
+   "probe": "csr.mscratch.rw"
+  },
+  {
+   "advertisements": [
+    "Zicntr"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M23"
+   ],
+   "observed": "ok",
+   "probe": "csr.cycle.inc"
+  },
+  {
+   "advertisements": [
+    "Zicntr"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M23"
+   ],
+   "observed": "ok",
+   "probe": "csr.time.inc"
+  },
+  {
+   "advertisements": [
+    "Zicntr"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M23"
+   ],
+   "observed": "ok",
+   "probe": "csr.instret.inc"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [],
+   "observed": "ok",
+   "probe": "csr.mcounteren.rw"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter3"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter4"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter5"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter6"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter7"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter8"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter9"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter10"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter11"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter12"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter13"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter14"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter15"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter16"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter17"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter18"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter19"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter20"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter21"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter22"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter23"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter24"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter25"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter26"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter27"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter28"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter29"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter30"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.counter31"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event3"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event4"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event5"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event6"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event7"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event8"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event9"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event10"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event11"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event12"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event13"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event14"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event15"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event16"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event17"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event18"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event19"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event20"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event21"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event22"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event23"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event24"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event25"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event26"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event27"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event28"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event29"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event30"
+  },
+  {
+   "advertisements": [
+    "Zihpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M24"
+   ],
+   "observed": "ok",
+   "probe": "zihpm.event31"
+  },
+  {
+   "advertisements": [
+    "Zifencei"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M38"
+   ],
+   "observed": "ok",
+   "probe": "insn.fencei"
+  },
+  {
+   "advertisements": [
+    "Zihintpause"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M11"
+   ],
+   "observed": "ok",
+   "probe": "insn.pause"
+  },
+  {
+   "advertisements": [
+    "Zihintntl"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M12"
+   ],
+   "observed": "ok",
+   "probe": "insn.ntl.p1"
+  },
+  {
+   "advertisements": [
+    "Zihintntl"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M12"
+   ],
+   "observed": "ok",
+   "probe": "insn.ntl.pall"
+  },
+  {
+   "advertisements": [
+    "Zimop"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M14"
+   ],
+   "observed": "ok",
+   "probe": "insn.mop.r.0"
+  },
+  {
+   "advertisements": [
+    "Zimop"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M14"
+   ],
+   "observed": "ok",
+   "probe": "insn.mop.rr.0"
+  },
+  {
+   "advertisements": [
+    "Zcmop"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M15"
+   ],
+   "observed": "ok",
+   "probe": "insn.cmop.1"
+  },
+  {
+   "advertisements": [
+    "Zcmop"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M15"
+   ],
+   "observed": "ok",
+   "probe": "insn.cmop.13"
+  },
+  {
+   "advertisements": [
+    "Zawrs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M19"
+   ],
+   "observed": "ok",
+   "probe": "insn.wrs.nto.ratified"
+  },
+  {
+   "advertisements": [
+    "Zawrs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M19"
+   ],
+   "observed": "ok",
+   "probe": "insn.wrs.sto.ratified"
+  },
+  {
+   "advertisements": [],
+   "affirmative": false,
+   "clauses": [],
+   "observed": "trap",
+   "probe": "insn.wrs.nto.alt"
+  },
+  {
+   "advertisements": [],
+   "affirmative": false,
+   "clauses": [],
+   "observed": "trap",
+   "probe": "insn.wrs.sto.alt"
+  },
+  {
+   "advertisements": [
+    "Zicond"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M13"
+   ],
+   "observed": "ok",
+   "probe": "insn.zicond.eqz"
+  },
+  {
+   "advertisements": [
+    "Zicond"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M13"
+   ],
+   "observed": "ok",
+   "probe": "insn.zicond.nez"
+  },
+  {
+   "advertisements": [
+    "Zba"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M07"
+   ],
+   "observed": "ok",
+   "probe": "zba.sh1add"
+  },
+  {
+   "advertisements": [
+    "Zba"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M07"
+   ],
+   "observed": "ok",
+   "probe": "zba.sh2add"
+  },
+  {
+   "advertisements": [
+    "Zba"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M07"
+   ],
+   "observed": "ok",
+   "probe": "zba.sh3add"
+  },
+  {
+   "advertisements": [
+    "Zba"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M07"
+   ],
+   "observed": "ok",
+   "probe": "zba.add.uw"
+  },
+  {
+   "advertisements": [
+    "Zba"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M07"
+   ],
+   "observed": "ok",
+   "probe": "zba.slli.uw"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.andn"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.orn"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.xnor"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.clz"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.ctz"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.cpop"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.min"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.max"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.minu"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.maxu"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.sext.b"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.sext.h"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.zext.h"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.rol"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.ror"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.rori"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.orc.b"
+  },
+  {
+   "advertisements": [
+    "Zbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M08"
+   ],
+   "observed": "ok",
+   "probe": "zbb.rev8"
+  },
+  {
+   "advertisements": [
+    "Zbs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M09"
+   ],
+   "observed": "ok",
+   "probe": "zbs.bset"
+  },
+  {
+   "advertisements": [
+    "Zbs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M09"
+   ],
+   "observed": "ok",
+   "probe": "zbs.bclr"
+  },
+  {
+   "advertisements": [
+    "Zbs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M09"
+   ],
+   "observed": "ok",
+   "probe": "zbs.binv"
+  },
+  {
+   "advertisements": [
+    "Zbs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M09"
+   ],
+   "observed": "ok",
+   "probe": "zbs.bext"
+  },
+  {
+   "advertisements": [
+    "Zbs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M09"
+   ],
+   "observed": "ok",
+   "probe": "zbs.bseti"
+  },
+  {
+   "advertisements": [
+    "Zbs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M09"
+   ],
+   "observed": "ok",
+   "probe": "zbs.bclri"
+  },
+  {
+   "advertisements": [
+    "Zbs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M09"
+   ],
+   "observed": "ok",
+   "probe": "zbs.binvi"
+  },
+  {
+   "advertisements": [
+    "Zbs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M09"
+   ],
+   "observed": "ok",
+   "probe": "zbs.bexti"
+  },
+  {
+   "advertisements": [
+    "M",
+    "Zmmul"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M02"
+   ],
+   "observed": "ok",
+   "probe": "m.mul"
+  },
+  {
+   "advertisements": [
+    "M",
+    "Zmmul"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M02"
+   ],
+   "observed": "ok",
+   "probe": "m.mulh"
+  },
+  {
+   "advertisements": [
+    "M",
+    "Zmmul"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M02"
+   ],
+   "observed": "ok",
+   "probe": "m.mulhu"
+  },
+  {
+   "advertisements": [
+    "M"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M02"
+   ],
+   "observed": "ok",
+   "probe": "m.div"
+  },
+  {
+   "advertisements": [
+    "M"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M02"
+   ],
+   "observed": "ok",
+   "probe": "m.divu"
+  },
+  {
+   "advertisements": [
+    "M"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M02"
+   ],
+   "observed": "ok",
+   "probe": "m.rem"
+  },
+  {
+   "advertisements": [
+    "M"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M02"
+   ],
+   "observed": "ok",
+   "probe": "m.remu"
+  },
+  {
+   "advertisements": [
+    "Zaamo"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M03"
+   ],
+   "observed": "ok",
+   "probe": "a.amoadd.d"
+  },
+  {
+   "advertisements": [
+    "Zaamo"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M03"
+   ],
+   "observed": "ok",
+   "probe": "a.amoswap.d"
+  },
+  {
+   "advertisements": [
+    "Zalrsc"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M03"
+   ],
+   "observed": "ok",
+   "probe": "a.lrsc"
+  },
+  {
+   "advertisements": [
+    "C"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M06"
+   ],
+   "observed": "ok",
+   "probe": "c.li"
+  },
+  {
+   "advertisements": [
+    "C"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M06"
+   ],
+   "observed": "ok",
+   "probe": "c.add"
+  },
+  {
+   "advertisements": [
+    "C"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M06"
+   ],
+   "observed": "ok",
+   "probe": "c.mv"
+  },
+  {
+   "advertisements": [
+    "Zcb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M16"
+   ],
+   "observed": "ok",
+   "probe": "zcb.zext.b"
+  },
+  {
+   "advertisements": [
+    "Zcb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M16"
+   ],
+   "observed": "ok",
+   "probe": "zcb.sext.b"
+  },
+  {
+   "advertisements": [
+    "Zcb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M16"
+   ],
+   "observed": "ok",
+   "probe": "zcb.zext.h"
+  },
+  {
+   "advertisements": [
+    "Zcb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M16"
+   ],
+   "observed": "ok",
+   "probe": "zcb.sext.h"
+  },
+  {
+   "advertisements": [
+    "Zcb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M16"
+   ],
+   "observed": "ok",
+   "probe": "zcb.zext.w"
+  },
+  {
+   "advertisements": [
+    "Zcb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M16"
+   ],
+   "observed": "ok",
+   "probe": "zcb.not"
+  },
+  {
+   "advertisements": [
+    "Zcb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M16"
+   ],
+   "observed": "ok",
+   "probe": "zcb.lbu"
+  },
+  {
+   "advertisements": [
+    "Zcb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M16"
+   ],
+   "observed": "ok",
+   "probe": "zcb.sb"
+  },
+  {
+   "advertisements": [
+    "F"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M04"
+   ],
+   "observed": "ok",
+   "probe": "fp.fadds"
+  },
+  {
+   "advertisements": [
+    "D"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M05"
+   ],
+   "observed": "ok",
+   "probe": "fp.faddd"
+  },
+  {
+   "advertisements": [
+    "Zfhmin"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M18"
+   ],
+   "observed": "ok",
+   "probe": "fp.fcvt.sh"
+  },
+  {
+   "advertisements": [
+    "Zfhmin"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M18"
+   ],
+   "observed": "ok",
+   "probe": "fp.fcvt.hs"
+  },
+  {
+   "advertisements": [
+    "Zfa"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M17"
+   ],
+   "observed": "ok",
+   "probe": "fp.fli.s"
+  },
+  {
+   "advertisements": [
+    "Zfa"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M17"
+   ],
+   "observed": "ok",
+   "probe": "fp.fli.d"
+  },
+  {
+   "advertisements": [
+    "V"
+   ],
+   "affirmative": true,
+   "clauses": [],
+   "observed": "ok",
+   "probe": "vec.vsetvli"
+  },
+  {
+   "advertisements": [
+    "V",
+    "Zve64d"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M20"
+   ],
+   "observed": "ok",
+   "probe": "vec.vadd"
+  },
+  {
+   "advertisements": [
+    "V"
+   ],
+   "affirmative": true,
+   "clauses": [],
+   "observed": "ok",
+   "probe": "vec.vlese"
+  },
+  {
+   "advertisements": [
+    "Zvbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M22"
+   ],
+   "observed": "ok",
+   "probe": "vec.zvbb.andn"
+  },
+  {
+   "advertisements": [
+    "Zvbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M22"
+   ],
+   "observed": "ok",
+   "probe": "vec.zvbb.vrev8"
+  },
+  {
+   "advertisements": [
+    "Zvbb"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M22"
+   ],
+   "observed": "ok",
+   "probe": "vec.zvbb.vrol"
+  },
+  {
+   "advertisements": [
+    "Zvkt"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M26"
+   ],
+   "observed": "ok",
+   "probe": "vec.vrgather"
+  },
+  {
+   "advertisements": [
+    "Zvfhmin"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M21"
+   ],
+   "observed": "ok",
+   "probe": "vec.zvfhmin.widen"
+  },
+  {
+   "advertisements": [
+    "Zvfhmin"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M21"
+   ],
+   "observed": "ok",
+   "probe": "vec.zvfhmin.narrow"
+  },
+  {
+   "advertisements": [
+    "Zkt"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M25"
+   ],
+   "observed": "ok",
+   "probe": "insn.zkt.chain"
+  },
+  {
+   "advertisements": [
+    "Ziccif"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M27"
+   ],
+   "observed": "ok",
+   "probe": "mem.ziccif.cross"
+  },
+  {
+   "advertisements": [
+    "Ziccrse"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M28"
+   ],
+   "observed": "ok",
+   "probe": "mem.ziccrse"
+  },
+  {
+   "advertisements": [
+    "Ziccamoa"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M29"
+   ],
+   "observed": "ok",
+   "probe": "mem.ziccamoa"
+  },
+  {
+   "advertisements": [
+    "Zicclsm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M30"
+   ],
+   "observed": "ok",
+   "probe": "mem.zicclsm.ld"
+  },
+  {
+   "advertisements": [
+    "Zicclsm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M30"
+   ],
+   "observed": "ok",
+   "probe": "mem.zicclsm.sd"
+  },
+  {
+   "advertisements": [
+    "Za64rs"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M31"
+   ],
+   "observed": "ok",
+   "probe": "mem.za64rs"
+  },
+  {
+   "advertisements": [
+    "Zic64b"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M32"
+   ],
+   "observed": "ok",
+   "probe": "mem.zic64b"
+  },
+  {
+   "advertisements": [
+    "Zicbom",
+    "CMO"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M33"
+   ],
+   "observed": "ok",
+   "probe": "mem.zicbom.clean"
+  },
+  {
+   "advertisements": [
+    "Zicbom",
+    "CMO"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M33"
+   ],
+   "observed": "ok",
+   "probe": "mem.zicbom.flush"
+  },
+  {
+   "advertisements": [
+    "Zicbop"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M34"
+   ],
+   "observed": "ok",
+   "probe": "mem.zicbop.i"
+  },
+  {
+   "advertisements": [
+    "Zicbop"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M34"
+   ],
+   "observed": "ok",
+   "probe": "mem.zicbop.r"
+  },
+  {
+   "advertisements": [
+    "Zicbop"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M34"
+   ],
+   "observed": "ok",
+   "probe": "mem.zicbop.w"
+  },
+  {
+   "advertisements": [
+    "Zicboz",
+    "CMO"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M35"
+   ],
+   "observed": "ok",
+   "probe": "mem.zicboz"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M39",
+    "M40"
+   ],
+   "observed": "ok",
+   "probe": "csr.satp.rw"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M40"
+   ],
+   "observed": "ok",
+   "probe": "mmu.svbare"
+  },
+  {
+   "advertisements": [
+    "Supm",
+    "Ssnpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M36",
+    "M37",
+    "M39"
+   ],
+   "observed": "ok",
+   "probe": "csr.senvcfg.pmm"
+  },
+  {
+   "advertisements": [
+    "Supm",
+    "Ssnpm"
+   ],
+   "affirmative": true,
+   "clauses": [
+    "M36",
+    "M37"
+   ],
+   "observed": "ok",
+   "probe": "u.supm.load"
+  },
+  {
+   "advertisements": [],
+   "affirmative": false,
+   "clauses": [
+    "M49"
+   ],
+   "observed": "trap",
+   "probe": "u.scounteren.gate"
+  },
+  {
+   "advertisements": [],
+   "affirmative": false,
+   "clauses": [
+    "M48"
+   ],
+   "observed": "trap",
+   "probe": "u.sstvala.illegal"
+  },
+  {
+   "advertisements": [],
+   "affirmative": false,
+   "clauses": [
+    "M47"
+   ],
+   "observed": "trap",
+   "probe": "u.sstvecd.ecall"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M39",
+    "M50"
+   ],
+   "observed": "ok",
+   "probe": "csr.stimecmp.pending"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M51"
+   ],
+   "observed": "ok",
+   "probe": "csr.scountovf.read"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M52"
+   ],
+   "observed": "ok",
+   "probe": "csr.sstatus.uxl"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M41"
+   ],
+   "observed": "ok",
+   "probe": "mmu.sv39.walk"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M45"
+   ],
+   "observed": "ok",
+   "probe": "mmu.svnapot"
+  },
+  {
+   "advertisements": [],
+   "affirmative": false,
+   "clauses": [
+    "M42"
+   ],
+   "observed": "trap",
+   "probe": "mmu.svade"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M43"
+   ],
+   "observed": "ok",
+   "probe": "mmu.svpbmt.io"
+  },
+  {
+   "advertisements": [],
+   "affirmative": false,
+   "clauses": [
+    "M43"
+   ],
+   "observed": "trap",
+   "probe": "mmu.svpbmt.reserved"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M46"
+   ],
+   "observed": "ok",
+   "probe": "mmu.ssccptr"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M44"
+   ],
+   "observed": "ok",
+   "probe": "insn.sinval.vma"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M44"
+   ],
+   "observed": "ok",
+   "probe": "insn.sfence.w.inval"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M44"
+   ],
+   "observed": "ok",
+   "probe": "insn.sfence.inval.ir"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M53"
+   ],
+   "observed": "ok",
+   "probe": "csr.hstatus.rw"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M55"
+   ],
+   "observed": "ok",
+   "probe": "csr.hcounteren.rw"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M57"
+   ],
+   "observed": "ok",
+   "probe": "csr.htval.read"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M58"
+   ],
+   "observed": "ok",
+   "probe": "csr.vstvec.rw"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M59"
+   ],
+   "observed": "ok",
+   "probe": "csr.vsatp.rw"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M60"
+   ],
+   "observed": "ok",
+   "probe": "csr.hgatp.rw"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M54"
+   ],
+   "observed": "ok",
+   "probe": "csr.sstateen0.rw"
+  },
+  {
+   "advertisements": [],
+   "affirmative": true,
+   "clauses": [
+    "M59"
+   ],
+   "observed": "ok",
+   "probe": "vs.load.bare"
+  },
+  {
+   "advertisements": [],
+   "affirmative": false,
+   "clauses": [
+    "M56"
+   ],
+   "observed": "trap",
+   "probe": "vs.illegal.vstval"
+  },
+  {
+   "advertisements": [],
+   "affirmative": false,
+   "clauses": [],
+   "observed": "trap",
+   "probe": "vs.exit.ecall"
+  }
+ ],
+ "missing_clauses": [],
+ "negative_controls": {
+  "all_caught": true,
+  "results": [
+   "wrong_misa_advertisement: caught (advertised_unobserved:I)",
+   "absent_still_advertised: caught (advertised_unobserved:Zicsr)",
+   "stale_design_token: caught",
+   "wrong_probe_profile: caught"
+  ]
+ },
+ "provenance_defects": [],
+ "recorded_provenance_present": true,
+ "release": {
+  "accepted": true,
+  "profile": "p3",
+  "reasons": [],
+  "target": "RVA23S64",
+  "verdict": "DISCOVERY_TARGET_ACCEPTED"
+ },
+ "schema_version": 1,
+ "tool": "tools/run_discovery_probe.py",
+ "unprobed": [
+  {
+   "ladder": true,
+   "name": "Sv48",
+   "reason": "Ladder p3 MMU token; an s_expansion OPTION (deferred in the ledger), not an RVA23S64 mandatory clause. No probe exists in this lane."
+  },
+  {
+   "ladder": true,
+   "name": "PMP",
+   "reason": "Ladder privilege token without an ISA-string advertisement; PMP behaviour is owned by the priv suites. Not advertised by the same-build manifest."
+  },
+  {
+   "ladder": true,
+   "name": "Zicfilp",
+   "reason": "u_expansion OPTION (I-095/V-088), deferred; no probe."
+  },
+  {
+   "ladder": true,
+   "name": "Zicfiss",
+   "reason": "u_expansion OPTION (I-095/V-088), deferred; no probe."
+  },
+  {
+   "ladder": false,
+   "name": "Zvkng/Zvksg/Zvbc/Zabha/Zacas/Ziccamoc/Zama16b/Zfh/Zbc/Zfbfmin/Zvfh/Zvfbfmin/Zvfbfwma/Sv57/Svadu/Svvptc/Sspm/Zkr/Sdtrig/Ssstrict",
+   "reason": "Ratified options, all recorded selection=deferred in config/validation/rva23_acceptance.json; none is bound to the claim, none is probed here."
+  }
+ ]
+}

@@ -337,7 +337,9 @@ module mosaic_mem_fabric #(
   logic [LANEW-1:0] el_lane;
   logic             el_kill;
   logic [N-1:0][QDEPTH-1:0] q_kill;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [LANES-1:0] kill_seen;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic             grant;
   logic             escape;
   logic             charge;
@@ -451,20 +453,20 @@ module mosaic_mem_fabric #(
     end
   end
   assign pend_any = (live_total != 32'd0);
-  assign run_next = (pend_any && bank_inf_valid) ? (run_q + 32'd1) : 32'd0;
+  assign run_next = bank_inf_valid ? (run_q + 32'd1) : 32'd0;
 
   always_comb begin
-    grant  = sel_found;
-    escape = qos_en && sel_found && !(|cand_elig);
+    grant  = sel_found && !q_kill[sel_c][sel_k];
+    escape = qos_en && grant && !(|cand_elig);
     charge = qos_en && grant;
   end
 
   // -------------------------------------------------------------- cancellation
   // Class-queue removals (decided once here; counted below and removed by the
   // next-state rebuild): every queued entry whose own lane has an active
-  // withdrawal and whose tag matches that lane's withdrawal, except the entry
-  // granted this cycle (it is served, not cancelled). The bank layer removes
-  // its own queued matches; the entry in service is never removed anywhere.
+  // withdrawal and whose tag matches that lane's withdrawal. The bank layer
+  // removes its own queued matches; the entry in service is never removed
+  // anywhere.
   always_comb begin
     q_kill    = '0;
     kill_seen = '0;
@@ -482,14 +484,13 @@ module mosaic_mem_fabric #(
             // the cancelling lane (scan order = admission order per queue);
             // the first match consumes the lane's whole kill, so the rest of
             // a cancelled line leaks into service and answers after the line
-            // was declared dead. The granted entry, excluded from removal in
-            // every configuration, eats the kill like any other first match.
+            // was declared dead.
             if (!kill_seen[el_lane]) begin
               kill_seen[el_lane] = 1'b1;
-              q_kill[c][k] = !(sel_found && (CLSW'(c) == sel_c) && (32'(k) == sel_k));
+              q_kill[c][k] = 1'b1;
             end
 `else
-            q_kill[c][k] = !(sel_found && (CLSW'(c) == sel_c) && (32'(k) == sel_k));
+            q_kill[c][k] = 1'b1;
 `endif
           end
         end
@@ -546,7 +547,7 @@ module mosaic_mem_fabric #(
     logic        popped;
     for (int unsigned c = 0; c < N; c = c + 1) begin
       wr     = 0;
-      popped = sel_found && (CLSW'(c) == sel_c);
+      popped = grant && (CLSW'(c) == sel_c);
       for (int unsigned k = 0; k < QDEPTH; k = k + 1) begin
         q_req_d[c][k]  = mosaic_uop_pkg::mem_req_t'('0);
         q_meta_d[c][k] = {META_W{1'b0}};
@@ -566,7 +567,7 @@ module mosaic_mem_fabric #(
       for (int unsigned l = 0; l < LANES; l = l + 1) begin
         if (push_ok[l] && (LANE_CLS[l] == CLSW'(c))) begin
           q_req_d[c][wr]  = req_payload[l];
-          q_meta_d[c][wr] = {req_tag[l], LANEW'(l)};
+          q_meta_d[c][wr] = {LANEW'(l), req_tag[l]};
           q_ts_d[c][wr]   = ts_q;
           wr = wr + 1;
         end
@@ -755,6 +756,7 @@ module mosaic_mem_fabric #(
   end
 
   // ------------------------------------------------------------- observation
+  assign svc_valid     = bank_svc_valid;
   assign o_grant_ctr   = grant_ctr_q;
   assign o_escape_ctr  = escape_ctr_q;
   assign o_accept_ctr  = accept_ctr_q;

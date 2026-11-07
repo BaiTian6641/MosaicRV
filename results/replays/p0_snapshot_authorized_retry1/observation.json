@@ -1,0 +1,13 @@
+{
+  "shipping_reset": "PASS",
+  "savable_shipping_matches_plain": true,
+  "injected_reset_replays": 3,
+  "first_divergence": {
+    "program": "p01_addsub",
+    "event_index": 17
+  },
+  "snapshots_captured_at_cycle": 79,
+  "shipping_resume_exit": 1,
+  "failed_check": "two clusters were alive simultaneously (fixed baseline, p01_addsub): every built cluster held un-retired work -- never",
+  "diagnosis": "completed fixed-run RunRecord trace conditions were not serialized; version3 adds them; no condition relaxed"
+}

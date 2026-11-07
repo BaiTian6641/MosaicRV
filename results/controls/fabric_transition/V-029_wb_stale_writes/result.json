@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.stale_completion_rollback",
+  "verdict": "FAIL",
+  "detail": "cells=128 rollback_points=32 delay_perms=4 checks=4448 failures=192 cycles=164",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 4448,
+  "failures": 192,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:01:55Z",
+  "first_mismatch": "",
+  "failed_checks": ["RP00_D0: WB blocked stale tag-gen completion from writing PRF", "RP00_D1: WB blocked stale tag-gen completion from writing PRF", "RP00_D2: WB blocked stale tag-gen completion from writing PRF", "RP00_D3: WB blocked stale tag-gen completion from writing PRF", "RP00_D3: PRF holds exact live value at new tag generation", "RP00_D3: ready-table distinguishes live gen from stale gen", "RP01_D0: WB blocked stale tag-gen completion from writing PRF", "RP01_D1: WB blocked stale tag-gen completion from writing PRF", "RP01_D2: WB blocked stale tag-gen completion from writing PRF", "RP01_D3: WB blocked stale tag-gen completion from writing PRF", "RP01_D3: PRF holds exact live value at new tag generation", "RP01_D3: ready-table distinguishes live gen from stale gen", "RP02_D0: WB blocked stale tag-gen completion from writing PRF", "RP02_D1: WB blocked stale tag-gen completion from writing PRF", "RP02_D2: WB blocked stale tag-gen completion from writing PRF", "RP02_D3: WB blocked stale tag-gen completion from writing PRF", "RP02_D3: PRF holds exact live value at new tag generation", "RP02_D3: ready-table distinguishes live gen from stale gen", "RP03_D0: WB blocked stale tag-gen completion from writing PRF", "RP03_D1: WB blocked stale tag-gen completion from writing PRF", "RP03_D2: WB blocked stale tag-gen completion from writing PRF", "RP03_D3: WB blocked stale tag-gen completion from writing PRF", "RP03_D3: PRF holds exact live value at new tag generation", "RP03_D3: ready-table distinguishes live gen from stale gen", "RP04_D0: WB blocked stale tag-gen completion from writing PRF", "RP04_D1: WB blocked stale tag-gen completion from writing PRF", "RP04_D2: WB blocked stale tag-gen completion from writing PRF", "RP04_D3: WB blocked stale tag-gen completion from writing PRF", "RP04_D3: PRF holds exact live value at new tag generation", "RP04_D3: ready-table distinguishes live gen from stale gen", "RP05_D0: WB blocked stale tag-gen completion from writing PRF", "RP05_D1: WB blocked stale tag-gen completion from writing PRF"]
+}

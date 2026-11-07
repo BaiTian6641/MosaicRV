@@ -1,0 +1,16 @@
+{
+  "before": {
+    "command": "python3 tools/host_oracle.py --record --p0-finite",
+    "exit": 2,
+    "wall_seconds": 0.10,
+    "error": "refused: dir.int.add.00_plus_00 and dir.int.add.00_plus_m1 have identical signatures",
+    "actual_signatures": [["0x0", "0x0", "0x0", "0x0"], ["0x0", "0x0", "0x0", "0x0"]],
+    "actual_identity_words": [14, 14],
+    "defects": ["All inlined folds shared one layout label, so earlier folds branched into the final fold", "Second fold clobbered the signature-pointer GPR"]
+  },
+  "after_actual_oracle_execution": [
+    {"id": "dir.int.add.00_plus_00", "sig": ["0x888aadcf5f288bc9", "0xaac1937557e6748c", "0x55a10faf3c05f03e", "0x1c"], "trap_count": 1, "instructions": 1241, "identity_word_matches_declaration": true},
+    {"id": "dir.int.add.00_plus_m1", "sig": ["0x239e702df7494618", "0xaac1937557e6748c", "0xa9a67cf9d26c9162", "0x1c"], "trap_count": 1, "instructions": 1241, "identity_word_matches_declaration": true}
+  ],
+  "scope": "Generator/oracle diagnostics, not actual-Core finite-suite acceptance"
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "nemu.finite_seed0000",
+  "verdict": "FAIL",
+  "detail": "termination=tohost events=43029 tohost=0x0000000000000001",
+  "seed": 0,
+  "max_cycles": 2000000,
+  "checks": 4,
+  "failures": 1,
+  "image": "tests/programs/p0_finite/generated/build/rnd.0000.elf",
+  "expect": "",
+  "tool": "tb_core_nemu/1",
+  "timestamp": "2026-10-12T17:16:56Z",
+  "first_mismatch": "",
+  "failed_checks": ["the commit counter equals the captured event count (counter=43019 events=43029)"]
+}

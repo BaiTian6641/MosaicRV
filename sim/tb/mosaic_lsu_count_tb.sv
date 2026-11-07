@@ -108,6 +108,7 @@ module mosaic_lsu_count_tb #(
     .alloc_dst_tag_i(mosaic_uop_pkg::TAG_W'(load_gen)),
     .alloc_dst_gen_i(mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W'(load_gen+1)), .alloc_dst_x0_i(1'b0),
     .atomic_id_i(identity(atomic_gen)), .atomic_valid_i(atomic_valid), .flush_valid_i(flush),
+    .spec_en_i(1'b0),
     .sq_entry_pay_i(sq_pay), .sq_count_i(sq_cnt), .sq_inflight_i(sq_inflight),
     .sq_query_addr_o(query_addr), .sq_query_size_o(query_size), .sq_query_valid_i(query_valid),
     .sq_query_data_i(query_data), .sq_query_blocked_i(query_blocked),
@@ -115,10 +116,11 @@ module mosaic_lsu_count_tb #(
     .rsp_ready_o(lrr), .rsp_i(presp), .result_valid_o(result_valid), .result_ready_i(result_ready),
     .result_id_o(rid), .result_dst_tag_o(rtag), .result_dst_gen_o(rgen), .result_dst_x0_o(),
     .result_data_o(result_data), .result_cause_o(result_cause), .result_tval_o(result_tval),
-    .result_fault_o(result_fault), .result_fwd_mask_o(result_mask), .o_inflight_count(inflight),
+    .result_fault_o(result_fault), .result_fwd_mask_o(result_mask),
+    .violation_valid_o(), .violation_id_o(), .o_inflight_count(inflight),
     .o_count(), .o_occ(), .o_alloc_ctr(), .o_issue_ctr(), .o_rsp_ctr(), .o_done_ctr(),
     .o_blocked_ctr(), .o_fwd_byte_ctr(), .o_mem_byte_ctr(), .o_fault_ctr(),
-    .o_query_mismatch_ctr(), .o_last_fault_cause(), .o_last_fault_tval(), .o_entry_pay()
+    .o_query_mismatch_ctr(), .o_replay_ctr(), .o_last_fault_cause(), .o_last_fault_tval(), .o_entry_pay()
   );
   mosaic_store_queue #(.COMMIT_LANES(1)) u_sq (
     .clk(clk), .rst(rst), .alloc_valid_i(store_valid), .alloc_ready_o(store_ready),

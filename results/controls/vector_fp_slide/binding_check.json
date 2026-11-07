@@ -1,0 +1,38 @@
+{
+  "records": [
+    {
+      "kind": "positive",
+      "case": "rvv.fp_flags_reduction",
+      "defects": []
+    },
+    {
+      "kind": "negative",
+      "case": "rvv.fp_flags_reduction",
+      "control": "MOSAIC_VEC_FP_MUTANT_SLIDE_SOURCE_CURRENT",
+      "defects": []
+    },
+    {
+      "kind": "negative",
+      "case": "rvv.fp_flags_reduction",
+      "control": "MOSAIC_VEC_FP_MUTANT_SLIDE_SCALAR_AT_VSTART",
+      "defects": []
+    },
+    {
+      "kind": "positive",
+      "case": "rvv.fp_core",
+      "defects": []
+    },
+    {
+      "kind": "negative",
+      "case": "rvv.fp_core",
+      "control": "MOSAIC_CORE_MUTANT_VEC_SLIDE_GPR",
+      "defects": []
+    },
+    {
+      "kind": "independent_reference",
+      "source": "sail_native",
+      "defects": []
+    }
+  ],
+  "all_passed": true
+}

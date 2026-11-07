@@ -510,8 +510,6 @@ void RunReserved(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
     e.Li(5, kDone); e.Li(6, 0x9999); e.W(Sd(6, 5, 0));
     e.W(Jal(0, 0));
   }
-  const uint64_t dtlb_before = dut->o_core_tlb_sfence_ctr_o;
-  const uint64_t itlb_before = dut->o_core_itlb_sfence_ctr_o;
   RunToMarker(dut, &run, kDone, 8000, where);
   uint64_t done = 0;
   MemRead8(&run.mem, kDone, &done);
@@ -539,11 +537,11 @@ void RunReserved(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
                        U64(done));
     Fail(where, "execution did not continue past the reserved encoding");
   }
-  if (dut->o_core_tlb_sfence_ctr_o != dtlb_before ||
-      dut->o_core_itlb_sfence_ctr_o != itlb_before) {
+  if (dut->o_core_tlb_sfence_ctr_o != 0 ||
+      dut->o_core_itlb_sfence_ctr_o != 0) {
     reporter->Mismatch(where, "neither translation cache was pulsed",
-                       Dec(dut->o_core_tlb_sfence_ctr_o - dtlb_before) + "/" +
-                           Dec(dut->o_core_itlb_sfence_ctr_o - itlb_before) +
+                       Dec(dut->o_core_tlb_sfence_ctr_o) + "/" +
+                           Dec(dut->o_core_itlb_sfence_ctr_o) +
                            " pulses");
     Fail(where, "a reserved encoding reached the translation caches");
   }

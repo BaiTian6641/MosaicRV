@@ -280,6 +280,13 @@ class Reference(object):
             raise Refused("CSRCPY_ARITY", str(exc))
         return blob
 
+    def csrcpy_to_ref(self, blob):
+        if len(blob) != CSR_ARRAY_BYTES:
+            raise Refused("CSR_INIT_SIZE", "full native CSR array required")
+        buf = (ctypes.c_char * CSR_ARRAY_BYTES).from_buffer(blob)
+        with QuietStdout():
+            self.so.difftest_csrcpy(buf, DIFFTEST_TO_REF)
+
     def csr_get(self, blob, addr):
         if addr < 0 or addr >= CSR_ARRAY_ENTRIES:
             raise Refused("ILLEGAL_CSR", "%#x" % addr)
@@ -315,6 +322,25 @@ def build_initial_state(job, ref):
         # The probe's rule: M-mode (3). PMP default-deny faults U-mode fetch.
         ref.state_set(state, "mode", 3)
     return state
+
+
+def apply_initial_csrs(job, ref):
+    init = job.get("reference_only_csr_init", {})
+    if not init:
+        return {}
+    blob = ref.csrcpy_from_ref()
+    for address, value in init.items():
+        address, value = _int(address), _int(value)
+        ref.csr_get(blob, address)  # bounds check before indexing the ABI array
+        if value < 0 or value > 0xFFFFFFFFFFFFFFFF:
+            raise Refused("CSR_INIT_VALUE", "CSR reset value is outside uint64")
+        blob[address * 8:address * 8 + 8] = value.to_bytes(8, "little")
+    ref.csrcpy_to_ref(blob)
+    observed = ref.csrcpy_from_ref()
+    for address, value in init.items():
+        if ref.csr_get(observed, _int(address)) != _int(value):
+            raise Refused("CSR_RESET_UNBOUND", "native CSR reset input was not applied")
+    return init
 
 
 def load_memory_windows(ref, windows):
@@ -547,6 +573,7 @@ def compare_trace(ref, job):
     vector_dest_events = 0
     gpr_dest_events = 0
     fpr_dest_events = 0
+    ebreak_mtval_choices = []
 
     for position, event in enumerate(events):
         idx = int(event["idx"])
@@ -574,6 +601,10 @@ def compare_trace(ref, job):
         kind = str(event.get("kind", "RETIRE"))
         is_trap = kind == "TRAP"
         is_store = bool(event.get("is_store", False)) and not is_trap
+        software_ebreak = (
+            job.get("software_ebreak_mtval_choices") is True and is_trap
+            and insn == 0x00100073
+            and ref.mem_read(got_pc, 4) == b"\x73\x00\x10\x00")
         if (insn & MAJOR_OPCODE_MASK) == MAJOR_AMO:
             raise Refused(
                 "UNSUPPORTED_FEATURE",
@@ -600,10 +631,11 @@ def compare_trace(ref, job):
             }
             break
 
-        # Architectural destination: decoded from the captured instruction
-        # against the pinned standard encoding sources (NEMU rvf/rvd/rvzfa/
-        # rvv decode tables). An unknown or reserved encoding fails closed.
-        dest_class, dest_index, reg_write = decode_dest(insn)
+        # A trap suppresses every architectural destination, including a
+        # reserved encoding. The native step's PC, trap CSRs and absence of
+        # register effects are still checked; a nontrapping unknown fails closed.
+        dest_class, dest_index, reg_write = (
+            (None, None, False) if is_trap else decode_dest(insn))
         if dest_class == "illegal":
             raise Refused(
                 "UNSUPPORTED_FEATURE",
@@ -734,7 +766,8 @@ def compare_trace(ref, job):
                 )
             beat_addr = addr & ~0x7
             offset = addr & 0x7
-            beat_data = (data << (offset * 8)) & 0xFFFFFFFFFFFFFFFF
+            size_mask = (1 << (nbytes * 8)) - 1
+            beat_data = ((data & size_mask) << (offset * 8)) & 0xFFFFFFFFFFFFFFFF
             beat_mask = (((1 << nbytes) - 1) << offset) & 0xFF
             rc, naddr, ndata, nmask = ref.store_commit(beat_addr, beat_data, beat_mask)
             if rc != 0:
@@ -751,9 +784,24 @@ def compare_trace(ref, job):
                       ("mtval", "trap_tval")]
             for ref_field, dut_field in checks:
                 if dut_field not in event:
-                    continue
+                    raise Refused("TRAP_FIELD_UNOBSERVED",
+                                  "event %s lacks %s" % (idx, dut_field))
                 want = _int(event[dut_field])
                 got = ref.state_get(after, ref_field)
+                if ref_field == "mtval" and software_ebreak and ref.state_get(after, "mcause") == 3:
+                    allowed = (0, got_pc)  # independently observed native pre-step PC
+                    if got in allowed and want in allowed:
+                        if got != want:
+                            ref.state_set(after, "mtval", want)
+                            ref.regcpy_to_ref(after)
+                            ebreak_mtval_choices.append(
+                                {"event_index": idx, "pc": got_pc, "dut": want, "ref": got})
+                        continue
+                    mismatch = {
+                        "event_index": idx, "field": ref_field,
+                        "dut": want, "ref": got, "kind": "TRAP_MISMATCH",
+                    }
+                    break
                 if got != want:
                     mismatch = {
                         "event_index": idx, "field": ref_field,
@@ -776,6 +824,8 @@ def compare_trace(ref, job):
         "gpr_dest_events_compared": gpr_dest_events,
         "fpr_dest_events_compared": fpr_dest_events,
         "vector_dest_events_not_compared": vector_dest_events,
+        "software_ebreak_mtval_choice_policy": bool(job.get("software_ebreak_mtval_choices")),
+        "software_ebreak_mtval_choices": ebreak_mtval_choices,
         "tohost_observed": tohost_observed,
         "pc_sha256": pc_chain(pcs),
         "pc_first": pcs[:8],
@@ -880,6 +930,86 @@ def run_program(ref, job):
             else "program-level replay did not reach its exit")
     return result
 
+def capture_scalar_reference(ref, job):
+    """Generate expected effects from NEMU alone; no DUT events or values."""
+    if job.get("events"):
+        raise Refused("JOB_MALFORMED", "reference capture cannot consume DUT events")
+    stop = job["stop"]
+    tohost = _int(stop["tohost_addr"])
+    pass_code = _int(stop["pass_code"])
+    budget = _int(job["budget_steps"])
+    if budget <= 0:
+        raise Refused("JOB_MALFORMED", "reference capture needs a positive bound")
+    events = []
+    for index in range(budget):
+        before = ref.regcpy_from_ref()
+        pc = ref.state_get(before, "pc")
+        word = int.from_bytes(ref.mem_read(pc, 4), "little")
+        opcode = word & 0x7F
+        if word & 3 != 3 or opcode not in (
+                0x03, 0x13, 0x1B, 0x33, 0x3B, 0x37, 0x17,
+                0x6F, 0x67, 0x63, 0x23, 0x0F, 0x73):
+            raise Refused("REFERENCE_CAPTURE_UNSUPPORTED",
+                          "scalar RV64IM/Zicsr word %#x at %#x" % (word, pc))
+        f3 = (word >> 12) & 7
+        if opcode == 0x73 and f3 not in (1, 2, 3, 5, 6, 7):
+            raise Refused("REFERENCE_CAPTURE_SYSTEM_BOUNDARY",
+                          "trap/privileged SYSTEM word %#x at %#x" % (word, pc))
+        kind, rd, writes = decode_dest(word)
+        if kind not in (None, "gpr"):
+            raise Refused("REFERENCE_CAPTURE_UNSUPPORTED",
+                          "destination class %r at %#x" % (kind, pc))
+        store = opcode == 0x23
+        address = data = 0
+        if store:
+            if f3 not in SIZE_CODE_BYTES:
+                raise Refused("REFERENCE_CAPTURE_RESERVED", "STORE funct3 %d" % f3)
+            immediate = ((word >> 25) << 5) | ((word >> 7) & 31)
+            if immediate & 0x800:
+                immediate -= 0x1000
+            rs1, rs2 = (word >> 15) & 31, (word >> 20) & 31
+            address = (ref.state_get(before, "gpr%d" % rs1) + immediate) & \
+                      0xFFFFFFFFFFFFFFFF
+            data = ref.state_get(before, "gpr%d" % rs2)
+        ref.exec_steps(1)
+        after = ref.regcpy_from_ref()
+        next_pc = ref.state_get(after, "pc")
+        csr_we = opcode == 0x73 and (f3 in (1, 5) or ((word >> 15) & 31) != 0)
+        csr_addr = word >> 20 if csr_we else 0
+        csr_value = ref.csr_get(ref.csrcpy_from_ref(), csr_addr) if csr_we else 0
+        event = {
+            "pc": pc, "pc_after": next_pc, "insn": word,
+            "reg_we": bool(writes), "rd": rd if writes else 0,
+            "rd_value": ref.state_get(after, "gpr%d" % rd) if writes else 0,
+            "is_store": store, "store_addr": address, "store_data": data,
+            "store_size_code": f3 if store else 0,
+            "csr_we": bool(csr_we), "csr_addr": csr_addr, "csr_value": csr_value,
+            "is_trap": False,
+        }
+        if store:
+            width = SIZE_CODE_BYTES[f3]
+            actual = ref.mem_read(address, width)
+            expected = (data & ((1 << (8 * width)) - 1)).to_bytes(width, "little")
+            if actual != expected:
+                raise Refused("REFERENCE_CAPTURE_STORE_MISMATCH",
+                              "NEMU store at %#x did not produce its own bytes" % pc)
+        events.append(event)
+        exit_word = int.from_bytes(ref.mem_read(tohost, 8), "little")
+        if exit_word != 0:
+            return {
+                "mode": "reference_capture", "verdict": "PASS" if exit_word == pass_code else "FAIL",
+                "error_reason": None if exit_word == pass_code else "TOHOST_FAILURE_CODE",
+                "steps_executed": len(events), "events": events,
+                "tohost_observed": exit_word, "pass_code": pass_code,
+                "stop_pc": next_pc,
+                "state_final_b64": base64.b64encode(bytes(after)).decode("ascii"),
+                "state_blob_sha256": sha256_bytes(bytes(after)),
+                "reference_values_source": "pinned NEMU state/memory after real difftest_exec(1)",
+                "dut_events_consumed": False,
+            }
+    raise Refused("REFERENCE_CAPTURE_BOUND", "reference did not reach the exit protocol")
+
+
 
 def main():
     try:
@@ -908,14 +1038,19 @@ def main():
         state = build_initial_state(job, ref)
         state_view = ref.regcpy_to_ref(state)
         del state_view
+        initial_csrs = apply_initial_csrs(job, ref)
         load_memory_windows(ref, job.get("memory_windows", []))
         if job.get("mode", "trace") == "trace":
             result = compare_trace(ref, job)
         elif job.get("mode") == "program":
             result = run_program(ref, job)
+        elif job.get("mode") == "reference_capture":
+            result = capture_scalar_reference(ref, job)
         else:
             raise Refused("JOB_MALFORMED", "unknown replay mode")
         result["reg_size_live"] = ref.reg_size_live
+        result["reference_only_csr_init"] = initial_csrs
+        result["reference_reset_contract"] = job.get("reference_reset_contract")
         result["ref_so"] = ref_so
         result["readback_windows"] = readback_windows(
             ref, job.get("readback_windows", []))

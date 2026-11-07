@@ -129,7 +129,7 @@
       "name": "hart_id",
       "group": "identity",
       "width_bits": 1,
-      "width_expr": "harts",
+      "width_expr": "(harts > 1) ? clog2(harts) : 1",
       "encoding_offset_bytes": 5,
       "encoding_octets": 1,
       "class": "architectural",

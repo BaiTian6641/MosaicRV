@@ -1,0 +1,10 @@
+{
+  "user_request": "retry meanwhile use web seach to seek potential problems",
+  "sources": [
+    {"url":"https://verilator.org/guide/latest/connecting.html#wrappers-and-model-evaluation-loop","authority":"Verilator 5.052 official manual","finding":"eval handles sequential clock-edge blocks before combinational logic; non-clock inputs should be evaluated before the clock changes. Single-model eval is sufficient. Our finite Cycle already follows this ordering; no simulator-loop rewrite is justified by this source."},
+    {"url":"https://verilator.org/guide/latest/connecting.html#connecting-to-c","authority":"Verilator 5.052 official manual","finding":"All top-level inputs must be sanitized to their declared widths; explicit driving of frozen controls is required rather than relying on constructed values."},
+    {"url":"https://docs.riscv.org/reference/isa/v20260120/priv/machine.html","authority":"RISC-V ratified privileged ISA, machine-level chapter","finding":"ECALL/EBREAK epc names the trapping instruction itself, not the following instruction; they do not retire. A returning firmware handler must explicitly advance epc to avoid repeating the same call. Examine the actual handler PC/cause/epc and event context before attributing the common timeout to RTL."}
+  ],
+  "potential_problems_not_confirmed_causes": ["repeated terminal ECALL or incorrect handler epc update", "handler scratch/register corruption", "incorrect emitted instruction encoding or operand order", "architectural byte size versus hardware size-code mismatch in transaction comparison"],
+  "next_actual_observation": "Authorized one-case bounded real-Core diagnostic, honoring a lower CLI cycle cap and emitting first/tail events plus head/CSR state; no full-suite denominator change or skip/mask change"
+}

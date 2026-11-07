@@ -76,7 +76,7 @@
 //  12 WIDEFMA   vfwmacc, vfwnmacc, vfwmsac, vfwnmsac (VV and VF, SEW = 32 only;
 //               the old-destination element is the 2*SEW addend)
 //  13 MISC      vfclass, vfmerge.vfm, vfmv.v.f, vfmv.s.f, vfmv.f.s,
-//               vfrec7, vfrsqrt7
+//               vfrec7, vfrsqrt7, vfslide1up.vf, vfslide1down.vf
 //  14 WIDEARITH vfwadd, vfwsub, vfwmul, vfwadd.w, vfwsub.w (VV and VF;
 //               SEW = 32 only, destination 2*SEW)
 //
@@ -98,8 +98,7 @@
 //
 // Deliberately NOT implemented, and therefore not claimable: half-precision
 // arithmetic of every kind (families 10..14 are refused at SEW=16, leaving
-// only the two Zvfhmin conversions that families 5/6 already provide), and
-// the vector FP slide instructions.
+// only the two Zvfhmin conversions that families 5/6 already provide).
 //
 // SEW=16 is refused for every operation except the two Zvfhmin conversions --
 // `vfwcvt.f.f.v` (f16 -> f32, F_WIDE op 4) and `vfncvt.f.f.w` (f32 -> f16,
@@ -508,7 +507,7 @@ module mosaic_vec_fp #(
         F_SQRT:      fp_op_count = 5'd1;
         F_FMA:       fp_op_count = 5'd8;
         F_WIDEFMA:   fp_op_count = 5'd4;
-        F_MISC:      fp_op_count = 5'd7;
+        F_MISC:      fp_op_count = 5'd9;
         F_WIDEARITH: fp_op_count = 5'd5;
         default:     fp_op_count = 5'd0;
       endcase
@@ -720,7 +719,9 @@ module mosaic_vec_fp #(
             end
             4'd5: p.fop = MutRec7RsqrtSwap ? mosaic_pkg::FP_RSQRT7
                                            : mosaic_pkg::FP_REC7;
-            default: p.fop = mosaic_pkg::FP_RSQRT7;
+            4'd6: p.fop = mosaic_pkg::FP_RSQRT7;
+            4'd7, 4'd8: p.no_fpu = 1'b1;          // FP slide-1: raw data motion
+            default: ;
           endcase
         end
         F_WIDEARITH: begin
@@ -832,6 +833,9 @@ module mosaic_vec_fp #(
   logic new_fam_c;
   logic fma_acc_c;
   logic misc_move_out_c;
+  logic misc_slide_c, misc_slide_scalar_c;
+  logic [4:0] slide_group_regs_c;
+  logic [5:0] slide_vd_end_c, slide_vs2_end_c;
   logic [1:0] nsub_c;
   logic need_vs1_c;
   logic need_vd_c;
@@ -859,6 +863,16 @@ module mosaic_vec_fp #(
     // ops 4..7 the madd forms (old vd is the multiplicand).
     fma_acc_c    = (op_f_q == F_FMA) && !op_op_q[2];
     misc_move_out_c = (op_f_q == F_MISC) && plan_c.acc_out;
+    misc_slide_c = (op_f_q == F_MISC) && ((op_op_q == 4'd7) || (op_op_q == 4'd8));
+    misc_slide_scalar_c = misc_slide_c &&
+        ((op_op_q == 4'd7) ? (cur_q == 8'd0) : (cur_q + 8'd1 == vl_q));
+`ifdef MOSAIC_VEC_FP_MUTANT_SLIDE_SCALAR_AT_VSTART
+    if (misc_slide_c && op_op_q == 4'd7)
+      misc_slide_scalar_c = cur_q == {1'b0, vstart_q};
+`endif
+    slide_group_regs_c = (lmul > 0) ? (5'd1 << 3'(lmul)) : 5'd1;
+    slide_vd_end_c = {1'b0, op_vd_q} + {1'b0, slide_group_regs_c};
+    slide_vs2_end_c = {1'b0, op_vs2_q} + {1'b0, slide_group_regs_c};
     nsub_c       = plan_c.nsub;
     need_vs1_c   = (binary_c || plan_c.third || plan_c.wide_a) &&
                    (op_form_q == FORM_VV);
@@ -916,6 +930,18 @@ module mosaic_vec_fp #(
           // and the two splat forms must carry vs2 = v0.
           4'd2, 4'd3: legal_c = !masken_q && (op_vs2_q == 5'd0);
           4'd4:    legal_c = !masken_q;
+          4'd7, 4'd8: begin
+            // FP slides use a scalar f register and aligned SEW/LMUL groups.
+            // Slide-up forbids source overlap; ascending slide-down may be
+            // in place because each source is read before it is overwritten.
+            legal_c = (op_form_q == FORM_VF) &&
+                ((op_vd_q & (slide_group_regs_c - 5'd1)) == 0) &&
+                ((op_vs2_q & (slide_group_regs_c - 5'd1)) == 0) &&
+                (slide_vd_end_c <= 6'd32) && (slide_vs2_end_c <= 6'd32);
+            if (op_op_q == 4'd7 && {1'b0, op_vd_q} < slide_vs2_end_c &&
+                {1'b0, op_vs2_q} < slide_vd_end_c)
+              legal_c = 1'b0;
+          end
           default: legal_c = 1'b1;
         endcase
       end
@@ -1210,6 +1236,14 @@ module mosaic_vec_fp #(
         vrf_rd_valid_o = 1'b1;
         vrf_rd_base_o  = op_vs2_q;
         vrf_rd_elem_o  = cur_q[6:0];
+        if (misc_slide_c) begin
+`ifdef MOSAIC_VEC_FP_MUTANT_SLIDE_SOURCE_CURRENT
+          vrf_rd_elem_o = cur_q[6:0];
+`else
+          vrf_rd_elem_o = (op_op_q == 4'd7) ? cur_q[6:0] - 7'd1
+                                           : cur_q[6:0] + 7'd1;
+`endif
+        end
         vrf_rd_sew_o   = vs2_sew_l;
         vrf_rd_lmul_o  = vs2_lmul_l;
         vrf_rd_tag_o   = TAG_VS2;
@@ -1440,11 +1474,9 @@ module mosaic_vec_fp #(
           if (!legal_c) begin
             illegal_r <= 1'b1;
             state_q   <= S_DONE;
-          end else if ((op_f_q == F_MISC) && (op_op_q == 4'd3) &&
-                       ({1'b0, vstart_q} >= vl_q)) begin
-            // vfmv.s.f with vstart >= vl performs no operation and does not
-            // touch the destination -- not even under the agnostic tail
-            // policy (norm:vfmv-s-f_vstart_ge_vl).
+          end else if (!misc_move_out_c && ({1'b0, vstart_q} >= vl_q)) begin
+            // vstart>=vl changes no destination, including agnostic tails.
+            // Only vfmv.f.s ignores both fields and still extracts element0.
             state_q <= S_DONE;
           end else begin
             sub_q    <= 2'd0;
@@ -1531,8 +1563,10 @@ module mosaic_vec_fp #(
           end else begin
             active_q <= 1'b1;
             sub_q    <= 2'd0;
-            // Raw data motion (vfmv.v.f / vfmv.s.f bodies) needs no sources.
-            state_q  <= plan_c.no_fpu ? S_RAW : S_VS2R;
+            // Splat/move bodies and a slide's insertion element need no
+            // vector source; other slide elements read their neighbor.
+            state_q <= (plan_c.no_fpu && (!misc_slide_c || misc_slide_scalar_c))
+                         ? S_RAW : S_VS2R;
           end
         end
 
@@ -1559,7 +1593,7 @@ module mosaic_vec_fp #(
           end else if (mbit_q) begin
             active_q <= 1'b1;
             sub_q    <= 2'd0;
-            state_q  <= S_VS2R;
+            state_q <= (misc_slide_c && misc_slide_scalar_c) ? S_RAW : S_VS2R;
           end else begin
             active_q <= 1'b0;
 `ifdef MOSAIC_VEC_FP_MUTANT_INACTIVE_FLAG
@@ -1642,6 +1676,8 @@ module mosaic_vec_fp #(
             // of the F extension); a double-precision one is the raw 64 bits.
             acc_q <= (MutMoveBoxDrop && (sew_l_q == 3'd5)) ? {32'd0, b_q[31:0]}
                    : ((sew_l_q == 3'd5) ? {32'hFFFF_FFFF, b_q[31:0]} : b_q);
+          end else if (misc_slide_c) begin
+            result_q <= misc_slide_scalar_c ? op_scalar_q : b_q;
           end else begin
             result_q <= op_scalar_q;          // vfmv.v.f / vfmv.s.f
           end

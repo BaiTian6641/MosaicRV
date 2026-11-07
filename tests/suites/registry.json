@@ -29,9 +29,9 @@
         "alu.boundaries"
       ]
     },
-    "scalar-directed-v1": {
-      "intent": "The Stage-1 scalar control path as a set: decode, the integer ALU and branch comparator, bounded fetch with redirect, two-wide rename (single- and two-lane groups), the architectural ROB, the local issue queue, the shared MUL/DIV, the banked PRF, retirement with the committed map, the M-mode CSR file, the interrupt/WFI boundary and the predictor. Each case carries its own independent model and its own mutants; this suite is the regression set that a change to any shared interface (rename/ROB uop identity, PRF tag/generation, CSR table) must be re-run against. It says nothing about the execution fabric: no case here drives two clusters, a remote link or a lease.",
-      "gate": "I-080",
+    "stage1-scalar-regression-v1": {
+      "intent": "The17-case Stage-1 scalar-control supporting regression set: decode/ALU/fetch/predictor/rename/ROB/IQ/MUL-DIV/PRF/retire/commit/recovery/CSR/interrupt/bringup. Each case retains its independent model and controls. This set is not the plan's scalar-directed-v1 256-case manifest and cannot satisfy that denominator.",
+      "gate": "I-009..I-022 supporting regression",
       "cases": [
         "decode.rv64im_reserved",
         "alu.boundaries",
@@ -52,19 +52,44 @@
         "core.bringup_vs_reference"
       ]
     },
+    "scalar-directed-v1": {
+      "intent": "Full frozen256-case actual p0 Core campaign:64 integer boundaries and32each M/branch-fetch/load-store/CSR-trap/rename-flush/completion-backpressure. tests/programs/p0_finite/generated/directed/manifest.json binds every source/golden/ELF; the consumer enforces all1320 input identities, complete valid architectural events, independent RAM/UART results and scenario bins. Definition is not runtime acceptance.",
+      "gate": "I-080,V-025,V-036",
+      "cases": ["p0.finite_directed"]
+    },
+    "scalar-random-v1": {
+      "intent": "Full frozen1000-seed actual p0 Core campaign, seeds0..999×2048 meaningful target instructions, canonical memory delay seedmod4. tests/programs/p0_finite/generated/random/manifest.json binds setup/handler/termination, seed streams, target/dependency/exception/checkpoint bins and exact finalbytes. No seed redraw, silent skip or reduced denominator; definition is not runtime acceptance.",
+      "gate": "I-080,V-036,V-037",
+      "cases": ["p0.finite_random"]
+    },
     "programs-v1": {
       "intent": "All12 deterministic RV64IM workload algorithms times3 frozen inputs:36 actual Core instances, independent host signatures, work counts, full result bytes, straddling guards and exact TOHOST pass code. Missing, foreign or stale instances fail; V-025/V-036 prerequisite acceptance remains open.",
       "gate": "V-074",
       "cases": ["programs.selfcheck_corpus"]
+    },
+    "metamorphic-v1": {
+      "intent": "Full 64-program metamorphic-v1 corpus across 4 schedules (fixed, local, remote, reconfigured = 256 actual Core runs), verifying bit-for-bit architectural retire-event, memory-transaction, and final-state equivalence alongside distinct microarchitectural cluster/bypass/ownership-reconfiguration schedules.",
+      "gate": "I-080,V-028",
+      "cases": ["p0.finite_metamorphic"]
+    },
+    "fabric-transition-v1": {
+      "intent": "Full Stage-G1 fabric transition verification matrix: 32x4 stale-completion rollback permutations across ALU/LOAD/DIV/REMOTE_VEC, 16x8 reconfiguration drain/publish states across IQ/PRF/ResultFIFO/Lease/LaneBroker, and 16x8 reconfiguration exception/cancel/watchdog/reset races.",
+      "gate": "I-080,V-029,V-034,V-035",
+      "cases": [
+        "fabric.stale_completion_rollback",
+        "fabric.reconfig_drain_publish",
+        "fabric.reconfig_exception_cancel_races"
+      ]
+    },
+    "calibration-v1": {
+      "intent": "Full 12-positive (P01..P12) and 24-negative (N01..N24) fault-injection calibration suite across integer/CSR/FP-sticky (V-021), PC/branch/trap/interrupt/younger-retire (V-022), store/MMIO/vector-128b-mask-vstart-FOF (V-023), and retirement trace integrity (V-024).",
+      "gate": "V-021,V-022,V-023,V-024",
+      "cases": [
+        "calibration.integer_csr_faults",
+        "calibration.pc_trap_irq_faults",
+        "calibration.store_mmio_vec_faults",
+        "calibration.trace_integrity_faults"
+      ]
     }
-  },
-  "not_yet_defined": {
-    "note": "docs/implementation-plan.md I-080 requires four suites at the p0 gate. One is now defined (scalar-directed-v1, above, the Stage-1 regression set). The remaining three are still not defined because the hardware they exercise does not exist yet, and this object must never be treated as satisfying them.",
-    "required_by_I-080": [
-      "scalar-random-v1",
-      "metamorphic-v1",
-      "fabric-transition-v1"
-    ],
-    "blocked_on": "scalar-random-v1 and metamorphic-v1 need the integrated core plus the memory path (I-023, I-033..I-038); fabric-transition-v1 needs the lease/remote/ownership state machines (I-024..I-031)."
   }
 }

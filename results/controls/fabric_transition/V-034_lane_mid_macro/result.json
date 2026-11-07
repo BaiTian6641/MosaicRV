@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.reconfig_drain_publish",
+  "verdict": "FAIL",
+  "detail": "cells=128 drain_states=16 stimuli=8 checks=2796 failures=72 cycles=24",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2796,
+  "failures": 72,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:02:20Z",
+  "first_mismatch": "",
+  "failed_checks": ["S00_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S01_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S02_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S03_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S04_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S05_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S06_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S07_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S08_M0: lane broker holds committed quota=8 while request arrives mid-macro", "S08_M1: lane broker holds committed quota=8 while request arrives mid-macro", "S08_M2: lane broker holds committed quota=8 while request arrives mid-macro", "S08_M3: lane broker holds committed quota=8 while request arrives mid-macro", "S08_M4: lane broker holds committed quota=8 while request arrives mid-macro", "S08_M5: lane broker holds committed quota=8 while request arrives mid-macro", "S08_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S08_M7: lane broker holds committed quota=8 while request arrives mid-macro", "S09_M0: lane broker holds committed quota=8 while request arrives mid-macro", "S09_M1: lane broker holds committed quota=8 while request arrives mid-macro", "S09_M2: lane broker holds committed quota=8 while request arrives mid-macro", "S09_M3: lane broker holds committed quota=8 while request arrives mid-macro", "S09_M4: lane broker holds committed quota=8 while request arrives mid-macro", "S09_M5: lane broker holds committed quota=8 while request arrives mid-macro", "S09_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S09_M7: lane broker holds committed quota=8 while request arrives mid-macro", "S10_M0: lane broker holds committed quota=8 while request arrives mid-macro", "S10_M1: lane broker holds committed quota=8 while request arrives mid-macro", "S10_M2: lane broker holds committed quota=8 while request arrives mid-macro", "S10_M3: lane broker holds committed quota=8 while request arrives mid-macro", "S10_M4: lane broker holds committed quota=8 while request arrives mid-macro", "S10_M5: lane broker holds committed quota=8 while request arrives mid-macro", "S10_M6: lane broker holds committed quota=8 while request arrives mid-macro", "S10_M7: lane broker holds committed quota=8 while request arrives mid-macro"]
+}

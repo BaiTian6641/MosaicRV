@@ -1,0 +1,10 @@
+{
+  "stage": "original_normal",
+  "actual_exit": 2,
+  "actual_message": "choose exactly one of --scan-settled, --checkpoint-save, --checkpoint-load",
+  "wall_seconds": 808.75,
+  "cause": "Parser incorrectly required a snapshot action for an ordinary single-image/reference comparison",
+  "repair": "Require exactly one snapshot action only when snapshot options were supplied; ordinary reduced-image and waveform runs remain explicit component modes",
+  "retry_scope": "V038 processor testbench path only; old package retry stops unchanged",
+  "retained_builds_sha256": "5fca5ea93fc95e71b89766c146fde67fe731ddd5be83065b887db8f379dda047"
+}

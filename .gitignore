@@ -1,8 +1,26 @@
 .DS_Store
+.cache/
+compile_commands.json
+docs/core-block-diagram.pdf
+integration/
 build/
 obj_dir/
 __pycache__/
 
-# Generated run transcripts stay local; structured evidence remains tracked.
+# Generated run transcripts and bulk raw simulation dumps stay local; structured evidence remains tracked.
 /results/**/*.log
+/results/**/*.snapshot
+/results/**/*.vlt
+/results/**/*.tar.gz
+/results/**/events.txt
+/results/**/events.*.txt
+/results/**/*.events.txt
+/results/**/events.bin
+/results/**/reference.bin
+/results/**/native_reference.json
+/results/**/capture.json
+/results/**/reference.json
+/results/replays/finite_directed_stop/third_binary
+/results/replays/finite_core_consumer/pre_distinct_trap_accounting/p0.finite_*
+/tests/programs/p0_finite/
 /tmp*_out/

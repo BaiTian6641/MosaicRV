@@ -1,0 +1,17 @@
+{
+  "status": "PASS",
+  "oracle_and_constant_smoke": {
+    "exact_constant_cases": 8230,
+    "destination_registers": [5, 31],
+    "non_destination_gprs_unchanged": true,
+    "maximum_sequence_instructions": 8,
+    "missing_fetch_bound": {"steps": 2, "refusal": "machine exceeded 2 steps at pc 0x30000000"}
+  },
+  "bounded_generation_command": "python3 build/probe_finite_generation.py",
+  "directed_rows": 256,
+  "diagnostic_random_seeds": [0, 1, 2, 3, 998, 999],
+  "targets_per_diagnostic_seed": 2048,
+  "wall_seconds": 1.31,
+  "not_full_campaign_acceptance": true,
+  "repairs": ["Step bound precedes both declared and missing fetch paths", "Recursive signed-12-bit RV64 constant construction without scratch aliasing", "ADDIW gives correctly sign-extended low-32-bit results after LUI rounding", "Producer and consumer word-immediate opcode semantics, classification and RAW tracking agree"]
+}

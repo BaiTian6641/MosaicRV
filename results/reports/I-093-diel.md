@@ -116,9 +116,26 @@ and true mepc handler are migrated; actual six-phase FP regression passes again.
 Evidence: `results/reference/p3_vector_wide_source_after/`,
 `results/replays/vector_wide_memory/`, `results/replays/vector_wide_fp_alias/`.
 
+## FP raw slides — semantics independently compared, timing still open
+
+FP slide1up/down now decode to existing FP family13 ops7/8 and use the real
+FP scalar namespace/NaN boxing. Parent leaf/Core consumers pass, including
+raw sNaNs, masked insertion, in-place down, vstart/VL0/group bounds and FS-Off.
+Three actual RTL controls fail the intended first semantic check.
+The no-op rule vstart>=vl preserves agnostic tails after29observed old failures.
+
+The unchanged ELF first catches a CSR event-producer defect (generic CSR bank
+instead of selected architectural view), then NEMU's permitted arithmetic-
+restart refusal. No input or comparison is weakened. Actual pinned Sail with
+matching declared restart policy PASS76instructions/948strictRAMbytes/endfcsr;
+all7 independently exercised comparator calibrations bite.
+This proves semantics, not the full FP-slide DATA timing matrix or Core Zvkt.
+Evidence: `results/controls/vector_fp_slide/`,
+`results/reference/sail_vector_fp_slide_after/`, `results/controls/sail_reference/`.
+
 ## Remaining acceptance
 
-Executor forms outside decoded core forms, missing V operations, FP-scalar slide
-routing, physical vector unit/lane scaling, independent full-vector reference,
-software discovery and same-build V-085 acceptance remain open. No Zkt/Zvkt or
+Executor forms outside decoded core forms, missing V operations, full FP-slide
+and Core DATA timing, all-configuration vector scaling, independent full-vector
+reference, software discovery and same-build V-085 acceptance remain open. No Zkt/Zvkt or
 full-V advertisement is enabled from this report alone.

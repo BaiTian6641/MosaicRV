@@ -1,0 +1,10 @@
+{
+  "authorized_diagnostic": {"case":"dir.int.add.00_plus_00","cycle_cap":10000,"status":"TIMEOUT","commit":1779,"head_pc":"0x8000005c","mepc":0,"mcause":0,"mtval":0},
+  "actual_first_restart": {"event":26,"pc":"0x80000040","insn":"0xfc1ff06f","next_observed_pc":"0x80000000"},
+  "intended_case_entry":"0x80002000",
+  "source_defect":"render_laid emits .Lpc_<address> references but defines only targets inside the same laid region. The boot's cross-region target .Lpc_80002000 is unresolved; the actual linked word jumps back to reset.",
+  "toolchain_observation":{"compiler":"/opt/homebrew/bin/riscv64-elf-gcc","reported_version":"GCC 16.2.0","boot_object_relocations":"none","linked_program_start":"0x80002000"},
+  "actual_link_probes":{"explicit_linker_symbol":"jump80002000","explicit_absolute_equ":"jump80002000"},
+  "decision":"Bind every foreign frozen target explicitly to its absolute address before assembly. No CPU, trap, timeout, seed, mask or skip change.",
+  "primary_source":"https://docs.riscv.org/reference/abi/v1.0/riscv-elf-object-files.html"
+}

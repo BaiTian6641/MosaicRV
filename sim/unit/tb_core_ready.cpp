@@ -771,7 +771,13 @@ class Driver {
       event.rd_value = PayloadLane(dut_->ev_value_o, lane);
       event.is_trap = mosaic::PackedField(dut_->ev_trap_o, lane, 1) != 0;
       event.is_store = mosaic::PackedField(dut_->ev_store_o, lane, 1) != 0;
-      if (!event.is_trap) retired_count_++;
+      if (event.is_trap) {
+        event.cause = PayloadLane(dut_->ev_trap_cause_o, lane);
+        event.tval = PayloadLane(dut_->ev_trap_tval_o, lane);
+        event.epc = event.pc;
+      } else {
+        retired_count_++;
+      }
       retires_.Record(event);
       retire_cycles_.push_back(cycles_);
     }

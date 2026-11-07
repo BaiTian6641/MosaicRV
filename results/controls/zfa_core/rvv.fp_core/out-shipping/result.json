@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "rvv.fp_core",
+  "verdict": "PASS",
+  "detail": "checks=287 phases=7 seed=1 arith_cycles=235 flags_cycles=235 vf_cycles=973 wide_cycles=701 fsoff_cycles=359 arith_retire=5 arith_flags=0 flags_fflags=21",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 288,
+  "failures": 0,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-11T17:59:50Z",
+  "first_mismatch": ""
+}

@@ -1,0 +1,6 @@
+{
+  "build/finite_foreign_jump.S": "6089f3cace55aa72d3e3abe3d5ede345fd7be442bbdfc98808d834e6cd1e13b5",
+  "build/finite_absolute_jump.S": "3191e0acb58a88479f083a3238b8409d699d02759ecb8065cce32ff26463b2a3",
+  "results/replays/finite_core_consumer/jump_linkage_inputs/finite_foreign_jump.elf": "1e8bffe418bdb05a6abf2f386dd4ef5cf62acdb33ec31420cc2abfefa2ff119c",
+  "results/replays/finite_core_consumer/jump_linkage_inputs/finite_absolute_jump.elf": "501217f19afad2139bbaa0e1604b1d17532cd906ad21f92253f3c80981fcb827"
+}

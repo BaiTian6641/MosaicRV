@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case": "nemu.vector_fp_slide",
+  "verdict": "PASS",
+  "detail": "termination=tohost events=80 tohost=0x0000000000000001",
+  "seed": 0,
+  "max_cycles": 2000000,
+  "checks": 4,
+  "failures": 0,
+  "image": "build/vector_fp_slide_reference.elf",
+  "expect": "",
+  "tool": "tb_core_nemu/1",
+  "timestamp": "2026-10-11T19:58:16Z",
+  "first_mismatch": ""
+}

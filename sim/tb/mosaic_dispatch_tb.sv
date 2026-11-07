@@ -184,6 +184,7 @@ module mosaic_dispatch_tb (
       .clk              (clk),
       .rst              (rst),
       .fab_dyn          (1'b0),
+      .fab_sched_mode   (2'b00),
       .dec_valid        (in_valid),
       .dec_ctl          (dec_ctl),
       .dec_pc           (in_pc),
@@ -346,7 +347,8 @@ module mosaic_dispatch_tb (
       .o_fab_classes    (),
       .o_fab_age_w      (),
       .o_fab_occ_w      (),
-      .o_fab_unit_w     ()
+      .o_fab_unit_w     (),
+      .o_fab_reconfig_ctr()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

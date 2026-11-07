@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "case": "p0.finite_directed",
+      "exit_code": 1,
+      "seconds": 223.519,
+      "verdict": "FAIL"
+    }
+  ],
+  "command": "python3 tools/verify.py --profile p0 --suite scalar-directed-v1 --seed 1 --jobs 2 --threads 1 --build-jobs 6",
+  "parallelism": {
+    "build_jobs_per_case": 6,
+    "case_workers": 2,
+    "model_threads": 1
+  },
+  "profile": "p0",
+  "schema_version": 1,
+  "seed": 1,
+  "suite": "scalar-directed-v1",
+  "tool_versions": {
+    "python": "3.14.7",
+    "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905"
+  },
+  "verdict": "FAIL"
+}

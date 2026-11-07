@@ -826,6 +826,7 @@ class Bench {
     dut_->lq_alloc_imm = s.lq_alloc_imm;
     dut_->lq_alloc_size = s.lq_alloc_size;
     dut_->lq_alloc_signed = s.lq_alloc_signed ? 1 : 0;
+    dut_->lq_spec_en = 0;
     dut_->lq_result_ready = s.lq_result_ready ? 1 : 0;
 
     dut_->sq_alloc_valid = s.sq_alloc_valid ? 1 : 0;

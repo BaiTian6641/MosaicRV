@@ -317,9 +317,13 @@ constexpr uint64_t kMstatusMpp = 3ull << 11;
 uint64_t Bit(uint64_t value, unsigned bit) { return (value >> bit) & 1ull; }
 
 uint64_t StatusView(uint64_t raw) {
+#ifdef MOSAIC_CSR_HAS_S
   bool dirty = false;
   for (unsigned shift : {9u, 13u, 15u}) dirty |= ((raw >> shift) & 3u) == 3u;
   return (raw & ~(UINT64_C(1) << 63)) | (dirty ? UINT64_C(1) << 63 : 0);
+#else
+  return raw;
+#endif
 }
 
 // ------------------------------------------------------------------- shadow
@@ -419,7 +423,11 @@ class ShadowCsr {
     const int row = kTable.RowOf(s.addr);
     const int role = kTable.RoleOf(s.addr);
 
+#ifdef MOSAIC_CSR_HAS_S
     const bool fp_off = s.addr >= 1 && s.addr <= 3 && ((mstatus_ >> 13) & 3u) == 0;
+#else
+    const bool fp_off = false;
+#endif
     c.illegal = row < 0 || fp_off;
     c.wr_illegal = s.we && ((row < 0) || !kTable.WriteLegalRow(row) || fp_off);
     // A row this model has no behaviour for (the Zihpm hpmcounter shadows) is

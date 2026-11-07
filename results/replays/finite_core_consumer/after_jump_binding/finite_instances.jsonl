@@ -1,0 +1,1 @@
+{"case_id":"dir.int.add.00_plus_00","status":"FAIL","cycles":4445,"events":1242,"first_difference":"first difference at retire 19 field value: expected 0x000000008000006c, got 0x0000000000000000 (pc 0x0000000080000068)"}

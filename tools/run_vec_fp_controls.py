@@ -122,6 +122,18 @@ MUTANTS = [
         "bit that distinguishes round-to-odd from every rounding mode",
         "fpelem narrow op7",
     ),
+    (
+        "MOSAIC_VEC_FP_MUTANT_SLIDE_SOURCE_CURRENT",
+        "rtl/core/mosaic_vec_fp.sv",
+        "FP slide reads the current source element rather than its neighbor",
+        "fp-slide misc op7.vf",
+    ),
+    (
+        "MOSAIC_VEC_FP_MUTANT_SLIDE_SCALAR_AT_VSTART",
+        "rtl/core/mosaic_vec_fp.sv",
+        "FP slide-up incorrectly inserts the scalar at nonzero vstart",
+        "fp-slide misc op7.vf",
+    ),
 ]
 
 

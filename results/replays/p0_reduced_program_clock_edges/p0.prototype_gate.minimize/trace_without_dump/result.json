@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "p0.prototype_gate.component",
+  "verdict": "FAIL",
+  "detail": "single-image component (minimized p01_addsub image; NOT full prototype_gate acceptance); image=results/replays/p0_reduced_program_clock_edges/p0.prototype_gate.minimize/minimal.elf clusters=2 all_clusters_alive=cycle 13 all_clusters_iq=never remote_route=program position 1 (pc 0x0000000080000004) granted at cycle 10: fixed cluster 1 -> dynamic cluster 0 wb_collision=never ooo_completion=never in_order_retires=18",
+  "seed": 1,
+  "max_cycles": 4000000,
+  "checks": 13,
+  "failures": 5,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-10-12T18:43:23Z",
+  "first_mismatch": "",
+  "failed_checks": ["independent component architectural comparison: REFERENCE_EVENT_MISMATCH: event 17 field=value expected=0x0000000080001120 actual=0xfffffffffffffff8", "independent component RAM comparison: REFERENCE_RAM_MISMATCH: addr=0x0000000080001000 expected=0x0000000000000001 actual=0x0000000000000000", "the fixed and dynamic p0 configurations retire the same architecture (p01_addsub.i0, 18 events)", "dynamic configuration (p01_addsub): the ROB and the descriptor store drain at the exit protocol", "dynamic configuration (p01_addsub): the program's own exit protocol declares success"]
+}

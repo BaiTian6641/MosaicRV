@@ -1,0 +1,9 @@
+{
+  "command": "make -C tests/programs/p0_finite/generated -j4 all",
+  "exit": 2,
+  "wall_seconds": 0.81,
+  "error": "directed/src/dir.int.ori.high_bits.S:46: illegal operands ori a4,a0,-4096",
+  "source": "tools/mosaic/p0_finite_corpus.py:676-678",
+  "defect": "ORI immediate -4096 is outside the signed 12-bit range. The declaration validator checks a sign-extended/truncated value instead of the supplied immediate, silently changing the modeled instruction to ORI zero.",
+  "denominator_unchanged": {"directed": 256, "random_seeds": 1000, "metamorphic_inputs": 64}
+}

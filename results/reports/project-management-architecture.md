@@ -63,9 +63,9 @@ Implementation agents do not self-accept. Build/lint/test work is deferred until
 
 Global gates remain `make check`, records/coverage/capability/profile checks, event-contract negatives, documentation checks, manifest generation and Verilator/slang for every supported emitted configuration. They are rerun after integration, not repeatedly during sibling edits. Hardware sign-off is explicitly not simulated by software tests.
 
-## Current evidence and risks
+## Retained component evidence and risk register
 
-- Canonical ledger now contains **64 I +16 V =80 delivered packages**, out of the retained188. Current-doc reconciliation removes I-080's full-card overclaim: its report admits three required suites and snapshot replay are absent. Bounded historical prototype PASS remains evidence, not accepted p0 release. I-026/I-050/I-055/I-087 component/definition acceptance is retained. I-023/I-098/V-063/V-064 remain frozen; I-084 remains partial I-077. No full F/D/V/RVA23 or product claim. **Only51 H-numbered cards are excluded; physical-dependent I/V cards remain tracked.**
+- Canonical delivery remains **64 I +16 V =80/188**. I-080 is not delivered: the current full directed suite is255/256, the random suite is1000/1000, and the complete snapshot component does not replace V038 minimal-program/waveform evidence or the missing metamorphic/transition campaigns. I-026/I-050/I-055/I-087 component/definition evidence is retained. I-023/I-098/V-063/V-064/V-025 have active recorded retry stops. No full F/D/V/RVA23 or product claim. **Only51 H-numbered physical cards are excluded; physical-dependent I/V cards and ISA H/Sha obligations remain tracked.** Later sections supersede earlier component counts.
 - Parent vector FP leaf: p0/p2 PASS **17554 checks / 98960 cycles / 15 families**, all11 distinct `-D`/exit1/named controls; real execution pool PASS. Parent Core six-phase vector FP consumer PASS173 behavioral checks plus3 biting controls. Evidence: `results/controls/precise_fp_integration/`.
 - Scalar Core FP own case PASS allp0..p3,223 behavioral checks/8phases, all5 state controls;3 engine controls PASS on the actual two-FPU generated geometry. FS-Off MMIO proves zero accepted device reads, not merely destination survival. This restores I-050 state/component acceptance, not a complete numerical/reference/discovery claim.
 - I-026 own arities3..6 PASS2006 comparisons; default WB PASS481 comparisons/525cycles/all7 real controls. Ordinary generated logical-p2 Core scalar/vector FP consumers PASS at clusters1/2/3/4 (8 runs), and allocation hints pass13 geometry/control cells. No warning suppression or frozen I-023 alias verdict was used as acceptance. Whole-profile/all-product topology gates remain separate.
@@ -191,7 +191,7 @@ Immediate integration order:
    objective, not an observed result. MR-X SIMT needs its own ABI/compiler/runtime/
    kernel reference; wider RVV or multiple normal harts is not that implementation.
 
-Parent also observes current p3 `rvv.fp_core` PASS174checks/6phases with two
+Parent namespace-stage p3 `rvv.fp_core` PASS174checks/6phases with two
 model threads: .vf/merge/splat sources use the FP namespace; scalar extraction
 includes real f0, NaN boxing, vstart and FS-Off behavior. This confirms the
 existing bounded routing path, not complete V/Sha/reference/discovery acceptance.
@@ -200,3 +200,168 @@ canonical consumers; complete issue/writeback/retire CSVs are byte-identical at
 one/two model threads. Evidence: `results/controls/verification_threading/` and
 `results/controls/core_vector_namespace/`.
 
+## Current processor-team integration boundary
+
+Latest local committed boundary is`d76c643a` (wide-source RVV/memoryEEW,
+bounded configured topology and acceptance reconciliation); no push.
+Current additional components have parent runtime proof:
+
+- FPslide family13 ops7/8: actual leaf21141checks and Core287behavioralchecks/
+  7phases (288runnerchecks), all3 clean/distinct/named-first RTL controls,
+  canonical positive/negative bindings and strict affected RTL12/12cells.
+- The same immutable FPslide ELF catches a selected-CSR event view defect,
+  then NEMU's permitted arithmetic-restart refusal. No input is weakened.
+  Matching pinned native Sail independently compares76instructions/
+  4strictRAMwindows/948bytes/endfcsr0; all7 measured comparator calibrations
+  bite. Its source/executable/config identity passes the canonical independent
+  reference binding; historical Sail self-replay remains a different source.
+- Permanent external checkpoint state consumer PASS24checks, including
+  nonempty UART/device state, atomic malformed rejection and ready/inflight
+  response data/delay/order. Full Core replay restores generated RTL plus
+  external state; failed attempts remain. User authorizes snapshot-only retries.
+  Version3 now also saves the completed fixed-run trace conditions, after an
+  actual shipping-resume liveness failure exposed their omission.
+
+Finite implementation/consumer and independent review lanes expose and repair
+denominator260instead256, generator compound/jump accounting, CSR post-state,
+real observed target/dependency/checkpoint bins and complete1320-instance
+provenance. Parent independently corrects trap control-flow/raw-illegal and
+RV64 upper-immediate semantics. Full sanctioned record/build/Core/reference
+calibration is still in progress; no finite-suite or package acceptance inferred.
+Core locality/remote/scalar-reconfiguration actuators and full transition/
+cohort integration remain missing, not renamed fixed/dynamic passes.
+
+Current delivery stays80/188; five product contracts and G1–G7 gates remain
+unchanged. Native goal device is unavailable; ledger/PROGRESS/active tasks
+retain the complete objective. I023/I098/V063/V064 freezes are unchanged.
+
+## Current finite and independent-reference observations
+
+The sanctioned full finite corpus record and regeneration check now include
+256directed cases (64integer and32each of the other six classes), all1000
+seeds×2048targets and64metamorphic inputs. Manifest-derived build rules and
+legal signed-12-bit declarations build/stamp all1320ELFs. Those are input and
+oracle-integrity results, not actual-Core finite acceptance. The first real
+random consumer times out at its unchanged5,000,000cycle budget; the seed and
+failure remain. The full directed run is cancelled during shared-driver
+diagnosis rather than relabelled PASS or omitted from its256denominator.
+
+Actual native Sail finds a comparator gap through an18-instruction unchanged
+mstatus write and a captured-CSR mutation. The old policy reports the control
+as`CALIBRATION_NOT_BITING`; corrected operation/source/profile-derived writable
+bit tracking detects stale MPP at event0/bit11. Corrected positives PASS18 and
+the unchanged FPslide PASS76instructions. All8 current comparator controls
+fail at their named intended comparisons. This preserves M-mode/bounded
+store/RAM/end-fcsr scope; no H/VM/per-instruction VRF/full-RVA23 claim is added.
+
+No delivery count or five-product/G1–G7 acceptance gate changes:80/188.
+
+
+## Current complete finite retry and actuator boundary
+
+The full authorized finite Core retry completes237/256directed PASS and
+0/1000random PASS in1404.59s; no instance is silently skipped. The first random
+failure requires two illegal traps but sees one: the catalog incorrectly
+called legal SD/ADDIW encodings illegal. Corrected reserved encodings retain
+the256/1000/64denominators and everyseed. The entire pre-change emitted corpus
+and1320ELFs remain archived. New sanctioned record,`--all`and
+`--check-golden-only`PASS; a deleted-build-directory make stamps1320newELFs.
+The corresponding full Core campaigns are running, not yet accepted.
+
+Scenario bins exclude input/handler/epilogue bookkeeping through expanded
+PC bounds. Reset-time payloads cannot contaminate a subsequent run. Bus checks
+retain exact independently ordered read/write streams and valid store bytes;
+ISA-order read/write interleaving and prebus PMA refusals are not fabricated
+bus transactions. Actual UART boundary smoke proves SB/SW device widths were
+incorrectly widened to8bytes; corrected widths produce the oracle byte
+sequences exactly. Existing UART scenarios now check the complete device
+output, not merely a write count.
+
+Static Core-control mapping finds only`fab_dyn_i`for fixed/dynamic strategy.
+Scalar remote-link transport and scalar owner-change actuation are not
+integrated; the only live ownership broker controls vector lane quota.
+Steering locality inputs are tied off. These are concrete implementation
+prerequisites for64×4metamorphic runs and the full rollback/drain/cohort
+matrices, not permission to rename fixed/dynamic as four modes. The read-only
+mapping is not runtime acceptance and does not broaden any old retry-stop lift.
+
+V038 actual activated-fault reduction and waveform ROI are now being implemented
+against the already verified complete snapshot path. Original snapshots remain;
+minimal-image reset/restore and actual waveform proof are still required.
+No package promotion:80/188; all five products and G1–G7 retain their gates.
+
+## Complete finite suite result and retained stop
+
+Canonical full suite run1522.81s:random1000/1000PASS, directed255/256FAIL.
+The sole directed failure is the real fetch30000000 wrongcause2/tval0,
+not instruction-access cause1/tval30000000. V025reaches its third clean
+own-case failure after the finite lift and is BLOCKED; no further related
+repairs/reruns without explicitauthorization. All256rows remain; exact
+source/fullcorpus/binary/log reproduction is`results/replays/finite_directed_stop/`.
+The four older freezes remain unchanged. No V037/I080promotion is inferred
+from its full positive alone; independent calibration and controls still bind
+the claim. Delivery80/188,151registeredcases.
+
+Current V038 review rejects the handed-off original-DUT-stream oracle and
+fixed-length NOP "deletion". Parent is replacing them with source deletion
+and actual independently executed NEMU expectations, preserving the same
+faultsite/seed/semantic-first-difference class. The original replay ELF is
+now independently PASS71072events/3strictmemorywindows against pinnedNEMU.
+Complete version3 snapshot component evidence remains retained; the new
+minimal-image path and actual waveform ROI are not yet accepted.
+
+## Processor RTL and simulation testbench execution plan
+
+This work develops MosaicRV processor RTL, C++/Verilator simulation
+testbenches, firmware test programs and independent architectural-model
+comparisons. Controlled RTL error variants check whether the testbench detects
+incorrect processor results. Saved-state integrity checks validate simulator
+checkpoints. Architectural privilege/permission and ISA crypto/timing work are
+processor requirements, not testing of unrelated systems.
+Changing descriptive wording does not change source identifiers, permissions,
+the188-package objective or any acceptance denominator.
+
+| Workstream | Next engineering action | Required observation |
+|---|---|---|
+| V038 reduced-program replay | Delete genuinely unrelated assembly instructions, rebuild the ELF, generate expected effects by executing pinned NEMU independently of DUT output | Every candidate's normal RTL run passes; its controlled-error RTL run produces the same architectural first-difference class/related fields. Original inputs and all reduction decisions remain retained. |
+| V039 saved-state replay | Run that reduced ELF from reset and from a complete saved state; capture a bounded real waveform | Same complete event prefix and first difference, normal variants pass, saved state includes all DUT/external/reference-cursor facts; waveform and input-rejection checks are observed. |
+| V037 random-suite closure | Bind the full1000-seed positive to independent generator calibration and source-bound testbench-sensitivity checks | All1000seeds×2048targets and all canonical delay modes stay in the manifest; no skipped case, weakened bin or absent reference becomes PASS. |
+| Full p0 scheduling and transition suites | Integrate actual scalar local/remote/ownership-change controls and then exercise64×4 scheduling plus the complete rollback/drain/cohort matrices | Real control/state transitions, unchanged architectural results and named lifecycle invariants; fixed/dynamic is not relabelled as four modes. Frozen dependencies are not edited or rerun without authorization. |
+| Mandatory ISA and scalable products | Continue I092–I098 clause-by-clause evidence, FP/vector DATA timing, H/Sha state, address propagation and software discovery; preserve all five product destinations | Same-build positive/boundary/error-variant/reference/discovery evidence and schema→generated constants→actual RTL consumers. S1–S7 remain binding; physical frequency/area characterization stays unmeasured. |
+| Integration sign-off | Update records and run the existing global/profile/RTL/style checks after stable integration | Only observed results may promote a package. Local verified-stage commits are allowed; no push or tool installation. |
+
+Current observed components: the ordinary four-program`p0.prototype_gate`
+contract PASS after the reduced-image CLI changes; current Sail FP-slide
+comparison PASS76instructions/4RAMboundaries; fresh H environment leaf
+PASS62checks and13source-bound named RTL error variants.
+
+Real assembly deletion removes20main statements and retains independent NEMU
+expectations: reduced ELF`73e0fe45e70a64cdc7fddb7bd38490247e9662559792b3f25e2de460138ca901`,
+71039reference effects, no DUT-derived expected input. Three error resets and
+normal/error fresh-process saved-state replay reproduce the same event17
+first difference; all12input-rejection checks pass. The old constant-clock
+VCD is retained as a failing-before diagnostic. Corrected two-edge sampling
+PASS:162ticks/161clock transitions, actual failing retirement visible at159,
+and traced/nontraced event streams identical.
+Record:`results/replays/p0_reduced_program_clock_edges/p0.prototype_gate.minimize/minimize.json`.
+
+Random calibration retains alltraps and cases. Pinned NEMU's
+[ordinary-trap RNMI guard](https://github.com/OpenXiangShan/NEMU/blob/f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c/src/isa/riscv64/system/intr.c)
+explains its first-trap PC0: native`mnstatus.NMIE=0`leaves trap CSRs unchanged.
+A diagnostic using its supported CSR-state API with explicit`NMIE=1`
+produces real cause2/tval`0xb`and PC`0x80000200`; the unchanged comparator
+then refuses the illegal encoding instead of comparing its trapped effects.
+This is an adapter/reset-contract gap, not a passing random reference campaign.
+The current Sail lane explicitly excludes trap-bearing traces and has a
+different HTIF platform contract; neither boundary becomes a skip or PASS.
+
+V060 has real physical engine×lane controls and2/4/8-slot research fixtures,
+independent of fixed architectural VLEN. Its64vector-program denominator,
+state-preserving reconfiguration observations and4-hart ownership remain open;
+the existing64scalar inputs and2-hart-only wrapper are not substitutes.
+An ISA reference does not need a physical-lane-count setting to compare
+architectural results; missing state/oracle coverage must be identified per case.
+V064context work stays frozen.
+
+The active stops remain V025, I023, I098, V063 andV064; the unavailable native
+goal-controller device limits tracking, not the188-package objective.

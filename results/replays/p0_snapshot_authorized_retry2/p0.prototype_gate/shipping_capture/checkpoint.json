@@ -1,0 +1,12 @@
+{
+  "program": "p01_addsub",
+  "program_index": 0,
+  "cycle": 79,
+  "events": 17,
+  "envelope_sha256": "db18013d98bb6e593071166f803c372bb1080ab881cf199a7f5e055de8f6199a",
+  "elf_sha256": "8dec71108a8b27cddd86318cbd3b517da9ce1fae1af8e3e2b26355f880f95988",
+  "injection": "none",
+  "tool": "5.052 2026-09-05",
+  "build_identity": "17a3cabfcb79874eaa1df835b1bb98518ca8a42d01fa248f9c46e43c8105b1b1",
+  "snapshot": "results/replays/p0_snapshot_authorized_retry2/p0.prototype_gate/snapshots/shipping.vlt"
+}

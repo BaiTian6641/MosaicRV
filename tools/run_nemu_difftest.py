@@ -60,6 +60,8 @@ SENTINEL = "@@NEMU_REPLAY_RESULT@@"
 REF_SOURCE_DEFAULT = "nemu_v004"
 NEMU_COMMIT = "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c"
 NEMU_BUILD_SHA256 = "7418e2eacffdc2729a855e2feaf860fe417d63d6f2c579dda8e141498f26eb42"
+NEMU_STRICT_SOURCE = "nemu_p0_strict_v004"
+NEMU_STRICT_BUILD_SHA256 = "acb61a98561f4859e19ce15d38bf72a68a70f78ce9766fdfe4543b29a87b63a9"
 CAPTURE_CASE = "vec.selfcheck_corpus"  # the registered inventory this case derives from
 
 RUNNER_SHARED_CPP = ["sim/common/sim_common.cpp"]
@@ -114,24 +116,30 @@ def load_abi_manifest(path):
 
 
 def bind_reference(manifest, source_key):
-    """The record may only echo the pinned live-verified V004 build. Anything
-    else is a substituted reference and is refused here, before any run."""
+    """Bind one explicitly verified artifact; never trust a manifest's arbitrary hash."""
+    if source_key not in (REF_SOURCE_DEFAULT, NEMU_STRICT_SOURCE):
+        raise Blocked("REF_SOURCE_UNKNOWN", "unbound reference source %r" % source_key)
+    expected_sha = NEMU_STRICT_BUILD_SHA256 if source_key == NEMU_STRICT_SOURCE \
+        else NEMU_BUILD_SHA256
     if manifest["nemu_commit"] != NEMU_COMMIT:
         raise Blocked(
             "REF_COMMIT_MISMATCH",
             "manifest pins %s, adapter binds %s" % (manifest["nemu_commit"], NEMU_COMMIT),
         )
-    if manifest["reference_so_sha256"] != NEMU_BUILD_SHA256:
+    if manifest["reference_so_sha256"] != expected_sha:
         raise Blocked(
             "REF_SHA_MISMATCH",
-            "manifest pins %s, adapter binds %s "
-            "(the 8a6f.../mosaic-rosetta build is bindable: false)"
-            % (manifest["reference_so_sha256"], NEMU_BUILD_SHA256),
+            "manifest pins %s, source %s binds %s; artifact substitution is refused"
+            % (manifest["reference_so_sha256"], source_key, expected_sha),
         )
+    if source_key == NEMU_STRICT_SOURCE:
+        flags = set(manifest.get("config_flags", []))
+        if "CONFIG_AC_SOFT" not in flags or flags & {"CONFIG_AC_NONE", "CONFIG_AC_HOST"}:
+            raise Blocked("REF_ALIGNMENT_MISMATCH", "strict artifact must declare scalar cause4/6 traps")
     return {
         "source": source_key,
         "commit": NEMU_COMMIT,
-        "build_sha256": NEMU_BUILD_SHA256,
+        "build_sha256": expected_sha,
         "reg_size": int(manifest["reg_size"]),
         "guest_so_path": manifest["reference_so"],
     }
@@ -508,8 +516,14 @@ def build_job(profile_config, elf, events_raw, mode, max_events,
 
     windows = []
     for seg in segments:
+        if seg["memsz"] == 0:
+            continue
+        # ELF BSS/NOLOAD bytes belong to the reset image too. Seed the entire
+        # nonempty load span; never send a zero-byte memcpy to the native ABI.
+        data = seg["data"]
+        data += b"\0" * (seg["memsz"] - len(data))
         windows.append({"addr": seg["vaddr"], "data_b64":
-                        base64.b64encode(seg["data"]).decode("ascii")})
+                        base64.b64encode(data).decode("ascii")})
 
     readback = []
     for seg in segments:
@@ -549,10 +563,22 @@ def build_job(profile_config, elf, events_raw, mode, max_events,
     if mstatus_reset is None:
         raise Blocked("RESET_STATE_UNBOUND", "profile declares no mstatus reset")
 
+    # This pinned model also implements Smrnmi. Mosaic's current intersection
+    # does not: RNMI is absent/tied low, so ordinary traps must not inherit the
+    # model's NMIE=0 reset gate. This is an explicit reference-only reset input,
+    # independent of DUT events; no instruction, trap value or comparison changes.
+    reference_csrs = {} if "Smrnmi" in profile_config["isa_target"]["extensions"] \
+        else {"0x744": 1 << 3}
+
     job = {
         "mode": mode,
         "final_pc_after": final_pc_after,
         "state_init": {"pc": reset_vector, "mode": 3, "mstatus": mstatus_reset},
+        "reference_only_csr_init": reference_csrs,
+        "reference_reset_contract": (
+            "Smrnmi outside target ISA: no RNMI input; enable ordinary traps with mnstatus.NMIE=1"
+            if reference_csrs else "Target declares Smrnmi: no reference-only NMIE override"),
+        "software_ebreak_mtval_choices": profile_config["profile"] == "p0",
         "memory_windows": windows,
         "readback_windows": readback,
         "stop": {
@@ -840,6 +866,11 @@ def run(args):
         final_pc_after = final_pc_after_of(events)
         job = build_job(profile_config, elf, events, args.mode, args.max_events,
                         final_pc_after)
+        run_record["reference_reset"] = {
+            "cpu": job["state_init"],
+            "reference_only_csrs": job["reference_only_csr_init"],
+            "contract": job["reference_reset_contract"],
+        }
         if "fcsr_end_state" not in capture:
             raise Blocked("DUT_FCSR_UNOBSERVED", "capture has no end-state fcsr")
         job["expected_fcsr_end_state"] = int(capture["fcsr_end_state"], 16)

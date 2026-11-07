@@ -27,9 +27,9 @@ round-trip and the ADD/ADDI/SD stepping inside the guest against the real
   N1  a library with no difftest symbols (fresh ``gcc -shared`` empty .so)
       must be refused with a missing-symbol error, never treated as "no diff";
   N2  a layout spec whose size is off by 8 must be refused before any regcpy;
-  N3  calling ``difftest_regcpy`` with the 3-argument LightQS arity must raise
-      ``ArgumentError`` -- proving the adapter uses the 2-argument form the
-      pinned build exports (the card's named two-vs-three-parameter trap).
+  N3  a three-argument transfer binding with a valid buffer places direction
+      in the wrong argument slot; actual reference ADD/SD effects must expose
+      the intended write not taking effect. No null-pointer crash is counted.
 
 Exit status: 0 PASS, 1 FAIL (a check failed), 2 BLOCKED (guest, NEMU source or
 reference library missing -- recorded with the exact missing piece).
@@ -216,7 +216,14 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", default=os.path.join(REPO, "results", "v004"))
     parser.add_argument("--guest", default="mosaic-x86")
+    parser.add_argument("--nemu-home", default=GUEST_NEMU,
+                        help="isolated guest source tree at the same pinned commit")
+    parser.add_argument("--reference-so",
+                        help="default: <nemu-home>/build/riscv64-nemu-interpreter-so")
     args = parser.parse_args()
+    nemu_home = args.nemu_home.rstrip("/")
+    reference_so = args.reference_so or nemu_home + "/build/riscv64-nemu-interpreter-so"
+    probe_dir = None
     os.makedirs(args.out, exist_ok=True)
     log_path = os.path.join(args.out, "run.log")
     log_lines = []
@@ -235,22 +242,22 @@ def main():
         if not os.path.exists(GUEST_PROBE):
             raise Blocked("guest probe missing: %s" % GUEST_PROBE)
         # -- 1. frozen source ------------------------------------------------
-        commit = guest(args.guest, "git", "-C", GUEST_NEMU, "rev-parse", "HEAD").strip()
+        commit = guest(args.guest, "git", "-C", nemu_home, "rev-parse", "HEAD").strip()
         log("NEMU source commit: %s" % commit)
         if commit != EXPECTED_COMMIT:
             raise Blocked("NEMU source revision mismatch: expected %s, found %s"
                           % (EXPECTED_COMMIT, commit))
-        dirty = guest(args.guest, "git", "-C", GUEST_NEMU,
+        dirty = guest(args.guest, "git", "-C", nemu_home,
                       "status", "--porcelain").strip()
         log("working tree clean: %s" % (not dirty))
         if dirty:
             raise Blocked("NEMU working tree is not clean:\n%s" % dirty[:1000])
         # -- 2. layout derivation ---------------------------------------------
-        config_text = guest_file(args.guest, GUEST_NEMU + "/.config")
+        config_text = guest_file(args.guest, nemu_home + "/.config")
         isa_def = guest_file(args.guest,
-                             GUEST_NEMU + "/src/isa/riscv64/include/isa-def.h")
+                             nemu_home + "/src/isa/riscv64/include/isa-def.h")
         vreg = guest_file(args.guest,
-                          GUEST_NEMU + "/src/isa/riscv64/instr/rvv/vreg.h")
+                          nemu_home + "/src/isa/riscv64/instr/rvv/vreg.h")
         enabled = parse_kconfig(config_text)
         vlen = parse_vlen(vreg)
         log("VLEN=%d RVV=%s RVH=%s FPU quirks: FPU_NONE=%s" %
@@ -264,10 +271,10 @@ def main():
             detail = "field order problems: %s" % "; ".join(order_problems)
             log("FAIL " + detail)
         # -- 3. reference library identity ------------------------------------
-        sha = guest(args.guest, "sha256sum", GUEST_SO).split()[0]
+        sha = guest(args.guest, "sha256sum", reference_so).split()[0]
         log("reference .so sha256: %s" % sha)
         nm_code, nm_out = sh(["limactl", "shell", args.guest, "--",
-                              "nm", "-D", "--defined-only", GUEST_SO])
+                              "nm", "-D", "--defined-only", reference_so])
         if nm_code != 0:
             raise Blocked("guest has no nm for symbol audit: %s" % nm_out.strip()[:500])
         exported = set(re.findall(r" T (\S+)", nm_out))
@@ -281,9 +288,9 @@ def main():
         try:
             reg_size_live = guest(args.guest, "python3", "-c",
                                   "import ctypes;"
-                                  "so=ctypes.CDLL('%s');"
+                                  "so=ctypes.CDLL(%r);"
                                   "print(ctypes.c_uint.in_dll(so,'DIFFTEST_REG_SIZE').value)"
-                                  % GUEST_SO).strip()
+                                  % reference_so).strip()
             log("live DIFFTEST_REG_SIZE=%s" % reg_size_live)
             if int(reg_size_live) != reg_size:
                 verdict = "FAIL"
@@ -301,14 +308,12 @@ def main():
             "task": "V-004",
             "nemu_commit": commit,
             "nemu_working_tree_clean": True,
-            "reference_so": GUEST_SO,
+            "reference_so": reference_so,
             "reference_so_sha256": sha,
+            "source_dir": nemu_home,
+            "config_sha256": hashlib.sha256(config_text.encode()).hexdigest(),
             "vlen": vlen,
-            "config_flags": sorted(s for s in enabled
-                                   if s.startswith("CONFIG_RV")
-                                   or s.startswith("CONFIG_DIFFTEST")
-                                   or s.startswith("CONFIG_FPU")
-                                   or s == "CONFIG_ISA64"),
+            "config_flags": sorted(enabled),
             "prototypes": {
                 "difftest_regcpy": "void (*)(void *dut, bool direction)",
                 "difftest_memcpy": ("void (*)(uint64_t nemu_addr, void *dut_buf, "
@@ -329,22 +334,23 @@ def main():
         with open(spec_path, "w") as handle:
             json.dump({"name": "riscv64-f39e307-xs-ref", "reg_size": reg_size,
                        "offsets": offsets}, handle, sort_keys=True)
+        probe_dir = guest(args.guest, "mktemp", "-d", "/tmp/mosaic-nemu-abi.XXXXXX").strip()
         code, _ = sh(["limactl", "copy", GUEST_PROBE,
-                      "%s:/tmp/nemu_guest_probe.py" % args.guest])
+                      "%s:%s/nemu_guest_probe.py" % (args.guest, probe_dir)])
         if code != 0:
             raise Blocked("cannot copy guest probe into %s" % args.guest)
         code, _ = sh(["limactl", "copy", spec_path,
-                      "%s:/tmp/layout_spec.json" % args.guest])
+                      "%s:%s/layout_spec.json" % (args.guest, probe_dir)])
         if code != 0:
             raise Blocked("cannot copy layout spec into %s" % args.guest)
         code, probe_out = sh(["limactl", "shell", args.guest, "--", "python3",
-                              "/tmp/nemu_guest_probe.py", GUEST_SO,
-                              "/tmp/layout_spec.json", "/tmp/guest_out.json"])
+                              probe_dir + "/nemu_guest_probe.py", reference_so,
+                              probe_dir + "/layout_spec.json", probe_dir + "/guest_out.json"])
         log("--- guest probe ---")
         for line in probe_out.splitlines()[:40]:
             log(line)
         code2, _ = sh(["limactl", "copy",
-                       "%s:/tmp/guest_out.json" % args.guest,
+                       "%s:%s/guest_out.json" % (args.guest, probe_dir),
                        os.path.join(args.out, "guest_out.json")])
         if code != 0 or code2 != 0:
             verdict = "FAIL"
@@ -363,9 +369,9 @@ def main():
                 log("guest probe PASS: %s" % guest_result.get("checks"))
         # N1: a symbol-less library must be refused, not silently accepted.
         n1_py = ("import ctypes,subprocess;"
-                 "subprocess.run(['gcc','-shared','-o','/tmp/empty.so',"
+                 "subprocess.run(['gcc','-shared','-o'," + repr(probe_dir + "/empty.so") + ","
                  "'-x','c','/dev/null'],check=True);"
-                 "so=ctypes.CDLL('/tmp/empty.so');"
+                 "so=ctypes.CDLL(" + repr(probe_dir + "/empty.so") + ");"
                  "missing=[n for n in " + repr(REQUIRED_SYMBOLS) + " if not hasattr(so,n)];"
                  "print('missing=%d' % len(missing));"
                  "assert len(missing)==" + str(len(REQUIRED_SYMBOLS)) + ", 'fail-closed broken'")
@@ -377,10 +383,10 @@ def main():
         with open(os.path.join(args.out, "layout_spec_n2.json"), "w") as handle:
             json.dump(n2_spec, handle, sort_keys=True)
         sh(["limactl", "copy", os.path.join(args.out, "layout_spec_n2.json"),
-            "%s:/tmp/layout_spec_n2.json" % args.guest])
+            "%s:%s/layout_spec_n2.json" % (args.guest, probe_dir)])
         n2_code, n2_out = sh(["limactl", "shell", args.guest, "--", "python3",
-                              "/tmp/nemu_guest_probe.py", GUEST_SO,
-                              "/tmp/layout_spec_n2.json", "/tmp/guest_out_n2.json"])
+                              probe_dir + "/nemu_guest_probe.py", reference_so,
+                              probe_dir + "/layout_spec_n2.json", probe_dir + "/guest_out_n2.json"])
         if n2_code == 0:
             verdict = "FAIL"
             detail = "wrong-layout library was NOT refused (exit 0)"
@@ -388,24 +394,27 @@ def main():
         else:
             log("N2 wrong-layout library refused (exit %d): %s"
                 % (n2_code, n2_out.strip().splitlines()[-1][:160]))
-        # N3: the 3-argument LightQS regcpy form must not bind. The frozen
-        # .config has CONFIG_LIGHTQS unset, so the exported symbol is the
-        # 2-argument form; calling it with 3 arguments corrupts the stack.
-        # That crash is the point, so it runs in a disposable subprocess
-        # whose non-zero exit is the expected (pass) outcome -- exit 0 would
-        # mean the arity trap silently accepted, the card's named failure.
-        n3_code, n3_out = sh(["limactl", "shell", args.guest, "--",
-                              "python3", "/tmp/n3_arity.py"])
-        if n3_code == 0:
+        # N3 uses a valid allocated state buffer. A three-argument caller's
+        # transfer direction lands in slot3 while this pinned ABI consumes
+        # slot2. Actual ADD/SD behavior, not a crash or stale /tmp script,
+        # proves that binding wrong before any DUT case executes.
+        n3_code, n3_out = sh(["limactl", "shell", args.guest, "--", "python3",
+                              probe_dir + "/nemu_guest_probe.py", reference_so,
+                              probe_dir + "/layout_spec.json",
+                              probe_dir + "/guest_out_n3.json", "--wrong-regcpy-arity"])
+        if n3_code != 1 or "REGCPY_DIRECTION_MISMATCH" not in n3_out:
             verdict = "FAIL"
-            detail = "3-argument regcpy call was accepted (exit 0)"
+            detail = "three-argument binding did not produce the intended native direction mismatch"
             log("FAIL N3 " + detail)
         else:
-            log("N3 three-parameter regcpy call refused (exit %d)" % n3_code)
+            log("N3 three-parameter regcpy binding rejected: REGCPY_DIRECTION_MISMATCH")
     except Blocked as exc:
         verdict = "BLOCKED"
         detail = str(exc)
         log("BLOCKED " + detail)
+    finally:
+        if probe_dir is not None:
+            sh(["limactl", "shell", args.guest, "--", "rm", "-rf", probe_dir])
     log("RESULT %s V-004 %s" % (verdict, detail))
     save_log()
     print("see %s" % log_path)

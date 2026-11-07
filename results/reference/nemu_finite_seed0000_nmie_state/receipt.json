@@ -1,0 +1,42 @@
+{
+  "elf_sha256": "b7adb852d633e61cf71ca923c63ddaaf9b467a2422a43cdbbf5e3602872eac67",
+  "binding": {
+    "source": "nemu_v004",
+    "commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+    "build_sha256": "7418e2eacffdc2729a855e2feaf860fe417d63d6f2c579dda8e141498f26eb42",
+    "reg_size": 1400,
+    "guest_so_path": "mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so"
+  },
+  "native_state": {
+    "after": {
+      "csrs": {
+        "mcause": "0x2",
+        "mepc": "0x800021cc",
+        "mnstatus": "0x8",
+        "mstatus": "0x40000001800",
+        "mtval": "0xb",
+        "mtvec": "0x80000200"
+      },
+      "mode": 3,
+      "pc": "0x80000200",
+      "word": "0x340292f3"
+    },
+    "before": {
+      "csrs": {
+        "mcause": "0x0",
+        "mepc": "0x0",
+        "mnstatus": "0x8",
+        "mstatus": "0x1800",
+        "mtval": "0x0",
+        "mtvec": "0x80000200"
+      },
+      "mode": 3,
+      "pc": "0x800021cc",
+      "word": "0xb"
+    },
+    "scope": "pinned native reference only; no model or corpus changes",
+    "verdict": "OBSERVED",
+    "_guest_rc": 0,
+    "_guest_stderr_tail": ""
+  }
+}

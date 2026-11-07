@@ -1712,8 +1712,13 @@ def run_negative_controls() -> int:
         return "Zvkng: "
 
     def advertisement_defect(sandbox: Sandbox) -> None:
+        def mutate_status(document: Dict[str, Any]) -> None:
+            document["delivered_tasks"] = [
+                task for task in document["delivered_tasks"] if task != "I-093"]
+        sandbox.edit_json(STATUS, mutate_status)
         def mutate(document: Dict[str, Any]) -> None:
-            document["advertised_capabilities"].append("Zba")
+            if "Zba" not in document["advertised_capabilities"]:
+                document["advertised_capabilities"].append("Zba")
         sandbox.edit_json("build/p3/manifest.json", mutate)
         return "advertised_without_clause_implementation: Zba"
 

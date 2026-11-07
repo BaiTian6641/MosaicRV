@@ -179,7 +179,7 @@ module mosaic_mem_fabric_top #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_cls;
-  assign unused_cls = ^{egr_cls[0], egr_cls[1], egr_cls[3]};
+  assign unused_cls = ^{egr_cls[0], egr_cls[1], egr_cls[3], egr_tag[0], egr_tag[1], egr_tag[3]};
   /* verilator lint_on UNUSEDSIGNAL */
 
   // The dc origin split: the two lanes are exclusive because the dc path

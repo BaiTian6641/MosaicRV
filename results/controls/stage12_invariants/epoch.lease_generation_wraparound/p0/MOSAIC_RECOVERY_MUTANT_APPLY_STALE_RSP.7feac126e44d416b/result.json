@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "epoch.lease_generation_wraparound",
+  "verdict": "FAIL",
+  "detail": "owner_wraps=260 lease_wraps=260 rec_wraps=512 checks=1766 failures=1 cycles=4677",
+  "seed": 1,
+  "max_cycles": 500000,
+  "checks": 1766,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T02:16:38Z",
+  "first_mismatch": "",
+  "failed_checks": ["rec_wrap: initial cancelled credit returned once"]
+}

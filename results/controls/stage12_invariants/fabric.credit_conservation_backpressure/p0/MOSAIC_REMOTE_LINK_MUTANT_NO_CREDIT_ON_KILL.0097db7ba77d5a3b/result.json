@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.credit_conservation_backpressure",
+  "verdict": "FAIL",
+  "detail": "checks=80 failures=7 cycles=109",
+  "seed": 1,
+  "max_cycles": 500000,
+  "checks": 80,
+  "failures": 7,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T02:17:34Z",
+  "first_mismatch": "",
+  "failed_checks": ["rlink_kill: selective kill frees credit immediately", "rlink_conservation: issued == delivered + killed + outstanding", "rlink_conservation: issued == delivered + killed + outstanding", "rlink_conservation: issued == delivered + killed + outstanding", "rlink_conservation: issued == delivered + killed + outstanding", "rlink_conservation: issued == delivered + killed + outstanding", "rlink_conservation: issued == delivered + killed + outstanding"]
+}

@@ -1,0 +1,25 @@
+{
+  "file": "results/replays/p0_reduced_program_checked/p0.prototype_gate.minimize/original_reference/reference.bin",
+  "sha256": "e779a5c49e5feeda539362d7bf6951de47d1f3974de5d7d3fabf8c61b44baf95",
+  "elf_sha256": "8dec71108a8b27cddd86318cbd3b517da9ce1fae1af8e3e2b26355f880f95988",
+  "events": 71068,
+  "stop_pc": 2147483900,
+  "signature": [
+    1,
+    163971058432973789,
+    0,
+    236
+  ],
+  "ram_base": 2147483648,
+  "ram_bytes": 2097152,
+  "reference": {
+    "source": "nemu_v004",
+    "commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+    "build_sha256": "7418e2eacffdc2729a855e2feaf860fe417d63d6f2c579dda8e141498f26eb42",
+    "reg_size": 1400,
+    "guest_so_path": "mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so"
+  },
+  "dut_events_consumed": false,
+  "guest_driver_sha256": "e823edb4f5e65a0e0226a45553e71c3957306ac4fa28f0a76e36318c4b26d6e0",
+  "abi_manifest_sha256": "1c790bb2f0037a242be388533836c8bf3c39158bf8377d3f3b8a45f145a85383"
+}

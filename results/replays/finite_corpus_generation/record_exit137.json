@@ -1,0 +1,10 @@
+{
+  "command": "python3 tools/host_oracle.py --record --p0-finite",
+  "observed_exit": 137,
+  "wall_seconds": 2702.18,
+  "stdout": "",
+  "verdict": "FAIL: process killed; no full finite manifests accepted",
+  "denominator_unchanged": {"directed": 256, "random_seeds": 1000, "targets_per_seed": 2048, "metamorphic_inputs": 64},
+  "diagnosis_status": "Investigating bounded generator control flow and resource retention; no unchanged rerun and no seed replacement",
+  "partial_emission_preserved": true
+}

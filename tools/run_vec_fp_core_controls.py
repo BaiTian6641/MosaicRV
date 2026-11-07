@@ -68,6 +68,12 @@ MUTANTS = [
         "FP macro launches and commits from FP-state-Off",
         "exactly one trap is taken",
     ),
+    (
+        "MOSAIC_CORE_MUTANT_VEC_SLIDE_GPR",
+        "rtl/core/mosaic_core.sv",
+        "FP slide reads the integer namespace, discarding real f0",
+        "fp-slide-core sew32 cell0 element0",
+    ),
 ]
 
 

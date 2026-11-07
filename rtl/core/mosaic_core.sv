@@ -188,6 +188,7 @@ module mosaic_core #(
     // parameter, and it is one toggle because the comparison must be on equal
     // resources: the same core, the same program, the same seed, one bit.
     input  logic                        fab_dyn_i,
+    input  logic [1:0]                  fab_sched_mode_i,
 
     // ------------------------------------------------- the L1 cache path (I-042)
     // A *runtime* enable for the integrated L1 instruction and data caches,
@@ -732,6 +733,7 @@ module mosaic_core #(
     output logic [31:0]                 o_fab_bp_hit_ctr,
     output logic [31:0]                 o_fab_bp_unauth_ctr,
     output logic [31:0]                 o_fab_bp_flush_ctr,
+    output logic [31:0]                 o_fab_reconfig_ctr,
 
     // ------------------------------------------------------------------ PMU
     // I-076. The event-consistency counters CASE=pmu.trace_accounting
@@ -1138,7 +1140,7 @@ module mosaic_core #(
 `ifdef MOSAIC_FAB_STEP_NO_BYPASS
   assign fab_dyn_bp = 1'b0;
 `else
-  assign fab_dyn_bp = fab_dyn_use;
+  assign fab_dyn_bp = fab_dyn_use && (fab_sched_mode_i != 2'd2);
 `endif
   // I-029: the allocation-time affinity, one entry per allocation lane; the
   // I-032 bank preference is driven from it while the fabric is on. Dispatch
@@ -3856,6 +3858,14 @@ module mosaic_core #(
               6'b001000: begin vec_family_c = VECFP_SGNJ; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vfsgnj
               6'b001001: begin vec_family_c = VECFP_SGNJ; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vfsgnjn
               6'b001010: begin vec_family_c = VECFP_SGNJ; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vfsgnjx
+              6'b001110: if (vec_f3_c == 3'b101) begin
+                vec_family_c = VECFP_MISC; vec_op_c = 4'd7;
+                vec_class_c = 5'd9; vec_legal_c = 1'b1;  // vfslide1up.vf
+              end
+              6'b001111: if (vec_f3_c == 3'b101) begin
+                vec_family_c = VECFP_MISC; vec_op_c = 4'd8;
+                vec_class_c = 5'd9; vec_legal_c = 1'b1;  // vfslide1down.vf
+              end
               6'b010010: begin
                 // The narrowing/widening conversion group: funct6 0x12 with the
                 // rs1 field naming the operation (rv_v's `vfcvt`/`vfwcvt`/
@@ -4634,7 +4644,7 @@ module mosaic_core #(
 
   always_comb begin
     dbuf_ctl_new = dec_ctl_comb;
-    if (grp_lane_pmp[gi]) begin
+    if (grp_lane_pmp[gi] || grp_lane_fault[gi]) begin
       // The front end was not allowed to read this address, so there is no
       // instruction to decode and no encoding to refuse: the macro is a system
       // instruction whose whole effect is an instruction access fault at its own
@@ -4649,7 +4659,7 @@ module mosaic_core #(
       // PTE-read fault, 12 for an address-translation fault. The system unit
       // raises exactly this cause when the macro reaches the ROB head.
       dbuf_ctl_new.fetch_fault_cause = grp_lane_xcause[gi];
-    end else if (grp_lane_illegal[gi] || grp_lane_fault[gi]) begin
+    end else if (grp_lane_illegal[gi]) begin
       dbuf_ctl_new.valid   = 1'b0;
       dbuf_ctl_new.illegal = 1'b1;
     end else if (fetch_out_bits == WFI_WORD) begin
@@ -4881,6 +4891,11 @@ module mosaic_core #(
         // splat). The reductions (a .vs shape, funct3 001) are form 0, so
         // their vs1 stays a vector register.
         dbuf_ctl_new.fp_src1_fp        = (vec_kind_c == 3'd4) && (vec_form_c == 2'd1);
+`ifdef MOSAIC_CORE_MUTANT_VEC_SLIDE_GPR
+        if ((vec_kind_c == 3'd4) && (vec_family_c == VECFP_MISC) &&
+            ((vec_op_c == 4'd7) || (vec_op_c == 4'd8)))
+          dbuf_ctl_new.fp_src1_fp = 1'b0;
+`endif
         // vfmv.f.s: the scalar destination is the f register named by the vd
         // field. The unit reads vs2[0] through the shared VRF, NaN-boxes it and
         // publishes it on exec_acc_o; the writeback event below carries it to
@@ -7266,6 +7281,7 @@ module mosaic_core #(
       .clk              (clk),
       .rst              (rst),
       .fab_dyn          (fab_dyn_steer),
+      .fab_sched_mode   (fab_sched_mode_i),
       .dec_valid        (dbuf_valid),
       .dec_ctl          (dbuf_ctl),
       .dec_pc           (dbuf_pc),
@@ -7437,7 +7453,8 @@ module mosaic_core #(
       .o_fab_classes    (o_fab_classes),
       .o_fab_age_w      (o_fab_age_w),
       .o_fab_occ_w      (o_fab_occ_w),
-      .o_fab_unit_w     (o_fab_unit_w)
+      .o_fab_unit_w     (o_fab_unit_w),
+      .o_fab_reconfig_ctr(o_fab_reconfig_ctr)
   );
 
 
@@ -8949,7 +8966,12 @@ module mosaic_core #(
     if (retire_csr_write) begin
       pay_csr_we_vec[0] = 1'b1;
       pay_csr_addr_vec[0] = sys_csr_addr_q;
+`ifdef MOSAIC_CORE_MUTANT_CSR_EVENT_GENERIC_VIEW
       pay_csr_value_vec[0] = csr_rdata;
+`else
+      // The selected architectural view includes the vector CSR bank.
+      pay_csr_value_vec[0] = csr_rdata_final;
+`endif
     end
 `endif
   end
@@ -10299,7 +10321,8 @@ module mosaic_core #(
   assign dmem_cpu_owner = dc_mem_req_cpu && !ptw_mem_req_valid &&
                          !iptw_mem_req_valid && !vec_mem_req_valid;
   assign o_mem_dmem_dev = dmem_cpu_owner && ep_pipe_txn_dev[dc_mem_req_id];
-  assign o_mem_dmem_id = dmem_cpu_owner ? ep_pipe_txn_id[dc_mem_req_id] : '0;
+  assign o_mem_dmem_id = dmem_cpu_owner ? ep_pipe_txn_id[dc_mem_req_id]
+                                        : {CORE_HART_ID, {CORE_UOP_ID_W{1'b0}}};
   assign o_mem_dmem_kind = dmem_cpu_owner ? ep_pipe_txn_kind[dc_mem_req_id] : 2'd0;
   assign o_mem_res_valid           = ep_res_valid;
   assign o_mem_res_granule         = ep_res_granule;
@@ -10604,7 +10627,9 @@ module mosaic_core #(
       4 + 2*CORE_XLEN + CORE_MEM_ID_W;
   logic [CORE_XLEN/8-1:0]   lq_unused_fwd_mask;
   logic [CORE_LQ_N-1:0]     lq_unused_occ;
-  logic [31:0]              lq_unused_rsp_ctr;
+  logic                     lq_unused_violation_valid;
+  mosaic_uop_pkg::uop_id_t  lq_unused_violation_id;
+  logic [31:0]              lq_unused_rsp_ctr, lq_unused_replay_ctr;
   logic [CORE_XLEN-1:0]     lq_unused_last_fault_cause, lq_unused_last_fault_tval;
   logic [CORE_LQ_N*LQ_UNUSED_ENTRY_W-1:0] lq_unused_entry_pay;
   mosaic_load_queue u_lq (
@@ -10625,6 +10650,7 @@ module mosaic_core #(
       .atomic_id_i          (amo_atomic_id),
       .atomic_valid_i       (amo_atomic_valid),
       .flush_valid_i        (lq_flush),
+      .spec_en_i            (1'b0),
       .sq_entry_pay_i       (sq_entry_pay),
       .sq_count_i           (sq_count),
       .sq_inflight_i        (sq_inflight),
@@ -10651,6 +10677,8 @@ module mosaic_core #(
       .result_tval_o        (lq_result_tval),
       .result_fault_o       (lq_result_fault),
       .result_fwd_mask_o    (lq_unused_fwd_mask),
+      .violation_valid_o    (lq_unused_violation_valid),
+      .violation_id_o       (lq_unused_violation_id),
       .o_count              (lq_count),
       .o_occ                (lq_unused_occ),
       .o_alloc_ctr          (lq_alloc_ctr),
@@ -10662,6 +10690,7 @@ module mosaic_core #(
       .o_mem_byte_ctr       (lq_mem_byte_ctr),
       .o_fault_ctr          (lq_fault_ctr),
       .o_query_mismatch_ctr (lq_mismatch_ctr),
+      .o_replay_ctr         (lq_unused_replay_ctr),
       .o_last_fault_cause   (lq_unused_last_fault_cause),
       .o_last_fault_tval    (lq_unused_last_fault_tval),
       .o_entry_pay          (lq_unused_entry_pay)

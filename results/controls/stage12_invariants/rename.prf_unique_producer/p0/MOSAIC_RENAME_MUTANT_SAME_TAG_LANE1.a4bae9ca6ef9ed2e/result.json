@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "rename.prf_unique_producer",
+  "verdict": "FAIL",
+  "detail": "stream_ops=256 checks=1643 failures=2 cycles=1412",
+  "seed": 1,
+  "max_cycles": 500000,
+  "checks": 1643,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T02:15:28Z",
+  "first_mismatch": "",
+  "failed_checks": ["ren2_pair: lane 0 and lane 1 receive distinct physical tags", "waw_survival: older tag t0 holds kVal0 intact after younger WAW wrote t1"]
+}

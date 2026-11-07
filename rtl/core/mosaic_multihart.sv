@@ -320,6 +320,7 @@ module mosaic_multihart #(
       .clk                  (clk),
       .rst                  (h0_rst),
       .fab_dyn_i            (1'b0),
+      .fab_sched_mode_i     (2'b00),
       .cache_en_i           (1'b0),
       .loc_llb_en_i         (1'b0),
       .loc_pf_en_i          (1'b0),
@@ -647,6 +648,7 @@ module mosaic_multihart #(
       .o_fab_bp_hit_ctr     (),
       .o_fab_bp_unauth_ctr  (),
       .o_fab_bp_flush_ctr   (),
+      .o_fab_reconfig_ctr   (),
       // I-076 PMU counters are per-core implementation observability: this
       // wrapper does not surface them, and the single-core testbench taps them
       // (CASE=pmu.trace_accounting). Left explicitly unconnected so the pins are
@@ -671,6 +673,7 @@ module mosaic_multihart #(
       .clk                  (clk),
       .rst                  (h1_rst),
       .fab_dyn_i            (1'b0),
+      .fab_sched_mode_i     (2'b00),
       .cache_en_i           (1'b0),
       .loc_llb_en_i         (1'b0),
       .loc_pf_en_i          (1'b0),
@@ -998,6 +1001,7 @@ module mosaic_multihart #(
       .o_fab_bp_hit_ctr     (),
       .o_fab_bp_unauth_ctr  (),
       .o_fab_bp_flush_ctr   (),
+      .o_fab_reconfig_ctr   (),
       // I-076 PMU counters are per-core implementation observability: this
       // wrapper does not surface them, and the single-core testbench taps them
       // (CASE=pmu.trace_accounting). Left explicitly unconnected so the pins are

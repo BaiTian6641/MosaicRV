@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "muldiv.long_latency_and_reuse",
+  "verdict": "FAIL",
+  "detail": "directed=32 random=64 checks=765 failures=2 cycles=6038",
+  "seed": 1,
+  "max_cycles": 500000,
+  "checks": 765,
+  "failures": 2,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T02:15:16Z",
+  "first_mismatch": "",
+  "failed_checks": ["tag_reuse: late stale MD completion did NOT write PRF", "tag_reuse: PRF[T] value and generation intact after stale MD completion"]
+}

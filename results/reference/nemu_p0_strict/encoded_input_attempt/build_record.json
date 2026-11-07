@@ -1,0 +1,151 @@
+{
+  "abi_verdict": "not_run_by_builder",
+  "builder": "tools/build_nemu_reference.py",
+  "expected_commit": "f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+  "failure": "guest step 'build_kconfig_conf' failed (exit 2); log retained",
+  "guest": "mosaic-x86",
+  "paths": {
+    "baseline_artifact_guest": "mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so",
+    "baseline_nemu_home_guest": "mosaic-ref/NEMU-f39e",
+    "isolated_src_dir_guest": "mosaic-ref-build/nemu_p0_strict_v004-worktree-v2",
+    "logs_dir": "logs",
+    "new_artifact_guest": "mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/build/riscv64-nemu-interpreter-so",
+    "out_dir": "results/reference/nemu_p0_strict/encoded_input_attempt"
+  },
+  "ref_source": "nemu_p0_strict_v004",
+  "steps": [
+    {
+      "command": "test ! -e 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2' && echo absent",
+      "exit": 0,
+      "log": "logs/01_preflight_src_dir.log",
+      "step": "01_preflight_src_dir"
+    },
+    {
+      "command": "git -C 'mosaic-ref/NEMU-f39e' rev-parse HEAD",
+      "exit": 0,
+      "log": "logs/02_baseline_head.log",
+      "step": "02_baseline_head"
+    },
+    {
+      "command": "git -C 'mosaic-ref/NEMU-f39e' status --porcelain | wc -l",
+      "exit": 0,
+      "log": "logs/03_baseline_status.log",
+      "step": "03_baseline_status"
+    },
+    {
+      "command": "sha256sum 'mosaic-ref/NEMU-f39e/build/riscv64-nemu-interpreter-so'",
+      "exit": 0,
+      "log": "logs/04_hash_baseline_before.log",
+      "step": "04_hash_baseline_before"
+    },
+    {
+      "command": "git -C 'mosaic-ref/NEMU-f39e' worktree add --quiet --detach \"$PWD\"/'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2' f39e3077d7bac3cd9a3a853a9300a5f8f0293a2c",
+      "exit": 0,
+      "log": "logs/05_create_worktree.log",
+      "step": "05_create_worktree"
+    },
+    {
+      "command": "git -C 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2' rev-parse HEAD",
+      "exit": 0,
+      "log": "logs/06_verify_iso_head.log",
+      "step": "06_verify_iso_head"
+    },
+    {
+      "command": "test -f 'mosaic-ref/NEMU-f39e/resource/softfloat/repo/COPYING.txt' && echo present",
+      "exit": 0,
+      "log": "logs/07_dep_probe.log",
+      "step": "07_dep_probe"
+    },
+    {
+      "command": "test -f 'mosaic-ref/NEMU-f39e/resource/gcpt_restore/src/restore_rom_addr.h' && echo present",
+      "exit": 0,
+      "log": "logs/08_dep_probe.log",
+      "step": "08_dep_probe"
+    },
+    {
+      "command": "test -f 'mosaic-ref/NEMU-f39e/resource/nanopb/LICENSE.txt' && echo present",
+      "exit": 0,
+      "log": "logs/09_dep_probe.log",
+      "step": "09_dep_probe"
+    },
+    {
+      "command": "test -f 'mosaic-ref/NEMU-f39e/resource/LibCheckpoint/configure' && echo present",
+      "exit": 0,
+      "log": "logs/10_dep_probe.log",
+      "step": "10_dep_probe"
+    },
+    {
+      "command": "mkdir -p 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource/softfloat' 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource' 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource' 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource'",
+      "exit": 0,
+      "log": "logs/11_dep_mkdirs.log",
+      "step": "11_dep_mkdirs"
+    },
+    {
+      "command": "cp -a 'mosaic-ref/NEMU-f39e/resource/softfloat/repo' 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource/softfloat'",
+      "exit": 0,
+      "log": "logs/12_dep_copy.log",
+      "step": "12_dep_copy"
+    },
+    {
+      "command": "cp -a 'mosaic-ref/NEMU-f39e/resource/gcpt_restore' 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource'",
+      "exit": 0,
+      "log": "logs/13_dep_copy.log",
+      "step": "13_dep_copy"
+    },
+    {
+      "command": "cp -a 'mosaic-ref/NEMU-f39e/resource/nanopb' 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource'",
+      "exit": 0,
+      "log": "logs/14_dep_copy.log",
+      "step": "14_dep_copy"
+    },
+    {
+      "command": "cp -a 'mosaic-ref/NEMU-f39e/resource/LibCheckpoint' 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource'",
+      "exit": 0,
+      "log": "logs/15_dep_copy.log",
+      "step": "15_dep_copy"
+    },
+    {
+      "command": "test -f 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource/softfloat/repo/COPYING.txt' && echo bound",
+      "exit": 0,
+      "log": "logs/16_dep_bind_check.log",
+      "step": "16_dep_bind_check"
+    },
+    {
+      "command": "test -f 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource/gcpt_restore/src/restore_rom_addr.h' && echo bound",
+      "exit": 0,
+      "log": "logs/17_dep_bind_check.log",
+      "step": "17_dep_bind_check"
+    },
+    {
+      "command": "test -f 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource/nanopb/LICENSE.txt' && echo bound",
+      "exit": 0,
+      "log": "logs/18_dep_bind_check.log",
+      "step": "18_dep_bind_check"
+    },
+    {
+      "command": "test -f 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2/resource/LibCheckpoint/configure' && echo bound",
+      "exit": 0,
+      "log": "logs/19_dep_bind_check.log",
+      "step": "19_dep_bind_check"
+    },
+    {
+      "command": "cat 'mosaic-ref/NEMU-f39e'/.config",
+      "exit": 0,
+      "log": "logs/20_read_baseline_config.log",
+      "step": "20_read_baseline_config"
+    },
+    {
+      "command": "cat > 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2'/.config",
+      "exit": 0,
+      "log": "logs/21_write_iso_config.log",
+      "step": "21_write_iso_config"
+    },
+    {
+      "command": "make -s -j6 -C 'mosaic-ref-build/nemu_p0_strict_v004-worktree-v2'/tools/kconfig NAME=conf NEMU_HOME='mosaic-ref-build/nemu_p0_strict_v004-worktree-v2'",
+      "exit": 2,
+      "log": "logs/22_build_kconfig_conf.log",
+      "step": "22_build_kconfig_conf"
+    }
+  ],
+  "verdict": "FAIL"
+}

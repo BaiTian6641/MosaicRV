@@ -1,0 +1,208 @@
+{
+  "positives": [
+    "results/reference/sail_vector_fp_slide_mstatus_after/run.json",
+    "results/replays/sail_mstatus_write/positive_after/run.json"
+  ],
+  "controls": [
+    {
+      "control": "memory_byte",
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "tools/run_sail_difftest.py",
+        "--profile",
+        "p3",
+        "--elf",
+        "build/vector_fp_slide_reference.elf",
+        "--case-id",
+        "nemu.vector_fp_slide",
+        "--out-dir",
+        "/Users/flare/MosaicRV/results/controls/sail_reference/current_mstatus_mask/memory_byte",
+        "--calibrate",
+        "memory_byte"
+      ],
+      "observed_exit": 1,
+      "record": "results/controls/sail_reference/current_mstatus_mask/memory_byte/run.json",
+      "caught": true,
+      "first_failure": {
+        "detail": "{\"addr\": 2147483648, \"dut_byte\": 72, \"ref_byte\": 183}",
+        "reason": "MEMORY_MISMATCH"
+      }
+    },
+    {
+      "control": "rd_value",
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "tools/run_sail_difftest.py",
+        "--profile",
+        "p3",
+        "--elf",
+        "build/vector_fp_slide_reference.elf",
+        "--case-id",
+        "nemu.vector_fp_slide",
+        "--out-dir",
+        "/Users/flare/MosaicRV/results/controls/sail_reference/current_mstatus_mask/rd_value",
+        "--calibrate",
+        "rd_value"
+      ],
+      "observed_exit": 1,
+      "record": "results/controls/sail_reference/current_mstatus_mask/rd_value/run.json",
+      "caught": true,
+      "first_failure": {
+        "detail": "x5 dut 0x0000000000002001 ref 0x0000000000002000",
+        "event_index": 0,
+        "reason": "GPR_DEST_MISMATCH"
+      }
+    },
+    {
+      "control": "pc",
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "tools/run_sail_difftest.py",
+        "--profile",
+        "p3",
+        "--elf",
+        "build/vector_fp_slide_reference.elf",
+        "--case-id",
+        "nemu.vector_fp_slide",
+        "--out-dir",
+        "/Users/flare/MosaicRV/results/controls/sail_reference/current_mstatus_mask/pc",
+        "--calibrate",
+        "pc"
+      ],
+      "observed_exit": 1,
+      "record": "results/controls/sail_reference/current_mstatus_mask/pc/run.json",
+      "caught": true,
+      "first_failure": {
+        "detail": "event 0 pc 0x0000000080000010, trace pc 0x0000000080000000",
+        "event_index": 0,
+        "reason": "PC_MISMATCH"
+      }
+    },
+    {
+      "control": "insn_bits",
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "tools/run_sail_difftest.py",
+        "--profile",
+        "p3",
+        "--elf",
+        "build/vector_fp_slide_reference.elf",
+        "--case-id",
+        "nemu.vector_fp_slide",
+        "--out-dir",
+        "/Users/flare/MosaicRV/results/controls/sail_reference/current_mstatus_mask/insn_bits",
+        "--calibrate",
+        "insn_bits"
+      ],
+      "observed_exit": 1,
+      "record": "results/controls/sail_reference/current_mstatus_mask/insn_bits/run.json",
+      "caught": true,
+      "first_failure": {
+        "detail": "pc 0x0000000080000000 dut insn 0x00002ab7, trace insn 0x000022b7",
+        "event_index": 0,
+        "reason": "INSN_MISMATCH"
+      }
+    },
+    {
+      "control": "pc_after",
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "tools/run_sail_difftest.py",
+        "--profile",
+        "p3",
+        "--elf",
+        "build/vector_fp_slide_reference.elf",
+        "--case-id",
+        "nemu.vector_fp_slide",
+        "--out-dir",
+        "/Users/flare/MosaicRV/results/controls/sail_reference/current_mstatus_mask/pc_after",
+        "--calibrate",
+        "pc_after"
+      ],
+      "observed_exit": 1,
+      "record": "results/controls/sail_reference/current_mstatus_mask/pc_after/run.json",
+      "caught": true,
+      "first_failure": {
+        "detail": "pc 0x0000000080000000 dut next 0x0000000080000000, ref next 0x0000000080000004",
+        "event_index": 0,
+        "reason": "PC_TRANSITION_MISMATCH"
+      }
+    },
+    {
+      "control": "csr_value",
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "tools/run_sail_difftest.py",
+        "--profile",
+        "p3",
+        "--elf",
+        "build/vector_fp_slide_reference.elf",
+        "--case-id",
+        "nemu.vector_fp_slide",
+        "--out-dir",
+        "/Users/flare/MosaicRV/results/controls/sail_reference/current_mstatus_mask/csr_value",
+        "--calibrate",
+        "csr_value"
+      ],
+      "observed_exit": 1,
+      "record": "results/controls/sail_reference/current_mstatus_mask/csr_value/run.json",
+      "caught": true,
+      "first_failure": {
+        "detail": "bit 3 (mie) differs outside the declared WARL/reset policy (dut post 0x0000000000003a08, ref post 0x0000000a00002200)",
+        "event_index": 2,
+        "reason": "CSR_MSTATUS_FIELD_MISMATCH"
+      }
+    },
+    {
+      "control": "store_data",
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "tools/run_sail_difftest.py",
+        "--profile",
+        "p3",
+        "--elf",
+        "build/vector_fp_slide_reference.elf",
+        "--case-id",
+        "nemu.vector_fp_slide",
+        "--out-dir",
+        "/Users/flare/MosaicRV/results/controls/sail_reference/current_mstatus_mask/store_data",
+        "--calibrate",
+        "store_data"
+      ],
+      "observed_exit": 1,
+      "record": "results/controls/sail_reference/current_mstatus_mask/store_data/run.json",
+      "caught": true,
+      "first_failure": {
+        "detail": "accepted byte effects differ: {\"addr\": 2147492416, \"dut_byte\": 255, \"ref_byte\": 0}",
+        "event_index": 69,
+        "reason": "STORE_EFFECT_MISMATCH"
+      }
+    },
+    {
+      "control": "mstatus_reset_retained",
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "tools/run_sail_difftest.py",
+        "--profile",
+        "p3",
+        "--elf",
+        "build/sail_mstatus_write_unchanged.elf",
+        "--case-id",
+        "nemu.vector_fp_slide",
+        "--out-dir",
+        "/Users/flare/MosaicRV/results/controls/sail_reference/current_mstatus_mask/mstatus_reset_retained",
+        "--calibrate",
+        "mstatus_reset_retained"
+      ],
+      "observed_exit": 1,
+      "record": "results/controls/sail_reference/current_mstatus_mask/mstatus_reset_retained/run.json",
+      "caught": true,
+      "first_failure": {
+        "detail": "bit 11 targeted by a write but the sides disagree (dut post 0x0000000000001800, ref post 0x0000000a00000000)",
+        "event_index": 0,
+        "reason": "CSR_MSTATUS_FIELD_MISMATCH"
+      }
+    }
+  ],
+  "all_caught": true
+}

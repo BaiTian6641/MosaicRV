@@ -156,7 +156,7 @@ Plan text: *"Zifencei、Ss1p13、Svbare/Sv39/Svade/Svpbmt/Svinval/Svnapot、Sscc
 | M47 | **Sstvecd** | direct (`MODE=0`) trap-vector entry supported | **Impl., unverified** | `stvec` MODE encoding pinned by `csr.rule_ledger` (`results/reports/V-017-csr.md`); direct-mode **use** exercised incidentally, not as a clause case | V-085 |
 | M48 | **Sstvala** | `stval` written for all address/access faults | **Impl., unverified** | `trap.precise_state` (`V-014`) and `sf39` fault-`tval` cells (`I-045`); no exhaustive Sstvala clause case | V-085 |
 | M49 | **Sscounterenw** | `scounteren` WARL; nonzero hpmcounter-enable bits writable | **Impl., unverified** | `config/csr/mode_su.json` `scounteren` (`warl`); no case; nonzero HPM enable not observed | V-085 |
-| M50 | **Sstc** | supervisor/VS timer compare and enable/permission rules | **Impl., unverified** | Historical p1 ready-competitor boundary: 66 total checks and seven controls. Parent p3 H CSR case now PASS1812 cycles: henvcfg.STCE/vstimecmp bank/access hierarchy, modulo64 htimedelta comparison, unsigned/manual/automatic pending and write-edge arming; five different-binary exit1 controls. `results/reports/I-093-interrupt-boundaries.md` and `results/controls/hypervisor_vs_timer/summary.json`. Wide cutover isolates CSR heads, so obsolete dual-CSR controls are not re-pinned. | Core virtual-source retirement boundary plus same-build V-085 discovery/reference acceptance |
+| M50 | **Sstc** | supervisor/VS timer compare and enable/permission rules | **Impl., unverified** | Retained p1 boundary and H CSR/access/pending proofs; actual Core virtual-source boundary PASS26698checks/10scenarios with10 source-bound named controls at `results/controls/virtual_irq_core/summary.json`. `results/reports/I-093-interrupt-boundaries.md`. Obsolete dual-CSR controls stay removed, not repinned. | Same-build clause/reference/discovery and V-085 acceptance; Core component proof is not full-profile closure |
 | M51 | **Sscofpmf** | HPM overflow/interrupt/filtering and precise boundary | **Impl., unverified** | Parent p1 `sscofpmf.count_overflow` PASS: 42 behavioral/43 total checks; seven distinct controls exit 1. Posted-store overflow and a nonoverflow twin establish a real dual-retire opportunity; whole-boundary/imminent-half mutants release the younger member. OF/gate/read-view controls remain active. Report `results/reports/I-093-interrupt-boundaries.md`. This is not exhaustive guest filtering/discovery/profile evidence. | Guest/privilege filtering and same-build V-085 acceptance |
 | M52 | **Ssu64xl** | UXL reports 64-bit U-mode | **Impl., unverified** | XLEN=64 and `privilege_modes [M,S,U]` (`config/profiles/p1.json`); no UXL case | V-085 |
 
@@ -166,7 +166,7 @@ Plan text: *"Sha=H+Ssstateen+Shcounterenw+Shvstvala+Shtvala+Shvstvecd+Shvsatpa+S
 
 | # | Clause | Requirement | Status | Evidence pointer | Next action |
 |---|---|---|---|---|---|
-| M53 | **H** | full hypervisor instruction/CSR/translation/trap/interrupt environment | **Impl., unverified** | Parent H CSR/IRQ selector evidence includes aliases, htimedelta and H-coupled Sstc; the latest CSR consumer PASS1812 cycles with five timer controls. HFENCE/HLV/HLVX/HSV, VTVM/VTW/VTSR/HU/SPVP consumers and guest PBMT/CMO/masking controls remain incomplete. Core virtual-source retirement-boundary proof and complete discovery are open. `results/reports/I-093-interrupt-boundaries.md`. | Close missing H/coupled clauses; core boundary/discovery/reference and V-085; never infer complete H from selector/CSR tests |
+| M53 | **H** | full hypervisor instruction/CSR/translation/trap/interrupt environment | **Impl., unverified** | Retained CSR/timer, two-stage/Core guest-access and26698-check Core virtual-source components. Fresh p3 `h.exec_environment` PASS62checks plus13 source-bound distinct-binary/exit1/intended-first-mismatch controls: `results/controls/h_exec_environment/summary.json`. HLV/HFENCE/HU/VTVM/VTW/VTSR/SPVP/HLVX and hierarchical environment/CBO/PMM decisions are observed at the leaf; not evidence of complete integrated H. | Complete integrated instruction/fault breadth, eight separate Sha clauses, same-build independent reference/discovery and V-085; do not substitute leaf positives for the full gate |
 | M54 | **Ssstateen** | state-enable CSRs (`mstateen*`/`sstateen*`) WARL and masking | **Impl., unverified** | `config/csr/stateen.json`; `hypervisor.csr_block` candidate covers WARL/gating. I-093/V-085 remain undelivered. | Per-clause controls/discovery and same-build V-085 |
 | M55 | **Shcounterenw** | `hcounteren` WARL, nonzero bits writable / guest counter permission | **Impl., unverified** | Live `hcounteren` definition in `config/csr/hypervisor.json`; `hypervisor.csr_block` candidate. | Guest permission/writable-bit controls and V-085 |
 | M56 | **Shvstvala** | `vstval` written for guest address/fault | **Impl., unverified** | `hypervisor.csr_block` candidate records VS trap delivery and `vstval`; no complete-profile verdict. | Complete address/fault matrix and V-085 |
@@ -203,12 +203,11 @@ Core — but it must not be presented as supported either.
 
 Ranked by capability unlocked per unit of work, with the dependency reason:
 
-1. **I-093 — RVA23 mandatory implementation** (one package). It is the sole
-   undelivered `impl_task` for **19 mandatory rows**: M07–M09, M11, M13–M15,
-   M17–M19, M21–M22, M25–M26, M35, M42–M45, M50–M51 and all of M53–M60
-   (Sha). Closing it — plus the already-partial I-082 for Zvfhmin/Zvbb — is what
-   turns the claimed-but-unimplemented mandatory set into real RTL. Nothing else
-   in the matrix unlocks as many rows.
+1. **I-093 — integrated mandatory implementation and evidence closure.**
+   Numerous scalar/FP/vector/H components are already implemented and exercised;
+   they are not the same as a delivered mandatory profile. Close the remaining
+   integrated behaviors and every same-build clause/reference/discovery leg.
+   Keep I-082 Zvfhmin/Zvbb, full V and Zkt/Zvkt obligations explicit.
 2. **V-085 — the mandatory verification manifest/clause checker** (one package).
    It is the `verify_task` for essentially every mandatory row and is what makes
    "Verified" mean "one clause, one oracle, one negative" rather than a group
@@ -216,25 +215,25 @@ Ranked by capability unlocked per unit of work, with the dependency reason:
    that cannot be rolled up (this report had to reconstruct status from 20+
    files). V-085 alone converts the many *Impl., unverified* rows into either
    passes or named failures.
-3. **The Zihpm/Zicntr counter close-out** (rows M23–M24, and M51 Sscofpmf). This
-   is the one *advertised* mandatory defect: p0–p3 publish `Zihpm` while every
-   `hpmcounter3..31` is a read-only zero shadow. Either implement real counters
-   (I-093) or remove `Zihpm` from the advertised set — but the two must be
-   decided, because today the advertisement is unconditional and the
-   implementation is absent.
-4. **I-094 + V-087 — pointer masking** (M36–M37). Self-contained (AGU/packetizer
-   transform + matrix), mandatory and currently entirely absent; it is the only
-   p3-class mandatory item whose implementation surface does not depend on Sha.
+3. **Zihpm/Zicntr counter acceptance** (M23–M24, M51). M24 records five
+   live event counters3..7;8..31 remain read-only-zero unimplemented slots.
+   The ratified "up to29" rule permits those unused slots. Counter RTL is
+   not entirely absent. Independent counter-clause evidence, guest filtering
+   and same-build V-085 acceptance remain open.
+4. **Pointer-masking closure** (I-094/V-087, M36–M37). M36 records the
+   p3 `pointer_mask.supm_ssnpm`21-check component, so masking is not entirely
+   absent. Close guest/context propagation, supported PMM states, per-clause
+   controls/reference/discovery and V-087 without claiming unselected options.
 5. **V-086 + an independent coherent agent** (M27–M29, M31–M34, M46). This is the
    only way the memory/PMA/CMO rows move off *Blocked*; several RTL pieces
    (Zicbom/Zicbop/Za64rs/Zic64b) already exist and are waiting only on an oracle
    that is not the DUT itself.
-6. **A differential oracle** (Sail/NEMU, `EX-041`/`EX-043`). Not a clause, but it
-   is the multiplier: F/D (M04–M05), V (M20), Sv39 (M41) and the ACT4-only rows
-   currently rest on the DUT's own models, and `results/unit/*` shows how easily a
-   p0-vacuous PASS ("profile has no supervisor mode") can be mistaken for
-   evidence. One working differential adapter would let V-085 issue per-clause
-   verdicts with an external oracle.
+6. **Extend the real architectural-reference intersection.** Pinned NEMU and
+   Sail adapters already execute actual scalar/vector programs; current Sail
+   FP-slide comparison PASS76instructions/4RAMboundaries and scalar shift
+   comparison PASS19instructions. Full vector state, privilege/VM/H, platform
+   traps and generator calibration remain separate gaps. A smaller positive
+   reference program does not certify all60mandatory clauses.
 
 Deliberately **not** in the minimal set: the optional ledger (M§8). It is
 required output for I-092, but no option blocks a mandatory Core claim, and

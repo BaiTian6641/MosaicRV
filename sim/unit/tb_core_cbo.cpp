@@ -1138,6 +1138,7 @@ void ScenarioDeviceNoFault(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   p.Emit(EncCbo(kCboClean, 9), "cbo.clean 8(x9)", -1, 0, true);
   p.Emit(EncCbo(kCboFlush, 9), "cbo.flush 16(x9)", -1, 0, true);
   m.LoadProgram(p);
+  m.StopOnTrap();
   const size_t dev_before = mem->device_events().size();
   const uint64_t faults_before = mem->access_fault_count();
   m.Reset();
@@ -1294,6 +1295,8 @@ void ScenarioReserved(Vmosaic_core_tb* dut, mosaic::ClockDriver* clk,
   EmitConst64(p, 28, 29, kTohost, "x28 = TOHOST");
   EmitConst32(p, 29, 1, "x29 = the pass code");
   p.Emit(EncSd(29, 28, 0), "sd x29, 0(x28)  (the exit protocol)", -1, 0, true);
+  p.Emit(EncCbo(kCboClean, 28), "cbo.clean 0(x28)  (write TOHOST back through L1D)",
+         -1, 0, true);
   p.Emit(kWfi, "park: wfi", -1, 0, false);
   m.LoadProgram(p);
   if (mem->Write(rsv_pc, 4, word) != mosaic::AccessStatus::kOk) {
@@ -1440,13 +1443,13 @@ int main(int argc, char** argv) {
     // The illegal direction: reserved CBO encodings, in both of the fields the
     // encoding reserves.
     ScenarioReserved(&dut, &clk, &reporter, g, &memory,
-                     EncCbo(3, 1), "cbo rs2=00011 (reserved)");
+                     EncCbo(3, 9), "cbo rs2=00011 (reserved)");
     ScenarioReserved(&dut, &clk, &reporter, g, &memory,
-                     EncCbo(5, 1), "cbo rs2=00101 (reserved)");
+                     EncCbo(5, 9), "cbo rs2=00101 (reserved)");
     ScenarioReserved(&dut, &clk, &reporter, g, &memory,
-                     EncCboUpper(1, kCboInval, 1), "cbo imm[11:5]=1 (reserved)");
+                     EncCboUpper(1, kCboInval, 9), "cbo imm[11:5]=1 (reserved)");
     ScenarioReserved(&dut, &clk, &reporter, g, &memory,
-                     EncCbo(kCboInval, 1) | (1u << 7), "cbo rd=1 (reserved)");
+                     EncCbo(kCboInval, 9) | (1u << 7), "cbo rd=1 (reserved)");
 
     // An address a CBO must fault on, and the address of one that must not.
     ScenarioAddressFault(&dut, &clk, &reporter, g, &memory,

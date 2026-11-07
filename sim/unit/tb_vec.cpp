@@ -5251,7 +5251,7 @@ int FpFamilyOps(int f) {
     case FF_SQRT: return 1;
     case FF_FMA: return 8;
     case FF_WIDEFMA: return 4;
-    case FF_MISC: return 7;
+    case FF_MISC: return 9;
     case FF_WIDEARITH: return 5;
     default: return 0;
   }
@@ -7369,6 +7369,14 @@ FpExp NewFpElemExp(const NewFpCell& C, int i) {
       if (C.op == 2) return FpExp{scalar, 0};
       if (C.op == 5) return Rec7Exp(fmt, vs2_i, rm_eff);
       if (C.op == 6) return Rsqrt7Exp(fmt, vs2_i);
+      if (C.op == 7 || C.op == 8) {
+        const int vl = C.vl < 0 ? FpVlmax(C.sew_l, C.lmul_e) : C.vl;
+        const bool insertion = C.op == 7 ? i == 0 : i == vl - 1;
+        if (insertion) return FpExp{scalar, 0};
+        const int source = C.op == 7 ? i - 1 : i + 1;
+        const auto& values = C.alias_vs2 ? C.old : C.a;
+        return FpExp{values[static_cast<size_t>(source) % values.size()], 0};
+      }
       return FpExp{0, 0};
     default:
       e.bits = 0; e.flags = 0;               // merge/move: no computation
@@ -7440,10 +7448,15 @@ void RunFpNewPacket(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov,
   s.vs2 = reserved_vs2 ? 0 : (C.alias_vs2 ? C.vd : C.vs2);
   s.scalar = C.scalar; s.mask_en = C.mask_en; s.rm = C.rm; s.frm = C.frm;
   std::vector<std::pair<int, uint32_t> > trace;
+  const int issues_before = fp->Issues();
   FpObs o = fp->Run(s, &trace);
 
   rep->Check(!o.illegal, name + ": a declared family/op was refused");
   rep->Check(!o.trap, name + ": the packet trapped");
+  if (C.fam == FF_MISC && (C.op == 7 || C.op == 8)) {
+    rep->Check(o.issues == issues_before && trace.empty(),
+               name + ": raw FP slide performed numeric work");
+  }
 
   // The per-element flag trace: only active elements may appear, each with
   // exactly the oracle's flags for that element.
@@ -7491,7 +7504,7 @@ void RunFpNewPacket(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov,
         exp_flags |= e.flags;
       }
       active++;
-    } else if (i >= C.vstart && vl != 0 &&
+    } else if (i >= C.vstart && C.vstart < vl &&
                ((body && C.vma) || (i >= vl && C.vta))) {
       want = dmask;
       agnostic = true;
@@ -8098,6 +8111,75 @@ void PhaseFpMisc(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov) {
       }
     }
   }
+}
+
+// FP slides transfer raw payloads; only the scalar insertion obeys NaN boxing.
+void PhaseFpSlides(Cfg* cfg, Vec* vec, VecFp* fp, Reporter* rep, FpCov* cov) {
+  NewFpCell C;
+  C.fam = FF_MISC; C.form = 1; C.tag = "fp-slide"; C.b = {0};
+  for (int sew_l : {5, 6}) {
+    C.sew_l = sew_l;
+    C.a = sew_l == 5
+        ? std::vector<uint64_t>{0x7FA12345, 0x80000000, 0x00000001, 0xFF800000}
+        : std::vector<uint64_t>{0x7FF4123456789ABC, 0x8000000000000000,
+                                0x0000000000000001, 0xFFF0000000000000};
+    C.old = C.a;
+    for (int lmul_e : {-1, 0, 1, 2, 3}) {
+      if (lmul_e < 0 && sew_l == 6) continue;
+      const int n = FpVlmax(sew_l, lmul_e);
+      for (int op : {7, 8}) {
+        C.op = op; C.lmul_e = lmul_e;
+        for (int shape = 0; shape < 6; ++shape) {
+          C.vstart = 0; C.vta = 0; C.vma = 0; C.mask_en = false;
+          C.alias_vs2 = false;
+          C.scalar = sew_l == 5 ? UINT64_C(0xFFFFFFFF7FAABCDE)
+                               : UINT64_C(0x7FF423456789ABCD);
+          C.vl = n; C.check_src = true;
+          if (shape == 1) C.scalar = 0;  // invalid single box; raw zero at e64
+          if (shape == 2) C.vstart = 1;
+          if (shape == 3) {
+            C.vl = n > 1 ? n - 1 : 1; C.mask_en = true;
+            C.mbits = UINT64_C(0xAAAAAAAAAAAAAAAA); C.vma = 1; C.vta = 1;
+          }
+          if (shape == 4) {
+            C.vl = n > 1 ? n - 1 : 1; C.vstart = C.vl;
+            C.vta = 1;  // all bytes must remain old even in agnostic tails
+          }
+          if (shape == 5) { C.vl = 0; C.vta = 1; }
+          RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+          if (op == 8) {
+            C.alias_vs2 = true; C.check_src = false;
+            RunFpNewPacket(cfg, vec, fp, rep, cov, C);
+          }
+        }
+      }
+    }
+  }
+  for (int op : {7, 8}) {
+    FpConfig(cfg, 5, 1, 0, 0, 8);
+    const int sources_before = vec->RdGnt();
+    const int writes_before = vec->WrGnt();
+    FpStim bad;
+    bad.family = FF_MISC; bad.op = op; bad.form = 0;
+    bad.vd = 8; bad.vs2 = 24;
+    rep->Check(fp->Run(bad).illegal, "fp-slide: reserved .vv form was accepted");
+    bad.form = 1; bad.vd = 9;
+    rep->Check(fp->Run(bad).illegal, "fp-slide: unaligned destination group was accepted");
+    bad.vd = 8; bad.vs2 = 25;
+    rep->Check(fp->Run(bad).illegal, "fp-slide: unaligned source group was accepted");
+    bad.vs2 = 24;
+    if (op == 7) {
+      bad.vd = 24;
+      rep->Check(fp->Run(bad).illegal, "fp-slide: reserved slide-up overlap was accepted");
+    }
+    rep->Check(vec->RdGnt() == sources_before && vec->WrGnt() == writes_before,
+               "fp-slide: reserved operand shape accessed the VRF");
+  }
+  NewFpCell nop;
+  nop.fam = FF_ELEM; nop.op = 0; nop.form = 0; nop.tag = "fp-vstart-ge-vl";
+  nop.a = {0x7FA12345}; nop.b = {0x7FA23456}; nop.old = {0};
+  nop.vstart = 2; nop.vl = 1; nop.vta = 1;
+  RunFpNewPacket(cfg, vec, fp, rep, nullptr, nop);
 }
 
 // ----------------------------------------------- phase: the scalar NaN-box rule
@@ -8750,6 +8832,7 @@ void RunVecFpCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep, FpCov* c
   PhaseFpWideFma(&cfg, &vec, &fp, rep, cov);
   PhaseFpWideArith(&cfg, &vec, &fp, rep, cov);
   PhaseFpMisc(&cfg, &vec, &fp, rep, cov);
+  PhaseFpSlides(&cfg, &vec, &fp, rep, cov);
   PhaseFpScalarBox(&cfg, &vec, &fp, rep);
   PhaseFpOldVdAlias(&cfg, &vec, &fp, rep);
   PhaseFpHoldFlushRelaunch(&cfg, &vec, &fp, rep);

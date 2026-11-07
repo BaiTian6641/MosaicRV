@@ -1,0 +1,14 @@
+{
+  "date": "2026-10-13",
+  "authorization": "User selected: Lift this artifact’s stop",
+  "scope": "New separate strict-alignment NEMU artifact from existing f39e3077 source only",
+  "retained_failures": [
+    "Local clone tried unavailable promisor-history objects; offline refusal retained",
+    "Config stdin string required UTF-8 byte encoding; preparation inputs retained",
+    "Upstream kconfig make requires absolute NEMU_HOME; exact missing scripts/build.mk log retained"
+  ],
+  "next_action": "Resolve guest source paths absolutely, build an isolated artifact, verify actual ABI and strict-alignment behavior, preserve original .so",
+  "new_reference_artifact_emitted_before_lift": false,
+  "does_not_lift": ["V-025", "I-023", "I-098", "V-063", "V-064"],
+  "unchanged": ["processor RTL contract", "188-package objective", "all finite-suite denominators", "original reference binary", "no installs/upgrades/source patches/unpinned fetches"]
+}

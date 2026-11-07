@@ -1,0 +1,78 @@
+{
+  "records": [
+    {
+      "profile": "p0",
+      "source": "rtl/core/mosaic_core.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_core.sv: clean as mosaic_core"
+    },
+    {
+      "profile": "p0",
+      "source": "rtl/core/mosaic_vec_fp.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_vec_fp.sv: clean as mosaic_vec_fp"
+    },
+    {
+      "profile": "p0",
+      "source": "rtl/core/mosaic_vec_exec_pool.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_vec_exec_pool.sv: clean as mosaic_vec_exec_pool"
+    },
+    {
+      "profile": "p1",
+      "source": "rtl/core/mosaic_core.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_core.sv: clean as mosaic_core"
+    },
+    {
+      "profile": "p1",
+      "source": "rtl/core/mosaic_vec_fp.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_vec_fp.sv: clean as mosaic_vec_fp"
+    },
+    {
+      "profile": "p1",
+      "source": "rtl/core/mosaic_vec_exec_pool.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_vec_exec_pool.sv: clean as mosaic_vec_exec_pool"
+    },
+    {
+      "profile": "p2",
+      "source": "rtl/core/mosaic_core.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_core.sv: clean as mosaic_core"
+    },
+    {
+      "profile": "p2",
+      "source": "rtl/core/mosaic_vec_fp.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_vec_fp.sv: clean as mosaic_vec_fp"
+    },
+    {
+      "profile": "p2",
+      "source": "rtl/core/mosaic_vec_exec_pool.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_vec_exec_pool.sv: clean as mosaic_vec_exec_pool"
+    },
+    {
+      "profile": "p3",
+      "source": "rtl/core/mosaic_core.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_core.sv: clean as mosaic_core"
+    },
+    {
+      "profile": "p3",
+      "source": "rtl/core/mosaic_vec_fp.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_vec_fp.sv: clean as mosaic_vec_fp"
+    },
+    {
+      "profile": "p3",
+      "source": "rtl/core/mosaic_vec_exec_pool.sv",
+      "passed": true,
+      "diagnostic": "rtl/core/mosaic_vec_exec_pool.sv: clean as mosaic_vec_exec_pool"
+    }
+  ],
+  "all_passed": true,
+  "scope": "affected Core/FP/pool only; no all-RTL/slang or frozen candidate closure"
+}

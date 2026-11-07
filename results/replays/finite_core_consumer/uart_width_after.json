@@ -1,0 +1,13 @@
+{
+  "status": "PASS",
+  "exit_code": 0,
+  "scope": "Actual FiniteDataMem from live tb_core_finite.cpp; same source-including smoke and same shipping harness/RTL objects as before. This exercises the bus adapter, not the Core campaign.",
+  "observed": [
+    {"size_bytes": 1, "expected_hex": "4d", "actual_hex": "4d", "fault": false},
+    {"size_bytes": 4, "expected_hex": "6f6d736f", "actual_hex": "6f6d736f", "fault": false}
+  ],
+  "change": "Decode scalar request width/lane/strobes and call MemoryModel::Write at the original address/width with only defined data bytes; no device read-modify-write.",
+  "regression_contract": "All three finite goldens now require oracle-derived uart_hex; CheckCommon compares the actual device byte sequence. Full Core suite verification remains pending.",
+  "encoding_source": "https://raw.githubusercontent.com/riscv/riscv-opcodes/master/extensions/rv64_zba",
+  "encoding_fact": "Official SLLI.UW has bits31:26=2, so word0x0800101B is SLLI.UW (funct7=4 at shamt0). New corpus0x0400101B instead has bits31:26=1, funct7=2, a reserved OP-IMM-32 shift."
+}

@@ -1,0 +1,12 @@
+{
+  "program": "p01_addsub",
+  "program_index": 0,
+  "cycle": 79,
+  "events": 17,
+  "envelope_sha256": "6e0c7d2e81148173590b270af8ec583a55f17f877b28d20e44f12900b969eb95",
+  "elf_sha256": "8dec71108a8b27cddd86318cbd3b517da9ce1fae1af8e3e2b26355f880f95988",
+  "injection": "MOSAIC_FAB_MUTANT_DYN_SWAP_SRC",
+  "tool": "5.052 2026-09-05",
+  "build_identity": "3d7d58fa48530a4b91974984f4c31d01d8c95e41a9e65eafd1e79426656341f5",
+  "snapshot": "results/replays/p0_snapshot_input_controls/p0.prototype_gate/snapshots/injected.vlt"
+}

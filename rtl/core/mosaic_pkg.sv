@@ -516,7 +516,7 @@ package mosaic_pkg;
     // use is presented in the integer namespace, exactly as the decoder presents
     // an unused source as x0.
     logic        is_fp;
-    mosaic_pkg::fp_op_e fp_op;
+    fp_op_e      fp_op;
     logic        fp_fmt;
     logic [2:0]  fp_rm;
     logic        fp_dst_fp;     // the destination is an f-register

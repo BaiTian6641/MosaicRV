@@ -114,6 +114,9 @@ module mosaic_idec_queue #(
   idec_ent_t            ent   [0:DEPTH-1];
   logic [DEPTH-1:0]     valid;
   logic [CNT_W-1:0]     occ;
+`ifdef MOSAIC_CORE_MUTANT_DBUF_PUSH_SLOT
+  logic [1:0]           mut_push_cnt_q;
+`endif
 
   // The pop is clamped to the occupancy. Dispatch never asks for more than it
   // can see, and the clamp makes that a structural property here rather than a
@@ -158,8 +161,43 @@ module mosaic_idec_queue #(
         valid_n[si] = 1'b0;
       end
     end
+`ifdef MOSAIC_CORE_MUTANT_DBUF_PUSH_SLOT
+    if ((mut_push_cnt_q == 2'd2) && (pop_i == 0)) begin
+      ent_n[1]   = ent[1];
+      valid_n[1] = valid[1];
+      valid_n[0] = 1'b0;
+    end
+`endif
     occ_n = CNT_W'(int'(occ) - pop_i);
     if (push_valid && push_ready) begin
+`ifdef MOSAIC_CORE_MUTANT_DBUF_PUSH_SLOT
+      if (mut_push_cnt_q == 2'd1) begin
+        ent_n[1].pc   = push_lane_pc[0];
+        ent_n[1].ctl  = push_lane_ctl[0];
+        ent_n[1].len  = push_lane_len[0];
+        ent_n[1].bits = push_lane_bits[0];
+        valid_n[1]    = 1'b1;
+        valid_n[0]    = 1'b0;
+      end else if (mut_push_cnt_q == 2'd2) begin
+        ent_n[1]      = ent[1];
+        valid_n[1]    = 1'b1;
+        ent_n[0].pc   = push_lane_pc[0];
+        ent_n[0].ctl  = push_lane_ctl[0];
+        ent_n[0].len  = push_lane_len[0];
+        ent_n[0].bits = push_lane_bits[0];
+        valid_n[0]    = 1'b1;
+      end else begin
+        for (pi = 0; pi < PUSH_W; pi = pi + 1) begin
+          if (pi < int'(push_count)) begin
+            ent_n[int'(occ) - pop_i + pi].pc   = push_lane_pc[pi];
+            ent_n[int'(occ) - pop_i + pi].ctl  = push_lane_ctl[pi];
+            ent_n[int'(occ) - pop_i + pi].len  = push_lane_len[pi];
+            ent_n[int'(occ) - pop_i + pi].bits = push_lane_bits[pi];
+            valid_n[int'(occ) - pop_i + pi]    = 1'b1;
+          end
+        end
+      end
+`else
       for (pi = 0; pi < PUSH_W; pi = pi + 1) begin
         if (pi < int'(push_count)) begin
           ent_n[int'(occ) - pop_i + pi].pc   = push_lane_pc[pi];
@@ -169,6 +207,7 @@ module mosaic_idec_queue #(
           valid_n[int'(occ) - pop_i + pi]    = 1'b1;
         end
       end
+`endif
       occ_n = occ_n + CNT_W'(int'(push_count));
     end
   end
@@ -177,12 +216,25 @@ module mosaic_idec_queue #(
     if (rst) begin
       occ   <= {CNT_W{1'b0}};
       valid <= {DEPTH{1'b0}};
+`ifdef MOSAIC_CORE_MUTANT_DBUF_PUSH_SLOT
+      mut_push_cnt_q <= 2'd0;
+`endif
+`ifndef MOSAIC_CORE_MUTANT_NO_PURGE
     end else if (purge) begin
       occ   <= {CNT_W{1'b0}};
       valid <= {DEPTH{1'b0}};
+`ifdef MOSAIC_CORE_MUTANT_DBUF_PUSH_SLOT
+      mut_push_cnt_q <= 2'd0;
+`endif
+`endif
     end else if (!hold) begin
       occ   <= occ_n;
       valid <= valid_n;
+`ifdef MOSAIC_CORE_MUTANT_DBUF_PUSH_SLOT
+      if (push_valid && push_ready && (mut_push_cnt_q != 2'd3)) begin
+        mut_push_cnt_q <= mut_push_cnt_q + 2'd1;
+      end
+`endif
       for (fi = 0; fi < DEPTH; fi = fi + 1) begin
         ent[fi] <= ent_n[fi];
       end

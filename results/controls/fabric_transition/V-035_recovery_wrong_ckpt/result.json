@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "fabric.reconfig_exception_cancel_races",
+  "verdict": "FAIL",
+  "detail": "cells=128 reconfig_modes=16 race_stimuli=8 checks=2424 failures=112 cycles=9",
+  "seed": 1,
+  "max_cycles": 200000,
+  "checks": 2424,
+  "failures": 112,
+  "image": "",
+  "expect": "",
+  "tool": "verilator",
+  "timestamp": "2026-11-07T01:02:33Z",
+  "first_mismatch": "",
+  "failed_checks": ["M00_R0: rename free-list count restored to exact baseline", "M00_R1: rename free-list count restored to exact baseline", "M00_R2: rename free-list count restored to exact baseline", "M00_R3: rename free-list count restored to exact baseline", "M00_R4: rename free-list count restored to exact baseline", "M00_R5: rename free-list count restored to exact baseline", "M00_R6: rename free-list count restored to exact baseline", "M01_R0: rename free-list count restored to exact baseline", "M01_R1: rename free-list count restored to exact baseline", "M01_R2: rename free-list count restored to exact baseline", "M01_R3: rename free-list count restored to exact baseline", "M01_R4: rename free-list count restored to exact baseline", "M01_R5: rename free-list count restored to exact baseline", "M01_R6: rename free-list count restored to exact baseline", "M02_R0: rename free-list count restored to exact baseline", "M02_R1: rename free-list count restored to exact baseline", "M02_R2: rename free-list count restored to exact baseline", "M02_R3: rename free-list count restored to exact baseline", "M02_R4: rename free-list count restored to exact baseline", "M02_R5: rename free-list count restored to exact baseline", "M02_R6: rename free-list count restored to exact baseline", "M03_R0: rename free-list count restored to exact baseline", "M03_R1: rename free-list count restored to exact baseline", "M03_R2: rename free-list count restored to exact baseline", "M03_R3: rename free-list count restored to exact baseline", "M03_R4: rename free-list count restored to exact baseline", "M03_R5: rename free-list count restored to exact baseline", "M03_R6: rename free-list count restored to exact baseline", "M04_R0: rename free-list count restored to exact baseline", "M04_R1: rename free-list count restored to exact baseline", "M04_R2: rename free-list count restored to exact baseline", "M04_R3: rename free-list count restored to exact baseline"]
+}

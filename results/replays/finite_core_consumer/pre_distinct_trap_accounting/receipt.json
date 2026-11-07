@@ -1,0 +1,25 @@
+{
+  "archive_sha256": "55d07f50dc6cf0cf47cf41b22fbea3ba910dd5e3e5f135ec4fa6c60b568f4ccf",
+  "observed": {
+    "directed_pass": 254,
+    "directed_total": 256,
+    "random_pass": 0,
+    "random_total": 1000,
+    "full_wall_seconds": 1303.48
+  },
+  "binaries": {
+    "p0.finite_directed": "5f558eefe4eb844bbaf278a2338d37d13a47d5ffc5a06970611a68079669062b",
+    "p0.finite_random": "8ef320c47392195839e638e2d9b4ff3201eb4405dda6aee39105d89c0f965e34"
+  },
+  "remaining_failures": {
+    "fetch": "Real first trap atpc30000000 iscause2/tval0, expectedinstruction-access cause1/tval30000000; frozenI023dependency, noRTLrepair",
+    "memory": "AcceptedextraROMload40 beforeolderstore-access trap; needaccepted-request/retire identity andkill-lifetime accounting, notloweredcounts",
+    "random": "note_causes revisitsalloldtraps eachiteration anddouble-counts seenrequired causes; generator emitsoneactualcause2 wheredeclaredmin2"
+  },
+  "denominators_unchanged": {
+    "directed": 256,
+    "random": 1000,
+    "targets_each": 2048,
+    "meta_inputs": 64
+  }
+}

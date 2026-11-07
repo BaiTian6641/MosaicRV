@@ -1,0 +1,11 @@
+{
+  "command": "build/p0/unit/p0.finite_random/p0.finite_random --case p0.finite_random --seed 1 --max-cycles 5000000 --out results/replays/finite_core_consumer/before/run --finite-case rnd.0000",
+  "observed_exit": 1,
+  "wall_seconds": 247.28,
+  "status": "TIMEOUT",
+  "instance": "rnd.0000",
+  "cycle_budget": 5000000,
+  "result": "0/1 random instances reached TOHOST == 1 with declared events, bytes and bins",
+  "scope": "Explicit one-seed diagnostic after complete 1320-instance integrity preflight; not a narrowed acceptance manifest",
+  "next": "Inspect actual program/handshake/retire state; do not rerun unchanged to reaffirm timeout and do not replace the seed"
+}
