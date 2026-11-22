@@ -277,7 +277,22 @@ module mosaic_tlb (
     output logic [31:0] o_leaf_ctr,
     output logic [31:0] o_fault_ctr,
     output logic [31:0] o_ad_fault_ctr,
-    output logic [31:0] o_walk_cancel_ctr
+    output logic [31:0] o_walk_cancel_ctr,
+
+    // Read-only combinational TLB-hit-only probe port (strictly zero state/PTW/AD updates).
+    input  logic        probe_valid_i     = 1'b0,
+    input  logic [63:0] probe_va_i        = 64'd0,
+    input  logic [1:0]  probe_priv_i      = 2'd0,
+    input  logic [3:0]  probe_satp_mode_i = 4'd0,
+    input  logic [15:0] probe_satp_asid_i = 16'd0,
+    input  logic        probe_sum_i       = 1'b0,
+    input  logic        probe_mxr_i       = 1'b0,
+    input  logic        probe_pbmte_i     = 1'b0,
+    output logic        probe_hit_o,
+    output logic [63:0] probe_pa_o,
+    output logic        probe_perm_ok_o,
+    output logic        probe_a_ok_o,
+    output logic [1:0]  probe_pbmt_o
 );
 
   // --------------------------------------------------------------- geometry
@@ -535,6 +550,47 @@ module mosaic_tlb (
   // The combinational probe address, valid exactly when `o_hit` is high.
   assign o_hit_pa = hit_pa_c;
   assign o_hit_pbmt = hit_pbmt_c;
+
+  // --------------------------------------------------------------------------
+  // Read-only combinational TLB-hit-only probe port (KIND_LOAD permissions)
+  // --------------------------------------------------------------------------
+  logic        probe_va_canon_c;
+  logic [2:0]  probe_set_c;
+  logic [3:0]  probe_idx0_c, probe_idx1_c, probe_hit_idx_c;
+  logic        probe_tag0_c, probe_tag1_c, probe_hit_c;
+
+  assign probe_va_canon_c = (probe_va_i[63:39] == {25{probe_va_i[38]}});
+  assign probe_set_c      = probe_va_i[15:13];
+  assign probe_idx0_c     = {probe_set_c, 1'b0};
+  assign probe_idx1_c     = {probe_set_c, 1'b1};
+
+  assign probe_tag0_c = probe_valid_i && !invalidate_any_c &&
+                        (probe_satp_mode_i == SATP_MODE_SV39) &&
+                        (probe_priv_i != PRIV_M) &&
+                        probe_va_canon_c &&
+                        ent_valid_q[probe_idx0_c] &&
+                        (ent_vpn_q[probe_idx0_c] == probe_va_i[38:12]) &&
+                        (ent_g_q[probe_idx0_c] || (ent_asid_q[probe_idx0_c] == probe_satp_asid_i));
+  assign probe_tag1_c = probe_valid_i && !invalidate_any_c &&
+                        (probe_satp_mode_i == SATP_MODE_SV39) &&
+                        (probe_priv_i != PRIV_M) &&
+                        probe_va_canon_c &&
+                        ent_valid_q[probe_idx1_c] &&
+                        (ent_vpn_q[probe_idx1_c] == probe_va_i[38:12]) &&
+                        (ent_g_q[probe_idx1_c] || (ent_asid_q[probe_idx1_c] == probe_satp_asid_i));
+
+  assign probe_hit_c     = probe_tag0_c || probe_tag1_c;
+  assign probe_hit_idx_c = probe_tag0_c ? probe_idx0_c : probe_idx1_c;
+
+  assign probe_hit_o     = probe_hit_c;
+  assign probe_pa_o      = probe_hit_c ? {8'd0, ent_ppn_q[probe_hit_idx_c], probe_va_i[11:0]} : 64'd0;
+  assign probe_perm_ok_o = probe_hit_c &&
+                           mosaic_pkg::leaf_perm_ok(ent_perms_q[probe_hit_idx_c],
+                                                    KIND_LOAD, KIND_LOAD,
+                                                    probe_priv_i, probe_sum_i, probe_mxr_i) &&
+                           (probe_pbmte_i || (ent_pbmt_q[probe_hit_idx_c] == 2'd0));
+  assign probe_a_ok_o    = probe_hit_c && ent_a_q[probe_hit_idx_c];
+  assign probe_pbmt_o    = probe_hit_c ? ent_pbmt_q[probe_hit_idx_c] : 2'd0;
 
   // ==========================================================================
   // The install decision

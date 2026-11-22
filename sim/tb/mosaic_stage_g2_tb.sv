@@ -1115,6 +1115,13 @@ module mosaic_stage_g2_tb #(
       .o_last_fault_tval ()
   );
 
+  logic        tlb0_unused_probe_hit, tlb0_unused_probe_perm_ok, tlb0_unused_probe_a_ok;
+  logic [63:0] tlb0_unused_probe_pa;
+  logic [1:0]  tlb0_unused_probe_pbmt;
+  logic        tlb1_unused_probe_hit, tlb1_unused_probe_perm_ok, tlb1_unused_probe_a_ok;
+  logic [63:0] tlb1_unused_probe_pa;
+  logic [1:0]  tlb1_unused_probe_pbmt;
+
   mosaic_tlb u_tlb0 (
       .clk              (clk),
       .rst              (rst),
@@ -1186,7 +1193,20 @@ module mosaic_stage_g2_tb #(
       .o_leaf_ctr       (),
       .o_fault_ctr      (),
       .o_ad_fault_ctr   (o_tlb0_ad_fault_ctr_o),
-      .o_walk_cancel_ctr()
+      .o_walk_cancel_ctr(),
+      .probe_valid_i    (1'b0),
+      .probe_va_i       (64'd0),
+      .probe_priv_i     (2'd0),
+      .probe_satp_mode_i(4'd0),
+      .probe_satp_asid_i(16'd0),
+      .probe_sum_i      (1'b0),
+      .probe_mxr_i      (1'b0),
+      .probe_pbmte_i    (1'b0),
+      .probe_hit_o      (tlb0_unused_probe_hit),
+      .probe_pa_o       (tlb0_unused_probe_pa),
+      .probe_perm_ok_o  (tlb0_unused_probe_perm_ok),
+      .probe_a_ok_o     (tlb0_unused_probe_a_ok),
+      .probe_pbmt_o     (tlb0_unused_probe_pbmt)
   );
 
   mosaic_tlb u_tlb1 (
@@ -1260,7 +1280,20 @@ module mosaic_stage_g2_tb #(
       .o_leaf_ctr       (),
       .o_fault_ctr      (),
       .o_ad_fault_ctr   (o_tlb1_ad_fault_ctr_o),
-      .o_walk_cancel_ctr()
+      .o_walk_cancel_ctr(),
+      .probe_valid_i    (1'b0),
+      .probe_va_i       (64'd0),
+      .probe_priv_i     (2'd0),
+      .probe_satp_mode_i(4'd0),
+      .probe_satp_asid_i(16'd0),
+      .probe_sum_i      (1'b0),
+      .probe_mxr_i      (1'b0),
+      .probe_pbmte_i    (1'b0),
+      .probe_hit_o      (tlb1_unused_probe_hit),
+      .probe_pa_o       (tlb1_unused_probe_pa),
+      .probe_perm_ok_o  (tlb1_unused_probe_perm_ok),
+      .probe_a_ok_o     (tlb1_unused_probe_a_ok),
+      .probe_pbmt_o     (tlb1_unused_probe_pbmt)
   );
 
 endmodule : mosaic_stage_g2_tb

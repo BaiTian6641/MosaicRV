@@ -661,7 +661,27 @@ module mosaic_multihart #(
       .o_pmu_dcache_miss_ctr    (),
       .o_pmu_dcache_refill_ctr  (),
       .o_pmu_dcache_wb_ctr      (),
-      .o_pmu_icache_miss_ctr    ()
+      .o_pmu_icache_miss_ctr    (),
+      .unconv_lt_en_i           (1'b0),
+      .unconv_mpp_en_i          (1'b0),
+      .unconv_shadow_en_i       (1'b0),
+      .unconv_vrep_en_i         (1'b0),
+      .unconv_bctrl_en_i        (1'b0),
+      .unconv_spec_off_i        (1'b1),
+      .o_unconv_lt_l_cnt        (),
+      .o_unconv_lt_t_cnt        (),
+      .o_unconv_rc_hit_cnt      (),
+      .o_unconv_rc_miss_cnt     (),
+      .o_unconv_fusion_pkt_cnt  (),
+      .o_unconv_mpp_issued_cnt  (),
+      .o_unconv_mpp_drop_cnt    (),
+      .o_unconv_tok_val_hit_cnt (),
+      .o_unconv_tok_fallback_cnt(),
+      .o_unconv_l0_hit_cnt      (),
+      .o_unconv_l0_inv_cnt      (),
+      .o_unconv_shadow_pf_cnt   (),
+      .o_unconv_vrep_comp_cnt   (),
+      .o_unconv_bctrl_mode      ()
   );
 
   assign h0_redirect_valid = h0_redirect_valid_w;
@@ -1014,7 +1034,27 @@ module mosaic_multihart #(
       .o_pmu_dcache_miss_ctr    (),
       .o_pmu_dcache_refill_ctr  (),
       .o_pmu_dcache_wb_ctr      (),
-      .o_pmu_icache_miss_ctr    ()
+      .o_pmu_icache_miss_ctr    (),
+      .unconv_lt_en_i           (1'b0),
+      .unconv_mpp_en_i          (1'b0),
+      .unconv_shadow_en_i       (1'b0),
+      .unconv_vrep_en_i         (1'b0),
+      .unconv_bctrl_en_i        (1'b0),
+      .unconv_spec_off_i        (1'b1),
+      .o_unconv_lt_l_cnt        (),
+      .o_unconv_lt_t_cnt        (),
+      .o_unconv_rc_hit_cnt      (),
+      .o_unconv_rc_miss_cnt     (),
+      .o_unconv_fusion_pkt_cnt  (),
+      .o_unconv_mpp_issued_cnt  (),
+      .o_unconv_mpp_drop_cnt    (),
+      .o_unconv_tok_val_hit_cnt (),
+      .o_unconv_tok_fallback_cnt(),
+      .o_unconv_l0_hit_cnt      (),
+      .o_unconv_l0_inv_cnt      (),
+      .o_unconv_shadow_pf_cnt   (),
+      .o_unconv_vrep_comp_cnt   (),
+      .o_unconv_bctrl_mode      ()
   );
 
   assign h1_redirect_valid = h1_redirect_valid_w;

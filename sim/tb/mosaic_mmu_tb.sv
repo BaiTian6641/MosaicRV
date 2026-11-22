@@ -196,6 +196,9 @@ module mosaic_mmu_tb (
   // and Svnapot travel through it: the PBMT is cached and returned with the hit,
   // and a NAPOT translation is installed per 4 KiB chunk.
   // --------------------------------------------------------------------------
+  logic        tlb_unused_probe_hit, tlb_unused_probe_perm_ok, tlb_unused_probe_a_ok;
+  logic [63:0] tlb_unused_probe_pa;
+  logic [1:0]  tlb_unused_probe_pbmt;
   mosaic_tlb u_tlb (
       .clk             (clk),
       .rst             (rst),
@@ -267,7 +270,20 @@ module mosaic_mmu_tb (
       .o_leaf_ctr      (),
       .o_fault_ctr     (),
       .o_ad_fault_ctr  (o_tlb_ad_fault_ctr_o),
-      .o_walk_cancel_ctr(o_tlb_walk_cancel_ctr_o)
+      .o_walk_cancel_ctr(o_tlb_walk_cancel_ctr_o),
+      .probe_valid_i   (1'b0),
+      .probe_va_i      (64'd0),
+      .probe_priv_i    (2'd0),
+      .probe_satp_mode_i(4'd0),
+      .probe_satp_asid_i(16'd0),
+      .probe_sum_i     (1'b0),
+      .probe_mxr_i     (1'b0),
+      .probe_pbmte_i   (1'b0),
+      .probe_hit_o     (tlb_unused_probe_hit),
+      .probe_pa_o      (tlb_unused_probe_pa),
+      .probe_perm_ok_o (tlb_unused_probe_perm_ok),
+      .probe_a_ok_o    (tlb_unused_probe_a_ok),
+      .probe_pbmt_o    (tlb_unused_probe_pbmt)
   );
 
 endmodule

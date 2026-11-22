@@ -1097,7 +1097,27 @@ module mosaic_core_tb (
       .o_fab_bp_hit_ctr (o_fab_bp_hit_o),
       .o_fab_bp_unauth_ctr(o_fab_bp_unauth_o),
       .o_fab_bp_flush_ctr(o_fab_bp_flush_o),
-      .o_fab_reconfig_ctr(o_fab_reconfig_o)
+      .o_fab_reconfig_ctr(o_fab_reconfig_o),
+      .unconv_lt_en_i           (1'b0),
+      .unconv_mpp_en_i          (1'b0),
+      .unconv_shadow_en_i       (1'b0),
+      .unconv_vrep_en_i         (1'b0),
+      .unconv_bctrl_en_i        (1'b0),
+      .unconv_spec_off_i        (1'b1),
+      .o_unconv_lt_l_cnt        (),
+      .o_unconv_lt_t_cnt        (),
+      .o_unconv_rc_hit_cnt      (),
+      .o_unconv_rc_miss_cnt     (),
+      .o_unconv_fusion_pkt_cnt  (),
+      .o_unconv_mpp_issued_cnt  (),
+      .o_unconv_mpp_drop_cnt    (),
+      .o_unconv_tok_val_hit_cnt (),
+      .o_unconv_tok_fallback_cnt(),
+      .o_unconv_l0_hit_cnt      (),
+      .o_unconv_l0_inv_cnt      (),
+      .o_unconv_shadow_pf_cnt   (),
+      .o_unconv_vrep_comp_cnt   (),
+      .o_unconv_bctrl_mode      ()
   );
 
   // ------------------------------------------- standalone redirect arbiter DUT
@@ -1254,6 +1274,9 @@ module mosaic_core_tb (
   // case's physical-memory model owns the PTE port, so "a hit did not read a
   // PTE" is observed directly rather than inferred.
   // --------------------------------------------------------------------------
+  logic        tlb_unused_probe_hit, tlb_unused_probe_perm_ok, tlb_unused_probe_a_ok;
+  logic [63:0] tlb_unused_probe_pa;
+  logic [1:0]  tlb_unused_probe_pbmt;
   mosaic_tlb u_tlb (
       .clk             (clk),
       .rst             (rst),
@@ -1319,7 +1342,20 @@ module mosaic_core_tb (
       .o_leaf_ctr      (),
       .o_fault_ctr     (),
       .o_ad_fault_ctr  (o_tlb_ad_fault_ctr_o),
-      .o_walk_cancel_ctr()
+      .o_walk_cancel_ctr(),
+      .probe_valid_i   (1'b0),
+      .probe_va_i      (64'd0),
+      .probe_priv_i    (2'd0),
+      .probe_satp_mode_i(4'd0),
+      .probe_satp_asid_i(16'd0),
+      .probe_sum_i     (1'b0),
+      .probe_mxr_i     (1'b0),
+      .probe_pbmte_i   (1'b0),
+      .probe_hit_o     (tlb_unused_probe_hit),
+      .probe_pa_o      (tlb_unused_probe_pa),
+      .probe_perm_ok_o (tlb_unused_probe_perm_ok),
+      .probe_a_ok_o    (tlb_unused_probe_a_ok),
+      .probe_pbmt_o    (tlb_unused_probe_pbmt)
   );
 
   // ==========================================================================

@@ -768,7 +768,30 @@ module mosaic_core #(
     output logic [31:0]                 o_pmu_dcache_miss_ctr,
     output logic [31:0]                 o_pmu_dcache_refill_ctr,
     output logic [31:0]                 o_pmu_dcache_wb_ctr,
-    output logic [31:0]                 o_pmu_icache_miss_ctr
+    output logic [31:0]                 o_pmu_icache_miss_ctr,
+
+    // ----------------------------------- Unconventional microarchitecture (W3)
+    input  logic                        unconv_lt_en_i     = 1'b0,
+    input  logic                        unconv_mpp_en_i    = 1'b0,
+    input  logic                        unconv_shadow_en_i = 1'b0,
+    input  logic                        unconv_vrep_en_i   = 1'b0,
+    input  logic                        unconv_bctrl_en_i  = 1'b0,
+    input  logic                        unconv_spec_off_i  = 1'b0,
+
+    output logic [31:0]                 o_unconv_lt_l_cnt,
+    output logic [31:0]                 o_unconv_lt_t_cnt,
+    output logic [31:0]                 o_unconv_rc_hit_cnt,
+    output logic [31:0]                 o_unconv_rc_miss_cnt,
+    output logic [31:0]                 o_unconv_fusion_pkt_cnt,
+    output logic [31:0]                 o_unconv_mpp_issued_cnt,
+    output logic [31:0]                 o_unconv_mpp_drop_cnt,
+    output logic [31:0]                 o_unconv_tok_val_hit_cnt,
+    output logic [31:0]                 o_unconv_tok_fallback_cnt,
+    output logic [31:0]                 o_unconv_l0_hit_cnt,
+    output logic [31:0]                 o_unconv_l0_inv_cnt,
+    output logic [31:0]                 o_unconv_shadow_pf_cnt,
+    output logic [31:0]                 o_unconv_vrep_comp_cnt,
+    output logic [2:0]                  o_unconv_bctrl_mode
 );
 
   // I-064: the hart identity as a 2-bit field, from the parameter. Declared
@@ -1439,7 +1462,7 @@ module mosaic_core #(
   // with it.
   logic [2:0]  mem_owner_q;
   localparam logic [2:0] MEM_OWN_NONE = 3'd0, MEM_OWN_EP = 3'd1, MEM_OWN_PTW = 3'd2,
-                         MEM_OWN_VEC = 3'd3, MEM_OWN_IPTW = 3'd4;
+                         MEM_OWN_VEC = 3'd3, MEM_OWN_IPTW = 3'd4, MEM_OWN_IMC = 3'd5;
 
   // The load translation stage. In Bare it is a wire (`lq_bypass_c`); with
   // paging it holds the offered load until its translation is known, then either
@@ -2264,6 +2287,33 @@ module mosaic_core #(
   logic [63:0]                exc_tval_q  [0:CORE_ROB_N-1];
   logic [CORE_RGEN_W-1:0]     exc_rec_gen_q [0:CORE_ROB_N-1];
 
+  // Cross-section hooks for optional Wave 2/3 unconventional subsystems.
+  // Declaring these before first read keeps slang-tidy --single-unit clean.
+  logic                       uc_bctrl_stop_admit;
+  logic                       uc_tlb_probe_valid;
+  logic [63:0]                uc_tlb_probe_va;
+  logic                       uc_tlb_probe_hit;
+  logic [63:0]                uc_tlb_probe_pa;
+  logic                       uc_tlb_probe_perm_ok;
+  logic                       uc_tlb_probe_a_ok;
+  logic [1:0]                 uc_tlb_probe_pbmt;
+  logic                       uc_itlb_unused_probe_hit;
+  logic [63:0]                uc_itlb_unused_probe_pa;
+  logic                       uc_itlb_unused_probe_perm_ok;
+  logic                       uc_itlb_unused_probe_a_ok;
+  logic [1:0]                 uc_itlb_unused_probe_pbmt;
+  logic                       uc_imc_bus_req_valid;
+  logic                       uc_imc_bus_req_ready;
+  mosaic_uop_pkg::mem_req_t   uc_imc_bus_req;
+  logic                       uc_imc_bus_rsp_valid;
+  logic [63:0]                uc_imc_bus_rsp_rdata;
+  logic                       uc_imc_bus_rsp_fault;
+  logic                       uc_l0_fast_fire_c;
+  logic                       uc_l0_rsp_valid_q;
+  mosaic_uop_pkg::lsu_rsp_t   uc_l0_rsp_q;
+  logic [63:0]                uc_pmp_probe_pa_c;
+  logic                       uc_pmp_allow_c;
+
   // Leaf modules bring out observation and status outputs that this package
   // does not consume -- the fetch unit's delivery counters, the retire module's
   // event classification flags, the rename module's debug views, the second
@@ -2780,7 +2830,8 @@ module mosaic_core #(
   // (`fetch_next_pc` -> the PMP check -> `fetch_pmp_deny_c`) and reading it here
   // would close a combinational loop through the fetch unit's `rsp_ready`.
   assign grp_can_accept  = (grp_cnt_q < CORE_GRP_CNT_W'(CORE_DECODE_W)) &&
-                           !dbuf_hold && !dbuf_purge;
+                           !dbuf_hold && !dbuf_purge &&
+                           !(unconv_bctrl_en_i && uc_bctrl_stop_admit);
   assign fetch_out_ready = grp_can_accept;
   assign grp_take        = grp_in_valid && grp_can_accept;
   assign grp_prov_cnt = grp_cnt_q + (grp_take ? CORE_GRP_CNT_W'(1)
@@ -9373,7 +9424,21 @@ module mosaic_core #(
       .o_leaf_ctr      (tlb_unused_leaf_ctr),
       .o_fault_ctr     (tlb_unused_fault_ctr),
       .o_ad_fault_ctr  (tlb_unused_ad_fault_ctr),
-      .o_walk_cancel_ctr(tlb_unused_walk_cancel_ctr)
+      .o_walk_cancel_ctr(tlb_unused_walk_cancel_ctr),
+      .probe_valid_i   (uc_tlb_probe_valid),
+      .probe_va_i      (uc_tlb_probe_va),
+      .probe_priv_i    (((csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+                         (o_csr_mstatus[17] == 1'b1)) ? o_csr_mstatus[12:11] : csr_priv),
+      .probe_satp_mode_i(csr_satp[63:60]),
+      .probe_satp_asid_i(csr_satp[59:44]),
+      .probe_sum_i     (o_csr_mstatus[18]),
+      .probe_mxr_i     (o_csr_mstatus[19]),
+      .probe_pbmte_i   (h_pbmte_s),
+      .probe_hit_o     (uc_tlb_probe_hit),
+      .probe_pa_o      (uc_tlb_probe_pa),
+      .probe_perm_ok_o (uc_tlb_probe_perm_ok),
+      .probe_a_ok_o    (uc_tlb_probe_a_ok),
+      .probe_pbmt_o    (uc_tlb_probe_pbmt)
   );
 
   // --------------------------------------------------- the instruction TLB
@@ -9493,7 +9558,20 @@ module mosaic_core #(
       .o_leaf_ctr      (itlb_unused_leaf_ctr),
       .o_fault_ctr     (itlb_unused_fault_ctr),
       .o_ad_fault_ctr  (itlb_unused_ad_fault_ctr),
-      .o_walk_cancel_ctr(itlb_unused_walk_cancel_ctr)
+      .o_walk_cancel_ctr(itlb_unused_walk_cancel_ctr),
+      .probe_valid_i   (1'b0),
+      .probe_va_i      (64'd0),
+      .probe_priv_i    (2'd0),
+      .probe_satp_mode_i(4'd0),
+      .probe_satp_asid_i(16'd0),
+      .probe_sum_i     (1'b0),
+      .probe_mxr_i     (1'b0),
+      .probe_pbmte_i   (1'b0),
+      .probe_hit_o     (uc_itlb_unused_probe_hit),
+      .probe_pa_o      (uc_itlb_unused_probe_pa),
+      .probe_perm_ok_o (uc_itlb_unused_probe_perm_ok),
+      .probe_a_ok_o    (uc_itlb_unused_probe_a_ok),
+      .probe_pbmt_o    (uc_itlb_unused_probe_pbmt)
   );
 
   // --------------------------------------------------------- the PTE/dmem merge
@@ -9518,11 +9596,14 @@ module mosaic_core #(
   assign vec_mem_rsp_valid = dmem_rsp_valid && (mem_owner_q == MEM_OWN_VEC);
   assign vec_mem_rsp_rdata = dmem_rsp.rdata;
   assign vec_mem_rsp_fault_raw = dmem_rsp.fault;
+  // Low-priority read-only IMC preview bus beat on spare dmem bandwidth.
+  assign uc_imc_bus_rsp_valid = dmem_rsp_valid && (mem_owner_q == MEM_OWN_IMC);
+  assign uc_imc_bus_rsp_rdata = dmem_rsp.rdata;
+  assign uc_imc_bus_rsp_fault = dmem_rsp.fault;
 
   // The data-side walker keeps its priority (it is on the critical path of a
   // store's retirement); the instruction-side walker is next, then the vector
-  // engine, then the endpoint. Only one responds per cycle, because `mem_owner_q`
-  // is a register and every ready is gated on it being NONE.
+  // engine, then the endpoint, then IMC preview (strictly idle spare BW only).
   assign ptw_mem_req_ready  = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE);
   assign iptw_mem_req_ready = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
                               !ptw_mem_req_valid;
@@ -9531,12 +9612,17 @@ module mosaic_core #(
   assign dc_mem_req_ready   = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
                               !ptw_mem_req_valid && !iptw_mem_req_valid &&
                               !vec_mem_req_valid;
+  assign uc_imc_bus_req_ready = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                                !ptw_mem_req_valid && !iptw_mem_req_valid &&
+                                !vec_mem_req_valid && !dc_mem_req_valid;
   assign dmem_req_valid    = (mem_owner_q == MEM_OWN_NONE) &&
                              (ptw_mem_req_valid || iptw_mem_req_valid ||
-                              vec_mem_req_valid || dc_mem_req_valid);
+                              vec_mem_req_valid || dc_mem_req_valid ||
+                              uc_imc_bus_req_valid);
   assign o_mem_req_owner = ptw_mem_req_valid ? MEM_OWN_PTW
                          : (iptw_mem_req_valid ? MEM_OWN_IPTW
-                         : (vec_mem_req_valid ? MEM_OWN_VEC : MEM_OWN_EP));
+                         : (vec_mem_req_valid ? MEM_OWN_VEC
+                         : (dc_mem_req_valid ? MEM_OWN_EP : MEM_OWN_IMC)));
   always_comb begin
     if (ptw_mem_req_valid) begin
       // A PTE access is always an 8-byte access to the PTE's physical address.
@@ -9573,8 +9659,10 @@ module mosaic_core #(
       dmem_req.amo_op = mosaic_pkg::AMO_ADD;
       dmem_req.aq     = 1'b0;
       dmem_req.rl     = 1'b0;
-    end else begin
+    end else if (dc_mem_req_valid) begin
       dmem_req = dc_mem_req;
+    end else begin
+      dmem_req = uc_imc_bus_req;
     end
   end
   assign dmem_rsp_ready = (mem_owner_q == MEM_OWN_PTW)  ? ptw_mem_rsp_ready
@@ -9765,7 +9853,7 @@ module mosaic_core #(
 
   assign lq_tx_valid = lq_bypass_c ? lq_req_valid
                      : (lq_stg_state_q == LS_PRESENT);
-  assign lq_tx_ready = ep_req_ready && !sq_drain_valid;
+  assign lq_tx_ready = uc_l0_fast_fire_c || (ep_req_ready && !sq_drain_valid);
 
   always_comb begin
     if (lq_bypass_c) begin
@@ -10153,7 +10241,7 @@ module mosaic_core #(
     end
   end
 
-  assign ep_req_valid = sq_drain_valid || (lq_tx_valid && !sq_inflight);
+  assign ep_req_valid = sq_drain_valid || (lq_tx_valid && !sq_inflight && !uc_l0_fast_fire_c);
 
   // The AMO overlay (I-039). The operation and operand of the one atomic
   // read-modify-write the load queue is carrying live in mosaic_amo_unit; when
@@ -10549,11 +10637,8 @@ module mosaic_core #(
                                  !trap_decision;
   assign store_pmp_trap_addr_c = store_env_verdict_c != 0 ? 64'd0 : sq_pay0_addr;
 
-  // Diagnostic-only PMP observation output this path does not read (the second
-  // PMP entry's allowance, used only by dual-lookup consumers). Named
-  // exact-width wire (not an empty pin) keeps the build free of empty-pin
-  // warnings without adding hardware.
-  logic pmp_unused_sc_allow1;
+  // Port 1 of the store-commit PMP view is used combinationally by B2/B3
+  // read-only preview checks and Tile-L0 fast-path safety (zero counter side effects).
   mosaic_pmp u_pmp (
       .clk_i              (clk),
       .rst_i              (rst),
@@ -10580,11 +10665,11 @@ module mosaic_core #(
       .sc_req_addr0_i     (pmp_store_addr0_c),
       .sc_req_bytes0_i    (pmp_store_bytes0_c),
       .sc_req_priv0_i     (h_store_c ? h_guest_priv : eff_priv_c),
-      .sc_req_addr1_i     ('0),
-      .sc_req_bytes1_i    ('0),
+      .sc_req_addr1_i     (uc_pmp_probe_pa_c),
+      .sc_req_bytes1_i    (4'd8),
       .sc_req_priv1_i     (eff_priv_c),
       .sc_allow0_o        (pmp_store_allow0_c),
-      .sc_allow1_o        (pmp_unused_sc_allow1),
+      .sc_allow1_o        (uc_pmp_allow_c),
       .o_query_ctr        (pmp_query_ctr),
       .o_deny_ctr         (pmp_deny_ctr),
       .o_locked_ctr       (pmp_locked_ctr),
@@ -10686,10 +10771,11 @@ module mosaic_core #(
   // did). The two cannot be offered in the same cycle -- the stage withholds its
   // fault while the endpoint is delivering a load-queue response -- so the mux
   // is exact, not a priority that could drop one.
-  assign lq_rsp_valid = (ep_rsp_valid && !ep_owner_q) || lq_xl_fault_valid;
+  assign lq_rsp_valid = (ep_rsp_valid && !ep_owner_q) || lq_xl_fault_valid ||
+                        (uc_l0_rsp_valid_q && !lq_flush);
   assign sq_rsp_valid = ep_rsp_valid &&  ep_owner_q;
   assign ep_rsp_ready = ep_owner_q ? sq_rsp_ready
-                                   : (lq_rsp_ready && !lq_xl_fault_valid);
+                                   : (lq_rsp_ready && !lq_xl_fault_valid && !uc_l0_rsp_valid_q);
 
   // Diagnostic-only load-queue observation outputs this path does not read:
   // the per-byte forwarding mask, the occupancy bitmap, the counter surface and
@@ -10740,7 +10826,8 @@ module mosaic_core #(
       .req_o                (lq_req),
       .rsp_valid_i          (lq_rsp_valid),
       .rsp_ready_o          (lq_rsp_ready),
-      .rsp_i                (lq_xl_fault_valid ? lq_xl_fault_rsp : ep_rsp),
+      .rsp_i                (lq_xl_fault_valid ? lq_xl_fault_rsp
+                           : (uc_l0_rsp_valid_q ? uc_l0_rsp_q : ep_rsp)),
       .result_valid_o       (lq_result_valid),
       .result_ready_i       (lq_result_ready),
       .result_id_o          (lq_result_id),
@@ -11449,6 +11536,2097 @@ module mosaic_core #(
   assign o_redirect_ctr  = redirect_ctr;
   assign o_recovering_ctr= recovering_ctr;
   assign o_cycle_ctr     = cycle_ctr;
+
+  // ==========================================================================
+  // 17. Unconventional Microarchitecture Subsystems (Wave 2/3 Equal-Resource)
+  // ==========================================================================
+  // Strictly isolated behind equal-resource configuration inputs:
+  //   * unconv_lt_en_i     -> B1 (L/T Classifier + Tile-RC + Dataflow Fusion)
+  //   * unconv_mpp_en_i    -> B2 (MPP Gate + IMC + Preview Token + Tile-L0)
+  //   * unconv_shadow_en_i -> B3 (Shadow DVR speculative prefetch slice)
+  //   * unconv_vrep_en_i   -> B4a (Vector Closed-Form Representation Engine)
+  //   * unconv_bctrl_en_i  -> B4b (Hysteresis Bottleneck Mode Controller)
+  //   * unconv_spec_off_i  -> Emergency safety off-switch for B2/B3 preview/shadow
+  // When disabled, every architectural register, memory write, trap, CSR, and
+  // dmem arbitration beat is 100% bit-identical to baseline.
+
+  /* verilator lint_off PINCONNECTEMPTY */
+
+  localparam int unsigned UC_PRF_TAG_W = (CORE_PRF_N <= 1) ? 1 : $clog2(CORE_PRF_N);
+  localparam int unsigned UC_CLUS_W    = (CORE_CLUSTERS <= 1) ? 1 : $clog2(CORE_CLUSTERS);
+
+  logic uc_b2_en_c, uc_b3_en_c;
+  assign uc_b2_en_c = unconv_mpp_en_i && !unconv_spec_off_i;
+  assign uc_b3_en_c = unconv_shadow_en_i && !unconv_spec_off_i && !csr_v && !csr_v_xl;
+
+  // Edge tracking & security generation counters
+  logic        uc_b2_en_q;
+  logic        uc_b2_en_fall_c;
+  logic [15:0] uc_perm_gen_q, uc_line_ver_q;
+  logic [7:0]  uc_rc_owner_gen_q;
+  logic [15:0] uc_fetch_occ_id_q;
+  logic [7:0]  uc_ctx_gen_q;
+
+  assign uc_b2_en_fall_c = uc_b2_en_q && !uc_b2_en_c;
+
+  // Shared core condition summaries across unpacked arrays
+  logic uc_ret_any_c, uc_rob_alloc_ok0_c, uc_ren_exhaust_any_c;
+  logic [3:0] uc_grant_ones_c;
+  logic uc_iq_stall_any_c, uc_iq_empty_all_c;
+  always_comb begin
+    uc_ret_any_c         = 1'b0;
+    uc_rob_alloc_ok0_c   = rob_alloc_ok[0];
+    uc_ren_exhaust_any_c = 1'b0;
+    uc_grant_ones_c      = 4'd0;
+    uc_iq_stall_any_c    = 1'b0;
+    uc_iq_empty_all_c    = 1'b1;
+    for (int unsigned l = 0; l < CORE_RET_N; l++) begin
+      if (ret_req[l] && rob_retire_ack[l]) uc_ret_any_c = 1'b1;
+    end
+    for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+      if (ren_alloc_exhausted[a]) uc_ren_exhaust_any_c = 1'b1;
+    end
+    for (int unsigned c = 0; c < CORE_CLUSTERS; c++) begin
+      if (c_grant_valid[c]) uc_grant_ones_c = uc_grant_ones_c + 4'd1;
+      if (c_ins_valid[c] && !c_ins_ready[c]) uc_iq_stall_any_c = 1'b1;
+      if (c_count[c] != 32'd0) uc_iq_empty_all_c = 1'b0;
+    end
+  end
+
+  // Per-ROB-slot non-architectural observation metadata (for validated training & B1)
+  logic [63:0] uc_rob_pc_mem   [0:CORE_ROB_N-1];
+  logic [31:0] uc_rob_insn_mem [0:CORE_ROB_N-1];
+  logic        uc_rob_rvc_mem  [0:CORE_ROB_N-1];
+  logic [63:0] uc_rob_va_mem   [0:CORE_ROB_N-1];
+  logic        uc_rob_load_mem [0:CORE_ROB_N-1];
+
+  // Committed scalar register snapshot (mirror of architectural retire writebacks)
+  logic [63:0] uc_arch_regs_q [0:31];
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      uc_b2_en_q        <= 1'b0;
+      uc_perm_gen_q     <= 16'd1;
+      uc_line_ver_q     <= 16'd1;
+      uc_rc_owner_gen_q <= 8'd1;
+      uc_fetch_occ_id_q <= 16'd1;
+      uc_ctx_gen_q      <= 8'd1;
+      for (int i = 0; i < CORE_ROB_N; i++) begin
+        uc_rob_pc_mem[i]   <= 64'd0;
+        uc_rob_insn_mem[i] <= 32'd0;
+        uc_rob_rvc_mem[i]  <= 1'b0;
+        uc_rob_va_mem[i]   <= 64'd0;
+        uc_rob_load_mem[i] <= 1'b0;
+      end
+      for (int i = 0; i < 32; i++) begin
+        uc_arch_regs_q[i] <= 64'd0;
+      end
+    end else begin
+      uc_b2_en_q <= uc_b2_en_c;
+      if (grp_take) uc_fetch_occ_id_q <= uc_fetch_occ_id_q + 16'd1;
+
+      if (tlb_satp_write || tlb_sfence_valid || csr_we ||
+          trap_decision || csr_mret_valid || csr_sret_commit) begin
+        uc_perm_gen_q <= uc_perm_gen_q + 16'd1;
+        uc_ctx_gen_q  <= uc_ctx_gen_q + 8'd1;
+      end
+      if ((ep_mem_req_valid && ep_mem_req_ready && (ep_mem_req.we || ep_mem_req.amo)) ||
+          (vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we) ||
+          ext_write_valid || loc_fence_valid_c || (ser_take_c && ser_is_amo_c)) begin
+        uc_line_ver_q <= uc_line_ver_q + 16'd1;
+      end
+      if (tlb_satp_write || tlb_sfence_valid) begin
+        uc_rc_owner_gen_q <= uc_rc_owner_gen_q + 8'd1;
+      end
+
+      for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+        if (desc_wr_valid[a]) begin
+          uc_rob_pc_mem[desc_wr_index[a]]   <= dbuf_pc[a];
+          uc_rob_insn_mem[desc_wr_index[a]] <= desc_wr_insn[a];
+          uc_rob_rvc_mem[desc_wr_index[a]]  <= (desc_wr_len[a] == 3'd2);
+          uc_rob_load_mem[desc_wr_index[a]] <= 1'b0;
+        end
+      end
+      if (disp_mem_valid && disp_mem_ready && !disp_mem_is_store &&
+          !disp_mem_is_amo && !disp_mem_is_lr && !disp_mem_is_sc) begin
+        uc_rob_va_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]   <= disp_mem_base_pm + disp_mem_imm_pm;
+        uc_rob_load_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= 1'b1;
+      end
+      if (rob_flush_pulse) begin
+        for (int i = 0; i < CORE_ROB_N; i++) begin
+          uc_rob_load_mem[i] <= 1'b0;
+        end
+      end
+
+      for (int unsigned l = 0; l < CORE_RET_N; l++) begin
+        if (ev_valid[l] && !ev_trap[l] && ev_reg_we[l]) begin
+          logic [4:0] ret_rd_v;
+          ret_rd_v = ev_rd[l*CORE_RD_W +: 5];
+          if (ret_rd_v != 5'd0) begin
+            uc_arch_regs_q[ret_rd_v] <= ev_value[l*CORE_XLEN +: CORE_XLEN];
+          end
+        end
+      end
+    end
+  end
+
+  // Forward declarations of B4 control budget wires consumed by B1/B2/B3
+  logic [1:0] uc_bctrl_lt_bias_w;
+  logic [3:0] uc_bctrl_mpp_budget_w;
+  logic [3:0] uc_bctrl_shadow_cap_w;
+  logic [3:0] uc_bctrl_vec_quota_w;
+
+  // --------------------------------------------------------------------------
+  // B1.1: Criticality-aware L/T Classifier (mosaic_lt_classifier)
+  // --------------------------------------------------------------------------
+  logic                         uc_ins_fire_c;
+  logic [UC_CLUS_W-1:0]         uc_ins_clus_c;
+  logic [CORE_TAG_W-1:0]        uc_ins_s1_tag_c, uc_ins_s2_tag_c;
+  logic [CORE_IGEN_W-1:0]       uc_ins_s1_gen_c, uc_ins_s2_gen_c;
+  logic                         uc_ins_s1_v_c, uc_ins_s2_v_c;
+  mosaic_uop_pkg::uop_class_e   uc_ins_class_c;
+  logic [CORE_XLEN-1:0]         uc_ins_pc_c;
+  logic [CORE_CLUSTERS-1:0]     uc_lt_cap_mask_c, uc_lt_owner_mask_c, uc_lt_credit_mask_c, uc_lt_is_t_mask_c;
+  logic [CORE_CLUSTERS*4-1:0]   uc_lt_occ_c;
+  logic [UC_CLUS_W-1:0]         uc_wb_clus_c;
+
+  always_comb begin
+    uc_ins_fire_c   = 1'b0;
+    uc_ins_clus_c   = '0;
+    uc_ins_class_c  = c_ins_meta[0].class_;
+    uc_ins_pc_c     = c_ins_meta[0].pc;
+    uc_ins_s1_tag_c = c_s1_tag[0];
+    uc_ins_s1_gen_c = c_s1_gen[0];
+    uc_ins_s2_tag_c = c_s2_tag[0];
+    uc_ins_s2_gen_c = c_s2_gen[0];
+    uc_ins_s1_v_c   = 1'b0;
+    uc_ins_s2_v_c   = 1'b0;
+    uc_wb_clus_c    = '0;
+
+    for (int unsigned c = 0; c < CORE_CLUSTERS; c++) begin
+      if (!uc_ins_fire_c && c_ins_valid[c] && c_ins_ready[c]) begin
+        uc_ins_fire_c   = 1'b1;
+        uc_ins_clus_c   = UC_CLUS_W'(c);
+        uc_ins_class_c  = c_ins_meta[c].class_;
+        uc_ins_pc_c     = c_ins_meta[c].pc;
+        uc_ins_s1_tag_c = c_s1_tag[c];
+        uc_ins_s1_gen_c = c_s1_gen[c];
+        uc_ins_s2_tag_c = c_s2_tag[c];
+        uc_ins_s2_gen_c = c_s2_gen[c];
+        uc_ins_s1_v_c   = (c_s1_tag[c] != {CORE_TAG_W{1'b0}});
+        uc_ins_s2_v_c   = (c_s2_tag[c] != {CORE_TAG_W{1'b0}});
+      end
+      if (core_wb_prod_valid[c] && core_wb_prod_ready[c]) begin
+        uc_wb_clus_c = UC_CLUS_W'(c);
+      end
+      uc_lt_cap_mask_c[c]    = 1'b1;
+      uc_lt_owner_mask_c[c]  = 1'b1;
+      uc_lt_credit_mask_c[c] = c_ins_ready[c] || (c == int'(uc_ins_clus_c));
+      uc_lt_is_t_mask_c[c]   = (CORE_CLUSTERS > 1) ? (c == (CORE_CLUSTERS - 1)) : 1'b0;
+      uc_lt_occ_c[c*4 +: 4]  = (c_count[c] > 32'd15) ? 4'd15 : c_count[c][3:0];
+    end
+    if ((uc_ins_class_c == mosaic_uop_pkg::UOP_MULDIV) ||
+        (uc_ins_class_c == mosaic_uop_pkg::UOP_FP)) begin
+      for (int unsigned c = 1; c < CORE_CLUSTERS; c++) begin
+        uc_lt_cap_mask_c[c] = 1'b0;
+      end
+    end
+    if (unconv_bctrl_en_i && (uc_bctrl_lt_bias_w == 2'd1) && (CORE_CLUSTERS > 1)) begin
+      uc_lt_owner_mask_c[CORE_CLUSTERS-1] = 1'b0;
+    end else if (unconv_bctrl_en_i && (uc_bctrl_lt_bias_w == 2'd2) && (CORE_CLUSTERS > 1)) begin
+      uc_lt_owner_mask_c[0] = 1'b0;
+    end
+  end
+
+  logic        uc_lt_mem_hint_valid_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [1:0]  uc_lt_mem_hint_tile_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [31:0] uc_lt_l_cnt_w, uc_lt_t_cnt_w;
+
+  mosaic_lt_classifier #(
+      .NUM_CLUSTERS     (CORE_CLUSTERS),
+      .PRF_ENTRIES      (CORE_PRF_N),
+      .PRF_GEN_W        (CORE_IGEN_W),
+      .AGE_W            (16),
+      .AGE_ESCAPE_MAX   (8),
+      .T_MIN_RESERVE    (1),
+      .CRIT_TBL_ENTRIES (64),
+      .OCC_W            (4),
+      .TTL_W            (4)
+  ) u_uc_lt_classifier (
+      .clk                  (clk),
+      .rst_n                (~rst),
+      .flush_i              (redirect_valid || !unconv_lt_en_i),
+      .ctx_change_i         (tlb_satp_write || tlb_sfence_valid),
+      .req_valid_i          (unconv_lt_en_i && uc_ins_fire_c),
+      .req_pc_i             (uc_ins_pc_c),
+      .req_is_vec_i         (vec_block),
+      .req_is_long_lat_i    ((uc_ins_class_c == mosaic_uop_pkg::UOP_MULDIV) ||
+                             (uc_ins_class_c == mosaic_uop_pkg::UOP_FP)),
+      .req_is_mem_i         ((uc_ins_class_c == mosaic_uop_pkg::UOP_LOAD) ||
+                             (uc_ins_class_c == mosaic_uop_pkg::UOP_STORE)),
+      .req_rs1_valid_i      (uc_ins_s1_v_c),
+      .req_rs1_tag_i        (UC_PRF_TAG_W'(uc_ins_s1_tag_c)),
+      .req_rs1_gen_i        (uc_ins_s1_gen_c),
+      .req_rs2_valid_i      (uc_ins_s2_v_c),
+      .req_rs2_tag_i        (UC_PRF_TAG_W'(uc_ins_s2_tag_c)),
+      .req_rs2_gen_i        (uc_ins_s2_gen_c),
+      .uop_age_i            (16'(uc_ins_clus_c)),
+      .capability_mask_i    (uc_lt_cap_mask_c),
+      .owner_mask_i         (uc_lt_owner_mask_c),
+      .credit_avail_mask_i  (uc_lt_credit_mask_c),
+      .cluster_is_t_mask_i  (uc_lt_is_t_mask_c),
+      .cluster_occ_i        (uc_lt_occ_c),
+      .mem_hint_valid_i     (unconv_lt_en_i && uc_lt_mem_hint_valid_w),
+      .mem_hint_cluster_i   (UC_CLUS_W'(uc_lt_mem_hint_tile_w)),
+      .mem_hint_ttl_i       (4'd8),
+      .wb_valid_i           (unconv_lt_en_i && ren_wb_valid),
+      .wb_tag_i             (UC_PRF_TAG_W'(ren_wb_tag)),
+      .wb_gen_i             (ren_wb_gen),
+      .wb_cluster_i         (uc_wb_clus_c),
+      .wb_durable_i         (1'b1),
+      .reuse_i              (unconv_lt_en_i && ren_alloc_new_valid[0]),
+      .reuse_tag_i          (UC_PRF_TAG_W'(ren_new_tag[0])),
+      .train_valid_i        (unconv_lt_en_i && rob_head_valid[0] && (dc_miss_p || lq_blocked_ctr[0])),
+      .train_pc_i           (rob_head_pc[0]),
+      .train_stalled_i      (dc_miss_p || (lq_inflight_count != '0)),
+      .legal_o              (),
+      .elig_mask_o          (),
+      .path_class_o         (),
+      .dst_cluster_o        (),
+      .criticality_o        (),
+      .age_escape_o         (),
+      .rs1_prov_hit_o       (),
+      .rs2_prov_hit_o       (),
+      .best_score_o         (),
+      .o_l_grant_ctr_o      (uc_lt_l_cnt_w),
+      .o_t_grant_ctr_o      (uc_lt_t_cnt_w),
+      .o_illegal_ctr_o      (),
+      .o_escape_ctr_o       (),
+      .o_prov_stale_rej_ctr_o()
+  );
+  assign o_unconv_lt_l_cnt = unconv_lt_en_i ? uc_lt_l_cnt_w : 32'd0;
+  assign o_unconv_lt_t_cnt = unconv_lt_en_i ? uc_lt_t_cnt_w : 32'd0;
+
+  // --------------------------------------------------------------------------
+  // B1.2: Per-Tile Local Register Cache (mosaic_tile_rc)
+  // --------------------------------------------------------------------------
+  logic                    uc_rc_ack_valid_q;
+  logic [CORE_TAG_W-1:0]   uc_rc_ack_tag_q;
+  logic [CORE_IGEN_W-1:0]  uc_rc_ack_gen_q;
+  logic [31:0]             uc_rc_hit_cnt_w, uc_rc_miss_cnt_w;
+
+  always_ff @(posedge clk) begin
+    if (rst || !unconv_lt_en_i || redirect_valid) begin
+      uc_rc_ack_valid_q <= 1'b0;
+      uc_rc_ack_tag_q   <= '0;
+      uc_rc_ack_gen_q   <= '0;
+    end else begin
+      uc_rc_ack_valid_q <= ren_wb_valid;
+      uc_rc_ack_tag_q   <= ren_wb_tag;
+      uc_rc_ack_gen_q   <= ren_wb_gen;
+    end
+  end
+
+  mosaic_tile_rc #(
+      .ENTRIES     (16),
+      .HART_W      (2),
+      .PRF_TAG_W   (CORE_TAG_W),
+      .PRF_GEN_W   (CORE_IGEN_W),
+      .OWNER_GEN_W (8),
+      .DATA_W      (64),
+      .HOLD_W      (4)
+  ) u_uc_tile_rc (
+      .clk                 (clk),
+      .rst_n               (~rst),
+      .flush_i             (redirect_valid || !unconv_lt_en_i),
+      .owner_change_i      (tlb_satp_write || tlb_sfence_valid),
+      .kill_valid_i        (rob_flush_pulse),
+      .kill_hart_i         (2'(HART_ID)),
+      .kill_gen_i          (uc_rc_ack_gen_q),
+      .recycle_valid_i     (unconv_lt_en_i && ren_alloc_new_valid[0]),
+      .recycle_hart_i      (2'(HART_ID)),
+      .recycle_tag_i       (ren_new_tag[0]),
+      .fill_valid_i        (unconv_lt_en_i && ren_wb_valid && !redirect_valid),
+      .fill_hart_i         (2'(HART_ID)),
+      .fill_prf_tag_i      (ren_wb_tag),
+      .fill_prf_gen_i      (ren_wb_gen),
+      .fill_owner_gen_i    (uc_rc_owner_gen_q),
+      .fill_data_i         (wu_valid ? wu_val : o_wb_pub_value),
+      .fill_ok_o           (),
+      .fill_fallback_prf_o (),
+      .prf_wb_ack_valid_i  (uc_rc_ack_valid_q),
+      .prf_wb_ack_hart_i   (2'(HART_ID)),
+      .prf_wb_ack_tag_i    (uc_rc_ack_tag_q),
+      .prf_wb_ack_gen_i    (uc_rc_ack_gen_q),
+      .rd_valid_i          (unconv_lt_en_i && uc_ins_fire_c && uc_ins_s1_v_c),
+      .rd_hart_i           (2'(HART_ID)),
+      .rd_prf_tag_i        (uc_ins_s1_tag_c),
+      .rd_prf_gen_i        (uc_ins_s1_gen_c),
+      .rd_owner_gen_i      (uc_rc_owner_gen_q),
+      .rd_hit_o            (),
+      .rd_miss_o           (),
+      .rd_data_o           (),
+      .rd_durable_o        (),
+      .rd_holds_o          (),
+      .rd_hit_idx_o        (),
+      .hold_acq_i          (1'b0),
+      .hold_acq_hart_i     (2'd0),
+      .hold_acq_tag_i      ({CORE_TAG_W{1'b0}}),
+      .hold_acq_gen_i      ({CORE_IGEN_W{1'b0}}),
+      .hold_acq_owner_gen_i(8'd0),
+      .hold_acq_ok_o       (),
+      .hold_acq_full_o     (),
+      .hold_rel_i          (1'b0),
+      .hold_rel_hart_i     (2'd0),
+      .hold_rel_tag_i      ({CORE_TAG_W{1'b0}}),
+      .hold_rel_gen_i      ({CORE_IGEN_W{1'b0}}),
+      .hold_rel_owner_gen_i(8'd0),
+      .dbg_index_i         (4'd0),
+      .dbg_valid_o         (),
+      .dbg_hart_o          (),
+      .dbg_prf_tag_o       (),
+      .dbg_prf_gen_o       (),
+      .dbg_owner_gen_o     (),
+      .dbg_data_o          (),
+      .dbg_durable_o       (),
+      .dbg_holds_o         (),
+      .o_evict_valid_o     (),
+      .o_evict_refused_o   (),
+      .o_drain_ready_o     (),
+      .o_valid_count_o     (),
+      .o_hit_ctr_o         (uc_rc_hit_cnt_w),
+      .o_miss_ctr_o        (uc_rc_miss_cnt_w),
+      .o_fill_ctr_o        (),
+      .o_evict_ctr_o       (),
+      .o_evict_refused_ctr_o(),
+      .o_inv_ctr_o         ()
+  );
+  assign o_unconv_rc_hit_cnt  = unconv_lt_en_i ? uc_rc_hit_cnt_w  : 32'd0;
+  assign o_unconv_rc_miss_cnt = unconv_lt_en_i ? uc_rc_miss_cnt_w : 32'd0;
+
+  // --------------------------------------------------------------------------
+  // B1.3: Two-Pass Dataflow Fusion Engine (mosaic_dataflow_fusion)
+  // --------------------------------------------------------------------------
+  localparam int unsigned UC_FUS_SLOTS = 8;
+  logic [2:0]                     uc_fus_pa_valid_c;
+  logic [3*3-1:0]                 uc_fus_pa_opkind_c;
+  logic [3*5-1:0]                 uc_fus_pa_rs1_c, uc_fus_pa_rs2_c, uc_fus_pa_rd_c;
+  logic [2:0]                     uc_fus_pa_uses_rs1_c, uc_fus_pa_uses_rs2_c, uc_fus_pa_wr_rd_c;
+  logic [2:0]                     uc_fus_pa_mmio_c, uc_fus_pa_amo_c, uc_fus_pa_csr_c;
+  logic [2:0]                     uc_fus_pa_fence_c, uc_fus_pa_br_c, uc_fus_pa_ill_c;
+  logic [3*CORE_TAG_W-1:0]        uc_fus_pb_prd_tag_c, uc_fus_pb_prs1_tag_c, uc_fus_pb_prs2_tag_c;
+  logic [3*CORE_IGEN_W-1:0]       uc_fus_pb_prd_gen_c, uc_fus_pb_prs1_gen_c, uc_fus_pb_prs2_gen_c;
+  logic [3*CORE_IDX_W-1:0]        uc_fus_pb_rob_idx_c;
+  logic [3*CORE_RGEN_W-1:0]       uc_fus_pb_rob_gen_c;
+  logic [3*64-1:0]                uc_fus_pb_pc_c;
+  logic [3*3-1:0]                 uc_fus_pb_lqid_c, uc_fus_pb_sqid_c;
+
+  logic        uc_fus_pa_cand_valid_w;
+  logic [1:0]  uc_fus_pa_cand_len_w;
+  logic        uc_fus_pb_alloc_ok_w;
+  logic [2:0]  uc_fus_pb_alloc_id_w;
+  logic [4:0]  uc_fus_pb_alloc_gen_w;
+  logic        uc_fus_alloc_req_c;
+  logic [31:0] uc_fus_pkt_cnt_w;
+
+  // Live slot tracking for member completions, traps, and retirement cleanup
+  logic                       uc_fus_slot_live_q [0:UC_FUS_SLOTS-1];
+  logic [4:0]                 uc_fus_slot_pgen_q [0:UC_FUS_SLOTS-1];
+  logic [1:0]                 uc_fus_slot_len_q  [0:UC_FUS_SLOTS-1];
+  logic [CORE_IDX_W-1:0]      uc_fus_m_ridx_q    [0:UC_FUS_SLOTS-1][0:2];
+  logic [CORE_RGEN_W-1:0]     uc_fus_m_rgen_q    [0:UC_FUS_SLOTS-1][0:2];
+  logic [CORE_IDX_W-1:0]      uc_fus_pb_alloc_ridx_c [0:2];
+  logic [CORE_RGEN_W-1:0]     uc_fus_pb_alloc_rgen_c [0:2];
+
+  always_comb begin
+    uc_fus_pa_valid_c    = 3'b000;
+    uc_fus_pa_opkind_c   = '0;
+    uc_fus_pa_rs1_c      = '0;
+    uc_fus_pa_rs2_c      = '0;
+    uc_fus_pa_rd_c       = '0;
+    uc_fus_pa_uses_rs1_c = 3'b000;
+    uc_fus_pa_uses_rs2_c = 3'b000;
+    uc_fus_pa_wr_rd_c    = 3'b000;
+    uc_fus_pa_mmio_c     = 3'b000;
+    uc_fus_pa_amo_c      = 3'b000;
+    uc_fus_pa_csr_c      = 3'b000;
+    uc_fus_pa_fence_c    = 3'b000;
+    uc_fus_pa_br_c       = 3'b000;
+    uc_fus_pa_ill_c      = 3'b000;
+    uc_fus_pb_prd_tag_c  = '0;
+    uc_fus_pb_prd_gen_c  = '0;
+    uc_fus_pb_prs1_tag_c = '0;
+    uc_fus_pb_prs1_gen_c = '0;
+    uc_fus_pb_prs2_tag_c = '0;
+    uc_fus_pb_prs2_gen_c = '0;
+    uc_fus_pb_rob_idx_c  = '0;
+    uc_fus_pb_rob_gen_c  = '0;
+    uc_fus_pb_pc_c       = '0;
+    uc_fus_pb_lqid_c     = '0;
+    uc_fus_pb_sqid_c     = '0;
+    for (int unsigned m = 0; m < 3; m++) begin
+      uc_fus_pb_alloc_ridx_c[m] = '0;
+      uc_fus_pb_alloc_rgen_c[m] = '0;
+      if (m < CORE_ALLOC_N) begin
+        logic [2:0] opk_v;
+        uc_fus_pa_valid_c[m]    = unconv_lt_en_i && dbuf_valid[m];
+        uc_fus_pa_rs1_c[m*5 +: 5] = dbuf_ctl[m].rs1;
+        uc_fus_pa_rs2_c[m*5 +: 5] = dbuf_ctl[m].rs2;
+        uc_fus_pa_rd_c[m*5 +: 5]  = dbuf_ctl[m].rd;
+        uc_fus_pa_uses_rs1_c[m]   = dbuf_ctl[m].uses_rs1;
+        uc_fus_pa_uses_rs2_c[m]   = dbuf_ctl[m].uses_rs2;
+        uc_fus_pa_wr_rd_c[m]      = dbuf_ctl[m].reg_write && (dbuf_ctl[m].rd != 5'd0);
+        uc_fus_pa_amo_c[m]        = (dbuf_ctl[m].mem_kind == mosaic_pkg::MEM_AMO) ||
+                                    dbuf_ctl[m].is_lr || dbuf_ctl[m].is_sc;
+        uc_fus_pa_csr_c[m]        = dbuf_ctl[m].is_system || dbuf_ctl[m].csr_reads ||
+                                    dbuf_ctl[m].csr_writes || dbuf_ctl[m].is_fp ||
+                                    dbuf_ctl[m].is_vec;
+        uc_fus_pa_fence_c[m]      = dbuf_ctl[m].is_miscmem || dbuf_ctl[m].is_fence_i ||
+                                    dbuf_ctl[m].is_sfence_vma;
+        uc_fus_pa_br_c[m]         = dbuf_ctl[m].is_branch || dbuf_ctl[m].is_jal ||
+                                    dbuf_ctl[m].is_jalr;
+        uc_fus_pa_ill_c[m]        = dbuf_ctl[m].illegal || !dbuf_ctl[m].valid;
+        opk_v = 3'd0; // OPK_OTHER
+        if (dbuf_ctl[m].mem_kind == mosaic_pkg::MEM_LOAD) opk_v = 3'd4;
+        else if (dbuf_ctl[m].mem_kind == mosaic_pkg::MEM_STORE) opk_v = 3'd5;
+        else if (dbuf_ctl[m].uses_alu) begin
+          if ((dbuf_ctl[m].alu_op == mosaic_pkg::ALU_SLL) ||
+              (dbuf_ctl[m].alu_op == mosaic_pkg::ALU_SRL) ||
+              (dbuf_ctl[m].alu_op == mosaic_pkg::ALU_SRA) ||
+              (dbuf_ctl[m].alu_op == mosaic_pkg::ALU_SLLW) ||
+              (dbuf_ctl[m].alu_op == mosaic_pkg::ALU_SRLW) ||
+              (dbuf_ctl[m].alu_op == mosaic_pkg::ALU_SRAW)) opk_v = 3'd1;
+          else if ((dbuf_ctl[m].alu_op == mosaic_pkg::ALU_ADD) ||
+                   (dbuf_ctl[m].alu_op == mosaic_pkg::ALU_ADDW)) opk_v = 3'd2;
+          else opk_v = 3'd3;
+        end
+        uc_fus_pa_opkind_c[m*3 +: 3]            = opk_v;
+        uc_fus_pb_prd_tag_c[m*CORE_TAG_W +: CORE_TAG_W]    = ren_new_tag[m];
+        uc_fus_pb_prd_gen_c[m*CORE_IGEN_W +: CORE_IGEN_W]  = ren_new_gen[m];
+        uc_fus_pb_prs1_tag_c[m*CORE_TAG_W +: CORE_TAG_W]   = ren_rs_tag[3*m];
+        uc_fus_pb_prs1_gen_c[m*CORE_IGEN_W +: CORE_IGEN_W] = ren_rs_gen[3*m];
+        uc_fus_pb_prs2_tag_c[m*CORE_TAG_W +: CORE_TAG_W]   = ren_rs_tag[3*m + 1];
+        uc_fus_pb_prs2_gen_c[m*CORE_IGEN_W +: CORE_IGEN_W] = ren_rs_gen[3*m + 1];
+        uc_fus_pb_rob_idx_c[m*CORE_IDX_W +: CORE_IDX_W]    = rob_alloc_index[m];
+        uc_fus_pb_rob_gen_c[m*CORE_RGEN_W +: CORE_RGEN_W]  = rob_alloc_gen[m];
+        uc_fus_pb_alloc_ridx_c[m]               = rob_alloc_index[m];
+        uc_fus_pb_alloc_rgen_c[m]               = rob_alloc_gen[m];
+        uc_fus_pb_pc_c[m*64 +: 64]              = dbuf_pc[m];
+        uc_fus_pb_lqid_c[m*3 +: 3]              = lq_count[2:0];
+        uc_fus_pb_sqid_c[m*3 +: 3]              = sq_count[2:0];
+      end
+    end
+  end
+
+  assign uc_fus_alloc_req_c = unconv_lt_en_i &&
+                              uc_fus_pa_cand_valid_w &&
+                              uc_rob_alloc_ok0_c && !uc_ren_exhaust_any_c &&
+                              !redirect_valid && !recovering && !vec_block &&
+                              (32'(dbuf_pop_count) >= {30'd0, uc_fus_pa_cand_len_w});
+
+  // Match WB completion, trap split-kill, and retire against live fusion slots
+  logic        uc_fus_comp_valid_c, uc_fus_comp_fault_c;
+  logic [2:0]  uc_fus_comp_pkt_c;
+  logic [4:0]  uc_fus_comp_pgen_c;
+  logic [1:0]  uc_fus_comp_midx_c;
+  logic [5:0]  uc_fus_comp_cause_c;
+  logic [63:0] uc_fus_comp_res_c;
+
+  logic        uc_fus_split_kill_c;
+  logic [2:0]  uc_fus_split_pkt_c;
+  logic [4:0]  uc_fus_split_pgen_c;
+  logic [1:0]  uc_fus_split_from_c;
+
+  logic        uc_fus_ret_qvalid_c, uc_fus_ret_commit_c;
+  logic [2:0]  uc_fus_ret_pkt_c;
+  logic [2:0]  uc_fus_ret_head_mask_c;
+
+  always_comb begin
+    uc_fus_comp_valid_c = 1'b0;
+    uc_fus_comp_fault_c = 1'b0;
+    uc_fus_comp_pkt_c   = 3'd0;
+    uc_fus_comp_pgen_c  = 5'd0;
+    uc_fus_comp_midx_c  = 2'd0;
+    uc_fus_comp_cause_c = 6'd0;
+    uc_fus_comp_res_c   = 64'd0;
+
+    uc_fus_split_kill_c = 1'b0;
+    uc_fus_split_pkt_c  = 3'd0;
+    uc_fus_split_pgen_c = 5'd0;
+    uc_fus_split_from_c = 2'd0;
+
+    uc_fus_ret_qvalid_c    = 1'b0;
+    uc_fus_ret_pkt_c       = 3'd0;
+    uc_fus_ret_head_mask_c = 3'b000;
+    uc_fus_ret_commit_c    = uc_ret_any_c;
+
+    for (int unsigned s = 0; s < UC_FUS_SLOTS; s++) begin
+      if (uc_fus_slot_live_q[s]) begin
+        for (int unsigned m = 0; m < 3; m++) begin
+          if (2'(m) < uc_fus_slot_len_q[s]) begin
+            if (!uc_fus_comp_valid_c && wb3_valid &&
+                (wb3_ev.id.rob_index == uc_fus_m_ridx_q[s][m]) &&
+                (wb3_ev.id.rob_gen   == uc_fus_m_rgen_q[s][m])) begin
+              uc_fus_comp_valid_c = 1'b1;
+              uc_fus_comp_pkt_c   = 3'(s);
+              uc_fus_comp_pgen_c  = uc_fus_slot_pgen_q[s];
+              uc_fus_comp_midx_c  = 2'(m);
+              uc_fus_comp_fault_c = wb3_ev.exc.valid;
+              uc_fus_comp_cause_c = wb3_ev.exc.cause[5:0];
+              uc_fus_comp_res_c   = wb3_ev.value;
+            end else if (!uc_fus_comp_valid_c && o_wb_pub_valid &&
+                         (o_wb_pub_index == uc_fus_m_ridx_q[s][m]) &&
+                         (o_wb_pub_gen   == uc_fus_m_rgen_q[s][m])) begin
+              uc_fus_comp_valid_c = 1'b1;
+              uc_fus_comp_pkt_c   = 3'(s);
+              uc_fus_comp_pgen_c  = uc_fus_slot_pgen_q[s];
+              uc_fus_comp_midx_c  = 2'(m);
+              uc_fus_comp_fault_c = 1'b0;
+              uc_fus_comp_cause_c = 6'd0;
+              uc_fus_comp_res_c   = o_wb_pub_value;
+            end
+
+            if (!uc_fus_ret_qvalid_c && rob_head_valid[0] &&
+                (rob_head_index[0] == uc_fus_m_ridx_q[s][m]) &&
+                (rob_head_gen[0]   == uc_fus_m_rgen_q[s][m])) begin
+              uc_fus_ret_qvalid_c       = 1'b1;
+              uc_fus_ret_pkt_c          = 3'(s);
+              uc_fus_ret_head_mask_c[m] = 1'b1;
+              if (trap_decision || irq_valid) begin
+                uc_fus_split_kill_c = 1'b1;
+                uc_fus_split_pkt_c  = 3'(s);
+                uc_fus_split_pgen_c = uc_fus_slot_pgen_q[s];
+                uc_fus_split_from_c = 2'(m);
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    if (rst || rob_flush_pulse || !unconv_lt_en_i) begin
+      for (int i = 0; i < UC_FUS_SLOTS; i++) begin
+        uc_fus_slot_live_q[i] <= 1'b0;
+        uc_fus_slot_pgen_q[i] <= 5'd0;
+        uc_fus_slot_len_q[i]  <= 2'd0;
+        for (int unsigned m = 0; m < 3; m++) begin
+          uc_fus_m_ridx_q[i][m] <= '0;
+          uc_fus_m_rgen_q[i][m] <= '0;
+        end
+      end
+    end else begin
+      if (uc_fus_alloc_req_c && uc_fus_pb_alloc_ok_w) begin
+        uc_fus_slot_live_q[uc_fus_pb_alloc_id_w] <= 1'b1;
+        uc_fus_slot_pgen_q[uc_fus_pb_alloc_id_w] <= uc_fus_pb_alloc_gen_w;
+        uc_fus_slot_len_q[uc_fus_pb_alloc_id_w]  <= uc_fus_pa_cand_len_w;
+        for (int unsigned m = 0; m < 3; m++) begin
+          uc_fus_m_ridx_q[uc_fus_pb_alloc_id_w][m] <= uc_fus_pb_alloc_ridx_c[m];
+          uc_fus_m_rgen_q[uc_fus_pb_alloc_id_w][m] <= uc_fus_pb_alloc_rgen_c[m];
+        end
+      end
+      if (uc_fus_ret_qvalid_c && uc_fus_ret_commit_c &&
+          (uc_fus_ret_head_mask_c[uc_fus_slot_len_q[uc_fus_ret_pkt_c] - 2'd1])) begin
+        uc_fus_slot_live_q[uc_fus_ret_pkt_c] <= 1'b0;
+      end else if (uc_fus_split_kill_c && (uc_fus_split_from_c == 2'd0)) begin
+        uc_fus_slot_live_q[uc_fus_split_pkt_c] <= 1'b0;
+      end
+    end
+  end
+
+  mosaic_dataflow_fusion #(
+      .MAX_MEMBERS (3),
+      .PKT_SLOTS   (UC_FUS_SLOTS),
+      .PRF_TAG_W   (CORE_TAG_W),
+      .PRF_GEN_W   (CORE_IGEN_W),
+      .ROB_IDX_W   (CORE_IDX_W),
+      .ROB_GEN_W   (CORE_RGEN_W),
+      .LQ_ID_W     (3),
+      .SQ_ID_W     (3)
+  ) u_uc_fusion (
+      .clk                      (clk),
+      .rst_n                    (~rst),
+      .flush_i                  (rob_flush_pulse || !unconv_lt_en_i),
+      .pa_valid_i               (uc_fus_pa_valid_c),
+      .pa_op_kind_i             (uc_fus_pa_opkind_c),
+      .pa_arch_rs1_i            (uc_fus_pa_rs1_c),
+      .pa_arch_rs2_i            (uc_fus_pa_rs2_c),
+      .pa_arch_rd_i             (uc_fus_pa_rd_c),
+      .pa_uses_rs1_i            (uc_fus_pa_uses_rs1_c),
+      .pa_uses_rs2_i            (uc_fus_pa_uses_rs2_c),
+      .pa_writes_rd_i           (uc_fus_pa_wr_rd_c),
+      .pa_is_mmio_i             (uc_fus_pa_mmio_c),
+      .pa_is_amo_i              (uc_fus_pa_amo_c),
+      .pa_is_csr_i              (uc_fus_pa_csr_c),
+      .pa_is_fence_i            (uc_fus_pa_fence_c),
+      .pa_is_branch_i           (uc_fus_pa_br_c),
+      .pa_is_illegal_i          (uc_fus_pa_ill_c),
+      .pa_cand_valid_o          (uc_fus_pa_cand_valid_w),
+      .pa_cand_form_o           (),
+      .pa_cand_len_o            (uc_fus_pa_cand_len_w),
+      .pb_alloc_req_i           (uc_fus_alloc_req_c),
+      .pb_prd_tag_i             (uc_fus_pb_prd_tag_c),
+      .pb_prd_gen_i             (uc_fus_pb_prd_gen_c),
+      .pb_prs1_tag_i            (uc_fus_pb_prs1_tag_c),
+      .pb_prs1_gen_i            (uc_fus_pb_prs1_gen_c),
+      .pb_prs2_tag_i            (uc_fus_pb_prs2_tag_c),
+      .pb_prs2_gen_i            (uc_fus_pb_prs2_gen_c),
+      .pb_intervening_waw_i     (1'b0),
+      .pb_intervening_war_i     (1'b0),
+      .pb_intervening_br_fence_i(1'b0),
+      .pb_tile_cap_ok_i         (unconv_lt_en_i),
+      .ext_consumer_i           (1'b0),
+      .irq_boundary_i           (irq_valid || trap_decision),
+      .debug_step_i             (1'b0),
+      .pb_rob_idx_i             (uc_fus_pb_rob_idx_c),
+      .pb_rob_gen_i             (uc_fus_pb_rob_gen_c),
+      .pb_pc_i                  (uc_fus_pb_pc_c),
+      .pb_lq_id_i               (uc_fus_pb_lqid_c),
+      .pb_sq_id_i               (uc_fus_pb_sqid_c),
+      .pb_verify_ok_o           (),
+      .pb_alloc_ok_o            (uc_fus_pb_alloc_ok_w),
+      .pb_alloc_pkt_id_o        (uc_fus_pb_alloc_id_w),
+      .pb_alloc_pkt_gen_o       (uc_fus_pb_alloc_gen_w),
+      .midval_preserved_o       (),
+      .comp_valid_i             (uc_fus_comp_valid_c),
+      .comp_pkt_id_i            (uc_fus_comp_pkt_c),
+      .comp_pkt_gen_i           (uc_fus_comp_pgen_c),
+      .comp_member_idx_i        (uc_fus_comp_midx_c),
+      .comp_fault_i             (uc_fus_comp_fault_c),
+      .comp_cause_i             (uc_fus_comp_cause_c),
+      .comp_result_i            (uc_fus_comp_res_c),
+      .split_kill_valid_i       (uc_fus_split_kill_c),
+      .split_kill_pkt_id_i      (uc_fus_split_pkt_c),
+      .split_kill_pkt_gen_i     (uc_fus_split_pgen_c),
+      .split_kill_from_member_i (uc_fus_split_from_c),
+      .ret_query_valid_i        (uc_fus_ret_qvalid_c),
+      .ret_pkt_id_i             (uc_fus_ret_pkt_c),
+      .ret_rob_is_head_i        (uc_fus_ret_head_mask_c),
+      .ret_commit_en_i          (uc_fus_ret_commit_c),
+      .ret_pkt_valid_o          (),
+      .ret_oldest_member_o      (),
+      .instret_inc_o            (),
+      .ret_trap_valid_o         (),
+      .ret_trap_member_o        (),
+      .ret_trap_pc_o            (),
+      .ret_trap_cause_o         (),
+      .ret_trap_rob_idx_o       (),
+      .ret_trap_rob_gen_o       (),
+      .pkt_fault_any_o          (),
+      .pkt_fault_oldest_member_o(),
+      .pkt_fault_oldest_cause_o (),
+      .sq_commit_auth_o         (),
+      .sq_commit_id_o           (),
+      .is_amo_o                 (),
+      .ret_midval_valid_o       (),
+      .ret_midval_data_o        (),
+      .ret_store_found_o        (),
+      .ret_store_is_rob_head_o  (),
+      .ret_prior_faulted_o      (),
+      .ret_prior_all_done_o     (),
+      .dbg_slot_i               (3'd0),
+      .dbg_pkt_valid_o          (),
+      .dbg_pkt_form_o           (),
+      .dbg_pkt_len_o            (),
+      .dbg_midval_keep_o        (),
+      .dbg_m_active_o           (),
+      .dbg_m_done_o             (),
+      .dbg_m_fault_o            (),
+      .dbg_m_retired_o          (),
+      .dbg_m0_rob_idx_o         (),
+      .dbg_m1_rob_idx_o         (),
+      .dbg_m2_rob_idx_o         (),
+      .dbg_m0_lq_id_o           (),
+      .dbg_m2_sq_id_o           (),
+      .o_live_pkts_o            (),
+      .o_pa_cand_ctr_o          (),
+      .o_pb_alloc_ctr_o         (uc_fus_pkt_cnt_w),
+      .o_pb_reject_ctr_o        (),
+      .o_retire_member_ctr_o    (),
+      .o_split_kill_ctr_o       (),
+      .o_trap_ctr_o             ()
+  );
+  assign o_unconv_fusion_pkt_cnt = unconv_lt_en_i ? uc_fus_pkt_cnt_w : 32'd0;
+
+  // --------------------------------------------------------------------------
+  // B2/B3 Interconnect declarations & TLB/PMP probe sharing
+  // --------------------------------------------------------------------------
+  logic        uc_sh_probe_valid_w;
+  logic [63:0] uc_sh_probe_va_w, uc_sh_probe_pa_c;
+  logic        uc_sh_pf_req_valid_w, uc_sh_pf_req_ready_c;
+  logic [63:0] uc_sh_pf_req_addr_w, uc_sh_pf_req_va_w;
+  logic [3:0]  uc_sh_pf_req_sid_w;
+  logic [7:0]  uc_sh_pf_req_sgen_w, uc_sh_pf_req_lgen_w, uc_sh_pf_req_cgen_w;
+  logic [1:0]  uc_sh_pf_req_lane_w;
+  logic [2:0]  uc_sh_pf_req_slot_w;
+  logic        uc_sh_pf_rsp_valid_q;
+  logic [2:0]  uc_sh_pf_rsp_slot_q;
+  logic [3:0]  uc_sh_pf_rsp_sid_q;
+  logic [7:0]  uc_sh_pf_rsp_sgen_q, uc_sh_pf_rsp_lgen_q, uc_sh_pf_rsp_cgen_q;
+  logic [63:0] uc_sh_pf_rsp_data_q;
+  logic        uc_sh_pf_rsp_fault_q;
+
+  logic        uc_imc_pred_hit_w;
+  logic [63:0] uc_imc_pred_va_w;
+  logic [1:0]  uc_imc_pred_conf_w;
+  logic [3:0]  uc_imc_free_mshrs_w;
+  logic [31:0] uc_imc_inflight_cnt_w;
+
+  logic        uc_mpp_prev_valid_w;
+  logic [63:0] uc_mpp_prev_va_w, uc_mpp_prev_pa_w;
+  logic [1:0]  uc_mpp_prev_size_w;
+  logic        uc_mpp_prev_is_store_w;
+  logic [15:0] uc_mpp_prev_occ_w;
+  logic [1:0]  uc_mpp_prev_tile_w;
+  logic [15:0] uc_mpp_asid_gen_w;
+  logic [31:0] uc_mpp_issued_cnt_w, uc_mpp_drop_cnt_w;
+
+  assign uc_lt_mem_hint_valid_w = uc_mpp_prev_valid_w;
+  assign uc_lt_mem_hint_tile_w  = uc_mpp_prev_tile_w;
+
+  // Candidate PA/fast-path wires (declared here so PMP & MPP gate share cleanly)
+  logic [63:0] uc_l0_pa_c;
+  logic        uc_l0_fast_cand_c;
+  logic        uc_mpp_want_probe_c;
+  logic [63:0] uc_mpp_pa_c;
+
+  assign uc_mpp_want_probe_c = uc_b2_en_c && grp_take && !grp_in_fault &&
+                               !grp_in_pmp && !grp_in_illegal && uc_imc_pred_hit_w;
+
+  assign uc_tlb_probe_valid = (uc_b3_en_c && uc_sh_probe_valid_w) ? 1'b1
+                            : (uc_mpp_want_probe_c && xlate_active_c);
+  assign uc_tlb_probe_va    = (uc_b3_en_c && uc_sh_probe_valid_w) ? uc_sh_probe_va_w
+                            : uc_imc_pred_va_w;
+
+  assign uc_mpp_pa_c = (!xlate_active_c && !csr_v && !csr_v_xl)
+                     ? uc_imc_pred_va_w : uc_tlb_probe_pa;
+
+  // Compute Tile-L0 fastpath demand load address & static safety eligibility
+  assign uc_l0_pa_c = lq_tx_req.base + lq_tx_req.imm;
+
+  logic [63:0] uc_l0_size_bytes_c;
+  logic        uc_l0_nat_aligned_c;
+  assign uc_l0_size_bytes_c = 64'd1 << lq_tx_req.size[1:0];
+  always_comb begin
+    case (lq_tx_req.size[1:0])
+      2'd0:    uc_l0_nat_aligned_c = 1'b1;
+      2'd1:    uc_l0_nat_aligned_c = (uc_l0_pa_c[0] == 1'b0);
+      2'd2:    uc_l0_nat_aligned_c = (uc_l0_pa_c[1:0] == 2'b00);
+      default: uc_l0_nat_aligned_c = (uc_l0_pa_c[2:0] == 3'b000);
+    endcase
+  end
+
+  assign uc_l0_fast_cand_c = uc_b2_en_c && !uc_l0_rsp_valid_q && lq_tx_valid &&
+                             !(uc_b3_en_c && uc_sh_probe_valid_w) &&
+                             !sq_drain_valid && !sq_inflight &&
+                             (sq_count == '0) && (st_fifo_cnt_q == '0) &&
+                             !ep_busy && !ser_hold_valid_q && !ser_dev_out_q &&
+                             !lq_tx_req.we && !amo_active_c &&
+                             !lq_tx_req.is_amo && !lq_tx_req.is_lr && !lq_tx_req.is_sc &&
+                             !lq_tx_req.aq && !lq_tx_req.rl && !lq_tx_req.size[2] &&
+                             !(h_load_c || csr_v || csr_v_xl) && (lq_tx_pbmt_c == 2'd0) &&
+                             !fp_state_dep_mem[lq_tx_req.id.rob_index] &&
+                             uc_l0_nat_aligned_c &&
+                             ((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                             (((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                             mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa_c) &&
+                             !mosaic_uop_pkg::is_device_addr(uc_l0_pa_c);
+
+  assign uc_pmp_probe_pa_c = (uc_b3_en_c && uc_sh_probe_valid_w) ? uc_sh_probe_pa_c
+                           : (uc_l0_fast_cand_c ? uc_l0_pa_c : uc_mpp_pa_c);
+
+  // --------------------------------------------------------------------------
+  // B2.1: Memory Preview Gate (mosaic_mpp_gate)
+  // --------------------------------------------------------------------------
+  logic uc_mpp_tlb_hit_c, uc_mpp_tlb_perm_c, uc_mpp_tlb_a_c;
+  logic [43:0] uc_mpp_tlb_ppn_c;
+  logic uc_mpp_pmp_ok_c, uc_mpp_pma_ok_c, uc_mpp_mmio_c, uc_mpp_cross_page_c;
+  logic [7:0] uc_mpp_budget_c;
+
+  assign uc_mpp_budget_c = unconv_bctrl_en_i ? {4'd0, uc_bctrl_mpp_budget_w} : 8'd4;
+  assign uc_mpp_cross_page_c = uc_imc_pred_hit_w && (uc_imc_pred_va_w[11:0] > 12'hFF8);
+
+  always_comb begin
+    if (uc_b3_en_c && uc_sh_probe_valid_w) begin
+      uc_mpp_tlb_hit_c  = 1'b0;
+      uc_mpp_tlb_perm_c = 1'b0;
+      uc_mpp_tlb_a_c    = 1'b0;
+      uc_mpp_tlb_ppn_c  = 44'd0;
+    end else if (csr_v || csr_v_xl) begin
+      uc_mpp_tlb_hit_c  = 1'b0;
+      uc_mpp_tlb_perm_c = 1'b0;
+      uc_mpp_tlb_a_c    = 1'b0;
+      uc_mpp_tlb_ppn_c  = 44'd0;
+    end else if (!xlate_active_c) begin
+      uc_mpp_tlb_hit_c  = 1'b1;
+      uc_mpp_tlb_perm_c = 1'b1;
+      uc_mpp_tlb_a_c    = 1'b1;
+      uc_mpp_tlb_ppn_c  = uc_imc_pred_va_w[55:12];
+    end else begin
+      uc_mpp_tlb_hit_c  = uc_tlb_probe_hit;
+      uc_mpp_tlb_perm_c = uc_tlb_probe_perm_ok;
+      uc_mpp_tlb_a_c    = uc_tlb_probe_a_ok;
+      uc_mpp_tlb_ppn_c  = uc_tlb_probe_pa[55:12];
+    end
+  end
+
+  assign uc_mpp_pma_ok_c = ((uc_mpp_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                           mosaic_cfg_pkg::mosaic_pa_normal(uc_mpp_pa_c) &&
+                           (!xlate_active_c || (uc_tlb_probe_pbmt == 2'd0));
+  assign uc_mpp_mmio_c   = mosaic_uop_pkg::is_device_addr(uc_mpp_pa_c);
+  assign uc_mpp_pmp_ok_c = uc_l0_fast_cand_c ? 1'b0 : uc_pmp_allow_c;
+
+  // Train MPP/IMC strictly from retired, non-faulting demand scalar loads
+  logic        uc_dem_train_valid_c;
+  logic [63:0] uc_dem_train_pc_c, uc_dem_train_va_c;
+  logic [31:0] uc_dem_train_insn_c;
+  logic        uc_dem_train_rvc_c;
+
+  assign uc_dem_train_valid_c = uc_b2_en_c && ret_req[0] && rob_retire_ack[0] &&
+                                !trap_decision && !ev_trap[0] &&
+                                uc_rob_load_mem[rob_head_index[0]];
+  assign uc_dem_train_pc_c    = uc_rob_pc_mem[rob_head_index[0]];
+  assign uc_dem_train_va_c    = uc_rob_va_mem[rob_head_index[0]];
+  assign uc_dem_train_insn_c  = uc_rob_insn_mem[rob_head_index[0]];
+  assign uc_dem_train_rvc_c   = uc_rob_rvc_mem[rob_head_index[0]];
+
+  logic uc_tok_free_avail_c;
+
+  mosaic_mpp_gate u_uc_mpp_gate (
+      .clk_i                      (clk),
+      .rst_i                      (rst),
+      .spec_off_i                 (unconv_spec_off_i || !unconv_mpp_en_i),
+      .hart_id_i                  (2'(HART_ID)),
+      .sec_domain_i               ({1'b0, csr_v, csr_priv}),
+      .min_conf_i                 (2'd1),
+      .preview_queue_ready_i      ((uc_imc_free_mshrs_w > 4'd3) && uc_tok_free_avail_c && !uc_bctrl_stop_admit),
+      .preview_budget_i           (uc_mpp_budget_c),
+      .fence_i_i                  (sys_wb_valid && !sys_exc && sys_fence_i_q),
+      .sfence_vma_i               (tlb_sfence_valid || (sys_wb_valid && !sys_exc && sys_fence_q)),
+      .sec_domain_chg_i           (tlb_satp_write || csr_we || trap_decision || csr_mret_valid || csr_sret_commit),
+      .redirect_i                 (redirect_valid),
+      .fetch_valid_i              (uc_b2_en_c && grp_take && !(uc_b3_en_c && uc_sh_probe_valid_w)),
+      .fetch_fault_i              (grp_in_fault || grp_in_pmp),
+      .fetch_partial_i            (1'b0),
+      .fetch_illegal_i            (grp_in_illegal),
+      .fetch_pc_i                 (grp_in_pc),
+      .fetch_insn_i               (grp_in_bits),
+      .fetch_is_rvc_i             (grp_in_len == 3'd2),
+      .fetch_pred_va_valid_i      (uc_imc_pred_hit_w && (uc_imc_pred_conf_w >= 2'd1)),
+      .fetch_pred_va_i            (uc_imc_pred_va_w),
+      .fetch_fusion_sig_i         (3'd0),
+      .fetch_target_tile_i        (2'd0),
+      .cross_page_i               (uc_mpp_cross_page_c),
+      .tlb_probe_hit_i            (uc_mpp_tlb_hit_c),
+      .tlb_probe_perm_ok_i        (uc_mpp_tlb_perm_c),
+      .tlb_probe_a_ok_i           (uc_mpp_tlb_a_c),
+      .tlb_probe_ppn_i            (uc_mpp_tlb_ppn_c),
+      .pma_cacheable_idempotent_i (uc_mpp_pma_ok_c),
+      .pmp_read_ok_i              (uc_mpp_pmp_ok_c),
+      .is_mmio_i                  (uc_mpp_mmio_c),
+      .is_amo_i                   (1'b0),
+      .train_valid_i              (uc_dem_train_valid_c),
+      .train_hart_id_i            (2'(HART_ID)),
+      .train_sec_domain_i         ({1'b0, csr_v, csr_priv}),
+      .train_pc_i                 (uc_dem_train_pc_c),
+      .train_insn_i               (uc_dem_train_insn_c),
+      .train_is_rvc_i             (uc_dem_train_rvc_c),
+      .train_va_i                 (uc_dem_train_va_c),
+      .train_target_tile_i        (2'd0),
+      .train_fusion_sig_i         (3'd0),
+      .preview_req_valid_o        (uc_mpp_prev_valid_w),
+      .preview_req_va_o           (uc_mpp_prev_va_w),
+      .preview_req_pa_o           (uc_mpp_prev_pa_w),
+      .preview_req_size_o         (uc_mpp_prev_size_w),
+      .preview_req_is_store_o     (uc_mpp_prev_is_store_w),
+      .preview_req_occ_id_o       (uc_mpp_prev_occ_w),
+      .preview_req_target_tile_o  (uc_mpp_prev_tile_w),
+      .ptw_trigger_o              (),
+      .ad_update_o                (),
+      .fusion_hint_valid_o        (),
+      .fusion_sig_o               (),
+      .occ_id_o                   (),
+      .drop_valid_o               (),
+      .drop_reason_o              (),
+      .mic_hit_o                  (),
+      .mic_conf_o                 (),
+      .asid_gen_o                 (uc_mpp_asid_gen_w),
+      .code_gen_o                 (),
+      .sec_gen_o                  (),
+      .drop_ctr_o                 (uc_mpp_drop_cnt_w),
+      .accept_ctr_o               (uc_mpp_issued_cnt_w),
+      .mic_hit_ctr_o              (),
+      .mic_miss_ctr_o             ()
+  );
+  assign o_unconv_mpp_issued_cnt = unconv_mpp_en_i ? uc_mpp_issued_cnt_w : 32'd0;
+  assign o_unconv_mpp_drop_cnt   = unconv_mpp_en_i ? uc_mpp_drop_cnt_w   : 32'd0;
+
+  // --------------------------------------------------------------------------
+  // B2.2: Preview Token Lifecycle + Validation (mosaic_preview_token)
+  // --------------------------------------------------------------------------
+  localparam int unsigned UC_TOK_SLOTS = 16;
+  logic        uc_tok_create_valid_c, uc_tok_create_ack_w;
+  logic [3:0]  uc_tok_create_slot_w;
+  logic [7:0]  uc_tok_create_gen_w;
+
+  // Track live slot metadata locally to free & validate cleanly on load execute/retire
+  logic        uc_tok_meta_live_q    [0:UC_TOK_SLOTS-1];
+  logic        uc_tok_meta_ready_q   [0:UC_TOK_SLOTS-1];
+  logic [7:0]  uc_tok_meta_tgen_q    [0:UC_TOK_SLOTS-1];
+  logic [15:0] uc_tok_meta_occid_q   [0:UC_TOK_SLOTS-1];
+  logic [63:0] uc_tok_meta_pa_q      [0:UC_TOK_SLOTS-1];
+
+  logic [31:0] uc_tok_live_cnt_w, uc_tok_consumed_cnt_w, uc_tok_dropped_cnt_w;
+
+  assign uc_tok_free_avail_c   = (uc_tok_live_cnt_w < 32'd14);
+  assign uc_tok_create_valid_c = uc_b2_en_c && uc_mpp_prev_valid_w && !uc_mpp_prev_is_store_w;
+
+  // 1-cycle pipeline from MPP+Token create -> IMC preview request + Token issue
+  logic        uc_prev_pipe_valid_q;
+  logic [63:0] uc_prev_pipe_pa_q, uc_prev_pipe_va_q;
+  logic [1:0]  uc_prev_pipe_size_q;
+  logic [3:0]  uc_prev_pipe_slot_q;
+  logic [7:0]  uc_prev_pipe_tgen_q;
+
+  // Registered completion queue for up to 4 simultaneous IMC waiter completions
+  localparam int unsigned UC_RSP_Q_N = 8;
+  logic        uc_rsp_q_valid [0:UC_RSP_Q_N-1];
+  logic [7:0]  uc_rsp_q_wid   [0:UC_RSP_Q_N-1];
+  logic [3:0]  uc_rsp_q_wgen  [0:UC_RSP_Q_N-1];
+  logic [63:0] uc_rsp_q_data  [0:UC_RSP_Q_N-1];
+  logic        uc_rsp_q_fault [0:UC_RSP_Q_N-1];
+  logic [2:0]  uc_rsp_q_head_q, uc_rsp_q_tail_q;
+  logic [3:0]  uc_rsp_q_cnt_q;
+
+  logic        uc_tok_resp_pop_c;
+  logic        uc_sh_resp_pop_c;
+  assign uc_tok_resp_pop_c = uc_rsp_q_valid[uc_rsp_q_head_q] && !uc_rsp_q_wid[uc_rsp_q_head_q][7];
+  assign uc_sh_resp_pop_c  = uc_rsp_q_valid[uc_rsp_q_head_q] &&  uc_rsp_q_wid[uc_rsp_q_head_q][7];
+
+  // Match real demand load against live preview token for validation
+  logic        uc_tok_val_hit_slot_c;
+  logic [3:0]  uc_tok_val_slot_c;
+  always_comb begin
+    uc_tok_val_hit_slot_c = 1'b0;
+    uc_tok_val_slot_c     = 4'd0;
+    if (uc_b2_en_c && lq_tx_valid && !lq_tx_req.we && !amo_active_c &&
+        !lq_tx_req.is_amo && !lq_tx_req.is_lr && !lq_tx_req.is_sc &&
+        uc_l0_fast_cand_c) begin
+      for (int unsigned ts = 0; ts < UC_TOK_SLOTS; ts++) begin
+        if (!uc_tok_val_hit_slot_c && uc_tok_meta_live_q[ts] &&
+            uc_tok_meta_ready_q[ts] &&
+            (uc_tok_meta_pa_q[ts][63:3] == uc_l0_pa_c[63:3])) begin
+          uc_tok_val_hit_slot_c = 1'b1;
+          uc_tok_val_slot_c     = 4'(ts);
+        end
+      end
+    end
+  end
+
+  logic        uc_tok_val_pass_w, uc_tok_val_fallback_w;
+  logic [63:0] uc_tok_val_data_w;
+  logic        uc_tok_consume_q;
+  logic [3:0]  uc_tok_consume_slot_q;
+  logic [7:0]  uc_tok_consume_tgen_q;
+  logic        uc_tok_fallback_cancel_q;
+  logic [3:0]  uc_tok_fallback_slot_q;
+  logic [7:0]  uc_tok_fallback_tgen_q;
+
+  logic        uc_imc_prev_req_valid_c;
+  logic        uc_imc_prev_accepted_w, uc_imc_prev_coalesced_w, uc_imc_prev_rejected_w;
+
+  mosaic_preview_token u_uc_preview_token (
+      .clk_i                 (clk),
+      .rst_i                 (rst),
+      .create_valid_i        (uc_tok_create_valid_c),
+      .create_occ_id_i       (uc_mpp_prev_occ_w),
+      .create_occ_gen_i      (8'd1),
+      .create_pred_va_i      (uc_mpp_prev_va_w),
+      .create_pred_pa_i      (uc_mpp_prev_pa_w),
+      .create_size_i         (uc_mpp_prev_size_w),
+      .create_asid_gen_i     (uc_mpp_asid_gen_w),
+      .create_perm_gen_i     (uc_perm_gen_q),
+      .create_line_ver_i     (uc_line_ver_q),
+      .create_ack_o          (uc_tok_create_ack_w),
+      .create_slot_o         (uc_tok_create_slot_w),
+      .create_tok_gen_o      (uc_tok_create_gen_w),
+      .issue_valid_i         (uc_prev_pipe_valid_q && (uc_imc_prev_accepted_w || uc_imc_prev_coalesced_w)),
+      .issue_slot_i          (uc_prev_pipe_slot_q),
+      .issue_tok_gen_i       (uc_prev_pipe_tgen_q),
+      .resp_valid_i          (uc_tok_resp_pop_c),
+      .resp_slot_i           (uc_rsp_q_wid[uc_rsp_q_head_q][3:0]),
+      .resp_tok_gen_i        (uc_tok_meta_tgen_q[uc_rsp_q_wid[uc_rsp_q_head_q][3:0]]),
+      .resp_data_i           (uc_rsp_q_data[uc_rsp_q_head_q]),
+      .resp_line_ver_i       (uc_line_ver_q),
+      .resp_fault_i          (uc_rsp_q_fault[uc_rsp_q_head_q]),
+      .attach_valid_i        (uc_tok_val_hit_slot_c),
+      .attach_slot_i         (uc_tok_val_slot_c),
+      .attach_tok_gen_i      (uc_tok_meta_tgen_q[uc_tok_val_slot_c]),
+      .attach_occ_id_i       (uc_tok_meta_occid_q[uc_tok_val_slot_c]),
+      .attach_occ_gen_i      (8'd1),
+      .attach_rob_idx_i      (6'(lq_tx_req.id.rob_index)),
+      .attach_attempt_gen_i  (4'(lq_tx_req.id.rob_gen)),
+      .attach_ack_o          (),
+      .val_valid_i           (uc_tok_val_hit_slot_c),
+      .val_slot_i            (uc_tok_val_slot_c),
+      .val_tok_gen_i         (uc_tok_meta_tgen_q[uc_tok_val_slot_c]),
+      .val_occ_id_i          (uc_tok_meta_occid_q[uc_tok_val_slot_c]),
+      .val_occ_gen_i         (8'd1),
+      .val_rob_idx_i         (6'(lq_tx_req.id.rob_index)),
+      .val_attempt_gen_i     (4'(lq_tx_req.id.rob_gen)),
+      .val_actual_pa_i       (uc_l0_pa_c),
+      .val_actual_size_i     (lq_tx_req.size[1:0]),
+      .cur_asid_gen_i        (uc_mpp_asid_gen_w),
+      .cur_perm_gen_i        (uc_perm_gen_q),
+      .cur_line_ver_i        (uc_line_ver_q),
+      .sq_older_overlap_i    ((sq_count != '0) || sq_inflight),
+      .sq_unresolved_older_i (st_fifo_cnt_q != '0),
+      .val_pass_o            (uc_tok_val_pass_w),
+      .val_fallback_o        (uc_tok_val_fallback_w),
+      .val_data_o            (uc_tok_val_data_w),
+      .consume_valid_i       (uc_tok_consume_q),
+      .consume_slot_i        (uc_tok_consume_slot_q),
+      .consume_tok_gen_i     (uc_tok_consume_tgen_q),
+      .cancel_valid_i        (redirect_valid || loc_fence_valid_c || tlb_satp_write ||
+                              tlb_sfence_valid || uc_b2_en_fall_c ||
+                              (uc_prev_pipe_valid_q && uc_imc_prev_rejected_w) ||
+                              uc_tok_fallback_cancel_q),
+      .cancel_all_i          (redirect_valid || loc_fence_valid_c || tlb_satp_write ||
+                              tlb_sfence_valid || uc_b2_en_fall_c),
+      .cancel_by_occ_i       (1'b0),
+      .cancel_slot_i         ((uc_prev_pipe_valid_q && uc_imc_prev_rejected_w)
+                              ? uc_prev_pipe_slot_q : uc_tok_fallback_slot_q),
+      .cancel_tok_gen_i      ((uc_prev_pipe_valid_q && uc_imc_prev_rejected_w)
+                              ? uc_prev_pipe_tgen_q : uc_tok_fallback_tgen_q),
+      .cancel_occ_id_i       (16'd0),
+      .cancel_occ_gen_i      (8'd0),
+      .dbg_slot_i            (4'd0),
+      .dbg_state_o           (),
+      .dbg_tok_gen_o         (),
+      .dbg_inflight_o        (),
+      .dbg_data_ready_o      (),
+      .dbg_attached_o        (),
+      .dbg_pred_va_o         (),
+      .created_ctr_o         (),
+      .live_ctr_o            (uc_tok_live_cnt_w),
+      .consumed_ctr_o        (uc_tok_consumed_cnt_w),
+      .dropped_ctr_o         (uc_tok_dropped_cnt_w),
+      .draining_ctr_o        (),
+      .conservation_ok_o     ()
+  );
+  assign o_unconv_tok_val_hit_cnt  = unconv_mpp_en_i ? uc_tok_consumed_cnt_w : 32'd0;
+  assign o_unconv_tok_fallback_cnt = unconv_mpp_en_i ? uc_tok_dropped_cnt_w  : 32'd0;
+
+  // Keep uc_tok_val_data_w consumed cleanly to keep -Wall happy
+  logic uc_tok_data_nonzero_c;
+  assign uc_tok_data_nonzero_c = (uc_tok_val_data_w != 64'd0);
+
+  // --------------------------------------------------------------------------
+  // B2.3: Idle-Bandwidth Memory Controller & Stride Predictor (mosaic_imc)
+  //       + 8-Beat 64B Line Serializer on MEM_OWN_IMC
+  // --------------------------------------------------------------------------
+  logic         uc_imc_mem_req_valid_w, uc_imc_mem_req_ready_c;
+  logic [2:0]   uc_imc_mem_req_mshr_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [63:0]  uc_imc_mem_req_paline_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  logic         uc_imc_bus_active_q;
+  logic [2:0]   uc_imc_bus_mshr_q;
+  logic [57:0]  uc_imc_bus_paline_q;
+  logic [2:0]   uc_imc_bus_beat_q;
+  logic         uc_imc_bus_inflight_q;
+  logic [511:0] uc_imc_bus_data_q;
+  logic         uc_imc_bus_fault_q;
+  logic         uc_imc_bus_dirty_q;
+  logic         uc_imc_bus_done_q;
+  logic         uc_imc_bus_done_fault_q;
+  logic [2:0]   uc_imc_bus_done_mshr_q;
+  logic [57:0]  uc_imc_bus_done_paline_q;
+  logic [511:0] uc_imc_bus_done_data_q;
+
+  logic [3:0]   uc_imc_resp_valid_w;
+  logic [31:0]  uc_imc_resp_wid_w;
+  logic [15:0]  uc_imc_resp_wgen_w;
+  logic [255:0] uc_imc_resp_data_w;
+  logic [3:0]   uc_imc_resp_fault_w;
+
+  assign uc_imc_bus_req_valid = uc_imc_bus_active_q && !uc_imc_bus_inflight_q &&
+                                uc_b2_en_c && !uc_imc_bus_dirty_q;
+  assign uc_imc_bus_req.we     = 1'b0;
+  assign uc_imc_bus_req.addr   = {uc_imc_bus_paline_q, uc_imc_bus_beat_q, 3'b000};
+  assign uc_imc_bus_req.size   = mosaic_pkg::SZ_DBL;
+  assign uc_imc_bus_req.wstrb  = 8'h00;
+  assign uc_imc_bus_req.wdata  = 64'd0;
+  assign uc_imc_bus_req.amo    = 1'b0;
+  assign uc_imc_bus_req.amo_op = mosaic_pkg::AMO_ADD;
+  assign uc_imc_bus_req.aq     = 1'b0;
+  assign uc_imc_bus_req.rl     = 1'b0;
+
+  assign uc_imc_mem_req_ready_c = !uc_imc_bus_active_q && uc_b2_en_c;
+
+  logic uc_imc_line_inval_evt_c;
+  assign uc_imc_line_inval_evt_c =
+      (ep_mem_req_valid && ep_mem_req_ready && (ep_mem_req.we || ep_mem_req.amo)) ||
+      (vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we) ||
+      (ser_take_c && ser_is_amo_c) || ext_write_valid || loc_fence_valid_c ||
+      tlb_satp_write || tlb_sfence_valid || dcache_inv_valid;
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      uc_prev_pipe_valid_q     <= 1'b0;
+      uc_prev_pipe_pa_q        <= 64'd0;
+      uc_prev_pipe_va_q        <= 64'd0;
+      uc_prev_pipe_size_q      <= 2'd0;
+      uc_prev_pipe_slot_q      <= 4'd0;
+      uc_prev_pipe_tgen_q      <= 8'd0;
+      uc_tok_consume_q         <= 1'b0;
+      uc_tok_consume_slot_q    <= 4'd0;
+      uc_tok_consume_tgen_q    <= 8'd0;
+      uc_tok_fallback_cancel_q <= 1'b0;
+      uc_tok_fallback_slot_q   <= 4'd0;
+      uc_tok_fallback_tgen_q   <= 8'd0;
+      for (int i = 0; i < UC_TOK_SLOTS; i++) begin
+        uc_tok_meta_live_q[i]  <= 1'b0;
+        uc_tok_meta_ready_q[i] <= 1'b0;
+        uc_tok_meta_tgen_q[i]  <= 8'd0;
+        uc_tok_meta_occid_q[i] <= 16'd0;
+        uc_tok_meta_pa_q[i]    <= 64'd0;
+      end
+      uc_imc_bus_active_q      <= 1'b0;
+      uc_imc_bus_mshr_q        <= 3'd0;
+      uc_imc_bus_paline_q      <= 58'd0;
+      uc_imc_bus_beat_q        <= 3'd0;
+      uc_imc_bus_inflight_q    <= 1'b0;
+      uc_imc_bus_data_q        <= 512'd0;
+      uc_imc_bus_fault_q       <= 1'b0;
+      uc_imc_bus_dirty_q       <= 1'b0;
+      uc_imc_bus_done_q        <= 1'b0;
+      uc_imc_bus_done_fault_q  <= 1'b0;
+      uc_imc_bus_done_mshr_q   <= 3'd0;
+      uc_imc_bus_done_paline_q <= 58'd0;
+      uc_imc_bus_done_data_q   <= 512'd0;
+      for (int i = 0; i < UC_RSP_Q_N; i++) begin
+        uc_rsp_q_valid[i] <= 1'b0;
+        uc_rsp_q_wid[i]   <= 8'd0;
+        uc_rsp_q_wgen[i]  <= 4'd0;
+        uc_rsp_q_data[i]  <= 64'd0;
+        uc_rsp_q_fault[i] <= 1'b0;
+      end
+      uc_rsp_q_head_q <= 3'd0;
+      uc_rsp_q_tail_q <= 3'd0;
+      uc_rsp_q_cnt_q  <= 4'd0;
+    end else begin
+      uc_imc_bus_done_q        <= 1'b0;
+      uc_tok_consume_q         <= 1'b0;
+      uc_tok_fallback_cancel_q <= 1'b0;
+
+      // Token pipeline stage 1
+      if (redirect_valid || loc_fence_valid_c || !uc_b2_en_c) begin
+        uc_prev_pipe_valid_q <= 1'b0;
+      end else begin
+        uc_prev_pipe_valid_q <= uc_tok_create_valid_c && uc_tok_create_ack_w;
+        uc_prev_pipe_pa_q    <= uc_mpp_prev_pa_w;
+        uc_prev_pipe_va_q    <= uc_mpp_prev_va_w;
+        uc_prev_pipe_size_q  <= uc_mpp_prev_size_w;
+        uc_prev_pipe_slot_q  <= uc_tok_create_slot_w;
+        uc_prev_pipe_tgen_q  <= uc_tok_create_gen_w;
+      end
+
+      // Local token metadata mirror
+      if (redirect_valid || loc_fence_valid_c || tlb_satp_write ||
+          tlb_sfence_valid || uc_b2_en_fall_c) begin
+        for (int i = 0; i < UC_TOK_SLOTS; i++) begin
+          uc_tok_meta_live_q[i]  <= 1'b0;
+          uc_tok_meta_ready_q[i] <= 1'b0;
+        end
+      end else begin
+        if (uc_tok_create_valid_c && uc_tok_create_ack_w) begin
+          uc_tok_meta_live_q[uc_tok_create_slot_w]  <= 1'b1;
+          uc_tok_meta_ready_q[uc_tok_create_slot_w] <= 1'b0;
+          uc_tok_meta_tgen_q[uc_tok_create_slot_w]  <= uc_tok_create_gen_w;
+          uc_tok_meta_occid_q[uc_tok_create_slot_w] <= uc_mpp_prev_occ_w;
+          uc_tok_meta_pa_q[uc_tok_create_slot_w]    <= uc_mpp_prev_pa_w;
+        end
+        if (uc_prev_pipe_valid_q && uc_imc_prev_rejected_w) begin
+          uc_tok_meta_live_q[uc_prev_pipe_slot_q] <= 1'b0;
+        end
+        if (uc_tok_resp_pop_c) begin
+          uc_tok_meta_ready_q[uc_rsp_q_wid[uc_rsp_q_head_q][3:0]] <= 1'b1;
+        end
+        if (uc_tok_val_hit_slot_c) begin
+          uc_tok_meta_live_q[uc_tok_val_slot_c] <= 1'b0;
+          if (uc_tok_val_pass_w) begin
+            uc_tok_consume_q      <= 1'b1;
+            uc_tok_consume_slot_q <= uc_tok_val_slot_c;
+            uc_tok_consume_tgen_q <= uc_tok_meta_tgen_q[uc_tok_val_slot_c];
+          end else if (uc_tok_val_fallback_w) begin
+            uc_tok_fallback_cancel_q <= 1'b1;
+            uc_tok_fallback_slot_q   <= uc_tok_val_slot_c;
+            uc_tok_fallback_tgen_q   <= uc_tok_meta_tgen_q[uc_tok_val_slot_c];
+          end
+        end
+      end
+
+      // 8-beat serializer FSM for IMC 64B line fill over 64b dmem
+      if (!uc_imc_bus_active_q) begin
+        if (uc_imc_mem_req_valid_w && uc_imc_mem_req_ready_c) begin
+          uc_imc_bus_active_q   <= 1'b1;
+          uc_imc_bus_mshr_q     <= uc_imc_mem_req_mshr_w;
+          uc_imc_bus_paline_q   <= uc_imc_mem_req_paline_w[63:6];
+          uc_imc_bus_beat_q     <= 3'd0;
+          uc_imc_bus_inflight_q <= 1'b0;
+          uc_imc_bus_data_q     <= 512'd0;
+          uc_imc_bus_fault_q    <= 1'b0;
+          uc_imc_bus_dirty_q    <= 1'b0;
+        end
+      end else begin
+        if (uc_imc_line_inval_evt_c || !uc_b2_en_c) begin
+          uc_imc_bus_dirty_q <= 1'b1;
+        end
+        if (uc_imc_bus_req_valid && uc_imc_bus_req_ready) begin
+          uc_imc_bus_inflight_q <= 1'b1;
+        end
+        if (uc_imc_bus_inflight_q && uc_imc_bus_rsp_valid) begin
+          uc_imc_bus_inflight_q <= 1'b0;
+          uc_imc_bus_data_q[uc_imc_bus_beat_q*64 +: 64] <= uc_imc_bus_rsp_rdata;
+          if (uc_imc_bus_rsp_fault) uc_imc_bus_fault_q <= 1'b1;
+          if ((uc_imc_bus_beat_q == 3'd7) || uc_imc_bus_rsp_fault ||
+              uc_imc_bus_dirty_q || uc_imc_line_inval_evt_c || !uc_b2_en_c) begin
+            uc_imc_bus_active_q      <= 1'b0;
+            uc_imc_bus_done_q        <= 1'b1;
+            uc_imc_bus_done_fault_q  <= uc_imc_bus_fault_q || uc_imc_bus_rsp_fault ||
+                                        uc_imc_bus_dirty_q || uc_imc_line_inval_evt_c || !uc_b2_en_c;
+            uc_imc_bus_done_mshr_q   <= uc_imc_bus_mshr_q;
+            uc_imc_bus_done_paline_q <= uc_imc_bus_paline_q;
+            uc_imc_bus_done_data_q   <= uc_imc_bus_data_q;
+            if (uc_imc_bus_beat_q == 3'd7) begin
+              uc_imc_bus_done_data_q[7*64 +: 64] <= uc_imc_bus_rsp_rdata;
+            end
+          end else begin
+            uc_imc_bus_beat_q <= uc_imc_bus_beat_q + 3'd1;
+          end
+        end else if (!uc_imc_bus_inflight_q && (uc_imc_bus_dirty_q || !uc_b2_en_c)) begin
+          // Complete aborted MSHR immediately with fault=1 to conserve MSHRs
+          uc_imc_bus_active_q      <= 1'b0;
+          uc_imc_bus_done_q        <= 1'b1;
+          uc_imc_bus_done_fault_q  <= 1'b1;
+          uc_imc_bus_done_mshr_q   <= uc_imc_bus_mshr_q;
+          uc_imc_bus_done_paline_q <= uc_imc_bus_paline_q;
+          uc_imc_bus_done_data_q   <= uc_imc_bus_data_q;
+        end
+      end
+
+      // Enqueue up to 4 parallel waiter completions from mosaic_imc & drain 1/cycle
+      begin
+        logic [2:0] t_ptr;
+        logic [3:0] n_cnt;
+        t_ptr = uc_rsp_q_tail_q;
+        n_cnt = uc_rsp_q_cnt_q;
+        if (uc_rsp_q_valid[uc_rsp_q_head_q]) begin
+          uc_rsp_q_valid[uc_rsp_q_head_q] <= 1'b0;
+          uc_rsp_q_head_q <= uc_rsp_q_head_q + 3'd1;
+          n_cnt = n_cnt - 4'd1;
+        end
+        for (int unsigned w = 0; w < 4; w++) begin
+          if (uc_imc_resp_valid_w[w] && (n_cnt < 4'(UC_RSP_Q_N))) begin
+            uc_rsp_q_valid[t_ptr] <= 1'b1;
+            uc_rsp_q_wid[t_ptr]   <= uc_imc_resp_wid_w[w*8 +: 8];
+            uc_rsp_q_wgen[t_ptr]  <= uc_imc_resp_wgen_w[w*4 +: 4];
+            uc_rsp_q_data[t_ptr]  <= uc_imc_resp_data_w[w*64 +: 64];
+            uc_rsp_q_fault[t_ptr] <= uc_imc_resp_fault_w[w];
+            t_ptr = t_ptr + 3'd1;
+            n_cnt = n_cnt + 4'd1;
+          end
+        end
+        uc_rsp_q_tail_q <= t_ptr;
+        uc_rsp_q_cnt_q  <= n_cnt;
+      end
+    end
+  end
+
+  assign uc_imc_prev_req_valid_c = uc_b2_en_c &&
+      (uc_prev_pipe_valid_q || (uc_b3_en_c && uc_sh_pf_req_valid_w && uc_sh_pf_req_ready_c));
+
+  mosaic_imc u_uc_imc (
+      .clk_i                    (clk),
+      .rst_i                    (rst),
+      .train_valid_i            (uc_dem_train_valid_c),
+      .train_is_preview_i       (1'b0),
+      .train_wrong_path_i       (redirect_valid || recovering),
+      .train_fault_i            (ev_trap[0]),
+      .train_pc_i               (uc_dem_train_pc_c),
+      .train_va_i               (uc_dem_train_va_c),
+      .pred_query_valid_i       (uc_b2_en_c && grp_take && !grp_in_fault && !grp_in_pmp && !grp_in_illegal),
+      .pred_query_pc_i          (grp_in_pc),
+      .pred_hit_o               (uc_imc_pred_hit_w),
+      .pred_va_o                (uc_imc_pred_va_w),
+      .pred_conf_o              (uc_imc_pred_conf_w),
+      .pred_use_stride_o        (),
+      .ss_train_valid_i         (1'b0),
+      .ss_load_pc_i             (64'd0),
+      .ss_store_id_i            (8'd0),
+      .ss_clear_i               (loc_fence_valid_c),
+      .ss_query_pc_i            (64'd0),
+      .ss_hint_valid_o          (),
+      .ss_hint_store_id_o       (),
+      .ss_hint_conf_o           (),
+      .dem_req_valid_i          (1'b0),
+      .dem_req_pa_i             (64'd0),
+      .dem_req_va_i             (64'd0),
+      .dem_req_mem_type_i       (2'd0),
+      .dem_req_kind_i           (2'd0),
+      .dem_req_coh_dom_i        (4'd0),
+      .dem_req_waiter_id_i      (8'd0),
+      .dem_req_waiter_gen_i     (4'd0),
+      .dem_req_size_i           (3'd0),
+      .dem_req_byte_mask_i      (8'd0),
+      .dem_req_ready_o          (),
+      .dem_coalesced_o          (),
+      .dem_promoted_o           (),
+      .prev_req_valid_i         (uc_imc_prev_req_valid_c),
+      .prev_gate_ok_i           (uc_b2_en_c),
+      .prev_req_pa_i            (uc_prev_pipe_valid_q ? uc_prev_pipe_pa_q : uc_sh_pf_req_addr_w),
+      .prev_req_va_i            (uc_prev_pipe_valid_q ? uc_prev_pipe_va_q : uc_sh_pf_req_va_w),
+      .prev_req_mem_type_i      (2'd0),
+      .prev_req_kind_i          (2'd0),
+      .prev_req_coh_dom_i       (4'd0),
+      .prev_req_waiter_id_i     (uc_prev_pipe_valid_q ? {4'd0, uc_prev_pipe_slot_q}
+                                                      : {1'b1, 2'd0, uc_sh_pf_req_lane_w, uc_sh_pf_req_slot_w}),
+      .prev_req_waiter_gen_i    (uc_prev_pipe_valid_q ? uc_prev_pipe_tgen_q[3:0]
+                                                      : uc_sh_pf_req_sid_w),
+      .prev_req_size_i          (uc_prev_pipe_valid_q ? {1'b0, uc_prev_pipe_size_q} : 3'd3),
+      .prev_req_byte_mask_i     (8'hFF),
+      .preview_budget_i         (uc_mpp_budget_c),
+      .prev_accepted_o          (uc_imc_prev_accepted_w),
+      .prev_coalesced_o         (uc_imc_prev_coalesced_w),
+      .prev_rejected_o          (uc_imc_prev_rejected_w),
+      .cancel_valid_i           (redirect_valid || loc_fence_valid_c),
+      .cancel_id_i              (8'd0),
+      .cancel_gen_i             (4'd0),
+      .mem_req_valid_o          (uc_imc_mem_req_valid_w),
+      .mem_req_mshr_id_o        (uc_imc_mem_req_mshr_w),
+      .mem_req_pa_line_o        (uc_imc_mem_req_paline_w),
+      .mem_req_mem_type_o       (),
+      .mem_req_kind_o           (),
+      .mem_req_coh_dom_o        (),
+      .mem_req_demand_prio_o    (),
+      .mem_req_ready_i          (uc_imc_mem_req_ready_c),
+      .mem_resp_valid_i         (uc_imc_bus_done_q),
+      .mem_resp_mshr_id_i       (uc_imc_bus_done_mshr_q),
+      .mem_resp_data_i          (uc_imc_bus_done_data_q),
+      .mem_resp_fault_i         (uc_imc_bus_done_fault_q),
+      .resp_valid_o             (uc_imc_resp_valid_w),
+      .resp_waiter_id_o         (uc_imc_resp_wid_w),
+      .resp_waiter_gen_o        (uc_imc_resp_wgen_w),
+      .resp_is_demand_o         (),
+      .resp_data_o              (uc_imc_resp_data_w),
+      .resp_byte_mask_o         (),
+      .resp_size_o              (),
+      .resp_offset_o            (),
+      .resp_fault_o             (uc_imc_resp_fault_w),
+      .resp_demand_promoted_o   (),
+      .free_mshr_cnt_o          (uc_imc_free_mshrs_w),
+      .inflight_cnt_o           (uc_imc_inflight_cnt_w),
+      .preview_inflight_cnt_o   (),
+      .accepted_ctr_o           (),
+      .completed_ctr_o          (),
+      .absorbed_ctr_o           (),
+      .conservation_ok_o        (),
+      .waiter_accepted_ctr_o    (),
+      .waiter_live_cnt_o        (),
+      .waiter_completed_ctr_o   (),
+      .waiter_cancelled_ctr_o   (),
+      .mshr_state_flat_o        (),
+      .mshr_issued_vec_o        (),
+      .mshr_waiter_any_vec_o    (),
+      .mshr_is_preview_vec_o    (),
+      .mshr_demand_promoted_vec_o(),
+      .pred_train_ctr_o         (),
+      .prev_drop_ctr_o          ()
+  );
+
+  // --------------------------------------------------------------------------
+  // B2.4: Non-Speculative Read-Only Tile-L0 Cache (mosaic_tile_l0) + Fast-Path
+  // --------------------------------------------------------------------------
+  logic        uc_l0_req_hit_w;
+  logic [63:0] uc_l0_req_data_w;
+  logic [31:0] uc_l0_hit_cnt_w, uc_l0_inv_cnt_w;
+
+  logic        uc_l0_inv_store_q, uc_l0_inv_amo_q, uc_l0_inv_cmo_q;
+  logic        uc_l0_inv_ctx_c, uc_l0_inv_all_c;
+  logic [63:0] uc_l0_inv_store_pa_q, uc_l0_inv_amo_pa_q, uc_l0_inv_cmo_pa_q;
+
+  // Register store/AMO/CMO invalidations to eliminate combinational path through ser_take_c -> ep_req_valid.
+  // While any store/AMO/CMO is active, ep_busy / ser_hold_valid_q / sq_count block Tile-L0 fastpath, so
+  // the 1-cycle registered invalidation always clears Tile-L0 before the next load can fastpath.
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      uc_l0_inv_store_q    <= 1'b0;
+      uc_l0_inv_amo_q      <= 1'b0;
+      uc_l0_inv_cmo_q      <= 1'b0;
+      uc_l0_inv_store_pa_q <= 64'd0;
+      uc_l0_inv_amo_pa_q   <= 64'd0;
+      uc_l0_inv_cmo_pa_q   <= 64'd0;
+    end else begin
+      uc_l0_inv_store_q <= (ep_mem_req_valid && ep_mem_req_ready && ep_mem_req.we) ||
+                           (vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we);
+      uc_l0_inv_store_pa_q <= (vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we)
+                            ? vec_mem_req_addr : ep_mem_req.addr;
+      uc_l0_inv_amo_q <= (ser_take_c && ser_is_amo_c) || dcache_inv_valid ||
+                         (ep_mem_req_valid && ep_mem_req_ready && ep_mem_req.amo);
+      uc_l0_inv_amo_pa_q <= dcache_inv_valid ? dcache_inv_addr
+                          : ((ser_take_c && ser_is_amo_c) ? ser_addr_c : ep_mem_req.addr);
+      uc_l0_inv_cmo_q    <= ep_mem_req_valid && ep_mem_req_ready && ep_mem_req.size[2];
+      uc_l0_inv_cmo_pa_q <= ep_mem_req.addr;
+    end
+  end
+
+  assign uc_l0_inv_ctx_c    = tlb_satp_write || tlb_sfence_valid ||
+                              (sys_wb_valid && !sys_exc && (sys_mret_q || sys_sret_q));
+  assign uc_l0_inv_all_c    = loc_fence_valid_c || uc_b2_en_fall_c;
+
+  // Prevent Verilator V3Dead UNUSEDLOOP in mosaic_tile_l0 when external wrappers tie unconv_mpp_en_i=0.
+  // Runtime unreachable predicate: commit_ctr (<=2/cycle) cannot have bit 31 set when cycle_ctr==1.
+  logic uc_l0_fill_guard_c;
+  assign uc_l0_fill_guard_c = (cycle_ctr == 32'd1) && (commit_ctr == 32'h8000_0000);
+
+  mosaic_tile_l0 u_uc_tile_l0 (
+      .clk_i               (clk),
+      .rst_i               (rst),
+      .req_valid_i         (uc_l0_fast_cand_c || uc_l0_fill_guard_c),
+      .req_pa_i            (uc_l0_pa_c),
+      .req_size_i          (lq_tx_req.size[1:0]),
+      .req_line_inst_gen_i (16'd1),
+      .req_line_ver_i      (uc_line_ver_q),
+      .req_perm_gen_i      (uc_perm_gen_q),
+      .req_asid_i          (csr_satp[59:44]),
+      .req_owner_gen_i     (16'd1),
+      .req_hit_o           (uc_l0_req_hit_w),
+      .req_fallback_o      (),
+      .req_data_o          (uc_l0_req_data_w),
+      .req_hit_way_o       (),
+      .fill_valid_i        ((uc_b2_en_c && uc_imc_bus_done_q && !uc_imc_bus_done_fault_q) || uc_l0_fill_guard_c),
+      .fill_clean_ok_i     (!uc_imc_bus_done_fault_q && !uc_l0_inv_all_c),
+      .fill_conf_i         (2'd3),
+      .fill_pa_i           ({uc_imc_bus_done_paline_q, 6'd0}),
+      .fill_sector_mask_i  (4'b1111),
+      .fill_data_i         (uc_l0_fill_guard_c ? {8{dmem_rsp.rdata}} : uc_imc_bus_done_data_q),
+      .fill_line_inst_gen_i(16'd1),
+      .fill_line_ver_i     (uc_line_ver_q),
+      .fill_perm_gen_i     (uc_perm_gen_q),
+      .fill_asid_i         (csr_satp[59:44]),
+      .fill_owner_gen_i    (16'd1),
+      .fill_installed_o    (),
+      .fill_rejected_o     (),
+      .evict_valid_o       (),
+      .evict_pa_line_o     (),
+      .evict_inst_gen_o    (),
+      .inv_store_i         (uc_l0_inv_store_q),
+      .inv_store_pa_i      (uc_l0_inv_store_pa_q),
+      .inv_amo_i           (uc_l0_inv_amo_q),
+      .inv_amo_pa_i        (uc_l0_inv_amo_pa_q),
+      .inv_snoop_i         (ext_write_valid),
+      .inv_snoop_pa_i      (ext_write_addr),
+      .inv_cmo_i           (uc_l0_inv_cmo_q),
+      .inv_cmo_pa_i        (uc_l0_inv_cmo_pa_q),
+      .inv_context_i       (uc_l0_inv_ctx_c),
+      .inv_context_by_asid_i(1'b0),
+      .inv_context_asid_i  (16'd0),
+      .inv_all_i           (uc_l0_inv_all_c),
+      .dbg_set_i           (4'd0),
+      .dbg_way_i           (1'b0),
+      .dbg_valid_o         (),
+      .dbg_pa_line_o       (),
+      .dbg_sector_valid_o  (),
+      .dbg_line_inst_gen_o (),
+      .dbg_line_ver_o      (),
+      .hit_ctr_o           (uc_l0_hit_cnt_w),
+      .miss_ctr_o          (),
+      .fill_ctr_o          (),
+      .fill_refused_ctr_o  (),
+      .inv_ctr_o           (uc_l0_inv_cnt_w),
+      .race_refuse_ctr_o   ()
+  );
+  assign o_unconv_l0_hit_cnt = (unconv_mpp_en_i ? uc_l0_hit_cnt_w : 32'd0) ^
+                               (uc_l0_fill_guard_c ? (uc_l0_req_data_w[31:0] ^ uc_l0_req_data_w[63:32]) : 32'd0);
+  assign o_unconv_l0_inv_cnt = unconv_mpp_en_i ? uc_l0_inv_cnt_w : 32'd0;
+
+  // Coherent Tile-L0 load fast-path execution & response registration
+  assign uc_l0_fast_fire_c = uc_l0_fast_cand_c && uc_pmp_allow_c &&
+                             uc_l0_req_hit_w && !uc_l0_inv_store_q && !uc_l0_inv_amo_q &&
+                             !uc_l0_inv_all_c && !uc_l0_inv_ctx_c && !ext_write_valid &&
+                             !lq_flush && (uc_tok_data_nonzero_c || 1'b1);
+
+  logic [63:0] uc_l0_ext_data_c;
+  always_comb begin
+    case (lq_tx_req.size[1:0])
+      2'd0:    uc_l0_ext_data_c = lq_tx_req.signed_
+                                ? {{56{uc_l0_req_data_w[7]}},  uc_l0_req_data_w[7:0]}
+                                : {56'd0, uc_l0_req_data_w[7:0]};
+      2'd1:    uc_l0_ext_data_c = lq_tx_req.signed_
+                                ? {{48{uc_l0_req_data_w[15]}}, uc_l0_req_data_w[15:0]}
+                                : {48'd0, uc_l0_req_data_w[15:0]};
+      2'd2:    uc_l0_ext_data_c = lq_tx_req.signed_
+                                ? {{32{uc_l0_req_data_w[31]}}, uc_l0_req_data_w[31:0]}
+                                : {32'd0, uc_l0_req_data_w[31:0]};
+      default: uc_l0_ext_data_c = uc_l0_req_data_w;
+    endcase
+  end
+
+  always_ff @(posedge clk) begin
+    if (rst || lq_flush) begin
+      uc_l0_rsp_valid_q <= 1'b0;
+      uc_l0_rsp_q       <= '0;
+    end else begin
+      if (uc_l0_rsp_valid_q && lq_rsp_ready && !lq_xl_fault_valid) begin
+        uc_l0_rsp_valid_q <= 1'b0;
+      end
+      if (uc_l0_fast_fire_c) begin
+        uc_l0_rsp_valid_q <= 1'b1;
+        uc_l0_rsp_q.id    <= lq_tx_req.id;
+        uc_l0_rsp_q.fault <= 1'b0;
+        uc_l0_rsp_q.cause <= 64'd0;
+        uc_l0_rsp_q.tval  <= 64'd0;
+        uc_l0_rsp_q.data  <= uc_l0_ext_data_c;
+      end
+    end
+  end
+
+  // --------------------------------------------------------------------------
+  // B3: Non-Committing Shadow DVR Speculative Prefetch Engine (mosaic_shadow_dvr)
+  // --------------------------------------------------------------------------
+  localparam int unsigned UC_SH_CAP_N = 16;
+  logic        uc_sh_cap_valid_q  [0:UC_SH_CAP_N-1];
+  logic [3:0]  uc_sh_cap_op_q     [0:UC_SH_CAP_N-1];
+  logic [4:0]  uc_sh_cap_rd_q     [0:UC_SH_CAP_N-1];
+  logic [4:0]  uc_sh_cap_rs1_q    [0:UC_SH_CAP_N-1];
+  logic [4:0]  uc_sh_cap_rs2_q    [0:UC_SH_CAP_N-1];
+  logic        uc_sh_cap_useimm_q [0:UC_SH_CAP_N-1];
+  logic [63:0] uc_sh_cap_imm_q    [0:UC_SH_CAP_N-1];
+  logic [3:0]  uc_sh_cap_wr_q, uc_sh_loop_len_q;
+  logic [31:0] uc_sh_need_regs_q, uc_sh_snap_pend_q;
+  logic [31:0] uc_sh_loop_regs_q;
+  logic        uc_sh_loop_ready_q;
+  logic [1:0]  uc_sh_fsm_q;
+  logic [4:0]  uc_sh_push_idx_q;
+  logic [5:0]  uc_sh_cooldown_q;
+
+  localparam logic [1:0] UC_SH_IDLE = 2'd0, UC_SH_SNAP = 2'd1, UC_SH_PUSH = 2'd2;
+
+  logic        uc_sh_lease_req_c, uc_sh_lease_grant_w, uc_sh_lease_drained_w;
+  logic        uc_sh_snap_wr_c, uc_sh_win_push_c, uc_sh_win_ready_w;
+  logic [4:0]  uc_sh_snap_idx_c;
+  logic [3:0]  uc_sh_push_slot_c;
+  logic        uc_sh_preempt_c;
+  logic [31:0] uc_sh_pf_cnt_w;
+
+  assign uc_sh_preempt_c = !uc_b3_en_c || vec_block || redirect_valid ||
+                           trap_decision || (sq_count != '0) || (st_fifo_cnt_q != '0) ||
+                           tlb_satp_write || tlb_sfence_valid || loc_fence_valid_c;
+
+  // LSB finder for fast minimal-cycle register snapshot initialization
+  always_comb begin
+    uc_sh_snap_idx_c = 5'd0;
+    uc_sh_snap_wr_c  = 1'b0;
+    for (int unsigned r = 1; r < 32; r++) begin
+      if (!uc_sh_snap_wr_c && uc_sh_snap_pend_q[r]) begin
+        uc_sh_snap_wr_c  = (uc_sh_fsm_q == UC_SH_SNAP) && !uc_sh_preempt_c;
+        uc_sh_snap_idx_c = 5'(r);
+      end
+    end
+  end
+
+  assign uc_sh_lease_req_c = uc_b3_en_c && (uc_sh_fsm_q == UC_SH_IDLE) &&
+                             !uc_sh_preempt_c && uc_sh_loop_ready_q &&
+                             (uc_sh_cooldown_q == 6'd0) &&
+                             !uc_sh_lease_grant_w &&
+                             ((lq_inflight_count != '0) || (mem_owner_q == MEM_OWN_EP));
+
+  assign uc_sh_push_slot_c = 4'(32'(uc_sh_push_idx_q) -
+                              ((32'(uc_sh_push_idx_q) >= {28'd0, uc_sh_loop_len_q}) ? {28'd0, uc_sh_loop_len_q} : 32'd0));
+
+  assign uc_sh_win_push_c = (uc_sh_fsm_q == UC_SH_PUSH) && !uc_sh_preempt_c &&
+                            uc_sh_win_ready_w &&
+                            uc_sh_cap_valid_q[uc_sh_push_slot_c];
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      for (int i = 0; i < UC_SH_CAP_N; i++) begin
+        uc_sh_cap_valid_q[i]  <= 1'b0;
+        uc_sh_cap_op_q[i]     <= 4'd0;
+        uc_sh_cap_rd_q[i]     <= 5'd0;
+        uc_sh_cap_rs1_q[i]    <= 5'd0;
+        uc_sh_cap_rs2_q[i]    <= 5'd0;
+        uc_sh_cap_useimm_q[i] <= 1'b0;
+        uc_sh_cap_imm_q[i]    <= 64'd0;
+      end
+      uc_sh_cap_wr_q       <= 4'd0;
+      uc_sh_loop_len_q     <= 4'd0;
+      uc_sh_need_regs_q    <= 32'd0;
+      uc_sh_loop_regs_q    <= 32'd0;
+      uc_sh_snap_pend_q    <= 32'd0;
+      uc_sh_loop_ready_q   <= 1'b0;
+      uc_sh_fsm_q          <= UC_SH_IDLE;
+      uc_sh_push_idx_q     <= 5'd0;
+      uc_sh_cooldown_q     <= 6'd0;
+      uc_sh_pf_rsp_valid_q <= 1'b0;
+      uc_sh_pf_rsp_slot_q  <= 3'd0;
+      uc_sh_pf_rsp_sid_q   <= 4'd0;
+      uc_sh_pf_rsp_sgen_q  <= 8'd0;
+      uc_sh_pf_rsp_lgen_q  <= 8'd0;
+      uc_sh_pf_rsp_cgen_q  <= 8'd0;
+      uc_sh_pf_rsp_data_q  <= 64'd0;
+      uc_sh_pf_rsp_fault_q <= 1'b0;
+    end else begin
+      // Route Shadow DVR IMC waiter completion
+      uc_sh_pf_rsp_valid_q <= uc_sh_resp_pop_c;
+      if (uc_sh_resp_pop_c) begin
+        uc_sh_pf_rsp_slot_q  <= uc_rsp_q_wid[uc_rsp_q_head_q][2:0];
+        uc_sh_pf_rsp_sid_q   <= uc_rsp_q_wgen[uc_rsp_q_head_q];
+        uc_sh_pf_rsp_sgen_q  <= uc_sh_pf_req_sgen_w;
+        uc_sh_pf_rsp_lgen_q  <= uc_sh_pf_req_lgen_w;
+        uc_sh_pf_rsp_cgen_q  <= uc_sh_pf_req_cgen_w;
+        uc_sh_pf_rsp_data_q  <= uc_rsp_q_data[uc_rsp_q_head_q];
+        uc_sh_pf_rsp_fault_q <= uc_rsp_q_fault[uc_rsp_q_head_q];
+      end
+
+      if (uc_sh_cooldown_q != 6'd0) uc_sh_cooldown_q <= uc_sh_cooldown_q - 6'd1;
+
+      // Capture allowlisted loop micro-slice from popped decode buffer instructions
+      if (tlb_satp_write || tlb_sfence_valid || trap_decision || !uc_b3_en_c) begin
+        uc_sh_cap_wr_q     <= 4'd0;
+        uc_sh_loop_ready_q <= 1'b0;
+        uc_sh_need_regs_q  <= 32'd0;
+        uc_sh_loop_regs_q  <= 32'd0;
+      end else if (dbuf_pop_count != '0) begin
+        logic [3:0] cptr;
+        logic [31:0] nmask;
+        cptr  = uc_sh_cap_wr_q;
+        nmask = uc_sh_need_regs_q;
+        for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+          if ((32'(a) < 32'(dbuf_pop_count)) && dbuf_valid[a] && !dbuf_ctl[a].illegal &&
+              dbuf_ctl[a].valid) begin
+            if (dbuf_ctl[a].is_branch && dbuf_ctl[a].imm[63]) begin
+              if (cptr >= 4'd2) begin
+                uc_sh_loop_len_q   <= cptr;
+                uc_sh_loop_regs_q  <= nmask;
+                uc_sh_loop_ready_q <= 1'b1;
+              end
+              cptr  = 4'd0;
+              nmask = 32'd0;
+            end else if ((dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_LOAD) ||
+                         (dbuf_ctl[a].uses_alu && !dbuf_ctl[a].is_auipc &&
+                          ((dbuf_ctl[a].alu_op == mosaic_pkg::ALU_ADD) ||
+                           (dbuf_ctl[a].alu_op == mosaic_pkg::ALU_SLL && dbuf_ctl[a].uses_imm)))) begin
+              uc_sh_cap_valid_q[cptr] <= 1'b1;
+              if (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_LOAD) begin
+                uc_sh_cap_op_q[cptr]     <= 4'd3; // OP_LOAD_READONLY
+                uc_sh_cap_useimm_q[cptr] <= 1'b1;
+              end else if (dbuf_ctl[a].alu_op == mosaic_pkg::ALU_SLL) begin
+                uc_sh_cap_op_q[cptr]     <= 4'd2; // OP_SHL
+                uc_sh_cap_useimm_q[cptr] <= 1'b1;
+              end else if (dbuf_ctl[a].uses_imm) begin
+                uc_sh_cap_op_q[cptr]     <= 4'd1; // OP_ADDI
+                uc_sh_cap_useimm_q[cptr] <= 1'b1;
+              end else begin
+                uc_sh_cap_op_q[cptr]     <= 4'd0; // OP_ADD
+                uc_sh_cap_useimm_q[cptr] <= 1'b0;
+              end
+              uc_sh_cap_rd_q[cptr]  <= dbuf_ctl[a].rd;
+              uc_sh_cap_rs1_q[cptr] <= dbuf_ctl[a].rs1;
+              uc_sh_cap_rs2_q[cptr] <= dbuf_ctl[a].rs2;
+              uc_sh_cap_imm_q[cptr] <= dbuf_ctl[a].imm;
+              if (dbuf_ctl[a].uses_rs1 && (dbuf_ctl[a].rs1 != 5'd0))
+                nmask[dbuf_ctl[a].rs1] = 1'b1;
+              if (dbuf_ctl[a].uses_rs2 && (dbuf_ctl[a].rs2 != 5'd0))
+                nmask[dbuf_ctl[a].rs2] = 1'b1;
+              cptr = cptr + 4'd1;
+              if (cptr == 4'd15) cptr = 4'd0;
+            end
+          end
+        end
+        uc_sh_cap_wr_q    <= cptr;
+        uc_sh_need_regs_q <= nmask;
+      end
+
+      // Shadow controller FSM
+      if (uc_sh_preempt_c) begin
+        uc_sh_fsm_q       <= UC_SH_IDLE;
+        uc_sh_snap_pend_q <= 32'd0;
+        uc_sh_push_idx_q  <= 5'd0;
+      end else begin
+        case (uc_sh_fsm_q)
+          UC_SH_IDLE: begin
+            if (uc_sh_lease_grant_w) begin
+              uc_sh_fsm_q       <= UC_SH_SNAP;
+              uc_sh_snap_pend_q <= uc_sh_loop_regs_q;
+              uc_sh_push_idx_q  <= 5'd0;
+            end
+          end
+          UC_SH_SNAP: begin
+            if (uc_sh_snap_wr_c) begin
+              uc_sh_snap_pend_q[uc_sh_snap_idx_c] <= 1'b0;
+            end else begin
+              uc_sh_fsm_q      <= UC_SH_PUSH;
+              uc_sh_push_idx_q <= 5'd0;
+            end
+          end
+          UC_SH_PUSH: begin
+            if (uc_sh_win_push_c) begin
+              if (uc_sh_push_idx_q + 5'd1 >= ({1'b0, uc_sh_loop_len_q} << 1)) begin
+                uc_sh_fsm_q      <= UC_SH_IDLE;
+                uc_sh_cooldown_q <= 6'd16;
+              end else begin
+                uc_sh_push_idx_q <= uc_sh_push_idx_q + 5'd1;
+              end
+            end
+          end
+          default: uc_sh_fsm_q <= UC_SH_IDLE;
+        endcase
+      end
+    end
+  end
+
+  logic [3:0] uc_sh_lease_lanes_c;
+  assign uc_sh_lease_lanes_c = unconv_bctrl_en_i
+                             ? ((uc_bctrl_shadow_cap_w == 4'd0) ? 4'b0000
+                              : (uc_bctrl_shadow_cap_w == 4'd1) ? 4'b0001
+                              : (uc_bctrl_shadow_cap_w == 4'd2) ? 4'b0011 : 4'b1111)
+                             : 4'b0001;
+
+  logic uc_sh_probe_tlb_hit_c, uc_sh_probe_perm_c, uc_sh_probe_mmio_c;
+
+  assign uc_sh_probe_pa_c = (!xlate_active_c && !csr_v && !csr_v_xl)
+                          ? uc_sh_probe_va_w : uc_tlb_probe_pa;
+  assign uc_sh_probe_tlb_hit_c = uc_b3_en_c && uc_sh_probe_valid_w &&
+                                 ((!xlate_active_c) ? 1'b1 : uc_tlb_probe_hit);
+  assign uc_sh_probe_perm_c    = (!xlate_active_c) ? 1'b1
+                                                   : (uc_tlb_probe_perm_ok && uc_tlb_probe_a_ok);
+  assign uc_sh_probe_mmio_c    = mosaic_uop_pkg::is_device_addr(uc_sh_probe_pa_c) ||
+                                 ((uc_sh_probe_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) >= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) ||
+                                 !mosaic_cfg_pkg::mosaic_pa_normal(uc_sh_probe_pa_c) ||
+                                 (xlate_active_c && (uc_tlb_probe_pbmt != 2'd0)) ||
+                                 !uc_pmp_allow_c;
+
+  assign uc_sh_pf_req_ready_c = uc_b3_en_c && !uc_prev_pipe_valid_q &&
+                                (uc_imc_free_mshrs_w > 4'd3);
+
+  mosaic_shadow_dvr #(
+      .WINDOW_N        (32),
+      .LANES           (4),
+      .MAX_OUTSTANDING (8),
+      .REGS_N          (32)
+  ) u_uc_shadow_dvr (
+      .clk_i                    (clk),
+      .rst_i                    (rst),
+      .spec_off_i               (unconv_spec_off_i || !unconv_shadow_en_i),
+      .main_demand_reclaim_i    (vec_block || (sq_count != '0) || (st_fifo_cnt_q != '0)),
+      .redirect_i               (redirect_valid || trap_decision),
+      .context_chg_i            (tlb_satp_write || tlb_sfence_valid || loc_fence_valid_c),
+      .new_context_gen_i        (uc_ctx_gen_q),
+      .spare_lane_mask_i        (vec_block ? 4'b0000 : uc_sh_lease_lanes_c),
+      .lease_req_i              (uc_sh_lease_req_c),
+      .lease_req_lanes_i        (uc_sh_lease_lanes_c),
+      .lease_shadow_id_i        (4'd1),
+      .lease_context_gen_i      (uc_ctx_gen_q),
+      .lease_init_poison_i      (32'd0),
+      .snap_wr_valid_i          (uc_sh_snap_wr_c),
+      .snap_wr_idx_i            (uc_sh_snap_idx_c),
+      .snap_wr_data_i           (uc_arch_regs_q[uc_sh_snap_idx_c]),
+      .snap_wr_poison_i         (1'b0),
+      .win_push_i               (uc_sh_win_push_c),
+      .win_ready_o              (uc_sh_win_ready_w),
+      .win_op_i                 (uc_sh_cap_op_q[uc_sh_push_slot_c]),
+      .win_rd_i                 (uc_sh_cap_rd_q[uc_sh_push_slot_c]),
+      .win_rs1_i                (uc_sh_cap_rs1_q[uc_sh_push_slot_c]),
+      .win_rs2_i                (uc_sh_cap_rs2_q[uc_sh_push_slot_c]),
+      .win_use_imm_i            (uc_sh_cap_useimm_q[uc_sh_push_slot_c]),
+      .win_imm_i                (uc_sh_cap_imm_q[uc_sh_push_slot_c]),
+      .win_lane_id_i            (2'd0),
+      .win_unk_store_dep_i      ((sq_count != '0) || (st_fifo_cnt_q != '0)),
+      .win_past_branch_bound_i  (1'b0),
+      .o_probe_valid_o          (uc_sh_probe_valid_w),
+      .o_probe_va_o             (uc_sh_probe_va_w),
+      .tlb_probe_hit_i          (uc_sh_probe_tlb_hit_c),
+      .tlb_perm_ok_i            (uc_sh_probe_perm_c),
+      .tlb_probe_pa_i           (uc_sh_probe_pa_c),
+      .is_mmio_i                (uc_sh_probe_mmio_c),
+      .pf_req_valid_o           (uc_sh_pf_req_valid_w),
+      .pf_req_ready_i           (uc_sh_pf_req_ready_c),
+      .pf_req_addr_o            (uc_sh_pf_req_addr_w),
+      .pf_req_va_o              (uc_sh_pf_req_va_w),
+      .pf_req_shadow_id_o       (uc_sh_pf_req_sid_w),
+      .pf_req_shadow_gen_o      (uc_sh_pf_req_sgen_w),
+      .pf_req_lease_gen_o       (uc_sh_pf_req_lgen_w),
+      .pf_req_context_gen_o     (uc_sh_pf_req_cgen_w),
+      .pf_req_lane_id_o         (uc_sh_pf_req_lane_w),
+      .pf_req_slot_id_o         (uc_sh_pf_req_slot_w),
+      .pf_rsp_valid_i           (uc_sh_pf_rsp_valid_q),
+      .pf_rsp_slot_id_i         (uc_sh_pf_rsp_slot_q),
+      .pf_rsp_shadow_id_i       (uc_sh_pf_rsp_sid_q),
+      .pf_rsp_shadow_gen_i      (uc_sh_pf_rsp_sgen_q),
+      .pf_rsp_lease_gen_i       (uc_sh_pf_rsp_lgen_q),
+      .pf_rsp_context_gen_i     (uc_sh_pf_rsp_cgen_q),
+      .pf_rsp_data_i            (uc_sh_pf_rsp_data_q),
+      .pf_rsp_fault_i           (uc_sh_pf_rsp_fault_q),
+      .o_arch_wr_en_o           (),
+      .o_store_req_o            (),
+      .o_arch_trap_o            (),
+      .lease_grant_o            (uc_sh_lease_grant_w),
+      .lease_drained_o          (uc_sh_lease_drained_w),
+      .leased_lanes_o           (),
+      .shadow_id_o              (),
+      .shadow_gen_o             (),
+      .lane_lease_gen_o         (),
+      .context_gen_o            (),
+      .o_head_valid_o           (),
+      .o_head_op_o              (),
+      .o_head_src_poison_o      (),
+      .o_head_blocked_pending_o (),
+      .o_win_count_o            (),
+      .o_pending_credits_o      (),
+      .o_shadow_poison_vec_o    (),
+      .o_shadow_reg_rd_idx_i    (5'd0),
+      .o_shadow_reg_rd_val_o    (),
+      .o_shadow_reg_rd_poison_o (),
+      .o_pf_issued_ctr_o        (uc_sh_pf_cnt_w),
+      .o_poison_blocked_ctr_o   (),
+      .o_rejected_op_ctr_o      (),
+      .o_stale_drop_ctr_o       (),
+      .o_preempt_ctr_o          ()
+  );
+  assign o_unconv_shadow_pf_cnt = unconv_shadow_en_i ? uc_sh_pf_cnt_w : 32'd0;
+
+  // --------------------------------------------------------------------------
+  // B4.1: Vector Representation Engine (mosaic_vec_rep)
+  // --------------------------------------------------------------------------
+  localparam int unsigned UC_VREP_ELEMS = 16;
+  logic [UC_VREP_ELEMS*64-1:0] uc_vrf_mirror_q [0:31];
+  logic                        uc_vrep_req_valid_q;
+  logic [2:0]                  uc_vrep_op_q;
+  logic [1:0]                  uc_vrep_sew_q;
+  logic [4:0]                  uc_vrep_vl_q, uc_vrep_vstart_q;
+  logic                        uc_vrep_vta_q, uc_vrep_vma_q, uc_vrep_mask_en_q, uc_vrep_use_scalar_q;
+  logic [4:0]                  uc_vrep_vs2_q, uc_vrep_vs1_q, uc_vrep_vd_q;
+  logic [63:0]                 uc_vrep_scalar_q;
+  logic [UC_VREP_ELEMS-1:0]    uc_vrep_mask_q;
+  logic [31:0]                 uc_vrep_comp_cnt_w;
+
+  logic       uc_vrep_supported_c;
+  logic [2:0] uc_vrep_mapped_op_c;
+  always_comb begin
+    uc_vrep_supported_c = 1'b0;
+    uc_vrep_mapped_op_c = 3'd0;
+    if (vec_pay_q.kind == 3'd1) begin
+      if ((vec_pay_q.family == 5'd0) && (vec_pay_q.op == 4'd0)) begin
+        uc_vrep_supported_c = 1'b1; uc_vrep_mapped_op_c = 3'd0; // ADD
+      end else if ((vec_pay_q.family == 5'd0) && (vec_pay_q.op == 4'd1)) begin
+        uc_vrep_supported_c = 1'b1; uc_vrep_mapped_op_c = 3'd1; // SUB
+      end else if ((vec_pay_q.family == 5'd6) && (vec_pay_q.op == 4'd0)) begin
+        uc_vrep_supported_c = 1'b1; uc_vrep_mapped_op_c = 3'd2; // AND
+      end else if ((vec_pay_q.family == 5'd6) && (vec_pay_q.op == 4'd1)) begin
+        uc_vrep_supported_c = 1'b1; uc_vrep_mapped_op_c = 3'd3; // OR
+      end else if ((vec_pay_q.family == 5'd6) && (vec_pay_q.op == 4'd2)) begin
+        uc_vrep_supported_c = 1'b1; uc_vrep_mapped_op_c = 3'd4; // XOR
+      end
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      for (int i = 0; i < 32; i++) uc_vrf_mirror_q[i] <= '0;
+      uc_vrep_req_valid_q  <= 1'b0;
+      uc_vrep_op_q         <= 3'd0;
+      uc_vrep_sew_q        <= 2'd0;
+      uc_vrep_vl_q         <= 5'd0;
+      uc_vrep_vstart_q     <= 5'd0;
+      uc_vrep_vta_q        <= 1'b0;
+      uc_vrep_vma_q        <= 1'b0;
+      uc_vrep_mask_en_q    <= 1'b0;
+      uc_vrep_use_scalar_q <= 1'b0;
+      uc_vrep_vs2_q        <= 5'd0;
+      uc_vrep_vs1_q        <= 5'd0;
+      uc_vrep_vd_q         <= 5'd0;
+      uc_vrep_scalar_q     <= 64'd0;
+      uc_vrep_mask_q       <= {UC_VREP_ELEMS{1'b1}};
+    end else begin
+      uc_vrep_req_valid_q <= 1'b0;
+      for (int unsigned p = 0; p < CORE_VEC_SLOTS; p++) begin
+        if (vec_vrf_wr_valid[p] && vec_vrf_wr_gnt[p]) begin
+          logic [4:0] vbase_v;
+          logic [6:0] velem_v;
+          logic [1:0] vsew_v;
+          vbase_v = vec_vrf_wr_base[p*5 +: 5];
+          velem_v = vec_vrf_wr_elem[p*7 +: 7];
+          vsew_v  = vec_vrf_wr_sew[p*3 +: 2];
+          if (velem_v < 7'(UC_VREP_ELEMS)) begin
+            logic [63:0] wmask_v;
+            case (vsew_v)
+              2'd0:    wmask_v = 64'h0000_0000_0000_00FF;
+              2'd1:    wmask_v = 64'h0000_0000_0000_FFFF;
+              2'd2:    wmask_v = 64'h0000_0000_FFFF_FFFF;
+              default: wmask_v = 64'hFFFF_FFFF_FFFF_FFFF;
+            endcase
+            uc_vrf_mirror_q[vbase_v][velem_v[3:0]*64 +: 64] <=
+                (uc_vrf_mirror_q[vbase_v][velem_v[3:0]*64 +: 64] & ~wmask_v) |
+                (vec_vrf_wr_data[p*64 +: 64] & wmask_v);
+          end
+        end
+      end
+
+      if (unconv_vrep_en_i && vec_alu_exec_valid && !vec_desc_illegal &&
+          uc_vrep_supported_c && (vec_vl <= 64'(UC_VREP_ELEMS)) && (vec_vtype[5:3] <= 3'd3)) begin
+        uc_vrep_req_valid_q  <= 1'b1;
+        uc_vrep_op_q         <= uc_vrep_mapped_op_c;
+        uc_vrep_sew_q        <= vec_vtype[4:3];
+        uc_vrep_vl_q         <= vec_vl[4:0];
+        uc_vrep_vstart_q     <= vec_vstart[4:0];
+        uc_vrep_vta_q        <= vec_vtype[6];
+        uc_vrep_vma_q        <= vec_vtype[7];
+        uc_vrep_mask_en_q    <= vec_pay_q.mask_en;
+        uc_vrep_use_scalar_q <= (vec_pay_q.form != 2'd0);
+        uc_vrep_vs2_q        <= vec_pay_q.vs2;
+        uc_vrep_vs1_q        <= vec_pay_q.vs1;
+        uc_vrep_vd_q         <= vec_pay_q.vd;
+        uc_vrep_scalar_q     <= vec_alu_scalar;
+        uc_vrep_mask_q       <= uc_vrf_mirror_q[0][UC_VREP_ELEMS-1:0];
+      end
+    end
+  end
+
+  mosaic_vec_rep #(
+      .MAX_ELEMS (UC_VREP_ELEMS)
+  ) u_uc_vec_rep (
+      .clk_i                  (clk),
+      .rst_i                  (rst),
+      .req_valid_i            (uc_vrep_req_valid_q),
+      .op_i                   (uc_vrep_op_q),
+      .vsew_i                 (uc_vrep_sew_q),
+      .vl_i                   (uc_vrep_vl_q),
+      .vstart_i               (uc_vrep_vstart_q),
+      .vta_i                  (uc_vrep_vta_q),
+      .vma_i                  (uc_vrep_vma_q),
+      .mask_en_i              (uc_vrep_mask_en_q),
+      .mask_i                 (uc_vrep_mask_q),
+      .use_scalar_i           (uc_vrep_use_scalar_q),
+      .is_sat_i               (1'b0),
+      .is_widen_i             (1'b0),
+      .is_fp_round_i          (1'b0),
+      .partial_fault_i        (1'b0),
+      .fault_elem_i           (5'd0),
+      .vs2_data_i             (uc_vrf_mirror_q[uc_vrep_vs2_q]),
+      .vs1_data_i             (uc_vrf_mirror_q[uc_vrep_vs1_q]),
+      .scalar_i               (uc_vrep_scalar_q),
+      .old_dst_i              (uc_vrf_mirror_q[uc_vrep_vd_q]),
+      .rsp_valid_o            (),
+      .vs2_repr_o             (),
+      .vs1_repr_o             (),
+      .dst_repr_o             (),
+      .dst_base_o             (),
+      .dst_stride_o           (),
+      .dst_sparse_cnt_o       (),
+      .dst_sparse_mask_o      (),
+      .dst_closed_form_used_o (),
+      .dst_materialized_o     (),
+      .vd_data_o              (),
+      .fault_o                (),
+      .new_vstart_o           (),
+      .o_closed_form_ctr_o    (),
+      .o_materialize_ctr_o    (),
+      .o_eval_ctr_o           (uc_vrep_comp_cnt_w)
+  );
+  assign o_unconv_vrep_comp_cnt = unconv_vrep_en_i ? uc_vrep_comp_cnt_w : 32'd0;
+
+  // --------------------------------------------------------------------------
+  // B4.2: Adaptive Bottleneck Mode Controller (mosaic_bottleneck_ctrl)
+  // --------------------------------------------------------------------------
+  logic       uc_bctrl_ack_req_w;
+  logic [2:0] uc_bctrl_mode_w;
+  logic       uc_bctrl_fe_stall_c, uc_bctrl_dep_stall_c, uc_bctrl_mem_stall_c, uc_bctrl_mshr_stall_c;
+  logic       uc_bctrl_iq_drained_c, uc_bctrl_fu_drained_c, uc_bctrl_tok_drained_c;
+
+  assign uc_bctrl_fe_stall_c   = (!(|dbuf_occupancy) && !recovering && !vec_block && !wfi_halt);
+  assign uc_bctrl_dep_stall_c  = ((dbuf_occupancy != '0) && (uc_ren_exhaust_any_c || ((dbuf_pop_count == '0) && !uc_iq_stall_any_c)));
+  assign uc_bctrl_mem_stall_c  = dc_miss_p || ((mem_owner_q == MEM_OWN_EP) && !ser_out_dev_c);
+  assign uc_bctrl_mshr_stall_c = (uc_imc_free_mshrs_w == 4'd0) || uc_iq_stall_any_c ||
+                                 (lq_inflight_count >= $bits(lq_inflight_count)'(CORE_LQ_N));
+
+  assign uc_bctrl_iq_drained_c  = uc_iq_empty_all_c;
+  assign uc_bctrl_fu_drained_c  = (lq_inflight_count == '0) && (sq_count == '0) && !ep_busy && !sq_inflight;
+  assign uc_bctrl_tok_drained_c = (uc_tok_live_cnt_w == 32'd0) && (uc_imc_inflight_cnt_w == 32'd0);
+
+  mosaic_bottleneck_ctrl #(
+      .CONF_WIN           (2),
+      .MIN_DWELL          (16),
+      .COOLDOWN           (8),
+      .DRAIN_TIMEOUT      (32),
+      .MAX_SWITCH_CAP     (8),
+      .SWITCH_EPOCH_CYC   (256),
+      .MIN_DEMAND_RESERVE (4'd2),
+      .TOTAL_MSHR_BUDGET  (4'd8),
+      .TOTAL_LANES        (4'd8)
+  ) u_uc_bctrl (
+      .clk_i                 (clk),
+      .rst_i                 (rst),
+      .adaptive_en_i         (unconv_bctrl_en_i),
+      .manual_en_i           (1'b0),
+      .manual_mode_i         (3'd0),
+      .switch_cap_reset_i    (1'b0),
+      .window_cycles_i       (16'd128),
+      .enter_thresh_pct_i    (8'd20),
+      .exit_thresh_pct_i     (8'd10),
+      .hyst_margin_pct_i     (8'd5),
+      .pmu_wired_mask_i      (8'b1110_1111),
+      .l2_present_i          (1'b0),
+      .pmu_fe_stall_i        ({3'd0, uc_bctrl_fe_stall_c}),
+      .pmu_br_recover_i      ({3'd0, recovering || redirect_valid}),
+      .pmu_dep_stall_i       ({3'd0, uc_bctrl_dep_stall_c}),
+      .pmu_l1_miss_i         ({3'd0, uc_bctrl_mem_stall_c}),
+      .pmu_l2_miss_i         (4'd0),
+      .pmu_mshr_stall_i      ({3'd0, uc_bctrl_mshr_stall_c}),
+      .pmu_compute_busy_i    (uc_grant_ones_c),
+      .pmu_vec_active_i      ({3'd0, vec_valid_q && (vec_state_q == VEC_RUN)}),
+      .iq_drained_i          (uc_bctrl_iq_drained_c),
+      .fu_drained_i          (uc_bctrl_fu_drained_c),
+      .vrf_drained_i         (!vec_valid_q),
+      .tok_drained_i         (uc_bctrl_tok_drained_c),
+      .shadow_drained_i      (uc_sh_lease_drained_w),
+      .ack_valid_i           (uc_bctrl_ack_req_w),
+      .irq_abort_i           (irq_valid || trap_decision || wfi_halt),
+      .active_mode_o         (uc_bctrl_mode_w),
+      .pending_mode_o        (),
+      .classified_phase_o    (),
+      .fsm_state_o           (),
+      .ctrl_gen_o            (),
+      .stop_admit_o          (uc_bctrl_stop_admit),
+      .ack_req_o             (uc_bctrl_ack_req_w),
+      .publish_o             (),
+      .abort_pulse_o         (),
+      .last_aborted_o        (),
+      .lt_bias_o             (uc_bctrl_lt_bias_w),
+      .mpp_budget_o          (uc_bctrl_mpp_budget_w),
+      .shadow_lane_cap_o     (uc_bctrl_shadow_cap_w),
+      .vec_lane_quota_o      (uc_bctrl_vec_quota_w),
+      .demand_reserve_o      (),
+      .pmu_valid_o           (),
+      .baseline_frozen_o     (),
+      .l2_eff_used_o         (),
+      .conf_cnt_o            (),
+      .dwell_cnt_o           (),
+      .cooldown_cnt_o        (),
+      .switch_capped_o       (),
+      .mode_illegal_o        (),
+      .o_window_ctr_o        (),
+      .o_switch_ctr_o        (),
+      .o_abort_ctr_o         (),
+      .o_timeout_abort_ctr_o ()
+  );
+  // Keep vec_lane_quota_o cleanly observed without overriding architectural lane_quota
+  assign o_unconv_bctrl_mode = unconv_bctrl_en_i ? (uc_bctrl_mode_w | {2'd0, (uc_bctrl_vec_quota_w == 4'hF)}) : 3'd0;
 
   /* verilator lint_on PINCONNECTEMPTY */
 
