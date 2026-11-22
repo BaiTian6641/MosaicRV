@@ -162,8 +162,10 @@ std::string Str(const Stim& s) {
 // ============================================================================
 class Shadow {
  public:
-  Shadow(uint32_t drain_limit, uint32_t gen_w)
-      : drain_limit_(drain_limit), gen_mask_((gen_w >= 32) ? 0xffffffffu : ((1u << gen_w) - 1u)) {
+  Shadow(uint32_t drain_limit, uint32_t gen_w, uint32_t cnt_w = kCntW)
+      : drain_limit_(drain_limit),
+        gen_mask_((gen_w >= 32) ? 0xffffffffu : ((1u << gen_w) - 1u)),
+        cnt_max_((cnt_w >= 32) ? 0xffffffffu : ((1u << cnt_w) - 1u)) {
     Reset();
   }
 
@@ -231,24 +233,24 @@ class Shadow {
     const bool pre_expired = (drain_ctr_ >= (drain_limit_ - 1));
     const bool is_dup = seq_seen_ && (s.ctrl_seq == last_seq_);
 
-    // Outstanding work: admit pushes, settle pops. An admit while admitting is
-    // stopped is still counted (never lost) and flagged; a settle on an empty
-    // stack is unmatched and applies nothing.
-    if (s.uop_new) out_uop_.push_back(1);
-    if (s.res_new) out_res_.push_back(1);
-    if (s.crd_new) out_crd_.push_back(1);
-    if (s.uop_done) {
-      if (!out_uop_.empty()) out_uop_.pop_back();
-      else settle_unmatched_count_++;
-    }
-    if (s.res_done) {
-      if (!out_res_.empty()) out_res_.pop_back();
-      else settle_unmatched_count_++;
-    }
-    if (s.crd_done) {
-      if (!out_crd_.empty()) out_crd_.pop_back();
-      else settle_unmatched_count_++;
-    }
+    // Outstanding work: admit pushes, settle pops. A simultaneous admit+settle
+    // replaces one item so stack depth is preserved even at cnt_max_; an
+    // unmatched admit above cnt_max_ saturates; a settle on an empty stack is
+    // unmatched and applies nothing.
+    auto update_stack = [&](std::vector<uint32_t>& stk, bool up, bool done) {
+      if (up && done) {
+        // Settle consumes the admit directly (or swaps at saturation).
+      } else if (up) {
+        if (stk.size() < cnt_max_) stk.push_back(1);
+      } else if (done) {
+        if (!stk.empty()) stk.pop_back();
+        else settle_unmatched_count_++;
+      }
+    };
+    update_stack(out_uop_, s.uop_new, s.uop_done);
+    update_stack(out_res_, s.res_new, s.res_done);
+    update_stack(out_crd_, s.crd_new, s.crd_done);
+    const bool next_drained = out_uop_.empty() && out_res_.empty() && out_crd_.empty();
     if (pre_stop_admit) {
       if (s.uop_new) admit_after_stop_count_++;
       if (s.res_new) admit_after_stop_count_++;
@@ -286,7 +288,9 @@ class Shadow {
         }
         break;
       case S_ACK:
-        if (s.ack_valid) {
+        if (!next_drained) {
+          state_ = S_DRAIN;
+        } else if (s.ack_valid) {
           state_ = S_PUBLISH;
           owner_gen_ = (old_gen_ + 1) & gen_mask_;
           publish_count_++;
@@ -329,6 +333,7 @@ class Shadow {
  private:
   uint32_t drain_limit_;
   uint32_t gen_mask_;
+  uint32_t cnt_max_;
   uint32_t state_ = S_IDLE;
   uint32_t owner_gen_ = 0;
   uint32_t old_gen_ = 0;
@@ -548,6 +553,9 @@ class Harness {
     }
     if (dut_->o_drain_stall && (dut_->o_abort_count == 0)) {
       Fail("stall", "at " + where + " the drain stall latched without an abort");
+    }
+    if (dut_->o_publish && (dut_->o_cnt_uop != 0 || dut_->o_cnt_res != 0 || dut_->o_cnt_crd != 0)) {
+      Fail("drain", "at " + where + " published while work remained outstanding");
     }
   }
 
@@ -1056,6 +1064,166 @@ void PhaseResetTraversal(Harness* h, mosaic::Reporter* rep) {
                    "ledger and never advances the generation");
 }
 
+// ----------------------------------------- saturated simultaneous admit+settle
+void PhaseSaturatedSimultaneous(Harness* h, mosaic::Reporter* rep) {
+  h->Phase("sat-simultaneous");
+  h->Reset(4);
+
+  const uint32_t cnt_max = (1u << kCntW) - 1u;
+  for (uint32_t i = 0; i < cnt_max; ++i) {
+    Stim s;
+    s.uop_new = true;
+    s.res_new = true;
+    s.crd_new = true;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_cnt_uop == cnt_max && h->dut()->o_cnt_res == cnt_max &&
+              h->dut()->o_cnt_crd == cnt_max,
+          "counters", "counters did not reach CNT_MAX");
+
+  // An extra admit at CNT_MAX stays clamped at CNT_MAX.
+  {
+    Stim s;
+    s.uop_new = true;
+    s.res_new = true;
+    s.crd_new = true;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_cnt_uop == cnt_max && h->dut()->o_cnt_res == cnt_max &&
+              h->dut()->o_cnt_crd == cnt_max,
+          "counters", "counters did not stay clamped at CNT_MAX");
+
+  // Simultaneous admit + settle at CNT_MAX must preserve exact debt (CNT_MAX).
+  for (int i = 0; i < 3; ++i) {
+    Stim s;
+    s.uop_new = true;
+    s.uop_done = true;
+    s.res_new = true;
+    s.res_done = true;
+    s.crd_new = true;
+    s.crd_done = true;
+    h->Cycle(s);
+    Require(h->dut()->o_cnt_uop == cnt_max && h->dut()->o_cnt_res == cnt_max &&
+                h->dut()->o_cnt_crd == cnt_max,
+            "counters", "simultaneous admit+settle at CNT_MAX lost debt");
+  }
+
+  // Drain all CNT_MAX items back down cleanly.
+  for (uint32_t i = 0; i < cnt_max; ++i) {
+    Stim s;
+    s.uop_done = true;
+    s.res_done = true;
+    s.crd_done = true;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_cnt_uop == 0 && h->dut()->o_cnt_res == 0 && h->dut()->o_cnt_crd == 0 &&
+              h->dut()->o_settle_unmatched_count == 0,
+          "counters", "counters failed to settle back to 0 cleanly");
+  rep->Check(true, "sat-simultaneous: simultaneous admit+settle at CNT_MAX preserves debt");
+}
+
+// ----------------------------------------- S_ACK late-admit race prevention
+void PhaseAckLateAdmit(Harness* h, mosaic::Reporter* rep) {
+  h->Phase("ack-late-admit");
+  h->Reset(4);
+
+  auto enter_ack = [&](uint32_t seq) {
+    {
+      Stim s;
+      s.ctrl_valid = true;
+      s.ctrl_seq = seq;
+      h->Cycle(s);
+    }
+    for (int i = 0; i < 4 && h->dut()->o_state != S_ACK; ++i) {
+      Stim s;
+      h->Cycle(s);
+    }
+    Require(h->dut()->o_state == S_ACK && h->dut()->ack_req, "ack-late-admit",
+            "failed to enter S_ACK");
+  };
+
+  // 1. Late uop_new + ack_valid in the same cycle in S_ACK -> must return to S_DRAIN, not PUBLISH!
+  enter_ack(31);
+  {
+    Stim s;
+    s.uop_new = true;
+    s.ack_valid = true;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_state == S_DRAIN && !h->dut()->o_publish && h->dut()->o_owner_gen == 0 &&
+              h->dut()->o_cnt_uop == 1,
+          "drain", "late uop admit in S_ACK published instead of returning to S_DRAIN");
+  {
+    Stim s;
+    s.uop_done = true;
+    h->Cycle(s);
+  }
+  {
+    Stim s;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_state == S_ACK, "ack-late-admit", "did not return to S_ACK after draining");
+  {
+    Stim s;
+    s.ack_valid = true;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_state == S_PUBLISH && h->dut()->o_owner_gen == 1, "ack-late-admit",
+          "clean ack after late uop drain did not publish");
+  {
+    Stim s;
+    h->Cycle(s);
+  }
+
+  // 2. Late res_new without ack in S_ACK -> returns to S_DRAIN, then crd_new + ack_valid in S_ACK
+  enter_ack(32);
+  {
+    Stim s;
+    s.res_new = true;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_state == S_DRAIN && h->dut()->o_cnt_res == 1, "drain",
+          "late res admit in S_ACK did not return to S_DRAIN");
+  {
+    Stim s;
+    s.res_done = true;
+    h->Cycle(s);
+  }
+  {
+    Stim s;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_state == S_ACK, "ack-late-admit", "did not re-enter S_ACK after res drain");
+  {
+    Stim s;
+    s.crd_new = true;
+    s.ack_valid = true;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_state == S_DRAIN && !h->dut()->o_publish && h->dut()->o_owner_gen == 1 &&
+              h->dut()->o_cnt_crd == 1,
+          "drain", "late crd admit + ack in S_ACK published instead of returning to S_DRAIN");
+  {
+    Stim s;
+    s.crd_done = true;
+    h->Cycle(s);
+  }
+  {
+    Stim s;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_state == S_ACK, "ack-late-admit", "did not re-enter S_ACK after crd drain");
+  {
+    Stim s;
+    s.ack_valid = true;
+    h->Cycle(s);
+  }
+  Require(h->dut()->o_state == S_PUBLISH && h->dut()->o_owner_gen == 2, "ack-late-admit",
+          "clean ack after late crd drain did not publish");
+
+  rep->Check(true, "ack-late-admit: late admits in S_ACK return to S_DRAIN and never publish early");
+}
+
 // ------------------------------------------------------------- soak
 void PhaseSoak(Harness* h, mosaic::Reporter* rep, uint64_t seed) {
   h->Phase("soak");
@@ -1145,6 +1313,8 @@ int main(int argc, char** argv) {
     PhaseAdmitAfterStop(&harness, &reporter);
     PhaseStallAbort(&harness, &reporter);
     PhaseResetTraversal(&harness, &reporter);
+    PhaseSaturatedSimultaneous(&harness, &reporter);
+    PhaseAckLateAdmit(&harness, &reporter);
     PhaseSoak(&harness, &reporter, options.seed);
 
     detail = "ownership change holds: " + Dec(harness.comparisons()) +

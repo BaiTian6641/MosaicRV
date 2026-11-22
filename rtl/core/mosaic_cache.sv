@@ -680,6 +680,7 @@ module mosaic_cache #(
   // The line the install in progress will write: the refill bytes with every
   // store waiter's bytes merged in. A slot is live when it lies in the FIFO
   // window [head, head+cnt); the WIDX_BITS-wide difference wraps modulo W.
+  typedef int unsigned cache_uint_t;
   logic [LINE_BITS-1:0] inst_line_data;
   logic                 inst_dirty;
   always_comb begin
@@ -693,11 +694,11 @@ module mosaic_cache #(
             // MUTANT (V-062 control): every byte lane of a store waiter is
             // written whatever `wmask` says, so a partial store clobbers the
             // bytes it did not select -- "losing byte enables".
-            inst_line_data[(int'(wword[inst_idx][k]) * CPU_BYTES + b) * 8 +: 8]
+            inst_line_data[(cache_uint_t'(wword[inst_idx][k]) * cache_uint_t'(CPU_BYTES) + b) * 32'd8 +: 8]
               = wdata[inst_idx][k][8*b +: 8];
 `else
             if (wmask[inst_idx][k][b]) begin
-              inst_line_data[(int'(wword[inst_idx][k]) * CPU_BYTES + b) * 8 +: 8]
+              inst_line_data[(cache_uint_t'(wword[inst_idx][k]) * cache_uint_t'(CPU_BYTES) + b) * 32'd8 +: 8]
                 = wdata[inst_idx][k][8*b +: 8];
             end
 `endif
@@ -734,8 +735,8 @@ module mosaic_cache #(
 `endif
       drain_rdata = drain_fault
                       ? {CPU_DATA_WIDTH{1'b0}}
-                      : e_data[oldest_idx][int'(wword[oldest_idx][drain_slot]) *
-                                           CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+                      : e_data[oldest_idx][cache_uint_t'(wword[oldest_idx][drain_slot]) *
+                                           cache_uint_t'(CPU_DATA_WIDTH) +: CPU_DATA_WIDTH];
     end
   end
 

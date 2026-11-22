@@ -256,6 +256,176 @@ int main(int argc, char** argv) {
     }
   }
 
+  // ==========================================================================
+  // Phase 7: PTW Cancel Protocol (Valid/Ready Stability & Stale Beat Drain)
+  // ==========================================================================
+  if (fail_reason.empty()) {
+    env.auto_serve_pte = false;
+    env.dut->ptw_xl_rsp_ready_i = 1;
+    env.dut->ptw_xl_cancel_i = 0;
+    env.dut->ptw_mem_rsp_valid_i = 0;
+    env.dut->ptw_mem_rsp_rdata_i = 0;
+    env.dut->ptw_mem_rsp_fault_i = 0;
+
+    // 7a. Cancel while !pte_req_ready_i: pte_req_valid_o must stay high until ready!
+    env.dut->ptw_mem_req_ready_i = 0;
+    env.dut->ptw_xl_va_i = 0x1000ULL;
+    env.dut->ptw_xl_kind_i = XL_LOAD;
+    env.dut->ptw_xl_priv_i = PRIV_S;
+    env.dut->ptw_xl_mode_i = SATP_MODE_SV39;
+    env.dut->ptw_xl_ppn_i = root_ppn;
+    env.dut->ptw_xl_sum_i = 0;
+    env.dut->ptw_xl_mxr_i = 0;
+    env.dut->ptw_xl_valid_i = 1;
+    env.eval();
+    if (!env.dut->ptw_xl_ready_o) {
+      fail("V-048 Phase 7a: PTW was not ready before cancel stability check");
+    }
+    env.tick();
+    env.dut->ptw_xl_valid_i = 0;
+    env.eval();
+
+    if (!env.dut->ptw_mem_req_valid_o) {
+      fail("V-048 Phase 7a: PTW did not assert pte_req_valid_o in ST_READ");
+    }
+    const uint64_t stalled_addr = env.dut->ptw_mem_req_addr_o;
+    const uint32_t cancel_ctr_before = env.dut->o_ptw_cancel_ctr_o;
+
+    // Pulse cancel while pte_req_ready_i == 0
+    env.dut->ptw_xl_cancel_i = 1;
+    env.tick();
+    env.dut->ptw_xl_cancel_i = 0;
+    env.eval();
+
+    if (!env.dut->ptw_mem_req_valid_o || env.dut->ptw_mem_req_addr_o != stalled_addr) {
+      fail("V-048 Phase 7a: pte_req_valid_o or addr dropped under !pte_req_ready_i after cancel");
+    }
+    if (env.dut->ptw_xl_rsp_valid_o || env.dut->ptw_xl_ready_o) {
+      fail("V-048 Phase 7a: PTW exited ST_READ or fired response before beat drained");
+    }
+
+    for (int i = 0; i < 2; ++i) {
+      env.tick();
+      if (!env.dut->ptw_mem_req_valid_o || env.dut->ptw_mem_req_addr_o != stalled_addr ||
+          env.dut->ptw_xl_rsp_valid_o) {
+        fail("V-048 Phase 7a: valid/ready stability violated during stalled cancel drain");
+      }
+    }
+
+    // Now accept the offered PTE request; pte_req_valid_o drops only after ready.
+    env.dut->ptw_mem_req_ready_i = 1;
+    env.tick();
+    env.dut->ptw_mem_req_ready_i = 0;
+    env.eval();
+    if (env.dut->ptw_mem_req_valid_o || env.dut->ptw_xl_ready_o || env.dut->ptw_xl_rsp_valid_o) {
+      fail("V-048 Phase 7a: PTW did not wait for in-flight response after beat acceptance");
+    }
+
+    // Deliver the response for the cancelled beat -> must be discarded cleanly.
+    env.dut->ptw_mem_rsp_valid_i = 1;
+    env.dut->ptw_mem_rsp_rdata_i = env.read_phys_u64(stalled_addr);
+    env.dut->ptw_mem_rsp_fault_i = 0;
+    env.tick();
+    env.dut->ptw_mem_rsp_valid_i = 0;
+    env.eval();
+
+    if (env.dut->ptw_xl_rsp_valid_o || !env.dut->ptw_xl_ready_o ||
+        env.dut->o_ptw_cancel_ctr_o != cancel_ctr_before + 1U) {
+      fail("V-048 Phase 7a: PTW failed to discard cancelled beat and return cleanly to IDLE");
+    }
+  }
+
+  if (fail_reason.empty()) {
+    // 7b. Cancel while beat is in-flight, followed immediately by a new walk with delayed stale beat.
+    env.auto_serve_pte = false;
+    env.dut->ptw_mem_req_ready_i = 1;
+    env.dut->ptw_mem_rsp_valid_i = 0;
+    env.dut->ptw_mem_rsp_fault_i = 0;
+    env.dut->ptw_xl_cancel_i = 0;
+
+    // Start Walk 1 (0x40000000ULL) and let its L2 PTE beat be accepted by memory.
+    env.dut->ptw_xl_va_i = 0x40000000ULL;
+    env.dut->ptw_xl_kind_i = XL_FETCH;
+    env.dut->ptw_xl_priv_i = PRIV_S;
+    env.dut->ptw_xl_mode_i = SATP_MODE_SV39;
+    env.dut->ptw_xl_ppn_i = root_ppn;
+    env.dut->ptw_xl_valid_i = 1;
+    env.eval();
+    env.tick();
+    env.dut->ptw_xl_valid_i = 0;
+    env.eval();
+    if (!env.dut->ptw_mem_req_valid_o) {
+      fail("V-048 Phase 7b: Walk 1 did not issue PTE request");
+    }
+    env.tick();  // Memory accepts Walk 1's PTE read; beat_sent_q becomes 1.
+    if (env.dut->ptw_mem_req_valid_o) {
+      fail("V-048 Phase 7b: Walk 1 kept pte_req_valid_o high after ready");
+    }
+
+    // Cancel Walk 1 while its memory response is still in flight.
+    env.dut->ptw_xl_cancel_i = 1;
+    env.tick();
+    env.dut->ptw_xl_cancel_i = 0;
+    env.eval();
+
+    // Immediately present Walk 2 (0x1000ABC -> PA 0x200ABC) while stale beat is undelivered.
+    env.dut->ptw_xl_va_i = 0x0000000000001ABCULL;
+    env.dut->ptw_xl_kind_i = XL_LOAD;
+    env.dut->ptw_xl_priv_i = PRIV_S;
+    env.dut->ptw_xl_mode_i = SATP_MODE_SV39;
+    env.dut->ptw_xl_ppn_i = root_ppn;
+    env.dut->ptw_xl_valid_i = 1;
+    env.eval();
+
+    if (env.dut->ptw_xl_ready_o) {
+      fail("V-048 Phase 7b: PTW accepted Walk 2 before draining cancelled Walk 1 beat");
+    }
+    for (int i = 0; i < 2; ++i) {
+      env.tick();
+      if (env.dut->ptw_xl_ready_o || env.dut->ptw_mem_req_valid_o || env.dut->ptw_xl_rsp_valid_o) {
+        fail("V-048 Phase 7b: PTW leaked ready/mem_req/rsp while cancelled beat remained in flight");
+      }
+    }
+
+    // Deliver a poisoned stale leaf PTE for Walk 1 (PPN = 0xDEAD).
+    env.dut->ptw_mem_rsp_valid_i = 1;
+    env.dut->ptw_mem_rsp_rdata_i = (0xDEADULL << 10) | PTE_V | PTE_R | PTE_A;
+    env.dut->ptw_mem_rsp_fault_i = 0;
+    env.tick();
+    env.dut->ptw_mem_rsp_valid_i = 0;
+    env.eval();
+
+    if (env.dut->ptw_xl_rsp_valid_o || !env.dut->ptw_xl_ready_o) {
+      fail("V-048 Phase 7b: stale beat either generated a response or failed to return to IDLE");
+    }
+
+    // Now let Walk 2 be accepted and run cleanly under auto_serve_pte.
+    env.auto_serve_pte = true;
+    WalkOutcome w2;
+    for (int step = 0; step < 32; ++step) {
+      const bool req_accepted = env.dut->ptw_xl_valid_i && env.dut->ptw_xl_ready_o;
+      if (env.dut->ptw_xl_rsp_valid_o) {
+        w2.ok = true;
+        w2.fault = env.dut->ptw_xl_fault_o != 0;
+        w2.cause = env.dut->ptw_xl_cause_o;
+        w2.pa = env.dut->ptw_xl_pa_o;
+        env.dut->ptw_xl_valid_i = 0;
+        env.tick();
+        break;
+      }
+      env.tick();
+      if (req_accepted) {
+        env.dut->ptw_xl_valid_i = 0;
+        env.eval();
+      }
+    }
+    env.dut->ptw_xl_valid_i = 0;
+    env.eval();
+    if (!w2.ok || w2.fault || w2.pa != 0x200ABCULL) {
+      fail("V-048 Phase 7b: subsequent Walk 2 was corrupted by delayed stale beat");
+    }
+  }
+
   mosaic::ResultRecord rec;
   rec.case_name = "sv39.v048_acceptance";
   rec.task = "V-048";

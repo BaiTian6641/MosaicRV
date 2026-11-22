@@ -329,6 +329,16 @@ module mosaic_vec_alu #(
     end
   endfunction
 
+  function automatic logic [63:0] width_mask64(input int w);
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [127:0] t;
+    /* verilator lint_on UNUSEDSIGNAL */
+    begin
+      t = width_mask(w);
+      width_mask64 = t[63:0];
+    end
+  endfunction
+
   function automatic logic [127:0] uext(input logic [63:0] v, input int w);
     begin
       uext = ({64'd0, v}) & width_mask(w);
@@ -699,6 +709,8 @@ module mosaic_vec_alu #(
     wr    = 1'b0;
     acc   = 1'b0;
     v128  = 128'd0;
+    hi128 = 128'd0;
+    lo128 = 128'd0;
     s128  = 128'sd0;
     sh    = 0;
     idx   = int'(ef_index);
@@ -1292,9 +1304,9 @@ module mosaic_vec_alu #(
     mask_base        = 5'd0;
     need_vs1_read    = 1'b0;
 `ifdef MOSAIC_VEC_ALU_MUTANT_AGNOSTIC_SOURCE_WIDTH
-    ones_val         = width_mask(sew)[63:0];
+    ones_val         = width_mask64(sew);
 `else
-    ones_val         = width_mask(1 << int'(dst_sew))[63:0];
+    ones_val         = width_mask64(1 << int'(dst_sew));
 `endif
 
     if (is_compress) begin
@@ -1718,7 +1730,7 @@ module mosaic_vec_alu #(
                   // from the response directly, because a_q is captured on this
                   // same edge and would still hold the previous value.
                   acc_q <= vrf_rd_rsp_data_i &
-                      width_mask(is_redwide ? 2 * sew : sew)[63:0];
+                      width_mask64(is_redwide ? 2 * sew : sew);
                   redinit_q <= 1'b0;
                   rcount_q  <= 8'(cfg_vl_i) - 8'(cfg_vstart_i);
                   if (redup_q) begin

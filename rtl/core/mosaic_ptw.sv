@@ -162,6 +162,10 @@
 //   MOSAIC_PTW_MUTANT_NAPOT_ANY_PPN       NEGATIVE CONTROL for Svnapot: any
 //                                         N=1 leaf is accepted, so a reserved
 //                                         NAPOT encoding is translated.
+//   MOSAIC_PTW_MUTANT_CANCEL_DROP         NEGATIVE CONTROL: xl_cancel_i in
+//                                         ST_READ jumps directly to ST_IDLE
+//                                         without draining an offered or
+//                                         in-flight PTE beat.
 // ============================================================================
 
 `ifndef MOSAIC_PTW_SV_
@@ -509,7 +513,11 @@ module mosaic_ptw (
   // Reads are offered while `ST_READ` still needs its beat. Svade performs no
   // PTE write at all, so `pte_req_we_o` is tied low and the write payload is a
   // constant: the port is read-only in this implementation.
+`ifdef MOSAIC_PTW_MUTANT_CANCEL_DROP
   assign pte_req_valid_o = !cancel_pending_q & !beat_sent_q & (state_q == ST_READ);
+`else
+  assign pte_req_valid_o = !beat_sent_q && (state_q == ST_READ);
+`endif
   assign pte_req_we_o    = 1'b0;
   assign pte_req_addr_o  = pte_addr_c;
   assign pte_req_wdata_o = 64'd0;
@@ -577,6 +585,11 @@ module mosaic_ptw (
         // ------------------------------------------------------------------
         ST_IDLE: begin
           cancel_pending_q <= 1'b0;
+`ifndef MOSAIC_PTW_MUTANT_CANCEL_DROP
+          if (xl_req_valid_i && xl_cancel_i) begin
+            cancel_ctr_q <= cancel_ctr_q + 32'd1;
+          end else
+`endif
           if (xl_req_valid_i) begin
             va_q       <= xl_va_i;
             kind_q     <= xl_kind_i;
@@ -663,6 +676,7 @@ module mosaic_ptw (
         // ------------------------------------------------------------------
         // Step 2: offer the PTE read and latch its result.
         ST_READ: begin
+`ifdef MOSAIC_PTW_MUTANT_CANCEL_DROP
           if (xl_cancel_i) begin
             cancel_ctr_q <= cancel_ctr_q + 32'd1;
             state_q      <= ST_IDLE;
@@ -687,6 +701,45 @@ module mosaic_ptw (
               state_q <= ST_EVAL;
             end
           end
+`else
+          if (beat_sent_q && pte_rsp_valid_i) begin
+            beat_sent_q <= 1'b0;
+            if (cancel_pending_q || xl_cancel_i) begin
+              // Absorb the in-flight response for the cancelled walk and
+              // return cleanly to IDLE with no translation response.
+              cancel_pending_q <= 1'b0;
+              rsp_valid_q      <= 1'b0;
+              cancel_ctr_q     <= cancel_ctr_q + 32'd1;
+              state_q          <= ST_IDLE;
+            end else begin
+              pte_q     <= pte_rsp_rdata_i;
+              pte_ppn_q <= pte_rsp_rdata_i[53:10];
+              if (pte_rsp_fault_i) begin
+                // Step 2's refusal: an access fault, not a page fault.
+                pa_q        <= 64'd0;
+                fault_q     <= 1'b1;
+                cause_q     <= access_cause_c;
+                bare_q      <= 1'b0;
+                rsp_valid_q <= 1'b1;
+                fault_ctr_q <= fault_ctr_q + 32'd1;
+                last_fault_cause_q <= {60'd0, access_cause_c};
+                last_fault_tval_q  <= va_q;
+                state_q     <= ST_DONE;
+              end else begin
+                state_q <= ST_EVAL;
+              end
+            end
+          end else begin
+            // Hold any offered read valid until pte_req_ready_i accepts it, and
+            // keep draining in ST_READ until its response arrives.
+            if (xl_cancel_i) begin
+              cancel_pending_q <= 1'b1;
+            end
+            if (!beat_sent_q && pte_req_ready_i) begin
+              beat_sent_q <= 1'b1;
+            end
+          end
+`endif
         end
 
         // ------------------------------------------------------------------
@@ -782,15 +835,24 @@ module mosaic_ptw (
         // ------------------------------------------------------------------
         // Step 8: compose the physical address and present the result.
         ST_COMPOSE: begin
-          pa_q        <= {8'd0, ppn_eff_c, va_q[11:0]};
-          fault_q     <= 1'b0;
-          cause_q     <= 4'd0;
-          perms_q     <= {pte_q[3], pte_q[2], pte_q[1], pte_q[4]};
-          attr_q      <= {pte_q[5], pte_q[6], pte_q[7]};
-          pbmt_q      <= pbmt_c;
-          bare_q      <= 1'b0;
-          rsp_valid_q <= 1'b1;
-          state_q     <= ST_DONE;
+`ifndef MOSAIC_PTW_MUTANT_CANCEL_DROP
+          if (xl_cancel_i) begin
+            cancel_ctr_q <= cancel_ctr_q + 32'd1;
+            state_q      <= ST_IDLE;
+          end else begin
+`endif
+            pa_q        <= {8'd0, ppn_eff_c, va_q[11:0]};
+            fault_q     <= 1'b0;
+            cause_q     <= 4'd0;
+            perms_q     <= {pte_q[3], pte_q[2], pte_q[1], pte_q[4]};
+            attr_q      <= {pte_q[5], pte_q[6], pte_q[7]};
+            pbmt_q      <= pbmt_c;
+            bare_q      <= 1'b0;
+            rsp_valid_q <= 1'b1;
+            state_q     <= ST_DONE;
+`ifndef MOSAIC_PTW_MUTANT_CANCEL_DROP
+          end
+`endif
         end
 
         // ------------------------------------------------------------------
@@ -808,16 +870,6 @@ module mosaic_ptw (
 
         default: state_q <= ST_IDLE;
       endcase
-
-      // A cancel that arrived while a beat was outstanding ends the walk the
-      // moment the beat completes: the result is discarded and no further beat
-      // is issued.
-      if (cancel_pending_q && beat_sent_q && pte_rsp_valid_i) begin
-        beat_sent_q      <= 1'b0;
-        cancel_pending_q <= 1'b0;
-        rsp_valid_q      <= 1'b0;
-        state_q          <= ST_IDLE;
-      end
     end
   end
 

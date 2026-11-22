@@ -1,0 +1,192 @@
+[options]
+mode bmc
+depth 16
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+read -formal -I. mosaic_ptw.sv ptw_cancel_top.sv
+prep -top ptw_cancel_top
+memory_map
+opt -full
+
+[file ptw_cancel_top.sv]
+`include "mosaic_cfg_pkg.svh"
+`include "mosaic_pkg.sv"
+
+module ptw_cancel_top (
+    input  wire        clk,
+    input  wire        rst,
+    input  wire        xl_req_valid_i,
+    input  wire [63:0] xl_va_i,
+    input  wire [1:0]  xl_kind_i,
+    input  wire [1:0]  xl_priv_i,
+    input  wire [3:0]  xl_satp_mode_i,
+    input  wire [43:0] xl_satp_ppn_i,
+    input  wire        xl_gstage_i,
+    input  wire [1:0]  xl_perm_kind_i,
+    input  wire        xl_sum_i,
+    input  wire        xl_mxr_i,
+    input  wire        xl_pbmte_i,
+    input  wire        xl_cancel_i,
+    input  wire        xl_rsp_ready_i,
+    input  wire        pte_req_ready_i,
+    input  wire        pte_rsp_valid_i,
+    input  wire [63:0] pte_rsp_rdata_i,
+    input  wire        pte_rsp_fault_i
+);
+  wire        xl_req_ready_o;
+  wire        xl_rsp_valid_o;
+  wire [63:0] xl_pa_o;
+  wire        xl_fault_o;
+  wire [3:0]  xl_cause_o;
+  wire [63:0] xl_tval_o;
+  wire [3:0]  xl_perms_o;
+  wire [2:0]  xl_attr_o;
+  wire [1:0]  xl_pbmt_o;
+  wire        xl_bare_o;
+
+  wire        pte_req_valid_o;
+  wire        pte_req_we_o;
+  wire [63:0] pte_req_addr_o;
+  wire [63:0] pte_req_wdata_o;
+  wire [7:0]  pte_req_wstrb_o;
+  wire        pte_rsp_ready_o;
+  wire        o_busy;
+  wire [31:0] o_cancel_ctr;
+
+  mosaic_ptw dut (
+      .clk                (clk),
+      .rst                (rst),
+      .xl_req_valid_i     (xl_req_valid_i),
+      .xl_req_ready_o     (xl_req_ready_o),
+      .xl_va_i            (xl_va_i),
+      .xl_kind_i          (xl_kind_i),
+      .xl_priv_i          (xl_priv_i),
+      .xl_satp_mode_i     (xl_satp_mode_i),
+      .xl_satp_ppn_i      (xl_satp_ppn_i),
+      .xl_gstage_i        (xl_gstage_i),
+      .xl_perm_kind_i     (xl_perm_kind_i),
+      .xl_sum_i           (xl_sum_i),
+      .xl_mxr_i           (xl_mxr_i),
+      .xl_pbmte_i         (xl_pbmte_i),
+      .xl_cancel_i        (xl_cancel_i),
+      .xl_rsp_valid_o     (xl_rsp_valid_o),
+      .xl_rsp_ready_i     (xl_rsp_ready_i),
+      .xl_pa_o            (xl_pa_o),
+      .xl_fault_o         (xl_fault_o),
+      .xl_cause_o         (xl_cause_o),
+      .xl_tval_o          (xl_tval_o),
+      .xl_perms_o         (xl_perms_o),
+      .xl_attr_o          (xl_attr_o),
+      .xl_pbmt_o          (xl_pbmt_o),
+      .xl_bare_o          (xl_bare_o),
+      .pte_req_valid_o    (pte_req_valid_o),
+      .pte_req_ready_i    (pte_req_ready_i),
+      .pte_req_we_o       (pte_req_we_o),
+      .pte_req_addr_o     (pte_req_addr_o),
+      .pte_req_wdata_o    (pte_req_wdata_o),
+      .pte_req_wstrb_o    (pte_req_wstrb_o),
+      .pte_rsp_valid_i    (pte_rsp_valid_i),
+      .pte_rsp_ready_o    (pte_rsp_ready_o),
+      .pte_rsp_rdata_i    (pte_rsp_rdata_i),
+      .pte_rsp_fault_i    (pte_rsp_fault_i),
+      .o_busy             (o_busy),
+      .o_walk_ctr         (),
+      .o_bare_ctr         (),
+      .o_leaf_ctr         (),
+      .o_fault_ctr        (),
+      .o_ad_fault_ctr     (),
+      .o_cancel_ctr       (o_cancel_ctr),
+      .o_last_fault_cause (),
+      .o_last_fault_tval  ()
+  );
+
+  reg past_valid_q = 1'b0;
+  reg beat_inflight_q = 1'b0;
+  reg cancel_pending_q = 1'b0;
+  reg cancelled_walk_q = 1'b0;
+
+  always @(posedge clk) begin
+    past_valid_q <= 1'b1;
+    if (rst) begin
+      beat_inflight_q  <= 1'b0;
+      cancel_pending_q <= 1'b0;
+      cancelled_walk_q <= 1'b0;
+    end else begin
+      if (pte_req_valid_o && pte_req_ready_i) begin
+        beat_inflight_q <= 1'b1;
+      end else if (beat_inflight_q && pte_rsp_valid_i) begin
+        beat_inflight_q <= 1'b0;
+      end
+
+      if (cancel_pending_q) begin
+        if (beat_inflight_q && pte_rsp_valid_i) begin
+          cancel_pending_q <= 1'b0;
+        end
+      end else if (o_busy && !xl_rsp_valid_o && xl_cancel_i &&
+                   (pte_req_valid_o || (beat_inflight_q && !pte_rsp_valid_i))) begin
+        cancel_pending_q <= 1'b1;
+      end
+
+      if (xl_req_valid_i && xl_req_ready_o) begin
+        cancelled_walk_q <= xl_cancel_i;
+      end else if (o_busy && !xl_rsp_valid_o && xl_cancel_i) begin
+        cancelled_walk_q <= 1'b1;
+      end else if (!o_busy) begin
+        cancelled_walk_q <= 1'b0;
+      end
+    end
+  end
+
+  always @(posedge clk) begin
+    if (!past_valid_q) begin
+      assume(rst);
+    end else begin
+      assume(!rst);
+
+      // (a) Valid/ready stability: pte_req_valid_o && !pte_req_ready_i
+      //     implies next-cycle pte_req_valid_o and stable request payload.
+      if (!$past(rst) && $past(pte_req_valid_o && !pte_req_ready_i)) begin
+        assert(pte_req_valid_o);
+        assert(pte_req_addr_o == $past(pte_req_addr_o));
+        assert(pte_req_we_o == $past(pte_req_we_o));
+      end
+
+      // (b) When cancel_pending_q finishes draining (or xl_cancel_i coincides with
+      //     the completing response beat), xl_rsp_valid_o MUST NOT fire and the
+      //     walker returns cleanly to IDLE with cancel counter incremented.
+      if (!$past(rst) && $past(cancel_pending_q && beat_inflight_q && pte_rsp_valid_i)) begin
+        assert(!xl_rsp_valid_o);
+        assert(!o_busy);
+        assert(xl_req_ready_o);
+        assert(o_cancel_ctr == $past(o_cancel_ctr) + 32'd1);
+      end
+      if (!$past(rst) && $past(o_busy && !xl_rsp_valid_o && beat_inflight_q &&
+                               pte_rsp_valid_i && xl_cancel_i && !cancel_pending_q)) begin
+        assert(!xl_rsp_valid_o);
+        assert(!o_busy);
+        assert(xl_req_ready_o);
+        assert(o_cancel_ctr == $past(o_cancel_ctr) + 32'd1);
+      end
+
+      // Any walk cancelled before completion never raises xl_rsp_valid_o.
+      if (cancelled_walk_q) begin
+        assert(!xl_rsp_valid_o);
+      end
+
+      // IDLE never drops an accepted beat or holds pending cancel state.
+      if (!o_busy) begin
+        assert(!beat_inflight_q);
+        assert(!cancel_pending_q);
+        assert(!xl_rsp_valid_o);
+      end
+    end
+  end
+endmodule
+
+[files]
+build/p0/rtl/mosaic_cfg_pkg.svh
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_ptw.sv

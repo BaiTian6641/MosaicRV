@@ -1,0 +1,149 @@
+[options]
+mode prove
+depth 16
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+read -formal -I. mosaic_owner_fsm.sv owner_fsm_top.sv
+prep -top owner_fsm_top
+memory_map
+opt -full
+
+[file owner_fsm_top.sv]
+`include "mosaic_cfg_pkg.svh"
+
+module owner_fsm_top (
+    input  wire       clk,
+    input  wire       rst,
+    input  wire       ctrl_valid,
+    input  wire [7:0] ctrl_seq,
+    input  wire       ack_valid,
+    input  wire       uop_new,
+    input  wire       uop_done,
+    input  wire       res_new,
+    input  wire       res_done,
+    input  wire       crd_new,
+    input  wire       crd_done
+);
+  localparam int unsigned GEN_W = $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES) + 1;
+  localparam int unsigned CNT_W = $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES
+                                         * mosaic_cfg_pkg::MOSAIC_MAX_UOPS_PER_MACRO + 1);
+
+  wire             ctrl_ready;
+  wire             ctrl_ok;
+  wire             ctrl_dup;
+  wire             ctrl_reject;
+  wire             ack_req;
+  wire             ack_ok;
+  wire             ack_unexpected;
+  wire [2:0]       o_state;
+  wire             o_stop_admit;
+  wire             o_busy;
+  wire             o_publish;
+  wire [GEN_W-1:0] o_owner_gen;
+  wire [GEN_W-1:0] o_old_gen;
+  wire [GEN_W-1:0] o_new_gen;
+  wire [CNT_W-1:0] o_cnt_uop;
+  wire [CNT_W-1:0] o_cnt_res;
+  wire [CNT_W-1:0] o_cnt_crd;
+
+  mosaic_owner_fsm dut (
+      .clk                      (clk),
+      .rst                      (rst),
+      .ctrl_valid               (ctrl_valid),
+      .ctrl_seq                 (ctrl_seq),
+      .ctrl_ready               (ctrl_ready),
+      .ctrl_ok                  (ctrl_ok),
+      .ctrl_dup                 (ctrl_dup),
+      .ctrl_reject              (ctrl_reject),
+      .ack_valid                (ack_valid),
+      .ack_req                  (ack_req),
+      .ack_ok                   (ack_ok),
+      .ack_unexpected           (ack_unexpected),
+      .uop_new                  (uop_new),
+      .uop_done                 (uop_done),
+      .res_new                  (res_new),
+      .res_done                 (res_done),
+      .crd_new                  (crd_new),
+      .crd_done                 (crd_done),
+      .o_state                  (o_state),
+      .o_stop_admit             (o_stop_admit),
+      .o_busy                   (o_busy),
+      .o_publish                (o_publish),
+      .o_owner_gen              (o_owner_gen),
+      .o_old_gen                (o_old_gen),
+      .o_new_gen                (o_new_gen),
+      .o_cnt_uop                (o_cnt_uop),
+      .o_cnt_res                (o_cnt_res),
+      .o_cnt_crd                (o_cnt_crd),
+      .o_drain_cycles           (),
+      .o_drain_stall            (),
+      .o_ctrl_ok_count          (),
+      .o_ctrl_dup_count         (),
+      .o_ctrl_reject_count      (),
+      .o_ack_ok_count           (),
+      .o_ack_unexpected_count   (),
+      .o_admit_after_stop_count (),
+      .o_settle_unmatched_count (),
+      .o_publish_count          (),
+      .o_abort_count            (),
+      .o_gen_w                  (),
+      .o_cnt_w                  (),
+      .o_seq_w                  (),
+      .o_drain_limit            (),
+      .o_states                 ()
+  );
+
+  reg past_valid_q = 1'b0;
+  always @(posedge clk) past_valid_q <= 1'b1;
+
+  always @(posedge clk) begin
+    if (!past_valid_q) begin
+      assume(rst);
+    end else begin
+      assume(!rst);
+
+      // o_publish NEVER fires while any work class remains outstanding.
+      if (o_publish) begin
+        assert(o_cnt_uop == {CNT_W{1'b0}});
+        assert(o_cnt_res == {CNT_W{1'b0}});
+        assert(o_cnt_crd == {CNT_W{1'b0}});
+        assert($past(o_state == 3'd3 && ack_valid));
+      end
+
+      // Late admit in S_ACK without immediate settle returns to S_DRAIN and
+      // never publishes.
+      if (!$past(rst) && $past(o_state == 3'd3) &&
+          $past((uop_new && !uop_done) || (res_new && !res_done) || (crd_new && !crd_done))) begin
+        assert(!o_publish);
+        assert(o_state == 3'd2);
+      end
+
+      // Saturated simultaneous admit+settle preserves exact debt at CNT_MAX.
+      if (!$past(rst) && $past(uop_new && uop_done && (o_cnt_uop == {CNT_W{1'b1}}))) begin
+        assert(o_cnt_uop == {CNT_W{1'b1}});
+      end
+      if (!$past(rst) && $past(res_new && res_done && (o_cnt_res == {CNT_W{1'b1}}))) begin
+        assert(o_cnt_res == {CNT_W{1'b1}});
+      end
+      if (!$past(rst) && $past(crd_new && crd_done && (o_cnt_crd == {CNT_W{1'b1}}))) begin
+        assert(o_cnt_crd == {CNT_W{1'b1}});
+      end
+
+      // Reachable state invariants for k-induction: S_PUBLISH is only reachable
+      // when next_drained_c held, so all counters are zero throughout S_PUBLISH.
+      assert(o_state <= 3'd4);
+      if (o_state == 3'd4) begin
+        assert(o_cnt_uop == {CNT_W{1'b0}});
+        assert(o_cnt_res == {CNT_W{1'b0}});
+        assert(o_cnt_crd == {CNT_W{1'b0}});
+      end
+    end
+  end
+endmodule
+
+[files]
+build/p0/rtl/mosaic_cfg_pkg.svh
+rtl/core/mosaic_owner_fsm.sv

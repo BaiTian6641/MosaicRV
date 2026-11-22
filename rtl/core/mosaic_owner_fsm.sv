@@ -338,25 +338,29 @@ module mosaic_owner_fsm #(
   assign crd_up = crd_new;
 `endif
 
-  logic [CNT_W-1:0] uop_avail;
-  logic [CNT_W-1:0] res_avail;
-  logic [CNT_W-1:0] crd_avail;
-  assign uop_avail = (uop_up && (cnt_uop != CNT_MAX)) ? (cnt_uop + CNT_ONE) : cnt_uop;
-  assign res_avail = (res_up && (cnt_res != CNT_MAX)) ? (cnt_res + CNT_ONE) : cnt_res;
-`ifdef MOSAIC_OWNER_MUTANT_DOUBLE_CREDIT
-  // One admitted credit charged twice: the count runs ahead of the debt.
-  assign crd_avail = (crd_up && (cnt_crd <= (CNT_MAX - CNT_ONE)))
-                   ? (cnt_crd + CNT_ONE + CNT_ONE) : cnt_crd;
-`else
-  assign crd_avail = (crd_up && (cnt_crd != CNT_MAX)) ? (cnt_crd + CNT_ONE) : cnt_crd;
-`endif
-
   logic [CNT_W-1:0] nxt_uop;
   logic [CNT_W-1:0] nxt_res;
   logic [CNT_W-1:0] nxt_crd;
   logic             uop_unmatched;
   logic             res_unmatched;
   logic             crd_unmatched;
+
+`ifdef MOSAIC_OWNER_MUTANT_SAT_LOSS
+  // NEGATIVE CONTROL: clamping to CNT_MAX before subtracting loses debt when
+  // an admit and settle occur simultaneously at CNT_MAX.
+  logic [CNT_W-1:0] uop_avail;
+  logic [CNT_W-1:0] res_avail;
+  logic [CNT_W-1:0] crd_avail;
+  assign uop_avail = (uop_up && (cnt_uop != CNT_MAX)) ? (cnt_uop + CNT_ONE) : cnt_uop;
+  assign res_avail = (res_up && (cnt_res != CNT_MAX)) ? (cnt_res + CNT_ONE) : cnt_res;
+  `ifdef MOSAIC_OWNER_MUTANT_DOUBLE_CREDIT
+  // One admitted credit charged twice: the count runs ahead of the debt.
+  assign crd_avail = (crd_up && (cnt_crd <= (CNT_MAX - CNT_ONE)))
+                   ? (cnt_crd + CNT_ONE + CNT_ONE) : cnt_crd;
+  `else
+  assign crd_avail = (crd_up && (cnt_crd != CNT_MAX)) ? (cnt_crd + CNT_ONE) : cnt_crd;
+  `endif
+
   always_comb begin
     uop_unmatched = uop_done && (uop_avail == CNT_ZERO);
     nxt_uop = (uop_done && (uop_avail != CNT_ZERO)) ? (uop_avail - CNT_ONE) : uop_avail;
@@ -365,14 +369,71 @@ module mosaic_owner_fsm #(
     nxt_res = (res_done && (res_avail != CNT_ZERO)) ? (res_avail - CNT_ONE) : res_avail;
 
     crd_unmatched = crd_done && (crd_avail == CNT_ZERO);
-`ifdef MOSAIC_OWNER_MUTANT_LOST_CREDIT
+  `ifdef MOSAIC_OWNER_MUTANT_LOST_CREDIT
     // A returned credit that never decrements the credit count: the outstanding
     // debt grows without bound and the drain can never complete.
     nxt_crd = crd_avail;
-`else
+  `else
     nxt_crd = (crd_done && (crd_avail != CNT_ZERO)) ? (crd_avail - CNT_ONE) : crd_avail;
-`endif
+  `endif
   end
+`else
+  `ifdef MOSAIC_OWNER_MUTANT_DOUBLE_CREDIT
+  logic [CNT_W-1:0] crd_avail;
+  // One admitted credit charged twice: the count runs ahead of the debt.
+  assign crd_avail = (crd_up && (cnt_crd <= (CNT_MAX - CNT_ONE)))
+                   ? (cnt_crd + CNT_ONE + CNT_ONE) : cnt_crd;
+  `endif
+
+  always_comb begin
+    uop_unmatched = uop_done && !uop_up && (cnt_uop == CNT_ZERO);
+    if (uop_up && uop_done) begin
+      nxt_uop = cnt_uop;
+    end else if (uop_up) begin
+      nxt_uop = (cnt_uop != CNT_MAX) ? (cnt_uop + CNT_ONE) : CNT_MAX;
+    end else if (uop_done) begin
+      nxt_uop = (cnt_uop != CNT_ZERO) ? (cnt_uop - CNT_ONE) : CNT_ZERO;
+    end else begin
+      nxt_uop = cnt_uop;
+    end
+
+    res_unmatched = res_done && !res_up && (cnt_res == CNT_ZERO);
+    if (res_up && res_done) begin
+      nxt_res = cnt_res;
+    end else if (res_up) begin
+      nxt_res = (cnt_res != CNT_MAX) ? (cnt_res + CNT_ONE) : CNT_MAX;
+    end else if (res_done) begin
+      nxt_res = (cnt_res != CNT_ZERO) ? (cnt_res - CNT_ONE) : CNT_ZERO;
+    end else begin
+      nxt_res = cnt_res;
+    end
+
+  `ifdef MOSAIC_OWNER_MUTANT_DOUBLE_CREDIT
+    crd_unmatched = crd_done && (crd_avail == CNT_ZERO);
+    nxt_crd = (crd_done && (crd_avail != CNT_ZERO)) ? (crd_avail - CNT_ONE) : crd_avail;
+  `elsif MOSAIC_OWNER_MUTANT_LOST_CREDIT
+    // A returned credit that never decrements the credit count: the outstanding
+    // debt grows without bound and the drain can never complete.
+    crd_unmatched = crd_done && !crd_up && (cnt_crd == CNT_ZERO);
+    if (crd_up) begin
+      nxt_crd = (cnt_crd != CNT_MAX) ? (cnt_crd + CNT_ONE) : CNT_MAX;
+    end else begin
+      nxt_crd = cnt_crd;
+    end
+  `else
+    crd_unmatched = crd_done && !crd_up && (cnt_crd == CNT_ZERO);
+    if (crd_up && crd_done) begin
+      nxt_crd = cnt_crd;
+    end else if (crd_up) begin
+      nxt_crd = (cnt_crd != CNT_MAX) ? (cnt_crd + CNT_ONE) : CNT_MAX;
+    end else if (crd_done) begin
+      nxt_crd = (cnt_crd != CNT_ZERO) ? (cnt_crd - CNT_ONE) : CNT_ZERO;
+    end else begin
+      nxt_crd = cnt_crd;
+    end
+  `endif
+  end
+`endif
 
   // Admits that arrived while admitting was stopped, summed in one place so the
   // one assignment to the counter adds all of them.
@@ -397,6 +458,9 @@ module mosaic_owner_fsm #(
   wire drained = (cnt_uop == CNT_ZERO);
 `else
   wire drained = (cnt_uop == CNT_ZERO) && (cnt_res == CNT_ZERO) && (cnt_crd == CNT_ZERO);
+`endif
+`ifndef MOSAIC_OWNER_MUTANT_ACK_LATE_PUBLISH
+  wire next_drained_c = (nxt_uop == CNT_ZERO) && (nxt_res == CNT_ZERO) && (nxt_crd == CNT_ZERO);
 `endif
 
   wire drain_expired = (drain_ctr >= DRAIN_LAST);
@@ -493,6 +557,9 @@ module mosaic_owner_fsm #(
           end
         end
         S_ACK: begin
+`ifdef MOSAIC_OWNER_MUTANT_ACK_LATE_PUBLISH
+          // NEGATIVE CONTROL: ignore late admits in S_ACK and publish with
+          // unsettled old-owner debt.
           if (ack_valid) begin
             // Publish the new generation on the edge *into* PUBLISH, so that
             // `o_publish`, the new `o_owner_gen` and the publish tally are all
@@ -501,6 +568,20 @@ module mosaic_owner_fsm #(
             owner_gen     <= old_gen + GEN_ONE;
             publish_count <= publish_count + 32'd1;
           end
+`else
+          if (!next_drained_c) begin
+            // A late admit arrived while in S_ACK without an immediate settle:
+            // do not publish; return to S_DRAIN so it drains first.
+            state <= S_DRAIN;
+          end else if (ack_valid) begin
+            // Publish the new generation on the edge *into* PUBLISH, so that
+            // `o_publish`, the new `o_owner_gen` and the publish tally are all
+            // visible together in the PUBLISH cycle.
+            state         <= S_PUBLISH;
+            owner_gen     <= old_gen + GEN_ONE;
+            publish_count <= publish_count + 32'd1;
+          end
+`endif
         end
         S_PUBLISH: begin
           state <= S_IDLE;

@@ -138,6 +138,10 @@
 //   MOSAIC_TLB_MUTANT_STORE_IGNORES_DIRTY a store hits an entry whose D is
 //                                         clear, so the PTE is never marked
 //                                         dirty
+//   MOSAIC_TLB_MUTANT_NONCANON_HIT        non-canonical VA bits [63:39] are
+//                                         ignored on TLB lookup, allowing a
+//                                         non-canonical alias to hit a warmed
+//                                         entry matching xl_va_i[38:12]
 // ============================================================================
 
 `ifndef MOSAIC_TLB_SV_
@@ -449,6 +453,7 @@ module mosaic_tlb (
   // Hit detection on the presented request
   // ==========================================================================
   logic        bypass_c;
+  logic        va_canon_c;
   logic [2:0]  set_c;
   logic [3:0]  idx0_c, idx1_c;
   logic        tag0_c, tag1_c;
@@ -462,18 +467,32 @@ module mosaic_tlb (
   logic [1:0]  hit_pbmt_c;
   logic [3:0]  page_cause_req_c;
 
-  assign bypass_c = xl_v_i || (xl_satp_mode_i != SATP_MODE_SV39) ||
-                    (xl_priv_i == PRIV_M);
-  assign set_c    = xl_va_i[15:13];
-  assign idx0_c   = {set_c, 1'b0};
-  assign idx1_c   = {set_c, 1'b1};
+  assign bypass_c   = xl_v_i || (xl_satp_mode_i != SATP_MODE_SV39) ||
+                      (xl_priv_i == PRIV_M);
+  assign va_canon_c = (xl_va_i[63:39] == {25{xl_va_i[38]}});
+  assign set_c      = xl_va_i[15:13];
+  assign idx0_c     = {set_c, 1'b0};
+  assign idx1_c     = {set_c, 1'b1};
 
+`ifdef MOSAIC_TLB_MUTANT_NONCANON_HIT
+  // NEGATIVE CONTROL: ignore Sv39 canonicality check on lookup so a
+  // non-canonical VA alias matching xl_va_i[38:12] hits a warmed TLB entry.
   assign tag0_c = ent_valid_q[idx0_c] &&
                   (ent_vpn_q[idx0_c] == xl_va_i[38:12]) &&
                   (ent_g_q[idx0_c] || (ent_asid_q[idx0_c] == xl_satp_asid_i));
   assign tag1_c = ent_valid_q[idx1_c] &&
                   (ent_vpn_q[idx1_c] == xl_va_i[38:12]) &&
                   (ent_g_q[idx1_c] || (ent_asid_q[idx1_c] == xl_satp_asid_i));
+`else
+  assign tag0_c = va_canon_c &&
+                  ent_valid_q[idx0_c] &&
+                  (ent_vpn_q[idx0_c] == xl_va_i[38:12]) &&
+                  (ent_g_q[idx0_c] || (ent_asid_q[idx0_c] == xl_satp_asid_i));
+  assign tag1_c = va_canon_c &&
+                  ent_valid_q[idx1_c] &&
+                  (ent_vpn_q[idx1_c] == xl_va_i[38:12]) &&
+                  (ent_g_q[idx1_c] || (ent_asid_q[idx1_c] == xl_satp_asid_i));
+`endif
 
   assign perm0_c = mosaic_pkg::leaf_perm_ok(ent_perms_q[idx0_c], xl_kind_i,
                                             xl_kind_i, xl_priv_i, xl_sum_i, xl_mxr_i) &&

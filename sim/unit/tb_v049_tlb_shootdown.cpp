@@ -314,6 +314,70 @@ int main(int argc, char** argv) {
     }
   }
 
+  // ==========================================================================
+  // Phase 6: Non-Canonical Sv39 VA Must Never Hit a Warmed TLB Entry
+  // ==========================================================================
+  if (fail_reason.empty()) {
+    env.tlb0_sfence(/*has_va=*/false, 0, /*has_asid=*/false, 0);
+
+    // 6a. Positive canonical VA (bit 38 = 0): warm va_a, then query alias with bit 40 set.
+    const WalkOutcome warm_pos = env.tlb0_translate(
+        va_a, XL_LOAD, PRIV_S, SATP_MODE_SV39, root_asid1, 1);
+    if (!warm_pos.ok || warm_pos.fault || warm_pos.pa != 0x399000ULL) {
+      fail("V-049 Phase 6a: failed to warm canonical TLB entry");
+    }
+    // Check combinational hit probe on canonical VA -> must be 1
+    env.dut->tlb0_xl_va_i = va_a;
+    env.dut->tlb0_xl_kind_i = XL_LOAD;
+    env.dut->tlb0_xl_priv_i = PRIV_S;
+    env.dut->tlb0_xl_mode_i = SATP_MODE_SV39;
+    env.dut->tlb0_xl_ppn_i = root_asid1;
+    env.dut->tlb0_xl_asid_i = 1;
+    env.eval();
+    if (env.dut->o_tlb0_hit_o != 1) {
+      fail("V-049 Phase 6a: combinational hit probe missed warmed canonical VA");
+    }
+
+    // Flip bit 40 while preserving va[38:12] -> non-canonical!
+    const uint64_t va_noncanon_pos = va_a ^ (1ULL << 40);
+    env.dut->tlb0_xl_va_i = va_noncanon_pos;
+    env.eval();
+    if (env.dut->o_tlb0_hit_o != 0) {
+      fail("V-049 Phase 6a: non-canonical VA alias falsely asserted combinational TLB hit");
+    }
+    const WalkOutcome alias_pos = env.tlb0_translate(
+        va_noncanon_pos, XL_LOAD, PRIV_S, SATP_MODE_SV39, root_asid1, 1);
+    if (!alias_pos.ok || alias_pos.hit || !alias_pos.fault ||
+        alias_pos.cause != EXC_LOAD_PAGE || alias_pos.tval != va_noncanon_pos ||
+        alias_pos.pte_reads != 0) {
+      fail("V-049 Phase 6a: non-canonical VA alias hit TLB or failed to fault cleanly");
+    }
+
+    // 6b. Negative canonical VA (bit 38 = 1): warm 1 GiB leaf at VPN[2]=0x1FF,
+    //     then query alias with bit 40 cleared while preserving va[38:12].
+    const uint64_t va_neg_canon = 0xFFFFFFFFC0001000ULL;
+    env.write_phys_u64((root_asid1 << 12) + 0x1FFULL * 8ULL,
+                       ((2ULL << 18) << 10) | rwx_ad);
+    const WalkOutcome warm_neg = env.tlb0_translate(
+        va_neg_canon, XL_LOAD, PRIV_S, SATP_MODE_SV39, root_asid1, 1);
+    if (!warm_neg.ok || warm_neg.fault || warm_neg.pa != ((0x80000ULL << 12) | 0x1000ULL)) {
+      fail("V-049 Phase 6b: failed to warm negative canonical TLB entry");
+    }
+    const uint64_t va_noncanon_neg = va_neg_canon ^ (1ULL << 40);
+    env.dut->tlb0_xl_va_i = va_noncanon_neg;
+    env.eval();
+    if (env.dut->o_tlb0_hit_o != 0) {
+      fail("V-049 Phase 6b: negative non-canonical VA alias falsely asserted combinational TLB hit");
+    }
+    const WalkOutcome alias_neg = env.tlb0_translate(
+        va_noncanon_neg, XL_LOAD, PRIV_S, SATP_MODE_SV39, root_asid1, 1);
+    if (!alias_neg.ok || alias_neg.hit || !alias_neg.fault ||
+        alias_neg.cause != EXC_LOAD_PAGE || alias_neg.tval != va_noncanon_neg ||
+        alias_neg.pte_reads != 0) {
+      fail("V-049 Phase 6b: negative non-canonical VA alias hit TLB or failed to fault cleanly");
+    }
+  }
+
   mosaic::ResultRecord rec;
   rec.case_name = "tlb.v049_acceptance";
   rec.task = "V-049";
