@@ -1,0 +1,258 @@
+[options]
+mode prove
+depth 16
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+read -formal -I. mosaic_dataflow_fusion.sv dataflow_fusion_top.sv
+prep -top dataflow_fusion_top
+memory_map
+opt -full
+
+[file dataflow_fusion_top.sv]
+module dataflow_fusion_top (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        flush_i,
+    input  wire [2:0]  pa_valid_i,
+    input  wire [8:0]  pa_op_kind_i,
+    input  wire [14:0] pa_arch_rs1_i,
+    input  wire [14:0] pa_arch_rs2_i,
+    input  wire [14:0] pa_arch_rd_i,
+    input  wire [2:0]  pa_uses_rs1_i,
+    input  wire [2:0]  pa_uses_rs2_i,
+    input  wire [2:0]  pa_writes_rd_i,
+    input  wire [2:0]  pa_is_mmio_i,
+    input  wire [2:0]  pa_is_amo_i,
+    input  wire [2:0]  pa_is_csr_i,
+    input  wire [2:0]  pa_is_fence_i,
+    input  wire [2:0]  pa_is_branch_i,
+    input  wire [2:0]  pa_is_illegal_i,
+    input  wire        pb_alloc_req_i,
+    input  wire [20:0] pb_prd_tag_i,
+    input  wire [23:0] pb_prd_gen_i,
+    input  wire [20:0] pb_prs1_tag_i,
+    input  wire [23:0] pb_prs1_gen_i,
+    input  wire [20:0] pb_prs2_tag_i,
+    input  wire [23:0] pb_prs2_gen_i,
+    input  wire        pb_intervening_waw_i,
+    input  wire        pb_intervening_war_i,
+    input  wire        pb_intervening_br_fence_i,
+    input  wire        pb_tile_cap_ok_i,
+    input  wire        ext_consumer_i,
+    input  wire        irq_boundary_i,
+    input  wire        debug_step_i,
+    input  wire [17:0] pb_rob_idx_i,
+    input  wire [20:0] pb_rob_gen_i,
+    input  wire [191:0] pb_pc_i,
+    input  wire [8:0]  pb_lq_id_i,
+    input  wire [8:0]  pb_sq_id_i,
+    input  wire        comp_valid_i,
+    input  wire [2:0]  comp_pkt_id_i,
+    input  wire [4:0]  comp_pkt_gen_i,
+    input  wire [1:0]  comp_member_idx_i,
+    input  wire        comp_fault_i,
+    input  wire [5:0]  comp_cause_i,
+    input  wire [63:0] comp_result_i,
+    input  wire        split_kill_valid_i,
+    input  wire [2:0]  split_kill_pkt_id_i,
+    input  wire [4:0]  split_kill_pkt_gen_i,
+    input  wire [1:0]  split_kill_from_member_i,
+    input  wire        ret_query_valid_i,
+    input  wire [2:0]  ret_pkt_id_i,
+    input  wire [2:0]  ret_rob_is_head_i,
+    input  wire        ret_commit_en_i,
+    input  wire [2:0]  dbg_slot_i
+);
+  wire        pa_cand_valid_o;
+  wire [2:0]  pa_cand_form_o;
+  wire [1:0]  pa_cand_len_o;
+  wire        pb_verify_ok_o;
+  wire        pb_alloc_ok_o;
+  wire [2:0]  pb_alloc_pkt_id_o;
+  wire [4:0]  pb_alloc_pkt_gen_o;
+  wire        midval_preserved_o;
+  wire        ret_pkt_valid_o;
+  wire [1:0]  ret_oldest_member_o;
+  wire [2:0]  instret_inc_o;
+  wire        ret_trap_valid_o;
+  wire [1:0]  ret_trap_member_o;
+  wire [63:0] ret_trap_pc_o;
+  wire [5:0]  ret_trap_cause_o;
+  wire [5:0]  ret_trap_rob_idx_o;
+  wire [6:0]  ret_trap_rob_gen_o;
+  wire        pkt_fault_any_o;
+  wire [1:0]  pkt_fault_oldest_member_o;
+  wire [5:0]  pkt_fault_oldest_cause_o;
+  wire        sq_commit_auth_o;
+  wire [2:0]  sq_commit_id_o;
+  wire        is_amo_o;
+  wire        ret_midval_valid_o;
+  wire [63:0] ret_midval_data_o;
+  wire        ret_store_found_o;
+  wire        ret_store_is_rob_head_o;
+  wire        ret_prior_faulted_o;
+  wire        ret_prior_all_done_o;
+  wire        dbg_pkt_valid_o;
+  wire [2:0]  dbg_pkt_form_o;
+  wire [1:0]  dbg_pkt_len_o;
+  wire        dbg_midval_keep_o;
+  wire [2:0]  dbg_m_active_o;
+  wire [2:0]  dbg_m_done_o;
+  wire [2:0]  dbg_m_fault_o;
+  wire [2:0]  dbg_m_retired_o;
+  wire [5:0]  dbg_m0_rob_idx_o;
+  wire [5:0]  dbg_m1_rob_idx_o;
+  wire [5:0]  dbg_m2_rob_idx_o;
+  wire [2:0]  dbg_m0_lq_id_o;
+  wire [2:0]  dbg_m2_sq_id_o;
+
+  mosaic_dataflow_fusion dut (
+      .clk                       (clk),
+      .rst_n                     (rst_n),
+      .flush_i                   (flush_i),
+      .pa_valid_i                (pa_valid_i),
+      .pa_op_kind_i              (pa_op_kind_i),
+      .pa_arch_rs1_i             (pa_arch_rs1_i),
+      .pa_arch_rs2_i             (pa_arch_rs2_i),
+      .pa_arch_rd_i              (pa_arch_rd_i),
+      .pa_uses_rs1_i             (pa_uses_rs1_i),
+      .pa_uses_rs2_i             (pa_uses_rs2_i),
+      .pa_writes_rd_i            (pa_writes_rd_i),
+      .pa_is_mmio_i              (pa_is_mmio_i),
+      .pa_is_amo_i               (pa_is_amo_i),
+      .pa_is_csr_i               (pa_is_csr_i),
+      .pa_is_fence_i             (pa_is_fence_i),
+      .pa_is_branch_i            (pa_is_branch_i),
+      .pa_is_illegal_i           (pa_is_illegal_i),
+      .pa_cand_valid_o           (pa_cand_valid_o),
+      .pa_cand_form_o            (pa_cand_form_o),
+      .pa_cand_len_o             (pa_cand_len_o),
+      .pb_alloc_req_i            (pb_alloc_req_i),
+      .pb_prd_tag_i              (pb_prd_tag_i),
+      .pb_prd_gen_i              (pb_prd_gen_i),
+      .pb_prs1_tag_i             (pb_prs1_tag_i),
+      .pb_prs1_gen_i             (pb_prs1_gen_i),
+      .pb_prs2_tag_i             (pb_prs2_tag_i),
+      .pb_prs2_gen_i             (pb_prs2_gen_i),
+      .pb_intervening_waw_i      (pb_intervening_waw_i),
+      .pb_intervening_war_i      (pb_intervening_war_i),
+      .pb_intervening_br_fence_i (pb_intervening_br_fence_i),
+      .pb_tile_cap_ok_i          (pb_tile_cap_ok_i),
+      .ext_consumer_i            (ext_consumer_i),
+      .irq_boundary_i            (irq_boundary_i),
+      .debug_step_i              (debug_step_i),
+      .pb_rob_idx_i              (pb_rob_idx_i),
+      .pb_rob_gen_i              (pb_rob_gen_i),
+      .pb_pc_i                   (pb_pc_i),
+      .pb_lq_id_i                (pb_lq_id_i),
+      .pb_sq_id_i                (pb_sq_id_i),
+      .pb_verify_ok_o            (pb_verify_ok_o),
+      .pb_alloc_ok_o             (pb_alloc_ok_o),
+      .pb_alloc_pkt_id_o         (pb_alloc_pkt_id_o),
+      .pb_alloc_pkt_gen_o        (pb_alloc_pkt_gen_o),
+      .midval_preserved_o        (midval_preserved_o),
+      .comp_valid_i              (comp_valid_i),
+      .comp_pkt_id_i             (comp_pkt_id_i),
+      .comp_pkt_gen_i            (comp_pkt_gen_i),
+      .comp_member_idx_i         (comp_member_idx_i),
+      .comp_fault_i              (comp_fault_i),
+      .comp_cause_i              (comp_cause_i),
+      .comp_result_i             (comp_result_i),
+      .split_kill_valid_i        (split_kill_valid_i),
+      .split_kill_pkt_id_i       (split_kill_pkt_id_i),
+      .split_kill_pkt_gen_i      (split_kill_pkt_gen_i),
+      .split_kill_from_member_i  (split_kill_from_member_i),
+      .ret_query_valid_i         (ret_query_valid_i),
+      .ret_pkt_id_i              (ret_pkt_id_i),
+      .ret_rob_is_head_i         (ret_rob_is_head_i),
+      .ret_commit_en_i           (ret_commit_en_i),
+      .ret_pkt_valid_o           (ret_pkt_valid_o),
+      .ret_oldest_member_o       (ret_oldest_member_o),
+      .instret_inc_o             (instret_inc_o),
+      .ret_trap_valid_o          (ret_trap_valid_o),
+      .ret_trap_member_o         (ret_trap_member_o),
+      .ret_trap_pc_o             (ret_trap_pc_o),
+      .ret_trap_cause_o          (ret_trap_cause_o),
+      .ret_trap_rob_idx_o        (ret_trap_rob_idx_o),
+      .ret_trap_rob_gen_o        (ret_trap_rob_gen_o),
+      .pkt_fault_any_o           (pkt_fault_any_o),
+      .pkt_fault_oldest_member_o (pkt_fault_oldest_member_o),
+      .pkt_fault_oldest_cause_o  (pkt_fault_oldest_cause_o),
+      .sq_commit_auth_o          (sq_commit_auth_o),
+      .sq_commit_id_o            (sq_commit_id_o),
+      .is_amo_o                  (is_amo_o),
+      .ret_midval_valid_o        (ret_midval_valid_o),
+      .ret_midval_data_o         (ret_midval_data_o),
+      .ret_store_found_o         (ret_store_found_o),
+      .ret_store_is_rob_head_o   (ret_store_is_rob_head_o),
+      .ret_prior_faulted_o       (ret_prior_faulted_o),
+      .ret_prior_all_done_o      (ret_prior_all_done_o),
+      .dbg_slot_i                (dbg_slot_i),
+      .dbg_pkt_valid_o           (dbg_pkt_valid_o),
+      .dbg_pkt_form_o            (dbg_pkt_form_o),
+      .dbg_pkt_len_o             (dbg_pkt_len_o),
+      .dbg_midval_keep_o         (dbg_midval_keep_o),
+      .dbg_m_active_o            (dbg_m_active_o),
+      .dbg_m_done_o              (dbg_m_done_o),
+      .dbg_m_fault_o             (dbg_m_fault_o),
+      .dbg_m_retired_o           (dbg_m_retired_o),
+      .dbg_m0_rob_idx_o          (dbg_m0_rob_idx_o),
+      .dbg_m1_rob_idx_o          (dbg_m1_rob_idx_o),
+      .dbg_m2_rob_idx_o          (dbg_m2_rob_idx_o),
+      .dbg_m0_lq_id_o            (dbg_m0_lq_id_o),
+      .dbg_m2_sq_id_o            (dbg_m2_sq_id_o),
+      .o_live_pkts_o             (),
+      .o_pa_cand_ctr_o           (),
+      .o_pb_alloc_ctr_o          (),
+      .o_pb_reject_ctr_o         (),
+      .o_retire_member_ctr_o     (),
+      .o_split_kill_ctr_o        (),
+      .o_trap_ctr_o              ()
+  );
+
+  reg past_valid_q = 1'b0;
+  always @(posedge clk) past_valid_q <= 1'b1;
+
+  always @(posedge clk) begin
+    if (!past_valid_q) begin
+      assume(!rst_n);
+    end else begin
+      assume(rst_n);
+      assume($stable(dbg_slot_i));
+
+      // 1. Valid packet members 0 & 1 always have distinct rob_idx (and member 2 too).
+      if (dbg_pkt_valid_o && (dbg_pkt_len_o >= 2'd2)) begin
+        assert(dbg_m0_rob_idx_o != dbg_m1_rob_idx_o);
+        if (dbg_pkt_len_o == 2'd3) begin
+          assert(dbg_m2_rob_idx_o != dbg_m0_rob_idx_o);
+          assert(dbg_m2_rob_idx_o != dbg_m1_rob_idx_o);
+        end
+      end
+
+      // 2. sq_commit_auth_o NEVER fires when store is not ROB head or prior load/op faulted.
+      if (sq_commit_auth_o) begin
+        assert(ret_query_valid_i);
+        assert(ret_pkt_valid_o);
+        assert(ret_store_found_o);
+        assert(ret_store_is_rob_head_o);
+        assert(!ret_prior_faulted_o);
+        assert(ret_prior_all_done_o);
+      end
+
+      // 3. is_amo_o is ALWAYS 0 for all fused ordinary forms.
+      assert(is_amo_o == 1'b0);
+
+      // 4. Observable midval preservation: whenever external consumer, IRQ boundary,
+      //    or debug step is signalled, midval_preserved_o must assert.
+      if (ext_consumer_i || irq_boundary_i || debug_step_i) begin
+        assert(midval_preserved_o);
+      end
+    end
+  end
+endmodule
+
+[files]
+rtl/core/mosaic_dataflow_fusion.sv

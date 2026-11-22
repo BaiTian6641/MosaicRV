@@ -1,0 +1,189 @@
+[options]
+mode prove
+depth 16
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+read -formal -I. mosaic_tile_rc.sv tile_rc_top.sv
+prep -top tile_rc_top
+memory_map
+opt -full
+
+[file tile_rc_top.sv]
+module tile_rc_top (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        flush_i,
+    input  wire        owner_change_i,
+    input  wire        kill_valid_i,
+    input  wire [1:0]  kill_hart_i,
+    input  wire [7:0]  kill_gen_i,
+    input  wire        recycle_valid_i,
+    input  wire [1:0]  recycle_hart_i,
+    input  wire [6:0]  recycle_tag_i,
+    input  wire        fill_valid_i,
+    input  wire [1:0]  fill_hart_i,
+    input  wire [6:0]  fill_prf_tag_i,
+    input  wire [7:0]  fill_prf_gen_i,
+    input  wire [6:0]  fill_owner_gen_i,
+    input  wire [63:0] fill_data_i,
+    input  wire        prf_wb_ack_valid_i,
+    input  wire [1:0]  prf_wb_ack_hart_i,
+    input  wire [6:0]  prf_wb_ack_tag_i,
+    input  wire [7:0]  prf_wb_ack_gen_i,
+    input  wire        rd_valid_i,
+    input  wire [1:0]  rd_hart_i,
+    input  wire [6:0]  rd_prf_tag_i,
+    input  wire [7:0]  rd_prf_gen_i,
+    input  wire [6:0]  rd_owner_gen_i,
+    input  wire        hold_acq_i,
+    input  wire [1:0]  hold_acq_hart_i,
+    input  wire [6:0]  hold_acq_tag_i,
+    input  wire [7:0]  hold_acq_gen_i,
+    input  wire [6:0]  hold_acq_owner_gen_i,
+    input  wire        hold_rel_i,
+    input  wire [1:0]  hold_rel_hart_i,
+    input  wire [6:0]  hold_rel_tag_i,
+    input  wire [7:0]  hold_rel_gen_i,
+    input  wire [6:0]  hold_rel_owner_gen_i,
+    input  wire [3:0]  dbg_index_i
+);
+  wire        fill_ok_o;
+  wire        fill_fallback_prf_o;
+  wire        rd_hit_o;
+  wire        rd_miss_o;
+  wire [63:0] rd_data_o;
+  wire        rd_durable_o;
+  wire [3:0]  rd_holds_o;
+  wire [3:0]  rd_hit_idx_o;
+  wire        hold_acq_ok_o;
+  wire        hold_acq_full_o;
+  wire        dbg_valid_o;
+  wire [1:0]  dbg_hart_o;
+  wire [6:0]  dbg_prf_tag_o;
+  wire [7:0]  dbg_prf_gen_o;
+  wire [6:0]  dbg_owner_gen_o;
+  wire [63:0] dbg_data_o;
+  wire        dbg_durable_o;
+  wire [3:0]  dbg_holds_o;
+  wire        o_evict_valid_o;
+  wire        o_evict_refused_o;
+  wire        o_drain_ready_o;
+
+  mosaic_tile_rc dut (
+      .clk                  (clk),
+      .rst_n                (rst_n),
+      .flush_i              (flush_i),
+      .owner_change_i       (owner_change_i),
+      .kill_valid_i         (kill_valid_i),
+      .kill_hart_i          (kill_hart_i),
+      .kill_gen_i           (kill_gen_i),
+      .recycle_valid_i      (recycle_valid_i),
+      .recycle_hart_i       (recycle_hart_i),
+      .recycle_tag_i        (recycle_tag_i),
+      .fill_valid_i         (fill_valid_i),
+      .fill_hart_i          (fill_hart_i),
+      .fill_prf_tag_i       (fill_prf_tag_i),
+      .fill_prf_gen_i       (fill_prf_gen_i),
+      .fill_owner_gen_i     (fill_owner_gen_i),
+      .fill_data_i          (fill_data_i),
+      .fill_ok_o            (fill_ok_o),
+      .fill_fallback_prf_o  (fill_fallback_prf_o),
+      .prf_wb_ack_valid_i   (prf_wb_ack_valid_i),
+      .prf_wb_ack_hart_i    (prf_wb_ack_hart_i),
+      .prf_wb_ack_tag_i     (prf_wb_ack_tag_i),
+      .prf_wb_ack_gen_i     (prf_wb_ack_gen_i),
+      .rd_valid_i           (rd_valid_i),
+      .rd_hart_i            (rd_hart_i),
+      .rd_prf_tag_i         (rd_prf_tag_i),
+      .rd_prf_gen_i         (rd_prf_gen_i),
+      .rd_owner_gen_i       (rd_owner_gen_i),
+      .rd_hit_o             (rd_hit_o),
+      .rd_miss_o            (rd_miss_o),
+      .rd_data_o            (rd_data_o),
+      .rd_durable_o         (rd_durable_o),
+      .rd_holds_o           (rd_holds_o),
+      .rd_hit_idx_o         (rd_hit_idx_o),
+      .hold_acq_i           (hold_acq_i),
+      .hold_acq_hart_i      (hold_acq_hart_i),
+      .hold_acq_tag_i       (hold_acq_tag_i),
+      .hold_acq_gen_i       (hold_acq_gen_i),
+      .hold_acq_owner_gen_i (hold_acq_owner_gen_i),
+      .hold_acq_ok_o        (hold_acq_ok_o),
+      .hold_acq_full_o      (hold_acq_full_o),
+      .hold_rel_i           (hold_rel_i),
+      .hold_rel_hart_i      (hold_rel_hart_i),
+      .hold_rel_tag_i       (hold_rel_tag_i),
+      .hold_rel_gen_i       (hold_rel_gen_i),
+      .hold_rel_owner_gen_i (hold_rel_owner_gen_i),
+      .dbg_index_i          (dbg_index_i),
+      .dbg_valid_o          (dbg_valid_o),
+      .dbg_hart_o           (dbg_hart_o),
+      .dbg_prf_tag_o        (dbg_prf_tag_o),
+      .dbg_prf_gen_o        (dbg_prf_gen_o),
+      .dbg_owner_gen_o      (dbg_owner_gen_o),
+      .dbg_data_o           (dbg_data_o),
+      .dbg_durable_o        (dbg_durable_o),
+      .dbg_holds_o          (dbg_holds_o),
+      .o_evict_valid_o      (o_evict_valid_o),
+      .o_evict_refused_o    (o_evict_refused_o),
+      .o_drain_ready_o      (o_drain_ready_o),
+      .o_valid_count_o      (),
+      .o_hit_ctr_o          (),
+      .o_miss_ctr_o         (),
+      .o_fill_ctr_o         (),
+      .o_evict_ctr_o        (),
+      .o_evict_refused_ctr_o (),
+      .o_inv_ctr_o          ()
+  );
+
+  reg past_valid_q = 1'b0;
+  always @(posedge clk) past_valid_q <= 1'b1;
+
+  wire dbg_slot_invalidated_w =
+      flush_i || owner_change_i ||
+      (kill_valid_i && (dbg_hart_o == kill_hart_i) && (dbg_prf_gen_o == kill_gen_i)) ||
+      (recycle_valid_i && (dbg_hart_o == recycle_hart_i) && (dbg_prf_tag_o == recycle_tag_i));
+
+  always @(posedge clk) begin
+    if (!past_valid_q) begin
+      assume(!rst_n);
+    end else begin
+      assume(rst_n);
+      assume($stable(dbg_index_i));
+
+      // 1. NO entry is evicted while valid && (!durable_prf_acked || consumer_holds != 0).
+      if (!$past(!rst_n) &&
+          $past(dbg_valid_o && (!dbg_durable_o || (dbg_holds_o != 4'd0))) &&
+          !$past(dbg_slot_invalidated_w)) begin
+        assert(dbg_valid_o);
+        assert(dbg_hart_o      == $past(dbg_hart_o));
+        assert(dbg_prf_tag_o   == $past(dbg_prf_tag_o));
+        assert(dbg_prf_gen_o   == $past(dbg_prf_gen_o));
+        assert(dbg_owner_gen_o == $past(dbg_owner_gen_o));
+        if ($past(dbg_holds_o != 4'd0)) begin
+          assert(dbg_data_o == $past(dbg_data_o));
+        end
+      end
+
+      // 2. Lookup NEVER hits with mismatched prf_gen or owner_gen (or hart/tag).
+      if (rd_valid_i && rd_hit_o && (rd_hit_idx_o == dbg_index_i)) begin
+        assert(dbg_valid_o);
+        assert(dbg_hart_o      == rd_hart_i);
+        assert(dbg_prf_tag_o   == rd_prf_tag_i);
+        assert(dbg_prf_gen_o   == rd_prf_gen_i);
+        assert(dbg_owner_gen_o == rd_owner_gen_i);
+      end
+
+      // 3. o_drain_ready_o NEVER asserts when an undurable or held entry remains.
+      if (dbg_valid_o && (!dbg_durable_o || (dbg_holds_o != 4'd0))) begin
+        assert(!o_drain_ready_o);
+      end
+    end
+  end
+endmodule
+
+[files]
+rtl/core/mosaic_tile_rc.sv
