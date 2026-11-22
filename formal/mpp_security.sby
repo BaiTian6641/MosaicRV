@@ -1,0 +1,194 @@
+[options]
+mode prove
+depth 12
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+read -formal -I. mosaic_mpp_gate.sv mpp_security_top.sv
+prep -top mpp_security_top
+memory_map
+opt -full
+
+[file mpp_security_top.sv]
+module mpp_security_top (
+    input  wire        clk_i,
+    input  wire        rst_i,
+    input  wire        spec_off_i,
+    input  wire [1:0]  hart_id_i,
+    input  wire [3:0]  sec_domain_i,
+    input  wire [1:0]  min_conf_i,
+    input  wire        preview_queue_ready_i,
+    input  wire [7:0]  preview_budget_i,
+    input  wire        fence_i_i,
+    input  wire        sfence_vma_i,
+    input  wire        sec_domain_chg_i,
+    input  wire        redirect_i,
+    input  wire        fetch_valid_i,
+    input  wire        fetch_fault_i,
+    input  wire        fetch_partial_i,
+    input  wire        fetch_illegal_i,
+    input  wire [63:0] fetch_pc_i,
+    input  wire [31:0] fetch_insn_i,
+    input  wire        fetch_is_rvc_i,
+    input  wire        fetch_pred_va_valid_i,
+    input  wire [63:0] fetch_pred_va_i,
+    input  wire [2:0]  fetch_fusion_sig_i,
+    input  wire [1:0]  fetch_target_tile_i,
+    input  wire        cross_page_i,
+    input  wire        tlb_probe_hit_i,
+    input  wire        tlb_probe_perm_ok_i,
+    input  wire        tlb_probe_a_ok_i,
+    input  wire [43:0] tlb_probe_ppn_i,
+    input  wire        pma_cacheable_idempotent_i,
+    input  wire        pmp_read_ok_i,
+    input  wire        is_mmio_i,
+    input  wire        is_amo_i,
+    input  wire        train_valid_i,
+    input  wire [1:0]  train_hart_id_i,
+    input  wire [3:0]  train_sec_domain_i,
+    input  wire [63:0] train_pc_i,
+    input  wire [31:0] train_insn_i,
+    input  wire        train_is_rvc_i,
+    input  wire [63:0] train_va_i,
+    input  wire [1:0]  train_target_tile_i,
+    input  wire [2:0]  train_fusion_sig_i
+);
+  wire        preview_req_valid_o;
+  wire [63:0] preview_req_va_o;
+  wire [63:0] preview_req_pa_o;
+  wire [1:0]  preview_req_size_o;
+  wire        preview_req_is_store_o;
+  wire [15:0] preview_req_occ_id_o;
+  wire [1:0]  preview_req_target_tile_o;
+  wire        ptw_trigger_o;
+  wire        ad_update_o;
+  wire        fusion_hint_valid_o;
+  wire [2:0]  fusion_sig_o;
+  wire [15:0] occ_id_o;
+  wire        drop_valid_o;
+  wire [3:0]  drop_reason_o;
+  wire        mic_hit_o;
+  wire [1:0]  mic_conf_o;
+  wire [15:0] asid_gen_o;
+  wire [15:0] code_gen_o;
+  wire [15:0] sec_gen_o;
+  wire [31:0] drop_ctr_o;
+  wire [31:0] accept_ctr_o;
+  wire [31:0] mic_hit_ctr_o;
+  wire [31:0] mic_miss_ctr_o;
+
+  mosaic_mpp_gate dut (
+      .clk_i                      (clk_i),
+      .rst_i                      (rst_i),
+      .spec_off_i                 (spec_off_i),
+      .hart_id_i                  (hart_id_i),
+      .sec_domain_i               (sec_domain_i),
+      .min_conf_i                 (min_conf_i),
+      .preview_queue_ready_i      (preview_queue_ready_i),
+      .preview_budget_i           (preview_budget_i),
+      .fence_i_i                  (fence_i_i),
+      .sfence_vma_i               (sfence_vma_i),
+      .sec_domain_chg_i           (sec_domain_chg_i),
+      .redirect_i                 (redirect_i),
+      .fetch_valid_i              (fetch_valid_i),
+      .fetch_fault_i              (fetch_fault_i),
+      .fetch_partial_i            (fetch_partial_i),
+      .fetch_illegal_i            (fetch_illegal_i),
+      .fetch_pc_i                 (fetch_pc_i),
+      .fetch_insn_i               (fetch_insn_i),
+      .fetch_is_rvc_i             (fetch_is_rvc_i),
+      .fetch_pred_va_valid_i      (fetch_pred_va_valid_i),
+      .fetch_pred_va_i            (fetch_pred_va_i),
+      .fetch_fusion_sig_i         (fetch_fusion_sig_i),
+      .fetch_target_tile_i        (fetch_target_tile_i),
+      .cross_page_i               (cross_page_i),
+      .tlb_probe_hit_i            (tlb_probe_hit_i),
+      .tlb_probe_perm_ok_i        (tlb_probe_perm_ok_i),
+      .tlb_probe_a_ok_i           (tlb_probe_a_ok_i),
+      .tlb_probe_ppn_i            (tlb_probe_ppn_i),
+      .pma_cacheable_idempotent_i (pma_cacheable_idempotent_i),
+      .pmp_read_ok_i              (pmp_read_ok_i),
+      .is_mmio_i                  (is_mmio_i),
+      .is_amo_i                   (is_amo_i),
+      .train_valid_i              (train_valid_i),
+      .train_hart_id_i            (train_hart_id_i),
+      .train_sec_domain_i         (train_sec_domain_i),
+      .train_pc_i                 (train_pc_i),
+      .train_insn_i               (train_insn_i),
+      .train_is_rvc_i             (train_is_rvc_i),
+      .train_va_i                 (train_va_i),
+      .train_target_tile_i        (train_target_tile_i),
+      .train_fusion_sig_i         (train_fusion_sig_i),
+      .preview_req_valid_o        (preview_req_valid_o),
+      .preview_req_va_o           (preview_req_va_o),
+      .preview_req_pa_o           (preview_req_pa_o),
+      .preview_req_size_o         (preview_req_size_o),
+      .preview_req_is_store_o     (preview_req_is_store_o),
+      .preview_req_occ_id_o       (preview_req_occ_id_o),
+      .preview_req_target_tile_o  (preview_req_target_tile_o),
+      .ptw_trigger_o              (ptw_trigger_o),
+      .ad_update_o                (ad_update_o),
+      .fusion_hint_valid_o        (fusion_hint_valid_o),
+      .fusion_sig_o               (fusion_sig_o),
+      .occ_id_o                   (occ_id_o),
+      .drop_valid_o               (drop_valid_o),
+      .drop_reason_o              (drop_reason_o),
+      .mic_hit_o                  (mic_hit_o),
+      .mic_conf_o                 (mic_conf_o),
+      .asid_gen_o                 (asid_gen_o),
+      .code_gen_o                 (code_gen_o),
+      .sec_gen_o                  (sec_gen_o),
+      .drop_ctr_o                 (drop_ctr_o),
+      .accept_ctr_o               (accept_ctr_o),
+      .mic_hit_ctr_o              (mic_hit_ctr_o),
+      .mic_miss_ctr_o             (mic_miss_ctr_o)
+  );
+
+  reg past_valid_q = 1'b0;
+  always @(posedge clk_i) past_valid_q <= 1'b1;
+
+  wire ext_va_noncanon_c = (fetch_pred_va_i[63:39] != {25{fetch_pred_va_i[38]}});
+  wire out_va_canon_c    = (preview_req_va_o[63:39] == {25{preview_req_va_o[38]}});
+
+  always @(posedge clk_i) begin
+    if (!past_valid_q) begin
+      assume(rst_i);
+    end else begin
+      assume(!rst_i);
+
+      // Unconditional security guarantee: never launch PTW or update A/D bits
+      assert(ptw_trigger_o == 1'b0);
+      assert(ad_update_o == 1'b0);
+
+      // Any gate violation strictly forces preview_req_valid_o == 0
+      if (!fetch_valid_i || fetch_fault_i || fetch_partial_i || fetch_illegal_i ||
+          spec_off_i || fence_i_i || sfence_vma_i || sec_domain_chg_i ||
+          !preview_queue_ready_i || (preview_budget_i == 8'd0) ||
+          cross_page_i || !tlb_probe_hit_i || !tlb_probe_perm_ok_i || !tlb_probe_a_ok_i ||
+          !pma_cacheable_idempotent_i || !pmp_read_ok_i || is_mmio_i || is_amo_i) begin
+        assert(preview_req_valid_o == 1'b0);
+      end
+
+      // Non-canonical VA never passes gate
+      if (preview_req_valid_o) begin
+        assert(out_va_canon_c);
+        assert(!drop_valid_o);
+      end
+      if ((!mic_hit_o || (mic_conf_o < min_conf_i)) && ext_va_noncanon_c) begin
+        assert(preview_req_valid_o == 1'b0);
+      end
+
+      // Fusion hints never emit on bad/disabled/MMIO/AMO/context-inv cycles
+      if (!fetch_valid_i || fetch_fault_i || fetch_partial_i || fetch_illegal_i ||
+          spec_off_i || fence_i_i || sfence_vma_i || sec_domain_chg_i ||
+          is_mmio_i || is_amo_i) begin
+        assert(!fusion_hint_valid_o);
+      end
+    end
+  end
+endmodule
+
+[files]
+rtl/core/mosaic_mpp_gate.sv

@@ -1,0 +1,210 @@
+[options]
+mode prove
+depth 8
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -I. mosaic_imc.sv imc_qos_top.sv
+prep -top imc_qos_top
+memory_map
+opt -full
+
+[file imc_qos_top.sv]
+module imc_qos_top (
+    input  wire         clk_i,
+    input  wire         rst_i,
+    input  wire         train_valid_i,
+    input  wire         train_is_preview_i,
+    input  wire         train_wrong_path_i,
+    input  wire         train_fault_i,
+    input  wire [63:0]  train_pc_i,
+    input  wire [63:0]  train_va_i,
+    input  wire         pred_query_valid_i,
+    input  wire [63:0]  pred_query_pc_i,
+    input  wire         ss_train_valid_i,
+    input  wire [63:0]  ss_load_pc_i,
+    input  wire [7:0]   ss_store_id_i,
+    input  wire         ss_clear_i,
+    input  wire [63:0]  ss_query_pc_i,
+    input  wire         dem_req_valid_i,
+    input  wire [63:0]  dem_req_pa_i,
+    input  wire [63:0]  dem_req_va_i,
+    input  wire [1:0]   dem_req_mem_type_i,
+    input  wire [1:0]   dem_req_kind_i,
+    input  wire [3:0]   dem_req_coh_dom_i,
+    input  wire [7:0]   dem_req_waiter_id_i,
+    input  wire [3:0]   dem_req_waiter_gen_i,
+    input  wire [2:0]   dem_req_size_i,
+    input  wire [7:0]   dem_req_byte_mask_i,
+    input  wire         prev_req_valid_i,
+    input  wire         prev_gate_ok_i,
+    input  wire [63:0]  prev_req_pa_i,
+    input  wire [63:0]  prev_req_va_i,
+    input  wire [1:0]   prev_req_mem_type_i,
+    input  wire [1:0]   prev_req_kind_i,
+    input  wire [3:0]   prev_req_coh_dom_i,
+    input  wire [7:0]   prev_req_waiter_id_i,
+    input  wire [3:0]   prev_req_waiter_gen_i,
+    input  wire [2:0]   prev_req_size_i,
+    input  wire [7:0]   prev_req_byte_mask_i,
+    input  wire [7:0]   preview_budget_i,
+    input  wire         cancel_valid_i,
+    input  wire [7:0]   cancel_id_i,
+    input  wire [3:0]   cancel_gen_i,
+    input  wire         mem_req_ready_i,
+    input  wire         mem_resp_valid_i,
+    input  wire [2:0]   mem_resp_mshr_id_i,
+    input  wire [511:0] mem_resp_data_i,
+    input  wire         mem_resp_fault_i
+);
+  wire [3:0]   free_mshr_cnt_o;
+  wire [31:0]  inflight_cnt_o;
+  wire [3:0]   preview_inflight_cnt_o;
+  wire [31:0]  accepted_ctr_o;
+  wire [31:0]  completed_ctr_o;
+  wire [31:0]  absorbed_ctr_o;
+  wire         conservation_ok_o;
+  wire [15:0]  mshr_state_flat_o;
+  wire [7:0]   mshr_issued_vec_o;
+  wire [7:0]   mshr_waiter_any_vec_o;
+  wire [7:0]   mshr_is_preview_vec_o;
+  wire [7:0]   mshr_demand_promoted_vec_o;
+
+  mosaic_imc dut (
+      .clk_i                     (clk_i),
+      .rst_i                     (rst_i),
+      .train_valid_i             (train_valid_i),
+      .train_is_preview_i        (train_is_preview_i),
+      .train_wrong_path_i        (train_wrong_path_i),
+      .train_fault_i             (train_fault_i),
+      .train_pc_i                (train_pc_i),
+      .train_va_i                (train_va_i),
+      .pred_query_valid_i        (pred_query_valid_i),
+      .pred_query_pc_i           (pred_query_pc_i),
+      .pred_hit_o                (),
+      .pred_va_o                 (),
+      .pred_conf_o               (),
+      .pred_use_stride_o         (),
+      .ss_train_valid_i          (ss_train_valid_i),
+      .ss_load_pc_i              (ss_load_pc_i),
+      .ss_store_id_i             (ss_store_id_i),
+      .ss_clear_i                (ss_clear_i),
+      .ss_query_pc_i             (ss_query_pc_i),
+      .ss_hint_valid_o           (),
+      .ss_hint_store_id_o        (),
+      .ss_hint_conf_o            (),
+      .dem_req_valid_i           (dem_req_valid_i),
+      .dem_req_pa_i              (dem_req_pa_i),
+      .dem_req_va_i              (dem_req_va_i),
+      .dem_req_mem_type_i        (dem_req_mem_type_i),
+      .dem_req_kind_i            (dem_req_kind_i),
+      .dem_req_coh_dom_i         (dem_req_coh_dom_i),
+      .dem_req_waiter_id_i       (dem_req_waiter_id_i),
+      .dem_req_waiter_gen_i      (dem_req_waiter_gen_i),
+      .dem_req_size_i            (dem_req_size_i),
+      .dem_req_byte_mask_i       (dem_req_byte_mask_i),
+      .dem_req_ready_o           (),
+      .dem_coalesced_o           (),
+      .dem_promoted_o            (),
+      .prev_req_valid_i          (prev_req_valid_i),
+      .prev_gate_ok_i            (prev_gate_ok_i),
+      .prev_req_pa_i             (prev_req_pa_i),
+      .prev_req_va_i             (prev_req_va_i),
+      .prev_req_mem_type_i       (prev_req_mem_type_i),
+      .prev_req_kind_i           (prev_req_kind_i),
+      .prev_req_coh_dom_i        (prev_req_coh_dom_i),
+      .prev_req_waiter_id_i      (prev_req_waiter_id_i),
+      .prev_req_waiter_gen_i     (prev_req_waiter_gen_i),
+      .prev_req_size_i           (prev_req_size_i),
+      .prev_req_byte_mask_i      (prev_req_byte_mask_i),
+      .preview_budget_i          (preview_budget_i),
+      .prev_accepted_o           (),
+      .prev_coalesced_o          (),
+      .prev_rejected_o           (),
+      .cancel_valid_i            (cancel_valid_i),
+      .cancel_id_i               (cancel_id_i),
+      .cancel_gen_i              (cancel_gen_i),
+      .mem_req_valid_o           (),
+      .mem_req_mshr_id_o         (),
+      .mem_req_pa_line_o         (),
+      .mem_req_mem_type_o        (),
+      .mem_req_kind_o            (),
+      .mem_req_coh_dom_o         (),
+      .mem_req_demand_prio_o     (),
+      .mem_req_ready_i           (mem_req_ready_i),
+      .mem_resp_valid_i          (mem_resp_valid_i),
+      .mem_resp_mshr_id_i        (mem_resp_mshr_id_i),
+      .mem_resp_data_i           (mem_resp_data_i),
+      .mem_resp_fault_i          (mem_resp_fault_i),
+      .resp_valid_o              (),
+      .resp_waiter_id_o          (),
+      .resp_waiter_gen_o         (),
+      .resp_is_demand_o          (),
+      .resp_data_o               (),
+      .resp_byte_mask_o          (),
+      .resp_size_o               (),
+      .resp_offset_o             (),
+      .resp_fault_o              (),
+      .resp_demand_promoted_o    (),
+      .free_mshr_cnt_o           (free_mshr_cnt_o),
+      .inflight_cnt_o            (inflight_cnt_o),
+      .preview_inflight_cnt_o    (preview_inflight_cnt_o),
+      .accepted_ctr_o            (accepted_ctr_o),
+      .completed_ctr_o           (completed_ctr_o),
+      .absorbed_ctr_o            (absorbed_ctr_o),
+      .conservation_ok_o         (conservation_ok_o),
+      .waiter_accepted_ctr_o     (),
+      .waiter_live_cnt_o         (),
+      .waiter_completed_ctr_o    (),
+      .waiter_cancelled_ctr_o    (),
+      .mshr_state_flat_o         (mshr_state_flat_o),
+      .mshr_issued_vec_o         (mshr_issued_vec_o),
+      .mshr_waiter_any_vec_o     (mshr_waiter_any_vec_o),
+      .mshr_is_preview_vec_o     (mshr_is_preview_vec_o),
+      .mshr_demand_promoted_vec_o(mshr_demand_promoted_vec_o),
+      .pred_train_ctr_o          (),
+      .prev_drop_ctr_o           ()
+  );
+
+  reg past_valid_q = 1'b0;
+  always @(posedge clk_i) past_valid_q <= 1'b1;
+
+  integer m;
+  always @(posedge clk_i) begin
+    if (!past_valid_q) begin
+      assume(rst_i);
+    end else begin
+      assume(!rst_i);
+
+      // Core QoS & conservation requirements
+      assert(preview_inflight_cnt_o <= 4'd5);
+      assert(accepted_ctr_o == (inflight_cnt_o + completed_ctr_o + absorbed_ctr_o));
+      assert(conservation_ok_o);
+
+      // Structural inductive invariants for k-induction
+      assert(inflight_cnt_o <= 32'd8);
+      assert(free_mshr_cnt_o == (4'd8 - inflight_cnt_o[3:0]));
+      for (m = 0; m < 8; m = m + 1) begin
+        assert(mshr_state_flat_o[m*2 +: 2] <= 2'd2);
+        if (mshr_state_flat_o[m*2 +: 2] == 2'd0) begin
+          assert(!mshr_issued_vec_o[m]);
+          assert(!mshr_waiter_any_vec_o[m]);
+          assert(!mshr_is_preview_vec_o[m]);
+          assert(!mshr_demand_promoted_vec_o[m]);
+        end
+        if (mshr_state_flat_o[m*2 +: 2] == 2'd1) begin
+          assert(mshr_waiter_any_vec_o[m]);
+        end
+        if (mshr_state_flat_o[m*2 +: 2] == 2'd2) begin
+          assert(mshr_issued_vec_o[m]);
+          assert(!mshr_waiter_any_vec_o[m]);
+        end
+      end
+    end
+  end
+endmodule
+
+[files]
+rtl/core/mosaic_imc.sv
