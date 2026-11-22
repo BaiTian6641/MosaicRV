@@ -1,0 +1,154 @@
+[options]
+mode bmc
+depth 10
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -I. mosaic_coherence_dir.sv coherence_swmr_top.sv
+prep -top coherence_swmr_top
+memory_map
+opt -full
+
+[file coherence_swmr_top.sv]
+module coherence_swmr_top (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        req_valid_i,
+    input  wire        req_hart_i,
+    input  wire [2:0]  req_op_i,
+    input  wire [63:0] req_addr_i,
+    input  wire [63:0] req_wdata_i,
+    input  wire [7:0]  req_wstrb_i,
+    input  wire        snoop_ack_i,
+    input  wire        snoop_wb_valid_i,
+    input  wire [2:0]  snoop_wb_word_idx_i,
+    input  wire [63:0] snoop_wb_data_i
+);
+  localparam [1:0] COH_M        = 2'd2;
+  localparam [2:0] OP_GETS      = 3'd0;
+  localparam [2:0] OP_GETM      = 3'd1;
+  localparam [2:0] OP_AMO_ADD   = 3'd2;
+  localparam [2:0] OP_DMA_WRITE = 3'd3;
+  localparam [2:0] OP_EVICT_WB  = 3'd4;
+
+  wire        req_ready_o;
+  wire        snoop_inv_valid_o;
+  wire [1:0]  snoop_inv_targets_o;
+  wire        snoop_need_wb_o;
+  wire [63:0] snoop_inv_addr_o;
+  wire        llb_inv_valid_o;
+  wire [63:0] llb_inv_addr_o;
+  wire        resp_valid_o;
+  wire        resp_hart_o;
+  wire [2:0]  resp_op_o;
+  wire [63:0] resp_addr_o;
+  wire [63:0] resp_rdata_o;
+  wire [15:0] resp_version_o;
+  wire [1:0]  resp_state_o;
+  wire [1:0]  resp_sharers_o;
+  wire        resp_owner_o;
+  wire        resp_dirty_o;
+  wire        transient_busy_o;
+
+  mosaic_coherence_dir #(
+      .NUM_LINES (2),
+      .LINE_WORDS(8)
+  ) dut (
+      .clk                 (clk),
+      .rst_n               (rst_n),
+      .req_valid_i         (req_valid_i),
+      .req_ready_o         (req_ready_o),
+      .req_hart_i          (req_hart_i),
+      .req_op_i            (req_op_i),
+      .req_addr_i          (req_addr_i),
+      .req_wdata_i         (req_wdata_i),
+      .req_wstrb_i         (req_wstrb_i),
+      .snoop_inv_valid_o   (snoop_inv_valid_o),
+      .snoop_inv_targets_o (snoop_inv_targets_o),
+      .snoop_need_wb_o     (snoop_need_wb_o),
+      .snoop_inv_addr_o    (snoop_inv_addr_o),
+      .snoop_ack_i         (snoop_ack_i),
+      .snoop_wb_valid_i    (snoop_wb_valid_i),
+      .snoop_wb_word_idx_i (snoop_wb_word_idx_i),
+      .snoop_wb_data_i     (snoop_wb_data_i),
+      .llb_inv_valid_o     (llb_inv_valid_o),
+      .llb_inv_addr_o      (llb_inv_addr_o),
+      .resp_valid_o        (resp_valid_o),
+      .resp_hart_o         (resp_hart_o),
+      .resp_op_o           (resp_op_o),
+      .resp_addr_o         (resp_addr_o),
+      .resp_rdata_o        (resp_rdata_o),
+      .resp_version_o      (resp_version_o),
+      .resp_state_o        (resp_state_o),
+      .resp_sharers_o      (resp_sharers_o),
+      .resp_owner_o        (resp_owner_o),
+      .resp_dirty_o        (resp_dirty_o),
+      .transient_busy_o    (transient_busy_o)
+  );
+
+  reg        past_valid_q = 1'b0;
+  reg [15:0] slot_ver_q [0:1];
+  reg        pend_wb_seen_q;
+
+  wire        resp_idx_w = resp_addr_o[6];
+  wire [63:0] resp_line_w = {resp_addr_o[63:6], 6'b0};
+  wire        is_mod_op_w = (resp_op_o == OP_GETM) || (resp_op_o == OP_AMO_ADD) ||
+                            (resp_op_o == OP_DMA_WRITE) || (resp_op_o == OP_EVICT_WB);
+
+  always @(posedge clk) begin
+    past_valid_q <= 1'b1;
+    if (!rst_n) begin
+      slot_ver_q[0]  <= 16'd0;
+      slot_ver_q[1]  <= 16'd0;
+      pend_wb_seen_q <= 1'b0;
+    end else begin
+      if (transient_busy_o && snoop_ack_i) begin
+        pend_wb_seen_q <= snoop_wb_valid_i;
+      end else begin
+        pend_wb_seen_q <= 1'b0;
+      end
+      if (resp_valid_o) begin
+        slot_ver_q[resp_idx_w] <= resp_version_o;
+      end
+    end
+  end
+
+  always @(posedge clk) begin
+    if (!past_valid_q) begin
+      assume(!rst_n);
+    end else begin
+      assume(rst_n);
+      assume(req_op_i <= OP_EVICT_WB);
+
+      // 1. SWMR: COH_M never has two sharer bits set and matches sole owner
+      if (resp_valid_o && (resp_state_o == COH_M)) begin
+        assert(resp_sharers_o != 2'b11);
+        assert(resp_sharers_o == (resp_owner_o ? 2'b10 : 2'b01));
+      end
+
+      // 2. Monotonic version: every write/DMA/AMO/EVICT_WB strictly increments
+      //    slot line_version_q (no ABA reset across eviction+realloc).
+      if (resp_valid_o && is_mod_op_w) begin
+        assert(resp_version_o == (slot_ver_q[resp_idx_w] + 16'd1));
+      end
+      if (resp_valid_o && (resp_op_o == OP_GETS) && pend_wb_seen_q) begin
+        assert(resp_version_o == (slot_ver_q[resp_idx_w] + 16'd1));
+      end
+
+      // 3. LLB clean-copy invalidation fires whenever memory is modified
+      if (resp_valid_o && is_mod_op_w) begin
+        assert(llb_inv_valid_o);
+        assert(llb_inv_addr_o == resp_line_w);
+      end
+      if (resp_valid_o && (resp_op_o == OP_GETS) && pend_wb_seen_q) begin
+        assert(llb_inv_valid_o);
+        assert(llb_inv_addr_o == resp_line_w);
+      end
+    end
+  end
+endmodule
+
+[files]
+rtl/core/mosaic_coherence_dir.sv

@@ -108,7 +108,7 @@ module mosaic_coherence_dir #(
                 res[b*8 +: 8] = new_val[b*8 +: 8];
             end
         end
-        return res;
+        apply_wstrb = res;
     endfunction
 
     // Determine whether incoming request requires a snoop/invalidation round-trip
@@ -306,7 +306,7 @@ module mosaic_coherence_dir #(
                 if (!line_valid_q[req_idx] || (line_tag_q[req_idx] != req_tag)) begin
                     line_valid_q[req_idx]   <= 1'b1;
                     line_tag_q[req_idx]     <= req_tag;
-                    line_version_q[req_idx] <= 16'd1;
+                    line_version_q[req_idx] <= line_version_q[req_idx] + 16'd1;
                     for (int w = 0; w < LINE_WORDS; w++) begin
                         if (w[2:0] != req_word_idx) begin
                             line_data_q[req_idx][w] <= 64'd0;
@@ -324,7 +324,7 @@ module mosaic_coherence_dir #(
                             resp_op_o                          <= req_op_i;
                             resp_addr_o                        <= req_addr_i;
                             resp_rdata_o                       <= 64'd0;
-                            resp_version_o                     <= 16'd1;
+                            resp_version_o                     <= line_version_q[req_idx] + 16'd1;
                             resp_state_o                       <= COH_S;
                             resp_sharers_o                     <= req_hart_mask;
                             resp_owner_o                       <= 1'b0;
@@ -338,12 +338,14 @@ module mosaic_coherence_dir #(
                             line_sharers_q[req_idx]            <= req_hart_mask;
                             line_owner_q[req_idx]              <= req_hart_i;
                             line_dirty_q[req_idx]              <= 1'b1;
+                            llb_inv_valid_o                    <= 1'b1;
+                            llb_inv_addr_o                     <= {req_addr_i[63:6], 6'b0};
                             resp_valid_o                       <= 1'b1;
                             resp_hart_o                        <= req_hart_i;
                             resp_op_o                          <= req_op_i;
                             resp_addr_o                        <= req_addr_i;
                             resp_rdata_o                       <= nw;
-                            resp_version_o                     <= 16'd1;
+                            resp_version_o                     <= line_version_q[req_idx] + 16'd1;
                             resp_state_o                       <= COH_M;
                             resp_sharers_o                     <= req_hart_mask;
                             resp_owner_o                       <= req_hart_i;
@@ -355,12 +357,14 @@ module mosaic_coherence_dir #(
                             line_sharers_q[req_idx]            <= req_hart_mask;
                             line_owner_q[req_idx]              <= req_hart_i;
                             line_dirty_q[req_idx]              <= 1'b1;
+                            llb_inv_valid_o                    <= 1'b1;
+                            llb_inv_addr_o                     <= {req_addr_i[63:6], 6'b0};
                             resp_valid_o                       <= 1'b1;
                             resp_hart_o                        <= req_hart_i;
                             resp_op_o                          <= req_op_i;
                             resp_addr_o                        <= req_addr_i;
                             resp_rdata_o                       <= 64'd0;
-                            resp_version_o                     <= 16'd1;
+                            resp_version_o                     <= line_version_q[req_idx] + 16'd1;
                             resp_state_o                       <= COH_M;
                             resp_sharers_o                     <= req_hart_mask;
                             resp_owner_o                       <= req_hart_i;
@@ -374,12 +378,21 @@ module mosaic_coherence_dir #(
                             line_sharers_q[req_idx]            <= 2'b00;
                             line_owner_q[req_idx]              <= 1'b0;
                             line_dirty_q[req_idx]              <= 1'b0;
+`ifdef MOSAIC_COH_MUTANT_DMA_NO_INV
+                            if (req_op_i != OP_DMA_WRITE) begin
+                                llb_inv_valid_o                <= 1'b1;
+                                llb_inv_addr_o                 <= {req_addr_i[63:6], 6'b0};
+                            end
+`else
+                            llb_inv_valid_o                    <= 1'b1;
+                            llb_inv_addr_o                     <= {req_addr_i[63:6], 6'b0};
+`endif
                             resp_valid_o                       <= 1'b1;
                             resp_hart_o                        <= req_hart_i;
                             resp_op_o                          <= req_op_i;
                             resp_addr_o                        <= req_addr_i;
                             resp_rdata_o                       <= dw;
-                            resp_version_o                     <= 16'd1;
+                            resp_version_o                     <= line_version_q[req_idx] + 16'd1;
                             resp_state_o                       <= COH_S;
                             resp_sharers_o                     <= 2'b00;
                             resp_owner_o                       <= 1'b0;
@@ -429,6 +442,8 @@ module mosaic_coherence_dir #(
                             line_owner_q[req_idx]              <= req_hart_i;
                             line_dirty_q[req_idx]              <= 1'b1;
                             line_version_q[req_idx]            <= line_version_q[req_idx] + 16'd1;
+                            llb_inv_valid_o                    <= 1'b1;
+                            llb_inv_addr_o                     <= {req_addr_i[63:6], 6'b0};
                             resp_rdata_o                       <= nw;
                             resp_version_o                     <= line_version_q[req_idx] + 16'd1;
                             resp_state_o                       <= COH_M;
@@ -446,6 +461,8 @@ module mosaic_coherence_dir #(
                             line_owner_q[req_idx]              <= req_hart_i;
                             line_dirty_q[req_idx]              <= 1'b1;
                             line_version_q[req_idx]            <= line_version_q[req_idx] + 16'd1;
+                            llb_inv_valid_o                    <= 1'b1;
+                            llb_inv_addr_o                     <= {req_addr_i[63:6], 6'b0};
                             resp_rdata_o                       <= old_w;
                             resp_version_o                     <= line_version_q[req_idx] + 16'd1;
                             resp_state_o                       <= COH_M;
@@ -480,6 +497,8 @@ module mosaic_coherence_dir #(
                             line_sharers_q[req_idx]            <= line_sharers_q[req_idx] & ~req_hart_mask;
                             line_dirty_q[req_idx]              <= 1'b0;
                             line_version_q[req_idx]            <= line_version_q[req_idx] + 16'd1;
+                            llb_inv_valid_o                    <= 1'b1;
+                            llb_inv_addr_o                     <= {req_addr_i[63:6], 6'b0};
                             resp_rdata_o                       <= ew;
                             resp_version_o                     <= line_version_q[req_idx] + 16'd1;
                             resp_state_o                       <= COH_S;

@@ -1,0 +1,201 @@
+[options]
+mode prove
+depth 16
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+read -formal -I. mosaic_accel_port.sv accel_guard_top.sv
+prep -top accel_guard_top
+memory_map
+opt -full
+
+[file accel_guard_top.sv]
+module accel_guard_top (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire [3:0]  max_credits_i,
+    input  wire        cmd_valid_i,
+    input  wire [1:0]  cmd_hart_i,
+    input  wire [15:0] cmd_epoch_i,
+    input  wire [7:0]  cmd_opcode_i,
+    input  wire        cmd_ext_amo_i,
+    input  wire [63:0] cmd_addr_i,
+    input  wire [63:0] cmd_arg_i,
+    input  wire        ext_cmd_ready_i,
+    input  wire        done_valid_i,
+    input  wire [15:0] done_epoch_i,
+    input  wire [2:0]  done_ticket_i,
+    input  wire        reshape_req_i,
+    input  wire [1:0]  reshape_new_hart_i,
+    input  wire [3:0]  reshape_target_mask_i,
+    input  wire        reshape_export_ack_i,
+    input  wire        reshape_scrub_ack_i,
+    input  wire        reshape_import_ack_i,
+    input  wire        dma_wr_valid_i,
+    input  wire [63:0] dma_wr_addr_i,
+    input  wire [63:0] dma_wr_data_i,
+    input  wire [7:0]  dma_wr_wstrb_i,
+    input  wire        coh_req_ready_i,
+    input  wire        coh_resp_valid_i
+);
+  localparam [2:0] RS_IDLE    = 3'd0;
+  localparam [2:0] RS_DRAIN   = 3'd1;
+  localparam [2:0] RS_EXPORT  = 3'd2;
+  localparam [2:0] RS_SCRUB   = 3'd3;
+  localparam [2:0] RS_IMPORT  = 3'd4;
+  localparam [2:0] RS_INSTALL = 3'd5;
+
+  wire        cmd_ready_o;
+  wire        cmd_reject_o;
+  wire        ext_cmd_valid_o;
+  wire [1:0]  ext_cmd_hart_o;
+  wire [15:0] ext_cmd_epoch_o;
+  wire [2:0]  ext_cmd_ticket_o;
+  wire [7:0]  ext_cmd_opcode_o;
+  wire        ext_cmd_amo_o;
+  wire [63:0] ext_cmd_addr_o;
+  wire [63:0] ext_cmd_arg_o;
+  wire        done_ready_o;
+  wire        reshape_ready_o;
+  wire        reshape_export_req_o;
+  wire        reshape_scrub_req_o;
+  wire        reshape_import_req_o;
+  wire [2:0]  reshape_state_o;
+  wire [31:0] reshape_gen_o;
+  wire [3:0]  reshape_active_mask_o;
+  wire        reshape_done_o;
+  wire        dma_wr_ready_o;
+  wire        dma_wr_ack_o;
+  wire        coh_req_valid_o;
+  wire        coh_req_hart_o;
+  wire [2:0]  coh_req_op_o;
+  wire [63:0] coh_req_addr_o;
+  wire [63:0] coh_req_wdata_o;
+  wire [7:0]  coh_req_wstrb_o;
+  wire [1:0]  owner_hart_o;
+  wire [15:0] owner_epoch_o;
+  wire [3:0]  active_tickets_o;
+  wire [31:0] cmd_accept_ctr_o;
+  wire [31:0] reject_epoch_ctr_o;
+  wire [31:0] stale_done_ctr_o;
+  wire [31:0] dma_wr_ctr_o;
+
+  mosaic_accel_port #(
+      .HART_W     (2),
+      .EPOCH_W    (16),
+      .MAX_CREDITS(8),
+      .TARGET_W   (4),
+      .OPCODE_W   (8),
+      .ADDR_WIDTH (64),
+      .DATA_WIDTH (64)
+  ) dut (
+      .clk                   (clk),
+      .rst_n                 (rst_n),
+      .max_credits_i         (max_credits_i),
+      .cmd_valid_i           (cmd_valid_i),
+      .cmd_ready_o           (cmd_ready_o),
+      .cmd_hart_i            (cmd_hart_i),
+      .cmd_epoch_i           (cmd_epoch_i),
+      .cmd_opcode_i          (cmd_opcode_i),
+      .cmd_ext_amo_i         (cmd_ext_amo_i),
+      .cmd_addr_i            (cmd_addr_i),
+      .cmd_arg_i             (cmd_arg_i),
+      .cmd_reject_o          (cmd_reject_o),
+      .ext_cmd_valid_o       (ext_cmd_valid_o),
+      .ext_cmd_ready_i       (ext_cmd_ready_i),
+      .ext_cmd_hart_o        (ext_cmd_hart_o),
+      .ext_cmd_epoch_o       (ext_cmd_epoch_o),
+      .ext_cmd_ticket_o      (ext_cmd_ticket_o),
+      .ext_cmd_opcode_o      (ext_cmd_opcode_o),
+      .ext_cmd_amo_o         (ext_cmd_amo_o),
+      .ext_cmd_addr_o        (ext_cmd_addr_o),
+      .ext_cmd_arg_o         (ext_cmd_arg_o),
+      .done_valid_i          (done_valid_i),
+      .done_ready_o          (done_ready_o),
+      .done_epoch_i          (done_epoch_i),
+      .done_ticket_i         (done_ticket_i),
+      .reshape_req_i         (reshape_req_i),
+      .reshape_ready_o       (reshape_ready_o),
+      .reshape_new_hart_i    (reshape_new_hart_i),
+      .reshape_target_mask_i (reshape_target_mask_i),
+      .reshape_export_req_o  (reshape_export_req_o),
+      .reshape_export_ack_i  (reshape_export_ack_i),
+      .reshape_scrub_req_o   (reshape_scrub_req_o),
+      .reshape_scrub_ack_i   (reshape_scrub_ack_i),
+      .reshape_import_req_o  (reshape_import_req_o),
+      .reshape_import_ack_i  (reshape_import_ack_i),
+      .reshape_state_o       (reshape_state_o),
+      .reshape_gen_o         (reshape_gen_o),
+      .reshape_active_mask_o (reshape_active_mask_o),
+      .reshape_done_o        (reshape_done_o),
+      .dma_wr_valid_i        (dma_wr_valid_i),
+      .dma_wr_ready_o        (dma_wr_ready_o),
+      .dma_wr_addr_i         (dma_wr_addr_i),
+      .dma_wr_data_i         (dma_wr_data_i),
+      .dma_wr_wstrb_i        (dma_wr_wstrb_i),
+      .dma_wr_ack_o          (dma_wr_ack_o),
+      .coh_req_valid_o       (coh_req_valid_o),
+      .coh_req_ready_i       (coh_req_ready_i),
+      .coh_req_hart_o        (coh_req_hart_o),
+      .coh_req_op_o          (coh_req_op_o),
+      .coh_req_addr_o        (coh_req_addr_o),
+      .coh_req_wdata_o       (coh_req_wdata_o),
+      .coh_req_wstrb_o       (coh_req_wstrb_o),
+      .coh_resp_valid_i      (coh_resp_valid_i),
+      .owner_hart_o          (owner_hart_o),
+      .owner_epoch_o         (owner_epoch_o),
+      .active_tickets_o      (active_tickets_o),
+      .cmd_accept_ctr_o      (cmd_accept_ctr_o),
+      .reject_epoch_ctr_o    (reject_epoch_ctr_o),
+      .stale_done_ctr_o      (stale_done_ctr_o),
+      .dma_wr_ctr_o          (dma_wr_ctr_o)
+  );
+
+  reg past_valid_q = 1'b0;
+  always @(posedge clk) past_valid_q <= 1'b1;
+
+  always @(posedge clk) begin
+    if (!past_valid_q) begin
+      assume(!rst_n);
+    end else begin
+      assume(rst_n);
+
+      // 1. ext_cmd_valid_o NEVER fires on epoch or hart mismatch
+      if (ext_cmd_valid_o) begin
+        assert(cmd_epoch_i == owner_epoch_o);
+        assert(cmd_hart_i  == owner_hart_o);
+        assert(ext_cmd_epoch_o == owner_epoch_o);
+        assert(ext_cmd_hart_o  == owner_hart_o);
+        assert(ext_cmd_amo_o   == cmd_ext_amo_i);
+      end
+
+      // 2. Active tickets never exceed MAX_CREDITS (8)
+      assert(active_tickets_o <= 4'd8);
+
+      // 3. Quiescent reshape invariant: RS_EXPORT..RS_INSTALL NEVER active
+      //    while active_tickets_q != 0
+      assert(reshape_state_o <= RS_INSTALL);
+      if ((reshape_state_o != RS_IDLE) && (reshape_state_o != RS_DRAIN)) begin
+        assert(active_tickets_o == 4'd0);
+        assert(!ext_cmd_valid_o);
+      end
+
+      // 4. Epoch/owner installation only when quiescent
+      if ($past(rst_n) && (owner_epoch_o != $past(owner_epoch_o))) begin
+        assert($past(reshape_state_o == RS_INSTALL));
+        assert($past(active_tickets_o == 4'd0));
+        assert(active_tickets_o == 4'd0);
+      end
+
+      // 5. DMA hook always encodes OP_DMA_WRITE (3'd3)
+      if (coh_req_valid_o) begin
+        assert(coh_req_op_o == 3'd3);
+      end
+    end
+  end
+endmodule
+
+[files]
+rtl/soc/mosaic_accel_port.sv
