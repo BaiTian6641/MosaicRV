@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/riscv-software-src/riscv-tests",
+  "revision": "3df703cd52d5f0d8224e3c50bf03c6cb70efff98",
+  "source_directory": "benchmarks/dhrystone",
+  "declared_version": "C, Version 2.2",
+  "license": "BSD-3-Clause",
+  "unmodified_files": {
+    "dhrystone.c": "11eb8a10d14d4a0b2e087f7d5e9ab67f76b1e9b1fd682457b5ed3ac1e7534e97",
+    "dhrystone_main.c": "45f1aeb092b50ccbd2f37782e5b054b446c93c49771a45a36c940386f72d338d",
+    "dhrystone.h": "a66aa6e73b38afb85021b2ac751402c8b27d47e48beffed852afb36aa94a2af5",
+    "LICENSE": "43b7309213293b4323d65301a90e05472579abcd51feb260a850354bcb49ff8f"
+  }
+}
