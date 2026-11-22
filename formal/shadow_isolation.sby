@@ -1,0 +1,211 @@
+[options]
+mode prove
+depth 16
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+read -formal -I. mosaic_shadow_dvr.sv shadow_isolation_top.sv
+prep -top shadow_isolation_top
+memory_map
+opt -full
+
+[file shadow_isolation_top.sv]
+module shadow_isolation_top (
+    input  wire        clk_i,
+    input  wire        rst_i,
+    input  wire        spec_off_i,
+    input  wire        main_demand_reclaim_i,
+    input  wire        redirect_i,
+    input  wire        context_chg_i,
+    input  wire [7:0]  new_context_gen_i,
+    input  wire [3:0]  spare_lane_mask_i,
+    input  wire        lease_req_i,
+    input  wire [3:0]  lease_req_lanes_i,
+    input  wire [3:0]  lease_shadow_id_i,
+    input  wire [7:0]  lease_context_gen_i,
+    input  wire [31:0] lease_init_poison_i,
+    input  wire        snap_wr_valid_i,
+    input  wire [4:0]  snap_wr_idx_i,
+    input  wire [63:0] snap_wr_data_i,
+    input  wire        snap_wr_poison_i,
+    input  wire        win_push_i,
+    input  wire [3:0]  win_op_i,
+    input  wire [4:0]  win_rd_i,
+    input  wire [4:0]  win_rs1_i,
+    input  wire [4:0]  win_rs2_i,
+    input  wire        win_use_imm_i,
+    input  wire [63:0] win_imm_i,
+    input  wire [1:0]  win_lane_id_i,
+    input  wire        win_unk_store_dep_i,
+    input  wire        win_past_branch_bound_i,
+    input  wire        tlb_probe_hit_i,
+    input  wire        tlb_perm_ok_i,
+    input  wire [63:0] tlb_probe_pa_i,
+    input  wire        is_mmio_i,
+    input  wire        pf_req_ready_i,
+    input  wire        pf_rsp_valid_i,
+    input  wire [2:0]  pf_rsp_slot_id_i,
+    input  wire [3:0]  pf_rsp_shadow_id_i,
+    input  wire [7:0]  pf_rsp_shadow_gen_i,
+    input  wire [7:0]  pf_rsp_lease_gen_i,
+    input  wire [7:0]  pf_rsp_context_gen_i,
+    input  wire [63:0] pf_rsp_data_i,
+    input  wire        pf_rsp_fault_i,
+    input  wire [4:0]  o_shadow_reg_rd_idx_i
+);
+  wire        win_ready_o;
+  wire        o_probe_valid_o;
+  wire [63:0] o_probe_va_o;
+  wire        pf_req_valid_o;
+  wire [63:0] pf_req_addr_o;
+  wire [63:0] pf_req_va_o;
+  wire [3:0]  pf_req_shadow_id_o;
+  wire [7:0]  pf_req_shadow_gen_o;
+  wire [7:0]  pf_req_lease_gen_o;
+  wire [7:0]  pf_req_context_gen_o;
+  wire [1:0]  pf_req_lane_id_o;
+  wire [2:0]  pf_req_slot_id_o;
+
+  wire        o_arch_wr_en_o;
+  wire        o_store_req_o;
+  wire        o_arch_trap_o;
+
+  wire        lease_grant_o;
+  wire        lease_drained_o;
+  wire [3:0]  leased_lanes_o;
+  wire [3:0]  shadow_id_o;
+  wire [7:0]  shadow_gen_o;
+  wire [7:0]  lane_lease_gen_o;
+  wire [7:0]  context_gen_o;
+
+  wire        o_head_valid_o;
+  wire [3:0]  o_head_op_o;
+  wire        o_head_src_poison_o;
+  wire        o_head_blocked_pending_o;
+  wire [5:0]  o_win_count_o;
+  wire [3:0]  o_pending_credits_o;
+  wire [31:0] o_shadow_poison_vec_o;
+
+  mosaic_shadow_dvr dut (
+      .clk_i                    (clk_i),
+      .rst_i                    (rst_i),
+      .spec_off_i               (spec_off_i),
+      .main_demand_reclaim_i    (main_demand_reclaim_i),
+      .redirect_i               (redirect_i),
+      .context_chg_i            (context_chg_i),
+      .new_context_gen_i        (new_context_gen_i),
+      .spare_lane_mask_i        (spare_lane_mask_i),
+      .lease_req_i              (lease_req_i),
+      .lease_req_lanes_i        (lease_req_lanes_i),
+      .lease_shadow_id_i        (lease_shadow_id_i),
+      .lease_context_gen_i      (lease_context_gen_i),
+      .lease_init_poison_i      (lease_init_poison_i),
+      .snap_wr_valid_i          (snap_wr_valid_i),
+      .snap_wr_idx_i            (snap_wr_idx_i),
+      .snap_wr_data_i           (snap_wr_data_i),
+      .snap_wr_poison_i         (snap_wr_poison_i),
+      .win_push_i               (win_push_i),
+      .win_ready_o              (win_ready_o),
+      .win_op_i                 (win_op_i),
+      .win_rd_i                 (win_rd_i),
+      .win_rs1_i                (win_rs1_i),
+      .win_rs2_i                (win_rs2_i),
+      .win_use_imm_i            (win_use_imm_i),
+      .win_imm_i                (win_imm_i),
+      .win_lane_id_i            (win_lane_id_i),
+      .win_unk_store_dep_i      (win_unk_store_dep_i),
+      .win_past_branch_bound_i  (win_past_branch_bound_i),
+      .o_probe_valid_o          (o_probe_valid_o),
+      .o_probe_va_o             (o_probe_va_o),
+      .tlb_probe_hit_i          (tlb_probe_hit_i),
+      .tlb_perm_ok_i            (tlb_perm_ok_i),
+      .tlb_probe_pa_i           (tlb_probe_pa_i),
+      .is_mmio_i                (is_mmio_i),
+      .pf_req_valid_o           (pf_req_valid_o),
+      .pf_req_ready_i           (pf_req_ready_i),
+      .pf_req_addr_o            (pf_req_addr_o),
+      .pf_req_va_o              (pf_req_va_o),
+      .pf_req_shadow_id_o       (pf_req_shadow_id_o),
+      .pf_req_shadow_gen_o      (pf_req_shadow_gen_o),
+      .pf_req_lease_gen_o       (pf_req_lease_gen_o),
+      .pf_req_context_gen_o     (pf_req_context_gen_o),
+      .pf_req_lane_id_o         (pf_req_lane_id_o),
+      .pf_req_slot_id_o         (pf_req_slot_id_o),
+      .pf_rsp_valid_i           (pf_rsp_valid_i),
+      .pf_rsp_slot_id_i         (pf_rsp_slot_id_i),
+      .pf_rsp_shadow_id_i       (pf_rsp_shadow_id_i),
+      .pf_rsp_shadow_gen_i      (pf_rsp_shadow_gen_i),
+      .pf_rsp_lease_gen_i       (pf_rsp_lease_gen_i),
+      .pf_rsp_context_gen_i     (pf_rsp_context_gen_i),
+      .pf_rsp_data_i            (pf_rsp_data_i),
+      .pf_rsp_fault_i           (pf_rsp_fault_i),
+      .o_arch_wr_en_o           (o_arch_wr_en_o),
+      .o_store_req_o            (o_store_req_o),
+      .o_arch_trap_o            (o_arch_trap_o),
+      .lease_grant_o            (lease_grant_o),
+      .lease_drained_o          (lease_drained_o),
+      .leased_lanes_o           (leased_lanes_o),
+      .shadow_id_o              (shadow_id_o),
+      .shadow_gen_o             (shadow_gen_o),
+      .lane_lease_gen_o         (lane_lease_gen_o),
+      .context_gen_o            (context_gen_o),
+      .o_head_valid_o           (o_head_valid_o),
+      .o_head_op_o              (o_head_op_o),
+      .o_head_src_poison_o      (o_head_src_poison_o),
+      .o_head_blocked_pending_o (o_head_blocked_pending_o),
+      .o_win_count_o            (o_win_count_o),
+      .o_pending_credits_o      (o_pending_credits_o),
+      .o_shadow_poison_vec_o    (o_shadow_poison_vec_o),
+      .o_shadow_reg_rd_idx_i    (o_shadow_reg_rd_idx_i),
+      .o_shadow_reg_rd_val_o    (),
+      .o_shadow_reg_rd_poison_o (),
+      .o_pf_issued_ctr_o        (),
+      .o_poison_blocked_ctr_o   (),
+      .o_rejected_op_ctr_o      (),
+      .o_stale_drop_ctr_o       (),
+      .o_preempt_ctr_o          ()
+  );
+
+  reg past_valid_q = 1'b0;
+  always @(posedge clk_i) past_valid_q <= 1'b1;
+
+  always @(posedge clk_i) begin
+    if (!past_valid_q) begin
+      assume(rst_i);
+    end else begin
+      assume(!rst_i);
+
+      // Strict non-committing architectural isolation ALWAYS
+      assert(o_arch_wr_en_o == 1'b0);
+      assert(o_store_req_o == 1'b0);
+      assert(o_arch_trap_o == 1'b0);
+
+      // Zero prefetch when source is poisoned, spec_off_i, !tlb_probe_hit_i,
+      // !tlb_perm_ok_i, is_mmio_i, or preemption is asserted
+      if (o_head_src_poison_o || spec_off_i || !tlb_probe_hit_i ||
+          !tlb_perm_ok_i || is_mmio_i ||
+          main_demand_reclaim_i || redirect_i || context_chg_i) begin
+        assert(pf_req_valid_o == 1'b0);
+      end
+
+      // Credit & drain invariants
+      assert(o_pending_credits_o <= 4'd8);
+      if (lease_drained_o) begin
+        assert(o_pending_credits_o == 4'd0);
+        assert(!lease_grant_o);
+      end
+
+      // Preemption stops issue immediately and advances shadow_gen
+      if (!$past(rst_i) &&
+          $past(lease_grant_o && (main_demand_reclaim_i || redirect_i || context_chg_i || spec_off_i))) begin
+        assert(!lease_grant_o);
+        assert(shadow_gen_o == ($past(shadow_gen_o) + 8'd1));
+      end
+    end
+  end
+endmodule
+
+[files]
+rtl/core/mosaic_shadow_dvr.sv
