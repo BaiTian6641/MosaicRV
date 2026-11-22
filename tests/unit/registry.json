@@ -546,6 +546,7 @@
    "rtl": [
     "rtl/core/mosaic_chimera_parsevm.sv",
     "rtl/core/mosaic_chimera_cbc.sv",
+    "rtl/core/mosaic_fpu.sv",
     "rtl/core/mosaic_chimera_microvm.sv",
     "rtl/core/mosaic_chimera_ctrl.sv",
     "rtl/core/mosaic_chimera_top.sv"
@@ -563,6 +564,7 @@
    "rtl": [
     "rtl/core/mosaic_chimera_parsevm.sv",
     "rtl/core/mosaic_chimera_cbc.sv",
+    "rtl/core/mosaic_fpu.sv",
     "rtl/core/mosaic_chimera_microvm.sv",
     "rtl/core/mosaic_chimera_ctrl.sv",
     "rtl/core/mosaic_chimera_top.sv"

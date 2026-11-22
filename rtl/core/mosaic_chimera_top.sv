@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// MosaicRV -- Project Chimera v0.3 L1 Generic Programmable Frontend:
+// MosaicRV -- Project Chimera v0.4 L1 Generic Programmable Frontend:
 // Top-Level Integrated Frontend (`mosaic_chimera_top`).
 //
 // Integrates:
+//   * 32-Byte 4-beat Sequential Instruction Line Buffer (IBUF)
 //   * mosaic_chimera_parsevm (Hybrid Masked-CAM + Bounded ParseVM)
 //   * mosaic_chimera_cbc     (Symbolic Unrenamed Decoded-Template Cache + MPP Hint)
-//   * mosaic_chimera_microvm (MicroVM + Evolution 2 AtomicMacro + Evolution 3 aux6)
-//   * mosaic_chimera_ctrl    (Transactional Pack Lifecycle & Xchimera Control)
+//   * mosaic_chimera_microvm (MicroVM + AtomicMacro FP/Vec + Fast DONE Fold)
+//   * mosaic_chimera_ctrl    (Transactional Pack Lifecycle & Control)
+//
+// Active negative-control mutant (none defined in shipping build):
+//   - MOSAIC_CHIMERA_MUTANT_IBUF_STALE_COH
 
 `resetall
 `default_nettype none
@@ -18,7 +22,11 @@ module mosaic_chimera_top #(
     parameter int unsigned CBC_SETS        = 16,
     parameter int unsigned CBC_WAYS        = 2,
     parameter int unsigned MICRO_DEPTH     = 256,
-    parameter int unsigned MICRO_MAX_STEPS = 128
+    parameter int unsigned MICRO_MAX_STEPS = 128,
+    parameter int unsigned GUEST_N         = 32,
+    parameter int unsigned FP_N            = 32,
+    parameter int unsigned VEC_N           = 32,
+    parameter int unsigned TEMP_N          = 16
 ) (
     input  logic        clk_i,
     input  logic        rst_n_i,
@@ -105,6 +113,12 @@ module mosaic_chimera_top #(
     output logic        macro_inflight_o,
     output logic        halted_on_fault_o,
     output logic [5:0]  aux6_o,
+    output logic [4:0]  fp_aux5_o,
+    output logic [2:0]  fp_rm_o,
+    output logic [4:0]  vl_o,
+    output logic [1:0]  vsew_o,
+    output logic [15:0] vmask_o,
+    output logic [3:0]  o_ibuf_bvalid_o,
     output logic        commit_valid_o,
     output logic [63:0] commit_pc_o,
     output logic [63:0] commit_next_pc_o,
@@ -115,12 +129,24 @@ module mosaic_chimera_top #(
     output logic        assist_valid_o,
     output logic [7:0]  assist_code_o,
 
-    // GuestStateBank inspection & idle debug preload
-    input  logic [4:0]  dbg_guest_idx_i,
-    output logic [63:0] dbg_guest_val_o,
-    input  logic        dbg_guest_wr_en_i,
-    input  logic [4:0]  dbg_guest_wr_idx_i,
-    input  logic [63:0] dbg_guest_wr_val_i,
+    // GuestStateBank / GuestFPBank / GuestVecBank inspection & idle debug preload
+    input  logic [4:0]   dbg_guest_idx_i,
+    output logic [63:0]  dbg_guest_val_o,
+    input  logic         dbg_guest_wr_en_i,
+    input  logic [4:0]   dbg_guest_wr_idx_i,
+    input  logic [63:0]  dbg_guest_wr_val_i,
+
+    input  logic [4:0]   dbg_fp_idx_i,
+    output logic [63:0]  dbg_fp_val_o,
+    input  logic         dbg_fp_wr_en_i,
+    input  logic [4:0]   dbg_fp_wr_idx_i,
+    input  logic [63:0]  dbg_fp_wr_val_i,
+
+    input  logic [4:0]   dbg_vec_idx_i,
+    output logic [127:0] dbg_vec_val_o,
+    input  logic         dbg_vec_wr_en_i,
+    input  logic [4:0]   dbg_vec_wr_idx_i,
+    input  logic [127:0] dbg_vec_wr_val_i,
 
     // Telemetry counters
     output logic [31:0] o_cbc_hit_ctr_o,
@@ -129,15 +155,27 @@ module mosaic_chimera_top #(
     output logic [31:0] o_parsevm_ctr_o,
     output logic [31:0] o_commit_ctr_o,
     output logic [31:0] o_rollback_ctr_o,
-    output logic [31:0] o_uop_ctr_o
+    output logic [31:0] o_uop_ctr_o,
+    output logic [31:0] o_ibuf_hit_ctr_o,
+    output logic [31:0] o_fast_fold_ctr_o,
+    output logic [31:0] o_fp_uop_ctr_o,
+    output logic [31:0] o_vec_uop_ctr_o
 );
 
     localparam logic [2:0] PACK_ACTIVE = 3'd3;
 
     localparam logic [7:0] FAULT_NONE            = 8'd0;
+    localparam logic [7:0] FAULT_PARSE_REJECT    = 8'd1;
+    localparam logic [7:0] FAULT_PARSE_TRUNCATED = 8'd3;
     localparam logic [7:0] FAULT_EXEC_PERM       = 8'd5;
     localparam logic [7:0] FAULT_IMEM_FETCH      = 8'd6;
     localparam logic [7:0] FAULT_MICRO_UNDEF_TPL = 8'd7;
+
+`ifdef MOSAIC_CHIMERA_MUTANT_IBUF_STALE_COH
+    localparam logic MUT_IBUF_STALE_COH = 1'b1;
+`else
+    localparam logic MUT_IBUF_STALE_COH = 1'b0;
+`endif
 
     localparam logic [2:0] TOP_IDLE       = 3'd0;
     localparam logic [2:0] TOP_FETCH_REQ  = 3'd1;
@@ -190,6 +228,8 @@ module mosaic_chimera_top #(
 
     // CBC wires
     logic        cbc_lookup_valid_w;
+    logic        cbc_lookup_is_spec_w;
+    logic [63:0] cbc_va_pc_w;
     logic        cbc_hit_w;
     logic [5:0]  cbc_tpl_id_w;
     logic [4:0]  cbc_insn_len_w;
@@ -215,6 +255,7 @@ module mosaic_chimera_top #(
     // MicroVM wires
     logic        micro_start_valid_w;
     logic        micro_start_ready_w;
+    logic [63:0] micro_start_pc_w;
     logic [4:0]  micro_start_len_w;
     logic [5:0]  micro_start_tpl_w;
     logic [63:0] micro_start_f0_w;
@@ -257,20 +298,36 @@ module mosaic_chimera_top #(
     logic [31:0] unused_cbc_inv_ctr_w;
     logic        unused_micro_commit_auth_w;
     logic [2:0]  unused_micro_delta_cnt_w;
+    logic [1:0]  unused_micro_fp_delta_cnt_w;
+    logic [1:0]  unused_micro_vec_delta_cnt_w;
     logic        unused_micro_buf_store_w;
+    logic        unused_micro_buf_vstore_w;
     /* verilator lint_on UNUSEDSIGNAL */
 
     // Top frontend state registers
     logic [2:0]   top_state_q;
     logic [63:0]  pc_q;
     logic [63:0]  fetch_base_addr_q;
+    /* verilator lint_off UNUSEDSIGNAL */
     logic [2:0]   fetch_align_q;
+    /* verilator lint_on UNUSEDSIGNAL */
     logic [1:0]   fetch_beat_q;
+    logic         fetch_no_more_q;
+    logic         fetch_aborted_q;
     logic [127:0] win_bytes_q;
     logic [4:0]   win_valid_bytes_q;
     logic         halted_fault_q;
     logic         top_fault_valid_q;
     logic [7:0]   top_fault_code_q;
+
+    // 32-Byte 4-beat Sequential Instruction Line Buffer (IBUF)
+    logic [3:0]   ibuf_bvalid_q;
+    logic [63:0]  ibuf_base_q;
+    logic [15:0]  ibuf_asid_q;
+    logic [43:0]  ibuf_phys_page_q;
+    logic [15:0]  ibuf_code_gen_q;
+    logic [63:0]  ibuf_beats_q [0:3];
+    logic [31:0]  ibuf_hit_ctr_q;
 
     // Latched Evolution 4 MPP hint across hit execution
     logic        mpp_latch_valid_q;
@@ -280,19 +337,85 @@ module mosaic_chimera_top #(
     logic [63:0] mpp_latch_disp_q;
 
     logic        ready_to_issue_c;
+    logic        zero_bubble_ok_c;
+    logic [63:0] pc_line_base_c;
+    logic [1:0]  pc_beat_idx_c;
+    logic [2:0]  pc_byte_in_beat_c;
+    logic        ibuf_ctx_match_c;
+    logic        ibuf_beat0_hit_c;
+    logic [127:0] ibuf_win_bytes_c;
+    logic [4:0]   ibuf_win_valid_bytes_c;
+    logic [1:0]   ibuf_next_beat_c;
+    logic         parse_retry_fetch_c;
     logic [43:0] coh_inv_phys_page_c;
     assign coh_inv_phys_page_c = coh_inv_addr_i[55:12];
 
     assign cbc_inv_all_w = ctrl_cbc_inv_all_w || fence_i_i;
 
     always_comb begin : comb_top_lookup
+        logic [127:0] w0_v;
+        logic [127:0] w1_v;
+        logic [127:0] w2_v;
+        logic [4:0]   n0_v;
+        logic [4:0]   n1_v;
+
+        pc_line_base_c    = {pc_q[63:5], 5'b00000};
+        pc_beat_idx_c     = pc_q[4:3];
+        pc_byte_in_beat_c = pc_q[2:0];
+
+        ibuf_ctx_match_c = (ibuf_base_q == pc_line_base_c) &&
+                           (ibuf_asid_q == asid_i) &&
+                           (ibuf_phys_page_q == phys_page_i) &&
+                           (ibuf_code_gen_q == code_gen_i) &&
+                           exec_perm_ok_i &&
+                           (MUT_IBUF_STALE_COH || !coh_inv_valid_i) &&
+                           !ctrl_freeze_w &&
+                           !cbc_inv_all_w;
+        ibuf_beat0_hit_c = ibuf_ctx_match_c && ibuf_bvalid_q[pc_beat_idx_c];
+
+        n0_v = 5'd8 - {2'b00, pc_byte_in_beat_c};
+        w0_v = {64'd0, (ibuf_beats_q[pc_beat_idx_c] >> {pc_byte_in_beat_c, 3'b000})};
+        n1_v = n0_v + 5'd8;
+        w1_v = w0_v | ({64'd0, ibuf_beats_q[pc_beat_idx_c + 2'd1]} << {n0_v[3:0], 3'b000});
+        w2_v = w1_v | ({64'd0, ibuf_beats_q[pc_beat_idx_c + 2'd2]} << {n1_v[3:0], 3'b000});
+
+        ibuf_win_bytes_c       = w0_v;
+        ibuf_win_valid_bytes_c = n0_v;
+        ibuf_next_beat_c       = 2'd1;
+        if (ibuf_beat0_hit_c && (pc_beat_idx_c < 2'd3) && ibuf_bvalid_q[pc_beat_idx_c + 2'd1]) begin
+            if ((pc_byte_in_beat_c != 3'd0) && (pc_beat_idx_c < 2'd2) &&
+                ibuf_bvalid_q[pc_beat_idx_c + 2'd2]) begin
+                ibuf_win_bytes_c       = w2_v;
+                ibuf_win_valid_bytes_c = 5'd16;
+                ibuf_next_beat_c       = 2'd2;
+            end else begin
+                ibuf_win_bytes_c       = w1_v;
+                ibuf_win_valid_bytes_c = (n1_v > 5'd16) ? 5'd16 : n1_v;
+                ibuf_next_beat_c       = 2'd2;
+            end
+        end
+
         ready_to_issue_c = (top_state_q == TOP_IDLE) && run_en_i &&
                            ctrl_active_valid_w && ctrl_entered_w &&
                            (ctrl_pack_state_w == PACK_ACTIVE) && !ctrl_freeze_w &&
                            !halted_fault_q && !redirect_i && !pc_set_valid_i &&
                            micro_start_ready_w;
 
-        cbc_lookup_valid_w = ready_to_issue_c;
+        zero_bubble_ok_c = (top_state_q == TOP_MICRO_WAIT) && micro_commit_will_fire_w &&
+                           run_en_i && ctrl_active_valid_w && ctrl_entered_w &&
+                           (ctrl_pack_state_w == PACK_ACTIVE) && !ctrl_freeze_w &&
+                           !halted_fault_q && !redirect_i && !pc_set_valid_i &&
+                           !cbc_inv_all_w && !coh_inv_valid_i && exec_perm_ok_i &&
+                           (micro_commit_will_next_pc_w[63:12] == pc_q[63:12]) &&
+                           micro_start_ready_w;
+
+        cbc_lookup_valid_w   = ready_to_issue_c || zero_bubble_ok_c;
+        cbc_lookup_is_spec_w = (top_state_q == TOP_MICRO_WAIT);
+        cbc_va_pc_w          = (top_state_q == TOP_MICRO_WAIT) ? micro_commit_will_next_pc_w : pc_q;
+
+        parse_retry_fetch_c = (win_valid_bytes_q < 5'd16) && !fetch_no_more_q &&
+                              ((parse_fault_code_w == FAULT_PARSE_REJECT) ||
+                               (parse_fault_code_w == FAULT_PARSE_TRUNCATED));
 
         parse_req_valid_w  = (top_state_q == TOP_PARSE_REQ) && !redirect_i && !ctrl_freeze_w;
         parse_abort_w      = redirect_i || (ctrl_freeze_w && (top_state_q == TOP_PARSE_WAIT));
@@ -336,8 +459,9 @@ module mosaic_chimera_top #(
                                  ? f_disp_v
                                  : tpl_query_mpp_disp_imm_w;
 
-        // MicroVM launch from either CBC hit or ParseVM accept
+        // MicroVM launch from CBC hit (cold/idle or zero-bubble relaunch) or ParseVM accept
         micro_start_valid_w = 1'b0;
+        micro_start_pc_w    = pc_q;
         micro_start_len_w   = 5'd0;
         micro_start_tpl_w   = 6'd0;
         micro_start_f0_w    = 64'd0;
@@ -345,8 +469,10 @@ module mosaic_chimera_top #(
         micro_start_f2_w    = 64'd0;
         micro_start_f3_w    = 64'd0;
 
-        if (ready_to_issue_c && exec_perm_ok_i && cbc_hit_w) begin
+        if ((ready_to_issue_c && exec_perm_ok_i && cbc_hit_w) ||
+            (zero_bubble_ok_c && cbc_hit_w)) begin
             micro_start_valid_w = 1'b1;
+            micro_start_pc_w    = cbc_va_pc_w;
             micro_start_len_w   = cbc_insn_len_w;
             micro_start_tpl_w   = cbc_tpl_id_w;
             micro_start_f0_w    = cbc_f0_w;
@@ -356,6 +482,7 @@ module mosaic_chimera_top #(
         end else if ((top_state_q == TOP_PARSE_WAIT) && parse_accept_w &&
                      tpl_query_valid_w && !redirect_i && !ctrl_freeze_w) begin
             micro_start_valid_w = 1'b1;
+            micro_start_pc_w    = pc_q;
             micro_start_len_w   = parse_insn_len_w;
             micro_start_tpl_w   = parse_tpl_id_w;
             micro_start_f0_w    = parse_f0_w;
@@ -365,14 +492,17 @@ module mosaic_chimera_top #(
         end
     end
 
-    // Top-level sequencing & fetch assembler
+    // Top-level sequencing, IBUF cache & fetch assembler
     always_ff @(posedge clk_i) begin : ff_top
+        logic ibuf_inv_now_v;
         if (!rst_n_i) begin
             top_state_q       <= TOP_IDLE;
             pc_q              <= 64'd0;
             fetch_base_addr_q <= 64'd0;
             fetch_align_q     <= 3'd0;
             fetch_beat_q      <= 2'd0;
+            fetch_no_more_q   <= 1'b0;
+            fetch_aborted_q   <= 1'b0;
             win_bytes_q       <= 128'd0;
             win_valid_bytes_q <= 5'd0;
             halted_fault_q    <= 1'b0;
@@ -383,8 +513,23 @@ module mosaic_chimera_top #(
             mpp_latch_size_q  <= 2'd0;
             mpp_latch_slot_q  <= 5'd0;
             mpp_latch_disp_q  <= 64'd0;
+            ibuf_bvalid_q     <= 4'b0000;
+            ibuf_base_q       <= 64'd0;
+            ibuf_asid_q       <= 16'd0;
+            ibuf_phys_page_q  <= 44'd0;
+            ibuf_code_gen_q   <= 16'd0;
+            for (int unsigned b = 0; b < 4; b = b + 1) begin
+                ibuf_beats_q[b] <= 64'd0;
+            end
+            ibuf_hit_ctr_q    <= 32'd0;
         end else begin
             top_fault_valid_q <= 1'b0;
+
+            ibuf_inv_now_v = cbc_inv_all_w || (!MUT_IBUF_STALE_COH && coh_inv_valid_i) ||
+                             ctrl_freeze_w || !exec_perm_ok_i;
+            if (ibuf_inv_now_v) begin
+                ibuf_bvalid_q <= 4'b0000;
+            end
 
             if (cbc_inv_all_w || coh_inv_valid_i || !exec_perm_ok_i || redirect_i) begin
                 mpp_latch_valid_q <= 1'b0;
@@ -393,8 +538,11 @@ module mosaic_chimera_top #(
             if (redirect_i) begin
                 pc_q           <= redirect_pc_i;
                 halted_fault_q <= 1'b0;
-                if (top_state_q != TOP_FETCH_RSP) begin
-                    top_state_q <= TOP_IDLE;
+                if (top_state_q == TOP_FETCH_RSP) begin
+                    fetch_aborted_q <= 1'b1;
+                end else begin
+                    top_state_q     <= TOP_IDLE;
+                    fetch_aborted_q <= 1'b0;
                 end
             end else if (pc_set_valid_i && (top_state_q == TOP_IDLE)) begin
                 pc_q           <= pc_set_val_i;
@@ -408,6 +556,7 @@ module mosaic_chimera_top #(
 
             case (top_state_q)
                 TOP_IDLE: begin
+                    fetch_aborted_q <= 1'b0;
                     if (ready_to_issue_c) begin
                         if (!exec_perm_ok_i) begin
                             // I10: live exec permission failure -> fault, never fetch/hit
@@ -421,11 +570,22 @@ module mosaic_chimera_top #(
                             mpp_latch_size_q  <= cbc_mpp_size_w;
                             mpp_latch_slot_q  <= cbc_mpp_base_slot_w;
                             mpp_latch_disp_q  <= cbc_mpp_disp_w;
+                        end else if (ibuf_beat0_hit_c) begin
+                            top_state_q       <= TOP_PARSE_REQ;
+                            fetch_base_addr_q <= {pc_q[63:3], 3'b000};
+                            fetch_align_q     <= pc_q[2:0];
+                            fetch_beat_q      <= ibuf_next_beat_c;
+                            fetch_no_more_q   <= 1'b0;
+                            win_bytes_q       <= ibuf_win_bytes_c;
+                            win_valid_bytes_q <= ibuf_win_valid_bytes_c;
+                            ibuf_hit_ctr_q    <= ibuf_hit_ctr_q + 32'd1;
+                            mpp_latch_valid_q <= 1'b0;
                         end else begin
                             top_state_q       <= TOP_FETCH_REQ;
                             fetch_base_addr_q <= {pc_q[63:3], 3'b000};
                             fetch_align_q     <= pc_q[2:0];
                             fetch_beat_q      <= 2'd0;
+                            fetch_no_more_q   <= 1'b0;
                             win_bytes_q       <= 128'd0;
                             win_valid_bytes_q <= 5'd0;
                             mpp_latch_valid_q <= 1'b0;
@@ -443,10 +603,11 @@ module mosaic_chimera_top #(
 
                 TOP_FETCH_RSP: begin
                     if (imem_rsp_valid_i) begin
-                        if (redirect_i) begin
-                            top_state_q <= TOP_IDLE;
+                        if (redirect_i || fetch_aborted_q) begin
+                            top_state_q     <= TOP_IDLE;
+                            fetch_aborted_q <= 1'b0;
                         end else if (imem_rsp_fault_i) begin
-                            if (fetch_beat_q == 2'd0) begin
+                            if (win_valid_bytes_q == 5'd0) begin
                                 top_state_q       <= TOP_IDLE;
                                 top_fault_valid_q <= 1'b1;
                                 top_fault_code_q  <= FAULT_IMEM_FETCH;
@@ -454,40 +615,53 @@ module mosaic_chimera_top #(
                             end else if (ctrl_freeze_w) begin
                                 top_state_q <= TOP_IDLE;
                             end else begin
-                                top_state_q <= TOP_PARSE_REQ;
+                                fetch_no_more_q <= 1'b1;
+                                top_state_q     <= TOP_PARSE_REQ;
                             end
                         end else begin : blk_assemble_win
                             logic [63:0]  shifted0_v;
                             logic [127:0] shifted1_v;
-                            logic [127:0] shifted2_v;
                             logic [4:0]   b0_bytes_v;
-                            logic [3:0]   rem_bytes_v;
                             logic [4:0]   next_valid_v;
-                            b0_bytes_v = 5'd8 - {2'b00, fetch_align_q};
-                            if (fetch_beat_q == 2'd0) begin
+                            logic [60:0]  rsp_word_addr_v;
+                            logic [63:0]  rsp_line_v;
+                            logic [1:0]   rsp_beat_v;
+
+                            b0_bytes_v      = 5'd8 - {2'b00, fetch_align_q};
+                            rsp_word_addr_v = fetch_base_addr_q[63:3] + {59'd0, fetch_beat_q};
+                            rsp_line_v      = {rsp_word_addr_v[60:2], 5'b00000};
+                            rsp_beat_v      = rsp_word_addr_v[1:0];
+
+                            if (!ibuf_inv_now_v) begin
+                                if ((ibuf_base_q == rsp_line_v) &&
+                                    (ibuf_asid_q == asid_i) &&
+                                    (ibuf_phys_page_q == phys_page_i) &&
+                                    (ibuf_code_gen_q == code_gen_i)) begin
+                                    ibuf_bvalid_q[rsp_beat_v] <= 1'b1;
+                                    ibuf_beats_q[rsp_beat_v]  <= imem_rsp_rdata_i;
+                                end else begin
+                                    ibuf_base_q               <= rsp_line_v;
+                                    ibuf_asid_q               <= asid_i;
+                                    ibuf_phys_page_q          <= phys_page_i;
+                                    ibuf_code_gen_q           <= code_gen_i;
+                                    ibuf_bvalid_q             <= (4'b0001 << rsp_beat_v);
+                                    ibuf_beats_q[rsp_beat_v]  <= imem_rsp_rdata_i;
+                                end
+                            end
+
+                            if (win_valid_bytes_q == 5'd0) begin
                                 shifted0_v        = imem_rsp_rdata_i >> {fetch_align_q, 3'b000};
                                 win_bytes_q       <= {64'd0, shifted0_v};
                                 win_valid_bytes_q <= b0_bytes_v;
                                 fetch_beat_q      <= 2'd1;
-                                top_state_q       <= TOP_FETCH_REQ;
-                            end else if (fetch_beat_q == 2'd1) begin
-                                shifted1_v        = {64'd0, imem_rsp_rdata_i} << {b0_bytes_v[3:0], 3'b000};
-                                win_bytes_q       <= win_bytes_q | shifted1_v;
-                                next_valid_v      = b0_bytes_v + 5'd8;
-                                win_valid_bytes_q <= (next_valid_v > 5'd16) ? 5'd16 : next_valid_v;
-                                if (fetch_align_q == 3'd0) begin
-                                    top_state_q <= ctrl_freeze_w ? TOP_IDLE : TOP_PARSE_REQ;
-                                end else begin
-                                    fetch_beat_q <= 2'd2;
-                                    top_state_q  <= TOP_FETCH_REQ;
-                                end
                             end else begin
-                                rem_bytes_v       = 4'd15 - {1'b0, fetch_align_q} + 4'd1;
-                                shifted2_v        = {64'd0, imem_rsp_rdata_i} << {rem_bytes_v, 3'b000};
-                                win_bytes_q       <= win_bytes_q | shifted2_v;
-                                win_valid_bytes_q <= 5'd16;
-                                top_state_q       <= ctrl_freeze_w ? TOP_IDLE : TOP_PARSE_REQ;
+                                shifted1_v        = {64'd0, imem_rsp_rdata_i} << {win_valid_bytes_q[3:0], 3'b000};
+                                win_bytes_q       <= win_bytes_q | shifted1_v;
+                                next_valid_v      = win_valid_bytes_q + 5'd8;
+                                win_valid_bytes_q <= (next_valid_v > 5'd16) ? 5'd16 : next_valid_v;
+                                fetch_beat_q      <= fetch_beat_q + 2'd1;
                             end
+                            top_state_q <= ctrl_freeze_w ? TOP_IDLE : TOP_PARSE_REQ;
                         end
                     end
                 end
@@ -504,10 +678,14 @@ module mosaic_chimera_top #(
                     if (redirect_i || ctrl_freeze_w) begin
                         top_state_q <= TOP_IDLE;
                     end else if (parse_reject_w) begin
-                        top_state_q       <= TOP_IDLE;
-                        top_fault_valid_q <= 1'b1;
-                        top_fault_code_q  <= parse_fault_code_w;
-                        halted_fault_q    <= 1'b1;
+                        if (parse_retry_fetch_c) begin
+                            top_state_q <= TOP_FETCH_REQ;
+                        end else begin
+                            top_state_q       <= TOP_IDLE;
+                            top_fault_valid_q <= 1'b1;
+                            top_fault_code_q  <= parse_fault_code_w;
+                            halted_fault_q    <= 1'b1;
+                        end
                     end else if (parse_accept_w) begin
                         if (!tpl_query_valid_w) begin
                             top_state_q       <= TOP_IDLE;
@@ -529,9 +707,18 @@ module mosaic_chimera_top #(
                         halted_fault_q    <= 1'b1;
                         mpp_latch_valid_q <= 1'b0;
                     end else if (micro_commit_will_fire_w) begin
-                        top_state_q       <= TOP_IDLE;
-                        pc_q              <= micro_commit_will_next_pc_w;
-                        mpp_latch_valid_q <= 1'b0;
+                        pc_q <= micro_commit_will_next_pc_w;
+                        if (zero_bubble_ok_c && cbc_hit_w) begin
+                            top_state_q       <= TOP_MICRO_WAIT;
+                            mpp_latch_valid_q <= cbc_mpp_valid_w;
+                            mpp_latch_store_q <= cbc_mpp_is_store_w;
+                            mpp_latch_size_q  <= cbc_mpp_size_w;
+                            mpp_latch_slot_q  <= cbc_mpp_base_slot_w;
+                            mpp_latch_disp_q  <= cbc_mpp_disp_w;
+                        end else begin
+                            top_state_q       <= TOP_IDLE;
+                            mpp_latch_valid_q <= 1'b0;
+                        end
                     end else if (micro_commit_valid_w) begin
                         top_state_q       <= TOP_IDLE;
                         pc_q              <= micro_commit_next_pc_w;
@@ -647,7 +834,8 @@ module mosaic_chimera_top #(
         .clk_i                  (clk_i),
         .rst_n_i                (rst_n_i),
         .lookup_valid_i         (cbc_lookup_valid_w),
-        .va_pc_i                (pc_q),
+        .lookup_is_spec_i       (cbc_lookup_is_spec_w),
+        .va_pc_i                (cbc_va_pc_w),
         .asid_i                 (asid_i),
         .pack_hash_i            (ctrl_active_hash_w),
         .decode_epoch_i         (ctrl_decode_epoch_w),
@@ -698,6 +886,10 @@ module mosaic_chimera_top #(
 
     mosaic_chimera_microvm #(
         .MICRO_DEPTH     (MICRO_DEPTH),
+        .GUEST_N         (GUEST_N),
+        .FP_N            (FP_N),
+        .VEC_N           (VEC_N),
+        .TEMP_N          (TEMP_N),
         .MAX_MICRO_STEPS (MICRO_MAX_STEPS)
     ) i_microvm (
         .clk_i                          (clk_i),
@@ -705,7 +897,7 @@ module mosaic_chimera_top #(
         .start_valid_i                  (micro_start_valid_w),
         .start_ready_o                  (micro_start_ready_w),
         .redirect_i                     (redirect_i),
-        .start_pc_i                     (pc_q),
+        .start_pc_i                     (micro_start_pc_w),
         .start_len_i                    (micro_start_len_w),
         .start_template_id_i            (micro_start_tpl_w),
         .start_field0_i                 (micro_start_f0_w),
@@ -756,16 +948,37 @@ module mosaic_chimera_top #(
         .assist_valid_o                 (micro_assist_valid_w),
         .assist_code_o                  (micro_assist_code_w),
         .aux6_o                         (aux6_o),
+        .fp_aux5_o                      (fp_aux5_o),
+        .fp_rm_o                        (fp_rm_o),
+        .vl_o                           (vl_o),
+        .vsew_o                         (vsew_o),
+        .vmask_o                        (vmask_o),
         .delta_count_o                  (unused_micro_delta_cnt_w),
+        .fp_delta_count_o               (unused_micro_fp_delta_cnt_w),
+        .vec_delta_count_o              (unused_micro_vec_delta_cnt_w),
         .buf_store_valid_o              (unused_micro_buf_store_w),
+        .buf_vstore_valid_o             (unused_micro_buf_vstore_w),
         .dbg_guest_idx_i                (dbg_guest_idx_i),
         .dbg_guest_val_o                (dbg_guest_val_o),
         .dbg_guest_wr_en_i              (dbg_guest_wr_en_i && !micro_inflight_w),
         .dbg_guest_wr_idx_i             (dbg_guest_wr_idx_i),
         .dbg_guest_wr_val_i             (dbg_guest_wr_val_i),
+        .dbg_fp_idx_i                   (dbg_fp_idx_i),
+        .dbg_fp_val_o                   (dbg_fp_val_o),
+        .dbg_fp_wr_en_i                 (dbg_fp_wr_en_i && !micro_inflight_w),
+        .dbg_fp_wr_idx_i                (dbg_fp_wr_idx_i),
+        .dbg_fp_wr_val_i                (dbg_fp_wr_val_i),
+        .dbg_vec_idx_i                  (dbg_vec_idx_i),
+        .dbg_vec_val_o                  (dbg_vec_val_o),
+        .dbg_vec_wr_en_i                (dbg_vec_wr_en_i && !micro_inflight_w),
+        .dbg_vec_wr_idx_i               (dbg_vec_wr_idx_i),
+        .dbg_vec_wr_val_i               (dbg_vec_wr_val_i),
         .o_uop_ctr_o                    (o_uop_ctr_o),
         .o_commit_ctr_o                 (o_commit_ctr_o),
-        .o_rollback_ctr_o               (o_rollback_ctr_o)
+        .o_rollback_ctr_o               (o_rollback_ctr_o),
+        .o_fast_fold_ctr_o              (o_fast_fold_ctr_o),
+        .o_fp_uop_ctr_o                 (o_fp_uop_ctr_o),
+        .o_vec_uop_ctr_o                (o_vec_uop_ctr_o)
     );
 
     // Output assignments
@@ -780,9 +993,10 @@ module mosaic_chimera_top #(
     assign cbc_inv_ack_o        = cbc_inv_ack_w;
     assign parse_used_cam_o     = parse_used_cam_w;
     assign parse_accept_o       = parse_accept_w;
-    assign parse_reject_o       = parse_reject_w;
+    assign parse_reject_o       = parse_reject_w && !parse_retry_fetch_c;
     assign macro_inflight_o     = micro_inflight_w;
     assign halted_on_fault_o    = halted_fault_q;
+    assign o_ibuf_bvalid_o      = ibuf_bvalid_q;
     assign commit_valid_o       = micro_commit_valid_w;
     assign commit_pc_o          = micro_commit_pc_w;
     assign commit_next_pc_o     = micro_commit_next_pc_w;
@@ -798,6 +1012,7 @@ module mosaic_chimera_top #(
     assign mpp_hint_base_slot_o = cbc_mpp_valid_w ? cbc_mpp_base_slot_w : mpp_latch_slot_q;
     assign mpp_hint_disp_o      = cbc_mpp_valid_w ? cbc_mpp_disp_w     : mpp_latch_disp_q;
     assign o_parsevm_ctr_o      = parse_vm_accept_ctr_w + parse_reject_ctr_w;
+    assign o_ibuf_hit_ctr_o     = ibuf_hit_ctr_q;
 
 endmodule : mosaic_chimera_top
 

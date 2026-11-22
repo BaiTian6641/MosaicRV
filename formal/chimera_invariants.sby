@@ -3,13 +3,99 @@ mode prove
 depth 16
 
 [engines]
-smtbmc --nopresat z3
+abc pdr
 
 [script]
-read -formal -I. mosaic_chimera_parsevm.sv mosaic_chimera_cbc.sv mosaic_chimera_microvm.sv mosaic_chimera_ctrl.sv mosaic_chimera_top.sv chimera_invariants_top.sv
+read -formal -I. mosaic_pkg.sv mosaic_fpu_formal_stub.sv mosaic_chimera_parsevm.sv mosaic_chimera_cbc.sv mosaic_chimera_microvm.sv mosaic_chimera_ctrl.sv mosaic_chimera_top.sv chimera_invariants_top.sv
 prep -top chimera_invariants_top
 memory_map
 opt -full
+
+[file mosaic_fpu_formal_stub.sv]
+`include "mosaic_pkg.sv"
+module mosaic_fpu (
+    input  logic                        clk_i,
+    input  logic                        rst_i,
+    input  logic                        req_valid_i,
+    output logic                        req_ready_o,
+    input  mosaic_pkg::fp_op_e          req_op_i,
+    input  logic                        req_fmt_i,
+    input  logic [2:0]                  req_rm_i,
+    input  logic                        req_iw_i,
+    input  logic                        req_is_i,
+    input  logic [63:0]                 req_a_i,
+    input  logic [63:0]                 req_b_i,
+    input  logic [63:0]                 req_c_i,
+    input  logic [5:0]                  req_rob_index_i,
+    input  logic [6:0]                  req_rob_gen_i,
+    input  logic [2:0]                  req_uop_index_i,
+    input  logic                        flush_i,
+    output logic                        res_valid_o,
+    input  logic                        res_ready_i,
+    output logic [63:0]                 res_data_o,
+    output logic [4:0]                  res_fflags_o,
+    output logic [5:0]                  res_rob_index_o,
+    output logic [6:0]                  res_rob_gen_o,
+    output logic [2:0]                  res_uop_index_o,
+    output logic                        o_busy,
+    output logic [7:0]                  o_latency_o,
+    output logic [6:0]                  o_iter,
+    output logic [31:0]                 o_accepted_ctr,
+    output logic [31:0]                 o_completed_ctr,
+    output logic [31:0]                 o_cancelled_ctr,
+    output logic [31:0]                 o_killed_res_ctr
+);
+  (* anyseq *) reg [63:0] any_data;
+  (* anyseq *) reg [4:0]  any_flags;
+  (* anyseq *) reg        any_done_now;
+
+  reg        busy_q      = 1'b0;
+  reg        res_valid_q = 1'b0;
+  reg [63:0] res_data_q  = 64'd0;
+  reg [4:0]  res_flags_q = 5'd0;
+
+  always @(posedge clk_i) begin
+    if (rst_i || flush_i) begin
+      busy_q      <= 1'b0;
+      res_valid_q <= 1'b0;
+      res_data_q  <= 64'd0;
+      res_flags_q <= 5'd0;
+    end else begin
+      if (res_valid_q && res_ready_i) begin
+        res_valid_q <= 1'b0;
+        busy_q      <= 1'b0;
+      end else if (busy_q && !res_valid_q && any_done_now) begin
+        res_valid_q <= 1'b1;
+        res_data_q  <= any_data;
+        res_flags_q <= any_flags;
+      end else if (req_valid_i && req_ready_o) begin
+        if (any_done_now) begin
+          busy_q      <= 1'b1;
+          res_valid_q <= 1'b1;
+          res_data_q  <= any_data;
+          res_flags_q <= any_flags;
+        end else begin
+          busy_q <= 1'b1;
+        end
+      end
+    end
+  end
+
+  assign req_ready_o     = !busy_q && !flush_i;
+  assign res_valid_o     = res_valid_q && !flush_i;
+  assign res_data_o      = res_data_q;
+  assign res_fflags_o    = res_flags_q;
+  assign res_rob_index_o = 6'd0;
+  assign res_rob_gen_o   = 7'd0;
+  assign res_uop_index_o = 3'd0;
+  assign o_busy          = busy_q;
+  assign o_latency_o     = 8'd0;
+  assign o_iter          = 7'd0;
+  assign o_accepted_ctr  = 32'd0;
+  assign o_completed_ctr = 32'd0;
+  assign o_cancelled_ctr = 32'd0;
+  assign o_killed_res_ctr = 32'd0;
+endmodule
 
 [file chimera_invariants_top.sv]
 module chimera_invariants_top (
@@ -74,6 +160,46 @@ module chimera_invariants_top (
     input  wire         mvm_dbg_guest_wr_en_i,
     input  wire [4:0]   mvm_dbg_guest_wr_idx_i,
     input  wire [63:0]  mvm_dbg_guest_wr_val_i,
+    input  wire [4:0]   mvm_dbg_fp_idx_i,
+    input  wire         mvm_dbg_fp_wr_en_i,
+    input  wire [4:0]   mvm_dbg_fp_wr_idx_i,
+    input  wire [63:0]  mvm_dbg_fp_wr_val_i,
+    input  wire [4:0]   mvm_dbg_vec_idx_i,
+    input  wire         mvm_dbg_vec_wr_en_i,
+    input  wire [4:0]   mvm_dbg_vec_wr_idx_i,
+    input  wire [127:0] mvm_dbg_vec_wr_val_i,
+
+    // Top-level IBUF inputs (I10_IBUF)
+    input  wire         top_run_en_i,
+    input  wire         top_pc_set_valid_i,
+    input  wire [63:0]  top_pc_set_val_i,
+    input  wire [7:0]   top_mode_key_i,
+    input  wire [15:0]  top_asid_i,
+    input  wire [43:0]  top_phys_page_i,
+    input  wire         top_exec_perm_ok_i,
+    input  wire [15:0]  top_code_gen_i,
+    input  wire [31:0]  top_hw_caps_i,
+    input  wire         top_redirect_i,
+    input  wire [63:0]  top_redirect_pc_i,
+    input  wire         top_fence_i_i,
+    input  wire         top_coh_inv_valid_i,
+    input  wire [63:0]  top_coh_inv_addr_i,
+    input  wire         top_cfg_valid_i,
+    input  wire [1:0]   top_cfg_op_i,
+    input  wire [9:0]   top_cfg_idx_i,
+    input  wire [2:0]   top_cfg_sw_i,
+    input  wire [63:0]  top_cfg_data_i,
+    input  wire         top_xcmd_valid_i,
+    input  wire [2:0]   top_xcmd_op_i,
+    input  wire [63:0]  top_xcmd_arg_i,
+    input  wire         top_imem_req_ready_i,
+    input  wire         top_imem_rsp_valid_i,
+    input  wire [63:0]  top_imem_rsp_rdata_i,
+    input  wire         top_imem_rsp_fault_i,
+    input  wire         top_dmem_req_ready_i,
+    input  wire         top_dmem_rsp_valid_i,
+    input  wire [63:0]  top_dmem_rsp_rdata_i,
+    input  wire         top_dmem_rsp_fault_i,
 
     // PackCtrl inputs
     input  wire [31:0]  ctrl_hw_caps_i,
@@ -201,6 +327,7 @@ module chimera_invariants_top (
       .clk_i                  (clk_i),
       .rst_n_i                (rst_n_i),
       .lookup_valid_i         (cbc_lookup_valid_i),
+      .lookup_is_spec_i       (1'b0),
       .va_pc_i                (cbc_va_pc_i),
       .asid_i                 (cbc_asid_i),
       .pack_hash_i            (cbc_pack_hash_i),
@@ -250,26 +377,40 @@ module chimera_invariants_top (
       .o_inv_ctr_o            ()
   );
 
-  // 3. MicroVM (I04/I05 no speculative store/MMIO + I06 AtomicMacro rollback)
-  wire        mvm_start_ready;
-  wire        mvm_dmem_req_valid;
-  wire        mvm_dmem_req_we;
-  wire        mvm_dmem_req_commit_auth;
-  wire        mvm_macro_inflight;
-  wire        mvm_commit_authorized;
-  wire        mvm_commit_valid;
-  wire        mvm_fault_valid;
-  wire        mvm_assist_valid;
-  wire [2:0]  mvm_delta_count;
-  wire        mvm_buf_store_valid;
-  wire [63:0] mvm_dbg_guest_val;
+  // 3. MicroVM (I04/I05 no speculative store/MMIO + I06/I06_FP_VEC AtomicMacro rollback)
+  wire         mvm_start_ready;
+  wire         mvm_dmem_req_valid;
+  wire         mvm_dmem_req_we;
+  wire         mvm_dmem_req_commit_auth;
+  wire         mvm_macro_inflight;
+  wire         mvm_commit_authorized;
+  wire         mvm_commit_valid;
+  wire         mvm_fault_valid;
+  wire         mvm_assist_valid;
+  wire [4:0]   mvm_fp_aux5;
+  wire [2:0]   mvm_fp_rm;
+  wire [4:0]   mvm_vl;
+  wire [1:0]   mvm_vsew;
+  wire [15:0]  mvm_vmask;
+  wire [2:0]   mvm_delta_count;
+  wire [1:0]   mvm_fp_delta_count;
+  wire [1:0]   mvm_vec_delta_count;
+  wire         mvm_buf_store_valid;
+  wire         mvm_buf_vstore_valid;
+  wire [63:0]  mvm_dbg_guest_val;
+  wire [63:0]  mvm_dbg_fp_val;
+  wire [127:0] mvm_dbg_vec_val;
 
   mosaic_chimera_microvm #(
       .MICRO_DEPTH     (8),
       .TEMPLATE_N      (4),
       .GUEST_N         (4),
+      .FP_N            (4),
+      .VEC_N           (4),
       .TEMP_N          (4),
       .DELTA_N         (4),
+      .FP_DELTA_N      (2),
+      .VEC_DELTA_N     (2),
       .MAX_MICRO_STEPS (16)
   ) u_microvm (
       .clk_i                          (clk_i),
@@ -328,16 +469,37 @@ module chimera_invariants_top (
       .assist_valid_o                 (mvm_assist_valid),
       .assist_code_o                  (),
       .aux6_o                         (),
+      .fp_aux5_o                      (mvm_fp_aux5),
+      .fp_rm_o                        (mvm_fp_rm),
+      .vl_o                           (mvm_vl),
+      .vsew_o                         (mvm_vsew),
+      .vmask_o                        (mvm_vmask),
       .delta_count_o                  (mvm_delta_count),
+      .fp_delta_count_o               (mvm_fp_delta_count),
+      .vec_delta_count_o              (mvm_vec_delta_count),
       .buf_store_valid_o              (mvm_buf_store_valid),
+      .buf_vstore_valid_o             (mvm_buf_vstore_valid),
       .dbg_guest_idx_i                ({3'd0, mvm_dbg_guest_idx_i[1:0]}),
       .dbg_guest_val_o                (mvm_dbg_guest_val),
       .dbg_guest_wr_en_i              (mvm_dbg_guest_wr_en_i),
       .dbg_guest_wr_idx_i             ({3'd0, mvm_dbg_guest_wr_idx_i[1:0]}),
       .dbg_guest_wr_val_i             (mvm_dbg_guest_wr_val_i),
+      .dbg_fp_idx_i                   ({3'd0, mvm_dbg_fp_idx_i[1:0]}),
+      .dbg_fp_val_o                   (mvm_dbg_fp_val),
+      .dbg_fp_wr_en_i                 (mvm_dbg_fp_wr_en_i),
+      .dbg_fp_wr_idx_i                ({3'd0, mvm_dbg_fp_wr_idx_i[1:0]}),
+      .dbg_fp_wr_val_i                (mvm_dbg_fp_wr_val_i),
+      .dbg_vec_idx_i                  ({3'd0, mvm_dbg_vec_idx_i[1:0]}),
+      .dbg_vec_val_o                  (mvm_dbg_vec_val),
+      .dbg_vec_wr_en_i                (mvm_dbg_vec_wr_en_i),
+      .dbg_vec_wr_idx_i               ({3'd0, mvm_dbg_vec_wr_idx_i[1:0]}),
+      .dbg_vec_wr_val_i               (mvm_dbg_vec_wr_val_i),
       .o_uop_ctr_o                    (),
       .o_commit_ctr_o                 (),
-      .o_rollback_ctr_o               ()
+      .o_rollback_ctr_o               (),
+      .o_fast_fold_ctr_o              (),
+      .o_fp_uop_ctr_o                 (),
+      .o_vec_uop_ctr_o                ()
   );
 
   // 4. PackCtrl (I11 decode_epoch & active_pack_hash barrier)
@@ -400,15 +562,148 @@ module chimera_invariants_top (
       .o_reject_ctr_o      ()
   );
 
+  // 5. Top-level Frontend (I10_IBUF coherence, freeze & permission invalidation)
+  wire        top_freeze_admission;
+  wire        top_cbc_hit;
+  wire        top_imem_req_valid;
+  wire [3:0]  top_ibuf_bvalid;
+
+  mosaic_chimera_top #(
+      .CAM_ENTRIES     (2),
+      .PROG_ENTRIES    (4),
+      .PARSE_MAX_STEPS (8),
+      .CBC_SETS        (2),
+      .CBC_WAYS        (2),
+      .MICRO_DEPTH     (8),
+      .MICRO_MAX_STEPS (8),
+      .GUEST_N         (4),
+      .FP_N            (4),
+      .VEC_N           (4),
+      .TEMP_N          (4)
+  ) u_top (
+      .clk_i                  (clk_i),
+      .rst_n_i                (rst_n_i),
+      .run_en_i               (top_run_en_i),
+      .pc_set_valid_i         (top_pc_set_valid_i),
+      .pc_set_val_i           (top_pc_set_val_i),
+      .mode_key_i             (top_mode_key_i),
+      .asid_i                 (top_asid_i),
+      .phys_page_i            (top_phys_page_i),
+      .exec_perm_ok_i         (top_exec_perm_ok_i),
+      .code_gen_i             (top_code_gen_i),
+      .hw_caps_i              (top_hw_caps_i),
+      .redirect_i             (top_redirect_i),
+      .redirect_pc_i          (top_redirect_pc_i),
+      .fence_i_i              (top_fence_i_i),
+      .coh_inv_valid_i        (top_coh_inv_valid_i),
+      .coh_inv_addr_i         (top_coh_inv_addr_i),
+      .cfg_valid_i            (top_cfg_valid_i),
+      .cfg_ready_o            (),
+      .cfg_op_i               (top_cfg_op_i),
+      .cfg_idx_i              (top_cfg_idx_i),
+      .cfg_subword_i          (top_cfg_sw_i),
+      .cfg_data_i             (top_cfg_data_i),
+      .cfg_reject_o           (),
+      .xcmd_valid_i           (top_xcmd_valid_i),
+      .xcmd_ready_o           (),
+      .xcmd_op_i              (top_xcmd_op_i),
+      .xcmd_arg_i             (top_xcmd_arg_i),
+      .xcmd_ok_o              (),
+      .xcmd_reject_o          (),
+      .xcmd_fault_code_o      (),
+      .imem_req_valid_o       (top_imem_req_valid),
+      .imem_req_ready_i       (top_imem_req_ready_i),
+      .imem_req_addr_o        (),
+      .imem_rsp_valid_i       (top_imem_rsp_valid_i),
+      .imem_rsp_ready_o       (),
+      .imem_rsp_rdata_i       (top_imem_rsp_rdata_i),
+      .imem_rsp_fault_i       (top_imem_rsp_fault_i),
+      .dmem_req_valid_o       (),
+      .dmem_req_ready_i       (top_dmem_req_ready_i),
+      .dmem_req_we_o          (),
+      .dmem_req_addr_o        (),
+      .dmem_req_wdata_o       (),
+      .dmem_req_size_o        (),
+      .dmem_req_commit_auth_o (),
+      .dmem_rsp_valid_i       (top_dmem_rsp_valid_i),
+      .dmem_rsp_ready_o       (),
+      .dmem_rsp_rdata_i       (top_dmem_rsp_rdata_i),
+      .dmem_rsp_fault_i       (top_dmem_rsp_fault_i),
+      .mpp_hint_valid_o       (),
+      .mpp_hint_is_store_o    (),
+      .mpp_hint_size_o        (),
+      .mpp_hint_base_slot_o   (),
+      .mpp_hint_disp_o        (),
+      .pc_o                   (),
+      .pack_state_o           (),
+      .staged_state_o         (),
+      .active_pack_hash_o     (),
+      .decode_epoch_o         (),
+      .chimera_entered_o      (),
+      .freeze_admission_o     (top_freeze_admission),
+      .cbc_hit_o              (top_cbc_hit),
+      .cbc_inv_ack_o          (),
+      .parse_used_cam_o       (),
+      .parse_accept_o         (),
+      .parse_reject_o         (),
+      .macro_inflight_o       (),
+      .halted_on_fault_o      (),
+      .aux6_o                 (),
+      .fp_aux5_o              (),
+      .fp_rm_o                (),
+      .vl_o                   (),
+      .vsew_o                 (),
+      .vmask_o                (),
+      .o_ibuf_bvalid_o        (top_ibuf_bvalid),
+      .commit_valid_o         (),
+      .commit_pc_o            (),
+      .commit_next_pc_o       (),
+      .commit_len_o           (),
+      .commit_slots_mask_o    (),
+      .fault_valid_o          (),
+      .fault_code_o           (),
+      .assist_valid_o         (),
+      .assist_code_o          (),
+      .dbg_guest_idx_i        (5'd0),
+      .dbg_guest_val_o        (),
+      .dbg_guest_wr_en_i      (1'b0),
+      .dbg_guest_wr_idx_i     (5'd0),
+      .dbg_guest_wr_val_i     (64'd0),
+      .dbg_fp_idx_i           (5'd0),
+      .dbg_fp_val_o           (),
+      .dbg_fp_wr_en_i         (1'b0),
+      .dbg_fp_wr_idx_i        (5'd0),
+      .dbg_fp_wr_val_i        (64'd0),
+      .dbg_vec_idx_i          (5'd0),
+      .dbg_vec_val_o          (),
+      .dbg_vec_wr_en_i        (1'b0),
+      .dbg_vec_wr_idx_i       (5'd0),
+      .dbg_vec_wr_val_i       (128'd0),
+      .o_cbc_hit_ctr_o        (),
+      .o_cbc_miss_ctr_o       (),
+      .o_cam_hit_ctr_o        (),
+      .o_parsevm_ctr_o        (),
+      .o_commit_ctr_o         (),
+      .o_rollback_ctr_o       (),
+      .o_uop_ctr_o            (),
+      .o_ibuf_hit_ctr_o       (),
+      .o_fast_fold_ctr_o      (),
+      .o_fp_uop_ctr_o         (),
+      .o_vec_uop_ctr_o        ()
+  );
+
   // Track concrete bounded termination cycles for u_pvm_small
   reg [3:0] small_vm_cycles_q = 4'd0;
+
   always @(posedge clk_i) begin
     if (!rst_n_i) begin
       small_vm_cycles_q <= 4'd0;
-    end else if (pvm_small_vm_running) begin
-      small_vm_cycles_q <= small_vm_cycles_q + 4'd1;
     end else begin
-      small_vm_cycles_q <= 4'd0;
+      if (pvm_small_vm_running) begin
+        small_vm_cycles_q <= small_vm_cycles_q + 4'd1;
+      end else begin
+        small_vm_cycles_q <= 4'd0;
+      end
     end
   end
 
@@ -421,6 +716,8 @@ module chimera_invariants_top (
     end else begin
       assume(rst_n_i);
       assume($stable(mvm_dbg_guest_idx_i));
+      assume($stable(mvm_dbg_fp_idx_i));
+      assume($stable(mvm_dbg_vec_idx_i));
 
       // I04/I05: No un-authorized store/MMIO before EXPANSION_DONE commit auth
       if (mvm_dmem_req_valid && mvm_dmem_req_we) begin
@@ -428,19 +725,82 @@ module chimera_invariants_top (
         assert(mvm_dmem_req_commit_auth);
       end
 
-      // I06: AtomicMacro leaves GuestStateBank untouched on fault/assist/redirect
+      // I06 + I06_FP_VEC: AtomicMacro leaves GuestStateBank / GuestFPBank / GuestVecBank / fp_aux5 / vcfg untouched except at commit
       if ($past(rst_n_i) && (mvm_dbg_guest_val != $past(mvm_dbg_guest_val))) begin
         assert(mvm_commit_valid ||
                $past(!mvm_macro_inflight && mvm_dbg_guest_wr_en_i &&
                      (mvm_dbg_guest_wr_idx_i[1:0] == mvm_dbg_guest_idx_i[1:0])));
       end
+      if ($past(rst_n_i) && (mvm_dbg_fp_val != $past(mvm_dbg_fp_val))) begin
+        assert(mvm_commit_valid ||
+               $past(!mvm_macro_inflight && mvm_dbg_fp_wr_en_i &&
+                     (mvm_dbg_fp_wr_idx_i[1:0] == mvm_dbg_fp_idx_i[1:0])));
+      end
+      if ($past(rst_n_i) && (mvm_dbg_vec_val != $past(mvm_dbg_vec_val))) begin
+        assert(mvm_commit_valid ||
+               $past(!mvm_macro_inflight && mvm_dbg_vec_wr_en_i &&
+                     (mvm_dbg_vec_wr_idx_i[1:0] == mvm_dbg_vec_idx_i[1:0])));
+      end
+      if ($past(rst_n_i) && (mvm_fp_aux5 != $past(mvm_fp_aux5))) begin
+        assert(mvm_commit_valid);
+      end
+      if ($past(rst_n_i) && (mvm_fp_rm != $past(mvm_fp_rm))) begin
+        assert(mvm_commit_valid);
+      end
+      if ($past(rst_n_i) && (mvm_vl != $past(mvm_vl))) begin
+        assert(mvm_commit_valid);
+      end
+      if ($past(rst_n_i) && (mvm_vsew != $past(mvm_vsew))) begin
+        assert(mvm_commit_valid);
+      end
+      if ($past(rst_n_i) && (mvm_vmask != $past(mvm_vmask))) begin
+        assert(mvm_commit_valid);
+      end
       if (mvm_fault_valid || mvm_assist_valid) begin
         assert(!mvm_commit_valid);
         assert(mvm_delta_count == 3'd0);
+        assert(mvm_fp_delta_count == 2'd0);
+        assert(mvm_vec_delta_count == 2'd0);
         assert(!mvm_buf_store_valid);
+        assert(!mvm_buf_vstore_valid);
         if ($past(rst_n_i) && !$past(!mvm_macro_inflight && mvm_dbg_guest_wr_en_i)) begin
           assert(mvm_dbg_guest_val == $past(mvm_dbg_guest_val));
         end
+        if ($past(rst_n_i) && !$past(!mvm_macro_inflight && mvm_dbg_fp_wr_en_i)) begin
+          assert(mvm_dbg_fp_val == $past(mvm_dbg_fp_val));
+        end
+        if ($past(rst_n_i) && !$past(!mvm_macro_inflight && mvm_dbg_vec_wr_en_i)) begin
+          assert(mvm_dbg_vec_val == $past(mvm_dbg_vec_val));
+        end
+        if ($past(rst_n_i)) begin
+          assert(mvm_fp_aux5 == $past(mvm_fp_aux5));
+          assert(mvm_fp_rm == $past(mvm_fp_rm));
+          assert(mvm_vl == $past(mvm_vl));
+          assert(mvm_vsew == $past(mvm_vsew));
+          assert(mvm_vmask == $past(mvm_vmask));
+        end
+      end
+      if ($past(rst_n_i) && $past(mvm_macro_inflight && mvm_redirect_i) && !mvm_macro_inflight) begin
+        assert(mvm_fp_aux5 == $past(mvm_fp_aux5));
+        assert(mvm_fp_rm == $past(mvm_fp_rm));
+        assert(mvm_vl == $past(mvm_vl));
+        assert(mvm_vsew == $past(mvm_vsew));
+        assert(mvm_vmask == $past(mvm_vmask));
+      end
+
+      // I10_IBUF: 32B IBUF invalidates on !exec_perm_ok, coh_inv, fence_i, and freeze
+      if ($past(rst_n_i) && $past(!top_exec_perm_ok_i || top_coh_inv_valid_i ||
+                                   top_fence_i_i || top_freeze_admission)) begin
+        assert(top_ibuf_bvalid == 4'b0000);
+      end
+      if (!top_exec_perm_ok_i) begin
+        assert(!top_cbc_hit);
+      end
+      if (top_cbc_hit) begin
+        assert(top_exec_perm_ok_i);
+        assert(!top_fence_i_i);
+        assert(!(top_coh_inv_valid_i &&
+                 (top_phys_page_i == top_coh_inv_addr_i[55:12])));
       end
 
       // I10: CBC never hits when !exec_perm_ok_i (or on same-cycle invalidation)
@@ -495,6 +855,7 @@ module chimera_invariants_top (
 endmodule
 
 [files]
+rtl/core/mosaic_pkg.sv
 rtl/core/mosaic_chimera_parsevm.sv
 rtl/core/mosaic_chimera_cbc.sv
 rtl/core/mosaic_chimera_microvm.sv

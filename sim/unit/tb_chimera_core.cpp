@@ -22,6 +22,9 @@
 //   - MOSAIC_CHIMERA_MUTANT_PARTIAL_COMMIT
 //   - MOSAIC_CHIMERA_MUTANT_SPEC_MMIO
 //   - MOSAIC_CHIMERA_MUTANT_BAD_ACTIVATE
+//   - MOSAIC_CHIMERA_MUTANT_IBUF_STALE_COH
+//   - MOSAIC_CHIMERA_MUTANT_FP_PARTIAL_COMMIT
+//   - MOSAIC_CHIMERA_MUTANT_VEC_NO_ROLLBACK
 // ============================================================================
 
 #include <verilated.h>
@@ -40,6 +43,7 @@ namespace {
 // IDL constants matching spec/chimera_idl.json
 constexpr uint32_t kManifestMagic = 0x43484D33u;
 constexpr uint32_t kHwCapsDefault = 0x0000000Fu;
+constexpr uint32_t kHwCapsV04     = 0x000000FFu;
 
 enum PackState : uint8_t {
   PACK_EMPTY     = 0,
@@ -102,6 +106,61 @@ enum UopOp : uint8_t {
   UOP_TRAP             = 18,
   UOP_ASSIST           = 19,
   UOP_EXPANSION_DONE   = 20,
+  UOP_FP_OP            = 21,
+  UOP_FLOAD            = 22,
+  UOP_FSTORE           = 23,
+  UOP_VSET_CFG         = 24,
+  UOP_VINT_OP          = 25,
+  UOP_VFP_OP           = 26,
+  UOP_VREDUCE          = 27,
+  UOP_VLOAD            = 28,
+  UOP_VSTORE           = 29,
+};
+
+enum FpSubop : uint8_t {
+  FP_SUB_FADD     = 0,
+  FP_SUB_FSUB     = 1,
+  FP_SUB_FMUL     = 2,
+  FP_SUB_FDIV     = 3,
+  FP_SUB_FSQRT    = 4,
+  FP_SUB_FMADD    = 5,
+  FP_SUB_FMIN     = 6,
+  FP_SUB_FMAX     = 7,
+  FP_SUB_FCMP_EQ  = 8,
+  FP_SUB_FCMP_LT  = 9,
+  FP_SUB_FCMP_LE  = 10,
+  FP_SUB_FCVT_I2F = 11,
+  FP_SUB_FCVT_F2I = 12,
+  FP_SUB_FCVT_F2F = 13,
+  FP_SUB_FMV_I2F  = 14,
+  FP_SUB_FMV_F2I  = 15,
+  FP_SUB_FCLASS   = 19,
+};
+
+enum VintSubop : uint8_t {
+  VINT_ADD   = 0,
+  VINT_SUB   = 1,
+  VINT_AND   = 2,
+  VINT_OR    = 3,
+  VINT_XOR   = 4,
+  VINT_MUL   = 5,
+  VINT_MIN   = 6,
+  VINT_MAX   = 7,
+  VINT_SPLAT = 8,
+};
+
+enum VfpSubop : uint8_t {
+  VFP_ADD  = 0,
+  VFP_SUB  = 1,
+  VFP_MUL  = 2,
+  VFP_MADD = 3,
+};
+
+enum VredSubop : uint8_t {
+  VRED_SUM_INT = 0,
+  VRED_MAX_INT = 1,
+  VRED_MIN_INT = 2,
+  VRED_SUM_FP  = 3,
 };
 
 enum RegMux : uint8_t {
@@ -111,6 +170,8 @@ enum RegMux : uint8_t {
   REG_IMM          = 3,
   REG_AUX6         = 4,
   REG_NEXT_PC      = 5,
+  REG_FP_SLOT      = 6,
+  REG_FP_AUX5      = 7,
 };
 
 enum FaultCode : uint8_t {
@@ -213,6 +274,42 @@ inline uint32_t PackAuxPermuteLut(uint8_t p_af, uint8_t p_pf, uint8_t p_sf,
          (static_cast<uint32_t>(p_of & 0x1Fu) << 20) |
          (static_cast<uint32_t>(p_cf & 0x1Fu) << 25) |
          ((hi_half ? 1u : 0u) << 30);
+}
+
+inline uint32_t PackFpImm(uint8_t subop, bool fmt_f32, uint8_t rm, uint8_t s3_idx = 0,
+                          bool is_unsigned = false, bool s3_temp = false,
+                          bool suppress_aux5 = false, bool indirect_fp = false) {
+  return static_cast<uint32_t>(subop) |
+         (static_cast<uint32_t>(fmt_f32 ? 1u : 0u) << 8) |
+         (static_cast<uint32_t>(rm & 0x7u) << 9) |
+         (static_cast<uint32_t>(s3_idx) << 12) |
+         (static_cast<uint32_t>(is_unsigned ? 1u : 0u) << 20) |
+         (static_cast<uint32_t>(s3_temp ? 1u : 0u) << 21) |
+         (static_cast<uint32_t>(suppress_aux5 ? 1u : 0u) << 22) |
+         (static_cast<uint32_t>(indirect_fp ? 1u : 0u) << 23);
+}
+
+inline uint32_t PackVsetImm(uint8_t vl, uint16_t vmask, bool mask_all = false,
+                            bool dst_wr_guest = false) {
+  return static_cast<uint32_t>(vl & 0x1Fu) |
+         (static_cast<uint32_t>(vmask) << 5) |
+         (static_cast<uint32_t>(mask_all ? 1u : 0u) << 21) |
+         (static_cast<uint32_t>(dst_wr_guest ? 1u : 0u) << 22);
+}
+
+inline uint32_t PackVecImm(uint8_t subop, bool is_unsigned = false, uint8_t rm = 7,
+                           uint8_t s3_idx = 0, bool seed_first_act = false,
+                           bool dst_scalar_guest = false, bool splat_ind = false,
+                           bool s3_field = false, bool full_128b = false) {
+  return static_cast<uint32_t>(subop) |
+         (static_cast<uint32_t>(is_unsigned ? 1u : 0u) << 8) |
+         (static_cast<uint32_t>(rm & 0x7u) << 9) |
+         (static_cast<uint32_t>(s3_idx & 0x1Fu) << 12) |
+         (static_cast<uint32_t>(seed_first_act ? 1u : 0u) << 17) |
+         (static_cast<uint32_t>(dst_scalar_guest ? 1u : 0u) << 18) |
+         (static_cast<uint32_t>(splat_ind ? 1u : 0u) << 19) |
+         (static_cast<uint32_t>(s3_field ? 1u : 0u) << 21) |
+         (static_cast<uint32_t>(full_128b ? 1u : 0u) << 24);
 }
 
 struct MemoryEnv {
@@ -357,7 +454,7 @@ void SetDefaults(Vmosaic_chimera_top* dut) {
   dut->phys_page_i = 0x00001;
   dut->exec_perm_ok_i = 1;
   dut->code_gen_i = 1;
-  dut->hw_caps_i = kHwCapsDefault;
+  dut->hw_caps_i = kHwCapsV04;
   dut->redirect_i = 0;
   dut->redirect_pc_i = 0;
   dut->fence_i_i = 0;
@@ -383,6 +480,16 @@ void SetDefaults(Vmosaic_chimera_top* dut) {
   dut->dbg_guest_wr_en_i = 0;
   dut->dbg_guest_wr_idx_i = 0;
   dut->dbg_guest_wr_val_i = 0;
+  dut->dbg_fp_idx_i = 0;
+  dut->dbg_fp_wr_en_i = 0;
+  dut->dbg_fp_wr_idx_i = 0;
+  dut->dbg_fp_wr_val_i = 0;
+  dut->dbg_vec_idx_i = 0;
+  dut->dbg_vec_wr_en_i = 0;
+  dut->dbg_vec_wr_idx_i = 0;
+  for (int i = 0; i < 4; ++i) {
+    dut->dbg_vec_wr_val_i[i] = 0;
+  }
 }
 
 void Step(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
@@ -470,6 +577,44 @@ uint64_t ReadGuestReg(Vmosaic_chimera_top* dut, uint8_t idx) {
   return dut->dbg_guest_val_o;
 }
 
+void WriteFpReg(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
+                uint8_t idx, uint64_t val) {
+  dut->dbg_fp_wr_en_i = 1;
+  dut->dbg_fp_wr_idx_i = idx;
+  dut->dbg_fp_wr_val_i = val;
+  Step(dut, clk);
+  dut->dbg_fp_wr_en_i = 0;
+}
+
+uint64_t ReadFpReg(Vmosaic_chimera_top* dut, uint8_t idx) {
+  dut->dbg_fp_idx_i = idx;
+  dut->clk_i = 0;
+  dut->eval();
+  return dut->dbg_fp_val_o;
+}
+
+void WriteVecReg(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
+                 uint8_t idx, uint64_t lo, uint64_t hi) {
+  dut->dbg_vec_wr_en_i = 1;
+  dut->dbg_vec_wr_idx_i = idx;
+  dut->dbg_vec_wr_val_i[0] = static_cast<uint32_t>(lo & 0xFFFFFFFFULL);
+  dut->dbg_vec_wr_val_i[1] = static_cast<uint32_t>((lo >> 32) & 0xFFFFFFFFULL);
+  dut->dbg_vec_wr_val_i[2] = static_cast<uint32_t>(hi & 0xFFFFFFFFULL);
+  dut->dbg_vec_wr_val_i[3] = static_cast<uint32_t>((hi >> 32) & 0xFFFFFFFFULL);
+  Step(dut, clk);
+  dut->dbg_vec_wr_en_i = 0;
+}
+
+void ReadVecReg(Vmosaic_chimera_top* dut, uint8_t idx, uint64_t* lo, uint64_t* hi) {
+  dut->dbg_vec_idx_i = idx;
+  dut->clk_i = 0;
+  dut->eval();
+  *lo = static_cast<uint64_t>(dut->dbg_vec_val_o[0]) |
+        (static_cast<uint64_t>(dut->dbg_vec_val_o[1]) << 32);
+  *hi = static_cast<uint64_t>(dut->dbg_vec_val_o[2]) |
+        (static_cast<uint64_t>(dut->dbg_vec_val_o[3]) << 32);
+}
+
 void SetPc(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk, uint64_t pc) {
   dut->pc_set_valid_i = 1;
   dut->pc_set_val_i = pc;
@@ -487,8 +632,9 @@ bool RunOneInstruction(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
   *out_fault_code = 0;
   if (out_saw_mpp) *out_saw_mpp = false;
 
-  dut->run_en_i = 1;
   for (int c = 0; c < max_cycles; ++c) {
+    dut->run_en_i =
+        (dut->macro_inflight_o || dut->commit_valid_o || dut->fault_valid_o) ? 0 : 1;
     if (out_saw_mpp && dut->mpp_hint_valid_o) {
       *out_saw_mpp = true;
     }
@@ -985,6 +1131,425 @@ void RunChimeraSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
              "phase6c: XCMD_INVALIDATE drains & retires pack cleanly (epoch=3)");
 }
 
+void RunChimeraV04Suite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
+                        mosaic::Reporter* rep) {
+  MemoryEnv env;
+  Reset(dut, clk);
+  dut->hw_caps_i = kHwCapsV04;
+
+  // Stage v0.4 feature pack (14 CAM entries, 64 ParseVM insns, 128 MicroVM uOPs)
+  SendXcmd(dut, clk, XCMD_STAGE);
+  auto add_cam = [&](uint8_t idx, uint8_t opc, uint8_t tpl_id) {
+    WriteCamEntry(dut, clk, idx, 0xFFULL, static_cast<uint64_t>(opc),
+                  PackCamCtrl(true, 0x01, 0xFF, 4, tpl_id), 0ULL, 0ULL);
+  };
+  add_cam(0,  0x10, 1);   // FAST_ADD
+  add_cam(1,  0x11, 2);   // FAST_SUB
+  add_cam(2,  0x20, 3);   // FADD.S (f32 + unbox)
+  add_cam(3,  0x21, 4);   // FDIV.D + FSQRT.D
+  add_cam(4,  0x22, 5);   // FMADD.D + FMIN.D
+  add_cam(5,  0x23, 6);   // FCMP_LT.D + FCVT_F2I + FCLASS
+  add_cam(6,  0x24, 7);   // FCVT_I2F + FCVT_F2F
+  add_cam(7,  0x25, 8);   // FMV_F2I + REG_FP_AUX5 read/RM-write
+  add_cam(8,  0x26, 9);   // FLOAD + FSTORE
+  add_cam(9,  0x30, 10);  // VSET_CFG + VADD + VSPLAT
+  add_cam(10, 0x31, 11);  // VMUL + VFADD.S
+  add_cam(11, 0x32, 12);  // VREDSUM_INT + VREDSUM_FP
+  add_cam(12, 0x33, 13);  // VLOAD + VSTORE
+  add_cam(13, 0x40, 14);  // FP Rollback Fault Test
+  add_cam(14, 0x41, 15);  // Vec Rollback Fault Test
+
+  // Minimal ParseVM reject program (fallback rejects unknown bytes)
+  SendCfg(dut, clk, CFG_PARSE_PROG, 0, 0, PackPvmInsn(PVM_REJECT, 0, 0, 0, 0, 0, 1, 0));
+
+  uint16_t upc = 0;
+  auto emit = [&](uint64_t word) {
+    SendCfg(dut, clk, CFG_MICRO_PROG, upc++, 0, word);
+  };
+  auto def_tpl = [&](uint8_t tid) {
+    SendCfg(dut, clk, CFG_MICRO_PROG, 512 + tid, 0, PackTplDesc(true, static_cast<uint8_t>(upc)));
+  };
+
+  // tpl 1: FAST_ADD R1 += 1 (single-cycle fold candidate)
+  def_tpl(1);
+  emit(PackUop(UOP_ADD, REG_GUEST_SLOT, 1, REG_GUEST_SLOT, 1, REG_IMM, 0, 3, false, 1));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 2: FAST_SUB R1 -= 10
+  def_tpl(2);
+  emit(PackUop(UOP_SUB, REG_GUEST_SLOT, 1, REG_GUEST_SLOT, 1, REG_IMM, 0, 3, false, 10));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 3: FADD.S FP[2] = FP[0] + FP[1], FP[20] = FP[21] + FP[0] (unboxed->qNaN)
+  def_tpl(3);
+  emit(PackUop(UOP_FP_OP, REG_FP_SLOT, 2, REG_FP_SLOT, 0, REG_FP_SLOT, 1, 2, false,
+               PackFpImm(FP_SUB_FADD, true, 7)));
+  emit(PackUop(UOP_FP_OP, REG_FP_SLOT, 20, REG_FP_SLOT, 21, REG_FP_SLOT, 0, 2, false,
+               PackFpImm(FP_SUB_FADD, true, 7)));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 4: FDIV.D FP[3] = FP[4] / FP[5]; FSQRT.D FP[6] = sqrt(FP[7])
+  def_tpl(4);
+  emit(PackUop(UOP_FP_OP, REG_FP_SLOT, 3, REG_FP_SLOT, 4, REG_FP_SLOT, 5, 3, false,
+               PackFpImm(FP_SUB_FDIV, false, 7)));
+  emit(PackUop(UOP_FP_OP, REG_FP_SLOT, 6, REG_FP_SLOT, 7, REG_IMM, 0, 3, false,
+               PackFpImm(FP_SUB_FSQRT, false, 7)));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 5: FMADD.D FP[8] = FP[9]*FP[10] + FP[11]; FMIN.D FP[12] = min(FP[13], FP[14])
+  def_tpl(5);
+  emit(PackUop(UOP_FP_OP, REG_FP_SLOT, 8, REG_FP_SLOT, 9, REG_FP_SLOT, 10, 3, false,
+               PackFpImm(FP_SUB_FMADD, false, 7, 11)));
+  emit(PackUop(UOP_FP_OP, REG_FP_SLOT, 12, REG_FP_SLOT, 13, REG_FP_SLOT, 14, 3, false,
+               PackFpImm(FP_SUB_FMIN, false, 7)));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 6: FCMP_LT.D R2 = (FP[13] < FP[4]); FCVT_F2I R3 = (i64)FP[15] (RTZ=1); FCLASS R5 = class(FP[13])
+  def_tpl(6);
+  emit(PackUop(UOP_FP_OP, REG_GUEST_SLOT, 2, REG_FP_SLOT, 13, REG_FP_SLOT, 4, 3, false,
+               PackFpImm(FP_SUB_FCMP_LT, false, 7)));
+  emit(PackUop(UOP_FP_OP, REG_GUEST_SLOT, 3, REG_FP_SLOT, 15, REG_IMM, 0, 3, false,
+               PackFpImm(FP_SUB_FCVT_F2I, false, 1, 0, false)));
+  emit(PackUop(UOP_FP_OP, REG_GUEST_SLOT, 5, REG_FP_SLOT, 13, REG_IMM, 0, 3, false,
+               PackFpImm(FP_SUB_FCLASS, false, 0)));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 7: FCVT_I2F FP[16] = (f64)R3; FCVT_F2F FP[17] = (f32)FP[7]
+  def_tpl(7);
+  emit(PackUop(UOP_FP_OP, REG_FP_SLOT, 16, REG_GUEST_SLOT, 3, REG_IMM, 0, 3, false,
+               PackFpImm(FP_SUB_FCVT_I2F, false, 0, 0, false)));
+  emit(PackUop(UOP_FP_OP, REG_FP_SLOT, 17, REG_FP_SLOT, 7, REG_IMM, 0, 2, false,
+               PackFpImm(FP_SUB_FCVT_F2F, true, 0)));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 8: FMV_F2I R4 = FP[17] (32b -> zext); R6 = FP_AUX5[0]; FP_AUX5[0](rm) = 1 (RTZ)
+  def_tpl(8);
+  emit(PackUop(UOP_FP_OP, REG_GUEST_SLOT, 4, REG_FP_SLOT, 17, REG_IMM, 0, 2, false,
+               PackFpImm(FP_SUB_FMV_F2I, true, 0)));
+  emit(PackUop(UOP_ADD, REG_GUEST_SLOT, 6, REG_FP_AUX5, 0, REG_IMM, 0, 3, false, 0));
+  emit(PackUop(UOP_OR, REG_FP_AUX5, 0, REG_IMM, 0, REG_IMM, 0, 3, false, 1));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 9: FLOAD FP[19], [R7+8]; FSTORE [R7+16], FP[19]
+  def_tpl(9);
+  emit(PackUop(UOP_FLOAD, REG_FP_SLOT, 19, REG_GUEST_SLOT, 7, REG_IMM, 0, 3, false, 8));
+  emit(PackUop(UOP_FSTORE, REG_IMM, 0, REG_GUEST_SLOT, 7, REG_FP_SLOT, 19, 3, false, 16));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 10: VSET_CFG (vl=3, sew=32b, vmask=0x5); VADD VEC[0]=VEC[1]+VEC[2] (masked!); VSPLAT VEC[3]=R8 (masked!)
+  def_tpl(10);
+  emit(PackUop(UOP_VSET_CFG, REG_IMM, 0, REG_IMM, 0, REG_IMM, 0, 2, false,
+               PackVsetImm(3, 0x0005u, false, false)));
+  emit(PackUop(UOP_VINT_OP, REG_GUEST_SLOT, 0, REG_GUEST_SLOT, 1, REG_GUEST_SLOT, 2, 2, false,
+               PackVecImm(VINT_ADD, false, 7, 0, false, false, false, false, false)));
+  emit(PackUop(UOP_VINT_OP, REG_GUEST_SLOT, 3, REG_GUEST_SLOT, 8, REG_IMM, 0, 2, false,
+               PackVecImm(VINT_SPLAT, false, 7, 0, false, false, false, false, false)));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 11: VMUL VEC[4]=VEC[1]*VEC[2] (full 128b); VFADD VEC[5]=VEC[6]+VEC[7] (full 128b, 4xf32)
+  def_tpl(11);
+  emit(PackUop(UOP_VINT_OP, REG_GUEST_SLOT, 4, REG_GUEST_SLOT, 1, REG_GUEST_SLOT, 2, 2, false,
+               PackVecImm(VINT_MUL, false, 7, 0, false, false, false, false, true)));
+  emit(PackUop(UOP_VFP_OP, REG_GUEST_SLOT, 5, REG_GUEST_SLOT, 6, REG_GUEST_SLOT, 7, 2, false,
+               PackVecImm(VFP_ADD, false, 0, 0, false, false, false, false, true)));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 12: VREDSUM_INT VEC[8]=sum(VEC[4]) (32b full); VREDSUM_FP VEC[9]=sum(VEC[6]) (f32 full, seed_first)
+  def_tpl(12);
+  emit(PackUop(UOP_VREDUCE, REG_GUEST_SLOT, 8, REG_GUEST_SLOT, 4, REG_IMM, 0, 2, false,
+               PackVecImm(VRED_SUM_INT, false, 0, 0, true, false, false, false, true)));
+  emit(PackUop(UOP_VREDUCE, REG_GUEST_SLOT, 9, REG_GUEST_SLOT, 6, REG_IMM, 0, 2, false,
+               PackVecImm(VRED_SUM_FP, false, 0, 0, true, false, false, false, true)));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 13: VLOAD VEC[10], [R7+32]; VSTORE [R7+48], VEC[10]
+  def_tpl(13);
+  emit(PackUop(UOP_VLOAD, REG_GUEST_SLOT, 10, REG_GUEST_SLOT, 7, REG_IMM, 0, 3, false, 32));
+  emit(PackUop(UOP_VSTORE, REG_IMM, 0, REG_GUEST_SLOT, 7, REG_GUEST_SLOT, 10, 3, false, 48));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 14: FP Partial-Commit Fault Test (FDIV 1/0 -> FP[22], RM=3, FSTORE [R7+64], LOAD [R9=0xBAD0]->FAULT)
+  def_tpl(14);
+  emit(PackUop(UOP_FP_OP, REG_FP_SLOT, 22, REG_FP_SLOT, 4, REG_FP_SLOT, 5, 3, false,
+               PackFpImm(FP_SUB_FDIV, false, 7)));
+  emit(PackUop(UOP_OR, REG_FP_AUX5, 0, REG_IMM, 0, REG_IMM, 0, 3, false, 3));
+  emit(PackUop(UOP_FSTORE, REG_IMM, 0, REG_GUEST_SLOT, 7, REG_FP_SLOT, 22, 3, false, 64));
+  emit(PackUop(UOP_LOAD, REG_GUEST_SLOT, 10, REG_GUEST_SLOT, 9, REG_IMM, 0, 3, false, 0));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  // tpl 15: Vec No-Rollback Fault Test (VSET_CFG, VADD->VEC[11], VSTORE [R7+80], VLOAD [R9]->fault beat 1)
+  def_tpl(15);
+  emit(PackUop(UOP_VSET_CFG, REG_IMM, 0, REG_IMM, 0, REG_IMM, 0, 1, false,
+               PackVsetImm(2, 0x000Au, false, false)));
+  emit(PackUop(UOP_VINT_OP, REG_GUEST_SLOT, 11, REG_GUEST_SLOT, 1, REG_GUEST_SLOT, 2, 2, false,
+               PackVecImm(VINT_ADD, false, 7, 0, false, false, false, false, true)));
+  emit(PackUop(UOP_VSTORE, REG_IMM, 0, REG_GUEST_SLOT, 7, REG_GUEST_SLOT, 11, 3, false, 80));
+  emit(PackUop(UOP_VLOAD, REG_GUEST_SLOT, 12, REG_GUEST_SLOT, 9, REG_IMM, 0, 3, false, 0));
+  emit(PackUop(UOP_EXPANSION_DONE, 0, 0, 0, 0, 0, 0, 3, false, 0));
+
+  WriteManifest(dut, clk, 0xC0400001u, 0xC0400001u, kManifestMagic, kHwCapsV04,
+                15, 1, upc, 64);
+  SendXcmd(dut, clk, XCMD_VALIDATE);
+  rep->Check(dut->xcmd_ok_o == 1, "v0.4: manifest validated with kHwCapsV04");
+  SendXcmd(dut, clk, XCMD_ACTIVATE);
+  for (int i = 0; i < 6 && dut->pack_state_o != PACK_ACTIVE; ++i) Step(dut, clk);
+  SendXcmd(dut, clk, XCMD_ENTER);
+  rep->Check(dut->pack_state_o == PACK_ACTIVE && dut->chimera_entered_o == 1,
+             "v0.4: pack activated and entered");
+
+  // -------------------------------------------------------------------------
+  // V04-1: 32B IBUF Prefetch, Coherence Invalidation (catches IBUF_STALE_COH),
+  //        FAST_DONE_FOLD & Zero-Bubble CBC Launch
+  // -------------------------------------------------------------------------
+  for (uint64_t a = 0x1000ULL; a < 0x1020ULL; a += 4) {
+    const uint8_t ins[4] = {0x10, 0, 0, 0};
+    env.WriteImemBytes(a, ins, 4);
+  }
+  WriteGuestReg(dut, clk, 1, 100ULL);
+  SetPc(dut, clk, 0x1000ULL);
+  env.imem_reqs = 0;
+  bool cmt = false, flt = false;
+  uint8_t fcode = 0;
+  for (int i = 0; i < 4; ++i) {
+    rep->Check(RunOneInstruction(dut, clk, &env, rep, 40, &cmt, &flt, &fcode) && cmt,
+               "v0.4 ibuf: sequential FAST_ADD committed");
+  }
+  rep->Check(ReadGuestReg(dut, 1) == 104ULL && dut->o_ibuf_hit_ctr_o > 0 &&
+                 dut->o_fast_fold_ctr_o >= 4 && env.imem_reqs <= 4,
+             "v0.4 ibuf: 32B IBUF avoided redundant beats & FAST_DONE_FOLD folded DONE");
+
+  // Modify imem[0x1008] + coh_inv_valid_i pulse (catches MUT_IBUF_STALE_COH!)
+  const uint8_t ins_sub[4] = {0x11, 0, 0, 0};
+  env.WriteImemBytes(0x1008ULL, ins_sub, 4);
+  dut->coh_inv_valid_i = 1;
+  dut->coh_inv_addr_i = 0x1008ULL;
+  Step(dut, clk);
+  dut->coh_inv_valid_i = 0;
+  rep->Check(dut->o_ibuf_bvalid_o == 0,
+             "v0.4 ibuf: coh_inv_valid_i cleared IBUF valid bits");
+  SetPc(dut, clk, 0x1008ULL);
+  rep->Check(RunOneInstruction(dut, clk, &env, rep, 40, &cmt, &flt, &fcode) && cmt,
+             "v0.4 ibuf: modified instruction at 0x1008 executed");
+  rep->Check(ReadGuestReg(dut, 1) == 94ULL,
+             "v0.4 ibuf: saw updated SUB (-10) instead of stale IBUF ADD (catches IBUF_STALE_COH)");
+
+  // Also check fence_i and !exec_perm_ok invalidate IBUF (I10_IBUF)
+  dut->fence_i_i = 1;
+  Step(dut, clk);
+  dut->fence_i_i = 0;
+  rep->Check(dut->o_ibuf_bvalid_o == 0, "v0.4 ibuf: fence_i_i invalidated IBUF");
+
+  // Restore 0x10 at 0x1008, warm CBC, then run back-to-back zero-bubble stream!
+  const uint8_t ins_add[4] = {0x10, 0, 0, 0};
+  env.WriteImemBytes(0x1008ULL, ins_add, 4);
+  for (uint64_t a = 0x1000ULL; a < 0x1020ULL; a += 4) {
+    SetPc(dut, clk, a);
+    rep->Check(RunOneInstruction(dut, clk, &env, rep, 40, &cmt, &flt, &fcode) && cmt,
+               "v0.4 warm: warmup pass");
+  }
+  const uint64_t r1_before_stream = ReadGuestReg(dut, 1);
+  SetPc(dut, clk, 0x1000ULL);
+  dut->run_en_i = 1;
+  int stream_commits = 0;
+  int stream_cycles = 0;
+  for (int c = 0; c < 40; ++c) {
+    Step(dut, clk, &env, rep);
+    ++stream_cycles;
+    if (dut->commit_valid_o) {
+      ++stream_commits;
+      if (stream_commits == 8) break;
+    }
+  }
+  dut->run_en_i = 0;
+  for (int i = 0; i < 4 && dut->macro_inflight_o; ++i) Step(dut, clk, &env, rep);
+  rep->Check(stream_commits == 8 && stream_cycles <= 12 &&
+                 ReadGuestReg(dut, 1) == r1_before_stream + 8ULL,
+             "v0.4 stream: zero-bubble warm CBC + IBUF stream hit <= 12 cycles for 8 insns");
+
+  // -------------------------------------------------------------------------
+  // V04-2: Scalar IEEE-754 FP Battery
+  // -------------------------------------------------------------------------
+  WriteFpReg(dut, clk, 0, 0xFFFFFFFF3FC00000ULL);  // 1.5f
+  WriteFpReg(dut, clk, 1, 0xFFFFFFFF40100000ULL);  // 2.25f -> sum 3.75f = 0xFFFFFFFF40700000
+  WriteFpReg(dut, clk, 21, 0x000000003F800000ULL); // UNBOXED f32 -> qNaN 0xFFFFFFFF7FC00000
+  WriteFpReg(dut, clk, 4, 0x3FF0000000000000ULL);  // 1.0
+  WriteFpReg(dut, clk, 5, 0x0000000000000000ULL);  // +0.0
+  WriteFpReg(dut, clk, 7, 0x4000000000000000ULL);  // 2.0
+  WriteFpReg(dut, clk, 9, 0x3FF8000000000000ULL);  // 1.5
+  WriteFpReg(dut, clk, 10, 0x4000000000000000ULL); // 2.0
+  WriteFpReg(dut, clk, 11, 0x3FD0000000000000ULL); // 0.25 -> 1.5*2 + 0.25 = 3.25 = 0x400A000000000000
+  WriteFpReg(dut, clk, 13, 0x8000000000000000ULL); // -0.0
+  WriteFpReg(dut, clk, 14, 0x0000000000000000ULL); // +0.0 -> FMIN = -0.0
+  WriteFpReg(dut, clk, 15, 0xC006000000000000ULL); // -2.75 -> RTZ i64 = -2
+  WriteGuestReg(dut, clk, 7, 0x6000ULL);
+  env.WriteDmem64(0x6008ULL, 0x4045000000000000ULL); // 42.0
+
+  const uint8_t fp_opcs[7] = {0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26};
+  for (int i = 0; i < 7; ++i) {
+    const uint8_t ins[4] = {fp_opcs[i], 0, 0, 0};
+    env.WriteImemBytes(0x2000ULL + static_cast<uint64_t>(i * 4), ins, 4);
+  }
+  SetPc(dut, clk, 0x2000ULL);
+  for (int i = 0; i < 7; ++i) {
+    rep->Check(RunOneInstruction(dut, clk, &env, rep, 200, &cmt, &flt, &fcode) && cmt,
+               "v0.4 fp: scalar FP op committed");
+  }
+  const uint64_t fp2 = ReadFpReg(dut, 2);
+  const uint64_t fp20 = ReadFpReg(dut, 20);
+  const uint64_t fp3 = ReadFpReg(dut, 3);
+  const uint64_t fp6 = ReadFpReg(dut, 6);
+  const uint64_t fp8 = ReadFpReg(dut, 8);
+  const uint64_t fp12 = ReadFpReg(dut, 12);
+  const uint64_t gr2 = ReadGuestReg(dut, 2);
+  const int64_t gr3 = static_cast<int64_t>(ReadGuestReg(dut, 3));
+  const uint64_t gr5 = ReadGuestReg(dut, 5);
+  const uint64_t fp16 = ReadFpReg(dut, 16);
+  const uint64_t fp17 = ReadFpReg(dut, 17);
+  const uint64_t gr4 = ReadGuestReg(dut, 4);
+  const uint64_t gr6 = ReadGuestReg(dut, 6);
+  const uint64_t fp19 = ReadFpReg(dut, 19);
+  const uint64_t dm6010 = env.ReadDmem64(0x6010ULL);
+  const bool fp_ok =
+      fp2 == 0xFFFFFFFF40700000ULL && fp20 == 0xFFFFFFFF7FC00000ULL &&
+      fp3 == 0x7FF0000000000000ULL && fp6 == 0x3FF6A09E667F3BCDULL &&
+      fp8 == 0x400A000000000000ULL && fp12 == 0x8000000000000000ULL &&
+      gr2 == 1ULL && gr3 == -2 && gr5 == (1ULL << 3) &&
+      fp16 == 0xC000000000000000ULL && fp17 == 0xFFFFFFFF40000000ULL &&
+      gr4 == 0x0000000040000000ULL && gr6 == 0x09ULL &&
+      dut->fp_aux5_o == 0x09u && dut->fp_rm_o == 1u &&
+      fp19 == 0x4045000000000000ULL && dm6010 == 0x4045000000000000ULL &&
+      dut->o_fp_uop_ctr_o > 0;
+  if (!fp_ok) {
+    std::fprintf(stderr,
+        "DBG FP: fp2=0x%llx fp20=0x%llx fp3=0x%llx fp6=0x%llx fp8=0x%llx fp12=0x%llx "
+        "gr2=%llu gr3=%lld gr5=0x%llx fp16=0x%llx fp17=0x%llx gr4=0x%llx gr6=0x%llx "
+        "aux5=0x%x rm=%u fp19=0x%llx dm6010=0x%llx ctr=%u\n",
+        (unsigned long long)fp2, (unsigned long long)fp20, (unsigned long long)fp3,
+        (unsigned long long)fp6, (unsigned long long)fp8, (unsigned long long)fp12,
+        (unsigned long long)gr2, (long long)gr3, (unsigned long long)gr5,
+        (unsigned long long)fp16, (unsigned long long)fp17, (unsigned long long)gr4,
+        (unsigned long long)gr6, dut->fp_aux5_o, dut->fp_rm_o,
+        (unsigned long long)fp19, (unsigned long long)dm6010, dut->o_fp_uop_ctr_o);
+  }
+  rep->Check(fp_ok,
+             "v0.4 fp: IEEE-754 FADD.S/unbox/FDIV/FSQRT/FMADD/FMIN/FCMP/FCVT/FMV/FCLASS/AUX5/FLOAD/FSTORE exact");
+
+  // -------------------------------------------------------------------------
+  // V04-3: 128b Vector/SIMD Battery
+  // -------------------------------------------------------------------------
+  WriteVecReg(dut, clk, 0, 0xAAAA0000BBBB0000ULL, 0xCCCC0000DDDD0000ULL);
+  WriteVecReg(dut, clk, 1, (2ULL << 32) | 1ULL, (4ULL << 32) | 3ULL);
+  WriteVecReg(dut, clk, 2, (20ULL << 32) | 10ULL, (40ULL << 32) | 30ULL);
+  WriteVecReg(dut, clk, 3, 0x1111111122222222ULL, 0x3333333344444444ULL);
+  WriteVecReg(dut, clk, 6, (0x40000000ULL << 32) | 0x3F800000ULL,
+              (0x40800000ULL << 32) | 0x40400000ULL); // [1.0f, 2.0f, 3.0f, 4.0f]
+  WriteVecReg(dut, clk, 7, (0x41200000ULL << 32) | 0x41200000ULL,
+              (0x41200000ULL << 32) | 0x41200000ULL); // [10.0f x 4]
+  WriteGuestReg(dut, clk, 8, 0xDEADBEEFULL);
+  env.WriteDmem64(0x6020ULL, 0x0102030405060708ULL);
+  env.WriteDmem64(0x6028ULL, 0x1112131415161718ULL);
+
+  const uint8_t vec_opcs[4] = {0x30, 0x31, 0x32, 0x33};
+  for (int i = 0; i < 4; ++i) {
+    const uint8_t ins[4] = {vec_opcs[i], 0, 0, 0};
+    env.WriteImemBytes(0x3000ULL + static_cast<uint64_t>(i * 4), ins, 4);
+  }
+  SetPc(dut, clk, 0x3000ULL);
+  for (int i = 0; i < 4; ++i) {
+    rep->Check(RunOneInstruction(dut, clk, &env, rep, 100, &cmt, &flt, &fcode) && cmt,
+               "v0.4 vec: 128b vector op committed");
+  }
+  uint64_t vlo = 0, vhi = 0;
+  ReadVecReg(dut, 0, &vlo, &vhi);
+  // vl=3, mask=0x5 -> active lanes 0 and 2! Lane 1 and lane 3 keep pre-existing bits!
+  rep->Check(dut->vl_o == 3 && dut->vsew_o == 2 && dut->vmask_o == 5 &&
+                 vlo == 0xAAAA00000000000BULL && vhi == 0xCCCC000000000021ULL,
+             "v0.4 vec: VSET_CFG + masked VADD preserved inactive lanes");
+  ReadVecReg(dut, 3, &vlo, &vhi);
+  rep->Check(vlo == 0x11111111DEADBEEFULL && vhi == 0x33333333DEADBEEFULL,
+             "v0.4 vec: masked VSPLAT updated active lanes 0 & 2 only");
+  ReadVecReg(dut, 4, &vlo, &vhi);
+  rep->Check(vlo == ((40ULL << 32) | 10ULL) && vhi == ((160ULL << 32) | 90ULL),
+             "v0.4 vec: full-128b VMUL.32 exact");
+  ReadVecReg(dut, 5, &vlo, &vhi);
+  // [11.0f=0x41300000, 12.0f=0x41400000, 13.0f=0x41500000, 14.0f=0x41600000]
+  rep->Check(vlo == ((0x41400000ULL << 32) | 0x41300000ULL) &&
+                 vhi == ((0x41600000ULL << 32) | 0x41500000ULL),
+             "v0.4 vec: full-128b VFADD.S across 4xf32 reusing mosaic_fpu exact");
+  ReadVecReg(dut, 8, &vlo, &vhi);
+  // 10 + 40 + 90 + 160 = 300
+  rep->Check(vlo == 300ULL && vhi == 0ULL,
+             "v0.4 vec: VREDSUM_INT.32 exact (300)");
+  ReadVecReg(dut, 9, &vlo, &vhi);
+  // 1.0f + 2.0f + 3.0f + 4.0f = 10.0f = 0x41200000
+  rep->Check(vlo == 0x41200000ULL && vhi == 0ULL,
+             "v0.4 vec: VREDSUM_FP.f32 ordered reduction exact (10.0f)");
+  ReadVecReg(dut, 10, &vlo, &vhi);
+  rep->Check(vlo == 0x0102030405060708ULL && vhi == 0x1112131415161718ULL &&
+                 env.ReadDmem64(0x6030ULL) == 0x0102030405060708ULL &&
+                 env.ReadDmem64(0x6038ULL) == 0x1112131415161718ULL &&
+                 dut->o_vec_uop_ctr_o > 0,
+             "v0.4 vec: VLOAD + VSTORE 128b commit-atomic exact");
+
+  // -------------------------------------------------------------------------
+  // V04-4: Atomic FP & Vec Rollback Negative Controls (I06, catches mutants!)
+  // -------------------------------------------------------------------------
+  // Clear faulted dmem sentinel targets & test FP rollback first
+  env.WriteDmem64(0x6040ULL, 0xCAFE000000000001ULL);
+  env.WriteDmem64(0x6050ULL, 0xCAFE000000000002ULL);
+  env.WriteDmem64(0x6058ULL, 0xCAFE000000000003ULL);
+  env.WriteDmem64(0xBAD0ULL, 0x5555555555555555ULL);
+  env.dmem_fault_addr[0xBAD0ULL] = true;
+  WriteGuestReg(dut, clk, 9, 0xBAD0ULL);
+  WriteFpReg(dut, clk, 22, 0x123456789ABCDEF0ULL);
+  // Preload both fault test insns at 0x4000 and 0x4004 before running 0x4000 so
+  // 32B IBUF beat 0 already reflects both instructions cleanly.
+  const uint8_t fp_flt_ins[4] = {0x40, 0, 0, 0};
+  const uint8_t vec_flt_ins[4] = {0x41, 0, 0, 0};
+  env.WriteImemBytes(0x4000ULL, fp_flt_ins, 4);
+  env.WriteImemBytes(0x4004ULL, vec_flt_ins, 4);
+  SetPc(dut, clk, 0x4000ULL);
+  rep->Check(RunOneInstruction(dut, clk, &env, rep, 200, &cmt, &flt, &fcode) &&
+                 !cmt && flt && fcode == FAULT_MEM_LOAD,
+             "v0.4 fault: FP rollback macro raised FAULT_MEM_LOAD");
+  const bool fp_rb_ok = ReadFpReg(dut, 22) == 0x123456789ABCDEF0ULL &&
+                        dut->fp_rm_o == 1u && dut->fp_aux5_o == 0x09u &&
+                        env.ReadDmem64(0x6040ULL) == 0xCAFE000000000001ULL &&
+                        env.unauth_writes_observed == 0;
+  if (!fp_rb_ok) {
+    std::fprintf(stderr, "DBG FP_RB: fp22=0x%llx rm=%u aux5=0x%x dm6040=0x%llx unauth=%u\n",
+                 (unsigned long long)ReadFpReg(dut, 22), dut->fp_rm_o, dut->fp_aux5_o,
+                 (unsigned long long)env.ReadDmem64(0x6040ULL), env.unauth_writes_observed);
+  }
+  rep->Check(fp_rb_ok,
+             "v0.4 fault: I06 rolled back FP bank, fp_rm, fp_aux5, FSTORE (catches FP_PARTIAL_COMMIT)");
+
+  // Test Vec 2nd-beat VLOAD fault rollback (0xBAD0 ok, 0xBAD8 faults!)
+  env.dmem_fault_addr[0xBAD0ULL] = false;
+  env.dmem_fault_addr[0xBAD8ULL] = true;
+  WriteGuestReg(dut, clk, 9, 0xBAD0ULL);
+  WriteVecReg(dut, clk, 11, 0xAAAAAAAAAAAAAAAAULL, 0xBBBBBBBBBBBBBBBBULL);
+  WriteVecReg(dut, clk, 12, 0xCCCCCCCCCCCCCCCCULL, 0xDDDDDDDDDDDDDDDDULL);
+  SetPc(dut, clk, 0x4004ULL);
+  const bool vec_done = RunOneInstruction(dut, clk, &env, rep, 200, &cmt, &flt, &fcode);
+  if (!(vec_done && !cmt && flt && fcode == FAULT_MEM_LOAD)) {
+    std::fprintf(stderr, "DBG VEC_FLT: done=%d cmt=%d flt=%d fcode=%u\n",
+                 vec_done, cmt, flt, fcode);
+  }
+  rep->Check(vec_done && !cmt && flt && fcode == FAULT_MEM_LOAD,
+             "v0.4 fault: Vec 2-beat VLOAD beat-1 fault raised FAULT_MEM_LOAD");
+  ReadVecReg(dut, 11, &vlo, &vhi);
+  rep->Check(vlo == 0xAAAAAAAAAAAAAAAAULL && vhi == 0xBBBBBBBBBBBBBBBBULL,
+             "v0.4 fault: I06 rolled back VEC[11] delta (catches VEC_NO_ROLLBACK)");
+  ReadVecReg(dut, 12, &vlo, &vhi);
+  rep->Check(vlo == 0xCCCCCCCCCCCCCCCCULL && vhi == 0xDDDDDDDDDDDDDDDDULL &&
+                 dut->vl_o == 3 && dut->vsew_o == 2 && dut->vmask_o == 5 &&
+                 env.ReadDmem64(0x6050ULL) == 0xCAFE000000000002ULL &&
+                 env.ReadDmem64(0x6058ULL) == 0xCAFE000000000003ULL &&
+                 env.unauth_writes_observed == 0,
+             "v0.4 fault: I06 rolled back 2-beat VLOAD VEC[12], vcfg, and buffered 128b VSTORE");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1002,6 +1567,7 @@ int main(int argc, char** argv) {
   Vmosaic_chimera_top dut;
 
   RunChimeraSuite(&dut, &clk, &reporter);
+  RunChimeraV04Suite(&dut, &clk, &reporter);
 
   const int cycles = static_cast<int>(clk.cycle());
   if (reporter.failures() != 0) {
