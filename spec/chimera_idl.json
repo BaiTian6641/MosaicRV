@@ -1,11 +1,14 @@
 {
   "schema_version": 1,
   "spec_name": "mosaic-chimera-idl",
-  "spec_version": "0.3.0-l1-mvp",
+  "version": "0.4.0",
+  "spec_version": "0.4.0",
   "isa_hardcoding_policy": "R01_zero_hardcoded_external_isa",
   "constants": {
     "XLEN": 64,
     "MAX_INSN_BYTES": 16,
+    "IBUF_LINE_BYTES": 32,
+    "IBUF_BEATS": 4,
     "PARSEVM_MAX_STEPS": 128,
     "PARSEVM_CAM_ENTRIES": 32,
     "PARSEVM_PROG_ENTRIES": 64,
@@ -18,10 +21,17 @@
     "MICROVM_TEMPLATE_ENTRIES": 64,
     "MICROVM_MAX_STEPS": 128,
     "GUEST_SLOTS": 32,
+    "GUEST_FP_SLOTS": 32,
+    "GUEST_VEC_SLOTS": 32,
+    "VLEN": 128,
     "TEMP_SSA_REGS": 16,
     "DELTA_LOG_MAX_WRITES": 4,
+    "DELTA_LOG_MAX_FP_WRITES": 2,
+    "DELTA_LOG_MAX_VEC_WRITES": 2,
     "DELTA_LOG_MAX_STORES": 1,
+    "DELTA_LOG_MAX_VSTORES": 1,
     "AUX6_BITS": 6,
+    "FP_AUX5_BITS": 5,
     "MODE_KEY_BITS": 8,
     "DECODE_EPOCH_BITS": 8,
     "ASID_BITS": 16,
@@ -31,12 +41,16 @@
     "CODE_GEN_BITS": 16,
     "MANIFEST_MAGIC": "0x43484d33",
     "MANIFEST_MAGIC_U32": 1128811827,
-    "HW_CAPS_DEFAULT": "0x0000000f",
+    "HW_CAPS_DEFAULT": "0x000000ff",
     "HW_CAPS_BITS": {
       "0": "PARSEVM_HYBRID_CAM",
       "1": "MICROVM_ATOMIC_MACRO",
       "2": "AUX6_BIT_PERMUTE_PACK",
-      "3": "CBC_MPP_HINT"
+      "3": "CBC_MPP_HINT",
+      "4": "IBUF_PREFETCH",
+      "5": "FAST_DONE_FOLD",
+      "6": "FP_IEEE754_F32_F64",
+      "7": "VEC_SIMD_128B"
     }
   },
   "parsevm": {
@@ -149,9 +163,14 @@
     "TEMPLATE_ENTRIES": 64,
     "MAX_STEPS": 128,
     "GUEST_SLOTS": 32,
+    "GUEST_FP_SLOTS": 32,
+    "GUEST_VEC_SLOTS": 32,
     "TEMP_SSA_REGS": 16,
     "DELTA_LOG_MAX_WRITES": 4,
+    "DELTA_LOG_MAX_FP_WRITES": 2,
+    "DELTA_LOG_MAX_VEC_WRITES": 2,
     "DELTA_LOG_MAX_STORES": 1,
+    "DELTA_LOG_MAX_VSTORES": 1,
     "opcodes": {
       "UOP_NOP": 0,
       "UOP_ADD": 1,
@@ -173,7 +192,16 @@
       "UOP_BRANCH_COND": 17,
       "UOP_TRAP": 18,
       "UOP_ASSIST": 19,
-      "UOP_EXPANSION_DONE": 20
+      "UOP_EXPANSION_DONE": 20,
+      "UOP_FP_OP": 21,
+      "UOP_FLOAD": 22,
+      "UOP_FSTORE": 23,
+      "UOP_VSET_CFG": 24,
+      "UOP_VINT_OP": 25,
+      "UOP_VFP_OP": 26,
+      "UOP_VREDUCE": 27,
+      "UOP_VLOAD": 28,
+      "UOP_VSTORE": 29
     },
     "operand_mux": {
       "REG_GUEST_SLOT": 0,
@@ -181,8 +209,96 @@
       "REG_PARSED_FIELD": 2,
       "REG_IMM": 3,
       "REG_AUX6": 4,
-      "REG_NEXT_PC": 5
+      "REG_NEXT_PC": 5,
+      "REG_FP_SLOT": 6,
+      "REG_FP_AUX5": 7
     },
+    "fp_subops": {
+      "FADD": 0,
+      "FSUB": 1,
+      "FMUL": 2,
+      "FDIV": 3,
+      "FSQRT": 4,
+      "FMADD": 5,
+      "FMIN": 6,
+      "FMAX": 7,
+      "FCMP_EQ": 8,
+      "FCMP_LT": 9,
+      "FCMP_LE": 10,
+      "FCVT_I2F": 11,
+      "FCVT_F2I": 12,
+      "FCVT_F2F": 13,
+      "FMV_I2F": 14,
+      "FMV_F2I": 15,
+      "FMSUB": 16,
+      "FNMADD": 17,
+      "FNMSUB": 18,
+      "FCLASS": 19
+    },
+    "fp_imm32_layout": {
+      "subop": {"msb": 7, "lsb": 0, "width": 8},
+      "fmt": {"msb": 8, "lsb": 8, "width": 1, "note": "1=f32, 0=f64 (for FCVT_F2F, destination fmt)"},
+      "rm": {"msb": 11, "lsb": 9, "width": 3, "note": "0=RNE,1=RTZ,2=RDN,3=RUP,4=RMM,7=dynamic(fp_rm_q)"},
+      "s3_idx": {"msb": 19, "lsb": 12, "width": 8, "note": "5-bit FP slot or 4-bit temp idx for FMA s3"},
+      "is_unsigned": {"msb": 20, "lsb": 20, "width": 1, "note": "FCVT_I2F/FCVT_F2I: 0=signed, 1=unsigned"},
+      "s3_is_temp": {"msb": 21, "lsb": 21, "width": 1, "note": "1=read s3 from TEMP_SSA[s3_idx[3:0]], 0=REG_FP_SLOT"},
+      "suppress_aux5": {"msb": 22, "lsb": 22, "width": 1, "note": "1=do not update fp_aux5_q"},
+      "indirect_fp_fields": {"msb": 23, "lsb": 23, "width": 1, "note": "1=REG_FP_SLOT indices select parsed_fields_q[idx[1:0]][4:0]"}
+    },
+    "fp_aux5_layout": {
+      "order_msb_to_lsb": "{NV, DZ, OF, UF, NX}",
+      "bits": {
+        "0": "NX",
+        "1": "UF",
+        "2": "OF",
+        "3": "DZ",
+        "4": "NV"
+      },
+      "rm_read_write": "Reading REG_FP_AUX5 idx=0 yields {59'd0, fp_aux5_q}; idx=1 yields {61'd0, fp_rm_q}. Writing REG_FP_AUX5 idx=0 writes fp_rm_q[2:0]; idx=1 writes fp_aux5_q[4:0]."
+    },
+    "vint_subops": {
+      "VADD": 0,
+      "VSUB": 1,
+      "VAND": 2,
+      "VOR": 3,
+      "VXOR": 4,
+      "VMUL": 5,
+      "VMIN": 6,
+      "VMAX": 7,
+      "VSPLAT": 8
+    },
+    "vfp_subops": {
+      "VFADD": 0,
+      "VFSUB": 1,
+      "VFMUL": 2,
+      "VFMADD": 3,
+      "VFDIV": 4,
+      "VFSQRT": 5,
+      "VFMIN": 6,
+      "VFMAX": 7,
+      "VFMSUB": 8,
+      "VFNMADD": 9,
+      "VFNMSUB": 10
+    },
+    "vreduce_subops": {
+      "VREDSUM_INT": 0,
+      "VREDMAX_INT": 1,
+      "VREDMIN_INT": 2,
+      "VREDSUM_FP": 3,
+      "VREDMAX_FP": 4,
+      "VREDMIN_FP": 5
+    },
+    "vec_imm32_layout": {
+      "subop": {"msb": 7, "lsb": 0, "width": 8},
+      "is_unsigned": {"msb": 8, "lsb": 8, "width": 1, "note": "VMIN/VMAX/VREDMAX/VREDMIN int: 0=signed, 1=unsigned"},
+      "rm": {"msb": 11, "lsb": 9, "width": 3, "note": "UOP_VFP_OP/UOP_VREDUCE FP rounding mode (111=dynamic)"},
+      "s3_idx": {"msb": 16, "lsb": 12, "width": 5, "note": "UOP_VFP_OP VFMADD third Vec slot"},
+      "seed_first_active": {"msb": 17, "lsb": 17, "width": 1, "note": "UOP_VREDUCE: 1=seed from first active lane, 0=seed from s2"},
+      "dst_is_scalar_guest": {"msb": 18, "lsb": 18, "width": 1, "note": "UOP_VREDUCE with dst_type=0: 1=write GUEST_SLOT, 0=write VEC slot"},
+      "s3_is_field_idx": {"msb": 21, "lsb": 21, "width": 1, "note": "UOP_VFP_OP VFMADD: 1=s3 slot from parsed_fields_q[s3_idx[1:0]]"},
+      "full_128b": {"msb": 24, "lsb": 24, "width": 1, "note": "1=use op_size as SEW across all 128b lanes with unmasked vl=16>>sew"}
+    },
+    "vset_cfg_semantics": "If s1_type==REG_IMM: vl_q=imm32[4:0], vmask_q=(imm32[21] ? 16'hFFFF : imm32[20:5]), vsew_q=op_size; else vl_q=min(v1[4:0],16), vsew_q=op_size, vmask_q=(s2_type!=REG_IMM || s2_idx!=0) ? v2[15:0] : (imm32[21] ? 16'hFFFF : imm32[15:0]).",
     "imm_idx_mode": {
       "0": "zext32(imm32)",
       "1": "sext32(imm32)",
@@ -326,7 +442,10 @@
     "MOSAIC_CHIMERA_MUTANT_CBC_SKIP_PERM": "Allows CBC hit even when exec_perm_ok_i == 0 (breaks I10)",
     "MOSAIC_CHIMERA_MUTANT_CBC_STALE_PAGE": "Ignores inv_page_valid_i in CBC (breaks I13/I15)",
     "MOSAIC_CHIMERA_MUTANT_PARTIAL_COMMIT": "Commits delta slot 0 immediately to GuestStateBank before EXPANSION_DONE (breaks I06)",
-    "MOSAIC_CHIMERA_MUTANT_SPEC_MMIO": "Issues UOP_STORE onto dmem_req_valid_o before EXPANSION_DONE commit authorization (breaks I04/I05)",
-    "MOSAIC_CHIMERA_MUTANT_BAD_ACTIVATE": "Skips macro_inflight_i==0 and cbc_inv_ack_i wait during ACTIVATE (breaks I11)"
+    "MOSAIC_CHIMERA_MUTANT_SPEC_MMIO": "Issues UOP_STORE/UOP_FSTORE/UOP_VSTORE onto dmem_req_valid_o before EXPANSION_DONE commit authorization (breaks I04/I05)",
+    "MOSAIC_CHIMERA_MUTANT_BAD_ACTIVATE": "Skips macro_inflight_i==0 and cbc_inv_ack_i wait during ACTIVATE (breaks I11)",
+    "MOSAIC_CHIMERA_MUTANT_IBUF_STALE_COH": "Ignores coh_inv_valid_i invalidation in 32-byte IBUF (breaks I10_IBUF)",
+    "MOSAIC_CHIMERA_MUTANT_FP_PARTIAL_COMMIT": "Commits GuestFPBank / fp_aux5_q before EXPANSION_DONE without rollback (breaks I06_FP_VEC)",
+    "MOSAIC_CHIMERA_MUTANT_VEC_NO_ROLLBACK": "Commits GuestVecBank / vcfg before EXPANSION_DONE without rollback (breaks I06_FP_VEC)"
   }
 }

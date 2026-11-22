@@ -83,7 +83,7 @@ enum FaultCode : uint8_t {
   FAULT_CTRL_BAD_STATE = 16,
 };
 
-constexpr uint32_t kHwCapsDefault = 0x0000000Fu;
+constexpr uint32_t kHwCapsDefault = 0x000000FFu;
 constexpr uint64_t kMmioBase = 0xF0000000ULL;
 constexpr uint64_t kMmioLimit = 0xF0010000ULL;
 
@@ -276,6 +276,16 @@ void SetDefaults(Vmosaic_chimera_top* dut) {
   dut->dbg_guest_wr_en_i = 0;
   dut->dbg_guest_wr_idx_i = 0;
   dut->dbg_guest_wr_val_i = 0;
+  dut->dbg_fp_idx_i = 0;
+  dut->dbg_fp_wr_en_i = 0;
+  dut->dbg_fp_wr_idx_i = 0;
+  dut->dbg_fp_wr_val_i = 0;
+  dut->dbg_vec_idx_i = 0;
+  dut->dbg_vec_wr_en_i = 0;
+  dut->dbg_vec_wr_idx_i = 0;
+  for (int i = 0; i < 4; ++i) {
+    dut->dbg_vec_wr_val_i[i] = 0;
+  }
 }
 
 void Step(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
@@ -422,6 +432,44 @@ uint64_t ReadGuestReg(Vmosaic_chimera_top* dut, uint8_t idx) {
   return dut->dbg_guest_val_o;
 }
 
+void WriteFpReg(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
+                uint8_t idx, uint64_t val) {
+  dut->dbg_fp_wr_en_i = 1;
+  dut->dbg_fp_wr_idx_i = idx;
+  dut->dbg_fp_wr_val_i = val;
+  Step(dut, clk);
+  dut->dbg_fp_wr_en_i = 0;
+}
+
+uint64_t ReadFpReg(Vmosaic_chimera_top* dut, uint8_t idx) {
+  dut->dbg_fp_idx_i = idx;
+  dut->clk_i = 0;
+  dut->eval();
+  return dut->dbg_fp_val_o;
+}
+
+void WriteVecReg(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
+                 uint8_t idx, uint64_t lo, uint64_t hi) {
+  dut->dbg_vec_wr_en_i = 1;
+  dut->dbg_vec_wr_idx_i = idx;
+  dut->dbg_vec_wr_val_i[0] = static_cast<uint32_t>(lo & 0xFFFFFFFFULL);
+  dut->dbg_vec_wr_val_i[1] = static_cast<uint32_t>((lo >> 32) & 0xFFFFFFFFULL);
+  dut->dbg_vec_wr_val_i[2] = static_cast<uint32_t>(hi & 0xFFFFFFFFULL);
+  dut->dbg_vec_wr_val_i[3] = static_cast<uint32_t>((hi >> 32) & 0xFFFFFFFFULL);
+  Step(dut, clk);
+  dut->dbg_vec_wr_en_i = 0;
+}
+
+void ReadVecReg(Vmosaic_chimera_top* dut, uint8_t idx, uint64_t* lo, uint64_t* hi) {
+  dut->dbg_vec_idx_i = idx;
+  dut->clk_i = 0;
+  dut->eval();
+  *lo = static_cast<uint64_t>(dut->dbg_vec_val_o[0]) |
+        (static_cast<uint64_t>(dut->dbg_vec_val_o[1]) << 32);
+  *hi = static_cast<uint64_t>(dut->dbg_vec_val_o[2]) |
+        (static_cast<uint64_t>(dut->dbg_vec_val_o[3]) << 32);
+}
+
 void SetPc(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk, uint64_t pc) {
   dut->pc_set_valid_i = 1;
   dut->pc_set_val_i = pc;
@@ -448,10 +496,11 @@ InsnRunInfo RunOneInstruction(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk
                               MemoryEnv* env, mosaic::Reporter* rep,
                               int max_cycles = 220) {
   InsnRunInfo info;
-  dut->run_en_i = 1;
   for (int c = 1; c <= max_cycles; ++c) {
-    // Observe combinational CBC hit / MPP on the first cycle from TOP_IDLE
-    if (c == 1) {
+    dut->run_en_i =
+        (dut->macro_inflight_o || dut->commit_valid_o || dut->fault_valid_o) ? 0 : 1;
+    // Observe combinational CBC hit / MPP whenever TOP_IDLE issues with run_en_i=1
+    if (dut->run_en_i && !dut->macro_inflight_o) {
       dut->clk_i = 0;
       dut->eval();
       if (dut->cbc_hit_o) {
@@ -544,16 +593,26 @@ void ClearAux6(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
 struct StreamSnapshot {
   uint64_t final_pc = 0;
   uint8_t final_aux6 = 0;
+  uint8_t final_fp_aux5 = 0;
+  uint8_t final_fp_rm = 0;
+  uint8_t final_vl = 0;
+  uint8_t final_vsew = 0;
+  uint16_t final_vmask = 0;
   uint64_t slots[32] = {};
+  uint64_t fp_slots[32] = {};
+  uint64_t vec_lo[32] = {};
+  uint64_t vec_hi[32] = {};
   std::map<uint64_t, uint8_t> dmem;
 };
 
 StreamSnapshot ExecuteAndVerifyGoldenStream(
     Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk, mosaic::Reporter* rep,
     const uint8_t* imem_bytes, size_t imem_len, uint64_t init_pc, uint64_t end_pc,
-    const uint64_t init_slots[32], const chimera_packs::MemInit* dmem_init,
-    size_t dmem_init_len, const chimera_packs::GoldenCommit* commits,
-    size_t commit_count, uint8_t mode_key, bool force_cbc_off, bool is_pack_b,
+    const uint64_t init_slots[32], const uint64_t init_fp_slots[32],
+    const uint64_t init_vec_lo[32], const uint64_t init_vec_hi[32],
+    const chimera_packs::MemInit* dmem_init, size_t dmem_init_len,
+    const chimera_packs::GoldenCommit* commits, size_t commit_count,
+    uint8_t mode_key, bool force_cbc_off, bool is_pack_b,
     CycleStats* stats, const char* tag) {
   ClearAux6(dut, clk, rep, is_pack_b);
   MemoryEnv env;
@@ -564,14 +623,25 @@ StreamSnapshot ExecuteAndVerifyGoldenStream(
 
   for (uint8_t r = 0; r < 32; ++r) {
     WriteGuestReg(dut, clk, r, init_slots[r]);
+    WriteFpReg(dut, clk, r, init_fp_slots[r]);
+    WriteVecReg(dut, clk, r, init_vec_lo[r], init_vec_hi[r]);
   }
+  const uint8_t base_fp_aux5 = dut->fp_aux5_o;
   dut->mode_key_i = mode_key;
   dut->exec_perm_ok_i = 1;
   dut->fence_i_i = force_cbc_off ? 1 : 0;
   SetPc(dut, clk, init_pc);
 
   uint64_t model_slots[32];
-  for (int r = 0; r < 32; ++r) model_slots[r] = init_slots[r];
+  uint64_t model_fp_slots[32];
+  uint64_t model_vec_lo[32];
+  uint64_t model_vec_hi[32];
+  for (int r = 0; r < 32; ++r) {
+    model_slots[r] = init_slots[r];
+    model_fp_slots[r] = init_fp_slots[r];
+    model_vec_lo[r] = init_vec_lo[r];
+    model_vec_hi[r] = init_vec_hi[r];
+  }
 
   for (size_t idx = 0; idx < commit_count; ++idx) {
     const chimera_packs::GoldenCommit& exp = commits[idx];
@@ -602,20 +672,28 @@ StreamSnapshot ExecuteAndVerifyGoldenStream(
       }
     }
 
+    const uint8_t exp_fp_aux5 = static_cast<uint8_t>(base_fp_aux5 | exp.fp_aux5);
     if (dut->commit_pc_o != exp.commit_pc ||
         dut->commit_next_pc_o != exp.next_pc ||
         dut->commit_len_o != exp.insn_len ||
         dut->commit_slots_mask_o != exp.slots_mask ||
-        dut->aux6_o != exp.aux6) {
+        dut->aux6_o != exp.aux6 ||
+        dut->fp_aux5_o != exp_fp_aux5 ||
+        dut->fp_rm_o != exp.fp_rm ||
+        dut->vl_o != exp.vl ||
+        dut->vsew_o != exp.vsew ||
+        dut->vmask_o != exp.vmask) {
       rep->Mismatch(
           std::string(tag) + " commit[" + std::to_string(idx) + "] at " +
               mosaic::Hex(exp.commit_pc, 8),
           "next=" + mosaic::Hex(exp.next_pc, 8) + " len=" + std::to_string(exp.insn_len) +
-              " mask=" + mosaic::Hex(exp.slots_mask, 8) + " aux6=" + mosaic::Hex(exp.aux6, 2),
+              " mask=" + mosaic::Hex(exp.slots_mask, 8) + " aux6=" + mosaic::Hex(exp.aux6, 2) +
+              " fp5=" + mosaic::Hex(exp_fp_aux5, 2),
           "next=" + mosaic::Hex(dut->commit_next_pc_o, 8) +
               " len=" + std::to_string(dut->commit_len_o) +
               " mask=" + mosaic::Hex(dut->commit_slots_mask_o, 8) +
-              " aux6=" + mosaic::Hex(dut->aux6_o, 2));
+              " aux6=" + mosaic::Hex(dut->aux6_o, 2) +
+              " fp5=" + mosaic::Hex(dut->fp_aux5_o, 2));
       rep->Check(false, std::string(tag) + ": commit metadata mismatch vs oracle");
       break;
     }
@@ -626,29 +704,74 @@ StreamSnapshot ExecuteAndVerifyGoldenStream(
         model_slots[s] = exp.deltas[d].val;
       }
     }
-    for (uint8_t r = 0; r < 32; ++r) {
+    for (int d = 0; d < 2; ++d) {
+      const uint8_t fs = exp.fp_deltas[d].slot;
+      if (fs < 32u) {
+        model_fp_slots[fs] = exp.fp_deltas[d].val;
+      }
+      const uint8_t vs = exp.vec_deltas[d].slot;
+      if (vs < 32u) {
+        model_vec_lo[vs] = exp.vec_deltas[d].lo;
+        model_vec_hi[vs] = exp.vec_deltas[d].hi;
+      }
+    }
+    bool bank_err = false;
+    for (uint8_t r = 0; r < 32 && !bank_err; ++r) {
       const uint64_t actual = ReadGuestReg(dut, r);
       if (actual != model_slots[r]) {
         rep->Mismatch(
             std::string(tag) + " commit[" + std::to_string(idx) + "] slot " + std::to_string(r),
             mosaic::Hex(model_slots[r]), mosaic::Hex(actual));
         rep->Check(false, std::string(tag) + ": GuestStateBank mismatch vs oracle");
-        idx = commit_count;
-        break;
+        bank_err = true;
       }
+      const uint64_t fp_act = ReadFpReg(dut, r);
+      if (!bank_err && fp_act != model_fp_slots[r]) {
+        rep->Mismatch(
+            std::string(tag) + " commit[" + std::to_string(idx) + "] fp_slot " + std::to_string(r),
+            mosaic::Hex(model_fp_slots[r]), mosaic::Hex(fp_act));
+        rep->Check(false, std::string(tag) + ": GuestFPBank mismatch vs oracle");
+        bank_err = true;
+      }
+      uint64_t vlo_act = 0, vhi_act = 0;
+      ReadVecReg(dut, r, &vlo_act, &vhi_act);
+      if (!bank_err && (vlo_act != model_vec_lo[r] || vhi_act != model_vec_hi[r])) {
+        rep->Mismatch(
+            std::string(tag) + " commit[" + std::to_string(idx) + "] vec_slot " + std::to_string(r),
+            mosaic::Hex(model_vec_hi[r]) + "_" + mosaic::Hex(model_vec_lo[r]),
+            mosaic::Hex(vhi_act) + "_" + mosaic::Hex(vlo_act));
+        rep->Check(false, std::string(tag) + ": GuestVecBank mismatch vs oracle");
+        bank_err = true;
+      }
+    }
+    if (bank_err) {
+      break;
     }
 
     if (exp.mem_write_valid) {
-      const uint64_t actual_mem = env.ReadDmemN(exp.mem_write_addr, exp.mem_write_size);
-      const uint64_t mask = (exp.mem_write_size >= 8)
-                                ? UINT64_MAX
-                                : ((1ULL << (8 * exp.mem_write_size)) - 1ULL);
-      if ((actual_mem & mask) != (exp.mem_write_data & mask)) {
-        rep->Mismatch(
-            std::string(tag) + " mem[" + mosaic::Hex(exp.mem_write_addr, 8) + "]",
-            mosaic::Hex(exp.mem_write_data & mask), mosaic::Hex(actual_mem & mask));
-        rep->Check(false, std::string(tag) + ": memory store mismatch vs oracle");
-        break;
+      if (exp.mem_write_size == 16u) {
+        const uint64_t actual_lo = env.ReadDmemN(exp.mem_write_addr, 8);
+        const uint64_t actual_hi = env.ReadDmemN(exp.mem_write_addr + 8ULL, 8);
+        if (actual_lo != exp.mem_write_data || actual_hi != exp.mem_write_data_hi) {
+          rep->Mismatch(
+              std::string(tag) + " vec128_mem[" + mosaic::Hex(exp.mem_write_addr, 8) + "]",
+              mosaic::Hex(exp.mem_write_data_hi) + "_" + mosaic::Hex(exp.mem_write_data),
+              mosaic::Hex(actual_hi) + "_" + mosaic::Hex(actual_lo));
+          rep->Check(false, std::string(tag) + ": 128b VSTORE memory mismatch vs oracle");
+          break;
+        }
+      } else {
+        const uint64_t actual_mem = env.ReadDmemN(exp.mem_write_addr, exp.mem_write_size);
+        const uint64_t mask = (exp.mem_write_size >= 8)
+                                  ? UINT64_MAX
+                                  : ((1ULL << (8 * exp.mem_write_size)) - 1ULL);
+        if ((actual_mem & mask) != (exp.mem_write_data & mask)) {
+          rep->Mismatch(
+              std::string(tag) + " mem[" + mosaic::Hex(exp.mem_write_addr, 8) + "]",
+              mosaic::Hex(exp.mem_write_data & mask), mosaic::Hex(actual_mem & mask));
+          rep->Check(false, std::string(tag) + ": memory store mismatch vs oracle");
+          break;
+        }
       }
     }
   }
@@ -661,8 +784,15 @@ StreamSnapshot ExecuteAndVerifyGoldenStream(
   StreamSnapshot snap;
   snap.final_pc = dut->pc_o;
   snap.final_aux6 = dut->aux6_o;
+  snap.final_fp_aux5 = dut->fp_aux5_o;
+  snap.final_fp_rm = dut->fp_rm_o;
+  snap.final_vl = dut->vl_o;
+  snap.final_vsew = dut->vsew_o;
+  snap.final_vmask = dut->vmask_o;
   for (uint8_t r = 0; r < 32; ++r) {
     snap.slots[r] = ReadGuestReg(dut, r);
+    snap.fp_slots[r] = ReadFpReg(dut, r);
+    ReadVecReg(dut, r, &snap.vec_lo[r], &snap.vec_hi[r]);
   }
   snap.dmem = env.dmem;
   return snap;
@@ -671,11 +801,75 @@ StreamSnapshot ExecuteAndVerifyGoldenStream(
 void CheckSnapshotEqual(mosaic::Reporter* rep, const StreamSnapshot& a,
                         const StreamSnapshot& b, const char* what) {
   bool eq = (a.final_pc == b.final_pc) && (a.final_aux6 == b.final_aux6) &&
-            (a.dmem == b.dmem);
+            (a.final_fp_aux5 == b.final_fp_aux5) && (a.final_fp_rm == b.final_fp_rm) &&
+            (a.final_vl == b.final_vl) && (a.final_vsew == b.final_vsew) &&
+            (a.final_vmask == b.final_vmask) && (a.dmem == b.dmem);
   for (int r = 0; r < 32 && eq; ++r) {
-    if (a.slots[r] != b.slots[r]) eq = false;
+    if (a.slots[r] != b.slots[r] || a.fp_slots[r] != b.fp_slots[r] ||
+        a.vec_lo[r] != b.vec_lo[r] || a.vec_hi[r] != b.vec_hi[r]) {
+      eq = false;
+    }
   }
   rep->Check(eq, what);
+}
+
+struct StreamRate {
+  double cpi = 0.0;
+  uint64_t cycles = 0;
+  uint32_t imem_reqs = 0;
+  uint32_t ibuf_hits = 0;
+  uint32_t fast_folds = 0;
+  uint32_t cbc_hits = 0;
+};
+
+StreamRate MeasureContinuousStream(
+    Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk, mosaic::Reporter* rep,
+    uint64_t init_pc, const uint8_t* bytes, size_t len, size_t n_insns,
+    uint8_t mode_key, bool flush_before) {
+  MemoryEnv env;
+  env.WriteImemBytes(init_pc, bytes, len);
+  for (uint8_t r = 0; r < 8; ++r) {
+    WriteGuestReg(dut, clk, r, 0x100ULL + r);
+    WriteFpReg(dut, clk, r, 0x3FF0000000000000ULL);
+    WriteVecReg(dut, clk, r, 0x0000000200000001ULL, 0x0000000400000003ULL);
+  }
+  dut->mode_key_i = mode_key;
+  dut->exec_perm_ok_i = 1;
+  dut->phys_page_i = (init_pc >> 12) & ((1ULL << 44) - 1);
+  if (flush_before) {
+    dut->fence_i_i = 1;
+    Step(dut, clk);
+    dut->fence_i_i = 0;
+  }
+  SetPc(dut, clk, init_pc);
+  const uint32_t ibuf0 = dut->o_ibuf_hit_ctr_o;
+  const uint32_t fold0 = dut->o_fast_fold_ctr_o;
+  const uint32_t cbc0 = dut->o_cbc_hit_ctr_o;
+  dut->run_en_i = 1;
+  size_t commits = 0;
+  uint64_t cycles = 0;
+  for (int c = 0; c < 4000; ++c) {
+    Step(dut, clk, &env, rep);
+    ++cycles;
+    if (dut->fault_valid_o) {
+      rep->Check(false, "MeasureContinuousStream: unexpected fault");
+      break;
+    }
+    if (dut->commit_valid_o) {
+      ++commits;
+      if (commits == n_insns) break;
+    }
+  }
+  dut->run_en_i = 0;
+  for (int c = 0; c < 10 && dut->macro_inflight_o; ++c) Step(dut, clk, &env, rep);
+  StreamRate out;
+  out.cycles = cycles;
+  out.cpi = n_insns ? static_cast<double>(cycles) / static_cast<double>(n_insns) : 0.0;
+  out.imem_reqs = env.imem_reqs;
+  out.ibuf_hits = dut->o_ibuf_hit_ctr_o - ibuf0;
+  out.fast_folds = dut->o_fast_fold_ctr_o - fold0;
+  out.cbc_hits = dut->o_cbc_hit_ctr_o - cbc0;
+  return out;
 }
 
 void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
@@ -697,13 +891,16 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
       sizeof(chimera_packs::kPackAMicroProg) / sizeof(uint64_t),
       1, "PackA");
 
-  // 1a. Directed Pack A corpus (writable R0, W vs X views, NZCV, LDR_POST, B.cond)
+  // 1a. Directed Pack A corpus (writable R0, W vs X views, NZCV, LDR_POST, B.cond, FP/Vec)
   CycleStats stats_a;
   const StreamSnapshot snap_a_dir_on = ExecuteAndVerifyGoldenStream(
       dut, clk, rep,
       chimera_packs::kPackADirImem, sizeof(chimera_packs::kPackADirImem),
       chimera_packs::kPackADirInitPc, chimera_packs::kPackADirEndPc,
       chimera_packs::kPackADirInitSlots,
+      chimera_packs::kPackADirInitFpSlots,
+      chimera_packs::kPackADirInitVecSlotsLo,
+      chimera_packs::kPackADirInitVecSlotsHi,
       chimera_packs::kPackADirDmem,
       sizeof(chimera_packs::kPackADirDmem) / sizeof(chimera_packs::MemInit),
       chimera_packs::kPackADirCommits,
@@ -716,6 +913,9 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
       chimera_packs::kPackADirImem, sizeof(chimera_packs::kPackADirImem),
       chimera_packs::kPackADirInitPc, chimera_packs::kPackADirEndPc,
       chimera_packs::kPackADirInitSlots,
+      chimera_packs::kPackADirInitFpSlots,
+      chimera_packs::kPackADirInitVecSlotsLo,
+      chimera_packs::kPackADirInitVecSlotsHi,
       chimera_packs::kPackADirDmem,
       sizeof(chimera_packs::kPackADirDmem) / sizeof(chimera_packs::MemInit),
       chimera_packs::kPackADirCommits,
@@ -724,30 +924,36 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
   CheckSnapshotEqual(rep, snap_a_dir_on, snap_a_dir_off,
                      "PackA I14: CBC OFF vs ON bit-identical directed architectural state");
 
-  // 1b. Randomized >=240-instruction Pack A corpus (with CBC ON and OFF equivalence)
+  // 1b. Randomized >=260-instruction Pack A corpus (with CBC ON and OFF equivalence)
   const StreamSnapshot snap_a_rand_on = ExecuteAndVerifyGoldenStream(
       dut, clk, rep,
       chimera_packs::kPackARandImem, sizeof(chimera_packs::kPackARandImem),
       chimera_packs::kPackARandInitPc, chimera_packs::kPackARandEndPc,
       chimera_packs::kPackARandInitSlots,
+      chimera_packs::kPackARandInitFpSlots,
+      chimera_packs::kPackARandInitVecSlotsLo,
+      chimera_packs::kPackARandInitVecSlotsHi,
       chimera_packs::kPackARandDmem,
       sizeof(chimera_packs::kPackARandDmem) / sizeof(chimera_packs::MemInit),
       chimera_packs::kPackARandCommits,
       sizeof(chimera_packs::kPackARandCommits) / sizeof(chimera_packs::GoldenCommit),
-      0x01, false, false, &stats_a, "PackA_Random249_CBC_ON");
+      0x01, false, false, &stats_a, "PackA_Random266_CBC_ON");
 
   const StreamSnapshot snap_a_rand_off = ExecuteAndVerifyGoldenStream(
       dut, clk, rep,
       chimera_packs::kPackARandImem, sizeof(chimera_packs::kPackARandImem),
       chimera_packs::kPackARandInitPc, chimera_packs::kPackARandEndPc,
       chimera_packs::kPackARandInitSlots,
+      chimera_packs::kPackARandInitFpSlots,
+      chimera_packs::kPackARandInitVecSlotsLo,
+      chimera_packs::kPackARandInitVecSlotsHi,
       chimera_packs::kPackARandDmem,
       sizeof(chimera_packs::kPackARandDmem) / sizeof(chimera_packs::MemInit),
       chimera_packs::kPackARandCommits,
       sizeof(chimera_packs::kPackARandCommits) / sizeof(chimera_packs::GoldenCommit),
-      0x01, true, false, nullptr, "PackA_Random249_CBC_OFF");
+      0x01, true, false, nullptr, "PackA_Random266_CBC_OFF");
   CheckSnapshotEqual(rep, snap_a_rand_on, snap_a_rand_off,
-                     "PackA I14: CBC OFF vs ON bit-identical >=240-insn random corpus");
+                     "PackA I14: CBC OFF vs ON bit-identical >=260-insn random corpus");
 
   // 1c. Apples-to-apples Cold ParseVM vs Warm CBC and Cold CAM vs Warm CBC on Pack A
   MemoryEnv env_a;
@@ -847,6 +1053,43 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
                  ReadGuestReg(dut, 2) == (0xAAAA000011112222ULL - 0x5555000011112222ULL),
              "PackA I13/I15: SMC coherence page invalidation forced re-decode of patched insn");
 
+  // 1h. Pack A v0.4 VLD.128 2-beat fault rollback check (I06_FP_VEC)
+  env_a.WriteDmem64(0xBAD0ULL, 0x1122334455667788ULL);
+  env_a.dmem_fault_addr[0xBAD8ULL] = true;
+  WriteGuestReg(dut, clk, 4, 0xBAD0ULL);
+  WriteVecReg(dut, clk, 2, 0xCAFEBABECAFED00DULL, 0xDEAD1234DEAD5678ULL);
+  const uint32_t insn_vld_a_flt = EncF32Im(0x31, 0, 2, 4, 0);
+  env_a.WriteImemBytes(0xA140ULL, reinterpret_cast<const uint8_t*>(&insn_vld_a_flt), 4);
+  SetPc(dut, clk, 0xA140ULL);
+  const InsnRunInfo vld_a_flt = RunOneInstruction(dut, clk, &env_a, rep);
+  uint64_t a_vlo = 0, a_vhi = 0;
+  ReadVecReg(dut, 2, &a_vlo, &a_vhi);
+  rep->Check(vld_a_flt.faulted && vld_a_flt.fault_code == FAULT_MEM_LOAD &&
+                 a_vlo == 0xCAFEBABECAFED00DULL && a_vhi == 0xDEAD1234DEAD5678ULL,
+             "PackA I06_FP_VEC: VLD.128 2nd-beat fault rolled back V2 cleanly");
+
+  // 1i. Pack A v0.4 Continuous Int+FP+Vec stream Cold vs Warm benchmark
+  uint8_t stream_a_bytes[20 * 4];
+  const uint32_t a_ops[4] = {
+      EncF32R(0x01, 1, 0, 0, 1),  // ADD_X  R0, R0, R1
+      EncF32R(0x26, 0, 0, 1, 2),  // FADD_S F0, F1, F2
+      EncF32R(0x2D, 0, 0, 1, 2),  // VADD_32 V0, V1, V2
+      EncF32R(0x2F, 0, 3, 4, 5),  // VFADD_S V3, V4, V5
+  };
+  for (int i = 0; i < 20; ++i) {
+    const uint32_t w = a_ops[i & 3];
+    for (int b = 0; b < 4; ++b) {
+      stream_a_bytes[i * 4 + b] = static_cast<uint8_t>((w >> (8 * b)) & 0xFFu);
+    }
+  }
+  const StreamRate a_stream_cold = MeasureContinuousStream(
+      dut, clk, rep, 0xD000ULL, stream_a_bytes, sizeof(stream_a_bytes), 16, 0x01, true);
+  const StreamRate a_stream_warm = MeasureContinuousStream(
+      dut, clk, rep, 0xD000ULL, stream_a_bytes, sizeof(stream_a_bytes), 16, 0x01, false);
+  rep->Check(a_stream_cold.ibuf_hits > 0 && a_stream_cold.fast_folds > 0 &&
+                 a_stream_warm.imem_reqs == 0 && a_stream_warm.cpi < a_stream_cold.cpi,
+             "PackA v0.4 continuous Int+FP+Vec stream: IBUF + FAST_DONE_FOLD + zero-bubble Warm CBC");
+
   // =========================================================================
   // PART 2: Transactional Pack Switch (Pack A -> Pack B on same silicon!)
   // =========================================================================
@@ -939,6 +1182,9 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
       chimera_packs::kPackBDirImem, sizeof(chimera_packs::kPackBDirImem),
       chimera_packs::kPackBDirInitPc, chimera_packs::kPackBDirEndPc,
       chimera_packs::kPackBDirInitSlots,
+      chimera_packs::kPackBDirInitFpSlots,
+      chimera_packs::kPackBDirInitVecSlotsLo,
+      chimera_packs::kPackBDirInitVecSlotsHi,
       chimera_packs::kPackBDirDmem,
       sizeof(chimera_packs::kPackBDirDmem) / sizeof(chimera_packs::MemInit),
       chimera_packs::kPackBDirCommits,
@@ -950,6 +1196,9 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
       chimera_packs::kPackBDirImem, sizeof(chimera_packs::kPackBDirImem),
       chimera_packs::kPackBDirInitPc, chimera_packs::kPackBDirEndPc,
       chimera_packs::kPackBDirInitSlots,
+      chimera_packs::kPackBDirInitFpSlots,
+      chimera_packs::kPackBDirInitVecSlotsLo,
+      chimera_packs::kPackBDirInitVecSlotsHi,
       chimera_packs::kPackBDirDmem,
       sizeof(chimera_packs::kPackBDirDmem) / sizeof(chimera_packs::MemInit),
       chimera_packs::kPackBDirCommits,
@@ -964,22 +1213,28 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
       chimera_packs::kPackBRandImem, sizeof(chimera_packs::kPackBRandImem),
       chimera_packs::kPackBRandInitPc, chimera_packs::kPackBRandEndPc,
       chimera_packs::kPackBRandInitSlots,
+      chimera_packs::kPackBRandInitFpSlots,
+      chimera_packs::kPackBRandInitVecSlotsLo,
+      chimera_packs::kPackBRandInitVecSlotsHi,
       chimera_packs::kPackBRandDmem,
       sizeof(chimera_packs::kPackBRandDmem) / sizeof(chimera_packs::MemInit),
       chimera_packs::kPackBRandCommits,
       sizeof(chimera_packs::kPackBRandCommits) / sizeof(chimera_packs::GoldenCommit),
-      0x10, false, true, &stats_b, "PackB_Random268_CBC_ON");
+      0x10, false, true, &stats_b, "PackB_Random260_CBC_ON");
 
   const StreamSnapshot snap_b_rand_off = ExecuteAndVerifyGoldenStream(
       dut, clk, rep,
       chimera_packs::kPackBRandImem, sizeof(chimera_packs::kPackBRandImem),
       chimera_packs::kPackBRandInitPc, chimera_packs::kPackBRandEndPc,
       chimera_packs::kPackBRandInitSlots,
+      chimera_packs::kPackBRandInitFpSlots,
+      chimera_packs::kPackBRandInitVecSlotsLo,
+      chimera_packs::kPackBRandInitVecSlotsHi,
       chimera_packs::kPackBRandDmem,
       sizeof(chimera_packs::kPackBRandDmem) / sizeof(chimera_packs::MemInit),
       chimera_packs::kPackBRandCommits,
       sizeof(chimera_packs::kPackBRandCommits) / sizeof(chimera_packs::GoldenCommit),
-      0x10, true, true, nullptr, "PackB_Random268_CBC_OFF");
+      0x10, true, true, nullptr, "PackB_Random260_CBC_OFF");
   CheckSnapshotEqual(rep, snap_b_rand_on, snap_b_rand_off,
                      "PackB I14: CBC OFF vs ON bit-identical >=260-insn random corpus");
 
@@ -1110,6 +1365,71 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
     rep->Check(r.committed && !r.faulted, "PackB seeded tail instruction committed");
   }
 
+  // 2j. Pack B v0.4 VLD.128 2-beat fault rollback check (I06_FP_VEC)
+  env_b.WriteDmem64(0xBAD0ULL, 0xAAAABBBBCCCCDDDDULL);
+  env_b.dmem_fault_addr[0xBAD8ULL] = true;
+  WriteGuestReg(dut, clk, 3, 0xBAD0ULL);
+  WriteVecReg(dut, clk, 2, 0x1357246813572468ULL, 0x9988776655443322ULL);
+  const uint8_t insn_vld_b_flt[3] = {0x0F, 0x16, 0x13};  // VLD.128 V2, [R3]
+  env_b.WriteImemBytes(0xB040ULL, insn_vld_b_flt, 3);
+  SetPc(dut, clk, 0xB040ULL);
+  const InsnRunInfo vld_b_flt = RunOneInstruction(dut, clk, &env_b, rep);
+  uint64_t b_vlo = 0, b_vhi = 0;
+  ReadVecReg(dut, 2, &b_vlo, &b_vhi);
+  rep->Check(vld_b_flt.faulted && vld_b_flt.fault_code == FAULT_MEM_LOAD &&
+                 b_vlo == 0x1357246813572468ULL && b_vhi == 0x9988776655443322ULL,
+             "PackB I06_FP_VEC: VLD.128 2nd-beat fault rolled back V2 cleanly");
+
+  // 2k. Pack B v0.4 Continuous Int+FP+Vec stream Cold vs Warm benchmark
+  uint8_t stream_b_bytes[4 * 11];
+  const uint8_t b_grp[11] = {
+      0x40,                    // INC EAX (1B CAM)
+      0x0F, 0x18, 0xC1,        // FADD.S F0, F1 (3B CAM)
+      0x0F, 0x1C, 0xD2,        // VADD.32 V2, V2 (3B CAM)
+      0x0F, 0x20, 0xC1, 0x23,  // FMADD.D F0, F1, F2, F3 (4B CAM)
+  };
+  for (int g = 0; g < 4; ++g) {
+    for (int k = 0; k < 11; ++k) stream_b_bytes[g * 11 + k] = b_grp[k];
+  }
+  const StreamRate b_stream_cold = MeasureContinuousStream(
+      dut, clk, rep, 0xD200ULL, stream_b_bytes, sizeof(stream_b_bytes), 12, 0x10, true);
+  const StreamRate b_stream_warm = MeasureContinuousStream(
+      dut, clk, rep, 0xD200ULL, stream_b_bytes, sizeof(stream_b_bytes), 12, 0x10, false);
+  rep->Check(b_stream_cold.ibuf_hits > 0 && b_stream_cold.fast_folds > 0 &&
+                 b_stream_warm.imem_reqs == 0 && b_stream_warm.cpi < b_stream_cold.cpi,
+             "PackB v0.4 continuous Int+FP+Vec stream: IBUF + FAST_DONE_FOLD + zero-bubble Warm CBC");
+
+  rep->Check(dut->o_ibuf_hit_ctr_o > 0 && dut->o_fast_fold_ctr_o > 0 &&
+                 dut->o_fp_uop_ctr_o > 0 && dut->o_vec_uop_ctr_o > 0,
+             "Chimera v0.4 counters non-zero across Dual-ISA run");
+
+  // 2l. Clean Reset + Pack B Directed verification starting from fp_aux5 == 0x00
+  Reset(dut, clk);
+  ProgramAndActivatePack(
+      dut, clk, rep, chimera_packs::kPackBManifest,
+      chimera_packs::kPackBCam, sizeof(chimera_packs::kPackBCam) / sizeof(chimera_packs::CamEntry),
+      chimera_packs::kPackBParseProg,
+      sizeof(chimera_packs::kPackBParseProg) / sizeof(uint64_t),
+      chimera_packs::kPackBTemplates,
+      sizeof(chimera_packs::kPackBTemplates) / sizeof(chimera_packs::TplEntry),
+      chimera_packs::kPackBMicroProg,
+      sizeof(chimera_packs::kPackBMicroProg) / sizeof(uint64_t),
+      1, "PackB_CleanReset");
+  rep->Check(dut->fp_aux5_o == 0, "CleanReset: fp_aux5_o starts at 0x00 before Pack B corpus");
+  (void)ExecuteAndVerifyGoldenStream(
+      dut, clk, rep,
+      chimera_packs::kPackBDirImem, sizeof(chimera_packs::kPackBDirImem),
+      chimera_packs::kPackBDirInitPc, chimera_packs::kPackBDirEndPc,
+      chimera_packs::kPackBDirInitSlots,
+      chimera_packs::kPackBDirInitFpSlots,
+      chimera_packs::kPackBDirInitVecSlotsLo,
+      chimera_packs::kPackBDirInitVecSlotsHi,
+      chimera_packs::kPackBDirDmem,
+      sizeof(chimera_packs::kPackBDirDmem) / sizeof(chimera_packs::MemInit),
+      chimera_packs::kPackBDirCommits,
+      sizeof(chimera_packs::kPackBDirCommits) / sizeof(chimera_packs::GoldenCommit),
+      0x10, false, true, nullptr, "PackB_CleanReset_Directed");
+
   // Print detailed Cold vs Warm CBC benchmark summary for observability
   std::printf(
       "CHIMERA_DUAL_ISA_METRICS "
@@ -1117,7 +1437,9 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
       "PackA_cold_pvm_1=%d PackA_warm_cbc_pvm_1=%d PackA_cold_cam_1=%d PackA_warm_cbc_cam_1=%d "
       "PackB_cold_pvm_1=%d PackB_warm_cbc_pvm_1=%d PackB_cold_cam_1=%d PackB_warm_cbc_cam_1=%d "
       "PackA_corpus(pvm=%llu@%.2f,cam=%llu@%.2f,cbc=%llu@%.2f) "
-      "PackB_corpus(pvm=%llu@%.2f,cam=%llu@%.2f,cbc=%llu@%.2f)\n",
+      "PackB_corpus(pvm=%llu@%.2f,cam=%llu@%.2f,cbc=%llu@%.2f) "
+      "PackA_stream(cold=%.2f,c_cbc=%u,c_imem=%u,warm=%.2f,ibuf=%u,fold=%u,w_cbc=%u,w_imem=%u) "
+      "PackB_stream(cold=%.2f,c_cbc=%u,c_imem=%u,warm=%.2f,ibuf=%u,fold=%u,w_cbc=%u,w_imem=%u)\n",
       chimera_packs::kPackAManifest.pack_hash, chimera_packs::kPackBManifest.pack_hash,
       a_cold_pvm.cycles, a_warm_pvm.cycles, a_cold_cam.cycles, a_warm_cam.cycles,
       b_cold_pvm1.cycles, b_warm_cbc1.cycles, b_cold_cam1.cycles, b_warm_cbc_cam.cycles,
@@ -1132,7 +1454,13 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
       static_cast<unsigned long long>(stats_b.cold_cam_cnt),
       stats_b.cold_cam_cnt ? static_cast<double>(stats_b.cold_cam_cycles) / stats_b.cold_cam_cnt : 0.0,
       static_cast<unsigned long long>(stats_b.warm_cbc_cnt),
-      stats_b.warm_cbc_cnt ? static_cast<double>(stats_b.warm_cbc_cycles) / stats_b.warm_cbc_cnt : 0.0);
+      stats_b.warm_cbc_cnt ? static_cast<double>(stats_b.warm_cbc_cycles) / stats_b.warm_cbc_cnt : 0.0,
+      a_stream_cold.cpi, a_stream_cold.cbc_hits, a_stream_cold.imem_reqs,
+      a_stream_warm.cpi, a_stream_cold.ibuf_hits, a_stream_cold.fast_folds,
+      a_stream_warm.cbc_hits, a_stream_warm.imem_reqs,
+      b_stream_cold.cpi, b_stream_cold.cbc_hits, b_stream_cold.imem_reqs,
+      b_stream_warm.cpi, b_stream_cold.ibuf_hits, b_stream_cold.fast_folds,
+      b_stream_warm.cbc_hits, b_stream_warm.imem_reqs);
 }
 
 }  // namespace

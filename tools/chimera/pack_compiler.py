@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Project Chimera v0.3 Pack Compiler, Static Verifier, Disassembler, and Header Generator.
+"""Project Chimera v0.4 Pack Compiler, Static Verifier, Disassembler, and Header Generator.
 
 Consumes spec/chimera_idl.json and pack JSON files (packs/chimera/*.json):
-  - Validates capabilities, opcodes, operands, fields, and hardware resource limits
+  - Validates capabilities, opcodes, operands, fields, FP/Vec subops, and hardware resource limits
   - Detects overlapping / equal-priority / shadowed CAM rules
   - Performs ParseVM CFG & ParseStepBudget static verification
-  - Performs MicroVM abstract-state CFG, ShortExpansionMax, & Delta Log verification
+  - Performs MicroVM abstract-state CFG, ShortExpansionMax, & Delta Log (int/FP/Vec) verification
   - Generates deterministic C++17 constexpr header sim/unit/chimera_compiled_packs.h
     (with compiled pack binaries, SHA-256 / 32-bit pack_hash, and oracle fixtures)
   - Supports --disasm, --self-test (negative conflict/budget tests), --emit-header, --verify
@@ -56,6 +56,7 @@ PVM_COND_MODE_NAME_TO_CODE = {
 
 MICRO_OPERAND_ALIASES = {
     "GUEST": "REG_GUEST_SLOT",
+    "VEC": "REG_GUEST_SLOT",
     "REG_GUEST_SLOT": "REG_GUEST_SLOT",
     "TEMP": "REG_TEMP_SSA",
     "REG_TEMP_SSA": "REG_TEMP_SSA",
@@ -67,6 +68,20 @@ MICRO_OPERAND_ALIASES = {
     "REG_AUX6": "REG_AUX6",
     "NEXT_PC": "REG_NEXT_PC",
     "REG_NEXT_PC": "REG_NEXT_PC",
+    "FP": "REG_FP_SLOT",
+    "REG_FP_SLOT": "REG_FP_SLOT",
+    "FP_AUX5": "REG_FP_AUX5",
+    "REG_FP_AUX5": "REG_FP_AUX5",
+}
+
+FP_RM_ALIASES = {
+    "RNE": 0,
+    "RTZ": 1,
+    "RDN": 2,
+    "RUP": 3,
+    "RMM": 4,
+    "DYN": 7,
+    "DYNAMIC": 7,
 }
 
 
@@ -245,7 +260,10 @@ class CompiledTemplate:
     desc_word: int
     max_steps: int
     max_guest_writes: int
+    max_fp_writes: int
+    max_vec_writes: int
     max_stores: int
+    max_vstores: int
 
 
 @dataclasses.dataclass
@@ -392,15 +410,18 @@ def _verify_microvm_template_cfg(
     short_exp_max: int,
     hw_max_steps: int,
     max_delta_writes: int,
+    max_delta_fp_writes: int,
+    max_delta_vec_writes: int,
     max_delta_stores: int,
+    max_delta_vstores: int,
     consts: dict,
-) -> Tuple[int, int, int]:
+) -> Tuple[int, int, int, int, int, int]:
     """Abstract-state CFG verification for one MicroVM template.
 
     Tracks known constant TEMP registers (e.g. return/op/mode tags) so shared
     subroutines (READ_REG / WRITE_REG) resolve without false cycles while real
-    cycles, step-budget violations, missing terminators, and Delta Log overflows
-    are strictly rejected.
+    cycles, step-budget violations, missing terminators, and int/FP/Vec/store
+    Delta Log overflows are strictly rejected.
     """
     n = len(uops_meta)
     op_exp_done = consts["UOP_EXPANSION_DONE"]
@@ -415,19 +436,26 @@ def _verify_microvm_template_cfg(
     op_xor = consts["UOP_XOR"]
     op_store = consts["UOP_STORE"]
     op_load = consts["UOP_LOAD"]
+    op_fp_op = consts["UOP_FP_OP"]
+    op_fload = consts["UOP_FLOAD"]
+    op_fstore = consts["UOP_FSTORE"]
+    op_vset_cfg = consts["UOP_VSET_CFG"]
+    op_vint_op = consts["UOP_VINT_OP"]
+    op_vfp_op = consts["UOP_VFP_OP"]
+    op_vreduce = consts["UOP_VREDUCE"]
+    op_vload = consts["UOP_VLOAD"]
+    op_vstore = consts["UOP_VSTORE"]
+    fp_int_dst_subops = consts["FP_INT_DST_SUBOPS"]
+    vred_max_int_subop = consts["VRED_MAX_INT_SUBOP"]
+    vred_max_fp_subop = consts["VRED_MAX_FP_SUBOP"]
     reg_guest = consts["REG_GUEST_SLOT"]
     reg_temp = consts["REG_TEMP_SSA"]
+    reg_field = consts["REG_PARSED_FIELD"]
     reg_imm = consts["REG_IMM"]
     reg_next_pc = consts["REG_NEXT_PC"]
+    reg_fp = consts["REG_FP_SLOT"]
 
-    # State: (upc, tuple of 16 optional ints for TEMP_SSA[0..15])
-    # Memoize (max_steps_rem, max_writes_rem, max_stores_rem) on (upc, temps_tuple)
-    # Wait: track concrete guest_writes set + store_cnt along paths too; memoize per (upc, temps_tuple)
-    # only if we pass guest_writes/stores or compute upper bounds cleanly.
-    # For small bounded macro trees, exploring with cycle detection on active stack + memoizing
-    # (upc, temps_tuple) -> (worst_steps, worst_guest_writes_set_upper, worst_stores) is exact & fast!
-
-    memo: Dict[Tuple[int, Tuple[Optional[int], ...]], Tuple[int, int, int]] = {}
+    memo: Dict[Tuple[int, Tuple[Optional[int], ...]], Tuple[int, int, int, int, int, int]] = {}
     visiting: Set[Tuple[int, Tuple[Optional[int], ...]]] = set()
 
     def eval_op_val(
@@ -453,7 +481,7 @@ def _verify_microvm_template_cfg(
         upc: int,
         temps: Tuple[Optional[int], ...],
         depth: int,
-    ) -> Tuple[int, int, int]:
+    ) -> Tuple[int, int, int, int, int, int]:
         if not (0 <= upc < n):
             raise PackCompileError(f"Template '{tpl_name}': microPC {upc} out of bounds 0..{n-1}")
         if depth > short_exp_max or depth > hw_max_steps:
@@ -481,25 +509,60 @@ def _verify_microvm_template_cfg(
 
         if op in (op_exp_done, op_trap, op_assist):
             visiting.remove(state)
-            res = (1, 0, 0)
+            res = (1, 0, 0, 0, 0, 0)
             memo[state] = res
             return res
 
-        # Update temp SSA state
         t_list = list(temps)
         v1 = eval_op_val(s1_t, s1_i, imm32, temps)
         v2 = eval_op_val(s2_t, s2_i, imm32, temps)
         sm = mask_for_sz(sz)
 
-        writes_here = 1 if (
-            (dst_t == reg_guest) and op not in (op_br, op_store, consts["UOP_CMP"], consts["UOP_NOP"])
-        ) else 0
-        # Wait: UOP_LOAD can also write GUEST_SLOT; UOP_BIT_PERMUTE_PACK writes GUEST_SLOT!
-        if op == op_load and dst_t == reg_guest:
-            writes_here = 1
-        stores_here = 1 if op == op_store else 0
+        writes_here = 0
+        fp_writes_here = 0
+        vec_writes_here = 0
+        stores_here = 0
+        vstores_here = 0
 
-        if dst_t == reg_temp and op not in (op_br, op_store, consts["UOP_CMP"], consts["UOP_NOP"]):
+        if op in (op_store, op_fstore):
+            stores_here = 1
+        elif op == op_vstore:
+            vstores_here = 1
+        elif op == op_fload:
+            if dst_t != reg_temp:
+                fp_writes_here = 1
+        elif op == op_vload:
+            vec_writes_here = 1
+        elif op == op_fp_op:
+            subop = imm32 & 0xFF
+            indirect_fields = bool((imm32 >> 23) & 1)
+            if subop in fp_int_dst_subops:
+                if (dst_t == reg_guest) or (indirect_fields and dst_t == reg_field):
+                    writes_here = 1
+            else:
+                if (dst_t == reg_fp) or (dst_t == reg_field):
+                    fp_writes_here = 1
+        elif op == op_vset_cfg:
+            if (dst_t == reg_guest) and ((imm32 >> 22) & 1):
+                writes_here = 1
+        elif op in (op_vint_op, op_vfp_op):
+            vec_writes_here = 1
+        elif op == op_vreduce:
+            subop = imm32 & 0xFF
+            if subop <= vred_max_fp_subop:
+                if dst_t == reg_temp:
+                    pass
+                elif (imm32 >> 18) & 1:
+                    writes_here = 1
+                else:
+                    vec_writes_here = 1
+        elif op not in (op_br, consts["UOP_CMP"], consts["UOP_NOP"]):
+            if dst_t == reg_guest:
+                writes_here = 1
+            elif dst_t == reg_fp:
+                fp_writes_here = 1
+
+        if dst_t == reg_temp and op not in (op_br, op_store, op_fstore, op_vstore, consts["UOP_CMP"], consts["UOP_NOP"]):
             ti = dst_i & 0xF
             if op == op_zext and v1 is not None:
                 t_list[ti] = v1 & sm
@@ -531,12 +594,18 @@ def _verify_microvm_template_cfg(
 
         best_steps = 0
         best_writes = 0
+        best_fp_writes = 0
+        best_vec_writes = 0
         best_stores = 0
+        best_vstores = 0
         for nxt in succs:
-            s_sub, w_sub, st_sub = dfs(nxt, next_temps, depth + 1)
+            s_sub, w_sub, fw_sub, vw_sub, st_sub, vst_sub = dfs(nxt, next_temps, depth + 1)
             best_steps = max(best_steps, 1 + s_sub)
             best_writes = max(best_writes, writes_here + w_sub)
+            best_fp_writes = max(best_fp_writes, fp_writes_here + fw_sub)
+            best_vec_writes = max(best_vec_writes, vec_writes_here + vw_sub)
             best_stores = max(best_stores, stores_here + st_sub)
+            best_vstores = max(best_vstores, vstores_here + vst_sub)
 
         visiting.remove(state)
         if best_steps > short_exp_max or best_steps > hw_max_steps:
@@ -549,12 +618,27 @@ def _verify_microvm_template_cfg(
                 f"Template '{tpl_name}' slot writes ({best_writes}) exceeds "
                 f"DELTA_LOG_MAX_WRITES ({max_delta_writes})"
             )
+        if best_fp_writes > max_delta_fp_writes:
+            raise PackCompileError(
+                f"Template '{tpl_name}' FP slot writes ({best_fp_writes}) exceeds "
+                f"DELTA_LOG_MAX_FP_WRITES ({max_delta_fp_writes})"
+            )
+        if best_vec_writes > max_delta_vec_writes:
+            raise PackCompileError(
+                f"Template '{tpl_name}' Vec slot writes ({best_vec_writes}) exceeds "
+                f"DELTA_LOG_MAX_VEC_WRITES ({max_delta_vec_writes})"
+            )
         if best_stores > max_delta_stores:
             raise PackCompileError(
                 f"Template '{tpl_name}' store ops ({best_stores}) exceeds "
                 f"DELTA_LOG_MAX_STORES ({max_delta_stores})"
             )
-        res = (best_steps, best_writes, best_stores)
+        if best_vstores > max_delta_vstores:
+            raise PackCompileError(
+                f"Template '{tpl_name}' vstore ops ({best_vstores}) exceeds "
+                f"DELTA_LOG_MAX_VSTORES ({max_delta_vstores})"
+            )
+        res = (best_steps, best_writes, best_fp_writes, best_vec_writes, best_stores, best_vstores)
         memo[state] = res
         return res
 
@@ -614,6 +698,22 @@ def compile_pack(pack_data: dict, spec: dict) -> CompiledPack:
                 raise PackCompileError(f"Pack '{pack_name}': duplicate microvm label '{lbl}'")
             micro_labels[lbl] = idx
 
+    fp_subops = mvm_spec.get("fp_subops", {})
+    vint_subops = mvm_spec.get("vint_subops", {})
+    vfp_subops = mvm_spec.get("vfp_subops", {})
+    vreduce_subops = mvm_spec.get("vreduce_subops", {})
+
+    def parse_fp_rm(raw_rm: Any) -> int:
+        if isinstance(raw_rm, str):
+            key = raw_rm.upper()
+            if key not in FP_RM_ALIASES:
+                raise PackCompileError(f"Pack '{pack_name}': invalid fp_rm '{raw_rm}'")
+            return FP_RM_ALIASES[key]
+        val = parse_int(raw_rm)
+        if val not in (0, 1, 2, 3, 4, 7):
+            raise PackCompileError(f"Pack '{pack_name}': fp_rm {val} not in {{0..4, 7}}")
+        return val
+
     def parse_operand(spec_val: Any, role: str) -> Tuple[int, int]:
         if spec_val is None:
             return 0, 0
@@ -624,8 +724,12 @@ def compile_pack(pack_data: dict, spec: dict) -> CompiledPack:
         if canon is None or canon not in op_mux:
             raise PackCompileError(f"Pack '{pack_name}': undefined operand mux '{tname}'")
         tcode = op_mux[canon]
-        if canon == "REG_GUEST_SLOT" and not (0 <= oidx < consts["GUEST_SLOTS"]):
-            raise PackCompileError(f"GUEST slot {oidx} out of range")
+        if canon == "REG_GUEST_SLOT" and not (0 <= oidx < max(consts["GUEST_SLOTS"], consts.get("GUEST_VEC_SLOTS", 32))):
+            raise PackCompileError(f"GUEST/VEC slot {oidx} out of range")
+        if canon == "REG_FP_SLOT" and not (0 <= oidx < consts.get("GUEST_FP_SLOTS", 32)):
+            raise PackCompileError(f"FP slot {oidx} out of range")
+        if canon == "REG_FP_AUX5" and not (0 <= oidx <= 1):
+            raise PackCompileError(f"FP_AUX5 idx {oidx} out of 0..1")
         if canon == "REG_TEMP_SSA" and not (0 <= oidx < consts["TEMP_SSA_REGS"]):
             raise PackCompileError(f"TEMP SSA reg {oidx} out of range")
         if canon == "REG_PARSED_FIELD" and not (0 <= oidx < consts["PARSEVM_NUM_FIELDS"]):
@@ -661,6 +765,66 @@ def compile_pack(pack_data: dict, spec: dict) -> CompiledPack:
             imm32 = pack_aux_permute_lut(insn["aux_permute_lut"])
         elif "imm32" in insn:
             imm32 = parse_int(insn["imm32"]) & MASK32
+        elif op_name == "UOP_FP_OP" and "fp_subop" in insn:
+            sub_raw = insn["fp_subop"]
+            sub_val = fp_subops[sub_raw] if isinstance(sub_raw, str) and sub_raw in fp_subops else parse_int(sub_raw)
+            if isinstance(sub_raw, str) and sub_raw not in fp_subops:
+                raise PackCompileError(f"Pack '{pack_name}' upc={idx}: unknown fp_subop '{sub_raw}'")
+            fmt_raw = insn.get("fp_fmt", "f64")
+            if isinstance(fmt_raw, str):
+                fmt_val = 1 if fmt_raw.lower() in ("f32", "s", "single") else 0
+            else:
+                fmt_val = parse_int(fmt_raw) & 1
+            rm_val = parse_fp_rm(insn.get("fp_rm", 7))
+            s3_val = parse_int(insn.get("fp_s3", insn.get("s3_idx", 0))) & 0xFF
+            is_u = 1 if insn.get("is_unsigned", False) else 0
+            s3_t = 1 if insn.get("s3_is_temp", False) else 0
+            sup_a5 = 1 if insn.get("suppress_aux5", False) else 0
+            ind_fp = 1 if insn.get("indirect_fp_fields", False) else 0
+            imm32 = (
+                (sub_val & 0xFF)
+                | (fmt_val << 8)
+                | ((rm_val & 0x7) << 9)
+                | (s3_val << 12)
+                | (is_u << 20)
+                | (s3_t << 21)
+                | (sup_a5 << 22)
+                | (ind_fp << 23)
+            ) & MASK32
+        elif op_name == "UOP_VSET_CFG" and "vl" in insn:
+            vl_val = parse_int(insn["vl"]) & 0x1F
+            mask_all = 1 if insn.get("mask_all", "vmask" not in insn) else 0
+            vmask_val = parse_int(insn.get("vmask", 0xFFFF)) & 0xFFFF
+            dst_wr_g = 1 if insn.get("dst_wr_guest", False) else 0
+            imm32 = (vl_val | (vmask_val << 5) | (mask_all << 21) | (dst_wr_g << 22)) & MASK32
+        elif op_name in ("UOP_VINT_OP", "UOP_VFP_OP", "UOP_VREDUCE") and ("vec_subop" in insn or "vsubop" in insn):
+            vsub_raw = insn.get("vec_subop", insn.get("vsubop"))
+            table = {"UOP_VINT_OP": vint_subops, "UOP_VFP_OP": vfp_subops, "UOP_VREDUCE": vreduce_subops}[op_name]
+            if isinstance(vsub_raw, str):
+                if vsub_raw not in table:
+                    raise PackCompileError(f"Pack '{pack_name}' upc={idx}: unknown vec_subop '{vsub_raw}'")
+                vsub_val = table[vsub_raw]
+            else:
+                vsub_val = parse_int(vsub_raw)
+            is_u = 1 if insn.get("is_unsigned", False) else 0
+            rm_val = parse_fp_rm(insn.get("fp_rm", 7))
+            s3_val = parse_int(insn.get("s3_idx", 0)) & 0x1F
+            seed_first = 1 if insn.get("seed_first_active", False) else 0
+            dst_sg = 1 if insn.get("dst_is_scalar_guest", False) else 0
+            splat_ind = 1 if insn.get("splat_scalar_indirect", False) else 0
+            s3_fld = 1 if insn.get("s3_is_field", False) else 0
+            full_128 = 1 if insn.get("full_128b", False) else 0
+            imm32 = (
+                (vsub_val & 0xFF)
+                | (is_u << 8)
+                | ((rm_val & 0x7) << 9)
+                | (s3_val << 12)
+                | (seed_first << 17)
+                | (dst_sg << 18)
+                | (splat_ind << 19)
+                | (s3_fld << 21)
+                | (full_128 << 24)
+            ) & MASK32
         else:
             imm32 = 0
 
@@ -699,6 +863,7 @@ def compile_pack(pack_data: dict, spec: dict) -> CompiledPack:
             f"Pack '{pack_name}': template count {len(raw_templates)} exceeds {consts['MICROVM_TEMPLATE_ENTRIES']}"
         )
 
+    fp_int_dst_names = ("FCMP_EQ", "FCMP_LT", "FCMP_LE", "FCVT_F2I", "FMV_F2I", "FCLASS")
     mvm_consts = {
         "UOP_NOP": mvm_opcodes["UOP_NOP"],
         "UOP_ADD": mvm_opcodes["UOP_ADD"],
@@ -714,10 +879,24 @@ def compile_pack(pack_data: dict, spec: dict) -> CompiledPack:
         "UOP_ASSIST": mvm_opcodes["UOP_ASSIST"],
         "UOP_EXPANSION_DONE": mvm_opcodes["UOP_EXPANSION_DONE"],
         "UOP_ZERO_EXT": mvm_opcodes["UOP_ZERO_EXT"],
+        "UOP_FP_OP": mvm_opcodes["UOP_FP_OP"],
+        "UOP_FLOAD": mvm_opcodes["UOP_FLOAD"],
+        "UOP_FSTORE": mvm_opcodes["UOP_FSTORE"],
+        "UOP_VSET_CFG": mvm_opcodes["UOP_VSET_CFG"],
+        "UOP_VINT_OP": mvm_opcodes["UOP_VINT_OP"],
+        "UOP_VFP_OP": mvm_opcodes["UOP_VFP_OP"],
+        "UOP_VREDUCE": mvm_opcodes["UOP_VREDUCE"],
+        "UOP_VLOAD": mvm_opcodes["UOP_VLOAD"],
+        "UOP_VSTORE": mvm_opcodes["UOP_VSTORE"],
+        "FP_INT_DST_SUBOPS": {fp_subops[n] for n in fp_int_dst_names if n in fp_subops},
+        "VRED_MAX_INT_SUBOP": vreduce_subops.get("VREDMIN_INT", 2),
+        "VRED_MAX_FP_SUBOP": vreduce_subops.get("VREDMIN_FP", 5),
         "REG_GUEST_SLOT": op_mux["REG_GUEST_SLOT"],
         "REG_TEMP_SSA": op_mux["REG_TEMP_SSA"],
+        "REG_PARSED_FIELD": op_mux["REG_PARSED_FIELD"],
         "REG_IMM": op_mux["REG_IMM"],
         "REG_NEXT_PC": op_mux["REG_NEXT_PC"],
+        "REG_FP_SLOT": op_mux["REG_FP_SLOT"],
     }
 
     tpl_by_name: Dict[str, CompiledTemplate] = {}
@@ -761,18 +940,21 @@ def compile_pack(pack_data: dict, spec: dict) -> CompiledPack:
             mpp_disp_fld_sel,
             mpp_disp_imm,
         )
-        max_steps, max_wr, max_st = _verify_microvm_template_cfg(
+        max_steps, max_wr, max_fp_wr, max_vec_wr, max_st, max_vst = _verify_microvm_template_cfg(
             tname,
             start_pc,
             uops_meta,
             short_exp_max,
             consts["MICROVM_MAX_STEPS"],
             consts["DELTA_LOG_MAX_WRITES"],
+            consts.get("DELTA_LOG_MAX_FP_WRITES", 2),
+            consts.get("DELTA_LOG_MAX_VEC_WRITES", 2),
             consts["DELTA_LOG_MAX_STORES"],
+            consts.get("DELTA_LOG_MAX_VSTORES", 1),
             mvm_consts,
         )
         micro_worst_steps = max(micro_worst_steps, max_steps)
-        ct = CompiledTemplate(tid, tname, start_pc, desc_word, max_steps, max_wr, max_st)
+        ct = CompiledTemplate(tid, tname, start_pc, desc_word, max_steps, max_wr, max_fp_wr, max_vec_wr, max_st, max_vst)
         tpl_by_name[tname] = ct
         compiled_templates.append(ct)
 
@@ -1018,8 +1200,9 @@ def format_disasm(cp: CompiledPack) -> str:
     lines.append("  [Template Descriptor Table]")
     for t in cp.templates:
         lines.append(
-            f"    TPL[{t.tpl_id:2d}] {t.name:<12} start_pc={t.start_pc:3d} desc=0x{t.desc_word:016x} "
-            f"worst_steps={t.max_steps:2d} wr_slots<={t.max_guest_writes} stores<={t.max_stores}"
+            f"    TPL[{t.tpl_id:2d}] {t.name:<16} start_pc={t.start_pc:3d} desc=0x{t.desc_word:016x} "
+            f"worst_steps={t.max_steps:2d} wr<={t.max_guest_writes} fp<={t.max_fp_writes} "
+            f"vec<={t.max_vec_writes} st<={t.max_stores} vst<={t.max_vstores}"
         )
     lines.append("  [MicroVM Program]")
     for s in cp.micro_asm:
@@ -1040,6 +1223,8 @@ def _emit_fixture_cpp(var_prefix: str, suite_part: dict) -> List[str]:
     imem = suite_part["imem_bytes"]
     dmem_items = sorted(suite_part["dmem_init"].items())
     init_slots = suite_part["init_slots"]
+    init_fp_slots = suite_part.get("init_fp_slots", [0] * 32)
+    init_vec_slots = suite_part.get("init_vec_slots", [(0, 0)] * 32)
     commits: List[isa_oracles.CommitRecord] = suite_part["commits"]
 
     out.append(f"inline constexpr uint64_t {var_prefix}InitPc = 0x{suite_part['init_pc']:016x}ULL;")
@@ -1050,6 +1235,18 @@ def _emit_fixture_cpp(var_prefix: str, suite_part: dict) -> List[str]:
     out.append(f"inline constexpr uint64_t {var_prefix}InitSlots[32] = {{")
     for i in range(0, 32, 4):
         out.append("    " + ", ".join(f"0x{init_slots[i+k]:016x}ULL" for k in range(4)) + ("," if i + 4 < 32 else ""))
+    out.append("};")
+    out.append(f"inline constexpr uint64_t {var_prefix}InitFpSlots[32] = {{")
+    for i in range(0, 32, 4):
+        out.append("    " + ", ".join(f"0x{init_fp_slots[i+k]:016x}ULL" for k in range(4)) + ("," if i + 4 < 32 else ""))
+    out.append("};")
+    out.append(f"inline constexpr uint64_t {var_prefix}InitVecSlotsLo[32] = {{")
+    for i in range(0, 32, 4):
+        out.append("    " + ", ".join(f"0x{init_vec_slots[i+k][0]:016x}ULL" for k in range(4)) + ("," if i + 4 < 32 else ""))
+    out.append("};")
+    out.append(f"inline constexpr uint64_t {var_prefix}InitVecSlotsHi[32] = {{")
+    for i in range(0, 32, 4):
+        out.append("    " + ", ".join(f"0x{init_vec_slots[i+k][1]:016x}ULL" for k in range(4)) + ("," if i + 4 < 32 else ""))
     out.append("};")
     out.append(f"inline constexpr MemInit {var_prefix}Dmem[{len(dmem_items)}] = {{")
     for idx, (addr, val) in enumerate(dmem_items):
@@ -1063,6 +1260,7 @@ def _emit_fixture_cpp(var_prefix: str, suite_part: dict) -> List[str]:
         mw_a = mw[0] if mw is not None else 0
         mw_d = mw[1] if mw is not None else 0
         mw_s = mw[2] if mw is not None else 0
+        mw_d_hi = mw[3] if (mw is not None and len(mw) > 3) else 0
         # Compact delta list (up to 4 slots modified per instruction, plus aux6 + slot31)
         changed_idxs = [s for s in range(32) if (rec.modified_slots_mask >> s) & 1]
         assert len(changed_idxs) <= 4, f"Too many modified slots ({len(changed_idxs)}) in golden commit!"
@@ -1070,12 +1268,37 @@ def _emit_fixture_cpp(var_prefix: str, suite_part: dict) -> List[str]:
         while len(d_pairs) < 4:
             d_pairs.append((255, 0))
         deltas_str = ", ".join(f"{{{s}u, 0x{v:016x}ULL}}" for s, v in d_pairs)
+
+        fp_mask = getattr(rec, "modified_fp_slots_mask", 0)
+        fp_slots = getattr(rec, "fp_slots", [0] * 32)
+        changed_fp = [s for s in range(32) if (fp_mask >> s) & 1]
+        assert len(changed_fp) <= 2, f"Too many modified FP slots ({len(changed_fp)}) in golden commit!"
+        fp_pairs = [(s, fp_slots[s]) for s in changed_fp]
+        while len(fp_pairs) < 2:
+            fp_pairs.append((255, 0))
+        fp_deltas_str = ", ".join(f"{{{s}u, 0x{v:016x}ULL}}" for s, v in fp_pairs)
+
+        vec_mask = getattr(rec, "modified_vec_slots_mask", 0)
+        vec_slots = getattr(rec, "vec_slots", [(0, 0)] * 32)
+        changed_vec = [s for s in range(32) if (vec_mask >> s) & 1]
+        assert len(changed_vec) <= 2, f"Too many modified Vec slots ({len(changed_vec)}) in golden commit!"
+        vec_pairs = [(s, vec_slots[s][0], vec_slots[s][1]) for s in changed_vec]
+        while len(vec_pairs) < 2:
+            vec_pairs.append((255, 0, 0))
+        vec_deltas_str = ", ".join(f"{{{s}u, 0x{lo:016x}ULL, 0x{hi:016x}ULL}}" for s, lo, hi in vec_pairs)
+
+        fp_aux5 = getattr(rec, "fp_aux5", 0)
+        fp_rm = getattr(rec, "fp_rm", 0)
+        vl = getattr(rec, "vl", 0)
+        vsew = getattr(rec, "vsew", 0)
+        vmask = getattr(rec, "vmask", 0xFFFF)
         comma = "," if idx + 1 < len(commits) else ""
         out.append(
             f"    {{0x{rec.commit_pc:016x}ULL, 0x{rec.next_pc:016x}ULL, {rec.insn_len}u, "
             f"0x{rec.modified_slots_mask:08x}u, 0x{rec.aux6:02x}u, "
-            f"{mw_v}u, 0x{mw_a:016x}ULL, 0x{mw_d:016x}ULL, {mw_s}u, "
-            f"{{{deltas_str}}}}}" + comma
+            f"0x{fp_aux5:02x}u, {fp_rm}u, {vl}u, {vsew}u, 0x{vmask:04x}u, "
+            f"{mw_v}u, 0x{mw_a:016x}ULL, 0x{mw_d:016x}ULL, 0x{mw_d_hi:016x}ULL, {mw_s}u, "
+            f"{{{deltas_str}}}, {{{fp_deltas_str}}}, {{{vec_deltas_str}}}}}" + comma
         )
     out.append("};")
     return out
@@ -1175,17 +1398,36 @@ def generate_cpp_header(pack_a: CompiledPack, pack_b: CompiledPack, seed: int = 
         "  uint64_t val;",
         "};",
         "",
+        "struct FpDelta {",
+        "  uint8_t slot;",
+        "  uint64_t val;",
+        "};",
+        "",
+        "struct VecDelta {",
+        "  uint8_t slot;",
+        "  uint64_t lo;",
+        "  uint64_t hi;",
+        "};",
+        "",
         "struct GoldenCommit {",
         "  uint64_t commit_pc;",
         "  uint64_t next_pc;",
         "  uint8_t insn_len;",
         "  uint32_t slots_mask;",
         "  uint8_t aux6;",
+        "  uint8_t fp_aux5;",
+        "  uint8_t fp_rm;",
+        "  uint8_t vl;",
+        "  uint8_t vsew;",
+        "  uint16_t vmask;",
         "  uint8_t mem_write_valid;",
         "  uint64_t mem_write_addr;",
         "  uint64_t mem_write_data;",
+        "  uint64_t mem_write_data_hi;",
         "  uint8_t mem_write_size;",
         "  SlotDelta deltas[4];",
+        "  FpDelta fp_deltas[2];",
+        "  VecDelta vec_deltas[2];",
         "};",
         "",
     ]
@@ -1312,6 +1554,47 @@ def run_self_test(spec: dict, pack_a_raw: dict, pack_b_raw: dict) -> int:
     except PackCompileError:
         pass
 
+    bad_fp_delta = copy.deepcopy(pack_a_raw)
+    bad_fp_delta["templates"]["BAD_FP_OVF"] = {"id": 62, "entry_label": "fp_ovf_test"}
+    bad_fp_delta["microvm_program"].extend([
+        {"label": "fp_ovf_test", "op": "UOP_FP_OP", "dst": ["FP", 0], "s1": ["FP", 0], "s2": ["FP", 1], "fp_subop": "FADD"},
+        {"op": "UOP_FP_OP", "dst": ["FP", 1], "s1": ["FP", 0], "s2": ["FP", 1], "fp_subop": "FADD"},
+        {"op": "UOP_FP_OP", "dst": ["FP", 2], "s1": ["FP", 0], "s2": ["FP", 1], "fp_subop": "FADD"},
+        {"op": "UOP_EXPANSION_DONE"},
+    ])
+    try:
+        compile_pack(bad_fp_delta, spec)
+        raise AssertionError("Expected PackCompileError on FP Delta Log > 2 writes")
+    except PackCompileError:
+        pass
+
+    bad_vec_delta = copy.deepcopy(pack_a_raw)
+    bad_vec_delta["templates"]["BAD_VEC_OVF"] = {"id": 63, "entry_label": "vec_ovf_test"}
+    bad_vec_delta["microvm_program"].extend([
+        {"label": "vec_ovf_test", "op": "UOP_VINT_OP", "dst": ["VEC", 0], "s1": ["VEC", 0], "s2": ["VEC", 1], "vec_subop": "VADD"},
+        {"op": "UOP_VINT_OP", "dst": ["VEC", 1], "s1": ["VEC", 0], "s2": ["VEC", 1], "vec_subop": "VADD"},
+        {"op": "UOP_VINT_OP", "dst": ["VEC", 2], "s1": ["VEC", 0], "s2": ["VEC", 1], "vec_subop": "VADD"},
+        {"op": "UOP_EXPANSION_DONE"},
+    ])
+    try:
+        compile_pack(bad_vec_delta, spec)
+        raise AssertionError("Expected PackCompileError on Vec Delta Log > 2 writes")
+    except PackCompileError:
+        pass
+
+    bad_vstore = copy.deepcopy(pack_a_raw)
+    bad_vstore["templates"]["BAD_VST_OVF"] = {"id": 61, "entry_label": "vst_ovf_test"}
+    bad_vstore["microvm_program"].extend([
+        {"label": "vst_ovf_test", "op": "UOP_VSTORE", "s1": ["GUEST", 0], "s2": ["VEC", 0], "imm32": 0},
+        {"op": "UOP_VSTORE", "s1": ["GUEST", 0], "s2": ["VEC", 1], "imm32": 16},
+        {"op": "UOP_EXPANSION_DONE"},
+    ])
+    try:
+        compile_pack(bad_vstore, spec)
+        raise AssertionError("Expected PackCompileError on VSTORE > 1")
+    except PackCompileError:
+        pass
+
     # 6. CLI subprocess negative test with intentionally ambiguous overlapping pack JSON
     with tempfile.TemporaryDirectory() as tmpd:
         bad_path = os.path.join(tmpd, "ambiguous_pack.json")
@@ -1330,7 +1613,7 @@ def run_self_test(spec: dict, pack_a_raw: dict, pack_b_raw: dict) -> int:
     cp_a = compile_pack(pack_a_raw, spec)
     cp_b = compile_pack(pack_b_raw, spec)
     print(
-        f"pack_compiler.py --self-test PASS: 9/9 negative controls rejected (incl. CLI rc!=0); "
+        f"pack_compiler.py --self-test PASS: 12/12 negative controls rejected (incl. CLI rc!=0); "
         f"PackA(hash=0x{cp_a.pack_hash:08x}, cam={len(cp_a.cam_entries)}, parse={len(cp_a.parse_prog)}/{cp_a.parse_worst_steps}st, "
         f"micro={len(cp_a.micro_prog)}/{cp_a.micro_worst_steps}st) "
         f"PackB(hash=0x{cp_b.pack_hash:08x}, cam={len(cp_b.cam_entries)}, parse={len(cp_b.parse_prog)}/{cp_b.parse_worst_steps}st, "
@@ -1340,7 +1623,7 @@ def run_self_test(spec: dict, pack_a_raw: dict, pack_b_raw: dict) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Project Chimera v0.3 Pack Compiler")
+    parser = argparse.ArgumentParser(description="Project Chimera v0.4 Pack Compiler")
     parser.add_argument("--spec", default=DEFAULT_SPEC_PATH, help="Path to spec/chimera_idl.json")
     parser.add_argument("--pack", help="Compile a single pack JSON (and check validity)")
     parser.add_argument("--pack-a", default=DEFAULT_PACK_A_PATH, help="Path to Pack A JSON")

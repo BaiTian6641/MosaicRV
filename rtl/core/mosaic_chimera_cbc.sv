@@ -29,6 +29,7 @@ module mosaic_chimera_cbc #(
 
     // Lookup port (combinational hit)
     input  logic        lookup_valid_i,
+    input  logic        lookup_is_spec_i,
     input  logic [63:0] va_pc_i,
     input  logic [15:0] asid_i,
     input  logic [31:0] pack_hash_i,
@@ -133,8 +134,8 @@ module mosaic_chimera_cbc #(
 
     logic [SET_W-1:0] lk_set_c;
     logic [SET_W-1:0] rf_set_c;
-    assign lk_set_c = va_pc_i[SET_W-1:0];
-    assign rf_set_c = refill_va_pc_i[SET_W-1:0];
+    assign lk_set_c = va_pc_i[SET_W-1:0] ^ va_pc_i[(2*SET_W)-1:SET_W];
+    assign rf_set_c = refill_va_pc_i[SET_W-1:0] ^ refill_va_pc_i[(2*SET_W)-1:SET_W];
 
     // Combinational lookup & invalidation hazard check
     logic [WAYS-1:0] way_hit_c;
@@ -261,7 +262,7 @@ module mosaic_chimera_cbc #(
                 if (hit_o) begin
                     hit_ctr_q       <= hit_ctr_q + 32'd1;
                     lru_q[lk_set_c] <= ~hit_way_c;
-                end else begin
+                end else if (!lookup_is_spec_i) begin
                     miss_ctr_q <= miss_ctr_q + 32'd1;
                 end
             end
