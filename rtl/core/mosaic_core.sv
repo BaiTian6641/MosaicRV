@@ -51,12 +51,13 @@ localparam int unsigned CORE_BANKS   = mosaic_cfg_pkg::MOSAIC_PRF_BANKS;
 // admits and what config_check's impossible-combination gate models.
 localparam int unsigned CORE_CLUSTERS = mosaic_cfg_pkg::MOSAIC_CLUSTERS;
 localparam int unsigned CORE_BANK_W  = (CORE_BANKS <= 1) ? 1 : $clog2(CORE_BANKS);
+localparam int unsigned CORE_ROB_N   = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;
+localparam int unsigned CORE_OCC_W   = $clog2(CORE_ROB_N + 1);
 // The redirect-arbiter debug bundle's generated layout (see the port comment):
 // one window per cluster plus the arbiter's head/decision fields.
 localparam int unsigned CORE_RDW_WIN = 2 + CORE_IDX_W + CORE_RGEN_W;
 localparam int unsigned CORE_REDIR_DBG_W = CORE_RDW_WIN * CORE_CLUSTERS
     + 2 + CORE_IDX_W + CORE_RGEN_W + 4 + CORE_OCC_W;
-localparam int unsigned CORE_ROB_N   = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;
 localparam int unsigned CORE_FETCH_N = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING;
 localparam int unsigned CORE_REQ_ID_W = (CORE_FETCH_N <= 1) ? 1 : $clog2(CORE_FETCH_N);
 // The fetch unit's `outstanding_count` is one bit wider than an index because it
@@ -91,7 +92,6 @@ localparam int unsigned CORE_SEQ_W   = $clog2(2 * CORE_ROB_N + 1);
 localparam int unsigned CORE_RD_W    = 5;
 localparam int unsigned CORE_CSR_W   = 12;
 localparam int unsigned CORE_SIZE_W  = 3;
-localparam int unsigned CORE_OCC_W   = $clog2(CORE_ROB_N + 1);
 // Readiness observability: the rename state a stuck operand is diagnosed from,
 // sized from the same generated geometry rename uses so the widths cannot drift.
 localparam int unsigned CORE_ARCH_N  = mosaic_cfg_pkg::MOSAIC_ARCH_INT_REGS;
@@ -1357,11 +1357,12 @@ module mosaic_core #(
   logic [CORE_RGEN_W-1:0]     sq_squash_gen;
   logic [CORE_MEM_CNT_W-1:0]  sq_count, sq_auth_cnt;
   logic [CORE_SQ_N*CORE_SQ_ENTRY_W-1:0] sq_entry_pay;
-  // The store payload's address and data, declared here (I-045) rather than with
-  // the rest of the retirement payload presentation below, because the Sv39
-  // translation section (13b) reads the head stores' `base + imm` to translate
-  // them and the trap controller reads the same value as the page fault's tval.
+  // The store payload's address, data and size, declared here (I-045) rather
+  // than with the rest of the retirement payload presentation below, because
+  // u_h_exec and the Sv39 translation section (13b) read them before section
+  // 13a and the trap controller reads sq_pay0_addr as the page fault's tval.
   logic [CORE_XLEN-1:0]             sq_pay0_addr, sq_pay0_data;
+  logic [CORE_SIZE_W-1:0]           sq_pay0_size;
 
   // ==========================================================================
   // I-045 Sv39 translation declarations. They live here, with the other
@@ -1389,22 +1390,6 @@ module mosaic_core #(
   logic [1:0] store_env_verdict_c;
   logic [1:0] cbo_env_verdict_c;
   logic [1:0] h_store_physical_fault_c;
-  assign h_load_c = lq_req_valid && h_guest_mem[lq_req.id.rob_index];
-  assign h_store_c = rob_head_valid[0] && desc_is_store[0] &&
-                      h_guest_mem[rob_head_index[0]];
-  assign h_context_paged_c = (h_guest_vs_active && csr_vsatp[63:60] != 0) ||
-                             csr_hgatp[63:60] != 0;
-  always_comb begin
-    cbo_env_verdict_c = (sq_pay0_size == 4) ? h_cbo_inval_verdict
-                       : (sq_pay0_size == 7) ? h_cbo_zero_verdict : h_cbo_cf_verdict;
-    if (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U && sq_pay0_size[2] &&
-        ((sq_pay0_size == 4 && csr_senvcfg[5:4] == 0) ||
-         ((sq_pay0_size == 5 || sq_pay0_size == 6) && !csr_senvcfg[6]) ||
-         (sq_pay0_size == 7 && !csr_senvcfg[7])))
-      cbo_env_verdict_c = csr_v && cbo_env_verdict_c != 1 ? 2'd2 : 2'd1;
-    store_env_verdict_c = h_store_c ? h_vm_verdict
-                         : (sq_pay0_size[2] ? cbo_env_verdict_c : 2'd0);
-  end
 
   // The PTW's request, result and PTE-port wires.
   logic        ptw_xl_req_valid, ptw_xl_req_ready;
@@ -5861,19 +5846,6 @@ module mosaic_core #(
           fp_state_dep_mem[desc_wr_index[lane]] <= !dbuf_ctl[lane].is_vec &&
               (dbuf_ctl[lane].fp_dst_fp || dbuf_ctl[lane].fp_src1_fp ||
                dbuf_ctl[lane].fp_src2_fp || dbuf_ctl[lane].fp_modifies_state);
-          // An undecoded word carries its exception from allocation: cause 2,
-          // tval = the ORIGINAL instruction encoding (the fetch unit delivers
-          // a compressed word zero-extended, so this is the raw encoded bits
-          // the ISA requires for a reserved compressed instruction). The
-          // slot's exc bit came from dispatch's allocation exception, so
-          // head_exc_trap takes the trap the moment the entry is the oldest
-          // instruction -- before any execution, retirement or destination
-          // publication -- and the redirect then discards the entry.
-          if (dbuf_ctl[lane].illegal) begin
-            exc_cause_q[desc_wr_index[lane]]   <= mosaic_pkg::EXC_ILLEGAL_INSN;
-            exc_tval_q[desc_wr_index[lane]]    <= CORE_XLEN'(dbuf_bits[lane]);
-            exc_rec_gen_q[desc_wr_index[lane]] <= rob_alloc_gen[lane];
-          end
           fp_dst_mem[desc_wr_index[lane]] <= dbuf_ctl[lane].fp_dst_fp && dbuf_ctl[lane].reg_write;
           h_guest_mem[desc_wr_index[lane]] <= dbuf_ctl[lane].h_guest;
           h_exec_mem[desc_wr_index[lane]] <= dbuf_ctl[lane].h_exec;
@@ -8499,6 +8471,24 @@ module mosaic_core #(
       sys_redirect_ctr   <= 32'd0;
       pmp_store_deny_ctr <= 32'd0;
     end else begin
+      // An undecoded word carries its exception from allocation: cause 2,
+      // tval = the ORIGINAL instruction encoding (the fetch unit delivers a
+      // compressed word zero-extended, so this is the raw encoded bits the ISA
+      // requires for a reserved compressed instruction). The slot's exc bit
+      // came from dispatch's allocation exception, so head_exc_trap takes the
+      // trap the moment the entry is the oldest instruction -- before any
+      // execution, retirement or destination publication -- and the redirect then
+      // discards the entry. Consolidated into this always_ff (alongside reset
+      // and exc_capture) so exc_cause_q/exc_tval_q/exc_rec_gen_q have a single
+      // sequential driver.
+      for (int lane = 0; lane < CORE_ALLOC_N; lane++) begin
+        if (desc_wr_valid[lane] && dbuf_ctl[lane].illegal) begin
+          exc_cause_q[desc_wr_index[lane]]   <= mosaic_pkg::EXC_ILLEGAL_INSN;
+          exc_tval_q[desc_wr_index[lane]]    <= CORE_XLEN'(dbuf_bits[lane]);
+          exc_rec_gen_q[desc_wr_index[lane]] <= rob_alloc_gen[lane];
+        end
+      end
+
       // One completion with an exception payload per cycle, and its slot's
       // generation with it.
       if (exc_capture) begin
@@ -8761,6 +8751,16 @@ module mosaic_core #(
 `endif
   assign dbuf_purge = fetch_redir_valid;
 
+  // "Every cluster's IQ has finished purging the flushed generation." The
+  // recovery barrier lifts only when no cluster still holds a stale entry, so
+  // the condition is a fold over the elaborated clusters, not a pair.
+  logic cluster_settled;
+  always_comb begin
+    cluster_settled = 1'b1;
+    for (int unsigned c = 0; c < CORE_CLUSTERS; c++)
+      cluster_settled = cluster_settled && !c_flush_busy[c];
+  end
+
   always_ff @(posedge clk) begin
     if (rst) begin
       recovering <= 1'b0;
@@ -8772,16 +8772,6 @@ module mosaic_core #(
     end else if (recovering && cluster_settled) begin
       recovering <= 1'b0;
     end
-  end
-
-  // "Every cluster's IQ has finished purging the flushed generation." The
-  // recovery barrier lifts only when no cluster still holds a stale entry, so
-  // the condition is a fold over the elaborated clusters, not a pair.
-  logic cluster_settled;
-  always_comb begin
-    cluster_settled = 1'b1;
-    for (int unsigned c = 0; c < CORE_CLUSTERS; c++)
-      cluster_settled = cluster_settled && !c_flush_busy[c];
   end
 
   // ------------------------------------------------------- the rename recovery
@@ -8905,7 +8895,7 @@ module mosaic_core #(
   // operation here.
   logic sq_commit_ok [0:CORE_RET_N-1];
   logic sq_pay0_valid, sq_pay0_ready;
-  logic [CORE_SIZE_W-1:0] sq_pay0_size, sq_pay0_size_ev;
+  logic [CORE_SIZE_W-1:0] sq_pay0_size_ev;
   logic pay_store_we_vec [0:CORE_RET_N-1];
   logic [CORE_XLEN-1:0] pay_store_addr_vec [0:CORE_RET_N-1];
   logic [CORE_XLEN-1:0] pay_store_data_vec [0:CORE_RET_N-1];
@@ -9261,6 +9251,22 @@ module mosaic_core #(
                                 (csr_v_xl
                                   ? ((csr_vsatp[63:60] != 0) || (csr_hgatp[63:60] != 0))
                                   : csr_satp[63:60] != 0);
+  assign h_load_c = lq_req_valid && h_guest_mem[lq_req.id.rob_index];
+  assign h_store_c = rob_head_valid[0] && desc_is_store[0] &&
+                      h_guest_mem[rob_head_index[0]];
+  assign h_context_paged_c = (h_guest_vs_active && csr_vsatp[63:60] != 0) ||
+                             csr_hgatp[63:60] != 0;
+  always_comb begin
+    cbo_env_verdict_c = (sq_pay0_size == 4) ? h_cbo_inval_verdict
+                       : (sq_pay0_size == 7) ? h_cbo_zero_verdict : h_cbo_cf_verdict;
+    if (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U && sq_pay0_size[2] &&
+        ((sq_pay0_size == 4 && csr_senvcfg[5:4] == 0) ||
+         ((sq_pay0_size == 5 || sq_pay0_size == 6) && !csr_senvcfg[6]) ||
+         (sq_pay0_size == 7 && !csr_senvcfg[7])))
+      cbo_env_verdict_c = csr_v && cbo_env_verdict_c != 1 ? 2'd2 : 2'd1;
+    store_env_verdict_c = h_store_c ? h_vm_verdict
+                         : (sq_pay0_size[2] ? cbo_env_verdict_c : 2'd0);
+  end
 
   // -------------------------------------------------- the translation cache
   // I-046 replaces the bare walker with the TLB that wraps it. The request and
@@ -9832,6 +9838,75 @@ module mosaic_core #(
   // store at the head survives a younger redirect, and if a trap does discard it
   // the result is keyed by a generation that can no longer match.
   assign ptw_xl_cancel    = ptw_busy_q && (ptw_owner_q == 1'b0) && lq_flush;
+
+  // Store-fault classification shared by the head-store physical check below
+  // and the early dispatch-time store check in section 14.
+  localparam logic [1:0] STORE_OK       = 2'd0;
+  localparam logic [1:0] STORE_MISALIGN = 2'd1;
+  localparam logic [1:0] STORE_ACCESS   = 2'd2;
+
+  function automatic logic [1:0] store_fault_kind(input logic [CORE_XLEN-1:0] addr,
+                                                  input logic [2:0] size);
+    logic [CORE_XLEN-1:0] bytes;
+    logic covered;
+    logic writable;
+    logic in_region;
+    begin
+      bytes    = (CORE_XLEN'(1) << size);
+      covered  = 1'b0;
+      writable = 1'b0;
+      in_region = 1'b0;
+      // "the access lies inside this region, whole": the subtraction is the
+      // containment test and it cannot be fooled by an address below the base,
+      // because the wrapped difference is then far larger than any size.
+      // boot_rom: readable and executable, not writable.
+      if ((addr - mosaic_cfg_pkg::MOSAIC_BOOT_ROM_BASE) <
+          mosaic_cfg_pkg::MOSAIC_BOOT_ROM_SIZE) begin
+        covered   = 1'b1;
+        writable  = 1'b0;
+        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_BOOT_ROM_BASE) + bytes) <=
+                     mosaic_cfg_pkg::MOSAIC_BOOT_ROM_SIZE);
+      end
+      if ((addr - mosaic_cfg_pkg::MOSAIC_UART_BASE) <
+          mosaic_cfg_pkg::MOSAIC_UART_SIZE) begin
+        covered   = 1'b1;
+        writable  = 1'b1;
+        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_UART_BASE) + bytes) <=
+                     mosaic_cfg_pkg::MOSAIC_UART_SIZE);
+      end
+      // The test-harness window is mapped and defines no writable register; the
+      // frozen protocol's TOHOST and FROMHOST live in RAM.
+      if ((addr - mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_BASE) <
+          mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_SIZE) begin
+        covered   = 1'b1;
+        writable  = 1'b0;
+        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_BASE) + bytes) <=
+                     mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_SIZE);
+      end
+      if ((addr - mosaic_cfg_pkg::MOSAIC_CLINT_BASE) <
+          mosaic_cfg_pkg::MOSAIC_CLINT_SIZE) begin
+        covered   = 1'b1;
+        writable  = 1'b1;
+        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_CLINT_BASE) + bytes) <=
+                     mosaic_cfg_pkg::MOSAIC_CLINT_SIZE);
+      end
+      if ((addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) <
+          mosaic_cfg_pkg::MOSAIC_RAM_SIZE) begin
+        covered   = 1'b1;
+        writable  = 1'b1;
+        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + bytes) <=
+                     mosaic_cfg_pkg::MOSAIC_RAM_SIZE);
+      end
+
+      if ((addr & (bytes - CORE_XLEN'(1))) != {CORE_XLEN{1'b0}}) begin
+        store_fault_kind = STORE_MISALIGN;
+      end else if (!covered || !in_region || !writable) begin
+        store_fault_kind = STORE_ACCESS;
+      end else begin
+        store_fault_kind = STORE_OK;
+      end
+    end
+  endfunction
 
   // ------------------------------------------------------ the store translation
   assign st_hit0_c = st_r0_valid_q && rob_head_valid[0] &&
@@ -10836,72 +10911,8 @@ module mosaic_core #(
   // the fault, delivered on the same writeback port a load's fault uses, so the
   // ROB marks the entry exceptional exactly as it does for a load and the trap
   // controller takes it with the store's PC in mepc.
-  localparam logic [1:0] STORE_OK       = 2'd0;
-  localparam logic [1:0] STORE_MISALIGN = 2'd1;
-  localparam logic [1:0] STORE_ACCESS   = 2'd2;
-
-  function automatic logic [1:0] store_fault_kind(input logic [CORE_XLEN-1:0] addr,
-                                                  input logic [2:0] size);
-    logic [CORE_XLEN-1:0] bytes;
-    logic covered;
-    logic writable;
-    logic in_region;
-    begin
-      bytes    = (CORE_XLEN'(1) << size);
-      covered  = 1'b0;
-      writable = 1'b0;
-      in_region = 1'b0;
-      // "the access lies inside this region, whole": the subtraction is the
-      // containment test and it cannot be fooled by an address below the base,
-      // because the wrapped difference is then far larger than any size.
-      // boot_rom: readable and executable, not writable.
-      if ((addr - mosaic_cfg_pkg::MOSAIC_BOOT_ROM_BASE) <
-          mosaic_cfg_pkg::MOSAIC_BOOT_ROM_SIZE) begin
-        covered   = 1'b1;
-        writable  = 1'b0;
-        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_BOOT_ROM_BASE) + bytes) <=
-                     mosaic_cfg_pkg::MOSAIC_BOOT_ROM_SIZE);
-      end
-      if ((addr - mosaic_cfg_pkg::MOSAIC_UART_BASE) <
-          mosaic_cfg_pkg::MOSAIC_UART_SIZE) begin
-        covered   = 1'b1;
-        writable  = 1'b1;
-        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_UART_BASE) + bytes) <=
-                     mosaic_cfg_pkg::MOSAIC_UART_SIZE);
-      end
-      // The test-harness window is mapped and defines no writable register; the
-      // frozen protocol's TOHOST and FROMHOST live in RAM.
-      if ((addr - mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_BASE) <
-          mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_SIZE) begin
-        covered   = 1'b1;
-        writable  = 1'b0;
-        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_BASE) + bytes) <=
-                     mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_SIZE);
-      end
-      if ((addr - mosaic_cfg_pkg::MOSAIC_CLINT_BASE) <
-          mosaic_cfg_pkg::MOSAIC_CLINT_SIZE) begin
-        covered   = 1'b1;
-        writable  = 1'b1;
-        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_CLINT_BASE) + bytes) <=
-                     mosaic_cfg_pkg::MOSAIC_CLINT_SIZE);
-      end
-      if ((addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) <
-          mosaic_cfg_pkg::MOSAIC_RAM_SIZE) begin
-        covered   = 1'b1;
-        writable  = 1'b1;
-        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + bytes) <=
-                     mosaic_cfg_pkg::MOSAIC_RAM_SIZE);
-      end
-
-      if ((addr & (bytes - CORE_XLEN'(1))) != {CORE_XLEN{1'b0}}) begin
-        store_fault_kind = STORE_MISALIGN;
-      end else if (!covered || !in_region || !writable) begin
-        store_fault_kind = STORE_ACCESS;
-      end else begin
-        store_fault_kind = STORE_OK;
-      end
-    end
-  endfunction
+  // (STORE_OK/STORE_MISALIGN/STORE_ACCESS and store_fault_kind live in section 13b
+  // above so the head-store physical check can call them before this point.)
 
   logic [CORE_XLEN-1:0] disp_store_addr;
   logic [1:0]           disp_store_fault;
