@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "spec_name": "mosaic-chimera-idl",
+  "spec_version": "0.3.0-l1-mvp",
+  "isa_hardcoding_policy": "R01_zero_hardcoded_external_isa",
+  "constants": {
+    "XLEN": 64,
+    "MAX_INSN_BYTES": 16,
+    "PARSEVM_MAX_STEPS": 128,
+    "PARSEVM_CAM_ENTRIES": 32,
+    "PARSEVM_PROG_ENTRIES": 64,
+    "PARSEVM_NUM_ACC": 4,
+    "PARSEVM_NUM_FIELDS": 4,
+    "CBC_ENTRIES": 32,
+    "CBC_SETS": 16,
+    "CBC_WAYS": 2,
+    "MICROVM_PROG_ENTRIES": 256,
+    "MICROVM_TEMPLATE_ENTRIES": 64,
+    "MICROVM_MAX_STEPS": 128,
+    "GUEST_SLOTS": 32,
+    "TEMP_SSA_REGS": 16,
+    "DELTA_LOG_MAX_WRITES": 4,
+    "DELTA_LOG_MAX_STORES": 1,
+    "AUX6_BITS": 6,
+    "MODE_KEY_BITS": 8,
+    "DECODE_EPOCH_BITS": 8,
+    "ASID_BITS": 16,
+    "PACK_HASH_BITS": 32,
+    "PHYS_PAGE_BITS": 44,
+    "PHYS_PAGE_SHIFT": 12,
+    "CODE_GEN_BITS": 16,
+    "MANIFEST_MAGIC": "0x43484d33",
+    "MANIFEST_MAGIC_U32": 1128811827,
+    "HW_CAPS_DEFAULT": "0x0000000f",
+    "HW_CAPS_BITS": {
+      "0": "PARSEVM_HYBRID_CAM",
+      "1": "MICROVM_ATOMIC_MACRO",
+      "2": "AUX6_BIT_PERMUTE_PACK",
+      "3": "CBC_MPP_HINT"
+    }
+  },
+  "parsevm": {
+    "MAX_STEPS": 128,
+    "MAX_INSN_BYTES": 16,
+    "CAM_ENTRIES": 32,
+    "PROG_ENTRIES": 64,
+    "priority_policy": "lowest_index_wins",
+    "cam_entry_format": {
+      "word_width_bits": 64,
+      "words_per_entry": 5,
+      "match_rule": "(bytes_i[63:0] & mask) == pattern && (mode_key_i & mode_mask) == mode_val && valid_bytes_i >= insn_len && insn_len >= 1 && insn_len <= 16",
+      "fields": {
+        "mask": {"subword": 0, "msb": 63, "lsb": 0, "width": 64},
+        "pattern": {"subword": 1, "msb": 63, "lsb": 0, "width": 64},
+        "valid": {"subword": 2, "msb": 0, "lsb": 0, "width": 1},
+        "mode_val": {"subword": 2, "msb": 8, "lsb": 1, "width": 8},
+        "mode_mask": {"subword": 2, "msb": 16, "lsb": 9, "width": 8},
+        "insn_len": {"subword": 2, "msb": 21, "lsb": 17, "width": 5},
+        "template_id": {"subword": 2, "msb": 27, "lsb": 22, "width": 6},
+        "imm_valid": {"subword": 2, "msb": 28, "lsb": 28, "width": 1},
+        "imm_slot": {"subword": 2, "msb": 30, "lsb": 29, "width": 2},
+        "descriptors": {
+          "subword": 3,
+          "count": 4,
+          "bits_per_descriptor": 16,
+          "desc_offsets": [0, 16, 32, 48],
+          "descriptor_layout": {
+            "offset_lo": {"msb": 5, "lsb": 0, "width": 6},
+            "width_lo": {"msb": 10, "lsb": 6, "width": 5},
+            "sign_ext": {"msb": 11, "lsb": 11, "width": 1},
+            "slot_target": {"msb": 13, "lsb": 12, "width": 2},
+            "width_hi": {"msb": 14, "lsb": 14, "width": 1, "note": "width_eff = {width_hi, width_lo}; 0 disables descriptor, 1..63 extracts width_eff bits"},
+            "offset_hi": {"msb": 15, "lsb": 15, "width": 1, "note": "offset_eff = {offset_hi, offset_lo} across 128b window"}
+          }
+        },
+        "imm_val": {"subword": 4, "msb": 63, "lsb": 0, "width": 64}
+      }
+    },
+    "opcodes": {
+      "PEEK": 0,
+      "CONSUME": 1,
+      "EXTRACT": 2,
+      "SIGN_EXT": 3,
+      "TEST_MASK": 4,
+      "BRANCH_FWD": 5,
+      "SET_FIELD": 6,
+      "SET_LEN": 7,
+      "ACCEPT": 8,
+      "REJECT": 9
+    },
+    "insn_format_64b": {
+      "opcode": {"msb": 3, "lsb": 0, "width": 4},
+      "dst": {"msb": 5, "lsb": 4, "width": 2},
+      "src": {"msb": 7, "lsb": 6, "width": 2},
+      "offset": {"msb": 13, "lsb": 8, "width": 6},
+      "width": {"msb": 19, "lsb": 14, "width": 6},
+      "cond_mode": {"msb": 23, "lsb": 20, "width": 4},
+      "aux_imm8": {"msb": 31, "lsb": 24, "width": 8},
+      "imm32": {"msb": 63, "lsb": 32, "width": 32}
+    },
+    "opcode_semantics": {
+      "PEEK": "Read nbytes = (width[3:0] == 0 ? 1 : min(width[3:0], 8)) from byte ((cond_mode[0] ? 0 : ptr) + offset[3:0]) into acc[dst]; faults FAULT_PARSE_TRUNCATED if out of valid_bytes_i",
+      "CONSUME": "Advance ptr += (cond_mode[0] ? acc[src][4:0] : aux_imm8[4:0]); faults FAULT_PARSE_TRUNCATED if new ptr > valid_bytes_i",
+      "EXTRACT": "If cond_mode[0]==0: extract width bits (0->64) at bit offset from acc[src] into acc[dst]; if cond_mode[0]==1: extract from bytes_i[127:0] at bit (ptr*8 + offset); if cond_mode[1]==1: sign-extend from width-1",
+      "SIGN_EXT": "Sign-extend acc[src] from bit (width-1) (width==0 -> copy) to 64b into acc[dst]",
+      "TEST_MASK": "cond_mode[1:0]: 0=(acc[src][31:0] & imm32)!=0, 1=(acc[src][15:0] & imm32[15:0])==imm32[31:16], 2=(mode_key_i & imm32[7:0])==imm32[23:16], 3=(acc[src][31:0]==imm32); cond_mode[2] inverts result -> pred_flag",
+      "BRANCH_FWD": "cond_mode[1:0]: 0=always, 1=if pred_flag==1, 2=if pred_flag==0; if taken: pc = cond_mode[3] ? aux_imm8[5:0] : (pc + aux_imm8[5:0])",
+      "SET_FIELD": "If cond_mode[2]==1: field[dst] = acc[src] + sext32(imm32); else if cond_mode[0]==1: field[dst] = cond_mode[1] ? sext32(imm32) : zext32(imm32); else field[dst] = acc[src]",
+      "SET_LEN": "insn_len = cond_mode[0] ? ptr : aux_imm8[4:0]; faults FAULT_PARSE_TRUNCATED if insn_len==0 or > valid_bytes_i",
+      "ACCEPT": "Finish with template_id = cond_mode[0] ? acc[src][5:0] : aux_imm8[5:0], insn_len = (insn_len!=0 ? insn_len : ptr); if cond_mode[1]==1 verifies (mode_key_i & imm32[7:0])==imm32[23:16]",
+      "REJECT": "Finish with reject_o=1 and fault_code = (aux_imm8!=0 ? aux_imm8 : FAULT_PARSE_REJECT)"
+    }
+  },
+  "cbc": {
+    "ENTRIES": 32,
+    "SETS": 16,
+    "WAYS": 2,
+    "set_index_bits": "va_pc[3:0]",
+    "replacement": "2way_plru_lru",
+    "unrenamed_invariant": "I09_no_prf_rob_specepoch_tags",
+    "live_auth_invariant": "I10_requires_exec_perm_ok_eq_1",
+    "key_fields": {
+      "va_pc": {"width": 64},
+      "asid": {"width": 16},
+      "pack_hash": {"width": 32},
+      "decode_epoch": {"width": 8},
+      "mode_key": {"width": 8},
+      "phys_page": {"width": 44, "source": "pa[55:12]"},
+      "code_gen": {"width": 16}
+    },
+    "payload_fields": {
+      "template_id": {"width": 6},
+      "insn_len": {"width": 5},
+      "field0": {"width": 64},
+      "field1": {"width": 64},
+      "field2": {"width": 64},
+      "field3": {"width": 64},
+      "mem_intent": {
+        "valid": {"width": 1},
+        "is_store": {"width": 1},
+        "size_log2": {"width": 2, "values": {"0": "1B", "1": "2B", "2": "4B", "3": "8B"}},
+        "base_slot": {"width": 5},
+        "disp": {"width": 64}
+      }
+    }
+  },
+  "microvm": {
+    "PROG_ENTRIES": 256,
+    "TEMPLATE_ENTRIES": 64,
+    "MAX_STEPS": 128,
+    "GUEST_SLOTS": 32,
+    "TEMP_SSA_REGS": 16,
+    "DELTA_LOG_MAX_WRITES": 4,
+    "DELTA_LOG_MAX_STORES": 1,
+    "opcodes": {
+      "UOP_NOP": 0,
+      "UOP_ADD": 1,
+      "UOP_SUB": 2,
+      "UOP_AND": 3,
+      "UOP_OR": 4,
+      "UOP_XOR": 5,
+      "UOP_SHL": 6,
+      "UOP_SHR": 7,
+      "UOP_SAR": 8,
+      "UOP_MUL": 9,
+      "UOP_CMP": 10,
+      "UOP_BIT_PERMUTE_PACK": 11,
+      "UOP_MASK_MERGE": 12,
+      "UOP_ZERO_EXT": 13,
+      "UOP_SIGN_EXT": 14,
+      "UOP_LOAD": 15,
+      "UOP_STORE": 16,
+      "UOP_BRANCH_COND": 17,
+      "UOP_TRAP": 18,
+      "UOP_ASSIST": 19,
+      "UOP_EXPANSION_DONE": 20
+    },
+    "operand_mux": {
+      "REG_GUEST_SLOT": 0,
+      "REG_TEMP_SSA": 1,
+      "REG_PARSED_FIELD": 2,
+      "REG_IMM": 3,
+      "REG_AUX6": 4,
+      "REG_NEXT_PC": 5
+    },
+    "imm_idx_mode": {
+      "0": "zext32(imm32)",
+      "1": "sext32(imm32)",
+      "2": "{imm32, 32'd0}"
+    },
+    "op_size": {
+      "0": "8b",
+      "1": "16b",
+      "2": "32b",
+      "3": "64b"
+    },
+    "insn_format_64b": {
+      "opcode": {"msb": 4, "lsb": 0, "width": 5},
+      "dst_type": {"msb": 7, "lsb": 5, "width": 3},
+      "dst_idx": {"msb": 12, "lsb": 8, "width": 5},
+      "src1_type": {"msb": 15, "lsb": 13, "width": 3},
+      "src1_idx": {"msb": 20, "lsb": 16, "width": 5},
+      "src2_type": {"msb": 23, "lsb": 21, "width": 3},
+      "src2_idx": {"msb": 28, "lsb": 24, "width": 5},
+      "op_size": {"msb": 30, "lsb": 29, "width": 2},
+      "update_aux": {"msb": 31, "lsb": 31, "width": 1},
+      "imm32": {"msb": 63, "lsb": 32, "width": 32}
+    },
+    "aux6_layout": {
+      "order_msb_to_lsb": "{C, V, Z, S, even_low_byte, half_carry}",
+      "bits": {
+        "0": "half_carry",
+        "1": "even_low_byte",
+        "2": "S",
+        "3": "Z",
+        "4": "V",
+        "5": "C"
+      },
+      "note": "On SUB/CMP, C=1 denotes unsigned borrow (src1 < src2); half_carry=1 denotes carry out of bit 3 on ADD or borrow at bit 3 on SUB/CMP"
+    },
+    "bit_permute_pack": {
+      "imm32_layout": {
+        "pos0_half_carry": {"msb": 4, "lsb": 0, "width": 5},
+        "pos1_even_low_byte": {"msb": 9, "lsb": 5, "width": 5},
+        "pos2_S": {"msb": 14, "lsb": 10, "width": 5},
+        "pos3_Z": {"msb": 19, "lsb": 15, "width": 5},
+        "pos4_V": {"msb": 24, "lsb": 20, "width": 5},
+        "pos5_C": {"msb": 29, "lsb": 25, "width": 5},
+        "hi_half": {"msb": 30, "lsb": 30, "width": 1},
+        "reserved": {"msb": 31, "lsb": 31, "width": 1}
+      },
+      "write_mask_rule": "If src2_type != REG_IMM: write_mask = src2_val (64b). If src2_type == REG_IMM: aux_en_mask = (src2_idx == 0) ? 6'b111111 : {update_aux, src2_idx[4:0]}, write_mask = OR_{b: aux_en_mask[b]} (1 << (pos_b + (hi_half ? 32 : 0))). Result = (src1_val & ~write_mask) | (packed & write_mask)."
+    },
+    "branch_cond_codes": {
+      "0": "AL",
+      "1": "EQ (Z==1)",
+      "2": "NE (Z==0)",
+      "3": "CS (C==1)",
+      "4": "CC (C==0)",
+      "5": "MI (S==1)",
+      "6": "PL (S==0)",
+      "7": "VS (V==1)",
+      "8": "VC (V==0)",
+      "9": "LT (S!=V)",
+      "10": "GE (S==V)",
+      "11": "LE (Z==1 || S!=V)",
+      "12": "GT (Z==0 && S==V)",
+      "13": "LS (C==1 || Z==1)",
+      "14": "HI (C==0 && Z==0)",
+      "15": "NZ (src1!=0)"
+    },
+    "branch_semantics": "dst_idx[3:0] selects cond_code. If dst_type == REG_NEXT_PC: updates macro_next_pc when taken; target = (src2_type == REG_IMM) ? ((src2_idx == 1 ? macro_next_pc_default : macro_pc) + sext32(imm32)) : src2_val. If dst_type != REG_NEXT_PC: micro-branch upc = imm32[7:0] when taken.",
+    "template_descriptor_64b": {
+      "cfg_select": "CFG_MICRO_PROG with cfg_idx[9] == 1 and cfg_idx[5:0] == template_id",
+      "fields": {
+        "valid": {"msb": 0, "lsb": 0, "width": 1},
+        "start_pc": {"msb": 8, "lsb": 1, "width": 8},
+        "mpp_valid": {"msb": 9, "lsb": 9, "width": 1},
+        "mpp_is_store": {"msb": 10, "lsb": 10, "width": 1},
+        "mpp_size_log2": {"msb": 12, "lsb": 11, "width": 2},
+        "mpp_base_is_field": {"msb": 13, "lsb": 13, "width": 1},
+        "mpp_base_sel": {"msb": 18, "lsb": 14, "width": 5},
+        "mpp_disp_is_field": {"msb": 19, "lsb": 19, "width": 1},
+        "mpp_disp_field_sel": {"msb": 21, "lsb": 20, "width": 2},
+        "mpp_disp_imm32": {"msb": 63, "lsb": 32, "width": 32}
+      }
+    }
+  },
+  "pack_ctrl": {
+    "pack_states": {
+      "EMPTY": 0,
+      "STAGED": 1,
+      "VALIDATED": 2,
+      "ACTIVE": 3,
+      "QUIESCING": 4,
+      "RETIRED": 5
+    },
+    "cfg_opcodes": {
+      "CFG_CAM": 0,
+      "CFG_PARSE_PROG": 1,
+      "CFG_MICRO_PROG": 2,
+      "CFG_MANIFEST": 3
+    },
+    "cfg_addressing": {
+      "CFG_CAM": "cfg_idx[9:5] = cam_entry (0..31), cfg_subword[2:0] = word (0..4)",
+      "CFG_PARSE_PROG": "cfg_idx[5:0] = parse_pc (0..63), cfg_data = 64b ParseVM insn",
+      "CFG_MICRO_PROG": "cfg_idx[9]==0 -> cfg_idx[7:0]=micro_pc (0..255), cfg_data=64b uOP; cfg_idx[9]==1 -> cfg_idx[5:0]=template_id (0..63), cfg_data=64b template_descriptor",
+      "CFG_MANIFEST": {
+        "subword_0": "{verify_hash[63:32], pack_hash[31:0]}",
+        "subword_1": "{req_caps[63:32], magic[31:0]}",
+        "subword_2": "{max_steps[63:48], micro_used[47:32], parse_used[31:16], cam_used[15:0]}"
+      }
+    },
+    "xcmd_opcodes": {
+      "QUERY": 0,
+      "STAGE": 1,
+      "VALIDATE": 2,
+      "ACTIVATE": 3,
+      "ENTER": 4,
+      "LEAVE": 5,
+      "INVALIDATE": 6
+    }
+  },
+  "fault_codes": {
+    "FAULT_NONE": 0,
+    "FAULT_PARSE_REJECT": 1,
+    "FAULT_PARSE_STEP_LIMIT": 2,
+    "FAULT_PARSE_TRUNCATED": 3,
+    "FAULT_PARSE_UNDEF": 4,
+    "FAULT_EXEC_PERM": 5,
+    "FAULT_IMEM_FETCH": 6,
+    "FAULT_MICRO_UNDEF_TPL": 7,
+    "FAULT_MICRO_STEP_LIMIT": 8,
+    "FAULT_MICRO_DELTA_OVF": 9,
+    "FAULT_MICRO_TRAP": 10,
+    "FAULT_MEM_LOAD": 11,
+    "FAULT_MEM_STORE": 12,
+    "FAULT_CTRL_BAD_HASH": 13,
+    "FAULT_CTRL_CAPS_MISMATCH": 14,
+    "FAULT_CTRL_BUDGET_EXCEEDED": 15,
+    "FAULT_CTRL_BAD_STATE": 16
+  },
+  "mutants": {
+    "MOSAIC_CHIMERA_MUTANT_NO_STEP_CAP": "Disables ParseVM MAX_STEPS watchdog (breaks I16)",
+    "MOSAIC_CHIMERA_MUTANT_IGNORE_MODE": "Ignores mode_key_i in ParseVM CAM and TEST_MASK mode checks",
+    "MOSAIC_CHIMERA_MUTANT_CBC_SKIP_PERM": "Allows CBC hit even when exec_perm_ok_i == 0 (breaks I10)",
+    "MOSAIC_CHIMERA_MUTANT_CBC_STALE_PAGE": "Ignores inv_page_valid_i in CBC (breaks I13/I15)",
+    "MOSAIC_CHIMERA_MUTANT_PARTIAL_COMMIT": "Commits delta slot 0 immediately to GuestStateBank before EXPANSION_DONE (breaks I06)",
+    "MOSAIC_CHIMERA_MUTANT_SPEC_MMIO": "Issues UOP_STORE onto dmem_req_valid_o before EXPANSION_DONE commit authorization (breaks I04/I05)",
+    "MOSAIC_CHIMERA_MUTANT_BAD_ACTIVATE": "Skips macro_inflight_i==0 and cbc_inv_ack_i wait during ACTIVATE (breaks I11)"
+  }
+}

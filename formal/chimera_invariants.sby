@@ -1,0 +1,502 @@
+[options]
+mode prove
+depth 16
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+read -formal -I. mosaic_chimera_parsevm.sv mosaic_chimera_cbc.sv mosaic_chimera_microvm.sv mosaic_chimera_ctrl.sv mosaic_chimera_top.sv chimera_invariants_top.sv
+prep -top chimera_invariants_top
+memory_map
+opt -full
+
+[file chimera_invariants_top.sv]
+module chimera_invariants_top (
+    input  wire         clk_i,
+    input  wire         rst_n_i,
+
+    // ParseVM inputs
+    input  wire         pvm_req_valid_i,
+    input  wire         pvm_abort_i,
+    input  wire [127:0] pvm_bytes_i,
+    input  wire [4:0]   pvm_valid_bytes_i,
+    input  wire [7:0]   pvm_mode_key_i,
+    input  wire [7:0]   pvm_decode_epoch_i,
+    input  wire         pvm_cfg_clear_i,
+    input  wire         pvm_cfg_cam_we_i,
+    input  wire [4:0]   pvm_cfg_cam_idx_i,
+    input  wire [2:0]   pvm_cfg_cam_sw_i,
+    input  wire [63:0]  pvm_cfg_cam_data_i,
+    input  wire         pvm_cfg_prog_we_i,
+    input  wire [5:0]   pvm_cfg_prog_idx_i,
+    input  wire [63:0]  pvm_cfg_prog_data_i,
+
+    // CBC inputs
+    input  wire         cbc_lookup_valid_i,
+    input  wire [63:0]  cbc_va_pc_i,
+    input  wire [15:0]  cbc_asid_i,
+    input  wire [31:0]  cbc_pack_hash_i,
+    input  wire [7:0]   cbc_decode_epoch_i,
+    input  wire [7:0]   cbc_mode_key_i,
+    input  wire [43:0]  cbc_phys_page_i,
+    input  wire [15:0]  cbc_code_gen_i,
+    input  wire         cbc_exec_perm_ok_i,
+    input  wire         cbc_refill_valid_i,
+    input  wire [5:0]   cbc_refill_tpl_i,
+    input  wire [4:0]   cbc_refill_len_i,
+    input  wire         cbc_inv_all_i,
+    input  wire         cbc_inv_page_valid_i,
+    input  wire [43:0]  cbc_inv_phys_page_i,
+
+    // MicroVM inputs
+    input  wire         mvm_start_valid_i,
+    input  wire         mvm_redirect_i,
+    input  wire [63:0]  mvm_start_pc_i,
+    input  wire [4:0]   mvm_start_len_i,
+    input  wire [5:0]   mvm_start_tpl_i,
+    input  wire [63:0]  mvm_start_f0_i,
+    input  wire [63:0]  mvm_start_f1_i,
+    input  wire [63:0]  mvm_start_f2_i,
+    input  wire [63:0]  mvm_start_f3_i,
+    input  wire         mvm_cfg_clear_i,
+    input  wire         mvm_cfg_prog_we_i,
+    input  wire [7:0]   mvm_cfg_prog_idx_i,
+    input  wire [63:0]  mvm_cfg_prog_data_i,
+    input  wire         mvm_cfg_tpl_we_i,
+    input  wire [5:0]   mvm_cfg_tpl_idx_i,
+    input  wire [63:0]  mvm_cfg_tpl_data_i,
+    input  wire         mvm_dmem_req_ready_i,
+    input  wire         mvm_dmem_rsp_valid_i,
+    input  wire [63:0]  mvm_dmem_rsp_rdata_i,
+    input  wire         mvm_dmem_rsp_fault_i,
+    input  wire [4:0]   mvm_dbg_guest_idx_i,
+    input  wire         mvm_dbg_guest_wr_en_i,
+    input  wire [4:0]   mvm_dbg_guest_wr_idx_i,
+    input  wire [63:0]  mvm_dbg_guest_wr_val_i,
+
+    // PackCtrl inputs
+    input  wire [31:0]  ctrl_hw_caps_i,
+    input  wire         ctrl_macro_inflight_i,
+    input  wire         ctrl_cbc_inv_ack_i,
+    input  wire         ctrl_cfg_valid_i,
+    input  wire [1:0]   ctrl_cfg_op_i,
+    input  wire [9:0]   ctrl_cfg_idx_i,
+    input  wire [2:0]   ctrl_cfg_sw_i,
+    input  wire [63:0]  ctrl_cfg_data_i,
+    input  wire         ctrl_xcmd_valid_i,
+    input  wire [2:0]   ctrl_xcmd_op_i,
+    input  wire [63:0]  ctrl_xcmd_arg_i
+);
+  localparam [2:0] PACK_QUIESCING = 3'd4;
+  localparam [7:0] FAULT_NONE = 8'd0;
+
+  // 1. ParseVM (full MAX_STEPS=128 + bounded termination MAX_STEPS=8 witness)
+  wire        pvm_full_req_ready;
+  wire        pvm_full_accept;
+  wire        pvm_full_reject;
+  wire [7:0]  pvm_full_fault;
+  wire [7:0]  pvm_full_step_cnt;
+  wire        pvm_full_vm_running;
+  wire        pvm_full_vm_accepted;
+
+  mosaic_chimera_parsevm #(
+      .CAM_ENTRIES  (2),
+      .PROG_ENTRIES (4),
+      .MAX_STEPS    (128)
+  ) u_pvm_full (
+      .clk_i                    (clk_i),
+      .rst_n_i                  (rst_n_i),
+      .req_valid_i              (pvm_req_valid_i),
+      .req_ready_o              (pvm_full_req_ready),
+      .abort_i                  (pvm_abort_i),
+      .bytes_i                  (pvm_bytes_i),
+      .valid_bytes_i            (pvm_valid_bytes_i),
+      .mode_key_i               (pvm_mode_key_i),
+      .decode_epoch_i           (pvm_decode_epoch_i),
+      .cfg_clear_all_i          (pvm_cfg_clear_i),
+      .cfg_cam_we_i             (pvm_cfg_cam_we_i),
+      .cfg_cam_idx_i            ({4'd0, pvm_cfg_cam_idx_i[0]}),
+      .cfg_cam_subword_i        (pvm_cfg_cam_sw_i),
+      .cfg_cam_wdata_i          (pvm_cfg_cam_data_i),
+      .cfg_prog_we_i            (pvm_cfg_prog_we_i),
+      .cfg_prog_idx_i           ({4'd0, pvm_cfg_prog_idx_i[1:0]}),
+      .cfg_prog_wdata_i         (pvm_cfg_prog_data_i),
+      .accept_o                 (pvm_full_accept),
+      .reject_o                 (pvm_full_reject),
+      .busy_o                   (),
+      .used_cam_o               (),
+      .insn_len_o               (),
+      .template_id_o            (),
+      .field0_o                 (),
+      .field1_o                 (),
+      .field2_o                 (),
+      .field3_o                 (),
+      .fault_code_o             (pvm_full_fault),
+      .step_cnt_o               (pvm_full_step_cnt),
+      .vm_running_o             (pvm_full_vm_running),
+      .vm_accepted_this_cycle_o (pvm_full_vm_accepted),
+      .o_cam_hit_ctr_o          (),
+      .o_vm_accept_ctr_o        (),
+      .o_reject_ctr_o           ()
+  );
+
+  wire       pvm_small_req_ready;
+  wire       pvm_small_accept;
+  wire       pvm_small_reject;
+  wire [7:0] pvm_small_fault;
+  wire [7:0] pvm_small_step_cnt;
+  wire       pvm_small_vm_running;
+  wire       pvm_small_vm_accepted;
+
+  mosaic_chimera_parsevm #(
+      .CAM_ENTRIES  (2),
+      .PROG_ENTRIES (4),
+      .MAX_STEPS    (8)
+  ) u_pvm_small (
+      .clk_i                    (clk_i),
+      .rst_n_i                  (rst_n_i),
+      .req_valid_i              (pvm_req_valid_i),
+      .req_ready_o              (pvm_small_req_ready),
+      .abort_i                  (pvm_abort_i),
+      .bytes_i                  (pvm_bytes_i),
+      .valid_bytes_i            (pvm_valid_bytes_i),
+      .mode_key_i               (pvm_mode_key_i),
+      .decode_epoch_i           (pvm_decode_epoch_i),
+      .cfg_clear_all_i          (pvm_cfg_clear_i),
+      .cfg_cam_we_i             (pvm_cfg_cam_we_i),
+      .cfg_cam_idx_i            ({4'd0, pvm_cfg_cam_idx_i[0]}),
+      .cfg_cam_subword_i        (pvm_cfg_cam_sw_i),
+      .cfg_cam_wdata_i          (pvm_cfg_cam_data_i),
+      .cfg_prog_we_i            (pvm_cfg_prog_we_i),
+      .cfg_prog_idx_i           ({4'd0, pvm_cfg_prog_idx_i[1:0]}),
+      .cfg_prog_wdata_i         (pvm_cfg_prog_data_i),
+      .accept_o                 (pvm_small_accept),
+      .reject_o                 (pvm_small_reject),
+      .busy_o                   (),
+      .used_cam_o               (),
+      .insn_len_o               (),
+      .template_id_o            (),
+      .field0_o                 (),
+      .field1_o                 (),
+      .field2_o                 (),
+      .field3_o                 (),
+      .fault_code_o             (pvm_small_fault),
+      .step_cnt_o               (pvm_small_step_cnt),
+      .vm_running_o             (pvm_small_vm_running),
+      .vm_accepted_this_cycle_o (pvm_small_vm_accepted),
+      .o_cam_hit_ctr_o          (),
+      .o_vm_accept_ctr_o        (),
+      .o_reject_ctr_o           ()
+  );
+
+  // 2. CBC (I10 live authorization + I13/I15 invalidation)
+  wire cbc_hit_o;
+  wire cbc_inv_ack_o;
+
+  mosaic_chimera_cbc #(
+      .SETS (2),
+      .WAYS (2)
+  ) u_cbc (
+      .clk_i                  (clk_i),
+      .rst_n_i                (rst_n_i),
+      .lookup_valid_i         (cbc_lookup_valid_i),
+      .va_pc_i                (cbc_va_pc_i),
+      .asid_i                 (cbc_asid_i),
+      .pack_hash_i            (cbc_pack_hash_i),
+      .decode_epoch_i         (cbc_decode_epoch_i),
+      .mode_key_i             (cbc_mode_key_i),
+      .phys_page_i            (cbc_phys_page_i),
+      .code_gen_i             (cbc_code_gen_i),
+      .exec_perm_ok_i         (cbc_exec_perm_ok_i),
+      .hit_o                  (cbc_hit_o),
+      .template_id_o          (),
+      .insn_len_o             (),
+      .field0_o               (),
+      .field1_o               (),
+      .field2_o               (),
+      .field3_o               (),
+      .mpp_hint_valid_o       (),
+      .mpp_hint_is_store_o    (),
+      .mpp_hint_size_o        (),
+      .mpp_hint_base_slot_o   (),
+      .mpp_hint_disp_o        (),
+      .refill_valid_i         (cbc_refill_valid_i),
+      .refill_va_pc_i         (cbc_va_pc_i),
+      .refill_asid_i          (cbc_asid_i),
+      .refill_pack_hash_i     (cbc_pack_hash_i),
+      .refill_decode_epoch_i  (cbc_decode_epoch_i),
+      .refill_mode_key_i      (cbc_mode_key_i),
+      .refill_phys_page_i     (cbc_phys_page_i),
+      .refill_code_gen_i      (cbc_code_gen_i),
+      .refill_exec_perm_ok_i  (cbc_exec_perm_ok_i),
+      .refill_template_id_i   (cbc_refill_tpl_i),
+      .refill_insn_len_i      (cbc_refill_len_i),
+      .refill_field0_i        (64'd0),
+      .refill_field1_i        (64'd0),
+      .refill_field2_i        (64'd0),
+      .refill_field3_i        (64'd0),
+      .refill_mpp_valid_i     (1'b0),
+      .refill_mpp_is_store_i  (1'b0),
+      .refill_mpp_size_i      (2'd0),
+      .refill_mpp_base_slot_i (5'd0),
+      .refill_mpp_disp_i      (64'd0),
+      .inv_all_i              (cbc_inv_all_i),
+      .inv_page_valid_i       (cbc_inv_page_valid_i),
+      .inv_phys_page_i        (cbc_inv_phys_page_i),
+      .inv_ack_o              (cbc_inv_ack_o),
+      .o_hit_ctr_o            (),
+      .o_miss_ctr_o           (),
+      .o_inv_ctr_o            ()
+  );
+
+  // 3. MicroVM (I04/I05 no speculative store/MMIO + I06 AtomicMacro rollback)
+  wire        mvm_start_ready;
+  wire        mvm_dmem_req_valid;
+  wire        mvm_dmem_req_we;
+  wire        mvm_dmem_req_commit_auth;
+  wire        mvm_macro_inflight;
+  wire        mvm_commit_authorized;
+  wire        mvm_commit_valid;
+  wire        mvm_fault_valid;
+  wire        mvm_assist_valid;
+  wire [2:0]  mvm_delta_count;
+  wire        mvm_buf_store_valid;
+  wire [63:0] mvm_dbg_guest_val;
+
+  mosaic_chimera_microvm #(
+      .MICRO_DEPTH     (8),
+      .TEMPLATE_N      (4),
+      .GUEST_N         (4),
+      .TEMP_N          (4),
+      .DELTA_N         (4),
+      .MAX_MICRO_STEPS (16)
+  ) u_microvm (
+      .clk_i                          (clk_i),
+      .rst_n_i                        (rst_n_i),
+      .start_valid_i                  (mvm_start_valid_i),
+      .start_ready_o                  (mvm_start_ready),
+      .redirect_i                     (mvm_redirect_i),
+      .start_pc_i                     (mvm_start_pc_i),
+      .start_len_i                    (mvm_start_len_i),
+      .start_template_id_i            ({4'd0, mvm_start_tpl_i[1:0]}),
+      .start_field0_i                 (mvm_start_f0_i),
+      .start_field1_i                 (mvm_start_f1_i),
+      .start_field2_i                 (mvm_start_f2_i),
+      .start_field3_i                 (mvm_start_f3_i),
+      .cfg_clear_all_i                (mvm_cfg_clear_i),
+      .cfg_prog_we_i                  (mvm_cfg_prog_we_i),
+      .cfg_prog_idx_i                 ({5'd0, mvm_cfg_prog_idx_i[2:0]}),
+      .cfg_prog_wdata_i               (mvm_cfg_prog_data_i),
+      .cfg_tpl_we_i                   (mvm_cfg_tpl_we_i),
+      .cfg_tpl_idx_i                  ({4'd0, mvm_cfg_tpl_idx_i[1:0]}),
+      .cfg_tpl_wdata_i                (mvm_cfg_tpl_data_i),
+      .tpl_query_id_i                 (6'd0),
+      .tpl_query_valid_o              (),
+      .tpl_query_mpp_valid_o          (),
+      .tpl_query_mpp_is_store_o       (),
+      .tpl_query_mpp_size_o           (),
+      .tpl_query_mpp_base_is_field_o  (),
+      .tpl_query_mpp_base_sel_o       (),
+      .tpl_query_mpp_disp_is_field_o  (),
+      .tpl_query_mpp_disp_field_sel_o (),
+      .tpl_query_mpp_disp_imm_o       (),
+      .dmem_req_valid_o               (mvm_dmem_req_valid),
+      .dmem_req_ready_i               (mvm_dmem_req_ready_i),
+      .dmem_req_we_o                  (mvm_dmem_req_we),
+      .dmem_req_addr_o                (),
+      .dmem_req_wdata_o               (),
+      .dmem_req_size_o                (),
+      .dmem_req_commit_auth_o         (mvm_dmem_req_commit_auth),
+      .dmem_rsp_valid_i               (mvm_dmem_rsp_valid_i),
+      .dmem_rsp_ready_o               (),
+      .dmem_rsp_rdata_i               (mvm_dmem_rsp_rdata_i),
+      .dmem_rsp_fault_i               (mvm_dmem_rsp_fault_i),
+      .macro_inflight_o               (mvm_macro_inflight),
+      .commit_authorized_o            (mvm_commit_authorized),
+      .commit_will_fire_o             (),
+      .commit_will_next_pc_o          (),
+      .fault_will_fire_o              (),
+      .assist_will_fire_o             (),
+      .commit_valid_o                 (mvm_commit_valid),
+      .commit_pc_o                    (),
+      .commit_next_pc_o               (),
+      .commit_len_o                   (),
+      .commit_slots_mask_o            (),
+      .fault_valid_o                  (mvm_fault_valid),
+      .fault_code_o                   (),
+      .assist_valid_o                 (mvm_assist_valid),
+      .assist_code_o                  (),
+      .aux6_o                         (),
+      .delta_count_o                  (mvm_delta_count),
+      .buf_store_valid_o              (mvm_buf_store_valid),
+      .dbg_guest_idx_i                ({3'd0, mvm_dbg_guest_idx_i[1:0]}),
+      .dbg_guest_val_o                (mvm_dbg_guest_val),
+      .dbg_guest_wr_en_i              (mvm_dbg_guest_wr_en_i),
+      .dbg_guest_wr_idx_i             ({3'd0, mvm_dbg_guest_wr_idx_i[1:0]}),
+      .dbg_guest_wr_val_i             (mvm_dbg_guest_wr_val_i),
+      .o_uop_ctr_o                    (),
+      .o_commit_ctr_o                 (),
+      .o_rollback_ctr_o               ()
+  );
+
+  // 4. PackCtrl (I11 decode_epoch & active_pack_hash barrier)
+  wire [2:0]  ctrl_pack_state;
+  wire [31:0] ctrl_active_pack_hash;
+  wire [7:0]  ctrl_decode_epoch;
+  wire        ctrl_freeze_admission;
+  wire        ctrl_cbc_inv_all;
+  wire        ctrl_inv_acked;
+
+  mosaic_chimera_ctrl #(
+      .CAM_ENTRIES  (32),
+      .PROG_ENTRIES (64),
+      .MICRO_DEPTH  (256),
+      .MAX_STEPS    (128)
+  ) u_ctrl (
+      .clk_i               (clk_i),
+      .rst_n_i             (rst_n_i),
+      .hw_caps_i           (ctrl_hw_caps_i),
+      .macro_inflight_i    (ctrl_macro_inflight_i),
+      .cbc_inv_ack_i       (ctrl_cbc_inv_ack_i),
+      .cfg_valid_i         (ctrl_cfg_valid_i),
+      .cfg_ready_o         (),
+      .cfg_op_i            (ctrl_cfg_op_i),
+      .cfg_idx_i           (ctrl_cfg_idx_i),
+      .cfg_subword_i       (ctrl_cfg_sw_i),
+      .cfg_data_i          (ctrl_cfg_data_i),
+      .cfg_reject_o        (),
+      .xcmd_valid_i        (ctrl_xcmd_valid_i),
+      .xcmd_ready_o        (),
+      .xcmd_op_i           (ctrl_xcmd_op_i),
+      .xcmd_arg_i          (ctrl_xcmd_arg_i),
+      .xcmd_ok_o           (),
+      .xcmd_reject_o       (),
+      .xcmd_fault_code_o   (),
+      .cfg_clear_all_o     (),
+      .parse_cam_we_o      (),
+      .parse_cam_idx_o     (),
+      .parse_cam_subword_o (),
+      .parse_cam_wdata_o   (),
+      .parse_prog_we_o     (),
+      .parse_prog_idx_o    (),
+      .parse_prog_wdata_o  (),
+      .micro_prog_we_o     (),
+      .micro_prog_idx_o    (),
+      .micro_prog_wdata_o  (),
+      .micro_tpl_we_o      (),
+      .micro_tpl_idx_o     (),
+      .micro_tpl_wdata_o   (),
+      .pack_state_o        (ctrl_pack_state),
+      .staged_state_o      (),
+      .active_valid_o      (),
+      .active_pack_hash_o  (ctrl_active_pack_hash),
+      .decode_epoch_o      (ctrl_decode_epoch),
+      .chimera_entered_o   (),
+      .freeze_admission_o  (ctrl_freeze_admission),
+      .cbc_inv_all_o       (ctrl_cbc_inv_all),
+      .inv_acked_o         (ctrl_inv_acked),
+      .o_activate_ctr_o    (),
+      .o_reject_ctr_o      ()
+  );
+
+  // Track concrete bounded termination cycles for u_pvm_small
+  reg [3:0] small_vm_cycles_q = 4'd0;
+  always @(posedge clk_i) begin
+    if (!rst_n_i) begin
+      small_vm_cycles_q <= 4'd0;
+    end else if (pvm_small_vm_running) begin
+      small_vm_cycles_q <= small_vm_cycles_q + 4'd1;
+    end else begin
+      small_vm_cycles_q <= 4'd0;
+    end
+  end
+
+  reg past_valid_q = 1'b0;
+  always @(posedge clk_i) past_valid_q <= 1'b1;
+
+  always @(posedge clk_i) begin
+    if (!past_valid_q) begin
+      assume(!rst_n_i);
+    end else begin
+      assume(rst_n_i);
+      assume($stable(mvm_dbg_guest_idx_i));
+
+      // I04/I05: No un-authorized store/MMIO before EXPANSION_DONE commit auth
+      if (mvm_dmem_req_valid && mvm_dmem_req_we) begin
+        assert(mvm_commit_authorized);
+        assert(mvm_dmem_req_commit_auth);
+      end
+
+      // I06: AtomicMacro leaves GuestStateBank untouched on fault/assist/redirect
+      if ($past(rst_n_i) && (mvm_dbg_guest_val != $past(mvm_dbg_guest_val))) begin
+        assert(mvm_commit_valid ||
+               $past(!mvm_macro_inflight && mvm_dbg_guest_wr_en_i &&
+                     (mvm_dbg_guest_wr_idx_i[1:0] == mvm_dbg_guest_idx_i[1:0])));
+      end
+      if (mvm_fault_valid || mvm_assist_valid) begin
+        assert(!mvm_commit_valid);
+        assert(mvm_delta_count == 3'd0);
+        assert(!mvm_buf_store_valid);
+        if ($past(rst_n_i) && !$past(!mvm_macro_inflight && mvm_dbg_guest_wr_en_i)) begin
+          assert(mvm_dbg_guest_val == $past(mvm_dbg_guest_val));
+        end
+      end
+
+      // I10: CBC never hits when !exec_perm_ok_i (or on same-cycle invalidation)
+      if (cbc_lookup_valid_i && !cbc_exec_perm_ok_i) begin
+        assert(!cbc_hit_o);
+      end
+      if (cbc_hit_o) begin
+        assert(cbc_exec_perm_ok_i);
+        assert(!cbc_inv_all_i);
+        assert(!(cbc_inv_page_valid_i && (cbc_phys_page_i == cbc_inv_phys_page_i)));
+      end
+
+      // I11: decode_epoch and active_pack_hash never update until drained & acked
+      if ($past(rst_n_i) && (ctrl_decode_epoch != $past(ctrl_decode_epoch))) begin
+        assert($past(ctrl_pack_state == PACK_QUIESCING));
+        assert($past(ctrl_freeze_admission));
+        assert($past(ctrl_macro_inflight_i == 1'b0));
+        assert($past(ctrl_cbc_inv_ack_i || ctrl_inv_acked));
+        assert(ctrl_decode_epoch == ($past(ctrl_decode_epoch) + 8'd1));
+      end
+      if ($past(rst_n_i) && (ctrl_active_pack_hash != $past(ctrl_active_pack_hash))) begin
+        assert($past(ctrl_pack_state == PACK_QUIESCING));
+        assert($past(ctrl_macro_inflight_i == 1'b0));
+        assert($past(ctrl_cbc_inv_ack_i || ctrl_inv_acked));
+      end
+
+      // I16: ParseVM terminates within MAX_STEPS
+      if (pvm_full_vm_running) begin
+        assert(pvm_full_step_cnt < 8'd128);
+      end
+      if ($past(rst_n_i) && $past(pvm_full_vm_running) && !$past(pvm_abort_i) &&
+          ($past(pvm_full_step_cnt) == 8'd127) && !$past(pvm_full_vm_accepted)) begin
+        assert(!pvm_full_vm_running);
+        assert(pvm_full_reject);
+        assert(pvm_full_fault != FAULT_NONE);
+      end
+      if ($past(rst_n_i) && $past(pvm_small_vm_running) && !$past(pvm_abort_i) &&
+          ($past(pvm_small_step_cnt) == 8'd7) && !$past(pvm_small_vm_accepted)) begin
+        assert(!pvm_small_vm_running);
+        assert(pvm_small_reject);
+        assert(pvm_small_fault != FAULT_NONE);
+      end
+      if (pvm_small_vm_running) begin
+        assert(pvm_small_step_cnt < 8'd8);
+        assert(small_vm_cycles_q == pvm_small_step_cnt[3:0]);
+        assert(small_vm_cycles_q < 4'd8);
+      end else begin
+        assert(small_vm_cycles_q <= 4'd8);
+      end
+    end
+  end
+endmodule
+
+[files]
+rtl/core/mosaic_chimera_parsevm.sv
+rtl/core/mosaic_chimera_cbc.sv
+rtl/core/mosaic_chimera_microvm.sv
+rtl/core/mosaic_chimera_ctrl.sv
+rtl/core/mosaic_chimera_top.sv
