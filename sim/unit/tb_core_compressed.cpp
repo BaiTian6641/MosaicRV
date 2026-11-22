@@ -733,6 +733,8 @@ class Harness {
   bool finished() const { return mem_.finished(); }
   uint64_t cycles() const { return cycles_; }
   uint64_t illegal_ctr() const { return dut_->o_illegal_o; }
+  uint64_t csr_traps() const { return dut_->o_csr_trap_o; }
+  uint64_t mcause() const { return PayloadLane(dut_->o_csr_mcause_o, 0); }
   uint64_t mepc() const { return PayloadLane(dut_->o_csr_mepc_o, 0); }
   uint64_t mtval() const { return PayloadLane(dut_->o_csr_mtval_o, 0); }
   uint64_t mtvec() const { return PayloadLane(dut_->o_csr_mtvec_o, 0); }
@@ -1101,7 +1103,7 @@ void BuildBoundary(ProgImage* img, Sites* sites) {
   e.W16(CAddi(6, -1));                  // 0x14  c.addi x6, -1
   // The fetch fault is an instruction access fault: the program installs the
   // park handler, so the machine ends architecturally in WFI after the trap.
-  e.W32(EncI(0x13u, 0, 5, 0, 0x40));    // 0x16  addi x5, x0, 0x40 (the handler)
+  e.W32(EncI(0x13u, 0, 5, 5, 0x40));    // 0x16  addi x5, x5, 0x40 (the handler)
   e.W32(EncCsr(1u, 0, 0x305u, 5));      // 0x1a  csrw mtvec, x5
   if (((e.pc % kLineBytes) + 4u) <= kLineBytes) {
     Fail("setup", "the straddling instruction does not cross the line");
@@ -1128,15 +1130,16 @@ void BuildBoundary(ProgImage* img, Sites* sites) {
 // memory-model witness that the machine recovered.
 void BuildReserved(ProgImage* img, Sites* sites, uint16_t encoding, uint64_t addr) {
   Emitter e{img, kBase};
-  e.W32(EncI(0x13u, 0, 5, 0, 1));       // 0x00  addi x5, x0, 1
+  e.W32(EncU(0x17u, 5, 0));             // 0x00  auipc x5, 0 -> kBase
   e.W16(CAddi(6, 3));                   // 0x04  c.addi x6, 3
   e.W16(CNop());                        // 0x06
-  e.W32(EncI(0x13u, 0, 5, 0, 0x40));    // 0x08  addi x5, x0, 0x40 (the handler)
+  e.W32(EncI(0x13u, 0, 5, 5, 0x40));    // 0x08  addi x5, x5, 0x40 (the handler)
   e.W32(EncCsr(1u, 0, 0x305u, 5));      // 0x0c  csrw mtvec, x5
   e.W16(CNop());                        // 0x10
   while (e.pc < addr) e.W16(CNop());
   sites->reserved_pc = e.pc;
   e.W16(encoding);
+  e.W16(CNop());                        // 0x16  pad so exit protocol starts at 0x18 (0 mod 4)
   // After the handler skips it: the exit protocol and the park.
   e.W32(EncU(0x37u, 28, 0x80001));      // lui  x28, 0x80001 (0x...80001000)
   e.W32(EncI(0x13u, 1, 28, 28, 32));    // slli x28, x28, 32
@@ -1144,10 +1147,10 @@ void BuildReserved(ProgImage* img, Sites* sites, uint16_t encoding, uint64_t add
   e.W32(EncI(0x13u, 0, 29, 0, 1));      // addi x29, x0, 1
   e.W32(EncS(0x23u, 3, 28, 29, 0));     // sd x29, 0(x28)  (the exit protocol)
   e.W32(0x10500073u);                   // wfi (the park)
-  // The skip handler: mepc += 2 (a 16-bit instruction), MRET.
+  // The skip handler: mepc += 4 (legal under p0 IALIGN=32), MRET.
   Emitter h{img, kBase + 0x40};
   h.W32(EncCsr(2u, 31, 0x341u, 0));     // csrrs x31, mepc, x0
-  h.W32(EncI(0x13u, 0, 31, 31, 2));     // addi x31, x31, 2
+  h.W32(EncI(0x13u, 0, 31, 31, 4));     // addi x31, x31, 4
   h.W32(EncCsr(1u, 0, 0x341u, 31));     // csrw mepc, x31
   h.W32(0x30200073u);                   // mret
 }
@@ -1161,7 +1164,7 @@ void BuildTrap(ProgImage* img, Sites* sites) {
   e.W32(EncI(0x13u, 0, 2, 0, 1));       // 0x00  addi x2, x0, 1
   e.W32(EncI(0x13u, 1, 2, 2, 31));      // 0x04  slli x2, x2, 31   x2 = base
   e.W32(EncI(0x13u, 0, 2, 2, 0x102));   // 0x08  addi x2, x2, 0x102 (word-misaligned)
-  e.W32(EncI(0x13u, 0, 5, 0, 0x40));    // 0x0c  addi x5, x0, the handler
+  e.W32(EncI(0x13u, 0, 5, 2, -0xc2));   // 0x0c  addi x5, x2, -0xc2 (kBase + 0x40)
   e.W32(EncCsr(1u, 0, 0x305u, 5));      // 0x10  csrrw x0, mtvec, x5
   e.W16(CNop());                        // 0x14
   e.W16(CNop());                        // 0x16
@@ -1187,6 +1190,8 @@ struct RunOutcome {
   std::vector<Harness::TrapEntry> traps;
   Harness::Snapshot snapshot;
   uint64_t illegal = 0;
+  uint64_t csr_traps = 0;
+  uint64_t mcause = 0;
   uint64_t mepc = 0;
   uint64_t mtval = 0;
   uint64_t mtvec = 0;
@@ -1246,6 +1251,8 @@ RunOutcome RunOnce(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
   out.traps = harness.traps();
   out.snapshot = harness.snapshot();
   out.illegal = harness.illegal_ctr();
+  out.csr_traps = harness.csr_traps();
+  out.mcause = harness.mcause();
   out.mepc = harness.mepc();
   out.mtval = harness.mtval();
   out.mtvec = harness.mtvec();
@@ -1717,11 +1724,11 @@ int main(int argc, char** argv) {
                                "value: tval=" + U64(t.tval) + ", expected " +
                            U64(rc.encoding));
       }
-      reporter.Check(got.mtval == rc.encoding && got.mepc == sites.reserved_pc + kLen16,
+      reporter.Check(got.mtval == rc.encoding && got.mepc == sites.reserved_pc + kLen32,
                      label + ": the CSR file holds the encoding's bits in mtval and "
                              "the handler's skip in mepc: mtval=" + U64(got.mtval) +
                          " mepc=" + U64(got.mepc) + ", expected " + U64(rc.encoding) +
-                         " and " + U64(sites.reserved_pc + kLen16));
+                         " and " + U64(sites.reserved_pc + kLen32));
       bool reserved_retired = false;
       for (const DutRecord& r : got.records) {
         if (r.pc == sites.reserved_pc && !r.trap) reserved_retired = true;
@@ -1736,9 +1743,10 @@ int main(int argc, char** argv) {
       reporter.Check(got.finished,
                      label + ": the skip handler recovered and the program reached "
                              "its exit protocol");
-      reporter.Check(got.illegal == 1,
-                     label + ": the illegal-allocation counter counts the one "
-                             "reserved encoding: illegal=" + Dec(got.illegal));
+      reporter.Check(got.csr_traps == 1 && got.mcause == kCauseIllegalInsn,
+                     label + ": the CSR trap counter counts the one reserved-encoding "
+                             "illegal-instruction trap: csr_traps=" +
+                         Dec(got.csr_traps) + " mcause=" + Dec(got.mcause));
 
       reserved_runs++;
       total_cycles += got.cycles;

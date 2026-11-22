@@ -1799,7 +1799,8 @@ void PhaseInOrder(Bench* b) {
              "dual-commit", "flush lost or reordered an authorised pair");
   b->CheckMemory();
 
-  // A committed offer is held, unchanged, while the endpoint is busy.
+  // Physical acknowledgement backpressure holds back the next committed store
+  // while the endpoint is busy without dropping or un-authorising it.
   b->Fresh();
   const Ident h0 = IdentOf(40, 0);
   const Ident h1 = IdentOf(41, 0);
@@ -1808,13 +1809,36 @@ void PhaseInOrder(Bench* b) {
   b->CommitStore(b->MakeId(h0), true, 20);
   b->CommitStore(b->MakeId(h1), true, 20);
   b->RunIdleSlow(10, 20);
-  b->Require(b->seen().drain_valid, "in-order",
-             "the authorised head stopped being offered while the endpoint was busy");
-  b->Require(b->seen().drain_base == kRamBase + 0x4108, "in-order",
-             "the held offer is not the next authorised store (0x" +
-                 U64(b->seen().drain_base) + ")");
-  b->RunIdleSlow(4, 20);
+  b->Require(!b->seen().drain_valid, "in-order",
+             "the next authorised store was offered while the previous store was still in flight");
+  b->Require(b->seen().ep_busy, "in-order",
+             "the endpoint did not stay busy during the in-flight store window");
+  b->Require(b->seen().count == 1, "in-order",
+             "expected 1 store held in queue while endpoint busy, got " + Dec(b->seen().count));
+  b->Require(b->seen().auth_cnt == 1, "in-order",
+             "expected 1 authorised store held in queue while endpoint busy, got " +
+                 Dec(b->seen().auth_cnt));
+  bool saw_h1_offer = false;
+  uint64_t h1_base = 0;
+  for (int i = 0; i < 40; i++) {
+    Stim s;
+    s.latency = 20;
+    b->Cycle(s, false);
+    if (b->seen().drain_valid) {
+      saw_h1_offer = true;
+      h1_base = b->seen().drain_base;
+      break;
+    }
+  }
+  b->Require(saw_h1_offer, "in-order",
+             "the held authorised store was never offered after the endpoint drained h0");
+  b->Require(h1_base == kRamBase + 0x4108, "in-order",
+             "the held offer is not the next authorised store (0x" + U64(h1_base) + ")");
   b->Settle(200);
+  const std::vector<uint64_t>& held_log = b->mem().request_log();
+  b->Require(held_log.size() == 2 && held_log[0] == kRamBase + 0x4100 &&
+                 held_log[1] == kRamBase + 0x4108,
+             "in-order", "backpressured stores drained out of order or were dropped");
   b->CheckMemory();
   b->EndPhase();
 }

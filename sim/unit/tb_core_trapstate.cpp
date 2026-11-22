@@ -482,10 +482,11 @@ void EmitScenario(Asm* a, Kind kind, Place place, int index,
   // ---- placement-specific older work ----
   switch (place) {
     case Place::kAway:
-      // A dependent chain of 24 older instructions: the faulting instruction
-      // sits behind them in the reorder buffer and is resolved (captured) before
-      // they have all retired.
-      for (int k = 0; k < 24; k++) a->Addi(25, 25, 1);
+      // A dependent chain behind a multi-cycle multiply: the faulting
+      // instruction sits behind them in the reorder buffer and is resolved
+      // (captured) before they have all retired.
+      a->Mul(25, 8, 9);
+      for (int k = 0; k < 8; k++) a->Addi(25, 25, 1);
       break;
     case Place::kSameCycle:
       // Exactly one older independent instruction immediately ahead of the
