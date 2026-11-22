@@ -10,7 +10,7 @@
  "image": "",
  "expect": "",
  "tool": "Verilator 5.052 2026-09-05",
- "timestamp": "2026-11-22T07:29:09Z",
+ "timestamp": "2026-11-22T08:05:09Z",
  "first_mismatch": "",
  "provenance": {
   "schema_version": 1,
@@ -175,7 +175,7 @@
    "sim/unit/wb_env.h": "7941ae2c5aa01fe0f388543d77f8e04a17ad405698f129abc017c55b971c36d4"
   },
   "test_binary_sha256": "4f18020474866e646bec32b4f7b1af3637263e872e99ac0dce8b33eeaaf803dd",
-  "build_command": "verilator --cc --exe --build --build-jobs 4 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_shadow_dvr -Mdir /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/build/p0/unit/vx.shadow_dvr/obj_dir -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/build/p0/sim -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/rtl/core -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/rtl/common -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/build/p0/rtl -CFLAGS -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/sim/common -CFLAGS -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/build/p0/sim -o /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/build/p0/unit/vx.shadow_dvr/vx.shadow_dvr /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/rtl/core/mosaic_shadow_dvr.sv /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/sim/unit/tb_shadow_dvr.cpp /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/sim/common/sim_common.cpp",
+  "build_command": "verilator --cc --exe --build --build-jobs 6 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_shadow_dvr -Mdir /Users/flare/MosaicRV/build/p0/unit/vx.shadow_dvr/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -o /Users/flare/MosaicRV/build/p0/unit/vx.shadow_dvr/vx.shadow_dvr /Users/flare/MosaicRV/rtl/core/mosaic_shadow_dvr.sv /Users/flare/MosaicRV/sim/unit/tb_shadow_dvr.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
   "observed_exit": 0
  }
 }
