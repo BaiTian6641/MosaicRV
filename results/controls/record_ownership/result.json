@@ -7,8 +7,8 @@
    "exit": 0,
    "expected_exit": 0,
    "input_hashes": [
-    "df019b48213a52e4c397685852e07b0b683efd90e03ef9ecb1a7a4ba8e56fb1e",
-    "8fcc5e8664c419c176e2f036ff5ca54efbb0f8134069bbfada67b4befaeb47ad"
+    "162ad3e04c99edf9758fd0e382d0855a82c9955795c6d6b171948abb6c5360a2",
+    "1727f5e6870afd48ce68373a95f78dc2273e55119f1966535f20138c5050b6d4"
    ],
    "first_failure": "shipping input accepted",
    "verdict": "PASS"
@@ -19,8 +19,8 @@
    "exit": 0,
    "expected_exit": 0,
    "input_hashes": [
-    "df019b48213a52e4c397685852e07b0b683efd90e03ef9ecb1a7a4ba8e56fb1e",
-    "8fcc5e8664c419c176e2f036ff5ca54efbb0f8134069bbfada67b4befaeb47ad"
+    "162ad3e04c99edf9758fd0e382d0855a82c9955795c6d6b171948abb6c5360a2",
+    "1727f5e6870afd48ce68373a95f78dc2273e55119f1966535f20138c5050b6d4"
    ],
    "first_failure": "shipping input accepted",
    "verdict": "PASS"
@@ -31,8 +31,8 @@
    "exit": 1,
    "expected_exit": 1,
    "input_hashes": [
-    "a8a9250b7a8773e203853b3028f553161a30752028100aae60dd974054a702ec",
-    "8fcc5e8664c419c176e2f036ff5ca54efbb0f8134069bbfada67b4befaeb47ad"
+    "767c1bb459e5cddd445904ad27035926947bdf4190a9e4ea979c00a8107e24ed",
+    "1727f5e6870afd48ce68373a95f78dc2273e55119f1966535f20138c5050b6d4"
    ],
    "first_failure": "registry: case ablation.i078_aggregation_axes cites undefined task 'I-059a'",
    "verdict": "PASS"
@@ -43,8 +43,8 @@
    "exit": 1,
    "expected_exit": 1,
    "input_hashes": [
-    "df019b48213a52e4c397685852e07b0b683efd90e03ef9ecb1a7a4ba8e56fb1e",
-    "430e512b83e7ccf4d1e28ad70558c0fd02622aeda24c45bdfe719ef19ea0134d"
+    "162ad3e04c99edf9758fd0e382d0855a82c9955795c6d6b171948abb6c5360a2",
+    "f5dddba91f7c9d4159dfc1ee3344f2c86b0e924ad7d8a17bdfc2311e4bb586a7"
    ],
    "first_failure": "status: delivered_tasks cites undefined task 'I-999'",
    "verdict": "PASS"
@@ -55,8 +55,8 @@
    "exit": 1,
    "expected_exit": 1,
    "input_hashes": [
-    "df019b48213a52e4c397685852e07b0b683efd90e03ef9ecb1a7a4ba8e56fb1e",
-    "430e512b83e7ccf4d1e28ad70558c0fd02622aeda24c45bdfe719ef19ea0134d"
+    "162ad3e04c99edf9758fd0e382d0855a82c9955795c6d6b171948abb6c5360a2",
+    "f5dddba91f7c9d4159dfc1ee3344f2c86b0e924ad7d8a17bdfc2311e4bb586a7"
    ],
    "first_failure": "ERROR status delivered_tasks cites undefined task I-999",
    "verdict": "PASS"
@@ -67,8 +67,8 @@
    "exit": 1,
    "expected_exit": 1,
    "input_hashes": [
-    "df019b48213a52e4c397685852e07b0b683efd90e03ef9ecb1a7a4ba8e56fb1e",
-    "705f9f3f8213dfec082057eb6f878fc34ac3f6e810ca90cb1b1e733279c57b02"
+    "162ad3e04c99edf9758fd0e382d0855a82c9955795c6d6b171948abb6c5360a2",
+    "bf1c01505b60bfc79bda558ae9552bb67579195e1cf7c06791e54d3b76c244c8"
    ],
    "first_failure": "status: evidence cites undefined task 'I-999'",
    "verdict": "PASS"
@@ -79,8 +79,8 @@
    "exit": 1,
    "expected_exit": 1,
    "input_hashes": [
-    "df019b48213a52e4c397685852e07b0b683efd90e03ef9ecb1a7a4ba8e56fb1e",
-    "2ea9451cb6ddc7bd19032e900e2f1d28c9d131ae2d28f7eba25d39d04caceedc"
+    "162ad3e04c99edf9758fd0e382d0855a82c9955795c6d6b171948abb6c5360a2",
+    "bb8ec726fa417bf0abc54ddfc6bb635528de948be6f5fbbcb8c4c88bbbcf616d"
    ],
    "first_failure": "status: blocked_tasks cites undefined task 'I-999'",
    "verdict": "PASS"
@@ -91,8 +91,8 @@
    "exit": 1,
    "expected_exit": 1,
    "input_hashes": [
-    "df019b48213a52e4c397685852e07b0b683efd90e03ef9ecb1a7a4ba8e56fb1e",
-    "155ff566608467a66c273811183db23533a61262b534a78548e4db3cd8db3c99"
+    "162ad3e04c99edf9758fd0e382d0855a82c9955795c6d6b171948abb6c5360a2",
+    "8457524c5d75899fe56115f45dc04a6ce80111f0923414a54e551483d5909fe4"
    ],
    "first_failure": "status: resolved_blocks cites undefined task 'I-999'",
    "verdict": "PASS"

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 
 #include "Vmosaic_system_top.h"
 #include "mosaic_platform.h"
+#include "sim_common.h"
 #include "verilated.h"
 
 namespace {
@@ -596,14 +598,41 @@ class AccelSocHarness {
 }  // namespace
 
 int main(int argc, char** argv) {
-  Verilated::commandArgs(argc, argv);
-  uint64_t max_cycles = 40000ULL;
+  std::vector<char*> filtered_args;
+  filtered_args.push_back(argv[0]);
+  bool has_case = false;
+  uint64_t legacy_cycles = 0;
   for (int i = 1; i < argc; ++i) {
     if (std::strncmp(argv[i], "--cycles=", 9) == 0) {
-      max_cycles = std::strtoull(argv[i] + 9, nullptr, 10);
+      legacy_cycles = std::strtoull(argv[i] + 9, nullptr, 10);
+    } else {
+      if (std::strcmp(argv[i], "--case") == 0) has_case = true;
+      filtered_args.push_back(argv[i]);
     }
   }
+  static char kDefCaseFlag[] = "--case";
+  static char kDefCaseName[] = "soc.system_loomrv_accel";
+  if (!has_case) {
+    filtered_args.push_back(kDefCaseFlag);
+    filtered_args.push_back(kDefCaseName);
+  }
 
+  mosaic::Options options;
+  std::string err;
+  if (!mosaic::Options::Parse(int(filtered_args.size()), filtered_args.data(),
+                              &options, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return mosaic::kExitUsage;
+  }
+  Verilated::commandArgs(int(filtered_args.size()), filtered_args.data());
+
+  mosaic::Reporter reporter(
+      options, std::string("Verilator ") + Verilated::productVersion());
+  const uint64_t max_cycles = std::max<uint64_t>(
+      legacy_cycles ? legacy_cycles : options.max_cycles, 250000ULL);
+
+  bool ok = true;
+  std::string summary;
   try {
     uint64_t out_w[4];
     for (uint64_t i = 0; i < 4; ++i) {
@@ -788,10 +817,29 @@ int main(int argc, char** argv) {
       throw std::runtime_error("Expected DMA write to invalidate Hart 1 LR.D reservation!");
     }
 
-    std::printf(
-        "PASS [tb_system_loomrv_accel] profile=%s ext=%d cyc=%llu dma_wr=%u "
+    reporter.Check(sh.ExitCode() == 1U && sh.UartLog() == "RP",
+                   "LoomRV SoC CLINT exit and UART output");
+    reporter.Check(dut->o_accel_cmd_accept_ctr_o >= 5U &&
+                       dut->o_accel_reject_epoch_ctr_o >= 4U &&
+                       dut->accel_reshape_gen_o == 1U,
+                   "mosaic_accel_port epoch guard, credit accounting, and quiescent reshape");
+    reporter.Check(dut->o_h1_unconv_l0_hit_cnt_o > 0U &&
+                       dut->o_h1_unconv_l0_inv_cnt_o > 0U &&
+                       dut->o_coh_llb_inv_ctr_o > 0U &&
+                       dut->o_accel_dma_wr_ctr_o >= 7U,
+                   "coherent DMA write and Hart 1 Tile-L0 snoop invalidation");
+    if (kHasExtendedIsa) {
+      reporter.Check(dut->o_h1_res_ext_inval_ctr_o > 0U &&
+                         dut->o_h1_sc_fail_ctr_o > 0U,
+                     "DMA write invalidated Hart 1 LR.D reservation");
+    }
+
+    char sbuf[512];
+    std::snprintf(
+        sbuf, sizeof(sbuf),
+        "profile=%s ext=%d cyc=%llu dma_wr=%u "
         "accept=%u reject=%u stale_done=%u reshape_gen=%u l0_hit=%u l0_inv=%u "
-        "coh_snoop=%u coh_llb=%u res_inval=%u sc_fail=%u uart=%s\n",
+        "coh_snoop=%u coh_llb=%u res_inval=%u sc_fail=%u uart=%s",
         MOSAIC_PROFILE_NAME,
         kHasExtendedIsa ? 1 : 0,
         static_cast<unsigned long long>(sh.Cycles()),
@@ -807,10 +855,13 @@ int main(int argc, char** argv) {
         dut->o_h1_res_ext_inval_ctr_o,
         dut->o_h1_sc_fail_ctr_o,
         sh.UartLog().c_str());
-    return 0;
+    summary = sbuf;
+    ok = (reporter.failures() == 0);
   } catch (const std::exception& e) {
-    std::fprintf(stderr, "FAIL [tb_system_loomrv_accel] profile=%s: %s\n",
-                 MOSAIC_PROFILE_NAME, e.what());
-    return 1;
+    ok = false;
+    summary = std::string("profile=") + MOSAIC_PROFILE_NAME + " error: " + e.what();
+    reporter.Mismatch("system_loomrv_accel", "PASS", e.what());
+    reporter.Check(false, summary);
   }
+  return reporter.Finish(ok ? "PASS" : "FAIL", summary);
 }

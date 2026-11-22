@@ -1,5 +1,5 @@
 # profile p3
-$ /Users/flare/MosaicRV/build/p3/unit/diel.scalar_core/diel.scalar_core --case diel.scalar_core --out /Users/flare/MosaicRV/results/unit/diel.scalar_core/p3 --seed 0 --max-cycles 40000000
+$ /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/build/p3/unit/diel.scalar_core/diel.scalar_core --case diel.scalar_core --out /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/results/unit/diel.scalar_core/p3 --seed 1 --max-cycles 40000000
 DIEL COVERED add route=fixed data_operands=register DATA sweeps=281
 DIEL COVERED sub route=fixed data_operands=register DATA sweeps=281
 DIEL COVERED sll route=fixed data_operands=register DATA sweeps=281

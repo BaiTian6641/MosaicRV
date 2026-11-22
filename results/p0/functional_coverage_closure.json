@@ -863,7 +863,7 @@
       },
       "proof_type": "formal_sby_bmc_and_inductive",
       "rtl_authority": "rtl/core/mosaic_owner_fsm.sv",
-      "rtl_authority_sha256": "a11671b3e0a1464b8914285c534d554cdc73517259a77eb58633fc1318688963",
+      "rtl_authority_sha256": "95ded77d46fd47f5dbcd66177441c45c098107d1d970537f21b45183f432e3f5",
       "formal_property": "p_unr05_no_admit_while_draining",
       "justification": "During ownership handoff states S_STOP, S_DRAIN, S_ACK, and S_PUBLISH, mosaic_owner_fsm asserts `o_stop_admit = 1` and blocks new uOP admissions until the transition completes.",
       "violated_in_sim": false

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 
 #include "Vmosaic_system_top.h"
 #include "mosaic_platform.h"
+#include "sim_common.h"
 #include "verilated.h"
 
 namespace {
@@ -1465,14 +1467,41 @@ void CheckMetrics(const RunMetrics& m, bool unconv_all) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  Verilated::commandArgs(argc, argv);
-  uint64_t max_cycles = 250000ULL;
+  std::vector<char*> filtered_args;
+  filtered_args.push_back(argv[0]);
+  bool has_case = false;
+  uint64_t legacy_cycles = 0;
   for (int i = 1; i < argc; ++i) {
     if (std::strncmp(argv[i], "--cycles=", 9) == 0) {
-      max_cycles = std::strtoull(argv[i] + 9, nullptr, 10);
+      legacy_cycles = std::strtoull(argv[i] + 9, nullptr, 10);
+    } else {
+      if (std::strcmp(argv[i], "--case") == 0) has_case = true;
+      filtered_args.push_back(argv[i]);
     }
   }
+  static char kDefCaseFlag[] = "--case";
+  static char kDefCaseName[] = "soc.system_coherence_smp";
+  if (!has_case) {
+    filtered_args.push_back(kDefCaseFlag);
+    filtered_args.push_back(kDefCaseName);
+  }
 
+  mosaic::Options options;
+  std::string err;
+  if (!mosaic::Options::Parse(int(filtered_args.size()), filtered_args.data(),
+                              &options, &err)) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return mosaic::kExitUsage;
+  }
+  Verilated::commandArgs(int(filtered_args.size()), filtered_args.data());
+
+  mosaic::Reporter reporter(
+      options, std::string("Verilator ") + Verilated::productVersion());
+  const uint64_t max_cycles = std::max<uint64_t>(
+      legacy_cycles ? legacy_cycles : options.max_cycles, 250000ULL);
+
+  bool ok = true;
+  std::string summary;
   try {
     const std::vector<uint8_t> rom = BuildBootRomProgram();
     const std::vector<uint8_t> ram = BuildSmpRamProgram();
@@ -1486,6 +1515,8 @@ int main(int argc, char** argv) {
       m_base = sh.CollectMetrics();
       CheckMetrics(m_base, /*unconv_all=*/false);
     }
+    reporter.Check(m_base.exit_code == 1U && m_base.uart_text == "SMP_OK\n",
+                   "base unconv=0 SMP coherence and CLINT exit");
 
     // Run 2: Full Unconventional B1-B5 SMP coherence (unconv_all = 1)
     RunMetrics m_unconv{};
@@ -1496,16 +1527,25 @@ int main(int argc, char** argv) {
       m_unconv = sh.CollectMetrics();
       CheckMetrics(m_unconv, /*unconv_all=*/true);
     }
+    reporter.Check(m_unconv.exit_code == 1U && m_unconv.uart_text == "SMP_OK\n" &&
+                       m_unconv.h1_l0_hits > 0U && m_unconv.h1_l0_invs > 0U,
+                   "unconv=1 SMP coherence, Tile-L0 hits, and snoop invalidations");
 
-    if (m_base.digest != m_unconv.digest || m_base.uart_text != m_unconv.uart_text ||
-        m_base.exit_code != m_unconv.exit_code) {
+    const bool arch_match = (m_base.digest == m_unconv.digest) &&
+                            (m_base.uart_text == m_unconv.uart_text) &&
+                            (m_base.exit_code == m_unconv.exit_code);
+    reporter.Check(arch_match,
+                   "architectural digest/UART/exit identical between unconv=0 and unconv=1");
+    if (!arch_match) {
       throw std::runtime_error("Architectural mismatch between unconv=0 and unconv=1 runs!");
     }
 
-    std::printf(
-        "PASS [tb_system_coherence_smp] profile=%s ext=%d digest=0x%016llx "
+    char sbuf[512];
+    std::snprintf(
+        sbuf, sizeof(sbuf),
+        "profile=%s ext=%d digest=0x%016llx "
         "base(cyc=%llu ic0_hit=%u ic1_hit=%u coh=%u inv=%u/%u) "
-        "unconv(cyc=%llu h1_l0_hit=%u h1_l0_inv=%u ext_inv=%u sc=%u/%u irq=%u)\n",
+        "unconv(cyc=%llu h1_l0_hit=%u h1_l0_inv=%u ext_inv=%u sc=%u/%u irq=%u)",
         MOSAIC_PROFILE_NAME,
         kHasExtendedIsa ? 1 : 0,
         static_cast<unsigned long long>(m_base.digest),
@@ -1516,10 +1556,13 @@ int main(int argc, char** argv) {
         m_unconv.h1_l0_hits, m_unconv.h1_l0_invs,
         m_unconv.h1_ext_invals, m_unconv.h1_sc_ok, m_unconv.h1_sc_fail,
         m_unconv.h1_irq_traps);
-    return 0;
+    summary = sbuf;
+    ok = (reporter.failures() == 0);
   } catch (const std::exception& e) {
-    std::fprintf(stderr, "FAIL [tb_system_coherence_smp] profile=%s: %s\n",
-                 MOSAIC_PROFILE_NAME, e.what());
-    return 1;
+    ok = false;
+    summary = std::string("profile=") + MOSAIC_PROFILE_NAME + " error: " + e.what();
+    reporter.Mismatch("system_coherence_smp", "PASS", e.what());
+    reporter.Check(false, summary);
   }
+  return reporter.Finish(ok ? "PASS" : "FAIL", summary);
 }

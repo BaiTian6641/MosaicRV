@@ -540,6 +540,40 @@
    "max_cycles": 50000,
    "seed": 1
   },
+  "chimera.core_units": {
+   "task": "I-009",
+   "top": "mosaic_chimera_top",
+   "rtl": [
+    "rtl/core/mosaic_chimera_parsevm.sv",
+    "rtl/core/mosaic_chimera_cbc.sv",
+    "rtl/core/mosaic_chimera_microvm.sv",
+    "rtl/core/mosaic_chimera_ctrl.sv",
+    "rtl/core/mosaic_chimera_top.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_chimera_core.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "chimera.dual_isa_mvp": {
+   "task": "I-010",
+   "top": "mosaic_chimera_top",
+   "rtl": [
+    "rtl/core/mosaic_chimera_parsevm.sv",
+    "rtl/core/mosaic_chimera_cbc.sv",
+    "rtl/core/mosaic_chimera_microvm.sv",
+    "rtl/core/mosaic_chimera_ctrl.sv",
+    "rtl/core/mosaic_chimera_top.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_chimera_dual_isa.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
   "cluster.alu_parallel_completion": {
    "task": "I-023",
    "top": "mosaic_cluster_tb",
@@ -2168,6 +2202,45 @@
    "max_cycles": 50000,
    "seed": 1
   },
+  "ef.dataflow_fusion": {
+   "task": "I-027",
+   "top": "mosaic_dataflow_fusion",
+   "rtl": [
+    "rtl/core/mosaic_dataflow_fusion.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_dataflow_fusion.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "ef.lt_classifier": {
+   "task": "I-030",
+   "top": "mosaic_lt_classifier",
+   "rtl": [
+    "rtl/core/mosaic_lt_classifier.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_lt_classifier.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "ef.tile_rc": {
+   "task": "I-025",
+   "top": "mosaic_tile_rc",
+   "rtl": [
+    "rtl/core/mosaic_tile_rc.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_tile_rc.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
   "epoch.lease_generation_wraparound": {
    "task": "V-031",
    "top": "mosaic_fabric_transition_tb",
@@ -3779,6 +3852,19 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "mem.icache_post_mmu": {
+   "task": "I-042",
+   "top": "mosaic_icache",
+   "rtl": [
+    "rtl/core/mosaic_icache.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_icache.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
   "mem.visibility_provenance": {
    "task": "V-018",
    "top": "mosaic_core_tb",
@@ -3986,6 +4072,58 @@
     "p2",
     "p3"
    ]
+  },
+  "mp.imc_qos": {
+   "task": "I-043",
+   "top": "mosaic_imc",
+   "rtl": [
+    "rtl/core/mosaic_imc.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_imc.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "mp.mpp_gate": {
+   "task": "I-046",
+   "top": "mosaic_mpp_gate",
+   "rtl": [
+    "rtl/core/mosaic_mpp_gate.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_mpp_gate.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "mp.preview_token": {
+   "task": "I-035",
+   "top": "mosaic_preview_token",
+   "rtl": [
+    "rtl/core/mosaic_preview_token.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_preview_token.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "mp.tile_l0": {
+   "task": "I-060",
+   "top": "mosaic_tile_l0",
+   "rtl": [
+    "rtl/core/mosaic_tile_l0.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_tile_l0.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
   },
   "muldiv.engine_arbitration": {
    "task": "I-012",
@@ -6146,6 +6284,189 @@
    "max_cycles": 200000,
    "seed": 1
   },
+  "soc.loomrv_accel_port": {
+   "task": "I-047",
+   "top": "mosaic_accel_port",
+   "rtl": [
+    "rtl/soc/mosaic_accel_port.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_accel_port.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "soc.system_coherence_smp": {
+   "task": "I-065",
+   "top": "mosaic_system_top",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_amo_unit.sv",
+    "rtl/core/mosaic_bottleneck_ctrl.sv",
+    "rtl/core/mosaic_cache.sv",
+    "rtl/core/mosaic_cache_line_bridge.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_dataflow_fusion.sv",
+    "rtl/core/mosaic_idec_queue.sv",
+    "rtl/core/mosaic_imc.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_l1_cache_path.sv",
+    "rtl/core/mosaic_llb.sv",
+    "rtl/core/mosaic_load_queue.sv",
+    "rtl/core/mosaic_locality_path.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_lt_classifier.sv",
+    "rtl/core/mosaic_mpp_gate.sv",
+    "rtl/core/mosaic_mshr.sv",
+    "rtl/core/mosaic_pmp.sv",
+    "rtl/core/mosaic_prefetch.sv",
+    "rtl/core/mosaic_preview_token.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_ptw2.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_shadow_dvr.sv",
+    "rtl/core/mosaic_store_queue.sv",
+    "rtl/core/mosaic_tile_l0.sv",
+    "rtl/core/mosaic_tile_rc.sv",
+    "rtl/core/mosaic_tlb.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_rep.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_icache.sv",
+    "rtl/core/mosaic_coherence_dir.sv",
+    "rtl/soc/mosaic_soc.sv",
+    "rtl/soc/mosaic_accel_port.sv",
+    "rtl/soc/mosaic_system_top.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_system_coherence_smp.cpp"
+   ],
+   "max_cycles": 300000,
+   "seed": 1
+  },
+  "soc.system_loomrv_accel": {
+   "task": "I-076",
+   "top": "mosaic_system_top",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_amo_unit.sv",
+    "rtl/core/mosaic_bottleneck_ctrl.sv",
+    "rtl/core/mosaic_cache.sv",
+    "rtl/core/mosaic_cache_line_bridge.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_dataflow_fusion.sv",
+    "rtl/core/mosaic_idec_queue.sv",
+    "rtl/core/mosaic_imc.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_l1_cache_path.sv",
+    "rtl/core/mosaic_llb.sv",
+    "rtl/core/mosaic_load_queue.sv",
+    "rtl/core/mosaic_locality_path.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_lt_classifier.sv",
+    "rtl/core/mosaic_mpp_gate.sv",
+    "rtl/core/mosaic_mshr.sv",
+    "rtl/core/mosaic_pmp.sv",
+    "rtl/core/mosaic_prefetch.sv",
+    "rtl/core/mosaic_preview_token.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_ptw2.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_shadow_dvr.sv",
+    "rtl/core/mosaic_store_queue.sv",
+    "rtl/core/mosaic_tile_l0.sv",
+    "rtl/core/mosaic_tile_rc.sv",
+    "rtl/core/mosaic_tlb.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_rep.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vrf.sv",
+    "rtl/core/mosaic_icache.sv",
+    "rtl/core/mosaic_coherence_dir.sv",
+    "rtl/soc/mosaic_soc.sv",
+    "rtl/soc/mosaic_accel_port.sv",
+    "rtl/soc/mosaic_system_top.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_system_loomrv_accel.cpp"
+   ],
+   "max_cycles": 300000,
+   "seed": 1
+  },
   "sscofpmf.count_overflow": {
    "task": "I-093",
    "profiles": [
@@ -6517,6 +6838,174 @@
    "max_cycles": 4000000,
    "seed": 1
   },
+  "unconv.core_ablation": {
+   "task": "V-076",
+   "top": "mosaic_unconv_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_amo_unit.sv",
+    "rtl/core/mosaic_bottleneck_ctrl.sv",
+    "rtl/core/mosaic_cache.sv",
+    "rtl/core/mosaic_cache_line_bridge.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_dataflow_fusion.sv",
+    "rtl/core/mosaic_idec_queue.sv",
+    "rtl/core/mosaic_imc.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_l1_cache_path.sv",
+    "rtl/core/mosaic_llb.sv",
+    "rtl/core/mosaic_load_queue.sv",
+    "rtl/core/mosaic_locality_path.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_lt_classifier.sv",
+    "rtl/core/mosaic_mpp_gate.sv",
+    "rtl/core/mosaic_mshr.sv",
+    "rtl/core/mosaic_pmp.sv",
+    "rtl/core/mosaic_prefetch.sv",
+    "rtl/core/mosaic_preview_token.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_ptw2.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_shadow_dvr.sv",
+    "rtl/core/mosaic_store_queue.sv",
+    "rtl/core/mosaic_tile_l0.sv",
+    "rtl/core/mosaic_tile_rc.sv",
+    "rtl/core/mosaic_tlb.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_rep.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vrf.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_unconv_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_unconv_ablation.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
+  "unconv.core_safety": {
+   "task": "I-035",
+   "top": "mosaic_unconv_core_tb",
+   "rtl": [
+    "rtl/core/mosaic_pkg.sv",
+    "rtl/core/mosaic_uop_pkg.sv",
+    "rtl/core/mosaic_alu.sv",
+    "rtl/core/mosaic_branch_cmp.sv",
+    "rtl/core/mosaic_branch_target.sv",
+    "rtl/core/mosaic_predictor.sv",
+    "rtl/core/mosaic_fetch.sv",
+    "rtl/core/mosaic_decoder.sv",
+    "rtl/core/mosaic_rename.sv",
+    "rtl/core/mosaic_rob.sv",
+    "rtl/core/mosaic_iq.sv",
+    "rtl/core/mosaic_prf.sv",
+    "rtl/core/mosaic_wb_arbiter.sv",
+    "rtl/core/mosaic_macro_desc.sv",
+    "rtl/core/mosaic_dispatch.sv",
+    "rtl/core/mosaic_steering.sv",
+    "rtl/core/mosaic_cluster.sv",
+    "rtl/core/mosaic_cluster_bypass.sv",
+    "rtl/core/mosaic_redirect_arb.sv",
+    "rtl/core/mosaic_muldiv.sv",
+    "rtl/core/mosaic_retire.sv",
+    "rtl/core/mosaic_md_unit.sv",
+    "rtl/core/mosaic_lsu_pool.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_h_exec.sv",
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_owner_fsm.sv",
+    "rtl/core/mosaic_lane_broker.sv",
+    "rtl/core/mosaic_fpu.sv",
+    "rtl/core/mosaic_fp_unit.sv",
+    "rtl/core/mosaic_amo_alu.sv",
+    "rtl/core/mosaic_amo_unit.sv",
+    "rtl/core/mosaic_bottleneck_ctrl.sv",
+    "rtl/core/mosaic_cache.sv",
+    "rtl/core/mosaic_cache_line_bridge.sv",
+    "rtl/core/mosaic_csr.sv",
+    "rtl/core/mosaic_dataflow_fusion.sv",
+    "rtl/core/mosaic_idec_queue.sv",
+    "rtl/core/mosaic_imc.sv",
+    "rtl/core/mosaic_interrupt.sv",
+    "rtl/core/mosaic_l1_cache_path.sv",
+    "rtl/core/mosaic_llb.sv",
+    "rtl/core/mosaic_load_queue.sv",
+    "rtl/core/mosaic_locality_path.sv",
+    "rtl/core/mosaic_lsu_endpoint.sv",
+    "rtl/core/mosaic_lt_classifier.sv",
+    "rtl/core/mosaic_mpp_gate.sv",
+    "rtl/core/mosaic_mshr.sv",
+    "rtl/core/mosaic_pmp.sv",
+    "rtl/core/mosaic_prefetch.sv",
+    "rtl/core/mosaic_preview_token.sv",
+    "rtl/core/mosaic_ptw.sv",
+    "rtl/core/mosaic_ptw2.sv",
+    "rtl/core/mosaic_reservation.sv",
+    "rtl/core/mosaic_shadow_dvr.sv",
+    "rtl/core/mosaic_store_queue.sv",
+    "rtl/core/mosaic_tile_l0.sv",
+    "rtl/core/mosaic_tile_rc.sv",
+    "rtl/core/mosaic_tlb.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vec_chain.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_rep.sv",
+    "rtl/core/mosaic_vec_restart.sv",
+    "rtl/core/mosaic_vrf.sv"
+   ],
+   "sv": [
+    "sim/tb/mosaic_unconv_core_tb.sv"
+   ],
+   "cpp": [
+    "sim/unit/tb_unconv_core_safety.cpp",
+    "sim/common/elf_loader.cpp",
+    "sim/common/memory_model.cpp"
+   ],
+   "max_cycles": 200000,
+   "seed": 1
+  },
   "vcrypto.v089_kat_and_diel": {
    "task": "V-089",
    "top": "mosaic_vec_crypto",
@@ -6729,6 +7218,45 @@
     "sim/unit/tb_vrf.cpp"
    ],
    "max_cycles": 200000,
+   "seed": 1
+  },
+  "vx.bottleneck_ctrl": {
+   "task": "I-071",
+   "top": "mosaic_bottleneck_ctrl",
+   "rtl": [
+    "rtl/core/mosaic_bottleneck_ctrl.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_bottleneck_ctrl.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "vx.shadow_dvr": {
+   "task": "I-063",
+   "top": "mosaic_shadow_dvr",
+   "rtl": [
+    "rtl/core/mosaic_shadow_dvr.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_shadow_dvr.cpp"
+   ],
+   "max_cycles": 50000,
+   "seed": 1
+  },
+  "vx.vec_rep": {
+   "task": "I-053",
+   "top": "mosaic_vec_rep",
+   "rtl": [
+    "rtl/core/mosaic_vec_rep.sv"
+   ],
+   "sv": [],
+   "cpp": [
+    "sim/unit/tb_vec_rep.cpp"
+   ],
+   "max_cycles": 50000,
    "seed": 1
   },
   "wb.same_bank_many_producers": {

@@ -966,7 +966,8 @@
   },
   "I-025": {
    "cases": [
-    "completion.fu_collision"
+    "completion.fu_collision",
+    "ef.tile_rc"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case completion.fu_collision"
@@ -1022,7 +1023,8 @@
   },
   "I-010": {
    "cases": [
-    "decode.rv64im_reserved"
+    "decode.rv64im_reserved",
+    "chimera.dual_isa_mvp"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case decode.rv64im_reserved"
@@ -1129,7 +1131,8 @@
   },
   "I-009": {
    "cases": [
-    "fetch.redirect_late_response"
+    "fetch.redirect_late_response",
+    "chimera.core_units"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case fetch.redirect_late_response"
@@ -1251,7 +1254,9 @@
   },
   "I-035": {
    "cases": [
-    "lsu.byte_forwarding"
+    "lsu.byte_forwarding",
+    "mp.preview_token",
+    "unconv.core_safety"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case lsu.byte_forwarding"
@@ -1300,7 +1305,8 @@
   },
   "I-027": {
    "cases": [
-    "bypass.local_raw_chain"
+    "bypass.local_raw_chain",
+    "ef.dataflow_fusion"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case bypass.local_raw_chain"
@@ -1370,7 +1376,8 @@
   },
   "I-030": {
    "cases": [
-    "arbiter.forward_progress"
+    "arbiter.forward_progress",
+    "ef.lt_classifier"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case arbiter.forward_progress"
@@ -1459,7 +1466,8 @@
   "I-042": {
    "cases": [
     "cache.refill_evict_fault",
-    "cache.integrated_path"
+    "cache.integrated_path",
+    "mem.icache_post_mmu"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case cache.refill_evict_fault",
@@ -1532,7 +1540,8 @@
   },
   "I-046": {
    "cases": [
-    "tlb.sfence_vma"
+    "tlb.sfence_vma",
+    "mp.mpp_gate"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p1 --case tlb.sfence_vma"
@@ -1567,7 +1576,8 @@
   "I-043": {
    "cases": [
     "cache.mshr_nonblocking",
-    "cache.tagged_ownership"
+    "cache.tagged_ownership",
+    "mp.imc_qos"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case cache.mshr_nonblocking",
@@ -1615,7 +1625,8 @@
   },
   "I-047": {
    "cases": [
-    "soc.bus_errors_and_ids"
+    "soc.bus_errors_and_ids",
+    "soc.loomrv_accel_port"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case soc.bus_errors_and_ids"
@@ -1648,7 +1659,8 @@
   },
   "I-053": {
    "cases": [
-    "vrf.mapping_aliases"
+    "vrf.mapping_aliases",
+    "vx.vec_rep"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case vrf.mapping_aliases",
@@ -1740,7 +1752,8 @@
   "I-060": {
    "cases": [
     "llb.stale_copy_invalidation",
-    "locality.integrated_path"
+    "locality.integrated_path",
+    "mp.tile_l0"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p1 --case llb.stale_copy_invalidation",
@@ -1818,7 +1831,8 @@
   },
   "I-063": {
    "cases": [
-    "prefetch.fault_and_pollution"
+    "prefetch.fault_and_pollution",
+    "vx.shadow_dvr"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p1 --case prefetch.fault_and_pollution"
@@ -1943,7 +1957,8 @@
   "I-076": {
    "cases": [
     "pmu.trace_accounting",
-    "pmu.zihpm_counts"
+    "pmu.zihpm_counts",
+    "soc.system_loomrv_accel"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p1 --case pmu.trace_accounting",
@@ -2030,7 +2045,8 @@
   },
   "I-065": {
    "cases": [
-    "coherence.transient_races"
+    "coherence.transient_races",
+    "soc.system_coherence_smp"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case coherence.transient_races",
@@ -2102,7 +2118,8 @@
   },
   "I-071": {
    "cases": [
-    "personality.phase_transitions"
+    "personality.phase_transitions",
+    "vx.bottleneck_ctrl"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case personality.phase_transitions",
@@ -2426,7 +2443,8 @@
   },
   "V-076": {
    "cases": [
-    "perf.v076_aggregation_hierarchy"
+    "perf.v076_aggregation_hierarchy",
+    "unconv.core_ablation"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case perf.v076_aggregation_hierarchy",

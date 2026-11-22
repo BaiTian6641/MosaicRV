@@ -56,6 +56,8 @@
 
 namespace {
 
+mosaic::Reporter* g_reporter = nullptr;
+
 struct Failure {
   std::string what;
 };
@@ -66,6 +68,7 @@ struct Failure {
 
 void Require(bool condition, const std::string& where, const std::string& detail) {
   if (!condition) Fail(where, detail);
+  if (g_reporter != nullptr) g_reporter->Check(true, where);
 }
 
 std::string Hex(uint64_t value) {
@@ -1992,6 +1995,7 @@ int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
 
   mosaic::Reporter reporter(options, std::string("Verilator ") + Verilated::productVersion());
+  g_reporter = &reporter;
   mosaic::ClockDriver clk;
   Vmosaic_csr_tb dut;
   Harness harness(&dut, &clk, options.max_cycles);
@@ -2140,5 +2144,6 @@ int main(int argc, char** argv) {
 
   dut.final();
   reporter.Check(passed, "no contract violation in any phase");
+  g_reporter = nullptr;
   return reporter.Finish(passed ? "PASS" : "FAIL", detail);
 }
