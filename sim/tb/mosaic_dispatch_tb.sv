@@ -185,6 +185,10 @@ module mosaic_dispatch_tb (
       .rst              (rst),
       .fab_dyn          (1'b0),
       .fab_sched_mode   (2'b00),
+      .lt_steer_en_i    (1'b0),
+      .lt_steer_cluster_i('0),
+      .rc_rd_hit_i      (1'b0),
+      .rc_rd_data_i     (64'd0),
       .dec_valid        (in_valid),
       .dec_ctl          (dec_ctl),
       .dec_pc           (in_pc),
@@ -348,7 +352,22 @@ module mosaic_dispatch_tb (
       .o_fab_age_w      (),
       .o_fab_occ_w      (),
       .o_fab_unit_w     (),
-      .o_fab_reconfig_ctr()
+      .o_fab_reconfig_ctr(),
+      .o_head_valid     (),
+      .o_head_pc        (),
+      .o_head_class     (),
+      .o_head_age       (),
+      .o_head_s1_v      (),
+      .o_head_s1_tag    (),
+      .o_head_s1_gen    (),
+      .o_head_s2_v      (),
+      .o_head_s2_tag    (),
+      .o_head_s2_gen    (),
+      .o_head_fire      (),
+      .o_rc_q_valid     (),
+      .o_rc_q_tag       (),
+      .o_rc_q_gen       (),
+      .o_rc_q_slot      ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

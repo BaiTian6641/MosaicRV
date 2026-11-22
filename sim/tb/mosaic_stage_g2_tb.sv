@@ -992,6 +992,10 @@ module mosaic_stage_g2_tb #(
   logic [1:0] pmp_data_priv_mux;
   assign pmp_data_priv_mux = pmp_use_eff_priv_i ? o_eff_data_priv_o : pmp_req_priv_i;
 
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic unused_f2_allow, unused_l0_allow;
+  /* verilator lint_on UNUSEDSIGNAL */
+
   mosaic_pmp u_pmp (
       .clk_i            (clk),
       .rst_i            (rst),
@@ -1014,6 +1018,13 @@ module mosaic_stage_g2_tb #(
       .f_allow_o        (pmp_f_allow_o),
       .f_matched_o      (pmp_f_matched_o),
       .f_locked_o       (pmp_f_locked_o),
+      .f2_req_addr_i    (64'd0),
+      .f2_req_bytes_i   (4'd0),
+      .f2_allow_o       (unused_f2_allow),
+      .l0_req_addr_i    (64'd0),
+      .l0_req_bytes_i   (4'd0),
+      .l0_req_priv_i    (2'd3),
+      .l0_allow_o       (unused_l0_allow),
       .sc_req_addr0_i   (64'd0),
       .sc_req_bytes0_i  (4'd0),
       .sc_req_priv0_i   (2'd3),

@@ -342,6 +342,10 @@ module mosaic_fetch #(
   // One instance per hart, forwarded ports only. `pred_btb_miss` is the one
   // output this module cannot reconstruct on its own: on a miss the predictor
   // returns pc+4, which is bit-identical to a real fall-through target.
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic unused_pred_bpu_valid;
+  /* verilator lint_on UNUSEDSIGNAL */
+
   mosaic_predictor #(
       .XLEN        (XLEN),
       .BPU_ENTRIES (mosaic_cfg_pkg::MOSAIC_BPU_ENTRIES),
@@ -365,11 +369,14 @@ module mosaic_fetch #(
       .upd_is_return     (upd_is_return),
       .upd_taken         (upd_is_taken),
       .upd_target        (upd_target),
+      .upd_has_link      (1'b0),
+      .upd_link_pc       ({XLEN{1'b0}}),
 
       .ckpt_valid        (ckpt_valid),
       .flush             (flush),
 
       .pred_taken        (pred_taken),
+      .pred_bpu_valid    (unused_pred_bpu_valid),
       .pred_target       (pred_target_c),
       .pred_redirect     (pred_redirect),
       .pred_btb_hit      (pred_btb_hit),

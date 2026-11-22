@@ -32,6 +32,8 @@ module mosaic_unconv_core_tb (
     input  logic        unconv_vrep_en_i,
     input  logic        unconv_bctrl_en_i,
     input  logic        unconv_spec_off_i,
+    input  logic        fe_bpu_en_i         = 1'b1,
+    input  logic        fe_fast_fetch_en_i  = 1'b1,
 
     // Interrupts, timer, and external write snoop
     input  logic        irq_soft_i,
@@ -144,7 +146,15 @@ module mosaic_unconv_core_tb (
     output logic [31:0]                 o_unconv_l0_inv_cnt_o,
     output logic [31:0]                 o_unconv_shadow_pf_cnt_o,
     output logic [31:0]                 o_unconv_vrep_comp_cnt_o,
-    output logic [2:0]                  o_unconv_bctrl_mode_o
+    output logic [2:0]                  o_unconv_bctrl_mode_o,
+
+    // Frontend BPU / speculative execution / 64B fetch buffer telemetry
+    output logic [31:0]                 o_fe_br_total_ctr_o,
+    output logic [31:0]                 o_fe_br_mispred_ctr_o,
+    output logic [31:0]                 o_fe_fbuf_hit_ctr_o,
+    output logic [31:0]                 o_fe_fbuf_miss_ctr_o,
+    output logic [31:0]                 o_fe_dual_push_ctr_o,
+    output logic [31:0]                 o_fe_empty_cyc_ctr_o
 );
 
   assign o_geom_rob_entries_o  = 32'(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES);
@@ -524,6 +534,14 @@ module mosaic_unconv_core_tb (
       .unconv_vrep_en_i           (unconv_vrep_en_i),
       .unconv_bctrl_en_i          (unconv_bctrl_en_i),
       .unconv_spec_off_i          (unconv_spec_off_i),
+      .fe_bpu_en_i                (fe_bpu_en_i),
+      .fe_fast_fetch_en_i         (fe_fast_fetch_en_i),
+      .o_fe_br_total_ctr          (o_fe_br_total_ctr_o),
+      .o_fe_br_mispred_ctr        (o_fe_br_mispred_ctr_o),
+      .o_fe_fbuf_hit_ctr          (o_fe_fbuf_hit_ctr_o),
+      .o_fe_fbuf_miss_ctr         (o_fe_fbuf_miss_ctr_o),
+      .o_fe_dual_push_ctr         (o_fe_dual_push_ctr_o),
+      .o_fe_empty_cyc_ctr         (o_fe_empty_cyc_ctr_o),
       .o_unconv_lt_l_cnt          (o_unconv_lt_l_cnt_o),
       .o_unconv_lt_t_cnt          (o_unconv_lt_t_cnt_o),
       .o_unconv_rc_hit_cnt        (o_unconv_rc_hit_cnt_o),

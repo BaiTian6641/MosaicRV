@@ -66,6 +66,10 @@ module mosaic_predictor_tb (
     output logic [31:0] o_xlen
 );
 
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic unused_pred_bpu_valid;
+  /* verilator lint_on UNUSEDSIGNAL */
+
   mosaic_predictor u_pred (
       .clk                 (clk),
       .rst                 (rst),
@@ -84,11 +88,14 @@ module mosaic_predictor_tb (
       .upd_is_return       (upd_is_return),
       .upd_taken           (upd_taken),
       .upd_target          (upd_target),
+      .upd_has_link        (1'b0),
+      .upd_link_pc         (64'd0),
 
       .ckpt_valid          (ckpt_valid),
       .flush               (flush),
 
       .pred_taken          (pred_taken),
+      .pred_bpu_valid      (unused_pred_bpu_valid),
       .pred_target         (pred_target),
       .pred_redirect       (pred_redirect),
       .pred_btb_hit        (pred_btb_hit),

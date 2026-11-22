@@ -2053,7 +2053,8 @@ module mosaic_fpu (
   // ------------------------------------------------------------------ flush
   logic flush_cancel;
   assign flush_cancel = flush_i;
-  assign req_ready_o  = (state_r == ST_IDLE) && !flush_cancel;
+  assign req_ready_o  = ((state_r == ST_IDLE) ||
+                         ((state_r == ST_DONE) && res_ready_i)) && !flush_cancel;
   assign res_valid_o  = res_valid_r && !flush_cancel;
   assign o_busy       = (state_r != ST_IDLE);
 
@@ -2183,109 +2184,108 @@ module mosaic_fpu (
       d_special_r <= 1'b0;
       s_special_r <= 1'b0;
     end else begin
-      unique case (state_r)
-        ST_IDLE: begin
-          if (req_valid_i) begin
-            accepted_r <= accepted_r + 32'd1;
-            fmt2_r <= op_fmt_c;
-            rm_r  <= req_rm_i;
-            id_rob_r <= req_rob_index_i;
-            id_gen_r <= req_rob_gen_i;
-            id_uop_r <= req_uop_index_i;
-            if ((req_op_i == mosaic_pkg::FP_DIV) ||
-                (req_op_i == mosaic_pkg::FP_DIV_H)) begin
-              state_r      <= ST_DIV;
-              iter_r       <= 7'd0;
-              d_sign_r     <= div_prep.sign;
-              d_ea_r       <= div_prep.ea;
-              d_eb_r       <= div_prep.eb;
-              d_mb_r       <= div_prep.mb;
-              // The restoring loop's invariant needs the running remainder
-              // below the divisor, and the dividend's significand can be
-              // greater than the divisor's (both are in [1,2)). One
-              // pre-subtraction makes it hold, and the quotient's leading one
-              // is then known before the loop runs -- which is why bit 65 of
-              // the quotient register is loaded here instead of being produced
-              // by a step.
-              if (div_prep.ma >= div_prep.mb) begin
-                d_rem_r  <= div_prep.ma - div_prep.mb;
-                d_quot_r <= 66'h2_0000_0000_0000_0000;
-              end else begin
-                d_rem_r  <= div_prep.ma;
-                d_quot_r <= 66'd0;
-              end
-              d_special_r  <= div_prep.special;
-              d_special_bits_r  <= div_prep.result.bits;
-              d_special_flags_r <= {div_prep.result.nv, div_prep.result.dz,
-                                    div_prep.result.of, div_prep.result.uf,
-                                    div_prep.result.nx};
-              lat_r        <= FPU_LAT_DIV;
-              res_valid_r  <= 1'b0;
-            end else if ((req_op_i == mosaic_pkg::FP_SQRT) ||
-                         (req_op_i == mosaic_pkg::FP_SQRT_H)) begin
-              // The radicand is the prepared significand scaled by 2^48 and
-              // padded to an even width; the loop then consumes two bits per
-              // cycle.  The root's last-place exponent is halved here so the
-              // packer needs no division.
-              state_r           <= ST_SQRT;
-              iter_r            <= 7'd0;
-              s_rad_r           <= fp_sqrt_radicand(sqrt_prep.a2);
-              s_rem_r           <= 64'd0;
-              s_root_r          <= 64'd0;
-              s_lroot_r         <= sqrt_prep.lroot;
-              s_special_r       <= sqrt_prep.special;
-              s_special_bits_r  <= sqrt_prep.result.bits;
-              s_special_flags_r <= {sqrt_prep.result.nv, sqrt_prep.result.dz,
-                                    sqrt_prep.result.of, sqrt_prep.result.uf,
-                                    sqrt_prep.result.nx};
-              lat_r             <= FPU_LAT_SQRT;
-              res_valid_r       <= 1'b0;
-            end else begin
-              state_r      <= ST_DONE;
-              res_data_r   <= op_res.bits;
-              res_flags_r  <= {op_res.nv, op_res.dz, op_res.of, op_res.uf,
-                               op_res.nx};
-              lat_r        <= FPU_LAT_FAST;
-              res_valid_r  <= 1'b1;
-            end
-          end
-        end
-        ST_DIV: begin
-          if (iter_r == 7'(FPU_DIV_STEPS - 1)) begin
-            state_r     <= ST_DONE;
-            res_data_r  <= div_final.bits;
-            res_flags_r <= {div_final.nv, div_final.dz, div_final.of,
-                            div_final.uf, div_final.nx};
-            res_valid_r <= 1'b1;
-          end else begin
-            iter_r   <= iter_r + 7'd1;
-            d_rem_r  <= div_rem_n[63:0];
-            d_quot_r <= div_quot_n;
-          end
-        end
-        ST_SQRT: begin
-          if (iter_r == 7'(FPU_SQRT_BITS - 1)) begin
-            state_r     <= ST_DONE;
-            res_data_r  <= sqrt_final.bits;
-            res_flags_r <= {sqrt_final.nv, sqrt_final.dz, sqrt_final.of,
-                            sqrt_final.uf, sqrt_final.nx};
-            res_valid_r <= 1'b1;
-          end else begin
-            iter_r   <= iter_r + 7'd1;
-            s_rad_r  <= {s_rad_r[FPU_SQRT_W-3:0], 2'b00};
-            s_rem_r  <= s_step.rem;
-            s_root_r <= s_step.root;
-          end
-        end
-        ST_DONE: begin
-          if (res_ready_i) begin
-            completed_r <= completed_r + 32'd1;
+      if (state_r == ST_DONE) begin
+        if (res_ready_i) begin
+          completed_r <= completed_r + 32'd1;
+          if (!req_valid_i) begin
             res_valid_r <= 1'b0;
             state_r     <= ST_IDLE;
           end
         end
-        default: state_r <= ST_IDLE;
-      endcase
+      end
+
+      if (((state_r == ST_IDLE) || ((state_r == ST_DONE) && res_ready_i)) &&
+          req_valid_i) begin
+        accepted_r <= accepted_r + 32'd1;
+        fmt2_r <= op_fmt_c;
+        rm_r  <= req_rm_i;
+        id_rob_r <= req_rob_index_i;
+        id_gen_r <= req_rob_gen_i;
+        id_uop_r <= req_uop_index_i;
+        if ((req_op_i == mosaic_pkg::FP_DIV) ||
+            (req_op_i == mosaic_pkg::FP_DIV_H)) begin
+          state_r      <= ST_DIV;
+          iter_r       <= 7'd0;
+          d_sign_r     <= div_prep.sign;
+          d_ea_r       <= div_prep.ea;
+          d_eb_r       <= div_prep.eb;
+          d_mb_r       <= div_prep.mb;
+          // The restoring loop's invariant needs the running remainder
+          // below the divisor, and the dividend's significand can be
+          // greater than the divisor's (both are in [1,2)). One
+          // pre-subtraction makes it hold, and the quotient's leading one
+          // is then known before the loop runs -- which is why bit 65 of
+          // the quotient register is loaded here instead of being produced
+          // by a step.
+          if (div_prep.ma >= div_prep.mb) begin
+            d_rem_r  <= div_prep.ma - div_prep.mb;
+            d_quot_r <= 66'h2_0000_0000_0000_0000;
+          end else begin
+            d_rem_r  <= div_prep.ma;
+            d_quot_r <= 66'd0;
+          end
+          d_special_r  <= div_prep.special;
+          d_special_bits_r  <= div_prep.result.bits;
+          d_special_flags_r <= {div_prep.result.nv, div_prep.result.dz,
+                                div_prep.result.of, div_prep.result.uf,
+                                div_prep.result.nx};
+          lat_r        <= FPU_LAT_DIV;
+          res_valid_r  <= 1'b0;
+        end else if ((req_op_i == mosaic_pkg::FP_SQRT) ||
+                     (req_op_i == mosaic_pkg::FP_SQRT_H)) begin
+          // The radicand is the prepared significand scaled by 2^48 and
+          // padded to an even width; the loop then consumes two bits per
+          // cycle.  The root's last-place exponent is halved here so the
+          // packer needs no division.
+          state_r           <= ST_SQRT;
+          iter_r            <= 7'd0;
+          s_rad_r           <= fp_sqrt_radicand(sqrt_prep.a2);
+          s_rem_r           <= 64'd0;
+          s_root_r          <= 64'd0;
+          s_lroot_r         <= sqrt_prep.lroot;
+          s_special_r       <= sqrt_prep.special;
+          s_special_bits_r  <= sqrt_prep.result.bits;
+          s_special_flags_r <= {sqrt_prep.result.nv, sqrt_prep.result.dz,
+                                sqrt_prep.result.of, sqrt_prep.result.uf,
+                                sqrt_prep.result.nx};
+          lat_r             <= FPU_LAT_SQRT;
+          res_valid_r       <= 1'b0;
+        end else begin
+          state_r      <= ST_DONE;
+          res_data_r   <= op_res.bits;
+          res_flags_r  <= {op_res.nv, op_res.dz, op_res.of, op_res.uf,
+                           op_res.nx};
+          lat_r        <= FPU_LAT_FAST;
+          res_valid_r  <= 1'b1;
+        end
+      end else if (state_r == ST_DIV) begin
+        if (iter_r == 7'(FPU_DIV_STEPS - 1)) begin
+          state_r     <= ST_DONE;
+          res_data_r  <= div_final.bits;
+          res_flags_r <= {div_final.nv, div_final.dz, div_final.of,
+                          div_final.uf, div_final.nx};
+          res_valid_r <= 1'b1;
+        end else begin
+          iter_r   <= iter_r + 7'd1;
+          d_rem_r  <= div_rem_n[63:0];
+          d_quot_r <= div_quot_n;
+        end
+      end else if (state_r == ST_SQRT) begin
+        if (iter_r == 7'(FPU_SQRT_BITS - 1)) begin
+          state_r     <= ST_DONE;
+          res_data_r  <= sqrt_final.bits;
+          res_flags_r <= {sqrt_final.nv, sqrt_final.dz, sqrt_final.of,
+                          sqrt_final.uf, sqrt_final.nx};
+          res_valid_r <= 1'b1;
+        end else begin
+          iter_r   <= iter_r + 7'd1;
+          s_rad_r  <= {s_rad_r[FPU_SQRT_W-3:0], 2'b00};
+          s_rem_r  <= s_step.rem;
+          s_root_r <= s_step.root;
+        end
+      end else if ((state_r != ST_IDLE) && (state_r != ST_DONE)) begin
+        state_r <= ST_IDLE;
+      end
     end
   end
 

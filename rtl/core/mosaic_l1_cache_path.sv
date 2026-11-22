@@ -239,6 +239,7 @@ module mosaic_l1_cache_path #(
   logic owner_fault_q [MAX_OUTSTANDING];
   logic [2:0] owner_len_q [MAX_OUTSTANDING];
   logic owner_load_q [MAX_OUTSTANDING];
+  logic owner_dbl_q [MAX_OUTSTANDING];
   logic [26:0] owner_vpn_q [MAX_OUTSTANDING];
   logic [15:0] owner_asid_q [MAX_OUTSTANDING];
   logic [3:0] owner_perms_q [MAX_OUTSTANDING];
@@ -258,7 +259,7 @@ module mosaic_l1_cache_path #(
   logic [OWNER_W-1:0] rsp_next_c;
   logic cache_owner_found_c, bypass_owner_found_c;
   logic [OWNER_W-1:0] cache_owner_c, bypass_owner_c;
-  logic admission_c, serialized_c, direct_bypass_c;
+  logic admission_c, serialized_c, direct_bypass_c, rsp_accept_c, bypass_retire_c;
 
   generate
     if ((MAX_OUTSTANDING < 1) || (MAX_OUTSTANDING > (2 ** ID_W)) ||
@@ -648,11 +649,6 @@ module mosaic_l1_cache_path #(
   assign cpu_accept_c = cpu_req_valid_i && cpu_req_ready_o;
 
   always_comb begin
-    owners_live_c = 1'b0;
-    serial_live_c = 1'b0;
-    duplicate_id_c = 1'b0;
-    owner_free_c = 1'b0;
-    free_slot_c = '0;
     rsp_available_c = 1'b0;
     rsp_next_c = '0;
     cache_owner_found_c = 1'b0;
@@ -661,9 +657,6 @@ module mosaic_l1_cache_path #(
     bypass_owner_c = '0;
     for (int p = 0; p < MAX_OUTSTANDING; p++) begin
       if (owner_valid_q[p]) begin
-        owners_live_c = 1'b1;
-        serial_live_c |= owner_serial_q[p];
-        duplicate_id_c |= (owner_id_q[p] == cpu_req_id_i);
         if (owner_rsp_q[p] && (!rsp_available_c ||
             (owner_killed_q[p] && !owner_killed_q[rsp_next_c]))) begin
           rsp_available_c = 1'b1;
@@ -680,9 +673,6 @@ module mosaic_l1_cache_path #(
           bypass_owner_found_c = 1'b1;
           bypass_owner_c = OWNER_W'(p);
         end
-      end else if (!owner_free_c) begin
-        owner_free_c = 1'b1;
-        free_slot_c = OWNER_W'(p);
       end
     end
 `ifdef MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER
@@ -749,6 +739,30 @@ module mosaic_l1_cache_path #(
                      : (cpu_req_i.size[2:0] == 3'd5) ? CBO_CLEAN
                      : (cpu_req_i.size[2:0] == 3'd6) ? CBO_FLUSH
                      :                                  CBO_ZERO;
+  assign direct_bypass_c = bypass_owner_found_c && !owner_enabled_q[bypass_owner_c];
+  assign rsp_accept_c    = direct_bypass_c && mem_rsp_valid_i && cpu_rsp_ready_i;
+  assign bypass_retire_c = !en_i && !cbo_req_c && rsp_accept_c &&
+                           !kill_c && !inv_pending_q;
+
+  always_comb begin
+    owners_live_c = 1'b0;
+    serial_live_c = 1'b0;
+    duplicate_id_c = 1'b0;
+    owner_free_c = 1'b0;
+    free_slot_c = '0;
+    for (int p = 0; p < MAX_OUTSTANDING; p++) begin
+      if (owner_valid_q[p] &&
+          !(bypass_retire_c && (OWNER_W'(p) == bypass_owner_c))) begin
+        owners_live_c = 1'b1;
+        serial_live_c |= owner_serial_q[p];
+        duplicate_id_c |= (owner_id_q[p] == cpu_req_id_i);
+      end else if (!owner_free_c) begin
+        owner_free_c = 1'b1;
+        free_slot_c = OWNER_W'(p);
+      end
+    end
+  end
+
   assign serialized_c = cbo_req_c || !cacheable_c || cpu_req_i.we || cpu_req_i.amo;
 `ifdef MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY
   assign admission_c = (state == S_IDLE) && !req_block_c && !flush_pending_c &&
@@ -787,7 +801,6 @@ module mosaic_l1_cache_path #(
   // ------------------------------------------------------- capture and hold
   logic [31:0] cap_shifted;
   assign cap_shifted = 32'(cache_cpu_resp_rdata >> (8 * owner_off_q[cache_owner_c]));
-  assign direct_bypass_c = bypass_owner_found_c && !owner_enabled_q[bypass_owner_c];
 
   // The memory service is intentionally ID-less and single-outstanding. A
   // bypass gets this port only after cache/bridge/held-owner drain; all bridge
@@ -872,6 +885,7 @@ module mosaic_l1_cache_path #(
         owner_fault_q[p] <= 1'b0;
         owner_len_q[p] <= '0;
         owner_load_q[p] <= 1'b0;
+        owner_dbl_q[p] <= 1'b0;
         owner_vpn_q[p] <= '0;
         owner_asid_q[p] <= '0;
         owner_perms_q[p] <= '0;
@@ -909,6 +923,18 @@ module mosaic_l1_cache_path #(
         rsp_slot_q <= rsp_next_c;
       end
 
+      if (bypass_owner_found_c && mem_rsp_valid_i && mem_rsp_ready_o) begin
+        if (direct_bypass_c) begin
+          owner_valid_q[bypass_owner_c] <= 1'b0;
+          owner_rsp_q[bypass_owner_c] <= 1'b0;
+        end else begin
+          owner_rsp_q[bypass_owner_c] <= 1'b1;
+          owner_data_q[bypass_owner_c] <= mem_rsp_i.rdata;
+          owner_fault_q[bypass_owner_c] <= mem_rsp_i.fault;
+          owner_len_q[bypass_owner_c] <= mem_rsp_len_i;
+        end
+      end
+
       if (cpu_accept_c) begin
         owner_valid_q[free_slot_c] <= 1'b1;
         owner_killed_q[free_slot_c] <= 1'b0;
@@ -921,6 +947,7 @@ module mosaic_l1_cache_path #(
         owner_off_q[free_slot_c] <= cpu_req_i.addr[2:0];
         owner_addr_q[free_slot_c] <= cpu_req_i.addr;
         owner_load_q[free_slot_c] <= !cpu_req_i.we && !cpu_req_i.amo && !cbo_req_c;
+        owner_dbl_q[free_slot_c] <= (cpu_req_i.size == mosaic_pkg::SZ_DBL);
         owner_vpn_q[free_slot_c] <= loc_vpn_i;
         owner_asid_q[free_slot_c] <= loc_asid_i;
         owner_perms_q[free_slot_c] <= {1'b0, (cpu_req_i.we || cpu_req_i.amo), 1'b1, 1'b0};
@@ -932,20 +959,9 @@ module mosaic_l1_cache_path #(
 
       if (cache_cpu_resp_valid && cache_owner_found_c) begin
         owner_rsp_q[cache_owner_c] <= 1'b1;
-        owner_data_q[cache_owner_c] <= IS_FETCH ? {32'b0, cap_shifted} : cache_cpu_resp_rdata;
+        owner_data_q[cache_owner_c] <= (IS_FETCH && !owner_dbl_q[cache_owner_c]) ? {32'b0, cap_shifted} : cache_cpu_resp_rdata;
         owner_fault_q[cache_owner_c] <= cache_cpu_resp_fault;
-        owner_len_q[cache_owner_c] <= (cap_shifted[1:0] == 2'b11) ? 3'd4 : 3'd2;
-      end
-      if (bypass_owner_found_c && mem_rsp_valid_i && mem_rsp_ready_o) begin
-        if (direct_bypass_c) begin
-          owner_valid_q[bypass_owner_c] <= 1'b0;
-          owner_rsp_q[bypass_owner_c] <= 1'b0;
-        end else begin
-          owner_rsp_q[bypass_owner_c] <= 1'b1;
-          owner_data_q[bypass_owner_c] <= mem_rsp_i.rdata;
-          owner_fault_q[bypass_owner_c] <= mem_rsp_i.fault;
-          owner_len_q[bypass_owner_c] <= mem_rsp_len_i;
-        end
+        owner_len_q[cache_owner_c] <= owner_dbl_q[cache_owner_c] ? 3'd4 : ((cap_shifted[1:0] == 2'b11) ? 3'd4 : 3'd2);
       end
 
       if (en_i && cpu_accept_c && !cbo_req_c) cpu_txn_r <= cpu_txn_r + 32'd1;

@@ -157,7 +157,10 @@ module mosaic_vec_exec_pool #(
             ((exec_op_i == 4'd3) || (exec_op_i == 4'd7) || (exec_op_i == 4'd8)))))
       : ((exec_family_i == 0) || (exec_family_i == 2) ||
          (exec_family_i == 4) || (exec_family_i == 6) ||
-         (exec_family_i == 7) || (exec_family_i == 9));
+         (exec_family_i == 7) || (exec_family_i == 9) ||
+         (((exec_family_i == 1) || (exec_family_i == 3) ||
+           (exec_family_i == 5)) &&
+          (exec_vd_i != exec_vs1_i) && (exec_vd_i != exec_vs2_i)));
     // vd=v0 with a mask is illegal at the descriptor; never parallelize it.
     eligible_c = eligible_c && !(exec_mask_en_i && exec_vd_i == 0);
     active_c='0;

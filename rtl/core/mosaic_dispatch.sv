@@ -222,6 +222,10 @@ module mosaic_dispatch #(
     // can run the same program, with the same seed, through both.
     input  logic                        fab_dyn,
     input  logic [1:0]                  fab_sched_mode,
+    input  logic                        lt_steer_en_i      = 1'b0,
+    input  logic [DSP_CLS_W-1:0]        lt_steer_cluster_i = {DSP_CLS_W{1'b0}},
+    input  logic                        rc_rd_hit_i        = 1'b0,
+    input  logic [DSP_XLEN-1:0]         rc_rd_data_i       = {DSP_XLEN{1'b0}},
 
     // ------------------------------------------------------ decoded macros in
     // Oldest-first decode lanes; every instruction keeps its own identity.
@@ -525,7 +529,24 @@ module mosaic_dispatch #(
     output logic [31:0]                 o_fab_age_w,
     output logic [31:0]                 o_fab_occ_w,
     output logic [31:0]                 o_fab_unit_w,
-    output logic [31:0]                 o_fab_reconfig_ctr
+    output logic [31:0]                 o_fab_reconfig_ctr,
+
+    // --------------------------------------------------- Unconventional B1
+    output logic                        o_head_valid,
+    output logic [DSP_XLEN-1:0]         o_head_pc,
+    output mosaic_uop_pkg::uop_class_e  o_head_class,
+    output logic [15:0]                 o_head_age,
+    output logic                        o_head_s1_v,
+    output logic [DSP_TAG_W-1:0]        o_head_s1_tag,
+    output logic [DSP_IGEN_W-1:0]       o_head_s1_gen,
+    output logic                        o_head_s2_v,
+    output logic [DSP_TAG_W-1:0]        o_head_s2_tag,
+    output logic [DSP_IGEN_W-1:0]       o_head_s2_gen,
+    output logic                        o_head_fire,
+    output logic                        o_rc_q_valid,
+    output logic [DSP_TAG_W-1:0]        o_rc_q_tag,
+    output logic [DSP_IGEN_W-1:0]       o_rc_q_gen,
+    output logic [1:0]                  o_rc_q_slot
 );
 /* verilator lint_on UNUSEDSIGNAL */
 
@@ -683,6 +704,12 @@ module mosaic_dispatch #(
   logic                 s1_value_ok, s2_value_ok, s3_value_ok;
   logic                 s1_conflict, s2_conflict, s3_conflict;
   logic                 s1_bad, s2_bad, s3_bad;
+  logic                 head_is_shared_c;
+  logic                 rc_q_valid_c;
+  logic [DSP_TAG_W-1:0] rc_q_tag_c;
+  logic [DSP_IGEN_W-1:0] rc_q_gen_c;
+  logic [1:0]           rc_q_slot_c;
+  logic                 s2_rc_hit, s3_rc_hit;
   logic                 ins_ready_sel;
   logic                 ins_ok_cluster;
   logic                 s1_val_ready, s2_val_ready;
@@ -1315,11 +1342,16 @@ module mosaic_dispatch #(
   // router's matrix, and a masked policy is not the one being measured.
   // A grant to the shared route is an insert into cluster 0's queue, because
   // that queue's grant is the port the core routes to the shared units.
+  assign head_is_shared_c = (head.meta.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
+                            (head.meta.class_ == mosaic_uop_pkg::UOP_FP);
+
   always_comb begin
     fab_cluster_eff = fab_dyn ? ((fab_steer_unit < DSP_ST_W'(DSP_CLUSTERS))
                                  ? DSP_CLS_W'(fab_steer_unit)
                                  : DSP_CLS_W'(0))
-                             : head.cluster;
+                             : ((lt_steer_en_i && !head_is_shared_c)
+                                ? lt_steer_cluster_i
+                                : head.cluster);
     fab_route_lsu   = fab_dyn && fab_steer_grant &&
                       (fab_steer_unit == DSP_ST_W'(DSP_LSU_UNIT));
     fab_route_clu   = fab_dyn && fab_steer_grant && !fab_route_lsu;
@@ -1497,6 +1529,47 @@ module mosaic_dispatch #(
                  !(s2_present && bank_of_src[1] == bank_of_src[2]);
   end
 
+  always_comb begin
+    rc_q_valid_c = 1'b0;
+    rc_q_tag_c   = {DSP_TAG_W{1'b0}};
+    rc_q_gen_c   = {DSP_IGEN_W{1'b0}};
+    rc_q_slot_c  = 2'd0;
+    if (s2_needs_read && !s2_present) begin
+      rc_q_valid_c = 1'b1;
+      rc_q_tag_c   = head.s2_tag;
+      rc_q_gen_c   = head.s2_gen;
+      rc_q_slot_c  = 2'd2;
+    end else if (s3_needs_read && !s3_present) begin
+      rc_q_valid_c = 1'b1;
+      rc_q_tag_c   = head.s3_tag;
+      rc_q_gen_c   = head.s3_gen;
+      rc_q_slot_c  = 2'd3;
+    end else if (s1_needs_read) begin
+      rc_q_valid_c = 1'b1;
+      rc_q_tag_c   = head.s1_tag;
+      rc_q_gen_c   = head.s1_gen;
+      rc_q_slot_c  = 2'd1;
+    end
+  end
+  assign s2_rc_hit = s2_needs_read && !s2_present && (rc_q_slot_c == 2'd2) && rc_rd_hit_i;
+  assign s3_rc_hit = s3_needs_read && !s3_present && (rc_q_slot_c == 2'd3) && rc_rd_hit_i;
+
+  assign o_head_valid  = head_valid;
+  assign o_head_pc     = head.meta.pc;
+  assign o_head_class  = head.meta.class_;
+  assign o_head_age    = head.age;
+  assign o_head_s1_v   = head_valid && !head.s1_x0 && !head.s1_const;
+  assign o_head_s1_tag = head.s1_tag;
+  assign o_head_s1_gen = head.s1_gen;
+  assign o_head_s2_v   = head_valid && !head.s2_x0 && !head.s2_const;
+  assign o_head_s2_tag = head.s2_tag;
+  assign o_head_s2_gen = head.s2_gen;
+  assign o_head_fire   = head_fire;
+  assign o_rc_q_valid  = rc_q_valid_c;
+  assign o_rc_q_tag    = rc_q_tag_c;
+  assign o_rc_q_gen    = rc_q_gen_c;
+  assign o_rc_q_slot   = rc_q_slot_c;
+
   always_ff @(posedge clk) begin
     if (rst || recovering || head_fire) begin
       operand_held_q <= '0;
@@ -1508,10 +1581,16 @@ module mosaic_dispatch #(
       if (s2_present && !s2_bad) begin
         operand_held_q[1] <= 1'b1;
         operand_value_q[1] <= prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN];
+      end else if (s2_rc_hit) begin
+        operand_held_q[1] <= 1'b1;
+        operand_value_q[1] <= rc_rd_data_i;
       end
       if (s3_present && !s3_bad) begin
         operand_held_q[2] <= 1'b1;
         operand_value_q[2] <= prf_rsp_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN];
+      end else if (s3_rc_hit) begin
+        operand_held_q[2] <= 1'b1;
+        operand_value_q[2] <= rc_rd_data_i;
       end
     end
   end
@@ -1600,13 +1679,13 @@ module mosaic_dispatch #(
                    !prf_rsp_gen_mismatch[bank_of_src[0]] &&
                    !prf_rsp_never_written[bank_of_src[0]]);
     s2_value_ok = head.s2_x0 || head.s2_const || !rq_written[1] ||
-                  operand_held_q[1] ||
+                  operand_held_q[1] || s2_rc_hit ||
                   (s2_present && prf_rsp_valid[bank_of_src[1]] &&
                    !prf_rsp_gen_mismatch[bank_of_src[1]] &&
                    !prf_rsp_never_written[bank_of_src[1]]);
 `endif
     s3_value_ok = !head.meta.uses_rs3 || head.s3_x0 || head.s3_const ||
-                  !rq_written[2] || operand_held_q[2] ||
+                  !rq_written[2] || operand_held_q[2] || s3_rc_hit ||
                   (s3_present && prf_rsp_valid[bank_of_src[2]] &&
                    !prf_rsp_gen_mismatch[bank_of_src[2]] &&
                    !prf_rsp_never_written[bank_of_src[2]]);
@@ -1615,8 +1694,8 @@ module mosaic_dispatch #(
     // wrote the register file, so it cannot happen. It is counted and the
     // insert stalls rather than being papered over with a wrong value.
     s1_conflict = s1_needs_read && !s1_present;
-    s2_conflict = s2_needs_read && !s2_present;
-    s3_conflict = s3_needs_read && !s3_present;
+    s2_conflict = s2_needs_read && !s2_present && !s2_rc_hit;
+    s3_conflict = s3_needs_read && !s3_present && !s3_rc_hit;
     s1_bad      = s1_needs_read && s1_present &&
                   (!prf_rsp_valid[bank_of_src[0]] ||
                    prf_rsp_gen_mismatch[bank_of_src[0]] ||
@@ -1818,9 +1897,11 @@ module mosaic_dispatch #(
     s1_val_sel = operand_held_q[0] ? operand_value_q[0]
                                    : prf_rsp_data[bank_of_src[0]*DSP_XLEN +: DSP_XLEN];
     s2_val_sel = operand_held_q[1] ? operand_value_q[1]
-                                   : prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN];
+                                   : (s2_rc_hit ? rc_rd_data_i
+                                                : prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN]);
     s3_val_sel = operand_held_q[2] ? operand_value_q[2]
-                                   : prf_rsp_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN];
+                                   : (s3_rc_hit ? rc_rd_data_i
+                                                : prf_rsp_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN]);
   end
 
   // The operand values the *cluster* insert presents (I-029). They are the

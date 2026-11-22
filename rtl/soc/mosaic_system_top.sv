@@ -689,6 +689,14 @@ module mosaic_system_top #(
     .unconv_vrep_en_i          (uc_vrep_en_eff_c),
     .unconv_bctrl_en_i         (uc_bctrl_en_eff_c),
     .unconv_spec_off_i         (uc_spec_off_eff_c),
+    .fe_bpu_en_i               (1'b1),
+    .fe_fast_fetch_en_i        (1'b1),
+    .o_fe_br_total_ctr         (),
+    .o_fe_br_mispred_ctr       (),
+    .o_fe_fbuf_hit_ctr         (),
+    .o_fe_fbuf_miss_ctr        (),
+    .o_fe_dual_push_ctr        (),
+    .o_fe_empty_cyc_ctr        (),
     .o_unconv_lt_l_cnt         (),
     .o_unconv_lt_t_cnt         (),
     .o_unconv_rc_hit_cnt       (),
@@ -1049,6 +1057,14 @@ module mosaic_system_top #(
     .unconv_vrep_en_i          (uc_vrep_en_eff_c),
     .unconv_bctrl_en_i         (uc_bctrl_en_eff_c),
     .unconv_spec_off_i         (uc_spec_off_eff_c),
+    .fe_bpu_en_i               (1'b1),
+    .fe_fast_fetch_en_i        (1'b1),
+    .o_fe_br_total_ctr         (),
+    .o_fe_br_mispred_ctr       (),
+    .o_fe_fbuf_hit_ctr         (),
+    .o_fe_fbuf_miss_ctr        (),
+    .o_fe_dual_push_ctr        (),
+    .o_fe_empty_cyc_ctr        (),
     .o_unconv_lt_l_cnt         (),
     .o_unconv_lt_t_cnt         (),
     .o_unconv_rc_hit_cnt       (),
@@ -1114,6 +1130,7 @@ module mosaic_system_top #(
   logic [SYS_REQ_ID_W-1:0] ica0_id_q;
   logic [SYS_EPOCH_W-1:0]  ica0_epoch_q;
   logic [15:0]             ica0_lo16_q;
+  logic [2:0]              ica0_size_q;
   logic [63:0]             ica0_rsp_data_q;
   logic                    ica0_rsp_fault_q;
   logic [2:0]              ica0_rsp_len_q;
@@ -1160,6 +1177,7 @@ module mosaic_system_top #(
       ica0_id_q         <= {SYS_REQ_ID_W{1'b0}};
       ica0_epoch_q      <= {SYS_EPOCH_W{1'b0}};
       ica0_lo16_q       <= 16'd0;
+      ica0_size_q       <= mosaic_pkg::SZ_WORD;
       ica0_rsp_data_q   <= 64'd0;
       ica0_rsp_fault_q  <= 1'b0;
       ica0_rsp_len_q    <= 3'd4;
@@ -1175,6 +1193,7 @@ module mosaic_system_top #(
         ICA_IDLE: begin
           if (h0_imem_req_valid && h0_imem_req_ready) begin
             ica0_addr_q  <= h0_imem_req.addr;
+            ica0_size_q  <= h0_imem_req.size;
             ica0_id_q    <= h0_imem_req_id;
             ica0_epoch_q <= h0_imem_req_epoch;
             ica0_state_q <= ICA_REQ1;
@@ -1191,7 +1210,12 @@ module mosaic_system_top #(
             logic [63:0] shifted_dw;
             /* verilator lint_on UNUSEDSIGNAL */
             shifted_dw = ic0_rsp_rdata >> ({3'b000, ica0_addr_q[2:0]} * 6'd8);
-            if (!ic0_rsp_fault && (ica0_addr_q[2:0] == 3'd6) && (shifted_dw[1:0] == 2'b11)) begin
+            if (!ic0_rsp_fault && (ica0_size_q == mosaic_pkg::SZ_DBL) && (ica0_addr_q[2:0] == 3'd0)) begin
+              ica0_rsp_fault_q <= 1'b0;
+              ica0_rsp_data_q  <= ic0_rsp_rdata;
+              ica0_rsp_len_q   <= 3'd4;
+              ica0_state_q     <= ICA_DELIVER;
+            end else if (!ic0_rsp_fault && (ica0_addr_q[2:0] == 3'd6) && (shifted_dw[1:0] == 2'b11)) begin
               ica0_lo16_q  <= shifted_dw[15:0];
               ica0_state_q <= ICA_REQ2;
             end else begin
@@ -1233,6 +1257,7 @@ module mosaic_system_top #(
   logic [SYS_REQ_ID_W-1:0] ica1_id_q;
   logic [SYS_EPOCH_W-1:0]  ica1_epoch_q;
   logic [15:0]             ica1_lo16_q;
+  logic [2:0]              ica1_size_q;
   logic [63:0]             ica1_rsp_data_q;
   logic                    ica1_rsp_fault_q;
   logic [2:0]              ica1_rsp_len_q;
@@ -1279,6 +1304,7 @@ module mosaic_system_top #(
       ica1_id_q         <= {SYS_REQ_ID_W{1'b0}};
       ica1_epoch_q      <= {SYS_EPOCH_W{1'b0}};
       ica1_lo16_q       <= 16'd0;
+      ica1_size_q       <= mosaic_pkg::SZ_WORD;
       ica1_rsp_data_q   <= 64'd0;
       ica1_rsp_fault_q  <= 1'b0;
       ica1_rsp_len_q    <= 3'd4;
@@ -1294,6 +1320,7 @@ module mosaic_system_top #(
         ICA_IDLE: begin
           if (h1_imem_req_valid && h1_imem_req_ready) begin
             ica1_addr_q  <= h1_imem_req.addr;
+            ica1_size_q  <= h1_imem_req.size;
             ica1_id_q    <= h1_imem_req_id;
             ica1_epoch_q <= h1_imem_req_epoch;
             ica1_state_q <= ICA_REQ1;
@@ -1310,7 +1337,12 @@ module mosaic_system_top #(
             logic [63:0] shifted_dw;
             /* verilator lint_on UNUSEDSIGNAL */
             shifted_dw = ic1_rsp_rdata >> ({3'b000, ica1_addr_q[2:0]} * 6'd8);
-            if (!ic1_rsp_fault && (ica1_addr_q[2:0] == 3'd6) && (shifted_dw[1:0] == 2'b11)) begin
+            if (!ic1_rsp_fault && (ica1_size_q == mosaic_pkg::SZ_DBL) && (ica1_addr_q[2:0] == 3'd0)) begin
+              ica1_rsp_fault_q <= 1'b0;
+              ica1_rsp_data_q  <= ic1_rsp_rdata;
+              ica1_rsp_len_q   <= 3'd4;
+              ica1_state_q     <= ICA_DELIVER;
+            end else if (!ic1_rsp_fault && (ica1_addr_q[2:0] == 3'd6) && (shifted_dw[1:0] == 2'b11)) begin
               ica1_lo16_q  <= shifted_dw[15:0];
               ica1_state_q <= ICA_REQ2;
             end else begin

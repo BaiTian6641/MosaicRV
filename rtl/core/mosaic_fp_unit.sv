@@ -313,10 +313,13 @@ module mosaic_fp_unit #(
       // Real resource control: only engine 0 can receive requests. No counter
       // is altered; a second independent operation must wait for engine 0.
       if (!req_sel_valid && (candidate == 0) &&
-          fpu_req_ready[candidate] && !dst_valid_q[candidate]) begin
+          fpu_req_ready[candidate] &&
+          (!dst_valid_q[candidate] ||
+           (fpu_res_valid[candidate] && fpu_res_ready[candidate]))) begin
 `else
       if (!req_sel_valid && fpu_req_ready[candidate] &&
-          !dst_valid_q[candidate]) begin
+          (!dst_valid_q[candidate] ||
+           (fpu_res_valid[candidate] && fpu_res_ready[candidate]))) begin
 `endif
         req_sel = ENGINE_W'(candidate);
         req_sel_valid = 1'b1;

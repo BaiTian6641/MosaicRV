@@ -184,6 +184,8 @@ module mosaic_predictor #(
     input  logic                     upd_is_return,
     input  logic                     upd_taken,
     input  logic [XLEN-1:0]          upd_target,
+    input  logic                     upd_has_link = 1'b0,
+    input  logic [XLEN-1:0]          upd_link_pc  = {XLEN{1'b0}},
 
     // ------------------------------------------------- RAS recovery control
     input  logic                     ckpt_valid,   // save the pre-edge RAS pointer
@@ -197,6 +199,7 @@ module mosaic_predictor #(
     output logic                     pred_btb_miss,
     output logic                     pred_ras_valid,
     output logic                     pred_ras_underflow,
+    output logic                     pred_bpu_valid,
 
     // ------------------------------------------------------ update outputs
     output logic                     ras_overflow,
@@ -361,6 +364,7 @@ module mosaic_predictor #(
 
     pred_btb_hit   = btb_hit;
     pred_ras_valid = use_ras;
+    pred_bpu_valid = bpu_valid[q_bpu_idx] && q_bpu_idx_ok;
 
     // The report. A query that needed a target and did not get one says so,
     // including the case where the bimodal table said "taken" but the BTB had
@@ -514,7 +518,7 @@ module mosaic_predictor #(
       // than taken on a port, so the RAS cannot be pushed with an address that
       // disagrees with mosaic_branch_target's `link`.
       if (ras_push_stores) begin
-        ras_mem[ras_push_idx] <= upd_pc + XLEN'(4);
+        ras_mem[ras_push_idx] <= upd_has_link ? upd_link_pc : (upd_pc + XLEN'(4));
       end
     end
   end

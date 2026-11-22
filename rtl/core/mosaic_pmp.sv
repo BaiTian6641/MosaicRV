@@ -146,6 +146,13 @@ module mosaic_pmp (
     output logic                     f_allow_o,
     output logic                     f_matched_o,
     output logic                     f_locked_o,
+    input  logic [63:0]              f2_req_addr_i  = 64'd0,
+    input  logic [3:0]               f2_req_bytes_i = 4'd4,
+    output logic                     f2_allow_o,
+    input  logic [63:0]              l0_req_addr_i  = 64'd0,
+    input  logic [3:0]               l0_req_bytes_i = 4'd4,
+    input  logic [1:0]               l0_req_priv_i  = 2'd3,
+    output logic                     l0_allow_o,
     // ------------------------------------------------- store-commit query (D5)
     // A store must be checked against the PMP at the point it is *authorised to
     // retire*, not when it drains to the endpoint: the endpoint's refusal
@@ -203,6 +210,8 @@ module mosaic_pmp (
       assign f_allow_o      = 1'b1;
       assign f_matched_o    = 1'b0;
       assign f_locked_o     = 1'b0;
+      assign f2_allow_o     = 1'b1;
+      assign l0_allow_o     = 1'b1;
       assign sc_allow0_o    = 1'b1;
       assign sc_allow1_o    = 1'b1;
       assign o_query_ctr    = 32'd0;
@@ -464,6 +473,8 @@ module mosaic_pmp (
         f_allow_o  = fetch_q.allow;
         f_matched_o = fetch_q.matched;
         f_locked_o = fetch_q.locked;
+        f2_allow_o = pmp_query(f2_req_addr_i, f2_req_bytes_i, 1'b0, 1'b0, 1'b1, f_req_priv_i).allow;
+        l0_allow_o = pmp_query(l0_req_addr_i, l0_req_bytes_i, 1'b1, 1'b0, 1'b0, l0_req_priv_i).allow;
       end
 
       // ----------------------------------------------------------------- reads

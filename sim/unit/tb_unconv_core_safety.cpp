@@ -475,6 +475,8 @@ SafetyRun RunSafetyProgram(Vmosaic_unconv_core_tb* dut, const std::vector<uint8_
     dut->unconv_vrep_en_i = sw.vrep_en ? 1 : 0;
     dut->unconv_bctrl_en_i = sw.bctrl_en ? 1 : 0;
     dut->unconv_spec_off_i = sw.spec_off ? 1 : 0;
+    dut->fe_bpu_en_i = 1;
+    dut->fe_fast_fetch_en_i = 1;
     dut->irq_soft_i = 0;
     dut->irq_ext_i = 0;
     dut->mtime_i = 0;
