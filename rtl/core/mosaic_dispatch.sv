@@ -226,6 +226,7 @@ module mosaic_dispatch #(
     input  logic [DSP_CLS_W-1:0]        lt_steer_cluster_i = {DSP_CLS_W{1'b0}},
     input  logic                        rc_rd_hit_i        = 1'b0,
     input  logic [DSP_XLEN-1:0]         rc_rd_data_i       = {DSP_XLEN{1'b0}},
+    input  logic                        fast_disp_en_i     = 1'b0,
 
     // ------------------------------------------------------ decoded macros in
     // Oldest-first decode lanes; every instruction keeps its own identity.
@@ -1796,7 +1797,20 @@ module mosaic_dispatch #(
 `ifdef MOSAIC_DISPATCH_MUTANT_H1_NO_CTRL
   assign head1_is_ctrl = (head1.meta.class_ == mosaic_uop_pkg::UOP_BRANCH);
 `endif
-  assign ins_ready1   = c_ins_ready[head1.cluster];
+  logic [DSP_CLS_W-1:0] h1_cluster_eff;
+  always_comb begin
+    h1_cluster_eff = head1.cluster;
+`ifndef MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER
+    if (fast_disp_en_i && (DSP_CLUSTERS >= 2) && head_goes_clu &&
+        (head1.cluster == fab_cluster_eff) &&
+        ((head1.meta.class_ == mosaic_uop_pkg::UOP_ALU) ||
+         (head1.meta.class_ == mosaic_uop_pkg::UOP_BRANCH))) begin
+      h1_cluster_eff = (fab_cluster_eff == {DSP_CLS_W{1'b0}})
+                     ? DSP_CLS_W'(1) : {DSP_CLS_W{1'b0}};
+    end
+`endif
+  end
+  assign ins_ready1   = c_ins_ready[h1_cluster_eff];
   // Lane 1 fires only when lane 0 fires in the same cycle (the queue pops in
   // order), it is a cluster macro, its two sources are known, its own cluster's
   // insert port is ready, and -- if lane 0 is taking a cluster port -- it is the
@@ -1808,14 +1822,14 @@ module mosaic_dispatch #(
                         head1_valid && !recovering && !head1_is_mem &&
                         !head1_is_sys && !head1_is_ctrl && h1_s1_ok && h1_s2_ok && h1_s3_ok &&
                         ins_ready1 &&
-                        (!head_goes_clu || (fab_cluster_eff != head1.cluster));
+                        (!head_goes_clu || (fab_cluster_eff != h1_cluster_eff));
 `else
   assign h1_ins_ok    = (fab_sched_mode == 2'd0) &&
                         head1_valid && !recovering && !head1_is_mem &&
                         !head1_is_sys &&
-                        (head1.meta.class_ != mosaic_uop_pkg::UOP_BRANCH) &&
+                        (fast_disp_en_i || (head1.meta.class_ != mosaic_uop_pkg::UOP_BRANCH)) &&
                         h1_s1_ok && h1_s2_ok && h1_s3_ok && ins_ready1 &&
-                        (!head_goes_clu || (fab_cluster_eff != head1.cluster));
+                        (!head_goes_clu || (fab_cluster_eff != h1_cluster_eff));
 `endif
 `ifdef MOSAIC_DISPATCH_MUTANT_NO_INSERT
   // CONTROL: remove the second physical insert; wide allocation stays.
@@ -1938,7 +1952,7 @@ module mosaic_dispatch #(
   // same index" here, and `h1_ins_ok` already enforces it.
   logic c_from_h1 [0:DSP_CLUSTERS-1];
   for (genvar c = 0; c < DSP_CLUSTERS; c++) begin : g_ins_bus
-    assign c_from_h1[c] = head1_fire && (head1.cluster == DSP_CLS_W'(c));
+    assign c_from_h1[c] = head1_fire && (h1_cluster_eff == DSP_CLS_W'(c));
     always_comb begin
       c_ins_valid[c]     = c_from_h1[c] ||
                            (ins_ok_cluster && (fab_cluster_eff == DSP_CLS_W'(c)));

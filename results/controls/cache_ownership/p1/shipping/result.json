@@ -5,11 +5,11 @@
   "detail": "tagged consumer buffers: out-of-order data/fault, coalesced waiters, held/mode, killed-ID reuse, flush, ordered stores, device/AMO/PBMT, CBO/invalidate drain",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 935,
+  "checks": 870,
   "failures": 0,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-11-23T03:08:45Z",
+  "timestamp": "2026-11-23T08:38:13Z",
   "first_mismatch": ""
 }

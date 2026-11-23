@@ -172,7 +172,8 @@ module mosaic_muldiv (
     output logic [31:0]                         o_accepted_ctr,
     output logic [31:0]                         o_completed_ctr,
     output logic [31:0]                         o_cancelled_ctr,
-    output logic [31:0]                         o_killed_res_ctr
+    output logic [31:0]                         o_killed_res_ctr,
+    input  logic                                fast_mul_en_i = 1'b0
 );
 
   // ---------------------------------------------------------------- mutants
@@ -215,6 +216,7 @@ module mosaic_muldiv (
   mosaic_pkg::md_op_e op_r;
   logic        w_r;              // working width: 1 = 32-bit W form
   logic [6:0]  width_r;          // 64 or 32; control, never operand data
+  logic        fast_mul_r;       // latched fast radix-16 mode for current mul
   logic [63:0] a_r, b_r;         // raw working-width operands, zero-extended
   logic        sign_a_r, sign_b_r;   // operand sign bits, masked by signedness
   logic [6:0]  iter_r;           // iterations completed: 0 .. width_r
@@ -429,8 +431,9 @@ module mosaic_muldiv (
   // ----------------------------------------------------------- the machine
   always_ff @(posedge clk_i) begin : md_state
     if (rst_i) begin
-      state_r <= ST_IDLE;
-      iter_r  <= 7'd0;
+      state_r    <= ST_IDLE;
+      iter_r     <= 7'd0;
+      fast_mul_r <= 1'b0;
       o_accepted_ctr   <= 32'd0;
       o_completed_ctr  <= 32'd0;
       o_cancelled_ctr  <= 32'd0;
@@ -462,13 +465,14 @@ module mosaic_muldiv (
           // ------------------------------------------------------- accept
           ST_IDLE: begin
             if (req_valid_i) begin
-              op_r      <= req_op_i;
-              w_r       <= acc_w;
-              width_r   <= acc_w ? 7'd32 : 7'd64;
-              a_r       <= acc_a_eff;
-              b_r       <= acc_b_eff;
-              sign_a_r  <= acc_sig_a && acc_a_sign;
-              sign_b_r  <= acc_sig_b && acc_b_sign;
+              op_r       <= req_op_i;
+              w_r        <= acc_w;
+              width_r    <= acc_w ? 7'd32 : 7'd64;
+              fast_mul_r <= fast_mul_en_i;
+              a_r        <= acc_a_eff;
+              b_r        <= acc_b_eff;
+              sign_a_r   <= acc_sig_a && acc_a_sign;
+              sign_b_r   <= acc_sig_b && acc_b_sign;
               id_rob_index_r <= req_rob_index_i;
               id_rob_gen_r   <= req_rob_gen_i;
               id_uop_index_r <= req_uop_index_i;
@@ -484,6 +488,12 @@ module mosaic_muldiv (
               div_zero_r  <= acc_div_zero;
               iter_r    <= 7'd0;
               state_r   <= acc_is_mul ? ST_MUL : ST_DIV;
+`ifdef MOSAIC_FAST_MUL_MUTANT_EARLYOUT
+              if (fast_mul_en_i && acc_is_mul && ((acc_a_eff == 64'd0) || (acc_b_eff == 64'd0))) begin
+                iter_r  <= acc_w ? 7'd2 : 7'd4;
+                state_r <= ST_DONE;
+              end
+`endif
 `ifdef MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT
               // DIEL negative control only: preserve the accepted identity,
               // working-width operands, zero accumulator and DONE ownership.
@@ -498,17 +508,27 @@ module mosaic_muldiv (
           end
 
           // ---------------------------------------------------- multiply
-          // Shift-add, one multiplier bit per cycle, most significant bit last.
-          // The iteration count is `width_r`, not a value-dependent count.
+          // Fixed constant-latency multiplier: 1-bit shift-add by default, or
+          // constant 2/4-cycle radix-16 when fast_mul_r is armed (strictly DIEL).
           ST_MUL: begin
-            if (mplier_r[0]) begin
-              acc_r <= acc_r + mcand_r;
-            end
-            mcand_r  <= {mcand_r[126:0], 1'b0};
-            mplier_r <= {1'b0, mplier_r[63:1]};
-            iter_r   <= iter_r + 7'd1;
-            if (iter_r == (width_r - 6'd1)) begin
-              state_r <= ST_DONE;
+            if (fast_mul_r) begin
+              acc_r    <= acc_r + (mcand_r * {112'd0, mplier_r[15:0]});
+              mcand_r  <= {mcand_r[111:0], 16'd0};
+              mplier_r <= {16'd0, mplier_r[63:16]};
+              iter_r   <= iter_r + 7'd1;
+              if (iter_r == (w_r ? 7'd1 : 7'd3)) begin
+                state_r <= ST_DONE;
+              end
+            end else begin
+              if (mplier_r[0]) begin
+                acc_r <= acc_r + mcand_r;
+              end
+              mcand_r  <= {mcand_r[126:0], 1'b0};
+              mplier_r <= {1'b0, mplier_r[63:1]};
+              iter_r   <= iter_r + 7'd1;
+              if (iter_r == (width_r - 6'd1)) begin
+                state_r <= ST_DONE;
+              end
             end
           end
 

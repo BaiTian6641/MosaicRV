@@ -393,7 +393,18 @@ module mosaic_l1_cache_path #(
       assign cache_cpu_resp_valid = mshr_rsp_valid;
       assign cache_cpu_resp_rdata = mshr_rsp_rdata;
       assign cache_cpu_resp_fault = mshr_rsp_fault;
-      assign cache_cpu_resp_epoch = owner_epoch_q[0];
+      always_comb begin : ic_resp_epoch_comb
+        logic epoch_found_v;
+        epoch_found_v = 1'b0;
+        cache_cpu_resp_epoch = owner_epoch_q[0];
+        for (int p = 0; p < MAX_OUTSTANDING; p++) begin
+          if (!epoch_found_v && owner_valid_q[p] && owner_cached_q[p] &&
+              !owner_rsp_q[p] && (owner_id_q[p] == cache_cpu_resp_id)) begin
+            epoch_found_v = 1'b1;
+            cache_cpu_resp_epoch = owner_epoch_q[p];
+          end
+        end
+      end
 
       assign cache_mem_req_valid  = mshr_mem_req_valid;
       assign cache_mem_req_we     = 1'b0;
@@ -814,15 +825,32 @@ module mosaic_l1_cache_path #(
   // endpoint's live bit suppresses architectural application; withholding this
   // handshake would strand a DRAIN_KILLED endpoint forever. No slot is free
   // until that actual response is consumed, including held cancelled responses.
+  logic fast_rsp_avail_c;
+  logic fast_cache_hit_c;
+  logic [OWNER_W-1:0] rsp_mux_slot_c;
+  assign fast_rsp_avail_c = !direct_bypass_c && !rsp_selected_q && rsp_available_c;
+  assign fast_cache_hit_c = !direct_bypass_c && !rsp_selected_q && !rsp_available_c &&
+                            cache_cpu_resp_valid && cache_owner_found_c;
+  assign rsp_mux_slot_c   = fast_cache_hit_c ? cache_owner_c
+                          : fast_rsp_avail_c ? rsp_next_c
+                                             : rsp_slot_q;
+
   assign cpu_rsp_valid_o = direct_bypass_c
-    ? mem_rsp_valid_i : (rsp_selected_q && owner_valid_q[rsp_slot_q]);
-  assign cpu_rsp_id_o = direct_bypass_c ? owner_id_q[bypass_owner_c] : owner_id_q[rsp_slot_q];
-  assign cpu_rsp_epoch_o = direct_bypass_c ? owner_epoch_q[bypass_owner_c] : owner_epoch_q[rsp_slot_q];
-  assign cpu_rsp_len_o = direct_bypass_c ? mem_rsp_len_i : owner_len_q[rsp_slot_q];
+    ? mem_rsp_valid_i
+    : (fast_cache_hit_c || fast_rsp_avail_c || (rsp_selected_q && owner_valid_q[rsp_slot_q]));
+  assign cpu_rsp_id_o = direct_bypass_c ? owner_id_q[bypass_owner_c] : owner_id_q[rsp_mux_slot_c];
+  assign cpu_rsp_epoch_o = direct_bypass_c ? owner_epoch_q[bypass_owner_c] : owner_epoch_q[rsp_mux_slot_c];
+  assign cpu_rsp_len_o = direct_bypass_c ? mem_rsp_len_i
+                       : fast_cache_hit_c ? (owner_dbl_q[cache_owner_c] ? 3'd4 : ((cap_shifted[1:0] == 2'b11) ? 3'd4 : 3'd2))
+                       : owner_len_q[rsp_mux_slot_c];
   always_comb begin
     cpu_rsp_o = '0;
-    cpu_rsp_o.rdata = direct_bypass_c ? mem_rsp_i.rdata : owner_data_q[rsp_slot_q];
-    cpu_rsp_o.fault = direct_bypass_c ? mem_rsp_i.fault : owner_fault_q[rsp_slot_q];
+    cpu_rsp_o.rdata = direct_bypass_c ? mem_rsp_i.rdata
+                    : fast_cache_hit_c ? ((IS_FETCH && !owner_dbl_q[cache_owner_c]) ? {32'b0, cap_shifted} : cache_cpu_resp_rdata)
+                    : owner_data_q[rsp_mux_slot_c];
+    cpu_rsp_o.fault = direct_bypass_c ? mem_rsp_i.fault
+                    : fast_cache_hit_c ? cache_cpu_resp_fault
+                    : owner_fault_q[rsp_mux_slot_c];
   end
   assign flush_done = flush_ack_r && !owners_live_c && !bridge_mem_busy;
 
@@ -906,9 +934,14 @@ module mosaic_l1_cache_path #(
           owner_rsp_q[rsp_slot_q] <= 1'b0;
           rsp_selected_q <= 1'b0;
         end
-      end else if (rsp_available_c) begin
-        rsp_selected_q <= 1'b1;
-        rsp_slot_q <= rsp_next_c;
+      end else if (fast_rsp_avail_c) begin
+        if (cpu_rsp_ready_i) begin
+          owner_valid_q[rsp_next_c] <= 1'b0;
+          owner_rsp_q[rsp_next_c] <= 1'b0;
+        end else begin
+          rsp_selected_q <= 1'b1;
+          rsp_slot_q <= rsp_next_c;
+        end
       end
 
       if (bypass_owner_found_c && mem_rsp_valid_i && mem_rsp_ready_o) begin
@@ -946,10 +979,19 @@ module mosaic_l1_cache_path #(
       end
 
       if (cache_cpu_resp_valid && cache_owner_found_c) begin
-        owner_rsp_q[cache_owner_c] <= 1'b1;
-        owner_data_q[cache_owner_c] <= (IS_FETCH && !owner_dbl_q[cache_owner_c]) ? {32'b0, cap_shifted} : cache_cpu_resp_rdata;
-        owner_fault_q[cache_owner_c] <= cache_cpu_resp_fault;
-        owner_len_q[cache_owner_c] <= owner_dbl_q[cache_owner_c] ? 3'd4 : ((cap_shifted[1:0] == 2'b11) ? 3'd4 : 3'd2);
+        if (fast_cache_hit_c && cpu_rsp_ready_i) begin
+          owner_valid_q[cache_owner_c] <= 1'b0;
+          owner_rsp_q[cache_owner_c] <= 1'b0;
+        end else begin
+          owner_rsp_q[cache_owner_c] <= 1'b1;
+          owner_data_q[cache_owner_c] <= (IS_FETCH && !owner_dbl_q[cache_owner_c]) ? {32'b0, cap_shifted} : cache_cpu_resp_rdata;
+          owner_fault_q[cache_owner_c] <= cache_cpu_resp_fault;
+          owner_len_q[cache_owner_c] <= owner_dbl_q[cache_owner_c] ? 3'd4 : ((cap_shifted[1:0] == 2'b11) ? 3'd4 : 3'd2);
+          if (fast_cache_hit_c) begin
+            rsp_selected_q <= 1'b1;
+            rsp_slot_q <= cache_owner_c;
+          end
+        end
       end
 
       if (en_i && cpu_accept_c && !cbo_req_c) cpu_txn_r <= cpu_txn_r + 32'd1;

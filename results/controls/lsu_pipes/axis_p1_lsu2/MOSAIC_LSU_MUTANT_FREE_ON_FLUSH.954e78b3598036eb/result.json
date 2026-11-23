@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "case": "lsu.physical_count",
+  "verdict": "FAIL",
+  "detail": "no_pipe_reuse_before_old_response_absorption",
+  "seed": 1,
+  "max_cycles": 10000,
+  "checks": 1,
+  "failures": 1,
+  "image": "",
+  "expect": "",
+  "tool": "Verilator 5.052 2026-09-05",
+  "timestamp": "2026-11-23T08:38:42Z",
+  "first_mismatch": "no_pipe_reuse_before_old_response_absorption: expected architectural bytes, identities and reservation hold, got consumer contract violated",
+  "failed_checks": ["physical LSU resource consumer"]
+}

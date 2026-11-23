@@ -191,7 +191,9 @@ module mosaic_cluster #(
     output logic [31:0]                 o_wu2_matched,
     output logic [31:0]                 o_bp_captured_ctr,
     output logic [31:0]                 o_bp_unauth_ctr,
-    output logic [31:0]                 o_bp_flush_ctr
+    output logic [31:0]                 o_bp_flush_ctr,
+    input  logic                        fast_flush_i = 1'b0,
+    input  logic                        fast_bypass_i = 1'b0
 );
 
   // -------------------------------------------------------------------- IQ
@@ -368,6 +370,9 @@ module mosaic_cluster #(
     end
     wb_valid = wb_found && !rst && !flush && (purge_state == ST_RUN);
     wb_ev = wb_ev_q[wb_sel];
+  end
+
+  always_comb begin
     for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
       res_free[lane] = !wb_v_q[lane] ||
                       (wb_valid && wb_ready && wb_sel == CL_LANE_W'(lane));
@@ -475,7 +480,7 @@ module mosaic_cluster #(
       if (grant_fire[0] && is_md) md_ctr <= md_ctr + 32'd1;
       if (iq_grant_valid[0] && is_other && !flush && (purge_state == ST_RUN))
         refuse_ctr <= refuse_ctr + 32'd1;
-      if (purge_kill) purge_ctr <= purge_ctr + 32'd1;
+      if (purge_kill || (fast_flush_i && flush)) purge_ctr <= purge_ctr + 32'd1;
     end
   end
 
@@ -573,7 +578,7 @@ module mosaic_cluster #(
     end else begin
       case (purge_state)
         ST_RUN: begin
-          if (flush) begin
+          if (flush && !fast_flush_i) begin
             purge_state <= ST_SCAN;
             scan_i      <= {CL_IDX_L{1'b0}};
           end
@@ -718,7 +723,17 @@ module mosaic_cluster #(
       .o_flush_ctr    (o_bp_flush_ctr)
   );
 
-  assign bp_wu2_valid = fab_dyn && bp_src_valid;
+  logic                    fast_bp_use_wb;
+  logic [CL_TAG_W-1:0]     wu2_tag_eff;
+  logic [CL_IGEN_W-1:0]    wu2_gen_eff;
+  logic [CL_XLEN-1:0]      wu2_val_eff;
+
+  assign fast_bp_use_wb = fast_bypass_i && !bp_src_valid && !flush &&
+                          (purge_state == ST_RUN) && wb_valid && wb_ev.value_valid;
+  assign bp_wu2_valid   = (fab_dyn && bp_src_valid) || fast_bp_use_wb;
+  assign wu2_tag_eff    = bp_src_valid ? bp_src_tag : wb_ev.dst.tag;
+  assign wu2_gen_eff    = bp_src_valid ? bp_src_gen[CL_IGEN_W-1:0] : wb_ev.dst.gen[CL_IGEN_W-1:0];
+  assign wu2_val_eff    = bp_src_valid ? bp_src_value : wb_ev.value;
 
   always_ff @(posedge clk) begin
     if (rst) begin
@@ -767,9 +782,9 @@ module mosaic_cluster #(
       // queue applies it with the durable port's own rules, so a later broadcast
       // for the same identity is still the duplicate it already ignores.
       .wu2_valid       (bp_wu2_valid),
-      .wu2_tag         (bp_src_tag),
-      .wu2_gen         (bp_src_gen[CL_IGEN_W-1:0]),
-      .wu2_val         (bp_src_value),
+      .wu2_tag         (wu2_tag_eff),
+      .wu2_gen         (wu2_gen_eff),
+      .wu2_val         (wu2_val_eff),
 
       .grant_enable    (iq_grant_enable),
       .grant_valid     (iq_grant_valid),
@@ -788,6 +803,7 @@ module mosaic_cluster #(
       .kill_rob_index  (iq_kill_index),
       .kill_rob_gen    (iq_kill_gen),
       .kill_younger    (iq_kill_younger),
+      .flush_all_i     (fast_flush_i && flush),
 
       .o_occupied      (o_occupied),
       .o_count         (iq_count),

@@ -200,7 +200,31 @@ const uint32_t kProgram[] = {
     0x34102f73u,  // 33 csrrs x30, mepc, x0
     0x00100e13u,  // 34 addi x28, x0, 1
     0x10500073u,  // 35 wfi -- the architectural park
-    0x0000006fu,  // 36..43 park padding behind the handler
+    0x0000006fu,  // 36..67 park padding behind the handler (covers deeper idec_queue_entries=32 fetch speculation)
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
+    0x0000006fu,
     0x0000006fu,
     0x0000006fu,
     0x0000006fu,

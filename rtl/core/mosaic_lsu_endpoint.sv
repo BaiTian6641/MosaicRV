@@ -213,7 +213,8 @@ module mosaic_lsu_endpoint #(
     output logic [1:0]                    o_txn_kind,
     output logic [31:0]                   o_lr_ctr,
     output logic [31:0]                   o_sc_ok_ctr,
-    output logic [31:0]                   o_sc_fail_ctr
+    output logic [31:0]                   o_sc_fail_ctr,
+    input  logic                          fast_path_en_i = 1'b0
 );
 
   // --------------------------------------------------------------- localparams
@@ -483,18 +484,27 @@ module mosaic_lsu_endpoint #(
 `endif
   assign accept_c    = req_valid_i && req_ready_o;
 
+  logic fast_ord_req_c;
+  assign fast_ord_req_c = fast_path_en_i && (state_q == ST_IDLE) && accept_c &&
+                          !misaligned_c && !misalign_perform_c && !misalign_split_c &&
+                          !pmp_deny_i && !req_i.is_amo && !req_i.is_lr && !req_i.is_sc &&
+                          !req_i.size[2] && !req_dev_i && !req_i.aq && !req_i.rl;
+
   // ---------------------------------------------------- downstream request
   // Offered in ST_REQ and only then. The payload is the latched transaction, so
   // it cannot change while the memory is not ready. The address used for the
   // strobes and the lane shift is the *latched* address, not the incoming
   // `req_i`'s: after acceptance the request port may carry the next uop.
   logic [XLEN-1:0] shifted_store_c;
+  logic [XLEN-1:0] fast_shifted_store_c;
 `ifndef MOSAIC_LSU_MUTANT_NO_STORE_SHIFT
-  assign shifted_store_c = req_q.store_data << {addr_q[2:0], 3'b000};
+  assign shifted_store_c      = req_q.store_data << {addr_q[2:0], 3'b000};
+  assign fast_shifted_store_c = req_i.store_data << {addr_c[2:0], 3'b000};
 `else
   // Mutant: store data is placed at lane 0 instead of at the addressed lane, so
   // a byte store to an odd address writes the wrong byte.
-  assign shifted_store_c = req_q.store_data;
+  assign shifted_store_c      = req_q.store_data;
+  assign fast_shifted_store_c = req_i.store_data;
 `endif
 
   // ------------------------------------------------- the split beat's payload
@@ -565,49 +575,62 @@ module mosaic_lsu_endpoint #(
   );
 
   // The read beat is offered in ST_REQ, the atomic write beat in ST_AMO_W.
-  // Nothing else is offered from any other state, so the two beats of one AMO
-  // are adjacent on the port with no other access between them.
-  assign mem_req_valid_o = ((state_q == ST_REQ) || (state_q == ST_AMO_W)) &&
-                           (live_q || req_q.we || flush_i);
+  // With fast_path_en_i, ordinary aligned cacheable requests also launch directly
+  // on ST_IDLE acceptance so hits incur zero state-transition bubble.
+  assign mem_req_valid_o = fast_ord_req_c ||
+                           (((state_q == ST_REQ) || (state_q == ST_AMO_W)) &&
+                            (live_q || req_q.we || flush_i));
 
   // `ST_AMO_W` is always a write; `ST_REQ` is whatever the transaction is.
   logic amo_write_c;
   assign amo_write_c = (state_q == ST_AMO_W);
 
   always_comb begin
-    // The write beat's payload is the doubleword the datapath produced, laid
-    // out by lane (the datapath already shifted the field into place). An
-    // ordinary store keeps its own payload; only the atomic write uses the
-    // datapath's output.
-    mem_req_o.wdata = amo_write_c ? amo_new_c : beat_wdata_c;
-    // An SC performs its write on the ST_REQ beat, which is a write for it even
-    // though the load queue issued the request as a load class.
-    mem_req_o.we    = amo_write_c ? 1'b1 : (req_q.we || req_q.is_sc);
-    mem_req_o.addr  = split_q ? split_win_base_c
-                              : (misalign_win_q ? {addr_q[63:3], 3'b000} : addr_q);
-    mem_req_o.size  = beat_size_c;
-    mem_req_o.wstrb = beat_wstrb_c;
-    // The atomic attribute travels with *both* beats, so the memory system --
-    // and the case -- can attribute them to one atomic operation.
+    if (fast_ord_req_c) begin
+      mem_req_o.wdata  = fast_shifted_store_c;
+      mem_req_o.we     = req_i.we;
+      mem_req_o.addr   = addr_c;
+      mem_req_o.size   = req_i.size;
+      mem_req_o.wstrb  = mosaic_uop_pkg::expected_wstrb(req_i.size, addr_c[2:0]);
+      mem_req_o.amo    = 1'b0;
+      mem_req_o.amo_op = mosaic_pkg::AMO_ADD;
+      mem_req_o.aq     = 1'b0;
+      mem_req_o.rl     = 1'b0;
+    end else begin
+      // The write beat's payload is the doubleword the datapath produced, laid
+      // out by lane (the datapath already shifted the field into place). An
+      // ordinary store keeps its own payload; only the atomic write uses the
+      // datapath's output.
+      mem_req_o.wdata = amo_write_c ? amo_new_c : beat_wdata_c;
+      // An SC performs its write on the ST_REQ beat, which is a write for it even
+      // though the load queue issued the request as a load class.
+      mem_req_o.we    = amo_write_c ? 1'b1 : (req_q.we || req_q.is_sc);
+      mem_req_o.addr  = split_q ? split_win_base_c
+                                : (misalign_win_q ? {addr_q[63:3], 3'b000} : addr_q);
+      mem_req_o.size  = beat_size_c;
+      mem_req_o.wstrb = beat_wstrb_c;
+      // The atomic attribute travels with *both* beats, so the memory system --
+      // and the case -- can attribute them to one atomic operation.
 `ifdef MOSAIC_AMO_MUTANT_SPLIT
-    mem_req_o.amo    = 1'b0;
-    mem_req_o.amo_op = mosaic_pkg::AMO_ADD;
-    mem_req_o.aq     = 1'b0;
-    mem_req_o.rl     = 1'b0;
+      mem_req_o.amo    = 1'b0;
+      mem_req_o.amo_op = mosaic_pkg::AMO_ADD;
+      mem_req_o.aq     = 1'b0;
+      mem_req_o.rl     = 1'b0;
 `elsif MOSAIC_AMO_MUTANT_IGNORE_AQR
-    // NEGATIVE CONTROL: the operation is carried but the ordering bits are
-    // dropped, so aq/rl are treated as hints. The case requires every atomic
-    // transaction to carry the instruction's aq/rl.
-    mem_req_o.amo    = req_q.is_amo;
-    mem_req_o.amo_op = req_q.amo_op;
-    mem_req_o.aq     = 1'b0;
-    mem_req_o.rl     = 1'b0;
+      // NEGATIVE CONTROL: the operation is carried but the ordering bits are
+      // dropped, so aq/rl are treated as hints. The case requires every atomic
+      // transaction to carry the instruction's aq/rl.
+      mem_req_o.amo    = req_q.is_amo;
+      mem_req_o.amo_op = req_q.amo_op;
+      mem_req_o.aq     = 1'b0;
+      mem_req_o.rl     = 1'b0;
 `else
-    mem_req_o.amo    = req_q.is_amo;
-    mem_req_o.amo_op = req_q.amo_op;
-    mem_req_o.aq     = req_q.aq;
-    mem_req_o.rl     = req_q.rl;
+      mem_req_o.amo    = req_q.is_amo;
+      mem_req_o.amo_op = req_q.amo_op;
+      mem_req_o.aq     = req_q.aq;
+      mem_req_o.rl     = req_q.rl;
 `endif
+    end
   end
 
   // The memory response is taken in the read-wait and the write-ack states.
@@ -632,8 +655,10 @@ module mosaic_lsu_endpoint #(
   // Real write beats invalidate even if their architectural owner was killed.
   assign res_own_write_valid_o = mem_req_valid_o && mem_req_o.we;
   assign res_own_write_addr_o = mem_req_o.addr;
-  assign res_own_write_bytes_o = split_q || misalign_win_q
-      ? 4'd8 : (req_q.size[2] ? 4'd8 : 4'(mosaic_uop_pkg::size_bytes(req_q.size)));
+  assign res_own_write_bytes_o = fast_ord_req_c
+      ? 4'(mosaic_uop_pkg::size_bytes(req_i.size))
+      : ((split_q || misalign_win_q)
+          ? 4'd8 : (req_q.size[2] ? 4'd8 : 4'(mosaic_uop_pkg::size_bytes(req_q.size))));
   assign o_live = live_q;
   assign o_pipe_id = pipe_id_q;
 
@@ -701,14 +726,15 @@ module mosaic_lsu_endpoint #(
   assign rsp_valid_o     = rsp_valid_q;
   assign rsp_o           = rsp_q;
   assign o_busy          = (state_q != ST_IDLE) || rsp_valid_q;
-  assign o_inflight_addr = addr_q;
-  assign o_inflight_size = req_q.size;
-  assign o_txn_id        = req_q.id;
-  assign o_txn_dev       = req_q.dev;
-  assign o_txn_kind      = req_q.is_amo ? KIND_AMO
-                         : req_q.is_lr  ? KIND_LR
-                         : req_q.is_sc  ? KIND_SC
-                         : KIND_ORDINARY;
+  assign o_inflight_addr = fast_ord_req_c ? addr_c : addr_q;
+  assign o_inflight_size = fast_ord_req_c ? req_i.size : req_q.size;
+  assign o_txn_id        = fast_ord_req_c ? req_i.id : req_q.id;
+  assign o_txn_dev       = fast_ord_req_c ? req_dev_i : req_q.dev;
+  assign o_txn_kind      = fast_ord_req_c ? KIND_ORDINARY
+                         : (req_q.is_amo ? KIND_AMO
+                            : req_q.is_lr  ? KIND_LR
+                            : req_q.is_sc  ? KIND_SC
+                            : KIND_ORDINARY);
 
   // Reservation observations are published by the central hart manager.
   assign o_lr_ctr              = lr_ctr_q;
@@ -884,7 +910,12 @@ module mosaic_lsu_endpoint #(
               misalign_win_q   <= misalign_perform_c;
               split_hi_q       <= 1'b0;
               split_lo_q       <= 64'd0;
-              state_q          <= ST_REQ;
+              if (fast_ord_req_c && mem_req_ready_i) begin
+                txn_ctr_q <= txn_ctr_q + 32'd1;
+                state_q   <= ST_WAIT;
+              end else begin
+                state_q   <= ST_REQ;
+              end
             end
           end
         end

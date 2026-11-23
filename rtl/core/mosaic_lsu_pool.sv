@@ -46,7 +46,8 @@ module mosaic_lsu_pool #(
     output logic [N-1:0] o_pipe_txn_dev,
     output logic [1:0] o_pipe_txn_kind [N],
     output logic [31:0] o_txn_ctr, o_misaligned_ctr, o_access_fault_ctr,
-    output logic [31:0] o_lr_ctr, o_sc_ok_ctr, o_sc_fail_ctr
+    output logic [31:0] o_lr_ctr, o_sc_ok_ctr, o_sc_fail_ctr,
+    input  logic        fast_path_en_i = 1'b0
 );
   logic [N-1:0] req_ready, rsp_valid, rsp_ready;
   logic [N-1:0] mem_valid, mem_ready, mem_rsp_ready;
@@ -92,7 +93,8 @@ module mosaic_lsu_pool #(
         .o_misaligned_ctr(mis_ctr[p]), .o_access_fault_ctr(fault_ctr[p]), .o_rsp_ctr(),
         .o_last_fault_cause(), .o_last_fault_tval(), .o_inflight_addr(), .o_inflight_size(),
         .o_txn_id(txn_id[p]), .o_txn_dev(txn_dev[p]), .o_txn_kind(txn_kind[p]),
-        .o_lr_ctr(lr_ctr[p]), .o_sc_ok_ctr(sc_ok_ctr[p]), .o_sc_fail_ctr(sc_fail_ctr[p])
+        .o_lr_ctr(lr_ctr[p]), .o_sc_ok_ctr(sc_ok_ctr[p]), .o_sc_fail_ctr(sc_fail_ctr[p]),
+        .fast_path_en_i(fast_path_en_i)
       );
 /* verilator lint_on PINCONNECTEMPTY */
     end
@@ -140,9 +142,12 @@ module mosaic_lsu_pool #(
   assign o_busy = |o_pipe_busy;
   // Locality uses only the selected beat's virtual page and ROB lookup index.
   // Full architectural identities travel on the per-pipe tagged metadata.
+  logic fast_pool_sel_c;
+  assign fast_pool_sel_c = fast_path_en_i && req_valid_i && req_ready_o &&
+                           mem_found && (mem_idx == alloc_idx) && !o_pipe_busy[alloc_idx];
   assign o_mem_rob_index = txn_id[mem_idx].rob_index;
-  assign mem_req_pbmt_o = pbmt_q[mem_idx];
-  assign o_mem_vpn = vpn_q[mem_idx];
+  assign mem_req_pbmt_o = fast_pool_sel_c ? req_pbmt_i : pbmt_q[mem_idx];
+  assign o_mem_vpn = fast_pool_sel_c ? req_tval_i[38:12] : vpn_q[mem_idx];
   always_comb begin
     res_set_valid_o = |set_valid;
     res_check_valid_o = |check_valid;

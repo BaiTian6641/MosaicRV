@@ -161,7 +161,8 @@ module mosaic_predictor #(
     parameter int unsigned XLEN        = mosaic_cfg_pkg::MOSAIC_XLEN,
     parameter int unsigned BPU_ENTRIES = mosaic_cfg_pkg::MOSAIC_BPU_ENTRIES,
     parameter int unsigned BTB_ENTRIES = mosaic_cfg_pkg::MOSAIC_BTB_ENTRIES,
-    parameter int unsigned RAS_ENTRIES = mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES
+    parameter int unsigned RAS_ENTRIES = mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES,
+    parameter bit          ENABLE_TAGE = 1'b0
 ) (
     input  logic                     clk,
     input  logic                     rst,
@@ -191,6 +192,13 @@ module mosaic_predictor #(
     input  logic                     ckpt_valid,   // save the pre-edge RAS pointer
     input  logic                     flush,         // restore it; drops this cycle's update
 
+    // --------------------------------------------------- TAGE-Lite + GHR
+    input  logic                     spec_br_valid_i = 1'b0,
+    input  logic                     spec_br_taken_i = 1'b0,
+    input  logic                     ghr_recover_i   = 1'b0,
+    input  logic [11:0]              upd_ghr_i       = 12'd0,
+    input  logic                     upd_mispred_i   = 1'b0,
+
     // ------------------------------------------------------- query outputs
     output logic                     pred_taken,
     output logic [XLEN-1:0]          pred_target,
@@ -203,7 +211,8 @@ module mosaic_predictor #(
 
     // ------------------------------------------------------ update outputs
     output logic                     ras_overflow,
-    output logic                     ras_underflow
+    output logic                     ras_underflow,
+    output logic [11:0]              o_spec_ghr
 );
 
   // --------------------------------------------------------------- geometry
@@ -322,12 +331,17 @@ module mosaic_predictor #(
   // no valid bit is not taken: an untrained table must never hand out an
   // optimistic guess, or the first fetch of every cold branch pays for it.
   logic bpu_entry_taken;
+  logic tage_dir_valid;
+  logic tage_dir_taken;
+  logic dir_taken;
 
   always_comb begin
     bpu_entry_taken = (bpu_valid[q_bpu_idx] && q_bpu_idx_ok)
                     ? bpu_ctr[q_bpu_idx][1]
                     : 1'b0;
   end
+  assign dir_taken = ENABLE_TAGE ? (tage_dir_valid ? tage_dir_taken : bpu_entry_taken)
+                                 : bpu_entry_taken;
 
   // --------------------------------------------------------------- RAS read
   logic ras_top_valid;
@@ -349,11 +363,11 @@ module mosaic_predictor #(
     use_ras = q_valid && q_is_jump && q_is_return && ras_top_valid;
 
     pred_taken = q_valid && (q_is_branch || q_is_jump)
-               ? (q_is_branch ? bpu_entry_taken : 1'b1)
+               ? (q_is_branch ? dir_taken : 1'b1)
                : 1'b0;
 
     pred_redirect = q_valid && (q_is_branch || q_is_jump)
-                  && (use_ras || (btb_hit && (q_is_jump || bpu_entry_taken)));
+                  && (use_ras || (btb_hit && (q_is_jump || dir_taken)));
 
     if (use_ras)      pred_target = ras_mem[ras_rd_idx];
     else if (btb_hit) pred_target = btb_target[q_btb_idx];
@@ -364,7 +378,8 @@ module mosaic_predictor #(
 
     pred_btb_hit   = btb_hit;
     pred_ras_valid = use_ras;
-    pred_bpu_valid = bpu_valid[q_bpu_idx] && q_bpu_idx_ok;
+    pred_bpu_valid = (bpu_valid[q_bpu_idx] && q_bpu_idx_ok) ||
+                     (ENABLE_TAGE && tage_dir_valid);
 
     // The report. A query that needed a target and did not get one says so,
     // including the case where the bimodal table said "taken" but the BTB had
@@ -522,6 +537,172 @@ module mosaic_predictor #(
       end
     end
   end
+
+  // ---------------------------------------------------- TAGE-Lite + 12b GHR
+  generate
+    if (ENABLE_TAGE) begin : g_tage
+      function automatic logic [7:0] t1_index(
+          input logic [16:1] pc,
+          input logic [3:0]  ghr4
+      );
+        return pc[8:1] ^ {pc[12:9], ghr4} ^ {4'b0, pc[16:13]};
+      endfunction
+
+      function automatic logic [8:0] t1_tag_fn(
+          input logic [19:2] pc,
+          input logic [3:0]  ghr4
+      );
+        return pc[10:2] ^ {pc[19:15], ghr4} ^ {pc[14:11], ghr4, ghr4[0]};
+      endfunction
+
+      function automatic logic [7:0] t2_index(
+          input logic [16:1] pc,
+          input logic [11:0] ghr
+      );
+        return pc[8:1] ^ ghr[7:0] ^ {ghr[11:8], ghr[3:0]} ^ pc[16:9];
+      endfunction
+
+      function automatic logic [8:0] t2_tag_fn(
+          input logic [19:2] pc,
+          input logic [11:0] ghr
+      );
+        return pc[10:2] ^ ghr[8:0] ^ {ghr[11:6], ghr[2:0]} ^ pc[19:11];
+      endfunction
+
+      function automatic logic [2:0] sat_ctr3(
+          input logic [2:0] c,
+          input logic       taken
+      );
+        if (taken) return (c == 3'd7) ? 3'd7 : (c + 3'd1);
+        else       return (c == 3'd0) ? 3'd0 : (c - 3'd1);
+      endfunction
+
+      logic [8:0]   tage_t1_tag [256];
+      logic [2:0]   tage_t1_ctr [256];
+      logic [8:0]   tage_t2_tag [256];
+      logic [2:0]   tage_t2_ctr [256];
+
+      logic [255:0] tage_t1_valid;
+      logic [255:0] tage_t2_valid;
+      logic [255:0] tage_t1_u;
+      logic [255:0] tage_t2_u;
+      logic [11:0]  spec_ghr_q;
+
+      assign o_spec_ghr = spec_ghr_q;
+
+      logic [7:0] q_t1_idx, q_t2_idx;
+      logic [8:0] q_t1_tag, q_t2_tag;
+      logic       q_t1_hit, q_t2_hit;
+
+      assign q_t1_idx = t1_index(q_pc[16:1], spec_ghr_q[3:0]);
+      assign q_t1_tag = t1_tag_fn(q_pc[19:2], spec_ghr_q[3:0]);
+      assign q_t2_idx = t2_index(q_pc[16:1], spec_ghr_q);
+      assign q_t2_tag = t2_tag_fn(q_pc[19:2], spec_ghr_q);
+      assign q_t1_hit = tage_t1_valid[q_t1_idx] && (tage_t1_tag[q_t1_idx] == q_t1_tag);
+      assign q_t2_hit = tage_t2_valid[q_t2_idx] && (tage_t2_tag[q_t2_idx] == q_t2_tag);
+      assign tage_dir_valid = q_t2_hit || q_t1_hit;
+      assign tage_dir_taken = q_t2_hit ? tage_t2_ctr[q_t2_idx][2]
+                                       : tage_t1_ctr[q_t1_idx][2];
+
+      logic [7:0] u_t1_idx, u_t2_idx;
+      logic [8:0] u_t1_tag, u_t2_tag;
+      logic       u_t1_hit, u_t2_hit;
+      logic       u_base_pred, u_alt_pred;
+
+      assign u_t1_idx = t1_index(upd_pc[16:1], upd_ghr_i[3:0]);
+      assign u_t1_tag = t1_tag_fn(upd_pc[19:2], upd_ghr_i[3:0]);
+      assign u_t2_idx = t2_index(upd_pc[16:1], upd_ghr_i);
+      assign u_t2_tag = t2_tag_fn(upd_pc[19:2], upd_ghr_i);
+      assign u_t1_hit = tage_t1_valid[u_t1_idx] && (tage_t1_tag[u_t1_idx] == u_t1_tag);
+      assign u_t2_hit = tage_t2_valid[u_t2_idx] && (tage_t2_tag[u_t2_idx] == u_t2_tag);
+      assign u_base_pred = (bpu_valid[u_bpu_idx] && u_bpu_idx_ok) ? bpu_ctr[u_bpu_idx][1] : 1'b0;
+      assign u_alt_pred  = u_t1_hit ? tage_t1_ctr[u_t1_idx][2] : u_base_pred;
+
+      always_ff @(posedge clk) begin
+        if (rst) begin
+          spec_ghr_q <= 12'd0;
+`ifdef MOSAIC_PREDICTOR_MUTANT_NO_RESET_VALID
+          tage_t1_u  <= 256'd0;
+          tage_t2_u  <= 256'd0;
+`else
+          tage_t1_valid <= 256'd0;
+          tage_t2_valid <= 256'd0;
+          tage_t1_u     <= 256'd0;
+          tage_t2_u     <= 256'd0;
+`endif
+        end else begin
+`ifdef MOSAIC_PRED_MUTANT_STALE_GHR
+          if (spec_br_valid_i) begin
+            spec_ghr_q <= {spec_ghr_q[10:0], spec_br_taken_i};
+          end
+`else
+          if (ghr_recover_i) begin
+            if (upd_valid && upd_is_branch) begin
+              spec_ghr_q <= {upd_ghr_i[10:0], upd_taken};
+            end else begin
+              spec_ghr_q <= upd_ghr_i;
+            end
+          end else if (spec_br_valid_i) begin
+            spec_ghr_q <= {spec_ghr_q[10:0], spec_br_taken_i};
+          end
+`endif
+
+          if (upd_trains_direction && !flush) begin
+`ifndef MOSAIC_PREDICTOR_MUTANT_NO_TRAIN
+            if (u_t2_hit) begin
+              tage_t2_ctr[u_t2_idx] <= sat_ctr3(tage_t2_ctr[u_t2_idx], upd_taken);
+              if (tage_t2_ctr[u_t2_idx][2] != u_alt_pred) begin
+                tage_t2_u[u_t2_idx] <= (tage_t2_ctr[u_t2_idx][2] == upd_taken);
+              end
+            end else if (u_t1_hit) begin
+              tage_t1_ctr[u_t1_idx] <= sat_ctr3(tage_t1_ctr[u_t1_idx], upd_taken);
+              if (tage_t1_ctr[u_t1_idx][2] != u_base_pred) begin
+                tage_t1_u[u_t1_idx] <= (tage_t1_ctr[u_t1_idx][2] == upd_taken);
+              end
+            end
+
+            if (upd_mispred_i) begin
+              if (!u_t2_hit && !u_t1_hit) begin
+                if (!tage_t1_valid[u_t1_idx] || !tage_t1_u[u_t1_idx]) begin
+                  tage_t1_valid[u_t1_idx] <= 1'b1;
+                  tage_t1_tag[u_t1_idx]   <= u_t1_tag;
+                  tage_t1_ctr[u_t1_idx]   <= upd_taken ? 3'd4 : 3'd3;
+                  tage_t1_u[u_t1_idx]     <= 1'b0;
+                end else if (!tage_t2_valid[u_t2_idx] || !tage_t2_u[u_t2_idx]) begin
+                  tage_t2_valid[u_t2_idx] <= 1'b1;
+                  tage_t2_tag[u_t2_idx]   <= u_t2_tag;
+                  tage_t2_ctr[u_t2_idx]   <= upd_taken ? 3'd4 : 3'd3;
+                  tage_t2_u[u_t2_idx]     <= 1'b0;
+                end else begin
+                  tage_t1_u[u_t1_idx] <= 1'b0;
+                  tage_t2_u[u_t2_idx] <= 1'b0;
+                end
+              end else if (!u_t2_hit && u_t1_hit) begin
+                if (!tage_t2_valid[u_t2_idx] || !tage_t2_u[u_t2_idx]) begin
+                  tage_t2_valid[u_t2_idx] <= 1'b1;
+                  tage_t2_tag[u_t2_idx]   <= u_t2_tag;
+                  tage_t2_ctr[u_t2_idx]   <= upd_taken ? 3'd4 : 3'd3;
+                  tage_t2_u[u_t2_idx]     <= 1'b0;
+                end else begin
+                  tage_t2_u[u_t2_idx] <= 1'b0;
+                end
+              end
+            end
+`endif
+          end
+        end
+      end
+    end else begin : g_no_tage
+      assign tage_dir_valid = 1'b0;
+      assign tage_dir_taken = 1'b0;
+      assign o_spec_ghr     = 12'd0;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic _unused_tage_inputs;
+      assign _unused_tage_inputs = &{1'b0, spec_br_valid_i, spec_br_taken_i,
+                                     ghr_recover_i, upd_ghr_i, upd_mispred_i};
+      /* verilator lint_on UNUSEDSIGNAL */
+    end
+  endgenerate
 
 endmodule : mosaic_predictor
 

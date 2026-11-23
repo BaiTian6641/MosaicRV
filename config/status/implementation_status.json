@@ -2118,7 +2118,8 @@
   "I-071": {
    "cases": [
     "personality.phase_transitions",
-    "vx.bottleneck_ctrl"
+    "vx.bottleneck_ctrl",
+    "smt.adaptive_borrow_live"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case personality.phase_transitions",
@@ -2166,7 +2167,8 @@
   },
   "I-075": {
    "cases": [
-    "core_fusion.switch_and_recover"
+    "core_fusion.switch_and_recover",
+    "fusion.dualcore_live"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case core_fusion.switch_and_recover",
@@ -2446,7 +2448,8 @@
     "unconv.core_ablation",
     "core.fe_bpu_spec",
     "core.fp_vec_throughput",
-    "core.perf_benchmarks_smoke"
+    "core.perf_benchmarks_smoke",
+    "core.ipc_wave5_spec"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case perf.v076_aggregation_hierarchy",

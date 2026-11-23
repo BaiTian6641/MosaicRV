@@ -46,7 +46,8 @@ module mosaic_md_unit #(
     output logic [31:0]                  o_accepted_ctr,
     output logic [31:0]                  o_completed_ctr,
     output logic [31:0]                  o_cancelled_ctr,
-    output logic [31:0]                  o_killed_res_ctr
+    output logic [31:0]                  o_killed_res_ctr,
+    input  logic                         fast_mul_en_i = 1'b0
 );
   localparam int unsigned MD_ENGINES = mosaic_cfg_pkg::MOSAIC_MULDIV_UNITS;
   localparam int unsigned ENGINE_W = (MD_ENGINES > 1) ? $clog2(MD_ENGINES) : 1;
@@ -154,7 +155,8 @@ module mosaic_md_unit #(
           .res_rob_gen_o(md_res_gen[engine]), .res_uop_index_o(md_res_uop[engine]),
           .o_busy(md_busy[engine]), .o_iter(),
           .o_accepted_ctr(accepted_ctr[engine]), .o_completed_ctr(completed_ctr[engine]),
-          .o_cancelled_ctr(cancelled_ctr[engine]), .o_killed_res_ctr(killed_res_ctr[engine])
+          .o_cancelled_ctr(cancelled_ctr[engine]), .o_killed_res_ctr(killed_res_ctr[engine]),
+          .fast_mul_en_i(fast_mul_en_i)
       );
 /* verilator lint_on PINCONNECTEMPTY */
 

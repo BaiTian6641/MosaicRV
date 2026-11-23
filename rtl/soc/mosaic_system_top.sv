@@ -351,7 +351,7 @@ module mosaic_system_top #(
   ) u_h0 (
     .clk                       (clk_i),
     .rst                       (h0_rst),
-    .fab_dyn_i                 (1'b0),
+    .fab_dyn_i                 (1'b1),
     .fab_sched_mode_i          (2'b00),
     .cache_en_i                (dcache_en_i),
     .loc_llb_en_i              (loc_llb_en_i),
@@ -710,7 +710,14 @@ module mosaic_system_top #(
     .o_unconv_l0_inv_cnt       (o_h0_unconv_l0_inv_cnt_o),
     .o_unconv_shadow_pf_cnt    (o_h0_unconv_shadow_pf_cnt_o),
     .o_unconv_vrep_comp_cnt    (),
-    .o_unconv_bctrl_mode       (o_h0_unconv_bctrl_mode_o)
+    .o_unconv_bctrl_mode       (o_h0_unconv_bctrl_mode_o),
+    .ext_admit_hold_i          (1'b0),
+    .ext_borrow_wb_valid_i     (1'b0),
+    .ext_borrow_wb_ev_i        ('0),
+    .ext_borrow_wb_ready_o     (),
+    .o_inflight_busy           (),
+    .o_arch_pc                 (),
+    .o_arch_asid               ()
   );
 
   mosaic_core #(
@@ -719,7 +726,7 @@ module mosaic_system_top #(
   ) u_h1 (
     .clk                       (clk_i),
     .rst                       (h1_rst),
-    .fab_dyn_i                 (1'b0),
+    .fab_dyn_i                 (1'b1),
     .fab_sched_mode_i          (2'b00),
     .cache_en_i                (dcache_en_i),
     .loc_llb_en_i              (loc_llb_en_i),
@@ -1078,7 +1085,14 @@ module mosaic_system_top #(
     .o_unconv_l0_inv_cnt       (o_h1_unconv_l0_inv_cnt_o),
     .o_unconv_shadow_pf_cnt    (o_h1_unconv_shadow_pf_cnt_o),
     .o_unconv_vrep_comp_cnt    (),
-    .o_unconv_bctrl_mode       (o_h1_unconv_bctrl_mode_o)
+    .o_unconv_bctrl_mode       (o_h1_unconv_bctrl_mode_o),
+    .ext_admit_hold_i          (1'b0),
+    .ext_borrow_wb_valid_i     (1'b0),
+    .ext_borrow_wb_ev_i        ('0),
+    .ext_borrow_wb_ready_o     (),
+    .o_inflight_busy           (),
+    .o_arch_pc                 (),
+    .o_arch_asid               ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

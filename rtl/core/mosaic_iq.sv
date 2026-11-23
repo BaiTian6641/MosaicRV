@@ -330,6 +330,7 @@ module mosaic_iq #(
   input  logic [ROB_INDEX_W-1:0]   kill_rob_index,
   input  logic [ROB_GEN_W-1:0]     kill_rob_gen,
   input  logic                     kill_younger,    // also drop younger entries
+  input  logic                     flush_all_i = 1'b0,
 
   // ------------------------------------------------------------------ status
   output logic [DEPTH-1:0]           o_occupied,      // one bit per slot
@@ -568,7 +569,7 @@ module mosaic_iq #(
   // combinational path from `grant_ready`, and `rst` forces the refusal so that
   // no transfer can be reported during a reset cycle.
   assign o_full    = (occ_cnt == CNT_W'(DEPTH));
-  assign ins_ready = !rst && !o_full;
+  assign ins_ready = !rst && !o_full && !flush_all_i;
   assign o_occupied = slot_valid;
   assign o_count    = occ_cnt;
   assign o_age_ctr  = age_ctr;
@@ -778,9 +779,11 @@ module mosaic_iq #(
 
   always_comb begin
     for (int unsigned i = 0; i < DEPTH; i++) begin
-      kill_mask[i] = kill_valid && kill_ref_found && slot_valid[i] &&
-                     (UopIsMacro(ent_uop[i], kill_rob_index, kill_rob_gen) ||
-                      (kill_younger && IsOlder(kill_ref_age, ent_age[i])));
+      kill_mask[i] = slot_valid[i] &&
+                     (flush_all_i ||
+                      (kill_valid && kill_ref_found &&
+                       (UopIsMacro(ent_uop[i], kill_rob_index, kill_rob_gen) ||
+                        (kill_younger && IsOlder(kill_ref_age, ent_age[i])))));
     end
   end
 

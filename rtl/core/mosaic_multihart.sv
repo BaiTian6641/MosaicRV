@@ -689,7 +689,14 @@ module mosaic_multihart #(
       .o_unconv_l0_inv_cnt      (),
       .o_unconv_shadow_pf_cnt   (),
       .o_unconv_vrep_comp_cnt   (),
-      .o_unconv_bctrl_mode      ()
+      .o_unconv_bctrl_mode      (),
+      .ext_admit_hold_i         (1'b0),
+      .ext_borrow_wb_valid_i    (1'b0),
+      .ext_borrow_wb_ev_i       ('0),
+      .ext_borrow_wb_ready_o    (),
+      .o_inflight_busy          (),
+      .o_arch_pc                (),
+      .o_arch_asid              ()
   );
 
   assign h0_redirect_valid = h0_redirect_valid_w;
@@ -1070,7 +1077,14 @@ module mosaic_multihart #(
       .o_unconv_l0_inv_cnt      (),
       .o_unconv_shadow_pf_cnt   (),
       .o_unconv_vrep_comp_cnt   (),
-      .o_unconv_bctrl_mode      ()
+      .o_unconv_bctrl_mode      (),
+      .ext_admit_hold_i         (1'b0),
+      .ext_borrow_wb_valid_i    (1'b0),
+      .ext_borrow_wb_ev_i       ('0),
+      .ext_borrow_wb_ready_o    (),
+      .o_inflight_busy          (),
+      .o_arch_pc                (),
+      .o_arch_asid              ()
   );
 
   assign h1_redirect_valid = h1_redirect_valid_w;

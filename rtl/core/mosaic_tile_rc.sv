@@ -177,8 +177,6 @@ module mosaic_tile_rc #(
     always_comb begin : inv_and_match
         kill_all_c         = flush_i || owner_change_i;
         kill_entry_c       = {ENTRIES{1'b0}};
-        fill_self_killed_c = 1'b0;
-
         rd_match_c         = {ENTRIES{1'b0}};
         rd_hit_c           = 1'b0;
         rd_data_c          = {DATA_W{1'b0}};
@@ -191,14 +189,6 @@ module mosaic_tile_rc #(
         acq_ok_c           = 1'b0;
         acq_full_c         = 1'b0;
         ack_match_c        = {ENTRIES{1'b0}};
-
-        fill_same_key_c    = {ENTRIES{1'b0}};
-
-        if (kill_all_c ||
-            (kill_valid_i && (kill_hart_i == fill_hart_i) && (kill_gen_i == fill_prf_gen_i)) ||
-            (recycle_valid_i && (recycle_hart_i == fill_hart_i) && (recycle_tag_i == fill_prf_tag_i))) begin
-            fill_self_killed_c = 1'b1;
-        end
 
         for (int unsigned i = 0; i < ENTRIES; i = i + 1) begin
             logic k_hit;
@@ -220,11 +210,6 @@ module mosaic_tile_rc #(
                                 (ent_prf_gen_q[i] == rd_prf_gen_i) &&
                                 (ent_owner_gen_q[i] == rd_owner_gen_i);
 `endif
-
-                fill_same_key_c[i] = (ent_hart_q[i] == fill_hart_i) &&
-                                     (ent_prf_tag_q[i] == fill_prf_tag_i) &&
-                                     (ent_prf_gen_q[i] == fill_prf_gen_i) &&
-                                     (ent_owner_gen_q[i] == fill_owner_gen_i);
 
                 acq_match_c[i] = (ent_hart_q[i] == hold_acq_hart_i) &&
                                  (ent_prf_tag_q[i] == hold_acq_tag_i) &&
@@ -262,6 +247,24 @@ module mosaic_tile_rc #(
                 end else begin
                     acq_full_c = 1'b1;
                 end
+            end
+        end
+    end
+
+    always_comb begin : fill_match_comb
+        fill_self_killed_c = 1'b0;
+        fill_same_key_c    = {ENTRIES{1'b0}};
+        if (kill_all_c ||
+            (kill_valid_i && (kill_hart_i == fill_hart_i) && (kill_gen_i == fill_prf_gen_i)) ||
+            (recycle_valid_i && (recycle_hart_i == fill_hart_i) && (recycle_tag_i == fill_prf_tag_i))) begin
+            fill_self_killed_c = 1'b1;
+        end
+        for (int unsigned i = 0; i < ENTRIES; i = i + 1) begin
+            if (ent_valid_q[i] && !kill_entry_c[i]) begin
+                fill_same_key_c[i] = (ent_hart_q[i] == fill_hart_i) &&
+                                     (ent_prf_tag_q[i] == fill_prf_tag_i) &&
+                                     (ent_prf_gen_q[i] == fill_prf_gen_i) &&
+                                     (ent_owner_gen_q[i] == fill_owner_gen_i);
             end
         end
     end

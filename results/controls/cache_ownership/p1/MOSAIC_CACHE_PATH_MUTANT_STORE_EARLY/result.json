@@ -5,12 +5,12 @@
   "detail": "first failure: tagged-path: younger store cannot complete before older store",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 443,
+  "checks": 408,
   "failures": 1,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-11-23T03:08:55Z",
+  "timestamp": "2026-11-23T08:38:23Z",
   "first_mismatch": "",
   "failed_checks": ["tagged-path: younger store cannot complete before older store"]
 }

@@ -5,12 +5,12 @@
   "detail": "first failure: tagged-path: completed destination contains its own bytes and fault",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 36,
+  "checks": 32,
   "failures": 1,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-11-23T03:08:48Z",
+  "timestamp": "2026-11-23T08:38:16Z",
   "first_mismatch": "",
   "failed_checks": ["tagged-path: completed destination contains its own bytes and fault"]
 }

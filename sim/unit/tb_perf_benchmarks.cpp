@@ -246,6 +246,7 @@ struct RunCfg {
   bool fe_opt = false;
   bool fe_bpu = false;
   bool fe_fbuf = false;
+  int  fab_dyn = -1;
   bool b1 = false;
   bool b2 = false;
   bool b3 = false;
@@ -590,7 +591,7 @@ class BenchRunner {
   }
 
   void ApplyStaticInputs(const RunCfg& cfg) {
-    dut_->fab_dyn_i = 0;
+    dut_->fab_dyn_i = (cfg.fab_dyn >= 0) ? (cfg.fab_dyn != 0) : (cfg.fe_opt ? 1 : 0);
     dut_->fab_sched_mode_i = 0;
     dut_->cache_en_i = cfg.cache_en ? 1 : 0;
     dut_->loc_llb_en_i = 0;
@@ -901,6 +902,13 @@ int main(int argc, char** argv) {
       }
       cfg.fe_opt = (cfg.fe_bpu && cfg.fe_fbuf);
       fe_explicit = true;
+    } else if (arg == "--fab-dyn") {
+      bool dyn_val = false;
+      if (!ParseBool01(need_val(arg), &dyn_val)) {
+        std::fprintf(stderr, "--fab-dyn expects 0 or 1\n");
+        return mosaic::kExitUsage;
+      }
+      cfg.fab_dyn = dyn_val ? 1 : 0;
     } else if (arg == "--b1") {
       if (!ParseBool01(need_val(arg), &cfg.b1)) {
         std::fprintf(stderr, "--b1 expects 0 or 1\n");

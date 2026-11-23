@@ -140,7 +140,10 @@ module mosaic_wb_arbiter #(
     // Completion-source arity: one port per cluster ALU (0..MOSAIC_CLUSTERS-1),
     // then the shared MUL/DIV unit, then the completion mux for the memory path
     // and the out-of-band completions.
-    parameter int unsigned SOURCES   = mosaic_cfg_pkg::MOSAIC_CLUSTERS + 2
+    parameter int unsigned SOURCES   = mosaic_cfg_pkg::MOSAIC_CLUSTERS + 2,
+    // The source-index width is clog2 of the arity, floored at one bit so
+    // SOURCES == 1 elaborates. Declared here for fast_wb_idx_i port sizing.
+    localparam int unsigned WBA_SEL_W = (SOURCES > 1) ? $clog2(SOURCES) : 1
 ) (
     input  logic                     clk,
     input  logic                     rst,
@@ -228,7 +231,10 @@ module mosaic_wb_arbiter #(
     output logic                     o_pub_valid,
     output logic [WBA_IDX_W-1:0]     o_pub_index,
     output logic [WBA_RGEN_W-1:0]    o_pub_gen,
-    output logic [WBA_XLEN-1:0]      o_pub_value
+    output logic [WBA_XLEN-1:0]      o_pub_value,
+    input  logic                     fast_wb_en_i  = 1'b0,
+    input  logic [WBA_SEL_W-1:0]     fast_wb_idx_i = {WBA_SEL_W{1'b0}},
+    input  mosaic_uop_pkg::wb_event_t fast_wb_ev_i = '0
 );
 
   // ------------------------------------------------------------- held events
@@ -236,10 +242,6 @@ module mosaic_wb_arbiter #(
   // outstanding (its own contract), so SOURCES slots are exactly enough and
   // there is no queue whose full/empty state could lose a result.
   localparam int unsigned WBA_PRODUCERS = SOURCES;
-  // The source-index width is clog2 of the arity, floored at one bit so
-  // SOURCES == 1 elaborates (clog2(1) is zero, which would leave `sel`
-  // zero-width). No source index is truncated.
-  localparam int unsigned WBA_SEL_W = (SOURCES > 1) ? $clog2(SOURCES) : 1;
   mosaic_uop_pkg::wb_event_t pend_ev [0:WBA_PRODUCERS-1];
   logic [WBA_PRODUCERS-1:0]  pend_v;
 
@@ -258,23 +260,31 @@ module mosaic_wb_arbiter #(
     end
   end
 
+  logic fast_bypass_hit_c;
+  assign fast_bypass_hit_c = fast_wb_en_i && (pend_v == {WBA_PRODUCERS{1'b0}});
+
   mosaic_uop_pkg::wb_event_t pub_ev;
   always_comb begin
-    pub_ev = pend_ev[0];
-    for (int unsigned i = 1; i < WBA_PRODUCERS; i++) begin
-      if (sel == WBA_SEL_W'(i)) pub_ev = pend_ev[i];
+    if (fast_bypass_hit_c) begin
+      pub_ev = fast_wb_ev_i;
+    end else begin
+      pub_ev = pend_ev[0];
+      for (int unsigned i = 1; i < WBA_PRODUCERS; i++) begin
+        if (sel == WBA_SEL_W'(i)) pub_ev = pend_ev[i];
+      end
     end
   end
 
   logic publish;
-  assign publish = sel_found;
+  assign publish = sel_found || fast_bypass_hit_c;
 
   // A source's slot is free unless it is occupied and not being published this
   // cycle: the publish frees its own slot, and the completion replacing it can
-  // be taken in the same cycle.
+  // be taken in the same cycle. Fast-bypass only fires when all pend_v are 0,
+  // so prod_ready depends strictly on registered pend_v and never on prod_valid.
   always_comb begin
     for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
-      prod_ready[i] = !pend_v[i] || (publish && (sel == WBA_SEL_W'(i)));
+      prod_ready[i] = !pend_v[i] || (sel_found && (sel == WBA_SEL_W'(i)));
     end
   end
 
@@ -522,7 +532,7 @@ module mosaic_wb_arbiter #(
       // Publish frees the selected slot; a new completion takes a slot whose
       // `prod_ready` was high.
       for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
-        if (publish && (sel == WBA_SEL_W'(i))) begin
+        if (sel_found && (sel == WBA_SEL_W'(i))) begin
           pend_v[i] <= 1'b0;
         end
       end
@@ -541,7 +551,8 @@ module mosaic_wb_arbiter #(
       end
 `endif
       for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
-        if (prod_valid[i] && prod_ready[i]) begin
+        if (prod_valid[i] && prod_ready[i] &&
+            !(fast_bypass_hit_c && (fast_wb_idx_i == WBA_SEL_W'(i)))) begin
           pend_ev[i] <= prod_ev[i];
           pend_v[i]  <= 1'b1;
         end

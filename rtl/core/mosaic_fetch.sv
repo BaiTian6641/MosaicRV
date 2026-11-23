@@ -343,7 +343,8 @@ module mosaic_fetch #(
   // output this module cannot reconstruct on its own: on a miss the predictor
   // returns pc+4, which is bit-identical to a real fall-through target.
   /* verilator lint_off UNUSEDSIGNAL */
-  logic unused_pred_bpu_valid;
+  logic        unused_pred_bpu_valid;
+  logic [11:0] unused_pred_spec_ghr;
   /* verilator lint_on UNUSEDSIGNAL */
 
   mosaic_predictor #(
@@ -385,7 +386,8 @@ module mosaic_fetch #(
       .pred_ras_underflow(pred_ras_underflow),
 
       .ras_overflow      (ras_overflow),
-      .ras_underflow     (ras_underflow)
+      .ras_underflow     (ras_underflow),
+      .o_spec_ghr        (unused_pred_spec_ghr)
   );
 
   // Every report the predictor makes is forwarded to the caller, including the

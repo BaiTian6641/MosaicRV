@@ -255,7 +255,7 @@ module mosaic_wb_arbiter_tb #(
 
   always_comb begin
     for (int unsigned s = 0; s < SOURCES; s++) begin
-      ev[s].id.hart        = 1'b0;
+      ev[s].id.hart        = '0;
       ev[s].id.rob_index   = IDX_W'(wb_rob_index_i[s]);
       ev[s].id.rob_gen     = RGEN_W'(wb_rob_gen_i[s]);
       ev[s].id.uop_index   = UOP_W'(wb_uop_index_i[s]);

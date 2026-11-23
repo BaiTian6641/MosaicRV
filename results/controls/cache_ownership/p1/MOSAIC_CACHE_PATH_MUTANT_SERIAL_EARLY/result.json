@@ -5,12 +5,12 @@
   "detail": "first failure: tagged-path: serialized memory side effect waits for consumer drain",
   "seed": 1,
   "max_cycles": 200000,
-  "checks": 551,
+  "checks": 508,
   "failures": 1,
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-11-23T03:08:58Z",
+  "timestamp": "2026-11-23T08:38:26Z",
   "first_mismatch": "",
   "failed_checks": ["tagged-path: serialized memory side effect waits for consumer drain"]
 }
