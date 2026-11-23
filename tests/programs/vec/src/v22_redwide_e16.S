@@ -10,17 +10,18 @@
  *
  * ------------------------------------------------------------------ inputs
  *
- * vs1 (in_acc): the initial accumulator is vs1[0] = 0x8123.
+ * vs1 (in_acc): per RVV v1.0 §14.3, the initial accumulator is vs1[0] read at
+ *               EEW = 2*SEW = 32 bits (0x00008123, not extended from SEW=16).
  * vs2 (in_src): S = { 0x1000, 0x2000, 0x8000, 0xFFFF,
  *                     0x0001, 0x0002, 0x4000, 0x0003 }
  *               = { 4096, 8192, -32768, -1, 1, 2, 16384, 3 } signed
  *
  * ------------------------------------------------------------- derivation
  *
- *   op0 vwredsumu.vs: acc = zext(vs1[0]); acc += zext(S[i]) for i = 0..7
- *       acc = 0x8123 + (0x1000+0x2000+0x8000+0xFFFF+1+2+0x4000+3) = 0x00027128
- *   op1 vwredsum.vs:  acc = sext(vs1[0]); acc += sext(S[i]) for i = 0..7
- *       acc = -0x7EDD + (4096+8192-32768-1+1+2+16384+3) = 0xFFFF7128
+ *   op0 vwredsumu.vs: acc = vs1[0] (2*SEW=32b); acc += zext(S[i]) for i = 0..7
+ *       acc = 0x00008123 + (0x1000+0x2000+0x8000+0xFFFF+1+2+0x4000+3) = 0x00027128
+ *   op1 vwredsum.vs:  acc = vs1[0] (2*SEW=32b); acc += sext(S[i]) for i = 0..7
+ *       acc = 0x00008123 + (4096+8192-32768-1+1+2+16384+3) = 0x00008123 + (-4091) = 0x00007128
  *
  * ---------------------------------------------------- result layout (bytes)
  *
@@ -76,7 +77,7 @@ in_src:
     .hword  0x0003
 exp:
     .word   0x00027128        /* vwredsumu */
-    .word   0xFFFF7128        /* vwredsum */
+    .word   0x00007128        /* vwredsum */
 
     .section .bss, "aw", @nobits
     .balign 8

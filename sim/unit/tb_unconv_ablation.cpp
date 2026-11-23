@@ -779,7 +779,7 @@ class Runner {
  public:
   explicit Runner(Vmosaic_unconv_core_tb* dut) : dut_(dut) {}
 
-  RunRec Run(const Workload& w, const ModeCfg& mode, uint64_t max_cycles) {
+  RunRec Run(const Workload& w, const ModeCfg& mode, uint64_t max_cycles, bool fe_opt = false) {
     RunRec rec;
     MemoryModel mem;
     mosaic::Image img;
@@ -808,20 +808,20 @@ class Runner {
 
     dut_->clk = 0;
     dut_->rst = 1;
-    ApplyStaticInputs(mode);
+    ApplyStaticInputs(mode, fe_opt);
     dut_->eval();
-    for (int i = 0; i < kResetCycles; i++) Cycle(&imem, &dmem, mode, true);
+    for (int i = 0; i < kResetCycles; i++) Cycle(&imem, &dmem, mode, fe_opt, true);
 
     bool finished = false;
     for (uint64_t cyc = 0; cyc < max_cycles; cyc++) {
-      Cycle(&imem, &dmem, mode, false);
+      Cycle(&imem, &dmem, mode, fe_opt, false);
       if (mem.finished()) {
         finished = true;
         break;
       }
       if (cycles_ - last_progress_ > kStallCycles) break;
     }
-    for (int d = 0; d < kDrainCycles; d++) Cycle(&imem, &dmem, mode, false);
+    for (int d = 0; d < kDrainCycles; d++) Cycle(&imem, &dmem, mode, fe_opt, false);
 
     if (!finished) {
       Fail(std::string(mode.name) + "/" + w.name,
@@ -881,7 +881,7 @@ class Runner {
   }
 
  private:
-  void ApplyStaticInputs(const ModeCfg& mode) {
+  void ApplyStaticInputs(const ModeCfg& mode, bool fe_opt) {
     dut_->fab_dyn_i = 0;
     dut_->fab_sched_mode_i = 0;
     dut_->cache_en_i = 0;
@@ -898,6 +898,8 @@ class Runner {
     dut_->unconv_vrep_en_i = mode.vrep_en ? 1 : 0;
     dut_->unconv_bctrl_en_i = mode.bctrl_en ? 1 : 0;
     dut_->unconv_spec_off_i = mode.spec_off ? 1 : 0;
+    dut_->fe_bpu_en_i = fe_opt ? 1 : 0;
+    dut_->fe_fast_fetch_en_i = fe_opt ? 1 : 0;
     dut_->irq_soft_i = 0;
     dut_->irq_timer_i = 0;
     dut_->irq_ext_i = 0;
@@ -944,9 +946,9 @@ class Runner {
     }
   }
 
-  void Cycle(Bus* imem, Bus* dmem, const ModeCfg& mode, bool rst) {
+  void Cycle(Bus* imem, Bus* dmem, const ModeCfg& mode, bool fe_opt, bool rst) {
     dut_->rst = rst ? 1 : 0;
-    ApplyStaticInputs(mode);
+    ApplyStaticInputs(mode, fe_opt);
 
     dut_->imem_req_ready_i = 1;
     if (imem->HasRsp()) {
@@ -1034,10 +1036,11 @@ class Runner {
 
 std::string BuildJson(const std::vector<Workload>& workloads,
                       const std::vector<std::vector<RunRec>>& matrix,
-                      const Resources& res) {
+                      const Resources& res, bool fe_opt) {
   std::ostringstream os;
   os << "{\n";
   os << "  \"profile\": \"" << MOSAIC_PROFILE_NAME << "\",\n";
+  os << "  \"fe_opt\": " << (fe_opt ? 1 : 0) << ",\n";
   os << "  \"equal_resources\": {\"rob\": " << res.rob_entries
      << ", \"iq\": " << res.iq_entries << ", \"prf\": " << res.prf_entries
      << ", \"prf_banks\": " << res.prf_banks << ", \"clusters\": " << res.clusters
@@ -1085,6 +1088,7 @@ std::string BuildJson(const std::vector<Workload>& workloads,
 
 int main(int argc, char** argv) {
   std::string ablation_json_path;
+  bool fe_opt = false;
   std::vector<char*> filtered_args;
   filtered_args.push_back(argv[0]);
   bool has_case = false;
@@ -1095,6 +1099,13 @@ int main(int argc, char** argv) {
         return mosaic::kExitUsage;
       }
       ablation_json_path = argv[++i];
+    } else if (std::strcmp(argv[i], "--fe-opt") == 0) {
+      if (i + 1 >= argc ||
+          (std::strcmp(argv[i + 1], "0") != 0 && std::strcmp(argv[i + 1], "1") != 0)) {
+        std::fprintf(stderr, "--fe-opt expects 0 or 1\n");
+        return mosaic::kExitUsage;
+      }
+      fe_opt = (std::strcmp(argv[++i], "1") == 0);
     } else {
       if (std::strcmp(argv[i], "--case") == 0) has_case = true;
       filtered_args.push_back(argv[i]);
@@ -1149,7 +1160,7 @@ int main(int argc, char** argv) {
 
     for (size_t wi = 0; wi < nw; wi++) {
       for (int mi = 0; mi < 5; mi++) {
-        const RunRec rec = runner.Run(workloads[wi], kModes[mi], options.max_cycles);
+        const RunRec rec = runner.Run(workloads[wi], kModes[mi], options.max_cycles, fe_opt);
         matrix[wi][size_t(mi)] = rec;
 
         reporter.Check(rec.res == base_res,
@@ -1235,7 +1246,7 @@ int main(int argc, char** argv) {
       }
     }
 
-    const std::string json_text = BuildJson(workloads, matrix, base_res);
+    const std::string json_text = BuildJson(workloads, matrix, base_res, fe_opt);
     std::printf("\n--- ABLATION_JSON_BEGIN ---\n%s--- ABLATION_JSON_END ---\n",
                 json_text.c_str());
 

@@ -2,11 +2,14 @@
 
 ## 1. Test Protocol & Equal-Resource Discipline
 
-Measurements come from executing [`sim/unit/tb_unconv_ablation.cpp`](file:///Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/sim/unit/tb_unconv_ablation.cpp) (`unconv.core_ablation`, task `V-076`) against `mosaic_core` wrapped in `mosaic_unconv_core_tb`. All five modes (`B0`..`B4`) run on the **identical compiled core geometry** reported by `ReadResources(dut)`:
+Measurements come from executing [`sim/unit/tb_unconv_ablation.cpp`](file:///Users/flare/MosaicRV/sim/unit/tb_unconv_ablation.cpp) (`unconv.core_ablation`, task `V-076`) against `mosaic_core` wrapped in `mosaic_unconv_core_tb` (`dut_->cache_en_i = 0`, fixed uncached backing memory). All five modes (`B0`..`B4`) run on the **identical compiled core geometry** reported by `ReadResources(dut)`:
 
 - **Committed machine resources (unchanged across `B0`..`B4`)**: `rob=64`, `iq=8`, `prf=96`, `prf_banks=4`, `clusters=2`, `retire_width=2`, `vlenb=16`.
-- **Canonical data receipt**: [`results/reports/ablation_b0_b4_data.json`](file:///Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w3-docs-gate-4d67b622/results/reports/ablation_b0_b4_data.json) (`profile=p0`, `verdict=PASS`, `checks=120`, `failures=0`).
-- **Additional RVV-enabled check (`profile=p2`)**: Executed via `python3 tools/run_unit.py --profile p2 --out build/p2_ablation --case unconv.core_ablation` (`PASS`) and `--ablation-json build/p2_ablation/ablation_p2.json`. Both `p0` and `p2` configure `vlenb=16` (`rvv=1`); all five scalar/memory workloads produce identical cycle/counter numbers across `p0` and `p2`, while `vec_uniform_and_nonuniform` drops from `1123` cycles (`p0`) to `680` cycles (`p2`).
+- **Measured datasets (current `master`, post-Wave-1..4 & Option A coherent WB-L1D fix)**:
+  - `p0`, `fe_opt=0`: [`ablation_b0_b4_data.json`](file:///Users/flare/MosaicRV/results/reports/ablation_b0_b4_data.json)
+  - `p3`, `fe_opt=0` (`8-lane RVV`): [`ablation_b0_b4_p3_data.json`](file:///Users/flare/MosaicRV/results/reports/ablation_b0_b4_p3_data.json)
+  - `p0`, `fe_opt=1` (BPU/BTB/RAS + 64B fetch buffer enabled): [`ablation_b0_b4_feopt_p0_data.json`](file:///Users/flare/MosaicRV/results/reports/ablation_b0_b4_feopt_p0_data.json)
+  - `p3`, `fe_opt=1` (`8-lane RVV` + FE Opt): [`ablation_b0_b4_feopt_p3_data.json`](file:///Users/flare/MosaicRV/results/reports/ablation_b0_b4_feopt_p3_data.json)
 
 ### Modes Swept
 - `B0_baseline`: All unconventional engines disabled (`lt=0, mpp=0, shadow=0, vrep=0, bctrl=0, spec_off=1`).
@@ -26,60 +29,88 @@ Every `B1..B4` mode matches `B0_baseline` in architectural `sig0`, final data bu
 
 ---
 
-## 2. Full Observed `B0..B4` Matrix (`p0`, `ablation_b0_b4_data.json`)
+## 2. Historical Comparison (`01984226` vs. Current `master` `p0`, `fe_opt=0`)
 
-| Workload | Mode | Cycles | Delta vs B0 | IMEM Beats | DMEM Beats | LT (L/T) | RC (H/M) | Fusion Pkt | MPP (Iss/Drop) | Tok (Hit/Fb) | L0 (Hit/Inv) | Shadow PF | VRep Comp | BCtrl (Mode/NZ) |
+Before the Wave 1–4 fixes (`mosaic_l1_cache_path` / bypass, `vec_rep` wiring, and MSHR/IMC contention cleanup), commit `01984226` exhibited severe `B4` regressions and `0` vector speedup:
+
+| Workload | Legacy `01984226` (`B0 -> B4`, `p0`) | Current `master` (`B0 -> B4`, `p0`, `fe_opt=0`) | Current `master` (`B0 -> B4`, `p0`, `fe_opt=1`) |
+|---|---:|---:|---:|
+| `stride_stream` | `2301 -> 2478` (`+177`, `+7.69%`) | `2301 -> 2302` (`+1`, `+0.04%`) | `1282 -> 1286` (`+4`, `+0.31%`) |
+| `indirect_gather` | `4457 -> 4745` (`+288`, `+6.46%`) | `4457 -> 4391` (`-66`, `-1.48%`, `B3=-4.24%`) | `2672 -> 2467` (`-205`, **`-7.67%`**) |
+| `dep_scalar_chain` | `5682 -> 4909` (`-773`, `-13.60%`) | `5682 -> 4917` (`-765`, **`-13.46%`**) | `3806 -> 3818` (`+12`, `+0.32%`) |
+| `indep_ilp_mix` | `1671 -> 3224` (`+1553`, `+92.94%`) | `1671 -> 1675` (`+4`, `+0.24%`) | `944 -> 958` (`+14`, `+1.48%`) |
+| `adverse_random_chase` | `2886 -> 3512` (`+626`, `+21.69%`) | `2886 -> 2911` (`+25`, `+0.87%`, `B2=-7`) | `1817 -> 1912` (`+95`, `+5.23%`) |
+| `vec_uniform_and_nonuniform` | `1123 -> 1123` (`0`) | `1123 -> 661` (`-462`, **`-41.14%`**) | `1108 -> 646` (`-462`, **`-41.70%`**) |
+
+---
+
+## 3. Full Current `B0..B4` Matrices (`p0` & `p3`, `fe_opt=0` and `fe_opt=1`)
+
+### 3.1 `p0` with `fe_opt=0` ([`ablation_b0_b4_data.json`](file:///Users/flare/MosaicRV/results/reports/ablation_b0_b4_data.json))
+
+| Workload | Mode | Cycles | Delta vs B0 | IMEM Beats | DMEM Beats | LT (L/T) | RC (H/M) | Fusion | MPP (Iss/Drop) | Tok (H/Fb) | L0 (H/Inv) | Shadow PF | VRep Comp | BCtrl (M/NZ) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `stride_stream` | `B0_baseline` | 2301 | 0 | 864 | 99 | 0/0 | 0/0 | 0 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `stride_stream` | `B1_lt_rc_fus` | 2301 | 0 | 864 | 99 | 4/208 | 3/193 | 2 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `stride_stream` | `B2_mpp_imc_l0` | 2457 | +156 | 770 | 227 | 4/209 | 3/194 | 0 | 92/100 | 0/92 | 27/1 | 0 | 0 | 0 / 0 |
-| `stride_stream` | `B3_shadow_dvr` | 2482 | +181 | 778 | 237 | 4/209 | 3/194 | 0 | 92/102 | 0/92 | 25/1 | 6 | 0 | 0 / 0 |
-| `stride_stream` | `B4_vrep_bctrl` | 2478 | +177 | 755 | 238 | 186/27 | 3/194 | 0 | 91/97 | 0/91 | 27/1 | 8 | 0 | 3 / 2097 |
+| `stride_stream` | `B1_lt_rc_fus` | 2301 | 0 | 864 | 99 | 1/310 | 9/235 | 2 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
+| `stride_stream` | `B2_mpp_imc_l0` | 2301 | 0 | 864 | 115 | 1/310 | 9/235 | 2 | 16/198 | 0/16 | 0/1 | 0 | 0 | 0 / 0 |
+| `stride_stream` | `B3_shadow_dvr` | 2301 | 0 | 864 | 195 | 1/310 | 9/235 | 2 | 10/204 | 0/10 | 0/1 | 95 | 0 | 0 / 0 |
+| `stride_stream` | `B4_vrep_bctrl` | 2302 | +1 (+0.04%) | 864 | 195 | 239/73 | 9/235 | 2 | 10/204 | 0/10 | 0/1 | 95 | 0 | 3 / 1774 |
 | `indirect_gather` | `B0_baseline` | 4457 | 0 | 1578 | 163 | 0/0 | 0/0 | 0 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `indirect_gather` | `B1_lt_rc_fus` | 4457 | 0 | 1578 | 163 | 6/425 | 6/404 | 3 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `indirect_gather` | `B2_mpp_imc_l0` | 4131 | -326 (-7.31%) | 1498 | 432 | 6/476 | 6/455 | 3 | 69/263 | 0/69 | 65/1 | 0 | 0 | 0 / 0 |
-| `indirect_gather` | `B3_shadow_dvr` | 4158 | -299 (-6.71%) | 1503 | 446 | 6/475 | 6/454 | 3 | 49/240 | 0/49 | 63/1 | 21 | 0 | 0 / 0 |
-| `indirect_gather` | `B4_vrep_bctrl` | 4745 | +288 (+6.46%) | 1409 | 509 | 8/474 | 8/453 | 3 | 77/227 | 0/77 | 71/1 | 5 | 0 | 0 / 0 |
+| `indirect_gather` | `B1_lt_rc_fus` | 4457 | 0 | 1578 | 163 | 0/560 | 91/280 | 3 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
+| `indirect_gather` | `B2_mpp_imc_l0` | 4278 | -179 (-4.02%) | 1533 | 173 | 0/574 | 91/294 | 2 | 86/248 | 0/16 | 22/1 | 0 | 0 | 0 / 0 |
+| `indirect_gather` | `B3_shadow_dvr` | 4268 | -189 (-4.24%) | 1517 | 213 | 0/576 | 91/296 | 3 | 95/236 | 0/16 | 26/1 | 5 | 0 | 0 / 0 |
+| `indirect_gather` | `B4_vrep_bctrl` | 4391 | -66 (-1.48%) | 1556 | 236 | 0/563 | 91/283 | 3 | 29/311 | 0/18 | 13/1 | 8 | 0 | 0 / 0 |
 | `dep_scalar_chain` | `B0_baseline` | 5682 | 0 | 1008 | 101 | 0/0 | 0/0 | 0 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `dep_scalar_chain` | `B1_lt_rc_fus` | 5682 | 0 | 1008 | 101 | 48/302 | 0/336 | 2 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `dep_scalar_chain` | `B2_mpp_imc_l0` | 4932 | -750 (-13.20%) | 1008 | 379 | 48/302 | 0/336 | 2 | 92/171 | 0/92 | 90/1 | 0 | 0 | 0 / 0 |
-| `dep_scalar_chain` | `B3_shadow_dvr` | 4909 | -773 (-13.60%) | 1008 | 393 | 48/302 | 0/336 | 2 | 92/171 | 0/92 | 92/2 | 8 | 0 | 0 / 0 |
-| `dep_scalar_chain` | `B4_vrep_bctrl` | 4909 | -773 (-13.60%) | 1008 | 393 | 334/16 | 0/336 | 2 | 92/171 | 0/92 | 92/2 | 8 | 0 | 3 / 4620 |
+| `dep_scalar_chain` | `B1_lt_rc_fus` | 5682 | 0 | 1008 | 101 | 50/405 | 8/189 | 2 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
+| `dep_scalar_chain` | `B2_mpp_imc_l0` | 4917 | -765 (-13.46%) | 1008 | 27 | 50/405 | 8/189 | 2 | 92/171 | 0/16 | 90/1 | 0 | 0 | 0 / 0 |
+| `dep_scalar_chain` | `B3_shadow_dvr` | 4917 | -765 (-13.46%) | 1008 | 33 | 50/405 | 8/189 | 2 | 88/175 | 0/16 | 90/2 | 6 | 0 | 0 / 0 |
+| `dep_scalar_chain` | `B4_vrep_bctrl` | 4917 | -765 (-13.46%) | 1008 | 39 | 50/405 | 8/189 | 2 | 20/243 | 0/18 | 90/2 | 6 | 0 | 0 / 0 |
 | `indep_ilp_mix` | `B0_baseline` | 1671 | 0 | 635 | 67 | 0/0 | 0/0 | 0 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `indep_ilp_mix` | `B1_lt_rc_fus` | 1671 | 0 | 635 | 67 | 10/303 | 10/285 | 0 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `indep_ilp_mix` | `B2_mpp_imc_l0` | 1746 | +75 (+4.49%) | 647 | 159 | 25/291 | 11/285 | 0 | 60/44 | 0/60 | 28/1 | 0 | 0 | 0 / 0 |
-| `indep_ilp_mix` | `B3_shadow_dvr` | 1766 | +95 (+5.69%) | 663 | 163 | 23/293 | 11/285 | 0 | 60/46 | 0/60 | 24/1 | 8 | 0 | 0 / 0 |
-| `indep_ilp_mix` | `B4_vrep_bctrl` | 3224 | +1553 (+92.94%) | 589 | 230 | 62/251 | 29/267 | 0 | 60/26 | 0/60 | 21/1 | 8 | 0 | 0 / 0 |
+| `indep_ilp_mix` | `B1_lt_rc_fus` | 1671 | 0 | 635 | 67 | 0/381 | 15/310 | 0 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
+| `indep_ilp_mix` | `B2_mpp_imc_l0` | 1671 | 0 | 635 | 79 | 0/381 | 15/310 | 0 | 12/76 | 0/12 | 0/1 | 0 | 0 | 0 / 0 |
+| `indep_ilp_mix` | `B3_shadow_dvr` | 1675 | +4 (+0.24%) | 635 | 130 | 0/381 | 15/310 | 0 | 12/76 | 0/12 | 0/1 | 64 | 0 | 0 / 0 |
+| `indep_ilp_mix` | `B4_vrep_bctrl` | 1675 | +4 (+0.24%) | 635 | 130 | 0/381 | 15/310 | 0 | 12/76 | 0/12 | 0/1 | 64 | 0 | 0 / 0 |
 | `adverse_random_chase` | `B0_baseline` | 2886 | 0 | 919 | 75 | 0/0 | 0/0 | 0 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `adverse_random_chase` | `B1_lt_rc_fus` | 2886 | 0 | 919 | 75 | 18/290 | 2/274 | 1 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `adverse_random_chase` | `B2_mpp_imc_l0` | 3190 | +304 (+10.53%) | 916 | 317 | 18/290 | 2/274 | 1 | 68/64 | 0/68 | 4/1 | 0 | 0 | 0 / 0 |
-| `adverse_random_chase` | `B3_shadow_dvr` | 3221 | +335 (+11.61%) | 917 | 330 | 18/290 | 2/274 | 1 | 42/90 | 0/42 | 4/1 | 6 | 0 | 0 / 0 |
-| `adverse_random_chase` | `B4_vrep_bctrl` | 3512 | +626 (+21.69%) | 867 | 362 | 21/287 | 5/271 | 1 | 65/59 | 0/65 | 12/1 | 16 | 0 | 0 / 0 |
-| `vec_uniform_and_nonuniform` (`p0`) | `B0`..`B3` | 1123 | 0 | 74 | 12 | `0/23` (`B1..B3`) | `0/8` (`B1..B3`) | `2` (`B1..B3`) | `0/28` (`B2..B3`) | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
-| `vec_uniform_and_nonuniform` (`p0`) | `B4_vrep_bctrl` | 1123 | 0 | 74 | 12 | 9/14 | 0/8 | 2 | 0/28 | 0/0 | 0/0 | 0 | 5 | 3 / 143 |
+| `adverse_random_chase` | `B1_lt_rc_fus` | 2885 | -1 (-0.03%) | 919 | 75 | 1/382 | 78/141 | 1 | 0/0 | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
+| `adverse_random_chase` | `B2_mpp_imc_l0` | 2879 | -7 (-0.24%) | 899 | 87 | 1/382 | 78/141 | 1 | 46/82 | 0/20 | 8/1 | 0 | 0 | 0 / 0 |
+| `adverse_random_chase` | `B3_shadow_dvr` | 2953 | +67 (+2.32%) | 919 | 153 | 1/382 | 78/141 | 1 | 26/106 | 0/26 | 0/1 | 9 | 0 | 0 / 0 |
+| `adverse_random_chase` | `B4_vrep_bctrl` | 2911 | +25 (+0.87%) | 919 | 145 | 1/382 | 78/141 | 1 | 14/118 | 0/14 | 0/1 | 9 | 0 | 0 / 0 |
+| `vec_uniform_and_nonuniform` | `B0`..`B3` | 1123 | 0 | 74 | 12 | `0/39` (`B1..B3`) | `9/0` (`B1..B3`) | 2 (`B1..B3`) | `0/28` (`B2..B3`) | 0/0 | 0/0 | 0 | 0 | 0 / 0 |
+| `vec_uniform_and_nonuniform` | `B4_vrep_bctrl` | **661** | **-462 (-41.14%)** | 74 | 12 | 8/31 | 9/0 | 2 | 0/28 | 0/0 | 0/0 | 0 | **5** | 3 / 117 |
 
-*(Under `profile=p2`, `vec_uniform_and_nonuniform` executes in **680 cycles** across `B0..B4`, `delta_cycles_vs_b0=0`, with identical `pre_park_retires=35`, `imem_beats=74`, `dmem_beats=12`, `vrep_comp=5`, `fusion_pkt=2`, `lt_l=9/lt_t=14`, and `bctrl_mode=3 / bctrl_nonzero_samples=143` in `B4`.)*
+*Under `p3` with `fe_opt=0` ([`ablation_b0_b4_p3_data.json`](file:///Users/flare/MosaicRV/results/reports/ablation_b0_b4_p3_data.json)), all five scalar/memory workloads (`stride_stream`..`adverse_random_chase`) are bit-for-bit identical in cycles/beats/counters to `p0`, while `vec_uniform_and_nonuniform` (8-lane RVV) runs in **680 cycles** (`B0..B3`) and **631 cycles** at `B4` (**-49 cycles / -7.21%**, `vrep_comp=5`, `lt_l=6/lt_t=33`, `bctrl_mode=3 / bctrl_nonzero_samples=107`).*
 
----
+### 3.2 `fe_opt=1` Summary (`p0` & `p3`: [`ablation_b0_b4_feopt_p0_data.json`](file:///Users/flare/MosaicRV/results/reports/ablation_b0_b4_feopt_p0_data.json), [`ablation_b0_b4_feopt_p3_data.json`](file:///Users/flare/MosaicRV/results/reports/ablation_b0_b4_feopt_p3_data.json))
 
-## 3. Honest Causal Attribution: Speedups vs. Regressions
+Enabling the BPU/BTB/RAS + 64B fetch line buffer reduces `imem_beats` by `97–99%` on loops and lowers `B0` baseline cycles by `33–44%`, shifting the bottleneck interaction with `B1..B4`:
 
-1. **Where speedups happen (`dep_scalar_chain`, `indirect_gather`)**:
-   - In `dep_scalar_chain`, `mosaic_tile_l0` supplies `90` (`B2`) and `92` (`B3/B4`) clean fast-path hits on the two reused stack loads per iteration, avoiding backing-bus stalls and cutting total cycles by **-750 (`-13.20%`)** at `B2` and **-773 (`-13.60%`)** at `B3/B4`.
-   - In `indirect_gather`, Tile-L0 supplies `63–65` hits across the two outer passes of `A[B[i]]`, cutting cycles by **-326 (`-7.31%`)** at `B2` and **-299 (`-6.71%`)** at `B3`, while `mosaic_shadow_dvr` triggers `21` shadow prefetches (`B3`).
-2. **Why `B1` is cycle-neutral (`delta=0`) across all workloads**:
-   - In `mosaic_core`, `B1` activates `mosaic_lt_classifier` (`1637` grants aggregate across the suite), `mosaic_tile_rc`, and `mosaic_dataflow_fusion` (`10` packets aggregate), collecting classification, locality-cache, and two-pass packet identities while leaving scalar PRF writeback/retire latency unmodified.
-3. **Why `B2/B3` regress on `stride_stream`, `indep_ilp_mix`, and `adverse_random_chase`**:
-   - Each IMC MSHR fill triggered by a predicted preview or shadow prefetch issues an **8-beat (`64B`) burst** (`uc_imc_bus_active_q`) over `mosaic_core`'s **single shared 64-bit `dmem` port**.
-   - On `stride_stream` (`dmem_beats` rises `99 -> 227/237`), `indep_ilp_mix` (`67 -> 159/163`), and `adverse_random_chase` (`75 -> 317/330`), those speculative 64B fills consume memory bus service cycles ahead of low-reuse demand accesses (`tok_hit=0`, `l0_hit=4..28`), yielding **`+156/+181` cycles**, **`+75/+95` cycles**, and **`+304/+335` cycles**, respectively.
-4. **Why `B4` regresses further on `indirect_gather`, `indep_ilp_mix`, and `adverse_random_chase`**:
-   - On `indep_ilp_mix` (`+1553` cycles vs `B0`) and `indirect_gather` (`+288` cycles vs `B0`, `dmem_beats=509`), enabling `B4` alters bottleneck/lane steering and `L/T` grant mix (`lt_l` rises `23 -> 62` on `indep_ilp_mix`, `bctrl_mode=0` at exit), increasing memory/MSHR bus contention (`dmem_beats` `163 -> 230` on `indep_ilp_mix`, `446 -> 509` on `indirect_gather`, `330 -> 362` on `adverse_random_chase`) without a matching Tile-L0 hit payoff.
-   - This directly validates the engineering discipline in `docs/stage-5-multihart-aggregation.md` §8 and `docs/validation-plan.md` §10.3: adverse workloads (`adverse_random_chase`) and bus-contended loops **must be reported verbatim**, and architectural speculation (`unconv_spec_off_i`) provides a single-switch fallback to baseline.
+| Workload | `B0` (`fe_opt=1`) | `B1` (`delta`) | `B2` (`delta`) | `B3` (`delta`) | `B4` (`delta`) | Key `fe_opt=1` Mechanism |
+|---|---:|---:|---:|---:|---:|---|
+| `stride_stream` | 1,282 (`imem=15`) | 1,272 (-10, -0.78%) | 1,287 (+5) | 1,286 (+4) | 1,286 (+4, +0.31%) | Fast fetch already keeps pipeline full; `B1` `RC` (`164/1`) trims 10c |
+| `indirect_gather` | 2,672 (`imem=18`) | 2,689 (+17) | 2,575 (-97) | 2,479 (-193) | **2,467 (-205, -7.67%)** | `L0` hits (`30–36`) + `shadow_pf` (`16–17`) compound with faster FE |
+| `dep_scalar_chain` | 3,806 (`imem=17`) | 3,818 (+12) | 3,818 (+12) | 3,818 (+12) | 3,818 (+12, +0.32%) | Faster FE overlaps stack-load latency; `tok=46`, `L0=91..94` saturate |
+| `indep_ilp_mix` | 944 (`imem=21`) | 941 (-3) | 958 (+14) | 958 (+14) | 958 (+14, +1.48%) | High native ILP; `MPP` miss-fills (`dmem 68->75`) add slight stall |
+| `adverse_random_chase` | 1,817 (`imem=18`) | 1,846 (+29) | 1,880 (+63) | 1,912 (+95) | 1,912 (+95, +5.23%) | Unpredictable pointer chase; `dmem 96->177` speculative traffic overhead |
+| `vec_uniform_and_nonuniform` (`p0`) | 1,108 (`imem=20`) | 1,108 (0) | 1,108 (0) | 1,108 (0) | **646 (-462, -41.70%)** | `mosaic_vec_rep` compresses 5 uniform segments (`vrep_comp=5`) |
+| `vec_uniform_and_nonuniform` (`p3`) | 665 (`imem=20`) | 665 (0) | 665 (0) | 665 (0) | **616 (-49, -7.37%)** | Same `vrep_comp=5` win atop 8-lane `p3` vector execution |
 
 ---
 
-## 4. Physical Attribution Disclaimer (`docs/validation-plan.md` §10.3)
+## 4. Honest Causal Attribution & Cached Coherency Integration (`S6`)
 
-All results above are **functional cycle, memory-beat, and microarchitectural event counts** from Verilator (`5.052`) simulation of `mosaic_unconv_core_tb` with fixed testbench bus latency. Per `docs/validation-plan.md` §10.3:
+1. **Speedups (`dep_scalar_chain`, `indirect_gather`, `vec_uniform_and_nonuniform`)**:
+   - Under `fe_opt=0`, Tile-L0 delivers `90` hits on `dep_scalar_chain` (cutting `dmem_beats` from `101` down to `27` at `B2` and saving **765 cycles / -13.46%**) and `13–26` hits on `indirect_gather` (`-179` / `-189` / `-66` cycles across `B2`/`B3`/`B4`).
+   - Under `fe_opt=1`, `indirect_gather` retains and improves its relative win (**-205 cycles / -7.67%** at `B4`), and `mosaic_vec_rep` delivers **-462 cycles (-41.14% / -41.70%)** on `p0` and **-49 cycles (-7.21% / -7.37%)** on 8-lane `p3`.
+2. **Remaining Neutral / Regressing Cases Reported Honestly**:
+   - Under `fe_opt=1`, `dep_scalar_chain` becomes neutral/slightly `+12` cycles (`+0.32%`) despite `94` Tile-L0 hits and `46` token hits, because faster BPU-driven instruction supply overlaps the dependency chain while `B1` arbitration/fusion adds small overhead.
+   - `adverse_random_chase` regresses by `+25` cycles (`+0.87%`, `fe_opt=0` `B4`) and `+95` cycles (`+5.23%`, `fe_opt=1` `B3/B4`) because `dmem_beats` nearly doubles (`75->145` / `96->177`) with only `0–2` Tile-L0 hits (`B2` slightly saves `-7` cycles at `fe_opt=0` with `8` `L0` hits). `unconv_spec_off_i` provides the single-switch fallback cleanly.
+3. **Coherent Cached `B2..B4` Fix**:
+   - Routing `uc_imc_bus_req` coherently through write-back `u_dcache_path` when `cache_en_i == 1` (`uc_dc_imc_inflight_q` lockstep in [`mosaic_core.sv`](file:///Users/flare/MosaicRV/rtl/core/mosaic_core.sv)) eliminated stale backing-RAM reads on dirty L1D lines during `B2..B4` (`unconv.core_safety` `S6` on `p3`: `checks=20 failed=0`, and cached `p3` `B2..B4` CoreMark/Dhrystone/FP-Vec Spike parity confirmed).
+
+---
+
+## 5. Physical Attribution Disclaimer (`docs/validation-plan.md` §10.3)
+
+All results above are **functional cycle, memory-beat, and microarchitectural event counts** from Verilator (`5.052`) simulation of `mosaic_unconv_core_tb` with fixed testbench bus latency. Per [`docs/validation-plan.md`](file:///Users/flare/MosaicRV/docs/validation-plan.md) §10.3:
 - **Post-route Fmax, WNS/TNS, FPGA LUT/FF/BRAM/URAM utilization, ASIC cell area, and PVT switching power are UNMEASURED here** (no Stage 7/8 FPGA or ASIC physical flow was executed).
 - Cycle deltas on an equal-resource RTL simulator cannot be substituted for Fmax-adjusted wall-clock speedup or energy efficiency without Stage 7/8 physical implementation closure.

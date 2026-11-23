@@ -142,7 +142,7 @@
 {"case_id":"dir.load_store.obs_neighbour.load_status","status":"PASS","cycles":4454,"events":1247,"first_difference":""}
 {"case_id":"dir.load_store.misaligned.ld_trap","status":"PASS","cycles":4654,"events":1296,"first_difference":""}
 {"case_id":"dir.load_store.misaligned.sd_trap","status":"PASS","cycles":4646,"events":1296,"first_difference":""}
-{"case_id":"dir.load_store.unmapped.ld_trap","status":"PASS","cycles":4644,"events":1290,"first_difference":""}
+{"case_id":"dir.load_store.unmapped.ld_trap","status":"PASS","cycles":4648,"events":1290,"first_difference":""}
 {"case_id":"dir.load_store.unmapped.sd_trap","status":"PASS","cycles":4655,"events":1298,"first_difference":""}
 {"case_id":"dir.load_store.bootrom.sd_trap","status":"PASS","cycles":4640,"events":1290,"first_difference":""}
 {"case_id":"dir.load_store.uart.sb_device","status":"PASS","cycles":4459,"events":1249,"first_difference":""}

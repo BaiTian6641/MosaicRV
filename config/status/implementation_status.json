@@ -2443,7 +2443,10 @@
   "V-076": {
    "cases": [
     "perf.v076_aggregation_hierarchy",
-    "unconv.core_ablation"
+    "unconv.core_ablation",
+    "core.fe_bpu_spec",
+    "core.fp_vec_throughput",
+    "core.perf_benchmarks_smoke"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case perf.v076_aggregation_hierarchy",

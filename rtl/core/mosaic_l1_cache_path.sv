@@ -259,7 +259,7 @@ module mosaic_l1_cache_path #(
   logic [OWNER_W-1:0] rsp_next_c;
   logic cache_owner_found_c, bypass_owner_found_c;
   logic [OWNER_W-1:0] cache_owner_c, bypass_owner_c;
-  logic admission_c, serialized_c, direct_bypass_c, rsp_accept_c, bypass_retire_c;
+  logic admission_c, serialized_c, direct_bypass_c;
 
   generate
     if ((MAX_OUTSTANDING < 1) || (MAX_OUTSTANDING > (2 ** ID_W)) ||
@@ -649,6 +649,11 @@ module mosaic_l1_cache_path #(
   assign cpu_accept_c = cpu_req_valid_i && cpu_req_ready_o;
 
   always_comb begin
+    owners_live_c = 1'b0;
+    serial_live_c = 1'b0;
+    duplicate_id_c = 1'b0;
+    owner_free_c = 1'b0;
+    free_slot_c = '0;
     rsp_available_c = 1'b0;
     rsp_next_c = '0;
     cache_owner_found_c = 1'b0;
@@ -657,6 +662,9 @@ module mosaic_l1_cache_path #(
     bypass_owner_c = '0;
     for (int p = 0; p < MAX_OUTSTANDING; p++) begin
       if (owner_valid_q[p]) begin
+        owners_live_c = 1'b1;
+        serial_live_c |= owner_serial_q[p];
+        duplicate_id_c |= (owner_id_q[p] == cpu_req_id_i);
         if (owner_rsp_q[p] && (!rsp_available_c ||
             (owner_killed_q[p] && !owner_killed_q[rsp_next_c]))) begin
           rsp_available_c = 1'b1;
@@ -673,6 +681,9 @@ module mosaic_l1_cache_path #(
           bypass_owner_found_c = 1'b1;
           bypass_owner_c = OWNER_W'(p);
         end
+      end else if (!owner_free_c) begin
+        owner_free_c = 1'b1;
+        free_slot_c = OWNER_W'(p);
       end
     end
 `ifdef MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER
@@ -740,29 +751,6 @@ module mosaic_l1_cache_path #(
                      : (cpu_req_i.size[2:0] == 3'd6) ? CBO_FLUSH
                      :                                  CBO_ZERO;
   assign direct_bypass_c = bypass_owner_found_c && !owner_enabled_q[bypass_owner_c];
-  assign rsp_accept_c    = direct_bypass_c && mem_rsp_valid_i && cpu_rsp_ready_i;
-  assign bypass_retire_c = !en_i && !cbo_req_c && rsp_accept_c &&
-                           !kill_c && !inv_pending_q;
-
-  always_comb begin
-    owners_live_c = 1'b0;
-    serial_live_c = 1'b0;
-    duplicate_id_c = 1'b0;
-    owner_free_c = 1'b0;
-    free_slot_c = '0;
-    for (int p = 0; p < MAX_OUTSTANDING; p++) begin
-      if (owner_valid_q[p] &&
-          !(bypass_retire_c && (OWNER_W'(p) == bypass_owner_c))) begin
-        owners_live_c = 1'b1;
-        serial_live_c |= owner_serial_q[p];
-        duplicate_id_c |= (owner_id_q[p] == cpu_req_id_i);
-      end else if (!owner_free_c) begin
-        owner_free_c = 1'b1;
-        free_slot_c = OWNER_W'(p);
-      end
-    end
-  end
-
   assign serialized_c = cbo_req_c || !cacheable_c || cpu_req_i.we || cpu_req_i.amo;
 `ifdef MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY
   assign admission_c = (state == S_IDLE) && !req_block_c && !flush_pending_c &&

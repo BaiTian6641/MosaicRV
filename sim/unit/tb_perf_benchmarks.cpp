@@ -244,6 +244,8 @@ class Bus {
 struct RunCfg {
   bool cache_en = false;
   bool fe_opt = false;
+  bool fe_bpu = false;
+  bool fe_fbuf = false;
   bool b1 = false;
   bool b2 = false;
   bool b3 = false;
@@ -302,14 +304,15 @@ struct BenchOutcome {
   uint32_t l0_hit = 0, l0_inv = 0, shadow_pf = 0, vrep_comp = 0, bctrl_mode = 0;
   uint32_t bctrl_nonzero_samples = 0;
 
-#ifdef HAS_FE_TELEMETRY
-  uint64_t fe_fetch_req = 0;
-  uint64_t fe_fetch_rsp = 0;
-  uint64_t fe_icache_miss = 0;
-  uint64_t fe_dcache_txn = 0;
-  uint64_t fe_dcache_hit = 0;
-  uint64_t fe_dcache_miss = 0;
-#endif
+  uint64_t fe_br_total = 0;
+  uint64_t fe_br_mispred = 0;
+  uint64_t fe_fbuf_hit = 0;
+  uint64_t fe_fbuf_miss = 0;
+  uint64_t fe_dual_push = 0;
+  uint64_t fe_empty_cyc = 0;
+  double fe_br_acc_pct = 0.0;
+  double fe_mpki = 0.0;
+  double fe_fbuf_hit_rate = 0.0;
 
   uint64_t sig[4] = {0, 0, 0, 0};
   uint64_t trap_mcause = 0, trap_mepc = 0, trap_mtval = 0;
@@ -451,14 +454,12 @@ class BenchRunner {
     out.bctrl_mode = dut_->o_unconv_bctrl_mode_o;
     out.bctrl_nonzero_samples = bctrl_nonzero_samples_;
 
-#ifdef HAS_FE_TELEMETRY
-    out.fe_fetch_req = dut_->o_dbg_fetch_req_ctr_o;
-    out.fe_fetch_rsp = dut_->o_dbg_fetch_rsp_ctr_o;
-    out.fe_icache_miss = dut_->o_pmu_icache_miss_ctr_o;
-    out.fe_dcache_txn = dut_->o_pmu_dcache_txn_ctr_o;
-    out.fe_dcache_hit = dut_->o_pmu_dcache_hit_ctr_o;
-    out.fe_dcache_miss = dut_->o_pmu_dcache_miss_ctr_o;
-#endif
+    out.fe_br_total = dut_->o_fe_br_total_ctr_o;
+    out.fe_br_mispred = dut_->o_fe_br_mispred_ctr_o;
+    out.fe_fbuf_hit = dut_->o_fe_fbuf_hit_ctr_o;
+    out.fe_fbuf_miss = dut_->o_fe_fbuf_miss_ctr_o;
+    out.fe_dual_push = dut_->o_fe_dual_push_ctr_o;
+    out.fe_empty_cyc = dut_->o_fe_empty_cyc_ctr_o;
 
     std::vector<uint64_t> sig_words;
     if (mem.ReadSignature(&sig_words) && sig_words.size() == 4) {
@@ -481,6 +482,18 @@ class BenchRunner {
     if (out.total_cycles > 0 && out.total_instret > 0) {
       out.ipc_total = double(out.total_instret) / double(out.total_cycles);
       out.cpi_total = double(out.total_cycles) / double(out.total_instret);
+    }
+    if (out.fe_br_total > 0) {
+      const uint64_t correct =
+          (out.fe_br_total > out.fe_br_mispred) ? (out.fe_br_total - out.fe_br_mispred) : 0ULL;
+      out.fe_br_acc_pct = 100.0 * double(correct) / double(out.fe_br_total);
+    }
+    if (eff_ins > 0) {
+      out.fe_mpki = 1000.0 * double(out.fe_br_mispred) / double(eff_ins);
+    }
+    const uint64_t fbuf_total = out.fe_fbuf_hit + out.fe_fbuf_miss;
+    if (fbuf_total > 0) {
+      out.fe_fbuf_hit_rate = 100.0 * double(out.fe_fbuf_hit) / double(fbuf_total);
     }
 
     ValidateBenchmark(&out);
@@ -593,9 +606,8 @@ class BenchRunner {
     dut_->unconv_vrep_en_i = cfg.b4 ? 1 : 0;
     dut_->unconv_bctrl_en_i = cfg.b4 ? 1 : 0;
     dut_->unconv_spec_off_i = (cfg.b2 || cfg.b3 || cfg.b4) ? 0 : 1;
-#ifdef HAS_FE_TELEMETRY
-    dut_->fe_opt_en_i = cfg.fe_opt ? 1 : 0;
-#endif
+    dut_->fe_bpu_en_i = cfg.fe_bpu ? 1 : 0;
+    dut_->fe_fast_fetch_en_i = cfg.fe_fbuf ? 1 : 0;
     dut_->irq_soft_i = 0;
     dut_->irq_timer_i = 0;
     dut_->irq_ext_i = 0;
@@ -757,6 +769,8 @@ std::string OutcomeToJson(const BenchOutcome& o, bool include_console) {
   os << "  \"config\": {\n";
   os << "    \"cache\": " << (o.cfg.cache_en ? 1 : 0) << ",\n";
   os << "    \"fe_opt\": " << (o.cfg.fe_opt ? 1 : 0) << ",\n";
+  os << "    \"fe_bpu\": " << (o.cfg.fe_bpu ? 1 : 0) << ",\n";
+  os << "    \"fe_fbuf\": " << (o.cfg.fe_fbuf ? 1 : 0) << ",\n";
   os << "    \"b1\": " << (o.cfg.b1 ? 1 : 0) << ",\n";
   os << "    \"b2\": " << (o.cfg.b2 ? 1 : 0) << ",\n";
   os << "    \"b3\": " << (o.cfg.b3 ? 1 : 0) << ",\n";
@@ -811,16 +825,17 @@ std::string OutcomeToJson(const BenchOutcome& o, bool include_console) {
      << ", \"bctrl_mode\": " << o.bctrl_mode
      << ", \"bctrl_nonzero_samples\": " << o.bctrl_nonzero_samples << "\n";
   os << "  },\n";
-#ifdef HAS_FE_TELEMETRY
   os << "  \"fe_telemetry\": {\n";
-  os << "    \"fetch_req\": " << o.fe_fetch_req
-     << ", \"fetch_rsp\": " << o.fe_fetch_rsp
-     << ", \"icache_miss\": " << o.fe_icache_miss
-     << ", \"dcache_txn\": " << o.fe_dcache_txn
-     << ", \"dcache_hit\": " << o.fe_dcache_hit
-     << ", \"dcache_miss\": " << o.fe_dcache_miss << "\n";
+  os << "    \"br_total\": " << o.fe_br_total
+     << ", \"br_mispred\": " << o.fe_br_mispred
+     << ", \"br_acc_pct\": " << o.fe_br_acc_pct
+     << ", \"mpki\": " << o.fe_mpki
+     << ", \"fbuf_hit\": " << o.fe_fbuf_hit
+     << ", \"fbuf_miss\": " << o.fe_fbuf_miss
+     << ", \"fbuf_hit_rate\": " << o.fe_fbuf_hit_rate
+     << ", \"dual_push\": " << o.fe_dual_push
+     << ", \"empty_cyc\": " << o.fe_empty_cyc << "\n";
   os << "  },\n";
-#endif
   os << "  \"signature\": [\"" << Hex64(o.sig[0]) << "\", \"" << Hex64(o.sig[1])
      << "\", \"" << Hex64(o.sig[2]) << "\", \"" << Hex64(o.sig[3]) << "\"]";
   if (include_console) {
@@ -838,6 +853,7 @@ int main(int argc, char** argv) {
   bool smoke = false;
   bool has_case = false;
   bool cache_explicit = false;
+  bool fe_explicit = false;
   RunCfg cfg;
 
   std::vector<char*> filtered_args;
@@ -868,6 +884,23 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--fe-opt expects 0 or 1\n");
         return mosaic::kExitUsage;
       }
+      cfg.fe_bpu = cfg.fe_opt;
+      cfg.fe_fbuf = cfg.fe_opt;
+      fe_explicit = true;
+    } else if (arg == "--fe-bpu") {
+      if (!ParseBool01(need_val(arg), &cfg.fe_bpu)) {
+        std::fprintf(stderr, "--fe-bpu expects 0 or 1\n");
+        return mosaic::kExitUsage;
+      }
+      cfg.fe_opt = (cfg.fe_bpu && cfg.fe_fbuf);
+      fe_explicit = true;
+    } else if (arg == "--fe-fbuf") {
+      if (!ParseBool01(need_val(arg), &cfg.fe_fbuf)) {
+        std::fprintf(stderr, "--fe-fbuf expects 0 or 1\n");
+        return mosaic::kExitUsage;
+      }
+      cfg.fe_opt = (cfg.fe_bpu && cfg.fe_fbuf);
+      fe_explicit = true;
     } else if (arg == "--b1") {
       if (!ParseBool01(need_val(arg), &cfg.b1)) {
         std::fprintf(stderr, "--b1 expects 0 or 1\n");
@@ -942,18 +975,23 @@ int main(int argc, char** argv) {
 
     std::vector<std::pair<std::string, RunCfg>> jobs;
     if (smoke) {
+      if (!fe_explicit) {
+        cfg.fe_opt = true;
+        cfg.fe_bpu = true;
+        cfg.fe_fbuf = true;
+      }
       if (is_rvc_profile) {
-        RunCfg uncached_cfg = cfg;
+        RunCfg rvc_cfg = cfg;
         RunCfg cached_cfg = cfg;
         if (!cache_explicit) {
-          // NOTE: Current mosaic_l1_cache_path.sv:789 truncates 32-bit insns
-          // starting at addr[2:0]==6 under cache_en_i=1; run RVC ELFs uncached
-          // by default and exercise L1 I/D caches via fp_vec_bench_rv64gcv.elf.
-          uncached_cfg.cache_en = false;
+          // Wave 1 (owner_dbl_q + 64B fetch buffer) fixes cached RVC cross-word
+          // instruction fetch when fe_fast_fetch_en_i=1; fall back to uncached
+          // RVC only when legacy fetch (fe_fbuf=0) is explicitly selected.
+          rvc_cfg.cache_en = (cfg.fe_fbuf && is_cached_profile);
           cached_cfg.cache_en = is_cached_profile;
         }
-        jobs.push_back({"tests/benchmarks/elf/dhrystone_rv64gc.elf", uncached_cfg});
-        jobs.push_back({"tests/benchmarks/elf/coremark_perf_rv64gc.elf", uncached_cfg});
+        jobs.push_back({"tests/benchmarks/elf/dhrystone_rv64gc.elf", rvc_cfg});
+        jobs.push_back({"tests/benchmarks/elf/coremark_perf_rv64gc.elf", rvc_cfg});
         jobs.push_back({"tests/benchmarks/elf/fp_vec_bench_rv64gcv.elf", cached_cfg});
       } else {
         RunCfg p0_cfg = cfg;

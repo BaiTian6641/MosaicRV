@@ -1371,6 +1371,7 @@ module mosaic_core #(
   logic [CORE_XLEN-1:0]       lq_result_data, lq_result_cause, lq_result_tval;
   logic                       lq_result_fault;
   logic                       lq_flush;
+  logic                       lq_trap_flushed_q;
   logic                       lq_query_valid, lq_query_blocked;
   logic [CORE_XLEN-1:0]       lq_query_addr, lq_query_data;
   logic [2:0]                 lq_query_size;
@@ -2318,6 +2319,11 @@ module mosaic_core #(
   logic                       uc_imc_bus_rsp_valid;
   logic [63:0]                uc_imc_bus_rsp_rdata;
   logic                       uc_imc_bus_rsp_fault;
+  logic                       uc_dc_imc_inflight_q;
+  logic                       uc_imc_dmem_req_valid_c, uc_imc_dmem_req_ready_c;
+  logic                       uc_imc_dc_req_valid_c, uc_imc_dc_req_ready_c;
+  logic [1:0]                 dc_cpu_req_pbmt_c;
+  logic [CORE_LSU_PIPE_W-1:0] dc_cpu_req_id_c;
   logic                       uc_l0_fast_fire_c;
   logic                       uc_l0_rsp_valid_q;
   mosaic_uop_pkg::lsu_rsp_t   uc_l0_rsp_q;
@@ -10646,14 +10652,16 @@ module mosaic_core #(
   assign vec_mem_rsp_valid = dmem_rsp_valid && (mem_owner_q == MEM_OWN_VEC);
   assign vec_mem_rsp_rdata = dmem_rsp.rdata;
   assign vec_mem_rsp_fault_raw = dmem_rsp.fault;
-  // Low-priority read-only IMC preview bus beat on spare dmem bandwidth.
-  assign uc_imc_bus_rsp_valid = dmem_rsp_valid && (mem_owner_q == MEM_OWN_IMC);
-  assign uc_imc_bus_rsp_rdata = dmem_rsp.rdata;
-  assign uc_imc_bus_rsp_fault = dmem_rsp.fault;
+  // Low-priority read-only IMC preview bus beat on spare dmem bandwidth (uncached)
+  // or coherently through write-back L1D (when cache_en_i=1).
+  assign uc_imc_bus_rsp_valid = uc_dc_imc_inflight_q ? dc_cpu_rsp_valid
+                              : (dmem_rsp_valid && (mem_owner_q == MEM_OWN_IMC));
+  assign uc_imc_bus_rsp_rdata = uc_dc_imc_inflight_q ? dc_cpu_rsp.rdata : dmem_rsp.rdata;
+  assign uc_imc_bus_rsp_fault = uc_dc_imc_inflight_q ? dc_cpu_rsp.fault : dmem_rsp.fault;
 
   // The data-side walker keeps its priority (it is on the critical path of a
   // store's retirement); the instruction-side walker is next, then the vector
-  // engine, then the endpoint, then IMC preview (strictly idle spare BW only).
+  // engine, then the endpoint, then uncached IMC preview (strictly idle spare BW only).
   assign ptw_mem_req_ready  = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE);
   assign iptw_mem_req_ready = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
                               !ptw_mem_req_valid;
@@ -10662,14 +10670,15 @@ module mosaic_core #(
   assign dc_mem_req_ready   = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
                               !ptw_mem_req_valid && !iptw_mem_req_valid &&
                               !vec_mem_req_valid;
-  assign uc_imc_bus_req_ready = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
-                                !ptw_mem_req_valid && !iptw_mem_req_valid &&
-                                !vec_mem_req_valid && !dc_mem_req_valid &&
-                                !ep_mem_req_valid && !lq_tx_valid;
+  assign uc_imc_dmem_req_valid_c = !cache_en_i && uc_imc_bus_req_valid;
+  assign uc_imc_dmem_req_ready_c = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                                   !ptw_mem_req_valid && !iptw_mem_req_valid &&
+                                   !vec_mem_req_valid && !dc_mem_req_valid &&
+                                   !ep_mem_req_valid && !lq_tx_valid;
   assign dmem_req_valid    = (mem_owner_q == MEM_OWN_NONE) &&
                              (ptw_mem_req_valid || iptw_mem_req_valid ||
                               vec_mem_req_valid || dc_mem_req_valid ||
-                              uc_imc_bus_req_valid);
+                              uc_imc_dmem_req_valid_c);
   assign o_mem_req_owner = ptw_mem_req_valid ? MEM_OWN_PTW
                          : (iptw_mem_req_valid ? MEM_OWN_IPTW
                          : (vec_mem_req_valid ? MEM_OWN_VEC
@@ -10777,7 +10786,7 @@ module mosaic_core #(
       // cacheable PMA. It is the registered per-transaction value, so it is
       // valid for the whole of the endpoint's memory request (including an AMO's
       // two beats), not only the cycle of its acceptance.
-      .cpu_req_pbmt_i  (ep_pbmt_q),
+      .cpu_req_pbmt_i  (dc_cpu_req_pbmt_c),
       .flush_i         (dcache_flush),
       .flush_done      (dcache_flush_done),
       .inv_valid_i     (dcache_inv_valid),
@@ -10785,7 +10794,7 @@ module mosaic_core #(
       .cpu_req_valid_i (dc_cpu_req_valid),
       .cpu_req_ready_o (dc_cpu_req_ready),
       .cpu_req_i       (dc_cpu_req),
-      .cpu_req_id_i    (ep_mem_req_id),
+      .cpu_req_id_i    (dc_cpu_req_id_c),
       .cpu_req_epoch_i (1'b0),
       .cpu_rsp_valid_o (dc_cpu_rsp_valid),
       .cpu_rsp_ready_i (dc_cpu_rsp_ready),
@@ -10880,9 +10889,20 @@ module mosaic_core #(
                               : ((sys_sfence_vma_q || sys_sinval_vma_q) ? 2'd2 : 2'd0);
   assign loc_fence_vpn_c   = sys_src1_q[38:12];
 
-  assign dc_cpu_req_valid = ep_mem_req_valid;
-  assign dc_cpu_req       = ep_mem_req;
-  assign ep_mem_req_ready = dc_cpu_req_ready;
+  assign uc_imc_dc_req_valid_c = cache_en_i && uc_imc_bus_req_valid && !uc_dc_imc_inflight_q &&
+                                 !ep_mem_req_valid && !ep_busy && !sq_drain_valid &&
+                                 !sq_inflight && !lq_tx_valid && !dcache_inv_valid && !dcache_flush;
+  assign uc_imc_dc_req_ready_c = !uc_dc_imc_inflight_q && !ep_mem_req_valid && !ep_busy &&
+                                 !sq_drain_valid && !sq_inflight && !lq_tx_valid &&
+                                 !dcache_inv_valid && !dcache_flush && dc_cpu_req_ready;
+  assign uc_imc_bus_req_ready  = cache_en_i ? uc_imc_dc_req_ready_c : uc_imc_dmem_req_ready_c;
+
+  assign dc_cpu_req_valid  = uc_dc_imc_inflight_q ? 1'b0
+                           : (ep_mem_req_valid ? 1'b1 : uc_imc_dc_req_valid_c);
+  assign dc_cpu_req        = (!uc_dc_imc_inflight_q && ep_mem_req_valid) ? ep_mem_req : uc_imc_bus_req;
+  assign dc_cpu_req_pbmt_c = (!uc_dc_imc_inflight_q && ep_mem_req_valid) ? ep_pbmt_q : 2'd0;
+  assign dc_cpu_req_id_c   = (!uc_dc_imc_inflight_q && ep_mem_req_valid) ? ep_mem_req_id : {CORE_LSU_PIPE_W{1'b0}};
+  assign ep_mem_req_ready  = !uc_dc_imc_inflight_q && dc_cpu_req_ready;
   // Start cache maintenance when the serialized atomic is taken, before the
   // endpoint can present its memory beat. The cache writes back dirty data and
   // invalidates the line before accepting the bypass. Deriving this pulse from
@@ -10890,9 +10910,19 @@ module mosaic_core #(
   assign dcache_inv_valid = ser_take_c && ser_is_amo_c &&
                             mosaic_cfg_pkg::mosaic_pa_cacheable(ser_addr_c);
   assign dcache_inv_addr = ser_addr_c;
-  assign ep_mem_rsp_valid = dc_cpu_rsp_valid;
+  assign ep_mem_rsp_valid = dc_cpu_rsp_valid && !uc_dc_imc_inflight_q;
   assign ep_mem_rsp       = dc_cpu_rsp;
-  assign dc_cpu_rsp_ready = ep_mem_rsp_ready;
+  assign dc_cpu_rsp_ready = uc_dc_imc_inflight_q ? 1'b1 : ep_mem_rsp_ready;
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      uc_dc_imc_inflight_q <= 1'b0;
+    end else if (uc_imc_dc_req_valid_c && uc_imc_dc_req_ready_c) begin
+      uc_dc_imc_inflight_q <= 1'b1;
+    end else if (uc_dc_imc_inflight_q && dc_cpu_rsp_valid) begin
+      uc_dc_imc_inflight_q <= 1'b0;
+    end
+  end
 
   // ===========================================================================
   // The load translation stage
@@ -11383,7 +11413,7 @@ module mosaic_core #(
   assign ser_is_amo_c    = ep_req.is_amo || ep_req.is_lr || ep_req.is_sc;
   assign ser_serialize_c = ser_is_device_c || ser_is_amo_c ||
                            ep_req.aq || ep_req.rl || ep_req.size[2] ||
-                           (fe_bpu_en_i && !ep_req.we &&
+                           (!ep_req.we &&
                             (!mosaic_cfg_pkg::mosaic_pa_normal(ser_addr_c) || (ep_pbmt_c != 2'b00)));
 
   // The identity of the ROB head, built exactly as every other identity in this
@@ -12332,7 +12362,16 @@ module mosaic_core #(
   assign sq_squash_from  = rob_head_index[0];
   assign sq_squash_tail  = rob_alloc_ptr;
   assign sq_squash_gen   = rob_head_gen[0];
-  assign lq_flush        = redirect_valid;
+  // Flush the load path on trap_decision (cycle C) rather than redirect_valid
+  // (cycle C+1) so speculative loads behind a trapping head cannot enter u_lsu
+  // on C and issue to dmem on C+1. Keep the pulse strictly 1 cycle wide per
+  // trap so mosaic_lsu_endpoint cancels any unaccepted beat on C+1 without
+  // holding mem_req_valid_o via flush_i.
+  always_ff @(posedge clk) begin
+    if (rst) lq_trap_flushed_q <= 1'b0;
+    else     lq_trap_flushed_q <= trap_decision;
+  end
+  assign lq_flush        = trap_decision || (redirect_valid && !lq_trap_flushed_q);
 
   // A memory insert that was offered and not taken. Counted, because a stall
   // here is the only thing that can hold a memory macro in dispatch and the
@@ -12411,7 +12450,7 @@ module mosaic_core #(
                         {{(32-CORE_DBUF_CNT_W){1'b0}}, dbuf_occupancy};
       if (br_inflight | wfi_halt) barrier_ctr <= barrier_ctr + 32'd1;
       if (fetch_rsp_live)   fetch_rsp_ctr <= fetch_rsp_ctr + 32'd1;
-      if (ic_cpu_req_valid) fetch_req_ctr <= fetch_req_ctr + 32'd1;
+      if (ic_cpu_req_valid && ic_cpu_req_ready) fetch_req_ctr <= fetch_req_ctr + 32'd1;
       if (recovering)       recover_ctr   <= recover_ctr + 32'd1;
     end
   end

@@ -149,6 +149,8 @@ def main() -> int:
     )
     parser.add_argument("--cache", type=int, choices=[0, 1], default=None)
     parser.add_argument("--fe-opt", type=int, choices=[0, 1], default=0)
+    parser.add_argument("--fe-bpu", type=int, choices=[0, 1], default=None)
+    parser.add_argument("--fe-fbuf", type=int, choices=[0, 1], default=None)
     parser.add_argument("--mode", default="B0", help="Preset B0..B4 or comma-separated list")
     parser.add_argument("--imem-lat", type=int, default=1)
     parser.add_argument("--dmem-lat", type=int, default=8)
@@ -208,18 +210,20 @@ def main() -> int:
             )
             jobs = [(e, c) for e in elfs]
         else:
+            fe_fbuf_active = (args.fe_fbuf == 1) if args.fe_fbuf is not None else (args.fe_opt == 1)
+            rvc_cache = 1 if (args.profile == "p3" and fe_fbuf_active) else (1 if args.profile == "p2" and fe_fbuf_active else 0)
             if args.suite == "all":
                 jobs = [
                     ("tests/benchmarks/elf/dhrystone_rv64im.elf", 1),
                     ("tests/benchmarks/elf/coremark_perf_rv64im.elf", 1),
                     ("tests/benchmarks/elf/fp_vec_bench_rv64gcv.elf", 1),
-                    ("tests/benchmarks/elf/dhrystone_rv64gc.elf", 0),
-                    ("tests/benchmarks/elf/coremark_perf_rv64gc.elf", 0),
+                    ("tests/benchmarks/elf/dhrystone_rv64gc.elf", rvc_cache),
+                    ("tests/benchmarks/elf/coremark_perf_rv64gc.elf", rvc_cache),
                 ]
             else:
                 jobs = [
-                    ("tests/benchmarks/elf/dhrystone_rv64gc.elf", 0),
-                    ("tests/benchmarks/elf/coremark_perf_rv64gc.elf", 0),
+                    ("tests/benchmarks/elf/dhrystone_rv64gc.elf", rvc_cache),
+                    ("tests/benchmarks/elf/coremark_perf_rv64gc.elf", rvc_cache),
                     ("tests/benchmarks/elf/fp_vec_bench_rv64gcv.elf", 1),
                 ]
 
@@ -238,6 +242,10 @@ def main() -> int:
                 "--dmem-lat", str(args.dmem_lat),
                 "--max-cycles", str(args.max_cycles),
             ] + mflags
+            if args.fe_bpu is not None:
+                cmd += ["--fe-bpu", str(args.fe_bpu)]
+            if args.fe_fbuf is not None:
+                cmd += ["--fe-fbuf", str(args.fe_fbuf)]
             proc = subprocess.run(
                 cmd,
                 cwd=str(REPO_ROOT),
@@ -263,11 +271,15 @@ def main() -> int:
                 data["spike_match"] = True
 
             c = data["counters"]
+            fe = data.get("fe_telemetry", {})
             print(
                 f"[{args.profile}/{mode}] {pathlib.Path(elf).name:26s} "
                 f"cyc={c['timed_cycles']:7d} ins={c['timed_instret']:7d} "
                 f"IPC={c['ipc']:.4f} CM/MHz={c['coremark_per_mhz']:.4f} "
-                f"DMIPS/MHz={c['dmips_per_mhz']:.4f} spike_ok={data.get('spike_match', 'n/a')}"
+                f"DMIPS/MHz={c['dmips_per_mhz']:.4f} "
+                f"br_acc={fe.get('br_acc_pct', 0.0):5.1f}% MPKI={fe.get('mpki', 0.0):5.2f} "
+                f"fbuf_hit={fe.get('fbuf_hit_rate', 0.0):5.1f}% dual={fe.get('dual_push', 0):6d} "
+                f"spike_ok={data.get('spike_match', 'n/a')}"
             )
             results.append(data)
 

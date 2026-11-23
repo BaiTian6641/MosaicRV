@@ -373,6 +373,7 @@ class Bus {
 struct Switches {
   bool lt_en = false, mpp_en = false, shadow_en = false, vrep_en = false, bctrl_en = false;
   bool spec_off = true;
+  bool cache_en = false;
 };
 
 struct RetireRec {
@@ -461,7 +462,7 @@ SafetyRun RunSafetyProgram(Vmosaic_unconv_core_tb* dut, const std::vector<uint8_
     dut->rst = rst_hi ? 1 : 0;
     dut->fab_dyn_i = 0;
     dut->fab_sched_mode_i = 0;
-    dut->cache_en_i = 0;
+    dut->cache_en_i = sw.cache_en ? 1 : 0;
     dut->loc_llb_en_i = 0;
     dut->loc_pf_en_i = 0;
     dut->loc_pf_conf_thresh_i = 1;
@@ -631,8 +632,14 @@ SafetyRun RunSafetyProgram(Vmosaic_unconv_core_tb* dut, const std::vector<uint8_
     }
     if (cyc - last_progress > kStallCycles) break;
   }
-  for (int d = 0; d < kDrainCycles; d++) tick(false, false, false, 0);
-  if (!finished) Fail("RunSafetyProgram", "did not finish tohost");
+  const int drain_cyc = sw.cache_en ? 1024 : kDrainCycles;
+  for (int d = 0; d < drain_cyc; d++) tick(false, false, false, 0);
+  if (!finished) {
+    Fail("RunSafetyProgram",
+         "did not finish tohost (cache_en=" + Dec(sw.cache_en ? 1 : 0) +
+             " mpp_en=" + Dec(sw.mpp_en ? 1 : 0) + " commit=" + Dec(dut->o_commit_ctr_o) +
+             " retires=" + Dec(out.retires.size()) + ")");
+  }
 
   std::vector<RetireRec> pre_park;
   for (const auto& r : out.retires) {
@@ -1096,6 +1103,71 @@ int main(int argc, char** argv) {
                      "S5 spec_off_i=1 blocks all preview/L0/shadow/IMC traffic");
       reporter.Check(SameRetires(r0.retires, rlock.retires) && r0.sig[0] == rlock.sig[0],
                      "S5 spec_off_i=1 bit-identical arch vs B0");
+    }
+
+    // -----------------------------------------------------------------------
+    // S6: Write-back L1D (cache_en_i=1) + B2..B4 store-then-strided-load
+    //     pointer-dereference coherency (must never read stale backing RAM)
+    // -----------------------------------------------------------------------
+    if (MOSAIC_RAM_CACHEABLE != 0) {
+      Asm a = BeginProg();
+      const int p_arr = 10, p_tgt = 11, idx = 12, cnt = 13, acc = 14, t0 = 5, t1 = 6;
+      a.LaAbs(p_arr, kDataBase);
+      a.LaAbs(p_tgt, kDataBase + 0x400);
+      a.Addi(idx, 0, 0);
+      a.Addi(cnt, 0, 24);
+      const int lp_init = a.NewLabel();
+      a.Bind(lp_init);
+      a.Addi(t0, idx, 0x100);
+      a.Sd(t0, p_tgt, 0);   // dirty target slot in L1D (backing RAM remains 0)
+      a.Sd(p_tgt, p_arr, 0);  // dirty pointer slot in L1D (backing RAM remains 0)
+      a.Addi(p_arr, p_arr, 8);
+      a.Addi(p_tgt, p_tgt, 8);
+      a.Addi(idx, idx, 17);
+      a.Addi(cnt, cnt, -1);
+      a.Bne(cnt, 0, lp_init);
+
+      a.LaAbs(p_arr, kDataBase);
+      a.Addi(cnt, 0, 24);
+      a.Addi(acc, 0, 0);
+      const int lp_use = a.NewLabel();
+      a.Bind(lp_use);
+      a.Ld(t0, p_arr, 0);   // strided pointer load -> trains MPP/IMC/Tile-L0
+      a.Ld(t1, t0, 0);      // dereference dirty pointer (traps if IMC returned stale 0!)
+      a.Add(acc, acc, t1);
+      a.Addi(t1, t1, 5);
+      a.Sd(t1, t0, 0);      // store back via dereferenced pointer + invalidate check
+      a.Addi(p_arr, p_arr, 8);
+      a.Addi(cnt, cnt, -1);
+      a.Bne(cnt, 0, lp_use);
+
+      a.LaAbs(p_arr, kDataBase);
+      a.Addi(cnt, 0, 24);
+      const int lp_ver = a.NewLabel();
+      a.Bind(lp_ver);
+      a.Ld(t0, p_arr, 0);
+      a.Ld(t1, t0, 0);
+      a.Add(acc, acc, t1);
+      a.Addi(p_arr, p_arr, 8);
+      a.Addi(cnt, cnt, -1);
+      a.Bne(cnt, 0, lp_ver);
+
+      const uint64_t park_pc = FinishProg(&a, acc, t0);
+
+      std::vector<uint8_t> img = a.Bytes();
+      img.resize(size_t(kDataBase - kRamBase) + 0x800, 0);
+      const Switches kB0Cache = {false, false, false, false, false, true, true};
+      const Switches kB4Cache = {true, true, true, true, true, false, true};
+      SafetyRun r0c = RunSafetyProgram(&dut, img, park_pc, kB0Cache, {}, 0, nullptr, options.max_cycles);
+      SafetyRun r4c = RunSafetyProgram(&dut, img, park_pc, kB4Cache, {}, 0, nullptr, options.max_cycles);
+      reporter.Check(r0c.passed && r4c.passed, "S6 cached WB-L1D + B2..B4 store-then-strided-load passed");
+      reporter.Check(SameRetires(r0c.retires, r4c.retires) && r0c.sig[0] == r4c.sig[0],
+                     "S6 cached WB-L1D + B2..B4 bit-identical arch vs cached B0");
+      reporter.Check(r4c.mpp_issued > 0 || r4c.l0_hit > 0 || r4c.shadow_pf > 0,
+                     "S6 cached WB-L1D + B2..B4 exercised coherent preview/L0 path");
+    } else {
+      reporter.Check(true, "S6 cached WB-L1D skipped on non-cacheable profile " +
+                               std::string(MOSAIC_PROFILE_NAME));
     }
 
     ok = (reporter.failures() == 0);

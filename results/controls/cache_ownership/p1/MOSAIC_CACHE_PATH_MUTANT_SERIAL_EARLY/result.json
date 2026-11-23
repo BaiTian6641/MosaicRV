@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-11-22T20:55:23Z",
+  "timestamp": "2026-11-23T03:08:58Z",
   "first_mismatch": "",
   "failed_checks": ["tagged-path: serialized memory side effect waits for consumer drain"]
 }
