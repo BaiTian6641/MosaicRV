@@ -122,6 +122,8 @@ module mosaic_l1_cache_path #(
   output logic [ID_W-1:0]               cpu_rsp_id_o,
   output logic [EPOCH_W-1:0]            cpu_rsp_epoch_o,
   output logic [2:0]                    cpu_rsp_len_o,
+  output logic                          cpu_rsp_line_valid_o,
+  output logic [LINE_BYTES*8-1:0]       cpu_rsp_line_o,
 
   // -------------------------------------------------------- memory service
   // `mem_req_pf_o` / `mem_req_tag_o` are the request's origin identity, carried
@@ -315,6 +317,10 @@ module mosaic_l1_cache_path #(
   logic                    cache_cpu_resp_valid;
   logic [CPU_DATA_WIDTH-1:0] cache_cpu_resp_rdata;
   logic                    cache_cpu_resp_fault;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic                    cache_cpu_resp_line_valid;
+  logic [LINE_BITS-1:0]    cache_cpu_resp_line;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [ID_W-1:0]          cache_cpu_resp_id;
   logic [EPOCH_W-1:0]       cache_cpu_resp_epoch;
   logic                    cache_mem_req_valid;
@@ -382,6 +388,8 @@ module mosaic_l1_cache_path #(
       logic                      mshr_rsp_valid;
       logic [CPU_DATA_WIDTH-1:0] mshr_rsp_rdata;
       logic                      mshr_rsp_fault;
+      logic                      mshr_rsp_line_valid;
+      logic [LINE_BITS-1:0]      mshr_rsp_line;
       logic                      mshr_mem_req_valid;
       logic [ADDR_WIDTH-1:0]     mshr_mem_req_addr;
       logic                      mshr_mem_req_ready;
@@ -389,10 +397,12 @@ module mosaic_l1_cache_path #(
       logic                      mshr_flush_ready;
       logic                      mshr_flush_done;
 
-      assign cache_cpu_req_ready  = mshr_req_ready;
-      assign cache_cpu_resp_valid = mshr_rsp_valid;
-      assign cache_cpu_resp_rdata = mshr_rsp_rdata;
-      assign cache_cpu_resp_fault = mshr_rsp_fault;
+      assign cache_cpu_req_ready       = mshr_req_ready;
+      assign cache_cpu_resp_valid      = mshr_rsp_valid;
+      assign cache_cpu_resp_rdata      = mshr_rsp_rdata;
+      assign cache_cpu_resp_fault      = mshr_rsp_fault;
+      assign cache_cpu_resp_line_valid = mshr_rsp_line_valid;
+      assign cache_cpu_resp_line       = mshr_rsp_line;
       always_comb begin : ic_resp_epoch_comb
         logic epoch_found_v;
         epoch_found_v = 1'b0;
@@ -461,6 +471,8 @@ module mosaic_l1_cache_path #(
         .resp_id        (cache_cpu_resp_id),
         .resp_rdata     (mshr_rsp_rdata),
         .resp_fault     (mshr_rsp_fault),
+        .resp_line_valid_o (mshr_rsp_line_valid),
+        .resp_line_o    (mshr_rsp_line),
         .mem_req_valid  (mshr_mem_req_valid),
         .mem_req_addr   (mshr_mem_req_addr),
         .mem_req_ready  (mshr_mem_req_ready),
@@ -488,6 +500,8 @@ module mosaic_l1_cache_path #(
         .ev_drop        ()
       );
     end else begin : g_dcache
+      assign cache_cpu_resp_line_valid = 1'b0;
+      assign cache_cpu_resp_line       = {LINE_BITS{1'b0}};
       mosaic_cache #(
         .CPU_DATA_WIDTH (CPU_DATA_WIDTH),
         .LINE_BYTES     (LINE_BYTES),
@@ -853,6 +867,36 @@ module mosaic_l1_cache_path #(
                     : owner_fault_q[rsp_mux_slot_c];
   end
   assign flush_done = flush_ack_r && !owners_live_c && !bridge_mem_busy;
+
+  generate
+    if (IS_FETCH) begin : g_ic_line_hold
+      logic                 ic_held_line_valid_q;
+      logic [LINE_BITS-1:0] ic_held_line_q;
+      always_ff @(posedge clk) begin
+        if (rst) begin
+          ic_held_line_valid_q <= 1'b0;
+          ic_held_line_q       <= {LINE_BITS{1'b0}};
+        end else begin
+          if ((rsp_selected_q && cpu_rsp_valid_o && cpu_rsp_ready_i) ||
+              (!rsp_selected_q && fast_rsp_avail_c && cpu_rsp_ready_i)) begin
+            ic_held_line_valid_q <= 1'b0;
+          end
+          if (cache_cpu_resp_valid && cache_owner_found_c &&
+              !(fast_cache_hit_c && cpu_rsp_ready_i)) begin
+            ic_held_line_valid_q <= cache_cpu_resp_line_valid && !cache_cpu_resp_fault;
+            ic_held_line_q       <= cache_cpu_resp_line;
+          end
+        end
+      end
+      assign cpu_rsp_line_valid_o = direct_bypass_c ? 1'b0
+                                  : fast_cache_hit_c ? (cache_cpu_resp_line_valid && !cache_cpu_resp_fault)
+                                  : ic_held_line_valid_q;
+      assign cpu_rsp_line_o       = fast_cache_hit_c ? cache_cpu_resp_line : ic_held_line_q;
+    end else begin : g_no_ic_line_hold
+      assign cpu_rsp_line_valid_o = 1'b0;
+      assign cpu_rsp_line_o       = {LINE_BITS{1'b0}};
+    end
+  endgenerate
 
   // These legacy service sidebands remain public for fetch/core callers; the
   // bridge protocol correlates its one response by ownership, not these tags.

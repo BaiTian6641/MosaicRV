@@ -1438,6 +1438,8 @@ module mosaic_core_tb (
       .cpu_rsp_id_o    (),
       .cpu_rsp_epoch_o (),
       .cpu_rsp_len_o   (),
+      .cpu_rsp_line_valid_o (),
+      .cpu_rsp_line_o  (),
       .mem_req_valid_o (cb_mem_req_valid_o),
       .mem_req_ready_i (cb_mem_req_ready_i),
       .mem_req_o       (cb_mem_req),

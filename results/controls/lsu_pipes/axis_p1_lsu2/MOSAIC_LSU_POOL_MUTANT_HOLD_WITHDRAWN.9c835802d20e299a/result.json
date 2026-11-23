@@ -10,7 +10,7 @@
   "image": "",
   "expect": "",
   "tool": "Verilator 5.052 2026-09-05",
-  "timestamp": "2026-11-23T08:38:45Z",
+  "timestamp": "2026-11-23T21:47:42Z",
   "first_mismatch": "cancelled_stalled_request_releases_memory_selection: expected architectural bytes, identities and reservation hold, got consumer contract violated",
   "failed_checks": ["physical LSU resource consumer"]
 }

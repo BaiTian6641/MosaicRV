@@ -51,6 +51,10 @@ module mosaic_rename #(
     input logic [REN_TAG_W-1:0] wb_tag,
     input logic [REN_GEN_W-1:0] wb_gen,
     output logic wb_accepted, wb_stale, wb_duplicate,
+    input logic wb1_valid = 1'b0,
+    input logic [REN_TAG_W-1:0] wb1_tag = {REN_TAG_W{1'b0}},
+    input logic [REN_GEN_W-1:0] wb1_gen = {REN_GEN_W{1'b0}},
+    output logic wb1_accepted, wb1_stale, wb1_duplicate,
     input logic free_valid,
     input logic [REN_TAG_W-1:0] free_tag,
     input logic [REN_GEN_W-1:0] free_gen,
@@ -273,17 +277,23 @@ module mosaic_rename #(
 
 `ifdef MOSAIC_RENAME_MUTANT_NO_GEN_CHECK
   assign wb_stale = wb_valid && (int'(wb_tag) >= REN_ENTRIES || !gen_valid[wb_tag] || free_bits[wb_tag]);
+  assign wb1_stale = wb1_valid && (int'(wb1_tag) >= REN_ENTRIES || !gen_valid[wb1_tag] || free_bits[wb1_tag]);
   assign free_stale = free_valid && (int'(free_tag) >= REN_ENTRIES || !gen_valid[free_tag]);
 `else
   assign wb_stale = wb_valid && (int'(wb_tag) >= REN_ENTRIES || !gen_valid[wb_tag] || free_bits[wb_tag] || wb_gen != gen[wb_tag]);
+  assign wb1_stale = wb1_valid && (int'(wb1_tag) >= REN_ENTRIES || !gen_valid[wb1_tag] || free_bits[wb1_tag] || wb1_gen != gen[wb1_tag]);
   assign free_stale = free_valid && (int'(free_tag) >= REN_ENTRIES || !gen_valid[free_tag] || free_gen != gen[free_tag]);
 `endif
 `ifdef MOSAIC_RENAME_MUTANT_NO_DUP_WB_GUARD
   assign wb_duplicate = 1'b0;
   assign wb_accepted = wb_valid && !wb_stale;
+  assign wb1_duplicate = 1'b0;
+  assign wb1_accepted = wb1_valid && !wb1_stale && !(wb_accepted && (wb1_tag == wb_tag));
 `else
   assign wb_duplicate = wb_valid && !wb_stale && wb_done[wb_tag];
   assign wb_accepted = wb_valid && !wb_stale && !wb_done[wb_tag];
+  assign wb1_duplicate = wb1_valid && !wb1_stale && (wb_done[wb1_tag] || (wb_accepted && (wb1_tag == wb_tag)));
+  assign wb1_accepted = wb1_valid && !wb1_stale && !wb_done[wb1_tag] && !(wb_accepted && (wb1_tag == wb_tag));
 `endif
 `ifdef MOSAIC_RENAME_MUTANT_NO_DOUBLE_FREE_CHECK
   assign free_double = 1'b0;
@@ -385,6 +395,7 @@ module mosaic_rename #(
     end
 `endif
     if (wb_accepted) wbd_q[wb_tag] = 1'b1;
+    if (wb1_accepted) wbd_q[wb1_tag] = 1'b1;
 `ifndef MOSAIC_RENAME_MUTANT_FLUSH_NO_FREE
     if (flush_restore) begin
       free_q = '1;

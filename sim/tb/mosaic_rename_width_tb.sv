@@ -52,6 +52,7 @@ module mosaic_rename_width_tb (
   for (genvar w = 0; w < 4; w++) begin : g_width
     localparam int unsigned N = w+1;
     localparam int unsigned C = 4-w;
+    /* verilator lint_off PINCONNECTEMPTY */
     mosaic_rename #(.LANES(N), .COMMIT_LANES(C)) u_ren (
       .clk(clk), .rst(rst), .alloc_req(alloc_req[w][0:N-1]), .alloc_rd(alloc_rd[w][0:N-1]), .alloc_is_fp(alloc_is_fp[w][0:N-1]),
       .alloc_accepted(alloc_accepted[w][0:N-1]), .alloc_exhausted(alloc_exhausted[w][0:N-1]), .alloc_squashed(alloc_squashed[w][0:N-1]),
@@ -60,6 +61,7 @@ module mosaic_rename_width_tb (
       .alloc_bias_en(1'b0), .alloc_bias_bank('{default:'0}), .rs_addr(rs_addr[w][0:3*N-1]), .rs_is_fp(rs_is_fp[w][0:3*N-1]),
       .rs_is_x0(rs_is_x0[w][0:3*N-1]), .rs_ready(rs_ready[w][0:3*N-1]), .rs_bypass(rs_bypass[w][0:3*N-1]), .rs_tag(rs_tag[w][0:3*N-1]), .rs_gen(rs_gen[w][0:3*N-1]),
       .wb_valid(wb_valid[w]), .wb_tag(wb_tag[w]), .wb_gen(wb_gen[w]), .wb_accepted(wb_accepted[w]), .wb_stale(wb_stale[w]), .wb_duplicate(wb_duplicate[w]),
+      .wb1_valid(1'b0), .wb1_tag('0), .wb1_gen('0), .wb1_accepted(), .wb1_stale(), .wb1_duplicate(),
       .free_valid(free_valid[w]), .free_tag(free_tag[w]), .free_gen(free_gen[w]), .free_accepted(free_accepted[w]), .free_stale(free_stale[w]), .free_double(free_double[w]),
       .commit_valid(commit_valid[w][0:C-1]), .commit_rd(commit_rd[w][0:C-1]), .commit_is_fp(commit_is_fp[w][0:C-1]), .commit_tag(commit_tag[w][0:C-1]), .commit_gen(commit_gen[w][0:C-1]),
       .commit_accepted(commit_accepted[w][0:C-1]), .commit_x0_dropped(commit_x0_dropped[w][0:C-1]),
@@ -68,6 +70,7 @@ module mosaic_rename_width_tb (
       .free_count(free_count[w]), .journal_free_count(journal_free_count[w]), .dbg_j_len(dbg_j_len[w]), .dbg_free_mask(dbg_free_mask[w]), .dbg_gen_valid(dbg_gen_valid[w]), .dbg_wb_done(dbg_wb_done[w]),
       .dbg_tag_gen(dbg_tag_gen[w]), .dbg_spec_map(dbg_spec_map[w]), .dbg_cmt_map(dbg_cmt_map[w]), .dbg_spec_map_fp(dbg_spec_map_fp[w]), .dbg_cmt_map_fp(dbg_cmt_map_fp[w])
     );
+    /* verilator lint_on PINCONNECTEMPTY */
     for (genvar k = N; k < 4; k++) begin : g_unused_alloc
       assign alloc_accepted[w][k] = 1'b0; assign alloc_exhausted[w][k] = 1'b0; assign alloc_squashed[w][k] = 1'b0; assign alloc_is_x0[w][k] = 1'b0;
       assign alloc_new_valid[w][k] = 1'b0; assign alloc_old_valid[w][k] = 1'b0;

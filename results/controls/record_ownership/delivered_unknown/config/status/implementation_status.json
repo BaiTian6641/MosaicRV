@@ -2450,7 +2450,8 @@
     "core.fe_bpu_spec",
     "core.fp_vec_throughput",
     "core.perf_benchmarks_smoke",
-    "core.ipc_wave5_spec"
+    "core.ipc_wave5_spec",
+    "core.ipc_wave6_spec"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case perf.v076_aggregation_hierarchy",

@@ -227,6 +227,15 @@ module mosaic_dispatch #(
     input  logic                        rc_rd_hit_i        = 1'b0,
     input  logic [DSP_XLEN-1:0]         rc_rd_data_i       = {DSP_XLEN{1'b0}},
     input  logic                        fast_disp_en_i     = 1'b0,
+    input  logic                        fast_bpu_en_i      = 1'b0,
+    input  logic                        wu0_valid_i        = 1'b0,
+    input  logic [DSP_TAG_W-1:0]        wu0_tag_i          = {DSP_TAG_W{1'b0}},
+    input  logic [DSP_IGEN_W-1:0]       wu0_gen_i          = {DSP_IGEN_W{1'b0}},
+    input  logic [DSP_XLEN-1:0]         wu0_val_i          = {DSP_XLEN{1'b0}},
+    input  logic                        wu1_valid_i        = 1'b0,
+    input  logic [DSP_TAG_W-1:0]        wu1_tag_i          = {DSP_TAG_W{1'b0}},
+    input  logic [DSP_IGEN_W-1:0]       wu1_gen_i          = {DSP_IGEN_W{1'b0}},
+    input  logic [DSP_XLEN-1:0]         wu1_val_i          = {DSP_XLEN{1'b0}},
 
     // ------------------------------------------------------ decoded macros in
     // Oldest-first decode lanes; every instruction keeps its own identity.
@@ -342,6 +351,9 @@ module mosaic_dispatch #(
     output logic [DSP_TAG_W-1:0]        mem_ins_dst_tag,
     output logic [DSP_IGEN_W-1:0]       mem_ins_dst_gen,
     output logic                        mem_ins_dst_x0,
+    output logic                        mem_ins_data_valid_o,
+    output logic [DSP_TAG_W-1:0]        mem_ins_data_tag_o,
+    output logic [DSP_IGEN_W-1:0]       mem_ins_data_gen_o,
 
     // ------------------------------------------------- system insert (I-019)
     // A CSR write/read, ECALL, EBREAK, MRET, WFI or FENCE/FENCE.I leaves
@@ -677,11 +689,26 @@ module mosaic_dispatch #(
   disp_ent_t            head1;
   /* verilator lint_on UNUSEDSIGNAL */
   logic                 head1_is_mem, head1_is_sys;
+  logic                 head1_is_store, head1_is_atomic, head1_is_cbo;
+  logic                 h1_mem_offer_c, head_early_st_ok_c;
 `ifdef MOSAIC_DISPATCH_MUTANT_H1_NO_CTRL
   logic                 head1_is_ctrl;
 `endif
   logic                 head1_fire;
   logic                 h1_need_s1, h1_need_s2, h1_need_s3;
+  logic                 s1_wu0_hit_c, s1_wu1_hit_c, s1_wu_hit_c;
+  logic                 s2_wu0_hit_c, s2_wu1_hit_c, s2_wu_hit_c;
+  logic                 s3_wu0_hit_c, s3_wu1_hit_c, s3_wu_hit_c;
+  logic [DSP_XLEN-1:0]  s1_wu_val_c, s2_wu_val_c, s3_wu_val_c;
+  logic                 h1_s1_wu0_hit_c, h1_s1_wu1_hit_c, h1_s1_wu_hit_c;
+  logic                 h1_s2_wu0_hit_c, h1_s2_wu1_hit_c, h1_s2_wu_hit_c;
+  logic                 h1_s3_wu0_hit_c, h1_s3_wu1_hit_c, h1_s3_wu_hit_c;
+  logic [DSP_XLEN-1:0]  h1_s1_wu_val_c, h1_s2_wu_val_c, h1_s3_wu_val_c;
+  logic                 h1_s1_share_c, h1_s2_share_c, h1_s3_share_c;
+  logic [1:0]           h1_s1_share_src_c, h1_s2_share_src_c, h1_s3_share_src_c;
+  logic                 h1_s1_share_rdy_c, h1_s2_share_rdy_c, h1_s3_share_rdy_c;
+  logic [DSP_XLEN-1:0]  h1_s1_share_val_c, h1_s2_share_val_c, h1_s3_share_val_c;
+  logic                 h1_s2_same_s1_c, h1_s3_same_s1_c, h1_s3_same_s2_c;
     // Service views are fixed by the physical cluster insert ports: one per
     // elaborated cluster, plus the serialized memory/system ports.
   // The fixed-affinity cursor. It walks the cluster indices so consecutive
@@ -855,11 +882,19 @@ module mosaic_dispatch #(
     prefix_open = 1'b1;
     needs_tag = 1'b0;
     for (int unsigned k = 0; k < LANES; k++) begin
+      logic ord_mem_k, ctrl_k;
+      ord_mem_k = fast_disp_en_i &&
+                  ((dec_ctl[k].mem_kind == mosaic_pkg::MEM_LOAD) ||
+                   (dec_ctl[k].mem_kind == mosaic_pkg::MEM_STORE)) &&
+                  !dec_ctl[k].h_guest && !dec_ctl[k].mem_size[2];
+      ctrl_k    = fast_bpu_en_i &&
+                  (dec_ctl[k].is_branch || dec_ctl[k].is_jal || dec_ctl[k].is_jalr);
       lane_special[k] = !dec_ctl[k].valid ||
-                        (dec_ctl[k].mem_kind != mosaic_pkg::MEM_NONE) ||
+                        ((dec_ctl[k].mem_kind != mosaic_pkg::MEM_NONE) && !ord_mem_k) ||
                         dec_ctl[k].is_system || dec_ctl[k].is_miscmem ||
-                        dec_ctl[k].is_vec || dec_ctl[k].is_branch ||
-                        dec_ctl[k].is_jal || dec_ctl[k].is_jalr;
+                        dec_ctl[k].is_vec ||
+                        ((dec_ctl[k].is_branch || dec_ctl[k].is_jal || dec_ctl[k].is_jalr) &&
+                         !ctrl_k);
       if (prefix_open && dec_valid[k] && ((k == 0) || !lane_special[k]))
         eligible_count = eligible_count + 1;
       else prefix_open = 1'b0;
@@ -1508,15 +1543,45 @@ module mosaic_dispatch #(
   assign head1      = q_mem[1];
 
   // --------------------------------------------------------------------------
+  // Writeback wakeup bypass into dispatch operands (strictly registered WU src)
+  // --------------------------------------------------------------------------
+  assign s1_wu0_hit_c = fast_disp_en_i && head_valid && !recovering &&
+                        !head.s1_x0 && !head.s1_const && !operand_held_q[0] &&
+                        wu0_valid_i && (head.s1_tag == wu0_tag_i) && (head.s1_gen == wu0_gen_i);
+  assign s1_wu1_hit_c = fast_disp_en_i && head_valid && !recovering &&
+                        !head.s1_x0 && !head.s1_const && !operand_held_q[0] &&
+                        wu1_valid_i && (head.s1_tag == wu1_tag_i) && (head.s1_gen == wu1_gen_i);
+  assign s1_wu_hit_c  = s1_wu0_hit_c || s1_wu1_hit_c;
+  assign s1_wu_val_c  = s1_wu0_hit_c ? wu0_val_i : wu1_val_i;
+
+  assign s2_wu0_hit_c = fast_disp_en_i && head_valid && !recovering &&
+                        !head.s2_x0 && !head.s2_const && !operand_held_q[1] &&
+                        wu0_valid_i && (head.s2_tag == wu0_tag_i) && (head.s2_gen == wu0_gen_i);
+  assign s2_wu1_hit_c = fast_disp_en_i && head_valid && !recovering &&
+                        !head.s2_x0 && !head.s2_const && !operand_held_q[1] &&
+                        wu1_valid_i && (head.s2_tag == wu1_tag_i) && (head.s2_gen == wu1_gen_i);
+  assign s2_wu_hit_c  = s2_wu0_hit_c || s2_wu1_hit_c;
+  assign s2_wu_val_c  = s2_wu0_hit_c ? wu0_val_i : wu1_val_i;
+
+  assign s3_wu0_hit_c = fast_disp_en_i && head_valid && !recovering && head.meta.uses_rs3 &&
+                        !head.s3_x0 && !head.s3_const && !operand_held_q[2] &&
+                        wu0_valid_i && (head.s3_tag == wu0_tag_i) && (head.s3_gen == wu0_gen_i);
+  assign s3_wu1_hit_c = fast_disp_en_i && head_valid && !recovering && head.meta.uses_rs3 &&
+                        !head.s3_x0 && !head.s3_const && !operand_held_q[2] &&
+                        wu1_valid_i && (head.s3_tag == wu1_tag_i) && (head.s3_gen == wu1_gen_i);
+  assign s3_wu_hit_c  = s3_wu0_hit_c || s3_wu1_hit_c;
+  assign s3_wu_val_c  = s3_wu0_hit_c ? wu0_val_i : wu1_val_i;
+
+  // --------------------------------------------------------------------------
   // Insert-time readiness
   // --------------------------------------------------------------------------
   assign s1_needs_read = head_valid && !recovering && !head.s1_x0 && !head.s1_const &&
-                         rq_written[0] && !operand_held_q[0];
+                         rq_written[0] && !operand_held_q[0] && !s1_wu_hit_c;
   assign s2_needs_read = head_valid && !recovering && !head.s2_x0 && !head.s2_const &&
-                         rq_written[1] && !operand_held_q[1];
+                         rq_written[1] && !operand_held_q[1] && !s2_wu_hit_c;
   assign s3_needs_read = head_valid && !recovering && head.meta.uses_rs3 &&
                          !head.s3_x0 && !head.s3_const &&
-                         rq_written[2] && !operand_held_q[2];
+                         rq_written[2] && !operand_held_q[2] && !s3_wu_hit_c;
 
   // One read per bank per cycle. Captured operands belong to this queue head
   // until its insert handshake; a pop or recovery invalidates all captures.
@@ -1575,18 +1640,27 @@ module mosaic_dispatch #(
     if (rst || recovering || head_fire) begin
       operand_held_q <= '0;
     end else begin
-      if (s1_present && !s1_bad) begin
+      if (s1_wu_hit_c) begin
+        operand_held_q[0]  <= 1'b1;
+        operand_value_q[0] <= s1_wu_val_c;
+      end else if (s1_present && !s1_bad) begin
         operand_held_q[0] <= 1'b1;
         operand_value_q[0] <= prf_rsp_data[bank_of_src[0]*DSP_XLEN +: DSP_XLEN];
       end
-      if (s2_present && !s2_bad) begin
+      if (s2_wu_hit_c) begin
+        operand_held_q[1]  <= 1'b1;
+        operand_value_q[1] <= s2_wu_val_c;
+      end else if (s2_present && !s2_bad) begin
         operand_held_q[1] <= 1'b1;
         operand_value_q[1] <= prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN];
       end else if (s2_rc_hit) begin
         operand_held_q[1] <= 1'b1;
         operand_value_q[1] <= rc_rd_data_i;
       end
-      if (s3_present && !s3_bad) begin
+      if (s3_wu_hit_c) begin
+        operand_held_q[2]  <= 1'b1;
+        operand_value_q[2] <= s3_wu_val_c;
+      end else if (s3_present && !s3_bad) begin
         operand_held_q[2] <= 1'b1;
         operand_value_q[2] <= prf_rsp_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN];
       end else if (s3_rc_hit) begin
@@ -1675,18 +1749,18 @@ module mosaic_dispatch #(
                    !prf_rsp_never_written[bank_of_src[1]]);
 `else
     s1_value_ok = head.s1_x0 || head.s1_const || !rq_written[0] ||
-                  operand_held_q[0] ||
+                  operand_held_q[0] || s1_wu_hit_c ||
                   (s1_present && prf_rsp_valid[bank_of_src[0]] &&
                    !prf_rsp_gen_mismatch[bank_of_src[0]] &&
                    !prf_rsp_never_written[bank_of_src[0]]);
     s2_value_ok = head.s2_x0 || head.s2_const || !rq_written[1] ||
-                  operand_held_q[1] || s2_rc_hit ||
+                  operand_held_q[1] || s2_rc_hit || s2_wu_hit_c ||
                   (s2_present && prf_rsp_valid[bank_of_src[1]] &&
                    !prf_rsp_gen_mismatch[bank_of_src[1]] &&
                    !prf_rsp_never_written[bank_of_src[1]]);
 `endif
     s3_value_ok = !head.meta.uses_rs3 || head.s3_x0 || head.s3_const ||
-                  !rq_written[2] || operand_held_q[2] || s3_rc_hit ||
+                  !rq_written[2] || operand_held_q[2] || s3_rc_hit || s3_wu_hit_c ||
                   (s3_present && prf_rsp_valid[bank_of_src[2]] &&
                    !prf_rsp_gen_mismatch[bank_of_src[2]] &&
                    !prf_rsp_never_written[bank_of_src[2]]);
@@ -1729,9 +1803,89 @@ module mosaic_dispatch #(
   end
 
   always_comb begin
+    logic h0_s1_avail_v, h0_s2_avail_v, h0_s3_avail_v;
+
     h1_need_s1 = head1_valid && !head1.s1_x0 && !head1.s1_const;
     h1_need_s2 = head1_valid && !head1.s2_x0 && !head1.s2_const;
     h1_need_s3 = head1_valid && head1.meta.uses_rs3 && !head1.s3_x0 && !head1.s3_const;
+
+    h1_s1_wu0_hit_c = fast_disp_en_i && h1_need_s1 && wu0_valid_i &&
+                      (head1.s1_tag == wu0_tag_i) && (head1.s1_gen == wu0_gen_i);
+    h1_s1_wu1_hit_c = fast_disp_en_i && h1_need_s1 && wu1_valid_i &&
+                      (head1.s1_tag == wu1_tag_i) && (head1.s1_gen == wu1_gen_i);
+    h1_s1_wu_hit_c  = h1_s1_wu0_hit_c || h1_s1_wu1_hit_c;
+    h1_s1_wu_val_c  = h1_s1_wu0_hit_c ? wu0_val_i : wu1_val_i;
+
+    h1_s2_wu0_hit_c = fast_disp_en_i && h1_need_s2 && wu0_valid_i &&
+                      (head1.s2_tag == wu0_tag_i) && (head1.s2_gen == wu0_gen_i);
+    h1_s2_wu1_hit_c = fast_disp_en_i && h1_need_s2 && wu1_valid_i &&
+                      (head1.s2_tag == wu1_tag_i) && (head1.s2_gen == wu1_gen_i);
+    h1_s2_wu_hit_c  = h1_s2_wu0_hit_c || h1_s2_wu1_hit_c;
+    h1_s2_wu_val_c  = h1_s2_wu0_hit_c ? wu0_val_i : wu1_val_i;
+
+    h1_s3_wu0_hit_c = fast_disp_en_i && h1_need_s3 && wu0_valid_i &&
+                      (head1.s3_tag == wu0_tag_i) && (head1.s3_gen == wu0_gen_i);
+    h1_s3_wu1_hit_c = fast_disp_en_i && h1_need_s3 && wu1_valid_i &&
+                      (head1.s3_tag == wu1_tag_i) && (head1.s3_gen == wu1_gen_i);
+    h1_s3_wu_hit_c  = h1_s3_wu0_hit_c || h1_s3_wu1_hit_c;
+    h1_s3_wu_val_c  = h1_s3_wu0_hit_c ? wu0_val_i : wu1_val_i;
+
+    // Acyclic share predicate uses only registered / pre-PRF-response state
+    // (operand_held_q, s*_present, s*_rc_hit); PRF response check lives in a
+    // separate always_comb block below so h1_rd* has no sensitivity path from prf_rsp_*.
+    h0_s1_avail_v = fast_disp_en_i && head_valid && !head.s1_x0 && !head.s1_const &&
+                    (operand_held_q[0] || s1_present);
+    h0_s2_avail_v = fast_disp_en_i && head_valid && !head.s2_x0 && !head.s2_const &&
+                    (operand_held_q[1] || s2_rc_hit || s2_present);
+    h0_s3_avail_v = fast_disp_en_i && head_valid && head.meta.uses_rs3 &&
+                    !head.s3_x0 && !head.s3_const &&
+                    (operand_held_q[2] || s3_rc_hit || s3_present);
+
+    h1_s1_share_c     = 1'b0;
+    h1_s1_share_src_c = 2'd0;
+    if (h1_need_s1 && !h1_s1_wu_hit_c) begin
+      if (h0_s1_avail_v && (head1.s1_tag == head.s1_tag) && (head1.s1_gen == head.s1_gen)) begin
+        h1_s1_share_c     = 1'b1;
+        h1_s1_share_src_c = 2'd0;
+      end else if (h0_s2_avail_v && (head1.s1_tag == head.s2_tag) && (head1.s1_gen == head.s2_gen)) begin
+        h1_s1_share_c     = 1'b1;
+        h1_s1_share_src_c = 2'd1;
+      end else if (h0_s3_avail_v && (head1.s1_tag == head.s3_tag) && (head1.s1_gen == head.s3_gen)) begin
+        h1_s1_share_c     = 1'b1;
+        h1_s1_share_src_c = 2'd2;
+      end
+    end
+
+    h1_s2_share_c     = 1'b0;
+    h1_s2_share_src_c = 2'd0;
+    if (h1_need_s2 && !h1_s2_wu_hit_c) begin
+      if (h0_s1_avail_v && (head1.s2_tag == head.s1_tag) && (head1.s2_gen == head.s1_gen)) begin
+        h1_s2_share_c     = 1'b1;
+        h1_s2_share_src_c = 2'd0;
+      end else if (h0_s2_avail_v && (head1.s2_tag == head.s2_tag) && (head1.s2_gen == head.s2_gen)) begin
+        h1_s2_share_c     = 1'b1;
+        h1_s2_share_src_c = 2'd1;
+      end else if (h0_s3_avail_v && (head1.s2_tag == head.s3_tag) && (head1.s2_gen == head.s3_gen)) begin
+        h1_s2_share_c     = 1'b1;
+        h1_s2_share_src_c = 2'd2;
+      end
+    end
+
+    h1_s3_share_c     = 1'b0;
+    h1_s3_share_src_c = 2'd0;
+    if (h1_need_s3 && !h1_s3_wu_hit_c) begin
+      if (h0_s1_avail_v && (head1.s3_tag == head.s1_tag) && (head1.s3_gen == head.s1_gen)) begin
+        h1_s3_share_c     = 1'b1;
+        h1_s3_share_src_c = 2'd0;
+      end else if (h0_s2_avail_v && (head1.s3_tag == head.s2_tag) && (head1.s3_gen == head.s2_gen)) begin
+        h1_s3_share_c     = 1'b1;
+        h1_s3_share_src_c = 2'd1;
+      end else if (h0_s3_avail_v && (head1.s3_tag == head.s3_tag) && (head1.s3_gen == head.s3_gen)) begin
+        h1_s3_share_c     = 1'b1;
+        h1_s3_share_src_c = 2'd2;
+      end
+    end
+
     h1_b1_free = !(s1_present && (bank_of_src[0] == bank_of_src1[0])) &&
                  !(s2_present && (bank_of_src[1] == bank_of_src1[0])) &&
                  !(s3_present && (bank_of_src[2] == bank_of_src1[0]));
@@ -1741,10 +1895,18 @@ module mosaic_dispatch #(
     h1_b3_free = !(s1_present && (bank_of_src[0] == bank_of_src1[2])) &&
                  !(s2_present && (bank_of_src[1] == bank_of_src1[2])) &&
                  !(s3_present && (bank_of_src[2] == bank_of_src1[2]));
-    h1_rd1 = h1_need_s1 && h1_b1_free;
-    h1_rd2 = h1_need_s2 && h1_b2_free &&
-             !(h1_need_s1 && (bank_of_src1[0] == bank_of_src1[1]));
-    h1_rd3 = h1_need_s3 && h1_b3_free &&
+    h1_rd1 = h1_need_s1 && !h1_s1_wu_hit_c && !h1_s1_share_c && h1_b1_free;
+    h1_s2_same_s1_c = fast_disp_en_i && h1_need_s2 && !h1_s2_wu_hit_c && !h1_s2_share_c &&
+                      h1_rd1 && (head1.s2_tag == head1.s1_tag) && (head1.s2_gen == head1.s1_gen);
+    h1_rd2 = h1_need_s2 && !h1_s2_wu_hit_c && !h1_s2_share_c && !h1_s2_same_s1_c && h1_b2_free &&
+             !(h1_rd1 && (bank_of_src1[0] == bank_of_src1[1]));
+    h1_s3_same_s1_c = fast_disp_en_i && h1_need_s3 && !h1_s3_wu_hit_c && !h1_s3_share_c &&
+                      h1_rd1 && (head1.s3_tag == head1.s1_tag) && (head1.s3_gen == head1.s1_gen);
+    h1_s3_same_s2_c = fast_disp_en_i && h1_need_s3 && !h1_s3_wu_hit_c && !h1_s3_share_c &&
+                      !h1_s3_same_s1_c && h1_rd2 &&
+                      (head1.s3_tag == head1.s2_tag) && (head1.s3_gen == head1.s2_gen);
+    h1_rd3 = h1_need_s3 && !h1_s3_wu_hit_c && !h1_s3_share_c &&
+             !h1_s3_same_s1_c && !h1_s3_same_s2_c && h1_b3_free &&
              !(h1_rd1 && bank_of_src1[0] == bank_of_src1[2]) &&
              !(h1_rd2 && bank_of_src1[1] == bank_of_src1[2]);
 `ifdef MOSAIC_DISPATCH_MUTANT_H1_ALWAYS_NOTREADY
@@ -1756,10 +1918,37 @@ module mosaic_dispatch #(
     h1_s2_ok = head1_valid;
     h1_s3_ok = head1_valid;
 `else
-    h1_s1_ok = head1.s1_x0 || head1.s1_const || h1_rd1;
-    h1_s2_ok = head1.s2_x0 || head1.s2_const || h1_rd2;
-    h1_s3_ok = !head1.meta.uses_rs3 || head1.s3_x0 || head1.s3_const || h1_rd3;
+    h1_s1_ok = head1.s1_x0 || head1.s1_const || h1_s1_wu_hit_c || h1_s1_share_c || h1_rd1;
+    h1_s2_ok = head1.s2_x0 || head1.s2_const || h1_s2_wu_hit_c || h1_s2_share_c ||
+               h1_s2_same_s1_c || h1_rd2;
+    h1_s3_ok = !head1.meta.uses_rs3 || head1.s3_x0 || head1.s3_const ||
+               h1_s3_wu_hit_c || h1_s3_share_c ||
+               h1_s3_same_s1_c || h1_s3_same_s2_c || h1_rd3;
 `endif
+  end
+
+  always_comb begin
+    logic h0_s1_ok_v, h0_s2_ok_v, h0_s3_ok_v;
+
+    h0_s1_ok_v = operand_held_q[0] || (s1_present && !s1_bad);
+    h0_s2_ok_v = operand_held_q[1] || s2_rc_hit || (s2_present && !s2_bad);
+    h0_s3_ok_v = operand_held_q[2] || s3_rc_hit || (s3_present && !s3_bad);
+
+    h1_s1_share_rdy_c = (h1_s1_share_src_c == 2'd0) ? h0_s1_ok_v
+                        : ((h1_s1_share_src_c == 2'd1) ? h0_s2_ok_v : h0_s3_ok_v);
+    h1_s1_share_val_c = (h1_s1_share_src_c == 2'd0) ? s1_val_sel
+                        : ((h1_s1_share_src_c == 2'd1) ? s2_val_sel : s3_val_sel);
+
+    h1_s2_share_rdy_c = (h1_s2_share_src_c == 2'd0) ? h0_s1_ok_v
+                        : ((h1_s2_share_src_c == 2'd1) ? h0_s2_ok_v : h0_s3_ok_v);
+    h1_s2_share_val_c = (h1_s2_share_src_c == 2'd0) ? s1_val_sel
+                        : ((h1_s2_share_src_c == 2'd1) ? s2_val_sel : s3_val_sel);
+
+    h1_s3_share_rdy_c = (h1_s3_share_src_c == 2'd0) ? h0_s1_ok_v
+                        : ((h1_s3_share_src_c == 2'd1) ? h0_s2_ok_v : h0_s3_ok_v);
+    h1_s3_share_val_c = (h1_s3_share_src_c == 2'd0) ? s1_val_sel
+                        : ((h1_s3_share_src_c == 2'd1) ? s2_val_sel : s3_val_sel);
+
 `ifdef MOSAIC_DISPATCH_MUTANT_H1_ALWAYS_NOTREADY
     h1_s1_rdy = 1'b0;
     h1_s2_rdy = 1'b0;
@@ -1768,26 +1957,37 @@ module mosaic_dispatch #(
     h1_s3_rdy = 1'b0;
     h1_s3_val = '0;
 `else
-    h1_s1_rdy = head1.s1_x0 || head1.s1_const ||
-                (prf_rsp_valid[bank_of_src1[0]] &&
+    h1_s1_rdy = head1.s1_x0 || head1.s1_const || h1_s1_wu_hit_c ||
+                (h1_s1_share_c && h1_s1_share_rdy_c) ||
+                (h1_rd1 && prf_rsp_valid[bank_of_src1[0]] &&
                  !prf_rsp_gen_mismatch[bank_of_src1[0]] &&
                  !prf_rsp_never_written[bank_of_src1[0]]);
-    h1_s2_rdy = head1.s2_x0 || head1.s2_const ||
-                (prf_rsp_valid[bank_of_src1[1]] &&
+    h1_s2_rdy = head1.s2_x0 || head1.s2_const || h1_s2_wu_hit_c ||
+                (h1_s2_share_c && h1_s2_share_rdy_c) ||
+                ((h1_rd2 || h1_s2_same_s1_c) &&
+                 prf_rsp_valid[bank_of_src1[1]] &&
                  !prf_rsp_gen_mismatch[bank_of_src1[1]] &&
                  !prf_rsp_never_written[bank_of_src1[1]]);
     h1_s1_val = head1.s1_const ? head1.s1_cval
                 : (head1.s1_x0 ? {DSP_XLEN{1'b0}}
-                               : prf_rsp_data[bank_of_src1[0]*DSP_XLEN +: DSP_XLEN]);
+                : (h1_s1_wu_hit_c ? h1_s1_wu_val_c
+                : (h1_s1_share_c ? h1_s1_share_val_c
+                                 : prf_rsp_data[bank_of_src1[0]*DSP_XLEN +: DSP_XLEN])));
     h1_s2_val = head1.s2_const ? head1.s2_cval
                 : (head1.s2_x0 ? {DSP_XLEN{1'b0}}
-                               : prf_rsp_data[bank_of_src1[1]*DSP_XLEN +: DSP_XLEN]);
+                : (h1_s2_wu_hit_c ? h1_s2_wu_val_c
+                : (h1_s2_share_c ? h1_s2_share_val_c
+                                 : prf_rsp_data[bank_of_src1[1]*DSP_XLEN +: DSP_XLEN])));
     h1_s3_rdy = !head1.meta.uses_rs3 || head1.s3_x0 || head1.s3_const ||
-                 (h1_rd3 && prf_rsp_valid[bank_of_src1[2]] &&
-                  !prf_rsp_gen_mismatch[bank_of_src1[2]] &&
-                  !prf_rsp_never_written[bank_of_src1[2]]);
-    h1_s3_val = !head1.meta.uses_rs3 || head1.s3_x0 || head1.s3_const ? '0 :
-                 prf_rsp_data[bank_of_src1[2]*DSP_XLEN +: DSP_XLEN];
+                h1_s3_wu_hit_c || (h1_s3_share_c && h1_s3_share_rdy_c) ||
+                ((h1_rd3 || h1_s3_same_s1_c || h1_s3_same_s2_c) &&
+                 prf_rsp_valid[bank_of_src1[2]] &&
+                 !prf_rsp_gen_mismatch[bank_of_src1[2]] &&
+                 !prf_rsp_never_written[bank_of_src1[2]]);
+    h1_s3_val = (!head1.meta.uses_rs3 || head1.s3_x0 || head1.s3_const) ? '0
+                : (h1_s3_wu_hit_c ? h1_s3_wu_val_c
+                : (h1_s3_share_c ? h1_s3_share_val_c
+                                 : prf_rsp_data[bank_of_src1[2]*DSP_XLEN +: DSP_XLEN]));
 `endif
   end
 
@@ -1831,59 +2031,63 @@ module mosaic_dispatch #(
                         h1_s1_ok && h1_s2_ok && h1_s3_ok && ins_ready1 &&
                         (!head_goes_clu || (fab_cluster_eff != h1_cluster_eff));
 `endif
+  logic mut_no_pair_c;
 `ifdef MOSAIC_DISPATCH_MUTANT_NO_INSERT
   // CONTROL: remove the second physical insert; wide allocation stays.
-  assign head1_fire   = 1'b0;
+  assign mut_no_pair_c = 1'b1;
 `elsif MOSAIC_DISPATCH_MUTANT_NO_PAIR
   // CONTROL: collapse all allocation groups to one and disable second insert.
-  assign head1_fire   = 1'b0;
+  assign mut_no_pair_c = 1'b1;
 `else
-  assign head1_fire   = head_fire && h1_ins_ok;
+  assign mut_no_pair_c = 1'b0;
 `endif
+
+  assign head1_is_store  = (head1.meta.class_ == mosaic_uop_pkg::UOP_STORE);
+  assign head1_is_atomic = head1.meta.is_amo || head1.meta.is_lr || head1.meta.is_sc;
+  assign head1_is_cbo    = head1.meta.mem_size[2];
+  assign h1_mem_offer_c  = !mut_no_pair_c && fast_disp_en_i && (fab_sched_mode == 2'd0) &&
+                           ins_ok_cluster && head1_valid && !recovering &&
+                           head1_is_mem && !head1_is_sys &&
+                           !head1_is_atomic && !head1_is_cbo &&
+                           h1_s1_ok && h1_s1_rdy &&
+                           (!head1_is_store || (h1_s2_ok && h1_s2_rdy));
+  assign head1_fire      = mut_no_pair_c ? 1'b0 :
+                           (head_fire && (h1_ins_ok || (h1_mem_offer_c && mem_ins_ready)));
 
   always_comb begin
     ins_ready_sel = c_ins_ready[fab_cluster_eff] &&
                     !((fab_cluster_eff == DSP_CLS_W'(1)) && clu1_blocked);
   end
 
-  // A memory macro does not enter a cluster: it is allocated into the load or
-  // store queue. So the two insert paths have their own readiness and their own
-  // target, and `head_fire` -- the one event that pops the head, and therefore
-  // the one event that keeps allocation order equal to program order -- is
-  // either of them.
   assign head_is_mem = (head.meta.class_ == mosaic_uop_pkg::UOP_LOAD) ||
                        (head.meta.class_ == mosaic_uop_pkg::UOP_STORE);
   assign head_is_store = (head.meta.class_ == mosaic_uop_pkg::UOP_STORE);
   assign head_is_sys = head.sys || head.vec;
 
-  // A memory macro *captures* its operands into its queue at insert: there is
-  // no issue queue behind it to deliver a later wakeup, so an operand that is
-  // not written yet has no value to capture and the insert must wait. That is a
-  // stronger condition than the cluster path's, which deliberately inserts a
-  // not-ready uop and lets the issue queue fill the value in:
-  // `s1_value_ok`/`s2_value_ok` are *not* readiness -- they are satisfied by
-  // `!rq_written`, precisely because the cluster path does not need the value.
-  // `rq_written[k] && sN_value_ok` is the conjunction that means "this value is
-  // the final value of that operand".
-  //
-  // Without this, a store whose base register was written in the previous cycle
-  // is inserted with the register file's stale content and stores at the wrong
-  // address -- which is exactly what CASE=core.corpus_branch caught when the
-  // program's exit store used a TOHOST address materialised one instruction
-  // earlier.
-  assign s1_val_ready = head.s1_x0 || head.s1_const || (rq_written[0] && s1_value_ok);
-  assign s2_val_ready = head.s2_x0 || head.s2_const || (rq_written[1] && s2_value_ok);
+  assign s1_val_ready = head.s1_x0 || head.s1_const || s1_wu_hit_c ||
+                        (rq_written[0] && s1_value_ok);
+  assign s2_val_ready = head.s2_x0 || head.s2_const || s2_wu_hit_c ||
+                        (rq_written[1] && s2_value_ok);
+
+  assign head_early_st_ok_c = fast_disp_en_i && head_is_store &&
+                              !head.meta.is_amo && !head.meta.is_lr &&
+                              !head.meta.is_sc && !head.meta.mem_size[2] &&
+                              s1_val_ready && !s2_val_ready &&
+                              !rq_written[1] && !s2_wu_hit_c &&
+                              !head.s2_x0 && !head.s2_const;
 
   assign ins_ok_cluster = head_valid && !recovering && head_goes_clu &&
                           s1_value_ok && s2_value_ok && s3_value_ok && ins_ready_sel;
   assign mem_ins_offer  = head_valid && !recovering && head_goes_lsu &&
-                          s1_val_ready && s2_val_ready;
-  assign mem_ins_valid  = mem_ins_offer;
+                          s1_val_ready && (s2_val_ready || head_early_st_ok_c);
+  assign mem_ins_valid  = mem_ins_offer || h1_mem_offer_c;
   // F/D (I-050): an FP load is a memory macro whose destination is an
   // f-register; `head.meta.fp_dst_fp` is set only for those (an FP arithmetic
   // macro is never presented on the memory insert bus). A store's register
   // operand is a source, so `mem_ins_is_fp` is about loads.
-  assign mem_ins_is_fp  = head_is_mem && !head_is_store && head.meta.fp_dst_fp;
+  assign mem_ins_is_fp  = h1_mem_offer_c
+                          ? (head1_is_mem && !head1_is_store && head1.meta.fp_dst_fp)
+                          : (head_is_mem  && !head_is_store  && head.meta.fp_dst_fp);
   // The system macro captures its one operand for the same reason: it has no
   // issue queue behind it, and its CSR read happens at the architectural
   // boundary, where a source that is still in flight would already be too late.
@@ -1909,13 +2113,16 @@ module mosaic_dispatch #(
   // --------------------------------------------------------------------------
   always_comb begin
     s1_val_sel = operand_held_q[0] ? operand_value_q[0]
-                                   : prf_rsp_data[bank_of_src[0]*DSP_XLEN +: DSP_XLEN];
+                                   : (s1_wu_hit_c ? s1_wu_val_c
+                                                  : prf_rsp_data[bank_of_src[0]*DSP_XLEN +: DSP_XLEN]);
     s2_val_sel = operand_held_q[1] ? operand_value_q[1]
+                                   : (s2_wu_hit_c ? s2_wu_val_c
                                    : (s2_rc_hit ? rc_rd_data_i
-                                                : prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN]);
+                                                : prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN]));
     s3_val_sel = operand_held_q[2] ? operand_value_q[2]
+                                   : (s3_wu_hit_c ? s3_wu_val_c
                                    : (s3_rc_hit ? rc_rd_data_i
-                                                : prf_rsp_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN]);
+                                                : prf_rsp_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN]));
   end
 
   // The operand values the *cluster* insert presents (I-029). They are the
@@ -1952,7 +2159,7 @@ module mosaic_dispatch #(
   // same index" here, and `h1_ins_ok` already enforces it.
   logic c_from_h1 [0:DSP_CLUSTERS-1];
   for (genvar c = 0; c < DSP_CLUSTERS; c++) begin : g_ins_bus
-    assign c_from_h1[c] = head1_fire && (h1_cluster_eff == DSP_CLS_W'(c));
+    assign c_from_h1[c] = head1_fire && !head1_is_mem && (h1_cluster_eff == DSP_CLS_W'(c));
     always_comb begin
       c_ins_valid[c]     = c_from_h1[c] ||
                            (ins_ok_cluster && (fab_cluster_eff == DSP_CLS_W'(c)));
@@ -1962,21 +2169,21 @@ module mosaic_dispatch #(
       c_ins_src1_tag[c]  = c_from_h1[c] ? head1.s1_tag : head.s1_tag;
       c_ins_src1_gen[c]  = c_from_h1[c] ? head1.s1_gen : head.s1_gen;
       c_ins_src1_ready[c] = c_from_h1[c] ? h1_s1_rdy
-                                   : (head.s1_x0 || head.s1_const || rq_written[0]);
+                                   : (head.s1_x0 || head.s1_const || s1_wu_hit_c || rq_written[0]);
       c_ins_src1_val[c]  = c_from_h1[c] ? h1_s1_val
                                   : (head.s1_const ? head.s1_cval
                                      : (head.s1_x0 ? {DSP_XLEN{1'b0}} : ins_s1_sel));
       c_ins_src2_tag[c]  = c_from_h1[c] ? head1.s2_tag : head.s2_tag;
       c_ins_src2_gen[c]  = c_from_h1[c] ? head1.s2_gen : head.s2_gen;
       c_ins_src2_ready[c] = c_from_h1[c] ? h1_s2_rdy
-                                   : (head.s2_x0 || head.s2_const || rq_written[1]);
+                                   : (head.s2_x0 || head.s2_const || s2_wu_hit_c || rq_written[1]);
       c_ins_src2_val[c]  = c_from_h1[c] ? h1_s2_val
                                   : (head.s2_const ? head.s2_cval
                                      : (head.s2_x0 ? {DSP_XLEN{1'b0}} : ins_s2_sel));
       c_ins_src3_tag[c] = c_from_h1[c] ? head1.s3_tag : head.s3_tag;
       c_ins_src3_gen[c] = c_from_h1[c] ? head1.s3_gen : head.s3_gen;
       c_ins_src3_ready[c] = c_from_h1[c] ? h1_s3_rdy :
-                        (!head.meta.uses_rs3 || head.s3_x0 || head.s3_const || rq_written[2]);
+                        (!head.meta.uses_rs3 || head.s3_x0 || head.s3_const || s3_wu_hit_c || rq_written[2]);
       c_ins_src3_val[c] = c_from_h1[c] ? h1_s3_val :
                       ((!head.meta.uses_rs3 || head.s3_x0 || head.s3_const) ? '0 : s3_val_sel);
       c_ins_dst_tag[c]   = c_from_h1[c]
@@ -1997,26 +2204,53 @@ module mosaic_dispatch #(
   // the decoded immediate for both classes; a load's slot 2 is the ready
   // constant it was folded into, a store's slot 2 is the payload.
   always_comb begin
-    mem_ins_is_store = head_is_store;
-    mem_ins_id       = head.id;
-    mem_ins_base     = head.s1_x0 ? {DSP_XLEN{1'b0}}
-                       : (head.s1_const ? head.s1_cval : s1_val_sel);
-    mem_ins_imm      = head.imm;
-    mem_ins_size     = head.meta.mem_size;
-    mem_ins_signed   = head.meta.mem_signed;
-    mem_ins_is_amo   = head.meta.is_amo;
-    mem_ins_amo_op   = head.meta.amo_op;
-    mem_ins_amo_aq   = head.meta.amo_aq;
-    mem_ins_amo_rl   = head.meta.amo_rl;
-    mem_ins_is_lr    = head.meta.is_lr;
-    mem_ins_is_sc    = head.meta.is_sc;
-    mem_ins_data     = head.s2_x0 ? {DSP_XLEN{1'b0}}
-                       : (head.s2_const ? head.s2_cval : s2_val_sel);
-    // A store writes no register, so its destination is x0 by construction
-    // rather than by the decoder happening to say so.
-    mem_ins_dst_x0   = head_is_store || head.dst_x0;
-    mem_ins_dst_tag  = head_is_store ? {DSP_TAG_W{1'b0}} : head.dst_tag;
-    mem_ins_dst_gen  = head_is_store ? {DSP_IGEN_W{1'b0}} : head.dst_gen;
+    if (h1_mem_offer_c) begin
+      mem_ins_is_store     = head1_is_store;
+      mem_ins_id           = head1.id;
+      mem_ins_base         = head1.s1_x0 ? {DSP_XLEN{1'b0}}
+                             : (head1.s1_const ? head1.s1_cval : h1_s1_val);
+      mem_ins_imm          = head1.imm;
+      mem_ins_size         = head1.meta.mem_size;
+      mem_ins_signed       = head1.meta.mem_signed;
+      mem_ins_is_amo       = head1.meta.is_amo;
+      mem_ins_amo_op       = head1.meta.amo_op;
+      mem_ins_amo_aq       = head1.meta.amo_aq;
+      mem_ins_amo_rl       = head1.meta.amo_rl;
+      mem_ins_is_lr        = head1.meta.is_lr;
+      mem_ins_is_sc        = head1.meta.is_sc;
+      mem_ins_data         = head1.s2_x0 ? {DSP_XLEN{1'b0}}
+                             : (head1.s2_const ? head1.s2_cval : h1_s2_val);
+      mem_ins_dst_x0       = head1_is_store || head1.dst_x0;
+      mem_ins_dst_tag      = head1_is_store ? {DSP_TAG_W{1'b0}} : head1.dst_tag;
+      mem_ins_dst_gen      = head1_is_store ? {DSP_IGEN_W{1'b0}} : head1.dst_gen;
+      mem_ins_data_valid_o = 1'b1;
+      mem_ins_data_tag_o   = {DSP_TAG_W{1'b0}};
+      mem_ins_data_gen_o   = {DSP_IGEN_W{1'b0}};
+    end else begin
+      mem_ins_is_store     = head_is_store;
+      mem_ins_id           = head.id;
+      mem_ins_base         = head.s1_x0 ? {DSP_XLEN{1'b0}}
+                             : (head.s1_const ? head.s1_cval : s1_val_sel);
+      mem_ins_imm          = head.imm;
+      mem_ins_size         = head.meta.mem_size;
+      mem_ins_signed       = head.meta.mem_signed;
+      mem_ins_is_amo       = head.meta.is_amo;
+      mem_ins_amo_op       = head.meta.amo_op;
+      mem_ins_amo_aq       = head.meta.amo_aq;
+      mem_ins_amo_rl       = head.meta.amo_rl;
+      mem_ins_is_lr        = head.meta.is_lr;
+      mem_ins_is_sc        = head.meta.is_sc;
+      mem_ins_data         = head.s2_x0 ? {DSP_XLEN{1'b0}}
+                             : (head.s2_const ? head.s2_cval : s2_val_sel);
+      // A store writes no register, so its destination is x0 by construction
+      // rather than by the decoder happening to say so.
+      mem_ins_dst_x0       = head_is_store || head.dst_x0;
+      mem_ins_dst_tag      = head_is_store ? {DSP_TAG_W{1'b0}} : head.dst_tag;
+      mem_ins_dst_gen      = head_is_store ? {DSP_IGEN_W{1'b0}} : head.dst_gen;
+      mem_ins_data_valid_o = !head_is_store || s2_val_ready;
+      mem_ins_data_tag_o   = head.s2_tag;
+      mem_ins_data_gen_o   = head.s2_gen;
+    end
   end
 
   // --------------------------------------------------------------------------

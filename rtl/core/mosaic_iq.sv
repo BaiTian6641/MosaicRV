@@ -311,6 +311,12 @@ module mosaic_iq #(
   input  logic [TAG_GEN_W-1:0]     wu2_gen   = '0,
   input  logic [XLEN-1:0]          wu2_val   = '0,
 
+  // Optional 4th value-visible wakeup (slot 1 of dual-wide writeback).
+  input  logic                     wu3_valid = 1'b0,
+  input  logic [TAG_W-1:0]         wu3_tag   = '0,
+  input  logic [TAG_GEN_W-1:0]     wu3_gen   = '0,
+  input  logic [XLEN-1:0]          wu3_val   = '0,
+
   // ------------------------------------------------------------------- grant
   input  logic [GRANTS-1:0]         grant_enable,
   output logic [GRANTS-1:0]         grant_valid,
@@ -609,9 +615,11 @@ module mosaic_iq #(
   logic [DEPTH-1:0] wu_hit2;
   logic [DEPTH-1:0] wu2_hit1;
   logic [DEPTH-1:0] wu2_hit2;
+  logic [DEPTH-1:0] wu3_hit1;
+  logic [DEPTH-1:0] wu3_hit2;
   logic [DEPTH-1:0] wu_dup1;
   logic [DEPTH-1:0] wu_dup2;
-  logic [DEPTH-1:0] wu_hit3, wu2_hit3, wu_dup3;
+  logic [DEPTH-1:0] wu_hit3, wu2_hit3, wu3_hit3, wu_dup3;
   logic [DEPTH-1:0] wu_tag_seen;   // this tag on some live source, any gen
 
 `ifdef MOSAIC_IQ_MUTANT_NO_GEN_CHECK
@@ -628,6 +636,10 @@ module mosaic_iq #(
                     (ent_s1_tag[i] == wu2_tag);
       wu2_hit2[i] = wu2_valid && slot_valid[i] && !ent_s2_rdy[i] &&
                     (ent_s2_tag[i] == wu2_tag);
+      wu3_hit1[i] = wu3_valid && slot_valid[i] && !ent_s1_rdy[i] &&
+                    (ent_s1_tag[i] == wu3_tag);
+      wu3_hit2[i] = wu3_valid && slot_valid[i] && !ent_s2_rdy[i] &&
+                    (ent_s2_tag[i] == wu3_tag);
       wu_dup1[i] = wu_valid && slot_valid[i] && ent_s1_rdy[i] &&
                    (ent_s1_tag[i] == wu_tag);
       wu_dup2[i] = wu_valid && slot_valid[i] && ent_s2_rdy[i] &&
@@ -636,6 +648,8 @@ module mosaic_iq #(
                    !ent_s3_rdy[i] && (ent_s3_tag[i] == wu_tag);
       wu2_hit3[i] = wu2_valid && slot_valid[i] && ent_meta[i].uses_rs3 &&
                     !ent_s3_rdy[i] && (ent_s3_tag[i] == wu2_tag);
+      wu3_hit3[i] = wu3_valid && slot_valid[i] && ent_meta[i].uses_rs3 &&
+                    !ent_s3_rdy[i] && (ent_s3_tag[i] == wu3_tag);
       wu_dup3[i] = wu_valid && slot_valid[i] && ent_meta[i].uses_rs3 &&
                    ent_s3_rdy[i] && (ent_s3_tag[i] == wu_tag);
     end
@@ -659,6 +673,10 @@ module mosaic_iq #(
                        (ent_s1_tag[i] == wu2_tag) && (ent_s1_gen[i] == wu2_gen);
       wu2_hit2[i]    = wu2_valid && slot_valid[i] && !ent_s2_rdy[i] &&
                        (ent_s2_tag[i] == wu2_tag) && (ent_s2_gen[i] == wu2_gen);
+      wu3_hit1[i]    = wu3_valid && slot_valid[i] && !ent_s1_rdy[i] &&
+                       (ent_s1_tag[i] == wu3_tag) && (ent_s1_gen[i] == wu3_gen);
+      wu3_hit2[i]    = wu3_valid && slot_valid[i] && !ent_s2_rdy[i] &&
+                       (ent_s2_tag[i] == wu3_tag) && (ent_s2_gen[i] == wu3_gen);
       wu_dup1[i]     = wu_valid && slot_valid[i] && ent_s1_rdy[i] &&
                        (ent_s1_tag[i] == wu_tag) && (ent_s1_gen[i] == wu_gen);
       wu_dup2[i]     = wu_valid && slot_valid[i] && ent_s2_rdy[i] &&
@@ -667,6 +685,8 @@ module mosaic_iq #(
                        !ent_s3_rdy[i] && (ent_s3_tag[i] == wu_tag) && (ent_s3_gen[i] == wu_gen);
       wu2_hit3[i]    = wu2_valid && slot_valid[i] && ent_meta[i].uses_rs3 &&
                        !ent_s3_rdy[i] && (ent_s3_tag[i] == wu2_tag) && (ent_s3_gen[i] == wu2_gen);
+      wu3_hit3[i]    = wu3_valid && slot_valid[i] && ent_meta[i].uses_rs3 &&
+                       !ent_s3_rdy[i] && (ent_s3_tag[i] == wu3_tag) && (ent_s3_gen[i] == wu3_gen);
       wu_dup3[i]     = wu_valid && slot_valid[i] && ent_meta[i].uses_rs3 &&
                        ent_s3_rdy[i] && (ent_s3_tag[i] == wu_tag) && (ent_s3_gen[i] == wu_gen);
       wu_tag_seen[i] = wu_valid && slot_valid[i] &&
@@ -682,9 +702,11 @@ module mosaic_iq #(
   logic ins_hit2;
   logic ins2_hit1;
   logic ins2_hit2;
+  logic ins3_hit1;
+  logic ins3_hit2;
   logic ins_dup1;
   logic ins_dup2;
-  logic ins_hit3, ins2_hit3, ins_dup3;
+  logic ins_hit3, ins2_hit3, ins3_hit3, ins_dup3;
 
 `ifdef MOSAIC_IQ_MUTANT_NO_SAME_CYCLE_WAKEUP
   // NEGATIVE CONTROL 3: the insert path is not connected to the broadcast at
@@ -693,16 +715,25 @@ module mosaic_iq #(
   // cycle for a broadcast that has already gone by. The value is not lost
   // forever -- the tag is durable -- but the same-cycle enqueue-and-wakeup case
   // the card names does not happen.
-  assign ins_hit1 = 1'b0;
-  assign ins_hit2 = 1'b0;
-  assign ins_hit3 = 1'b0;
+  assign ins_hit1  = 1'b0;
+  assign ins_hit2  = 1'b0;
+  assign ins_hit3  = 1'b0;
+  assign ins3_hit1 = 1'b0;
+  assign ins3_hit2 = 1'b0;
+  assign ins3_hit3 = 1'b0;
 `else
-  assign ins_hit1 = wu_valid && ins_valid && !ins_src1_ready &&
-                    (ins_src1_tag == wu_tag) && (ins_src1_gen == wu_gen);
-  assign ins_hit2 = wu_valid && ins_valid && !ins_src2_ready &&
-                    (ins_src2_tag == wu_tag) && (ins_src2_gen == wu_gen);
-  assign ins_hit3 = wu_valid && ins_valid && ins_meta.uses_rs3 && !ins_src3_ready &&
-                    (ins_src3_tag == wu_tag) && (ins_src3_gen == wu_gen);
+  assign ins_hit1  = wu_valid && ins_valid && !ins_src1_ready &&
+                     (ins_src1_tag == wu_tag) && (ins_src1_gen == wu_gen);
+  assign ins_hit2  = wu_valid && ins_valid && !ins_src2_ready &&
+                     (ins_src2_tag == wu_tag) && (ins_src2_gen == wu_gen);
+  assign ins_hit3  = wu_valid && ins_valid && ins_meta.uses_rs3 && !ins_src3_ready &&
+                     (ins_src3_tag == wu_tag) && (ins_src3_gen == wu_gen);
+  assign ins3_hit1 = wu3_valid && ins_valid && !ins_src1_ready &&
+                     (ins_src1_tag == wu3_tag) && (ins_src1_gen == wu3_gen);
+  assign ins3_hit2 = wu3_valid && ins_valid && !ins_src2_ready &&
+                     (ins_src2_tag == wu3_tag) && (ins_src2_gen == wu3_gen);
+  assign ins3_hit3 = wu3_valid && ins_valid && ins_meta.uses_rs3 && !ins_src3_ready &&
+                     (ins_src3_tag == wu3_tag) && (ins_src3_gen == wu3_gen);
 `endif
 
   // The second port's same-cycle insert path (I-027 integrated with I-029): a uop
@@ -729,9 +760,9 @@ module mosaic_iq #(
   // produced in the same cycle the uop is dispatched is ready in that cycle.
   logic ins_ready_now;
   assign ins_ready_now = ins_fire &&
-                         (ins_src1_ready || ins_hit1 || ins2_hit1) &&
-                         (ins_src2_ready || ins_hit2 || ins2_hit2) &&
-                         (!ins_meta.uses_rs3 || ins_src3_ready || ins_hit3 || ins2_hit3);
+                         (ins_src1_ready || ins_hit1 || ins2_hit1 || ins3_hit1) &&
+                         (ins_src2_ready || ins_hit2 || ins2_hit2 || ins3_hit2) &&
+                         (!ins_meta.uses_rs3 || ins_src3_ready || ins_hit3 || ins2_hit3 || ins3_hit3);
 
   // Broadcast classification. Mutually exclusive and ordered, so a broadcast
   // that both advances one entry and duplicates another is counted once, as the
@@ -792,9 +823,9 @@ module mosaic_iq #(
   logic [DEPTH-1:0] entry_ready;
   always_comb begin
     for (int unsigned i = 0; i < DEPTH; i++) begin
-      entry_ready[i] = slot_valid[i] && (ent_s1_rdy[i] || wu_hit1[i] || wu2_hit1[i]) &&
-                                       (ent_s2_rdy[i] || wu_hit2[i] || wu2_hit2[i]) &&
-                                       (!ent_meta[i].uses_rs3 || ent_s3_rdy[i] || wu_hit3[i] || wu2_hit3[i]);
+      entry_ready[i] = slot_valid[i] && (ent_s1_rdy[i] || wu_hit1[i] || wu2_hit1[i] || wu3_hit1[i]) &&
+                                       (ent_s2_rdy[i] || wu_hit2[i] || wu2_hit2[i] || wu3_hit2[i]) &&
+                                       (!ent_meta[i].uses_rs3 || ent_s3_rdy[i] || wu_hit3[i] || wu2_hit3[i] || wu3_hit3[i]);
     end
   end
 
@@ -1011,10 +1042,10 @@ module mosaic_iq #(
         grant_uop[lane] = ins_uop;
         grant_meta[lane] = ins_meta;
         grant_imm[lane] = ins_imm;
-        grant_a[lane] = ins_hit1 ? wu_val : (ins2_hit1 ? wu2_val : ins_src1_val);
-        grant_b[lane] = ins_hit2 ? wu_val : (ins2_hit2 ? wu2_val : ins_src2_val);
+        grant_a[lane] = ins_hit1 ? wu_val : (ins3_hit1 ? wu3_val : (ins2_hit1 ? wu2_val : ins_src1_val));
+        grant_b[lane] = ins_hit2 ? wu_val : (ins3_hit2 ? wu3_val : (ins2_hit2 ? wu2_val : ins_src2_val));
         grant_c[lane] = ins_meta.uses_rs3 ?
-            (ins_hit3 ? wu_val : (ins2_hit3 ? wu2_val : ins_src3_val)) : '0;
+            (ins_hit3 ? wu_val : (ins3_hit3 ? wu3_val : (ins2_hit3 ? wu2_val : ins_src3_val))) : '0;
         grant_dst_tag[lane] = ins_dst_tag;
         grant_dst_gen[lane] = ins_dst_gen;
       end else begin
@@ -1022,12 +1053,15 @@ module mosaic_iq #(
         grant_meta[lane] = ent_meta[meta_idx];
         grant_imm[lane] = ent_imm[grant_idx[lane]];
         grant_a[lane] = wu_hit1[grant_idx[lane]] ? wu_val
-            : (wu2_hit1[grant_idx[lane]] ? wu2_val : ent_s1_val[grant_idx[lane]]);
+            : (wu3_hit1[grant_idx[lane]] ? wu3_val
+            : (wu2_hit1[grant_idx[lane]] ? wu2_val : ent_s1_val[grant_idx[lane]]));
         grant_b[lane] = wu_hit2[grant_idx[lane]] ? wu_val
-            : (wu2_hit2[grant_idx[lane]] ? wu2_val : ent_s2_val[grant_idx[lane]]);
+            : (wu3_hit2[grant_idx[lane]] ? wu3_val
+            : (wu2_hit2[grant_idx[lane]] ? wu2_val : ent_s2_val[grant_idx[lane]]));
         grant_c[lane] = ent_meta[grant_idx[lane]].uses_rs3 ?
             (wu_hit3[grant_idx[lane]] ? wu_val
-             : (wu2_hit3[grant_idx[lane]] ? wu2_val : ent_s3_val[grant_idx[lane]])) : '0;
+             : (wu3_hit3[grant_idx[lane]] ? wu3_val
+             : (wu2_hit3[grant_idx[lane]] ? wu2_val : ent_s3_val[grant_idx[lane]]))) : '0;
         grant_dst_tag[lane] = ent_dst_tag[grant_idx[lane]];
         grant_dst_gen[lane] = ent_dst_gen[grant_idx[lane]];
       end
@@ -1133,15 +1167,15 @@ module mosaic_iq #(
           ent_dst_gen[i] <= ins_dst_gen;
           // A broadcast aimed at the entry being inserted is applied to it, so
           // a value that arrives before the entry does is not lost.
-          ent_s1_val[i]  <= ins_hit1 ? wu_val : (ins2_hit1 ? wu2_val : ins_src1_val);
-          ent_s2_val[i]  <= ins_hit2 ? wu_val : (ins2_hit2 ? wu2_val : ins_src2_val);
-          ent_s1_rdy[i]  <= ins_src1_ready || ins_hit1 || ins2_hit1;
-          ent_s2_rdy[i]  <= ins_src2_ready || ins_hit2 || ins2_hit2;
+          ent_s1_val[i]  <= ins_hit1 ? wu_val : (ins3_hit1 ? wu3_val : (ins2_hit1 ? wu2_val : ins_src1_val));
+          ent_s2_val[i]  <= ins_hit2 ? wu_val : (ins3_hit2 ? wu3_val : (ins2_hit2 ? wu2_val : ins_src2_val));
+          ent_s1_rdy[i]  <= ins_src1_ready || ins_hit1 || ins2_hit1 || ins3_hit1;
+          ent_s2_rdy[i]  <= ins_src2_ready || ins_hit2 || ins2_hit2 || ins3_hit2;
           if (ins_meta.uses_rs3) begin
             ent_s3_tag[i] <= ins_src3_tag;
             ent_s3_gen[i] <= ins_src3_gen;
-            ent_s3_val[i] <= ins_hit3 ? wu_val : (ins2_hit3 ? wu2_val : ins_src3_val);
-            ent_s3_rdy[i] <= ins_src3_ready || ins_hit3 || ins2_hit3;
+            ent_s3_val[i] <= ins_hit3 ? wu_val : (ins3_hit3 ? wu3_val : (ins2_hit3 ? wu2_val : ins_src3_val));
+            ent_s3_rdy[i] <= ins_src3_ready || ins_hit3 || ins2_hit3 || ins3_hit3;
           end
         end else begin
           // A broadcast aimed at a resident entry. A hit is only ever raised
@@ -1150,6 +1184,9 @@ module mosaic_iq #(
           if (wu_hit1[i]) begin
             ent_s1_val[i] <= wu_val;
             ent_s1_rdy[i] <= 1'b1;
+          end else if (wu3_hit1[i]) begin
+            ent_s1_val[i] <= wu3_val;
+            ent_s1_rdy[i] <= 1'b1;
           end else if (wu2_hit1[i]) begin
             ent_s1_val[i] <= wu2_val;
             ent_s1_rdy[i] <= 1'b1;
@@ -1157,12 +1194,18 @@ module mosaic_iq #(
           if (wu_hit2[i]) begin
             ent_s2_val[i] <= wu_val;
             ent_s2_rdy[i] <= 1'b1;
+          end else if (wu3_hit2[i]) begin
+            ent_s2_val[i] <= wu3_val;
+            ent_s2_rdy[i] <= 1'b1;
           end else if (wu2_hit2[i]) begin
             ent_s2_val[i] <= wu2_val;
             ent_s2_rdy[i] <= 1'b1;
           end
           if (wu_hit3[i]) begin
             ent_s3_val[i] <= wu_val;
+            ent_s3_rdy[i] <= 1'b1;
+          end else if (wu3_hit3[i]) begin
+            ent_s3_val[i] <= wu3_val;
             ent_s3_rdy[i] <= 1'b1;
           end else if (wu2_hit3[i]) begin
             ent_s3_val[i] <= wu2_val;

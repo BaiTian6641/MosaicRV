@@ -236,6 +236,17 @@ module mosaic_rob #(
     output logic                     cmp_stale,
     output logic                     cmp_bad_uop,
 
+    // --------------------------------------------- optional 2nd completion
+    input  logic                     cmp1_valid = 1'b0,
+    input  logic [ROB_INDEX_W-1:0]   cmp1_index = {ROB_INDEX_W{1'b0}},
+    input  logic [GEN_W-1:0]         cmp1_gen   = {GEN_W{1'b0}},
+    input  logic [UOP_W-1:0]         cmp1_uop   = {UOP_W{1'b0}},
+    input  logic                     cmp1_exc   = 1'b0,
+    output logic                     cmp1_accepted,
+    output logic                     cmp1_duplicate,
+    output logic                     cmp1_stale,
+    output logic                     cmp1_bad_uop,
+
     // ---------------------------------------------------------------- retire
     // Every acknowledgement extends the completed head prefix; no lane can pop
     // without all older lanes popping on this edge.
@@ -304,14 +315,18 @@ module mosaic_rob #(
   localparam bit IDX_NEVER_TRUNCATES = (ROB_ENTRIES == (1 << ROB_INDEX_W));
 
   logic [ROB_INDEX_W-1:0] cmp_idx;
+  logic [ROB_INDEX_W-1:0] cmp1_idx;
   logic [ROB_INDEX_W-1:0] close_idx;
 
   generate
     if (IDX_NEVER_TRUNCATES) begin : g_idx_never_truncates
       assign cmp_idx   = cmp_index;
+      assign cmp1_idx  = cmp1_index;
       assign close_idx = close_index;
     end else begin : g_idx_may_truncate
       assign cmp_idx   = (cmp_index   < ROB_INDEX_W'(ROB_ENTRIES)) ? cmp_index
+                                                                  : {ROB_INDEX_W{1'b0}};
+      assign cmp1_idx  = (cmp1_index  < ROB_INDEX_W'(ROB_ENTRIES)) ? cmp1_index
                                                                   : {ROB_INDEX_W{1'b0}};
       assign close_idx = (close_index < ROB_INDEX_W'(ROB_ENTRIES)) ? close_index
                                                                    : {ROB_INDEX_W{1'b0}};
@@ -455,7 +470,14 @@ module mosaic_rob #(
   logic cmp_already_set;
   logic cmp_identifies;
 
-  assign cmp_slot_live = slot_valid[cmp_idx];
+  logic cmp1_slot_live;
+  logic cmp1_gen_match;
+  logic cmp1_uop_in_range;
+  logic cmp1_already_set;
+  logic cmp1_identifies;
+
+  assign cmp_slot_live  = slot_valid[cmp_idx];
+  assign cmp1_slot_live = slot_valid[cmp1_idx];
 
 `ifdef MOSAIC_ROB_MUTANT_GEN_LOW_BITS_ONLY
   // NEGATIVE CONTROL 7: the generation comparison keeps only the low GEN_W-1
@@ -468,9 +490,11 @@ module mosaic_rob #(
   // have differed in a lower bit and this mutant would not be caught -- which is
   // the point: a width that is too wide hides the aliasing, and a comparison
   // that drops the top bit reintroduces it.
-  assign cmp_gen_match = (slot_gen[cmp_idx][GEN_W-2:0] == cmp_gen[GEN_W-2:0]);
+  assign cmp_gen_match  = (slot_gen[cmp_idx][GEN_W-2:0]  == cmp_gen[GEN_W-2:0]);
+  assign cmp1_gen_match = (slot_gen[cmp1_idx][GEN_W-2:0] == cmp1_gen[GEN_W-2:0]);
 `else
-  assign cmp_gen_match = (slot_gen[cmp_idx] == cmp_gen);
+  assign cmp_gen_match  = (slot_gen[cmp_idx]  == cmp_gen);
+  assign cmp1_gen_match = (slot_gen[cmp1_idx] == cmp1_gen);
 `endif
 
 `ifdef MOSAIC_ROB_MUTANT_NO_GEN_CHECK
@@ -478,39 +502,57 @@ module mosaic_rob #(
   // aimed at a recycled slot is then accepted as a child completion of whatever
   // macro now occupies that slot: a wrong result written into a live
   // instruction, and the ROB reports nothing.
-  assign cmp_identifies = cmp_slot_live;
+  assign cmp_identifies  = cmp_slot_live;
+  assign cmp1_identifies = cmp1_slot_live;
 `else
-  assign cmp_identifies = cmp_slot_live && cmp_gen_match;
+  assign cmp_identifies  = cmp_slot_live  && cmp_gen_match;
+  assign cmp1_identifies = cmp1_slot_live && cmp1_gen_match;
 `endif
 
   // The child count is compared in a width that holds both operands without
   // truncation. Truncating the count to the child-index width would make a
   // MAX_UOPS-child macro compare as zero children and reject every completion.
   localparam int unsigned CMP_W = (CNT_W > UOP_W) ? CNT_W : UOP_W;
-  logic [CMP_W-1:0] cmp_uop_ext;
-  logic [CMP_W-1:0] slot_count_ext;
+  logic [CMP_W-1:0] cmp_uop_ext, cmp1_uop_ext;
+  logic [CMP_W-1:0] slot_count_ext, slot1_count_ext;
 
   assign cmp_uop_ext      = CMP_W'(cmp_uop);
   assign slot_count_ext   = CMP_W'(slot_count[cmp_idx]);
   assign cmp_uop_in_range = cmp_uop_ext < slot_count_ext;
   assign cmp_already_set  = slot_done[cmp_idx][cmp_uop];
 
-`ifdef MOSAIC_ROB_MUTANT_NO_DUP_REPORT
-  // NEGATIVE CONTROL 5: the duplicate case is absorbed silently. Not counting
-  // it twice is correct, but not reporting it means a producer that delivers
-  // two results for one child is indistinguishable from one that does not, and
-  // "detected" has to be an output to count as detection.
-  assign cmp_duplicate = {1'b0};
-`else
-  assign cmp_duplicate = cmp_valid && !flush_valid && cmp_identifies &&
-                         cmp_uop_in_range && cmp_already_set;
-`endif
+  assign cmp1_uop_ext      = CMP_W'(cmp1_uop);
+  assign slot1_count_ext   = CMP_W'(slot_count[cmp1_idx]);
+  assign cmp1_uop_in_range = cmp1_uop_ext < slot1_count_ext;
 
   assign cmp_accepted = cmp_valid && !flush_valid && cmp_identifies &&
                         cmp_uop_in_range && !cmp_already_set;
   assign cmp_stale    = cmp_valid && !flush_valid && !cmp_identifies;
   assign cmp_bad_uop  = cmp_valid && !flush_valid && cmp_identifies &&
                         !cmp_uop_in_range;
+
+  assign cmp1_already_set  = slot_done[cmp1_idx][cmp1_uop] ||
+                             (cmp_accepted && (cmp1_idx == cmp_idx) && (cmp1_uop == cmp_uop));
+
+`ifdef MOSAIC_ROB_MUTANT_NO_DUP_REPORT
+  // NEGATIVE CONTROL 5: the duplicate case is absorbed silently. Not counting
+  // it twice is correct, but not reporting it means a producer that delivers
+  // two results for one child is indistinguishable from one that does not, and
+  // "detected" has to be an output to count as detection.
+  assign cmp_duplicate  = {1'b0};
+  assign cmp1_duplicate = {1'b0};
+`else
+  assign cmp_duplicate  = cmp_valid  && !flush_valid && cmp_identifies  &&
+                          cmp_uop_in_range  && cmp_already_set;
+  assign cmp1_duplicate = cmp1_valid && !flush_valid && cmp1_identifies &&
+                          cmp1_uop_in_range && cmp1_already_set;
+`endif
+
+  assign cmp1_accepted = cmp1_valid && !flush_valid && cmp1_identifies &&
+                         cmp1_uop_in_range && !cmp1_already_set;
+  assign cmp1_stale    = cmp1_valid && !flush_valid && !cmp1_identifies;
+  assign cmp1_bad_uop  = cmp1_valid && !flush_valid && cmp1_identifies &&
+                         !cmp1_uop_in_range;
 
   // -------------------------------------------------------------- head view
   // One implementation of completion/readiness for every head position.
@@ -647,9 +689,22 @@ module mosaic_rob #(
           slot_closed[close_idx] <= 1'b1;
         end
 
-        if (cmp_accepted) begin
-          slot_done[cmp_idx][cmp_uop] <= 1'b1;
-          if (cmp_exc) slot_exc[cmp_idx] <= 1'b1;
+        if (cmp_accepted && cmp1_accepted && (cmp_idx == cmp1_idx)) begin
+          logic [MAX_UOPS-1:0] merged_done_v;
+          merged_done_v = slot_done[cmp_idx];
+          merged_done_v[cmp_uop]  = 1'b1;
+          merged_done_v[cmp1_uop] = 1'b1;
+          slot_done[cmp_idx] <= merged_done_v;
+          if (cmp_exc || cmp1_exc) slot_exc[cmp_idx] <= 1'b1;
+        end else begin
+          if (cmp_accepted) begin
+            slot_done[cmp_idx][cmp_uop] <= 1'b1;
+            if (cmp_exc) slot_exc[cmp_idx] <= 1'b1;
+          end
+          if (cmp1_accepted) begin
+            slot_done[cmp1_idx][cmp1_uop] <= 1'b1;
+            if (cmp1_exc) slot_exc[cmp1_idx] <= 1'b1;
+          end
         end
 
         for (int unsigned lane = 0; lane < RET_LANES; lane++) begin

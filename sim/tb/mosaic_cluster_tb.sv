@@ -100,6 +100,7 @@ module mosaic_cluster_tb (
       .ins_src3_tag('0), .ins_src3_gen('0), .ins_src3_ready(1'b1), .ins_src3_val('0),
       .ins_dst_tag(ins_dst_tag), .ins_dst_gen(ins_dst_gen),
       .wu_valid(wu_valid), .wu_tag(wu_tag), .wu_gen(wu_gen), .wu_val(wu_val),
+      .wu3_valid(1'b0), .wu3_tag('0), .wu3_gen('0), .wu3_val('0),
       .flush(flush), .flush_busy(flush_busy),
       .wb_ev(wb), .wb_valid(wb_valid), .wb_ready(wb_ready),
       .redir_req_valid(redir_valid), .redir_req_pc(redir_pc),

@@ -723,8 +723,39 @@ module mosaic_lsu_endpoint #(
 `endif
 
   // ---------------------------------------------------------------- outputs
-  assign rsp_valid_o     = rsp_valid_q;
-  assign rsp_o           = rsp_q;
+  logic wait_fault_c;
+`ifdef MOSAIC_LSU_MUTANT_DEV_ERR_OK
+  // NEGATIVE CONTROL: a device access the device rejected is reported as a
+  // successful read of zero, so the error response never traps. CASE=
+  // mmio.exactly_once's "the error device traps precisely" check names it:
+  // mepc/mcause/mtval never appear.
+  assign wait_fault_c = mem_rsp_i.fault && !req_q.dev;
+`elsif MOSAIC_LSU_MUTANT_FAULT_AS_ZERO
+  // Mutant: a memory access fault is reported as a successful read of zero --
+  // the "out-of-range read defaults to zero" blocker.
+  assign wait_fault_c = 1'b0;
+`else
+  assign wait_fault_c = mem_rsp_i.fault;
+`endif
+
+  logic fast_wait_bypass_c;
+  assign fast_wait_bypass_c = fast_path_en_i && (state_q == ST_WAIT) &&
+                              mem_rsp_valid_i && !rsp_valid_q &&
+                              !req_q.is_amo && !req_q.is_sc && !split_q;
+
+  assign rsp_valid_o = rsp_valid_q || fast_wait_bypass_c;
+  always_comb begin
+    if (fast_wait_bypass_c) begin
+      rsp_o.id    = req_q.id;
+      rsp_o.fault = wait_fault_c;
+      rsp_o.tval  = tval_q;
+      rsp_o.cause = (req_q.we || req_q.is_amo || req_q.is_sc)
+                    ? EXC_STORE_ACCESS : EXC_LOAD_ACCESS;
+      rsp_o.data  = req_q.we ? 64'd0 : extracted_c;
+    end else begin
+      rsp_o = rsp_q;
+    end
+  end
   assign o_busy          = (state_q != ST_IDLE) || rsp_valid_q;
   assign o_inflight_addr = fast_ord_req_c ? addr_c : addr_q;
   assign o_inflight_size = fast_ord_req_c ? req_i.size : req_q.size;
@@ -751,7 +782,7 @@ module mosaic_lsu_endpoint #(
   assign o_last_fault_tval  = last_fault_tval_q;
 
   logic commit_rsp_c;
-  assign commit_rsp_c = rsp_valid_q && rsp_ready_o;
+  assign commit_rsp_c = rsp_valid_o && rsp_ready_o;
 
   always_ff @(posedge clk) begin
     if (rst) begin
@@ -961,32 +992,6 @@ module mosaic_lsu_endpoint #(
               split_hi_q       <= 1'b1;
               state_q          <= ST_REQ;
             end else begin
-            rsp_q.id    <= req_q.id;
-`ifdef MOSAIC_LSU_MUTANT_DEV_ERR_OK
-            // NEGATIVE CONTROL: a device access the device rejected is reported
-            // as a successful read of zero, so the error response never traps.
-            // CASE=mmio.exactly_once's "the error device traps precisely" check
-            // names it: mepc/mcause/mtval never appear.
-            rsp_q.fault <= mem_rsp_i.fault && !req_q.dev;
-`elsif MOSAIC_LSU_MUTANT_FAULT_AS_ZERO
-            // Mutant: a memory access fault is reported as a successful read of
-            // zero -- the "out-of-range read defaults to zero" blocker.
-            rsp_q.fault <= 1'b0;
-`else
-            rsp_q.fault <= mem_rsp_i.fault;
-`endif
-            rsp_q.tval  <= tval_q;
-            rsp_q.cause <= (req_q.we || req_q.is_amo || req_q.is_sc)
-                           ? EXC_STORE_ACCESS : EXC_LOAD_ACCESS;
-            // An AMO's response is the *old* value, extracted exactly like a
-            // load of the access width (the atomic op itself happened in the
-            // memory system, inside the one transaction). An SC reports its
-            // status, not a memory value: 0 when it performed its write, 1 when
-            // it did not (and then there was no write at all).
-            rsp_q.data  <= req_q.is_sc ? SC_OK
-                         : (req_q.we ? 64'd0 : extracted_c);
-            rsp_valid_q <= 1'b1;
-
             if (mem_rsp_i.fault) begin
               access_fault_ctr_q <= access_fault_ctr_q + 32'd1;
               last_fault_cause_q <= (req_q.we || req_q.is_amo || req_q.is_sc)
@@ -1000,22 +1005,39 @@ module mosaic_lsu_endpoint #(
             end
 
             rsp_ctr_q <= rsp_ctr_q + 32'd1;
-`ifdef MOSAIC_LRSC_MUTANT_SC_DOUBLE_WRITE
-            // NEGATIVE CONTROL: a successful SC performs its write a second
-            // time -- "an SC that succeeds but writes twice". The final memory
-            // value is unchanged (the second write stores the same data), which
-            // is exactly why the case counts transactions per SC rather than
-            // only comparing the end state.
-            if (req_q.is_sc && !mem_rsp_i.fault && !sc_rewrite_q) begin
-              sc_rewrite_q <= 1'b1;
-              state_q      <= ST_REQ;
+            if (fast_wait_bypass_c && rsp_ready_o) begin
+              state_q <= ST_IDLE;
             end else begin
-              sc_rewrite_q <= 1'b0;
-              state_q      <= ST_DONE;
-            end
+              rsp_q.id    <= req_q.id;
+              rsp_q.fault <= wait_fault_c;
+              rsp_q.tval  <= tval_q;
+              rsp_q.cause <= (req_q.we || req_q.is_amo || req_q.is_sc)
+                             ? EXC_STORE_ACCESS : EXC_LOAD_ACCESS;
+              // An AMO's response is the *old* value, extracted exactly like a
+              // load of the access width (the atomic op itself happened in the
+              // memory system, inside the one transaction). An SC reports its
+              // status, not a memory value: 0 when it performed its write, 1 when
+              // it did not (and then there was no write at all).
+              rsp_q.data  <= req_q.is_sc ? SC_OK
+                           : (req_q.we ? 64'd0 : extracted_c);
+              rsp_valid_q <= 1'b1;
+`ifdef MOSAIC_LRSC_MUTANT_SC_DOUBLE_WRITE
+              // NEGATIVE CONTROL: a successful SC performs its write a second
+              // time -- "an SC that succeeds but writes twice". The final memory
+              // value is unchanged (the second write stores the same data), which
+              // is exactly why the case counts transactions per SC rather than
+              // only comparing the end state.
+              if (req_q.is_sc && !mem_rsp_i.fault && !sc_rewrite_q) begin
+                sc_rewrite_q <= 1'b1;
+                state_q      <= ST_REQ;
+              end else begin
+                sc_rewrite_q <= 1'b0;
+                state_q      <= ST_DONE;
+              end
 `else
-            state_q   <= ST_DONE;
+              state_q   <= ST_DONE;
 `endif
+            end
             end
           end
         end

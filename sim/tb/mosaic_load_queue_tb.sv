@@ -355,6 +355,8 @@ module mosaic_load_queue_tb (
       .o_replay_ctr           (o_lq_replay_ctr),
       .o_last_fault_cause     (o_lq_last_fault_cause),
       .o_last_fault_tval      (o_lq_last_fault_tval),
+      .fast_lq_en_i           (1'b0),
+      .fast_sq_fwd_ok_i       (1'b0),
       .o_entry_pay            (o_lq_entry_pay)
   );
 

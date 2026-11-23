@@ -279,6 +279,7 @@ module mosaic_cache_tb (
     .o_outstanding (iev_outstanding)
   );
 
+  /* verilator lint_off PINCONNECTEMPTY */
   mosaic_mshr #(
     .CPU_DATA_WIDTH (CPU_DATA_WIDTH),
     .LINE_BYTES     (LINE_BYTES),
@@ -293,6 +294,7 @@ module mosaic_cache_tb (
     .cancel_valid (nb_cancel_valid), .cancel_id (nb_cancel_id),
     .resp_valid (nb_resp_valid), .resp_id (nb_resp_id),
     .resp_rdata (nb_resp_rdata), .resp_fault (nb_resp_fault),
+    .resp_line_valid_o (), .resp_line_o (),
     .mem_req_valid (nb_mem_req_valid), .mem_req_addr (nb_mem_req_addr),
     .mem_req_ready (nb_mem_req_ready),
     .mem_resp_valid (nb_mem_resp_valid), .mem_resp_addr (nb_mem_resp_addr),
@@ -353,6 +355,7 @@ module mosaic_cache_tb (
     .cpu_req_i (lp_cpu_req), .cpu_req_id_i (lp_cpu_req_id_i), .cpu_req_epoch_i (lp_cpu_req_epoch_i),
     .cpu_rsp_valid_o (lp_cpu_rsp_valid_o), .cpu_rsp_ready_i (lp_cpu_rsp_ready_i),
     .cpu_rsp_o (lp_cpu_rsp), .cpu_rsp_id_o (lp_cpu_rsp_id_o), .cpu_rsp_epoch_o (lp_cpu_rsp_epoch_o), .cpu_rsp_len_o (),
+    .cpu_rsp_line_valid_o (), .cpu_rsp_line_o (),
     .mem_req_valid_o (lp_mem_req_valid_o), .mem_req_ready_i (lp_mem_req_ready_i),
     .mem_req_o (lp_mem_req), .mem_req_id_o (), .mem_req_epoch_o (),
     .mem_req_cpu_o (), .mem_req_pf_o (), .mem_req_tag_o (),
@@ -379,6 +382,7 @@ module mosaic_cache_tb (
     .o_loc_pf_fill (), .o_loc_pf_fill_refused (), .o_loc_pf_mem (),
     .dbg_index_i (3'd0), .dbg_valid_o (), .dbg_dirty_o ()
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   // Elaboration guard against the driver's mirrored geometry.
   generate

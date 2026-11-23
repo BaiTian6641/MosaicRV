@@ -120,7 +120,8 @@ module mosaic_lsu_count_tb #(
     .violation_valid_o(), .violation_id_o(), .o_inflight_count(inflight),
     .o_count(), .o_occ(), .o_alloc_ctr(), .o_issue_ctr(), .o_rsp_ctr(), .o_done_ctr(),
     .o_blocked_ctr(), .o_fwd_byte_ctr(), .o_mem_byte_ctr(), .o_fault_ctr(),
-    .o_query_mismatch_ctr(), .o_replay_ctr(), .o_last_fault_cause(), .o_last_fault_tval(), .o_entry_pay()
+    .o_query_mismatch_ctr(), .o_replay_ctr(), .o_last_fault_cause(), .o_last_fault_tval(),
+    .fast_lq_en_i(1'b0), .fast_sq_fwd_ok_i(1'b0), .o_entry_pay()
   );
   mosaic_store_queue #(.COMMIT_LANES(1)) u_sq (
     .clk(clk), .rst(rst), .alloc_valid_i(store_valid), .alloc_ready_o(store_ready),

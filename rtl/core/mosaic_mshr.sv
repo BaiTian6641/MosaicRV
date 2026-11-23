@@ -132,6 +132,8 @@ module mosaic_mshr #(
   output logic [ID_WIDTH-1:0]         resp_id,
   output logic [CPU_DATA_WIDTH-1:0]   resp_rdata,
   output logic                        resp_fault,
+  output logic                        resp_line_valid_o,
+  output logic [LINE_BITS-1:0]        resp_line_o,
 
   // ----------------------------------------------------------------- flush
   // Invalidate every line. The read path is clean, so a flush writes nothing
@@ -196,6 +198,7 @@ module mosaic_mshr #(
   logic                    hit_resp_valid_r;
   logic [ID_WIDTH-1:0]     hit_resp_id_r;
   logic [CPU_DATA_WIDTH-1:0] hit_resp_data_r;
+  logic [LINE_BITS-1:0]    hit_resp_line_r;
 
   // Elaboration guards: a geometry this module cannot represent is an
   // elaboration error, not a silent misbuild.
@@ -339,15 +342,19 @@ module mosaic_mshr #(
 
   // ---------------------------------------------------------------- responses
   logic resp_from_hit;
-  assign resp_from_hit = hit_resp_valid_r;
-  assign resp_valid    = resp_from_hit || drain_valid;
-  assign resp_fault    = resp_from_hit ? 1'b0 : e_fault[drain_idx];
-  assign resp_rdata    = resp_from_hit
-                           ? hit_resp_data_r
-                           : (e_fault[drain_idx]
-                                ? {CPU_DATA_WIDTH{1'b0}}
-                                : e_data[drain_idx][int'(e_word[drain_idx][drain_id]) *
-                                                    CPU_DATA_WIDTH +: CPU_DATA_WIDTH]);
+  assign resp_from_hit     = hit_resp_valid_r;
+  assign resp_valid        = resp_from_hit || drain_valid;
+  assign resp_fault        = resp_from_hit ? 1'b0 : e_fault[drain_idx];
+  assign resp_rdata        = resp_from_hit
+                               ? hit_resp_data_r
+                               : (e_fault[drain_idx]
+                                    ? {CPU_DATA_WIDTH{1'b0}}
+                                    : e_data[drain_idx][int'(e_word[drain_idx][drain_id]) *
+                                                        CPU_DATA_WIDTH +: CPU_DATA_WIDTH]);
+  assign resp_line_valid_o = resp_from_hit || (drain_valid && !e_fault[drain_idx]);
+  assign resp_line_o       = resp_from_hit
+                               ? hit_resp_line_r
+                               : (e_fault[drain_idx] ? {LINE_BITS{1'b0}} : e_data[drain_idx]);
 `ifdef MOSAIC_MSHR_MUTANT_WRONG_ID
   // MUTANT 2: a coalesced response carries the wrong requester id -- the id is
   // perturbed while the data still belongs to the real waiter. The identity
@@ -554,6 +561,7 @@ module mosaic_mshr #(
       hit_resp_valid_r <= 1'b0;
       hit_resp_id_r    <= '0;
       hit_resp_data_r  <= '0;
+      hit_resp_line_r  <= {LINE_BITS{1'b0}};
       for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
         e_valid[i]   <= 1'b0;
         e_line[i]    <= '0;
@@ -604,6 +612,7 @@ module mosaic_mshr #(
         hit_resp_valid_r <= 1'b1;
         hit_resp_id_r    <= req_id;
         hit_resp_data_r  <= data_mem[req_index][req_hit_way][int'(req_word) * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+        hit_resp_line_r  <= data_mem[req_index][req_hit_way];
       end else if (hit_resp_valid_r) begin
         hit_resp_valid_r <= 1'b0;
       end

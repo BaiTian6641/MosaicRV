@@ -345,6 +345,7 @@ module mosaic_fetch #(
   /* verilator lint_off UNUSEDSIGNAL */
   logic        unused_pred_bpu_valid;
   logic [11:0] unused_pred_spec_ghr;
+  logic [31:0] unused_pred_spec_ghr32;
   /* verilator lint_on UNUSEDSIGNAL */
 
   mosaic_predictor #(
@@ -387,7 +388,8 @@ module mosaic_fetch #(
 
       .ras_overflow      (ras_overflow),
       .ras_underflow     (ras_underflow),
-      .o_spec_ghr        (unused_pred_spec_ghr)
+      .o_spec_ghr        (unused_pred_spec_ghr),
+      .o_spec_ghr32      (unused_pred_spec_ghr32)
   );
 
   // Every report the predictor makes is forwarded to the caller, including the

@@ -105,6 +105,12 @@ module mosaic_cluster #(
     input  logic [CL_IGEN_W-1:0]        wu_gen,
     input  logic [CL_XLEN-1:0]          wu_val,
 
+    // Optional 2nd durable wakeup (slot 1 of dual-wide writeback)
+    input  logic                        wu3_valid = 1'b0,
+    input  logic [CL_TAG_W-1:0]         wu3_tag   = {CL_TAG_W{1'b0}},
+    input  logic [CL_IGEN_W-1:0]        wu3_gen   = {CL_IGEN_W{1'b0}},
+    input  logic [CL_XLEN-1:0]          wu3_val   = {CL_XLEN{1'b0}},
+
     // --------------------------------------------------------- flush (purge)
     input  logic                        flush,
     output logic                        flush_busy,
@@ -785,6 +791,11 @@ module mosaic_cluster #(
       .wu2_tag         (wu2_tag_eff),
       .wu2_gen         (wu2_gen_eff),
       .wu2_val         (wu2_val_eff),
+
+      .wu3_valid       (wu3_valid),
+      .wu3_tag         (wu3_tag),
+      .wu3_gen         (wu3_gen),
+      .wu3_val         (wu3_val),
 
       .grant_enable    (iq_grant_enable),
       .grant_valid     (iq_grant_valid),

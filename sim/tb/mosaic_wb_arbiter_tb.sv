@@ -315,6 +315,7 @@ module mosaic_wb_arbiter_tb #(
     rd_gen[3*PGEN_W +: PGEN_W] = PGEN_W'(prf_rd_gen3_i);
   end
 
+  /* verilator lint_off PINCONNECTEMPTY */
   mosaic_wb_arbiter #(
       .RET_LANES(RET_LANES),
       .SOURCES(SOURCES)
@@ -381,8 +382,25 @@ module mosaic_wb_arbiter_tb #(
       .o_pub_valid      (o_pub_valid_o),
       .o_pub_index      (o_pub_index_o[IDX_W-1:0]),
       .o_pub_gen        (o_pub_gen_o[RGEN_W-1:0]),
-      .o_pub_value      (o_pub_value_o)
+      .o_pub_value      (o_pub_value_o),
+      .ren_wb1_valid    (),
+      .ren_wb1_tag      (),
+      .ren_wb1_gen      (),
+      .rob_cmp1_valid   (),
+      .rob_cmp1_index   (),
+      .rob_cmp1_gen     (),
+      .rob_cmp1_uop     (),
+      .rob_cmp1_exc     (),
+      .wu1_valid        (),
+      .wu1_tag          (),
+      .wu1_gen          (),
+      .wu1_val          (),
+      .o_pub1_valid     (),
+      .o_pub1_index     (),
+      .o_pub1_gen       (),
+      .o_pub1_value     ()
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   mosaic_prf u_prf (
       .clk_i                (clk),
