@@ -1,0 +1,387 @@
+[options]
+mode prove
+depth 2
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+read -formal -I. mosaic_pkg.sv mosaic_fpu_formal_stub.sv mosaic_chimera_cbc.sv mosaic_chimera_microvm.sv chimera_security_top.sv
+prep -top chimera_security_top
+memory_map
+opt -full
+
+[file mosaic_fpu_formal_stub.sv]
+`include "mosaic_pkg.sv"
+module mosaic_fpu (
+    input  logic                        clk_i,
+    input  logic                        rst_i,
+    input  logic                        req_valid_i,
+    output logic                        req_ready_o,
+    input  mosaic_pkg::fp_op_e          req_op_i,
+    input  logic                        req_fmt_i,
+    input  logic [2:0]                  req_rm_i,
+    input  logic                        req_iw_i,
+    input  logic                        req_is_i,
+    input  logic [63:0]                 req_a_i,
+    input  logic [63:0]                 req_b_i,
+    input  logic [63:0]                 req_c_i,
+    input  logic [5:0]                  req_rob_index_i,
+    input  logic [6:0]                  req_rob_gen_i,
+    input  logic [2:0]                  req_uop_index_i,
+    input  logic                        flush_i,
+    output logic                        res_valid_o,
+    input  logic                        res_ready_i,
+    output logic [63:0]                 res_data_o,
+    output logic [4:0]                  res_fflags_o,
+    output logic [5:0]                  res_rob_index_o,
+    output logic [6:0]                  res_rob_gen_o,
+    output logic [2:0]                  res_uop_index_o,
+    output logic                        o_busy,
+    output logic [7:0]                  o_latency_o,
+    output logic [6:0]                  o_iter,
+    output logic [31:0]                 o_accepted_ctr,
+    output logic [31:0]                 o_completed_ctr,
+    output logic [31:0]                 o_cancelled_ctr,
+    output logic [31:0]                 o_killed_res_ctr
+);
+  (* anyseq *) reg [63:0] any_data;
+  (* anyseq *) reg [4:0]  any_flags;
+  (* anyseq *) reg        any_done_now;
+
+  reg        busy_q      = 1'b0;
+  reg        res_valid_q = 1'b0;
+  reg [63:0] res_data_q  = 64'd0;
+  reg [4:0]  res_flags_q = 5'd0;
+
+  always @(posedge clk_i) begin
+    if (rst_i || flush_i) begin
+      busy_q      <= 1'b0;
+      res_valid_q <= 1'b0;
+      res_data_q  <= 64'd0;
+      res_flags_q <= 5'd0;
+    end else begin
+      if (res_valid_q && res_ready_i) begin
+        res_valid_q <= 1'b0;
+        busy_q      <= 1'b0;
+      end else if (busy_q && !res_valid_q && any_done_now) begin
+        res_valid_q <= 1'b1;
+        res_data_q  <= any_data;
+        res_flags_q <= any_flags;
+      end else if (req_valid_i && req_ready_o) begin
+        if (any_done_now) begin
+          busy_q      <= 1'b1;
+          res_valid_q <= 1'b1;
+          res_data_q  <= any_data;
+          res_flags_q <= any_flags;
+        end else begin
+          busy_q <= 1'b1;
+        end
+      end
+    end
+  end
+
+  assign req_ready_o      = !busy_q && !flush_i;
+  assign res_valid_o      = res_valid_q && !flush_i;
+  assign res_data_o       = res_data_q;
+  assign res_fflags_o     = res_flags_q;
+  assign res_rob_index_o  = 6'd0;
+  assign res_rob_gen_o    = 7'd0;
+  assign res_uop_index_o  = 3'd0;
+  assign o_busy           = busy_q;
+  assign o_latency_o      = 8'd0;
+  assign o_iter           = 7'd0;
+  assign o_accepted_ctr   = 32'd0;
+  assign o_completed_ctr  = 32'd0;
+  assign o_cancelled_ctr  = 32'd0;
+  assign o_killed_res_ctr = 32'd0;
+endmodule
+
+[file chimera_security_top.sv]
+module chimera_security_top (
+    input  wire         clk_i,
+    input  wire         rst_n_i,
+
+    // CBC unconstrained 64-bit payload & invalidation inputs
+    input  wire         cbc_lookup_valid_i,
+    input  wire [63:0]  cbc_va_pc_i,
+    input  wire [15:0]  cbc_asid_i,
+    input  wire [31:0]  cbc_pack_hash_i,
+    input  wire [7:0]   cbc_decode_epoch_i,
+    input  wire [7:0]   cbc_mode_key_i,
+    input  wire [43:0]  cbc_phys_page_i,
+    input  wire [15:0]  cbc_code_gen_i,
+    input  wire         cbc_exec_perm_ok_i,
+    input  wire         cbc_refill_valid_i,
+    input  wire [5:0]   cbc_refill_tpl_i,
+    input  wire [4:0]   cbc_refill_len_i,
+    input  wire [63:0]  cbc_refill_f0_i,
+    input  wire [63:0]  cbc_refill_f1_i,
+    input  wire [63:0]  cbc_refill_f2_i,
+    input  wire [63:0]  cbc_refill_f3_i,
+    input  wire         cbc_refill_cross_page_i,
+    input  wire [43:0]  cbc_refill_phys_page_hi_i,
+    input  wire         cbc_inv_all_i,
+    input  wire         cbc_inv_page_valid_i,
+    input  wire [43:0]  cbc_inv_phys_page_i,
+
+    // MicroVM inputs
+    input  wire         mvm_start_valid_i,
+    input  wire         mvm_redirect_i,
+    input  wire [63:0]  mvm_start_pc_i,
+    input  wire [4:0]   mvm_start_len_i,
+    input  wire [5:0]   mvm_start_tpl_i,
+    input  wire [63:0]  mvm_start_f0_i,
+    input  wire [63:0]  mvm_start_f1_i,
+    input  wire [63:0]  mvm_start_f2_i,
+    input  wire [63:0]  mvm_start_f3_i,
+    input  wire         mvm_cfg_clear_i,
+    input  wire         mvm_cfg_prog_we_i,
+    input  wire [7:0]   mvm_cfg_prog_idx_i,
+    input  wire [63:0]  mvm_cfg_prog_data_i,
+    input  wire         mvm_cfg_tpl_we_i,
+    input  wire [5:0]   mvm_cfg_tpl_idx_i,
+    input  wire [63:0]  mvm_cfg_tpl_data_i,
+    input  wire         mvm_dmem_req_ready_i,
+    input  wire         mvm_dmem_rsp_valid_i,
+    input  wire [63:0]  mvm_dmem_rsp_rdata_i,
+    input  wire         mvm_dmem_rsp_fault_i
+);
+  wire        cbc_hit;
+  wire        cbc_hit_cross_page;
+  wire [43:0] cbc_hit_phys_page_hi;
+  wire        cbc_dbg_valid;
+  wire [63:0] cbc_dbg_field0;
+  wire [43:0] cbc_dbg_phys_page;
+  wire        cbc_dbg_cross_page;
+  wire [43:0] cbc_dbg_phys_page_hi;
+  (* anyconst *) reg cbc_dbg_set_c;
+  (* anyconst *) reg cbc_dbg_way_c;
+
+  mosaic_chimera_cbc #(
+      .SETS (2),
+      .WAYS (2)
+  ) u_cbc (
+      .clk_i                  (clk_i),
+      .rst_n_i                (rst_n_i),
+      .lookup_valid_i         (cbc_lookup_valid_i),
+      .lookup_is_spec_i       (1'b0),
+      .va_pc_i                (cbc_va_pc_i),
+      .asid_i                 (cbc_asid_i),
+      .pack_hash_i            (cbc_pack_hash_i),
+      .decode_epoch_i         (cbc_decode_epoch_i),
+      .mode_key_i             (cbc_mode_key_i),
+      .phys_page_i            (cbc_phys_page_i),
+      .code_gen_i             (cbc_code_gen_i),
+      .exec_perm_ok_i         (cbc_exec_perm_ok_i),
+      .hit_o                  (cbc_hit),
+      .template_id_o          (),
+      .insn_len_o             (),
+      .field0_o               (),
+      .field1_o               (),
+      .field2_o               (),
+      .field3_o               (),
+      .mpp_hint_valid_o       (),
+      .mpp_hint_is_store_o    (),
+      .mpp_hint_size_o        (),
+      .mpp_hint_base_slot_o   (),
+      .mpp_hint_disp_o        (),
+      .refill_valid_i         (cbc_refill_valid_i),
+      .refill_va_pc_i         (cbc_va_pc_i),
+      .refill_asid_i          (cbc_asid_i),
+      .refill_pack_hash_i     (cbc_pack_hash_i),
+      .refill_decode_epoch_i  (cbc_decode_epoch_i),
+      .refill_mode_key_i      (cbc_mode_key_i),
+      .refill_phys_page_i     (cbc_phys_page_i),
+      .refill_code_gen_i      (cbc_code_gen_i),
+      .refill_exec_perm_ok_i  (cbc_exec_perm_ok_i),
+      .refill_template_id_i   (cbc_refill_tpl_i),
+      .refill_insn_len_i      (cbc_refill_len_i),
+      .refill_field0_i        (cbc_refill_f0_i),
+      .refill_field1_i        (cbc_refill_f1_i),
+      .refill_field2_i        (cbc_refill_f2_i),
+      .refill_field3_i        (cbc_refill_f3_i),
+      .refill_mpp_valid_i     (1'b0),
+      .refill_mpp_is_store_i  (1'b0),
+      .refill_mpp_size_i      (2'd0),
+      .refill_mpp_base_slot_i (5'd0),
+      .refill_mpp_disp_i      (64'd0),
+      .refill_cross_page_i    (cbc_refill_cross_page_i),
+      .refill_phys_page_hi_i  (cbc_refill_phys_page_hi_i),
+      .inv_all_i              (cbc_inv_all_i),
+      .inv_page_valid_i       (cbc_inv_page_valid_i),
+      .inv_phys_page_i        (cbc_inv_phys_page_i),
+      .dbg_set_i              (cbc_dbg_set_c),
+      .dbg_way_i              (cbc_dbg_way_c),
+      .inv_ack_o              (),
+      .o_hit_ctr_o            (),
+      .o_miss_ctr_o           (),
+      .o_inv_ctr_o            (),
+      .o_scrub_ctr_o          (),
+      .dbg_valid_o            (cbc_dbg_valid),
+      .dbg_field0_o           (cbc_dbg_field0),
+      .hit_cross_page_o       (cbc_hit_cross_page),
+      .hit_phys_page_hi_o     (cbc_hit_phys_page_hi),
+      .dbg_phys_page_o        (cbc_dbg_phys_page),
+      .dbg_cross_page_o       (cbc_dbg_cross_page),
+      .dbg_phys_page_hi_o     (cbc_dbg_phys_page_hi)
+  );
+
+  wire        mvm_macro_inflight;
+  wire        mvm_micro_any_valid;
+  wire        mvm_tpl_any_valid;
+  wire [63:0] mvm_dbg_micro0;
+  wire [7:0]  mvm_dbg_tpl0_start;
+
+  mosaic_chimera_microvm #(
+      .MICRO_DEPTH     (8),
+      .TEMPLATE_N      (4),
+      .GUEST_N         (4),
+      .FP_N            (4),
+      .VEC_N           (4),
+      .TEMP_N          (4),
+      .DELTA_N         (4),
+      .FP_DELTA_N      (2),
+      .VEC_DELTA_N     (2),
+      .MAX_MICRO_STEPS (16)
+  ) u_microvm (
+      .clk_i                          (clk_i),
+      .rst_n_i                        (rst_n_i),
+      .start_valid_i                  (mvm_start_valid_i),
+      .start_ready_o                  (),
+      .redirect_i                     (mvm_redirect_i),
+      .start_pc_i                     (mvm_start_pc_i),
+      .start_len_i                    (mvm_start_len_i),
+      .start_template_id_i            ({4'd0, mvm_start_tpl_i[1:0]}),
+      .start_field0_i                 (mvm_start_f0_i),
+      .start_field1_i                 (mvm_start_f1_i),
+      .start_field2_i                 (mvm_start_f2_i),
+      .start_field3_i                 (mvm_start_f3_i),
+      .cfg_clear_all_i                (mvm_cfg_clear_i),
+      .cfg_prog_we_i                  (mvm_cfg_prog_we_i),
+      .cfg_prog_idx_i                 ({5'd0, mvm_cfg_prog_idx_i[2:0]}),
+      .cfg_prog_wdata_i               (mvm_cfg_prog_data_i),
+      .cfg_tpl_we_i                   (mvm_cfg_tpl_we_i),
+      .cfg_tpl_idx_i                  ({4'd0, mvm_cfg_tpl_idx_i[1:0]}),
+      .cfg_tpl_wdata_i                (mvm_cfg_tpl_data_i),
+      .tpl_query_id_i                 (6'd0),
+      .tpl_query_valid_o              (),
+      .tpl_query_mpp_valid_o          (),
+      .tpl_query_mpp_is_store_o       (),
+      .tpl_query_mpp_size_o           (),
+      .tpl_query_mpp_base_is_field_o  (),
+      .tpl_query_mpp_base_sel_o       (),
+      .tpl_query_mpp_disp_is_field_o  (),
+      .tpl_query_mpp_disp_field_sel_o (),
+      .tpl_query_mpp_disp_imm_o       (),
+      .dmem_req_valid_o               (),
+      .dmem_req_ready_i               (mvm_dmem_req_ready_i),
+      .dmem_req_we_o                  (),
+      .dmem_req_addr_o                (),
+      .dmem_req_wdata_o               (),
+      .dmem_req_size_o                (),
+      .dmem_req_commit_auth_o         (),
+      .dmem_rsp_valid_i               (mvm_dmem_rsp_valid_i),
+      .dmem_rsp_ready_o               (),
+      .dmem_rsp_rdata_i               (mvm_dmem_rsp_rdata_i),
+      .dmem_rsp_fault_i               (mvm_dmem_rsp_fault_i),
+      .macro_inflight_o               (mvm_macro_inflight),
+      .commit_authorized_o            (),
+      .commit_will_fire_o             (),
+      .commit_will_next_pc_o          (),
+      .fault_will_fire_o              (),
+      .assist_will_fire_o             (),
+      .commit_valid_o                 (),
+      .commit_pc_o                    (),
+      .commit_next_pc_o               (),
+      .commit_len_o                   (),
+      .commit_slots_mask_o            (),
+      .fault_valid_o                  (),
+      .fault_code_o                   (),
+      .assist_valid_o                 (),
+      .assist_code_o                  (),
+      .aux6_o                         (),
+      .fp_aux5_o                      (),
+      .fp_rm_o                        (),
+      .vl_o                           (),
+      .vsew_o                         (),
+      .vmask_o                        (),
+      .delta_count_o                  (),
+      .fp_delta_count_o               (),
+      .vec_delta_count_o              (),
+      .buf_store_valid_o              (),
+      .buf_vstore_valid_o             (),
+      .dbg_guest_idx_i                (5'd0),
+      .dbg_guest_val_o                (),
+      .dbg_guest_wr_en_i              (1'b0),
+      .dbg_guest_wr_idx_i             (5'd0),
+      .dbg_guest_wr_val_i             (64'd0),
+      .dbg_fp_idx_i                   (5'd0),
+      .dbg_fp_val_o                   (),
+      .dbg_fp_wr_en_i                 (1'b0),
+      .dbg_fp_wr_idx_i                (5'd0),
+      .dbg_fp_wr_val_i                (64'd0),
+      .dbg_vec_idx_i                  (5'd0),
+      .dbg_vec_val_o                  (),
+      .dbg_vec_wr_en_i                (1'b0),
+      .dbg_vec_wr_idx_i               (5'd0),
+      .dbg_vec_wr_val_i               (128'd0),
+      .o_uop_ctr_o                    (),
+      .o_commit_ctr_o                 (),
+      .o_rollback_ctr_o               (),
+      .o_fast_fold_ctr_o              (),
+      .o_fp_uop_ctr_o                 (),
+      .o_vec_uop_ctr_o                (),
+      .o_micro_any_valid_o            (mvm_micro_any_valid),
+      .o_tpl_any_valid_o              (mvm_tpl_any_valid),
+      .o_dbg_micro0_o                 (mvm_dbg_micro0),
+      .o_dbg_tpl0_start_o             (mvm_dbg_tpl0_start)
+  );
+
+  reg past_valid_q = 1'b0;
+  always @(posedge clk_i) past_valid_q <= 1'b1;
+
+  always @(posedge clk_i) begin
+    if (!past_valid_q) begin
+      assume(!rst_n_i);
+    end
+    if (past_valid_q && rst_n_i) begin
+      // 1. Zero-scrubbing invariant: every invalid CBC slot has scrubbed 64b field0
+      if (!cbc_dbg_valid) begin
+        assert(cbc_dbg_field0 == 64'd0);
+      end
+      // 2. inv_all_i invalidates and scrubs all CBC entries in 1 cycle
+      if ($past(rst_n_i) && $past(cbc_inv_all_i)) begin
+        assert(!cbc_dbg_valid);
+        assert(cbc_dbg_field0 == 64'd0);
+      end
+      // 3. Same-cycle hit blocking on low page and cross-page high physical page
+      if (cbc_hit) begin
+        assert(cbc_exec_perm_ok_i);
+        assert(!cbc_inv_all_i);
+        assert(!(cbc_inv_page_valid_i && (cbc_phys_page_i == cbc_inv_phys_page_i)));
+        assert(!(cbc_inv_page_valid_i && cbc_hit_cross_page &&
+                 (cbc_hit_phys_page_hi == cbc_inv_phys_page_i)));
+      end
+      // 4. Page invalidation invalidates & scrubs both primary page and cross-page high page
+      if ($past(rst_n_i) && $past(cbc_dbg_valid) && $past(cbc_inv_page_valid_i) &&
+          (($past(cbc_dbg_phys_page) == $past(cbc_inv_phys_page_i)) ||
+           ($past(cbc_dbg_cross_page) && ($past(cbc_dbg_phys_page_hi) == $past(cbc_inv_phys_page_i))))) begin
+        assert(!cbc_dbg_valid);
+        assert(cbc_dbg_field0 == 64'd0);
+      end
+      // 5. MicroVM idle cfg_clear_all_i invalidates & scrubs microprogram + templates
+      if ($past(rst_n_i) && $past(mvm_cfg_clear_i && !mvm_macro_inflight)) begin
+        assert(!mvm_micro_any_valid);
+        assert(!mvm_tpl_any_valid);
+        assert(mvm_dbg_micro0 == 64'd0);
+        assert(mvm_dbg_tpl0_start == 8'd0);
+      end
+    end
+  end
+endmodule
+
+[files]
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_chimera_cbc.sv
+rtl/core/mosaic_chimera_microvm.sv

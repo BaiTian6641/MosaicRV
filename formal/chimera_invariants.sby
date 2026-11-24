@@ -131,6 +131,8 @@ module chimera_invariants_top (
     input  wire         cbc_refill_valid_i,
     input  wire [5:0]   cbc_refill_tpl_i,
     input  wire [4:0]   cbc_refill_len_i,
+    input  wire         cbc_refill_cross_page_i,
+    input  wire [43:0]  cbc_refill_phys_page_hi_i,
     input  wire         cbc_inv_all_i,
     input  wire         cbc_inv_page_valid_i,
     input  wire [43:0]  cbc_inv_phys_page_i,
@@ -316,9 +318,11 @@ module chimera_invariants_top (
       .o_reject_ctr_o           ()
   );
 
-  // 2. CBC (I10 live authorization + I13/I15 invalidation)
-  wire cbc_hit_o;
-  wire cbc_inv_ack_o;
+  // 2. CBC (I10 live authorization + I13/I15 invalidation + cross-page blocking)
+  wire        cbc_hit_o;
+  wire        cbc_inv_ack_o;
+  wire        cbc_hit_cross_page;
+  wire [43:0] cbc_hit_phys_page_hi;
 
   mosaic_chimera_cbc #(
       .SETS (2),
@@ -368,13 +372,25 @@ module chimera_invariants_top (
       .refill_mpp_size_i      (2'd0),
       .refill_mpp_base_slot_i (5'd0),
       .refill_mpp_disp_i      (64'd0),
+      .refill_cross_page_i    (cbc_refill_cross_page_i),
+      .refill_phys_page_hi_i  (cbc_refill_phys_page_hi_i),
       .inv_all_i              (cbc_inv_all_i),
       .inv_page_valid_i       (cbc_inv_page_valid_i),
       .inv_phys_page_i        (cbc_inv_phys_page_i),
+      .dbg_set_i              (1'b0),
+      .dbg_way_i              (1'b0),
       .inv_ack_o              (cbc_inv_ack_o),
       .o_hit_ctr_o            (),
       .o_miss_ctr_o           (),
-      .o_inv_ctr_o            ()
+      .o_inv_ctr_o            (),
+      .o_scrub_ctr_o          (),
+      .dbg_valid_o            (),
+      .dbg_field0_o           (),
+      .hit_cross_page_o       (cbc_hit_cross_page),
+      .hit_phys_page_hi_o     (cbc_hit_phys_page_hi),
+      .dbg_phys_page_o        (),
+      .dbg_cross_page_o       (),
+      .dbg_phys_page_hi_o     ()
   );
 
   // 3. MicroVM (I04/I05 no speculative store/MMIO + I06/I06_FP_VEC AtomicMacro rollback)
@@ -499,7 +515,11 @@ module chimera_invariants_top (
       .o_rollback_ctr_o               (),
       .o_fast_fold_ctr_o              (),
       .o_fp_uop_ctr_o                 (),
-      .o_vec_uop_ctr_o                ()
+      .o_vec_uop_ctr_o                (),
+      .o_micro_any_valid_o            (),
+      .o_tpl_any_valid_o              (),
+      .o_dbg_micro0_o                 (),
+      .o_dbg_tpl0_start_o             ()
   );
 
   // 4. PackCtrl (I11 decode_epoch & active_pack_hash barrier)
@@ -579,7 +599,8 @@ module chimera_invariants_top (
       .GUEST_N         (4),
       .FP_N            (4),
       .VEC_N           (4),
-      .TEMP_N          (4)
+      .TEMP_N          (4),
+      .IBUF_LINES      (2)
   ) u_top (
       .clk_i                  (clk_i),
       .rst_n_i                (rst_n_i),
@@ -597,6 +618,10 @@ module chimera_invariants_top (
       .fence_i_i              (top_fence_i_i),
       .coh_inv_valid_i        (top_coh_inv_valid_i),
       .coh_inv_addr_i         (top_coh_inv_addr_i),
+      .phys_page_hi_valid_i   (1'b0),
+      .phys_page_hi_i         (44'd0),
+      .cbc_dbg_set_i          (1'b0),
+      .cbc_dbg_way_i          (1'b0),
       .cfg_valid_i            (top_cfg_valid_i),
       .cfg_ready_o            (),
       .cfg_op_i               (top_cfg_op_i),
@@ -689,7 +714,10 @@ module chimera_invariants_top (
       .o_ibuf_hit_ctr_o       (),
       .o_fast_fold_ctr_o      (),
       .o_fp_uop_ctr_o         (),
-      .o_vec_uop_ctr_o        ()
+      .o_vec_uop_ctr_o        (),
+      .o_cbc_scrub_ctr_o      (),
+      .o_cbc_dbg_valid_o      (),
+      .o_cbc_dbg_field0_o     ()
   );
 
   // Track concrete bounded termination cycles for u_pvm_small
@@ -811,6 +839,12 @@ module chimera_invariants_top (
         assert(cbc_exec_perm_ok_i);
         assert(!cbc_inv_all_i);
         assert(!(cbc_inv_page_valid_i && (cbc_phys_page_i == cbc_inv_phys_page_i)));
+      end
+
+      // Same-cycle cross-page hit blocking (64b scrub proofs live in chimera_security.sby)
+      if (cbc_hit_o) begin
+        assert(!(cbc_inv_page_valid_i && cbc_hit_cross_page &&
+                 (cbc_hit_phys_page_hi == cbc_inv_phys_page_i)));
       end
 
       // I11: decode_epoch and active_pack_hash never update until drained & acked

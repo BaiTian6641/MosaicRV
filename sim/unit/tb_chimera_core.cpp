@@ -460,6 +460,10 @@ void SetDefaults(Vmosaic_chimera_top* dut) {
   dut->fence_i_i = 0;
   dut->coh_inv_valid_i = 0;
   dut->coh_inv_addr_i = 0;
+  dut->phys_page_hi_valid_i = 0;
+  dut->phys_page_hi_i = 0;
+  dut->cbc_dbg_set_i = 0;
+  dut->cbc_dbg_way_i = 0;
   dut->cfg_valid_i = 0;
   dut->cfg_op_i = 0;
   dut->cfg_idx_i = 0;
@@ -951,6 +955,18 @@ void RunChimeraSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
   rep->Check(saw_mpp && dut->mpp_hint_is_store_o == 0 && dut->mpp_hint_size_o == 3 &&
                  dut->mpp_hint_base_slot_o == 4 && dut->mpp_hint_disp_o == 0x28ULL,
              "phase3: Evolution 4 MPP hint exported accurately on CBC hit");
+  bool saw_warm_cbc_entry = false;
+  for (int w = 0; w < 2; ++w) {
+    dut->cbc_dbg_set_i = 0;
+    dut->cbc_dbg_way_i = static_cast<uint8_t>(w);
+    dut->eval();
+    if (dut->o_cbc_dbg_valid_o && dut->o_cbc_dbg_field0_o == 0x28ULL) {
+      saw_warm_cbc_entry = true;
+    }
+  }
+  rep->Check(saw_warm_cbc_entry,
+             "phase3: CBC debug readback sees valid field0==0x28 prior to invalidation");
+  const uint32_t cbc_scrub_before = dut->o_cbc_scrub_ctr_o;
 
   // I10: Live execute permission failure refuses CBC hit! (catches CBC_SKIP_PERM)
   SetPc(dut, clk, 0x2000ULL);
@@ -978,6 +994,17 @@ void RunChimeraSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
   Step(dut, clk, &env, rep);
   dut->coh_inv_valid_i = 0;
   rep->Check(dut->cbc_inv_ack_o == 1, "phase3: CBC asserts inv_ack_o after page invalidation");
+  bool cbc_scrubbed = (dut->o_cbc_scrub_ctr_o > cbc_scrub_before);
+  for (int w = 0; w < 2; ++w) {
+    dut->cbc_dbg_set_i = 0;
+    dut->cbc_dbg_way_i = static_cast<uint8_t>(w);
+    dut->eval();
+    if (dut->o_cbc_dbg_valid_o != 0 || dut->o_cbc_dbg_field0_o != 0ULL) {
+      cbc_scrubbed = false;
+    }
+  }
+  rep->Check(cbc_scrubbed,
+             "phase3: CBC page invalidation zero-scrubbed metadata & field0 (catches CBC_NO_SCRUB)");
 
   const uint32_t cbc_miss_before = dut->o_cbc_miss_ctr_o;
   const uint32_t cbc_hit_after_inv = dut->o_cbc_hit_ctr_o;

@@ -124,6 +124,9 @@ module mosaic_l1_cache_path #(
   output logic [2:0]                    cpu_rsp_len_o,
   output logic                          cpu_rsp_line_valid_o,
   output logic [LINE_BYTES*8-1:0]       cpu_rsp_line_o,
+  output logic [ADDR_WIDTH-1:0]         cpu_rsp_line_pa_o,
+  output logic                          o_evict_valid,
+  output logic [ADDR_WIDTH-1:0]         o_evict_pa,
 
   // -------------------------------------------------------- memory service
   // `mem_req_pf_o` / `mem_req_tag_o` are the request's origin identity, carried
@@ -214,6 +217,7 @@ module mosaic_l1_cache_path #(
 );
 
   localparam int LINE_BITS = LINE_BYTES * 8;
+  localparam int OFFSET_BITS = $clog2(LINE_BYTES);
 
   // --------------------------------------------------------------- storage
   typedef enum logic [1:0] {
@@ -249,11 +253,22 @@ module mosaic_l1_cache_path #(
   logic owner_llb_q [MAX_OUTSTANDING];
   logic owner_pf_q [MAX_OUTSTANDING];
   logic [1:0] owner_pf_thresh_q [MAX_OUTSTANDING];
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic owner_line_valid_q [MAX_OUTSTANDING];
+  logic [LINE_BYTES*8-1:0] owner_line_q [MAX_OUTSTANDING];
+  logic [ADDR_WIDTH-1:0] owner_line_pa_q [MAX_OUTSTANDING];
+  /* verilator lint_on UNUSEDSIGNAL */
   logic rsp_selected_q;
   logic [OWNER_W-1:0] rsp_slot_q;
   logic [OWNER_W-1:0] cbo_owner_q;
   logic inv_pending_q;
   logic [ADDR_WIDTH-1:0] inv_addr_q;
+  logic snoop_inv_pending_q;
+  logic [ADDR_WIDTH-1:0] snoop_inv_addr_q;
+  logic snoop_flush_all_q;
+  logic snoop_flush_ack_q;
+  logic inv_src_snoop_q;
+  logic flush_src_snoop_q;
   logic kill_c;
   logic owners_live_c, serial_live_c, duplicate_id_c, owner_free_c;
   logic [OWNER_W-1:0] free_slot_c;
@@ -320,6 +335,7 @@ module mosaic_l1_cache_path #(
   /* verilator lint_off UNUSEDSIGNAL */
   logic                    cache_cpu_resp_line_valid;
   logic [LINE_BITS-1:0]    cache_cpu_resp_line;
+  logic [ADDR_WIDTH-1:0]   cache_cpu_resp_line_pa;
   /* verilator lint_on UNUSEDSIGNAL */
   logic [ID_W-1:0]          cache_cpu_resp_id;
   logic [EPOCH_W-1:0]       cache_cpu_resp_epoch;
@@ -403,6 +419,9 @@ module mosaic_l1_cache_path #(
       assign cache_cpu_resp_fault      = mshr_rsp_fault;
       assign cache_cpu_resp_line_valid = mshr_rsp_line_valid;
       assign cache_cpu_resp_line       = mshr_rsp_line;
+      assign cache_cpu_resp_line_pa    = {ADDR_WIDTH{1'b0}};
+      assign o_evict_valid             = 1'b0;
+      assign o_evict_pa                = {ADDR_WIDTH{1'b0}};
       always_comb begin : ic_resp_epoch_comb
         logic epoch_found_v;
         epoch_found_v = 1'b0;
@@ -500,8 +519,6 @@ module mosaic_l1_cache_path #(
         .ev_drop        ()
       );
     end else begin : g_dcache
-      assign cache_cpu_resp_line_valid = 1'b0;
-      assign cache_cpu_resp_line       = {LINE_BITS{1'b0}};
       mosaic_cache #(
         .CPU_DATA_WIDTH (CPU_DATA_WIDTH),
         .LINE_BYTES     (LINE_BYTES),
@@ -564,6 +581,11 @@ module mosaic_l1_cache_path #(
         .ev_refill      (o_refill),
         .ev_writeback   (o_writeback),
         .ev_fault       (o_fault),
+        .cpu_resp_line_valid_o (cache_cpu_resp_line_valid),
+        .cpu_resp_line_o       (cache_cpu_resp_line),
+        .cpu_resp_line_pa_o    (cache_cpu_resp_line_pa),
+        .ev_evict_o            (o_evict_valid),
+        .ev_evict_pa_o         (o_evict_pa),
         .o_outstanding  ()
       );
     end
@@ -763,7 +785,8 @@ module mosaic_l1_cache_path #(
   assign cacheable_c = en_i && mosaic_cfg_pkg::mosaic_pa_cacheable(cpu_req_i.addr) &&
                        !cpu_req_i.amo && (cpu_req_pbmt_i == 2'b00);
 `endif
-  assign req_block_c = kill_c || inv_pending_q || (!IS_FETCH && inv_valid_i);
+  assign req_block_c = kill_c || inv_pending_q || snoop_inv_pending_q || snoop_flush_all_q ||
+                       (!IS_FETCH && inv_valid_i);
   assign flush_pending_c = flush_requested_q || (flush_i && !flush_ack_r);
 
   // A cache-block operation is classified before cacheability: it is not a
@@ -799,7 +822,7 @@ module mosaic_l1_cache_path #(
   // with `cbo_done` when the operation has been performed.
   assign cache_cbo_valid = ((state == S_CBO) || (state == S_INV)) && !cbo_sent_q;
   assign cache_cbo_op = (state == S_INV) ? CBO_FLUSH : cbo_op_q;
-  assign cache_cbo_addr = (state == S_INV) ? inv_addr_q : cbo_addr_q;
+  assign cache_cbo_addr = (state == S_INV) ? (inv_src_snoop_q ? snoop_inv_addr_q : inv_addr_q) : cbo_addr_q;
 
   // --------------------------------------------------------- memory mux
   mosaic_uop_pkg::mem_req_t wrap_mem_req;
@@ -892,9 +915,18 @@ module mosaic_l1_cache_path #(
                                   : fast_cache_hit_c ? (cache_cpu_resp_line_valid && !cache_cpu_resp_fault)
                                   : ic_held_line_valid_q;
       assign cpu_rsp_line_o       = fast_cache_hit_c ? cache_cpu_resp_line : ic_held_line_q;
-    end else begin : g_no_ic_line_hold
-      assign cpu_rsp_line_valid_o = 1'b0;
-      assign cpu_rsp_line_o       = {LINE_BITS{1'b0}};
+      assign cpu_rsp_line_pa_o    = {owner_addr_q[rsp_mux_slot_c][ADDR_WIDTH-1:$clog2(LINE_BYTES)],
+                                     {$clog2(LINE_BYTES){1'b0}}};
+    end else begin : g_dc_line_hold
+      assign cpu_rsp_line_valid_o = direct_bypass_c ? 1'b0
+                                  : fast_cache_hit_c ? (cache_cpu_resp_line_valid && !cache_cpu_resp_fault &&
+                                                        !owner_killed_q[cache_owner_c] &&
+                                                        !(loc_inv_store_valid_i || loc_inv_snoop_valid_i ||
+                                                          loc_inv_snoop_all_i || inv_valid_i || kill_c))
+                                  : (owner_cached_q[rsp_mux_slot_c] && owner_line_valid_q[rsp_mux_slot_c] &&
+                                     !owner_fault_q[rsp_mux_slot_c] && !owner_killed_q[rsp_mux_slot_c]);
+      assign cpu_rsp_line_o       = fast_cache_hit_c ? cache_cpu_resp_line    : owner_line_q[rsp_mux_slot_c];
+      assign cpu_rsp_line_pa_o    = fast_cache_hit_c ? cache_cpu_resp_line_pa : owner_line_pa_q[rsp_mux_slot_c];
     end
   endgenerate
 
@@ -922,6 +954,12 @@ module mosaic_l1_cache_path #(
       cbo_owner_q <= '0;
       inv_pending_q <= 1'b0;
       inv_addr_q <= '0;
+      snoop_inv_pending_q <= 1'b0;
+      snoop_inv_addr_q <= '0;
+      snoop_flush_all_q <= 1'b0;
+      snoop_flush_ack_q <= 1'b0;
+      inv_src_snoop_q <= 1'b0;
+      flush_src_snoop_q <= 1'b0;
       cbo_sent_q <= 1'b0;
       cbo_ack_q <= 1'b0;
       cbo_op_q <= '0;
@@ -953,8 +991,14 @@ module mosaic_l1_cache_path #(
         owner_llb_q[p] <= 1'b0;
         owner_pf_q[p] <= 1'b0;
         owner_pf_thresh_q[p] <= '0;
+        owner_line_valid_q[p] <= 1'b0;
+        owner_line_q[p] <= '0;
+        owner_line_pa_q[p] <= '0;
       end
     end else begin
+      logic snoop_inv_still_pend_v;
+      snoop_inv_still_pend_v = snoop_inv_pending_q &&
+                               !((state == S_INV) && cbo_ack_q && !bridge_mem_busy && inv_src_snoop_q);
       if (!flush_i) flush_ack_r <= 1'b0;
       if (flush_i && !flush_ack_r) flush_requested_q <= 1'b1;
       if (!IS_FETCH && inv_valid_i && !inv_pending_q) begin
@@ -962,10 +1006,20 @@ module mosaic_l1_cache_path #(
         inv_addr_q <= inv_pa_i;
       end
 
+      if (!IS_FETCH && (loc_inv_store_valid_i || loc_inv_snoop_valid_i ||
+                        loc_inv_snoop_all_i || inv_valid_i)) begin
+        for (int p = 0; p < MAX_OUTSTANDING; p++) begin
+          owner_line_valid_q[p] <= 1'b0;
+          owner_line_q[p] <= '0;
+        end
+      end
+
       if (kill_c) begin
         for (int p = 0; p < MAX_OUTSTANDING; p++) begin
           if (owner_valid_q[p]) begin
             owner_killed_q[p] <= 1'b1;
+            owner_line_valid_q[p] <= 1'b0;
+            owner_line_q[p] <= '0;
 `ifdef MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL
             owner_valid_q[p] <= 1'b0;
 `endif
@@ -976,12 +1030,16 @@ module mosaic_l1_cache_path #(
         if (cpu_rsp_valid_o && cpu_rsp_ready_i) begin
           owner_valid_q[rsp_slot_q] <= 1'b0;
           owner_rsp_q[rsp_slot_q] <= 1'b0;
+          owner_line_valid_q[rsp_slot_q] <= 1'b0;
+          owner_line_q[rsp_slot_q] <= '0;
           rsp_selected_q <= 1'b0;
         end
       end else if (fast_rsp_avail_c) begin
         if (cpu_rsp_ready_i) begin
           owner_valid_q[rsp_next_c] <= 1'b0;
           owner_rsp_q[rsp_next_c] <= 1'b0;
+          owner_line_valid_q[rsp_next_c] <= 1'b0;
+          owner_line_q[rsp_next_c] <= '0;
         end else begin
           rsp_selected_q <= 1'b1;
           rsp_slot_q <= rsp_next_c;
@@ -1020,17 +1078,27 @@ module mosaic_l1_cache_path #(
         owner_llb_q[free_slot_c] <= loc_llb_en_i;
         owner_pf_q[free_slot_c] <= loc_pf_en_i;
         owner_pf_thresh_q[free_slot_c] <= loc_pf_conf_thresh_i;
+        owner_line_valid_q[free_slot_c] <= 1'b0;
+        owner_line_q[free_slot_c] <= '0;
+        owner_line_pa_q[free_slot_c] <= '0;
       end
 
       if (cache_cpu_resp_valid && cache_owner_found_c) begin
         if (fast_cache_hit_c && cpu_rsp_ready_i) begin
           owner_valid_q[cache_owner_c] <= 1'b0;
           owner_rsp_q[cache_owner_c] <= 1'b0;
+          owner_line_valid_q[cache_owner_c] <= 1'b0;
+          owner_line_q[cache_owner_c] <= '0;
         end else begin
           owner_rsp_q[cache_owner_c] <= 1'b1;
           owner_data_q[cache_owner_c] <= (IS_FETCH && !owner_dbl_q[cache_owner_c]) ? {32'b0, cap_shifted} : cache_cpu_resp_rdata;
           owner_fault_q[cache_owner_c] <= cache_cpu_resp_fault;
           owner_len_q[cache_owner_c] <= owner_dbl_q[cache_owner_c] ? 3'd4 : ((cap_shifted[1:0] == 2'b11) ? 3'd4 : 3'd2);
+          owner_line_valid_q[cache_owner_c] <= !IS_FETCH && cache_cpu_resp_line_valid && !cache_cpu_resp_fault &&
+                                               !kill_c && !(loc_inv_store_valid_i || loc_inv_snoop_valid_i ||
+                                                            loc_inv_snoop_all_i || inv_valid_i);
+          owner_line_q[cache_owner_c]       <= cache_cpu_resp_line;
+          owner_line_pa_q[cache_owner_c]    <= cache_cpu_resp_line_pa;
           if (fast_cache_hit_c) begin
             rsp_selected_q <= 1'b1;
             rsp_slot_q <= cache_owner_c;
@@ -1046,11 +1114,13 @@ module mosaic_l1_cache_path #(
 
       case (state)
         S_IDLE: begin
-          if (flush_pending_c && !owners_live_c && !bridge_mem_busy) begin
+          if ((flush_pending_c || snoop_flush_all_q) && !owners_live_c && !bridge_mem_busy) begin
             state <= S_FLUSH;
             flush_sent <= 1'b0;
-          end else if (inv_pending_q && !owners_live_c && !bridge_mem_busy) begin
+            flush_src_snoop_q <= !flush_pending_c;
+          end else if ((inv_pending_q || snoop_inv_pending_q) && !owners_live_c && !bridge_mem_busy) begin
             state <= S_INV;
+            inv_src_snoop_q <= !inv_pending_q;
             cbo_sent_q <= 1'b0;
             cbo_ack_q <= 1'b0;
           end else if (cbo_offer_c) begin
@@ -1067,7 +1137,12 @@ module mosaic_l1_cache_path #(
           if (cbo_sent_q && cache_cbo_done) cbo_ack_q <= 1'b1;
           if (cbo_ack_q && !bridge_mem_busy) begin
             if (state == S_INV) begin
-              inv_pending_q <= 1'b0;
+              if (inv_src_snoop_q) begin
+                snoop_inv_pending_q <= 1'b0;
+                inv_src_snoop_q <= 1'b0;
+              end else begin
+                inv_pending_q <= 1'b0;
+              end
             end else begin
               owner_rsp_q[cbo_owner_q] <= 1'b1;
               owner_data_q[cbo_owner_q] <= '0;
@@ -1079,14 +1154,39 @@ module mosaic_l1_cache_path #(
         end
         S_FLUSH: begin
           if (cache_flush_valid && cache_flush_ready) flush_sent <= 1'b1;
-          if (cache_flush_done) flush_ack_r <= 1'b1;
-          if (flush_ack_r && !bridge_mem_busy) begin
-            flush_requested_q <= 1'b0;
+          if (cache_flush_done) begin
+            if (flush_src_snoop_q) snoop_flush_ack_q <= 1'b1;
+            else flush_ack_r <= 1'b1;
+          end
+          if ((flush_src_snoop_q ? snoop_flush_ack_q : flush_ack_r) && !bridge_mem_busy) begin
+            if (flush_src_snoop_q) begin
+              snoop_flush_all_q <= 1'b0;
+              snoop_flush_ack_q <= 1'b0;
+              flush_src_snoop_q <= 1'b0;
+            end else begin
+              flush_requested_q <= 1'b0;
+            end
             state <= S_IDLE;
           end
         end
         default: state <= S_IDLE;
       endcase
+
+      if (!IS_FETCH && en_i) begin
+        if (loc_inv_snoop_all_i) begin
+          snoop_flush_all_q <= 1'b1;
+        end else if (loc_inv_snoop_valid_i &&
+                     mosaic_cfg_pkg::mosaic_pa_cacheable(loc_inv_snoop_pa_i)) begin
+          if (!snoop_inv_still_pend_v) begin
+            snoop_inv_pending_q <= 1'b1;
+            snoop_inv_addr_q    <= loc_inv_snoop_pa_i;
+          end else if (snoop_inv_addr_q[ADDR_WIDTH-1:OFFSET_BITS] !=
+                       loc_inv_snoop_pa_i[ADDR_WIDTH-1:OFFSET_BITS]) begin
+            snoop_flush_all_q   <= 1'b1;
+            snoop_inv_pending_q <= 1'b0;
+          end
+        end
+      end
     end
   end
 

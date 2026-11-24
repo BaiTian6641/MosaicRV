@@ -29,6 +29,7 @@ void SetFillWord(VlWide<16>& port, int word_idx, uint64_t val) {
 }
 
 void ClearInputs(Vmosaic_tile_l0* dut) {
+  dut->page_mode_i           = 0;
   dut->req_valid_i           = 0;
   dut->req_pa_i              = 0;
   dut->req_size_i            = 3;
@@ -37,6 +38,11 @@ void ClearInputs(Vmosaic_tile_l0* dut) {
   dut->req_perm_gen_i        = 1;
   dut->req_asid_i            = 1;
   dut->req_owner_gen_i       = 1;
+  dut->req_hart_id_i         = 0;
+  dut->req_priv_i            = 0;
+  dut->req_virt_i            = 0;
+  dut->req_vmid_i            = 0;
+  dut->req_pin_i             = 0;
   dut->fill_valid_i          = 0;
   dut->fill_clean_ok_i       = 1;
   dut->fill_conf_i           = 3;
@@ -47,6 +53,11 @@ void ClearInputs(Vmosaic_tile_l0* dut) {
   dut->fill_perm_gen_i       = 1;
   dut->fill_asid_i           = 1;
   dut->fill_owner_gen_i      = 1;
+  dut->fill_hart_id_i        = 0;
+  dut->fill_priv_i           = 0;
+  dut->fill_virt_i           = 0;
+  dut->fill_vmid_i           = 0;
+  dut->fill_spec_i           = 0;
   for (int w = 0; w < 8; ++w) {
     SetFillWord(dut->fill_data_i, w, 0);
   }
@@ -58,10 +69,15 @@ void ClearInputs(Vmosaic_tile_l0* dut) {
   dut->inv_snoop_pa_i        = 0;
   dut->inv_cmo_i             = 0;
   dut->inv_cmo_pa_i          = 0;
+  dut->inv_l1_evict_i        = 0;
+  dut->inv_l1_evict_pa_i     = 0;
+  dut->inv_page_i            = 0;
+  dut->inv_page_ppn_i        = 0;
   dut->inv_context_i         = 0;
   dut->inv_context_by_asid_i = 0;
   dut->inv_context_asid_i    = 0;
   dut->inv_all_i             = 0;
+  dut->spec_squash_i         = 0;
   dut->dbg_set_i             = 0;
   dut->dbg_way_i             = 0;
 }
@@ -314,6 +330,275 @@ void RunTileL0Suite(Vmosaic_tile_l0* dut,
     rep->Check(dut->req_hit_o == 0,
                std::string(src.name) + " prevented same-cycle fill from entering L0");
   }
+
+  // -------------------------------------------------------------------------
+  // 5. Wave 7 LPP-L0 (page_mode_i=1): Strict 1-line-per-4KiB-page + domain
+  // -------------------------------------------------------------------------
+  Reset(dut, clk);
+  auto SetDomReq = [&](uint8_t hart, uint8_t priv, uint8_t virt, uint16_t vmid,
+                       uint16_t asid, uint16_t perm, uint16_t owner) {
+    dut->page_mode_i     = 1;
+    dut->req_hart_id_i   = hart;
+    dut->req_priv_i      = priv;
+    dut->req_virt_i      = virt;
+    dut->req_vmid_i      = vmid;
+    dut->req_asid_i      = asid;
+    dut->req_perm_gen_i  = perm;
+    dut->req_owner_gen_i = owner;
+  };
+  auto SetDomFill = [&](uint8_t hart, uint8_t priv, uint8_t virt, uint16_t vmid,
+                        uint16_t asid, uint16_t perm, uint16_t owner, uint8_t spec) {
+    dut->page_mode_i      = 1;
+    dut->fill_hart_id_i   = hart;
+    dut->fill_priv_i      = priv;
+    dut->fill_virt_i      = virt;
+    dut->fill_vmid_i      = vmid;
+    dut->fill_asid_i      = asid;
+    dut->fill_perm_gen_i  = perm;
+    dut->fill_owner_gen_i = owner;
+    dut->fill_spec_i      = spec;
+  };
+
+  // Fill pa_p0a in page 0x80000 (LPP set 0), then fill another line in SAME 4KiB page
+  const uint64_t pa_p0a = 0x80000000ULL;
+  const uint64_t pa_p0b = 0x80000400ULL;
+  const uint64_t pa_p16 = 0x80010000ULL;  // distinct page 0x80010, also LPP set 0
+  ClearInputs(dut);
+  SetDomFill(0, 3, 0, 1, 5, 1, 1, 0);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = pa_p0a;
+  for (int w = 0; w < 8; ++w) SetFillWord(dut->fill_data_i, w, 0xA0A0000000000000ULL + uint64_t(w));
+  Step(dut, clk);
+
+  ClearInputs(dut);
+  SetDomFill(0, 3, 0, 1, 5, 1, 1, 0);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = pa_p0b;  // SAME 4KiB page -> must replace pa_p0a in place
+  for (int w = 0; w < 8; ++w) SetFillWord(dut->fill_data_i, w, 0xB0B0000000000000ULL + uint64_t(w));
+  dut->eval();
+  rep->Check(dut->fill_installed_o == 1 && dut->evict_valid_o == 1 &&
+                 dut->evict_pa_line_o == (pa_p0a >> 6) &&
+                 dut->evict_ppn_o == (pa_p0a >> 12),
+             "lpp-l0: second line on same 4KiB page replaces first entry and exports eviction");
+  Step(dut, clk);
+
+  int set0_valid_cnt = 0;
+  for (int w = 0; w < 2; ++w) {
+    ClearInputs(dut);
+    dut->dbg_set_i = 0;
+    dut->dbg_way_i = static_cast<uint8_t>(w);
+    dut->eval();
+    if (dut->dbg_valid_o) set0_valid_cnt++;
+  }
+  rep->Check(set0_valid_cnt == 1,
+             "lpp-l0: strictly at most 1 resident line for that 4KiB page in set 0");
+
+  ClearInputs(dut);
+  SetDomReq(0, 3, 0, 1, 5, 1, 1);
+  dut->req_valid_i = 1;
+  dut->req_pa_i    = pa_p0a;
+  dut->eval();
+  rep->Check(dut->req_hit_o == 0, "lpp-l0: displaced line on same page misses");
+  dut->req_pa_i = pa_p0b;
+  dut->eval();
+  rep->Check(dut->req_hit_o == 1 && dut->req_data_o == 0xB0B0000000000000ULL,
+             "lpp-l0: replacement line on same page hits with exact data");
+
+  // Fill distinct page pa_p16 (set 0, way 1) -> coexists cleanly with pa_p0b
+  ClearInputs(dut);
+  SetDomFill(0, 3, 0, 1, 5, 1, 1, 0);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = pa_p16;
+  for (int w = 0; w < 8; ++w) SetFillWord(dut->fill_data_i, w, 0xC0C0000000000000ULL + uint64_t(w));
+  Step(dut, clk);
+  ClearInputs(dut);
+  SetDomReq(0, 3, 0, 1, 5, 1, 1);
+  dut->req_valid_i = 1;
+  dut->req_pa_i    = pa_p0b;
+  dut->eval();
+  const bool hit_p0b = (dut->req_hit_o == 1);
+  dut->req_pa_i = pa_p16;
+  dut->eval();
+  rep->Check(hit_p0b && dut->req_hit_o == 1,
+             "lpp-l0: distinct 4KiB pages mapping to set 0 coexist across 2 ways");
+
+  // -------------------------------------------------------------------------
+  // 6. Cross-priv / VMID / V / ASID / hart isolation (catches CROSS_PRIV_HIT)
+  // -------------------------------------------------------------------------
+  ClearInputs(dut);
+  SetDomReq(1, 3, 0, 1, 5, 1, 1);  // wrong hart_id
+  dut->req_valid_i = 1;
+  dut->req_pa_i    = pa_p0b;
+  dut->eval();
+  rep->Check(dut->req_hit_o == 0, "isolation: mismatched hart_id misses");
+
+  SetDomReq(0, 1, 0, 1, 5, 1, 1);  // wrong priv (S instead of M)
+  dut->eval();
+  rep->Check(dut->req_hit_o == 0, "isolation: mismatched priv misses (catches CROSS_PRIV_HIT)");
+
+  SetDomReq(0, 3, 1, 1, 5, 1, 1);  // wrong virt V=1
+  dut->eval();
+  rep->Check(dut->req_hit_o == 0, "isolation: mismatched virt bit misses");
+
+  SetDomReq(0, 3, 0, 2, 5, 1, 1);  // wrong vmid
+  dut->eval();
+  rep->Check(dut->req_hit_o == 0, "isolation: mismatched vmid misses");
+
+  // Zero-scrubbing verification on inv_page_i & inv_l1_evict_i (catches NO_SCRUB)
+  const uint32_t scrub_b4_page = dut->scrub_ctr_o;
+  ClearInputs(dut);
+  dut->page_mode_i    = 1;
+  dut->inv_page_i     = 1;
+  dut->inv_page_ppn_i = pa_p0b >> 12;
+  Step(dut, clk);
+  rep->Check(dut->scrub_ctr_o > scrub_b4_page,
+             "zero-scrub: inv_page_i incremented scrub_ctr_o");
+  bool page_scrubbed = true;
+  for (int w = 0; w < 2; ++w) {
+    ClearInputs(dut);
+    dut->dbg_set_i = 0;
+    dut->dbg_way_i = static_cast<uint8_t>(w);
+    dut->eval();
+    // Wait: pa_p16 is in one way and should remain untouched; the invalidated way must be valid=0 & data=0!
+    if (!dut->dbg_valid_o && dut->dbg_data_w0_o != 0ULL) page_scrubbed = false;
+  }
+  rep->Check(page_scrubbed,
+             "zero-scrub: inv_page_i zeroed data_mem_q of invalidated slot (catches NO_SCRUB)");
+
+  // Now inv_l1_evict_i on pa_p16 and confirm ALL ways in set 0 are invalid & scrubbed to 0
+  ClearInputs(dut);
+  dut->page_mode_i       = 1;
+  dut->inv_l1_evict_i    = 1;
+  dut->inv_l1_evict_pa_i = pa_p16;
+  Step(dut, clk);
+  bool set0_all_scrubbed = true;
+  for (int w = 0; w < 2; ++w) {
+    ClearInputs(dut);
+    dut->dbg_set_i = 0;
+    dut->dbg_way_i = static_cast<uint8_t>(w);
+    dut->eval();
+    if (dut->dbg_valid_o != 0 || dut->dbg_data_w0_o != 0ULL) set0_all_scrubbed = false;
+  }
+  rep->Check(set0_all_scrubbed,
+             "zero-scrub: inv_l1_evict_i cleared and zero-scrubbed all data words (catches NO_SCRUB)");
+
+  // -------------------------------------------------------------------------
+  // 7. Speculative fill refusal & spec_squash zero-scrub (catches SPEC_EVICT_COMMITTED)
+  // -------------------------------------------------------------------------
+  const uint64_t pa_s1_w0 = 0x80001000ULL;  // LPP set 1
+  const uint64_t pa_s1_w1 = 0x80011000ULL;  // LPP set 1
+  const uint64_t pa_s1_w2 = 0x80021000ULL;  // LPP set 1 (3rd page)
+  ClearInputs(dut);
+  SetDomFill(0, 3, 0, 0, 1, 1, 1, /*spec=*/0);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = pa_s1_w0;
+  SetFillWord(dut->fill_data_i, 0, 0x1111222233334444ULL);
+  Step(dut, clk);
+  ClearInputs(dut);
+  SetDomFill(0, 3, 0, 0, 1, 1, 1, /*spec=*/0);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = pa_s1_w1;
+  SetFillWord(dut->fill_data_i, 0, 0x5555666677778888ULL);
+  Step(dut, clk);
+
+  const uint32_t ev_ref_b4 = dut->evict_refused_ctr_o;
+  ClearInputs(dut);
+  SetDomFill(0, 3, 0, 0, 1, 1, 1, /*spec=*/1);  // SPECULATIVE fill vs 2 COMMITTED ways
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = pa_s1_w2;
+  SetFillWord(dut->fill_data_i, 0, 0x9999AAAABBBBCCCCULL);
+  dut->eval();
+  rep->Check(dut->fill_rejected_o == 1 && dut->fill_installed_o == 0 &&
+                 dut->evict_refused_o == 1,
+             "security: speculative fill refused when both ways hold committed lines (catches SPEC_EVICT_COMMITTED)");
+  Step(dut, clk);
+  rep->Check(dut->evict_refused_ctr_o > ev_ref_b4,
+             "security: evict_refused_ctr_o incremented on refused speculative eviction");
+
+  // Confirm BOTH committed lines remain resident and uncorrupted
+  ClearInputs(dut);
+  SetDomReq(0, 3, 0, 0, 1, 1, 1);
+  dut->req_valid_i = 1;
+  dut->req_pa_i    = pa_s1_w0;
+  dut->eval();
+  const bool c0_ok = (dut->req_hit_o == 1 && dut->req_data_o == 0x1111222233334444ULL);
+  dut->req_pa_i = pa_s1_w1;
+  dut->eval();
+  rep->Check(c0_ok && dut->req_hit_o == 1 && dut->req_data_o == 0x5555666677778888ULL,
+             "security: committed lines preserved after speculative eviction refusal");
+
+  // Speculative install into empty set 3 + spec_squash_i zero-scrubs it
+  const uint64_t pa_s3 = 0x80003000ULL;
+  ClearInputs(dut);
+  SetDomFill(0, 3, 0, 0, 1, 1, 1, /*spec=*/1);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = pa_s3;
+  SetFillWord(dut->fill_data_i, 0, 0xFEEDFACECAFEBEEFULL);
+  Step(dut, clk);
+  ClearInputs(dut);
+  dut->page_mode_i   = 1;
+  dut->spec_squash_i = 1;
+  Step(dut, clk);
+  bool set3_scrubbed = true;
+  for (int w = 0; w < 2; ++w) {
+    ClearInputs(dut);
+    dut->dbg_set_i = 3;
+    dut->dbg_way_i = static_cast<uint8_t>(w);
+    dut->eval();
+    if (dut->dbg_valid_o != 0 || dut->dbg_spec_o != 0 || dut->dbg_data_w0_o != 0ULL) {
+      set3_scrubbed = false;
+    }
+  }
+  rep->Check(set3_scrubbed, "security: spec_squash_i zero-scrubbed speculative L0 entry");
+
+  // -------------------------------------------------------------------------
+  // 8. Pinned entry protection (catches MOSAIC_L0_MUTANT_IGNORE_PIN)
+  // -------------------------------------------------------------------------
+  const uint64_t pa_s2_w0 = 0x80002000ULL;  // LPP set 2
+  const uint64_t pa_s2_w1 = 0x80012000ULL;  // LPP set 2
+  const uint64_t pa_s2_w2 = 0x80022000ULL;  // LPP set 2 (3rd page)
+  ClearInputs(dut);
+  SetDomFill(0, 3, 0, 0, 1, 1, 1, 0);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = pa_s2_w0;
+  SetFillWord(dut->fill_data_i, 0, 0x0101010101010101ULL);
+  Step(dut, clk);
+  ClearInputs(dut);
+  SetDomFill(0, 3, 0, 0, 1, 1, 1, 0);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = pa_s2_w1;
+  SetFillWord(dut->fill_data_i, 0, 0x0202020202020202ULL);
+  Step(dut, clk);
+  // Touch pa_s2_w1 so PLRU points to pa_s2_w0 (way 0) as victim
+  ClearInputs(dut);
+  SetDomReq(0, 3, 0, 0, 1, 1, 1);
+  dut->req_valid_i = 1;
+  dut->req_pa_i    = pa_s2_w1;
+  Step(dut, clk);
+
+  // Pin pa_s2_w0 while filling pa_s2_w2 -> MUST redirect eviction to pa_s2_w1!
+  ClearInputs(dut);
+  SetDomReq(0, 3, 0, 0, 1, 1, 1);
+  dut->req_valid_i = 1;
+  dut->req_pa_i    = pa_s2_w0;
+  dut->req_pin_i   = 1;
+  SetDomFill(0, 3, 0, 0, 1, 1, 1, 0);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = pa_s2_w2;
+  SetFillWord(dut->fill_data_i, 0, 0x0303030303030303ULL);
+  dut->eval();
+  rep->Check(dut->fill_installed_o == 1 && dut->evict_valid_o == 1 &&
+                 dut->evict_pa_line_o == (pa_s2_w1 >> 6),
+             "security: pinned lookup entry protected from PLRU victim selection (catches IGNORE_PIN)");
+  Step(dut, clk);
+
+  ClearInputs(dut);
+  SetDomReq(0, 3, 0, 0, 1, 1, 1);
+  dut->req_valid_i = 1;
+  dut->req_pa_i    = pa_s2_w0;
+  dut->eval();
+  rep->Check(dut->req_hit_o == 1 && dut->req_data_o == 0x0101010101010101ULL,
+             "security: pinned entry pa_s2_w0 remained intact after concurrent fill");
 }
 
 }  // namespace

@@ -70,6 +70,8 @@ module mosaic_predictor_tb (
   logic        unused_pred_bpu_valid;
   logic [11:0] unused_pred_spec_ghr;
   logic [31:0] unused_pred_spec_ghr32;
+  logic [63:0] unused_pred_spec_ghr64;
+  logic [15:0] unused_pred_spec_phr16;
   /* verilator lint_on UNUSEDSIGNAL */
 
   mosaic_predictor u_pred (
@@ -108,7 +110,9 @@ module mosaic_predictor_tb (
       .ras_overflow        (ras_overflow),
       .ras_underflow       (ras_underflow),
       .o_spec_ghr          (unused_pred_spec_ghr),
-      .o_spec_ghr32        (unused_pred_spec_ghr32)
+      .o_spec_ghr32        (unused_pred_spec_ghr32),
+      .o_spec_ghr64        (unused_pred_spec_ghr64),
+      .o_spec_phr16        (unused_pred_spec_phr16)
   );
 
   // Read back from the instance rather than from a second `include of the

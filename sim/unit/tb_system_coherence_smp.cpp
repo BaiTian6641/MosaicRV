@@ -1154,9 +1154,11 @@ std::vector<uint8_t> BuildSmpRamProgram() {
   a.Li64(T2, MEM_FENCEI_SLOT);
   a.Sd(S1, T2, 8);
 
-  // 2. Coherence Invalidation test: warm Tile-L0 & LLB on MEM_COH_BUF0 (1-load loop + 40c fill settle + hit probe)
+  // 2. Coherence Invalidation test: warm Tile-L0 & LLB on MEM_COH_BUF0
+  //    (48 warm loads let IMC fill complete + ROB-head Tile-L0 hit promote
+  //     spec->committed before the loop-exit branch mispredict, + settle + hit probe)
   a.Li64(T0, MEM_COH_BUF0);
-  a.Addi(T2, X0, 8);
+  a.Addi(T2, X0, 48);
   a.Addi(S2, X0, 0);
   a.Label("h1_warm_loop");
   a.Ld(T1, T0, 0);

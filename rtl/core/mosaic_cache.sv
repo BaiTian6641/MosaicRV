@@ -269,6 +269,13 @@ module mosaic_cache #(
   output logic                        ev_writeback,
   output logic                        ev_fault,
 
+  // --------------------------------------------------- line response & evict
+  output logic                        cpu_resp_line_valid_o,
+  output logic [LINE_BITS-1:0]        cpu_resp_line_o,
+  output logic [ADDR_WIDTH-1:0]       cpu_resp_line_pa_o,
+  output logic                        ev_evict_o,
+  output logic [ADDR_WIDTH-1:0]       ev_evict_pa_o,
+
   // ---------------------------------------------------------- observability
   output logic [ENT_CNT_BITS-1:0]     o_outstanding
 );
@@ -311,6 +318,9 @@ module mosaic_cache #(
   logic [CPU_DATA_WIDTH-1:0] hit_resp_data_r;
   logic [ID_WIDTH-1:0]       hit_resp_id_r;
   logic [EPOCH_WIDTH-1:0]    hit_resp_epoch_r;
+  logic                      hit_resp_line_valid_r;
+  logic [LINE_BITS-1:0]      hit_resp_line_r;
+  logic [ADDR_WIDTH-1:0]     hit_resp_line_pa_r;
 
   // Elaboration guards: a geometry this module cannot represent is an
   // elaboration error, not a silent misbuild.
@@ -752,6 +762,13 @@ module mosaic_cache #(
 `endif
   assign cpu_resp_epoch_o = hit_resp_valid_r ? hit_resp_epoch_r : wepoch[oldest_idx][drain_slot];
 
+  logic drain_line_valid_c;
+  assign drain_line_valid_c = drain_valid && !drain_fault && !wwe[oldest_idx][drain_slot];
+  assign cpu_resp_line_valid_o = hit_resp_valid_r ? (hit_resp_line_valid_r && !hit_resp_fault_r)
+                                                  : drain_line_valid_c;
+  assign cpu_resp_line_o       = hit_resp_valid_r ? hit_resp_line_r    : e_data[oldest_idx];
+  assign cpu_resp_line_pa_o    = hit_resp_valid_r ? hit_resp_line_pa_r : e_line[oldest_idx];
+
   // The oldest entry, once installed or faulted, frees as soon as its last
   // waiter has been answered. `drain_free_c` is that last cycle.
   logic drain_free_c;
@@ -786,6 +803,7 @@ module mosaic_cache #(
     ev_refill    <= 1'b0;
     ev_writeback <= 1'b0;
     ev_fault     <= 1'b0;
+    ev_evict_o   <= 1'b0;
     flush_done   <= 1'b0;
     cbo_done     <= 1'b0;
 
@@ -805,11 +823,16 @@ module mosaic_cache #(
       cbo_pending_q    <= 1'b0;
       cbo_op_q         <= '0;
       cbo_addr_q       <= '0;
-      hit_resp_valid_r <= 1'b0;
-      hit_resp_fault_r <= 1'b0;
-      hit_resp_data_r  <= '0;
-      hit_resp_id_r    <= '0;
-      hit_resp_epoch_r <= '0;
+      hit_resp_valid_r      <= 1'b0;
+      hit_resp_fault_r      <= 1'b0;
+      hit_resp_data_r       <= '0;
+      hit_resp_id_r         <= '0;
+      hit_resp_epoch_r      <= '0;
+      hit_resp_line_valid_r <= 1'b0;
+      hit_resp_line_r       <= '0;
+      hit_resp_line_pa_r    <= '0;
+      ev_evict_o            <= 1'b0;
+      ev_evict_pa_o         <= '0;
       for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
         e_valid[i]     <= 1'b0;
         e_line[i]      <= '0;
@@ -837,15 +860,20 @@ module mosaic_cache #(
         hit_resp_epoch_r <= cpu_req_epoch_i;
       end
       if (cpu_accept_c && is_icache_store) begin
-        hit_resp_valid_r <= 1'b1;
-        hit_resp_fault_r <= 1'b1;
-        hit_resp_data_r  <= '0;
+        hit_resp_valid_r      <= 1'b1;
+        hit_resp_fault_r      <= 1'b1;
+        hit_resp_data_r       <= '0;
+        hit_resp_line_valid_r <= 1'b0;
       end else if (cpu_accept_c && hit_c) begin
-        hit_resp_valid_r <= 1'b1;
-        hit_resp_fault_r <= 1'b0;
-        hit_resp_data_r  <= data_mem[req_index][hit_way][int'(req_word) * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+        hit_resp_valid_r      <= 1'b1;
+        hit_resp_fault_r      <= 1'b0;
+        hit_resp_data_r       <= data_mem[req_index][hit_way][int'(req_word) * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+        hit_resp_line_valid_r <= !cpu_req_we;
+        hit_resp_line_r       <= data_mem[req_index][hit_way];
+        hit_resp_line_pa_r    <= req_line;
       end else if (hit_resp_valid_r) begin
-        hit_resp_valid_r <= 1'b0;
+        hit_resp_valid_r      <= 1'b0;
+        hit_resp_line_valid_r <= 1'b0;
       end
 
       // ---------------------------------------------------- store-hit merge
@@ -1008,6 +1036,8 @@ module mosaic_cache #(
                   // store's bytes would.
                   data_mem[cbo_index][cbo_way] <= {LINE_BITS{1'b0}};
                   dirty[cbo_index][cbo_way]    <= 1'b1;
+                  ev_evict_o                   <= 1'b1;
+                  ev_evict_pa_o                <= cbo_line_addr;
                   cbo_pending_q <= 1'b0;
                   cbo_done      <= 1'b1;
                 end else begin
@@ -1042,6 +1072,10 @@ module mosaic_cache #(
         end
 
         ST_INSTALL: begin
+          if (valid[inst_set][inst_way]) begin
+            ev_evict_o    <= 1'b1;
+            ev_evict_pa_o <= {tag_mem[inst_set][inst_way], inst_set, {OFFSET_BITS{1'b0}}};
+          end
           valid[inst_set][inst_way] <= 1'b1;
           tag_mem[inst_set][inst_way] <= e_line[inst_idx][ADDR_WIDTH-1:OFFSET_BITS+INDEX_BITS];
           data_mem[inst_set][inst_way] <= inst_line_data;
@@ -1060,6 +1094,10 @@ module mosaic_cache #(
                        dirty[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]]) begin
             state <= ST_FLUSH_WB;
           end else begin
+            if (valid[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]]) begin
+              ev_evict_o    <= 1'b1;
+              ev_evict_pa_o <= flush_addr;
+            end
             valid[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]] <= 1'b0;
             dirty[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]] <= 1'b0;
             if (flush_way == (WAY_BITS+1)'(WAYS-1)) begin
@@ -1073,7 +1111,9 @@ module mosaic_cache #(
 
         ST_FLUSH_WB: begin
           if (mem_req_ready) begin
-            ev_writeback <= 1'b1;
+            ev_writeback  <= 1'b1;
+            ev_evict_o    <= 1'b1;
+            ev_evict_pa_o <= flush_addr;
             valid[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]] <= 1'b0;
             dirty[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]] <= 1'b0;
             if (flush_way == (WAY_BITS+1)'(WAYS-1)) begin
@@ -1095,6 +1135,8 @@ module mosaic_cache #(
         end
 
         ST_INV_DROP: begin
+          ev_evict_o    <= 1'b1;
+          ev_evict_pa_o <= {tag_mem[inv_idx][inv_way], inv_idx, {OFFSET_BITS{1'b0}}};
           valid[inv_idx][inv_way] <= 1'b0;
           dirty[inv_idx][inv_way] <= 1'b0;
           inv_pending_q <= 1'b0;
@@ -1126,6 +1168,8 @@ module mosaic_cache #(
         // An invalidate's drop, and a flush's second half: the tag goes, and no
         // write transfer is performed.
         ST_CBO_DROP: begin
+          ev_evict_o    <= 1'b1;
+          ev_evict_pa_o <= cbo_wb_addr;
           valid[cbo_index][cbo_way] <= 1'b0;
           dirty[cbo_index][cbo_way] <= 1'b0;
           cbo_pending_q <= 1'b0;
@@ -1139,6 +1183,10 @@ module mosaic_cache #(
         // the bytes it reads back are the zeros just written.
         ST_CBO_ZERO_MEM: begin
           if (mem_req_ready) begin
+            if (!CboZeroNop) begin
+              ev_evict_o    <= 1'b1;
+              ev_evict_pa_o <= cbo_line_addr;
+            end
             cbo_pending_q <= 1'b0;
             cbo_done      <= 1'b1;
             state         <= ST_RUN;

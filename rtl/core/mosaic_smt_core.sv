@@ -382,6 +382,34 @@ module mosaic_smt_core #(
   // Thread 0 (`u_h0`, HART_ID = 0) and Thread 1 (`u_h1`, HART_ID = 1)
   // =========================================================================
   /* verilator lint_off PINCONNECTEMPTY */
+  // Peer hardware coherence snoop: store/AMO/CBO writes on either SMT hart invalidate peer's L0/LLB
+  logic        h0_peer_wr_v_c, h1_peer_wr_v_c;
+  logic        h0_ext_wr_valid_c, h1_ext_wr_valid_c;
+  logic [63:0] h0_ext_wr_addr_c,  h1_ext_wr_addr_c;
+  logic [3:0]  h0_ext_wr_bytes_c, h1_ext_wr_bytes_c;
+  logic        h0_snoop_coll_c,   h1_snoop_coll_c;
+
+  assign h0_peer_wr_v_c    = h1_dmem_req_valid_o && h1_dmem_req_ready_i &&
+                             (h1_dmem_req_s.we || h1_dmem_req_s.amo);
+  assign h1_peer_wr_v_c    = h0_dmem_req_valid_o && h0_dmem_req_ready_i &&
+                             (h0_dmem_req_s.we || h0_dmem_req_s.amo);
+
+  assign h0_ext_wr_valid_c = h0_ext_write_valid_i || h0_peer_wr_v_c;
+  assign h0_ext_wr_addr_c  = h0_ext_write_valid_i ? h0_ext_write_addr_i : h1_dmem_req_s.addr;
+  assign h0_ext_wr_bytes_c = h0_ext_write_valid_i
+                           ? h0_ext_write_bytes_i
+                           : (h1_dmem_req_s.size[2] ? 4'd8 : 4'(1 << h1_dmem_req_s.size[1:0]));
+  assign h0_snoop_coll_c   = h0_ext_write_valid_i && h0_peer_wr_v_c &&
+                             (h0_ext_write_addr_i[63:6] != h1_dmem_req_s.addr[63:6]);
+
+  assign h1_ext_wr_valid_c = h1_ext_write_valid_i || h1_peer_wr_v_c;
+  assign h1_ext_wr_addr_c  = h1_ext_write_valid_i ? h1_ext_write_addr_i : h0_dmem_req_s.addr;
+  assign h1_ext_wr_bytes_c = h1_ext_write_valid_i
+                           ? h1_ext_write_bytes_i
+                           : (h0_dmem_req_s.size[2] ? 4'd8 : 4'(1 << h0_dmem_req_s.size[1:0]));
+  assign h1_snoop_coll_c   = h1_ext_write_valid_i && h1_peer_wr_v_c &&
+                             (h1_ext_write_addr_i[63:6] != h0_dmem_req_s.addr[63:6]);
+
   mosaic_core #(
       .HART_ID  (SMT_HART0_PARAM),
       .RESET_PC (HART0_RESET_PC)
@@ -394,7 +422,7 @@ module mosaic_smt_core #(
       .loc_llb_en_i         (1'b0),
       .loc_pf_en_i          (1'b0),
       .loc_pf_conf_thresh_i (2'b0),
-      .loc_snoop_all_i      (1'b0),
+      .loc_snoop_all_i      (h0_snoop_coll_c),
       .lane_quota_req_i     (1'b0),
       .lane_quota_val_i     (4'd0),
       .vec_coalesce_dis_i   (1'b0),
@@ -415,9 +443,9 @@ module mosaic_smt_core #(
       .dmem_rsp_valid       (h0_dmem_rsp_valid_i),
       .dmem_rsp_ready       (h0_dmem_rsp_ready_o),
       .dmem_rsp             (h0_dmem_rsp_s),
-      .ext_write_valid      (h0_ext_write_valid_i),
-      .ext_write_addr       (h0_ext_write_addr_i),
-      .ext_write_bytes      (h0_ext_write_bytes_i),
+      .ext_write_valid      (h0_ext_wr_valid_c),
+      .ext_write_addr       (h0_ext_wr_addr_c),
+      .ext_write_bytes      (h0_ext_wr_bytes_c),
       .o_mem_res_valid      (),
       .o_mem_res_granule    (),
       .o_mem_lr_ctr         (),
@@ -769,7 +797,7 @@ module mosaic_smt_core #(
       .loc_llb_en_i         (1'b0),
       .loc_pf_en_i          (1'b0),
       .loc_pf_conf_thresh_i (2'b0),
-      .loc_snoop_all_i      (1'b0),
+      .loc_snoop_all_i      (h1_snoop_coll_c),
       .lane_quota_req_i     (1'b0),
       .lane_quota_val_i     (4'd0),
       .vec_coalesce_dis_i   (1'b0),
@@ -790,9 +818,9 @@ module mosaic_smt_core #(
       .dmem_rsp_valid       (h1_dmem_rsp_valid_i),
       .dmem_rsp_ready       (h1_dmem_rsp_ready_o),
       .dmem_rsp             (h1_dmem_rsp_s),
-      .ext_write_valid      (h1_ext_write_valid_i),
-      .ext_write_addr       (h1_ext_write_addr_i),
-      .ext_write_bytes      (h1_ext_write_bytes_i),
+      .ext_write_valid      (h1_ext_wr_valid_c),
+      .ext_write_addr       (h1_ext_wr_addr_c),
+      .ext_write_bytes      (h1_ext_wr_bytes_c),
       .o_mem_res_valid      (),
       .o_mem_res_granule    (),
       .o_mem_lr_ctr         (),

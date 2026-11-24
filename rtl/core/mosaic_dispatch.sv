@@ -236,6 +236,18 @@ module mosaic_dispatch #(
     input  logic [DSP_TAG_W-1:0]        wu1_tag_i          = {DSP_TAG_W{1'b0}},
     input  logic [DSP_IGEN_W-1:0]       wu1_gen_i          = {DSP_IGEN_W{1'b0}},
     input  logic [DSP_XLEN-1:0]         wu1_val_i          = {DSP_XLEN{1'b0}},
+    input  logic                        wu2_valid_i        = 1'b0,
+    input  logic [DSP_TAG_W-1:0]        wu2_tag_i          = {DSP_TAG_W{1'b0}},
+    input  logic [DSP_IGEN_W-1:0]       wu2_gen_i          = {DSP_IGEN_W{1'b0}},
+    input  logic [DSP_XLEN-1:0]         wu2_val_i          = {DSP_XLEN{1'b0}},
+    input  logic                        wu3_valid_i        = 1'b0,
+    input  logic [DSP_TAG_W-1:0]        wu3_tag_i          = {DSP_TAG_W{1'b0}},
+    input  logic [DSP_IGEN_W-1:0]       wu3_gen_i          = {DSP_IGEN_W{1'b0}},
+    input  logic [DSP_XLEN-1:0]         wu3_val_i          = {DSP_XLEN{1'b0}},
+    input  logic                        wu4_valid_i        = 1'b0,
+    input  logic [DSP_TAG_W-1:0]        wu4_tag_i          = {DSP_TAG_W{1'b0}},
+    input  logic [DSP_IGEN_W-1:0]       wu4_gen_i          = {DSP_IGEN_W{1'b0}},
+    input  logic [DSP_XLEN-1:0]         wu4_val_i          = {DSP_XLEN{1'b0}},
 
     // ------------------------------------------------------ decoded macros in
     // Oldest-first decode lanes; every instruction keeps its own identity.
@@ -696,13 +708,13 @@ module mosaic_dispatch #(
 `endif
   logic                 head1_fire;
   logic                 h1_need_s1, h1_need_s2, h1_need_s3;
-  logic                 s1_wu0_hit_c, s1_wu1_hit_c, s1_wu_hit_c;
-  logic                 s2_wu0_hit_c, s2_wu1_hit_c, s2_wu_hit_c;
-  logic                 s3_wu0_hit_c, s3_wu1_hit_c, s3_wu_hit_c;
+  logic                 s1_wu0_hit_c, s1_wu1_hit_c, s1_wu2_hit_c, s1_wu3_hit_c, s1_wu4_hit_c, s1_wu_hit_c;
+  logic                 s2_wu0_hit_c, s2_wu1_hit_c, s2_wu2_hit_c, s2_wu3_hit_c, s2_wu4_hit_c, s2_wu_hit_c;
+  logic                 s3_wu0_hit_c, s3_wu1_hit_c, s3_wu2_hit_c, s3_wu3_hit_c, s3_wu4_hit_c, s3_wu_hit_c;
   logic [DSP_XLEN-1:0]  s1_wu_val_c, s2_wu_val_c, s3_wu_val_c;
-  logic                 h1_s1_wu0_hit_c, h1_s1_wu1_hit_c, h1_s1_wu_hit_c;
-  logic                 h1_s2_wu0_hit_c, h1_s2_wu1_hit_c, h1_s2_wu_hit_c;
-  logic                 h1_s3_wu0_hit_c, h1_s3_wu1_hit_c, h1_s3_wu_hit_c;
+  logic                 h1_s1_wu0_hit_c, h1_s1_wu1_hit_c, h1_s1_wu2_hit_c, h1_s1_wu3_hit_c, h1_s1_wu4_hit_c, h1_s1_wu_hit_c;
+  logic                 h1_s2_wu0_hit_c, h1_s2_wu1_hit_c, h1_s2_wu2_hit_c, h1_s2_wu3_hit_c, h1_s2_wu4_hit_c, h1_s2_wu_hit_c;
+  logic                 h1_s3_wu0_hit_c, h1_s3_wu1_hit_c, h1_s3_wu2_hit_c, h1_s3_wu3_hit_c, h1_s3_wu4_hit_c, h1_s3_wu_hit_c;
   logic [DSP_XLEN-1:0]  h1_s1_wu_val_c, h1_s2_wu_val_c, h1_s3_wu_val_c;
   logic                 h1_s1_share_c, h1_s2_share_c, h1_s3_share_c;
   logic [1:0]           h1_s1_share_src_c, h1_s2_share_src_c, h1_s3_share_src_c;
@@ -815,6 +827,13 @@ module mosaic_dispatch #(
   logic                       s1_has_cls, s2_has_cls, head_has_locality;
   logic [DSP_CLS_W-1:0]       head_prod_cluster;
   logic                       last_steered_cls_q;
+`ifndef MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER
+  logic                       prev_dst_valid_q;
+  logic [DSP_TAG_W-1:0]       prev_dst_tag_q;
+  logic [DSP_IGEN_W-1:0]      prev_dst_gen_q;
+  logic [DSP_CLS_W-1:0]       prev_dst_cluster_q;
+  logic                       co_steer_match_c;
+`endif
   logic                       steer_req_locality;
   logic                       steer_req_locality_en;
   logic                       clu_own_ctrl_valid;
@@ -1380,7 +1399,31 @@ module mosaic_dispatch #(
   // that queue's grant is the port the core routes to the shared units.
   assign head_is_shared_c = (head.meta.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
                             (head.meta.class_ == mosaic_uop_pkg::UOP_FP);
+`ifndef MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER
+  assign co_steer_match_c = (DSP_CLUSTERS >= 2) && fast_disp_en_i &&
+                            (fab_sched_mode == 2'd0) && !fab_dyn && !lt_steer_en_i &&
+                            !head_is_shared_c && !head.sys && !head.vec &&
+                            ((head.meta.class_ == mosaic_uop_pkg::UOP_ALU) ||
+                             (head.meta.class_ == mosaic_uop_pkg::UOP_BRANCH)) &&
+                            prev_dst_valid_q &&
+                            !((prev_dst_cluster_q == DSP_CLS_W'(1)) && clu1_blocked) &&
+                            ((!head.s1_x0 && !head.s1_const &&
+                              (head.s1_tag == prev_dst_tag_q) && (head.s1_gen == prev_dst_gen_q)) ||
+                             (!head.s2_x0 && !head.s2_const &&
+                              (head.s2_tag == prev_dst_tag_q) && (head.s2_gen == prev_dst_gen_q)));
 
+  always_comb begin
+    fab_cluster_eff = fab_dyn ? ((fab_steer_unit < DSP_ST_W'(DSP_CLUSTERS))
+                                 ? DSP_CLS_W'(fab_steer_unit)
+                                 : DSP_CLS_W'(0))
+                             : ((lt_steer_en_i && !head_is_shared_c)
+                                ? lt_steer_cluster_i
+                                : (co_steer_match_c ? prev_dst_cluster_q : head.cluster));
+    fab_route_lsu   = fab_dyn && fab_steer_grant &&
+                      (fab_steer_unit == DSP_ST_W'(DSP_LSU_UNIT));
+    fab_route_clu   = fab_dyn && fab_steer_grant && !fab_route_lsu;
+  end
+`else
   always_comb begin
     fab_cluster_eff = fab_dyn ? ((fab_steer_unit < DSP_ST_W'(DSP_CLUSTERS))
                                  ? DSP_CLS_W'(fab_steer_unit)
@@ -1392,6 +1435,7 @@ module mosaic_dispatch #(
                       (fab_steer_unit == DSP_ST_W'(DSP_LSU_UNIT));
     fab_route_clu   = fab_dyn && fab_steer_grant && !fab_route_lsu;
   end
+`endif
 
   assign head_goes_lsu = head_is_mem || fab_route_lsu;
   assign head_goes_clu = !head_is_mem && !head_is_sys &&
@@ -1551,8 +1595,20 @@ module mosaic_dispatch #(
   assign s1_wu1_hit_c = fast_disp_en_i && head_valid && !recovering &&
                         !head.s1_x0 && !head.s1_const && !operand_held_q[0] &&
                         wu1_valid_i && (head.s1_tag == wu1_tag_i) && (head.s1_gen == wu1_gen_i);
-  assign s1_wu_hit_c  = s1_wu0_hit_c || s1_wu1_hit_c;
-  assign s1_wu_val_c  = s1_wu0_hit_c ? wu0_val_i : wu1_val_i;
+  assign s1_wu2_hit_c = fast_disp_en_i && head_valid && !recovering &&
+                        !head.s1_x0 && !head.s1_const && !operand_held_q[0] &&
+                        wu2_valid_i && (head.s1_tag == wu2_tag_i) && (head.s1_gen == wu2_gen_i);
+  assign s1_wu3_hit_c = fast_disp_en_i && head_valid && !recovering &&
+                        !head.s1_x0 && !head.s1_const && !operand_held_q[0] &&
+                        wu3_valid_i && (head.s1_tag == wu3_tag_i) && (head.s1_gen == wu3_gen_i);
+  assign s1_wu4_hit_c = fast_disp_en_i && head_valid && !recovering &&
+                        !head.s1_x0 && !head.s1_const && !operand_held_q[0] &&
+                        wu4_valid_i && (head.s1_tag == wu4_tag_i) && (head.s1_gen == wu4_gen_i);
+  assign s1_wu_hit_c  = s1_wu0_hit_c || s1_wu1_hit_c || s1_wu2_hit_c || s1_wu3_hit_c || s1_wu4_hit_c;
+  assign s1_wu_val_c  = s1_wu0_hit_c ? wu0_val_i
+                      : (s1_wu1_hit_c ? wu1_val_i
+                      : (s1_wu2_hit_c ? wu2_val_i
+                      : (s1_wu3_hit_c ? wu3_val_i : wu4_val_i)));
 
   assign s2_wu0_hit_c = fast_disp_en_i && head_valid && !recovering &&
                         !head.s2_x0 && !head.s2_const && !operand_held_q[1] &&
@@ -1560,8 +1616,20 @@ module mosaic_dispatch #(
   assign s2_wu1_hit_c = fast_disp_en_i && head_valid && !recovering &&
                         !head.s2_x0 && !head.s2_const && !operand_held_q[1] &&
                         wu1_valid_i && (head.s2_tag == wu1_tag_i) && (head.s2_gen == wu1_gen_i);
-  assign s2_wu_hit_c  = s2_wu0_hit_c || s2_wu1_hit_c;
-  assign s2_wu_val_c  = s2_wu0_hit_c ? wu0_val_i : wu1_val_i;
+  assign s2_wu2_hit_c = fast_disp_en_i && head_valid && !recovering &&
+                        !head.s2_x0 && !head.s2_const && !operand_held_q[1] &&
+                        wu2_valid_i && (head.s2_tag == wu2_tag_i) && (head.s2_gen == wu2_gen_i);
+  assign s2_wu3_hit_c = fast_disp_en_i && head_valid && !recovering &&
+                        !head.s2_x0 && !head.s2_const && !operand_held_q[1] &&
+                        wu3_valid_i && (head.s2_tag == wu3_tag_i) && (head.s2_gen == wu3_gen_i);
+  assign s2_wu4_hit_c = fast_disp_en_i && head_valid && !recovering &&
+                        !head.s2_x0 && !head.s2_const && !operand_held_q[1] &&
+                        wu4_valid_i && (head.s2_tag == wu4_tag_i) && (head.s2_gen == wu4_gen_i);
+  assign s2_wu_hit_c  = s2_wu0_hit_c || s2_wu1_hit_c || s2_wu2_hit_c || s2_wu3_hit_c || s2_wu4_hit_c;
+  assign s2_wu_val_c  = s2_wu0_hit_c ? wu0_val_i
+                      : (s2_wu1_hit_c ? wu1_val_i
+                      : (s2_wu2_hit_c ? wu2_val_i
+                      : (s2_wu3_hit_c ? wu3_val_i : wu4_val_i)));
 
   assign s3_wu0_hit_c = fast_disp_en_i && head_valid && !recovering && head.meta.uses_rs3 &&
                         !head.s3_x0 && !head.s3_const && !operand_held_q[2] &&
@@ -1569,8 +1637,20 @@ module mosaic_dispatch #(
   assign s3_wu1_hit_c = fast_disp_en_i && head_valid && !recovering && head.meta.uses_rs3 &&
                         !head.s3_x0 && !head.s3_const && !operand_held_q[2] &&
                         wu1_valid_i && (head.s3_tag == wu1_tag_i) && (head.s3_gen == wu1_gen_i);
-  assign s3_wu_hit_c  = s3_wu0_hit_c || s3_wu1_hit_c;
-  assign s3_wu_val_c  = s3_wu0_hit_c ? wu0_val_i : wu1_val_i;
+  assign s3_wu2_hit_c = fast_disp_en_i && head_valid && !recovering && head.meta.uses_rs3 &&
+                        !head.s3_x0 && !head.s3_const && !operand_held_q[2] &&
+                        wu2_valid_i && (head.s3_tag == wu2_tag_i) && (head.s3_gen == wu2_gen_i);
+  assign s3_wu3_hit_c = fast_disp_en_i && head_valid && !recovering && head.meta.uses_rs3 &&
+                        !head.s3_x0 && !head.s3_const && !operand_held_q[2] &&
+                        wu3_valid_i && (head.s3_tag == wu3_tag_i) && (head.s3_gen == wu3_gen_i);
+  assign s3_wu4_hit_c = fast_disp_en_i && head_valid && !recovering && head.meta.uses_rs3 &&
+                        !head.s3_x0 && !head.s3_const && !operand_held_q[2] &&
+                        wu4_valid_i && (head.s3_tag == wu4_tag_i) && (head.s3_gen == wu4_gen_i);
+  assign s3_wu_hit_c  = s3_wu0_hit_c || s3_wu1_hit_c || s3_wu2_hit_c || s3_wu3_hit_c || s3_wu4_hit_c;
+  assign s3_wu_val_c  = s3_wu0_hit_c ? wu0_val_i
+                      : (s3_wu1_hit_c ? wu1_val_i
+                      : (s3_wu2_hit_c ? wu2_val_i
+                      : (s3_wu3_hit_c ? wu3_val_i : wu4_val_i)));
 
   // --------------------------------------------------------------------------
   // Insert-time readiness
@@ -1813,22 +1893,52 @@ module mosaic_dispatch #(
                       (head1.s1_tag == wu0_tag_i) && (head1.s1_gen == wu0_gen_i);
     h1_s1_wu1_hit_c = fast_disp_en_i && h1_need_s1 && wu1_valid_i &&
                       (head1.s1_tag == wu1_tag_i) && (head1.s1_gen == wu1_gen_i);
-    h1_s1_wu_hit_c  = h1_s1_wu0_hit_c || h1_s1_wu1_hit_c;
-    h1_s1_wu_val_c  = h1_s1_wu0_hit_c ? wu0_val_i : wu1_val_i;
+    h1_s1_wu2_hit_c = fast_disp_en_i && h1_need_s1 && wu2_valid_i &&
+                      (head1.s1_tag == wu2_tag_i) && (head1.s1_gen == wu2_gen_i);
+    h1_s1_wu3_hit_c = fast_disp_en_i && h1_need_s1 && wu3_valid_i &&
+                      (head1.s1_tag == wu3_tag_i) && (head1.s1_gen == wu3_gen_i);
+    h1_s1_wu4_hit_c = fast_disp_en_i && h1_need_s1 && wu4_valid_i &&
+                      (head1.s1_tag == wu4_tag_i) && (head1.s1_gen == wu4_gen_i);
+    h1_s1_wu_hit_c  = h1_s1_wu0_hit_c || h1_s1_wu1_hit_c || h1_s1_wu2_hit_c ||
+                      h1_s1_wu3_hit_c || h1_s1_wu4_hit_c;
+    h1_s1_wu_val_c  = h1_s1_wu0_hit_c ? wu0_val_i
+                    : (h1_s1_wu1_hit_c ? wu1_val_i
+                    : (h1_s1_wu2_hit_c ? wu2_val_i
+                    : (h1_s1_wu3_hit_c ? wu3_val_i : wu4_val_i)));
 
     h1_s2_wu0_hit_c = fast_disp_en_i && h1_need_s2 && wu0_valid_i &&
                       (head1.s2_tag == wu0_tag_i) && (head1.s2_gen == wu0_gen_i);
     h1_s2_wu1_hit_c = fast_disp_en_i && h1_need_s2 && wu1_valid_i &&
                       (head1.s2_tag == wu1_tag_i) && (head1.s2_gen == wu1_gen_i);
-    h1_s2_wu_hit_c  = h1_s2_wu0_hit_c || h1_s2_wu1_hit_c;
-    h1_s2_wu_val_c  = h1_s2_wu0_hit_c ? wu0_val_i : wu1_val_i;
+    h1_s2_wu2_hit_c = fast_disp_en_i && h1_need_s2 && wu2_valid_i &&
+                      (head1.s2_tag == wu2_tag_i) && (head1.s2_gen == wu2_gen_i);
+    h1_s2_wu3_hit_c = fast_disp_en_i && h1_need_s2 && wu3_valid_i &&
+                      (head1.s2_tag == wu3_tag_i) && (head1.s2_gen == wu3_gen_i);
+    h1_s2_wu4_hit_c = fast_disp_en_i && h1_need_s2 && wu4_valid_i &&
+                      (head1.s2_tag == wu4_tag_i) && (head1.s2_gen == wu4_gen_i);
+    h1_s2_wu_hit_c  = h1_s2_wu0_hit_c || h1_s2_wu1_hit_c || h1_s2_wu2_hit_c ||
+                      h1_s2_wu3_hit_c || h1_s2_wu4_hit_c;
+    h1_s2_wu_val_c  = h1_s2_wu0_hit_c ? wu0_val_i
+                    : (h1_s2_wu1_hit_c ? wu1_val_i
+                    : (h1_s2_wu2_hit_c ? wu2_val_i
+                    : (h1_s2_wu3_hit_c ? wu3_val_i : wu4_val_i)));
 
     h1_s3_wu0_hit_c = fast_disp_en_i && h1_need_s3 && wu0_valid_i &&
                       (head1.s3_tag == wu0_tag_i) && (head1.s3_gen == wu0_gen_i);
     h1_s3_wu1_hit_c = fast_disp_en_i && h1_need_s3 && wu1_valid_i &&
                       (head1.s3_tag == wu1_tag_i) && (head1.s3_gen == wu1_gen_i);
-    h1_s3_wu_hit_c  = h1_s3_wu0_hit_c || h1_s3_wu1_hit_c;
-    h1_s3_wu_val_c  = h1_s3_wu0_hit_c ? wu0_val_i : wu1_val_i;
+    h1_s3_wu2_hit_c = fast_disp_en_i && h1_need_s3 && wu2_valid_i &&
+                      (head1.s3_tag == wu2_tag_i) && (head1.s3_gen == wu2_gen_i);
+    h1_s3_wu3_hit_c = fast_disp_en_i && h1_need_s3 && wu3_valid_i &&
+                      (head1.s3_tag == wu3_tag_i) && (head1.s3_gen == wu3_gen_i);
+    h1_s3_wu4_hit_c = fast_disp_en_i && h1_need_s3 && wu4_valid_i &&
+                      (head1.s3_tag == wu4_tag_i) && (head1.s3_gen == wu4_gen_i);
+    h1_s3_wu_hit_c  = h1_s3_wu0_hit_c || h1_s3_wu1_hit_c || h1_s3_wu2_hit_c ||
+                      h1_s3_wu3_hit_c || h1_s3_wu4_hit_c;
+    h1_s3_wu_val_c  = h1_s3_wu0_hit_c ? wu0_val_i
+                    : (h1_s3_wu1_hit_c ? wu1_val_i
+                    : (h1_s3_wu2_hit_c ? wu2_val_i
+                    : (h1_s3_wu3_hit_c ? wu3_val_i : wu4_val_i)));
 
     // Acyclic share predicate uses only registered / pre-PRF-response state
     // (operand_held_q, s*_present, s*_rc_hit); PRF response check lives in a
@@ -2064,16 +2174,16 @@ module mosaic_dispatch #(
   assign head_is_store = (head.meta.class_ == mosaic_uop_pkg::UOP_STORE);
   assign head_is_sys = head.sys || head.vec;
 
-  assign s1_val_ready = head.s1_x0 || head.s1_const || s1_wu_hit_c ||
+  assign s1_val_ready = head.s1_x0 || head.s1_const || operand_held_q[0] || s1_wu_hit_c ||
                         (rq_written[0] && s1_value_ok);
-  assign s2_val_ready = head.s2_x0 || head.s2_const || s2_wu_hit_c ||
+  assign s2_val_ready = head.s2_x0 || head.s2_const || operand_held_q[1] || s2_wu_hit_c ||
                         (rq_written[1] && s2_value_ok);
 
   assign head_early_st_ok_c = fast_disp_en_i && head_is_store &&
                               !head.meta.is_amo && !head.meta.is_lr &&
                               !head.meta.is_sc && !head.meta.mem_size[2] &&
                               s1_val_ready && !s2_val_ready &&
-                              !rq_written[1] && !s2_wu_hit_c &&
+                              !rq_written[1] && !operand_held_q[1] && !s2_wu_hit_c &&
                               !head.s2_x0 && !head.s2_const;
 
   assign ins_ok_cluster = head_valid && !recovering && head_goes_clu &&
@@ -2169,21 +2279,21 @@ module mosaic_dispatch #(
       c_ins_src1_tag[c]  = c_from_h1[c] ? head1.s1_tag : head.s1_tag;
       c_ins_src1_gen[c]  = c_from_h1[c] ? head1.s1_gen : head.s1_gen;
       c_ins_src1_ready[c] = c_from_h1[c] ? h1_s1_rdy
-                                   : (head.s1_x0 || head.s1_const || s1_wu_hit_c || rq_written[0]);
+                                   : (head.s1_x0 || head.s1_const || operand_held_q[0] || s1_wu_hit_c || rq_written[0]);
       c_ins_src1_val[c]  = c_from_h1[c] ? h1_s1_val
                                   : (head.s1_const ? head.s1_cval
                                      : (head.s1_x0 ? {DSP_XLEN{1'b0}} : ins_s1_sel));
       c_ins_src2_tag[c]  = c_from_h1[c] ? head1.s2_tag : head.s2_tag;
       c_ins_src2_gen[c]  = c_from_h1[c] ? head1.s2_gen : head.s2_gen;
       c_ins_src2_ready[c] = c_from_h1[c] ? h1_s2_rdy
-                                   : (head.s2_x0 || head.s2_const || s2_wu_hit_c || rq_written[1]);
+                                   : (head.s2_x0 || head.s2_const || operand_held_q[1] || s2_wu_hit_c || rq_written[1]);
       c_ins_src2_val[c]  = c_from_h1[c] ? h1_s2_val
                                   : (head.s2_const ? head.s2_cval
                                      : (head.s2_x0 ? {DSP_XLEN{1'b0}} : ins_s2_sel));
       c_ins_src3_tag[c] = c_from_h1[c] ? head1.s3_tag : head.s3_tag;
       c_ins_src3_gen[c] = c_from_h1[c] ? head1.s3_gen : head.s3_gen;
       c_ins_src3_ready[c] = c_from_h1[c] ? h1_s3_rdy :
-                        (!head.meta.uses_rs3 || head.s3_x0 || head.s3_const || s3_wu_hit_c || rq_written[2]);
+                        (!head.meta.uses_rs3 || head.s3_x0 || head.s3_const || operand_held_q[2] || s3_wu_hit_c || rq_written[2]);
       c_ins_src3_val[c] = c_from_h1[c] ? h1_s3_val :
                       ((!head.meta.uses_rs3 || head.s3_x0 || head.s3_const) ? '0 : s3_val_sel);
       c_ins_dst_tag[c]   = c_from_h1[c]
@@ -2194,6 +2304,33 @@ module mosaic_dispatch #(
                            : ins_dst_gen_v;
     end
   end
+
+`ifndef MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER
+  always_ff @(posedge clk) begin
+    if (rst || recovering) begin
+      prev_dst_valid_q   <= 1'b0;
+      prev_dst_tag_q     <= {DSP_TAG_W{1'b0}};
+      prev_dst_gen_q     <= {DSP_IGEN_W{1'b0}};
+      prev_dst_cluster_q <= {DSP_CLS_W{1'b0}};
+    end else if (head1_fire && !head1_is_mem && !head1.sys && !head1.vec &&
+                 !head1.dst_x0 && (head1.dst_tag != {DSP_TAG_W{1'b0}}) &&
+                 ((head1.meta.class_ == mosaic_uop_pkg::UOP_ALU) ||
+                  (head1.meta.class_ == mosaic_uop_pkg::UOP_BRANCH))) begin
+      prev_dst_valid_q   <= 1'b1;
+      prev_dst_tag_q     <= head1.dst_tag;
+      prev_dst_gen_q     <= head1.dst_gen;
+      prev_dst_cluster_q <= h1_cluster_eff;
+    end else if (ins_ok_cluster && !head_is_shared_c && !head.sys && !head.vec &&
+                 !head.dst_x0 && (head.dst_tag != {DSP_TAG_W{1'b0}}) &&
+                 ((head.meta.class_ == mosaic_uop_pkg::UOP_ALU) ||
+                  (head.meta.class_ == mosaic_uop_pkg::UOP_BRANCH))) begin
+      prev_dst_valid_q   <= 1'b1;
+      prev_dst_tag_q     <= head.dst_tag;
+      prev_dst_gen_q     <= head.dst_gen;
+      prev_dst_cluster_q <= fab_cluster_eff;
+    end
+  end
+`endif
 
   // --------------------------------------------------------------------------
   // Memory insert bus

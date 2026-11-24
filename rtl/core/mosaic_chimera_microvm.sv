@@ -142,7 +142,11 @@ module mosaic_chimera_microvm #(
     output logic [31:0]  o_rollback_ctr_o,
     output logic [31:0]  o_fast_fold_ctr_o,
     output logic [31:0]  o_fp_uop_ctr_o,
-    output logic [31:0]  o_vec_uop_ctr_o
+    output logic [31:0]  o_vec_uop_ctr_o,
+    output logic         o_micro_any_valid_o,
+    output logic         o_tpl_any_valid_o,
+    output logic [63:0]  o_dbg_micro0_o,
+    output logic [7:0]   o_dbg_tpl0_start_o
 );
 
     // uISA opcodes (frozen in spec/chimera_idl.json)
@@ -2202,9 +2206,13 @@ module mosaic_chimera_microvm #(
         end
     end
 
-    // Separate SRAM write block (zero reset on 256x64 microprogram array)
+    // Microprogram storage (zero-scrubbed on reset or idle cfg_clear_all_i)
     always_ff @(posedge clk_i) begin : ff_micro_mem
-        if (cfg_prog_we_i) begin
+        if (!rst_n_i || (cfg_clear_all_i && (state_q == ST_IDLE))) begin
+            for (int unsigned i = 0; i < MICRO_DEPTH; i = i + 1) begin
+                micro_mem_q[i] <= 64'd0;
+            end
+        end else if (cfg_prog_we_i && !cfg_clear_all_i) begin
             micro_mem_q[cfg_prog_idx_i[MICRO_IDX_W-1:0]] <= cfg_prog_wdata_i;
         end
     end
@@ -2377,6 +2385,22 @@ module mosaic_chimera_microvm #(
             if (cfg_clear_all_i) begin
                 micro_valid_q <= {MICRO_DEPTH{1'b0}};
                 tpl_valid_q   <= {TEMPLATE_N{1'b0}};
+                if (state_q == ST_IDLE) begin
+                    for (int unsigned t = 0; t < TEMPLATE_N; t = t + 1) begin
+                        tpl_start_pc_q[t]     <= 8'd0;
+                        tpl_mpp_valid_q[t]    <= 1'b0;
+                        tpl_mpp_store_q[t]    <= 1'b0;
+                        tpl_mpp_size_q[t]     <= 2'd0;
+                        tpl_mpp_base_fld_q[t] <= 1'b0;
+                        tpl_mpp_base_sel_q[t] <= 5'd0;
+                        tpl_mpp_disp_fld_q[t] <= 1'b0;
+                        tpl_mpp_disp_sel_q[t] <= 2'd0;
+                        tpl_mpp_disp_imm_q[t] <= 32'd0;
+                    end
+                    for (int unsigned t = 0; t < TEMP_N; t = t + 1) begin
+                        temps_q[t] <= 64'd0;
+                    end
+                end
             end else begin
                 if (cfg_prog_we_i) begin
                     micro_valid_q[cfg_prog_idx_i[MICRO_IDX_W-1:0]] <= 1'b1;
@@ -2396,7 +2420,7 @@ module mosaic_chimera_microvm #(
             end
 
             // Idle debug GuestStateBank / GuestFPBank / GuestVecBank preload
-            if (state_q == ST_IDLE) begin
+            if (!cfg_clear_all_i && (state_q == ST_IDLE)) begin
                 if (dbg_guest_wr_en_i) begin
                     guest_regs_q[dbg_guest_wr_idx_i[GUEST_IDX_W-1:0]] <= dbg_guest_wr_val_i;
                 end
@@ -3182,6 +3206,10 @@ module mosaic_chimera_microvm #(
     assign o_fast_fold_ctr_o              = fast_fold_ctr_q;
     assign o_fp_uop_ctr_o                 = fp_uop_ctr_q;
     assign o_vec_uop_ctr_o                = vec_uop_ctr_q;
+    assign o_micro_any_valid_o            = |micro_valid_q;
+    assign o_tpl_any_valid_o              = |tpl_valid_q;
+    assign o_dbg_micro0_o                 = micro_mem_q[0];
+    assign o_dbg_tpl0_start_o             = tpl_start_pc_q[0];
 
 endmodule : mosaic_chimera_microvm
 

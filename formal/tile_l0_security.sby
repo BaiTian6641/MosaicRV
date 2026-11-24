@@ -1,0 +1,171 @@
+[options]
+mode prove
+depth 5
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+read -formal -I. mosaic_tile_l0.sv tile_l0_security_top.sv
+prep -top tile_l0_security_top
+memory_map
+opt -full
+
+[file tile_l0_security_top.sv]
+module tile_l0_security_top (
+    input  wire         clk_i,
+    input  wire         rst_i,
+    input  wire         req_valid_i,
+    input  wire [63:0]  req_pa_i,
+    input  wire [1:0]   req_size_i,
+    input  wire [15:0]  req_line_inst_gen_i,
+    input  wire [15:0]  req_line_ver_i,
+    input  wire [15:0]  req_perm_gen_i,
+    input  wire [15:0]  req_asid_i,
+    input  wire [15:0]  req_owner_gen_i,
+    input  wire [1:0]   req_hart_id_i,
+    input  wire [1:0]   req_priv_i,
+    input  wire         req_virt_i,
+    input  wire [13:0]  req_vmid_i,
+    input  wire         req_pin_i,
+    input  wire         fill_valid_i,
+    input  wire         fill_clean_ok_i,
+    input  wire [1:0]   fill_conf_i,
+    input  wire [63:0]  fill_pa_i,
+    input  wire [3:0]   fill_sector_mask_i,
+    input  wire [511:0] fill_data_i,
+    input  wire [15:0]  fill_line_inst_gen_i,
+    input  wire [15:0]  fill_line_ver_i,
+    input  wire [15:0]  fill_perm_gen_i,
+    input  wire [15:0]  fill_asid_i,
+    input  wire [15:0]  fill_owner_gen_i,
+    input  wire [1:0]   fill_hart_id_i,
+    input  wire [1:0]   fill_priv_i,
+    input  wire         fill_virt_i,
+    input  wire [13:0]  fill_vmid_i,
+    input  wire         fill_spec_i,
+    input  wire         inv_store_i,
+    input  wire [63:0]  inv_store_pa_i,
+    input  wire         inv_amo_i,
+    input  wire [63:0]  inv_amo_pa_i,
+    input  wire         inv_snoop_i,
+    input  wire [63:0]  inv_snoop_pa_i,
+    input  wire         inv_cmo_i,
+    input  wire [63:0]  inv_cmo_pa_i,
+    input  wire         inv_l1_evict_i,
+    input  wire [63:0]  inv_l1_evict_pa_i,
+    input  wire         inv_page_i,
+    input  wire [51:0]  inv_page_ppn_i,
+    input  wire         inv_context_i,
+    input  wire         inv_context_by_asid_i,
+    input  wire [15:0]  inv_context_asid_i,
+    input  wire         inv_all_i,
+    input  wire         spec_squash_i
+);
+    wire        req_hit_o;
+    wire        req_fallback_o;
+    wire [63:0] req_data_o;
+    wire        req_hit_way_o;
+    wire        fill_installed_o;
+    wire        fill_rejected_o;
+    wire        evict_valid_o;
+    wire [57:0] evict_pa_line_o;
+    wire [15:0] evict_inst_gen_o;
+    wire [51:0] evict_ppn_o;
+    wire        evict_refused_o;
+
+    mosaic_tile_l0 u_dut (
+        .clk_i                (clk_i),
+        .rst_i                (rst_i),
+        .page_mode_i          (1'b1),
+        .req_valid_i          (req_valid_i),
+        .req_pa_i             (req_pa_i),
+        .req_size_i           (req_size_i),
+        .req_line_inst_gen_i  (req_line_inst_gen_i),
+        .req_line_ver_i       (req_line_ver_i),
+        .req_perm_gen_i       (req_perm_gen_i),
+        .req_asid_i           (req_asid_i),
+        .req_owner_gen_i      (req_owner_gen_i),
+        .req_hart_id_i        (req_hart_id_i),
+        .req_priv_i           (req_priv_i),
+        .req_virt_i           (req_virt_i),
+        .req_vmid_i           (req_vmid_i),
+        .req_pin_i            (req_pin_i),
+        .req_hit_o            (req_hit_o),
+        .req_fallback_o       (req_fallback_o),
+        .req_data_o           (req_data_o),
+        .req_hit_way_o        (req_hit_way_o),
+        .fill_valid_i         (fill_valid_i),
+        .fill_clean_ok_i      (fill_clean_ok_i),
+        .fill_conf_i          (fill_conf_i),
+        .fill_pa_i            (fill_pa_i),
+        .fill_sector_mask_i   (fill_sector_mask_i),
+        .fill_data_i          (fill_data_i),
+        .fill_line_inst_gen_i (fill_line_inst_gen_i),
+        .fill_line_ver_i      (fill_line_ver_i),
+        .fill_perm_gen_i      (fill_perm_gen_i),
+        .fill_asid_i          (fill_asid_i),
+        .fill_owner_gen_i     (fill_owner_gen_i),
+        .fill_hart_id_i       (fill_hart_id_i),
+        .fill_priv_i          (fill_priv_i),
+        .fill_virt_i          (fill_virt_i),
+        .fill_vmid_i          (fill_vmid_i),
+        .fill_spec_i          (fill_spec_i),
+        .fill_installed_o     (fill_installed_o),
+        .fill_rejected_o      (fill_rejected_o),
+        .evict_valid_o        (evict_valid_o),
+        .evict_pa_line_o      (evict_pa_line_o),
+        .evict_inst_gen_o     (evict_inst_gen_o),
+        .evict_ppn_o          (evict_ppn_o),
+        .evict_refused_o      (evict_refused_o),
+        .inv_store_i          (inv_store_i),
+        .inv_store_pa_i       (inv_store_pa_i),
+        .inv_amo_i            (inv_amo_i),
+        .inv_amo_pa_i         (inv_amo_pa_i),
+        .inv_snoop_i          (inv_snoop_i),
+        .inv_snoop_pa_i       (inv_snoop_pa_i),
+        .inv_cmo_i            (inv_cmo_i),
+        .inv_cmo_pa_i         (inv_cmo_pa_i),
+        .inv_l1_evict_i       (inv_l1_evict_i),
+        .inv_l1_evict_pa_i    (inv_l1_evict_pa_i),
+        .inv_page_i           (inv_page_i),
+        .inv_page_ppn_i       (inv_page_ppn_i),
+        .inv_context_i        (inv_context_i),
+        .inv_context_by_asid_i(inv_context_by_asid_i),
+        .inv_context_asid_i   (inv_context_asid_i),
+        .inv_all_i            (inv_all_i),
+        .spec_squash_i        (spec_squash_i),
+        .dbg_set_i            (4'd0),
+        .dbg_way_i            (1'b0),
+        .dbg_valid_o          (),
+        .dbg_pa_line_o        (),
+        .dbg_sector_valid_o   (),
+        .dbg_line_inst_gen_o  (),
+        .dbg_line_ver_o       (),
+        .dbg_data_w0_o        (),
+        .dbg_spec_o           (),
+        .hit_ctr_o            (),
+        .miss_ctr_o           (),
+        .fill_ctr_o           (),
+        .fill_refused_ctr_o   (),
+        .inv_ctr_o            (),
+        .race_refuse_ctr_o    (),
+        .scrub_ctr_o          (),
+        .evict_refused_ctr_o  ()
+    );
+
+    reg past_valid_q = 1'b0;
+    always @(posedge clk_i) past_valid_q <= 1'b1;
+
+    always @(posedge clk_i) begin
+        if (!past_valid_q) begin
+            assume(rst_i);
+        end else begin
+            assume(!rst_i);
+        end
+    end
+
+endmodule
+
+[files]
+rtl/core/mosaic_tile_l0.sv

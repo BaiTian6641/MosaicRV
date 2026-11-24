@@ -256,6 +256,10 @@ void SetDefaults(Vmosaic_chimera_top* dut) {
   dut->fence_i_i = 0;
   dut->coh_inv_valid_i = 0;
   dut->coh_inv_addr_i = 0;
+  dut->phys_page_hi_valid_i = 0;
+  dut->phys_page_hi_i = 0;
+  dut->cbc_dbg_set_i = 0;
+  dut->cbc_dbg_way_i = 0;
   dut->cfg_valid_i = 0;
   dut->cfg_op_i = 0;
   dut->cfg_idx_i = 0;
@@ -1372,6 +1376,11 @@ void RunDualIsaSuite(Vmosaic_chimera_top* dut, mosaic::ClockDriver* clk,
   WriteVecReg(dut, clk, 2, 0x1357246813572468ULL, 0x9988776655443322ULL);
   const uint8_t insn_vld_b_flt[3] = {0x0F, 0x16, 0x13};  // VLD.128 V2, [R3]
   env_b.WriteImemBytes(0xB040ULL, insn_vld_b_flt, 3);
+  dut->coh_inv_valid_i = 1;
+  dut->coh_inv_addr_i = 0xB040ULL;
+  Step(dut, clk, &env_b, rep);
+  dut->coh_inv_valid_i = 0;
+  dut->coh_inv_addr_i = 0;
   SetPc(dut, clk, 0xB040ULL);
   const InsnRunInfo vld_b_flt = RunOneInstruction(dut, clk, &env_b, rep);
   uint64_t b_vlo = 0, b_vhi = 0;

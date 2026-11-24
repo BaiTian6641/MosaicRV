@@ -16,6 +16,7 @@
 // Active negative-control mutants (none defined in shipping build):
 //   - MOSAIC_CHIMERA_MUTANT_CBC_SKIP_PERM
 //   - MOSAIC_CHIMERA_MUTANT_CBC_STALE_PAGE
+//   - MOSAIC_CHIMERA_MUTANT_CBC_NO_SCRUB
 
 `resetall
 `default_nettype none
@@ -75,17 +76,29 @@ module mosaic_chimera_cbc #(
     input  logic [1:0]  refill_mpp_size_i,
     input  logic [4:0]  refill_mpp_base_slot_i,
     input  logic [63:0] refill_mpp_disp_i,
+    input  logic        refill_cross_page_i     = 1'b0,
+    input  logic [43:0] refill_phys_page_hi_i   = 44'd0,
 
-    // Invalidation interface
+    // Invalidation & debug scrub observation interface
     input  logic        inv_all_i,
     input  logic        inv_page_valid_i,
     input  logic [43:0] inv_phys_page_i,
+    input  logic [((SETS <= 1) ? 1 : $clog2(SETS))-1:0] dbg_set_i = '0,
+    input  logic        dbg_way_i = 1'b0,
     output logic        inv_ack_o,
 
-    // Counters
+    // Counters & debug scrub state
     output logic [31:0] o_hit_ctr_o,
     output logic [31:0] o_miss_ctr_o,
-    output logic [31:0] o_inv_ctr_o
+    output logic [31:0] o_inv_ctr_o,
+    output logic [31:0] o_scrub_ctr_o,
+    output logic        dbg_valid_o,
+    output logic [63:0] dbg_field0_o,
+    output logic        hit_cross_page_o,
+    output logic [43:0] hit_phys_page_hi_o,
+    output logic [43:0] dbg_phys_page_o,
+    output logic        dbg_cross_page_o,
+    output logic [43:0] dbg_phys_page_hi_o
 );
 
     localparam int unsigned SET_W = $clog2(SETS);
@@ -102,6 +115,12 @@ module mosaic_chimera_cbc #(
     localparam logic MUT_STALE_PAGE = 1'b0;
 `endif
 
+`ifdef MOSAIC_CHIMERA_MUTANT_CBC_NO_SCRUB
+    localparam logic MUT_NO_SCRUB = 1'b1;
+`else
+    localparam logic MUT_NO_SCRUB = 1'b0;
+`endif
+
     // Metadata & payload storage [way][set]
     logic [SETS-1:0] valid_q [0:WAYS-1];
     logic [SETS-1:0] lru_q;
@@ -112,6 +131,8 @@ module mosaic_chimera_cbc #(
     logic [7:0]  ent_epoch_q      [0:WAYS-1][0:SETS-1];
     logic [7:0]  ent_mode_key_q   [0:WAYS-1][0:SETS-1];
     logic [43:0] ent_phys_page_q  [0:WAYS-1][0:SETS-1];
+    logic        ent_cross_page_q [0:WAYS-1][0:SETS-1];
+    logic [43:0] ent_phys_page_hi_q [0:WAYS-1][0:SETS-1];
     logic [15:0] ent_code_gen_q   [0:WAYS-1][0:SETS-1];
 
     logic [5:0]  ent_tpl_id_q     [0:WAYS-1][0:SETS-1];
@@ -131,6 +152,7 @@ module mosaic_chimera_cbc #(
     logic [31:0] hit_ctr_q;
     logic [31:0] miss_ctr_q;
     logic [31:0] inv_ctr_q;
+    logic [31:0] scrub_ctr_q;
 
     logic [SET_W-1:0] lk_set_c;
     logic [SET_W-1:0] rf_set_c;
@@ -139,6 +161,7 @@ module mosaic_chimera_cbc #(
 
     // Combinational lookup & invalidation hazard check
     logic [WAYS-1:0] way_hit_c;
+    logic [WAYS-1:0] rf_match_c;
     logic            hit_way_c;
     logic            perm_gate_c;
     logic            inv_block_lk_c;
@@ -146,7 +169,7 @@ module mosaic_chimera_cbc #(
     logic            rf_victim_way_c;
 
     always_comb begin : comb_cbc_lookup
-        logic [WAYS-1:0] rf_match_v;
+        logic cross_inv_v;
 
         way_hit_c       = {WAYS{1'b0}};
         hit_way_c       = 1'b0;
@@ -169,7 +192,11 @@ module mosaic_chimera_cbc #(
         inv_block_rf_c = inv_all_i || (!MUT_STALE_PAGE && inv_page_valid_i);
 
         for (int unsigned w = 0; w < WAYS; w = w + 1) begin
+            cross_inv_v = !MUT_STALE_PAGE && inv_page_valid_i &&
+                          ent_cross_page_q[w][lk_set_c] &&
+                          (ent_phys_page_hi_q[w][lk_set_c] == inv_phys_page_i);
             if (valid_q[w][lk_set_c] &&
+                !cross_inv_v &&
                 (ent_va_pc_q[w][lk_set_c]     == va_pc_i) &&
                 (ent_asid_q[w][lk_set_c]      == asid_i) &&
                 (ent_pack_hash_q[w][lk_set_c] == pack_hash_i) &&
@@ -198,7 +225,7 @@ module mosaic_chimera_cbc #(
         end
 
         // Refill target way selection (hit overwrite > invalid way > LRU)
-        rf_match_v = {WAYS{1'b0}};
+        rf_match_c = {WAYS{1'b0}};
         for (int unsigned w = 0; w < WAYS; w = w + 1) begin
             if (valid_q[w][rf_set_c] &&
                 (ent_va_pc_q[w][rf_set_c]     == refill_va_pc_i) &&
@@ -208,13 +235,13 @@ module mosaic_chimera_cbc #(
                 (ent_mode_key_q[w][rf_set_c]  == refill_mode_key_i) &&
                 (ent_phys_page_q[w][rf_set_c] == refill_phys_page_i) &&
                 (ent_code_gen_q[w][rf_set_c]  == refill_code_gen_i)) begin
-                rf_match_v[w] = 1'b1;
+                rf_match_c[w] = 1'b1;
             end
         end
 
-        if (rf_match_v[0]) begin
+        if (rf_match_c[0]) begin
             rf_victim_way_c = 1'b0;
-        end else if (rf_match_v[1]) begin
+        end else if (rf_match_c[1]) begin
             rf_victim_way_c = 1'b1;
         end else if (!valid_q[0][rf_set_c]) begin
             rf_victim_way_c = 1'b0;
@@ -230,32 +257,37 @@ module mosaic_chimera_cbc #(
             for (int unsigned w = 0; w < WAYS; w = w + 1) begin
                 valid_q[w] <= {SETS{1'b0}};
                 for (int unsigned s = 0; s < SETS; s = s + 1) begin
-                    ent_va_pc_q[w][s]     <= 64'd0;
-                    ent_asid_q[w][s]      <= 16'd0;
-                    ent_pack_hash_q[w][s] <= 32'd0;
-                    ent_epoch_q[w][s]     <= 8'd0;
-                    ent_mode_key_q[w][s]  <= 8'd0;
-                    ent_phys_page_q[w][s] <= 44'd0;
-                    ent_code_gen_q[w][s]  <= 16'd0;
-                    ent_tpl_id_q[w][s]    <= 6'd0;
-                    ent_insn_len_q[w][s]  <= 5'd0;
-                    ent_field0_q[w][s]    <= 64'd0;
-                    ent_field1_q[w][s]    <= 64'd0;
-                    ent_field2_q[w][s]    <= 64'd0;
-                    ent_field3_q[w][s]    <= 64'd0;
-                    ent_mpp_valid_q[w][s] <= 1'b0;
-                    ent_mpp_store_q[w][s] <= 1'b0;
-                    ent_mpp_size_q[w][s]  <= 2'd0;
-                    ent_mpp_slot_q[w][s]  <= 5'd0;
-                    ent_mpp_disp_q[w][s]  <= 64'd0;
+                    ent_va_pc_q[w][s]        <= 64'd0;
+                    ent_asid_q[w][s]         <= 16'd0;
+                    ent_pack_hash_q[w][s]    <= 32'd0;
+                    ent_epoch_q[w][s]        <= 8'd0;
+                    ent_mode_key_q[w][s]     <= 8'd0;
+                    ent_phys_page_q[w][s]    <= 44'd0;
+                    ent_cross_page_q[w][s]   <= 1'b0;
+                    ent_phys_page_hi_q[w][s] <= 44'd0;
+                    ent_code_gen_q[w][s]     <= 16'd0;
+                    ent_tpl_id_q[w][s]       <= 6'd0;
+                    ent_insn_len_q[w][s]     <= 5'd0;
+                    ent_field0_q[w][s]       <= 64'd0;
+                    ent_field1_q[w][s]       <= 64'd0;
+                    ent_field2_q[w][s]       <= 64'd0;
+                    ent_field3_q[w][s]       <= 64'd0;
+                    ent_mpp_valid_q[w][s]    <= 1'b0;
+                    ent_mpp_store_q[w][s]    <= 1'b0;
+                    ent_mpp_size_q[w][s]     <= 2'd0;
+                    ent_mpp_slot_q[w][s]     <= 5'd0;
+                    ent_mpp_disp_q[w][s]     <= 64'd0;
                 end
             end
-            lru_q      <= {SETS{1'b0}};
-            inv_ack_q  <= 1'b0;
-            hit_ctr_q  <= 32'd0;
-            miss_ctr_q <= 32'd0;
-            inv_ctr_q  <= 32'd0;
+            lru_q       <= {SETS{1'b0}};
+            inv_ack_q   <= 1'b0;
+            hit_ctr_q   <= 32'd0;
+            miss_ctr_q  <= 32'd0;
+            inv_ctr_q   <= 32'd0;
+            scrub_ctr_q <= 32'd0;
         end else begin
+            logic scrub_inc_v;
+            scrub_inc_v = 1'b0;
             inv_ack_q <= 1'b0;
 
             if (lookup_valid_i) begin
@@ -270,42 +302,98 @@ module mosaic_chimera_cbc #(
             // Refill (suppressed if any invalidation overlaps same cycle)
             if (refill_valid_i && !inv_block_rf_c &&
                 (MUT_SKIP_PERM || refill_exec_perm_ok_i)) begin
-                valid_q[rf_victim_way_c][rf_set_c]         <= 1'b1;
-                ent_va_pc_q[rf_victim_way_c][rf_set_c]     <= refill_va_pc_i;
-                ent_asid_q[rf_victim_way_c][rf_set_c]      <= refill_asid_i;
-                ent_pack_hash_q[rf_victim_way_c][rf_set_c] <= refill_pack_hash_i;
-                ent_epoch_q[rf_victim_way_c][rf_set_c]     <= refill_decode_epoch_i;
-                ent_mode_key_q[rf_victim_way_c][rf_set_c]  <= refill_mode_key_i;
-                ent_phys_page_q[rf_victim_way_c][rf_set_c] <= refill_phys_page_i;
-                ent_code_gen_q[rf_victim_way_c][rf_set_c]  <= refill_code_gen_i;
-                ent_tpl_id_q[rf_victim_way_c][rf_set_c]    <= refill_template_id_i;
-                ent_insn_len_q[rf_victim_way_c][rf_set_c]  <= refill_insn_len_i;
-                ent_field0_q[rf_victim_way_c][rf_set_c]    <= refill_field0_i;
-                ent_field1_q[rf_victim_way_c][rf_set_c]    <= refill_field1_i;
-                ent_field2_q[rf_victim_way_c][rf_set_c]    <= refill_field2_i;
-                ent_field3_q[rf_victim_way_c][rf_set_c]    <= refill_field3_i;
-                ent_mpp_valid_q[rf_victim_way_c][rf_set_c] <= refill_mpp_valid_i;
-                ent_mpp_store_q[rf_victim_way_c][rf_set_c] <= refill_mpp_is_store_i;
-                ent_mpp_size_q[rf_victim_way_c][rf_set_c]  <= refill_mpp_size_i;
-                ent_mpp_slot_q[rf_victim_way_c][rf_set_c]  <= refill_mpp_base_slot_i;
-                ent_mpp_disp_q[rf_victim_way_c][rf_set_c]  <= refill_mpp_disp_i;
+                if (valid_q[rf_victim_way_c][rf_set_c] && !rf_match_c[rf_victim_way_c]) begin
+                    scrub_inc_v = 1'b1;
+                end
+                valid_q[rf_victim_way_c][rf_set_c]            <= 1'b1;
+                ent_va_pc_q[rf_victim_way_c][rf_set_c]        <= refill_va_pc_i;
+                ent_asid_q[rf_victim_way_c][rf_set_c]         <= refill_asid_i;
+                ent_pack_hash_q[rf_victim_way_c][rf_set_c]    <= refill_pack_hash_i;
+                ent_epoch_q[rf_victim_way_c][rf_set_c]        <= refill_decode_epoch_i;
+                ent_mode_key_q[rf_victim_way_c][rf_set_c]     <= refill_mode_key_i;
+                ent_phys_page_q[rf_victim_way_c][rf_set_c]    <= refill_phys_page_i;
+                ent_cross_page_q[rf_victim_way_c][rf_set_c]   <= refill_cross_page_i;
+                ent_phys_page_hi_q[rf_victim_way_c][rf_set_c] <= refill_cross_page_i
+                                                                 ? refill_phys_page_hi_i : 44'd0;
+                ent_code_gen_q[rf_victim_way_c][rf_set_c]     <= refill_code_gen_i;
+                ent_tpl_id_q[rf_victim_way_c][rf_set_c]       <= refill_template_id_i;
+                ent_insn_len_q[rf_victim_way_c][rf_set_c]     <= refill_insn_len_i;
+                ent_field0_q[rf_victim_way_c][rf_set_c]       <= refill_field0_i;
+                ent_field1_q[rf_victim_way_c][rf_set_c]       <= refill_field1_i;
+                ent_field2_q[rf_victim_way_c][rf_set_c]       <= refill_field2_i;
+                ent_field3_q[rf_victim_way_c][rf_set_c]       <= refill_field3_i;
+                ent_mpp_valid_q[rf_victim_way_c][rf_set_c]    <= refill_mpp_valid_i;
+                ent_mpp_store_q[rf_victim_way_c][rf_set_c]    <= refill_mpp_is_store_i;
+                ent_mpp_size_q[rf_victim_way_c][rf_set_c]     <= refill_mpp_size_i;
+                ent_mpp_slot_q[rf_victim_way_c][rf_set_c]     <= refill_mpp_base_slot_i;
+                ent_mpp_disp_q[rf_victim_way_c][rf_set_c]     <= refill_mpp_disp_i;
                 lru_q[rf_set_c] <= ~rf_victim_way_c;
             end
 
-            // Invalidation precedence
+            // Invalidation & zero-scrub precedence
             if (inv_all_i) begin
                 for (int unsigned w = 0; w < WAYS; w = w + 1) begin
                     valid_q[w] <= {SETS{1'b0}};
+                    for (int unsigned s = 0; s < SETS; s = s + 1) begin
+                        ent_va_pc_q[w][s]        <= 64'd0;
+                        ent_asid_q[w][s]         <= 16'd0;
+                        ent_pack_hash_q[w][s]    <= 32'd0;
+                        ent_epoch_q[w][s]        <= 8'd0;
+                        ent_mode_key_q[w][s]     <= 8'd0;
+                        ent_phys_page_q[w][s]    <= 44'd0;
+                        ent_cross_page_q[w][s]   <= 1'b0;
+                        ent_phys_page_hi_q[w][s] <= 44'd0;
+                        ent_code_gen_q[w][s]     <= 16'd0;
+                        ent_tpl_id_q[w][s]       <= 6'd0;
+                        ent_insn_len_q[w][s]     <= 5'd0;
+                        ent_mpp_valid_q[w][s]    <= 1'b0;
+                        ent_mpp_store_q[w][s]    <= 1'b0;
+                        ent_mpp_size_q[w][s]     <= 2'd0;
+                        ent_mpp_slot_q[w][s]     <= 5'd0;
+                        ent_mpp_disp_q[w][s]     <= 64'd0;
+                        if (!MUT_NO_SCRUB) begin
+                            ent_field0_q[w][s] <= 64'd0;
+                            ent_field1_q[w][s] <= 64'd0;
+                            ent_field2_q[w][s] <= 64'd0;
+                            ent_field3_q[w][s] <= 64'd0;
+                        end
+                    end
                 end
-                lru_q     <= {SETS{1'b0}};
-                inv_ack_q <= 1'b1;
-                inv_ctr_q <= inv_ctr_q + 32'd1;
+                lru_q       <= {SETS{1'b0}};
+                inv_ack_q   <= 1'b1;
+                inv_ctr_q   <= inv_ctr_q + 32'd1;
+                scrub_inc_v  = 1'b1;
             end else if (inv_page_valid_i) begin
                 if (!MUT_STALE_PAGE) begin
                     for (int unsigned w = 0; w < WAYS; w = w + 1) begin
                         for (int unsigned s = 0; s < SETS; s = s + 1) begin
-                            if (valid_q[w][s] && (ent_phys_page_q[w][s] == inv_phys_page_i)) begin
-                                valid_q[w][s] <= 1'b0;
+                            if (valid_q[w][s] &&
+                                ((ent_phys_page_q[w][s] == inv_phys_page_i) ||
+                                 (ent_cross_page_q[w][s] && (ent_phys_page_hi_q[w][s] == inv_phys_page_i)))) begin
+                                valid_q[w][s]            <= 1'b0;
+                                ent_va_pc_q[w][s]        <= 64'd0;
+                                ent_asid_q[w][s]         <= 16'd0;
+                                ent_pack_hash_q[w][s]    <= 32'd0;
+                                ent_epoch_q[w][s]        <= 8'd0;
+                                ent_mode_key_q[w][s]     <= 8'd0;
+                                ent_phys_page_q[w][s]    <= 44'd0;
+                                ent_cross_page_q[w][s]   <= 1'b0;
+                                ent_phys_page_hi_q[w][s] <= 44'd0;
+                                ent_code_gen_q[w][s]     <= 16'd0;
+                                ent_tpl_id_q[w][s]       <= 6'd0;
+                                ent_insn_len_q[w][s]     <= 5'd0;
+                                ent_mpp_valid_q[w][s]    <= 1'b0;
+                                ent_mpp_store_q[w][s]    <= 1'b0;
+                                ent_mpp_size_q[w][s]     <= 2'd0;
+                                ent_mpp_slot_q[w][s]     <= 5'd0;
+                                ent_mpp_disp_q[w][s]     <= 64'd0;
+                                if (!MUT_NO_SCRUB) begin
+                                    ent_field0_q[w][s] <= 64'd0;
+                                    ent_field1_q[w][s] <= 64'd0;
+                                    ent_field2_q[w][s] <= 64'd0;
+                                    ent_field3_q[w][s] <= 64'd0;
+                                end
+                                scrub_inc_v = 1'b1;
                             end
                         end
                     end
@@ -313,13 +401,25 @@ module mosaic_chimera_cbc #(
                 inv_ack_q <= 1'b1;
                 inv_ctr_q <= inv_ctr_q + 32'd1;
             end
+
+            if (scrub_inc_v && !MUT_NO_SCRUB) begin
+                scrub_ctr_q <= scrub_ctr_q + 32'd1;
+            end
         end
     end
 
-    assign inv_ack_o    = inv_ack_q;
-    assign o_hit_ctr_o  = hit_ctr_q;
-    assign o_miss_ctr_o = miss_ctr_q;
-    assign o_inv_ctr_o  = inv_ctr_q;
+    assign inv_ack_o     = inv_ack_q;
+    assign o_hit_ctr_o   = hit_ctr_q;
+    assign o_miss_ctr_o  = miss_ctr_q;
+    assign o_inv_ctr_o   = inv_ctr_q;
+    assign o_scrub_ctr_o = scrub_ctr_q;
+    assign dbg_valid_o        = valid_q[dbg_way_i][dbg_set_i];
+    assign dbg_field0_o       = ent_field0_q[dbg_way_i][dbg_set_i];
+    assign hit_cross_page_o   = hit_o ? ent_cross_page_q[hit_way_c][lk_set_c] : 1'b0;
+    assign hit_phys_page_hi_o = hit_o ? ent_phys_page_hi_q[hit_way_c][lk_set_c] : 44'd0;
+    assign dbg_phys_page_o    = ent_phys_page_q[dbg_way_i][dbg_set_i];
+    assign dbg_cross_page_o   = ent_cross_page_q[dbg_way_i][dbg_set_i];
+    assign dbg_phys_page_hi_o = ent_phys_page_hi_q[dbg_way_i][dbg_set_i];
 
 endmodule : mosaic_chimera_cbc
 

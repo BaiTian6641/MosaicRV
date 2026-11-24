@@ -2451,7 +2451,9 @@
     "core.fp_vec_throughput",
     "core.perf_benchmarks_smoke",
     "core.ipc_wave5_spec",
-    "core.ipc_wave6_spec"
+    "core.ipc_wave6_spec",
+    "core.tile_l0_security_spec",
+    "chimera.core_complex"
    ],
    "commands": [
     "python3 tools/run_unit.py --profile p0 --case perf.v076_aggregation_hierarchy",

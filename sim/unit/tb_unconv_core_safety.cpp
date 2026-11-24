@@ -801,7 +801,7 @@ int main(int argc, char** argv) {
       a.LaAbs(p, kDataBase);
       a.Addi(acc, 0, 0);
       // Warm L0 / predictor on RAM line
-      a.Addi(cnt, 0, 8);
+      a.Addi(cnt, 0, 16);
       const int warm = a.NewLabel();
       a.Bind(warm);
       a.Ld(t0, p, 0);
@@ -841,8 +841,8 @@ int main(int argc, char** argv) {
       img.resize(size_t(kDataBase - kRamBase) + 64, 0);
       Put64(&img, kDataBase, 100ull);
 
-      ExtWriteHook ew0 = {30, kDataBase + 8, 0x12345678ull, false};
-      ExtWriteHook ew4 = {30, kDataBase + 8, 0x12345678ull, false};
+      ExtWriteHook ew0 = {55, kDataBase + 8, 0x12345678ull, false};
+      ExtWriteHook ew4 = {55, kDataBase + 8, 0x12345678ull, false};
       SafetyRun r0 = RunSafetyProgram(&dut, img, park_pc, kB0, {kDataBase}, 0, &ew0, options.max_cycles);
       SafetyRun r4 = RunSafetyProgram(&dut, img, park_pc, kB4, {kDataBase}, 0, &ew4, options.max_cycles);
       reporter.Check(r0.passed && r4.passed, "S2 AMO/FENCE.I/snoop both finished ok");

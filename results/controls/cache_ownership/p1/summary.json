@@ -4,7 +4,7 @@
   "runs": [
     {
       "label": "shipping",
-      "sha256": "28730b3c75ee37f251b65f80d8a20afe907f74227a78262b073e11c9227fb418",
+      "sha256": "9026563a1145b8bdb6d1b176821b1e51d0144c0b0eff8dff91068848d820add9",
       "first_failure": "",
       "build_command": "verilator --cc --exe --build --build-jobs 8 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.shipping/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.shipping/cache.tagged_ownership.control.shipping /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
       "run_command": [
@@ -32,13 +32,13 @@
         "image": "",
         "expect": "",
         "tool": "Verilator 5.052 2026-09-05",
-        "timestamp": "2026-11-23T21:47:10Z",
+        "timestamp": "2026-11-24T11:41:57Z",
         "first_mismatch": ""
       }
     },
     {
       "label": "MOSAIC_CACHE_MUTANT_RESPONSE_ID",
-      "sha256": "5d4754d5da4ed4d066eec1aec0c6991120993e572bd14b7e2b763113a693ed66",
+      "sha256": "f0e79e9986fb4dd0546daa6c75ce611e401bc03007ed7505d2d101b6038b8983",
       "first_failure": "tagged-path: completed destination contains its own bytes and fault",
       "build_command": "verilator --cc --exe --build --build-jobs 8 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CACHE_MUTANT_RESPONSE_ID --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_MUTANT_RESPONSE_ID/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_MUTANT_RESPONSE_ID/cache.tagged_ownership.control.MOSAIC_CACHE_MUTANT_RESPONSE_ID /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
       "run_command": [
@@ -66,7 +66,7 @@
         "image": "",
         "expect": "",
         "tool": "Verilator 5.052 2026-09-05",
-        "timestamp": "2026-11-23T21:47:13Z",
+        "timestamp": "2026-11-24T11:41:59Z",
         "first_mismatch": "",
         "failed_checks": [
           "tagged-path: completed destination contains its own bytes and fault"
@@ -75,7 +75,7 @@
     },
     {
       "label": "MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER",
-      "sha256": "064bc415d19afbe1841a90f56502f2358f8bc787eac27b50ad3ea4e7bc4ea690",
+      "sha256": "673a2fcec6d3dc82e74a914a9de46aa0dbb402361e33e67848a99557895edc30",
       "first_failure": "tagged-path: completed destination contains its own bytes and fault",
       "build_command": "verilator --cc --exe --build --build-jobs 8 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_COLLAPSE_OWNER /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
       "run_command": [
@@ -103,7 +103,7 @@
         "image": "",
         "expect": "",
         "tool": "Verilator 5.052 2026-09-05",
-        "timestamp": "2026-11-23T21:47:15Z",
+        "timestamp": "2026-11-24T11:42:02Z",
         "first_mismatch": "",
         "failed_checks": [
           "tagged-path: completed destination contains its own bytes and fault"
@@ -112,7 +112,7 @@
     },
     {
       "label": "MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL",
-      "sha256": "2099f497720e65b9bed8a38d3d0021561f7b4d13843e4d5fcebcea8848e991d4",
+      "sha256": "505786a76f674549f09e38213f38b5244307539b83fefdc05608103dda998245",
       "first_failure": "tagged-path: completed destination contains its own bytes and fault",
       "build_command": "verilator --cc --exe --build --build-jobs 8 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_FREE_ON_KILL /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
       "run_command": [
@@ -140,7 +140,7 @@
         "image": "",
         "expect": "",
         "tool": "Verilator 5.052 2026-09-05",
-        "timestamp": "2026-11-23T21:47:18Z",
+        "timestamp": "2026-11-24T11:42:04Z",
         "first_mismatch": "",
         "failed_checks": [
           "tagged-path: completed destination contains its own bytes and fault"
@@ -149,7 +149,7 @@
     },
     {
       "label": "MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY",
-      "sha256": "af9d93c57d5f3aa55d1c5945a3c07c9778ac95cbf1284e5634d80cb091ad04e4",
+      "sha256": "f576878e385d3b05a2bc48f2a6f2bdfd1f690d39b09b68821814c977b04043f1",
       "first_failure": "tagged-path: younger store cannot complete before older store",
       "build_command": "verilator --cc --exe --build --build-jobs 8 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CACHE_PATH_MUTANT_STORE_EARLY --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_STORE_EARLY /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
       "run_command": [
@@ -177,7 +177,7 @@
         "image": "",
         "expect": "",
         "tool": "Verilator 5.052 2026-09-05",
-        "timestamp": "2026-11-23T21:47:20Z",
+        "timestamp": "2026-11-24T11:42:07Z",
         "first_mismatch": "",
         "failed_checks": [
           "tagged-path: younger store cannot complete before older store"
@@ -186,7 +186,7 @@
     },
     {
       "label": "MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY",
-      "sha256": "a91bacc170822880f750d1f04ecfbea7896867f2d7432a0ea1381a936535c7ce",
+      "sha256": "844934c2cf816afaa6da645cdf08cfe7379ebac7ebf37e175aed45f4fb43a81c",
       "first_failure": "tagged-path: serialized memory side effect waits for consumer drain",
       "build_command": "verilator --cc --exe --build --build-jobs 8 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique -DMOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY --top-module mosaic_cache_tb -Mdir /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY/obj_dir -I/Users/flare/MosaicRV/build/p1/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p1/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p1/sim -o /Users/flare/MosaicRV/build/p1/unit/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY/cache.tagged_ownership.control.MOSAIC_CACHE_PATH_MUTANT_SERIAL_EARLY /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_uop_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache.sv /Users/flare/MosaicRV/rtl/core/mosaic_mshr.sv /Users/flare/MosaicRV/rtl/core/mosaic_cache_line_bridge.sv /Users/flare/MosaicRV/rtl/core/mosaic_llb.sv /Users/flare/MosaicRV/rtl/core/mosaic_prefetch.sv /Users/flare/MosaicRV/rtl/core/mosaic_locality_path.sv /Users/flare/MosaicRV/rtl/core/mosaic_l1_cache_path.sv /Users/flare/MosaicRV/sim/tb/mosaic_cache_tb.sv /Users/flare/MosaicRV/sim/unit/tb_cache.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
       "run_command": [
@@ -214,7 +214,7 @@
         "image": "",
         "expect": "",
         "tool": "Verilator 5.052 2026-09-05",
-        "timestamp": "2026-11-23T21:47:23Z",
+        "timestamp": "2026-11-24T11:42:09Z",
         "first_mismatch": "",
         "failed_checks": [
           "tagged-path: serialized memory side effect waits for consumer drain"

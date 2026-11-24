@@ -246,6 +246,8 @@ module mosaic_cache_tb (
     .dbg_dirty (ddbg_dirty), .dbg_tag (ddbg_tag), .dbg_data (ddbg_data),
     .ev_hit (dev_hit), .ev_miss (dev_miss), .ev_coalesce (dev_coalesce),
     .ev_refill (dev_refill), .ev_writeback (dev_writeback), .ev_fault (dev_fault),
+    .cpu_resp_line_valid_o (), .cpu_resp_line_o (), .cpu_resp_line_pa_o (),
+    .ev_evict_o (), .ev_evict_pa_o (),
     .o_outstanding (dev_outstanding)
   );
 
@@ -276,6 +278,8 @@ module mosaic_cache_tb (
     .dbg_dirty (idbg_dirty), .dbg_tag (idbg_tag), .dbg_data (idbg_data),
     .ev_hit (iev_hit), .ev_miss (iev_miss), .ev_coalesce (iev_coalesce),
     .ev_refill (iev_refill), .ev_writeback (iev_writeback), .ev_fault (iev_fault),
+    .cpu_resp_line_valid_o (), .cpu_resp_line_o (), .cpu_resp_line_pa_o (),
+    .ev_evict_o (), .ev_evict_pa_o (),
     .o_outstanding (iev_outstanding)
   );
 
@@ -355,7 +359,8 @@ module mosaic_cache_tb (
     .cpu_req_i (lp_cpu_req), .cpu_req_id_i (lp_cpu_req_id_i), .cpu_req_epoch_i (lp_cpu_req_epoch_i),
     .cpu_rsp_valid_o (lp_cpu_rsp_valid_o), .cpu_rsp_ready_i (lp_cpu_rsp_ready_i),
     .cpu_rsp_o (lp_cpu_rsp), .cpu_rsp_id_o (lp_cpu_rsp_id_o), .cpu_rsp_epoch_o (lp_cpu_rsp_epoch_o), .cpu_rsp_len_o (),
-    .cpu_rsp_line_valid_o (), .cpu_rsp_line_o (),
+    .cpu_rsp_line_valid_o (), .cpu_rsp_line_o (), .cpu_rsp_line_pa_o (),
+    .o_evict_valid (), .o_evict_pa (),
     .mem_req_valid_o (lp_mem_req_valid_o), .mem_req_ready_i (lp_mem_req_ready_i),
     .mem_req_o (lp_mem_req), .mem_req_id_o (), .mem_req_epoch_o (),
     .mem_req_cpu_o (), .mem_req_pf_o (), .mem_req_tag_o (),

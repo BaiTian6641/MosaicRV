@@ -551,6 +551,34 @@ module mosaic_fused_dualcore #(
   // Core 0 (`u_c0`, HART_ID = 0) and Core 1 (`u_c1`, HART_ID = 1)
   // =========================================================================
   /* verilator lint_off PINCONNECTEMPTY */
+  // Peer hardware coherence snoop between c0 and c1
+  logic        c0_peer_wr_v_c, c1_peer_wr_v_c;
+  logic        c0_ext_wr_valid_c, c1_ext_wr_valid_c;
+  logic [63:0] c0_ext_wr_addr_c,  c1_ext_wr_addr_c;
+  logic [3:0]  c0_ext_wr_bytes_c, c1_ext_wr_bytes_c;
+  logic        c0_snoop_coll_c,   c1_snoop_coll_c;
+
+  assign c0_peer_wr_v_c    = c1_dmem_req_valid_o && c1_dmem_req_ready_i &&
+                             (c1_dmem_req_s.we || c1_dmem_req_s.amo);
+  assign c1_peer_wr_v_c    = c0_dmem_req_valid_o && c0_dmem_req_ready_i &&
+                             (c0_dmem_req_s.we || c0_dmem_req_s.amo);
+
+  assign c0_ext_wr_valid_c = c0_ext_write_valid_i || c0_peer_wr_v_c;
+  assign c0_ext_wr_addr_c  = c0_ext_write_valid_i ? c0_ext_write_addr_i : c1_dmem_req_s.addr;
+  assign c0_ext_wr_bytes_c = c0_ext_write_valid_i
+                           ? c0_ext_write_bytes_i
+                           : (c1_dmem_req_s.size[2] ? 4'd8 : 4'(1 << c1_dmem_req_s.size[1:0]));
+  assign c0_snoop_coll_c   = c0_ext_write_valid_i && c0_peer_wr_v_c &&
+                             (c0_ext_write_addr_i[63:6] != c1_dmem_req_s.addr[63:6]);
+
+  assign c1_ext_wr_valid_c = c1_ext_write_valid_i || c1_peer_wr_v_c;
+  assign c1_ext_wr_addr_c  = c1_ext_write_valid_i ? c1_ext_write_addr_i : c0_dmem_req_s.addr;
+  assign c1_ext_wr_bytes_c = c1_ext_write_valid_i
+                           ? c1_ext_write_bytes_i
+                           : (c0_dmem_req_s.size[2] ? 4'd8 : 4'(1 << c0_dmem_req_s.size[1:0]));
+  assign c1_snoop_coll_c   = c1_ext_write_valid_i && c1_peer_wr_v_c &&
+                             (c1_ext_write_addr_i[63:6] != c0_dmem_req_s.addr[63:6]);
+
   mosaic_core #(
       .HART_ID  (FUS_HART0_PARAM),
       .RESET_PC (CORE0_RESET_PC)
@@ -563,7 +591,7 @@ module mosaic_fused_dualcore #(
       .loc_llb_en_i         (1'b0),
       .loc_pf_en_i          (1'b0),
       .loc_pf_conf_thresh_i (2'b0),
-      .loc_snoop_all_i      (1'b0),
+      .loc_snoop_all_i      (c0_snoop_coll_c),
       .lane_quota_req_i     (1'b0),
       .lane_quota_val_i     (4'd0),
       .vec_coalesce_dis_i   (1'b0),
@@ -584,9 +612,9 @@ module mosaic_fused_dualcore #(
       .dmem_rsp_valid       (c0_dmem_rsp_valid_i),
       .dmem_rsp_ready       (c0_dmem_rsp_ready_o),
       .dmem_rsp             (c0_dmem_rsp_s),
-      .ext_write_valid      (c0_ext_write_valid_i),
-      .ext_write_addr       (c0_ext_write_addr_i),
-      .ext_write_bytes      (c0_ext_write_bytes_i),
+      .ext_write_valid      (c0_ext_wr_valid_c),
+      .ext_write_addr       (c0_ext_wr_addr_c),
+      .ext_write_bytes      (c0_ext_wr_bytes_c),
       .o_mem_res_valid      (),
       .o_mem_res_granule    (),
       .o_mem_lr_ctr         (),
@@ -938,7 +966,7 @@ module mosaic_fused_dualcore #(
       .loc_llb_en_i         (1'b0),
       .loc_pf_en_i          (1'b0),
       .loc_pf_conf_thresh_i (2'b0),
-      .loc_snoop_all_i      (1'b0),
+      .loc_snoop_all_i      (c1_snoop_coll_c),
       .lane_quota_req_i     (1'b0),
       .lane_quota_val_i     (4'd0),
       .vec_coalesce_dis_i   (1'b0),
@@ -959,9 +987,9 @@ module mosaic_fused_dualcore #(
       .dmem_rsp_valid       (c1_dmem_rsp_valid_i),
       .dmem_rsp_ready       (c1_dmem_rsp_ready_o),
       .dmem_rsp             (c1_dmem_rsp_s),
-      .ext_write_valid      (c1_ext_write_valid_i),
-      .ext_write_addr       (c1_ext_write_addr_i),
-      .ext_write_bytes      (c1_ext_write_bytes_i),
+      .ext_write_valid      (c1_ext_wr_valid_c),
+      .ext_write_addr       (c1_ext_wr_addr_c),
+      .ext_write_bytes      (c1_ext_wr_bytes_c),
       .o_mem_res_valid      (),
       .o_mem_res_granule    (),
       .o_mem_lr_ctr         (),
