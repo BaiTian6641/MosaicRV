@@ -20,6 +20,7 @@ __pycache__/
 /results/**/native_reference.json
 /results/**/capture.json
 /results/**/reference.json
+/results/**/scalar_diel_timing.csv
 /results/replays/finite_directed_stop/third_binary
 /results/replays/finite_core_consumer/pre_distinct_trap_accounting/p0.finite_*
 /tests/programs/p0_finite/
