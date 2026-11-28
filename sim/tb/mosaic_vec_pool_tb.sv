@@ -17,7 +17,7 @@ module mosaic_vec_pool_tb #(
 ) (
     input logic clk, rst,
     input logic flush_i, commit_valid_i,
-    input logic [3:0] quota_i,
+    input logic [4:0] quota_i,
     input logic [63:0] cfg_vtype_i,
     input logic [7:0] cfg_vl_i,
     input logic [6:0] cfg_vstart_i,
@@ -33,7 +33,7 @@ module mosaic_vec_pool_tb #(
     input logic [UOP_INDEX_W-1:0] exec_uop_index_i,
     output logic exec_busy_o, exec_done_o, exec_illegal_o, exec_trap_o,
     output logic [4:0] fflags_pending_o, fflags_arch_o,
-    output logic [3:0] active_slots_o,
+    output logic [4:0] active_slots_o,
     output logic [S-1:0] wave_read_done_o, numeric_req_o, numeric_rsp_o,
     output logic [S-1:0] comp_valid_o,
     output logic [S*7-1:0] comp_index_o,

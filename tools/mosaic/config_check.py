@@ -1171,16 +1171,16 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
 
     # Scalar interfaces are real lane arrays; allocation and retirement retain
     # their independently configured budgets.
-    if rename["rename_width"] > 4:
+    if rename["rename_width"] > 10:
         bundle.fail(
             "geometry",
-            "rename.rename_width=%d is wider than the 4 supported allocation lanes"
+            "rename.rename_width=%d is wider than the 10 supported allocation lanes"
             % rename["rename_width"],
         )
-    if rename["dispatch_width"] > 4:
+    if rename["dispatch_width"] > 10:
         bundle.fail(
             "geometry",
-            "rename.dispatch_width=%d is wider than the 4 supported decoded lanes"
+            "rename.dispatch_width=%d is wider than the 10 supported decoded lanes"
             % rename["dispatch_width"],
         )
 
@@ -1191,6 +1191,12 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
                 "geometry",
                 "frontend.decode_width=%d is not at least 1; a decoder that produces no "
                 "control word per cycle cannot feed the queue" % decode_width,
+            )
+        if decode_width > 10:
+            bundle.fail(
+                "geometry",
+                "frontend.decode_width=%d is wider than the 10 supported decode lanes"
+                % decode_width,
             )
         if decode_width < rename["rename_width"]:
             bundle.fail(
@@ -1240,10 +1246,10 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
             "rob.commit_width=%d is not at least 1; a machine that can never retire an "
             "instruction makes no forward progress" % commit_width,
         )
-    if commit_width > 4:
+    if commit_width > 12:
         bundle.fail(
             "geometry",
-            "rob.commit_width=%d exceeds the 4 supported ordered retirement lanes"
+            "rob.commit_width=%d exceeds the 12 supported ordered retirement lanes"
             % commit_width,
         )
 
@@ -1263,16 +1269,16 @@ def _check_geometry(bundle: Bundle, profile_name: str) -> None:
         )
 
     # Independent ordinary-load pipes; stores/atomics retain ordered drain.
-    if lsu["units"] < 1 or lsu["units"] > 2:
+    if lsu["units"] < 1 or lsu["units"] > 4:
         bundle.fail(
             "geometry",
-            "lsu.units=%d is outside the physical pipe range 1..2" % lsu["units"],
+            "lsu.units=%d is outside the physical pipe range 1..4" % lsu["units"],
         )
 
-    if fabric["clusters"] < 1 or fabric["clusters"] > 4:
+    if fabric["clusters"] < 1 or fabric["clusters"] > 6:
         bundle.fail(
             "geometry",
-            "fabric.clusters=%d is outside the implemented topology range 1..4; "
+            "fabric.clusters=%d is outside the implemented topology range 1..6; "
             "mosaic_core.sv generates one mosaic_cluster instance per count in that "
             "range and every cluster owns its own insert, grant, wakeup, result and "
             "redirect port set, so a count outside it has no owner anywhere"

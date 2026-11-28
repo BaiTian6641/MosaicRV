@@ -204,6 +204,42 @@ package mosaic_uop_pkg;
     // and signedness to implement the saturating conversion rule.
     logic              fp_iw;
     logic              fp_is;
+    // Wave 10D-4 / Wave 11C / Wave 12B / Wave 12C: 2-to-1 macro-op fusion execution metadata
+    logic              is_fused;
+    logic              fus_cmpbr;
+    logic              fus_cmp_swap;
+    logic              fus_cmp_free;
+    logic              fus_indep_br;
+    logic              fus_alu_j;
+    logic [1:0]        fus_shamt;
+    logic              fus_sh_uw;
+    logic              fus_st_uses_s3;
+    logic              fus_st_wb;
+    logic              fus_addi_st;
+    logic              fus_ld_br;
+    logic              fus_st_alu_data;
+    logic              fus_st_post_alu;
+    logic              fus_st_br;
+    logic [1:0]        fus_br_s1_sel;
+    logic [1:0]        fus_br_s2_sel;
+    logic [11:0]       fus_imm0;
+    logic [11:0]       fus_aux_imm12;
+    // Wave 12C-2: Chimera Dual-Dest super-fusion metadata (carried transparently through IQ)
+    logic              fus_dst2_v;
+    logic [TAG_W-1:0]  fus_dst2_tag;
+    logic [GEN_W-1:0]  fus_dst2_gen;
+    logic              fus_ld_aux_wb;
+    logic              fus_ld_post_alu;
+    logic              fus_mac;
+    logic              fus_mac_addw;
+    logic              fus_alu2;
+    logic              fus_alu1_use_imm;
+    logic [5:0]          fus_alu2_op;
+    logic [1:0]        fus_alu2_s1_sel;
+    logic [1:0]        fus_alu2_s2_sel;
+    logic              fus_alu2_dep_s1;
+    logic              fus_alu2_dep_s2;
+    logic [11:0]       fus_alu2_imm12;
   } uop_meta_t;
 
   // A source operand. `ready` means "the value in this packet is the final

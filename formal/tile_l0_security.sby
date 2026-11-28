@@ -1,3 +1,9 @@
+[tasks]
+port1
+port2
+banked
+banked4
+
 [options]
 mode prove
 depth 5
@@ -6,8 +12,11 @@ depth 5
 smtbmc --nopresat z3
 
 [script]
-read -formal -I. mosaic_tile_l0.sv tile_l0_security_top.sv
-prep -top tile_l0_security_top
+port1: read -formal -I. -DFORMAL_PORT1_ONLY mosaic_tile_l0.sv tile_l0_security_top.sv
+port2: read -formal -I. -DFORMAL_PORT2_ONLY mosaic_tile_l0.sv tile_l0_security_top.sv
+banked: read -formal -I. -DFORMAL_BANKED mosaic_tile_l0_bank.sv mosaic_tile_l0.sv tile_l0_security_top.sv
+banked4: read -formal -I. -DFORMAL_BANKED4 mosaic_tile_l0_bank.sv mosaic_tile_l0.sv tile_l0_security_top.sv
+prep -flatten -top tile_l0_security_top
 memory_map
 opt -full
 
@@ -15,6 +24,7 @@ opt -full
 module tile_l0_security_top (
     input  wire         clk_i,
     input  wire         rst_i,
+    input  wire         st_upd_en_i,
     input  wire         req_valid_i,
     input  wire [63:0]  req_pa_i,
     input  wire [1:0]   req_size_i,
@@ -28,6 +38,18 @@ module tile_l0_security_top (
     input  wire         req_virt_i,
     input  wire [13:0]  req_vmid_i,
     input  wire         req_pin_i,
+    input  wire         req2_valid_i,
+    input  wire [63:0]  req2_pa_i,
+    input  wire [1:0]   req2_size_i,
+    input  wire [15:0]  req2_line_inst_gen_i,
+    input  wire [15:0]  req2_line_ver_i,
+    input  wire [15:0]  req2_perm_gen_i,
+    input  wire [15:0]  req2_asid_i,
+    input  wire [15:0]  req2_owner_gen_i,
+    input  wire [1:0]   req2_hart_id_i,
+    input  wire [1:0]   req2_priv_i,
+    input  wire         req2_virt_i,
+    input  wire [13:0]  req2_vmid_i,
     input  wire         fill_valid_i,
     input  wire         fill_clean_ok_i,
     input  wire [1:0]   fill_conf_i,
@@ -44,8 +66,28 @@ module tile_l0_security_top (
     input  wire         fill_virt_i,
     input  wire [13:0]  fill_vmid_i,
     input  wire         fill_spec_i,
+    input  wire         fill2_valid_i,
+    input  wire         fill2_clean_ok_i,
+    input  wire [1:0]   fill2_conf_i,
+    input  wire [63:0]  fill2_pa_i,
+    input  wire [3:0]   fill2_sector_mask_i,
+    input  wire [511:0] fill2_data_i,
+    input  wire [15:0]  fill2_line_inst_gen_i,
+    input  wire [15:0]  fill2_line_ver_i,
+    input  wire [15:0]  fill2_perm_gen_i,
+    input  wire [15:0]  fill2_asid_i,
+    input  wire [15:0]  fill2_owner_gen_i,
+    input  wire [1:0]   fill2_hart_id_i,
+    input  wire [1:0]   fill2_priv_i,
+    input  wire         fill2_virt_i,
+    input  wire [13:0]  fill2_vmid_i,
+    input  wire         fill2_spec_i,
     input  wire         inv_store_i,
     input  wire [63:0]  inv_store_pa_i,
+    input  wire         upd_store_i,
+    input  wire [63:0]  upd_store_pa_i,
+    input  wire [63:0]  upd_store_wdata_i,
+    input  wire [7:0]   upd_store_wstrb_i,
     input  wire         inv_amo_i,
     input  wire [63:0]  inv_amo_pa_i,
     input  wire         inv_snoop_i,
@@ -65,19 +107,75 @@ module tile_l0_security_top (
     wire        req_hit_o;
     wire        req_fallback_o;
     wire [63:0] req_data_o;
+    wire [63:0] req_rdata_q_o;
     wire        req_hit_way_o;
+    wire        req2_hit_o;
+    wire        req2_fallback_o;
+    wire [63:0] req2_data_o;
+    wire [63:0] req2_rdata_q_o;
+    wire        req2_hit_way_o;
     wire        fill_installed_o;
     wire        fill_rejected_o;
+    wire        fill2_installed_o;
+    wire        fill2_rejected_o;
     wire        evict_valid_o;
     wire [57:0] evict_pa_line_o;
     wire [15:0] evict_inst_gen_o;
     wire [51:0] evict_ppn_o;
     wire        evict_refused_o;
 
-    mosaic_tile_l0 u_dut (
+`ifdef FORMAL_BANKED4
+    mosaic_tile_l0 #(
+        .SETS          (4),
+        .WAYS          (2),
+        .LINES_PER_PAGE(4),
+        .BANKED_EN     (1'b1),
+        .SYNC_DATA_RD  (1'b1),
+        .NUM_BANKS     (4)
+    ) u_dut (
+`elsif FORMAL_BANKED
+    mosaic_tile_l0 #(
+        .SETS          (4),
+        .WAYS          (2),
+        .LINES_PER_PAGE(4),
+        .BANKED_EN     (1'b1),
+        .SYNC_DATA_RD  (1'b1),
+        .NUM_BANKS     (2)
+    ) u_dut (
+`else
+    mosaic_tile_l0 #(
+        .SETS          (16),
+        .WAYS          (2),
+        .LINES_PER_PAGE(1),
+        .BANKED_EN     (1'b0),
+        .SYNC_DATA_RD  (1'b0),
+        .NUM_BANKS     (2)
+    ) u_dut (
+`endif
         .clk_i                (clk_i),
         .rst_i                (rst_i),
         .page_mode_i          (1'b1),
+        .st_upd_en_i          (st_upd_en_i),
+`ifdef FORMAL_PORT2_ONLY
+        .req_valid_i          (1'b0),
+        .req_pa_i             (64'd0),
+        .req_size_i           (2'd0),
+        .req_line_inst_gen_i  (16'd0),
+        .req_line_ver_i       (16'd0),
+        .req_perm_gen_i       (16'd0),
+        .req_asid_i           (16'd0),
+        .req_owner_gen_i      (16'd0),
+        .req_hart_id_i        (2'd0),
+        .req_priv_i           (2'd0),
+        .req_virt_i           (1'b0),
+        .req_vmid_i           (14'd0),
+        .req_pin_i            (1'b0),
+        .req_hit_o            (),
+        .req_fallback_o       (),
+        .req_data_o           (),
+        .req_rdata_q_o        (),
+        .req_hit_way_o        (),
+`else
         .req_valid_i          (req_valid_i),
         .req_pa_i             (req_pa_i),
         .req_size_i           (req_size_i),
@@ -94,7 +192,46 @@ module tile_l0_security_top (
         .req_hit_o            (req_hit_o),
         .req_fallback_o       (req_fallback_o),
         .req_data_o           (req_data_o),
+        .req_rdata_q_o        (req_rdata_q_o),
         .req_hit_way_o        (req_hit_way_o),
+`endif
+`ifdef FORMAL_PORT1_ONLY
+        .req2_valid_i         (1'b0),
+        .req2_pa_i            (64'd0),
+        .req2_size_i          (2'd0),
+        .req2_line_inst_gen_i (16'd0),
+        .req2_line_ver_i      (16'd0),
+        .req2_perm_gen_i      (16'd0),
+        .req2_asid_i          (16'd0),
+        .req2_owner_gen_i     (16'd0),
+        .req2_hart_id_i       (2'd0),
+        .req2_priv_i          (2'd0),
+        .req2_virt_i          (1'b0),
+        .req2_vmid_i          (14'd0),
+        .req2_hit_o           (),
+        .req2_fallback_o      (),
+        .req2_data_o          (),
+        .req2_rdata_q_o       (),
+        .req2_hit_way_o       (),
+`else
+        .req2_valid_i         (req2_valid_i),
+        .req2_pa_i            (req2_pa_i),
+        .req2_size_i          (req2_size_i),
+        .req2_line_inst_gen_i (req2_line_inst_gen_i),
+        .req2_line_ver_i      (req2_line_ver_i),
+        .req2_perm_gen_i      (req2_perm_gen_i),
+        .req2_asid_i          (req2_asid_i),
+        .req2_owner_gen_i     (req2_owner_gen_i),
+        .req2_hart_id_i       (req2_hart_id_i),
+        .req2_priv_i          (req2_priv_i),
+        .req2_virt_i          (req2_virt_i),
+        .req2_vmid_i          (req2_vmid_i),
+        .req2_hit_o           (req2_hit_o),
+        .req2_fallback_o      (req2_fallback_o),
+        .req2_data_o          (req2_data_o),
+        .req2_rdata_q_o       (req2_rdata_q_o),
+        .req2_hit_way_o       (req2_hit_way_o),
+`endif
         .fill_valid_i         (fill_valid_i),
         .fill_clean_ok_i      (fill_clean_ok_i),
         .fill_conf_i          (fill_conf_i),
@@ -118,8 +255,82 @@ module tile_l0_security_top (
         .evict_inst_gen_o     (evict_inst_gen_o),
         .evict_ppn_o          (evict_ppn_o),
         .evict_refused_o      (evict_refused_o),
+`ifdef FORMAL_BANKED4
+        .fill2_valid_i        (fill2_valid_i),
+        .fill2_clean_ok_i     (fill2_clean_ok_i),
+        .fill2_conf_i         (fill2_conf_i),
+        .fill2_pa_i           (fill2_pa_i),
+        .fill2_sector_mask_i  (fill2_sector_mask_i),
+        .fill2_data_i         (fill2_data_i),
+        .fill2_line_inst_gen_i(fill2_line_inst_gen_i),
+        .fill2_line_ver_i     (fill2_line_ver_i),
+        .fill2_perm_gen_i     (fill2_perm_gen_i),
+        .fill2_asid_i         (fill2_asid_i),
+        .fill2_owner_gen_i    (fill2_owner_gen_i),
+        .fill2_hart_id_i      (fill2_hart_id_i),
+        .fill2_priv_i         (fill2_priv_i),
+        .fill2_virt_i         (fill2_virt_i),
+        .fill2_vmid_i         (fill2_vmid_i),
+        .fill2_spec_i         (fill2_spec_i),
+        .fill2_installed_o    (fill2_installed_o),
+        .fill2_rejected_o     (fill2_rejected_o),
+`elsif FORMAL_BANKED
+        .fill2_valid_i        (fill2_valid_i),
+        .fill2_clean_ok_i     (fill2_clean_ok_i),
+        .fill2_conf_i         (fill2_conf_i),
+        .fill2_pa_i           (fill2_pa_i),
+        .fill2_sector_mask_i  (fill2_sector_mask_i),
+        .fill2_data_i         (fill2_data_i),
+        .fill2_line_inst_gen_i(fill2_line_inst_gen_i),
+        .fill2_line_ver_i     (fill2_line_ver_i),
+        .fill2_perm_gen_i     (fill2_perm_gen_i),
+        .fill2_asid_i         (fill2_asid_i),
+        .fill2_owner_gen_i    (fill2_owner_gen_i),
+        .fill2_hart_id_i      (fill2_hart_id_i),
+        .fill2_priv_i         (fill2_priv_i),
+        .fill2_virt_i         (fill2_virt_i),
+        .fill2_vmid_i         (fill2_vmid_i),
+        .fill2_spec_i         (fill2_spec_i),
+        .fill2_installed_o    (fill2_installed_o),
+        .fill2_rejected_o     (fill2_rejected_o),
+`else
+        .fill2_valid_i        (1'b0),
+        .fill2_clean_ok_i     (1'b0),
+        .fill2_conf_i         (2'd0),
+        .fill2_pa_i           (64'd0),
+        .fill2_sector_mask_i  (4'd0),
+        .fill2_data_i         (512'd0),
+        .fill2_line_inst_gen_i(16'd0),
+        .fill2_line_ver_i     (16'd0),
+        .fill2_perm_gen_i     (16'd0),
+        .fill2_asid_i         (16'd0),
+        .fill2_owner_gen_i    (16'd0),
+        .fill2_hart_id_i      (2'd0),
+        .fill2_priv_i         (2'd0),
+        .fill2_virt_i         (1'b0),
+        .fill2_vmid_i         (14'd0),
+        .fill2_spec_i         (1'b0),
+        .fill2_installed_o    (fill2_installed_o),
+        .fill2_rejected_o     (fill2_rejected_o),
+`endif
         .inv_store_i          (inv_store_i),
         .inv_store_pa_i       (inv_store_pa_i),
+`ifdef FORMAL_BANKED
+        .upd_store_i          (upd_store_i),
+        .upd_store_pa_i       (upd_store_pa_i),
+        .upd_store_wdata_i    (upd_store_wdata_i),
+        .upd_store_wstrb_i    (upd_store_wstrb_i),
+`elsif FORMAL_BANKED4
+        .upd_store_i          (upd_store_i),
+        .upd_store_pa_i       (upd_store_pa_i),
+        .upd_store_wdata_i    (upd_store_wdata_i),
+        .upd_store_wstrb_i    (upd_store_wstrb_i),
+`else
+        .upd_store_i          (1'b0),
+        .upd_store_pa_i       (64'd0),
+        .upd_store_wdata_i    (64'd0),
+        .upd_store_wstrb_i    (8'd0),
+`endif
         .inv_amo_i            (inv_amo_i),
         .inv_amo_pa_i         (inv_amo_pa_i),
         .inv_snoop_i          (inv_snoop_i),
@@ -137,6 +348,8 @@ module tile_l0_security_top (
         .spec_squash_i        (spec_squash_i),
         .dbg_set_i            (4'd0),
         .dbg_way_i            (1'b0),
+        .dbg_set_hi_i         (2'd0),
+        .dbg_way_hi_i         (1'b0),
         .dbg_valid_o          (),
         .dbg_pa_line_o        (),
         .dbg_sector_valid_o   (),
@@ -144,6 +357,7 @@ module tile_l0_security_top (
         .dbg_line_ver_o       (),
         .dbg_data_w0_o        (),
         .dbg_spec_o           (),
+        .dbg_scrub_pend_o     (),
         .hit_ctr_o            (),
         .miss_ctr_o           (),
         .fill_ctr_o           (),
@@ -168,4 +382,5 @@ module tile_l0_security_top (
 endmodule
 
 [files]
+rtl/core/mosaic_tile_l0_bank.sv
 rtl/core/mosaic_tile_l0.sv

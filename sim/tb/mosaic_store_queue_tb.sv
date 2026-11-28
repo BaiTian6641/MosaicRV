@@ -237,6 +237,7 @@ module mosaic_store_queue_tb (
       .alloc_addr_valid_i   (alloc_addr_valid),
       .alloc_data_i         (alloc_data),
       .alloc_data_valid_i   (alloc_data_valid),
+      .alloc2_ready_o       (),
 
       .fill_valid_i         (fill_valid),
       .fill_id_i            (fill_id[TB_ID_W-1:0]),
@@ -247,6 +248,8 @@ module mosaic_store_queue_tb (
       .fill_data_valid_i    (fill_data_valid),
       .fill_hit_o           (fill_hit),
       .fill_stale_o         (fill_stale),
+      .fill2_hit_o          (),
+      .fill2_stale_o        (),
 
       .commit_valid_i       (commit_valid),
       .commit_id_i          (sq_commit_id),

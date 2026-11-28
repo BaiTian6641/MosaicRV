@@ -137,6 +137,9 @@ module mosaic_cache #(
   parameter int  MSHR_ENTRIES   = 4,      // outstanding-miss (MSHR) entries
   parameter int  ID_WIDTH      = 1,
   parameter int  EPOCH_WIDTH   = 1,
+  // Wave 10D-3: default-off 2-bank (pa[OFFSET_BITS]) non-blocking L1D
+  parameter bit  NB_MSHR_EN    = 1'b0,
+  parameter bit  DUAL_BANK_EN  = 1'b0,
   // Derived, and therefore not overridable.
   localparam int CPU_BYTES     = CPU_DATA_WIDTH / 8,
   localparam int LINE_BITS     = LINE_BYTES * 8,
@@ -277,8 +280,371 @@ module mosaic_cache #(
   output logic [ADDR_WIDTH-1:0]       ev_evict_pa_o,
 
   // ---------------------------------------------------------- observability
-  output logic [ENT_CNT_BITS-1:0]     o_outstanding
+  output logic [ENT_CNT_BITS-1:0]     o_outstanding,
+
+  // ----------------------------------------- Wave 10D-3 optional Port-1 & snoop
+  input  logic                        nb_pipe_en_i = 1'b0,
+  input  logic                        cpu_req2_valid = 1'b0,
+  /* verilator lint_off UNUSEDSIGNAL */
+  input  logic [ADDR_WIDTH-1:0]       cpu_req2_addr = {ADDR_WIDTH{1'b0}},
+  /* verilator lint_on UNUSEDSIGNAL */
+  input  logic [ID_WIDTH-1:0]         cpu_req2_id_i = {ID_WIDTH{1'b0}},
+  input  logic [EPOCH_WIDTH-1:0]      cpu_req2_epoch_i = {EPOCH_WIDTH{1'b0}},
+  output logic                        cpu_req2_ready,
+  output logic                        cpu_resp2_valid,
+  output logic [CPU_DATA_WIDTH-1:0]   cpu_resp2_rdata,
+  output logic                        cpu_resp2_fault,
+  output logic [ID_WIDTH-1:0]         cpu_resp2_id_o,
+  output logic [EPOCH_WIDTH-1:0]      cpu_resp2_epoch_o,
+  output logic                        cpu_resp2_line_valid_o,
+  output logic [LINE_BITS-1:0]        cpu_resp2_line_o,
+  output logic [ADDR_WIDTH-1:0]       cpu_resp2_line_pa_o,
+  input  logic                        snoop_valid_i = 1'b0,
+  /* verilator lint_off UNUSEDSIGNAL */
+  input  logic [ADDR_WIDTH-1:0]       snoop_addr_i = {ADDR_WIDTH{1'b0}},
+  /* verilator lint_on UNUSEDSIGNAL */
+  input  logic                        snoop_all_i = 1'b0,
+  output logic                        o_st_wr_valid,
+  output logic [ADDR_WIDTH-1:0]       o_st_wr_pa
 );
+
+  generate
+    if (DUAL_BANK_EN && !READ_ONLY) begin : g_dual_bank
+      localparam int BANK_SETS     = SETS / 2;
+      localparam int BANK_MSHRS    = (MSHR_ENTRIES >= 2) ? (MSHR_ENTRIES / 2) : 1;
+      localparam int B_CNT_BITS    = $clog2(BANK_MSHRS + 1);
+      localparam int RD_FIFO_N     = (MSHR_ENTRIES >= 2) ? MSHR_ENTRIES : 2;
+      localparam int RD_PTR_W      = $clog2(RD_FIFO_N);
+      localparam int RD_CNT_W      = $clog2(RD_FIFO_N + 1);
+
+      if ((SETS < 4) || ((SETS % 2) != 0) || (MSHR_ENTRIES < 2)) begin : g_bad_bank_cfg
+        mosaic_cache_contract_violation u_bank_cfg ();
+      end
+
+      // Bank steering by pa[OFFSET_BITS] (pa[6] for 64B lines)
+      logic p0_bank_c, p1_bank_c;
+      assign p0_bank_c = cpu_req_addr[OFFSET_BITS];
+      assign p1_bank_c = cpu_req2_addr[OFFSET_BITS];
+
+      logic bank_conflict_c;
+`ifdef MOSAIC_CACHE_NB_MUTANT_NO_BANK_CONFLICT
+      // NEGATIVE CONTROL: disable same-bank conflict check between Port 0 and Port 1.
+      assign bank_conflict_c = 1'b0;
+`else
+      assign bank_conflict_c = cpu_req_valid && cpu_req2_valid && (p0_bank_c == p1_bank_c);
+`endif
+
+      logic [1:0]                  b_req_valid, b_req_we, b_req_ready;
+      logic [ADDR_WIDTH-1:0]       b_req_addr    [2];
+      logic [CPU_DATA_WIDTH-1:0]   b_req_wdata   [2];
+      logic [CPU_BYTES-1:0]        b_req_wmask   [2];
+      logic [ID_WIDTH-1:0]         b_req_id      [2];
+      logic [EPOCH_WIDTH-1:0]      b_req_epoch   [2];
+
+      logic [1:0]                  b_resp_valid, b_resp_fault, b_resp_line_valid;
+      logic [CPU_DATA_WIDTH-1:0]   b_resp_rdata  [2];
+      logic [ID_WIDTH-1:0]         b_resp_id     [2];
+      logic [EPOCH_WIDTH-1:0]      b_resp_epoch  [2];
+      logic [LINE_BITS-1:0]        b_resp_line   [2];
+      logic [ADDR_WIDTH-1:0]       b_resp_line_pa[2];
+
+      logic [1:0]                  b_inst_req, b_inst_grant;
+      logic [1:0]                  b_mem_valid, b_mem_we, b_mem_urgent, b_mem_ready;
+      logic [ADDR_WIDTH-1:0]       b_mem_addr    [2];
+      logic [LINE_BITS-1:0]        b_mem_wdata   [2];
+      logic [1:0]                  b_mem_rsp_valid;
+
+      logic [1:0]                  b_cbo_valid, b_cbo_ready, b_cbo_done;
+      logic [1:0]                  b_inv_valid;
+      logic [1:0]                  b_flush_ready, b_flush_done, b_flush_busy;
+      logic [1:0]                  b_dbg_valid, b_dbg_dirty;
+      logic [1:0]                  b_ev_hit, b_ev_miss, b_ev_coalesce, b_ev_refill;
+      logic [1:0]                  b_ev_writeback, b_ev_fault, b_ev_evict;
+      logic [ADDR_WIDTH-1:0]       b_ev_evict_pa [2];
+      logic [1:0]                  b_st_wr_valid;
+      logic [ADDR_WIDTH-1:0]       b_st_wr_pa    [2];
+      logic [B_CNT_BITS-1:0]       b_outstanding [2];
+
+      // 2x2 CPU steering crossbar (Port 0 has priority on bank conflict)
+      always_comb begin
+        for (int b = 0; b < 2; b++) begin
+          logic p0_to_b_v, p1_to_b_v;
+          p0_to_b_v = cpu_req_valid  && (p0_bank_c == b[0]);
+          p1_to_b_v = cpu_req2_valid && (p1_bank_c == b[0]) && !bank_conflict_c;
+          b_req_valid[b] = p0_to_b_v || p1_to_b_v;
+          if (p0_to_b_v) begin
+            b_req_we[b]    = cpu_req_we;
+            b_req_addr[b]  = cpu_req_addr;
+            b_req_wdata[b] = cpu_req_wdata;
+            b_req_wmask[b] = cpu_req_wmask;
+            b_req_id[b]    = cpu_req_id_i;
+            b_req_epoch[b] = cpu_req_epoch_i;
+          end else begin
+            b_req_we[b]    = 1'b0;
+            b_req_addr[b]  = cpu_req2_addr;
+            b_req_wdata[b] = {CPU_DATA_WIDTH{1'b0}};
+            b_req_wmask[b] = {CPU_BYTES{1'b0}};
+            b_req_id[b]    = cpu_req2_id_i;
+            b_req_epoch[b] = cpu_req2_epoch_i;
+          end
+        end
+      end
+
+      assign cpu_req_ready  = p0_bank_c ? b_req_ready[1] : b_req_ready[0];
+`ifdef MOSAIC_CACHE_NB_MUTANT_NO_BANK_CONFLICT
+      assign cpu_req2_ready = p1_bank_c ? b_req_ready[1] : b_req_ready[0];
+`else
+      assign cpu_req2_ready = !bank_conflict_c && (p1_bank_c ? b_req_ready[1] : b_req_ready[0]);
+`endif
+
+      // 1-per-cycle install grant & RR state (guarantees single ev_evict_o pulse/cycle)
+      logic inst_rr_q, mem_rr_q, line_rr_q;
+      logic [RD_FIFO_N-1:0] bank_rd_fifo_q;
+      logic [RD_PTR_W-1:0]  bank_rd_head_q, bank_rd_tail_q;
+      logic [RD_CNT_W-1:0]  bank_rd_cnt_q;
+      logic [1:0]           flush_done_seen_q;
+      logic                 flushing_q;
+
+      always_comb begin
+        b_inst_grant = 2'b00;
+        if (b_inst_req == 2'b11) begin
+          b_inst_grant[inst_rr_q] = 1'b1;
+        end else begin
+          b_inst_grant = b_inst_req;
+        end
+      end
+
+      // 2-to-1 memory request arbiter (WBB/flush urgent priority, then RR)
+      logic mem_sel_bank_c;
+      always_comb begin
+        if (b_mem_valid == 2'b11) begin
+          if (b_mem_urgent[0] && !b_mem_urgent[1])      mem_sel_bank_c = 1'b0;
+          else if (b_mem_urgent[1] && !b_mem_urgent[0]) mem_sel_bank_c = 1'b1;
+          else                                          mem_sel_bank_c = mem_rr_q;
+        end else if (b_mem_valid[1]) begin
+          mem_sel_bank_c = 1'b1;
+        end else begin
+          mem_sel_bank_c = 1'b0;
+        end
+      end
+
+      logic mem_rd_fifo_full_c;
+      assign mem_rd_fifo_full_c = (bank_rd_cnt_q == RD_CNT_W'(RD_FIFO_N));
+      logic sel_is_read_c;
+      assign sel_is_read_c = b_mem_valid[mem_sel_bank_c] && !b_mem_we[mem_sel_bank_c];
+
+      assign mem_req_valid   = (|b_mem_valid) && !(sel_is_read_c && mem_rd_fifo_full_c);
+      assign mem_req_we      = b_mem_we[mem_sel_bank_c];
+      assign mem_req_addr    = b_mem_addr[mem_sel_bank_c];
+      assign mem_req_wdata   = b_mem_wdata[mem_sel_bank_c];
+      assign b_mem_ready[0]  = mem_req_valid && mem_req_ready && !mem_sel_bank_c;
+      assign b_mem_ready[1]  = mem_req_valid && mem_req_ready &&  mem_sel_bank_c;
+
+      // In-order read response router back to issuing bank
+      assign b_mem_rsp_valid[0] = mem_resp_valid && (bank_rd_cnt_q != {RD_CNT_W{1'b0}}) &&
+                                  !bank_rd_fifo_q[bank_rd_head_q];
+      assign b_mem_rsp_valid[1] = mem_resp_valid && (bank_rd_cnt_q != {RD_CNT_W{1'b0}}) &&
+                                   bank_rd_fifo_q[bank_rd_head_q];
+
+      // Invalidate & CBO routing by pa[OFFSET_BITS]
+      assign b_inv_valid[0] = inv_valid && !inv_addr[OFFSET_BITS];
+      assign b_inv_valid[1] = inv_valid &&  inv_addr[OFFSET_BITS];
+      assign b_cbo_valid[0] = cbo_valid && !cbo_addr[OFFSET_BITS];
+      assign b_cbo_valid[1] = cbo_valid &&  cbo_addr[OFFSET_BITS];
+      assign cbo_ready      = &b_cbo_ready;
+      assign cbo_done       = |b_cbo_done;
+
+      // Flush coordination across both banks in parallel
+      assign flush_ready = &b_flush_ready && !flushing_q;
+      assign flush_busy  = flushing_q || (|b_flush_busy);
+      logic both_flush_done_c;
+      assign both_flush_done_c = ((flush_done_seen_q | b_flush_done) == 2'b11);
+      assign flush_done        = flushing_q && both_flush_done_c;
+
+      for (genvar b = 0; b < 2; b++) begin : g_bank
+        mosaic_cache_bank #(
+          .CPU_DATA_WIDTH (CPU_DATA_WIDTH),
+          .LINE_BYTES     (LINE_BYTES),
+          .BANK_SETS      (BANK_SETS),
+          .WAYS           (WAYS),
+          .ADDR_WIDTH     (ADDR_WIDTH),
+          .BANK_MSHRS     (BANK_MSHRS),
+          .ID_WIDTH       (ID_WIDTH),
+          .EPOCH_WIDTH    (EPOCH_WIDTH),
+          .BANK_ID        (b[0])
+        ) u_bank (
+          .clk              (clk),
+          .rst              (rst),
+          .nb_pipe_en_i     (NB_MSHR_EN && nb_pipe_en_i),
+          .req_valid_i      (b_req_valid[b]),
+          .req_we_i         (b_req_we[b]),
+          .req_addr_i       (b_req_addr[b]),
+          .req_wdata_i      (b_req_wdata[b]),
+          .req_wmask_i      (b_req_wmask[b]),
+          .req_id_i         (b_req_id[b]),
+          .req_epoch_i      (b_req_epoch[b]),
+          .req_ready_o      (b_req_ready[b]),
+          .resp_valid_o     (b_resp_valid[b]),
+          .resp_rdata_o     (b_resp_rdata[b]),
+          .resp_fault_o     (b_resp_fault[b]),
+          .resp_id_o        (b_resp_id[b]),
+          .resp_epoch_o     (b_resp_epoch[b]),
+          .resp_line_valid_o(b_resp_line_valid[b]),
+          .resp_line_o      (b_resp_line[b]),
+          .resp_line_pa_o   (b_resp_line_pa[b]),
+          .inst_req_o       (b_inst_req[b]),
+          .inst_grant_i     (b_inst_grant[b]),
+          .mem_req_valid_o  (b_mem_valid[b]),
+          .mem_req_we_o     (b_mem_we[b]),
+          .mem_req_urgent_o (b_mem_urgent[b]),
+          .mem_req_addr_o   (b_mem_addr[b]),
+          .mem_req_wdata_o  (b_mem_wdata[b]),
+          .mem_req_ready_i  (b_mem_ready[b]),
+          .mem_resp_valid_i (b_mem_rsp_valid[b]),
+          .mem_resp_rdata_i (mem_resp_rdata),
+          .mem_resp_fault_i (mem_resp_fault),
+          .snoop_valid_i    (snoop_valid_i && (snoop_addr_i[OFFSET_BITS] == b[0])),
+          .snoop_addr_i     (snoop_addr_i),
+          .snoop_all_i      (snoop_all_i),
+          .inv_valid_i      (b_inv_valid[b]),
+          .inv_addr_i       (inv_addr),
+          .cbo_valid_i      (b_cbo_valid[b]),
+          .cbo_ready_o      (b_cbo_ready[b]),
+          .cbo_op_i         (cbo_op),
+          .cbo_addr_i       (cbo_addr),
+          .cbo_done_o       (b_cbo_done[b]),
+          .flush_valid_i    (flush_valid && !flush_done_seen_q[b]),
+          .flush_ready_o    (b_flush_ready[b]),
+          .flush_done_o     (b_flush_done[b]),
+          .flush_busy_o     (b_flush_busy[b]),
+          .dbg_index_i      (dbg_index[INDEX_BITS-1:1]),
+          .dbg_way_i        (dbg_way),
+          .dbg_valid_o      (b_dbg_valid[b]),
+          .dbg_dirty_o      (b_dbg_dirty[b]),
+          .ev_hit_o         (b_ev_hit[b]),
+          .ev_miss_o        (b_ev_miss[b]),
+          .ev_coalesce_o    (b_ev_coalesce[b]),
+          .ev_refill_o      (b_ev_refill[b]),
+          .ev_writeback_o   (b_ev_writeback[b]),
+          .ev_fault_o       (b_ev_fault[b]),
+          .ev_evict_o       (b_ev_evict[b]),
+          .ev_evict_pa_o    (b_ev_evict_pa[b]),
+          .o_st_wr_valid    (b_st_wr_valid[b]),
+          .o_st_wr_pa       (b_st_wr_pa[b]),
+          .o_outstanding    (b_outstanding[b])
+        );
+      end
+
+      // Dual response outputs (Bank 0 -> resp, Bank 1 -> resp2; RR line-valid
+      // gating when both banks return clean lines simultaneously for 1-port L0).
+      logic line_allow_b0_c, line_allow_b1_c;
+      assign line_allow_b0_c = b_resp_line_valid[0] && (!b_resp_line_valid[1] || !line_rr_q);
+      assign line_allow_b1_c = b_resp_line_valid[1] && (!b_resp_line_valid[0] ||  line_rr_q);
+
+      assign cpu_resp_valid         = b_resp_valid[0];
+      assign cpu_resp_rdata         = b_resp_rdata[0];
+      assign cpu_resp_fault         = b_resp_fault[0];
+      assign cpu_resp_id_o          = b_resp_id[0];
+      assign cpu_resp_epoch_o       = b_resp_epoch[0];
+      assign cpu_resp_line_valid_o  = line_allow_b0_c;
+      assign cpu_resp_line_o        = b_resp_line[0];
+      assign cpu_resp_line_pa_o     = b_resp_line_pa[0];
+
+      assign cpu_resp2_valid        = b_resp_valid[1];
+      assign cpu_resp2_rdata        = b_resp_rdata[1];
+      assign cpu_resp2_fault        = b_resp_fault[1];
+      assign cpu_resp2_id_o         = b_resp_id[1];
+      assign cpu_resp2_epoch_o      = b_resp_epoch[1];
+      assign cpu_resp2_line_valid_o = line_allow_b1_c;
+      assign cpu_resp2_line_o       = b_resp_line[1];
+      assign cpu_resp2_line_pa_o    = b_resp_line_pa[1];
+
+      // Single-source eviction & store-snoop hook
+      assign ev_evict_o    = |b_ev_evict;
+      assign ev_evict_pa_o = b_ev_evict[0] ? b_ev_evict_pa[0] : b_ev_evict_pa[1];
+      assign o_st_wr_valid = |b_st_wr_valid;
+      assign o_st_wr_pa    = b_st_wr_valid[0] ? b_st_wr_pa[0] : b_st_wr_pa[1];
+
+      assign ev_hit        = |b_ev_hit;
+      assign ev_miss       = |b_ev_miss;
+      assign ev_coalesce   = |b_ev_coalesce;
+      assign ev_refill     = |b_ev_refill;
+      assign ev_writeback  = |b_ev_writeback;
+      assign ev_fault      = |b_ev_fault;
+
+      assign dbg_valid     = dbg_index[0] ? b_dbg_valid[1] : b_dbg_valid[0];
+      assign dbg_dirty     = dbg_index[0] ? b_dbg_dirty[1] : b_dbg_dirty[0];
+      assign dbg_tag       = {TAG_WIDTH{1'b0}};
+      assign dbg_data      = {LINE_BITS{1'b0}};
+
+      assign o_outstanding = ENT_CNT_BITS'(b_outstanding[0]) +
+                             ENT_CNT_BITS'(b_outstanding[1]);
+
+      always_ff @(posedge clk) begin
+        if (rst) begin
+          inst_rr_q         <= 1'b0;
+          mem_rr_q          <= 1'b0;
+          line_rr_q         <= 1'b0;
+          bank_rd_fifo_q    <= '0;
+          bank_rd_head_q    <= '0;
+          bank_rd_tail_q    <= '0;
+          bank_rd_cnt_q     <= '0;
+          flushing_q        <= 1'b0;
+          flush_done_seen_q <= 2'b00;
+        end else begin
+          logic rd_push_v, rd_pop_v;
+          rd_push_v = mem_req_valid && mem_req_ready && !mem_req_we;
+          rd_pop_v  = mem_resp_valid && (bank_rd_cnt_q != {RD_CNT_W{1'b0}});
+
+          if (b_inst_req == 2'b11) inst_rr_q <= ~inst_rr_q;
+          if (mem_req_valid && mem_req_ready) mem_rr_q <= ~mem_sel_bank_c;
+          if (b_resp_line_valid == 2'b11) line_rr_q <= ~line_rr_q;
+
+          if (rd_push_v) begin
+            bank_rd_fifo_q[bank_rd_tail_q] <= mem_sel_bank_c;
+            bank_rd_tail_q <= (bank_rd_tail_q == RD_PTR_W'(RD_FIFO_N - 1))
+                              ? '0 : (bank_rd_tail_q + RD_PTR_W'(1));
+          end
+          if (rd_pop_v) begin
+            bank_rd_head_q <= (bank_rd_head_q == RD_PTR_W'(RD_FIFO_N - 1))
+                              ? '0 : (bank_rd_head_q + RD_PTR_W'(1));
+          end
+          bank_rd_cnt_q <= bank_rd_cnt_q + RD_CNT_W'(rd_push_v) - RD_CNT_W'(rd_pop_v);
+
+          if (!flushing_q) begin
+            if (flush_valid && flush_ready) begin
+              flushing_q        <= 1'b1;
+              flush_done_seen_q <= 2'b00;
+            end
+          end else begin
+            if (both_flush_done_c) begin
+              flushing_q        <= 1'b0;
+              flush_done_seen_q <= 2'b00;
+            end else begin
+              flush_done_seen_q <= flush_done_seen_q | b_flush_done;
+            end
+          end
+        end
+      end
+    end else begin : g_legacy
+      // Unused Wave 10D-3 Port-1 & snoop signals cleanly tied off on legacy path
+      assign cpu_req2_ready         = 1'b0;
+      assign cpu_resp2_valid        = 1'b0;
+      assign cpu_resp2_rdata        = {CPU_DATA_WIDTH{1'b0}};
+      assign cpu_resp2_fault        = 1'b0;
+      assign cpu_resp2_id_o         = {ID_WIDTH{1'b0}};
+      assign cpu_resp2_epoch_o      = {EPOCH_WIDTH{1'b0}};
+      assign cpu_resp2_line_valid_o = 1'b0;
+      assign cpu_resp2_line_o       = {LINE_BITS{1'b0}};
+      assign cpu_resp2_line_pa_o    = {ADDR_WIDTH{1'b0}};
+      assign o_st_wr_valid          = 1'b0;
+      assign o_st_wr_pa             = {ADDR_WIDTH{1'b0}};
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic unused_nb_ports;
+      assign unused_nb_ports = nb_pipe_en_i ^ cpu_req2_valid ^ (^cpu_req2_addr) ^
+                               (^cpu_req2_id_i) ^ (^cpu_req2_epoch_i) ^
+                               snoop_valid_i ^ (^snoop_addr_i) ^ snoop_all_i ^ NB_MSHR_EN;
+      /* verilator lint_on UNUSEDSIGNAL */
 
   //  ------------------------------------------------------------------ storage
   // The arrays have NO reset and NO initial value: see "valid bits vs. data
@@ -324,7 +690,6 @@ module mosaic_cache #(
 
   // Elaboration guards: a geometry this module cannot represent is an
   // elaboration error, not a silent misbuild.
-  generate
     if ((1 << OFFSET_BITS) != LINE_BYTES) begin : g_bad_line_bytes
       mosaic_cache_contract_violation u_line_bytes ();
     end
@@ -343,7 +708,6 @@ module mosaic_cache #(
     if ((MSHR_ENTRIES < 1) || (W < 2)) begin : g_bad_entries
       mosaic_cache_contract_violation u_entries ();
     end
-  endgenerate
 
   // ---------------------------------------------------------------- FSM state
   typedef enum logic [3:0] {
@@ -1202,6 +1566,8 @@ module mosaic_cache #(
       endcase
     end
   end
+    end
+  endgenerate
 
 endmodule
 

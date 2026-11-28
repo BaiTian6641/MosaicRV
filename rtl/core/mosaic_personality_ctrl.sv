@@ -5,7 +5,8 @@
 
 module mosaic_personality_ctrl #(
     parameter int unsigned MIN_RESIDENCE = 16,
-    parameter int unsigned HYST_DELTA    = 12
+    parameter int unsigned HYST_DELTA    = 12,
+    parameter int unsigned LANES_MAX     = 8
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -26,8 +27,8 @@ module mosaic_personality_ctrl #(
     output logic [2:0]  fsm_state_o,
     output logic [7:0]  owner_gen_o,
     output logic        admit_enable_o,
-    output logic [3:0]  lane_quota_h0_o,
-    output logic [3:0]  lane_quota_h1_o,
+    output logic [4:0]  lane_quota_h0_o,
+    output logic [4:0]  lane_quota_h1_o,
     output logic [15:0] switch_count_o,
     output logic [15:0] useful_cycles_o,
     output logic [15:0] drain_cycles_o
@@ -60,12 +61,12 @@ module mosaic_personality_ctrl #(
         input logic [7:0] coh
     );
         unique case (m)
-            PERS_SCALAR: return sc;
-            PERS_SMT:    return smt;
-            PERS_BORROW: return (sc > smt) ? ((sc >> 1) + 8'd25) : 8'd10;
-            PERS_RVV:    return vec;
-            PERS_COHORT: return coh;
-            default:     return sc;
+            PERS_SCALAR: mode_score = sc;
+            PERS_SMT:    mode_score = smt;
+            PERS_BORROW: mode_score = (sc > smt) ? ((sc >> 1) + 8'd25) : 8'd10;
+            PERS_RVV:    mode_score = vec;
+            PERS_COHORT: mode_score = coh;
+            default:     mode_score = sc;
         endcase
     endfunction
 
@@ -73,13 +74,14 @@ module mosaic_personality_ctrl #(
     logic [7:0] best_score, cur_score;
 
     always_comb begin
+        logic [7:0] s;
         best_adaptive_mode = active_mode_q;
         cur_score          = mode_score(active_mode_q, pmu_scalar_crit_i, pmu_smt_util_i,
                                         pmu_vec_density_i, pmu_cohort_match_i);
         best_score         = cur_score;
+        s                  = 8'd0;
 
         for (int m = 0; m < 5; m++) begin
-            logic [7:0] s;
             s = mode_score(m[2:0], pmu_scalar_crit_i, pmu_smt_util_i,
                            pmu_vec_density_i, pmu_cohort_match_i);
             if (s > best_score) begin
@@ -111,14 +113,20 @@ module mosaic_personality_ctrl #(
     assign useful_cycles_o= useful_cnt_q;
     assign drain_cycles_o = drain_cnt_q;
 
+    localparam logic [4:0] LANES_ALL  = 5'(LANES_MAX);
+    localparam logic [4:0] LANES_HALF = 5'(LANES_MAX >> 1);
+    localparam logic [4:0] LANES_REM  = 5'(LANES_MAX - (LANES_MAX >> 1));
+    localparam logic [4:0] LANES_3Q   = 5'((LANES_MAX * 3) >> 2);
+    localparam logic [4:0] LANES_1Q   = 5'(LANES_MAX - ((LANES_MAX * 3) >> 2));
+
     always_comb begin
         unique case (active_mode_q)
-            PERS_SCALAR: begin lane_quota_h0_o = 4'd8; lane_quota_h1_o = 4'd0; end
-            PERS_SMT:    begin lane_quota_h0_o = 4'd4; lane_quota_h1_o = 4'd4; end
-            PERS_BORROW: begin lane_quota_h0_o = 4'd6; lane_quota_h1_o = 4'd2; end
-            PERS_RVV:    begin lane_quota_h0_o = 4'd8; lane_quota_h1_o = 4'd0; end
-            PERS_COHORT: begin lane_quota_h0_o = 4'd4; lane_quota_h1_o = 4'd4; end
-            default:     begin lane_quota_h0_o = 4'd4; lane_quota_h1_o = 4'd4; end
+            PERS_SCALAR: begin lane_quota_h0_o = LANES_ALL;  lane_quota_h1_o = 5'd0;      end
+            PERS_SMT:    begin lane_quota_h0_o = LANES_HALF; lane_quota_h1_o = LANES_REM; end
+            PERS_BORROW: begin lane_quota_h0_o = LANES_3Q;   lane_quota_h1_o = LANES_1Q;  end
+            PERS_RVV:    begin lane_quota_h0_o = LANES_ALL;  lane_quota_h1_o = 5'd0;      end
+            PERS_COHORT: begin lane_quota_h0_o = LANES_HALF; lane_quota_h1_o = LANES_REM; end
+            default:     begin lane_quota_h0_o = LANES_HALF; lane_quota_h1_o = LANES_REM; end
         endcase
     end
 

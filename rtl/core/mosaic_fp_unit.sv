@@ -78,6 +78,8 @@ localparam int unsigned FPU_IGEN_W  = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W;
 localparam int unsigned FPU_XLEN    = mosaic_cfg_pkg::MOSAIC_XLEN;
 // I-064: the hart field width of the completion identity.
 localparam int unsigned FPU_HART_W  = mosaic_id_pkg::MOSAIC_ID_W_HART;
+localparam int unsigned FPU_ROB_N   = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;
+localparam int unsigned FPU_OCC_W   = $clog2(FPU_ROB_N + 1);
 
 // The canonical single-precision quiet NaN, in the low half of the register.
 localparam logic [31:0] FPU_CANON_NAN_S = 32'h7FC0_0000;
@@ -88,7 +90,8 @@ localparam logic [47:0] FPU_BOX_H = 48'hFFFF_FFFF_FFFF;
 
 module mosaic_fp_unit #(
     // The hart this unit belongs to (I-064), carried in the completion identity.
-    parameter int unsigned HART_ID = 0
+    parameter int unsigned HART_ID       = 0,
+    parameter bit          FAST_DIV_SQRT = 1'b0
 ) (
     input  logic                            clk,
     input  logic                            rst,
@@ -136,7 +139,11 @@ module mosaic_fp_unit #(
     output logic                            o_busy,
     output logic [31:0]                     o_issue_ctr,
     output logic [31:0]                     o_commit_ctr,
-    output logic [31:0]                     o_flags_ctr
+    output logic [31:0]                     o_flags_ctr,
+    input  logic                            pflush_valid_i = 1'b0,
+    input  logic [FPU_IDX_W-1:0]            pflush_head_i = '0,
+    input  logic [FPU_OCC_W-1:0]            pflush_keep_i = '0,
+    input  logic                            fast_div_en_i = 1'b1
 );
 
   // Which side of an operation is half-precision. A half value is NaN-boxed
@@ -273,14 +280,22 @@ module mosaic_fp_unit #(
   typedef struct packed {
     logic [FPU_TAG_W-1:0]      tag;
     logic [FPU_IGEN_W-1:0]     gen;
+    logic [FPU_IDX_W-1:0]      rob_index;
     logic                     fp;
     logic                     fmt;
     logic                     half_fmt;
     logic                     x0;
   } destination_t;
 
+  function automatic logic FpuRobIsYounger(input logic [FPU_IDX_W-1:0] idx);
+    logic [FPU_OCC_W-1:0] dist_v;
+    if (idx >= pflush_head_i) dist_v = FPU_OCC_W'(idx) - FPU_OCC_W'(pflush_head_i);
+    else                      dist_v = (FPU_OCC_W'(FPU_ROB_N) - FPU_OCC_W'(pflush_head_i)) + FPU_OCC_W'(idx);
+    FpuRobIsYounger = pflush_valid_i && (dist_v >= pflush_keep_i);
+  endfunction
+
   destination_t dst_q [FP_ENGINES];
-  logic [FP_ENGINES-1:0] dst_valid_q;
+  logic [FP_ENGINES-1:0] dst_valid_q, eng_pflush;
   logic [FP_ENGINES-1:0] fpu_req_ready, fpu_res_valid, fpu_res_ready;
   logic [FP_ENGINES-1:0] fpu_req_valid, fpu_busy;
   logic [63:0] fpu_res_data [FP_ENGINES];
@@ -328,7 +343,7 @@ module mosaic_fp_unit #(
   end
   // Ready is state-only. Keep valid routing out of that combinational cone:
   // cluster valid is a consumed IQ grant and therefore depends on this ready.
-  assign req_ready = req_sel_valid && !rst && !flush_eff;
+  assign req_ready = req_sel_valid && !rst && !flush_eff && !pflush_valid_i;
   always_comb begin
     fpu_req_valid = '0;
     if (req_valid && req_ready) fpu_req_valid[req_sel] = 1'b1;
@@ -343,14 +358,14 @@ module mosaic_fp_unit #(
     res_sel = res_hold_q;
     res_sel_valid = 1'b0;
     if (res_hold_valid_q) begin
-      res_sel_valid = fpu_res_valid[res_hold_q] && dst_valid_q[res_hold_q];
+      res_sel_valid = fpu_res_valid[res_hold_q] && dst_valid_q[res_hold_q] && !eng_pflush[res_hold_q];
     end else begin
       res_sel = '0;
       for (int unsigned offset = 0; offset < FP_ENGINES; offset++) begin
         candidate = int'(res_rr_q) + offset;
         if (candidate >= FP_ENGINES) candidate = candidate - FP_ENGINES;
         if (!res_sel_valid && fpu_res_valid[candidate] &&
-            dst_valid_q[candidate]) begin
+            dst_valid_q[candidate] && !eng_pflush[candidate]) begin
           res_sel = ENGINE_W'(candidate);
           res_sel_valid = 1'b1;
         end
@@ -369,8 +384,12 @@ module mosaic_fp_unit #(
 
   generate
     for (genvar engine = 0; engine < FP_ENGINES; engine++) begin : g_fpu
+      assign eng_pflush[engine] = FPU_FLUSH_ENABLE && dst_valid_q[engine] &&
+                                  FpuRobIsYounger(dst_q[engine].rob_index);
 /* verilator lint_off PINCONNECTEMPTY */
-      mosaic_fpu u_fpu (
+      mosaic_fpu #(
+          .FAST_DIV_SQRT (FAST_DIV_SQRT)
+      ) u_fpu (
           .clk_i           (clk),
           .rst_i           (rst),
           .req_valid_i     (fpu_req_valid[engine]),
@@ -386,7 +405,7 @@ module mosaic_fp_unit #(
           .req_rob_index_i (req_rob_index),
           .req_rob_gen_i   (req_rob_gen),
           .req_uop_index_i (req_uop_index),
-          .flush_i         (flush_eff),
+          .flush_i         (flush_eff || eng_pflush[engine]),
           .res_valid_o     (fpu_res_valid[engine]),
           .res_ready_i     (fpu_res_ready[engine]),
           .res_data_o      (fpu_res_data[engine]),
@@ -400,18 +419,20 @@ module mosaic_fp_unit #(
           .o_accepted_ctr  (),
           .o_completed_ctr (),
           .o_cancelled_ctr (),
-          .o_killed_res_ctr()
+          .o_killed_res_ctr(),
+          .fast_div_en_i   (fast_div_en_i)
       );
 /* verilator lint_on PINCONNECTEMPTY */
 
       always_ff @(posedge clk) begin
-        if (rst || flush_eff) begin
+        if (rst || flush_eff || eng_pflush[engine]) begin
           dst_q[engine] <= '0;
           dst_valid_q[engine] <= 1'b0;
         end else if (fpu_req_valid[engine] && fpu_req_ready[engine]) begin
           dst_valid_q[engine]    <= 1'b1;
           dst_q[engine].tag      <= req_dst_tag;
           dst_q[engine].gen      <= req_dst_gen;
+          dst_q[engine].rob_index <= req_rob_index;
           dst_q[engine].fp       <= req_dst_fp;
           dst_q[engine].fmt      <= req_fmt;
           dst_q[engine].half_fmt <= op_half_dst(req_op);
@@ -432,8 +453,8 @@ module mosaic_fp_unit #(
       res_hold_valid_q <= 1'b0;
     end else begin
       if (req_fire) req_rr_q <= next_engine(req_sel);
-      if (wb_fire) begin
-        res_rr_q         <= next_engine(res_sel);
+      if (wb_fire || (res_hold_valid_q && eng_pflush[res_hold_q])) begin
+        if (wb_fire) res_rr_q <= next_engine(res_sel);
         res_hold_valid_q <= 1'b0;
       end else if (wb_valid) begin
         res_hold_q       <= res_sel;
@@ -444,7 +465,9 @@ module mosaic_fp_unit #(
 
   // All completion fields come from the same winning engine. Flags remain
   // speculative sideband; the core alone makes them architectural at retire.
+  /* verilator lint_off UNUSEDSIGNAL */
   destination_t wb_dst;
+  /* verilator lint_on UNUSEDSIGNAL */
   always_comb begin
 `ifdef MOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY
     // Real arbitration defect: a nonzero engine's result carries engine 0's

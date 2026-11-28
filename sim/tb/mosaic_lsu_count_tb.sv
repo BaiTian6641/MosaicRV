@@ -121,14 +121,19 @@ module mosaic_lsu_count_tb #(
     .o_count(), .o_occ(), .o_alloc_ctr(), .o_issue_ctr(), .o_rsp_ctr(), .o_done_ctr(),
     .o_blocked_ctr(), .o_fwd_byte_ctr(), .o_mem_byte_ctr(), .o_fault_ctr(),
     .o_query_mismatch_ctr(), .o_replay_ctr(), .o_last_fault_cause(), .o_last_fault_tval(),
-    .fast_lq_en_i(1'b0), .fast_sq_fwd_ok_i(1'b0), .o_entry_pay()
+    .fast_lq_en_i(1'b0), .fast_sq_fwd_ok_i(1'b0), .o_entry_pay(),
+    .alloc2_ready_o(), .req2_valid_o(), .req2_o(), .rsp2_ready_o(),
+    .result2_valid_o(), .result2_id_o(), .result2_dst_tag_o(), .result2_dst_gen_o(),
+    .result2_dst_x0_o(), .result2_data_o(), .result2_cause_o(), .result2_tval_o(),
+    .result2_fault_o(), .result2_fwd_mask_o()
   );
   mosaic_store_queue #(.COMMIT_LANES(1)) u_sq (
     .clk(clk), .rst(rst), .alloc_valid_i(store_valid), .alloc_ready_o(store_ready),
     .alloc_id_i(identity(store_gen)), .alloc_base_i(store_addr), .alloc_imm_i(64'd0),
-    .alloc_size_i(3'd3), .alloc_addr_valid_i(1'b1), .alloc_data_i(store_data), .alloc_data_valid_i(1'b1),
+    .alloc_size_i(3'd3), .alloc_addr_valid_i(1'b1), .alloc_data_i(store_data), .alloc_data_valid_i(1'b1), .alloc2_ready_o(),
     .fill_valid_i(1'b0), .fill_id_i('0), .fill_base_i(64'd0), .fill_imm_i(64'd0),
     .fill_addr_valid_i(1'b0), .fill_data_i(64'd0), .fill_data_valid_i(1'b0), .fill_hit_o(), .fill_stale_o(),
+    .fill2_hit_o(), .fill2_stale_o(),
     .commit_valid_i(cv), .commit_id_i(ci), .commit_ok_o(), .commit_stale_o(),
     .squash_valid_i(flush), .squash_all_i(1'b1), .squash_from_index_i('0),
     .squash_tail_index_i('0), .squash_gen_i('0),

@@ -194,6 +194,8 @@ module mosaic_csr #(
     input  logic                   cnt_cycle_i,
     // The full count at this edge, including a completely occupied retire group.
     input  logic [RETIRE_COUNT_W-1:0] cnt_instret_i,
+    // Extra architectural instructions retired by 2-to-1 fused macro-ops (Wave 10D-4).
+    input  logic [RETIRE_COUNT_W-1:0] cnt_instret_extra_i = '0,
     // The Zihpm event increments (I-076): one pulse per implemented
     // hpmcounter_n, bit (n-3) of this vector. The mapping -- which event lands
     // on which counter -- is recorded in config/pmu/p1.json; only counters with
@@ -3283,8 +3285,10 @@ module mosaic_csr #(
       end else begin
 `ifdef MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL
         minstret_q <= minstret_d + 64'(cnt_instret_i != '0);
-`else
+`elsif MOSAIC_FUS2_MUTANT_INSTRET_ONE
         minstret_q <= minstret_d + 64'(cnt_instret_i);
+`else
+        minstret_q <= minstret_d + 64'(cnt_instret_i) + 64'(cnt_instret_extra_i);
 `endif
       end
 `endif

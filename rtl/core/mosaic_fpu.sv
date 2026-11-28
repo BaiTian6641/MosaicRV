@@ -219,6 +219,7 @@
 /* verilator lint_on UNUSEDSIGNAL */
 /* verilator lint_on UNUSEDPARAM */
 
+// ================================================================== module
 localparam int unsigned FPU_ROB_INDEX_W = mosaic_id_pkg::MOSAIC_ID_W_ROB_INDEX;
 localparam int unsigned FPU_ROB_GEN_W   = mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN;
 localparam int unsigned FPU_UOP_INDEX_W = mosaic_id_pkg::MOSAIC_ID_W_UOP_INDEX;
@@ -228,7 +229,11 @@ localparam int unsigned FPU_DIV_STEPS = 65;
 localparam logic [7:0]   FPU_LAT_DIV   = 8'd66;
 localparam logic [7:0]   FPU_LAT_FAST  = 8'd1;
 
-module mosaic_fpu (
+module mosaic_fpu #(
+    // Wave 12A: constant-time Radix-16 (4 restoring steps/cycle) when enabled
+    // (18 cycles fdiv, 16 cycles fsqrt); default 0 preserves legacy 66/58-cycle contracts.
+    parameter bit FAST_DIV_SQRT = 1'b0
+) (
     input  logic                        clk_i,
     input  logic                        rst_i,
 
@@ -265,7 +270,8 @@ module mosaic_fpu (
     output logic [31:0]                 o_accepted_ctr,
     output logic [31:0]                 o_completed_ctr,
     output logic [31:0]                 o_cancelled_ctr,
-    output logic [31:0]                 o_killed_res_ctr
+    output logic [31:0]                 o_killed_res_ctr,
+    input  logic                        fast_div_en_i = 1'b1
 );
 
   // ---------------------------------------------------------------- mutants
@@ -2067,6 +2073,13 @@ module mosaic_fpu (
   assign o_iter          = iter_r;
 
   // --------------------------------------------------- divider step (comb)
+  localparam int unsigned FPU_DIV_LAST_ITER  = FAST_DIV_SQRT ? 16 : (FPU_DIV_STEPS - 1);
+  localparam int unsigned FPU_SQRT_LAST_ITER = FAST_DIV_SQRT ? 14 : (FPU_SQRT_BITS - 1);
+  localparam logic [7:0]  FPU_LAT_DIV_EFF    = FAST_DIV_SQRT ? 8'd18 : FPU_LAT_DIV;
+  localparam logic [7:0]  FPU_LAT_SQRT_EFF   = FAST_DIV_SQRT ? 8'd16 : FPU_LAT_SQRT;
+  logic                   fast_div_eff_c;
+  assign fast_div_eff_c = FAST_DIV_SQRT && fast_div_en_i;
+
   logic [64:0] div_rem_sh;
   logic [64:0] div_rem_n;
   // Bit 65 of the shifted low quotient cannot be set: bits 64:0 hold a partial
@@ -2085,6 +2098,40 @@ module mosaic_fpu (
   assign div_rem_n   = div_ge ? (div_rem_sh - {1'b0, d_mb_r}) : div_rem_sh;
   assign div_qlo_n   = {d_quot_r[64:0], div_ge};
   assign div_quot_n  = {d_quot_r[65], div_qlo_n[64:0]};
+
+  // Constant-time Radix-16 (4 restoring steps/cycle) advance when FAST_DIV_SQRT=1
+  logic [63:0] div4_rem_n_c;
+  logic [65:0] div4_quot_n_c;
+  generate
+    if (FAST_DIV_SQRT) begin : g_div4_comb
+      always_comb begin : div4_step_comb
+        logic [63:0]           r_v;
+        logic [65:0]           q_v;
+        logic [64:0]           sh_v;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [64:0]           rn_v;
+        /* verilator lint_on UNUSEDSIGNAL */
+        logic                  ge_v;
+        r_v  = d_rem_r;
+        q_v  = d_quot_r;
+        sh_v = 65'd0;
+        rn_v = 65'd0;
+        ge_v = 1'b0;
+        for (int k = 0; k < 4; k++) begin
+          sh_v = {r_v, 1'b0};
+          ge_v = (sh_v >= {1'b0, d_mb_r});
+          rn_v = ge_v ? (sh_v - {1'b0, d_mb_r}) : sh_v;
+          r_v  = rn_v[63:0];
+          q_v  = {q_v[65], q_v[63:0], ge_v};
+        end
+        div4_rem_n_c  = fast_div_en_i ? r_v : div_rem_n[63:0];
+        div4_quot_n_c = fast_div_en_i ? q_v : div_quot_n;
+      end
+    end else begin : g_div1_comb
+      assign div4_rem_n_c  = div_rem_n[63:0];
+      assign div4_quot_n_c = div_quot_n;
+    end
+  endgenerate
 
   // The single rounding of a division: the last restoring step's quotient and
   // remainder, one sticky bit (the remainder is nonzero) and one rounding.
@@ -2140,6 +2187,35 @@ module mosaic_fpu (
       sqrt_final.nx   = s_special_flags_r[0];
     end
   end
+
+  logic [FPU_SQRT_W-1:0] sqrt4_rad_n_c;
+  logic [63:0]           sqrt4_rem_n_c, sqrt4_root_n_c;
+  generate
+    if (FAST_DIV_SQRT) begin : g_sqrt4_comb
+      always_comb begin : sqrt4_step_comb
+        logic [FPU_SQRT_W-1:0] rad_v;
+        logic [63:0]           rem_v, root_v;
+        fp_sqrt_step_t         st_v;
+        rad_v  = s_rad_r;
+        rem_v  = s_rem_r;
+        root_v = s_root_r;
+        st_v   = '0;
+        for (int k = 0; k < 4; k++) begin
+          st_v   = fp_sqrt_step(rad_v, rem_v, root_v);
+          rad_v  = {rad_v[FPU_SQRT_W-3:0], 2'b00};
+          rem_v  = st_v.rem;
+          root_v = st_v.root;
+        end
+        sqrt4_rad_n_c  = fast_div_en_i ? rad_v : {s_rad_r[FPU_SQRT_W-3:0], 2'b00};
+        sqrt4_rem_n_c  = fast_div_en_i ? rem_v : s_step.rem;
+        sqrt4_root_n_c = fast_div_en_i ? root_v : s_step.root;
+      end
+    end else begin : g_sqrt1_comb
+      assign sqrt4_rad_n_c  = {s_rad_r[FPU_SQRT_W-3:0], 2'b00};
+      assign sqrt4_rem_n_c  = s_step.rem;
+      assign sqrt4_root_n_c = s_step.root;
+    end
+  endgenerate
 
   // ------------------------------------------------------------------- FSM
   always_ff @(posedge clk_i) begin
@@ -2229,7 +2305,7 @@ module mosaic_fpu (
           d_special_flags_r <= {div_prep.result.nv, div_prep.result.dz,
                                 div_prep.result.of, div_prep.result.uf,
                                 div_prep.result.nx};
-          lat_r        <= FPU_LAT_DIV;
+          lat_r        <= fast_div_eff_c ? FPU_LAT_DIV_EFF : FPU_LAT_DIV;
           res_valid_r  <= 1'b0;
         end else if ((req_op_i == mosaic_pkg::FP_SQRT) ||
                      (req_op_i == mosaic_pkg::FP_SQRT_H)) begin
@@ -2248,7 +2324,7 @@ module mosaic_fpu (
           s_special_flags_r <= {sqrt_prep.result.nv, sqrt_prep.result.dz,
                                 sqrt_prep.result.of, sqrt_prep.result.uf,
                                 sqrt_prep.result.nx};
-          lat_r             <= FPU_LAT_SQRT;
+          lat_r             <= fast_div_eff_c ? FPU_LAT_SQRT_EFF : FPU_LAT_SQRT;
           res_valid_r       <= 1'b0;
         end else begin
           state_r      <= ST_DONE;
@@ -2259,7 +2335,7 @@ module mosaic_fpu (
           res_valid_r  <= 1'b1;
         end
       end else if (state_r == ST_DIV) begin
-        if (iter_r == 7'(FPU_DIV_STEPS - 1)) begin
+        if (iter_r == (fast_div_eff_c ? 7'(FPU_DIV_LAST_ITER) : 7'(FPU_DIV_STEPS - 1))) begin
           state_r     <= ST_DONE;
           res_data_r  <= div_final.bits;
           res_flags_r <= {div_final.nv, div_final.dz, div_final.of,
@@ -2267,11 +2343,11 @@ module mosaic_fpu (
           res_valid_r <= 1'b1;
         end else begin
           iter_r   <= iter_r + 7'd1;
-          d_rem_r  <= div_rem_n[63:0];
-          d_quot_r <= div_quot_n;
+          d_rem_r  <= div4_rem_n_c;
+          d_quot_r <= div4_quot_n_c;
         end
       end else if (state_r == ST_SQRT) begin
-        if (iter_r == 7'(FPU_SQRT_BITS - 1)) begin
+        if (iter_r == (fast_div_eff_c ? 7'(FPU_SQRT_LAST_ITER) : 7'(FPU_SQRT_BITS - 1))) begin
           state_r     <= ST_DONE;
           res_data_r  <= sqrt_final.bits;
           res_flags_r <= {sqrt_final.nv, sqrt_final.dz, sqrt_final.of,
@@ -2279,9 +2355,9 @@ module mosaic_fpu (
           res_valid_r <= 1'b1;
         end else begin
           iter_r   <= iter_r + 7'd1;
-          s_rad_r  <= {s_rad_r[FPU_SQRT_W-3:0], 2'b00};
-          s_rem_r  <= s_step.rem;
-          s_root_r <= s_step.root;
+          s_rad_r  <= sqrt4_rad_n_c;
+          s_rem_r  <= sqrt4_rem_n_c;
+          s_root_r <= sqrt4_root_n_c;
         end
       end else if ((state_r != ST_IDLE) && (state_r != ST_DONE)) begin
         state_r <= ST_IDLE;

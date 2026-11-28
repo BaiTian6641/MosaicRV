@@ -1304,7 +1304,23 @@ module mosaic_formal_coverage_tb (
       .o_pub1_valid      (),
       .o_pub1_index      (),
       .o_pub1_gen        (),
-      .o_pub1_value      ()
+      .o_pub1_value      (),
+      .ren_wbx_valid     (),
+      .ren_wbx_tag       (),
+      .ren_wbx_gen       (),
+      .rob_cmpx_valid    (),
+      .rob_cmpx_index    (),
+      .rob_cmpx_gen      (),
+      .rob_cmpx_uop      (),
+      .rob_cmpx_exc      (),
+      .wux_valid         (),
+      .wux_tag           (),
+      .wux_gen           (),
+      .wux_val           (),
+      .o_pubx_valid      (),
+      .o_pubx_index      (),
+      .o_pubx_gen        (),
+      .o_pubx_value      ()
   );
 
   mosaic_prf u_prf (
@@ -1544,6 +1560,10 @@ module mosaic_formal_coverage_tb (
       .cmp1_duplicate  (),
       .cmp1_stale      (),
       .cmp1_bad_uop    (),
+      .cmpx_accepted   (),
+      .cmpx_duplicate  (),
+      .cmpx_stale      (),
+      .cmpx_bad_uop    (),
       .retire_req      (rob_retire_req),
       .retire_ack      (rob_retire_ack),
       .head_valid      (rob_head_valid),
@@ -1637,6 +1657,7 @@ module mosaic_formal_coverage_tb (
       .ins_src3_val   (64'd0),
       .ins_dst_tag    (iq_ins_dst_tag_i[TAG_W-1:0]),
       .ins_dst_gen    (iq_ins_dst_gen_i[IGEN_W-1:0]),
+      .ins1_ready     (),
       .wu_valid       (wba_wu_valid),
       .wu_tag         (wba_wu_tag),
       .wu_gen         (wba_wu_gen),

@@ -665,6 +665,10 @@ module mosaic_retire_tb (
       .cmp1_duplicate   (),
       .cmp1_stale       (),
       .cmp1_bad_uop     (),
+      .cmpx_accepted    (),
+      .cmpx_duplicate   (),
+      .cmpx_stale       (),
+      .cmpx_bad_uop     (),
 
       .retire_req       (n_retire_req),
       .retire_ack       (rob_ack),
@@ -736,6 +740,7 @@ module mosaic_retire_tb (
       .wb_accepted(), .wb_stale(), .wb_duplicate(),
       .wb1_valid(1'b0), .wb1_tag('0), .wb1_gen('0),
       .wb1_accepted(), .wb1_stale(), .wb1_duplicate(),
+      .wbx_accepted(), .wbx_stale(), .wbx_duplicate(),
       .free_valid(1'b0), .free_tag('0), .free_gen('0),
       .free_accepted(), .free_stale(), .free_double(),
       .commit_valid(n_commit_valid), .commit_rd(n_commit_rd),

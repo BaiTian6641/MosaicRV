@@ -248,7 +248,15 @@ module mosaic_cache_tb (
     .ev_refill (dev_refill), .ev_writeback (dev_writeback), .ev_fault (dev_fault),
     .cpu_resp_line_valid_o (), .cpu_resp_line_o (), .cpu_resp_line_pa_o (),
     .ev_evict_o (), .ev_evict_pa_o (),
-    .o_outstanding (dev_outstanding)
+    .o_outstanding (dev_outstanding),
+    .nb_pipe_en_i (1'b0),
+    .cpu_req2_valid (1'b0), .cpu_req2_addr (32'd0),
+    .cpu_req2_id_i (1'b0), .cpu_req2_epoch_i (1'b0),
+    .cpu_req2_ready (), .cpu_resp2_valid (), .cpu_resp2_rdata (),
+    .cpu_resp2_fault (), .cpu_resp2_id_o (), .cpu_resp2_epoch_o (),
+    .cpu_resp2_line_valid_o (), .cpu_resp2_line_o (), .cpu_resp2_line_pa_o (),
+    .snoop_valid_i (1'b0), .snoop_addr_i (32'd0), .snoop_all_i (1'b0),
+    .o_st_wr_valid (), .o_st_wr_pa (), .o_snoop_busy_o ()
   );
 
   mosaic_cache #(
@@ -280,7 +288,15 @@ module mosaic_cache_tb (
     .ev_refill (iev_refill), .ev_writeback (iev_writeback), .ev_fault (iev_fault),
     .cpu_resp_line_valid_o (), .cpu_resp_line_o (), .cpu_resp_line_pa_o (),
     .ev_evict_o (), .ev_evict_pa_o (),
-    .o_outstanding (iev_outstanding)
+    .o_outstanding (iev_outstanding),
+    .nb_pipe_en_i (1'b0),
+    .cpu_req2_valid (1'b0), .cpu_req2_addr (32'd0),
+    .cpu_req2_id_i (1'b0), .cpu_req2_epoch_i (1'b0),
+    .cpu_req2_ready (), .cpu_resp2_valid (), .cpu_resp2_rdata (),
+    .cpu_resp2_fault (), .cpu_resp2_id_o (), .cpu_resp2_epoch_o (),
+    .cpu_resp2_line_valid_o (), .cpu_resp2_line_o (), .cpu_resp2_line_pa_o (),
+    .snoop_valid_i (1'b0), .snoop_addr_i (32'd0), .snoop_all_i (1'b0),
+    .o_st_wr_valid (), .o_st_wr_pa (), .o_snoop_busy_o ()
   );
 
   /* verilator lint_off PINCONNECTEMPTY */
@@ -385,7 +401,13 @@ module mosaic_cache_tb (
     .o_loc_pf_issued (), .o_loc_pf_useful (), .o_loc_pf_useless (),
     .o_loc_pf_late (), .o_loc_pf_cancelled (), .o_loc_pf_admitted (),
     .o_loc_pf_fill (), .o_loc_pf_fill_refused (), .o_loc_pf_mem (),
-    .dbg_index_i (3'd0), .dbg_valid_o (), .dbg_dirty_o ()
+    .dbg_index_i (3'd0), .dbg_valid_o (), .dbg_dirty_o (),
+    .cpu_req2_valid_i (1'b0), .cpu_req2_ready_o (),
+    .cpu_req2_i ('0), .cpu_req2_id_i (3'd0), .cpu_req2_epoch_i (2'd0),
+    .cpu_rsp2_valid_o (), .cpu_rsp2_ready_i (1'b1),
+    .cpu_rsp2_o (), .cpu_rsp2_id_o (), .cpu_rsp2_epoch_o (),
+    .cpu_rsp2_line_valid_o (), .cpu_rsp2_line_o (), .cpu_rsp2_line_pa_o (),
+    .o_st_wr_valid (), .o_st_wr_pa (), .o_snoop_busy_o ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

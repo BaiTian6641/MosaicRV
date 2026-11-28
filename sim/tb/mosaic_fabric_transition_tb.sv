@@ -422,7 +422,7 @@ module mosaic_fabric_transition_tb (
     // 9. Dynamic Lane Borrowing Broker (u_lane)
     // =========================================================================
     input  logic        lane_req_valid_i,
-    input  logic [3:0]  lane_req_quota_i,
+    input  logic [4:0]  lane_req_quota_i,
     input  logic        lane_macro_live_i,
     input  logic        lane_macro_new_i,
     input  logic        lane_macro_done_i,
@@ -431,8 +431,8 @@ module mosaic_fabric_transition_tb (
     input  logic        lane_wb_new_i,
     input  logic        lane_wb_done_i,
     input  logic        lane_ack_i,
-    output logic [3:0]  lane_quota_o,
-    output logic [3:0]  lane_req_quota_o,
+    output logic [4:0]  lane_quota_o,
+    output logic [4:0]  lane_req_quota_o,
     output logic        lane_stop_admit_o,
     output logic        lane_busy_o,
     output logic [7:0]  lane_gen_o,
@@ -639,7 +639,23 @@ module mosaic_fabric_transition_tb (
       .o_pub1_valid      (),
       .o_pub1_index      (),
       .o_pub1_gen        (),
-      .o_pub1_value      ()
+      .o_pub1_value      (),
+      .ren_wbx_valid     (),
+      .ren_wbx_tag       (),
+      .ren_wbx_gen       (),
+      .rob_cmpx_valid    (),
+      .rob_cmpx_index    (),
+      .rob_cmpx_gen      (),
+      .rob_cmpx_uop      (),
+      .rob_cmpx_exc      (),
+      .wux_valid         (),
+      .wux_tag           (),
+      .wux_gen           (),
+      .wux_val           (),
+      .o_pubx_valid      (),
+      .o_pubx_index      (),
+      .o_pubx_gen        (),
+      .o_pubx_value      ()
   );
 
   assign wb_wu_valid_o = wba_wu_valid;
@@ -960,6 +976,10 @@ module mosaic_fabric_transition_tb (
       .cmp1_duplicate  (),
       .cmp1_stale      (),
       .cmp1_bad_uop    (),
+      .cmpx_accepted   (),
+      .cmpx_duplicate  (),
+      .cmpx_stale      (),
+      .cmpx_bad_uop    (),
       .retire_req      (rob_retire_req),
       .retire_ack      (rob_retire_ack),
       .head_valid      (rob_head_valid),
@@ -1082,6 +1102,7 @@ module mosaic_fabric_transition_tb (
       .ins_src3_val   (64'd0),
       .ins_dst_tag    (iq_ins_dst_tag_i[TAG_W-1:0]),
       .ins_dst_gen    (iq_ins_dst_gen_i[IGEN_W-1:0]),
+      .ins1_ready     (),
       .wu_valid       (iq_wu_valid_mux),
       .wu_tag         (iq_wu_tag_mux),
       .wu_gen         (iq_wu_gen_mux),

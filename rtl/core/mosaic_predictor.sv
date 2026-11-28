@@ -162,7 +162,9 @@ module mosaic_predictor #(
     parameter int unsigned BPU_ENTRIES = mosaic_cfg_pkg::MOSAIC_BPU_ENTRIES,
     parameter int unsigned BTB_ENTRIES = mosaic_cfg_pkg::MOSAIC_BTB_ENTRIES,
     parameter int unsigned RAS_ENTRIES = mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES,
-    parameter bit          ENABLE_TAGE = 1'b0
+    parameter bit          ENABLE_TAGE = 1'b0,
+    parameter bit          WIDE_PRED   = 1'b0,
+    parameter bit          MCU_PRED    = 1'b0
 ) (
     input  logic                     clk,
     input  logic                     rst,
@@ -205,6 +207,16 @@ module mosaic_predictor #(
     input  logic [63:0]              upd_ghr64_i     = 64'd0,
     input  logic                     use_ghr64_i     = 1'b0,
     input  logic [15:0]              upd_phr16_i     = 16'd0,
+    input  logic                     q2_valid_i      = 1'b0,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [XLEN-1:0]          q2_pc_i         = {XLEN{1'b0}},
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  logic                     q2_br1_taken_i  = 1'b0,
+    input  logic                     spec_br2_valid_i = 1'b0,
+    input  logic                     spec_br2_taken_i = 1'b0,
+    input  logic [63:0]              upd_ghr_hi_i     = 64'd0,
+    input  logic                     upd_skip_lp_i    = 1'b0,
+    input  logic                     upd_lp_only_i    = 1'b0,
 
     // ------------------------------------------------------- query outputs
     output logic                     pred_taken,
@@ -222,7 +234,10 @@ module mosaic_predictor #(
     output logic [11:0]              o_spec_ghr,
     output logic [31:0]              o_spec_ghr32,
     output logic [63:0]              o_spec_ghr64,
-    output logic [15:0]              o_spec_phr16
+    output logic [63:0]              o_spec_ghr_hi,
+    output logic [15:0]              o_spec_phr16,
+    output logic                     q2_pred_taken_o,
+    output logic                     q2_pred_valid_o
 );
 
   // --------------------------------------------------------------- geometry
@@ -343,12 +358,27 @@ module mosaic_predictor #(
   logic bpu_entry_taken;
   logic tage_dir_valid;
   logic tage_dir_taken;
+  logic tage2_dir_valid;
+  logic tage2_dir_taken;
+  logic [BPU_IDX_W-1:0] q2_bpu_idx;
+  logic q2_bpu_idx_ok, q2_bpu_valid_c, q2_bpu_taken_c;
   logic tage_btb_w0_sel;
   logic btb_w1_hit_w;
   logic [XLEN-1:0] btb_w1_target_w;
   logic ibtb_hit_w;
   logic [XLEN-1:0] ibtb_target_w;
   logic dir_taken;
+
+  assign q2_bpu_idx = q2_pc_i[BPU_IDX_W:1];
+  generate
+    if (BPU_ENTRIES == (1 << BPU_IDX_W)) begin : g_q2_idx_never_truncates
+      assign q2_bpu_idx_ok = 1'b1;
+    end else begin : g_q2_idx_may_truncate
+      assign q2_bpu_idx_ok = (q2_bpu_idx < BPU_IDX_W'(BPU_ENTRIES));
+    end
+  endgenerate
+  assign q2_bpu_valid_c = q2_valid_i && q2_bpu_idx_ok && bpu_valid[q2_bpu_idx];
+  assign q2_bpu_taken_c = q2_bpu_valid_c ? bpu_ctr[q2_bpu_idx][1] : 1'b0;
 
   always_comb begin
     bpu_entry_taken = (bpu_valid[q_bpu_idx] && q_bpu_idx_ok)
@@ -357,6 +387,8 @@ module mosaic_predictor #(
   end
   assign dir_taken = ENABLE_TAGE ? (tage_dir_valid ? tage_dir_taken : bpu_entry_taken)
                                  : bpu_entry_taken;
+  assign q2_pred_valid_o = q2_valid_i && (q2_bpu_valid_c || (ENABLE_TAGE && tage2_dir_valid));
+  assign q2_pred_taken_o = q2_valid_i && ((ENABLE_TAGE && tage2_dir_valid) ? tage2_dir_taken : q2_bpu_taken_c);
 
   // --------------------------------------------------------------- RAS read
   logic ras_top_valid;
@@ -530,7 +562,7 @@ module mosaic_predictor #(
 
       ras_sp <= ras_sp_next;
 
-      if (upd_trains_direction && u_bpu_idx_ok && !flush) begin
+      if (upd_trains_direction && !upd_lp_only_i && u_bpu_idx_ok && !flush) begin
 `ifdef MOSAIC_PREDICTOR_MUTANT_NO_TRAIN
         // NEGATIVE CONTROL 3: the direction table is never trained, so the
         // prediction never changes no matter what the branch does.
@@ -540,7 +572,7 @@ module mosaic_predictor #(
 `endif
       end
 
-      if (upd_writes_btb && u_btb_idx_ok && !flush && (!ENABLE_TAGE || tage_btb_w0_sel)) begin
+      if (upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush && (!ENABLE_TAGE || tage_btb_w0_sel)) begin
         btb_tag[u_btb_idx]    <= upd_pc;
         btb_target[u_btb_idx] <= upd_target;
         btb_kind[u_btb_idx]   <= upd_is_branch ? KIND_BRANCH : KIND_JUMP;
@@ -559,7 +591,7 @@ module mosaic_predictor #(
 
   // ----------------------------------------- 5-table TAGE-L-SC + 64b GHR/16b PHR + 2W BTB + iBTB
   generate
-    if (ENABLE_TAGE) begin : g_tage
+    if (ENABLE_TAGE && !WIDE_PRED && !MCU_PRED) begin : g_tage
       function automatic logic [8:0] t1_index(
           input logic [18:1] pc,
           input logic [3:0]  ghr4
@@ -703,7 +735,12 @@ module mosaic_predictor #(
       assign o_spec_ghr   = spec_ghr64_q[11:0];
       assign o_spec_ghr32 = spec_ghr64_q[31:0];
       assign o_spec_ghr64 = spec_ghr64_q;
+      assign o_spec_ghr_hi = 64'd0;
       assign o_spec_phr16 = spec_phr16_q;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic _unused_tage_hi;
+      assign _unused_tage_hi = &{1'b0, upd_ghr_hi_i};
+      /* verilator lint_on UNUSEDSIGNAL */
 
       logic [63:0] eff_upd_ghr64;
       assign eff_upd_ghr64 = use_ghr64_i ? upd_ghr64_i
@@ -821,7 +858,7 @@ module mosaic_predictor #(
       assign q_lp_idx   = q_pc[5:1];
       assign q_lp_tag   = q_pc[19:6];
       assign q_lp_hit   = lp_valid[q_lp_idx] && (lp_tag[q_lp_idx] == q_lp_tag) &&
-                          (lp_conf[q_lp_idx] == 2'd3) && (lp_past_iter[q_lp_idx] >= 10'd2);
+                          (lp_conf[q_lp_idx] >= 2'd2) && (lp_past_iter[q_lp_idx] >= 10'd2);
       assign q_lp_taken = (lp_spec_iter[q_lp_idx] == lp_past_iter[q_lp_idx])
                         ? !lp_dir_q[q_lp_idx] : lp_dir_q[q_lp_idx];
 
@@ -842,6 +879,65 @@ module mosaic_predictor #(
       assign tage_dir_valid = q_lp_hit || q_sc_override || (q_prov_id != 3'd0);
       assign tage_dir_taken = q_lp_hit ? q_lp_taken
                             : (q_sc_override ? q_sc_dir : q_tage_base_dir);
+
+      // Second-branch combinational TAGE read port
+      logic [63:0] q2_ghr64_c;
+      logic [15:0] q2_phr16_c;
+      logic [8:0]  q2_idx [1:5];
+      logic [9:0]  q2_tag [1:5];
+      logic [5:1]  q2_hit;
+      logic [2:0]  q2_prov_id, q2_alt_id;
+      logic [2:0]  q2_prov_ctr;
+      logic [1:0]  q2_prov_u;
+      logic        q2_alt_pred, q2_prov_weak, q2_use_alt, q2_tage_base_dir;
+      assign q2_ghr64_c = {spec_ghr64_q[62:0], q2_br1_taken_i};
+      assign q2_phr16_c = q2_br1_taken_i ? {spec_phr16_q[14:0], q_pc[2] ^ q_pc[1]} : spec_phr16_q;
+      assign q2_idx[1]  = t1_index(q2_pc_i[18:1], q2_ghr64_c[3:0]);
+      assign q2_tag[1]  = t1_tag_fn(q2_pc_i[19:1], q2_ghr64_c[3:0]);
+      assign q2_idx[2]  = t2_index(q2_pc_i[18:1], q2_ghr64_c[7:0]);
+      assign q2_tag[2]  = t2_tag_fn(q2_pc_i[19:1], q2_ghr64_c[7:0]);
+      assign q2_idx[3]  = t3_index(q2_pc_i[18:1], q2_ghr64_c[15:0]);
+      assign q2_tag[3]  = t3_tag_fn(q2_pc_i[19:1], q2_ghr64_c[15:0]);
+      assign q2_idx[4]  = t4_index(q2_pc_i[18:1], q2_ghr64_c[31:0]);
+      assign q2_tag[4]  = t4_tag_fn(q2_pc_i[19:1], q2_ghr64_c[31:0]);
+      assign q2_idx[5]  = t5_index(q2_pc_i[18:1], q2_ghr64_c, q2_phr16_c);
+      assign q2_tag[5]  = t5_tag_fn(q2_pc_i[20:1], q2_ghr64_c, q2_phr16_c);
+      always_comb begin
+        for (int t = 1; t <= 5; t++) begin
+          q2_hit[t] = q2_valid_i && tage_valid[t][q2_idx[t]] && (tage_tag[t][q2_idx[t]] == q2_tag[t]);
+        end
+        q2_prov_id = 3'd0;
+        q2_alt_id  = 3'd0;
+        for (int t = 5; t >= 1; t--) begin
+          if (q2_hit[t]) begin
+            if (q2_prov_id == 3'd0) q2_prov_id = 3'(t);
+            else if (q2_alt_id == 3'd0) q2_alt_id = 3'(t);
+          end
+        end
+        q2_prov_ctr = (q2_prov_id == 3'd5) ? tage_ctr[5][q2_idx[5]]
+                    : (q2_prov_id == 3'd4) ? tage_ctr[4][q2_idx[4]]
+                    : (q2_prov_id == 3'd3) ? tage_ctr[3][q2_idx[3]]
+                    : (q2_prov_id == 3'd2) ? tage_ctr[2][q2_idx[2]]
+                    : (q2_prov_id == 3'd1) ? tage_ctr[1][q2_idx[1]]
+                    : 3'd3;
+        q2_prov_u   = (q2_prov_id == 3'd5) ? {tage_u_hi[5][q2_idx[5]], tage_u_lo[5][q2_idx[5]]}
+                    : (q2_prov_id == 3'd4) ? {tage_u_hi[4][q2_idx[4]], tage_u_lo[4][q2_idx[4]]}
+                    : (q2_prov_id == 3'd3) ? {tage_u_hi[3][q2_idx[3]], tage_u_lo[3][q2_idx[3]]}
+                    : (q2_prov_id == 3'd2) ? {tage_u_hi[2][q2_idx[2]], tage_u_lo[2][q2_idx[2]]}
+                    : (q2_prov_id == 3'd1) ? {tage_u_hi[1][q2_idx[1]], tage_u_lo[1][q2_idx[1]]}
+                    : 2'd0;
+        q2_alt_pred = (q2_alt_id == 3'd4) ? tage_ctr[4][q2_idx[4]][2]
+                    : (q2_alt_id == 3'd3) ? tage_ctr[3][q2_idx[3]][2]
+                    : (q2_alt_id == 3'd2) ? tage_ctr[2][q2_idx[2]][2]
+                    : (q2_alt_id == 3'd1) ? tage_ctr[1][q2_idx[1]][2]
+                    : q2_bpu_taken_c;
+        q2_prov_weak     = (q2_prov_ctr == 3'd3) || (q2_prov_ctr == 3'd4);
+        q2_use_alt       = (q2_prov_id != 3'd0) && q2_prov_weak && (q2_prov_u == 2'd0) && use_alt_on_na_q[3];
+        q2_tage_base_dir = (q2_prov_id == 3'd0) ? q2_bpu_taken_c
+                         : (q2_use_alt ? q2_alt_pred : q2_prov_ctr[2]);
+        tage2_dir_valid  = q2_valid_i && (q2_prov_id != 3'd0);
+        tage2_dir_taken  = q2_tage_base_dir;
+      end
 
       // Update T1..T5 + Loop Predictor + SC
       logic [8:0] u_idx [1:5];
@@ -950,13 +1046,22 @@ module mosaic_predictor #(
               spec_ghr64_q <= eff_upd_ghr64;
               spec_phr16_q <= upd_phr16_i;
             end
+          end else if (spec_br_valid_i && spec_br2_valid_i) begin
+            spec_ghr64_q <= {spec_ghr64_q[61:0], spec_br_taken_i, spec_br2_taken_i};
+            if (spec_br_taken_i && spec_br2_taken_i) begin
+              spec_phr16_q <= {spec_phr16_q[13:0], q_pc[2] ^ q_pc[1], q2_pc_i[2] ^ q2_pc_i[1]};
+            end else if (spec_br_taken_i) begin
+              spec_phr16_q <= {spec_phr16_q[14:0], q_pc[2] ^ q_pc[1]};
+            end else if (spec_br2_taken_i) begin
+              spec_phr16_q <= {spec_phr16_q[14:0], q2_pc_i[2] ^ q2_pc_i[1]};
+            end
           end else if (spec_br_valid_i) begin
             spec_ghr64_q <= {spec_ghr64_q[62:0], spec_br_taken_i};
             spec_phr16_q <= spec_br_taken_i ? {spec_phr16_q[14:0], q_pc[2] ^ q_pc[1]} : spec_phr16_q;
           end
 `endif
 
-          if (upd_writes_btb && u_btb_idx_ok && !flush) begin
+          if (upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush) begin
             if (upd_btb_w1_sel) begin
               btb_w1_tag[u_btb_idx]    <= upd_pc;
               btb_w1_target[u_btb_idx] <= upd_target;
@@ -968,7 +1073,7 @@ module mosaic_predictor #(
             end
           end
 
-          if (upd_valid && !flush && upd_is_indir_i && upd_taken) begin
+          if (upd_valid && !upd_lp_only_i && !flush && upd_is_indir_i && upd_taken) begin
             ibtb_valid[u_ibtb_idx]  <= 1'b1;
             ibtb_tag[u_ibtb_idx]    <= u_ibtb_tag;
             ibtb_target[u_ibtb_idx] <= upd_target;
@@ -989,38 +1094,52 @@ module mosaic_predictor #(
 
           if (upd_trains_direction && !flush) begin
 `ifndef MOSAIC_PREDICTOR_MUTANT_NO_TRAIN
+            if (upd_skip_lp_i) begin
+              if (lp_valid[u_lp_idx] && (lp_tag[u_lp_idx] == u_lp_tag)) begin
+                lp_spec_iter[u_lp_idx] <= (upd_taken == lp_dir_q[u_lp_idx])
+                                        ? (lp_arch_iter[u_lp_idx] + 10'd1) : 10'd0;
+              end
+            end else begin
+              // Loop predictor update (architectural order; backward branches only)
+              if (!lp_valid[u_lp_idx] || (lp_tag[u_lp_idx] != u_lp_tag)) begin
+                if (upd_taken && (upd_target < upd_pc) &&
+                    (!lp_valid[u_lp_idx] || (lp_conf[u_lp_idx] == 2'd0))) begin
+                  lp_valid[u_lp_idx]     <= 1'b1;
+                  lp_tag[u_lp_idx]       <= u_lp_tag;
+                  lp_dir_q[u_lp_idx]     <= 1'b1;
+                  lp_past_iter[u_lp_idx] <= 10'd0;
+                  lp_arch_iter[u_lp_idx] <= 10'd1;
+                  lp_spec_iter[u_lp_idx] <= 10'd1;
+                  lp_conf[u_lp_idx]      <= 2'd0;
+                end
+              end else begin
+                if (upd_taken == lp_dir_q[u_lp_idx]) begin
+                  lp_arch_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx] + 10'd1;
+                  if (ghr_recover_i) lp_spec_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx] + 10'd1;
+                end else begin
+                  if ((lp_arch_iter[u_lp_idx] >= 10'd2) && (lp_past_iter[u_lp_idx] == lp_arch_iter[u_lp_idx])) begin
+                    if (lp_conf[u_lp_idx] != 2'd3) lp_conf[u_lp_idx] <= lp_conf[u_lp_idx] + 2'd1;
+                  end else if (lp_arch_iter[u_lp_idx] >= 10'd2) begin
+                    lp_past_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx];
+                    lp_conf[u_lp_idx]      <= 2'd1;
+                  end else begin
+                    lp_conf[u_lp_idx]      <= 2'd0;
+                  end
+                  lp_arch_iter[u_lp_idx] <= 10'd0;
+                  if (ghr_recover_i) lp_spec_iter[u_lp_idx] <= 10'd0;
+                end
+              end
+            end
+`endif
+          end
+
+          if (upd_trains_direction && !upd_lp_only_i && !flush) begin
+`ifndef MOSAIC_PREDICTOR_MUTANT_NO_TRAIN
             tage_tick_q <= tage_tick_q + 15'd1;
             if (tage_tick_q == 15'h7FFF) begin
               for (int t = 1; t <= 5; t++) tage_u_hi[t] <= 512'd0;
             end else if (tage_tick_q == 15'h3FFF) begin
               for (int t = 1; t <= 5; t++) tage_u_lo[t] <= 512'd0;
-            end
-
-            // Loop predictor update
-            if (!lp_valid[u_lp_idx] || (lp_tag[u_lp_idx] != u_lp_tag)) begin
-              if (upd_taken) begin
-                lp_valid[u_lp_idx]     <= 1'b1;
-                lp_tag[u_lp_idx]       <= u_lp_tag;
-                lp_dir_q[u_lp_idx]     <= 1'b1;
-                lp_past_iter[u_lp_idx] <= 10'd0;
-                lp_arch_iter[u_lp_idx] <= 10'd1;
-                lp_spec_iter[u_lp_idx] <= 10'd1;
-                lp_conf[u_lp_idx]      <= 2'd0;
-              end
-            end else begin
-              if (upd_taken == lp_dir_q[u_lp_idx]) begin
-                lp_arch_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx] + 10'd1;
-                if (ghr_recover_i) lp_spec_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx] + 10'd1;
-              end else begin
-                if ((lp_arch_iter[u_lp_idx] >= 10'd2) && (lp_past_iter[u_lp_idx] == lp_arch_iter[u_lp_idx])) begin
-                  if (lp_conf[u_lp_idx] != 2'd3) lp_conf[u_lp_idx] <= lp_conf[u_lp_idx] + 2'd1;
-                end else begin
-                  lp_past_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx];
-                  lp_conf[u_lp_idx]      <= 2'd1;
-                end
-                lp_arch_iter[u_lp_idx] <= 10'd0;
-                if (ghr_recover_i) lp_spec_iter[u_lp_idx] <= 10'd0;
-              end
             end
 
             // Statistical Corrector update & threshold adaptation
@@ -1157,9 +1276,732 @@ module mosaic_predictor #(
           end
         end
       end
+    end else if (ENABLE_TAGE && (WIDE_PRED || MCU_PRED)) begin : g_wide_tage
+      // Wave 10D-1 WIDE_PRED (W4-W10) / Wave 10M MCU_PRED (W1 ~7.5 KiB SRAM):
+      //   - 6x1024 (WIDE_PRED) or 6x512 (MCU_PRED) TAGE (128b GHR + 16b PHR)
+      //   - 3-table Statistical Corrector (SC) + adaptive threshold (q & q2)
+      //   - 64-entry (WIDE_PRED) or 32-entry (MCU_PRED) Loop Predictor
+      //   - 2-way BTB + 3-table Tagged ITTAGE indirect target predictor
+      localparam int unsigned WT_TAGE_N   = WIDE_PRED ? 1024 : 512;
+      localparam int unsigned WT_TAGE_W   = $clog2(WT_TAGE_N);
+      localparam int unsigned WT_LP_N     = WIDE_PRED ? 64 : 32;
+      localparam int unsigned WT_LP_W     = $clog2(WT_LP_N);
+      localparam int unsigned WT_LP_TAG_W = 19 - WT_LP_W;
+      localparam int unsigned WT_SC_N     = 256;
+      localparam int unsigned WT_SC_W     = $clog2(WT_SC_N);
+      localparam int unsigned WT_ITT0_N   = WIDE_PRED ? 256 : 128;
+      localparam int unsigned WT_ITT0_W   = $clog2(WT_ITT0_N);
+      localparam int unsigned WT_ITT12_N  = WIDE_PRED ? 128 : 64;
+      localparam int unsigned WT_ITT12_W  = $clog2(WT_ITT12_N);
+
+      function automatic logic [WT_TAGE_W-1:0] wt_index(
+          input int unsigned  tbl,
+          input logic [29:1]  pc,
+          input logic [127:0] ghr,
+          input logic [15:0]  phr
+      );
+        logic [9:0] base_h;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [9:0] h10;
+        /* verilator lint_on UNUSEDSIGNAL */
+        begin
+          base_h = pc[10:1] ^ pc[20:11] ^ {1'b0, pc[29:21]};
+          case (tbl)
+            1: h10 = base_h ^ {ghr[3:0], 2'b00, ghr[3:0]} ^ {2'b00, ghr[1:0], ghr[3:0], 2'b00};
+            2: h10 = base_h ^ ghr[9:0];
+            3: h10 = base_h ^ ghr[9:0] ^ ghr[19:10] ^ {8'd0, ghr[21:20]} ^ phr[9:0];
+            4: h10 = base_h ^ ghr[9:0] ^ ghr[19:10] ^ ghr[29:20] ^ ghr[39:30] ^
+                     {6'd0, ghr[43:40]} ^ phr[9:0] ^ {4'd0, phr[15:10]};
+            5: h10 = base_h ^ ghr[9:0] ^ ghr[19:10] ^ ghr[29:20] ^ ghr[39:30] ^
+                     ghr[49:40] ^ ghr[59:50] ^ ghr[69:60] ^ ghr[79:70] ^
+                     phr[9:0] ^ {phr[5:0], phr[15:12]};
+            default: h10 = base_h ^ ghr[9:0] ^ ghr[19:10] ^ ghr[29:20] ^ ghr[39:30] ^
+                           ghr[49:40] ^ ghr[59:50] ^ ghr[69:60] ^ ghr[79:70] ^
+                           ghr[89:80] ^ ghr[99:90] ^ ghr[109:100] ^ ghr[119:110] ^
+                           {2'd0, ghr[127:120]} ^ phr[9:0] ^ {phr[15:10], phr[3:0]};
+          endcase
+          wt_index = WIDE_PRED ? h10[WT_TAGE_W-1:0]
+                               : (h10[WT_TAGE_W-1:0] ^ {{(WT_TAGE_W-1){1'b0}}, h10[9]});
+        end
+      endfunction
+
+      function automatic logic [10:0] wt_tag_fn(
+          input int unsigned  tbl,
+          input logic [31:1]  pc,
+          input logic [127:0] ghr,
+          input logic [15:0]  phr
+      );
+        logic [10:0] base_t;
+        begin
+          base_t = pc[11:1] ^ pc[22:12] ^ {2'd0, pc[31:23]};
+          case (tbl)
+            1: wt_tag_fn = base_t ^ {ghr[3:0], pc[1], ghr[3:0], ghr[1:0]};
+            2: wt_tag_fn = base_t ^ {ghr[8:0], ghr[9], pc[1]};
+            3: wt_tag_fn = base_t ^ ghr[10:0] ^ ghr[21:11] ^ phr[10:0];
+            4: wt_tag_fn = base_t ^ ghr[10:0] ^ ghr[21:11] ^ ghr[32:22] ^ ghr[43:33] ^
+                           {phr[10:0]} ^ {phr[4:0], phr[15:10]};
+            5: wt_tag_fn = base_t ^ ghr[10:0] ^ ghr[21:11] ^ ghr[32:22] ^ ghr[43:33] ^
+                           ghr[54:44] ^ ghr[65:55] ^ ghr[76:66] ^ {8'd0, ghr[79:77]} ^
+                           {phr[15:5]};
+            default: wt_tag_fn = base_t ^ ghr[10:0] ^ ghr[21:11] ^ ghr[32:22] ^ ghr[43:33] ^
+                                 ghr[54:44] ^ ghr[65:55] ^ ghr[76:66] ^ ghr[87:77] ^
+                                 ghr[98:88] ^ ghr[109:99] ^ ghr[120:110] ^ {4'd0, ghr[127:121]} ^
+                                 {phr[15:5]} ^ {phr[5:0], phr[15:11]};
+          endcase
+        end
+      endfunction
+
+      function automatic logic [2:0] w_sat_ctr3(
+          input logic [2:0] c,
+          input logic       taken
+      );
+        if (taken) return (c == 3'd7) ? 3'd7 : (c + 3'd1);
+        else       return (c == 3'd0) ? 3'd0 : (c - 3'd1);
+      endfunction
+
+      function automatic logic [1:0] w_sat_u2(
+          input logic [1:0] u,
+          input logic       inc
+      );
+        if (inc) return (u == 2'd3) ? 2'd3 : (u + 2'd1);
+        else     return (u == 2'd0) ? 2'd0 : (u - 2'd1);
+      endfunction
+
+      function automatic logic signed [5:0] w_sat_ctr6(
+          input logic signed [5:0] c,
+          input logic              taken
+      );
+        if (taken) return (c == 6'sd31) ? 6'sd31 : (c + 6'sd1);
+        else       return (c == -6'sd32) ? -6'sd32 : (c - 6'sd1);
+      endfunction
+
+      // 6 x WT_TAGE_N TAGE arrays (data arrays unreset, control vectors reset)
+      logic [10:0]            tage_tag  [1:6][0:WT_TAGE_N-1];
+      logic [2:0]             tage_ctr  [1:6][0:WT_TAGE_N-1];
+      logic [WT_TAGE_N-1:0]   tage_valid[1:6];
+      logic [WT_TAGE_N-1:0]   tage_u_lo [1:6];
+      logic [WT_TAGE_N-1:0]   tage_u_hi [1:6];
+      logic [3:0]             use_alt_on_na_q;
+      logic [14:0]            tage_tick_q;
+      logic [127:0]           spec_ghr128_q;
+      logic [15:0]            spec_phr16_q;
+
+      // Loop Predictor (data arrays unreset except lp_valid/lp_dir_q)
+      logic [WT_LP_N-1:0]     lp_valid;
+      logic [WT_LP_N-1:0]     lp_dir_q;
+      logic [WT_LP_TAG_W-1:0] lp_tag       [0:WT_LP_N-1];
+      logic [9:0]             lp_past_iter [0:WT_LP_N-1];
+      logic [9:0]             lp_arch_iter [0:WT_LP_N-1];
+      logic [9:0]             lp_spec_iter [0:WT_LP_N-1];
+      logic [1:0]             lp_conf      [0:WT_LP_N-1];
+
+      // 3-table Statistical Corrector (SC): 3 x WT_SC_N (bias, short, medium)
+      logic [WT_SC_N-1:0]     sc_valid0, sc_valid1, sc_valid2;
+      logic signed [5:0]      sc_ctr0 [0:WT_SC_N-1];
+      logic signed [5:0]      sc_ctr1 [0:WT_SC_N-1];
+      logic signed [5:0]      sc_ctr2 [0:WT_SC_N-1];
+      logic [6:0]             sc_thresh_q;
+
+      // 2-Way BTB (Way 1)
+      logic [XLEN-1:0]        btb_w1_tag    [BTB_ENTRIES];
+      logic [XLEN-1:0]        btb_w1_target [BTB_ENTRIES];
+      logic [1:0]             btb_w1_kind   [BTB_ENTRIES];
+      logic [BTB_ENTRIES-1:0] btb_w1_valid;
+      logic [BTB_ENTRIES-1:0] btb_lru_q;
+
+      // 3-table Tagged ITTAGE indirect target predictor
+      logic [WT_ITT0_N-1:0]   itt_valid0;
+      logic [15:0]            itt_tag0 [0:WT_ITT0_N-1];
+      logic [XLEN-1:0]        itt_tgt0 [0:WT_ITT0_N-1];
+      logic [WT_ITT12_N-1:0]  itt_valid1, itt_u1;
+      logic [15:0]            itt_tag1 [0:WT_ITT12_N-1];
+      logic [XLEN-1:0]        itt_tgt1 [0:WT_ITT12_N-1];
+      logic [WT_ITT12_N-1:0]  itt_valid2, itt_u2;
+      logic [15:0]            itt_tag2 [0:WT_ITT12_N-1];
+      logic [XLEN-1:0]        itt_tgt2 [0:WT_ITT12_N-1];
+      logic [9:0]             itt_tick_q;
+
+      assign o_spec_ghr    = spec_ghr128_q[11:0];
+      assign o_spec_ghr32  = spec_ghr128_q[31:0];
+      assign o_spec_ghr64  = spec_ghr128_q[63:0];
+      assign o_spec_ghr_hi = spec_ghr128_q[127:64];
+      assign o_spec_phr16  = spec_phr16_q;
+
+      logic [127:0] eff_upd_ghr128;
+      assign eff_upd_ghr128 = {upd_ghr_hi_i,
+                               (use_ghr64_i ? upd_ghr64_i
+                                            : (use_ghr32_i ? {32'd0, upd_ghr32_i}
+                                                           : {52'd0, upd_ghr_i}))};
+
+      // 2-way BTB lookup
+      logic btb_w1_match;
+      assign btb_w1_match  = q_btb_idx_ok && btb_w1_valid[q_btb_idx] &&
+                             (btb_w1_tag[q_btb_idx] == q_pc) &&
+                             (btb_w1_kind[q_btb_idx] == q_kind);
+      assign btb_w1_hit_w    = btb_w1_match;
+      assign btb_w1_target_w = btb_w1_target[q_btb_idx];
+
+      // 3-table Tagged ITTAGE lookup
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [7:0]             q_itt_raw0;
+      logic [6:0]             q_itt_raw1, q_itt_raw2;
+      /* verilator lint_on UNUSEDSIGNAL */
+      logic [WT_ITT0_W-1:0]   q_itt_idx0;
+      logic [WT_ITT12_W-1:0]  q_itt_idx1, q_itt_idx2;
+      logic [15:0]            q_itt_tag0, q_itt_tag1, q_itt_tag2;
+      logic                   q_itt_hit0, q_itt_hit1, q_itt_hit2;
+      assign q_itt_raw0 = q_pc[8:1] ^ spec_ghr128_q[7:0] ^ spec_phr16_q[7:0];
+      assign q_itt_raw1 = q_pc[7:1] ^ spec_ghr128_q[6:0] ^ spec_ghr128_q[13:7] ^
+                          spec_ghr128_q[20:14] ^ spec_phr16_q[6:0];
+      assign q_itt_raw2 = q_pc[7:1] ^ spec_ghr128_q[27:21] ^ spec_ghr128_q[48:42] ^
+                          spec_ghr128_q[69:63] ^ spec_ghr128_q[90:84] ^ spec_phr16_q[13:7];
+      assign q_itt_idx0 = WIDE_PRED ? q_itt_raw0[WT_ITT0_W-1:0]
+                                    : (q_itt_raw0[WT_ITT0_W-1:0] ^ {{(WT_ITT0_W-1){1'b0}}, q_itt_raw0[7]});
+      assign q_itt_idx1 = WIDE_PRED ? q_itt_raw1[WT_ITT12_W-1:0]
+                                    : (q_itt_raw1[WT_ITT12_W-1:0] ^ {{(WT_ITT12_W-1){1'b0}}, q_itt_raw1[6]});
+      assign q_itt_idx2 = WIDE_PRED ? q_itt_raw2[WT_ITT12_W-1:0]
+                                    : (q_itt_raw2[WT_ITT12_W-1:0] ^ {{(WT_ITT12_W-1){1'b0}}, q_itt_raw2[6]});
+      assign q_itt_tag0 = q_pc[16:1] ^ q_pc[32:17] ^ spec_ghr128_q[15:0] ^ spec_phr16_q;
+      assign q_itt_tag1 = q_pc[16:1] ^ q_pc[32:17] ^ spec_ghr128_q[31:16] ^
+                          spec_ghr128_q[15:0] ^ {spec_phr16_q[7:0], spec_phr16_q[15:8]};
+      assign q_itt_tag2 = q_pc[16:1] ^ spec_ghr128_q[63:48] ^ spec_ghr128_q[95:80] ^
+                          spec_ghr128_q[127:112] ^ spec_phr16_q;
+      assign q_itt_hit0 = q_valid && q_is_indir_i && itt_valid0[q_itt_idx0] &&
+                          (itt_tag0[q_itt_idx0] == q_itt_tag0);
+      assign q_itt_hit1 = q_valid && q_is_indir_i && itt_valid1[q_itt_idx1] &&
+                          (itt_tag1[q_itt_idx1] == q_itt_tag1);
+      assign q_itt_hit2 = q_valid && q_is_indir_i && itt_valid2[q_itt_idx2] &&
+                          (itt_tag2[q_itt_idx2] == q_itt_tag2);
+      assign ibtb_hit_w    = q_itt_hit2 || q_itt_hit1 || q_itt_hit0;
+      assign ibtb_target_w = q_itt_hit2 ? itt_tgt2[q_itt_idx2]
+                           : (q_itt_hit1 ? itt_tgt1[q_itt_idx1] : itt_tgt0[q_itt_idx0]);
+
+      // 2-way BTB replacement/update select
+      logic [1:0] u_kind;
+      logic       u_w0_match, u_w1_match, upd_btb_w0_sel, upd_btb_w1_sel;
+      assign u_kind     = {upd_is_jump, upd_is_return};
+      assign u_w0_match = btb_valid[u_btb_idx] && (btb_tag[u_btb_idx] == upd_pc) && (btb_kind[u_btb_idx] == u_kind);
+      assign u_w1_match = btb_w1_valid[u_btb_idx] && (btb_w1_tag[u_btb_idx] == upd_pc) && (btb_w1_kind[u_btb_idx] == u_kind);
+      assign upd_btb_w0_sel = u_w0_match || (!u_w1_match && (!btb_valid[u_btb_idx] || (btb_w1_valid[u_btb_idx] && !btb_lru_q[u_btb_idx])));
+      assign upd_btb_w1_sel = !upd_btb_w0_sel;
+      assign tage_btb_w0_sel = upd_btb_w0_sel;
+
+      // 3-table ITTAGE update lookup
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [7:0]             u_itt_raw0;
+      logic [6:0]             u_itt_raw1, u_itt_raw2;
+      /* verilator lint_on UNUSEDSIGNAL */
+      logic [WT_ITT0_W-1:0]   u_itt_idx0;
+      logic [WT_ITT12_W-1:0]  u_itt_idx1, u_itt_idx2;
+      logic [15:0]            u_itt_tag0, u_itt_tag1, u_itt_tag2;
+      logic                   u_itt_hit0, u_itt_hit1, u_itt_hit2;
+      logic [1:0]             u_itt_prov;
+      assign u_itt_raw0 = upd_pc[8:1] ^ eff_upd_ghr128[7:0] ^ upd_phr16_i[7:0];
+      assign u_itt_raw1 = upd_pc[7:1] ^ eff_upd_ghr128[6:0] ^ eff_upd_ghr128[13:7] ^
+                          eff_upd_ghr128[20:14] ^ upd_phr16_i[6:0];
+      assign u_itt_raw2 = upd_pc[7:1] ^ eff_upd_ghr128[27:21] ^ eff_upd_ghr128[48:42] ^
+                          eff_upd_ghr128[69:63] ^ eff_upd_ghr128[90:84] ^ upd_phr16_i[13:7];
+      assign u_itt_idx0 = WIDE_PRED ? u_itt_raw0[WT_ITT0_W-1:0]
+                                    : (u_itt_raw0[WT_ITT0_W-1:0] ^ {{(WT_ITT0_W-1){1'b0}}, u_itt_raw0[7]});
+      assign u_itt_idx1 = WIDE_PRED ? u_itt_raw1[WT_ITT12_W-1:0]
+                                    : (u_itt_raw1[WT_ITT12_W-1:0] ^ {{(WT_ITT12_W-1){1'b0}}, u_itt_raw1[6]});
+      assign u_itt_idx2 = WIDE_PRED ? u_itt_raw2[WT_ITT12_W-1:0]
+                                    : (u_itt_raw2[WT_ITT12_W-1:0] ^ {{(WT_ITT12_W-1){1'b0}}, u_itt_raw2[6]});
+      assign u_itt_tag0 = upd_pc[16:1] ^ upd_pc[32:17] ^ eff_upd_ghr128[15:0] ^ upd_phr16_i;
+      assign u_itt_tag1 = upd_pc[16:1] ^ upd_pc[32:17] ^ eff_upd_ghr128[31:16] ^
+                          eff_upd_ghr128[15:0] ^ {upd_phr16_i[7:0], upd_phr16_i[15:8]};
+      assign u_itt_tag2 = upd_pc[16:1] ^ eff_upd_ghr128[63:48] ^ eff_upd_ghr128[95:80] ^
+                          eff_upd_ghr128[127:112] ^ upd_phr16_i;
+      assign u_itt_hit0 = itt_valid0[u_itt_idx0] && (itt_tag0[u_itt_idx0] == u_itt_tag0);
+      assign u_itt_hit1 = itt_valid1[u_itt_idx1] && (itt_tag1[u_itt_idx1] == u_itt_tag1);
+      assign u_itt_hit2 = itt_valid2[u_itt_idx2] && (itt_tag2[u_itt_idx2] == u_itt_tag2);
+      assign u_itt_prov = u_itt_hit2 ? 2'd3 : (u_itt_hit1 ? 2'd2 : (u_itt_hit0 ? 2'd1 : 2'd0));
+
+      // Primary query: 6-table TAGE
+      logic [WT_TAGE_W-1:0] q_idx [1:6];
+      logic [10:0]          q_tag [1:6];
+      logic [6:1]           q_hit;
+      for (genvar gt = 1; gt <= 6; gt++) begin : g_wq_idx
+        assign q_idx[gt] = wt_index(gt, q_pc[29:1], spec_ghr128_q, spec_phr16_q);
+        assign q_tag[gt] = wt_tag_fn(gt, q_pc[31:1], spec_ghr128_q, spec_phr16_q);
+        assign q_hit[gt] = tage_valid[gt][q_idx[gt]] && (tage_tag[gt][q_idx[gt]] == q_tag[gt]);
+      end
+
+      logic [2:0] q_prov_id, q_alt_id, q_prov_ctr;
+      logic       q_alt_pred, q_prov_weak, q_tage_base_dir;
+      always_comb begin
+        logic q_alt_bit;
+        q_prov_id  = 3'd0;
+        q_alt_id   = 3'd0;
+        q_prov_ctr = 3'd4;
+        q_alt_bit  = 1'b1;
+        for (int t = 6; t >= 1; t--) begin
+          if (q_hit[t]) begin
+            if (q_prov_id == 3'd0) begin
+              q_prov_id  = 3'(t);
+              q_prov_ctr = tage_ctr[t][q_idx[t]];
+            end else if (q_alt_id == 3'd0) begin
+              q_alt_id  = 3'(t);
+              q_alt_bit = tage_ctr[t][q_idx[t]][2];
+            end
+          end
+        end
+        q_alt_pred      = (q_alt_id != 3'd0) ? q_alt_bit : bpu_entry_taken;
+        q_prov_weak     = (q_prov_ctr == 3'd3) || (q_prov_ctr == 3'd4);
+        q_tage_base_dir = (q_prov_id == 3'd0) ? bpu_entry_taken
+                        : ((q_prov_weak && use_alt_on_na_q[3]) ? q_alt_pred : q_prov_ctr[2]);
+      end
+
+      // Primary query: Loop Predictor
+      logic [WT_LP_W-1:0]     q_lp_idx;
+      logic [WT_LP_TAG_W-1:0] q_lp_tag;
+      logic                   q_lp_hit, q_lp_taken;
+      assign q_lp_idx   = q_pc[WT_LP_W:1];
+      assign q_lp_tag   = q_pc[19:WT_LP_W+1];
+      assign q_lp_hit   = lp_valid[q_lp_idx] && (lp_tag[q_lp_idx] == q_lp_tag) &&
+                          (lp_conf[q_lp_idx] >= 2'd2) && (lp_past_iter[q_lp_idx] >= 10'd2);
+      assign q_lp_taken = (lp_spec_iter[q_lp_idx] == lp_past_iter[q_lp_idx])
+                        ? !lp_dir_q[q_lp_idx] : lp_dir_q[q_lp_idx];
+
+      // Primary query: 3-table Statistical Corrector
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [7:0]           q_sc_raw0, q_sc_raw1, q_sc_raw2;
+      /* verilator lint_on UNUSEDSIGNAL */
+      logic [WT_SC_W-1:0]   q_sc_idx0, q_sc_idx1, q_sc_idx2;
+      logic signed [7:0]    q_sc_sum;
+      logic [7:0]           q_sc_abs;
+      logic                 q_sc_any_v, q_sc_low_conf, q_sc_dir, q_sc_override;
+      assign q_sc_raw0 = q_pc[8:1] ^ {4'd0, spec_ghr128_q[3:0]} ^ {spec_ghr128_q[3:0], 4'd0};
+      assign q_sc_raw1 = q_pc[8:1] ^ spec_ghr128_q[7:0] ^ spec_phr16_q[7:0];
+      assign q_sc_raw2 = q_pc[8:1] ^ spec_ghr128_q[15:8] ^ spec_ghr128_q[7:0] ^ spec_phr16_q[15:8];
+      assign q_sc_idx0 = q_sc_raw0[WT_SC_W-1:0];
+      assign q_sc_idx1 = q_sc_raw1[WT_SC_W-1:0];
+      assign q_sc_idx2 = q_sc_raw2[WT_SC_W-1:0];
+      always_comb begin
+        logic signed [7:0] s0, s1, s2;
+        s0 = sc_valid0[q_sc_idx0] ? {{2{sc_ctr0[q_sc_idx0][5]}}, sc_ctr0[q_sc_idx0]} : 8'sd0;
+        s1 = sc_valid1[q_sc_idx1] ? {{2{sc_ctr1[q_sc_idx1][5]}}, sc_ctr1[q_sc_idx1]} : 8'sd0;
+        s2 = sc_valid2[q_sc_idx2] ? {{2{sc_ctr2[q_sc_idx2][5]}}, sc_ctr2[q_sc_idx2]} : 8'sd0;
+        q_sc_sum = s0 + s1 + s2;
+      end
+      assign q_sc_abs      = q_sc_sum[7] ? (~q_sc_sum + 8'd1) : q_sc_sum;
+      assign q_sc_dir      = !q_sc_sum[7];
+      assign q_sc_any_v    = sc_valid0[q_sc_idx0] || sc_valid1[q_sc_idx1] || sc_valid2[q_sc_idx2];
+      assign q_sc_low_conf = (q_prov_id == 3'd0) || (q_prov_ctr == 3'd3) || (q_prov_ctr == 3'd4);
+      assign q_sc_override = !q_lp_hit && q_sc_any_v && q_sc_low_conf &&
+                             (q_sc_abs >= {1'b0, sc_thresh_q}) &&
+                             (q_sc_dir != q_tage_base_dir);
+
+      assign tage_dir_valid = q_lp_hit || q_sc_override || (q_prov_id != 3'd0);
+      assign tage_dir_taken = q_lp_hit ? q_lp_taken
+                            : (q_sc_override ? q_sc_dir : q_tage_base_dir);
+
+      // 2nd-branch query (q2): 6-table TAGE + LP + 3-table SC
+      logic [127:0] q2_ghr128_c;
+      logic [15:0]  q2_phr16_c;
+      assign q2_ghr128_c = {spec_ghr128_q[126:0], q2_br1_taken_i};
+      assign q2_phr16_c  = q2_br1_taken_i ? {spec_phr16_q[14:0], q_pc[2] ^ q_pc[1]} : spec_phr16_q;
+
+      logic [WT_TAGE_W-1:0]   q2_idx [1:6];
+      logic [10:0]            q2_tag [1:6];
+      logic [6:1]             q2_hit;
+      for (genvar gt2 = 1; gt2 <= 6; gt2++) begin : g_wq2_idx
+        assign q2_idx[gt2] = wt_index(gt2, q2_pc_i[29:1], q2_ghr128_c, q2_phr16_c);
+        assign q2_tag[gt2] = wt_tag_fn(gt2, q2_pc_i[31:1], q2_ghr128_c, q2_phr16_c);
+        assign q2_hit[gt2] = tage_valid[gt2][q2_idx[gt2]] && (tage_tag[gt2][q2_idx[gt2]] == q2_tag[gt2]);
+      end
+
+      logic [2:0]             q2_prov_id, q2_alt_id, q2_prov_ctr;
+      logic                   q2_alt_pred, q2_prov_weak, q2_tage_base_dir;
+      logic [WT_LP_W-1:0]     q2_lp_idx;
+      logic [WT_LP_TAG_W-1:0] q2_lp_tag;
+      logic                   q2_lp_hit, q2_lp_taken;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [7:0]             q2_sc_raw0, q2_sc_raw1, q2_sc_raw2;
+      /* verilator lint_on UNUSEDSIGNAL */
+      logic [WT_SC_W-1:0]     q2_sc_idx0, q2_sc_idx1, q2_sc_idx2;
+      logic signed [7:0]      q2_sc_sum;
+      logic [7:0]             q2_sc_abs;
+      logic                   q2_sc_any_v, q2_sc_low_conf, q2_sc_dir, q2_sc_override;
+
+      assign q2_lp_idx   = q2_pc_i[WT_LP_W:1];
+      assign q2_lp_tag   = q2_pc_i[19:WT_LP_W+1];
+      assign q2_lp_hit   = lp_valid[q2_lp_idx] && (lp_tag[q2_lp_idx] == q2_lp_tag) &&
+                           (lp_conf[q2_lp_idx] >= 2'd2) && (lp_past_iter[q2_lp_idx] >= 10'd2);
+      assign q2_lp_taken = (lp_spec_iter[q2_lp_idx] == lp_past_iter[q2_lp_idx])
+                         ? !lp_dir_q[q2_lp_idx] : lp_dir_q[q2_lp_idx];
+
+      assign q2_sc_raw0 = q2_pc_i[8:1] ^ {4'd0, q2_ghr128_c[3:0]} ^ {q2_ghr128_c[3:0], 4'd0};
+      assign q2_sc_raw1 = q2_pc_i[8:1] ^ q2_ghr128_c[7:0] ^ q2_phr16_c[7:0];
+      assign q2_sc_raw2 = q2_pc_i[8:1] ^ q2_ghr128_c[15:8] ^ q2_ghr128_c[7:0] ^ q2_phr16_c[15:8];
+      assign q2_sc_idx0 = q2_sc_raw0[WT_SC_W-1:0];
+      assign q2_sc_idx1 = q2_sc_raw1[WT_SC_W-1:0];
+      assign q2_sc_idx2 = q2_sc_raw2[WT_SC_W-1:0];
+
+      always_comb begin
+        logic signed [7:0] s0, s1, s2;
+        logic q2_alt_bit;
+        q2_prov_id  = 3'd0;
+        q2_alt_id   = 3'd0;
+        q2_prov_ctr = 3'd4;
+        q2_alt_bit  = 1'b1;
+        for (int t = 6; t >= 1; t--) begin
+          if (q2_hit[t]) begin
+            if (q2_prov_id == 3'd0) begin
+              q2_prov_id  = 3'(t);
+              q2_prov_ctr = tage_ctr[t][q2_idx[t]];
+            end else if (q2_alt_id == 3'd0) begin
+              q2_alt_id  = 3'(t);
+              q2_alt_bit = tage_ctr[t][q2_idx[t]][2];
+            end
+          end
+        end
+        q2_alt_pred      = (q2_alt_id != 3'd0) ? q2_alt_bit : q2_bpu_taken_c;
+        q2_prov_weak     = (q2_prov_ctr == 3'd3) || (q2_prov_ctr == 3'd4);
+        q2_tage_base_dir = (q2_prov_id == 3'd0) ? q2_bpu_taken_c
+                         : ((q2_prov_weak && use_alt_on_na_q[3]) ? q2_alt_pred : q2_prov_ctr[2]);
+
+        s0 = sc_valid0[q2_sc_idx0] ? {{2{sc_ctr0[q2_sc_idx0][5]}}, sc_ctr0[q2_sc_idx0]} : 8'sd0;
+        s1 = sc_valid1[q2_sc_idx1] ? {{2{sc_ctr1[q2_sc_idx1][5]}}, sc_ctr1[q2_sc_idx1]} : 8'sd0;
+        s2 = sc_valid2[q2_sc_idx2] ? {{2{sc_ctr2[q2_sc_idx2][5]}}, sc_ctr2[q2_sc_idx2]} : 8'sd0;
+        q2_sc_sum      = s0 + s1 + s2;
+        q2_sc_abs      = q2_sc_sum[7] ? (~q2_sc_sum + 8'd1) : q2_sc_sum;
+        q2_sc_dir      = !q2_sc_sum[7];
+        q2_sc_any_v    = sc_valid0[q2_sc_idx0] || sc_valid1[q2_sc_idx1] || sc_valid2[q2_sc_idx2];
+        q2_sc_low_conf = (q2_prov_id == 3'd0) || (q2_prov_ctr == 3'd3) || (q2_prov_ctr == 3'd4);
+        q2_sc_override = !q2_lp_hit && q2_sc_any_v && q2_sc_low_conf &&
+                         (q2_sc_abs >= {1'b0, sc_thresh_q}) &&
+                         (q2_sc_dir != q2_tage_base_dir);
+
+        tage2_dir_valid = q2_valid_i && (q2_lp_hit || q2_sc_override || (q2_prov_id != 3'd0));
+        tage2_dir_taken = q2_lp_hit ? q2_lp_taken
+                        : (q2_sc_override ? q2_sc_dir : q2_tage_base_dir);
+      end
+
+      // Update path: 6-table TAGE + LP + 3-table SC
+      logic [WT_TAGE_W-1:0] u_idx [1:6];
+      logic [10:0]          u_tag [1:6];
+      logic [6:1]           u_hit;
+      for (genvar gu = 1; gu <= 6; gu++) begin : g_wu_idx
+        assign u_idx[gu] = wt_index(gu, upd_pc[29:1], eff_upd_ghr128, upd_phr16_i);
+        assign u_tag[gu] = wt_tag_fn(gu, upd_pc[31:1], eff_upd_ghr128, upd_phr16_i);
+        assign u_hit[gu] = tage_valid[gu][u_idx[gu]] && (tage_tag[gu][u_idx[gu]] == u_tag[gu]);
+      end
+
+      logic [2:0] u_prov_id, u_alt_id, u_prov_ctr, u_alloc_tbl;
+      logic       u_alt_pred, u_prov_weak, u_tage_base_dir;
+      always_comb begin
+        logic u_alt_bit;
+        u_prov_id   = 3'd0;
+        u_alt_id    = 3'd0;
+        u_prov_ctr  = 3'd4;
+        u_alt_bit   = 1'b1;
+        u_alloc_tbl = 3'd0;
+        for (int t = 6; t >= 1; t--) begin
+          if (u_hit[t]) begin
+            if (u_prov_id == 3'd0) begin
+              u_prov_id  = 3'(t);
+              u_prov_ctr = tage_ctr[t][u_idx[t]];
+            end else if (u_alt_id == 3'd0) begin
+              u_alt_id  = 3'(t);
+              u_alt_bit = tage_ctr[t][u_idx[t]][2];
+            end
+          end
+        end
+        for (int t = 1; t <= 6; t++) begin
+          if ((3'(t) > u_prov_id) && (u_alloc_tbl == 3'd0)) begin
+            if (!tage_valid[t][u_idx[t]] ||
+                ({tage_u_hi[t][u_idx[t]], tage_u_lo[t][u_idx[t]]} == 2'b00)) begin
+              u_alloc_tbl = 3'(t);
+            end
+          end
+        end
+        u_alt_pred      = (u_alt_id != 3'd0) ? u_alt_bit : bpu_ctr[u_bpu_idx][1];
+        u_prov_weak     = (u_prov_ctr == 3'd3) || (u_prov_ctr == 3'd4);
+        u_tage_base_dir = (u_prov_id == 3'd0) ? bpu_ctr[u_bpu_idx][1]
+                        : ((u_prov_weak && use_alt_on_na_q[3]) ? u_alt_pred : u_prov_ctr[2]);
+      end
+
+      logic [WT_LP_W-1:0]     u_lp_idx;
+      logic [WT_LP_TAG_W-1:0] u_lp_tag;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [7:0]             u_sc_raw0, u_sc_raw1, u_sc_raw2;
+      /* verilator lint_on UNUSEDSIGNAL */
+      logic [WT_SC_W-1:0]     u_sc_idx0, u_sc_idx1, u_sc_idx2;
+      logic signed [7:0]      u_sc_sum;
+      logic [7:0]             u_sc_abs;
+      logic                   u_sc_dir;
+      assign u_lp_idx  = upd_pc[WT_LP_W:1];
+      assign u_lp_tag  = upd_pc[19:WT_LP_W+1];
+      assign u_sc_raw0 = upd_pc[8:1] ^ {4'd0, eff_upd_ghr128[3:0]} ^ {eff_upd_ghr128[3:0], 4'd0};
+      assign u_sc_raw1 = upd_pc[8:1] ^ eff_upd_ghr128[7:0] ^ upd_phr16_i[7:0];
+      assign u_sc_raw2 = upd_pc[8:1] ^ eff_upd_ghr128[15:8] ^ eff_upd_ghr128[7:0] ^ upd_phr16_i[15:8];
+      assign u_sc_idx0 = u_sc_raw0[WT_SC_W-1:0];
+      assign u_sc_idx1 = u_sc_raw1[WT_SC_W-1:0];
+      assign u_sc_idx2 = u_sc_raw2[WT_SC_W-1:0];
+      always_comb begin
+        logic signed [7:0] s0, s1, s2;
+        s0 = sc_valid0[u_sc_idx0] ? {{2{sc_ctr0[u_sc_idx0][5]}}, sc_ctr0[u_sc_idx0]} : 8'sd0;
+        s1 = sc_valid1[u_sc_idx1] ? {{2{sc_ctr1[u_sc_idx1][5]}}, sc_ctr1[u_sc_idx1]} : 8'sd0;
+        s2 = sc_valid2[u_sc_idx2] ? {{2{sc_ctr2[u_sc_idx2][5]}}, sc_ctr2[u_sc_idx2]} : 8'sd0;
+        u_sc_sum = s0 + s1 + s2;
+      end
+      assign u_sc_abs = u_sc_sum[7] ? (~u_sc_sum + 8'd1) : u_sc_sum;
+      assign u_sc_dir = !u_sc_sum[7];
+
+      always_ff @(posedge clk) begin
+        if (rst) begin
+          spec_ghr128_q   <= 128'd0;
+          spec_phr16_q    <= 16'd0;
+          use_alt_on_na_q <= 4'd8;
+          tage_tick_q     <= 15'd0;
+          itt_tick_q      <= 10'd0;
+          sc_thresh_q     <= 7'd36;
+          btb_lru_q       <= {BTB_ENTRIES{1'b0}};
+          lp_dir_q        <= {WT_LP_N{1'b0}};
+          for (int t = 1; t <= 6; t++) begin
+            tage_valid[t] <= {WT_TAGE_N{1'b0}};
+            tage_u_lo[t]  <= {WT_TAGE_N{1'b0}};
+            tage_u_hi[t]  <= {WT_TAGE_N{1'b0}};
+          end
+          btb_w1_valid <= {BTB_ENTRIES{1'b0}};
+          itt_valid0   <= {WT_ITT0_N{1'b0}};
+          itt_valid1   <= {WT_ITT12_N{1'b0}};
+          itt_u1       <= {WT_ITT12_N{1'b0}};
+          itt_valid2   <= {WT_ITT12_N{1'b0}};
+          itt_u2       <= {WT_ITT12_N{1'b0}};
+          lp_valid     <= {WT_LP_N{1'b0}};
+          sc_valid0    <= {WT_SC_N{1'b0}};
+          sc_valid1    <= {WT_SC_N{1'b0}};
+          sc_valid2    <= {WT_SC_N{1'b0}};
+        end else begin
+          // GHR & PHR maintenance
+          if (ghr_recover_i) begin
+            if (upd_valid && upd_is_branch) begin
+              spec_ghr128_q <= {eff_upd_ghr128[126:0], upd_taken};
+              spec_phr16_q  <= upd_taken ? {upd_phr16_i[14:0], upd_pc[2] ^ upd_pc[1]} : upd_phr16_i;
+            end else begin
+              spec_ghr128_q <= eff_upd_ghr128;
+              spec_phr16_q  <= upd_phr16_i;
+            end
+          end else if (spec_br_valid_i && spec_br2_valid_i) begin
+            spec_ghr128_q <= {spec_ghr128_q[125:0], spec_br_taken_i, spec_br2_taken_i};
+            if (spec_br_taken_i && spec_br2_taken_i) begin
+              spec_phr16_q <= {spec_phr16_q[13:0], q_pc[2] ^ q_pc[1], q2_pc_i[2] ^ q2_pc_i[1]};
+            end else if (spec_br_taken_i) begin
+              spec_phr16_q <= {spec_phr16_q[14:0], q_pc[2] ^ q_pc[1]};
+            end else if (spec_br2_taken_i) begin
+              spec_phr16_q <= {spec_phr16_q[14:0], q2_pc_i[2] ^ q2_pc_i[1]};
+            end
+          end else if (spec_br_valid_i) begin
+            spec_ghr128_q <= {spec_ghr128_q[126:0], spec_br_taken_i};
+            spec_phr16_q  <= spec_br_taken_i ? {spec_phr16_q[14:0], q_pc[2] ^ q_pc[1]} : spec_phr16_q;
+          end
+
+          // 2-way BTB way-1 & LRU update
+          if (upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush) begin
+            if (upd_btb_w1_sel) begin
+              btb_w1_tag[u_btb_idx]    <= upd_pc;
+              btb_w1_target[u_btb_idx] <= upd_target;
+              btb_w1_kind[u_btb_idx]   <= u_kind;
+              btb_w1_valid[u_btb_idx]  <= 1'b1;
+              btb_lru_q[u_btb_idx]     <= 1'b0;
+            end else begin
+              btb_lru_q[u_btb_idx]     <= 1'b1;
+            end
+          end
+
+          // 3-table Tagged ITTAGE update
+          if (upd_valid && !upd_lp_only_i && !flush && upd_is_indir_i) begin
+            itt_tick_q <= itt_tick_q + 10'd1;
+            if (itt_tick_q == 10'h3ff) begin
+              itt_u1 <= {WT_ITT12_N{1'b0}};
+              itt_u2 <= {WT_ITT12_N{1'b0}};
+            end
+            case (u_itt_prov)
+              2'd1: begin
+                itt_tgt0[u_itt_idx0] <= upd_target;
+              end
+              2'd2: begin
+                itt_tgt1[u_itt_idx1] <= upd_target;
+                itt_u1[u_itt_idx1]   <= !upd_mispred_i;
+              end
+              2'd3: begin
+                itt_tgt2[u_itt_idx2] <= upd_target;
+                itt_u2[u_itt_idx2]   <= !upd_mispred_i;
+              end
+              default: ;
+            endcase
+            if (u_itt_prov == 2'd0) begin
+              itt_valid0[u_itt_idx0] <= 1'b1;
+              itt_tag0[u_itt_idx0]   <= u_itt_tag0;
+              itt_tgt0[u_itt_idx0]   <= upd_target;
+            end else if (upd_mispred_i) begin
+              if ((u_itt_prov == 2'd1) && (!itt_valid1[u_itt_idx1] || !itt_u1[u_itt_idx1])) begin
+                itt_valid1[u_itt_idx1] <= 1'b1;
+                itt_tag1[u_itt_idx1]   <= u_itt_tag1;
+                itt_tgt1[u_itt_idx1]   <= upd_target;
+                itt_u1[u_itt_idx1]     <= 1'b0;
+              end else if ((u_itt_prov < 2'd3) && (!itt_valid2[u_itt_idx2] || !itt_u2[u_itt_idx2])) begin
+                itt_valid2[u_itt_idx2] <= 1'b1;
+                itt_tag2[u_itt_idx2]   <= u_itt_tag2;
+                itt_tgt2[u_itt_idx2]   <= upd_target;
+                itt_u2[u_itt_idx2]     <= 1'b0;
+              end else begin
+                if (u_itt_prov < 2'd2) itt_u1[u_itt_idx1] <= 1'b0;
+                if (u_itt_prov < 2'd3) itt_u2[u_itt_idx2] <= 1'b0;
+              end
+            end
+          end
+
+          // Speculative Loop Predictor tracking (supports 1 or 2 branches per packet)
+          if (ghr_recover_i) begin
+            for (int i = 0; i < WT_LP_N; i++) begin
+              if (lp_valid[i]) lp_spec_iter[i] <= lp_arch_iter[i];
+            end
+          end else begin
+            if (spec_br_valid_i && lp_valid[q_lp_idx] && (lp_tag[q_lp_idx] == q_lp_tag)) begin
+              if (spec_br_taken_i != lp_dir_q[q_lp_idx]) begin
+                lp_spec_iter[q_lp_idx] <= 10'd0;
+              end else if (lp_spec_iter[q_lp_idx] < 10'd1020) begin
+                lp_spec_iter[q_lp_idx] <= lp_spec_iter[q_lp_idx] + 10'd1;
+              end
+            end
+            if (spec_br2_valid_i && lp_valid[q2_lp_idx] && (lp_tag[q2_lp_idx] == q2_lp_tag) &&
+                (!spec_br_valid_i || (q2_lp_idx != q_lp_idx))) begin
+              if (spec_br2_taken_i != lp_dir_q[q2_lp_idx]) begin
+                lp_spec_iter[q2_lp_idx] <= 10'd0;
+              end else if (lp_spec_iter[q2_lp_idx] < 10'd1020) begin
+                lp_spec_iter[q2_lp_idx] <= lp_spec_iter[q2_lp_idx] + 10'd1;
+              end
+            end
+          end
+
+          // Wave 12C: Architectural Loop Predictor update (ordered at commit; backward branches only)
+          if (upd_valid && !flush && upd_is_branch) begin
+            if (upd_skip_lp_i) begin
+              if (lp_valid[u_lp_idx] && (lp_tag[u_lp_idx] == u_lp_tag)) begin
+                lp_spec_iter[u_lp_idx] <= (upd_taken == lp_dir_q[u_lp_idx])
+                                        ? (lp_arch_iter[u_lp_idx] + 10'd1) : 10'd0;
+              end
+            end else begin
+              if (!lp_valid[u_lp_idx] || (lp_tag[u_lp_idx] != u_lp_tag)) begin
+                if (upd_taken && (upd_target < upd_pc) &&
+                    (!lp_valid[u_lp_idx] || (lp_conf[u_lp_idx] == 2'd0))) begin
+                  lp_valid[u_lp_idx]     <= 1'b1;
+                  lp_tag[u_lp_idx]       <= u_lp_tag;
+                  lp_dir_q[u_lp_idx]     <= 1'b1;
+                  lp_past_iter[u_lp_idx] <= 10'd0;
+                  lp_arch_iter[u_lp_idx] <= 10'd1;
+                  lp_spec_iter[u_lp_idx] <= 10'd1;
+                  lp_conf[u_lp_idx]      <= 2'd0;
+                end
+              end else begin
+                if (upd_taken == lp_dir_q[u_lp_idx]) begin
+                  lp_arch_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx] + 10'd1;
+                  if (ghr_recover_i) lp_spec_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx] + 10'd1;
+                end else begin
+                  if ((lp_arch_iter[u_lp_idx] >= 10'd2) && (lp_past_iter[u_lp_idx] == lp_arch_iter[u_lp_idx])) begin
+                    if (lp_conf[u_lp_idx] != 2'd3) lp_conf[u_lp_idx] <= lp_conf[u_lp_idx] + 2'd1;
+                  end else if (lp_arch_iter[u_lp_idx] >= 10'd2) begin
+                    lp_past_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx];
+                    lp_conf[u_lp_idx]      <= 2'd1;
+                  end else begin
+                    lp_conf[u_lp_idx]      <= 2'd0;
+                  end
+                  lp_arch_iter[u_lp_idx] <= 10'd0;
+                  if (ghr_recover_i) lp_spec_iter[u_lp_idx] <= 10'd0;
+                end
+              end
+            end
+          end
+
+          if (upd_valid && !upd_lp_only_i && !flush && upd_is_branch) begin
+            // 3-table Statistical Corrector update & threshold adaptation
+            sc_valid0[u_sc_idx0] <= 1'b1;
+            sc_ctr0[u_sc_idx0]   <= sc_valid0[u_sc_idx0]
+                                  ? w_sat_ctr6(sc_ctr0[u_sc_idx0], upd_taken)
+                                  : (upd_taken ? 6'sd1 : -6'sd1);
+            sc_valid1[u_sc_idx1] <= 1'b1;
+            sc_ctr1[u_sc_idx1]   <= sc_valid1[u_sc_idx1]
+                                  ? w_sat_ctr6(sc_ctr1[u_sc_idx1], upd_taken)
+                                  : (upd_taken ? 6'sd1 : -6'sd1);
+            sc_valid2[u_sc_idx2] <= 1'b1;
+            sc_ctr2[u_sc_idx2]   <= sc_valid2[u_sc_idx2]
+                                  ? w_sat_ctr6(sc_ctr2[u_sc_idx2], upd_taken)
+                                  : (upd_taken ? 6'sd1 : -6'sd1);
+            if ((sc_valid0[u_sc_idx0] || sc_valid1[u_sc_idx1] || sc_valid2[u_sc_idx2]) &&
+                (u_sc_abs >= {1'b0, sc_thresh_q}) && (u_sc_dir != u_tage_base_dir)) begin
+              if (u_sc_dir == upd_taken) begin
+                if (sc_thresh_q > 7'd18) sc_thresh_q <= sc_thresh_q - 7'd1;
+              end else begin
+                if (sc_thresh_q < 7'd80) sc_thresh_q <= sc_thresh_q + 7'd1;
+              end
+            end
+
+            // Periodic useful-bit aging
+            tage_tick_q <= tage_tick_q + 15'd1;
+            if (tage_tick_q == 15'h7fff) begin
+              for (int t = 1; t <= 6; t++) begin
+                tage_u_hi[t] <= {WT_TAGE_N{1'b0}};
+              end
+            end
+
+            // Provider counter & useful update
+            if (u_prov_id != 3'd0) begin
+              for (int t = 1; t <= 6; t++) begin
+                if (u_prov_id == 3'(t)) begin
+                  tage_ctr[t][u_idx[t]] <= w_sat_ctr3(tage_ctr[t][u_idx[t]], upd_taken);
+                  if (u_prov_ctr[2] != u_alt_pred) begin
+                    logic [1:0] nu;
+                    nu = w_sat_u2({tage_u_hi[t][u_idx[t]], tage_u_lo[t][u_idx[t]]},
+                                  (u_prov_ctr[2] == upd_taken));
+                    tage_u_hi[t][u_idx[t]] <= nu[1];
+                    tage_u_lo[t][u_idx[t]] <= nu[0];
+                  end
+                end
+              end
+              if (u_prov_weak && (u_prov_ctr[2] != u_alt_pred)) begin
+                if (u_alt_pred == upd_taken) begin
+                  if (use_alt_on_na_q != 4'd15) use_alt_on_na_q <= use_alt_on_na_q + 4'd1;
+                end else begin
+                  if (use_alt_on_na_q != 4'd0) use_alt_on_na_q <= use_alt_on_na_q - 4'd1;
+                end
+              end
+            end
+
+            // Allocation on misprediction into longer tables
+            if (upd_mispred_i && (u_prov_id < 3'd6) &&
+                ((u_prov_id == 3'd0) || (u_prov_ctr[2] != upd_taken))) begin
+              if (u_alloc_tbl != 3'd0) begin
+                for (int t = 1; t <= 6; t++) begin
+                  if (u_alloc_tbl == 3'(t)) begin
+                    tage_valid[t][u_idx[t]] <= 1'b1;
+                    tage_tag[t][u_idx[t]]   <= u_tag[t];
+                    tage_ctr[t][u_idx[t]]   <= upd_taken ? 3'd4 : 3'd3;
+                    tage_u_hi[t][u_idx[t]]  <= 1'b0;
+                    tage_u_lo[t][u_idx[t]]  <= 1'b0;
+                  end
+                end
+              end else begin
+                for (int t = 1; t <= 6; t++) begin
+                  if (3'(t) > u_prov_id) begin
+                    logic [1:0] du;
+                    du = w_sat_u2({tage_u_hi[t][u_idx[t]], tage_u_lo[t][u_idx[t]]}, 1'b0);
+                    tage_u_hi[t][u_idx[t]] <= du[1];
+                    tage_u_lo[t][u_idx[t]] <= du[0];
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
     end else begin : g_no_tage
       assign tage_dir_valid  = 1'b0;
       assign tage_dir_taken  = 1'b0;
+      assign tage2_dir_valid = 1'b0;
+      assign tage2_dir_taken = 1'b0;
       assign tage_btb_w0_sel = 1'b1;
       assign btb_w1_hit_w    = 1'b0;
       assign btb_w1_target_w = {XLEN{1'b0}};
@@ -1168,14 +2010,17 @@ module mosaic_predictor #(
       assign o_spec_ghr      = 12'd0;
       assign o_spec_ghr32    = 32'd0;
       assign o_spec_ghr64    = 64'd0;
+      assign o_spec_ghr_hi   = 64'd0;
       assign o_spec_phr16    = 16'd0;
       /* verilator lint_off UNUSEDSIGNAL */
       logic _unused_tage_inputs;
       assign _unused_tage_inputs = &{1'b0, spec_br_valid_i, spec_br_taken_i,
                                      ghr_recover_i, upd_ghr_i, upd_mispred_i,
                                      upd_ghr32_i, use_ghr32_i,
-                                     upd_ghr64_i, use_ghr64_i, upd_phr16_i,
-                                     q_is_indir_i, upd_is_indir_i};
+                                     upd_ghr64_i, upd_ghr_hi_i, use_ghr64_i, upd_phr16_i,
+                                     q_is_indir_i, upd_is_indir_i,
+                                     q2_br1_taken_i, spec_br2_valid_i, spec_br2_taken_i,
+                                     upd_skip_lp_i, upd_lp_only_i};
       /* verilator lint_on UNUSEDSIGNAL */
     end
   endgenerate

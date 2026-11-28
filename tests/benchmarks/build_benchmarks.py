@@ -31,6 +31,7 @@ SPIKE = os.environ.get(
 STAMP_COREMARK = 0x434F52454D41524B
 STAMP_DHRYSTONE = 0x4448525953544F4E
 STAMP_FPVEC = 0x46505645434F4B31
+STAMP_GENERAL = 0x47454E5354524553
 
 
 def sha256_file(path: pathlib.Path) -> str:
@@ -234,6 +235,17 @@ def check_fpvec_sig(words: list[int]) -> None:
         raise RuntimeError(f"fp_vec PASS_STAMP mismatch: 0x{words[3]:016x}")
 
 
+def check_general_sig(words: list[int]) -> None:
+    if words[0] != 0x4753545200060000:
+        raise RuntimeError(f"general_stress sig[0] unexpected: 0x{words[0]:016x}")
+    if words[1] == 0:
+        raise RuntimeError("general_stress combined hash unexpectedly zero")
+    if words[2] != 0x000000060000003F:
+        raise RuntimeError(f"general_stress pass mask mismatch: 0x{words[2]:016x}")
+    if words[3] != STAMP_GENERAL:
+        raise RuntimeError(f"general_stress PASS_STAMP mismatch: 0x{words[3]:016x}")
+
+
 def benchmark_specs() -> list[dict]:
     cm_dir = VENDOR_DIR / "coremark"
     dh_dir = VENDOR_DIR / "dhrystone"
@@ -265,6 +277,11 @@ def benchmark_specs() -> list[dict]:
         (PORT_DIR / "start.S", []),
         (PORT_DIR / "core_portme.c", ["-fno-tree-loop-distribute-patterns"]),
         (PORT_DIR / "fp_vec_bench.c", ["-fno-math-errno", "-fno-tree-vectorize"]),
+    ]
+    general_sources = [
+        (PORT_DIR / "start.S", []),
+        (PORT_DIR / "core_portme.c", ["-fno-tree-loop-distribute-patterns"]),
+        (PORT_DIR / "general_stress.c", ["-fno-math-errno", "-fno-tree-vectorize"]),
     ]
 
     im_flags = ["-mstrict-align"]
@@ -355,6 +372,42 @@ def benchmark_specs() -> list[dict]:
             "includes": [cm_dir],
             "sources": fp_sources,
             "check_sig": check_fpvec_sig,
+        },
+        {
+            "name": "general_stress_rv64gcv",
+            "kind": "general_stress",
+            "profile_target": "p3",
+            "march": "rv64imafdv_zicsr_zifencei_zba_zbb_zbs_zicond",
+            "mabi": "lp64d",
+            "spike_isa": "rv64gcv_zicntr_zba_zbb_zbs_zicond",
+            "extra_cflags": ["-O2"],
+            "includes": [cm_dir],
+            "sources": general_sources,
+            "check_sig": check_general_sig,
+        },
+        {
+            "name": "coremark_perf_rva23",
+            "kind": "coremark",
+            "profile_target": "p3",
+            "march": "rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicond_zcb",
+            "mabi": "lp64d",
+            "spike_isa": "rv64gc_zicntr_zba_zbb_zbs_zicond_zcb",
+            "extra_cflags": ["-O3", "-funroll-loops", "-DITERATIONS=1"],
+            "includes": [cm_dir],
+            "sources": cm_sources,
+            "check_sig": check_coremark_sig(0xE9F5E7141FD78E3A, 1),
+        },
+        {
+            "name": "dhrystone_rva23",
+            "kind": "dhrystone",
+            "profile_target": "p3",
+            "march": "rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicond_zcb",
+            "mabi": "lp64d",
+            "spike_isa": "rv64gc_zicntr_zba_zbb_zbs_zicond_zcb",
+            "extra_cflags": ["-O3", "-funroll-loops", "-DNUMBER_OF_RUNS=200", "-DMOSAIC_DHRY_RUNS=200"],
+            "includes": [dh_port, dh_dir, cm_dir],
+            "sources": dh_sources,
+            "check_sig": check_dhrystone_sig(200),
         },
     ]
 

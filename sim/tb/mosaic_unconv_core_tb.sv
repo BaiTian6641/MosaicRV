@@ -22,7 +22,7 @@ module mosaic_unconv_core_tb (
     input  logic [1:0]  loc_pf_conf_thresh_i,
     input  logic        loc_snoop_all_i,
     input  logic        lane_quota_req_i,
-    input  logic [3:0]  lane_quota_val_i,
+    input  logic [4:0]  lane_quota_val_i,
     input  logic        vec_coalesce_dis_i,
 
     // Unconventional architecture equal-resource switches
@@ -562,7 +562,17 @@ module mosaic_unconv_core_tb (
       .ext_borrow_wb_ready_o      (),
       .o_inflight_busy            (),
       .o_arch_pc                  (),
-      .o_arch_asid                ()
+      .o_arch_asid                (),
+      .o_coh_wr_valid             (),
+      .o_coh_wr_addr              (),
+      .o_coh_wr_bytes             (),
+      .o_coh_wr_all               (),
+      .o_coh_snoop_busy           (),
+      .fe_policy_ovr_en_i         (1'b0),
+      .fe_policy_i                (32'h0001_FFFF),
+      .o_fe_policy_eff_o          (),
+      .o_fe_fus_ext_ctr           (),
+      .o_fe_lb_multibr_hit_ctr    ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

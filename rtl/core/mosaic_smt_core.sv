@@ -35,8 +35,12 @@ localparam int unsigned SMT_FETCH_N  = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING;
 localparam int unsigned SMT_REQ_ID_W = (SMT_FETCH_N <= 1) ? 1 : $clog2(SMT_FETCH_N);
 localparam int unsigned SMT_EPOCH_W  = ((mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES <= 1)
                                         ? 2 : $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES) + 1);
-localparam int unsigned SMT_RET_N    = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH;
-localparam int unsigned SMT_RD_W     = 5;
+localparam int unsigned SMT_RET_N     = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH;
+localparam int unsigned SMT_RD_W      = 5;
+localparam int unsigned SMT_ROB_IDX_W = mosaic_cfg_pkg::MOSAIC_ROB_INDEX_W;
+localparam int unsigned SMT_PRD_W     = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W;
+localparam int unsigned SMT_VEC_SLOTS = mosaic_cfg_pkg::MOSAIC_VEC_UNITS *
+                                        mosaic_cfg_pkg::MOSAIC_VEC_LANES;
 
 module mosaic_smt_core #(
     parameter logic [63:0] HART0_RESET_PC = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
@@ -135,8 +139,8 @@ module mosaic_smt_core #(
     input  logic [2:0]                    b_h0_op_i,
     input  logic [63:0]                   b_h0_rs1_i,
     input  logic [63:0]                   b_h0_rs2_i,
-    input  logic [5:0]                    b_h0_rob_idx_i,
-    input  logic [6:0]                    b_h0_prd_i,
+    input  logic [SMT_ROB_IDX_W-1:0]      b_h0_rob_idx_i,
+    input  logic [SMT_PRD_W-1:0]          b_h0_prd_i,
     input  logic [7:0]                    b_h0_macro_tag_i,
 
     input  logic                          b_h1_req_valid_i,
@@ -144,8 +148,8 @@ module mosaic_smt_core #(
     input  logic [2:0]                    b_h1_op_i,
     input  logic [63:0]                   b_h1_rs1_i,
     input  logic [63:0]                   b_h1_rs2_i,
-    input  logic [5:0]                    b_h1_rob_idx_i,
-    input  logic [6:0]                    b_h1_prd_i,
+    input  logic [SMT_ROB_IDX_W-1:0]      b_h1_rob_idx_i,
+    input  logic [SMT_PRD_W-1:0]          b_h1_prd_i,
     input  logic [7:0]                    b_h1_macro_tag_i,
 
     // Personality telemetry outputs
@@ -153,8 +157,8 @@ module mosaic_smt_core #(
     output logic [2:0]                    o_pers_fsm_state_o,
     output logic [7:0]                    o_pers_owner_gen_o,
     output logic                          o_pers_admit_enable_o,
-    output logic [3:0]                    o_pers_lane_quota_h0_o,
-    output logic [3:0]                    o_pers_lane_quota_h1_o,
+    output logic [4:0]                    o_pers_lane_quota_h0_o,
+    output logic [4:0]                    o_pers_lane_quota_h1_o,
     output logic [15:0]                   o_pers_switch_count_o,
     output logic [15:0]                   o_pers_useful_cycles_o,
     output logic [15:0]                   o_pers_drain_cycles_o,
@@ -165,14 +169,14 @@ module mosaic_smt_core #(
     output logic [3:0]                    o_b_owner_gen_o,
     output logic                          o_b_h0_wb_valid_o,
     output logic                          o_b_h0_wb_from_borrowed_o,
-    output logic [5:0]                    o_b_h0_wb_rob_idx_o,
-    output logic [6:0]                    o_b_h0_wb_prd_o,
+    output logic [SMT_ROB_IDX_W-1:0]      o_b_h0_wb_rob_idx_o,
+    output logic [SMT_PRD_W-1:0]          o_b_h0_wb_prd_o,
     output logic [7:0]                    o_b_h0_wb_macro_tag_o,
     output logic [3:0]                    o_b_h0_wb_owner_gen_o,
     output logic [63:0]                   o_b_h0_wb_data_o,
     output logic                          o_b_h1_wb_valid_o,
-    output logic [5:0]                    o_b_h1_wb_rob_idx_o,
-    output logic [6:0]                    o_b_h1_wb_prd_o,
+    output logic [SMT_ROB_IDX_W-1:0]      o_b_h1_wb_rob_idx_o,
+    output logic [SMT_PRD_W-1:0]          o_b_h1_wb_prd_o,
     output logic [7:0]                    o_b_h1_wb_macro_tag_o,
     output logic [3:0]                    o_b_h1_wb_owner_gen_o,
     output logic [63:0]                   o_b_h1_wb_data_o,
@@ -221,7 +225,58 @@ module mosaic_smt_core #(
     output logic                          o_h1_inflight_busy_o,
     output logic                          o_h1_trap_valid_o,
     output logic                          o_h1_wfi_halt_o,
-    output logic [31:0]                   o_h1_rob_occupied_o
+    output logic [31:0]                   o_h1_rob_occupied_o,
+
+    // Wave 10E: Live vector lane-quota, WB-L1D coherence snoop & optional Tile-L0 / LR-SC observability
+    input  logic                          coh_wb_snoop_en_i = 1'b0,
+    input  logic                          unconv_mpp_en_i = 1'b0,
+    output logic [4:0]                    o_h0_lane_quota_o,
+    output logic [4:0]                    o_h1_lane_quota_o,
+    output logic [31:0]                   o_h0_unconv_l0_hit_cnt_o,
+    output logic [31:0]                   o_h0_unconv_l0_inv_cnt_o,
+    output logic [31:0]                   o_h1_unconv_l0_hit_cnt_o,
+    output logic [31:0]                   o_h1_unconv_l0_inv_cnt_o,
+    output logic                          o_h0_mem_res_valid_o,
+    output logic                          o_h1_mem_res_valid_o,
+
+    // Wave 11D: Autonomous hardware PMU scoring, lane-quota boundary telemetry & SWMR crossbar (default-off)
+    input  logic                          pmu_auto_en_i = 1'b0,
+    input  logic                          h0_lane_quota_req_ovr_i = 1'b0,
+    input  logic [4:0]                    h0_lane_quota_val_ovr_i = 5'd0,
+    output logic [31:0]                   o_h0_vec_macro_ctr_o,
+    output logic [31:0]                   o_h1_vec_macro_ctr_o,
+    output logic [31:0]                   o_h0_pub_mid_macro_ctr_o,
+    output logic [31:0]                   o_h1_pub_mid_macro_ctr_o,
+    output logic                          o_h0_lane_macro_live_o,
+    output logic                          o_h1_lane_macro_live_o,
+    input  logic                          coh_xbar_en_i = 1'b0,
+    output logic                          sh_dmem_req_valid_o,
+    input  logic                          sh_dmem_req_ready_i = 1'b0,
+    output logic                          sh_dmem_req_we_o,
+    output logic [SMT_XLEN-1:0]           sh_dmem_req_addr_o,
+    output logic [2:0]                    sh_dmem_req_size_o,
+    output logic [SMT_XLEN/8-1:0]         sh_dmem_req_wstrb_o,
+    output logic [SMT_XLEN-1:0]           sh_dmem_req_wdata_o,
+    output logic                          sh_dmem_req_amo_o,
+    output logic [3:0]                    sh_dmem_req_amo_op_o,
+    output logic                          sh_dmem_req_aq_o,
+    output logic                          sh_dmem_req_rl_o,
+    input  logic                          sh_dmem_rsp_valid_i = 1'b0,
+    output logic                          sh_dmem_rsp_ready_o,
+    input  logic [SMT_XLEN-1:0]           sh_dmem_rsp_rdata_i = '0,
+    input  logic                          sh_dmem_rsp_fault_i = 1'b0,
+    input  logic                          ext_dma_req_valid_i = 1'b0,
+    output logic                          ext_dma_req_ready_o,
+    input  logic [63:0]                   ext_dma_req_addr_i = 64'd0,
+    input  logic [63:0]                   ext_dma_req_wdata_i = 64'd0,
+    input  logic [7:0]                    ext_dma_req_wstrb_i = 8'd0,
+    output logic                          ext_dma_rsp_valid_o,
+    output logic                          ext_dma_rsp_fault_o,
+    output logic [31:0]                   o_coh_dir_req_ctr_o,
+    output logic [31:0]                   o_coh_snoop_ctr_o,
+    output logic [31:0]                   o_coh_wb_drain_ctr_o,
+    output logic [31:0]                   o_coh_evict_snoop_ctr_o,
+    output logic [31:0]                   o_coh_upg_ctr_o
 );
 
   localparam int unsigned SMT_HART0_PARAM = int'(SMT_HART_W'(0));
@@ -242,10 +297,33 @@ module mosaic_smt_core #(
   mosaic_uop_pkg::mem_rsp_t h0_imem_rsp_s, h0_dmem_rsp_s;
   mosaic_uop_pkg::mem_rsp_t h1_imem_rsp_s, h1_dmem_rsp_s;
 
+  logic        h0_core_dmem_req_valid, h1_core_dmem_req_valid;
+  logic        h0_core_dmem_req_ready, h1_core_dmem_req_ready;
+  logic        h0_core_dmem_rsp_valid, h1_core_dmem_rsp_valid;
+  logic        h0_core_dmem_rsp_ready, h1_core_dmem_rsp_ready;
+  logic        xbar_h0_dmem_req_ready, xbar_h1_dmem_req_ready;
+  logic        xbar_h0_dmem_rsp_valid, xbar_h1_dmem_rsp_valid;
+  logic [63:0] xbar_h0_dmem_rsp_rdata, xbar_h1_dmem_rsp_rdata;
+  logic        xbar_h0_dmem_rsp_fault, xbar_h1_dmem_rsp_fault;
+  logic        xbar_h0_snoop_valid,    xbar_h1_snoop_valid;
+  logic [63:0] xbar_h0_snoop_addr,     xbar_h1_snoop_addr;
+  logic [3:0]  xbar_h0_snoop_bytes,    xbar_h1_snoop_bytes;
+  logic        xbar_h0_snoop_all,      xbar_h1_snoop_all;
+
   assign h0_imem_req_addr_o = h0_imem_req_s.addr;
   assign h0_imem_req_size_o = h0_imem_req_s.size;
   assign h1_imem_req_addr_o = h1_imem_req_s.addr;
   assign h1_imem_req_size_o = h1_imem_req_s.size;
+
+  assign h0_dmem_req_valid_o    = coh_xbar_en_i ? 1'b0 : h0_core_dmem_req_valid;
+  assign h0_dmem_rsp_ready_o    = coh_xbar_en_i ? 1'b0 : h0_core_dmem_rsp_ready;
+  assign h0_core_dmem_req_ready = coh_xbar_en_i ? xbar_h0_dmem_req_ready : h0_dmem_req_ready_i;
+  assign h0_core_dmem_rsp_valid = coh_xbar_en_i ? xbar_h0_dmem_rsp_valid : h0_dmem_rsp_valid_i;
+
+  assign h1_dmem_req_valid_o    = coh_xbar_en_i ? 1'b0 : h1_core_dmem_req_valid;
+  assign h1_dmem_rsp_ready_o    = coh_xbar_en_i ? 1'b0 : h1_core_dmem_rsp_ready;
+  assign h1_core_dmem_req_ready = coh_xbar_en_i ? xbar_h1_dmem_req_ready : h1_dmem_req_ready_i;
+  assign h1_core_dmem_rsp_valid = coh_xbar_en_i ? xbar_h1_dmem_rsp_valid : h1_dmem_rsp_valid_i;
 
   always_comb begin
     h0_imem_rsp_s       = '0;
@@ -257,12 +335,12 @@ module mosaic_smt_core #(
     h1_imem_rsp_s.fault = h1_imem_rsp_fault_i;
 
     h0_dmem_rsp_s       = '0;
-    h0_dmem_rsp_s.rdata = h0_dmem_rsp_rdata_i;
-    h0_dmem_rsp_s.fault = h0_dmem_rsp_fault_i;
+    h0_dmem_rsp_s.rdata = coh_xbar_en_i ? xbar_h0_dmem_rsp_rdata : h0_dmem_rsp_rdata_i;
+    h0_dmem_rsp_s.fault = coh_xbar_en_i ? xbar_h0_dmem_rsp_fault : h0_dmem_rsp_fault_i;
 
     h1_dmem_rsp_s       = '0;
-    h1_dmem_rsp_s.rdata = h1_dmem_rsp_rdata_i;
-    h1_dmem_rsp_s.fault = h1_dmem_rsp_fault_i;
+    h1_dmem_rsp_s.rdata = coh_xbar_en_i ? xbar_h1_dmem_rsp_rdata : h1_dmem_rsp_rdata_i;
+    h1_dmem_rsp_s.fault = coh_xbar_en_i ? xbar_h1_dmem_rsp_fault : h1_dmem_rsp_fault_i;
   end
 
   assign h0_dmem_req_we_o     = h0_dmem_req_s.we;
@@ -286,12 +364,16 @@ module mosaic_smt_core #(
   assign h1_dmem_req_rl_o     = h1_dmem_req_s.rl;
 
   // Personality & Borrow orchestration signals
-  logic       h0_inflight_busy, h1_inflight_busy;
-  logic       h0_trap_valid, h1_trap_valid;
-  logic [2:0] pers_active_mode;
-  logic       pers_admit_en;
-  logic [1:0] borrow_target_mode;
-  logic       h0_admit_hold, h1_admit_hold;
+  logic                 h0_inflight_busy, h1_inflight_busy;
+  logic                 h0_trap_valid, h1_trap_valid;
+  logic                 h0_wfi_halt, h1_wfi_halt;
+  logic [SMT_RET_N-1:0] h0_ev_valid, h1_ev_valid;
+  logic [31:0]          h0_vec_macro_ctr, h1_vec_macro_ctr;
+  logic                 h0_lane_macro_live, h1_lane_macro_live;
+  logic [2:0]           pers_active_mode;
+  logic                 pers_admit_en;
+  logic [1:0]           borrow_target_mode;
+  logic                 h0_admit_hold, h1_admit_hold;
 
   assign o_pers_active_mode_o  = pers_active_mode;
   assign o_pers_admit_enable_o = pers_admit_en;
@@ -299,6 +381,14 @@ module mosaic_smt_core #(
   assign o_h1_inflight_busy_o  = h1_inflight_busy;
   assign o_h0_trap_valid_o     = h0_trap_valid;
   assign o_h1_trap_valid_o     = h1_trap_valid;
+  assign o_h0_wfi_halt_o       = h0_wfi_halt;
+  assign o_h1_wfi_halt_o       = h1_wfi_halt;
+  assign o_h0_ev_valid_o       = h0_ev_valid;
+  assign o_h1_ev_valid_o       = h1_ev_valid;
+  assign o_h0_vec_macro_ctr_o  = h0_vec_macro_ctr;
+  assign o_h1_vec_macro_ctr_o  = h1_vec_macro_ctr;
+  assign o_h0_lane_macro_live_o = h0_lane_macro_live;
+  assign o_h1_lane_macro_live_o = h1_lane_macro_live;
 
   assign h0_admit_hold = !pers_admit_en || !hart_en_i[0];
   assign h1_admit_hold = !pers_admit_en || !hart_en_i[1] ||
@@ -307,32 +397,131 @@ module mosaic_smt_core #(
   assign borrow_target_mode = (pers_active_mode == 3'd2) ? 2'd2 :
                               ((pers_active_mode == 3'd0) ? 2'd1 : 2'd0);
 
+  logic [4:0] pers_lane_quota_h0, pers_lane_quota_h1;
+  assign o_pers_lane_quota_h0_o = pers_lane_quota_h0;
+  assign o_pers_lane_quota_h1_o = pers_lane_quota_h1;
+
+  // Wave 11D: Autonomous hardware PMU telemetry generator (`pmu_auto_en_i = 1`)
+  // Samples a 32-cycle sliding window of live retirements and RVV macro activity
+  // to drive SCALAR <-> SMT <-> BORROW <-> RVV transitions without external PMU stimulus.
+  logic [4:0]  pmu_win_cnt_q;
+  logic [7:0]  pmu_h0_ret_q, pmu_h1_ret_q;
+  logic [5:0]  pmu_h0_vec_q;
+  logic [31:0] pmu_h0_vec_prev_q;
+  logic [7:0]  auto_scalar_q, auto_smt_q, auto_vec_q, auto_cohort_q;
+
+  logic [4:0]  h0_ret_step_c, h1_ret_step_c;
+  always_comb begin
+    h0_ret_step_c = 5'd0;
+    h1_ret_step_c = 5'd0;
+    for (int unsigned l = 0; l < SMT_RET_N; l++) begin
+      if (h0_ev_valid[l]) h0_ret_step_c = h0_ret_step_c + 5'd1;
+      if (h1_ev_valid[l]) h1_ret_step_c = h1_ret_step_c + 5'd1;
+    end
+  end
+
+  always_ff @(posedge clk) begin : smt_auto_pmu_ff
+    logic       vec_act_v;
+    logic       h0_want_v, h1_want_v;
+    logic [7:0] r0_v, r1_v;
+    logic [5:0] v0_v;
+    if (rst) begin
+      pmu_win_cnt_q     <= 5'd0;
+      pmu_h0_ret_q      <= 8'd0;
+      pmu_h1_ret_q      <= 8'd0;
+      pmu_h0_vec_q      <= 6'd0;
+      pmu_h0_vec_prev_q <= 32'd0;
+      auto_scalar_q     <= 8'd30;
+      auto_smt_q        <= 8'd80;
+      auto_vec_q        <= 8'd0;
+      auto_cohort_q     <= 8'd0;
+    end else begin
+      pmu_h0_vec_prev_q <= h0_vec_macro_ctr;
+      vec_act_v          = h0_lane_macro_live || (h0_vec_macro_ctr != pmu_h0_vec_prev_q);
+      r0_v               = (pmu_h0_ret_q > 8'd240) ? 8'd240 : (pmu_h0_ret_q + {3'd0, h0_ret_step_c});
+      r1_v               = (pmu_h1_ret_q > 8'd240) ? 8'd240 : (pmu_h1_ret_q + {3'd0, h1_ret_step_c});
+      v0_v               = pmu_h0_vec_q + {5'd0, vec_act_v};
+
+      if (pmu_win_cnt_q == 5'd31) begin
+        h0_want_v     = hart_en_i[0] && !h0_wfi_halt;
+        h1_want_v     = hart_en_i[1] && !h1_wfi_halt;
+        pmu_win_cnt_q <= 5'd0;
+        pmu_h0_ret_q  <= 8'd0;
+        pmu_h1_ret_q  <= 8'd0;
+        pmu_h0_vec_q  <= 6'd0;
+        auto_cohort_q <= 8'd0;
+
+        if (v0_v != 6'd0) begin
+          // Active RVV macro traffic on Hart 0 -> expand to full-width PERS_RVV (LANES_MAX)
+          auto_vec_q    <= 8'd90;
+          auto_scalar_q <= 8'd20;
+          auto_smt_q    <= h1_want_v ? 8'd45 : 8'd10;
+        end else if (h0_want_v && h1_want_v) begin
+          if ((r0_v >= (r1_v + 8'd12)) && (pers_active_mode == 3'd1)) begin
+            // Asymmetric load (Hart 0 heavily outpacing Hart 1 in SMT) -> PERS_BORROW (score=37)
+            auto_scalar_q <= 8'd24;
+            auto_smt_q    <= 8'd10;
+            auto_vec_q    <= 8'd0;
+          end else begin
+            // Dual-thread progress -> balanced PERS_SMT
+            auto_scalar_q <= 8'd30;
+            auto_smt_q    <= 8'd80;
+            auto_vec_q    <= 8'd0;
+          end
+        end else if (h0_want_v) begin
+          // Solo Hart 0 -> PERS_SCALAR
+          auto_scalar_q <= 8'd85;
+          auto_smt_q    <= 8'd10;
+          auto_vec_q    <= 8'd0;
+        end else begin
+          // Solo Hart 1 -> keep Hart 1 unparked via PERS_SMT
+          auto_scalar_q <= 8'd10;
+          auto_smt_q    <= 8'd85;
+          auto_vec_q    <= 8'd0;
+        end
+      end else begin
+        pmu_win_cnt_q <= pmu_win_cnt_q + 5'd1;
+        pmu_h0_ret_q  <= r0_v;
+        pmu_h1_ret_q  <= r1_v;
+        pmu_h0_vec_q  <= v0_v;
+      end
+    end
+  end
+
+  wire [7:0] pmu_scalar_eff_c = pmu_auto_en_i ? auto_scalar_q : pmu_scalar_crit_i;
+  wire [7:0] pmu_smt_eff_c    = pmu_auto_en_i ? auto_smt_q    : pmu_smt_util_i;
+  wire [7:0] pmu_vec_eff_c    = pmu_auto_en_i ? auto_vec_q    : pmu_vec_density_i;
+  wire [7:0] pmu_cohort_eff_c = pmu_auto_en_i ? auto_cohort_q : pmu_cohort_match_i;
+
   mosaic_personality_ctrl #(
       .MIN_RESIDENCE (16),
-      .HYST_DELTA    (12)
+      .HYST_DELTA    (12),
+      .LANES_MAX     (SMT_VEC_SLOTS)
   ) u_pers (
       .clk                (clk),
       .rst_n              (rst_n_c),
       .adaptive_enable_i  (adaptive_enable_i),
       .explicit_mode_i    (explicit_mode_i),
       .in_flight_busy_i   (h0_inflight_busy || h1_inflight_busy),
-      .pmu_scalar_crit_i  (pmu_scalar_crit_i),
-      .pmu_smt_util_i     (pmu_smt_util_i),
-      .pmu_vec_density_i  (pmu_vec_density_i),
-      .pmu_cohort_match_i (pmu_cohort_match_i),
+      .pmu_scalar_crit_i  (pmu_scalar_eff_c),
+      .pmu_smt_util_i     (pmu_smt_eff_c),
+      .pmu_vec_density_i  (pmu_vec_eff_c),
+      .pmu_cohort_match_i (pmu_cohort_eff_c),
       .active_mode_o      (pers_active_mode),
       .fsm_state_o        (o_pers_fsm_state_o),
       .owner_gen_o        (o_pers_owner_gen_o),
       .admit_enable_o     (pers_admit_en),
-      .lane_quota_h0_o    (o_pers_lane_quota_h0_o),
-      .lane_quota_h1_o    (o_pers_lane_quota_h1_o),
+      .lane_quota_h0_o    (pers_lane_quota_h0),
+      .lane_quota_h1_o    (pers_lane_quota_h1),
       .switch_count_o     (o_pers_switch_count_o),
       .useful_cycles_o    (o_pers_useful_cycles_o),
       .drain_cycles_o     (o_pers_drain_cycles_o)
   );
 
   mosaic_hart_borrow #(
-      .MAX_CREDITS (8)
+      .MAX_CREDITS (8),
+      .ROB_IDX_W   (SMT_ROB_IDX_W),
+      .PRD_W       (SMT_PRD_W)
   ) u_borrow (
       .clk                    (clk),
       .rst_n                  (rst_n_c),
@@ -382,33 +571,180 @@ module mosaic_smt_core #(
   // Thread 0 (`u_h0`, HART_ID = 0) and Thread 1 (`u_h1`, HART_ID = 1)
   // =========================================================================
   /* verilator lint_off PINCONNECTEMPTY */
-  // Peer hardware coherence snoop: store/AMO/CBO writes on either SMT hart invalidate peer's L0/LLB
+  // Peer hardware coherence snoop: registered CPU-side WB-L1D store/AMO/CBO/vector
+  // + bus writebacks invalidate peer's L0/LLB/L1D/LR-SC with zero combinational loops.
+  logic        h0_coh_wr_valid, h1_coh_wr_valid;
+  logic [63:0] h0_coh_wr_addr,  h1_coh_wr_addr;
+  logic [3:0]  h0_coh_wr_bytes, h1_coh_wr_bytes;
+  logic        h0_coh_wr_all,   h1_coh_wr_all;
+  logic        h0_coh_snoop_busy, h1_coh_snoop_busy;
+
+  // Wave 11D: SWMR Directory-Backed Coherent Dual-Hart Crossbar (active when coh_xbar_en_i == 1)
+  mosaic_dualcore_coh_xbar #(
+      .NUM_LINES  (64),
+      .LINE_WORDS (8)
+  ) u_coh_xbar (
+      .clk                     (clk),
+      .rst                     (rst),
+      .coh_xbar_en_i           (coh_xbar_en_i),
+      .c0_dmem_req_valid_i     (coh_xbar_en_i && h0_core_dmem_req_valid),
+      .c0_dmem_req_ready_o     (xbar_h0_dmem_req_ready),
+      .c0_dmem_req_we_i        (h0_dmem_req_s.we),
+      .c0_dmem_req_addr_i      (h0_dmem_req_s.addr),
+      .c0_dmem_req_size_i      (h0_dmem_req_s.size),
+      .c0_dmem_req_wstrb_i     (h0_dmem_req_s.wstrb),
+      .c0_dmem_req_wdata_i     (h0_dmem_req_s.wdata),
+      .c0_dmem_req_amo_i       (h0_dmem_req_s.amo),
+      .c0_dmem_req_amo_op_i    (4'(h0_dmem_req_s.amo_op)),
+      .c0_dmem_req_aq_i        (h0_dmem_req_s.aq),
+      .c0_dmem_req_rl_i        (h0_dmem_req_s.rl),
+      .c0_dmem_rsp_valid_o     (xbar_h0_dmem_rsp_valid),
+      .c0_dmem_rsp_ready_i     (h0_core_dmem_rsp_ready),
+      .c0_dmem_rsp_rdata_o     (xbar_h0_dmem_rsp_rdata),
+      .c0_dmem_rsp_fault_o     (xbar_h0_dmem_rsp_fault),
+      .c1_dmem_req_valid_i     (coh_xbar_en_i && h1_core_dmem_req_valid),
+      .c1_dmem_req_ready_o     (xbar_h1_dmem_req_ready),
+      .c1_dmem_req_we_i        (h1_dmem_req_s.we),
+      .c1_dmem_req_addr_i      (h1_dmem_req_s.addr),
+      .c1_dmem_req_size_i      (h1_dmem_req_s.size),
+      .c1_dmem_req_wstrb_i     (h1_dmem_req_s.wstrb),
+      .c1_dmem_req_wdata_i     (h1_dmem_req_s.wdata),
+      .c1_dmem_req_amo_i       (h1_dmem_req_s.amo),
+      .c1_dmem_req_amo_op_i    (4'(h1_dmem_req_s.amo_op)),
+      .c1_dmem_req_aq_i        (h1_dmem_req_s.aq),
+      .c1_dmem_req_rl_i        (h1_dmem_req_s.rl),
+      .c1_dmem_rsp_valid_o     (xbar_h1_dmem_rsp_valid),
+      .c1_dmem_rsp_ready_i     (h1_core_dmem_rsp_ready),
+      .c1_dmem_rsp_rdata_o     (xbar_h1_dmem_rsp_rdata),
+      .c1_dmem_rsp_fault_o     (xbar_h1_dmem_rsp_fault),
+      .c0_coh_wr_valid_i       (h0_coh_wr_valid),
+      .c0_coh_wr_addr_i        (h0_coh_wr_addr),
+      .c0_coh_wr_bytes_i       (h0_coh_wr_bytes),
+      .c0_coh_wr_all_i         (h0_coh_wr_all),
+      .c0_coh_snoop_busy_i     (h0_coh_snoop_busy),
+      .c1_coh_wr_valid_i       (h1_coh_wr_valid),
+      .c1_coh_wr_addr_i        (h1_coh_wr_addr),
+      .c1_coh_wr_bytes_i       (h1_coh_wr_bytes),
+      .c1_coh_wr_all_i         (h1_coh_wr_all),
+      .c1_coh_snoop_busy_i     (h1_coh_snoop_busy),
+      .c0_snoop_valid_o        (xbar_h0_snoop_valid),
+      .c0_snoop_addr_o         (xbar_h0_snoop_addr),
+      .c0_snoop_bytes_o        (xbar_h0_snoop_bytes),
+      .c0_snoop_all_o          (xbar_h0_snoop_all),
+      .c1_snoop_valid_o        (xbar_h1_snoop_valid),
+      .c1_snoop_addr_o         (xbar_h1_snoop_addr),
+      .c1_snoop_bytes_o        (xbar_h1_snoop_bytes),
+      .c1_snoop_all_o          (xbar_h1_snoop_all),
+      .ext_dma_req_valid_i     (ext_dma_req_valid_i),
+      .ext_dma_req_ready_o     (ext_dma_req_ready_o),
+      .ext_dma_req_addr_i      (ext_dma_req_addr_i),
+      .ext_dma_req_wdata_i     (ext_dma_req_wdata_i),
+      .ext_dma_req_wstrb_i     (ext_dma_req_wstrb_i),
+      .ext_dma_rsp_valid_o     (ext_dma_rsp_valid_o),
+      .ext_dma_rsp_fault_o     (ext_dma_rsp_fault_o),
+      .sh_dmem_req_valid_o     (sh_dmem_req_valid_o),
+      .sh_dmem_req_ready_i     (sh_dmem_req_ready_i),
+      .sh_dmem_req_we_o        (sh_dmem_req_we_o),
+      .sh_dmem_req_addr_o      (sh_dmem_req_addr_o),
+      .sh_dmem_req_size_o      (sh_dmem_req_size_o),
+      .sh_dmem_req_wstrb_o     (sh_dmem_req_wstrb_o),
+      .sh_dmem_req_wdata_o     (sh_dmem_req_wdata_o),
+      .sh_dmem_req_amo_o       (sh_dmem_req_amo_o),
+      .sh_dmem_req_amo_op_o    (sh_dmem_req_amo_op_o),
+      .sh_dmem_req_aq_o        (sh_dmem_req_aq_o),
+      .sh_dmem_req_rl_o        (sh_dmem_req_rl_o),
+      .sh_dmem_rsp_valid_i     (sh_dmem_rsp_valid_i),
+      .sh_dmem_rsp_ready_o     (sh_dmem_rsp_ready_o),
+      .sh_dmem_rsp_rdata_i     (sh_dmem_rsp_rdata_i),
+      .sh_dmem_rsp_fault_i     (sh_dmem_rsp_fault_i),
+      .o_coh_dir_req_ctr_o     (o_coh_dir_req_ctr_o),
+      .o_coh_snoop_ctr_o       (o_coh_snoop_ctr_o),
+      .o_coh_wb_drain_ctr_o    (o_coh_wb_drain_ctr_o),
+      .o_coh_evict_snoop_ctr_o (o_coh_evict_snoop_ctr_o),
+      .o_coh_upg_ctr_o         (o_coh_upg_ctr_o)
+  );
+
+  logic        h0_dmem_wr_valid_q, h1_dmem_wr_valid_q;
+  logic [63:0] h0_dmem_wr_addr_q,  h1_dmem_wr_addr_q;
+  logic [3:0]  h0_dmem_wr_bytes_q, h1_dmem_wr_bytes_q;
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      h0_dmem_wr_valid_q <= 1'b0;
+      h0_dmem_wr_addr_q  <= 64'd0;
+      h0_dmem_wr_bytes_q <= 4'd0;
+      h1_dmem_wr_valid_q <= 1'b0;
+      h1_dmem_wr_addr_q  <= 64'd0;
+      h1_dmem_wr_bytes_q <= 4'd0;
+    end else begin
+      h0_dmem_wr_valid_q <= h0_dmem_req_valid_o && h0_dmem_req_ready_i &&
+                            (h0_dmem_req_s.we || h0_dmem_req_s.amo);
+      h0_dmem_wr_addr_q  <= h0_dmem_req_s.addr;
+      h0_dmem_wr_bytes_q <= h0_dmem_req_s.size[2] ? 4'd8 : 4'(1 << h0_dmem_req_s.size[1:0]);
+      h1_dmem_wr_valid_q <= h1_dmem_req_valid_o && h1_dmem_req_ready_i &&
+                            (h1_dmem_req_s.we || h1_dmem_req_s.amo);
+      h1_dmem_wr_addr_q  <= h1_dmem_req_s.addr;
+      h1_dmem_wr_bytes_q <= h1_dmem_req_s.size[2] ? 4'd8 : 4'(1 << h1_dmem_req_s.size[1:0]);
+    end
+  end
+
   logic        h0_peer_wr_v_c, h1_peer_wr_v_c;
+  logic [63:0] h0_peer_wr_addr_c,  h1_peer_wr_addr_c;
+  logic [3:0]  h0_peer_wr_bytes_c, h1_peer_wr_bytes_c;
+  logic        h0_peer_wr_all_c,   h1_peer_wr_all_c;
   logic        h0_ext_wr_valid_c, h1_ext_wr_valid_c;
   logic [63:0] h0_ext_wr_addr_c,  h1_ext_wr_addr_c;
   logic [3:0]  h0_ext_wr_bytes_c, h1_ext_wr_bytes_c;
   logic        h0_snoop_coll_c,   h1_snoop_coll_c;
 
-  assign h0_peer_wr_v_c    = h1_dmem_req_valid_o && h1_dmem_req_ready_i &&
-                             (h1_dmem_req_s.we || h1_dmem_req_s.amo);
-  assign h1_peer_wr_v_c    = h0_dmem_req_valid_o && h0_dmem_req_ready_i &&
-                             (h0_dmem_req_s.we || h0_dmem_req_s.amo);
+`ifdef MOSAIC_FUS_MUTANT_NO_WB_L1D_SNOOP
+  assign h0_peer_wr_v_c     = h1_dmem_wr_valid_q;
+  assign h0_peer_wr_addr_c  = h1_dmem_wr_addr_q;
+  assign h0_peer_wr_bytes_c = h1_dmem_wr_bytes_q;
+  assign h0_peer_wr_all_c   = 1'b0;
+  assign h1_peer_wr_v_c     = h0_dmem_wr_valid_q;
+  assign h1_peer_wr_addr_c  = h0_dmem_wr_addr_q;
+  assign h1_peer_wr_bytes_c = h0_dmem_wr_bytes_q;
+  assign h1_peer_wr_all_c   = 1'b0;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic mut_smt_unused_coh_c;
+  assign mut_smt_unused_coh_c = h0_coh_wr_valid ^ h1_coh_wr_valid ^ (^h0_coh_wr_addr) ^
+                                (^h1_coh_wr_addr) ^ (^h0_coh_wr_bytes) ^ (^h1_coh_wr_bytes) ^
+                                h0_coh_wr_all ^ h1_coh_wr_all;
+  /* verilator lint_on UNUSEDSIGNAL */
+`else
+  wire h0_coh_wr_en_c = coh_wb_snoop_en_i && h0_coh_wr_valid;
+  wire h1_coh_wr_en_c = coh_wb_snoop_en_i && h1_coh_wr_valid;
+  assign h0_peer_wr_v_c     = h1_coh_wr_en_c || h1_dmem_wr_valid_q;
+  assign h0_peer_wr_addr_c  = h1_coh_wr_en_c ? h1_coh_wr_addr  : h1_dmem_wr_addr_q;
+  assign h0_peer_wr_bytes_c = h1_coh_wr_en_c ? h1_coh_wr_bytes : h1_dmem_wr_bytes_q;
+  assign h0_peer_wr_all_c   = (coh_wb_snoop_en_i && h1_coh_wr_all) ||
+                              (h1_coh_wr_en_c && h1_dmem_wr_valid_q &&
+                               (h1_coh_wr_addr[63:6] != h1_dmem_wr_addr_q[63:6]));
+  assign h1_peer_wr_v_c     = h0_coh_wr_en_c || h0_dmem_wr_valid_q;
+  assign h1_peer_wr_addr_c  = h0_coh_wr_en_c ? h0_coh_wr_addr  : h0_dmem_wr_addr_q;
+  assign h1_peer_wr_bytes_c = h0_coh_wr_en_c ? h0_coh_wr_bytes : h0_dmem_wr_bytes_q;
+  assign h1_peer_wr_all_c   = (coh_wb_snoop_en_i && h0_coh_wr_all) ||
+                              (h0_coh_wr_en_c && h0_dmem_wr_valid_q &&
+                               (h0_coh_wr_addr[63:6] != h0_dmem_wr_addr_q[63:6]));
+`endif
 
-  assign h0_ext_wr_valid_c = h0_ext_write_valid_i || h0_peer_wr_v_c;
-  assign h0_ext_wr_addr_c  = h0_ext_write_valid_i ? h0_ext_write_addr_i : h1_dmem_req_s.addr;
-  assign h0_ext_wr_bytes_c = h0_ext_write_valid_i
-                           ? h0_ext_write_bytes_i
-                           : (h1_dmem_req_s.size[2] ? 4'd8 : 4'(1 << h1_dmem_req_s.size[1:0]));
-  assign h0_snoop_coll_c   = h0_ext_write_valid_i && h0_peer_wr_v_c &&
-                             (h0_ext_write_addr_i[63:6] != h1_dmem_req_s.addr[63:6]);
+  assign h0_ext_wr_valid_c = coh_xbar_en_i ? xbar_h0_snoop_valid : (h0_ext_write_valid_i || h0_peer_wr_v_c);
+  assign h0_ext_wr_addr_c  = coh_xbar_en_i ? xbar_h0_snoop_addr  : (h0_ext_write_valid_i ? h0_ext_write_addr_i : h0_peer_wr_addr_c);
+  assign h0_ext_wr_bytes_c = coh_xbar_en_i ? xbar_h0_snoop_bytes : (h0_ext_write_valid_i ? h0_ext_write_bytes_i : h0_peer_wr_bytes_c);
+  assign h0_snoop_coll_c   = coh_xbar_en_i ? xbar_h0_snoop_all   : (h0_peer_wr_all_c ||
+                             (h0_ext_write_valid_i && h0_peer_wr_v_c &&
+                              (h0_ext_write_addr_i[63:6] != h0_peer_wr_addr_c[63:6])));
 
-  assign h1_ext_wr_valid_c = h1_ext_write_valid_i || h1_peer_wr_v_c;
-  assign h1_ext_wr_addr_c  = h1_ext_write_valid_i ? h1_ext_write_addr_i : h0_dmem_req_s.addr;
-  assign h1_ext_wr_bytes_c = h1_ext_write_valid_i
-                           ? h1_ext_write_bytes_i
-                           : (h0_dmem_req_s.size[2] ? 4'd8 : 4'(1 << h0_dmem_req_s.size[1:0]));
-  assign h1_snoop_coll_c   = h1_ext_write_valid_i && h1_peer_wr_v_c &&
-                             (h1_ext_write_addr_i[63:6] != h0_dmem_req_s.addr[63:6]);
+  assign h1_ext_wr_valid_c = coh_xbar_en_i ? xbar_h1_snoop_valid : (h1_ext_write_valid_i || h1_peer_wr_v_c);
+  assign h1_ext_wr_addr_c  = coh_xbar_en_i ? xbar_h1_snoop_addr  : (h1_ext_write_valid_i ? h1_ext_write_addr_i : h1_peer_wr_addr_c);
+  assign h1_ext_wr_bytes_c = coh_xbar_en_i ? xbar_h1_snoop_bytes : (h1_ext_write_valid_i ? h1_ext_write_bytes_i : h1_peer_wr_bytes_c);
+  assign h1_snoop_coll_c   = coh_xbar_en_i ? xbar_h1_snoop_all   : (h1_peer_wr_all_c ||
+                             (h1_ext_write_valid_i && h1_peer_wr_v_c &&
+                              (h1_ext_write_addr_i[63:6] != h1_peer_wr_addr_c[63:6])));
+
+  wire       h0_lane_req_eff_c = h0_lane_quota_req_ovr_i || (pers_lane_quota_h0 != 5'd0);
+  wire [4:0] h0_lane_val_eff_c = h0_lane_quota_req_ovr_i ? h0_lane_quota_val_ovr_i : pers_lane_quota_h0;
 
   mosaic_core #(
       .HART_ID  (SMT_HART0_PARAM),
@@ -423,8 +759,8 @@ module mosaic_smt_core #(
       .loc_pf_en_i          (1'b0),
       .loc_pf_conf_thresh_i (2'b0),
       .loc_snoop_all_i      (h0_snoop_coll_c),
-      .lane_quota_req_i     (1'b0),
-      .lane_quota_val_i     (4'd0),
+      .lane_quota_req_i     (h0_lane_req_eff_c),
+      .lane_quota_val_i     (h0_lane_val_eff_c),
       .vec_coalesce_dis_i   (1'b0),
       .imem_req_valid       (h0_imem_req_valid_o),
       .imem_req             (h0_imem_req_s),
@@ -437,16 +773,16 @@ module mosaic_smt_core #(
       .imem_rsp_id          (h0_imem_rsp_id_i),
       .imem_rsp_epoch       (h0_imem_rsp_epoch_i),
       .imem_rsp_len         (h0_imem_rsp_len_i),
-      .dmem_req_valid       (h0_dmem_req_valid_o),
+      .dmem_req_valid       (h0_core_dmem_req_valid),
       .dmem_req             (h0_dmem_req_s),
-      .dmem_req_ready       (h0_dmem_req_ready_i),
-      .dmem_rsp_valid       (h0_dmem_rsp_valid_i),
-      .dmem_rsp_ready       (h0_dmem_rsp_ready_o),
+      .dmem_req_ready       (h0_core_dmem_req_ready),
+      .dmem_rsp_valid       (h0_core_dmem_rsp_valid),
+      .dmem_rsp_ready       (h0_core_dmem_rsp_ready),
       .dmem_rsp             (h0_dmem_rsp_s),
       .ext_write_valid      (h0_ext_wr_valid_c),
       .ext_write_addr       (h0_ext_wr_addr_c),
       .ext_write_bytes      (h0_ext_wr_bytes_c),
-      .o_mem_res_valid      (),
+      .o_mem_res_valid      (o_h0_mem_res_valid_o),
       .o_mem_res_granule    (),
       .o_mem_lr_ctr         (),
       .o_mem_sc_ok_ctr      (),
@@ -470,7 +806,7 @@ module mosaic_smt_core #(
       .o_loc_pf_fill        (),
       .o_loc_pf_fill_refused(),
       .o_loc_pf_mem         (),
-      .ev_valid             (o_h0_ev_valid_o),
+      .ev_valid             (h0_ev_valid),
       .ev_trap              (o_h0_ev_trap_o),
       .ev_seq               (),
       .ev_pc                (o_h0_ev_pc_o),
@@ -597,7 +933,7 @@ module mosaic_smt_core #(
       .o_vec_vlenb          (),
       .o_vec_vlmax          (),
       .o_vec_vill           (),
-      .o_vec_macro_ctr      (),
+      .o_vec_macro_ctr      (h0_vec_macro_ctr),
       .o_vec_elem_ctr       (),
       .o_vec_trap_ctr       (),
       .o_vec_retire_ctr     (),
@@ -618,17 +954,17 @@ module mosaic_smt_core #(
       .o_vec_dbg0           (),
       .o_vec_dbg1           (),
       .o_vec_dbg2           (),
-      .o_lane_quota         (),
+      .o_lane_quota         (o_h0_lane_quota_o),
       .o_lane_req_quota     (),
       .o_lane_gen           (),
       .o_lane_busy          (),
       .o_lane_stop_admit    (),
-      .o_lane_macro_live    (),
+      .o_lane_macro_live    (h0_lane_macro_live),
       .o_lane_publish_ctr   (),
       .o_lane_ack_req_ctr   (),
       .o_lane_ack_ctr       (),
       .o_lane_req_mid_macro_ctr(),
-      .o_lane_pub_mid_macro_ctr(),
+      .o_lane_pub_mid_macro_ctr(o_h0_pub_mid_macro_ctr_o),
       .o_lane_abort_ctr     (),
       .o_lane_elem_ctr      (),
       .o_vec_lsu_merge_ctr  (),
@@ -691,7 +1027,7 @@ module mosaic_smt_core #(
       .o_irq_valid          (),
       .o_irq_cause          (),
       .o_irq_ctr            (),
-      .o_wfi_halt           (o_h0_wfi_halt_o),
+      .o_wfi_halt           (h0_wfi_halt),
       .o_spurious_wake_ctr  (),
       .o_halt_cycles        (),
       .o_sys_exec_ctr       (),
@@ -749,11 +1085,11 @@ module mosaic_smt_core #(
       .o_pmu_dcache_wb_ctr      (),
       .o_pmu_icache_miss_ctr    (),
       .unconv_lt_en_i           (1'b0),
-      .unconv_mpp_en_i          (1'b0),
+      .unconv_mpp_en_i          (unconv_mpp_en_i),
       .unconv_shadow_en_i       (1'b0),
       .unconv_vrep_en_i         (1'b0),
       .unconv_bctrl_en_i        (1'b0),
-      .unconv_spec_off_i        (1'b1),
+      .unconv_spec_off_i        (!unconv_mpp_en_i),
       .fe_bpu_en_i              (fe_bpu_en_i),
       .fe_fast_fetch_en_i       (fe_fast_fetch_en_i),
       .o_fe_br_total_ctr        (),
@@ -771,8 +1107,8 @@ module mosaic_smt_core #(
       .o_unconv_mpp_drop_cnt    (),
       .o_unconv_tok_val_hit_cnt (),
       .o_unconv_tok_fallback_cnt(),
-      .o_unconv_l0_hit_cnt      (),
-      .o_unconv_l0_inv_cnt      (),
+      .o_unconv_l0_hit_cnt      (o_h0_unconv_l0_hit_cnt_o),
+      .o_unconv_l0_inv_cnt      (o_h0_unconv_l0_inv_cnt_o),
       .o_unconv_shadow_pf_cnt   (),
       .o_unconv_vrep_comp_cnt   (),
       .o_unconv_bctrl_mode      (),
@@ -782,7 +1118,17 @@ module mosaic_smt_core #(
       .ext_borrow_wb_ready_o    (),
       .o_inflight_busy          (h0_inflight_busy),
       .o_arch_pc                (o_h0_arch_pc_o),
-      .o_arch_asid              (o_h0_arch_asid_o)
+      .o_arch_asid              (o_h0_arch_asid_o),
+      .o_coh_wr_valid           (h0_coh_wr_valid),
+      .o_coh_wr_addr            (h0_coh_wr_addr),
+      .o_coh_wr_bytes           (h0_coh_wr_bytes),
+      .o_coh_wr_all             (h0_coh_wr_all),
+      .o_coh_snoop_busy         (h0_coh_snoop_busy),
+      .fe_policy_ovr_en_i       (1'b0),
+      .fe_policy_i              (32'h0001_FFFF),
+      .o_fe_policy_eff_o        (),
+      .o_fe_fus_ext_ctr         (),
+      .o_fe_lb_multibr_hit_ctr  ()
   );
 
   mosaic_core #(
@@ -798,8 +1144,8 @@ module mosaic_smt_core #(
       .loc_pf_en_i          (1'b0),
       .loc_pf_conf_thresh_i (2'b0),
       .loc_snoop_all_i      (h1_snoop_coll_c),
-      .lane_quota_req_i     (1'b0),
-      .lane_quota_val_i     (4'd0),
+      .lane_quota_req_i     (pers_lane_quota_h1 != 5'd0),
+      .lane_quota_val_i     (pers_lane_quota_h1),
       .vec_coalesce_dis_i   (1'b0),
       .imem_req_valid       (h1_imem_req_valid_o),
       .imem_req             (h1_imem_req_s),
@@ -812,16 +1158,16 @@ module mosaic_smt_core #(
       .imem_rsp_id          (h1_imem_rsp_id_i),
       .imem_rsp_epoch       (h1_imem_rsp_epoch_i),
       .imem_rsp_len         (h1_imem_rsp_len_i),
-      .dmem_req_valid       (h1_dmem_req_valid_o),
+      .dmem_req_valid       (h1_core_dmem_req_valid),
       .dmem_req             (h1_dmem_req_s),
-      .dmem_req_ready       (h1_dmem_req_ready_i),
-      .dmem_rsp_valid       (h1_dmem_rsp_valid_i),
-      .dmem_rsp_ready       (h1_dmem_rsp_ready_o),
+      .dmem_req_ready       (h1_core_dmem_req_ready),
+      .dmem_rsp_valid       (h1_core_dmem_rsp_valid),
+      .dmem_rsp_ready       (h1_core_dmem_rsp_ready),
       .dmem_rsp             (h1_dmem_rsp_s),
       .ext_write_valid      (h1_ext_wr_valid_c),
       .ext_write_addr       (h1_ext_wr_addr_c),
       .ext_write_bytes      (h1_ext_wr_bytes_c),
-      .o_mem_res_valid      (),
+      .o_mem_res_valid      (o_h1_mem_res_valid_o),
       .o_mem_res_granule    (),
       .o_mem_lr_ctr         (),
       .o_mem_sc_ok_ctr      (),
@@ -845,7 +1191,7 @@ module mosaic_smt_core #(
       .o_loc_pf_fill        (),
       .o_loc_pf_fill_refused(),
       .o_loc_pf_mem         (),
-      .ev_valid             (o_h1_ev_valid_o),
+      .ev_valid             (h1_ev_valid),
       .ev_trap              (o_h1_ev_trap_o),
       .ev_seq               (),
       .ev_pc                (o_h1_ev_pc_o),
@@ -972,7 +1318,7 @@ module mosaic_smt_core #(
       .o_vec_vlenb          (),
       .o_vec_vlmax          (),
       .o_vec_vill           (),
-      .o_vec_macro_ctr      (),
+      .o_vec_macro_ctr      (h1_vec_macro_ctr),
       .o_vec_elem_ctr       (),
       .o_vec_trap_ctr       (),
       .o_vec_retire_ctr     (),
@@ -993,17 +1339,17 @@ module mosaic_smt_core #(
       .o_vec_dbg0           (),
       .o_vec_dbg1           (),
       .o_vec_dbg2           (),
-      .o_lane_quota         (),
+      .o_lane_quota         (o_h1_lane_quota_o),
       .o_lane_req_quota     (),
       .o_lane_gen           (),
       .o_lane_busy          (),
       .o_lane_stop_admit    (),
-      .o_lane_macro_live    (),
+      .o_lane_macro_live    (h1_lane_macro_live),
       .o_lane_publish_ctr   (),
       .o_lane_ack_req_ctr   (),
       .o_lane_ack_ctr       (),
       .o_lane_req_mid_macro_ctr(),
-      .o_lane_pub_mid_macro_ctr(),
+      .o_lane_pub_mid_macro_ctr(o_h1_pub_mid_macro_ctr_o),
       .o_lane_abort_ctr     (),
       .o_lane_elem_ctr      (),
       .o_vec_lsu_merge_ctr  (),
@@ -1066,7 +1412,7 @@ module mosaic_smt_core #(
       .o_irq_valid          (),
       .o_irq_cause          (),
       .o_irq_ctr            (),
-      .o_wfi_halt           (o_h1_wfi_halt_o),
+      .o_wfi_halt           (h1_wfi_halt),
       .o_spurious_wake_ctr  (),
       .o_halt_cycles        (),
       .o_sys_exec_ctr       (),
@@ -1124,11 +1470,11 @@ module mosaic_smt_core #(
       .o_pmu_dcache_wb_ctr      (),
       .o_pmu_icache_miss_ctr    (),
       .unconv_lt_en_i           (1'b0),
-      .unconv_mpp_en_i          (1'b0),
+      .unconv_mpp_en_i          (unconv_mpp_en_i),
       .unconv_shadow_en_i       (1'b0),
       .unconv_vrep_en_i         (1'b0),
       .unconv_bctrl_en_i        (1'b0),
-      .unconv_spec_off_i        (1'b1),
+      .unconv_spec_off_i        (!unconv_mpp_en_i),
       .fe_bpu_en_i              (fe_bpu_en_i),
       .fe_fast_fetch_en_i       (fe_fast_fetch_en_i),
       .o_fe_br_total_ctr        (),
@@ -1146,8 +1492,8 @@ module mosaic_smt_core #(
       .o_unconv_mpp_drop_cnt    (),
       .o_unconv_tok_val_hit_cnt (),
       .o_unconv_tok_fallback_cnt(),
-      .o_unconv_l0_hit_cnt      (),
-      .o_unconv_l0_inv_cnt      (),
+      .o_unconv_l0_hit_cnt      (o_h1_unconv_l0_hit_cnt_o),
+      .o_unconv_l0_inv_cnt      (o_h1_unconv_l0_inv_cnt_o),
       .o_unconv_shadow_pf_cnt   (),
       .o_unconv_vrep_comp_cnt   (),
       .o_unconv_bctrl_mode      (),
@@ -1157,7 +1503,17 @@ module mosaic_smt_core #(
       .ext_borrow_wb_ready_o    (),
       .o_inflight_busy          (h1_inflight_busy),
       .o_arch_pc                (o_h1_arch_pc_o),
-      .o_arch_asid              (o_h1_arch_asid_o)
+      .o_arch_asid              (o_h1_arch_asid_o),
+      .o_coh_wr_valid           (h1_coh_wr_valid),
+      .o_coh_wr_addr            (h1_coh_wr_addr),
+      .o_coh_wr_bytes           (h1_coh_wr_bytes),
+      .o_coh_wr_all             (h1_coh_wr_all),
+      .o_coh_snoop_busy         (h1_coh_snoop_busy),
+      .fe_policy_ovr_en_i       (1'b0),
+      .fe_policy_i              (32'h0001_FFFF),
+      .o_fe_policy_eff_o        (),
+      .o_fe_fus_ext_ctr         (),
+      .o_fe_lb_multibr_hit_ctr  ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

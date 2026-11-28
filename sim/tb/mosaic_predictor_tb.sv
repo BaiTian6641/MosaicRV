@@ -68,6 +68,8 @@ module mosaic_predictor_tb (
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic        unused_pred_bpu_valid;
+  logic        unused_pred_q2_taken;
+  logic        unused_pred_q2_valid;
   logic [11:0] unused_pred_spec_ghr;
   logic [31:0] unused_pred_spec_ghr32;
   logic [63:0] unused_pred_spec_ghr64;
@@ -112,7 +114,9 @@ module mosaic_predictor_tb (
       .o_spec_ghr          (unused_pred_spec_ghr),
       .o_spec_ghr32        (unused_pred_spec_ghr32),
       .o_spec_ghr64        (unused_pred_spec_ghr64),
-      .o_spec_phr16        (unused_pred_spec_phr16)
+      .o_spec_phr16        (unused_pred_spec_phr16),
+      .q2_pred_taken_o     (unused_pred_q2_taken),
+      .q2_pred_valid_o     (unused_pred_q2_valid)
   );
 
   // Read back from the instance rather than from a second `include of the

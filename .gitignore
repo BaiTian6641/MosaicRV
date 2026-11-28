@@ -24,3 +24,6 @@ __pycache__/
 /results/replays/finite_core_consumer/pre_distinct_trap_accounting/p0.finite_*
 /tests/programs/p0_finite/
 /tmp*_out/
+
+# Generated SymbiYosys (sby) work directories stay local; formal/*.sby specs remain tracked.
+/formal/*/

@@ -51,8 +51,8 @@ class Bench {
       l.bits = l.len == 2 ? uint32_t(rng_.Next()) & 0xffffu
                           : uint32_t(rng_.Next());
       for (size_t w = 0; w < Ctl::Words; ++w) l.ctl[w] = rng_.Next();
-      // decode_ctl_t has 309 meaningful bits.
-      l.ctl[Ctl::Words - 1] &= 0x1fffffu;
+      // decode_ctl_t has 339 meaningful bits (309 base + 30 Wave 10D-4 fusion sideband).
+      l.ctl[Ctl::Words - 1] &= 0x7ffffu;
       m.offer.push_back(l);
     }
   }

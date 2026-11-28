@@ -398,7 +398,23 @@ module mosaic_wb_arbiter_tb #(
       .o_pub1_valid     (),
       .o_pub1_index     (),
       .o_pub1_gen       (),
-      .o_pub1_value     ()
+      .o_pub1_value     (),
+      .ren_wbx_valid    (),
+      .ren_wbx_tag      (),
+      .ren_wbx_gen      (),
+      .rob_cmpx_valid   (),
+      .rob_cmpx_index   (),
+      .rob_cmpx_gen     (),
+      .rob_cmpx_uop     (),
+      .rob_cmpx_exc     (),
+      .wux_valid        (),
+      .wux_tag          (),
+      .wux_gen          (),
+      .wux_val          (),
+      .o_pubx_valid     (),
+      .o_pubx_index     (),
+      .o_pubx_gen       (),
+      .o_pubx_value     ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

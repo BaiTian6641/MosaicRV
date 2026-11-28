@@ -246,6 +246,10 @@ module mosaic_rob_tb (
       .cmp1_duplicate   (),
       .cmp1_stale       (),
       .cmp1_bad_uop     (),
+      .cmpx_accepted    (),
+      .cmpx_duplicate   (),
+      .cmpx_stale       (),
+      .cmpx_bad_uop     (),
 
       .retire_req       ('{retire_req_i}),
       .retire_ack       (retire_ack_lane),

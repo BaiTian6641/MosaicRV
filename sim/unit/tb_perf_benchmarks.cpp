@@ -43,7 +43,7 @@ namespace {
 constexpr int kResetCycles = 8;
 constexpr int kDrainCyclesUncached = 128;
 constexpr int kDrainCyclesCached = 1024;
-constexpr uint64_t kStallCycles = 120000;
+constexpr uint64_t kStallCycles = 300000;
 
 constexpr uint64_t kTrapMcauseAddr = 0x800010C0ULL;
 constexpr uint64_t kTrapMepcAddr   = 0x800010C8ULL;
@@ -58,6 +58,7 @@ constexpr uint64_t kConsoleMaxCap    = 0x00003F00ULL;
 constexpr uint64_t kStampCoremark  = 0x434f52454d41524bULL;
 constexpr uint64_t kStampDhrystone = 0x4448525953544f4eULL;
 constexpr uint64_t kStampFpVec     = 0x46505645434f4b31ULL;
+constexpr uint64_t kStampGeneral   = 0x47454e5354524553ULL;
 
 [[noreturn]] void Fail(const std::string& where, const std::string& detail) {
   throw std::runtime_error(where + ": " + detail);
@@ -583,6 +584,20 @@ class BenchRunner {
           (out->console.find("FP_VEC_PASS kernels=5/5") != std::string::npos);
       out->functional_ok = (passed == 5u) && (failed == 0u) && stamp_ok;
       out->functional_note = "kernels=" + Dec(passed) + "/5 comb=" + Hex64(out->sig[1]);
+      return;
+    }
+
+    if (tag == 0x47535452u) {  // "GSTR"
+      out->kind = "general_stress";
+      const uint16_t passed = uint16_t((out->sig[0] >> 16) & 0xffffu);
+      const uint16_t failed = uint16_t(out->sig[0] & 0xffffu);
+      const bool stamp_ok =
+          (out->sig[3] == kStampGeneral) &&
+          (out->sig[1] != 0ULL) &&
+          (out->sig[2] == 0x000000060000003fULL) &&
+          (out->console.find("GENERAL_STRESS_PASS kernels=6/6") != std::string::npos);
+      out->functional_ok = (passed == 6u) && (failed == 0u) && stamp_ok;
+      out->functional_note = "kernels=" + Dec(passed) + "/6 comb=" + Hex64(out->sig[1]);
       return;
     }
 

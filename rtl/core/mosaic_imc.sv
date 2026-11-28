@@ -44,6 +44,9 @@ module mosaic_imc (
     // Demand predictor query
     input  logic         pred_query_valid_i,
     input  logic [63:0]  pred_query_pc_i,
+    // Optional security-domain isolation (Wave 10D-4, default-off)
+    input  logic         sec_ctx_flush_i = 1'b0,
+    input  logic [31:0]  sec_dom_tag_i   = 32'd0,
     output logic         pred_hit_o,
     output logic [63:0]  pred_va_o,
     output logic [1:0]   pred_conf_o,
@@ -176,11 +179,18 @@ module mosaic_imc (
     localparam logic MUT_DROP_WAITER = 1'b0;
 `endif
 
+`ifdef MOSAIC_QMAP_MUTANT_CROSS_DOM
+    localparam logic MUT_CROSS_DOM = 1'b1;
+`else
+    localparam logic MUT_CROSS_DOM = 1'b0;
+`endif
+
     // ------------------------------------------------------------------
     // 1. Specialist Predictors (Last-Address + Stride Chooser & Store-Set)
     // ------------------------------------------------------------------
     logic [PRED_ENTRIES-1:0] p_valid_q;
     logic [59:0]             p_tag_q    [0:PRED_ENTRIES-1];  // {pc[63:5], pc[0]}
+    logic [31:0]             p_sec_dom_q[0:PRED_ENTRIES-1];
     logic [63:0]             p_last_va_q[0:PRED_ENTRIES-1];
     logic [31:0]             p_stride_q [0:PRED_ENTRIES-1];
     logic [1:0]              p_conf_q   [0:PRED_ENTRIES-1];
@@ -206,7 +216,8 @@ module mosaic_imc (
     assign st_tag_c = {ss_load_pc_i[63:5],    ss_load_pc_i[0]};
 
     always_comb begin : pred_lookup_comb
-        p_match_c = pred_query_valid_i && p_valid_q[pq_idx_c] && (p_tag_q[pq_idx_c] == pq_tag_c);
+        p_match_c = pred_query_valid_i && p_valid_q[pq_idx_c] && (p_tag_q[pq_idx_c] == pq_tag_c) &&
+                    (MUT_CROSS_DOM || (!sec_ctx_flush_i && (p_sec_dom_q[pq_idx_c] == sec_dom_tag_i)));
         p_use_stride_c = p_match_c && (p_conf_q[pq_idx_c] >= 2'd2) && (p_stride_q[pq_idx_c] != 32'd0);
 
         pred_hit_o        = p_match_c;
@@ -612,6 +623,7 @@ module mosaic_imc (
 
             for (int unsigned i = 0; i < PRED_ENTRIES; i++) begin
                 p_tag_q[i]     <= 60'd0;
+                p_sec_dom_q[i] <= 32'd0;
                 p_last_va_q[i] <= 64'd0;
                 p_stride_q[i]  <= 32'd0;
                 p_conf_q[i]    <= 2'd0;
@@ -643,9 +655,12 @@ module mosaic_imc (
             end
         end else begin
             // Specialist predictor training (demand only)
-            if (pt_elig_c) begin
+            if (sec_ctx_flush_i && !MUT_CROSS_DOM) begin
+                p_valid_q <= {PRED_ENTRIES{1'b0}};
+            end else if (pt_elig_c) begin
                 pred_train_ctr_q <= pred_train_ctr_q + 32'd1;
-                if (p_valid_q[pt_idx_c] && (p_tag_q[pt_idx_c] == pt_tag_c)) begin
+                if (p_valid_q[pt_idx_c] && (p_tag_q[pt_idx_c] == pt_tag_c) &&
+                    (MUT_CROSS_DOM || (p_sec_dom_q[pt_idx_c] == sec_dom_tag_i))) begin
                     p_last_va_q[pt_idx_c] <= train_va_i;
                     if (pt_stride_fits_c) begin
                         if ((p_conf_q[pt_idx_c] != 2'd0) && (pt_stride32_c == p_stride_q[pt_idx_c])) begin
@@ -665,6 +680,7 @@ module mosaic_imc (
                 end else begin
                     p_valid_q[pt_idx_c]   <= 1'b1;
                     p_tag_q[pt_idx_c]     <= pt_tag_c;
+                    p_sec_dom_q[pt_idx_c] <= sec_dom_tag_i;
                     p_last_va_q[pt_idx_c] <= train_va_i;
                     p_stride_q[pt_idx_c]  <= 32'd0;
                     p_conf_q[pt_idx_c]    <= 2'd0;

@@ -68,16 +68,16 @@
 /* verilator lint_on UNUSEDPARAM */
 
 module mosaic_lane_broker #(
-    // Out-of-reset share and physical resource bound; one is legal too.
-    parameter logic [3:0] QUOTA_RESET = 4'd8,
-    parameter int unsigned LANES_MAX = 8
+    // Out-of-reset share and physical resource bound; supports up to 16+ lanes without 4-bit wrap.
+    parameter logic [4:0] QUOTA_RESET = 5'd8,
+    parameter int unsigned LANES_MAX  = 8
 ) (
     input  logic             clk,
     input  logic             rst,
 
     // ------------------------------------------------------- runtime request
     input  logic             req_valid_i,
-    input  logic [3:0]       req_quota_i,   // 1..LANES_MAX; others are ignored
+    input  logic [4:0]       req_quota_i,   // 1..LANES_MAX; others are ignored
 
     // ------------------------------------------- the engine's obligations
     // One event pair per settle class, exactly the FSM's three.
@@ -94,8 +94,8 @@ module mosaic_lane_broker #(
     input  logic             ack_i,
 
     // ------------------------------------------------------------- outputs
-    output logic [3:0]       o_quota,          // the committed share
-    output logic [3:0]       o_req_quota,      // the request being held
+    output logic [4:0]       o_quota,          // the committed share
+    output logic [4:0]       o_req_quota,      // the request being held
     output logic             o_stop_admit,
     output logic             o_busy,
     output logic [7:0]       o_gen,
@@ -111,8 +111,8 @@ module mosaic_lane_broker #(
     // every configuration, and the budget is this broker's widest legal share,
     // so it is read from the broker rather than restated by the harness. Both
     // are constants of the elaboration, not state.
-    output logic [3:0]       o_quota_max,
-    output logic [3:0]       o_quota_reset
+    output logic [4:0]       o_quota_max,
+    output logic [4:0]       o_quota_reset
 );
 
   // The FSM's generation and count widths are its own `localparam`s, derived
@@ -122,8 +122,15 @@ module mosaic_lane_broker #(
   localparam int unsigned FSM_CNT_W = $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES
                                              * mosaic_cfg_pkg::MOSAIC_MAX_UOPS_PER_MACRO + 1);
 
-  localparam logic [3:0] QUOTA_MAX = 4'(LANES_MAX);
-  localparam logic [3:0] QUOTA_MIN = 4'd1;
+`ifdef MOSAIC_LANE_MUTANT_QUOTA_4BIT_WRAP
+  // NEGATIVE CONTROL: legacy 4-bit truncation wraps LANES_MAX=16 to 0.
+  localparam logic [4:0] QUOTA_MAX       = {1'b0, 4'(LANES_MAX)};
+  localparam logic [4:0] QUOTA_RESET_EFF = {1'b0, QUOTA_RESET[3:0]};
+`else
+  localparam logic [4:0] QUOTA_MAX       = 5'(LANES_MAX);
+  localparam logic [4:0] QUOTA_RESET_EFF = QUOTA_RESET;
+`endif
+  localparam logic [4:0] QUOTA_MIN = 5'd1;
 
   // ------------------------------------------------------------ FSM wires
   logic                    fsm_ctrl_valid;
@@ -131,14 +138,16 @@ module mosaic_lane_broker #(
   logic                    fsm_ctrl_ready, fsm_ctrl_ok;
   logic                    fsm_ack_valid, fsm_ack_req;
   logic                    fsm_stop_admit, fsm_busy, fsm_publish;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [FSM_GEN_W-1:0]    fsm_gen;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [FSM_CNT_W-1:0]    fsm_cnt_res, fsm_cnt_crd;
   logic [31:0]             fsm_publish_ctr, fsm_ack_ok_ctr, fsm_abort_ctr;
 
   // ------------------------------------------------------- request tracking
-  logic [3:0] quota_q;      // committed
-  logic [3:0] last_req_q;   // the last request value accepted
-  logic [3:0] held_q;       // the value waiting to be published
+  logic [4:0] quota_q;      // committed
+  logic [4:0] last_req_q;   // the last request value accepted
+  logic [4:0] held_q;       // the value waiting to be published
   logic [7:0] seq_q;
 
   // A request is presented when the value differs from the last accepted one and
@@ -222,8 +231,10 @@ module mosaic_lane_broker #(
   // NEGATIVE CONTROL: the requested share takes effect the cycle it is
   // presented, without the drain. A resize requested inside a macro then moves
   // the visible quota while that macro is still running -- the "resize applied
-  // mid-macro" fail mode -- and CASE=rvv.lane_resize_boundary sees a quota
-  // change with a macro live.
+  // mid-macro" fail mode -- and CASE=rvv.lane_resize_boundary / smt.wide_live_bench
+  // sees a quota change with a macro live.
+  assign o_quota         = req_valid_i ? req_quota_i : quota_q;
+`elsif MOSAIC_SMT_MUTANT_QUOTA_MID_MACRO
   assign o_quota         = req_valid_i ? req_quota_i : quota_q;
 `else
   assign o_quota         = quota_q;
@@ -239,13 +250,13 @@ module mosaic_lane_broker #(
   assign o_pub_mid_macro_ctr = pub_mid_macro_ctr;
   assign o_abort_ctr     = fsm_abort_ctr;
   assign o_quota_max     = QUOTA_MAX;
-  assign o_quota_reset   = QUOTA_RESET;
+  assign o_quota_reset   = QUOTA_RESET_EFF;
 
   always_ff @(posedge clk) begin
     if (rst) begin
-      quota_q            <= QUOTA_RESET;
-      last_req_q         <= QUOTA_RESET;
-      held_q             <= QUOTA_RESET;
+      quota_q            <= QUOTA_RESET_EFF;
+      last_req_q         <= QUOTA_RESET_EFF;
+      held_q             <= QUOTA_RESET_EFF;
       seq_q              <= 8'd0;
       ack_req_q          <= 1'b0;
       ack_req_ctr        <= 32'd0;
@@ -263,6 +274,11 @@ module mosaic_lane_broker #(
         quota_q <= held_q;
         if (macro_live_i) pub_mid_macro_ctr <= pub_mid_macro_ctr + 32'd1;
       end
+`ifdef MOSAIC_SMT_MUTANT_QUOTA_MID_MACRO
+      if (req_valid_i && (req_quota_i != quota_q) && macro_live_i) begin
+        pub_mid_macro_ctr <= pub_mid_macro_ctr + 32'd1;
+      end
+`endif
 
       // Count the *entries* into ACK, so the case can state that every resize
       // demanded an acknowledgement rather than that one happened to arrive.

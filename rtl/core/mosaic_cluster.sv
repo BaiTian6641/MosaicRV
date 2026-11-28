@@ -63,6 +63,8 @@ localparam int unsigned CL_UOP_ID_W = CL_IDX_W + CL_RGEN_W + CL_UOP_W;
 localparam int unsigned CL_IDX_L    = (CL_DEPTH <= 1) ? 1 : $clog2(CL_DEPTH);
 localparam int unsigned CL_ALU_PER_CLUSTER =
     mosaic_cfg_pkg::MOSAIC_ALU_PER_CLUSTER;
+localparam int unsigned CL_ROB_N = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;
+localparam int unsigned CL_OCC_W = $clog2(CL_ROB_N + 1);
 localparam int unsigned CL_LANE_W = (CL_ALU_PER_CLUSTER <= 1) ? 1 :
                                    $clog2(CL_ALU_PER_CLUSTER);
 // I-064: the hart field width of the completion identity, from the frozen
@@ -73,7 +75,12 @@ module mosaic_cluster #(
     // The hart this cluster belongs to (I-064). The completion it produces
     // carries the hart in its identity so a two-hart machine's packets are
     // attributable; default 0 keeps the single-hart machine bit-for-bit.
-    parameter int unsigned HART_ID = 0
+    parameter int unsigned HART_ID = 0,
+    parameter int unsigned EXTRA_WU = 0,
+    parameter bit          FUS_ALU_PER_LANE = 1'b0,
+    localparam int unsigned CL_EWU_N = (EXTRA_WU > 0) ? EXTRA_WU : 1,
+    localparam int unsigned CL_FUS_LANES = (FUS_ALU_PER_LANE && (CL_ALU_PER_CLUSTER >= 2)) ? CL_ALU_PER_CLUSTER : 1,
+    localparam int unsigned CL_FUS_LANE1 = (CL_FUS_LANES >= 2) ? 1 : 0
 ) (
     input  logic                        clk,
     input  logic                        rst,
@@ -99,6 +106,29 @@ module mosaic_cluster #(
     input  logic [CL_TAG_W-1:0]         ins_dst_tag,
     input  logic [CL_IGEN_W-1:0]        ins_dst_gen,
 
+    // Optional 2nd parallel dispatch insert (IQ, default-off)
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic                        ins1_valid      = 1'b0,
+    output logic                        ins1_ready,
+    input  logic [CL_UOP_ID_W-1:0]      ins1_uop        = {CL_UOP_ID_W{1'b0}},
+    input  mosaic_uop_pkg::uop_meta_t   ins1_meta       = '0,
+    input  logic [CL_XLEN-1:0]          ins1_imm        = {CL_XLEN{1'b0}},
+    input  logic [CL_TAG_W-1:0]         ins1_src1_tag   = {CL_TAG_W{1'b0}},
+    input  logic [CL_IGEN_W-1:0]        ins1_src1_gen   = {CL_IGEN_W{1'b0}},
+    input  logic                        ins1_src1_ready = 1'b0,
+    input  logic [CL_XLEN-1:0]          ins1_src1_val   = {CL_XLEN{1'b0}},
+    input  logic [CL_TAG_W-1:0]         ins1_src2_tag   = {CL_TAG_W{1'b0}},
+    input  logic [CL_IGEN_W-1:0]        ins1_src2_gen   = {CL_IGEN_W{1'b0}},
+    input  logic                        ins1_src2_ready = 1'b0,
+    input  logic [CL_XLEN-1:0]          ins1_src2_val   = {CL_XLEN{1'b0}},
+    input  logic [CL_TAG_W-1:0]         ins1_src3_tag   = {CL_TAG_W{1'b0}},
+    input  logic [CL_IGEN_W-1:0]        ins1_src3_gen   = {CL_IGEN_W{1'b0}},
+    input  logic                        ins1_src3_ready = 1'b0,
+    input  logic [CL_XLEN-1:0]          ins1_src3_val   = {CL_XLEN{1'b0}},
+    input  logic [CL_TAG_W-1:0]         ins1_dst_tag    = {CL_TAG_W{1'b0}},
+    input  logic [CL_IGEN_W-1:0]        ins1_dst_gen    = {CL_IGEN_W{1'b0}},
+    /* verilator lint_on UNUSEDSIGNAL */
+
     // --------------------------------------------- value-visible wakeup in
     input  logic                        wu_valid,
     input  logic [CL_TAG_W-1:0]         wu_tag,
@@ -123,6 +153,10 @@ module mosaic_cluster #(
     input  logic [CL_TAG_W-1:0]         wu6_tag   = {CL_TAG_W{1'b0}},
     input  logic [CL_IGEN_W-1:0]        wu6_gen   = {CL_IGEN_W{1'b0}},
     input  logic [CL_XLEN-1:0]          wu6_val   = {CL_XLEN{1'b0}},
+    input  logic [CL_EWU_N-1:0]           wux_valid = '0,
+    input  logic [CL_EWU_N*CL_TAG_W-1:0]  wux_tag   = '0,
+    input  logic [CL_EWU_N*CL_IGEN_W-1:0] wux_gen   = '0,
+    input  logic [CL_EWU_N*CL_XLEN-1:0]   wux_val   = '0,
 
     // --------------------------------------------------------- flush (purge)
     input  logic                        flush,
@@ -132,6 +166,19 @@ module mosaic_cluster #(
     output mosaic_uop_pkg::wb_event_t   wb_ev,
     output logic                        wb_valid,
     input  logic                        wb_ready,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic                        wb1_en_i = 1'b0,
+    output mosaic_uop_pkg::wb_event_t   wb1_ev,
+    output logic                        wb1_valid,
+    input  logic                        wb1_ready = 1'b0,
+    // Wave 12C-2: Dual-dest ALU+ALU (Pattern 19) secondary WB port(s)
+    output mosaic_uop_pkg::wb_event_t   fus_wb_ev_o,
+    output logic                        fus_wb_valid_o,
+    input  logic                        fus_wb_ready_i = 1'b1,
+    output mosaic_uop_pkg::wb_event_t   fus_wb1_ev_o,
+    output logic                        fus_wb1_valid_o,
+    input  logic                        fus_wb1_ready_i = 1'b1,
+    /* verilator lint_on UNUSEDSIGNAL */
 
     // ------------------------------------- branch resolution request (out)
     output logic                        redir_req_valid,
@@ -155,6 +202,12 @@ module mosaic_cluster #(
     output logic [CL_UOP_W-1:0]         md_req_uop_index,
     output logic [CL_TAG_W-1:0]         md_req_dst_tag,
     output logic [CL_IGEN_W-1:0]        md_req_dst_gen,
+    output logic                        md_req_mac_valid_o,
+    output logic                        md_req_mac_addw_o,
+    output logic                        md_req_mac_dst2_v_o,
+    output logic [CL_XLEN-1:0]          md_req_mac_c_o,
+    output logic [CL_TAG_W-1:0]         md_req_dst2_tag_o,
+    output logic [CL_IGEN_W-1:0]        md_req_dst2_gen_o,
 
     // ------------------------------------------------------------ FP out (I-050)
     // The same grant shape as the MUL/DIV port, to the shared floating-point
@@ -212,11 +265,14 @@ module mosaic_cluster #(
     output logic [31:0]                 o_bp_unauth_ctr,
     output logic [31:0]                 o_bp_flush_ctr,
     input  logic                        fast_flush_i = 1'b0,
-    input  logic                        fast_bypass_i = 1'b0
+    input  logic                        fast_bypass_i = 1'b0,
+    input  logic                        pflush_valid_i = 1'b0,
+    input  logic [CL_IDX_W-1:0]         pflush_head_i = '0,
+    input  logic [CL_OCC_W-1:0]         pflush_keep_i = '0
 );
 
   // -------------------------------------------------------------------- IQ
-  logic                    iq_ins_ready;
+  logic                    iq_ins_ready, iq_ins1_ready;
   logic [CL_ALU_PER_CLUSTER-1:0] iq_grant_valid;
   logic [CL_ALU_PER_CLUSTER-1:0] iq_grant_ready;
   logic [CL_ALU_PER_CLUSTER-1:0] iq_grant_enable;
@@ -304,10 +360,53 @@ module mosaic_cluster #(
     for (genvar lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin : g_alu
       mosaic_alu #(.XLEN(CL_XLEN)) u_alu (
           .a      (iq_grant_a[lane]),
-          .b      (iq_grant_b[lane]),
+          .b      ((((lane == 0) && iq_grant_meta[0].fus_indep_br) || iq_grant_meta[lane].fus_alu1_use_imm)
+                   ? {{(CL_XLEN-12){iq_grant_meta[lane].fus_aux_imm12[11]}}, iq_grant_meta[lane].fus_aux_imm12}
+                   : iq_grant_b[lane]),
           .op     (iq_grant_meta[lane].alu_op),
           .result (alu_result[lane]),
           .zero   (alu_zero_unused[lane])
+      );
+    end
+  endgenerate
+
+  // Wave 12C-2: Secondary fused ALU(s) for Pattern 19 (lane 0 always; all lanes when FUS_ALU_PER_LANE)
+  logic [CL_XLEN-1:0] fus_alu2_res_c [CL_FUS_LANES];
+  generate
+    for (genvar fl = 0; fl < CL_FUS_LANES; fl++) begin : g_alu_fus
+      logic [CL_XLEN-1:0] fus_alu2_a_l, fus_alu2_b_l;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic               fus_alu2_zero_l;
+      /* verilator lint_on UNUSEDSIGNAL */
+      always_comb begin
+        if (iq_grant_meta[fl].fus_alu2_dep_s1) begin
+          fus_alu2_a_l = alu_result[fl];
+        end else begin
+          case (iq_grant_meta[fl].fus_alu2_s1_sel)
+            2'd1:    fus_alu2_a_l = iq_grant_a[fl];
+            2'd2:    fus_alu2_a_l = iq_grant_b[fl];
+            2'd3:    fus_alu2_a_l = iq_grant_c[fl];
+            default: fus_alu2_a_l = {CL_XLEN{1'b0}};
+          endcase
+        end
+        if (iq_grant_meta[fl].fus_alu2_dep_s2) begin
+          fus_alu2_b_l = alu_result[fl];
+        end else begin
+          case (iq_grant_meta[fl].fus_alu2_s2_sel)
+            2'd1:    fus_alu2_b_l = iq_grant_a[fl];
+            2'd2:    fus_alu2_b_l = iq_grant_b[fl];
+            2'd3:    fus_alu2_b_l = iq_grant_c[fl];
+            default: fus_alu2_b_l = {{(CL_XLEN-12){iq_grant_meta[fl].fus_alu2_imm12[11]}},
+                                     iq_grant_meta[fl].fus_alu2_imm12};
+          endcase
+        end
+      end
+      mosaic_alu #(.XLEN(CL_XLEN)) u_alu_fus (
+          .a      (fus_alu2_a_l),
+          .b      (fus_alu2_b_l),
+          .op     (iq_grant_meta[fl].fus_alu2_op),
+          .result (fus_alu2_res_c[fl]),
+          .zero   (fus_alu2_zero_l)
       );
     end
   endgenerate
@@ -320,16 +419,59 @@ module mosaic_cluster #(
   /* verilator lint_on UNUSEDSIGNAL */
   logic [CL_XLEN-1:0] br_target_eff;
   logic               br_taken;
+  logic               fus_cmp_taken_c;
+  logic               br_taken_eff;
   logic [CL_XLEN-1:0] br_link;
   logic [CL_XLEN-1:0] br_target;
   logic               br_is_taken;
 
   mosaic_branch_cmp #(.XLEN(CL_XLEN)) u_bcmp (
-      .rs1_value    (iq_grant_a[0]),
-      .rs2_value    (iq_grant_b[0]),
+      .rs1_value    (iq_grant_meta[0].fus_indep_br ? iq_grant_b[0] : iq_grant_a[0]),
+      .rs2_value    (iq_grant_meta[0].fus_indep_br ? iq_grant_c[0] : iq_grant_b[0]),
       .branch_funct (iq_grant_meta[0].br_funct),
       .taken        (br_taken)
   );
+
+  // Wave 10D-4 / Wave 11C: Zero-carry-cascade FUS_CMP_BR compare:
+  //   - beq/bne vs x0 or rs3 (XOR+NOR, zero carry)
+  //   - blt/bge/bltu/bgeu vs x0 (sign/zero test, zero carry)
+  //   - blt/bge/bltu/bgeu vs rs3 ONLY when producer ALU op is carry-free (fus_cmp_free=1)
+  logic [CL_XLEN-1:0] fus_cmp_lhs_c, fus_cmp_rhs_c;
+  logic               fus_cmp_lt_s_c, fus_cmp_lt_u_c;
+  always_comb begin
+    fus_cmp_lhs_c  = iq_grant_meta[0].fus_cmp_swap ? iq_grant_c[0] : alu_result[0];
+    fus_cmp_rhs_c  = iq_grant_meta[0].fus_cmp_swap ? alu_result[0] : iq_grant_c[0];
+    fus_cmp_lt_s_c = ($signed(fus_cmp_lhs_c) < $signed(fus_cmp_rhs_c));
+    fus_cmp_lt_u_c = (fus_cmp_lhs_c < fus_cmp_rhs_c);
+    case (iq_grant_meta[0].br_funct)
+      3'b000:  fus_cmp_taken_c = (alu_result[0] == iq_grant_c[0]);
+      3'b001:  fus_cmp_taken_c = (alu_result[0] != iq_grant_c[0]);
+      3'b100:  fus_cmp_taken_c = iq_grant_meta[0].fus_cmp_free
+                               ? fus_cmp_lt_s_c
+                               : (iq_grant_meta[0].fus_cmp_swap
+                                  ? (!alu_result[0][CL_XLEN-1] && (alu_result[0] != {CL_XLEN{1'b0}}))
+                                  : alu_result[0][CL_XLEN-1]);
+      3'b101:  fus_cmp_taken_c = iq_grant_meta[0].fus_cmp_free
+                               ? !fus_cmp_lt_s_c
+                               : (iq_grant_meta[0].fus_cmp_swap
+                                  ? (alu_result[0][CL_XLEN-1] || (alu_result[0] == {CL_XLEN{1'b0}}))
+                                  : !alu_result[0][CL_XLEN-1]);
+      3'b110:  fus_cmp_taken_c = iq_grant_meta[0].fus_cmp_free
+                               ? fus_cmp_lt_u_c
+                               : (iq_grant_meta[0].fus_cmp_swap
+                                  ? (alu_result[0] != {CL_XLEN{1'b0}})
+                                  : 1'b0);
+      3'b111:  fus_cmp_taken_c = iq_grant_meta[0].fus_cmp_free
+                               ? !fus_cmp_lt_u_c
+                               : (iq_grant_meta[0].fus_cmp_swap
+                                  ? (alu_result[0] == {CL_XLEN{1'b0}})
+                                  : 1'b1);
+      default: fus_cmp_taken_c = br_taken;
+    endcase
+  end
+  assign br_taken_eff = iq_grant_meta[0].fus_alu_j    ? 1'b1
+                      : (iq_grant_meta[0].fus_indep_br ? br_taken
+                      : (iq_grant_meta[0].fus_cmpbr    ? fus_cmp_taken_c : br_taken));
 
   // A JALR's target base is a *register* (rs1), not the PC, and
   // mosaic_branch_target has a single `pc` input that it adds the immediate to
@@ -348,7 +490,7 @@ module mosaic_cluster #(
                      !iq_grant_meta[0].is_jal && !iq_grant_meta[0].is_jalr),
       .is_jal       (iq_grant_meta[0].is_jal),
       .is_jalr      (iq_grant_meta[0].is_jalr),
-      .branch_taken (br_taken),
+      .branch_taken (br_taken_eff),
       .link         (br_link),
       .target       (br_target),
       .is_taken     (br_is_taken)
@@ -361,11 +503,46 @@ module mosaic_cluster #(
   end
 
   // ------------------------------------------------------- per-lane results
+  function automatic logic ClRobIsYounger(input logic [CL_IDX_W-1:0] idx);
+    logic [CL_OCC_W-1:0] dist_v;
+    if (idx >= pflush_head_i) dist_v = CL_OCC_W'(idx) - CL_OCC_W'(pflush_head_i);
+    else                      dist_v = (CL_OCC_W'(CL_ROB_N) - CL_OCC_W'(pflush_head_i)) + CL_OCC_W'(idx);
+    ClRobIsYounger = pflush_valid_i && (dist_v >= pflush_keep_i);
+  endfunction
+
   mosaic_uop_pkg::wb_event_t wb_ev_q [CL_ALU_PER_CLUSTER];
-  logic [CL_ALU_PER_CLUSTER-1:0] wb_v_q;
+  mosaic_uop_pkg::wb_event_t wb_fus_ev_q [CL_FUS_LANES];
+  logic [CL_ALU_PER_CLUSTER-1:0] wb_v_q, wb_lane_kill;
+  logic [CL_FUS_LANES-1:0] wb_fus_v_q, wb_fus_kill_c, fus_res_free_c;
   logic [CL_ALU_PER_CLUSTER-1:0] res_free;
   logic [CL_LANE_W-1:0] wb_cursor_q, wb_lock_idx_q, wb_sel;
   logic wb_lock_q, wb_found;
+
+  always_comb begin
+    for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
+      wb_lane_kill[lane] = wb_v_q[lane] && ClRobIsYounger(wb_ev_q[lane].id.rob_index);
+    end
+    for (int unsigned fl = 0; fl < CL_FUS_LANES; fl++) begin
+      wb_fus_kill_c[fl]  = wb_fus_v_q[fl] && ClRobIsYounger(wb_fus_ev_q[fl].id.rob_index);
+      fus_res_free_c[fl] = !wb_fus_v_q[fl];
+    end
+    fus_wb_valid_o    = wb_fus_v_q[0] && !wb_fus_kill_c[0] && !rst && !flush && (purge_state == ST_RUN);
+    fus_wb_ev_o       = wb_fus_ev_q[0];
+    fus_res_free_c[0] = !wb_fus_v_q[0] || (fus_wb_valid_o && fus_wb_ready_i);
+    if (CL_FUS_LANES >= 2) begin
+      fus_wb1_valid_o              = wb_fus_v_q[CL_FUS_LANE1] && !wb_fus_kill_c[CL_FUS_LANE1] &&
+                                     !rst && !flush && (purge_state == ST_RUN);
+      fus_wb1_ev_o                 = wb_fus_ev_q[CL_FUS_LANE1];
+      fus_res_free_c[CL_FUS_LANE1] = !wb_fus_v_q[CL_FUS_LANE1] || (fus_wb1_valid_o && fus_wb1_ready_i);
+    end else begin
+      fus_wb1_valid_o = 1'b0;
+      fus_wb1_ev_o    = '0;
+    end
+  end
+
+  localparam int unsigned CL_LANE1 = (CL_ALU_PER_CLUSTER >= 2) ? 1 : 0;
+  logic dual_wb_mode_c;
+  assign dual_wb_mode_c = (CL_ALU_PER_CLUSTER >= 2) && wb1_en_i;
 
   // Lock an offered packet under backpressure: a newly filled earlier lane must
   // not replace the packet already presented. Advance only on acceptance.
@@ -374,27 +551,48 @@ module mosaic_cluster #(
     wb_found = 1'b0;
     wb_sel = wb_cursor_q;
     probe = wb_cursor_q;
-    if (wb_lock_q) begin
-      wb_found = wb_v_q[wb_lock_idx_q];
-      wb_sel = wb_lock_idx_q;
+    if (dual_wb_mode_c) begin
+      wb_found  = wb_v_q[0] && !wb_lane_kill[0];
+      wb_sel    = '0;
+      wb_valid  = wb_v_q[0] && !wb_lane_kill[0] && !rst && !flush && (purge_state == ST_RUN);
+      wb_ev     = wb_ev_q[0];
+      wb1_valid = wb_v_q[CL_LANE1] && !wb_lane_kill[CL_LANE1] && !rst && !flush && (purge_state == ST_RUN);
+      wb1_ev    = wb_ev_q[CL_LANE1];
     end else begin
-      for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
-        if (!wb_found && wb_v_q[probe]) begin
-          wb_found = 1'b1;
-          wb_sel = probe;
+      if (wb_lock_q) begin
+        wb_found = wb_v_q[wb_lock_idx_q] && !wb_lane_kill[wb_lock_idx_q];
+        wb_sel = wb_lock_idx_q;
+      end else begin
+        for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
+          if (!wb_found && wb_v_q[probe] && !wb_lane_kill[probe]) begin
+            wb_found = 1'b1;
+            wb_sel = probe;
+          end
+          probe = (probe == CL_LANE_W'(CL_ALU_PER_CLUSTER-1)) ? '0 :
+                   probe + CL_LANE_W'(1);
         end
-        probe = (probe == CL_LANE_W'(CL_ALU_PER_CLUSTER-1)) ? '0 :
-                 probe + CL_LANE_W'(1);
       end
+      wb_valid  = wb_found && !rst && !flush && (purge_state == ST_RUN);
+      wb_ev     = wb_ev_q[wb_sel];
+      wb1_valid = 1'b0;
+      wb1_ev    = '0;
     end
-    wb_valid = wb_found && !rst && !flush && (purge_state == ST_RUN);
-    wb_ev = wb_ev_q[wb_sel];
   end
 
   always_comb begin
     for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
-      res_free[lane] = !wb_v_q[lane] ||
-                      (wb_valid && wb_ready && wb_sel == CL_LANE_W'(lane));
+      if (dual_wb_mode_c) begin
+        if (lane == 0) begin
+          res_free[lane] = !wb_v_q[lane] || (wb_valid && wb_ready);
+        end else if (lane == 1) begin
+          res_free[lane] = !wb_v_q[lane] || (wb1_valid && wb1_ready);
+        end else begin
+          res_free[lane] = !wb_v_q[lane];
+        end
+      end else begin
+        res_free[lane] = !wb_v_q[lane] ||
+                        (wb_valid && wb_ready && wb_sel == CL_LANE_W'(lane));
+      end
     end
   end
 
@@ -408,7 +606,7 @@ module mosaic_cluster #(
   logic rr_free;
   assign rr_free = !rr_v_q || redir_req_ack;
 
-  assign redir_req_valid     = rr_v_q && !flush && (purge_state == ST_RUN);
+  assign redir_req_valid     = rr_v_q && !flush && (purge_state == ST_RUN) && !ClRobIsYounger(rr_idx_q);
   assign redir_req_pc        = rr_pc_q;
   assign redir_req_rob_index = rr_idx_q;
   assign redir_req_rob_gen   = rr_gen_q;
@@ -423,8 +621,12 @@ module mosaic_cluster #(
     is_fp = iq_grant_meta[0].class_ == mosaic_uop_pkg::UOP_FP;
     for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
       is_alu[lane] = iq_grant_meta[lane].class_ == mosaic_uop_pkg::UOP_ALU;
-      iq_grant_enable[lane] = !flush && (purge_state == ST_RUN);
-      iq_grant_ready[lane] = iq_grant_enable[lane] && is_alu[lane] && res_free[lane];
+      iq_grant_enable[lane] = !flush && !pflush_valid_i && (purge_state == ST_RUN);
+      iq_grant_ready[lane] = iq_grant_enable[lane] && is_alu[lane] && res_free[lane] &&
+                             ((lane < CL_FUS_LANES)
+                              ? (!(iq_grant_meta[lane].fus_alu2 && iq_grant_meta[lane].fus_dst2_v) ||
+                                 fus_res_free_c[(lane < CL_FUS_LANES) ? lane : 0])
+                              : !iq_grant_meta[lane].fus_alu2);
       if (lane == 0 && iq_grant_enable[lane]) begin
         if (is_branch) iq_grant_ready[lane] = res_free[lane] && rr_free;
         else if (is_md) iq_grant_ready[lane] = md_req_ready;
@@ -442,19 +644,26 @@ module mosaic_cluster #(
     is_other = !(is_alu[0] || is_branch || is_md || is_fp);
   end
   assign grant_fire = iq_grant_valid & iq_grant_ready;
-  assign ins_ready = iq_ins_ready && !flush && (purge_state == ST_RUN);
+  assign ins_ready  = iq_ins_ready  && !flush && !pflush_valid_i && (purge_state == ST_RUN);
+  assign ins1_ready = iq_ins1_ready && !flush && !pflush_valid_i && (purge_state == ST_RUN);
 
   // ------------------------------------------------------------- shared out
-  assign md_req_valid     = grant_fire[0] && is_md;
-  assign md_req_op        = iq_grant_meta[0].md_op;
-  assign md_req_w         = iq_grant_meta[0].md_w;
-  assign md_req_a         = iq_grant_a[0];
-  assign md_req_b         = iq_grant_b[0];
-  assign md_req_rob_index = iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W];
-  assign md_req_rob_gen   = iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W];
-  assign md_req_uop_index = iq_grant_uop[0][CL_UOP_W-1:0];
-  assign md_req_dst_tag   = iq_grant_dst_tag[0];
-  assign md_req_dst_gen   = iq_grant_dst_gen[0];
+  assign md_req_valid        = grant_fire[0] && is_md;
+  assign md_req_op           = iq_grant_meta[0].md_op;
+  assign md_req_w            = iq_grant_meta[0].md_w;
+  assign md_req_a            = iq_grant_a[0];
+  assign md_req_b            = iq_grant_b[0];
+  assign md_req_rob_index    = iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W];
+  assign md_req_rob_gen      = iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W];
+  assign md_req_uop_index    = iq_grant_uop[0][CL_UOP_W-1:0];
+  assign md_req_dst_tag      = iq_grant_dst_tag[0];
+  assign md_req_dst_gen      = iq_grant_dst_gen[0];
+  assign md_req_mac_valid_o  = iq_grant_meta[0].fus_mac;
+  assign md_req_mac_addw_o   = iq_grant_meta[0].fus_mac_addw;
+  assign md_req_mac_dst2_v_o = iq_grant_meta[0].fus_dst2_v;
+  assign md_req_mac_c_o      = iq_grant_c[0];
+  assign md_req_dst2_tag_o   = iq_grant_meta[0].fus_dst2_tag;
+  assign md_req_dst2_gen_o   = iq_grant_meta[0].fus_dst2_gen[CL_IGEN_W-1:0];
 
   assign fp_req_valid     = grant_fire[0] && is_fp;
   assign fp_req_op        = iq_grant_meta[0].fp_op;
@@ -507,6 +716,7 @@ module mosaic_cluster #(
   always_ff @(posedge clk) begin
     if (rst) begin
       wb_v_q <= '0;
+      wb_fus_v_q <= '0;
       wb_cursor_q <= '0;
       wb_lock_q <= 1'b0;
       wb_lock_idx_q <= '0;
@@ -518,10 +728,27 @@ module mosaic_cluster #(
     end else begin
       if (flush || (purge_state != ST_RUN)) begin
         wb_v_q <= '0;
+        wb_fus_v_q <= '0;
         wb_lock_q <= 1'b0;
         rr_v_q <= 1'b0;
       end else begin
-        if (wb_valid && wb_ready) begin
+        for (int unsigned fl = 0; fl < CL_FUS_LANES; fl++) begin
+          if ((fl == 0) ? (fus_wb_valid_o && fus_wb_ready_i)
+                        : (fus_wb1_valid_o && fus_wb1_ready_i)) begin
+            wb_fus_v_q[fl] <= 1'b0;
+          end
+          if (wb_fus_kill_c[fl]) begin
+            wb_fus_v_q[fl] <= 1'b0;
+          end else if (grant_fire[fl] && is_alu[fl] &&
+                       iq_grant_meta[fl].fus_alu2 && iq_grant_meta[fl].fus_dst2_v) begin
+            wb_fus_v_q[fl] <= 1'b1;
+          end
+        end
+        if (dual_wb_mode_c) begin
+          if (wb_valid && wb_ready)   wb_v_q[0]        <= 1'b0;
+          if (wb1_valid && wb1_ready) wb_v_q[CL_LANE1] <= 1'b0;
+          wb_lock_q <= 1'b0;
+        end else if (wb_valid && wb_ready) begin
           wb_v_q[wb_sel] <= 1'b0;
           wb_cursor_q <= (wb_sel == CL_LANE_W'(CL_ALU_PER_CLUSTER-1)) ? '0 :
                           wb_sel + CL_LANE_W'(1);
@@ -531,13 +758,20 @@ module mosaic_cluster #(
           wb_lock_idx_q <= wb_sel;
         end
         for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
-          if (grant_fire[lane] && (is_alu[lane] || (lane == 0 && is_branch))) begin
+          if (wb_lane_kill[lane]) begin
+            wb_v_q[lane] <= 1'b0;
+          end else if (grant_fire[lane] && (is_alu[lane] || (lane == 0 && is_branch))) begin
             wb_ev_q[lane].dst.tag <= iq_grant_dst_tag[lane];
             wb_ev_q[lane].dst.gen <= mosaic_uop_pkg::GEN_W'(iq_grant_dst_gen[lane]);
             wb_ev_q[lane].dst.x0 <= iq_grant_dst_tag[lane] == '0;
             wb_ev_q[lane].value_valid <= iq_grant_dst_tag[lane] != '0 &&
-                (is_alu[lane] || iq_grant_meta[lane].writes_link);
-            wb_ev_q[lane].value <= (lane == 0 && is_branch) ? br_link : alu_result[lane];
+                (is_alu[lane] || iq_grant_meta[lane].writes_link ||
+                 (lane == 0 && iq_grant_meta[0].fus_cmpbr));
+            wb_ev_q[lane].value <= (lane == 0 && is_branch && !iq_grant_meta[0].fus_cmpbr)
+                                 ? br_link
+                                 : (((lane < CL_FUS_LANES) && is_alu[lane] &&
+                                     iq_grant_meta[lane].fus_alu2 && !iq_grant_meta[lane].fus_dst2_v)
+                                    ? fus_alu2_res_c[(lane < CL_FUS_LANES) ? lane : 0] : alu_result[lane]);
             wb_ev_q[lane].exc.valid <= 1'b0;
             wb_ev_q[lane].exc.cause <= '0;
             wb_ev_q[lane].exc.tval <= '0;
@@ -556,11 +790,14 @@ module mosaic_cluster #(
 `endif
           end
         end
+        if (wb_lock_q && wb_lane_kill[wb_lock_idx_q]) begin
+          wb_lock_q <= 1'b0;
+        end
       end
 
       // A branch resolution is always raised (taken or not): the arbiter's
       // acknowledgement is what accounts for it and frees the slot.
-      if (rr_v_q && redir_req_ack) begin
+      if (rr_v_q && (redir_req_ack || ClRobIsYounger(rr_idx_q))) begin
         rr_v_q <= 1'b0;
       end
       if (grant_fire[0] && is_branch) begin
@@ -579,6 +816,29 @@ module mosaic_cluster #(
         rr_taken_q <= br_is_taken;
 `endif
         rr_v_q     <= 1'b1;
+      end
+    end
+  end
+
+  // Wave 12C-2: Clock-only unreset payload register(s) for Pattern 19 dual-dest secondary WB
+  always_ff @(posedge clk) begin
+    for (int unsigned fl = 0; fl < CL_FUS_LANES; fl++) begin
+      if (!flush && (purge_state == ST_RUN) && grant_fire[fl] && is_alu[fl] &&
+          iq_grant_meta[fl].fus_alu2 && iq_grant_meta[fl].fus_dst2_v) begin
+        wb_fus_ev_q[fl].dst.tag      <= iq_grant_meta[fl].fus_dst2_tag;
+        wb_fus_ev_q[fl].dst.gen      <= iq_grant_meta[fl].fus_dst2_gen;
+        wb_fus_ev_q[fl].dst.x0       <= (iq_grant_meta[fl].fus_dst2_tag == '0);
+        wb_fus_ev_q[fl].value_valid  <= (iq_grant_meta[fl].fus_dst2_tag != '0);
+        wb_fus_ev_q[fl].value        <= fus_alu2_res_c[fl];
+        wb_fus_ev_q[fl].exc.valid    <= 1'b0;
+        wb_fus_ev_q[fl].exc.cause    <= '0;
+        wb_fus_ev_q[fl].exc.tval     <= '0;
+        wb_fus_ev_q[fl].is_store     <= 1'b0;
+        wb_fus_ev_q[fl].is_load      <= 1'b0;
+        wb_fus_ev_q[fl].id.hart      <= CL_HART_W'(HART_ID);
+        wb_fus_ev_q[fl].id.rob_index <= iq_grant_uop[fl][CL_UOP_ID_W-1 -: CL_IDX_W];
+        wb_fus_ev_q[fl].id.rob_gen   <= iq_grant_uop[fl][CL_UOP_W +: CL_RGEN_W];
+        wb_fus_ev_q[fl].id.uop_index <= CL_UOP_W'(1);
       end
     end
   end
@@ -679,7 +939,8 @@ module mosaic_cluster #(
   // link and any uop with no destination contribute nothing.
   assign bp_p_valid = grant_fire[0] &&
                       (iq_grant_dst_tag[0] != {CL_TAG_W{1'b0}}) &&
-                      (is_alu[0] || (is_branch && iq_grant_meta[0].writes_link));
+                      (is_alu[0] || (is_branch && (iq_grant_meta[0].writes_link ||
+                                                   iq_grant_meta[0].fus_cmpbr)));
 
   mosaic_cluster_bypass u_bypass (
       .clk            (clk),
@@ -697,8 +958,10 @@ module mosaic_cluster #(
       .p_rob_index    (iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W]),
       .p_rob_gen      (iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W]),
       .p_uop_index    (iq_grant_uop[0][CL_UOP_W-1:0]),
-      .p_value        (is_branch ? br_link : alu_result[0]),
-      .flush          (flush),
+      .p_value        ((is_branch && !iq_grant_meta[0].fus_cmpbr) ? br_link
+                       : ((is_alu[0] && iq_grant_meta[0].fus_alu2 && !iq_grant_meta[0].fus_dst2_v)
+                          ? fus_alu2_res_c[0] : alu_result[0])),
+      .flush          (flush || (pflush_valid_i && bp_slot_valid && ClRobIsYounger(bp_slot_rob_index))),
       // The durable broadcast, so the unit's own fallback rule is the same one
       // the queue already takes.
       .w_valid        (wu_valid),
@@ -747,7 +1010,7 @@ module mosaic_cluster #(
   logic [CL_IGEN_W-1:0]    wu2_gen_eff;
   logic [CL_XLEN-1:0]      wu2_val_eff;
 
-  assign fast_bp_use_wb = fast_bypass_i && !bp_src_valid && !flush &&
+  assign fast_bp_use_wb = fast_bypass_i && !bp_src_valid && !flush && !pflush_valid_i &&
                           (purge_state == ST_RUN) && wb_valid && wb_ev.value_valid;
   assign bp_wu2_valid   = (fab_dyn && bp_src_valid) || fast_bp_use_wb;
   assign wu2_tag_eff    = bp_src_valid ? bp_src_tag : wb_ev.dst.tag;
@@ -768,11 +1031,14 @@ module mosaic_cluster #(
   // port list, so it cannot be overridden and is not: the generated package is
   // the only source of the geometry on both sides.
 /* verilator lint_off PINCONNECTEMPTY */
-  mosaic_iq u_iq (
+  mosaic_iq #(
+      .EXTRA_WU        (EXTRA_WU),
+      .FUS_ALU_ANY_LANE(FUS_ALU_PER_LANE && (CL_ALU_PER_CLUSTER >= 2))
+  ) u_iq (
       .clk             (clk),
       .rst             (rst),
 
-      .ins_valid       (ins_valid && !flush && (purge_state == ST_RUN)),
+      .ins_valid       (ins_valid && !flush && !pflush_valid_i && (purge_state == ST_RUN)),
       .ins_ready       (iq_ins_ready),
       .ins_uop         (ins_uop),
       .ins_meta        (ins_meta),
@@ -791,6 +1057,25 @@ module mosaic_cluster #(
       .ins_src3_val    (ins_src3_val),
       .ins_dst_tag     (ins_dst_tag),
       .ins_dst_gen     (ins_dst_gen),
+      .ins1_valid      (ins1_valid && !flush && !pflush_valid_i && (purge_state == ST_RUN)),
+      .ins1_ready      (iq_ins1_ready),
+      .ins1_uop        (ins1_uop),
+      .ins1_meta       (ins1_meta),
+      .ins1_imm        (ins1_imm),
+      .ins1_src1_tag   (ins1_src1_tag),
+      .ins1_src1_gen   (ins1_src1_gen),
+      .ins1_src1_ready (ins1_src1_ready),
+      .ins1_src1_val   (ins1_src1_val),
+      .ins1_src2_tag   (ins1_src2_tag),
+      .ins1_src2_gen   (ins1_src2_gen),
+      .ins1_src2_ready (ins1_src2_ready),
+      .ins1_src2_val   (ins1_src2_val),
+      .ins1_src3_tag   (ins1_src3_tag),
+      .ins1_src3_gen   (ins1_src3_gen),
+      .ins1_src3_ready (ins1_src3_ready),
+      .ins1_src3_val   (ins1_src3_val),
+      .ins1_dst_tag    (ins1_dst_tag),
+      .ins1_dst_gen    (ins1_dst_gen),
 
       .wu_valid        (wu_valid),
       .wu_tag          (wu_tag),
@@ -821,6 +1106,10 @@ module mosaic_cluster #(
       .wu6_tag         (wu6_tag),
       .wu6_gen         (wu6_gen),
       .wu6_val         (wu6_val),
+      .wux_valid       (wux_valid),
+      .wux_tag         (wux_tag),
+      .wux_gen         (wux_gen),
+      .wux_val         (wux_val),
 
       .grant_enable    (iq_grant_enable),
       .grant_valid     (iq_grant_valid),
@@ -840,6 +1129,9 @@ module mosaic_cluster #(
       .kill_rob_gen    (iq_kill_gen),
       .kill_younger    (iq_kill_younger),
       .flush_all_i     (fast_flush_i && flush),
+      .pflush_valid_i  (pflush_valid_i),
+      .pflush_head_i   (pflush_head_i),
+      .pflush_keep_i   (pflush_keep_i),
 
       .o_occupied      (o_occupied),
       .o_count         (iq_count),

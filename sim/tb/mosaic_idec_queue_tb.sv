@@ -57,15 +57,19 @@ module mosaic_idec_queue_tb (
         assign out_bits[i][k] = '0;
       end
     end
+    /* verilator lint_off PINCONNECTEMPTY */
     mosaic_idec_queue #(.DEPTH(D), .PUSH_W(W), .POP_W(W)) u_queue (
         .clk(clk), .rst(rst), .push_valid(push_valid[i]),
         .push_count(CW'(push_count[i])), .push_lane_pc(pc),
         .push_lane_ctl(ctl), .push_lane_len(len), .push_lane_bits(bits),
         .push_ready(push_ready[i]), .pop_count(CW'(pop_count[i])),
         .out_valid(valid), .out_pc(result_pc), .out_ctl(result_ctl),
-        .out_len(result_len), .out_bits(result_bits), .purge(purge[i]),
+        .out_len(result_len), .out_bits(result_bits),
+        .obs_valid(), .obs_pc(), .obs_ctl(), .obs_len(), .obs_bits(),
+        .purge(purge[i]),
         .hold(hold[i]), .count(occupancy), .full(full[i])
     );
+    /* verilator lint_on PINCONNECTEMPTY */
   end
 endmodule
 `default_nettype wire

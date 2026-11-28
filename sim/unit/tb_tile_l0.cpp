@@ -43,6 +43,18 @@ void ClearInputs(Vmosaic_tile_l0* dut) {
   dut->req_virt_i            = 0;
   dut->req_vmid_i            = 0;
   dut->req_pin_i             = 0;
+  dut->req2_valid_i          = 0;
+  dut->req2_pa_i             = 0;
+  dut->req2_size_i           = 3;
+  dut->req2_line_inst_gen_i  = 1;
+  dut->req2_line_ver_i       = 1;
+  dut->req2_perm_gen_i       = 1;
+  dut->req2_asid_i           = 1;
+  dut->req2_owner_gen_i      = 1;
+  dut->req2_hart_id_i        = 0;
+  dut->req2_priv_i           = 0;
+  dut->req2_virt_i           = 0;
+  dut->req2_vmid_i           = 0;
   dut->fill_valid_i          = 0;
   dut->fill_clean_ok_i       = 1;
   dut->fill_conf_i           = 3;
@@ -63,6 +75,10 @@ void ClearInputs(Vmosaic_tile_l0* dut) {
   }
   dut->inv_store_i           = 0;
   dut->inv_store_pa_i        = 0;
+  dut->upd_store_i           = 0;
+  dut->upd_store_pa_i        = 0;
+  dut->upd_store_wdata_i     = 0;
+  dut->upd_store_wstrb_i     = 0;
   dut->inv_amo_i             = 0;
   dut->inv_amo_pa_i          = 0;
   dut->inv_snoop_i           = 0;
@@ -599,6 +615,106 @@ void RunTileL0Suite(Vmosaic_tile_l0* dut,
   dut->eval();
   rep->Check(dut->req_hit_o == 1 && dut->req_data_o == 0x0101010101010101ULL,
              "security: pinned entry pa_s2_w0 remained intact after concurrent fill");
+
+  // 9. Clean committed-store in-place byte update on populated sectors vs unpopulated zero-scrub
+  const uint64_t line9 = 0x80005000ULL;
+  PopulateLine(dut, clk, line9, /*sector_mask=*/0x1, /*inst_gen=*/1, /*line_ver=*/1, 0x1122334455667788ULL);
+  const uint32_t inv_before_upd = dut->inv_ctr_o;
+
+  ClearInputs(dut);
+  dut->req_valid_i       = 1;
+  dut->req_pa_i          = line9;
+  dut->req_size_i        = 3;
+  dut->upd_store_i       = 1;
+  dut->upd_store_pa_i    = line9;
+  dut->upd_store_wdata_i = 0x00000000DEADBEEFULL;
+  dut->upd_store_wstrb_i = 0x0F;
+  dut->eval();
+  rep->Check(dut->req_hit_o == 0 && dut->req_fallback_o == 1,
+             "upd_store: same-cycle lookup misses conservatively during update");
+  Step(dut, clk);
+
+  ClearInputs(dut);
+  dut->req_valid_i = 1;
+  dut->req_pa_i    = line9;
+  dut->req_size_i  = 3;
+  dut->eval();
+  const uint8_t hit_way9 = dut->req_hit_way_o;
+  rep->Check(dut->req_hit_o == 1 && dut->req_data_o == 0x11223344DEADBEEFULL &&
+                 dut->inv_ctr_o == inv_before_upd,
+             "upd_store: populated sector updates bytes in-place without invalidation");
+
+  // Unpopulated sector update must trigger full invalidation and zero-scrub
+  ClearInputs(dut);
+  dut->upd_store_i       = 1;
+  dut->upd_store_pa_i    = line9 + 0x10;  // sector 1 (unpopulated)
+  dut->upd_store_wdata_i = 0xCAFEBABE12345678ULL;
+  dut->upd_store_wstrb_i = 0xFF;
+  Step(dut, clk);
+
+  ClearInputs(dut);
+  dut->dbg_set_i = 0;
+  dut->dbg_way_i = hit_way9;
+  dut->eval();
+  rep->Check(dut->dbg_valid_o == 0 && dut->dbg_data_w0_o == 0 &&
+                 dut->inv_ctr_o == inv_before_upd + 1,
+             "upd_store: unpopulated sector invalidates line and zero-scrubs word 0");
+
+  // 10. Dual-read-port (2R1W) concurrent zero-wait hits, invalidation override & domain isolation
+  Reset(dut, clk);
+  const uint64_t line10a = 0x80006000ULL;
+  const uint64_t line10b = 0x80006040ULL;
+  ClearInputs(dut);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = line10a;
+  for (int w = 0; w < 8; ++w) SetFillWord(dut->fill_data_i, w, 0x10A0000000000000ULL + uint64_t(w));
+  Step(dut, clk);
+
+  ClearInputs(dut);
+  dut->fill_valid_i = 1;
+  dut->fill_pa_i    = line10b;
+  for (int w = 0; w < 8; ++w) SetFillWord(dut->fill_data_i, w, 0x20B0000000000000ULL + uint64_t(w));
+  Step(dut, clk);
+
+  // Concurrent hits on two different lines & words
+  const uint32_t hits_before_10 = dut->hit_ctr_o;
+  ClearInputs(dut);
+  dut->req_valid_i  = 1;
+  dut->req_pa_i     = line10a + 16;  // word 2
+  dut->req_size_i   = 3;
+  dut->req2_valid_i = 1;
+  dut->req2_pa_i    = line10b + 24;  // word 3
+  dut->req2_size_i  = 3;
+  dut->eval();
+  rep->Check(dut->req_hit_o == 1 && dut->req_data_o == 0x10A0000000000002ULL &&
+                 dut->req2_hit_o == 1 && dut->req2_data_o == 0x20B0000000000003ULL,
+             "2R1W: concurrent Port 0 & Port 1 hits return independent exact 64-bit words");
+  Step(dut, clk);
+  rep->Check(dut->hit_ctr_o == hits_before_10 + 2,
+             "2R1W: concurrent dual hit increments hit_ctr_o by +2");
+
+  // Port 1 same-line concurrent hit + Port 1 cross-domain rejection + store inv override
+  ClearInputs(dut);
+  dut->req_valid_i  = 1;
+  dut->req_pa_i     = line10a + 8;
+  dut->req2_valid_i = 1;
+  dut->req2_pa_i    = line10a + 32;
+  dut->req2_asid_i  = 99;  // mismatch!
+  dut->eval();
+  rep->Check(dut->req_hit_o == 1 && dut->req2_hit_o == 0 && dut->req2_fallback_o == 1,
+             "2R1W: Port 1 cross-ASID lookup is rejected while Port 0 hits");
+
+  ClearInputs(dut);
+  dut->req_valid_i   = 1;
+  dut->req_pa_i      = line10a + 8;
+  dut->req2_valid_i  = 1;
+  dut->req2_pa_i     = line10b + 8;
+  dut->inv_store_i   = 1;
+  dut->inv_store_pa_i = line10b;  // invalidates Port 1 line only
+  dut->eval();
+  rep->Check(dut->req_hit_o == 1 && dut->req2_hit_o == 0 && dut->req2_fallback_o == 1,
+             "2R1W: inv_store_i overrides same-cycle Port 1 hit without blocking unrelated Port 0");
+  Step(dut, clk);
 }
 
 }  // namespace

@@ -614,6 +614,7 @@ module mosaic_iq_tb (
       .ins_src3_val  ('0),
       .ins_dst_tag   (ins_dst_tag_s),
       .ins_dst_gen   (ins_dst_gen_s),
+      .ins1_ready    (),
       .wu_valid      (wu_valid_s),
       .wu_tag        (wu_tag_s),
       .wu_gen        (wu_gen_s),

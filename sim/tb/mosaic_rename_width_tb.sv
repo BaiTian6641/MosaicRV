@@ -41,6 +41,10 @@ module mosaic_rename_width_tb (
     input logic [TBN_GEN_W-1:0] commit_gen [0:3][0:3],
     output logic commit_accepted [0:3][0:3], commit_x0_dropped [0:3][0:3],
     input logic ckpt_valid [0:3], squash [0:3], flush_restore [0:3],
+    input logic [3:0] br_ckpt_take [0:3],
+    input logic [7:0] br_ckpt_id [0:3],
+    input logic br_rec_valid [0:3],
+    input logic [1:0] br_rec_id [0:3],
     output logic squash_accepted [0:3], squash_underflow [0:3], squash_not_committed [0:3], ckpt_committed [0:3], journal_overflow [0:3],
     output logic [TBN_TAG_W:0] free_count [0:3],
     output logic [TBN_JLEN_W-1:0] journal_free_count [0:3], dbg_j_len [0:3],
@@ -53,7 +57,13 @@ module mosaic_rename_width_tb (
     localparam int unsigned N = w+1;
     localparam int unsigned C = 4-w;
     /* verilator lint_off PINCONNECTEMPTY */
-    mosaic_rename #(.LANES(N), .COMMIT_LANES(C)) u_ren (
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [3:0] br_take_w;
+    logic [7:0] br_id_w;
+    assign br_take_w = br_ckpt_take[w];
+    assign br_id_w   = br_ckpt_id[w];
+    /* verilator lint_on UNUSEDSIGNAL */
+    mosaic_rename #(.LANES(N), .COMMIT_LANES(C), .NUM_BR_CKPT(4)) u_ren (
       .clk(clk), .rst(rst), .alloc_req(alloc_req[w][0:N-1]), .alloc_rd(alloc_rd[w][0:N-1]), .alloc_is_fp(alloc_is_fp[w][0:N-1]),
       .alloc_accepted(alloc_accepted[w][0:N-1]), .alloc_exhausted(alloc_exhausted[w][0:N-1]), .alloc_squashed(alloc_squashed[w][0:N-1]),
       .alloc_is_x0(alloc_is_x0[w][0:N-1]), .alloc_new_valid(alloc_new_valid[w][0:N-1]), .alloc_new_tag(alloc_new_tag[w][0:N-1]),
@@ -62,10 +72,14 @@ module mosaic_rename_width_tb (
       .rs_is_x0(rs_is_x0[w][0:3*N-1]), .rs_ready(rs_ready[w][0:3*N-1]), .rs_bypass(rs_bypass[w][0:3*N-1]), .rs_tag(rs_tag[w][0:3*N-1]), .rs_gen(rs_gen[w][0:3*N-1]),
       .wb_valid(wb_valid[w]), .wb_tag(wb_tag[w]), .wb_gen(wb_gen[w]), .wb_accepted(wb_accepted[w]), .wb_stale(wb_stale[w]), .wb_duplicate(wb_duplicate[w]),
       .wb1_valid(1'b0), .wb1_tag('0), .wb1_gen('0), .wb1_accepted(), .wb1_stale(), .wb1_duplicate(),
+      .wbx_accepted(), .wbx_stale(), .wbx_duplicate(),
       .free_valid(free_valid[w]), .free_tag(free_tag[w]), .free_gen(free_gen[w]), .free_accepted(free_accepted[w]), .free_stale(free_stale[w]), .free_double(free_double[w]),
       .commit_valid(commit_valid[w][0:C-1]), .commit_rd(commit_rd[w][0:C-1]), .commit_is_fp(commit_is_fp[w][0:C-1]), .commit_tag(commit_tag[w][0:C-1]), .commit_gen(commit_gen[w][0:C-1]),
       .commit_accepted(commit_accepted[w][0:C-1]), .commit_x0_dropped(commit_x0_dropped[w][0:C-1]),
-      .ckpt_valid(ckpt_valid[w]), .squash(squash[w]), .flush_restore(flush_restore[w]), .squash_accepted(squash_accepted[w]), .squash_underflow(squash_underflow[w]),
+      .ckpt_valid(ckpt_valid[w]), .squash(squash[w]), .flush_restore(flush_restore[w]),
+      .br_ckpt_take_i(br_take_w[N-1:0]), .br_ckpt_id_i(br_id_w[2*N-1:0]),
+      .br_rec_valid_i(br_rec_valid[w]), .br_rec_id_i(br_rec_id[w]),
+      .squash_accepted(squash_accepted[w]), .squash_underflow(squash_underflow[w]),
       .squash_not_committed(squash_not_committed[w]), .ckpt_committed(ckpt_committed[w]), .journal_overflow(journal_overflow[w]),
       .free_count(free_count[w]), .journal_free_count(journal_free_count[w]), .dbg_j_len(dbg_j_len[w]), .dbg_free_mask(dbg_free_mask[w]), .dbg_gen_valid(dbg_gen_valid[w]), .dbg_wb_done(dbg_wb_done[w]),
       .dbg_tag_gen(dbg_tag_gen[w]), .dbg_spec_map(dbg_spec_map[w]), .dbg_cmt_map(dbg_cmt_map[w]), .dbg_spec_map_fp(dbg_spec_map_fp[w]), .dbg_cmt_map_fp(dbg_cmt_map_fp[w])

@@ -70,7 +70,7 @@ module mosaic_lsu_pool #(
   logic [PIPE_ID_W-1:0] mem_hold_idx_q, rsp_hold_idx_q;
 
   generate
-    if (N < 1 || N > 2) begin : g_invalid_count
+    if (N < 1 || N > 4) begin : g_invalid_count
       mosaic_lsu_pool_requires_one_or_two_pipes u_bad();
     end
     for (genvar p = 0; p < N; p++) begin : g_pipe

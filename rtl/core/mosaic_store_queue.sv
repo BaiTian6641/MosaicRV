@@ -251,6 +251,8 @@ module mosaic_store_queue #(
     localparam int unsigned XLEN        = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned ROB_INDEX_W = mosaic_uop_pkg::ROB_INDEX_W,
     localparam int unsigned ROB_GEN_W   = mosaic_uop_pkg::ROB_GEN_W,
+    localparam int unsigned ROB_ENTRIES = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES,
+    localparam int unsigned OCC_W       = $clog2(ROB_ENTRIES + 1),
     localparam int unsigned ID_W        = $bits(mosaic_uop_pkg::uop_id_t),
 
     // Derived, so not overridable. CNT_W can hold 0..ENTRIES: the occupancy is a
@@ -288,6 +290,15 @@ module mosaic_store_queue #(
     input  logic                          alloc_addr_valid_i,
     input  logic [XLEN-1:0]               alloc_data_i,
     input  logic                          alloc_data_valid_i,
+    input  logic                          alloc2_valid_i = 1'b0,
+    output logic                          alloc2_ready_o,
+    input  mosaic_uop_pkg::uop_id_t       alloc2_id_i = '0,
+    input  logic [XLEN-1:0]               alloc2_base_i = {XLEN{1'b0}},
+    input  logic [XLEN-1:0]               alloc2_imm_i = {XLEN{1'b0}},
+    input  logic [2:0]                    alloc2_size_i = 3'd0,
+    input  logic                          alloc2_addr_valid_i = 1'b0,
+    input  logic [XLEN-1:0]               alloc2_data_i = {XLEN{1'b0}},
+    input  logic                          alloc2_data_valid_i = 1'b0,
 
     // ---------------------------------------------------------- late operand
     // The operand that was not ready at allocation. It is matched by identity to
@@ -303,6 +314,15 @@ module mosaic_store_queue #(
     input  logic                          fill_data_valid_i,
     output logic                          fill_hit_o,
     output logic                          fill_stale_o,
+    input  logic                          fill2_valid_i = 1'b0,
+    input  mosaic_uop_pkg::uop_id_t       fill2_id_i = '0,
+    input  logic [XLEN-1:0]               fill2_base_i = {XLEN{1'b0}},
+    input  logic [XLEN-1:0]               fill2_imm_i = {XLEN{1'b0}},
+    input  logic                          fill2_addr_valid_i = 1'b0,
+    input  logic [XLEN-1:0]               fill2_data_i = {XLEN{1'b0}},
+    input  logic                          fill2_data_valid_i = 1'b0,
+    output logic                          fill2_hit_o,
+    output logic                          fill2_stale_o,
 
     // ------------------------------------------------------ commit authorisation
     // Apply lane identities oldest-first against the advancing watermark.
@@ -324,6 +344,9 @@ module mosaic_store_queue #(
     input  logic [ROB_INDEX_W-1:0]        squash_from_index_i,
     input  logic [ROB_INDEX_W-1:0]        squash_tail_index_i,
     input  logic [ROB_GEN_W-1:0]          squash_gen_i,
+    input  logic                          pflush_valid_i = 1'b0,
+    input  logic [ROB_INDEX_W-1:0]        pflush_head_i = '0,
+    input  logic [OCC_W-1:0]              pflush_keep_i = '0,
 
     // ------------------------------------------------------- downstream memory
     // A store request to mosaic_lsu_endpoint, which owns the fault boundary. The
@@ -391,7 +414,7 @@ module mosaic_store_queue #(
     if (TOO_FEW_INDEX_BITS) begin : g_bad_index_bits
       mosaic_store_queue_contract_violation u_index_bits();
     end
-    if (COMMIT_LANES < 1 || COMMIT_LANES > 4) begin : g_bad_commit_lanes
+    if (COMMIT_LANES < 1 || COMMIT_LANES > 12) begin : g_bad_commit_lanes
       mosaic_store_queue_contract_violation u_commit_lanes();
     end
   endgenerate
@@ -438,6 +461,7 @@ module mosaic_store_queue #(
     mosaic_uop_pkg::uop_id_t id;
     logic [XLEN-1:0]         base;
     logic [XLEN-1:0]         imm;
+    logic [XLEN-1:0]         ea;
     logic [2:0]              size;
     logic [XLEN-1:0]         data;
     logic                    addr_valid;
@@ -486,16 +510,28 @@ module mosaic_store_queue #(
   logic [ROB_INDEX_W-1:0] squash_win_len_c;
   assign squash_win_len_c = squash_tail_index_i - squash_from_index_i;
 
+  function automatic logic [OCC_W-1:0] SqRobDistFromHead(
+      input logic [ROB_INDEX_W-1:0] idx,
+      input logic [ROB_INDEX_W-1:0] head
+  );
+    if (idx >= head) SqRobDistFromHead = OCC_W'(idx) - OCC_W'(head);
+    else             SqRobDistFromHead = (OCC_W'(ROB_ENTRIES) - OCC_W'(head)) + OCC_W'(idx);
+  endfunction
+
   logic [ENTRIES-1:0] squash_region_c;   // in the dead region
   logic [ENTRIES-1:0] squash_spared_c;   // ... and spared because authorised
   logic [ENTRIES-1:0] squash_drop_c;     // removed by the squash
   always_comb begin
     for (int unsigned i = 0; i < ENTRIES; i++) begin
-      squash_region_c[i] = resident_c[i] && squash_valid_i &&
-                           (squash_all_i ||
-                            ((ent_q[i].id.rob_gen == squash_gen_i) &&
-                             ((ent_q[i].id.rob_index - squash_from_index_i) <
-                              squash_win_len_c)));
+      squash_region_c[i] = resident_c[i] &&
+                           ((squash_valid_i &&
+                             (squash_all_i ||
+                              ((ent_q[i].id.rob_gen == squash_gen_i) &&
+                               ((ent_q[i].id.rob_index - squash_from_index_i) <
+                                squash_win_len_c)))) ||
+                            (pflush_valid_i &&
+                             (SqRobDistFromHead(ent_q[i].id.rob_index, pflush_head_i) >=
+                              pflush_keep_i)));
       squash_spared_c[i] = SQUASH_SPARES_AUTHORISED && squash_region_c[i] && auth_c[i];
       squash_drop_c[i]   = squash_region_c[i] && !squash_spared_c[i];
     end
@@ -513,43 +549,98 @@ module mosaic_store_queue #(
   end
 
   // ------------------------------------------------------- allocation accept
-  logic alloc_room_c;
-  assign alloc_room_c = (count_q < CNT_W'(ENTRIES)) || !ALLOC_REQUIRES_ROOM;
-  assign alloc_ready_o = alloc_room_c;
-  logic alloc_ok_c;
-  assign alloc_ok_c = alloc_valid_i && alloc_room_c;
+  logic alloc_room_c, alloc2_room_c;
+  assign alloc_room_c   = (count_q < CNT_W'(ENTRIES)) || !ALLOC_REQUIRES_ROOM;
+  assign alloc2_room_c  = (count_q < CNT_W'(ENTRIES - 1)) || !ALLOC_REQUIRES_ROOM;
+  assign alloc_ready_o  = alloc_room_c && !pflush_valid_i;
+  assign alloc2_ready_o = alloc2_room_c && !pflush_valid_i;
+  logic alloc_ok_c, alloc2_ok_c;
+  assign alloc_ok_c  = alloc_valid_i && alloc_room_c && !pflush_valid_i;
+  assign alloc2_ok_c = alloc2_valid_i && alloc2_room_c && !pflush_valid_i;
 
-  sq_entry_t alloc_entry_c;
+  sq_entry_t alloc_entry_c, alloc2_entry_c;
   always_comb begin
     alloc_entry_c.id         = alloc_id_i;
     alloc_entry_c.base       = alloc_base_i;
     alloc_entry_c.imm        = alloc_imm_i;
+    alloc_entry_c.ea         = alloc_base_i + alloc_imm_i;
     alloc_entry_c.size       = alloc_size_i;
     alloc_entry_c.data       = alloc_data_i;
     alloc_entry_c.addr_valid = alloc_addr_valid_i;
     alloc_entry_c.data_valid = alloc_data_valid_i;
+
+    alloc2_entry_c.id         = alloc2_id_i;
+    alloc2_entry_c.base       = alloc2_base_i;
+    alloc2_entry_c.imm        = alloc2_imm_i;
+    alloc2_entry_c.ea         = alloc2_base_i + alloc2_imm_i;
+    alloc2_entry_c.size       = alloc2_size_i;
+    alloc2_entry_c.data       = alloc2_data_i;
+    alloc2_entry_c.addr_valid = alloc2_addr_valid_i;
+    alloc2_entry_c.data_valid = alloc2_data_valid_i;
   end
 
   // ------------------------------------------------------------------ the fill
-  // Matched by identity against the oldest resident entry. A fill that names no
-  // resident entry is stale: the store either drained or was squashed.
-  logic             fill_found_c;
-  logic [IDX_W-1:0] fill_idx_c;
+  // Matched by identity against resident entries, preferring the oldest entry
+  // still missing the field being filled so an already-filled authorised entry
+  // whose rob_gen wrapped cannot shadow a newer speculative entry, while
+  // preserving oldest-resident fallback for redundant fills.
+  logic             fill_found_c, fill2_found_c;
+  logic [IDX_W-1:0] fill_idx_c, fill2_idx_c;
   always_comb begin
-    fill_found_c = 1'b0;
-    fill_idx_c   = {IDX_W{1'b0}};
+    logic             fill_need_found_v, fill2_need_found_v;
+    logic [IDX_W-1:0] fill_need_idx_v, fill2_need_idx_v;
+    logic             fill_any_found_v, fill2_any_found_v;
+    logic [IDX_W-1:0] fill_any_idx_v, fill2_any_idx_v;
+    logic             need1_v, need2_v;
+    fill_need_found_v  = 1'b0;
+    fill_need_idx_v    = {IDX_W{1'b0}};
+    fill_any_found_v   = 1'b0;
+    fill_any_idx_v     = {IDX_W{1'b0}};
+    fill2_need_found_v = 1'b0;
+    fill2_need_idx_v   = {IDX_W{1'b0}};
+    fill2_any_found_v  = 1'b0;
+    fill2_any_idx_v    = {IDX_W{1'b0}};
+    need1_v            = 1'b0;
+    need2_v            = 1'b0;
     for (int unsigned i = 0; i < ENTRIES; i++) begin
-      if (!fill_found_c && resident_c[i] && mosaic_uop_pkg::uop_id_eq(ent_q[i].id, fill_id_i)) begin
-        fill_found_c = 1'b1;
-        fill_idx_c   = IDX_W'(i);
+      if (resident_c[i] && mosaic_uop_pkg::uop_id_eq(ent_q[i].id, fill_id_i)) begin
+        need1_v = (fill_addr_valid_i && !ent_q[i].addr_valid) ||
+                  (fill_data_valid_i && !ent_q[i].data_valid);
+        if (!fill_need_found_v && need1_v) begin
+          fill_need_found_v = 1'b1;
+          fill_need_idx_v   = IDX_W'(i);
+        end
+        if (!fill_any_found_v) begin
+          fill_any_found_v = 1'b1;
+          fill_any_idx_v   = IDX_W'(i);
+        end
+      end
+      if (resident_c[i] && mosaic_uop_pkg::uop_id_eq(ent_q[i].id, fill2_id_i)) begin
+        need2_v = (fill2_addr_valid_i && !ent_q[i].addr_valid) ||
+                  (fill2_data_valid_i && !ent_q[i].data_valid);
+        if (!fill2_need_found_v && need2_v) begin
+          fill2_need_found_v = 1'b1;
+          fill2_need_idx_v   = IDX_W'(i);
+        end
+        if (!fill2_any_found_v) begin
+          fill2_any_found_v = 1'b1;
+          fill2_any_idx_v   = IDX_W'(i);
+        end
       end
     end
+    fill_found_c  = fill_need_found_v  ? 1'b1            : fill_any_found_v;
+    fill_idx_c    = fill_need_found_v  ? fill_need_idx_v : fill_any_idx_v;
+    fill2_found_c = fill2_need_found_v ? 1'b1            : fill2_any_found_v;
+    fill2_idx_c   = fill2_need_found_v ? fill2_need_idx_v : fill2_any_idx_v;
   end
 
-  assign fill_hit_o   = fill_valid_i && fill_found_c;
-  assign fill_stale_o = fill_valid_i && !fill_found_c;
-  logic fill_apply_c;
-  assign fill_apply_c = fill_valid_i && fill_found_c;
+  assign fill_hit_o    = fill_valid_i && fill_found_c;
+  assign fill_stale_o  = fill_valid_i && !fill_found_c;
+  assign fill2_hit_o   = fill2_valid_i && fill2_found_c;
+  assign fill2_stale_o = fill2_valid_i && !fill2_found_c;
+  logic fill_apply_c, fill2_apply_c;
+  assign fill_apply_c  = fill_valid_i && fill_found_c;
+  assign fill2_apply_c = fill2_valid_i && fill2_found_c;
 
   // The filled view of the current entries: the fill is applied to the entry it
   // names on the same edge it is accepted on, so a fill and a drain in one cycle
@@ -562,12 +653,25 @@ module mosaic_store_queue #(
         if (fill_addr_valid_i) begin
           ent_filled_c[i].base = fill_base_i;
           ent_filled_c[i].imm  = fill_imm_i;
+          ent_filled_c[i].ea   = fill_base_i + fill_imm_i;
         end
         if (fill_data_valid_i) begin
           ent_filled_c[i].data = fill_data_i;
         end
         ent_filled_c[i].addr_valid = ent_q[i].addr_valid || fill_addr_valid_i;
         ent_filled_c[i].data_valid = ent_q[i].data_valid || fill_data_valid_i;
+      end
+      if (fill2_apply_c && (fill2_idx_c == IDX_W'(i))) begin
+        if (fill2_addr_valid_i) begin
+          ent_filled_c[i].base = fill2_base_i;
+          ent_filled_c[i].imm  = fill2_imm_i;
+          ent_filled_c[i].ea   = fill2_base_i + fill2_imm_i;
+        end
+        if (fill2_data_valid_i) begin
+          ent_filled_c[i].data = fill2_data_i;
+        end
+        ent_filled_c[i].addr_valid = ent_filled_c[i].addr_valid || fill2_addr_valid_i;
+        ent_filled_c[i].data_valid = ent_filled_c[i].data_valid || fill2_data_valid_i;
       end
     end
   end
@@ -588,6 +692,7 @@ module mosaic_store_queue #(
       commit_idx_c[lane] = '0;
       for (int unsigned i = 0; i < ENTRIES; i++) begin
         if (!commit_found_c[lane] && resident_c[i] &&
+            (CNT_W'(i) >= commit_watermark_c) &&
             mosaic_uop_pkg::uop_id_eq(ent_q[i].id, commit_id_i[lane])) begin
           commit_found_c[lane] = 1'b1;
           commit_idx_c[lane] = IDX_W'(i);
@@ -747,6 +852,10 @@ module mosaic_store_queue #(
       ent_next_c[next_count_c[IDX_W-1:0]] = alloc_entry_c;
       next_count_c = next_count_c + CNT_W'(1);
     end
+    if (alloc2_ok_c && (next_count_c < CNT_W'(ENTRIES))) begin
+      ent_next_c[next_count_c[IDX_W-1:0]] = alloc2_entry_c;
+      next_count_c = next_count_c + CNT_W'(1);
+    end
   end
 
   // ------------------------------------------------------------- outputs
@@ -774,9 +883,9 @@ module mosaic_store_queue #(
   assign o_last_fault_id     = last_fault_id_q;
 
   always_comb begin
-    o_entry_pay = {ENTRIES*ENTRY_W{1'b0}};
     for (int unsigned i = 0; i < ENTRIES; i++) begin
       if (resident_c[i]) begin
+        o_entry_pay[i*ENTRY_W +: ENTRY_W]                 = {ENTRY_W{1'b0}};
         o_entry_pay[i*ENTRY_W + OFF_DATA_VALID +: 1]      = ent_q[i].data_valid;
         o_entry_pay[i*ENTRY_W + OFF_ADDR_VALID +: 1]      = ent_q[i].addr_valid;
         o_entry_pay[i*ENTRY_W + OFF_DATA +: XLEN]         = ent_q[i].data;
@@ -784,6 +893,8 @@ module mosaic_store_queue #(
         o_entry_pay[i*ENTRY_W + OFF_IMM +: XLEN]          = ent_q[i].imm;
         o_entry_pay[i*ENTRY_W + OFF_BASE +: XLEN]         = ent_q[i].base;
         o_entry_pay[i*ENTRY_W + OFF_ID +: ID_W]           = ent_q[i].id;
+      end else begin
+        o_entry_pay[i*ENTRY_W +: ENTRY_W]                 = {ENTRY_W{1'b0}};
       end
     end
   end
@@ -821,7 +932,7 @@ module mosaic_store_queue #(
       // so a load waiting for it would wait for nothing. `is_device_addr` is
       // the same predicate the serializer uses, so the query and the gate
       // cannot disagree about which addresses are devices.
-      if (resident_c[i] && mosaic_uop_pkg::is_device_addr(ent_q[i].base + ent_q[i].imm)) begin
+      if (resident_c[i] && mosaic_uop_pkg::is_device_addr(ent_q[i].ea)) begin
         continue;
       end
       if (resident_c[i] && !ent_q[i].addr_valid) begin
@@ -839,18 +950,16 @@ module mosaic_store_queue #(
       // The last match in program order is the youngest one, which is the one
       // the load must use.
       if (resident_c[i] && ent_q[i].addr_valid && ent_q[i].data_valid &&
-          FwdCovers(ent_q[i].base + ent_q[i].imm, ent_q[i].size)) begin
+          FwdCovers(ent_q[i].ea, ent_q[i].size)) begin
         fwd_found_c = 1'b1;
         fwd_idx_c   = IDX_W'(i);
       end
     end
   end
 
-  // The lane the matched store's data sits at. Only the low three bits of
-  // `base + imm` are needed to place the payload, and the low three bits of the
-  // sum are the sum of the low three bits, so no wider adder is inferred.
+  // The lane the matched store's data sits at (pre-computed at allocation/fill).
   logic [2:0] fwd_match_lane_c;
-  assign fwd_match_lane_c = ent_q[fwd_idx_c].base[2:0] + ent_q[fwd_idx_c].imm[2:0];
+  assign fwd_match_lane_c = ent_q[fwd_idx_c].ea[2:0];
   assign fwd_valid_o   = fwd_found_c;
   assign fwd_data_o    = ent_q[fwd_idx_c].data << {fwd_match_lane_c, 3'b000};
   assign fwd_blocked_o = fwd_blocked_c;
@@ -886,9 +995,9 @@ module mosaic_store_queue #(
       count_q    <= next_count_c;
       auth_cnt_q <= next_auth_cnt_c;
 
-      if (alloc_ok_c)         alloc_ctr_q        <= alloc_ctr_q + 32'd1;
-      if (fill_apply_c)       fill_ctr_q         <= fill_ctr_q + 32'd1;
-      if (fill_stale_o)       fill_stale_ctr_q   <= fill_stale_ctr_q + 32'd1;
+      if (alloc_ok_c || alloc2_ok_c) alloc_ctr_q      <= alloc_ctr_q + 32'(alloc_ok_c) + 32'(alloc2_ok_c);
+      if (fill_apply_c || fill2_apply_c) fill_ctr_q   <= fill_ctr_q + 32'(fill_apply_c) + 32'(fill2_apply_c);
+      if (fill_stale_o || fill2_stale_o) fill_stale_ctr_q <= fill_stale_ctr_q + 32'(fill_stale_o) + 32'(fill2_stale_o);
       // Sum accepted/refused lane events once, so multiple authorisations on
       // one edge advance the counters by the number of stores, not one.
       commit_ctr_q       <= commit_ctr_q + commit_count_c;

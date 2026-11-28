@@ -40,6 +40,9 @@ module mosaic_mpp_gate (
     input  logic        sfence_vma_i,
     input  logic        sec_domain_chg_i,
     input  logic        redirect_i,
+    // Optional security-domain isolation (Wave 10D-4, default-off)
+    input  logic        sec_ctx_flush_i = 1'b0,
+    input  logic [31:0] sec_dom_tag_i   = 32'd0,
 
     // Non-blocking fetch/predecode tap
     input  logic        fetch_valid_i,
@@ -149,6 +152,12 @@ module mosaic_mpp_gate (
     localparam logic MUT_IGNORE_PERM = 1'b1;
 `else
     localparam logic MUT_IGNORE_PERM = 1'b0;
+`endif
+
+`ifdef MOSAIC_QMAP_MUTANT_CROSS_DOM
+    localparam logic MUT_CROSS_DOM = 1'b1;
+`else
+    localparam logic MUT_CROSS_DOM = 1'b0;
 `endif
 
     // RV64 / RVC load-store predecoder (zero latches, pure combinational)
@@ -416,6 +425,7 @@ module mosaic_mpp_gate (
     logic [ENTRIES-1:0] mic_valid_q;
     logic [1:0]         mic_hart_q       [0:ENTRIES-1];
     logic [3:0]         mic_sec_dom_q    [0:ENTRIES-1];
+    logic [31:0]        mic_sec_tag_q    [0:ENTRIES-1];
     logic [15:0]        mic_sec_gen_q    [0:ENTRIES-1];
     logic [15:0]        mic_asid_gen_q   [0:ENTRIES-1];
     logic [15:0]        mic_code_gen_q   [0:ENTRIES-1];
@@ -488,7 +498,8 @@ module mosaic_mpp_gate (
     logic [63:0]      mic_pred_va_c;
 
     assign mic_idx_c     = fetch_pc_i[IDX_W:1];
-    assign ctx_inv_any_c = fence_i_i || sfence_vma_i || sec_domain_chg_i;
+    assign ctx_inv_any_c = fence_i_i || sfence_vma_i || sec_domain_chg_i ||
+                           (!MUT_CROSS_DOM && sec_ctx_flush_i);
 
     always_comb begin : mic_lookup_comb
         mic_tag_match_c = 1'b0;
@@ -498,6 +509,7 @@ module mosaic_mpp_gate (
         if (mic_valid_q[mic_idx_c] && !ctx_inv_any_c) begin
             mic_tag_match_c = (mic_hart_q[mic_idx_c]      == hart_id_i) &&
                               (mic_sec_dom_q[mic_idx_c]   == sec_domain_i) &&
+                              (MUT_CROSS_DOM || (mic_sec_tag_q[mic_idx_c] == sec_dom_tag_i)) &&
                               (mic_sec_gen_q[mic_idx_c]   == sec_gen_q) &&
                               (mic_asid_gen_q[mic_idx_c]  == asid_gen_q) &&
                               (mic_code_gen_q[mic_idx_c]  == code_gen_q) &&
@@ -682,6 +694,7 @@ module mosaic_mpp_gate (
         tr_tag_match_c = mic_valid_q[tr_idx_c] &&
                          (mic_hart_q[tr_idx_c]      == train_hart_id_i) &&
                          (mic_sec_dom_q[tr_idx_c]   == train_sec_domain_i) &&
+                         (MUT_CROSS_DOM || (mic_sec_tag_q[tr_idx_c] == sec_dom_tag_i)) &&
                          (mic_sec_gen_q[tr_idx_c]   == sec_gen_q) &&
                          (mic_asid_gen_q[tr_idx_c]  == asid_gen_q) &&
                          (mic_code_gen_q[tr_idx_c]  == code_gen_q) &&
@@ -712,6 +725,7 @@ module mosaic_mpp_gate (
             for (int unsigned i = 0; i < ENTRIES; i++) begin
                 mic_hart_q[i]       <= 2'd0;
                 mic_sec_dom_q[i]    <= 4'd0;
+                mic_sec_tag_q[i]    <= 32'd0;
                 mic_sec_gen_q[i]    <= 16'd0;
                 mic_asid_gen_q[i]   <= 16'd0;
                 mic_code_gen_q[i]   <= 16'd0;
@@ -736,9 +750,11 @@ module mosaic_mpp_gate (
                 code_gen_q <= code_gen_q + 16'd1;
                 if (code_gen_q == 16'hFFFF) mic_valid_q <= {ENTRIES{1'b0}};
             end
-            if (sec_domain_chg_i) begin
+            if (sec_domain_chg_i || (!MUT_CROSS_DOM && sec_ctx_flush_i)) begin
                 sec_gen_q <= sec_gen_q + 16'd1;
-                if (sec_gen_q == 16'hFFFF) mic_valid_q <= {ENTRIES{1'b0}};
+                if ((sec_gen_q == 16'hFFFF) || (!MUT_CROSS_DOM && sec_ctx_flush_i)) begin
+                    mic_valid_q <= {ENTRIES{1'b0}};
+                end
             end
 
             // Occurrence counter & pre-rename fusion tracker
@@ -805,6 +821,7 @@ module mosaic_mpp_gate (
                     mic_valid_q[tr_idx_c]      <= 1'b1;
                     mic_hart_q[tr_idx_c]       <= train_hart_id_i;
                     mic_sec_dom_q[tr_idx_c]    <= train_sec_domain_i;
+                    mic_sec_tag_q[tr_idx_c]    <= sec_dom_tag_i;
                     mic_sec_gen_q[tr_idx_c]    <= sec_gen_q;
                     mic_asid_gen_q[tr_idx_c]   <= asid_gen_q;
                     mic_code_gen_q[tr_idx_c]   <= code_gen_q;

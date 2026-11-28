@@ -96,13 +96,15 @@
    "properties": {
     "rename_width": {
      "type": "integer",
-     "enum": [1, 2, 3, 4],
-     "description": "Physical rename allocation/source lanes. Clean array interfaces resolve an ordered requested group with precise intra-group mappings and rollback; supported widths 1..4 include non-power-of-two width3."
+     "minimum": 1,
+     "maximum": 10,
+     "description": "Physical rename allocation/source lanes. Clean array interfaces resolve an ordered requested group with precise intra-group mappings and rollback; supported widths 1..10."
     },
     "dispatch_width": {
      "type": "integer",
-     "enum": [1, 2, 3, 4],
-     "description": "Decoded dispatch group width. The decoded queue and dispatcher preserve the accepted ordered prefix, retaining unallocated tails and serializing special classes; supported widths 1..4."
+     "minimum": 1,
+     "maximum": 10,
+     "description": "Decoded dispatch group width. The decoded queue and dispatcher preserve the accepted ordered prefix, retaining unallocated tails and serializing special classes; supported widths 1..10."
     }
    }
   },
@@ -127,8 +129,8 @@
     "commit_width": {
      "type": "integer",
      "minimum": 1,
-     "maximum": 4,
-     "description": "Independent architectural macro retirement width, emitted as MOSAIC_RETIRE_WIDTH (default dispatch width). Supports 1..4 complete ordered heads; special CSR/branch/vector/memory service remains head-only with precise preflight and interrupt boundaries."
+     "maximum": 12,
+     "description": "Independent architectural macro retirement width, emitted as MOSAIC_RETIRE_WIDTH (default dispatch width). Supports 1..12 complete ordered heads; special CSR/branch/vector/memory service remains head-only with precise preflight and interrupt boundaries."
     }
    }
   },
@@ -175,8 +177,8 @@
     "clusters": {
      "type": "integer",
      "minimum": 1,
-     "maximum": 4,
-     "description": "Issue clusters, consumed by the RTL: mosaic_core.sv generates one mosaic_cluster instance per value (the g_cluster fabric), and mosaic_dispatch.sv, the writeback arbiter's producer set, the redirect arbiter's per-cluster port set (mosaic_redirect_arb.sv) and mosaic_lease_alloc's bookkeeping all size themselves from the same MOSAIC_CLUSTERS constant -- so every value in 1..4 is a real elaborated topology with per-cluster request/grant/wakeup/result/redirect ownership. The shared MUL/DIV and FP units are reached through cluster 0's queue in every topology. Counts outside 1..4 fail at the schema, in config_check's impossible-combination gate and again at RTL elaboration (mosaic_core's g_bad_clusters)."
+     "maximum": 6,
+     "description": "Issue clusters, consumed by the RTL: mosaic_core.sv generates one mosaic_cluster instance per value (the g_cluster fabric), and mosaic_dispatch.sv, the writeback arbiter's producer set, the redirect arbiter's per-cluster port set (mosaic_redirect_arb.sv) and mosaic_lease_alloc's bookkeeping all size themselves from the same MOSAIC_CLUSTERS constant -- so every value in 1..6 is a real elaborated topology with per-cluster request/grant/wakeup/result/redirect ownership. The shared MUL/DIV and FP units are reached through cluster 0's queue in every topology. Counts outside 1..6 fail at the schema, in config_check's impossible-combination gate and again at RTL elaboration (mosaic_core's g_bad_clusters)."
     },
     "iq_entries_per_cluster": {
      "type": "integer",
@@ -232,7 +234,7 @@
     "units": {
      "type": "integer",
      "minimum": 1,
-     "maximum": 2,
+     "maximum": 4,
      "description": "Real independently occupied LSU endpoint pipes sharing tagged cache ownership, a central reservation and ordered store drain."
     },
     "lq_entries": {

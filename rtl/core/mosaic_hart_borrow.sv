@@ -5,7 +5,9 @@
 // isolation, and STOP_ADMIT -> DRAIN -> ACK -> PUBLISH owner transitions.
 
 module mosaic_hart_borrow #(
-    parameter int unsigned MAX_CREDITS = 8
+    parameter int unsigned MAX_CREDITS = 8,
+    parameter int unsigned ROB_IDX_W   = 6,
+    parameter int unsigned PRD_W       = 7
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -23,40 +25,40 @@ module mosaic_hart_borrow #(
     input  logic [1:0]  flush_valid_i,
 
     // Issue request from Hart 0 and Hart 1
-    input  logic        h0_req_valid_i,
-    output logic        h0_req_ready_o,
-    input  logic        h0_prefer_borrowed_i,
-    input  logic [2:0]  h0_op_i,        // 0=ADD, 1=SUB, 2=XOR, 3=MUL, 4=SLT
-    input  logic [63:0] h0_rs1_i,
-    input  logic [63:0] h0_rs2_i,
-    input  logic [5:0]  h0_rob_idx_i,
-    input  logic [6:0]  h0_prd_i,
-    input  logic [7:0]  h0_macro_tag_i,
+    input  logic                 h0_req_valid_i,
+    output logic                 h0_req_ready_o,
+    input  logic                 h0_prefer_borrowed_i,
+    input  logic [2:0]           h0_op_i,        // 0=ADD, 1=SUB, 2=XOR, 3=MUL, 4=SLT
+    input  logic [63:0]          h0_rs1_i,
+    input  logic [63:0]          h0_rs2_i,
+    input  logic [ROB_IDX_W-1:0] h0_rob_idx_i,
+    input  logic [PRD_W-1:0]     h0_prd_i,
+    input  logic [7:0]           h0_macro_tag_i,
 
-    input  logic        h1_req_valid_i,
-    output logic        h1_req_ready_o,
-    input  logic [2:0]  h1_op_i,
-    input  logic [63:0] h1_rs1_i,
-    input  logic [63:0] h1_rs2_i,
-    input  logic [5:0]  h1_rob_idx_i,
-    input  logic [6:0]  h1_prd_i,
-    input  logic [7:0]  h1_macro_tag_i,
+    input  logic                 h1_req_valid_i,
+    output logic                 h1_req_ready_o,
+    input  logic [2:0]           h1_op_i,
+    input  logic [63:0]          h1_rs1_i,
+    input  logic [63:0]          h1_rs2_i,
+    input  logic [ROB_IDX_W-1:0] h1_rob_idx_i,
+    input  logic [PRD_W-1:0]     h1_prd_i,
+    input  logic [7:0]           h1_macro_tag_i,
 
     // Home completion writeback channels (strictly per-home-hart RAT/ROB/PRF)
-    output logic        h0_wb_valid_o,
-    output logic        h0_wb_from_borrowed_o,
-    output logic [5:0]  h0_wb_rob_idx_o,
-    output logic [6:0]  h0_wb_prd_o,
-    output logic [7:0]  h0_wb_macro_tag_o,
-    output logic [3:0]  h0_wb_owner_gen_o,
-    output logic [63:0] h0_wb_data_o,
+    output logic                 h0_wb_valid_o,
+    output logic                 h0_wb_from_borrowed_o,
+    output logic [ROB_IDX_W-1:0] h0_wb_rob_idx_o,
+    output logic [PRD_W-1:0]     h0_wb_prd_o,
+    output logic [7:0]           h0_wb_macro_tag_o,
+    output logic [3:0]           h0_wb_owner_gen_o,
+    output logic [63:0]          h0_wb_data_o,
 
-    output logic        h1_wb_valid_o,
-    output logic [5:0]  h1_wb_rob_idx_o,
-    output logic [6:0]  h1_wb_prd_o,
-    output logic [7:0]  h1_wb_macro_tag_o,
-    output logic [3:0]  h1_wb_owner_gen_o,
-    output logic [63:0] h1_wb_data_o,
+    output logic                 h1_wb_valid_o,
+    output logic [ROB_IDX_W-1:0] h1_wb_rob_idx_o,
+    output logic [PRD_W-1:0]     h1_wb_prd_o,
+    output logic [7:0]           h1_wb_macro_tag_o,
+    output logic [3:0]           h1_wb_owner_gen_o,
+    output logic [63:0]          h1_wb_data_o,
 
     // Credit and telemetry outputs
     output logic [3:0]  h0_credits_o,
@@ -82,22 +84,22 @@ module mosaic_hart_borrow #(
     logic [15:0] borrow_cnt_q, trans_cycles_q;
 
     // Local FU0 (1-cycle latency) and Donor FU1 (2-cycle remote transport + execute latency)
-    logic        fu0_valid_q;
-    logic        fu0_home_hart_q;
-    logic [5:0]  fu0_rob_idx_q;
-    logic [6:0]  fu0_prd_q;
-    logic [7:0]  fu0_macro_tag_q;
-    logic [3:0]  fu0_gen_q;
-    logic [63:0] fu0_res_q;
+    logic                 fu0_valid_q;
+    logic                 fu0_home_hart_q;
+    logic [ROB_IDX_W-1:0] fu0_rob_idx_q;
+    logic [PRD_W-1:0]     fu0_prd_q;
+    logic [7:0]           fu0_macro_tag_q;
+    logic [3:0]           fu0_gen_q;
+    logic [63:0]          fu0_res_q;
 
-    logic        fu1_s0_valid_q, fu1_s1_valid_q;
-    logic        fu1_s0_home_hart_q, fu1_s1_home_hart_q;
-    logic        fu1_s0_borrowed_q, fu1_s1_borrowed_q;
-    logic [5:0]  fu1_s0_rob_idx_q, fu1_s1_rob_idx_q;
-    logic [6:0]  fu1_s0_prd_q, fu1_s1_prd_q;
-    logic [7:0]  fu1_s0_macro_tag_q, fu1_s1_macro_tag_q;
-    logic [3:0]  fu1_s0_gen_q, fu1_s1_gen_q;
-    logic [63:0] fu1_s0_res_q, fu1_s1_res_q;
+    logic                 fu1_s0_valid_q, fu1_s1_valid_q;
+    logic                 fu1_s0_home_hart_q, fu1_s1_home_hart_q;
+    logic                 fu1_s0_borrowed_q, fu1_s1_borrowed_q;
+    logic [ROB_IDX_W-1:0] fu1_s0_rob_idx_q, fu1_s1_rob_idx_q;
+    logic [PRD_W-1:0]     fu1_s0_prd_q, fu1_s1_prd_q;
+    logic [7:0]           fu1_s0_macro_tag_q, fu1_s1_macro_tag_q;
+    logic [3:0]           fu1_s0_gen_q, fu1_s1_gen_q;
+    logic [63:0]          fu1_s0_res_q, fu1_s1_res_q;
 
     assign active_mode_o        = active_mode_q;
     assign fsm_state_o          = fsm_q;
@@ -113,12 +115,12 @@ module mosaic_hart_borrow #(
         input logic [63:0] b
     );
         unique case (op)
-            3'd0: return a + b;
-            3'd1: return a - b;
-            3'd2: return a ^ b;
-            3'd3: return a * b;
-            3'd4: return ($signed(a) < $signed(b)) ? 64'd1 : 64'd0;
-            default: return a + b;
+            3'd0: exec_alu = a + b;
+            3'd1: exec_alu = a - b;
+            3'd2: exec_alu = a ^ b;
+            3'd3: exec_alu = a * b;
+            3'd4: exec_alu = ($signed(a) < $signed(b)) ? 64'd1 : 64'd0;
+            default: exec_alu = a + b;
         endcase
     endfunction
 
@@ -232,8 +234,8 @@ module mosaic_hart_borrow #(
 
             fu0_valid_q        <= 1'b0;
             fu0_home_hart_q    <= 1'b0;
-            fu0_rob_idx_q      <= 6'd0;
-            fu0_prd_q          <= 7'd0;
+            fu0_rob_idx_q      <= {ROB_IDX_W{1'b0}};
+            fu0_prd_q          <= {PRD_W{1'b0}};
             fu0_macro_tag_q    <= 8'd0;
             fu0_gen_q          <= 4'd0;
             fu0_res_q          <= 64'd0;
@@ -241,8 +243,8 @@ module mosaic_hart_borrow #(
             fu1_s0_valid_q     <= 1'b0;
             fu1_s0_home_hart_q <= 1'b0;
             fu1_s0_borrowed_q  <= 1'b0;
-            fu1_s0_rob_idx_q   <= 6'd0;
-            fu1_s0_prd_q       <= 7'd0;
+            fu1_s0_rob_idx_q   <= {ROB_IDX_W{1'b0}};
+            fu1_s0_prd_q       <= {PRD_W{1'b0}};
             fu1_s0_macro_tag_q <= 8'd0;
             fu1_s0_gen_q       <= 4'd0;
             fu1_s0_res_q       <= 64'd0;
@@ -250,8 +252,8 @@ module mosaic_hart_borrow #(
             fu1_s1_valid_q     <= 1'b0;
             fu1_s1_home_hart_q <= 1'b0;
             fu1_s1_borrowed_q  <= 1'b0;
-            fu1_s1_rob_idx_q   <= 6'd0;
-            fu1_s1_prd_q       <= 7'd0;
+            fu1_s1_rob_idx_q   <= {ROB_IDX_W{1'b0}};
+            fu1_s1_prd_q       <= {PRD_W{1'b0}};
             fu1_s1_macro_tag_q <= 8'd0;
             fu1_s1_gen_q       <= 4'd0;
             fu1_s1_res_q       <= 64'd0;

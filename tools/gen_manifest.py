@@ -486,7 +486,7 @@ def render_sv_id_package(bundle: config_check.Bundle) -> str:
     add("    logic [MOSAIC_CNT_W_UOP_SEQUENCE-1:0] diff;")
     add("    begin")
     add("      diff = a - b;")
-    add("      seq_older = (diff != '0) && (diff[MOSAIC_CNT_W_UOP_SEQUENCE-1]);")
+    add("      seq_older = (|diff) && (diff[MOSAIC_CNT_W_UOP_SEQUENCE-1]);")
     add("    end")
     add("  endfunction")
     add("")

@@ -7,7 +7,8 @@
 // reconfiguration, remote-operand, and ROB inefficiency costs.
 
 module mosaic_core_fusion #(
-    parameter int unsigned RECONFIG_CYCLES = 4
+    parameter int unsigned RECONFIG_CYCLES = 4,
+    parameter int unsigned BASE_WIDTH      = 2
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -18,7 +19,7 @@ module mosaic_core_fusion #(
     input  logic        sw_coop_ack_i,       // OS/software cooperative barrier ack for donor hart
     input  logic        h0_inflight_busy_i,
     input  logic        h1_inflight_busy_i,
-    input  logic [3:0]  pending_obligations_i,
+    input  logic [7:0]  pending_obligations_i,
 
     // Per-hart architectural state snapshots
     input  logic [63:0] h0_pc_i,
@@ -28,7 +29,7 @@ module mosaic_core_fusion #(
 
     // Workload step & fault/interrupt inputs
     input  logic        step_valid_i,
-    input  logic [2:0]  step_uops_i,
+    input  logic [4:0]  step_uops_i,
     input  logic        step_remote_op_i,
     input  logic        fault_or_irq_i,
 
@@ -36,10 +37,10 @@ module mosaic_core_fusion #(
     output logic [2:0]  fusion_state_o,
     output logic        fused_active_o,
     output logic        protocol_reject_o,
-    output logic [3:0]  effective_width_o,
+    output logic [4:0]  effective_width_o,
     output logic [63:0] h0_saved_pc_o,
     output logic [63:0] h1_saved_pc_o,
-    output logic [3:0]  remaining_obligations_o,
+    output logic [7:0]  remaining_obligations_o,
     output logic [15:0] reconfig_cost_cycles_o,
     output logic [15:0] remote_op_cost_cycles_o,
     output logic [15:0] rob_ineff_cycles_o,
@@ -53,16 +54,24 @@ module mosaic_core_fusion #(
     localparam logic [2:0] FS_SPLIT_DRAIN = 3'd4;
     localparam logic [2:0] FS_RESTORE     = 3'd5;
 
+    localparam logic [4:0] BASE_W_P  = 5'(BASE_WIDTH);
+    localparam logic [4:0] FUSED_W_P = 5'(2 * BASE_WIDTH);
+
     logic [2:0]  state_q;
     logic        reject_q;
     logic [63:0] h0_pc_saved_q, h1_pc_saved_q;
-    logic [3:0]  oblig_q, phase_cnt_q;
+    logic [7:0]  oblig_q, phase_cnt_q;
     logic [15:0] reconfig_cost_q, remote_cost_q, rob_ineff_q, retired_q;
 
     assign fusion_state_o          = state_q;
     assign fused_active_o          = (state_q == FS_FUSED_RUN);
     assign protocol_reject_o       = reject_q;
-    assign effective_width_o       = (state_q == FS_FUSED_RUN) ? 4'd4 : 4'd2;
+`ifdef MOSAIC_FUSION_MUTANT_WIDTH_CLAMP_4
+    // Negative control: legacy 2xW2 hardcoded 4-wide clamp ignores BASE_WIDTH > 2.
+    assign effective_width_o       = (state_q == FS_FUSED_RUN) ? 5'd4 : 5'd2;
+`else
+    assign effective_width_o       = (state_q == FS_FUSED_RUN) ? FUSED_W_P : BASE_W_P;
+`endif
     assign h0_saved_pc_o           = h0_pc_saved_q;
     assign h1_saved_pc_o           = h1_pc_saved_q;
     assign remaining_obligations_o = oblig_q;
@@ -79,8 +88,8 @@ module mosaic_core_fusion #(
             reject_q        <= 1'b0;
             h0_pc_saved_q   <= 64'd0;
             h1_pc_saved_q   <= 64'd0;
-            oblig_q         <= 4'd0;
-            phase_cnt_q     <= 4'd0;
+            oblig_q         <= 8'd0;
+            phase_cnt_q     <= 8'd0;
             reconfig_cost_q <= 16'd0;
             remote_cost_q   <= 16'd0;
             rob_ineff_q     <= 16'd0;
@@ -91,7 +100,7 @@ module mosaic_core_fusion #(
             unique case (state_q)
                 FS_INDEPENDENT: begin
                     if (step_valid_i) begin
-                        retired_q <= retired_q + {13'd0, (step_uops_i > 3'd2) ? 3'd2 : step_uops_i};
+                        retired_q <= retired_q + {11'd0, (step_uops_i > BASE_W_P) ? BASE_W_P : step_uops_i};
                     end
                     if (fuse_req_i) begin
 `ifdef MOSAIC_FUSION_MUTANT_UNSAFE_MERGE
@@ -107,7 +116,7 @@ module mosaic_core_fusion #(
                             h0_pc_saved_q   <= h0_pc_i;
                             h1_pc_saved_q   <= h1_pc_i;
                             oblig_q         <= pending_obligations_i;
-                            phase_cnt_q     <= 4'd1;
+                            phase_cnt_q     <= 8'd1;
                             reconfig_cost_q <= reconfig_cost_q + 16'd1;
                             state_q         <= FS_STOP_ADMIT;
                         end
@@ -123,17 +132,17 @@ module mosaic_core_fusion #(
                 FS_DRAIN_EXPORT: begin
                     reconfig_cost_q <= reconfig_cost_q + 16'd1;
 `ifdef MOSAIC_FUSION_MUTANT_DROP_OBLIGATION
-                    oblig_q <= 4'd0;
+                    oblig_q <= 8'd0;
                     state_q <= FS_FUSED_RUN;
 `else
-                    if (oblig_q != 4'd0) begin
-                        oblig_q <= oblig_q - 4'd1;
+                    if (oblig_q != 8'd0) begin
+                        oblig_q <= oblig_q - 8'd1;
                     end else if (!h0_inflight_busy_i && !h1_inflight_busy_i) begin
-                        if (phase_cnt_q >= 4'(RECONFIG_CYCLES)) begin
-                            phase_cnt_q <= 4'd0;
+                        if (phase_cnt_q >= 8'(RECONFIG_CYCLES)) begin
+                            phase_cnt_q <= 8'd0;
                             state_q     <= FS_FUSED_RUN;
                         end else begin
-                            phase_cnt_q <= phase_cnt_q + 4'd1;
+                            phase_cnt_q <= phase_cnt_q + 8'd1;
                         end
                     end
 `endif
@@ -142,16 +151,16 @@ module mosaic_core_fusion #(
                 FS_FUSED_RUN: begin
                     if (fault_or_irq_i || split_req_i) begin
                         oblig_q         <= pending_obligations_i;
-                        phase_cnt_q     <= 4'd1;
+                        phase_cnt_q     <= 8'd1;
                         reconfig_cost_q <= reconfig_cost_q + 16'd1;
                         state_q         <= FS_SPLIT_DRAIN;
                     end else if (step_valid_i) begin
-                        h0_pc_saved_q <= h0_pc_saved_q + {59'd0, step_uops_i, 2'b00};
-                        retired_q     <= retired_q + {13'd0, step_uops_i};
+                        h0_pc_saved_q <= h0_pc_saved_q + {57'd0, step_uops_i, 2'b00};
+                        retired_q     <= retired_q + {11'd0, step_uops_i};
                         if (step_remote_op_i) begin
                             remote_cost_q <= remote_cost_q + 16'd1;
                         end
-                        if (step_uops_i < 3'd4) begin
+                        if (step_uops_i < FUSED_W_P) begin
                             rob_ineff_q <= rob_ineff_q + 16'd1;
                         end
                     end
@@ -160,11 +169,11 @@ module mosaic_core_fusion #(
                 FS_SPLIT_DRAIN: begin
                     reconfig_cost_q <= reconfig_cost_q + 16'd1;
 `ifdef MOSAIC_FUSION_MUTANT_DROP_OBLIGATION
-                    oblig_q <= 4'd0;
+                    oblig_q <= 8'd0;
                     state_q <= FS_RESTORE;
 `else
-                    if (oblig_q != 4'd0) begin
-                        oblig_q <= oblig_q - 4'd1;
+                    if (oblig_q != 8'd0) begin
+                        oblig_q <= oblig_q - 8'd1;
                     end else if (!h0_inflight_busy_i && !h1_inflight_busy_i) begin
                         state_q <= FS_RESTORE;
                     end

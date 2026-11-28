@@ -357,7 +357,21 @@ module mosaic_load_queue_tb (
       .o_last_fault_tval      (o_lq_last_fault_tval),
       .fast_lq_en_i           (1'b0),
       .fast_sq_fwd_ok_i       (1'b0),
-      .o_entry_pay            (o_lq_entry_pay)
+      .o_entry_pay            (o_lq_entry_pay),
+      .alloc2_ready_o         (),
+      .req2_valid_o           (),
+      .req2_o                 (),
+      .rsp2_ready_o           (),
+      .result2_valid_o        (),
+      .result2_id_o           (),
+      .result2_dst_tag_o      (),
+      .result2_dst_gen_o      (),
+      .result2_dst_x0_o       (),
+      .result2_data_o         (),
+      .result2_cause_o        (),
+      .result2_tval_o         (),
+      .result2_fault_o        (),
+      .result2_fwd_mask_o     ()
   );
 
   assign lq_result_id = {{(32 - TB_ID_W) {1'b0}}, lq_result_id_s};
@@ -396,6 +410,7 @@ module mosaic_load_queue_tb (
       .alloc_addr_valid_i   (sq_alloc_addr_valid),
       .alloc_data_i         (sq_alloc_data),
       .alloc_data_valid_i   (sq_alloc_data_valid),
+      .alloc2_ready_o       (),
 
       .fill_valid_i         (sq_fill_valid),
       .fill_id_i            (sq_fill_id[TB_ID_W-1:0]),
@@ -406,6 +421,8 @@ module mosaic_load_queue_tb (
       .fill_data_valid_i    (sq_fill_data_valid),
       .fill_hit_o           (sq_fill_hit),
       .fill_stale_o         (sq_fill_stale),
+      .fill2_hit_o          (),
+      .fill2_stale_o        (),
 
       .commit_valid_i       ('{sq_commit_valid}),
       .commit_id_i          ('{mosaic_uop_pkg::uop_id_t'(sq_commit_id[TB_ID_W-1:0])}),

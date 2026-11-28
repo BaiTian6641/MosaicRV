@@ -26,6 +26,7 @@ class Bench {
   void Idle() {
     for (int w = 0; w < 4; ++w) {
       d.wb_valid[w] = d.free_valid[w] = d.ckpt_valid[w] = d.squash[w] = d.flush_restore[w] = 0;
+      d.br_ckpt_take[w] = d.br_ckpt_id[w] = d.br_rec_valid[w] = d.br_rec_id[w] = 0;
       d.wb_tag[w] = d.wb_gen[w] = d.free_tag[w] = d.free_gen[w] = 0;
       for (int k = 0; k < 4; ++k) {
         d.alloc_req[w][k] = d.alloc_rd[w][k] = d.alloc_is_fp[w][k] = 0;
@@ -256,6 +257,85 @@ int main(int argc, char** argv) {
     b.Check(dut.wb_stale[w] && !dut.wb_accepted[w], label + "previous owner cannot write recycled tag");
     b.Idle(); b.Write(w,recycled); b.Eval();
     b.Check(dut.wb_accepted[w] && !dut.wb_stale[w], label + "new owner writes recycled tag");
+
+    // Wave 11A: 1-cycle checkpointed free_bits restore with intervening older
+    // commit (and wrong-path tag reallocation) + nested checkpoint recovery.
+    b.Reset();
+    // 1. Older instruction allocates x5 (supersedes initial arch tag 5 once committed).
+    b.Idle(); b.Request(w, 0, 5); b.Eval();
+    Dest older_x5 = b.New(w, 0);
+    b.Edge();
+    // 2. Branch checkpoint cid=1 taken at lane 0 (e.g., JAL x6), plus younger wrong-path
+    //    instructions on remaining lanes if n > 1.
+    b.Idle();
+    b.Request(w, 0, 6);
+    dut.br_ckpt_take[w] = 1u;
+    dut.br_ckpt_id[w]   = 1u;  // lane 0 -> cid 1
+    for (int k = 1; k < n; ++k) b.Request(w, k, 7 + k);
+    b.Eval();
+    Dest br_x6 = b.New(w, 0);
+    std::array<Dest, 4> wp_same{};
+    for (int k = 1; k < n; ++k) wp_same[k] = b.New(w, k);
+    b.Edge();
+    // 3. Intervening cycle: older_x5 retires! Arch tag 5 is freed AFTER ckpt 1 was taken!
+    //    Also allocate a younger wrong-path x10 on the same cycle.
+    b.Idle();
+    b.Commit(w, 0, older_x5, 5);
+    b.Request(w, 0, 10);
+    b.Eval();
+    Dest wp_x10 = b.New(w, 0);
+    b.Edge();
+    // 4. Take nested ckpt cid=2 on a younger branch (x11), then allocate more wrong-path x12.
+    b.Idle();
+    b.Request(w, 0, 11);
+    dut.br_ckpt_take[w] = 1u;
+    dut.br_ckpt_id[w]   = 2u;  // lane 0 -> cid 2
+    b.Eval();
+    Dest br2_x11 = b.New(w, 0);
+    b.Edge();
+    b.Idle(); b.Request(w, 0, 12); b.Eval(); Dest wp_x12 = b.New(w, 0); b.Edge();
+    // 5. Recover nested ckpt cid=2 first: x12 freed, arch tag 5 MUST still be free!
+    b.Idle(); dut.br_rec_valid[w] = 1; dut.br_rec_id[w] = 2; b.Edge();
+    b.Idle(); b.Eval();
+    b.Check(Bits(dut.dbg_free_mask[w], 5u, 1) == 1u &&
+            Bits(dut.dbg_free_mask[w], wp_x12.tag, 1) == 1u &&
+            Bits(dut.dbg_free_mask[w], br2_x11.tag, 1) == 0u &&
+            b.Map(w, false, false, 11) == b.Packed(br2_x11) &&
+            b.Map(w, false, false, 12) == 12u,
+            label + "nested br_rec restores cid=2 free_bits and preserves older freed tag");
+    // 6. Now recover outer ckpt cid=1: ALL wrong-path tags after br_x6 freed, AND arch
+    //    tag 5 (freed by commit strictly between ckpt 1 take and cid=1 recovery) MUST be free!
+    b.Idle(); dut.br_rec_valid[w] = 1; dut.br_rec_id[w] = 1; b.Edge();
+    b.Idle(); b.Eval();
+    b.Check(Bits(dut.dbg_free_mask[w], 5u, 1) == 1u,
+            label + "br_rec preserves tag freed by commit after checkpoint take (kills NO_FREED_SINCE)");
+    b.Check(Bits(dut.dbg_free_mask[w], older_x5.tag, 1) == 0u &&
+            Bits(dut.dbg_free_mask[w], br_x6.tag, 1) == 0u &&
+            Bits(dut.dbg_free_mask[w], wp_x10.tag, 1) == 1u &&
+            Bits(dut.dbg_free_mask[w], br2_x11.tag, 1) == 1u &&
+            dut.free_count[w] == b.Base() - 1u &&
+            dut.dbg_j_len[w] == 1u &&
+            b.Map(w, false, false, 5) == b.Packed(older_x5) &&
+            b.Map(w, false, false, 6) == b.Packed(br_x6) &&
+            b.Map(w, false, false, 10) == 10u,
+            label + "br_rec restores exact outer free_mask, free_count, spec_map, and j_len");
+    for (int k = 1; k < n; ++k) {
+      b.Check(Bits(dut.dbg_free_mask[w], wp_same[k].tag, 1) == 1u &&
+              b.Map(w, false, false, 7u + unsigned(k)) == 7u + unsigned(k),
+              label + "br_rec frees same-cycle younger lanes after checkpoint lane");
+    }
+    // 7. Same-cycle commit + br_rec_valid_i: tag 6 freed on recovery edge itself stays free.
+    b.Idle(); b.Request(w, 0, 14); b.Eval(); Dest wp_x14 = b.New(w, 0); b.Edge();
+    b.Idle();
+    b.Commit(w, 0, br_x6, 6);
+    dut.br_rec_valid[w] = 1; dut.br_rec_id[w] = 1;
+    b.Edge(); b.Idle(); b.Eval();
+    b.Check(Bits(dut.dbg_free_mask[w], 5u, 1) == 1u &&
+            Bits(dut.dbg_free_mask[w], 6u, 1) == 1u &&
+            Bits(dut.dbg_free_mask[w], wp_x14.tag, 1) == 1u &&
+            dut.free_count[w] == b.Base() &&
+            dut.dbg_j_len[w] == 0u,
+            label + "same-cycle commit + br_rec frees both committed predecessor and wrong-path tag");
   }
   const std::string detail = "allocation widths 1/2/3/4, independent commit widths 4/3/2/1; " + std::to_string(b.checks) + " behavioral checks";
   return rep.Finish(b.failures ? "FAIL" : "PASS", b.failures ? b.first : detail);

@@ -95,6 +95,11 @@ module mosaic_preview_token (
     input  logic [15:0] cancel_occ_id_i,
     input  logic [7:0]  cancel_occ_gen_i,
 
+    // Optional per-line store/snoop invalidation (Wave 10D-4, default-off)
+    input  logic        snoop_wr_valid_i   = 1'b0,
+    input  logic [57:0] snoop_wr_pa_line_i = 58'd0,
+    input  logic        snoop_wr_all_i     = 1'b0,
+
     // Debug & Conservation outputs
     input  logic [3:0]  dbg_slot_i,
     output logic [2:0]  dbg_state_o,
@@ -134,6 +139,12 @@ module mosaic_preview_token (
     localparam logic MUT_SKIP_SQ = 1'b0;
 `endif
 
+`ifdef MOSAIC_QMAP_MUTANT_SKIP_LINE_SNOOP
+    localparam logic MUT_SKIP_LINE_SNOOP = 1'b1;
+`else
+    localparam logic MUT_SKIP_LINE_SNOOP = 1'b0;
+`endif
+
     // Per-slot token storage
     logic [2:0]  st_q          [0:SLOTS-1];
     logic [7:0]  tok_gen_q     [0:SLOTS-1];
@@ -151,6 +162,7 @@ module mosaic_preview_token (
     logic        inflight_q    [0:SLOTS-1];
     logic        data_ready_q  [0:SLOTS-1];
     logic        attached_q    [0:SLOTS-1];
+    logic        line_dirty_q  [0:SLOTS-1];
 
     logic [31:0] created_ctr_q;
     logic [31:0] consumed_ctr_q;
@@ -221,6 +233,7 @@ module mosaic_preview_token (
     // Validation evaluation
     logic val_gen_ok_c;
     logic val_sq_ok_c;
+    logic val_line_clean_c;
     logic val_state_ok_c;
     logic val_fields_ok_c;
     logic val_pass_c;
@@ -245,13 +258,22 @@ module mosaic_preview_token (
             val_sq_ok_c = !sq_older_overlap_i && !sq_unresolved_older_i;
         end
 
+        if (MUT_SKIP_LINE_SNOOP) begin
+            val_line_clean_c = 1'b1;
+        end else begin
+            val_line_clean_c = !line_dirty_q[val_slot_i] &&
+                               !(snoop_wr_valid_i &&
+                                 (snoop_wr_all_i || (pred_pa_q[val_slot_i][63:6] == snoop_wr_pa_line_i)));
+        end
+
         val_fields_ok_c = (occ_id_q[val_slot_i]   == val_occ_id_i) &&
                           (rob_idx_q[val_slot_i]  == val_rob_idx_i) &&
                           (pred_pa_q[val_slot_i]  == val_actual_pa_i) &&
                           (size_q[val_slot_i]     == val_actual_size_i) &&
                           (asid_gen_q[val_slot_i] == cur_asid_gen_i) &&
                           (perm_gen_q[val_slot_i] == cur_perm_gen_i) &&
-                          (line_ver_q[val_slot_i] == cur_line_ver_i);
+                          (line_ver_q[val_slot_i] == cur_line_ver_i) &&
+                          val_line_clean_c;
 
         val_pass_c = val_valid_i && val_state_ok_c && val_gen_ok_c && val_fields_ok_c && val_sq_ok_c;
 
@@ -304,6 +326,7 @@ module mosaic_preview_token (
                 inflight_q[s]    <= 1'b0;
                 data_ready_q[s]  <= 1'b0;
                 attached_q[s]    <= 1'b0;
+                line_dirty_q[s]  <= 1'b0;
             end
         end else begin
             logic [31:0] drop_delta;
@@ -345,6 +368,8 @@ module mosaic_preview_token (
                         inflight_q[s]    <= 1'b0;
                         data_ready_q[s]  <= 1'b0;
                         attached_q[s]    <= 1'b0;
+                        line_dirty_q[s]  <= !MUT_SKIP_LINE_SNOOP && snoop_wr_valid_i &&
+                                            (snoop_wr_all_i || (create_pred_pa_i[63:6] == snoop_wr_pa_line_i));
                     end
                 end else if (st_q[s] == ST_CONSUMED) begin
                     st_q[s]         <= ST_FREE;
@@ -360,6 +385,10 @@ module mosaic_preview_token (
                     end
                 end else begin
                     // Live states: GATED, IN_FLIGHT, READY, ATTACHED, VALIDATED
+                    if (!MUT_SKIP_LINE_SNOOP && snoop_wr_valid_i &&
+                        (snoop_wr_all_i || (pred_pa_q[s][63:6] == snoop_wr_pa_line_i))) begin
+                        line_dirty_q[s] <= 1'b1;
+                    end
                     if (slot_cancel_c[s] || (is_val_slot && val_drop_live_c)) begin
                         drop_delta = drop_delta + 32'd1;
                         if (inflight_q[s] && !is_resp_slot) begin

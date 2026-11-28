@@ -141,9 +141,12 @@ module mosaic_wb_arbiter #(
     // then the shared MUL/DIV unit, then the completion mux for the memory path
     // and the out-of-band completions.
     parameter int unsigned SOURCES   = mosaic_cfg_pkg::MOSAIC_CLUSTERS + 2,
+    parameter int unsigned EXTRA_WB  = 0,
     // The source-index width is clog2 of the arity, floored at one bit so
     // SOURCES == 1 elaborates. Declared here for fast_wb_idx_i port sizing.
-    localparam int unsigned WBA_SEL_W = (SOURCES > 1) ? $clog2(SOURCES) : 1
+    localparam int unsigned WBA_SEL_W = (SOURCES > 1) ? $clog2(SOURCES) : 1,
+    localparam int unsigned WBA_EWB_N = (EXTRA_WB > 0) ? EXTRA_WB : 1,
+    localparam int unsigned WBA_EV_W  = $bits(mosaic_uop_pkg::wb_event_t)
 ) (
     input  logic                     clk,
     input  logic                     rst,
@@ -263,7 +266,37 @@ module mosaic_wb_arbiter #(
     output logic                     o_pub1_valid,
     output logic [WBA_IDX_W-1:0]     o_pub1_index,
     output logic [WBA_RGEN_W-1:0]    o_pub1_gen,
-    output logic [WBA_XLEN-1:0]      o_pub1_value
+    output logic [WBA_XLEN-1:0]      o_pub1_value,
+
+    // ----------------------------------------- optional extra N-wide WB slots
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [WBA_EWB_N-1:0]             fast_wbx_en_i     = '0,
+    input  logic [WBA_EWB_N*WBA_SEL_W-1:0]   fast_wbx_idx_i    = '0,
+    input  logic [WBA_EWB_N*WBA_EV_W-1:0]    fast_wbx_ev_i     = '0,
+    output logic [WBA_EWB_N-1:0]             ren_wbx_valid,
+    output logic [WBA_EWB_N*WBA_TAG_W-1:0]   ren_wbx_tag,
+    output logic [WBA_EWB_N*WBA_IGEN_W-1:0]  ren_wbx_gen,
+    input  logic [WBA_EWB_N-1:0]             ren_wbx_accepted  = '0,
+    input  logic [WBA_EWB_N-1:0]             ren_wbx_stale     = '0,
+    input  logic [WBA_EWB_N-1:0]             ren_wbx_duplicate = '0,
+    output logic [WBA_EWB_N-1:0]             rob_cmpx_valid,
+    output logic [WBA_EWB_N*WBA_IDX_W-1:0]   rob_cmpx_index,
+    output logic [WBA_EWB_N*WBA_RGEN_W-1:0]  rob_cmpx_gen,
+    output logic [WBA_EWB_N*WBA_UOP_W-1:0]   rob_cmpx_uop,
+    output logic [WBA_EWB_N-1:0]             rob_cmpx_exc,
+    input  logic [WBA_EWB_N-1:0]             rob_cmpx_accepted  = '0,
+    input  logic [WBA_EWB_N-1:0]             rob_cmpx_duplicate = '0,
+    input  logic [WBA_EWB_N-1:0]             rob_cmpx_stale     = '0,
+    input  logic [WBA_EWB_N-1:0]             rob_cmpx_bad_uop   = '0,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output logic [WBA_EWB_N-1:0]             wux_valid,
+    output logic [WBA_EWB_N*WBA_TAG_W-1:0]   wux_tag,
+    output logic [WBA_EWB_N*WBA_IGEN_W-1:0]  wux_gen,
+    output logic [WBA_EWB_N*WBA_XLEN-1:0]    wux_val,
+    output logic [WBA_EWB_N-1:0]             o_pubx_valid,
+    output logic [WBA_EWB_N*WBA_IDX_W-1:0]   o_pubx_index,
+    output logic [WBA_EWB_N*WBA_RGEN_W-1:0]  o_pubx_gen,
+    output logic [WBA_EWB_N*WBA_XLEN-1:0]    o_pubx_value
 );
 
   // ------------------------------------------------------------- held events
@@ -280,10 +313,12 @@ module mosaic_wb_arbiter #(
   // write banks whenever both carry architectural destination values.
   function automatic logic events_can_pair(
       input logic [WBA_IDX_W-1:0] idx0,
+      input logic [WBA_UOP_W-1:0] uop0,
       input logic                 vv0,
       input logic                 x0_0,
       input logic [WBA_TAG_W-1:0] tag0,
       input logic [WBA_IDX_W-1:0] idx1,
+      input logic [WBA_UOP_W-1:0] uop1,
       input logic                 vv1,
       input logic                 x0_1,
       input logic [WBA_TAG_W-1:0] tag1
@@ -291,7 +326,7 @@ module mosaic_wb_arbiter #(
     logic rob_diff_v;
     logic both_dst_v;
     logic bank_diff_v;
-    rob_diff_v = (idx0 != idx1);
+    rob_diff_v = (idx0 != idx1) || (uop0 != uop1);
     both_dst_v = vv0 && !x0_0 && vv1 && !x0_1;
 `ifdef MOSAIC_WB_MUTANT_DUAL_BANK_CLOBBER
     bank_diff_v = 1'b1;
@@ -328,9 +363,9 @@ module mosaic_wb_arbiter #(
     if (fast_dual_wb_en_i && sel_found) begin
       for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
         if (!sel1_found && (WBA_SEL_W'(i) != sel) && pend_v[i] &&
-            events_can_pair(pend_ev[sel].id.rob_index, pend_ev[sel].value_valid,
+            events_can_pair(pend_ev[sel].id.rob_index, pend_ev[sel].id.uop_index, pend_ev[sel].value_valid,
                             pend_ev[sel].dst.x0, pend_ev[sel].dst.tag,
-                            pend_ev[i].id.rob_index, pend_ev[i].value_valid,
+                            pend_ev[i].id.rob_index, pend_ev[i].id.uop_index, pend_ev[i].value_valid,
                             pend_ev[i].dst.x0, pend_ev[i].dst.tag)) begin
           sel1_found = 1'b1;
           sel1       = WBA_SEL_W'(i);
@@ -353,27 +388,27 @@ module mosaic_wb_arbiter #(
     if (fast_dual_wb_en_i && !sel1_found) begin
       if (!sel_found && fast_bypass_hit_c && fast_wb1_en_i &&
           (fast_wb1_idx_i != fast_wb_idx_i) &&
-          events_can_pair(fast_wb_ev_i.id.rob_index, fast_wb_ev_i.value_valid,
+          events_can_pair(fast_wb_ev_i.id.rob_index, fast_wb_ev_i.id.uop_index, fast_wb_ev_i.value_valid,
                           fast_wb_ev_i.dst.x0, fast_wb_ev_i.dst.tag,
-                          fast_wb1_ev_i.id.rob_index, fast_wb1_ev_i.value_valid,
+                          fast_wb1_ev_i.id.rob_index, fast_wb1_ev_i.id.uop_index, fast_wb1_ev_i.value_valid,
                           fast_wb1_ev_i.dst.x0, fast_wb1_ev_i.dst.tag)) begin
         fast_bypass1_hit_c = 1'b1;
         fast_bypass1_idx_c = fast_wb1_idx_i;
         fast_bypass1_ev_c  = fast_wb1_ev_i;
       end else if (sel_found && fast_wb_en_i &&
                    (!pend_v[fast_wb_idx_i] || (sel == fast_wb_idx_i)) &&
-                   events_can_pair(pend_ev[sel].id.rob_index, pend_ev[sel].value_valid,
+                   events_can_pair(pend_ev[sel].id.rob_index, pend_ev[sel].id.uop_index, pend_ev[sel].value_valid,
                                    pend_ev[sel].dst.x0, pend_ev[sel].dst.tag,
-                                   fast_wb_ev_i.id.rob_index, fast_wb_ev_i.value_valid,
+                                   fast_wb_ev_i.id.rob_index, fast_wb_ev_i.id.uop_index, fast_wb_ev_i.value_valid,
                                    fast_wb_ev_i.dst.x0, fast_wb_ev_i.dst.tag)) begin
         fast_bypass1_hit_c = 1'b1;
         fast_bypass1_idx_c = fast_wb_idx_i;
         fast_bypass1_ev_c  = fast_wb_ev_i;
       end else if (sel_found && fast_wb1_en_i &&
                    (!pend_v[fast_wb1_idx_i] || (sel == fast_wb1_idx_i)) &&
-                   events_can_pair(pend_ev[sel].id.rob_index, pend_ev[sel].value_valid,
+                   events_can_pair(pend_ev[sel].id.rob_index, pend_ev[sel].id.uop_index, pend_ev[sel].value_valid,
                                    pend_ev[sel].dst.x0, pend_ev[sel].dst.tag,
-                                   fast_wb1_ev_i.id.rob_index, fast_wb1_ev_i.value_valid,
+                                   fast_wb1_ev_i.id.rob_index, fast_wb1_ev_i.id.uop_index, fast_wb1_ev_i.value_valid,
                                    fast_wb1_ev_i.dst.x0, fast_wb1_ev_i.dst.tag)) begin
         fast_bypass1_hit_c = 1'b1;
         fast_bypass1_idx_c = fast_wb1_idx_i;
@@ -408,6 +443,138 @@ module mosaic_wb_arbiter #(
   assign publish  = sel_found || fast_bypass_hit_c;
   assign publish1 = sel1_found || fast_bypass1_hit_c;
 
+  logic [WBA_EWB_N-1:0]      selx_found;
+  logic [WBA_SEL_W-1:0]      selx [WBA_EWB_N];
+  logic [WBA_EWB_N-1:0]      fast_bypassx_hit;
+  logic [WBA_SEL_W-1:0]      fast_bypassx_idx [WBA_EWB_N];
+  mosaic_uop_pkg::wb_event_t pubx_ev [WBA_EWB_N];
+  logic [WBA_EWB_N-1:0]      publishx;
+
+  generate
+    if (EXTRA_WB > 0) begin : g_extra_wb_sel
+      always_comb begin
+        logic [WBA_PRODUCERS-1:0]  p_taken_v;
+        logic [WBA_PRODUCERS-1:0]  f_used_v;
+        logic                      all_v [0:2+EXTRA_WB-1];
+        mosaic_uop_pkg::wb_event_t all_ev [0:2+EXTRA_WB-1];
+        logic                      sel_hit_v, fast_hit_v, ok_v, pub_v;
+        logic                      f_en;
+        logic [WBA_SEL_W-1:0]      f_idx;
+        mosaic_uop_pkg::wb_event_t f_ev;
+
+        sel_hit_v  = 1'b0;
+        fast_hit_v = 1'b0;
+        ok_v       = 1'b0;
+        pub_v      = 1'b0;
+        f_en       = 1'b0;
+        f_idx      = '0;
+        f_ev       = '0;
+
+        p_taken_v = '0;
+        if (sel_found)  p_taken_v[sel]  = 1'b1;
+        if (sel1_found) p_taken_v[sel1] = 1'b1;
+
+        f_used_v = '0;
+        if (fast_bypass_hit_c  && (32'(fast_wb_idx_i)      < WBA_PRODUCERS)) f_used_v[fast_wb_idx_i]      = 1'b1;
+        if (fast_bypass1_hit_c && (32'(fast_bypass1_idx_c) < WBA_PRODUCERS)) f_used_v[fast_bypass1_idx_c] = 1'b1;
+
+        for (int unsigned m = 0; m < 2 + EXTRA_WB; m++) begin
+          all_v[m]  = 1'b0;
+          all_ev[m] = '0;
+        end
+        all_v[0]  = publish;
+        all_ev[0] = pub_ev;
+        all_v[1]  = publish1;
+        all_ev[1] = pub1_ev;
+
+        for (int unsigned k = 0; k < EXTRA_WB; k++) begin
+          sel_hit_v           = 1'b0;
+          fast_hit_v          = 1'b0;
+          pub_v               = 1'b0;
+          selx_found[k]       = 1'b0;
+          selx[k]             = '0;
+          fast_bypassx_hit[k] = 1'b0;
+          fast_bypassx_idx[k] = '0;
+          pubx_ev[k]          = '0;
+          publishx[k]         = 1'b0;
+
+          if (fast_dual_wb_en_i) begin
+            for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
+              if (!sel_hit_v && pend_v[i] && !p_taken_v[i]) begin
+                ok_v = 1'b1;
+                for (int unsigned m = 0; m < 2 + k; m++) begin
+                  if (all_v[m] && !events_can_pair(
+                        all_ev[m].id.rob_index, all_ev[m].id.uop_index, all_ev[m].value_valid, all_ev[m].dst.x0, all_ev[m].dst.tag,
+                        pend_ev[i].id.rob_index, pend_ev[i].id.uop_index, pend_ev[i].value_valid, pend_ev[i].dst.x0, pend_ev[i].dst.tag)) begin
+                    ok_v = 1'b0;
+                  end
+                end
+                if (ok_v) begin
+                  sel_hit_v     = 1'b1;
+                  selx_found[k] = 1'b1;
+                  selx[k]       = WBA_SEL_W'(i);
+                  p_taken_v[i]  = 1'b1;
+                  pubx_ev[k]    = pend_ev[i];
+                  all_ev[2+k]   = pend_ev[i];
+                  pub_v         = 1'b1;
+                  publishx[k]   = 1'b1;
+                end
+              end
+            end
+
+            if (!sel_hit_v) begin
+              for (int unsigned f = 0; f < 2 + EXTRA_WB; f++) begin
+                if (f == 0) begin
+                  f_en  = fast_wb_en_i;
+                  f_idx = fast_wb_idx_i;
+                  f_ev  = fast_wb_ev_i;
+                end else if (f == 1) begin
+                  f_en  = fast_wb1_en_i;
+                  f_idx = fast_wb1_idx_i;
+                  f_ev  = fast_wb1_ev_i;
+                end else begin
+                  f_en  = fast_wbx_en_i[f-2];
+                  f_idx = fast_wbx_idx_i[(f-2)*WBA_SEL_W +: WBA_SEL_W];
+                  f_ev  = mosaic_uop_pkg::wb_event_t'(fast_wbx_ev_i[(f-2)*WBA_EV_W +: WBA_EV_W]);
+                end
+                if (!fast_hit_v && f_en && (32'(f_idx) < WBA_PRODUCERS) &&
+                    (!pend_v[f_idx] || p_taken_v[f_idx]) && !f_used_v[f_idx]) begin
+                  ok_v = 1'b1;
+                  for (int unsigned m = 0; m < 2 + k; m++) begin
+                    if (all_v[m] && !events_can_pair(
+                          all_ev[m].id.rob_index, all_ev[m].id.uop_index, all_ev[m].value_valid, all_ev[m].dst.x0, all_ev[m].dst.tag,
+                          f_ev.id.rob_index, f_ev.id.uop_index, f_ev.value_valid, f_ev.dst.x0, f_ev.dst.tag)) begin
+                      ok_v = 1'b0;
+                    end
+                  end
+                  if (ok_v) begin
+                    fast_hit_v          = 1'b1;
+                    fast_bypassx_hit[k] = 1'b1;
+                    fast_bypassx_idx[k] = f_idx;
+                    f_used_v[f_idx]     = 1'b1;
+                    pubx_ev[k]          = f_ev;
+                    all_ev[2+k]         = f_ev;
+                    pub_v               = 1'b1;
+                    publishx[k]         = 1'b1;
+                  end
+                end
+              end
+            end
+          end
+
+          all_v[2+k] = pub_v;
+        end
+      end
+    end else begin : g_no_extra_wb_sel
+      assign selx_found       = '0;
+      assign selx[0]          = '0;
+      assign fast_bypassx_hit = '0;
+      assign fast_bypassx_idx[0] = '0;
+      assign pubx_ev[0]       = '0;
+      assign publishx         = '0;
+    end
+  endgenerate
+
   // A source's slot is free unless it is occupied and not being published this
   // cycle: the publish frees its own slot, and the completion replacing it can
   // be taken in the same cycle. Fast-bypass only fires when the targeted slot
@@ -417,6 +584,11 @@ module mosaic_wb_arbiter #(
       prod_ready[i] = !pend_v[i] ||
                       (sel_found  && (sel  == WBA_SEL_W'(i))) ||
                       (sel1_found && (sel1 == WBA_SEL_W'(i)));
+      if (EXTRA_WB > 0) begin
+        for (int k = 0; k < int'(EXTRA_WB); k++) begin
+          if (selx_found[k] && (selx[k] == WBA_SEL_W'(i))) prod_ready[i] = 1'b1;
+        end
+      end
     end
   end
 
@@ -465,6 +637,39 @@ module mosaic_wb_arbiter #(
 `endif
   assign write1_ok = wb1_ok;
 
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [WBA_EWB_N-1:0]  renx_offered, robx_live, writex_ok;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [WBA_TAG_W-1:0]  selx_tag [WBA_EWB_N];
+  logic [WBA_PGEN_W-1:0] selx_gen [WBA_EWB_N];
+  logic [WBA_BANKS-1:0]  selx_bank [WBA_EWB_N];
+  logic [WBA_EWB_N-1:0]  tagx_in_range;
+
+  generate
+    if (EXTRA_WB > 0) begin : g_extra_wb_dec
+      logic [WBA_EWB_N-1:0] dstx_ok, wbx_ok;
+      for (genvar k = 0; k < EXTRA_WB; k++) begin : g_k
+        assign dstx_ok[k]      = publishx[k] && pubx_ev[k].value_valid && !pubx_ev[k].dst.x0;
+        assign renx_offered[k] = dstx_ok[k];
+        assign robx_live[k]    = !rob_cmpx_stale[k] && !rob_cmpx_bad_uop[k];
+        assign wbx_ok[k]       = renx_offered[k] && robx_live[k] && ren_wbx_accepted[k];
+        assign writex_ok[k]    = wbx_ok[k];
+        assign selx_tag[k]     = pubx_ev[k].dst.tag;
+        assign selx_gen[k]     = pubx_ev[k].dst.gen;
+        assign tagx_in_range[k]= (32'(selx_tag[k]) < 32'(WBA_PRF_N));
+        assign selx_bank[k]    = WBA_BANKS'(32'(selx_tag[k]) % 32'(WBA_BANKS));
+      end
+    end else begin : g_no_extra_wb_dec
+      assign renx_offered  = '0;
+      assign robx_live     = '0;
+      assign writex_ok     = '0;
+      assign selx_tag[0]   = '0;
+      assign selx_gen[0]   = '0;
+      assign selx_bank[0]  = '0;
+      assign tagx_in_range = '0;
+    end
+  endgenerate
+
   // ------------------------------------------------------------------- PRF
   // The home bank is `tag % MOSAIC_PRF_BANKS`, the same divisor rule
   // mosaic_prf.sv documents and implements. Only the selected destination's
@@ -504,6 +709,17 @@ module mosaic_wb_arbiter #(
         prf_wr_tag[b*WBA_TAG_W +: WBA_TAG_W]   = sel1_tag;
         prf_wr_gen[b*WBA_PGEN_W +: WBA_PGEN_W] = sel1_gen;
         prf_wr_data[b*WBA_XLEN +: WBA_XLEN]    = pub1_ev.value;
+      end
+      if (EXTRA_WB > 0) begin
+        for (int k = 0; k < int'(EXTRA_WB); k++) begin
+          if (writex_ok[k] && tagx_in_range[k] && (selx_bank[k] == WBA_BANKS'(b))) begin
+            prf_wr_en[b]                    = 1'b1;
+            prf_wr_gen_valid[b]             = 1'b1;
+            prf_wr_tag[b*WBA_TAG_W +: WBA_TAG_W]   = selx_tag[k];
+            prf_wr_gen[b*WBA_PGEN_W +: WBA_PGEN_W] = selx_gen[k];
+            prf_wr_data[b*WBA_XLEN +: WBA_XLEN]    = pubx_ev[k].value;
+          end
+        end
       end
     end
   end
@@ -556,6 +772,49 @@ module mosaic_wb_arbiter #(
   assign wu1_tag   = sel1_tag;
   assign wu1_gen   = sel1_gen[WBA_IGEN_W-1:0];
   assign wu1_val   = pub1_ev.value;
+
+  generate
+    if (EXTRA_WB > 0) begin : g_extra_wb_out
+      for (genvar k = 0; k < EXTRA_WB; k++) begin : g_k
+        assign ren_wbx_valid[k]                     = publishx[k] && renx_offered[k] && robx_live[k];
+        assign ren_wbx_tag[k*WBA_TAG_W +: WBA_TAG_W]= selx_tag[k];
+        assign ren_wbx_gen[k*WBA_IGEN_W +: WBA_IGEN_W] = selx_gen[k][WBA_IGEN_W-1:0];
+
+        assign rob_cmpx_valid[k]                       = publishx[k];
+        assign rob_cmpx_index[k*WBA_IDX_W +: WBA_IDX_W]= pubx_ev[k].id.rob_index;
+        assign rob_cmpx_gen[k*WBA_RGEN_W +: WBA_RGEN_W]= pubx_ev[k].id.rob_gen;
+        assign rob_cmpx_uop[k*WBA_UOP_W +: WBA_UOP_W]  = pubx_ev[k].id.uop_index;
+        assign rob_cmpx_exc[k]                         = pubx_ev[k].exc.valid;
+
+        assign wux_valid[k]                   = writex_ok[k];
+        assign wux_tag[k*WBA_TAG_W +: WBA_TAG_W]   = selx_tag[k];
+        assign wux_gen[k*WBA_IGEN_W +: WBA_IGEN_W] = selx_gen[k][WBA_IGEN_W-1:0];
+        assign wux_val[k*WBA_XLEN +: WBA_XLEN]     = pubx_ev[k].value;
+
+        assign o_pubx_valid[k]                      = writex_ok[k];
+        assign o_pubx_index[k*WBA_IDX_W +: WBA_IDX_W]= pubx_ev[k].id.rob_index;
+        assign o_pubx_gen[k*WBA_RGEN_W +: WBA_RGEN_W]= pubx_ev[k].id.rob_gen;
+        assign o_pubx_value[k*WBA_XLEN +: WBA_XLEN] = pubx_ev[k].value;
+      end
+    end else begin : g_no_extra_wb_out
+      assign ren_wbx_valid  = '0;
+      assign ren_wbx_tag    = '0;
+      assign ren_wbx_gen    = '0;
+      assign rob_cmpx_valid = '0;
+      assign rob_cmpx_index = '0;
+      assign rob_cmpx_gen   = '0;
+      assign rob_cmpx_uop   = '0;
+      assign rob_cmpx_exc   = '0;
+      assign wux_valid      = '0;
+      assign wux_tag        = '0;
+      assign wux_gen        = '0;
+      assign wux_val        = '0;
+      assign o_pubx_valid   = '0;
+      assign o_pubx_index   = '0;
+      assign o_pubx_gen     = '0;
+      assign o_pubx_value   = '0;
+    end
+  endgenerate
 
   // ------------------------------------------------------------ ready table
   // {written, generation} per tag. Not reset except for the validity bits.
@@ -646,9 +905,66 @@ module mosaic_wb_arbiter #(
       wr_ctr        <= wr_ctr        + {31'd0, publish && ren_offered}
                                      + {31'd0, publish1 && ren1_offered};
 `else
-      wr_ctr        <= wr_ctr        + {31'd0, write_ok}
-                                     + {31'd0, write1_ok};
+      begin
+        logic [31:0] wr_inc, wake_inc, stale_inc, dup_inc, rstale_inc, rdup_inc;
+        logic [31:0] drop_inc, pub_inc, wgen_inc, st_inc, ld_inc, rbad_inc, rok_inc;
+        wr_inc     = {31'd0, write_ok}  + {31'd0, write1_ok};
+        wake_inc   = {31'd0, wu_valid}  + {31'd0, wu1_valid};
+        stale_inc  = {31'd0, publish && ren_offered && ren_wb_stale}
+                   + {31'd0, publish1 && ren1_offered && ren_wb1_stale};
+        dup_inc    = {31'd0, publish && ren_offered && ren_wb_duplicate}
+                   + {31'd0, publish1 && ren1_offered && ren_wb1_duplicate};
+        rstale_inc = {31'd0, publish && rob_cmp_stale}
+                   + {31'd0, publish1 && rob_cmp1_stale};
+        rdup_inc   = {31'd0, publish && rob_cmp_duplicate}
+                   + {31'd0, publish1 && rob_cmp1_duplicate};
+        drop_inc   = {31'd0, publish && ren_offered && !ren_wb_accepted}
+                   + {31'd0, publish1 && ren1_offered && !ren_wb1_accepted};
+        pub_inc    = {31'd0, publish}   + {31'd0, publish1};
+        wgen_inc   = {31'd0, publish && ren_offered && sel_gen[WBA_PGEN_W-1]}
+                   + {31'd0, publish1 && ren1_offered && sel1_gen[WBA_PGEN_W-1]};
+        st_inc     = {31'd0, publish && pub_ev.is_store}
+                   + {31'd0, publish1 && pub1_ev.is_store};
+        ld_inc     = {31'd0, publish && pub_ev.is_load}
+                   + {31'd0, publish1 && pub1_ev.is_load};
+        rbad_inc   = {31'd0, publish && rob_cmp_bad_uop}
+                   + {31'd0, publish1 && rob_cmp1_bad_uop};
+        rok_inc    = {31'd0, publish && rob_cmp_accepted}
+                   + {31'd0, publish1 && rob_cmp1_accepted};
+        if (EXTRA_WB > 0) begin
+          for (int k = 0; k < int'(EXTRA_WB); k++) begin
+            wr_inc     += {31'd0, writex_ok[k]};
+            wake_inc   += {31'd0, wux_valid[k]};
+            stale_inc  += {31'd0, publishx[k] && renx_offered[k] && ren_wbx_stale[k]};
+            dup_inc    += {31'd0, publishx[k] && renx_offered[k] && ren_wbx_duplicate[k]};
+            rstale_inc += {31'd0, publishx[k] && rob_cmpx_stale[k]};
+            rdup_inc   += {31'd0, publishx[k] && rob_cmpx_duplicate[k]};
+            drop_inc   += {31'd0, publishx[k] && renx_offered[k] && !ren_wbx_accepted[k]};
+            pub_inc    += {31'd0, publishx[k]};
+            wgen_inc   += {31'd0, publishx[k] && renx_offered[k] && selx_gen[k][WBA_PGEN_W-1]};
+            st_inc     += {31'd0, publishx[k] && pubx_ev[k].is_store};
+            ld_inc     += {31'd0, publishx[k] && pubx_ev[k].is_load};
+            rbad_inc   += {31'd0, publishx[k] && rob_cmpx_bad_uop[k]};
+            rok_inc    += {31'd0, publishx[k] && rob_cmpx_accepted[k]};
+          end
+        end
+        wr_ctr        <= wr_ctr        + wr_inc;
+        wake_ctr      <= wake_ctr      + wake_inc;
+        stale_ctr     <= stale_ctr     + stale_inc;
+        dup_ctr       <= dup_ctr       + dup_inc;
+        rob_stale_ctr <= rob_stale_ctr + rstale_inc;
+        rob_dup_ctr   <= rob_dup_ctr   + rdup_inc;
+        collision_ctr <= collision_ctr + extra_on_bank;
+        drop_ctr      <= drop_ctr      + drop_inc;
+        pub_ctr       <= pub_ctr       + pub_inc;
+        wide_gen_ctr  <= wide_gen_ctr  + wgen_inc;
+        store_ctr     <= store_ctr     + st_inc;
+        load_ctr      <= load_ctr      + ld_inc;
+        rob_bad_ctr   <= rob_bad_ctr   + rbad_inc;
+        rob_ok_ctr    <= rob_ok_ctr    + rok_inc;
+      end
 `endif
+`ifdef MOSAIC_WB_MUTANT_WR_CTR_PUB
       wake_ctr      <= wake_ctr      + {31'd0, wu_valid}
                                      + {31'd0, wu1_valid};
       stale_ctr     <= stale_ctr     + {31'd0, publish && ren_offered && ren_wb_stale}
@@ -674,6 +990,7 @@ module mosaic_wb_arbiter #(
                                      + {31'd0, publish1 && rob_cmp1_bad_uop};
       rob_ok_ctr    <= rob_ok_ctr    + {31'd0, publish && rob_cmp_accepted}
                                      + {31'd0, publish1 && rob_cmp1_accepted};
+`endif
     end
   end
 
@@ -720,6 +1037,11 @@ module mosaic_wb_arbiter #(
             (sel1_found && (sel1 == WBA_SEL_W'(i)))) begin
           pend_v[i] <= 1'b0;
         end
+        if (EXTRA_WB > 0) begin
+          for (int k = 0; k < int'(EXTRA_WB); k++) begin
+            if (selx_found[k] && (selx[k] == WBA_SEL_W'(i))) pend_v[i] <= 1'b0;
+          end
+        end
       end
 `ifdef MOSAIC_WB_MUTANT_SAMEBANK_DROP
       // MUTANT: a pending completion that shares the selected completion's home
@@ -736,9 +1058,15 @@ module mosaic_wb_arbiter #(
       end
 `endif
       for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
-        if (prod_valid[i] && prod_ready[i] &&
-            !(fast_bypass_hit_c  && (fast_wb_idx_i      == WBA_SEL_W'(i))) &&
-            !(fast_bypass1_hit_c && (fast_bypass1_idx_c == WBA_SEL_W'(i)))) begin
+        logic f_skip_v;
+        f_skip_v = (fast_bypass_hit_c  && (fast_wb_idx_i      == WBA_SEL_W'(i))) ||
+                   (fast_bypass1_hit_c && (fast_bypass1_idx_c == WBA_SEL_W'(i)));
+        if (EXTRA_WB > 0) begin
+          for (int k = 0; k < int'(EXTRA_WB); k++) begin
+            if (fast_bypassx_hit[k] && (fast_bypassx_idx[k] == WBA_SEL_W'(i))) f_skip_v = 1'b1;
+          end
+        end
+        if (prod_valid[i] && prod_ready[i] && !f_skip_v) begin
           pend_ev[i] <= prod_ev[i];
           pend_v[i]  <= 1'b1;
         end
@@ -747,14 +1075,30 @@ module mosaic_wb_arbiter #(
       if (write_ok) begin
         rt_valid[sel_tag] <= 1'b1;
         rt_gen[sel_tag]   <= sel_gen[WBA_IGEN_W-1:0];
-        stash_valid_q[pub_ev.id.rob_index] <= 1'b1;
-        stash_value_q[pub_ev.id.rob_index] <= pub_ev.value;
+        if (pub_ev.id.uop_index == '0) begin
+          stash_valid_q[pub_ev.id.rob_index] <= 1'b1;
+          stash_value_q[pub_ev.id.rob_index] <= pub_ev.value;
+        end
       end
       if (write1_ok) begin
         rt_valid[sel1_tag] <= 1'b1;
         rt_gen[sel1_tag]   <= sel1_gen[WBA_IGEN_W-1:0];
-        stash_valid_q[pub1_ev.id.rob_index] <= 1'b1;
-        stash_value_q[pub1_ev.id.rob_index] <= pub1_ev.value;
+        if (pub1_ev.id.uop_index == '0) begin
+          stash_valid_q[pub1_ev.id.rob_index] <= 1'b1;
+          stash_value_q[pub1_ev.id.rob_index] <= pub1_ev.value;
+        end
+      end
+      if (EXTRA_WB > 0) begin
+        for (int k = 0; k < int'(EXTRA_WB); k++) begin
+          if (writex_ok[k]) begin
+            rt_valid[selx_tag[k]] <= 1'b1;
+            rt_gen[selx_tag[k]]   <= selx_gen[k][WBA_IGEN_W-1:0];
+            if (pubx_ev[k].id.uop_index == '0) begin
+              stash_valid_q[pubx_ev[k].id.rob_index] <= 1'b1;
+              stash_value_q[pubx_ev[k].id.rob_index] <= pubx_ev[k].value;
+            end
+          end
+        end
       end
     end
   end

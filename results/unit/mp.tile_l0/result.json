@@ -2,22 +2,22 @@
  "schema_version": 1,
  "case": "mp.tile_l0",
  "verdict": "PASS",
- "detail": "checks=55 cycles=53",
+ "detail": "checks=58 cycles=56",
  "seed": 1,
  "max_cycles": 50000,
- "checks": 55,
+ "checks": 58,
  "failures": 0,
  "image": "",
  "expect": "",
  "tool": "Verilator 5.052 2026-09-05",
- "timestamp": "2026-11-24T10:14:37Z",
+ "timestamp": "2026-11-24T21:37:38Z",
  "first_mismatch": "",
  "provenance": {
   "schema_version": 1,
   "tool": "tools/run_unit.py",
   "profile": "p0",
   "case": "mp.tile_l0",
-  "design_build_id": "329f5e500338aacc6776b64bcf625e1ec091ae21c18114f32dffb9916caf00cd",
+  "design_build_id": "1fa3d57a831c9b07941496f83dbf450151738a805f796954a53c073db686852c",
   "config_inputs": {
    "config/capability/models.json": "51eb3cdfe2d40b331004d83060376bd983a7fe42b929a19e0e0a73cb6c7b62b6",
    "config/capability/sail_trace.json": "e594cdb289821f4762519280ccb2dd56c20189f6a8a0b50ea00e6a8c1e1ca73c",
@@ -68,7 +68,7 @@
    "core/mosaic_cohort_alu.sv": "03b46ddd0627b78f2ef439e1d5a04356b0d8ac5bea6027dc411a5603d2c2cdda",
    "core/mosaic_cohort_detect.sv": "501ca8b04d88f0e087b39529b74b9c39a27f298367c6dc0fe7404e4325164d8e",
    "core/mosaic_cohort_fsm.sv": "6e56bb440bba111eeff17f3c40894e1534204dbf53f7dadd9e0fd5ff3510bc3e",
-   "core/mosaic_core.sv": "5a7f932257a9e7c78c997afcab4c652e0aaf3449d6324d47334faa06220326ca",
+   "core/mosaic_core.sv": "1dbbab4379ab388ff821578b9599b4ccebc09824c1fcfe72111e640882f4949b",
    "core/mosaic_core_fusion.sv": "6bb1dcf2001b5bd6fe44f9a342f7f7df65bbef398c773c57761a1f6df6012eb9",
    "core/mosaic_cross_hart_coalesce.sv": "1b588c7533046b1058ef2ddcd7a28fb6df6c3425d2f9b32b5191b90c89be1110",
    "core/mosaic_csr.sv": "70e7f17cb0f3a69965c26fe2de874c8a4998490c0024dafde6d0b1168afc8444",
@@ -135,7 +135,7 @@
    "core/mosaic_smt_core.sv": "343afff2eff31e8d786ea0bfe467f2b6fc27e35b0ce9094b1eb140bffbbec907",
    "core/mosaic_steering.sv": "f09ab610e878a98328898139dbe34c845623dafc536a01149dc01482e8a3e98c",
    "core/mosaic_store_queue.sv": "5436be59b76b63566d43619081675078e93e34ea0992567271b37b0769ed3d1c",
-   "core/mosaic_tile_l0.sv": "3be923edd4352cf3a9377e9ee9439183c5a4f5fb53f432c8355d7d0276bdcbc9",
+   "core/mosaic_tile_l0.sv": "45246b4b76c4833d3d220d9283b5068d2c60f553bd69b4548e28200a202a32d2",
    "core/mosaic_tile_rc.sv": "e8a5a7f3124e44a016ad655d339f21524960e180cb05365570755638f6b36fbc",
    "core/mosaic_tlb.sv": "fd81ef58e637dcc1f92d6ad07b2512de0f484552a8026fc943438b069d0d7e5e",
    "core/mosaic_uop_pkg.sv": "12fe908224f2cf8b9cb4bbe80668a4c156fcd09c10b758f3e6379cb6e697f163",
@@ -156,8 +156,8 @@
    "soc/mosaic_system_top.sv": "5e822a9010c2384de2b322c8b2983441d0e0c4e57be5a33836a80af948d0b742"
   },
   "source_sha256": {
-   "rtl/core/mosaic_tile_l0.sv": "3be923edd4352cf3a9377e9ee9439183c5a4f5fb53f432c8355d7d0276bdcbc9",
-   "sim/unit/tb_tile_l0.cpp": "970cc46eb90d8ece17780acf9bda4e7088212500ce226ceff4b33122cd4d0c5f",
+   "rtl/core/mosaic_tile_l0.sv": "45246b4b76c4833d3d220d9283b5068d2c60f553bd69b4548e28200a202a32d2",
+   "sim/unit/tb_tile_l0.cpp": "50ba9e98af4eed34963f5ccce07fd0f700994de1504e498c1f4c3fcd55754417",
    "sim/common/sim_common.cpp": "8902c767f7f0c63e4ed44f486962a40ee653332bad83ff89f18bae82c84c30b6",
    "sim/common/bus_reset_gate.h": "687642f969339cbb66fe1e4fe0b0198ab1354eb4c03bd04668d3be6bc04b5cb0",
    "sim/common/calibration_common.h": "23206864d0e3e83f3480d54b1648fa0abf9fc07242bedad78c938731b39994bd",
@@ -177,8 +177,8 @@
    "sim/unit/trap_ref.h": "b0ce3f2721a193bafedc0e76493e6531a749390268dc8e1b77bc2526e253f8d6",
    "sim/unit/wb_env.h": "7941ae2c5aa01fe0f388543d77f8e04a17ad405698f129abc017c55b971c36d4"
   },
-  "test_binary_sha256": "bb46c5b9e213f111408e3abcb9944813afad64a9a536be63bd574d3a2f49bb0a",
-  "build_command": "verilator --cc --exe --build --build-jobs 6 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_tile_l0 -Mdir /Users/flare/MosaicRV/build/p0/unit/mp.tile_l0/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -o /Users/flare/MosaicRV/build/p0/unit/mp.tile_l0/mp.tile_l0 /Users/flare/MosaicRV/rtl/core/mosaic_tile_l0.sv /Users/flare/MosaicRV/sim/unit/tb_tile_l0.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+  "test_binary_sha256": "69a9b8e7f169520c9d87eb0ad7b37797c6a5818d33cf16fbc1c009f418b42e75",
+  "build_command": "verilator --cc --exe --build --build-jobs 8 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_tile_l0 -Mdir /Users/flare/MosaicRV/build/p0/unit/mp.tile_l0/obj_dir -I/Users/flare/MosaicRV/build/p0/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p0/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p0/sim -o /Users/flare/MosaicRV/build/p0/unit/mp.tile_l0/mp.tile_l0 /Users/flare/MosaicRV/rtl/core/mosaic_tile_l0.sv /Users/flare/MosaicRV/sim/unit/tb_tile_l0.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
   "observed_exit": 0
  }
 }

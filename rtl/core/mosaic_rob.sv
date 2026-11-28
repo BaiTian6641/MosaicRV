@@ -167,6 +167,8 @@ module mosaic_rob #(
     parameter int unsigned XLEN        = mosaic_cfg_pkg::MOSAIC_XLEN,
     parameter int unsigned ALLOC_LANES = mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH,
     parameter int unsigned RET_LANES   = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH,
+    parameter int unsigned EXTRA_CMP   = 0,
+    localparam int unsigned ECMP_N     = (EXTRA_CMP > 0) ? EXTRA_CMP : 1,
 
     // Derived, and therefore not overridable: a caller can change ROB_ENTRIES
     // or MAX_UOPS but can never create a width that disagrees with the geometry
@@ -247,6 +249,19 @@ module mosaic_rob #(
     output logic                     cmp1_stale,
     output logic                     cmp1_bad_uop,
 
+    // --------------------------------------------- optional extra completions
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [ECMP_N-1:0]             cmpx_valid = '0,
+    input  logic [ECMP_N*ROB_INDEX_W-1:0] cmpx_index = '0,
+    input  logic [ECMP_N*GEN_W-1:0]       cmpx_gen   = '0,
+    input  logic [ECMP_N*UOP_W-1:0]       cmpx_uop   = '0,
+    input  logic [ECMP_N-1:0]             cmpx_exc   = '0,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output logic [ECMP_N-1:0]             cmpx_accepted,
+    output logic [ECMP_N-1:0]             cmpx_duplicate,
+    output logic [ECMP_N-1:0]             cmpx_stale,
+    output logic [ECMP_N-1:0]             cmpx_bad_uop,
+
     // ---------------------------------------------------------------- retire
     // Every acknowledgement extends the completed head prefix; no lane can pop
     // without all older lanes popping on this edge.
@@ -268,6 +283,8 @@ module mosaic_rob #(
 
     // ----------------------------------------------------------------- flush
     input  logic                     flush_valid,
+    input  logic                     partial_flush_valid = 1'b0,
+    input  logic [ROB_INDEX_W-1:0]   partial_flush_keep_idx = {ROB_INDEX_W{1'b0}},
 
     // ----------------------------------------------------------- observation
     // A combinational view of one slot by index. The unit test uses it to check
@@ -316,13 +333,19 @@ module mosaic_rob #(
 
   logic [ROB_INDEX_W-1:0] cmp_idx;
   logic [ROB_INDEX_W-1:0] cmp1_idx;
+  logic [ROB_INDEX_W-1:0] cmpx_idx [0:ECMP_N-1];
   logic [ROB_INDEX_W-1:0] close_idx;
+  logic [ROB_INDEX_W-1:0] pflush_keep_idx_s;
 
   generate
     if (IDX_NEVER_TRUNCATES) begin : g_idx_never_truncates
-      assign cmp_idx   = cmp_index;
-      assign cmp1_idx  = cmp1_index;
-      assign close_idx = close_index;
+      assign cmp_idx           = cmp_index;
+      assign cmp1_idx          = cmp1_index;
+      assign close_idx         = close_index;
+      assign pflush_keep_idx_s = partial_flush_keep_idx;
+      for (genvar p = 0; p < ECMP_N; p++) begin : g_cmpx_idx_nt
+        assign cmpx_idx[p] = cmpx_index[p*ROB_INDEX_W +: ROB_INDEX_W];
+      end
     end else begin : g_idx_may_truncate
       assign cmp_idx   = (cmp_index   < ROB_INDEX_W'(ROB_ENTRIES)) ? cmp_index
                                                                   : {ROB_INDEX_W{1'b0}};
@@ -330,6 +353,15 @@ module mosaic_rob #(
                                                                   : {ROB_INDEX_W{1'b0}};
       assign close_idx = (close_index < ROB_INDEX_W'(ROB_ENTRIES)) ? close_index
                                                                    : {ROB_INDEX_W{1'b0}};
+      assign pflush_keep_idx_s = (partial_flush_keep_idx < ROB_INDEX_W'(ROB_ENTRIES))
+                                   ? partial_flush_keep_idx
+                                   : {ROB_INDEX_W{1'b0}};
+      for (genvar p = 0; p < ECMP_N; p++) begin : g_cmpx_idx_tr
+        logic [ROB_INDEX_W-1:0] raw_idx;
+        assign raw_idx = cmpx_index[p*ROB_INDEX_W +: ROB_INDEX_W];
+        assign cmpx_idx[p] = (raw_idx < ROB_INDEX_W'(ROB_ENTRIES)) ? raw_idx
+                                                                   : {ROB_INDEX_W{1'b0}};
+      end
     end
 
     // An entry count the index cannot name at all is a configuration
@@ -341,8 +373,8 @@ module mosaic_rob #(
     if (MAX_UOPS <= 0) begin : g_bad_max_uops
       mosaic_rob_contract_violation u_max_uops();
     end
-    if (ALLOC_LANES < 1 || ALLOC_LANES > 4 ||
-        RET_LANES < 1 || RET_LANES > 4 ||
+    if (ALLOC_LANES < 1 || ALLOC_LANES > 10 ||
+        RET_LANES < 1 || RET_LANES > 12 ||
         ALLOC_LANES > ROB_ENTRIES || RET_LANES > ROB_ENTRIES) begin : g_bad_lanes
       mosaic_rob_contract_violation u_lanes();
     end
@@ -356,6 +388,14 @@ module mosaic_rob #(
 
   function automatic logic [ROB_INDEX_W-1:0] NextIdx(input logic [ROB_INDEX_W-1:0] idx);
     NextIdx = (idx == LAST_IDX) ? {ROB_INDEX_W{1'b0}} : (idx + ROB_INDEX_W'(1));
+  endfunction
+
+  function automatic logic [OCC_W-1:0] RobDistFromHead(
+      input logic [ROB_INDEX_W-1:0] idx,
+      input logic [ROB_INDEX_W-1:0] head
+  );
+    if (idx >= head) RobDistFromHead = OCC_W'(idx) - OCC_W'(head);
+    else             RobDistFromHead = (OCC_W'(ROB_ENTRIES) - OCC_W'(head)) + OCC_W'(idx);
   endfunction
 
   // The set of children a descriptor waits for: the low `n` bits, for a count
@@ -398,6 +438,24 @@ module mosaic_rob #(
   logic [31:0] squashed_total;
   logic [31:0] gen_counter;
 
+  // --------------------------------------------------- partial rollback view
+  logic                   pflush_eff;
+  logic [OCC_W-1:0]       pflush_keep_cnt_raw;
+  logic [OCC_W-1:0]       pflush_keep_cnt;
+  logic [OCC_W-1:0]       pflush_squash_cnt;
+  logic [ROB_ENTRIES-1:0] pflush_kill;
+
+  assign pflush_eff          = partial_flush_valid && !flush_valid;
+  assign pflush_keep_cnt_raw = RobDistFromHead(pflush_keep_idx_s, head_ptr) + OCC_W'(1);
+  assign pflush_keep_cnt     = (pflush_keep_cnt_raw <= occ_cnt) ? pflush_keep_cnt_raw : occ_cnt;
+  assign pflush_squash_cnt   = pflush_eff ? (occ_cnt - pflush_keep_cnt) : {OCC_W{1'b0}};
+  always_comb begin
+    for (int unsigned s = 0; s < ROB_ENTRIES; s++) begin
+      pflush_kill[s] = pflush_eff && slot_valid[s] &&
+                       (RobDistFromHead(ROB_INDEX_W'(s), head_ptr) >= pflush_keep_cnt);
+    end
+  end
+
   // --------------------------------------------------------------- allocate
   logic [ROB_INDEX_W-1:0] alloc_cursor [0:ALLOC_LANES];
   logic [31:0] alloc_count;
@@ -419,12 +477,12 @@ module mosaic_rob #(
     // Keep the original lane-0 capacity negative control.
     assign alloc_ok[lane] = alloc_valid[lane] && prefix_ok &&
                             (lane == 0 || room) &&
-                            !alloc_bad_uops[lane] && !flush_valid;
+                            !alloc_bad_uops[lane] && !flush_valid && !partial_flush_valid;
 `else
     assign alloc_ok[lane] = alloc_valid[lane] && prefix_ok && room &&
-                            !alloc_bad_uops[lane] && !flush_valid;
+                            !alloc_bad_uops[lane] && !flush_valid && !partial_flush_valid;
 `endif
-    assign alloc_refused[lane] = alloc_valid[lane] && !flush_valid &&
+    assign alloc_refused[lane] = alloc_valid[lane] && !flush_valid && !partial_flush_valid &&
                                  (!prefix_ok || !room || alloc_bad_uops[lane]);
     assign alloc_gen[lane] = gen_counter[GEN_W-1:0] + GEN_W'(lane);
     assign alloc_cursor[lane+1] = alloc_ok[lane]
@@ -456,9 +514,10 @@ module mosaic_rob #(
 
   // ------------------------------------------------------------------ close
   assign close_ok    = close_valid && !flush_valid && slot_valid[close_idx] &&
-                       (slot_gen[close_idx] == close_gen);
+                       !pflush_kill[close_idx] && (slot_gen[close_idx] == close_gen);
   assign close_stale = close_valid && !flush_valid &&
-                       !(slot_valid[close_idx] && (slot_gen[close_idx] == close_gen));
+                       !(slot_valid[close_idx] && !pflush_kill[close_idx] &&
+                         (slot_gen[close_idx] == close_gen));
 
   // --------------------------------------------------------------- complete
   // Identity first: a completion aimed at a dead slot, or at a slot that now
@@ -476,8 +535,8 @@ module mosaic_rob #(
   logic cmp1_already_set;
   logic cmp1_identifies;
 
-  assign cmp_slot_live  = slot_valid[cmp_idx];
-  assign cmp1_slot_live = slot_valid[cmp1_idx];
+  assign cmp_slot_live  = slot_valid[cmp_idx]  && !pflush_kill[cmp_idx];
+  assign cmp1_slot_live = slot_valid[cmp1_idx] && !pflush_kill[cmp1_idx];
 
 `ifdef MOSAIC_ROB_MUTANT_GEN_LOW_BITS_ONLY
   // NEGATIVE CONTROL 7: the generation comparison keeps only the low GEN_W-1
@@ -554,6 +613,71 @@ module mosaic_rob #(
   assign cmp1_bad_uop  = cmp1_valid && !flush_valid && cmp1_identifies &&
                          !cmp1_uop_in_range;
 
+  generate
+    if (EXTRA_CMP > 0) begin : g_extra_cmp
+      always_comb begin
+        logic [ECMP_N-1:0]      acc_v;
+        logic [ROB_INDEX_W-1:0] p_idx;
+        logic [GEN_W-1:0]       p_gen;
+        logic [UOP_W-1:0]       p_uop;
+        logic p_live, p_gen_m, p_id, p_in_rng, p_already;
+        acc_v          = '0;
+        cmpx_accepted  = '0;
+        cmpx_duplicate = '0;
+        cmpx_stale     = '0;
+        cmpx_bad_uop   = '0;
+        p_idx          = '0;
+        p_gen          = '0;
+        p_uop          = '0;
+        p_live         = 1'b0;
+        p_gen_m        = 1'b0;
+        p_id           = 1'b0;
+        p_in_rng       = 1'b0;
+        p_already      = 1'b0;
+        for (int unsigned p = 0; p < EXTRA_CMP; p++) begin
+          p_idx = cmpx_idx[p];
+          p_gen = cmpx_gen[p*GEN_W +: GEN_W];
+          p_uop = cmpx_uop[p*UOP_W +: UOP_W];
+          p_live = slot_valid[p_idx] && !pflush_kill[p_idx];
+`ifdef MOSAIC_ROB_MUTANT_GEN_LOW_BITS_ONLY
+          p_gen_m = (slot_gen[p_idx][GEN_W-2:0] == p_gen[GEN_W-2:0]);
+`else
+          p_gen_m = (slot_gen[p_idx] == p_gen);
+`endif
+`ifdef MOSAIC_ROB_MUTANT_NO_GEN_CHECK
+          p_id = p_live;
+`else
+          p_id = p_live && p_gen_m;
+`endif
+          p_in_rng = (CMP_W'(p_uop) < CMP_W'(slot_count[p_idx]));
+          p_already = slot_done[p_idx][p_uop] ||
+                      (cmp_accepted && (p_idx == cmp_idx) && (p_uop == cmp_uop)) ||
+                      (cmp1_accepted && (p_idx == cmp1_idx) && (p_uop == cmp1_uop));
+          for (int unsigned q = 0; q < p; q++) begin
+            if (acc_v[q] && (cmpx_idx[q] == p_idx) &&
+                (cmpx_uop[q*UOP_W +: UOP_W] == p_uop)) begin
+              p_already = 1'b1;
+            end
+          end
+          acc_v[p]        = cmpx_valid[p] && !flush_valid && p_id && p_in_rng && !p_already;
+          cmpx_accepted[p]= acc_v[p];
+          cmpx_stale[p]   = cmpx_valid[p] && !flush_valid && !p_id;
+          cmpx_bad_uop[p] = cmpx_valid[p] && !flush_valid && p_id && !p_in_rng;
+`ifdef MOSAIC_ROB_MUTANT_NO_DUP_REPORT
+          cmpx_duplicate[p] = 1'b0;
+`else
+          cmpx_duplicate[p] = cmpx_valid[p] && !flush_valid && p_id && p_in_rng && p_already;
+`endif
+        end
+      end
+    end else begin : g_no_extra_cmp
+      assign cmpx_accepted  = '0;
+      assign cmpx_duplicate = '0;
+      assign cmpx_stale     = '0;
+      assign cmpx_bad_uop   = '0;
+    end
+  endgenerate
+
   // -------------------------------------------------------------- head view
   // One implementation of completion/readiness for every head position.
   logic [ROB_INDEX_W-1:0] head_cursor [0:RET_LANES];
@@ -592,10 +716,11 @@ module mosaic_rob #(
 `endif
     assign head_replay[lane] = head_valid[lane] && head_exc[lane];
     if (lane == 0) begin : g_first
-      assign retire_ack[lane] = retire_req[lane] && head_ready[lane] && !flush_valid;
+      assign retire_ack[lane] = retire_req[lane] && head_ready[lane] &&
+                                !flush_valid && !partial_flush_valid;
     end else begin : g_next
       assign retire_ack[lane] = retire_req[lane] && retire_ack[lane-1] &&
-                                head_ready[lane] && !flush_valid;
+                                head_ready[lane] && !flush_valid && !partial_flush_valid;
     end
   end
 
@@ -633,6 +758,8 @@ module mosaic_rob #(
   always_comb begin
     if (flush_valid) begin
       occ_cnt_next = {OCC_W{1'b0}};
+    end else if (partial_flush_valid) begin
+      occ_cnt_next = pflush_keep_cnt;
     end else begin
       occ_cnt_next = occ_cnt + OCC_W'(alloc_count) - OCC_W'(retire_count);
     end
@@ -647,6 +774,11 @@ module mosaic_rob #(
       // generations that the stale in-flight completions do not match.
       head_ptr_next  = alloc_ptr;
       alloc_ptr_next = alloc_ptr;
+    end else if (partial_flush_valid) begin
+      head_ptr_next  = head_ptr;
+      alloc_ptr_next = (pflush_keep_cnt == {OCC_W{1'b0}})
+                         ? head_ptr
+                         : NextIdx(pflush_keep_idx_s);
     end else begin
       head_ptr_next = head_ptr;
       for (int unsigned lane = 0; lane < RET_LANES; lane++)
@@ -706,9 +838,80 @@ module mosaic_rob #(
             if (cmp1_exc) slot_exc[cmp1_idx] <= 1'b1;
           end
         end
+        if (EXTRA_CMP > 0) begin : g_cmpx_commit
+          if (cmp_accepted) begin
+            logic [MAX_UOPS-1:0] m_done_v;
+            logic                m_exc_v;
+            m_done_v = slot_done[cmp_idx];
+            m_done_v[cmp_uop] = 1'b1;
+            m_exc_v = cmp_exc;
+            if (cmp1_accepted && (cmp1_idx == cmp_idx)) begin
+              m_done_v[cmp1_uop] = 1'b1;
+              if (cmp1_exc) m_exc_v = 1'b1;
+            end
+            for (int q = 0; q < int'(EXTRA_CMP); q++) begin
+              if (cmpx_accepted[q] && (cmpx_idx[q] == cmp_idx)) begin
+                m_done_v[cmpx_uop[q*UOP_W +: UOP_W]] = 1'b1;
+                if (cmpx_exc[q]) m_exc_v = 1'b1;
+              end
+            end
+            slot_done[cmp_idx] <= m_done_v;
+            if (m_exc_v) slot_exc[cmp_idx] <= 1'b1;
+          end
+          if (cmp1_accepted) begin
+            logic [MAX_UOPS-1:0] m_done_v;
+            logic                m_exc_v;
+            m_done_v = slot_done[cmp1_idx];
+            m_done_v[cmp1_uop] = 1'b1;
+            m_exc_v = cmp1_exc;
+            if (cmp_accepted && (cmp_idx == cmp1_idx)) begin
+              m_done_v[cmp_uop] = 1'b1;
+              if (cmp_exc) m_exc_v = 1'b1;
+            end
+            for (int q = 0; q < int'(EXTRA_CMP); q++) begin
+              if (cmpx_accepted[q] && (cmpx_idx[q] == cmp1_idx)) begin
+                m_done_v[cmpx_uop[q*UOP_W +: UOP_W]] = 1'b1;
+                if (cmpx_exc[q]) m_exc_v = 1'b1;
+              end
+            end
+            slot_done[cmp1_idx] <= m_done_v;
+            if (m_exc_v) slot_exc[cmp1_idx] <= 1'b1;
+          end
+          for (int p = 0; p < int'(EXTRA_CMP); p++) begin
+            if (cmpx_accepted[p]) begin
+              logic [MAX_UOPS-1:0] m_done_v;
+              logic                m_exc_v;
+              logic [ROB_INDEX_W-1:0] p_idx;
+              p_idx = cmpx_idx[p];
+              m_done_v = slot_done[p_idx];
+              m_exc_v = cmpx_exc[p];
+              if (cmp_accepted && (cmp_idx == p_idx)) begin
+                m_done_v[cmp_uop] = 1'b1;
+                if (cmp_exc) m_exc_v = 1'b1;
+              end
+              if (cmp1_accepted && (cmp1_idx == p_idx)) begin
+                m_done_v[cmp1_uop] = 1'b1;
+                if (cmp1_exc) m_exc_v = 1'b1;
+              end
+              for (int q = 0; q < int'(EXTRA_CMP); q++) begin
+                if (cmpx_accepted[q] && (cmpx_idx[q] == p_idx)) begin
+                  m_done_v[cmpx_uop[q*UOP_W +: UOP_W]] = 1'b1;
+                  if (cmpx_exc[q]) m_exc_v = 1'b1;
+                end
+              end
+              slot_done[p_idx] <= m_done_v;
+              if (m_exc_v) slot_exc[p_idx] <= 1'b1;
+            end
+          end
+        end
 
         for (int unsigned lane = 0; lane < RET_LANES; lane++) begin
           if (retire_ack[lane]) slot_valid[head_cursor[lane]] <= 1'b0;
+        end
+        if (pflush_eff) begin
+          for (int unsigned s = 0; s < ROB_ENTRIES; s++) begin
+            if (pflush_kill[s]) slot_valid[s] <= 1'b0;
+          end
         end
       end
 
@@ -722,7 +925,11 @@ module mosaic_rob #(
       // Explicitly widened rather than concatenated to 32 bits: OCC_W depends on
       // the entry count, so a fixed 24-bit pad is only the right width for a
       // 64-entry ROB and silently truncates for any other.
-      if (flush_valid) squashed_total <= squashed_total + {{(32 - OCC_W) {1'b0}}, occ_cnt};
+      if (flush_valid) begin
+        squashed_total <= squashed_total + {{(32 - OCC_W) {1'b0}}, occ_cnt};
+      end else if (pflush_eff) begin
+        squashed_total <= squashed_total + {{(32 - OCC_W) {1'b0}}, pflush_squash_cnt};
+      end
 
 `ifdef MOSAIC_ROB_MUTANT_FLUSH_CLEARS_COMMITTED
       // NEGATIVE CONTROL 4: a flush also rewinds the committed history and the

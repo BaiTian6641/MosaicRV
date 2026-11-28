@@ -35,8 +35,16 @@ localparam int unsigned FUS_FETCH_N  = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING;
 localparam int unsigned FUS_REQ_ID_W = (FUS_FETCH_N <= 1) ? 1 : $clog2(FUS_FETCH_N);
 localparam int unsigned FUS_EPOCH_W  = ((mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES <= 1)
                                         ? 2 : $clog2(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES) + 1);
-localparam int unsigned FUS_RET_N    = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH;
-localparam int unsigned FUS_RD_W     = 5;
+localparam int unsigned FUS_RET_N        = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH;
+localparam int unsigned FUS_CNT_W        = $clog2(FUS_RET_N + 1);
+localparam int unsigned FUS_SUM_W        = $clog2(2 * FUS_RET_N + 1);
+localparam int unsigned FUS_RD_W         = 5;
+localparam int unsigned DROB_SEG_ENTRIES = (FUS_RET_N <= 2) ? 4 : ((FUS_RET_N <= 4) ? 8 : 16);
+localparam int unsigned DROB_TOTAL_CAP   = 4 * DROB_SEG_ENTRIES;
+localparam int unsigned DROB_CNT_W       = $clog2(DROB_TOTAL_CAP + 1);
+localparam int unsigned DROB_Q_N         = (FUS_RET_N <= 2) ? 16 : ((FUS_RET_N <= 4) ? 64 : 128);
+localparam int unsigned DROB_Q_PTR_W     = $clog2(DROB_Q_N);
+localparam int unsigned DROB_Q_CNT_W     = $clog2(DROB_Q_N + 1);
 
 module mosaic_fused_dualcore #(
     parameter logic [63:0] CORE0_RESET_PC = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
@@ -56,7 +64,7 @@ module mosaic_fused_dualcore #(
     input  logic                          fuse_req_i,
     input  logic                          split_req_i,
     input  logic                          sw_coop_ack_i,
-    input  logic [3:0]                    pending_obligations_i,
+    input  logic [7:0]                    pending_obligations_i,
     input  logic                          fused_donor_exec_en_i,
     input  logic                          asid_override_en_i,
     input  logic [15:0]                   c0_asid_override_i,
@@ -149,10 +157,10 @@ module mosaic_fused_dualcore #(
     output logic [2:0]                    o_fusion_state_o,
     output logic                          o_fusion_active_o,
     output logic                          o_fusion_protocol_reject_o,
-    output logic [3:0]                    o_fusion_effective_width_o,
+    output logic [4:0]                    o_fusion_effective_width_o,
     output logic [63:0]                   o_fusion_h0_saved_pc_o,
     output logic [63:0]                   o_fusion_h1_saved_pc_o,
-    output logic [3:0]                    o_fusion_remaining_obligations_o,
+    output logic [7:0]                    o_fusion_remaining_obligations_o,
     output logic [15:0]                   o_fusion_reconfig_cost_cycles_o,
     output logic [15:0]                   o_fusion_remote_op_cost_cycles_o,
     output logic [15:0]                   o_fusion_rob_ineff_cycles_o,
@@ -174,7 +182,7 @@ module mosaic_fused_dualcore #(
     output logic [7:0]                    o_drob_tail_seq_o,
     output logic [1:0]                    o_drob_token_owner_seg_o,
     output logic                          o_drob_token_fault_stall_o,
-    output logic [4:0]                    o_drob_live_count_o,
+    output logic [6:0]                    o_drob_live_count_o,
 
     // Geometry metadata
     output logic [31:0]                   o_geom_hart_w_o,
@@ -216,7 +224,46 @@ module mosaic_fused_dualcore #(
     output logic                          o_c1_inflight_busy_o,
     output logic                          o_c1_trap_valid_o,
     output logic                          o_c1_wfi_halt_o,
-    output logic [31:0]                   o_c1_rob_occupied_o
+    output logic [31:0]                   o_c1_rob_occupied_o,
+
+    // Wave 10E: Optional coherent Tile-L0 fast-path & LR/SC reservation observability
+    input  logic                          unconv_mpp_en_i = 1'b0,
+    output logic [31:0]                   o_c0_unconv_l0_hit_cnt_o,
+    output logic [31:0]                   o_c0_unconv_l0_inv_cnt_o,
+    output logic [31:0]                   o_c1_unconv_l0_hit_cnt_o,
+    output logic [31:0]                   o_c1_unconv_l0_inv_cnt_o,
+    output logic                          o_c0_mem_res_valid_o,
+    output logic                          o_c1_mem_res_valid_o,
+
+    // Wave 11D: Optional SWMR directory-backed coherent shared-RAM crossbar (default-off)
+    input  logic                          coh_xbar_en_i = 1'b0,
+    output logic                          sh_dmem_req_valid_o,
+    input  logic                          sh_dmem_req_ready_i = 1'b0,
+    output logic                          sh_dmem_req_we_o,
+    output logic [FUS_XLEN-1:0]           sh_dmem_req_addr_o,
+    output logic [2:0]                    sh_dmem_req_size_o,
+    output logic [FUS_XLEN/8-1:0]         sh_dmem_req_wstrb_o,
+    output logic [FUS_XLEN-1:0]           sh_dmem_req_wdata_o,
+    output logic                          sh_dmem_req_amo_o,
+    output logic [3:0]                    sh_dmem_req_amo_op_o,
+    output logic                          sh_dmem_req_aq_o,
+    output logic                          sh_dmem_req_rl_o,
+    input  logic                          sh_dmem_rsp_valid_i = 1'b0,
+    output logic                          sh_dmem_rsp_ready_o,
+    input  logic [FUS_XLEN-1:0]           sh_dmem_rsp_rdata_i = '0,
+    input  logic                          sh_dmem_rsp_fault_i = 1'b0,
+    input  logic                          ext_dma_req_valid_i = 1'b0,
+    output logic                          ext_dma_req_ready_o,
+    input  logic [63:0]                   ext_dma_req_addr_i = 64'd0,
+    input  logic [63:0]                   ext_dma_req_wdata_i = 64'd0,
+    input  logic [7:0]                    ext_dma_req_wstrb_i = 8'd0,
+    output logic                          ext_dma_rsp_valid_o,
+    output logic                          ext_dma_rsp_fault_o,
+    output logic [31:0]                   o_coh_dir_req_ctr_o,
+    output logic [31:0]                   o_coh_snoop_ctr_o,
+    output logic [31:0]                   o_coh_wb_drain_ctr_o,
+    output logic [31:0]                   o_coh_evict_snoop_ctr_o,
+    output logic [31:0]                   o_coh_upg_ctr_o
 );
 
   localparam int unsigned FUS_HART0_PARAM = int'(FUS_HART_W'(0));
@@ -237,10 +284,33 @@ module mosaic_fused_dualcore #(
   mosaic_uop_pkg::mem_rsp_t c0_imem_rsp_s, c0_dmem_rsp_s;
   mosaic_uop_pkg::mem_rsp_t c1_imem_rsp_s, c1_dmem_rsp_s;
 
+  logic        c0_core_dmem_req_valid, c1_core_dmem_req_valid;
+  logic        c0_core_dmem_req_ready, c1_core_dmem_req_ready;
+  logic        c0_core_dmem_rsp_valid, c1_core_dmem_rsp_valid;
+  logic        c0_core_dmem_rsp_ready, c1_core_dmem_rsp_ready;
+  logic        xbar_c0_dmem_req_ready, xbar_c1_dmem_req_ready;
+  logic        xbar_c0_dmem_rsp_valid, xbar_c1_dmem_rsp_valid;
+  logic [63:0] xbar_c0_dmem_rsp_rdata, xbar_c1_dmem_rsp_rdata;
+  logic        xbar_c0_dmem_rsp_fault, xbar_c1_dmem_rsp_fault;
+  logic        xbar_c0_snoop_valid,    xbar_c1_snoop_valid;
+  logic [63:0] xbar_c0_snoop_addr,     xbar_c1_snoop_addr;
+  logic [3:0]  xbar_c0_snoop_bytes,    xbar_c1_snoop_bytes;
+  logic        xbar_c0_snoop_all,      xbar_c1_snoop_all;
+
   assign c0_imem_req_addr_o = c0_imem_req_s.addr;
   assign c0_imem_req_size_o = c0_imem_req_s.size;
   assign c1_imem_req_addr_o = c1_imem_req_s.addr;
   assign c1_imem_req_size_o = c1_imem_req_s.size;
+
+  assign c0_dmem_req_valid_o    = coh_xbar_en_i ? 1'b0 : c0_core_dmem_req_valid;
+  assign c0_dmem_rsp_ready_o    = coh_xbar_en_i ? 1'b0 : c0_core_dmem_rsp_ready;
+  assign c0_core_dmem_req_ready = coh_xbar_en_i ? xbar_c0_dmem_req_ready : c0_dmem_req_ready_i;
+  assign c0_core_dmem_rsp_valid = coh_xbar_en_i ? xbar_c0_dmem_rsp_valid : c0_dmem_rsp_valid_i;
+
+  assign c1_dmem_req_valid_o    = coh_xbar_en_i ? 1'b0 : c1_core_dmem_req_valid;
+  assign c1_dmem_rsp_ready_o    = coh_xbar_en_i ? 1'b0 : c1_core_dmem_rsp_ready;
+  assign c1_core_dmem_req_ready = coh_xbar_en_i ? xbar_c1_dmem_req_ready : c1_dmem_req_ready_i;
+  assign c1_core_dmem_rsp_valid = coh_xbar_en_i ? xbar_c1_dmem_rsp_valid : c1_dmem_rsp_valid_i;
 
   always_comb begin
     c0_imem_rsp_s       = '0;
@@ -252,12 +322,12 @@ module mosaic_fused_dualcore #(
     c1_imem_rsp_s.fault = c1_imem_rsp_fault_i;
 
     c0_dmem_rsp_s       = '0;
-    c0_dmem_rsp_s.rdata = c0_dmem_rsp_rdata_i;
-    c0_dmem_rsp_s.fault = c0_dmem_rsp_fault_i;
+    c0_dmem_rsp_s.rdata = coh_xbar_en_i ? xbar_c0_dmem_rsp_rdata : c0_dmem_rsp_rdata_i;
+    c0_dmem_rsp_s.fault = coh_xbar_en_i ? xbar_c0_dmem_rsp_fault : c0_dmem_rsp_fault_i;
 
     c1_dmem_rsp_s       = '0;
-    c1_dmem_rsp_s.rdata = c1_dmem_rsp_rdata_i;
-    c1_dmem_rsp_s.fault = c1_dmem_rsp_fault_i;
+    c1_dmem_rsp_s.rdata = coh_xbar_en_i ? xbar_c1_dmem_rsp_rdata : c1_dmem_rsp_rdata_i;
+    c1_dmem_rsp_s.fault = coh_xbar_en_i ? xbar_c1_dmem_rsp_fault : c1_dmem_rsp_fault_i;
   end
 
   assign c0_dmem_req_we_o     = c0_dmem_req_s.we;
@@ -317,17 +387,17 @@ module mosaic_fused_dualcore #(
   assign o_c1_inflight_busy_o = c1_inflight_busy;
   assign o_c1_trap_valid_o    = c1_trap_valid;
 
-  logic [2:0] c0_retire_cnt, c1_retire_cnt, step_uops_c;
-  logic [3:0] step_uops_sum_c;
+  logic [FUS_CNT_W-1:0] c0_retire_cnt, c1_retire_cnt;
+  logic [4:0]           step_uops_sum_c, step_uops_c;
   always_comb begin
-    c0_retire_cnt = 3'd0;
-    c1_retire_cnt = 3'd0;
+    c0_retire_cnt = {FUS_CNT_W{1'b0}};
+    c1_retire_cnt = {FUS_CNT_W{1'b0}};
     for (int unsigned l = 0; l < FUS_RET_N; l++) begin
-      if (c0_ev_valid[l]) c0_retire_cnt = c0_retire_cnt + 3'd1;
-      if (c1_ev_valid[l]) c1_retire_cnt = c1_retire_cnt + 3'd1;
+      if (c0_ev_valid[l]) c0_retire_cnt = c0_retire_cnt + FUS_CNT_W'(1);
+      if (c1_ev_valid[l]) c1_retire_cnt = c1_retire_cnt + FUS_CNT_W'(1);
     end
-    step_uops_sum_c = {1'b0, c0_retire_cnt} + {1'b0, c1_retire_cnt};
-    step_uops_c     = (step_uops_sum_c > 4'd4) ? 3'd4 : step_uops_sum_c[2:0];
+    step_uops_sum_c = 5'(c0_retire_cnt) + 5'(c1_retire_cnt);
+    step_uops_c     = (step_uops_sum_c > 5'(2 * FUS_RET_N)) ? 5'(2 * FUS_RET_N) : step_uops_sum_c;
   end
 
   logic [2:0] fusion_state;
@@ -346,7 +416,8 @@ module mosaic_fused_dualcore #(
                              (fusion_active && !fused_donor_exec_en_i);
 
   mosaic_core_fusion #(
-      .RECONFIG_CYCLES (4)
+      .RECONFIG_CYCLES (4),
+      .BASE_WIDTH      (FUS_RET_N)
   ) u_fusion (
       .clk                      (clk),
       .rst_n                    (rst_n_c),
@@ -360,9 +431,10 @@ module mosaic_fused_dualcore #(
       .h1_pc_i                  (c1_arch_pc),
       .h0_asid_i                (asid_override_en_i ? c0_asid_override_i : c0_arch_asid),
       .h1_asid_i                (asid_override_en_i ? c1_asid_override_i : c1_arch_asid),
-      .step_valid_i             ((c0_retire_cnt != 3'd0) || (c1_retire_cnt != 3'd0)),
+      .step_valid_i             ((c0_retire_cnt != {FUS_CNT_W{1'b0}}) ||
+                                 (c1_retire_cnt != {FUS_CNT_W{1'b0}})),
       .step_uops_i              (step_uops_c),
-      .step_remote_op_i         (fusion_active && (c1_retire_cnt != 3'd0)),
+      .step_remote_op_i         (fusion_active && (c1_retire_cnt != {FUS_CNT_W{1'b0}})),
       .fault_or_irq_i           (c0_trap_valid || c1_trap_valid || fault_or_irq_i),
       .fusion_state_o           (fusion_state),
       .fused_active_o           (fusion_active),
@@ -380,48 +452,50 @@ module mosaic_fused_dualcore #(
   // =========================================================================
   // Live Distributed ROB Tracking Queue (when `drob_ext_en_i == 0`) + Mux
   // =========================================================================
-  localparam int unsigned DROB_Q_N = 16;
+  // Bulk queue payloads live in an unreset clock-only block for BRAM/SRAM inference.
+  logic [1:0]              live_q_seg_q   [0:DROB_Q_N-1];
+  logic [63:0]             live_q_pc_q    [0:DROB_Q_N-1];
+  logic [4:0]              live_q_rd_q    [0:DROB_Q_N-1];
+  logic [63:0]             live_q_val_q   [0:DROB_Q_N-1];
+  logic                    live_q_fault_q [0:DROB_Q_N-1];
+  logic [5:0]              live_q_cause_q [0:DROB_Q_N-1];
+  logic [DROB_Q_PTR_W-1:0] live_q_head_q, live_q_tail_q;
+  logic [DROB_Q_CNT_W-1:0] live_q_cnt_q;
 
-  logic [1:0]  live_q_seg_q   [0:DROB_Q_N-1];
-  logic [63:0] live_q_pc_q    [0:DROB_Q_N-1];
-  logic [4:0]  live_q_rd_q    [0:DROB_Q_N-1];
-  logic [63:0] live_q_val_q   [0:DROB_Q_N-1];
-  logic        live_q_fault_q [0:DROB_Q_N-1];
-  logic [5:0]  live_q_cause_q [0:DROB_Q_N-1];
-  logic [3:0]  live_q_head_q, live_q_tail_q;
-  logic [4:0]  live_q_cnt_q;
+  logic                    live_comp_valid_q;
+  logic [7:0]              live_comp_seq_q;
+  logic [63:0]             live_comp_val_q;
+  logic                    live_comp_fault_q;
+  logic [5:0]              live_comp_cause_q;
 
-  logic        live_comp_valid_q;
-  logic [7:0]  live_comp_seq_q;
-  logic [63:0] live_comp_val_q;
-  logic        live_comp_fault_q;
-  logic [5:0]  live_comp_cause_q;
-
-  logic        drob_alloc_ready_w;
-  logic [7:0]  drob_alloc_seq_w;
+  logic                    drob_alloc_ready_w;
+  logic [7:0]              drob_alloc_seq_w;
+  logic [DROB_CNT_W-1:0]   drob_live_count_w;
 
   assign o_drob_alloc_ready_o = drob_alloc_ready_w;
   assign o_drob_alloc_seq_o   = drob_alloc_seq_w;
+  assign o_drob_live_count_o  = 7'(drob_live_count_w);
 
-  logic        live_alloc_valid_c;
-  logic        live_alloc_fire_c;
-  assign live_alloc_valid_c = !drob_ext_en_i && !live_comp_valid_q && (live_q_cnt_q != 5'd0);
+  logic                    live_alloc_valid_c;
+  logic                    live_alloc_fire_c;
+  assign live_alloc_valid_c = !drob_ext_en_i && !live_comp_valid_q &&
+                              (live_q_cnt_q != {DROB_Q_CNT_W{1'b0}});
   assign live_alloc_fire_c  = live_alloc_valid_c && drob_alloc_ready_w;
 
   localparam int unsigned IN_EV_IDX_W = (2 * FUS_RET_N <= 1) ? 1 : $clog2(2 * FUS_RET_N);
 
-  logic [1:0]  in_ev_seg_c   [0:2*FUS_RET_N-1];
-  logic [63:0] in_ev_pc_c    [0:2*FUS_RET_N-1];
-  logic [4:0]  in_ev_rd_c    [0:2*FUS_RET_N-1];
-  logic [63:0] in_ev_val_c   [0:2*FUS_RET_N-1];
-  logic        in_ev_fault_c [0:2*FUS_RET_N-1];
-  logic [5:0]  in_ev_cause_c [0:2*FUS_RET_N-1];
-  logic [2:0]  in_ev_cnt_c;
+  logic [1:0]           in_ev_seg_c   [0:2*FUS_RET_N-1];
+  logic [63:0]          in_ev_pc_c    [0:2*FUS_RET_N-1];
+  logic [4:0]           in_ev_rd_c    [0:2*FUS_RET_N-1];
+  logic [63:0]          in_ev_val_c   [0:2*FUS_RET_N-1];
+  logic                 in_ev_fault_c [0:2*FUS_RET_N-1];
+  logic [5:0]           in_ev_cause_c [0:2*FUS_RET_N-1];
+  logic [FUS_SUM_W-1:0] in_ev_cnt_c;
 
   always_comb begin
     logic [IN_EV_IDX_W-1:0] wr_idx_v;
     wr_idx_v    = '0;
-    in_ev_cnt_c = 3'd0;
+    in_ev_cnt_c = {FUS_SUM_W{1'b0}};
     for (int i = 0; i < 2 * int'(FUS_RET_N); i++) begin
       in_ev_seg_c[i]   = 2'd0;
       in_ev_pc_c[i]    = 64'd0;
@@ -433,52 +507,45 @@ module mosaic_fused_dualcore #(
     if (!drob_ext_en_i) begin
       for (int unsigned l = 0; l < FUS_RET_N; l++) begin
         if (c0_ev_valid[l]) begin
-          wr_idx_v               = in_ev_cnt_c[IN_EV_IDX_W-1:0];
+          wr_idx_v                = in_ev_cnt_c[IN_EV_IDX_W-1:0];
           in_ev_seg_c[wr_idx_v]   = 2'd0;
           in_ev_pc_c[wr_idx_v]    = c0_ev_pc[l*FUS_XLEN +: FUS_XLEN];
           in_ev_rd_c[wr_idx_v]    = c0_ev_rd[l*FUS_RD_W +: FUS_RD_W];
           in_ev_val_c[wr_idx_v]   = c0_ev_value[l*FUS_XLEN +: FUS_XLEN];
           in_ev_fault_c[wr_idx_v] = c0_ev_trap[l];
           in_ev_cause_c[wr_idx_v] = c0_ev_trap_cause[l*FUS_XLEN +: 6];
-          in_ev_cnt_c             = in_ev_cnt_c + 3'd1;
+          in_ev_cnt_c             = in_ev_cnt_c + FUS_SUM_W'(1);
         end
       end
       for (int unsigned l = 0; l < FUS_RET_N; l++) begin
         if (c1_ev_valid[l]) begin
-          wr_idx_v               = in_ev_cnt_c[IN_EV_IDX_W-1:0];
+          wr_idx_v                = in_ev_cnt_c[IN_EV_IDX_W-1:0];
           in_ev_seg_c[wr_idx_v]   = 2'd1;
           in_ev_pc_c[wr_idx_v]    = c1_ev_pc[l*FUS_XLEN +: FUS_XLEN];
           in_ev_rd_c[wr_idx_v]    = c1_ev_rd[l*FUS_RD_W +: FUS_RD_W];
           in_ev_val_c[wr_idx_v]   = c1_ev_value[l*FUS_XLEN +: FUS_XLEN];
           in_ev_fault_c[wr_idx_v] = c1_ev_trap[l];
           in_ev_cause_c[wr_idx_v] = c1_ev_trap_cause[l*FUS_XLEN +: 6];
-          in_ev_cnt_c             = in_ev_cnt_c + 3'd1;
+          in_ev_cnt_c             = in_ev_cnt_c + FUS_SUM_W'(1);
         end
       end
     end
   end
 
+  // Control pointers and completion latch (reset on `rst || drob_ext_en_i`)
   always_ff @(posedge clk) begin
     if (rst || drob_ext_en_i) begin
-      live_q_head_q     <= 4'd0;
-      live_q_tail_q     <= 4'd0;
-      live_q_cnt_q      <= 5'd0;
+      live_q_head_q     <= {DROB_Q_PTR_W{1'b0}};
+      live_q_tail_q     <= {DROB_Q_PTR_W{1'b0}};
+      live_q_cnt_q      <= {DROB_Q_CNT_W{1'b0}};
       live_comp_valid_q <= 1'b0;
       live_comp_seq_q   <= 8'd0;
       live_comp_val_q   <= 64'd0;
       live_comp_fault_q <= 1'b0;
       live_comp_cause_q <= 6'd0;
-      for (int i = 0; i < int'(DROB_Q_N); i++) begin
-        live_q_seg_q[i]   <= 2'd0;
-        live_q_pc_q[i]    <= 64'd0;
-        live_q_rd_q[i]    <= 5'd0;
-        live_q_val_q[i]   <= 64'd0;
-        live_q_fault_q[i] <= 1'b0;
-        live_q_cause_q[i] <= 6'd0;
-      end
     end else begin
-      logic [4:0] next_cnt_v;
-      logic [3:0] next_tail_v;
+      logic [DROB_Q_CNT_W-1:0] next_cnt_v;
+      logic [DROB_Q_PTR_W-1:0] next_tail_v;
       next_cnt_v  = live_q_cnt_q;
       next_tail_v = live_q_tail_q;
 
@@ -488,22 +555,16 @@ module mosaic_fused_dualcore #(
         live_comp_val_q   <= live_q_val_q[live_q_head_q];
         live_comp_fault_q <= live_q_fault_q[live_q_head_q];
         live_comp_cause_q <= live_q_cause_q[live_q_head_q];
-        live_q_head_q     <= live_q_head_q + 4'd1;
-        next_cnt_v         = next_cnt_v - 5'd1;
+        live_q_head_q     <= live_q_head_q + DROB_Q_PTR_W'(1);
+        next_cnt_v         = next_cnt_v - DROB_Q_CNT_W'(1);
       end else begin
         live_comp_valid_q <= 1'b0;
       end
 
       for (int i = 0; i < 2 * int'(FUS_RET_N); i++) begin
-        if ((3'(i) < in_ev_cnt_c) && (next_cnt_v < 5'(DROB_Q_N))) begin
-          live_q_seg_q[next_tail_v]   <= in_ev_seg_c[i];
-          live_q_pc_q[next_tail_v]    <= in_ev_pc_c[i];
-          live_q_rd_q[next_tail_v]    <= in_ev_rd_c[i];
-          live_q_val_q[next_tail_v]   <= in_ev_val_c[i];
-          live_q_fault_q[next_tail_v] <= in_ev_fault_c[i];
-          live_q_cause_q[next_tail_v] <= in_ev_cause_c[i];
-          next_tail_v                  = next_tail_v + 4'd1;
-          next_cnt_v                   = next_cnt_v + 5'd1;
+        if ((FUS_SUM_W'(i) < in_ev_cnt_c) && (next_cnt_v < DROB_Q_CNT_W'(DROB_Q_N))) begin
+          next_tail_v = next_tail_v + DROB_Q_PTR_W'(1);
+          next_cnt_v  = next_cnt_v + DROB_Q_CNT_W'(1);
         end
       end
 
@@ -512,9 +573,31 @@ module mosaic_fused_dualcore #(
     end
   end
 
+  // Unreset bulk payload storage for live DROB tracking queue
+  always_ff @(posedge clk) begin
+    if (!drob_ext_en_i) begin
+      logic [DROB_Q_CNT_W-1:0] pay_cnt_v;
+      logic [DROB_Q_PTR_W-1:0] pay_tail_v;
+      pay_cnt_v  = live_alloc_fire_c ? (live_q_cnt_q - DROB_Q_CNT_W'(1)) : live_q_cnt_q;
+      pay_tail_v = live_q_tail_q;
+      for (int i = 0; i < 2 * int'(FUS_RET_N); i++) begin
+        if ((FUS_SUM_W'(i) < in_ev_cnt_c) && (pay_cnt_v < DROB_Q_CNT_W'(DROB_Q_N))) begin
+          live_q_seg_q[pay_tail_v]   <= in_ev_seg_c[i];
+          live_q_pc_q[pay_tail_v]    <= in_ev_pc_c[i];
+          live_q_rd_q[pay_tail_v]    <= in_ev_rd_c[i];
+          live_q_val_q[pay_tail_v]   <= in_ev_val_c[i];
+          live_q_fault_q[pay_tail_v] <= in_ev_fault_c[i];
+          live_q_cause_q[pay_tail_v] <= in_ev_cause_c[i];
+          pay_tail_v                  = pay_tail_v + DROB_Q_PTR_W'(1);
+          pay_cnt_v                   = pay_cnt_v + DROB_Q_CNT_W'(1);
+        end
+      end
+    end
+  end
+
   mosaic_distributed_rob #(
       .NUM_SEGMENTS (4),
-      .SEG_ENTRIES  (4)
+      .SEG_ENTRIES  (DROB_SEG_ENTRIES)
   ) u_drob (
       .clk                 (clk),
       .rst_n               (rst_n_c),
@@ -544,40 +627,183 @@ module mosaic_fused_dualcore #(
       .tail_seq_o          (o_drob_tail_seq_o),
       .token_owner_seg_o   (o_drob_token_owner_seg_o),
       .token_fault_stall_o (o_drob_token_fault_stall_o),
-      .live_count_o        (o_drob_live_count_o)
+      .live_count_o        (drob_live_count_w)
   );
 
   // =========================================================================
   // Core 0 (`u_c0`, HART_ID = 0) and Core 1 (`u_c1`, HART_ID = 1)
   // =========================================================================
   /* verilator lint_off PINCONNECTEMPTY */
-  // Peer hardware coherence snoop between c0 and c1
+  // Peer hardware coherence snoop between c0 and c1 (registered for zero combinational
+  // loops with same-cycle Tile-L0 snoop and complete write-back L1D store visibility).
+  logic        c0_coh_wr_valid, c1_coh_wr_valid;
+  logic [63:0] c0_coh_wr_addr,  c1_coh_wr_addr;
+  logic [3:0]  c0_coh_wr_bytes, c1_coh_wr_bytes;
+  logic        c0_coh_wr_all,   c1_coh_wr_all;
+  logic        c0_coh_snoop_busy, c1_coh_snoop_busy;
+
+  // Wave 11D: SWMR Directory-Backed Coherent Dual-Core Crossbar (active when coh_xbar_en_i == 1)
+  mosaic_dualcore_coh_xbar #(
+      .NUM_LINES  (64),
+      .LINE_WORDS (8)
+  ) u_coh_xbar (
+      .clk                     (clk),
+      .rst                     (rst),
+      .coh_xbar_en_i           (coh_xbar_en_i),
+      .c0_dmem_req_valid_i     (coh_xbar_en_i && c0_core_dmem_req_valid),
+      .c0_dmem_req_ready_o     (xbar_c0_dmem_req_ready),
+      .c0_dmem_req_we_i        (c0_dmem_req_s.we),
+      .c0_dmem_req_addr_i      (c0_dmem_req_s.addr),
+      .c0_dmem_req_size_i      (c0_dmem_req_s.size),
+      .c0_dmem_req_wstrb_i     (c0_dmem_req_s.wstrb),
+      .c0_dmem_req_wdata_i     (c0_dmem_req_s.wdata),
+      .c0_dmem_req_amo_i       (c0_dmem_req_s.amo),
+      .c0_dmem_req_amo_op_i    (4'(c0_dmem_req_s.amo_op)),
+      .c0_dmem_req_aq_i        (c0_dmem_req_s.aq),
+      .c0_dmem_req_rl_i        (c0_dmem_req_s.rl),
+      .c0_dmem_rsp_valid_o     (xbar_c0_dmem_rsp_valid),
+      .c0_dmem_rsp_ready_i     (c0_core_dmem_rsp_ready),
+      .c0_dmem_rsp_rdata_o     (xbar_c0_dmem_rsp_rdata),
+      .c0_dmem_rsp_fault_o     (xbar_c0_dmem_rsp_fault),
+      .c1_dmem_req_valid_i     (coh_xbar_en_i && c1_core_dmem_req_valid),
+      .c1_dmem_req_ready_o     (xbar_c1_dmem_req_ready),
+      .c1_dmem_req_we_i        (c1_dmem_req_s.we),
+      .c1_dmem_req_addr_i      (c1_dmem_req_s.addr),
+      .c1_dmem_req_size_i      (c1_dmem_req_s.size),
+      .c1_dmem_req_wstrb_i     (c1_dmem_req_s.wstrb),
+      .c1_dmem_req_wdata_i     (c1_dmem_req_s.wdata),
+      .c1_dmem_req_amo_i       (c1_dmem_req_s.amo),
+      .c1_dmem_req_amo_op_i    (4'(c1_dmem_req_s.amo_op)),
+      .c1_dmem_req_aq_i        (c1_dmem_req_s.aq),
+      .c1_dmem_req_rl_i        (c1_dmem_req_s.rl),
+      .c1_dmem_rsp_valid_o     (xbar_c1_dmem_rsp_valid),
+      .c1_dmem_rsp_ready_i     (c1_core_dmem_rsp_ready),
+      .c1_dmem_rsp_rdata_o     (xbar_c1_dmem_rsp_rdata),
+      .c1_dmem_rsp_fault_o     (xbar_c1_dmem_rsp_fault),
+      .c0_coh_wr_valid_i       (c0_coh_wr_valid),
+      .c0_coh_wr_addr_i        (c0_coh_wr_addr),
+      .c0_coh_wr_bytes_i       (c0_coh_wr_bytes),
+      .c0_coh_wr_all_i         (c0_coh_wr_all),
+      .c0_coh_snoop_busy_i     (c0_coh_snoop_busy),
+      .c1_coh_wr_valid_i       (c1_coh_wr_valid),
+      .c1_coh_wr_addr_i        (c1_coh_wr_addr),
+      .c1_coh_wr_bytes_i       (c1_coh_wr_bytes),
+      .c1_coh_wr_all_i         (c1_coh_wr_all),
+      .c1_coh_snoop_busy_i     (c1_coh_snoop_busy),
+      .c0_snoop_valid_o        (xbar_c0_snoop_valid),
+      .c0_snoop_addr_o         (xbar_c0_snoop_addr),
+      .c0_snoop_bytes_o        (xbar_c0_snoop_bytes),
+      .c0_snoop_all_o          (xbar_c0_snoop_all),
+      .c1_snoop_valid_o        (xbar_c1_snoop_valid),
+      .c1_snoop_addr_o         (xbar_c1_snoop_addr),
+      .c1_snoop_bytes_o        (xbar_c1_snoop_bytes),
+      .c1_snoop_all_o          (xbar_c1_snoop_all),
+      .ext_dma_req_valid_i     (ext_dma_req_valid_i),
+      .ext_dma_req_ready_o     (ext_dma_req_ready_o),
+      .ext_dma_req_addr_i      (ext_dma_req_addr_i),
+      .ext_dma_req_wdata_i     (ext_dma_req_wdata_i),
+      .ext_dma_req_wstrb_i     (ext_dma_req_wstrb_i),
+      .ext_dma_rsp_valid_o     (ext_dma_rsp_valid_o),
+      .ext_dma_rsp_fault_o     (ext_dma_rsp_fault_o),
+      .sh_dmem_req_valid_o     (sh_dmem_req_valid_o),
+      .sh_dmem_req_ready_i     (sh_dmem_req_ready_i),
+      .sh_dmem_req_we_o        (sh_dmem_req_we_o),
+      .sh_dmem_req_addr_o      (sh_dmem_req_addr_o),
+      .sh_dmem_req_size_o      (sh_dmem_req_size_o),
+      .sh_dmem_req_wstrb_o     (sh_dmem_req_wstrb_o),
+      .sh_dmem_req_wdata_o     (sh_dmem_req_wdata_o),
+      .sh_dmem_req_amo_o       (sh_dmem_req_amo_o),
+      .sh_dmem_req_amo_op_o    (sh_dmem_req_amo_op_o),
+      .sh_dmem_req_aq_o        (sh_dmem_req_aq_o),
+      .sh_dmem_req_rl_o        (sh_dmem_req_rl_o),
+      .sh_dmem_rsp_valid_i     (sh_dmem_rsp_valid_i),
+      .sh_dmem_rsp_ready_o     (sh_dmem_rsp_ready_o),
+      .sh_dmem_rsp_rdata_i     (sh_dmem_rsp_rdata_i),
+      .sh_dmem_rsp_fault_i     (sh_dmem_rsp_fault_i),
+      .o_coh_dir_req_ctr_o     (o_coh_dir_req_ctr_o),
+      .o_coh_snoop_ctr_o       (o_coh_snoop_ctr_o),
+      .o_coh_wb_drain_ctr_o    (o_coh_wb_drain_ctr_o),
+      .o_coh_evict_snoop_ctr_o (o_coh_evict_snoop_ctr_o),
+      .o_coh_upg_ctr_o         (o_coh_upg_ctr_o)
+  );
+
+  logic        c0_dmem_wr_valid_q, c1_dmem_wr_valid_q;
+  logic [63:0] c0_dmem_wr_addr_q,  c1_dmem_wr_addr_q;
+  logic [3:0]  c0_dmem_wr_bytes_q, c1_dmem_wr_bytes_q;
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      c0_dmem_wr_valid_q <= 1'b0;
+      c0_dmem_wr_addr_q  <= 64'd0;
+      c0_dmem_wr_bytes_q <= 4'd0;
+      c1_dmem_wr_valid_q <= 1'b0;
+      c1_dmem_wr_addr_q  <= 64'd0;
+      c1_dmem_wr_bytes_q <= 4'd0;
+    end else begin
+      c0_dmem_wr_valid_q <= c0_dmem_req_valid_o && c0_dmem_req_ready_i &&
+                            (c0_dmem_req_s.we || c0_dmem_req_s.amo);
+      c0_dmem_wr_addr_q  <= c0_dmem_req_s.addr;
+      c0_dmem_wr_bytes_q <= c0_dmem_req_s.size[2] ? 4'd8 : 4'(1 << c0_dmem_req_s.size[1:0]);
+      c1_dmem_wr_valid_q <= c1_dmem_req_valid_o && c1_dmem_req_ready_i &&
+                            (c1_dmem_req_s.we || c1_dmem_req_s.amo);
+      c1_dmem_wr_addr_q  <= c1_dmem_req_s.addr;
+      c1_dmem_wr_bytes_q <= c1_dmem_req_s.size[2] ? 4'd8 : 4'(1 << c1_dmem_req_s.size[1:0]);
+    end
+  end
+
   logic        c0_peer_wr_v_c, c1_peer_wr_v_c;
+  logic [63:0] c0_peer_wr_addr_c,  c1_peer_wr_addr_c;
+  logic [3:0]  c0_peer_wr_bytes_c, c1_peer_wr_bytes_c;
+  logic        c0_peer_wr_all_c,   c1_peer_wr_all_c;
   logic        c0_ext_wr_valid_c, c1_ext_wr_valid_c;
   logic [63:0] c0_ext_wr_addr_c,  c1_ext_wr_addr_c;
   logic [3:0]  c0_ext_wr_bytes_c, c1_ext_wr_bytes_c;
   logic        c0_snoop_coll_c,   c1_snoop_coll_c;
 
-  assign c0_peer_wr_v_c    = c1_dmem_req_valid_o && c1_dmem_req_ready_i &&
-                             (c1_dmem_req_s.we || c1_dmem_req_s.amo);
-  assign c1_peer_wr_v_c    = c0_dmem_req_valid_o && c0_dmem_req_ready_i &&
-                             (c0_dmem_req_s.we || c0_dmem_req_s.amo);
+`ifdef MOSAIC_FUS_MUTANT_NO_WB_L1D_SNOOP
+  // NEGATIVE CONTROL: pre-Wave-10E blind spot -- ignore CPU-side WB-L1D store commits
+  assign c0_peer_wr_v_c     = c1_dmem_wr_valid_q;
+  assign c0_peer_wr_addr_c  = c1_dmem_wr_addr_q;
+  assign c0_peer_wr_bytes_c = c1_dmem_wr_bytes_q;
+  assign c0_peer_wr_all_c   = 1'b0;
+  assign c1_peer_wr_v_c     = c0_dmem_wr_valid_q;
+  assign c1_peer_wr_addr_c  = c0_dmem_wr_addr_q;
+  assign c1_peer_wr_bytes_c = c0_dmem_wr_bytes_q;
+  assign c1_peer_wr_all_c   = 1'b0;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic mut_unused_coh_c;
+  assign mut_unused_coh_c = c0_coh_wr_valid ^ c1_coh_wr_valid ^ (^c0_coh_wr_addr) ^
+                            (^c1_coh_wr_addr) ^ (^c0_coh_wr_bytes) ^ (^c1_coh_wr_bytes) ^
+                            c0_coh_wr_all ^ c1_coh_wr_all;
+  /* verilator lint_on UNUSEDSIGNAL */
+`else
+  assign c0_peer_wr_v_c     = c1_coh_wr_valid || c1_dmem_wr_valid_q;
+  assign c0_peer_wr_addr_c  = c1_coh_wr_valid ? c1_coh_wr_addr  : c1_dmem_wr_addr_q;
+  assign c0_peer_wr_bytes_c = c1_coh_wr_valid ? c1_coh_wr_bytes : c1_dmem_wr_bytes_q;
+  assign c0_peer_wr_all_c   = c1_coh_wr_all ||
+                              (c1_coh_wr_valid && c1_dmem_wr_valid_q &&
+                               (c1_coh_wr_addr[63:6] != c1_dmem_wr_addr_q[63:6]));
+  assign c1_peer_wr_v_c     = c0_coh_wr_valid || c0_dmem_wr_valid_q;
+  assign c1_peer_wr_addr_c  = c0_coh_wr_valid ? c0_coh_wr_addr  : c0_dmem_wr_addr_q;
+  assign c1_peer_wr_bytes_c = c0_coh_wr_valid ? c0_coh_wr_bytes : c0_dmem_wr_bytes_q;
+  assign c1_peer_wr_all_c   = c0_coh_wr_all ||
+                              (c0_coh_wr_valid && c0_dmem_wr_valid_q &&
+                               (c0_coh_wr_addr[63:6] != c0_dmem_wr_addr_q[63:6]));
+`endif
 
-  assign c0_ext_wr_valid_c = c0_ext_write_valid_i || c0_peer_wr_v_c;
-  assign c0_ext_wr_addr_c  = c0_ext_write_valid_i ? c0_ext_write_addr_i : c1_dmem_req_s.addr;
-  assign c0_ext_wr_bytes_c = c0_ext_write_valid_i
-                           ? c0_ext_write_bytes_i
-                           : (c1_dmem_req_s.size[2] ? 4'd8 : 4'(1 << c1_dmem_req_s.size[1:0]));
-  assign c0_snoop_coll_c   = c0_ext_write_valid_i && c0_peer_wr_v_c &&
-                             (c0_ext_write_addr_i[63:6] != c1_dmem_req_s.addr[63:6]);
+  assign c0_ext_wr_valid_c = coh_xbar_en_i ? xbar_c0_snoop_valid : (c0_ext_write_valid_i || c0_peer_wr_v_c);
+  assign c0_ext_wr_addr_c  = coh_xbar_en_i ? xbar_c0_snoop_addr  : (c0_ext_write_valid_i ? c0_ext_write_addr_i : c0_peer_wr_addr_c);
+  assign c0_ext_wr_bytes_c = coh_xbar_en_i ? xbar_c0_snoop_bytes : (c0_ext_write_valid_i ? c0_ext_write_bytes_i : c0_peer_wr_bytes_c);
+  assign c0_snoop_coll_c   = coh_xbar_en_i ? xbar_c0_snoop_all   : (c0_peer_wr_all_c ||
+                             (c0_ext_write_valid_i && c0_peer_wr_v_c &&
+                              (c0_ext_write_addr_i[63:6] != c0_peer_wr_addr_c[63:6])));
 
-  assign c1_ext_wr_valid_c = c1_ext_write_valid_i || c1_peer_wr_v_c;
-  assign c1_ext_wr_addr_c  = c1_ext_write_valid_i ? c1_ext_write_addr_i : c0_dmem_req_s.addr;
-  assign c1_ext_wr_bytes_c = c1_ext_write_valid_i
-                           ? c1_ext_write_bytes_i
-                           : (c0_dmem_req_s.size[2] ? 4'd8 : 4'(1 << c0_dmem_req_s.size[1:0]));
-  assign c1_snoop_coll_c   = c1_ext_write_valid_i && c1_peer_wr_v_c &&
-                             (c1_ext_write_addr_i[63:6] != c0_dmem_req_s.addr[63:6]);
+  assign c1_ext_wr_valid_c = coh_xbar_en_i ? xbar_c1_snoop_valid : (c1_ext_write_valid_i || c1_peer_wr_v_c);
+  assign c1_ext_wr_addr_c  = coh_xbar_en_i ? xbar_c1_snoop_addr  : (c1_ext_write_valid_i ? c1_ext_write_addr_i : c1_peer_wr_addr_c);
+  assign c1_ext_wr_bytes_c = coh_xbar_en_i ? xbar_c1_snoop_bytes : (c1_ext_write_valid_i ? c1_ext_write_bytes_i : c1_peer_wr_bytes_c);
+  assign c1_snoop_coll_c   = coh_xbar_en_i ? xbar_c1_snoop_all   : (c1_peer_wr_all_c ||
+                             (c1_ext_write_valid_i && c1_peer_wr_v_c &&
+                              (c1_ext_write_addr_i[63:6] != c1_peer_wr_addr_c[63:6])));
 
   mosaic_core #(
       .HART_ID  (FUS_HART0_PARAM),
@@ -593,7 +819,7 @@ module mosaic_fused_dualcore #(
       .loc_pf_conf_thresh_i (2'b0),
       .loc_snoop_all_i      (c0_snoop_coll_c),
       .lane_quota_req_i     (1'b0),
-      .lane_quota_val_i     (4'd0),
+      .lane_quota_val_i     (5'd0),
       .vec_coalesce_dis_i   (1'b0),
       .imem_req_valid       (c0_imem_req_valid_o),
       .imem_req             (c0_imem_req_s),
@@ -606,16 +832,16 @@ module mosaic_fused_dualcore #(
       .imem_rsp_id          (c0_imem_rsp_id_i),
       .imem_rsp_epoch       (c0_imem_rsp_epoch_i),
       .imem_rsp_len         (c0_imem_rsp_len_i),
-      .dmem_req_valid       (c0_dmem_req_valid_o),
+      .dmem_req_valid       (c0_core_dmem_req_valid),
       .dmem_req             (c0_dmem_req_s),
-      .dmem_req_ready       (c0_dmem_req_ready_i),
-      .dmem_rsp_valid       (c0_dmem_rsp_valid_i),
-      .dmem_rsp_ready       (c0_dmem_rsp_ready_o),
+      .dmem_req_ready       (c0_core_dmem_req_ready),
+      .dmem_rsp_valid       (c0_core_dmem_rsp_valid),
+      .dmem_rsp_ready       (c0_core_dmem_rsp_ready),
       .dmem_rsp             (c0_dmem_rsp_s),
       .ext_write_valid      (c0_ext_wr_valid_c),
       .ext_write_addr       (c0_ext_wr_addr_c),
       .ext_write_bytes      (c0_ext_wr_bytes_c),
-      .o_mem_res_valid      (),
+      .o_mem_res_valid      (o_c0_mem_res_valid_o),
       .o_mem_res_granule    (),
       .o_mem_lr_ctr         (),
       .o_mem_sc_ok_ctr      (),
@@ -918,11 +1144,11 @@ module mosaic_fused_dualcore #(
       .o_pmu_dcache_wb_ctr      (),
       .o_pmu_icache_miss_ctr    (),
       .unconv_lt_en_i           (1'b0),
-      .unconv_mpp_en_i          (1'b0),
+      .unconv_mpp_en_i          (unconv_mpp_en_i),
       .unconv_shadow_en_i       (1'b0),
       .unconv_vrep_en_i         (1'b0),
       .unconv_bctrl_en_i        (1'b0),
-      .unconv_spec_off_i        (1'b1),
+      .unconv_spec_off_i        (!unconv_mpp_en_i),
       .fe_bpu_en_i              (fe_bpu_en_i),
       .fe_fast_fetch_en_i       (fe_fast_fetch_en_i),
       .o_fe_br_total_ctr        (),
@@ -940,8 +1166,8 @@ module mosaic_fused_dualcore #(
       .o_unconv_mpp_drop_cnt    (),
       .o_unconv_tok_val_hit_cnt (),
       .o_unconv_tok_fallback_cnt(),
-      .o_unconv_l0_hit_cnt      (),
-      .o_unconv_l0_inv_cnt      (),
+      .o_unconv_l0_hit_cnt      (o_c0_unconv_l0_hit_cnt_o),
+      .o_unconv_l0_inv_cnt      (o_c0_unconv_l0_inv_cnt_o),
       .o_unconv_shadow_pf_cnt   (),
       .o_unconv_vrep_comp_cnt   (),
       .o_unconv_bctrl_mode      (),
@@ -951,7 +1177,17 @@ module mosaic_fused_dualcore #(
       .ext_borrow_wb_ready_o    (),
       .o_inflight_busy          (c0_inflight_busy),
       .o_arch_pc                (c0_arch_pc),
-      .o_arch_asid              (c0_arch_asid)
+      .o_arch_asid              (c0_arch_asid),
+      .o_coh_wr_valid           (c0_coh_wr_valid),
+      .o_coh_wr_addr            (c0_coh_wr_addr),
+      .o_coh_wr_bytes           (c0_coh_wr_bytes),
+      .o_coh_wr_all             (c0_coh_wr_all),
+      .o_coh_snoop_busy         (c0_coh_snoop_busy),
+      .fe_policy_ovr_en_i       (1'b0),
+      .fe_policy_i              (32'h0001_FFFF),
+      .o_fe_policy_eff_o        (),
+      .o_fe_fus_ext_ctr         (),
+      .o_fe_lb_multibr_hit_ctr  ()
   );
 
   mosaic_core #(
@@ -968,7 +1204,7 @@ module mosaic_fused_dualcore #(
       .loc_pf_conf_thresh_i (2'b0),
       .loc_snoop_all_i      (c1_snoop_coll_c),
       .lane_quota_req_i     (1'b0),
-      .lane_quota_val_i     (4'd0),
+      .lane_quota_val_i     (5'd0),
       .vec_coalesce_dis_i   (1'b0),
       .imem_req_valid       (c1_imem_req_valid_o),
       .imem_req             (c1_imem_req_s),
@@ -981,16 +1217,16 @@ module mosaic_fused_dualcore #(
       .imem_rsp_id          (c1_imem_rsp_id_i),
       .imem_rsp_epoch       (c1_imem_rsp_epoch_i),
       .imem_rsp_len         (c1_imem_rsp_len_i),
-      .dmem_req_valid       (c1_dmem_req_valid_o),
+      .dmem_req_valid       (c1_core_dmem_req_valid),
       .dmem_req             (c1_dmem_req_s),
-      .dmem_req_ready       (c1_dmem_req_ready_i),
-      .dmem_rsp_valid       (c1_dmem_rsp_valid_i),
-      .dmem_rsp_ready       (c1_dmem_rsp_ready_o),
+      .dmem_req_ready       (c1_core_dmem_req_ready),
+      .dmem_rsp_valid       (c1_core_dmem_rsp_valid),
+      .dmem_rsp_ready       (c1_core_dmem_rsp_ready),
       .dmem_rsp             (c1_dmem_rsp_s),
       .ext_write_valid      (c1_ext_wr_valid_c),
       .ext_write_addr       (c1_ext_wr_addr_c),
       .ext_write_bytes      (c1_ext_wr_bytes_c),
-      .o_mem_res_valid      (),
+      .o_mem_res_valid      (o_c1_mem_res_valid_o),
       .o_mem_res_granule    (),
       .o_mem_lr_ctr         (),
       .o_mem_sc_ok_ctr      (),
@@ -1293,11 +1529,11 @@ module mosaic_fused_dualcore #(
       .o_pmu_dcache_wb_ctr      (),
       .o_pmu_icache_miss_ctr    (),
       .unconv_lt_en_i           (1'b0),
-      .unconv_mpp_en_i          (1'b0),
+      .unconv_mpp_en_i          (unconv_mpp_en_i),
       .unconv_shadow_en_i       (1'b0),
       .unconv_vrep_en_i         (1'b0),
       .unconv_bctrl_en_i        (1'b0),
-      .unconv_spec_off_i        (1'b1),
+      .unconv_spec_off_i        (!unconv_mpp_en_i),
       .fe_bpu_en_i              (fe_bpu_en_i),
       .fe_fast_fetch_en_i       (fe_fast_fetch_en_i),
       .o_fe_br_total_ctr        (),
@@ -1315,8 +1551,8 @@ module mosaic_fused_dualcore #(
       .o_unconv_mpp_drop_cnt    (),
       .o_unconv_tok_val_hit_cnt (),
       .o_unconv_tok_fallback_cnt(),
-      .o_unconv_l0_hit_cnt      (),
-      .o_unconv_l0_inv_cnt      (),
+      .o_unconv_l0_hit_cnt      (o_c1_unconv_l0_hit_cnt_o),
+      .o_unconv_l0_inv_cnt      (o_c1_unconv_l0_inv_cnt_o),
       .o_unconv_shadow_pf_cnt   (),
       .o_unconv_vrep_comp_cnt   (),
       .o_unconv_bctrl_mode      (),
@@ -1326,7 +1562,17 @@ module mosaic_fused_dualcore #(
       .ext_borrow_wb_ready_o    (),
       .o_inflight_busy          (c1_inflight_busy),
       .o_arch_pc                (c1_arch_pc),
-      .o_arch_asid              (c1_arch_asid)
+      .o_arch_asid              (c1_arch_asid),
+      .o_coh_wr_valid           (c1_coh_wr_valid),
+      .o_coh_wr_addr            (c1_coh_wr_addr),
+      .o_coh_wr_bytes           (c1_coh_wr_bytes),
+      .o_coh_wr_all             (c1_coh_wr_all),
+      .o_coh_snoop_busy         (c1_coh_snoop_busy),
+      .fe_policy_ovr_en_i       (1'b0),
+      .fe_policy_i              (32'h0001_FFFF),
+      .o_fe_policy_eff_o        (),
+      .o_fe_fus_ext_ctr         (),
+      .o_fe_lb_multibr_hit_ctr  ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

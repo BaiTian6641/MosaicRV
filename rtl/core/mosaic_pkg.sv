@@ -566,6 +566,25 @@ package mosaic_pkg;
     logic [2:0]  vec_idx_sew;
     logic [2:0]  vec_eew_sew;    // a load/store's instruction width suffix (3..6)
     logic [63:0] vec_imm;        // the immediate (vi/vset forms)
+    // Wave 10D-4 / Wave 11C / Wave 12C: compact 2-to-1 macro-op fusion sideband (0 when unfused)
+    logic        is_fused;       // 2-to-1 fused macro-op (retires 2 arch insns)
+    logic [4:0]  fus_kind;       // 0=none,1..15=1-dest,16=addr/mv+ld,17=ld+alu,18=mac,19=alu+alu
+    logic [1:0]  fus_shamt;      // 1..3 for sh{1,2,3}add{.uw}+{ld,st}
+    logic        fus_sh_uw;      // 1 for sh{1,2,3}add.uw (zero-extend rs1[31:0])
+    logic        fus_cmp_swap;   // 1 if branch compares (rs_other op alu_res/ld_res)
+    logic        fus_cmp_free;   // 1 if carry-free ALU op + blt/bge/bltu/bgeu vs rs3
+    logic [2:0]  fus_len0;       // byte length of op0 (2 or 4)
+    logic [19:0] fus_aux_imm;    // auipc imm[31:12], imm0[11:0], or {s1_sel,s2_sel,3'd0,br_imm[12:0]}
+    // Wave 12C-2: Chimera Dual-Dest super-fusion sideband
+    logic        fus_dst2_v;     // 1 when fused uop allocates & writes 2nd integer dest fus_rd2
+    logic [4:0]  fus_rd2;        // 2nd architectural integer destination (nonzero when fus_dst2_v)
+    logic        fus_alu1_use_imm; // Pattern 19: op0 uses sext12(fus_aux_imm[11:0]) as ALU b input
+    logic [5:0]  fus_alu2_op;    // Pattern 18 (ALU_ADD/ADDW) & Pattern 19 (2nd ALU op)
+    logic [1:0]  fus_alu2_s1_sel;// Pattern 19 op1 a-src: 0=x0, 1=s1, 2=s2, 3=s3
+    logic [1:0]  fus_alu2_s2_sel;// Pattern 19 op1 b-src: 0=sext12(fus_alu2_imm12), 1=s1, 2=s2, 3=s3
+    logic        fus_alu2_dep_s1;// Pattern 19: op1 a-src reads op0 alu_result[0]
+    logic        fus_alu2_dep_s2;// Pattern 19: op1 b-src reads op0 alu_result[0]
+    logic [11:0] fus_alu2_imm12; // Pattern 19: signed 12-bit imm for op1
   } decode_ctl_t;
 
   // ---------------------------------------------------------- vector payload

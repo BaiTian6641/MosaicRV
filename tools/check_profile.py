@@ -402,17 +402,17 @@ class NegativeControls(object):
             self.patch_geometry(lambda d: d["rename"].update({"rename_width": 0})),
             ("rename.rename_width", "is not at least 1"),
         )
-        # Lane arrays support 1..4; out-of-range geometry must be rejected by
+        # Lane arrays support 1..10; out-of-range geometry must be rejected by
         # both schema and semantic gates with its actual resource bound.
         self.case(
             "rename width wider than the RTL implements",
-            self.patch_geometry(lambda d: d["rename"].update({"rename_width": 5})),
-            ("rename.rename_width", "wider than the 4 supported allocation lanes"),
+            self.patch_geometry(lambda d: d["rename"].update({"rename_width": 11})),
+            ("rename.rename_width", "wider than the 10 supported allocation lanes"),
         )
         self.case(
             "dispatch width wider than the RTL implements",
-            self.patch_geometry(lambda d: d["rename"].update({"dispatch_width": 5})),
-            ("rename.dispatch_width", "wider than the 4 supported decoded lanes"),
+            self.patch_geometry(lambda d: d["rename"].update({"dispatch_width": 11})),
+            ("rename.dispatch_width", "wider than the 10 supported decoded lanes"),
         )
         self.case(
             "decode width narrower than the rename width",
@@ -444,7 +444,7 @@ class NegativeControls(object):
             "commit width beyond the supported ordered lanes",
             self.patch_geometry(
                 lambda d: d["rob"].update(
-                    {"commit_width": 5}
+                    {"commit_width": 13}
                 )
             ),
             ("rob.commit_width",),
@@ -542,13 +542,13 @@ class NegativeControls(object):
                 ("fabric.vec_units", "vector.lanes", "physical slot"),
             )
 
-        # Counts 1..4 are the implemented, legal topology (one generated
+        # Counts 1..6 are the implemented, legal topology (one generated
         # mosaic_cluster per count); the only impossible cluster counts are
         # outside that range, which the schema names before the semantic rule.
         self.case(
             "cluster count beyond the implemented topology",
-            self.patch_geometry(lambda d: d["fabric"].update({"clusters": 5})),
-            ("fabric.clusters", "value 5 > maximum 4"),
+            self.patch_geometry(lambda d: d["fabric"].update({"clusters": 7})),
+            ("fabric.clusters", "value 7 > maximum 6"),
         )
         self.case(
             "ALU count zero with a remaining MUL/DIV unit",
@@ -572,8 +572,8 @@ class NegativeControls(object):
         )
         self.case(
             "load/store unit count beyond the implemented pipe pool",
-            self.patch_geometry(lambda d: d["lsu"].update({"units": 3})),
-            ("lsu.units", "physical pipe range 1..2"),
+            self.patch_geometry(lambda d: d["lsu"].update({"units": 5})),
+            ("lsu.units", "physical pipe range 1..4"),
         )
 
         # The cache rules only apply to a geometry that declares caches; p0
@@ -637,7 +637,7 @@ class TopologySweep(object):
         self.total = 0
 
     def run(self) -> int:
-        for count in (1, 2, 3, 4):
+        for count in (1, 2, 3, 4, 5, 6):
             self.total += 1
             name = "clusters=%d loads as a real topology" % count
             workdir = tempfile.mkdtemp(prefix="mosaic-topology-")
@@ -664,7 +664,7 @@ class TopologySweep(object):
             finally:
                 shutil.rmtree(workdir, ignore_errors=True)
         # And the range rule must refuse what the schema admits but no
-        # instance owns: 5 is the smallest such count once the schema cap and
+        # instance owns: 7 is the smallest such count once the schema cap and
         # the semantic range agree.
         self.total += 1
         workdir = tempfile.mkdtemp(prefix="mosaic-topology-")
@@ -675,18 +675,18 @@ class TopologySweep(object):
             profile_doc = _read_json(profile_path)
             geometry_path = os.path.join(sandbox, profile_doc["geometry_file"])
             geometry_doc = _read_json(geometry_path)
-            geometry_doc["fabric"]["clusters"] = 5
-            profile_doc["clusters"] = 5
+            geometry_doc["fabric"]["clusters"] = 7
+            profile_doc["clusters"] = 7
             _write_json(geometry_path, geometry_doc)
             _write_json(profile_path, profile_doc)
             bundle = config_check.load(self.profile, config_root=sandbox)
             if bundle.ok:
-                self.failures.append("clusters=5 rejected")
-                print("  NOT REJECTED : clusters=5 outside implemented range",
+                self.failures.append("clusters=7 rejected")
+                print("  NOT REJECTED : clusters=7 outside implemented range",
                       file=sys.stderr)
             else:
                 print("  rejected: %-46s %s"
-                      % ("clusters=5 outside implemented range",
+                      % ("clusters=7 outside implemented range",
                          str(bundle.problems[0])))
         finally:
             shutil.rmtree(workdir, ignore_errors=True)

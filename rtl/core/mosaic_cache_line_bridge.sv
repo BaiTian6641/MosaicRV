@@ -49,6 +49,7 @@
 module mosaic_cache_line_bridge #(
   parameter int LINE_BYTES = 32,   // must be a multiple of 8 (the beat width)
   parameter int ADDR_WIDTH = 64,
+  parameter bit PIPE_BRIDGE_EN = 1'b0,
   localparam int LINE_BITS = LINE_BYTES * 8,
   localparam int BEATS     = LINE_BYTES / 8
 ) (
@@ -97,10 +98,226 @@ module mosaic_cache_line_bridge #(
 
   // The bridge is mid-line when this is high (including between a writeback's
   // beats, before the next line request is taken).
-  output logic                            o_busy
+  output logic                            o_busy,
+  // Runtime pipelining gate (0 forces 1-beat-at-a-time when LLB/PF active)
+  input  logic                            pipe_en_i = 1'b0
 );
 
   localparam int CNT_W = (BEATS <= 1) ? 1 : $clog2(BEATS);
+
+  generate
+    if (PIPE_BRIDGE_EN) begin : g_pipe_bridge
+      localparam int BR_SLOTS = 2;
+
+      // Bulk line data buffers: strictly unreset for Slang [RegisterHasNoReset]
+      logic [LINE_BITS-1:0]  slot_wdata_q [BR_SLOTS];
+      logic [LINE_BITS-1:0]  slot_rdata_q [BR_SLOTS];
+      logic [LINE_BITS-1:0]  rsp_rdata_q;
+
+      // Compact control state (reset)
+      logic                  slot_valid_q   [BR_SLOTS];
+      logic                  slot_we_q      [BR_SLOTS];
+      logic [ADDR_WIDTH-1:0] slot_addr_q    [BR_SLOTS];
+      logic                  slot_pf_q      [BR_SLOTS];
+      logic [7:0]            slot_tag_q     [BR_SLOTS];
+      logic                  slot_tx_done_q [BR_SLOTS];
+      logic                  slot_fault_q   [BR_SLOTS];
+      logic                  slot_abort_q   [BR_SLOTS];
+      logic [CNT_W:0]        slot_tx_sent_q [BR_SLOTS];
+
+      logic                  alloc_ptr_q, tx_ptr_q, rx_ptr_q;
+      logic [CNT_W-1:0]      tx_beat_q, rx_beat_q;
+      logic [1:0]            slot_cnt_q;
+      logic [4:0]            beats_inflight_q;
+      logic                  rsp_valid_q, rsp_fault_q;
+
+      logic pipe_active_c;
+`ifdef MOSAIC_CACHE_NB_MUTANT_SINGLE_BANK_MSHR
+      assign pipe_active_c = 1'b0;
+`else
+      assign pipe_active_c = pipe_en_i;
+`endif
+
+      logic [1:0] max_slots_c;
+      assign max_slots_c = pipe_active_c ? 2'd2 : 2'd1;
+
+      assign line_req_ready = (slot_cnt_q < max_slots_c) && !rsp_valid_q;
+      assign o_busy         = (slot_cnt_q != 2'd0) || (beats_inflight_q != 5'd0) || rsp_valid_q;
+
+      assign line_rsp_valid = rsp_valid_q;
+      assign line_rsp_rdata = rsp_rdata_q;
+      assign line_rsp_fault = rsp_fault_q;
+
+      logic tx_cancel_now_c;
+      assign tx_cancel_now_c = line_cancel_valid_i && slot_valid_q[tx_ptr_q] &&
+                               slot_pf_q[tx_ptr_q] && (slot_tag_q[tx_ptr_q] == line_cancel_tag_i);
+
+      logic rx_cancel_now_c;
+      assign rx_cancel_now_c = line_cancel_valid_i && slot_valid_q[rx_ptr_q] &&
+                               slot_pf_q[rx_ptr_q] && (slot_tag_q[rx_ptr_q] == line_cancel_tag_i);
+
+      logic tx_can_issue_c;
+      assign tx_can_issue_c = slot_valid_q[tx_ptr_q] && !slot_tx_done_q[tx_ptr_q] &&
+                              !slot_abort_q[tx_ptr_q] && !tx_cancel_now_c &&
+                              (pipe_active_c ? (beats_inflight_q < 5'd16)
+                                             : (beats_inflight_q == 5'd0));
+
+      assign mem_req_valid = tx_can_issue_c;
+      assign mem_pf_o      = slot_valid_q[tx_ptr_q] ? slot_pf_q[tx_ptr_q] : 1'b0;
+      assign mem_tag_o     = slot_valid_q[tx_ptr_q] ? slot_tag_q[tx_ptr_q] : 8'd0;
+
+      always_comb begin
+        mem_req.we     = slot_we_q[tx_ptr_q];
+        mem_req.addr   = slot_addr_q[tx_ptr_q] + ADDR_WIDTH'(tx_beat_q) * ADDR_WIDTH'(8);
+        mem_req.size   = mosaic_pkg::SZ_DBL;
+        mem_req.wstrb  = slot_we_q[tx_ptr_q] ? 8'hff : 8'h00;
+        mem_req.wdata  = slot_we_q[tx_ptr_q] ? slot_wdata_q[tx_ptr_q][tx_beat_q*64 +: 64] : 64'h0;
+        mem_req.amo    = 1'b0;
+        mem_req.amo_op = mosaic_pkg::AMO_ADD;
+        mem_req.aq     = 1'b0;
+        mem_req.rl     = 1'b0;
+      end
+
+      logic line_acc_c, beat_tx_c, beat_rx_c;
+      assign line_acc_c = line_req_valid && line_req_ready;
+      assign beat_tx_c  = mem_req_valid && mem_req_ready;
+      assign beat_rx_c  = mem_rsp_valid && (beats_inflight_q != 5'd0) && slot_valid_q[rx_ptr_q];
+
+      // Dedicated unreset always_ff for bulk line buffers
+      always_ff @(posedge clk) begin : g_bridge_unreset_data
+        if (line_acc_c) begin
+          slot_wdata_q[alloc_ptr_q] <= line_req_wdata;
+        end
+        if (beat_rx_c && !slot_we_q[rx_ptr_q]) begin
+          slot_rdata_q[rx_ptr_q][rx_beat_q*64 +: 64] <= mem_rsp.rdata;
+          if ((rx_beat_q == CNT_W'(BEATS - 1)) && !(slot_abort_q[rx_ptr_q] || rx_cancel_now_c)) begin
+            if (BEATS == 1) begin
+              rsp_rdata_q <= LINE_BITS'(mem_rsp.rdata);
+            end else begin
+              rsp_rdata_q <= {mem_rsp.rdata, slot_rdata_q[rx_ptr_q][LINE_BITS-65:0]};
+            end
+          end
+        end
+      end
+
+      always_ff @(posedge clk) begin
+        if (rst) begin
+          for (int s = 0; s < BR_SLOTS; s++) begin
+            slot_valid_q[s]   <= 1'b0;
+            slot_we_q[s]      <= 1'b0;
+            slot_addr_q[s]    <= '0;
+            slot_pf_q[s]      <= 1'b0;
+            slot_tag_q[s]     <= 8'd0;
+            slot_tx_done_q[s] <= 1'b0;
+            slot_fault_q[s]   <= 1'b0;
+            slot_abort_q[s]   <= 1'b0;
+            slot_tx_sent_q[s] <= '0;
+          end
+          alloc_ptr_q      <= 1'b0;
+          tx_ptr_q         <= 1'b0;
+          rx_ptr_q         <= 1'b0;
+          tx_beat_q        <= '0;
+          rx_beat_q        <= '0;
+          slot_cnt_q       <= 2'd0;
+          beats_inflight_q <= 5'd0;
+          rsp_valid_q      <= 1'b0;
+          rsp_fault_q      <= 1'b0;
+        end else begin
+          logic slot_pop_v;
+          logic slot_drop_no_tx_v;
+          slot_pop_v        = 1'b0;
+          slot_drop_no_tx_v = 1'b0;
+
+          rsp_valid_q <= 1'b0;
+
+          // Cancel matching prefetch slot
+          if (tx_cancel_now_c && !slot_abort_q[tx_ptr_q]) begin
+            if (slot_tx_sent_q[tx_ptr_q] == {(CNT_W+1){1'b0}}) begin
+              // No beats issued yet -> drop slot immediately
+              slot_valid_q[tx_ptr_q] <= 1'b0;
+              tx_ptr_q               <= ~tx_ptr_q;
+              tx_beat_q              <= '0;
+              if (rx_ptr_q == tx_ptr_q) begin
+                rx_ptr_q  <= ~rx_ptr_q;
+                rx_beat_q <= '0;
+              end
+              slot_drop_no_tx_v = 1'b1;
+            end else begin
+              slot_abort_q[tx_ptr_q]   <= 1'b1;
+              slot_tx_done_q[tx_ptr_q] <= 1'b1;
+              tx_ptr_q                 <= ~tx_ptr_q;
+              tx_beat_q                <= '0;
+            end
+          end
+
+          // Line request enqueue
+          if (line_acc_c) begin
+            slot_valid_q[alloc_ptr_q]   <= 1'b1;
+            slot_we_q[alloc_ptr_q]      <= line_req_we;
+            slot_addr_q[alloc_ptr_q]    <= line_req_addr;
+            slot_pf_q[alloc_ptr_q]      <= line_req_pf_i && !line_req_we;
+            slot_tag_q[alloc_ptr_q]     <= line_req_we ? 8'd0 : line_req_tag_i;
+            slot_tx_done_q[alloc_ptr_q] <= 1'b0;
+            slot_fault_q[alloc_ptr_q]   <= 1'b0;
+            slot_abort_q[alloc_ptr_q]   <= 1'b0;
+            slot_tx_sent_q[alloc_ptr_q] <= '0;
+            alloc_ptr_q                 <= ~alloc_ptr_q;
+          end
+
+          // Beat TX issue
+          if (beat_tx_c) begin
+            slot_tx_sent_q[tx_ptr_q] <= slot_tx_sent_q[tx_ptr_q] + (CNT_W+1)'(1);
+            if (tx_beat_q == CNT_W'(BEATS - 1)) begin
+              slot_tx_done_q[tx_ptr_q] <= 1'b1;
+              tx_beat_q                <= '0;
+              tx_ptr_q                 <= ~tx_ptr_q;
+            end else begin
+              tx_beat_q <= tx_beat_q + CNT_W'(1);
+            end
+          end
+
+          // Beat RX receive (strictly in-order)
+          if (beat_rx_c) begin
+            logic aborted_v;
+            logic [CNT_W:0] rx_next_cnt_v;
+            aborted_v     = slot_abort_q[rx_ptr_q] || rx_cancel_now_c;
+            rx_next_cnt_v = {1'b0, rx_beat_q} + (CNT_W+1)'(1);
+            if (mem_rsp.fault && !slot_we_q[rx_ptr_q]) begin
+              slot_fault_q[rx_ptr_q] <= 1'b1;
+            end
+            if (aborted_v) begin
+              slot_abort_q[rx_ptr_q] <= 1'b1;
+              if (rx_next_cnt_v >= slot_tx_sent_q[rx_ptr_q]) begin
+                slot_valid_q[rx_ptr_q] <= 1'b0;
+                rx_beat_q              <= '0;
+                rx_ptr_q               <= ~rx_ptr_q;
+                slot_pop_v             = 1'b1;
+              end else begin
+                rx_beat_q <= rx_beat_q + CNT_W'(1);
+              end
+            end else if (rx_beat_q == CNT_W'(BEATS - 1)) begin
+              slot_valid_q[rx_ptr_q] <= 1'b0;
+              rx_beat_q              <= '0;
+              rx_ptr_q               <= ~rx_ptr_q;
+              slot_pop_v             = 1'b1;
+              if (!slot_we_q[rx_ptr_q]) begin
+                rsp_valid_q <= 1'b1;
+                rsp_fault_q <= slot_fault_q[rx_ptr_q] || mem_rsp.fault;
+              end
+            end else begin
+              rx_beat_q <= rx_beat_q + CNT_W'(1);
+            end
+          end
+
+          beats_inflight_q <= beats_inflight_q + 5'(beat_tx_c) - 5'(beat_rx_c);
+          slot_cnt_q       <= slot_cnt_q + 2'(line_acc_c) - 2'(slot_pop_v) - 2'(slot_drop_no_tx_v);
+        end
+      end
+    end else begin : g_legacy_bridge
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic unused_pipe_en;
+      assign unused_pipe_en = pipe_en_i;
+      /* verilator lint_on UNUSEDSIGNAL */
 
   typedef enum logic [2:0] {
     ST_IDLE  = 3'd0,
@@ -249,6 +466,8 @@ module mosaic_cache_line_bridge #(
       endcase
     end
   end
+    end
+  endgenerate
 
 endmodule
 

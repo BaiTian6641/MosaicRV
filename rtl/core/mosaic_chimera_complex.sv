@@ -30,7 +30,8 @@ module mosaic_chimera_complex #(
     parameter int unsigned CC_EPOCH_W  = (CC_ROB_N <= 1) ? 2 : $clog2(CC_ROB_N) + 1,
     parameter int unsigned CC_RET_N          = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH,
     parameter logic [63:0] RESET_PC          = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
-    parameter logic [63:0] CHIMERA_MMIO_BASE = mosaic_cfg_pkg::MOSAIC_CLINT_BASE
+    parameter logic [63:0] CHIMERA_MMIO_BASE = mosaic_cfg_pkg::MOSAIC_CLINT_BASE,
+    parameter bit          FORCE_WAVE10D4    = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -113,7 +114,12 @@ module mosaic_chimera_complex #(
     output logic [31:0]          o_ch_ibuf_hit_ctr_o,
     output logic [31:0]          o_snoop_core_to_ch_ctr_o,
     output logic [31:0]          o_snoop_ch_to_core_ctr_o,
-    output logic [31:0]          o_mmio_txn_ctr_o
+    output logic [31:0]          o_mmio_txn_ctr_o,
+
+    // Wave 11C: Programmable Frontend Policy & Telemetry
+    output logic [31:0]          o_fe_policy_eff_o,
+    output logic [31:0]          o_fe_fus_ext_ctr_o,
+    output logic [31:0]          o_fe_lb_multibr_hit_ctr_o
 );
 
     // -------------------------------------------------------------------------
@@ -142,6 +148,17 @@ module mosaic_chimera_complex #(
     /* verilator lint_on UNUSEDSIGNAL */
     logic [CC_RET_N-1:0]            core_ev_store_w;
     logic [CC_RET_N-1:0][63:0]      core_ev_store_addr_w;
+
+    logic                           core_coh_wr_valid_w;
+    logic [63:0]                    core_coh_wr_addr_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [3:0]                     core_coh_wr_bytes_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic                           core_coh_wr_all_w;
+
+    logic [31:0]                    core_fe_policy_eff_w;
+    logic [31:0]                    core_fe_fus_ext_ctr_w;
+    logic [31:0]                    core_fe_lb_multibr_hit_ctr_w;
 
     // -------------------------------------------------------------------------
     // Chimera <-> Wrapper Wires
@@ -229,6 +246,8 @@ module mosaic_chimera_complex #(
     logic        mmio_rsp_valid_q;
     logic [63:0] mmio_rsp_data_q;
     logic [31:0] mmio_txn_ctr_q;
+    logic [31:0] mmio_fe_policy_q;
+    logic        mmio_fe_policy_ovr_q;
 
     // -------------------------------------------------------------------------
     // Unified External DMEM Arbiter (1 in-flight request across Core / Chimera)
@@ -404,6 +423,8 @@ module mosaic_chimera_complex #(
             mmio_rsp_valid_q       <= 1'b0;
             mmio_rsp_data_q        <= 64'd0;
             mmio_txn_ctr_q         <= 32'd0;
+            mmio_fe_policy_q       <= 32'h0001_FFFF;
+            mmio_fe_policy_ovr_q   <= 1'b0;
 
             dmem_owner_q           <= DMEM_IDLE;
             dmem_rr_ch_prio_q      <= 1'b0;
@@ -538,6 +559,10 @@ module mosaic_chimera_complex #(
                             mmio_guest_wr_idx_q <= mmio_guest_dbg_idx_q;
                             mmio_guest_wr_val_q <= wd_v;
                         end
+                        9'h014: begin // FE_POLICY (0x0A0): [31:0] mask, [32] override enable
+                            mmio_fe_policy_q     <= wd_v[31:0];
+                            mmio_fe_policy_ovr_q <= wd_v[32];
+                        end
                         default: ;
                     endcase
                 end else begin
@@ -568,21 +593,28 @@ module mosaic_chimera_complex #(
                         9'h011: rval_v = ch_cbc_dbg_field0_w;
                         9'h012: rval_v = {59'd0, mmio_guest_dbg_idx_q};
                         9'h013: rval_v = ch_dbg_guest_val_o;
+                        9'h014: rval_v = {31'd0, mmio_fe_policy_ovr_q, core_fe_policy_eff_w};
+                        9'h015: rval_v = {core_fe_lb_multibr_hit_ctr_w, core_fe_fus_ext_ctr_w};
                         default: rval_v = 64'd0;
                     endcase
                     mmio_rsp_data_q <= rval_v;
                 end
             end
 
-            // Registered Core / ExtWrite -> Chimera Coherence Snoop
+            // Registered Core / ExtWrite -> Chimera Coherence Snoop (width-generalized W2/W4/W8 + WB-L1D)
             ret_store_v      = 1'b0;
             ret_store_addr_v = 64'd0;
             ret_fence_i_v    = 1'b0;
             for (int unsigned k = 0; k < CC_RET_N; k = k + 1) begin
-                if (!ret_store_v && core_ev_valid_w[k] && core_ev_store_w[k] &&
+                if (core_ev_valid_w[k] && core_ev_store_w[k] &&
                     (core_ev_store_addr_w[k][63:12] != CHIMERA_MMIO_BASE[63:12])) begin
-                    ret_store_v      = 1'b1;
-                    ret_store_addr_v = core_ev_store_addr_w[k];
+                    if (!ret_store_v) begin
+                        ret_store_v      = 1'b1;
+                        ret_store_addr_v = core_ev_store_addr_w[k];
+                    end else if (core_ev_store_addr_w[k][63:12] != ret_store_addr_v[63:12]) begin
+                        // Multi-store retire on distinct 4KB pages -> promote to full CBC+IBUF inv
+                        ret_fence_i_v = 1'b1;
+                    end
                 end
                 if (core_ev_valid_w[k] &&
                     (core_ev_insn_w[k][6:0] == mosaic_pkg::OP_MISC_MEM) &&
@@ -592,9 +624,31 @@ module mosaic_chimera_complex #(
             end
             core_dmem_wr_v = grant_core_ext_c && (core_dmem_req_w.we || core_dmem_req_w.amo);
 
-            to_ch_fire_v = ext_write_valid_i || core_dmem_wr_v || ret_store_v;
-            to_ch_addr_v = ext_write_valid_i ? ext_write_addr_i :
-                           (core_dmem_wr_v   ? core_dmem_req_w.addr : ret_store_addr_v);
+`ifdef MOSAIC_CHIMERA_MUTANT_NO_COH_WB_SNOOP
+            // NEGATIVE CONTROL: drop CPU-side WB-L1D store-hit snoop (o_coh_wr_*) and rely only on bus/retire
+            to_ch_fire_v = ext_write_valid_i || core_dmem_wr_v;
+            to_ch_addr_v = ext_write_valid_i ? ext_write_addr_i : core_dmem_req_w.addr;
+            if (1'b0 && (core_coh_wr_valid_w || core_coh_wr_all_w || (|core_coh_wr_addr_w) || (|ret_store_addr_v))) begin
+                ret_fence_i_v = 1'b0;
+            end
+`else
+            begin
+                logic coh_wr_ram_v;
+                coh_wr_ram_v = core_coh_wr_valid_w &&
+                               (core_coh_wr_addr_w[63:12] != CHIMERA_MMIO_BASE[63:12]);
+                if (core_coh_wr_all_w && coh_wr_ram_v) begin
+                    ret_fence_i_v = 1'b1;
+                end
+                if (coh_wr_ram_v && ret_store_v &&
+                    (core_coh_wr_addr_w[63:12] != ret_store_addr_v[63:12])) begin
+                    ret_fence_i_v = 1'b1;
+                end
+                to_ch_fire_v = ext_write_valid_i || core_dmem_wr_v || coh_wr_ram_v || ret_store_v;
+                to_ch_addr_v = ext_write_valid_i ? ext_write_addr_i :
+                               (core_dmem_wr_v   ? core_dmem_req_w.addr :
+                               (coh_wr_ram_v     ? core_coh_wr_addr_w : ret_store_addr_v));
+            end
+`endif
 
             snoop_to_ch_valid_q   <= to_ch_fire_v;
             snoop_to_ch_addr_q    <= to_ch_addr_v;
@@ -639,8 +693,9 @@ module mosaic_chimera_complex #(
     // Core Instance (`mosaic_core`)
     // -------------------------------------------------------------------------
     mosaic_core #(
-        .HART_ID  (0),
-        .RESET_PC (RESET_PC)
+        .HART_ID        (0),
+        .RESET_PC       (RESET_PC),
+        .FORCE_WAVE10D4 (FORCE_WAVE10D4)
     ) u_core (
         .clk                        (clk),
         .rst                        (rst),
@@ -652,7 +707,7 @@ module mosaic_chimera_complex #(
         .loc_pf_conf_thresh_i       (2'd0),
         .loc_snoop_all_i            (1'b0),
         .lane_quota_req_i           (1'b0),
-        .lane_quota_val_i           (4'd0),
+        .lane_quota_val_i           (5'd0),
         .vec_coalesce_dis_i         (1'b0),
         .imem_req_valid             (core_imem_req_valid_w),
         .imem_req                   (core_imem_req_w),
@@ -1010,7 +1065,17 @@ module mosaic_chimera_complex #(
         .ext_borrow_wb_ready_o      (),
         .o_inflight_busy            (),
         .o_arch_pc                  (),
-        .o_arch_asid                ()
+        .o_arch_asid                (),
+        .o_coh_wr_valid             (core_coh_wr_valid_w),
+        .o_coh_wr_addr              (core_coh_wr_addr_w),
+        .o_coh_wr_bytes             (core_coh_wr_bytes_w),
+        .o_coh_wr_all               (core_coh_wr_all_w),
+        .o_coh_snoop_busy           (),
+        .fe_policy_ovr_en_i         (mmio_fe_policy_ovr_q),
+        .fe_policy_i                (mmio_fe_policy_q),
+        .o_fe_policy_eff_o          (core_fe_policy_eff_w),
+        .o_fe_fus_ext_ctr           (core_fe_fus_ext_ctr_w),
+        .o_fe_lb_multibr_hit_ctr    (core_fe_lb_multibr_hit_ctr_w)
     );
 
     // -------------------------------------------------------------------------
@@ -1151,9 +1216,12 @@ module mosaic_chimera_complex #(
     assign o_ch_cbc_dbg_field0_o    = ch_cbc_dbg_field0_w;
     assign o_ch_ibuf_bvalid_o       = ch_ibuf_bvalid_w;
     assign o_ch_ibuf_hit_ctr_o      = ch_ibuf_hit_ctr_w;
-    assign o_snoop_core_to_ch_ctr_o = snoop_core_to_ch_ctr_q;
-    assign o_snoop_ch_to_core_ctr_o = snoop_ch_to_core_ctr_q;
-    assign o_mmio_txn_ctr_o         = mmio_txn_ctr_q;
+    assign o_snoop_core_to_ch_ctr_o  = snoop_core_to_ch_ctr_q;
+    assign o_snoop_ch_to_core_ctr_o  = snoop_ch_to_core_ctr_q;
+    assign o_mmio_txn_ctr_o          = mmio_txn_ctr_q;
+    assign o_fe_policy_eff_o         = core_fe_policy_eff_w;
+    assign o_fe_fus_ext_ctr_o        = core_fe_fus_ext_ctr_w;
+    assign o_fe_lb_multibr_hit_ctr_o = core_fe_lb_multibr_hit_ctr_w;
 
 endmodule : mosaic_chimera_complex
 /* verilator lint_on PINCONNECTEMPTY */

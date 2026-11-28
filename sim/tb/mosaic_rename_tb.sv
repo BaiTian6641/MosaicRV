@@ -66,6 +66,7 @@ module mosaic_rename_tb (
       .rs_addr(rs_addr), .rs_is_fp(rs_is_fp), .rs_is_x0(rs_is_x0), .rs_ready(rs_ready), .rs_bypass(rs_bypass), .rs_tag(rs_tag), .rs_gen(rs_gen),
       .wb_valid(wb_valid), .wb_tag(wb_tag), .wb_gen(wb_gen), .wb_accepted(wb_accepted), .wb_stale(wb_stale), .wb_duplicate(wb_duplicate),
       .wb1_valid(1'b0), .wb1_tag('0), .wb1_gen('0), .wb1_accepted(), .wb1_stale(), .wb1_duplicate(),
+      .wbx_accepted(), .wbx_stale(), .wbx_duplicate(),
       .free_valid(free_valid), .free_tag(free_tag), .free_gen(free_gen), .free_accepted(free_accepted), .free_stale(free_stale), .free_double(free_double),
       .commit_valid(commit_valid), .commit_rd(commit_rd), .commit_is_fp(commit_is_fp), .commit_tag(commit_tag), .commit_gen(commit_gen),
       .commit_accepted(commit_accepted), .commit_x0_dropped(commit_x0_dropped),

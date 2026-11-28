@@ -62,10 +62,12 @@ module mosaic_idec_queue #(
     parameter int unsigned PUSH_W = 1,
     parameter int unsigned POP_W = mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH,
     parameter int unsigned XLEN  = mosaic_cfg_pkg::MOSAIC_XLEN,
+    parameter int unsigned OBS_W = 0,
 
     localparam int unsigned CNT_W = $clog2(DEPTH + 1),
     localparam int unsigned PUSH_CNT_W = (PUSH_W <= 1) ? 1 : $clog2(PUSH_W + 1),
-    localparam int unsigned POP_CNT_W = (POP_W <= 1) ? 1 : $clog2(POP_W + 1)
+    localparam int unsigned POP_CNT_W = (POP_W <= 1) ? 1 : $clog2(POP_W + 1),
+    localparam int unsigned OBS_N = (OBS_W > 0) ? OBS_W : 1
 ) (
     input  logic                    clk,
     input  logic                    rst,
@@ -101,7 +103,13 @@ module mosaic_idec_queue #(
 
     // --------------------------------------------------------- observation
     output logic [CNT_W-1:0]        count,
-    output logic                    full
+    output logic                    full,
+    // Optional read-only QMAP observation window (active when OBS_W > 0)
+    output logic                    obs_valid [0:OBS_N-1],
+    output logic [XLEN-1:0]         obs_pc    [0:OBS_N-1],
+    output mosaic_pkg::decode_ctl_t obs_ctl   [0:OBS_N-1],
+    output logic [2:0]              obs_len   [0:OBS_N-1],
+    output logic [31:0]             obs_bits  [0:OBS_N-1]
 );
 
   typedef struct packed {
@@ -255,6 +263,22 @@ module mosaic_idec_queue #(
       assign out_ctl[lane]   = '0;
       assign out_len[lane]   = '0;
       assign out_bits[lane]  = '0;
+    end
+  end
+
+  for (genvar oi = 0; oi < OBS_N; oi++) begin : g_obs
+    if ((OBS_W > 0) && (oi < DEPTH)) begin : g_obs_live
+      assign obs_valid[oi] = valid[oi];
+      assign obs_pc[oi]    = ent[oi].pc;
+      assign obs_ctl[oi]   = ent[oi].ctl;
+      assign obs_len[oi]   = ent[oi].len;
+      assign obs_bits[oi]  = ent[oi].bits;
+    end else begin : g_obs_zero
+      assign obs_valid[oi] = 1'b0;
+      assign obs_pc[oi]    = '0;
+      assign obs_ctl[oi]   = '0;
+      assign obs_len[oi]   = '0;
+      assign obs_bits[oi]  = '0;
     end
   end
 

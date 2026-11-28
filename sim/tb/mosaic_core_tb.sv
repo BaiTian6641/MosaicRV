@@ -95,7 +95,7 @@ module mosaic_core_tb (
     // the broker changes the committed quota only at a vector instruction
     // boundary after a drain.
     input  logic        lane_quota_req_i,
-    input  logic [3:0]  lane_quota_val_i,
+    input  logic [4:0]  lane_quota_val_i,
 
     // ------------------------------------ the vector coalescing switch (I-084)
     // The one switch the equal-resource comparison flips in the vector memory
@@ -414,8 +414,8 @@ module mosaic_core_tb (
     output logic [63:0]        o_vec_dbg1_o,
     output logic [63:0]        o_vec_dbg2_o,
     // -------------------------------------------- the lane broker (I-059)
-    output logic [3:0]         o_lane_quota_o,
-    output logic [3:0]         o_lane_req_quota_o,
+    output logic [4:0]         o_lane_quota_o,
+    output logic [4:0]         o_lane_req_quota_o,
     output logic [7:0]         o_lane_gen_o,
     output logic               o_lane_busy_o,
     output logic               o_lane_stop_admit_o,
@@ -429,8 +429,8 @@ module mosaic_core_tb (
     output logic [255:0]       o_lane_elem_ctr_o,
     // I-084: the lane broker's own budget (its widest legal share and its
     // out-of-reset share), read from the broker rather than restated here.
-    output logic [3:0]         o_lane_quota_max_o,
-    output logic [3:0]         o_lane_quota_reset_o,
+    output logic [4:0]         o_lane_quota_max_o,
+    output logic [4:0]         o_lane_quota_reset_o,
     output logic [31:0] o_csr_wr_o,
     output logic [31:0] o_csr_illegal_wr_o,
     output logic [31:0] o_csr_trap_o,
@@ -1132,7 +1132,17 @@ module mosaic_core_tb (
       .ext_borrow_wb_ready_o    (),
       .o_inflight_busy          (),
       .o_arch_pc                (),
-      .o_arch_asid              ()
+      .o_arch_asid              (),
+      .o_coh_wr_valid           (),
+      .o_coh_wr_addr            (),
+      .o_coh_wr_bytes           (),
+      .o_coh_wr_all             (),
+      .o_coh_snoop_busy         (),
+      .fe_policy_ovr_en_i       (1'b0),
+      .fe_policy_i              (32'h0001_FFFF),
+      .o_fe_policy_eff_o        (),
+      .o_fe_fus_ext_ctr         (),
+      .o_fe_lb_multibr_hit_ctr  ()
   );
 
   // ------------------------------------------- standalone redirect arbiter DUT
@@ -1502,7 +1512,23 @@ module mosaic_core_tb (
       .o_loc_pf_mem               (),
       .dbg_index_i     (cb_dbg_index_i),
       .dbg_valid_o     (cb_dbg_valid_o),
-      .dbg_dirty_o     (cb_dbg_dirty_o)
+      .dbg_dirty_o     (cb_dbg_dirty_o),
+      .cpu_req2_valid_i(1'b0),
+      .cpu_req2_ready_o(),
+      .cpu_req2_i      ('0),
+      .cpu_req2_id_i   (1'b0),
+      .cpu_req2_epoch_i(1'b0),
+      .cpu_rsp2_valid_o(),
+      .cpu_rsp2_ready_i(1'b1),
+      .cpu_rsp2_o      (),
+      .cpu_rsp2_id_o   (),
+      .cpu_rsp2_epoch_o(),
+      .cpu_rsp2_line_valid_o(),
+      .cpu_rsp2_line_o (),
+      .cpu_rsp2_line_pa_o(),
+      .o_st_wr_valid   (),
+      .o_st_wr_pa      (),
+      .o_snoop_busy_o  ()
   );
 
   assign dbg_lsu_cpu_req_fire_o = u_core.ep_mem_req_valid && u_core.ep_mem_req_ready;

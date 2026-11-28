@@ -40,6 +40,10 @@ module mosaic_dataflow_fusion #(
     input  logic                              clk,
     input  logic                              rst_n,
     input  logic                              flush_i,
+    // Optional younger-only selective partial flush (Wave 10D-4, default-off)
+    input  logic                              pflush_valid_i = 1'b0,
+    input  logic [ROB_IDX_W-1:0]              pflush_head_i  = '0,
+    input  logic [ROB_IDX_W:0]                pflush_keep_i  = '0,
 
     // --------------------------------------------------- Pass A (pre-rename)
     input  logic [MAX_MEMBERS-1:0]            pa_valid_i,
@@ -176,6 +180,18 @@ module mosaic_dataflow_fusion #(
     localparam logic [2:0] OPK_STORE = 3'd5;
 
     localparam logic [PKT_GEN_W-1:0] PKT_GEN_ONE = {{(PKT_GEN_W-1){1'b0}}, 1'b1};
+    localparam int unsigned ROB_MOD_N = (1 << ROB_IDX_W);
+
+    function automatic logic FusRobIsYounger(
+        input logic [ROB_IDX_W-1:0] idx,
+        input logic [ROB_IDX_W-1:0] head,
+        input logic [ROB_IDX_W:0]   keep
+    );
+        logic [ROB_IDX_W:0] dist_v;
+        if (idx >= head) dist_v = {1'b0, idx} - {1'b0, head};
+        else             dist_v = (ROB_MOD_N[ROB_IDX_W:0] - {1'b0, head}) + {1'b0, idx};
+        FusRobIsYounger = (dist_v >= keep);
+    endfunction
 
     // --------------------------------------------------- ExecutionPacket table
     logic [PKT_SLOTS-1:0]  pkt_valid_q;
@@ -791,6 +807,26 @@ module mosaic_dataflow_fusion #(
                     end
                     if ((rem_after_ret & ~mem_retired_q[ret_pkt_id_i]) == {MAX_MEMBERS{1'b0}}) begin
                         pkt_valid_q[ret_pkt_id_i] <= 1'b0;
+                    end
+                end
+            end
+
+            // Registered younger-only selective partial flush (Wave 10D-4)
+            if (pflush_valid_i) begin
+                for (int unsigned s = 0; s < PKT_SLOTS; s = s + 1) begin
+                    if (pkt_valid_q[s]) begin
+                        logic [MAX_MEMBERS-1:0] rem_after_pf;
+                        rem_after_pf = mem_active_q[s];
+                        for (int unsigned m = 0; m < MAX_MEMBERS; m = m + 1) begin
+                            if (mem_active_q[s][m] &&
+                                FusRobIsYounger(mem_rob_idx_q[s][m], pflush_head_i, pflush_keep_i)) begin
+                                mem_active_q[s][m] <= 1'b0;
+                                rem_after_pf[m] = 1'b0;
+                            end
+                        end
+                        if ((rem_after_pf & ~mem_retired_q[s]) == {MAX_MEMBERS{1'b0}}) begin
+                            pkt_valid_q[s] <= 1'b0;
+                        end
                     end
                 end
             end

@@ -88,6 +88,8 @@ module mosaic_cluster_tb (
   logic [CT_GEN_W-1:0] fp_rob_gen, fp_dst_gen;
   logic [CT_UOP_W-1:0] fp_uop_index;
   logic [CT_TAG_W-1:0] fp_dst_tag;
+  mosaic_uop_pkg::wb_event_t unused_wb1_ev;
+  logic                      unused_wb1_valid;
   /* verilator lint_on UNUSEDSIGNAL */
 
   mosaic_cluster #(.HART_ID(1)) u_cluster (
@@ -99,10 +101,12 @@ module mosaic_cluster_tb (
       .ins_src2_ready(ins_src2_ready), .ins_src2_val(ins_src2_val),
       .ins_src3_tag('0), .ins_src3_gen('0), .ins_src3_ready(1'b1), .ins_src3_val('0),
       .ins_dst_tag(ins_dst_tag), .ins_dst_gen(ins_dst_gen),
+      .ins1_ready(),
       .wu_valid(wu_valid), .wu_tag(wu_tag), .wu_gen(wu_gen), .wu_val(wu_val),
       .wu3_valid(1'b0), .wu3_tag('0), .wu3_gen('0), .wu3_val('0),
       .flush(flush), .flush_busy(flush_busy),
       .wb_ev(wb), .wb_valid(wb_valid), .wb_ready(wb_ready),
+      .wb1_ev(unused_wb1_ev), .wb1_valid(unused_wb1_valid),
       .redir_req_valid(redir_valid), .redir_req_pc(redir_pc),
       .redir_req_rob_index(redir_rob_index), .redir_req_rob_gen(redir_rob_gen),
       .redir_req_taken(redir_taken), .redir_req_ack(redir_ack),

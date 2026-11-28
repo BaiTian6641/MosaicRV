@@ -7,7 +7,7 @@ module mosaic_vec_exec_pool #(
     parameter int unsigned GEN_W=7, ROB_INDEX_W=6, UOP_INDEX_W=3
 ) (
     input logic clk_i, rst_i, flush_i,
-    input logic [3:0] quota_i,
+    input logic [4:0] quota_i,
     input logic [16:0] caps_alu_i,
     input logic [14:0] caps_fp_i,
     input logic [63:0] cfg_vtype_i,
@@ -38,7 +38,7 @@ module mosaic_vec_exec_pool #(
     output logic o_macro_pending_o,
     output logic [31:0] o_src_rd_ctr_o, o_fpu_issues_o,
     output logic [7:0] o_fpu_latency_o, o_last_latency_o,
-    output logic [3:0] active_slots_o,
+    output logic [4:0] active_slots_o,
     output logic [S-1:0] wave_read_done_o, numeric_req_o, numeric_rsp_o,
     output logic [S-1:0] comp_valid_o,
     output logic [S*7-1:0] comp_index_o,
@@ -65,8 +65,8 @@ module mosaic_vec_exec_pool #(
     input logic [S-1:0] vrf_wr_gnt_i
 );
   initial begin
-    assert (E >= 1 && E <= 4 && L >= 1 && S == E*L && S <= 8)
-      else $fatal(1, "vector pool geometry must be E=1..4, L>=1, E*L<=8");
+    assert (E >= 1 && E <= 4 && L >= 1 && S == E*L && S <= 16)
+      else $fatal(1, "vector pool geometry must be E=1..4, L>=1, E*L<=16");
   end
 `ifdef MOSAIC_VEC_POOL_MUTANT_NEWFP_SERIAL
   // NEGATIVE CONTROL: the new floating-point families (10..14) are forced back
@@ -80,8 +80,8 @@ module mosaic_vec_exec_pool #(
   typedef enum logic [1:0] {IDLE, LAUNCH, RUN, FINISH} state_t;
   state_t state_q;
   logic fp_q, serial_q, mask_q;
-  logic [4:0] family_q, vd_q, vs1_q, vs2_q;
-  logic [3:0] op_q, quota_q;
+  logic [4:0] family_q, vd_q, vs1_q, vs2_q, quota_q;
+  logic [3:0] op_q;
   logic [1:0] form_q, vxrm_q;
   logic [2:0] frm_q, rm_q;
   logic [63:0] vtype_q, scalar_q;
@@ -472,7 +472,7 @@ module mosaic_vec_exec_pool #(
           scalar_q<=exec_scalar_i; vtype_q<=cfg_vtype_i; vl_q<=cfg_vl_i;
           vstart_q<=cfg_vstart_i; vxrm_q<=cfg_vxrm_i; frm_q<=cfg_frm_i; rm_q<=exec_rm_i;
           gen_q<=exec_gen_i; rob_q<=exec_rob_index_i; uop_q<=exec_uop_index_i;
-          quota_q <= quota_i == 0 ? 4'd1 : (quota_i > 4'(S) ? 4'(S) : quota_i);
+          quota_q <= quota_i == 5'd0 ? 5'd1 : (quota_i > 5'(S) ? 5'(S) : quota_i);
           end_q<=8'(elem_count_c); wave_q<=0; epoch_q<=epoch_q+8'd1;
           flags_q<=0; elems_q<=0; illegal_q<=0; trap_q<=0; sat_q<=0; trap_elem_q<=0;
         end

@@ -327,7 +327,7 @@ module mosaic_multihart #(
       .loc_pf_conf_thresh_i (2'b0),
       .loc_snoop_all_i      (1'b0),
       .lane_quota_req_i     (1'b0),
-      .lane_quota_val_i     (4'd0),
+      .lane_quota_val_i     (5'd0),
       .vec_coalesce_dis_i   (1'b0),
       .imem_req_valid       (h0_imem_req_valid),
       .imem_req             (h0_imem_req),
@@ -696,7 +696,17 @@ module mosaic_multihart #(
       .ext_borrow_wb_ready_o    (),
       .o_inflight_busy          (),
       .o_arch_pc                (),
-      .o_arch_asid              ()
+      .o_arch_asid              (),
+      .o_coh_wr_valid           (),
+      .o_coh_wr_addr            (),
+      .o_coh_wr_bytes           (),
+      .o_coh_wr_all             (),
+      .o_coh_snoop_busy         (),
+      .fe_policy_ovr_en_i       (1'b0),
+      .fe_policy_i              (32'h0001_FFFF),
+      .o_fe_policy_eff_o        (),
+      .o_fe_fus_ext_ctr         (),
+      .o_fe_lb_multibr_hit_ctr  ()
   );
 
   assign h0_redirect_valid = h0_redirect_valid_w;
@@ -715,7 +725,7 @@ module mosaic_multihart #(
       .loc_pf_conf_thresh_i (2'b0),
       .loc_snoop_all_i      (1'b0),
       .lane_quota_req_i     (1'b0),
-      .lane_quota_val_i     (4'd0),
+      .lane_quota_val_i     (5'd0),
       .vec_coalesce_dis_i   (1'b0),
       .imem_req_valid       (h1_imem_req_valid),
       .imem_req             (h1_imem_req),
@@ -1084,7 +1094,17 @@ module mosaic_multihart #(
       .ext_borrow_wb_ready_o    (),
       .o_inflight_busy          (),
       .o_arch_pc                (),
-      .o_arch_asid              ()
+      .o_arch_asid              (),
+      .o_coh_wr_valid           (),
+      .o_coh_wr_addr            (),
+      .o_coh_wr_bytes           (),
+      .o_coh_wr_all             (),
+      .o_coh_snoop_busy         (),
+      .fe_policy_ovr_en_i       (1'b0),
+      .fe_policy_i              (32'h0001_FFFF),
+      .o_fe_policy_eff_o        (),
+      .o_fe_fus_ext_ctr         (),
+      .o_fe_lb_multibr_hit_ctr  ()
   );
 
   assign h1_redirect_valid = h1_redirect_valid_w;

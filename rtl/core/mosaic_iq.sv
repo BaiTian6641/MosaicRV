@@ -237,6 +237,9 @@
 
 
 module mosaic_iq #(
+  parameter int unsigned EXTRA_WU = 0,
+  parameter bit          FUS_ALU_ANY_LANE = 1'b0,
+  localparam int unsigned EWU_N   = (EXTRA_WU > 0) ? EXTRA_WU : 1,
   // Geometry, from the generated package only. `localparam` and not `parameter`
   // on purpose: see the note above the port list.
   localparam int unsigned DEPTH       = mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES,
@@ -259,9 +262,11 @@ module mosaic_iq #(
 
   // Derived, and therefore not overridable. The age modulus is written out in
   // the guard below rather than named here, so there is no second place for it.
-  localparam int unsigned IDX_W    = (DEPTH <= 1) ? 1 : $clog2(DEPTH),
-  localparam int unsigned CNT_W    = $clog2(DEPTH + 1),
-  localparam int unsigned UOP_ID_W = ROB_INDEX_W + ROB_GEN_W + UOP_W
+  localparam int unsigned IDX_W       = (DEPTH <= 1) ? 1 : $clog2(DEPTH),
+  localparam int unsigned CNT_W       = $clog2(DEPTH + 1),
+  localparam int unsigned UOP_ID_W    = ROB_INDEX_W + ROB_GEN_W + UOP_W,
+  localparam int unsigned ROB_ENTRIES = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES,
+  localparam int unsigned ROB_OCC_W   = $clog2(ROB_ENTRIES + 1)
 ) (
   input  logic                     clk,
   input  logic                     rst,
@@ -286,6 +291,27 @@ module mosaic_iq #(
   input  logic [XLEN-1:0]          ins_src3_val,
   input  logic [TAG_W-1:0]         ins_dst_tag,
   input  logic [TAG_GEN_W-1:0]     ins_dst_gen,
+
+  // Optional 2nd parallel insert port (default-off for legacy / W1 / W2)
+  input  logic                     ins1_valid      = 1'b0,
+  output logic                     ins1_ready,
+  input  logic [UOP_ID_W-1:0]      ins1_uop        = '0,
+  input  mosaic_uop_pkg::uop_meta_t ins1_meta      = '0,
+  input  logic [XLEN-1:0]          ins1_imm        = '0,
+  input  logic [TAG_W-1:0]         ins1_src1_tag   = '0,
+  input  logic [TAG_GEN_W-1:0]     ins1_src1_gen   = '0,
+  input  logic                     ins1_src1_ready = 1'b0,
+  input  logic [XLEN-1:0]          ins1_src1_val   = '0,
+  input  logic [TAG_W-1:0]         ins1_src2_tag   = '0,
+  input  logic [TAG_GEN_W-1:0]     ins1_src2_gen   = '0,
+  input  logic                     ins1_src2_ready = 1'b0,
+  input  logic [XLEN-1:0]          ins1_src2_val   = '0,
+  input  logic [TAG_W-1:0]         ins1_src3_tag   = '0,
+  input  logic [TAG_GEN_W-1:0]     ins1_src3_gen   = '0,
+  input  logic                     ins1_src3_ready = 1'b0,
+  input  logic [XLEN-1:0]          ins1_src3_val   = '0,
+  input  logic [TAG_W-1:0]         ins1_dst_tag    = '0,
+  input  logic [TAG_GEN_W-1:0]     ins1_dst_gen    = '0,
 
   // ------------------------------------------------------------------ wakeup
   // One durable result, broadcast to every entry. Accepted for an entry only
@@ -329,6 +355,12 @@ module mosaic_iq #(
   input  logic [TAG_W-1:0]         wu6_tag   = '0,
   input  logic [TAG_GEN_W-1:0]     wu6_gen   = '0,
   input  logic [XLEN-1:0]          wu6_val   = '0,
+  /* verilator lint_off UNUSEDSIGNAL */
+  input  logic [EWU_N-1:0]           wux_valid = '0,
+  input  logic [EWU_N*TAG_W-1:0]     wux_tag   = '0,
+  input  logic [EWU_N*TAG_GEN_W-1:0] wux_gen   = '0,
+  input  logic [EWU_N*XLEN-1:0]      wux_val   = '0,
+  /* verilator lint_on UNUSEDSIGNAL */
 
   // ------------------------------------------------------------------- grant
   input  logic [GRANTS-1:0]         grant_enable,
@@ -350,6 +382,9 @@ module mosaic_iq #(
   input  logic [ROB_GEN_W-1:0]     kill_rob_gen,
   input  logic                     kill_younger,    // also drop younger entries
   input  logic                     flush_all_i = 1'b0,
+  input  logic                     pflush_valid_i = 1'b0,
+  input  logic [ROB_INDEX_W-1:0]   pflush_head_i = '0,
+  input  logic [ROB_OCC_W-1:0]     pflush_keep_i = '0,
 
   // ------------------------------------------------------------------ status
   output logic [DEPTH-1:0]           o_occupied,      // one bit per slot
@@ -515,6 +550,14 @@ module mosaic_iq #(
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
+  function automatic logic [ROB_OCC_W-1:0] RobDistFromHead(
+      input logic [ROB_INDEX_W-1:0] idx,
+      input logic [ROB_INDEX_W-1:0] head
+  );
+    if (idx >= head) RobDistFromHead = ROB_OCC_W'(idx) - ROB_OCC_W'(head);
+    else             RobDistFromHead = (ROB_OCC_W'(ROB_ENTRIES) - ROB_OCC_W'(head)) + ROB_OCC_W'(idx);
+  endfunction
+
   // ------------------------------------------------------------------- state
   // Entry data. Deliberately not reset: see the reset contract above. `ent_age`
   // is in this list on purpose: it is meaningless without its valid bit, and
@@ -587,35 +630,44 @@ module mosaic_iq #(
   // `ins_ready` looks at the registered occupancy and nothing else: no
   // combinational path from `grant_ready`, and `rst` forces the refusal so that
   // no transfer can be reported during a reset cycle.
-  assign o_full    = (occ_cnt == CNT_W'(DEPTH));
-  assign ins_ready = !rst && !o_full && !flush_all_i;
+  assign o_full     = (occ_cnt == CNT_W'(DEPTH));
+  assign ins_ready  = !rst && !o_full && !flush_all_i;
+  assign ins1_ready = !rst && !flush_all_i && (occ_cnt < CNT_W'(DEPTH - 1));
   assign o_occupied = slot_valid;
   assign o_count    = occ_cnt;
   assign o_age_ctr  = age_ctr;
 
-  // The slot an accepted insertion takes: the first free one at or after
+  // The slots accepted insertions take: the first two free ones at or after
   // `alloc_ptr`, wrapping by explicit comparison so a DEPTH that is not a power
   // of two aliases nothing. The scan is bounded by DEPTH, which is a
   // compile-time constant, so there is no unbounded loop in this file.
-  logic             alloc_found;
-  logic [IDX_W-1:0] alloc_slot;
+  logic             alloc_found, alloc_found1;
+  logic [IDX_W-1:0] alloc_slot, alloc_slot1;
 
   always_comb begin
     logic [IDX_W-1:0] probe;
-    alloc_found = 1'b0;
-    alloc_slot  = {IDX_W{1'b0}};
-    probe       = alloc_ptr;
+    alloc_found  = 1'b0;
+    alloc_found1 = 1'b0;
+    alloc_slot   = {IDX_W{1'b0}};
+    alloc_slot1  = {IDX_W{1'b0}};
+    probe        = alloc_ptr;
     for (int unsigned k = 0; k < DEPTH; k++) begin
-      if (!alloc_found && !slot_valid[probe]) begin
-        alloc_found = 1'b1;
-        alloc_slot  = probe;
+      if (!slot_valid[probe]) begin
+        if (!alloc_found) begin
+          alloc_found = 1'b1;
+          alloc_slot  = probe;
+        end else if (!alloc_found1) begin
+          alloc_found1 = 1'b1;
+          alloc_slot1  = probe;
+        end
       end
       probe = (probe == IDX_W'(DEPTH - 1)) ? {IDX_W{1'b0}} : (probe + IDX_W'(1));
     end
   end
 
-  logic ins_fire;
+  logic ins_fire, ins1_fire;
   assign ins_fire      = ins_valid && ins_ready;
+  assign ins1_fire     = ins1_valid && ins1_ready;
   assign o_alloc_index = alloc_found ? alloc_slot : alloc_ptr;
 
   // ----------------------------------------------------------------- wakeup
@@ -640,6 +692,12 @@ module mosaic_iq #(
   logic [DEPTH-1:0] wu_dup2;
   logic [DEPTH-1:0] wu_hit3, wu2_hit3, wu3_hit3, wu4_hit3, wu5_hit3, wu6_hit3, wu_dup3;
   logic [DEPTH-1:0] wu_tag_seen;   // this tag on some live source, any gen
+  logic [DEPTH-1:0] wux_any_hit1, wux_any_hit2, wux_any_hit3;
+  logic [XLEN-1:0]  wux_val1 [0:DEPTH-1], wux_val2 [0:DEPTH-1], wux_val3 [0:DEPTH-1];
+  logic             insx_any_hit1, insx_any_hit2, insx_any_hit3;
+  logic [XLEN-1:0]  insx_val1, insx_val2, insx_val3;
+  logic             ins1x_any_hit1, ins1x_any_hit2, ins1x_any_hit3;
+  logic [XLEN-1:0]  ins1x_val1, ins1x_val2, ins1x_val3;
 
 `ifdef MOSAIC_IQ_MUTANT_NO_GEN_CHECK
   // NEGATIVE CONTROL 2: the generation is not compared. A broadcast for a
@@ -768,6 +826,13 @@ module mosaic_iq #(
   logic ins_dup1;
   logic ins_dup2;
   logic ins_hit3, ins2_hit3, ins3_hit3, ins4_hit3, ins5_hit3, ins6_hit3, ins_dup3;
+  logic ins1_hit1, ins1_hit2, ins1_hit3;
+  logic ins1_2_hit1, ins1_2_hit2, ins1_2_hit3;
+  logic ins1_3_hit1, ins1_3_hit2, ins1_3_hit3;
+  logic ins1_4_hit1, ins1_4_hit2, ins1_4_hit3;
+  logic ins1_5_hit1, ins1_5_hit2, ins1_5_hit3;
+  logic ins1_6_hit1, ins1_6_hit2, ins1_6_hit3;
+  logic ins1_dup1, ins1_dup2, ins1_dup3;
 
 `ifdef MOSAIC_IQ_MUTANT_NO_SAME_CYCLE_WAKEUP
   // NEGATIVE CONTROL 3: the insert path is not connected to the broadcast at
@@ -776,25 +841,43 @@ module mosaic_iq #(
   // cycle for a broadcast that has already gone by. The value is not lost
   // forever -- the tag is durable -- but the same-cycle enqueue-and-wakeup case
   // the card names does not happen.
-  assign ins_hit1  = 1'b0;
-  assign ins_hit2  = 1'b0;
-  assign ins_hit3  = 1'b0;
-  assign ins3_hit1 = 1'b0;
-  assign ins3_hit2 = 1'b0;
-  assign ins3_hit3 = 1'b0;
+  assign ins_hit1    = 1'b0;
+  assign ins_hit2    = 1'b0;
+  assign ins_hit3    = 1'b0;
+  assign ins3_hit1   = 1'b0;
+  assign ins3_hit2   = 1'b0;
+  assign ins3_hit3   = 1'b0;
+  assign ins1_hit1   = 1'b0;
+  assign ins1_hit2   = 1'b0;
+  assign ins1_hit3   = 1'b0;
+  assign ins1_3_hit1 = 1'b0;
+  assign ins1_3_hit2 = 1'b0;
+  assign ins1_3_hit3 = 1'b0;
 `else
-  assign ins_hit1  = wu_valid && ins_valid && !ins_src1_ready &&
-                     (ins_src1_tag == wu_tag) && (ins_src1_gen == wu_gen);
-  assign ins_hit2  = wu_valid && ins_valid && !ins_src2_ready &&
-                     (ins_src2_tag == wu_tag) && (ins_src2_gen == wu_gen);
-  assign ins_hit3  = wu_valid && ins_valid && ins_meta.uses_rs3 && !ins_src3_ready &&
-                     (ins_src3_tag == wu_tag) && (ins_src3_gen == wu_gen);
-  assign ins3_hit1 = wu3_valid && ins_valid && !ins_src1_ready &&
-                     (ins_src1_tag == wu3_tag) && (ins_src1_gen == wu3_gen);
-  assign ins3_hit2 = wu3_valid && ins_valid && !ins_src2_ready &&
-                     (ins_src2_tag == wu3_tag) && (ins_src2_gen == wu3_gen);
-  assign ins3_hit3 = wu3_valid && ins_valid && ins_meta.uses_rs3 && !ins_src3_ready &&
-                     (ins_src3_tag == wu3_tag) && (ins_src3_gen == wu3_gen);
+  assign ins_hit1    = wu_valid && ins_valid && !ins_src1_ready &&
+                       (ins_src1_tag == wu_tag) && (ins_src1_gen == wu_gen);
+  assign ins_hit2    = wu_valid && ins_valid && !ins_src2_ready &&
+                       (ins_src2_tag == wu_tag) && (ins_src2_gen == wu_gen);
+  assign ins_hit3    = wu_valid && ins_valid && ins_meta.uses_rs3 && !ins_src3_ready &&
+                       (ins_src3_tag == wu_tag) && (ins_src3_gen == wu_gen);
+  assign ins3_hit1   = wu3_valid && ins_valid && !ins_src1_ready &&
+                       (ins_src1_tag == wu3_tag) && (ins_src1_gen == wu3_gen);
+  assign ins3_hit2   = wu3_valid && ins_valid && !ins_src2_ready &&
+                       (ins_src2_tag == wu3_tag) && (ins_src2_gen == wu3_gen);
+  assign ins3_hit3   = wu3_valid && ins_valid && ins_meta.uses_rs3 && !ins_src3_ready &&
+                       (ins_src3_tag == wu3_tag) && (ins_src3_gen == wu3_gen);
+  assign ins1_hit1   = wu_valid && ins1_valid && !ins1_src1_ready &&
+                       (ins1_src1_tag == wu_tag) && (ins1_src1_gen == wu_gen);
+  assign ins1_hit2   = wu_valid && ins1_valid && !ins1_src2_ready &&
+                       (ins1_src2_tag == wu_tag) && (ins1_src2_gen == wu_gen);
+  assign ins1_hit3   = wu_valid && ins1_valid && ins1_meta.uses_rs3 && !ins1_src3_ready &&
+                       (ins1_src3_tag == wu_tag) && (ins1_src3_gen == wu_gen);
+  assign ins1_3_hit1 = wu3_valid && ins1_valid && !ins1_src1_ready &&
+                       (ins1_src1_tag == wu3_tag) && (ins1_src1_gen == wu3_gen);
+  assign ins1_3_hit2 = wu3_valid && ins1_valid && !ins1_src2_ready &&
+                       (ins1_src2_tag == wu3_tag) && (ins1_src2_gen == wu3_gen);
+  assign ins1_3_hit3 = wu3_valid && ins1_valid && ins1_meta.uses_rs3 && !ins1_src3_ready &&
+                       (ins1_src3_tag == wu3_tag) && (ins1_src3_gen == wu3_gen);
 `endif
 
   // The second port's same-cycle insert path (I-027 integrated with I-029): a uop
@@ -830,21 +913,189 @@ module mosaic_iq #(
   assign ins6_hit3 = wu6_valid && ins_valid && ins_meta.uses_rs3 && !ins_src3_ready &&
                      (ins_src3_tag == wu6_tag) && (ins_src3_gen == wu6_gen);
 
-  assign ins_dup1 = wu_valid && ins_valid && ins_src1_ready &&
-                    (ins_src1_tag == wu_tag) && (ins_src1_gen == wu_gen);
-  assign ins_dup2 = wu_valid && ins_valid && ins_src2_ready &&
-                    (ins_src2_tag == wu_tag) && (ins_src2_gen == wu_gen);
-  assign ins_dup3 = wu_valid && ins_valid && ins_meta.uses_rs3 && ins_src3_ready &&
-                    (ins_src3_tag == wu_tag) && (ins_src3_gen == wu_gen);
+  assign ins1_2_hit1 = wu2_valid && ins1_valid && !ins1_src1_ready &&
+                       (ins1_src1_tag == wu2_tag) && (ins1_src1_gen == wu2_gen);
+  assign ins1_2_hit2 = wu2_valid && ins1_valid && !ins1_src2_ready &&
+                       (ins1_src2_tag == wu2_tag) && (ins1_src2_gen == wu2_gen);
+  assign ins1_2_hit3 = wu2_valid && ins1_valid && ins1_meta.uses_rs3 && !ins1_src3_ready &&
+                       (ins1_src3_tag == wu2_tag) && (ins1_src3_gen == wu2_gen);
+
+  assign ins1_4_hit1 = wu4_valid && ins1_valid && !ins1_src1_ready &&
+                       (ins1_src1_tag == wu4_tag) && (ins1_src1_gen == wu4_gen);
+  assign ins1_4_hit2 = wu4_valid && ins1_valid && !ins1_src2_ready &&
+                       (ins1_src2_tag == wu4_tag) && (ins1_src2_gen == wu4_gen);
+  assign ins1_4_hit3 = wu4_valid && ins1_valid && ins1_meta.uses_rs3 && !ins1_src3_ready &&
+                       (ins1_src3_tag == wu4_tag) && (ins1_src3_gen == wu4_gen);
+
+  assign ins1_5_hit1 = wu5_valid && ins1_valid && !ins1_src1_ready &&
+                       (ins1_src1_tag == wu5_tag) && (ins1_src1_gen == wu5_gen);
+  assign ins1_5_hit2 = wu5_valid && ins1_valid && !ins1_src2_ready &&
+                       (ins1_src2_tag == wu5_tag) && (ins1_src2_gen == wu5_gen);
+  assign ins1_5_hit3 = wu5_valid && ins1_valid && ins1_meta.uses_rs3 && !ins1_src3_ready &&
+                       (ins1_src3_tag == wu5_tag) && (ins1_src3_gen == wu5_gen);
+
+  assign ins1_6_hit1 = wu6_valid && ins1_valid && !ins1_src1_ready &&
+                       (ins1_src1_tag == wu6_tag) && (ins1_src1_gen == wu6_gen);
+  assign ins1_6_hit2 = wu6_valid && ins1_valid && !ins1_src2_ready &&
+                       (ins1_src2_tag == wu6_tag) && (ins1_src2_gen == wu6_gen);
+  assign ins1_6_hit3 = wu6_valid && ins1_valid && ins1_meta.uses_rs3 && !ins1_src3_ready &&
+                       (ins1_src3_tag == wu6_tag) && (ins1_src3_gen == wu6_gen);
+
+  assign ins_dup1  = wu_valid && ins_valid && ins_src1_ready &&
+                     (ins_src1_tag == wu_tag) && (ins_src1_gen == wu_gen);
+  assign ins_dup2  = wu_valid && ins_valid && ins_src2_ready &&
+                     (ins_src2_tag == wu_tag) && (ins_src2_gen == wu_gen);
+  assign ins_dup3  = wu_valid && ins_valid && ins_meta.uses_rs3 && ins_src3_ready &&
+                     (ins_src3_tag == wu_tag) && (ins_src3_gen == wu_gen);
+  assign ins1_dup1 = wu_valid && ins1_valid && ins1_src1_ready &&
+                     (ins1_src1_tag == wu_tag) && (ins1_src1_gen == wu_gen);
+  assign ins1_dup2 = wu_valid && ins1_valid && ins1_src2_ready &&
+                     (ins1_src2_tag == wu_tag) && (ins1_src2_gen == wu_gen);
+  assign ins1_dup3 = wu_valid && ins1_valid && ins1_meta.uses_rs3 && ins1_src3_ready &&
+                     (ins1_src3_tag == wu_tag) && (ins1_src3_gen == wu_gen);
 
   // The entry this cycle's insert would create, with this cycle's broadcast
   // already applied. This is the same-cycle enqueue-and-wakeup path: an operand
   // produced in the same cycle the uop is dispatched is ready in that cycle.
-  logic ins_ready_now;
+  generate
+    if (EXTRA_WU > 0) begin : g_extra_wu
+      always_comb begin
+        logic                 wv;
+        logic [TAG_W-1:0]     wt;
+        logic [TAG_GEN_W-1:0] wg;
+        logic [XLEN-1:0]      wd;
+        logic                 h1_v, h2_v, h3_v;
+        wv   = 1'b0;
+        wt   = '0;
+        wg   = '0;
+        wd   = '0;
+        h1_v = 1'b0;
+        h2_v = 1'b0;
+        h3_v = 1'b0;
+        for (int unsigned i = 0; i < DEPTH; i++) begin
+          h1_v            = 1'b0;
+          h2_v            = 1'b0;
+          h3_v            = 1'b0;
+          wux_any_hit1[i] = 1'b0;
+          wux_any_hit2[i] = 1'b0;
+          wux_any_hit3[i] = 1'b0;
+          wux_val1[i]     = '0;
+          wux_val2[i]     = '0;
+          wux_val3[i]     = '0;
+          for (int unsigned w = 0; w < EXTRA_WU; w++) begin
+            wv = wux_valid[w];
+            wt = wux_tag[w*TAG_W +: TAG_W];
+            wg = wux_gen[w*TAG_GEN_W +: TAG_GEN_W];
+            wd = wux_val[w*XLEN +: XLEN];
+`ifdef MOSAIC_IQ_MUTANT_NO_GEN_CHECK
+            if (!h1_v && wv && slot_valid[i] && !ent_s1_rdy[i] && (ent_s1_tag[i] == wt)) begin
+              h1_v = 1'b1; wux_any_hit1[i] = 1'b1; wux_val1[i] = wd;
+            end
+            if (!h2_v && wv && slot_valid[i] && !ent_s2_rdy[i] && (ent_s2_tag[i] == wt)) begin
+              h2_v = 1'b1; wux_any_hit2[i] = 1'b1; wux_val2[i] = wd;
+            end
+            if (!h3_v && wv && slot_valid[i] && ent_meta[i].uses_rs3 && !ent_s3_rdy[i] && (ent_s3_tag[i] == wt)) begin
+              h3_v = 1'b1; wux_any_hit3[i] = 1'b1; wux_val3[i] = wd;
+            end
+`else
+            if (!h1_v && wv && slot_valid[i] && !ent_s1_rdy[i] && (ent_s1_tag[i] == wt) && (ent_s1_gen[i] == wg)) begin
+              h1_v = 1'b1; wux_any_hit1[i] = 1'b1; wux_val1[i] = wd;
+            end
+            if (!h2_v && wv && slot_valid[i] && !ent_s2_rdy[i] && (ent_s2_tag[i] == wt) && (ent_s2_gen[i] == wg)) begin
+              h2_v = 1'b1; wux_any_hit2[i] = 1'b1; wux_val2[i] = wd;
+            end
+            if (!h3_v && wv && slot_valid[i] && ent_meta[i].uses_rs3 && !ent_s3_rdy[i] && (ent_s3_tag[i] == wt) && (ent_s3_gen[i] == wg)) begin
+              h3_v = 1'b1; wux_any_hit3[i] = 1'b1; wux_val3[i] = wd;
+            end
+`endif
+          end
+        end
+        h1_v          = 1'b0;
+        h2_v          = 1'b0;
+        h3_v          = 1'b0;
+        insx_any_hit1 = 1'b0;
+        insx_any_hit2 = 1'b0;
+        insx_any_hit3 = 1'b0;
+        insx_val1     = '0;
+        insx_val2     = '0;
+        insx_val3     = '0;
+`ifndef MOSAIC_IQ_MUTANT_NO_SAME_CYCLE_WAKEUP
+        for (int unsigned w = 0; w < EXTRA_WU; w++) begin
+          wv = wux_valid[w];
+          wt = wux_tag[w*TAG_W +: TAG_W];
+          wg = wux_gen[w*TAG_GEN_W +: TAG_GEN_W];
+          wd = wux_val[w*XLEN +: XLEN];
+          if (!h1_v && wv && ins_valid && !ins_src1_ready && (ins_src1_tag == wt) && (ins_src1_gen == wg)) begin
+            h1_v = 1'b1; insx_any_hit1 = 1'b1; insx_val1 = wd;
+          end
+          if (!h2_v && wv && ins_valid && !ins_src2_ready && (ins_src2_tag == wt) && (ins_src2_gen == wg)) begin
+            h2_v = 1'b1; insx_any_hit2 = 1'b1; insx_val2 = wd;
+          end
+          if (!h3_v && wv && ins_valid && ins_meta.uses_rs3 && !ins_src3_ready && (ins_src3_tag == wt) && (ins_src3_gen == wg)) begin
+            h3_v = 1'b1; insx_any_hit3 = 1'b1; insx_val3 = wd;
+          end
+        end
+`endif
+        h1_v           = 1'b0;
+        h2_v           = 1'b0;
+        h3_v           = 1'b0;
+        ins1x_any_hit1 = 1'b0;
+        ins1x_any_hit2 = 1'b0;
+        ins1x_any_hit3 = 1'b0;
+        ins1x_val1     = '0;
+        ins1x_val2     = '0;
+        ins1x_val3     = '0;
+`ifndef MOSAIC_IQ_MUTANT_NO_SAME_CYCLE_WAKEUP
+        for (int unsigned w = 0; w < EXTRA_WU; w++) begin
+          wv = wux_valid[w];
+          wt = wux_tag[w*TAG_W +: TAG_W];
+          wg = wux_gen[w*TAG_GEN_W +: TAG_GEN_W];
+          wd = wux_val[w*XLEN +: XLEN];
+          if (!h1_v && wv && ins1_valid && !ins1_src1_ready && (ins1_src1_tag == wt) && (ins1_src1_gen == wg)) begin
+            h1_v = 1'b1; ins1x_any_hit1 = 1'b1; ins1x_val1 = wd;
+          end
+          if (!h2_v && wv && ins1_valid && !ins1_src2_ready && (ins1_src2_tag == wt) && (ins1_src2_gen == wg)) begin
+            h2_v = 1'b1; ins1x_any_hit2 = 1'b1; ins1x_val2 = wd;
+          end
+          if (!h3_v && wv && ins1_valid && ins1_meta.uses_rs3 && !ins1_src3_ready && (ins1_src3_tag == wt) && (ins1_src3_gen == wg)) begin
+            h3_v = 1'b1; ins1x_any_hit3 = 1'b1; ins1x_val3 = wd;
+          end
+        end
+`endif
+      end
+    end else begin : g_no_extra_wu
+      assign wux_any_hit1   = '0;
+      assign wux_any_hit2   = '0;
+      assign wux_any_hit3   = '0;
+      assign insx_any_hit1  = 1'b0;
+      assign insx_any_hit2  = 1'b0;
+      assign insx_any_hit3  = 1'b0;
+      assign insx_val1      = '0;
+      assign insx_val2      = '0;
+      assign insx_val3      = '0;
+      assign ins1x_any_hit1 = 1'b0;
+      assign ins1x_any_hit2 = 1'b0;
+      assign ins1x_any_hit3 = 1'b0;
+      assign ins1x_val1     = '0;
+      assign ins1x_val2     = '0;
+      assign ins1x_val3     = '0;
+      for (genvar i = 0; i < DEPTH; i++) begin : g_zero_wux
+        assign wux_val1[i] = '0;
+        assign wux_val2[i] = '0;
+        assign wux_val3[i] = '0;
+      end
+    end
+  endgenerate
+
+  logic ins_ready_now, ins1_ready_now;
   assign ins_ready_now = ins_fire &&
-                         (ins_src1_ready || ins_hit1 || ins2_hit1 || ins3_hit1 || ins4_hit1 || ins5_hit1 || ins6_hit1) &&
-                         (ins_src2_ready || ins_hit2 || ins2_hit2 || ins3_hit2 || ins4_hit2 || ins5_hit2 || ins6_hit2) &&
-                         (!ins_meta.uses_rs3 || ins_src3_ready || ins_hit3 || ins2_hit3 || ins3_hit3 || ins4_hit3 || ins5_hit3 || ins6_hit3);
+                         (ins_src1_ready || ins_hit1 || ins2_hit1 || ins3_hit1 || ins4_hit1 || ins5_hit1 || ins6_hit1 || insx_any_hit1) &&
+                         (ins_src2_ready || ins_hit2 || ins2_hit2 || ins3_hit2 || ins4_hit2 || ins5_hit2 || ins6_hit2 || insx_any_hit2) &&
+                         (!ins_meta.uses_rs3 || ins_src3_ready || ins_hit3 || ins2_hit3 || ins3_hit3 || ins4_hit3 || ins5_hit3 || ins6_hit3 || insx_any_hit3);
+  assign ins1_ready_now = ins1_fire &&
+                          (ins1_src1_ready || ins1_hit1 || ins1_2_hit1 || ins1_3_hit1 || ins1_4_hit1 || ins1_5_hit1 || ins1_6_hit1 || ins1x_any_hit1) &&
+                          (ins1_src2_ready || ins1_hit2 || ins1_2_hit2 || ins1_3_hit2 || ins1_4_hit2 || ins1_5_hit2 || ins1_6_hit2 || ins1x_any_hit2) &&
+                          (!ins1_meta.uses_rs3 || ins1_src3_ready || ins1_hit3 || ins1_2_hit3 || ins1_3_hit3 || ins1_4_hit3 || ins1_5_hit3 || ins1_6_hit3 || ins1x_any_hit3);
 
   // Broadcast classification. Mutually exclusive and ordered, so a broadcast
   // that both advances one entry and duplicates another is counted once, as the
@@ -863,9 +1114,11 @@ module mosaic_iq #(
 
   assign wu_fire     = wu_valid && !rst;
   assign wu_any_hit  = (|wu_hit1) || (|wu_hit2) || (|wu_hit3) ||
-                      (ins_fire && (ins_hit1 || ins_hit2 || ins_hit3));
+                       (ins_fire && (ins_hit1 || ins_hit2 || ins_hit3)) ||
+                       (ins1_fire && (ins1_hit1 || ins1_hit2 || ins1_hit3));
   assign wu_any_dup  = (|wu_dup1) || (|wu_dup2) || (|wu_dup3) ||
-                      (ins_fire && (ins_dup1 || ins_dup2 || ins_dup3));
+                       (ins_fire && (ins_dup1 || ins_dup2 || ins_dup3)) ||
+                       (ins1_fire && (ins1_dup1 || ins1_dup2 || ins1_dup3));
   assign wu_any_seen = (|wu_tag_seen);
 
   // ------------------------------------------------------------------- kill
@@ -892,8 +1145,16 @@ module mosaic_iq #(
 
   always_comb begin
     for (int unsigned i = 0; i < DEPTH; i++) begin
+      logic [ROB_INDEX_W-1:0] slot_ridx_v;
+      logic                   pflush_hit_v;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [UOP_ID_W-1:0]    id_tmp_v;
+      /* verilator lint_on UNUSEDSIGNAL */
+      id_tmp_v     = ent_uop[i];
+      slot_ridx_v  = id_tmp_v[UOP_ID_W-1 -: ROB_INDEX_W];
+      pflush_hit_v = pflush_valid_i && (RobDistFromHead(slot_ridx_v, pflush_head_i) >= pflush_keep_i);
       kill_mask[i] = slot_valid[i] &&
-                     (flush_all_i ||
+                     (flush_all_i || pflush_hit_v ||
                       (kill_valid && kill_ref_found &&
                        (UopIsMacro(ent_uop[i], kill_rob_index, kill_rob_gen) ||
                         (kill_younger && IsOlder(kill_ref_age, ent_age[i])))));
@@ -907,11 +1168,11 @@ module mosaic_iq #(
     for (int unsigned i = 0; i < DEPTH; i++) begin
       entry_ready[i] = slot_valid[i] &&
                        (ent_s1_rdy[i] || wu_hit1[i] || wu2_hit1[i] || wu3_hit1[i] ||
-                        wu4_hit1[i] || wu5_hit1[i] || wu6_hit1[i]) &&
+                        wu4_hit1[i] || wu5_hit1[i] || wu6_hit1[i] || wux_any_hit1[i]) &&
                        (ent_s2_rdy[i] || wu_hit2[i] || wu2_hit2[i] || wu3_hit2[i] ||
-                        wu4_hit2[i] || wu5_hit2[i] || wu6_hit2[i]) &&
+                        wu4_hit2[i] || wu5_hit2[i] || wu6_hit2[i] || wux_any_hit2[i]) &&
                        (!ent_meta[i].uses_rs3 || ent_s3_rdy[i] || wu_hit3[i] || wu2_hit3[i] ||
-                        wu3_hit3[i] || wu4_hit3[i] || wu5_hit3[i] || wu6_hit3[i]);
+                        wu3_hit3[i] || wu4_hit3[i] || wu5_hit3[i] || wu6_hit3[i] || wux_any_hit3[i]);
     end
   end
 
@@ -919,48 +1180,58 @@ module mosaic_iq #(
   // selecting new lanes, then reserve each new winner before scanning the next.
   // This excludes duplicates independently of neighbouring ready signals.
   logic [GRANTS-1:0] grant_from_ins;
+  logic [GRANTS-1:0] grant_from_ins1;
+  logic [IDX_W-1:0] grant_idx_arb [GRANTS];
   logic [IDX_W-1:0] grant_idx [GRANTS];
   logic [GRANTS-1:0] grant_fire;
   logic [GRANTS-1:0] grant_taken;
   logic [DEPTH-1:0] grant_present_mask;
-  logic ins_present;
-  logic ins_taken;
+  logic ins_present, ins1_present;
+  logic ins_taken, ins1_taken;
+  logic [IDX_W-1:0] alloc_slot1_eff;
   logic [DEPTH-1:0] grant_rm_mask;
   logic [CNT_W-1:0] grant_count;
 
   always_comb begin
     logic [DEPTH-1:0] reserved;
-    logic insert_reserved;
+    logic insert_reserved, insert1_reserved;
     reserved = slot_granted;
-    insert_reserved = 1'b0;
-    grant_valid = '0;
-    grant_from_ins = '0;
+    insert_reserved  = 1'b0;
+    insert1_reserved = 1'b0;
+    grant_valid      = '0;
+    grant_from_ins   = '0;
+    grant_from_ins1  = '0;
     for (int unsigned lane = 0; lane < GRANTS; lane++) begin
       logic found;
       logic [AGE_W-1:0] best_age;
       found = 1'b0;
       best_age = '0;
-      grant_idx[lane] = alloc_slot;
+      grant_idx_arb[lane] = alloc_slot;
       if (pend_valid_q[lane]) begin
-        grant_idx[lane] = pend_idx_q[lane];
+        grant_idx_arb[lane] = pend_idx_q[lane];
         grant_valid[lane] = !rst && !kill_mask[pend_idx_q[lane]];
       end else if (grant_enable[lane]) begin
         for (int unsigned i = 0; i < DEPTH; i++) begin
           if (entry_ready[i] && !reserved[i] && !kill_mask[i] &&
-              ((lane == 0) || ent_meta[i].class_ == mosaic_uop_pkg::UOP_ALU) &&
+              ((lane == 0) || ((ent_meta[i].class_ == mosaic_uop_pkg::UOP_ALU) && (FUS_ALU_ANY_LANE || !ent_meta[i].fus_alu2))) &&
               (!found || IsOlder(ent_age[i], best_age))) begin
             found = 1'b1;
             best_age = ent_age[i];
-            grant_idx[lane] = IDX_W'(i);
+            grant_idx_arb[lane] = IDX_W'(i);
           end
         end
         if (found) begin
-          reserved[grant_idx[lane]] = 1'b1;
+          reserved[grant_idx_arb[lane]] = 1'b1;
           grant_valid[lane] = !rst;
         end else if (ins_ready_now && !insert_reserved &&
-                     ((lane == 0) || ins_meta.class_ == mosaic_uop_pkg::UOP_ALU)) begin
+                     ((lane == 0) || ((ins_meta.class_ == mosaic_uop_pkg::UOP_ALU) && (FUS_ALU_ANY_LANE || !ins_meta.fus_alu2)))) begin
           grant_from_ins[lane] = 1'b1;
           insert_reserved = 1'b1;
+          grant_valid[lane] = !rst;
+        end else if (ins1_ready_now && !insert1_reserved &&
+                     ((lane == 0) || ((ins1_meta.class_ == mosaic_uop_pkg::UOP_ALU) && (FUS_ALU_ANY_LANE || !ins1_meta.fus_alu2)))) begin
+          grant_from_ins1[lane] = 1'b1;
+          insert1_reserved = 1'b1;
           grant_valid[lane] = !rst;
         end
       end
@@ -981,18 +1252,29 @@ module mosaic_iq #(
     grant_rm_mask = '0;
     grant_present_mask = '0;
     ins_present = 1'b0;
+    ins1_present = 1'b0;
     ins_taken = 1'b0;
+    ins1_taken = 1'b0;
     grant_count = '0;
     for (int unsigned lane = 0; lane < GRANTS; lane++) begin
       if (grant_valid[lane]) begin
         if (grant_from_ins[lane]) ins_present = 1'b1;
-        else grant_present_mask[grant_idx[lane]] = 1'b1;
+        else if (grant_from_ins1[lane]) ins1_present = 1'b1;
+        else grant_present_mask[grant_idx_arb[lane]] = 1'b1;
       end
       if (grant_taken[lane]) begin
         grant_count = grant_count + CNT_W'(1);
         if (grant_from_ins[lane]) ins_taken = ins_fire;
-        else grant_rm_mask[grant_idx[lane]] = 1'b1;
+        else if (grant_from_ins1[lane]) ins1_taken = ins1_fire;
+        else grant_rm_mask[grant_idx_arb[lane]] = 1'b1;
       end
+    end
+  end
+
+  assign alloc_slot1_eff = (ins_fire && !ins_taken) ? alloc_slot1 : alloc_slot;
+  always_comb begin
+    for (int unsigned lane = 0; lane < GRANTS; lane++) begin
+      grant_idx[lane] = grant_from_ins1[lane] ? alloc_slot1_eff : grant_idx_arb[lane];
     end
   end
 
@@ -1086,7 +1368,7 @@ module mosaic_iq #(
   // on the resident selection, which never depends on the offered entry's age --
   // the offered entry is always the youngest and enters arbitration only after
   // the lane's remaining eligible residents have been selected.
-  logic [AGE_W-1:0] ins_age;
+  logic [AGE_W-1:0] ins_age, ins1_age;
   logic [AGE_W-1:0] age_ctr_next;
   // Whether the insertion path advances the allocator and takes an age.
   // Shipping: only a real insertion that became resident. The mutant also
@@ -1101,7 +1383,8 @@ module mosaic_iq #(
   assign ins_adv = (ins_fire && !ins_taken);
 `endif
   assign ins_age      = age_ctr - AGE_W'(rm_count) + AGE_W'(base_removed);
-  assign age_ctr_next = ins_age + AGE_W'(ins_adv ? 1 : 0);
+  assign ins1_age     = ins_age + AGE_W'((ins_fire && !ins_taken) ? 1 : 0);
+  assign age_ctr_next = ins_age + AGE_W'(ins_adv ? 1 : 0) + AGE_W'((ins1_fire && !ins1_taken) ? 1 : 0);
 
   // The slot whose metadata is presented. Shipping: the selected slot itself.
   // The mutant swaps in the adjacent slot's packet, so the metadata that leaves
@@ -1120,49 +1403,76 @@ module mosaic_iq #(
     for (int unsigned lane = 0; lane < GRANTS; lane++) begin
       logic [IDX_W-1:0] meta_idx;
 `ifdef MOSAIC_IQ_MUTANT_META_SWAP
-      meta_idx = grant_idx[lane] ^ IDX_W'(1);
+      meta_idx = grant_idx_arb[lane] ^ IDX_W'(1);
 `else
-      meta_idx = grant_idx[lane];
+      meta_idx = grant_idx_arb[lane];
 `endif
       if (grant_from_ins[lane]) begin
         grant_uop[lane] = ins_uop;
         grant_meta[lane] = ins_meta;
         grant_imm[lane] = ins_imm;
         grant_a[lane] = ins_hit1 ? wu_val : (ins3_hit1 ? wu3_val : (ins2_hit1 ? wu2_val
-            : (ins4_hit1 ? wu4_val : (ins5_hit1 ? wu5_val : (ins6_hit1 ? wu6_val : ins_src1_val)))));
+            : (ins4_hit1 ? wu4_val : (ins5_hit1 ? wu5_val : (ins6_hit1 ? wu6_val
+            : (insx_any_hit1 ? insx_val1 : ins_src1_val))))));
         grant_b[lane] = ins_hit2 ? wu_val : (ins3_hit2 ? wu3_val : (ins2_hit2 ? wu2_val
-            : (ins4_hit2 ? wu4_val : (ins5_hit2 ? wu5_val : (ins6_hit2 ? wu6_val : ins_src2_val)))));
+            : (ins4_hit2 ? wu4_val : (ins5_hit2 ? wu5_val : (ins6_hit2 ? wu6_val
+            : (insx_any_hit2 ? insx_val2 : ins_src2_val))))));
         grant_c[lane] = ins_meta.uses_rs3 ?
             (ins_hit3 ? wu_val : (ins3_hit3 ? wu3_val : (ins2_hit3 ? wu2_val
-             : (ins4_hit3 ? wu4_val : (ins5_hit3 ? wu5_val : (ins6_hit3 ? wu6_val : ins_src3_val)))))) : '0;
+             : (ins4_hit3 ? wu4_val : (ins5_hit3 ? wu5_val : (ins6_hit3 ? wu6_val
+             : (insx_any_hit3 ? insx_val3 : ins_src3_val))))))) : '0;
         grant_dst_tag[lane] = ins_dst_tag;
         grant_dst_gen[lane] = ins_dst_gen;
+      end else if (grant_from_ins1[lane]) begin
+        grant_uop[lane] = ins1_uop;
+        grant_meta[lane] = ins1_meta;
+        grant_imm[lane] = ins1_imm;
+        grant_a[lane] = ins1_hit1 ? wu_val : (ins1_3_hit1 ? wu3_val : (ins1_2_hit1 ? wu2_val
+            : (ins1_4_hit1 ? wu4_val : (ins1_5_hit1 ? wu5_val : (ins1_6_hit1 ? wu6_val
+            : (ins1x_any_hit1 ? ins1x_val1 : ins1_src1_val))))));
+        grant_b[lane] = ins1_hit2 ? wu_val : (ins1_3_hit2 ? wu3_val : (ins1_2_hit2 ? wu2_val
+            : (ins1_4_hit2 ? wu4_val : (ins1_5_hit2 ? wu5_val : (ins1_6_hit2 ? wu6_val
+            : (ins1x_any_hit2 ? ins1x_val2 : ins1_src2_val))))));
+        grant_c[lane] = ins1_meta.uses_rs3 ?
+            (ins1_hit3 ? wu_val : (ins1_3_hit3 ? wu3_val : (ins1_2_hit3 ? wu2_val
+             : (ins1_4_hit3 ? wu4_val : (ins1_5_hit3 ? wu5_val : (ins1_6_hit3 ? wu6_val
+             : (ins1x_any_hit3 ? ins1x_val3 : ins1_src3_val))))))) : '0;
+        grant_dst_tag[lane] = ins1_dst_tag;
+        grant_dst_gen[lane] = ins1_dst_gen;
       end else begin
-        grant_uop[lane] = ent_uop[grant_idx[lane]];
+        grant_uop[lane] = ent_uop[grant_idx_arb[lane]];
         grant_meta[lane] = ent_meta[meta_idx];
-        grant_imm[lane] = ent_imm[grant_idx[lane]];
-        grant_a[lane] = wu_hit1[grant_idx[lane]] ? wu_val
-            : (wu3_hit1[grant_idx[lane]] ? wu3_val
-            : (wu2_hit1[grant_idx[lane]] ? wu2_val
-            : (wu4_hit1[grant_idx[lane]] ? wu4_val
-            : (wu5_hit1[grant_idx[lane]] ? wu5_val
-            : (wu6_hit1[grant_idx[lane]] ? wu6_val : ent_s1_val[grant_idx[lane]])))));
-        grant_b[lane] = wu_hit2[grant_idx[lane]] ? wu_val
-            : (wu3_hit2[grant_idx[lane]] ? wu3_val
-            : (wu2_hit2[grant_idx[lane]] ? wu2_val
-            : (wu4_hit2[grant_idx[lane]] ? wu4_val
-            : (wu5_hit2[grant_idx[lane]] ? wu5_val
-            : (wu6_hit2[grant_idx[lane]] ? wu6_val : ent_s2_val[grant_idx[lane]])))));
-        grant_c[lane] = ent_meta[grant_idx[lane]].uses_rs3 ?
-            (wu_hit3[grant_idx[lane]] ? wu_val
-             : (wu3_hit3[grant_idx[lane]] ? wu3_val
-             : (wu2_hit3[grant_idx[lane]] ? wu2_val
-             : (wu4_hit3[grant_idx[lane]] ? wu4_val
-             : (wu5_hit3[grant_idx[lane]] ? wu5_val
-             : (wu6_hit3[grant_idx[lane]] ? wu6_val : ent_s3_val[grant_idx[lane]])))))) : '0;
-        grant_dst_tag[lane] = ent_dst_tag[grant_idx[lane]];
-        grant_dst_gen[lane] = ent_dst_gen[grant_idx[lane]];
+        grant_imm[lane] = ent_imm[grant_idx_arb[lane]];
+        grant_a[lane] = wu_hit1[grant_idx_arb[lane]] ? wu_val
+            : (wu3_hit1[grant_idx_arb[lane]] ? wu3_val
+            : (wu2_hit1[grant_idx_arb[lane]] ? wu2_val
+            : (wu4_hit1[grant_idx_arb[lane]] ? wu4_val
+            : (wu5_hit1[grant_idx_arb[lane]] ? wu5_val
+            : (wu6_hit1[grant_idx_arb[lane]] ? wu6_val
+            : (wux_any_hit1[grant_idx_arb[lane]] ? wux_val1[grant_idx_arb[lane]] : ent_s1_val[grant_idx_arb[lane]]))))));
+        grant_b[lane] = wu_hit2[grant_idx_arb[lane]] ? wu_val
+            : (wu3_hit2[grant_idx_arb[lane]] ? wu3_val
+            : (wu2_hit2[grant_idx_arb[lane]] ? wu2_val
+            : (wu4_hit2[grant_idx_arb[lane]] ? wu4_val
+            : (wu5_hit2[grant_idx_arb[lane]] ? wu5_val
+            : (wu6_hit2[grant_idx_arb[lane]] ? wu6_val
+            : (wux_any_hit2[grant_idx_arb[lane]] ? wux_val2[grant_idx_arb[lane]] : ent_s2_val[grant_idx_arb[lane]]))))));
+        grant_c[lane] = ent_meta[grant_idx_arb[lane]].uses_rs3 ?
+            (wu_hit3[grant_idx_arb[lane]] ? wu_val
+             : (wu3_hit3[grant_idx_arb[lane]] ? wu3_val
+             : (wu2_hit3[grant_idx_arb[lane]] ? wu2_val
+             : (wu4_hit3[grant_idx_arb[lane]] ? wu4_val
+             : (wu5_hit3[grant_idx_arb[lane]] ? wu5_val
+             : (wu6_hit3[grant_idx_arb[lane]] ? wu6_val
+             : (wux_any_hit3[grant_idx_arb[lane]] ? wux_val3[grant_idx_arb[lane]] : ent_s3_val[grant_idx_arb[lane]]))))))) : '0;
+        grant_dst_tag[lane] = ent_dst_tag[grant_idx_arb[lane]];
+        grant_dst_gen[lane] = ent_dst_gen[grant_idx_arb[lane]];
       end
+    end
+  end
+
+  always_comb begin
+    for (int unsigned lane = 0; lane < GRANTS; lane++) begin
       grant_index[lane] = grant_valid[lane] ? grant_idx[lane] : alloc_ptr;
     end
   end
@@ -1192,6 +1502,17 @@ module mosaic_iq #(
             (ent_dst_gen[i] == ins_dst_gen)) begin
           dst_conflict = 1'b1;
         end
+      end
+    end
+    if (ins1_fire) begin
+      for (int unsigned i = 0; i < DEPTH; i++) begin
+        if (slot_valid[i] && (ent_dst_tag[i] == ins1_dst_tag) &&
+            (ent_dst_gen[i] == ins1_dst_gen)) begin
+          dst_conflict = 1'b1;
+        end
+      end
+      if (ins_fire && (ins_dst_tag == ins1_dst_tag) && (ins_dst_gen == ins1_dst_gen)) begin
+        dst_conflict = 1'b1;
       end
     end
   end
@@ -1266,20 +1587,52 @@ module mosaic_iq #(
           // A broadcast aimed at the entry being inserted is applied to it, so
           // a value that arrives before the entry does is not lost.
           ent_s1_val[i]  <= ins_hit1 ? wu_val : (ins3_hit1 ? wu3_val : (ins2_hit1 ? wu2_val
-              : (ins4_hit1 ? wu4_val : (ins5_hit1 ? wu5_val : (ins6_hit1 ? wu6_val : ins_src1_val)))));
+              : (ins4_hit1 ? wu4_val : (ins5_hit1 ? wu5_val : (ins6_hit1 ? wu6_val
+              : (insx_any_hit1 ? insx_val1 : ins_src1_val))))));
           ent_s2_val[i]  <= ins_hit2 ? wu_val : (ins3_hit2 ? wu3_val : (ins2_hit2 ? wu2_val
-              : (ins4_hit2 ? wu4_val : (ins5_hit2 ? wu5_val : (ins6_hit2 ? wu6_val : ins_src2_val)))));
+              : (ins4_hit2 ? wu4_val : (ins5_hit2 ? wu5_val : (ins6_hit2 ? wu6_val
+              : (insx_any_hit2 ? insx_val2 : ins_src2_val))))));
           ent_s1_rdy[i]  <= ins_src1_ready || ins_hit1 || ins2_hit1 || ins3_hit1 ||
-                            ins4_hit1 || ins5_hit1 || ins6_hit1;
+                            ins4_hit1 || ins5_hit1 || ins6_hit1 || insx_any_hit1;
           ent_s2_rdy[i]  <= ins_src2_ready || ins_hit2 || ins2_hit2 || ins3_hit2 ||
-                            ins4_hit2 || ins5_hit2 || ins6_hit2;
+                            ins4_hit2 || ins5_hit2 || ins6_hit2 || insx_any_hit2;
           if (ins_meta.uses_rs3) begin
             ent_s3_tag[i] <= ins_src3_tag;
             ent_s3_gen[i] <= ins_src3_gen;
             ent_s3_val[i] <= ins_hit3 ? wu_val : (ins3_hit3 ? wu3_val : (ins2_hit3 ? wu2_val
-                : (ins4_hit3 ? wu4_val : (ins5_hit3 ? wu5_val : (ins6_hit3 ? wu6_val : ins_src3_val)))));
+                : (ins4_hit3 ? wu4_val : (ins5_hit3 ? wu5_val : (ins6_hit3 ? wu6_val
+                : (insx_any_hit3 ? insx_val3 : ins_src3_val))))));
             ent_s3_rdy[i] <= ins_src3_ready || ins_hit3 || ins2_hit3 || ins3_hit3 ||
-                             ins4_hit3 || ins5_hit3 || ins6_hit3;
+                             ins4_hit3 || ins5_hit3 || ins6_hit3 || insx_any_hit3;
+          end
+        end else if (ins1_fire && !ins1_taken && (alloc_slot1_eff == IDX_W'(i))) begin
+          ent_uop[i]     <= ins1_uop;
+          ent_meta[i]    <= ins1_meta;
+          ent_imm[i]     <= ins1_imm;
+          ent_s1_tag[i]  <= ins1_src1_tag;
+          ent_s1_gen[i]  <= ins1_src1_gen;
+          ent_s2_tag[i]  <= ins1_src2_tag;
+          ent_s2_gen[i]  <= ins1_src2_gen;
+          ent_dst_tag[i] <= ins1_dst_tag;
+          ent_dst_gen[i] <= ins1_dst_gen;
+          ent_s1_val[i]  <= ins1_hit1 ? wu_val : (ins1_3_hit1 ? wu3_val : (ins1_2_hit1 ? wu2_val
+              : (ins1_4_hit1 ? wu4_val : (ins1_5_hit1 ? wu5_val : (ins1_6_hit1 ? wu6_val
+              : (ins1x_any_hit1 ? ins1x_val1 : ins1_src1_val))))));
+          ent_s2_val[i]  <= ins1_hit2 ? wu_val : (ins1_3_hit2 ? wu3_val : (ins1_2_hit2 ? wu2_val
+              : (ins1_4_hit2 ? wu4_val : (ins1_5_hit2 ? wu5_val : (ins1_6_hit2 ? wu6_val
+              : (ins1x_any_hit2 ? ins1x_val2 : ins1_src2_val))))));
+          ent_s1_rdy[i]  <= ins1_src1_ready || ins1_hit1 || ins1_2_hit1 || ins1_3_hit1 ||
+                            ins1_4_hit1 || ins1_5_hit1 || ins1_6_hit1 || ins1x_any_hit1;
+          ent_s2_rdy[i]  <= ins1_src2_ready || ins1_hit2 || ins1_2_hit2 || ins1_3_hit2 ||
+                            ins1_4_hit2 || ins1_5_hit2 || ins1_6_hit2 || ins1x_any_hit2;
+          if (ins1_meta.uses_rs3) begin
+            ent_s3_tag[i] <= ins1_src3_tag;
+            ent_s3_gen[i] <= ins1_src3_gen;
+            ent_s3_val[i] <= ins1_hit3 ? wu_val : (ins1_3_hit3 ? wu3_val : (ins1_2_hit3 ? wu2_val
+                : (ins1_4_hit3 ? wu4_val : (ins1_5_hit3 ? wu5_val : (ins1_6_hit3 ? wu6_val
+                : (ins1x_any_hit3 ? ins1x_val3 : ins1_src3_val))))));
+            ent_s3_rdy[i] <= ins1_src3_ready || ins1_hit3 || ins1_2_hit3 || ins1_3_hit3 ||
+                             ins1_4_hit3 || ins1_5_hit3 || ins1_6_hit3 || ins1x_any_hit3;
           end
         end else begin
           // A broadcast aimed at a resident entry. A hit is only ever raised
@@ -1303,6 +1656,9 @@ module mosaic_iq #(
           end else if (wu6_hit1[i]) begin
             ent_s1_val[i] <= wu6_val;
             ent_s1_rdy[i] <= 1'b1;
+          end else if (wux_any_hit1[i]) begin
+            ent_s1_val[i] <= wux_val1[i];
+            ent_s1_rdy[i] <= 1'b1;
           end
           if (wu_hit2[i]) begin
             ent_s2_val[i] <= wu_val;
@@ -1321,6 +1677,9 @@ module mosaic_iq #(
             ent_s2_rdy[i] <= 1'b1;
           end else if (wu6_hit2[i]) begin
             ent_s2_val[i] <= wu6_val;
+            ent_s2_rdy[i] <= 1'b1;
+          end else if (wux_any_hit2[i]) begin
+            ent_s2_val[i] <= wux_val2[i];
             ent_s2_rdy[i] <= 1'b1;
           end
           if (wu_hit3[i]) begin
@@ -1341,6 +1700,9 @@ module mosaic_iq #(
           end else if (wu6_hit3[i]) begin
             ent_s3_val[i] <= wu6_val;
             ent_s3_rdy[i] <= 1'b1;
+          end else if (wux_any_hit3[i]) begin
+            ent_s3_val[i] <= wux_val3[i];
+            ent_s3_rdy[i] <= 1'b1;
           end
         end
 
@@ -1350,6 +1712,8 @@ module mosaic_iq #(
         // `rm_mask` only ever has bits for live slots.
         if (ins_fire && !ins_taken && (alloc_slot == IDX_W'(i))) begin
           ent_age[i] <= ins_age;
+        end else if (ins1_fire && !ins1_taken && (alloc_slot1_eff == IDX_W'(i))) begin
+          ent_age[i] <= ins1_age;
         end else begin
           ent_age[i] <= ent_age_next[i];
         end
@@ -1362,6 +1726,9 @@ module mosaic_iq #(
           // Presented in the cycle it was created and not accepted: it becomes
           // the outstanding grant from here on.
           slot_granted[i] <= ins_present;
+        end else if (ins1_fire && !ins1_taken && (alloc_slot1_eff == IDX_W'(i))) begin
+          slot_valid[i]   <= 1'b1;
+          slot_granted[i] <= ins1_present;
         end else if (grant_present_mask[i]) begin
           slot_granted[i] <= 1'b1;
         end
@@ -1377,24 +1744,21 @@ module mosaic_iq #(
 
       // Occupancy: an insertion that is granted straight out of the insert port
       // never becomes resident, so it neither adds nor removes.
-      if (ins_fire && !ins_taken && (rm_count == {CNT_W{1'b0}})) begin
-        occ_cnt <= occ_cnt + CNT_W'(1);
-      end else if (ins_fire && !ins_taken) begin
-        occ_cnt <= occ_cnt + CNT_W'(1) - rm_count;
-      end else if (rm_count != {CNT_W{1'b0}}) begin
-        occ_cnt <= occ_cnt - rm_count;
-      end
+      occ_cnt <= occ_cnt + CNT_W'(ins_fire && !ins_taken) + CNT_W'(ins1_fire && !ins1_taken) - rm_count;
 
       // `ins_adv`, not `ins_fire && !ins_taken`: see the declaration above. In
       // the shipping build the two are the same expression, so this is the one
       // place the mutant's defect reaches the allocation pointer.
-      if (ins_adv) begin
+      if (ins1_fire && !ins1_taken) begin
+        alloc_ptr <= (alloc_slot1_eff == IDX_W'(DEPTH - 1)) ? {IDX_W{1'b0}}
+                                                             : (alloc_slot1_eff + IDX_W'(1));
+      end else if (ins_adv) begin
         alloc_ptr <= (alloc_slot == IDX_W'(DEPTH - 1)) ? {IDX_W{1'b0}}
                                                         : (alloc_slot + IDX_W'(1));
       end
       age_ctr <= age_ctr_next;
 
-      if (ins_fire) ins_total_q <= ins_total_q + 32'd1;
+      if (ins_fire || ins1_fire) ins_total_q <= ins_total_q + 32'(ins_fire) + 32'(ins1_fire);
       if (grant_count != '0) grant_total_q <= grant_total_q + 32'(grant_count);
       if (kill_only_mask != {DEPTH{1'b0}}) begin
         kill_total_q <= kill_total_q + 32'(PopCount(kill_only_mask));
@@ -1404,7 +1768,8 @@ module mosaic_iq #(
       // broadcast; this one counts the operands the local bypass resolved.
       if (wu2_valid && !rst &&
           ((|wu2_hit1) || (|wu2_hit2) || (|wu2_hit3) ||
-           (ins_fire && (ins2_hit1 || ins2_hit2 || ins2_hit3)))) begin
+           (ins_fire && (ins2_hit1 || ins2_hit2 || ins2_hit3)) ||
+           (ins1_fire && (ins1_2_hit1 || ins1_2_hit2 || ins1_2_hit3)))) begin
         wu2_matched_q <= wu2_matched_q + 32'd1;
       end
       if (wu_fire) begin

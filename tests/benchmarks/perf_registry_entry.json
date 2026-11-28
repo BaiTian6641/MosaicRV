@@ -63,6 +63,7 @@
       "rtl/core/mosaic_reservation.sv",
       "rtl/core/mosaic_shadow_dvr.sv",
       "rtl/core/mosaic_store_queue.sv",
+      "rtl/core/mosaic_tile_l0_bank.sv",
       "rtl/core/mosaic_tile_l0.sv",
       "rtl/core/mosaic_tile_rc.sv",
       "rtl/core/mosaic_tlb.sv",

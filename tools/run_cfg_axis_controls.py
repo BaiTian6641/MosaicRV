@@ -47,15 +47,15 @@ VERILATOR_FLAGS = ["--lint-only", "-Wall", "-Wno-DECLFILENAME"]
 AXES = [
     {
         # The topology axis: the shipping count must elaborate, every legal
-        # count 1..4 must elaborate as a real instance set, and only counts
+        # count 1..6 must elaborate as a real instance set, and only counts
         # outside the implemented range must hit the named refusal.
         "key": "fabric.clusters",
         "constant": "MOSAIC_CLUSTERS",
         "module": "rtl/core/mosaic_core.sv",
         "top": "mosaic_core",
         "shipping": 2,
-        "mutants": [0, 5],
-        "accepted": [1, 3, 4],
+        "mutants": [0, 7],
+        "accepted": [1, 3, 4, 5, 6],
         "token": "u_clusters",
     },
     {
@@ -84,8 +84,8 @@ AXES = [
         "module": "rtl/core/mosaic_core.sv",
         "top": "mosaic_core",
         "shipping": 1,
-        "mutants": [0, 3],
-        "accepted": [2],
+        "mutants": [0, 5],
+        "accepted": [2, 3, 4],
         "token": "u_lsu_units",
     },
     {

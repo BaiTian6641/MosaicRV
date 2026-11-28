@@ -344,9 +344,12 @@ module mosaic_fetch #(
   // returns pc+4, which is bit-identical to a real fall-through target.
   /* verilator lint_off UNUSEDSIGNAL */
   logic        unused_pred_bpu_valid;
+  logic        unused_pred_q2_taken;
+  logic        unused_pred_q2_valid;
   logic [11:0] unused_pred_spec_ghr;
   logic [31:0] unused_pred_spec_ghr32;
   logic [63:0] unused_pred_spec_ghr64;
+  logic [63:0] unused_pred_spec_ghr_hi;
   logic [15:0] unused_pred_spec_phr16;
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -354,7 +357,9 @@ module mosaic_fetch #(
       .XLEN        (XLEN),
       .BPU_ENTRIES (mosaic_cfg_pkg::MOSAIC_BPU_ENTRIES),
       .BTB_ENTRIES (mosaic_cfg_pkg::MOSAIC_BTB_ENTRIES),
-      .RAS_ENTRIES (mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES)
+      .RAS_ENTRIES (mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES),
+      .WIDE_PRED   (1'b0),
+      .MCU_PRED    (1'b0)
   ) u_pred (
       .clk               (clk),
       .rst               (rst),
@@ -393,7 +398,10 @@ module mosaic_fetch #(
       .o_spec_ghr        (unused_pred_spec_ghr),
       .o_spec_ghr32      (unused_pred_spec_ghr32),
       .o_spec_ghr64      (unused_pred_spec_ghr64),
-      .o_spec_phr16      (unused_pred_spec_phr16)
+      .o_spec_ghr_hi     (unused_pred_spec_ghr_hi),
+      .o_spec_phr16      (unused_pred_spec_phr16),
+      .q2_pred_taken_o   (unused_pred_q2_taken),
+      .q2_pred_valid_o   (unused_pred_q2_valid)
   );
 
   // Every report the predictor makes is forwarded to the caller, including the
@@ -891,14 +899,14 @@ module mosaic_fetch #(
     o_dbg_state[6]        = rsp_slot_owns;
     o_dbg_state[7]        = redirect_valid;
     o_dbg_state[11:8]     = 4'(rsp_id);
-    o_dbg_state[18:12]    = rsp_epoch;
-    o_dbg_state[25:19]    = epoch_now;
+    o_dbg_state[18:12]    = 7'(rsp_epoch);
+    o_dbg_state[25:19]    = 7'(epoch_now);
     o_dbg_state[26]       = req_ready;
     o_dbg_state[27]       = req_valid;
     o_dbg_state[28]       = req_fire;
     o_dbg_state[32:29]    = slot_busy;
     o_dbg_state[36:33]    = slot_cancelled;
-    o_dbg_state[43:37]    = slot_epoch[0];
+    o_dbg_state[43:37]    = 7'(slot_epoch[0]);
     o_dbg_state[44]       = rsp_kind[1];
     o_dbg_state[45]       = rsp_fault;
     o_dbg_state[46]       = rsp_is_32bit;
