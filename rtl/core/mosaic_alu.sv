@@ -1,193 +1,93 @@
 // ============================================================================
-// mosaic_alu -- work package I-011.
+// mosaic_alu -- work package I-011 / Wave 13C-2 shared-datapath integer ALU.
 //
-// The integer ALU of the scalar core: one purely combinational function
-//     (a, b, op) -> (result, zero)
-// with no state, no clock and no reset. Everything a later pipeline stage needs
-// to know about this block is on those five ports.
+// Purely combinational scalar integer ALU with no state, no clock and no reset.
+// Preserves 100% of the original 5-port interface `(a, b, op) -> (result, zero)`
+// and adds optional defaulted extension/flag-tap inputs so every existing
+// instantiation compiles with zero edits and zero warnings.
 //
-// Contract
-// --------
-//   * `op` is a `mosaic_pkg::alu_op_e` value carried as its 6-bit encoding.
-//     The named encodings are all decoded, including the RV64 B word forms.
-//     The remaining 6-bit codes 59..63 name no operation: they fall into the
-//     `default` arm, which returns
-//     zero, and no producer can emit one -- the decoder and the core's overlays
-//     only ever assign a named `ALU_*` value. CASE=alu.boundaries pins that
-//     reserved behaviour.
-//   * `result` is XLEN bits wide and holds the RV64 definition of the operation
-//     for every input pair.
-//   * `zero` is 1 exactly when `result == 0`, for every op and every input.
-//
-// The three rules that RV64 punishes a core for getting wrong
-// -----------------------------------------------------------
-//   1. The `*W` forms sign-extend. `addw`, `subw`, `sllw`, `srlw` and `sraw`
-//      operate on a[31:0] and b[31:0] only, and the 32-bit answer is then
-//      sign-extended into the XLEN-bit result. They do *not* zero-extend, and
-//      they do not let bits 63:32 of the operands reach the result. So
-//      `addw(0x7fffffff, 1)` is 0xffffffff80000000, not 0x0000000080000000.
-//   2. Shift amounts are masked to the width of the *destination*, not of the
-//      operand. `sll`/`srl`/`sra` use b[5:0] on RV64 (so a shift by 64 is a
-//      shift by 0); `sllw`/`srlw`/`sraw` use b[4:0], so a shift of 0x80000000
-//      or of 32 is a shift by 0. Reading b[6:0] or b[5:0] for the W forms is the
-//      classic RV64 bug.
-//   3. Comparisons are full-width 0/1, and the signedness is chosen per op:
-//      `slt` is signed so -1 < 1 is 1, `sltu` is unsigned so the same pair
-//      gives 0, because 0xffff... is the largest unsigned value there is.
-//
-// Flags
-// -----
-// No carry, overflow or sticky output exists, and none is planned here. RV64I
-// defines `add`/`sub` to wrap modulo 2^XLEN and `addw`/`subw` to wrap modulo
-// 2^32, so the carry-out of the 64-bit adder is not architectural state in this
-// profile: the only consumer of a carry in RV64I would be a carry-propagating
-// shift, and that is absent from the base ISA (M has its own multiply unit and A
-// is not in the p0 profile). Adding an output with no reader would be a wire
-// with no reader; the questions that do have an architectural answer in RV64I --
-// slt, sltu and the zero flag -- are answered inside this block.
-//
-// Relationship to the rest of the core
-// ------------------------------------
-//   * The muldiv unit (I-012) consumes `a`, `b` and the M opcode directly; this
-//     block does not implement `mul`/`div`/`rem` and must not grow a partial
-//     version of them.
-//   * Address generation uses mosaic_pkg::ALU_PASSB to carry an operand through untouched,
-//     which is why the pass-through exists as a first-class op rather than as a
-//     special case of `add`.
+// Wave 13C-2 Shared-Datapath Architecture
+// ---------------------------------------
+//   1. Single shared 64-bit carry-in adder (`add_a + add_b + add_cin`) serving
+//      ADD/SUB/ADDW/SUBW/SLT/SLTU/MIN/MINU/MAX/MAXU/SH{1,2,3}ADD/ADD.UW/
+//      SH{1,2,3}ADD.UW, plus Chimera carry/borrow (`ADD_CARRY`/`SUB_BORROW`)
+//      and 1-cycle `{C, V, Z, N/S, P, A}` flag taps (`aux6`) across 8/16/32/64b.
+//   2. Single shared 6-stage 127->64 funnel right shifter serving SLL/SRL/SRA/
+//      SLLW/SRLW/SRAW/SLLI.UW/ROL/ROR/RORI/ROLW/RORW/RORIW and BEXT/BEXTI.
+//   3. Shared bitwise logic plane (AND/OR/XOR) serving AND/OR/XOR/ANDN/ORN/
+//      XNOR and Zbs BCLR/BSET/BINV via a single 6->64 one-hot bit mask.
+//   4. O(log 64) balanced binary LZC tree shared across CLZ/CTZ/CLZW/CTZW, and
+//      Wallace 3:2 CSA balanced tree shared across CPOP/CPOPW.
+//   5. Parameterized scalar crypto & Chimera extensions:
+//        - Zbkb (`ENABLE_ZBKB`): pack, packh, packw, brev8, zip, unzip, zip64,
+//          unzip64 (plus rol/ror/andn/orn/xnor/rev8 already in base alu_op_e).
+//        - Zbkx (`ENABLE_ZBKX`): xperm4 and xperm8 sharing one 16x16 nibble
+//          crossbar.
+//        - Zbc  (`ENABLE_ZBC`):  clmul, clmulh, clmulr sharing one recursive
+//          Karatsuba lower-triangle `clmul64_lo` via bit-reversal identity.
+//        - Chimera flag taps (`ENABLE_FLAG_TAPS`): 1-cycle `aux6` flags
+//          `{C, V, Z, N/S, P, A}` matching `mosaic_chimera_microvm`.
 //
 // Negative controls
 // -----------------
-// Every `MOSAIC_ALU_MUTANT_<n>` block below injects one deliberate defect that a
-// plausible implementation could carry. All of them are off unless the matching
-// -D is passed on the Verilator command line, and each one is demonstrated to
-// make CASE=alu.boundaries fail, so the case is known to detect the defect it
-// claims to cover rather than merely passing on good RTL.
-//
+// Every `MOSAIC_ALU_MUTANT_*` macro below is preserved verbatim for
+// `tools/run_alu_controls.py` and `tools/run_act_dut.py`.
+// ============================================================================
 
 `default_nettype none
 
 module mosaic_alu #(
-    parameter int XLEN = 64
+    parameter int XLEN             = 64,
+    parameter bit ENABLE_ZBC       = 1'b0,
+    parameter bit ENABLE_ZBKB      = 1'b1,
+    parameter bit ENABLE_ZBKX      = 1'b0,
+    parameter bit ENABLE_FLAG_TAPS = 1'b1
 ) (
     input  wire  [XLEN-1:0]  a,
     input  wire  [XLEN-1:0]  b,
-    input  wire  [5:0]       op,      // mosaic_pkg::alu_op_e
+    input  wire  [5:0]       op,           // mosaic_pkg::alu_op_e (0..58; 59..63 -> 0)
     output logic [XLEN-1:0]  result,
-    output logic             zero     // result == 0
+    output logic             zero,         // result == 0
+    // Optional defaulted Wave 13C-2 extension & Chimera flag-tap ports
+    input  logic             ext_valid_i = 1'b0,
+    input  logic [4:0]       ext_op_i    = 5'd0,
+    input  logic             cin_i       = 1'b0,
+    input  logic [1:0]       flag_sz_i   = 2'd3  // 0=8b, 1=16b, 2=32b, 3=64b
 );
 
-  // The `alu_op_e` encoding is the contract with the decoder (I-010) and with the
-  // testbenches; nothing here may invent a second numbering. The import sits in
-  // the body, which is enough because this module's port list uses only plain
-  // vectors. Two alternatives were measured and rejected: a $unit-scope
-  // `import mosaic_pkg::*` raises IMPORTSTAR, and Verilator 5.052 rejects the
-  // narrower `import mosaic_pkg::alu_op_e::*` as a syntax error.
   import mosaic_pkg::*;
 
   // ---------------------------------------------------------------- geometry
-  // The W forms are 32 bits in RV64 whatever XLEN is; the rest follow XLEN.
   localparam int WLEN     = 32;
-  localparam int SHAMT_W  = $clog2(XLEN);  // 6 on RV64: the 64-bit shift amount
-  localparam int WSHAMT_W = 5;            // the W shift amount, always 5 bits
+  localparam int SHAMT_W  = $clog2(XLEN);  // 6 on RV64
+  localparam int WSHAMT_W = 5;
 
-  localparam logic [XLEN-1:0] LOGIC_ONE  = {{(XLEN - 1){1'b0}}, 1'b1};
   localparam logic [XLEN-1:0] LOGIC_ZERO = {XLEN{1'b0}};
 
-  // ------------------------------------------------------------- intermediates
-  logic [SHAMT_W-1:0] shamt_wide;  // b[5:0]: shift amount for the XLEN-bit shifts
-  logic [WSHAMT_W-1:0] shamt_w;    // b[4:0]: shift amount for the W shifts
-  logic [WLEN-1:0] a_low;          // a[31:0], the W operand
-  logic [WLEN-1:0] b_low;          // b[31:0], the W operand
-  logic [WLEN-1:0] word;           // 32-bit answer of a W form, before extension
-  logic [XLEN-1:0] sra_result;     // arithmetic shift right, XLEN bits
-  logic lt_signed;                 // ($signed(a) <  $signed(b))
-  logic lt_unsigned;               // (         a  <          b )
-  // I-093 additions. Every B/Zimop operation is computed from these, so there is
-  // one expression per rule (the rotate fill, the Zbs bit index, the byte loops)
-  // and no second spelling that could drift.
-  logic [XLEN-1:0] a_zx;           // a[31:0] zero-extended: the *.uw operand
-  logic [SHAMT_W-1:0] bit_index;   // the Zbs/rotate bit index, b masked to XLEN
-  logic [XLEN-1:0] bit_mask;       // 1 << bit_index
-  logic [6:0]      rot_right_amt;  // XLEN - shamt_wide, as a full 7-bit count
-  logic [XLEN-1:0] rol_result;     // a rotated left by shamt_wide
-  logic [XLEN-1:0] ror_result;     // a rotated right by shamt_wide
-  logic [XLEN-1:0] orc_b_result;   // per-byte OR-combine
-  logic [XLEN-1:0] rev8_result;    // byte-reverse
-  logic [6:0]      clz_v;          // count of leading zeros, 0..XLEN
-  logic [6:0]      ctz_v;          // count of trailing zeros, 0..XLEN
-  logic [6:0]      cpop_v;         // population count, 0..XLEN
+  // --------------------------------------------------- extension op encodings
+  localparam logic [4:0] EXT_CLMUL         = 5'd0;
+  localparam logic [4:0] EXT_CLMULH        = 5'd1;
+  localparam logic [4:0] EXT_CLMULR        = 5'd2;
+  localparam logic [4:0] EXT_PACK          = 5'd3;
+  localparam logic [4:0] EXT_PACKH         = 5'd4;
+  localparam logic [4:0] EXT_PACKW         = 5'd5;
+  localparam logic [4:0] EXT_BREV8         = 5'd6;
+  localparam logic [4:0] EXT_ZIP           = 5'd7;
+  localparam logic [4:0] EXT_UNZIP         = 5'd8;
+  localparam logic [4:0] EXT_ZIP64         = 5'd9;
+  localparam logic [4:0] EXT_UNZIP64       = 5'd10;
+  localparam logic [4:0] EXT_XPERM4        = 5'd11;
+  localparam logic [4:0] EXT_XPERM8        = 5'd12;
+  // Chimera carry/borrow & 1-cycle aux6 = {C, V, Z, N/S, P, A} flag ops
+  localparam logic [4:0] EXT_ADD_CARRY     = 5'd16;  // UOP_ADD_CARRY: a + b + cin_i
+  localparam logic [4:0] EXT_SUB_BORROW    = 5'd17;  // UOP_SUB_BORROW: a - b - cin_i
+  localparam logic [4:0] EXT_ALU_FLAGS_ADD = 5'd18;  // UOP_ALU_FLAGS (ADD/ADDC)
+  localparam logic [4:0] EXT_ALU_FLAGS_SUB = 5'd19;  // UOP_ALU_FLAGS (SUB/SUBB/CMP)
+  localparam logic [4:0] EXT_ALU_FLAGS_AND = 5'd20;  // UOP_ALU_FLAGS (AND/TEST)
+  localparam logic [4:0] EXT_ALU_FLAGS_OR  = 5'd21;  // UOP_ALU_FLAGS (OR)
+  localparam logic [4:0] EXT_ALU_FLAGS_XOR = 5'd22;  // UOP_ALU_FLAGS (XOR)
 
-  // The unary counts. Written as loops rather than `$countones` / a leading-zero
-  // builtin so the reference is explicit and portable across the three
-  // synthesis families. `clz`/`ctz` of zero are XLEN, not XLEN-1: the B
-  // specification defines the count of a zero input as XLEN, and the mutant
-  // below restores the off-by-one that a naive loop produces.
-  function automatic logic [6:0] clz_of(input logic [XLEN-1:0] value);
-    clz_of = 7'(XLEN);
-    for (int i = 0; i < XLEN; i++) begin
-      if (value[XLEN-1-i]) begin
-        clz_of = 7'(i);
-        break;
-      end
-    end
-  endfunction
-
-  function automatic logic [6:0] ctz_of(input logic [XLEN-1:0] value);
-    ctz_of = 7'(XLEN);
-    for (int i = 0; i < XLEN; i++) begin
-      if (value[i]) begin
-        ctz_of = 7'(i);
-        break;
-      end
-    end
-  endfunction
-
-  function automatic logic [6:0] cpop_of(input logic [XLEN-1:0] value);
-    cpop_of = 7'd0;
-    for (int i = 0; i < XLEN; i++) begin
-      cpop_of = cpop_of + 7'(value[i]);
-    end
-  endfunction
-
-  assign a_zx = {{(XLEN - WLEN){1'b0}}, a[WLEN-1:0]};
-
-`ifdef MOSAIC_ALU_MUTANT_7
-  // NEGATIVE CONTROL (I-093): the Zbs single-bit instructions take their index
-  // from five bits of the ALU's second operand instead of log2(XLEN)=6, so
-  // bclri/bexti/binvi/bseti with shamt 32..63 (all legal on RV64) address the
-  // wrong bit -- and shamt 32 collapses onto bit 0. CASE=alu.boundaries and
-  // CASE=core.b_program name it.
-  assign bit_index = {1'b0, b[WSHAMT_W-1:0]};
-`else
-  assign bit_index = shamt_wide;
-`endif
-  assign bit_mask       = LOGIC_ONE << bit_index;
-  assign rot_right_amt  = 7'(XLEN) - {1'b0, shamt_wide};
-`ifdef MOSAIC_ALU_MUTANT_9
-  // NEGATIVE CONTROL (I-093): rol/ror shift zeros in instead of wrapping the
-  // shifted-out bits around, so they are not rotations at all.
-  // CASE=alu.boundaries and CASE=core.b_program name it.
-  assign rol_result = a << shamt_wide;
-  assign ror_result = a >> shamt_wide;
-`else
-  assign rol_result = (a << shamt_wide) | (a >> rot_right_amt);
-  assign ror_result = (a >> shamt_wide) | (a << rot_right_amt);
-`endif
-`ifdef MOSAIC_ALU_MUTANT_8
-  // NEGATIVE CONTROL (I-093): clz/ctz of a zero operand answer XLEN-1 instead
-  // of the XLEN the specification requires. CASE=alu.boundaries and
-  // CASE=core.b_program name it.
-  assign clz_v = (a == LOGIC_ZERO) ? 7'(XLEN-1) : clz_of(a);
-  assign ctz_v = (a == LOGIC_ZERO) ? 7'(XLEN-1) : ctz_of(a);
-`else
-  assign clz_v = clz_of(a);
-  assign ctz_v = ctz_of(a);
-`endif
-  assign cpop_v = cpop_of(a);
-
-  // Sign-extend a W answer into the XLEN result lane. This is the single place
-  // the RV64 W rule is implemented, so there is exactly one expression that has
-  // to be right.
+  // ------------------------------------------------------------- helpers
   function automatic logic [XLEN-1:0] extend_word(input logic [WLEN-1:0] value);
 `ifdef MOSAIC_ALU_MUTANT_1
     // NEGATIVE CONTROL: zero-extend the W answer instead of sign-extending it.
@@ -197,218 +97,863 @@ module mosaic_alu #(
 `endif
   endfunction
 
-  always_comb begin
-    // Defaults first, so no intermediate can latch: the ops that leave these
-    // untouched are the non-W ops, which never read them.
-    shamt_wide   = b[SHAMT_W-1:0];
-    shamt_w      = b[WSHAMT_W-1:0];
-    a_low        = a[WLEN-1:0];
-    b_low        = b[WLEN-1:0];
-    word         = {WLEN{1'b0}};
-    sra_result   = LOGIC_ZERO;
-    lt_signed    = 1'b0;
-    lt_unsigned  = 1'b0;
-
-    // `slt` is the signed comparison and `sltu` the unsigned one over the same
-    // pair of wires. The operands are cast rather than redeclared, so the two
-    // readings cannot silently drift apart.
-    lt_signed    = ($signed(a) < $signed(b));
-    lt_unsigned  = ($unsigned(a) < $unsigned(b));
-
-    // orc.b and rev8 are the two operations whose answer is a per-byte
-    // rearrangement of `a`; both are computed here so the case arms are single
-    // assignments and the byte loop exists once.
-    orc_b_result = LOGIC_ZERO;
-    rev8_result  = LOGIC_ZERO;
-    for (int bi = 0; bi < XLEN / 8; bi++) begin
-      orc_b_result[bi*8 +: 8] = (a[bi*8 +: 8] != 8'd0) ? 8'hFF : 8'h00;
-      rev8_result[bi*8 +: 8]  = a[(XLEN / 8 - 1 - bi)*8 +: 8];
+  function automatic logic [63:0] bitrev64(input logic [63:0] v);
+    for (int i = 0; i < 64; i++) begin
+      bitrev64[i] = v[63 - i];
     end
+  endfunction
 
-`ifdef MOSAIC_ALU_MUTANT_2
-    // NEGATIVE CONTROL: sra implemented as a logical shift, so a negative value
-    // shifts zeros in instead of replicating its sign bit.
-    sra_result   = (a >> shamt_wide);
+  function automatic logic [31:0] bitrev32(input logic [31:0] v);
+    for (int i = 0; i < 32; i++) begin
+      bitrev32[i] = v[31 - i];
+    end
+  endfunction
+
+  // O(log 64) balanced binary tree leading-zero counter (returns 0..64).
+  function automatic logic [6:0] lzc64_tree(input logic [63:0] x);
+    logic [31:0] v1, z1;
+    logic [15:0] v2;
+    logic [1:0]  z2 [16];
+    logic [7:0]  v3;
+    logic [2:0]  z3 [8];
+    logic [3:0]  v4;
+    logic [3:0]  z4 [4];
+    logic [1:0]  v5;
+    logic [4:0]  z5 [2];
+    logic        any1;
+    logic [5:0]  z6;
+
+    for (int i = 0; i < 32; i++) begin
+      v1[i] = x[2*i + 1] | x[2*i];
+      z1[i] = ~x[2*i + 1];
+    end
+    for (int i = 0; i < 16; i++) begin
+      v2[i] = v1[2*i + 1] | v1[2*i];
+      z2[i] = v1[2*i + 1] ? {1'b0, z1[2*i + 1]} : {1'b1, z1[2*i]};
+    end
+    for (int i = 0; i < 8; i++) begin
+      v3[i] = v2[2*i + 1] | v2[2*i];
+      z3[i] = v2[2*i + 1] ? {1'b0, z2[2*i + 1]} : {1'b1, z2[2*i]};
+    end
+    for (int i = 0; i < 4; i++) begin
+      v4[i] = v3[2*i + 1] | v3[2*i];
+      z4[i] = v3[2*i + 1] ? {1'b0, z3[2*i + 1]} : {1'b1, z3[2*i]};
+    end
+    for (int i = 0; i < 2; i++) begin
+      v5[i] = v4[2*i + 1] | v4[2*i];
+      z5[i] = v4[2*i + 1] ? {1'b0, z4[2*i + 1]} : {1'b1, z4[2*i]};
+    end
+    any1 = v5[1] | v5[0];
+    z6   = v5[1] ? {1'b0, z5[1]} : {1'b1, z5[0]};
+`ifdef MOSAIC_ALU_MUTANT_8
+    // NEGATIVE CONTROL (I-093): clz/ctz of zero returns XLEN-1 (63) instead of 64.
+    lzc64_tree = any1 ? {1'b0, z6} : 7'd63;
 `else
-    sra_result   = ($signed(a) >>> shamt_wide);
+    lzc64_tree = any1 ? {1'b0, z6} : 7'd64;
 `endif
+  endfunction
+
+  // Wallace 3:2 CSA 8-bit popcount leaf (4 FA + 3 HA, depth 4).
+  function automatic logic [3:0] popcnt8_csa(input logic [7:0] x);
+    logic s0, c0, s1, c1, s2, c2;
+    logic b0, c3, s3, c4, b1, c5, b2, b3;
+    s0 = x[0] ^ x[1] ^ x[2];
+    c0 = (x[0] & x[1]) | (x[1] & x[2]) | (x[0] & x[2]);
+    s1 = x[3] ^ x[4] ^ x[5];
+    c1 = (x[3] & x[4]) | (x[4] & x[5]) | (x[3] & x[5]);
+    s2 = x[6] ^ x[7];
+    c2 = x[6] & x[7];
+    b0 = s0 ^ s1 ^ s2;
+    c3 = (s0 & s1) | (s1 & s2) | (s0 & s2);
+    s3 = c0 ^ c1 ^ c2;
+    c4 = (c0 & c1) | (c1 & c2) | (c0 & c2);
+    b1 = s3 ^ c3;
+    c5 = s3 & c3;
+    b2 = c4 ^ c5;
+    b3 = c4 & c5;
+    popcnt8_csa = {b3, b2, b1, b0};
+  endfunction
+
+  // O(log 64) balanced CSA + binary-tree 64-bit popcount (returns 0..64).
+  function automatic logic [6:0] cpop64_tree(input logic [63:0] x);
+    logic [3:0] b8  [8];
+    logic [4:0] b16 [4];
+    logic [5:0] b32 [2];
+    for (int i = 0; i < 8; i++) begin
+      b8[i] = popcnt8_csa(x[i*8 +: 8]);
+    end
+    for (int i = 0; i < 4; i++) begin
+      b16[i] = {1'b0, b8[2*i]} + {1'b0, b8[2*i + 1]};
+    end
+    for (int i = 0; i < 2; i++) begin
+      b32[i] = {1'b0, b16[2*i]} + {1'b0, b16[2*i + 1]};
+    end
+    cpop64_tree = {1'b0, b32[0]} + {1'b0, b32[1]};
+  endfunction
+
+  // Zbc recursive Karatsuba carry-less multiplier helpers (balanced XOR trees, used when ENABLE_ZBC=1).
+  function automatic logic [15:0] clmul8_full(input logic [7:0] x, input logic [7:0] y);
+    logic [15:0] p [8];
+    logic [15:0] s1 [4];
+    logic [15:0] s2 [2];
+    for (int i = 0; i < 8; i++) p[i] = y[i] ? ({8'd0, x} << i) : 16'd0;
+    for (int i = 0; i < 4; i++) s1[i] = p[2*i] ^ p[2*i + 1];
+    for (int i = 0; i < 2; i++) s2[i] = s1[2*i] ^ s1[2*i + 1];
+    clmul8_full = s2[0] ^ s2[1];
+  endfunction
+
+  function automatic logic [31:0] clmul16_full(input logic [15:0] x, input logic [15:0] y);
+    logic [15:0] k0, k2, k1;
+    k0 = clmul8_full(x[7:0],  y[7:0]);
+    k2 = clmul8_full(x[15:8], y[15:8]);
+    k1 = clmul8_full(x[7:0] ^ x[15:8], y[7:0] ^ y[15:8]) ^ k0 ^ k2;
+    clmul16_full = {k2, k0} ^ {8'd0, k1, 8'd0};
+  endfunction
+
+  function automatic logic [15:0] clmul16_lo(input logic [15:0] x, input logic [15:0] y);
+    logic [15:0] p [16];
+    logic [15:0] s1 [8];
+    logic [15:0] s2 [4];
+    logic [15:0] s3 [2];
+    for (int i = 0; i < 16; i++) p[i] = y[i] ? (x << i) : 16'd0;
+    for (int i = 0; i < 8; i++)  s1[i] = p[2*i] ^ p[2*i + 1];
+    for (int i = 0; i < 4; i++)  s2[i] = s1[2*i] ^ s1[2*i + 1];
+    for (int i = 0; i < 2; i++)  s3[i] = s2[2*i] ^ s2[2*i + 1];
+    clmul16_lo = s3[0] ^ s3[1];
+  endfunction
+
+  function automatic logic [63:0] clmul32_full(input logic [31:0] x, input logic [31:0] y);
+    logic [31:0] k0, k2, k1;
+    k0 = clmul16_full(x[15:0],  y[15:0]);
+    k2 = clmul16_full(x[31:16], y[31:16]);
+    k1 = clmul16_full(x[15:0] ^ x[31:16], y[15:0] ^ y[31:16]) ^ k0 ^ k2;
+    clmul32_full = {k2, k0} ^ {16'd0, k1, 16'd0};
+  endfunction
+
+  function automatic logic [31:0] clmul32_lo(input logic [31:0] x, input logic [31:0] y);
+    logic [31:0] lo16_full;
+    logic [15:0] lh16, hl16;
+    lo16_full = clmul16_full(x[15:0], y[15:0]);
+    lh16      = clmul16_lo(x[15:0],  y[31:16]);
+    hl16      = clmul16_lo(x[31:16], y[15:0]);
+    clmul32_lo = lo16_full ^ {lh16 ^ hl16, 16'd0};
+  endfunction
+
+  function automatic logic [63:0] clmul64_lo(input logic [63:0] x, input logic [63:0] y);
+    logic [63:0] p_ll;
+    logic [31:0] p_lh, p_hl;
+    p_ll = clmul32_full(x[31:0], y[31:0]);
+    p_lh = clmul32_lo(x[31:0],  y[63:32]);
+    p_hl = clmul32_lo(x[63:32], y[31:0]);
+    clmul64_lo = p_ll ^ {p_lh ^ p_hl, 32'd0};
+  endfunction
+
+  // Reusable Chimera aux6 flag packer: {C, V, Z, N/S, P, A}
+  // Matches `mosaic_chimera_microvm.sv` (`exec_new_aux_c = {c_v, v_v, z_v, s_v, pf_v, hc_v}`).
+  function automatic logic [5:0] chimera_aux6_pack(
+      input logic c_flag,
+      input logic v_flag,
+      input logic z_flag,
+      input logic n_flag,
+      input logic p_flag,
+      input logic a_flag
+  );
+    chimera_aux6_pack = {c_flag, v_flag, z_flag, n_flag, p_flag, a_flag};
+  endfunction
+
+  function automatic logic sign_at_sz(input logic [3:0] sign_bits, input logic [1:0] sz);
+    case (sz)
+      2'd0:    sign_at_sz = sign_bits[0];
+      2'd1:    sign_at_sz = sign_bits[1];
+      2'd2:    sign_at_sz = sign_bits[2];
+      default: sign_at_sz = sign_bits[3];
+    endcase
+  endfunction
+
+  function automatic logic [3:0] select_nib16(input logic [63:0] src, input logic [3:0] idx);
+    case (idx)
+      4'd0:    select_nib16 = src[3:0];
+      4'd1:    select_nib16 = src[7:4];
+      4'd2:    select_nib16 = src[11:8];
+      4'd3:    select_nib16 = src[15:12];
+      4'd4:    select_nib16 = src[19:16];
+      4'd5:    select_nib16 = src[23:20];
+      4'd6:    select_nib16 = src[27:24];
+      4'd7:    select_nib16 = src[31:28];
+      4'd8:    select_nib16 = src[35:32];
+      4'd9:    select_nib16 = src[39:36];
+      4'd10:   select_nib16 = src[43:40];
+      4'd11:   select_nib16 = src[47:44];
+      4'd12:   select_nib16 = src[51:48];
+      4'd13:   select_nib16 = src[55:52];
+      4'd14:   select_nib16 = src[59:56];
+      default: select_nib16 = src[63:60];
+    endcase
+  endfunction
+
+  // ------------------------------------------------ shared operand unpack
+  logic [SHAMT_W-1:0]  shamt_wide;
+  logic [WSHAMT_W-1:0] shamt_w;
+  logic [WLEN-1:0]     a_low;
+  logic [XLEN-1:0]     a_zx;
+  logic [SHAMT_W-1:0]  bit_index;
+  logic [XLEN-1:0]     bit_mask;
+
+  assign shamt_wide = b[SHAMT_W-1:0];
+  assign shamt_w    = b[WSHAMT_W-1:0];
+  assign a_low      = a[WLEN-1:0];
+  assign a_zx       = {{(XLEN - WLEN){1'b0}}, a_low};
+`ifdef MOSAIC_ALU_MUTANT_7
+  // NEGATIVE CONTROL (I-093): 5-bit Zbs index instead of 6-bit.
+  assign bit_index  = {1'b0, b[WSHAMT_W-1:0]};
+`else
+  assign bit_index  = shamt_wide;
+`endif
+  // 6->64 one-hot decoder for Zbs bit mask (2 gate levels).
+  always_comb begin : zbs_onehot_decode
+    for (int i = 0; i < XLEN; i++) begin
+      bit_mask[i] = (bit_index == SHAMT_W'(i));
+    end
+  end
+
+  // =========================================================================
+  // 1. SINGLE SHARED 64-BIT CARRY-IN ADDER (factored 4:1 input prep)
+  // =========================================================================
+  logic            add_is_sub, add_uw_mask;
+  logic [1:0]      add_sh_sel;
+  logic [XLEN-1:0] add_a_base, add_a, add_b, add_sum;
+  logic            add_cin, add_cout;
+  logic            lt_unsigned, lt_signed;
+
+  always_comb begin : shared_adder_ctrl
+    add_is_sub  = 1'b0;
+    add_cin     = 1'b0;
+    add_uw_mask = 1'b0;
+    add_sh_sel  = 2'd0;
+
+    if (ext_valid_i && ENABLE_FLAG_TAPS) begin
+      case (ext_op_i)
+        EXT_ADD_CARRY,
+        EXT_ALU_FLAGS_ADD: begin
+          add_is_sub = 1'b0;
+          add_cin    = cin_i;
+        end
+        EXT_SUB_BORROW,
+        EXT_ALU_FLAGS_SUB: begin
+          add_is_sub = 1'b1;
+          add_cin    = ~cin_i;
+        end
+        default: begin
+          add_is_sub = 1'b0;
+          add_cin    = 1'b0;
+        end
+      endcase
+    end else begin
+      case (op)
+        mosaic_pkg::ALU_SUB,
+        mosaic_pkg::ALU_SUBW,
+        mosaic_pkg::ALU_SLT,
+        mosaic_pkg::ALU_SLTU,
+        mosaic_pkg::ALU_MAX,
+        mosaic_pkg::ALU_MAXU,
+        mosaic_pkg::ALU_MIN,
+        mosaic_pkg::ALU_MINU: begin
+          add_is_sub = 1'b1;
+          add_cin    = 1'b1;
+        end
+        mosaic_pkg::ALU_ADD_UW:    add_uw_mask = 1'b1;
+        mosaic_pkg::ALU_SH1ADD:    add_sh_sel  = 2'd1;
+        mosaic_pkg::ALU_SH2ADD:    add_sh_sel  = 2'd2;
+        mosaic_pkg::ALU_SH3ADD:    add_sh_sel  = 2'd3;
+        mosaic_pkg::ALU_SH1ADD_UW: begin
+`ifndef MOSAIC_ALU_MUTANT_SHADD_UW_FULL_WIDTH
+          add_uw_mask = 1'b1;
+`endif
+          add_sh_sel  = 2'd1;
+        end
+        mosaic_pkg::ALU_SH2ADD_UW: begin
+`ifndef MOSAIC_ALU_MUTANT_SHADD_UW_FULL_WIDTH
+          add_uw_mask = 1'b1;
+`endif
+          add_sh_sel  = 2'd2;
+        end
+        mosaic_pkg::ALU_SH3ADD_UW: begin
+`ifndef MOSAIC_ALU_MUTANT_SHADD_UW_FULL_WIDTH
+          add_uw_mask = 1'b1;
+`endif
+          add_sh_sel  = 2'd3;
+        end
+        default: begin
+          add_is_sub  = 1'b0;
+          add_cin     = 1'b0;
+          add_uw_mask = 1'b0;
+          add_sh_sel  = 2'd0;
+        end
+      endcase
+    end
+  end
+
+  assign add_a_base = {add_uw_mask ? {WLEN{1'b0}} : a[XLEN-1:WLEN], a_low};
+  always_comb begin : shared_adder_shift_mux
+    case (add_sh_sel)
+      2'd1:    add_a = {add_a_base[XLEN-2:0], 1'b0};
+      2'd2:    add_a = {add_a_base[XLEN-3:0], 2'b00};
+      2'd3:    add_a = {add_a_base[XLEN-4:0], 3'b000};
+      default: add_a = add_a_base;
+    endcase
+  end
+  assign add_b = add_is_sub ? ~b : b;
+
+  assign {add_cout, add_sum} = {1'b0, add_a} + {1'b0, add_b} + {{XLEN{1'b0}}, add_cin};
+  assign lt_unsigned = ~add_cout;
+  assign lt_signed   = (a[XLEN-1] == b[XLEN-1]) ? ~add_cout : a[XLEN-1];
+
+  // =========================================================================
+  // 2. SINGLE SHARED 6-STAGE 127->64 FUNNEL RIGHT SHIFTER (factored prep)
+  // =========================================================================
+  logic [XLEN-2:0]    funnel_hi;
+  logic [XLEN-1:0]    funnel_lo;
+  logic [SHAMT_W-1:0] funnel_sh;
+  logic [XLEN-1:0]    funnel_out;
+
+  logic sh_is_left, sh_is_word, sh_is_rot, sh_is_arith, sh_is_uw, sh_is_bext;
+  always_comb begin : shared_funnel_ctrl
+    sh_is_left  = 1'b0;
+    sh_is_word  = 1'b0;
+    sh_is_rot   = 1'b0;
+    sh_is_arith = 1'b0;
+    sh_is_uw    = 1'b0;
+    sh_is_bext  = 1'b0;
 
     case (op)
-      mosaic_pkg::ALU_ADD:  result = a + b;
-      mosaic_pkg::ALU_SUB:  result = a - b;
-      mosaic_pkg::ALU_SLL:  result = a << shamt_wide;
-      mosaic_pkg::ALU_SRL:  result = a >> shamt_wide;
-      mosaic_pkg::ALU_SRA:  result = sra_result;
-      mosaic_pkg::ALU_XOR:  result = a ^ b;
-      mosaic_pkg::ALU_OR:   result = a | b;
-      mosaic_pkg::ALU_AND:  result = a & b;
-
-      mosaic_pkg::ALU_SLT:
-`ifdef MOSAIC_ALU_MUTANT_4
-        // NEGATIVE CONTROL: slt implemented with the unsigned comparison, so
-        // -1 < 1 answers 0.
-        result = lt_unsigned ? LOGIC_ONE : LOGIC_ZERO;
-`else
-        result = lt_signed ? LOGIC_ONE : LOGIC_ZERO;
-`endif
-
-      mosaic_pkg::ALU_SLTU: result = lt_unsigned ? LOGIC_ONE : LOGIC_ZERO;
-
-      mosaic_pkg::ALU_ADDW: begin
-        word   = a_low + b_low;
-        result = extend_word(word);
-      end
-
-      mosaic_pkg::ALU_SUBW: begin
-        word   = a_low - b_low;
-        result = extend_word(word);
-      end
-
+      mosaic_pkg::ALU_SLL:      sh_is_left  = 1'b1;
+      mosaic_pkg::ALU_SRA:      sh_is_arith = 1'b1;
+      mosaic_pkg::ALU_SLLI_UW:  begin sh_is_left = 1'b1; sh_is_uw = 1'b1; end
+      mosaic_pkg::ALU_ROL:      begin sh_is_left = 1'b1; sh_is_rot = 1'b1; end
+      mosaic_pkg::ALU_ROR,
+      mosaic_pkg::ALU_RORI:     sh_is_rot   = 1'b1;
       mosaic_pkg::ALU_SLLW: begin
+        sh_is_left = 1'b1;
 `ifdef MOSAIC_ALU_MUTANT_3
-        // NEGATIVE CONTROL: six shift bits on a 32-bit operand, so a shift
-        // amount of 32..63 does not wrap back to 0.
-        word   = a_low << b[SHAMT_W-1:0];
+        sh_is_uw   = 1'b1;
 `else
-        word   = a_low << shamt_w;
+        sh_is_word = 1'b1;
 `endif
-        result = extend_word(word);
       end
-
-      mosaic_pkg::ALU_SRLW: begin
-        word   = a_low >> shamt_w;
-        result = extend_word(word);
-      end
-
-      mosaic_pkg::ALU_SRAW: begin
-        word   = $signed(a_low) >>> shamt_w;
-        result = extend_word(word);
-      end
-
-      mosaic_pkg::ALU_PASSB: result = b;
-
-`ifdef MOSAIC_ALU_MUTANT_6
-      // NEGATIVE CONTROL (I-093): the conditional-zero test looks at the low
-      // 32 bits of the condition instead of all XLEN bits, so `rs2` holding
-      // any nonzero value whose low word is zero (0x1_0000_0000, for example)
-      // is treated as zero. CASE=alu.boundaries names it.
-      mosaic_pkg::ALU_CZERO_EQZ: result = (b[WLEN-1:0] == {WLEN{1'b0}}) ? LOGIC_ZERO : a;
-      mosaic_pkg::ALU_CZERO_NEZ: result = (b[WLEN-1:0] != {WLEN{1'b0}}) ? LOGIC_ZERO : a;
-`else
-      // Zicond (I-093). The condition is `b == 0` / `b != 0` over the *whole*
-      // XLEN-bit operand; the answer is either the zero constant or the `a`
-      // operand, both already XLEN bits wide. The zero result is a real result
-      // bus value, so `rd = x0` is discarded by the machine's ordinary
-      // hardwired-zero writeback rule, exactly as for every other ALU op.
-      mosaic_pkg::ALU_CZERO_EQZ: result = (b == LOGIC_ZERO) ? LOGIC_ZERO : a;
-      mosaic_pkg::ALU_CZERO_NEZ: result = (b != LOGIC_ZERO) ? LOGIC_ZERO : a;
-`endif
-
-      // Zba (I-093). sh1add/sh2add/sh3add are `b + (a << k)` with a constant k;
-      // b is rs2, a is rs1. add.uw zero-extends a's low word before an XLEN-wide
-      // add. slli.uw zero-extends a's low word and shifts it by the 6-bit shamt;
-      // it is *not* a W form (the answer is a full XLEN shift), so it does not
-      // go through extend_word.
-      mosaic_pkg::ALU_SH1ADD:  result = b + (a << 1);
-      mosaic_pkg::ALU_SH2ADD:  result = b + (a << 2);
-      mosaic_pkg::ALU_SH3ADD:  result = b + (a << 3);
-      mosaic_pkg::ALU_ADD_UW:  result = a_zx + b;
-      mosaic_pkg::ALU_SLLI_UW: result = a_zx << shamt_wide;
-
-      // Zbb (I-093): logic-with-negate, the unary counts/extensions, the
-      // min/max pair, the rotates and the byte operations.
-      mosaic_pkg::ALU_ANDN:    result = a & ~b;
-      mosaic_pkg::ALU_ORN:     result = a | ~b;
-      mosaic_pkg::ALU_XNOR:    result = ~(a ^ b);
-      // The counts are 0..XLEN and are zero-extended into the XLEN-bit answer;
-      // clz(0) and ctz(0) are XLEN, never XLEN-1.
-      mosaic_pkg::ALU_CLZ:     result = {{(XLEN - 7){1'b0}}, clz_v};
-      mosaic_pkg::ALU_CTZ:     result = {{(XLEN - 7){1'b0}}, ctz_v};
-      mosaic_pkg::ALU_CPOP:    result = {{(XLEN - 7){1'b0}}, cpop_v};
-      mosaic_pkg::ALU_MAX:     result = lt_signed   ? b : a;
-      mosaic_pkg::ALU_MAXU:    result = lt_unsigned ? b : a;
-      mosaic_pkg::ALU_MIN:     result = lt_signed   ? a : b;
-      mosaic_pkg::ALU_MINU:    result = lt_unsigned ? a : b;
-      mosaic_pkg::ALU_SEXT_B:  result = {{(XLEN - 8){a[7]}}, a[7:0]};
-      mosaic_pkg::ALU_SEXT_H:  result = {{(XLEN - 16){a[15]}}, a[15:0]};
-      mosaic_pkg::ALU_ZEXT_H:  result = {{(XLEN - 16){1'b0}}, a[15:0]};
-      mosaic_pkg::ALU_ROL:     result = rol_result;
-      mosaic_pkg::ALU_ROR:     result = ror_result;
-      mosaic_pkg::ALU_RORI:    result = ror_result;
-      mosaic_pkg::ALU_ORC_B:   result = orc_b_result;
-      mosaic_pkg::ALU_REV8:    result = rev8_result;
-
-      // Zbs (I-093). One bit, named by `bit_index` (b masked to log2(XLEN)); the
-      // immediate forms reach the same index through the operand fold. bclri
-      // with shamt 63 clears bit 63, and is *not* reserved.
-      mosaic_pkg::ALU_BCLR:    result = a & ~bit_mask;
-      mosaic_pkg::ALU_BCLRI:   result = a & ~bit_mask;
-      mosaic_pkg::ALU_BEXT:    result = (a >> bit_index) & LOGIC_ONE;
-      mosaic_pkg::ALU_BEXTI:   result = (a >> bit_index) & LOGIC_ONE;
-      mosaic_pkg::ALU_BINV:    result = a ^ bit_mask;
-      mosaic_pkg::ALU_BINVI:   result = a ^ bit_mask;
-      mosaic_pkg::ALU_BSET:    result = a | bit_mask;
-      mosaic_pkg::ALU_BSETI:   result = a | bit_mask;
-
-      // Zimop (I-093): MOP.R.N / MOP.RR.N write zero to x[rd]. The operands are
-      // ignored; the machine's rename path presents them as the ready x0.
-      mosaic_pkg::ALU_ZERO:    result = LOGIC_ZERO;
-
+      mosaic_pkg::ALU_SRLW:     sh_is_word  = 1'b1;
+      mosaic_pkg::ALU_SRAW:     begin sh_is_word = 1'b1; sh_is_arith = 1'b1; end
       mosaic_pkg::ALU_ROLW: begin
-`ifdef MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH
-        word = WLEN'(rol_result);
-`else
-        word = (a_low << shamt_w) | (a_low >> (6'(WLEN) - {1'b0, shamt_w}));
-`endif
-`ifdef MOSAIC_ALU_MUTANT_WORD_ROTATE_ZERO_EXT
-        result = {{(XLEN - WLEN){1'b0}}, word};
-`else
-        result = extend_word(word);
+        sh_is_left = 1'b1;
+        sh_is_rot  = 1'b1;
+`ifndef MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH
+        sh_is_word = 1'b1;
 `endif
       end
-      mosaic_pkg::ALU_RORW, mosaic_pkg::ALU_RORIW: begin
-`ifdef MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH
-        word = WLEN'(ror_result);
-`else
-        word = (a_low >> shamt_w) | (a_low << (6'(WLEN) - {1'b0, shamt_w}));
-`endif
-`ifdef MOSAIC_ALU_MUTANT_WORD_ROTATE_ZERO_EXT
-        result = {{(XLEN - WLEN){1'b0}}, word};
-`else
-        result = extend_word(word);
+      mosaic_pkg::ALU_RORW,
+      mosaic_pkg::ALU_RORIW: begin
+        sh_is_rot  = 1'b1;
+`ifndef MOSAIC_ALU_MUTANT_WORD_ROTATE_FULL_WIDTH
+        sh_is_word = 1'b1;
 `endif
       end
+      mosaic_pkg::ALU_BEXT,
+      mosaic_pkg::ALU_BEXTI:    sh_is_bext  = 1'b1;
+      default: ;
+    endcase
+  end
+
+  always_comb begin : shared_funnel_prep
+    logic [SHAMT_W-1:0] sh_raw;
+    sh_raw    = sh_is_word ? {1'b0, shamt_w} : (sh_is_bext ? bit_index : shamt_wide);
+    funnel_sh = sh_is_left ? (sh_is_word ? {1'b0, ~shamt_w} : ~sh_raw) : sh_raw;
+
+    if (sh_is_word) begin
+      funnel_hi = {(XLEN - 1){1'b0}};
+      if (sh_is_left) begin
+        funnel_lo = {1'b0, a_low, sh_is_rot ? a_low[WLEN-1:1] : {(WLEN - 1){1'b0}}};
+      end else begin
+        funnel_lo = {sh_is_rot ? a_low : (sh_is_arith ? {WLEN{a_low[WLEN-1]}} : {WLEN{1'b0}}), a_low};
+      end
+    end else if (sh_is_left) begin
+      funnel_hi = {sh_is_uw ? {WLEN{1'b0}} : a[XLEN-1:WLEN], a[WLEN-1:1]};
+`ifdef MOSAIC_ALU_MUTANT_9
+      funnel_lo = {a[0], {(XLEN - 1){1'b0}}};
+`else
+      funnel_lo = {a[0], sh_is_rot ? a[XLEN-1:1] : {(XLEN - 1){1'b0}}};
+`endif
+    end else begin
+`ifdef MOSAIC_ALU_MUTANT_9
+      funnel_hi = sh_is_arith ? {(XLEN - 1){a[XLEN-1]}} : {(XLEN - 1){1'b0}};
+`else
+`ifdef MOSAIC_ALU_MUTANT_2
+      funnel_hi = sh_is_rot ? a[XLEN-2:0] : {(XLEN - 1){1'b0}};
+`else
+      funnel_hi = sh_is_rot ? a[XLEN-2:0]
+                            : (sh_is_arith ? {(XLEN - 1){a[XLEN-1]}} : {(XLEN - 1){1'b0}});
+`endif
+`endif
+      funnel_lo = a;
+    end
+  end
+
+  // Explicit 6-stage logarithmic 127->64 right funnel shifter (depth 6).
+  always_comb begin : shared_funnel_shift
+    logic [126:0] st_in;
+    logic [94:0]  st5;
+    logic [78:0]  st4;
+    logic [70:0]  st3;
+    logic [66:0]  st2;
+    logic [64:0]  st1;
+
+    st_in      = {funnel_hi, funnel_lo};
+    st5        = funnel_sh[5] ? st_in[126:32] : st_in[94:0];
+    st4        = funnel_sh[4] ? st5[94:16]    : st5[78:0];
+    st3        = funnel_sh[3] ? st4[78:8]     : st4[70:0];
+    st2        = funnel_sh[2] ? st3[70:4]     : st3[66:0];
+    st1        = funnel_sh[1] ? st2[66:2]     : st2[64:0];
+    funnel_out = funnel_sh[0] ? st1[64:1]     : st1[63:0];
+  end
+
+  // =========================================================================
+  // 3. SHARED BITWISE LOGIC PLANE (AND/OR/XOR + ANDN/ORN/XNOR + Zbs)
+  // =========================================================================
+  logic [XLEN-1:0] logic_b;
+  logic [XLEN-1:0] logic_and, logic_or, logic_xor, logic_res;
+  logic [1:0]      logic_op_sel;  // 0=AND, 1=OR, 2=XOR
+
+  always_comb begin : shared_logic_prep
+    logic_b      = b;
+    logic_op_sel = 2'd0;
+    if (ext_valid_i) begin
+      case (ext_op_i)
+        EXT_ALU_FLAGS_OR:  logic_op_sel = 2'd1;
+        EXT_ALU_FLAGS_XOR: logic_op_sel = 2'd2;
+        default:           logic_op_sel = 2'd0;
+      endcase
+    end else begin
+      case (op)
+        mosaic_pkg::ALU_AND:   begin logic_b = b;         logic_op_sel = 2'd0; end
+        mosaic_pkg::ALU_ANDN:  begin logic_b = ~b;        logic_op_sel = 2'd0; end
+        mosaic_pkg::ALU_BCLR,
+        mosaic_pkg::ALU_BCLRI: begin logic_b = ~bit_mask; logic_op_sel = 2'd0; end
+        mosaic_pkg::ALU_OR:    begin logic_b = b;         logic_op_sel = 2'd1; end
+        mosaic_pkg::ALU_ORN:   begin logic_b = ~b;        logic_op_sel = 2'd1; end
+        mosaic_pkg::ALU_BSET,
+        mosaic_pkg::ALU_BSETI: begin logic_b = bit_mask;  logic_op_sel = 2'd1; end
+        mosaic_pkg::ALU_XOR:   begin logic_b = b;         logic_op_sel = 2'd2; end
+        mosaic_pkg::ALU_XNOR:  begin logic_b = ~b;        logic_op_sel = 2'd2; end
+        mosaic_pkg::ALU_BINV,
+        mosaic_pkg::ALU_BINVI: begin logic_b = bit_mask;  logic_op_sel = 2'd2; end
+        default:               begin logic_b = b;         logic_op_sel = 2'd0; end
+      endcase
+    end
+  end
+
+  assign logic_and = a & logic_b;
+  assign logic_or  = a | logic_b;
+  assign logic_xor = a ^ logic_b;
+  assign logic_res = (logic_op_sel == 2'd0) ? logic_and :
+                     (logic_op_sel == 2'd1) ? logic_or  : logic_xor;
+
+  // =========================================================================
+  // 4. SHARED O(log 64) LZC TREE (CLZ/CTZ/CLZW/CTZW) & CSA CPOP TREE
+  // =========================================================================
+  logic [63:0] lzc_in, cpop_in;
+  logic [6:0]  lzc_v, cpop_v;
+
+  always_comb begin : shared_bitcnt_prep
+    lzc_in  = a;
+    cpop_in = a;
+    case (op)
+      mosaic_pkg::ALU_CLZ:   lzc_in  = a;
+      mosaic_pkg::ALU_CTZ:   lzc_in  = bitrev64(a);
 `ifdef MOSAIC_ALU_MUTANT_WORD_COUNTS_FULL_WIDTH
-      mosaic_pkg::ALU_CLZW:  result = XLEN'(clz_of(a));
-      mosaic_pkg::ALU_CTZW:  result = XLEN'(ctz_of(a));
-      mosaic_pkg::ALU_CPOPW: result = XLEN'(cpop_of(a));
+      mosaic_pkg::ALU_CLZW:  lzc_in  = a;
+      mosaic_pkg::ALU_CTZW:  lzc_in  = bitrev64(a);
+      mosaic_pkg::ALU_CPOPW: cpop_in = a;
 `else
-      mosaic_pkg::ALU_CLZW:  result = XLEN'(clz_of(a_zx) - 7'(XLEN - WLEN));
-      mosaic_pkg::ALU_CTZW:  result = (a_low == '0) ? XLEN'(WLEN) : XLEN'(ctz_of(a_zx));
-      mosaic_pkg::ALU_CPOPW: result = XLEN'(cpop_of(a_zx));
+      mosaic_pkg::ALU_CLZW:  lzc_in  = {a_low, 32'hFFFF_FFFF};
+      mosaic_pkg::ALU_CTZW:  lzc_in  = {bitrev32(a_low), 32'hFFFF_FFFF};
+      mosaic_pkg::ALU_CPOPW: cpop_in = a_zx;
 `endif
-`ifdef MOSAIC_ALU_MUTANT_SHADD_UW_FULL_WIDTH
-      mosaic_pkg::ALU_SH1ADD_UW: result = (a << 1) + b;
-      mosaic_pkg::ALU_SH2ADD_UW: result = (a << 2) + b;
-      mosaic_pkg::ALU_SH3ADD_UW: result = (a << 3) + b;
+      default: begin
+        lzc_in  = a;
+        cpop_in = a;
+      end
+    endcase
+  end
+
+  assign lzc_v  = lzc64_tree(lzc_in);
+  assign cpop_v = cpop64_tree(cpop_in);
+
+  // =========================================================================
+  // 5. BYTE / BIT PERMUTATIONS (Zbb orc.b/rev8 + Zbkb + Zbkx + Zbc)
+  // =========================================================================
+  logic [XLEN-1:0] orc_b_result, rev8_result;
+  logic [XLEN-1:0] zbkb_result, zbkx_result, zbc_result;
+
+  always_comb begin : zbb_byte_ops
+    for (int bi = 0; bi < XLEN / 8; bi++) begin
+      orc_b_result[bi*8 +: 8] = (|a[bi*8 +: 8]) ? 8'hFF : 8'h00;
+      rev8_result[bi*8 +: 8]  = a[(XLEN / 8 - 1 - bi)*8 +: 8];
+    end
+  end
+
+  // Zbkb: pure-wiring bit/byte packs and shuffles
+  if (ENABLE_ZBKB) begin : g_zbkb
+    logic [XLEN-1:0] brev8_v, zip32_v, unzip32_v, zip64_v, unzip64_v;
+    always_comb begin : zbkb_comb
+      for (int bi = 0; bi < 8; bi++) begin
+        for (int k = 0; k < 8; k++) begin
+          brev8_v[bi*8 + k] = a[bi*8 + (7 - k)];
+        end
+      end
+      zip32_v   = LOGIC_ZERO;
+      unzip32_v = LOGIC_ZERO;
+      for (int i = 0; i < 16; i++) begin
+        zip32_v[2*i]      = a[i];
+        zip32_v[2*i + 1]  = a[i + 16];
+        unzip32_v[i]      = a[2*i];
+        unzip32_v[i + 16] = a[2*i + 1];
+      end
+      for (int i = 0; i < 32; i++) begin
+        zip64_v[2*i]      = a[i];
+        zip64_v[2*i + 1]  = a[i + 32];
+        unzip64_v[i]      = a[2*i];
+        unzip64_v[i + 32] = a[2*i + 1];
+      end
+      case (ext_op_i)
+        EXT_PACK:    zbkb_result = {b[31:0], a[31:0]};
+        EXT_PACKH:   zbkb_result = {48'd0, b[7:0], a[7:0]};
+        EXT_PACKW:   zbkb_result = extend_word({b[15:0], a[15:0]});
+        EXT_BREV8:   zbkb_result = brev8_v;
+        EXT_ZIP:     zbkb_result = zip32_v;
+        EXT_UNZIP:   zbkb_result = unzip32_v;
+        EXT_ZIP64:   zbkb_result = zip64_v;
+        EXT_UNZIP64: zbkb_result = unzip64_v;
+        default:     zbkb_result = LOGIC_ZERO;
+      endcase
+    end
+  end else begin : g_no_zbkb
+    assign zbkb_result = LOGIC_ZERO;
+  end
+
+  // Zbkx: single shared 16x16 nibble crossbar serving both xperm4 and xperm8
+  if (ENABLE_ZBKX) begin : g_zbkx
+    logic is_xperm8;
+    assign is_xperm8 = (ext_op_i == EXT_XPERM8);
+    always_comb begin : zbkx_crossbar
+      for (int nib = 0; nib < 16; nib++) begin
+        logic [3:0] idx_v;
+        logic       oob_v;
+        if (is_xperm8) begin
+          idx_v = {b[(nib >> 1)*8 +: 3], nib[0]};
+          oob_v = |b[(nib >> 1)*8 + 3 +: 5];
+        end else begin
+          idx_v = b[nib*4 +: 4];
+          oob_v = 1'b0;
+        end
+        zbkx_result[nib*4 +: 4] = oob_v ? 4'd0 : select_nib16(a, idx_v);
+      end
+    end
+  end else begin : g_no_zbkx
+    assign zbkx_result = LOGIC_ZERO;
+  end
+
+  // Zbc: single shared Karatsuba clmul64_lo serving clmul/clmulh/clmulr via bitrev64
+  if (ENABLE_ZBC) begin : g_zbc
+    logic        is_clmul_rev;
+    logic [63:0] clmul_a_in, clmul_b_in, clmul_raw, clmul_rev_out;
+    assign is_clmul_rev  = (ext_op_i == EXT_CLMULH) || (ext_op_i == EXT_CLMULR);
+    assign clmul_a_in    = is_clmul_rev ? bitrev64(a) : a;
+    assign clmul_b_in    = is_clmul_rev ? bitrev64(b) : b;
+    assign clmul_raw     = clmul64_lo(clmul_a_in, clmul_b_in);
+    assign clmul_rev_out = bitrev64(clmul_raw);
+    always_comb begin : zbc_select
+      case (ext_op_i)
+        EXT_CLMUL:  zbc_result = clmul_raw;
+        EXT_CLMULH: zbc_result = {1'b0, clmul_rev_out[63:1]};
+        EXT_CLMULR: zbc_result = clmul_rev_out;
+        default:    zbc_result = LOGIC_ZERO;
+      endcase
+    end
+  end else begin : g_no_zbc
+    assign zbc_result = LOGIC_ZERO;
+  end
+
+  // =========================================================================
+  // 6. COMPACT 1-CYCLE CHIMERA AUX6 FLAG TAP ({C, V, Z, N/S, P, A})
+  // =========================================================================
+  logic [5:0] chimera_aux6_c;
+  if (ENABLE_FLAG_TAPS) begin : g_flags
+    logic [XLEN-1:0] add_zvec;
+    logic            add_z8, add_z16, add_z32, add_z64;
+    logic            c4_raw, c8_raw, c16_raw, c32_raw, c_raw_sz;
+    logic            is_logic_flags;
+    logic [7:0]      flag_lo8;
+    logic [3:0]      flag_signs;
+    logic            f_c, f_v, f_z, f_n, f_p, f_a;
+    logic            sa_sz, sbeff_sz;
+
+    // Cortadella carry-free parallel zero-detection for Chimera aux6 `f_z` flag.
+    assign add_zvec[0]        = add_a[0] ^ add_b[0] ^ add_cin;
+    assign add_zvec[XLEN-1:1] = (add_a[XLEN-1:1] ^ add_b[XLEN-1:1]) ^
+                                (add_a[XLEN-2:0] | add_b[XLEN-2:0]);
+    assign add_z8  = (add_zvec[7:0]   == 8'd0);
+    assign add_z16 = add_z8  && (add_zvec[15:8]  == 8'd0);
+    assign add_z32 = add_z16 && (add_zvec[31:16] == 16'd0);
+    assign add_z64 = add_z32 && (add_zvec[63:32] == 32'd0);
+
+    assign c4_raw  = add_sum[4]  ^ add_a[4]  ^ add_b[4];
+    assign c8_raw  = add_sum[8]  ^ add_a[8]  ^ add_b[8];
+    assign c16_raw = add_sum[16] ^ add_a[16] ^ add_b[16];
+    assign c32_raw = add_sum[32] ^ add_a[32] ^ add_b[32];
+
+    always_comb begin : chimera_flag_tap
+      case (flag_sz_i)
+        2'd0:    c_raw_sz = c8_raw;
+        2'd1:    c_raw_sz = c16_raw;
+        2'd2:    c_raw_sz = c32_raw;
+        default: c_raw_sz = add_cout;
+      endcase
+
+      is_logic_flags = (ext_op_i == EXT_ALU_FLAGS_AND) ||
+                       (ext_op_i == EXT_ALU_FLAGS_OR)  ||
+                       (ext_op_i == EXT_ALU_FLAGS_XOR);
+      flag_lo8   = is_logic_flags ? logic_res[7:0] : add_sum[7:0];
+      flag_signs = is_logic_flags
+                   ? {logic_res[63], logic_res[31], logic_res[15], logic_res[7]}
+                   : {add_sum[63],   add_sum[31],   add_sum[15],   add_sum[7]};
+
+      if (is_logic_flags) begin
+        case (flag_sz_i)
+          2'd0:    f_z = (logic_res[7:0]  == 8'd0);
+          2'd1:    f_z = (logic_res[15:0] == 16'd0);
+          2'd2:    f_z = (logic_res[31:0] == 32'd0);
+          default: f_z = (logic_res       == 64'd0);
+        endcase
+      end else begin
+        case (flag_sz_i)
+          2'd0:    f_z = add_z8;
+          2'd1:    f_z = add_z16;
+          2'd2:    f_z = add_z32;
+          default: f_z = add_z64;
+        endcase
+      end
+      f_n      = sign_at_sz(flag_signs, flag_sz_i);
+      f_p      = ~(^flag_lo8);
+      sa_sz    = sign_at_sz({a[63], a[31], a[15], a[7]}, flag_sz_i);
+      sbeff_sz = sign_at_sz({add_b[63], add_b[31], add_b[15], add_b[7]}, flag_sz_i);
+
+      if (is_logic_flags) begin
+        f_c = 1'b0;
+        f_v = 1'b0;
+        f_a = 1'b0;
+      end else begin
+        f_c = add_is_sub ? ~c_raw_sz : c_raw_sz;
+        f_v = (sa_sz == sbeff_sz) && (f_n != sa_sz);
+        f_a = add_is_sub ? ~c4_raw : c4_raw;
+      end
+      chimera_aux6_c = chimera_aux6_pack(f_c, f_v, f_z, f_n, f_p, f_a);
+    end
+  end else begin : g_no_flags
+    assign chimera_aux6_c = 6'd0;
+  end
+
+  // =========================================================================
+  // 7. COMPACT HIERARCHICAL RESULT MUX & SHARED WORD SIGN-EXTEND
+  // =========================================================================
+  logic b_is_zero;
+`ifdef MOSAIC_ALU_MUTANT_6
+  // NEGATIVE CONTROL (I-093): Zicond inspects only low 32 bits of rs2.
+  assign b_is_zero = (b[WLEN-1:0] == {WLEN{1'b0}});
 `else
-      mosaic_pkg::ALU_SH1ADD_UW: result = (a_zx << 1) + b;
-      mosaic_pkg::ALU_SH2ADD_UW: result = (a_zx << 2) + b;
-      mosaic_pkg::ALU_SH3ADD_UW: result = (a_zx << 3) + b;
+  assign b_is_zero = (b == LOGIC_ZERO);
 `endif
 
-      // Reserved 6-bit encodings cannot carry the previous case's value.
-      // Present so that a future edit which adds an op cannot fall through
-      // carrying the previous case's value.
-      default:   result = LOGIC_ZERO;
+  // Compact 7-bit scalar output bus (SLT/SLTU/BEXT/CLZ/CTZ/CPOP/aux6)
+  logic [6:0] small_res;
+  logic       slt_bit;
+`ifdef MOSAIC_ALU_MUTANT_4
+  assign slt_bit = lt_unsigned;
+`else
+  assign slt_bit = lt_signed;
+`endif
+
+  // Shared {a, b, 0} operand selector (MIN/MINU/MAX/MAXU/PASSB/CZERO/ZERO/default)
+  logic [1:0] ab0_sel;  // 0=ZERO, 1=a, 2=b
+  logic [XLEN-1:0] ab0_res;
+  always_comb begin : shared_ab0_select
+    ab0_sel = 2'd0;
+    case (op)
+      mosaic_pkg::ALU_PASSB:     ab0_sel = 2'd2;
+      mosaic_pkg::ALU_MAX:       ab0_sel = lt_signed   ? 2'd2 : 2'd1;
+      mosaic_pkg::ALU_MAXU:      ab0_sel = lt_unsigned ? 2'd2 : 2'd1;
+      mosaic_pkg::ALU_MIN:       ab0_sel = lt_signed   ? 2'd1 : 2'd2;
+      mosaic_pkg::ALU_MINU:      ab0_sel = lt_unsigned ? 2'd1 : 2'd2;
+      mosaic_pkg::ALU_CZERO_EQZ: ab0_sel = b_is_zero   ? 2'd0 : 2'd1;
+      mosaic_pkg::ALU_CZERO_NEZ: ab0_sel = !b_is_zero  ? 2'd0 : 2'd1;
+      default:                   ab0_sel = 2'd0;
+    endcase
+    ab0_res = (ab0_sel == 2'd1) ? a : ((ab0_sel == 2'd2) ? b : LOGIC_ZERO);
+  end
+
+  // Compact misc/byte/ext bus
+  logic [XLEN-1:0] misc_res;
+  always_comb begin : misc_select
+    small_res = 7'd0;
+    if (ext_valid_i) begin
+      small_res = {1'b0, chimera_aux6_c};
+      case (ext_op_i)
+        EXT_CLMUL,
+        EXT_CLMULH,
+        EXT_CLMULR:        misc_res = zbc_result;
+        EXT_PACK,
+        EXT_PACKH,
+        EXT_PACKW,
+        EXT_BREV8,
+        EXT_ZIP,
+        EXT_UNZIP,
+        EXT_ZIP64,
+        EXT_UNZIP64:       misc_res = zbkb_result;
+        EXT_XPERM4,
+        EXT_XPERM8:        misc_res = zbkx_result;
+        EXT_ALU_FLAGS_ADD,
+        EXT_ALU_FLAGS_SUB,
+        EXT_ALU_FLAGS_AND,
+        EXT_ALU_FLAGS_OR,
+        EXT_ALU_FLAGS_XOR: misc_res = ENABLE_FLAG_TAPS ? {{(XLEN - 7){1'b0}}, small_res} : LOGIC_ZERO;
+        default:           misc_res = LOGIC_ZERO;
+      endcase
+    end else begin
+      case (op)
+        mosaic_pkg::ALU_SLT:       small_res = {6'd0, slt_bit};
+        mosaic_pkg::ALU_SLTU:      small_res = {6'd0, lt_unsigned};
+        mosaic_pkg::ALU_BEXT,
+        mosaic_pkg::ALU_BEXTI:     small_res = {6'd0, funnel_out[0]};
+        mosaic_pkg::ALU_CLZ,
+        mosaic_pkg::ALU_CTZ,
+        mosaic_pkg::ALU_CLZW,
+        mosaic_pkg::ALU_CTZW:      small_res = lzc_v;
+        mosaic_pkg::ALU_CPOP,
+        mosaic_pkg::ALU_CPOPW:     small_res = cpop_v;
+        default:                   small_res = 7'd0;
+      endcase
+
+      case (op)
+        mosaic_pkg::ALU_SEXT_B:    misc_res = {{(XLEN - 8){a[7]}}, a[7:0]};
+        mosaic_pkg::ALU_SEXT_H:    misc_res = {{(XLEN - 16){a[15]}}, a[15:0]};
+        mosaic_pkg::ALU_ZEXT_H:    misc_res = {{(XLEN - 16){1'b0}}, a[15:0]};
+        mosaic_pkg::ALU_ORC_B:     misc_res = orc_b_result;
+        mosaic_pkg::ALU_REV8:      misc_res = rev8_result;
+        mosaic_pkg::ALU_SLT,
+        mosaic_pkg::ALU_SLTU,
+        mosaic_pkg::ALU_BEXT,
+        mosaic_pkg::ALU_BEXTI,
+        mosaic_pkg::ALU_CLZ,
+        mosaic_pkg::ALU_CTZ,
+        mosaic_pkg::ALU_CLZW,
+        mosaic_pkg::ALU_CTZW,
+        mosaic_pkg::ALU_CPOP,
+        mosaic_pkg::ALU_CPOPW:     misc_res = {{(XLEN - 7){1'b0}}, small_res};
+        default:                   misc_res = ab0_res;
+      endcase
+    end
+  end
+
+  // Top-level 4:1 lane mux + single shared word sign/zero extension
+  logic [1:0]      lane_sel;      // 0=adder, 1=shifter, 2=logic, 3=misc/ab0
+  logic            is_word_sext;
+  logic            is_word_zext;
+  logic [XLEN-1:0] raw_result;
+
+  always_comb begin : lane_select_ctrl
+    lane_sel     = 2'd3;
+    is_word_sext = 1'b0;
+    is_word_zext = 1'b0;
+
+    if (ext_valid_i) begin
+      if (ENABLE_FLAG_TAPS && ((ext_op_i == EXT_ADD_CARRY) || (ext_op_i == EXT_SUB_BORROW))) begin
+        lane_sel = 2'd0;
+      end else begin
+        lane_sel = 2'd3;
+      end
+    end else begin
+      case (op)
+        mosaic_pkg::ALU_ADD,
+        mosaic_pkg::ALU_SUB,
+        mosaic_pkg::ALU_SH1ADD,
+        mosaic_pkg::ALU_SH2ADD,
+        mosaic_pkg::ALU_SH3ADD,
+        mosaic_pkg::ALU_ADD_UW,
+        mosaic_pkg::ALU_SH1ADD_UW,
+        mosaic_pkg::ALU_SH2ADD_UW,
+        mosaic_pkg::ALU_SH3ADD_UW: lane_sel = 2'd0;
+
+        mosaic_pkg::ALU_ADDW,
+        mosaic_pkg::ALU_SUBW: begin
+          lane_sel     = 2'd0;
+          is_word_sext = 1'b1;
+        end
+
+        mosaic_pkg::ALU_SLL,
+        mosaic_pkg::ALU_SRL,
+        mosaic_pkg::ALU_SRA,
+        mosaic_pkg::ALU_SLLI_UW,
+        mosaic_pkg::ALU_ROL,
+        mosaic_pkg::ALU_ROR,
+        mosaic_pkg::ALU_RORI:      lane_sel = 2'd1;
+
+        mosaic_pkg::ALU_SLLW,
+        mosaic_pkg::ALU_SRLW,
+        mosaic_pkg::ALU_SRAW: begin
+          lane_sel     = 2'd1;
+          is_word_sext = 1'b1;
+        end
+
+        mosaic_pkg::ALU_ROLW,
+        mosaic_pkg::ALU_RORW,
+        mosaic_pkg::ALU_RORIW: begin
+          lane_sel     = 2'd1;
+`ifdef MOSAIC_ALU_MUTANT_WORD_ROTATE_ZERO_EXT
+          is_word_zext = 1'b1;
+`else
+          is_word_sext = 1'b1;
+`endif
+        end
+
+        mosaic_pkg::ALU_AND,
+        mosaic_pkg::ALU_ANDN,
+        mosaic_pkg::ALU_BCLR,
+        mosaic_pkg::ALU_BCLRI,
+        mosaic_pkg::ALU_OR,
+        mosaic_pkg::ALU_ORN,
+        mosaic_pkg::ALU_BSET,
+        mosaic_pkg::ALU_BSETI,
+        mosaic_pkg::ALU_XOR,
+        mosaic_pkg::ALU_XNOR,
+        mosaic_pkg::ALU_BINV,
+        mosaic_pkg::ALU_BINVI:     lane_sel = 2'd2;
+
+        default:                   lane_sel = 2'd3;
+      endcase
+    end
+
+    case (lane_sel)
+      2'd0:    raw_result = add_sum;
+      2'd1:    raw_result = funnel_out;
+      2'd2:    raw_result = logic_res;
+      default: raw_result = misc_res;
     endcase
 
+    if (is_word_sext)      result = extend_word(raw_result[WLEN-1:0]);
+    else if (is_word_zext) result = {{(XLEN - WLEN){1'b0}}, raw_result[WLEN-1:0]};
+    else                   result = raw_result;
+
 `ifdef MOSAIC_ALU_MUTANT_5
-    // NEGATIVE CONTROL: the zero flag reports on `a` instead of on `result`.
+    // NEGATIVE CONTROL: zero reports on `a` instead of `result`.
     zero = (a == LOGIC_ZERO);
 `else
-    // Derived from the answer, never from the inputs: the word forms and the
-    // comparisons both produce zero from operands that are not zero.
     zero = (result == LOGIC_ZERO);
 `endif
   end

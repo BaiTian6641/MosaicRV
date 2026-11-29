@@ -263,7 +263,7 @@ module mosaic_md_unit #(
   mac_info_t    wb_mac;
   /* verilator lint_on UNUSEDSIGNAL */
   always_comb begin
-    logic [31:0] mac_w32_v;
+    logic [63:0] mac_sum64_v;
     logic [63:0] mac_sum_v;
 `ifdef MOSAIC_CORE_MUTANT_MD_RESULT_IDENTITY
     // Arbitration defect: a nonzero winner carries engine 0's PRF identity.
@@ -271,10 +271,10 @@ module mosaic_md_unit #(
 `else
     wb_dst = dst_q[res_sel];
 `endif
-    wb_mac    = mac_q[res_sel];
-    mac_w32_v = md_res_data[res_sel][31:0] + wb_mac.c_val[31:0];
-    mac_sum_v = wb_mac.mac_addw ? {{32{mac_w32_v[31]}}, mac_w32_v}
-                                : (md_res_data[res_sel] + wb_mac.c_val);
+    wb_mac      = mac_q[res_sel];
+    mac_sum64_v = md_res_data[res_sel] + wb_mac.c_val;
+    mac_sum_v   = wb_mac.mac_addw ? {{32{mac_sum64_v[31]}}, mac_sum64_v[31:0]}
+                                  : mac_sum64_v;
     wb_ev  = '0;
     wb2_ev_o = '0;
     if (wb_valid) begin

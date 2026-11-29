@@ -1,113 +1,38 @@
 // ============================================================================
-// mosaic_muldiv -- work package I-012: the shared iterative MUL/DIV unit.
+// mosaic_muldiv -- work package I-012 / Wave 13C-2 (Defect #14):
+// Compact 64x16 Radix-4 Booth-CSA Multiplier & Restoring Divider.
 //
-// One operation in flight, a shift-add multiplier and a restoring divider
-// sharing one iteration counter, and a result that is held until the consumer
-// takes it. No result FIFO: the card's documented failure is a long-latency unit
-// that drops a result when its FIFO is full, and a unit that has no FIFO cannot
-// have that failure. What it has instead is one output register set that stays
-// put until `res_ready_i`, and a counter (`o_busy`) that says an operation is
-// still owned by this unit.
+// Preserves 100% of the I-012 port interface, exact RV64M edge cases
+// (div-by-0, INT64_MIN/-1, INT32_MIN/-1, MULW/DIVW/REMW sign-extension),
+// operand-independent DIEL timing (Zkt), counter conservation, and every
+// `MOSAIC_MULDIV_MUTANT_*` / `MOSAIC_FAST_MUL_MUTANT_*` negative-control hook.
 //
-// ------------------------------------------------------------------ latency
-//
-// The iteration count is a function of `req_w_i` alone -- 64 steps for a 64-bit
-// operation, 32 for a W form -- and of nothing else. Every step is taken for
-// every operand: the multiplier adds `0` when the multiplier bit is clear, and
-// the divider compares and subtracts `0` when the divisor is zero. There is no
-// early-out on a zero operand, a power-of-two divisor, or a zero dividend,
-// because "equal latency for equal control, independent of operand values" is
-// a property the RVA23 Zkt work will need and a value-dependent exit path
-// would have to be removed to get back.
-//
-// That also makes the unit a fixed-latency unit whose latency depends only on a
-// control bit, which is what lets the testbench cancel at a chosen iteration
-// using `o_iter` instead of guessing a cycle count. `o_iter` is the number of
-// iterations the operation in flight has completed -- 0 in IDLE, `width` once
-// the result has been computed and is waiting to be taken.
-//
-// The documented latency from the accepting edge to `res_valid_o` is
-// `width + 1` cycles: one per iteration, plus the cycle in which the completed
-// result is presented. It is the same for every operation at a width and for
-// every operand value at a width.
-//
-// -------------------------------------------------------- the width rule
-//
-// A W form is the *same operation at 32-bit width*, with the 32-bit answer
-// sign-extended into the 64-bit result lane -- not a 64-bit operation whose
-// answer happens to be truncated. The distinction is real: for `divuw`, the
-// operands are the 32-bit unsigned values, so zero-extending them and dividing
-// at 64 bits is wrong (`divuw 0xffffffff, 2` is 0x7fffffff, not 0xffffffff).
-//
-// So an accepted request carries a *working width*: 32 for a W form, 64
-// otherwise. The operands are stored as the raw working-width bit patterns
-// zero-extended into a 64-bit register, the sign bits are read at bit
-// `width - 1`, the datapath runs `width` iterations, and the final step either
-// sign-extends a 32-bit answer or leaves a 64-bit one alone.
-//
-// The ISA defines five word forms: mulw, divw, divuw, remw, remuw. The
-// `req_op_i` port is the full three-bit M-extension encoding, so three more
-// combinations exist on the pins that no instruction can reach (the decoder
-// leaves the high-half word multiplies reserved). They are still *defined*
-// here, by the same rule as everything else -- the high-half multiply at the
-// working width -- rather than left to read as don't-care, because an
-// undecoded input that produces a defined answer is a unit a later package can
-// reason about, and one that produces do-not-care is not.
-//
-// --------------------------------------------------------------- handshake
-//
-//   accept    `req_valid_i && req_ready_o`, and `req_ready_o` is high only in
-//             IDLE with no flush in that cycle. One operation is accepted and
-//             the unit leaves IDLE on the next edge.
-//   hold      the result appears with `res_valid_o` high and is *unchanged*
-//             until `res_ready_i`. The identity payload (`res_rob_index_o`,
-//             `res_rob_gen_o`, `res_uop_index_o`) is latched with the request
-//             and travels with the result, so the consumer matches a late
-//             result by (rob_index, rob_gen, uop_index) rather than by
-//             assuming it is the operation it is still waiting for.
-//   flush     `flush_i` has absolute priority. It cancels whatever is in
-//             flight, in one cycle, and the unit is ready to accept again on
-//             the next cycle. An operation cancelled while it was still
-//             iterating and an operation whose *result had already been
-//             computed* but not yet accepted are both cancellations, but they
-//             are not the same event: `o_cancelled_ctr` counts both and
-//             `o_killed_res_ctr` counts the second. A result that was about to
-//             be thrown away is the one that says the consumer was late;
-//             lumping it in with a partial operation hides that.
-//
-// `res_valid_o` is masked by the flush, so a result is never offered in a
-// flush cycle either. A consumer that loses its own squashed context cannot be
-// relied on to ignore a valid result in the flushes' own cycle, and a unit
-// that asserts one is asking it to.
-//
-// ---------------------------------------------------------------- counters
-//
-// Four counters, all free-running and wrapping, and one invariant the
-// testbench checks on every cycle:
-//
-//     accepted == completed + cancelled + in-flight
-//
-// where `in-flight` is `o_busy` (1 while an accepted operation has not yet been
-// delivered or cancelled). `completed` counts results the consumer took, not
-// results that were computed: a computed result that the flush destroys is a
-// cancellation, and is counted as one.
-//
-// --------------------------------------------------------------- what is reset
-//
-// Reset clears the control state only: the state register, the iteration
-// counter and the four counters. The datapath registers are **not** reset.
-// Every one of them is written in full when a request is accepted, before any
-// step reads it, so no result can ever depend on a stale or undefined value --
-// and resetting 128 bits of accumulator per flag is reset cost that buys
-// nothing. This is the rule rtl/common/mosaic_ram.sv states: reset cost is
-// control state, not DEPTH x WIDTH of storage.
-//
-// Mutation hooks
-// --------------
-// The shipping build defines none of the `MOSAIC_MULDIV_MUTANT_*` macros. Each
-// injects exactly one broken behaviour so the unit test can be shown to detect
-// it; the mutant table is in results/reports/I-012-muldiv.md. They exist to
-// prove the test has teeth and have no place in any other build.
+// Wave 13C-2 82-bit Carry-Save Microarchitecture (0 `$mul`, 0 `$div`, 0 `$mod`)
+// -----------------------------------------------------------------------------
+//   1. **64x16 Radix-4 Booth-CSA Multiplier (`fast_mul_en_i=1`: 4 cyc 64b /
+//      2 cyc 32b):**
+//      * Operands extend at acceptance into signed 65-bit `op_a_r` so `MUL`,
+//        `MULH`, `MULHSU`, `MULHU`, and `MULW` share one exact signed/unsigned/
+//        mixed datapath with ZERO post-multiply sign-correction subtractors.
+//      * Eight Radix-4 Booth digits (`r0..r7`) + unsigned MSB correction (`r8`)
+//        + running 66-bit Carry-Save accumulator (`csa_s_r`, `csa_c_r`) sum
+//        strictly inside `[0, 2^82)` (positive bias `+2^81` per step eliminates
+//        ALL sign extension above bit 81!), compressing in a compact 82-bit
+//        5-level 11->2 Wallace 3:2 CSA tree (ZERO wide CPA in the fast loop!).
+//      * A tiny 16-bit CPA finalizes the shifted-out low chunk into `prod_lo_r`
+//        and saves its 1-bit carry-out (`c_shift_r`) for bit-0 injection next
+//        cycle (or into the shared 64-bit output CPA at `ST_DONE`).
+//      * For 64-bit fast mode (`!w_r`), the cumulative `+2^81` bias shifts to
+//        `+(2^17 + 2^33 + 2^49)` in `P[127:64]`, cancelled cleanly by folding
+//        constant `64'hFFFD_FFFD_FFFE_0000` via a 1-level 3:2 CSA at `ST_DONE`
+//        (for 32-bit `w_r=1`, shifted biases are `0 mod 2^32`, zero fix needed).
+//   2. **Single Shared 67-bit Adder (`u_add1`) across all FSM states:**
+//      * `ST_IDLE`        : `|a|` (`acc_a_mag`)
+//      * `ST_MUL` (1-bit) : legacy 64/32-cycle DIEL shift-add (`fast_mul_r=0`)
+//      * `ST_DIV`         : clean iterative restoring divider (`0` `$div`/`$mod`)
+//      * `ST_DONE`        : `MULH*` CPA `(csa_s + csa_c + bias_fix + c_shift)`
+//                           AND `DIV`/`REM` two's-complement sign fixup;
+//                           `MUL`/`MULW` reads `prod_lo_r` directly (0 adder!).
 // ============================================================================
 
 `default_nettype none
@@ -115,31 +40,11 @@
 
 /* verilator lint_off UNUSEDPARAM */
 /* verilator lint_off UNUSEDSIGNAL */
-// `mosaic_pkg` is included rather than imported-and-assumed-present, for the
-// reason rtl/core/mosaic_fetch.sv states: Verilator does not search the include
-// path for a package on its own, so a file that only names `mosaic_pkg::` is
-// resolved against whatever the command line happened to list first. The
-// package carries its own include guard, so including it here (and again in the
-// testbench wrapper) is idempotent.
 `include "mosaic_pkg.sv"
-// The generated identity package declares one width per identity field for the
-// whole project. This unit names three of them; the rest belong to other
-// structures and are unused *here* by construction, not by omission.
-//
-// UNUSEDSIGNAL is off for the include as well: the package's own `macro_id_live`
-// helper does not compare the uop_index field of its two arguments, so three
-// bits of each argument are unused *inside the generated file*. That is a
-// property of the generated package rather than of this unit, and since
-// tools/gen_manifest.py is not this card's to edit, the suppression is scoped to
-// the include and reported rather than worked around. See
-// results/reports/I-012-muldiv.md.
 `include "mosaic_id_pkg.svh"
 /* verilator lint_on UNUSEDSIGNAL */
 /* verilator lint_on UNUSEDPARAM */
 
-// Widths are declared at file scope because a module's port list cannot see
-// declarations inside its own body. They are derived from the generated
-// package and nothing else.
 localparam int unsigned MD_ROB_INDEX_W = mosaic_id_pkg::MOSAIC_ID_W_ROB_INDEX;
 localparam int unsigned MD_ROB_GEN_W   = mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN;
 localparam int unsigned MD_UOP_INDEX_W = mosaic_id_pkg::MOSAIC_ID_W_UOP_INDEX;
@@ -211,38 +116,35 @@ module mosaic_muldiv (
     ST_DONE = 2'd3
   } state_e;
 
-  state_e      state_r;
-
+  state_e             state_r;
   mosaic_pkg::md_op_e op_r;
-  logic        w_r;              // working width: 1 = 32-bit W form
-  logic [6:0]  width_r;          // 64 or 32; control, never operand data
-  logic        fast_mul_r;       // latched fast radix-16 mode for current mul
-  logic [63:0] a_r, b_r;         // raw working-width operands, zero-extended
-  logic        sign_a_r, sign_b_r;   // operand sign bits, masked by signedness
-  logic [6:0]  iter_r;           // iterations completed: 0 .. width_r
+  logic               w_r;              // working width: 1 = 32-bit W form
+  logic [5:0]         last_iter_r;      // terminal iter index (1, 3, 31, or 63)
+  logic               last_step_r;      // 1-bit pre-registered terminal-cycle flag
+  logic               fast_mul_r;       // latched fast 64x16 Booth-CSA mode
+  logic               sig_b_r;          // multiplier b signedness (for Booth MSB)
+  logic               booth_prev_r;     // previous Booth-4 overlap bit
+  logic               c_shift_r;        // 1-bit carry out of shifted-off low chunk
+  logic               q_neg_r, r_neg_r, div_zero_r;
+  logic [6:0]         iter_r;           // iterations completed
 
   logic [MD_ROB_INDEX_W-1:0] id_rob_index_r;
   logic [MD_ROB_GEN_W-1:0]   id_rob_gen_r;
   logic [MD_UOP_INDEX_W-1:0] id_uop_index_r;
 
-  // multiplier: acc accumulates the product, mcand walks left, mplier right
-  logic [127:0] acc_r, mcand_r;
-  logic [63:0]  mplier_r;
-
-  // divider: the stored remainder always fits in the working width (it is
-  // either below the divisor or the result of subtracting it), but the *shifted*
-  // remainder needs one more bit, so `rem_next` is 65 bits and only its low 64
-  // are stored.
-  logic [63:0]  rem_r;
-  logic [63:0]  dsh_r;           // dividend, left-aligned into bit 63
-  logic [63:0]  divisor_r;
-  logic [63:0]  quot_r;
-  logic         q_neg_r, r_neg_r, div_zero_r;
+  // Compact shared reset-free datapath registers (initialized on every accept):
+  //   op_a_r    : signed 65b multiplicand A (MUL) / {1'b0, divisor} (DIV)
+  //   csa_s_r   : 66b carry-save sum (fast MUL) / signed acc (1b MUL) / rem (DIV)
+  //   csa_c_r   : 66b carry-save carry (fast MUL; 0 in 1b MUL)
+  //   prod_lo_r : 64b finalized lower product (MUL) / quotient (DIV)
+  //   mplier_r  : 64b multiplier shifting right (MUL) / dividend shifting left (DIV)
+  logic [64:0]        op_a_r;
+  logic [65:0]        csa_s_r;
+  logic [65:0]        csa_c_r;
+  logic [63:0]        prod_lo_r;
+  logic [63:0]        mplier_r;
 
   // ------------------------------------------------------------ helpers
-  // Two's-complement negation at the working width. Negating a W form's
-  // magnitude in 64 bits would set the upper half, so every negation is masked
-  // back to the width it belongs to.
   function automatic logic [63:0] mask_w(input logic [63:0] value,
                                          input logic        word);
     mask_w = word ? {32'd0, value[31:0]} : value;
@@ -252,13 +154,22 @@ module mosaic_muldiv (
     sext32 = {{32{value[31]}}, value};
   endfunction
 
+  // Compact 82-bit 3:2 Carry-Save Adder (zero carry propagation)
+  function automatic logic [81:0] csa32_sum(input logic [81:0] x,
+                                            input logic [81:0] y,
+                                            input logic [81:0] z);
+    csa32_sum = x ^ y ^ z;
+  endfunction
+
+  function automatic logic [81:0] csa32_carry(input logic [80:0] x,
+                                              input logic [80:0] y,
+                                              input logic [80:0] z);
+    logic [80:0] maj;
+    maj = (x & y) | (y & z) | (x & z);
+    csa32_carry = {maj, 1'b0};
+  endfunction
+
   // ------------------------------------------------------- flush arbitration
-  // A flush is honoured in every state, and it is the highest-priority event in
-  // the unit: it wins over an iteration step, over a result handshake, and over
-  // a request. `req_ready_o` is therefore gated by it, so a request that
-  // arrives in a flush cycle is refused rather than accepted and cancelled --
-  // the requester is being squashed too, and taking its request would make the
-  // unit spend a cycle on an operation nobody will ever consume.
   logic flush_cancel;
   assign flush_cancel = flush_i && !MutFlushIgnore;
 
@@ -278,24 +189,20 @@ module mosaic_muldiv (
   assign res_uop_index_o = id_uop_index_r;
 
   // ------------------------------------------------- acceptance arithmetic
-  // W forms take the low 32 bits of the operand registers; every other form
-  // takes all 64. `req_a_i[63:32]` is therefore never read for a W form, which
-  // is what the interface promises.
   logic        acc_w;
   logic        acc_is_mul;
-  logic        acc_sig_a, acc_sig_b;     // signedness of each operand
+  logic        acc_sig_a, acc_sig_b;
   logic        acc_a_sign, acc_b_sign;
-  logic [63:0] acc_a_eff, acc_b_eff;     // raw working-width operands
-  logic [63:0] acc_a_mag, acc_b_mag;     // magnitudes, for the divider
-  logic [63:0] acc_dsh;                  // dividend, left-aligned for the loop
+  logic        acc_a_neg, acc_b_neg;
+  logic [63:0] acc_a_eff, acc_b_eff;
+  logic [63:0] acc_a_inv, acc_a_mag, acc_b_inv, acc_b_mag;
+  logic [63:0] acc_dsh;
+  logic [64:0] acc_mul_a;
   logic        acc_q_neg, acc_r_neg, acc_div_zero;
-  logic [127:0] acc_mcand;
+  logic [5:0]  acc_last_iter;
 
   assign acc_w = MutIgnoreW ? 1'b0 : req_w_i;
 
-  // Signedness follows the operation, not the sign of the data: mulhu is
-  // unsigned for both operands and mulhsu is signed for one of them, and the
-  // mixed case is the whole reason MD_MULHSU exists as its own encoding.
   always_comb begin : op_signedness
     unique case (req_op_i)
       mosaic_pkg::MD_MUL,
@@ -312,135 +219,229 @@ module mosaic_muldiv (
                       (req_op_i == mosaic_pkg::MD_MULHSU) ||
                       (req_op_i == mosaic_pkg::MD_MULHU);
 
-  assign acc_a_eff  = acc_w ? {32'd0, req_a_i[31:0]} : req_a_i;
-  assign acc_b_eff  = acc_w ? {32'd0, req_b_i[31:0]} : req_b_i;
-  assign acc_a_sign = acc_w ? req_a_i[31] : req_a_i[63];
-  assign acc_b_sign = acc_w ? req_b_i[31] : req_b_i[63];
-  assign acc_a_mag  = (acc_sig_a && acc_a_sign)
-                      ? mask_w(~acc_a_eff + 64'd1, acc_w) : acc_a_eff;
-  assign acc_b_mag  = (acc_sig_b && acc_b_sign)
-                      ? mask_w(~acc_b_eff + 64'd1, acc_w) : acc_b_eff;
+  assign acc_a_eff    = acc_w ? {32'd0, req_a_i[31:0]} : req_a_i;
+  assign acc_b_eff    = acc_w ? {32'd0, req_b_i[31:0]} : req_b_i;
+  assign acc_a_sign   = acc_w ? req_a_i[31] : req_a_i[63];
+  assign acc_b_sign   = acc_w ? req_b_i[31] : req_b_i[63];
+  assign acc_a_neg    = acc_sig_a && acc_a_sign;
+  assign acc_b_neg    = acc_sig_b && acc_b_sign;
+  assign acc_mul_a    = acc_w ? {{33{acc_a_neg}}, req_a_i[31:0]} : {acc_a_neg, req_a_i};
+  assign acc_a_inv    = acc_w ? {32'd0, ~req_a_i[31:0]} : ~req_a_i;
+  assign acc_b_inv    = acc_w ? {32'd0, ~req_b_i[31:0]} : ~req_b_i;
+  assign acc_a_mag    = acc_a_neg ? mask_w(acc_a_inv + 64'd1, acc_w) : acc_a_eff;
+  assign acc_b_mag    = acc_b_neg ? mask_w(acc_b_inv + 64'd1, acc_w) : acc_b_eff;
+  assign acc_dsh      = acc_w ? {acc_a_mag[31:0], 32'd0} : acc_a_mag;
+  assign acc_q_neg    = acc_sig_a && (acc_a_sign ^ acc_b_sign);
+  assign acc_r_neg    = acc_sig_a && acc_a_sign;
+  assign acc_div_zero = (acc_b_eff == 64'd0);
 
-  // Quotient sign is the exclusive-or of the operand signs; the remainder takes
-  // the dividend's sign. Both are zero for the unsigned operations.
-  assign acc_q_neg = acc_sig_a && (acc_a_sign ^ acc_b_sign);
-  assign acc_r_neg = acc_sig_a && acc_a_sign;
+  assign acc_last_iter = (fast_mul_en_i && acc_is_mul)
+                         ? (acc_w ? 6'd1 : 6'd3)
+                         : (acc_w ? 6'd31 : 6'd63);
 
-  // Dividing by zero is detected once, at acceptance. The restoring loop would
-  // already produce an all-ones quotient for it (nothing ever subtracts), but
-  // the sign fix-up would then negate it for a negative dividend, so the answer
-  // is forced here instead of being left to a coincidence of the algorithm.
-  assign acc_div_zero = (acc_b_mag == 64'd0);
+  // =========================================================================
+  // SINGLE SHARED 67-BIT CARRY-IN ADDER (`u_add1`) OVER REGISTERED STATE ONLY
+  //   Expressed as `{a, cin} + {b, 1'b1}` so Yosys maps a clean single `$alu`
+  //   with ZERO combinational req_*_i -> res_data_o path (UNOPTFLAT-free):
+  //     ST_MUL (1-bit) -> signed 67b acc_hi +/- A (legacy DIEL mode)
+  //     ST_DIV         -> restoring subtract rem1 - D (0 $div/$mod)
+  //     ST_DONE        -> MULH* CPA (csa_s + csa_c + bias_fix + c_shift) or DIV/REM fixup
+  // =========================================================================
+  logic        is_mul, is_rem, div_neg;
+  logic [63:0] div_d, div_mag_raw, div_mag;
+  logic [64:0] div_rem1;
 
-  assign acc_dsh   = acc_w ? {acc_a_mag[31:0], 32'd0} : acc_a_mag;
-  assign acc_mcand = {64'd0, acc_a_eff};
-
-  // ------------------------------------------------------ result arithmetic
-  // Every register these expressions read stops changing when the unit reaches
-  // ST_DONE, so the offered result and identity are constant while the unit
-  // waits for `res_ready_i`.
-  //
-  // The unsigned product is the shift-add accumulator. The *signed* product of
-  // two working-width operands is that product corrected by the sign bits:
-  //     S = P - a_sign * (b << width) - b_sign * (a << width)   (mod 2^128)
-  // because a_signed = a_unsigned - a_sign * 2^width, and the 2^(2*width) term
-  // falls off the 128-bit end. The low `width` bits are unaffected either way,
-  // which is why MUL reads the accumulator and the high-half forms read the
-  // corrected product.
-  /* verilator lint_off UNUSEDSIGNAL */
-  // The corrected product's low bits are the accumulator's, unmodified, and are
-  // never read: MUL takes its answer from `acc_r`, and the high-half forms read
-  // from bit 32 up. The correction is applied to the whole value because that is
-  // what the identity S = P - a_sign*(b<<w) - b_sign*(a<<w) means.
-  logic [127:0] prod_shift_a, prod_shift_b, prod_signed;
-  /* verilator lint_on UNUSEDSIGNAL */
-  assign prod_shift_b = sign_a_r ? ({64'd0, b_r} << width_r) : 128'd0;
-  assign prod_shift_a = sign_b_r ? ({64'd0, a_r} << width_r) : 128'd0;
-  assign prod_signed  = acc_r - prod_shift_b - prod_shift_a;
-
-  logic [63:0] mul_w;
-  always_comb begin : mul_select
-    unique case (op_r)
-      mosaic_pkg::MD_MULH,
-      mosaic_pkg::MD_MULHSU: mul_w = w_r ? {32'd0, prod_signed[63:32]}
-                                         : prod_signed[127:64];
-      mosaic_pkg::MD_MULHU:  mul_w = w_r ? {32'd0, acc_r[63:32]}
-                                         : acc_r[127:64];
-      default:               mul_w = w_r ? {32'd0, acc_r[31:0]} : acc_r[63:0];
-    endcase
-  end
-
-  logic [63:0] quot_mag, rem_mag, quot_sgn, rem_sgn, quot_w, rem_w, div_w;
-  assign quot_mag = w_r ? {32'd0, quot_r[31:0]} : quot_r;
-  assign rem_mag  = w_r ? {32'd0, rem_r[31:0]}  : rem_r;
-  assign quot_sgn = mask_w(q_neg_r ? (~quot_mag + 64'd1) : quot_mag, w_r);
-  assign rem_sgn  = mask_w(r_neg_r ? (~rem_mag + 64'd1)  : rem_mag,  w_r);
-
-  // Divide by zero: quotient all ones, remainder the dividend. The dividend is
-  // already in `rem_mag` (the loop shifted it through without ever
-  // subtracting), so only the quotient needs the explicit answer. Only the
-  // *latched* flag is consulted: reading the live request's divisor here would
-  // make the offered result depend on inputs the requester may reload while the
-  // unit waits, which is precisely the "result changes while waiting" defect.
-  assign quot_w = div_zero_r
-                  ? (MutDiv0Zero ? 64'd0
-                                 : (w_r ? 64'h0000_0000_FFFF_FFFF
-                                        : 64'hFFFF_FFFF_FFFF_FFFF))
-                  : quot_sgn;
-  assign rem_w  = rem_sgn;
-
-  assign div_w = ((op_r == mosaic_pkg::MD_REM) || (op_r == mosaic_pkg::MD_REMU))
-                 ? rem_w : quot_w;
-
-  logic is_mul;
   assign is_mul = (op_r == mosaic_pkg::MD_MUL)    ||
                   (op_r == mosaic_pkg::MD_MULH)   ||
                   (op_r == mosaic_pkg::MD_MULHSU) ||
                   (op_r == mosaic_pkg::MD_MULHU);
+  assign is_rem = (op_r == mosaic_pkg::MD_REM)    ||
+                  (op_r == mosaic_pkg::MD_REMU);
 
-  logic [63:0] res_calc;
+  assign div_d       = op_a_r[63:0];
+  assign div_rem1    = {csa_s_r[63:0], mplier_r[63]};
+  assign div_mag_raw = is_rem ? csa_s_r[63:0] : prod_lo_r[63:0];
+  assign div_mag     = w_r ? {32'd0, div_mag_raw[31:0]} : div_mag_raw;
+  assign div_neg     = is_rem ? r_neg_r : q_neg_r;
+
+  // 1-gate-level 3:2 CSA folding the constant 64-bit Booth bias cancellation
+  // -(2^17 + 2^33 + 2^49) mod 2^64 = 64'hFFFD_FFFD_FFFE_0000 for 64b fast MULH*.
+  logic [63:0] bias_fix_c, done_csa_s, done_csa_c;
+  assign bias_fix_c = (fast_mul_r && !w_r) ? 64'hFFFD_FFFD_FFFE_0000 : 64'd0;
+  assign done_csa_s = csa_s_r[63:0] ^ csa_c_r[63:0] ^ bias_fix_c;
+  assign done_csa_c = {((csa_s_r[62:0] & csa_c_r[62:0]) |
+                        (csa_c_r[62:0] & bias_fix_c[62:0]) |
+                        (csa_s_r[62:0] & bias_fix_c[62:0])), 1'b0};
+
+  // Legacy 1-bit multiply operand (+/- A when mplier_r[0]==1, else 0)
+  logic        mul1_en, mul1_sub;
+  logic [66:0] mul1_b;
+  assign mul1_en  = mplier_r[0];
+  assign mul1_sub = last_step_r && sig_b_r && mplier_r[0];
+  assign mul1_b   = mul1_en
+                    ? (mul1_sub ? ~{{2{op_a_r[64]}}, op_a_r}
+                                :  {{2{op_a_r[64]}}, op_a_r})
+                    : 67'd0;
+
+  logic [66:0] add1_a, add1_b;
+  logic        add1_c;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [67:0] add1_full;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [66:0] add1_s;
+
+  always_comb begin : shared_add1_mux
+    case (state_r)
+      ST_MUL: begin
+        // Legacy 1-bit DIEL signed/unsigned step: signed 67b acc_hi +/- A
+        add1_a = {csa_s_r[65], csa_s_r[65:0]};
+        add1_b = mul1_b;
+        add1_c = mul1_sub;
+      end
+      ST_DIV: begin
+        // Restoring subtract: {0, rem1} - {0, D} (bit 65 = borrow)
+        add1_a = {2'b00, div_rem1};
+        add1_b = ~{3'b000, div_d};
+        add1_c = 1'b1;
+      end
+      default: begin
+        // ST_DONE: MULH* CPA (csa_s + csa_c + bias_fix + c_shift) or DIV/REM sign fixup
+        add1_a = {3'b000, is_mul ? done_csa_s : (div_neg ? ~div_mag : div_mag)};
+        add1_b = {3'b000, is_mul ? done_csa_c : 64'd0};
+        add1_c = is_mul ? c_shift_r : div_neg;
+      end
+    endcase
+  end
+
+  assign add1_full = {add1_a, add1_c} + {add1_b, 1'b1};
+  assign add1_s    = add1_full[67:1];
+
+  logic        div_q1;
+  logic [63:0] div_r1;
+  assign div_q1    = ~add1_s[65];
+  assign div_r1    = div_q1 ? add1_s[63:0] : div_rem1[63:0];
+
+  // =========================================================================
+  // COMPACT 82-BIT 64x16 RADIX-4 BOOTH-CSA MULTIPLIER (fast_mul_r=1, 0 $mul)
+  // =========================================================================
+  logic [81:0] mul_ns, mul_nc;
+  logic [16:0] mul_lo17;
+
+  always_comb begin : booth_csa_mul_step
+    logic [15:0] b_slice;
+    logic [65:0] inv_pp [8];
+    logic [7:0]  cin_pp;
+    logic [7:0]  sgn_pp;
+    logic        pp8_en;
+    logic [65:0] pp8_val;
+    logic [81:0] r0, r1, r2, r3, r4, r5, r6, r7, r8, cur_s, cur_c;
+    logic [81:0] s1a, c1a, s1b, c1b, s1c, c1c;
+    logic [81:0] s2a, c2a, s2b, c2b;
+    logic [81:0] s3a, c3a, s3b, c3b;
+    logic [81:0] s4a, c4a;
+
+    b_slice = mplier_r[15:0];
+
+    for (int k = 0; k < 8; k++) begin
+      logic [2:0]  y_v;
+      logic        neg_v, one_v, two_v;
+      logic [65:0] mag_v;
+      y_v   = {b_slice[2*k + 1], b_slice[2*k], (k == 0) ? booth_prev_r : b_slice[2*k - 1]};
+      neg_v = y_v[2] & ~(y_v[1] & y_v[0]);
+      one_v = y_v[1] ^ y_v[0];
+      two_v = (~y_v[2] & y_v[1] & y_v[0]) | (y_v[2] & ~y_v[1] & ~y_v[0]);
+
+      if (one_v)      mag_v = {op_a_r[64], op_a_r[64:0]};
+      else if (two_v) mag_v = {op_a_r[64:0], 1'b0};
+      else            mag_v = 66'd0;
+
+      inv_pp[k] = neg_v ? ~mag_v : mag_v;
+      cin_pp[k] = neg_v;
+      sgn_pp[k] = inv_pp[k][65];
+    end
+
+    // Unsigned multiplier MSB correction (+A << 16 on final fast cycle if !sig_b_r)
+    pp8_en  = last_step_r && !sig_b_r && b_slice[15];
+    pp8_val = pp8_en ? {op_a_r[64], op_a_r[64:0]} : 66'd0;
+
+    // 82-bit sign-extension-eliminated rows (positive +2^81 bias keeps sum in [0, 2^82)!):
+    //   r1..7 pack cin_pp[0..6]; r8 packs pp8, cin_pp[7] at [14], c_shift_r at [0].
+    r0    = {14'd0, ~sgn_pp[0], sgn_pp[0], sgn_pp[0], inv_pp[0][64:0]};
+    r1    = {13'd0, 1'b1, ~sgn_pp[1], inv_pp[1][64:0], 1'b0, cin_pp[0]};
+    r2    = {11'd0, 1'b1, ~sgn_pp[2], inv_pp[2][64:0], 1'b0, cin_pp[1], 2'd0};
+    r3    = { 9'd0, 1'b1, ~sgn_pp[3], inv_pp[3][64:0], 1'b0, cin_pp[2], 4'd0};
+    r4    = { 7'd0, 1'b1, ~sgn_pp[4], inv_pp[4][64:0], 1'b0, cin_pp[3], 6'd0};
+    r5    = { 5'd0, 1'b1, ~sgn_pp[5], inv_pp[5][64:0], 1'b0, cin_pp[4], 8'd0};
+    r6    = { 3'd0, 1'b1, ~sgn_pp[6], inv_pp[6][64:0], 1'b0, cin_pp[5], 10'd0};
+    r7    = { 1'b0, 1'b1, ~sgn_pp[7], inv_pp[7][64:0], 1'b0, cin_pp[6], 12'd0};
+    r8    = {pp8_val, 1'b0, cin_pp[7], 13'd0, c_shift_r};
+    cur_s = {16'd0, csa_s_r};
+    cur_c = {16'd0, csa_c_r};
+
+    // Arrival-balanced 5-level 11->2 Wallace 3:2 CSA reduction tree (82 bits only!)
+    s1a    = csa32_sum  (cur_s, cur_c, r8);
+    c1a    = csa32_carry(cur_s[80:0], cur_c[80:0], r8[80:0]);
+    s1b    = csa32_sum  (r0, r1, r2);
+    c1b    = csa32_carry(r0[80:0], r1[80:0], r2[80:0]);
+    s1c    = csa32_sum  (r3, r4, r5);
+    c1c    = csa32_carry(r3[80:0], r4[80:0], r5[80:0]);
+
+    s2a    = csa32_sum  (s1a, c1a, s1b);
+    c2a    = csa32_carry(s1a[80:0], c1a[80:0], s1b[80:0]);
+    s2b    = csa32_sum  (c1b, s1c, r6);
+    c2b    = csa32_carry(c1b[80:0], s1c[80:0], r6[80:0]);
+
+    s3a    = csa32_sum  (s2a, c2a, s2b);
+    c3a    = csa32_carry(s2a[80:0], c2a[80:0], s2b[80:0]);
+    s3b    = csa32_sum  (c2b, c1c, r7);
+    c3b    = csa32_carry(c2b[80:0], c1c[80:0], r7[80:0]);
+
+    s4a    = csa32_sum  (s3a, c3a, s3b);
+    c4a    = csa32_carry(s3a[80:0], c3a[80:0], s3b[80:0]);
+
+    mul_ns = csa32_sum  (s4a, c4a, c3b);
+    mul_nc = csa32_carry(s4a[80:0], c4a[80:0], c3b[80:0]);
+
+    // Tiny 16-bit CPA for fast mode shifted-off chunk
+    mul_lo17 = {1'b0, mul_ns[15:0]} + {1'b0, mul_nc[15:0]};
+  end
+
+  // ------------------------------------------------------ result arithmetic
+  logic [63:0] out_sum, mul_w, div_w, res_calc;
+  assign out_sum = add1_s[63:0];
+
+  assign mul_w = (op_r == mosaic_pkg::MD_MUL)
+                 ? (w_r ? {32'd0, prod_lo_r[63:32]} : prod_lo_r[63:0])
+                 : (w_r ? {32'd0, out_sum[31:0]}    : out_sum);
+  assign div_w = (!is_rem && div_zero_r)
+                 ? (MutDiv0Zero ? 64'd0
+                                : (w_r ? 64'h0000_0000_FFFF_FFFF
+                                       : 64'hFFFF_FFFF_FFFF_FFFF))
+                 : mask_w(out_sum, w_r);
+
   assign res_calc = mask_w(is_mul ? mul_w : div_w, w_r);
 
-  // A W form's answer is a 32-bit value sign-extended into the 64-bit lane.
-  // `res_calc` holds the working-width answer, so the extension is applied
-  // exactly once and only for W.
 `ifdef MOSAIC_MULDIV_MUTANT_UNSTABLE_RESULT
-  // Mutation: the offered result is transparent to the request inputs, so it
-  // changes while the unit waits for res_ready_i and while the requester is
-  // free to reload them.
   assign res_data_o = (w_r ? sext32(res_calc[31:0]) : res_calc) ^ req_a_i;
 `else
   assign res_data_o = w_r ? sext32(res_calc[31:0]) : res_calc;
 `endif
 
-  // ------------------------------------------------------------- datapath
-  // One step per cycle. `rem_next` is the shifted remainder with the next
-  // dividend bit shifted in, and `rem_sub` is that value minus the divisor; a
-  // combinational signal each, so the compare, the subtract and the stored
-  // remainder below all read the same value rather than three copies of it.
-  logic [64:0] rem_next;
-  // The subtraction only stores when `rem_next >= divisor`, and in that case
-  // the difference is below the divisor and fits in 64 bits (for divisor zero
-  // the "difference" is the accumulated dividend, which is also inside 64 bits
-  // by the last iteration), so the borrow out of bit 64 is never needed and
-  // `rem_sub` is 64 bits wide.
-  logic [63:0] rem_sub;
-  assign rem_next = {rem_r[63:0], dsh_r[63]};
-  assign rem_sub  = rem_next[63:0] - divisor_r;
-
   // ----------------------------------------------------------- the machine
+  logic [6:0] iter_next_c;
+  assign iter_next_c = iter_r + 7'd1;
+
   always_ff @(posedge clk_i) begin : md_state
     if (rst_i) begin
-      state_r    <= ST_IDLE;
-      iter_r     <= 7'd0;
-      fast_mul_r <= 1'b0;
+      state_r          <= ST_IDLE;
+      iter_r           <= 7'd0;
+      last_step_r      <= 1'b0;
+      fast_mul_r       <= 1'b0;
       o_accepted_ctr   <= 32'd0;
       o_completed_ctr  <= 32'd0;
       o_cancelled_ctr  <= 32'd0;
       o_killed_res_ctr <= 32'd0;
     end else begin
-      // Counter conservation: every accepted operation ends in exactly one of
-      // completed / cancelled, and `o_busy` is the remainder.
       if (req_fire) begin
         o_accepted_ctr <= o_accepted_ctr + 32'd1;
       end
@@ -455,39 +456,35 @@ module mosaic_muldiv (
       end
 
       if (flush_cancel) begin
-        // Absolute priority: cancel and be ready again next cycle. The
-        // datapath registers are left alone; nothing reads them until the next
-        // acceptance writes them in full.
-        state_r <= ST_IDLE;
-        iter_r  <= 7'd0;
+        state_r     <= ST_IDLE;
+        iter_r      <= 7'd0;
+        last_step_r <= 1'b0;
       end else begin
         case (state_r)
           // ------------------------------------------------------- accept
           ST_IDLE: begin
             if (req_valid_i) begin
-              op_r       <= req_op_i;
-              w_r        <= acc_w;
-              width_r    <= acc_w ? 7'd32 : 7'd64;
-              fast_mul_r <= fast_mul_en_i;
-              a_r        <= acc_a_eff;
-              b_r        <= acc_b_eff;
-              sign_a_r   <= acc_sig_a && acc_a_sign;
-              sign_b_r   <= acc_sig_b && acc_b_sign;
+              op_r           <= req_op_i;
+              w_r            <= acc_w;
+              last_iter_r    <= acc_last_iter;
+              last_step_r    <= 1'b0;
+              fast_mul_r     <= fast_mul_en_i;
+              sig_b_r        <= acc_sig_b;
+              booth_prev_r   <= 1'b0;
+              c_shift_r      <= 1'b0;
+              q_neg_r        <= acc_q_neg;
+              r_neg_r        <= acc_r_neg;
+              div_zero_r     <= acc_div_zero;
               id_rob_index_r <= req_rob_index_i;
               id_rob_gen_r   <= req_rob_gen_i;
               id_uop_index_r <= req_uop_index_i;
-              acc_r     <= 128'd0;
-              mcand_r   <= acc_mcand;
-              mplier_r  <= acc_b_eff;
-              rem_r     <= 64'd0;
-              dsh_r     <= acc_dsh;
-              divisor_r <= acc_b_mag;
-              quot_r    <= 64'd0;
-              q_neg_r     <= acc_q_neg;
-              r_neg_r     <= acc_r_neg;
-              div_zero_r  <= acc_div_zero;
-              iter_r    <= 7'd0;
-              state_r   <= acc_is_mul ? ST_MUL : ST_DIV;
+              op_a_r         <= acc_is_mul ? acc_mul_a : {1'b0, acc_b_mag};
+              csa_s_r        <= 66'd0;
+              csa_c_r        <= 66'd0;
+              prod_lo_r      <= 64'd0;
+              mplier_r       <= acc_is_mul ? acc_b_eff : acc_dsh;
+              iter_r         <= 7'd0;
+              state_r        <= acc_is_mul ? ST_MUL : ST_DIV;
 `ifdef MOSAIC_FAST_MUL_MUTANT_EARLYOUT
               if (fast_mul_en_i && acc_is_mul && ((acc_a_eff == 64'd0) || (acc_b_eff == 64'd0))) begin
                 iter_r  <= acc_w ? 7'd2 : 7'd4;
@@ -495,10 +492,6 @@ module mosaic_muldiv (
               end
 `endif
 `ifdef MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT
-              // DIEL negative control only: preserve the accepted identity,
-              // working-width operands, zero accumulator and DONE ownership.
-              // A zero working-width operand makes every multiply result zero,
-              // including signed high halves. Only its latency is corrupted.
               if (acc_is_mul && ((acc_a_eff == 64'd0) || (acc_b_eff == 64'd0))) begin
                 iter_r  <= acc_w ? 7'd32 : 7'd64;
                 state_r <= ST_DONE;
@@ -508,59 +501,47 @@ module mosaic_muldiv (
           end
 
           // ---------------------------------------------------- multiply
-          // Fixed constant-latency multiplier: 1-bit shift-add by default, or
-          // constant 2/4-cycle radix-16 when fast_mul_r is armed (strictly DIEL).
           ST_MUL: begin
             if (fast_mul_r) begin
-              acc_r    <= acc_r + (mcand_r * {112'd0, mplier_r[15:0]});
-              mcand_r  <= {mcand_r[111:0], 16'd0};
-              mplier_r <= {16'd0, mplier_r[63:16]};
-              iter_r   <= iter_r + 7'd1;
-              if (iter_r == (w_r ? 7'd1 : 7'd3)) begin
-                state_r <= ST_DONE;
-              end
+              prod_lo_r    <= {mul_lo17[15:0], prod_lo_r[63:16]};
+              c_shift_r    <= mul_lo17[16];
+              csa_s_r      <= mul_ns[81:16];
+              csa_c_r      <= mul_nc[81:16];
+              booth_prev_r <= mplier_r[15];
+              mplier_r     <= {16'd0, mplier_r[63:16]};
             end else begin
-              if (mplier_r[0]) begin
-                acc_r <= acc_r + mcand_r;
-              end
-              mcand_r  <= {mcand_r[126:0], 1'b0};
-              mplier_r <= {1'b0, mplier_r[63:1]};
-              iter_r   <= iter_r + 7'd1;
-              if (iter_r == (width_r - 6'd1)) begin
-                state_r <= ST_DONE;
-              end
+              // Legacy 1-bit mode reuses u_add1 with csa_c_r=0, c_shift_r=0
+              prod_lo_r    <= {add1_s[0], prod_lo_r[63:1]};
+              csa_s_r      <= add1_s[66:1];
+              mplier_r     <= {1'b0, mplier_r[63:1]};
+            end
+            iter_r      <= iter_next_c;
+            last_step_r <= (iter_next_c[5:0] == last_iter_r);
+            if (last_step_r) begin
+              state_r <= ST_DONE;
             end
           end
 
           // ------------------------------------------------------ divide
-          // Restoring division, one dividend bit per cycle. The dividend is
-          // pre-shifted so the loop always takes bit 63 first and needs no
-          // variable index; for a W form the 32 dividend bits start at bits
-          // 63:32 and are consumed first.
+          // Clean iterative restoring divider sharing u_add1 (0 $div/$mod, DIEL)
           ST_DIV: begin
-            if (rem_next >= {1'b0, divisor_r}) begin
-              rem_r  <= rem_sub;
-              quot_r <= {quot_r[62:0], 1'b1};
-            end else begin
-              rem_r  <= rem_next[63:0];
-              quot_r <= {quot_r[62:0], 1'b0};
-            end
-            dsh_r  <= {dsh_r[62:0], 1'b0};
-            iter_r <= iter_r + 7'd1;
-            if (iter_r == (width_r - 6'd1)) begin
+            csa_s_r     <= {2'b00, div_r1};
+            prod_lo_r   <= {prod_lo_r[62:0], div_q1};
+            mplier_r    <= {mplier_r[62:0], 1'b0};
+            iter_r      <= iter_next_c;
+            last_step_r <= (iter_next_c[5:0] == last_iter_r);
+            if (last_step_r) begin
               state_r <= ST_DONE;
             end
           end
 
           // --------------------------------------------------------- hold
-          // `o_iter` returns to 0 when the operation leaves: "current
-          // iteration index" means the index of the operation in flight, and
-          // there is none once the result has been taken.
           ST_DONE: begin
             if (res_ready_i || MutDropUnready) begin
               if (!MutResStuck) begin
-                state_r <= ST_IDLE;
-                iter_r  <= 7'd0;
+                state_r     <= ST_IDLE;
+                iter_r      <= 7'd0;
+                last_step_r <= 1'b0;
               end
             end
           end
