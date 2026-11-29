@@ -130,7 +130,9 @@ localparam int unsigned WBA_PGEN_W  = mosaic_id_pkg::MOSAIC_ID_W_PRF_GEN;
 // to rename and to the wakeup, counting the case where the 8th bit is ever set
 // rather than silently dropping it.
 localparam int unsigned WBA_IGEN_W  = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W;  // 7
+`ifndef SYNTHESIS
 localparam int unsigned WBA_ROB_N   = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;
+`endif
 localparam int unsigned WBA_IDX_W   = mosaic_id_pkg::MOSAIC_ID_W_ROB_INDEX;
 localparam int unsigned WBA_RGEN_W  = mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN;
 localparam int unsigned WBA_UOP_W   = 3;   // $clog2(MOSAIC_MAX_UOPS_PER_MACRO), p0
@@ -216,7 +218,13 @@ module mosaic_wb_arbiter #(
     output logic [2:0]               q_written,
 
     // ------------------------------------------- durable value stash (retire)
+`ifdef SYNTHESIS
+    /* verilator lint_off UNUSEDSIGNAL */
+`endif
     input  logic [WBA_IDX_W-1:0]     stash_rd    [0:RET_LANES-1],
+`ifdef SYNTHESIS
+    /* verilator lint_on UNUSEDSIGNAL */
+`endif
     output logic                     stash_valid [0:RET_LANES-1],
     output logic [WBA_XLEN-1:0]      stash_value [0:RET_LANES-1],
 
@@ -313,9 +321,39 @@ module mosaic_wb_arbiter #(
   // One holding slot per source: a source can have at most one completion
   // outstanding (its own contract), so SOURCES slots are exactly enough and
   // there is no queue whose full/empty state could lose a result.
-  localparam int unsigned WBA_PRODUCERS = SOURCES;
+  localparam int unsigned WBA_PRODUCERS  = SOURCES;
+  localparam int unsigned WBA_BANK_IDX_W = (WBA_BANKS > 1) ? $clog2(WBA_BANKS) : 1;
+  localparam bit          WBA_BANKS_POW2 =
+      (WBA_BANKS != 0) && ((WBA_BANKS & (WBA_BANKS - 1)) == 0);
   mosaic_uop_pkg::wb_event_t pend_ev [0:WBA_PRODUCERS-1];
   logic [WBA_PRODUCERS-1:0]  pend_v;
+
+  // Home PRF bank (`tag % WBA_BANKS`) without `$mod`/`$div` hardware dividers:
+  // power-of-two bank counts slice the low index bits directly (0 gates);
+  // non-power-of-two bank counts reduce MSB-to-LSB via conditional subtraction.
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [WBA_BANK_IDX_W-1:0] tag_bank(
+      input logic [WBA_TAG_W-1:0] tag
+  );
+    logic [WBA_BANK_IDX_W:0] rem;
+    begin
+      rem = '0;
+      if (WBA_BANKS <= 1) begin
+        tag_bank = '0;
+      end else if (WBA_BANKS_POW2) begin
+        tag_bank = tag[WBA_BANK_IDX_W-1:0];
+      end else begin
+        for (int b = int'(WBA_TAG_W) - 1; b >= 0; b--) begin
+          rem = {rem[WBA_BANK_IDX_W-1:0], tag[b]};
+          if (rem >= (WBA_BANK_IDX_W+1)'(WBA_BANKS)) begin
+            rem = rem - (WBA_BANK_IDX_W+1)'(WBA_BANKS);
+          end
+        end
+        tag_bank = rem[WBA_BANK_IDX_W-1:0];
+      end
+    end
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
 
   // Helper: can two completion events publish together in one cycle?
   // They must target distinct ROB indices (distinct stash/ROB slots) and,
@@ -341,9 +379,7 @@ module mosaic_wb_arbiter #(
 `ifdef MOSAIC_WB_MUTANT_DUAL_BANK_CLOBBER
     bank_diff_v = 1'b1;
 `else
-    bank_diff_v = !both_dst_v ||
-                  ((32'(tag0) % 32'(WBA_BANKS)) !=
-                   (32'(tag1) % 32'(WBA_BANKS)));
+    bank_diff_v = !both_dst_v || (tag_bank(tag0) != tag_bank(tag1));
 `endif
     events_can_pair = rob_diff_v && bank_diff_v;
   endfunction
@@ -650,10 +686,10 @@ module mosaic_wb_arbiter #(
   /* verilator lint_off UNUSEDSIGNAL */
   logic [WBA_EWB_N-1:0]  renx_offered, robx_live, writex_ok;
   /* verilator lint_on UNUSEDSIGNAL */
-  logic [WBA_TAG_W-1:0]  selx_tag [WBA_EWB_N];
-  logic [WBA_PGEN_W-1:0] selx_gen [WBA_EWB_N];
-  logic [WBA_BANKS-1:0]  selx_bank [WBA_EWB_N];
-  logic [WBA_EWB_N-1:0]  tagx_in_range;
+  logic [WBA_TAG_W-1:0]      selx_tag [WBA_EWB_N];
+  logic [WBA_PGEN_W-1:0]     selx_gen [WBA_EWB_N];
+  logic [WBA_BANK_IDX_W-1:0] selx_bank [WBA_EWB_N];
+  logic [WBA_EWB_N-1:0]      tagx_in_range;
 
   generate
     if (EXTRA_WB > 0) begin : g_extra_wb_dec
@@ -667,7 +703,7 @@ module mosaic_wb_arbiter #(
         assign selx_tag[k]     = pubx_ev[k].dst.tag;
         assign selx_gen[k]     = pubx_ev[k].dst.gen;
         assign tagx_in_range[k]= (32'(selx_tag[k]) < 32'(WBA_PRF_N));
-        assign selx_bank[k]    = WBA_BANKS'(32'(selx_tag[k]) % 32'(WBA_BANKS));
+        assign selx_bank[k]    = tag_bank(selx_tag[k]);
       end
     end else begin : g_no_extra_wb_dec
       assign renx_offered  = '0;
@@ -686,18 +722,18 @@ module mosaic_wb_arbiter #(
   // bank is written; every other bank's port is idle.
   logic [WBA_TAG_W-1:0]           sel_tag, sel1_tag;
   logic [WBA_PGEN_W-1:0]          sel_gen, sel1_gen;
-  logic [WBA_BANKS-1:0]           sel_bank, sel1_bank;
+  logic [WBA_BANK_IDX_W-1:0]      sel_bank, sel1_bank;
   logic                           tag_in_range, tag1_in_range;
 
   assign sel_tag       = pub_ev.dst.tag;
   assign sel_gen       = pub_ev.dst.gen;
   assign tag_in_range  = (32'(sel_tag) < 32'(WBA_PRF_N));
-  assign sel_bank      = WBA_BANKS'(32'(sel_tag) % 32'(WBA_BANKS));
+  assign sel_bank      = tag_bank(sel_tag);
 
   assign sel1_tag      = pub1_ev.dst.tag;
   assign sel1_gen      = pub1_ev.dst.gen;
   assign tag1_in_range = (32'(sel1_tag) < 32'(WBA_PRF_N));
-  assign sel1_bank     = WBA_BANKS'(32'(sel1_tag) % 32'(WBA_BANKS));
+  assign sel1_bank     = tag_bank(sel1_tag);
 
   always_comb begin
     prf_wr_en        = {WBA_BANKS{1'b0}};
@@ -706,14 +742,14 @@ module mosaic_wb_arbiter #(
     prf_wr_gen       = {(WBA_BANKS*WBA_PGEN_W){1'b0}};
     prf_wr_data      = {(WBA_BANKS*WBA_XLEN){1'b0}};
     for (int unsigned b = 0; b < WBA_BANKS; b++) begin
-      if (write_ok && tag_in_range && (sel_bank == WBA_BANKS'(b))) begin
+      if (write_ok && tag_in_range && (sel_bank == WBA_BANK_IDX_W'(b))) begin
         prf_wr_en[b]                    = 1'b1;
         prf_wr_gen_valid[b]             = 1'b1;
         prf_wr_tag[b*WBA_TAG_W +: WBA_TAG_W]   = sel_tag;
         prf_wr_gen[b*WBA_PGEN_W +: WBA_PGEN_W] = sel_gen;
         prf_wr_data[b*WBA_XLEN +: WBA_XLEN]    = pub_ev.value;
       end
-      if (write1_ok && tag1_in_range && (sel1_bank == WBA_BANKS'(b))) begin
+      if (write1_ok && tag1_in_range && (sel1_bank == WBA_BANK_IDX_W'(b))) begin
         prf_wr_en[b]                    = 1'b1;
         prf_wr_gen_valid[b]             = 1'b1;
         prf_wr_tag[b*WBA_TAG_W +: WBA_TAG_W]   = sel1_tag;
@@ -722,7 +758,7 @@ module mosaic_wb_arbiter #(
       end
       if (EXTRA_WB > 0) begin
         for (int k = 0; k < int'(EXTRA_WB); k++) begin
-          if (writex_ok[k] && tagx_in_range[k] && (selx_bank[k] == WBA_BANKS'(b))) begin
+          if (writex_ok[k] && tagx_in_range[k] && (selx_bank[k] == WBA_BANK_IDX_W'(b))) begin
             prf_wr_en[b]                    = 1'b1;
             prf_wr_gen_valid[b]             = 1'b1;
             prf_wr_tag[b*WBA_TAG_W +: WBA_TAG_W]   = selx_tag[k];
@@ -873,6 +909,10 @@ module mosaic_wb_arbiter #(
   endgenerate
 
   // -------------------------------------------------------------- value stash
+  // Simulation/RVFI-only retire value stash: execution reads values from the
+  // PRF and wakeup bypass, never from this retire-trace sideband. Gated out
+  // in synthesis so ROB_N x XLEN flip-flops and wide read muxes synthesize to 0.
+`ifndef SYNTHESIS
   logic [WBA_ROB_N-1:0]   stash_valid_q;
   logic [WBA_XLEN-1:0]    stash_value_q [0:WBA_ROB_N-1];
 
@@ -881,6 +921,12 @@ module mosaic_wb_arbiter #(
     assign stash_value[lane] = stash_valid_q[stash_rd[lane]]
                               ? stash_value_q[stash_rd[lane]] : '0;
   end
+`else
+  for (genvar lane = 0; lane < RET_LANES; lane++) begin : g_stash_read
+    assign stash_valid[lane] = 1'b0;
+    assign stash_value[lane] = '0;
+  end
+`endif
 
   // --------------------------------------------------------- collision count
   // Two completions pending in one cycle whose destinations share a bank cannot
@@ -893,8 +939,6 @@ module mosaic_wb_arbiter #(
   // the bank index is clog2 of the bank count, floored at one bit.
   localparam int unsigned WBA_HIT_W =
       (SOURCES < 15) ? 4 : $clog2(SOURCES + 1);
-  localparam int unsigned WBA_BANK_IDX_W =
-      (WBA_BANKS > 1) ? $clog2(WBA_BANKS) : 1;
   logic [WBA_HIT_W-1:0] bank_hits [0:WBA_BANKS-1];
   logic [31:0] extra_on_bank;
   logic [WBA_BANK_IDX_W-1:0] pend_bank;
@@ -902,7 +946,7 @@ module mosaic_wb_arbiter #(
   always_comb begin
     for (int unsigned b = 0; b < WBA_BANKS; b++) bank_hits[b] = '0;
     for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
-      pend_bank = WBA_BANK_IDX_W'(32'(pend_ev[i].dst.tag) % 32'(WBA_BANKS));
+      pend_bank = tag_bank(pend_ev[i].dst.tag);
       if (pend_v[i]) bank_hits[pend_bank] = bank_hits[pend_bank] + 1'b1;
     end
     extra_on_bank = 32'd0;
@@ -1063,7 +1107,9 @@ module mosaic_wb_arbiter #(
     if (rst) begin
       pend_v        <= {WBA_PRODUCERS{1'b0}};
       rt_valid      <= {WBA_PRF_N{1'b0}};
+`ifndef SYNTHESIS
       stash_valid_q <= {WBA_ROB_N{1'b0}};
+`endif
     end else begin
       // Publish frees the selected slots; a new completion takes a slot whose
       // `prod_ready` was high.
@@ -1085,8 +1131,7 @@ module mosaic_wb_arbiter #(
       // "conflicting results are lost, not delayed" stated as a defect.
       for (int unsigned i = 0; i < WBA_PRODUCERS; i++) begin
         if (publish && pend_v[i] && (sel != WBA_SEL_W'(i))) begin
-          if ((32'(pend_ev[i].dst.tag) % 32'(WBA_BANKS)) ==
-              (32'(sel_tag) % 32'(WBA_BANKS))) begin
+          if (tag_bank(pend_ev[i].dst.tag) == tag_bank(sel_tag)) begin
             pend_v[i] <= 1'b0;
           end
         end
@@ -1110,28 +1155,34 @@ module mosaic_wb_arbiter #(
       if (write_ok) begin
         rt_valid[sel_tag] <= 1'b1;
         rt_gen[sel_tag]   <= sel_gen[WBA_IGEN_W-1:0];
+`ifndef SYNTHESIS
         if (pub_ev.id.uop_index == '0) begin
           stash_valid_q[pub_ev.id.rob_index] <= 1'b1;
           stash_value_q[pub_ev.id.rob_index] <= pub_ev.value;
         end
+`endif
       end
       if (write1_ok) begin
         rt_valid[sel1_tag] <= 1'b1;
         rt_gen[sel1_tag]   <= sel1_gen[WBA_IGEN_W-1:0];
+`ifndef SYNTHESIS
         if (pub1_ev.id.uop_index == '0) begin
           stash_valid_q[pub1_ev.id.rob_index] <= 1'b1;
           stash_value_q[pub1_ev.id.rob_index] <= pub1_ev.value;
         end
+`endif
       end
       if (EXTRA_WB > 0) begin
         for (int k = 0; k < int'(EXTRA_WB); k++) begin
           if (writex_ok[k]) begin
             rt_valid[selx_tag[k]] <= 1'b1;
             rt_gen[selx_tag[k]]   <= selx_gen[k][WBA_IGEN_W-1:0];
+`ifndef SYNTHESIS
             if (pubx_ev[k].id.uop_index == '0) begin
               stash_valid_q[pubx_ev[k].id.rob_index] <= 1'b1;
               stash_value_q[pubx_ev[k].id.rob_index] <= pubx_ev[k].value;
             end
+`endif
           end
         end
       end
