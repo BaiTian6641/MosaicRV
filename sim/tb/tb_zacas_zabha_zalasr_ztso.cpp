@@ -228,13 +228,22 @@ class Imem {
     uint64_t addr = 0;
     uint32_t id = 0;
     uint32_t epoch = 0;
+    uint8_t  size = 2;
   };
   explicit Imem(const ProgImage* img) : img_(img) {}
   bool HasResponse() const { return !ready_.empty(); }
   const Req& Response() const { return ready_.front(); }
-  uint32_t ResponseWord() const { return img_->Word(ready_.front().addr); }
-  void Accept(uint64_t addr, uint32_t id, uint32_t epoch) {
-    inflight_.push_back({{addr, id, epoch}, 1});
+  uint64_t ResponseData() const {
+    const Req& r = ready_.front();
+    if (r.size >= 3) {
+      const uint64_t base = r.addr & ~7ull;
+      return static_cast<uint64_t>(img_->Word(base)) |
+             (static_cast<uint64_t>(img_->Word(base + 4)) << 32);
+    }
+    return img_->Word(r.addr);
+  }
+  void Accept(uint64_t addr, uint32_t id, uint32_t epoch, uint8_t size) {
+    inflight_.push_back({{addr, id, epoch, size}, 1});
   }
   void PopResponse() { ready_.pop_front(); }
   void Advance() {
@@ -301,11 +310,11 @@ class Harness {
     dut_->imem_rsp_valid_i = imem_.HasResponse() ? 1 : 0;
     if (imem_.HasResponse()) {
       const Imem::Req& r = imem_.Response();
-      dut_->imem_rsp_rdata_i = imem_.ResponseWord();
+      dut_->imem_rsp_rdata_i = imem_.ResponseData();
       dut_->imem_rsp_fault_i = 0;
       dut_->imem_rsp_id_i = r.id;
       dut_->imem_rsp_epoch_i = r.epoch;
-      dut_->imem_rsp_len_i = 4;
+      dut_->imem_rsp_len_i = (r.size >= 3) ? 8 : 4;
     } else {
       dut_->imem_rsp_rdata_i = 0;
       dut_->imem_rsp_fault_i = 0;
@@ -346,7 +355,8 @@ class Harness {
 
     if (bus_reset_.MayAccept(rst, (dut_->imem_req_valid_o != 0) &&
                                       (dut_->imem_req_ready_i != 0))) {
-      imem_.Accept(dut_->imem_req_addr_o, dut_->imem_req_id_o, dut_->imem_req_epoch_o);
+      imem_.Accept(dut_->imem_req_addr_o, dut_->imem_req_id_o, dut_->imem_req_epoch_o,
+                   dut_->imem_req_size_o);
     }
     if (bus_reset_.MayDeliver(rst) && (dut_->imem_rsp_valid_i != 0) &&
         (dut_->imem_rsp_ready_o != 0)) {
@@ -1055,21 +1065,206 @@ void TestPointerMaskingAtomics(Vmosaic_core_tb* dut) {
   std::printf("[PASS] Scenario 5: Smnpm + Ssnpm AGU pointer masking on Zacas/Zabha/Zalasr\n");
 }
 
+// ============================================================================
+// Scenario 6: Back-to-back Zalasr ordering & bus aq/rl flags under dual-mem
+//             dispatch (plain ld + ld.aq, ld.aq + plain ld, sd.aqrl + plain ld,
+//             plain sd + sd.rl). Catches mem2 aq/rl drop on DSP_DUAL_MEM tiers!
+// ============================================================================
+void TestZalasrDualMemOrdering(Vmosaic_core_tb* dut) {
+  ProgImage img;
+  mosaic::MemoryModel mem;
+  Asm a(kRamBase);
+
+  const uint64_t kPlainLd   = kScratch + 0x00;
+  const uint64_t kAqLd1     = kScratch + 0x08;
+  const uint64_t kAqLd2     = kScratch + 0x10;
+  const uint64_t kYngLd1    = kScratch + 0x18;
+  const uint64_t kStAqRl    = kScratch + 0x20;
+  const uint64_t kAfterStLd = kScratch + 0x28;
+  const uint64_t kPlainSt   = kScratch + 0x30;
+  const uint64_t kStRl      = kScratch + 0x38;
+
+  WriteMem64(&mem, kPlainLd,   0x1111222233334444ull);
+  WriteMem64(&mem, kAqLd1,     0x8888777766665555ull);
+  WriteMem64(&mem, kAqLd2,     0x9999AAAABBBBCCCCull);
+  WriteMem64(&mem, kYngLd1,    0x123456789ABCDEF0ull);
+  WriteMem64(&mem, kStAqRl,    0x0000000000000000ull);
+  WriteMem64(&mem, kAfterStLd, 0xFEEDFACECAFEBEEFull);
+  WriteMem64(&mem, kPlainSt,   0x0000000000000000ull);
+  WriteMem64(&mem, kStRl,      0x0000000000000000ull);
+
+  a.Li32(S1, static_cast<uint32_t>(kFrame));
+
+  // 6a. Back-to-back plain `ld` immediately followed by `ld.aq` (both bases ready!)
+  a.Li32(A0, static_cast<uint32_t>(kPlainLd));
+  a.Li32(A1, static_cast<uint32_t>(kAqLd1));
+  a.Emit(0x0330000Fu);  // fence rw, rw (ensure A0/A1 ready before pair)
+  a.Ld(A2, A0, 0);
+  a.LasrLoad(F3_D, 1, 0, A3, A1);  // ld.aq a3, (a1)
+  a.Sd(A2, S1, 0);
+  a.Sd(A3, S1, 8);
+
+  // 6b. Back-to-back `ld.aq` immediately followed by younger plain `ld`
+  a.Li32(A0, static_cast<uint32_t>(kAqLd2));
+  a.Li32(A1, static_cast<uint32_t>(kYngLd1));
+  a.Emit(0x0330000Fu);
+  a.LasrLoad(F3_D, 1, 0, A2, A0);  // ld.aq a2, (a0)
+  a.Ld(A3, A1, 0);                 // younger plain ld must NOT overtake ld.aq
+  a.Sd(A2, S1, 16);
+  a.Sd(A3, S1, 24);
+
+  // 6c. Back-to-back `sd.aqrl` immediately followed by younger plain `ld` (diff + same addr)
+  a.Li32(A0, static_cast<uint32_t>(kStAqRl));
+  a.Li32(A1, static_cast<uint32_t>(kAfterStLd));
+  a.Li64(T0, 0xDEAD1234BEEF5678ull, T6);
+  a.Emit(0x0330000Fu);
+  a.LasrStore(F3_D, 1, 1, T0, A0);  // sd.aqrl t0, (a0)
+  a.Ld(A2, A1, 0);                  // younger plain ld (diff addr) must issue AFTER sd.aqrl
+  a.Ld(A3, A0, 0);                  // younger plain ld (same addr) sees stored value
+  a.Sd(A2, S1, 32);
+  a.Sd(A3, S1, 40);
+
+  // 6d. Back-to-back plain `sd` immediately followed by `sd.rl`
+  a.Li32(A0, static_cast<uint32_t>(kPlainSt));
+  a.Li32(A1, static_cast<uint32_t>(kStRl));
+  a.Li64(T0, 0x0102030405060708ull, T6);
+  a.Li64(T1, 0xF1F2F3F4F5F6F7F8ull, T6);
+  a.Emit(0x0330000Fu);
+  a.Sd(T0, A0, 0);
+  a.LasrStore(F3_D, 0, 1, T1, A1);  // sd.rl t1, (a1)
+
+  EmitToHost(&a);
+  a.Finish(&img);
+
+  Harness h(dut, &img, &mem, "ZalasrDualMem");
+  h.Reset();
+  h.RunUntilToHost();
+
+  CheckEq("6: unexpected traps",  h.traps().size(), 0);
+  CheckEq("6a plain ld val",      ReadMem64(&mem, kFrame + 0),  0x1111222233334444ull);
+  CheckEq("6a ld.aq val",         ReadMem64(&mem, kFrame + 8),  0x8888777766665555ull);
+  CheckEq("6b ld.aq val",         ReadMem64(&mem, kFrame + 16), 0x9999AAAABBBBCCCCull);
+  CheckEq("6b yng ld val",        ReadMem64(&mem, kFrame + 24), 0x123456789ABCDEF0ull);
+  CheckEq("6c after-st ld val",   ReadMem64(&mem, kFrame + 32), 0xFEEDFACECAFEBEEFull);
+  CheckEq("6c same-addr ld val",  ReadMem64(&mem, kFrame + 40), 0xDEAD1234BEEF5678ull);
+  CheckEq("6c sd.aqrl mem",       ReadMem64(&mem, kStAqRl),     0xDEAD1234BEEF5678ull);
+  CheckEq("6d plain sd mem",      ReadMem64(&mem, kPlainSt),    0x0102030405060708ull);
+  CheckEq("6d sd.rl mem",         ReadMem64(&mem, kStRl),       0xF1F2F3F4F5F6F7F8ull);
+
+  bool saw_aq1 = false, saw_aq2 = false, saw_yng1 = false;
+  bool saw_st_aqrl = false, saw_after_st = false, saw_st_rl = false;
+  uint64_t cyc_aq2 = 0, cyc_yng1 = 0, cyc_st_aqrl = 0, cyc_after_st = 0;
+
+  for (const auto& b : h.beats()) {
+    if (!b.we && b.addr == kAqLd1) {
+      if (!b.aq) Fail("ZalasrDualMem", "6a: ld.aq after plain ld dropped aq=1 on data bus!");
+      saw_aq1 = true;
+    }
+    if (!b.we && b.addr == kAqLd2) {
+      if (!b.aq) Fail("ZalasrDualMem", "6b: ld.aq before plain ld dropped aq=1 on data bus!");
+      saw_aq2 = true;
+      cyc_aq2 = b.cycle;
+    }
+    if (!b.we && b.addr == kYngLd1) {
+      saw_yng1 = true;
+      cyc_yng1 = b.cycle;
+    }
+    if (b.we && b.addr == kStAqRl) {
+      if (!b.aq || !b.rl) {
+        Fail("ZalasrDualMem", "6c: sd.aqrl dropped aq/rl flags on data bus!");
+      }
+      saw_st_aqrl = true;
+      cyc_st_aqrl = b.cycle;
+    }
+    if (!b.we && b.addr == kAfterStLd) {
+      saw_after_st = true;
+      cyc_after_st = b.cycle;
+    }
+    if (b.we && b.addr == kStRl) {
+      if (!b.rl) Fail("ZalasrDualMem", "6d: sd.rl after plain sd dropped rl=1 on data bus!");
+      saw_st_rl = true;
+    }
+  }
+
+  CheckEq("6a saw ld.aq beat",      saw_aq1 ? 1 : 0, 1);
+  CheckEq("6b saw ld.aq beat",      saw_aq2 ? 1 : 0, 1);
+  CheckEq("6b saw yng ld beat",     saw_yng1 ? 1 : 0, 1);
+  CheckEq("6c saw sd.aqrl beat",    saw_st_aqrl ? 1 : 0, 1);
+  CheckEq("6c saw after-st ld",     saw_after_st ? 1 : 0, 1);
+  CheckEq("6d saw sd.rl beat",      saw_st_rl ? 1 : 0, 1);
+
+  if (cyc_yng1 <= cyc_aq2) {
+    Fail("ZalasrDualMem", "6b: younger plain ld overtook ld.aq (ld cycle=" +
+                              Dec(cyc_yng1) + " <= ld.aq cycle=" + Dec(cyc_aq2) + ")");
+  }
+  if (cyc_after_st <= cyc_st_aqrl) {
+    Fail("ZalasrDualMem", "6c: younger plain ld overtook sd.aqrl (ld cycle=" +
+                              Dec(cyc_after_st) + " <= sd.aqrl cycle=" + Dec(cyc_st_aqrl) + ")");
+  }
+  std::printf("[PASS] Scenario 6: Zalasr back-to-back dual-mem ordering (aq/rl bus flags & strict acquire/release order)\n");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
+  bool use_reporter = false;
+  for (int i = 1; i < argc; i++) {
+    if (std::string(argv[i]) == "--case") {
+      use_reporter = true;
+      break;
+    }
+  }
   Vmosaic_core_tb dut;
+  if (!use_reporter) {
+    try {
+      TestZacas(&dut);
+      TestZabha(&dut);
+      TestZalasr(&dut);
+      TestZtsoCsr(&dut);
+      TestPointerMaskingAtomics(&dut);
+      TestZalasrDualMemOrdering(&dut);
+    } catch (const Failure& f) {
+      std::fprintf(stderr, "[FAIL] %s\n", f.what.c_str());
+      dut.final();
+      return 1;
+    }
+    std::printf("ALL WAVE 13B-5 E2E SCENARIOS PASSED!\n");
+    dut.final();
+    return 0;
+  }
+
+  mosaic::Options options;
+  std::string error;
+  if (!mosaic::Options::Parse(argc, argv, &options, &error)) {
+    std::fprintf(stderr, "%s\n", error.c_str());
+    return mosaic::kExitUsage;
+  }
+  mosaic::Reporter reporter(options,
+                            std::string("Verilator ") + Verilated::productVersion());
+  bool passed = true;
+  std::string detail;
   try {
     TestZacas(&dut);
+    reporter.Check(true, "Scenario 1: Zacas amocas.{b,h,w,d}");
     TestZabha(&dut);
+    reporter.Check(true, "Scenario 2: Zabha 9 ops x {.b,.h}");
     TestZalasr(&dut);
+    reporter.Check(true, "Scenario 3: Zalasr l*.aq & s*.rl");
     TestZtsoCsr(&dut);
+    reporter.Check(true, "Scenario 4: Dynamic Ztso CSR 0x7C1");
     TestPointerMaskingAtomics(&dut);
+    reporter.Check(true, "Scenario 5: Smnpm + Ssnpm AGU pointer masking");
+    TestZalasrDualMemOrdering(&dut);
+    reporter.Check(true, "Scenario 6: Zalasr back-to-back dual-mem ordering");
+    detail = "scenarios=6 checks=" + Dec(reporter.checks()) +
+             " seed=" + Dec(options.seed);
   } catch (const Failure& f) {
-    std::fprintf(stderr, "[FAIL] %s\n", f.what.c_str());
-    return 1;
+    reporter.Mismatch(f.what, "Wave 13B-5 Zacas/Zabha/Zalasr/Ztso contract holds",
+                      "contract violated");
+    passed = false;
+    detail = "contract violated: " + f.what;
   }
-  std::printf("ALL WAVE 13B-5 E2E SCENARIOS PASSED!\n");
-  return 0;
+  dut.final();
+  return reporter.Finish(passed ? "PASS" : "FAIL", detail);
 }

@@ -94,7 +94,9 @@ module mosaic_amo_unit (
     output logic                       held_is_sc_o,
 
     // ------------------------------------------- Wave 13B-5: Zacas CAS engine
-    // Strictly atomic read-compare-conditional-write FSM for amocas.{b,h,w,d}.
+    // Strictly atomic read-compare-conditional-write FSM for scalar amocas.{b,h,w,d}
+    // (scope limit: RV64 128-bit pair amocas.q / funct3=100 is not implemented here
+    // and traps illegal at decode).
     // Runs at the core's non-speculative ROB-head serialization point:
     //   1. Checks alignment first (EXC_STORE_MISALIGNED), then PMP (EXC_STORE_ACCESS);
     //      faults produce zero memory beats.
@@ -276,29 +278,12 @@ module mosaic_amo_unit (
   // --------------------------------------------------------- sequential state
   always_ff @(posedge clk) begin
     if (rst) begin
+      // Reset-free payload discipline (matching mosaic_lsu_endpoint / mosaic_ram):
+      // only the control/valid state registers are reset; staging and CAS
+      // payload registers are written before any consumer can observe them.
       valid_q         <= 1'b0;
-      id_q            <= '0;
-      op_q            <= mosaic_pkg::AMO_ADD;
-      aq_q            <= 1'b0;
-      rl_q            <= 1'b0;
-      is_amo_q        <= 1'b0;
-      is_lr_q         <= 1'b0;
-      is_sc_q         <= 1'b0;
-      operand_q       <= {XLEN{1'b0}};
-
       cas_state_q     <= CAS_IDLE;
       cas_rsp_valid_q <= 1'b0;
-      cas_rsp_q       <= '0;
-      cas_id_q        <= '0;
-      cas_addr_q      <= {XLEN{1'b0}};
-      cas_tval_q      <= {XLEN{1'b0}};
-      cas_size_q      <= 3'd0;
-      cas_swap_q      <= {XLEN{1'b0}};
-      cas_exp_q       <= {XLEN{1'b0}};
-      cas_aq_q        <= 1'b0;
-      cas_rl_q        <= 1'b0;
-      cas_old_sext_q  <= {XLEN{1'b0}};
-      cas_new_win_q   <= {XLEN{1'b0}};
 `ifdef MOSAIC_ZACAS_MUTANT_NONATOMIC_CMP
       cas_def_wr_q    <= 1'b0;
 `endif
