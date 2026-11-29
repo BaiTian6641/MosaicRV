@@ -1,0 +1,129 @@
+// ============================================================================
+// w4_chimera_mpu_pkg.sv -- Canonical Product Package for MosaicRV W4-Chimera-MPU
+// (MR-MPU-H: Full-RVA23U64 + RVA23S64 + Mandatory RVV 1.0 + Dynamic Ztso +
+// Native Zacas/Zabha/Zalasr + Smnpm/Ssnpm Application & Embedded MPU Core).
+//
+// Strictly MosaicRV native product definitions: zero duplicated core RTL,
+// zero vendor-proprietary ISA dependencies, zero $mod/$div operators.
+// ============================================================================
+
+`ifndef W4_CHIMERA_MPU_PKG_SV_
+`define W4_CHIMERA_MPU_PKG_SV_
+
+package w4_chimera_mpu_pkg;
+  /* verilator lint_off UNUSEDPARAM */
+
+  // ------------------------------------------------------- Product identity
+  localparam logic [31:0] W4_PRODUCT_ID     = 32'h5734_4D50; // ASCII "W4MP"
+  localparam logic [15:0] W4_VERSION_MAJOR  = 16'd1;
+  localparam logic [15:0] W4_VERSION_MINOR  = 16'd0;
+
+  // ------------------------------------------------ SKU & Node Enumerations
+  typedef enum logic [1:0] {
+    SKU_STANDARD = 2'd0, // 1x 128-bit RVV 1.0 VPU lane (compact balanced MPU)
+    SKU_N1       = 2'd1  // 2x 128-bit RVV 1.0 VPU lanes (high-throughput vector MPU)
+  } w4_sku_e;
+
+  typedef enum logic [2:0] {
+    NODE_SKY130HD     = 3'd0, // SkyWater 130nm HD open foundry PDK (150 MHz target)
+    NODE_IHP_SG13G2   = 3'd1, // IHP 130nm SG13G2 open foundry PDK (200 MHz target)
+    NODE_NANGATE45    = 3'd2, // Nangate45 45nm academic PDK (900 MHz target)
+    NODE_FOUNDRY_28_12 = 3'd3, // Generic 28nm/12nm foundry pack (1.2-2.0 GHz target)
+    NODE_FOUNDRY_5_3  = 3'd4  // Generic 5nm/3nm advanced foundry pack (3.0 GHz analytical)
+  } w4_node_e;
+
+  // ---------------------------------------- Canonical W4-Chimera-MPU Geometry
+  localparam int unsigned W4_XLEN            = 64;
+  localparam int unsigned W4_VLEN            = 128;
+  localparam int unsigned W4_ELEN            = 64;
+
+  localparam int unsigned W4_FETCH_WIDTH     = 4;
+  localparam int unsigned W4_DECODE_WIDTH    = 4;
+  localparam int unsigned W4_RENAME_WIDTH    = 4;
+  localparam int unsigned W4_DISPATCH_WIDTH  = 4;
+  localparam int unsigned W4_RETIRE_WIDTH    = 4;
+
+  localparam int unsigned W4_ROB_ENTRIES     = 128;
+  localparam int unsigned W4_LQ_ENTRIES      = 32;
+  localparam int unsigned W4_SQ_ENTRIES      = 24;
+  localparam int unsigned W4_L1I_BYTES       = 65536; // 64 KiB (256 sets x 4 ways x 64B)
+  localparam int unsigned W4_L1D_BYTES       = 65536; // 64 KiB (256 sets x 4 ways x 64B)
+  localparam int unsigned W4_CACHE_LINE_B    = 64;
+
+  localparam int unsigned W4_STD_VPU_LANES   = 1;
+  localparam int unsigned W4_N1_VPU_LANES    = 2;
+
+  // Mandatory product feature invariants for W4-Chimera-MPU
+  localparam bit          W4_VEC_ENABLE      = 1'b1; // Mandatory RVV 1.0
+  localparam bit          W4_ENABLE_PRED     = 1'b0; // Single shared BPU (no dup in u_fetch)
+  localparam bit          W4_ZTSO_SNOOP_EN   = 1'b1; // Live mosaic_ztso_snoop engine
+
+  // --------------------------------------------- Industry Bus Types & Widths
+  localparam int unsigned W4_ADDR_W          = 64;
+  localparam int unsigned W4_DATA_W          = 64;
+  localparam int unsigned W4_STRB_W          = W4_DATA_W / 8;
+
+  // AMBA AXI4 defaults
+  localparam int unsigned W4_AXI_ID_W        = 4;
+  localparam logic [W4_AXI_ID_W-1:0] W4_AXI_ID_IMEM = 4'd0;
+  localparam logic [W4_AXI_ID_W-1:0] W4_AXI_ID_DMEM = 4'd1;
+
+  localparam logic [1:0] AXI_BURST_FIXED     = 2'b00;
+  localparam logic [1:0] AXI_BURST_INCR      = 2'b01;
+  localparam logic [1:0] AXI_BURST_WRAP      = 2'b10;
+
+  localparam logic [1:0] AXI_RESP_OKAY       = 2'b00;
+  localparam logic [1:0] AXI_RESP_EXOKAY     = 2'b01;
+  localparam logic [1:0] AXI_RESP_SLVERR     = 2'b10;
+  localparam logic [1:0] AXI_RESP_DECERR     = 2'b11;
+
+  // TileLink TL-UH / TL-C defaults & opcodes (TileLink 1.8.1)
+  localparam int unsigned W4_TL_SRC_W        = 4;
+  localparam int unsigned W4_TL_SINK_W       = 4;
+  localparam int unsigned W4_TL_SIZE_W       = 3;
+
+  localparam logic [2:0] TL_A_PUT_FULL_DATA    = 3'd0;
+  localparam logic [2:0] TL_A_PUT_PARTIAL_DATA = 3'd1;
+  localparam logic [2:0] TL_A_ARITHMETIC_DATA  = 3'd2;
+  localparam logic [2:0] TL_A_LOGICAL_DATA     = 3'd3;
+  localparam logic [2:0] TL_A_GET              = 3'd4;
+  localparam logic [2:0] TL_A_INTENT           = 3'd5;
+  localparam logic [2:0] TL_A_ACQUIRE_BLOCK    = 3'd6;
+  localparam logic [2:0] TL_A_ACQUIRE_PERM     = 3'd7;
+
+  localparam logic [2:0] TL_B_PROBE_BLOCK      = 3'd6;
+  localparam logic [2:0] TL_B_PROBE_PERM       = 3'd7;
+
+  localparam logic [2:0] TL_C_PROBE_ACK        = 3'd4;
+  localparam logic [2:0] TL_C_PROBE_ACK_DATA   = 3'd5;
+  localparam logic [2:0] TL_C_RELEASE          = 3'd6;
+  localparam logic [2:0] TL_C_RELEASE_DATA     = 3'd7;
+
+  localparam logic [2:0] TL_D_ACCESS_ACK       = 3'd0;
+  localparam logic [2:0] TL_D_ACCESS_ACK_DATA  = 3'd1;
+  localparam logic [2:0] TL_D_HINT_ACK         = 3'd2;
+  localparam logic [2:0] TL_D_GRANT            = 3'd4;
+  localparam logic [2:0] TL_D_GRANT_DATA       = 3'd5;
+  localparam logic [2:0] TL_D_RELEASE_ACK      = 3'd6;
+
+  // Common typed buses
+  typedef logic [W4_ADDR_W-1:0]   w4_addr_t;
+  typedef logic [W4_DATA_W-1:0]   w4_data_t;
+  typedef logic [W4_STRB_W-1:0]   w4_strb_t;
+  typedef logic [W4_AXI_ID_W-1:0] w4_axi_id_t;
+  typedef logic [W4_TL_SRC_W-1:0] w4_tl_src_t;
+
+  // Helper: VPU lane count for the selected SKU
+  function automatic int unsigned w4_sku_vpu_lanes(input w4_sku_e sku);
+    begin
+      case (sku)
+        SKU_N1:  w4_sku_vpu_lanes = W4_N1_VPU_LANES;
+        default: w4_sku_vpu_lanes = W4_STD_VPU_LANES;
+      endcase
+    end
+  endfunction
+
+  /* verilator lint_on UNUSEDPARAM */
+endpackage : w4_chimera_mpu_pkg
+
+`endif // W4_CHIMERA_MPU_PKG_SV_

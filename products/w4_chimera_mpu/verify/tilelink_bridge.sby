@@ -1,0 +1,27 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 14
+prove: mode prove
+prove: depth 10
+cover: mode cover
+cover: depth 14
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. w4_chimera_mpu_tilelink_bridge.sv tilelink_bridge_harness.sv
+prove: read -formal -sv -I. w4_chimera_mpu_tilelink_bridge.sv tilelink_bridge_harness.sv
+cover: read -formal -sv -DFORMAL_COVER -I. w4_chimera_mpu_tilelink_bridge.sv tilelink_bridge_harness.sv
+prep -flatten -top tilelink_bridge_harness
+memory_map
+opt -full
+
+[files]
+bus/w4_chimera_mpu_tilelink_bridge.sv
+verify/tilelink_bridge_harness.sv

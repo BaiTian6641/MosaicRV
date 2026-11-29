@@ -1,0 +1,69 @@
+# ============================================================================
+# IEEE 1801 UPF Power Intent -- Advanced 5nm / 3nm Dual-Rail Foundry Pack
+# Product: MosaicRV W4-Chimera-MPU (VDD_CORE logic + VDD_SRAM array rail)
+# ============================================================================
+
+upf_version 2.1
+
+set_design_top w4_chimera_mpu_axi4_top
+
+# Dual-rail supply ports
+create_supply_port VDD_AON
+create_supply_port VDD_CORE
+create_supply_port VDD_SRAM
+create_supply_port VSS
+
+create_supply_net VDD_AON
+create_supply_net VDD_CORE
+create_supply_net VDD_CORE_SW
+create_supply_net VDD_SRAM
+create_supply_net VSS
+
+connect_supply_net VDD_AON  -ports VDD_AON
+connect_supply_net VDD_CORE -ports VDD_CORE
+connect_supply_net VDD_SRAM -ports VDD_SRAM
+connect_supply_net VSS      -ports VSS
+
+create_supply_set SS_AON      -function {power VDD_AON}     -function {ground VSS}
+create_supply_set SS_CORE_SW  -function {power VDD_CORE_SW} -function {ground VSS}
+create_supply_set SS_SRAM_DR  -function {power VDD_SRAM}    -function {ground VSS}
+
+create_power_domain PD_TOP           -include_scope -supply {primary SS_AON}
+create_power_domain PD_CORE          -elements {u_mpu_core} -supply {primary SS_CORE_SW}
+create_power_domain PD_SRAM_DUALRAIL -elements {u_mpu_core/u_core/u_icache_path} -supply {primary SS_SRAM_DR}
+
+create_power_switch SW_CORE \
+    -domain PD_CORE \
+    -input_supply_port  {in  VDD_CORE} \
+    -output_supply_port {out VDD_CORE_SW} \
+    -control_port       {sleep wfi_halt_o} \
+    -on_state           {ON  in {!sleep}} \
+    -off_state          {OFF {sleep}}
+
+set_isolation ISO_CORE_OUT \
+    -domain PD_CORE \
+    -isolation_supply_set SS_AON \
+    -clamp_value 0 \
+    -applies_to outputs \
+    -isolation_signal wfi_halt_o \
+    -isolation_sense high \
+    -location parent
+
+set_level_shifter LS_CORE_TO_SRAM \
+    -domain PD_SRAM_DUALRAIL \
+    -applies_to inputs \
+    -rule low_to_high \
+    -location self
+
+set_level_shifter LS_SRAM_TO_CORE \
+    -domain PD_SRAM_DUALRAIL \
+    -applies_to outputs \
+    -rule high_to_low \
+    -location parent
+
+add_power_state SS_AON     -state {ON  -supply_expr {power == {FULL_ON 0.75} && ground == {FULL_ON 0.0}}}
+add_power_state SS_CORE_SW -state {OD  -supply_expr {power == {FULL_ON 0.85} && ground == {FULL_ON 0.0}}} \
+                           -state {NOM -supply_expr {power == {FULL_ON 0.75} && ground == {FULL_ON 0.0}}} \
+                           -state {OFF -supply_expr {power == {OFF}          && ground == {FULL_ON 0.0}}}
+add_power_state SS_SRAM_DR -state {ON  -supply_expr {power == {FULL_ON 0.85} && ground == {FULL_ON 0.0}}} \
+                           -state {RET -supply_expr {power == {FULL_ON 0.65} && ground == {FULL_ON 0.0}}}

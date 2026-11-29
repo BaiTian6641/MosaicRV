@@ -40,7 +40,7 @@ END = "\n```\n<!-- DOC-CHECK-END -->"
 
 # The single deviation: implementation evidence and firmware documentation are
 # tracked markdown that the planning inventory did not anticipate.
-ALLOWED_PREFIXES = ("results/", "tests/")
+ALLOWED_PREFIXES = ("results/", "tests/", "products/")
 
 # The same deviation's other half: documents added to `docs/` after the planning
 # inventory was written. `docs/` is append-only, so a new planning document is

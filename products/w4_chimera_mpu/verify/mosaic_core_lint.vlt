@@ -1,0 +1,11 @@
+// ============================================================================
+// mosaic_core_lint.vlt -- Narrow Verilator lint waiver strictly for one
+// pre-existing cross-file $unit localparam collision between untouched
+// canonical rtl/core/mosaic_cluster.sv (`CL_TAG_W`) and
+// rtl/core/mosaic_ztso_snoop.sv (`CL_TAG_W`).
+//
+// ZERO waivers are applied to any file under products/w4_chimera_mpu/.
+// ============================================================================
+
+`verilator_config
+lint_off -rule VARHIDDEN -file "*/rtl/core/mosaic_ztso_snoop.sv" -match "*CL_TAG_W*"

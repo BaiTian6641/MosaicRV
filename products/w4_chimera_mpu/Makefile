@@ -1,0 +1,229 @@
+# ============================================================================
+# MosaicRV W4-Chimera-MPU Formal Product Makefile
+# One-command lint, SBY formal proofs, live AXI4/Wishbone Verilator boot sims,
+# and native Yosys read_slang synthesis across Nangate45 & Sky130HD.
+#
+# GNU Make 3.81 compatible (no .ONESHELL, no !=).
+# ============================================================================
+
+REPO_ROOT    := $(abspath ../..)
+PROFILE      ?= p3
+GEN_RTL_DIR  := $(REPO_ROOT)/build/$(PROFILE)/rtl
+CORE_RTL_DIR := $(REPO_ROOT)/rtl/core
+COMM_RTL_DIR := $(REPO_ROOT)/rtl/common
+BUILD_DIR    := build
+
+VERILATOR    ?= verilator
+SLANG_TIDY   ?= slang-tidy
+SBY          ?= sby
+PYTHON       ?= python3
+BUILD_JOBS   ?= 8
+
+INC_FLAGS    := -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl -Ibus
+VLIB_FLAGS   := -y $(CORE_RTL_DIR) -y $(COMM_RTL_DIR)
+
+CORE_PKGS    := $(CORE_RTL_DIR)/mosaic_pkg.sv $(CORE_RTL_DIR)/mosaic_uop_pkg.sv
+PROD_PKG     := rtl/w4_chimera_mpu_pkg.sv
+PROD_TOP     := rtl/w4_chimera_mpu_top.sv
+
+BUS_BRIDGES  := bus/w4_chimera_mpu_axi4_bridge.sv \
+                bus/w4_chimera_mpu_tilelink_bridge.sv \
+                bus/w4_chimera_mpu_wishbone_bridge.sv
+
+BUS_TOPS     := bus/w4_chimera_mpu_axi4_top.sv \
+                bus/w4_chimera_mpu_tilelink_top.sv \
+                bus/w4_chimera_mpu_wishbone_top.sv
+
+NODE_RTL     := nodes/sky130hd/w4_sram_1rw_sky130.sv \
+                nodes/sky130hd/w4_icg_sky130.sv \
+                nodes/ihp_sg13g2/w4_sram_1rw_ihp130.sv \
+                nodes/ihp_sg13g2/w4_icg_ihp130.sv \
+                nodes/nangate45/w4_sram_1rw_n45.sv \
+                nodes/nangate45/w4_icg_n45.sv \
+                nodes/foundry_28nm_12nm/w4_sram_1rw_foundry_ecc.sv \
+                nodes/foundry_28nm_12nm/w4_icg_foundry.sv \
+                nodes/foundry_5nm_3nm/w4_sram_1rw_adv_ecc.sv \
+                nodes/foundry_5nm_3nm/w4_icg_adv.sv
+
+# Canonical core RTL entry points for Verilator (resolved via -y without $unit leakage)
+CORE_VENTRY  := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
+                $(CORE_RTL_DIR)/mosaic_core.sv
+
+# Full core RTL closure for slang-tidy --single-unit
+CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
+                $(CORE_RTL_DIR)/mosaic_alu.sv \
+                $(CORE_RTL_DIR)/mosaic_amo_alu.sv \
+                $(CORE_RTL_DIR)/mosaic_amo_unit.sv \
+                $(CORE_RTL_DIR)/mosaic_arbiter.sv \
+                $(CORE_RTL_DIR)/mosaic_bottleneck_ctrl.sv \
+                $(CORE_RTL_DIR)/mosaic_branch_cmp.sv \
+                $(CORE_RTL_DIR)/mosaic_branch_target.sv \
+                $(CORE_RTL_DIR)/mosaic_cache.sv \
+                $(CORE_RTL_DIR)/mosaic_cache_bank.sv \
+                $(CORE_RTL_DIR)/mosaic_cache_line_bridge.sv \
+                $(CORE_RTL_DIR)/mosaic_cfi_unit.sv \
+                $(CORE_RTL_DIR)/mosaic_cluster.sv \
+                $(CORE_RTL_DIR)/mosaic_cluster_bypass.sv \
+                $(CORE_RTL_DIR)/mosaic_csr.sv \
+                $(CORE_RTL_DIR)/mosaic_dataflow_fusion.sv \
+                $(CORE_RTL_DIR)/mosaic_decoder.sv \
+                $(CORE_RTL_DIR)/mosaic_dispatch.sv \
+                $(CORE_RTL_DIR)/mosaic_fetch.sv \
+                $(CORE_RTL_DIR)/mosaic_fp_unit.sv \
+                $(CORE_RTL_DIR)/mosaic_fpu.sv \
+                $(CORE_RTL_DIR)/mosaic_h_exec.sv \
+                $(CORE_RTL_DIR)/mosaic_icache.sv \
+                $(CORE_RTL_DIR)/mosaic_idec_queue.sv \
+                $(CORE_RTL_DIR)/mosaic_imc.sv \
+                $(CORE_RTL_DIR)/mosaic_interrupt.sv \
+                $(CORE_RTL_DIR)/mosaic_iq.sv \
+                $(CORE_RTL_DIR)/mosaic_l1_cache_path.sv \
+                $(CORE_RTL_DIR)/mosaic_lane_broker.sv \
+                $(CORE_RTL_DIR)/mosaic_llb.sv \
+                $(CORE_RTL_DIR)/mosaic_load_queue.sv \
+                $(CORE_RTL_DIR)/mosaic_locality_path.sv \
+                $(CORE_RTL_DIR)/mosaic_lsu_endpoint.sv \
+                $(CORE_RTL_DIR)/mosaic_lsu_pool.sv \
+                $(CORE_RTL_DIR)/mosaic_lt_classifier.sv \
+                $(CORE_RTL_DIR)/mosaic_macro_desc.sv \
+                $(CORE_RTL_DIR)/mosaic_md_unit.sv \
+                $(CORE_RTL_DIR)/mosaic_mpp_gate.sv \
+                $(CORE_RTL_DIR)/mosaic_mshr.sv \
+                $(CORE_RTL_DIR)/mosaic_muldiv.sv \
+                $(CORE_RTL_DIR)/mosaic_owner_fsm.sv \
+                $(CORE_RTL_DIR)/mosaic_pmp.sv \
+                $(CORE_RTL_DIR)/mosaic_predictor.sv \
+                $(CORE_RTL_DIR)/mosaic_prefetch.sv \
+                $(CORE_RTL_DIR)/mosaic_preview_token.sv \
+                $(CORE_RTL_DIR)/mosaic_prf.sv \
+                $(CORE_RTL_DIR)/mosaic_ptw.sv \
+                $(CORE_RTL_DIR)/mosaic_ptw2.sv \
+                $(CORE_RTL_DIR)/mosaic_redirect_arb.sv \
+                $(CORE_RTL_DIR)/mosaic_rename.sv \
+                $(CORE_RTL_DIR)/mosaic_reservation.sv \
+                $(CORE_RTL_DIR)/mosaic_result_fifo.sv \
+                $(CORE_RTL_DIR)/mosaic_retire.sv \
+                $(CORE_RTL_DIR)/mosaic_rob.sv \
+                $(CORE_RTL_DIR)/mosaic_rva23_opt_unit.sv \
+                $(CORE_RTL_DIR)/mosaic_shadow_dvr.sv \
+                $(CORE_RTL_DIR)/mosaic_steering.sv \
+                $(CORE_RTL_DIR)/mosaic_store_queue.sv \
+                $(CORE_RTL_DIR)/mosaic_tile_l0.sv \
+                $(CORE_RTL_DIR)/mosaic_tile_l0_bank.sv \
+                $(CORE_RTL_DIR)/mosaic_tile_rc.sv \
+                $(CORE_RTL_DIR)/mosaic_tlb.sv \
+                $(CORE_RTL_DIR)/mosaic_vec_alu.sv \
+                $(CORE_RTL_DIR)/mosaic_vec_cfg.sv \
+                $(CORE_RTL_DIR)/mosaic_vec_chain.sv \
+                $(CORE_RTL_DIR)/mosaic_vec_crypto.sv \
+                $(CORE_RTL_DIR)/mosaic_vec_desc.sv \
+                $(CORE_RTL_DIR)/mosaic_vec_exec_pool.sv \
+                $(CORE_RTL_DIR)/mosaic_vec_fp.sv \
+                $(CORE_RTL_DIR)/mosaic_vec_lsu.sv \
+                $(CORE_RTL_DIR)/mosaic_vec_rep.sv \
+                $(CORE_RTL_DIR)/mosaic_vec_restart.sv \
+                $(CORE_RTL_DIR)/mosaic_vrf.sv \
+                $(CORE_RTL_DIR)/mosaic_wb_arbiter.sv \
+                $(CORE_RTL_DIR)/mosaic_core.sv
+
+VLINT_FLAGS  := --lint-only -Wall -Wno-DECLFILENAME
+CORE_VLT     := verify/mosaic_core_lint.vlt
+
+.PHONY: help ensure-manifest lint formal sim-axi4 sim-wb synth-bridges verify clean
+
+help:
+	@echo "MosaicRV W4-Chimera-MPU Product Targets:"
+	@echo "  make lint           Verilator -Wall + slang-tidy on all product RTL"
+	@echo "  make formal         Run all 3 SBY formal suites (incl. AXI4 mutant KILLED)"
+	@echo "  make sim-axi4       Build & run live w4_chimera_mpu_axi4_top Verilator boot sim"
+	@echo "  make sim-wb         Build & run live w4_chimera_mpu_wishbone_top Verilator boot sim"
+	@echo "  make synth-bridges  Native Yosys read_slang synth on Nangate45 & Sky130HD"
+	@echo "  make verify         Run lint + formal + sim-axi4 + sim-wb + synth-bridges"
+	@echo "  make clean          Remove local build/ directory"
+
+ensure-manifest:
+	@if [ ! -f "$(GEN_RTL_DIR)/mosaic_cfg_pkg.svh" ]; then \
+	  $(MAKE) -C "$(REPO_ROOT)" PROFILE=$(PROFILE) manifest; \
+	fi
+
+# ---------------------------------------------------------------------- Lint
+lint: ensure-manifest
+	@echo "=== Verilator -Wall lint: bus bridges ==="
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_chimera_mpu_axi4_bridge bus/w4_chimera_mpu_axi4_bridge.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_chimera_mpu_tilelink_bridge bus/w4_chimera_mpu_tilelink_bridge.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_chimera_mpu_wishbone_bridge bus/w4_chimera_mpu_wishbone_bridge.sv
+	@echo "=== Verilator -Wall lint: node SRAM/ICG wrappers ==="
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_sram_1rw_sky130 nodes/sky130hd/w4_sram_1rw_sky130.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_icg_sky130 nodes/sky130hd/w4_icg_sky130.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_sram_1rw_ihp130 nodes/ihp_sg13g2/w4_sram_1rw_ihp130.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_icg_ihp130 nodes/ihp_sg13g2/w4_icg_ihp130.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_sram_1rw_n45 nodes/nangate45/w4_sram_1rw_n45.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_icg_n45 nodes/nangate45/w4_icg_n45.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_sram_1rw_foundry_ecc nodes/foundry_28nm_12nm/w4_sram_1rw_foundry_ecc.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_icg_foundry nodes/foundry_28nm_12nm/w4_icg_foundry.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_sram_1rw_adv_ecc nodes/foundry_5nm_3nm/w4_sram_1rw_adv_ecc.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_icg_adv nodes/foundry_5nm_3nm/w4_icg_adv.sv
+	@echo "=== Verilator -Wall lint: canonical product core & bus tops ==="
+	$(VERILATOR) $(VLINT_FLAGS) $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) --top-module w4_chimera_mpu_top \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP)
+	$(VERILATOR) $(VLINT_FLAGS) $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) --top-module w4_chimera_mpu_axi4_top \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) bus/w4_chimera_mpu_axi4_bridge.sv bus/w4_chimera_mpu_axi4_top.sv
+	$(VERILATOR) $(VLINT_FLAGS) $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) --top-module w4_chimera_mpu_tilelink_top \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) bus/w4_chimera_mpu_tilelink_bridge.sv bus/w4_chimera_mpu_tilelink_top.sv
+	$(VERILATOR) $(VLINT_FLAGS) $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) --top-module w4_chimera_mpu_wishbone_top \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) bus/w4_chimera_mpu_wishbone_bridge.sv bus/w4_chimera_mpu_wishbone_top.sv
+	@echo "=== slang-tidy AST & RTL hygiene check ==="
+	$(SLANG_TIDY) --std 1800-2017 --single-unit $(INC_FLAGS) \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_RTL) $(PROD_TOP) $(BUS_BRIDGES) $(BUS_TOPS) $(NODE_RTL)
+	@echo "PASS: Verilator -Wall + slang-tidy clean (0 warnings, 0 errors)."
+
+# -------------------------------------------------------------------- Formal
+formal:
+	@mkdir -p $(BUILD_DIR)/sby
+	@echo "=== SBY Formal 1/3: axi4_bridge (bmc + prove + cover + mutant_drop_valid) ==="
+	$(SBY) -f --prefix $(BUILD_DIR)/sby/axi4_bridge verify/axi4_bridge.sby
+	@echo "=== SBY Formal 2/3: wishbone_bridge (bmc + prove + cover) ==="
+	$(SBY) -f --prefix $(BUILD_DIR)/sby/wishbone_bridge verify/wishbone_bridge.sby
+	@echo "=== SBY Formal 3/3: tilelink_bridge (bmc + prove + cover) ==="
+	$(SBY) -f --prefix $(BUILD_DIR)/sby/tilelink_bridge verify/tilelink_bridge.sby
+	@echo "PASS: All 3 SBY formal suites passed (including AXI4 mutant KILLED)."
+
+# ---------------------------------------------------- Live Verilator Product Boot
+sim-axi4: ensure-manifest
+	@mkdir -p $(BUILD_DIR)/sim_axi4
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME \
+	  --Mdir $(BUILD_DIR)/sim_axi4 \
+	  -o sim_w4_axi4 \
+	  --top-module w4_chimera_mpu_axi4_top \
+	  $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) \
+	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify)" \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) \
+	  bus/w4_chimera_mpu_axi4_bridge.sv bus/w4_chimera_mpu_axi4_top.sv \
+	  verify/tb_w4_axi4.cpp
+	./$(BUILD_DIR)/sim_axi4/sim_w4_axi4
+
+sim-wb: ensure-manifest
+	@mkdir -p $(BUILD_DIR)/sim_wb
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME \
+	  --Mdir $(BUILD_DIR)/sim_wb \
+	  -o sim_w4_wb \
+	  --top-module w4_chimera_mpu_wishbone_top \
+	  $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) \
+	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify)" \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) \
+	  bus/w4_chimera_mpu_wishbone_bridge.sv bus/w4_chimera_mpu_wishbone_top.sv \
+	  verify/tb_w4_wishbone.cpp
+	./$(BUILD_DIR)/sim_wb/sim_w4_wb
+
+# ----------------------------------------------------------- Yosys Synthesis
+synth-bridges:
+	$(PYTHON) verify/synth_bridges.py
+
+# ------------------------------------------------------------ Master Verify
+verify: lint formal sim-axi4 sim-wb synth-bridges
+	@echo "PASS: W4-Chimera-MPU complete product verification suite PASSED."
+
+clean:
+	rm -rf $(BUILD_DIR)

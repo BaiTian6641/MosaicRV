@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "product_name": "W4-Chimera-MPU",
+  "product_family": "MosaicRV MR-MPU-H",
+  "sku": "SKU_N1",
+  "product_id_hex": "0x57344D50",
+  "version": "1.0",
+  "description": "Canonical MosaicRV W4-Chimera-MPU N1 Vector-Enhanced SKU: 4-wide out-of-order full RVA23U64 + RVA23S64 application/edge MPU core with mandatory 2-lane 128-bit RVV 1.0 VPU (256b/cycle peak vector throughput), 64 KiB L1I + 64 KiB L1D 1RW SRAM caches, dynamic Ztso snoop-violation replay engine, and native Zacas/Zabha/Zalasr atomics.",
+  "isa": {
+    "xlen": 64,
+    "profiles": ["RVA23U64", "RVA23S64"],
+    "privilege_modes": ["M", "S", "H", "U"],
+    "virtual_memory": ["Bare", "Sv39", "Sv39x4", "Svade", "Svpbmt", "Svinval", "Svnapot"],
+    "mandatory_extensions": [
+      "I", "M", "A", "F", "D", "C", "B", "V",
+      "Zicsr", "Zifencei", "Zicntr", "Zihpm", "Zicond", "Zmmul",
+      "Zaamo", "Zalrsc", "Za64rs", "Zacas", "Zabha", "Zalasr", "Zawrs",
+      "Zba", "Zbb", "Zbs", "Zcb", "Zcmop", "Zimop",
+      "Zfa", "Zfhmin", "Zvfhmin", "Zvbb", "Zve64d", "Zkt", "Zvkt",
+      "Zic64b", "Zicbom", "Zicbop", "Zicboz", "Ziccif", "Ziccrse", "Ziccamoa", "Zicclsm",
+      "Zihintpause", "Zihintntl",
+      "Supm", "Ssnpm", "Smnpm", "Ztso"
+    ],
+    "ztso_mode": {
+      "csr_addr": "0x7C1",
+      "csr_name": "mcfg_ztso",
+      "reset_value": 0,
+      "default_memory_model": "RVWMO",
+      "dynamic_enable": true,
+      "rvwmo_overhead_pct": 0.0
+    },
+    "zacas_scope": {
+      "supported_widths": ["amocas.b", "amocas.h", "amocas.w", "amocas.d"],
+      "amocas_q_pair_128b": "traps_illegal_documented_follow_on"
+    }
+  },
+  "microarchitecture": {
+    "fetch_width": 4,
+    "decode_width": 4,
+    "rename_width": 4,
+    "dispatch_width": 4,
+    "retire_width": 4,
+    "rob_entries": 128,
+    "lq_entries": 32,
+    "sq_entries": 24,
+    "clusters": 2,
+    "alu_per_cluster": 2,
+    "muldiv_units": 2,
+    "fpu_units": 1,
+    "lsu_units": 2,
+    "vec_enable": true,
+    "vlen_bits": 128,
+    "elen_bits": 64,
+    "vpu_lanes": 2,
+    "enable_pred_in_fetch": false,
+    "ztso_snoop_en": true,
+    "chimera_fusion_2to1": true,
+    "pmp_entries": 16
+  },
+  "caches": {
+    "line_bytes": 64,
+    "l1i": {
+      "size_bytes": 65536,
+      "sets": 256,
+      "ways": 4,
+      "sram_port_type": "1RW"
+    },
+    "l1d": {
+      "size_bytes": 65536,
+      "sets": 256,
+      "ways": 4,
+      "sram_port_type": "1RW",
+      "non_blocking_hit_under_miss": true
+    }
+  },
+  "bus_interfaces": [
+    "AMBA AXI4 64-bit Master (ID_W=4, LOCK exclusive, coherent snoop sideband)",
+    "TileLink TL-UH / TL-C 64-bit Master (A/B/C/D/E channels, B-Probe -> Ztso snoop)",
+    "Wishbone B4 Pipelined 64-bit Master (CYC/STB/WE/ADR/DAT/SEL/LOCK/ACK/ERR/STALL)"
+  ],
+  "supported_node_packs": [
+    "sky130hd",
+    "ihp_sg13g2",
+    "nangate45",
+    "foundry_28nm_12nm",
+    "foundry_5nm_3nm"
+  ],
+  "rtl_elaboration_note": "Product top w4_chimera_mpu_top.sv derives all signal widths directly from mosaic_cfg_pkg/mosaic_id_pkg so it elaborates cleanly against both canonical build/p3/rtl (64 KiB L1I/L1D, full RVA23S64 + RVV 1.0) and custom W4-wide manifests."
+}

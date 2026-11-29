@@ -1,0 +1,57 @@
+# ============================================================================
+# IEEE 1801 UPF Power Intent -- Generic 28nm / 12nm Foundry Pack
+# Product: MosaicRV W4-Chimera-MPU (PD_TOP always-on bus + PD_CORE + PD_SRAM_RET)
+# ============================================================================
+
+upf_version 2.1
+
+set_design_top w4_chimera_mpu_axi4_top
+
+# Supply ports and nets
+create_supply_port VDD_CORE
+create_supply_port VDD_AON
+create_supply_port VSS
+
+create_supply_net VDD_CORE
+create_supply_net VDD_CORE_SW
+create_supply_net VDD_AON
+create_supply_net VSS
+
+connect_supply_net VDD_CORE -ports VDD_CORE
+connect_supply_net VDD_AON  -ports VDD_AON
+connect_supply_net VSS      -ports VSS
+
+create_supply_set SS_AON      -function {power VDD_AON}     -function {ground VSS}
+create_supply_set SS_CORE_SW  -function {power VDD_CORE_SW} -function {ground VSS}
+create_supply_set SS_SRAM_RET -function {power VDD_CORE}    -function {ground VSS}
+
+# Power domains
+create_power_domain PD_TOP      -include_scope -supply {primary SS_AON}
+create_power_domain PD_CORE     -elements {u_mpu_core} -supply {primary SS_CORE_SW}
+create_power_domain PD_SRAM_RET -elements {u_mpu_core/u_core/u_icache_path} -supply {primary SS_SRAM_RET}
+
+# Power switch for core logic domain
+create_power_switch SW_CORE \
+    -domain PD_CORE \
+    -input_supply_port  {in  VDD_CORE} \
+    -output_supply_port {out VDD_CORE_SW} \
+    -control_port       {sleep wfi_halt_o} \
+    -on_state           {ON  in {!sleep}} \
+    -off_state          {OFF {sleep}}
+
+# Isolation on PD_CORE -> PD_TOP outputs when core is power-gated
+set_isolation ISO_CORE_OUT \
+    -domain PD_CORE \
+    -isolation_supply_set SS_AON \
+    -clamp_value 0 \
+    -applies_to outputs \
+    -isolation_signal wfi_halt_o \
+    -isolation_sense high \
+    -location parent
+
+# Power state table
+add_power_state SS_AON      -state {ON  -supply_expr {power == {FULL_ON 0.90} && ground == {FULL_ON 0.0}}}
+add_power_state SS_CORE_SW  -state {ON  -supply_expr {power == {FULL_ON 0.90} && ground == {FULL_ON 0.0}}} \
+                            -state {OFF -supply_expr {power == {OFF}          && ground == {FULL_ON 0.0}}}
+add_power_state SS_SRAM_RET -state {ON  -supply_expr {power == {FULL_ON 0.90} && ground == {FULL_ON 0.0}}} \
+                            -state {RET -supply_expr {power == {FULL_ON 0.70} && ground == {FULL_ON 0.0}}}
