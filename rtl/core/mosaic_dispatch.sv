@@ -700,6 +700,7 @@ module mosaic_dispatch #(
     logic [DSP_TAG_W-1:0]    dst_tag;
     logic [DSP_IGEN_W-1:0]   dst_gen;
     logic                    dst_x0;
+    logic                    mv_cap_ok;
     logic [DSP_TAG_W-1:0]    s1_tag;
     logic [DSP_IGEN_W-1:0]   s1_gen;
     logic                    s1_x0;
@@ -1734,7 +1735,8 @@ module mosaic_dispatch #(
   // valid bitvector resets cleanly (slang-tidy [RegisterHasNoReset] compliant).
   for (genvar k = 0; k < LANES; k++) begin : g_const_prod
     always_comb begin
-      logic base_alu_c, is_lui_c, is_auipc_c, is_imm0_c;
+      logic base_alu_c, is_lui_c, is_auipc_c, is_imm0_c, is_cchain_c;
+      logic [DSP_XLEN-1:0] cc_sum_v;
       base_alu_c = fast_disp_en_i && dec_valid[k] && dec_ctl[k].valid &&
                    !dec_ctl[k].is_fused && dec_ctl[k].uses_alu && dec_ctl[k].uses_imm &&
                    !dec_ctl[k].uses_rs2 && dec_ctl[k].reg_write &&
@@ -1754,15 +1756,50 @@ module mosaic_dispatch #(
                     (dec_ctl[k].alu_op == mosaic_pkg::ALU_ADDW) ||
                     (dec_ctl[k].alu_op == mosaic_pkg::ALU_OR)   ||
                     (dec_ctl[k].alu_op == mosaic_pkg::ALU_XOR));
-      const_prod_v[k]   = is_lui_c || is_auipc_c || is_imm0_c;
-      const_prod_val[k] = is_auipc_c ? (dec_pc[k] + dec_ctl[k].imm) : dec_ctl[k].imm;
+      // Wave 12E-2C: Constant-chain propagation through c.mv / addi / addiw whose rs1 already hits tag_const_v_q
+      is_cchain_c = base_alu_c && !dec_ctl[k].is_auipc &&
+                    dec_ctl[k].uses_rs1 && (dec_ctl[k].rs1 != 5'd0) &&
+                    !rs_bypass[3*k] && !rs_is_x0[3*k] && !rs_is_fp[3*k] &&
+                    tag_const_v_q[rs_tag[3*k]] &&
+                    (tag_const_gen_q[rs_tag[3*k]] == rs_gen[3*k]) &&
+                    ((dec_ctl[k].alu_op == mosaic_pkg::ALU_ADD) ||
+                     (dec_ctl[k].alu_op == mosaic_pkg::ALU_ADDW));
+      cc_sum_v          = tag_const_val_q[rs_tag[3*k]] + dec_ctl[k].imm;
+      const_prod_v[k]   = is_lui_c || is_auipc_c || is_imm0_c || is_cchain_c;
+      const_prod_val[k] = is_auipc_c  ? (dec_pc[k] + dec_ctl[k].imm)
+                        : is_cchain_c ? ((dec_ctl[k].alu_op == mosaic_pkg::ALU_ADDW)
+                                         ? {{32{cc_sum_v[31]}}, cc_sum_v[31:0]} : cc_sum_v)
+                        : dec_ctl[k].imm;
     end
+  end
+
+  // Wave 12E-2C: Capture ready c.mv / addi / addiw values at dispatch (head & head1) into tag_const_v_q
+  // so subsequent allocations read the result in 0 cycles without waiting for ALU WB or burning PRF reads.
+  logic                 h0_mv_cap_c, h1_mv_cap_c;
+  logic [DSP_XLEN-1:0]  h0_mv_val_c, h1_mv_val_c;
+  always_comb begin
+    logic [DSP_XLEN-1:0] s0_v, s1_v, sum0_v, sum1_v;
+    h0_mv_cap_c = fast_disp_en_i && ins_ok_cluster && head.mv_cap_ok &&
+                  !head.dst_x0 && (head.dst_tag != {DSP_TAG_W{1'b0}}) &&
+                  (head.s1_const || head.s1_x0 || s1_val_ready);
+    s0_v        = head.s1_const ? head.s1_cval : (head.s1_x0 ? {DSP_XLEN{1'b0}} : s1_val_sel);
+    sum0_v      = s0_v + head.imm;
+    h0_mv_val_c = (head.meta.alu_op == mosaic_pkg::ALU_ADDW) ? {{32{sum0_v[31]}}, sum0_v[31:0]} : sum0_v;
+
+    h1_mv_cap_c = fast_disp_en_i && head1_fire && head1.mv_cap_ok &&
+                  !head1.dst_x0 && (head1.dst_tag != {DSP_TAG_W{1'b0}}) &&
+                  (head1.s1_const || head1.s1_x0 || h1_s1_rdy);
+    s1_v        = head1.s1_const ? head1.s1_cval : (head1.s1_x0 ? {DSP_XLEN{1'b0}} : h1_s1_val);
+    sum1_v      = s1_v + head1.imm;
+    h1_mv_val_c = (head1.meta.alu_op == mosaic_pkg::ALU_ADDW) ? {{32{sum1_v[31]}}, sum1_v[31:0]} : sum1_v;
   end
 
   always_ff @(posedge clk) begin
     if (rst || recovering || pflush_valid_i) begin
       tag_const_v_q <= '0;
     end else begin
+      if (h0_mv_cap_c) tag_const_v_q[head.dst_tag]  <= 1'b1;
+      if (h1_mv_cap_c) tag_const_v_q[head1.dst_tag] <= 1'b1;
       for (int unsigned k = 0; k < LANES; k++) begin
         if (alloc_ok[k]) begin
           if (!alloc_is_x0[k] && (alloc_new_tag[k] != {DSP_TAG_W{1'b0}})) begin
@@ -1779,6 +1816,14 @@ module mosaic_dispatch #(
 
   always_ff @(posedge clk) begin
     if (!recovering && !pflush_valid_i) begin
+      if (h0_mv_cap_c) begin
+        tag_const_gen_q[head.dst_tag] <= head.dst_gen;
+        tag_const_val_q[head.dst_tag] <= h0_mv_val_c;
+      end
+      if (h1_mv_cap_c) begin
+        tag_const_gen_q[head1.dst_tag] <= head1.dst_gen;
+        tag_const_val_q[head1.dst_tag] <= h1_mv_val_c;
+      end
       for (int unsigned k = 0; k < LANES; k++) begin
         if (alloc_ok[k] && const_prod_v[k] && !alloc_is_x0[k] &&
             (alloc_new_tag[k] != {DSP_TAG_W{1'b0}})) begin
@@ -1840,6 +1885,18 @@ module mosaic_dispatch #(
       e_new[k].dst_tag = alloc_is_x0[k] ? '0 : alloc_new_tag[k];
       e_new[k].dst_gen = alloc_new_gen[k];
       e_new[k].dst_x0 = alloc_is_x0[k];
+      e_new[k].mv_cap_ok = fast_disp_en_i && dec_ctl[k].valid &&
+                           !dec_ctl[k].is_fused && dec_ctl[k].uses_alu &&
+                           !dec_ctl[k].is_auipc && dec_ctl[k].uses_rs1 && dec_ctl[k].uses_imm &&
+                           !dec_ctl[k].uses_rs2 && dec_ctl[k].reg_write &&
+                           !dec_ctl[k].fp_dst_fp && !dec_ctl[k].fp_src1_fp &&
+                           !dec_ctl[k].is_branch && !dec_ctl[k].is_jal && !dec_ctl[k].is_jalr &&
+                           (dec_ctl[k].mem_kind == mosaic_pkg::MEM_NONE) &&
+                           !dec_ctl[k].is_system && !dec_ctl[k].is_miscmem &&
+                           !dec_ctl[k].is_vec && !dec_ctl[k].is_muldiv && !dec_ctl[k].is_fp &&
+                           (dec_ctl[k].rd != 5'd0) &&
+                           ((dec_ctl[k].alu_op == mosaic_pkg::ALU_ADD) ||
+                            (dec_ctl[k].alu_op == mosaic_pkg::ALU_ADDW));
       e_new[k].s1_tag = rs_is_x0[3*k] ? '0 : rs_tag[3*k];
       e_new[k].s1_gen = rs_is_x0[3*k] ? '0 : rs_gen[3*k];
       e_new[k].s1_x0 = rs_is_x0[3*k];

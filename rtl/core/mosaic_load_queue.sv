@@ -125,7 +125,9 @@ module mosaic_load_queue #(
     input  logic                   l0_hit0_i      = 1'b0,
     input  logic [XLEN-1:0]        l0_data0_i     = '0,
     input  logic                   l0_hit1_i      = 1'b0,
-    input  logic [XLEN-1:0]        l0_data1_i     = '0
+    input  logic [XLEN-1:0]        l0_data1_i     = '0,
+    // Wave 12E-1: Zero-bubble registered-response bypass (eliminates result_q bubble on SYNC_DATA_RD=1 L0/L1D hits)
+    input  logic                   rsp_bypass_en_i = 1'b0
 );
   generate
     if (ENTRIES < 2 || SQ_ENTRIES < 2) begin : g_bad_entries
@@ -158,7 +160,7 @@ module mosaic_load_queue #(
     logic [XLEN-1:0] data, cause, tval;
     logic [BYTES-1:0] fwd_mask;
   } result_t;
-  entry_t ent_q [ENTRIES], ent_pre_d [ENTRIES], ent_post_d [ENTRIES], ent_d [ENTRIES];
+  entry_t ent_q [ENTRIES], ent_rsp_d [ENTRIES], ent_pre_d [ENTRIES], ent_post_d [ENTRIES], ent_d [ENTRIES];
   /* verilator lint_off UNUSEDSIGNAL */
   entry_t res0_next_c, res1_next_c;
   /* verilator lint_on UNUSEDSIGNAL */
@@ -177,9 +179,12 @@ module mosaic_load_queue #(
   logic [XLEN-1:0] q_data_c;
   logic issue_accept_c, issue2_accept_c, complete_c, complete2_c, handoff_c, handoff0_c, handoff1_c;
   logic l0_direct0_c, l0_direct1_c;
+  logic res0_bypass_v, res1_bypass_v;
   logic [XLEN-1:0] l0_merged0_c, l0_ext0_c, l0_merged1_c, l0_ext1_c;
   logic [3:0] l0_fwd0_bytes_c, l0_mem0_bytes_c, l0_fwd1_bytes_c, l0_mem1_bytes_c;
   logic [ENTRIES-1:0] ooo_elig_c;
+  logic ooo_byp0_v, ooo_byp1_v;
+  logic [IDX_W-1:0] ooo_byp0_idx, ooo_byp1_idx;
   logic ooo_sel0_v, ooo_sel1_v;
   logic [IDX_W-1:0] ooo_sel0_idx, ooo_sel1_idx;
   logic pop0_eff_c, pop1_eff_c, res0_fire_c, res1_fire_c;
@@ -732,8 +737,67 @@ module mosaic_load_queue #(
       end
     end
   end
+  // Wave 12E-1: Registered-response-only entry overlay (`ent_rsp_d`) carries ONLY
+  // `ent_q` + `violation_c` + `complete_c` + `complete2_c` (strictly independent of
+  // issue-time combinational `l0_direct*` and `fast_sq_fwd*`) so bypassed load
+  // results onto `result*_o` cannot form any combinational loop with upstream paths.
   always_comb begin
-    for (int unsigned i = 0; i < ENTRIES; i++) ent_pre_d[i] = ent_q[i];
+    for (int unsigned i = 0; i < ENTRIES; i++) ent_rsp_d[i] = ent_q[i];
+    if (!flush_valid_i) begin
+      for (int unsigned i = 0; i < ENTRIES; i++) begin
+        if (violation_c[i]) begin
+`ifndef MOSAIC_LQ_MUTANT_REPLAY_NO_THROTTLE
+          ent_rsp_d[i].replayed = 1'b1;
+`endif
+          if (ent_q[i].done || (complete_c && rsp_idx_c == IDX_W'(i)) ||
+              (complete2_c && rsp2_idx_c == IDX_W'(i))) begin
+            ent_rsp_d[i].issued = 1'b0;
+            ent_rsp_d[i].done = 1'b0;
+            ent_rsp_d[i].result_sent = 1'b0;
+            ent_rsp_d[i].replay_pending = 1'b0;
+            ent_rsp_d[i].spec_bypassed = 1'b0;
+          end else begin
+            ent_rsp_d[i].replay_pending = 1'b1;
+          end
+        end
+      end
+      if (complete_c) begin
+        if (ent_q[rsp_idx_c].replay_pending || violation_c[rsp_idx_c]) begin
+          ent_rsp_d[rsp_idx_c].issued = 1'b0;
+          ent_rsp_d[rsp_idx_c].done = 1'b0;
+          ent_rsp_d[rsp_idx_c].result_sent = 1'b0;
+          ent_rsp_d[rsp_idx_c].replay_pending = 1'b0;
+          ent_rsp_d[rsp_idx_c].spec_bypassed = 1'b0;
+        end else begin
+          ent_rsp_d[rsp_idx_c].done = 1'b1;
+          ent_rsp_d[rsp_idx_c].response.cause = rsp_i.cause;
+          ent_rsp_d[rsp_idx_c].response.tval = rsp_i.tval;
+          ent_rsp_d[rsp_idx_c].response.fault = rsp_i.fault;
+          ent_rsp_d[rsp_idx_c].response.data = rsp_i.fault ? rsp_i.data : extended_c;
+          ent_rsp_d[rsp_idx_c].fwd_mask = rsp_i.fault ? '0 : response_mask_c;
+        end
+      end
+      if (complete2_c) begin
+        if (ent_q[rsp2_idx_c].replay_pending || violation_c[rsp2_idx_c]) begin
+          ent_rsp_d[rsp2_idx_c].issued = 1'b0;
+          ent_rsp_d[rsp2_idx_c].done = 1'b0;
+          ent_rsp_d[rsp2_idx_c].result_sent = 1'b0;
+          ent_rsp_d[rsp2_idx_c].replay_pending = 1'b0;
+          ent_rsp_d[rsp2_idx_c].spec_bypassed = 1'b0;
+        end else begin
+          ent_rsp_d[rsp2_idx_c].done = 1'b1;
+          ent_rsp_d[rsp2_idx_c].response.cause = rsp2_i.cause;
+          ent_rsp_d[rsp2_idx_c].response.tval = rsp2_i.tval;
+          ent_rsp_d[rsp2_idx_c].response.fault = rsp2_i.fault;
+          ent_rsp_d[rsp2_idx_c].response.data = rsp2_i.fault ? rsp2_i.data : extended2_c;
+          ent_rsp_d[rsp2_idx_c].fwd_mask = rsp2_i.fault ? '0 : response2_mask_c;
+        end
+      end
+    end
+  end
+  // Full next-state entry overlay adds same-cycle issue / l0_direct / fast_sq_fwd.
+  always_comb begin
+    for (int unsigned i = 0; i < ENTRIES; i++) ent_pre_d[i] = ent_rsp_d[i];
     if (!flush_valid_i) begin
       if (issue_accept_c) begin
         ent_pre_d[issue_idx_c].issued = 1'b1;
@@ -789,62 +853,54 @@ module mosaic_load_queue #(
         ent_pre_d[issue2_idx_c].response.tval  = '0;
         ent_pre_d[issue2_idx_c].response.data  = fast_sq_data2_c;
       end
-      for (int unsigned i = 0; i < ENTRIES; i++) begin
-        if (violation_c[i]) begin
-`ifndef MOSAIC_LQ_MUTANT_REPLAY_NO_THROTTLE
-          ent_pre_d[i].replayed = 1'b1;
-`endif
-          if (ent_q[i].done || (complete_c && rsp_idx_c == IDX_W'(i)) ||
-              (complete2_c && rsp2_idx_c == IDX_W'(i))) begin
-            ent_pre_d[i].issued = 1'b0;
-            ent_pre_d[i].done = 1'b0;
-            ent_pre_d[i].result_sent = 1'b0;
-            ent_pre_d[i].replay_pending = 1'b0;
-            ent_pre_d[i].spec_bypassed = 1'b0;
-          end else begin
-            ent_pre_d[i].replay_pending = 1'b1;
-          end
-        end
-      end
-      if (complete_c) begin
-        if (ent_q[rsp_idx_c].replay_pending || violation_c[rsp_idx_c]) begin
-          ent_pre_d[rsp_idx_c].issued = 1'b0;
-          ent_pre_d[rsp_idx_c].done = 1'b0;
-          ent_pre_d[rsp_idx_c].result_sent = 1'b0;
-          ent_pre_d[rsp_idx_c].replay_pending = 1'b0;
-          ent_pre_d[rsp_idx_c].spec_bypassed = 1'b0;
-        end else begin
-          ent_pre_d[rsp_idx_c].done = 1'b1;
-          ent_pre_d[rsp_idx_c].response.cause = rsp_i.cause;
-          ent_pre_d[rsp_idx_c].response.tval = rsp_i.tval;
-          ent_pre_d[rsp_idx_c].response.fault = rsp_i.fault;
-          ent_pre_d[rsp_idx_c].response.data = rsp_i.fault ? rsp_i.data : extended_c;
-          ent_pre_d[rsp_idx_c].fwd_mask = rsp_i.fault ? '0 : response_mask_c;
-        end
-      end
-      if (complete2_c) begin
-        if (ent_q[rsp2_idx_c].replay_pending || violation_c[rsp2_idx_c]) begin
-          ent_pre_d[rsp2_idx_c].issued = 1'b0;
-          ent_pre_d[rsp2_idx_c].done = 1'b0;
-          ent_pre_d[rsp2_idx_c].result_sent = 1'b0;
-          ent_pre_d[rsp2_idx_c].replay_pending = 1'b0;
-          ent_pre_d[rsp2_idx_c].spec_bypassed = 1'b0;
-        end else begin
-          ent_pre_d[rsp2_idx_c].done = 1'b1;
-          ent_pre_d[rsp2_idx_c].response.cause = rsp2_i.cause;
-          ent_pre_d[rsp2_idx_c].response.tval = rsp2_i.tval;
-          ent_pre_d[rsp2_idx_c].response.fault = rsp2_i.fault;
-          ent_pre_d[rsp2_idx_c].response.data = rsp2_i.fault ? rsp2_i.data : extended2_c;
-          ent_pre_d[rsp2_idx_c].fwd_mask = rsp2_i.fault ? '0 : response2_mask_c;
+    end
+  end
+  // Registered-completion bypass candidate selection (reads ONLY `ent_rsp_d`,
+  // independent of `result*_ready_i`, `l0_direct*`, and `fast_sq_fwd*`).
+  always_comb begin
+    ooo_byp0_v   = 1'b0;
+    ooo_byp0_idx = '0;
+    ooo_byp1_v   = 1'b0;
+    ooo_byp1_idx = '0;
+    for (int unsigned i = 0; i < ENTRIES; i++) begin
+      logic older_unk_v, byp_elig_v;
+      older_unk_v = (i == 0) ? head_older_addr_unknown_c :
+                    ((i == 1) ? head1_older_addr_unknown_c : 1'b1);
+      byp_elig_v  = (CNT_W'(i) < count_q) && ent_rsp_d[i].done &&
+                    !ent_rsp_d[i].result_sent && !ent_rsp_d[i].replay_pending &&
+                    !violation_c[i] && !(ent_rsp_d[i].spec_bypassed && older_unk_v) &&
+                    ((i == 0) || (!ent_rsp_d[i].response.fault && !ent_rsp_d[i].serial));
+      if (ooo_wb_en_i && !flush_valid_i && !pflush_valid_i && byp_elig_v) begin
+        if (!ooo_byp0_v) begin
+          ooo_byp0_v   = 1'b1;
+          ooo_byp0_idx = IDX_W'(i);
+        end else if (dual_lq_en_i && !ooo_byp1_v) begin
+          ooo_byp1_v   = 1'b1;
+          ooo_byp1_idx = IDX_W'(i);
         end
       end
     end
   end
+  assign res0_bypass_v = rsp_bypass_en_i && ooo_wb_en_i && !flush_valid_i && !pflush_valid_i &&
+                         !result_valid_q && ooo_byp0_v;
+  assign res1_bypass_v = dual_lq_en_i && rsp_bypass_en_i && ooo_wb_en_i &&
+                         !flush_valid_i && !pflush_valid_i &&
+                         !result_valid_q && !result2_valid_q && ooo_byp1_v;
+  // Ready-qualified slot commit selection (feeds only registered next-state;
+  // locks onto res0_bypass_v / res1_bypass_v whenever bypass is active).
   always_comb begin
-    ooo_sel0_v = 1'b0;
+    ooo_sel0_v   = 1'b0;
     ooo_sel0_idx = '0;
-    ooo_sel1_v = 1'b0;
+    ooo_sel1_v   = 1'b0;
     ooo_sel1_idx = '0;
+    if (res0_bypass_v) begin
+      ooo_sel0_v   = 1'b1;
+      ooo_sel0_idx = ooo_byp0_idx;
+    end
+    if (res1_bypass_v) begin
+      ooo_sel1_v   = 1'b1;
+      ooo_sel1_idx = ooo_byp1_idx;
+    end
     for (int unsigned i = 0; i < ENTRIES; i++) begin
       logic older_unk_v;
       older_unk_v = (i == 0) ? head_older_addr_unknown_c :
@@ -854,11 +910,13 @@ module mosaic_load_queue #(
                       !violation_c[i] && !(ent_pre_d[i].spec_bypassed && older_unk_v) &&
                       ((i == 0) || (!ent_pre_d[i].response.fault && !ent_pre_d[i].serial));
       if (ooo_wb_en_i && !flush_valid_i && !pflush_valid_i && ooo_elig_c[i]) begin
-        if ((!result_valid_q || result_ready_i) && !ooo_sel0_v) begin
-          ooo_sel0_v = 1'b1;
+        if ((!result_valid_q || result_ready_i) && !ooo_sel0_v &&
+            (!ooo_sel1_v || (IDX_W'(i) != ooo_sel1_idx))) begin
+          ooo_sel0_v   = 1'b1;
           ooo_sel0_idx = IDX_W'(i);
-        end else if (dual_lq_en_i && (!result2_valid_q || result2_ready_i) && !ooo_sel1_v) begin
-          ooo_sel1_v = 1'b1;
+        end else if (dual_lq_en_i && (!result2_valid_q || result2_ready_i) && !ooo_sel1_v &&
+                     (!ooo_sel0_v || (IDX_W'(i) != ooo_sel0_idx))) begin
+          ooo_sel1_v   = 1'b1;
           ooo_sel1_idx = IDX_W'(i);
         end
       end
@@ -961,7 +1019,7 @@ module mosaic_load_queue #(
         end
         if (result_valid_q && (result_ready_i || lq_pflush_drop(result_q.id.rob_index))) result_valid_q <= 1'b0;
         if (result2_valid_q && (result2_ready_i || lq_pflush_drop(result2_q.id.rob_index))) result2_valid_q <= 1'b0;
-        if (res0_fire_c) begin
+        if (res0_fire_c && !(res0_bypass_v && result_ready_i)) begin
           result_q.id       <= res0_next_c.id;
           result_q.dst_tag  <= res0_next_c.dst_tag;
           result_q.dst_gen  <= res0_next_c.dst_gen;
@@ -973,7 +1031,7 @@ module mosaic_load_queue #(
           result_q.fwd_mask <= res0_next_c.fwd_mask;
           result_valid_q    <= 1'b1;
         end
-        if (res1_fire_c) begin
+        if (res1_fire_c && !(res1_bypass_v && result2_ready_i)) begin
           result2_q.id       <= res1_next_c.id;
           result2_q.dst_tag  <= res1_next_c.dst_tag;
           result2_q.dst_gen  <= res1_next_c.dst_gen;
@@ -1044,26 +1102,26 @@ module mosaic_load_queue #(
       if (issue_found_c && q_mismatch_c) o_query_mismatch_ctr <= o_query_mismatch_ctr + 32'd1;
     end
   end
-  assign result_valid_o = result_valid_q;
-  assign result_id_o = result_q.id;
-  assign result_dst_tag_o = result_q.dst_tag;
-  assign result_dst_gen_o = result_q.dst_gen;
-  assign result_dst_x0_o = result_q.dst_x0;
-  assign result_data_o = result_q.data;
-  assign result_cause_o = result_q.cause;
-  assign result_tval_o = result_q.tval;
-  assign result_fault_o = result_q.fault;
-  assign result_fwd_mask_o = result_q.fwd_mask;
-  assign result2_valid_o = result2_valid_q;
-  assign result2_id_o = result2_q.id;
-  assign result2_dst_tag_o = result2_q.dst_tag;
-  assign result2_dst_gen_o = result2_q.dst_gen;
-  assign result2_dst_x0_o = result2_q.dst_x0;
-  assign result2_data_o = result2_q.data;
-  assign result2_cause_o = result2_q.cause;
-  assign result2_tval_o = result2_q.tval;
-  assign result2_fault_o = result2_q.fault;
-  assign result2_fwd_mask_o = result2_q.fwd_mask;
+  assign result_valid_o     = result_valid_q || res0_bypass_v;
+  assign result_id_o        = res0_bypass_v ? ent_rsp_d[ooo_byp0_idx].id             : result_q.id;
+  assign result_dst_tag_o   = res0_bypass_v ? ent_rsp_d[ooo_byp0_idx].dst_tag        : result_q.dst_tag;
+  assign result_dst_gen_o   = res0_bypass_v ? ent_rsp_d[ooo_byp0_idx].dst_gen        : result_q.dst_gen;
+  assign result_dst_x0_o    = res0_bypass_v ? ent_rsp_d[ooo_byp0_idx].dst_x0         : result_q.dst_x0;
+  assign result_data_o      = res0_bypass_v ? ent_rsp_d[ooo_byp0_idx].response.data  : result_q.data;
+  assign result_cause_o     = res0_bypass_v ? ent_rsp_d[ooo_byp0_idx].response.cause : result_q.cause;
+  assign result_tval_o      = res0_bypass_v ? ent_rsp_d[ooo_byp0_idx].response.tval  : result_q.tval;
+  assign result_fault_o     = res0_bypass_v ? ent_rsp_d[ooo_byp0_idx].response.fault : result_q.fault;
+  assign result_fwd_mask_o  = res0_bypass_v ? ent_rsp_d[ooo_byp0_idx].fwd_mask       : result_q.fwd_mask;
+  assign result2_valid_o    = result2_valid_q || res1_bypass_v;
+  assign result2_id_o       = res1_bypass_v ? ent_rsp_d[ooo_byp1_idx].id             : result2_q.id;
+  assign result2_dst_tag_o  = res1_bypass_v ? ent_rsp_d[ooo_byp1_idx].dst_tag        : result2_q.dst_tag;
+  assign result2_dst_gen_o  = res1_bypass_v ? ent_rsp_d[ooo_byp1_idx].dst_gen        : result2_q.dst_gen;
+  assign result2_dst_x0_o   = res1_bypass_v ? ent_rsp_d[ooo_byp1_idx].dst_x0         : result2_q.dst_x0;
+  assign result2_data_o     = res1_bypass_v ? ent_rsp_d[ooo_byp1_idx].response.data  : result2_q.data;
+  assign result2_cause_o    = res1_bypass_v ? ent_rsp_d[ooo_byp1_idx].response.cause : result2_q.cause;
+  assign result2_tval_o     = res1_bypass_v ? ent_rsp_d[ooo_byp1_idx].response.tval  : result2_q.tval;
+  assign result2_fault_o    = res1_bypass_v ? ent_rsp_d[ooo_byp1_idx].response.fault : result2_q.fault;
+  assign result2_fwd_mask_o = res1_bypass_v ? ent_rsp_d[ooo_byp1_idx].fwd_mask       : result2_q.fwd_mask;
   assign o_count = count_q;
   always_comb begin
     for (int unsigned i = 0; i < ENTRIES; i++) begin

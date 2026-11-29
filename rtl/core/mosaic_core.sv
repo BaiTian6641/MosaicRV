@@ -1974,10 +1974,13 @@ module mosaic_core #(
   localparam int unsigned CORE_NB_LD_W        = (CORE_NB_LD_N > 1) ? $clog2(CORE_NB_LD_N) : 1;
   localparam int unsigned CORE_DC_ID_W        = CORE_L1D_NB_EN ? 4 : CORE_LSU_PIPE_W;
   localparam int unsigned CORE_DC_MAX_OUT_RAW = CORE_L1D_NB_EN
-                                              ? (CORE_LSU_N + 1 + CORE_NB_LD_N)
+                                              ? (CORE_LSU_N + 3 + CORE_NB_LD_N)
                                               : ((CORE_LSU_N >= 2) ? CORE_LSU_N : 2);
   localparam int unsigned CORE_DC_MAX_OUT     = (CORE_DC_MAX_OUT_RAW <= 16) ? CORE_DC_MAX_OUT_RAW : 16;
   localparam logic [3:0]  CORE_DC_ID_IMC      = 4'd4;
+  localparam logic [3:0]  CORE_DC_ID_VEC      = 4'd5;
+  localparam logic [3:0]  CORE_DC_ID_PF       = 4'd6;
+  localparam bit          CORE_L1D_PF_EN      = CORE_L1D_NB_EN && CORE_L1D_DUAL_BANK;
   logic [CORE_LSU_PIPE_W-1:0] ep_mem_req_id, ep_mem_rsp_id;
   // Wave 10D-3 hoisted non-blocking L1D / 2-bank / pipelined-dmem signals
   logic [4:0]                 dmem_ep_inflight_q;
@@ -2004,9 +2007,17 @@ module mosaic_core #(
   logic [63:0]                dc_st_wr_pa;
   /* verilator lint_on UNUSEDSIGNAL */
   logic                       dc_cpu_rsp_is_imc_c, dc_cpu_rsp2_is_imc_c;
+  logic                       dc_cpu_rsp_is_vec_c, dc_cpu_rsp2_is_vec_c;
+  logic                       dc_cpu_rsp_is_pf_c,  dc_cpu_rsp2_is_pf_c;
   logic                       dc_cpu_rsp_nb_killed_c, dc_cpu_rsp2_nb_killed_c;
   logic                       uc_imc_dc_rsp_valid_c, uc_imc_dc_rsp_fault_c;
   logic [63:0]                uc_imc_dc_rsp_rdata_c;
+  logic                       vec_dc_inflight_q;
+  logic                       vec_mem_dc_elig_c, vec_mem_dc_want_p0_c;
+  logic                       vec_dc_rsp_valid_c, vec_dc_rsp_fault_c;
+  logic [63:0]                vec_dc_rsp_rdata_c;
+  logic                       vec_mem_dmem_req_valid_c, vec_mem_dmem_req_ready_c;
+  logic                       l1d_pf_inflight_c;
   logic                       nb_rsp0_live_c, nb_rsp1_live_c;
   mosaic_uop_pkg::lsu_rsp_t   nb_rsp0_c, nb_rsp1_c;
   logic                       uc_l0_rsp_consumed_c, uc_l0_rsp2_consumed_c;
@@ -8714,8 +8725,10 @@ module mosaic_core #(
               f_len_v          = grp_lane_len[i + 1];
               do_fus_v         = 1'b1;
               is_ext_fus_v     = 1'b1;
-            // Pattern 19 (Wave 12C-2): 1-dest & 2-dest ALU + ALU on Chimera dual-dest narrow tiers (W1/W1.5/W2)
-            end else if (CORE_DUAL_DST && fe_policy_eff_c[8] && fus_alu2_op_ok_fn(a_c) && fus_alu2_op_ok_fn(b_c)) begin
+            // Pattern 19 (Wave 12C-2 / 12E-2): 1-dest dependent ALU->ALU on all widths (lane-0 u_alu_fus);
+            // 2-dest ALU+ALU on Chimera dual-dest tiers (W1/W1.5/W2/W4-MCU)
+            end else if ((CORE_DUAL_DST || (b_c.rd == a_c.rd)) && !CORE_P0_LEGACY &&
+                         fe_policy_eff_c[8] && fus_alu2_op_ok_fn(a_c) && fus_alu2_op_ok_fn(b_c)) begin
               a2_ok_v     = 1'b1;
               a2_dep1_v   = 1'b0;
               a2_dep2_v   = 1'b0;
@@ -13602,6 +13615,7 @@ module mosaic_core #(
                          !sq_inflight && !ep_busy && !dev_ser_busy &&
                          (!CORE_L1D_NB_EN ||
                           (!nb_ld_any_valid_c && !uc_dc_imc_inflight_q &&
+                           !vec_dc_inflight_q && !l1d_pf_inflight_c &&
                            (dmem_ep_inflight_q == 5'd0)));
 
 `ifdef MOSAIC_CORE_MUTANT_FENCE_EARLY
@@ -15663,10 +15677,13 @@ module mosaic_core #(
   // side (`dc_mem_*`); the endpoint itself talks to that path's CPU side.
   assign dc_mem_rsp_valid  = dmem_rsp_valid && (mem_owner_q == MEM_OWN_EP);
   assign dc_mem_rsp        = dmem_rsp;
-  // The vector engine's slot on the same arbiter (I-059).
-  assign vec_mem_rsp_valid = dmem_rsp_valid && (mem_owner_q == MEM_OWN_VEC);
-  assign vec_mem_rsp_rdata = dmem_rsp.rdata;
-  assign vec_mem_rsp_fault_raw = dmem_rsp.fault;
+  // The vector engine's slot: Wave 12E-3 routes normal cacheable RAM beats
+  // coherently through L1D (`vec_dc_*`); uncacheable/translated beats fall back to dmem.
+  assign vec_mem_rsp_valid     = vec_dc_rsp_valid_c
+                               ? 1'b1
+                               : (dmem_rsp_valid && (mem_owner_q == MEM_OWN_VEC));
+  assign vec_mem_rsp_rdata     = vec_dc_rsp_valid_c ? vec_dc_rsp_rdata_c : dmem_rsp.rdata;
+  assign vec_mem_rsp_fault_raw = vec_dc_rsp_valid_c ? vec_dc_rsp_fault_c : dmem_rsp.fault;
   // Low-priority read-only IMC preview bus beat on spare dmem bandwidth (uncached)
   // or coherently through write-back L1D (when cache_en_i=1).
   assign uc_imc_bus_rsp_valid = uc_dc_imc_inflight_q ? uc_imc_dc_rsp_valid_c
@@ -15676,51 +15693,55 @@ module mosaic_core #(
 
   // The data-side walker keeps its priority (it is on the critical path of a
   // store's retirement); the instruction-side walker is next, then the vector
-  // engine, then the endpoint, then uncached IMC preview (strictly idle spare BW only).
-  assign ptw_mem_req_ready  = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE);
-  assign iptw_mem_req_ready = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
-                              !ptw_mem_req_valid;
-  assign vec_mem_req_ready  = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
-                              !ptw_mem_req_valid && !iptw_mem_req_valid;
+  // engine (uncached/translated fallback), then the endpoint, then uncached IMC preview.
+  assign ptw_mem_req_ready        = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE);
+  assign iptw_mem_req_ready       = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                                    !ptw_mem_req_valid;
+  assign vec_mem_dmem_req_valid_c = vec_mem_req_valid && !vec_mem_dc_elig_c && !vec_dc_inflight_q;
+  assign vec_mem_dmem_req_ready_c = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                                    !ptw_mem_req_valid && !iptw_mem_req_valid;
+  assign vec_mem_req_ready        = vec_mem_dc_elig_c
+                                  ? (vec_mem_dc_want_p0_c && dc_cpu_req_ready)
+                                  : (!vec_dc_inflight_q && vec_mem_dmem_req_ready_c);
   // Limited anti-starvation priority for uncached IMC preview beats after at least
   // one back-to-back demand load blocks spare DMEM bandwidth under fast fetch.
   assign uc_imc_prio_c = fe_fast_fetch_en_i && !cache_en_i &&
                          uc_b2_en_c && uc_imc_bus_active_q &&
                          !uc_imc_bus_inflight_q && !uc_imc_bus_dirty_q &&
                          !ptw_mem_req_valid && !iptw_mem_req_valid &&
-                         !vec_mem_req_valid &&
+                         !vec_mem_dmem_req_valid_c &&
                          !(dc_mem_req_valid && (dc_mem_req.we || dc_mem_req.amo)) &&
                          uc_imc_starve_q;
 
   // Wave 10D-3: allow up to 16 pipelined cache-line refill/writeback beats
   // (`!dc_mem_req_cpu`) on MEM_OWN_EP when CORE_L1D_NB_EN=1 and no higher-priority
-  // master (PTW/IPTW/VEC) is requesting dmem. CPU bypasses (`dc_mem_req_cpu=1`)
+  // master (PTW/IPTW/uncached-VEC) is requesting dmem. CPU bypasses (`dc_mem_req_cpu=1`)
   // remain strictly single-outstanding.
   logic dmem_ep_pipe_ok_c;
   assign dmem_ep_pipe_ok_c  = CORE_L1D_NB_EN && (mem_owner_q == MEM_OWN_EP) &&
                               (dmem_ep_inflight_q < 5'd16) &&
                               !dc_mem_req_cpu && !dmem_ep_cpu_q &&
                               !ptw_mem_req_valid && !iptw_mem_req_valid &&
-                              !vec_mem_req_valid && !uc_imc_prio_c;
+                              !vec_mem_dmem_req_valid_c && !uc_imc_prio_c;
 
   assign dc_mem_req_ready   = dmem_req_ready &&
                               ((mem_owner_q == MEM_OWN_NONE) || dmem_ep_pipe_ok_c) &&
                               !ptw_mem_req_valid && !iptw_mem_req_valid &&
-                              !vec_mem_req_valid && !uc_imc_prio_c;
+                              !vec_mem_dmem_req_valid_c && !uc_imc_prio_c;
   assign uc_imc_dmem_req_valid_c = !cache_en_i && uc_imc_bus_req_valid &&
                                    (uc_imc_prio_c || (!dc_mem_req_valid && !ep_mem_req_valid));
   assign uc_imc_dmem_req_ready_c = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
                                    !ptw_mem_req_valid && !iptw_mem_req_valid &&
-                                   !vec_mem_req_valid &&
+                                   !vec_mem_dmem_req_valid_c &&
                                    (uc_imc_prio_c || (!dc_mem_req_valid && !ep_mem_req_valid));
   assign dmem_req_valid    = ((mem_owner_q == MEM_OWN_NONE) &&
                               (ptw_mem_req_valid || iptw_mem_req_valid ||
-                               vec_mem_req_valid || dc_mem_req_valid ||
+                               vec_mem_dmem_req_valid_c || dc_mem_req_valid ||
                                uc_imc_dmem_req_valid_c)) ||
                              (dmem_ep_pipe_ok_c && dc_mem_req_valid);
   assign o_mem_req_owner = ptw_mem_req_valid ? MEM_OWN_PTW
                          : (iptw_mem_req_valid ? MEM_OWN_IPTW
-                         : (vec_mem_req_valid ? MEM_OWN_VEC
+                         : (vec_mem_dmem_req_valid_c ? MEM_OWN_VEC
                          : ((dc_mem_req_valid && !uc_imc_prio_c) ? MEM_OWN_EP : MEM_OWN_IMC)));
   always_comb begin
     if (ptw_mem_req_valid) begin
@@ -15745,7 +15766,7 @@ module mosaic_core #(
       dmem_req.amo_op = mosaic_pkg::AMO_ADD;
       dmem_req.aq     = 1'b0;
       dmem_req.rl     = 1'b0;
-    end else if (vec_mem_req_valid) begin
+    end else if (vec_mem_dmem_req_valid_c) begin
       // The packetizer's one request per element: the 8-byte-aligned beat, the
       // byte enables relative to it and the lane-positioned data. Never an
       // atomic, never ordered by aq/rl -- the packetizer orders its own stream.
@@ -16111,11 +16132,216 @@ module mosaic_core #(
         end
       end
 
+      // Wave 12E-3: Normal cacheable RAM vector accesses go coherently through L1D Port 0.
+      assign vec_mem_dc_elig_c = cache_en_i && vec_mem_req_valid &&
+                                 (mem_owner_q != MEM_OWN_VEC) &&
+                                 !dcache_flush && !dcache_inv_valid &&
+                                 !xlate_active_c && !csr_v && !csr_v_xl &&
+                                 (vec_mem_req_addr[2:0] == 3'd0) &&
+                                 ((vec_mem_req_addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                 (((vec_mem_req_addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + 64'd8) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                 mosaic_cfg_pkg::mosaic_pa_cacheable(vec_mem_req_addr) &&
+                                 mosaic_cfg_pkg::mosaic_pa_normal(vec_mem_req_addr) &&
+                                 !mosaic_uop_pkg::is_device_addr(vec_mem_req_addr);
+      assign vec_mem_dc_want_p0_c = vec_mem_dc_elig_c &&
+                                    (!vec_dc_inflight_q || (vec_dc_rsp_valid_c && !vec_dc_rsp_fault_c)) &&
+                                    !ep_mem_req_valid;
+
+      // Wave 12E-4: Adaptive 4-stream demand-miss-trained idle-port L1D prefetcher.
+      logic        l1d_pf_dc_p1_want_c;
+      logic [63:0] l1d_pf_req_addr_c;
+      if (CORE_L1D_PF_EN) begin : g_l1d_pf
+        logic [3:0]  pf_s_valid_q, pf_s_dir_q, pf_s_armed_q;
+        logic [1:0]  pf_s_rr_q;
+        logic        pf_pend_v_q, pf_inflight_q;
+        logic [57:0] pf_s_line_q [0:3];
+        logic [57:0] pf_pend_line_q, pf_inflight_line_q;
+        logic        pf_miss_evt_c, pf_hit0_evt_c, pf_hit1_evt_c;
+        logic [57:0] pf_miss_line_c, pf_hit0_line_c, pf_hit1_line_c;
+        logic        pf_st_conflict_c, pf_addr_ok_c, pf_rsp_done_c, pf_accept_c;
+        logic        pf_m_dup_c, pf_m_hit_c, pf_m_dir_c;
+        logic [1:0]  pf_m_idx_c;
+        logic [57:0] pf_m_next_c;
+        logic        pf_m_same_pg_c;
+        logic        pf_h_hit_c, pf_h_same_pg_c;
+        logic [1:0]  pf_h_idx_c;
+        logic [57:0] pf_h_next_c;
+
+        assign l1d_pf_inflight_c = pf_inflight_q;
+        assign l1d_pf_req_addr_c = {pf_pend_line_q, 6'd0};
+        assign pf_rsp_done_c     = pf_inflight_q && (dc_cpu_rsp_is_pf_c || dc_cpu_rsp2_is_pf_c);
+        assign pf_miss_evt_c     = cache_en_i && fe_fast_fetch_en_i &&
+                                   !dcache_flush && !dcache_inv_valid &&
+                                   !xlate_active_c && !csr_v && !csr_v_xl &&
+                                   dc_mem_req_valid && dc_mem_req_ready &&
+                                   !dc_mem_req_cpu && !dc_mem_req.we &&
+                                   (dc_mem_req.addr[5:3] == 3'd0) &&
+                                   !(pf_inflight_q && (dc_mem_req.addr[63:6] == pf_inflight_line_q));
+        assign pf_miss_line_c    = dc_mem_req.addr[63:6];
+        assign pf_hit0_evt_c     = cache_en_i && fe_fast_fetch_en_i &&
+                                   dc_cpu_rsp_valid && dc_cpu_rsp_line_valid && !dc_cpu_rsp.fault &&
+                                   (dc_cpu_rsp_is_nb_c || dc_cpu_rsp_is_vec_c) && !dc_cpu_rsp_nb_killed_c;
+        assign pf_hit0_line_c    = dc_cpu_rsp_line_pa[63:6];
+        assign pf_hit1_evt_c     = cache_en_i && fe_fast_fetch_en_i &&
+                                   dc_cpu_rsp2_valid && dc_cpu_rsp2_line_valid && !dc_cpu_rsp2.fault &&
+                                   (dc_cpu_rsp2_is_nb_c || dc_cpu_rsp2_is_vec_c) && !dc_cpu_rsp2_nb_killed_c;
+        assign pf_hit1_line_c    = dc_cpu_rsp2_line_pa[63:6];
+
+        always_comb begin
+          logic [ST_FIFO_PTR_W-1:0] sf_idx_v;
+          pf_st_conflict_c = sq_inflight &&
+                             (sq_inflight_cmo_q || sq_inflight_cross_q ||
+                              (sq_inflight_pa_q[63:6] == pf_pend_line_q));
+          if (sq_drain_valid &&
+              (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == pf_pend_line_q))) begin
+            pf_st_conflict_c = 1'b1;
+          end
+          sf_idx_v = {ST_FIFO_PTR_W{1'b0}};
+          for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
+            if (CORE_MEM_CNT_W'(k) < st_fifo_cnt_q) begin
+              sf_idx_v = st_fifo_head_q + ST_FIFO_PTR_W'(k);
+              if (st_fifo_size[sf_idx_v][2] ||
+                  (st_fifo_pa[sf_idx_v][63:6] == pf_pend_line_q)) begin
+                pf_st_conflict_c = 1'b1;
+              end
+            end
+          end
+
+          pf_m_dup_c     = 1'b0;
+          pf_m_hit_c     = 1'b0;
+          pf_m_dir_c     = 1'b0;
+          pf_m_idx_c     = 2'd0;
+          pf_m_next_c    = 58'd0;
+          pf_m_same_pg_c = 1'b0;
+          for (int unsigned k = 0; k < 4; k++) begin
+            if (pf_s_valid_q[k]) begin
+              if (pf_s_line_q[k] == pf_miss_line_c) begin
+                pf_m_dup_c = 1'b1;
+              end else if (!pf_m_hit_c && ((pf_s_line_q[k] + 58'd1) == pf_miss_line_c)) begin
+                pf_m_hit_c     = 1'b1;
+                pf_m_dir_c     = 1'b0;
+                pf_m_idx_c     = k[1:0];
+                pf_m_next_c    = pf_miss_line_c + 58'd1;
+                pf_m_same_pg_c = (pf_m_next_c[57:6] == pf_miss_line_c[57:6]);
+              end else if (!pf_m_hit_c && ((pf_s_line_q[k] - 58'd1) == pf_miss_line_c)) begin
+                pf_m_hit_c     = 1'b1;
+                pf_m_dir_c     = 1'b1;
+                pf_m_idx_c     = k[1:0];
+                pf_m_next_c    = pf_miss_line_c - 58'd1;
+                pf_m_same_pg_c = (pf_m_next_c[57:6] == pf_miss_line_c[57:6]);
+              end
+            end
+          end
+
+          pf_h_hit_c     = 1'b0;
+          pf_h_idx_c     = 2'd0;
+          pf_h_next_c    = 58'd0;
+          pf_h_same_pg_c = 1'b0;
+          for (int unsigned k = 0; k < 4; k++) begin
+            if (!pf_h_hit_c && pf_s_valid_q[k] && pf_s_armed_q[k]) begin
+              if (pf_hit0_evt_c && (pf_s_line_q[k] == pf_hit0_line_c)) begin
+                pf_h_hit_c     = 1'b1;
+                pf_h_idx_c     = k[1:0];
+                pf_h_next_c    = pf_s_dir_q[k] ? (pf_hit0_line_c - 58'd1) : (pf_hit0_line_c + 58'd1);
+                pf_h_same_pg_c = (pf_h_next_c[57:6] == pf_hit0_line_c[57:6]);
+              end else if (pf_hit1_evt_c && (pf_s_line_q[k] == pf_hit1_line_c)) begin
+                pf_h_hit_c     = 1'b1;
+                pf_h_idx_c     = k[1:0];
+                pf_h_next_c    = pf_s_dir_q[k] ? (pf_hit1_line_c - 58'd1) : (pf_hit1_line_c + 58'd1);
+                pf_h_same_pg_c = (pf_h_next_c[57:6] == pf_hit1_line_c[57:6]);
+              end
+            end
+          end
+        end
+
+        assign pf_addr_ok_c = ((l1d_pf_req_addr_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                              (((l1d_pf_req_addr_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + 64'd64) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                              mosaic_cfg_pkg::mosaic_pa_cacheable(l1d_pf_req_addr_c) &&
+                              mosaic_cfg_pkg::mosaic_pa_normal(l1d_pf_req_addr_c) &&
+                              !mosaic_uop_pkg::is_device_addr(l1d_pf_req_addr_c);
+
+        assign l1d_pf_dc_p1_want_c = cache_en_i && fe_fast_fetch_en_i &&
+                                     pf_pend_v_q && !pf_inflight_q &&
+                                     !nb_ld0_want_p1_c && !nb_ld1_want_p1_c &&
+                                     !uc_imc_dc_p1_want_c &&
+                                     !dcache_inv_valid && !dcache_flush &&
+                                     !xlate_active_c && !csr_v && !csr_v_xl &&
+                                     !pf_st_conflict_c && pf_addr_ok_c &&
+                                     (dmem_ep_inflight_q < 5'd12);
+        assign pf_accept_c = l1d_pf_dc_p1_want_c && dc_cpu_req2_ready;
+
+        // Clock-only bulk line addresses (slang-tidy [RegisterHasNoReset] compliant)
+        always_ff @(posedge clk) begin : g_l1d_pf_addr_unreset
+          if (pf_accept_c) begin
+            pf_inflight_line_q <= pf_pend_line_q;
+          end
+          if (pf_miss_evt_c) begin
+            if (pf_m_hit_c && !pf_m_dup_c) begin
+              pf_s_line_q[pf_m_idx_c] <= pf_m_same_pg_c ? pf_m_next_c : pf_miss_line_c;
+              if (pf_m_same_pg_c) begin
+                pf_pend_line_q <= pf_m_next_c;
+              end
+            end else if (!pf_m_dup_c) begin
+              pf_s_line_q[pf_s_rr_q] <= pf_miss_line_c;
+            end
+          end else if (pf_h_hit_c && pf_h_same_pg_c) begin
+            pf_s_line_q[pf_h_idx_c] <= pf_h_next_c;
+            pf_pend_line_q          <= pf_h_next_c;
+          end
+        end
+
+        // Resettable stream control flags
+        always_ff @(posedge clk) begin
+          if (rst) begin
+            pf_s_valid_q  <= 4'b0;
+            pf_s_dir_q    <= 4'b0;
+            pf_s_armed_q  <= 4'b0;
+            pf_s_rr_q     <= 2'd0;
+            pf_pend_v_q   <= 1'b0;
+            pf_inflight_q <= 1'b0;
+          end else begin
+            if (pf_accept_c) begin
+              pf_inflight_q <= 1'b1;
+              pf_pend_v_q   <= 1'b0;
+            end else if (pf_rsp_done_c) begin
+              pf_inflight_q <= 1'b0;
+            end
+            if (dcache_flush || dcache_inv_valid || xlate_active_c || csr_v || csr_v_xl) begin
+              pf_pend_v_q  <= 1'b0;
+              pf_s_valid_q <= 4'b0;
+              pf_s_armed_q <= 4'b0;
+            end else begin
+              if (pf_pend_v_q && (!pf_addr_ok_c || pf_st_conflict_c)) begin
+                pf_pend_v_q <= 1'b0;
+              end
+              if (pf_miss_evt_c) begin
+                if (pf_m_hit_c && !pf_m_dup_c) begin
+                  pf_s_dir_q[pf_m_idx_c]   <= pf_m_dir_c;
+                  pf_s_armed_q[pf_m_idx_c] <= pf_m_same_pg_c;
+                  if (pf_m_same_pg_c) pf_pend_v_q <= 1'b1;
+                end else if (!pf_m_dup_c) begin
+                  pf_s_valid_q[pf_s_rr_q] <= 1'b1;
+                  pf_s_armed_q[pf_s_rr_q] <= 1'b0;
+                  pf_s_rr_q               <= pf_s_rr_q + 2'd1;
+                end
+              end else if (pf_h_hit_c) begin
+                pf_s_armed_q[pf_h_idx_c] <= pf_h_same_pg_c;
+                if (pf_h_same_pg_c) pf_pend_v_q <= 1'b1;
+              end
+            end
+          end
+        end
+      end else begin : g_no_l1d_pf
+        assign l1d_pf_inflight_c   = 1'b0;
+        assign l1d_pf_dc_p1_want_c = 1'b0;
+        assign l1d_pf_req_addr_c   = 64'd0;
+      end
+
       // 2-Port L1D Request Steering:
-      //   Port 0: ep_mem_req (stores/AMOs/devices/misaligned) > nb_ld0 (lq_tx)
-      //   Port 1: nb_ld0 (if ep took Port 0) > nb_ld1 (lq_req2) > uc_imc (ID=4)
-      assign nb_ld0_want_p0_c    = nb_ld0_elig_c && nb_trk_free0_v && !ep_mem_req_valid;
-      assign nb_ld0_want_p1_c    = CORE_L1D_DUAL_BANK && nb_ld0_elig_c && nb_trk_free0_v && ep_mem_req_valid;
+      //   Port 0: ep_mem_req (stores/AMOs/devices/misaligned) > vec_mem_dc (ID=5) > nb_ld0 (lq_tx)
+      //   Port 1: nb_ld0 (if ep/vec took Port 0) > nb_ld1 (lq_req2) > uc_imc (ID=4) > l1d_pf (ID=6)
+      assign nb_ld0_want_p0_c    = nb_ld0_elig_c && nb_trk_free0_v && !ep_mem_req_valid && !vec_mem_dc_want_p0_c;
+      assign nb_ld0_want_p1_c    = CORE_L1D_DUAL_BANK && nb_ld0_elig_c && nb_trk_free0_v && (ep_mem_req_valid || vec_mem_dc_want_p0_c);
       assign nb_ld1_slot_v_c     = nb_ld0_want_p0_c ? nb_trk_free1_v : nb_trk_free0_v;
       assign nb_ld1_slot_c       = nb_ld0_want_p0_c ? nb_trk_free1_idx : nb_trk_free0_idx;
       assign nb_ld1_want_p1_c    = CORE_L1D_DUAL_BANK && nb_ld1_elig_c && !nb_ld0_want_p1_c && nb_ld1_slot_v_c;
@@ -16129,12 +16355,22 @@ module mosaic_core #(
       assign uc_imc_dc_req_ready_c = uc_imc_dc_p1_want_c && dc_cpu_req2_ready;
       assign uc_imc_bus_req_ready  = cache_en_i ? uc_imc_dc_req_ready_c : uc_imc_dmem_req_ready_c;
 
-      assign dc_cpu_req_valid  = ep_mem_req_valid || nb_ld0_want_p0_c;
+      assign dc_cpu_req_valid  = ep_mem_req_valid || vec_mem_dc_want_p0_c || nb_ld0_want_p0_c;
       always_comb begin
         if (ep_mem_req_valid) begin
           dc_cpu_req        = ep_mem_req;
           dc_cpu_req_pbmt_c = ep_pbmt_q;
           dc_cpu_req_id_c   = CORE_DC_ID_W'(ep_mem_req_id);
+        end else if (vec_mem_dc_want_p0_c) begin
+          dc_cpu_req        = '0;
+          dc_cpu_req.we     = vec_mem_req_we;
+          dc_cpu_req.addr   = vec_mem_req_addr;
+          dc_cpu_req.size   = mosaic_pkg::SZ_DBL;
+          dc_cpu_req.wstrb  = vec_mem_req_wmask;
+          dc_cpu_req.wdata  = vec_mem_req_wdata;
+          dc_cpu_req.amo_op = mosaic_pkg::AMO_ADD;
+          dc_cpu_req_pbmt_c = 2'd0;
+          dc_cpu_req_id_c   = CORE_DC_ID_VEC;
         end else begin
           dc_cpu_req        = '0;
           dc_cpu_req.we     = 1'b0;
@@ -16147,7 +16383,8 @@ module mosaic_core #(
       end
       assign ep_mem_req_ready  = dc_cpu_req_ready;
 
-      assign dc_cpu_req2_valid = nb_ld0_want_p1_c || nb_ld1_want_p1_c || uc_imc_dc_p1_want_c;
+      assign dc_cpu_req2_valid = nb_ld0_want_p1_c || nb_ld1_want_p1_c ||
+                                 uc_imc_dc_p1_want_c || l1d_pf_dc_p1_want_c;
       always_comb begin
         dc_cpu_req2        = '0;
         dc_cpu_req2.amo_op = mosaic_pkg::AMO_ADD;
@@ -16159,9 +16396,13 @@ module mosaic_core #(
           dc_cpu_req2.addr = uc_l0_pa2_c;
           dc_cpu_req2.size = {1'b0, lq_req2.size[1:0]};
           dc_cpu_req2_id_c = {1'b1, 3'(nb_ld1_slot_c)};
-        end else begin
+        end else if (uc_imc_dc_p1_want_c) begin
           dc_cpu_req2      = uc_imc_bus_req;
           dc_cpu_req2_id_c = CORE_DC_ID_IMC;
+        end else begin
+          dc_cpu_req2.addr = l1d_pf_req_addr_c;
+          dc_cpu_req2.size = mosaic_pkg::SZ_DBL;
+          dc_cpu_req2_id_c = CORE_DC_ID_PF;
         end
       end
 
@@ -16169,15 +16410,19 @@ module mosaic_core #(
                                (nb_ld0_want_p1_c && dc_cpu_req2_ready);
       assign nb_ld1_accept_c = nb_ld1_want_p1_c && dc_cpu_req2_ready;
 
-      // 2-Port L1D Response Demux (id < 4 -> u_lsu; id == 4 -> uc_imc; id[3] == 1 -> nb_ld_trk)
+      // 2-Port L1D Response Demux (id < 4 -> u_lsu; 4 -> uc_imc; 5 -> vec; 6 -> l1d_pf; id[3] == 1 -> nb_ld_trk)
       assign rsp0_id4_c             = 4'(dc_cpu_rsp_id);
       assign rsp1_id4_c             = 4'(dc_cpu_rsp2_id);
       assign dc_cpu_rsp_is_nb_c     = dc_cpu_rsp_valid  && rsp0_id4_c[3];
       assign dc_cpu_rsp2_is_nb_c    = dc_cpu_rsp2_valid && rsp1_id4_c[3];
       assign dc_cpu_rsp_is_imc_c    = dc_cpu_rsp_valid  && (rsp0_id4_c == CORE_DC_ID_IMC);
       assign dc_cpu_rsp2_is_imc_c   = dc_cpu_rsp2_valid && (rsp1_id4_c == CORE_DC_ID_IMC);
-      assign dc_cpu_rsp_is_ep_c     = dc_cpu_rsp_valid  && !rsp0_id4_c[3] && (rsp0_id4_c != CORE_DC_ID_IMC);
-      assign dc_cpu_rsp2_is_ep_c    = dc_cpu_rsp2_valid && !rsp1_id4_c[3] && (rsp1_id4_c != CORE_DC_ID_IMC);
+      assign dc_cpu_rsp_is_vec_c    = dc_cpu_rsp_valid  && (rsp0_id4_c == CORE_DC_ID_VEC);
+      assign dc_cpu_rsp2_is_vec_c   = dc_cpu_rsp2_valid && (rsp1_id4_c == CORE_DC_ID_VEC);
+      assign dc_cpu_rsp_is_pf_c     = dc_cpu_rsp_valid  && (rsp0_id4_c == CORE_DC_ID_PF);
+      assign dc_cpu_rsp2_is_pf_c    = dc_cpu_rsp2_valid && (rsp1_id4_c == CORE_DC_ID_PF);
+      assign dc_cpu_rsp_is_ep_c     = dc_cpu_rsp_valid  && !rsp0_id4_c[3] && (rsp0_id4_c < 4'd4);
+      assign dc_cpu_rsp2_is_ep_c    = dc_cpu_rsp2_valid && !rsp1_id4_c[3] && (rsp1_id4_c < 4'd4);
       assign rsp0_nb_idx_c          = rsp0_id4_c[CORE_NB_LD_W-1:0];
       assign rsp1_nb_idx_c          = rsp1_id4_c[CORE_NB_LD_W-1:0];
       assign dc_cpu_rsp_nb_killed_c = dc_cpu_rsp_is_nb_c  && nb_trk_killed_q[rsp0_nb_idx_c];
@@ -16192,6 +16437,10 @@ module mosaic_core #(
       assign uc_imc_dc_rsp_valid_c = uc_dc_imc_inflight_q && (dc_cpu_rsp_is_imc_c || dc_cpu_rsp2_is_imc_c);
       assign uc_imc_dc_rsp_rdata_c = dc_cpu_rsp_is_imc_c ? dc_cpu_rsp.rdata : dc_cpu_rsp2.rdata;
       assign uc_imc_dc_rsp_fault_c = dc_cpu_rsp_is_imc_c ? dc_cpu_rsp.fault : dc_cpu_rsp2.fault;
+
+      assign vec_dc_rsp_valid_c = vec_dc_inflight_q && (dc_cpu_rsp_is_vec_c || dc_cpu_rsp2_is_vec_c);
+      assign vec_dc_rsp_rdata_c = dc_cpu_rsp_is_vec_c ? dc_cpu_rsp.rdata : dc_cpu_rsp2.rdata;
+      assign vec_dc_rsp_fault_c = dc_cpu_rsp_is_vec_c ? dc_cpu_rsp.fault : dc_cpu_rsp2.fault;
 
       assign nb_rsp0_live_c = dc_cpu_rsp_is_nb_c  && !nb_trk_killed_q[rsp0_nb_idx_c] && !lq_flush;
       assign nb_rsp1_live_c = dc_cpu_rsp2_is_nb_c && !nb_trk_killed_q[rsp1_nb_idx_c] && !lq_flush;
@@ -16319,6 +16568,16 @@ module mosaic_core #(
       assign dc_cpu_rsp2_ready       = 1'b1;
       assign dc_cpu_rsp_is_imc_c     = uc_dc_imc_inflight_q && dc_cpu_rsp_valid;
       assign dc_cpu_rsp2_is_imc_c    = 1'b0;
+      assign dc_cpu_rsp_is_vec_c     = 1'b0;
+      assign dc_cpu_rsp2_is_vec_c    = 1'b0;
+      assign dc_cpu_rsp_is_pf_c      = 1'b0;
+      assign dc_cpu_rsp2_is_pf_c     = 1'b0;
+      assign vec_mem_dc_elig_c       = 1'b0;
+      assign vec_mem_dc_want_p0_c    = 1'b0;
+      assign vec_dc_rsp_valid_c      = 1'b0;
+      assign vec_dc_rsp_rdata_c      = 64'd0;
+      assign vec_dc_rsp_fault_c      = 1'b0;
+      assign l1d_pf_inflight_c       = 1'b0;
       assign dc_cpu_rsp_nb_killed_c  = 1'b0;
       assign dc_cpu_rsp2_nb_killed_c = 1'b0;
       assign nb_rsp0_live_c          = 1'b0;
@@ -16361,10 +16620,18 @@ module mosaic_core #(
   always_ff @(posedge clk) begin
     if (rst) begin
       uc_dc_imc_inflight_q <= 1'b0;
-    end else if (uc_imc_dc_req_valid_c && uc_imc_dc_req_ready_c) begin
-      uc_dc_imc_inflight_q <= 1'b1;
-    end else if (uc_imc_dc_rsp_valid_c) begin
-      uc_dc_imc_inflight_q <= 1'b0;
+      vec_dc_inflight_q    <= 1'b0;
+    end else begin
+      if (uc_imc_dc_req_valid_c && uc_imc_dc_req_ready_c) begin
+        uc_dc_imc_inflight_q <= 1'b1;
+      end else if (uc_imc_dc_rsp_valid_c) begin
+        uc_dc_imc_inflight_q <= 1'b0;
+      end
+      if (vec_mem_dc_want_p0_c && dc_cpu_req_ready) begin
+        vec_dc_inflight_q <= 1'b1;
+      end else if (vec_dc_rsp_valid_c) begin
+        vec_dc_inflight_q <= 1'b0;
+      end
     end
   end
 
@@ -17116,7 +17383,7 @@ module mosaic_core #(
   assign o_mem_dev_wait = dev_wait_ctr_q;
   assign o_mem_dev_hold = dev_hold_ctr_q;
   assign dmem_cpu_owner = dc_mem_req_cpu && !ptw_mem_req_valid &&
-                         !iptw_mem_req_valid && !vec_mem_req_valid;
+                         !iptw_mem_req_valid && !vec_mem_dmem_req_valid_c;
   assign o_mem_dmem_dev = dmem_cpu_owner && ep_pipe_txn_dev[dc_mem_req_id[CORE_LSU_PIPE_W-1:0]];
   assign o_mem_dmem_id = dmem_cpu_owner ? ep_pipe_txn_id[dc_mem_req_id[CORE_LSU_PIPE_W-1:0]]
                                         : {CORE_HART_ID, {CORE_UOP_ID_W{1'b0}}};
@@ -17585,7 +17852,8 @@ module mosaic_core #(
       .l0_hit0_i            (uc_l0_tok_direct0_c),
       .l0_data0_i           ((!CORE_L0_WAVE11B) ? uc_l0_src_data_c : uc_tok_val_data_w),
       .l0_hit1_i            (uc_l0_tok_direct1_c),
-      .l0_data1_i           (uc_l0_req2_data_w)
+      .l0_data1_i           (uc_l0_req2_data_w),
+      .rsp_bypass_en_i      (CORE_L1D_NB_EN && fe_fast_fetch_en_i)
   );
 
   // One access class gets the wrong size: the store queue is always told the
@@ -19937,12 +20205,17 @@ module mosaic_core #(
     logic sq_av_v;
     logic [CORE_XLEN-1:0] sq_a_v;
     logic [2:0] sq_sz_v;
+    logic [CORE_IDX_W-1:0] sq_ridx_v;
+    logic sq_older0_v, sq_older1_v;
     logic [ST_FIFO_PTR_W-1:0] sf_idx_v;
     uc_l0_sq_overlap_c  = 1'b0;
     uc_l0_sq_overlap2_c = 1'b0;
     sq_av_v  = 1'b0;
     sq_a_v   = {CORE_XLEN{1'b0}};
     sq_sz_v  = 3'd3;
+    sq_ridx_v = {CORE_IDX_W{1'b0}};
+    sq_older0_v = 1'b0;
+    sq_older1_v = 1'b0;
     sf_idx_v = {ST_FIFO_PTR_W{1'b0}};
     if (sq_count != '0) begin
       if (xlate_active_c || csr_v || csr_v_xl) begin
@@ -19951,22 +20224,29 @@ module mosaic_core #(
       end else begin
         for (int i = 0; i < CORE_SQ_N; i++) begin
           if (CORE_MEM_CNT_W'(i) < sq_count) begin
-            sq_av_v = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ADDR_VALID];
-            sq_a_v  = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_BASE +: CORE_XLEN] +
-                      sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_IMM  +: CORE_XLEN];
-            sq_sz_v = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_SIZE +: 3];
-            if (!sq_av_v ||
+            sq_av_v     = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ADDR_VALID];
+            sq_a_v      = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_BASE +: CORE_XLEN] +
+                          sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_IMM  +: CORE_XLEN];
+            sq_sz_v     = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_SIZE +: 3];
+            sq_ridx_v   = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ID + CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
+            sq_older0_v = !CORE_BR_EXEC_RECOVER ||
+                          (CoreRobDist(sq_ridx_v, rob_head_index[0]) <
+                           CoreRobDist(lq_tx_req.id.rob_index, rob_head_index[0]));
+            sq_older1_v = !CORE_BR_EXEC_RECOVER ||
+                          (CoreRobDist(sq_ridx_v, rob_head_index[0]) <
+                           CoreRobDist(lq_req2.id.rob_index, rob_head_index[0]));
+            if (sq_older0_v && (!sq_av_v ||
                 (CORE_L0_EXACT_SQ
                  ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa_c, lq_tx_req.size)
                  : ((sq_a_v[63:6] == uc_l0_pa_c[63:6]) ||
-                    ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]})))) begin
+                    ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]}))))) begin
               uc_l0_sq_overlap_c = 1'b1;
             end
-            if (!sq_av_v ||
+            if (sq_older1_v && (!sq_av_v ||
                 (CORE_L0_EXACT_SQ
                  ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa2_c, lq_req2.size)
                  : ((sq_a_v[63:6] == uc_l0_pa2_c[63:6]) ||
-                    ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]})))) begin
+                    ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]}))))) begin
               uc_l0_sq_overlap2_c = 1'b1;
             end
           end
@@ -21511,10 +21791,12 @@ module mosaic_core #(
   logic [63:0] dc_fill_sel_pa_c;
   logic [CORE_CACHE_LINE_BYTES*8-1:0] dc_fill_sel_line_c;
   assign dc_fill_p0_ok_c = dc_cpu_rsp_valid && dc_cpu_rsp_line_valid && !dc_cpu_rsp.fault &&
-                           (CORE_L1D_NB_EN ? (!dc_cpu_rsp_is_imc_c && !dc_cpu_rsp_nb_killed_c)
+                           (CORE_L1D_NB_EN ? (!dc_cpu_rsp_is_imc_c && !dc_cpu_rsp_is_vec_c &&
+                                              !dc_cpu_rsp_is_pf_c && !dc_cpu_rsp_nb_killed_c)
                                            : !uc_dc_imc_inflight_q);
   assign dc_fill_p1_ok_c = CORE_L1D_NB_EN && dc_cpu_rsp2_valid && dc_cpu_rsp2_line_valid &&
-                           !dc_cpu_rsp2.fault && !dc_cpu_rsp2_is_imc_c && !dc_cpu_rsp2_nb_killed_c;
+                           !dc_cpu_rsp2.fault && !dc_cpu_rsp2_is_imc_c && !dc_cpu_rsp2_is_vec_c &&
+                           !dc_cpu_rsp2_is_pf_c && !dc_cpu_rsp2_nb_killed_c;
   assign dc_fill_sel_pa_c   = (CORE_L0_WAVE11B || dc_fill_p0_ok_c) ? dc_cpu_rsp_line_pa : dc_cpu_rsp2_line_pa;
   assign dc_fill_sel_line_c = (CORE_L0_WAVE11B || dc_fill_p0_ok_c) ? dc_cpu_rsp_line    : dc_cpu_rsp2_line;
 
