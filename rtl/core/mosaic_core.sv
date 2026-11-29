@@ -5559,7 +5559,9 @@ module mosaic_core #(
     end
   end
 
-  mosaic_fetch u_fetch (
+  mosaic_fetch #(
+      .ENABLE_PRED(1'b0)
+  ) u_fetch (
       .clk                (clk),
       .rst                (rst),
       .req_valid          (fetch_req_valid_int),
