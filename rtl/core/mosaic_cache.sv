@@ -149,6 +149,7 @@ module mosaic_cache #(
   localparam int TAG_WIDTH     = ADDR_WIDTH - OFFSET_BITS - INDEX_BITS,
   localparam int WORD_BITS     = $clog2(CPU_BYTES),
   localparam int WORD_IDX_BITS = OFFSET_BITS - WORD_BITS,
+  localparam int WORDS_PER_LINE = LINE_BYTES / CPU_BYTES,
   localparam int ENT_IDX_BITS  = (MSHR_ENTRIES > 1) ? $clog2(MSHR_ENTRIES) : 1,
   localparam int ENT_CNT_BITS  = $clog2(MSHR_ENTRIES + 1),
   // Waiter slots per entry, rounded up to a power of two so the small FIFO's
@@ -647,11 +648,12 @@ module mosaic_cache #(
       /* verilator lint_on UNUSEDSIGNAL */
 
   //  ------------------------------------------------------------------ storage
-  // The arrays have NO reset and NO initial value: see "valid bits vs. data
-  // RAM". `valid`/`dirty` and the victim pointers are the only per-line control
-  // state and they ARE cleared by `rst`.
-  logic [LINE_BITS-1:0]      data_mem [SETS][WAYS];
-  logic [TAG_WIDTH-1:0]      tag_mem  [SETS][WAYS];
+  // Per-way 1D SRAM read-out wires (storage instantiated in `g_way[w]` below
+  // with dedicated clock-only unreset `always_ff @(posedge clk)` blocks for
+  // clean per-way 1RW/1R1W SRAM inference). `valid`/`dirty` and `rr` are the
+  // only per-line control state and ARE cleared by `rst`.
+  logic [WAYS-1:0][LINE_BITS-1:0] sram_rdata_w;
+  logic [WAYS-1:0][TAG_WIDTH-1:0] sram_rtag_w;
   logic [SETS-1:0][WAYS-1:0] valid;
   logic [SETS-1:0][WAYS-1:0] dirty;
   logic [SETS-1:0][WAY_BITS-1:0] rr;      // round-robin victim pointer per set
@@ -678,14 +680,16 @@ module mosaic_cache #(
   logic [ID_WIDTH-1:0]       wid    [MSHR_ENTRIES][W];
   logic [EPOCH_WIDTH-1:0]    wepoch [MSHR_ENTRIES][W];
 
-  // One-deep hit response register (see "response channel" in the header).
+  // One-deep hit response metadata (line data comes directly from the
+  // synchronous 1RW per-way data SRAM read register `sram_rdata_w`).
   logic                      hit_resp_valid_r;
   logic                      hit_resp_fault_r;
-  logic [CPU_DATA_WIDTH-1:0] hit_resp_data_r;
+  logic                      hit_resp_is_store_r;
+  logic [WAY_BITS-1:0]       hit_resp_way_r;
+  logic [WORD_IDX_BITS-1:0]  hit_resp_word_r;
   logic [ID_WIDTH-1:0]       hit_resp_id_r;
   logic [EPOCH_WIDTH-1:0]    hit_resp_epoch_r;
   logic                      hit_resp_line_valid_r;
-  logic [LINE_BITS-1:0]      hit_resp_line_r;
   logic [ADDR_WIDTH-1:0]     hit_resp_line_pa_r;
 
   // Elaboration guards: a geometry this module cannot represent is an
@@ -767,9 +771,16 @@ module mosaic_cache #(
   logic                    inv_pending_q;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [ADDR_WIDTH-1:0]   inv_addr_q;   // only the set/tag bits are decoded
+  logic [ADDR_WIDTH-1:0]   cbo_addr_q;   // only the set/tag bits are decoded
   /* verilator lint_on UNUSEDSIGNAL */
   logic [INDEX_BITS-1:0]   inv_idx;
   logic [WAY_BITS-1:0]     inv_way;
+  // The pending cache-block operation, latched on the port's handshake. `cbo_done`
+  // is a one-cycle pulse in the cycle the operation has been performed (or has
+  // been found to be a no-op), so the caller's level request is answered
+  // exactly once.
+  logic                    cbo_pending_q;
+  logic [1:0]              cbo_op_q;
 
   // --------------------------------------------------------- request decode
   logic [INDEX_BITS-1:0]    req_index;
@@ -781,8 +792,65 @@ module mosaic_cache #(
   assign req_word  = cpu_req_addr[OFFSET_BITS - 1 : WORD_BITS];
   assign req_line  = {cpu_req_addr[ADDR_WIDTH - 1 : OFFSET_BITS], {OFFSET_BITS{1'b0}}};
 
-  // Set/tag of a line-aligned address are plain bit selects; the set of the
-  // install candidate is `oldest_set` below.
+  logic [INDEX_BITS-1:0] inv_index;
+  logic [TAG_WIDTH-1:0]  inv_tag;
+  assign inv_index = inv_addr_q[OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
+  assign inv_tag   = inv_addr_q[ADDR_WIDTH - 1 : OFFSET_BITS + INDEX_BITS];
+  assign inv_idx   = inv_index;
+
+  logic [INDEX_BITS-1:0] cbo_index;
+  logic [TAG_WIDTH-1:0]  cbo_tag;
+  logic [ADDR_WIDTH-1:0] cbo_line_addr;
+  assign cbo_index     = cbo_addr_q[OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
+  assign cbo_tag       = cbo_addr_q[ADDR_WIDTH - 1 : OFFSET_BITS + INDEX_BITS];
+  assign cbo_line_addr = {cbo_addr_q[ADDR_WIDTH - 1 : OFFSET_BITS], {OFFSET_BITS{1'b0}}};
+
+  // ------------------------------------------------------ install selection
+  logic                    have_oldest;
+  logic [ENT_IDX_BITS-1:0] oldest_idx;
+  always_comb begin
+    have_oldest = 1'b0;
+    oldest_idx  = '0;
+    for (int i = MSHR_ENTRIES - 1; i >= 0; i--) begin
+      if (e_valid[i]) begin
+        have_oldest = 1'b1;
+        oldest_idx  = i[ENT_IDX_BITS-1:0];
+      end
+    end
+  end
+
+  logic inst_avail;
+  assign inst_avail = (state == ST_RUN) && have_oldest && e_ready[oldest_idx] &&
+                      !e_installed[oldest_idx] && !rd_pending;
+
+  logic [INDEX_BITS-1:0] oldest_set;
+  assign oldest_set = e_line[oldest_idx][OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
+
+  logic [INDEX_BITS-1:0] inst_set;
+  assign inst_set = e_line[inst_idx][OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
+
+  logic inst_need_wb_c;
+  assign inst_need_wb_c = inst_avail && valid[oldest_set][rr[oldest_set]] &&
+                          dirty[oldest_set][rr[oldest_set]] && !READ_ONLY;
+
+  // ------------------------------------------------- shared single-port tag index
+  // Every FSM state reads at most ONE set from the per-way tag arrays, and
+  // ST_INSTALL writes the exact same set (`inst_set`), giving clean 1R1W
+  // shared-index per-way `$mem_v2` tag arrays instead of 6-port async fans.
+  logic [INDEX_BITS-1:0] tag_sram_set_c;
+  always_comb begin
+    unique case (state)
+      ST_WB, ST_INSTALL:                             tag_sram_set_c = inst_set;
+      ST_FLUSH_SCAN, ST_FLUSH_WB:                    tag_sram_set_c = flush_set[INDEX_BITS-1:0];
+      ST_INV_WB, ST_INV_DROP:                        tag_sram_set_c = inv_idx;
+      ST_CBO_WB_CLEAN, ST_CBO_WB_FLUSH, ST_CBO_DROP: tag_sram_set_c = cbo_index;
+      default: begin
+        if (inv_pending_q)      tag_sram_set_c = inv_index;
+        else if (cbo_pending_q) tag_sram_set_c = cbo_index;
+        else                    tag_sram_set_c = req_index;
+      end
+    endcase
+  end
 
   // Way that holds the requested line, and whether any does.
   logic [WAYS-1:0]     way_hit;
@@ -791,12 +859,12 @@ module mosaic_cache #(
   always_comb begin
     way_hit = '0;
     for (int unsigned w = 0; w < WAYS; w++) begin
-      if (valid[req_index][w] && (tag_mem[req_index][w] == req_tag)) way_hit[w] = 1'b1;
+      if (valid[req_index][w] && (sram_rtag_w[w] == req_tag)) way_hit[w] = 1'b1;
     end
     hit_c   = |way_hit;
     hit_way = '0;
     for (int unsigned w = 0; w < WAYS; w++) begin
-      if (!hit_way[0] && way_hit[w]) hit_way = w[WAY_BITS-1:0];
+      if (way_hit[w]) hit_way = w[WAY_BITS-1:0];
     end
   end
 
@@ -877,10 +945,12 @@ module mosaic_cache #(
       if (e_valid[i] && !e_ready[i] && !e_fault[i]) miss_inflight = 1'b1;
     end
   end
-  assign cpu_req_ready = (state == ST_RUN) && !flush_valid && !miss_inflight &&
+  assign cpu_req_ready = (state == ST_RUN) && !flush_valid && !inv_pending_q &&
+                         !cbo_pending_q && !inst_avail && !miss_inflight &&
                          (is_icache_store || hit_c || miss_accept_c);
 `else
-  assign cpu_req_ready = (state == ST_RUN) && !flush_valid &&
+  assign cpu_req_ready = (state == ST_RUN) && !flush_valid && !inv_pending_q &&
+                         !cbo_pending_q && !inst_avail &&
                          (is_icache_store || hit_c || miss_accept_c);
 `endif
 `undef MOSAIC_CACHE_STALL_HITS
@@ -918,24 +988,19 @@ module mosaic_cache #(
 `endif
 
   // ------------------------------------------------- invalidate lookup
-  logic [INDEX_BITS-1:0] inv_index;
-  logic [TAG_WIDTH-1:0]  inv_tag;
   logic [WAYS-1:0]       inv_way_hit;
   logic                  inv_hit;
-  assign inv_index = inv_addr_q[OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
-  assign inv_tag   = inv_addr_q[ADDR_WIDTH - 1 : OFFSET_BITS + INDEX_BITS];
   always_comb begin
     inv_way_hit = '0;
     for (int unsigned w = 0; w < WAYS; w++) begin
-      if (valid[inv_index][w] && (tag_mem[inv_index][w] == inv_tag)) inv_way_hit[w] = 1'b1;
+      if (valid[inv_index][w] && (sram_rtag_w[w] == inv_tag)) inv_way_hit[w] = 1'b1;
     end
     inv_hit = |inv_way_hit;
     inv_way = '0;
     for (int unsigned w = 0; w < WAYS; w++) begin
-      if (!inv_way[0] && inv_way_hit[w]) inv_way = w[WAY_BITS-1:0];
+      if (inv_way_hit[w]) inv_way = w[WAY_BITS-1:0];
     end
   end
-  assign inv_idx = inv_index;
 
   // -------------------------------------------------------- CBO line lookup
   // The block is the one that *contains* the effective address: the offset bits
@@ -944,93 +1009,329 @@ module mosaic_cache #(
   // wholly inside that page) both name the same block the aligned address
   // would. Nothing here raises a misaligned exception -- cmo.adoc's
   // norm:no_addr_misaligned_excep.
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic [ADDR_WIDTH-1:0]   cbo_addr_q;   // only the set/tag bits are decoded
-  /* verilator lint_on UNUSEDSIGNAL */
-  logic [INDEX_BITS-1:0]    cbo_index;
-  logic [TAG_WIDTH-1:0]     cbo_tag;
-  logic [ADDR_WIDTH-1:0]    cbo_line_addr;
   logic [WAYS-1:0]          cbo_way_hit;
   logic                     cbo_hit;
   logic [WAY_BITS-1:0]      cbo_way;
   logic [ADDR_WIDTH-1:0]    cbo_wb_addr;
-  assign cbo_index     = cbo_addr_q[OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
-  assign cbo_tag       = cbo_addr_q[ADDR_WIDTH - 1 : OFFSET_BITS + INDEX_BITS];
-  assign cbo_line_addr = {cbo_addr_q[ADDR_WIDTH - 1 : OFFSET_BITS], {OFFSET_BITS{1'b0}}};
-  assign cbo_wb_addr   = {tag_mem[cbo_index][cbo_way], cbo_index, {OFFSET_BITS{1'b0}}};
+  assign cbo_wb_addr   = {sram_rtag_w[cbo_way], cbo_index, {OFFSET_BITS{1'b0}}};
   always_comb begin
     cbo_way_hit = '0;
     for (int unsigned w = 0; w < WAYS; w++) begin
-      if (valid[cbo_index][w] && (tag_mem[cbo_index][w] == cbo_tag)) cbo_way_hit[w] = 1'b1;
+      if (valid[cbo_index][w] && (sram_rtag_w[w] == cbo_tag)) cbo_way_hit[w] = 1'b1;
     end
     cbo_hit = |cbo_way_hit;
     cbo_way = '0;
     for (int unsigned w = 0; w < WAYS; w++) begin
-      if (!cbo_way[0] && cbo_way_hit[w]) cbo_way = w[WAY_BITS-1:0];
+      if (cbo_way_hit[w]) cbo_way = w[WAY_BITS-1:0];
     end
   end
 
-  // The pending cache-block operation, latched on the port's handshake. `cbo_done`
-  // is a one-cycle pulse in the cycle the operation has been performed (or has
-  // been found to be a no-op), so the caller's level request is answered
-  // exactly once.
-  logic                    cbo_pending_q;
-  logic [1:0]              cbo_op_q;
-
-  // ------------------------------------------------------ install selection
-  logic                    have_oldest;
-  logic [ENT_IDX_BITS-1:0] oldest_idx;
   assign cbo_ready = (state == ST_RUN) && !cbo_pending_q && !inv_pending_q &&
                      !flush_valid && !have_oldest && !rd_pending && !hit_resp_valid_r;
+
+  // The line the install in progress will write: the refill bytes with every
+  // store waiter's bytes merged in. A slot is live when it lies in the FIFO
+  // window [head, head+cnt); the WIDX_BITS-wide difference wraps modulo W.
+  logic [LINE_BITS-1:0] inst_line_data;
+  logic                 inst_dirty;
+  logic [W-1:0]         inst_waiter_st_c;
   always_comb begin
-    have_oldest = 1'b0;
-    oldest_idx  = '0;
-    for (int i = MSHR_ENTRIES - 1; i >= 0; i--) begin
-      if (e_valid[i]) begin
-        have_oldest = 1'b1;
-        oldest_idx  = i[ENT_IDX_BITS-1:0];
+    inst_waiter_st_c = '0;
+    inst_dirty       = 1'b0;
+    for (int unsigned k = 0; k < W; k++) begin
+      if (((k[WIDX_BITS-1:0] - whead[inst_idx]) < wcnt[inst_idx][WIDX_BITS-1:0]) &&
+          wwe[inst_idx][k] && !READ_ONLY) begin
+        inst_waiter_st_c[k] = 1'b1;
+        inst_dirty          = 1'b1;
+      end
+    end
+    for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
+      logic [CPU_DATA_WIDTH-1:0] wd_v;
+      wd_v = e_data[inst_idx][wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+      for (int unsigned k = 0; k < W; k++) begin
+        if (inst_waiter_st_c[k] && (wword[inst_idx][k] == WORD_IDX_BITS'(wd))) begin
+          for (int unsigned b = 0; b < CPU_BYTES; b++) begin
+`ifdef MOSAIC_CACHE_MUTANT_STORE_MASK_DROP
+            // MUTANT (V-062 control): every byte lane of a store waiter is
+            // written whatever `wmask` says, so a partial store clobbers the
+            // bytes it did not select -- "losing byte enables".
+            wd_v[8*b +: 8] = wdata[inst_idx][k][8*b +: 8];
+`else
+            if (wmask[inst_idx][k][b]) begin
+              wd_v[8*b +: 8] = wdata[inst_idx][k][8*b +: 8];
+            end
+`endif
+          end
+        end
+      end
+      inst_line_data[wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH] = wd_v;
+    end
+  end
+
+  // ------------------------------------------------ single 1RW data SRAM control
+  // Every data array read/write across ST_RUN (load hit, store hit, cbo.zero,
+  // writeback entry), ST_INSTALL, and ST_FLUSH_SCAN is mutually exclusive and
+  // shares a single 1RW port per way (`RD_ADDR == WR_ADDR == data_sram_set_c`).
+  logic                   data_sram_we_c;
+  logic                   data_sram_re_c;
+  logic [INDEX_BITS-1:0]  data_sram_set_c;
+  logic [WAY_BITS-1:0]    data_sram_way_c;
+  logic [LINE_BITS-1:0]   data_sram_wdata_c;
+  logic [LINE_BYTES-1:0]  data_sram_wbe_c;
+  logic                   data_cbo_zero_c;
+
+  assign data_cbo_zero_c   = (state == ST_RUN) && !inv_pending_q && cbo_pending_q &&
+                             (cbo_op_q == CBO_ZERO) && !CboZeroNop && cbo_hit;
+  assign data_sram_wdata_c = (state == ST_INSTALL) ? inst_line_data
+                           : data_cbo_zero_c       ? {LINE_BITS{1'b0}}
+                           :                         {WORDS_PER_LINE{cpu_req_wdata}};
+
+  always_comb begin
+    data_sram_we_c    = 1'b0;
+    data_sram_re_c    = 1'b0;
+    data_sram_set_c   = req_index;
+    data_sram_way_c   = '0;
+    data_sram_wbe_c   = {LINE_BYTES{1'b0}};
+
+    if (state == ST_INSTALL) begin
+      data_sram_we_c  = 1'b1;
+      data_sram_set_c = inst_set;
+      data_sram_way_c = inst_way;
+      data_sram_wbe_c = {LINE_BYTES{1'b1}};
+    end else if (state == ST_FLUSH_SCAN) begin
+      if ((flush_set != (INDEX_BITS + 1)'(SETS)) &&
+          valid[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]] &&
+          dirty[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]]) begin
+        data_sram_re_c  = 1'b1;
+        data_sram_set_c = flush_set[INDEX_BITS-1:0];
+      end
+    end else if (state == ST_RUN) begin
+      if (inv_pending_q) begin
+        if (inv_hit && dirty[inv_idx][inv_way] && !READ_ONLY) begin
+          data_sram_re_c  = 1'b1;
+          data_sram_set_c = inv_idx;
+        end
+      end else if (cbo_pending_q) begin
+        if ((cbo_op_q == CBO_ZERO) && !CboZeroNop && cbo_hit) begin
+          data_sram_we_c  = 1'b1;
+          data_sram_set_c = cbo_index;
+          data_sram_way_c = cbo_way;
+          data_sram_wbe_c = {LINE_BYTES{1'b1}};
+        end else if (cbo_hit && dirty[cbo_index][cbo_way] && !READ_ONLY &&
+                     ((cbo_op_q == CBO_CLEAN) || (cbo_op_q == CBO_FLUSH) ||
+                      ((cbo_op_q == CBO_INVAL) && CboInvalAsClean))) begin
+          data_sram_re_c  = 1'b1;
+          data_sram_set_c = cbo_index;
+        end
+      end else if (inst_need_wb_c) begin
+        data_sram_re_c  = 1'b1;
+        data_sram_set_c = oldest_set;
+      end else if (cpu_accept_c && hit_c && !is_icache_store) begin
+        if (!READ_ONLY && cpu_req_we) begin
+          data_sram_we_c  = 1'b1;
+          data_sram_set_c = req_index;
+          data_sram_way_c = hit_way;
+          for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
+            if (req_word == WORD_IDX_BITS'(wd)) begin
+              data_sram_wbe_c[wd * CPU_BYTES +: CPU_BYTES] = cpu_req_wmask;
+            end
+          end
+        end else if (!cpu_req_we) begin
+          data_sram_re_c  = 1'b1;
+          data_sram_set_c = req_index;
+        end
       end
     end
   end
 
-  logic inst_avail;
-  assign inst_avail = (state == ST_RUN) && have_oldest && e_ready[oldest_idx] &&
-                      !e_installed[oldest_idx] && !rd_pending;
+  // Single decoded write port for valid/dirty/rr metadata arrays
+  logic                  meta_val_we_c, meta_val_d_c;
+  logic                  meta_dir_we_c, meta_dir_d_c;
+  logic                  meta_rr_we_c;
+  logic [WAY_BITS-1:0]   meta_rr_d_c;
+  logic [INDEX_BITS-1:0] meta_set_c;
+  logic [WAY_BITS-1:0]   meta_way_c;
+  always_comb begin
+    meta_val_we_c = 1'b0;
+    meta_val_d_c  = 1'b0;
+    meta_dir_we_c = 1'b0;
+    meta_dir_d_c  = 1'b0;
+    meta_rr_we_c  = 1'b0;
+    meta_rr_d_c   = '0;
+    meta_set_c    = req_index;
+    meta_way_c    = hit_way;
 
-  logic [INDEX_BITS-1:0] oldest_set;
-  assign oldest_set = e_line[oldest_idx][OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
+    case (state)
+      ST_RUN: begin
+        if (cpu_accept_c && hit_c && !READ_ONLY && cpu_req_we) begin
+          meta_dir_we_c = 1'b1;
+          meta_dir_d_c  = 1'b1;
+          meta_set_c    = req_index;
+          meta_way_c    = hit_way;
+        end else if (data_cbo_zero_c) begin
+          meta_dir_we_c = 1'b1;
+          meta_dir_d_c  = 1'b1;
+          meta_set_c    = cbo_index;
+          meta_way_c    = cbo_way;
+        end
+      end
+      ST_WB: begin
+        if (mem_req_ready) begin
+          meta_dir_we_c = 1'b1;
+          meta_dir_d_c  = 1'b0;
+          meta_set_c    = inst_set;
+          meta_way_c    = inst_way;
+        end
+      end
+      ST_INSTALL: begin
+        meta_val_we_c = 1'b1;
+        meta_val_d_c  = 1'b1;
+        meta_dir_we_c = 1'b1;
+        meta_dir_d_c  = inst_dirty && !READ_ONLY;
+        meta_rr_we_c  = 1'b1;
+        meta_rr_d_c   = (inst_way == WAY_BITS'(WAYS - 1)) ? '0 : (inst_way + WAY_BITS'(1));
+        meta_set_c    = inst_set;
+        meta_way_c    = inst_way;
+      end
+      ST_FLUSH_SCAN: begin
+        if ((flush_set != (INDEX_BITS + 1)'(SETS)) &&
+            !(valid[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]] &&
+              dirty[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]])) begin
+          meta_val_we_c = 1'b1;
+          meta_val_d_c  = 1'b0;
+          meta_dir_we_c = 1'b1;
+          meta_dir_d_c  = 1'b0;
+          meta_set_c    = flush_set[INDEX_BITS-1:0];
+          meta_way_c    = flush_way[WAY_BITS-1:0];
+        end
+      end
+      ST_FLUSH_WB: begin
+        if (mem_req_ready) begin
+          meta_val_we_c = 1'b1;
+          meta_val_d_c  = 1'b0;
+          meta_dir_we_c = 1'b1;
+          meta_dir_d_c  = 1'b0;
+          meta_set_c    = flush_set[INDEX_BITS-1:0];
+          meta_way_c    = flush_way[WAY_BITS-1:0];
+        end
+      end
+      ST_INV_WB: begin
+        if (mem_req_ready) begin
+          meta_dir_we_c = 1'b1;
+          meta_dir_d_c  = 1'b0;
+          meta_set_c    = inv_idx;
+          meta_way_c    = inv_way;
+        end
+      end
+      ST_INV_DROP: begin
+        meta_val_we_c = 1'b1;
+        meta_val_d_c  = 1'b0;
+        meta_dir_we_c = 1'b1;
+        meta_dir_d_c  = 1'b0;
+        meta_set_c    = inv_idx;
+        meta_way_c    = inv_way;
+      end
+      ST_CBO_WB_CLEAN, ST_CBO_WB_FLUSH: begin
+        if (mem_req_ready) begin
+          meta_dir_we_c = 1'b1;
+          meta_dir_d_c  = 1'b0;
+          meta_set_c    = cbo_index;
+          meta_way_c    = cbo_way;
+        end
+      end
+      ST_CBO_DROP: begin
+        meta_val_we_c = 1'b1;
+        meta_val_d_c  = 1'b0;
+        meta_dir_we_c = 1'b1;
+        meta_dir_d_c  = 1'b0;
+        meta_set_c    = cbo_index;
+        meta_way_c    = cbo_way;
+      end
+      default: ;
+    endcase
+  end
 
-  logic [INDEX_BITS-1:0] inst_set;
-  assign inst_set = e_line[inst_idx][OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
+  logic [TAG_WIDTH-1:0] inst_new_tag_c;
+  assign inst_new_tag_c = e_line[inst_idx][ADDR_WIDTH-1:OFFSET_BITS+INDEX_BITS];
+
+  // ------------------------------------------------ 1D per-way SRAM instances
+  // Clock-only UNRESET 1D per-way storage arrays: 1RW synchronous data SRAM
+  // and 1R1W shared-index tag SRAM per way (`[RegisterHasNoReset]` clean).
+  for (genvar w = 0; w < WAYS; w++) begin : g_way
+    (* ram_style = "block" *) logic [LINE_BITS-1:0] way_data_q [SETS];
+    (* ram_style = "block" *) logic [TAG_WIDTH-1:0] way_tag_q  [SETS];
+    logic [LINE_BITS-1:0] rdata_q;
+    logic                 way_data_we_c;
+    logic                 way_tag_we_c;
+
+    assign way_data_we_c = data_sram_we_c && (data_sram_way_c == WAY_BITS'(w));
+    assign way_tag_we_c  = (state == ST_INSTALL) && (inst_way == WAY_BITS'(w));
+
+    always_ff @(posedge clk) begin : g_data_sram
+      for (int unsigned b = 0; b < LINE_BYTES; b++) begin
+        if (way_data_we_c && data_sram_wbe_c[b]) begin
+          way_data_q[data_sram_set_c][b*8 +: 8] <= data_sram_wdata_c[b*8 +: 8];
+        end
+      end
+      if (!way_data_we_c && data_sram_re_c) begin
+        rdata_q <= way_data_q[data_sram_set_c];
+      end
+    end
+
+    always_ff @(posedge clk) begin : g_tag_sram
+      if (way_tag_we_c) begin
+        way_tag_q[tag_sram_set_c] <= inst_new_tag_c;
+      end
+    end
+
+    assign sram_rdata_w[w] = rdata_q;
+    assign sram_rtag_w[w]  = way_tag_q[tag_sram_set_c];
+  end
+
+  // Dedicated UNRESET always_ff for bulk MSHR data/store buffers (Slang clean)
+  always_ff @(posedge clk) begin : g_unreset_mshr_bufs
+    if (cpu_accept_c && !hit_c && !is_icache_store) begin
+      if (dup_room) begin
+        wdata[dup_idx][ap_slot] <= cpu_req_wdata;
+      end else if (free_found) begin
+        wdata[free_idx][0] <= cpu_req_wdata;
+      end
+    end
+    if (mem_resp_valid && rd_pending) begin
+`ifdef MOSAIC_CACHE_MUTANT_FAULT_VALID
+      e_data[rd_idx] <= mem_resp_rdata;
+`else
+      if (!mem_resp_fault) begin
+        e_data[rd_idx] <= mem_resp_rdata;
+      end
+`endif
+    end
+    if (state == ST_INSTALL) begin
+      e_data[inst_idx] <= inst_line_data;
+    end
+  end
 
   // ------------------------------------------------------------------------
   // The victim of the install in progress, and its address/data.
   logic [ADDR_WIDTH-1:0] inst_victim_addr;
   logic [LINE_BITS-1:0]  inst_victim_data;
   logic [ADDR_WIDTH-1:0] flush_addr;
+  logic [WAY_BITS-1:0]   wb_way_c;
   // A CBO's write transfer: the clean's or flush's write-back of the block it
   // names, or the whole-line write of zeros cbo.zero issues for a block that is
   // not resident.
   logic                  cbo_wb_active;
   logic                  cbo_zero_mem;
-  assign cbo_wb_active  = (state == ST_CBO_WB_CLEAN) || (state == ST_CBO_WB_FLUSH);
-  assign cbo_zero_mem   = (state == ST_CBO_ZERO_MEM);
-  assign flush_addr = {tag_mem[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]],
-                       flush_set[INDEX_BITS-1:0], {OFFSET_BITS{1'b0}}};
-  assign inst_victim_addr = (state == ST_FLUSH_WB)
-                              ? flush_addr
-                            : (state == ST_INV_WB)
-                              ? {tag_mem[inv_idx][inv_way], inv_idx, {OFFSET_BITS{1'b0}}}
-                            : cbo_wb_active
-                              ? cbo_wb_addr
-                            : {tag_mem[inst_set][inst_way], inst_set, {OFFSET_BITS{1'b0}}};
-  assign inst_victim_data = (state == ST_FLUSH_WB)
-                              ? data_mem[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]]
-                            : (state == ST_INV_WB)
-                              ? data_mem[inv_idx][inv_way]
-                            : cbo_wb_active
-                              ? data_mem[cbo_index][cbo_way]
-                            : data_mem[inst_set][inst_way];
+  assign cbo_wb_active    = (state == ST_CBO_WB_CLEAN) || (state == ST_CBO_WB_FLUSH);
+  assign cbo_zero_mem     = (state == ST_CBO_ZERO_MEM);
+  assign flush_addr       = {sram_rtag_w[flush_way[WAY_BITS-1:0]],
+                             flush_set[INDEX_BITS-1:0], {OFFSET_BITS{1'b0}}};
+  assign wb_way_c         = (state == ST_FLUSH_WB) ? flush_way[WAY_BITS-1:0]
+                          : (state == ST_INV_WB)   ? inv_way
+                          : cbo_wb_active          ? cbo_way
+                          :                          inst_way;
+  assign inst_victim_addr = {sram_rtag_w[wb_way_c], tag_sram_set_c, {OFFSET_BITS{1'b0}}};
+  assign inst_victim_data = sram_rdata_w[wb_way_c];
 
   // The memory port: a refill read, or a write transfer.
   logic wb_active;
@@ -1051,40 +1352,22 @@ module mosaic_cache #(
   assign mem_req_wdata = cbo_zero_mem ? {LINE_BITS{1'b0}} : inst_victim_data;
 `endif
 
-  // The line the install in progress will write: the refill bytes with every
-  // store waiter's bytes merged in. A slot is live when it lies in the FIFO
-  // window [head, head+cnt); the WIDX_BITS-wide difference wraps modulo W.
-  typedef int unsigned cache_uint_t;
-  logic [LINE_BITS-1:0] inst_line_data;
-  logic                 inst_dirty;
+  // -------------------------------------------------------------- responses
+  // One response per cycle: the hit register wins, a drained waiter waits.
+  logic [LINE_BITS-1:0]      hit_resp_line_c;
+  logic [CPU_DATA_WIDTH-1:0] hit_resp_data_c;
   always_comb begin
-    inst_line_data = e_data[inst_idx];
-    inst_dirty     = 1'b0;
-    for (int unsigned k = 0; k < W; k++) begin
-      if ((k[WIDX_BITS-1:0] - whead[inst_idx]) < wcnt[inst_idx][WIDX_BITS-1:0]) begin
-        if (wwe[inst_idx][k] && !READ_ONLY) begin
-          for (int unsigned b = 0; b < CPU_BYTES; b++) begin
-`ifdef MOSAIC_CACHE_MUTANT_STORE_MASK_DROP
-            // MUTANT (V-062 control): every byte lane of a store waiter is
-            // written whatever `wmask` says, so a partial store clobbers the
-            // bytes it did not select -- "losing byte enables".
-            inst_line_data[(cache_uint_t'(wword[inst_idx][k]) * cache_uint_t'(CPU_BYTES) + b) * 32'd8 +: 8]
-              = wdata[inst_idx][k][8*b +: 8];
-`else
-            if (wmask[inst_idx][k][b]) begin
-              inst_line_data[(cache_uint_t'(wword[inst_idx][k]) * cache_uint_t'(CPU_BYTES) + b) * 32'd8 +: 8]
-                = wdata[inst_idx][k][8*b +: 8];
-            end
-`endif
-          end
-          inst_dirty = 1'b1;
+    hit_resp_line_c = sram_rdata_w[hit_resp_way_r];
+    hit_resp_data_c = {CPU_DATA_WIDTH{1'b0}};
+    if (!hit_resp_fault_r && !hit_resp_is_store_r) begin
+      for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
+        if (hit_resp_word_r == WORD_IDX_BITS'(wd)) begin
+          hit_resp_data_c = hit_resp_line_c[wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
         end
       end
     end
   end
 
-  // -------------------------------------------------------------- responses
-  // One response per cycle: the hit register wins, a drained waiter waits.
   logic                      drain_valid;
   logic [CPU_DATA_WIDTH-1:0] drain_rdata;
   logic                      drain_fault;
@@ -1107,16 +1390,19 @@ module mosaic_cache #(
 `else
       drain_slot  = whead[oldest_idx];
 `endif
-      drain_rdata = drain_fault
-                      ? {CPU_DATA_WIDTH{1'b0}}
-                      : e_data[oldest_idx][cache_uint_t'(wword[oldest_idx][drain_slot]) *
-                                           cache_uint_t'(CPU_DATA_WIDTH) +: CPU_DATA_WIDTH];
+      if (!drain_fault) begin
+        for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
+          if (wword[oldest_idx][drain_slot] == WORD_IDX_BITS'(wd)) begin
+            drain_rdata = e_data[oldest_idx][wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+          end
+        end
+      end
     end
   end
 
   assign cpu_resp_valid = hit_resp_valid_r || drain_valid;
   assign cpu_resp_fault = hit_resp_valid_r ? hit_resp_fault_r : drain_fault;
-  assign cpu_resp_rdata = hit_resp_valid_r ? hit_resp_data_r : drain_rdata;
+  assign cpu_resp_rdata = hit_resp_valid_r ? hit_resp_data_c  : drain_rdata;
 `ifdef MOSAIC_CACHE_MUTANT_RESPONSE_ID
   assign cpu_resp_id_o =
     ((hit_resp_valid_r ? hit_resp_id_r : wid[oldest_idx][drain_slot]) == ID_WIDTH'(1))
@@ -1130,7 +1416,7 @@ module mosaic_cache #(
   assign drain_line_valid_c = drain_valid && !drain_fault && !wwe[oldest_idx][drain_slot];
   assign cpu_resp_line_valid_o = hit_resp_valid_r ? (hit_resp_line_valid_r && !hit_resp_fault_r)
                                                   : drain_line_valid_c;
-  assign cpu_resp_line_o       = hit_resp_valid_r ? hit_resp_line_r    : e_data[oldest_idx];
+  assign cpu_resp_line_o       = hit_resp_valid_r ? hit_resp_line_c    : e_data[oldest_idx];
   assign cpu_resp_line_pa_o    = hit_resp_valid_r ? hit_resp_line_pa_r : e_line[oldest_idx];
 
   // The oldest entry, once installed or faulted, frees as soon as its last
@@ -1146,8 +1432,8 @@ module mosaic_cache #(
   // ------------------------------------------------------------- debug view
   assign dbg_valid = valid[dbg_index][dbg_way];
   assign dbg_dirty = dirty[dbg_index][dbg_way];
-  assign dbg_tag   = tag_mem[dbg_index][dbg_way];
-  assign dbg_data  = data_mem[dbg_index][dbg_way];
+  assign dbg_tag   = {TAG_WIDTH{1'b0}};
+  assign dbg_data  = {LINE_BITS{1'b0}};
 
   // ------------------------------------------------------------ outstanding
   logic [ENT_CNT_BITS:0] outstanding_sum;
@@ -1189,11 +1475,12 @@ module mosaic_cache #(
       cbo_addr_q       <= '0;
       hit_resp_valid_r      <= 1'b0;
       hit_resp_fault_r      <= 1'b0;
-      hit_resp_data_r       <= '0;
+      hit_resp_is_store_r   <= 1'b0;
+      hit_resp_way_r        <= '0;
+      hit_resp_word_r       <= '0;
       hit_resp_id_r         <= '0;
       hit_resp_epoch_r      <= '0;
       hit_resp_line_valid_r <= 1'b0;
-      hit_resp_line_r       <= '0;
       hit_resp_line_pa_r    <= '0;
       ev_evict_o            <= 1'b0;
       ev_evict_pa_o         <= '0;
@@ -1204,19 +1491,17 @@ module mosaic_cache #(
         e_ready[i]     <= 1'b0;
         e_fault[i]     <= 1'b0;
         e_installed[i] <= 1'b0;
-        e_data[i]      <= {LINE_BITS{1'b0}};
         whead[i]       <= '0;
         wcnt[i]        <= '0;
         for (int unsigned k = 0; k < W; k++) begin
-          wword[i][k] <= '0;
-          wwe[i][k]   <= 1'b0;
-          wmask[i][k] <= '0;
-          wdata[i][k] <= '0;
-          wid[i][k]   <= '0;
+          wword[i][k]  <= '0;
+          wwe[i][k]    <= 1'b0;
+          wmask[i][k]  <= '0;
+          wid[i][k]    <= '0;
           wepoch[i][k] <= '0;
         end
       end
-      // data_mem and tag_mem are deliberately NOT reset (see header).
+      // way_data_q, way_tag_q, e_data and wdata live in unreset always_ff blocks.
     end else begin
       // ---------------------------------------------------- hit response
       if (cpu_accept_c && (is_icache_store || hit_c)) begin
@@ -1226,30 +1511,25 @@ module mosaic_cache #(
       if (cpu_accept_c && is_icache_store) begin
         hit_resp_valid_r      <= 1'b1;
         hit_resp_fault_r      <= 1'b1;
-        hit_resp_data_r       <= '0;
+        hit_resp_is_store_r   <= 1'b1;
         hit_resp_line_valid_r <= 1'b0;
       end else if (cpu_accept_c && hit_c) begin
         hit_resp_valid_r      <= 1'b1;
         hit_resp_fault_r      <= 1'b0;
-        hit_resp_data_r       <= data_mem[req_index][hit_way][int'(req_word) * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+        hit_resp_is_store_r   <= cpu_req_we;
+        hit_resp_way_r        <= hit_way;
+        hit_resp_word_r       <= req_word;
         hit_resp_line_valid_r <= !cpu_req_we;
-        hit_resp_line_r       <= data_mem[req_index][hit_way];
         hit_resp_line_pa_r    <= req_line;
       end else if (hit_resp_valid_r) begin
         hit_resp_valid_r      <= 1'b0;
         hit_resp_line_valid_r <= 1'b0;
       end
 
-      // ---------------------------------------------------- store-hit merge
-      if (cpu_accept_c && hit_c && !READ_ONLY && cpu_req_we) begin
-        for (int unsigned b = 0; b < CPU_BYTES; b++) begin
-          if (cpu_req_wmask[b]) begin
-            data_mem[req_index][hit_way][(int'(req_word) * CPU_BYTES + b) * 8 +: 8]
-              <= cpu_req_wdata[8*b +: 8];
-          end
-        end
-        dirty[req_index][hit_way] <= 1'b1;
-      end
+      // ---------------------------------------------------- metadata single-port write
+      if (meta_val_we_c) valid[meta_set_c][meta_way_c] <= meta_val_d_c;
+      if (meta_dir_we_c) dirty[meta_set_c][meta_way_c] <= meta_dir_d_c;
+      if (meta_rr_we_c)  rr[meta_set_c]                <= meta_rr_d_c;
 
       // ---------------------------------------------------- miss allocation
       if (cpu_accept_c && !hit_c && !is_icache_store) begin
@@ -1257,7 +1537,6 @@ module mosaic_cache #(
           wword[dup_idx][ap_slot]   <= req_word;
           wwe[dup_idx][ap_slot]     <= cpu_req_we;
           wmask[dup_idx][ap_slot]   <= cpu_req_wmask;
-          wdata[dup_idx][ap_slot]   <= cpu_req_wdata;
           wid[dup_idx][ap_slot]     <= cpu_req_id_i;
           wepoch[dup_idx][ap_slot]  <= cpu_req_epoch_i;
           wcnt[dup_idx]             <= wcnt[dup_idx] + {{(WCNT_BITS-1){1'b0}}, 1'b1};
@@ -1268,13 +1547,11 @@ module mosaic_cache #(
           e_ready[free_idx]     <= 1'b0;
           e_fault[free_idx]     <= 1'b0;
           e_installed[free_idx] <= 1'b0;
-          e_data[free_idx]      <= {LINE_BITS{1'b0}};
           whead[free_idx]       <= '0;
           wcnt[free_idx]        <= {{(WCNT_BITS-1){1'b0}}, 1'b1};
           wword[free_idx][0]    <= req_word;
           wwe[free_idx][0]      <= cpu_req_we;
           wmask[free_idx][0]    <= cpu_req_wmask;
-          wdata[free_idx][0]    <= cpu_req_wdata;
           wid[free_idx][0]      <= cpu_req_id_i;
           wepoch[free_idx][0]   <= cpu_req_epoch_i;
         end
@@ -1315,14 +1592,12 @@ module mosaic_cache #(
           // MUTANT: a faulted refill is still installed as if it had succeeded.
           e_ready[rd_idx] <= 1'b1;
           e_fault[rd_idx] <= 1'b0;
-          e_data[rd_idx]  <= mem_resp_rdata;
 `else
           e_fault[rd_idx] <= 1'b1;
           ev_fault        <= 1'b1;
 `endif
         end else begin
           e_ready[rd_idx] <= 1'b1;
-          e_data[rd_idx]  <= mem_resp_rdata;
         end
       end
 
@@ -1395,11 +1670,9 @@ module mosaic_cache #(
                   cbo_pending_q <= 1'b0;
                   cbo_done      <= 1'b1;
                 end else if (cbo_hit) begin
-                  // The block is resident: zero it in place and dirty it, so the
-                  // zeros reach memory on the line's own write-back exactly as a
-                  // store's bytes would.
-                  data_mem[cbo_index][cbo_way] <= {LINE_BITS{1'b0}};
-                  dirty[cbo_index][cbo_way]    <= 1'b1;
+                  // The block is resident: zero it in place (via the 1RW SRAM
+                  // write block) and dirty it, so the zeros reach memory on the
+                  // line's own write-back exactly as a store's bytes would.
                   ev_evict_o                   <= 1'b1;
                   ev_evict_pa_o                <= cbo_line_addr;
                   cbo_pending_q <= 1'b0;
@@ -1429,24 +1702,17 @@ module mosaic_cache #(
 
         ST_WB: begin
           if (mem_req_ready) begin
-            ev_writeback      <= 1'b1;
-            dirty[inst_set][inst_way] <= 1'b0;
-            state             <= ST_INSTALL;
+            ev_writeback <= 1'b1;
+            state        <= ST_INSTALL;
           end
         end
 
         ST_INSTALL: begin
           if (valid[inst_set][inst_way]) begin
             ev_evict_o    <= 1'b1;
-            ev_evict_pa_o <= {tag_mem[inst_set][inst_way], inst_set, {OFFSET_BITS{1'b0}}};
+            ev_evict_pa_o <= {sram_rtag_w[inst_way], inst_set, {OFFSET_BITS{1'b0}}};
           end
-          valid[inst_set][inst_way] <= 1'b1;
-          tag_mem[inst_set][inst_way] <= e_line[inst_idx][ADDR_WIDTH-1:OFFSET_BITS+INDEX_BITS];
-          data_mem[inst_set][inst_way] <= inst_line_data;
-          dirty[inst_set][inst_way] <= inst_dirty && !READ_ONLY;
           e_installed[inst_idx] <= 1'b1;
-          e_data[inst_idx]      <= inst_line_data;
-          rr[inst_set]          <= (inst_way == WAY_BITS'(WAYS-1)) ? '0 : (inst_way + 1'b1);
           ev_refill             <= 1'b1;
           state                 <= ST_RUN;
         end
@@ -1462,8 +1728,6 @@ module mosaic_cache #(
               ev_evict_o    <= 1'b1;
               ev_evict_pa_o <= flush_addr;
             end
-            valid[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]] <= 1'b0;
-            dirty[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]] <= 1'b0;
             if (flush_way == (WAY_BITS+1)'(WAYS-1)) begin
               flush_way <= '0;
               flush_set <= flush_set + 1'b1;
@@ -1478,8 +1742,6 @@ module mosaic_cache #(
             ev_writeback  <= 1'b1;
             ev_evict_o    <= 1'b1;
             ev_evict_pa_o <= flush_addr;
-            valid[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]] <= 1'b0;
-            dirty[flush_set[INDEX_BITS-1:0]][flush_way[WAY_BITS-1:0]] <= 1'b0;
             if (flush_way == (WAY_BITS+1)'(WAYS-1)) begin
               flush_way <= '0;
               flush_set <= flush_set + 1'b1;
@@ -1493,18 +1755,15 @@ module mosaic_cache #(
         ST_INV_WB: begin
           if (mem_req_ready) begin
             ev_writeback <= 1'b1;
-            dirty[inv_idx][inv_way] <= 1'b0;
-            state <= ST_INV_DROP;
+            state        <= ST_INV_DROP;
           end
         end
 
         ST_INV_DROP: begin
           ev_evict_o    <= 1'b1;
-          ev_evict_pa_o <= {tag_mem[inv_idx][inv_way], inv_idx, {OFFSET_BITS{1'b0}}};
-          valid[inv_idx][inv_way] <= 1'b0;
-          dirty[inv_idx][inv_way] <= 1'b0;
+          ev_evict_pa_o <= {sram_rtag_w[inv_way], inv_idx, {OFFSET_BITS{1'b0}}};
           inv_pending_q <= 1'b0;
-          state <= ST_RUN;
+          state         <= ST_RUN;
         end
 
         // ------------------------------------------------ cache-block ops
@@ -1512,8 +1771,7 @@ module mosaic_cache #(
         // the whole difference between a clean and a flush.
         ST_CBO_WB_CLEAN: begin
           if (mem_req_ready) begin
-            ev_writeback <= 1'b1;
-            dirty[cbo_index][cbo_way] <= 1'b0;
+            ev_writeback  <= 1'b1;
             cbo_pending_q <= 1'b0;
             cbo_done      <= 1'b1;
             state         <= ST_RUN;
@@ -1524,8 +1782,7 @@ module mosaic_cache #(
         ST_CBO_WB_FLUSH: begin
           if (mem_req_ready) begin
             ev_writeback <= 1'b1;
-            dirty[cbo_index][cbo_way] <= 1'b0;
-            state <= ST_CBO_DROP;
+            state        <= ST_CBO_DROP;
           end
         end
 
@@ -1534,8 +1791,6 @@ module mosaic_cache #(
         ST_CBO_DROP: begin
           ev_evict_o    <= 1'b1;
           ev_evict_pa_o <= cbo_wb_addr;
-          valid[cbo_index][cbo_way] <= 1'b0;
-          dirty[cbo_index][cbo_way] <= 1'b0;
           cbo_pending_q <= 1'b0;
           cbo_done      <= 1'b1;
           state         <= ST_RUN;

@@ -41,6 +41,7 @@ module mosaic_cache_bank #(
   localparam int TAG_WIDTH      = ADDR_WIDTH - OFFSET_BITS - FULL_IDX_BITS,
   localparam int WORD_BITS      = $clog2(CPU_BYTES),
   localparam int WORD_IDX_BITS  = OFFSET_BITS - WORD_BITS,
+  localparam int WORDS_PER_LINE = LINE_BYTES / CPU_BYTES,
   localparam int ENT_IDX_BITS   = (BANK_MSHRS > 1) ? $clog2(BANK_MSHRS) : 1,
   localparam int ENT_CNT_BITS   = $clog2(BANK_MSHRS + 1),
   localparam int W              = (BANK_MSHRS < 3) ? 4 : (1 << $clog2(BANK_MSHRS + 1)),
@@ -168,12 +169,10 @@ module mosaic_cache_bank #(
   endgenerate
 
   // ------------------------------------------------------------------ storage
-  // Bulk SRAM arrays & data buffers: strictly NO reset (dedicated clock-only
-  // always_ff below for FPGA BRAM / 14nm 1RW SRAM inference & Slang clean).
-  logic [LINE_BITS-1:0]          data_mem   [BANK_SETS][WAYS];
-  logic [TAG_WIDTH-1:0]          tag_mem    [BANK_SETS][WAYS];
-  logic [LINE_BITS-1:0]          sram_rdata_q [WAYS];
-  logic [TAG_WIDTH-1:0]          sram_rtag_q  [WAYS];
+  // Per-way 1D synchronous 1RW SRAM read-out wires (storage instantiated in
+  // `g_way[w]` below with clock-only unreset `always_ff @(posedge clk)`).
+  logic [WAYS-1:0][LINE_BITS-1:0] sram_rdata_w;
+  logic [WAYS-1:0][TAG_WIDTH-1:0] sram_rtag_w;
 
   logic [LINE_BITS-1:0]          e_data     [BANK_MSHRS];
   logic [CPU_DATA_WIDTH-1:0]     wdata      [BANK_MSHRS][W];
@@ -276,7 +275,7 @@ module mosaic_cache_bank #(
   always_comb begin
     s1_way_hit_c = '0;
     for (int unsigned w = 0; w < WAYS; w++) begin
-      if (valid[s1_set_q][w] && (sram_rtag_q[w] == s1_tag_q)) begin
+      if (valid[s1_set_q][w] && (sram_rtag_w[w] == s1_tag_q)) begin
         s1_way_hit_c[w] = 1'b1;
       end
     end
@@ -406,21 +405,30 @@ module mosaic_cache_bank #(
 
   logic [LINE_BITS-1:0] inst_line_data_c;
   logic                 inst_dirty_c;
+  logic [W-1:0]         inst_waiter_st_c;
   always_comb begin
-    inst_line_data_c = e_data[inst_merge_idx_c];
+    inst_waiter_st_c = '0;
     inst_dirty_c     = 1'b0;
     for (int unsigned k = 0; k < W; k++) begin
-      if ((k[WIDX_BITS-1:0] - whead[inst_merge_idx_c]) < wcnt[inst_merge_idx_c][WIDX_BITS-1:0]) begin
-        if (wwe[inst_merge_idx_c][k]) begin
+      if (((k[WIDX_BITS-1:0] - whead[inst_merge_idx_c]) < wcnt[inst_merge_idx_c][WIDX_BITS-1:0]) &&
+          wwe[inst_merge_idx_c][k]) begin
+        inst_waiter_st_c[k] = 1'b1;
+        inst_dirty_c        = 1'b1;
+      end
+    end
+    for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
+      logic [CPU_DATA_WIDTH-1:0] wd_v;
+      wd_v = e_data[inst_merge_idx_c][wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+      for (int unsigned k = 0; k < W; k++) begin
+        if (inst_waiter_st_c[k] && (wword[inst_merge_idx_c][k] == WORD_IDX_BITS'(wd))) begin
           for (int unsigned b = 0; b < CPU_BYTES; b++) begin
             if (wmask[inst_merge_idx_c][k][b]) begin
-              inst_line_data_c[(bank_uint_t'(wword[inst_merge_idx_c][k]) * bank_uint_t'(CPU_BYTES) + b) * 32'd8 +: 8]
-                = wdata[inst_merge_idx_c][k][8*b +: 8];
+              wd_v[8*b +: 8] = wdata[inst_merge_idx_c][k][8*b +: 8];
             end
           end
-          inst_dirty_c = 1'b1;
         end
       end
+      inst_line_data_c[wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH] = wd_v;
     end
   end
 
@@ -538,8 +546,8 @@ module mosaic_cache_bank #(
     inv_way_hit_c = '0;
     cbo_way_hit_c = '0;
     for (int unsigned w = 0; w < WAYS; w++) begin
-      if (valid[inv_set_c][w] && (sram_rtag_q[w] == inv_tag_c)) inv_way_hit_c[w] = 1'b1;
-      if (valid[cbo_set_c][w] && (sram_rtag_q[w] == cbo_tag_c)) cbo_way_hit_c[w] = 1'b1;
+      if (valid[inv_set_c][w] && (sram_rtag_w[w] == inv_tag_c)) inv_way_hit_c[w] = 1'b1;
+      if (valid[cbo_set_c][w] && (sram_rtag_w[w] == cbo_tag_c)) cbo_way_hit_c[w] = 1'b1;
     end
     inv_hit_c = |inv_way_hit_c;
     cbo_hit_c = |cbo_way_hit_c;
@@ -609,22 +617,31 @@ module mosaic_cache_bank #(
   logic [LINE_BITS-1:0]      s1_hit_line_c;
   logic [CPU_DATA_WIDTH-1:0] s1_hit_word_c, drain_word_c;
   always_comb begin
-    s1_hit_line_c = sram_rdata_q[s1_hit_way_c];
+    s1_hit_line_c = sram_rdata_w[s1_hit_way_c];
     if (swb_valid_q && (swb_line_q == s1_line_q)) begin
-      for (int unsigned b = 0; b < CPU_BYTES; b++) begin
-        if (swb_wmask_q[b]) begin
-          s1_hit_line_c[(bank_uint_t'(swb_word_q) * bank_uint_t'(CPU_BYTES) + b) * 32'd8 +: 8]
-            = swb_wdata_q[8*b +: 8];
+      for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
+        if (swb_word_q == WORD_IDX_BITS'(wd)) begin
+          for (int unsigned b = 0; b < CPU_BYTES; b++) begin
+            if (swb_wmask_q[b]) begin
+              s1_hit_line_c[(wd * CPU_BYTES + b) * 8 +: 8] = swb_wdata_q[8*b +: 8];
+            end
+          end
         end
       end
     end
   end
-  assign s1_hit_word_c = sram_rdata_q[s1_hit_way_c][bank_uint_t'(s1_word_q) *
-                                                    bank_uint_t'(CPU_DATA_WIDTH) +: CPU_DATA_WIDTH];
-  assign drain_word_c  = drain_fault_c
-                       ? {CPU_DATA_WIDTH{1'b0}}
-                       : e_data[drain_idx_c][bank_uint_t'(wword[drain_idx_c][drain_slot_c]) *
-                                             bank_uint_t'(CPU_DATA_WIDTH) +: CPU_DATA_WIDTH];
+  always_comb begin
+    s1_hit_word_c = {CPU_DATA_WIDTH{1'b0}};
+    drain_word_c  = {CPU_DATA_WIDTH{1'b0}};
+    for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
+      if (s1_word_q == WORD_IDX_BITS'(wd)) begin
+        s1_hit_word_c = sram_rdata_w[s1_hit_way_c][wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+      end
+      if (!drain_fault_c && (wword[drain_idx_c][drain_slot_c] == WORD_IDX_BITS'(wd))) begin
+        drain_word_c = e_data[drain_idx_c][wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+      end
+    end
+  end
 
   assign resp_valid_o      = (s1_valid_q && s1_hit_c) || drain_valid_c;
   assign resp_fault_o      = (s1_valid_q && s1_hit_c) ? 1'b0 : drain_fault_c;
@@ -647,6 +664,13 @@ module mosaic_cache_bank #(
   logic [TAG_WIDTH-1:0]       sram_wtag_c;
   logic [LINE_BITS-1:0]       sram_wdata_c;
   logic [LINE_BYTES-1:0]      sram_wbe_c;
+  logic                       sram_cbo_zero_c;
+
+  assign sram_cbo_zero_c = (state_q == ST_CBO_ACT) && (cbo_op_q == CBO_ZERO) && !CboZeroNop && cbo_hit_c;
+  assign sram_wdata_c    = s1_st_wr_now_c  ? {WORDS_PER_LINE{s1_wdata_q}}
+                         : swb_drain_c     ? {WORDS_PER_LINE{swb_wdata_q}}
+                         : sram_cbo_zero_c ? {LINE_BITS{1'b0}}
+                         :                   inst_line_data_c;
 
   always_comb begin
     sram_we_c     = 1'b0;
@@ -654,8 +678,7 @@ module mosaic_cache_bank #(
     sram_set_c    = s0_set_c;
     sram_way_c    = '0;
     sram_wr_tag_c = 1'b0;
-    sram_wtag_c   = '0;
-    sram_wdata_c  = {LINE_BITS{1'b0}};
+    sram_wtag_c   = e_line[inst_merge_idx_c][ADDR_WIDTH - 1 : OFFSET_BITS + 1 + BANK_IDX_BITS];
     sram_wbe_c    = {LINE_BYTES{1'b0}};
 
     if (s1_st_wr_now_c) begin
@@ -663,23 +686,27 @@ module mosaic_cache_bank #(
       sram_we_c  = 1'b1;
       sram_set_c = s1_set_q;
       sram_way_c = s1_hit_way_c;
-      sram_wbe_c[bank_uint_t'(s1_word_q) * bank_uint_t'(CPU_BYTES) +: CPU_BYTES] = s1_wmask_q;
-      sram_wdata_c[bank_uint_t'(s1_word_q) * bank_uint_t'(CPU_DATA_WIDTH) +: CPU_DATA_WIDTH] = s1_wdata_q;
+      for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
+        if (s1_word_q == WORD_IDX_BITS'(wd)) begin
+          sram_wbe_c[wd * CPU_BYTES +: CPU_BYTES] = s1_wmask_q;
+        end
+      end
     end else if (swb_drain_c) begin
       // Deferred store-hit write buffer drain
       sram_we_c  = 1'b1;
       sram_set_c = swb_set_q;
       sram_way_c = swb_way_q;
-      sram_wbe_c[bank_uint_t'(swb_word_q) * bank_uint_t'(CPU_BYTES) +: CPU_BYTES] = swb_wmask_q;
-      sram_wdata_c[bank_uint_t'(swb_word_q) * bank_uint_t'(CPU_DATA_WIDTH) +: CPU_DATA_WIDTH] = swb_wdata_q;
+      for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
+        if (swb_word_q == WORD_IDX_BITS'(wd)) begin
+          sram_wbe_c[wd * CPU_BYTES +: CPU_BYTES] = swb_wmask_q;
+        end
+      end
     end else if (state_q == ST_INST_WB_CAP || state_q == ST_INST_CLEAN) begin
       // Write newly refilled line + tag
       sram_we_c     = 1'b1;
       sram_wr_tag_c = 1'b1;
       sram_set_c    = inst_set_q;
       sram_way_c    = inst_way_q;
-      sram_wtag_c   = e_line[inst_idx_q][ADDR_WIDTH - 1 : OFFSET_BITS + 1 + BANK_IDX_BITS];
-      sram_wdata_c  = inst_line_data_c;
       sram_wbe_c    = {LINE_BYTES{1'b1}};
     end else if (state_q == ST_RUN && inst_fire_c) begin
       if (!inst_cand_valid_c) begin
@@ -688,8 +715,6 @@ module mosaic_cache_bank #(
         sram_wr_tag_c = 1'b1;
         sram_set_c    = inst_cand_set_c;
         sram_way_c    = inst_cand_way_c;
-        sram_wtag_c   = e_line[inst_cand_idx_c][ADDR_WIDTH - 1 : OFFSET_BITS + 1 + BANK_IDX_BITS];
-        sram_wdata_c  = inst_line_data_c;
         sram_wbe_c    = {LINE_BYTES{1'b1}};
       end else begin
         // Valid victim (clean or dirty): 1-cycle sync read to get victim tag/data
@@ -705,36 +730,213 @@ module mosaic_cache_bank #(
     end else if (state_q == ST_CBO_RD) begin
       sram_re_c  = 1'b1;
       sram_set_c = cbo_set_c;
-    end else if (state_q == ST_CBO_ACT && (cbo_op_q == CBO_ZERO) && !CboZeroNop && cbo_hit_c) begin
-      sram_we_c    = 1'b1;
-      sram_set_c   = cbo_set_c;
-      sram_way_c   = cbo_way_c;
-      sram_wdata_c = {LINE_BITS{1'b0}};
-      sram_wbe_c   = {LINE_BYTES{1'b1}};
+    end else if (sram_cbo_zero_c) begin
+      sram_we_c  = 1'b1;
+      sram_set_c = cbo_set_c;
+      sram_way_c = cbo_way_c;
+      sram_wbe_c = {LINE_BYTES{1'b1}};
     end else if (s0_accept_c) begin
       sram_re_c  = 1'b1;
       sram_set_c = s0_set_c;
     end
   end
 
-  // Dedicated UNRESET always_ff for bulk SRAM arrays & data buffers (Slang clean)
-  always_ff @(posedge clk) begin : g_unreset_sram_and_bufs
-    if (sram_we_c) begin
-      if (sram_wr_tag_c) begin
-        tag_mem[sram_set_c][sram_way_c] <= sram_wtag_c;
-      end
+  // --------------------------------------------------------- 1D per-way 1RW SRAMs
+  // Dedicated clock-only UNRESET 1D per-way arrays so synthesis infers clean
+  // single-port 1RW synchronous `$mem_v2` SRAM macros (`RD_ADDR == WR_ADDR`,
+  // `RD_CLK_ENABLE == 1`, zero reset muxes, Slang `[RegisterHasNoReset]` clean).
+  for (genvar w = 0; w < WAYS; w++) begin : g_way
+    (* ram_style = "block" *) logic [LINE_BITS-1:0] way_data_q [BANK_SETS];
+    (* ram_style = "block" *) logic [TAG_WIDTH-1:0] way_tag_q  [BANK_SETS];
+    logic [LINE_BITS-1:0] rdata_q;
+    logic [TAG_WIDTH-1:0] rtag_q;
+    logic                 way_data_we_c;
+    logic                 way_tag_we_c;
+
+    assign way_data_we_c = sram_we_c && (sram_way_c == WAY_BITS'(w));
+    assign way_tag_we_c  = way_data_we_c && sram_wr_tag_c;
+
+    always_ff @(posedge clk) begin : g_data_sram
       for (int unsigned b = 0; b < LINE_BYTES; b++) begin
-        if (sram_wbe_c[b]) begin
-          data_mem[sram_set_c][sram_way_c][b*8 +: 8] <= sram_wdata_c[b*8 +: 8];
+        if (way_data_we_c && sram_wbe_c[b]) begin
+          way_data_q[sram_set_c][b*8 +: 8] <= sram_wdata_c[b*8 +: 8];
         end
       end
-    end else if (sram_re_c) begin
-      for (int unsigned w = 0; w < WAYS; w++) begin
-        sram_rtag_q[w]  <= tag_mem[sram_set_c][w];
-        sram_rdata_q[w] <= data_mem[sram_set_c][w];
+      if (!way_data_we_c && sram_re_c) begin
+        rdata_q <= way_data_q[sram_set_c];
       end
     end
 
+    always_ff @(posedge clk) begin : g_tag_sram
+      if (way_tag_we_c) begin
+        way_tag_q[sram_set_c] <= sram_wtag_c;
+      end else if (sram_re_c) begin
+        rtag_q <= way_tag_q[sram_set_c];
+      end
+    end
+
+    assign sram_rdata_w[w] = rdata_q;
+    assign sram_rtag_w[w]  = rtag_q;
+  end
+
+  // Single shared WBB capture way/set mux (avoids 4x redundant 512b way muxes)
+  logic                     wbb_cap_en_c;
+  logic                     wbb_cap_zero_c;
+  logic [BANK_IDX_BITS-1:0] wbb_cap_set_c;
+  logic [WAY_BITS-1:0]      wbb_cap_way_c;
+  always_comb begin
+    wbb_cap_en_c   = 1'b0;
+    wbb_cap_zero_c = 1'b0;
+    wbb_cap_set_c  = inst_set_q;
+    wbb_cap_way_c  = inst_way_q;
+    if (state_q == ST_INST_WB_CAP) begin
+      wbb_cap_en_c  = 1'b1;
+      wbb_cap_set_c = inst_set_q;
+      wbb_cap_way_c = inst_way_q;
+    end else if (state_q == ST_FLUSH_RD) begin
+      wbb_cap_en_c  = 1'b1;
+      wbb_cap_set_c = flush_set_q;
+      wbb_cap_way_c = flush_way_q;
+    end else if (state_q == ST_INV_ACT && !inv_wait_wb_q && inv_hit_c && dirty[inv_set_c][inv_way_c]) begin
+      wbb_cap_en_c  = 1'b1;
+      wbb_cap_set_c = inv_set_c;
+      wbb_cap_way_c = inv_way_c;
+    end else if (state_q == ST_CBO_ACT) begin
+      if ((cbo_op_q == CBO_ZERO) && !CboZeroNop && !cbo_hit_c) begin
+        wbb_cap_en_c   = 1'b1;
+        wbb_cap_zero_c = 1'b1;
+      end else if (cbo_hit_c && dirty[cbo_set_c][cbo_way_c] &&
+                   ((cbo_op_q == CBO_CLEAN) || (cbo_op_q == CBO_FLUSH) ||
+                    ((cbo_op_q == CBO_INVAL) && CboInvalAsClean))) begin
+        wbb_cap_en_c  = 1'b1;
+        wbb_cap_set_c = cbo_set_c;
+        wbb_cap_way_c = cbo_way_c;
+      end
+    end
+  end
+
+  // Single decoded write port for valid/dirty/rr metadata arrays (eliminates
+  // ~45k mux-bits from multi-branch packed array updates across FSM states).
+  logic                     meta_clr_all_c;
+  logic                     meta_val_we_c, meta_val_d_c;
+  logic                     meta_dir_we_c, meta_dir_d_c;
+  logic                     meta_rr_we_c;
+  logic [WAY_BITS-1:0]      meta_rr_d_c;
+  logic [BANK_IDX_BITS-1:0] meta_set_c;
+  logic [WAY_BITS-1:0]      meta_way_c;
+  always_comb begin
+    meta_clr_all_c = 1'b0;
+    meta_val_we_c  = 1'b0;
+    meta_val_d_c   = 1'b0;
+    meta_dir_we_c  = 1'b0;
+    meta_dir_d_c   = 1'b0;
+    meta_rr_we_c   = 1'b0;
+    meta_rr_d_c    = '0;
+    meta_set_c     = s1_set_q;
+    meta_way_c     = s1_hit_way_c;
+
+    if (s1_st_hit_wr_c) begin
+      meta_dir_we_c = 1'b1;
+      meta_dir_d_c  = 1'b1;
+      meta_set_c    = s1_set_q;
+      meta_way_c    = s1_hit_way_c;
+    end else begin
+      case (state_q)
+        ST_RUN: begin
+          if (inst_fire_c && !inst_cand_valid_c &&
+              !(inv_pending_q && !mshr_any_valid_c && (rd_fifo_cnt_q == {ENT_CNT_BITS{1'b0}}) && !wbb_valid_q && !s1_valid_q) &&
+              !(cbo_pending_q && !mshr_any_valid_c && (rd_fifo_cnt_q == {ENT_CNT_BITS{1'b0}}) && !wbb_valid_q && !s1_valid_q)) begin
+            meta_val_we_c = 1'b1;
+            meta_val_d_c  = 1'b1;
+            meta_dir_we_c = 1'b1;
+            meta_dir_d_c  = inst_dirty_c;
+            meta_rr_we_c  = 1'b1;
+            meta_rr_d_c   = (inst_cand_way_c == WAY_BITS'(WAYS - 1))
+                          ? '0 : (inst_cand_way_c + WAY_BITS'(1));
+            meta_set_c    = inst_cand_set_c;
+            meta_way_c    = inst_cand_way_c;
+          end
+        end
+        ST_INST_WB_CAP, ST_INST_CLEAN: begin
+          meta_val_we_c = 1'b1;
+          meta_val_d_c  = 1'b1;
+          meta_dir_we_c = 1'b1;
+          meta_dir_d_c  = inst_dirty_c;
+          meta_rr_we_c  = 1'b1;
+          meta_rr_d_c   = (inst_way_q == WAY_BITS'(WAYS - 1))
+                        ? '0 : (inst_way_q + WAY_BITS'(1));
+          meta_set_c    = inst_set_q;
+          meta_way_c    = inst_way_q;
+        end
+        ST_FLUSH_SCAN: begin
+          if (!bank_any_dirty_c) begin
+            meta_clr_all_c = 1'b1;
+          end
+        end
+        ST_FLUSH_RD: begin
+          meta_val_we_c = 1'b1;
+          meta_val_d_c  = 1'b0;
+          meta_dir_we_c = 1'b1;
+          meta_dir_d_c  = 1'b0;
+          meta_set_c    = flush_set_q;
+          meta_way_c    = flush_way_q;
+        end
+        ST_INV_ACT: begin
+          if (!inv_wait_wb_q && inv_hit_c) begin
+            meta_val_we_c = 1'b1;
+            meta_val_d_c  = 1'b0;
+            meta_dir_we_c = 1'b1;
+            meta_dir_d_c  = 1'b0;
+            meta_set_c    = inv_set_c;
+            meta_way_c    = inv_way_c;
+          end
+        end
+        ST_CBO_ACT: begin
+          meta_set_c = cbo_set_c;
+          meta_way_c = cbo_way_c;
+          case (cbo_op_q)
+            CBO_INVAL: begin
+              if (CboInvalAsClean) begin
+                if (cbo_hit_c && dirty[cbo_set_c][cbo_way_c]) begin
+                  meta_dir_we_c = 1'b1;
+                  meta_dir_d_c  = 1'b0;
+                end
+              end else if (cbo_hit_c) begin
+                meta_val_we_c = 1'b1;
+                meta_val_d_c  = 1'b0;
+                meta_dir_we_c = 1'b1;
+                meta_dir_d_c  = 1'b0;
+              end
+            end
+            CBO_CLEAN: begin
+              if (cbo_hit_c && dirty[cbo_set_c][cbo_way_c]) begin
+                meta_dir_we_c = 1'b1;
+                meta_dir_d_c  = 1'b0;
+              end
+            end
+            CBO_FLUSH: begin
+              if (cbo_hit_c) begin
+                meta_val_we_c = 1'b1;
+                meta_val_d_c  = 1'b0;
+                meta_dir_we_c = 1'b1;
+                meta_dir_d_c  = 1'b0;
+              end
+            end
+            CBO_ZERO: begin
+              if (!CboZeroNop && cbo_hit_c) begin
+                meta_dir_we_c = 1'b1;
+                meta_dir_d_c  = 1'b1;
+              end
+            end
+          endcase
+        end
+        default: ;
+      endcase
+    end
+  end
+
+  // Dedicated UNRESET always_ff for bulk MSHR & WBB data buffers (Slang clean)
+  always_ff @(posedge clk) begin : g_unreset_sram_and_bufs
     if (s0_accept_c) begin
       s1_wdata_q <= req_wdata_i;
     end
@@ -764,26 +966,14 @@ module mosaic_cache_bank #(
       e_data[inst_merge_idx_c] <= inst_line_data_c;
     end
 
-    // WBB data/addr capture
-    if (state_q == ST_INST_WB_CAP) begin
-      wbb_addr_q <= {sram_rtag_q[inst_way_q], inst_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
-      wbb_data_q <= sram_rdata_q[inst_way_q];
-    end else if (state_q == ST_FLUSH_RD) begin
-      wbb_addr_q <= {sram_rtag_q[flush_way_q], flush_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
-      wbb_data_q <= sram_rdata_q[flush_way_q];
-    end else if (state_q == ST_INV_ACT && !inv_wait_wb_q && inv_hit_c && dirty[inv_set_c][inv_way_c]) begin
-      wbb_addr_q <= {sram_rtag_q[inv_way_c], inv_set_c, BANK_ID, {OFFSET_BITS{1'b0}}};
-      wbb_data_q <= sram_rdata_q[inv_way_c];
-    end else if (state_q == ST_CBO_ACT) begin
-      if ((cbo_op_q == CBO_ZERO) && !CboZeroNop && !cbo_hit_c) begin
-        wbb_addr_q <= cbo_line_c;
-        wbb_data_q <= {LINE_BITS{1'b0}};
-      end else if (cbo_hit_c && dirty[cbo_set_c][cbo_way_c] &&
-                   ((cbo_op_q == CBO_CLEAN) || (cbo_op_q == CBO_FLUSH) ||
-                    ((cbo_op_q == CBO_INVAL) && CboInvalAsClean))) begin
-        wbb_addr_q <= {sram_rtag_q[cbo_way_c], cbo_set_c, BANK_ID, {OFFSET_BITS{1'b0}}};
-        wbb_data_q <= sram_rdata_q[cbo_way_c];
-      end
+    // WBB data/addr capture (single shared way/set mux)
+    if (wbb_cap_en_c) begin
+      wbb_addr_q <= wbb_cap_zero_c
+                  ? cbo_line_c
+                  : {sram_rtag_w[wbb_cap_way_c], wbb_cap_set_c, BANK_ID, {OFFSET_BITS{1'b0}}};
+      wbb_data_q <= wbb_cap_zero_c
+                  ? {LINE_BITS{1'b0}}
+                  : sram_rdata_w[wbb_cap_way_c];
     end
   end
 
@@ -896,10 +1086,19 @@ module mosaic_cache_bank #(
         swb_wmask_q <= s1_wmask_q;
         swb_line_q  <= s1_line_q;
       end
+      // Single-port metadata array update (valid / dirty / rr)
+      if (meta_clr_all_c) begin
+        valid <= '0;
+        dirty <= '0;
+      end else begin
+        if (meta_val_we_c) valid[meta_set_c][meta_way_c] <= meta_val_d_c;
+        if (meta_dir_we_c) dirty[meta_set_c][meta_way_c] <= meta_dir_d_c;
+      end
+      if (meta_rr_we_c) rr[meta_set_c] <= meta_rr_d_c;
+
       if (s1_valid_q && s1_hit_c) begin
         ev_hit_o <= 1'b1;
         if (s1_we_q) begin
-          dirty[s1_set_q][s1_hit_way_c] <= 1'b1;
           o_st_wr_valid <= 1'b1;
           o_st_wr_pa    <= s1_line_q;
         end
@@ -1027,11 +1226,7 @@ module mosaic_cache_bank #(
             inst_set_q <= inst_cand_set_c;
             if (!inst_cand_valid_c) begin
               // Direct 1-cycle install into invalid way
-              valid[inst_cand_set_c][inst_cand_way_c] <= 1'b1;
-              dirty[inst_cand_set_c][inst_cand_way_c] <= inst_dirty_c;
-              e_installed[inst_cand_idx_c]            <= 1'b1;
-              rr[inst_cand_set_c] <= (inst_cand_way_c == WAY_BITS'(WAYS - 1))
-                                     ? '0 : (inst_cand_way_c + WAY_BITS'(1));
+              e_installed[inst_cand_idx_c] <= 1'b1;
               ev_refill_o <= 1'b1;
               if (inst_dirty_c) begin
                 o_st_wr_valid <= 1'b1;
@@ -1055,12 +1250,8 @@ module mosaic_cache_bank #(
           wbb_from_inv_q <= 1'b0;
           wbb_is_zero_q  <= 1'b0;
           ev_evict_o     <= 1'b1;
-          ev_evict_pa_o  <= {sram_rtag_q[inst_way_q], inst_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
-          valid[inst_set_q][inst_way_q] <= 1'b1;
-          dirty[inst_set_q][inst_way_q] <= inst_dirty_c;
-          e_installed[inst_idx_q]       <= 1'b1;
-          rr[inst_set_q] <= (inst_way_q == WAY_BITS'(WAYS - 1))
-                            ? '0 : (inst_way_q + WAY_BITS'(1));
+          ev_evict_pa_o  <= {sram_rtag_w[inst_way_q], inst_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
+          e_installed[inst_idx_q] <= 1'b1;
           ev_refill_o <= 1'b1;
           if (inst_dirty_c) begin
             o_st_wr_valid <= 1'b1;
@@ -1071,12 +1262,8 @@ module mosaic_cache_bank #(
 
         ST_INST_CLEAN: begin
           ev_evict_o     <= 1'b1;
-          ev_evict_pa_o  <= {sram_rtag_q[inst_way_q], inst_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
-          valid[inst_set_q][inst_way_q] <= 1'b1;
-          dirty[inst_set_q][inst_way_q] <= inst_dirty_c;
-          e_installed[inst_idx_q]       <= 1'b1;
-          rr[inst_set_q] <= (inst_way_q == WAY_BITS'(WAYS - 1))
-                            ? '0 : (inst_way_q + WAY_BITS'(1));
+          ev_evict_pa_o  <= {sram_rtag_w[inst_way_q], inst_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
+          e_installed[inst_idx_q] <= 1'b1;
           ev_refill_o <= 1'b1;
           if (inst_dirty_c) begin
             o_st_wr_valid <= 1'b1;
@@ -1088,8 +1275,6 @@ module mosaic_cache_bank #(
         ST_FLUSH_SCAN: begin
           if (!bank_any_dirty_c) begin
             // 1-cycle fast clean termination (Tile-L0 already invalidated via inv_all)
-            valid <= '0;
-            dirty <= '0;
             state_q <= wbb_valid_q ? ST_FLUSH_WAIT : ST_FLUSH_DONE;
           end else if (!wbb_valid_q) begin
             flush_set_q <= next_dirty_set_c;
@@ -1104,9 +1289,7 @@ module mosaic_cache_bank #(
           wbb_from_inv_q <= 1'b0;
           wbb_is_zero_q  <= 1'b0;
           ev_evict_o     <= 1'b1;
-          ev_evict_pa_o  <= {sram_rtag_q[flush_way_q], flush_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
-          valid[flush_set_q][flush_way_q] <= 1'b0;
-          dirty[flush_set_q][flush_way_q] <= 1'b0;
+          ev_evict_pa_o  <= {sram_rtag_w[flush_way_q], flush_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
           state_q <= ST_FLUSH_SCAN;
         end
 
@@ -1129,9 +1312,7 @@ module mosaic_cache_bank #(
           if (!inv_wait_wb_q) begin
             if (inv_hit_c) begin
               ev_evict_o    <= 1'b1;
-              ev_evict_pa_o <= {sram_rtag_q[inv_way_c], inv_set_c, BANK_ID, {OFFSET_BITS{1'b0}}};
-              valid[inv_set_c][inv_way_c] <= 1'b0;
-              dirty[inv_set_c][inv_way_c] <= 1'b0;
+              ev_evict_pa_o <= {sram_rtag_w[inv_way_c], inv_set_c, BANK_ID, {OFFSET_BITS{1'b0}}};
               if (dirty[inv_set_c][inv_way_c]) begin
                 wbb_valid_q    <= 1'b1;
                 wbb_from_inv_q <= 1'b1;
@@ -1164,7 +1345,6 @@ module mosaic_cache_bank #(
                   wbb_valid_q    <= 1'b1;
                   wbb_from_cbo_q <= 1'b1;
                   wbb_is_zero_q  <= 1'b0;
-                  dirty[cbo_set_c][cbo_way_c] <= 1'b0;
                   state_q <= ST_CBO_WAIT_WB;
                 end else begin
                   cbo_pending_q <= 1'b0;
@@ -1174,9 +1354,7 @@ module mosaic_cache_bank #(
               end else begin
                 if (cbo_hit_c) begin
                   ev_evict_o    <= 1'b1;
-                  ev_evict_pa_o <= {sram_rtag_q[cbo_way_c], cbo_set_c, BANK_ID, {OFFSET_BITS{1'b0}}};
-                  valid[cbo_set_c][cbo_way_c] <= 1'b0;
-                  dirty[cbo_set_c][cbo_way_c] <= 1'b0;
+                  ev_evict_pa_o <= {sram_rtag_w[cbo_way_c], cbo_set_c, BANK_ID, {OFFSET_BITS{1'b0}}};
                 end
                 cbo_pending_q <= 1'b0;
                 cbo_done_o    <= 1'b1;
@@ -1188,7 +1366,6 @@ module mosaic_cache_bank #(
                 wbb_valid_q    <= 1'b1;
                 wbb_from_cbo_q <= 1'b1;
                 wbb_is_zero_q  <= 1'b0;
-                dirty[cbo_set_c][cbo_way_c] <= 1'b0;
                 state_q <= ST_CBO_WAIT_WB;
               end else begin
                 cbo_pending_q <= 1'b0;
@@ -1199,9 +1376,7 @@ module mosaic_cache_bank #(
             CBO_FLUSH: begin
               if (cbo_hit_c) begin
                 ev_evict_o    <= 1'b1;
-                ev_evict_pa_o <= {sram_rtag_q[cbo_way_c], cbo_set_c, BANK_ID, {OFFSET_BITS{1'b0}}};
-                valid[cbo_set_c][cbo_way_c] <= 1'b0;
-                dirty[cbo_set_c][cbo_way_c] <= 1'b0;
+                ev_evict_pa_o <= {sram_rtag_w[cbo_way_c], cbo_set_c, BANK_ID, {OFFSET_BITS{1'b0}}};
                 if (dirty[cbo_set_c][cbo_way_c]) begin
                   wbb_valid_q    <= 1'b1;
                   wbb_from_cbo_q <= 1'b1;
@@ -1224,7 +1399,6 @@ module mosaic_cache_bank #(
                 cbo_done_o    <= 1'b1;
                 state_q       <= ST_RUN;
               end else if (cbo_hit_c) begin
-                dirty[cbo_set_c][cbo_way_c] <= 1'b1;
                 ev_evict_o    <= 1'b1;
                 ev_evict_pa_o <= cbo_line_c;
                 o_st_wr_valid <= 1'b1;

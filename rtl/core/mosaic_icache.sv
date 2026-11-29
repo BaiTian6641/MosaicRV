@@ -90,22 +90,17 @@ module mosaic_icache #(
     mosaic_icache_invalid_tag u_bad_tag ();
   end
 
-  // Synchronous BRAM storage arrays (no reset so FPGA block RAM infers cleanly)
-  (* ram_style = "block" *) logic [DATA_WIDTH-1:0] data_ram0 [0:DATA_DEPTH-1];
-  (* ram_style = "block" *) logic [DATA_WIDTH-1:0] data_ram1 [0:DATA_DEPTH-1];
-  (* ram_style = "block" *) logic [TAG_BITS-1:0]   tag_ram0  [0:SETS-1];
-  (* ram_style = "block" *) logic [TAG_BITS-1:0]   tag_ram1  [0:SETS-1];
+  // Per-way 1D synchronous 1RW SRAM read-out wires (storage instantiated in
+  // `g_way[w]` below with clock-only unreset `always_ff @(posedge clk)`).
+  logic [WAYS-1:0][DATA_WIDTH-1:0] way_rdata_w;
+  logic [WAYS-1:0][TAG_BITS-1:0]   way_rtag_w;
 
   // Valid and LRU metadata live in resettable registers for 1-cycle FENCE.I clear
   logic [SETS-1:0]       valid0_q;
   logic [SETS-1:0]       valid1_q;
   logic [SETS-1:0]       lru_q;
 
-  // Registered BRAM read outputs
-  logic [DATA_WIDTH-1:0] rd_data0_q;
-  logic [DATA_WIDTH-1:0] rd_data1_q;
-  logic [TAG_BITS-1:0]   rd_tag0_q;
-  logic [TAG_BITS-1:0]   rd_tag1_q;
+  // Registered metadata read outputs (resettable)
   logic                  rd_valid0_q;
   logic                  rd_valid1_q;
   logic                  rd_lru_q;
@@ -165,8 +160,8 @@ module mosaic_icache #(
   assign cache_accept_c = accept_c && req_cacheable_i;
 
   always_comb begin : comb_hit_victim
-    way0_hit_c   = rd_valid0_q && (rd_tag0_q == lat_tag_c);
-    way1_hit_c   = rd_valid1_q && (rd_tag1_q == lat_tag_c);
+    way0_hit_c   = rd_valid0_q && (way_rtag_w[0] == lat_tag_c);
+    way1_hit_c   = rd_valid1_q && (way_rtag_w[1] == lat_tag_c);
     hit_c        = !(fence_i_i && FENCE_POISON_EN) && !poison_q && !cancel_q && !req_cancel_i &&
                    (way0_hit_c || way1_hit_c);
     victim_way_c = rd_lru_q;
@@ -179,44 +174,53 @@ module mosaic_icache #(
 
   // Fill write enables (active only on valid, non-faulted, non-poisoned beat)
   logic fill_beat_ok_c;
-  logic data_wr_en0_c;
-  logic data_wr_en1_c;
   logic line_install_c;
-  logic tag_wr_en0_c;
-  logic tag_wr_en1_c;
 
   always_comb begin : comb_fill_en
     fill_beat_ok_c = (state_q == ST_FILL_RSP) && mem_rsp_valid_i && !mem_rsp_fault_i &&
                      !(poison_q && FENCE_POISON_EN) &&
                      !(fence_i_i && FENCE_POISON_EN) &&
                      !cancel_q && !req_cancel_i;
-    data_wr_en0_c  = fill_beat_ok_c && !fill_way_q;
-    data_wr_en1_c  = fill_beat_ok_c && fill_way_q;
     line_install_c = fill_beat_ok_c && (beat_q == {BEAT_BITS{1'b1}});
-    tag_wr_en0_c   = line_install_c && !fill_way_q;
-    tag_wr_en1_c   = line_install_c && fill_way_q;
   end
 
-  // Synchronous BRAM read/write block (no reset on storage arrays)
-  always_ff @(posedge clk) begin
-    if (cache_accept_c) begin
-      rd_data0_q <= data_ram0[in_word_addr_c];
-      rd_data1_q <= data_ram1[in_word_addr_c];
-      rd_tag0_q  <= tag_ram0[in_set_c];
-      rd_tag1_q  <= tag_ram1[in_set_c];
+  // Single-port 1RW shared read/write addresses (`cache_accept_c` in ST_IDLE
+  // is strictly mutually exclusive with `fill_beat_ok_c`/`line_install_c` in ST_FILL_RSP).
+  logic [RAM_ADDR_W-1:0] data_sram_addr_c;
+  logic [SET_BITS-1:0]   tag_sram_addr_c;
+  assign data_sram_addr_c = fill_beat_ok_c ? fill_word_addr_c : in_word_addr_c;
+  assign tag_sram_addr_c  = line_install_c ? lat_set_c        : in_set_c;
+
+  // Per-way 1D synchronous 1RW SRAM arrays (clock-only, no reset)
+  for (genvar w = 0; w < WAYS; w++) begin : g_way
+    (* ram_style = "block" *) logic [DATA_WIDTH-1:0] way_data_q [0:DATA_DEPTH-1];
+    (* ram_style = "block" *) logic [TAG_BITS-1:0]   way_tag_q  [0:SETS-1];
+    logic [DATA_WIDTH-1:0] rdata_q;
+    logic [TAG_BITS-1:0]   rtag_q;
+    logic                  way_data_we_c;
+    logic                  way_tag_we_c;
+
+    assign way_data_we_c = fill_beat_ok_c && (fill_way_q == w[0]);
+    assign way_tag_we_c  = line_install_c && (fill_way_q == w[0]);
+
+    always_ff @(posedge clk) begin : g_data_sram
+      if (way_data_we_c) begin
+        way_data_q[data_sram_addr_c] <= mem_rsp_rdata_i;
+      end else if (cache_accept_c) begin
+        rdata_q <= way_data_q[data_sram_addr_c];
+      end
     end
-    if (data_wr_en0_c) begin
-      data_ram0[fill_word_addr_c] <= mem_rsp_rdata_i;
+
+    always_ff @(posedge clk) begin : g_tag_sram
+      if (way_tag_we_c) begin
+        way_tag_q[tag_sram_addr_c] <= lat_tag_c;
+      end else if (cache_accept_c) begin
+        rtag_q <= way_tag_q[tag_sram_addr_c];
+      end
     end
-    if (data_wr_en1_c) begin
-      data_ram1[fill_word_addr_c] <= mem_rsp_rdata_i;
-    end
-    if (tag_wr_en0_c) begin
-      tag_ram0[lat_set_c] <= lat_tag_c;
-    end
-    if (tag_wr_en1_c) begin
-      tag_ram1[lat_set_c] <= lat_tag_c;
-    end
+
+    assign way_rdata_w[w] = rdata_q;
+    assign way_rtag_w[w]  = rtag_q;
   end
 
   // Core response outputs
@@ -230,7 +234,7 @@ module mosaic_icache #(
       rsp_fault_o = rsp_fault_q;
     end else if ((state_q == ST_LOOKUP) && hit_c) begin
       rsp_valid_o = 1'b1;
-      rsp_rdata_o = way0_hit_c ? rd_data0_q : rd_data1_q;
+      rsp_rdata_o = way0_hit_c ? way_rdata_w[0] : way_rdata_w[1];
       rsp_fault_o = 1'b0;
     end
   end
@@ -340,7 +344,7 @@ module mosaic_icache #(
             if (rsp_ready_i) begin
               state_q <= ST_IDLE;
             end else begin
-              rsp_data_q  <= way0_hit_c ? rd_data0_q : rd_data1_q;
+              rsp_data_q  <= way0_hit_c ? way_rdata_w[0] : way_rdata_w[1];
               rsp_fault_q <= 1'b0;
               state_q     <= ST_RESP;
             end
