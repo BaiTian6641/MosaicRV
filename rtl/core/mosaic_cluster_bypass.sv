@@ -259,22 +259,27 @@ module mosaic_cluster_bypass #(
   assign o_slot_captured = capture;
   assign o_unauth        = p_valid && !p_authorised;
 
-  always_ff @(posedge clk) begin
+  // Validity lives in the cleanly synchronously-reset control FF; all 6 slot
+  // payload registers live in a clock-only unreset `always_ff` guarded by
+  // `slot_v_q` (zero reset/clear muxes on 95+ payload FFs, slang-tidy clean).
+  always_ff @(posedge clk) begin : p_slot_valid_ff
     if (rst) begin
       slot_v_q <= 1'b0;
     end else if (clear_slot) begin
-      // A redirect squashes the slot; a disabled bypass empties it. The payload
-      // registers are deliberately not cleared (the validity bit is what makes
-      // an entry live), which is the rule the rest of this tree follows.
       slot_v_q <= 1'b0;
     end else if (capture) begin
-      slot_v_q     <= 1'b1;
-      slot_tag_q   <= p_tag;
-      slot_gen_q   <= p_gen;
-      slot_idx_q   <= p_rob_index;
-      slot_rgen_q  <= p_rob_gen;
-      slot_uop_q   <= p_uop_index;
-      slot_val_q   <= p_value;
+      slot_v_q <= 1'b1;
+    end
+  end
+
+  always_ff @(posedge clk) begin : p_slot_payload_ff
+    if (capture) begin
+      slot_tag_q  <= p_tag;
+      slot_gen_q  <= p_gen;
+      slot_idx_q  <= p_rob_index;
+      slot_rgen_q <= p_rob_gen;
+      slot_uop_q  <= p_uop_index;
+      slot_val_q  <= p_value;
     end
   end
 
@@ -304,16 +309,25 @@ module mosaic_cluster_bypass #(
 `endif
 
   // ------------------------------------------------------------- the match
+  // Share slot tag/generation comparators across bypass hit and `id_reject`
+  // in the shipping build (halves tag/gen comparators on the fast path).
+  logic s1_btag_eq, s2_btag_eq;
+  logic s1_bgen_eq, s2_bgen_eq;
+  assign s1_btag_eq = (c_s1_tag == bsrc_tag);
+  assign s2_btag_eq = (c_s2_tag == bsrc_tag);
+  assign s1_bgen_eq = (c_s1_gen == bsrc_gen);
+  assign s2_bgen_eq = (c_s2_gen == bsrc_gen);
+
   logic m1;
   logic m2;
 `ifdef MOSAIC_BYPASS_MUTANT_TAG_ONLY
   // MUTANT: the generation is not compared. A recycled tag's *previous* value
   // is forwarded into a live uop.
-  assign m1 = (c_s1_tag == bsrc_tag);
-  assign m2 = (c_s2_tag == bsrc_tag);
+  assign m1 = s1_btag_eq;
+  assign m2 = s2_btag_eq;
 `else
-  assign m1 = (c_s1_tag == bsrc_tag) && (c_s1_gen == bsrc_gen);
-  assign m2 = (c_s2_tag == bsrc_tag) && (c_s2_gen == bsrc_gen);
+  assign m1 = s1_btag_eq && s1_bgen_eq;
+  assign m2 = s2_btag_eq && s2_bgen_eq;
 `endif
 
   assign bp_s1_hit = bp_en && bsrc_valid && c_valid && c_s1_need && m1;
@@ -372,9 +386,15 @@ module mosaic_cluster_bypass #(
   // confusion the match must reject, and it is counted separately so "the
   // generation was doing the rejecting" is an observation.
   logic id_reject;
+`ifdef MOSAIC_BYPASS_MUTANT_EARLY_TAP
   assign id_reject = bp_en && c_valid && slot_v_q &&
                      ((c_s1_need && (c_s1_tag == slot_tag_q) && (c_s1_gen != slot_gen_q)) ||
                       (c_s2_need && (c_s2_tag == slot_tag_q) && (c_s2_gen != slot_gen_q)));
+`else
+  assign id_reject = bp_en && c_valid && slot_v_q &&
+                     ((c_s1_need && s1_btag_eq && !s1_bgen_eq) ||
+                      (c_s2_need && s2_btag_eq && !s2_bgen_eq));
+`endif
 
   logic [1:0] hit_n;
   logic [1:0] miss_n;

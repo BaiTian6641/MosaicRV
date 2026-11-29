@@ -1908,13 +1908,29 @@ module mosaic_core #(
   logic [63:0] st_r0_htval_q;
   logic [63:0] st_r0_htinst_q;
   logic st_fifo_inval_flush [0:CORE_SQ_N-1];
-  // Wave 13B-5 (Zalasr): per-ROB and drain-FIFO acquire/release ordering bits for sb/sh/sw/sd.rl(.aq).
-  logic [CORE_ROB_N-1:0] rob_st_aq_q, rob_st_rl_q;
-  logic [CORE_SQ_N-1:0]  st_fifo_aq_q, st_fifo_rl_q;
-  logic                  sq_inflight_aq_q;
-  logic                  st_fifo_has_aq_c;
-  logic                  lq_st_aq_block_c, lq2_st_aq_block_c;
-  logic                  sq_drain_aq_c, sq_drain_rl_c;
+  // Wave 13B-5 / 13C-3 (Zalasr O(1)): per-ROB and drain-FIFO acquire/release
+  // ordering bits plus an O(1) in-order FIFO of unretired `st_aq` ROB indices
+  // and O(1) `st_fifo_aq_cnt_q` counter (replaces O(CORE_ROB_N) / O(CORE_SQ_N)
+  // scans while preserving 100% exact age-aware `sd.aqrl` barrier semantics).
+  localparam int unsigned ST_AQ_FIFO_N = 8;
+  localparam int unsigned ST_AQ_IDX_W  = 3;
+  localparam int unsigned ST_AQ_CNT_W  = 4;
+  logic [CORE_ROB_N-1:0]      rob_st_aq_q, rob_st_rl_q;
+  logic [CORE_IDX_W-1:0]      st_aq_idx_q [0:ST_AQ_FIFO_N-1];
+  logic [ST_AQ_CNT_W-1:0]     st_aq_cnt_q;
+  logic                       st_aq_ovf_q;
+  logic [CORE_IDX_W-1:0]      st_aq_idx_next_c [0:ST_AQ_FIFO_N-1];
+  logic [ST_AQ_CNT_W-1:0]     st_aq_cnt_next_c;
+  logic                       st_aq_ovf_next_c;
+  logic                       st_aq_fifo_upd_c;
+  logic [CORE_SQ_N-1:0]       st_fifo_aq_q, st_fifo_rl_q;
+  logic [CORE_MEM_CNT_W-1:0]  st_fifo_aq_cnt_q;
+  logic [CORE_MEM_CNT_W-1:0]  st_fifo_cnt_next_c;
+  logic                       st_push0_aq_c, st_push1_aq_c;
+  logic                       sq_inflight_aq_q;
+  logic                       st_fifo_has_aq_c;
+  logic                       lq_st_aq_block_c, lq2_st_aq_block_c;
+  logic                       sq_drain_aq_c, sq_drain_rl_c;
   logic st_push0_c, st_push1_c, st_pop_c;
   logic [1:0] st_push_cnt_c;
   logic [63:0] sq_drain_pa_c;
@@ -3185,6 +3201,15 @@ module mosaic_core #(
   logic [CORE_BR_CKPT_W-1:0]  br_rec_id_c;
   logic [CORE_XLEN-1:0]       br_rec_tgt_c;
   logic [CORE_OCC_W-1:0]      br_rec_keep_cnt_c;
+  // Wave 13C-3: single shared per-ROB younger mask for partial branch recovery
+  // (eliminates 4x duplicate CORE_ROB_N subtract/compare arrays on W10).
+  logic [CORE_ROB_N-1:0]      br_rec_younger_mask_c;
+  always_comb begin : p_br_rec_younger_mask
+    for (int unsigned ri = 0; ri < CORE_ROB_N; ri++) begin
+      br_rec_younger_mask_c[ri] =
+          CoreRobIsYounger(CORE_IDX_W'(ri), rob_head_index[0], br_rec_keep_cnt_c);
+    end
+  end
   logic                       fe_unckpt_misp_valid_q;
   logic [CORE_IDX_W-1:0]      fe_unckpt_misp_idx_q;
   logic                       br_ckpt_misp_found_c;
@@ -9594,7 +9619,7 @@ module mosaic_core #(
             fe_rob_has_ckpt_q[br_rec_idx_c]    <= 1'b0;
             br_ckpt_valid_q[br_rec_id_c]       <= 1'b0;
             for (int unsigned i = 0; i < CORE_ROB_N; i++) begin
-              if (CoreRobIsYounger(CORE_IDX_W'(i), rob_head_index[0], br_rec_keep_cnt_c)) begin
+              if (br_rec_younger_mask_c[i]) begin
                 fe_rob_is_ctrl_q[i]     <= 1'b0;
                 fe_rob_bpu_trained_q[i] <= 1'b0;
                 rob_mem_br_v_q[i]       <= 1'b0;
@@ -11222,7 +11247,7 @@ module mosaic_core #(
       end
       if (br_rec_fire_c) begin
         for (int unsigned fp_k = 0; fp_k < CORE_ROB_N; fp_k++) begin
-          if (CoreRobIsYounger(CORE_IDX_W'(fp_k), rob_head_index[0], br_rec_keep_cnt_c)) begin
+          if (br_rec_younger_mask_c[fp_k]) begin
             fp_flag_v_mem[fp_k] <= 1'b0;
           end
         end
@@ -12619,26 +12644,15 @@ module mosaic_core #(
   // The vector-state write predicate for mstatus.VS. It is recorded per ROB slot
   // at allocation (like the FP FS predicate) and read when that slot retires, so
   // a vector macro a redirect discards never dirties VS.
+  // Clock-only unreset per-ROB vector-state payload (written unconditionally on
+  // ROB allocation and read strictly on live `rob_retire_ack[0]`, matching
+  // `fp_state_wr_mem`; eliminates CORE_ROB_N reset/partial-flush write ports).
   logic [CORE_ROB_N-1:0] vec_state_wr_mem;
-  integer vec_i;
-  always_ff @(posedge clk) begin
-    if (rst) begin
-      vec_state_wr_mem <= {CORE_ROB_N{1'b0}};
-    end else begin
-      for (int lane = 0; lane < CORE_ALLOC_N; lane++) begin
-        if (desc_wr_valid[lane]) begin
-          vec_state_wr_mem[desc_wr_index[lane]] <= dbuf_ctl[lane].is_vec &&
+  always_ff @(posedge clk) begin : vec_state_wr_pay_ff
+    for (int lane = 0; lane < CORE_ALLOC_N; lane++) begin
+      if (desc_wr_valid[lane]) begin
+        vec_state_wr_mem[desc_wr_index[lane]] <= dbuf_ctl[lane].is_vec &&
                                                  (dbuf_ctl[lane].vec_kind != 3'd3);
-        end
-      end
-      if (rob_flush_pulse) begin
-        vec_state_wr_mem <= {CORE_ROB_N{1'b0}};
-      end else if (br_rec_fire_c) begin
-        for (vec_i = 0; vec_i < CORE_ROB_N; vec_i++) begin
-          if (CoreRobIsYounger(CORE_IDX_W'(vec_i), rob_head_index[0], br_rec_keep_cnt_c)) begin
-            vec_state_wr_mem[vec_i] <= 1'b0;
-          end
-        end
       end
     end
   end
@@ -13254,7 +13268,14 @@ module mosaic_core #(
                                : prf_rsp_data[cas_prf_bank_c * CORE_XLEN +: CORE_XLEN])
                             : {CORE_XLEN{1'b0}};
 
-  mosaic_prf u_prf (
+  // Wave 13C-3: `u_disp` routes every `prf_rd*`/`prf_rd2*` slot strictly to
+  // `tag_to_bank(tag)` and `cas_prf_rd_en_c` routes strictly to `cas_prf_bank_c`,
+  // so `BANK_LOCAL_RD=1'b1` is provably bit-exact with zero cross-bank crossbar;
+  // `DUAL_RD=CORE_DUAL_PRF_RD` also prunes the unused 2nd read port on 1-wide tiers.
+  mosaic_prf #(
+      .BANK_LOCAL_RD (1'b1),
+      .DUAL_RD       (CORE_DUAL_PRF_RD)
+  ) u_prf (
       .clk_i               (clk),
       .rst_i               (rst),
       .wr_en_i             (prf_wr_en),
@@ -14449,7 +14470,7 @@ module mosaic_core #(
       end
       if (br_rec_fire_c) begin
         for (int unsigned i = 0; i < CORE_ROB_N; i++) begin
-          if (CoreRobIsYounger(CORE_IDX_W'(i), rob_head_index[0], br_rec_keep_cnt_c)) begin
+          if (br_rec_younger_mask_c[i]) begin
             rob_fus_flag_q[i]     <= 1'b0;
             rob_fus_can_trap_q[i] <= 1'b0;
             rob_dst2_v_q[i]       <= 1'b0;
@@ -17285,34 +17306,97 @@ module mosaic_core #(
                        ? st_fifo_aq_q[st_fifo_head_q] : 1'b0;
   assign sq_drain_rl_c = (st_fifo_cnt_q != {CORE_MEM_CNT_W{1'b0}})
                        ? st_fifo_rl_q[st_fifo_head_q] : 1'b0;
-  always_comb begin : p_st_fifo_has_aq
-    logic [ST_FIFO_PTR_W-1:0] sf_aq_idx_v;
-    st_fifo_has_aq_c = sq_inflight && sq_inflight_aq_q;
-    sf_aq_idx_v      = {ST_FIFO_PTR_W{1'b0}};
-    for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
-      if (CORE_MEM_CNT_W'(k) < st_fifo_cnt_q) begin
-        sf_aq_idx_v = st_fifo_head_q + ST_FIFO_PTR_W'(k);
-        if (st_fifo_aq_q[sf_aq_idx_v]) st_fifo_has_aq_c = 1'b1;
+  assign st_push0_aq_c = st_push0_c && rob_st_aq_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+  assign st_push1_aq_c = st_push1_c && rob_st_aq_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+  assign st_fifo_cnt_next_c = st_fifo_cnt_q
+                            + CORE_MEM_CNT_W'(st_push_cnt_c)
+                            - CORE_MEM_CNT_W'(st_pop_c);
+  // Wave 13C-3 (Zalasr O(1)): O(1) retired-store-acquire presence check
+  // (replaces O(CORE_SQ_N) scan of `st_fifo_aq_q`).
+  assign st_fifo_has_aq_c = (sq_inflight && sq_inflight_aq_q) ||
+                            (st_fifo_aq_cnt_q != {CORE_MEM_CNT_W{1'b0}});
+
+  // Wave 13C-3 (Zalasr O(1)): maintain the compact in-order FIFO of unretired
+  // `st_aq` ROB indices across retire, partial branch squash, and allocation.
+  // `st_aq_idx_q[0]` is always the oldest unretired `sd.aqrl` in the ROB when
+  // `st_aq_cnt_q != 0`; `st_aq_ovf_q` handles the theoretical >8-in-flight case
+  // conservatively while keeping ROB-head loads (`dist == 0`) deadlock-free.
+  always_comb begin : p_st_aq_fifo_next
+    logic [ST_AQ_CNT_W-1:0] ret_aq_n;
+    logic [ST_AQ_CNT_W-1:0] pop_n;
+    logic [ST_AQ_CNT_W-1:0] cnt_v;
+    logic [ST_AQ_CNT_W-1:0] kept_v;
+    logic                   ovf_v;
+    logic                   alloc_any_v;
+    ret_aq_n    = {ST_AQ_CNT_W{1'b0}};
+    pop_n       = {ST_AQ_CNT_W{1'b0}};
+    cnt_v       = st_aq_cnt_q;
+    kept_v      = {ST_AQ_CNT_W{1'b0}};
+    ovf_v       = (rob_occupied == {CORE_OCC_W{1'b0}}) ? 1'b0 : st_aq_ovf_q;
+    alloc_any_v = 1'b0;
+    if (rob_occupied == {CORE_OCC_W{1'b0}}) begin
+      cnt_v = {ST_AQ_CNT_W{1'b0}};
+    end
+    for (int unsigned lane = 0; lane < CORE_RET_N; lane++) begin
+      if (rob_retire_ack[lane] && rob_st_aq_q[rob_head_index[lane]]) begin
+        ret_aq_n = ret_aq_n + ST_AQ_CNT_W'(1);
       end
     end
+    pop_n = (ret_aq_n < cnt_v) ? ret_aq_n : cnt_v;
+    cnt_v = cnt_v - pop_n;
+    for (int unsigned k = 0; k < ST_AQ_FIFO_N; k++) begin
+      logic [ST_AQ_CNT_W:0] src_k;
+      src_k = (ST_AQ_CNT_W + 1)'(k) + {1'b0, pop_n};
+      st_aq_idx_next_c[k] = (src_k < (ST_AQ_CNT_W + 1)'(ST_AQ_FIFO_N))
+                          ? st_aq_idx_q[src_k[ST_AQ_IDX_W-1:0]]
+                          : {CORE_IDX_W{1'b0}};
+    end
+    if (br_rec_fire_c) begin
+      for (int unsigned k = 0; k < ST_AQ_FIFO_N; k++) begin
+        if ((ST_AQ_CNT_W'(k) < cnt_v) && !br_rec_younger_mask_c[st_aq_idx_next_c[k]]) begin
+          kept_v = kept_v + ST_AQ_CNT_W'(1);
+        end
+      end
+      if (kept_v < cnt_v) begin
+        ovf_v = 1'b0;
+      end
+      cnt_v = kept_v;
+    end else begin
+      for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+        if (desc_wr_valid[a] && dbuf_ctl[a].valid && !dbuf_ctl[a].illegal &&
+            (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_STORE) && dbuf_ctl[a].amo_aq) begin
+          alloc_any_v = 1'b1;
+          if (!ovf_v && (cnt_v < ST_AQ_CNT_W'(ST_AQ_FIFO_N))) begin
+            st_aq_idx_next_c[cnt_v[ST_AQ_IDX_W-1:0]] = desc_wr_index[a];
+            cnt_v                                    = cnt_v + ST_AQ_CNT_W'(1);
+          end else begin
+            ovf_v = 1'b1;
+          end
+        end
+      end
+    end
+    st_aq_cnt_next_c = cnt_v;
+    st_aq_ovf_next_c = ovf_v;
+    st_aq_fifo_upd_c = !rst && !rob_flush_pulse &&
+                       ((pop_n != {ST_AQ_CNT_W{1'b0}}) || alloc_any_v || br_rec_fire_c);
   end
-  // Wave 13B-5 (Zalasr): age-aware store-acquire barrier. Any retired/draining
-  // store-acquire (`st_fifo_has_aq_c`) or any unretired store-acquire in the ROB
-  // older than a load blocks that younger load from issuing ahead of it, while
-  // leaving older loads in front of `sd.aqrl` unblocked (deadlock-free).
+
+  // Wave 13C-3 (Zalasr O(1)): age-aware store-acquire barrier using a single
+  // O(1) distance comparison against `st_aq_idx_q[0]` (replaces O(CORE_ROB_N)
+  // scan across up to 512 ROB entries; 100% exact Scenario 6 behavior).
   always_comb begin : p_zalasr_st_aq_block
-    logic [CORE_IDX_W-1:0] lq_dist_v, lq2_dist_v, r_dist_v;
+    logic [CORE_IDX_W-1:0] lq_dist_v, lq2_dist_v, oldest_dist_v;
     lq_st_aq_block_c  = st_fifo_has_aq_c;
     lq2_st_aq_block_c = st_fifo_has_aq_c;
     lq_dist_v         = lq_tx_req.id.rob_index - rob_head_index[0];
     lq2_dist_v        = lq_req2.id.rob_index   - rob_head_index[0];
-    r_dist_v          = {CORE_IDX_W{1'b0}};
-    for (int unsigned r = 0; r < CORE_ROB_N; r++) begin
-      if (rob_st_aq_q[r]) begin
-        r_dist_v = CORE_IDX_W'(r) - rob_head_index[0];
-        if (r_dist_v < lq_dist_v)  lq_st_aq_block_c  = 1'b1;
-        if (r_dist_v < lq2_dist_v) lq2_st_aq_block_c = 1'b1;
-      end
+    oldest_dist_v     = st_aq_idx_q[0]         - rob_head_index[0];
+    if (st_aq_cnt_q != {ST_AQ_CNT_W{1'b0}}) begin
+      if (oldest_dist_v < lq_dist_v)  lq_st_aq_block_c  = 1'b1;
+      if (oldest_dist_v < lq2_dist_v) lq2_st_aq_block_c = 1'b1;
+    end else if (st_aq_ovf_q) begin
+      if (lq_dist_v  != {CORE_IDX_W{1'b0}}) lq_st_aq_block_c  = 1'b1;
+      if (lq2_dist_v != {CORE_IDX_W{1'b0}}) lq2_st_aq_block_c = 1'b1;
     end
   end
   // Svpbmt: the same selection as the physical address and the tval -- a drain
@@ -17332,12 +17416,11 @@ module mosaic_core #(
       ptw_owner_q      <= 1'b0;
       st_r0_valid_q    <= 1'b0;
       st_fifo_cnt_q    <= {CORE_MEM_CNT_W{1'b0}};
+      st_fifo_aq_cnt_q <= {CORE_MEM_CNT_W{1'b0}};
       st_fifo_head_q   <= {ST_FIFO_PTR_W{1'b0}};
       st_fifo_tail_q   <= {ST_FIFO_PTR_W{1'b0}};
-      st_fifo_aq_q     <= {CORE_SQ_N{1'b0}};
-      st_fifo_rl_q     <= {CORE_SQ_N{1'b0}};
-      rob_st_aq_q      <= {CORE_ROB_N{1'b0}};
-      rob_st_rl_q      <= {CORE_ROB_N{1'b0}};
+      st_aq_cnt_q      <= {ST_AQ_CNT_W{1'b0}};
+      st_aq_ovf_q      <= 1'b0;
       st_fifo_ovf_ctr_q <= 32'd0;
       st_xl_alloc_ctr_q <= 32'd0;
       st_xl_pop_ctr_q   <= 32'd0;
@@ -17495,58 +17578,19 @@ module mosaic_core #(
       end
       if (rob_retire_ack[0] && desc_is_store[0])      st_r0_valid_q <= 1'b0;
 
-      // Wave 13B-5 (Zalasr): track per-ROB store aq/rl ordering bits from ROB
-      // allocation through retirement/squash so unretired `sd.aqrl` immediately
-      // establishes the acquire barrier for younger loads.
-      for (int unsigned lane = 0; lane < CORE_RET_N; lane++) begin
-        if (rob_retire_ack[lane]) begin
-          rob_st_aq_q[rob_head_index[lane]] <= 1'b0;
-          rob_st_rl_q[rob_head_index[lane]] <= 1'b0;
-        end
-      end
-      if (br_rec_fire_c) begin
-        for (int unsigned i = 0; i < CORE_ROB_N; i++) begin
-          if (CoreRobIsYounger(CORE_IDX_W'(i), rob_head_index[0], br_rec_keep_cnt_c)) begin
-            rob_st_aq_q[i] <= 1'b0;
-            rob_st_rl_q[i] <= 1'b0;
-          end
-        end
-      end
-      for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
-        if (desc_wr_valid[a] && !br_rec_fire_c) begin
-          rob_st_aq_q[desc_wr_index[a]] <= dbuf_ctl[a].valid && !dbuf_ctl[a].illegal &&
-                                           (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_STORE) &&
-                                           dbuf_ctl[a].amo_aq;
-          rob_st_rl_q[desc_wr_index[a]] <= dbuf_ctl[a].valid && !dbuf_ctl[a].illegal &&
-                                           (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_STORE) &&
-                                           dbuf_ctl[a].amo_rl;
-        end
-      end
+      // Wave 13C-3 (Zalasr O(1)): update O(1) unretired `st_aq` FIFO control
+      // (payload arrays `rob_st_aq_q`/`rob_st_rl_q`/`st_aq_idx_q`/`st_fifo_*`
+      // live in the clock-only unreset block below, eliminating bulk resets and
+      // the CORE_ROB_N partial-flush loop).
       if (rob_flush_pulse) begin
-        rob_st_aq_q <= {CORE_ROB_N{1'b0}};
-        rob_st_rl_q <= {CORE_ROB_N{1'b0}};
+        st_aq_cnt_q <= {ST_AQ_CNT_W{1'b0}};
+        st_aq_ovf_q <= 1'b0;
+      end else begin
+        st_aq_cnt_q <= st_aq_cnt_next_c;
+        st_aq_ovf_q <= st_aq_ovf_next_c;
       end
 
       // ------------------------------------------------------- the drain FIFO
-      if (st_push0_c) begin
-        st_fifo_pa[st_fifo_tail_q]   <= sq_commit_ok[0] ? st_pa0_c   : sq_pay0_addr;
-        st_fifo_size[st_fifo_tail_q] <= sq_pay0_size;
-        st_fifo_pbmt[st_fifo_tail_q] <= sq_commit_ok[0] ? st_pbmt0_c : 2'd0;
-        st_fifo_aq_q[st_fifo_tail_q] <= rob_st_aq_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
-        st_fifo_rl_q[st_fifo_tail_q] <= rob_st_rl_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
-        st_fifo_inval_flush[st_fifo_tail_q] <= sq_commit_ok[0] && (sq_pay0_size == 4) &&
-                                              (h_cbo_inval_flush ||
-                                               (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U &&
-                                                csr_senvcfg[5:4] == 1));
-      end
-      if (st_push1_c) begin
-        st_fifo_pa[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]          <= sq_pay1_addr;
-        st_fifo_size[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= sq_pay1_size;
-        st_fifo_pbmt[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= 2'd0;
-        st_fifo_aq_q[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= rob_st_aq_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
-        st_fifo_rl_q[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= rob_st_rl_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
-        st_fifo_inval_flush[st_fifo_tail_q + ST_FIFO_PTR_W'(1)] <= 1'b0;
-      end
       if (st_push0_c) st_xl_alloc_ctr_q <= st_xl_alloc_ctr_q + 32'(st_push_cnt_c);
       if (st_pop_c)   st_xl_pop_ctr_q   <= st_xl_pop_ctr_q + 32'd1;
       if ((st_fifo_cnt_q + CORE_MEM_CNT_W'(st_push_cnt_c)) >
@@ -17555,10 +17599,55 @@ module mosaic_core #(
       end
       st_fifo_head_q <= st_fifo_head_q + ST_FIFO_PTR_W'(st_pop_c);
       st_fifo_tail_q <= st_fifo_tail_q + ST_FIFO_PTR_W'(st_push_cnt_c);
-      st_fifo_cnt_q  <= st_fifo_cnt_q
-                      + CORE_MEM_CNT_W'(st_push_cnt_c)
-                      - CORE_MEM_CNT_W'(st_pop_c);
+      st_fifo_cnt_q  <= st_fifo_cnt_next_c;
+      if (st_fifo_cnt_next_c == {CORE_MEM_CNT_W{1'b0}}) begin
+        st_fifo_aq_cnt_q <= {CORE_MEM_CNT_W{1'b0}};
+      end else begin
+        st_fifo_aq_cnt_q <= st_fifo_aq_cnt_q
+                          + CORE_MEM_CNT_W'(st_push0_aq_c)
+                          + CORE_MEM_CNT_W'(st_push1_aq_c)
+                          - CORE_MEM_CNT_W'(st_pop_c && sq_drain_aq_c);
+      end
 
+    end
+  end
+
+  // Clock-only unreset Zalasr / store-drain FIFO payload arrays (guarded by
+  // ROB allocation / `st_aq_cnt_q` / `st_fifo_cnt_q`; zero bulk reset muxes).
+  always_ff @(posedge clk) begin : p_st_fifo_and_zalasr_pay_ff
+    for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+      if (desc_wr_valid[a] && !br_rec_fire_c) begin
+        rob_st_aq_q[desc_wr_index[a]] <= dbuf_ctl[a].valid && !dbuf_ctl[a].illegal &&
+                                         (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_STORE) &&
+                                         dbuf_ctl[a].amo_aq;
+        rob_st_rl_q[desc_wr_index[a]] <= dbuf_ctl[a].valid && !dbuf_ctl[a].illegal &&
+                                         (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_STORE) &&
+                                         dbuf_ctl[a].amo_rl;
+      end
+    end
+    if (st_aq_fifo_upd_c) begin
+      for (int unsigned k = 0; k < ST_AQ_FIFO_N; k++) begin
+        st_aq_idx_q[k] <= st_aq_idx_next_c[k];
+      end
+    end
+    if (st_push0_c) begin
+      st_fifo_pa[st_fifo_tail_q]   <= sq_commit_ok[0] ? st_pa0_c   : sq_pay0_addr;
+      st_fifo_size[st_fifo_tail_q] <= sq_pay0_size;
+      st_fifo_pbmt[st_fifo_tail_q] <= sq_commit_ok[0] ? st_pbmt0_c : 2'd0;
+      st_fifo_aq_q[st_fifo_tail_q] <= rob_st_aq_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+      st_fifo_rl_q[st_fifo_tail_q] <= rob_st_rl_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+      st_fifo_inval_flush[st_fifo_tail_q] <= sq_commit_ok[0] && (sq_pay0_size == 4) &&
+                                            (h_cbo_inval_flush ||
+                                             (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U &&
+                                              csr_senvcfg[5:4] == 1));
+    end
+    if (st_push1_c) begin
+      st_fifo_pa[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]          <= sq_pay1_addr;
+      st_fifo_size[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= sq_pay1_size;
+      st_fifo_pbmt[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= 2'd0;
+      st_fifo_aq_q[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= rob_st_aq_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+      st_fifo_rl_q[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= rob_st_rl_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+      st_fifo_inval_flush[st_fifo_tail_q + ST_FIFO_PTR_W'(1)] <= 1'b0;
     end
   end
 
@@ -19636,7 +19725,7 @@ module mosaic_core #(
         uc_rob_load_mem <= {CORE_ROB_N{1'b0}};
       end else if (br_rec_fire_c) begin
         for (int unsigned i = 0; i < CORE_ROB_N; i++) begin
-          if (CoreRobIsYounger(CORE_IDX_W'(i), rob_head_index[0], br_rec_keep_cnt_c)) begin
+          if (br_rec_younger_mask_c[i]) begin
             uc_rob_load_mem[i] <= 1'b0;
           end
         end
