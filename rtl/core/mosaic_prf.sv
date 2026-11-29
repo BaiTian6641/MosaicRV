@@ -192,7 +192,6 @@ module mosaic_prf #(
   localparam int unsigned EFF_GEN_W = (GEN_STORED_W < 1) ? 1 :
                                       ((GEN_STORED_W > MPRF_GEN_W) ? MPRF_GEN_W : GEN_STORED_W);
   localparam int unsigned MPRF_CNT_W = $clog2(MPRF_BANKS + 1);
-  localparam int unsigned MPRF_POP_W = (MPRF_BANKS > 8) ? MPRF_BANKS : 8;
 
   // ------------------------------------------------------------- write decode
   logic [MPRF_BANK_W-1:0] wr_home_bank [MPRF_BANKS];
@@ -268,48 +267,36 @@ module mosaic_prf #(
 
   // Balanced popcount tree over MPRF_BANKS 1-bit flags (depth O(log2(BANKS))).
   function automatic logic [MPRF_CNT_W-1:0] popcount_banks(input logic [MPRF_BANKS-1:0] bits);
-    logic [MPRF_POP_W-1:0] p;
-    logic [MPRF_CNT_W-1:0] sum;
-    p = MPRF_POP_W'(bits);
-    if (MPRF_BANKS == 4) begin
-      sum = MPRF_CNT_W'({1'b0, p[0]} + {1'b0, p[1]})
-          + MPRF_CNT_W'({1'b0, p[2]} + {1'b0, p[3]});
-    end else if (MPRF_BANKS == 8) begin
-      sum = (MPRF_CNT_W'({1'b0, p[0]} + {1'b0, p[1]})
-           + MPRF_CNT_W'({1'b0, p[2]} + {1'b0, p[3]}))
-          + (MPRF_CNT_W'({1'b0, p[4]} + {1'b0, p[5]})
-           + MPRF_CNT_W'({1'b0, p[6]} + {1'b0, p[7]}));
-    end else begin
-      sum = '0;
+    logic [MPRF_CNT_W-1:0] lvl [MPRF_BANKS];
+    for (int i = 0; i < MPRF_BANKS; i++) begin
+      lvl[i] = MPRF_CNT_W'(bits[i]);
+    end
+    for (int step = 0; step < MPRF_BANK_W; step++) begin
       for (int i = 0; i < MPRF_BANKS; i++) begin
-        sum = sum + MPRF_CNT_W'(bits[i]);
+        if (((i & ((1 << (step + 1)) - 1)) == 0) && ((i + (1 << step)) < MPRF_BANKS)) begin
+          lvl[i] = lvl[i] + lvl[i + (1 << step)];
+        end
       end
     end
-    return sum;
+    return lvl[0];
   endfunction
 
   // Balanced OR-reduction over MPRF_BANKS one-hot masked row addresses.
   function automatic logic [MPRF_ROW_W-1:0] or_reduce_rows(
       input logic [MPRF_BANKS*MPRF_ROW_W-1:0] rows_flat
   );
-    logic [MPRF_POP_W*MPRF_ROW_W-1:0] p;
-    logic [MPRF_ROW_W-1:0]            acc;
-    p = (MPRF_POP_W*MPRF_ROW_W)'(rows_flat);
-    if (MPRF_BANKS == 4) begin
-      acc = (p[0*MPRF_ROW_W +: MPRF_ROW_W] | p[1*MPRF_ROW_W +: MPRF_ROW_W])
-          | (p[2*MPRF_ROW_W +: MPRF_ROW_W] | p[3*MPRF_ROW_W +: MPRF_ROW_W]);
-    end else if (MPRF_BANKS == 8) begin
-      acc = ((p[0*MPRF_ROW_W +: MPRF_ROW_W] | p[1*MPRF_ROW_W +: MPRF_ROW_W])
-           | (p[2*MPRF_ROW_W +: MPRF_ROW_W] | p[3*MPRF_ROW_W +: MPRF_ROW_W]))
-          | ((p[4*MPRF_ROW_W +: MPRF_ROW_W] | p[5*MPRF_ROW_W +: MPRF_ROW_W])
-           | (p[6*MPRF_ROW_W +: MPRF_ROW_W] | p[7*MPRF_ROW_W +: MPRF_ROW_W]));
-    end else begin
-      acc = '0;
+    logic [MPRF_ROW_W-1:0] lvl [MPRF_BANKS];
+    for (int i = 0; i < MPRF_BANKS; i++) begin
+      lvl[i] = rows_flat[i*MPRF_ROW_W +: MPRF_ROW_W];
+    end
+    for (int step = 0; step < MPRF_BANK_W; step++) begin
       for (int i = 0; i < MPRF_BANKS; i++) begin
-        acc = acc | rows_flat[i*MPRF_ROW_W +: MPRF_ROW_W];
+        if (((i & ((1 << (step + 1)) - 1)) == 0) && ((i + (1 << step)) < MPRF_BANKS)) begin
+          lvl[i] = lvl[i] | lvl[i + (1 << step)];
+        end
       end
     end
-    return acc;
+    return lvl[0];
   endfunction
 
   // ---------------------------------------------------------- write admission
