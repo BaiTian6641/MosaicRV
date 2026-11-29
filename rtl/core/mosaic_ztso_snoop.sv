@@ -21,12 +21,16 @@
 `default_nettype none
 
 module mosaic_ztso_snoop #(
-    parameter int unsigned LQ_DEPTH = 16,
-    parameter int unsigned ROB_W    = 6,
-    parameter int unsigned PA_W     = 64,
-    parameter int unsigned CL_OFF_W = 6,
-    localparam int unsigned LQ_IDX_W = (LQ_DEPTH <= 1) ? 1 : $clog2(LQ_DEPTH),
-    localparam int unsigned CL_TAG_W = PA_W - CL_OFF_W
+    parameter int unsigned LQ_DEPTH    = 16,
+    parameter int unsigned ROB_W       = 6,
+    parameter int unsigned PA_W        = 64,
+    parameter int unsigned CL_OFF_W    = 6,
+    // CONTRACT: circular modular age `rob - rob_head_i` wraps at `2**ROB_W`
+    // (no generation bit), so `ROB_ENTRIES` MUST be a power of 2 equal to
+    // `2**ROB_W` (e.g., 16/32/64; never a non-pow2 depth like 48).
+    parameter int unsigned ROB_ENTRIES = (1 << ROB_W),
+    localparam int unsigned LQ_IDX_W   = (LQ_DEPTH <= 1) ? 1 : $clog2(LQ_DEPTH),
+    localparam int unsigned CL_TAG_W   = PA_W - CL_OFF_W
 ) (
     input  logic                clk_i,
     input  logic                rst_i,
@@ -80,6 +84,14 @@ module mosaic_ztso_snoop #(
 );
 
   localparam int unsigned N_POW2 = 1 << LQ_IDX_W;
+
+  // Elaboration-time guard: modular age subtraction `rob - rob_head_i` requires
+  // ROB_ENTRIES == 2**ROB_W (a non-power-of-two ROB would mis-order wrapped
+  // indices without an explicit generation/phase bit).
+  if (ROB_ENTRIES != (1 << ROB_W)) begin : gen_err_rob_pow2
+    $error("mosaic_ztso_snoop: ROB_ENTRIES (%0d) must equal 2**ROB_W (%0d) for modular ROB age comparison",
+           ROB_ENTRIES, (1 << ROB_W));
+  end
 
   // Control registers (synchronously reset)
   logic [LQ_DEPTH-1:0] valid_q;
