@@ -209,8 +209,11 @@ module mosaic_dispatch #(
                                    mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH)
                                   ? mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH
                                   : mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH,
-    parameter int unsigned EXTRA_WU = 0,
-    localparam int unsigned DSP_EWU_N = (EXTRA_WU > 0) ? EXTRA_WU : 1
+    parameter int unsigned EXTRA_WU    = 0,
+    parameter int unsigned EXTRA_RQ    = 0,
+    parameter bit          DUAL_PRF_RD = 1'b0,
+    localparam int unsigned DSP_EWU_N  = (EXTRA_WU > 0) ? EXTRA_WU : 1,
+    localparam int unsigned DSP_ERQ_N  = (EXTRA_RQ > 0) ? EXTRA_RQ : 1
 ) (
     input  logic                        clk,
     input  logic                        rst,
@@ -324,6 +327,10 @@ module mosaic_dispatch #(
     output logic [2:0][DSP_TAG_W-1:0]   rq_tag,
     output logic [2:0][DSP_IGEN_W-1:0]  rq_gen,
     input  logic [2:0]                  rq_written,
+    output logic [DSP_ERQ_N-1:0]             rqx_valid_o,
+    output logic [DSP_ERQ_N*DSP_TAG_W-1:0]   rqx_tag_o,
+    output logic [DSP_ERQ_N*DSP_IGEN_W-1:0]  rqx_gen_o,
+    input  logic [DSP_ERQ_N-1:0]             rqx_written_i = '1,
 
     // ------------------------------------------------- PRF operand read ports
     output logic [DSP_BANKS-1:0]             prf_rd_valid,
@@ -333,6 +340,13 @@ module mosaic_dispatch #(
     input  logic [DSP_BANKS-1:0]             prf_rsp_gen_mismatch,
     input  logic [DSP_BANKS-1:0]             prf_rsp_never_written,
     input  logic [DSP_BANKS*DSP_XLEN-1:0]    prf_rsp_data,
+    output logic [DSP_BANKS-1:0]             prf_rd2_valid,
+    output logic [DSP_BANKS*DSP_TAG_W-1:0]   prf_rd2_tag,
+    output logic [DSP_BANKS*DSP_PGEN_W-1:0]  prf_rd2_gen,
+    input  logic [DSP_BANKS-1:0]             prf_rsp2_valid         = '0,
+    input  logic [DSP_BANKS-1:0]             prf_rsp2_gen_mismatch  = '0,
+    input  logic [DSP_BANKS-1:0]             prf_rsp2_never_written = '0,
+    input  logic [DSP_BANKS*DSP_XLEN-1:0]    prf_rsp2_data          = '0,
 
     // ---------------------------------------------- memory insert (LQ / SQ)
     // A load or store macro leaves dispatch here instead of entering a cluster:
@@ -802,7 +816,9 @@ module mosaic_dispatch #(
   // Parametric N-wide issue-insert slots beyond slot 0 and slot 1.
   localparam bit          DSP_DUAL_CLU_INS = (mosaic_cfg_pkg::MOSAIC_ALU_PER_CLUSTER >= 2) && (LANES >= 2);
   localparam bit          DSP_DUAL_MEM     = (LANES > 2);
-  localparam bit          DSP_DUAL_FPMD    = (LANES >= 4) && (DSP_CLUSTERS >= 2);
+  localparam bit          DSP_DUAL_FPMD    = (LANES >= 4) && (DSP_CLUSTERS >= 2) &&
+                                             (mosaic_cfg_pkg::MOSAIC_MULDIV_UNITS >= 2) &&
+                                             (mosaic_cfg_pkg::MOSAIC_FP_UNITS >= 2);
   localparam logic [DSP_CLS_W-1:0] DSP_CLS1_SAFE = (DSP_CLUSTERS >= 2) ? DSP_CLS_W'(1) : {DSP_CLS_W{1'b0}};
   localparam int unsigned DSP_MAX_ISSUE    = DSP_DUAL_CLU_INS ? LANES
                                            : (((DSP_CLUSTERS + 1) < LANES) ? (DSP_CLUSTERS + 1) : LANES);
@@ -810,6 +826,7 @@ module mosaic_dispatch #(
   localparam int unsigned DSP_EX_SLOT_N = (DSP_EXTRA_ISS > 0) ? DSP_EXTRA_ISS : 1;
   localparam int unsigned DSP_EX_IDX_W  = (DSP_EX_SLOT_N <= 1) ? 1 : $clog2(DSP_EX_SLOT_N);
   logic [DSP_EX_SLOT_N-1:0]      hx_rd1, hx_rd2, hx_rd3;
+  logic [DSP_EX_SLOT_N-1:0]      hx_rd1_p1, hx_rd2_p1, hx_rd3_p1;
   logic [DSP_BANK_IDX_W-1:0]     hx_bank1 [0:DSP_EX_SLOT_N-1];
   logic [DSP_BANK_IDX_W-1:0]     hx_bank2 [0:DSP_EX_SLOT_N-1];
   logic [DSP_BANK_IDX_W-1:0]     hx_bank3 [0:DSP_EX_SLOT_N-1];
@@ -835,6 +852,7 @@ module mosaic_dispatch #(
   // allocations distribute across every built queue; for a one-cluster fabric
   // it is a constant zero.
   logic [DSP_CLS_W-1:0] aff_toggle;
+  logic [DSP_BANK_W-1:0] bank_walk_q;
   logic                 fpmd_rr_q;
   logic                 s1_needs_read, s2_needs_read, s3_needs_read;
   logic [2:0]           operand_held_q;
@@ -845,14 +863,23 @@ module mosaic_dispatch #(
   logic [DSP_XLEN-1:0]  sys_src2_val;
   logic [2:0][DSP_BANK_IDX_W-1:0] bank_of_src;
   logic [2:0][DSP_BANK_IDX_W-1:0] bank_of_src1;
-  logic                 h1_b1_free, h1_b2_free, h1_b3_free, h1_rd1, h1_rd2, h1_rd3;
+  logic                 h1_rd1, h1_rd2, h1_rd3;
+  logic                 h1_rd1_p1, h1_rd2_p1, h1_rd3_p1;
+  logic                 h1_s1_not_wr_c, h1_s2_not_wr_c, h1_s3_not_wr_c;
   logic                 h1_s1_ok, h1_s2_ok, h1_s3_ok, h1_s1_rdy, h1_s2_rdy, h1_s3_rdy;
   logic [DSP_XLEN-1:0] h1_s1_val, h1_s2_val, h1_s3_val;
   logic                 ins_ready1, h1_ins_ok;
   logic                 s1_present, s2_present, s3_present;
+  logic                 s2_present2, s3_present2;
   logic                 s1_value_ok, s2_value_ok, s3_value_ok;
   logic                 s1_conflict, s2_conflict, s3_conflict;
   logic                 s1_bad, s2_bad, s3_bad;
+  // Wave 12D-1C: 0-cycle constant propagation (c.li / addi x0 / lui / auipc).
+  logic [DSP_ENTRIES-1:0]  tag_const_v_q;
+  logic [DSP_IGEN_W-1:0]   tag_const_gen_q [0:DSP_ENTRIES-1];
+  logic [DSP_XLEN-1:0]     tag_const_val_q [0:DSP_ENTRIES-1];
+  logic                    const_prod_v [0:LANES-1];
+  logic [DSP_XLEN-1:0]     const_prod_val [0:LANES-1];
   logic                 head_is_shared_c;
   logic                 rc_q_valid_c;
   logic [DSP_TAG_W-1:0] rc_q_tag_c;
@@ -864,7 +891,32 @@ module mosaic_dispatch #(
   logic                 s1_val_ready, s2_val_ready, s3_val_ready;
   logic                 head_is_mem;
   logic                 head_is_store;
+  logic                 head_is_ord_mem;
+  logic                 mem_ins_offer_raw;
   logic                 mem_ins_offer;
+  // Wave 12D-1D: Decoupled AGU / memory-base reservation queue (agu_q).
+  localparam bit          DSP_AGU_EN    = (LANES >= 2);
+  localparam int unsigned DSP_AGU_N     = 8;
+  localparam int unsigned DSP_AGU_CNT_W = $clog2(DSP_AGU_N + 1);
+  logic                       agu_en_c;
+  logic [DSP_AGU_CNT_W-1:0]   agu_cnt_q;
+  logic [DSP_AGU_N-1:0]       agu_s1_rdy_q, agu_s2_rdy_q, agu_s3_rdy_q;
+  disp_ent_t                  agu_ent_q    [0:DSP_AGU_N-1];
+  logic [DSP_XLEN-1:0]        agu_s1_val_q [0:DSP_AGU_N-1];
+  logic [DSP_XLEN-1:0]        agu_s2_val_q [0:DSP_AGU_N-1];
+  logic [DSP_XLEN-1:0]        agu_s3_val_q [0:DSP_AGU_N-1];
+  logic [DSP_AGU_N-1:0]       agu_s1_rdy_eff, agu_s2_rdy_eff, agu_s3_rdy_eff;
+  logic [DSP_XLEN-1:0]        agu_s1_val_eff [0:DSP_AGU_N-1];
+  logic [DSP_XLEN-1:0]        agu_s2_val_eff [0:DSP_AGU_N-1];
+  logic [DSP_XLEN-1:0]        agu_s3_val_eff [0:DSP_AGU_N-1];
+  logic                       agu0_is_store, agu1_is_store;
+  logic                       agu0_early_st_ok, agu0_early_st_s3_ok;
+  logic                       agu1_early_st_ok, agu1_early_st_s3_ok;
+  logic                       agu0_mem_offer, agu1_mem2_offer;
+  logic                       agu0_fire, agu1_fire;
+  logic [DSP_AGU_CNT_W-1:0]   agu_pop_n;
+  logic                       head_agu_enq_c, h1_agu_enq_c;
+  logic [DSP_EX_SLOT_N-1:0]   hx_agu_enq;
   logic [DSP_XLEN-1:0]  s1_val_sel, s2_val_sel, s3_val_sel;
   logic [DSP_UOP_ID_W-1:0] ins_uop_v;
   mosaic_uop_pkg::uop_meta_t ins_meta_v;
@@ -1181,9 +1233,11 @@ module mosaic_dispatch #(
                                             32'(DSP_CLUSTERS));
 `endif
     assign o_alloc_target_cluster[k] = target_cluster[k];
-    assign o_alloc_bias_bank[k] = (fab_sched_mode == 2'd2)
-        ? DSP_BANK_W'((32'(target_cluster[k]) + 32'd1) % 32'(DSP_BANKS))
-        : DSP_BANK_W'(32'(target_cluster[k]) % 32'(DSP_BANKS));
+    assign o_alloc_bias_bank[k] = (fast_disp_en_i && (fab_sched_mode == 2'd0))
+        ? DSP_BANK_W'((32'(bank_walk_q) + 32'(k)) % 32'(DSP_BANKS))
+        : ((fab_sched_mode == 2'd2)
+           ? DSP_BANK_W'((32'(target_cluster[k]) + 32'd1) % 32'(DSP_BANKS))
+           : DSP_BANK_W'(32'(target_cluster[k]) % 32'(DSP_BANKS)));
     for (genvar s = 0; s < 3; s++) begin : g_source
 `ifdef MOSAIC_DISPATCH_MUTANT_NO_INIT_CONST
       assign init_fold[3*k+s] = (k == 0) ? 1'b0 :
@@ -1675,8 +1729,109 @@ module mosaic_dispatch #(
   assign pop_n = DSP_CNT_W'(head_fire) + DSP_CNT_W'(head1_fire) + hx_pop_n;
   assign q_cnt_next = q_cnt - pop_n + DSP_CNT_W'(accepted_count);
 
+  // Wave 12D-1C: Zero-cycle constant producer detection & tag constant table.
+  // Bulk gen/val payload stays in a clock-only always_ff (no reset) while the
+  // valid bitvector resets cleanly (slang-tidy [RegisterHasNoReset] compliant).
+  for (genvar k = 0; k < LANES; k++) begin : g_const_prod
+    always_comb begin
+      logic base_alu_c, is_lui_c, is_auipc_c, is_imm0_c;
+      base_alu_c = fast_disp_en_i && dec_valid[k] && dec_ctl[k].valid &&
+                   !dec_ctl[k].is_fused && dec_ctl[k].uses_alu && dec_ctl[k].uses_imm &&
+                   !dec_ctl[k].uses_rs2 && dec_ctl[k].reg_write &&
+                   !dec_ctl[k].fp_dst_fp && !dec_ctl[k].fp_src1_fp &&
+                   !dec_ctl[k].is_branch && !dec_ctl[k].is_jal && !dec_ctl[k].is_jalr &&
+                   (dec_ctl[k].mem_kind == mosaic_pkg::MEM_NONE) &&
+                   !dec_ctl[k].is_system && !dec_ctl[k].is_miscmem &&
+                   !dec_ctl[k].is_vec && !dec_ctl[k].is_muldiv && !dec_ctl[k].is_fp &&
+                   (dec_ctl[k].rd != 5'd0);
+      is_lui_c   = base_alu_c && !dec_ctl[k].is_auipc &&
+                   (dec_ctl[k].alu_op == mosaic_pkg::ALU_PASSB);
+      is_auipc_c = base_alu_c && dec_ctl[k].is_auipc &&
+                   (dec_ctl[k].alu_op == mosaic_pkg::ALU_ADD);
+      is_imm0_c  = base_alu_c && !dec_ctl[k].is_auipc &&
+                   dec_ctl[k].uses_rs1 && (dec_ctl[k].rs1 == 5'd0) &&
+                   ((dec_ctl[k].alu_op == mosaic_pkg::ALU_ADD)  ||
+                    (dec_ctl[k].alu_op == mosaic_pkg::ALU_ADDW) ||
+                    (dec_ctl[k].alu_op == mosaic_pkg::ALU_OR)   ||
+                    (dec_ctl[k].alu_op == mosaic_pkg::ALU_XOR));
+      const_prod_v[k]   = is_lui_c || is_auipc_c || is_imm0_c;
+      const_prod_val[k] = is_auipc_c ? (dec_pc[k] + dec_ctl[k].imm) : dec_ctl[k].imm;
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    if (rst || recovering || pflush_valid_i) begin
+      tag_const_v_q <= '0;
+    end else begin
+      for (int unsigned k = 0; k < LANES; k++) begin
+        if (alloc_ok[k]) begin
+          if (!alloc_is_x0[k] && (alloc_new_tag[k] != {DSP_TAG_W{1'b0}})) begin
+            tag_const_v_q[alloc_new_tag[k]] <= const_prod_v[k];
+          end
+          if (dec_ctl[k].is_fused && dec_ctl[k].fus_dst2_v &&
+              (alloc_dst2_tag_i[k] != {DSP_TAG_W{1'b0}})) begin
+            tag_const_v_q[alloc_dst2_tag_i[k]] <= 1'b0;
+          end
+        end
+      end
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    if (!recovering && !pflush_valid_i) begin
+      for (int unsigned k = 0; k < LANES; k++) begin
+        if (alloc_ok[k] && const_prod_v[k] && !alloc_is_x0[k] &&
+            (alloc_new_tag[k] != {DSP_TAG_W{1'b0}})) begin
+          tag_const_gen_q[alloc_new_tag[k]] <= alloc_new_gen[k];
+          tag_const_val_q[alloc_new_tag[k]] <= const_prod_val[k];
+        end
+      end
+    end
+  end
+
   for (genvar k = 0; k < LANES; k++) begin : g_entry
     always_comb begin
+      logic                c1_hit_v, c2_hit_v, fold_ok_v;
+      logic [DSP_XLEN-1:0] c1_val_v, c2_val_v;
+      fold_ok_v = fast_disp_en_i && dec_ctl[k].valid &&
+                  !dec_ctl[k].is_system && !dec_ctl[k].is_miscmem && !dec_ctl[k].is_vec;
+      c1_hit_v  = 1'b0;
+      c1_val_v  = '0;
+      c2_hit_v  = 1'b0;
+      c2_val_v  = '0;
+      if (fold_ok_v && dec_ctl[k].uses_rs1 && !dec_ctl[k].is_auipc &&
+          !init_fold[3*k] && !rs_is_x0[3*k] && !rs_is_fp[3*k]) begin
+        if (rs_bypass[3*k]) begin
+          for (int j = 0; j < int'(k); j++) begin
+            if (const_prod_v[j] && !alloc_is_x0[j] &&
+                (rs_tag[3*k] == alloc_new_tag[j]) && (rs_gen[3*k] == alloc_new_gen[j])) begin
+              c1_hit_v = 1'b1;
+              c1_val_v = const_prod_val[j];
+            end
+          end
+        end else if (tag_const_v_q[rs_tag[3*k]] &&
+                     (tag_const_gen_q[rs_tag[3*k]] == rs_gen[3*k])) begin
+          c1_hit_v = 1'b1;
+          c1_val_v = tag_const_val_q[rs_tag[3*k]];
+        end
+      end
+      if (fold_ok_v && dec_ctl[k].uses_rs2 &&
+          !init_fold[3*k+1] && !rs_is_x0[3*k+1] && !rs_is_fp[3*k+1]) begin
+        if (rs_bypass[3*k+1]) begin
+          for (int j = 0; j < int'(k); j++) begin
+            if (const_prod_v[j] && !alloc_is_x0[j] &&
+                (rs_tag[3*k+1] == alloc_new_tag[j]) && (rs_gen[3*k+1] == alloc_new_gen[j])) begin
+              c2_hit_v = 1'b1;
+              c2_val_v = const_prod_val[j];
+            end
+          end
+        end else if (tag_const_v_q[rs_tag[3*k+1]] &&
+                     (tag_const_gen_q[rs_tag[3*k+1]] == rs_gen[3*k+1])) begin
+          c2_hit_v = 1'b1;
+          c2_val_v = tag_const_val_q[rs_tag[3*k+1]];
+        end
+      end
+
       e_new[k].id = {rob_alloc_index[k], rob_alloc_gen[k], {DSP_UOP_W{1'b0}}};
       e_new[k].age = alloc_ctr[15:0] + 16'(k);
       e_new[k].meta = new_meta[k];
@@ -1688,26 +1843,28 @@ module mosaic_dispatch #(
       e_new[k].s1_tag = rs_is_x0[3*k] ? '0 : rs_tag[3*k];
       e_new[k].s1_gen = rs_is_x0[3*k] ? '0 : rs_gen[3*k];
       e_new[k].s1_x0 = rs_is_x0[3*k];
-      e_new[k].s1_const = dec_ctl[k].is_auipc || init_fold[3*k] ||
+      e_new[k].s1_const = dec_ctl[k].is_auipc || init_fold[3*k] || c1_hit_v ||
                          (dec_ctl[k].is_system && dec_ctl[k].csr_imm_form);
       e_new[k].s1_cval = (dec_ctl[k].is_system && dec_ctl[k].csr_imm_form)
                          ? {{(DSP_XLEN-5){1'b0}}, dec_ctl[k].rs1}
                          : (init_fold[3*k] ? '0
-                            : ((dec_ctl[k].is_auipc && (dec_ctl[k].mem_kind == mosaic_pkg::MEM_LOAD))
-                               ? (dec_pc[k] + {{(DSP_XLEN-32){dec_ctl[k].fus_aux_imm[19]}}, dec_ctl[k].fus_aux_imm, 12'd0})
-                               : dec_pc[k]));
+                            : (c1_hit_v ? c1_val_v
+                               : ((dec_ctl[k].is_auipc && (dec_ctl[k].mem_kind == mosaic_pkg::MEM_LOAD))
+                                  ? (dec_pc[k] + {{(DSP_XLEN-32){dec_ctl[k].fus_aux_imm[19]}}, dec_ctl[k].fus_aux_imm, 12'd0})
+                                  : dec_pc[k])));
       e_new[k].s2_tag = rs_is_x0[3*k+1] ? '0 : rs_tag[3*k+1];
       e_new[k].s2_gen = rs_is_x0[3*k+1] ? '0 : rs_gen[3*k+1];
       e_new[k].s2_x0 = rs_is_x0[3*k+1];
-      e_new[k].s2_const = !dec_ctl[k].uses_rs2 || init_fold[3*k+1];
-      e_new[k].s2_cval = (init_fold[3*k+1] ||
-                          (dec_ctl[k].is_fused &&
-                           ((dec_ctl[k].fus_kind == 5'd9)  || (dec_ctl[k].fus_kind == 5'd12) ||
-                            (dec_ctl[k].fus_kind == 5'd13) || (dec_ctl[k].fus_kind == 5'd17) ||
-                            (dec_ctl[k].fus_kind == 5'd19)))) ? '0
-                         : ((dec_ctl[k].is_fused && ((dec_ctl[k].fus_kind == 5'd5) || (dec_ctl[k].fus_kind == 5'd11)))
-                            ? {{(DSP_XLEN-12){dec_ctl[k].fus_aux_imm[11]}}, dec_ctl[k].fus_aux_imm[11:0]}
-                            : dec_ctl[k].imm);
+      e_new[k].s2_const = !dec_ctl[k].uses_rs2 || init_fold[3*k+1] || c2_hit_v;
+      e_new[k].s2_cval = c2_hit_v ? c2_val_v
+                         : ((init_fold[3*k+1] ||
+                             (dec_ctl[k].is_fused &&
+                              ((dec_ctl[k].fus_kind == 5'd9)  || (dec_ctl[k].fus_kind == 5'd12) ||
+                               (dec_ctl[k].fus_kind == 5'd13) || (dec_ctl[k].fus_kind == 5'd17) ||
+                               (dec_ctl[k].fus_kind == 5'd19)))) ? '0
+                            : ((dec_ctl[k].is_fused && ((dec_ctl[k].fus_kind == 5'd5) || (dec_ctl[k].fus_kind == 5'd11)))
+                               ? {{(DSP_XLEN-12){dec_ctl[k].fus_aux_imm[11]}}, dec_ctl[k].fus_aux_imm[11:0]}
+                               : dec_ctl[k].imm));
       e_new[k].s3_tag = rs_is_x0[3*k+2] ? '0 : rs_tag[3*k+2];
       e_new[k].s3_gen = rs_is_x0[3*k+2] ? '0 : rs_gen[3*k+2];
       e_new[k].s3_x0 = rs_is_x0[3*k+2];
@@ -1955,16 +2112,18 @@ module mosaic_dispatch #(
                          !head.s3_x0 && !head.s3_const &&
                          rq_written[2] && !operand_held_q[2] && !s3_wu_hit_c;
 
-  // One read per bank per cycle. Captured operands belong to this queue head
-  // until its insert handshake; a pop or recovery invalidates all captures.
-  // This also handles three different FMA sources sharing a single bank.
+  // One read per bank per port per cycle. When DUAL_PRF_RD && fast_disp_en_i,
+  // a second read port per bank resolves same-bank collisions in 0 extra cycles.
   always_comb begin
-    s1_present = s1_needs_read;
-    s2_present = s2_needs_read &&
-                 !(s1_present && bank_of_src[0] == bank_of_src[1]);
-    s3_present = s3_needs_read &&
-                 !(s1_present && bank_of_src[0] == bank_of_src[2]) &&
-                 !(s2_present && bank_of_src[1] == bank_of_src[2]);
+    s1_present  = s1_needs_read;
+    s2_present  = s2_needs_read &&
+                  !(s1_present && bank_of_src[0] == bank_of_src[1]);
+    s2_present2 = DUAL_PRF_RD && fast_disp_en_i && s2_needs_read && !s2_present;
+    s3_present  = s3_needs_read &&
+                  !(s1_present && bank_of_src[0] == bank_of_src[2]) &&
+                  !(s2_present && bank_of_src[1] == bank_of_src[2]);
+    s3_present2 = DUAL_PRF_RD && fast_disp_en_i && s3_needs_read && !s3_present &&
+                  !(s2_present2 && bank_of_src[1] == bank_of_src[2]);
   end
 
   always_comb begin
@@ -1972,12 +2131,12 @@ module mosaic_dispatch #(
     rc_q_tag_c   = {DSP_TAG_W{1'b0}};
     rc_q_gen_c   = {DSP_IGEN_W{1'b0}};
     rc_q_slot_c  = 2'd0;
-    if (s2_needs_read && !s2_present) begin
+    if (s2_needs_read && !s2_present && !s2_present2) begin
       rc_q_valid_c = 1'b1;
       rc_q_tag_c   = head.s2_tag;
       rc_q_gen_c   = head.s2_gen;
       rc_q_slot_c  = 2'd2;
-    end else if (s3_needs_read && !s3_present) begin
+    end else if (s3_needs_read && !s3_present && !s3_present2) begin
       rc_q_valid_c = 1'b1;
       rc_q_tag_c   = head.s3_tag;
       rc_q_gen_c   = head.s3_gen;
@@ -1989,8 +2148,8 @@ module mosaic_dispatch #(
       rc_q_slot_c  = 2'd1;
     end
   end
-  assign s2_rc_hit = s2_needs_read && !s2_present && (rc_q_slot_c == 2'd2) && rc_rd_hit_i;
-  assign s3_rc_hit = s3_needs_read && !s3_present && (rc_q_slot_c == 2'd3) && rc_rd_hit_i;
+  assign s2_rc_hit = s2_needs_read && !s2_present && !s2_present2 && (rc_q_slot_c == 2'd2) && rc_rd_hit_i;
+  assign s3_rc_hit = s3_needs_read && !s3_present && !s3_present2 && (rc_q_slot_c == 2'd3) && rc_rd_hit_i;
 
   assign o_head_valid  = head_valid;
   assign o_head_pc     = head.meta.pc;
@@ -2022,9 +2181,11 @@ module mosaic_dispatch #(
       if (s2_wu_hit_c) begin
         operand_held_q[1]  <= 1'b1;
         operand_value_q[1] <= s2_wu_val_c;
-      end else if (s2_present && !s2_bad) begin
-        operand_held_q[1] <= 1'b1;
-        operand_value_q[1] <= prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN];
+      end else if ((s2_present || s2_present2) && !s2_bad) begin
+        operand_held_q[1]  <= 1'b1;
+        operand_value_q[1] <= s2_present2
+                            ? prf_rsp2_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN]
+                            : prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN];
       end else if (s2_rc_hit) begin
         operand_held_q[1] <= 1'b1;
         operand_value_q[1] <= rc_rd_data_i;
@@ -2032,9 +2193,11 @@ module mosaic_dispatch #(
       if (s3_wu_hit_c) begin
         operand_held_q[2]  <= 1'b1;
         operand_value_q[2] <= s3_wu_val_c;
-      end else if (s3_present && !s3_bad) begin
-        operand_held_q[2] <= 1'b1;
-        operand_value_q[2] <= prf_rsp_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN];
+      end else if ((s3_present || s3_present2) && !s3_bad) begin
+        operand_held_q[2]  <= 1'b1;
+        operand_value_q[2] <= s3_present2
+                            ? prf_rsp2_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN]
+                            : prf_rsp_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN];
       end else if (s3_rc_hit) begin
         operand_held_q[2] <= 1'b1;
         operand_value_q[2] <= rc_rd_data_i;
@@ -2052,6 +2215,56 @@ module mosaic_dispatch #(
   assign rq_tag[2]   = head.s3_tag;
   assign rq_gen[2]   = head.s3_gen;
 
+  logic [2:0] rqx_h1_wr_c;
+  generate
+    if (EXTRA_RQ >= 3) begin : g_rqx_h1_wr
+      assign rqx_h1_wr_c = rqx_written_i[2:0];
+    end else begin : g_no_rqx_h1_wr
+      assign rqx_h1_wr_c = 3'b111;
+    end
+    if (EXTRA_RQ > 0) begin : g_rqx_out
+      always_comb begin
+        rqx_valid_o = '0;
+        rqx_tag_o   = '0;
+        rqx_gen_o   = '0;
+        if (EXTRA_RQ >= 3) begin
+          rqx_valid_o[0]                        = head1_valid && !head1.s1_x0 && !head1.s1_const;
+          rqx_tag_o[0*DSP_TAG_W +: DSP_TAG_W]   = head1.s1_tag;
+          rqx_gen_o[0*DSP_IGEN_W +: DSP_IGEN_W] = head1.s1_gen;
+          rqx_valid_o[1]                        = head1_valid && !head1.s2_x0 && !head1.s2_const;
+          rqx_tag_o[1*DSP_TAG_W +: DSP_TAG_W]   = head1.s2_tag;
+          rqx_gen_o[1*DSP_IGEN_W +: DSP_IGEN_W] = head1.s2_gen;
+          rqx_valid_o[2]                        = head1_valid && head1.meta.uses_rs3 &&
+                                                  !head1.s3_x0 && !head1.s3_const;
+          rqx_tag_o[2*DSP_TAG_W +: DSP_TAG_W]   = head1.s3_tag;
+          rqx_gen_o[2*DSP_IGEN_W +: DSP_IGEN_W] = head1.s3_gen;
+        end
+        if (DSP_EXTRA_ISS > 0) begin
+          for (int e = 0; e < int'(DSP_EXTRA_ISS); e++) begin
+            if ((3 * (e + 1) + 2) < int'(EXTRA_RQ)) begin
+              logic ev_rq_v;
+              ev_rq_v = (int'(q_cnt) > (e + 2));
+              rqx_valid_o[3*(e+1)+0]                        = ev_rq_v && !q_mem[e+2].s1_x0 && !q_mem[e+2].s1_const;
+              rqx_tag_o[(3*(e+1)+0)*DSP_TAG_W +: DSP_TAG_W] = q_mem[e+2].s1_tag;
+              rqx_gen_o[(3*(e+1)+0)*DSP_IGEN_W +: DSP_IGEN_W] = q_mem[e+2].s1_gen;
+              rqx_valid_o[3*(e+1)+1]                        = ev_rq_v && !q_mem[e+2].s2_x0 && !q_mem[e+2].s2_const;
+              rqx_tag_o[(3*(e+1)+1)*DSP_TAG_W +: DSP_TAG_W] = q_mem[e+2].s2_tag;
+              rqx_gen_o[(3*(e+1)+1)*DSP_IGEN_W +: DSP_IGEN_W] = q_mem[e+2].s2_gen;
+              rqx_valid_o[3*(e+1)+2]                        = ev_rq_v && q_mem[e+2].meta.uses_rs3 &&
+                                                              !q_mem[e+2].s3_x0 && !q_mem[e+2].s3_const;
+              rqx_tag_o[(3*(e+1)+2)*DSP_TAG_W +: DSP_TAG_W] = q_mem[e+2].s3_tag;
+              rqx_gen_o[(3*(e+1)+2)*DSP_IGEN_W +: DSP_IGEN_W] = q_mem[e+2].s3_gen;
+            end
+          end
+        end
+      end
+    end else begin : g_no_rqx_out
+      assign rqx_valid_o = '0;
+      assign rqx_tag_o   = '0;
+      assign rqx_gen_o   = '0;
+    end
+  endgenerate
+
   always_comb begin
     bank_of_src[0] = DSP_BANK_IDX_W'(32'(head.s1_tag) % 32'(DSP_BANKS));
     bank_of_src[1] = DSP_BANK_IDX_W'(32'(head.s2_tag) % 32'(DSP_BANKS));
@@ -2059,9 +2272,12 @@ module mosaic_dispatch #(
   end
 
   always_comb begin
-    prf_rd_valid = {DSP_BANKS{1'b0}};
-    prf_rd_tag   = {(DSP_BANKS*DSP_TAG_W){1'b0}};
-    prf_rd_gen   = {(DSP_BANKS*DSP_PGEN_W){1'b0}};
+    prf_rd_valid  = {DSP_BANKS{1'b0}};
+    prf_rd_tag    = {(DSP_BANKS*DSP_TAG_W){1'b0}};
+    prf_rd_gen    = {(DSP_BANKS*DSP_PGEN_W){1'b0}};
+    prf_rd2_valid = {DSP_BANKS{1'b0}};
+    prf_rd2_tag   = {(DSP_BANKS*DSP_TAG_W){1'b0}};
+    prf_rd2_gen   = {(DSP_BANKS*DSP_PGEN_W){1'b0}};
     if (s1_present) begin
       prf_rd_valid[bank_of_src[0]] = 1'b1;
       prf_rd_tag[bank_of_src[0]*DSP_TAG_W +: DSP_TAG_W] = head.s1_tag;
@@ -2073,53 +2289,103 @@ module mosaic_dispatch #(
       prf_rd_tag[bank_of_src[1]*DSP_TAG_W +: DSP_TAG_W] = head.s2_tag;
       prf_rd_gen[bank_of_src[1]*DSP_PGEN_W +: DSP_PGEN_W] =
           {{(DSP_PGEN_W - DSP_IGEN_W){1'b0}}, head.s2_gen};
+    end else if (s2_present2) begin
+      prf_rd2_valid[bank_of_src[1]] = 1'b1;
+      prf_rd2_tag[bank_of_src[1]*DSP_TAG_W +: DSP_TAG_W] = head.s2_tag;
+      prf_rd2_gen[bank_of_src[1]*DSP_PGEN_W +: DSP_PGEN_W] =
+          {{(DSP_PGEN_W - DSP_IGEN_W){1'b0}}, head.s2_gen};
     end
     if (s3_present) begin
       prf_rd_valid[bank_of_src[2]] = 1'b1;
       prf_rd_tag[bank_of_src[2]*DSP_TAG_W +: DSP_TAG_W] = head.s3_tag;
       prf_rd_gen[bank_of_src[2]*DSP_PGEN_W +: DSP_PGEN_W] =
           {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, head.s3_gen};
+    end else if (s3_present2) begin
+      prf_rd2_valid[bank_of_src[2]] = 1'b1;
+      prf_rd2_tag[bank_of_src[2]*DSP_TAG_W +: DSP_TAG_W] = head.s3_tag;
+      prf_rd2_gen[bank_of_src[2]*DSP_PGEN_W +: DSP_PGEN_W] =
+          {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, head.s3_gen};
     end
-    // Lane 1's reads, on the banks the head left free. `h1_rd1`/`h1_rd2` are
-    // built so the two can never name the same bank, so neither write can
-    // clobber the other or the head's.
+    // Lane 1's reads, on the bank ports the head left free.
     if (h1_rd1) begin
-      prf_rd_valid[bank_of_src1[0]] = 1'b1;
-      prf_rd_tag[bank_of_src1[0]*DSP_TAG_W +: DSP_TAG_W] = head1.s1_tag;
-      prf_rd_gen[bank_of_src1[0]*DSP_PGEN_W +: DSP_PGEN_W] =
-          {{(DSP_PGEN_W - DSP_IGEN_W){1'b0}}, head1.s1_gen};
+      if (h1_rd1_p1) begin
+        prf_rd2_valid[bank_of_src1[0]] = 1'b1;
+        prf_rd2_tag[bank_of_src1[0]*DSP_TAG_W +: DSP_TAG_W] = head1.s1_tag;
+        prf_rd2_gen[bank_of_src1[0]*DSP_PGEN_W +: DSP_PGEN_W] =
+            {{(DSP_PGEN_W - DSP_IGEN_W){1'b0}}, head1.s1_gen};
+      end else begin
+        prf_rd_valid[bank_of_src1[0]] = 1'b1;
+        prf_rd_tag[bank_of_src1[0]*DSP_TAG_W +: DSP_TAG_W] = head1.s1_tag;
+        prf_rd_gen[bank_of_src1[0]*DSP_PGEN_W +: DSP_PGEN_W] =
+            {{(DSP_PGEN_W - DSP_IGEN_W){1'b0}}, head1.s1_gen};
+      end
     end
     if (h1_rd2) begin
-      prf_rd_valid[bank_of_src1[1]] = 1'b1;
-      prf_rd_tag[bank_of_src1[1]*DSP_TAG_W +: DSP_TAG_W] = head1.s2_tag;
-      prf_rd_gen[bank_of_src1[1]*DSP_PGEN_W +: DSP_PGEN_W] =
-          {{(DSP_PGEN_W - DSP_IGEN_W){1'b0}}, head1.s2_gen};
+      if (h1_rd2_p1) begin
+        prf_rd2_valid[bank_of_src1[1]] = 1'b1;
+        prf_rd2_tag[bank_of_src1[1]*DSP_TAG_W +: DSP_TAG_W] = head1.s2_tag;
+        prf_rd2_gen[bank_of_src1[1]*DSP_PGEN_W +: DSP_PGEN_W] =
+            {{(DSP_PGEN_W - DSP_IGEN_W){1'b0}}, head1.s2_gen};
+      end else begin
+        prf_rd_valid[bank_of_src1[1]] = 1'b1;
+        prf_rd_tag[bank_of_src1[1]*DSP_TAG_W +: DSP_TAG_W] = head1.s2_tag;
+        prf_rd_gen[bank_of_src1[1]*DSP_PGEN_W +: DSP_PGEN_W] =
+            {{(DSP_PGEN_W - DSP_IGEN_W){1'b0}}, head1.s2_gen};
+      end
     end
     if (h1_rd3) begin
-      prf_rd_valid[bank_of_src1[2]] = 1'b1;
-      prf_rd_tag[bank_of_src1[2]*DSP_TAG_W +: DSP_TAG_W] = head1.s3_tag;
-      prf_rd_gen[bank_of_src1[2]*DSP_PGEN_W +: DSP_PGEN_W] =
-          {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, head1.s3_gen};
+      if (h1_rd3_p1) begin
+        prf_rd2_valid[bank_of_src1[2]] = 1'b1;
+        prf_rd2_tag[bank_of_src1[2]*DSP_TAG_W +: DSP_TAG_W] = head1.s3_tag;
+        prf_rd2_gen[bank_of_src1[2]*DSP_PGEN_W +: DSP_PGEN_W] =
+            {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, head1.s3_gen};
+      end else begin
+        prf_rd_valid[bank_of_src1[2]] = 1'b1;
+        prf_rd_tag[bank_of_src1[2]*DSP_TAG_W +: DSP_TAG_W] = head1.s3_tag;
+        prf_rd_gen[bank_of_src1[2]*DSP_PGEN_W +: DSP_PGEN_W] =
+            {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, head1.s3_gen};
+      end
     end
     if (DSP_EXTRA_ISS > 0) begin
       for (int e = 0; e < int'(DSP_EXTRA_ISS); e++) begin
         if (hx_rd1[e]) begin
-          prf_rd_valid[hx_bank1[e]] = 1'b1;
-          prf_rd_tag[hx_bank1[e]*DSP_TAG_W +: DSP_TAG_W] = hx_ent[e].s1_tag;
-          prf_rd_gen[hx_bank1[e]*DSP_PGEN_W +: DSP_PGEN_W] =
-              {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, hx_ent[e].s1_gen};
+          if (hx_rd1_p1[e]) begin
+            prf_rd2_valid[hx_bank1[e]] = 1'b1;
+            prf_rd2_tag[hx_bank1[e]*DSP_TAG_W +: DSP_TAG_W] = hx_ent[e].s1_tag;
+            prf_rd2_gen[hx_bank1[e]*DSP_PGEN_W +: DSP_PGEN_W] =
+                {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, hx_ent[e].s1_gen};
+          end else begin
+            prf_rd_valid[hx_bank1[e]] = 1'b1;
+            prf_rd_tag[hx_bank1[e]*DSP_TAG_W +: DSP_TAG_W] = hx_ent[e].s1_tag;
+            prf_rd_gen[hx_bank1[e]*DSP_PGEN_W +: DSP_PGEN_W] =
+                {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, hx_ent[e].s1_gen};
+          end
         end
         if (hx_rd2[e]) begin
-          prf_rd_valid[hx_bank2[e]] = 1'b1;
-          prf_rd_tag[hx_bank2[e]*DSP_TAG_W +: DSP_TAG_W] = hx_ent[e].s2_tag;
-          prf_rd_gen[hx_bank2[e]*DSP_PGEN_W +: DSP_PGEN_W] =
-              {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, hx_ent[e].s2_gen};
+          if (hx_rd2_p1[e]) begin
+            prf_rd2_valid[hx_bank2[e]] = 1'b1;
+            prf_rd2_tag[hx_bank2[e]*DSP_TAG_W +: DSP_TAG_W] = hx_ent[e].s2_tag;
+            prf_rd2_gen[hx_bank2[e]*DSP_PGEN_W +: DSP_PGEN_W] =
+                {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, hx_ent[e].s2_gen};
+          end else begin
+            prf_rd_valid[hx_bank2[e]] = 1'b1;
+            prf_rd_tag[hx_bank2[e]*DSP_TAG_W +: DSP_TAG_W] = hx_ent[e].s2_tag;
+            prf_rd_gen[hx_bank2[e]*DSP_PGEN_W +: DSP_PGEN_W] =
+                {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, hx_ent[e].s2_gen};
+          end
         end
         if (hx_rd3[e]) begin
-          prf_rd_valid[hx_bank3[e]] = 1'b1;
-          prf_rd_tag[hx_bank3[e]*DSP_TAG_W +: DSP_TAG_W] = hx_ent[e].s3_tag;
-          prf_rd_gen[hx_bank3[e]*DSP_PGEN_W +: DSP_PGEN_W] =
-              {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, hx_ent[e].s3_gen};
+          if (hx_rd3_p1[e]) begin
+            prf_rd2_valid[hx_bank3[e]] = 1'b1;
+            prf_rd2_tag[hx_bank3[e]*DSP_TAG_W +: DSP_TAG_W] = hx_ent[e].s3_tag;
+            prf_rd2_gen[hx_bank3[e]*DSP_PGEN_W +: DSP_PGEN_W] =
+                {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, hx_ent[e].s3_gen};
+          end else begin
+            prf_rd_valid[hx_bank3[e]] = 1'b1;
+            prf_rd_tag[hx_bank3[e]*DSP_TAG_W +: DSP_TAG_W] = hx_ent[e].s3_tag;
+            prf_rd_gen[hx_bank3[e]*DSP_PGEN_W +: DSP_PGEN_W] =
+                {{(DSP_PGEN_W-DSP_IGEN_W){1'b0}}, hx_ent[e].s3_gen};
+          end
         end
       end
     end
@@ -2151,32 +2417,46 @@ module mosaic_dispatch #(
                   operand_held_q[1] || s2_rc_hit || s2_wu_hit_c ||
                   (s2_present && prf_rsp_valid[bank_of_src[1]] &&
                    !prf_rsp_gen_mismatch[bank_of_src[1]] &&
-                   !prf_rsp_never_written[bank_of_src[1]]);
+                   !prf_rsp_never_written[bank_of_src[1]]) ||
+                  (s2_present2 && prf_rsp2_valid[bank_of_src[1]] &&
+                   !prf_rsp2_gen_mismatch[bank_of_src[1]] &&
+                   !prf_rsp2_never_written[bank_of_src[1]]);
 `endif
     s3_value_ok = !head.meta.uses_rs3 || head.s3_x0 || head.s3_const ||
                   !rq_written[2] || operand_held_q[2] || s3_rc_hit || s3_wu_hit_c ||
                   (s3_present && prf_rsp_valid[bank_of_src[2]] &&
                    !prf_rsp_gen_mismatch[bank_of_src[2]] &&
-                   !prf_rsp_never_written[bank_of_src[2]]);
+                   !prf_rsp_never_written[bank_of_src[2]]) ||
+                  (s3_present2 && prf_rsp2_valid[bank_of_src[2]] &&
+                   !prf_rsp2_gen_mismatch[bank_of_src[2]] &&
+                   !prf_rsp2_never_written[bank_of_src[2]]);
     // A source the table calls written but whose PRF response is refused or
     // wrong is an internal inconsistency: the write that set the table also
     // wrote the register file, so it cannot happen. It is counted and the
     // insert stalls rather than being papered over with a wrong value.
     s1_conflict = s1_needs_read && !s1_present;
-    s2_conflict = s2_needs_read && !s2_present && !s2_rc_hit;
-    s3_conflict = s3_needs_read && !s3_present && !s3_rc_hit;
+    s2_conflict = s2_needs_read && !s2_present && !s2_present2 && !s2_rc_hit;
+    s3_conflict = s3_needs_read && !s3_present && !s3_present2 && !s3_rc_hit;
     s1_bad      = s1_needs_read && s1_present &&
                   (!prf_rsp_valid[bank_of_src[0]] ||
                    prf_rsp_gen_mismatch[bank_of_src[0]] ||
                    prf_rsp_never_written[bank_of_src[0]]);
-    s2_bad      = s2_needs_read && s2_present &&
-                  (!prf_rsp_valid[bank_of_src[1]] ||
-                   prf_rsp_gen_mismatch[bank_of_src[1]] ||
-                   prf_rsp_never_written[bank_of_src[1]]);
-    s3_bad      = s3_needs_read && s3_present &&
-                  (!prf_rsp_valid[bank_of_src[2]] ||
-                   prf_rsp_gen_mismatch[bank_of_src[2]] ||
-                   prf_rsp_never_written[bank_of_src[2]]);
+    s2_bad      = (s2_needs_read && s2_present &&
+                   (!prf_rsp_valid[bank_of_src[1]] ||
+                    prf_rsp_gen_mismatch[bank_of_src[1]] ||
+                    prf_rsp_never_written[bank_of_src[1]])) ||
+                  (s2_needs_read && s2_present2 &&
+                   (!prf_rsp2_valid[bank_of_src[1]] ||
+                    prf_rsp2_gen_mismatch[bank_of_src[1]] ||
+                    prf_rsp2_never_written[bank_of_src[1]]));
+    s3_bad      = (s3_needs_read && s3_present &&
+                   (!prf_rsp_valid[bank_of_src[2]] ||
+                    prf_rsp_gen_mismatch[bank_of_src[2]] ||
+                    prf_rsp_never_written[bank_of_src[2]])) ||
+                  (s3_needs_read && s3_present2 &&
+                   (!prf_rsp2_valid[bank_of_src[2]] ||
+                    prf_rsp2_gen_mismatch[bank_of_src[2]] ||
+                    prf_rsp2_never_written[bank_of_src[2]]));
   end
 
   // -------------------------------------------------- lane 1 operand fetch
@@ -2299,19 +2579,26 @@ module mosaic_dispatch #(
                     : (h1_s3_wu4_hit_c ? wu4_val_i : h1_s3_wux_val_c))));
 
     // Acyclic share predicate uses only registered / pre-PRF-response state
-    // (operand_held_q, s*_present, s*_rc_hit); PRF response check lives in a
-    // separate always_comb block below so h1_rd* has no sensitivity path from prf_rsp_*.
+    // (operand_held_q, s*_present, s*_present2, s*_rc_hit); PRF response check
+    // lives in a separate always_comb block below.
     h0_s1_avail_v = fast_disp_en_i && head_valid && !head.s1_x0 && !head.s1_const &&
                     (operand_held_q[0] || s1_present);
     h0_s2_avail_v = fast_disp_en_i && head_valid && !head.s2_x0 && !head.s2_const &&
-                    (operand_held_q[1] || s2_rc_hit || s2_present);
+                    (operand_held_q[1] || s2_rc_hit || s2_present || s2_present2);
     h0_s3_avail_v = fast_disp_en_i && head_valid && head.meta.uses_rs3 &&
                     !head.s3_x0 && !head.s3_const &&
-                    (operand_held_q[2] || s3_rc_hit || s3_present);
+                    (operand_held_q[2] || s3_rc_hit || s3_present || s3_present2);
+
+    h1_s1_not_wr_c = (EXTRA_RQ >= 3) && fast_disp_en_i && h1_need_s1 &&
+                     !h1_s1_wu_hit_c && !rqx_h1_wr_c[0];
+    h1_s2_not_wr_c = (EXTRA_RQ >= 3) && fast_disp_en_i && h1_need_s2 &&
+                     !h1_s2_wu_hit_c && !rqx_h1_wr_c[1];
+    h1_s3_not_wr_c = (EXTRA_RQ >= 3) && fast_disp_en_i && h1_need_s3 &&
+                     !h1_s3_wu_hit_c && !rqx_h1_wr_c[2];
 
     h1_s1_share_c     = 1'b0;
     h1_s1_share_src_c = 2'd0;
-    if (h1_need_s1 && !h1_s1_wu_hit_c) begin
+    if (h1_need_s1 && !h1_s1_wu_hit_c && !h1_s1_not_wr_c) begin
       if (h0_s1_avail_v && (head1.s1_tag == head.s1_tag) && (head1.s1_gen == head.s1_gen)) begin
         h1_s1_share_c     = 1'b1;
         h1_s1_share_src_c = 2'd0;
@@ -2326,7 +2613,7 @@ module mosaic_dispatch #(
 
     h1_s2_share_c     = 1'b0;
     h1_s2_share_src_c = 2'd0;
-    if (h1_need_s2 && !h1_s2_wu_hit_c) begin
+    if (h1_need_s2 && !h1_s2_wu_hit_c && !h1_s2_not_wr_c) begin
       if (h0_s1_avail_v && (head1.s2_tag == head.s1_tag) && (head1.s2_gen == head.s1_gen)) begin
         h1_s2_share_c     = 1'b1;
         h1_s2_share_src_c = 2'd0;
@@ -2341,7 +2628,7 @@ module mosaic_dispatch #(
 
     h1_s3_share_c     = 1'b0;
     h1_s3_share_src_c = 2'd0;
-    if (h1_need_s3 && !h1_s3_wu_hit_c) begin
+    if (h1_need_s3 && !h1_s3_wu_hit_c && !h1_s3_not_wr_c) begin
       if (h0_s1_avail_v && (head1.s3_tag == head.s1_tag) && (head1.s3_gen == head.s1_gen)) begin
         h1_s3_share_c     = 1'b1;
         h1_s3_share_src_c = 2'd0;
@@ -2354,29 +2641,68 @@ module mosaic_dispatch #(
       end
     end
 
-    h1_b1_free = !(s1_present && (bank_of_src[0] == bank_of_src1[0])) &&
-                 !(s2_present && (bank_of_src[1] == bank_of_src1[0])) &&
-                 !(s3_present && (bank_of_src[2] == bank_of_src1[0]));
-    h1_b2_free = !(s1_present && (bank_of_src[0] == bank_of_src1[1])) &&
-                 !(s2_present && (bank_of_src[1] == bank_of_src1[1])) &&
-                 !(s3_present && (bank_of_src[2] == bank_of_src1[1]));
-    h1_b3_free = !(s1_present && (bank_of_src[0] == bank_of_src1[2])) &&
-                 !(s2_present && (bank_of_src[1] == bank_of_src1[2])) &&
-                 !(s3_present && (bank_of_src[2] == bank_of_src1[2]));
-    h1_rd1 = h1_need_s1 && !h1_s1_wu_hit_c && !h1_s1_share_c && h1_b1_free;
-    h1_s2_same_s1_c = fast_disp_en_i && h1_need_s2 && !h1_s2_wu_hit_c && !h1_s2_share_c &&
-                      h1_rd1 && (head1.s2_tag == head1.s1_tag) && (head1.s2_gen == head1.s1_gen);
-    h1_rd2 = h1_need_s2 && !h1_s2_wu_hit_c && !h1_s2_share_c && !h1_s2_same_s1_c && h1_b2_free &&
-             !(h1_rd1 && (bank_of_src1[0] == bank_of_src1[1]));
-    h1_s3_same_s1_c = fast_disp_en_i && h1_need_s3 && !h1_s3_wu_hit_c && !h1_s3_share_c &&
-                      h1_rd1 && (head1.s3_tag == head1.s1_tag) && (head1.s3_gen == head1.s1_gen);
-    h1_s3_same_s2_c = fast_disp_en_i && h1_need_s3 && !h1_s3_wu_hit_c && !h1_s3_share_c &&
-                      !h1_s3_same_s1_c && h1_rd2 &&
-                      (head1.s3_tag == head1.s2_tag) && (head1.s3_gen == head1.s2_gen);
-    h1_rd3 = h1_need_s3 && !h1_s3_wu_hit_c && !h1_s3_share_c &&
-             !h1_s3_same_s1_c && !h1_s3_same_s2_c && h1_b3_free &&
-             !(h1_rd1 && bank_of_src1[0] == bank_of_src1[2]) &&
-             !(h1_rd2 && bank_of_src1[1] == bank_of_src1[2]);
+    begin
+      logic [DSP_BANKS-1:0] h1_b0_v, h1_b1_v;
+      h1_b0_v = '0;
+      h1_b1_v = '0;
+      if (s1_present)  h1_b0_v[bank_of_src[0]] = 1'b1;
+      if (s2_present)  h1_b0_v[bank_of_src[1]] = 1'b1;
+      if (s3_present)  h1_b0_v[bank_of_src[2]] = 1'b1;
+      if (s2_present2) h1_b1_v[bank_of_src[1]] = 1'b1;
+      if (s3_present2) h1_b1_v[bank_of_src[2]] = 1'b1;
+
+      h1_rd1    = 1'b0;
+      h1_rd1_p1 = 1'b0;
+      if (h1_need_s1 && !h1_s1_wu_hit_c && !h1_s1_not_wr_c && !h1_s1_share_c) begin
+        if (!h1_b0_v[bank_of_src1[0]]) begin
+          h1_rd1                   = 1'b1;
+          h1_rd1_p1                = 1'b0;
+          h1_b0_v[bank_of_src1[0]] = 1'b1;
+        end else if (DUAL_PRF_RD && fast_disp_en_i && !h1_b1_v[bank_of_src1[0]]) begin
+          h1_rd1                   = 1'b1;
+          h1_rd1_p1                = 1'b1;
+          h1_b1_v[bank_of_src1[0]] = 1'b1;
+        end
+      end
+
+      h1_s2_same_s1_c = fast_disp_en_i && h1_need_s2 && !h1_s2_wu_hit_c && !h1_s2_not_wr_c &&
+                        !h1_s2_share_c && h1_rd1 &&
+                        (head1.s2_tag == head1.s1_tag) && (head1.s2_gen == head1.s1_gen);
+      h1_rd2    = 1'b0;
+      h1_rd2_p1 = 1'b0;
+      if (h1_need_s2 && !h1_s2_wu_hit_c && !h1_s2_not_wr_c && !h1_s2_share_c && !h1_s2_same_s1_c) begin
+        if (!h1_b0_v[bank_of_src1[1]]) begin
+          h1_rd2                   = 1'b1;
+          h1_rd2_p1                = 1'b0;
+          h1_b0_v[bank_of_src1[1]] = 1'b1;
+        end else if (DUAL_PRF_RD && fast_disp_en_i && !h1_b1_v[bank_of_src1[1]]) begin
+          h1_rd2                   = 1'b1;
+          h1_rd2_p1                = 1'b1;
+          h1_b1_v[bank_of_src1[1]] = 1'b1;
+        end
+      end
+
+      h1_s3_same_s1_c = fast_disp_en_i && h1_need_s3 && !h1_s3_wu_hit_c && !h1_s3_not_wr_c &&
+                        !h1_s3_share_c && h1_rd1 &&
+                        (head1.s3_tag == head1.s1_tag) && (head1.s3_gen == head1.s1_gen);
+      h1_s3_same_s2_c = fast_disp_en_i && h1_need_s3 && !h1_s3_wu_hit_c && !h1_s3_not_wr_c &&
+                        !h1_s3_share_c && !h1_s3_same_s1_c && h1_rd2 &&
+                        (head1.s3_tag == head1.s2_tag) && (head1.s3_gen == head1.s2_gen);
+      h1_rd3    = 1'b0;
+      h1_rd3_p1 = 1'b0;
+      if (h1_need_s3 && !h1_s3_wu_hit_c && !h1_s3_not_wr_c && !h1_s3_share_c &&
+          !h1_s3_same_s1_c && !h1_s3_same_s2_c) begin
+        if (!h1_b0_v[bank_of_src1[2]]) begin
+          h1_rd3                   = 1'b1;
+          h1_rd3_p1                = 1'b0;
+          h1_b0_v[bank_of_src1[2]] = 1'b1;
+        end else if (DUAL_PRF_RD && fast_disp_en_i && !h1_b1_v[bank_of_src1[2]]) begin
+          h1_rd3                   = 1'b1;
+          h1_rd3_p1                = 1'b1;
+          h1_b1_v[bank_of_src1[2]] = 1'b1;
+        end
+      end
+    end
 `ifdef MOSAIC_DISPATCH_MUTANT_H1_ALWAYS_NOTREADY
     // DIAGNOSTIC: lane 1 is always inserted not-ready with no value, so the
     // issue queue must fill both operands from its own wakeup. If the failure
@@ -2386,21 +2712,23 @@ module mosaic_dispatch #(
     h1_s2_ok = head1_valid;
     h1_s3_ok = head1_valid;
 `else
-    h1_s1_ok = head1.s1_x0 || head1.s1_const || h1_s1_wu_hit_c || h1_s1_share_c || h1_rd1;
-    h1_s2_ok = head1.s2_x0 || head1.s2_const || h1_s2_wu_hit_c || h1_s2_share_c ||
-               h1_s2_same_s1_c || h1_rd2;
+    h1_s1_ok = head1.s1_x0 || head1.s1_const || h1_s1_wu_hit_c || h1_s1_not_wr_c ||
+               h1_s1_share_c || h1_rd1;
+    h1_s2_ok = head1.s2_x0 || head1.s2_const || h1_s2_wu_hit_c || h1_s2_not_wr_c ||
+               h1_s2_share_c || h1_s2_same_s1_c || h1_rd2;
     h1_s3_ok = !head1.meta.uses_rs3 || head1.s3_x0 || head1.s3_const ||
-               h1_s3_wu_hit_c || h1_s3_share_c ||
+               h1_s3_wu_hit_c || h1_s3_not_wr_c || h1_s3_share_c ||
                h1_s3_same_s1_c || h1_s3_same_s2_c || h1_rd3;
 `endif
   end
 
   always_comb begin
     logic h0_s1_ok_v, h0_s2_ok_v, h0_s3_ok_v;
+    logic h1_s2_use_p1_v, h1_s3_use_p1_v;
 
     h0_s1_ok_v = operand_held_q[0] || (s1_present && !s1_bad);
-    h0_s2_ok_v = operand_held_q[1] || s2_rc_hit || (s2_present && !s2_bad);
-    h0_s3_ok_v = operand_held_q[2] || s3_rc_hit || (s3_present && !s3_bad);
+    h0_s2_ok_v = operand_held_q[1] || s2_rc_hit || ((s2_present || s2_present2) && !s2_bad);
+    h0_s3_ok_v = operand_held_q[2] || s3_rc_hit || ((s3_present || s3_present2) && !s3_bad);
 
     h1_s1_share_rdy_c = (h1_s1_share_src_c == 2'd0) ? h0_s1_ok_v
                         : ((h1_s1_share_src_c == 2'd1) ? h0_s2_ok_v : h0_s3_ok_v);
@@ -2417,6 +2745,10 @@ module mosaic_dispatch #(
     h1_s3_share_val_c = (h1_s3_share_src_c == 2'd0) ? s1_val_sel
                         : ((h1_s3_share_src_c == 2'd1) ? s2_val_sel : s3_val_sel);
 
+    h1_s2_use_p1_v = h1_s2_same_s1_c ? h1_rd1_p1 : h1_rd2_p1;
+    h1_s3_use_p1_v = h1_s3_same_s1_c ? h1_rd1_p1
+                   : (h1_s3_same_s2_c ? h1_rd2_p1 : h1_rd3_p1);
+
 `ifdef MOSAIC_DISPATCH_MUTANT_H1_ALWAYS_NOTREADY
     h1_s1_rdy = 1'b0;
     h1_s2_rdy = 1'b0;
@@ -2427,35 +2759,50 @@ module mosaic_dispatch #(
 `else
     h1_s1_rdy = head1.s1_x0 || head1.s1_const || h1_s1_wu_hit_c ||
                 (h1_s1_share_c && h1_s1_share_rdy_c) ||
-                (h1_rd1 && prf_rsp_valid[bank_of_src1[0]] &&
-                 !prf_rsp_gen_mismatch[bank_of_src1[0]] &&
-                 !prf_rsp_never_written[bank_of_src1[0]]);
+                (h1_rd1 && (h1_rd1_p1
+                            ? (prf_rsp2_valid[bank_of_src1[0]] &&
+                               !prf_rsp2_gen_mismatch[bank_of_src1[0]] &&
+                               !prf_rsp2_never_written[bank_of_src1[0]])
+                            : (prf_rsp_valid[bank_of_src1[0]] &&
+                               !prf_rsp_gen_mismatch[bank_of_src1[0]] &&
+                               !prf_rsp_never_written[bank_of_src1[0]])));
     h1_s2_rdy = head1.s2_x0 || head1.s2_const || h1_s2_wu_hit_c ||
                 (h1_s2_share_c && h1_s2_share_rdy_c) ||
                 ((h1_rd2 || h1_s2_same_s1_c) &&
-                 prf_rsp_valid[bank_of_src1[1]] &&
-                 !prf_rsp_gen_mismatch[bank_of_src1[1]] &&
-                 !prf_rsp_never_written[bank_of_src1[1]]);
+                 (h1_s2_use_p1_v
+                  ? (prf_rsp2_valid[bank_of_src1[1]] &&
+                     !prf_rsp2_gen_mismatch[bank_of_src1[1]] &&
+                     !prf_rsp2_never_written[bank_of_src1[1]])
+                  : (prf_rsp_valid[bank_of_src1[1]] &&
+                     !prf_rsp_gen_mismatch[bank_of_src1[1]] &&
+                     !prf_rsp_never_written[bank_of_src1[1]])));
     h1_s1_val = head1.s1_const ? head1.s1_cval
                 : (head1.s1_x0 ? {DSP_XLEN{1'b0}}
                 : (h1_s1_wu_hit_c ? h1_s1_wu_val_c
                 : (h1_s1_share_c ? h1_s1_share_val_c
-                                 : prf_rsp_data[bank_of_src1[0]*DSP_XLEN +: DSP_XLEN])));
+                : (h1_rd1_p1 ? prf_rsp2_data[bank_of_src1[0]*DSP_XLEN +: DSP_XLEN]
+                             : prf_rsp_data[bank_of_src1[0]*DSP_XLEN +: DSP_XLEN]))));
     h1_s2_val = head1.s2_const ? head1.s2_cval
                 : (head1.s2_x0 ? {DSP_XLEN{1'b0}}
                 : (h1_s2_wu_hit_c ? h1_s2_wu_val_c
                 : (h1_s2_share_c ? h1_s2_share_val_c
-                                 : prf_rsp_data[bank_of_src1[1]*DSP_XLEN +: DSP_XLEN])));
+                : (h1_s2_use_p1_v ? prf_rsp2_data[bank_of_src1[1]*DSP_XLEN +: DSP_XLEN]
+                                  : prf_rsp_data[bank_of_src1[1]*DSP_XLEN +: DSP_XLEN]))));
     h1_s3_rdy = !head1.meta.uses_rs3 || head1.s3_x0 || head1.s3_const ||
                 h1_s3_wu_hit_c || (h1_s3_share_c && h1_s3_share_rdy_c) ||
                 ((h1_rd3 || h1_s3_same_s1_c || h1_s3_same_s2_c) &&
-                 prf_rsp_valid[bank_of_src1[2]] &&
-                 !prf_rsp_gen_mismatch[bank_of_src1[2]] &&
-                 !prf_rsp_never_written[bank_of_src1[2]]);
+                 (h1_s3_use_p1_v
+                  ? (prf_rsp2_valid[bank_of_src1[2]] &&
+                     !prf_rsp2_gen_mismatch[bank_of_src1[2]] &&
+                     !prf_rsp2_never_written[bank_of_src1[2]])
+                  : (prf_rsp_valid[bank_of_src1[2]] &&
+                     !prf_rsp_gen_mismatch[bank_of_src1[2]] &&
+                     !prf_rsp_never_written[bank_of_src1[2]])));
     h1_s3_val = (!head1.meta.uses_rs3 || head1.s3_x0 || head1.s3_const) ? '0
                 : (h1_s3_wu_hit_c ? h1_s3_wu_val_c
                 : (h1_s3_share_c ? h1_s3_share_val_c
-                                 : prf_rsp_data[bank_of_src1[2]*DSP_XLEN +: DSP_XLEN]));
+                : (h1_s3_use_p1_v ? prf_rsp2_data[bank_of_src1[2]*DSP_XLEN +: DSP_XLEN]
+                                  : prf_rsp_data[bank_of_src1[2]*DSP_XLEN +: DSP_XLEN])));
 `endif
   end
 
@@ -2620,6 +2967,7 @@ module mosaic_dispatch #(
                                h1_s3_ok && !h1_s3_rdy &&
                                !head1.s3_x0 && !head1.s3_const;
   assign h1_mem_offer_c  = !mut_no_pair_c && fast_disp_en_i && (fab_sched_mode == 2'd0) &&
+                           (agu_cnt_q == {DSP_AGU_CNT_W{1'b0}}) && !head_agu_enq_c &&
                            ins_ok_cluster && head1_valid && !recovering && !pflush_valid_i &&
                            head1_is_mem && !head1_is_sys &&
                            !head1_is_atomic && !head1_is_cbo &&
@@ -2630,19 +2978,26 @@ module mosaic_dispatch #(
                             (h1_s3_ok && (h1_s3_rdy || h1_early_st_s3_ok_c)));
   assign h1_mem2_offer_c = DSP_DUAL_MEM && !mut_no_pair_c && fast_disp_en_i &&
                            (fab_sched_mode == 2'd0) &&
+                           (agu_cnt_q == {DSP_AGU_CNT_W{1'b0}}) && !head_agu_enq_c &&
                            mem_ins_offer &&
                            !(head.meta.is_amo || head.meta.is_lr || head.meta.is_sc || head.meta.mem_size[2]) &&
                            head1_valid && !recovering && !pflush_valid_i &&
                            head1_is_mem && !head1_is_sys &&
                            !head1_is_atomic && !head1_is_cbo &&
+                           !head1.meta.fus_ld_aux_wb &&
                            h1_s1_ok && h1_s1_rdy &&
-                           ((!head1_is_store && (head1.meta.fus_shamt == 2'd0) && !head1.meta.fus_ld_br && !head1.meta.fus_ld_aux_wb) ||
+                           ((!head1_is_store && (head1.meta.fus_shamt == 2'd0) && !head1.meta.fus_ld_br && !head1.meta.fus_ld_post_alu) ||
                             (h1_s2_ok && (h1_s2_rdy || h1_early_st_ok_c))) &&
                            (!(head1.meta.fus_st_uses_s3 || head1.meta.fus_st_post_alu || head1.meta.fus_st_br) ||
                             (h1_s3_ok && (h1_s3_rdy || h1_early_st_s3_ok_c)));
+  assign h1_agu_enq_c    = agu_en_c && head1_valid && !recovering && !pflush_valid_i &&
+                           head1_is_mem && !head1_is_sys && !head1_is_atomic && !head1_is_cbo &&
+                           h1_s1_ok && h1_s2_ok && h1_s3_ok &&
+                           !(h1_mem_offer_c || h1_mem2_offer_c) &&
+                           ((int'(agu_cnt_q) + int'(head_agu_enq_c)) < int'(DSP_AGU_N));
   assign head1_fire      = mut_no_pair_c ? 1'b0 :
                            (head_fire && (h1_ins_ok || (h1_mem_offer_c && mem_ins_ready) ||
-                                          (h1_mem2_offer_c && mem_ins2_ready)));
+                                          (h1_mem2_offer_c && mem_ins2_ready) || h1_agu_enq_c));
 
   // --------------------------------------------------------------------------
   // Extra N-wide issue-insert slots (slots 2 .. DSP_MAX_ISSUE-1)
@@ -2665,11 +3020,11 @@ module mosaic_dispatch #(
 
       // Phase A: pre-PRF-response operand & bank reservation (acyclic from prf_rsp_*).
       always_comb begin
-        logic [DSP_BANKS-1:0]      bank_used_v;
+        logic [DSP_BANKS-1:0]      bank_used0_v, bank_used1_v;
         logic                      s0_av [0:2];
         disp_ent_t                 ent_v;
         logic                      ev_v;
-        logic                      need_v, w_hit_v, wu_v, sh_v;
+        logic                      need_v, w_hit_v, wu_v, sh_v, nwr_v;
         logic [DSP_TAG_W-1:0]      t_v;
         logic [DSP_IGEN_W-1:0]     g_v;
         logic [DSP_XLEN-1:0]       d_v;
@@ -2678,6 +3033,7 @@ module mosaic_dispatch #(
         logic [DSP_BANK_IDX_W-1:0] b_v;
         disp_ent_t                 ent_arr_v [0:DSP_EX_SLOT_N-1];
         logic [DSP_EX_SLOT_N-1:0]  rd1_v, rd2_v, rd3_v;
+        logic [DSP_EX_SLOT_N-1:0]  nwr1_v, nwr2_v, nwr3_v;
         logic [DSP_EX_SLOT_N-1:0]  n1_v, n2_v, n3_v;
         logic [DSP_EX_SLOT_N-1:0]  wh1_v, wh2_v, wh3_v;
         logic [DSP_EX_SLOT_N-1:0]  sh1_v, sh2_v, sh3_v;
@@ -2686,9 +3042,10 @@ module mosaic_dispatch #(
         logic [DSP_BANK_IDX_W-1:0] b3_v [0:DSP_EX_SLOT_N-1];
 
         ent_v   = '0; ev_v    = 1'b0; need_v  = 1'b0; w_hit_v = 1'b0;
-        wu_v    = 1'b0; sh_v  = 1'b0; t_v     = '0;   g_v     = '0;
+        wu_v    = 1'b0; sh_v  = 1'b0; nwr_v   = 1'b0; t_v     = '0;   g_v = '0;
         d_v     = '0; sh_sl_v = 4'd0; sh_sr_v = 2'd0; b_v     = '0;
         rd1_v   = '0; rd2_v   = '0;   rd3_v   = '0;
+        nwr1_v  = '0; nwr2_v  = '0;   nwr3_v  = '0;
         n1_v    = '0; n2_v    = '0;   n3_v    = '0;
         wh1_v   = '0; wh2_v   = '0;   wh3_v   = '0;
         sh1_v   = '0; sh2_v   = '0;   sh3_v   = '0;
@@ -2696,18 +3053,30 @@ module mosaic_dispatch #(
           ent_arr_v[i] = '0; b1_v[i] = '0; b2_v[i] = '0; b3_v[i] = '0;
         end
 
-        bank_used_v = '0;
-        if (s1_present) bank_used_v[bank_of_src[0]]  = 1'b1;
-        if (s2_present) bank_used_v[bank_of_src[1]]  = 1'b1;
-        if (s3_present) bank_used_v[bank_of_src[2]]  = 1'b1;
-        if (h1_rd1)     bank_used_v[bank_of_src1[0]] = 1'b1;
-        if (h1_rd2)     bank_used_v[bank_of_src1[1]] = 1'b1;
-        if (h1_rd3)     bank_used_v[bank_of_src1[2]] = 1'b1;
+        bank_used0_v = '0;
+        bank_used1_v = '0;
+        if (s1_present)  bank_used0_v[bank_of_src[0]]  = 1'b1;
+        if (s2_present)  bank_used0_v[bank_of_src[1]]  = 1'b1;
+        if (s3_present)  bank_used0_v[bank_of_src[2]]  = 1'b1;
+        if (s2_present2) bank_used1_v[bank_of_src[1]]  = 1'b1;
+        if (s3_present2) bank_used1_v[bank_of_src[2]]  = 1'b1;
+        if (h1_rd1) begin
+          if (h1_rd1_p1) bank_used1_v[bank_of_src1[0]] = 1'b1;
+          else           bank_used0_v[bank_of_src1[0]] = 1'b1;
+        end
+        if (h1_rd2) begin
+          if (h1_rd2_p1) bank_used1_v[bank_of_src1[1]] = 1'b1;
+          else           bank_used0_v[bank_of_src1[1]] = 1'b1;
+        end
+        if (h1_rd3) begin
+          if (h1_rd3_p1) bank_used1_v[bank_of_src1[2]] = 1'b1;
+          else           bank_used0_v[bank_of_src1[2]] = 1'b1;
+        end
 
         s0_av[0] = head_valid && !head.s1_x0 && !head.s1_const && (operand_held_q[0] || s1_present);
-        s0_av[1] = head_valid && !head.s2_x0 && !head.s2_const && (operand_held_q[1] || s2_rc_hit || s2_present);
+        s0_av[1] = head_valid && !head.s2_x0 && !head.s2_const && (operand_held_q[1] || s2_rc_hit || s2_present || s2_present2);
         s0_av[2] = head_valid && head.meta.uses_rs3 && !head.s3_x0 && !head.s3_const &&
-                   (operand_held_q[2] || s3_rc_hit || s3_present);
+                   (operand_held_q[2] || s3_rc_hit || s3_present || s3_present2);
 
         for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
           ent_v         = q_mem[e + 2];
@@ -2769,10 +3138,12 @@ module mosaic_dispatch #(
             end
           end
 
-          // Operand sharing & greedy bank claim for sources 1, 2, 3.
+          // Operand sharing & greedy 1R/2R bank claim for sources 1, 2, 3.
           rd1_v[e] = 1'b0; rd2_v[e] = 1'b0; rd3_v[e] = 1'b0;
+          nwr1_v[e]= 1'b0; nwr2_v[e]= 1'b0; nwr3_v[e]= 1'b0;
           sh1_v[e] = 1'b0; sh2_v[e] = 1'b0; sh3_v[e] = 1'b0;
-          hx_rd1[e] = 1'b0; hx_rd2[e] = 1'b0; hx_rd3[e] = 1'b0;
+          hx_rd1[e]    = 1'b0; hx_rd2[e]    = 1'b0; hx_rd3[e]    = 1'b0;
+          hx_rd1_p1[e] = 1'b0; hx_rd2_p1[e] = 1'b0; hx_rd3_p1[e] = 1'b0;
           hx_sh1[e] = 1'b0; hx_sh1_slot[e] = 4'd0; hx_sh1_src[e] = 2'd0;
           hx_sh2[e] = 1'b0; hx_sh2_slot[e] = 4'd0; hx_sh2_src[e] = 2'd0;
           hx_sh3[e] = 1'b0; hx_sh3_slot[e] = 4'd0; hx_sh3_src[e] = 2'd0;
@@ -2786,54 +3157,67 @@ module mosaic_dispatch #(
             sh_v    = 1'b0;
             sh_sl_v = 4'd0;
             sh_sr_v = 2'd0;
+            nwr_v   = ((3 * (e + 1) + sc) < EXTRA_RQ) && fast_disp_en_i &&
+                      !rqx_written_i[3*(e+1)+sc];
 
             if (need_v && !wu_v) begin
-              if (s0_av[0] && (t_v == head.s1_tag) && (g_v == head.s1_gen)) begin
-                sh_v = 1'b1; sh_sl_v = 4'd0; sh_sr_v = 2'd0;
-              end else if (s0_av[1] && (t_v == head.s2_tag) && (g_v == head.s2_gen)) begin
-                sh_v = 1'b1; sh_sl_v = 4'd0; sh_sr_v = 2'd1;
-              end else if (s0_av[2] && (t_v == head.s3_tag) && (g_v == head.s3_gen)) begin
-                sh_v = 1'b1; sh_sl_v = 4'd0; sh_sr_v = 2'd2;
-              end else if (h1_rd1 && (t_v == head1.s1_tag) && (g_v == head1.s1_gen)) begin
-                sh_v = 1'b1; sh_sl_v = 4'd1; sh_sr_v = 2'd0;
-              end else if (h1_rd2 && (t_v == head1.s2_tag) && (g_v == head1.s2_gen)) begin
-                sh_v = 1'b1; sh_sl_v = 4'd1; sh_sr_v = 2'd1;
-              end else if (h1_rd3 && (t_v == head1.s3_tag) && (g_v == head1.s3_gen)) begin
-                sh_v = 1'b1; sh_sl_v = 4'd1; sh_sr_v = 2'd2;
+              if (nwr_v) begin
+                if (sc == 0)      nwr1_v[e] = 1'b1;
+                else if (sc == 1) nwr2_v[e] = 1'b1;
+                else              nwr3_v[e] = 1'b1;
               end else begin
-                for (int unsigned p = 0; p < e; p++) begin
-                  if (!sh_v && rd1_v[p] && (t_v == ent_arr_v[p].s1_tag) && (g_v == ent_arr_v[p].s1_gen)) begin
-                    sh_v = 1'b1; sh_sl_v = 4'(p + 2); sh_sr_v = 2'd0;
-                  end else if (!sh_v && rd2_v[p] && (t_v == ent_arr_v[p].s2_tag) && (g_v == ent_arr_v[p].s2_gen)) begin
-                    sh_v = 1'b1; sh_sl_v = 4'(p + 2); sh_sr_v = 2'd1;
-                  end else if (!sh_v && rd3_v[p] && (t_v == ent_arr_v[p].s3_tag) && (g_v == ent_arr_v[p].s3_gen)) begin
-                    sh_v = 1'b1; sh_sl_v = 4'(p + 2); sh_sr_v = 2'd2;
+                if (s0_av[0] && (t_v == head.s1_tag) && (g_v == head.s1_gen)) begin
+                  sh_v = 1'b1; sh_sl_v = 4'd0; sh_sr_v = 2'd0;
+                end else if (s0_av[1] && (t_v == head.s2_tag) && (g_v == head.s2_gen)) begin
+                  sh_v = 1'b1; sh_sl_v = 4'd0; sh_sr_v = 2'd1;
+                end else if (s0_av[2] && (t_v == head.s3_tag) && (g_v == head.s3_gen)) begin
+                  sh_v = 1'b1; sh_sl_v = 4'd0; sh_sr_v = 2'd2;
+                end else if (h1_rd1 && (t_v == head1.s1_tag) && (g_v == head1.s1_gen)) begin
+                  sh_v = 1'b1; sh_sl_v = 4'd1; sh_sr_v = 2'd0;
+                end else if (h1_rd2 && (t_v == head1.s2_tag) && (g_v == head1.s2_gen)) begin
+                  sh_v = 1'b1; sh_sl_v = 4'd1; sh_sr_v = 2'd1;
+                end else if (h1_rd3 && (t_v == head1.s3_tag) && (g_v == head1.s3_gen)) begin
+                  sh_v = 1'b1; sh_sl_v = 4'd1; sh_sr_v = 2'd2;
+                end else begin
+                  for (int unsigned p = 0; p < e; p++) begin
+                    if (!sh_v && rd1_v[p] && (t_v == ent_arr_v[p].s1_tag) && (g_v == ent_arr_v[p].s1_gen)) begin
+                      sh_v = 1'b1; sh_sl_v = 4'(p + 2); sh_sr_v = 2'd0;
+                    end else if (!sh_v && rd2_v[p] && (t_v == ent_arr_v[p].s2_tag) && (g_v == ent_arr_v[p].s2_gen)) begin
+                      sh_v = 1'b1; sh_sl_v = 4'(p + 2); sh_sr_v = 2'd1;
+                    end else if (!sh_v && rd3_v[p] && (t_v == ent_arr_v[p].s3_tag) && (g_v == ent_arr_v[p].s3_gen)) begin
+                      sh_v = 1'b1; sh_sl_v = 4'(p + 2); sh_sr_v = 2'd2;
+                    end
+                  end
+                  if (!sh_v && (sc > 0) && rd1_v[e] && (t_v == ent_v.s1_tag) && (g_v == ent_v.s1_gen)) begin
+                    sh_v = 1'b1; sh_sl_v = 4'(e + 2); sh_sr_v = 2'd0;
+                  end else if (!sh_v && (sc > 1) && rd2_v[e] && (t_v == ent_v.s2_tag) && (g_v == ent_v.s2_gen)) begin
+                    sh_v = 1'b1; sh_sl_v = 4'(e + 2); sh_sr_v = 2'd1;
                   end
                 end
-                if (!sh_v && (sc > 0) && rd1_v[e] && (t_v == ent_v.s1_tag) && (g_v == ent_v.s1_gen)) begin
-                  sh_v = 1'b1; sh_sl_v = 4'(e + 2); sh_sr_v = 2'd0;
-                end else if (!sh_v && (sc > 1) && rd2_v[e] && (t_v == ent_v.s2_tag) && (g_v == ent_v.s2_gen)) begin
-                  sh_v = 1'b1; sh_sl_v = 4'(e + 2); sh_sr_v = 2'd1;
-                end
-              end
 
-              if (sh_v) begin
-                if (sc == 0) begin sh1_v[e] = 1'b1; hx_sh1[e] = 1'b1; hx_sh1_slot[e] = sh_sl_v; hx_sh1_src[e] = sh_sr_v; end
-                else if (sc == 1) begin sh2_v[e] = 1'b1; hx_sh2[e] = 1'b1; hx_sh2_slot[e] = sh_sl_v; hx_sh2_src[e] = sh_sr_v; end
-                else begin sh3_v[e] = 1'b1; hx_sh3[e] = 1'b1; hx_sh3_slot[e] = sh_sl_v; hx_sh3_src[e] = sh_sr_v; end
-              end else if (!bank_used_v[b_v]) begin
-                bank_used_v[b_v] = 1'b1;
-                if (sc == 0) begin rd1_v[e] = 1'b1; hx_rd1[e] = 1'b1; end
-                else if (sc == 1) begin rd2_v[e] = 1'b1; hx_rd2[e] = 1'b1; end
-                else begin rd3_v[e] = 1'b1; hx_rd3[e] = 1'b1; end
+                if (sh_v) begin
+                  if (sc == 0) begin sh1_v[e] = 1'b1; hx_sh1[e] = 1'b1; hx_sh1_slot[e] = sh_sl_v; hx_sh1_src[e] = sh_sr_v; end
+                  else if (sc == 1) begin sh2_v[e] = 1'b1; hx_sh2[e] = 1'b1; hx_sh2_slot[e] = sh_sl_v; hx_sh2_src[e] = sh_sr_v; end
+                  else begin sh3_v[e] = 1'b1; hx_sh3[e] = 1'b1; hx_sh3_slot[e] = sh_sl_v; hx_sh3_src[e] = sh_sr_v; end
+                end else if (!bank_used0_v[b_v]) begin
+                  bank_used0_v[b_v] = 1'b1;
+                  if (sc == 0) begin rd1_v[e] = 1'b1; hx_rd1[e] = 1'b1; hx_rd1_p1[e] = 1'b0; end
+                  else if (sc == 1) begin rd2_v[e] = 1'b1; hx_rd2[e] = 1'b1; hx_rd2_p1[e] = 1'b0; end
+                  else begin rd3_v[e] = 1'b1; hx_rd3[e] = 1'b1; hx_rd3_p1[e] = 1'b0; end
+                end else if (DUAL_PRF_RD && fast_disp_en_i && !bank_used1_v[b_v]) begin
+                  bank_used1_v[b_v] = 1'b1;
+                  if (sc == 0) begin rd1_v[e] = 1'b1; hx_rd1[e] = 1'b1; hx_rd1_p1[e] = 1'b1; end
+                  else if (sc == 1) begin rd2_v[e] = 1'b1; hx_rd2[e] = 1'b1; hx_rd2_p1[e] = 1'b1; end
+                  else begin rd3_v[e] = 1'b1; hx_rd3[e] = 1'b1; hx_rd3_p1[e] = 1'b1; end
+                end
               end
             end
           end
 
-          hx_s1_ok[e] = ent_v.s1_x0 || ent_v.s1_const || wh1_v[e] || sh1_v[e] || rd1_v[e];
-          hx_s2_ok[e] = ent_v.s2_x0 || ent_v.s2_const || wh2_v[e] || sh2_v[e] || rd2_v[e];
+          hx_s1_ok[e] = ent_v.s1_x0 || ent_v.s1_const || wh1_v[e] || nwr1_v[e] || sh1_v[e] || rd1_v[e];
+          hx_s2_ok[e] = ent_v.s2_x0 || ent_v.s2_const || wh2_v[e] || nwr2_v[e] || sh2_v[e] || rd2_v[e];
           hx_s3_ok[e] = !ent_v.meta.uses_rs3 || ent_v.s3_x0 || ent_v.s3_const ||
-                        wh3_v[e] || sh3_v[e] || rd3_v[e];
+                        wh3_v[e] || nwr3_v[e] || sh3_v[e] || rd3_v[e];
         end
       end
 
@@ -2845,11 +3229,13 @@ module mosaic_dispatch #(
         logic [1:0]                mem_cnt_v;
         logic                      mem0_serial_v;
         logic                      prefix_no_mem_v;
+        logic                      agu_active_v;
+        logic [DSP_AGU_CNT_W-1:0]  agu_occ_v;
         /* verilator lint_off UNUSEDSIGNAL */
         disp_ent_t                 ent_v;
         /* verilator lint_on UNUSEDSIGNAL */
         logic                      is_sys_v, is_atomic_v, is_cbo_v, is_shared_v;
-        logic                      is_x0_v, is_co_v, use_v, wu_v, sh_v, rd_v;
+        logic                      is_x0_v, is_co_v, use_v, wu_v, sh_v, rd_v, rd_p1_v, owner_p1_v;
         logic [3:0]                sh_sl_v;
         logic [1:0]                sh_sr_v;
         logic [DSP_XLEN-1:0]       cval_v, wval_v, res_val_v;
@@ -2864,6 +3250,7 @@ module mosaic_dispatch #(
 
         ent_v = '0; is_sys_v = 1'b0; is_atomic_v = 1'b0; is_cbo_v = 1'b0; is_shared_v = 1'b0;
         is_x0_v = 1'b0; is_co_v = 1'b0; use_v = 1'b0; wu_v = 1'b0; sh_v = 1'b0; rd_v = 1'b0;
+        rd_p1_v = 1'b0; owner_p1_v = 1'b0;
         sh_sl_v = 4'd0; sh_sr_v = 2'd0; cval_v = '0; wval_v = '0; res_val_v = '0;
         b_v = '0; owner_b_v = '0; sh_idx_v = '0; res_rdy_v = 1'b0;
         clu_found_v = 1'b0; clu_sel_v = '0; cand_c = '0; sh_pref_c = '0; sh_alt_c = '0;
@@ -2873,7 +3260,7 @@ module mosaic_dispatch #(
 
         for (int unsigned c = 0; c < DSP_CLUSTERS; c++) clu_cnt_nomem_v[c] = 2'd0;
         if (ins_ok_cluster) clu_cnt_nomem_v[fab_cluster_eff] = 2'd1;
-        if ((ins_ok_cluster || mem_ins_offer) && h1_ins_ok && !mut_no_pair_c) begin
+        if ((ins_ok_cluster || mem_ins_offer || head_agu_enq_c) && h1_ins_ok && !mut_no_pair_c) begin
           clu_cnt_nomem_v[h1_cluster_eff] = clu_cnt_nomem_v[h1_cluster_eff] + 2'd1;
         end
 
@@ -2886,9 +3273,11 @@ module mosaic_dispatch #(
           mem_cnt_v     = 2'd1;
           mem0_serial_v = 1'b0;
         end
+        agu_active_v = (agu_cnt_q != {DSP_AGU_CNT_W{1'b0}}) || head_agu_enq_c || h1_agu_enq_c;
+        agu_occ_v    = agu_cnt_q + DSP_AGU_CNT_W'(head_agu_enq_c) + DSP_AGU_CNT_W'(h1_agu_enq_c);
         prefix_no_mem_v = !mut_no_pair_c &&
-                          ((ins_ok_cluster && (h1_ins_ok || h1_mem_offer_c)) ||
-                           (mem_ins_offer && (h1_ins_ok || h1_mem2_offer_c)));
+                          (((ins_ok_cluster || head_agu_enq_c) && (h1_ins_ok || h1_mem_offer_c || h1_agu_enq_c)) ||
+                           (mem_ins_offer && (h1_ins_ok || h1_mem2_offer_c || h1_agu_enq_c)));
 
         for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
           ent_v       = hx_ent[e];
@@ -2906,17 +3295,17 @@ module mosaic_dispatch #(
               use_v = 1'b1; is_x0_v = ent_v.s1_x0; is_co_v = ent_v.s1_const;
               cval_v = ent_v.s1_cval; wu_v = hx_wu_hit1[e]; wval_v = hx_wu_val1[e];
               sh_v = hx_sh1[e]; sh_sl_v = hx_sh1_slot[e]; sh_sr_v = hx_sh1_src[e];
-              rd_v = hx_rd1[e]; b_v = hx_bank1[e];
+              rd_v = hx_rd1[e]; rd_p1_v = hx_rd1_p1[e]; b_v = hx_bank1[e];
             end else if (sc == 1) begin
               use_v = 1'b1; is_x0_v = ent_v.s2_x0; is_co_v = ent_v.s2_const;
               cval_v = ent_v.s2_cval; wu_v = hx_wu_hit2[e]; wval_v = hx_wu_val2[e];
               sh_v = hx_sh2[e]; sh_sl_v = hx_sh2_slot[e]; sh_sr_v = hx_sh2_src[e];
-              rd_v = hx_rd2[e]; b_v = hx_bank2[e];
+              rd_v = hx_rd2[e]; rd_p1_v = hx_rd2_p1[e]; b_v = hx_bank2[e];
             end else begin
               use_v = ent_v.meta.uses_rs3; is_x0_v = ent_v.s3_x0; is_co_v = ent_v.s3_const;
               cval_v = '0; wu_v = hx_wu_hit3[e]; wval_v = hx_wu_val3[e];
               sh_v = hx_sh3[e]; sh_sl_v = hx_sh3_slot[e]; sh_sr_v = hx_sh3_src[e];
-              rd_v = hx_rd3[e]; b_v = hx_bank3[e];
+              rd_v = hx_rd3[e]; rd_p1_v = hx_rd3_p1[e]; b_v = hx_bank3[e];
             end
 
             if (!use_v || is_co_v || is_x0_v) begin
@@ -2928,28 +3317,44 @@ module mosaic_dispatch #(
             end else if (sh_v) begin
               if (sh_sl_v == 4'd0) begin
                 res_rdy_v = (sh_sr_v == 2'd0) ? (operand_held_q[0] || (s1_present && !s1_bad))
-                          : ((sh_sr_v == 2'd1) ? (operand_held_q[1] || s2_rc_hit || (s2_present && !s2_bad))
-                                               : (operand_held_q[2] || s3_rc_hit || (s3_present && !s3_bad)));
+                          : ((sh_sr_v == 2'd1) ? (operand_held_q[1] || s2_rc_hit || ((s2_present || s2_present2) && !s2_bad))
+                                               : (operand_held_q[2] || s3_rc_hit || ((s3_present || s3_present2) && !s3_bad)));
                 res_val_v = (sh_sr_v == 2'd0) ? s1_val_sel : ((sh_sr_v == 2'd1) ? s2_val_sel : s3_val_sel);
               end else begin
                 if (sh_sl_v == 4'd1) begin
-                  owner_b_v = (sh_sr_v == 2'd0) ? bank_of_src1[0]
-                            : ((sh_sr_v == 2'd1) ? bank_of_src1[1] : bank_of_src1[2]);
+                  owner_b_v  = (sh_sr_v == 2'd0) ? bank_of_src1[0]
+                             : ((sh_sr_v == 2'd1) ? bank_of_src1[1] : bank_of_src1[2]);
+                  owner_p1_v = (sh_sr_v == 2'd0) ? h1_rd1_p1
+                             : ((sh_sr_v == 2'd1) ? h1_rd2_p1 : h1_rd3_p1);
                 end else begin
-                  sh_idx_v  = DSP_EX_IDX_W'(sh_sl_v - 4'd2);
-                  owner_b_v = (sh_sr_v == 2'd0) ? hx_bank1[sh_idx_v]
-                            : ((sh_sr_v == 2'd1) ? hx_bank2[sh_idx_v] : hx_bank3[sh_idx_v]);
+                  sh_idx_v   = DSP_EX_IDX_W'(sh_sl_v - 4'd2);
+                  owner_b_v  = (sh_sr_v == 2'd0) ? hx_bank1[sh_idx_v]
+                             : ((sh_sr_v == 2'd1) ? hx_bank2[sh_idx_v] : hx_bank3[sh_idx_v]);
+                  owner_p1_v = (sh_sr_v == 2'd0) ? hx_rd1_p1[sh_idx_v]
+                             : ((sh_sr_v == 2'd1) ? hx_rd2_p1[sh_idx_v] : hx_rd3_p1[sh_idx_v]);
                 end
-                res_rdy_v = prf_rsp_valid[owner_b_v] &&
-                            !prf_rsp_gen_mismatch[owner_b_v] &&
-                            !prf_rsp_never_written[owner_b_v];
-                res_val_v = prf_rsp_data[owner_b_v*DSP_XLEN +: DSP_XLEN];
+                res_rdy_v = owner_p1_v
+                          ? (prf_rsp2_valid[owner_b_v] &&
+                             !prf_rsp2_gen_mismatch[owner_b_v] &&
+                             !prf_rsp2_never_written[owner_b_v])
+                          : (prf_rsp_valid[owner_b_v] &&
+                             !prf_rsp_gen_mismatch[owner_b_v] &&
+                             !prf_rsp_never_written[owner_b_v]);
+                res_val_v = owner_p1_v
+                          ? prf_rsp2_data[owner_b_v*DSP_XLEN +: DSP_XLEN]
+                          : prf_rsp_data[owner_b_v*DSP_XLEN +: DSP_XLEN];
               end
             end else begin
-              res_rdy_v = rd_v && prf_rsp_valid[b_v] &&
-                          !prf_rsp_gen_mismatch[b_v] &&
-                          !prf_rsp_never_written[b_v];
-              res_val_v = prf_rsp_data[b_v*DSP_XLEN +: DSP_XLEN];
+              res_rdy_v = rd_v && (rd_p1_v
+                                   ? (prf_rsp2_valid[b_v] &&
+                                      !prf_rsp2_gen_mismatch[b_v] &&
+                                      !prf_rsp2_never_written[b_v])
+                                   : (prf_rsp_valid[b_v] &&
+                                      !prf_rsp_gen_mismatch[b_v] &&
+                                      !prf_rsp_never_written[b_v]));
+              res_val_v = rd_p1_v
+                        ? prf_rsp2_data[b_v*DSP_XLEN +: DSP_XLEN]
+                        : prf_rsp_data[b_v*DSP_XLEN +: DSP_XLEN];
             end
 
             if (sc == 0) begin rdy1_v = res_rdy_v; hx_s1_rdy[e] = res_rdy_v; hx_s1_val[e] = res_val_v; end
@@ -2959,6 +3364,7 @@ module mosaic_dispatch #(
 
           hx_mem_offer[e]  = 1'b0;
           hx_mem2_offer[e] = 1'b0;
+          hx_agu_enq[e]    = 1'b0;
           if (hx_valid[e] && !is_sys_v) begin
             if (!hx_is_mem[e]) begin
               clu_found_v = 1'b0;
@@ -3056,21 +3462,27 @@ module mosaic_dispatch #(
                                 hx_s2_ok[e] && rdy2_v &&
                                 hx_s3_ok[e] && !rdy3_v &&
                                 !ent_v.s3_x0 && !ent_v.s3_const;
-              if (prefix_no_mem_v && !is_atomic_v && !is_cbo_v &&
+              if (prefix_no_mem_v && !agu_active_v && !is_atomic_v && !is_cbo_v &&
                   hx_s1_ok[e] && rdy1_v &&
                   ((!hx_is_store[e] && (ent_v.meta.fus_shamt == 2'd0) && !ent_v.meta.fus_ld_br && !ent_v.meta.fus_ld_post_alu) ||
                    (hx_s2_ok[e] && (rdy2_v || e_early_st_v))) &&
                   (!(ent_v.meta.fus_st_uses_s3 || ent_v.meta.fus_st_post_alu || ent_v.meta.fus_st_br) ||
-                   (hx_s3_ok[e] && (rdy3_v || e_early_st_s3_v)))) begin
+                   (hx_s3_ok[e] && (rdy3_v || e_early_st_s3_v))) &&
+                  ((mem_cnt_v == 2'd0) ||
+                   (DSP_DUAL_MEM && (mem_cnt_v == 2'd1) && !mem0_serial_v && !ent_v.meta.fus_ld_aux_wb))) begin
                 if (mem_cnt_v == 2'd0) begin
                   hx_mem_offer[e] = 1'b1;
                   mem_cnt_v       = 2'd1;
-                end else if (DSP_DUAL_MEM && (mem_cnt_v == 2'd1) && !mem0_serial_v && !ent_v.meta.fus_ld_aux_wb) begin
+                end else begin
                   hx_mem2_offer[e] = 1'b1;
                   mem_cnt_v        = 2'd2;
-                end else begin
-                  prefix_no_mem_v  = 1'b0;
                 end
+              end else if (agu_en_c && prefix_no_mem_v && !is_atomic_v && !is_cbo_v &&
+                           hx_s1_ok[e] && hx_s2_ok[e] && hx_s3_ok[e] &&
+                           (int'(agu_occ_v) < int'(DSP_AGU_N))) begin
+                hx_agu_enq[e] = 1'b1;
+                agu_active_v  = 1'b1;
+                agu_occ_v     = agu_occ_v + DSP_AGU_CNT_W'(1);
               end else begin
                 prefix_no_mem_v = 1'b0;
               end
@@ -3213,7 +3625,8 @@ module mosaic_dispatch #(
             end else begin
               efire_v = prefix_fire_v &&
                         ((hx_mem_offer[e] && mem_ins_ready) ||
-                         (hx_mem2_offer[e] && mem_ins2_ready));
+                         (hx_mem2_offer[e] && mem_ins2_ready) ||
+                         hx_agu_enq[e]);
             end
           end
 
@@ -3227,6 +3640,9 @@ module mosaic_dispatch #(
       assign hx_rd1          = '0;
       assign hx_rd2          = '0;
       assign hx_rd3          = '0;
+      assign hx_rd1_p1       = '0;
+      assign hx_rd2_p1       = '0;
+      assign hx_rd3_p1       = '0;
       assign hx_bank1[0]     = '0;
       assign hx_bank2[0]     = '0;
       assign hx_bank3[0]     = '0;
@@ -3241,6 +3657,7 @@ module mosaic_dispatch #(
       assign hx_clu_slot1    = '0;
       assign hx_mem_offer    = '0;
       assign hx_mem2_offer   = '0;
+      assign hx_agu_enq      = '0;
       assign hx_fire         = '0;
       assign hx_cluster_eff[0]= '0;
       assign hx_is_mem       = '0;
@@ -3258,6 +3675,270 @@ module mosaic_dispatch #(
                        (head.meta.class_ == mosaic_uop_pkg::UOP_STORE);
   assign head_is_store = (head.meta.class_ == mosaic_uop_pkg::UOP_STORE);
   assign head_is_sys = head.sys || head.vec;
+  assign head_is_ord_mem = head_is_mem && !head_is_sys &&
+                           !head.meta.is_amo && !head.meta.is_lr &&
+                           !head.meta.is_sc && !head.meta.mem_size[2];
+  assign agu_en_c = DSP_AGU_EN && fast_disp_en_i && (fab_sched_mode == 2'd0) && !mut_no_pair_c;
+
+  // Wave 12D-1D: AGU reservation queue wakeup snoop, dequeue offers & sequential storage.
+  always_comb begin : agu_q_snoop_comb
+    logic [DSP_TAG_W-1:0]  at_v;
+    logic [DSP_IGEN_W-1:0] ag_v;
+    logic                  ah_v;
+    logic [DSP_XLEN-1:0]   ad_v;
+    at_v = '0; ag_v = '0; ah_v = 1'b0; ad_v = '0;
+    for (int unsigned a = 0; a < DSP_AGU_N; a++) begin
+      agu_s1_rdy_eff[a] = agu_s1_rdy_q[a];
+      agu_s2_rdy_eff[a] = agu_s2_rdy_q[a];
+      agu_s3_rdy_eff[a] = agu_s3_rdy_q[a];
+      agu_s1_val_eff[a] = agu_s1_val_q[a];
+      agu_s2_val_eff[a] = agu_s2_val_q[a];
+      agu_s3_val_eff[a] = agu_s3_val_q[a];
+      if (agu_en_c && (int'(a) < int'(agu_cnt_q))) begin
+        for (int unsigned sc = 0; sc < 3; sc++) begin
+          if (((sc == 0) && !agu_s1_rdy_q[a]) ||
+              ((sc == 1) && !agu_s2_rdy_q[a]) ||
+              ((sc == 2) && !agu_s3_rdy_q[a])) begin
+            at_v = (sc == 0) ? agu_ent_q[a].s1_tag
+                 : ((sc == 1) ? agu_ent_q[a].s2_tag : agu_ent_q[a].s3_tag);
+            ag_v = (sc == 0) ? agu_ent_q[a].s1_gen
+                 : ((sc == 1) ? agu_ent_q[a].s2_gen : agu_ent_q[a].s3_gen);
+            ah_v = 1'b0;
+            ad_v = '0;
+            if (wu0_valid_i && (at_v == wu0_tag_i) && (ag_v == wu0_gen_i)) begin
+              ah_v = 1'b1; ad_v = wu0_val_i;
+            end else if (wu1_valid_i && (at_v == wu1_tag_i) && (ag_v == wu1_gen_i)) begin
+              ah_v = 1'b1; ad_v = wu1_val_i;
+            end else if (wu2_valid_i && (at_v == wu2_tag_i) && (ag_v == wu2_gen_i)) begin
+              ah_v = 1'b1; ad_v = wu2_val_i;
+            end else if (wu3_valid_i && (at_v == wu3_tag_i) && (ag_v == wu3_gen_i)) begin
+              ah_v = 1'b1; ad_v = wu3_val_i;
+            end else if (wu4_valid_i && (at_v == wu4_tag_i) && (ag_v == wu4_gen_i)) begin
+              ah_v = 1'b1; ad_v = wu4_val_i;
+            end else if (EXTRA_WU > 0) begin
+              for (int unsigned w = 0; w < DSP_EWU_N; w++) begin
+                if (!ah_v && wux_valid_i[w] &&
+                    (at_v == wux_tag_i[w*DSP_TAG_W +: DSP_TAG_W]) &&
+                    (ag_v == wux_gen_i[w*DSP_IGEN_W +: DSP_IGEN_W])) begin
+                  ah_v = 1'b1; ad_v = wux_val_i[w*DSP_XLEN +: DSP_XLEN];
+                end
+              end
+            end
+            if (ah_v) begin
+              if (sc == 0) begin
+                agu_s1_rdy_eff[a] = 1'b1;
+                agu_s1_val_eff[a] = ad_v;
+              end else if (sc == 1) begin
+                agu_s2_rdy_eff[a] = 1'b1;
+                agu_s2_val_eff[a] = ad_v;
+              end else begin
+                agu_s3_rdy_eff[a] = 1'b1;
+                agu_s3_val_eff[a] = ad_v;
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  assign agu0_is_store = (agu_ent_q[0].meta.class_ == mosaic_uop_pkg::UOP_STORE);
+  assign agu1_is_store = (agu_ent_q[1].meta.class_ == mosaic_uop_pkg::UOP_STORE);
+  assign agu0_early_st_ok = agu0_is_store &&
+                            !agu_ent_q[0].meta.fus_st_uses_s3 &&
+                            !agu_ent_q[0].meta.fus_st_alu_data &&
+                            !(agu_ent_q[0].meta.fus_st_br &&
+                              ((agu_ent_q[0].meta.fus_br_s1_sel == 2'd2) ||
+                               (agu_ent_q[0].meta.fus_br_s2_sel == 2'd2))) &&
+                            agu_s1_rdy_eff[0] && !agu_s2_rdy_eff[0] &&
+                            !agu_ent_q[0].s2_x0 && !agu_ent_q[0].s2_const;
+  assign agu0_early_st_s3_ok = agu0_is_store &&
+                               agu_ent_q[0].meta.fus_st_uses_s3 &&
+                               agu_s1_rdy_eff[0] && agu_s2_rdy_eff[0] && !agu_s3_rdy_eff[0] &&
+                               !agu_ent_q[0].s3_x0 && !agu_ent_q[0].s3_const;
+  assign agu0_mem_offer = agu_en_c && (agu_cnt_q != {DSP_AGU_CNT_W{1'b0}}) &&
+                          !recovering && !pflush_valid_i &&
+                          agu_s1_rdy_eff[0] &&
+                          ((!agu0_is_store && (agu_ent_q[0].meta.fus_shamt == 2'd0) &&
+                            !agu_ent_q[0].meta.fus_ld_br && !agu_ent_q[0].meta.fus_ld_post_alu) ||
+                           agu_s2_rdy_eff[0] || agu0_early_st_ok) &&
+                          (!(agu_ent_q[0].meta.fus_st_uses_s3 ||
+                             agu_ent_q[0].meta.fus_st_post_alu ||
+                             agu_ent_q[0].meta.fus_st_br) ||
+                           agu_s3_rdy_eff[0] || agu0_early_st_s3_ok);
+  assign agu1_early_st_ok = DSP_DUAL_MEM && agu1_is_store &&
+                            !agu_ent_q[1].meta.fus_st_uses_s3 &&
+                            !agu_ent_q[1].meta.fus_st_alu_data &&
+                            !(agu_ent_q[1].meta.fus_st_br &&
+                              ((agu_ent_q[1].meta.fus_br_s1_sel == 2'd2) ||
+                               (agu_ent_q[1].meta.fus_br_s2_sel == 2'd2))) &&
+                            agu_s1_rdy_eff[1] && !agu_s2_rdy_eff[1] &&
+                            !agu_ent_q[1].s2_x0 && !agu_ent_q[1].s2_const;
+  assign agu1_early_st_s3_ok = DSP_DUAL_MEM && agu1_is_store &&
+                               agu_ent_q[1].meta.fus_st_uses_s3 &&
+                               agu_s1_rdy_eff[1] && agu_s2_rdy_eff[1] && !agu_s3_rdy_eff[1] &&
+                               !agu_ent_q[1].s3_x0 && !agu_ent_q[1].s3_const;
+  assign agu1_mem2_offer = DSP_DUAL_MEM && agu0_mem_offer &&
+                           (agu_cnt_q >= DSP_AGU_CNT_W'(2)) &&
+                           !agu_ent_q[1].meta.fus_ld_aux_wb &&
+                           agu_s1_rdy_eff[1] &&
+                           ((!agu1_is_store && (agu_ent_q[1].meta.fus_shamt == 2'd0) &&
+                             !agu_ent_q[1].meta.fus_ld_br && !agu_ent_q[1].meta.fus_ld_post_alu) ||
+                            agu_s2_rdy_eff[1] || agu1_early_st_ok) &&
+                           (!(agu_ent_q[1].meta.fus_st_uses_s3 ||
+                              agu_ent_q[1].meta.fus_st_post_alu ||
+                              agu_ent_q[1].meta.fus_st_br) ||
+                            agu_s3_rdy_eff[1] || agu1_early_st_s3_ok);
+  assign agu0_fire = agu0_mem_offer && mem_ins_ready;
+  assign agu1_fire = agu0_fire && agu1_mem2_offer && mem_ins2_ready;
+  assign agu_pop_n = DSP_AGU_CNT_W'(agu0_fire) + DSP_AGU_CNT_W'(agu1_fire);
+
+  logic [DSP_AGU_CNT_W-1:0] pflush_keep_agu_cnt_c;
+  always_comb begin
+    logic pflush_agu_stop_v;
+    pflush_keep_agu_cnt_c = {DSP_AGU_CNT_W{1'b0}};
+    pflush_agu_stop_v     = 1'b0;
+    for (int unsigned a = 0; a < DSP_AGU_N; a++) begin
+      logic [DSP_IDX_W-1:0] a_ridx_v;
+      logic [DSP_OCC_W-1:0] a_dist_v;
+      a_ridx_v = agu_ent_q[a].id[DSP_UOP_W + DSP_RGEN_W +: DSP_IDX_W];
+      a_dist_v = (a_ridx_v >= pflush_head_i)
+                 ? (DSP_OCC_W'(a_ridx_v) - DSP_OCC_W'(pflush_head_i))
+                 : ((DSP_OCC_W'(DSP_ROB_N) - DSP_OCC_W'(pflush_head_i)) + DSP_OCC_W'(a_ridx_v));
+      if (!pflush_agu_stop_v && (DSP_AGU_CNT_W'(a) < agu_cnt_q) && (a_dist_v < pflush_keep_i)) begin
+        pflush_keep_agu_cnt_c = pflush_keep_agu_cnt_c + DSP_AGU_CNT_W'(1);
+      end else begin
+        pflush_agu_stop_v = 1'b1;
+      end
+    end
+  end
+
+  localparam int unsigned DSP_AGU_IDX_W = $clog2(DSP_AGU_N);
+  logic [DSP_AGU_CNT_W-1:0] agu_enq_n_c;
+  disp_ent_t                agu_enq_ent_c [0:DSP_AGU_N-1];
+  logic [DSP_AGU_N-1:0]     agu_enq_s1r_c, agu_enq_s2r_c, agu_enq_s3r_c;
+  logic [DSP_XLEN-1:0]      agu_enq_s1v_c [0:DSP_AGU_N-1];
+  logic [DSP_XLEN-1:0]      agu_enq_s2v_c [0:DSP_AGU_N-1];
+  logic [DSP_XLEN-1:0]      agu_enq_s3v_c [0:DSP_AGU_N-1];
+  always_comb begin : agu_q_enq_pack_comb
+    logic [DSP_AGU_CNT_W-1:0] idx_v;
+    idx_v         = '0;
+    agu_enq_n_c   = '0;
+    agu_enq_s1r_c = '0; agu_enq_s2r_c = '0; agu_enq_s3r_c = '0;
+    for (int unsigned l = 0; l < DSP_AGU_N; l++) begin
+      agu_enq_ent_c[l] = '0;
+      agu_enq_s1v_c[l] = '0;
+      agu_enq_s2v_c[l] = '0;
+      agu_enq_s3v_c[l] = '0;
+    end
+    if (head_agu_enq_c) begin
+      agu_enq_ent_c[idx_v[DSP_AGU_IDX_W-1:0]] = head;
+      agu_enq_s1r_c[idx_v[DSP_AGU_IDX_W-1:0]] = s1_val_ready;
+      agu_enq_s2r_c[idx_v[DSP_AGU_IDX_W-1:0]] = s2_val_ready;
+      agu_enq_s3r_c[idx_v[DSP_AGU_IDX_W-1:0]] = s3_val_ready;
+      agu_enq_s1v_c[idx_v[DSP_AGU_IDX_W-1:0]] = head.s1_const ? head.s1_cval
+                           : (head.s1_x0 ? {DSP_XLEN{1'b0}} : s1_val_sel);
+      agu_enq_s2v_c[idx_v[DSP_AGU_IDX_W-1:0]] = head.s2_const ? head.s2_cval
+                           : (head.s2_x0 ? {DSP_XLEN{1'b0}} : s2_val_sel);
+      agu_enq_s3v_c[idx_v[DSP_AGU_IDX_W-1:0]] = (head.s3_const || head.s3_x0) ? {DSP_XLEN{1'b0}} : s3_val_sel;
+      idx_v = idx_v + DSP_AGU_CNT_W'(1);
+    end
+    if (head1_fire && h1_agu_enq_c && (int'(idx_v) < int'(DSP_AGU_N))) begin
+      agu_enq_ent_c[idx_v[DSP_AGU_IDX_W-1:0]] = head1;
+      agu_enq_s1r_c[idx_v[DSP_AGU_IDX_W-1:0]] = h1_s1_rdy;
+      agu_enq_s2r_c[idx_v[DSP_AGU_IDX_W-1:0]] = h1_s2_rdy;
+      agu_enq_s3r_c[idx_v[DSP_AGU_IDX_W-1:0]] = h1_s3_rdy;
+      agu_enq_s1v_c[idx_v[DSP_AGU_IDX_W-1:0]] = head1.s1_const ? head1.s1_cval
+                           : (head1.s1_x0 ? {DSP_XLEN{1'b0}} : h1_s1_val);
+      agu_enq_s2v_c[idx_v[DSP_AGU_IDX_W-1:0]] = head1.s2_const ? head1.s2_cval
+                           : (head1.s2_x0 ? {DSP_XLEN{1'b0}} : h1_s2_val);
+      agu_enq_s3v_c[idx_v[DSP_AGU_IDX_W-1:0]] = (head1.s3_const || head1.s3_x0) ? {DSP_XLEN{1'b0}} : h1_s3_val;
+      idx_v = idx_v + DSP_AGU_CNT_W'(1);
+    end
+    if (DSP_EXTRA_ISS > 0) begin
+      for (int e = 0; e < int'(DSP_EXTRA_ISS); e++) begin
+        if (hx_fire[e] && hx_agu_enq[e] && (int'(idx_v) < int'(DSP_AGU_N))) begin
+          agu_enq_ent_c[idx_v[DSP_AGU_IDX_W-1:0]] = hx_ent[e];
+          agu_enq_s1r_c[idx_v[DSP_AGU_IDX_W-1:0]] = hx_s1_rdy[e];
+          agu_enq_s2r_c[idx_v[DSP_AGU_IDX_W-1:0]] = hx_s2_rdy[e];
+          agu_enq_s3r_c[idx_v[DSP_AGU_IDX_W-1:0]] = hx_s3_rdy[e];
+          agu_enq_s1v_c[idx_v[DSP_AGU_IDX_W-1:0]] = hx_ent[e].s1_const ? hx_ent[e].s1_cval
+                               : (hx_ent[e].s1_x0 ? {DSP_XLEN{1'b0}} : hx_s1_val[e]);
+          agu_enq_s2v_c[idx_v[DSP_AGU_IDX_W-1:0]] = hx_ent[e].s2_const ? hx_ent[e].s2_cval
+                               : (hx_ent[e].s2_x0 ? {DSP_XLEN{1'b0}} : hx_s2_val[e]);
+          agu_enq_s3v_c[idx_v[DSP_AGU_IDX_W-1:0]] = (hx_ent[e].s3_const || hx_ent[e].s3_x0)
+                               ? {DSP_XLEN{1'b0}} : hx_s3_val[e];
+          idx_v = idx_v + DSP_AGU_CNT_W'(1);
+        end
+      end
+    end
+    agu_enq_n_c = idx_v;
+  end
+
+  always_ff @(posedge clk) begin : agu_q_ctl_ff
+    if (rst || recovering || !agu_en_c) begin
+      agu_cnt_q    <= {DSP_AGU_CNT_W{1'b0}};
+      agu_s1_rdy_q <= '0;
+      agu_s2_rdy_q <= '0;
+      agu_s3_rdy_q <= '0;
+    end else if (pflush_valid_i) begin
+      agu_cnt_q    <= pflush_keep_agu_cnt_c;
+      for (int unsigned a = 0; a < DSP_AGU_N; a++) begin
+        agu_s1_rdy_q[a] <= agu_s1_rdy_eff[a];
+        agu_s2_rdy_q[a] <= agu_s2_rdy_eff[a];
+        agu_s3_rdy_q[a] <= agu_s3_rdy_eff[a];
+      end
+    end else begin
+      logic [DSP_AGU_CNT_W-1:0] rem_v;
+      rem_v = agu_cnt_q - agu_pop_n;
+      agu_cnt_q <= rem_v + agu_enq_n_c;
+      for (int unsigned a = 0; a < DSP_AGU_N; a++) begin
+        if (int'(a) < int'(rem_v)) begin
+          agu_s1_rdy_q[a] <= agu_s1_rdy_eff[a + int'(agu_pop_n)];
+          agu_s2_rdy_q[a] <= agu_s2_rdy_eff[a + int'(agu_pop_n)];
+          agu_s3_rdy_q[a] <= agu_s3_rdy_eff[a + int'(agu_pop_n)];
+        end
+      end
+      for (int unsigned l = 0; l < DSP_AGU_N; l++) begin
+        if ((int'(l) < int'(agu_enq_n_c)) && ((int'(rem_v) + int'(l)) < int'(DSP_AGU_N))) begin
+          agu_s1_rdy_q[int'(rem_v) + int'(l)] <= agu_enq_s1r_c[l];
+          agu_s2_rdy_q[int'(rem_v) + int'(l)] <= agu_enq_s2r_c[l];
+          agu_s3_rdy_q[int'(rem_v) + int'(l)] <= agu_enq_s3r_c[l];
+        end
+      end
+    end
+  end
+
+  always_ff @(posedge clk) begin : agu_q_pay_ff
+    if (agu_en_c && !recovering) begin
+      if (pflush_valid_i) begin
+        for (int unsigned a = 0; a < DSP_AGU_N; a++) begin
+          agu_s1_val_q[a] <= agu_s1_val_eff[a];
+          agu_s2_val_q[a] <= agu_s2_val_eff[a];
+          agu_s3_val_q[a] <= agu_s3_val_eff[a];
+        end
+      end else begin
+        logic [DSP_AGU_CNT_W-1:0] rem_v;
+        rem_v = agu_cnt_q - agu_pop_n;
+        for (int unsigned a = 0; a < DSP_AGU_N; a++) begin
+          if (int'(a) < int'(rem_v)) begin
+            agu_ent_q[a]    <= agu_ent_q[a + int'(agu_pop_n)];
+            agu_s1_val_q[a] <= agu_s1_val_eff[a + int'(agu_pop_n)];
+            agu_s2_val_q[a] <= agu_s2_val_eff[a + int'(agu_pop_n)];
+            agu_s3_val_q[a] <= agu_s3_val_eff[a + int'(agu_pop_n)];
+          end
+        end
+        for (int unsigned l = 0; l < DSP_AGU_N; l++) begin
+          if ((int'(l) < int'(agu_enq_n_c)) && ((int'(rem_v) + int'(l)) < int'(DSP_AGU_N))) begin
+            agu_ent_q[int'(rem_v) + int'(l)]    <= agu_enq_ent_c[l];
+            agu_s1_val_q[int'(rem_v) + int'(l)] <= agu_enq_s1v_c[l];
+            agu_s2_val_q[int'(rem_v) + int'(l)] <= agu_enq_s2v_c[l];
+            agu_s3_val_q[int'(rem_v) + int'(l)] <= agu_enq_s3v_c[l];
+          end
+        end
+      end
+    end
+  end
 
   assign s1_val_ready = head.s1_x0 || head.s1_const || operand_held_q[0] || s1_wu_hit_c ||
                         (rq_written[0] && s1_value_ok);
@@ -3285,17 +3966,25 @@ module mosaic_dispatch #(
                                  !rq_written[2] && !operand_held_q[2] && !s3_wu_hit_c &&
                                  !head.s3_x0 && !head.s3_const;
 
-  assign ins_ok_cluster = head_valid && !recovering && !pflush_valid_i && head_goes_clu &&
-                          s1_value_ok && s2_value_ok && s3_value_ok && ins_ready_sel;
-  assign mem_ins_offer  = head_valid && !recovering && !pflush_valid_i && head_goes_lsu &&
-                          s1_val_ready && (s2_val_ready || head_early_st_ok_c) &&
-                          (!(head.meta.fus_st_uses_s3 || head.meta.fus_st_post_alu || head.meta.fus_st_br) ||
-                           s3_val_ready || head_early_st_s3_ok_c);
-  assign mem_ins_valid  = mem_ins_offer || h1_mem_offer_c || (|hx_mem_offer);
-  assign mem_ins2_valid = DSP_DUAL_MEM && (h1_mem2_offer_c || (|hx_mem2_offer));
+  assign ins_ok_cluster    = head_valid && !recovering && !pflush_valid_i && head_goes_clu &&
+                             s1_value_ok && s2_value_ok && s3_value_ok && ins_ready_sel;
+  assign mem_ins_offer_raw = head_valid && !recovering && !pflush_valid_i && head_goes_lsu &&
+                             s1_val_ready && (s2_val_ready || head_early_st_ok_c) &&
+                             (!(head.meta.fus_st_uses_s3 || head.meta.fus_st_post_alu || head.meta.fus_st_br) ||
+                              s3_val_ready || head_early_st_s3_ok_c);
+  assign mem_ins_offer     = (agu_cnt_q == {DSP_AGU_CNT_W{1'b0}}) && mem_ins_offer_raw;
+  assign head_agu_enq_c    = agu_en_c && head_valid && !recovering && !pflush_valid_i &&
+                             head_is_ord_mem &&
+                             s1_value_ok && s2_value_ok && s3_value_ok &&
+                             ((agu_cnt_q != {DSP_AGU_CNT_W{1'b0}}) || !mem_ins_offer_raw) &&
+                             (int'(agu_cnt_q) < int'(DSP_AGU_N));
+  assign mem_ins_valid     = agu0_mem_offer || mem_ins_offer || h1_mem_offer_c || (|hx_mem_offer);
+  assign mem_ins2_valid    = DSP_DUAL_MEM && (agu1_mem2_offer || h1_mem2_offer_c || (|hx_mem2_offer));
   always_comb begin
     mem_ins2_is_fp = 1'b0;
-    if (h1_mem2_offer_c) begin
+    if (agu1_mem2_offer) begin
+      mem_ins2_is_fp = !agu1_is_store && agu_ent_q[1].meta.fp_dst_fp;
+    end else if (h1_mem2_offer_c) begin
       mem_ins2_is_fp = head1_is_mem && !head1_is_store && head1.meta.fp_dst_fp;
     end else if (DSP_EXTRA_ISS > 0) begin
       for (int e = 0; e < int'(DSP_EXTRA_ISS); e++) begin
@@ -3309,7 +3998,9 @@ module mosaic_dispatch #(
   // operand is a source, so `mem_ins_is_fp` is about loads.
   always_comb begin
     mem_ins_is_fp = head_is_mem && !head_is_store && head.meta.fp_dst_fp;
-    if (h1_mem_offer_c) begin
+    if (agu0_mem_offer) begin
+      mem_ins_is_fp = !agu0_is_store && agu_ent_q[0].meta.fp_dst_fp;
+    end else if (h1_mem_offer_c) begin
       mem_ins_is_fp = head1_is_mem && !head1_is_store && head1.meta.fp_dst_fp;
     end else if (DSP_EXTRA_ISS > 0) begin
       for (int e = 0; e < int'(DSP_EXTRA_ISS); e++) begin
@@ -3330,12 +4021,13 @@ module mosaic_dispatch #(
   // first is, so both operands are the architectural values at the head.
   assign sys_src2_val   = head.s2_const ? head.s2_cval
                           : (head.s2_x0 ? {DSP_XLEN{1'b0}} : s2_val_sel);
-  assign sys_ins_offer  = head_valid && !recovering && !pflush_valid_i && head_is_sys &&
+  assign sys_ins_offer  = (agu_cnt_q == {DSP_AGU_CNT_W{1'b0}}) &&
+                          head_valid && !recovering && !pflush_valid_i && head_is_sys &&
                           s1_val_ready && (s2_val_ready ||
                                            !(head.sys_sfence_vma || head.sys_sinval_vma));
   assign sys_ins_valid  = sys_ins_offer;
   assign head_fire      = ins_ok_cluster || (mem_ins_offer && mem_ins_ready) ||
-                          (sys_ins_offer && sys_ins_ready);
+                          head_agu_enq_c || (sys_ins_offer && sys_ins_ready);
 
   // --------------------------------------------------------------------------
   // Insert bus
@@ -3347,11 +4039,13 @@ module mosaic_dispatch #(
     s2_val_sel = operand_held_q[1] ? operand_value_q[1]
                                    : (s2_wu_hit_c ? s2_wu_val_c
                                    : (s2_rc_hit ? rc_rd_data_i
-                                                : prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN]));
+                                   : (s2_present2 ? prf_rsp2_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN]
+                                                  : prf_rsp_data[bank_of_src[1]*DSP_XLEN +: DSP_XLEN])));
     s3_val_sel = operand_held_q[2] ? operand_value_q[2]
                                    : (s3_wu_hit_c ? s3_wu_val_c
                                    : (s3_rc_hit ? rc_rd_data_i
-                                                : prf_rsp_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN]));
+                                   : (s3_present2 ? prf_rsp2_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN]
+                                                  : prf_rsp_data[bank_of_src[2]*DSP_XLEN +: DSP_XLEN])));
   end
 
   // The operand values the *cluster* insert presents (I-029). They are the
@@ -3663,7 +4357,47 @@ module mosaic_dispatch #(
         end
       end
     end
-    if (hx_mem_hit_v) begin
+    if (agu0_mem_offer) begin
+      raw_s1_v             = agu_s1_val_eff[0];
+      raw_s2_v             = agu_s2_val_eff[0];
+      raw_s3_v             = agu_s3_val_eff[0];
+      st_alu_v             = fus_st_alu_fn(agu_ent_q[0].meta.fus_st_post_alu ? raw_s3_v : raw_s2_v,
+                                           agu_ent_q[0].meta.fus_aux_imm12, agu_ent_q[0].meta.alu_op);
+      mem_ins_is_store     = agu0_is_store;
+      mem_ins_id           = agu_ent_q[0].id;
+      mem_ins_base         = fus_eff_base(raw_s1_v, raw_s2_v, agu_ent_q[0].meta.fus_shamt,
+                                          agu_ent_q[0].meta.fus_sh_uw,
+                                          agu_ent_q[0].meta.fus_addi_st, agu_ent_q[0].meta.fus_imm0);
+      mem_ins_imm          = agu_ent_q[0].imm;
+      mem_ins_size         = agu_ent_q[0].meta.mem_size;
+      mem_ins_signed       = agu_ent_q[0].meta.mem_signed;
+      mem_ins_is_amo       = agu_ent_q[0].meta.is_amo;
+      mem_ins_amo_op       = agu_ent_q[0].meta.amo_op;
+      mem_ins_amo_aq       = agu_ent_q[0].meta.amo_aq;
+      mem_ins_amo_rl       = agu_ent_q[0].meta.amo_rl;
+      mem_ins_is_lr        = agu_ent_q[0].meta.is_lr;
+      mem_ins_is_sc        = agu_ent_q[0].meta.is_sc;
+      mem_ins_data         = agu_ent_q[0].meta.fus_st_alu_data ? st_alu_v
+                             : (agu_ent_q[0].meta.fus_st_uses_s3 ? raw_s3_v : raw_s2_v);
+      mem_ins_st_wb_val_o  = (agu_ent_q[0].meta.fus_st_alu_data || agu_ent_q[0].meta.fus_st_post_alu)
+                             ? st_alu_v : mem_ins_base;
+      mem_ins_br_valid_o   = agu0_is_store && agu_ent_q[0].meta.fus_st_br;
+      mem_ins_br_taken_o   = fus_st_br_cmp_fn(raw_s1_v, raw_s2_v, raw_s3_v,
+                                              agu_ent_q[0].meta.fus_br_s1_sel,
+                                              agu_ent_q[0].meta.fus_br_s2_sel,
+                                              agu_ent_q[0].meta.br_funct);
+      mem_ins_dst_x0       = (agu0_is_store && !agu_ent_q[0].meta.fus_st_wb) || agu_ent_q[0].dst_x0;
+      mem_ins_dst_tag      = (agu0_is_store && !agu_ent_q[0].meta.fus_st_wb) ? {DSP_TAG_W{1'b0}} : agu_ent_q[0].dst_tag;
+      mem_ins_dst_gen      = (agu0_is_store && !agu_ent_q[0].meta.fus_st_wb) ? {DSP_IGEN_W{1'b0}} : agu_ent_q[0].dst_gen;
+      mem_ins_data_valid_o = !agu0_is_store || agu_ent_q[0].meta.fus_st_alu_data ||
+                             (agu_ent_q[0].meta.fus_st_uses_s3 ? agu_s3_rdy_eff[0] : agu_s2_rdy_eff[0]);
+      mem_ins_data_tag_o   = agu_ent_q[0].meta.fus_st_uses_s3 ? agu_ent_q[0].s3_tag : agu_ent_q[0].s2_tag;
+      mem_ins_data_gen_o   = agu_ent_q[0].meta.fus_st_uses_s3 ? agu_ent_q[0].s3_gen : agu_ent_q[0].s2_gen;
+      mem_ins_aux_wb_valid_o = !agu0_is_store && agu_ent_q[0].meta.fus_ld_aux_wb && (agu_ent_q[0].meta.fus_dst2_tag != '0);
+      mem_ins_aux_wb_tag_o   = agu_ent_q[0].meta.fus_dst2_tag;
+      mem_ins_aux_wb_gen_o   = agu_ent_q[0].meta.fus_dst2_gen[DSP_IGEN_W-1:0];
+      mem_ins_aux_wb_val_o   = agu_ent_q[0].meta.fus_ld_post_alu ? st_alu_v : mem_ins_base;
+    end else if (hx_mem_hit_v) begin
       raw_s1_v             = hx_mem_ent_v.s1_const ? hx_mem_ent_v.s1_cval
                              : (hx_mem_ent_v.s1_x0 ? {DSP_XLEN{1'b0}} : hx_mem_s1_v);
       raw_s2_v             = hx_mem_ent_v.s2_const ? hx_mem_ent_v.s2_cval
@@ -3830,7 +4564,37 @@ module mosaic_dispatch #(
         end
       end
     end
-    if (hx_mem2_hit_v) begin
+    if (agu1_mem2_offer) begin
+      raw2_s1_v             = agu_s1_val_eff[1];
+      raw2_s2_v             = agu_s2_val_eff[1];
+      raw2_s3_v             = agu_s3_val_eff[1];
+      st2_alu_v             = fus_st_alu_fn(agu_ent_q[1].meta.fus_st_post_alu ? raw2_s3_v : raw2_s2_v,
+                                            agu_ent_q[1].meta.fus_aux_imm12, agu_ent_q[1].meta.alu_op);
+      mem_ins2_is_store     = agu1_is_store;
+      mem_ins2_id           = agu_ent_q[1].id;
+      mem_ins2_base         = fus_eff_base(raw2_s1_v, raw2_s2_v, agu_ent_q[1].meta.fus_shamt,
+                                           agu_ent_q[1].meta.fus_sh_uw,
+                                           agu_ent_q[1].meta.fus_addi_st, agu_ent_q[1].meta.fus_imm0);
+      mem_ins2_imm          = agu_ent_q[1].imm;
+      mem_ins2_size         = agu_ent_q[1].meta.mem_size;
+      mem_ins2_signed       = agu_ent_q[1].meta.mem_signed;
+      mem_ins2_data         = agu_ent_q[1].meta.fus_st_alu_data ? st2_alu_v
+                              : (agu_ent_q[1].meta.fus_st_uses_s3 ? raw2_s3_v : raw2_s2_v);
+      mem_ins2_st_wb_val_o  = (agu_ent_q[1].meta.fus_st_alu_data || agu_ent_q[1].meta.fus_st_post_alu)
+                              ? st2_alu_v : mem_ins2_base;
+      mem_ins2_br_valid_o   = agu1_is_store && agu_ent_q[1].meta.fus_st_br;
+      mem_ins2_br_taken_o   = fus_st_br_cmp_fn(raw2_s1_v, raw2_s2_v, raw2_s3_v,
+                                               agu_ent_q[1].meta.fus_br_s1_sel,
+                                               agu_ent_q[1].meta.fus_br_s2_sel,
+                                               agu_ent_q[1].meta.br_funct);
+      mem_ins2_dst_x0       = (agu1_is_store && !agu_ent_q[1].meta.fus_st_wb) || agu_ent_q[1].dst_x0;
+      mem_ins2_dst_tag      = (agu1_is_store && !agu_ent_q[1].meta.fus_st_wb) ? {DSP_TAG_W{1'b0}} : agu_ent_q[1].dst_tag;
+      mem_ins2_dst_gen      = (agu1_is_store && !agu_ent_q[1].meta.fus_st_wb) ? {DSP_IGEN_W{1'b0}} : agu_ent_q[1].dst_gen;
+      mem_ins2_data_valid_o = !agu1_is_store || agu_ent_q[1].meta.fus_st_alu_data ||
+                              (agu_ent_q[1].meta.fus_st_uses_s3 ? agu_s3_rdy_eff[1] : agu_s2_rdy_eff[1]);
+      mem_ins2_data_tag_o   = agu_ent_q[1].meta.fus_st_uses_s3 ? agu_ent_q[1].s3_tag : agu_ent_q[1].s2_tag;
+      mem_ins2_data_gen_o   = agu_ent_q[1].meta.fus_st_uses_s3 ? agu_ent_q[1].s3_gen : agu_ent_q[1].s2_gen;
+    end else if (hx_mem2_hit_v) begin
       raw2_s1_v             = hx_mem2_ent_v.s1_const ? hx_mem2_ent_v.s1_cval
                               : (hx_mem2_ent_v.s1_x0 ? {DSP_XLEN{1'b0}} : hx_mem2_s1_v);
       raw2_s2_v             = hx_mem2_ent_v.s2_const ? hx_mem2_ent_v.s2_cval
@@ -3976,6 +4740,14 @@ module mosaic_dispatch #(
       // stay purely pre-allocation.
       aff_toggle <= DSP_CLS_W'((32'(aff_toggle) + 32'(walk_accept_count)) % 32'(DSP_CLUSTERS));
 `endif
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      bank_walk_q <= {DSP_BANK_W{1'b0}};
+    end else if (fast_disp_en_i && (fab_sched_mode == 2'd0) && (accepted_count != 0)) begin
+      bank_walk_q <= DSP_BANK_W'((32'(bank_walk_q) + 32'(accepted_count)) % 32'(DSP_BANKS));
     end
   end
 

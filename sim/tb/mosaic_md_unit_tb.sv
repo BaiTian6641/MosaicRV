@@ -61,6 +61,7 @@ module mosaic_md_unit_tb (
   localparam int unsigned TB_HART = mosaic_cfg_pkg::MOSAIC_HARTS - 1;
   mosaic_uop_pkg::wb_event_t wb_ev;
 
+  /* verilator lint_off PINCONNECTEMPTY */
   mosaic_md_unit #(.HART_ID(TB_HART)) u_unit (
       .clk(clk), .rst(rst), .req_valid(req_valid), .req_ready(req_ready),
       .req_op(mosaic_pkg::md_op_e'(req_op)), .req_w(req_w), .req_a(req_a), .req_b(req_b),
@@ -68,8 +69,10 @@ module mosaic_md_unit_tb (
       .req_uop_index(req_uop_index), .req_dst_tag(req_dst_tag), .req_dst_gen(req_dst_gen),
       .flush_i(flush), .wb_ev(wb_ev), .wb_valid(wb_valid), .wb_ready(wb_ready),
       .o_busy(o_busy), .o_accepted_ctr(o_accepted_ctr), .o_completed_ctr(o_completed_ctr),
-      .o_cancelled_ctr(o_cancelled_ctr), .o_killed_res_ctr(o_killed_res_ctr)
+      .o_cancelled_ctr(o_cancelled_ctr), .o_killed_res_ctr(o_killed_res_ctr),
+      .wb2_valid_o(), .wb2_ev_o()
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   assign wb_hart = wb_ev.id.hart;
   assign wb_rob_index = wb_ev.id.rob_index;

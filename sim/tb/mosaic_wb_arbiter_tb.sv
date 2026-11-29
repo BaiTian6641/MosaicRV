@@ -414,9 +414,9 @@ module mosaic_wb_arbiter_tb #(
       .o_pubx_valid     (),
       .o_pubx_index     (),
       .o_pubx_gen       (),
-      .o_pubx_value     ()
+      .o_pubx_value     (),
+      .qx_written_o     ()
   );
-  /* verilator lint_on PINCONNECTEMPTY */
 
   mosaic_prf u_prf (
       .clk_i                (clk),
@@ -438,6 +438,13 @@ module mosaic_wb_arbiter_tb #(
       .rsp_data_o           (rsp_data),
       .rsp_gen_mismatch_o   (prf_rsp_gen_mismatch_o),
       .rsp_never_written_o  (prf_rsp_never_written_o),
+      .rd2_ready_o          (),
+      .rsp2_valid_o         (),
+      .rsp2_tag_o           (),
+      .rsp2_gen_o           (),
+      .rsp2_data_o          (),
+      .rsp2_gen_mismatch_o  (),
+      .rsp2_never_written_o (),
 
       .o_wr_ctr             (prf_o_wr_ctr_o),
       .o_rd_ctr             (prf_o_rd_ctr_o),
@@ -446,6 +453,7 @@ module mosaic_wb_arbiter_tb #(
       .o_invalid_ctr        (prf_o_invalid_ctr_o),
       .o_busy               (prf_o_busy_o)
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   // The register-file response buses are sliced bank by bank from the same nets
   // the register file drives, so the driver observes exactly what a consumer

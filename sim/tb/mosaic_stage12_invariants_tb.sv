@@ -559,7 +559,9 @@ module mosaic_stage12_invariants_tb (
       .o_accepted_ctr (md_accepted_ctr_o),
       .o_completed_ctr(md_completed_ctr_o),
       .o_cancelled_ctr(md_cancelled_ctr_o),
-      .o_killed_res_ctr(md_killed_res_ctr_o)
+      .o_killed_res_ctr(md_killed_res_ctr_o),
+      .wb2_valid_o    (),
+      .wb2_ev_o       ()
   );
 
   assign md_wb_valid_o       = md_wb_valid;
@@ -743,7 +745,8 @@ module mosaic_stage12_invariants_tb (
       .o_pubx_valid      (),
       .o_pubx_index      (),
       .o_pubx_gen        (),
-      .o_pubx_value      ()
+      .o_pubx_value      (),
+      .qx_written_o      ()
   );
 
   logic [BANKS*TAG_W-1:0]  prf_rd_tag_flat;
@@ -783,6 +786,13 @@ module mosaic_stage12_invariants_tb (
       .rsp_data_o          (prf_rsp_data_flat),
       .rsp_gen_mismatch_o  (prf_rsp_gen_mismatch_o),
       .rsp_never_written_o (prf_rsp_never_written_o),
+      .rd2_ready_o         (),
+      .rsp2_valid_o        (),
+      .rsp2_tag_o          (),
+      .rsp2_gen_o          (),
+      .rsp2_data_o         (),
+      .rsp2_gen_mismatch_o (),
+      .rsp2_never_written_o(),
       .o_wr_ctr            (prf_wr_ctr_o),
       .o_rd_ctr            (prf_rd_ctr_o),
       .o_conflict_ctr      (prf_conflict_ctr_o),

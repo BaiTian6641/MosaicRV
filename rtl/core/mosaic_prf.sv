@@ -241,6 +241,18 @@ module mosaic_prf (
     output logic [MPRF_BANKS-1:0]                             rsp_gen_mismatch_o,
     output logic [MPRF_BANKS-1:0]                             rsp_never_written_o,
 
+    // ----------------------------------------- optional 2nd read port per bank
+    input  logic [MPRF_BANKS-1:0]                             rd2_valid_i = '0,
+    output logic [MPRF_BANKS-1:0]                             rd2_ready_o,
+    input  logic [MPRF_BANKS*MPRF_TAG_W-1:0]                  rd2_tag_i   = '0,
+    input  logic [MPRF_BANKS*MPRF_GEN_W-1:0]                  rd2_gen_i   = '0,
+    output logic [MPRF_BANKS-1:0]                             rsp2_valid_o,
+    output logic [MPRF_BANKS*MPRF_TAG_W-1:0]                  rsp2_tag_o,
+    output logic [MPRF_BANKS*MPRF_GEN_W-1:0]                  rsp2_gen_o,
+    output logic [MPRF_BANKS*MPRF_XLEN-1:0]                   rsp2_data_o,
+    output logic [MPRF_BANKS-1:0]                             rsp2_gen_mismatch_o,
+    output logic [MPRF_BANKS-1:0]                             rsp2_never_written_o,
+
     // ------------------------------------------------ testbench-visible status
     output logic [31:0]                                      o_wr_ctr,
     output logic [31:0]                                      o_rd_ctr,
@@ -262,9 +274,12 @@ module mosaic_prf (
   logic                  wr_applied   [MPRF_BANKS];
 
   // -------------------------------------------------------------- read decode
-  logic [MPRF_BANK_W-1:0] rd_bank  [MPRF_BANKS];
-  logic [MPRF_ROW_W-1:0]  rd_row   [MPRF_BANKS];
-  logic                  rd_range [MPRF_BANKS];
+  logic [MPRF_BANK_W-1:0] rd_bank   [MPRF_BANKS];
+  logic [MPRF_ROW_W-1:0]  rd_row    [MPRF_BANKS];
+  logic                  rd_range  [MPRF_BANKS];
+  logic [MPRF_BANK_W-1:0] rd2_bank  [MPRF_BANKS];
+  logic [MPRF_ROW_W-1:0]  rd2_row   [MPRF_BANKS];
+  logic                  rd2_range [MPRF_BANKS];
 
   // Combinational temporaries, declared here rather than inside the always_comb
   // so that both Verilator and Yosys see only declarations they already handle
@@ -273,6 +288,10 @@ module mosaic_prf (
   logic [MPRF_ROW_W-1:0]  arb_row;
   logic                  arb_conflict;
   logic                  arb_bypass;
+  logic [MPRF_BANK_W-1:0] arb2_bank;
+  logic [MPRF_ROW_W-1:0]  arb2_row;
+  logic                  arb2_conflict;
+  logic                  arb2_bypass;
 
   // --------------------------------------------------------- counter deltas
   logic [31:0] wr_hits;
@@ -343,9 +362,12 @@ module mosaic_prf (
   // ----------------------------------------------------------- read decoding
   always_comb begin
     for (int s = 0; s < MPRF_BANKS; s++) begin
-      rd_bank[s]  = bank_of(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
-      rd_row[s]   = row_of(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
-      rd_range[s] = in_range(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+      rd_bank[s]   = bank_of(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+      rd_row[s]    = row_of(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+      rd_range[s]  = in_range(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+      rd2_bank[s]  = bank_of(rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+      rd2_row[s]   = row_of(rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+      rd2_range[s] = in_range(rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
     end
   end
 
@@ -435,6 +457,79 @@ module mosaic_prf (
             rsp_never_written_o[s] = 1'b0;
 `else
             rsp_never_written_o[s] = 1'b1;
+`endif
+          end
+        end
+      end
+    end
+  end
+
+  // Optional 2nd read port per bank (independent 1R bank array view with same
+  // write-through bypass; idle when rd2_valid_i == '0).
+  always_comb begin
+    arb2_bank     = '0;
+    arb2_row      = '0;
+    arb2_conflict = 1'b0;
+    arb2_bypass   = 1'b0;
+
+    for (int s = 0; s < MPRF_BANKS; s++) begin
+      rd2_ready_o[s]                         = 1'b0;
+      rsp2_valid_o[s]                        = 1'b0;
+      rsp2_tag_o[s*MPRF_TAG_W +: MPRF_TAG_W] = rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W];
+      rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = '0;
+      rsp2_data_o[s*MPRF_XLEN +: MPRF_XLEN]  = '0;
+      rsp2_gen_mismatch_o[s]                 = 1'b0;
+      rsp2_never_written_o[s]                = 1'b0;
+    end
+
+    for (int s = 0; s < MPRF_BANKS; s++) begin
+      if (rd2_valid_i[s]) begin
+        arb2_bank     = rd2_bank[s];
+        arb2_row      = rd2_row[s];
+        arb2_conflict = 1'b0;
+        for (int p = 0; p < s; p++) begin
+          if (rd2_ready_o[p] && (rd2_bank[p] == arb2_bank)) arb2_conflict = 1'b1;
+        end
+        if (!arb2_conflict) begin
+          rd2_ready_o[s]  = 1'b1;
+          rsp2_valid_o[s] = 1'b1;
+`ifdef MOSAIC_PRF_MUTANT_NO_WRITE_THROUGH
+          arb2_bypass = 1'b0;
+`else
+          arb2_bypass = wr_applied[arb2_bank] && (wr_row_addr[arb2_bank] == arb2_row);
+`endif
+          if (rd2_range[s] && (arb2_bypass || valid_q[arb2_bank][arb2_row])) begin
+            if (arb2_bypass) begin
+              rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] =
+                  wr_gen_i[arb2_bank*MPRF_GEN_W +: MPRF_GEN_W];
+              rsp2_data_o[s*MPRF_XLEN +: MPRF_XLEN] =
+                  wr_data_i[arb2_bank*MPRF_XLEN +: MPRF_XLEN];
+`ifdef MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN
+              rsp2_gen_mismatch_o[s] = 1'b0;
+`else
+              rsp2_gen_mismatch_o[s] =
+                  (wr_gen_i[arb2_bank*MPRF_GEN_W +: MPRF_GEN_W] !=
+                   rd2_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W]);
+`endif
+            end else begin
+              rsp2_data_o[s*MPRF_XLEN +: MPRF_XLEN] =
+                  data_q[arb2_bank][arb2_row];
+`ifdef MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN
+              rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] =
+                  rd2_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W];
+              rsp2_gen_mismatch_o[s] = 1'b0;
+`else
+              rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] =
+                  gen_q[arb2_bank][arb2_row];
+              rsp2_gen_mismatch_o[s] =
+                  (gen_q[arb2_bank][arb2_row] != rd2_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W]);
+`endif
+            end
+          end else begin
+`ifdef MOSAIC_PRF_MUTANT_NEVER_WRITTEN_VALID
+            rsp2_never_written_o[s] = 1'b0;
+`else
+            rsp2_never_written_o[s] = 1'b1;
 `endif
           end
         end

@@ -98,9 +98,13 @@ localparam int unsigned CORE_ARCH_N  = mosaic_cfg_pkg::MOSAIC_ARCH_INT_REGS;
 localparam int unsigned CORE_PRF_N   = mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES;
 localparam int unsigned CORE_MAP_W   = CORE_TAG_W + CORE_IGEN_W;
 localparam bit          CORE_MCU_OPT         = (CORE_DECODE_W == 1) && (CORE_ALLOC_N == 1);
+localparam bit          CORE_MCU_HP          = (CORE_ALLOC_N == 4) && (CORE_ROB_N <= 64);
 localparam bit          CORE_P0_LEGACY       = (CORE_DECODE_W == 1) && (CORE_ALLOC_N == 2);
-// Wave 12C-2: Chimera Dual-Dest (rd2) super-fusion on narrow/MCU tiers (W1, W1.5, W2)
-localparam bit          CORE_DUAL_DST        = (CORE_ALLOC_N <= 2) && !CORE_P0_LEGACY;
+localparam bit          CORE_DUAL_PRF_RD     = !CORE_P0_LEGACY && (CORE_ALLOC_N >= 2);
+localparam int unsigned CORE_DSP_EXTRA_RQ    = (CORE_ALLOC_N > 1) ? (3 * (CORE_ALLOC_N - 1)) : 0;
+localparam int unsigned CORE_DSP_ERQ_N       = (CORE_DSP_EXTRA_RQ > 0) ? CORE_DSP_EXTRA_RQ : 1;
+// Wave 12C-2 / 12D-2: Chimera Dual-Dest (rd2) super-fusion on narrow/MCU tiers (W1, W1.5, W2, W4-Chimera-MCU)
+localparam bit          CORE_DUAL_DST        = ((CORE_ALLOC_N <= 2) || CORE_MCU_HP) && !CORE_P0_LEGACY;
 localparam int unsigned CORE_REN_ALLOC_N     = CORE_DUAL_DST ? (2 * CORE_ALLOC_N) : CORE_ALLOC_N;
 localparam int unsigned CORE_REN_RET_N       = CORE_DUAL_DST ? (2 * CORE_RET_N)   : CORE_RET_N;
 localparam bit          CORE_DUAL_MEM        = (mosaic_cfg_pkg::MOSAIC_LSU_UNITS >= 2) ||
@@ -108,7 +112,9 @@ localparam bit          CORE_DUAL_MEM        = (mosaic_cfg_pkg::MOSAIC_LSU_UNITS
 localparam bit          CORE_WB_HAS_ST_PORT  = 1'b1;
 localparam bit          CORE_CLU_DUAL_WB     = (mosaic_cfg_pkg::MOSAIC_ALU_PER_CLUSTER >= 2);
 localparam bit          CORE_CLU_DUAL_INS    = CORE_CLU_DUAL_WB;
-localparam bit          CORE_DUAL_FPMD       = (CORE_ALLOC_N >= 4) && (CORE_CLUSTERS >= 2);
+localparam bit          CORE_DUAL_FPMD       = (CORE_ALLOC_N >= 4) && (CORE_CLUSTERS >= 2) &&
+                                               (mosaic_cfg_pkg::MOSAIC_MULDIV_UNITS >= 2) &&
+                                               (mosaic_cfg_pkg::MOSAIC_FP_UNITS >= 2);
 localparam bit          CORE_VEC_VIQ         = (CORE_ALLOC_N >= 4);
 // Wave 10D-1 / Wave 10M / Wave 12B: byte-exact Tile-L0 SQ overlap, demand-load-priority L1D
 // drain arbitration, and 128b-GHR BPU update queue enabled across W1..W10 tiers.
@@ -118,9 +124,9 @@ localparam bit          CORE_LQ_PRIO_ARB     = 1'b1;
 localparam bit          CORE_BPU_UPD_Q       = 1'b1;
 // Wave 10D-3 / Wave 12B: Non-Blocking Hit-Under-Miss L1D + OOO LQ + Radix-16 FDIV/FSQRT across W1..W10
 localparam bit          CORE_L1D_NB_EN       = 1'b1;
-// Wave 11B: 4-Bank pa[6] Unreset 1R1W SRAM Tile-L0 + Dual Parallel L1D Fills on W4..W10
-// (W1 & W2 keep SYNC_DATA_RD=0 zero-wait DTCM-style combinational L0)
-localparam bit          CORE_L0_WAVE11B      = (CORE_ALLOC_N >= 4);
+// Wave 11B: 4-Bank pa[6] Unreset 1R1W SRAM Tile-L0 + Dual Parallel L1D Fills on W4..W10 (ROB > 64)
+// (W1, W1.5, W2, and W4-Chimera-MCU keep SYNC_DATA_RD=0 zero-wait DTCM-style combinational L0)
+localparam bit          CORE_L0_WAVE11B      = (CORE_ALLOC_N >= 4) && !CORE_MCU_HP;
 localparam int unsigned CORE_WB_CLU_SRCS     = CORE_CLU_DUAL_WB ? (2 * CORE_CLUSTERS) : CORE_CLUSTERS;
 localparam bit          CORE_CLU_DUAL_FUS    = CORE_DUAL_DST && CORE_CLU_DUAL_WB;
 localparam int unsigned CORE_WB_FUS_CLU      = CORE_DUAL_DST ? (CORE_CLU_DUAL_FUS ? (2 * CORE_CLUSTERS) : CORE_CLUSTERS) : 0;
@@ -902,7 +908,8 @@ module mosaic_core #(
   localparam bit          CORE_FUSION_2TO1     = FORCE_WAVE10D4 || 1'b1;
   localparam bit          CORE_FE_PROG_EN      = FORCE_WAVE10D4 || 1'b1;
   localparam logic [31:0] FE_POLICY_WARL_MASK  = 32'h0001_FFFF;
-  localparam int unsigned FE_PREFUS_W          = (CORE_FUSION_2TO1 && CORE_MCU_OPT) ? 2 : CORE_DECODE_W;
+  localparam int unsigned FE_PREFUS_W          = (CORE_FUSION_2TO1 && CORE_MCU_OPT) ? 2
+                                               : ((CORE_FUSION_2TO1 && CORE_MCU_HP) ? 8 : CORE_DECODE_W);
   localparam int unsigned FE_PREFUS_CNT_W      = (FE_PREFUS_W <= 1) ? 1 : $clog2(FE_PREFUS_W + 1);
   localparam int unsigned FE_PREFUS_IDX_W      = (FE_PREFUS_W <= 1) ? 1 : $clog2(FE_PREFUS_W);
   localparam int unsigned CORE_QMAP_OBS_W      = CORE_QMAP_EN ? 8 : 0;
@@ -1053,7 +1060,6 @@ module mosaic_core #(
   logic [31:0]                 fus_iq_bits     [0:CORE_DECODE_W-1];
   logic [FE_PREFUS_CNT_W-1:0]  fe_consumed_raw_cnt_c;
   logic [CORE_XLEN-1:0]        fe_eff_next_pc_c;
-  logic                        fe_w1_fused_c;
   logic [1:0]                  fus_inhibit_cnt_q;
   logic                        fus_defuse_redir_c;
   logic                        fus_defuse_st_arm_c;
@@ -1110,6 +1116,11 @@ module mosaic_core #(
   logic [2:0]                disp_rq_valid, disp_rq_written;
   logic [2:0][CORE_TAG_W-1:0]  disp_rq_tag;
   logic [2:0][CORE_IGEN_W-1:0] disp_rq_gen;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [CORE_DSP_ERQ_N-1:0]              disp_rqx_valid, disp_rqx_written;
+  logic [CORE_DSP_ERQ_N*CORE_TAG_W-1:0]   disp_rqx_tag;
+  logic [CORE_DSP_ERQ_N*CORE_IGEN_W-1:0]  disp_rqx_gen;
+  /* verilator lint_on UNUSEDSIGNAL */
 
   // rename
   logic ren_alloc_req [0:CORE_ALLOC_N-1];
@@ -1472,6 +1483,13 @@ module mosaic_core #(
   logic [CORE_BANKS*CORE_PGEN_W-1:0] prf_rd_gen;
   logic [CORE_BANKS-1:0]          prf_rsp_valid, prf_rsp_bad, prf_rsp_never;
   logic [CORE_BANKS*CORE_XLEN-1:0] prf_rsp_data;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [CORE_BANKS-1:0]          prf_rd2_valid;
+  logic [CORE_BANKS*CORE_TAG_W-1:0]  prf_rd2_tag;
+  logic [CORE_BANKS*CORE_PGEN_W-1:0] prf_rd2_gen;
+  logic [CORE_BANKS-1:0]          prf_rsp2_valid, prf_rsp2_bad, prf_rsp2_never;
+  logic [CORE_BANKS*CORE_XLEN-1:0] prf_rsp2_data;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [31:0]               wb_wr_ctr, wb_wake_ctr, wb_stale_ctr, wb_dup_ctr;
   logic [31:0]               wb_collision_ctr, wb_drop_ctr;
 
@@ -2737,7 +2755,8 @@ module mosaic_core #(
   logic                       uc_imc_dc_req_valid_c, uc_imc_dc_req_ready_c;
   logic [1:0]                 dc_cpu_req_pbmt_c;
   logic [CORE_DC_ID_W-1:0]    dc_cpu_req_id_c;
-  logic                       uc_l0_fast_fire_c, uc_l0_fast2_fire_c, uc_l0_tok_direct0_c;
+  logic                       uc_l0_fast_fire_c, uc_l0_fast2_fire_c, uc_l0_tok_direct0_c, uc_l0_tok_direct1_c;
+  logic [63:0]                uc_l0_req2_data_w;
   logic [63:0]                uc_tok_val_data_w, uc_l0_src_data_c;
   logic                       uc_l0_rsp_valid_q, uc_l0_rsp2_valid_q;
   mosaic_uop_pkg::lsu_rsp_t   uc_l0_rsp_q, uc_l0_rsp2_q;
@@ -2834,7 +2853,6 @@ module mosaic_core #(
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
-  localparam int unsigned FE_DEC_IDX_W = (CORE_DECODE_W <= 1) ? 1 : $clog2(CORE_DECODE_W);
 
   logic [63:0]                pmp_f2_req_addr_c;
   logic [3:0]                 pmp_f2_req_bytes_c;
@@ -4140,7 +4158,7 @@ module mosaic_core #(
     logic [543:0]              st_pad_v;
     logic [6:0]                st_off_v;
     logic [15:0]               sl_lo16_v;
-    logic                      sl_rvc_v, sl_fits_v;
+    logic                      sl_rvc_v, sl_fits_v, sl_tail_jal_v;
     logic [31:0]               sl_raw_v;
     /* verilator lint_off UNUSEDSIGNAL */
     fe_predec_t                sl_pre_v;
@@ -4196,6 +4214,7 @@ module mosaic_core #(
     sl_lo16_v             = 16'd0;
     sl_rvc_v              = 1'b0;
     sl_fits_v             = 1'b0;
+    sl_tail_jal_v         = 1'b0;
     sl_raw_v              = 32'd0;
     sl_pre_v              = '0;
     fe_pkt_push_valid_c   = fe_lb_replay_active_c ? 1'b1 : fe_q_push_valid_c;
@@ -4521,7 +4540,9 @@ module mosaic_core #(
             sl_raw_v  = sl_rvc_v ? {16'd0, sl_lo16_v}
                                  : st_pad_v[{3'b000, st_off_v[5:0]} * 8 +: 32];
             sl_pre_v  = fe_predec(st_pc_v, sl_raw_v);
-            if (sl_fits_v && !sl_pre_v.is_ctrl) begin
+            sl_tail_jal_v = !seen_ctrl2 && sl_pre_v.is_jal && !sl_pre_v.is_call &&
+                            (fe_pf_cnt_q <= FE_PFIFO_CNT_W'(FE_PFIFO_N - 2));
+            if (sl_fits_v && (!sl_pre_v.is_ctrl || sl_tail_jal_v)) begin
               fe_pkt_push_count_c        = FE_PREFUS_CNT_W'(l + 1);
               fe_pkt_pc_c[l]             = st_pc_v;
               fe_pkt_bits_c[l]           = sl_raw_v;
@@ -4529,20 +4550,21 @@ module mosaic_core #(
               fe_pkt_pmp_c[l]            = 1'b0;
               fe_pkt_fault_c[l]          = 1'b0;
               fe_pkt_xcause_c[l]         = mosaic_pkg::EXC_INSN_ACCESS[4:0];
-              fe_pkt_push_is_ctrl[l]     = 1'b0;
+              fe_pkt_push_is_ctrl[l]     = sl_tail_jal_v;
               fe_pkt_push_is_branch[l]   = 1'b0;
-              fe_pkt_push_is_jal[l]      = 1'b0;
+              fe_pkt_push_is_jal[l]      = sl_tail_jal_v;
               fe_pkt_push_is_jalr[l]     = 1'b0;
               fe_pkt_push_is_call[l]     = 1'b0;
               fe_pkt_push_is_ret[l]      = 1'b0;
               fe_pkt_push_ras_pop[l]     = 1'b0;
               fe_pkt_push_ras_push[l]    = 1'b0;
               fe_pkt_push_link_pc[l]     = sl_pre_v.link_pc;
-              fe_pkt_push_pred_taken[l]  = 1'b0;
-              fe_pkt_push_pred_target[l] = sl_pre_v.link_pc;
+              fe_pkt_push_pred_taken[l]  = sl_tail_jal_v;
+              fe_pkt_push_pred_target[l] = sl_tail_jal_v ? sl_pre_v.imm_target : sl_pre_v.link_pc;
               last_packed_l              = FE_PREFUS_IDX_W'(l);
               st_off_v                   = st_off_v + (sl_rvc_v ? 7'd2 : 7'd4);
               st_pc_v                    = sl_pre_v.link_pc;
+              if (sl_tail_jal_v) st_open_v = 1'b0;
             end else begin
               st_open_v = 1'b0;
             end
@@ -8187,8 +8209,14 @@ module mosaic_core #(
     logic [1:0]              a2_s1_sel_v, a2_s2_sel_v;
     logic [4:0]              a2_r1_v, a2_r2_v, a2_r3_v;
     logic [11:0]             a2_imm12_v;
+    int unsigned             raw_lim_v, consumed_n_v;
+    logic [FE_PREFUS_IDX_W-1:0] last_raw_v, last_c_v;
     skip_next_v           = 1'b0;
     out_n_v               = 0;
+    raw_lim_v             = 0;
+    consumed_n_v          = 0;
+    last_raw_v            = {FE_PREFUS_IDX_W{1'b0}};
+    last_c_v              = {FE_PREFUS_IDX_W{1'b0}};
     can_pair_base_v       = 1'b0;
     can_pair_v            = 1'b0;
     can_pair_ld_v         = 1'b0;
@@ -8228,7 +8256,6 @@ module mosaic_core #(
     a2_r2_v               = 5'd0;
     a2_r3_v               = 5'd0;
     a2_imm12_v            = 12'd0;
-    fe_w1_fused_c         = 1'b0;
     fe_fus_ext_inc_c      = 4'd0;
     fus_iq_push_count     = {CORE_GRP_CNT_W{1'b0}};
     fe_consumed_raw_cnt_c = fe_pkt_push_count_c;
@@ -8246,15 +8273,19 @@ module mosaic_core #(
       fus_iq_push_count = grp_prov_cnt;
     end else if (!allow_fus_v) begin
       if (FE_PREFUS_W > CORE_DECODE_W) begin
-        // W1 without fusion: consume only lane 0
-        fus_iq_push_count     = CORE_GRP_CNT_W'(1);
-        fe_consumed_raw_cnt_c = FE_PREFUS_CNT_W'(1);
+        // Peek-N without fusion: consume at most CORE_DECODE_W raw insns
+        raw_lim_v = (int'(fe_pkt_push_count_c) < int'(CORE_DECODE_W))
+                  ? int'(fe_pkt_push_count_c) : int'(CORE_DECODE_W);
+        fus_iq_push_count     = CORE_GRP_CNT_W'(raw_lim_v);
+        fe_consumed_raw_cnt_c = FE_PREFUS_CNT_W'(raw_lim_v);
+        last_raw_v            = (raw_lim_v > 0) ? FE_PREFUS_IDX_W'(raw_lim_v - 1) : {FE_PREFUS_IDX_W{1'b0}};
         /* verilator lint_off CMPCONST */
-        if (!fe_pkt_pmp_c[0] && !fe_pkt_fault_c[0] && (32'(fe_pkt_push_count_c) > 32'd1)) begin
+        if ((raw_lim_v > 0) && (raw_lim_v < int'(fe_pkt_push_count_c)) &&
+            !fe_pkt_pmp_c[last_raw_v] && !fe_pkt_fault_c[last_raw_v]) begin
         /* verilator lint_on CMPCONST */
-          fe_eff_next_pc_c = (fe_pkt_push_is_ctrl[0] && fe_pkt_push_pred_taken[0])
-                           ? fe_pkt_push_pred_target[0]
-                           : fe_pkt_push_link_pc[0];
+          fe_eff_next_pc_c = (fe_pkt_push_is_ctrl[last_raw_v] && fe_pkt_push_pred_taken[last_raw_v])
+                           ? fe_pkt_push_pred_target[last_raw_v]
+                           : fe_pkt_push_link_pc[last_raw_v];
         end
       end else begin
         fus_iq_push_count = CORE_GRP_CNT_W'(fe_pkt_push_count_c);
@@ -8489,8 +8520,8 @@ module mosaic_core #(
               f_c.fus_len0     = grp_lane_len[i];
               do_fus_v         = 1'b1;
               is_ext_fus_v     = 1'b1;
-            // Pattern 16b (Wave 12C-2): Dual-Dest c.mv/addi + scalar int load (e.g., c.mv s8, t2; ld t2, 0(s8); trap de-fusion)
-            end else if (CORE_DUAL_DST && fe_policy_eff_c[7] && !b_c.is_jal && !b_c.is_jalr &&
+            // Pattern 16b (Wave 12C-2): Dual-Dest c.mv/addi + scalar int load (narrow W1/W1.5/W2; preserves mem_ins2 on 4-wide W4-MCU)
+            end else if (CORE_DUAL_DST && (CORE_ALLOC_N <= 2) && fe_policy_eff_c[7] && !b_c.is_jal && !b_c.is_jalr &&
                          a_c.uses_alu && (a_c.alu_op == mosaic_pkg::ALU_ADD) &&
                          a_c.uses_rs1 && !a_c.uses_rs2 && a_c.uses_imm && !a_c.is_auipc &&
                          (a_c.imm == {{52{a_c.imm[11]}}, a_c.imm[11:0]}) &&
@@ -8740,8 +8771,12 @@ module mosaic_core #(
                   a2_ok_v = 1'b0;
                 end
               end
-              // On wide tiers (CORE_ALLOC_N >= 4), require true dependency when rd matches
-              if (!CORE_DUAL_DST && !a2_dep1_v && !a2_dep2_v) a2_ok_v = 1'b0;
+              // On 4-wide W4-MCU (4 ALUs/cycle), only fuse true dependent ALU->ALU chains
+              // (cutting 1c critical-path latency) and skip 0-cycle constant producers (c.li/lui).
+              if ((CORE_ALLOC_N >= 4) &&
+                  ((!a2_dep1_v && !a2_dep2_v) || (!a_c.uses_rs1 && !a_c.uses_rs2))) begin
+                a2_ok_v = 1'b0;
+              end
               if (a2_ok_v) begin
                 f_c                  = a_c;
                 f_c.uses_rs1         = a2_u1_v;
@@ -8809,8 +8844,8 @@ module mosaic_core #(
               f_len_v          = grp_lane_len[i + 1];
               do_fus_v         = 1'b1;
               is_ext_fus_v     = 1'b1;
-            // Pattern 17 (Wave 12C-2): Dual-Dest scalar int load + independent imm12/mv ALU (e.g., lh+c.addiw, c.lbu+c.addi; trap de-fusion)
-            end else if (CORE_DUAL_DST && fe_policy_eff_c[7] && fus_imm12_alu_ok_fn(b_c) &&
+            // Pattern 17 (Wave 12C-2): Dual-Dest scalar int load + independent imm12/mv ALU (narrow W1/W1.5/W2; preserves mem_ins2 & OOO load issue on 4-wide W4-MCU)
+            end else if (CORE_DUAL_DST && (CORE_ALLOC_N <= 2) && fe_policy_eff_c[7] && fus_imm12_alu_ok_fn(b_c) &&
                          (b_c.rd != a_c.rd) && (!b_c.uses_rs1 || (b_c.rs1 != a_c.rd))) begin
               f_c              = a_c;
               f_c.alu_op       = b_c.alu_op;
@@ -8896,23 +8931,26 @@ module mosaic_core #(
           fus_iq_bits[out_n_v] = f_bits_v;
           out_n_v              = out_n_v + 1;
           if (do_fus_v) begin
-            skip_next_v = 1'b1;
+            skip_next_v  = 1'b1;
+            consumed_n_v = i + 2;
             if (is_ext_fus_v) fe_fus_ext_inc_c = fe_fus_ext_inc_c + 4'd1;
-            if ((FE_PREFUS_W > CORE_DECODE_W) && (i == 0)) fe_w1_fused_c = 1'b1;
+          end else begin
+            consumed_n_v = i + 1;
           end
         end
       end
       fus_iq_push_count = CORE_GRP_CNT_W'(out_n_v);
       if (FE_PREFUS_W > CORE_DECODE_W) begin
-        // W1 peek-2 mode: consume 2 raw insns iff lane 0+1 fused, else consume 1
-        fe_consumed_raw_cnt_c = fe_w1_fused_c ? FE_PREFUS_CNT_W'(2) : FE_PREFUS_CNT_W'(1);
+        // Generalized Peek-N -> Emit-M mode (W1: 2->1, W4-Chimera-MCU: 8->4)
+        fe_consumed_raw_cnt_c = FE_PREFUS_CNT_W'(consumed_n_v);
+        last_c_v              = (consumed_n_v > 0) ? FE_PREFUS_IDX_W'(consumed_n_v - 1) : {FE_PREFUS_IDX_W{1'b0}};
         /* verilator lint_off CMPCONST */
-        if (!fe_w1_fused_c && !fe_pkt_pmp_c[0] && !fe_pkt_fault_c[0] &&
-            (32'(fe_pkt_push_count_c) > 32'd1)) begin
+        if ((consumed_n_v > 0) && (consumed_n_v < int'(fe_pkt_push_count_c)) &&
+            !fe_pkt_pmp_c[last_c_v] && !fe_pkt_fault_c[last_c_v]) begin
         /* verilator lint_on CMPCONST */
-          fe_eff_next_pc_c = (fe_pkt_push_is_ctrl[0] && fe_pkt_push_pred_taken[0])
-                           ? fe_pkt_push_pred_target[0]
-                           : fe_pkt_push_link_pc[0];
+          fe_eff_next_pc_c = (fe_pkt_push_is_ctrl[last_c_v] && fe_pkt_push_pred_taken[last_c_v])
+                           ? fe_pkt_push_pred_target[last_c_v]
+                           : fe_pkt_push_link_pc[last_c_v];
         end
       end
     end
@@ -9897,9 +9935,9 @@ module mosaic_core #(
         assign ren2_alloc_rd[2*a + 1]    = (dbuf_ctl[a].is_fused && dbuf_ctl[a].fus_dst2_v)
                                            ? dbuf_ctl[a].fus_rd2 : 5'd0;
         assign ren2_alloc_is_fp[2*a + 1] = 1'b0;
-        // Bias dst2 onto a disjoint PRF bank (stride +CORE_ALLOC_N on 1-cluster W1.5, +1 on 2-cluster W2 / 1-wide W1)
+        // Bias dst2 onto a disjoint PRF bank across all allocations in the bundle
         assign ren2_bias_bank[2*a + 1]   = CORE_BANK_W'((32'(fab_alloc_bank[a]) +
-                                            (((CORE_CLUSTERS == 1) && (CORE_BANKS > CORE_ALLOC_N)) ? 32'(CORE_ALLOC_N) : 32'd1)) % 32'(CORE_BANKS));
+                                            ((CORE_BANKS > CORE_ALLOC_N) ? 32'(CORE_ALLOC_N) : 32'd1)) % 32'(CORE_BANKS));
         assign ren2_br_ckpt_take[2*a + 1] = br_ckpt_take_c[a];
         assign ren2_br_ckpt_id[(2*a + 1)*CORE_BR_CKPT_W +: CORE_BR_CKPT_W] =
             br_ckpt_id_flat_c[a*CORE_BR_CKPT_W +: CORE_BR_CKPT_W];
@@ -9994,8 +10032,9 @@ module mosaic_core #(
       .alloc_old_valid  (),
       .alloc_old_tag    (),
       .alloc_old_gen    (),
-      .alloc_bias_en    (fab_dyn_bank),
-      .alloc_bias_bank  (ren2_bias_bank),
+      .alloc_bias_en       (fab_dyn_bank),
+      .alloc_bias_bank     (ren2_bias_bank),
+      .alloc_bias_mod_en_i (fe_fast_fetch_en_i),
       .rs_addr          (ren2_rs_addr),
       .rs_is_fp         (ren2_rs_is_fp),
       .rs_is_x0         (ren2_rs_is_x0),
@@ -12697,7 +12736,11 @@ module mosaic_core #(
     lq_result2_ready    = CORE_DUAL_MEM ? core_wb_prod_ready[CORE_WB_LSU2_SRC] : 1'b0;
     md_wb2_ready        = CORE_DUAL_DST ? core_wb_prod_ready[CORE_WB_MD2_SRC] : 1'b1;
   end
-  mosaic_wb_arbiter #(.SOURCES(CORE_WB_SOURCES), .EXTRA_WB(CORE_EXTRA_WB)) u_wb (
+  mosaic_wb_arbiter #(
+      .SOURCES (CORE_WB_SOURCES),
+      .EXTRA_WB(CORE_EXTRA_WB),
+      .EXTRA_RQ(CORE_DSP_EXTRA_RQ)
+  ) u_wb (
       .clk                 (clk),
       .rst                 (rst),
       .prod_ev             (core_wb_prod_ev),
@@ -12807,7 +12850,11 @@ module mosaic_core #(
       .o_pubx_valid        (o_wb_pubx_valid),
       .o_pubx_index        (o_wb_pubx_index),
       .o_pubx_gen          (o_wb_pubx_gen),
-      .o_pubx_value        (o_wb_pubx_value)
+      .o_pubx_value        (o_wb_pubx_value),
+      .qx_valid_i          (disp_rqx_valid),
+      .qx_tag_i            (disp_rqx_tag),
+      .qx_gen_i            (disp_rqx_gen),
+      .qx_written_o        (disp_rqx_written)
   );
 
   // ==========================================================================
@@ -12831,6 +12878,16 @@ module mosaic_core #(
       .rsp_data_o          (prf_rsp_data),
       .rsp_gen_mismatch_o  (prf_rsp_bad),
       .rsp_never_written_o (prf_rsp_never),
+      .rd2_valid_i         (CORE_DUAL_PRF_RD ? prf_rd2_valid : '0),
+      .rd2_ready_o         (),
+      .rd2_tag_i           (prf_rd2_tag),
+      .rd2_gen_i           (prf_rd2_gen),
+      .rsp2_valid_o        (prf_rsp2_valid),
+      .rsp2_tag_o          (),
+      .rsp2_gen_o          (),
+      .rsp2_data_o         (prf_rsp2_data),
+      .rsp2_gen_mismatch_o (prf_rsp2_bad),
+      .rsp2_never_written_o(prf_rsp2_never),
       .o_wr_ctr            (),
       .o_rd_ctr            (),
       .o_conflict_ctr      (),
@@ -12842,7 +12899,12 @@ module mosaic_core #(
   // ==========================================================================
   // 10. Dispatch
   // ==========================================================================
-  mosaic_dispatch #(.LANES(CORE_ALLOC_N), .EXTRA_WU(CORE_EXTRA_WU)) u_disp (
+  mosaic_dispatch #(
+      .LANES      (CORE_ALLOC_N),
+      .EXTRA_WU   (CORE_EXTRA_WU),
+      .EXTRA_RQ   (CORE_DSP_EXTRA_RQ),
+      .DUAL_PRF_RD(CORE_DUAL_PRF_RD)
+  ) u_disp (
       .clk              (clk),
       .rst              (rst),
       .fab_dyn          (fab_dyn_steer),
@@ -12979,6 +13041,10 @@ module mosaic_core #(
       .rq_tag           (disp_rq_tag),
       .rq_gen           (disp_rq_gen),
       .rq_written       (disp_rq_written),
+      .rqx_valid_o      (disp_rqx_valid),
+      .rqx_tag_o        (disp_rqx_tag),
+      .rqx_gen_o        (disp_rqx_gen),
+      .rqx_written_i    (disp_rqx_written),
       .prf_rd_valid     (prf_rd_valid),
       .prf_rd_tag       (prf_rd_tag),
       .prf_rd_gen       (prf_rd_gen),
@@ -12986,6 +13052,13 @@ module mosaic_core #(
       .prf_rsp_gen_mismatch (prf_rsp_bad),
       .prf_rsp_never_written(prf_rsp_never),
       .prf_rsp_data     (prf_rsp_data),
+      .prf_rd2_valid    (prf_rd2_valid),
+      .prf_rd2_tag      (prf_rd2_tag),
+      .prf_rd2_gen      (prf_rd2_gen),
+      .prf_rsp2_valid   (prf_rsp2_valid),
+      .prf_rsp2_gen_mismatch (prf_rsp2_bad),
+      .prf_rsp2_never_written(prf_rsp2_never),
+      .prf_rsp2_data    (prf_rsp2_data),
       .c_ins_valid     (c_ins_valid),
       .c_ins_ready     (c_ins_ready),
       .c_ins_uop       (c_ins_uop),
@@ -17511,8 +17584,8 @@ module mosaic_core #(
       .ooo_wb_en_i          (CORE_L1D_NB_EN),
       .l0_hit0_i            (uc_l0_tok_direct0_c),
       .l0_data0_i           ((!CORE_L0_WAVE11B) ? uc_l0_src_data_c : uc_tok_val_data_w),
-      .l0_hit1_i            (1'b0),
-      .l0_data1_i           (64'd0)
+      .l0_hit1_i            (uc_l0_tok_direct1_c),
+      .l0_data1_i           (uc_l0_req2_data_w)
   );
 
   // One access class gets the wrong size: the store queue is always told the
@@ -19631,8 +19704,8 @@ module mosaic_core #(
       uc_fetch_ld_bad_c  = grp_in_fault || grp_in_pmp || grp_in_illegal;
     end else if (uc_b2_en_c && !(uc_b3_en_c && uc_sh_probe_valid_w)) begin
       if (iq_push_valid) begin
-        for (int unsigned l = 0; l < CORE_DECODE_W; l++) begin
-          if (!ld_found_v && (l < int'(iq_push_count)) &&
+        for (int unsigned l = 0; l < FE_PREFUS_W; l++) begin
+          if (!ld_found_v && (l < int'(fe_consumed_raw_cnt_c)) &&
               !fe_pkt_fault_c[l] && !fe_pkt_pmp_c[l] &&
               grp_ctl[l].valid && (grp_ctl[l].mem_kind == mosaic_pkg::MEM_LOAD)) begin
             ld_found_v         = 1'b1;
@@ -20725,20 +20798,20 @@ module mosaic_core #(
         uc_fetch_l1_pend_q <= 1'b0;
       end else if (!(uc_b3_en_c && uc_sh_probe_valid_w)) begin
         logic                  first_ld, second_ld;
-        logic [FE_DEC_IDX_W-1:0] second_idx;
+        logic [FE_PREFUS_IDX_W-1:0] second_idx;
         first_ld   = 1'b0;
         second_ld  = 1'b0;
-        second_idx = {FE_DEC_IDX_W{1'b0}};
+        second_idx = {FE_PREFUS_IDX_W{1'b0}};
         if (iq_push_valid) begin
-          for (int unsigned l = 0; l < CORE_DECODE_W; l++) begin
-            if ((l < int'(iq_push_count)) &&
+          for (int unsigned l = 0; l < FE_PREFUS_W; l++) begin
+            if ((l < int'(fe_consumed_raw_cnt_c)) &&
                 !fe_pkt_fault_c[l] && !fe_pkt_pmp_c[l] &&
                 grp_ctl[l].valid && (grp_ctl[l].mem_kind == mosaic_pkg::MEM_LOAD)) begin
               if (!first_ld) begin
                 first_ld = 1'b1;
               end else if (!second_ld) begin
                 second_ld  = 1'b1;
-                second_idx = FE_DEC_IDX_W'(l);
+                second_idx = FE_PREFUS_IDX_W'(l);
               end
             end
           end
@@ -21593,7 +21666,6 @@ module mosaic_core #(
 
   logic        uc_l0_req2_hit_w;
   /* verilator lint_off UNUSEDSIGNAL */
-  logic [63:0] uc_l0_req2_data_w;
   logic [63:0] uc_l0_req_rdata_q_w, uc_l0_req2_rdata_q_w;
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -21859,6 +21931,8 @@ module mosaic_core #(
                               !uc_l0_inv_cmo_c && !uc_l0_evict_blk1_c &&
                               !uc_l0_inv_all_c && !uc_l0_inv_ctx_c &&
                               !uc_l0_snoop_eff_c && !lq_flush;
+  assign uc_l0_tok_direct1_c = CORE_DUAL_MEM && CORE_L1D_NB_EN && uc_l0_fast2_fire_c &&
+                               !CORE_L0_WAVE11B;
   assign lq_req2_ready = uc_l0_fast2_fire_c || nb_ld1_accept_c;
 
   logic [63:0] uc_l0_ext2_data_c;
@@ -21896,7 +21970,7 @@ module mosaic_core #(
         uc_l0_rsp2_q.data <= uc_l0_ext2_sram_c;
         uc_l0_rsp2_held_q <= 1'b1;
       end
-      if (uc_l0_fast2_fire_c) begin
+      if (uc_l0_fast2_fire_c && !uc_l0_tok_direct1_c) begin
         uc_l0_rsp2_valid_q  <= 1'b1;
         uc_l0_rsp2_q.id     <= lq_req2.id;
         uc_l0_rsp2_q.fault  <= 1'b0;

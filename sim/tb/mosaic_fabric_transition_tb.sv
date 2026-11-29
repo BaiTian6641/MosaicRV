@@ -655,7 +655,8 @@ module mosaic_fabric_transition_tb (
       .o_pubx_valid      (),
       .o_pubx_index      (),
       .o_pubx_gen        (),
-      .o_pubx_value      ()
+      .o_pubx_value      (),
+      .qx_written_o      ()
   );
 
   assign wb_wu_valid_o = wba_wu_valid;
@@ -702,6 +703,13 @@ module mosaic_fabric_transition_tb (
       .rsp_data_o          (prf_rsp_data_bus),
       .rsp_gen_mismatch_o  (prf_rsp_gen_mismatch_o),
       .rsp_never_written_o (prf_rsp_never_written_o),
+      .rd2_ready_o         (),
+      .rsp2_valid_o        (),
+      .rsp2_tag_o          (),
+      .rsp2_gen_o          (),
+      .rsp2_data_o         (),
+      .rsp2_gen_mismatch_o (),
+      .rsp2_never_written_o(),
       .o_wr_ctr            (prf_wr_ctr_o),
       .o_rd_ctr            (prf_rd_ctr_o),
       .o_conflict_ctr      (prf_conflict_ctr_unused),

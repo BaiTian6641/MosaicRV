@@ -1320,7 +1320,8 @@ module mosaic_formal_coverage_tb (
       .o_pubx_valid      (),
       .o_pubx_index      (),
       .o_pubx_gen        (),
-      .o_pubx_value      ()
+      .o_pubx_value      (),
+      .qx_written_o      ()
   );
 
   mosaic_prf u_prf (
@@ -1341,6 +1342,13 @@ module mosaic_formal_coverage_tb (
       .rsp_data_o          (),
       .rsp_gen_mismatch_o  (),
       .rsp_never_written_o (),
+      .rd2_ready_o         (),
+      .rsp2_valid_o        (),
+      .rsp2_tag_o          (),
+      .rsp2_gen_o          (),
+      .rsp2_data_o         (),
+      .rsp2_gen_mismatch_o (),
+      .rsp2_never_written_o(),
       .o_wr_ctr            (prf_wr_ctr_o),
       .o_rd_ctr            (),
       .o_conflict_ctr      (),

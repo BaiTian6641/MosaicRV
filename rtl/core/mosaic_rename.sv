@@ -45,6 +45,7 @@ module mosaic_rename #(
     output logic [REN_GEN_W-1:0] alloc_old_gen [0:LANES-1],
     input logic alloc_bias_en,
     input logic [REN_BANK_W-1:0] alloc_bias_bank [0:LANES-1],
+    input logic alloc_bias_mod_en_i = 1'b0,
     input logic [4:0] rs_addr [0:3*LANES-1],
     input logic rs_is_fp [0:3*LANES-1],
     output logic rs_is_x0 [0:3*LANES-1],
@@ -205,7 +206,11 @@ module mosaic_rename #(
     for (int unsigned k = 0; k < LANES; k++) begin
       bias_bank_mask[k] = '0;
       for (int unsigned t = 0; t < REN_ENTRIES; t++) begin
-        if ((t >> ROW_W) == int'(alloc_bias_bank[k])) bias_bank_mask[k][t] = 1'b1;
+        if (alloc_bias_mod_en_i
+            ? ((t % REN_BANKS) == int'(alloc_bias_bank[k]))
+            : ((t >> ROW_W) == int'(alloc_bias_bank[k]))) begin
+          bias_bank_mask[k][t] = 1'b1;
+        end
       end
     end
   end

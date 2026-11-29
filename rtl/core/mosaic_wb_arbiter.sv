@@ -142,10 +142,12 @@ module mosaic_wb_arbiter #(
     // and the out-of-band completions.
     parameter int unsigned SOURCES   = mosaic_cfg_pkg::MOSAIC_CLUSTERS + 2,
     parameter int unsigned EXTRA_WB  = 0,
+    parameter int unsigned EXTRA_RQ  = 0,
     // The source-index width is clog2 of the arity, floored at one bit so
     // SOURCES == 1 elaborates. Declared here for fast_wb_idx_i port sizing.
     localparam int unsigned WBA_SEL_W = (SOURCES > 1) ? $clog2(SOURCES) : 1,
     localparam int unsigned WBA_EWB_N = (EXTRA_WB > 0) ? EXTRA_WB : 1,
+    localparam int unsigned WBA_ERQ_N = (EXTRA_RQ > 0) ? EXTRA_RQ : 1,
     localparam int unsigned WBA_EV_W  = $bits(mosaic_uop_pkg::wb_event_t)
 ) (
     input  logic                     clk,
@@ -296,7 +298,15 @@ module mosaic_wb_arbiter #(
     output logic [WBA_EWB_N-1:0]             o_pubx_valid,
     output logic [WBA_EWB_N*WBA_IDX_W-1:0]   o_pubx_index,
     output logic [WBA_EWB_N*WBA_RGEN_W-1:0]  o_pubx_gen,
-    output logic [WBA_EWB_N*WBA_XLEN-1:0]    o_pubx_value
+    output logic [WBA_EWB_N*WBA_XLEN-1:0]    o_pubx_value,
+
+    // ----------------------------------------- optional extra ready-table queries
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [WBA_ERQ_N-1:0]             qx_valid_i = '0,
+    input  logic [WBA_ERQ_N*WBA_TAG_W-1:0]   qx_tag_i   = '0,
+    input  logic [WBA_ERQ_N*WBA_IGEN_W-1:0]  qx_gen_i   = '0,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output logic [WBA_ERQ_N-1:0]             qx_written_o
 );
 
   // ------------------------------------------------------------- held events
@@ -836,6 +846,31 @@ module mosaic_wb_arbiter #(
       end
     end
   end
+
+  generate
+    if (EXTRA_RQ > 0) begin : g_extra_rq
+      always_comb begin
+        logic [WBA_TAG_W-1:0]  qt_v;
+        logic [WBA_IGEN_W-1:0] qg_v;
+        qt_v         = '0;
+        qg_v         = '0;
+        qx_written_o = '0;
+        for (int unsigned q = 0; q < EXTRA_RQ; q++) begin
+          qt_v = qx_tag_i[q*WBA_TAG_W +: WBA_TAG_W];
+          qg_v = qx_gen_i[q*WBA_IGEN_W +: WBA_IGEN_W];
+          if (qx_valid_i[q] && (32'(qt_v) < 32'(WBA_PRF_N))) begin
+`ifdef MOSAIC_WB_MUTANT_RT_TAG_ONLY
+            qx_written_o[q] = rt_valid[qt_v];
+`else
+            qx_written_o[q] = rt_valid[qt_v] && (rt_gen[qt_v] == qg_v);
+`endif
+          end
+        end
+      end
+    end else begin : g_no_extra_rq
+      assign qx_written_o = '0;
+    end
+  endgenerate
 
   // -------------------------------------------------------------- value stash
   logic [WBA_ROB_N-1:0]   stash_valid_q;

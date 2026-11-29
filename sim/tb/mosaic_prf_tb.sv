@@ -110,6 +110,7 @@ module mosaic_prf_tb (
     output logic [31:0]                       o_row_w
 );
 
+  /* verilator lint_off PINCONNECTEMPTY */
   mosaic_prf u_prf (
       .clk_i               (clk),
       .rst_i               (rst),
@@ -130,6 +131,13 @@ module mosaic_prf_tb (
       .rsp_data_o          (rsp_data_o),
       .rsp_gen_mismatch_o  (rsp_gen_mismatch_o),
       .rsp_never_written_o (rsp_never_written_o),
+      .rd2_ready_o         (),
+      .rsp2_valid_o        (),
+      .rsp2_tag_o          (),
+      .rsp2_gen_o          (),
+      .rsp2_data_o         (),
+      .rsp2_gen_mismatch_o (),
+      .rsp2_never_written_o(),
 
       .o_wr_ctr            (o_wr_ctr),
       .o_rd_ctr            (o_rd_ctr),
@@ -138,6 +146,7 @@ module mosaic_prf_tb (
       .o_invalid_ctr       (o_invalid_ctr),
       .o_busy              (o_busy)
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   // The storage, reached hierarchically because the frozen register-file
   // interface has no observation ports. Slot (b, r) is packed at
