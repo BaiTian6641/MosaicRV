@@ -909,7 +909,9 @@ module mosaic_core #(
   localparam bit          CORE_FE_PROG_EN      = FORCE_WAVE10D4 || 1'b1;
   localparam logic [31:0] FE_POLICY_WARL_MASK  = 32'h0001_FFFF;
   localparam int unsigned FE_PREFUS_W          = (CORE_FUSION_2TO1 && CORE_MCU_OPT) ? 2
-                                               : ((CORE_FUSION_2TO1 && CORE_MCU_HP) ? 8 : CORE_DECODE_W);
+                                               : ((CORE_FUSION_2TO1 && CORE_MCU_HP) ? 8
+                                               : ((CORE_FUSION_2TO1 && (CORE_DECODE_W >= 4)) ? (CORE_DECODE_W + 2)
+                                                                                              : CORE_DECODE_W));
   localparam int unsigned FE_PREFUS_CNT_W      = (FE_PREFUS_W <= 1) ? 1 : $clog2(FE_PREFUS_W + 1);
   localparam int unsigned FE_PREFUS_IDX_W      = (FE_PREFUS_W <= 1) ? 1 : $clog2(FE_PREFUS_W);
   localparam int unsigned CORE_QMAP_OBS_W      = CORE_QMAP_EN ? 8 : 0;
@@ -4169,7 +4171,8 @@ module mosaic_core #(
     logic [543:0]              st_pad_v;
     logic [6:0]                st_off_v;
     logic [15:0]               sl_lo16_v;
-    logic                      sl_rvc_v, sl_fits_v, sl_tail_jal_v;
+    logic                      st_a_ras_v;
+    logic                      sl_rvc_v, sl_fits_v, sl_tail_jal_v, sl_tail_ret_v, sl_tail_ctrl_v;
     logic [31:0]               sl_raw_v;
     /* verilator lint_off UNUSEDSIGNAL */
     fe_predec_t                sl_pre_v;
@@ -4223,9 +4226,12 @@ module mosaic_core #(
     st_pad_v              = 544'd0;
     st_off_v              = 7'd0;
     sl_lo16_v             = 16'd0;
+    st_a_ras_v            = 1'b0;
     sl_rvc_v              = 1'b0;
     sl_fits_v             = 1'b0;
     sl_tail_jal_v         = 1'b0;
+    sl_tail_ret_v         = 1'b0;
+    sl_tail_ctrl_v        = 1'b0;
     sl_raw_v              = 32'd0;
     sl_pre_v              = '0;
     fe_pkt_push_valid_c   = fe_lb_replay_active_c ? 1'b1 : fe_q_push_valid_c;
@@ -4541,6 +4547,7 @@ module mosaic_core #(
         st_off_v   = {1'b0, st_tgt_v[5:0]};
         st_pc_v    = st_tgt_v;
         st_open_v  = st_hit_v;
+        st_a_ras_v = fe_pkt_push_ras_push[last_packed_l] || fe_pkt_push_ras_pop[last_packed_l];
         for (int unsigned l = 1; l < FE_PREFUS_W; l++) begin
           if (st_open_v && (l > int'(last_packed_l))) begin
             sl_lo16_v = st_pad_v[{3'b000, st_off_v[5:0]} * 8 +: 16];
@@ -4551,9 +4558,13 @@ module mosaic_core #(
             sl_raw_v  = sl_rvc_v ? {16'd0, sl_lo16_v}
                                  : st_pad_v[{3'b000, st_off_v[5:0]} * 8 +: 32];
             sl_pre_v  = fe_predec(st_pc_v, sl_raw_v);
-            sl_tail_jal_v = !seen_ctrl2 && sl_pre_v.is_jal && !sl_pre_v.is_call &&
-                            (fe_pf_cnt_q <= FE_PFIFO_CNT_W'(FE_PFIFO_N - 2));
-            if (sl_fits_v && (!sl_pre_v.is_ctrl || sl_tail_jal_v)) begin
+            sl_tail_jal_v  = !seen_ctrl2 && sl_pre_v.is_jal && (!sl_pre_v.is_call || !st_a_ras_v) &&
+                             (fe_pf_cnt_q <= FE_PFIFO_CNT_W'(FE_PFIFO_N - 2));
+            sl_tail_ret_v  = !seen_ctrl2 && !st_a_ras_v && sl_pre_v.is_return && fe_bpu_en_i &&
+                             (fe_sras_sp_q != 5'd0) &&
+                             (fe_pf_cnt_q <= FE_PFIFO_CNT_W'(FE_PFIFO_N - 2));
+            sl_tail_ctrl_v = sl_tail_jal_v || sl_tail_ret_v;
+            if (sl_fits_v && (!sl_pre_v.is_ctrl || sl_tail_ctrl_v)) begin
               fe_pkt_push_count_c        = FE_PREFUS_CNT_W'(l + 1);
               fe_pkt_pc_c[l]             = st_pc_v;
               fe_pkt_bits_c[l]           = sl_raw_v;
@@ -4561,21 +4572,23 @@ module mosaic_core #(
               fe_pkt_pmp_c[l]            = 1'b0;
               fe_pkt_fault_c[l]          = 1'b0;
               fe_pkt_xcause_c[l]         = mosaic_pkg::EXC_INSN_ACCESS[4:0];
-              fe_pkt_push_is_ctrl[l]     = sl_tail_jal_v;
+              fe_pkt_push_is_ctrl[l]     = sl_tail_ctrl_v;
               fe_pkt_push_is_branch[l]   = 1'b0;
               fe_pkt_push_is_jal[l]      = sl_tail_jal_v;
-              fe_pkt_push_is_jalr[l]     = 1'b0;
-              fe_pkt_push_is_call[l]     = 1'b0;
-              fe_pkt_push_is_ret[l]      = 1'b0;
-              fe_pkt_push_ras_pop[l]     = 1'b0;
-              fe_pkt_push_ras_push[l]    = 1'b0;
+              fe_pkt_push_is_jalr[l]     = sl_tail_ret_v;
+              fe_pkt_push_is_call[l]     = sl_tail_jal_v && sl_pre_v.is_call;
+              fe_pkt_push_is_ret[l]      = sl_tail_ret_v;
+              fe_pkt_push_ras_pop[l]     = sl_tail_ret_v && fe_bpu_en_i;
+              fe_pkt_push_ras_push[l]    = sl_tail_jal_v && sl_pre_v.is_call && fe_bpu_en_i;
               fe_pkt_push_link_pc[l]     = sl_pre_v.link_pc;
-              fe_pkt_push_pred_taken[l]  = sl_tail_jal_v;
-              fe_pkt_push_pred_target[l] = sl_tail_jal_v ? sl_pre_v.imm_target : sl_pre_v.link_pc;
+              fe_pkt_push_pred_taken[l]  = sl_tail_ctrl_v;
+              fe_pkt_push_pred_target[l] = sl_tail_jal_v ? sl_pre_v.imm_target
+                                         : (sl_tail_ret_v ? fe_sras_mem_q[fe_sras_sp_q[3:0] - 4'd1]
+                                                          : sl_pre_v.link_pc);
               last_packed_l              = FE_PREFUS_IDX_W'(l);
               st_off_v                   = st_off_v + (sl_rvc_v ? 7'd2 : 7'd4);
               st_pc_v                    = sl_pre_v.link_pc;
-              if (sl_tail_jal_v) st_open_v = 1'b0;
+              if (sl_tail_ctrl_v) st_open_v = 1'b0;
             end else begin
               st_open_v = 1'b0;
             end
@@ -5155,7 +5168,8 @@ module mosaic_core #(
           lb_rd_bits_q[l] <= lb_row0_bits_q[l];
           lb_rd_len_q[l]  <= lb_row0_len_q[l];
         end
-      end else if (fe_lb_replay_active_c && fe_pkt_push_fire_c && !fe_lb_exit_c) begin
+      end else if (fe_lb_replay_active_c && fe_pkt_push_fire_c && !fe_lb_exit_c &&
+                   (fe_consumed_raw_cnt_c == fe_pkt_push_count_c)) begin
         if (fe_lb_nxt_row_c == {LB_ROW_W{1'b0}}) begin
           lb_rd_cnt_q      <= lb_row0_cnt_q;
           lb_rd_has_br_q   <= lb_row0_has_br_q;
@@ -5464,7 +5478,7 @@ module mosaic_core #(
               lb_state_q         <= LB_LOCKED;
               lb_rd_start_lane_q <= {FE_PREFUS_IDX_W{1'b0}};
             end else if (fe_pkt_push_fire_c) begin
-              if (fe_lb_exit_c) begin
+              if (fe_lb_exit_c || (fe_consumed_raw_cnt_c < fe_pkt_push_count_c)) begin
                 lb_state_q         <= LB_LOCKED;
                 lb_rd_start_lane_q <= {FE_PREFUS_IDX_W{1'b0}};
               end else begin
@@ -16151,7 +16165,7 @@ module mosaic_core #(
       logic        l1d_pf_dc_p1_want_c;
       logic [63:0] l1d_pf_req_addr_c;
       if (CORE_L1D_PF_EN) begin : g_l1d_pf
-        logic [3:0]  pf_s_valid_q, pf_s_dir_q, pf_s_armed_q;
+        logic [3:0]  pf_s_valid_q, pf_s_conf_q, pf_s_dir_q, pf_s_armed_q;
         logic [1:0]  pf_s_rr_q;
         logic        pf_pend_v_q, pf_inflight_q;
         logic [57:0] pf_s_line_q [0:3];
@@ -16277,9 +16291,13 @@ module mosaic_core #(
           end
           if (pf_miss_evt_c) begin
             if (pf_m_hit_c && !pf_m_dup_c) begin
-              pf_s_line_q[pf_m_idx_c] <= pf_m_same_pg_c ? pf_m_next_c : pf_miss_line_c;
-              if (pf_m_same_pg_c) begin
-                pf_pend_line_q <= pf_m_next_c;
+              if (pf_s_conf_q[pf_m_idx_c] && (pf_s_dir_q[pf_m_idx_c] == pf_m_dir_c)) begin
+                pf_s_line_q[pf_m_idx_c] <= pf_m_same_pg_c ? pf_m_next_c : pf_miss_line_c;
+                if (pf_m_same_pg_c) begin
+                  pf_pend_line_q <= pf_m_next_c;
+                end
+              end else begin
+                pf_s_line_q[pf_m_idx_c] <= pf_miss_line_c;
               end
             end else if (!pf_m_dup_c) begin
               pf_s_line_q[pf_s_rr_q] <= pf_miss_line_c;
@@ -16290,10 +16308,11 @@ module mosaic_core #(
           end
         end
 
-        // Resettable stream control flags
+        // Resettable stream control flags (Wave 12F-1: 2-hit sequential confirmation)
         always_ff @(posedge clk) begin
           if (rst) begin
             pf_s_valid_q  <= 4'b0;
+            pf_s_conf_q   <= 4'b0;
             pf_s_dir_q    <= 4'b0;
             pf_s_armed_q  <= 4'b0;
             pf_s_rr_q     <= 2'd0;
@@ -16309,6 +16328,7 @@ module mosaic_core #(
             if (dcache_flush || dcache_inv_valid || xlate_active_c || csr_v || csr_v_xl) begin
               pf_pend_v_q  <= 1'b0;
               pf_s_valid_q <= 4'b0;
+              pf_s_conf_q  <= 4'b0;
               pf_s_armed_q <= 4'b0;
             end else begin
               if (pf_pend_v_q && (!pf_addr_ok_c || pf_st_conflict_c)) begin
@@ -16316,11 +16336,17 @@ module mosaic_core #(
               end
               if (pf_miss_evt_c) begin
                 if (pf_m_hit_c && !pf_m_dup_c) begin
-                  pf_s_dir_q[pf_m_idx_c]   <= pf_m_dir_c;
-                  pf_s_armed_q[pf_m_idx_c] <= pf_m_same_pg_c;
-                  if (pf_m_same_pg_c) pf_pend_v_q <= 1'b1;
+                  if (pf_s_conf_q[pf_m_idx_c] && (pf_s_dir_q[pf_m_idx_c] == pf_m_dir_c)) begin
+                    pf_s_armed_q[pf_m_idx_c] <= pf_m_same_pg_c;
+                    if (pf_m_same_pg_c) pf_pend_v_q <= 1'b1;
+                  end else begin
+                    pf_s_conf_q[pf_m_idx_c]  <= 1'b1;
+                    pf_s_dir_q[pf_m_idx_c]   <= pf_m_dir_c;
+                    pf_s_armed_q[pf_m_idx_c] <= 1'b0;
+                  end
                 end else if (!pf_m_dup_c) begin
                   pf_s_valid_q[pf_s_rr_q] <= 1'b1;
+                  pf_s_conf_q[pf_s_rr_q]  <= 1'b0;
                   pf_s_armed_q[pf_s_rr_q] <= 1'b0;
                   pf_s_rr_q               <= pf_s_rr_q + 2'd1;
                 end

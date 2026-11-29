@@ -449,10 +449,11 @@ module mosaic_vec_lsu #(
   localparam logic [3:0] ST_DIST  = 4'd13;   // distribute a coalesced load
 
   // where ST_REQ returns after the request is accepted
-  localparam logic [1:0] RET_SCAN  = 2'd0;   // advance the item, then ST_SCAN
-  localparam logic [1:0] RET_CUR   = 2'd1;   // re-evaluate the waiting item
-  localparam logic [1:0] RET_DRAIN = 2'd2;   // the macro's items are exhausted
-  localparam logic [1:0] RET_STOP  = 2'd3;   // issue the pending group, then stop
+  localparam logic [2:0] RET_SCAN  = 3'd0;   // advance the item, then ST_SCAN
+  localparam logic [2:0] RET_CUR   = 3'd1;   // re-evaluate the waiting item
+  localparam logic [2:0] RET_DRAIN = 3'd2;   // the macro's items are exhausted
+  localparam logic [2:0] RET_STOP  = 3'd3;   // issue the pending group, then stop
+  localparam logic [2:0] RET_NEXT  = 3'd4;   // item already advanced; return to ST_SCAN
 
   localparam logic [3:0] ST_IDLE  = 4'd0;
   localparam logic [3:0] ST_SCAN  = 4'd1;
@@ -663,7 +664,7 @@ module mosaic_vec_lsu #(
   // --------------------------------------------------------- coalescing (I-061)
   logic        coalesce_q;         // coalescing enabled for this macro
   logic        atomic_q;           // atomic class: never coalesced
-  logic [1:0]  ret_q;              // where ST_REQ returns on acceptance
+  logic [2:0]  ret_q;              // where ST_REQ returns on acceptance
   logic [31:0] merge_r;            // elements removed from the request stream
 
   // the pending coalesced group: one (beat, mask, data) with up to COAL_MAX
@@ -1122,6 +1123,12 @@ module mosaic_vec_lsu #(
       tail_nelem_c  = t_elem_q;
     end
   end
+
+  // Wave 12F-2: beat-fill completion predicate for unit-stride coalescing
+  logic coal_beat_full_c;
+  assign coal_beat_full_c = (int'(main_nelem_c) >= scan_end_c) ||
+                            ((mode_q == LM_UNIT) &&
+                             (({2'b00, lane_c} + {1'b0, be64[3:0]}) >= 5'd8));
 
   // the element a boundary stop reports: the first element not performed, i.e.
   // the item the scan had reached. `MOSAIC_VEC_LSU_MUTANT_STOP_REISSUE` reports
@@ -1598,7 +1605,52 @@ module mosaic_vec_lsu #(
             vr_kind_q <= 3'd3;
             state_q   <= ST_DATA;
           end else if (coal_eff_c) begin
-            state_q <= ST_CUR;
+            // Wave 12F-2: fold coalesced load grouping directly into ST_SCAN
+            if (can_join_c) begin
+              acc_mask_q  <= acc_mask_n_c;
+              acc_wdata_q <= acc_wdata_q | wdata_c;
+              acc_me_q[acc_n_q * 7 +: 7] <= elem_q[6:0];
+              acc_mf_q[acc_n_q * 4 +: 4] <= field_q;
+              acc_ml_q[acc_n_q * 3 +: 3] <= lane_c;
+              acc_n_q     <= acc_n_q + 4'd1;
+              elem_q      <= main_nelem_c;
+              field_q     <= main_nfield_c;
+              if (int'(main_nelem_c) >= scan_end_c) begin
+                ret_q   <= RET_DRAIN;
+                state_q <= ST_REQ;
+              end else if (coal_beat_full_c || ((acc_n_q + 4'd1) >= 4'(COAL_MAX))) begin
+                ret_q   <= RET_NEXT;
+                state_q <= ST_REQ;
+              end
+            end else if (acc_valid_q) begin
+              ret_q   <= RET_NEXT;
+              state_q <= ST_REQ;
+            end else begin
+              acc_valid_q      <= 1'b1;
+              acc_beat_q       <= beat_c;
+              acc_mask_q       <= wmask_c;
+              acc_wdata_q      <= wdata_c;
+              acc_lead_elem_q  <= elem_q[6:0];
+              acc_lead_field_q <= field_q;
+              acc_me_q[0 +: 7] <= elem_q[6:0];
+              acc_mf_q[0 +: 4] <= field_q;
+              acc_ml_q[0 +: 3] <= lane_c;
+              acc_n_q          <= 4'd1;
+              if (merge_ok_c) begin
+                elem_q  <= main_nelem_c;
+                field_q <= main_nfield_c;
+                if (int'(main_nelem_c) >= scan_end_c) begin
+                  ret_q   <= RET_DRAIN;
+                  state_q <= ST_REQ;
+                end else if (coal_beat_full_c) begin
+                  ret_q   <= RET_NEXT;
+                  state_q <= ST_REQ;
+                end
+              end else begin
+                ret_q   <= RET_SCAN;
+                state_q <= ST_REQ;
+              end
+            end
           end else begin
             ret_q   <= RET_SCAN;
             state_q <= ST_REQ;
@@ -1643,7 +1695,15 @@ module mosaic_vec_lsu #(
             acc_n_q     <= acc_n_q + 4'd1;
             elem_q      <= main_nelem_c;
             field_q     <= main_nfield_c;
-            state_q     <= ST_SCAN;
+            if (int'(main_nelem_c) >= scan_end_c) begin
+              ret_q   <= RET_DRAIN;
+              state_q <= ST_REQ;
+            end else if (coal_beat_full_c || ((acc_n_q + 4'd1) >= 4'(COAL_MAX))) begin
+              ret_q   <= RET_NEXT;
+              state_q <= ST_REQ;
+            end else begin
+              state_q <= ST_SCAN;
+            end
           end else if (acc_valid_q) begin
             ret_q   <= RET_CUR;
             state_q <= ST_REQ;
@@ -1661,7 +1721,15 @@ module mosaic_vec_lsu #(
             if (merge_ok_c) begin
               elem_q  <= main_nelem_c;
               field_q <= main_nfield_c;
-              state_q <= ST_SCAN;
+              if (int'(main_nelem_c) >= scan_end_c) begin
+                ret_q   <= RET_DRAIN;
+                state_q <= ST_REQ;
+              end else if (coal_beat_full_c) begin
+                ret_q   <= RET_NEXT;
+                state_q <= ST_REQ;
+              end else begin
+                state_q <= ST_SCAN;
+              end
             end else begin
               ret_q   <= RET_SCAN;
               state_q <= ST_REQ;
@@ -1690,6 +1758,7 @@ module mosaic_vec_lsu #(
             end else begin
               case (ret_q)
                 RET_CUR:   state_q <= ST_CUR;
+                RET_NEXT:  state_q <= ST_SCAN;
                 RET_DRAIN: state_q <= ST_DRAIN;
                 RET_STOP: begin
                   abort_q <= 1'b1;
@@ -1722,7 +1791,29 @@ module mosaic_vec_lsu #(
             dist_valid_q <= 1'b0;
             state_q      <= ST_WAIT;
           end else if (dist_wr_c && vrf_wr_gnt_i) begin
-            dist_idx_q <= dist_idx_q + 4'd1;
+            if ((dist_idx_q + 4'd1) >= dist_n_q) begin
+              dist_valid_q <= 1'b0;
+              if (abort_q || (outstanding_q >= limit_c)) begin
+                state_q <= ST_WAIT;
+              end else begin
+                case (ret_q)
+                  RET_CUR:   state_q <= ST_CUR;
+                  RET_NEXT:  state_q <= ST_SCAN;
+                  RET_DRAIN: state_q <= ST_DRAIN;
+                  RET_STOP: begin
+                    abort_q <= 1'b1;
+                    state_q <= ST_WAIT;
+                  end
+                  default: begin
+                    elem_q  <= main_nelem_c;
+                    field_q <= main_nfield_c;
+                    state_q <= ST_SCAN;
+                  end
+                endcase
+              end
+            end else begin
+              dist_idx_q <= dist_idx_q + 4'd1;
+            end
           end
         end
 
@@ -1733,6 +1824,7 @@ module mosaic_vec_lsu #(
           end else if (outstanding_q < limit_c) begin
             case (ret_q)
               RET_CUR:   state_q <= ST_CUR;
+              RET_NEXT:  state_q <= ST_SCAN;
               RET_DRAIN: state_q <= ST_DRAIN;
               RET_STOP: begin
                 abort_q <= 1'b1;
@@ -1750,9 +1842,19 @@ module mosaic_vec_lsu #(
         // -------------------------------------------------- drain queues
         ST_DRAIN: begin
           if ((outstanding_q == 3'd0) && (wf_count_q == 3'd0)) begin
-            t_elem_q  <= is_mask ? 8'((int'(vl_q) + 7) >> 3) : vstart_q;
-            t_field_q <= 4'd0;
-            state_q   <= ST_TAIL;
+            if (abort_q || we_q || is_whole ||
+                (!is_mask && !vta_q && !vma_q) ||
+                (!is_mask && (!mask_en_q || !vma_q) && (!vta_q || (int'(vl_q) >= tail_end))) ||
+                (is_mask && (((int'(vl_q) + 7) >> 3) >= (VLEN / 8)))) begin
+              state_q <= ST_DONE;
+            end else begin
+              t_elem_q  <= is_mask ? 8'((int'(vl_q) + 7) >> 3)
+                         : ((!mask_en_q || !vma_q)
+                            ? ((vl_q > vstart_q) ? vl_q : vstart_q)
+                            : vstart_q);
+              t_field_q <= 4'd0;
+              state_q   <= ST_TAIL;
+            end
           end
         end
 

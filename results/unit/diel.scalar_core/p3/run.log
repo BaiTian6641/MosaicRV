@@ -290,4 +290,4 @@ DIEL COVERED c.mul route=dynamic-local-bypass data_operands=register DATA sweeps
 DIEL COVERED c.not route=dynamic-local-bypass data_operands=register DATA sweeps=281
 DIEL COVERED c.zext.b route=dynamic-local-bypass data_operands=register DATA sweeps=281
 DIEL COVERED c.nop.exempt route=dynamic-local-bypass data_operands=none (fixed-control observation) sweeps=281
-RESULT PASS diel.scalar_core phases=81490 comparisons=81200 host_cycles=5799278
+RESULT PASS diel.scalar_core phases=81490 comparisons=81200 host_cycles=5718350

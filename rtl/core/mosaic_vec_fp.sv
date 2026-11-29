@@ -1492,7 +1492,7 @@ module mosaic_vec_fp #(
               // vta policy. vstart < vl here, so the body element is index 0.
               cur_q    <= 8'd0;
               vl_q     <= 8'd1;
-              dst_n_q  <= emul1_n_w;
+              dst_n_q  <= vta_q ? emul1_n_w : 8'd1;
               state_q  <= S_ELEM;
             end else if ((op_f_q == F_MISC) && (op_op_q == 4'd4)) begin
               // vfmv.f.s copies element 0 regardless of vstart and vl -- it
@@ -1503,7 +1503,7 @@ module mosaic_vec_fp #(
             end else begin
               cur_q    <= wv_single_q ? wv_elem_q :
                   ((MutReduceReassoc && is_red_c) ? (vl_q - 8'd1) : {1'b0, vstart_q});
-              dst_n_q <= dst_n_w;
+              dst_n_q <= (!vta_q && !wv_single_q && (vl_q < dst_n_w)) ? vl_q : dst_n_w;
               state_q <= S_ELEM;
             end
           end
@@ -1784,7 +1784,7 @@ module mosaic_vec_fp #(
           end else if (is_red_c) begin
             if (rcount_q <= 8'd1) begin
               rcount_q <= 8'd0;
-              state_q  <= S_FINAL;
+              state_q  <= S_RWR;
             end else begin
               rcount_q <= rcount_q - 8'd1;
 `ifdef MOSAIC_VEC_FP_MUTANT_REDUCE_REASSOC
@@ -1797,7 +1797,7 @@ module mosaic_vec_fp #(
             end
           end else begin
             if ((cur_q + 8'd1) >= dst_n_q) begin
-              state_q <= S_FINAL;
+              state_q <= S_DONE;
             end else begin
               cur_q   <= cur_q + 8'd1;
               state_q <= S_ELEM;
