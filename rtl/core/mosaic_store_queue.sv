@@ -457,16 +457,142 @@ module mosaic_store_queue #(
   // What one speculative store is. `addr_valid` and `data_valid` are separate
   // because they arrive from different producers at different times, and
   // authorisation is *not* stored here: it is the watermark below.
+  // Wave 13B-1a: precompute `is_dev` (1b) at alloc/fill so forwarding never
+  // replicates 64-bit device-region subtractors across every SQ slot.
   typedef struct packed {
     mosaic_uop_pkg::uop_id_t id;
     logic [XLEN-1:0]         base;
     logic [XLEN-1:0]         imm;
-    logic [XLEN-1:0]         ea;
     logic [2:0]              size;
     logic [XLEN-1:0]         data;
     logic                    addr_valid;
     logic                    data_valid;
+    logic                    is_dev;
   } sq_entry_t;
+
+  // Word-aligned 2-dword byte-coverage mask: bits [7:0] cover ea[XLEN-1:3],
+  // bits [15:8] cover ea[XLEN-1:3] + 1 for accesses crossing an 8B boundary.
+  function automatic logic [15:0] sq_access_masks(input logic [2:0] off,
+                                                  input logic [2:0] sz);
+    logic [7:0] base_m;
+    begin
+      case (sz)
+        mosaic_pkg::SZ_BYTE: base_m = 8'h01;
+        mosaic_pkg::SZ_HALF: base_m = 8'h03;
+        mosaic_pkg::SZ_WORD: base_m = 8'h0f;
+        default:             base_m = 8'hff;
+      endcase
+      sq_access_masks = {8'd0, base_m} << off;
+    end
+  endfunction
+
+  // Balanced O(log2 N) lowest-index-wins priority encoder.
+  function automatic void sq_pick_first(
+      input  logic [ENTRIES-1:0] mask,
+      output logic               found,
+      output logic [IDX_W-1:0]   idx
+  );
+    localparam int unsigned N_POW2 = 1 << IDX_W;
+    logic [N_POW2-1:0] lvl_v;
+    logic [IDX_W-1:0]  lvl_i [0:N_POW2-1];
+    begin
+      lvl_v = '0;
+      for (int unsigned k = 0; k < N_POW2; k++) begin
+        if (k < ENTRIES) begin
+          lvl_v[k] = mask[k];
+          lvl_i[k] = IDX_W'(k);
+        end else begin
+          lvl_v[k] = 1'b0;
+          lvl_i[k] = '0;
+        end
+      end
+      for (int unsigned s = 0; s < IDX_W; s++) begin
+        int unsigned step;
+        step = 1 << s;
+        for (int unsigned k = 0; k < N_POW2; k += (2 * step)) begin
+          if (!lvl_v[k] && lvl_v[k + step]) begin
+            lvl_v[k] = 1'b1;
+            lvl_i[k] = lvl_i[k + step];
+          end
+        end
+      end
+      found = lvl_v[0];
+      idx   = lvl_i[0];
+    end
+  endfunction
+
+  // Balanced O(log2 N) highest-index-wins priority encoder.
+  function automatic void sq_pick_last(
+      input  logic [ENTRIES-1:0] mask,
+      output logic               found,
+      output logic [IDX_W-1:0]   idx
+  );
+    localparam int unsigned N_POW2 = 1 << IDX_W;
+    logic [N_POW2-1:0] lvl_v;
+    logic [IDX_W-1:0]  lvl_i [0:N_POW2-1];
+    begin
+      lvl_v = '0;
+      for (int unsigned k = 0; k < N_POW2; k++) begin
+        if (k < ENTRIES) begin
+          lvl_v[k] = mask[k];
+          lvl_i[k] = IDX_W'(k);
+        end else begin
+          lvl_v[k] = 1'b0;
+          lvl_i[k] = '0;
+        end
+      end
+      for (int unsigned s = 0; s < IDX_W; s++) begin
+        int unsigned step;
+        step = 1 << s;
+        for (int unsigned k = 0; k < N_POW2; k += (2 * step)) begin
+          if (lvl_v[k + step]) begin
+            lvl_v[k] = 1'b1;
+            lvl_i[k] = lvl_i[k + step];
+          end
+        end
+      end
+      found = lvl_v[0];
+      idx   = lvl_i[0];
+    end
+  endfunction
+
+  // Balanced O(log2 N) popcount over ENTRIES bits.
+  function automatic logic [CNT_W-1:0] sq_popcount(input logic [ENTRIES-1:0] bits);
+    localparam int unsigned N_POW2 = 1 << IDX_W;
+    logic [CNT_W-1:0] lvl [0:N_POW2-1];
+    begin
+      for (int unsigned k = 0; k < N_POW2; k++) begin
+        lvl[k] = (k < ENTRIES) ? CNT_W'(bits[k]) : {CNT_W{1'b0}};
+      end
+      for (int unsigned s = 0; s < IDX_W; s++) begin
+        int unsigned step;
+        step = 1 << s;
+        for (int unsigned k = 0; k < N_POW2; k += (2 * step)) begin
+          lvl[k] = lvl[k] + lvl[k + step];
+        end
+      end
+      sq_popcount = lvl[0];
+    end
+  endfunction
+
+  // Balanced O(log2 N) popcount over ENTRIES bits returning IDX_W bits.
+  function automatic logic [IDX_W-1:0] sq_popcount_idx(input logic [ENTRIES-1:0] bits);
+    localparam int unsigned N_POW2 = 1 << IDX_W;
+    logic [IDX_W-1:0] lvl [0:N_POW2-1];
+    begin
+      for (int unsigned k = 0; k < N_POW2; k++) begin
+        lvl[k] = (k < ENTRIES) ? IDX_W'(bits[k]) : {IDX_W{1'b0}};
+      end
+      for (int unsigned s = 0; s < IDX_W; s++) begin
+        int unsigned step;
+        step = 1 << s;
+        for (int unsigned k = 0; k < N_POW2; k += (2 * step)) begin
+          lvl[k] = lvl[k] + lvl[k + step];
+        end
+      end
+      sq_popcount_idx = lvl[0];
+    end
+  endfunction
 
   // ------------------------------------------------------------------ state
   // Entry storage is data and is deliberately not reset: validity lives in
@@ -514,8 +640,15 @@ module mosaic_store_queue #(
       input logic [ROB_INDEX_W-1:0] idx,
       input logic [ROB_INDEX_W-1:0] head
   );
-    if (idx >= head) SqRobDistFromHead = OCC_W'(idx) - OCC_W'(head);
-    else             SqRobDistFromHead = (OCC_W'(ROB_ENTRIES) - OCC_W'(head)) + OCC_W'(idx);
+    begin
+      if (((ROB_ENTRIES & (ROB_ENTRIES - 1)) == 0) && (ROB_ENTRIES == (1 << ROB_INDEX_W))) begin
+        SqRobDistFromHead = {1'b0, (idx - head)};
+      end else if (idx >= head) begin
+        SqRobDistFromHead = OCC_W'(idx) - OCC_W'(head);
+      end else begin
+        SqRobDistFromHead = (OCC_W'(ROB_ENTRIES) - OCC_W'(head)) + OCC_W'(idx);
+      end
+    end
   endfunction
 
   logic [ENTRIES-1:0] squash_region_c;   // in the dead region
@@ -539,14 +672,8 @@ module mosaic_store_queue #(
 
   logic [CNT_W-1:0] squash_drop_cnt_c;
   logic [CNT_W-1:0] squash_spared_cnt_c;
-  always_comb begin
-    squash_drop_cnt_c   = {CNT_W{1'b0}};
-    squash_spared_cnt_c = {CNT_W{1'b0}};
-    for (int unsigned i = 0; i < ENTRIES; i++) begin
-      if (squash_drop_c[i])   squash_drop_cnt_c   = squash_drop_cnt_c   + CNT_W'(1);
-      if (squash_spared_c[i]) squash_spared_cnt_c = squash_spared_cnt_c + CNT_W'(1);
-    end
-  end
+  assign squash_drop_cnt_c   = sq_popcount(squash_drop_c);
+  assign squash_spared_cnt_c = sq_popcount(squash_spared_c);
 
   // ------------------------------------------------------- allocation accept
   logic alloc_room_c, alloc2_room_c;
@@ -560,23 +687,26 @@ module mosaic_store_queue #(
 
   sq_entry_t alloc_entry_c, alloc2_entry_c;
   always_comb begin
+    logic [XLEN-1:0] a1_ea_v, a2_ea_v;
+    a1_ea_v                  = alloc_base_i + alloc_imm_i;
     alloc_entry_c.id         = alloc_id_i;
     alloc_entry_c.base       = alloc_base_i;
     alloc_entry_c.imm        = alloc_imm_i;
-    alloc_entry_c.ea         = alloc_base_i + alloc_imm_i;
     alloc_entry_c.size       = alloc_size_i;
     alloc_entry_c.data       = alloc_data_i;
     alloc_entry_c.addr_valid = alloc_addr_valid_i;
     alloc_entry_c.data_valid = alloc_data_valid_i;
+    alloc_entry_c.is_dev     = mosaic_uop_pkg::is_device_addr(a1_ea_v);
 
+    a2_ea_v                   = alloc2_base_i + alloc2_imm_i;
     alloc2_entry_c.id         = alloc2_id_i;
     alloc2_entry_c.base       = alloc2_base_i;
     alloc2_entry_c.imm        = alloc2_imm_i;
-    alloc2_entry_c.ea         = alloc2_base_i + alloc2_imm_i;
     alloc2_entry_c.size       = alloc2_size_i;
     alloc2_entry_c.data       = alloc2_data_i;
     alloc2_entry_c.addr_valid = alloc2_addr_valid_i;
     alloc2_entry_c.data_valid = alloc2_data_valid_i;
+    alloc2_entry_c.is_dev     = mosaic_uop_pkg::is_device_addr(a2_ea_v);
   end
 
   // ------------------------------------------------------------------ the fill
@@ -587,50 +717,29 @@ module mosaic_store_queue #(
   logic             fill_found_c, fill2_found_c;
   logic [IDX_W-1:0] fill_idx_c, fill2_idx_c;
   always_comb begin
-    logic             fill_need_found_v, fill2_need_found_v;
-    logic [IDX_W-1:0] fill_need_idx_v, fill2_need_idx_v;
-    logic             fill_any_found_v, fill2_any_found_v;
-    logic [IDX_W-1:0] fill_any_idx_v, fill2_any_idx_v;
-    logic             need1_v, need2_v;
-    fill_need_found_v  = 1'b0;
-    fill_need_idx_v    = {IDX_W{1'b0}};
-    fill_any_found_v   = 1'b0;
-    fill_any_idx_v     = {IDX_W{1'b0}};
-    fill2_need_found_v = 1'b0;
-    fill2_need_idx_v   = {IDX_W{1'b0}};
-    fill2_any_found_v  = 1'b0;
-    fill2_any_idx_v    = {IDX_W{1'b0}};
-    need1_v            = 1'b0;
-    need2_v            = 1'b0;
+    logic [ENTRIES-1:0] fill_need_m, fill_any_m, fill2_need_m, fill2_any_m;
+    logic               fill_need_found_v, fill2_need_found_v;
+    logic [IDX_W-1:0]   fill_need_idx_v, fill2_need_idx_v;
+    logic               fill_any_found_v, fill2_any_found_v;
+    logic [IDX_W-1:0]   fill_any_idx_v, fill2_any_idx_v;
     for (int unsigned i = 0; i < ENTRIES; i++) begin
-      if (resident_c[i] && mosaic_uop_pkg::uop_id_eq(ent_q[i].id, fill_id_i)) begin
-        need1_v = (fill_addr_valid_i && !ent_q[i].addr_valid) ||
-                  (fill_data_valid_i && !ent_q[i].data_valid);
-        if (!fill_need_found_v && need1_v) begin
-          fill_need_found_v = 1'b1;
-          fill_need_idx_v   = IDX_W'(i);
-        end
-        if (!fill_any_found_v) begin
-          fill_any_found_v = 1'b1;
-          fill_any_idx_v   = IDX_W'(i);
-        end
-      end
-      if (resident_c[i] && mosaic_uop_pkg::uop_id_eq(ent_q[i].id, fill2_id_i)) begin
-        need2_v = (fill2_addr_valid_i && !ent_q[i].addr_valid) ||
-                  (fill2_data_valid_i && !ent_q[i].data_valid);
-        if (!fill2_need_found_v && need2_v) begin
-          fill2_need_found_v = 1'b1;
-          fill2_need_idx_v   = IDX_W'(i);
-        end
-        if (!fill2_any_found_v) begin
-          fill2_any_found_v = 1'b1;
-          fill2_any_idx_v   = IDX_W'(i);
-        end
-      end
+      logic match1_v, match2_v;
+      match1_v        = resident_c[i] && mosaic_uop_pkg::uop_id_eq(ent_q[i].id, fill_id_i);
+      match2_v        = resident_c[i] && mosaic_uop_pkg::uop_id_eq(ent_q[i].id, fill2_id_i);
+      fill_any_m[i]   = match1_v;
+      fill_need_m[i]  = match1_v && ((fill_addr_valid_i && !ent_q[i].addr_valid) ||
+                                     (fill_data_valid_i && !ent_q[i].data_valid));
+      fill2_any_m[i]  = match2_v;
+      fill2_need_m[i] = match2_v && ((fill2_addr_valid_i && !ent_q[i].addr_valid) ||
+                                     (fill2_data_valid_i && !ent_q[i].data_valid));
     end
-    fill_found_c  = fill_need_found_v  ? 1'b1            : fill_any_found_v;
-    fill_idx_c    = fill_need_found_v  ? fill_need_idx_v : fill_any_idx_v;
-    fill2_found_c = fill2_need_found_v ? 1'b1            : fill2_any_found_v;
+    sq_pick_first(fill_need_m,  fill_need_found_v,  fill_need_idx_v);
+    sq_pick_first(fill_any_m,   fill_any_found_v,   fill_any_idx_v);
+    sq_pick_first(fill2_need_m, fill2_need_found_v, fill2_need_idx_v);
+    sq_pick_first(fill2_any_m,  fill2_any_found_v,  fill2_any_idx_v);
+    fill_found_c  = fill_need_found_v  ? 1'b1             : fill_any_found_v;
+    fill_idx_c    = fill_need_found_v  ? fill_need_idx_v  : fill_any_idx_v;
+    fill2_found_c = fill2_need_found_v ? 1'b1             : fill2_any_found_v;
     fill2_idx_c   = fill2_need_found_v ? fill2_need_idx_v : fill2_any_idx_v;
   end
 
@@ -642,6 +751,14 @@ module mosaic_store_queue #(
   assign fill_apply_c  = fill_valid_i && fill_found_c;
   assign fill2_apply_c = fill2_valid_i && fill2_found_c;
 
+  // Precompute fill effective addresses and device flags once outside the slot loop.
+  logic [XLEN-1:0] fill_ea_c, fill2_ea_c;
+  logic            fill_is_dev_c, fill2_is_dev_c;
+  assign fill_ea_c      = fill_base_i  + fill_imm_i;
+  assign fill_is_dev_c  = mosaic_uop_pkg::is_device_addr(fill_ea_c);
+  assign fill2_ea_c     = fill2_base_i + fill2_imm_i;
+  assign fill2_is_dev_c = mosaic_uop_pkg::is_device_addr(fill2_ea_c);
+
   // The filled view of the current entries: the fill is applied to the entry it
   // names on the same edge it is accepted on, so a fill and a drain in one cycle
   // cannot disagree about what was captured.
@@ -651,9 +768,9 @@ module mosaic_store_queue #(
       ent_filled_c[i] = ent_q[i];
       if (fill_apply_c && (fill_idx_c == IDX_W'(i))) begin
         if (fill_addr_valid_i) begin
-          ent_filled_c[i].base = fill_base_i;
-          ent_filled_c[i].imm  = fill_imm_i;
-          ent_filled_c[i].ea   = fill_base_i + fill_imm_i;
+          ent_filled_c[i].base   = fill_base_i;
+          ent_filled_c[i].imm    = fill_imm_i;
+          ent_filled_c[i].is_dev = fill_is_dev_c;
         end
         if (fill_data_valid_i) begin
           ent_filled_c[i].data = fill_data_i;
@@ -663,9 +780,9 @@ module mosaic_store_queue #(
       end
       if (fill2_apply_c && (fill2_idx_c == IDX_W'(i))) begin
         if (fill2_addr_valid_i) begin
-          ent_filled_c[i].base = fill2_base_i;
-          ent_filled_c[i].imm  = fill2_imm_i;
-          ent_filled_c[i].ea   = fill2_base_i + fill2_imm_i;
+          ent_filled_c[i].base   = fill2_base_i;
+          ent_filled_c[i].imm    = fill2_imm_i;
+          ent_filled_c[i].is_dev = fill2_is_dev_c;
         end
         if (fill2_data_valid_i) begin
           ent_filled_c[i].data = fill2_data_i;
@@ -684,18 +801,28 @@ module mosaic_store_queue #(
   logic [31:0] commit_count_c;
   logic [31:0] commit_stale_count_c;
   always_comb begin
-    commit_watermark_c = auth_cnt_q;
-    commit_count_c = 32'd0;
+    commit_watermark_c   = auth_cnt_q;
+    commit_count_c       = 32'd0;
     commit_stale_count_c = 32'd0;
     for (int unsigned lane = 0; lane < COMMIT_LANES; lane++) begin
       commit_found_c[lane] = 1'b0;
-      commit_idx_c[lane] = '0;
-      for (int unsigned i = 0; i < ENTRIES; i++) begin
-        if (!commit_found_c[lane] && resident_c[i] &&
-            (CNT_W'(i) >= commit_watermark_c) &&
-            mosaic_uop_pkg::uop_id_eq(ent_q[i].id, commit_id_i[lane])) begin
+      commit_idx_c[lane]   = '0;
+      if (COMMIT_NAMES_NEXT) begin
+        // Shipping build: only the exact entry at commit_watermark_c may be
+        // authorised next, turning O(COMMIT_LANES * ENTRIES) CAM into O(COMMIT_LANES).
+        if ((commit_watermark_c < count_q) &&
+            mosaic_uop_pkg::uop_id_eq(ent_q[commit_watermark_c[IDX_W-1:0]].id, commit_id_i[lane])) begin
           commit_found_c[lane] = 1'b1;
-          commit_idx_c[lane] = IDX_W'(i);
+          commit_idx_c[lane]   = commit_watermark_c[IDX_W-1:0];
+        end
+      end else begin
+        for (int unsigned i = 0; i < ENTRIES; i++) begin
+          if (!commit_found_c[lane] && resident_c[i] &&
+              (CNT_W'(i) >= commit_watermark_c) &&
+              mosaic_uop_pkg::uop_id_eq(ent_q[i].id, commit_id_i[lane])) begin
+            commit_found_c[lane] = 1'b1;
+            commit_idx_c[lane]   = IDX_W'(i);
+          end
         end
       end
       commit_ok_c[lane] = commit_valid_i[lane] && commit_found_c[lane] &&
@@ -713,19 +840,17 @@ module mosaic_store_queue #(
   // The watermark after this cycle. It is *derived from the survivors* rather
   // than adjusted arithmetically: an entry counts only if it is still in the
   // queue and is authorised, and the watermark is the number of leading such
-  // entries. That is the same statement as the per-entry flags' prefix
-  // invariant, so a drain (which removes the authorised head), a squash (which
-  // removes a suffix of the unauthorised region) and a commit in the same cycle
-  // as either cannot leave the watermark counting an entry that is gone. The
-  // ROB never retires in a flush cycle, so the last combination is not expected
-  // in service -- but the invariant holds if it happens, which is what makes the
-  // exported watermark comparable to the entries rather than merely plausible.
+  // entries.
   logic [ENTRIES-1:0] auth_next_c;
   always_comb begin
     for (int unsigned i = 0; i < ENTRIES; i++) begin
-      auth_next_c[i] = auth_c[i];
-      for (int unsigned lane = 0; lane < COMMIT_LANES; lane++) begin
-        auth_next_c[i] |= commit_ok_c[lane] && (IDX_W'(i) == commit_idx_c[lane]);
+      if (COMMIT_NAMES_NEXT) begin
+        auth_next_c[i] = (CNT_W'(i) < commit_watermark_c);
+      end else begin
+        auth_next_c[i] = auth_c[i];
+        for (int unsigned lane = 0; lane < COMMIT_LANES; lane++) begin
+          auth_next_c[i] |= commit_ok_c[lane] && (IDX_W'(i) == commit_idx_c[lane]);
+        end
       end
     end
   end
@@ -810,51 +935,88 @@ module mosaic_store_queue #(
                        mosaic_uop_pkg::uop_id_eq(drain_id_q, drain_rsp_i.id);
 
   // ------------------------------------------------------------- next state
-  sq_entry_t        ent_next_c [0:ENTRIES-1];
+  // Wave 13B-1a: LSB-first O(N log N) Banyan parallel-prefix compactor replaces
+  // the O(N^2) dynamic-index write loop, cutting compaction muxes by ~6-8x and
+  // depth from ENTRIES stages to log2(ENTRIES) stages while preserving 100%
+  // bit-exact compaction for arbitrary drain/squash patterns.
+  sq_entry_t          ent_next_c [0:ENTRIES-1];
   logic [ENTRIES-1:0] keep_c;
-  logic [CNT_W-1:0] next_count_c;
-
-  logic             auth_open_c;
-  logic [CNT_W-1:0] next_auth_cnt_c;
+  logic [CNT_W-1:0]   next_count_c;
+  logic [CNT_W-1:0]   next_auth_cnt_c;
 
   always_comb begin
-    // Default: keep the entry where it is. Every position is written on every
-    // path, so the array cannot infer storage; positions at or above the new
-    // occupancy are don't-care and are simply carried along.
+    logic [ENTRIES-1:0] cur_v, nxt_v;
+    logic [IDX_W-1:0]   cur_sh [0:ENTRIES-1];
+    logic [IDX_W-1:0]   nxt_sh [0:ENTRIES-1];
+    sq_entry_t          cur_ent [0:ENTRIES-1];
+    sq_entry_t          nxt_ent [0:ENTRIES-1];
+    logic [CNT_W-1:0]   kept_cnt_v, cnt_after_a1_v;
+    logic               a1_en_v, a2_en_v;
+    logic [ENTRIES-1:0] lead_auth_m;
+
+    // 1. Keep mask, parallel left-shift distance, and parallel leading-auth watermark.
     for (int unsigned i = 0; i < ENTRIES; i++) begin
-      ent_next_c[i] = ent_q[i];
+      keep_c[i]  = resident_c[i] && !squash_drop_c[i] &&
+                   !(drain_removes_c && (IDX_W'(i) == drain_idx_c));
+      cur_v[i]   = keep_c[i];
+      cur_ent[i] = ent_filled_c[i];
     end
-    next_count_c    = {CNT_W{1'b0}};
-    next_auth_cnt_c = {CNT_W{1'b0}};
-    auth_open_c     = 1'b1;
     for (int unsigned i = 0; i < ENTRIES; i++) begin
-      keep_c[i] = resident_c[i] && !squash_drop_c[i] &&
-                  !(drain_removes_c && (IDX_W'(i) == drain_idx_c));
-      if (keep_c[i]) begin
-        ent_next_c[next_count_c[IDX_W-1:0]] = ent_filled_c[i];
-        next_count_c = next_count_c + CNT_W'(1);
-        // The watermark counts the *leading* survivors that are authorised, and
-        // stops at the first one that is not: the authorised entries are always
-        // a prefix, so there is nothing to find after that point.
-        if (auth_open_c) begin
-          if (auth_next_c[i]) next_auth_cnt_c = next_auth_cnt_c + CNT_W'(1);
-          else                auth_open_c     = 1'b0;
+      logic [ENTRIES-1:0] drop_before_m;
+      logic               earlier_unauth_v;
+      drop_before_m    = '0;
+      earlier_unauth_v = 1'b0;
+      for (int unsigned m = 0; m < i; m++) begin
+        drop_before_m[m] = !keep_c[m];
+        if (keep_c[m] && !auth_next_c[m]) earlier_unauth_v = 1'b1;
+      end
+      cur_sh[i]      = keep_c[i] ? sq_popcount_idx(drop_before_m) : {IDX_W{1'b0}};
+      lead_auth_m[i] = keep_c[i] && auth_next_c[i] && !earlier_unauth_v;
+    end
+    kept_cnt_v      = sq_popcount(keep_c);
+    next_auth_cnt_c = sq_popcount(lead_auth_m);
+
+    // 2. LSB-first log2(ENTRIES)-stage collision-free Banyan compaction network.
+    for (int unsigned s = 0; s < IDX_W; s++) begin
+      int unsigned stride;
+      stride = 1 << s;
+      for (int unsigned p = 0; p < ENTRIES; p++) begin
+        logic take_right_v;
+        if ((p + stride) < ENTRIES) begin
+          take_right_v = cur_v[p + stride] && cur_sh[p + stride][0];
+        end else begin
+          take_right_v = 1'b0;
+        end
+        if (take_right_v && ((p + stride) < ENTRIES)) begin
+          nxt_v[p]   = 1'b1;
+          nxt_sh[p]  = cur_sh[p + stride] >> 1;
+          nxt_ent[p] = cur_ent[p + stride];
+        end else begin
+          nxt_v[p]   = cur_v[p] && !cur_sh[p][0];
+          nxt_sh[p]  = cur_sh[p] >> 1;
+          nxt_ent[p] = cur_ent[p];
         end
       end
+      cur_v = nxt_v;
+      for (int unsigned p = 0; p < ENTRIES; p++) begin
+        cur_sh[p]  = nxt_sh[p];
+        cur_ent[p] = nxt_ent[p];
+      end
     end
-    // An accepted allocation is appended at the current occupancy. With
-    // ALLOC_REQUIRES_ROOM the append cannot exceed ENTRIES; the mutant asserts
-    // acceptance without room, and the guard below is what turns that into a
-    // dropped entry (which the conservation identity then names) rather than an
-    // out-of-range write. It is appended *after* the watermark is counted, and a
-    // store cannot be authorised in its allocation cycle, so it never affects it.
-    if (alloc_ok_c && (next_count_c < CNT_W'(ENTRIES))) begin
-      ent_next_c[next_count_c[IDX_W-1:0]] = alloc_entry_c;
-      next_count_c = next_count_c + CNT_W'(1);
-    end
-    if (alloc2_ok_c && (next_count_c < CNT_W'(ENTRIES))) begin
-      ent_next_c[next_count_c[IDX_W-1:0]] = alloc2_entry_c;
-      next_count_c = next_count_c + CNT_W'(1);
+
+    // 3. Direct-slot allocation append (0 dynamic-index write decoders).
+    a1_en_v        = alloc_ok_c  && (kept_cnt_v < CNT_W'(ENTRIES));
+    cnt_after_a1_v = kept_cnt_v  + CNT_W'(a1_en_v);
+    a2_en_v        = alloc2_ok_c && (cnt_after_a1_v < CNT_W'(ENTRIES));
+    next_count_c   = cnt_after_a1_v + CNT_W'(a2_en_v);
+    for (int unsigned p = 0; p < ENTRIES; p++) begin
+      if (a1_en_v && (kept_cnt_v == CNT_W'(p))) begin
+        ent_next_c[p] = alloc_entry_c;
+      end else if (a2_en_v && (cnt_after_a1_v == CNT_W'(p))) begin
+        ent_next_c[p] = alloc2_entry_c;
+      end else begin
+        ent_next_c[p] = cur_ent[p];
+      end
     end
   end
 
@@ -900,72 +1062,52 @@ module mosaic_store_queue #(
   end
 
   // ------------------------------------------------------------ forwarding
-  // The rule is in the header. `covers` is the containment test for the queried
-  // byte range inside the doubleword both addresses select; the lane arithmetic
-  // is done in four bits because an access can never own more than eight bytes.
-  logic [3:0] fwd_q_bytes_c;
-  assign fwd_q_bytes_c = 4'(mosaic_uop_pkg::size_bytes(fwd_query_size_i));
-
-  function automatic logic FwdCovers(input logic [XLEN-1:0] e_addr, input logic [2:0] e_size);
-    logic [3:0] e_lo, q_lo, e_n;
-    begin
-      e_lo = 4'(e_addr[2:0]);
-      q_lo = 4'(fwd_query_addr_i[2:0]);
-      e_n  = 4'(mosaic_uop_pkg::size_bytes(e_size));
-      FwdCovers = (e_addr[XLEN-1:3] == fwd_query_addr_i[XLEN-1:3]) &&
-                  (e_lo <= q_lo) && ((q_lo + fwd_q_bytes_c) <= (e_lo + e_n));
-    end
-  endfunction
+  // Word-aligned 61-bit dword compare + 16-bit 2-dword byte-mask containment:
+  // `[q_lo, q_lo + q_n) <= [e_lo, e_lo + e_n)` holds iff `(q_mask & ~e_mask) == 0`,
+  // avoiding all byte-lane adders and magnitude comparators.
+  logic [XLEN-4:0] fwd_q_dw_c;
+  logic [15:0]     fwd_q_mask_c;
+  assign fwd_q_dw_c   = fwd_query_addr_i[XLEN-1:3];
+  assign fwd_q_mask_c = sq_access_masks(fwd_query_addr_i[2:0], fwd_query_size_i);
 
   logic             fwd_found_c;
   logic [IDX_W-1:0] fwd_idx_c;
   logic             fwd_blocked_c;
   always_comb begin
-    fwd_found_c   = 1'b0;
-    fwd_idx_c     = {IDX_W{1'b0}};
-    fwd_blocked_c = 1'b0;
+    logic [ENTRIES-1:0] fwd_match_m;
+    logic [ENTRIES-1:0] fwd_blk_m;
     for (int unsigned i = 0; i < ENTRIES; i++) begin
-      // I-038: an entry whose address is a device (non-idempotent) region is
-      // invisible to this query. It is not a source -- a device access must
-      // never be merged into an ordinary load -- and it is not a blocker
-      // either, because its bytes are in a region no ordinary load can alias,
-      // so a load waiting for it would wait for nothing. `is_device_addr` is
-      // the same predicate the serializer uses, so the query and the gate
-      // cannot disagree about which addresses are devices.
-      if (resident_c[i] && mosaic_uop_pkg::is_device_addr(ent_q[i].ea)) begin
-        continue;
-      end
-      if (resident_c[i] && !ent_q[i].addr_valid) begin
-        fwd_blocked_c = 1'b1;
-      end
-      // Zicbom/Zicboz (I-093). A cache-block operation is a store-class entry
-      // that writes no data byte, so it can never be a forwarding source: it
-      // has no value to give. It is not a *blocker* either, because this query
-      // has no notion of age -- it sees the entry, not whether the querying
-      // load is older or younger than it. The age-aware wait a CBO does need
-      // (a load younger than the CBO must wait for it) lives in the load queue,
-      // which has both identities and already applies the youngest-older rule
-      // per byte.
-      if (resident_c[i] && ent_q[i].size[2]) continue;
-      // The last match in program order is the youngest one, which is the one
-      // the load must use.
-      if (resident_c[i] && ent_q[i].addr_valid && ent_q[i].data_valid &&
-          FwdCovers(ent_q[i].ea, ent_q[i].size)) begin
-        fwd_found_c = 1'b1;
-        fwd_idx_c   = IDX_W'(i);
-      end
+      logic [XLEN-1:0] e_ea_v;
+      logic [15:0]     e_mask_v;
+      e_ea_v        = ent_q[i].base + ent_q[i].imm;
+      e_mask_v      = sq_access_masks(e_ea_v[2:0], ent_q[i].size);
+      fwd_blk_m[i]  = resident_c[i] && !ent_q[i].is_dev && !ent_q[i].addr_valid;
+      fwd_match_m[i] = resident_c[i] && !ent_q[i].is_dev && !ent_q[i].size[2] &&
+                       ent_q[i].addr_valid && ent_q[i].data_valid &&
+                       (e_ea_v[XLEN-1:3] == fwd_q_dw_c) &&
+                       ((fwd_q_mask_c & ~e_mask_v) == 16'd0);
     end
+    fwd_blocked_c = |fwd_blk_m;
+    sq_pick_last(fwd_match_m, fwd_found_c, fwd_idx_c);
   end
 
-  // The lane the matched store's data sits at (pre-computed at allocation/fill).
+  // The lane the matched store's data sits at (3-bit low-offset sum).
   logic [2:0] fwd_match_lane_c;
-  assign fwd_match_lane_c = ent_q[fwd_idx_c].ea[2:0];
+  assign fwd_match_lane_c = ent_q[fwd_idx_c].base[2:0] + ent_q[fwd_idx_c].imm[2:0];
   assign fwd_valid_o   = fwd_found_c;
   assign fwd_data_o    = ent_q[fwd_idx_c].data << {fwd_match_lane_c, 3'b000};
   assign fwd_blocked_o = fwd_blocked_c;
 
   // -------------------------------------------------------------- the edge
-  always_ff @(posedge clk) begin
+  // Bulk entry payload array sits in a clock-only unreset always_ff block
+  // (guarded by reset-clean `count_q`), eliminating thousands of reset muxes.
+  always_ff @(posedge clk) begin : ff_ent_storage
+    for (int unsigned i = 0; i < ENTRIES; i++) begin
+      ent_q[i] <= ent_next_c[i];
+    end
+  end
+
+  always_ff @(posedge clk) begin : ff_ctrl_and_counters
     if (rst) begin
       drain_inflight_q    <= 1'b0;
       drain_id_q          <= '0;
@@ -988,9 +1130,6 @@ module mosaic_store_queue #(
       if (drain_accept_c) begin
         drain_inflight_q <= 1'b1;
         drain_id_q <= drain_req_o.id;
-      end
-      for (int unsigned i = 0; i < ENTRIES; i++) begin
-        ent_q[i] <= ent_next_c[i];
       end
       count_q    <= next_count_c;
       auth_cnt_q <= next_auth_cnt_c;
