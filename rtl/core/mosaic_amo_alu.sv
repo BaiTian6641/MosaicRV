@@ -30,14 +30,48 @@
 
 module mosaic_amo_alu (
     input  mosaic_pkg::amo_op_e op_i,
-    input  logic [2:0]          size_i,     // mosaic_pkg::SZ_WORD or SZ_DBL
+    input  logic [2:0]          size_i,     // mosaic_pkg::SZ_BYTE / SZ_HALF / SZ_WORD / SZ_DBL
     input  logic [2:0]          lane_i,     // addr[2:0], the field's byte offset
     input  logic [63:0]         old_win_i,  // the aligned doubleword read back
-    input  logic [63:0]         operand_i,  // rs2, at lane 0
-    output logic [63:0]         new_win_o   // old_win with the field replaced
+    input  logic [63:0]         operand_i,  // rs2, at lane 0 (swap value for Zacas)
+    output logic [63:0]         new_win_o,  // old_win with the field replaced
+    // Wave 13B-5 (Zacas): optional compare-and-swap inputs with safe defaults so
+    // existing callers (mosaic_lsu_endpoint, standalone TBs) remain unchanged.
+    input  logic                cas_en_i  = 1'b0,
+    input  logic [63:0]         cas_exp_i = 64'd0
 );
 
-  // The arithmetic (non-comparison) operations, shared by both widths.
+  // The arithmetic (non-comparison) operations, shared across all four Zabha/A widths.
+  function automatic logic [7:0] arith_b(input mosaic_pkg::amo_op_e op,
+                                         input logic [7:0] a,
+                                         input logic [7:0] b);
+    begin
+      case (op)
+        mosaic_pkg::AMO_ADD:  arith_b = a + b;
+        mosaic_pkg::AMO_SWAP: arith_b = b;
+        mosaic_pkg::AMO_XOR:  arith_b = a ^ b;
+        mosaic_pkg::AMO_AND:  arith_b = a & b;
+        mosaic_pkg::AMO_OR:   arith_b = a | b;
+        default:              arith_b = a;
+      endcase
+    end
+  endfunction
+
+  function automatic logic [15:0] arith_h(input mosaic_pkg::amo_op_e op,
+                                          input logic [15:0] a,
+                                          input logic [15:0] b);
+    begin
+      case (op)
+        mosaic_pkg::AMO_ADD:  arith_h = a + b;
+        mosaic_pkg::AMO_SWAP: arith_h = b;
+        mosaic_pkg::AMO_XOR:  arith_h = a ^ b;
+        mosaic_pkg::AMO_AND:  arith_h = a & b;
+        mosaic_pkg::AMO_OR:   arith_h = a | b;
+        default:              arith_h = a;
+      endcase
+    end
+  endfunction
+
   function automatic logic [31:0] arith_w(input mosaic_pkg::amo_op_e op,
                                           input logic [31:0] a,
                                           input logic [31:0] b);
@@ -73,6 +107,34 @@ module mosaic_amo_alu (
   // exchanged, so AMOMIN/AMOMAX compare as unsigned and AMOMINU/AMOMAXU as
   // signed. The defect is invisible until an operand's top bit is set -- which
   // is exactly the boundary CASE=amo.linearization drives.
+  function automatic logic [7:0] amo_b(input mosaic_pkg::amo_op_e op,
+                                       input logic [7:0] a,
+                                       input logic [7:0] b);
+    begin
+      case (op)
+        mosaic_pkg::AMO_MIN:  amo_b = (a < b) ? a : b;
+        mosaic_pkg::AMO_MAX:  amo_b = (a > b) ? a : b;
+        mosaic_pkg::AMO_MINU: amo_b = ($signed(a) < $signed(b)) ? a : b;
+        mosaic_pkg::AMO_MAXU: amo_b = ($signed(a) > $signed(b)) ? a : b;
+        default:              amo_b = arith_b(op, a, b);
+      endcase
+    end
+  endfunction
+
+  function automatic logic [15:0] amo_h(input mosaic_pkg::amo_op_e op,
+                                        input logic [15:0] a,
+                                        input logic [15:0] b);
+    begin
+      case (op)
+        mosaic_pkg::AMO_MIN:  amo_h = (a < b) ? a : b;
+        mosaic_pkg::AMO_MAX:  amo_h = (a > b) ? a : b;
+        mosaic_pkg::AMO_MINU: amo_h = ($signed(a) < $signed(b)) ? a : b;
+        mosaic_pkg::AMO_MAXU: amo_h = ($signed(a) > $signed(b)) ? a : b;
+        default:              amo_h = arith_h(op, a, b);
+      endcase
+    end
+  endfunction
+
   function automatic logic [31:0] amo_w(input mosaic_pkg::amo_op_e op,
                                         input logic [31:0] a,
                                         input logic [31:0] b);
@@ -101,6 +163,34 @@ module mosaic_amo_alu (
     end
   endfunction
 `else
+  function automatic logic [7:0] amo_b(input mosaic_pkg::amo_op_e op,
+                                       input logic [7:0] a,
+                                       input logic [7:0] b);
+    begin
+      case (op)
+        mosaic_pkg::AMO_MIN:  amo_b = ($signed(a) < $signed(b)) ? a : b;
+        mosaic_pkg::AMO_MAX:  amo_b = ($signed(a) > $signed(b)) ? a : b;
+        mosaic_pkg::AMO_MINU: amo_b = (a < b) ? a : b;
+        mosaic_pkg::AMO_MAXU: amo_b = (a > b) ? a : b;
+        default:              amo_b = arith_b(op, a, b);
+      endcase
+    end
+  endfunction
+
+  function automatic logic [15:0] amo_h(input mosaic_pkg::amo_op_e op,
+                                        input logic [15:0] a,
+                                        input logic [15:0] b);
+    begin
+      case (op)
+        mosaic_pkg::AMO_MIN:  amo_h = ($signed(a) < $signed(b)) ? a : b;
+        mosaic_pkg::AMO_MAX:  amo_h = ($signed(a) > $signed(b)) ? a : b;
+        mosaic_pkg::AMO_MINU: amo_h = (a < b) ? a : b;
+        mosaic_pkg::AMO_MAXU: amo_h = (a > b) ? a : b;
+        default:              amo_h = arith_h(op, a, b);
+      endcase
+    end
+  endfunction
+
   function automatic logic [31:0] amo_w(input mosaic_pkg::amo_op_e op,
                                         input logic [31:0] a,
                                         input logic [31:0] b);
@@ -133,17 +223,50 @@ module mosaic_amo_alu (
   logic [63:0] old_field_c;
   logic [63:0] new_field_c;
   logic [63:0] mask_c;
+  logic        cas_match_c;
 
   assign old_field_c = old_win_i >> {lane_i, 3'b000};
 
   always_comb begin
-    if (size_i == mosaic_pkg::SZ_DBL) begin
-      new_field_c = amo_d(op_i, old_field_c, operand_i);
-      mask_c      = 64'hFFFF_FFFF_FFFF_FFFF;
-    end else begin
-      new_field_c = {32'd0, amo_w(op_i, old_field_c[31:0], operand_i[31:0])};
-      mask_c      = 64'h0000_0000_FFFF_FFFF;
-    end
+    cas_match_c = 1'b0;
+    case (size_i)
+      mosaic_pkg::SZ_BYTE: begin
+        mask_c      = 64'h0000_0000_0000_00FF;
+        cas_match_c = (old_field_c[7:0] == cas_exp_i[7:0]);
+        if (cas_en_i) begin
+          new_field_c = cas_match_c ? {56'd0, operand_i[7:0]} : {56'd0, old_field_c[7:0]};
+        end else begin
+          new_field_c = {56'd0, amo_b(op_i, old_field_c[7:0], operand_i[7:0])};
+        end
+      end
+      mosaic_pkg::SZ_HALF: begin
+        mask_c      = 64'h0000_0000_0000_FFFF;
+        cas_match_c = (old_field_c[15:0] == cas_exp_i[15:0]);
+        if (cas_en_i) begin
+          new_field_c = cas_match_c ? {48'd0, operand_i[15:0]} : {48'd0, old_field_c[15:0]};
+        end else begin
+          new_field_c = {48'd0, amo_h(op_i, old_field_c[15:0], operand_i[15:0])};
+        end
+      end
+      mosaic_pkg::SZ_WORD: begin
+        mask_c      = 64'h0000_0000_FFFF_FFFF;
+        cas_match_c = (old_field_c[31:0] == cas_exp_i[31:0]);
+        if (cas_en_i) begin
+          new_field_c = cas_match_c ? {32'd0, operand_i[31:0]} : {32'd0, old_field_c[31:0]};
+        end else begin
+          new_field_c = {32'd0, amo_w(op_i, old_field_c[31:0], operand_i[31:0])};
+        end
+      end
+      default: begin
+        mask_c      = 64'hFFFF_FFFF_FFFF_FFFF;
+        cas_match_c = (old_field_c == cas_exp_i);
+        if (cas_en_i) begin
+          new_field_c = cas_match_c ? operand_i : old_field_c;
+        end else begin
+          new_field_c = amo_d(op_i, old_field_c, operand_i);
+        end
+      end
+    endcase
   end
 
   assign new_win_o = (old_win_i & ~(mask_c << {lane_i, 3'b000})) |

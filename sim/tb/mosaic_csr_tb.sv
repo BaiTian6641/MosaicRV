@@ -255,7 +255,8 @@ module mosaic_csr_tb #(
       .o_wr_ctr        (o_wr_ctr),
       .o_illegal_wr_ctr(o_illegal_wr_ctr),
       .o_trap_ctr      (o_trap_ctr),
-      .o_mret_ctr      (o_mret_ctr)
+      .o_mret_ctr      (o_mret_ctr),
+      .o_ztso_en_o     ()
   );
 
 /* verilator lint_on PINCONNECTEMPTY */

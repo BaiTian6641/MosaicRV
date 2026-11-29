@@ -978,7 +978,8 @@ module mosaic_stage_g2_tb #(
       .o_wr_ctr           (o_csr_wr_ctr_o),
       .o_illegal_wr_ctr   (o_csr_illegal_wr_ctr_o),
       .o_trap_ctr         (o_csr_trap_ctr_o),
-      .o_mret_ctr         (o_csr_mret_ctr_o)
+      .o_mret_ctr         (o_csr_mret_ctr_o),
+      .o_ztso_en_o        ()
   );
 
   // Effective privilege for data accesses (MPRV rule, Priv v1.12 3.1.6.3):

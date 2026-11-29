@@ -1,0 +1,110 @@
+[tasks]
+zabha_alu
+bmc
+prove
+mutant_nonatomic
+
+[options]
+zabha_alu: mode bmc
+zabha_alu: depth 2
+bmc: mode bmc
+bmc: depth 12
+prove: mode prove
+prove: depth 12
+mutant_nonatomic: mode bmc
+mutant_nonatomic: depth 12
+mutant_nonatomic: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+zabha_alu: read -formal -I. -DFORMAL_ZABHA_ALU mosaic_cfg_pkg.svh mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_amo_alu.sv mosaic_amo_unit.sv zacas_atomicity_harness.sv
+bmc: read -formal -I. mosaic_cfg_pkg.svh mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_amo_alu.sv mosaic_amo_unit.sv zacas_atomicity_harness.sv
+prove: read -formal -I. mosaic_cfg_pkg.svh mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_amo_alu.sv mosaic_amo_unit.sv zacas_atomicity_harness.sv
+mutant_nonatomic: read -formal -I. -DMOSAIC_ZACAS_MUTANT_NONATOMIC_CMP mosaic_cfg_pkg.svh mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_amo_alu.sv mosaic_amo_unit.sv zacas_atomicity_harness.sv
+prep -top zacas_atomicity_harness
+memory_map
+opt -full
+
+[file mosaic_uop_pkg.sv]
+// Yosys-compatible projection of mosaic_uop_pkg (matching p0 packed struct
+// layouts bit-for-bit) so Yosys's native SV parser elaborates the unmodified
+// rtl/core/mosaic_amo_alu.sv and rtl/core/mosaic_amo_unit.sv directly.
+`ifndef MOSAIC_UOP_PKG_SV_
+`define MOSAIC_UOP_PKG_SV_
+
+`include "mosaic_cfg_pkg.svh"
+`include "mosaic_pkg.sv"
+
+package mosaic_uop_pkg;
+  localparam int unsigned XLEN        = 64;
+  localparam int unsigned HART_W      = 1;
+  localparam int unsigned ROB_INDEX_W = 4;
+  localparam int unsigned ROB_GEN_W   = 2;
+  localparam int unsigned UOP_INDEX_W = 2;
+
+  localparam logic [3:0] AMO_OP_CAS = 4'd9;
+
+  typedef struct packed {
+    logic [HART_W-1:0]      hart;
+    logic [ROB_INDEX_W-1:0] rob_index;
+    logic [ROB_GEN_W-1:0]   rob_gen;
+    logic [UOP_INDEX_W-1:0] uop_index;
+  } uop_id_t;
+
+  typedef struct packed {
+    uop_id_t         id;
+    logic            fault;
+    logic [XLEN-1:0] cause;
+    logic [XLEN-1:0] tval;
+    logic [XLEN-1:0] data;
+  } lsu_rsp_t;
+
+  typedef struct packed {
+    logic                we;
+    logic [XLEN-1:0]     addr;
+    logic [2:0]          size;
+    logic [XLEN/8-1:0]   wstrb;
+    logic [XLEN-1:0]     wdata;
+    logic                amo;
+    logic [3:0]          amo_op;
+    logic                aq;
+    logic                rl;
+  } mem_req_t;
+
+  typedef struct packed {
+    logic [XLEN-1:0] rdata;
+    logic            fault;
+  } mem_rsp_t;
+
+  function automatic logic [7:0] expected_wstrb(input logic [2:0] size,
+                                                input logic [2:0] addr_low);
+    logic [8:0] mask;
+    begin
+      case (size)
+        mosaic_pkg::SZ_BYTE: mask = 9'h001;
+        mosaic_pkg::SZ_HALF: mask = 9'h003;
+        mosaic_pkg::SZ_WORD: mask = 9'h00f;
+        default:             mask = 9'h0ff;
+      endcase
+      expected_wstrb = 8'(mask << addr_low);
+    end
+  endfunction
+
+  function automatic logic uop_id_eq(input uop_id_t a, input uop_id_t b);
+    begin
+      uop_id_eq = (a.hart == b.hart) && (a.rob_index == b.rob_index) &&
+                  (a.rob_gen == b.rob_gen) && (a.uop_index == b.uop_index);
+    end
+  endfunction
+endpackage
+
+`endif
+
+[files]
+build/p0/rtl/mosaic_cfg_pkg.svh
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_amo_alu.sv
+rtl/core/mosaic_amo_unit.sv
+formal/zacas_atomicity_harness.sv

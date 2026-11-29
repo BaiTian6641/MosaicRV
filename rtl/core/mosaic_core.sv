@@ -1908,6 +1908,12 @@ module mosaic_core #(
   logic [63:0] st_r0_htval_q;
   logic [63:0] st_r0_htinst_q;
   logic st_fifo_inval_flush [0:CORE_SQ_N-1];
+  // Wave 13B-5 (Zalasr): per-ROB and drain-FIFO acquire/release ordering bits for sb/sh/sw/sd.rl(.aq).
+  logic [CORE_ROB_N-1:0] rob_st_aq_q, rob_st_rl_q;
+  logic [CORE_SQ_N-1:0]  st_fifo_aq_q, st_fifo_rl_q;
+  logic                  sq_inflight_aq_q;
+  logic                  st_fifo_has_aq_c;
+  logic                  sq_drain_aq_c, sq_drain_rl_c;
   logic st_push0_c, st_push1_c, st_pop_c;
   logic [1:0] st_push_cnt_c;
   logic [63:0] sq_drain_pa_c;
@@ -2101,9 +2107,48 @@ module mosaic_core #(
   // LR/SC (I-040): the class of the held atomic macro, and the identity/validity
   // the load queue uses to recognise its atomic head.
   logic                       amo_hit_lr, amo_hit_sc;
+  logic                       amo_hit_is_amo, amo_hit_is_cas;
+  logic                       amo_held_is_amo, amo_held_is_sc;
+  logic                       disp_mem_is_lasr_ld;
   logic [CORE_MEM_ID_W-1:0]   amo_atomic_id;
   logic                       amo_atomic_valid;
   logic [CORE_XLEN-1:0]       amo_hit_operand;
+  // Wave 13B-5: Zacas CAS execution & PRF expected-value fetch wires.
+  logic [CORE_ARCH_N*CORE_MAP_W-1:0] ren_cmt_map;
+  logic [CORE_BANKS-1:0]             prf_rd_valid_eff, disp_prf_rsp_valid;
+  logic [CORE_BANKS*CORE_TAG_W-1:0]  prf_rd_tag_eff;
+  logic [CORE_BANKS*CORE_PGEN_W-1:0] prf_rd_gen_eff;
+  logic                              ser_hold_is_cas_q;
+  logic [CORE_XLEN-1:0]              ser_hold_cas_exp_q;
+  logic                              cas_take_c, cas_prf_rd_en_c;
+  logic [4:0]                        cas_rd_c;
+  logic [CORE_TAG_W-1:0]             cas_cmt_tag_c;
+  logic [CORE_IGEN_W-1:0]            cas_cmt_gen_c;
+  logic [CORE_XLEN-1:0]              cas_exp_val_c;
+  logic                              cas_req_valid_c, cas_req_ready;
+  logic                              cas_rsp_valid, cas_rsp_ready;
+  mosaic_uop_pkg::lsu_rsp_t          cas_rsp;
+  logic                              cas_mem_req_valid, cas_mem_req_ready;
+  mosaic_uop_pkg::mem_req_t          cas_mem_req;
+  logic                              cas_mem_rsp_valid, cas_mem_rsp_ready;
+  logic                              cas_exec_busy, cas_lock_w;
+  mosaic_uop_pkg::uop_id_t           cas_id_w;
+  logic                              lsu_pool_req_valid_c, lsu_pool_req_ready;
+  logic                              lsu_pool_rsp_valid, lsu_pool_rsp_ready;
+  mosaic_uop_pkg::lsu_rsp_t          lsu_pool_rsp;
+  logic                              lsu_pool_owner, lsu_pool_busy;
+  logic                              lsu_pool_mem_req_valid, lsu_pool_mem_req_ready;
+  mosaic_uop_pkg::mem_req_t          lsu_pool_mem_req;
+  logic [CORE_LSU_PIPE_W-1:0]        lsu_pool_mem_req_id;
+  logic                              lsu_pool_mem_rsp_valid, lsu_pool_mem_rsp_ready;
+  logic [1:0]                        lsu_pool_pbmt_q;
+  logic                              lsu_pool_res_own_wr_valid;
+  logic [63:0]                       lsu_pool_res_own_wr_addr;
+  logic [3:0]                        lsu_pool_res_own_wr_bytes;
+  logic                              lasr_ld_misalign_c;
+  // Wave 13B-5: Dynamic per-hart Ztso control hook (default 0 = RVWMO).
+  logic                              csr_ztso_en;
+  logic                              ztso_en_c;
   logic [CORE_MEM_ID_W-1:0]   rob_head_id;
   logic                       rob_boundary_ok;
   logic [31:0]                dev_txn_ctr_q, ram_txn_ctr_q, dev_wait_ctr_q, dev_hold_ctr_q;
@@ -5961,23 +6006,32 @@ module mosaic_core #(
   logic [4:0]          amo_f5_c;
   logic [2:0]          amo_f3_c;
   logic                amo_size_ok_c;
+  logic                lrsc_size_ok_c;
   logic                amo_op_ok_c;
   mosaic_pkg::amo_op_e amo_op_c;
-  // LR/SC (I-040) share opcode 0101111 and are recognised by funct5 here, for
-  // the same ownership reason the AMO operations are: they are outside RV64IM,
-  // so CASE=decode.rv64im_reserved pins them illegal *in the decoder*, and the
-  // integration recognises the encodings it builds from the raw word.
+  // LR/SC (I-040) + Wave 13B-5 Zacas/Zabha/Zalasr share opcode 0101111 and are
+  // recognised here so mosaic_decoder's RV64IM reserved set stays untouched.
   logic                lr_c;
   logic                sc_c;
+  logic                cas_c;
+  logic                lasr_ld_c;
+  logic                lasr_st_c;
 
-  assign amo_f5_c = fetch_out_bits[31:27];
-  assign amo_f3_c = fetch_out_bits[14:12];
-  // funct3 010 is AMO*.W and 011 is AMO*.D; every other funct3 on this opcode
-  // (including the W/D-less reserved bytes) is illegal. LR/SC use the same two
-  // widths, so the same width check applies to them.
-  assign amo_size_ok_c = (amo_f3_c == 3'b010) || (amo_f3_c == 3'b011);
-  assign lr_c = (amo_f5_c == 5'b00010);
-  assign sc_c = (amo_f5_c == 5'b00011);
+  assign amo_f5_c       = fetch_out_bits[31:27];
+  assign amo_f3_c       = fetch_out_bits[14:12];
+  // Zabha + Zacas + Zalasr accept .b/.h/.w/.d (funct3 000..011); LR/SC remain
+  // restricted to .w/.d (funct3 010/011).
+  assign amo_size_ok_c  = !amo_f3_c[2];
+  assign lrsc_size_ok_c = (amo_f3_c == 3'b010) || (amo_f3_c == 3'b011);
+  assign lr_c           = (amo_f5_c == 5'b00010);
+  assign sc_c           = (amo_f5_c == 5'b00011);
+  assign cas_c          = (amo_f5_c == 5'b00101);
+  // Ratified Zalasr: lb/lh/lw/ld.aq(.rl) requires funct5=00110, rs2=0, aq=1;
+  // sb/sh/sw/sd.rl(.aq) requires funct5=00111, rd=0, rl=1.
+  assign lasr_ld_c      = (amo_f5_c == 5'b00110) && (fetch_out_bits[24:20] == 5'd0) &&
+                          fetch_out_bits[26] && amo_size_ok_c;
+  assign lasr_st_c      = (amo_f5_c == 5'b00111) && (fetch_out_bits[11:7] == 5'd0) &&
+                          fetch_out_bits[25] && amo_size_ok_c;
 
   // Zicbom/Zicboz (I-093), recognised here for exactly the ownership reason WFI,
   // SRET, SFENCE.VMA, AMO and LR/SC are: the encodings are outside RV64IM, so
@@ -7739,18 +7793,54 @@ module mosaic_core #(
       dbuf_ctl_new.mem_signed = 1'b0;
       dbuf_ctl_new.imm        = 64'd0;
     end else if ((fetch_out_bits[6:0] == mosaic_pkg::OP_AMO) &&
-                 (amo_op_ok_c || lr_c || sc_c)) begin
-      // A legal AMO/lr/sc always overwrites the illegal constant's fields; the
-      // reserved cases (bad funct3, or a funct5 that is none of the nine AMO
-      // operations, lr or sc) are refused by not entering this arm, so the
-      // control word stays fully illegal rather than half-decoded.
-      if (amo_size_ok_c) begin
+                 (amo_op_ok_c || lr_c || sc_c || cas_c || lasr_ld_c || lasr_st_c)) begin
+      // A legal AMO/Zabha/Zacas/Zalasr/LR/SC overwrites the illegal constant's
+      // fields; reserved widths or reserved funct5/rs2/rd/aq/rl combinations
+      // stay fully illegal.
+      if (lasr_ld_c) begin
         dbuf_ctl_new.valid      = 1'b1;
         dbuf_ctl_new.illegal    = 1'b0;
         dbuf_ctl_new.uses_rs1   = 1'b1;
-        // `lr` has no second source: its rs2 field is reserved. Leaving it
-        // unused is what makes rename present it as a ready x0 rather than
-        // waiting on a register the instruction never reads.
+        dbuf_ctl_new.uses_rs2   = 1'b0;
+        dbuf_ctl_new.uses_imm   = 1'b0;
+        dbuf_ctl_new.rs1        = fetch_out_bits[19:15];
+        dbuf_ctl_new.rs2        = 5'd0;
+        dbuf_ctl_new.rd         = fetch_out_bits[11:7];
+        dbuf_ctl_new.reg_write  = (fetch_out_bits[11:7] != 5'd0);
+        dbuf_ctl_new.mem_kind   = mosaic_pkg::MEM_LOAD;
+        dbuf_ctl_new.amo_op     = mosaic_pkg::AMO_ADD;
+        dbuf_ctl_new.mem_size   = amo_f3_c;
+        dbuf_ctl_new.mem_signed = 1'b1;
+        dbuf_ctl_new.amo_aq     = fetch_out_bits[26];
+        dbuf_ctl_new.amo_rl     = fetch_out_bits[25];
+        dbuf_ctl_new.is_lr      = 1'b0;
+        dbuf_ctl_new.is_sc      = 1'b0;
+        dbuf_ctl_new.imm        = 64'd0;
+      end else if (lasr_st_c) begin
+        dbuf_ctl_new.valid      = 1'b1;
+        dbuf_ctl_new.illegal    = 1'b0;
+        dbuf_ctl_new.uses_rs1   = 1'b1;
+        dbuf_ctl_new.uses_rs2   = 1'b1;
+        dbuf_ctl_new.uses_imm   = 1'b0;
+        dbuf_ctl_new.rs1        = fetch_out_bits[19:15];
+        dbuf_ctl_new.rs2        = fetch_out_bits[24:20];
+        dbuf_ctl_new.rd         = 5'd0;
+        dbuf_ctl_new.reg_write  = 1'b0;
+        dbuf_ctl_new.mem_kind   = mosaic_pkg::MEM_STORE;
+        dbuf_ctl_new.amo_op     = mosaic_pkg::AMO_ADD;
+        dbuf_ctl_new.mem_size   = amo_f3_c;
+        dbuf_ctl_new.mem_signed = 1'b0;
+        dbuf_ctl_new.amo_aq     = fetch_out_bits[26];
+        dbuf_ctl_new.amo_rl     = fetch_out_bits[25];
+        dbuf_ctl_new.is_lr      = 1'b0;
+        dbuf_ctl_new.is_sc      = 1'b0;
+        dbuf_ctl_new.imm        = 64'd0;
+      end else if (((lr_c || sc_c) && lrsc_size_ok_c) ||
+                   ((amo_op_ok_c || cas_c) && amo_size_ok_c)) begin
+        dbuf_ctl_new.valid      = 1'b1;
+        dbuf_ctl_new.illegal    = 1'b0;
+        dbuf_ctl_new.uses_rs1   = 1'b1;
+        // `lr` has no second source: its rs2 field is reserved.
         dbuf_ctl_new.uses_rs2   = !lr_c;
         dbuf_ctl_new.uses_imm   = 1'b0;   // the address is rs1, there is no offset
         dbuf_ctl_new.rs1        = fetch_out_bits[19:15];
@@ -7760,14 +7850,10 @@ module mosaic_core #(
         dbuf_ctl_new.mem_kind   = lr_c ? mosaic_pkg::MEM_LR
                                 : sc_c ? mosaic_pkg::MEM_SC
                                 : mosaic_pkg::MEM_AMO;
-        dbuf_ctl_new.amo_op     = amo_op_c;
-        dbuf_ctl_new.mem_size   = (amo_f3_c == 3'b010) ? mosaic_pkg::SZ_WORD
-                                                       : mosaic_pkg::SZ_DBL;
-        // The old value is returned sign-extended for AMO*.W and lr.w, exactly
-        // as `lw` returns it. The *operation*'s signedness is `amo_op`
-        // (MIN/MAX vs MINU/MAXU), not this bit; folding the two is the named
-        // signed/unsigned-boundary defect. An SC's result is a status in
-        // {0,1}, so its extension is immaterial -- it is zero-extended.
+        dbuf_ctl_new.amo_op     = cas_c ? mosaic_uop_pkg::AMO_OP_CAS : amo_op_c;
+        dbuf_ctl_new.mem_size   = amo_f3_c;
+        // The old value is returned sign-extended for AMO*.{B,H,W}, amocas.{b,h,w},
+        // and lr.w. An SC returns {0,1}, zero-extended.
         dbuf_ctl_new.mem_signed = !sc_c;
         dbuf_ctl_new.amo_aq     = fetch_out_bits[26];
         dbuf_ctl_new.amo_rl     = fetch_out_bits[25];
@@ -8354,8 +8440,9 @@ module mosaic_core #(
                             a_c.valid && !a_c.illegal && b_c.valid && !b_c.illegal &&
                             !a_c.is_system && !a_c.is_miscmem && !a_c.is_fp && !a_c.is_vec &&
                             !a_c.is_branch && !a_c.is_jal && !a_c.is_jalr &&
+                            !a_c.amo_aq && !a_c.amo_rl &&
                             !b_c.is_system && !b_c.is_miscmem && !b_c.is_fp && !b_c.is_vec &&
-                            !b_c.is_muldiv;
+                            !b_c.is_muldiv && !b_c.amo_aq && !b_c.amo_rl;
           can_pair_v     = can_pair_base_v && !a_c.is_muldiv && (a_c.mem_kind == mosaic_pkg::MEM_NONE) &&
                            a_c.reg_write && (a_c.rd != 5'd0);
           can_pair_ld_v  = can_pair_base_v && !a_c.is_muldiv && (a_c.mem_kind == mosaic_pkg::MEM_LOAD) &&
@@ -10186,7 +10273,7 @@ module mosaic_core #(
       .dbg_wb_done      (o_dbg_wb_done),
       .dbg_tag_gen      (),
       .dbg_spec_map     (o_dbg_spec_map),
-      .dbg_cmt_map      (),
+      .dbg_cmt_map      (ren_cmt_map),
       .dbg_spec_map_fp  (),
       .dbg_cmt_map_fp   (),
       .dbg_j_len        (),
@@ -10204,7 +10291,8 @@ module mosaic_core #(
     assign ord_load_c = fe_fast_fetch_en_i &&
                         (dbuf_ctl[lane].mem_kind == mosaic_pkg::MEM_LOAD) &&
                         !dbuf_ctl[lane].h_guest &&
-                        !dbuf_ctl[lane].mem_size[2];
+                        !dbuf_ctl[lane].mem_size[2] &&
+                        !dbuf_ctl[lane].amo_aq && !dbuf_ctl[lane].amo_rl;
     assign desc_wr_special[lane] = !dbuf_ctl[lane].valid || dbuf_ctl[lane].is_branch ||
         dbuf_ctl[lane].is_jal || dbuf_ctl[lane].is_jalr ||
         ((dbuf_ctl[lane].mem_kind != mosaic_pkg::MEM_NONE) && !ord_load_c) ||
@@ -13114,6 +13202,39 @@ module mosaic_core #(
   // ==========================================================================
   // 9. PRF
   // ==========================================================================
+  // Wave 13B-5 (Zacas): 1-cycle committed PRF read for `amocas` expected value `x[rd]`
+  // at ROB-head serialization (`cas_take_c`). Zero overhead when not executing `amocas`.
+  localparam int unsigned CORE_PRF_BANK_W = (CORE_BANKS <= 1) ? 1 : $clog2(CORE_BANKS);
+  localparam bit CORE_PRF_BANKS_POW2 = (CORE_BANKS > 0) && ((CORE_BANKS & (CORE_BANKS - 1)) == 0);
+  logic [CORE_PRF_BANK_W-1:0] cas_prf_bank_c;
+  assign cas_rd_c      = desc_rd[0];
+  assign cas_cmt_tag_c = ren_cmt_map[cas_rd_c * CORE_MAP_W +: CORE_TAG_W];
+  assign cas_cmt_gen_c = ren_cmt_map[cas_rd_c * CORE_MAP_W + CORE_TAG_W +: CORE_IGEN_W];
+  assign cas_prf_bank_c = (CORE_BANKS <= 1) ? '0
+                        : (CORE_PRF_BANKS_POW2
+                           ? cas_cmt_tag_c[CORE_PRF_BANK_W-1:0]
+                           : CORE_PRF_BANK_W'(cas_cmt_tag_c % CORE_BANKS));
+  assign cas_prf_rd_en_c = cas_take_c && (cas_rd_c != 5'd0) &&
+                           (cas_cmt_tag_c != {CORE_TAG_W{1'b0}});
+
+  always_comb begin
+    prf_rd_valid_eff = prf_rd_valid;
+    prf_rd_tag_eff   = prf_rd_tag;
+    prf_rd_gen_eff   = prf_rd_gen;
+    if (cas_prf_rd_en_c) begin
+      prf_rd_valid_eff = {{(CORE_BANKS-1){1'b0}}, 1'b1} << cas_prf_bank_c;
+      prf_rd_tag_eff[cas_prf_bank_c * CORE_TAG_W +: CORE_TAG_W] = cas_cmt_tag_c;
+      prf_rd_gen_eff[cas_prf_bank_c * CORE_PGEN_W +: CORE_PGEN_W] =
+          {{(CORE_PGEN_W - CORE_IGEN_W){1'b0}}, cas_cmt_gen_c};
+    end
+  end
+  assign disp_prf_rsp_valid = cas_prf_rd_en_c ? {CORE_BANKS{1'b0}} : prf_rsp_valid;
+  assign cas_exp_val_c      = cas_prf_rd_en_c
+                            ? (prf_rsp_never[cas_prf_bank_c]
+                               ? {CORE_XLEN{1'b0}}
+                               : prf_rsp_data[cas_prf_bank_c * CORE_XLEN +: CORE_XLEN])
+                            : {CORE_XLEN{1'b0}};
+
   mosaic_prf u_prf (
       .clk_i               (clk),
       .rst_i               (rst),
@@ -13122,10 +13243,10 @@ module mosaic_core #(
       .wr_tag_i            (prf_wr_tag),
       .wr_gen_i            (prf_wr_gen),
       .wr_data_i           (prf_wr_data),
-      .rd_valid_i          (prf_rd_valid),
+      .rd_valid_i          (prf_rd_valid_eff),
       .rd_ready_o          (),
-      .rd_tag_i            (prf_rd_tag),
-      .rd_gen_i            (prf_rd_gen),
+      .rd_tag_i            (prf_rd_tag_eff),
+      .rd_gen_i            (prf_rd_gen_eff),
       .rsp_valid_o         (prf_rsp_valid),
       .rsp_tag_o           (),
       .rsp_gen_o           (),
@@ -13302,7 +13423,7 @@ module mosaic_core #(
       .prf_rd_valid     (prf_rd_valid),
       .prf_rd_tag       (prf_rd_tag),
       .prf_rd_gen       (prf_rd_gen),
-      .prf_rsp_valid    (prf_rsp_valid),
+      .prf_rsp_valid    (disp_prf_rsp_valid),
       .prf_rsp_gen_mismatch (prf_rsp_bad),
       .prf_rsp_never_written(prf_rsp_never),
       .prf_rsp_data     (prf_rsp_data),
@@ -13657,8 +13778,12 @@ module mosaic_core #(
       .o_wr_ctr           (o_csr_wr_ctr),
       .o_illegal_wr_ctr   (o_csr_illegal_wr_ctr),
       .o_trap_ctr         (o_csr_trap_ctr),
-      .o_mret_ctr         (o_csr_mret_ctr)
+      .o_mret_ctr         (o_csr_mret_ctr),
+      .o_ztso_en_o        (csr_ztso_en)
   );
+  // Wave 13B-5: Dynamic per-hart Ztso enable hook (0 on reset = default RVWMO
+  // with 0% overhead; ready for Wave 14B Chimera pack_req_ztso OR-term).
+  assign ztso_en_c = csr_ztso_en;
 /* verilator lint_off PINCONNECTEMPTY */
   mosaic_h_exec u_h_exec (
       .priv_i(csr_priv), .v_i(csr_v), .hstatus_i(csr_hstatus),
@@ -14232,7 +14357,8 @@ module mosaic_core #(
                           sys_csr_addr_q == 12'h600 || sys_csr_addr_q == 12'h200 ||
                           sys_csr_addr_q == 12'h30a || sys_csr_addr_q == 12'h60a ||
                           sys_csr_addr_q == 12'h10a || sys_csr_addr_q == 12'h180 ||
-                          sys_csr_addr_q == 12'h280 || sys_csr_addr_q == 12'h680);
+                          sys_csr_addr_q == 12'h280 || sys_csr_addr_q == 12'h680 ||
+                          sys_csr_addr_q == 12'h7c1);
 
   assign csr_mret_valid = sys_wb_valid && sys_mret_q && !sys_exc;
   // SRET is strobed exactly like MRET: the CSR file performs the supervisor
@@ -15388,8 +15514,9 @@ module mosaic_core #(
     assign fe_prefix_has_ctrl_c[0] = fe_head_is_ctrl_c[0];
     assign fe_prefix_has_misp_c[0] = fe_head_unrec_misp_c[0];
     assign st_prefix_cnt_c[0]      = 2'd0;
-    assign lane0_store_pair_ok_c = fe_fast_fetch_en_i &&
+    assign lane0_store_pair_ok_c = fe_fast_fetch_en_i && !ztso_en_c &&
         desc_is_store[0] && !h_guest_mem[rob_head_index[0]] &&
+        !rob_st_aq_q[rob_head_index[0]] && !rob_st_rl_q[rob_head_index[0]] &&
         !sq_pay0_size[2] && sq_pay0_ready &&
         (!fe_head_is_ctrl_c[0] || (fe_head_res_ready_c[0] && !fe_head_unrec_misp_c[0])) &&
         !st_lane0_blocks_c && !store0_pmp_deny_c && !store0_xl_fault_c &&
@@ -15413,8 +15540,9 @@ module mosaic_core #(
                             : ((st_prefix_cnt_c[lane] == 2'd1)
                                ? (sq_pay1_ready && !sq_pay1_size[2] && (sq_pay1_id == sq_commit_id[lane]))
                                : 1'b0);
-      assign lane_store_pair_ok_c[lane] = CORE_MULTI_ST_RET && fe_fast_fetch_en_i &&
+      assign lane_store_pair_ok_c[lane] = CORE_MULTI_ST_RET && fe_fast_fetch_en_i && !ztso_en_c &&
           desc_is_store[lane] && !rob_head_exc[lane] &&
+          !rob_st_aq_q[rob_head_index[lane]] && !rob_st_rl_q[rob_head_index[lane]] &&
           (!fe_head_is_ctrl_c[lane] || (fe_head_res_ready_c[lane] && !fe_head_unrec_misp_c[lane])) &&
           !xlate_active_c && !h_guest_mem[rob_head_index[lane]] &&
           !fe_lbuf_pmp_any_en_c && (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
@@ -16311,7 +16439,8 @@ module mosaic_core #(
       end
 
       // Eligibility of lq_tx (load 0) and lq_req2 (load 1) for direct non-blocking L1D issue
-      assign nb_ld0_elig_c = cache_en_i && lq_tx_valid && !uc_l0_fast_fire_c &&
+      assign nb_ld0_elig_c = cache_en_i && !ztso_en_c && !st_fifo_has_aq_c &&
+                             lq_tx_valid && !uc_l0_fast_fire_c &&
                              !lq_flush && !lq_hold_pflush_c &&
                              !lq_tx_req.we && !amo_active_c &&
                              !(amo_atomic_valid && mosaic_uop_pkg::uop_id_eq(lq_tx_req.id, amo_atomic_id)) &&
@@ -16336,6 +16465,7 @@ module mosaic_core #(
                              !mosaic_uop_pkg::is_device_addr(uc_l0_pa_c);
 
       assign nb_ld1_elig_c = CORE_DUAL_MEM && CORE_L1D_DUAL_BANK && cache_en_i &&
+                             !ztso_en_c && !st_fifo_has_aq_c &&
                              lq_req2_valid && !uc_l0_fast2_fire_c && !lq_flush &&
                              !xlate_active_c && !csr_v && !csr_v_xl &&
                              !fe_lbuf_pmp_any_en_c &&
@@ -16904,7 +17034,15 @@ module mosaic_core #(
   // then either presents the physical request or returns the fault.
   assign lq_hold_pflush_c = br_rec_fire_c && (lq_stg_state_q != LS_EMPTY) &&
                             CoreRobIsYounger(lq_hold_q.id.rob_index, rob_head_index[0], br_rec_keep_cnt_c);
-  assign lq_bypass_c = !xlate_active_c && !h_load_c && (lq_stg_state_q == LS_EMPTY);
+  logic [CORE_XLEN-1:0] lq_req_addr_c;
+  assign lq_req_addr_c = lq_req.base + lq_req.imm;
+  assign lasr_ld_misalign_c = amo_atomic_valid &&
+                              mosaic_uop_pkg::uop_id_eq(lq_req.id, amo_atomic_id) &&
+                              !amo_held_is_amo && !amo_held_is_sc && !amo_hit_lr &&
+                              (((lq_req.size == mosaic_pkg::SZ_HALF) && lq_req_addr_c[0]) ||
+                               ((lq_req.size == mosaic_pkg::SZ_WORD) && (|lq_req_addr_c[1:0])) ||
+                               ((lq_req.size == mosaic_pkg::SZ_DBL)  && (|lq_req_addr_c[2:0])));
+  assign lq_bypass_c = !xlate_active_c && !h_load_c && !lasr_ld_misalign_c && (lq_stg_state_q == LS_EMPTY);
 
   assign lq_tx_valid = lq_bypass_c ? lq_req_valid
                      : ((lq_stg_state_q == LS_PRESENT) && !lq_hold_pflush_c);
@@ -16914,7 +17052,7 @@ module mosaic_core #(
   always_comb begin
     if (lq_bypass_c) begin
       lq_tx_req  = lq_req;
-      lq_tx_tval = lq_req.base + lq_req.imm;
+      lq_tx_tval = lq_req_addr_c;
     end else begin
       lq_tx_req           = lq_hold_q;
       lq_tx_req.base      = lq_hold_pa_q;
@@ -16924,10 +17062,13 @@ module mosaic_core #(
   end
 
   // The walker request the stage drives. The class is the access's own: an SC
-  // and an AMO are store-class (their fault is a store page fault), an LR is a
-  // load.
+  // and an AMO (including Zabha/Zacas) are store-class (store page fault), while
+  // an LR or Zalasr load-acquire is load-class (load page fault).
   logic lq_is_store_c;
-  assign lq_is_store_c = lq_hold_q.we | lq_hold_q.is_amo | lq_hold_q.is_sc;
+  assign lq_is_store_c = lq_hold_q.we | lq_hold_q.is_amo | lq_hold_q.is_sc |
+                         (amo_atomic_valid &&
+                          mosaic_uop_pkg::uop_id_eq(lq_hold_q.id, amo_atomic_id) &&
+                          (amo_held_is_amo || amo_held_is_sc));
   assign lq_xl_req_valid = (lq_stg_state_q == LS_XL) && !lq_xl_wait_q &&
                            !st_req_valid;
 
@@ -17121,6 +17262,21 @@ module mosaic_core #(
   assign sq_drain_pa_c = (st_fifo_cnt_q != {CORE_MEM_CNT_W{1'b0}})
                        ? st_fifo_pa[st_fifo_head_q]
                        : sq_drain_tval_c;
+  assign sq_drain_aq_c = (st_fifo_cnt_q != {CORE_MEM_CNT_W{1'b0}})
+                       ? st_fifo_aq_q[st_fifo_head_q] : 1'b0;
+  assign sq_drain_rl_c = (st_fifo_cnt_q != {CORE_MEM_CNT_W{1'b0}})
+                       ? st_fifo_rl_q[st_fifo_head_q] : 1'b0;
+  always_comb begin
+    logic [ST_FIFO_PTR_W-1:0] sf_aq_idx_v;
+    st_fifo_has_aq_c = sq_inflight && sq_inflight_aq_q;
+    sf_aq_idx_v      = {ST_FIFO_PTR_W{1'b0}};
+    for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
+      if (CORE_MEM_CNT_W'(k) < st_fifo_cnt_q) begin
+        sf_aq_idx_v = st_fifo_head_q + ST_FIFO_PTR_W'(k);
+        if (st_fifo_aq_q[sf_aq_idx_v]) st_fifo_has_aq_c = 1'b1;
+      end
+    end
+  end
   // Svpbmt: the same selection as the physical address and the tval -- a drain
   // carries its FIFO entry's attribute, a load its held translation's.
   assign ep_pbmt_c = sq_drain_sel_c ? st_fifo_pbmt[st_fifo_head_q] : lq_tx_pbmt_c;
@@ -17140,6 +17296,10 @@ module mosaic_core #(
       st_fifo_cnt_q    <= {CORE_MEM_CNT_W{1'b0}};
       st_fifo_head_q   <= {ST_FIFO_PTR_W{1'b0}};
       st_fifo_tail_q   <= {ST_FIFO_PTR_W{1'b0}};
+      st_fifo_aq_q     <= {CORE_SQ_N{1'b0}};
+      st_fifo_rl_q     <= {CORE_SQ_N{1'b0}};
+      rob_st_aq_q      <= {CORE_ROB_N{1'b0}};
+      rob_st_rl_q      <= {CORE_ROB_N{1'b0}};
       st_fifo_ovf_ctr_q <= 32'd0;
       st_xl_alloc_ctr_q <= 32'd0;
       st_xl_pop_ctr_q   <= 32'd0;
@@ -17202,6 +17362,12 @@ module mosaic_core #(
             lq_vs_mxr_q    <= h_load_c ? h_guest_vs_mxr : csr_vsstatus[19];
             if (h_load_c && h_vm_verdict != 0) begin
               lq_xl_cause_q <= h_vm_verdict == 2 ? 5'd22 : 5'd2;
+              lq_xl_htval_valid_q <= 1'b0;
+              lq_stg_state_q <= LS_FAULT;
+            end else if (lasr_ld_misalign_c) begin
+              // Wave 13B-5 (Zalasr): misaligned lb/lh/lw/ld.aq raises load
+              // address-misaligned exception (cause 4) with zero memory beats.
+              lq_xl_cause_q <= 5'd4;
               lq_xl_htval_valid_q <= 1'b0;
               lq_stg_state_q <= LS_FAULT;
             end else if (h_load_c ? h_context_paged_c : xlate_active_c)
@@ -17291,11 +17457,29 @@ module mosaic_core #(
       end
       if (rob_retire_ack[0] && desc_is_store[0])      st_r0_valid_q <= 1'b0;
 
+      // Wave 13B-5 (Zalasr): track per-ROB store aq/rl ordering bits.
+      for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+        if (desc_wr_valid[a]) begin
+          rob_st_aq_q[desc_wr_index[a]] <= 1'b0;
+          rob_st_rl_q[desc_wr_index[a]] <= 1'b0;
+        end
+      end
+      if (disp_mem_valid && disp_mem_ready && disp_mem_is_store) begin
+        rob_st_aq_q[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= disp_mem_amo_aq;
+        rob_st_rl_q[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= disp_mem_amo_rl;
+      end
+      if (rob_flush_pulse) begin
+        rob_st_aq_q <= {CORE_ROB_N{1'b0}};
+        rob_st_rl_q <= {CORE_ROB_N{1'b0}};
+      end
+
       // ------------------------------------------------------- the drain FIFO
       if (st_push0_c) begin
         st_fifo_pa[st_fifo_tail_q]   <= sq_commit_ok[0] ? st_pa0_c   : sq_pay0_addr;
         st_fifo_size[st_fifo_tail_q] <= sq_pay0_size;
         st_fifo_pbmt[st_fifo_tail_q] <= sq_commit_ok[0] ? st_pbmt0_c : 2'd0;
+        st_fifo_aq_q[st_fifo_tail_q] <= rob_st_aq_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+        st_fifo_rl_q[st_fifo_tail_q] <= rob_st_rl_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
         st_fifo_inval_flush[st_fifo_tail_q] <= sq_commit_ok[0] && (sq_pay0_size == 4) &&
                                               (h_cbo_inval_flush ||
                                                (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U &&
@@ -17305,6 +17489,8 @@ module mosaic_core #(
         st_fifo_pa[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]          <= sq_pay1_addr;
         st_fifo_size[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= sq_pay1_size;
         st_fifo_pbmt[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= 2'd0;
+        st_fifo_aq_q[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= rob_st_aq_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+        st_fifo_rl_q[st_fifo_tail_q + ST_FIFO_PTR_W'(1)]        <= rob_st_rl_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
         st_fifo_inval_flush[st_fifo_tail_q + ST_FIFO_PTR_W'(1)] <= 1'b0;
       end
       if (st_push0_c) st_xl_alloc_ctr_q <= st_xl_alloc_ctr_q + 32'(st_push_cnt_c);
@@ -17328,6 +17514,7 @@ module mosaic_core #(
       sq_inflight_cmo_q   <= 1'b0;
       sq_inflight_cross_q <= 1'b0;
       sq_inflight_size_q  <= 3'd3;
+      sq_inflight_aq_q    <= 1'b0;
       sq_drain_starve_q   <= 4'd0;
     end else begin
       if (st_pop_c) begin
@@ -17335,6 +17522,7 @@ module mosaic_core #(
         sq_inflight_cmo_q   <= sq_drain_req.size[2];
         sq_inflight_cross_q <= (({1'b0, sq_drain_pa_c[5:0]} + (7'd1 << sq_drain_req.size[1:0])) > 7'd64);
         sq_inflight_size_q  <= sq_drain_req.size;
+        sq_inflight_aq_q    <= sq_drain_aq_c;
       end
       if (!sq_drain_valid || sq_drain_ready) begin
         sq_drain_starve_q <= 4'd0;
@@ -17380,7 +17568,7 @@ module mosaic_core #(
                              mosaic_uop_pkg::is_device_addr(sq_drain_pa_c) ||
                              (st_fifo_pbmt[st_fifo_head_q] != 2'd0);
 
-  assign lq_prio_over_sq_c = CORE_LQ_PRIO_ARB &&
+  assign lq_prio_over_sq_c = CORE_LQ_PRIO_ARB && !ztso_en_c && !st_fifo_has_aq_c &&
                              sq_drain_valid && !sq_drain_urgent_c && !sq_inflight &&
                              (((!nb_ld0_elig_c || (sq_drain_pa_c[6] == lq_tx_pa_c[6])) &&
                                lq_tx_valid && !uc_l0_fast_fire_c &&
@@ -17422,18 +17610,26 @@ module mosaic_core #(
       ep_req.base = sq_drain_pa_c;
       ep_req.imm  = {CORE_XLEN{1'b0}};
       if (st_fifo_inval_flush[st_fifo_head_q] && ep_req.size == 4) ep_req.size = 3'd6;
+      ep_req.is_amo = 1'b0;
+      ep_req.amo_op = mosaic_pkg::AMO_ADD;
+      ep_req.aq     = sq_drain_aq_c;
+      // Wave 13B-5: Zalasr s*.rl or dynamic Ztso (ztso_en_c) enforces store-release.
+      ep_req.rl     = sq_drain_rl_c || ztso_en_c;
+      ep_req.is_lr  = 1'b0;
+      ep_req.is_sc  = 1'b0;
     end else begin
       // A load arrives already translated (the stage above), with the physical
       // address in `base` and `imm` zero.
-      ep_req = lq_tx_req;
+      ep_req            = lq_tx_req;
+      ep_req.store_data = amo_active_c ? amo_hit_operand : ep_req.store_data;
+      ep_req.is_amo     = amo_active_c && amo_hit_is_amo;
+      ep_req.amo_op     = amo_active_c ? amo_hit_op : mosaic_pkg::AMO_ADD;
+      // Wave 13B-5: Zalasr l*.aq, AMO.aq, or dynamic Ztso (ztso_en_c) enforces load-acquire.
+      ep_req.aq         = (amo_active_c && amo_hit_aq) || ztso_en_c;
+      ep_req.rl         = amo_active_c && amo_hit_rl;
+      ep_req.is_lr      = atomic_lr_c;
+      ep_req.is_sc      = atomic_sc_c;
     end
-    ep_req.store_data = amo_active_c ? amo_hit_operand : ep_req.store_data;
-    ep_req.is_amo     = amo_active_c && !atomic_lr_c && !atomic_sc_c;
-    ep_req.amo_op     = amo_active_c ? amo_hit_op : mosaic_pkg::AMO_ADD;
-    ep_req.aq         = amo_active_c && amo_hit_aq;
-    ep_req.rl         = amo_active_c && amo_hit_rl;
-    ep_req.is_lr      = atomic_lr_c;
-    ep_req.is_sc      = atomic_sc_c;
   end
 
   assign sq_drain_ready = sq_drain_sel_c && ep_req_ready;
@@ -17567,6 +17763,7 @@ module mosaic_core #(
 `endif
 
   assign ser_take_c = ep_req_valid && ep_req_ready && ser_serialize_c;
+  assign cas_take_c = ser_take_c && amo_active_c && amo_hit_is_cas;
   assign ser_accept_c = ser_req_valid && ser_ep_req_ready;
   assign ser_owner_c  = ser_hold_valid_q ? ser_owner_q : sq_drain_sel_c;
 
@@ -17576,20 +17773,24 @@ module mosaic_core #(
 
   always_ff @(posedge clk) begin
     if (rst) begin
-      ser_hold_valid_q <= 1'b0;
-      ser_dev_out_q    <= 1'b0;
-      ser_hold_dev_q   <= 1'b0;
-      ser_hold_tval_q  <= 64'd0;
-      ser_hold_pbmt_q  <= 2'd0;
-      dev_txn_ctr_q    <= 32'd0;
-      ram_txn_ctr_q    <= 32'd0;
-      dev_wait_ctr_q   <= 32'd0;
-      dev_hold_ctr_q   <= 32'd0;
+      ser_hold_valid_q   <= 1'b0;
+      ser_dev_out_q      <= 1'b0;
+      ser_hold_dev_q     <= 1'b0;
+      ser_hold_is_cas_q  <= 1'b0;
+      ser_hold_cas_exp_q <= {CORE_XLEN{1'b0}};
+      ser_hold_tval_q    <= 64'd0;
+      ser_hold_pbmt_q    <= 2'd0;
+      dev_txn_ctr_q      <= 32'd0;
+      ram_txn_ctr_q      <= 32'd0;
+      dev_wait_ctr_q     <= 32'd0;
+      dev_hold_ctr_q     <= 32'd0;
     end else begin
       if (ser_take_c) begin
-        ser_hold_q       <= ep_req;
-        ser_hold_valid_q <= 1'b1;
-        ser_dev_out_q    <= 1'b1;
+        ser_hold_q         <= ep_req;
+        ser_hold_valid_q   <= 1'b1;
+        ser_dev_out_q      <= 1'b1;
+        ser_hold_is_cas_q  <= cas_take_c;
+        ser_hold_cas_exp_q <= cas_exp_val_c;
         // I-045: the architectural tval travels with the held transaction for
         // the same reason its identity and device attribute do -- the queue mux
         // may be presenting a different request by the time the endpoint takes
@@ -17616,7 +17817,8 @@ module mosaic_core #(
         // card's "a replayed transaction duplicates a side effect".
         ser_hold_valid_q <= 1'b1;
 `else
-        ser_hold_valid_q <= 1'b0;
+        ser_hold_valid_q  <= 1'b0;
+        ser_hold_is_cas_q <= 1'b0;
 `endif
       end
       if (ser_dev_out_q && ser_rsp_consumed) begin
@@ -17645,10 +17847,14 @@ module mosaic_core #(
   assign o_mem_dev_hold = dev_hold_ctr_q;
   assign dmem_cpu_owner = dc_mem_req_cpu && !ptw_mem_req_valid &&
                          !iptw_mem_req_valid && !vec_mem_dmem_req_valid_c;
-  assign o_mem_dmem_dev = dmem_cpu_owner && ep_pipe_txn_dev[dc_mem_req_id[CORE_LSU_PIPE_W-1:0]];
-  assign o_mem_dmem_id = dmem_cpu_owner ? ep_pipe_txn_id[dc_mem_req_id[CORE_LSU_PIPE_W-1:0]]
-                                        : {CORE_HART_ID, {CORE_UOP_ID_W{1'b0}}};
-  assign o_mem_dmem_kind = dmem_cpu_owner ? ep_pipe_txn_kind[dc_mem_req_id[CORE_LSU_PIPE_W-1:0]] : 2'd0;
+  assign o_mem_dmem_dev = dmem_cpu_owner &&
+                          (cas_exec_busy ? ser_hold_dev_q : ep_pipe_txn_dev[dc_mem_req_id[CORE_LSU_PIPE_W-1:0]]);
+  assign o_mem_dmem_id = dmem_cpu_owner
+                         ? (cas_exec_busy ? cas_id_w : ep_pipe_txn_id[dc_mem_req_id[CORE_LSU_PIPE_W-1:0]])
+                         : {CORE_HART_ID, {CORE_UOP_ID_W{1'b0}}};
+  assign o_mem_dmem_kind = dmem_cpu_owner
+                           ? (cas_exec_busy ? 2'd1 : ep_pipe_txn_kind[dc_mem_req_id[CORE_LSU_PIPE_W-1:0]])
+                           : 2'd0;
   assign o_mem_res_valid           = ep_res_valid;
   assign o_mem_res_granule         = ep_res_granule;
   assign o_mem_lr_ctr              = ep_lr_ctr;
@@ -17676,35 +17882,68 @@ module mosaic_core #(
   // above. `amo_taken_c` is the cycle the serializer takes the transaction: from
   // then on the fields are latched in `ser_hold_q` and the endpoint, and a second
   // copy here would be a second thing to keep in step.
-  assign amo_taken_c = (ser_take_c &&
-                        (ep_req.is_amo || ep_req.is_lr || ep_req.is_sc)) ||
-                       (lq_xl_fault_valid &&
-                        (lq_hold_q.is_amo || lq_hold_q.is_lr || lq_hold_q.is_sc));
+  assign amo_taken_c = (ser_take_c && amo_active_c) ||
+                       (lq_xl_fault_valid && amo_atomic_valid &&
+                        mosaic_uop_pkg::uop_id_eq(lq_hold_q.id, amo_atomic_id));
+
+  // Wave 13B-5: Steer serialized Zacas `amocas.{b,h,w,d}` to u_amo's atomic CAS
+  // engine while ordinary loads/stores/AMOs/LR/SC continue through u_lsu.
+  assign cas_req_valid_c      = ser_req_valid && ser_hold_valid_q && ser_hold_is_cas_q;
+  assign lsu_pool_req_valid_c = ser_req_valid && !cas_req_valid_c;
+  assign ser_ep_req_ready     = cas_req_valid_c ? cas_req_ready : lsu_pool_req_ready;
 
   mosaic_amo_unit u_amo (
-      .clk            (clk),
-      .rst            (rst),
-      .alloc_valid_i  (amo_alloc_c),
-      .alloc_id_i     (disp_mem_full_id),
-      .alloc_op_i     (disp_mem_amo_op),
-      .alloc_aq_i     (disp_mem_amo_aq),
-      .alloc_rl_i     (disp_mem_amo_rl),
-      .alloc_is_lr_i  (disp_mem_is_lr),
-      .alloc_is_sc_i  (disp_mem_is_sc),
-      .alloc_operand_i(disp_mem_data),
-      .taken_i        (amo_taken_c),
-      .flush_i        (lq_flush),
-      .probe_id_i     ((!sq_drain_valid && lq_tx_valid) ? lq_tx_req.id : lq_req.id),
-      .match_o        (amo_hit),
-      .op_o           (amo_hit_op),
-      .aq_o           (amo_hit_aq),
-      .rl_o           (amo_hit_rl),
-      .is_lr_o        (amo_hit_lr),
-      .is_sc_o        (amo_hit_sc),
-      .operand_o      (amo_hit_operand),
-      .atomic_id_o    (amo_atomic_id),
-      .atomic_valid_o (amo_atomic_valid),
-      .busy_o         (amo_busy)
+      .clk                 (clk),
+      .rst                 (rst),
+      .alloc_valid_i       (amo_alloc_c),
+      .alloc_id_i          (disp_mem_full_id),
+      .alloc_op_i          (disp_mem_amo_op),
+      .alloc_aq_i          (disp_mem_amo_aq),
+      .alloc_rl_i          (disp_mem_amo_rl),
+      .alloc_is_amo_i      (disp_mem_is_amo),
+      .alloc_is_lr_i       (disp_mem_is_lr),
+      .alloc_is_sc_i       (disp_mem_is_sc),
+      .alloc_operand_i     (disp_mem_data),
+      .taken_i             (amo_taken_c),
+      .flush_i             (lq_flush),
+      .probe_id_i          ((!sq_drain_valid && lq_tx_valid) ? lq_tx_req.id : lq_req.id),
+      .match_o             (amo_hit),
+      .op_o                (amo_hit_op),
+      .aq_o                (amo_hit_aq),
+      .rl_o                (amo_hit_rl),
+      .is_amo_o            (amo_hit_is_amo),
+      .is_cas_o            (amo_hit_is_cas),
+      .is_lr_o             (amo_hit_lr),
+      .is_sc_o             (amo_hit_sc),
+      .operand_o           (amo_hit_operand),
+      .atomic_id_o         (amo_atomic_id),
+      .atomic_valid_o      (amo_atomic_valid),
+      .held_is_amo_o       (amo_held_is_amo),
+      .held_is_sc_o        (amo_held_is_sc),
+      .cas_req_valid_i     (cas_req_valid_c),
+      .cas_req_ready_o     (cas_req_ready),
+      .cas_req_id_i        (ser_req.id),
+      .cas_req_addr_i      (ser_req.base + ser_req.imm),
+      .cas_req_tval_i      (ser_hold_tval_q),
+      .cas_req_size_i      (ser_req.size),
+      .cas_req_swap_i      (ser_req.store_data),
+      .cas_req_exp_i       (ser_hold_cas_exp_q),
+      .cas_req_aq_i        (ser_req.aq),
+      .cas_req_rl_i        (ser_req.rl),
+      .cas_req_pmp_deny_i  (ep_pmp_deny_c),
+      .cas_rsp_valid_o     (cas_rsp_valid),
+      .cas_rsp_ready_i     (cas_rsp_ready),
+      .cas_rsp_o           (cas_rsp),
+      .cas_mem_req_valid_o (cas_mem_req_valid),
+      .cas_mem_req_ready_i (cas_mem_req_ready),
+      .cas_mem_req_o       (cas_mem_req),
+      .cas_mem_rsp_valid_i (cas_mem_rsp_valid),
+      .cas_mem_rsp_ready_o (cas_mem_rsp_ready),
+      .cas_mem_rsp_i       (ep_mem_rsp),
+      .cas_busy_o          (cas_exec_busy),
+      .cas_lock_o          (cas_lock_w),
+      .cas_id_o            (cas_id_w),
+      .busy_o              (amo_busy)
   );
 
   // ==========================================================================
@@ -17854,8 +18093,8 @@ module mosaic_core #(
       .clk                  (clk),
       .rst                  (rst),
       .flush_i              (lq_flush),
-      .req_valid_i          (ser_req_valid),
-      .req_ready_o          (ser_ep_req_ready),
+      .req_valid_i          (lsu_pool_req_valid_c),
+      .req_ready_o          (lsu_pool_req_ready),
       .req_i                (ser_req),
       .req_dev_i            (ser_out_dev_c),
       .req_serial_i         (ser_hold_valid_q || ser_req.is_amo || ser_req.is_lr ||
@@ -17863,21 +18102,21 @@ module mosaic_core #(
       .owner_i              (ser_owner_c),
       .req_tval_i           (ser_hold_valid_q ? ser_hold_tval_q : ep_tval_c),
       .req_pbmt_i           (ser_hold_valid_q ? ser_hold_pbmt_q : ep_pbmt_c),
-      .mem_req_pbmt_o       (ep_pbmt_q),
+      .mem_req_pbmt_o       (lsu_pool_pbmt_q),
       .o_mem_vpn            (ep_mem_vpn),
       .o_mem_rob_index      (ep_mem_rob_index),
       .o_req_addr_o         (lsu_req_addr_c),
       .pmp_deny_i           (ep_pmp_deny_c),
-      .rsp_valid_o          (ep_rsp_valid),
-      .rsp_ready_o          (ep_rsp_ready),
-      .rsp_o                (ep_rsp),
-      .owner_o              (ep_owner_q),
-      .mem_req_valid_o      (ep_mem_req_valid),
-      .mem_req_ready_i      (ep_mem_req_ready),
-      .mem_req_o            (ep_mem_req),
-      .mem_req_id_o         (ep_mem_req_id),
-      .mem_rsp_valid_i      (ep_mem_rsp_valid),
-      .mem_rsp_ready_o      (ep_mem_rsp_ready),
+      .rsp_valid_o          (lsu_pool_rsp_valid),
+      .rsp_ready_o          (lsu_pool_rsp_ready),
+      .rsp_o                (lsu_pool_rsp),
+      .owner_o              (lsu_pool_owner),
+      .mem_req_valid_o      (lsu_pool_mem_req_valid),
+      .mem_req_ready_i      (lsu_pool_mem_req_ready),
+      .mem_req_o            (lsu_pool_mem_req),
+      .mem_req_id_o         (lsu_pool_mem_req_id),
+      .mem_rsp_valid_i      (lsu_pool_mem_rsp_valid),
+      .mem_rsp_ready_o      (lsu_pool_mem_rsp_ready),
       .mem_rsp_i            (ep_mem_rsp),
       .mem_rsp_id_i         (ep_mem_rsp_id),
       .res_hit_i            (res_hit),
@@ -17886,10 +18125,10 @@ module mosaic_core #(
       .res_check_valid_o    (res_check_valid),
       .res_check_addr_o     (res_check_addr),
       .res_consume_o        (res_consume),
-      .res_own_write_valid_o(res_own_write_valid),
-      .res_own_write_addr_o (res_own_write_addr),
-      .res_own_write_bytes_o(res_own_write_bytes),
-      .o_busy               (ep_busy),
+      .res_own_write_valid_o(lsu_pool_res_own_wr_valid),
+      .res_own_write_addr_o (lsu_pool_res_own_wr_addr),
+      .res_own_write_bytes_o(lsu_pool_res_own_wr_bytes),
+      .o_busy               (lsu_pool_busy),
       .o_pipe_busy          (lsu_unused_pipe_busy),
       .o_pipe_live          (lsu_unused_pipe_live),
       .o_pipe_txn_id        (ep_pipe_txn_id),
@@ -17903,6 +18142,30 @@ module mosaic_core #(
       .o_sc_fail_ctr        (ep_sc_fail_ctr),
       .fast_path_en_i       (fe_fast_fetch_en_i)
   );
+
+  // Wave 13B-5: Mux u_amo Zacas CAS engine cleanly with u_lsu (mutually exclusive:
+  // Zacas only launches when ordinary_pool_drained && !lsu_pool_busy).
+  assign ep_mem_req_valid        = cas_mem_req_valid ? 1'b1 : lsu_pool_mem_req_valid;
+  assign ep_mem_req              = cas_mem_req_valid ? cas_mem_req : lsu_pool_mem_req;
+  assign ep_mem_req_id           = cas_mem_req_valid ? {CORE_LSU_PIPE_W{1'b0}} : lsu_pool_mem_req_id;
+  assign cas_mem_req_ready       = cas_mem_req_valid && ep_mem_req_ready;
+  assign lsu_pool_mem_req_ready  = !cas_mem_req_valid && ep_mem_req_ready;
+  assign cas_mem_rsp_valid       = cas_exec_busy && ep_mem_rsp_valid;
+  assign lsu_pool_mem_rsp_valid  = !cas_exec_busy && ep_mem_rsp_valid;
+  assign ep_mem_rsp_ready        = cas_exec_busy ? cas_mem_rsp_ready : lsu_pool_mem_rsp_ready;
+  assign ep_rsp_valid            = cas_rsp_valid ? 1'b1 : lsu_pool_rsp_valid;
+  assign ep_rsp                  = cas_rsp_valid ? cas_rsp : lsu_pool_rsp;
+  assign ep_owner_q              = cas_rsp_valid ? 1'b0 : lsu_pool_owner;
+  assign cas_rsp_ready           = cas_rsp_valid && ep_rsp_ready;
+  assign lsu_pool_rsp_ready      = !cas_rsp_valid && ep_rsp_ready;
+  assign ep_busy                 = lsu_pool_busy || cas_exec_busy || cas_lock_w;
+  assign ep_pbmt_q               = cas_exec_busy ? ser_hold_pbmt_q : lsu_pool_pbmt_q;
+  assign res_own_write_valid     = (cas_mem_req_valid && cas_mem_req.we) || lsu_pool_res_own_wr_valid;
+  assign res_own_write_addr      = (cas_mem_req_valid && cas_mem_req.we)
+                                   ? cas_mem_req.addr : lsu_pool_res_own_wr_addr;
+  assign res_own_write_bytes     = (cas_mem_req_valid && cas_mem_req.we)
+                                   ? 4'(mosaic_uop_pkg::size_bytes(cas_mem_req.size))
+                                   : lsu_pool_res_own_wr_bytes;
 
   // Diagnostic-only reservation-set observation counters this path does not
   // read. Named exact-width wires (not empty pins) keep the build free of
@@ -18501,13 +18764,21 @@ module mosaic_core #(
     // base + imm is the effective address; it is carried as base alone with a
     // zero immediate so both queues and the early store check see one value.
     // mosaic_pkg::pmm_data_addr is the one ignore rule (Zpm 17.1.2.2), shared
-    // with the vector path below.
+    // across loads, stores, CBOs, LR/SC, Zabha, Zacas, Zalasr, and vectors.
+    // Wave 13B-5: supports both Ssnpm/Supm (senvcfg.PMM in U) and Smnpm
+    // (menvcfg.PMM in S/HS; henvcfg.PMM in VS).
+    logic [1:0] eff_pmm_sel_v;
+    logic       eff_pmm_priv_v;
+    eff_pmm_sel_v = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S)
+                    ? (csr_v ? csr_henvcfg[PMM_LSB +: 2] : csr_menvcfg[PMM_LSB +: 2])
+                    : csr_senvcfg[PMM_LSB +: 2];
+    eff_pmm_priv_v = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
+                     (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S);
     disp_mem_base_pm = mosaic_pkg::pmm_data_addr(
         disp_mem_base + disp_mem_imm,
         h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
-          ? h_guest_pmm : csr_senvcfg[PMM_LSB +: 2],
-        h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] ||
-          (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U),
+          ? h_guest_pmm : eff_pmm_sel_v,
+        h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_v,
         h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
           ? h_context_paged_c : xlate_active_c);
 `ifdef MOSAIC_CORE_MUTANT_CBO_IGNORE_PMM
@@ -18523,9 +18794,8 @@ module mosaic_core #(
     disp_mem2_base_pm = mosaic_pkg::pmm_data_addr(
         disp_mem2_base + disp_mem2_imm,
         h_guest_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
-          ? h_guest_pmm : csr_senvcfg[PMM_LSB +: 2],
-        h_guest_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] ||
-          (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U),
+          ? h_guest_pmm : eff_pmm_sel_v,
+        h_guest_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_v,
         h_guest_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
           ? h_context_paged_c : xlate_active_c);
     disp_mem2_imm_pm = {CORE_XLEN{1'b0}};
@@ -18583,7 +18853,7 @@ module mosaic_core #(
   assign disp_store2_misalign_ok = 1'b0;
 `else
   assign disp_store_misalign_ok = (disp_store_fault == STORE_MISALIGN) &&
-      !(disp_mem_is_amo || disp_mem_is_lr || disp_mem_is_sc) &&
+      !(disp_mem_is_amo || disp_mem_is_lr || disp_mem_is_sc || disp_mem_amo_aq || disp_mem_amo_rl) &&
       (xlate_active_c || mosaic_cfg_pkg::mosaic_pa_cacheable(disp_store_addr));
   assign disp_store2_misalign_ok = (disp_store2_fault == STORE_MISALIGN) &&
       (xlate_active_c || mosaic_cfg_pkg::mosaic_pa_cacheable(disp_store2_addr));
@@ -18634,7 +18904,10 @@ module mosaic_core #(
   assign fence_block_younger2_c = fence_pending || sys_priv_wr_q;
 `endif
 
-  assign disp_mem_is_atomic = disp_mem_is_amo || disp_mem_is_lr || disp_mem_is_sc;
+  assign disp_mem_is_lasr_ld = !disp_mem_is_store && !disp_mem_is_amo && !disp_mem_is_lr &&
+                               !disp_mem_is_sc && (disp_mem_amo_aq || disp_mem_amo_rl);
+  assign disp_mem_is_atomic  = disp_mem_is_amo || disp_mem_is_lr || disp_mem_is_sc ||
+                               disp_mem_is_lasr_ld;
   assign amo_alloc_c = disp_mem_valid && disp_mem_is_atomic && disp_mem_ready;
   assign disp_mem_ready = !fence_block_younger_c && !(CORE_VEC_VIQ && vec_q_has_mem_c) &&
       !rob_flush_pulse && !br_rec_fire_c &&
@@ -19684,6 +19957,7 @@ module mosaic_core #(
                  !dbuf_ctl[b].is_branch && !dbuf_ctl[b].is_jal && !dbuf_ctl[b].is_jalr &&
                  !(dbuf_ctl[b].mem_kind == mosaic_pkg::MEM_AMO) &&
                  !dbuf_ctl[b].is_lr && !dbuf_ctl[b].is_sc &&
+                 !dbuf_ctl[b].amo_aq && !dbuf_ctl[b].amo_rl &&
                  !dbuf_ctl[b].is_system && !dbuf_ctl[b].csr_reads &&
                  !dbuf_ctl[b].csr_writes && !dbuf_ctl[b].is_fp && !dbuf_ctl[b].is_vec &&
                  !dbuf_ctl[b].is_miscmem && !dbuf_ctl[b].is_fence_i && !dbuf_ctl[b].is_sfence_vma;
@@ -19691,6 +19965,7 @@ module mosaic_core #(
                  !dbuf_ctl[b+1].is_branch && !dbuf_ctl[b+1].is_jal && !dbuf_ctl[b+1].is_jalr &&
                  !(dbuf_ctl[b+1].mem_kind == mosaic_pkg::MEM_AMO) &&
                  !dbuf_ctl[b+1].is_lr && !dbuf_ctl[b+1].is_sc &&
+                 !dbuf_ctl[b+1].amo_aq && !dbuf_ctl[b+1].amo_rl &&
                  !dbuf_ctl[b+1].is_system && !dbuf_ctl[b+1].csr_reads &&
                  !dbuf_ctl[b+1].csr_writes && !dbuf_ctl[b+1].is_fp && !dbuf_ctl[b+1].is_vec &&
                  !dbuf_ctl[b+1].is_miscmem && !dbuf_ctl[b+1].is_fence_i && !dbuf_ctl[b+1].is_sfence_vma;
@@ -19714,7 +19989,8 @@ module mosaic_core #(
           uc_fus_pa_uses_rs2_c[m]   = dbuf_ctl[k].uses_rs2;
           uc_fus_pa_wr_rd_c[m]      = dbuf_ctl[k].reg_write && (dbuf_ctl[k].rd != 5'd0);
           uc_fus_pa_amo_c[m]        = (dbuf_ctl[k].mem_kind == mosaic_pkg::MEM_AMO) ||
-                                      dbuf_ctl[k].is_lr || dbuf_ctl[k].is_sc;
+                                      dbuf_ctl[k].is_lr || dbuf_ctl[k].is_sc ||
+                                      dbuf_ctl[k].amo_aq || dbuf_ctl[k].amo_rl;
           uc_fus_pa_csr_c[m]        = dbuf_ctl[k].is_system || dbuf_ctl[k].csr_reads ||
                                       dbuf_ctl[k].csr_writes || dbuf_ctl[k].is_fp ||
                                       dbuf_ctl[k].is_vec;
@@ -20557,7 +20833,7 @@ module mosaic_core #(
   end
 
   logic uc_l0_fast2_cand_c;
-  assign uc_l0_fast2_cand_c = CORE_DUAL_MEM && uc_b2_en_c &&
+  assign uc_l0_fast2_cand_c = CORE_DUAL_MEM && uc_b2_en_c && !ztso_en_c && !st_fifo_has_aq_c &&
                               (!uc_l0_rsp2_valid_q || uc_l0_rsp2_consumed_c) &&
                               lq_req2_valid &&
                               !xlate_active_c && !csr_v && !csr_v_xl &&
@@ -20587,7 +20863,7 @@ module mosaic_core #(
                               mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa2_c) &&
                               !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
 
-  assign uc_l0_fast_cand_c = uc_b2_en_c &&
+  assign uc_l0_fast_cand_c = uc_b2_en_c && !ztso_en_c && !st_fifo_has_aq_c &&
                              (!uc_l0_rsp_valid_q || uc_l0_rsp_consumed_c) &&
                              lq_tx_valid &&
                              !(uc_b3_en_c && uc_sh_probe_valid_w) &&

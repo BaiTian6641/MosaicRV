@@ -411,7 +411,10 @@ module mosaic_csr #(
     output logic [31:0]            o_sret_ctr,
     output logic [31:0]            o_trap_s_ctr,
     output logic [31:0]            o_priv_illegal_ctr,
-    output logic [31:0]            o_priv_change_ctr
+    output logic [31:0]            o_priv_change_ctr,
+    // Wave 13B-5: Dynamic per-hart Ztso memory-ordering enable (CSR 0x7C1
+    // `mcfg_ztso` bit 0; reset 0 = default RVWMO with 0% overhead).
+    output logic                   o_ztso_en_o
 );
 
 /* verilator lint_on UNUSEDSIGNAL */
@@ -498,9 +501,12 @@ module mosaic_csr #(
   // scounteren bit each one is gated by ("Interrupt cause number i ... bit i"):
   // cycle = 0xC00 -> CY (bit 0), time = 0xC01 -> TM (bit 1), instret = 0xC02 ->
   // IR (bit 2).
-  localparam logic [11:0] CSR_CYCLE   = 12'hC00;
-  localparam logic [11:0] CSR_TIME    = 12'hC01;
-  localparam logic [11:0] CSR_INSTRET = 12'hC02;
+  localparam logic [11:0] CSR_CYCLE     = 12'hC00;
+  localparam logic [11:0] CSR_TIME      = 12'hC01;
+  localparam logic [11:0] CSR_INSTRET   = 12'hC02;
+  // Wave 13B-5: Machine custom RW CSR `mcfg_ztso` (0x7C1, adjacent to 0x7C0
+  // `mfe_policy_q`). Bit [0] = `ztso_en_q` (reset 0 = RVWMO); bits [63:1] WARL 0.
+  localparam logic [11:0] CSR_MCFG_ZTSO = 12'h7C1;
 
   function automatic logic [1:0] canonical_pmm(input logic [1:0] pmm);
 `ifdef MOSAIC_CSR_MUTANT_PMM_NO_WARL
@@ -535,6 +541,8 @@ module mosaic_csr #(
   logic [63:0] mtval_q;
   logic [63:0] mcycle_q;
   logic [63:0] minstret_q;
+  logic        ztso_en_q;
+  logic        ztso_en_d;
 
   // The implemented Zihpm counters (I-076). Five events already have a pulse in
   // mosaic_core.sv and a row in the PMU mapping, so hpmcounter3..7 are real
@@ -1069,6 +1077,12 @@ module mosaic_csr #(
       endcase
     `endif
 
+    // Wave 13B-5: per-hart Ztso control CSR (`mcfg_ztso`, 0x7C1, M-mode RW).
+    if (csr_addr_i == CSR_MCFG_ZTSO) begin
+      addr_impl = 1'b1;
+      wr_legal  = 1'b1;
+    end
+
     `ifdef MOSAIC_CSR_MUTANT_RO_WRITE_ACCEPTED
       // MUTANT: every implemented CSR is treated as writable, so a write to a
       // read-only register stops raising csr_wr_illegal_o.
@@ -1516,6 +1530,7 @@ module mosaic_csr #(
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_TIME: csr_rdata_stored = mtime_i;
 `endif
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_INSTRET:    csr_rdata_stored = minstret_q; // read-only shadow
+      CSR_MCFG_ZTSO:                              csr_rdata_stored = {63'b0, ztso_en_q};
       default:                    csr_rdata_stored = 64'b0;
     endcase
 
@@ -2235,6 +2250,7 @@ module mosaic_csr #(
     mtval_d    = mtval_q;
     mcycle_d   = mcycle_q;
     minstret_d = minstret_q;
+    ztso_en_d  = ztso_en_q;
     medeleg_d  = medeleg_q;
     mideleg_d  = mideleg_q;
     mcounteren_d = mcounteren_q;
@@ -2977,6 +2993,8 @@ module mosaic_csr #(
             mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER7: hpmcounter7_d = csr_op_result;
           `endif
         `endif
+        // Wave 13B-5: per-hart dynamic Ztso enable (`mcfg_ztso` bit 0, WARL).
+        CSR_MCFG_ZTSO: ztso_en_d = csr_op_result[0];
         // medeleg and mideleg need no arm here: the generator gives them a write
         // mask of 0, because p0 has no S or U mode for a delegation target to be,
         // so an accepted write canonicalises to zero by construction. mip has no
@@ -3104,6 +3122,7 @@ module mosaic_csr #(
       mtval_q    <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MTVAL;
       mcycle_q   <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MCYCLE;
       minstret_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MINSTRET;
+      ztso_en_q  <= 1'b0;
       `ifdef MOSAIC_CSR_HAS_HPM
         // The Zihpm counters reset to the generated zero (I-076). A counter with
         // no event source is never assigned here or below, so it holds the read
@@ -3214,6 +3233,7 @@ module mosaic_csr #(
       mideleg_q  <= mideleg_d;
       mcounteren_q <= mcounteren_d;
       fcsr_q     <= fcsr_d;
+      ztso_en_q  <= ztso_en_d;
       priv_q     <= priv_d;
       // V follows the same boundary as the privilege: it is the mode state the
       // trap, MRET and SRET transitions above produce.
@@ -3461,6 +3481,7 @@ module mosaic_csr #(
   assign o_fcsr_o     = {56'b0, fcsr_q};
   assign o_fflags_o   = fcsr_q[4:0];
   assign o_frm_o      = fcsr_q[7:5];
+  assign o_ztso_en_o  = ztso_en_q;
 
 endmodule : mosaic_csr
 

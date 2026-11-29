@@ -954,7 +954,8 @@ module mosaic_calibration_tb (
       .o_wr_ctr             (),
       .o_illegal_wr_ctr     (),
       .o_trap_ctr           (),
-      .o_mret_ctr           ()
+      .o_mret_ctr           (),
+      .o_ztso_en_o          ()
   );
 
   mosaic_interrupt u_irq (

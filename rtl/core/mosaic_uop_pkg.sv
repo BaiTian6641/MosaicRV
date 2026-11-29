@@ -107,6 +107,12 @@ package mosaic_uop_pkg;
   // an error under this project's `-Wall` gate. A package that declares a name
   // nobody uses is a collision waiting for the first module that includes both.
 
+  // Wave 13B-5 (Zacas): Compare-and-swap AMO encoding carried in the existing
+  // 4-bit `mosaic_pkg::amo_op_e` field (codes 0..8 are RV64A/Zabha ops; 9 is
+  // `amocas.{b,h,w,d}`). Keeping the packet struct layout frozen preserves
+  // 100% port compatibility across dispatch, LQ, SQ, and LSU endpoints.
+  localparam mosaic_pkg::amo_op_e AMO_OP_CAS = mosaic_pkg::amo_op_e'(4'd9);
+
   // -------------------------------------------------------------- identity
   // One in-flight instruction, as I-002 froze it. Aliased rather than
   // redefined: two structurally identical structs would compare unequal in a
