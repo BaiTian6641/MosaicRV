@@ -1,5 +1,5 @@
 // ============================================================================
-// mosaic_prf -- work package I-015.
+// mosaic_prf -- work package I-015 / Wave 13A-5 physical cleanup.
 //
 // The integer physical register file: MOSAIC_INT_PRF_ENTRIES entries of
 // MOSAIC_XLEN bits, split into MOSAIC_PRF_BANKS banks. Every port geometry --
@@ -10,9 +10,9 @@
 //
 // ---------------------------------------------------------------- what this owns
 //
-// Storage and *admission*. A write port per bank, a read demand per bank with a
-// zero-latency combinational response, and the rules that make a response mean
-// something:
+// Storage and *admission*. A write port per bank, one or two read demands per
+// bank with a zero-latency combinational response, and the rules that make a
+// response mean something:
 //
 //   * a value is admitted only when its producer says its generation is live;
 //   * a read of an entry that has never held a value says so, rather than
@@ -38,44 +38,41 @@
 //     row  = tag / MOSAIC_PRF_BANKS          the row inside that bank
 //     rows = ceil(ENTRIES / BANKS)           storage depth per bank
 //
-// This is a real modulo, not a field split. The two agree only when the bank
-// count is a power of two *and* the entry count is a multiple of the bank count
-// squared; the moment either stops holding -- a 6-entry, 4-bank profile, say --
-// a `tag[BANK_W+ROW_W-1:ROW_W]` split names banks that hold no entries and rows
-// that belong to another bank, while `tag % BANKS` keeps every tag 0..95 in
-// exactly one place. Because the geometry file says the bank count need not
-// divide the entry count evenly, the divisor form is the one that stays correct,
-// and it is written as a divisor so that a profile change cannot silently pick a
-// different mapping. For p0 the *bank* selection happens to coincide with the
-// low two bits of the tag; the *row* selection does not, which is what the
-// row-slice mutant in the table below exercises.
+// When MOSAIC_PRF_BANKS is a power of two (all shipping profiles and scaled
+// widths), `tag % BANKS` and `tag / BANKS` reduce identically to bit-slices and
+// shifts with zero hardware `$mod`/`$div` dividers; non-power-of-two bank counts
+// keep the exact constant-divisor fallback.
 //
 // Rows per bank are `ceil(ENTRIES / BANKS)`, so a profile whose entry count is
 // not a multiple of its bank count leaves the last row of the last bank
 // unreachable rather than aliasing it onto a real entry. The reachability rule is
 // `tag < ENTRIES`; a tag at or above the entry count has no home entry and is
-// refused rather than wrapped, for the reason mosaic_rename.sv gives for its own
-// out-of-range tags: wrapping an out-of-range index onto a valid one manufactures
-// an alias onto somebody else's register. Rename never allocates such a tag
-// (its free list only ever holds 0..95), so this is a guard rather than a path
-// the core takes.
+// refused rather than wrapped.
 //
-// ------------------------------------------------------ why a distinct valid bit
+// ------------------------------------------------------ bank-sliced architecture
 //
-// The data and generation arrays are **not reset**. That is the rule
-// rtl/common/mosaic_ram.sv documents and mosaic_rename.sv follows: reset cost is
-// control state, not DEPTH x WIDTH of storage. What reset does clear is
-// `valid_q`, one bit per entry, because an entry's *validity* is control state --
-// and here it is the difference between a correct read and a wrong one.
+// Each bank `b` owns an independent 1D data array (`MPRF_ROWS x MPRF_XLEN`) and
+// 1D generation array (`MPRF_ROWS x EFF_GEN_W`) written in a clock-only
+// `always_ff @(posedge clk_i)` block with NO bulk reset, plus a compact
+// synchronously-reset `bank_valid_q[MPRF_ROWS-1:0]` control vector.
 //
-// Without it, a read of an entry that has never been written returns zeroes (or,
-// under a simulator that fills memory with unique values, garbage) and the
-// consumer cannot tell that from a live value whose generation happens to be
-// zero. That is the failure mode the card names: an uninitialised read covered up
-// by an initialised zero. A generation alone cannot fix it, because generation 0
-// is a real, assignable generation. So validity is a separate bit, reset to zero,
-// and a read of an entry whose bit is clear raises `rsp_never_written_o` and
-// reports no generation at all.
+// Structuring storage as `MPRF_BANKS` separate 1D arrays with bank-local read
+// ports (1R1W when DUAL_RD=0, 2R1W when DUAL_RD=1) and bank-local write-through
+// bypass ensures synthesis infers clean per-bank `$mem_v2` memories (SRAM-macro
+// compilable when `MPRF_ROWS * MPRF_XLEN >= 2048`) instead of a monolithic
+// `(BANKS*ROWS)` multi-read-port crossbar:
+//
+//   * BANK_LOCAL_RD = 1'b0 (default): full cross-bank contract. Parallel O(1)
+//     priority arbitration grants at most one slot per bank per port, muxes only
+//     the narrow `MPRF_ROW_W`-bit row address into each bank via a balanced
+//     one-hot reduction tree, performs bank-local read + write-through once per
+//     bank, and routes bank outputs back to slots via a compact `BANKS:1` mux
+//     (eliminating `RD_PORTS x BANKS x ROWS` flat muxes and cross-bank
+//     write-bypass crossbars).
+//   * BANK_LOCAL_RD = 1'b1: zero-crossbar bank-local read slots. Slot `s` reads
+//     strictly from bank `s` (matching `mosaic_dispatch`'s bank-routed demands),
+//     eliminating the cross-bank arbiter, row-address mux, and bank-to-slot
+//     output crossbar entirely.
 //
 // -------------------------------------------------------- cycle semantics
 //
@@ -86,172 +83,101 @@
 //
 //   * `rd_ready_o[b]` is the **grant** for demand slot `b` in this cycle: the
 //     demand is taken and its response is on `rsp_*` in the same cycle.
-//     `rsp_valid_o[b]` equals it. There is no response register and therefore no
-//     response slot that could be occupied: with a zero-latency port the slot is
-//     the demand's own slot, and it is free exactly when the demand is granted.
-//     A refused demand is not answered at all, and the consumer re-offers it.
-//   * A bank serves **one** demand per cycle. If two (or more) offered demands
-//     name the same bank, the lowest-numbered slot wins and the others are
-//     refused with `rd_ready_o = 0`. The priority is a fixed index so the
-//     outcome does not depend on wiring order; it is not a fairness scheme and
-//     is not meant to be one -- fairness between consumers is the collector's
-//     problem (I-026/I-027), and a register file that invented its own would be
-//     wrong twice.
+//     `rsp_valid_o[b]` equals it.
+//   * A bank serves **one** demand per port per cycle. If two (or more) offered
+//     demands name the same bank (when BANK_LOCAL_RD=0), the lowest-numbered
+//     slot wins and the others are refused with `rd_ready_o = 0`.
 //   * **Write-through.** A read of an entry that a write port writes in the same
 //     cycle returns the *new* value and the *new* generation, and its generation
-//     comparison is against the new generation. The old value is never
-//     presented: a consumer that acted on it would compute with a stale operand
-//     in exactly the cycle the wakeup said the value had arrived.
+//     comparison is against the new generation.
 //   * A write is **admitted** when all four of these hold: `wr_en_i[b]`,
 //     `wr_gen_valid_i[b]`, the written tag's home bank is `b`, and the tag is in
-//     range. The generation-valid input is the producer's statement that the
-//     identity it is delivering has a live generation (mosaic_rename.sv's
-//     `gen_valid`). A writeback that does not carry a live generation is refused
-//     rather than stored, because admitting it would let a producer manufacture
-//     validity out of a generation number that was never assigned -- and a read
-//     of the entry would then report a value that no instruction ever computed.
-//     The home-bank and range checks refuse a mis-routed write rather than
-//     letting it land in another bank's row space, where a later read for the
-//     tag it claimed would find unrelated data. A refused write changes nothing
-//     and is not counted.
+//     range.
 //   * `rsp_never_written_o[b]`: the entry has held no admitted value since reset
 //     (or the tag has no home entry at all). The response carries zero data and
-//     generation zero -- deterministic values, not storage contents -- and no
-//     mismatch is raised, because the stored generation of an unwritten entry is
-//     not an identity and comparing against it would report a coincidence.
+//     generation zero and raises no mismatch.
 //   * `rsp_gen_mismatch_o[b]`: the entry holds a value and the stored generation
-//     is not the requested one. `rsp_gen_o` carries the **stored** generation, so
-//     the consumer can act on the difference instead of trusting the response.
-//   * `wr_gen_valid_i` is not needed to make an entry readable after it is
-//     written once: an entry that has been admitted stays valid through every
-//     later write, and a new incarnation of the same tag is distinguished by its
-//     generation, never by clearing validity.
+//     is not the requested one. `rsp_gen_o` carries the **stored** generation.
 //
 // ------------------------------------------------- counters and o_busy
 //
-// All five counters are 32-bit and wrap; they are saturating only in the sense
-// that the test runs are far shorter than 2^32 cycles.
-//
+// All five counters are 32-bit and wrap:
 //   o_wr_ctr       admitted writes
-//   o_rd_ctr       granted demands
-//   o_conflict_ctr demands refused because another slot took their bank in the
-//                  same cycle. With a zero-latency port that is the only possible
-//                  refusal reason, so this counter and (offered - granted) are
-//                  the same number seen from two sides.
-//   o_mismatch_ctr responses whose stored generation did not match the request
-//   o_invalid_ctr  responses for entries with no valid value since reset
-//
-// `o_busy` is high in a cycle in which some offered demand was refused, i.e.
-// there is read work the register file could not take. It is the register file's
-// contribution to back-pressure; the collector is what remembers the demand.
-//
-// ---------------------------------------------------------------- reset
-//
-// Synchronous, active high. Clears the validity bits and the counters, and
-// nothing else: the data and generation storage is left alone.
+//   o_rd_ctr       granted demands (port 1)
+//   o_conflict_ctr refused demands (port 1)
+//   o_mismatch_ctr generation-mismatch responses (port 1)
+//   o_invalid_ctr  never-written responses (port 1)
+// `o_busy` is high whenever any port-1 offered demand was refused.
 //
 // ------------------------------------------------------------- mutants
 //
-// -DMOSAIC_PRF_MUTANT_<n> injects exactly one defect to prove the unit test can
-// detect it. The shipping build defines none of them, and the table with real
-// output is in results/reports/I-015-prf.md:
-//
-//   NO_BANK_CONFLICT      two demands to one bank are both granted
-//   DROP_BANK0_WRITE      bank 0's write port never applies
-//   IGNORE_STORED_GEN     a read reports the requested generation and never a
-//                         generation mismatch
-//   NEVER_WRITTEN_VALID   an entry with no value since reset is reported valid
-//   NO_WRITE_THROUGH      a same-cycle write is not visible to a same-cycle read
-//   SLICE_ROW             the row is decoded from the tag's low bits instead of
-//                         tag/BANKS (masked into range, so the defect is a wrong
-//                         entry rather than an out-of-bounds array read)
+// -DMOSAIC_PRF_MUTANT_<n> injects one defect for unit-test control verification:
+//   NO_BANK_CONFLICT, DROP_BANK0_WRITE, IGNORE_STORED_GEN,
+//   NEVER_WRITTEN_VALID, NO_WRITE_THROUGH, SLICE_ROW.
 // ============================================================================
 
 `default_nettype none
 `resetall
 
 /* verilator lint_off UNUSEDPARAM */
-// The generated headers declare one localparam per configuration knob for the
-// whole project. This module names the register-file subset; the rest belong to
-// other modules and are unused *here* by construction, not by omission.
-//
-// Both headers carry their own include guards, and `mosaic_id_pkg.svh` silences
-// the unused-signal warnings its own project-wide helpers raise, so neither an
-// include guard nor a duplicate-package waiver is needed here.
 `include "mosaic_cfg_pkg.svh"
 `include "mosaic_id_pkg.svh"
 /* verilator lint_on UNUSEDPARAM */
 
-// Widths are declared at file scope because a module's port list cannot see
-// declarations inside its own body. Every one is derived from a generated
-// package and nothing else.
-//
-// The `MPRF_` prefix is deliberate rather than decorative. These are
-// compilation-unit-scope names shared with every file elaborated alongside this
-// one, and a `PRF_`-prefixed name here collides with package-scope geometry that
-// other files declare for the same register file (`mosaic_uop_pkg.sv` has its
-// own `PRF_ENTRIES`): Verilator then reports the package's declaration as
-// hiding this one, and VARHIDDEN is an error under the project's -Wall lint
-// gate -- from a file that did nothing wrong. The prefix keeps the two scopes
-// from meeting, so renaming it back to `PRF_...` is a lint failure waiting for
-// the next module that mentions both.
+// Compilation-unit-scope geometry derived strictly from generated packages.
+// The `MPRF_` prefix avoids colliding with `mosaic_uop_pkg::PRF_*` under -Wall.
 localparam int unsigned MPRF_ENTRIES = mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES;  // 96
 localparam int unsigned MPRF_TAG_W   = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W;    // 7
 localparam int unsigned MPRF_BANKS   = mosaic_cfg_pkg::MOSAIC_PRF_BANKS;        // 4
 localparam int unsigned MPRF_GEN_W   = mosaic_id_pkg::MOSAIC_ID_W_PRF_GEN;      // 8
 localparam int unsigned MPRF_XLEN    = mosaic_cfg_pkg::MOSAIC_XLEN;             // 64
-// Rows per bank. ceil(), not a floor: a profile whose entry count does not
-// divide evenly leaves the surplus rows of the last bank unreachable rather than
-// dropping real entries or aliasing them.
 localparam int unsigned MPRF_ROWS    = (MPRF_ENTRIES + MPRF_BANKS - 1) / MPRF_BANKS;
-// A degenerate geometry (one bank, or one row per bank) has a zero-bit decode
-// field, and a zero-width vector is not a legal declaration. The width is
-// clamped to one bit and the decode is still exact, because a one-bank decode
-// compares against zero and a one-row row is always row zero.
 localparam int unsigned MPRF_BANK_W  = (MPRF_BANKS > 1) ? $clog2(MPRF_BANKS) : 1;
 localparam int unsigned MPRF_ROW_W   = (MPRF_ROWS > 1) ? $clog2(MPRF_ROWS) : 1;
 
-module mosaic_prf (
+module mosaic_prf #(
+    // 1'b0 (default): full cross-bank read slots with slot-priority bank arbiter.
+    // 1'b1: bank-local read slots (slot s reads strictly bank s, zero crossbar).
+    parameter bit          BANK_LOCAL_RD = 1'b0,
+    // 1'b1 (default): 2nd read port per bank enabled (2R1W per bank).
+    // 1'b0: 2nd read port disabled/tied off (1R1W per bank).
+    parameter bit          DUAL_RD       = 1'b1,
+    // Stored generation bits per entry (default: full MPRF_GEN_W).
+    parameter int unsigned GEN_STORED_W  = MPRF_GEN_W
+) (
     input  logic                                             clk_i,
     input  logic                                             rst_i,
 
     // ------------------------------------------------- one write port per bank
-    // The writeback arbiter (I-026) routes each result to its tag's home bank
-    // and presents it here. `wr_gen_valid_i[b]` is the producer's statement that
-    // the identity on this port carries a live generation; a write without it is
-    // refused (see the header).
-    input  logic [MPRF_BANKS-1:0]                             wr_en_i,
-    input  logic [MPRF_BANKS-1:0]                             wr_gen_valid_i,
-    input  logic [MPRF_BANKS*MPRF_TAG_W-1:0]                   wr_tag_i,
-    input  logic [MPRF_BANKS*MPRF_GEN_W-1:0]                   wr_gen_i,
-    input  logic [MPRF_BANKS*MPRF_XLEN-1:0]                    wr_data_i,
+    input  logic [MPRF_BANKS-1:0]                            wr_en_i,
+    input  logic [MPRF_BANKS-1:0]                            wr_gen_valid_i,
+    input  logic [MPRF_BANKS*MPRF_TAG_W-1:0]                 wr_tag_i,
+    input  logic [MPRF_BANKS*MPRF_GEN_W-1:0]                 wr_gen_i,
+    input  logic [MPRF_BANKS*MPRF_XLEN-1:0]                  wr_data_i,
 
     // ------------------------------------------------- one read demand per bank
-    // Up to MPRF_BANKS demands per cycle. `rd_ready_o[b]` is the grant for slot b
-    // in this cycle, and `rsp_valid_o[b]` the response; a refused demand is
-    // re-offered by the consumer.
-    input  logic [MPRF_BANKS-1:0]                             rd_valid_i,
-    output logic [MPRF_BANKS-1:0]                             rd_ready_o,
-    input  logic [MPRF_BANKS*MPRF_TAG_W-1:0]                   rd_tag_i,
-    input  logic [MPRF_BANKS*MPRF_GEN_W-1:0]                   rd_gen_i,
-    output logic [MPRF_BANKS-1:0]                             rsp_valid_o,
-    output logic [MPRF_BANKS*MPRF_TAG_W-1:0]                   rsp_tag_o,
-    output logic [MPRF_BANKS*MPRF_GEN_W-1:0]                   rsp_gen_o,
-    output logic [MPRF_BANKS*MPRF_XLEN-1:0]                    rsp_data_o,
-    output logic [MPRF_BANKS-1:0]                             rsp_gen_mismatch_o,
-    output logic [MPRF_BANKS-1:0]                             rsp_never_written_o,
+    input  logic [MPRF_BANKS-1:0]                            rd_valid_i,
+    output logic [MPRF_BANKS-1:0]                            rd_ready_o,
+    input  logic [MPRF_BANKS*MPRF_TAG_W-1:0]                 rd_tag_i,
+    input  logic [MPRF_BANKS*MPRF_GEN_W-1:0]                 rd_gen_i,
+    output logic [MPRF_BANKS-1:0]                            rsp_valid_o,
+    output logic [MPRF_BANKS*MPRF_TAG_W-1:0]                 rsp_tag_o,
+    output logic [MPRF_BANKS*MPRF_GEN_W-1:0]                 rsp_gen_o,
+    output logic [MPRF_BANKS*MPRF_XLEN-1:0]                  rsp_data_o,
+    output logic [MPRF_BANKS-1:0]                            rsp_gen_mismatch_o,
+    output logic [MPRF_BANKS-1:0]                            rsp_never_written_o,
 
     // ----------------------------------------- optional 2nd read port per bank
-    input  logic [MPRF_BANKS-1:0]                             rd2_valid_i = '0,
-    output logic [MPRF_BANKS-1:0]                             rd2_ready_o,
-    input  logic [MPRF_BANKS*MPRF_TAG_W-1:0]                  rd2_tag_i   = '0,
-    input  logic [MPRF_BANKS*MPRF_GEN_W-1:0]                  rd2_gen_i   = '0,
-    output logic [MPRF_BANKS-1:0]                             rsp2_valid_o,
-    output logic [MPRF_BANKS*MPRF_TAG_W-1:0]                  rsp2_tag_o,
-    output logic [MPRF_BANKS*MPRF_GEN_W-1:0]                  rsp2_gen_o,
-    output logic [MPRF_BANKS*MPRF_XLEN-1:0]                   rsp2_data_o,
-    output logic [MPRF_BANKS-1:0]                             rsp2_gen_mismatch_o,
-    output logic [MPRF_BANKS-1:0]                             rsp2_never_written_o,
+    input  logic [MPRF_BANKS-1:0]                            rd2_valid_i = '0,
+    output logic [MPRF_BANKS-1:0]                            rd2_ready_o,
+    input  logic [MPRF_BANKS*MPRF_TAG_W-1:0]                 rd2_tag_i   = '0,
+    input  logic [MPRF_BANKS*MPRF_GEN_W-1:0]                 rd2_gen_i   = '0,
+    output logic [MPRF_BANKS-1:0]                            rsp2_valid_o,
+    output logic [MPRF_BANKS*MPRF_TAG_W-1:0]                 rsp2_tag_o,
+    output logic [MPRF_BANKS*MPRF_GEN_W-1:0]                 rsp2_gen_o,
+    output logic [MPRF_BANKS*MPRF_XLEN-1:0]                  rsp2_data_o,
+    output logic [MPRF_BANKS-1:0]                            rsp2_gen_mismatch_o,
+    output logic [MPRF_BANKS-1:0]                            rsp2_never_written_o,
 
     // ------------------------------------------------ testbench-visible status
     output logic [31:0]                                      o_wr_ctr,
@@ -262,44 +188,43 @@ module mosaic_prf (
     output logic                                             o_busy
 );
 
-  // -------------------------------------------------------------- the storage
-  // Data and generation are not reset; validity is, and lives outside them.
-  logic [MPRF_ROWS-1:0]  valid_q [MPRF_BANKS];
-  logic [MPRF_GEN_W-1:0] gen_q   [MPRF_BANKS][MPRF_ROWS];
-  logic [MPRF_XLEN-1:0]  data_q  [MPRF_BANKS][MPRF_ROWS];
+  localparam bit MPRF_BANKS_POW2 = (MPRF_BANKS != 0) && ((MPRF_BANKS & (MPRF_BANKS - 1)) == 0);
+  localparam int unsigned EFF_GEN_W = (GEN_STORED_W < 1) ? 1 :
+                                      ((GEN_STORED_W > MPRF_GEN_W) ? MPRF_GEN_W : GEN_STORED_W);
+  localparam int unsigned MPRF_CNT_W = $clog2(MPRF_BANKS + 1);
+  localparam int unsigned MPRF_POP_W = (MPRF_BANKS > 8) ? MPRF_BANKS : 8;
 
   // ------------------------------------------------------------- write decode
   logic [MPRF_BANK_W-1:0] wr_home_bank [MPRF_BANKS];
   logic [MPRF_ROW_W-1:0]  wr_row_addr  [MPRF_BANKS];
-  logic                  wr_applied   [MPRF_BANKS];
+  logic                   wr_applied   [MPRF_BANKS];
 
   // -------------------------------------------------------------- read decode
   logic [MPRF_BANK_W-1:0] rd_bank   [MPRF_BANKS];
   logic [MPRF_ROW_W-1:0]  rd_row    [MPRF_BANKS];
-  logic                  rd_range  [MPRF_BANKS];
-  logic [MPRF_BANK_W-1:0] rd2_bank  [MPRF_BANKS];
-  logic [MPRF_ROW_W-1:0]  rd2_row   [MPRF_BANKS];
-  logic                  rd2_range [MPRF_BANKS];
+  logic                   rd_range  [MPRF_BANKS];
 
-  // Combinational temporaries, declared here rather than inside the always_comb
-  // so that both Verilator and Yosys see only declarations they already handle
-  // elsewhere in this tree.
-  logic [MPRF_BANK_W-1:0] arb_bank;
-  logic [MPRF_ROW_W-1:0]  arb_row;
-  logic                  arb_conflict;
-  logic                  arb_bypass;
-  logic [MPRF_BANK_W-1:0] arb2_bank;
-  logic [MPRF_ROW_W-1:0]  arb2_row;
-  logic                  arb2_conflict;
-  logic                  arb2_bypass;
+  // -------------------------------------------- per-bank read addresses & data
+  logic [MPRF_ROW_W-1:0]  bank_rd_row         [MPRF_BANKS];
+  logic                   bank_rd_bypass      [MPRF_BANKS];
+  logic                   bank_rd_valid_entry [MPRF_BANKS];
+  logic [EFF_GEN_W-1:0]   bank_rd_gen         [MPRF_BANKS];
+  logic [MPRF_XLEN-1:0]   bank_rd_data        [MPRF_BANKS];
+
+  logic [MPRF_ROW_W-1:0]  bank_rd2_row         [MPRF_BANKS];
+  logic                   bank_rd2_bypass      [MPRF_BANKS];
+  logic                   bank_rd2_valid_entry [MPRF_BANKS];
+  logic [EFF_GEN_W-1:0]   bank_rd2_gen         [MPRF_BANKS];
+  logic [MPRF_XLEN-1:0]   bank_rd2_data        [MPRF_BANKS];
 
   // --------------------------------------------------------- counter deltas
-  logic [31:0] wr_hits;
-  logic [31:0] rd_grants;
-  logic [31:0] rd_refusals;
-  logic [31:0] mismatch_hits;
-  logic [31:0] invalid_hits;
-  logic        busy_f;
+  logic [MPRF_BANKS-1:0] wr_applied_vec;
+  logic [MPRF_CNT_W-1:0] wr_hits;
+  logic [MPRF_CNT_W-1:0] rd_grants;
+  logic [MPRF_CNT_W-1:0] rd_refusals;
+  logic [MPRF_CNT_W-1:0] mismatch_hits;
+  logic [MPRF_CNT_W-1:0] invalid_hits;
+  logic                  busy_f;
 
   // ------------------------------------------------------------ the counters
   logic [31:0] wr_ctr_q;
@@ -309,269 +234,442 @@ module mosaic_prf (
   logic [31:0] invalid_ctr_q;
 
   // ------------------------------------------------------------------ decode
-  // Pure functions of the geometry: the home bank is a modulo and the row is the
-  // quotient, exactly as the header states. Both are constant-divisor operations
-  // on a constant divisor, so both synthesise to wiring and a small adder.
+  // Power-of-two bank counts decode via bit-slices/shifts (zero $mod/$div);
+  // non-power-of-two bank counts keep exact modulo/quotient semantics.
   function automatic logic [MPRF_BANK_W-1:0] bank_of(input logic [MPRF_TAG_W-1:0] tag);
-    int unsigned t;
-    begin
-      t       = int'(tag);
-      bank_of = MPRF_BANK_W'(t % MPRF_BANKS);
+    if (MPRF_BANKS == 1) begin
+      bank_of = '0;
+    end else if (MPRF_BANKS_POW2) begin
+      bank_of = tag[MPRF_BANK_W-1:0];
+    end else begin
+      bank_of = MPRF_BANK_W'(int'(tag) % MPRF_BANKS);
     end
   endfunction
 
   function automatic logic [MPRF_ROW_W-1:0] row_of(input logic [MPRF_TAG_W-1:0] tag);
-    int unsigned t;
-    begin
-      t = int'(tag);
 `ifdef MOSAIC_PRF_MUTANT_SLICE_ROW
-      // MUTANT: the row taken from the low bits of the tag, which is the
-      // field-split decode the header rejects: the row stops being the tag's
-      // quotient and becomes its low bits, so the entry a tag names is wrong.
-      // The mask into range keeps the mutant a *behavioural* defect -- a wrong
-      // entry -- rather than an out-of-bounds array read, which would be
-      // undefined behaviour in the simulator and would prove nothing about the
-      // decode.
-      row_of = MPRF_ROW_W'((t & ((1 << MPRF_ROW_W) - 1)) % MPRF_ROWS);
+    int unsigned t;
+    t      = int'(tag);
+    row_of = MPRF_ROW_W'((t & ((1 << MPRF_ROW_W) - 1)) % MPRF_ROWS);
 `else
-      row_of = MPRF_ROW_W'(t / MPRF_BANKS);
-`endif
+    if (MPRF_BANKS == 1) begin
+      row_of = MPRF_ROW_W'(tag);
+    end else if (MPRF_BANKS_POW2) begin
+      row_of = MPRF_ROW_W'(tag >> MPRF_BANK_W);
+    end else begin
+      row_of = MPRF_ROW_W'(int'(tag) / MPRF_BANKS);
     end
+`endif
   endfunction
 
   function automatic logic in_range(input logic [MPRF_TAG_W-1:0] tag);
-    in_range = (int'(tag) < MPRF_ENTRIES);
+    in_range = ({1'b0, tag} < (MPRF_TAG_W + 1)'(MPRF_ENTRIES));
+  endfunction
+
+  // Balanced popcount tree over MPRF_BANKS 1-bit flags (depth O(log2(BANKS))).
+  function automatic logic [MPRF_CNT_W-1:0] popcount_banks(input logic [MPRF_BANKS-1:0] bits);
+    logic [MPRF_POP_W-1:0] p;
+    logic [MPRF_CNT_W-1:0] sum;
+    p = MPRF_POP_W'(bits);
+    if (MPRF_BANKS == 4) begin
+      sum = MPRF_CNT_W'({1'b0, p[0]} + {1'b0, p[1]})
+          + MPRF_CNT_W'({1'b0, p[2]} + {1'b0, p[3]});
+    end else if (MPRF_BANKS == 8) begin
+      sum = (MPRF_CNT_W'({1'b0, p[0]} + {1'b0, p[1]})
+           + MPRF_CNT_W'({1'b0, p[2]} + {1'b0, p[3]}))
+          + (MPRF_CNT_W'({1'b0, p[4]} + {1'b0, p[5]})
+           + MPRF_CNT_W'({1'b0, p[6]} + {1'b0, p[7]}));
+    end else begin
+      sum = '0;
+      for (int i = 0; i < MPRF_BANKS; i++) begin
+        sum = sum + MPRF_CNT_W'(bits[i]);
+      end
+    end
+    return sum;
+  endfunction
+
+  // Balanced OR-reduction over MPRF_BANKS one-hot masked row addresses.
+  function automatic logic [MPRF_ROW_W-1:0] or_reduce_rows(
+      input logic [MPRF_BANKS*MPRF_ROW_W-1:0] rows_flat
+  );
+    logic [MPRF_POP_W*MPRF_ROW_W-1:0] p;
+    logic [MPRF_ROW_W-1:0]            acc;
+    p = (MPRF_POP_W*MPRF_ROW_W)'(rows_flat);
+    if (MPRF_BANKS == 4) begin
+      acc = (p[0*MPRF_ROW_W +: MPRF_ROW_W] | p[1*MPRF_ROW_W +: MPRF_ROW_W])
+          | (p[2*MPRF_ROW_W +: MPRF_ROW_W] | p[3*MPRF_ROW_W +: MPRF_ROW_W]);
+    end else if (MPRF_BANKS == 8) begin
+      acc = ((p[0*MPRF_ROW_W +: MPRF_ROW_W] | p[1*MPRF_ROW_W +: MPRF_ROW_W])
+           | (p[2*MPRF_ROW_W +: MPRF_ROW_W] | p[3*MPRF_ROW_W +: MPRF_ROW_W]))
+          | ((p[4*MPRF_ROW_W +: MPRF_ROW_W] | p[5*MPRF_ROW_W +: MPRF_ROW_W])
+           | (p[6*MPRF_ROW_W +: MPRF_ROW_W] | p[7*MPRF_ROW_W +: MPRF_ROW_W]));
+    end else begin
+      acc = '0;
+      for (int i = 0; i < MPRF_BANKS; i++) begin
+        acc = acc | rows_flat[i*MPRF_ROW_W +: MPRF_ROW_W];
+      end
+    end
+    return acc;
   endfunction
 
   // ---------------------------------------------------------- write admission
-  always_comb begin
+  always_comb begin : comb_wr_decode
     for (int b = 0; b < MPRF_BANKS; b++) begin
       wr_home_bank[b] = bank_of(wr_tag_i[b*MPRF_TAG_W +: MPRF_TAG_W]);
       wr_row_addr[b]  = row_of(wr_tag_i[b*MPRF_TAG_W +: MPRF_TAG_W]);
       wr_applied[b]   = wr_en_i[b]
                      && wr_gen_valid_i[b]
-                     && (int'(wr_home_bank[b]) == b)
+                     && (wr_home_bank[b] == MPRF_BANK_W'(b))
                      && in_range(wr_tag_i[b*MPRF_TAG_W +: MPRF_TAG_W]);
 `ifdef MOSAIC_PRF_MUTANT_DROP_BANK0_WRITE
-      // MUTANT: bank 0's write port is silently dead.
       if (b == 0) wr_applied[b] = 1'b0;
 `endif
     end
   end
 
   // ----------------------------------------------------------- read decoding
-  always_comb begin
+  always_comb begin : comb_rd_decode
     for (int s = 0; s < MPRF_BANKS; s++) begin
-      rd_bank[s]   = bank_of(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
-      rd_row[s]    = row_of(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
-      rd_range[s]  = in_range(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
-      rd2_bank[s]  = bank_of(rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
-      rd2_row[s]   = row_of(rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
-      rd2_range[s] = in_range(rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+      rd_bank[s]  = bank_of(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+      rd_row[s]   = row_of(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+      rd_range[s] = in_range(rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
     end
   end
 
-  // -------------------------------------------------- arbitration and response
-  // Slot order is the priority order: a demand is granted when no earlier slot
-  // that was itself granted names the same bank. `rd_ready_o` is read here as it
-  // is being built, which is well defined because this is one always_comb and
-  // the scan visits the slots in order.
-  always_comb begin
-    arb_bank     = '0;
-    arb_row      = '0;
-    arb_conflict = 1'b0;
-    arb_bypass   = 1'b0;
+  // ---------------------------------------- per-bank 1D storage & local reads
+  // Each bank owns its own 1D data & generation arrays with no bulk reset so
+  // Yosys infers clean 1R1W/2R1W $mem_v2 banks instead of a monolithic 2D array.
+  for (genvar b = 0; b < MPRF_BANKS; b++) begin : g_bank
+    logic [MPRF_ROWS-1:0]  bank_valid_q;
+    logic [EFF_GEN_W-1:0]  bank_gen_q  [MPRF_ROWS];
+    logic [MPRF_XLEN-1:0]  bank_data_q [MPRF_ROWS];
 
-    for (int s = 0; s < MPRF_BANKS; s++) begin
-      rd_ready_o[s]                       = 1'b0;
-      rsp_valid_o[s]                      = 1'b0;
-      rsp_tag_o[s*MPRF_TAG_W +: MPRF_TAG_W] = rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W];
-      rsp_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = '0;
-      rsp_data_o[s*MPRF_XLEN +: MPRF_XLEN]  = '0;
-      rsp_gen_mismatch_o[s]               = 1'b0;
-      rsp_never_written_o[s]              = 1'b0;
+    always_ff @(posedge clk_i) begin : ff_bank_valid
+      if (rst_i) begin
+        bank_valid_q <= '0;
+      end else if (wr_applied[b]) begin
+        bank_valid_q[wr_row_addr[b]] <= 1'b1;
+      end
     end
 
-    for (int s = 0; s < MPRF_BANKS; s++) begin
-      if (rd_valid_i[s]) begin
-        arb_bank     = rd_bank[s];
-        arb_row      = rd_row[s];
-        arb_conflict = 1'b0;
+    always_ff @(posedge clk_i) begin : ff_bank_storage
+      if (!rst_i && wr_applied[b]) begin
+        bank_gen_q[wr_row_addr[b]]  <= wr_gen_i[b*MPRF_GEN_W +: EFF_GEN_W];
+        bank_data_q[wr_row_addr[b]] <= wr_data_i[b*MPRF_XLEN +: MPRF_XLEN];
+      end
+    end
+
+    // Port 1 bank-local read + write-through bypass (performed once per bank).
+    always_comb begin : comb_bank_rd1
+`ifdef MOSAIC_PRF_MUTANT_NO_WRITE_THROUGH
+      bank_rd_bypass[b] = 1'b0;
+`else
+      bank_rd_bypass[b] = wr_applied[b] && (wr_row_addr[b] == bank_rd_row[b]);
+`endif
+      bank_rd_valid_entry[b] = bank_rd_bypass[b] || bank_valid_q[bank_rd_row[b]];
+      bank_rd_gen[b]         = bank_rd_bypass[b]
+                             ? wr_gen_i[b*MPRF_GEN_W +: EFF_GEN_W]
+                             : bank_gen_q[bank_rd_row[b]];
+      bank_rd_data[b]        = bank_rd_bypass[b]
+                             ? wr_data_i[b*MPRF_XLEN +: MPRF_XLEN]
+                             : bank_data_q[bank_rd_row[b]];
+    end
+
+    // Optional Port 2 bank-local read + write-through bypass.
+    if (DUAL_RD) begin : g_rd2
+      always_comb begin : comb_bank_rd2
+`ifdef MOSAIC_PRF_MUTANT_NO_WRITE_THROUGH
+        bank_rd2_bypass[b] = 1'b0;
+`else
+        bank_rd2_bypass[b] = wr_applied[b] && (wr_row_addr[b] == bank_rd2_row[b]);
+`endif
+        bank_rd2_valid_entry[b] = bank_rd2_bypass[b] || bank_valid_q[bank_rd2_row[b]];
+        bank_rd2_gen[b]         = bank_rd2_bypass[b]
+                                ? wr_gen_i[b*MPRF_GEN_W +: EFF_GEN_W]
+                                : bank_gen_q[bank_rd2_row[b]];
+        bank_rd2_data[b]        = bank_rd2_bypass[b]
+                                ? wr_data_i[b*MPRF_XLEN +: MPRF_XLEN]
+                                : bank_data_q[bank_rd2_row[b]];
+      end
+    end else begin : g_no_rd2
+      assign bank_rd2_bypass[b]      = 1'b0;
+      assign bank_rd2_valid_entry[b] = 1'b0;
+      assign bank_rd2_gen[b]         = '0;
+      assign bank_rd2_data[b]        = '0;
+    end
+  end
+
+`ifndef SYNTHESIS
+  // Whole-storage hierarchical observation aliases for sim/tb/mosaic_prf_tb.sv
+  // (`u_prf.valid_q[gb][gr]`, `u_prf.gen_q[gb][gr]`, `u_prf.data_q[gb][gr]`).
+  // Excluded under SYNTHESIS (defined automatically by Yosys read_slang) so
+  // synthesis sees only the 1D per-bank arrays above.
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [MPRF_ROWS-1:0]  valid_q [MPRF_BANKS];
+  logic [MPRF_GEN_W-1:0] gen_q   [MPRF_BANKS][MPRF_ROWS];
+  logic [MPRF_XLEN-1:0]  data_q  [MPRF_BANKS][MPRF_ROWS];
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  for (genvar db = 0; db < MPRF_BANKS; db++) begin : g_dbg_bank
+    assign valid_q[db] = g_bank[db].bank_valid_q;
+    for (genvar dr = 0; dr < MPRF_ROWS; dr++) begin : g_dbg_row
+      assign gen_q[db][dr]  = MPRF_GEN_W'(g_bank[db].bank_gen_q[dr]);
+      assign data_q[db][dr] = g_bank[db].bank_data_q[dr];
+    end
+  end
+`endif
+
+  // Tie off unused upper generation bits cleanly when GEN_STORED_W < MPRF_GEN_W.
+  if (EFF_GEN_W < MPRF_GEN_W) begin : g_unused_gen_hi
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_gen_hi;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign unused_gen_hi = &{1'b0, wr_gen_i, rd_gen_i, rd2_gen_i};
+  end
+
+  // ---------------------------------------------- Port 1 arbitration & muxing
+  if (BANK_LOCAL_RD) begin : g_rd1_local
+    always_comb begin : comb_rd1_arb_local
+      for (int s = 0; s < MPRF_BANKS; s++) begin
+        rd_ready_o[s]  = rd_valid_i[s] && (rd_bank[s] == MPRF_BANK_W'(s));
+        bank_rd_row[s] = rd_range[s] ? rd_row[s] : '0;
+      end
+    end
+
+    always_comb begin : comb_rd1_rsp_local
+      logic hit;
+      for (int s = 0; s < MPRF_BANKS; s++) begin
+        hit                                   = rd_ready_o[s] && rd_range[s] && bank_rd_valid_entry[s];
+        rsp_valid_o[s]                        = rd_ready_o[s];
+        rsp_tag_o[s*MPRF_TAG_W +: MPRF_TAG_W] = rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W];
+        rsp_data_o[s*MPRF_XLEN +: MPRF_XLEN]  = hit ? bank_rd_data[s] : '0;
+`ifdef MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN
+        rsp_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = hit
+                                              ? (bank_rd_bypass[s]
+                                                 ? MPRF_GEN_W'(bank_rd_gen[s])
+                                                 : rd_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W])
+                                              : '0;
+        rsp_gen_mismatch_o[s]                 = 1'b0;
+`else
+        rsp_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = hit ? MPRF_GEN_W'(bank_rd_gen[s]) : '0;
+        rsp_gen_mismatch_o[s]                 =
+            hit && (bank_rd_gen[s] != rd_gen_i[s*MPRF_GEN_W +: EFF_GEN_W]);
+`endif
+`ifdef MOSAIC_PRF_MUTANT_NEVER_WRITTEN_VALID
+        rsp_never_written_o[s]                = 1'b0;
+`else
+        rsp_never_written_o[s]                = rd_ready_o[s] && !hit;
+`endif
+      end
+    end
+  end else begin : g_rd1_xbar
+    // Parallel O(1)-depth bank arbitration: checking `rd_valid_i[p]` for p < s
+    // is logically identical to checking `rd_ready_o[p]` (the earliest valid
+    // demand to a bank always wins), breaking the O(MPRF_BANKS) serial chain.
+    always_comb begin : comb_rd1_arb_xbar
+      logic [MPRF_BANKS-1:0] earlier_match;
+      logic                  slot_conflict;
+      for (int s = 0; s < MPRF_BANKS; s++) begin
+        earlier_match = '0;
         for (int p = 0; p < s; p++) begin
-          if (rd_ready_o[p] && (rd_bank[p] == arb_bank)) arb_conflict = 1'b1;
+          earlier_match[p] = rd_valid_i[p] && (rd_bank[p] == rd_bank[s]);
         end
+        slot_conflict = |earlier_match;
 `ifdef MOSAIC_PRF_MUTANT_NO_BANK_CONFLICT
-        // MUTANT: a bank conflict is ignored, so two slots are granted to the
-        // same bank in one cycle and the second overwrites the first's response.
-        arb_conflict = 1'b0;
+        slot_conflict = 1'b0;
 `endif
-        if (!arb_conflict) begin
-          rd_ready_o[s]  = 1'b1;
-          rsp_valid_o[s] = 1'b1;
+        rd_ready_o[s] = rd_valid_i[s] && !slot_conflict;
+      end
 
-          // Write-through: an admitted write to this bank in this cycle that
-          // targets the very same row is the value this read must see. `wr_row_addr`
-          // is indexed by the *read* slot's bank, which is what makes the
-          // comparison a same-entry comparison rather than a same-bank one.
-`ifdef MOSAIC_PRF_MUTANT_NO_WRITE_THROUGH
-          arb_bypass = 1'b0;
-`else
-          arb_bypass = wr_applied[arb_bank] && (wr_row_addr[arb_bank] == arb_row);
-`endif
-
-          if (rd_range[s] && (arb_bypass || valid_q[arb_bank][arb_row])) begin
-            if (arb_bypass) begin
-              rsp_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] =
-                  wr_gen_i[arb_bank*MPRF_GEN_W +: MPRF_GEN_W];
-              rsp_data_o[s*MPRF_XLEN +: MPRF_XLEN] =
-                  wr_data_i[arb_bank*MPRF_XLEN +: MPRF_XLEN];
-`ifdef MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN
-              rsp_gen_mismatch_o[s] = 1'b0;
-`else
-              rsp_gen_mismatch_o[s] =
-                  (wr_gen_i[arb_bank*MPRF_GEN_W +: MPRF_GEN_W] !=
-                   rd_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W]);
-`endif
-            end else begin
-              rsp_data_o[s*MPRF_XLEN +: MPRF_XLEN] =
-                  data_q[arb_bank][arb_row];
-`ifdef MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN
-              // MUTANT: the response echoes the requested generation and never
-              // reports a mismatch, so a stale read looks like a live one. The
-              // data is still the stored data, so the defect is exactly "the
-              // generation is not checked", not "the value is lost".
-              rsp_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] =
-                  rd_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W];
-              rsp_gen_mismatch_o[s] = 1'b0;
-`else
-              rsp_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] =
-                  gen_q[arb_bank][arb_row];
-              rsp_gen_mismatch_o[s] =
-                  (gen_q[arb_bank][arb_row] != rd_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W]);
-`endif
-            end
-          end else begin
-`ifdef MOSAIC_PRF_MUTANT_NEVER_WRITTEN_VALID
-            // MUTANT: an entry with no value since reset is reported as an
-            // ordinary valid read of zero.
-            rsp_never_written_o[s] = 1'b0;
-`else
-            rsp_never_written_o[s] = 1'b1;
-`endif
+      for (int b = 0; b < MPRF_BANKS; b++) begin
+`ifdef MOSAIC_PRF_MUTANT_NO_BANK_CONFLICT
+        bank_rd_row[b] = '0;
+        for (int s = MPRF_BANKS - 1; s >= 0; s--) begin
+          if (rd_valid_i[s] && rd_range[s] && (rd_bank[s] == MPRF_BANK_W'(b))) begin
+            bank_rd_row[b] = rd_row[s];
           end
         end
+`else
+        logic [MPRF_BANKS*MPRF_ROW_W-1:0] cand_flat;
+        cand_flat = '0;
+        for (int s = 0; s < MPRF_BANKS; s++) begin
+          if (rd_ready_o[s] && rd_range[s] && (rd_bank[s] == MPRF_BANK_W'(b))) begin
+            cand_flat[s*MPRF_ROW_W +: MPRF_ROW_W] = rd_row[s];
+          end
+        end
+        bank_rd_row[b] = or_reduce_rows(cand_flat);
+`endif
+      end
+    end
+
+    always_comb begin : comb_rd1_rsp_xbar
+      logic [MPRF_BANK_W-1:0] sb;
+      logic                   hit;
+      for (int s = 0; s < MPRF_BANKS; s++) begin
+        sb                                    = rd_bank[s];
+        hit                                   = rd_ready_o[s] && rd_range[s] && bank_rd_valid_entry[sb];
+        rsp_valid_o[s]                        = rd_ready_o[s];
+        rsp_tag_o[s*MPRF_TAG_W +: MPRF_TAG_W] = rd_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W];
+        rsp_data_o[s*MPRF_XLEN +: MPRF_XLEN]  = hit ? bank_rd_data[sb] : '0;
+`ifdef MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN
+        rsp_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = hit
+                                              ? (bank_rd_bypass[sb]
+                                                 ? MPRF_GEN_W'(bank_rd_gen[sb])
+                                                 : rd_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W])
+                                              : '0;
+        rsp_gen_mismatch_o[s]                 = 1'b0;
+`else
+        rsp_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = hit ? MPRF_GEN_W'(bank_rd_gen[sb]) : '0;
+        rsp_gen_mismatch_o[s]                 =
+            hit && (bank_rd_gen[sb] != rd_gen_i[s*MPRF_GEN_W +: EFF_GEN_W]);
+`endif
+`ifdef MOSAIC_PRF_MUTANT_NEVER_WRITTEN_VALID
+        rsp_never_written_o[s]                = 1'b0;
+`else
+        rsp_never_written_o[s]                = rd_ready_o[s] && !hit;
+`endif
       end
     end
   end
 
-  // Optional 2nd read port per bank (independent 1R bank array view with same
-  // write-through bypass; idle when rd2_valid_i == '0).
-  always_comb begin
-    arb2_bank     = '0;
-    arb2_row      = '0;
-    arb2_conflict = 1'b0;
-    arb2_bypass   = 1'b0;
+  // ---------------------------------------------- Port 2 arbitration & muxing
+  if (!DUAL_RD) begin : g_rd2_disabled
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_rd2;
+    /* verilator lint_on UNUSEDSIGNAL */
+    always_comb begin : comb_rd2_disabled
+      unused_rd2 = &{1'b0, rd2_valid_i, rd2_tag_i, rd2_gen_i};
+      for (int b = 0; b < MPRF_BANKS; b++) begin
+        bank_rd2_row[b] = '0;
+        unused_rd2      = unused_rd2
+                        ^ &{1'b0, bank_rd2_row[b], bank_rd2_bypass[b],
+                            bank_rd2_valid_entry[b], bank_rd2_gen[b], bank_rd2_data[b]};
+      end
+      rd2_ready_o          = '0;
+      rsp2_valid_o         = '0;
+      rsp2_tag_o           = '0;
+      rsp2_gen_o           = '0;
+      rsp2_data_o          = '0;
+      rsp2_gen_mismatch_o  = '0;
+      rsp2_never_written_o = '0;
+    end
+  end else begin : g_rd2_enabled
+    logic [MPRF_BANK_W-1:0] rd2_bank  [MPRF_BANKS];
+    logic [MPRF_ROW_W-1:0]  rd2_row   [MPRF_BANKS];
+    logic                   rd2_range [MPRF_BANKS];
 
-    for (int s = 0; s < MPRF_BANKS; s++) begin
-      rd2_ready_o[s]                         = 1'b0;
-      rsp2_valid_o[s]                        = 1'b0;
-      rsp2_tag_o[s*MPRF_TAG_W +: MPRF_TAG_W] = rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W];
-      rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = '0;
-      rsp2_data_o[s*MPRF_XLEN +: MPRF_XLEN]  = '0;
-      rsp2_gen_mismatch_o[s]                 = 1'b0;
-      rsp2_never_written_o[s]                = 1'b0;
+    always_comb begin : comb_rd2_decode
+      for (int s = 0; s < MPRF_BANKS; s++) begin
+        rd2_bank[s]  = bank_of(rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+        rd2_row[s]   = row_of(rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+        rd2_range[s] = in_range(rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W]);
+      end
     end
 
-    for (int s = 0; s < MPRF_BANKS; s++) begin
-      if (rd2_valid_i[s]) begin
-        arb2_bank     = rd2_bank[s];
-        arb2_row      = rd2_row[s];
-        arb2_conflict = 1'b0;
-        for (int p = 0; p < s; p++) begin
-          if (rd2_ready_o[p] && (rd2_bank[p] == arb2_bank)) arb2_conflict = 1'b1;
+    if (BANK_LOCAL_RD) begin : g_rd2_local
+      always_comb begin : comb_rd2_arb_local
+        for (int s = 0; s < MPRF_BANKS; s++) begin
+          rd2_ready_o[s]  = rd2_valid_i[s] && (rd2_bank[s] == MPRF_BANK_W'(s));
+          bank_rd2_row[s] = rd2_range[s] ? rd2_row[s] : '0;
         end
-        if (!arb2_conflict) begin
-          rd2_ready_o[s]  = 1'b1;
-          rsp2_valid_o[s] = 1'b1;
-`ifdef MOSAIC_PRF_MUTANT_NO_WRITE_THROUGH
-          arb2_bypass = 1'b0;
-`else
-          arb2_bypass = wr_applied[arb2_bank] && (wr_row_addr[arb2_bank] == arb2_row);
-`endif
-          if (rd2_range[s] && (arb2_bypass || valid_q[arb2_bank][arb2_row])) begin
-            if (arb2_bypass) begin
-              rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] =
-                  wr_gen_i[arb2_bank*MPRF_GEN_W +: MPRF_GEN_W];
-              rsp2_data_o[s*MPRF_XLEN +: MPRF_XLEN] =
-                  wr_data_i[arb2_bank*MPRF_XLEN +: MPRF_XLEN];
+      end
+
+      always_comb begin : comb_rd2_rsp_local
+        logic hit2;
+        for (int s = 0; s < MPRF_BANKS; s++) begin
+          hit2                                   = rd2_ready_o[s] && rd2_range[s] && bank_rd2_valid_entry[s];
+          rsp2_valid_o[s]                        = rd2_ready_o[s];
+          rsp2_tag_o[s*MPRF_TAG_W +: MPRF_TAG_W] = rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W];
+          rsp2_data_o[s*MPRF_XLEN +: MPRF_XLEN]  = hit2 ? bank_rd2_data[s] : '0;
 `ifdef MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN
-              rsp2_gen_mismatch_o[s] = 1'b0;
+          rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = hit2
+                                                 ? (bank_rd2_bypass[s]
+                                                    ? MPRF_GEN_W'(bank_rd2_gen[s])
+                                                    : rd2_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W])
+                                                 : '0;
+          rsp2_gen_mismatch_o[s]                 = 1'b0;
 `else
-              rsp2_gen_mismatch_o[s] =
-                  (wr_gen_i[arb2_bank*MPRF_GEN_W +: MPRF_GEN_W] !=
-                   rd2_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W]);
+          rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = hit2 ? MPRF_GEN_W'(bank_rd2_gen[s]) : '0;
+          rsp2_gen_mismatch_o[s]                 =
+              hit2 && (bank_rd2_gen[s] != rd2_gen_i[s*MPRF_GEN_W +: EFF_GEN_W]);
 `endif
-            end else begin
-              rsp2_data_o[s*MPRF_XLEN +: MPRF_XLEN] =
-                  data_q[arb2_bank][arb2_row];
-`ifdef MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN
-              rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] =
-                  rd2_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W];
-              rsp2_gen_mismatch_o[s] = 1'b0;
-`else
-              rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] =
-                  gen_q[arb2_bank][arb2_row];
-              rsp2_gen_mismatch_o[s] =
-                  (gen_q[arb2_bank][arb2_row] != rd2_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W]);
-`endif
-            end
-          end else begin
 `ifdef MOSAIC_PRF_MUTANT_NEVER_WRITTEN_VALID
-            rsp2_never_written_o[s] = 1'b0;
+          rsp2_never_written_o[s]                = 1'b0;
 `else
-            rsp2_never_written_o[s] = 1'b1;
+          rsp2_never_written_o[s]                = rd2_ready_o[s] && !hit2;
 `endif
-          end
         end
       end
-    end
-  end
+    end else begin : g_rd2_xbar
+      always_comb begin : comb_rd2_arb_xbar
+        logic [MPRF_BANKS-1:0] earlier_match2;
+        logic                  slot_conflict2;
+        for (int s = 0; s < MPRF_BANKS; s++) begin
+          earlier_match2 = '0;
+          for (int p = 0; p < s; p++) begin
+            earlier_match2[p] = rd2_valid_i[p] && (rd2_bank[p] == rd2_bank[s]);
+          end
+          slot_conflict2 = |earlier_match2;
+          rd2_ready_o[s] = rd2_valid_i[s] && !slot_conflict2;
+        end
 
-  // ------------------------------------------------------------ the storage
-  always_ff @(posedge clk_i) begin
-    if (rst_i) begin
-      for (int b = 0; b < MPRF_BANKS; b++) begin
-        valid_q[b] <= '0;
+        for (int b = 0; b < MPRF_BANKS; b++) begin
+          logic [MPRF_BANKS*MPRF_ROW_W-1:0] cand2_flat;
+          cand2_flat = '0;
+          for (int s = 0; s < MPRF_BANKS; s++) begin
+            if (rd2_ready_o[s] && rd2_range[s] && (rd2_bank[s] == MPRF_BANK_W'(b))) begin
+              cand2_flat[s*MPRF_ROW_W +: MPRF_ROW_W] = rd2_row[s];
+            end
+          end
+          bank_rd2_row[b] = or_reduce_rows(cand2_flat);
+        end
       end
-    end else begin
-      for (int b = 0; b < MPRF_BANKS; b++) begin
-        if (wr_applied[b]) begin
-          valid_q[b][wr_row_addr[b]] <= 1'b1;
-          gen_q[b][wr_row_addr[b]]   <= wr_gen_i[b*MPRF_GEN_W +: MPRF_GEN_W];
-          data_q[b][wr_row_addr[b]]  <= wr_data_i[b*MPRF_XLEN +: MPRF_XLEN];
+
+      always_comb begin : comb_rd2_rsp_xbar
+        logic [MPRF_BANK_W-1:0] sb2;
+        logic                   hit2;
+        for (int s = 0; s < MPRF_BANKS; s++) begin
+          sb2                                    = rd2_bank[s];
+          hit2                                   = rd2_ready_o[s] && rd2_range[s] && bank_rd2_valid_entry[sb2];
+          rsp2_valid_o[s]                        = rd2_ready_o[s];
+          rsp2_tag_o[s*MPRF_TAG_W +: MPRF_TAG_W] = rd2_tag_i[s*MPRF_TAG_W +: MPRF_TAG_W];
+          rsp2_data_o[s*MPRF_XLEN +: MPRF_XLEN]  = hit2 ? bank_rd2_data[sb2] : '0;
+`ifdef MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN
+          rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = hit2
+                                                 ? (bank_rd2_bypass[sb2]
+                                                    ? MPRF_GEN_W'(bank_rd2_gen[sb2])
+                                                    : rd2_gen_i[s*MPRF_GEN_W +: MPRF_GEN_W])
+                                                 : '0;
+          rsp2_gen_mismatch_o[s]                 = 1'b0;
+`else
+          rsp2_gen_o[s*MPRF_GEN_W +: MPRF_GEN_W] = hit2 ? MPRF_GEN_W'(bank_rd2_gen[sb2]) : '0;
+          rsp2_gen_mismatch_o[s]                 =
+              hit2 && (bank_rd2_gen[sb2] != rd2_gen_i[s*MPRF_GEN_W +: EFF_GEN_W]);
+`endif
+`ifdef MOSAIC_PRF_MUTANT_NEVER_WRITTEN_VALID
+          rsp2_never_written_o[s]                = 1'b0;
+`else
+          rsp2_never_written_o[s]                = rd2_ready_o[s] && !hit2;
+`endif
         end
       end
     end
   end
 
   // ------------------------------------------------------------ the counters
-  always_comb begin
-    wr_hits       = 32'd0;
-    rd_grants     = 32'd0;
-    rd_refusals   = 32'd0;
-    mismatch_hits = 32'd0;
-    invalid_hits  = 32'd0;
+  always_comb begin : comb_counters
     for (int b = 0; b < MPRF_BANKS; b++) begin
-      wr_hits       = wr_hits + (wr_applied[b] ? 32'd1 : 32'd0);
-      rd_grants     = rd_grants + (rd_ready_o[b] ? 32'd1 : 32'd0);
-      rd_refusals   = rd_refusals + ((rd_valid_i[b] && !rd_ready_o[b]) ? 32'd1 : 32'd0);
-      mismatch_hits = mismatch_hits + (rsp_gen_mismatch_o[b] ? 32'd1 : 32'd0);
-      invalid_hits  = invalid_hits + (rsp_never_written_o[b] ? 32'd1 : 32'd0);
+      wr_applied_vec[b] = wr_applied[b];
     end
-    busy_f = (rd_refusals != 32'd0);
+    wr_hits       = popcount_banks(wr_applied_vec);
+    rd_grants     = popcount_banks(rd_ready_o);
+    rd_refusals   = popcount_banks(rd_valid_i & ~rd_ready_o);
+    mismatch_hits = popcount_banks(rsp_gen_mismatch_o);
+    invalid_hits  = popcount_banks(rsp_never_written_o);
+    busy_f        = |(rd_valid_i & ~rd_ready_o);
   end
 
-  always_ff @(posedge clk_i) begin
+  always_ff @(posedge clk_i) begin : ff_counters
     if (rst_i) begin
       wr_ctr_q       <= 32'd0;
       rd_ctr_q       <= 32'd0;
@@ -579,11 +677,11 @@ module mosaic_prf (
       mismatch_ctr_q <= 32'd0;
       invalid_ctr_q  <= 32'd0;
     end else begin
-      wr_ctr_q       <= wr_ctr_q       + wr_hits;
-      rd_ctr_q       <= rd_ctr_q       + rd_grants;
-      conflict_ctr_q <= conflict_ctr_q + rd_refusals;
-      mismatch_ctr_q <= mismatch_ctr_q + mismatch_hits;
-      invalid_ctr_q  <= invalid_ctr_q  + invalid_hits;
+      wr_ctr_q       <= wr_ctr_q       + 32'(wr_hits);
+      rd_ctr_q       <= rd_ctr_q       + 32'(rd_grants);
+      conflict_ctr_q <= conflict_ctr_q + 32'(rd_refusals);
+      mismatch_ctr_q <= mismatch_ctr_q + 32'(mismatch_hits);
+      invalid_ctr_q  <= invalid_ctr_q  + 32'(invalid_hits);
     end
   end
 
