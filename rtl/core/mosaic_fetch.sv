@@ -203,7 +203,12 @@ module mosaic_fetch #(
     // The contract's `epoch` identity field, derived exactly as the header
     // derives it. $clog2(1) is 0, which would make a zero-width port; the floor
     // of 2 is the contract's own `min_bits`.
-    parameter int unsigned EPOCH_W = ((ROB_ENTRIES <= 1) ? 2 : $clog2(ROB_ENTRIES) + 1)
+    parameter int unsigned EPOCH_W     = ((ROB_ENTRIES <= 1) ? 2 : $clog2(ROB_ENTRIES) + 1),
+    // Defect #13b: Parameterized predictor gate. Default 1'b1 preserves all
+    // standalone fetch.* tests; mosaic_core can instantiate with ENABLE_PRED=0
+    // when its own front-end predictor owns prediction, eliminating duplicate
+    // ~34.5 kGE + 2.25 KiB SRAM with zero IPC impact.
+    parameter bit          ENABLE_PRED = 1'b1
 ) (
     input  logic                     clk,
     input  logic                     rst,          // synchronous, active high
@@ -335,74 +340,106 @@ module mosaic_fetch #(
   localparam logic [1:0] OUT_ILLEGAL = 2'd2;
   localparam logic [1:0] OUT_FAULT   = 2'd3;
 
-  logic [XLEN-1:0] pred_target_c;   // the predictor's raw advisory target
-  logic            pred_redirect;   // the predictor's advisory "go here now"
-
   // ------------------------------------------------------- predictor: owned
-  // One instance per hart, forwarded ports only. `pred_btb_miss` is the one
-  // output this module cannot reconstruct on its own: on a miss the predictor
-  // returns pc+4, which is bit-identical to a real fall-through target.
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic        unused_pred_bpu_valid;
-  logic        unused_pred_q2_taken;
-  logic        unused_pred_q2_valid;
-  logic [11:0] unused_pred_spec_ghr;
-  logic [31:0] unused_pred_spec_ghr32;
-  logic [63:0] unused_pred_spec_ghr64;
-  logic [63:0] unused_pred_spec_ghr_hi;
-  logic [15:0] unused_pred_spec_phr16;
-  /* verilator lint_on UNUSEDSIGNAL */
+  // One instance per hart (when ENABLE_PRED=1), forwarded ports only.
+  // `pred_btb_miss` is the one output this module cannot reconstruct on its
+  // own: on a miss the predictor returns pc+4, which is bit-identical to a
+  // real fall-through target. When ENABLE_PRED=0, the predictor is omitted
+  // cleanly and all advisory outputs tie to 0 with zero lint warnings.
+  if (ENABLE_PRED) begin : g_pred
+    logic [XLEN-1:0] pred_target_c;   // the predictor's raw advisory target
+    logic            pred_redirect;   // the predictor's advisory "go here now"
 
-  mosaic_predictor #(
-      .XLEN        (XLEN),
-      .BPU_ENTRIES (mosaic_cfg_pkg::MOSAIC_BPU_ENTRIES),
-      .BTB_ENTRIES (mosaic_cfg_pkg::MOSAIC_BTB_ENTRIES),
-      .RAS_ENTRIES (mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES),
-      .WIDE_PRED   (1'b0),
-      .MCU_PRED    (1'b0)
-  ) u_pred (
-      .clk               (clk),
-      .rst               (rst),
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic        unused_pred_bpu_valid;
+    logic        unused_pred_q2_taken;
+    logic        unused_pred_q2_valid;
+    logic [11:0] unused_pred_spec_ghr;
+    logic [31:0] unused_pred_spec_ghr32;
+    logic [63:0] unused_pred_spec_ghr64;
+    logic [63:0] unused_pred_spec_ghr_hi;
+    logic [15:0] unused_pred_spec_phr16;
+    /* verilator lint_on UNUSEDSIGNAL */
 
-      .q_pc              (pred_pc),
-      .q_valid           (pred_valid),
-      .q_is_branch       (pred_is_branch),
-      .q_is_jump         (pred_is_jump),
-      .q_is_return       (pred_is_return),
+    mosaic_predictor #(
+        .XLEN        (XLEN),
+        .BPU_ENTRIES (mosaic_cfg_pkg::MOSAIC_BPU_ENTRIES),
+        .BTB_ENTRIES (mosaic_cfg_pkg::MOSAIC_BTB_ENTRIES),
+        .RAS_ENTRIES (mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES),
+        .WIDE_PRED   (1'b0),
+        .MCU_PRED    (1'b0)
+    ) u_pred (
+        .clk               (clk),
+        .rst               (rst),
 
-      .upd_valid         (upd_valid),
-      .upd_pc            (upd_pc),
-      .upd_is_branch     (upd_is_branch),
-      .upd_is_jump       (upd_is_jump),
-      .upd_is_call       (upd_is_call),
-      .upd_is_return     (upd_is_return),
-      .upd_taken         (upd_is_taken),
-      .upd_target        (upd_target),
-      .upd_has_link      (1'b0),
-      .upd_link_pc       ({XLEN{1'b0}}),
+        .q_pc              (pred_pc),
+        .q_valid           (pred_valid),
+        .q_is_branch       (pred_is_branch),
+        .q_is_jump         (pred_is_jump),
+        .q_is_return       (pred_is_return),
 
-      .ckpt_valid        (ckpt_valid),
-      .flush             (flush),
+        .upd_valid         (upd_valid),
+        .upd_pc            (upd_pc),
+        .upd_is_branch     (upd_is_branch),
+        .upd_is_jump       (upd_is_jump),
+        .upd_is_call       (upd_is_call),
+        .upd_is_return     (upd_is_return),
+        .upd_taken         (upd_is_taken),
+        .upd_target        (upd_target),
+        .upd_has_link      (1'b0),
+        .upd_link_pc       ({XLEN{1'b0}}),
 
-      .pred_taken        (pred_taken),
-      .pred_bpu_valid    (unused_pred_bpu_valid),
-      .pred_target       (pred_target_c),
-      .pred_redirect     (pred_redirect),
-      .pred_btb_hit      (pred_btb_hit),
-      .pred_btb_miss     (pred_btb_miss),
-      .pred_ras_valid    (pred_ras_valid),
-      .pred_ras_underflow(pred_ras_underflow),
+        .ckpt_valid        (ckpt_valid),
+        .flush             (flush),
 
-      .ras_overflow      (ras_overflow),
-      .ras_underflow     (ras_underflow),
-      .o_spec_ghr        (unused_pred_spec_ghr),
-      .o_spec_ghr32      (unused_pred_spec_ghr32),
-      .o_spec_ghr64      (unused_pred_spec_ghr64),
-      .o_spec_ghr_hi     (unused_pred_spec_ghr_hi),
-      .o_spec_phr16      (unused_pred_spec_phr16),
-      .q2_pred_taken_o   (unused_pred_q2_taken),
-      .q2_pred_valid_o   (unused_pred_q2_valid)
-  );
+        .pred_taken        (pred_taken),
+        .pred_bpu_valid    (unused_pred_bpu_valid),
+        .pred_target       (pred_target_c),
+        .pred_redirect     (pred_redirect),
+        .pred_btb_hit      (pred_btb_hit),
+        .pred_btb_miss     (pred_btb_miss),
+        .pred_ras_valid    (pred_ras_valid),
+        .pred_ras_underflow(pred_ras_underflow),
+
+        .ras_overflow      (ras_overflow),
+        .ras_underflow     (ras_underflow),
+        .o_spec_ghr        (unused_pred_spec_ghr),
+        .o_spec_ghr32      (unused_pred_spec_ghr32),
+        .o_spec_ghr64      (unused_pred_spec_ghr64),
+        .o_spec_ghr_hi     (unused_pred_spec_ghr_hi),
+        .o_spec_phr16      (unused_pred_spec_phr16),
+        .q2_pred_taken_o   (unused_pred_q2_taken),
+        .q2_pred_valid_o   (unused_pred_q2_valid)
+    );
+
+    // Advisory next-PC glue: explicit choice on `pred_btb_miss` rather than
+    // trusting `pred_target_c`, and voided by `pred_squashed` on a redirect.
+    assign pred_squashed   = pred_valid && redirect_valid;
+    assign pred_next_valid = pred_valid && !redirect_valid;
+    assign pred_next_pc    = pred_btb_miss ? (pred_pc + XLEN'(4))
+                              : (pred_redirect ? pred_target_c : (pred_pc + XLEN'(4)));
+  end else begin : g_no_pred
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_pred_ports;
+    assign unused_pred_ports = pred_valid ^ (^pred_pc) ^ pred_is_branch ^
+                               pred_is_jump ^ pred_is_return ^
+                               upd_valid ^ (^upd_pc) ^ upd_is_branch ^
+                               upd_is_jump ^ upd_is_call ^ upd_is_return ^
+                               upd_is_taken ^ (^upd_target) ^
+                               ckpt_valid ^ flush;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    assign pred_taken         = 1'b0;
+    assign pred_btb_hit       = 1'b0;
+    assign pred_btb_miss      = 1'b0;
+    assign pred_ras_valid     = 1'b0;
+    assign pred_ras_underflow = 1'b0;
+    assign ras_overflow       = 1'b0;
+    assign ras_underflow      = 1'b0;
+    assign pred_squashed      = 1'b0;
+    assign pred_next_valid    = 1'b0;
+    assign pred_next_pc       = {XLEN{1'b0}};
+  end
 
   // Every report the predictor makes is forwarded to the caller, including the
   // two RAS edge reports: they describe an event at *this* edge, so a unit that
@@ -566,7 +603,6 @@ module mosaic_fetch #(
   logic [XLEN-1:0] out_reg_pc;
   logic [31:0]     out_reg_bits;
   logic [2:0]      out_reg_len;
-  logic [63:0]     out_reg_cause;
 
   assign out_can_take = !out_reg_valid || out_ready;
   assign rsp_ready    = out_can_take;
@@ -577,7 +613,11 @@ module mosaic_fetch #(
   assign out_pc      = out_reg_pc;
   assign out_bits    = out_reg_bits;
   assign out_len     = out_reg_len;
-  assign out_cause   = out_reg_cause;
+  // Cause is uniquely determined by `out_reg_kind` (3 constants); decoding it
+  // combinationally avoids storing a redundant 64-bit register.
+  assign out_cause   = (out_reg_kind == OUT_FAULT)   ? mosaic_pkg::EXC_INSN_ACCESS
+                     : (out_reg_kind == OUT_ILLEGAL) ? mosaic_pkg::EXC_ILLEGAL_INSN
+                     : 64'd0;
   assign fetch_pc    = fetch_pc_q;
 
   // ---------------------------------------------------- the instruction length
@@ -631,33 +671,11 @@ module mosaic_fetch #(
   assign o_rsp_live = rsp_fire && rsp_live;
   assign o_rsp_len  = rsp_insn_len;
 
-  // ---------------------------------------------------------- predictor glue
-  // The advisory next PC, and the only prediction this module acts on.
-  //
-  // The rule is the predictor header's: `pred_btb_miss` is the report that a
-  // target was needed and none was available, and on that report the next PC
-  // is the sequential `pred_pc + 4`. It is written as an explicit choice rather
-  // than by trusting that `pred_target` happens to hold the same value, because
-  // the two being equal is exactly what makes the miss indistinguishable from a
-  // real fall-through prediction -- the miss bit is the only thing that says
-  // which one it is.
-  //
-  // A prediction is a hint and the resolved target comes from execution, so a
-  // wrong answer here costs a squash. What must not happen is a *silent* wrong
-  // answer, which is why `pred_squashed` exists: a redirect in this cycle voids
-  // the hint rather than letting it be applied and then contradicted.
-  logic [XLEN-1:0] pred_next_pc_c;
-  assign pred_squashed   = pred_valid && redirect_valid;
-  assign pred_next_valid = pred_valid && !redirect_valid;
-  assign pred_next_pc_c  = pred_btb_miss ? (pred_pc + XLEN'(4))
-                            : (pred_redirect ? pred_target_c : (pred_pc + XLEN'(4)));
-  assign pred_next_pc    = pred_next_pc_c;
-
   // ------------------------------------------------------------- counters
   logic [CNT_W-1:0] outstanding_count_c;
   logic [CNT_W-1:0] cancel_pending_c;
 
-  always_comb begin
+  always_comb begin : p_slot_counts
     int unsigned n_busy;
     int unsigned n_cancelled;
     n_busy      = 0;
@@ -675,12 +693,24 @@ module mosaic_fetch #(
   assign outstanding_count = outstanding_count_c;
   assign cancel_pending    = cancel_pending_c;
 
+  // ------------------------------------------------- unreset slot data arrays
+  // Bulk per-slot fetch metadata (`slot_pc`, `slot_epoch`) is guarded strictly
+  // by the reset `slot_busy` vector and updated in a clock-only `always_ff`
+  // block (zero reset wires, slang-tidy [RegisterHasNoReset] clean).
+  always_ff @(posedge clk) begin : p_slot_payload
+    for (int unsigned i = 0; i < FETCH_OUTSTANDING; i++) begin
+      if (req_fire && (alloc_id == ID_W'(i))) begin
+        slot_epoch[i] <= epoch_q;
+        slot_pc[i]    <= req_pc;
+      end
+    end
+  end
+
   // ------------------------------------------------------------ next state
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk) begin : p_fetch_ctrl
     if (rst) begin
-      // Control state only. The slot tables hold no data that has to be reset:
-      // a slot's epoch and PC are meaningless without `slot_busy`, which is
-      // what the reset contract in mosaic_ram.sv calls a valid vector.
+      // Control state only. The slot payload tables (`slot_pc`, `slot_epoch`)
+      // live in `p_slot_payload` above and are meaningless without `slot_busy`.
       slot_busy      <= '0;
       slot_cancelled <= '0;
       epoch_q          <= '0;
@@ -690,7 +720,6 @@ module mosaic_fetch #(
       out_reg_pc     <= '0;
       out_reg_bits   <= '0;
       out_reg_len    <= 3'd0;
-      out_reg_cause  <= '0;
       issued_count        <= 32'd0;
       accept_count        <= 32'd0;
       drop_count          <= 32'd0;
@@ -727,7 +756,6 @@ module mosaic_fetch #(
         if (rsp_live) begin
           accept_count <= accept_count + 32'd1;
           out_reg_valid <= 1'b1;
-          out_reg_kind  <= rsp_kind;
           out_reg_pc    <= slot_pc[rsp_id];
           // The instruction's own bits and its own length -- never the fetch
           // window's byte count, and never a 16-bit instruction's upper half.
@@ -741,14 +769,11 @@ module mosaic_fetch #(
           // so the mutation is exactly the one defect and nothing else.
           if (rsp_fault) begin
             out_reg_kind  <= OUT_INSN;
-            out_reg_cause <= 64'd0;
           end else begin
             out_reg_kind  <= rsp_kind;
-            out_reg_cause <= rsp_is_insn ? 64'd0 : mosaic_pkg::EXC_ILLEGAL_INSN;
           end
 `else
-          out_reg_cause <= rsp_fault ? mosaic_pkg::EXC_INSN_ACCESS
-                       : (rsp_is_insn ? 64'd0 : mosaic_pkg::EXC_ILLEGAL_INSN);
+          out_reg_kind  <= rsp_kind;
 `endif
           if (rsp_kind == OUT_FAULT) begin
             fault_count <= fault_count + 32'd1;
@@ -830,8 +855,6 @@ module mosaic_fetch #(
         if (req_fire && (alloc_id == ID_W'(i))) begin
           slot_busy[i]      <= 1'b1;
           slot_cancelled[i] <= 1'b0;
-          slot_epoch[i]     <= epoch_q;
-          slot_pc[i]        <= req_pc;
         end else if (rsp_retire && (rsp_id == ID_W'(i))) begin
           // An accepted response frees its slot here, exactly as a dropped one
           // does. This is the only statement in the file that frees a slot,

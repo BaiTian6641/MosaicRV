@@ -383,19 +383,27 @@ module mosaic_rob #(
   // --------------------------------------------------------------- helpers
   // The circular increment is an explicit comparison, never a natural wrap of a
   // narrower counter, so a ROB_ENTRIES that is not a power of two aliases
-  // nothing.
+  // nothing. When ROB_ENTRIES is a power of two, wrapping arithmetic is exact
+  // and avoids redundant comparators on every lane and bank.
   localparam logic [ROB_INDEX_W-1:0] LAST_IDX = ROB_INDEX_W'(ROB_ENTRIES - 1);
 
   function automatic logic [ROB_INDEX_W-1:0] NextIdx(input logic [ROB_INDEX_W-1:0] idx);
-    NextIdx = (idx == LAST_IDX) ? {ROB_INDEX_W{1'b0}} : (idx + ROB_INDEX_W'(1));
+    if (IDX_NEVER_TRUNCATES) NextIdx = idx + ROB_INDEX_W'(1);
+    else NextIdx = (idx == LAST_IDX) ? {ROB_INDEX_W{1'b0}} : (idx + ROB_INDEX_W'(1));
   endfunction
 
   function automatic logic [OCC_W-1:0] RobDistFromHead(
       input logic [ROB_INDEX_W-1:0] idx,
       input logic [ROB_INDEX_W-1:0] head
   );
-    if (idx >= head) RobDistFromHead = OCC_W'(idx) - OCC_W'(head);
-    else             RobDistFromHead = (OCC_W'(ROB_ENTRIES) - OCC_W'(head)) + OCC_W'(idx);
+    logic [ROB_INDEX_W-1:0] wrap_diff;
+    if (IDX_NEVER_TRUNCATES) begin
+      wrap_diff       = idx - head;
+      RobDistFromHead = {{(OCC_W - ROB_INDEX_W){1'b0}}, wrap_diff};
+    end else begin
+      if (idx >= head) RobDistFromHead = OCC_W'(idx) - OCC_W'(head);
+      else             RobDistFromHead = (OCC_W'(ROB_ENTRIES) - OCC_W'(head)) + OCC_W'(idx);
+    end
   endfunction
 
   // The set of children a descriptor waits for: the low `n` bits, for a count
@@ -414,17 +422,46 @@ module mosaic_rob #(
     return count;
   endfunction
 
-  // ------------------------------------------------------------------- state
-  // Descriptor data. Deliberately not reset: see the reset contract above.
-  logic [GEN_W-1:0]       slot_gen    [0:ROB_ENTRIES-1];
-  logic [TAG_W-1:0]       slot_tag    [0:ROB_ENTRIES-1];
-  logic [XLEN-1:0]        slot_pc     [0:ROB_ENTRIES-1];
-  logic [CNT_W-1:0]       slot_count  [0:ROB_ENTRIES-1];
-  logic [MAX_UOPS-1:0]    slot_done   [0:ROB_ENTRIES-1];
-  logic                   slot_exc    [0:ROB_ENTRIES-1];
-  logic                   slot_closed [0:ROB_ENTRIES-1];
+  // -------------------------------------- FTQ base-PC & banked ROB geometry
+  // Defect #11: Storing a full XLEN-bit PC in every ROB slot wastes hundreds of
+  // kGE in multi-ported FFs and read/write mux trees (especially at W4-MCU and
+  // W10). Split each PC into a shared 4 KiB-aligned page base (`pc[XLEN-1:12]`)
+  // held in an internal CAM-deduplicated FTQ table (`FTQ_SLOTS` entries: 8 x
+  // 4 KiB = 32 KiB simultaneous code pages for <=64-entry ROBs, 16 x 4 KiB =
+  // 64 KiB for larger/wider ROBs) plus a compact per-slot `{ftq_idx, pc[11:0]}`
+  // (keeping bit 0 so arbitrary odd or compressed 16-bit RVC PCs reconstruct
+  // 100% losslessly).
+  //
+  // Liveness of each FTQ entry is tracked in O(FTQ_SLOTS) using exact oldest/
+  // youngest ROB slot watermarks (`ftq_oldest_idx_q`, `ftq_oldest_alive_q`,
+  // `ftq_youngest_idx_q`) so retire, full flush, and partial rollback all free
+  // entries cleanly without O(ROB_ENTRIES) popcount scans.
+  //
+  // For power-of-two ROBs with multi-lane alloc/retire, interleave descriptor
+  // arrays across `NBANKS` independent 1D banks (`NBANKS = next_pow2(max(ALLOC,
+  // RET))`). Because consecutive alloc lanes and consecutive head lanes always
+  // map to distinct banks, each bank has a single allocation write port and a
+  // single head read port, shrinking read/write muxes by 3.5x..9x.
+  localparam int unsigned PC_OFF_W   = (XLEN > 12) ? 12 : 1;
+  localparam int unsigned PC_BASE_W  = XLEN - PC_OFF_W;
+  localparam int unsigned FTQ_SLOTS  = (ROB_ENTRIES <= 64 && ALLOC_LANES <= 4) ? 8 : 16;
+  localparam int unsigned FTQ_IDX_W  = $clog2(FTQ_SLOTS);
+  localparam int unsigned FTQ_CNT_W  = $clog2(FTQ_SLOTS + 1);
+  localparam int unsigned RANK_W     = (ALLOC_LANES <= 1) ? 1 : $clog2(ALLOC_LANES);
+  localparam int unsigned FREE_CMP_W = (OCC_W > FTQ_CNT_W) ? OCC_W : FTQ_CNT_W;
 
-  // Validity lives outside the descriptor arrays, one bit per slot.
+  localparam int unsigned MAX_LANES   = (ALLOC_LANES > RET_LANES) ? ALLOC_LANES : RET_LANES;
+  localparam int unsigned BANK_W      = (MAX_LANES <= 1) ? 1 : $clog2(MAX_LANES);
+  localparam int unsigned NBANKS      = (MAX_LANES <= 1) ? 1 : (1 << BANK_W);
+  localparam bit          USE_BANKING = IDX_NEVER_TRUNCATES && (NBANKS > 1) &&
+                                        (ROB_ENTRIES >= (2 * NBANKS));
+  localparam int unsigned B_CNT       = USE_BANKING ? NBANKS : 1;
+  localparam int unsigned B_ROWS      = USE_BANKING ? (ROB_ENTRIES / NBANKS) : ROB_ENTRIES;
+  localparam int unsigned B_ROW_W     = (B_ROWS <= 1) ? 1 : $clog2(B_ROWS);
+  localparam int unsigned B_IDX_W     = (B_CNT <= 1) ? 1 : $clog2(B_CNT);
+
+  // ------------------------------------------------------------------- state
+  // Control state (synchronously reset).
   logic [ROB_ENTRIES-1:0] slot_valid;
 
   logic [ROB_INDEX_W-1:0] head_ptr;
@@ -438,6 +475,14 @@ module mosaic_rob #(
   logic [31:0] squashed_total;
   logic [31:0] gen_counter;
 
+  // FTQ base-PC table: valid/oldest_alive are reset control bits; the base
+  // table and slot watermarks are unreset packed payload guarded by `ftq_valid_q`.
+  logic [FTQ_SLOTS-1:0]                   ftq_valid_q;
+  logic [FTQ_SLOTS-1:0]                   ftq_oldest_alive_q;
+  logic [FTQ_SLOTS-1:0][PC_BASE_W-1:0]    ftq_base_q;
+  logic [FTQ_SLOTS-1:0][ROB_INDEX_W-1:0]  ftq_oldest_idx_q;
+  logic [FTQ_SLOTS-1:0][ROB_INDEX_W-1:0]  ftq_youngest_idx_q;
+
   // --------------------------------------------------- partial rollback view
   logic                   pflush_eff;
   logic [OCC_W-1:0]       pflush_keep_cnt_raw;
@@ -449,62 +494,184 @@ module mosaic_rob #(
   assign pflush_keep_cnt_raw = RobDistFromHead(pflush_keep_idx_s, head_ptr) + OCC_W'(1);
   assign pflush_keep_cnt     = (pflush_keep_cnt_raw <= occ_cnt) ? pflush_keep_cnt_raw : occ_cnt;
   assign pflush_squash_cnt   = pflush_eff ? (occ_cnt - pflush_keep_cnt) : {OCC_W{1'b0}};
-  always_comb begin
+  always_comb begin : p_pflush_kill
     for (int unsigned s = 0; s < ROB_ENTRIES; s++) begin
       pflush_kill[s] = pflush_eff && slot_valid[s] &&
                        (RobDistFromHead(ROB_INDEX_W'(s), head_ptr) >= pflush_keep_cnt);
     end
   end
 
-  // --------------------------------------------------------------- allocate
-  logic [ROB_INDEX_W-1:0] alloc_cursor [0:ALLOC_LANES];
-  logic [31:0] alloc_count;
-  logic [31:0] retire_count;
-  assign alloc_full = (occ_cnt == OCC_W'(ROB_ENTRIES));
-  assign alloc_cursor[0] = alloc_ptr;
-  for (genvar lane = 0; lane < ALLOC_LANES; lane++) begin : g_alloc
-    logic prefix_ok;
-    logic room;
-    if (lane == 0) begin : g_first
-      assign prefix_ok = 1'b1;
-    end else begin : g_next
-      assign prefix_ok = alloc_ok[lane-1];
+  // -------------------------------------------- FTQ base-PC CAM & free pool
+  logic [PC_BASE_W-1:0] alloc_pc_base [0:ALLOC_LANES-1];
+  logic [PC_OFF_W-1:0]  alloc_pc_off  [0:ALLOC_LANES-1];
+  logic                 ftq_cam_hit   [0:ALLOC_LANES-1];
+  logic [FTQ_IDX_W-1:0] ftq_cam_idx   [0:ALLOC_LANES-1];
+
+  // Parallel prefix-popcount free-slot pool computed purely from registered
+  // `ftq_valid_q` with constant O(log FTQ_SLOTS) depth independent of
+  // `ALLOC_LANES` (also supplies `ftq_free_cnt` for `o_free`).
+  logic [FTQ_SLOTS-1:0] ftq_pool_oh  [0:ALLOC_LANES-1];
+  logic                 ftq_pool_v   [0:ALLOC_LANES-1];
+  logic [FTQ_IDX_W-1:0] ftq_pool_idx [0:ALLOC_LANES-1];
+  logic [FTQ_CNT_W-1:0] ftq_free_cnt;
+
+  always_comb begin : p_ftq_free_pool
+    logic [FTQ_SLOTS-1:0] free_bits;
+    logic [FTQ_CNT_W-1:0] free_rank [0:FTQ_SLOTS-1];
+    logic [FTQ_CNT_W-1:0] total_free;
+    free_bits = ~ftq_valid_q;
+
+    // Balanced pairwise-adder popcount for `free_rank[f]` and `total_free`
+    // (O(log FTQ_SLOTS) depth instead of a serial FTQ_SLOTS adder chain).
+    for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+      logic [FTQ_CNT_W-1:0] sum_lo;
+      logic [FTQ_CNT_W-1:0] sum_hi;
+      sum_lo = '0;
+      sum_hi = '0;
+      for (int unsigned j = 0; j < f; j++) begin
+        if (j < (FTQ_SLOTS / 2)) sum_lo = sum_lo + FTQ_CNT_W'(free_bits[j]);
+        else                     sum_hi = sum_hi + FTQ_CNT_W'(free_bits[j]);
+      end
+      free_rank[f] = sum_lo + sum_hi;
     end
-    assign room = (int'(occ_cnt) + lane < ROB_ENTRIES);
-    assign alloc_bad_uops[lane] = (alloc_num_uops[lane] == CNT_W'(0)) ||
-                                  (alloc_num_uops[lane] > CNT_W'(MAX_UOPS));
-`ifdef MOSAIC_ROB_MUTANT_NO_FULL_CHECK
-    // Keep the original lane-0 capacity negative control.
-    assign alloc_ok[lane] = alloc_valid[lane] && prefix_ok &&
-                            (lane == 0 || room) &&
-                            !alloc_bad_uops[lane] && !flush_valid && !partial_flush_valid;
-`else
-    assign alloc_ok[lane] = alloc_valid[lane] && prefix_ok && room &&
-                            !alloc_bad_uops[lane] && !flush_valid && !partial_flush_valid;
-`endif
-    assign alloc_refused[lane] = alloc_valid[lane] && !flush_valid && !partial_flush_valid &&
-                                 (!prefix_ok || !room || alloc_bad_uops[lane]);
-    assign alloc_gen[lane] = gen_counter[GEN_W-1:0] + GEN_W'(lane);
-    assign alloc_cursor[lane+1] = alloc_ok[lane]
-                                 ? NextIdx(alloc_cursor[lane]) : alloc_cursor[lane];
-`ifdef MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER
-    // Reorder the youngest two lanes of a full group, so N=3/4 controls probe
-    // the higher architectural lanes rather than only repeating a two-lane bug.
-    if (ALLOC_LANES > 1 && lane == ALLOC_LANES-2) begin : g_swap_first
-      assign alloc_index[lane] = alloc_ok[ALLOC_LANES-1]
-                                ? alloc_cursor[lane+1] : alloc_cursor[lane];
-    end else if (ALLOC_LANES > 1 && lane == ALLOC_LANES-1) begin : g_swap_second
-      assign alloc_index[lane] = alloc_cursor[lane-1];
-    end else begin : g_unswapped
-      assign alloc_index[lane] = alloc_cursor[lane];
+    total_free = free_rank[FTQ_SLOTS-1] + FTQ_CNT_W'(free_bits[FTQ_SLOTS-1]);
+    ftq_free_cnt = total_free;
+
+    for (int unsigned k = 0; k < ALLOC_LANES; k++) begin
+      logic [FTQ_SLOTS-1:0] oh_k;
+      logic [FTQ_IDX_W-1:0] idx_or;
+      oh_k   = '0;
+      idx_or = '0;
+      for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+        if (free_bits[f] && (free_rank[f] == FTQ_CNT_W'(k))) begin
+          oh_k[f] = 1'b1;
+          idx_or  = idx_or | FTQ_IDX_W'(f);
+        end
+      end
+      ftq_pool_oh[k]  = oh_k;
+      ftq_pool_v[k]   = (total_free > FTQ_CNT_W'(k));
+      ftq_pool_idx[k] = idx_or;
     end
-`else
-    assign alloc_index[lane] = alloc_cursor[lane];
-`endif
   end
 
-  always_comb begin
-    alloc_count = 32'd0;
+  // Parallel one-hot CAM lookup against live FTQ entries (all live bases are
+  // strictly distinct by construction, so `hit_oh` is one-hot or zero).
+  always_comb begin : p_ftq_cam
+    for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+      logic [FTQ_SLOTS-1:0] hit_oh;
+      logic [FTQ_IDX_W-1:0] idx_or;
+      alloc_pc_base[lane] = alloc_pc[lane][XLEN-1:PC_OFF_W];
+      alloc_pc_off[lane]  = alloc_pc[lane][PC_OFF_W-1:0];
+      hit_oh              = '0;
+      idx_or              = '0;
+      for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+        hit_oh[f] = ftq_valid_q[f] && (ftq_base_q[f] == alloc_pc_base[lane]);
+        if (hit_oh[f]) idx_or = idx_or | FTQ_IDX_W'(f);
+      end
+      ftq_cam_hit[lane] = |hit_oh;
+      ftq_cam_idx[lane] = idx_or;
+    end
+  end
+
+  // --------------------------------------------------------------- allocate
+  logic [ROB_INDEX_W-1:0] alloc_cursor  [0:ALLOC_LANES];
+  logic [FTQ_IDX_W-1:0]   alloc_ftq_idx [0:ALLOC_LANES-1];
+  logic                   alloc_ftq_new [0:ALLOC_LANES-1];
+  logic [RANK_W-1:0]      alloc_ftq_rk  [0:ALLOC_LANES-1];
+  logic [31:0]            alloc_count;
+  logic [31:0]            retire_count;
+  assign alloc_full = (occ_cnt == OCC_W'(ROB_ENTRIES));
+
+  // Compute intra-group deduplication, miss ranks, and FTQ availability in
+  // parallel without any serial free-mask chain across lanes.
+  always_comb begin : p_alloc_prefix
+    logic                   need_new_v   [0:ALLOC_LANES-1];
+    logic                   peer_hit_v   [0:ALLOC_LANES-1];
+    logic [RANK_W-1:0]      peer_rk_v    [0:ALLOC_LANES-1];
+    logic [RANK_W-1:0]      miss_rk_v    [0:ALLOC_LANES-1];
+    logic [ALLOC_LANES-1:0] lane_self_ok;
+
+    lane_self_ok = '0;
+    for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+      need_new_v[lane] = 1'b0;
+      peer_hit_v[lane] = 1'b0;
+      peer_rk_v[lane]  = '0;
+      miss_rk_v[lane]  = '0;
+    end
+
+    for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+      logic p_found;
+      logic [RANK_W-1:0] p_rk;
+      logic [RANK_W-1:0] rk_acc;
+      p_found = 1'b0;
+      p_rk    = '0;
+      rk_acc  = '0;
+      for (int unsigned p = 0; p < lane; p++) begin
+        if (need_new_v[p]) begin
+          if (!p_found && (alloc_pc_base[p] == alloc_pc_base[lane])) begin
+            p_found = 1'b1;
+            p_rk    = miss_rk_v[p];
+          end
+          rk_acc = rk_acc + RANK_W'(1);
+        end
+      end
+      peer_hit_v[lane] = !ftq_cam_hit[lane] && p_found;
+      peer_rk_v[lane]  = p_rk;
+      need_new_v[lane] = !ftq_cam_hit[lane] && !p_found;
+      miss_rk_v[lane]  = rk_acc;
+    end
+
+    for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+      logic room_v;
+      logic bad_uops_v;
+      logic ftq_avail_v;
+
+      room_v     = (int'(occ_cnt) + int'(lane) < int'(ROB_ENTRIES));
+      bad_uops_v = (alloc_num_uops[lane] == CNT_W'(0)) ||
+                   (alloc_num_uops[lane] > CNT_W'(MAX_UOPS));
+      alloc_bad_uops[lane] = bad_uops_v;
+
+      ftq_avail_v = !need_new_v[lane] || ftq_pool_v[miss_rk_v[lane]];
+
+`ifdef MOSAIC_ROB_MUTANT_NO_FULL_CHECK
+      // Keep the original lane-0 capacity negative control.
+      lane_self_ok[lane] = alloc_valid[lane] &&
+                           ((lane == 0) || room_v) &&
+                           !bad_uops_v && !flush_valid && !partial_flush_valid &&
+                           ftq_avail_v;
+`else
+      lane_self_ok[lane] = alloc_valid[lane] && room_v &&
+                           !bad_uops_v && !flush_valid && !partial_flush_valid &&
+                           ftq_avail_v;
+`endif
+      alloc_gen[lane]     = gen_counter[GEN_W-1:0] + GEN_W'(lane);
+      alloc_ftq_rk[lane]  = miss_rk_v[lane];
+
+      if (ftq_cam_hit[lane]) begin
+        alloc_ftq_idx[lane] = ftq_cam_idx[lane];
+      end else if (peer_hit_v[lane]) begin
+        alloc_ftq_idx[lane] = ftq_pool_idx[peer_rk_v[lane]];
+      end else begin
+        alloc_ftq_idx[lane] = ftq_pool_idx[miss_rk_v[lane]];
+      end
+    end
+
+    for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+      logic prefix_ok_v;
+      logic lane_ok_v;
+      prefix_ok_v = 1'b1;
+      for (int unsigned p = 0; p < lane; p++) begin
+        prefix_ok_v = prefix_ok_v && lane_self_ok[p];
+      end
+      lane_ok_v           = prefix_ok_v && lane_self_ok[lane];
+      alloc_ok[lane]      = lane_ok_v;
+      alloc_ftq_new[lane] = lane_ok_v && need_new_v[lane];
+      alloc_refused[lane] = alloc_valid[lane] && !flush_valid && !partial_flush_valid && !lane_ok_v;
+    end
+  end
+
+  always_comb begin : p_counts
+    alloc_count  = 32'd0;
     retire_count = 32'd0;
     for (int unsigned lane = 0; lane < ALLOC_LANES; lane++)
       alloc_count += 32'(alloc_ok[lane]);
@@ -512,12 +679,109 @@ module mosaic_rob #(
       retire_count += 32'(retire_ack[lane]);
   end
 
+  if (IDX_NEVER_TRUNCATES) begin : g_alloc_cur_pow2
+    assign alloc_cursor[0] = alloc_ptr;
+    for (genvar lane = 0; lane < ALLOC_LANES; lane++) begin : g_ac
+      assign alloc_cursor[lane+1] = alloc_ok[lane]
+                                      ? (alloc_ptr + ROB_INDEX_W'(lane + 1))
+                                      : (alloc_ptr + alloc_count[ROB_INDEX_W-1:0]);
+    end
+  end else begin : g_alloc_cur_gen
+    assign alloc_cursor[0] = alloc_ptr;
+    for (genvar lane = 0; lane < ALLOC_LANES; lane++) begin : g_ac
+      assign alloc_cursor[lane+1] = alloc_ok[lane]
+                                      ? NextIdx(alloc_cursor[lane]) : alloc_cursor[lane];
+    end
+  end
+
+  logic [ROB_INDEX_W-1:0] alloc_wr_idx [0:ALLOC_LANES-1];
+  for (genvar lane = 0; lane < ALLOC_LANES; lane++) begin : g_alloc_idx
+`ifdef MOSAIC_ROB_MUTANT_SWAP_PAIR_ORDER
+    // Reorder the youngest two lanes of a full group, so N=3/4 controls probe
+    // the higher architectural lanes rather than only repeating a two-lane bug.
+    if (ALLOC_LANES > 1 && lane == ALLOC_LANES-2) begin : g_swap_first
+      assign alloc_index[lane]  = alloc_ok[ALLOC_LANES-1]
+                                    ? alloc_cursor[lane+1] : alloc_cursor[lane];
+      assign alloc_wr_idx[lane] = alloc_index[lane];
+    end else if (ALLOC_LANES > 1 && lane == ALLOC_LANES-1) begin : g_swap_second
+      assign alloc_index[lane]  = alloc_cursor[lane-1];
+      assign alloc_wr_idx[lane] = alloc_index[lane];
+    end else begin : g_unswapped
+      assign alloc_index[lane]  = alloc_cursor[lane];
+      assign alloc_wr_idx[lane] = alloc_index[lane];
+    end
+`else
+    assign alloc_index[lane] = alloc_cursor[lane];
+    // For power-of-two ROBs, accepted lane `lane` always lands at `alloc_ptr +
+    // lane`, breaking any timing dependence on `alloc_count` for internal write
+    // address decode.
+    if (IDX_NEVER_TRUNCATES) begin : g_wr_pow2
+      assign alloc_wr_idx[lane] = alloc_ptr + ROB_INDEX_W'(lane);
+    end else begin : g_wr_gen
+      assign alloc_wr_idx[lane] = alloc_cursor[lane];
+    end
+`endif
+  end
+
+  // ------------------------------------------------ head cursors & read views
+  logic [ROB_INDEX_W-1:0] head_cursor [0:RET_LANES];
+  assign head_cursor[0] = head_ptr;
+  for (genvar lane = 0; lane < RET_LANES; lane++) begin : g_head_cur
+    assign head_cursor[lane+1] = NextIdx(head_cursor[lane]);
+  end
+
+  // Descriptor read-port views produced by the banked (or flat) storage array.
+  logic [GEN_W-1:0]     close_slot_gen;
+  logic [GEN_W-1:0]     cmp_slot_gen;
+  logic [CNT_W-1:0]     cmp_slot_count;
+  logic [MAX_UOPS-1:0]  cmp_slot_done;
+  logic [GEN_W-1:0]     cmp1_slot_gen;
+  logic [CNT_W-1:0]     cmp1_slot_count;
+  logic [MAX_UOPS-1:0]  cmp1_slot_done;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [GEN_W-1:0]     cmpx_slot_gen   [0:ECMP_N-1];
+  logic [CNT_W-1:0]     cmpx_slot_count [0:ECMP_N-1];
+  logic [MAX_UOPS-1:0]  cmpx_slot_done  [0:ECMP_N-1];
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  logic [GEN_W-1:0]     hv_gen     [0:RET_LANES-1];
+  logic [TAG_W-1:0]     hv_tag     [0:RET_LANES-1];
+  logic [FTQ_IDX_W-1:0] hv_ftq_idx [0:RET_LANES-1];
+  logic [PC_OFF_W-1:0]  hv_pc_off  [0:RET_LANES-1];
+  logic [CNT_W-1:0]     hv_count   [0:RET_LANES-1];
+  logic [MAX_UOPS-1:0]  hv_done    [0:RET_LANES-1];
+  logic                 hv_exc     [0:RET_LANES-1];
+  logic                 hv_closed  [0:RET_LANES-1];
+
+  logic [GEN_W-1:0]     obs_slot_gen;
+  logic [TAG_W-1:0]     obs_slot_tag;
+  logic [FTQ_IDX_W-1:0] obs_slot_ftq_idx;
+  logic [PC_OFF_W-1:0]  obs_slot_pc_off;
+  logic [CNT_W-1:0]     obs_slot_count;
+  logic [MAX_UOPS-1:0]  obs_slot_done;
+  logic                 obs_slot_exc;
+  logic                 obs_slot_closed;
+
+  logic [FTQ_IDX_W-1:0] rd_slot_ftq_idx;
+  logic [PC_OFF_W-1:0]  rd_slot_pc_off;
+
+  // Safe indices for observation and functional PC read ports.
+  logic [ROB_INDEX_W-1:0] obs_idx_s;
+  logic [ROB_INDEX_W-1:0] rd_idx_s;
+  if (IDX_NEVER_TRUNCATES) begin : g_obs_rd_nt
+    assign obs_idx_s = obs_index;
+    assign rd_idx_s  = rd_index_i;
+  end else begin : g_obs_rd_tr
+    assign obs_idx_s = (obs_index  < ROB_INDEX_W'(ROB_ENTRIES)) ? obs_index  : {ROB_INDEX_W{1'b0}};
+    assign rd_idx_s  = (rd_index_i < ROB_INDEX_W'(ROB_ENTRIES)) ? rd_index_i : {ROB_INDEX_W{1'b0}};
+  end
+
   // ------------------------------------------------------------------ close
   assign close_ok    = close_valid && !flush_valid && slot_valid[close_idx] &&
-                       !pflush_kill[close_idx] && (slot_gen[close_idx] == close_gen);
+                       !pflush_kill[close_idx] && (close_slot_gen == close_gen);
   assign close_stale = close_valid && !flush_valid &&
                        !(slot_valid[close_idx] && !pflush_kill[close_idx] &&
-                         (slot_gen[close_idx] == close_gen));
+                         (close_slot_gen == close_gen));
 
   // --------------------------------------------------------------- complete
   // Identity first: a completion aimed at a dead slot, or at a slot that now
@@ -549,11 +813,11 @@ module mosaic_rob #(
   // have differed in a lower bit and this mutant would not be caught -- which is
   // the point: a width that is too wide hides the aliasing, and a comparison
   // that drops the top bit reintroduces it.
-  assign cmp_gen_match  = (slot_gen[cmp_idx][GEN_W-2:0]  == cmp_gen[GEN_W-2:0]);
-  assign cmp1_gen_match = (slot_gen[cmp1_idx][GEN_W-2:0] == cmp1_gen[GEN_W-2:0]);
+  assign cmp_gen_match  = (cmp_slot_gen[GEN_W-2:0]  == cmp_gen[GEN_W-2:0]);
+  assign cmp1_gen_match = (cmp1_slot_gen[GEN_W-2:0] == cmp1_gen[GEN_W-2:0]);
 `else
-  assign cmp_gen_match  = (slot_gen[cmp_idx]  == cmp_gen);
-  assign cmp1_gen_match = (slot_gen[cmp1_idx] == cmp1_gen);
+  assign cmp_gen_match  = (cmp_slot_gen  == cmp_gen);
+  assign cmp1_gen_match = (cmp1_slot_gen == cmp1_gen);
 `endif
 
 `ifdef MOSAIC_ROB_MUTANT_NO_GEN_CHECK
@@ -576,12 +840,12 @@ module mosaic_rob #(
   logic [CMP_W-1:0] slot_count_ext, slot1_count_ext;
 
   assign cmp_uop_ext      = CMP_W'(cmp_uop);
-  assign slot_count_ext   = CMP_W'(slot_count[cmp_idx]);
+  assign slot_count_ext   = CMP_W'(cmp_slot_count);
   assign cmp_uop_in_range = cmp_uop_ext < slot_count_ext;
-  assign cmp_already_set  = slot_done[cmp_idx][cmp_uop];
+  assign cmp_already_set  = cmp_slot_done[cmp_uop];
 
   assign cmp1_uop_ext      = CMP_W'(cmp1_uop);
-  assign slot1_count_ext   = CMP_W'(slot_count[cmp1_idx]);
+  assign slot1_count_ext   = CMP_W'(cmp1_slot_count);
   assign cmp1_uop_in_range = cmp1_uop_ext < slot1_count_ext;
 
   assign cmp_accepted = cmp_valid && !flush_valid && cmp_identifies &&
@@ -590,7 +854,7 @@ module mosaic_rob #(
   assign cmp_bad_uop  = cmp_valid && !flush_valid && cmp_identifies &&
                         !cmp_uop_in_range;
 
-  assign cmp1_already_set  = slot_done[cmp1_idx][cmp1_uop] ||
+  assign cmp1_already_set  = cmp1_slot_done[cmp1_uop] ||
                              (cmp_accepted && (cmp1_idx == cmp_idx) && (cmp1_uop == cmp_uop));
 
 `ifdef MOSAIC_ROB_MUTANT_NO_DUP_REPORT
@@ -613,99 +877,487 @@ module mosaic_rob #(
   assign cmp1_bad_uop  = cmp1_valid && !flush_valid && cmp1_identifies &&
                          !cmp1_uop_in_range;
 
-  generate
-    if (EXTRA_CMP > 0) begin : g_extra_cmp
-      always_comb begin
-        logic [ECMP_N-1:0]      acc_v;
-        logic [ROB_INDEX_W-1:0] p_idx;
-        logic [GEN_W-1:0]       p_gen;
-        logic [UOP_W-1:0]       p_uop;
-        logic p_live, p_gen_m, p_id, p_in_rng, p_already;
-        acc_v          = '0;
-        cmpx_accepted  = '0;
-        cmpx_duplicate = '0;
-        cmpx_stale     = '0;
-        cmpx_bad_uop   = '0;
-        p_idx          = '0;
-        p_gen          = '0;
-        p_uop          = '0;
-        p_live         = 1'b0;
-        p_gen_m        = 1'b0;
-        p_id           = 1'b0;
-        p_in_rng       = 1'b0;
-        p_already      = 1'b0;
-        for (int unsigned p = 0; p < EXTRA_CMP; p++) begin
-          p_idx = cmpx_idx[p];
-          p_gen = cmpx_gen[p*GEN_W +: GEN_W];
-          p_uop = cmpx_uop[p*UOP_W +: UOP_W];
-          p_live = slot_valid[p_idx] && !pflush_kill[p_idx];
+  if (EXTRA_CMP > 0) begin : g_extra_cmp
+    always_comb begin : p_extra_cmp
+      logic [ECMP_N-1:0]      acc_v;
+      logic [ROB_INDEX_W-1:0] p_idx;
+      logic [GEN_W-1:0]       p_gen;
+      logic [UOP_W-1:0]       p_uop;
+      logic p_live, p_gen_m, p_id, p_in_rng, p_already;
+      acc_v          = '0;
+      cmpx_accepted  = '0;
+      cmpx_duplicate = '0;
+      cmpx_stale     = '0;
+      cmpx_bad_uop   = '0;
+      p_idx          = '0;
+      p_gen          = '0;
+      p_uop          = '0;
+      p_live         = 1'b0;
+      p_gen_m        = 1'b0;
+      p_id           = 1'b0;
+      p_in_rng       = 1'b0;
+      p_already      = 1'b0;
+      for (int unsigned p = 0; p < EXTRA_CMP; p++) begin
+        p_idx = cmpx_idx[p];
+        p_gen = cmpx_gen[p*GEN_W +: GEN_W];
+        p_uop = cmpx_uop[p*UOP_W +: UOP_W];
+        p_live = slot_valid[p_idx] && !pflush_kill[p_idx];
 `ifdef MOSAIC_ROB_MUTANT_GEN_LOW_BITS_ONLY
-          p_gen_m = (slot_gen[p_idx][GEN_W-2:0] == p_gen[GEN_W-2:0]);
+        p_gen_m = (cmpx_slot_gen[p][GEN_W-2:0] == p_gen[GEN_W-2:0]);
 `else
-          p_gen_m = (slot_gen[p_idx] == p_gen);
+        p_gen_m = (cmpx_slot_gen[p] == p_gen);
 `endif
 `ifdef MOSAIC_ROB_MUTANT_NO_GEN_CHECK
-          p_id = p_live;
+        p_id = p_live;
 `else
-          p_id = p_live && p_gen_m;
+        p_id = p_live && p_gen_m;
 `endif
-          p_in_rng = (CMP_W'(p_uop) < CMP_W'(slot_count[p_idx]));
-          p_already = slot_done[p_idx][p_uop] ||
-                      (cmp_accepted && (p_idx == cmp_idx) && (p_uop == cmp_uop)) ||
-                      (cmp1_accepted && (p_idx == cmp1_idx) && (p_uop == cmp1_uop));
-          for (int unsigned q = 0; q < p; q++) begin
-            if (acc_v[q] && (cmpx_idx[q] == p_idx) &&
-                (cmpx_uop[q*UOP_W +: UOP_W] == p_uop)) begin
-              p_already = 1'b1;
-            end
+        p_in_rng = (CMP_W'(p_uop) < CMP_W'(cmpx_slot_count[p]));
+        p_already = cmpx_slot_done[p][p_uop] ||
+                    (cmp_accepted && (p_idx == cmp_idx) && (p_uop == cmp_uop)) ||
+                    (cmp1_accepted && (p_idx == cmp1_idx) && (p_uop == cmp1_uop));
+        for (int unsigned q = 0; q < p; q++) begin
+          if (acc_v[q] && (cmpx_idx[q] == p_idx) &&
+              (cmpx_uop[q*UOP_W +: UOP_W] == p_uop)) begin
+            p_already = 1'b1;
           end
-          acc_v[p]        = cmpx_valid[p] && !flush_valid && p_id && p_in_rng && !p_already;
-          cmpx_accepted[p]= acc_v[p];
-          cmpx_stale[p]   = cmpx_valid[p] && !flush_valid && !p_id;
-          cmpx_bad_uop[p] = cmpx_valid[p] && !flush_valid && p_id && !p_in_rng;
+        end
+        acc_v[p]        = cmpx_valid[p] && !flush_valid && p_id && p_in_rng && !p_already;
+        cmpx_accepted[p]= acc_v[p];
+        cmpx_stale[p]   = cmpx_valid[p] && !flush_valid && !p_id;
+        cmpx_bad_uop[p] = cmpx_valid[p] && !flush_valid && p_id && !p_in_rng;
 `ifdef MOSAIC_ROB_MUTANT_NO_DUP_REPORT
-          cmpx_duplicate[p] = 1'b0;
+        cmpx_duplicate[p] = 1'b0;
 `else
-          cmpx_duplicate[p] = cmpx_valid[p] && !flush_valid && p_id && p_in_rng && p_already;
+        cmpx_duplicate[p] = cmpx_valid[p] && !flush_valid && p_id && p_in_rng && p_already;
 `endif
+      end
+    end
+  end else begin : g_no_extra_cmp
+    assign cmpx_accepted  = '0;
+    assign cmpx_duplicate = '0;
+    assign cmpx_stale     = '0;
+    assign cmpx_bad_uop   = '0;
+  end
+
+  // ---------------------------------------- banked / flat descriptor storage
+  // All descriptor payload arrays live in clock-only unreset `always_ff`
+  // blocks, guarded exclusively by the synchronously-reset `slot_valid` vector.
+  if (USE_BANKING) begin : g_banked
+    logic [B_IDX_W-1:0] head_bank;
+    logic [B_ROW_W-1:0] head_row;
+    assign head_bank = head_ptr[B_IDX_W-1:0];
+    assign head_row  = head_ptr[ROB_INDEX_W-1 -: B_ROW_W];
+
+    logic [B_IDX_W-1:0] close_bank;
+    logic [B_ROW_W-1:0] close_row;
+    logic [B_IDX_W-1:0] cmp_bank;
+    logic [B_ROW_W-1:0] cmp_row;
+    logic [B_IDX_W-1:0] cmp1_bank;
+    logic [B_ROW_W-1:0] cmp1_row;
+    logic [B_IDX_W-1:0] obs_bank;
+    logic [B_ROW_W-1:0] obs_row;
+    logic [B_IDX_W-1:0] rd_bank;
+    logic [B_ROW_W-1:0] rd_row;
+
+    assign close_bank = close_idx[B_IDX_W-1:0];
+    assign close_row  = close_idx[ROB_INDEX_W-1 -: B_ROW_W];
+    assign cmp_bank   = cmp_idx[B_IDX_W-1:0];
+    assign cmp_row    = cmp_idx[ROB_INDEX_W-1 -: B_ROW_W];
+    assign cmp1_bank  = cmp1_idx[B_IDX_W-1:0];
+    assign cmp1_row   = cmp1_idx[ROB_INDEX_W-1 -: B_ROW_W];
+    assign obs_bank   = obs_idx_s[B_IDX_W-1:0];
+    assign obs_row    = obs_idx_s[ROB_INDEX_W-1 -: B_ROW_W];
+    assign rd_bank    = rd_idx_s[B_IDX_W-1:0];
+    assign rd_row     = rd_idx_s[ROB_INDEX_W-1 -: B_ROW_W];
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [B_IDX_W-1:0] cmpx_bank [0:ECMP_N-1];
+    logic [B_ROW_W-1:0] cmpx_row  [0:ECMP_N-1];
+    /* verilator lint_on UNUSEDSIGNAL */
+    for (genvar p = 0; p < ECMP_N; p++) begin : g_cmpx_br
+      assign cmpx_bank[p] = cmpx_idx[p][B_IDX_W-1:0];
+      assign cmpx_row[p]  = cmpx_idx[p][ROB_INDEX_W-1 -: B_ROW_W];
+    end
+
+    logic [GEN_W-1:0]     bk_head_gen     [0:B_CNT-1];
+    logic [TAG_W-1:0]     bk_head_tag     [0:B_CNT-1];
+    logic [FTQ_IDX_W-1:0] bk_head_ftq_idx [0:B_CNT-1];
+    logic [PC_OFF_W-1:0]  bk_head_pc_off  [0:B_CNT-1];
+    logic [CNT_W-1:0]     bk_head_count   [0:B_CNT-1];
+    logic [MAX_UOPS-1:0]  bk_head_done    [0:B_CNT-1];
+    logic                 bk_head_exc     [0:B_CNT-1];
+    logic                 bk_head_closed  [0:B_CNT-1];
+
+    logic [GEN_W-1:0]     bk_obs_gen      [0:B_CNT-1];
+    logic [TAG_W-1:0]     bk_obs_tag      [0:B_CNT-1];
+    logic [FTQ_IDX_W-1:0] bk_obs_ftq_idx  [0:B_CNT-1];
+    logic [PC_OFF_W-1:0]  bk_obs_pc_off   [0:B_CNT-1];
+    logic [CNT_W-1:0]     bk_obs_count    [0:B_CNT-1];
+    logic [MAX_UOPS-1:0]  bk_obs_done     [0:B_CNT-1];
+    logic                 bk_obs_exc      [0:B_CNT-1];
+    logic                 bk_obs_closed   [0:B_CNT-1];
+
+    logic [FTQ_IDX_W-1:0] bk_rd_ftq_idx   [0:B_CNT-1];
+    logic [PC_OFF_W-1:0]  bk_rd_pc_off    [0:B_CNT-1];
+
+    logic [GEN_W-1:0]     bk_close_gen    [0:B_CNT-1];
+    logic [GEN_W-1:0]     bk_cmp_gen      [0:B_CNT-1];
+    logic [CNT_W-1:0]     bk_cmp_count    [0:B_CNT-1];
+    logic [MAX_UOPS-1:0]  bk_cmp_done     [0:B_CNT-1];
+    logic [GEN_W-1:0]     bk_cmp1_gen     [0:B_CNT-1];
+    logic [CNT_W-1:0]     bk_cmp1_count   [0:B_CNT-1];
+    logic [MAX_UOPS-1:0]  bk_cmp1_done    [0:B_CNT-1];
+
+    logic [GEN_W-1:0]     bk_cmpx_gen     [0:ECMP_N-1][0:B_CNT-1];
+    logic [CNT_W-1:0]     bk_cmpx_count   [0:ECMP_N-1][0:B_CNT-1];
+    logic [MAX_UOPS-1:0]  bk_cmpx_done    [0:ECMP_N-1][0:B_CNT-1];
+
+    for (genvar b = 0; b < B_CNT; b++) begin : g_bank
+      logic [GEN_W-1:0]                  b_gen     [0:B_ROWS-1];
+      logic [TAG_W-1:0]                  b_tag     [0:B_ROWS-1];
+      logic [FTQ_IDX_W-1:0]              b_ftq_idx [0:B_ROWS-1];
+      logic [PC_OFF_W-1:0]               b_pc_off  [0:B_ROWS-1];
+      logic [CNT_W-1:0]                  b_count   [0:B_ROWS-1];
+      logic [B_ROWS-1:0][MAX_UOPS-1:0]   b_done;
+      logic [B_ROWS-1:0]                 b_exc;
+      logic [B_ROWS-1:0]                 b_closed;
+
+      // Single head read port for this bank: consecutive head lanes map 1:1
+      // onto distinct banks, wrapping row by +1 for banks < head_bank.
+      logic [B_ROW_W-1:0] b_head_row;
+      if (b == (B_CNT - 1)) begin : g_hr_last
+        assign b_head_row = head_row;
+      end else begin : g_hr_other
+        assign b_head_row = (B_IDX_W'(b) >= head_bank) ? head_row : (head_row + B_ROW_W'(1));
+      end
+
+      assign bk_head_gen[b]     = b_gen[b_head_row];
+      assign bk_head_tag[b]     = b_tag[b_head_row];
+      assign bk_head_ftq_idx[b] = b_ftq_idx[b_head_row];
+      assign bk_head_pc_off[b]  = b_pc_off[b_head_row];
+      assign bk_head_count[b]   = b_count[b_head_row];
+      assign bk_head_done[b]    = b_done[b_head_row];
+      assign bk_head_exc[b]     = b_exc[b_head_row];
+      assign bk_head_closed[b]  = b_closed[b_head_row];
+
+      assign bk_obs_gen[b]      = b_gen[obs_row];
+      assign bk_obs_tag[b]      = b_tag[obs_row];
+      assign bk_obs_ftq_idx[b]  = b_ftq_idx[obs_row];
+      assign bk_obs_pc_off[b]   = b_pc_off[obs_row];
+      assign bk_obs_count[b]    = b_count[obs_row];
+      assign bk_obs_done[b]     = b_done[obs_row];
+      assign bk_obs_exc[b]      = b_exc[obs_row];
+      assign bk_obs_closed[b]   = b_closed[obs_row];
+
+      assign bk_rd_ftq_idx[b]   = b_ftq_idx[rd_row];
+      assign bk_rd_pc_off[b]    = b_pc_off[rd_row];
+
+      assign bk_close_gen[b]    = b_gen[close_row];
+      assign bk_cmp_gen[b]      = b_gen[cmp_row];
+      assign bk_cmp_count[b]    = b_count[cmp_row];
+      assign bk_cmp_done[b]     = b_done[cmp_row];
+      assign bk_cmp1_gen[b]     = b_gen[cmp1_row];
+      assign bk_cmp1_count[b]   = b_count[cmp1_row];
+      assign bk_cmp1_done[b]    = b_done[cmp1_row];
+
+      for (genvar p = 0; p < ECMP_N; p++) begin : g_cmpx_rd
+        if (EXTRA_CMP > 0) begin : g_en
+          assign bk_cmpx_gen[p][b]   = b_gen[cmpx_row[p]];
+          assign bk_cmpx_count[p][b] = b_count[cmpx_row[p]];
+          assign bk_cmpx_done[p][b]  = b_done[cmpx_row[p]];
+        end else begin : g_dis
+          assign bk_cmpx_gen[p][b]   = '0;
+          assign bk_cmpx_count[p][b] = '0;
+          assign bk_cmpx_done[p][b]  = '0;
         end
       end
-    end else begin : g_no_extra_cmp
-      assign cmpx_accepted  = '0;
-      assign cmpx_duplicate = '0;
-      assign cmpx_stale     = '0;
-      assign cmpx_bad_uop   = '0;
+
+      // Single allocation write port for this bank: consecutive alloc lanes
+      // hit strictly distinct banks modulo B_CNT.
+      logic                 b_alloc_en;
+      logic [B_ROW_W-1:0]   b_alloc_row;
+      logic [GEN_W-1:0]     b_alloc_gen;
+      logic [TAG_W-1:0]     b_alloc_tag;
+      logic [FTQ_IDX_W-1:0] b_alloc_ftq_idx;
+      logic [PC_OFF_W-1:0]  b_alloc_pc_off;
+      logic [CNT_W-1:0]     b_alloc_count;
+      logic                 b_alloc_exc;
+      logic                 b_alloc_closed;
+
+      always_comb begin : p_bank_alloc_mux
+        b_alloc_en      = 1'b0;
+        b_alloc_row     = '0;
+        b_alloc_gen     = '0;
+        b_alloc_tag     = '0;
+        b_alloc_ftq_idx = '0;
+        b_alloc_pc_off  = '0;
+        b_alloc_count   = '0;
+        b_alloc_exc     = 1'b0;
+        b_alloc_closed  = 1'b0;
+        for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+          if (alloc_ok[lane] && (alloc_wr_idx[lane][B_IDX_W-1:0] == B_IDX_W'(b))) begin
+            b_alloc_en      = 1'b1;
+            b_alloc_row     = alloc_wr_idx[lane][ROB_INDEX_W-1 -: B_ROW_W];
+            b_alloc_gen     = alloc_gen[lane];
+            b_alloc_tag     = alloc_tag[lane];
+            b_alloc_ftq_idx = alloc_ftq_idx[lane];
+            b_alloc_pc_off  = alloc_pc_off[lane];
+            b_alloc_count   = alloc_num_uops[lane];
+            b_alloc_exc     = alloc_exc[lane];
+            b_alloc_closed  = !alloc_open[lane];
+          end
+        end
+      end
+
+      // Completion update masks merged cleanly per row inside this bank.
+      logic [B_ROWS-1:0]   b_cmp_hit_row;
+      logic [MAX_UOPS-1:0] b_cmp_mask_row [0:B_ROWS-1];
+      logic [B_ROWS-1:0]   b_cmp_exc_row;
+
+      always_comb begin : p_bank_cmp_merge
+        b_cmp_hit_row = '0;
+        b_cmp_exc_row = '0;
+        for (int unsigned r = 0; r < B_ROWS; r++) begin
+          b_cmp_mask_row[r] = '0;
+        end
+        if (!flush_valid) begin
+          if (cmp_accepted && (cmp_bank == B_IDX_W'(b))) begin
+            b_cmp_hit_row[cmp_row]           = 1'b1;
+            b_cmp_mask_row[cmp_row][cmp_uop] = 1'b1;
+            if (cmp_exc) b_cmp_exc_row[cmp_row] = 1'b1;
+          end
+          if (cmp1_accepted && (cmp1_bank == B_IDX_W'(b))) begin
+            b_cmp_hit_row[cmp1_row]            = 1'b1;
+            b_cmp_mask_row[cmp1_row][cmp1_uop] = 1'b1;
+            if (cmp1_exc) b_cmp_exc_row[cmp1_row] = 1'b1;
+          end
+          if (EXTRA_CMP > 0) begin
+            for (int p = 0; p < int'(EXTRA_CMP); p++) begin
+              if (cmpx_accepted[p] && (cmpx_bank[p] == B_IDX_W'(b))) begin
+                b_cmp_hit_row[cmpx_row[p]] = 1'b1;
+                b_cmp_mask_row[cmpx_row[p]][cmpx_uop[p*UOP_W +: UOP_W]] = 1'b1;
+                if (cmpx_exc[p]) b_cmp_exc_row[cmpx_row[p]] = 1'b1;
+              end
+            end
+          end
+        end
+      end
+
+      // Clock-only unreset payload storage for bank `b`.
+      // Single-write-port alloc-only arrays stay clean 1W register banks;
+      // multi-event packed bit-vectors (`b_done`, `b_exc`, `b_closed`) update
+      // directly per row without multi-port memory priority pyramids.
+      always_ff @(posedge clk) begin : p_bank_alloc_payload
+        if (b_alloc_en) begin
+          b_gen[b_alloc_row]     <= b_alloc_gen;
+          b_tag[b_alloc_row]     <= b_alloc_tag;
+          b_ftq_idx[b_alloc_row] <= b_alloc_ftq_idx;
+          b_pc_off[b_alloc_row]  <= b_alloc_pc_off;
+          b_count[b_alloc_row]   <= b_alloc_count;
+        end
+      end
+
+      always_ff @(posedge clk) begin : p_bank_status_payload
+        for (int unsigned r = 0; r < B_ROWS; r++) begin
+          logic row_alloc;
+          logic row_close;
+          row_alloc = b_alloc_en && (b_alloc_row == B_ROW_W'(r));
+          row_close = close_ok && (close_bank == B_IDX_W'(b)) && (close_row == B_ROW_W'(r));
+          if (row_alloc) begin
+            b_done[r]   <= b_cmp_hit_row[r] ? b_cmp_mask_row[r] : {MAX_UOPS{1'b0}};
+            b_exc[r]    <= b_alloc_exc || (b_cmp_hit_row[r] && b_cmp_exc_row[r]);
+            b_closed[r] <= b_alloc_closed || row_close;
+          end else begin
+            if (b_cmp_hit_row[r]) begin
+              b_done[r] <= b_done[r] | b_cmp_mask_row[r];
+              if (b_cmp_exc_row[r]) b_exc[r] <= 1'b1;
+            end
+            if (row_close) begin
+              b_closed[r] <= 1'b1;
+            end
+          end
+        end
+      end
     end
-  endgenerate
+
+    // Rotate bank head reads back into architectural head-lane order.
+    for (genvar lane = 0; lane < RET_LANES; lane++) begin : g_head_rot
+      logic [B_IDX_W-1:0] lb;
+      assign lb = head_bank + B_IDX_W'(lane);
+      assign hv_gen[lane]     = bk_head_gen[lb];
+      assign hv_tag[lane]     = bk_head_tag[lb];
+      assign hv_ftq_idx[lane] = bk_head_ftq_idx[lb];
+      assign hv_pc_off[lane]  = bk_head_pc_off[lb];
+      assign hv_count[lane]   = bk_head_count[lb];
+      assign hv_done[lane]    = bk_head_done[lb];
+      assign hv_exc[lane]     = bk_head_exc[lb];
+      assign hv_closed[lane]  = bk_head_closed[lb];
+    end
+
+    assign obs_slot_gen     = bk_obs_gen[obs_bank];
+    assign obs_slot_tag     = bk_obs_tag[obs_bank];
+    assign obs_slot_ftq_idx = bk_obs_ftq_idx[obs_bank];
+    assign obs_slot_pc_off  = bk_obs_pc_off[obs_bank];
+    assign obs_slot_count   = bk_obs_count[obs_bank];
+    assign obs_slot_done    = bk_obs_done[obs_bank];
+    assign obs_slot_exc     = bk_obs_exc[obs_bank];
+    assign obs_slot_closed  = bk_obs_closed[obs_bank];
+
+    assign rd_slot_ftq_idx  = bk_rd_ftq_idx[rd_bank];
+    assign rd_slot_pc_off   = bk_rd_pc_off[rd_bank];
+
+    assign close_slot_gen   = bk_close_gen[close_bank];
+    assign cmp_slot_gen     = bk_cmp_gen[cmp_bank];
+    assign cmp_slot_count   = bk_cmp_count[cmp_bank];
+    assign cmp_slot_done    = bk_cmp_done[cmp_bank];
+    assign cmp1_slot_gen    = bk_cmp1_gen[cmp1_bank];
+    assign cmp1_slot_count  = bk_cmp1_count[cmp1_bank];
+    assign cmp1_slot_done   = bk_cmp1_done[cmp1_bank];
+
+    for (genvar p = 0; p < ECMP_N; p++) begin : g_cmpx_sel
+      assign cmpx_slot_gen[p]   = bk_cmpx_gen[p][cmpx_bank[p]];
+      assign cmpx_slot_count[p] = bk_cmpx_count[p][cmpx_bank[p]];
+      assign cmpx_slot_done[p]  = bk_cmpx_done[p][cmpx_bank[p]];
+    end
+  end else begin : g_flat
+    logic [GEN_W-1:0]     slot_gen     [0:ROB_ENTRIES-1];
+    logic [TAG_W-1:0]     slot_tag     [0:ROB_ENTRIES-1];
+    logic [FTQ_IDX_W-1:0] slot_ftq_idx [0:ROB_ENTRIES-1];
+    logic [PC_OFF_W-1:0]  slot_pc_off  [0:ROB_ENTRIES-1];
+    logic [CNT_W-1:0]     slot_count   [0:ROB_ENTRIES-1];
+    logic [MAX_UOPS-1:0]  slot_done    [0:ROB_ENTRIES-1];
+    logic                 slot_exc     [0:ROB_ENTRIES-1];
+    logic                 slot_closed  [0:ROB_ENTRIES-1];
+
+    for (genvar lane = 0; lane < RET_LANES; lane++) begin : g_flat_head
+      assign hv_gen[lane]     = slot_gen[head_cursor[lane]];
+      assign hv_tag[lane]     = slot_tag[head_cursor[lane]];
+      assign hv_ftq_idx[lane] = slot_ftq_idx[head_cursor[lane]];
+      assign hv_pc_off[lane]  = slot_pc_off[head_cursor[lane]];
+      assign hv_count[lane]   = slot_count[head_cursor[lane]];
+      assign hv_done[lane]    = slot_done[head_cursor[lane]];
+      assign hv_exc[lane]     = slot_exc[head_cursor[lane]];
+      assign hv_closed[lane]  = slot_closed[head_cursor[lane]];
+    end
+
+    assign obs_slot_gen     = slot_gen[obs_idx_s];
+    assign obs_slot_tag     = slot_tag[obs_idx_s];
+    assign obs_slot_ftq_idx = slot_ftq_idx[obs_idx_s];
+    assign obs_slot_pc_off  = slot_pc_off[obs_idx_s];
+    assign obs_slot_count   = slot_count[obs_idx_s];
+    assign obs_slot_done    = slot_done[obs_idx_s];
+    assign obs_slot_exc     = slot_exc[obs_idx_s];
+    assign obs_slot_closed  = slot_closed[obs_idx_s];
+
+    assign rd_slot_ftq_idx  = slot_ftq_idx[rd_idx_s];
+    assign rd_slot_pc_off   = slot_pc_off[rd_idx_s];
+
+    assign close_slot_gen   = slot_gen[close_idx];
+    assign cmp_slot_gen     = slot_gen[cmp_idx];
+    assign cmp_slot_count   = slot_count[cmp_idx];
+    assign cmp_slot_done    = slot_done[cmp_idx];
+    assign cmp1_slot_gen    = slot_gen[cmp1_idx];
+    assign cmp1_slot_count  = slot_count[cmp1_idx];
+    assign cmp1_slot_done   = slot_done[cmp1_idx];
+
+    for (genvar p = 0; p < ECMP_N; p++) begin : g_flat_cmpx
+      if (EXTRA_CMP > 0) begin : g_en
+        assign cmpx_slot_gen[p]   = slot_gen[cmpx_idx[p]];
+        assign cmpx_slot_count[p] = slot_count[cmpx_idx[p]];
+        assign cmpx_slot_done[p]  = slot_done[cmpx_idx[p]];
+      end else begin : g_dis
+        assign cmpx_slot_gen[p]   = '0;
+        assign cmpx_slot_count[p] = '0;
+        assign cmpx_slot_done[p]  = '0;
+      end
+    end
+
+    logic [ROB_ENTRIES-1:0] f_cmp_hit_slot;
+    logic [MAX_UOPS-1:0]    f_cmp_mask_slot [0:ROB_ENTRIES-1];
+    logic [ROB_ENTRIES-1:0] f_cmp_exc_slot;
+
+    always_comb begin : p_flat_cmp_merge
+      f_cmp_hit_slot = '0;
+      f_cmp_exc_slot = '0;
+      for (int unsigned s = 0; s < ROB_ENTRIES; s++) begin
+        f_cmp_mask_slot[s] = '0;
+      end
+      if (!flush_valid) begin
+        if (cmp_accepted) begin
+          f_cmp_hit_slot[cmp_idx]           = 1'b1;
+          f_cmp_mask_slot[cmp_idx][cmp_uop] = 1'b1;
+          if (cmp_exc) f_cmp_exc_slot[cmp_idx] = 1'b1;
+        end
+        if (cmp1_accepted) begin
+          f_cmp_hit_slot[cmp1_idx]            = 1'b1;
+          f_cmp_mask_slot[cmp1_idx][cmp1_uop] = 1'b1;
+          if (cmp1_exc) f_cmp_exc_slot[cmp1_idx] = 1'b1;
+        end
+        if (EXTRA_CMP > 0) begin
+          for (int p = 0; p < int'(EXTRA_CMP); p++) begin
+            if (cmpx_accepted[p]) begin
+              f_cmp_hit_slot[cmpx_idx[p]] = 1'b1;
+              f_cmp_mask_slot[cmpx_idx[p]][cmpx_uop[p*UOP_W +: UOP_W]] = 1'b1;
+              if (cmpx_exc[p]) f_cmp_exc_slot[cmpx_idx[p]] = 1'b1;
+            end
+          end
+        end
+      end
+    end
+
+    // Clock-only unreset payload storage for flat fallback geometry.
+    always_ff @(posedge clk) begin : p_flat_payload
+      for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+        if (alloc_ok[lane]) begin
+          slot_gen[alloc_index[lane]]     <= alloc_gen[lane];
+          slot_tag[alloc_index[lane]]     <= alloc_tag[lane];
+          slot_ftq_idx[alloc_index[lane]] <= alloc_ftq_idx[lane];
+          slot_pc_off[alloc_index[lane]]  <= alloc_pc_off[lane];
+          slot_count[alloc_index[lane]]   <= alloc_num_uops[lane];
+          slot_done[alloc_index[lane]]    <= '0;
+          slot_exc[alloc_index[lane]]     <= alloc_exc[lane];
+          slot_closed[alloc_index[lane]]  <= !alloc_open[lane];
+        end
+      end
+      if (close_ok) begin
+        slot_closed[close_idx] <= 1'b1;
+      end
+      for (int unsigned s = 0; s < ROB_ENTRIES; s++) begin
+        if (f_cmp_hit_slot[s]) begin
+          slot_done[s] <= slot_done[s] | f_cmp_mask_slot[s];
+          if (f_cmp_exc_slot[s]) slot_exc[s] <= 1'b1;
+        end
+      end
+    end
+  end
 
   // -------------------------------------------------------------- head view
   // One implementation of completion/readiness for every head position.
-  logic [ROB_INDEX_W-1:0] head_cursor [0:RET_LANES];
-  assign head_cursor[0] = head_ptr;
   for (genvar lane = 0; lane < RET_LANES; lane++) begin : g_head
     logic [MAX_UOPS-1:0] raw_done;
-    assign head_cursor[lane+1] = NextIdx(head_cursor[lane]);
-    assign raw_done = slot_done[head_cursor[lane]] &
-                      ExpectedMask(slot_count[head_cursor[lane]]);
+    assign raw_done = hv_done[lane] & ExpectedMask(hv_count[lane]);
     assign head_valid[lane] = (int'(occ_cnt) > lane) &&
                               slot_valid[head_cursor[lane]];
     assign head_index[lane] = head_cursor[lane];
     assign head_done_mask[lane] = head_valid[lane] ? raw_done : '0;
     assign head_done_cnt[lane] = PopCount(head_done_mask[lane]);
-    assign head_gen[lane] = head_valid[lane] ? slot_gen[head_cursor[lane]] : '0;
-    assign head_tag[lane] = head_valid[lane] ? slot_tag[head_cursor[lane]] : '0;
-    assign head_pc[lane] = head_valid[lane] ? slot_pc[head_cursor[lane]] : '0;
-    assign head_num_uops[lane] = head_valid[lane] ? slot_count[head_cursor[lane]] : '0;
-    assign head_exc[lane] = head_valid[lane] && slot_exc[head_cursor[lane]];
-    assign head_closed[lane] = head_valid[lane] && slot_closed[head_cursor[lane]];
+    assign head_gen[lane] = head_valid[lane] ? hv_gen[lane] : '0;
+    assign head_tag[lane] = head_valid[lane] ? hv_tag[lane] : '0;
+    assign head_pc[lane] = head_valid[lane]
+                             ? {ftq_base_q[hv_ftq_idx[lane]], hv_pc_off[lane]}
+                             : {XLEN{1'b0}};
+    assign head_num_uops[lane] = head_valid[lane] ? hv_count[lane] : '0;
+    assign head_exc[lane] = head_valid[lane] && hv_exc[lane];
+    assign head_closed[lane] = head_valid[lane] && hv_closed[lane];
 `ifdef MOSAIC_ROB_MUTANT_COMPLETE_ON_ANY_BIT
     // Preserve the original head-only mutation.
     assign head_complete[lane] = head_valid[lane] &&
         ((lane == 0) ? (raw_done != '0)
-                     : (raw_done == ExpectedMask(slot_count[head_cursor[lane]])));
+                     : (raw_done == ExpectedMask(hv_count[lane])));
 `else
     assign head_complete[lane] = head_valid[lane] &&
-        (raw_done == ExpectedMask(slot_count[head_cursor[lane]]));
+        (raw_done == ExpectedMask(hv_count[lane]));
 `endif
 `ifdef MOSAIC_ROB_MUTANT_RETIRE_OVER_EXCEPTION
     assign head_ready[lane] = head_valid[lane] && head_complete[lane] &&
@@ -728,24 +1380,116 @@ module mosaic_rob #(
   // The same shape as the head view, over an arbitrary index, and gated on
   // validity: a slot nobody has written reports a zeroed descriptor rather than
   // whatever the silicon powered up with, so the view is total.
-  assign obs_valid     = slot_valid[obs_index];
-  assign obs_gen       = obs_valid ? slot_gen[obs_index]   : {GEN_W{1'b0}};
-  assign obs_tag       = obs_valid ? slot_tag[obs_index]   : {TAG_W{1'b0}};
-  assign obs_pc        = obs_valid ? slot_pc[obs_index]    : {XLEN{1'b0}};
-  assign obs_num_uops  = obs_valid ? slot_count[obs_index] : {CNT_W{1'b0}};
-  assign obs_done_mask = obs_valid ? (slot_done[obs_index] &
-                                     ExpectedMask(slot_count[obs_index]))
+  assign obs_valid     = slot_valid[obs_idx_s];
+  assign obs_gen       = obs_valid ? obs_slot_gen : {GEN_W{1'b0}};
+  assign obs_tag       = obs_valid ? obs_slot_tag : {TAG_W{1'b0}};
+  assign obs_pc        = obs_valid ? {ftq_base_q[obs_slot_ftq_idx], obs_slot_pc_off} : {XLEN{1'b0}};
+  assign obs_num_uops  = obs_valid ? obs_slot_count : {CNT_W{1'b0}};
+  assign obs_done_mask = obs_valid ? (obs_slot_done & ExpectedMask(obs_slot_count))
                                    : {MAX_UOPS{1'b0}};
   assign obs_done_cnt  = PopCount(obs_done_mask);
-  assign obs_exc       = obs_valid && slot_exc[obs_index];
-  assign obs_closed    = obs_valid && slot_closed[obs_index];
+  assign obs_exc       = obs_valid && obs_slot_exc;
+  assign obs_closed    = obs_valid && obs_slot_closed;
 
   // The functional PC read (I-060). Ungated on validity on purpose: the caller
   // reads the slot of a load it is currently serving, and that slot is live by
   // construction (the load has not completed, so it cannot have retired). A
   // caller that read a dead slot would be asking about an instruction that no
   // longer exists, and no locality decision could be about it.
-  assign rd_pc_o = slot_pc[rd_index_i];
+  assign rd_pc_o = {ftq_base_q[rd_slot_ftq_idx], rd_slot_pc_off};
+
+  // ------------------------------------------------------ FTQ next-state prep
+  logic [FTQ_SLOTS-1:0]   ftq_ret_young;
+  logic [FTQ_SLOTS-1:0]   ftq_ret_old;
+  logic [FTQ_SLOTS-1:0]   ftq_alloc_hit;
+  logic [FTQ_SLOTS-1:0]   ftq_alloc_is_new;
+  logic [ROB_INDEX_W-1:0] ftq_alloc_first_idx [0:FTQ_SLOTS-1];
+  logic [ROB_INDEX_W-1:0] ftq_alloc_last_idx  [0:FTQ_SLOTS-1];
+  logic [PC_BASE_W-1:0]   ftq_alloc_new_base  [0:FTQ_SLOTS-1];
+
+  // Compact pool-rank write muxes: at most ALLOC_LANES brand-new bases are
+  // written per cycle, one per free-pool rank k, eliminating FTQ_SLOTS x
+  // ALLOC_LANES wide base muxes.
+  logic                 pool_wr_v    [0:ALLOC_LANES-1];
+  logic [PC_BASE_W-1:0] pool_wr_base [0:ALLOC_LANES-1];
+
+  always_comb begin : p_ftq_pool_wr
+    for (int unsigned k = 0; k < ALLOC_LANES; k++) begin
+      pool_wr_v[k]    = 1'b0;
+      pool_wr_base[k] = '0;
+      for (int unsigned lane = k; lane < ALLOC_LANES; lane++) begin
+        if (alloc_ftq_new[lane] && (alloc_ftq_rk[lane] == RANK_W'(k))) begin
+          pool_wr_v[k]    = 1'b1;
+          pool_wr_base[k] = alloc_pc_base[lane];
+        end
+      end
+    end
+  end
+
+  always_comb begin : p_ftq_next
+    ftq_ret_young    = '0;
+    ftq_ret_old      = '0;
+    ftq_alloc_hit    = '0;
+    ftq_alloc_is_new = '0;
+    for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+      ftq_alloc_first_idx[f] = '0;
+      ftq_alloc_last_idx[f]  = '0;
+      ftq_alloc_new_base[f]  = '0;
+      for (int unsigned r = 0; r < RET_LANES; r++) begin
+        if (retire_ack[r]) begin
+          if (ftq_valid_q[f] && (head_cursor[r] == ftq_youngest_idx_q[f])) begin
+            ftq_ret_young[f] = 1'b1;
+          end
+          if (ftq_valid_q[f] && ftq_oldest_alive_q[f] &&
+              (head_cursor[r] == ftq_oldest_idx_q[f])) begin
+            ftq_ret_old[f] = 1'b1;
+          end
+        end
+      end
+      for (int unsigned k = 0; k < ALLOC_LANES; k++) begin
+        if (pool_wr_v[k] && ftq_pool_oh[k][f]) begin
+          ftq_alloc_is_new[f]   = 1'b1;
+          ftq_alloc_new_base[f] = pool_wr_base[k];
+        end
+      end
+      for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+        if (alloc_ok[lane] && (alloc_ftq_idx[lane] == FTQ_IDX_W'(f))) begin
+          if (!ftq_alloc_hit[f]) ftq_alloc_first_idx[f] = alloc_wr_idx[lane];
+          ftq_alloc_hit[f]      = 1'b1;
+          ftq_alloc_last_idx[f] = alloc_wr_idx[lane];
+        end
+      end
+    end
+  end
+
+  // Clock-only unreset FTQ payload storage (base PCs & slot watermarks).
+  always_ff @(posedge clk) begin : p_ftq_payload
+    if (!flush_valid) begin
+      if (pflush_eff) begin
+        if (pflush_keep_cnt != {OCC_W{1'b0}}) begin
+          for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+            if (ftq_valid_q[f] &&
+                !(ftq_oldest_alive_q[f] && pflush_kill[ftq_oldest_idx_q[f]]) &&
+                pflush_kill[ftq_youngest_idx_q[f]]) begin
+              ftq_youngest_idx_q[f] <= pflush_keep_idx_s;
+            end
+          end
+        end
+      end else begin
+        for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+          if (ftq_alloc_is_new[f]) begin
+            ftq_base_q[f] <= ftq_alloc_new_base[f];
+          end
+          if (ftq_alloc_hit[f]) begin
+            ftq_youngest_idx_q[f] <= ftq_alloc_last_idx[f];
+            if (!ftq_valid_q[f] || ftq_ret_young[f]) begin
+              ftq_oldest_idx_q[f] <= ftq_alloc_first_idx[f];
+            end
+          end
+        end
+      end
+    end
+  end
 
   // -------------------------------------------------------------- next state
   // Occupancy is computed once, from a single copy of the pre-edge value, with
@@ -755,7 +1499,7 @@ module mosaic_rob #(
   // simulator and not in another, which is exactly the class of defect this
   // testbench cannot see.
   logic [OCC_W-1:0] occ_cnt_next;
-  always_comb begin
+  always_comb begin : p_occ_next
     if (flush_valid) begin
       occ_cnt_next = {OCC_W{1'b0}};
     end else if (partial_flush_valid) begin
@@ -767,7 +1511,7 @@ module mosaic_rob #(
 
   logic [ROB_INDEX_W-1:0] head_ptr_next;
   logic [ROB_INDEX_W-1:0] alloc_ptr_next;
-  always_comb begin
+  always_comb begin : p_ptr_next
     if (flush_valid) begin
       // Everything in flight is squashed, so the head of an empty ROB is the
       // tail: the next allocation reuses the slots the flush released, with
@@ -780,140 +1524,95 @@ module mosaic_rob #(
                          ? head_ptr
                          : NextIdx(pflush_keep_idx_s);
     end else begin
-      head_ptr_next = head_ptr;
-      for (int unsigned lane = 0; lane < RET_LANES; lane++)
-        if (retire_ack[lane]) head_ptr_next = NextIdx(head_ptr_next);
+      if (IDX_NEVER_TRUNCATES) begin
+        head_ptr_next = head_ptr + retire_count[ROB_INDEX_W-1:0];
+      end else begin
+        head_ptr_next = head_ptr;
+        for (int unsigned lane = 0; lane < RET_LANES; lane++)
+          if (retire_ack[lane]) head_ptr_next = NextIdx(head_ptr_next);
+      end
       alloc_ptr_next = alloc_cursor[ALLOC_LANES];
     end
   end
 
-  always_ff @(posedge clk) begin
+  // Parallel bitmasks for `slot_valid` and FTQ control vectors (avoids serial
+  // bit-by-bit `$procmux` chains inside `always_ff`).
+  logic [ROB_ENTRIES-1:0] slot_alloc_set_mask;
+  logic [ROB_ENTRIES-1:0] slot_retire_clr_mask;
+  logic [FTQ_SLOTS-1:0]   ftq_valid_next;
+  logic [FTQ_SLOTS-1:0]   ftq_oldest_alive_next;
+
+  always_comb begin : p_ctrl_masks
+    slot_alloc_set_mask   = '0;
+    slot_retire_clr_mask  = '0;
+    ftq_valid_next        = ftq_valid_q;
+    ftq_oldest_alive_next = ftq_oldest_alive_q;
+
+    for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+      if (alloc_ok[lane]) slot_alloc_set_mask[alloc_wr_idx[lane]] = 1'b1;
+    end
+    for (int unsigned lane = 0; lane < RET_LANES; lane++) begin
+      if (retire_ack[lane]) slot_retire_clr_mask[head_cursor[lane]] = 1'b1;
+    end
+
+    if (flush_valid) begin
+      ftq_valid_next        = '0;
+      ftq_oldest_alive_next = '0;
+    end else if (pflush_eff) begin
+      if (pflush_keep_cnt == {OCC_W{1'b0}}) begin
+        ftq_valid_next        = '0;
+        ftq_oldest_alive_next = '0;
+      end else begin
+        for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+          if (ftq_valid_q[f] && ftq_oldest_alive_q[f] && pflush_kill[ftq_oldest_idx_q[f]]) begin
+            ftq_valid_next[f]        = 1'b0;
+            ftq_oldest_alive_next[f] = 1'b0;
+          end
+        end
+      end
+    end else begin
+      for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+        if (ftq_alloc_hit[f]) begin
+          ftq_valid_next[f] = 1'b1;
+          if (!ftq_valid_q[f] || ftq_ret_young[f]) begin
+            ftq_oldest_alive_next[f] = 1'b1;
+          end else if (ftq_ret_old[f]) begin
+            ftq_oldest_alive_next[f] = 1'b0;
+          end
+        end else if (ftq_valid_q[f]) begin
+          if (ftq_ret_young[f]) begin
+            ftq_valid_next[f]        = 1'b0;
+            ftq_oldest_alive_next[f] = 1'b0;
+          end else if (ftq_ret_old[f]) begin
+            ftq_oldest_alive_next[f] = 1'b0;
+          end
+        end
+      end
+    end
+  end
+
+  always_ff @(posedge clk) begin : p_rob_ctrl
     if (rst) begin
-      // Control state only. Every descriptor array above is deliberately
-      // untouched: clearing ROB_ENTRIES of them would give every slot a full
-      // reset, which is precisely what this project's RAM rule forbids.
-      slot_valid     <= {ROB_ENTRIES{1'b0}};
-      head_ptr       <= {ROB_INDEX_W{1'b0}};
-      alloc_ptr      <= {ROB_INDEX_W{1'b0}};
-      occ_cnt        <= {OCC_W{1'b0}};
-      alloc_total    <= 32'd0;
-      retired_total  <= 32'd0;
-      squashed_total <= 32'd0;
-      gen_counter    <= 32'd0;
+      // Control state only. Every descriptor and FTQ payload array lives in
+      // clock-only unreset blocks above.
+      slot_valid         <= {ROB_ENTRIES{1'b0}};
+      ftq_valid_q        <= {FTQ_SLOTS{1'b0}};
+      ftq_oldest_alive_q <= {FTQ_SLOTS{1'b0}};
+      head_ptr           <= {ROB_INDEX_W{1'b0}};
+      alloc_ptr          <= {ROB_INDEX_W{1'b0}};
+      occ_cnt            <= {OCC_W{1'b0}};
+      alloc_total        <= 32'd0;
+      retired_total      <= 32'd0;
+      squashed_total     <= 32'd0;
+      gen_counter        <= 32'd0;
     end else begin
       if (flush_valid) begin
         slot_valid <= {ROB_ENTRIES{1'b0}};
       end else begin
-        for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
-          if (alloc_ok[lane]) begin
-            slot_valid[alloc_index[lane]]  <= 1'b1;
-            slot_gen[alloc_index[lane]]    <= alloc_gen[lane];
-            slot_tag[alloc_index[lane]]    <= alloc_tag[lane];
-            slot_pc[alloc_index[lane]]     <= alloc_pc[lane];
-            slot_count[alloc_index[lane]]  <= alloc_num_uops[lane];
-            slot_done[alloc_index[lane]]   <= '0;
-            slot_exc[alloc_index[lane]]    <= alloc_exc[lane];
-            slot_closed[alloc_index[lane]] <= !alloc_open[lane];
-          end
-        end
-
-        if (close_ok) begin
-          slot_closed[close_idx] <= 1'b1;
-        end
-
-        if (cmp_accepted && cmp1_accepted && (cmp_idx == cmp1_idx)) begin
-          logic [MAX_UOPS-1:0] merged_done_v;
-          merged_done_v = slot_done[cmp_idx];
-          merged_done_v[cmp_uop]  = 1'b1;
-          merged_done_v[cmp1_uop] = 1'b1;
-          slot_done[cmp_idx] <= merged_done_v;
-          if (cmp_exc || cmp1_exc) slot_exc[cmp_idx] <= 1'b1;
-        end else begin
-          if (cmp_accepted) begin
-            slot_done[cmp_idx][cmp_uop] <= 1'b1;
-            if (cmp_exc) slot_exc[cmp_idx] <= 1'b1;
-          end
-          if (cmp1_accepted) begin
-            slot_done[cmp1_idx][cmp1_uop] <= 1'b1;
-            if (cmp1_exc) slot_exc[cmp1_idx] <= 1'b1;
-          end
-        end
-        if (EXTRA_CMP > 0) begin : g_cmpx_commit
-          if (cmp_accepted) begin
-            logic [MAX_UOPS-1:0] m_done_v;
-            logic                m_exc_v;
-            m_done_v = slot_done[cmp_idx];
-            m_done_v[cmp_uop] = 1'b1;
-            m_exc_v = cmp_exc;
-            if (cmp1_accepted && (cmp1_idx == cmp_idx)) begin
-              m_done_v[cmp1_uop] = 1'b1;
-              if (cmp1_exc) m_exc_v = 1'b1;
-            end
-            for (int q = 0; q < int'(EXTRA_CMP); q++) begin
-              if (cmpx_accepted[q] && (cmpx_idx[q] == cmp_idx)) begin
-                m_done_v[cmpx_uop[q*UOP_W +: UOP_W]] = 1'b1;
-                if (cmpx_exc[q]) m_exc_v = 1'b1;
-              end
-            end
-            slot_done[cmp_idx] <= m_done_v;
-            if (m_exc_v) slot_exc[cmp_idx] <= 1'b1;
-          end
-          if (cmp1_accepted) begin
-            logic [MAX_UOPS-1:0] m_done_v;
-            logic                m_exc_v;
-            m_done_v = slot_done[cmp1_idx];
-            m_done_v[cmp1_uop] = 1'b1;
-            m_exc_v = cmp1_exc;
-            if (cmp_accepted && (cmp_idx == cmp1_idx)) begin
-              m_done_v[cmp_uop] = 1'b1;
-              if (cmp_exc) m_exc_v = 1'b1;
-            end
-            for (int q = 0; q < int'(EXTRA_CMP); q++) begin
-              if (cmpx_accepted[q] && (cmpx_idx[q] == cmp1_idx)) begin
-                m_done_v[cmpx_uop[q*UOP_W +: UOP_W]] = 1'b1;
-                if (cmpx_exc[q]) m_exc_v = 1'b1;
-              end
-            end
-            slot_done[cmp1_idx] <= m_done_v;
-            if (m_exc_v) slot_exc[cmp1_idx] <= 1'b1;
-          end
-          for (int p = 0; p < int'(EXTRA_CMP); p++) begin
-            if (cmpx_accepted[p]) begin
-              logic [MAX_UOPS-1:0] m_done_v;
-              logic                m_exc_v;
-              logic [ROB_INDEX_W-1:0] p_idx;
-              p_idx = cmpx_idx[p];
-              m_done_v = slot_done[p_idx];
-              m_exc_v = cmpx_exc[p];
-              if (cmp_accepted && (cmp_idx == p_idx)) begin
-                m_done_v[cmp_uop] = 1'b1;
-                if (cmp_exc) m_exc_v = 1'b1;
-              end
-              if (cmp1_accepted && (cmp1_idx == p_idx)) begin
-                m_done_v[cmp1_uop] = 1'b1;
-                if (cmp1_exc) m_exc_v = 1'b1;
-              end
-              for (int q = 0; q < int'(EXTRA_CMP); q++) begin
-                if (cmpx_accepted[q] && (cmpx_idx[q] == p_idx)) begin
-                  m_done_v[cmpx_uop[q*UOP_W +: UOP_W]] = 1'b1;
-                  if (cmpx_exc[q]) m_exc_v = 1'b1;
-                end
-              end
-              slot_done[p_idx] <= m_done_v;
-              if (m_exc_v) slot_exc[p_idx] <= 1'b1;
-            end
-          end
-        end
-
-        for (int unsigned lane = 0; lane < RET_LANES; lane++) begin
-          if (retire_ack[lane]) slot_valid[head_cursor[lane]] <= 1'b0;
-        end
-        if (pflush_eff) begin
-          for (int unsigned s = 0; s < ROB_ENTRIES; s++) begin
-            if (pflush_kill[s]) slot_valid[s] <= 1'b0;
-          end
-        end
+        slot_valid <= (slot_valid | slot_alloc_set_mask) & ~slot_retire_clr_mask & ~pflush_kill;
       end
+      ftq_valid_q        <= ftq_valid_next;
+      ftq_oldest_alive_q <= ftq_oldest_alive_next;
 
       head_ptr  <= head_ptr_next;
       alloc_ptr <= alloc_ptr_next;
@@ -946,10 +1645,20 @@ module mosaic_rob #(
   end
 
   // ------------------------------------------------------------------ status
+  logic [OCC_W-1:0]      rob_free_raw;
+  logic [FREE_CMP_W-1:0] rob_free_ext;
+  logic [FREE_CMP_W-1:0] ftq_free_ext;
+
+  assign rob_free_raw     = OCC_W'(ROB_ENTRIES) - occ_cnt;
+  assign rob_free_ext     = FREE_CMP_W'(rob_free_raw);
+  assign ftq_free_ext     = FREE_CMP_W'(ftq_free_cnt);
   assign o_head_ptr       = head_ptr;
   assign o_alloc_ptr      = alloc_ptr;
   assign o_occupied       = occ_cnt;
-  assign o_free           = OCC_W'(ROB_ENTRIES) - occ_cnt;
+  assign o_free           = (ftq_free_cnt >= FTQ_CNT_W'(ALLOC_LANES))
+                              ? rob_free_raw
+                              : ((rob_free_ext < ftq_free_ext)
+                                   ? rob_free_raw : ftq_free_ext[OCC_W-1:0]);
   assign o_alloc_total    = alloc_total;
   assign o_retired_total  = retired_total;
   assign o_squashed_total = squashed_total;
