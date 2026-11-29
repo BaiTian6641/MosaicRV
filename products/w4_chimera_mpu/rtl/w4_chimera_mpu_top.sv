@@ -652,10 +652,27 @@ module w4_chimera_mpu_top #(
   // event stream, tracks live unretired data loads by ROB index and physical
   // address, and detects cross-hart snoop violations in real time with 0%
   // overhead when Ztso is disabled (default RVWMO mode).
+  localparam int unsigned ROB_W_P1 = ROB_W + 1;
+  localparam logic [ROB_W_P1-1:0] ROB_N_EXT = ROB_W_P1'(ROB_N);
+
+  function automatic logic [ROB_W-1:0] ztso_rob_add(
+      input logic [ROB_W-1:0] base_idx,
+      input logic [ROB_W-1:0] offset
+  );
+    logic [ROB_W_P1-1:0] sum_ext;
+    sum_ext = {1'b0, base_idx} + {1'b0, offset};
+    if (sum_ext >= ROB_N_EXT) begin
+      ztso_rob_add = ROB_W'(sum_ext - ROB_N_EXT);
+    end else begin
+      ztso_rob_add = sum_ext[ROB_W-1:0];
+    end
+  endfunction
+
   logic                 ztso_csr_en_q;
   logic                 ztso_en_eff_c;
   logic [LQ_IDX_W-1:0]  ztso_alloc_ptr_q;
   logic [ROB_W-1:0]     ztso_slot_rob_q [0:LQ_N-1];
+  logic [LQ_N-1:0]      ztso_ret_pend_q;
   logic [LQ_N-1:0]      ztso_tracked_valid;
   logic                 ztso_snoop_engine_busy;
 
@@ -674,21 +691,51 @@ module w4_chimera_mpu_top #(
                                 !core_dmem_req.we &&
                                 (core_mem_req_owner == 3'd1);
 
-  // Retire tracked slot whose ROB index matches the retiring ROB head
+  // Match ALL retiring lanes (0..RET_N-1) against tracked load ROB indices and
+  // drain multi-load same-cycle retirements via reset-clean ztso_ret_pend_q.
+  logic [LQ_N-1:0]     ztso_ret_hit_c;
+  logic [LQ_N-1:0]     ztso_ret_cand_c;
+  logic [LQ_N-1:0]     ztso_ret_pend_next_c;
   logic                ztso_ld_retire_valid_c;
   logic [LQ_IDX_W-1:0] ztso_ld_retire_idx_c;
 
   always_comb begin : comb_ztso_retire_match
+    ztso_ret_hit_c         = {LQ_N{1'b0}};
+    ztso_ret_cand_c        = {LQ_N{1'b0}};
     ztso_ld_retire_valid_c = 1'b0;
     ztso_ld_retire_idx_c   = {LQ_IDX_W{1'b0}};
-    if (ztso_en_eff_c && rvfi_valid_o[0]) begin
+
+    if (ztso_en_eff_c) begin
       for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
-        if (!ztso_ld_retire_valid_c && ztso_tracked_valid[k] &&
-            (ztso_slot_rob_q[k] == core_head_index)) begin
+        if (ztso_tracked_valid[k]) begin
+          for (int unsigned lane = 0; lane < RET_N; lane = lane + 1) begin
+            if (rvfi_valid_o[lane] &&
+                (ztso_slot_rob_q[k] == ztso_rob_add(core_head_index, ROB_W'(lane)))) begin
+              ztso_ret_hit_c[k] = 1'b1;
+            end
+          end
+        end
+        // Exclude a slot being overwritten by a brand-new load this cycle so
+        // u_ztso_snoop does not immediately clear the newly allocated load.
+        ztso_ret_cand_c[k] = ((ztso_ret_pend_q[k] && ztso_tracked_valid[k]) ||
+                              ztso_ret_hit_c[k]) &&
+                             !(ztso_ld_exec_valid_c && (LQ_IDX_W'(k) == ztso_alloc_ptr_q));
+      end
+
+      for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
+        if (!ztso_ld_retire_valid_c && ztso_ret_cand_c[k]) begin
           ztso_ld_retire_valid_c = 1'b1;
           ztso_ld_retire_idx_c   = LQ_IDX_W'(k);
         end
       end
+    end
+
+    ztso_ret_pend_next_c = ztso_ret_cand_c;
+    if (ztso_ld_retire_valid_c) begin
+      ztso_ret_pend_next_c[ztso_ld_retire_idx_c] = 1'b0;
+    end
+    if (ztso_ld_exec_valid_c) begin
+      ztso_ret_pend_next_c[ztso_alloc_ptr_q] = 1'b0;
     end
   end
 
@@ -699,6 +746,7 @@ module w4_chimera_mpu_top #(
     if (rst_sync_c) begin
       ztso_csr_en_q    <= 1'b0;
       ztso_alloc_ptr_q <= {LQ_IDX_W{1'b0}};
+      ztso_ret_pend_q  <= {LQ_N{1'b0}};
       for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
         ztso_slot_rob_q[k] <= {ROB_W{1'b0}};
       end
@@ -713,9 +761,17 @@ module w4_chimera_mpu_top #(
 
       if (!ztso_en_eff_c || ztso_ld_flush_valid_c) begin
         ztso_alloc_ptr_q <= {LQ_IDX_W{1'b0}};
-      end else if (ztso_ld_exec_valid_c) begin
-        ztso_slot_rob_q[ztso_alloc_ptr_q] <= dmem_id_s.rob_index;
-        ztso_alloc_ptr_q                  <= ztso_alloc_ptr_q + {{(LQ_IDX_W-1){1'b0}}, 1'b1};
+        ztso_ret_pend_q  <= {LQ_N{1'b0}};
+      end else begin
+        ztso_ret_pend_q <= ztso_ret_pend_next_c;
+        if (ztso_ld_exec_valid_c) begin
+          ztso_slot_rob_q[ztso_alloc_ptr_q] <= dmem_id_s.rob_index;
+          if (ztso_alloc_ptr_q == LQ_IDX_W'(LQ_N - 1)) begin
+            ztso_alloc_ptr_q <= {LQ_IDX_W{1'b0}};
+          end else begin
+            ztso_alloc_ptr_q <= ztso_alloc_ptr_q + {{(LQ_IDX_W-1){1'b0}}, 1'b1};
+          end
+        end
       end
     end
   end
