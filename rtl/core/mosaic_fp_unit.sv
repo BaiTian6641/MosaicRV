@@ -82,16 +82,20 @@ localparam int unsigned FPU_ROB_N   = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;
 localparam int unsigned FPU_OCC_W   = $clog2(FPU_ROB_N + 1);
 
 // The canonical single-precision quiet NaN, in the low half of the register.
-localparam logic [31:0] FPU_CANON_NAN_S = 32'h7FC0_0000;
-// The canonical half-precision quiet NaN, in the low half of the register.
-localparam logic [15:0] FPU_CANON_NAN_H = 16'h7E00;
+localparam logic [31:0] FPU_CANON_NAN_S    = 32'h7FC0_0000;
+// The canonical half-precision quiet NaN, in the low 16 bits of the register.
+localparam logic [15:0] FPU_CANON_NAN_H    = 16'h7E00;
+// The canonical BF16 quiet NaN (Zfbfmin), in the low 16 bits of the register.
+localparam logic [15:0] FPU_CANON_NAN_BF16 = 16'h7FC0;
 // A NaN-boxed value: the box is all ones above the format's own bits.
-localparam logic [47:0] FPU_BOX_H = 48'hFFFF_FFFF_FFFF;
+localparam logic [47:0] FPU_BOX_H          = 48'hFFFF_FFFF_FFFF;
 
 module mosaic_fp_unit #(
     // The hart this unit belongs to (I-064), carried in the completion identity.
     parameter int unsigned HART_ID       = 0,
-    parameter bit          FAST_DIV_SQRT = 1'b0
+    parameter bit          FAST_DIV_SQRT = 1'b0,
+    // Wave 13C-1: enable the 3-stage pipelined unified FMA datapath by default.
+    parameter bit          PIPE_FMA      = 1'b1
 ) (
     input  logic                            clk,
     input  logic                            rst,
@@ -140,62 +144,142 @@ module mosaic_fp_unit #(
     output logic [31:0]                     o_issue_ctr,
     output logic [31:0]                     o_commit_ctr,
     output logic [31:0]                     o_flags_ctr,
-    input  logic                            pflush_valid_i = 1'b0,
-    input  logic [FPU_IDX_W-1:0]            pflush_head_i = '0,
-    input  logic [FPU_OCC_W-1:0]            pflush_keep_i = '0,
-    input  logic                            fast_div_en_i = 1'b1
+    input  logic                            pflush_valid_i   = 1'b0,
+    input  logic [FPU_IDX_W-1:0]            pflush_head_i    = '0,
+    input  logic [FPU_OCC_W-1:0]            pflush_keep_i    = '0,
+    input  logic                            fast_div_en_i    = 1'b1,
+    input  logic                            req_fmt_ext_en_i = 1'b0,
+    input  logic [1:0]                      req_fmt_ext_i    = 2'd0
 );
 
-  // Which side of an operation is half-precision. A half value is NaN-boxed
-  // inside a single-precision value, so its box is the upper 48 bits and its
-  // payload the low 16 (Zfh, "NaN Boxing of Narrower Values"). The half
-  // operations name their formats, so these two predicates are derived from the
-  // operation rather than from `fmt` (which is one bit and means single vs
-  // double for every operation that has a single format).
-  function automatic logic op_half_src(input mosaic_pkg::fp_op_e op);
-    op_half_src = (op == mosaic_pkg::FP_CVT_S_H) ||
-                  (op == mosaic_pkg::FP_CVT_D_H) ||
-                  (op == mosaic_pkg::FP_MV_X_H);
-  endfunction
-  function automatic logic op_half_dst(input mosaic_pkg::fp_op_e op);
-    op_half_dst = (op == mosaic_pkg::FP_CVT_H_S) ||
-                  (op == mosaic_pkg::FP_CVT_H_D) ||
-                  (op == mosaic_pkg::FP_MV_H_X);
+  // Format classification for NaN-boxing across D (0), S (1), H (2 / Zfh), and
+  // BF16 (3 / Zfbfmin). When `req_fmt_ext_en_i == 1'b0`, every existing F/D/
+  // Zfhmin/Zfa operation resolves identically to legacy behavior.
+  function automatic logic op_is_narrow16_op(input mosaic_pkg::fp_op_e op);
+    op_is_narrow16_op = (op == mosaic_pkg::FP_DIV_H)   ||
+                        (op == mosaic_pkg::FP_SQRT_H)  ||
+                        (op == mosaic_pkg::FP_MADD_H)  ||
+                        (op == mosaic_pkg::FP_MSUB_H)  ||
+                        (op == mosaic_pkg::FP_NMADD_H) ||
+                        (op == mosaic_pkg::FP_NMSUB_H);
   endfunction
 
-  // The four R4 fused multiply-add forms, single/double or half.  An FMA is the
-  // only operation that consumes the third operand, and its rs3 is always an FP
-  // register, so the third operand's boxing is decided by this predicate.
+  function automatic logic op_half_src(input mosaic_pkg::fp_op_e op,
+                                       input logic               ext_en,
+                                       input logic [1:0]         ext_fmt);
+    logic is_ext16, is_bf16;
+    begin
+      is_ext16 = ext_en && ext_fmt[1]; // 2'd2 (H) or 2'd3 (BF16)
+      is_bf16  = ext_en && (ext_fmt == 2'd3);
+      if ((op == mosaic_pkg::FP_CVT_H_S) || (op == mosaic_pkg::FP_CVT_H_D) ||
+          (op == mosaic_pkg::FP_CVT_F_F_ROD) || (op == mosaic_pkg::FP_CVTMOD)) begin
+        op_half_src = 1'b0;
+      end else if (op == mosaic_pkg::FP_CVT_FS) begin
+        op_half_src = 1'b0;
+      end else if (op == mosaic_pkg::FP_CVT_SF) begin
+        op_half_src = is_bf16;
+      end else begin
+        op_half_src = (op == mosaic_pkg::FP_CVT_S_H) ||
+                      (op == mosaic_pkg::FP_CVT_D_H) ||
+                      (op == mosaic_pkg::FP_MV_X_H)  ||
+                      op_is_narrow16_op(op)          ||
+                      is_ext16;
+      end
+    end
+  endfunction
+
+  function automatic logic op_half_dst(input mosaic_pkg::fp_op_e op,
+                                       input logic               ext_en,
+                                       input logic [1:0]         ext_fmt);
+    logic is_ext16, is_bf16;
+    begin
+      is_ext16 = ext_en && ext_fmt[1];
+      is_bf16  = ext_en && (ext_fmt == 2'd3);
+      if ((op == mosaic_pkg::FP_CVT_S_H) || (op == mosaic_pkg::FP_CVT_D_H) ||
+          (op == mosaic_pkg::FP_CVT_F_F_ROD) || (op == mosaic_pkg::FP_CVTMOD)) begin
+        op_half_dst = 1'b0;
+      end else if (op == mosaic_pkg::FP_CVT_SF) begin
+        op_half_dst = 1'b0;
+      end else if (op == mosaic_pkg::FP_CVT_FS) begin
+        op_half_dst = is_bf16;
+      end else begin
+        op_half_dst = (op == mosaic_pkg::FP_CVT_H_S) ||
+                      (op == mosaic_pkg::FP_CVT_H_D) ||
+                      (op == mosaic_pkg::FP_MV_H_X)  ||
+                      op_is_narrow16_op(op)          ||
+                      is_ext16;
+      end
+    end
+  endfunction
+
+  function automatic logic op_single_src(input mosaic_pkg::fp_op_e op,
+                                         input logic               fmt,
+                                         input logic               ext_en,
+                                         input logic [1:0]         ext_fmt);
+    if (op == mosaic_pkg::FP_CVT_H_S) begin
+      op_single_src = 1'b1;
+    end else if (op == mosaic_pkg::FP_CVT_H_D) begin
+      op_single_src = 1'b0;
+    end else if (op == mosaic_pkg::FP_CVT_FS) begin
+      op_single_src = ext_en && (ext_fmt == 2'd3);
+    end else if (op == mosaic_pkg::FP_CVT_SF) begin
+      op_single_src = !(ext_en && (ext_fmt == 2'd3));
+    end else if (ext_en) begin
+      op_single_src = (ext_fmt == 2'd1);
+    end else begin
+      op_single_src = fmt;
+    end
+  endfunction
+
+  function automatic logic op_single_dst(input mosaic_pkg::fp_op_e op,
+                                         input logic               fmt,
+                                         input logic               ext_en,
+                                         input logic [1:0]         ext_fmt);
+    if (op == mosaic_pkg::FP_CVT_S_H) begin
+      op_single_dst = 1'b1;
+    end else if (op == mosaic_pkg::FP_CVT_D_H) begin
+      op_single_dst = 1'b0;
+    end else if (op == mosaic_pkg::FP_CVT_SF) begin
+      op_single_dst = ext_en && (ext_fmt == 2'd3);
+    end else if (op == mosaic_pkg::FP_CVT_FS) begin
+      op_single_dst = !(ext_en && (ext_fmt == 2'd3));
+    end else if (ext_en) begin
+      op_single_dst = (ext_fmt == 2'd1);
+    end else begin
+      op_single_dst = fmt;
+    end
+  endfunction
+
+  // The four R4 fused multiply-add forms, single/double/half/bf16. An FMA is
+  // the only operation that consumes the third operand, and its rs3 is always
+  // an FP register, so the third operand's boxing is decided by this predicate.
   function automatic logic op_is_fma(input mosaic_pkg::fp_op_e op);
-    op_is_fma = (op == mosaic_pkg::FP_MADD)  || (op == mosaic_pkg::FP_MSUB)  ||
-                (op == mosaic_pkg::FP_NMADD) || (op == mosaic_pkg::FP_NMSUB) ||
+    op_is_fma = (op == mosaic_pkg::FP_MADD)    || (op == mosaic_pkg::FP_MSUB)    ||
+                (op == mosaic_pkg::FP_NMADD)   || (op == mosaic_pkg::FP_NMSUB)   ||
                 (op == mosaic_pkg::FP_MADD_H)  || (op == mosaic_pkg::FP_MSUB_H)  ||
                 (op == mosaic_pkg::FP_NMADD_H) || (op == mosaic_pkg::FP_NMSUB_H);
   endfunction
-  function automatic logic op_half_src3(input mosaic_pkg::fp_op_e op);
+  function automatic logic op_half_src3(input mosaic_pkg::fp_op_e op,
+                                        input logic               ext_en,
+                                        input logic [1:0]         ext_fmt);
     op_half_src3 = (op == mosaic_pkg::FP_MADD_H)  || (op == mosaic_pkg::FP_MSUB_H) ||
-                   (op == mosaic_pkg::FP_NMADD_H) || (op == mosaic_pkg::FP_NMSUB_H);
+                   (op == mosaic_pkg::FP_NMADD_H) || (op == mosaic_pkg::FP_NMSUB_H) ||
+                   (ext_en && ((ext_fmt == 2'd2) || (ext_fmt == 2'd3)));
   endfunction
   // Boxing classification of the internal vector-operation helpers
   // (FP_CVT_F_F_ROD / FP_REC7 / FP_RSQRT7, fp_op_e 44..46): they carry no
   // scalar encoding, so this integration boundary never issues them and they
-  // are deliberately absent from every predicate above. Their classification,
-  // should one ever appear here by mistake, is: single or double by req_fmt
-  // (never half, so op_half_src/op_half_dst correctly answer 0), a
-  // single-precision result is boxed by `fmt` exactly as every other S/D
-  // operation, and none consumes rs3 (so op_is_fma/op_half_src3 correctly
-  // answer 0 and req_c is never unboxed). The vector engine applies the
-  // element-side box rules itself: scalar VF sources are canonical-NaN'd when
-  // unboxed, and vfmv.f.s boxes its exec_acc_o result.
+  // are deliberately absent from every predicate above.
 
   // ------------------------------------------------------- operand boxing
-  // A narrow FP operand that is not NaN-boxed is the canonical quiet NaN. An
-  // integer operand (a conversion's source) is never touched: the rule is about
-  // the FP register namespace.
+  // A narrow FP operand that is not NaN-boxed is the canonical quiet NaN for
+  // its format (0x7FC0_0000 for S, 0x7E00 for H, 0x7FC0 for BF16). An integer
+  // operand (a conversion's source) is never touched.
   function automatic logic [63:0] unbox(input logic [63:0] v,
-                                        input logic     is_fp,
-                                        input logic     fmt,
-                                        input logic     is_half);
+                                        input logic        is_fp,
+                                        input logic        is_single,
+                                        input logic        is_half,
+                                        input logic        is_bf16);
     begin
 `ifdef MOSAIC_CORE_MUTANT_FP_NO_UNBOX
       // MUTANT (control for CASE=fp.precise_flags_and_boxing): the NaN-boxing
@@ -206,9 +290,9 @@ module mosaic_fp_unit #(
       unbox = v;
       if (is_fp && is_half) begin
         if (v[63:16] != FPU_BOX_H) begin
-          unbox = {FPU_BOX_H, FPU_CANON_NAN_H};
+          unbox = {FPU_BOX_H, is_bf16 ? FPU_CANON_NAN_BF16 : FPU_CANON_NAN_H};
         end
-      end else if (is_fp && fmt && (v[63:32] != 32'hFFFF_FFFF)) begin
+      end else if (is_fp && is_single && (v[63:32] != 32'hFFFF_FFFF)) begin
         unbox = {32'h0000_0000, FPU_CANON_NAN_S};
       end
 `endif
@@ -248,12 +332,21 @@ module mosaic_fp_unit #(
   end
 
   logic [63:0] a_eff, b_eff, c_eff;
+  logic        src_single_c, src_half_c, src3_half_c, src_bf16_c;
+  logic        dst_single_c, dst_half_c;
   always_comb begin
-    a_eff = unbox(req_a, req_src1_fp, req_fmt, op_half_src(req_op));
-    b_eff = unbox(req_b, req_src2_fp, req_fmt, op_half_src(req_op));
+    src_single_c = op_single_src(req_op, req_fmt, req_fmt_ext_en_i, req_fmt_ext_i);
+    src_half_c   = op_half_src(req_op, req_fmt_ext_en_i, req_fmt_ext_i);
+    src3_half_c  = op_half_src3(req_op, req_fmt_ext_en_i, req_fmt_ext_i);
+    src_bf16_c   = req_fmt_ext_en_i && (req_fmt_ext_i == 2'd3);
+    dst_single_c = op_single_dst(req_op, req_fmt, req_fmt_ext_en_i, req_fmt_ext_i);
+    dst_half_c   = op_half_dst(req_op, req_fmt_ext_en_i, req_fmt_ext_i);
+
+    a_eff = unbox(req_a, req_src1_fp, src_single_c, src_half_c, src_bf16_c);
+    b_eff = unbox(req_b, req_src2_fp, src_single_c, src_half_c, src_bf16_c);
     // rs3 is only read by the FMA family, and it is always an FP register
     // there; for every other operation the port is ignored.
-    c_eff = unbox(req_c, op_is_fma(req_op), req_fmt, op_half_src3(req_op));
+    c_eff = unbox(req_c, op_is_fma(req_op), src_single_c, src3_half_c, src_bf16_c);
   end
 
   // ------------------------------------------------------------ the datapath
@@ -270,21 +363,23 @@ module mosaic_fp_unit #(
   logic        flush_eff;
   assign flush_eff = flush_i && FPU_FLUSH_ENABLE;
 
-  // Each generated engine owns one operation from acceptance through writeback.
-  // A single request port limits admission to one per cycle, not execution to
-  // one in flight. Likewise the single WB port serializes completed operations
-  // without imposing completion order on independent requests.
+  // Each generated engine is strictly FIFO (in-order completion), owning up to
+  // FP_SLOTS concurrent in-flight operations (4 slots when PIPE_FMA=1 to
+  // sustain full 1-op/cycle pipelined throughput across the 3-stage FMA +
+  // output holding register). A compacting FIFO keeps the oldest live op at
+  // slot 0 even across partial flushes and identical synthetic ROB tags.
   localparam int unsigned FP_ENGINES = mosaic_cfg_pkg::MOSAIC_FP_UNITS;
-  localparam int unsigned ENGINE_W = (FP_ENGINES > 1) ? $clog2(FP_ENGINES) : 1;
+  localparam int unsigned ENGINE_W   = (FP_ENGINES > 1) ? $clog2(FP_ENGINES) : 1;
+  localparam int unsigned FP_SLOTS   = PIPE_FMA ? 4 : 1;
 
   typedef struct packed {
     logic [FPU_TAG_W-1:0]      tag;
     logic [FPU_IGEN_W-1:0]     gen;
     logic [FPU_IDX_W-1:0]      rob_index;
-    logic                     fp;
-    logic                     fmt;
-    logic                     half_fmt;
-    logic                     x0;
+    logic                      fp;
+    logic                      fmt;
+    logic                      half_fmt;
+    logic                      x0;
   } destination_t;
 
   function automatic logic FpuRobIsYounger(input logic [FPU_IDX_W-1:0] idx);
@@ -294,8 +389,11 @@ module mosaic_fp_unit #(
     FpuRobIsYounger = pflush_valid_i && (dist_v >= pflush_keep_i);
   endfunction
 
-  destination_t dst_q [FP_ENGINES];
-  logic [FP_ENGINES-1:0] dst_valid_q, eng_pflush;
+  destination_t dst_q [FP_ENGINES][FP_SLOTS];
+  logic [FP_SLOTS-1:0]   dst_valid_q [FP_ENGINES];
+  logic [FP_SLOTS-1:0]   slot_pflush [FP_ENGINES];
+  logic [FP_ENGINES-1:0] alloc_avail;
+  logic [FP_ENGINES-1:0] wb_slot_hit;
   logic [FP_ENGINES-1:0] fpu_req_ready, fpu_res_valid, fpu_res_ready;
   logic [FP_ENGINES-1:0] fpu_req_valid, fpu_busy;
   logic [63:0] fpu_res_data [FP_ENGINES];
@@ -316,7 +414,9 @@ module mosaic_fp_unit #(
   endfunction
 
   // Deterministic round-robin admission advances only on a real acceptance.
-  // The destination slot remains owned until WB consumes the engine's result.
+  // With PIPE_FMA=1, each engine sustains 1-op/cycle admission whenever its
+  // pipeline and 4-slot FIFO have space (at most 3 live ops in mosaic_fpu, so
+  // alloc_avail is guaranteed high whenever fpu_req_ready is high).
   always_comb begin
     req_sel = '0;
     req_sel_valid = 1'b0;
@@ -329,12 +429,12 @@ module mosaic_fp_unit #(
       // is altered; a second independent operation must wait for engine 0.
       if (!req_sel_valid && (candidate == 0) &&
           fpu_req_ready[candidate] &&
-          (!dst_valid_q[candidate] ||
-           (fpu_res_valid[candidate] && fpu_res_ready[candidate]))) begin
+          (alloc_avail[candidate] ||
+           (!PIPE_FMA && fpu_res_valid[candidate] && fpu_res_ready[candidate]))) begin
 `else
       if (!req_sel_valid && fpu_req_ready[candidate] &&
-          (!dst_valid_q[candidate] ||
-           (fpu_res_valid[candidate] && fpu_res_ready[candidate]))) begin
+          (alloc_avail[candidate] ||
+           (!PIPE_FMA && fpu_res_valid[candidate] && fpu_res_ready[candidate]))) begin
 `endif
         req_sel = ENGINE_W'(candidate);
         req_sel_valid = 1'b1;
@@ -358,14 +458,13 @@ module mosaic_fp_unit #(
     res_sel = res_hold_q;
     res_sel_valid = 1'b0;
     if (res_hold_valid_q) begin
-      res_sel_valid = fpu_res_valid[res_hold_q] && dst_valid_q[res_hold_q] && !eng_pflush[res_hold_q];
+      res_sel_valid = fpu_res_valid[res_hold_q] && wb_slot_hit[res_hold_q];
     end else begin
       res_sel = '0;
       for (int unsigned offset = 0; offset < FP_ENGINES; offset++) begin
         candidate = int'(res_rr_q) + offset;
         if (candidate >= FP_ENGINES) candidate = candidate - FP_ENGINES;
-        if (!res_sel_valid && fpu_res_valid[candidate] &&
-            dst_valid_q[candidate] && !eng_pflush[candidate]) begin
+        if (!res_sel_valid && fpu_res_valid[candidate] && wb_slot_hit[candidate]) begin
           res_sel = ENGINE_W'(candidate);
           res_sel_valid = 1'b1;
         end
@@ -384,62 +483,113 @@ module mosaic_fp_unit #(
 
   generate
     for (genvar engine = 0; engine < FP_ENGINES; engine++) begin : g_fpu
-      assign eng_pflush[engine] = FPU_FLUSH_ENABLE && dst_valid_q[engine] &&
-                                  FpuRobIsYounger(dst_q[engine].rob_index);
+      destination_t        dst_next_c [FP_SLOTS];
+      logic [FP_SLOTS-1:0] dst_valid_next_c;
+
+      always_comb begin : fifo_status_comb
+        for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+          slot_pflush[engine][s] = FPU_FLUSH_ENABLE && dst_valid_q[engine][s] &&
+                                   FpuRobIsYounger(dst_q[engine][s].rob_index);
+        end
+        alloc_avail[engine] = !dst_valid_q[engine][FP_SLOTS - 1];
+        wb_slot_hit[engine] = dst_valid_q[engine][0] && !slot_pflush[engine][0];
+      end
+
+      always_comb begin : fifo_next_comb
+        int unsigned wr_idx;
+        destination_t new_dst;
+
+        for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+          dst_valid_next_c[s] = 1'b0;
+          dst_next_c[s]       = '0;
+        end
+
+        // Compact all surviving entries toward slot 0 (preserving exact FIFO order).
+        wr_idx = 0;
+        for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+          logic pop_this;
+          pop_this = (s == 0) && fpu_res_valid[engine] && fpu_res_ready[engine] &&
+                     wb_slot_hit[engine];
+          if (dst_valid_q[engine][s] && !slot_pflush[engine][s] && !pop_this) begin
+            dst_valid_next_c[wr_idx] = 1'b1;
+            dst_next_c[wr_idx]       = dst_q[engine][s];
+            wr_idx                   = wr_idx + 1;
+          end
+        end
+
+        // Append newly accepted op at the tail.
+        new_dst           = '0;
+        new_dst.tag       = req_dst_tag;
+        new_dst.gen       = req_dst_gen;
+        new_dst.rob_index = req_rob_index;
+        new_dst.fp        = req_dst_fp;
+        new_dst.fmt       = dst_single_c;
+        new_dst.half_fmt  = dst_half_c;
+        // Tag 0 names no physical destination, but still owes the ROB a WB.
+        new_dst.x0        = (req_dst_tag == {FPU_TAG_W{1'b0}});
+
+        if (fpu_req_valid[engine] && fpu_req_ready[engine] && (wr_idx < FP_SLOTS)) begin
+          dst_valid_next_c[wr_idx] = 1'b1;
+          dst_next_c[wr_idx]       = new_dst;
+        end
+      end
+
 /* verilator lint_off PINCONNECTEMPTY */
       mosaic_fpu #(
-          .FAST_DIV_SQRT (FAST_DIV_SQRT)
+          .FAST_DIV_SQRT (FAST_DIV_SQRT),
+          .PIPE_FMA      (PIPE_FMA),
+          .ROB_N         (FPU_ROB_N)
       ) u_fpu (
-          .clk_i           (clk),
-          .rst_i           (rst),
-          .req_valid_i     (fpu_req_valid[engine]),
-          .req_ready_o     (fpu_req_ready[engine]),
-          .req_op_i        (req_op),
-          .req_fmt_i       (req_fmt),
-          .req_rm_i        (rm_eff),
-          .req_iw_i        (req_iw),
-          .req_is_i        (req_is),
-          .req_a_i         (a_eff),
-          .req_b_i         (b_eff),
-          .req_c_i         (c_eff),
-          .req_rob_index_i (req_rob_index),
-          .req_rob_gen_i   (req_rob_gen),
-          .req_uop_index_i (req_uop_index),
-          .flush_i         (flush_eff || eng_pflush[engine]),
-          .res_valid_o     (fpu_res_valid[engine]),
-          .res_ready_i     (fpu_res_ready[engine]),
-          .res_data_o      (fpu_res_data[engine]),
-          .res_fflags_o    (fpu_res_fflags[engine]),
-          .res_rob_index_o (fpu_res_idx[engine]),
-          .res_rob_gen_o   (fpu_res_gen[engine]),
-          .res_uop_index_o (fpu_res_uop[engine]),
-          .o_busy          (fpu_busy[engine]),
-          .o_latency_o     (),
-          .o_iter          (),
-          .o_accepted_ctr  (),
-          .o_completed_ctr (),
-          .o_cancelled_ctr (),
-          .o_killed_res_ctr(),
-          .fast_div_en_i   (fast_div_en_i)
+          .clk_i            (clk),
+          .rst_i            (rst),
+          .req_valid_i      (fpu_req_valid[engine]),
+          .req_ready_o      (fpu_req_ready[engine]),
+          .req_op_i         (req_op),
+          .req_fmt_i        (req_fmt),
+          .req_rm_i         (rm_eff),
+          .req_iw_i         (req_iw),
+          .req_is_i         (req_is),
+          .req_a_i          (a_eff),
+          .req_b_i          (b_eff),
+          .req_c_i          (c_eff),
+          .req_rob_index_i  (req_rob_index),
+          .req_rob_gen_i    (req_rob_gen),
+          .req_uop_index_i  (req_uop_index),
+          .flush_i          (flush_eff),
+          .res_valid_o      (fpu_res_valid[engine]),
+          .res_ready_i      (fpu_res_ready[engine]),
+          .res_data_o       (fpu_res_data[engine]),
+          .res_fflags_o     (fpu_res_fflags[engine]),
+          .res_rob_index_o  (fpu_res_idx[engine]),
+          .res_rob_gen_o    (fpu_res_gen[engine]),
+          .res_uop_index_o  (fpu_res_uop[engine]),
+          .o_busy           (fpu_busy[engine]),
+          .o_latency_o      (),
+          .o_iter           (),
+          .o_accepted_ctr   (),
+          .o_completed_ctr  (),
+          .o_cancelled_ctr  (),
+          .o_killed_res_ctr (),
+          .fast_div_en_i    (fast_div_en_i),
+          .req_fmt_ext_en_i (req_fmt_ext_en_i),
+          .req_fmt_ext_i    (req_fmt_ext_i),
+          .pflush_valid_i   (pflush_valid_i && FPU_FLUSH_ENABLE),
+          .pflush_head_i    (pflush_head_i),
+          .pflush_keep_i    (pflush_keep_i)
       );
 /* verilator lint_on PINCONNECTEMPTY */
 
-      always_ff @(posedge clk) begin
-        if (rst || flush_eff || eng_pflush[engine]) begin
-          dst_q[engine] <= '0;
-          dst_valid_q[engine] <= 1'b0;
-        end else if (fpu_req_valid[engine] && fpu_req_ready[engine]) begin
-          dst_valid_q[engine]    <= 1'b1;
-          dst_q[engine].tag      <= req_dst_tag;
-          dst_q[engine].gen      <= req_dst_gen;
-          dst_q[engine].rob_index <= req_rob_index;
-          dst_q[engine].fp       <= req_dst_fp;
-          dst_q[engine].fmt      <= req_fmt;
-          dst_q[engine].half_fmt <= op_half_dst(req_op);
-          // Tag 0 names no physical destination, but still owes the ROB a WB.
-          dst_q[engine].x0       <= (req_dst_tag == {FPU_TAG_W{1'b0}});
-        end else if (fpu_res_valid[engine] && fpu_res_ready[engine]) begin
-          dst_valid_q[engine] <= 1'b0;
+      always_ff @(posedge clk) begin : dst_table_ff
+        if (rst || flush_eff) begin
+          dst_valid_q[engine] <= '0;
+          for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+            dst_q[engine][s] <= '0;
+          end
+        end else begin
+          dst_valid_q[engine] <= dst_valid_next_c;
+          for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+            dst_q[engine][s] <= dst_next_c[s];
+          end
         end
       end
     end
@@ -453,7 +603,7 @@ module mosaic_fp_unit #(
       res_hold_valid_q <= 1'b0;
     end else begin
       if (req_fire) req_rr_q <= next_engine(req_sel);
-      if (wb_fire || (res_hold_valid_q && eng_pflush[res_hold_q])) begin
+      if (wb_fire || (res_hold_valid_q && !(fpu_res_valid[res_hold_q] && wb_slot_hit[res_hold_q]))) begin
         if (wb_fire) res_rr_q <= next_engine(res_sel);
         res_hold_valid_q <= 1'b0;
       end else if (wb_valid) begin
@@ -472,9 +622,9 @@ module mosaic_fp_unit #(
 `ifdef MOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY
     // Real arbitration defect: a nonzero engine's result carries engine 0's
     // destination/format record instead of the record belonging to its winner.
-    wb_dst = dst_q[0];
+    wb_dst = dst_q[0][0];
 `else
-    wb_dst = dst_q[res_sel];
+    wb_dst = dst_q[res_sel][0];
 `endif
     wb_ev = '0;
     wb_ev.id.hart      = FPU_HART_W'(HART_ID);
