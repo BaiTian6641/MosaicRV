@@ -411,81 +411,139 @@ module mosaic_vec_alu #(
   // (I-093) The bit-manipulation operations are computed over the SEW-wide
   // element, not the 64-bit container, so each takes the element width; bits
   // above SEW stay zero and are masked away by the caller.
-  function automatic logic [127:0] bit_reverse(input logic [127:0] v, input int w);
-    logic [127:0] r;
+  // Wave 13A-1 (Defect #14): all Zvbb helpers use compile-time-constant loop
+  // bounds and static SEW={8,16,32,64} specialization so yosys-slang elaborates
+  // mosaic_vec_alu cleanly with zero dynamic-unroll errors.
+  function automatic logic [127:0] bit_reverse(input logic [63:0] v, input int w);
+    logic [63:0] rev64;
     begin
-      r = 128'd0;
-      for (int i = 0; i < w; i++) begin
-        r[w - 1 - i] = v[i];
+      for (int i = 0; i < 64; i++) begin
+        rev64[63 - i] = v[i];
       end
-      bit_reverse = r;
+      case (w)
+        8:       bit_reverse = {120'd0, rev64[63:56]};
+        16:      bit_reverse = {112'd0, rev64[63:48]};
+        32:      bit_reverse = {96'd0,  rev64[63:32]};
+        default: bit_reverse = {64'd0,  rev64[63:0]};
+      endcase
     end
   endfunction
 
-  function automatic logic [127:0] bit_reverse8(input logic [127:0] v, input int w);
-    logic [127:0] r;
+  function automatic logic [127:0] bit_reverse8(input logic [63:0] v, input int w);
+    logic [63:0] rev8;
     begin
-      r = 128'd0;
-      for (int b = 0; b < (w / 8); b++) begin
+      for (int b = 0; b < 8; b++) begin
         for (int j = 0; j < 8; j++) begin
-          r[8 * b + 7 - j] = v[8 * b + j];
+          rev8[8 * b + 7 - j] = v[8 * b + j];
         end
       end
-      bit_reverse8 = r;
+      case (w)
+        8:       bit_reverse8 = {120'd0, rev8[7:0]};
+        16:      bit_reverse8 = {112'd0, rev8[15:0]};
+        32:      bit_reverse8 = {96'd0,  rev8[31:0]};
+        default: bit_reverse8 = {64'd0,  rev8[63:0]};
+      endcase
     end
   endfunction
 
-  function automatic logic [127:0] byte_reverse(input logic [127:0] v, input int w);
-    logic [127:0] r;
-    int nb;
+  function automatic logic [127:0] byte_reverse(input logic [63:0] v, input int w);
     begin
-      r  = 128'd0;
-      nb = w / 8;
-      for (int k = 0; k < nb; k++) begin
-        for (int j = 0; j < 8; j++) begin
-          r[8 * (nb - 1 - k) + j] = v[8 * k + j];
-        end
-      end
-      byte_reverse = r;
+      case (w)
+        8:       byte_reverse = {120'd0, v[7:0]};
+        16:      byte_reverse = {112'd0, v[7:0], v[15:8]};
+        32:      byte_reverse = {96'd0,  v[7:0], v[15:8], v[23:16], v[31:24]};
+        default: byte_reverse = {64'd0,  v[7:0], v[15:8], v[23:16], v[31:24],
+                                         v[39:32], v[47:40], v[55:48], v[63:56]};
+      endcase
     end
   endfunction
 
-  function automatic logic [127:0] count_leading(input logic [127:0] v, input int w);
-    logic [127:0] r;
+  function automatic logic [127:0] count_leading(input logic [63:0] v, input int w);
+    logic [63:0] x;
+    logic [31:0] x32;
+    logic [15:0] x16;
+    logic [7:0]  x8;
+    logic [3:0]  x4;
+    logic [6:0]  w_lim;
+    logic [6:0]  c;
     begin
-      r = 128'(w);
-      for (int i = w - 1; i >= 0; i--) begin
-        if (v[i]) begin
-          r = 128'(w) - 128'd1 - 128'(i);
-          break;
-        end
+      case (w)
+        8:       begin x = {v[7:0],  56'd0}; w_lim = 7'd8;  end
+        16:      begin x = {v[15:0], 48'd0}; w_lim = 7'd16; end
+        32:      begin x = {v[31:0], 32'd0}; w_lim = 7'd32; end
+        default: begin x = v[63:0];          w_lim = 7'd64; end
+      endcase
+      if (x == 64'd0) begin
+        count_leading = {121'd0, w_lim};
+      end else begin
+        c = 7'd0;
+        if (x[63:32]   == 32'd0) begin c[5] = 1'b1; x32 = x[31:0];   end else x32 = x[63:32];
+        if (x32[31:16] == 16'd0) begin c[4] = 1'b1; x16 = x32[15:0]; end else x16 = x32[31:16];
+        if (x16[15:8]  ==  8'd0) begin c[3] = 1'b1; x8  = x16[7:0];  end else x8  = x16[15:8];
+        if (x8[7:4]    ==  4'd0) begin c[2] = 1'b1; x4  = x8[3:0];   end else x4  = x8[7:4];
+        if (x4[3:2]    ==  2'd0) begin c[1] = 1'b1; c[0] = ~x4[1] & x4[0]; end else c[0] = ~x4[3];
+        count_leading = {121'd0, c};
       end
-      count_leading = r;
     end
   endfunction
 
-  function automatic logic [127:0] count_trailing(input logic [127:0] v, input int w);
-    logic [127:0] r;
+  function automatic logic [127:0] count_trailing(input logic [63:0] v, input int w);
+    logic [63:0] x;
+    logic [31:0] x32;
+    logic [15:0] x16;
+    logic [7:0]  x8;
+    logic [3:0]  x4;
+    logic [6:0]  w_lim;
+    logic [6:0]  c;
     begin
-      r = 128'(w);
-      for (int i = 0; i < w; i++) begin
-        if (v[i]) begin
-          r = 128'(i);
-          break;
-        end
+      case (w)
+        8:       begin x = {56'd0, v[7:0]};  w_lim = 7'd8;  end
+        16:      begin x = {48'd0, v[15:0]}; w_lim = 7'd16; end
+        32:      begin x = {32'd0, v[31:0]}; w_lim = 7'd32; end
+        default: begin x = v[63:0];          w_lim = 7'd64; end
+      endcase
+      if (x == 64'd0) begin
+        count_trailing = {121'd0, w_lim};
+      end else begin
+        c = 7'd0;
+        if (x[31:0]   == 32'd0) begin c[5] = 1'b1; x32 = x[63:32];  end else x32 = x[31:0];
+        if (x32[15:0] == 16'd0) begin c[4] = 1'b1; x16 = x32[31:16]; end else x16 = x32[15:0];
+        if (x16[7:0]  ==  8'd0) begin c[3] = 1'b1; x8  = x16[15:8];  end else x8  = x16[7:0];
+        if (x8[3:0]   ==  4'd0) begin c[2] = 1'b1; x4  = x8[7:4];    end else x4  = x8[3:0];
+        if (x4[1:0]   ==  2'd0) begin c[1] = 1'b1; c[0] = ~x4[2] & x4[3]; end else c[0] = ~x4[0];
+        count_trailing = {121'd0, c};
       end
-      count_trailing = r;
     end
   endfunction
 
-  function automatic logic [127:0] pop_count(input logic [127:0] v, input int w);
-    logic [127:0] r;
+  function automatic logic [127:0] pop_count(input logic [63:0] v, input int w);
+    logic [63:0] x;
+    logic [2:0]  n4  [0:15];
+    logic [3:0]  b8  [0:7];
+    logic [4:0]  h16 [0:3];
+    logic [5:0]  w32 [0:1];
+    logic [6:0]  d64;
     begin
-      r = 128'd0;
-      for (int i = 0; i < w; i++) begin
-        r = r + 128'(v[i]);
+      case (w)
+        8:       x = {56'd0, v[7:0]};
+        16:      x = {48'd0, v[15:0]};
+        32:      x = {32'd0, v[31:0]};
+        default: x = v[63:0];
+      endcase
+      for (int i = 0; i < 16; i++) begin
+        n4[i] = {2'd0, x[4*i]} + {2'd0, x[4*i + 1]} + {2'd0, x[4*i + 2]} + {2'd0, x[4*i + 3]};
       end
-      pop_count = r;
+      for (int i = 0; i < 8; i++) begin
+        b8[i] = {1'b0, n4[2*i]} + {1'b0, n4[2*i + 1]};
+      end
+      for (int i = 0; i < 4; i++) begin
+        h16[i] = {1'b0, b8[2*i]} + {1'b0, b8[2*i + 1]};
+      end
+      for (int i = 0; i < 2; i++) begin
+        w32[i] = {1'b0, h16[2*i]} + {1'b0, h16[2*i + 1]};
+      end
+      d64 = {1'b0, w32[0]} + {1'b0, w32[1]};
+      pop_count = {121'd0, d64};
     end
   endfunction
 
@@ -854,12 +912,12 @@ module mosaic_vec_alu #(
                     (uext(bb, sew) << (sew - sh))) & m;                 // vror
 `endif
           end
-          4'd5:    v128 = bit_reverse(uext(bb, sew), sew) & m;           // vbrev
-          4'd6:    v128 = bit_reverse8(uext(bb, sew), sew) & m;          // vbrev8
-          4'd7:    v128 = byte_reverse(uext(bb, sew), sew) & m;          // vrev8
-          4'd8:    v128 = count_leading(uext(bb, sew), sew) & m;         // vclz
-          4'd9:    v128 = count_trailing(uext(bb, sew), sew) & m;        // vctz
-          default: v128 = pop_count(uext(bb, sew), sew) & m;             // vcpop
+          4'd5:    v128 = bit_reverse(bb, sew) & m;                      // vbrev
+          4'd6:    v128 = bit_reverse8(bb, sew) & m;                     // vbrev8
+          4'd7:    v128 = byte_reverse(bb, sew) & m;                     // vrev8
+          4'd8:    v128 = count_leading(bb, sew) & m;                    // vclz
+          4'd9:    v128 = count_trailing(bb, sew) & m;                   // vctz
+          default: v128 = pop_count(bb, sew) & m;                        // vcpop
         endcase
       end
       F_NARROW: begin
