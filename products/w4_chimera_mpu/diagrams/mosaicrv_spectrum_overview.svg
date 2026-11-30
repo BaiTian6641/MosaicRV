@@ -1,0 +1,347 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760" role="img" aria-label="MosaicRV RVA23-Native Product Spectrum and Spike-Golden Performance Scaling">
+  <defs>
+    <linearGradient id="hdr-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="50%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+    <linearGradient id="flag-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F0FDFA"/>
+      <stop offset="100%" stop-color="#CCFBF1"/>
+    </linearGradient>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <style>
+    .sans { font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace; }
+    .title { font-size: 20px; font-weight: 700; fill: #FFFFFF; }
+    .subtitle { font-size: 11.5px; font-weight: 400; fill: #CBD5E1; }
+    .sec-lbl { font-size: 10px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; }
+    .c-title { font-size: 12px; font-weight: 800; }
+    .c-role { font-size: 9.5px; font-weight: 600; }
+    .c-body { font-size: 9.5px; font-weight: 400; fill: #334155; }
+    .c-stat { font-size: 9px; font-weight: 700; }
+    .ax-lbl { font-size: 9.5px; font-weight: 600; }
+    .pt-lbl { font-size: 9.5px; font-weight: 700; }
+  </style>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="1278" height="758" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <path d="M 15 1 H 1265 A 14 14 0 0 1 1279 15 V 66 H 1 V 15 A 14 14 0 0 1 15 1 Z" fill="url(#hdr-grad)"/>
+  <text x="24" y="29" class="sans title">MosaicRV — RVA23-Native Product Spectrum &amp; Spike-Golden Scaling</text>
+  <text x="24" y="49" class="sans subtitle">Single Parameterized Microarchitecture Family Scaling from Ultra-Lean Control MCUs to Morphic Server &amp; Explicit-SIMT SoCs</text>
+
+  <rect x="926" y="16" width="160" height="34" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.2"/>
+  <text x="1006" y="31" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#38BDF8">5.35 → 9.71 CM/MHz</text>
+  <text x="1006" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Measured Spike-Golden</text>
+
+  <rect x="1096" y="16" width="164" height="34" rx="8" fill="#0F172A" stroke="#2DD4BF" stroke-width="1.2"/>
+  <text x="1178" y="31" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#2DD4BF">100% RVA23-Native</text>
+  <text x="1178" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Zero 3rd-Party Branding</text>
+
+  <!-- ==================== UPPER PANEL: 10-PROFILE SPECTRUM ==================== -->
+  <rect x="16" y="76" width="1248" height="356" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <rect x="26" y="83" width="352" height="17" rx="4" fill="#EEF2FF"/>
+  <text x="34" y="95" class="sans sec-lbl" fill="#3730A3">1. MosaicRV Product Spectrum (MR-MCU-1 → MR-X)</text>
+
+  <!-- Legend Pills in Upper Right -->
+  <rect x="850" y="83" width="188" height="17" rx="4" fill="#ECFDF5" stroke="#059669" stroke-width="0.9"/>
+  <text x="944" y="95" text-anchor="middle" class="sans" font-size="9" font-weight="700" fill="#047857">Solid Badge = Measured RTL</text>
+  <rect x="1048" y="83" width="204" height="17" rx="4" fill="#F8FAFC" stroke="#64748B" stroke-width="0.9" stroke-dasharray="3 2"/>
+  <text x="1150" y="95" text-anchor="middle" class="sans" font-size="9" font-weight="700" fill="#475569">Dashed = Roadmap Target (§10.3)</text>
+
+  <!-- ROW 1: Embedded, Flagship MPU, Safety & Morphic RT (y=108..258) -->
+  <!-- Card 1: MR-MCU-1 -->
+  <rect x="26" y="108" width="232" height="148" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2" stroke-dasharray="4 2"/>
+  <rect x="26" y="108" width="232" height="24" rx="8" fill="#475569"/>
+  <rect x="26" y="124" width="232" height="8" fill="#475569"/>
+  <text x="35" y="124" class="sans c-title" fill="#FFFFFF">MR-MCU-1</text>
+  <text x="249" y="124" text-anchor="end" class="mono" font-size="8.5" fill="#E2E8F0">W0.5 • Target</text>
+  <text x="35" y="147" class="sans c-role" fill="#334155">Ultra-Lean Control MCU</text>
+  <text x="35" y="163" class="sans c-body">• 5-Stage In-Order (1W, 2-peek)</text>
+  <text x="35" y="177" class="sans c-body">• MOSAIC_VEC_ENABLE=0 (Scalar)</text>
+  <text x="35" y="191" class="sans c-body">• 16–32K TCM + CLIC 10c IRQ</text>
+  <text x="35" y="205" class="sans c-body">• Precomputed 16-ent PMP</text>
+  <rect x="35" y="216" width="214" height="30" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="142" y="229" text-anchor="middle" class="mono c-stat" fill="#334155">Target: ~35–55 kGE + 32–64K</text>
+  <text x="142" y="241" text-anchor="middle" class="mono" font-size="8.8" fill="#475569">4.2–4.6 CM/MHz • 950 MHz N45</text>
+
+  <!-- Card 2: MR-MCU-2 -->
+  <rect x="276" y="108" width="232" height="148" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2" stroke-dasharray="4 2"/>
+  <rect x="276" y="108" width="232" height="24" rx="8" fill="#475569"/>
+  <rect x="276" y="124" width="232" height="8" fill="#475569"/>
+  <text x="285" y="124" class="sans c-title" fill="#FFFFFF">MR-MCU-2</text>
+  <text x="499" y="124" text-anchor="end" class="mono" font-size="8.5" fill="#E2E8F0">W1 • Target</text>
+  <text x="285" y="147" class="sans c-role" fill="#334155">Compact DSP / Edge-AI MCU</text>
+  <text x="285" y="163" class="sans c-body">• 6-Stage Compact OoO (ROB=32)</text>
+  <text x="285" y="177" class="sans c-body">• Mandatory 1×128b Pipelined RVV</text>
+  <text x="285" y="191" class="sans c-body">• 16K L1I/D + 8K Hybrid L0/DTCM</text>
+  <text x="285" y="205" class="sans c-body">• Chimera-DµC (128) + CLIC 10c</text>
+  <rect x="285" y="216" width="214" height="30" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="392" y="229" text-anchor="middle" class="mono c-stat" fill="#334155">Target: ~130–185 kGE + 40K</text>
+  <text x="392" y="241" text-anchor="middle" class="mono" font-size="8.8" fill="#475569">4.8–5.4 CM/MHz • 900 MHz N45</text>
+
+  <!-- Card 3: W4-Chimera-MPU (FLAGSHIP!) -->
+  <rect x="526" y="108" width="232" height="148" rx="8" fill="url(#flag-grad)" stroke="#0D9488" stroke-width="2.2"/>
+  <rect x="526" y="108" width="232" height="24" rx="8" fill="#0F766E"/>
+  <rect x="526" y="124" width="232" height="8" fill="#0F766E"/>
+  <text x="535" y="124" class="sans c-title" fill="#FFFFFF">W4-Chimera-MPU</text>
+  <text x="749" y="124" text-anchor="end" class="mono" font-size="8.5" font-weight="700" fill="#99F6E4">MR-MPU-H ★</text>
+  <text x="535" y="147" class="sans c-role" fill="#0F766E">Flagship Formal Product (v1.0)</text>
+  <text x="535" y="163" class="sans c-body">• 4W OoO (ROB=128, PRF=160/192)</text>
+  <text x="535" y="177" class="sans c-body">• 1–2×128b RVV 1.0 + Chimera Wasm</text>
+  <text x="535" y="191" class="sans c-body">• 64K/64K 1RW L1 + 16K 1RW L0</text>
+  <text x="535" y="205" class="sans c-body">• AXI4 / TL-C / WB + Ztso + Tang138K</text>
+  <rect x="535" y="216" width="214" height="30" rx="5" fill="#047857"/>
+  <text x="642" y="229" text-anchor="middle" class="mono c-stat" fill="#FFFFFF">MEASURED: 8.54–8.57 CM/MHz</text>
+  <text x="642" y="241" text-anchor="middle" class="mono" font-size="8.8" fill="#D1FAE5">3.39 DM/MHz • 15.01× HW Wasm</text>
+
+  <!-- Card 4: MR-S-DCLS -->
+  <rect x="776" y="108" width="232" height="148" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2" stroke-dasharray="4 2"/>
+  <rect x="776" y="108" width="232" height="24" rx="8" fill="#B45309"/>
+  <rect x="776" y="124" width="232" height="8" fill="#B45309"/>
+  <text x="785" y="124" class="sans c-title" fill="#FFFFFF">MR-S-DCLS / TMR</text>
+  <text x="999" y="124" text-anchor="end" class="mono" font-size="8.5" fill="#FEF3C7">Safety • Target</text>
+  <text x="785" y="147" class="sans c-role" fill="#92400E">Safety-First Real-Time</text>
+  <text x="785" y="163" class="sans c-body">• 1–2W Bounded-WCET (ROB=32–64)</text>
+  <text x="785" y="177" class="sans c-body">• D=2 Lockstep Pair + Pre-Effect Cmp</text>
+  <text x="785" y="191" class="sans c-body">• mode_key=0 Frozen + 128K ECC</text>
+  <text x="785" y="205" class="sans c-body">• H-Ext Hypervisor + 10c FIQ</text>
+  <rect x="785" y="216" width="214" height="30" rx="5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1"/>
+  <text x="892" y="229" text-anchor="middle" class="mono c-stat" fill="#92400E">Target: ~230–280 kGE (×2 DCLS)</text>
+  <text x="892" y="241" text-anchor="middle" class="mono" font-size="8.8" fill="#B45309">5.5–6.2 CM/MHz • 900 MHz N45</text>
+
+  <!-- Card 5: MR-RT4-POD -->
+  <rect x="1026" y="108" width="228" height="148" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2" stroke-dasharray="4 2"/>
+  <rect x="1026" y="108" width="228" height="24" rx="8" fill="#B45309"/>
+  <rect x="1026" y="124" width="228" height="8" fill="#B45309"/>
+  <text x="1035" y="124" class="sans c-title" fill="#FFFFFF">MR-RT4-POD</text>
+  <text x="1245" y="124" text-anchor="end" class="mono" font-size="8.5" fill="#FEF3C7">2×W2↔W4</text>
+  <text x="1035" y="147" class="sans c-role" fill="#92400E">Tri-Mode Morphic RT Pod</text>
+  <text x="1035" y="163" class="sans c-body">• Split 2×W2 (4T SMT) / Fused W4</text>
+  <text x="1035" y="177" class="sans c-body">• Built-in D=2 Lockstep Personality</text>
+  <text x="1035" y="191" class="sans c-body">• Shared DµC + 32K L1 + 256K L2</text>
+  <text x="1035" y="205" class="sans c-body">• SWMR Coherence + Multi-Core Ztso</text>
+  <rect x="1035" y="216" width="210" height="30" rx="5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1"/>
+  <text x="1140" y="229" text-anchor="middle" class="mono c-stat" fill="#92400E">Target: ~580–640 kGE + 384K</text>
+  <text x="1140" y="241" text-anchor="middle" class="mono" font-size="8.8" fill="#B45309">8.0–8.7 Fused / 11.2–12.4 Split</text>
+
+  <!-- Row 1 Arrows -->
+  <line x1="258" y1="182" x2="272" y2="182" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-muted)"/>
+  <line x1="508" y1="182" x2="522" y2="182" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-muted)"/>
+  <line x1="758" y1="182" x2="772" y2="182" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-muted)"/>
+  <line x1="1008" y1="182" x2="1022" y2="182" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-muted)"/>
+
+  <!-- ROW 2: App, Mid, Mainstream Server, Flagship Server & SIMT (y=272..422) -->
+  <!-- Card 6: MR-EDGE -->
+  <rect x="26" y="272" width="232" height="148" rx="8" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.4"/>
+  <rect x="26" y="272" width="232" height="24" rx="8" fill="#4338CA"/>
+  <rect x="26" y="288" width="232" height="8" fill="#4338CA"/>
+  <text x="35" y="288" class="sans c-title" fill="#FFFFFF">MR-EDGE</text>
+  <text x="249" y="288" text-anchor="end" class="mono" font-size="8.5" fill="#E0E7FF">W2-Eff • Measured</text>
+  <text x="35" y="311" class="sans c-role" fill="#3730A3">Efficiency Full-RVA23 Linux</text>
+  <text x="35" y="327" class="sans c-body">• 2W OoO (ROB=128, PRF=160)</text>
+  <text x="35" y="341" class="sans c-body">• 1×128b RVV 1.0 + Sv39/48/57</text>
+  <text x="35" y="355" class="sans c-body">• 32K L1I/D + 8K L0 + 256K L2</text>
+  <text x="35" y="369" class="sans c-body">• Target: ~310–380 kGE + 320K</text>
+  <rect x="35" y="380" width="214" height="30" rx="5" fill="#4338CA"/>
+  <text x="142" y="393" text-anchor="middle" class="mono c-stat" fill="#FFFFFF">MEASURED W2: 5.33–5.35 CM/MHz</text>
+  <text x="142" y="405" text-anchor="middle" class="mono" font-size="8.8" fill="#E0E7FF">1.89 DM/MHz • Target 5.6–6.2</text>
+
+  <!-- Card 7: MR-B4 -->
+  <rect x="276" y="272" width="232" height="148" rx="8" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.2" stroke-dasharray="4 2"/>
+  <rect x="276" y="272" width="232" height="24" rx="8" fill="#4338CA"/>
+  <rect x="276" y="288" width="232" height="8" fill="#4338CA"/>
+  <text x="285" y="288" class="sans c-title" fill="#FFFFFF">MR-B4</text>
+  <text x="499" y="288" text-anchor="end" class="mono" font-size="8.5" fill="#E0E7FF">W4 • Target</text>
+  <text x="285" y="311" class="sans c-role" fill="#3730A3">Balanced L-Island + T-Tile</text>
+  <text x="285" y="327" class="sans c-body">• 4W OoO (ROB=128, PRF=192)</text>
+  <text x="285" y="341" class="sans c-body">• 2×128b VPU (VLEN=256) + 2T SMT</text>
+  <text x="285" y="355" class="sans c-body">• Chimera-DµC (512) + 512K L2</text>
+  <text x="285" y="369" class="sans c-body">• 32/64K L1 + 16K 1RW L0</text>
+  <rect x="285" y="380" width="214" height="30" rx="5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1"/>
+  <text x="392" y="393" text-anchor="middle" class="mono c-stat" fill="#3730A3">Target: ~650–800 kGE + 640K</text>
+  <text x="392" y="405" text-anchor="middle" class="mono" font-size="8.8" fill="#4338CA">8.8–9.6 CM/MHz • 2.8 GHz Adv*</text>
+
+  <!-- Card 8: MR-K -->
+  <rect x="526" y="272" width="232" height="148" rx="8" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2" stroke-dasharray="4 2"/>
+  <rect x="526" y="272" width="232" height="24" rx="8" fill="#6D28D9"/>
+  <rect x="526" y="288" width="232" height="8" fill="#6D28D9"/>
+  <text x="535" y="288" class="sans c-title" fill="#FFFFFF">MR-K</text>
+  <text x="749" y="288" text-anchor="end" class="mono" font-size="8.5" fill="#EDE9FE">W6 • Server Anchor</text>
+  <text x="535" y="311" class="sans c-role" fill="#5B21B6">Mainstream Open-RV Server</text>
+  <text x="535" y="327" class="sans c-body">• 6W OoO (ROB=256, PRF=320)</text>
+  <text x="535" y="341" class="sans c-body">• 3 LSU + Store-Set + Move-Elim</text>
+  <text x="535" y="355" class="sans c-body">• 2×128b VPU + 2T SMT + 1M L2</text>
+  <text x="535" y="369" class="sans c-body">• Coherent Mesh + 1.5K DµC</text>
+  <rect x="535" y="380" width="214" height="30" rx="5" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1"/>
+  <text x="642" y="393" text-anchor="middle" class="mono c-stat" fill="#5B21B6">Target: ~1.1–1.4M GE + 1.1M</text>
+  <text x="642" y="405" text-anchor="middle" class="mono" font-size="8.8" fill="#6D28D9">9.5–10.4 CM/MHz • 3.2 GHz 5nm*</text>
+
+  <!-- Card 9: MR-S8 / MR-S10 -->
+  <rect x="776" y="272" width="232" height="148" rx="8" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+  <rect x="776" y="272" width="232" height="24" rx="8" fill="#5B21B6"/>
+  <rect x="776" y="288" width="232" height="8" fill="#5B21B6"/>
+  <text x="785" y="288" class="sans c-title" fill="#FFFFFF">MR-S8 / MR-S10</text>
+  <text x="999" y="288" text-anchor="end" class="mono" font-size="8.5" fill="#EDE9FE">W8/W10 • Measured</text>
+  <text x="785" y="311" class="sans c-role" fill="#5B21B6">Flagship Morphic Server Core</text>
+  <text x="785" y="327" class="sans c-body">• 8–10W OoO (ROB=384–512)</text>
+  <text x="785" y="341" class="sans c-body">• 2×256b/4×128b VPU + 2× Fusion</text>
+  <text x="785" y="355" class="sans c-body">• 2–4K DµC + 1–2M L2 + RAS/ECC</text>
+  <text x="785" y="369" class="sans c-body">• Target: ~1.8–2.6M GE, 10.5–12+</text>
+  <rect x="785" y="380" width="214" height="30" rx="5" fill="#5B21B6"/>
+  <text x="892" y="393" text-anchor="middle" class="mono c-stat" fill="#FFFFFF">MEASURED W10: 9.40–9.71 CM/MHz</text>
+  <text x="892" y="405" text-anchor="middle" class="mono" font-size="8.8" fill="#EDE9FE">W8: 9.12–9.51 • 3.51 DM/MHz</text>
+
+  <!-- Card 10: MR-X -->
+  <rect x="1026" y="272" width="228" height="148" rx="8" fill="#FDF2F8" stroke="#DB2777" stroke-width="1.2" stroke-dasharray="4 2"/>
+  <rect x="1026" y="272" width="228" height="24" rx="8" fill="#BE185D"/>
+  <rect x="1026" y="288" width="228" height="8" fill="#BE185D"/>
+  <text x="1035" y="288" class="sans c-title" fill="#FFFFFF">MR-X</text>
+  <text x="1245" y="288" text-anchor="end" class="mono" font-size="8.5" fill="#FCE7F3">SIMT • Target</text>
+  <text x="1035" y="311" class="sans c-role" fill="#9D174D">Explicit-SIMT HPC / AI Core</text>
+  <text x="1035" y="327" class="sans c-body">• 8W CPU + 8× T-Tiles (64 Lanes)</text>
+  <text x="1035" y="341" class="sans c-body">• 64 Resident Warps (32T/Warp)</text>
+  <text x="1035" y="355" class="sans c-body">• 128/256K L1 + 2M L2 + 512K WG</text>
+  <text x="1035" y="369" class="sans c-body">• Versioned Kernel ABI (VLEN=512)</text>
+  <rect x="1035" y="380" width="210" height="30" rx="5" fill="#FFFFFF" stroke="#F9A8D4" stroke-width="1"/>
+  <text x="1140" y="393" text-anchor="middle" class="mono c-stat" fill="#9D174D">Target: 10.5+ CPU + 64 FMA/c</text>
+  <text x="1140" y="405" text-anchor="middle" class="mono" font-size="8.8" fill="#BE185D">2.5–3.5 GHz (3nm/5nm*)</text>
+
+  <!-- Row 2 Arrows -->
+  <line x1="258" y1="346" x2="272" y2="346" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-muted)"/>
+  <line x1="508" y1="346" x2="522" y2="346" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-muted)"/>
+  <line x1="758" y1="346" x2="772" y2="346" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-muted)"/>
+  <line x1="1008" y1="346" x2="1022" y2="346" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-muted)"/>
+
+  <!-- ==================== LOWER LEFT: SPIKE-GOLDEN SCALING CURVE ==================== -->
+  <rect x="16" y="446" width="760" height="298" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <rect x="26" y="453" width="356" height="17" rx="4" fill="#ECFDF5"/>
+  <text x="34" y="465" class="sans sec-lbl" fill="#047857">2. Spike-Golden Scaling (ZERO QEMU, W13C/14A)</text>
+
+  <!-- Chart Legend (generous clear gap right of header pill!) -->
+  <circle cx="468" cy="461" r="4" fill="#0F766E"/>
+  <text x="477" y="465" class="sans" font-size="9.2" font-weight="700" fill="#0F766E">RV64GC CM/MHz</text>
+  <circle cx="574" cy="461" r="4" fill="#4338CA"/>
+  <text x="583" y="465" class="sans" font-size="9.2" font-weight="700" fill="#4338CA">RVA23 CM/MHz</text>
+  <rect x="672" y="457" width="10" height="8" rx="2" fill="#F59E0B" opacity="0.75"/>
+  <text x="686" y="465" class="sans" font-size="9.2" font-weight="700" fill="#B45309">RVA23 DM/MHz</text>
+
+  <!-- Plot Area: x=76..748, y=486..686 -->
+  <line x1="76" y1="686" x2="748" y2="686" stroke="#94A3B8" stroke-width="1.2"/>
+  <line x1="76" y1="646" x2="748" y2="646" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="76" y1="606" x2="748" y2="606" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="76" y1="566" x2="748" y2="566" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="76" y1="526" x2="748" y2="526" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="76" y1="486" x2="748" y2="486" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- Y Axis Labels -->
+  <text x="68" y="690" text-anchor="end" class="mono ax-lbl" fill="#475569">0.0</text>
+  <text x="68" y="650" text-anchor="end" class="mono ax-lbl" fill="#475569">2.0</text>
+  <text x="68" y="610" text-anchor="end" class="mono ax-lbl" fill="#475569">4.0</text>
+  <text x="68" y="570" text-anchor="end" class="mono ax-lbl" fill="#475569">6.0</text>
+  <text x="68" y="530" text-anchor="end" class="mono ax-lbl" fill="#475569">8.0</text>
+  <text x="68" y="490" text-anchor="end" class="mono ax-lbl" fill="#475569">10.0</text>
+  <text x="34" y="592" text-anchor="middle" class="sans ax-lbl" fill="#475569" transform="rotate(-90 34 592)">Score / MHz</text>
+
+  <!-- Highlight Column for W4-Chimera-MPU (STD & N1) -->
+  <rect x="308" y="486" width="206" height="200" fill="#F0FDFA" opacity="0.7"/>
+
+  <!-- Dhrystone RVA23 Bars -->
+  <rect x="108" y="648" width="36" height="38" rx="3" fill="#F59E0B" opacity="0.65"/>
+  <text x="126" y="643" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">1.89</text>
+  <rect x="222" y="628" width="36" height="58" rx="3" fill="#F59E0B" opacity="0.65"/>
+  <text x="240" y="623" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">2.91</text>
+  <rect x="336" y="618" width="36" height="68" rx="3" fill="#F59E0B" opacity="0.8"/>
+  <text x="354" y="613" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.39</text>
+  <rect x="450" y="618" width="36" height="68" rx="3" fill="#F59E0B" opacity="0.8"/>
+  <text x="468" y="613" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.39</text>
+  <rect x="564" y="617" width="36" height="69" rx="3" fill="#F59E0B" opacity="0.65"/>
+  <text x="582" y="612" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.44</text>
+  <rect x="678" y="616" width="36" height="70" rx="3" fill="#F59E0B" opacity="0.65"/>
+  <text x="696" y="611" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.51</text>
+
+  <!-- CoreMark RV64GC & RVA23 Lines -->
+  <polyline points="126,584 240,516 354,515 468,515 582,496 696,492" fill="none" stroke="#0F766E" stroke-width="2.6"/>
+  <polyline points="126,579 240,518 354,515 468,515 582,504 696,498" fill="none" stroke="#4338CA" stroke-width="2.4" stroke-dasharray="6 3"/>
+
+  <!-- Markers & Data Labels -->
+  <circle cx="126" cy="579" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="126" y="568" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">5.35</text>
+  <circle cx="126" cy="584" r="4.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="126" y="600" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">5.10</text>
+
+  <circle cx="240" cy="516" r="4.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="240" y="506" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">8.49</text>
+  <circle cx="240" cy="518" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="240" y="534" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">8.40</text>
+
+  <circle cx="354" cy="515" r="5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="354" y="505" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">8.53</text>
+  <text x="354" y="534" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">8.53</text>
+
+  <circle cx="468" cy="515" r="5.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.8"/>
+  <text x="468" y="504" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">8.57</text>
+  <text x="468" y="534" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">8.54</text>
+
+  <circle cx="582" cy="496" r="4.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="582" y="487" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">9.51</text>
+  <circle cx="582" cy="504" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="582" y="520" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">9.12</text>
+
+  <circle cx="696" cy="492" r="5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="696" y="483" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">9.71</text>
+  <circle cx="696" cy="498" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="696" y="514" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">9.40</text>
+
+  <!-- X-Axis Labels -->
+  <text x="126" y="703" text-anchor="middle" class="sans ax-lbl" fill="#475569">W2 Eff</text>
+  <text x="126" y="715" text-anchor="middle" class="mono" font-size="8.5" fill="#64748B">MR-EDGE</text>
+
+  <text x="240" y="703" text-anchor="middle" class="sans ax-lbl" fill="#475569">W4-MCU</text>
+  <text x="240" y="715" text-anchor="middle" class="mono" font-size="8.5" fill="#64748B">ROB=64</text>
+
+  <text x="354" y="703" text-anchor="middle" class="sans ax-lbl" fill="#0F766E">W4-MPU-STD</text>
+  <text x="354" y="715" text-anchor="middle" class="mono" font-size="8.5" fill="#0F766E">ROB=128</text>
+
+  <text x="468" y="703" text-anchor="middle" class="sans ax-lbl" fill="#0F766E">W4-MPU-N1</text>
+  <text x="468" y="715" text-anchor="middle" class="mono" font-size="8.5" fill="#0F766E">2×VPU</text>
+
+  <text x="582" y="703" text-anchor="middle" class="sans ax-lbl" fill="#475569">W8 Base</text>
+  <text x="582" y="715" text-anchor="middle" class="mono" font-size="8.5" fill="#64748B">MR-S8</text>
+
+  <text x="696" y="703" text-anchor="middle" class="sans ax-lbl" fill="#475569">W10 Base</text>
+  <text x="696" y="715" text-anchor="middle" class="mono" font-size="8.5" fill="#64748B">MR-S10</text>
+
+  <text x="26" y="734" class="sans" font-size="9" fill="#64748B">All 6 tiers verified Spike-golden (exact timed_instret, 0 invariant errors, ZERO QEMU) in Wave 13C/14A reports.</text>
+
+  <!-- ==================== LOWER RIGHT: SHARED SILICON & HONESTY LEDGER ==================== -->
+  <rect x="792" y="446" width="472" height="298" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <rect x="802" y="453" width="376" height="17" rx="4" fill="#F1F5F9"/>
+  <text x="810" y="465" class="sans sec-lbl" fill="#1E293B">3. Shared Silicon Foundation &amp; Verification Status</text>
+
+  <rect x="802" y="478" width="452" height="60" rx="7" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.1"/>
+  <text x="812" y="494" class="sans" font-size="10.5" font-weight="700" fill="#0F766E">Wave 13–14B Measured Silicon Reduction (Nangate45 / Sky130HD)</text>
+  <text x="812" y="510" class="sans c-body">• Zero-BB W4-MPU RTLIL: 2.50M → 649k–723k cells (-73%)</text>
+  <text x="812" y="525" class="sans c-body">• FPU -88.7% | Tile-L0 -97.5% | VPU -92.0% | Chimera Emit -88.0%</text>
+
+  <rect x="802" y="546" width="452" height="60" rx="7" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.1"/>
+  <text x="812" y="562" class="sans" font-size="10.5" font-weight="700" fill="#3730A3">Formally Verified Security, Memory &amp; Bus Contracts</text>
+  <text x="812" y="578" class="sans c-body">• SBY Formal: 34+ tasks PASS (Tile-L0, Ztso, Zacas, Chimera v2, Buses)</text>
+  <text x="812" y="593" class="sans c-body">• Negative Controls: 5/5 Formal Mutants KILLED + 22/22 Pack Controls</text>
+
+  <rect x="802" y="614" width="452" height="58" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.1"/>
+  <text x="812" y="630" class="sans" font-size="10.5" font-weight="700" fill="#047857">Physical 130nm P&amp;R &amp; FPGA Hardware Readiness</text>
+  <text x="812" y="646" class="sans c-body">• OpenROAD P&amp;R: 10/10 0-DRC bus-exposing macros (Sky130HD &amp; IHP)</text>
+  <text x="812" y="661" class="sans c-body">• Tang Mega 138K FPGA: Live 8N1 UART+Wasm boot, 63.8% Gowin LUTs</text>
+
+  <rect x="802" y="680" width="452" height="54" rx="7" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1"/>
+  <text x="812" y="695" class="sans" font-size="10" font-weight="700" fill="#334155">Attribution Policy (docs/validation-plan.md §10.3)</text>
+  <text x="812" y="709" class="sans" font-size="9.2" fill="#475569">• Solid badges &amp; chart curves show directly measured Waves 1–14B results.</text>
+  <text x="812" y="722" class="sans" font-size="9.2" fill="#475569">• *Advanced-node clocks (5nm/3nm) &amp; dashed cards are roadmap targets.</text>
+</svg>

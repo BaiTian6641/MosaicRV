@@ -1,14 +1,33 @@
 # MosaicRV `W4-Chimera-MPU` (`MR-MPU-H`) — First Formal Product Package
 
-**`W4-Chimera-MPU`** is the canonical standalone full-RVA23U64 + RVA23S64 + mandatory RVV 1.0 (`VLEN=128`, `ELEN=64`) application and embedded MPU product package for MosaicRV. It wraps canonical `rtl/core/mosaic_core.sv` (`VEC_ENABLE=1`, zero duplicated core RTL) together with the formally proved dynamic `Ztso` snoop-violation replay engine (`rtl/core/mosaic_ztso_snoop.sv`), three industry-standard 64-bit SoC bus tops (AMBA AXI4, TileLink TL-UH/TL-C, Wishbone B4 Pipelined), five foundry/process-node optimization packs, formal SBY proofs, and live Verilator end-to-end boot verification.
+**`W4-Chimera-MPU`** is the canonical standalone full-RVA23U64 + RVA23S64 + mandatory RVV 1.0 (`VLEN=128`, `ELEN=64`) application and embedded MPU product package for MosaicRV. It wraps canonical `rtl/core/mosaic_core.sv` (`VEC_ENABLE=1`, zero duplicated core RTL) together with the formally proved dynamic `Ztso` snoop-violation replay engine (`rtl/core/mosaic_ztso_snoop.sv`), Wave 14A/14B silicon closures (**Zero-Wait `1RW` SRAM Tile-L0 + Hard-DTCM**, **Inline Chimera v2 Hardware Wasm Frontend `mosaic_chimera_v2_fe`**, and **Compact `II=1` `1×/2×128b` Pipelined RVV 1.0 + Wasm `v128` VPU `mosaic_vpu_pipe128`**), three industry-standard 64-bit SoC bus tops (AMBA AXI4, TileLink TL-UH/TL-C, Wishbone B4 Pipelined), five foundry/process-node optimization packs, **`10/10` 0-DRC 130nm OpenROAD P&R macros** (`Sky130HD` & `IHP SG13G2`), and a **Sipeed Tang Mega 138K (`GW5AST-LV138FPG676A`)** bare-metal FPGA SoC.
+
+![MosaicRV W4-Chimera-MPU Microarchitecture Block Diagram](diagrams/w4_chimera_mpu_architecture.svg)
+
+## Verified Wave 14A/14B Headline Telemetry (`docs/validation-plan.md` §10.3)
+
+| Metric Category | Measured Result (Directly Verified on Repository) | Report / Artifact |
+| :--- | :--- | :--- |
+| **Native RVA23 / RV64GC Performance** | **`W4-Chimera-MPU-STD`**: **`8.52–8.53 CM/MHz`**, **`3.39 DM/MHz`**, `0.86` `fp_vec`, `1.23` `stress`<br>**`W4-Chimera-MPU-N1`**: **`8.54–8.57 CM/MHz`**, **`3.39 DM/MHz`**, `0.94` `fp_vec`, `1.24` `stress` (`ZERO QEMU`, Spike-golden) | [`Wave 14A Report`](../../results/reports/wave14a-chimera-v2-wasm-tile-l0-verification.md) |
+| **Hardware WebAssembly (Chimera v2)** | **`15.01×`** geomean vs SW interpreter / **`4.05×`** vs in-order stack HW (`5/5` bit-exact W3C `.wasm`, `0.516` µops/Wasm-op, `92–96%` `DµC` hit, `<100 ns` cold start, `2/2` OOB attacks blocked, `4/4` SBY PASS + mutant KILLED) | [`Wave 14B Report`](../../results/reports/wave14b-wasm-130nm-pnr-tang138k-verification.md) |
+| **Compact `1×/2×128b` VPU & `1RW` Tile-L0** | `mosaic_vpu_pipe128`: **`-92.0%`** N45 / **`-91.6%`** Sky130HD vs legacy 8-slot (`279/279` L1 & `281/281` L2 PASS at `II=1.00`); `4`-bank `16 KiB` `1RW` Tile-L0: **`-87.2%`** (`133.0 kGE`, `0` CAM, `4/4` SBY security PASS) | [`Wave 14A`](../../results/reports/wave14a-chimera-v2-wasm-tile-l0-verification.md) & [`Wave 14B`](../../results/reports/wave14b-wasm-130nm-pnr-tang138k-verification.md) |
+| **Dual 130nm Open-Silicon 0-DRC P&R** | **`10/10` 0-DRC** OpenROAD + OpenRCX SPEF post-route bus-exposing macros (`5 × Sky130HD 1.80V`: `87.4–227.7 MHz`; `5 × IHP SG13G2 1.20V`: `99.1–291.4 MHz`; `1,057` 4-edge perimeter bus pins on `w4_chimera_mpu_bus_macro`) | [`pnr/README.md`](pnr/README.md) |
+| **Sipeed Tang Mega 138K FPGA SoC** | Live canonical `w4_chimera_mpu_wishbone_top` `115200 8N1` UART + interactive Hardware Wasm boot (`74,132` cyc, `6/6` commands, `0` framing errs) + real Gowin GW5A synth (`63.80%` LUT4+ALU, `15.00%` BSRAM, `0%` DSP) | [`fpga/tang_mega_138k/README.md`](fpga/tang_mega_138k/README.md) |
+| **Formal Bus & Live AXI4 ELF Boots** | `10/10` SBY bus tasks PASS (`W4_AXI4_MUTANT_DROP_VALID_HOLD` KILLED); `3/3` compiled RVA23/RVV ELFs (`coremark_perf_rva23.elf` `8.1551 CM/MHz`, `dhrystone_rva23.elf`, `fp_vec_bench_rv64gcv.elf`) boot over AXI4 (`proto_err=0`) | [`DATASHEET.md`](DATASHEET.md) |
+
+![Project Chimera v2 Hardware WebAssembly Pipeline](diagrams/chimera_v2_wasm_pipeline.svg)
 
 ## Directory Layout
 
 ```text
 products/w4_chimera_mpu/
 ├── Makefile                        # One-command lint, formal, sim-axi4, sim-wb, synth-bridges, verify
-├── README.md                       # Quickstart & package map
+├── README.md                       # Quickstart, verified Wave 14A/14B summary & package map
 ├── DATASHEET.md                    # Pinout, bus protocol specs, SKU/node matrix, §10.3 attribution
+├── diagrams/
+│   ├── w4_chimera_mpu_architecture.svg   # Full W4-Chimera-MPU microarchitecture & SoC bus block diagram
+│   ├── chimera_v2_wasm_pipeline.svg      # Chimera v2 hardware WebAssembly pipeline & 4-way evaluation
+│   └── mosaicrv_spectrum_overview.svg    # Full RVA23-native MosaicRV product spectrum & scaling curve
 ├── config/
 │   ├── w4_chimera_mpu_std.json     # SKU_STANDARD (1-lane 128b VPU, ROB=128, LQ=32, SQ=24, 64K/64K L1)
 │   └── w4_chimera_mpu_n1.json      # SKU_N1 (2-lane 128b VPU, ROB=128, LQ=32, SQ=24, 64K/64K L1)
@@ -28,6 +47,12 @@ products/w4_chimera_mpu/
 │   ├── nangate45/                  # Nangate45 45nm SRAM/ICG wrappers, 900 MHz SDC, ORFS config
 │   ├── foundry_28nm_12nm/          # 28nm/12nm SECDED ECC+MBIST+SLP/SD SRAM, ICG, SDCs, UPF
 │   └── foundry_5nm_3nm/            # 5nm/3nm dual-rail SECDED+redundancy SRAM, ICG, 3.0 GHz SDC, UPF
+├── pnr/
+│   ├── README.md                   # Side-by-side Sky130HD vs IHP SG13G2 0-DRC P&R report (10/10 macros)
+│   ├── sky130hd/                   # SkyWater 130nm HD (1.80V) 0-DRC OpenROAD + OpenRCX deliverables
+│   └── ihp_sg13g2/                 # IHP 130nm BiCMOS SG13G2 (1.20V) 0-DRC OpenROAD + OpenRCX deliverables
+├── fpga/
+│   └── tang_mega_138k/             # Sipeed Tang Mega 138K (GW5AST-LV138FPG676A) UART+DDR3+Wasm SoC
 └── verify/
     ├── axi4_bridge.sby             # SBY BMC + prove + cover + negative-control mutant_drop_valid
     ├── axi4_bridge_harness.sv
@@ -44,15 +69,22 @@ products/w4_chimera_mpu/
 ## Quickstart
 
 ```bash
-# Run complete verification gate (lint + formal + live AXI4/WB sims + Yosys synth)
+# Run complete product verification gate (lint + formal + live AXI4/WB sims + Yosys synth)
 make -C products/w4_chimera_mpu verify
 
-# Or run individual gates:
+# Or run individual product gates:
 make -C products/w4_chimera_mpu lint
 make -C products/w4_chimera_mpu formal
 make -C products/w4_chimera_mpu sim-axi4
 make -C products/w4_chimera_mpu sim-wb
 make -C products/w4_chimera_mpu synth-bridges
+
+# Simulate & synthesize the Sipeed Tang Mega 138K bare-metal UART + Wasm FPGA SoC:
+make -C products/w4_chimera_mpu/fpga/tang_mega_138k lint sim synth
+
+# Re-run dual 130nm OpenROAD P&R suites (requires yosys+slang & openroad/orfs:latest):
+./products/w4_chimera_mpu/pnr/sky130hd/run_pnr.sh
+./products/w4_chimera_mpu/pnr/ihp_sg13g2/run_pnr.sh
 ```
 
-See [`DATASHEET.md`](DATASHEET.md) for the complete pinout, bus protocol specification, SKU and process-node matrix, measured synthesis telemetry, and `docs/validation-plan.md` §10.3 honesty boundaries.
+See [`DATASHEET.md`](DATASHEET.md) for the complete pinout, bus protocol specification, SKU and process-node matrix, measured synthesis/P&R/FPGA telemetry, and `docs/validation-plan.md` §10.3 honesty boundaries, [`pnr/README.md`](pnr/README.md) for the 130nm 0-DRC P&R deliverables, and [`fpga/tang_mega_138k/README.md`](fpga/tang_mega_138k/README.md) for the Tang Mega 138K FPGA target.

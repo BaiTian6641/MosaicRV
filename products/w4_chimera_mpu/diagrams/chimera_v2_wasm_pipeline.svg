@@ -1,0 +1,297 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760" role="img" aria-label="Project Chimera v2 Hardware WebAssembly Acceleration Pipeline">
+  <defs>
+    <linearGradient id="hdr-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="55%" stop-color="#134E4A"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+    <linearGradient id="native-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#EEF2FF"/>
+      <stop offset="100%" stop-color="#E0E7FF"/>
+    </linearGradient>
+    <linearGradient id="ctrl-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FFFBEB"/>
+      <stop offset="100%" stop-color="#FEF3C7"/>
+    </linearGradient>
+    <linearGradient id="tier-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F0FDFA"/>
+      <stop offset="100%" stop-color="#CCFBF1"/>
+    </linearGradient>
+    <linearGradient id="guard-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FEF2F2"/>
+      <stop offset="100%" stop-color="#FEE2E2"/>
+    </linearGradient>
+    <linearGradient id="rva-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ECFDF5"/>
+      <stop offset="100%" stop-color="#D1FAE5"/>
+    </linearGradient>
+    <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4338CA"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+  </defs>
+
+  <style>
+    .sans { font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace; }
+    .title { font-size: 20px; font-weight: 700; fill: #FFFFFF; }
+    .subtitle { font-size: 11.5px; font-weight: 400; fill: #CCFBF1; }
+    .sec-lbl { font-size: 10px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; }
+    .hdr { font-size: 12px; font-weight: 700; }
+    .b { font-size: 10px; font-weight: 700; }
+    .t { font-size: 10px; font-weight: 400; fill: #334155; }
+    .m { font-size: 9px; font-weight: 500; fill: #475569; }
+    .kpi-v { font-size: 19px; font-weight: 800; }
+    .kpi-l { font-size: 10px; font-weight: 700; fill: #334155; }
+  </style>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="1278" height="758" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <path d="M 15 1 H 1265 A 14 14 0 0 1 1279 15 V 66 H 1 V 15 A 14 14 0 0 1 15 1 Z" fill="url(#hdr-grad)"/>
+  <text x="24" y="29" class="sans title">Chimera v2 — Hardware WebAssembly (Wasm) Acceleration Pipeline</text>
+  <text x="24" y="49" class="sans subtitle">mosaic_chimera_v2_fe • Strictly R01-Compliant (0 Hardcoded ISA Opcodes in RTL) • Signed Dynamic wasm_core_v1 Pack (210 Opcodes)</text>
+
+  <rect x="886" y="16" width="118" height="34" rx="8" fill="#0F172A" stroke="#2DD4BF" stroke-width="1.2"/>
+  <text x="945" y="31" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#2DD4BF">15.01× vs SW</text>
+  <text x="945" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Geomean (5/5 Wasm)</text>
+
+  <rect x="1014" y="16" width="118" height="34" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.2"/>
+  <text x="1073" y="31" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#38BDF8">4.05× vs HW</text>
+  <text x="1073" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">vs In-Order Stack</text>
+
+  <rect x="1142" y="16" width="118" height="34" rx="8" fill="#0F172A" stroke="#FCA5A5" stroke-width="1.2"/>
+  <text x="1201" y="31" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#FCA5A5">I04–I16 SBY</text>
+  <text x="1201" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Mutant KILLED</text>
+
+  <!-- ==================== TRACK A: NATIVE RVA23 BYPASS (mode_key == 0) ==================== -->
+  <rect x="16" y="76" width="1248" height="76" rx="10" fill="url(#native-grad)" stroke="#6366F1" stroke-width="1.4"/>
+  <rect x="26" y="83" width="316" height="17" rx="4" fill="#3730A3"/>
+  <text x="34" y="95" class="sans sec-lbl" fill="#FFFFFF">Default RVA23 Native Path (mode_key == 0)</text>
+  <text x="1250" y="95" text-anchor="end" class="mono" font-size="9.5" font-weight="700" fill="#3730A3">0% Latency / IPC / Fmax Penalty • SBY Unbounded Proved</text>
+
+  <rect x="26" y="106" width="244" height="36" rx="7" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1.2"/>
+  <text x="148" y="122" text-anchor="middle" class="sans b" fill="#312E81">4×32b RVA23 Fetch Stream</text>
+  <text x="148" y="135" text-anchor="middle" class="mono m">native_valid_i / native_insn_i</text>
+
+  <rect x="306" y="106" width="548" height="36" rx="7" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1.2"/>
+  <text x="580" y="122" text-anchor="middle" class="sans b" fill="#3730A3">Zero-Cycle Direct Pass-Through Bypass (All Chimera Tiers Clock-Gated)</text>
+  <text x="580" y="135" text-anchor="middle" class="mono m">ztso_en_o == 0 • 0 Chimera µops • 0 Traps • Hardwired mosaic_decoder (0.93 kGE/lane)</text>
+
+  <rect x="890" y="106" width="362" height="36" rx="7" fill="#4338CA" stroke="#312E81" stroke-width="1.2"/>
+  <text x="1071" y="122" text-anchor="middle" class="sans b" fill="#FFFFFF">W4-Chimera-MPU 4-Wide OoO Core Backend</text>
+  <text x="1071" y="135" text-anchor="middle" class="mono" font-size="9" fill="#E0E7FF">8.54–8.57 CM/MHz RVA23/RV64GC • Zero Interference</text>
+
+  <line x1="270" y1="124" x2="302" y2="124" stroke="#4338CA" stroke-width="2" marker-end="url(#arr-indigo)"/>
+  <line x1="854" y1="124" x2="886" y2="124" stroke="#4338CA" stroke-width="2" marker-end="url(#arr-indigo)"/>
+
+  <!-- ==================== PACK LIFECYCLE CONTROL RIBBON ==================== -->
+  <rect x="16" y="164" width="1248" height="68" rx="10" fill="url(#ctrl-grad)" stroke="#D97706" stroke-width="1.3"/>
+  <rect x="26" y="171" width="424" height="17" rx="4" fill="#B45309"/>
+  <text x="34" y="183" class="sans sec-lbl" fill="#FFFFFF">Pack Lifecycle &amp; Capability Control (mosaic_chimera_ctrl)</text>
+  <text x="1250" y="183" text-anchor="end" class="mono" font-size="9" font-weight="700" fill="#92400E">CHM4 Magic (0x43484D34) • 4.23 kGE @ 1,212 MHz N45</text>
+
+  <rect x="26" y="193" width="286" height="30" rx="6" fill="#FFFFFF" stroke="#D97706" stroke-width="1.1"/>
+  <text x="169" y="206" text-anchor="middle" class="sans b" fill="#92400E">Signed wasm_core_v1.json (8,003 B)</text>
+  <text x="169" y="218" text-anchor="middle" class="mono m">SHA-256 + CRC32 VERIFIED • hash=0xd955a8e8</text>
+
+  <rect x="336" y="193" width="130" height="30" rx="6" fill="#FFFFFF" stroke="#D97706" stroke-width="1.1"/>
+  <text x="401" y="206" text-anchor="middle" class="mono b" fill="#92400E">1. XCMD_STAGE</text>
+  <text x="401" y="218" text-anchor="middle" class="sans m">Load LUT/CAM/TPL</text>
+
+  <rect x="490" y="193" width="218" height="30" rx="6" fill="#FFFFFF" stroke="#D97706" stroke-width="1.1"/>
+  <text x="599" y="206" text-anchor="middle" class="mono b" fill="#92400E">2. XCMD_VALIDATE</text>
+  <text x="599" y="218" text-anchor="middle" class="sans m">Check 12 hw_caps (ZTSO/RAT/GUARD)</text>
+
+  <rect x="732" y="193" width="228" height="30" rx="6" fill="#FFFFFF" stroke="#D97706" stroke-width="1.1"/>
+  <text x="846" y="206" text-anchor="middle" class="mono b" fill="#92400E">3. PACK_QUIESCING</text>
+  <text x="846" y="218" text-anchor="middle" class="sans m">Drain ROB/SQ • ztso_en=0 (No Mix)</text>
+
+  <rect x="984" y="193" width="268" height="30" rx="6" fill="#B45309" stroke="#92400E" stroke-width="1.1"/>
+  <text x="1118" y="206" text-anchor="middle" class="mono b" fill="#FFFFFF">4. ACTIVATE → ENTER (mode_key=1)</text>
+  <text x="1118" y="218" text-anchor="middle" class="sans" font-size="9" fill="#FEF3C7">Cold Start 22–27 cyc (&lt;100 ns) • pack_req_ztso=1</text>
+
+  <line x1="312" y1="208" x2="332" y2="208" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+  <line x1="466" y1="208" x2="486" y2="208" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+  <line x1="708" y1="208" x2="728" y2="208" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+  <line x1="960" y1="208" x2="980" y2="208" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+
+  <!-- ==================== TRACK B: PROGRAMMABLE WASM PIPELINE (mode_key == 1) ==================== -->
+  <rect x="16" y="244" width="1248" height="354" rx="10" fill="#FFFFFF" stroke="#14B8A6" stroke-width="1.5"/>
+  <rect x="26" y="251" width="448" height="17" rx="4" fill="#0F766E"/>
+  <text x="34" y="263" class="sans sec-lbl" fill="#FFFFFF">Active Chimera v2 Programmable Wasm Pipeline (mode_key == 1)</text>
+  <text x="1250" y="263" text-anchor="end" class="mono" font-size="9.5" font-weight="700" fill="#0F766E">2–4 Native RVA23 µops/cyc • 0 Duplicate Guest RFs/FPU</text>
+
+  <!-- COLUMN 1: 3-Tier Generic Decoder -->
+  <rect x="26" y="276" width="302" height="310" rx="8" fill="#F8FAFC" stroke="#0D9488" stroke-width="1.3"/>
+  <rect x="26" y="276" width="302" height="24" rx="8" fill="#0F766E"/>
+  <rect x="26" y="292" width="302" height="8" fill="#0F766E"/>
+  <text x="36" y="292" class="sans hdr" fill="#FFFFFF">Stage 1: 3-Tier Generic ParseVM</text>
+
+  <!-- Tier 1 -->
+  <rect x="36" y="308" width="282" height="90" rx="6" fill="url(#tier-grad)" stroke="#0D9488" stroke-width="1.1"/>
+  <text x="45" y="323" class="sans b" fill="#0F766E">Tier 1: 256-Entry 1RW SRAM Primary LUT</text>
+  <text x="45" y="338" class="mono m">idx = (bytes &gt;&gt; op_shift) &amp; op_mask (0x00–0xFF)</text>
+  <text x="45" y="353" class="sans t">• 1-Cycle Direct Lookup (0 CAM Power)</text>
+  <text x="45" y="368" class="sans t">• 181/256 Used: 135 direct, 43 PVM, 3 prefix</text>
+  <text x="45" y="383" class="sans t">• 75 Unallocated Opcodes → Clean Trap</text>
+
+  <!-- Tier 2 -->
+  <rect x="36" y="408" width="282" height="80" rx="6" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.1"/>
+  <text x="45" y="423" class="sans b" fill="#0F766E">Tier 2: 32-Entry Overflow Masked-CAM</text>
+  <text x="45" y="438" class="sans t">• 6× 0xFC (trunc_sat, memory.copy/fill)</text>
+  <text x="45" y="453" class="sans t">• 16× 0xFD (Wasm SIMD128 v128 → RVV 1.0)</text>
+  <text x="45" y="468" class="sans t">• 10× 0xFE (Threads Atomics → Zacas/Ztso)</text>
+  <text x="45" y="481" class="mono m">32/32 Verified • 0 Overlaps / 0 Shadowed</text>
+
+  <!-- Tier 3 -->
+  <rect x="36" y="498" width="282" height="78" rx="6" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.1"/>
+  <text x="45" y="513" class="sans b" fill="#0F766E">Tier 3: 256-Entry LEB128 ParseVM SRAM</text>
+  <text x="45" y="528" class="sans t">• Bounded PVM_VARINT7 (ULEB/SLEB128)</text>
+  <text x="45" y="543" class="sans t">• ≤5B (32b) / ≤10B (64b) • Worst 15/32 steps</text>
+  <text x="45" y="558" class="mono" font-size="9" font-weight="700" fill="#B91C1C">I16 Hardware WDT Enforced • 491.6 MHz N45</text>
+
+  <!-- COLUMN 2: Chimera-DuC + C-Stack -->
+  <rect x="354" y="276" width="290" height="310" rx="8" fill="#F8FAFC" stroke="#0284C7" stroke-width="1.3"/>
+  <rect x="354" y="276" width="290" height="24" rx="8" fill="#0369A1"/>
+  <rect x="354" y="292" width="290" height="8" fill="#0369A1"/>
+  <text x="364" y="292" class="sans hdr" fill="#FFFFFF">Stage 2: Chimera-DµC &amp; C-Stack</text>
+
+  <!-- DuC -->
+  <rect x="364" y="308" width="270" height="106" rx="6" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.1"/>
+  <text x="373" y="323" class="sans b" fill="#0369A1">Chimera-DµC (mosaic_chimera_cbc)</text>
+  <text x="373" y="338" class="sans t">• 256-Entry 2-Way 1RW SRAM (12.03 KiB)</text>
+  <text x="373" y="353" class="sans b" fill="#0F172A">• 45-Bit Compressed Tag (188b → 45b!)</text>
+  <text x="373" y="368" class="sans t">• Packed 2–4-Op Superblocks (1-Cyc Hit)</text>
+  <text x="373" y="383" class="sans t">• 92.1%–95.6% Measured DµC Hit Rate</text>
+  <text x="373" y="398" class="mono m">8× Cap at -23% Area vs v0.4 32-ent CBC</text>
+
+  <!-- Page Shadow Table -->
+  <rect x="364" y="424" width="270" height="72" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
+  <text x="373" y="439" class="sans b" fill="#991B1B">16-Entry Page Shadow (cbc_pg_tbl)</text>
+  <text x="373" y="454" class="sans t">• 4-bit pg_idx → Physical Page Table</text>
+  <text x="373" y="469" class="sans t">• 1-Cyc SMC inv_page_valid Invalidation</text>
+  <text x="373" y="484" class="mono" font-size="8.8" font-weight="700" fill="#991B1B">Symbolic Only • Live exec_perm (I09/I13/I15)</text>
+
+  <!-- C-Stack -->
+  <rect x="364" y="506" width="270" height="70" rx="6" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.1"/>
+  <text x="373" y="521" class="sans b" fill="#0369A1">32-Entry Hardware C-Stack (1RW SRAM)</text>
+  <text x="373" y="536" class="sans t">• Structured block / loop / if / call Frames</text>
+  <text x="373" y="551" class="sans t">• 1-Cycle O(1) Speculative Rollback</text>
+  <text x="373" y="566" class="mono m">Depth-Bounds OVF/UNF Traps (SBY Proved)</text>
+
+  <!-- COLUMN 3: 4-Wide Stack-RAT Emitter -->
+  <rect x="670" y="276" width="290" height="310" rx="8" fill="#F8FAFC" stroke="#4F46E5" stroke-width="1.3"/>
+  <rect x="670" y="276" width="290" height="24" rx="8" fill="#4338CA"/>
+  <rect x="670" y="292" width="290" height="8" fill="#4338CA"/>
+  <text x="680" y="292" class="sans hdr" fill="#FFFFFF">Stage 3: 4-Wide Stack-RAT Emitter</text>
+
+  <!-- Stack-RAT -->
+  <rect x="680" y="308" width="270" height="114" rx="6" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.1"/>
+  <text x="689" y="323" class="sans b" fill="#3730A3">Hardware Stack-RAT (S[0..15] + L[0..15])</text>
+  <text x="689" y="338" class="sans t">• Aliases Virtual Stack → Unified PRF/TempSSA</text>
+  <text x="689" y="353" class="sans t">• Zero Memory Stack Loads / Stores!</text>
+  <rect x="689" y="361" width="252" height="32" rx="4" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1"/>
+  <text x="815" y="374" text-anchor="middle" class="mono" font-size="8.6" fill="#312E81">local.get a; local.get b; i32.add; set c</text>
+  <text x="815" y="387" text-anchor="middle" class="mono" font-size="8.8" font-weight="700" fill="#0F766E">==&gt; 1 Native RVA23 ADDW uop_t!</text>
+  <text x="689" y="410" class="mono" font-size="9" font-weight="700" fill="#3730A3">0.516 µops/Wasm-op • 1-Cyc O(1) Rollback</text>
+
+  <!-- Emitter Templates -->
+  <rect x="680" y="432" width="270" height="66" rx="6" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1.1"/>
+  <text x="689" y="447" class="sans b" fill="#3730A3">4× Pack-Loaded 1RW Template SRAMs</text>
+  <text x="689" y="462" class="sans t">• 200/256 Templates • Up to 4 µops/cyc</text>
+  <text x="689" y="477" class="sans t">• 0 Duplicate Guest RFs/FPU (90.7 kGE N45)</text>
+  <text x="689" y="491" class="mono m">-88.0% Area vs v0.4 MicroVM (8.3× smaller)</text>
+
+  <!-- AtomicMacro Framing -->
+  <rect x="680" y="508" width="270" height="68" rx="6" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1.1"/>
+  <text x="689" y="523" class="sans b" fill="#3730A3">AtomicMacro Framing (I04–I06)</text>
+  <text x="689" y="538" class="sans t">• {macro_first, macro_last} ROB/SQ Markers</text>
+  <text x="689" y="553" class="sans t">• Holds Stores/MMIO Until macro_last Commit</text>
+  <text x="689" y="567" class="mono m">Precise Rollback on Fault • 0 Delta Log RAM</text>
+
+  <!-- COLUMN 4: 66-bit Bounds Guard + 1-to-1 Backend Mapping -->
+  <!-- Bounds Guard Card -->
+  <rect x="986" y="276" width="266" height="148" rx="8" fill="url(#guard-grad)" stroke="#DC2626" stroke-width="1.6"/>
+  <rect x="986" y="276" width="266" height="24" rx="8" fill="#B91C1C"/>
+  <rect x="986" y="292" width="266" height="8" fill="#B91C1C"/>
+  <text x="996" y="292" class="sans hdr" fill="#FFFFFF">66-Bit Wrap-Safe Bounds Guard</text>
+  <text x="996" y="315" class="sans b" fill="#991B1B">Zero-Cycle Linear-Memory Sandbox</text>
+  <rect x="996" y="323" width="246" height="30" rx="5" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1"/>
+  <text x="1119" y="336" text-anchor="middle" class="mono" font-size="8.6" font-weight="700" fill="#991B1B">{2'b0, eff_off} + {2'b0, size}</text>
+  <text x="1119" y="348" text-anchor="middle" class="mono" font-size="8.6" font-weight="700" fill="#991B1B">&lt;= {2'b0, linmem_limit_q}</text>
+  <text x="996" y="369" class="sans t">• Blocks OOB BEFORE Mem µop Issue</text>
+  <text x="996" y="384" class="sans t">• Catches 32-bit Wrap-Around Attacks</text>
+  <text x="996" y="399" class="sans t">• No 4 GiB Guard Pages / No SW Branches</text>
+  <text x="996" y="415" class="mono" font-size="8.8" font-weight="700" fill="#B91C1C">SBY k-ind PROVED • mutant_bounds KILLED</text>
+
+  <!-- 1-to-1 Backend Mapping Card -->
+  <rect x="986" y="434" width="266" height="152" rx="8" fill="url(#rva-grad)" stroke="#059669" stroke-width="1.4"/>
+  <rect x="986" y="434" width="266" height="24" rx="8" fill="#047857"/>
+  <rect x="986" y="450" width="266" height="8" fill="#047857"/>
+  <text x="996" y="450" class="sans hdr" fill="#FFFFFF">1-to-1 RVA23 Backend Targets</text>
+  <text x="996" y="473" class="sans b" fill="#065F46">• Int / Bit / Select:</text>
+  <text x="1006" y="486" class="sans t">Shared ALU + Zbb + Zicond (0 branch)</text>
+  <text x="996" y="502" class="sans b" fill="#065F46">• Strict IEEE-754 FP:</text>
+  <text x="1006" y="515" class="sans t">Unified FPU + Zfa (minm/maxm/round)</text>
+  <text x="996" y="531" class="sans b" fill="#065F46">• 0xFD Wasm SIMD128 (v128):</text>
+  <text x="1006" y="544" class="sans t">mosaic_vpu_pipe128 (RVV 1.0 VLEN=128)</text>
+  <text x="996" y="560" class="sans b" fill="#065F46">• 0xFE Wasm Threads Atomics:</text>
+  <text x="1006" y="573" class="sans t">Zacas + Zabha + Zalasr + Dynamic Ztso</text>
+
+  <!-- Inter-Stage Arrows -->
+  <line x1="328" y1="360" x2="350" y2="360" stroke="#0F766E" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+  <line x1="328" y1="536" x2="350" y2="536" stroke="#0F766E" stroke-width="1.8" stroke-dasharray="4 2" marker-end="url(#arr-teal)"/>
+  <line x1="644" y1="360" x2="666" y2="360" stroke="#0F766E" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+  <line x1="644" y1="536" x2="666" y2="536" stroke="#0F766E" stroke-width="1.8" stroke-dasharray="4 2" marker-end="url(#arr-teal)"/>
+  <line x1="960" y1="350" x2="982" y2="350" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr-red)"/>
+  <line x1="960" y1="510" x2="982" y2="510" stroke="#047857" stroke-width="2.2" marker-end="url(#arr-emerald)"/>
+
+  <!-- ==================== BOTTOM MEASURED EVALUATION STRIP ==================== -->
+  <rect x="16" y="610" width="1248" height="134" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3"/>
+  <rect x="26" y="617" width="468" height="17" rx="4" fill="#F1F5F9"/>
+  <text x="34" y="629" class="sans sec-lbl" fill="#1E293B">Verified Wave 14B 4-Way Paper Evaluation (5/5 W3C .wasm Bit-Exact)</text>
+  <text x="1250" y="629" text-anchor="end" class="mono m">Live Vmosaic_chimera_v2_fe RTL + Matched 4W OoO Backend • ZERO QEMU</text>
+
+  <!-- KPI 1 -->
+  <rect x="26" y="641" width="294" height="78" rx="8" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.2"/>
+  <text x="40" y="666" class="mono kpi-v" fill="#0F766E">15.01×</text>
+  <text x="124" y="664" class="sans kpi-l">Speedup vs SW Wasm Interp</text>
+  <text x="40" y="685" class="sans t">CoreMark: 19.42× • SIMD128: 16.98×</text>
+  <text x="40" y="701" class="sans t">Threads: 14.83× • FP: 14.52× • Dhry: 10.74×</text>
+
+  <!-- KPI 2 -->
+  <rect x="336" y="641" width="294" height="78" rx="8" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.2"/>
+  <text x="350" y="666" class="mono kpi-v" fill="#3730A3">4.05×</text>
+  <text x="424" y="664" class="sans kpi-l">Speedup vs In-Order Stack HW</text>
+  <text x="350" y="685" class="sans t">SIMD128: 4.86× • CoreMark: 4.84×</text>
+  <text x="350" y="701" class="sans t">Threads: 4.14× • FP: 4.05× • Dhry: 2.76×</text>
+
+  <!-- KPI 3 -->
+  <rect x="646" y="641" width="294" height="78" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>
+  <text x="660" y="666" class="mono kpi-v" fill="#B45309">0.516</text>
+  <text x="734" y="664" class="sans kpi-l">Native RVA23 µops / Wasm-op</text>
+  <text x="660" y="685" class="sans t">1.39 Wasm-ops/cyc Geomean (1.90 peak)</text>
+  <text x="660" y="701" class="sans t">92.1%–95.6% DµC Hit • 24.9%–52.1% Native</text>
+
+  <!-- KPI 4 -->
+  <rect x="956" y="641" width="296" height="78" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/>
+  <text x="970" y="666" class="mono kpi-v" fill="#B91C1C">22–27 cyc</text>
+  <text x="1088" y="664" class="sans kpi-l">Zero-JIT Cold Start (&lt;100ns)</text>
+  <text x="970" y="685" class="sans t">2/2 Intentional OOB Attacks Blocked (0 Leak)</text>
+  <text x="970" y="701" class="sans t">4/4 SBY chimera_v2_fe_wasm PASS + Mutant</text>
+
+  <text x="26" y="735" class="sans m">Attribution (§10.3): Metrics measured from Wave 14A/14B verification reports (results/reports/wave14b-wasm-130nm-pnr-tang138k-verification.md).</text>
+</svg>

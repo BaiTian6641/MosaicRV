@@ -1,0 +1,358 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 780" width="1280" height="780" role="img" aria-label="MosaicRV W4-Chimera-MPU Microarchitecture Block Diagram">
+  <defs>
+    <linearGradient id="hdr-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="60%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F4C5C"/>
+    </linearGradient>
+    <linearGradient id="fe-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#EEF2FF"/>
+      <stop offset="100%" stop-color="#E0E7FF"/>
+    </linearGradient>
+    <linearGradient id="wasm-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F0FDFA"/>
+      <stop offset="100%" stop-color="#CCFBF1"/>
+    </linearGradient>
+    <linearGradient id="ooo-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#F1F5F9"/>
+    </linearGradient>
+    <linearGradient id="exec-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFBEB"/>
+      <stop offset="100%" stop-color="#FEF3C7"/>
+    </linearGradient>
+    <linearGradient id="vpu-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FDF2F8"/>
+      <stop offset="100%" stop-color="#FCE7F3"/>
+    </linearGradient>
+    <linearGradient id="mem-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ECFDF5"/>
+      <stop offset="100%" stop-color="#D1FAE5"/>
+    </linearGradient>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4338CA"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+  </defs>
+
+  <style>
+    .sans { font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace; }
+    .title { font-size: 20px; font-weight: 700; fill: #FFFFFF; }
+    .subtitle { font-size: 11.5px; font-weight: 400; fill: #CBD5E1; }
+    .zone-lbl { font-size: 10px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; }
+    .box-hdr { font-size: 12px; font-weight: 700; }
+    .body { font-size: 10px; font-weight: 400; fill: #334155; }
+    .body-b { font-size: 10px; font-weight: 700; }
+    .pill-txt { font-size: 9.5px; font-weight: 700; }
+    .micro { font-size: 9px; font-weight: 500; fill: #475569; }
+  </style>
+
+  <!-- Outer Canvas -->
+  <rect x="1" y="1" width="1278" height="778" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header Banner -->
+  <path d="M 15 1 H 1265 A 14 14 0 0 1 1279 15 V 66 H 1 V 15 A 14 14 0 0 1 15 1 Z" fill="url(#hdr-grad)"/>
+  <text x="24" y="29" class="sans title">MosaicRV W4-Chimera-MPU (MR-MPU-H) — Microarchitecture Block Diagram</text>
+  <text x="24" y="49" class="sans subtitle">Single-Source RVA23U64 + RVA23S64 + Mandatory RVV 1.0 (VLEN=128) + Dynamic Ztso + Inline Chimera v2 Hardware Wasm</text>
+
+  <!-- Header Metric Pills -->
+  <rect x="854" y="16" width="154" height="34" rx="8" fill="#1E293B" stroke="#38BDF8" stroke-width="1.2"/>
+  <text x="931" y="31" text-anchor="middle" class="mono pill-txt" fill="#38BDF8">8.54–8.57 CM/MHz</text>
+  <text x="931" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Spike-Golden (3.39 DM/MHz)</text>
+
+  <rect x="1018" y="16" width="120" height="34" rx="8" fill="#1E293B" stroke="#2DD4BF" stroke-width="1.2"/>
+  <text x="1078" y="31" text-anchor="middle" class="mono pill-txt" fill="#2DD4BF">15.01× Wasm</text>
+  <text x="1078" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">vs SW (0.516 µops/op)</text>
+
+  <rect x="1148" y="16" width="112" height="34" rx="8" fill="#1E293B" stroke="#34D399" stroke-width="1.2"/>
+  <text x="1204" y="31" text-anchor="middle" class="mono pill-txt" fill="#34D399">10/10 0-DRC</text>
+  <text x="1204" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Sky130 &amp; IHP 130nm</text>
+
+  <!-- ==================== ZONE 1: FRONTEND ==================== -->
+  <rect x="16" y="76" width="1248" height="150" rx="10" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.3"/>
+  <rect x="26" y="83" width="248" height="17" rx="4" fill="#EEF2FF"/>
+  <text x="34" y="95" class="sans zone-lbl" fill="#3730A3">1. Frontend &amp; Instruction Supply</text>
+  <text x="1250" y="95" text-anchor="end" class="mono micro">4-Wide Fetch / Peek-8 → Emit-4 / 0% Native Overhead</text>
+
+  <!-- Box 1A: L1I + BPU -->
+  <rect x="26" y="106" width="268" height="106" rx="8" fill="url(#fe-grad)" stroke="#6366F1" stroke-width="1.3"/>
+  <rect x="26" y="106" width="268" height="24" rx="8" fill="#4338CA"/>
+  <rect x="26" y="122" width="268" height="8" fill="#4338CA"/>
+  <text x="36" y="122" class="sans box-hdr" fill="#FFFFFF">64 KiB 1RW L1I + Shared BPU</text>
+  <text x="36" y="144" class="sans body-b" fill="#0F172A">• 64 KiB 4-way 1RW SRAM L1I (0 CAM)</text>
+  <text x="36" y="160" class="sans body">• Shared TAGE / SC / BTB / ITTAGE / SRAS</text>
+  <text x="36" y="176" class="sans body">• Fast-Fetch Loop Buffer &amp; FTQ</text>
+  <text x="36" y="191" class="mono micro">u_fetch ENABLE_PRED=0 (1 shared BPU)</text>
+  <text x="36" y="204" class="mono micro">L1I 1RW STA: 1,027 MHz N45</text>
+
+  <!-- Box 1B: Native RVA23 Path -->
+  <rect x="314" y="106" width="286" height="106" rx="8" fill="url(#fe-grad)" stroke="#4F46E5" stroke-width="1.3"/>
+  <rect x="314" y="106" width="286" height="24" rx="8" fill="#3730A3"/>
+  <rect x="314" y="122" width="286" height="8" fill="#3730A3"/>
+  <text x="324" y="122" class="sans box-hdr" fill="#FFFFFF">RVA23 Native Fast Path (mode_key=0)</text>
+  <text x="324" y="144" class="sans body-b" fill="#0F172A">• 4-Wide Hardwired mosaic_decoder</text>
+  <text x="324" y="160" class="sans body">• Peek-8 → Emit-4 Dual-Dest Macro Fusion</text>
+  <text x="324" y="176" class="sans body">• 0-Cycle Pass-Through (Chimera gated)</text>
+  <text x="324" y="191" class="mono micro">0.93 kGE/lane • 1,072 MHz N45</text>
+  <text x="324" y="204" class="mono micro">Full RVA23U64 + RVA23S64 + RVV 1.0</text>
+
+  <!-- Box 1C: Inline Chimera v2 Wasm Frontend -->
+  <rect x="620" y="106" width="388" height="106" rx="8" fill="url(#wasm-grad)" stroke="#0D9488" stroke-width="1.5"/>
+  <rect x="620" y="106" width="388" height="24" rx="8" fill="#0F766E"/>
+  <rect x="620" y="122" width="388" height="8" fill="#0F766E"/>
+  <text x="630" y="122" class="sans box-hdr" fill="#FFFFFF">Inline Chimera v2 Programmable Wasm FE (mode_key=1)</text>
+  <text x="630" y="144" class="sans body-b" fill="#0F172A">• Signed wasm_core_v1 Pack (R01: 0 Hardcoded ISA Opcodes)</text>
+  <text x="630" y="160" class="sans body">• T1: 256-ent 1RW LUT | T2: 32-ent CAM | T3: LEB128 ParseVM (I16)</text>
+  <text x="630" y="176" class="sans body">• 256-ent Chimera-DµC (45b tag, cbc_pg_tbl) + 32-ent C-Stack</text>
+  <text x="630" y="191" class="sans body-b" fill="#0F766E">• 4-Wide Stack-RAT Emitter (0.516 µops/op) + 66b Bounds Guard</text>
+  <text x="630" y="204" class="mono micro">AtomicMacro {macro_first, macro_last} (I04–I06 SBY Proved)</text>
+
+  <!-- Box 1D: Uop Queue & Control -->
+  <rect x="1028" y="106" width="224" height="106" rx="8" fill="#F8FAFC" stroke="#475569" stroke-width="1.3"/>
+  <rect x="1028" y="106" width="224" height="24" rx="8" fill="#334155"/>
+  <rect x="1028" y="122" width="224" height="8" fill="#334155"/>
+  <text x="1038" y="122" class="sans box-hdr" fill="#FFFFFF">Uop Queue &amp; CSR / IRQ Ctrl</text>
+  <text x="1038" y="144" class="sans body-b" fill="#0F172A">• Mode Mux (0: RVA23 / 1: Chimera)</text>
+  <text x="1038" y="160" class="sans body">• Symbolic Uop FIFO (u_iqueue)</text>
+  <text x="1038" y="176" class="sans body">• M/S/H/U CSRs + mcfg_ztso (0x7C1)</text>
+  <text x="1038" y="191" class="sans body">• CLINT / PLIC / IMSIC Interrupts</text>
+  <text x="1038" y="204" class="mono micro">STAGE→VALIDATE→ACTIVATE Ctrl</text>
+
+  <!-- Frontend clean non-overlapping arrows -->
+  <!-- L1I -> RVA23 Native -->
+  <line x1="294" y1="158" x2="310" y2="158" stroke="#4338CA" stroke-width="2" marker-end="url(#arr-indigo)"/>
+  <!-- L1I -> Chimera v2 (routed cleanly at y=98 past the Zone 1 pill x=274) -->
+  <path d="M 294 136 H 303 V 98 H 611 V 136 H 616" fill="none" stroke="#0D9488" stroke-width="1.6" stroke-dasharray="4 2" marker-end="url(#arr-teal)"/>
+  <!-- RVA23 Native -> Uop Queue (routed cleanly along y=221 below Chimera v2 box) -->
+  <path d="M 458 212 V 221 H 1072 V 214" fill="none" stroke="#4338CA" stroke-width="1.8" marker-end="url(#arr-indigo)"/>
+  <!-- Chimera v2 -> Uop Queue -->
+  <line x1="1008" y1="158" x2="1024" y2="158" stroke="#0D9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+
+  <!-- ==================== ZONE 2: OUT-OF-ORDER CORE ==================== -->
+  <rect x="16" y="242" width="1248" height="122" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3"/>
+  <rect x="26" y="249" width="256" height="17" rx="4" fill="#F1F5F9"/>
+  <text x="34" y="261" class="sans zone-lbl" fill="#1E293B">2. Out-of-Order Superscalar Core</text>
+  <text x="1250" y="261" text-anchor="end" class="mono micro">4-Wide Rename / Dispatch / Commit • 0 Hardware $mod/$div</text>
+
+  <!-- Box 2A: O(1) Rename -->
+  <rect x="26" y="272" width="286" height="82" rx="8" fill="url(#ooo-grad)" stroke="#334155" stroke-width="1.3"/>
+  <rect x="26" y="272" width="286" height="22" rx="8" fill="#1E293B"/>
+  <rect x="26" y="286" width="286" height="8" fill="#1E293B"/>
+  <text x="36" y="287" class="sans box-hdr" fill="#FFFFFF">4-Wide O(1) Rename (mosaic_rename)</text>
+  <text x="36" y="308" class="sans body-b" fill="#0F172A">• Spec/Arch RAT + O(1) Undo Checkpoints</text>
+  <text x="36" y="323" class="sans body">• TempSSA[0..7] PRF + Renamed aux6 Flags</text>
+  <text x="36" y="338" class="mono micro">Zero journal-unwind loop • O(log N) bank rank</text>
+
+  <!-- Box 2B: 128-ent FTQ-ROB -->
+  <rect x="332" y="272" width="286" height="82" rx="8" fill="url(#ooo-grad)" stroke="#334155" stroke-width="1.3"/>
+  <rect x="332" y="272" width="286" height="22" rx="8" fill="#1E293B"/>
+  <rect x="332" y="286" width="286" height="8" fill="#1E293B"/>
+  <text x="342" y="287" class="sans box-hdr" fill="#FFFFFF">128-Entry FTQ-Indexed ROB</text>
+  <text x="342" y="308" class="sans body-b" fill="#0F172A">• 4-Wide In-Order Commit &amp; Precise Traps</text>
+  <text x="342" y="323" class="sans body">• Lossless FTQ Base-PC Table (NBANKS)</text>
+  <text x="342" y="338" class="mono micro">O(1) rob_st_aq_cnt_q Zalasr store-aq barrier</text>
+
+  <!-- Box 2C: Split Tag-Only IQ -->
+  <rect x="638" y="272" width="296" height="82" rx="8" fill="url(#ooo-grad)" stroke="#0284C7" stroke-width="1.3"/>
+  <rect x="638" y="272" width="296" height="22" rx="8" fill="#0369A1"/>
+  <rect x="638" y="286" width="296" height="8" fill="#0369A1"/>
+  <text x="648" y="287" class="sans box-hdr" fill="#FFFFFF">Split Tag-Only IQ &amp; Slim Dispatch</text>
+  <text x="648" y="308" class="sans body-b" fill="#0F172A">• 2×16 (STD) / 2×24 (N1) Reset-Free IQs</text>
+  <text x="648" y="323" class="sans body">• 2-Cluster Steering + 8-ent Shared Const Tbl</text>
+  <text x="648" y="338" class="mono micro">6.3×–11.9× IQ Fmax gain • 0 $mod/$div/$mul</text>
+
+  <!-- Box 2D: Bank-Local PRF + WB Arbiter -->
+  <rect x="954" y="272" width="298" height="82" rx="8" fill="url(#ooo-grad)" stroke="#0284C7" stroke-width="1.3"/>
+  <rect x="954" y="272" width="298" height="22" rx="8" fill="#0369A1"/>
+  <rect x="954" y="286" width="298" height="8" fill="#0369A1"/>
+  <text x="964" y="287" class="sans box-hdr" fill="#FFFFFF">Bank-Local 8-Bank 1RW PRF &amp; WB</text>
+  <text x="964" y="308" class="sans body-b" fill="#0F172A">• 160-ent (STD) / 192-ent (N1), 8-Bank 1RW</text>
+  <text x="964" y="323" class="sans body">• Zero-$mod WB Arbiter + EX→EX Bypass</text>
+  <text x="964" y="338" class="mono micro">PRF -72.5% area (782 MHz N45) • WB -60.7%</text>
+
+  <!-- Zone 1 -> Zone 2 clean arrow (enters Rename at x=296, completely clear of Zone 2 pill x=26..282!) -->
+  <path d="M 1140 212 V 234 H 296 V 268" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <!-- Horizontal OoO arrows -->
+  <line x1="312" y1="314" x2="328" y2="314" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <line x1="618" y1="314" x2="634" y2="314" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <line x1="934" y1="314" x2="950" y2="314" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+
+  <!-- ==================== ZONE 3: EXECUTION UNITS ==================== -->
+  <rect x="16" y="382" width="1248" height="122" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.3"/>
+  <rect x="26" y="389" width="260" height="17" rx="4" fill="#FFFBEB"/>
+  <text x="34" y="401" class="sans zone-lbl" fill="#B45309">3. Shared Execution &amp; Vector Fabric</text>
+  <text x="1032" y="401" text-anchor="end" class="mono micro">Unified Datapaths • II=1 FMA &amp; 128b/256b VPU</text>
+
+  <!-- Box 3A: 4x Shared ALU -->
+  <rect x="26" y="412" width="286" height="82" rx="8" fill="url(#exec-grad)" stroke="#D97706" stroke-width="1.3"/>
+  <rect x="26" y="412" width="286" height="22" rx="8" fill="#B45309"/>
+  <rect x="26" y="426" width="286" height="8" fill="#B45309"/>
+  <text x="36" y="427" class="sans box-hdr" fill="#FFFFFF">4× Shared ALU (2 Clusters × 2)</text>
+  <text x="36" y="448" class="sans body-b" fill="#0F172A">• Zba / Zbb / Zbs / Zbc / Zbkb / Zbkx</text>
+  <text x="36" y="463" class="sans body">• Zicond + 1-Cyc Carry/Borrow/aux6 Flags</text>
+  <text x="36" y="478" class="mono micro">7.75 kGE/lane (-60.2%) • 742 MHz N45</text>
+
+  <!-- Box 3B: 2x Booth-CSA MulDiv -->
+  <rect x="332" y="412" width="232" height="82" rx="8" fill="url(#exec-grad)" stroke="#D97706" stroke-width="1.3"/>
+  <rect x="332" y="412" width="232" height="22" rx="8" fill="#B45309"/>
+  <rect x="332" y="426" width="232" height="8" fill="#B45309"/>
+  <text x="342" y="427" class="sans box-hdr" fill="#FFFFFF">2× 64×16 Booth-CSA MulDiv</text>
+  <text x="342" y="448" class="sans body-b" fill="#0F172A">• Radix-4 Booth-CSA (0 $mul)</text>
+  <text x="342" y="463" class="sans body">• Zkt Constant-Time DIEL Ops</text>
+  <text x="342" y="478" class="mono micro">17.50 kGE/unit (-46.2%) • 615 MHz</text>
+
+  <!-- Box 3C: 1-2x Unified 3-Stage FPU -->
+  <rect x="584" y="412" width="298" height="82" rx="8" fill="url(#exec-grad)" stroke="#D97706" stroke-width="1.3"/>
+  <rect x="584" y="412" width="298" height="22" rx="8" fill="#B45309"/>
+  <rect x="584" y="426" width="298" height="8" fill="#B45309"/>
+  <text x="594" y="427" class="sans box-hdr" fill="#FFFFFF">1–2× Unified 3-Stage II=1 FMA FPU</text>
+  <text x="594" y="448" class="sans body-b" fill="#0F172A">• Single Shared 53×53 FMA ($mul 10→1)</text>
+  <text x="594" y="463" class="sans body">• FP64/32 + Zfa + Zfh (FP16) + Zfbfmin (BF16)</text>
+  <text x="594" y="478" class="mono micro">64.33 kGE (-88.7%, 3.89× Fmax) • Radix-4 div/sqrt</text>
+
+  <!-- Box 3D: Compact Pipelined RVV 1.0 VPU -->
+  <rect x="902" y="412" width="350" height="82" rx="8" fill="url(#vpu-grad)" stroke="#DB2777" stroke-width="1.4"/>
+  <rect x="902" y="412" width="350" height="22" rx="8" fill="#BE185D"/>
+  <rect x="902" y="426" width="350" height="8" fill="#BE185D"/>
+  <text x="912" y="427" class="sans box-hdr" fill="#FFFFFF">Compact II=1 RVV 1.0 + Wasm v128 VPU</text>
+  <text x="912" y="448" class="sans body-b" fill="#0F172A">• mosaic_vpu_pipe128: 1×128b (STD) / 2×128b (N1)</text>
+  <text x="912" y="463" class="sans body">• Mandatory VLEN=128, Zvbb, Zvfh, Zvfbfwma + v128</text>
+  <text x="912" y="478" class="mono micro">2× mosaic_fpu/lane + 2R1W VRF • -92.0% vs legacy pool</text>
+
+  <!-- Zone 2 -> Zone 3 Issue arrows (x=300 is cleanly past Zone 3 pill x=26..286!) -->
+  <line x1="786" y1="354" x2="786" y2="373" stroke="#B45309" stroke-width="1.8"/>
+  <path d="M 300 373 H 1046" fill="none" stroke="#B45309" stroke-width="1.8"/>
+  <line x1="300" y1="373" x2="300" y2="408" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+  <line x1="448" y1="373" x2="448" y2="408" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+  <line x1="732" y1="373" x2="732" y2="408" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+  <line x1="1046" y1="373" x2="1046" y2="408" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+  <!-- WB return arrow to PRF (cleanly right of Zone 3 right subtitle!) -->
+  <line x1="1182" y1="412" x2="1182" y2="358" stroke="#475569" stroke-width="1.6" stroke-dasharray="4 2" marker-end="url(#arr-slate)"/>
+  <rect x="1188" y="366" width="66" height="13" rx="3" fill="#F8FAFC"/>
+  <text x="1191" y="376" class="mono" font-size="8.5" fill="#475569">WB / Bypass</text>
+
+  <!-- ==================== ZONE 4: MEMORY & COHERENCE ==================== -->
+  <rect x="16" y="522" width="1248" height="122" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.3"/>
+  <rect x="26" y="529" width="212" height="17" rx="4" fill="#ECFDF5"/>
+  <text x="34" y="541" class="sans zone-lbl" fill="#047857">4. Memory, Coherence &amp; MMU</text>
+  <text x="1250" y="541" text-anchor="end" class="mono micro">100% 1RW SRAM Caches &amp; Tile-L0 (0 CAM) • Native Zacas/Zabha/Zalasr + Dynamic Ztso</text>
+
+  <!-- Box 4A: 2x AGU + Pointer Masking -->
+  <rect x="26" y="552" width="246" height="82" rx="8" fill="url(#mem-grad)" stroke="#059669" stroke-width="1.3"/>
+  <rect x="26" y="552" width="246" height="22" rx="8" fill="#047857"/>
+  <rect x="26" y="566" width="246" height="8" fill="#047857"/>
+  <text x="36" y="567" class="sans box-hdr" fill="#FFFFFF">2× AGU + Pointer Masking</text>
+  <text x="36" y="588" class="sans body-b" fill="#0F172A">• Dual-Mem LSU + Zicclsm</text>
+  <text x="36" y="603" class="sans body">• Smnpm / Ssnpm / Supm (Zpm)</text>
+  <text x="36" y="618" class="mono micro">66b Wasm Linear-Mem Guard Hook</text>
+
+  <!-- Box 4B: LQ / SQ + Atomics -->
+  <rect x="292" y="552" width="290" height="82" rx="8" fill="url(#mem-grad)" stroke="#059669" stroke-width="1.3"/>
+  <rect x="292" y="552" width="290" height="22" rx="8" fill="#047857"/>
+  <rect x="292" y="566" width="290" height="8" fill="#047857"/>
+  <text x="302" y="567" class="sans box-hdr" fill="#FFFFFF">Word-Aligned LQ=32 / SQ=24–32</text>
+  <text x="302" y="588" class="sans body-b" fill="#0F172A">• pa[63:3] + 8b Byte-Mask STLF</text>
+  <text x="302" y="603" class="sans body">• Native Zacas (b/h/w/d), Zabha, Zalasr</text>
+  <text x="302" y="618" class="mono micro">zacas_atomicity.sby 4/4 PASS + mutant KILLED</text>
+
+  <!-- Box 4C: Zero-Wait 1RW Tile-L0 + DTCM -->
+  <rect x="602" y="552" width="268" height="82" rx="8" fill="url(#mem-grad)" stroke="#059669" stroke-width="1.3"/>
+  <rect x="602" y="552" width="268" height="22" rx="8" fill="#047857"/>
+  <rect x="602" y="566" width="268" height="8" fill="#047857"/>
+  <text x="612" y="567" class="sans box-hdr" fill="#FFFFFF">Zero-Wait 1RW Tile-L0 + DTCM</text>
+  <text x="612" y="588" class="sans body-b" fill="#0F172A">• 4-Bank 16 KiB Reset-Free 1RW SRAM</text>
+  <text x="612" y="603" class="sans body">• Hybrid Hard-DTCM (ENABLE_DTCM)</text>
+  <text x="612" y="618" class="mono micro">-87.2%..97.5% area • 4/4 SBY Sec Proved</text>
+
+  <!-- Box 4D: 64 KiB Dual-Bank L1D + Ztso + MMU/PMP -->
+  <rect x="890" y="552" width="362" height="82" rx="8" fill="url(#mem-grad)" stroke="#059669" stroke-width="1.4"/>
+  <rect x="890" y="552" width="362" height="22" rx="8" fill="#065F46"/>
+  <rect x="890" y="566" width="362" height="8" fill="#065F46"/>
+  <text x="900" y="567" class="sans box-hdr" fill="#FFFFFF">64 KiB 1RW L1D + Dynamic Ztso + PMP / MMU</text>
+  <text x="900" y="588" class="sans body-b" fill="#0F172A">• 64 KiB Dual-Bank 1RW L1D (Non-Blocking MSHRs)</text>
+  <text x="900" y="603" class="sans body">• CSR 0x7C1 Ztso + mosaic_ztso_snoop Replay (SBY Proved)</text>
+  <text x="900" y="618" class="mono micro">Precomputed 16-ent PMP + Sv39 / Sv39x4 / H-Ext MMU</text>
+
+  <!-- Zone 3 -> Zone 4 (x=254 is cleanly right of Zone 4 pill x=26..238!) & horizontal Memory arrows -->
+  <line x1="254" y1="494" x2="254" y2="548" stroke="#047857" stroke-width="2" marker-end="url(#arr-emerald)"/>
+  <line x1="272" y1="593" x2="288" y2="593" stroke="#047857" stroke-width="2" marker-end="url(#arr-emerald)"/>
+  <line x1="582" y1="593" x2="598" y2="593" stroke="#047857" stroke-width="2" marker-end="url(#arr-emerald)"/>
+  <line x1="870" y1="593" x2="886" y2="593" stroke="#047857" stroke-width="2" marker-end="url(#arr-emerald)"/>
+
+  <!-- ==================== ZONE 5: BUS WRAPPERS & SILICON/FPGA TARGETS ==================== -->
+  <line x1="360" y1="644" x2="360" y2="660" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)" marker-start="url(#arr-slate)"/>
+  <line x1="990" y1="644" x2="990" y2="660" stroke="#047857" stroke-width="2" marker-end="url(#arr-emerald)" marker-start="url(#arr-emerald)"/>
+  <text x="372" y="656" class="mono" font-size="9" fill="#475569">64b Mem + Atomic + Snoop</text>
+  <text x="1002" y="656" class="mono" font-size="9" fill="#047857">L1I/L1D Refill + Ztso Snoop</text>
+
+  <!-- Left Bus Wrapper Card -->
+  <rect x="16" y="664" width="664" height="100" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+  <rect x="26" y="671" width="320" height="16" rx="4" fill="#F1F5F9"/>
+  <text x="34" y="683" class="sans zone-lbl" fill="#1E293B">5A. Standard 64-Bit SoC Bus Wrapper Layer</text>
+  <text x="668" y="683" text-anchor="end" class="mono micro">10/10 SBY Proved • 0 $mod/$dlatch</text>
+
+  <!-- AXI4 Pill -->
+  <rect x="26" y="693" width="206" height="60" rx="7" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.2"/>
+  <text x="129" y="709" text-anchor="middle" class="sans box-hdr" fill="#3730A3">AMBA AXI4 Master</text>
+  <text x="129" y="724" text-anchor="middle" class="sans micro">ID_W=4, LOCK, Snoop Sideband</text>
+  <text x="129" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#4338CA">2.20 kGE N45 • 3/3 ELF Boots</text>
+  <text x="129" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">Sky130/IHP 0-DRC P&amp;R</text>
+
+  <!-- TileLink Pill -->
+  <rect x="244" y="693" width="210" height="60" rx="7" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.2"/>
+  <text x="349" y="709" text-anchor="middle" class="sans box-hdr" fill="#0F766E">TileLink TL-UH / TL-C</text>
+  <text x="349" y="724" text-anchor="middle" class="sans micro">A/B/C/D/E Channels (TL 1.8.1)</text>
+  <text x="349" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#0F766E">B-Probe → Ztso → C-ProbeAck</text>
+  <text x="349" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">2.77 kGE N45 • 1,362 MHz STA</text>
+
+  <!-- Wishbone Pill -->
+  <rect x="466" y="693" width="204" height="60" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.2"/>
+  <text x="568" y="709" text-anchor="middle" class="sans box-hdr" fill="#047857">Wishbone B4 Pipelined</text>
+  <text x="568" y="724" text-anchor="middle" class="sans micro">CYC/STB/WE/SEL/LOCK/STALL</text>
+  <text x="568" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#047857">2.18 kGE N45 • OpenLane Ready</text>
+  <text x="568" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">Sky130/IHP 0-DRC &amp; Tang 138K</text>
+
+  <!-- Right Foundry & FPGA Card -->
+  <rect x="696" y="664" width="568" height="100" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+  <rect x="706" y="671" width="322" height="16" rx="4" fill="#F1F5F9"/>
+  <text x="714" y="683" class="sans zone-lbl" fill="#1E293B">5B. 5 Foundry Node Packs &amp; FPGA Target</text>
+  <text x="1254" y="683" text-anchor="end" class="mono micro">§10.3 Measured vs Analytical</text>
+
+  <!-- 5 Node Badges -->
+  <rect x="706" y="693" width="104" height="27" rx="5" fill="#ECFDF5" stroke="#059669" stroke-width="1"/>
+  <text x="758" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#047857">Sky130HD</text>
+  <text x="758" y="716" text-anchor="middle" class="mono" font-size="8" fill="#065F46">0-DRC P&amp;R</text>
+
+  <rect x="817" y="693" width="106" height="27" rx="5" fill="#ECFDF5" stroke="#059669" stroke-width="1"/>
+  <text x="870" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#047857">IHP SG13G2</text>
+  <text x="870" y="716" text-anchor="middle" class="mono" font-size="8" fill="#065F46">0-DRC P&amp;R</text>
+
+  <rect x="930" y="693" width="102" height="27" rx="5" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1"/>
+  <text x="981" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#3730A3">Nangate45</text>
+  <text x="981" y="716" text-anchor="middle" class="mono" font-size="8" fill="#4338CA">OpenROAD STA</text>
+
+  <rect x="1039" y="693" width="104" height="27" rx="5" fill="#F8FAFC" stroke="#64748B" stroke-width="1" stroke-dasharray="3 2"/>
+  <text x="1091" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#334155">28nm / 12nm</text>
+  <text x="1091" y="716" text-anchor="middle" class="mono" font-size="8" fill="#64748B">ECC/MBIST Tpl</text>
+
+  <rect x="1150" y="693" width="104" height="27" rx="5" fill="#F8FAFC" stroke="#64748B" stroke-width="1" stroke-dasharray="3 2"/>
+  <text x="1202" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#334155">5nm / 3nm</text>
+  <text x="1202" y="716" text-anchor="middle" class="mono" font-size="8" fill="#64748B">Dual-Rail Tpl</text>
+
+  <!-- Tang Mega 138K FPGA Target Strip (clean spacing, zero overlap!) -->
+  <rect x="706" y="726" width="548" height="27" rx="5" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.1"/>
+  <text x="716" y="743" class="sans" font-size="9.8" font-weight="700" fill="#9A3412">FPGA: Sipeed Tang Mega 138K (GW5AST-138B)</text>
+  <text x="1244" y="743" text-anchor="end" class="mono" font-size="8.8" fill="#C2410C">Live 8N1 UART+Wasm Boot • 63.8% Gowin LUTs</text>
+</svg>
