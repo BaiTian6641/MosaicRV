@@ -1,15 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-// MosaicRV -- MP-04 + MP-06 + Wave 11B: Clean-only Tile-L0 Sector Buffer.
+// MosaicRV -- MP-04 + MP-06 + Wave 11B + Wave 14A-1: Clean-only Tile-L0 Sector
+// Buffer with Reset-Free 1D `$mem_v2` SRAM Sub-Banks & Hybrid Hard-DTCM Partition.
 //
 // Properties enforced:
-//   * Legacy mode (`BANKED_EN = 0`, default for W2 / p0..p3 bit-exactness):
-//     SETS=16, WAYS=2, 64B line = 4 x 16B sectors (8 x 64-bit words), 2R1W.
-//   * Wave 11B Banked mode (`BANKED_EN = 1`, W4..W10):
-//     2 independent `pa[6]` even/odd banks (`mosaic_tile_l0_bank`), each an
-//     unreset 1R1W synchronous SRAM (`SYNC_DATA_RD = 1`) with 0-wait-cycle tag
-//     hit, dual parallel L1D fill ports (`fill_*` + `fill2_*`), shared-line
-//     dual-hit read, and single-port byte-exact committed-store update-on-hit
-//     (`st_upd_en_i`).
+//   * Legacy mode (`BANKED_EN = 0`, W1/W1.5/W2/W4-MCU / p0..p3 bit-exact):
+//     1D reset-free 512b line data SRAM (`data_mem_q[LINES]`, 2R1W) + per-way
+//     1D reset-free packed tag+domain SRAMs (`g_way_tag[w].way_tag_q[SETS]`,
+//     4R1W) written in clock-only `always_ff @(posedge clk_i)` blocks with
+//     single-port byte-enabled write/scrub arbitration and set-indexed
+//     invalidation (`0` bulk reset muxes, `0` CAM arrays, `0` `$mod`/`$div`).
+//   * Wave 11B + 14A-1 Banked mode (`BANKED_EN = 1`, W4..W10):
+//     2 or 4 independent XOR-hashed banks (`mosaic_tile_l0_bank`), each with an
+//     unreset 1R1W synchronous data SRAM (`SYNC_DATA_RD = 1`) + per-way 1D
+//     packed tag SRAMs (3R1W) with 0-wait-cycle tag hit, dual parallel L1D fill
+//     ports (`fill_*` + `fill2_*`), shared-line dual-hit read, and single-port
+//     byte-exact committed-store update-on-hit (`st_upd_en_i`).
+//   * Optional Hybrid Hard-DTCM Partition (`ENABLE_DTCM_MODE = 1`, default `0`):
+//     Reserves top `DTCM_WAYS` ways (default half of `WAYS`) as deterministic
+//     direct-mapped Hard-DTCM within `DTCM_BASE_PA` (zero cache eviction,
+//     0-wait deterministic hit, full coherence & zero-scrub security).
 //   * Clean-only & confidence-tiered install: installs ONLY when
 //       fill_valid_i && fill_clean_ok_i && (fill_conf_i >= 2'd2) &&
 //       (fill_sector_mask_i != 4'b0000) && !same_cycle_inv_fill.
@@ -35,12 +44,15 @@
 `default_nettype none
 
 module mosaic_tile_l0 #(
-    parameter int unsigned SETS           = 16,
-    parameter int unsigned WAYS           = 2,
-    parameter int unsigned LINES_PER_PAGE = 1,
-    parameter bit          BANKED_EN      = 1'b0,
-    parameter bit          SYNC_DATA_RD   = 1'b0,
-    parameter int unsigned NUM_BANKS      = 2
+    parameter int unsigned SETS             = 16,
+    parameter int unsigned WAYS             = 2,
+    parameter int unsigned LINES_PER_PAGE   = 1,
+    parameter bit          BANKED_EN        = 1'b0,
+    parameter bit          SYNC_DATA_RD     = 1'b0,
+    parameter int unsigned NUM_BANKS        = 2,
+    parameter bit          ENABLE_DTCM_MODE = 1'b0,
+    parameter int unsigned DTCM_WAYS        = 0,
+    parameter logic [63:0] DTCM_BASE_PA     = 64'h0000_0000_2000_0000
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -160,7 +172,9 @@ module mosaic_tile_l0 #(
     input  logic [63:0]  inv_l1_evict_pa_i      = 64'd0,
     /* verilator lint_on UNUSEDSIGNAL */
     input  logic         inv_page_i             = 1'b0,
+    /* verilator lint_off UNUSEDSIGNAL */
     input  logic [51:0]  inv_page_ppn_i         = 52'd0,
+    /* verilator lint_on UNUSEDSIGNAL */
     input  logic         inv_context_i,
     input  logic         inv_context_by_asid_i,
     input  logic [15:0]  inv_context_asid_i,
@@ -241,7 +255,9 @@ module mosaic_tile_l0 #(
 `endif
 
     // =========================================================================
-    // Generate Mode 0: Legacy Monolithic Path (W2 / p0..p3 100% Bit-Exact)
+    // Generate Mode 0: Legacy Monolithic Path (W1/W1.5/W2/W4-MCU 100% Cycle-Exact)
+    // Wave 14A-1: Reset-free 1D 512b data SRAM (2R1W) + per-way 1D packed
+    // tag+domain SRAMs (4R1W) + set-indexed invalidation + optional Hard-DTCM.
     // =========================================================================
     generate
         if (!BANKED_EN) begin : g_legacy
@@ -249,7 +265,6 @@ module mosaic_tile_l0 #(
             localparam int unsigned WAY_W          = (WAYS <= 1) ? 1 : $clog2(WAYS);
             localparam int unsigned LINES          = SETS * WAYS;
             localparam int unsigned IDX_W          = (LINES <= 1) ? 1 : $clog2(LINES);
-            localparam int unsigned WORDS_PER_LINE = 8;
             localparam int unsigned SUB_W          = ((LINES_PER_PAGE > 1) && (SET_W >= 4)) ? 2 : 0;
             localparam int unsigned PPN_SET_W      = SET_W - SUB_W;
             localparam int unsigned LPP_PER_SET_R  = (LINES_PER_PAGE <= 1) ? 1
@@ -257,27 +272,41 @@ module mosaic_tile_l0 #(
             localparam int unsigned LPP_PER_SET    = (LPP_PER_SET_R > WAYS) ? WAYS : LPP_PER_SET_R;
             localparam int unsigned LPP_CNT_W      = $clog2(WAYS + 1);
 
-            // Metadata arrays indexed by {set, way}
-            logic [LINES-1:0] valid_q;
-            logic [57:0]      pa_line_q       [0:LINES-1];
-            logic [3:0]       sector_valid_q  [0:LINES-1];
-            logic [15:0]      line_inst_gen_q [0:LINES-1];
-            logic [15:0]      line_ver_q      [0:LINES-1];
-            logic [15:0]      perm_gen_q      [0:LINES-1];
-            logic [15:0]      asid_q          [0:LINES-1];
-            logic [15:0]      owner_gen_q     [0:LINES-1];
-            logic [1:0]       hart_id_q       [0:LINES-1];
-            logic [1:0]       priv_q          [0:LINES-1];
-            logic [LINES-1:0] virt_q;
-            logic [13:0]      vmid_q          [0:LINES-1];
-            logic [LINES-1:0] spec_q;
-            /* verilator lint_off UNUSEDSIGNAL */
-            logic [SETS-1:0]  plru_q;
-            logic [WAY_W-1:0] rr_q            [0:SETS-1];
-            /* verilator lint_on UNUSEDSIGNAL */
+            // Hybrid Hard-DTCM way partition parameters (0 extra gates when ENABLE_DTCM_MODE=0)
+            localparam int unsigned DTCM_W_REQ     = (DTCM_WAYS == 0) ? ((WAYS >= 2) ? (WAYS / 2) : 1) : DTCM_WAYS;
+            localparam int unsigned DTCM_W_EFF     = ENABLE_DTCM_MODE
+                                                   ? ((DTCM_W_REQ > WAYS) ? WAYS : DTCM_W_REQ)
+                                                   : 0;
+            localparam int unsigned CACHE_WAYS     = WAYS - DTCM_W_EFF;
+            localparam int unsigned DTCM_WAY_LO    = CACHE_WAYS;
+            localparam int unsigned DTCM_W_SAFE    = (DTCM_W_EFF < 1) ? 1 : DTCM_W_EFF;
+            localparam int unsigned DTCM_WAY_W     = (DTCM_W_SAFE <= 1) ? 1 : $clog2(DTCM_W_SAFE);
+            localparam int unsigned DTCM_SET_W     = (SETS <= 1) ? 0 : SET_W;
+            localparam int unsigned DTCM_WAY_SH    = (DTCM_W_SAFE <= 1) ? 0 : DTCM_WAY_W;
+            localparam int unsigned DTCM_WIN_W     = 6 + DTCM_SET_W + DTCM_WAY_SH;
 
-            // 64-bit word data array: index = {line_idx, word_idx[2:0]}
-            logic [63:0] data_mem_q [0:LINES*WORDS_PER_LINE-1];
+            // -----------------------------------------------------------------
+            // Compact Resettable Control State
+            // -----------------------------------------------------------------
+            logic [LINES-1:0] valid_q;
+            logic [3:0]       sector_valid_q [0:LINES-1];
+            logic [LINES-1:0] spec_q;
+            logic [LINES-1:0] scrub_pend_q;
+            /* verilator lint_off UNUSEDSIGNAL */
+            logic [LINES-1:0] sram_clean_q;
+            logic [SETS-1:0]  plru_q;
+            logic [WAY_W-1:0] rr_q           [0:SETS-1];
+            /* verilator lint_on UNUSEDSIGNAL */
+            logic [IDX_W-1:0] scrub_ptr_q;
+            logic [SET_W-1:0] last_spec_set_q;
+
+            // -----------------------------------------------------------------
+            // Unreset Bulk 1D Per-Sector Data SRAMs (4x 128b sub-banks, 2R1W)
+            // -----------------------------------------------------------------
+            (* ram_style = "block" *) logic [127:0] data_sec0_q [0:LINES-1];
+            (* ram_style = "block" *) logic [127:0] data_sec1_q [0:LINES-1];
+            (* ram_style = "block" *) logic [127:0] data_sec2_q [0:LINES-1];
+            (* ram_style = "block" *) logic [127:0] data_sec3_q [0:LINES-1];
 
             // Counters
             logic [31:0] hit_ctr_q;
@@ -296,6 +325,10 @@ module mosaic_tile_l0 #(
             logic [2:0]  upd_word_c;
             logic [1:0]  upd_sec_c;
             logic [SET_W-1:0] req_set_c, req2_set_c, fill_set_c;
+            logic [SET_W-1:0] store_set_c, upd_set_c, amo_set_c, snoop_set_c, cmo_set_c, l1_evict_set_c;
+            /* verilator lint_off UNUSEDSIGNAL */
+            logic [SET_W-1:0] inv_page_set_c;
+            /* verilator lint_on UNUSEDSIGNAL */
 
             assign req_pa_line_c   = req_pa_i[63:6];
             assign req2_pa_line_c  = req2_pa_i[63:6];
@@ -312,20 +345,104 @@ module mosaic_tile_l0 #(
             assign cmo_line_c      = inv_cmo_pa_i[63:6];
             assign l1_evict_line_c = inv_l1_evict_pa_i[63:6];
 
-            if (SUB_W == 0) begin : g_set_strict
-                assign req_set_c  = page_mode_i ? req_pa_i[12 +: SET_W]  : req_pa_i[6 +: SET_W];
-                assign req2_set_c = page_mode_i ? req2_pa_i[12 +: SET_W] : req2_pa_i[6 +: SET_W];
-                assign fill_set_c = page_mode_i ? fill_pa_i[12 +: SET_W] : fill_pa_i[6 +: SET_W];
+            // Optional Hard-DTCM window detection & deterministic way index
+            logic             req_is_dtcm_c, req2_is_dtcm_c, fill_is_dtcm_c;
+            logic             store_is_dtcm_c, upd_is_dtcm_c, amo_is_dtcm_c;
+            logic             snoop_is_dtcm_c, cmo_is_dtcm_c, l1_evict_is_dtcm_c;
+            /* verilator lint_off UNUSEDSIGNAL */
+            logic [WAY_W-1:0] req_dtcm_way_c, req2_dtcm_way_c, fill_dtcm_way_c;
+            /* verilator lint_on UNUSEDSIGNAL */
+
+            if (ENABLE_DTCM_MODE) begin : g_dtcm_decode
+                assign req_is_dtcm_c      = (req_pa_i[63:DTCM_WIN_W]          == DTCM_BASE_PA[63:DTCM_WIN_W]);
+                assign req2_is_dtcm_c     = (req2_pa_i[63:DTCM_WIN_W]         == DTCM_BASE_PA[63:DTCM_WIN_W]);
+                assign fill_is_dtcm_c     = (fill_pa_i[63:DTCM_WIN_W]         == DTCM_BASE_PA[63:DTCM_WIN_W]);
+                assign store_is_dtcm_c    = (inv_store_pa_i[63:DTCM_WIN_W]    == DTCM_BASE_PA[63:DTCM_WIN_W]);
+                assign upd_is_dtcm_c      = (upd_store_pa_i[63:DTCM_WIN_W]    == DTCM_BASE_PA[63:DTCM_WIN_W]);
+                assign amo_is_dtcm_c      = (inv_amo_pa_i[63:DTCM_WIN_W]      == DTCM_BASE_PA[63:DTCM_WIN_W]);
+                assign snoop_is_dtcm_c    = (inv_snoop_pa_i[63:DTCM_WIN_W]    == DTCM_BASE_PA[63:DTCM_WIN_W]);
+                assign cmo_is_dtcm_c      = (inv_cmo_pa_i[63:DTCM_WIN_W]      == DTCM_BASE_PA[63:DTCM_WIN_W]);
+                assign l1_evict_is_dtcm_c = (inv_l1_evict_pa_i[63:DTCM_WIN_W] == DTCM_BASE_PA[63:DTCM_WIN_W]);
+
+                if (DTCM_W_EFF <= 1) begin : g_dtcm_way1
+                    assign req_dtcm_way_c  = WAY_W'(DTCM_WAY_LO);
+                    assign req2_dtcm_way_c = WAY_W'(DTCM_WAY_LO);
+                    assign fill_dtcm_way_c = WAY_W'(DTCM_WAY_LO);
+                end else begin : g_dtcm_wayn
+                    assign req_dtcm_way_c  = WAY_W'(DTCM_WAY_LO) +
+                                             WAY_W'(req_pa_i[(6 + DTCM_SET_W) +: DTCM_WAY_W]);
+                    assign req2_dtcm_way_c = WAY_W'(DTCM_WAY_LO) +
+                                             WAY_W'(req2_pa_i[(6 + DTCM_SET_W) +: DTCM_WAY_W]);
+                    assign fill_dtcm_way_c = WAY_W'(DTCM_WAY_LO) +
+                                             WAY_W'(fill_pa_i[(6 + DTCM_SET_W) +: DTCM_WAY_W]);
+                end
+            end else begin : g_dtcm_off
+                assign req_is_dtcm_c      = 1'b0;
+                assign req2_is_dtcm_c     = 1'b0;
+                assign fill_is_dtcm_c     = 1'b0;
+                assign store_is_dtcm_c    = 1'b0;
+                assign upd_is_dtcm_c      = 1'b0;
+                assign amo_is_dtcm_c      = 1'b0;
+                assign snoop_is_dtcm_c    = 1'b0;
+                assign cmo_is_dtcm_c      = 1'b0;
+                assign l1_evict_is_dtcm_c = 1'b0;
+                assign req_dtcm_way_c     = {WAY_W{1'b0}};
+                assign req2_dtcm_way_c    = {WAY_W{1'b0}};
+                assign fill_dtcm_way_c    = {WAY_W{1'b0}};
+            end
+
+            // Set index computation (shared across lookup0/1, fill, and set-indexed inv)
+            if (SETS <= 1) begin : g_set_single
+                assign req_set_c      = {SET_W{1'b0}};
+                assign req2_set_c     = {SET_W{1'b0}};
+                assign fill_set_c     = {SET_W{1'b0}};
+                assign store_set_c    = {SET_W{1'b0}};
+                assign upd_set_c      = {SET_W{1'b0}};
+                assign amo_set_c      = {SET_W{1'b0}};
+                assign snoop_set_c    = {SET_W{1'b0}};
+                assign cmo_set_c      = {SET_W{1'b0}};
+                assign l1_evict_set_c = {SET_W{1'b0}};
+                assign inv_page_set_c = {SET_W{1'b0}};
+            end else if (SUB_W == 0) begin : g_set_strict
+                assign req_set_c      = (page_mode_i && !req_is_dtcm_c)      ? req_pa_i[12 +: SET_W]          : req_pa_i[6 +: SET_W];
+                assign req2_set_c     = (page_mode_i && !req2_is_dtcm_c)     ? req2_pa_i[12 +: SET_W]         : req2_pa_i[6 +: SET_W];
+                assign fill_set_c     = (page_mode_i && !fill_is_dtcm_c)     ? fill_pa_i[12 +: SET_W]         : fill_pa_i[6 +: SET_W];
+                assign store_set_c    = (page_mode_i && !store_is_dtcm_c)    ? inv_store_pa_i[12 +: SET_W]    : inv_store_pa_i[6 +: SET_W];
+                assign upd_set_c      = (page_mode_i && !upd_is_dtcm_c)      ? upd_store_pa_i[12 +: SET_W]    : upd_store_pa_i[6 +: SET_W];
+                assign amo_set_c      = (page_mode_i && !amo_is_dtcm_c)      ? inv_amo_pa_i[12 +: SET_W]      : inv_amo_pa_i[6 +: SET_W];
+                assign snoop_set_c    = (page_mode_i && !snoop_is_dtcm_c)    ? inv_snoop_pa_i[12 +: SET_W]    : inv_snoop_pa_i[6 +: SET_W];
+                assign cmo_set_c      = (page_mode_i && !cmo_is_dtcm_c)      ? inv_cmo_pa_i[12 +: SET_W]      : inv_cmo_pa_i[6 +: SET_W];
+                assign l1_evict_set_c = (page_mode_i && !l1_evict_is_dtcm_c) ? inv_l1_evict_pa_i[12 +: SET_W] : inv_l1_evict_pa_i[6 +: SET_W];
+                assign inv_page_set_c = inv_page_ppn_i[0 +: SET_W];
             end else begin : g_set_sub
-                assign req_set_c  = page_mode_i
-                                  ? {req_pa_i[12 +: PPN_SET_W], req_pa_i[6 +: SUB_W]}
-                                  : req_pa_i[6 +: SET_W];
-                assign req2_set_c = page_mode_i
-                                  ? {req2_pa_i[12 +: PPN_SET_W], req2_pa_i[6 +: SUB_W]}
-                                  : req2_pa_i[6 +: SET_W];
-                assign fill_set_c = page_mode_i
-                                  ? {fill_pa_i[12 +: PPN_SET_W], fill_pa_i[6 +: SUB_W]}
-                                  : fill_pa_i[6 +: SET_W];
+                assign req_set_c      = (page_mode_i && !req_is_dtcm_c)
+                                      ? {req_pa_i[12 +: PPN_SET_W], req_pa_i[6 +: SUB_W]}
+                                      : req_pa_i[6 +: SET_W];
+                assign req2_set_c     = (page_mode_i && !req2_is_dtcm_c)
+                                      ? {req2_pa_i[12 +: PPN_SET_W], req2_pa_i[6 +: SUB_W]}
+                                      : req2_pa_i[6 +: SET_W];
+                assign fill_set_c     = (page_mode_i && !fill_is_dtcm_c)
+                                      ? {fill_pa_i[12 +: PPN_SET_W], fill_pa_i[6 +: SUB_W]}
+                                      : fill_pa_i[6 +: SET_W];
+                assign store_set_c    = (page_mode_i && !store_is_dtcm_c)
+                                      ? {inv_store_pa_i[12 +: PPN_SET_W], inv_store_pa_i[6 +: SUB_W]}
+                                      : inv_store_pa_i[6 +: SET_W];
+                assign upd_set_c      = (page_mode_i && !upd_is_dtcm_c)
+                                      ? {upd_store_pa_i[12 +: PPN_SET_W], upd_store_pa_i[6 +: SUB_W]}
+                                      : upd_store_pa_i[6 +: SET_W];
+                assign amo_set_c      = (page_mode_i && !amo_is_dtcm_c)
+                                      ? {inv_amo_pa_i[12 +: PPN_SET_W], inv_amo_pa_i[6 +: SUB_W]}
+                                      : inv_amo_pa_i[6 +: SET_W];
+                assign snoop_set_c    = (page_mode_i && !snoop_is_dtcm_c)
+                                      ? {inv_snoop_pa_i[12 +: PPN_SET_W], inv_snoop_pa_i[6 +: SUB_W]}
+                                      : inv_snoop_pa_i[6 +: SET_W];
+                assign cmo_set_c      = (page_mode_i && !cmo_is_dtcm_c)
+                                      ? {inv_cmo_pa_i[12 +: PPN_SET_W], inv_cmo_pa_i[6 +: SUB_W]}
+                                      : inv_cmo_pa_i[6 +: SET_W];
+                assign l1_evict_set_c = (page_mode_i && !l1_evict_is_dtcm_c)
+                                      ? {inv_l1_evict_pa_i[12 +: PPN_SET_W], inv_l1_evict_pa_i[6 +: SUB_W]}
+                                      : inv_l1_evict_pa_i[6 +: SET_W];
+                assign inv_page_set_c = {inv_page_ppn_i[0 +: PPN_SET_W], {SUB_W{1'b0}}};
             end
 
             // Request sector mask & line-crossing check (Port 0 & Port 1)
@@ -373,8 +490,6 @@ module mosaic_tile_l0 #(
                 end
             end
 
-            logic [LINES-1:0] inv_entry_mask_c;
-            logic [LINES-1:0] upd_entry_mask_c;
             logic             inv_any_req_c;
             logic             inv_any_req2_c;
             logic             inv_any_fill_c;
@@ -420,27 +535,329 @@ module mosaic_tile_l0 #(
                                     (inv_l1_evict_i   && (l1_evict_line_c == fill_pa_line_c)) ||
                                     (spec_squash_i    && fill_spec_i);
 
-            always_comb begin : inv_mask_comb
-                inv_entry_mask_c = {LINES{1'b0}};
-                upd_entry_mask_c = {LINES{1'b0}};
-                for (int unsigned idx = 0; idx < LINES; idx++) begin
-                    if (valid_q[idx]) begin
-                        if (inv_all_i ||
-                            (inv_context_i    && (!inv_context_by_asid_i || (asid_q[idx] == inv_context_asid_i))) ||
-                            (inv_page_i       && (pa_line_q[idx][57:6] == inv_page_ppn_i)) ||
-                            (eff_inv_store_c  && (pa_line_q[idx] == store_line_c))    ||
-                            (eff_upd_as_inv_c && (pa_line_q[idx] == upd_line_c))      ||
-                            (eff_upd_store_c  && (pa_line_q[idx] == upd_line_c) && !sector_valid_q[idx][upd_sec_c]) ||
-                            (inv_amo_i        && (pa_line_q[idx] == amo_line_c))      ||
-                            (eff_inv_snoop_c  && (pa_line_q[idx] == snoop_line_c))    ||
-                            (inv_cmo_i        && (pa_line_q[idx] == cmo_line_c))      ||
-                            (inv_l1_evict_i   && (pa_line_q[idx] == l1_evict_line_c)) ||
-                            (spec_squash_i    && spec_q[idx])) begin
-                            inv_entry_mask_c[idx] = 1'b1;
-                        end else if (eff_upd_store_c && (pa_line_q[idx] == upd_line_c)) begin
-                            upd_entry_mask_c[idx] = 1'b1;
+            // -----------------------------------------------------------------
+            // Set-Indexed Invalidation Probe Address (2:1 mux, RD=4 on way_tag_q)
+            // Exact tag probe serves `eff_upd_store_c` (in-place byte update) and
+            // `inv_page_i` (SUB_W==0); rare line invalidations flush their exact
+            // 1 set via `valid_q` with zero tag reads and zero CAM explosion.
+            // -----------------------------------------------------------------
+            logic [SET_W-1:0] inv_probe_set_c;
+            assign inv_probe_set_c = eff_upd_store_c ? upd_set_c : inv_page_set_c;
+
+            // -----------------------------------------------------------------
+            // 7-Bank Per-Field Way-Grouped 1D Unreset Tag+Domain SRAMs
+            //   - pa_sram_q   : WAYS * 58b (PA line tags, RD=4, WR=1)
+            //   - igen_sram_q : WAYS * 16b (line_inst_gen, RD=3, WR=1)
+            //   - ver_sram_q  : WAYS * 16b (line_ver,      RD=3, WR=1)
+            //   - perm_sram_q : WAYS * 16b (perm_gen,      RD=3, WR=1)
+            //   - asid_sram_q : WAYS * 16b (asid,          RD=3, WR=1)
+            //   - own_sram_q  : WAYS * 16b (owner_gen,     RD=3, WR=1)
+            //   - dom_sram_q  : WAYS * 19b ({hart,priv,virt,vmid}, RD=3, WR=1)
+            // Every bank >= 2048b on W4-MCU (7 clean `$mem_v2` tag SRAMs + 4 data SRAMs)
+            // -----------------------------------------------------------------
+            localparam int unsigned PA_W  = 58;
+            localparam int unsigned DOM_W = 19;
+
+            logic             fill_ok_c;
+            logic [WAY_W-1:0] fill_way_c;
+
+            logic [SET_W-1:0] dbg_set_full_c;
+            logic [WAY_W-1:0] dbg_way_full_c;
+
+            /* verilator lint_off UNUSEDSIGNAL */
+            logic [5:0] dbg_set_cat_c;
+            logic [1:0] dbg_way_cat_c;
+            /* verilator lint_on UNUSEDSIGNAL */
+            assign dbg_set_cat_c  = {dbg_set_hi_i, dbg_set_i};
+            assign dbg_way_cat_c  = {dbg_way_hi_i, dbg_way_i};
+            assign dbg_set_full_c = (SETS <= 1) ? {SET_W{1'b0}} : dbg_set_cat_c[SET_W-1:0];
+            assign dbg_way_full_c = (WAYS <= 1) ? {WAY_W{1'b0}} : dbg_way_cat_c[WAY_W-1:0];
+
+`ifdef FORMAL
+            (* anyconst *) logic [3:0] f_sym_set;
+            (* anyconst *) logic [1:0] f_sym_sec;
+            (* anyconst *) logic [2:0] f_sym_byte;
+`endif
+
+            logic [(WAYS*PA_W)-1:0]  req_pa_row_w,   req2_pa_row_w,   fill_pa_row_w,   inv_pa_row_w;
+            logic [(WAYS*16)-1:0]    req_igen_row_w, req2_igen_row_w, fill_igen_row_w;
+            logic [(WAYS*16)-1:0]    req_ver_row_w,  req2_ver_row_w,  fill_ver_row_w;
+            logic [(WAYS*16)-1:0]    req_perm_row_w, req2_perm_row_w, fill_perm_row_w;
+            logic [(WAYS*16)-1:0]    req_asid_row_w, req2_asid_row_w, fill_asid_row_w;
+            logic [(WAYS*16)-1:0]    req_own_row_w,  req2_own_row_w,  fill_own_row_w;
+            logic [(WAYS*DOM_W)-1:0] req_dom_row_w,  req2_dom_row_w,  fill_dom_row_w;
+            /* verilator lint_off UNUSEDSIGNAL */
+            logic [(WAYS*PA_W)-1:0]  dbg_pa_row_w;
+            logic [(WAYS*16)-1:0]    dbg_igen_row_w;
+            logic [(WAYS*16)-1:0]    dbg_ver_row_w;
+            /* verilator lint_on UNUSEDSIGNAL */
+`ifdef FORMAL
+            logic [(WAYS*PA_W)-1:0]  f_sym_pa_row_w;
+            logic [(WAYS*16)-1:0]    f_sym_igen_row_w;
+            logic [(WAYS*16)-1:0]    f_sym_ver_row_w;
+            logic [(WAYS*16)-1:0]    f_sym_perm_row_w;
+            logic [(WAYS*16)-1:0]    f_sym_asid_row_w;
+            logic [(WAYS*16)-1:0]    f_sym_own_row_w;
+            logic [(WAYS*DOM_W)-1:0] f_sym_dom_row_w;
+`endif
+
+            if (SETS <= 1) begin : g_tag_single
+                logic [(WAYS*PA_W)-1:0]  pa_tag_r;
+                logic [(WAYS*16)-1:0]    igen_tag_r;
+                logic [(WAYS*16)-1:0]    ver_tag_r;
+                logic [(WAYS*16)-1:0]    perm_tag_r;
+                logic [(WAYS*16)-1:0]    asid_tag_r;
+                logic [(WAYS*16)-1:0]    own_tag_r;
+                logic [(WAYS*DOM_W)-1:0] dom_tag_r;
+
+                always_ff @(posedge clk_i) begin : way_tag_sram_ff
+                    if (fill_ok_c) begin
+                        for (int unsigned w = 0; w < WAYS; w++) begin
+                            if ((WAYS == 1) || (fill_way_c == w[WAY_W-1:0])) begin
+                                pa_tag_r[w * PA_W    +: PA_W]   <= fill_pa_line_c;
+                                igen_tag_r[w * 16    +: 16]     <= fill_line_inst_gen_i;
+                                ver_tag_r[w * 16     +: 16]     <= fill_line_ver_i;
+                                perm_tag_r[w * 16    +: 16]     <= fill_perm_gen_i;
+                                asid_tag_r[w * 16    +: 16]     <= fill_asid_i;
+                                own_tag_r[w * 16     +: 16]     <= fill_owner_gen_i;
+                                dom_tag_r[w * DOM_W  +: DOM_W]  <= {fill_hart_id_i, fill_priv_i, fill_virt_i, fill_vmid_i};
+                            end
                         end
                     end
+                end
+                assign req_pa_row_w    = pa_tag_r;
+                assign req2_pa_row_w   = pa_tag_r;
+                assign fill_pa_row_w   = pa_tag_r;
+                assign inv_pa_row_w    = pa_tag_r;
+                assign req_igen_row_w  = igen_tag_r;
+                assign req2_igen_row_w = igen_tag_r;
+                assign fill_igen_row_w = igen_tag_r;
+                assign req_ver_row_w   = ver_tag_r;
+                assign req2_ver_row_w  = ver_tag_r;
+                assign fill_ver_row_w  = ver_tag_r;
+                assign req_perm_row_w  = perm_tag_r;
+                assign req2_perm_row_w = perm_tag_r;
+                assign fill_perm_row_w = perm_tag_r;
+                assign req_asid_row_w  = asid_tag_r;
+                assign req2_asid_row_w = asid_tag_r;
+                assign fill_asid_row_w = asid_tag_r;
+                assign req_own_row_w   = own_tag_r;
+                assign req2_own_row_w  = own_tag_r;
+                assign fill_own_row_w  = own_tag_r;
+                assign req_dom_row_w   = dom_tag_r;
+                assign req2_dom_row_w  = dom_tag_r;
+                assign fill_dom_row_w  = dom_tag_r;
+`ifdef SYNTHESIS
+                assign dbg_pa_row_w    = {(WAYS*PA_W){1'b0}};
+                assign dbg_igen_row_w  = {(WAYS*16){1'b0}};
+                assign dbg_ver_row_w   = {(WAYS*16){1'b0}};
+`else
+                assign dbg_pa_row_w    = pa_tag_r;
+                assign dbg_igen_row_w  = igen_tag_r;
+                assign dbg_ver_row_w   = ver_tag_r;
+`endif
+`ifdef FORMAL
+                assign f_sym_pa_row_w   = pa_tag_r;
+                assign f_sym_igen_row_w = igen_tag_r;
+                assign f_sym_ver_row_w  = ver_tag_r;
+                assign f_sym_perm_row_w = perm_tag_r;
+                assign f_sym_asid_row_w = asid_tag_r;
+                assign f_sym_own_row_w  = own_tag_r;
+                assign f_sym_dom_row_w  = dom_tag_r;
+`endif
+            end else begin : g_tag_arr
+                (* ram_style = "block" *) logic [(WAYS*PA_W)-1:0]  pa_sram_q   [0:SETS-1];
+                (* ram_style = "block" *) logic [(WAYS*16)-1:0]    igen_sram_q [0:SETS-1];
+                (* ram_style = "block" *) logic [(WAYS*16)-1:0]    ver_sram_q  [0:SETS-1];
+                (* ram_style = "block" *) logic [(WAYS*16)-1:0]    perm_sram_q [0:SETS-1];
+                (* ram_style = "block" *) logic [(WAYS*16)-1:0]    asid_sram_q [0:SETS-1];
+                (* ram_style = "block" *) logic [(WAYS*16)-1:0]    own_sram_q  [0:SETS-1];
+                (* ram_style = "block" *) logic [(WAYS*DOM_W)-1:0] dom_sram_q  [0:SETS-1];
+
+                always_ff @(posedge clk_i) begin : way_tag_sram_ff
+                    if (fill_ok_c) begin
+                        for (int unsigned w = 0; w < WAYS; w++) begin
+                            if ((WAYS == 1) || (fill_way_c == w[WAY_W-1:0])) begin
+                                pa_sram_q[fill_set_c][w * PA_W    +: PA_W]   <= fill_pa_line_c;
+                                igen_sram_q[fill_set_c][w * 16    +: 16]     <= fill_line_inst_gen_i;
+                                ver_sram_q[fill_set_c][w * 16     +: 16]     <= fill_line_ver_i;
+                                perm_sram_q[fill_set_c][w * 16    +: 16]     <= fill_perm_gen_i;
+                                asid_sram_q[fill_set_c][w * 16    +: 16]     <= fill_asid_i;
+                                own_sram_q[fill_set_c][w * 16     +: 16]     <= fill_owner_gen_i;
+                                dom_sram_q[fill_set_c][w * DOM_W  +: DOM_W]  <= {fill_hart_id_i, fill_priv_i, fill_virt_i, fill_vmid_i};
+                            end
+                        end
+                    end
+                end
+                assign req_pa_row_w    = pa_sram_q[req_set_c];
+                assign req2_pa_row_w   = pa_sram_q[req2_set_c];
+                assign fill_pa_row_w   = pa_sram_q[fill_set_c];
+                assign inv_pa_row_w    = pa_sram_q[inv_probe_set_c];
+                assign req_igen_row_w  = igen_sram_q[req_set_c];
+                assign req2_igen_row_w = igen_sram_q[req2_set_c];
+                assign fill_igen_row_w = igen_sram_q[fill_set_c];
+                assign req_ver_row_w   = ver_sram_q[req_set_c];
+                assign req2_ver_row_w  = ver_sram_q[req2_set_c];
+                assign fill_ver_row_w  = ver_sram_q[fill_set_c];
+                assign req_perm_row_w  = perm_sram_q[req_set_c];
+                assign req2_perm_row_w = perm_sram_q[req2_set_c];
+                assign fill_perm_row_w = perm_sram_q[fill_set_c];
+                assign req_asid_row_w  = asid_sram_q[req_set_c];
+                assign req2_asid_row_w = asid_sram_q[req2_set_c];
+                assign fill_asid_row_w = asid_sram_q[fill_set_c];
+                assign req_own_row_w   = own_sram_q[req_set_c];
+                assign req2_own_row_w  = own_sram_q[req2_set_c];
+                assign fill_own_row_w  = own_sram_q[fill_set_c];
+                assign req_dom_row_w   = dom_sram_q[req_set_c];
+                assign req2_dom_row_w  = dom_sram_q[req2_set_c];
+                assign fill_dom_row_w  = dom_sram_q[fill_set_c];
+`ifdef SYNTHESIS
+                assign dbg_pa_row_w    = {(WAYS*PA_W){1'b0}};
+                assign dbg_igen_row_w  = {(WAYS*16){1'b0}};
+                assign dbg_ver_row_w   = {(WAYS*16){1'b0}};
+`else
+                assign dbg_pa_row_w    = pa_sram_q[dbg_set_full_c];
+                assign dbg_igen_row_w  = igen_sram_q[dbg_set_full_c];
+                assign dbg_ver_row_w   = ver_sram_q[dbg_set_full_c];
+`endif
+`ifdef FORMAL
+                assign f_sym_pa_row_w   = pa_sram_q[SET_W'(f_sym_set)];
+                assign f_sym_igen_row_w = igen_sram_q[SET_W'(f_sym_set)];
+                assign f_sym_ver_row_w  = ver_sram_q[SET_W'(f_sym_set)];
+                assign f_sym_perm_row_w = perm_sram_q[SET_W'(f_sym_set)];
+                assign f_sym_asid_row_w = asid_sram_q[SET_W'(f_sym_set)];
+                assign f_sym_own_row_w  = own_sram_q[SET_W'(f_sym_set)];
+                assign f_sym_dom_row_w  = dom_sram_q[SET_W'(f_sym_set)];
+`endif
+            end
+
+            // -----------------------------------------------------------------
+            // Set-Indexed Invalidation & Single-Port Store-Update Mask Generation
+            // -----------------------------------------------------------------
+            logic [LINES-1:0] inv_entry_mask_c;
+            /* verilator lint_off UNUSEDSIGNAL */
+            logic [LINES-1:0] upd_entry_mask_c;
+            /* verilator lint_on UNUSEDSIGNAL */
+            logic [WAYS-1:0]  probe_inv_c;
+            logic             upd_fire_c;
+            logic [IDX_W-1:0] upd_target_idx_c;
+
+            logic [SETS-1:0]  inv_page_set_flush_c;
+            if (SETS <= 1) begin : g_invp_single
+                assign inv_page_set_flush_c = inv_page_i ? 1'b1 : 1'b0;
+            end else if (SUB_W == 0) begin : g_invp_strict
+                always_comb begin : invp_strict_comb
+                    inv_page_set_flush_c = {SETS{1'b0}};
+                    for (int unsigned s = 0; s < SETS; s++) begin
+                        if (inv_page_i) begin
+                            if (!page_mode_i || ENABLE_DTCM_MODE) begin
+                                inv_page_set_flush_c[s] = 1'b1;
+                            end else if (eff_upd_store_c && (s[SET_W-1:0] == inv_page_set_c)) begin
+                                inv_page_set_flush_c[s] = 1'b1;
+                            end
+                        end
+                    end
+                end
+            end else begin : g_invp_sub
+                always_comb begin : invp_sub_comb
+                    inv_page_set_flush_c = {SETS{1'b0}};
+                    for (int unsigned s = 0; s < SETS; s++) begin
+                        if (inv_page_i) begin
+                            if (!page_mode_i || ENABLE_DTCM_MODE) begin
+                                inv_page_set_flush_c[s] = 1'b1;
+                            end else if (s[SUB_W +: PPN_SET_W] == inv_page_ppn_i[0 +: PPN_SET_W]) begin
+                                inv_page_set_flush_c[s] = 1'b1;
+                            end
+                        end
+                    end
+                end
+            end
+
+            always_comb begin : inv_mask_comb
+                logic [WAYS-1:0]  probe_inv_v;
+                logic [WAYS-1:0]  probe_upd_v;
+                logic             upd_seen1_v, upd_multi_v;
+                logic [IDX_W-1:0] upd_idx_v;
+                logic [SETS-1:0]  set_flush_v;
+                logic [57:0]      tag_pa_v;
+                logic [IDX_W-1:0] p_idx_v, idx_v;
+                logic             exact_inv_page_v;
+
+                inv_entry_mask_c = {LINES{1'b0}};
+                upd_entry_mask_c = {LINES{1'b0}};
+                probe_inv_v      = {WAYS{1'b0}};
+                probe_upd_v      = {WAYS{1'b0}};
+                upd_seen1_v      = 1'b0;
+                upd_multi_v      = 1'b0;
+                upd_idx_v        = {IDX_W{1'b0}};
+                set_flush_v      = {SETS{1'b0}};
+                tag_pa_v         = 58'd0;
+                p_idx_v          = {IDX_W{1'b0}};
+                idx_v            = {IDX_W{1'b0}};
+
+                exact_inv_page_v = inv_page_i && page_mode_i && (SUB_W == 0) &&
+                                   !ENABLE_DTCM_MODE && (SETS > 1) && !eff_upd_store_c;
+
+                for (int unsigned s = 0; s < SETS; s++) begin
+                    set_flush_v[s] =
+                        inv_all_i ||
+                        inv_context_i ||
+                        inv_page_set_flush_c[s] ||
+                        (eff_inv_store_c  && (s[SET_W-1:0] == store_set_c)) ||
+                        (eff_upd_as_inv_c && (s[SET_W-1:0] == upd_set_c)) ||
+                        (inv_amo_i        && (s[SET_W-1:0] == amo_set_c)) ||
+                        (eff_inv_snoop_c  && (s[SET_W-1:0] == snoop_set_c)) ||
+                        (inv_cmo_i        && (s[SET_W-1:0] == cmo_set_c)) ||
+                        (inv_l1_evict_i   && (s[SET_W-1:0] == l1_evict_set_c));
+                end
+
+                for (int unsigned w = 0; w < WAYS; w++) begin
+                    p_idx_v  = (WAYS == 1) ? IDX_W'(inv_probe_set_c) : {inv_probe_set_c, w[WAY_W-1:0]};
+                    tag_pa_v = inv_pa_row_w[w * PA_W +: PA_W];
+                    if (valid_q[p_idx_v]) begin
+                        if (set_flush_v[inv_probe_set_c] ||
+                            (spec_squash_i && spec_q[p_idx_v]) ||
+                            (exact_inv_page_v && (tag_pa_v[57:6] == inv_page_ppn_i)) ||
+                            (eff_upd_store_c  && (tag_pa_v == upd_line_c) &&
+                                                 !sector_valid_q[p_idx_v][upd_sec_c])) begin
+                            probe_inv_v[w] = 1'b1;
+                        end else if (eff_upd_store_c && (tag_pa_v == upd_line_c)) begin
+                            probe_upd_v[w] = 1'b1;
+                            if (!upd_seen1_v) begin
+                                upd_seen1_v = 1'b1;
+                                upd_idx_v   = p_idx_v;
+                            end else begin
+                                upd_multi_v = 1'b1;
+                            end
+                        end
+                    end
+                end
+
+                for (int unsigned s = 0; s < SETS; s++) begin
+                    for (int unsigned w = 0; w < WAYS; w++) begin
+                        idx_v = (WAYS == 1) ? IDX_W'(s[SET_W-1:0]) : {s[SET_W-1:0], w[WAY_W-1:0]};
+                        if (valid_q[idx_v]) begin
+                            if (set_flush_v[s] || (spec_squash_i && spec_q[idx_v])) begin
+                                inv_entry_mask_c[idx_v] = 1'b1;
+                            end else if (s[SET_W-1:0] == inv_probe_set_c) begin
+                                if (probe_inv_v[w] || (upd_multi_v && probe_upd_v[w])) begin
+                                    inv_entry_mask_c[idx_v] = 1'b1;
+                                end else if (probe_upd_v[w]) begin
+                                    upd_entry_mask_c[idx_v] = 1'b1;
+                                end
+                            end
+                        end
+                    end
+                end
+
+                if (upd_multi_v) begin
+                    probe_inv_c      = probe_inv_v | probe_upd_v;
+                    upd_fire_c       = 1'b0;
+                    upd_target_idx_c = {IDX_W{1'b0}};
+                end else begin
+                    probe_inv_c      = probe_inv_v;
+                    upd_fire_c       = upd_seen1_v;
+                    upd_target_idx_c = upd_idx_v;
                 end
             end
 
@@ -452,47 +869,49 @@ module mosaic_tile_l0 #(
             logic [63:0]      hit_data_c, hit2_data_c;
 
             always_comb begin : lookup_comb
-                logic             ver_ok_v, dom_ok_v, tag_ok_v;
+                logic             ver_ok_v, dom_ok_v, tag_ok_v, way_en_v;
                 logic [IDX_W-1:0] r_idx_v;
                 logic [WAY_W-1:0] hw_v;
                 logic             found_v;
-                logic [2:0]       w0, w1;
-                logic [127:0]     two_words;
-                /* verilator lint_off UNUSEDSIGNAL */
-                logic [127:0]     shifted_words;
-                /* verilator lint_on UNUSEDSIGNAL */
+                logic [DOM_W-1:0] dm_v;
 
                 ver_ok_v    = 1'b0;
                 dom_ok_v    = 1'b0;
                 tag_ok_v    = 1'b0;
-                r_idx_v     = '0;
-                hw_v        = '0;
+                way_en_v    = 1'b0;
+                r_idx_v     = {IDX_W{1'b0}};
+                hw_v        = {WAY_W{1'b0}};
                 found_v     = 1'b0;
-                way_match_c = '0;
+                way_match_c = {WAYS{1'b0}};
+                dm_v        = {DOM_W{1'b0}};
 
                 for (int unsigned w = 0; w < WAYS; w++) begin
                     r_idx_v = (WAYS == 1) ? IDX_W'(req_set_c) : {req_set_c, w[WAY_W-1:0]};
+                    dm_v    = req_dom_row_w[w * DOM_W +: DOM_W];
+                    if (ENABLE_DTCM_MODE) begin
+                        way_en_v = req_is_dtcm_c ? (w[WAY_W-1:0] == req_dtcm_way_c) : (w < CACHE_WAYS);
+                    end else begin
+                        way_en_v = 1'b1;
+                    end
                     if (MUT_STALE_VER) begin
                         ver_ok_v = 1'b1;
                     end else begin
-                        ver_ok_v = (line_inst_gen_q[r_idx_v] == req_line_inst_gen_i) &&
-                                   (line_ver_q[r_idx_v]      == req_line_ver_i);
+                        ver_ok_v = (req_igen_row_w[w * 16 +: 16] == req_line_inst_gen_i) &&
+                                   (req_ver_row_w[w * 16  +: 16] == req_line_ver_i);
                     end
                     if (MUT_CROSS_PRIV_HIT) begin
                         dom_ok_v = 1'b1;
                     end else begin
-                        dom_ok_v = (hart_id_q[r_idx_v] == req_hart_id_i) &&
-                                   (priv_q[r_idx_v]    == req_priv_i)    &&
-                                   (virt_q[r_idx_v]    == req_virt_i)    &&
-                                   (vmid_q[r_idx_v]    == req_vmid_i);
+                        dom_ok_v = (dm_v == {req_hart_id_i, req_priv_i, req_virt_i, req_vmid_i});
                     end
-                    tag_ok_v = valid_q[r_idx_v] &&
-                               (pa_line_q[r_idx_v] == req_pa_line_c) &&
+                    tag_ok_v = way_en_v &&
+                               valid_q[r_idx_v] &&
+                               (req_pa_row_w[w * PA_W +: PA_W] == req_pa_line_c) &&
                                ((sector_valid_q[r_idx_v] & req_sec_mask_c) == req_sec_mask_c) &&
                                ver_ok_v && dom_ok_v &&
-                               (perm_gen_q[r_idx_v]  == req_perm_gen_i) &&
-                               (asid_q[r_idx_v]      == req_asid_i) &&
-                               (owner_gen_q[r_idx_v] == req_owner_gen_i);
+                               (req_perm_row_w[w * 16 +: 16] == req_perm_gen_i) &&
+                               (req_asid_row_w[w * 16 +: 16] == req_asid_i) &&
+                               (req_own_row_w[w * 16  +: 16] == req_owner_gen_i);
                     way_match_c[w] = tag_ok_v && !req_cross_64b_c;
                     if (!found_v && way_match_c[w]) begin
                         found_v = 1'b1;
@@ -503,61 +922,52 @@ module mosaic_tile_l0 #(
                 raw_hit_c = found_v;
                 hit_way_c = found_v ? hw_v : ((WAYS == 2) ? WAY_W'(1'b1) : {WAY_W{1'b0}});
                 hit_idx_c = (WAYS == 1) ? IDX_W'(req_set_c) : {req_set_c, hit_way_c};
-
-                w0 = req_pa_i[5:3];
-                w1 = (w0 == 3'd7) ? 3'd7 : (w0 + 3'd1);
-                two_words     = {data_mem_q[{hit_idx_c, w1}], data_mem_q[{hit_idx_c, w0}]};
-                shifted_words = two_words >> {req_pa_i[2:0], 3'b000};
-                case (req_size_i)
-                    2'd0:    hit_data_c = {56'd0, shifted_words[7:0]};
-                    2'd1:    hit_data_c = {48'd0, shifted_words[15:0]};
-                    2'd2:    hit_data_c = {32'd0, shifted_words[31:0]};
-                    default: hit_data_c = shifted_words[63:0];
-                endcase
             end
 
             always_comb begin : lookup2_comb
-                logic             ver_ok_v, dom_ok_v, tag_ok_v;
+                logic             ver_ok_v, dom_ok_v, tag_ok_v, way_en_v;
                 logic [IDX_W-1:0] r_idx_v;
                 logic [WAY_W-1:0] hw_v;
                 logic             found_v;
-                logic [2:0]       w0, w1;
-                logic [127:0]     two_words;
-                /* verilator lint_off UNUSEDSIGNAL */
-                logic [127:0]     shifted_words;
-                /* verilator lint_on UNUSEDSIGNAL */
+                logic [DOM_W-1:0] dm_v;
 
                 ver_ok_v     = 1'b0;
                 dom_ok_v     = 1'b0;
                 tag_ok_v     = 1'b0;
-                r_idx_v      = '0;
-                hw_v         = '0;
+                way_en_v     = 1'b0;
+                r_idx_v      = {IDX_W{1'b0}};
+                hw_v         = {WAY_W{1'b0}};
                 found_v      = 1'b0;
-                way_match2_c = '0;
+                way_match2_c = {WAYS{1'b0}};
+                dm_v         = {DOM_W{1'b0}};
 
                 for (int unsigned w = 0; w < WAYS; w++) begin
                     r_idx_v = (WAYS == 1) ? IDX_W'(req2_set_c) : {req2_set_c, w[WAY_W-1:0]};
+                    dm_v    = req2_dom_row_w[w * DOM_W +: DOM_W];
+                    if (ENABLE_DTCM_MODE) begin
+                        way_en_v = req2_is_dtcm_c ? (w[WAY_W-1:0] == req2_dtcm_way_c) : (w < CACHE_WAYS);
+                    end else begin
+                        way_en_v = 1'b1;
+                    end
                     if (MUT_STALE_VER) begin
                         ver_ok_v = 1'b1;
                     end else begin
-                        ver_ok_v = (line_inst_gen_q[r_idx_v] == req2_line_inst_gen_i) &&
-                                   (line_ver_q[r_idx_v]      == req2_line_ver_i);
+                        ver_ok_v = (req2_igen_row_w[w * 16 +: 16] == req2_line_inst_gen_i) &&
+                                   (req2_ver_row_w[w * 16  +: 16] == req2_line_ver_i);
                     end
                     if (MUT_CROSS_PRIV_HIT) begin
                         dom_ok_v = 1'b1;
                     end else begin
-                        dom_ok_v = (hart_id_q[r_idx_v] == req2_hart_id_i) &&
-                                   (priv_q[r_idx_v]    == req2_priv_i)    &&
-                                   (virt_q[r_idx_v]    == req2_virt_i)    &&
-                                   (vmid_q[r_idx_v]    == req2_vmid_i);
+                        dom_ok_v = (dm_v == {req2_hart_id_i, req2_priv_i, req2_virt_i, req2_vmid_i});
                     end
-                    tag_ok_v = valid_q[r_idx_v] &&
-                               (pa_line_q[r_idx_v] == req2_pa_line_c) &&
+                    tag_ok_v = way_en_v &&
+                               valid_q[r_idx_v] &&
+                               (req2_pa_row_w[w * PA_W +: PA_W] == req2_pa_line_c) &&
                                ((sector_valid_q[r_idx_v] & req2_sec_mask_c) == req2_sec_mask_c) &&
                                ver_ok_v && dom_ok_v &&
-                               (perm_gen_q[r_idx_v]  == req2_perm_gen_i) &&
-                               (asid_q[r_idx_v]      == req2_asid_i) &&
-                               (owner_gen_q[r_idx_v] == req2_owner_gen_i);
+                               (req2_perm_row_w[w * 16 +: 16] == req2_perm_gen_i) &&
+                               (req2_asid_row_w[w * 16 +: 16] == req2_asid_i) &&
+                               (req2_own_row_w[w * 16  +: 16] == req2_owner_gen_i);
                     way_match2_c[w] = tag_ok_v && !req2_cross_64b_c;
                     if (!found_v && way_match2_c[w]) begin
                         found_v = 1'b1;
@@ -568,96 +978,200 @@ module mosaic_tile_l0 #(
                 raw_hit2_c = found_v;
                 hit2_way_c = found_v ? hw_v : ((WAYS == 2) ? WAY_W'(1'b1) : {WAY_W{1'b0}});
                 hit2_idx_c = (WAYS == 1) ? IDX_W'(req2_set_c) : {req2_set_c, hit2_way_c};
-
-                w0 = req2_pa_i[5:3];
-                w1 = (w0 == 3'd7) ? 3'd7 : (w0 + 3'd1);
-                two_words     = {data_mem_q[{hit2_idx_c, w1}], data_mem_q[{hit2_idx_c, w0}]};
-                shifted_words = two_words >> {req2_pa_i[2:0], 3'b000};
-                case (req2_size_i)
-                    2'd0:    hit2_data_c = {56'd0, shifted_words[7:0]};
-                    2'd1:    hit2_data_c = {48'd0, shifted_words[15:0]};
-                    2'd2:    hit2_data_c = {32'd0, shifted_words[31:0]};
-                    default: hit2_data_c = shifted_words[63:0];
-                endcase
             end
 
             logic req_inv_blocked_c, req2_inv_blocked_c;
             assign req_inv_blocked_c  = inv_any_req_c || inv_entry_mask_c[hit_idx_c];
             assign req_hit_o          = req_valid_i && raw_hit_c && !req_inv_blocked_c;
             assign req_fallback_o     = req_valid_i && !req_hit_o;
-            assign req_data_o         = req_hit_o ? hit_data_c : 64'd0;
-            assign req_rdata_q_o      = 64'd0;
             assign req_hit_way_o      = hit_way_c[0];
 
             assign req2_inv_blocked_c = inv_any_req2_c || inv_entry_mask_c[hit2_idx_c];
             assign req2_hit_o         = req2_valid_i && raw_hit2_c && !req2_inv_blocked_c;
             assign req2_fallback_o    = req2_valid_i && !req2_hit_o;
-            assign req2_data_o        = req2_hit_o ? hit2_data_c : 64'd0;
-            assign req2_rdata_q_o     = 64'd0;
             assign req2_hit_way_o     = hit2_way_c[0];
 
-            // Fill victim selection & eviction-security gating
+            // Data SRAM read path (2R1W: 1 line read for Port 0 + 1 line read for Port 1)
+            if (SYNC_DATA_RD) begin : g_legacy_sync_rd
+                logic [511:0] sram_rline0_q, sram_rline1_q;
+                logic         r0_valid_q, r1_valid_q;
+                logic [5:0]   r0_off_q, r1_off_q;
+                logic [1:0]   r0_size_q, r1_size_q;
+
+                always_ff @(posedge clk_i) begin : legacy_sync_sram_rd_ff
+                    if (req_hit_o)  sram_rline0_q <= {data_sec3_q[hit_idx_c],  data_sec2_q[hit_idx_c],  data_sec1_q[hit_idx_c],  data_sec0_q[hit_idx_c]};
+                    if (req2_hit_o) sram_rline1_q <= {data_sec3_q[hit2_idx_c], data_sec2_q[hit2_idx_c], data_sec1_q[hit2_idx_c], data_sec0_q[hit2_idx_c]};
+                end
+
+                always_ff @(posedge clk_i) begin : legacy_sync_meta_ff
+                    if (rst_i) begin
+                        r0_valid_q <= 1'b0;
+                        r0_off_q   <= 6'd0;
+                        r0_size_q  <= 2'd0;
+                        r1_valid_q <= 1'b0;
+                        r1_off_q   <= 6'd0;
+                        r1_size_q  <= 2'd0;
+                    end else begin
+                        r0_valid_q <= req_hit_o;
+                        r0_off_q   <= req_pa_i[5:0];
+                        r0_size_q  <= req_size_i;
+                        r1_valid_q <= req2_hit_o;
+                        r1_off_q   <= req2_pa_i[5:0];
+                        r1_size_q  <= req2_size_i;
+                    end
+                end
+
+                always_comb begin : legacy_sync_extract_comb
+                    logic [2:0]   w0a, w0b, w1a, w1b;
+                    logic [127:0] tw0, tw1;
+                    /* verilator lint_off UNUSEDSIGNAL */
+                    logic [127:0] sh0, sh1;
+                    /* verilator lint_on UNUSEDSIGNAL */
+                    w0a = r0_off_q[5:3];
+                    w0b = (w0a == 3'd7) ? 3'd7 : (w0a + 3'd1);
+                    tw0 = {sram_rline0_q[w0b * 64 +: 64], sram_rline0_q[w0a * 64 +: 64]};
+                    sh0 = tw0 >> {r0_off_q[2:0], 3'b000};
+                    if (!r0_valid_q) begin
+                        req_rdata_q_o = 64'd0;
+                    end else begin
+                        case (r0_size_q)
+                            2'd0:    req_rdata_q_o = {56'd0, sh0[7:0]};
+                            2'd1:    req_rdata_q_o = {48'd0, sh0[15:0]};
+                            2'd2:    req_rdata_q_o = {32'd0, sh0[31:0]};
+                            default: req_rdata_q_o = sh0[63:0];
+                        endcase
+                    end
+
+                    w1a = r1_off_q[5:3];
+                    w1b = (w1a == 3'd7) ? 3'd7 : (w1a + 3'd1);
+                    tw1 = {sram_rline1_q[w1b * 64 +: 64], sram_rline1_q[w1a * 64 +: 64]};
+                    sh1 = tw1 >> {r1_off_q[2:0], 3'b000};
+                    if (!r1_valid_q) begin
+                        req2_rdata_q_o = 64'd0;
+                    end else begin
+                        case (r1_size_q)
+                            2'd0:    req2_rdata_q_o = {56'd0, sh1[7:0]};
+                            2'd1:    req2_rdata_q_o = {48'd0, sh1[15:0]};
+                            2'd2:    req2_rdata_q_o = {32'd0, sh1[31:0]};
+                            default: req2_rdata_q_o = sh1[63:0];
+                        endcase
+                    end
+                end
+
+                assign hit_data_c  = 64'd0;
+                assign hit2_data_c = 64'd0;
+                assign req_data_o  = 64'd0;
+                assign req2_data_o = 64'd0;
+            end else begin : g_legacy_comb_rd
+                always_comb begin : legacy_comb_extract
+                    logic [511:0] line0_v, line1_v;
+                    logic [2:0]   w0a, w0b, w1a, w1b;
+                    logic [127:0] tw0, tw1;
+                    /* verilator lint_off UNUSEDSIGNAL */
+                    logic [127:0] sh0, sh1;
+                    /* verilator lint_on UNUSEDSIGNAL */
+
+                    line0_v = {data_sec3_q[hit_idx_c], data_sec2_q[hit_idx_c], data_sec1_q[hit_idx_c], data_sec0_q[hit_idx_c]};
+                    w0a     = req_pa_i[5:3];
+                    w0b     = (w0a == 3'd7) ? 3'd7 : (w0a + 3'd1);
+                    tw0     = {line0_v[w0b * 64 +: 64], line0_v[w0a * 64 +: 64]};
+                    sh0     = tw0 >> {req_pa_i[2:0], 3'b000};
+                    case (req_size_i)
+                        2'd0:    hit_data_c = {56'd0, sh0[7:0]};
+                        2'd1:    hit_data_c = {48'd0, sh0[15:0]};
+                        2'd2:    hit_data_c = {32'd0, sh0[31:0]};
+                        default: hit_data_c = sh0[63:0];
+                    endcase
+
+                    line1_v = {data_sec3_q[hit2_idx_c], data_sec2_q[hit2_idx_c], data_sec1_q[hit2_idx_c], data_sec0_q[hit2_idx_c]};
+                    w1a     = req2_pa_i[5:3];
+                    w1b     = (w1a == 3'd7) ? 3'd7 : (w1a + 3'd1);
+                    tw1     = {line1_v[w1b * 64 +: 64], line1_v[w1a * 64 +: 64]};
+                    sh1     = tw1 >> {req2_pa_i[2:0], 3'b000};
+                    case (req2_size_i)
+                        2'd0:    hit2_data_c = {56'd0, sh1[7:0]};
+                        2'd1:    hit2_data_c = {48'd0, sh1[15:0]};
+                        2'd2:    hit2_data_c = {32'd0, sh1[31:0]};
+                        default: hit2_data_c = sh1[63:0];
+                    endcase
+                end
+
+                assign req_data_o     = req_hit_o  ? hit_data_c  : 64'd0;
+                assign req2_data_o    = req2_hit_o ? hit2_data_c : 64'd0;
+                assign req_rdata_q_o  = 64'd0;
+                assign req2_rdata_q_o = 64'd0;
+            end
+
+            // Fill victim selection & eviction-security gating.
+            // Strict single write port: mandatory `upd_fire_c` takes priority over advisory fill.
             logic [WAYS-1:0]  fill_merge_c;
-            logic [WAY_W-1:0] fill_way_c;
             logic [IDX_W-1:0] fill_target_idx_c;
             logic             fill_base_ok_c;
             logic             fill_refuse_evict_c;
-            logic             fill_ok_c;
             logic             fill_evicts_c;
 
             always_comb begin : fill_decide_comb
                 logic [WAYS-1:0]      dom_match_v, merge_raw_v, same_page_v;
-                logic [WAYS-1:0]      way_free_v, way_pin_v, way_spblk_v, way_evict_v;
+                logic [WAYS-1:0]      way_free_v, way_pin_v, way_spblk_v, way_evict_v, way_elig_v;
                 logic                 spec_conflict_v, merge_found_v, free_found_v;
                 logic                 sp_found_v, ev_found_v, sp_spec_found_v;
                 logic [WAY_W-1:0]     merge_w_v, free_w_v, sp_w_v, ev_w_v, sp_spec_w_v, vict_w_v, alt2_v;
                 logic [LPP_CNT_W-1:0] sp_cnt_v;
                 logic [IDX_W-1:0]     f_idx_v, r_idx_v;
+                logic [PA_W-1:0]      fpa_v;
 
-                dom_match_v     = '0;
-                merge_raw_v     = '0;
-                fill_merge_c    = '0;
-                same_page_v     = '0;
-                way_free_v      = '0;
-                way_pin_v       = '0;
-                way_spblk_v     = '0;
-                way_evict_v     = '0;
+                dom_match_v     = {WAYS{1'b0}};
+                merge_raw_v     = {WAYS{1'b0}};
+                fill_merge_c    = {WAYS{1'b0}};
+                same_page_v     = {WAYS{1'b0}};
+                way_free_v      = {WAYS{1'b0}};
+                way_pin_v       = {WAYS{1'b0}};
+                way_spblk_v     = {WAYS{1'b0}};
+                way_evict_v     = {WAYS{1'b0}};
+                way_elig_v      = {WAYS{1'b0}};
                 spec_conflict_v = 1'b0;
                 merge_found_v   = 1'b0;
                 free_found_v    = 1'b0;
                 sp_found_v      = 1'b0;
                 ev_found_v      = 1'b0;
                 sp_spec_found_v = 1'b0;
-                merge_w_v       = '0;
-                free_w_v        = '0;
-                sp_w_v          = '0;
-                ev_w_v          = '0;
-                sp_spec_w_v     = '0;
+                merge_w_v       = {WAY_W{1'b0}};
+                free_w_v        = {WAY_W{1'b0}};
+                sp_w_v          = {WAY_W{1'b0}};
+                ev_w_v          = {WAY_W{1'b0}};
+                sp_spec_w_v     = {WAY_W{1'b0}};
                 vict_w_v        = (WAYS == 2) ? WAY_W'(plru_q[fill_set_c]) : rr_q[fill_set_c];
                 alt2_v          = WAY_W'(~plru_q[fill_set_c]);
-                sp_cnt_v        = '0;
-                f_idx_v         = '0;
-                r_idx_v         = '0;
+                sp_cnt_v        = {LPP_CNT_W{1'b0}};
+                f_idx_v         = {IDX_W{1'b0}};
+                r_idx_v         = {IDX_W{1'b0}};
+                fpa_v           = {PA_W{1'b0}};
 
                 fill_base_ok_c = fill_valid_i && fill_clean_ok_i && (fill_conf_i >= 2'd2) &&
-                                 (fill_sector_mask_i != 4'b0000) && !inv_any_fill_c;
+                                 (fill_sector_mask_i != 4'b0000) &&
+                                 !inv_any_fill_c && !upd_fire_c &&
+                                 (!ENABLE_DTCM_MODE || fill_is_dtcm_c || (CACHE_WAYS > 0));
 
                 for (int unsigned w = 0; w < WAYS; w++) begin
                     f_idx_v = (WAYS == 1) ? IDX_W'(fill_set_c) : {fill_set_c, w[WAY_W-1:0]};
                     r_idx_v = (WAYS == 1) ? IDX_W'(req_set_c)  : {req_set_c,  w[WAY_W-1:0]};
+                    fpa_v   = fill_pa_row_w[w * PA_W +: PA_W];
 
-                    dom_match_v[w] = (hart_id_q[f_idx_v]   == fill_hart_id_i)  &&
-                                     (priv_q[f_idx_v]      == fill_priv_i)     &&
-                                     (virt_q[f_idx_v]      == fill_virt_i)     &&
-                                     (vmid_q[f_idx_v]      == fill_vmid_i)     &&
-                                     (perm_gen_q[f_idx_v]  == fill_perm_gen_i) &&
-                                     (asid_q[f_idx_v]      == fill_asid_i)     &&
-                                     (owner_gen_q[f_idx_v] == fill_owner_gen_i);
+                    if (ENABLE_DTCM_MODE) begin
+                        way_elig_v[w] = fill_is_dtcm_c ? (w[WAY_W-1:0] == fill_dtcm_way_c) : (w < CACHE_WAYS);
+                    end else begin
+                        way_elig_v[w] = 1'b1;
+                    end
 
-                    merge_raw_v[w] = valid_q[f_idx_v] && !inv_entry_mask_c[f_idx_v] &&
-                                     (pa_line_q[f_idx_v]       == fill_pa_line_c) &&
-                                     (line_inst_gen_q[f_idx_v] == fill_line_inst_gen_i) &&
-                                     (line_ver_q[f_idx_v]      == fill_line_ver_i) &&
+                    dom_match_v[w] = (fill_dom_row_w[w * DOM_W +: DOM_W] == {fill_hart_id_i, fill_priv_i, fill_virt_i, fill_vmid_i}) &&
+                                     (fill_perm_row_w[w * 16   +: 16]    == fill_perm_gen_i) &&
+                                     (fill_asid_row_w[w * 16   +: 16]    == fill_asid_i)     &&
+                                     (fill_own_row_w[w * 16    +: 16]    == fill_owner_gen_i);
+
+                    merge_raw_v[w] = way_elig_v[w] && valid_q[f_idx_v] && !inv_entry_mask_c[f_idx_v] &&
+                                     (fpa_v == fill_pa_line_c) &&
+                                     (fill_igen_row_w[w * 16 +: 16] == fill_line_inst_gen_i) &&
+                                     (fill_ver_row_w[w * 16  +: 16] == fill_line_ver_i) &&
                                      dom_match_v[w];
 
                     if (!MUT_SPEC_EVICT_COMMITTED && fill_spec_i && merge_raw_v[w] && !spec_q[f_idx_v]) begin
@@ -666,16 +1180,17 @@ module mosaic_tile_l0 #(
                     fill_merge_c[w] = merge_raw_v[w] &&
                                       (!fill_spec_i || spec_q[f_idx_v] || MUT_SPEC_EVICT_COMMITTED);
 
-                    same_page_v[w] = page_mode_i && valid_q[f_idx_v] && !inv_entry_mask_c[f_idx_v] &&
-                                     (pa_line_q[f_idx_v][57:6] == fill_ppn_c) && dom_match_v[w];
+                    same_page_v[w] = way_elig_v[w] && page_mode_i && !fill_is_dtcm_c &&
+                                     valid_q[f_idx_v] && !inv_entry_mask_c[f_idx_v] &&
+                                     (fpa_v[57:6] == fill_ppn_c) && dom_match_v[w];
                     if (same_page_v[w]) sp_cnt_v = sp_cnt_v + LPP_CNT_W'(1);
 
-                    way_free_v[w]  = !valid_q[f_idx_v] || inv_entry_mask_c[f_idx_v];
+                    way_free_v[w]  = way_elig_v[w] && (!valid_q[f_idx_v] || inv_entry_mask_c[f_idx_v]);
                     way_pin_v[w]   = (!MUT_IGNORE_PIN && req_valid_i && req_pin_i && !inv_any_req_c &&
                                       !inv_entry_mask_c[r_idx_v] && way_match_c[w] && (req_set_c == fill_set_c));
                     way_spblk_v[w] = !MUT_SPEC_EVICT_COMMITTED && fill_spec_i &&
                                      valid_q[f_idx_v] && !inv_entry_mask_c[f_idx_v] && !spec_q[f_idx_v];
-                    way_evict_v[w] = way_free_v[w] || (!way_pin_v[w] && !way_spblk_v[w]);
+                    way_evict_v[w] = way_elig_v[w] && (way_free_v[w] || (!way_pin_v[w] && !way_spblk_v[w]));
 
                     if (!merge_found_v && fill_merge_c[w]) begin
                         merge_found_v = 1'b1;
@@ -711,9 +1226,14 @@ module mosaic_tile_l0 #(
                 end
 
                 fill_refuse_evict_c = 1'b0;
-                fill_way_c          = '0;
+                fill_way_c          = {WAY_W{1'b0}};
 
-                if (spec_conflict_v) begin
+                if (ENABLE_DTCM_MODE && fill_is_dtcm_c) begin
+                    fill_way_c = fill_dtcm_way_c;
+                    if (spec_conflict_v || (!merge_found_v && !way_evict_v[fill_dtcm_way_c])) begin
+                        fill_refuse_evict_c = 1'b1;
+                    end
+                end else if (spec_conflict_v) begin
                     fill_refuse_evict_c = 1'b1;
                     fill_way_c          = ((WAYS == 2) && merge_raw_v[1]) ? WAY_W'(1'b1) : {WAY_W{1'b0}};
                 end else if (merge_found_v) begin
@@ -752,34 +1272,145 @@ module mosaic_tile_l0 #(
                                     valid_q[fill_target_idx_c] && !inv_entry_mask_c[fill_target_idx_c];
             end
 
+            // Eviction tag readout reuses fill_pa_row_w / fill_igen_row_w (0 extra SRAM read ports!)
+            logic [PA_W-1:0] evict_pa_c;
+            logic [15:0]     evict_igen_c;
+            assign evict_pa_c        = fill_pa_row_w[fill_way_c * PA_W +: PA_W];
+            assign evict_igen_c      = fill_igen_row_w[fill_way_c * 16 +: 16];
             assign fill_installed_o  = fill_ok_c;
             assign fill_rejected_o   = fill_valid_i && !fill_ok_c;
             assign fill2_installed_o = 1'b0;
             assign fill2_rejected_o  = fill2_valid_i;
             assign evict_valid_o     = fill_evicts_c;
-            assign evict_pa_line_o   = fill_evicts_c ? pa_line_q[fill_target_idx_c] : 58'd0;
-            assign evict_inst_gen_o  = fill_evicts_c ? line_inst_gen_q[fill_target_idx_c] : 16'd0;
-            assign evict_ppn_o       = fill_evicts_c ? pa_line_q[fill_target_idx_c][57:6] : 52'd0;
+            assign evict_pa_line_o   = fill_evicts_c ? evict_pa_c       : 58'd0;
+            assign evict_inst_gen_o  = fill_evicts_c ? evict_igen_c     : 16'd0;
+            assign evict_ppn_o       = fill_evicts_c ? evict_pa_c[57:6] : 52'd0;
             assign evict_refused_o   = fill_base_ok_c && fill_refuse_evict_c;
 
-            logic [7:0]  upd_wstrb_eff_c;
-            logic [63:0] upd_bitmask_c;
-            assign upd_wstrb_eff_c = MUT_ST_UPD_WRONG_BYTE ? 8'hFF : upd_store_wstrb_i;
-            assign upd_bitmask_c = {
-                {8{upd_wstrb_eff_c[7]}}, {8{upd_wstrb_eff_c[6]}},
-                {8{upd_wstrb_eff_c[5]}}, {8{upd_wstrb_eff_c[4]}},
-                {8{upd_wstrb_eff_c[3]}}, {8{upd_wstrb_eff_c[2]}},
-                {8{upd_wstrb_eff_c[1]}}, {8{upd_wstrb_eff_c[0]}}
-            };
+            // -----------------------------------------------------------------
+            // Single-Port Data SRAM Write Arbitration: upd_fire_c > fill_ok_c > scrub_fire_c
+            // O(1) decoupled scrub selector: background pointer > spec_squash > probed set
+            // -----------------------------------------------------------------
+            logic             scrub_any_c, scrub_fire_c;
+            logic [IDX_W-1:0] scrub_idx_c;
 
+            always_comb begin : scrub_pick_comb
+                logic             p_found_v, sp_found_v, ev_found_v;
+                logic [WAY_W-1:0] p_way_v, sp_way_v, ev_way_v;
+                logic [IDX_W-1:0] sp_idx_v, ev_idx_v;
+                p_found_v   = 1'b0;
+                p_way_v     = {WAY_W{1'b0}};
+                sp_found_v  = 1'b0;
+                sp_way_v    = {WAY_W{1'b0}};
+                sp_idx_v    = {IDX_W{1'b0}};
+                ev_found_v  = 1'b0;
+                ev_way_v    = {WAY_W{1'b0}};
+                ev_idx_v    = {IDX_W{1'b0}};
+                for (int unsigned w = 0; w < WAYS; w++) begin
+                    if (!p_found_v && probe_inv_c[w]) begin
+                        p_found_v = 1'b1;
+                        p_way_v   = w[WAY_W-1:0];
+                    end
+                    sp_idx_v = (WAYS == 1) ? IDX_W'(last_spec_set_q) : {last_spec_set_q, w[WAY_W-1:0]};
+                    if (!sp_found_v && spec_squash_i && valid_q[sp_idx_v] && spec_q[sp_idx_v]) begin
+                        sp_found_v = 1'b1;
+                        sp_way_v   = w[WAY_W-1:0];
+                    end
+                    ev_idx_v = (WAYS == 1) ? IDX_W'(l1_evict_set_c) : {l1_evict_set_c, w[WAY_W-1:0]};
+                    if (!ev_found_v && inv_l1_evict_i && valid_q[ev_idx_v]) begin
+                        ev_found_v = 1'b1;
+                        ev_way_v   = w[WAY_W-1:0];
+                    end
+                end
+
+                scrub_any_c = 1'b0;
+                scrub_idx_c = {IDX_W{1'b0}};
+                if (scrub_pend_q[scrub_ptr_q] && !valid_q[scrub_ptr_q]) begin
+                    scrub_any_c = 1'b1;
+                    scrub_idx_c = scrub_ptr_q;
+                end else if (sp_found_v) begin
+                    scrub_any_c = 1'b1;
+                    scrub_idx_c = (WAYS == 1) ? IDX_W'(last_spec_set_q) : {last_spec_set_q, sp_way_v};
+                end else if (ev_found_v) begin
+                    scrub_any_c = 1'b1;
+                    scrub_idx_c = (WAYS == 1) ? IDX_W'(l1_evict_set_c) : {l1_evict_set_c, ev_way_v};
+                end else if (p_found_v) begin
+                    scrub_any_c = 1'b1;
+                    scrub_idx_c = (WAYS == 1) ? IDX_W'(inv_probe_set_c) : {inv_probe_set_c, p_way_v};
+                end
+                scrub_fire_c = !MUT_NO_SCRUB && scrub_any_c && !upd_fire_c && !fill_valid_i;
+            end
+
+            logic             sram_wr_en_c;
+            logic [IDX_W-1:0] sram_wr_addr_c;
+            logic [511:0]     sram_wdata_c;
+            logic [63:0]      sram_wbe_c;
+            logic [7:0]       upd_wstrb_eff_c;
+
+            assign upd_wstrb_eff_c = MUT_ST_UPD_WRONG_BYTE ? 8'hFF : upd_store_wstrb_i;
+
+            always_comb begin : sram_wr_mux_comb
+                sram_wr_en_c   = 1'b0;
+                sram_wr_addr_c = {IDX_W{1'b0}};
+                sram_wdata_c   = 512'd0;
+                sram_wbe_c     = 64'd0;
+
+                if (upd_fire_c) begin
+                    sram_wr_en_c   = 1'b1;
+                    sram_wr_addr_c = upd_target_idx_c;
+                    sram_wdata_c[upd_word_c * 64 +: 64] = upd_store_wdata_i;
+                    sram_wbe_c[upd_word_c * 8 +: 8]     = upd_wstrb_eff_c;
+                end else if (fill_ok_c) begin
+                    sram_wr_en_c   = 1'b1;
+                    sram_wr_addr_c = fill_target_idx_c;
+                    for (int unsigned sec = 0; sec < 4; sec++) begin
+                        if (fill_sector_mask_i[sec]) begin
+                            sram_wdata_c[sec * 128 +: 128] = fill_data_i[sec * 128 +: 128];
+                            sram_wbe_c[sec * 16 +: 16]     = 16'hFFFF;
+                        end else if (!(|fill_merge_c) && !MUT_NO_SCRUB) begin
+                            sram_wdata_c[sec * 128 +: 128] = 128'd0;
+                            sram_wbe_c[sec * 16 +: 16]     = 16'hFFFF;
+                        end
+                    end
+                end else if (scrub_fire_c) begin
+                    sram_wr_en_c   = 1'b1;
+                    sram_wr_addr_c = scrub_idx_c;
+                    sram_wdata_c   = 512'd0;
+                    sram_wbe_c     = 64'hFFFF_FFFF_FFFF_FFFF;
+                end
+            end
+
+            // -----------------------------------------------------------------
+            // Dedicated Unreset Bulk 1D Per-Sector Data SRAM Write Block (NO if (rst_i)!)
+            // -----------------------------------------------------------------
+            always_ff @(posedge clk_i) begin : data_sram_unreset_ff
+                if (sram_wr_en_c) begin
+                    for (int unsigned b = 0; b < 16; b++) begin
+                        if (sram_wbe_c[b])      data_sec0_q[sram_wr_addr_c][b * 8 +: 8] <= sram_wdata_c[b * 8 +: 8];
+                        if (sram_wbe_c[16 + b]) data_sec1_q[sram_wr_addr_c][b * 8 +: 8] <= sram_wdata_c[(16 + b) * 8 +: 8];
+                        if (sram_wbe_c[32 + b]) data_sec2_q[sram_wr_addr_c][b * 8 +: 8] <= sram_wdata_c[(32 + b) * 8 +: 8];
+                        if (sram_wbe_c[48 + b]) data_sec3_q[sram_wr_addr_c][b * 8 +: 8] <= sram_wdata_c[(48 + b) * 8 +: 8];
+                    end
+                end
+            end
+
+            // -----------------------------------------------------------------
+            // Compact Resettable Control & Counter State
+            // -----------------------------------------------------------------
             always_ff @(posedge clk_i) begin : seq_state
                 if (rst_i) begin
                     valid_q             <= {LINES{1'b0}};
-                    virt_q              <= {LINES{1'b0}};
                     spec_q              <= {LINES{1'b0}};
+                    scrub_pend_q        <= {LINES{1'b0}};
+                    sram_clean_q        <= {LINES{1'b0}};
                     plru_q              <= {SETS{1'b0}};
+                    scrub_ptr_q         <= {IDX_W{1'b0}};
+                    last_spec_set_q     <= {SET_W{1'b0}};
                     for (int unsigned s = 0; s < SETS; s++) begin
                         rr_q[s] <= {WAY_W{1'b0}};
+                    end
+                    for (int unsigned idx = 0; idx < LINES; idx++) begin
+                        sector_valid_q[idx] <= 4'b0000;
                     end
                     hit_ctr_q           <= 32'd0;
                     miss_ctr_q          <= 32'd0;
@@ -789,55 +1420,21 @@ module mosaic_tile_l0 #(
                     race_refuse_ctr_q   <= 32'd0;
                     scrub_ctr_q         <= 32'd0;
                     evict_refused_ctr_q <= 32'd0;
-                    for (int unsigned idx = 0; idx < LINES; idx++) begin
-                        pa_line_q[idx]       <= 58'd0;
-                        sector_valid_q[idx]  <= 4'b0000;
-                        line_inst_gen_q[idx] <= 16'd0;
-                        line_ver_q[idx]      <= 16'd0;
-                        perm_gen_q[idx]      <= 16'd0;
-                        asid_q[idx]          <= 16'd0;
-                        owner_gen_q[idx]     <= 16'd0;
-                        hart_id_q[idx]       <= 2'd0;
-                        priv_q[idx]          <= 2'd0;
-                        vmid_q[idx]          <= 14'd0;
-                    end
-                    for (int unsigned k = 0; k < LINES * WORDS_PER_LINE; k++) begin
-                        data_mem_q[k] <= 64'd0;
-                    end
                 end else begin
                     for (int unsigned idx = 0; idx < LINES; idx++) begin
                         if (inv_entry_mask_c[idx]) begin
                             valid_q[idx]        <= 1'b0;
                             sector_valid_q[idx] <= 4'b0000;
+                            spec_q[idx]         <= 1'b0;
                             if (!MUT_NO_SCRUB) begin
-                                pa_line_q[idx]       <= 58'd0;
-                                line_inst_gen_q[idx] <= 16'd0;
-                                line_ver_q[idx]      <= 16'd0;
-                                perm_gen_q[idx]      <= 16'd0;
-                                asid_q[idx]          <= 16'd0;
-                                owner_gen_q[idx]     <= 16'd0;
-                                hart_id_q[idx]       <= 2'd0;
-                                priv_q[idx]          <= 2'd0;
-                                virt_q[idx]          <= 1'b0;
-                                vmid_q[idx]          <= 14'd0;
-                                spec_q[idx]          <= 1'b0;
-                                for (int unsigned w = 0; w < WORDS_PER_LINE; w++) begin
-                                    data_mem_q[{idx[IDX_W-1:0], w[2:0]}] <= 64'd0;
-                                end
+                                scrub_pend_q[idx] <= 1'b1;
                             end
                         end
                     end
 
-                    for (int unsigned idx = 0; idx < LINES; idx++) begin
-                        if (upd_entry_mask_c[idx]) begin
-                            for (int unsigned w = 0; w < WORDS_PER_LINE; w++) begin
-                                if (w[2:0] == upd_word_c) begin
-                                    data_mem_q[{idx[IDX_W-1:0], w[2:0]}] <=
-                                        (data_mem_q[{idx[IDX_W-1:0], w[2:0]}] & ~upd_bitmask_c) |
-                                        (upd_store_wdata_i & upd_bitmask_c);
-                                end
-                            end
-                        end
+                    if (scrub_fire_c) begin
+                        scrub_pend_q[scrub_idx_c] <= 1'b0;
+                        sram_clean_q[scrub_idx_c] <= 1'b1;
                     end
 
                     if (req_hit_o) begin
@@ -851,20 +1448,17 @@ module mosaic_tile_l0 #(
                         end
                     end
 
+                    scrub_ptr_q <= scrub_ptr_q + IDX_W'(1);
+                    if (fill_valid_i && fill_spec_i) begin
+                        last_spec_set_q <= fill_set_c;
+                    end
+
                     if (fill_ok_c) begin
-                        valid_q[fill_target_idx_c]         <= 1'b1;
-                        pa_line_q[fill_target_idx_c]       <= fill_pa_line_c;
-                        line_inst_gen_q[fill_target_idx_c] <= fill_line_inst_gen_i;
-                        line_ver_q[fill_target_idx_c]      <= fill_line_ver_i;
-                        perm_gen_q[fill_target_idx_c]      <= fill_perm_gen_i;
-                        asid_q[fill_target_idx_c]          <= fill_asid_i;
-                        owner_gen_q[fill_target_idx_c]     <= fill_owner_gen_i;
-                        hart_id_q[fill_target_idx_c]       <= fill_hart_id_i;
-                        priv_q[fill_target_idx_c]          <= fill_priv_i;
-                        virt_q[fill_target_idx_c]          <= fill_virt_i;
-                        vmid_q[fill_target_idx_c]          <= fill_vmid_i;
-                        spec_q[fill_target_idx_c]          <= fill_spec_i;
-                        plru_q[fill_set_c]                 <= ~fill_way_c[0];
+                        valid_q[fill_target_idx_c]      <= 1'b1;
+                        spec_q[fill_target_idx_c]       <= fill_spec_i;
+                        scrub_pend_q[fill_target_idx_c] <= 1'b0;
+                        sram_clean_q[fill_target_idx_c] <= 1'b0;
+                        plru_q[fill_set_c]              <= ~fill_way_c[0];
                         if (WAYS > 2) begin
                             rr_q[fill_set_c] <= (fill_way_c == WAY_W'(WAYS - 1)) ? {WAY_W{1'b0}} : (fill_way_c + WAY_W'(1));
                         end
@@ -873,19 +1467,6 @@ module mosaic_tile_l0 #(
                             sector_valid_q[fill_target_idx_c] <= sector_valid_q[fill_target_idx_c] | fill_sector_mask_i;
                         end else begin
                             sector_valid_q[fill_target_idx_c] <= fill_sector_mask_i;
-                        end
-
-                        for (int unsigned sec = 0; sec < 4; sec++) begin
-                            logic [2:0] w_even, w_odd;
-                            w_even = {sec[1:0], 1'b0};
-                            w_odd  = {sec[1:0], 1'b1};
-                            if (fill_sector_mask_i[sec]) begin
-                                data_mem_q[{fill_target_idx_c, w_even}] <= fill_data_i[w_even * 64 +: 64];
-                                data_mem_q[{fill_target_idx_c, w_odd}]  <= fill_data_i[w_odd  * 64 +: 64];
-                            end else if (!(|fill_merge_c) && !MUT_NO_SCRUB) begin
-                                data_mem_q[{fill_target_idx_c, w_even}] <= 64'd0;
-                                data_mem_q[{fill_target_idx_c, w_odd}]  <= 64'd0;
-                            end
                         end
                     end
 
@@ -912,24 +1493,27 @@ module mosaic_tile_l0 #(
                     if (|inv_entry_mask_c) begin
                         inv_ctr_q <= inv_ctr_q + 32'd1;
                     end
-                    if (!MUT_NO_SCRUB &&
-                        ((|inv_entry_mask_c) ||
-                         (fill_ok_c && !(|fill_merge_c) && (fill_sector_mask_i != 4'b1111)))) begin
+                    if (scrub_fire_c ||
+                        (!MUT_NO_SCRUB && fill_ok_c && !(|fill_merge_c) && (fill_sector_mask_i != 4'b1111))) begin
                         scrub_ctr_q <= scrub_ctr_q + 32'd1;
                     end
                 end
             end
 
             logic [IDX_W-1:0] dbg_idx_c;
-            assign dbg_idx_c           = (WAYS == 1) ? IDX_W'(dbg_set_i) : {SET_W'(dbg_set_i), WAY_W'(dbg_way_i)};
+            assign dbg_idx_c           = (WAYS == 1) ? IDX_W'(dbg_set_full_c) : {dbg_set_full_c, dbg_way_full_c};
             assign dbg_valid_o         = valid_q[dbg_idx_c];
-            assign dbg_pa_line_o       = pa_line_q[dbg_idx_c];
+            assign dbg_pa_line_o       = dbg_pa_row_w[dbg_way_full_c * PA_W +: PA_W];
             assign dbg_sector_valid_o  = sector_valid_q[dbg_idx_c];
-            assign dbg_line_inst_gen_o = line_inst_gen_q[dbg_idx_c];
-            assign dbg_line_ver_o      = line_ver_q[dbg_idx_c];
-            assign dbg_data_w0_o       = data_mem_q[{dbg_idx_c, 3'd0}];
+            assign dbg_line_inst_gen_o = dbg_igen_row_w[dbg_way_full_c * 16 +: 16];
+            assign dbg_line_ver_o      = dbg_ver_row_w[dbg_way_full_c * 16  +: 16];
+`ifdef SYNTHESIS
+            assign dbg_data_w0_o       = 64'd0;
+`else
+            assign dbg_data_w0_o       = data_sec0_q[dbg_idx_c][63:0];
+`endif
             assign dbg_spec_o          = spec_q[dbg_idx_c];
-            assign dbg_scrub_pend_o    = 1'b0;
+            assign dbg_scrub_pend_o    = scrub_pend_q[dbg_idx_c];
 
             assign hit_ctr_o           = hit_ctr_q;
             assign miss_ctr_o          = miss_ctr_q;
@@ -941,9 +1525,6 @@ module mosaic_tile_l0 #(
             assign evict_refused_ctr_o = evict_refused_ctr_q;
 
 `ifdef FORMAL
-            (* anyconst *) logic [3:0] f_sym_set;
-            (* anyconst *) logic [1:0] f_sym_sec;
-            (* anyconst *) logic [2:0] f_sym_byte;
             logic f_past_valid_q = 1'b0;
             always_ff @(posedge clk_i) begin
                 f_past_valid_q <= 1'b1;
@@ -951,6 +1532,7 @@ module mosaic_tile_l0 #(
 
             wire [4:0] f_idx0_w = {f_sym_set, 1'b0};
             wire [4:0] f_idx1_w = {f_sym_set, 1'b1};
+
             wire f_req_inv_match_w =
                 inv_all_i ||
                 (inv_context_i  && (!inv_context_by_asid_i || (req_asid_i == inv_context_asid_i))) ||
@@ -986,14 +1568,11 @@ module mosaic_tile_l0 #(
             always @(posedge clk_i) begin : formal_invariants
                 if (f_past_valid_q && !rst_i && page_mode_i) begin
                     if (valid_q[f_idx0_w] && valid_q[f_idx1_w]) begin
-                        assert(!((pa_line_q[f_idx0_w][57:6] == pa_line_q[f_idx1_w][57:6]) &&
-                                 (hart_id_q[f_idx0_w]       == hart_id_q[f_idx1_w])       &&
-                                 (priv_q[f_idx0_w]          == priv_q[f_idx1_w])          &&
-                                 (virt_q[f_idx0_w]          == virt_q[f_idx1_w])          &&
-                                 (vmid_q[f_idx0_w]          == vmid_q[f_idx1_w])          &&
-                                 (asid_q[f_idx0_w]          == asid_q[f_idx1_w])          &&
-                                 (perm_gen_q[f_idx0_w]      == perm_gen_q[f_idx1_w])      &&
-                                 (owner_gen_q[f_idx0_w]     == owner_gen_q[f_idx1_w])));
+                        assert(!((f_sym_pa_row_w[57:6]            == f_sym_pa_row_w[PA_W + 6 +: 52]) &&
+                                 (f_sym_dom_row_w[0     +: DOM_W] == f_sym_dom_row_w[DOM_W +: DOM_W]) &&
+                                 (f_sym_asid_row_w[15:0]          == f_sym_asid_row_w[31:16]) &&
+                                 (f_sym_perm_row_w[15:0]          == f_sym_perm_row_w[31:16]) &&
+                                 (f_sym_own_row_w[15:0]           == f_sym_own_row_w[31:16])));
                     end
                     if (req_valid_i && req_pin_i && req_hit_o) begin
                         assert(!evict_valid_o || (fill_target_idx_c != {req_set_c, req_hit_way_o}));
@@ -1012,57 +1591,73 @@ module mosaic_tile_l0 #(
 
             genvar f_w;
             for (f_w = 0; f_w < 2; f_w = f_w + 1) begin : g_formal_way
-                wire [4:0] f_idx_w = {f_sym_set, f_w[0]};
+                wire [4:0]       f_idx_w  = {f_sym_set, f_w[0]};
+                wire [57:0]      f_pa_w   = f_sym_pa_row_w[f_w * PA_W    +: PA_W];
+                wire [15:0]      f_ig_w   = f_sym_igen_row_w[f_w * 16    +: 16];
+                wire [15:0]      f_vr_w   = f_sym_ver_row_w[f_w * 16     +: 16];
+                wire [15:0]      f_pm_w   = f_sym_perm_row_w[f_w * 16    +: 16];
+                wire [15:0]      f_as_w   = f_sym_asid_row_w[f_w * 16    +: 16];
+                wire [15:0]      f_ow_w   = f_sym_own_row_w[f_w * 16     +: 16];
+                wire [DOM_W-1:0] f_dm_w   = f_sym_dom_row_w[f_w * DOM_W  +: DOM_W];
+                wire [1:0]       f_ht_w   = f_dm_w[18:17];
+                wire [1:0]       f_pr_w   = f_dm_w[16:15];
+                wire             f_vi_w   = f_dm_w[14];
+                wire [13:0]      f_vm_w   = f_dm_w[13:0];
+                wire [511:0]     f_line_w = {data_sec3_q[f_idx_w], data_sec2_q[f_idx_w],
+                                             data_sec1_q[f_idx_w], data_sec0_q[f_idx_w]};
+                wire [127:0]     f_sec_w  = (f_sym_sec == 2'd0) ? data_sec0_q[f_idx_w] :
+                                            (f_sym_sec == 2'd1) ? data_sec1_q[f_idx_w] :
+                                            (f_sym_sec == 2'd2) ? data_sec2_q[f_idx_w] :
+                                                                  data_sec3_q[f_idx_w];
+
                 always @(posedge clk_i) begin : formal_way_props
                     if (f_past_valid_q && !rst_i && page_mode_i) begin
+                        // 1. Clean-scrubbed data SRAM entries hold strictly zero payload & invalid metadata
+                        if (sram_clean_q[f_idx_w]) begin
+                            assert(!valid_q[f_idx_w]);
+                            assert(!scrub_pend_q[f_idx_w]);
+                            assert(sector_valid_q[f_idx_w] == 4'd0);
+                            assert(spec_q[f_idx_w]         == 1'b0);
+                            assert(f_sec_w                 == 128'd0);
+                        end
                         if (!valid_q[f_idx_w]) begin
-                            assert(sector_valid_q[f_idx_w]                == 4'd0);
-                            assert(pa_line_q[f_idx_w]                     == 58'd0);
-                            assert(line_inst_gen_q[f_idx_w]               == 16'd0);
-                            assert(line_ver_q[f_idx_w]                    == 16'd0);
-                            assert(perm_gen_q[f_idx_w]                    == 16'd0);
-                            assert(asid_q[f_idx_w]                        == 16'd0);
-                            assert(owner_gen_q[f_idx_w]                   == 16'd0);
-                            assert(hart_id_q[f_idx_w]                     == 2'd0);
-                            assert(priv_q[f_idx_w]                        == 2'd0);
-                            assert(virt_q[f_idx_w]                        == 1'b0);
-                            assert(vmid_q[f_idx_w]                        == 14'd0);
-                            assert(spec_q[f_idx_w]                        == 1'b0);
-                            assert(data_mem_q[{f_idx_w, f_sym_sec, 1'b0}] == 64'd0);
-                            assert(data_mem_q[{f_idx_w, f_sym_sec, 1'b1}] == 64'd0);
+                            assert(sector_valid_q[f_idx_w] == 4'd0);
+                            assert(!spec_q[f_idx_w]);
+                        end else begin
+                            assert(!scrub_pend_q[f_idx_w]);
+                            assert(!sram_clean_q[f_idx_w]);
                         end
                         if (valid_q[f_idx_w] && !sector_valid_q[f_idx_w][f_sym_sec]) begin
-                            assert(data_mem_q[{f_idx_w, f_sym_sec, 1'b0}] == 64'd0);
-                            assert(data_mem_q[{f_idx_w, f_sym_sec, 1'b1}] == 64'd0);
+                            assert(f_sec_w == 128'd0);
                         end
                         if (valid_q[f_idx_w]) begin
-                            assert(pa_line_q[f_idx_w][9:6] == f_sym_set);
+                            assert(f_pa_w[9:6] == f_sym_set);
                         end
                         if (req_hit_o && (req_set_c == f_sym_set) && (req_hit_way_o == f_w[0])) begin
                             assert(valid_q[f_idx_w]);
-                            assert(pa_line_q[f_idx_w]       == req_pa_line_c);
-                            assert(hart_id_q[f_idx_w]       == req_hart_id_i);
-                            assert(priv_q[f_idx_w]          == req_priv_i);
-                            assert(virt_q[f_idx_w]          == req_virt_i);
-                            assert(vmid_q[f_idx_w]          == req_vmid_i);
-                            assert(asid_q[f_idx_w]          == req_asid_i);
-                            assert(perm_gen_q[f_idx_w]      == req_perm_gen_i);
-                            assert(owner_gen_q[f_idx_w]     == req_owner_gen_i);
-                            assert(line_inst_gen_q[f_idx_w] == req_line_inst_gen_i);
-                            assert(line_ver_q[f_idx_w]      == req_line_ver_i);
+                            assert(f_pa_w == req_pa_line_c);
+                            assert(f_ht_w == req_hart_id_i);
+                            assert(f_pr_w == req_priv_i);
+                            assert(f_vi_w == req_virt_i);
+                            assert(f_vm_w == req_vmid_i);
+                            assert(f_as_w == req_asid_i);
+                            assert(f_pm_w == req_perm_gen_i);
+                            assert(f_ow_w == req_owner_gen_i);
+                            assert(f_ig_w == req_line_inst_gen_i);
+                            assert(f_vr_w == req_line_ver_i);
                         end
                         if (req2_hit_o && (req2_set_c == f_sym_set) && (req2_hit_way_o == f_w[0])) begin
                             assert(valid_q[f_idx_w]);
-                            assert(pa_line_q[f_idx_w]       == req2_pa_line_c);
-                            assert(hart_id_q[f_idx_w]       == req2_hart_id_i);
-                            assert(priv_q[f_idx_w]          == req2_priv_i);
-                            assert(virt_q[f_idx_w]          == req2_virt_i);
-                            assert(vmid_q[f_idx_w]          == req2_vmid_i);
-                            assert(asid_q[f_idx_w]          == req2_asid_i);
-                            assert(perm_gen_q[f_idx_w]      == req2_perm_gen_i);
-                            assert(owner_gen_q[f_idx_w]     == req2_owner_gen_i);
-                            assert(line_inst_gen_q[f_idx_w] == req2_line_inst_gen_i);
-                            assert(line_ver_q[f_idx_w]      == req2_line_ver_i);
+                            assert(f_pa_w == req2_pa_line_c);
+                            assert(f_ht_w == req2_hart_id_i);
+                            assert(f_pr_w == req2_priv_i);
+                            assert(f_vi_w == req2_virt_i);
+                            assert(f_vm_w == req2_vmid_i);
+                            assert(f_as_w == req2_asid_i);
+                            assert(f_pm_w == req2_perm_gen_i);
+                            assert(f_ow_w == req2_owner_gen_i);
+                            assert(f_ig_w == req2_line_inst_gen_i);
+                            assert(f_vr_w == req2_line_ver_i);
                         end
                         if (fill_spec_i && evict_valid_o && (fill_target_idx_c == f_idx_w)) begin
                             assert(spec_q[f_idx_w]);
@@ -1075,21 +1670,18 @@ module mosaic_tile_l0 #(
                             !$past(upd_entry_mask_c[f_idx_w])) begin
                             assert(valid_q[f_idx_w]);
                             assert(!spec_q[f_idx_w]);
-                            assert(pa_line_q[f_idx_w]       == $past(pa_line_q[f_idx_w]));
-                            assert(sector_valid_q[f_idx_w]  == $past(sector_valid_q[f_idx_w]));
-                            assert(data_mem_q[{f_idx_w, f_sym_sec, 1'b0}] ==
-                                   $past(data_mem_q[{f_idx_w, f_sym_sec, 1'b0}]));
-                            assert(data_mem_q[{f_idx_w, f_sym_sec, 1'b1}] ==
-                                   $past(data_mem_q[{f_idx_w, f_sym_sec, 1'b1}]));
+                            assert(f_pa_w                  == $past(f_pa_w));
+                            assert(sector_valid_q[f_idx_w] == $past(sector_valid_q[f_idx_w]));
+                            assert(f_sec_w                 == $past(f_sec_w));
                         end
                         if (!$past(rst_i) &&
                             ($past(req_valid_i && req_pin_i && req_hit_o) &&
                              ($past(req_set_c) == f_sym_set) &&
                              ($past(req_hit_way_o) == f_w[0]))) begin
                             assert(valid_q[f_idx_w]);
-                            assert(pa_line_q[f_idx_w] == $past(pa_line_q[f_idx_w]));
-                            assert(asid_q[f_idx_w]    == $past(asid_q[f_idx_w]));
-                            assert(priv_q[f_idx_w]    == $past(priv_q[f_idx_w]));
+                            assert(f_pa_w == $past(f_pa_w));
+                            assert(f_as_w == $past(f_as_w));
+                            assert(f_pr_w == $past(f_pr_w));
                         end
                         if (req_hit_o && (req_set_c == f_sym_set) &&
                             (req_hit_way_o == f_w[0]) && spec_squash_i) begin
@@ -1103,6 +1695,7 @@ module mosaic_tile_l0 #(
                             $past(inv_entry_mask_c[f_idx_w]) &&
                             !($past(fill_installed_o) && ($past(fill_target_idx_c) == f_idx_w))) begin
                             assert(!valid_q[f_idx_w]);
+                            assert(scrub_pend_q[f_idx_w] || sram_clean_q[f_idx_w]);
                         end
                         if (!$past(rst_i) &&
                             $past(upd_entry_mask_c[f_idx_w]) &&
@@ -1110,24 +1703,24 @@ module mosaic_tile_l0 #(
                             !($past(fill_installed_o) && ($past(fill_target_idx_c) == f_idx_w))) begin
                             assert(valid_q[f_idx_w]);
                             if ($past(upd_store_wstrb_i[f_sym_byte])) begin
-                                assert(data_mem_q[{f_idx_w, $past(upd_word_c)}][f_sym_byte*8 +: 8] ==
+                                assert(f_line_w[($past(upd_word_c) * 64) + (f_sym_byte * 8) +: 8] ==
                                        $past(upd_store_wdata_i[f_sym_byte*8 +: 8]));
                             end else begin
-                                assert(data_mem_q[{f_idx_w, $past(upd_word_c)}][f_sym_byte*8 +: 8] ==
-                                       $past(data_mem_q[{f_idx_w, upd_word_c}][f_sym_byte*8 +: 8]));
+                                assert(f_line_w[($past(upd_word_c) * 64) + (f_sym_byte * 8) +: 8] ==
+                                       $past(f_line_w[(upd_word_c * 64) + (f_sym_byte * 8) +: 8]));
                             end
                         end
                         if (!$past(rst_i) &&
                             $past(valid_q[f_idx_w]) &&
                             $past(inv_snoop_i) &&
-                            ($past(pa_line_q[f_idx_w]) == $past(snoop_line_c)) &&
+                            ($past(f_pa_w) == $past(snoop_line_c)) &&
                             !($past(fill_installed_o) && ($past(fill_target_idx_c) == f_idx_w))) begin
                             assert(!valid_q[f_idx_w]);
                         end
                         if (!$past(rst_i) &&
                             $past(valid_q[f_idx_w]) &&
                             $past(upd_store_i) && !$past(st_upd_en_i) &&
-                            ($past(pa_line_q[f_idx_w]) == $past(upd_line_c)) &&
+                            ($past(f_pa_w) == $past(upd_line_c)) &&
                             !($past(fill_installed_o) && ($past(fill_target_idx_c) == f_idx_w))) begin
                             assert(!valid_q[f_idx_w]);
                         end
@@ -1138,8 +1731,8 @@ module mosaic_tile_l0 #(
 
         end else begin : g_banked
             // =================================================================
-            // Generate Mode 1: Wave 11B Multi-Bank (`pa[6 +: BANK_W]`) Unreset
-            // 1R1W Synchronous SRAM Tile-L0 (2-bank or 4-bank `pa[7:6]`)
+            // Generate Mode 1: Wave 11B + 14A-1 Multi-Bank Unreset 1R1W SRAM
+            // Tile-L0 (2-bank or 4-bank XOR-hashed + optional Hard-DTCM)
             // =================================================================
             localparam int unsigned NB        = (NUM_BANKS >= 4) ? 4 : 2;
             localparam int unsigned BANK_W    = (NB == 4) ? 2 : 1;
@@ -1381,12 +1974,15 @@ module mosaic_tile_l0 #(
             genvar gb;
             for (gb = 0; gb < NB; gb = gb + 1) begin : g_b
                 mosaic_tile_l0_bank #(
-                    .BANK_W        (BANK_W),
-                    .BANK_ID       (gb),
-                    .BANK_SETS     (BANK_SETS),
-                    .WAYS          (WAYS),
-                    .LINES_PER_PAGE(LINES_PER_PAGE),
-                    .SYNC_DATA_RD  (SYNC_DATA_RD)
+                    .BANK_W          (BANK_W),
+                    .BANK_ID         (gb),
+                    .BANK_SETS       (BANK_SETS),
+                    .WAYS            (WAYS),
+                    .LINES_PER_PAGE  (LINES_PER_PAGE),
+                    .SYNC_DATA_RD    (SYNC_DATA_RD),
+                    .ENABLE_DTCM_MODE(ENABLE_DTCM_MODE),
+                    .DTCM_WAYS       (DTCM_WAYS),
+                    .DTCM_BASE_PA    (DTCM_BASE_PA)
                 ) u_bank (
                     .clk_i                (clk_i),
                     .rst_i                (rst_i),
