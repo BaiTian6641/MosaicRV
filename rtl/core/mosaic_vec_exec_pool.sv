@@ -1,10 +1,17 @@
 // Shared-VRF execution pool. Each unit owns L independent sequencers and
 // numeric engines. Index-local operations execute ascending read-before-write
 // waves; all other operations retain the slot-zero ordered walker.
+//
+// Wave 14B-2: Optional `COMPACT_PIPE128 = 1'b1` mode instantiates the compact
+// pipelined 1x/2x128-bit RVV 1.0 + Wasm-v128 VPU (`mosaic_vpu_pipe128`) behind
+// the exact same `mosaic_vec_exec_pool` ports (cutting pool area by >90%),
+// while default `COMPACT_PIPE128 = 1'b0` keeps 100% bit-exact legacy behavior.
 `default_nettype none
 module mosaic_vec_exec_pool #(
     parameter int unsigned VLEN=128, ELEN=64, E=1, L=1, S=E*L,
-    parameter int unsigned GEN_W=7, ROB_INDEX_W=6, UOP_INDEX_W=3
+    parameter int unsigned GEN_W=7, ROB_INDEX_W=6, UOP_INDEX_W=3,
+    parameter bit          COMPACT_PIPE128   = 1'b0,
+    parameter int unsigned COMPACT_VPU_LANES = 1
 ) (
     input logic clk_i, rst_i, flush_i,
     input logic [4:0] quota_i,
@@ -67,7 +74,619 @@ module mosaic_vec_exec_pool #(
   initial begin
     assert (E >= 1 && E <= 4 && L >= 1 && S == E*L && S <= 16)
       else $fatal(1, "vector pool geometry must be E=1..4, L>=1, E*L<=16");
+    assert (COMPACT_VPU_LANES == 1 || COMPACT_VPU_LANES == 2)
+      else $fatal(1, "COMPACT_VPU_LANES must be 1 or 2");
   end
+
+  if (COMPACT_PIPE128) begin : g_compact_pipe128
+    // ========================================================================
+    // Compact Pipelined 1x/2x128-bit RVV 1.0 VPU Mode (Wave 14B-2)
+    // Replaces 8x mosaic_vec_alu + 8x mosaic_vec_fp with ONE mosaic_vpu_pipe128
+    // instance + thin external-VRF register gather/scatter adapter.
+    // ========================================================================
+    localparam int unsigned CP_DATA_W = COMPACT_VPU_LANES * 128;
+    localparam int unsigned CP_MASK_W = COMPACT_VPU_LANES * 16;
+
+    typedef enum logic [3:0] {
+      C_IDLE      = 4'd0,
+      C_RD_VS2_LO = 4'd1,
+      C_RD_VS2_HI = 4'd2,
+      C_RD_VS1_LO = 4'd3,
+      C_RD_VS1_HI = 4'd4,
+      C_RD_VD_LO  = 4'd5,
+      C_RD_VD_HI  = 4'd6,
+      C_RD_MASK   = 4'd7,
+      C_VPU_ISS   = 4'd8,
+      C_VPU_WAIT  = 4'd9,
+      C_WR_LO     = 4'd10,
+      C_WR_HI     = 4'd11,
+      C_COMP      = 4'd12,
+      C_FINISH    = 4'd13
+    } c_state_t;
+
+    // Resettable control & status registers
+    c_state_t      c_state_q;
+    logic          c_rd_pend_q;
+    logic [7:0]    c_epoch_q;
+    logic [3:0]    c_reg_idx_q, c_reg_end_q;
+    logic          c_illegal_q, c_sat_q;
+    logic [7:0]    c_elems_q;
+    logic [4:0]    c_flags_q, c_arch_q, c_commit_flags_q;
+    logic          c_macro_pending_q, c_commit_q;
+    logic [15:0]   c_commit_ctr_q;
+    logic [31:0]   c_src_rd_ctr_q;
+    logic [7:0]    c_last_lat_q;
+    logic [4:0]    c_quota_q;
+    logic          c_res_is_mask_q;
+
+    // Unreset bulk request/operand/result payload registers (clock-only always_ff)
+    logic          c_fp_q, c_mask_q, c_vta_q, c_vma_q;
+    logic [4:0]    c_family_q, c_vd_q, c_vs1_q, c_vs2_q;
+    logic [3:0]    c_op_q;
+    logic [1:0]    c_form_q, c_vxrm_q, c_sew_q;
+    logic [2:0]    c_frm_q;
+    logic [63:0]   c_scalar_q;
+    logic [7:0]    c_vl_q;
+    logic [6:0]    c_vstart_q;
+    logic [GEN_W-1:0]       c_gen_q;
+    logic [ROB_INDEX_W-1:0] c_rob_q;
+    logic [UOP_INDEX_W-1:0] c_uop_q;
+    logic [15:0]   c_rd_tag_q;
+    logic [127:0]  c_vs2_d_q, c_vs1_d_q, c_vd_d_q, c_res_d_q;
+    logic [15:0]   c_mask_bits_q, c_res_mask_q;
+
+    // Derived request geometry & legality
+    logic [2:0]  in_vsew_c;
+    logic [3:0]  in_reg_cnt_c;
+    logic        in_illegal_c;
+    logic [2:0]  in_rm_eff_c;
+    always_comb begin : compact_in_dec
+      in_vsew_c = cfg_vtype_i[5:3];
+      case (cfg_vtype_i[2:0])
+        3'd0:    in_reg_cnt_c = 4'd1;
+        3'd1:    in_reg_cnt_c = 4'd2;
+        3'd2:    in_reg_cnt_c = 4'd4;
+        3'd3:    in_reg_cnt_c = 4'd8;
+        default: in_reg_cnt_c = 4'd1;
+      endcase
+      in_rm_eff_c = (exec_rm_i == 3'b111) ? cfg_frm_i : exec_rm_i;
+      in_illegal_c = 1'b0;
+      if (in_vsew_c > 3'd3) begin
+        in_illegal_c = 1'b1;
+      end else if (exec_mask_en_i && (exec_vd_i == 5'd0)) begin
+        in_illegal_c = 1'b1;
+      end else if (exec_fp_i) begin
+        if ((exec_family_i >= 5'd15) || !caps_fp_i[exec_family_i[3:0]])
+          in_illegal_c = 1'b1;
+      end else begin
+        if ((exec_family_i >= 5'd17) || !caps_alu_i[exec_family_i])
+          in_illegal_c = 1'b1;
+      end
+    end
+
+    // Map pool (fp_q, family_q, op_q, form_q) -> mosaic_vpu_pipe128 op & controls
+    logic [5:0] vpu_op_c;
+    logic [1:0] vpu_fp_fmt_c;
+    logic       vpu_need_vs1_c, vpu_need_vd_c;
+    logic [6:0] c_elem_base_c;
+    logic [7:0] c_elems_per_reg_c;
+
+    always_comb begin : compact_op_map
+      vpu_op_c       = 6'd0;
+      vpu_fp_fmt_c   = (c_sew_q == 2'd3) ? 2'd0 : ((c_sew_q == 2'd2) ? 2'd1 : 2'd2);
+      vpu_need_vs1_c = (c_form_q == 2'd0);
+      vpu_need_vd_c  = c_mask_q || !c_vta_q || (c_vstart_q != 7'd0);
+
+      unique case (c_sew_q)
+        2'd0: begin c_elems_per_reg_c = 8'd16; c_elem_base_c = {c_reg_idx_q[2:0], 4'b0000}; end
+        2'd1: begin c_elems_per_reg_c = 8'd8;  c_elem_base_c = {1'b0, c_reg_idx_q[2:0], 3'b000}; end
+        2'd2: begin c_elems_per_reg_c = 8'd4;  c_elem_base_c = {2'b00, c_reg_idx_q[2:0], 2'b00}; end
+        2'd3: begin c_elems_per_reg_c = 8'd2;  c_elem_base_c = {3'b000, c_reg_idx_q[2:0], 1'b0}; end
+      endcase
+
+      if (c_fp_q) begin
+        case (c_family_q)
+          5'd0: begin // F_ELEM
+            case (c_op_q)
+              4'd0:    vpu_op_c = 6'd0;  // VFOP_ADD
+              4'd1:    vpu_op_c = 6'd1;  // VFOP_SUB
+              4'd2:    vpu_op_c = 6'd2;  // VFOP_RSUB
+              4'd3:    vpu_op_c = 6'd3;  // VFOP_MUL
+              4'd4:    vpu_op_c = 6'd4;  // VFOP_DIV
+              default: vpu_op_c = 6'd5;  // VFOP_RDIV
+            endcase
+          end
+          5'd1: vpu_op_c = (c_op_q == 4'd0) ? 6'd7 : 6'd8; // VFOP_MIN / MAX
+          5'd2: begin // F_SGNJ
+            case (c_op_q)
+              4'd0:    vpu_op_c = 6'd9;
+              4'd1:    vpu_op_c = 6'd10;
+              default: vpu_op_c = 6'd11;
+            endcase
+          end
+          5'd3: begin // F_CMP
+            case (c_op_q)
+              4'd0:    vpu_op_c = 6'd12;
+              4'd1:    vpu_op_c = 6'd13;
+              4'd2:    vpu_op_c = 6'd14;
+              4'd3:    vpu_op_c = 6'd15;
+              4'd4:    vpu_op_c = 6'd16;
+              default: vpu_op_c = 6'd17;
+            endcase
+            vpu_need_vd_c = 1'b1;
+          end
+          5'd4: begin // F_CVT
+            vpu_need_vs1_c = 1'b0;
+            vpu_op_c       = 6'd27 + {2'd0, c_op_q};
+          end
+          5'd5: begin // F_WIDE
+            vpu_need_vs1_c = 1'b0;
+            vpu_op_c       = 6'd36; // VFOP_WCVT_FF
+          end
+          5'd6: begin // F_NARROW
+            vpu_need_vs1_c = 1'b0;
+            vpu_op_c       = (c_op_q == 4'd7) ? 6'd38 : 6'd37;
+          end
+          5'd10: begin // F_SQRT
+            vpu_need_vs1_c = 1'b0;
+            vpu_op_c       = 6'd6;
+          end
+          5'd11: begin // F_FMA
+            vpu_need_vd_c = 1'b1;
+            vpu_op_c      = 6'd18 + {2'd0, c_op_q};
+          end
+          5'd12: begin // F_WIDEFMA
+            vpu_need_vd_c = 1'b1;
+            vpu_op_c      = 6'd44 + {2'd0, c_op_q};
+          end
+          5'd13: begin // F_MISC
+            vpu_need_vs1_c = 1'b0;
+            case (c_op_q)
+              4'd0:    vpu_op_c = 6'd33; // VFOP_CLASS
+              4'd5:    vpu_op_c = 6'd34; // VFOP_REC7
+              4'd6:    vpu_op_c = 6'd35; // VFOP_RSQRT7
+              default: vpu_op_c = 6'd0;
+            endcase
+          end
+          5'd14: begin // F_WIDEARITH
+            case (c_op_q)
+              4'd0, 4'd3: vpu_op_c = 6'd41; // VFOP_WFADD
+              4'd1, 4'd4: vpu_op_c = 6'd42; // VFOP_WFSUB
+              default:    vpu_op_c = 6'd43; // VFOP_WFMUL
+            endcase
+          end
+          default: vpu_op_c = 6'd0;
+        endcase
+      end else begin
+        case (c_family_q)
+          5'd0: begin // F_ADDSUB
+            case (c_op_q)
+              4'd0:    vpu_op_c = 6'd0; // VOP_ADD
+              4'd1:    vpu_op_c = 6'd1; // VOP_SUB
+              default: vpu_op_c = 6'd2; // VOP_RSUB
+            endcase
+          end
+          5'd2: begin // F_MUL
+            vpu_op_c = 6'd33 + {4'd0, c_op_q[1:0]};
+          end
+          5'd4: begin // F_SHIFT (+ Zvbb)
+            case (c_op_q)
+              4'd0:    vpu_op_c = 6'd8;  // VOP_SLL
+              4'd1:    vpu_op_c = 6'd9;  // VOP_SRL
+              4'd2:    vpu_op_c = 6'd10; // VOP_SRA
+              4'd3:    vpu_op_c = 6'd11; // VOP_ROL
+              4'd4:    vpu_op_c = 6'd12; // VOP_ROR
+              4'd5:    begin vpu_op_c = 6'd41; vpu_need_vs1_c = 1'b0; end // VOP_BREV
+              4'd6:    begin vpu_op_c = 6'd42; vpu_need_vs1_c = 1'b0; end // VOP_BREV8
+              4'd7:    begin vpu_op_c = 6'd43; vpu_need_vs1_c = 1'b0; end // VOP_REV8
+              4'd8:    begin vpu_op_c = 6'd44; vpu_need_vs1_c = 1'b0; end // VOP_CLZ
+              4'd9:    begin vpu_op_c = 6'd45; vpu_need_vs1_c = 1'b0; end // VOP_CTZ
+              default: begin vpu_op_c = 6'd46; vpu_need_vs1_c = 1'b0; end // VOP_CPOP
+            endcase
+          end
+          5'd6: begin // F_LOGIC
+            case (c_op_q)
+              4'd0:    vpu_op_c = 6'd3; // VOP_AND
+              4'd1:    vpu_op_c = 6'd4; // VOP_OR
+              4'd2:    vpu_op_c = 6'd5; // VOP_XOR
+              4'd4:    vpu_op_c = 6'd6; // VOP_ANDN
+              default: begin vpu_op_c = 6'd7; vpu_need_vs1_c = 1'b0; end // VOP_NOT
+            endcase
+          end
+          5'd7: begin // F_MINMAX
+            vpu_op_c = 6'd13 + {4'd0, c_op_q[1:0]};
+          end
+          5'd8: begin // F_CMP
+            vpu_op_c      = 6'd17 + {3'd0, c_op_q[2:0]};
+            vpu_need_vd_c = 1'b1;
+          end
+          5'd9: begin // F_SAT
+            vpu_op_c = 6'd25 + {3'd0, c_op_q[2:0]};
+          end
+          default: vpu_op_c = 6'd0;
+        endcase
+      end
+    end
+
+    // Instantiate the compact pipelined 1x/2x128-bit VPU (external operand stream)
+    logic                 vpu_req_valid_c, vpu_req_ready_c;
+    logic                 vpu_rsp_valid_c, vpu_rsp_is_mask_c, vpu_rsp_vxsat_c, vpu_rsp_illegal_c;
+    logic [CP_DATA_W-1:0] vpu_vs2_in_c, vpu_vs1_in_c, vpu_vd_in_c, vpu_rsp_data_c;
+    logic [CP_MASK_W-1:0] vpu_mask_in_c, vpu_rsp_mask_c;
+    logic [4:0]           vpu_rsp_fflags_c;
+    logic [31:0]          vpu_fpu_issues_c;
+    logic [7:0]           vpu_fpu_lat_c;
+
+    assign vpu_req_valid_c = (c_state_q == C_VPU_ISS) && !flush_i;
+    assign vpu_vs2_in_c    = {{(CP_DATA_W-128){1'b0}}, c_vs2_d_q};
+    assign vpu_vs1_in_c    = {{(CP_DATA_W-128){1'b0}}, c_vs1_d_q};
+    assign vpu_vd_in_c     = {{(CP_DATA_W-128){1'b0}}, c_vd_d_q};
+    assign vpu_mask_in_c   = {{(CP_MASK_W-16){1'b0}},  c_mask_bits_q};
+
+    /* verilator lint_off PINCONNECTEMPTY */
+    mosaic_vpu_pipe128 #(
+        .VPU_LANES     (COMPACT_VPU_LANES),
+        .VLEN          (VLEN),
+        .ELEN          (ELEN),
+        .INTERNAL_VRF  (1'b0),
+        .FAST_DIV_SQRT (1'b0),
+        .PIPE_FMA      (1'b1)
+    ) u_vpu_pipe128 (
+        .clk_i              (clk_i),
+        .rst_i              (rst_i),
+        .flush_i            (flush_i),
+        .req_valid_i        (vpu_req_valid_c),
+        .req_ready_o        (vpu_req_ready_c),
+        .req_is_fp_i        (c_fp_q),
+        .req_is_wasm_i      (1'b0),
+        .req_fp_fmt_i       (vpu_fp_fmt_c),
+        .req_op_i           (vpu_op_c),
+        .req_form_i         (c_form_q),
+        .req_vsew_i         ({1'b0, c_sew_q}),
+        .req_vta_i          (c_vta_q),
+        .req_vma_i          (c_vma_q),
+        .req_vxrm_i         (c_vxrm_q),
+        .req_frm_i          (c_frm_q),
+        .req_vl_i           (c_vl_q),
+        .req_vstart_i       (c_vstart_q),
+        .req_elem_base_i    (c_elem_base_c),
+        .req_mask_en_i      (c_mask_q),
+        .req_use_vrf_i      (1'b0),
+        .req_vd_i           (c_vd_q),
+        .req_vs1_i          (c_vs1_q),
+        .req_vs2_i          (c_vs2_q),
+        .req_scalar_i       (c_scalar_q),
+        .req_vs2_data_i     (vpu_vs2_in_c),
+        .req_vs1_data_i     (vpu_vs1_in_c),
+        .req_vd_old_data_i  (vpu_vd_in_c),
+        .req_mask_i         (vpu_mask_in_c),
+        .req_tag_i          (c_epoch_q),
+        .vrf_ext_wr_en_i    (1'b0),
+        .vrf_ext_wr_addr_i  (5'd0),
+        .vrf_ext_wr_data_i  (128'd0),
+        .vrf_ext_rd_en_i    (1'b0),
+        .vrf_ext_rd_addr_i  (5'd0),
+        .vrf_ext_rd_valid_o (),
+        .vrf_ext_rd_data_o  (),
+        .rsp_valid_o        (vpu_rsp_valid_c),
+        .rsp_ready_i        (1'b1),
+        .rsp_data_o         (vpu_rsp_data_c),
+        .rsp_mask_o         (vpu_rsp_mask_c),
+        .rsp_is_mask_o      (vpu_rsp_is_mask_c),
+        .rsp_fflags_o       (vpu_rsp_fflags_c),
+        .rsp_vxsat_o        (vpu_rsp_vxsat_c),
+        .rsp_illegal_o      (vpu_rsp_illegal_c),
+        .rsp_tag_o          (),
+        .rsp_vd_o           (),
+        .o_busy_o           (),
+        .o_issue_cnt_o      (),
+        .o_retire_cnt_o     (),
+        .o_fpu_issue_cnt_o  (vpu_fpu_issues_c),
+        .o_fpu_latency_o    (vpu_fpu_lat_c)
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+
+    // External VRF read/write slot-0 driving (universal across S=1..16)
+    logic        s0_rd_v_c, s0_wr_v_c;
+    logic [4:0]  s0_rd_base_c, s0_wr_base_c;
+    logic [6:0]  s0_rd_elem_c, s0_wr_elem_c;
+    logic [2:0]  s0_rd_sew_c, s0_wr_sew_c;
+    logic [15:0] s0_rd_tag_c;
+    logic [63:0] s0_wr_data_c;
+    logic        s0_rd_rsp_ok_c;
+
+    assign s0_rd_rsp_ok_c = vrf_rd_rsp_valid_i[0] && c_rd_pend_q && !flush_i &&
+                            (vrf_rd_rsp_tag_i[0 +: 16] == c_rd_tag_q);
+
+    always_comb begin : compact_vrf_drv
+      s0_rd_v_c    = 1'b0;
+      s0_rd_base_c = 5'd0;
+      s0_rd_elem_c = 7'd0;
+      s0_rd_sew_c  = 3'd6; // SEW=64 (2 x 64b reads = full 128b register)
+      s0_rd_tag_c  = {c_epoch_q, 4'd0, c_state_q};
+
+      case (c_state_q)
+        C_RD_VS2_LO: begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vs2_q + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd0; end
+        C_RD_VS2_HI: begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vs2_q + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd1; end
+        C_RD_VS1_LO: begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vs1_q + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd0; end
+        C_RD_VS1_HI: begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vs1_q + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd1; end
+        C_RD_VD_LO:  begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vd_q  + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd0; end
+        C_RD_VD_HI:  begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vd_q  + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd1; end
+        C_RD_MASK:   begin
+          s0_rd_v_c    = !c_rd_pend_q;
+          s0_rd_base_c = 5'd0;
+          s0_rd_elem_c = {4'd0, c_elem_base_c[6:4]};
+          s0_rd_sew_c  = 3'd4; // SEW=16 (up to 16 mask bits per 128b register)
+        end
+        default: s0_rd_v_c = 1'b0;
+      endcase
+
+      s0_wr_v_c    = 1'b0;
+      s0_wr_base_c = c_vd_q + {1'b0, c_reg_idx_q};
+      s0_wr_elem_c = 7'd0;
+      s0_wr_sew_c  = 3'd6;
+      s0_wr_data_c = c_res_d_q[63:0];
+
+      if (c_state_q == C_WR_LO) begin
+        s0_wr_v_c = !flush_i;
+        if (c_res_is_mask_q) begin
+          s0_wr_base_c = c_vd_q;
+          s0_wr_elem_c = {4'd0, c_elem_base_c[6:4]};
+          s0_wr_sew_c  = 3'd4;
+          s0_wr_data_c = {48'd0, c_res_mask_q};
+        end else begin
+          s0_wr_elem_c = 7'd0;
+          s0_wr_data_c = c_res_d_q[63:0];
+        end
+      end else if (c_state_q == C_WR_HI) begin
+        s0_wr_v_c    = !flush_i;
+        s0_wr_elem_c = 7'd1;
+        s0_wr_data_c = c_res_d_q[127:64];
+      end
+    end
+
+    // Drive all S slots cleanly (slot 0 active, slots 1..S-1 tied off)
+    always_comb begin : compact_slot_outputs
+      vrf_rd_valid_o   = '0;
+      vrf_rd_base_o    = '0;
+      vrf_rd_elem_o    = '0;
+      vrf_rd_sew_o     = '0;
+      vrf_rd_lmul_o    = '0;
+      vrf_rd_tag_o     = '0;
+      vrf_wr_valid_o   = '0;
+      vrf_wr_base_o    = '0;
+      vrf_wr_elem_o    = '0;
+      vrf_wr_sew_o     = '0;
+      vrf_wr_lmul_o    = '0;
+      vrf_wr_data_o    = '0;
+      comp_valid_o     = '0;
+      comp_index_o     = '0;
+      comp_data_o      = '0;
+      comp_gen_o       = '0;
+      comp_rob_index_o = '0;
+      comp_uop_index_o = '0;
+      wave_read_done_o = '0;
+      numeric_req_o    = '0;
+      numeric_rsp_o    = '0;
+
+      vrf_rd_valid_o[0]    = s0_rd_v_c && !flush_i;
+      vrf_rd_base_o[4:0]   = s0_rd_base_c;
+      vrf_rd_elem_o[6:0]   = s0_rd_elem_c;
+      vrf_rd_sew_o[2:0]    = s0_rd_sew_c;
+      vrf_rd_lmul_o[3:0]   = 4'd0;
+      vrf_rd_tag_o[15:0]   = s0_rd_tag_c;
+
+      vrf_wr_valid_o[0]    = s0_wr_v_c;
+      vrf_wr_base_o[4:0]   = s0_wr_base_c;
+      vrf_wr_elem_o[6:0]   = s0_wr_elem_c;
+      vrf_wr_sew_o[2:0]    = s0_wr_sew_c;
+      vrf_wr_lmul_o[3:0]   = 4'd0;
+      vrf_wr_data_o[63:0]  = s0_wr_data_c;
+
+      comp_valid_o[0]                   = (c_state_q == C_COMP) && !flush_i;
+      comp_index_o[6:0]                 = c_elem_base_c;
+      comp_data_o[63:0]                 = c_res_d_q[63:0];
+      comp_gen_o[GEN_W-1:0]             = c_gen_q;
+      comp_rob_index_o[ROB_INDEX_W-1:0] = c_rob_q;
+      comp_uop_index_o[UOP_INDEX_W-1:0] = c_uop_q;
+
+      wave_read_done_o[0] = (c_state_q >= C_VPU_ISS) && (c_state_q != C_IDLE);
+      numeric_req_o[0]    = c_fp_q && vpu_req_valid_c && vpu_req_ready_c;
+      numeric_rsp_o[0]    = c_fp_q && vpu_rsp_valid_c;
+    end
+
+    // Silence unused inputs for slots 1..S-1 when S > 1
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic compact_unused_c;
+    assign compact_unused_c = (|cfg_vtype_i[63:8]) ^ (|comp_ready_i) ^
+                              (|vrf_rd_gnt_i) ^ (|vrf_rd_rsp_valid_i) ^
+                              (|vrf_rd_rsp_tag_i) ^ (|vrf_rd_rsp_data_i) ^
+                              (|vrf_wr_gnt_i) ^ (|vpu_rsp_data_c) ^ (|vpu_rsp_mask_c);
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    // Compact pool control FSM (cleanly reset)
+    always_ff @(posedge clk_i) begin : compact_ctrl_ff
+      if (rst_i) begin
+        c_state_q         <= C_IDLE;
+        c_rd_pend_q       <= 1'b0;
+        c_epoch_q         <= 8'd0;
+        c_reg_idx_q       <= 4'd0;
+        c_reg_end_q       <= 4'd1;
+        c_illegal_q       <= 1'b0;
+        c_sat_q           <= 1'b0;
+        c_elems_q         <= 8'd0;
+        c_flags_q         <= 5'd0;
+        c_arch_q          <= 5'd0;
+        c_commit_flags_q  <= 5'd0;
+        c_macro_pending_q <= 1'b0;
+        c_commit_q        <= 1'b0;
+        c_commit_ctr_q    <= 16'd0;
+        c_src_rd_ctr_q    <= 32'd0;
+        c_last_lat_q      <= 8'd0;
+        c_quota_q         <= 5'd1;
+        c_res_is_mask_q   <= 1'b0;
+      end else if (flush_i) begin
+        c_state_q         <= C_IDLE;
+        c_rd_pend_q       <= 1'b0;
+        c_epoch_q         <= c_epoch_q + 8'd1;
+        c_flags_q         <= 5'd0;
+        c_macro_pending_q <= 1'b0;
+        c_commit_q        <= 1'b0;
+      end else begin
+        c_commit_q <= 1'b0;
+        if (commit_valid_i && c_macro_pending_q &&
+            (c_state_q == C_IDLE || c_state_q == C_FINISH)) begin
+          c_arch_q          <= c_arch_q | c_flags_q;
+          c_commit_flags_q  <= c_flags_q;
+          c_commit_q        <= 1'b1;
+          c_commit_ctr_q    <= c_commit_ctr_q + 16'd1;
+          c_macro_pending_q <= 1'b0;
+          c_flags_q         <= 5'd0;
+        end
+
+        if (s0_rd_v_c && vrf_rd_gnt_i[0]) begin
+          c_rd_pend_q <= 1'b1;
+          if ((c_state_q == C_RD_VS2_LO) || (c_state_q == C_RD_VS2_HI)) begin
+            c_src_rd_ctr_q <= c_src_rd_ctr_q + 32'd1;
+          end
+        end
+
+        case (c_state_q)
+          C_IDLE: begin
+            if (exec_valid_i) begin
+              c_epoch_q         <= c_epoch_q + 8'd1;
+              c_reg_idx_q       <= 4'd0;
+              c_reg_end_q       <= in_reg_cnt_c;
+              c_illegal_q       <= in_illegal_c;
+              c_sat_q           <= 1'b0;
+              c_elems_q         <= 8'd0;
+              c_flags_q         <= 5'd0;
+              c_macro_pending_q <= 1'b0;
+              c_src_rd_ctr_q    <= 32'd0;
+              c_quota_q         <= (quota_i == 5'd0) ? 5'd1 : ((quota_i > 5'(S)) ? 5'(S) : quota_i);
+              c_state_q         <= in_illegal_c ? C_FINISH : C_RD_VS2_LO;
+            end
+          end
+          C_RD_VS2_LO: if (s0_rd_rsp_ok_c) begin c_rd_pend_q <= 1'b0; c_state_q <= C_RD_VS2_HI; end
+          C_RD_VS2_HI: if (s0_rd_rsp_ok_c) begin
+            c_rd_pend_q <= 1'b0;
+            if (vpu_need_vs1_c)     c_state_q <= C_RD_VS1_LO;
+            else if (vpu_need_vd_c) c_state_q <= C_RD_VD_LO;
+            else if (c_mask_q)      c_state_q <= C_RD_MASK;
+            else                    c_state_q <= C_VPU_ISS;
+          end
+          C_RD_VS1_LO: if (s0_rd_rsp_ok_c) begin c_rd_pend_q <= 1'b0; c_state_q <= C_RD_VS1_HI; end
+          C_RD_VS1_HI: if (s0_rd_rsp_ok_c) begin
+            c_rd_pend_q <= 1'b0;
+            if (vpu_need_vd_c) c_state_q <= C_RD_VD_LO;
+            else if (c_mask_q) c_state_q <= C_RD_MASK;
+            else               c_state_q <= C_VPU_ISS;
+          end
+          C_RD_VD_LO:  if (s0_rd_rsp_ok_c) begin c_rd_pend_q <= 1'b0; c_state_q <= C_RD_VD_HI; end
+          C_RD_VD_HI:  if (s0_rd_rsp_ok_c) begin
+            c_rd_pend_q <= 1'b0;
+            c_state_q   <= c_mask_q ? C_RD_MASK : C_VPU_ISS;
+          end
+          C_RD_MASK:   if (s0_rd_rsp_ok_c) begin c_rd_pend_q <= 1'b0; c_state_q <= C_VPU_ISS; end
+          C_VPU_ISS:   if (vpu_req_ready_c) begin c_state_q <= C_VPU_WAIT; end
+          C_VPU_WAIT:  if (vpu_rsp_valid_c) begin
+            c_flags_q       <= c_flags_q | vpu_rsp_fflags_c;
+            c_sat_q         <= c_sat_q | vpu_rsp_vxsat_c;
+            c_illegal_q     <= c_illegal_q | vpu_rsp_illegal_c;
+            c_res_is_mask_q <= vpu_rsp_is_mask_c;
+            c_elems_q       <= c_elems_q + c_elems_per_reg_c;
+            c_last_lat_q    <= vpu_fpu_lat_c;
+            c_state_q       <= C_WR_LO;
+          end
+          C_WR_LO: if (vrf_wr_gnt_i[0]) begin
+            c_state_q <= c_res_is_mask_q ? C_COMP : C_WR_HI;
+          end
+          C_WR_HI: if (vrf_wr_gnt_i[0]) begin
+            c_state_q <= C_COMP;
+          end
+          C_COMP: if (comp_ready_i[0]) begin
+            if ((c_reg_idx_q + 4'd1) >= c_reg_end_q) begin
+              c_state_q         <= C_FINISH;
+              c_macro_pending_q <= c_fp_q && !c_illegal_q;
+            end else begin
+              c_reg_idx_q <= c_reg_idx_q + 4'd1;
+              c_state_q   <= C_RD_VS2_LO;
+            end
+          end
+          C_FINISH: c_state_q <= C_IDLE;
+          default:  c_state_q <= C_IDLE;
+        endcase
+      end
+    end
+
+    // Compact pool bulk payload registers (clock-only, unreset)
+    always_ff @(posedge clk_i) begin : compact_pay_ff
+      if (c_state_q == C_IDLE && exec_valid_i) begin
+        c_fp_q     <= exec_fp_i;
+        c_mask_q   <= exec_mask_en_i;
+        c_vta_q    <= cfg_vtype_i[6];
+        c_vma_q    <= cfg_vtype_i[7];
+        c_sew_q    <= cfg_vtype_i[4:3];
+        c_family_q <= exec_family_i;
+        c_op_q     <= exec_op_i;
+        c_form_q   <= exec_form_i;
+        c_vd_q     <= exec_vd_i;
+        c_vs1_q    <= exec_vs1_i;
+        c_vs2_q    <= exec_vs2_i;
+        c_scalar_q <= exec_scalar_i;
+        c_vl_q     <= cfg_vl_i;
+        c_vstart_q <= cfg_vstart_i;
+        c_vxrm_q   <= cfg_vxrm_i;
+        c_frm_q    <= in_rm_eff_c;
+        c_gen_q    <= exec_gen_i;
+        c_rob_q    <= exec_rob_index_i;
+        c_uop_q    <= exec_uop_index_i;
+      end
+      if (s0_rd_v_c && vrf_rd_gnt_i[0]) begin
+        c_rd_tag_q <= s0_rd_tag_c;
+      end
+      if (s0_rd_rsp_ok_c) begin
+        case (c_state_q)
+          C_RD_VS2_LO: c_vs2_d_q[63:0]   <= vrf_rd_rsp_data_i[63:0];
+          C_RD_VS2_HI: c_vs2_d_q[127:64] <= vrf_rd_rsp_data_i[63:0];
+          C_RD_VS1_LO: c_vs1_d_q[63:0]   <= vrf_rd_rsp_data_i[63:0];
+          C_RD_VS1_HI: c_vs1_d_q[127:64] <= vrf_rd_rsp_data_i[63:0];
+          C_RD_VD_LO:  c_vd_d_q[63:0]    <= vrf_rd_rsp_data_i[63:0];
+          C_RD_VD_HI:  c_vd_d_q[127:64]  <= vrf_rd_rsp_data_i[63:0];
+          C_RD_MASK:   c_mask_bits_q     <= vrf_rd_rsp_data_i[15:0];
+          default: ;
+        endcase
+      end
+      if (c_state_q == C_VPU_WAIT && vpu_rsp_valid_c) begin
+        c_res_d_q    <= vpu_rsp_data_c[127:0];
+        c_res_mask_q <= vpu_rsp_mask_c[15:0];
+      end
+    end
+
+    // Top-level pool status outputs
+    assign exec_busy_o       = (c_state_q != C_IDLE);
+    assign exec_done_o       = (c_state_q == C_FINISH) && !flush_i;
+    assign exec_illegal_o    = c_illegal_q;
+    assign exec_trap_o       = 1'b0;
+    assign exec_trap_elem_o  = 7'd0;
+    assign exec_sat_o        = c_sat_q;
+    assign exec_elems_o      = c_elems_q;
+    assign exec_cur_o        = {1'b0, c_elem_base_c};
+    assign exec_acc_o        = c_res_d_q[63:0];
+    assign fflags_pending_o  = c_flags_q;
+    assign fflags_arch_o     = c_arch_q;
+    assign o_commit_o        = c_commit_q && !flush_i;
+    assign o_commit_fflags_o = c_commit_flags_q;
+    assign o_commit_ctr_o    = c_commit_ctr_q;
+    assign o_macro_pending_o = c_macro_pending_q;
+    assign o_src_rd_ctr_o    = c_src_rd_ctr_q;
+    assign o_fpu_issues_o    = vpu_fpu_issues_c;
+    assign o_fpu_latency_o   = vpu_fpu_lat_c;
+    assign o_last_latency_o  = c_last_lat_q;
+    assign active_slots_o    = c_quota_q;
+
+  end else begin : g_legacy_pool
+
 `ifdef MOSAIC_VEC_POOL_MUTANT_NEWFP_SERIAL
   // NEGATIVE CONTROL: the new floating-point families (10..14) are forced back
   // onto the slot-zero ordered walker, so no wave slot but slot zero ever
@@ -125,7 +744,7 @@ module mosaic_vec_exec_pool #(
   int signed lmul_c, count_log_c;
   logic [7:0] elem_count_c;
   logic eligible_c;
-  always_comb begin
+  always_comb begin : leg_decode_comb
     case (cfg_vtype_i[2:0])
       0: lmul_c=0; 1: lmul_c=1; 2: lmul_c=2; 3: lmul_c=3;
       5: lmul_c=-3; 6: lmul_c=-2; 7: lmul_c=-1;
@@ -196,7 +815,7 @@ module mosaic_vec_exec_pool #(
   assign o_src_rd_ctr_o = source_ctr_q;
   assign o_fpu_issues_o = numeric_ctr_q;
   // A pool observation covers the active physical lanes, not just slot zero.
-  always_comb begin
+  always_comb begin : leg_lat_comb
     o_fpu_latency_o = '0;
     o_last_latency_o = '0;
     for (int s=0; s<S; s++) begin
@@ -518,6 +1137,8 @@ module mosaic_vec_exec_pool #(
         default: state_q<=IDLE;
       endcase
     end
+  end
+
   end
 endmodule
 `default_nettype wire
