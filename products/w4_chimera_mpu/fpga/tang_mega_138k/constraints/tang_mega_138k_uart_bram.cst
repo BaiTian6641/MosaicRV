@@ -1,0 +1,51 @@
+// ============================================================================
+// tang_mega_138k_uart_bram.cst -- Minimal Bare-Metal Bring-Up Pin Constraints
+// Target Board : Sipeed Tang Mega 138K (GW5AST-LV138FPG676A) + Tang Console
+// Profile      : UART (115200 8N1) + 64 KiB BSRAM BootROM/SRAM + Hardware Wasm
+//                (No DDR3 pins enabled — instant bring-up without DDR3 timing)
+// Source       : Verified pinout from Tang Mega 138K + Tang Console carrier .cst
+// ============================================================================
+
+// ====== System Clock (50 MHz) & Active-Low Reset ======
+IO_LOC  "sys_clk"    V22;
+IO_PORT "sys_clk"    IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+
+IO_LOC  "sys_rst_n"  AA13;
+IO_PORT "sys_rst_n"  IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// ====== Console UART (115200 8N1) ======
+IO_LOC  "txp"        U15;
+IO_PORT "txp"        IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+
+// For Tang Console Version 31004 or later (default)
+IO_LOC  "rxp"        V14;
+IO_PORT "rxp"        IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+
+// For Tang Console Version 31002 (uncomment and comment out V14 above)
+//IO_LOC  "rxp"      Y14;
+//IO_PORT "rxp"      IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+
+// ====== User Pushbuttons (Active-Low with Internal Pull-Up) ======
+IO_LOC  "Key_in[0]"  AB13;
+IO_PORT "Key_in[0]"  IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "Key_in[1]"  Y12;
+IO_PORT "Key_in[1]"  IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// ====== Status LEDs [0..7] ======
+IO_LOC  "LEDs[0]"    T18;
+IO_LOC  "LEDs[1]"    R18;
+IO_LOC  "LEDs[2]"    R17;
+IO_LOC  "LEDs[3]"    P16;
+IO_LOC  "LEDs[4]"    U21;
+IO_LOC  "LEDs[5]"    T21;
+IO_LOC  "LEDs[6]"    R19;
+IO_LOC  "LEDs[7]"    P19;
+
+IO_PORT "LEDs[0]"    IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "LEDs[1]"    IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "LEDs[2]"    IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "LEDs[3]"    IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "LEDs[4]"    IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "LEDs[5]"    IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "LEDs[6]"    IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "LEDs[7]"    IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
