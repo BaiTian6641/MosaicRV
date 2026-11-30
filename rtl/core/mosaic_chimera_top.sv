@@ -300,6 +300,14 @@ module mosaic_chimera_top #(
     logic        unused_ctrl_inv_acked_w;
     logic [31:0] unused_ctrl_activate_ctr_w;
     logic [31:0] unused_ctrl_reject_ctr_w;
+    logic        unused_ctrl_pack_req_ztso_w;
+    logic        unused_ctrl_ztso_en_w;
+    logic        unused_ctrl_stack_rat_en_w;
+    logic        unused_ctrl_linmem_guard_en_w;
+    logic        unused_ctrl_v2_emit_w;
+    logic [31:0] unused_ctrl_pack_caps_w;
+    logic [31:0] unused_ctrl_staged_req_caps_w;
+    logic [3:0]  unused_ctrl_staged_v2_flags_w;
     logic        unused_parse_busy_w;
     logic [7:0]  unused_parse_step_cnt_w;
     logic        unused_parse_vm_running_w;
@@ -843,9 +851,17 @@ module mosaic_chimera_top #(
         .chimera_entered_o   (ctrl_entered_w),
         .freeze_admission_o  (ctrl_freeze_w),
         .cbc_inv_all_o       (ctrl_cbc_inv_all_w),
-        .inv_acked_o         (unused_ctrl_inv_acked_w),
-        .o_activate_ctr_o    (unused_ctrl_activate_ctr_w),
-        .o_reject_ctr_o      (unused_ctrl_reject_ctr_w)
+        .inv_acked_o              (unused_ctrl_inv_acked_w),
+        .o_activate_ctr_o         (unused_ctrl_activate_ctr_w),
+        .o_reject_ctr_o           (unused_ctrl_reject_ctr_w),
+        .pack_req_ztso_o          (unused_ctrl_pack_req_ztso_w),
+        .ztso_en_o                (unused_ctrl_ztso_en_w),
+        .active_stack_rat_en_o    (unused_ctrl_stack_rat_en_w),
+        .active_linmem_guard_en_o (unused_ctrl_linmem_guard_en_w),
+        .active_v2_emit_o         (unused_ctrl_v2_emit_w),
+        .active_pack_caps_o       (unused_ctrl_pack_caps_w),
+        .staged_req_caps_o        (unused_ctrl_staged_req_caps_w),
+        .staged_v2_flags_o        (unused_ctrl_staged_v2_flags_w)
     );
 
     mosaic_chimera_parsevm #(

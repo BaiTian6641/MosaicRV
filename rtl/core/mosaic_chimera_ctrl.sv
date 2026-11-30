@@ -82,7 +82,17 @@ module mosaic_chimera_ctrl #(
 
     // Counters
     output logic [31:0] o_activate_ctr_o,
-    output logic [31:0] o_reject_ctr_o
+    output logic [31:0] o_reject_ctr_o,
+
+    // Chimera v2 pack capability & dynamic Ztso outputs (100% backward compatible)
+    output logic        pack_req_ztso_o,
+    output logic        ztso_en_o,
+    output logic        active_stack_rat_en_o,
+    output logic        active_linmem_guard_en_o,
+    output logic        active_v2_emit_o,
+    output logic [31:0] active_pack_caps_o,
+    output logic [31:0] staged_req_caps_o,
+    output logic [3:0]  staged_v2_flags_o
 );
 
     // Pack lifecycle states (frozen in spec/chimera_idl.json)
@@ -115,7 +125,16 @@ module mosaic_chimera_ctrl #(
     localparam logic [7:0] FAULT_CTRL_BUDGET_EXCEEDED = 8'd15;
     localparam logic [7:0] FAULT_CTRL_BAD_STATE       = 8'd16;
 
-    localparam logic [31:0] CHIMERA_MANIFEST_MAGIC = 32'h4348_4D33; // "CHM3"
+    localparam logic [31:0] CHIMERA_MANIFEST_MAGIC    = 32'h4348_4D33; // "CHM3" (v0.3/v0.4)
+    localparam logic [31:0] CHIMERA_MANIFEST_MAGIC_V2 = 32'h4348_4D34; // "CHM4" (Chimera v2)
+
+    // Chimera v2 capability bits (bits [7:0] remain frozen v0.4 HW_CAPS)
+    localparam int unsigned CAP_ZTSO_BIT         = 8;
+    localparam int unsigned CAP_STACK_RAT_BIT    = 14;
+    localparam int unsigned CAP_LINMEM_GUARD_BIT = 15;
+    localparam logic [31:0] CAP_ZTSO             = 32'h0000_0100;
+    localparam logic [31:0] CAP_STACK_RAT        = 32'h0000_4000;
+    localparam logic [31:0] CAP_LINMEM_GUARD     = 32'h0000_8000;
 
 `ifdef MOSAIC_CHIMERA_MUTANT_BAD_ACTIVATE
     localparam logic MUT_BAD_ACTIVATE = 1'b1;
@@ -130,6 +149,11 @@ module mosaic_chimera_ctrl #(
     logic [31:0] active_pack_hash_q;
     logic [7:0]  decode_epoch_q;
     logic        chimera_entered_q;
+    logic        active_pack_req_ztso_q;
+    logic        active_stack_rat_en_q;
+    logic        active_linmem_guard_en_q;
+    logic        active_v2_emit_q;
+    logic [31:0] active_pack_caps_q;
 
     // Quiesce handshake registers
     logic        quiesce_for_invalid_q;
@@ -145,6 +169,10 @@ module mosaic_chimera_ctrl #(
     logic [15:0] staged_parse_used_q;
     logic [15:0] staged_micro_used_q;
     logic [15:0] staged_max_steps_q;
+    logic        staged_pack_req_ztso_q;
+    logic        staged_pack_req_stack_rat_q;
+    logic        staged_pack_req_linmem_guard_q;
+    logic        staged_pack_v2_emit_q;
 
     // Output pulse registers & counters
     logic        cfg_reject_q;
@@ -156,17 +184,38 @@ module mosaic_chimera_ctrl #(
     logic [31:0] reject_ctr_q;
 
     // Validation combinational verdict
-    logic       val_bad_hash_c;
-    logic       val_bad_caps_c;
-    logic       val_bad_budget_c;
-    logic       val_pass_c;
-    logic [7:0] val_fault_code_c;
+    logic        staged_eff_ztso_c;
+    logic        staged_eff_stack_rat_c;
+    logic        staged_eff_linmem_guard_c;
+    logic        staged_eff_v2_emit_c;
+    logic [31:0] staged_eff_caps_c;
+    logic        val_bad_hash_c;
+    logic        val_bad_caps_c;
+    logic        val_bad_budget_c;
+    logic        val_pass_c;
+    logic [7:0]  val_fault_code_c;
 
     always_comb begin : comb_validate
-        val_bad_hash_c = (staged_magic_q != CHIMERA_MANIFEST_MAGIC) ||
+        staged_eff_ztso_c         = staged_pack_req_ztso_q ||
+                                    staged_req_caps_q[CAP_ZTSO_BIT];
+        staged_eff_stack_rat_c    = staged_pack_req_stack_rat_q ||
+                                    staged_req_caps_q[CAP_STACK_RAT_BIT];
+        staged_eff_linmem_guard_c = staged_pack_req_linmem_guard_q ||
+                                    staged_req_caps_q[CAP_LINMEM_GUARD_BIT];
+        staged_eff_v2_emit_c      = staged_pack_v2_emit_q ||
+                                    staged_eff_stack_rat_c ||
+                                    staged_eff_linmem_guard_c ||
+                                    (staged_magic_q == CHIMERA_MANIFEST_MAGIC_V2);
+        staged_eff_caps_c         = staged_req_caps_q |
+                                    (staged_eff_ztso_c         ? CAP_ZTSO         : 32'd0) |
+                                    (staged_eff_stack_rat_c    ? CAP_STACK_RAT    : 32'd0) |
+                                    (staged_eff_linmem_guard_c ? CAP_LINMEM_GUARD : 32'd0);
+
+        val_bad_hash_c = ((staged_magic_q != CHIMERA_MANIFEST_MAGIC) &&
+                          (staged_magic_q != CHIMERA_MANIFEST_MAGIC_V2)) ||
                          (staged_pack_hash_q == 32'd0) ||
                          (staged_pack_hash_q != staged_verify_hash_q);
-        val_bad_caps_c = ((staged_req_caps_q & ~hw_caps_i) != 32'd0);
+        val_bad_caps_c = ((staged_eff_caps_c & ~hw_caps_i) != 32'd0);
         val_bad_budget_c = (staged_cam_used_q   > 16'(CAM_ENTRIES)) ||
                            (staged_parse_used_q > 16'(PROG_ENTRIES)) ||
                            (staged_micro_used_q > 16'(MICRO_DEPTH)) ||
@@ -215,6 +264,11 @@ module mosaic_chimera_ctrl #(
             active_pack_hash_q    <= 32'd0;
             decode_epoch_q        <= 8'd0;
             chimera_entered_q     <= 1'b0;
+            active_pack_req_ztso_q   <= 1'b0;
+            active_stack_rat_en_q    <= 1'b0;
+            active_linmem_guard_en_q <= 1'b0;
+            active_v2_emit_q         <= 1'b0;
+            active_pack_caps_q       <= 32'd0;
             quiesce_for_invalid_q <= 1'b0;
             cbc_inv_req_q         <= 1'b0;
             inv_acked_q           <= 1'b0;
@@ -226,6 +280,10 @@ module mosaic_chimera_ctrl #(
             staged_parse_used_q   <= 16'd0;
             staged_micro_used_q   <= 16'd0;
             staged_max_steps_q    <= 16'd0;
+            staged_pack_req_ztso_q         <= 1'b0;
+            staged_pack_req_stack_rat_q    <= 1'b0;
+            staged_pack_req_linmem_guard_q <= 1'b0;
+            staged_pack_v2_emit_q          <= 1'b0;
             cfg_reject_q          <= 1'b0;
             cfg_clear_all_q       <= 1'b0;
             xcmd_ok_q             <= 1'b0;
@@ -258,6 +316,12 @@ module mosaic_chimera_ctrl #(
                                 staged_micro_used_q  <= cfg_data_i[47:32];
                                 staged_max_steps_q   <= cfg_data_i[63:48];
                             end
+                            2'd3: begin
+                                staged_pack_req_ztso_q         <= cfg_data_i[0];
+                                staged_pack_req_stack_rat_q    <= cfg_data_i[1];
+                                staged_pack_req_linmem_guard_q <= cfg_data_i[2];
+                                staged_pack_v2_emit_q          <= cfg_data_i[3];
+                            end
                             default: ;
                         endcase
                     end else begin
@@ -281,16 +345,26 @@ module mosaic_chimera_ctrl #(
                         inv_acked_q    <= 1'b0;
                         staged_state_q <= PACK_EMPTY;
                         if (quiesce_for_invalid_q) begin
-                            pack_state_q       <= PACK_RETIRED;
-                            active_valid_q     <= 1'b0;
-                            active_pack_hash_q <= 32'd0;
-                            chimera_entered_q  <= 1'b0;
-                            cfg_clear_all_q    <= 1'b1;
+                            pack_state_q             <= PACK_RETIRED;
+                            active_valid_q           <= 1'b0;
+                            active_pack_hash_q       <= 32'd0;
+                            chimera_entered_q        <= 1'b0;
+                            active_pack_req_ztso_q   <= 1'b0;
+                            active_stack_rat_en_q    <= 1'b0;
+                            active_linmem_guard_en_q <= 1'b0;
+                            active_v2_emit_q         <= 1'b0;
+                            active_pack_caps_q       <= 32'd0;
+                            cfg_clear_all_q          <= 1'b1;
                         end else begin
-                            pack_state_q       <= PACK_ACTIVE;
-                            active_valid_q     <= 1'b1;
-                            active_pack_hash_q <= staged_pack_hash_q;
-                            activate_ctr_q     <= activate_ctr_q + 32'd1;
+                            pack_state_q             <= PACK_ACTIVE;
+                            active_valid_q           <= 1'b1;
+                            active_pack_hash_q       <= staged_pack_hash_q;
+                            active_pack_req_ztso_q   <= staged_eff_ztso_c;
+                            active_stack_rat_en_q    <= staged_eff_stack_rat_c;
+                            active_linmem_guard_en_q <= staged_eff_linmem_guard_c;
+                            active_v2_emit_q         <= staged_eff_v2_emit_c;
+                            active_pack_caps_q       <= staged_eff_caps_c;
+                            activate_ctr_q           <= activate_ctr_q + 32'd1;
                         end
                     end
                 end
@@ -315,15 +389,19 @@ module mosaic_chimera_ctrl #(
                         end
 
                         XCMD_STAGE: begin
-                            staged_state_q       <= PACK_STAGED;
-                            staged_pack_hash_q   <= 32'd0;
-                            staged_verify_hash_q <= 32'd0;
-                            staged_magic_q       <= 32'd0;
-                            staged_req_caps_q    <= 32'd0;
-                            staged_cam_used_q    <= 16'd0;
-                            staged_parse_used_q  <= 16'd0;
-                            staged_micro_used_q  <= 16'd0;
-                            staged_max_steps_q   <= 16'd0;
+                            staged_state_q                 <= PACK_STAGED;
+                            staged_pack_hash_q             <= 32'd0;
+                            staged_verify_hash_q           <= 32'd0;
+                            staged_magic_q                 <= 32'd0;
+                            staged_req_caps_q              <= 32'd0;
+                            staged_cam_used_q              <= 16'd0;
+                            staged_parse_used_q            <= 16'd0;
+                            staged_micro_used_q            <= 16'd0;
+                            staged_max_steps_q             <= 16'd0;
+                            staged_pack_req_ztso_q         <= 1'b0;
+                            staged_pack_req_stack_rat_q    <= 1'b0;
+                            staged_pack_req_linmem_guard_q <= 1'b0;
+                            staged_pack_v2_emit_q          <= 1'b0;
                             if (!active_valid_q) begin
                                 pack_state_q <= PACK_STAGED;
                             end
@@ -362,14 +440,19 @@ module mosaic_chimera_ctrl #(
                                 reject_ctr_q      <= reject_ctr_q + 32'd1;
                             end else if (MUT_BAD_ACTIVATE) begin
                                 // NEGATIVE CONTROL: flips active pack & epoch immediately without drain/ack!
-                                pack_state_q       <= PACK_ACTIVE;
-                                staged_state_q     <= PACK_EMPTY;
-                                active_valid_q     <= 1'b1;
-                                active_pack_hash_q <= staged_pack_hash_q;
-                                decode_epoch_q     <= decode_epoch_q + 8'd1;
-                                activate_ctr_q     <= activate_ctr_q + 32'd1;
-                                xcmd_ok_q          <= 1'b1;
-                                xcmd_fault_code_q  <= FAULT_NONE;
+                                pack_state_q             <= PACK_ACTIVE;
+                                staged_state_q           <= PACK_EMPTY;
+                                active_valid_q           <= 1'b1;
+                                active_pack_hash_q       <= staged_pack_hash_q;
+                                active_pack_req_ztso_q   <= staged_eff_ztso_c;
+                                active_stack_rat_en_q    <= staged_eff_stack_rat_c;
+                                active_linmem_guard_en_q <= staged_eff_linmem_guard_c;
+                                active_v2_emit_q         <= staged_eff_v2_emit_c;
+                                active_pack_caps_q       <= staged_eff_caps_c;
+                                decode_epoch_q           <= decode_epoch_q + 8'd1;
+                                activate_ctr_q           <= activate_ctr_q + 32'd1;
+                                xcmd_ok_q                <= 1'b1;
+                                xcmd_fault_code_q        <= FAULT_NONE;
                             end else begin
                                 pack_state_q          <= PACK_QUIESCING;
                                 quiesce_for_invalid_q <= 1'b0;
@@ -441,8 +524,20 @@ module mosaic_chimera_ctrl #(
     assign freeze_admission_o = (pack_state_q == PACK_QUIESCING);
     assign cbc_inv_all_o      = (pack_state_q == PACK_QUIESCING) && cbc_inv_req_q;
     assign inv_acked_o        = inv_acked_q;
-    assign o_activate_ctr_o   = activate_ctr_q;
-    assign o_reject_ctr_o     = reject_ctr_q;
+    assign o_activate_ctr_o         = activate_ctr_q;
+    assign o_reject_ctr_o           = reject_ctr_q;
+    assign pack_req_ztso_o          = active_valid_q && active_pack_req_ztso_q;
+    assign ztso_en_o                = active_valid_q && chimera_entered_q &&
+                                      (pack_state_q == PACK_ACTIVE) && active_pack_req_ztso_q;
+    assign active_stack_rat_en_o    = active_valid_q && active_stack_rat_en_q;
+    assign active_linmem_guard_en_o = active_valid_q && active_linmem_guard_en_q;
+    assign active_v2_emit_o         = active_valid_q && active_v2_emit_q;
+    assign active_pack_caps_o       = active_pack_caps_q;
+    assign staged_req_caps_o        = staged_req_caps_q;
+    assign staged_v2_flags_o        = {staged_pack_v2_emit_q,
+                                       staged_pack_req_linmem_guard_q,
+                                       staged_pack_req_stack_rat_q,
+                                       staged_pack_req_ztso_q};
 
 endmodule : mosaic_chimera_ctrl
 
