@@ -1,0 +1,63 @@
+=== REGISTER-TO-REGISTER HOLD CRITICAL PATH ===
+Startpoint: _29830_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _29827_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   0.574    0.574   clock network delay (propagated)
+   0.000    0.574 ^ _29830_/CLK (sg13g2_dfrbpq_1)
+   0.161    0.736 v _29830_/Q (sg13g2_dfrbpq_1)
+   0.059    0.795 v _29448_/X (sg13g2_and2_1)
+   0.000    0.795 v _29827_/D (sg13g2_dfrbpq_1)
+            0.795   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   0.603    0.603   clock network delay (propagated)
+   0.060    0.663   clock uncertainty
+  -0.029    0.635   clock reconvergence pessimism
+            0.635 ^ _29827_/CLK (sg13g2_dfrbpq_1)
+  -0.033    0.602   library hold time
+            0.602   data required time
+-----------------------------------------------------------
+            0.602   data required time
+           -0.795   data arrival time
+-----------------------------------------------------------
+            0.193   slack (MET)
+
+
+
+
+=== FULL-DESIGN HOLD CRITICAL PATH ===
+Startpoint: _29830_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _29827_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   0.574    0.574   clock network delay (propagated)
+   0.000    0.574 ^ _29830_/CLK (sg13g2_dfrbpq_1)
+   0.161    0.736 v _29830_/Q (sg13g2_dfrbpq_1)
+   0.059    0.795 v _29448_/X (sg13g2_and2_1)
+   0.000    0.795 v _29827_/D (sg13g2_dfrbpq_1)
+            0.795   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   0.603    0.603   clock network delay (propagated)
+   0.060    0.663   clock uncertainty
+  -0.029    0.635   clock reconvergence pessimism
+            0.635 ^ _29827_/CLK (sg13g2_dfrbpq_1)
+  -0.033    0.602   library hold time
+            0.602   data required time
+-----------------------------------------------------------
+            0.602   data required time
+           -0.795   data arrival time
+-----------------------------------------------------------
+            0.193   slack (MET)
+
+
+

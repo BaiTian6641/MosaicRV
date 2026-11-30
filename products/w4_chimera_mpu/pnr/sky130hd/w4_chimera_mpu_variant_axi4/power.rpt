@@ -1,0 +1,13 @@
+[WARNING STA-2402] power activity propagation through registers did not converge after 50 passes.
+Group                  Internal  Switching    Leakage      Total
+                          Power      Power      Power      Power (Watts)
+----------------------------------------------------------------
+Sequential             1.60e-02   8.10e-04   2.14e-08   1.68e-02  42.8%
+Combinational          2.49e-03   6.24e-03   3.68e-08   8.73e-03  22.3%
+Clock                  7.45e-03   6.23e-03   3.61e-09   1.37e-02  34.9%
+Macro                  0.00e+00   0.00e+00   0.00e+00   0.00e+00   0.0%
+Pad                    0.00e+00   0.00e+00   0.00e+00   0.00e+00   0.0%
+----------------------------------------------------------------
+Total                  2.59e-02   1.33e-02   6.19e-08   3.92e-02 100.0%
+                          66.1%      33.9%       0.0%
+

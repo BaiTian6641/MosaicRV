@@ -1,0 +1,3 @@
+# OpenRCX Parasitic Extraction Summary -- w4_chimera_mpu_variant_tilelink (SkyWater 130nm HD (sky130hd))
+Extraction rules file: /OpenROAD-flow-scripts/flow/platforms/sky130hd/rcx_patterns.rules
+Extracted parasitics : 15889 nets, 77087 rsegs, 77087 ground caps, 157693 coupling caps

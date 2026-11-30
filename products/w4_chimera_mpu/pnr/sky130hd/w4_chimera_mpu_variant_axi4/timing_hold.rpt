@@ -1,0 +1,63 @@
+=== REGISTER-TO-REGISTER HOLD CRITICAL PATH ===
+Startpoint: _20221_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _20222_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   1.031    1.031   clock network delay (propagated)
+   0.000    1.031 ^ _20221_/CLK (sky130_fd_sc_hd__dfstp_1)
+   0.350    1.381 v _20221_/Q (sky130_fd_sc_hd__dfstp_1)
+   0.000    1.381 v _20222_/D (sky130_fd_sc_hd__dfstp_2)
+            1.381   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   1.032    1.032   clock network delay (propagated)
+   0.080    1.112   clock uncertainty
+   0.000    1.112   clock reconvergence pessimism
+            1.112 ^ _20222_/CLK (sky130_fd_sc_hd__dfstp_2)
+   0.000    1.112   library hold time
+            1.112   data required time
+-----------------------------------------------------------
+            1.112   data required time
+           -1.381   data arrival time
+-----------------------------------------------------------
+            0.269   slack (MET)
+
+
+
+
+=== FULL-DESIGN HOLD CRITICAL PATH ===
+Startpoint: m_axi_rdata_i[2] (input port clocked by clk)
+Endpoint: _19998_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   1.000    1.000 ^ input external delay
+   0.079    1.079 ^ m_axi_rdata_i[2] (in)
+   0.138    1.217 v _14770_/Y (sky130_fd_sc_hd__o211ai_1)
+   0.146    1.363 ^ _14772_/Y (sky130_fd_sc_hd__a21oi_1)
+   0.000    1.363 ^ _19998_/D (sky130_fd_sc_hd__dfxtp_1)
+            1.363   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   1.102    1.102   clock network delay (propagated)
+   0.080    1.182   clock uncertainty
+   0.000    1.182   clock reconvergence pessimism
+            1.182 ^ _19998_/CLK (sky130_fd_sc_hd__dfxtp_1)
+  -0.041    1.140   library hold time
+            1.140   data required time
+-----------------------------------------------------------
+            1.140   data required time
+           -1.363   data arrival time
+-----------------------------------------------------------
+            0.223   slack (MET)
+
+
+

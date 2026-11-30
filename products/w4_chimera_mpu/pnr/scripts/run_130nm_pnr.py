@@ -2,20 +2,24 @@
 """
 MosaicRV W4-Chimera-MPU -- 130nm Open-Silicon OpenROAD P&R Flow Runner
 Targets:
-  - SkyWater 130nm HD (`sky130hd`, 1.80V TT 25C)
-  - IHP 130nm BiCMOS SG13G2 (`ihp_sg13g2`, 1.20V TT 25C)
+  - SkyWater 130nm HD (`sky130hd`, 1.80V TT 25C, 150 MHz signoff target)
+  - IHP 130nm BiCMOS SG13G2 (`ihp_sg13g2`, 1.20V TT 25C, 200 MHz signoff target)
 
 Executes 100% REAL end-to-end physical synthesis and place-and-route:
-  1. Native Yosys `read_slang` + `alumacc` + `dfflibmap` + `abc` + `hilomap`
-     (tie-cell insertion eliminating DRT-0305 constant nets)
+  1. Native Yosys `read_slang` + Kogge-Stone parallel-prefix `lcu_kogge_stone.v` +
+     `dfflibmap` + iterative delay-driven `abc` (`&syn2; &if -g -K 6; &synch2; &nf`) +
+     `hilomap` (tie-cell insertion eliminating DRT-0305 constant nets).
   2. OpenROAD inside `openroad/orfs:latest` (`mosaic-rosetta` VM or local docker):
-     Floorplan -> Explicit 4-Edge Perimeter Bus Pin Placement -> Global Placement ->
-     Repair Design -> Detailed Placement -> Clock Tree Synthesis (CTS) ->
-     Setup/Hold Timing Repair -> Global Route -> Detailed Route (0 DRC target) ->
-     OpenRCX SPEF Parasitic Extraction -> Post-Route STA (Setup/Hold/Skew) & Power.
-  3. Packages compact reproducible artifacts (`.def.gz`, `_post_route.v.gz`, `.sdc`,
+     Floorplan -> Explicit 4-Edge Perimeter Bus Pin Placement -> Timing- &
+     Routability-Driven Global Placement -> Repair Design -> Detailed Placement ->
+     Clock Tree Synthesis (CTS) -> Post-CTS Setup/Hold Repair -> Global Route ->
+     Post-GRT Incremental Design & Setup/Hold Repair (`-hold_margin 0.20`) ->
+     TritonRoute Detailed Route (`0` DRC target) -> OpenRCX SPEF Extraction ->
+     Automatic Post-Route ECO Hold Closure Check (`hold_WNS >= 0.000 ns`) ->
+     Post-Route STA (Setup/Hold/Skew) & Power.
+  3. Packages compact reproducible artifacts (`.def.xz`, `_post_route.v.xz`, `.sdc`,
      `timing_setup.rpt`, `timing_hold.rpt`, `clock_skew.rpt`, `area.rpt`, `power.rpt`,
-     `drc.rpt`, `pins.rpt`, `rcx_summary.rpt`, `metrics.json`).
+     `drc.rpt`, `pins.rpt`, `rcx_summary.rpt`, `openroad.log.gz`, `metrics.json`).
 
 Strictly honest physical attribution (`docs/validation-plan.md` §10.3): zero fabricated
 metrics; every number in `metrics.json` is parsed directly from OpenROAD post-route
@@ -27,6 +31,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import lzma
 import os
 import re
 import shutil
@@ -53,6 +58,41 @@ PDK_CACHE_DIR = Path(
 STAGE_ROOT = Path(
     os.environ.get("MOSAIC_PNR_STAGE", str(Path.home() / ".cache" / "mosaic_130nm_stage"))
 )
+
+ORFS_LCU_KS_PATH = "/OpenROAD-flow-scripts/flow/platforms/common/lcu_kogge_stone.v"
+
+ABC_SPEED_SCRIPT = """&get -n
+&st
+&dch
+&nf
+&st
+&syn2
+&if -g -K 6
+&synch2
+&nf
+&st
+&syn2
+&if -g -K 6
+&synch2
+&nf
+&st
+&syn2
+&if -g -K 6
+&synch2
+&nf
+&st
+&syn2
+&if -g -K 6
+&synch2
+&nf
+&put
+buffer -c
+topo
+stime -c
+upsize -c
+dnsize -c
+stime -c
+"""
 
 PDKS = {
     "sky130hd": {
@@ -81,20 +121,23 @@ PDKS = {
         "sig_layer": "met2",
         "clk_layer": "met4",
         "grt_adj": "set_global_routing_layer_adjustment met1 0.85\nset_global_routing_layer_adjustment met2 0.35\nset_global_routing_layer_adjustment met3-met5 0.15",
-        "cts_bufs": "sky130_fd_sc_hd__clkbuf_1 sky130_fd_sc_hd__clkbuf_2 sky130_fd_sc_hd__clkbuf_4 sky130_fd_sc_hd__clkbuf_8",
+        "cts_bufs": "sky130_fd_sc_hd__clkbuf_1 sky130_fd_sc_hd__clkbuf_2 sky130_fd_sc_hd__clkbuf_4 sky130_fd_sc_hd__clkbuf_8 sky130_fd_sc_hd__clkbuf_16",
         "root_buf": "sky130_fd_sc_hd__clkbuf_8",
         "fill_cells": "sky130_fd_sc_hd__fill_1 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_8",
-        "dont_use": "sky130_fd_sc_hd__probe_p_8 sky130_fd_sc_hd__probec_p_8 sky130_fd_sc_hd__lpflow_*",
+        "dont_use": "sky130_fd_sc_hd__probe_p_8 sky130_fd_sc_hd__probec_p_8 sky130_fd_sc_hd__lpflow_* sky130_fd_sc_hd__*_0",
         "drive_cell": "sky130_fd_sc_hd__buf_4",
         "drive_pin": "X",
         "out_load_pf": 0.05,
-        "max_slew_ns": 1.0,
-        "abc_d_ps": 4500,
-        "period_ns": 10.0,
+        "max_slew_ns": 0.75,
+        "max_fanout": 10,
+        "abc_d_ps": 4000,
+        "period_ns": 6.667,
         "io_ns": 1.0,
         "clk_unc_setup_ns": 0.25,
         "clk_unc_hold_ns": 0.08,
         "clk_slew_ns": 0.20,
+        "setup_margin_ns": 0.25,
+        "hold_margin_ns": 0.22,
         "core_margin_um": 10.0,
         "nand2_cell": "sky130_fd_sc_hd__nand2_1",
         "nand2_um2": 3.7536,
@@ -125,20 +168,23 @@ PDKS = {
         "sig_layer": "",  # already configured in setRC.tcl
         "clk_layer": "",
         "grt_adj": "set_global_routing_layer_adjustment Metal2-Metal5 0.10",
-        "cts_bufs": "sg13g2_buf_1 sg13g2_buf_2 sg13g2_buf_4 sg13g2_buf_8",
+        "cts_bufs": "sg13g2_buf_1 sg13g2_buf_2 sg13g2_buf_4 sg13g2_buf_8 sg13g2_buf_16",
         "root_buf": "sg13g2_buf_8",
         "fill_cells": "sg13g2_fill_1 sg13g2_fill_2 sg13g2_decap_4 sg13g2_decap_8",
         "dont_use": "sg13g2_lgcp_1 sg13g2_sighold sg13g2_slgcp_1 sg13g2_dfrbp_2",
         "drive_cell": "sg13g2_buf_4",
         "drive_pin": "X",
         "out_load_pf": 0.04,
-        "max_slew_ns": 0.8,
-        "abc_d_ps": 3500,
-        "period_ns": 10.0,
+        "max_slew_ns": 0.60,
+        "max_fanout": 10,
+        "abc_d_ps": 3000,
+        "period_ns": 5.000,
         "io_ns": 1.0,
         "clk_unc_setup_ns": 0.20,
         "clk_unc_hold_ns": 0.06,
         "clk_slew_ns": 0.15,
+        "setup_margin_ns": 0.20,
+        "hold_margin_ns": 0.18,
         "core_margin_um": 12.0,
         "nand2_cell": "sg13g2_nand2_1",
         "nand2_um2": 7.2576,
@@ -148,7 +194,7 @@ PDKS = {
 MACROS = {
     "w4_chimera_mpu_bus_macro": {
         "module": "w4_chimera_mpu_bus_macro",
-        "role": "Unified Bus-Exposing Product Macro (64b Wishbone B4 + 64b AXI4 + Ztso Snoop + IRQ + Zacas AMO + Chimera Ctrl + RV64 ALU)",
+        "role": "Unified Bus-Exposing Product Macro (64b Wishbone B4 + 64b AXI4 + 4-Bank Ztso Snoop + IRQ + Zacas AMO + Chimera Ctrl + 3-Stage RV64 ALU)",
         "clk": "clk_i",
         "rst_false_path": "rst_ni",
         "sources": [
@@ -159,6 +205,7 @@ MACROS = {
             "rtl/core/mosaic_amo_alu.sv",
             "rtl/core/mosaic_amo_unit.sv",
             "rtl/core/mosaic_ztso_snoop.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w4_ztso_snoop_banked.sv",
             "rtl/core/mosaic_interrupt.sv",
             "rtl/core/mosaic_chimera_ctrl.sv",
             "products/w4_chimera_mpu/bus/w4_chimera_mpu_wishbone_bridge.sv",
@@ -170,14 +217,101 @@ MACROS = {
             "ihp_sg13g2": ["-GNODE_ID=1"],
         },
         "util": {"sky130hd": 24, "ihp_sg13g2": 32},
-        "place_density": {"sky130hd": 0.38, "ihp_sg13g2": 0.48},
+        "place_density": {"sky130hd": 0.40, "ihp_sg13g2": 0.48},
         "pin_rules": {
             "left": ["^wb_"],
             "right": ["^m_axi_"],
             "top": ["^snoop_inv_", "^ztso_", "^chimera_"],
             "bottom": ["^clk_i$", "^rst_", "^irq_", "^wfi_", "^bus_", "^core_", "^product_"],
         },
-        "timeout_s": 1500,
+        "timeout_s": 1800,
+    },
+    "w4_chimera_mpu_variant_axi4": {
+        "module": "w4_chimera_mpu_variant_axi4",
+        "role": "Standalone Per-Bus Formal Product Macro — 64-bit AXI4 Master + 4-Bank Ztso Snoop + Chimera v2 Ctrl + CLINT/PLIC/IMSIC IRQ",
+        "clk": "clk_i",
+        "rst_false_path": "rst_ni",
+        "sources": [
+            "rtl/core/mosaic_pkg.sv",
+            "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
+            "rtl/core/mosaic_ztso_snoop.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w4_ztso_snoop_banked.sv",
+            "rtl/core/mosaic_interrupt.sv",
+            "rtl/core/mosaic_chimera_ctrl.sv",
+            "products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_bridge.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w4_chimera_mpu_variant_axi4.sv",
+        ],
+        "params_per_pdk": {
+            "sky130hd": ["-GNODE_ID=0"],
+            "ihp_sg13g2": ["-GNODE_ID=1"],
+        },
+        "util": {"sky130hd": 26, "ihp_sg13g2": 32},
+        "place_density": {"sky130hd": 0.42, "ihp_sg13g2": 0.48},
+        "pin_rules": {
+            "left": ["^core_cmd_", "^core_rsp_"],
+            "right": ["^m_axi_"],
+            "top": ["^snoop_inv_", "^ztso_", "^chimera_"],
+            "bottom": ["^clk_i$", "^rst_", "^irq_", "^wfi_", "^core_can_trap_i$", "^product_"],
+        },
+        "timeout_s": 900,
+    },
+    "w4_chimera_mpu_variant_tilelink": {
+        "module": "w4_chimera_mpu_variant_tilelink",
+        "role": "Standalone Per-Bus Formal Product Macro — 64-bit TileLink TL-UH/TL-C A/B/C/D/E (B-Probe -> Ztso -> C-ProbeAck) + Chimera v2 Ctrl + IRQ",
+        "clk": "clk_i",
+        "rst_false_path": "rst_ni",
+        "sources": [
+            "rtl/core/mosaic_pkg.sv",
+            "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
+            "rtl/core/mosaic_ztso_snoop.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w4_ztso_snoop_banked.sv",
+            "rtl/core/mosaic_interrupt.sv",
+            "rtl/core/mosaic_chimera_ctrl.sv",
+            "products/w4_chimera_mpu/bus/w4_chimera_mpu_tilelink_bridge.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w4_chimera_mpu_variant_tilelink.sv",
+        ],
+        "params_per_pdk": {
+            "sky130hd": ["-GNODE_ID=0"],
+            "ihp_sg13g2": ["-GNODE_ID=1"],
+        },
+        "util": {"sky130hd": 26, "ihp_sg13g2": 32},
+        "place_density": {"sky130hd": 0.42, "ihp_sg13g2": 0.48},
+        "pin_rules": {
+            "left": ["^core_cmd_", "^core_rsp_"],
+            "right": ["^tl_a_", "^tl_d_", "^tl_e_"],
+            "top": ["^tl_b_", "^tl_c_", "^ztso_", "^chimera_"],
+            "bottom": ["^clk_i$", "^rst_", "^irq_", "^wfi_", "^core_can_trap_i$", "^product_"],
+        },
+        "timeout_s": 900,
+    },
+    "w4_chimera_mpu_variant_wishbone": {
+        "module": "w4_chimera_mpu_variant_wishbone",
+        "role": "Standalone Per-Bus Formal Product Macro — 64-bit Wishbone B4 Pipelined Master + 4-Bank Ztso Snoop + Chimera v2 Ctrl + CLINT/PLIC/IMSIC IRQ",
+        "clk": "clk_i",
+        "rst_false_path": "rst_ni",
+        "sources": [
+            "rtl/core/mosaic_pkg.sv",
+            "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
+            "rtl/core/mosaic_ztso_snoop.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w4_ztso_snoop_banked.sv",
+            "rtl/core/mosaic_interrupt.sv",
+            "rtl/core/mosaic_chimera_ctrl.sv",
+            "products/w4_chimera_mpu/bus/w4_chimera_mpu_wishbone_bridge.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w4_chimera_mpu_variant_wishbone.sv",
+        ],
+        "params_per_pdk": {
+            "sky130hd": ["-GNODE_ID=0"],
+            "ihp_sg13g2": ["-GNODE_ID=1"],
+        },
+        "util": {"sky130hd": 28, "ihp_sg13g2": 34},
+        "place_density": {"sky130hd": 0.42, "ihp_sg13g2": 0.48},
+        "pin_rules": {
+            "left": ["^core_cmd_", "^core_rsp_"],
+            "right": ["^wb_"],
+            "top": ["^snoop_inv_", "^ztso_", "^chimera_"],
+            "bottom": ["^clk_i$", "^rst_", "^irq_", "^wfi_", "^core_can_trap_i$", "^product_"],
+        },
+        "timeout_s": 900,
     },
     "w4_chimera_mpu_wishbone_bridge": {
         "module": "w4_chimera_mpu_wishbone_bridge",
@@ -200,7 +334,7 @@ MACROS = {
     },
     "w4_chimera_mpu_axi4_bridge": {
         "module": "w4_chimera_mpu_axi4_bridge",
-        "role": "Standalone 64-bit AMBA AXI4 Master Bridge (ID_W=4, LOCK Exclusive)",
+        "role": "Standalone 64-bit AXI4 Master Bridge (ID_W=4, LOCK Exclusive)",
         "clk": "clk_i",
         "rst_false_path": "rst_i",
         "sources": [
@@ -219,7 +353,7 @@ MACROS = {
     },
     "mosaic_ztso_snoop": {
         "module": "mosaic_ztso_snoop",
-        "role": "Dynamic Ztso Load-Load Snoop-Violation Replay Engine (LQ=16, ROB_W=6)",
+        "role": "Dynamic Ztso Load-Load Snoop-Violation Replay Engine (Monolithic LQ=16, ROB_W=6)",
         "clk": "clk_i",
         "rst_false_path": "rst_i",
         "sources": [
@@ -237,7 +371,7 @@ MACROS = {
             "left": ["^ld_", "^rob_head_"],
             "bottom": ["^clk_i$", "^rst_i$"],
         },
-        "timeout_s": 420,
+        "timeout_s": 600,
     },
     "mosaic_chimera_ctrl": {
         "module": "mosaic_chimera_ctrl",
@@ -256,7 +390,7 @@ MACROS = {
             "top": ["^pack_", "^staged_", "^active_", "^decode_epoch", "^chimera_", "^freeze_", "^cbc_inv_all", "^inv_acked", "^o_", "^ztso_"],
             "bottom": ["^clk_i$", "^rst_n_i$"],
         },
-        "timeout_s": 300,
+        "timeout_s": 360,
     },
 }
 
@@ -296,12 +430,27 @@ def ensure_host_lib(pdk_name: str) -> Path:
     return cached
 
 
+def ensure_lcu_kogge_stone() -> Path:
+    PDK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached = PDK_CACHE_DIR / "lcu_kogge_stone.v"
+    if not cached.is_file():
+        print(f"  [map] Extracting {ORFS_LCU_KS_PATH} from {ORFS_IMAGE}...", flush=True)
+        cmd = docker_prefix() + [
+            "run", "--rm", "--platform=linux/amd64", ORFS_IMAGE,
+            "cat", ORFS_LCU_KS_PATH,
+        ]
+        data = subprocess.check_output(cmd)
+        cached.write_bytes(data)
+    return cached
+
+
 def run_yosys_synth(
     macro_name: str,
     pdk_name: str,
     work_dir: Path,
     gen_dir: Path,
     host_lib: Path,
+    lcu_ks: Path,
 ) -> dict:
     macro = MACROS[macro_name]
     pdk = PDKS[pdk_name]
@@ -309,27 +458,20 @@ def run_yosys_synth(
     srcs = " ".join(str(REPO_ROOT / s) for s in macro["sources"])
     params = " ".join(macro["params_per_pdk"][pdk_name])
     tied_v = work_dir / f"{macro_name}_synth_tied.v"
+    abc_scr = work_dir / "abc_speed.script"
     synth_tcl = work_dir / "synth.tcl"
     yosys_log = work_dir / "yosys.log"
 
-    abc_script = "+strash\\;balance\\;&get,-n\\;&dch,-f\\;&nf,\\{D\\}\\;&put\\;buffer,-N,16\\;upsize,\\{D\\}\\;dnsize,\\{D\\}"
+    abc_scr.write_text(ABC_SPEED_SCRIPT)
 
     tcl = f"""yosys read_slang --single-unit --unroll-limit=65536 -DSYNTHESIS --top {mod} {params} \\
   -I{gen_dir} -I{REPO_ROOT}/rtl/common -I{REPO_ROOT}/rtl/core \\
-  -I{PRODUCT_ROOT}/rtl -I{PRODUCT_ROOT}/bus {srcs}
+  -I{PRODUCT_ROOT}/rtl -I{PRODUCT_ROOT}/bus -I{PNR_ROOT}/rtl {srcs}
 yosys hierarchy -check -top {mod}
-yosys proc
-yosys flatten
-yosys opt_expr
-yosys opt_clean
-yosys memory
-yosys opt -fast
-yosys alumacc
-yosys opt -fast
-yosys techmap
-yosys opt -fast
+yosys synth -flatten -top {mod} -noabc -extra-map {lcu_ks}
 yosys dfflibmap -liberty {host_lib}
-yosys abc -liberty {host_lib} -D {pdk['abc_d_ps']} -script {abc_script}
+yosys abc -liberty {host_lib} -D {pdk['abc_d_ps']} -script {abc_scr}
+yosys setundef -zero
 yosys opt_clean -purge
 yosys hilomap -hicell {pdk['hi_cell']} -locell {pdk['lo_cell']}
 yosys opt_clean -purge
@@ -399,7 +541,7 @@ set_false_path -from [get_ports {rst}]
 
 set_driving_cell -lib_cell {pdk['drive_cell']} -pin {pdk['drive_pin']} $non_clk_inputs
 set_load {pdk['out_load_pf']:.3f} [all_outputs]
-set_max_fanout 16 [current_design]
+set_max_fanout {pdk['max_fanout']} [current_design]
 set_max_transition {pdk['max_slew_ns']:.2f} [current_design]
 """
 
@@ -438,6 +580,8 @@ def run_openroad_pnr(
     util = macro["util"][pdk_name]
     dens = macro["place_density"][pdk_name]
     per = pdk["period_ns"]
+    setup_m = pdk["setup_margin_ns"]
+    hold_m = pdk["hold_margin_ns"]
     pin_tcl = build_pin_constraint_tcl(macro_name)
     suppress_cmd = f"source {pdk['suppress_tcl']}" if pdk["suppress_tcl"] else ""
     wire_rc_cmds = ""
@@ -514,7 +658,7 @@ estimate_parasitics -placement
 set pre_wns [sta::worst_slack -max]
 
 puts "=== STAGE: GLOBAL_PLACEMENT ==="
-global_placement -density {dens} -routability_driven -pad_left 2 -pad_right 2
+global_placement -density {dens} -timing_driven -routability_driven -pad_left 2 -pad_right 2
 estimate_parasitics -placement
 repair_design -max_utilization 80
 detailed_placement
@@ -526,8 +670,11 @@ set_propagated_clock [all_clocks]
 repair_clock_nets
 detailed_placement
 estimate_parasitics -placement
-repair_timing -setup -skip_pin_swap
-repair_timing -hold -hold_margin 0.05
+repair_timing -setup -setup_margin {setup_m:.3f}
+repair_timing -hold -hold_margin {hold_m:.3f}
+if {{[sta::worst_slack -min] < 0.12}} {{
+  repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
+}}
 detailed_placement
 check_placement -verbose
 
@@ -536,6 +683,25 @@ puts "=== STAGE: GLOBAL_ROUTE ==="
 set_routing_layers -signal {pdk['min_layer']}-{pdk['max_layer']} -clock {pdk['min_clk_layer']}-{pdk['max_layer']}
 global_route -congestion_iterations 40 -allow_congestion
 estimate_parasitics -global_routing
+
+puts "=== STAGE: POST_GRT_TIMING_REPAIR ==="
+repair_design -max_utilization 80
+global_route -start_incremental -allow_congestion
+detailed_placement
+global_route -end_incremental -allow_congestion
+estimate_parasitics -global_routing
+
+repair_timing -setup -setup_margin {setup_m:.3f}
+repair_timing -hold -hold_margin {hold_m:.3f}
+if {{[sta::worst_slack -min] < 0.12}} {{
+  repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
+}}
+global_route -start_incremental -allow_congestion
+detailed_placement
+check_placement -verbose
+global_route -end_incremental -allow_congestion
+estimate_parasitics -global_routing
+
 set grt_r2r "N/A"
 set out [with_output_to_variable rpt {{report_checks -path_delay max -from [all_registers] -to [all_registers] -digits 3}}]
 if {{[regexp {{(-?[0-9.]+)\\s+slack}} $rpt -> rslk]}} {{
@@ -543,7 +709,7 @@ if {{[regexp {{(-?[0-9.]+)\\s+slack}} $rpt -> rslk]}} {{
 }}
 
 puts "=== STAGE: DETAILED_ROUTE ==="
-detailed_route -output_drc /tmp/out/drt.drc -droute_end_iter 32 -verbose 1
+detailed_route -output_drc /tmp/out/drt.drc -droute_end_iter 36 -verbose 1
 
 puts "=== STAGE: RCX ==="
 define_process_corner -ext_model_index 0 X
@@ -551,14 +717,27 @@ extract_parasitics -ext_model_file {pdk['rcx_rules']}
 write_spef /tmp/design.spef
 read_spef /tmp/design.spef
 
+set rcx_hold_init [sta::worst_slack -min]
+puts [format "RCX_INITIAL_HOLD_WNS %.3f" $rcx_hold_init]
+if {{$rcx_hold_init < 0.0}} {{
+  puts "=== STAGE: POST_ROUTE_ECO_HOLD ==="
+  repair_timing -hold -hold_margin 0.15 -allow_setup_violations
+  detailed_placement
+  check_placement -verbose
+  detailed_route -output_drc /tmp/out/drt.drc -droute_end_iter 36 -verbose 1
+  extract_parasitics -ext_model_file {pdk['rcx_rules']}
+  write_spef /tmp/design.spef
+  read_spef /tmp/design.spef
+}}
+
 puts "=== STAGE: EXPORT_ARTIFACTS ==="
 write_def /tmp/out/{macro_name}.def
 write_verilog /tmp/out/{macro_name}_post_route.v
 
 puts "=== STAGE: POST_ROUTE_REPORTS ==="
 set fp [open /tmp/out/timing_setup.rpt w]
-set out [with_output_to_variable rpt_r2r {{report_checks -path_delay max -from [all_registers] -to [all_registers] -fields {{slew cap input_pins nets fanout}} -digits 3}}]
-set out [with_output_to_variable rpt_all {{report_checks -path_delay max -fields {{slew cap input_pins nets fanout}} -digits 3}}]
+set out [with_output_to_variable rpt_r2r {{report_checks -path_delay max -from [all_registers] -to [all_registers] -fields {{slew cap input_pins fanout}} -digits 3}}]
+set out [with_output_to_variable rpt_all {{report_checks -path_delay max -fields {{slew cap input_pins fanout}} -digits 3}}]
 puts $fp "=== REGISTER-TO-REGISTER SETUP CRITICAL PATH ==="
 puts $fp $rpt_r2r
 puts $fp "\n=== FULL-DESIGN SETUP CRITICAL PATH ==="
@@ -566,9 +745,12 @@ puts $fp $rpt_all
 close $fp
 
 set fp [open /tmp/out/timing_hold.rpt w]
-set out [with_output_to_variable rpt_hld {{report_checks -path_delay min -from [all_registers] -to [all_registers] -digits 3}}]
+set out [with_output_to_variable rpt_hld_r2r {{report_checks -path_delay min -from [all_registers] -to [all_registers] -digits 3}}]
+set out [with_output_to_variable rpt_hld_all {{report_checks -path_delay min -digits 3}}]
 puts $fp "=== REGISTER-TO-REGISTER HOLD CRITICAL PATH ==="
-puts $fp $rpt_hld
+puts $fp $rpt_hld_r2r
+puts $fp "\n=== FULL-DESIGN HOLD CRITICAL PATH ==="
+puts $fp $rpt_hld_all
 close $fp
 
 set fp [open /tmp/out/clock_skew.rpt w]
@@ -676,6 +858,15 @@ exit $RC
     finally:
         os.unlink(tmp_tar)
 
+    # Recompress DEF and post-route gate netlist with lossless xz -9e for compact git footprint
+    for gz_name in (f"{macro_name}.def.gz", f"{macro_name}_post_route.v.gz"):
+        gz_path = out_dir / gz_name
+        if gz_path.is_file():
+            raw = gzip.decompress(gz_path.read_bytes())
+            xz_path = gz_path.with_suffix(".xz")
+            xz_path.write_bytes(lzma.compress(raw, format=lzma.FORMAT_XZ, preset=9 | lzma.PRESET_EXTREME))
+            gz_path.unlink()
+
     log_path = out_dir / "openroad.log"
     log = log_path.read_text(errors="replace") if log_path.is_file() else ""
     m = re.search(r"^PNR_SUMMARY (.+)$", log, re.MULTILINE)
@@ -697,12 +888,12 @@ exit $RC
     vias = int(m_vias[-1]) if m_vias else None
     m_drc = re.findall(r"Number of violations = (\d+)", log)
     drc_cnt = int(m_drc[-1]) if m_drc else None
-    m_rcx = re.search(r"Extract (\d+) nets, (\d+) rsegs, (\d+) caps, (\d+) ccs", log)
+    m_rcx = re.findall(r"Extract (\d+) nets, (\d+) rsegs, (\d+) caps, (\d+) ccs", log)
+    rcx_last = m_rcx[-1] if m_rcx else None
     m_pins = re.search(
         r"PIN_PLACED WEST=(\d+) EAST=(\d+) NORTH=(\d+) SOUTH=(\d+) TOTAL=(\d+)", log
     )
 
-    # Write compact DRC and RCX summaries; drop bulky raw openroad.log (keep compressed or summarized)
     drt_drc_file = out_dir / "drt.drc"
     drt_drc_txt = drt_drc_file.read_text(errors="replace").strip() if drt_drc_file.is_file() else ""
     drc_lines = [
@@ -720,14 +911,13 @@ exit $RC
         f"# OpenRCX Parasitic Extraction Summary -- {macro_name} ({pdk['display']})",
         f"Extraction rules file: {pdk['rcx_rules']}",
     ]
-    if m_rcx:
+    if rcx_last:
         rcx_lines.append(
-            f"Extracted parasitics : {m_rcx.group(1)} nets, {m_rcx.group(2)} rsegs, "
-            f"{m_rcx.group(3)} ground caps, {m_rcx.group(4)} coupling caps"
+            f"Extracted parasitics : {rcx_last[0]} nets, {rcx_last[1]} rsegs, "
+            f"{rcx_last[2]} ground caps, {rcx_last[3]} coupling caps"
         )
     (out_dir / "rcx_summary.rpt").write_text("\n".join(rcx_lines) + "\n")
 
-    # Compress openroad.log so git stays tiny while preserving complete verbatim audit log
     with gzip.open(out_dir / "openroad.log.gz", "wb") as gz:
         gz.write(log.encode("utf-8"))
     log_path.unlink()
@@ -788,10 +978,10 @@ exit $RC
         "wirelength_mm": round(wl_um / 1000.0, 3) if wl_um is not None else None,
         "total_vias": vias,
         "drc_violations": drc_cnt,
-        "rcx_nets": int(m_rcx.group(1)) if m_rcx else None,
-        "rcx_rsegs": int(m_rcx.group(2)) if m_rcx else None,
-        "rcx_caps": int(m_rcx.group(3)) if m_rcx else None,
-        "rcx_coupling_caps": int(m_rcx.group(4)) if m_rcx else None,
+        "rcx_nets": int(rcx_last[0]) if rcx_last else None,
+        "rcx_rsegs": int(rcx_last[1]) if rcx_last else None,
+        "rcx_caps": int(rcx_last[2]) if rcx_last else None,
+        "rcx_coupling_caps": int(rcx_last[3]) if rcx_last else None,
         "power_ref_mhz": round(1000.0 / per, 1),
         "internal_mw": round(float(pi), 3),
         "switching_mw": round(float(ps), 3),
@@ -804,6 +994,7 @@ exit $RC
 def run_one(macro_name: str, pdk_name: str, threads: int) -> dict:
     gen_dir = ensure_manifest()
     host_lib = ensure_host_lib(pdk_name)
+    lcu_ks = ensure_lcu_kogge_stone()
     out_dir = PNR_ROOT / pdk_name / macro_name
     out_dir.mkdir(parents=True, exist_ok=True)
     sdc_path = out_dir / f"{macro_name}.sdc"
@@ -817,15 +1008,15 @@ def run_one(macro_name: str, pdk_name: str, threads: int) -> dict:
     shutil.copy2(sdc_path, stage_dir / sdc_path.name)
 
     print(f"\n[{pdk_name}] === {macro_name} ===", flush=True)
-    print(f"  1) Yosys read_slang + abc + hilomap...", flush=True)
-    syn = run_yosys_synth(macro_name, pdk_name, stage_dir, gen_dir, host_lib)
+    print(f"  1) Yosys read_slang + Kogge-Stone LCU + abc_speed + hilomap...", flush=True)
+    syn = run_yosys_synth(macro_name, pdk_name, stage_dir, gen_dir, host_lib, lcu_ks)
     print(
         f"     synth OK ({syn['synth_time_s']}s): {syn['synth_cells']} cells, "
         f"{syn['synth_area_um2']:.1f} um^2 ({syn['synth_seq_pct']}% seq)",
         flush=True,
     )
 
-    print(f"  2) OpenROAD P&R (FP -> 4-Edge Pins -> GP -> CTS -> GRT -> DRT -> OpenRCX SPEF -> STA)...", flush=True)
+    print(f"  2) OpenROAD P&R (FP -> 4-Edge Pins -> TD-GP -> CTS -> Post-GRT Repair -> DRT -> OpenRCX SPEF -> STA)...", flush=True)
     metrics = run_openroad_pnr(
         macro_name, pdk_name, syn["tied_v"], stage_dir / sdc_path.name, out_dir, threads=threads
     )
@@ -847,41 +1038,44 @@ def run_one(macro_name: str, pdk_name: str, threads: int) -> dict:
     return metrics
 
 
+def rebuild_summary(pdk_name: str) -> None:
+    summary_path = PNR_ROOT / pdk_name / "metrics.json"
+    existing = {}
+    for mname in MACROS:
+        mp = PNR_ROOT / pdk_name / mname / "metrics.json"
+        if mp.is_file():
+            existing[mname] = json.loads(mp.read_text())
+    ordered = [existing[k] for k in MACROS if k in existing]
+    summary = {
+        "pdk": pdk_name,
+        "pdk_display": PDKS[pdk_name]["display"],
+        "process": PDKS[pdk_name]["process"],
+        "corner": PDKS[pdk_name]["corner"],
+        "vdd_v": PDKS[pdk_name]["vdd_v"],
+        "nand2_cell": PDKS[pdk_name]["nand2_cell"],
+        "nand2_um2": PDKS[pdk_name]["nand2_um2"],
+        "macros": ordered,
+    }
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="MosaicRV 130nm OpenROAD P&R runner")
     ap.add_argument("--pdk", choices=["sky130hd", "ihp_sg13g2", "all"], default="all")
-    ap.add_argument("--macro", default="all", help="Macro name or 'all'")
+    ap.add_argument("--macro", default="all", help="Macro name, comma-separated list, or 'all'")
     ap.add_argument("--threads", type=int, default=8)
     args = ap.parse_args()
 
     pdks = ["sky130hd", "ihp_sg13g2"] if args.pdk == "all" else [args.pdk]
-    macros = list(MACROS.keys()) if args.macro == "all" else [args.macro]
+    if args.macro == "all":
+        macros = list(MACROS.keys())
+    else:
+        macros = [m.strip() for m in args.macro.split(",") if m.strip()]
 
     for pdk_name in pdks:
-        summary_path = PNR_ROOT / pdk_name / "metrics.json"
-        existing = {}
-        if summary_path.is_file():
-            try:
-                old = json.loads(summary_path.read_text())
-                for item in old.get("macros", []):
-                    existing[item["macro"]] = item
-            except Exception:
-                pass
         for mname in macros:
-            res = run_one(mname, pdk_name, threads=args.threads)
-            existing[mname] = res
-            ordered = [existing[k] for k in MACROS if k in existing]
-            summary = {
-                "pdk": pdk_name,
-                "pdk_display": PDKS[pdk_name]["display"],
-                "process": PDKS[pdk_name]["process"],
-                "corner": PDKS[pdk_name]["corner"],
-                "vdd_v": PDKS[pdk_name]["vdd_v"],
-                "nand2_cell": PDKS[pdk_name]["nand2_cell"],
-                "nand2_um2": PDKS[pdk_name]["nand2_um2"],
-                "macros": ordered,
-            }
-            summary_path.write_text(json.dumps(summary, indent=2) + "\n")
+            run_one(mname, pdk_name, threads=args.threads)
+            rebuild_summary(pdk_name)
     return 0
 
 

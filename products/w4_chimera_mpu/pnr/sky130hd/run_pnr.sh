@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Reproducible 0-DRC OpenROAD + OpenRCX SPEF P&R Runner -- SkyWater 130nm HD (sky130hd)
+# Reproducible 0-DRC / 0-Hold OpenROAD + OpenRCX SPEF P&R Runner -- SkyWater 130nm HD (sky130hd)
 # Usage:
-#   ./run_pnr.sh                          # run all 5 hardened 130nm macros
-#   ./run_pnr.sh w4_chimera_mpu_bus_macro # run a single macro
+#   ./run_pnr.sh                                 # run all 8 hardened 130nm macros
+#   ./run_pnr.sh w4_chimera_mpu_bus_macro        # run unified bus-exposing macro
+#   ./run_pnr.sh w4_chimera_mpu_variant_axi4     # run standalone 64b AXI4 variant
+#   ./run_pnr.sh w4_chimera_mpu_variant_tilelink # run standalone 64b TileLink TL-C variant
+#   ./run_pnr.sh w4_chimera_mpu_variant_wishbone # run standalone 64b Wishbone B4 variant
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACRO="${1:-all}"

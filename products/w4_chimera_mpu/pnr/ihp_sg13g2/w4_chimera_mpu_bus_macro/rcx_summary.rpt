@@ -1,3 +1,3 @@
 # OpenRCX Parasitic Extraction Summary -- w4_chimera_mpu_bus_macro (IHP 130nm BiCMOS SG13G2 (ihp-sg13g2))
 Extraction rules file: /OpenROAD-flow-scripts/flow/platforms/ihp-sg13g2/IHP_rcx_patterns.rules
-Extracted parasitics : 26235 nets, 157055 rsegs, 157055 ground caps, 269445 coupling caps
+Extracted parasitics : 35972 nets, 209977 rsegs, 209977 ground caps, 348048 coupling caps

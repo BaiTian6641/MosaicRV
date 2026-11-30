@@ -1,10 +1,10 @@
 # ============================================================================
 # IHP 130nm BiCMOS SG13G2 (ihp-sg13g2) Signoff Timing Constraints (TT 25C 1.20V)
 # Macro: w4_chimera_mpu_bus_macro
-# Signoff Clock: 100.0 MHz (10.000 ns period)
+# Signoff Clock: 200.0 MHz (5.000 ns period)
 # ============================================================================
 
-create_clock -name clk -period 10.000 [get_ports clk_i]
+create_clock -name clk -period 5.000 [get_ports clk_i]
 set_clock_uncertainty -setup 0.200 [get_clocks clk]
 set_clock_uncertainty -hold  0.060 [get_clocks clk]
 set_clock_transition 0.150 [get_clocks clk]
@@ -17,5 +17,5 @@ set_false_path -from [get_ports rst_ni]
 
 set_driving_cell -lib_cell sg13g2_buf_4 -pin X $non_clk_inputs
 set_load 0.040 [all_outputs]
-set_max_fanout 16 [current_design]
-set_max_transition 0.80 [current_design]
+set_max_fanout 10 [current_design]
+set_max_transition 0.60 [current_design]
