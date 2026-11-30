@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
-"""Project Chimera v0.4 Pack Compiler, Static Verifier, Disassembler, and Header Generator.
+"""Project Chimera v0.4 & v2 Pack Compiler, Static Verifier, Disassembler, and Bundle Generator.
 
-Consumes spec/chimera_idl.json and pack JSON files (packs/chimera/*.json):
-  - Validates capabilities, opcodes, operands, fields, FP/Vec subops, and hardware resource limits
-  - Detects overlapping / equal-priority / shadowed CAM rules
-  - Performs ParseVM CFG & ParseStepBudget static verification
-  - Performs MicroVM abstract-state CFG, ShortExpansionMax, & Delta Log (int/FP/Vec) verification
-  - Generates deterministic C++17 constexpr header sim/unit/chimera_compiled_packs.h
-    (with compiled pack binaries, SHA-256 / 32-bit pack_hash, and oracle fixtures)
-  - Supports --disasm, --self-test (negative conflict/budget tests), --emit-header, --verify
+Consumes spec/chimera_idl.json and pack JSON files (v0.4 packs/chimera/*.json &
+Chimera v2 tools/chimera/packs/*.json):
+  - Schema v1 (v0.4, 100% backward compatible):
+      * Validates capabilities, opcodes, operands, fields, FP/Vec subops, and hardware resource limits
+      * Detects overlapping / equal-priority / shadowed CAM rules
+      * Performs ParseVM CFG & ParseStepBudget static verification
+      * Performs MicroVM abstract-state CFG, ShortExpansionMax, & Delta Log verification
+      * Generates deterministic C++17 constexpr header sim/unit/chimera_compiled_packs.h
+  - Schema v2 (Chimera v2, auto-detected via "schema_version": 2):
+      * Tier 1: 256-entry 1RW SRAM Primary-Opcode LUT ({op_shift, op_mask, entries}) w/ conflict checks
+      * Tier 2: Overflow Masked-CAM (multi-byte prefixes) w/ overlap & shadowing checks
+      * Tier 3: 256-entry ParseVM w/ bounded LEB128 varint ops & static CFG / MAX_STEPS I16 watchdog check
+      * Native RVA23 uop_t Emitter + Stack-RAT + Zero-Cycle Linear-Memory Bounds Guard verification
+      * pack_req_ztso + hw_caps_req (CAP_ZTSO, CAP_ZACAS, CAP_ZFA, CAP_ZBB, CAP_ZICOND, CAP_RVV128,
+        CAP_STACK_RAT, CAP_LINMEM_GUARD) validation
+      * Deterministic binary / JSON / SV-hex bundle emission + SHA-256 / CRC32 manifest & utilization report
+  - Supports --disasm, --report, --self-test, --emit-header, --emit-bin, --emit-json, --emit-sv-hex, --verify
 """
 
 from __future__ import annotations
@@ -19,10 +28,12 @@ import dataclasses
 import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
-from typing import Any, Dict, List, Optional, Set, Tuple
+import zlib
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -82,6 +93,302 @@ FP_RM_ALIASES = {
     "RMM": 4,
     "DYN": 7,
     "DYNAMIC": 7,
+}
+
+# ---------------------------------------------------------------------------
+# Chimera v2 Constants, Capability Bits, ParseVM v2, and Native Emitter Maps
+# ---------------------------------------------------------------------------
+
+DEFAULT_WASM_PACK_PATH = os.path.join(SCRIPT_DIR, "packs", "wasm_core_v1.json")
+
+CHIMERA_V2_MANIFEST_MAGIC = 0x43484D34  # "CHM4"
+V2_SRAM_LUT_ENTRIES = 256
+V2_CAM_ENTRIES = 32
+V2_PARSEVM_PROG_ENTRIES = 256
+V2_PARSEVM_MAX_STEPS = 128
+V2_EMITTER_TEMPLATE_ENTRIES = 256
+V2_EMITTER_PROG_ENTRIES = 1024
+V2_EMITTER_SHORT_EXP_MAX = 16
+V2_STACK_RAT_MAX_DEPTH = 16
+V2_STACK_RAT_MAX_LOCALS = 16
+V2_TEMP_SSA_MAX = 8
+
+V2_EXTRA_HW_CAPS_BITS: Dict[str, int] = {
+    "CAP_ZTSO": 8,
+    "CAP_ZACAS": 9,
+    "CAP_ZFA": 10,
+    "CAP_ZBB": 11,
+    "CAP_ZICOND": 12,
+    "CAP_RVV128": 13,
+    "CAP_STACK_RAT": 14,
+    "CAP_LINMEM_GUARD": 15,
+    "CAP_ZABHA": 16,
+    "CAP_ZALASR": 17,
+    "CAP_SRAM_LUT_256": 18,
+    "CAP_PARSEVM_LEB128": 19,
+}
+
+V2_EXTRA_PARSEVM_OPCODES: Dict[str, int] = {
+    "DECODE_ULEB128": 10,
+    "DECODE_SLEB128": 11,
+    "PEEK_LE": 12,
+}
+
+V2_LUT_DELEGATE_CODES: Dict[str, int] = {
+    "emit": 0,
+    "cam": 1,
+    "parsevm": 2,
+    "trap": 3,
+}
+
+V2_EMIT_OP_KINDS: Dict[str, int] = {
+    "stack_push": 0,
+    "stack_pop": 1,
+    "local_get": 2,
+    "local_set": 3,
+    "local_tee": 4,
+    "fold_binop": 5,
+    "fold_unop": 6,
+    "fold_ternop": 7,
+    "linmem_load": 8,
+    "linmem_store": 9,
+    "linmem_atomic": 10,
+    "native_uop": 11,
+}
+
+V2_UOP_CLASSES: Dict[str, int] = {
+    "UOP_ALU": 0,
+    "UOP_BRANCH": 1,
+    "UOP_MULDIV": 2,
+    "UOP_LOAD": 3,
+    "UOP_STORE": 4,
+    "UOP_SYSTEM": 5,
+    "UOP_FP": 6,
+    "UOP_VEC": 7,
+}
+
+V2_WIDTH_FMT_CODES: Dict[str, int] = {
+    "8b": 0,
+    "16b": 1,
+    "32b": 2,
+    "64b": 3,
+    "f32": 4,
+    "f64": 5,
+    "v128": 6,
+    "v128_i8": 7,
+    "v128_i16": 8,
+    "v128_i32": 9,
+    "v128_i64": 10,
+    "v128_f32": 11,
+    "v128_f64": 12,
+    "void": 15,
+}
+
+# Native MosaicRV RVA23 + Zbb + Zicond + Zfa + Zacas/Zabha/Zalasr + RVV 1.0 uop target mnemonics
+V2_RVA23_OP_CODES: Dict[str, int] = {
+    # Integer ALU / Zba / Zbb / Zbs / Zicond (0..47)
+    "ALU_ADD": 0,
+    "ALU_SUB": 1,
+    "ALU_SLL": 2,
+    "ALU_SLT": 3,
+    "ALU_SLTU": 4,
+    "ALU_XOR": 5,
+    "ALU_SRL": 6,
+    "ALU_SRA": 7,
+    "ALU_OR": 8,
+    "ALU_AND": 9,
+    "ALU_ADDW": 10,
+    "ALU_SUBW": 11,
+    "ALU_SLLW": 12,
+    "ALU_SRLW": 13,
+    "ALU_SRAW": 14,
+    "ALU_PASSB": 15,
+    "ALU_CZERO_EQZ": 16,
+    "ALU_CZERO_NEZ": 17,
+    "ALU_SH1ADD": 18,
+    "ALU_SH2ADD": 19,
+    "ALU_SH3ADD": 20,
+    "ALU_ADD_UW": 21,
+    "ALU_CLZ": 22,
+    "ALU_CTZ": 23,
+    "ALU_CPOP": 24,
+    "ALU_CLZW": 25,
+    "ALU_CTZW": 26,
+    "ALU_CPOPW": 27,
+    "ALU_ROL": 28,
+    "ALU_ROR": 29,
+    "ALU_ROLW": 30,
+    "ALU_RORW": 31,
+    "ALU_SEXT_B": 32,
+    "ALU_SEXT_H": 33,
+    "ALU_ZEXT_H": 34,
+    "ALU_ZERO": 35,
+    "ALU_SEQZ": 36,
+    "ALU_SNEZ": 37,
+    "ALU_SEQ": 38,
+    "ALU_SNE": 39,
+    "ALU_SGT": 40,
+    "ALU_SGTU": 41,
+    "ALU_SLE": 42,
+    "ALU_SLEU": 43,
+    "ALU_SGE": 44,
+    "ALU_SGEU": 45,
+    "ALU_ZEXT_W": 46,
+    "ALU_SEXT_W": 47,
+    # MulDiv (48..57)
+    "MD_MUL": 48,
+    "MD_MULW": 49,
+    "MD_DIV": 50,
+    "MD_DIVU": 51,
+    "MD_DIVW": 52,
+    "MD_DIVUW": 53,
+    "MD_REM": 54,
+    "MD_REMU": 55,
+    "MD_REMW": 56,
+    "MD_REMUW": 57,
+    # Control / Branch / System (58..71)
+    "BR_EQ": 58,
+    "BR_NE": 59,
+    "BR_JAL": 60,
+    "BR_JALR": 61,
+    "BR_RET": 62,
+    "BR_TABLE": 63,
+    "BR_TRAP": 64,
+    "BR_NOP": 65,
+    "BR_ASSIST": 66,
+    "SYS_FENCE": 67,
+    "SYS_MEM_SIZE": 68,
+    "SYS_MEM_GROW": 69,
+    "SYS_MEM_COPY": 70,
+    "SYS_MEM_FILL": 71,
+    # Linear-Memory Load / Store / Zalasr / Zacas / Zabha (72..103)
+    "MEM_LB": 72,
+    "MEM_LBU": 73,
+    "MEM_LH": 74,
+    "MEM_LHU": 75,
+    "MEM_LW": 76,
+    "MEM_LWU": 77,
+    "MEM_LD": 78,
+    "MEM_FLW": 79,
+    "MEM_FLD": 80,
+    "MEM_SB": 81,
+    "MEM_SH": 82,
+    "MEM_SW": 83,
+    "MEM_SD": 84,
+    "MEM_FSW": 85,
+    "MEM_FSD": 86,
+    "MEM_LB_AQ": 87,
+    "MEM_LH_AQ": 88,
+    "MEM_LW_AQ": 89,
+    "MEM_LD_AQ": 90,
+    "MEM_SB_RL": 91,
+    "MEM_SH_RL": 92,
+    "MEM_SW_RL": 93,
+    "MEM_SD_RL": 94,
+    "AMO_ADD": 95,
+    "AMO_SUB": 96,
+    "AMO_SWAP": 97,
+    "AMO_XOR": 98,
+    "AMO_AND": 99,
+    "AMO_OR": 100,
+    "AMO_CAS": 101,
+    "SYS_ATOMIC_WAIT": 102,
+    "SYS_ATOMIC_NOTIFY": 103,
+    # IEEE-754 FP & Zfa (104..131)
+    "FP_ADD": 104,
+    "FP_SUB": 105,
+    "FP_MUL": 106,
+    "FP_DIV": 107,
+    "FP_SQRT": 108,
+    "FP_SGNJ": 109,
+    "FP_SGNJN": 110,
+    "FP_SGNJX": 111,
+    "FP_MINM": 112,
+    "FP_MAXM": 113,
+    "FP_CMP_EQ": 114,
+    "FP_CMP_NE": 115,
+    "FP_CMP_LT": 116,
+    "FP_CMP_LE": 117,
+    "FP_CMP_GT": 118,
+    "FP_CMP_GE": 119,
+    "FP_ROUND_RUP": 120,
+    "FP_ROUND_RDN": 121,
+    "FP_ROUND_RTZ": 122,
+    "FP_ROUND_RNE": 123,
+    "FP_CVT_FI": 124,
+    "FP_CVT_FI_SAT": 125,
+    "FP_CVT_IF": 126,
+    "FP_CVT_FS": 127,
+    "FP_CVT_SF": 128,
+    "FP_MV_X": 129,
+    "FP_MV_W": 130,
+    "FP_CVTMOD": 131,
+    # RVV 1.0 VLEN=128 SIMD (132..163)
+    "RVV_VLE8": 132,
+    "RVV_VLE16": 133,
+    "RVV_VLE32": 134,
+    "RVV_VLE64": 135,
+    "RVV_VSE8": 136,
+    "RVV_VSE16": 137,
+    "RVV_VSE32": 138,
+    "RVV_VSE64": 139,
+    "RVV_VADD_VV": 140,
+    "RVV_VSUB_VV": 141,
+    "RVV_VMUL_VV": 142,
+    "RVV_VAND_VV": 143,
+    "RVV_VOR_VV": 144,
+    "RVV_VXOR_VV": 145,
+    "RVV_VNOT_V": 146,
+    "RVV_VSLL_VX": 147,
+    "RVV_VSRL_VX": 148,
+    "RVV_VSRA_VX": 149,
+    "RVV_VMV_V_X": 150,
+    "RVV_VFMV_V_F": 151,
+    "RVV_VMERGE_VVM": 152,
+    "RVV_VRGATHER_VV": 153,
+    "RVV_VFADD_VV": 154,
+    "RVV_VFSUB_VV": 155,
+    "RVV_VFMUL_VV": 156,
+    "RVV_VFDIV_VV": 157,
+    "RVV_VFSQRT_V": 158,
+    "RVV_VFMIN_VV": 159,
+    "RVV_VFMAX_VV": 160,
+    "RVV_VFMACC_VV": 161,
+    "RVV_VMSEQ_VV": 162,
+    "RVV_VMSLT_VV": 163,
+    "RVV_VWMUL_VV": 164,
+    "RVV_VRED_SUM": 165,
+    "RVV_VFCVT_F_X": 166,
+    "RVV_VFCVT_X_F": 167,
+    "RVV_VSETIVLI": 168,
+    "RVV_VSLIDEDOWN": 169,
+    "RVV_VCONST_128": 170,
+}
+
+V2_OP_IMPLIED_CAPS: Dict[str, str] = {
+    "ALU_CZERO_EQZ": "CAP_ZICOND",
+    "ALU_CZERO_NEZ": "CAP_ZICOND",
+    "ALU_CLZ": "CAP_ZBB",
+    "ALU_CTZ": "CAP_ZBB",
+    "ALU_CPOP": "CAP_ZBB",
+    "ALU_CLZW": "CAP_ZBB",
+    "ALU_CTZW": "CAP_ZBB",
+    "ALU_CPOPW": "CAP_ZBB",
+    "ALU_ROL": "CAP_ZBB",
+    "ALU_ROR": "CAP_ZBB",
+    "ALU_ROLW": "CAP_ZBB",
+    "ALU_RORW": "CAP_ZBB",
+    "ALU_SEXT_B": "CAP_ZBB",
+    "ALU_SEXT_H": "CAP_ZBB",
+    "ALU_ZEXT_H": "CAP_ZBB",
+    "FP_MINM": "CAP_ZFA",
+    "FP_MAXM": "CAP_ZFA",
+    "FP_ROUND_RUP": "CAP_ZFA",
+    "FP_ROUND_RDN": "CAP_ZFA",
+    "FP_ROUND_RTZ": "CAP_ZFA",
+    "FP_ROUND_RNE": "CAP_ZFA",
+    "FP_CVTMOD": "CAP_ZFA",
+    "AMO_CAS": "CAP_ZACAS",
 }
 
 
@@ -646,7 +953,7 @@ def _verify_microvm_template_cfg(
     return dfs(start_pc, init_temps, 1)
 
 
-def compile_pack(pack_data: dict, spec: dict) -> CompiledPack:
+def compile_pack_v1(pack_data: dict, spec: dict) -> CompiledPack:
     consts = spec["constants"]
     pvm_spec = spec["parsevm"]
     mvm_spec = spec["microvm"]
@@ -1210,6 +1517,1282 @@ def format_disasm(cp: CompiledPack) -> str:
     return "\n".join(lines)
 
 
+# ===========================================================================
+# Chimera v2 Schema v2 Compiler, Static Verifier & Bundle Serializers
+# ===========================================================================
+
+
+def pack_v2_lut_entry(
+    valid: bool,
+    delegate_code: int,
+    insn_len: int,
+    target_id: int,
+    stack_pop: int,
+    stack_push: int,
+    flags: int,
+    mode_val: int,
+    aux32: int = 0,
+) -> int:
+    return (
+        (1 if valid else 0)
+        | ((delegate_code & 0x3) << 1)
+        | ((insn_len & 0x1F) << 3)
+        | ((target_id & 0xFF) << 8)
+        | ((stack_pop & 0x7) << 16)
+        | ((stack_push & 0x3) << 19)
+        | ((flags & 0x7) << 21)
+        | ((mode_val & 0xFF) << 24)
+        | ((aux32 & MASK32) << 32)
+    )
+
+
+def pack_v2_cam_ctrl(
+    valid: bool,
+    mode_val: int,
+    mode_mask: int,
+    insn_len: int,
+    target_id: int,
+    delegate_parsevm: bool,
+    imm_valid: bool,
+    imm_slot: int,
+) -> int:
+    return (
+        (1 if valid else 0)
+        | ((mode_val & 0xFF) << 1)
+        | ((mode_mask & 0xFF) << 9)
+        | ((insn_len & 0x1F) << 17)
+        | ((target_id & 0xFF) << 22)
+        | ((1 if delegate_parsevm else 0) << 30)
+        | ((1 if imm_valid else 0) << 31)
+        | ((imm_slot & 0x3) << 32)
+    )
+
+
+def pack_v2_emit_op(
+    op_kind: int,
+    uop_class: int,
+    rva23_op: int,
+    width_fmt: int,
+    stack_pop: int,
+    stack_push: int,
+    flags5: int,
+    aux3: int,
+    imm32: int,
+) -> int:
+    return (
+        (op_kind & 0xF)
+        | ((uop_class & 0x7) << 4)
+        | ((rva23_op & 0xFF) << 7)
+        | ((width_fmt & 0xF) << 15)
+        | ((stack_pop & 0x7) << 19)
+        | ((stack_push & 0x3) << 22)
+        | ((flags5 & 0x1F) << 24)
+        | ((aux3 & 0x7) << 29)
+        | ((imm32 & MASK32) << 32)
+    )
+
+
+def pack_v2_tpl_desc(
+    valid: bool,
+    start_pc: int,
+    uop_count: int,
+    pop_arity: int,
+    push_arity: int,
+    foldable: bool,
+    linmem_guard: bool,
+    req_ztso: bool,
+    req_caps_mask: int,
+) -> int:
+    return (
+        (1 if valid else 0)
+        | ((start_pc & 0x3FF) << 1)
+        | ((uop_count & 0x1F) << 11)
+        | ((pop_arity & 0x7) << 16)
+        | ((push_arity & 0x3) << 19)
+        | ((1 if foldable else 0) << 21)
+        | ((1 if linmem_guard else 0) << 22)
+        | ((1 if req_ztso else 0) << 23)
+        | ((req_caps_mask & MASK32) << 32)
+    )
+
+
+@dataclasses.dataclass
+class CompiledLutEntryV2:
+    opcode: int
+    name: str
+    delegate_tier: str
+    insn_len: int
+    target_id: int
+    target_name: str
+    mode_val: int
+    stack_pop: int
+    stack_push: int
+    category: str
+    word: int
+
+
+@dataclasses.dataclass
+class CompiledEmitterTemplateV2:
+    tpl_id: int
+    name: str
+    start_pc: int
+    uop_count: int
+    pop_arity: int
+    push_arity: int
+    foldable: bool
+    linmem_guard: bool
+    req_ztso: bool
+    req_caps: int
+    desc_word: int
+    category: str
+
+
+@dataclasses.dataclass
+class CompiledPackV2:
+    schema_version: int
+    pack_name: str
+    isa_family: str
+    version: str
+    magic: int
+    req_caps: int
+    req_cap_names: List[str]
+    pack_req_ztso: int
+    pack_hash: int
+    crc32: int
+    sha256_hex: str
+    sram_lut_op_shift: int
+    sram_lut_op_mask: int
+    sram_lut_mode_val: int
+    sram_lut_mode_mask: int
+    sram_lut_words: List[int]
+    sram_lut_entries: List[CompiledLutEntryV2]
+    cam_entries: List[CompiledCamEntry]
+    parse_prog: List[int]
+    parse_asm: List[str]
+    parse_entry_points: Dict[str, int]
+    parse_step_budget: int
+    parse_worst_steps: int
+    templates: List[CompiledEmitterTemplateV2]
+    emitter_prog: List[int]
+    emitter_asm: List[str]
+    short_expansion_max: int
+    emitter_worst_uops: int
+    stack_rat_cfg: Dict[str, Any]
+    linmem_guard_cfg: Dict[str, Any]
+    utilization: Dict[str, Any]
+    signature_verified: Optional[bool]
+
+
+def _verify_parsevm_cfg_v2(
+    prog_meta: List[Dict[str, Any]],
+    entry_pcs: List[int],
+    parse_step_budget: int,
+    max_hw_steps: int,
+    op_accept: int,
+    op_reject: int,
+    op_branch: int,
+) -> int:
+    """Verify Chimera v2 ParseVM CFG from all entry points (acyclic, bounded LEB128, I16 MAX_STEPS)."""
+    n = len(prog_meta)
+    if n == 0:
+        raise PackCompileError("Chimera v2 ParseVM program cannot be empty")
+
+    adj: Dict[int, List[int]] = {}
+    for pc, insn in enumerate(prog_meta):
+        op = insn["op_code"]
+        if op in (op_accept, op_reject):
+            adj[pc] = []
+        elif op == op_branch:
+            cmode = insn["cond_mode"]
+            tgt = insn["target_pc"]
+            if not (0 <= tgt < n):
+                raise PackCompileError(f"ParseVM v2 pc={pc} BRANCH_FWD target {tgt} out of 0..{n-1}")
+            c_type = cmode & 0x3
+            if c_type == 0:
+                adj[pc] = [tgt]
+            elif c_type in (1, 2):
+                if pc + 1 >= n:
+                    raise PackCompileError(f"ParseVM v2 pc={pc} conditional branch can fall off end")
+                adj[pc] = [tgt, pc + 1]
+            else:
+                raise PackCompileError(f"ParseVM v2 pc={pc} invalid BRANCH_FWD cond_mode {cmode}")
+        else:
+            if pc + 1 >= n:
+                raise PackCompileError(f"ParseVM v2 pc={pc} ({insn['op_name']}) falls off end of program")
+            adj[pc] = [pc + 1]
+
+    color: Dict[int, int] = {}
+    longest: Dict[int, int] = {}
+
+    def dfs(u: int) -> int:
+        st = color.get(u, 0)
+        if st == 1:
+            raise PackCompileError(f"ParseVM v2 CFG cycle detected involving pc={u}")
+        if st == 2:
+            return longest[u]
+        color[u] = 1
+        step_cost = prog_meta[u]["step_cost"]
+        succs = adj[u]
+        if not succs:
+            res = step_cost
+        else:
+            res = step_cost + max(dfs(v) for v in succs)
+        color[u] = 2
+        longest[u] = res
+        return res
+
+    roots = sorted(set(entry_pcs)) if entry_pcs else [0]
+    worst_steps = 0
+    for root in roots:
+        if not (0 <= root < n):
+            raise PackCompileError(f"ParseVM v2 entry point pc={root} out of 0..{n-1}")
+        worst_steps = max(worst_steps, dfs(root))
+
+    if worst_steps > parse_step_budget:
+        raise PackCompileError(
+            f"ParseVM v2 worst-case steps ({worst_steps}) exceeds ParseStepBudget ({parse_step_budget})"
+        )
+    if worst_steps > max_hw_steps:
+        raise PackCompileError(
+            f"ParseVM v2 worst-case steps ({worst_steps}) exceeds hardware I16 PARSEVM_MAX_STEPS ({max_hw_steps})"
+        )
+    return worst_steps
+
+
+def compile_pack_v2(
+    pack_data: dict,
+    spec: dict,
+    verify_signature: bool = False,
+) -> CompiledPackV2:
+    consts = spec["constants"]
+    pvm_spec = spec["parsevm"]
+
+    pack_name = str(pack_data.get("pack_name", "")).strip()
+    if not pack_name:
+        raise PackCompileError("Missing pack_name in Chimera v2 pack")
+    isa_family = str(pack_data.get("isa_family", "chimera_v2_custom"))
+    version = str(pack_data.get("version", "2.0.0"))
+    magic = parse_int(pack_data.get("manifest_magic", CHIMERA_V2_MANIFEST_MAGIC)) & MASK32
+
+    # 1. Capabilities & hardware feature checks
+    cap_name_to_bit: Dict[str, int] = {name: int(bit) for bit, name in consts["HW_CAPS_BITS"].items()}
+    cap_name_to_bit.update(V2_EXTRA_HW_CAPS_BITS)
+
+    raw_caps = list(pack_data.get("hw_caps_req", [])) + list(pack_data.get("required_caps", []))
+    req_cap_names: List[str] = []
+    req_cap_set: Set[str] = set()
+    req_caps = 0
+    for cap in raw_caps:
+        cap_s = str(cap)
+        if cap_s not in cap_name_to_bit:
+            raise PackCompileError(f"Pack '{pack_name}': undefined v2 hardware capability '{cap_s}'")
+        if cap_s not in req_cap_set:
+            req_cap_set.add(cap_s)
+            req_cap_names.append(cap_s)
+        req_caps |= 1 << cap_name_to_bit[cap_s]
+
+    pack_req_ztso = 1 if bool(pack_data.get("pack_req_ztso", 0)) else 0
+    if pack_req_ztso and "CAP_ZTSO" not in req_cap_set:
+        raise PackCompileError(
+            f"Pack '{pack_name}': pack_req_ztso=1 requires 'CAP_ZTSO' in hw_caps_req"
+        )
+
+    stack_rat_cfg = copy.deepcopy(pack_data.get("stack_rat", {}))
+    stack_rat_en = bool(stack_rat_cfg.get("enabled", True))
+    stack_rat_depth = parse_int(stack_rat_cfg.get("depth", V2_STACK_RAT_MAX_DEPTH))
+    stack_rat_locals = parse_int(stack_rat_cfg.get("local_slots", V2_STACK_RAT_MAX_LOCALS))
+    stack_rat_temps = parse_int(stack_rat_cfg.get("temp_ssa_regs", V2_TEMP_SSA_MAX))
+    if stack_rat_en:
+        if "CAP_STACK_RAT" not in req_cap_set:
+            raise PackCompileError(
+                f"Pack '{pack_name}': stack_rat.enabled=true requires 'CAP_STACK_RAT' in hw_caps_req"
+            )
+        if not (1 <= stack_rat_depth <= V2_STACK_RAT_MAX_DEPTH):
+            raise PackCompileError(
+                f"Pack '{pack_name}': stack_rat.depth {stack_rat_depth} out of 1..{V2_STACK_RAT_MAX_DEPTH}"
+            )
+        if not (1 <= stack_rat_locals <= V2_STACK_RAT_MAX_LOCALS):
+            raise PackCompileError(
+                f"Pack '{pack_name}': stack_rat.local_slots {stack_rat_locals} out of 1..{V2_STACK_RAT_MAX_LOCALS}"
+            )
+        if not (1 <= stack_rat_temps <= V2_TEMP_SSA_MAX):
+            raise PackCompileError(
+                f"Pack '{pack_name}': stack_rat.temp_ssa_regs {stack_rat_temps} out of 1..{V2_TEMP_SSA_MAX}"
+            )
+    stack_rat_cfg = {
+        "enabled": stack_rat_en,
+        "depth": stack_rat_depth,
+        "local_slots": stack_rat_locals,
+        "temp_ssa_regs": stack_rat_temps,
+        "folding": bool(stack_rat_cfg.get("folding", True)),
+    }
+
+    linmem_cfg = copy.deepcopy(pack_data.get("linmem_guard", {}))
+    linmem_en = bool(linmem_cfg.get("enabled", True))
+    if linmem_en and "CAP_LINMEM_GUARD" not in req_cap_set:
+        raise PackCompileError(
+            f"Pack '{pack_name}': linmem_guard.enabled=true requires 'CAP_LINMEM_GUARD' in hw_caps_req"
+        )
+    linmem_cfg = {
+        "enabled": linmem_en,
+        "addr_bits": parse_int(linmem_cfg.get("addr_bits", 32)),
+        "guard_width_bits": parse_int(linmem_cfg.get("guard_width_bits", 65)),
+        "page_bytes": parse_int(linmem_cfg.get("page_bytes", 65536)),
+    }
+
+    # 2. Budgets check
+    budgets = pack_data.get("budgets", {})
+    parse_step_budget = parse_int(budgets.get("ParseStepBudget", V2_PARSEVM_MAX_STEPS))
+    short_exp_max = parse_int(budgets.get("ShortExpansionMax", V2_EMITTER_SHORT_EXP_MAX))
+    max_cam_entries = parse_int(budgets.get("OverflowCamEntries", V2_CAM_ENTRIES))
+    if not (1 <= parse_step_budget <= V2_PARSEVM_MAX_STEPS):
+        raise PackCompileError(
+            f"Pack '{pack_name}': ParseStepBudget {parse_step_budget} out of 1..{V2_PARSEVM_MAX_STEPS}"
+        )
+    if not (1 <= short_exp_max <= V2_EMITTER_SHORT_EXP_MAX):
+        raise PackCompileError(
+            f"Pack '{pack_name}': ShortExpansionMax {short_exp_max} out of 1..{V2_EMITTER_SHORT_EXP_MAX}"
+        )
+    if not (1 <= max_cam_entries <= V2_CAM_ENTRIES):
+        raise PackCompileError(
+            f"Pack '{pack_name}': OverflowCamEntries {max_cam_entries} out of 1..{V2_CAM_ENTRIES}"
+        )
+
+    # 3. Chimera v2 Native RVA23 uop_t Emitter Templates compilation & verification
+    raw_templates = pack_data.get("emitter_templates", {})
+    if not isinstance(raw_templates, dict) or not raw_templates:
+        raise PackCompileError(f"Pack '{pack_name}': missing or empty emitter_templates")
+    if len(raw_templates) > V2_EMITTER_TEMPLATE_ENTRIES:
+        raise PackCompileError(
+            f"Pack '{pack_name}': emitter_templates count {len(raw_templates)} exceeds {V2_EMITTER_TEMPLATE_ENTRIES}"
+        )
+
+    emitter_prog: List[int] = []
+    emitter_asm: List[str] = []
+    compiled_templates: List[CompiledEmitterTemplateV2] = []
+    tpl_by_name: Dict[str, CompiledEmitterTemplateV2] = {}
+    used_tpl_ids: Set[int] = set()
+    emitter_worst_uops = 0
+
+    for tname, tdef in raw_templates.items():
+        tid = parse_int(tdef["id"])
+        if not (0 <= tid < V2_EMITTER_TEMPLATE_ENTRIES):
+            raise PackCompileError(
+                f"Emitter template '{tname}' id={tid} out of 0..{V2_EMITTER_TEMPLATE_ENTRIES - 1}"
+            )
+        if tid in used_tpl_ids:
+            raise PackCompileError(f"Duplicate emitter template id {tid} on '{tname}'")
+        used_tpl_ids.add(tid)
+
+        ops = tdef.get("ops", [])
+        if not isinstance(ops, list) or len(ops) == 0:
+            raise PackCompileError(f"Emitter template '{tname}' must define at least 1 emitter op")
+        if len(ops) > short_exp_max:
+            raise PackCompileError(
+                f"Emitter template '{tname}' emits {len(ops)} uops > ShortExpansionMax ({short_exp_max})"
+            )
+
+        tpl_req_caps_mask = 0
+        for cap in tdef.get("req_caps", []):
+            cap_s = str(cap)
+            if cap_s not in cap_name_to_bit:
+                raise PackCompileError(f"Emitter template '{tname}': undefined capability '{cap_s}'")
+            if cap_s not in req_cap_set:
+                raise PackCompileError(
+                    f"Emitter template '{tname}' requires '{cap_s}' which is not declared in pack hw_caps_req"
+                )
+            tpl_req_caps_mask |= 1 << cap_name_to_bit[cap_s]
+
+        start_pc = len(emitter_prog)
+        if start_pc + len(ops) > V2_EMITTER_PROG_ENTRIES:
+            raise PackCompileError(
+                f"Pack '{pack_name}': emitter program exceeds {V2_EMITTER_PROG_ENTRIES} words at template '{tname}'"
+            )
+
+        foldable = bool(tdef.get("foldable", False))
+        atomic_macro = bool(tdef.get("atomic_macro", True))
+        category = str(tdef.get("category", "general"))
+        tpl_linmem_guard = False
+        tpl_req_ztso = bool(tdef.get("req_ztso", False))
+        if tpl_req_ztso and not pack_req_ztso:
+            raise PackCompileError(
+                f"Emitter template '{tname}' sets req_ztso=true but pack_req_ztso=0"
+            )
+
+        pop_arity = parse_int(tdef.get("pop_arity", 0))
+        push_arity = parse_int(tdef.get("push_arity", 0))
+        if not (0 <= pop_arity <= 7) or not (0 <= push_arity <= 3):
+            raise PackCompileError(
+                f"Emitter template '{tname}' pop_arity={pop_arity}/push_arity={push_arity} out of bounds"
+            )
+        if stack_rat_en and (push_arity > stack_rat_depth):
+            raise PackCompileError(
+                f"Emitter template '{tname}' push_arity {push_arity} exceeds stack_rat.depth {stack_rat_depth}"
+            )
+
+        for idx_op, op_spec in enumerate(ops):
+            kind = str(op_spec.get("kind", ""))
+            if kind not in V2_EMIT_OP_KINDS:
+                raise PackCompileError(f"Template '{tname}' op[{idx_op}]: unknown emitter kind '{kind}'")
+            kind_code = V2_EMIT_OP_KINDS[kind]
+
+            uclass_name = str(op_spec.get("uop_class", "UOP_ALU"))
+            if uclass_name not in V2_UOP_CLASSES:
+                raise PackCompileError(
+                    f"Template '{tname}' op[{idx_op}]: unknown uop_class '{uclass_name}'"
+                )
+            uclass_code = V2_UOP_CLASSES[uclass_name]
+
+            rva23_name = str(op_spec.get("rva23_op", "ALU_ADD"))
+            if rva23_name not in V2_RVA23_OP_CODES:
+                raise PackCompileError(
+                    f"Template '{tname}' op[{idx_op}]: unknown native RVA23 target op '{rva23_name}'"
+                )
+            rva23_code = V2_RVA23_OP_CODES[rva23_name]
+
+            # Check implied extension capabilities against pack hw_caps_req
+            implied_cap = V2_OP_IMPLIED_CAPS.get(rva23_name)
+            if implied_cap is not None and implied_cap not in req_cap_set:
+                raise PackCompileError(
+                    f"Template '{tname}' op[{idx_op}] uses '{rva23_name}' requiring '{implied_cap}' "
+                    f"not present in pack hw_caps_req"
+                )
+            if uclass_name == "UOP_VEC" or rva23_name.startswith("RVV_"):
+                if "CAP_RVV128" not in req_cap_set:
+                    raise PackCompileError(
+                        f"Template '{tname}' op[{idx_op}] uses RVV op '{rva23_name}' requiring 'CAP_RVV128'"
+                    )
+                tpl_req_caps_mask |= 1 << cap_name_to_bit["CAP_RVV128"]
+            if implied_cap is not None:
+                tpl_req_caps_mask |= 1 << cap_name_to_bit[implied_cap]
+
+            wfmt_name = str(op_spec.get("width", "64b"))
+            if wfmt_name not in V2_WIDTH_FMT_CODES:
+                raise PackCompileError(
+                    f"Template '{tname}' op[{idx_op}]: invalid width/fmt '{wfmt_name}'"
+                )
+            wfmt_code = V2_WIDTH_FMT_CODES[wfmt_name]
+
+            spop = parse_int(op_spec.get("stack_pop", 0))
+            spush = parse_int(op_spec.get("stack_push", 0))
+            if not (0 <= spop <= 7) or not (0 <= spush <= 3):
+                raise PackCompileError(
+                    f"Template '{tname}' op[{idx_op}]: stack_pop={spop}/stack_push={spush} out of bounds"
+                )
+
+            if kind in ("local_get", "local_set", "local_tee") and "local_idx" in op_spec:
+                lidx = parse_int(op_spec["local_idx"])
+                if not (0 <= lidx < stack_rat_locals):
+                    raise PackCompileError(
+                        f"Template '{tname}' op[{idx_op}]: local_idx {lidx} out of 0..{stack_rat_locals - 1}"
+                    )
+
+            bounds_guard = bool(op_spec.get("bounds_guard", False))
+            if kind in ("linmem_load", "linmem_store", "linmem_atomic"):
+                if linmem_en and not bounds_guard:
+                    raise PackCompileError(
+                        f"Template '{tname}' op[{idx_op}] ({kind}) MUST set bounds_guard=true "
+                        f"under CAP_LINMEM_GUARD sandbox policy!"
+                    )
+                tpl_linmem_guard = tpl_linmem_guard or bounds_guard
+                if "CAP_LINMEM_GUARD" in req_cap_set:
+                    tpl_req_caps_mask |= 1 << cap_name_to_bit["CAP_LINMEM_GUARD"]
+
+            ztso_ord = bool(op_spec.get("ztso_ord", False))
+            if ztso_ord:
+                if not pack_req_ztso:
+                    raise PackCompileError(
+                        f"Template '{tname}' op[{idx_op}] sets ztso_ord=true but pack_req_ztso=0"
+                    )
+                tpl_req_ztso = True
+                tpl_req_caps_mask |= 1 << cap_name_to_bit["CAP_ZTSO"]
+
+            macro_first = 1 if (atomic_macro and idx_op == 0) else 0
+            macro_last = 1 if (atomic_macro and idx_op == len(ops) - 1) else 0
+            flags5 = (
+                macro_first
+                | (macro_last << 1)
+                | ((1 if bounds_guard else 0) << 2)
+                | ((1 if ztso_ord else 0) << 3)
+                | ((1 if foldable else 0) << 4)
+            )
+            aux3 = parse_int(op_spec.get("aux", 0)) & 0x7
+            imm32 = parse_int(op_spec.get("imm32", 0)) & MASK32
+
+            word = pack_v2_emit_op(
+                kind_code, uclass_code, rva23_code, wfmt_code, spop, spush, flags5, aux3, imm32
+            )
+            pc_here = len(emitter_prog)
+            emitter_prog.append(word)
+            lbl_prefix = f"{tname}: " if idx_op == 0 else "  "
+            emitter_asm.append(
+                f"[{pc_here:4d}] {lbl_prefix}{kind:<13} {uclass_name:<10} {rva23_name:<16} "
+                f"w={wfmt_name:<8} pop={spop} push={spush} flg=0x{flags5:02x} imm=0x{imm32:08x}"
+            )
+
+        desc_word = pack_v2_tpl_desc(
+            True,
+            start_pc,
+            len(ops),
+            pop_arity,
+            push_arity,
+            foldable,
+            tpl_linmem_guard,
+            tpl_req_ztso,
+            tpl_req_caps_mask,
+        )
+        emitter_worst_uops = max(emitter_worst_uops, len(ops))
+        ct = CompiledEmitterTemplateV2(
+            tpl_id=tid,
+            name=tname,
+            start_pc=start_pc,
+            uop_count=len(ops),
+            pop_arity=pop_arity,
+            push_arity=push_arity,
+            foldable=foldable,
+            linmem_guard=tpl_linmem_guard,
+            req_ztso=tpl_req_ztso,
+            req_caps=tpl_req_caps_mask,
+            desc_word=desc_word,
+            category=category,
+        )
+        tpl_by_name[tname] = ct
+        compiled_templates.append(ct)
+
+    compiled_templates.sort(key=lambda t: t.tpl_id)
+
+    # 4. Tier 3 ParseVM v2 (256-entry SRAM, bounded LEB128 varint ops)
+    pvm_opcodes: Dict[str, int] = dict(pvm_spec["opcodes"])
+    pvm_opcodes.update(V2_EXTRA_PARSEVM_OPCODES)
+
+    raw_parse = pack_data.get("parsevm_program", [])
+    if len(raw_parse) > V2_PARSEVM_PROG_ENTRIES:
+        raise PackCompileError(
+            f"Pack '{pack_name}': parsevm_program length {len(raw_parse)} exceeds "
+            f"V2_PARSEVM_PROG_ENTRIES ({V2_PARSEVM_PROG_ENTRIES})"
+        )
+
+    parse_labels: Dict[str, int] = {}
+    for idx, insn in enumerate(raw_parse):
+        if "label" in insn:
+            lbl = str(insn["label"])
+            if lbl in parse_labels:
+                raise PackCompileError(f"Pack '{pack_name}': duplicate parsevm v2 label '{lbl}'")
+            parse_labels[lbl] = idx
+
+    parse_prog: List[int] = []
+    parse_asm: List[str] = []
+    parse_meta: List[Dict[str, Any]] = []
+    leb128_ops_used = 0
+    for idx, insn in enumerate(raw_parse):
+        op_name = str(insn.get("op", ""))
+        if op_name not in pvm_opcodes:
+            raise PackCompileError(f"Pack '{pack_name}' parse v2 pc={idx}: undefined opcode '{op_name}'")
+        op_code = pvm_opcodes[op_name]
+        dst = parse_int(insn.get("dst", 0))
+        src = parse_int(insn.get("src", 0))
+        offset = parse_int(insn.get("offset", 0))
+        width = parse_int(insn.get("width", 0))
+        cm_raw = insn.get("cond_mode", 0)
+        cmode = PVM_COND_MODE_NAME_TO_CODE[cm_raw] if isinstance(cm_raw, str) else parse_int(cm_raw)
+        aux8 = parse_int(insn.get("aux_imm8", 0))
+        imm32 = parse_int(insn.get("imm32", 0)) & MASK32
+
+        if not (0 <= dst <= 3) or not (0 <= src <= 3):
+            raise PackCompileError(f"ParseVM v2 pc={idx}: dst/src out of 0..3")
+        if not (0 <= offset <= 63) or not (0 <= width <= 63):
+            raise PackCompileError(f"ParseVM v2 pc={idx}: offset/width out of 0..63")
+
+        step_cost = 1
+        if op_name in ("DECODE_ULEB128", "DECODE_SLEB128"):
+            max_bytes = parse_int(insn.get("max_bytes", width))
+            if not (1 <= max_bytes <= 10):
+                raise PackCompileError(
+                    f"ParseVM v2 pc={idx} ({op_name}): max_bytes={max_bytes} must be bounded in 1..10 (I16)"
+                )
+            width = max_bytes
+            step_cost = max_bytes
+            leb128_ops_used += 1
+        elif op_name == "PEEK_LE":
+            nbytes = parse_int(insn.get("nbytes", width))
+            if nbytes not in (1, 2, 4, 8, 16):
+                raise PackCompileError(
+                    f"ParseVM v2 pc={idx} (PEEK_LE): nbytes={nbytes} must be in {{1,2,4,8,16}}"
+                )
+            width = nbytes
+            step_cost = 2 if nbytes == 16 else 1
+
+        target_pc = -1
+        if op_name == "BRANCH_FWD":
+            if "target" in insn:
+                tlbl = str(insn["target"])
+                if tlbl not in parse_labels:
+                    raise PackCompileError(f"ParseVM v2 pc={idx}: undefined target '{tlbl}'")
+                target_pc = parse_labels[tlbl]
+                cmode |= 8
+                aux8 = target_pc
+            else:
+                if cmode & 8:
+                    target_pc = aux8 & 0xFF
+                else:
+                    target_pc = idx + (aux8 & 0xFF)
+        elif op_name == "ACCEPT":
+            if "template" in insn:
+                tname = str(insn["template"])
+                if tname not in tpl_by_name:
+                    raise PackCompileError(f"ParseVM v2 pc={idx}: undefined template '{tname}'")
+                aux8 = tpl_by_name[tname].tpl_id
+
+        word = pack_pvm_insn(op_code, dst, src, offset, width, cmode, aux8, imm32)
+        parse_prog.append(word)
+        lbl_str = f"{insn['label']}: " if "label" in insn else ""
+        parse_asm.append(
+            f"[{idx:3d}] {lbl_str}{op_name:<14} dst={dst} src={src} off={offset} wid={width} "
+            f"cm=0x{cmode:x} aux8={aux8} imm=0x{imm32:08x} (cost<={step_cost})"
+        )
+        parse_meta.append({
+            "op_code": op_code,
+            "op_name": op_name,
+            "cond_mode": cmode,
+            "target_pc": target_pc,
+            "step_cost": step_cost,
+        })
+
+    # 5. Tier 1 256-Entry 1RW SRAM Primary-Opcode LUT
+    sram_lut = pack_data.get("sram_lut")
+    if not isinstance(sram_lut, dict):
+        raise PackCompileError(f"Pack '{pack_name}': Chimera v2 requires 'sram_lut' object")
+
+    op_shift = parse_int(sram_lut.get("op_shift", 0))
+    op_mask = parse_int(sram_lut.get("op_mask", 0xFF))
+    lut_mode_val = parse_int(sram_lut.get("mode_val", 0x01)) & 0xFF
+    lut_mode_mask = parse_int(sram_lut.get("mode_mask", 0xFF)) & 0xFF
+    if not (0 <= op_shift <= 56):
+        raise PackCompileError(f"Pack '{pack_name}': sram_lut.op_shift {op_shift} out of 0..56")
+    if not (1 <= op_mask <= 0xFF):
+        raise PackCompileError(f"Pack '{pack_name}': sram_lut.op_mask 0x{op_mask:x} out of 0x01..0xFF")
+    if (lut_mode_val & ~lut_mode_mask) != 0:
+        raise PackCompileError(f"Pack '{pack_name}': sram_lut mode_val bits outside mode_mask")
+
+    raw_lut_entries = sram_lut.get("entries", [])
+    if not isinstance(raw_lut_entries, list) or len(raw_lut_entries) == 0:
+        raise PackCompileError(f"Pack '{pack_name}': sram_lut.entries cannot be empty")
+    if len(raw_lut_entries) > V2_SRAM_LUT_ENTRIES:
+        raise PackCompileError(
+            f"Pack '{pack_name}': sram_lut.entries count {len(raw_lut_entries)} exceeds {V2_SRAM_LUT_ENTRIES}"
+        )
+
+    # Default unpopulated entries to invalid/trap cleanly
+    sram_lut_words: List[int] = [
+        pack_v2_lut_entry(False, V2_LUT_DELEGATE_CODES["trap"], 1, 0, 0, 0, 0, lut_mode_val, 0)
+        for _ in range(V2_SRAM_LUT_ENTRIES)
+    ]
+    seen_lut_opcodes: Dict[int, str] = {}
+    cam_delegate_prefixes: Set[int] = set()
+    parse_entry_points: Dict[str, int] = {"root": 0}
+    compiled_lut_entries: List[CompiledLutEntryV2] = []
+    lut_category_counts: Dict[str, int] = {}
+
+    for idx_e, entry in enumerate(raw_lut_entries):
+        opcode = parse_int(entry["opcode"])
+        ename = str(entry.get("name", f"op_0x{opcode:02x}"))
+        if not (0 <= opcode < V2_SRAM_LUT_ENTRIES):
+            raise PackCompileError(
+                f"sram_lut entry '{ename}': opcode 0x{opcode:x} out of 0x00..0xFF"
+            )
+        if (opcode & ~op_mask) != 0:
+            raise PackCompileError(
+                f"sram_lut entry '{ename}': opcode 0x{opcode:02x} has bits outside op_mask 0x{op_mask:02x}"
+            )
+        if opcode in seen_lut_opcodes:
+            raise PackCompileError(
+                f"sram_lut conflict: duplicate opcode 0x{opcode:02x} between "
+                f"'{seen_lut_opcodes[opcode]}' and '{ename}'"
+            )
+        seen_lut_opcodes[opcode] = ename
+
+        delegate_tier = str(entry.get("delegate_tier", "emit"))
+        if delegate_tier not in V2_LUT_DELEGATE_CODES:
+            raise PackCompileError(
+                f"sram_lut entry '{ename}': invalid delegate_tier '{delegate_tier}'"
+            )
+        delegate_code = V2_LUT_DELEGATE_CODES[delegate_tier]
+        e_mode = parse_int(entry.get("mode_val", lut_mode_val)) & 0xFF
+        insn_len = parse_int(entry.get("insn_len", 1))
+        if not (1 <= insn_len <= consts["MAX_INSN_BYTES"]):
+            raise PackCompileError(
+                f"sram_lut entry '{ename}': insn_len {insn_len} out of 1..{consts['MAX_INSN_BYTES']}"
+            )
+
+        target_id = 0
+        target_name = ""
+        aux32 = parse_int(entry.get("aux32", 0)) & MASK32
+        spop = 0
+        spush = 0
+        lut_flags = 0
+
+        if delegate_tier == "emit":
+            tname = str(entry.get("template", ""))
+            if tname not in tpl_by_name:
+                raise PackCompileError(
+                    f"sram_lut entry '{ename}' (0x{opcode:02x}): undefined template '{tname}'"
+                )
+            ct = tpl_by_name[tname]
+            target_id = ct.tpl_id
+            target_name = tname
+            spop = ct.pop_arity
+            spush = ct.push_arity
+            lut_flags = (
+                (1 if ct.foldable else 0)
+                | ((1 if ct.linmem_guard else 0) << 1)
+                | ((1 if ct.req_ztso else 0) << 2)
+            )
+        elif delegate_tier == "parsevm":
+            plbl = str(entry.get("parse_entry", ""))
+            if plbl not in parse_labels:
+                raise PackCompileError(
+                    f"sram_lut entry '{ename}' (0x{opcode:02x}): undefined parse_entry '{plbl}'"
+                )
+            target_id = parse_labels[plbl]
+            target_name = plbl
+            parse_entry_points[plbl] = target_id
+            if "template" in entry:
+                tname = str(entry["template"])
+                if tname not in tpl_by_name:
+                    raise PackCompileError(
+                        f"sram_lut entry '{ename}' (0x{opcode:02x}): undefined template '{tname}'"
+                    )
+                ct = tpl_by_name[tname]
+                spop = ct.pop_arity
+                spush = ct.push_arity
+                aux32 = ct.tpl_id
+                lut_flags = (
+                    (1 if ct.foldable else 0)
+                    | ((1 if ct.linmem_guard else 0) << 1)
+                    | ((1 if ct.req_ztso else 0) << 2)
+                )
+        elif delegate_tier == "cam":
+            cam_delegate_prefixes.add(opcode)
+            target_name = "tier2_cam"
+        else:  # trap
+            target_name = "trap_illegal"
+
+        cat = str(entry.get("category", "core"))
+        lut_category_counts[cat] = lut_category_counts.get(cat, 0) + 1
+        word = pack_v2_lut_entry(
+            True, delegate_code, insn_len, target_id, spop, spush, lut_flags, e_mode, aux32
+        )
+        sram_lut_words[opcode] = word
+        compiled_lut_entries.append(
+            CompiledLutEntryV2(
+                opcode=opcode,
+                name=ename,
+                delegate_tier=delegate_tier,
+                insn_len=insn_len,
+                target_id=target_id,
+                target_name=target_name,
+                mode_val=e_mode,
+                stack_pop=spop,
+                stack_push=spush,
+                category=cat,
+                word=word,
+            )
+        )
+
+    compiled_lut_entries.sort(key=lambda e: e.opcode)
+
+    # 6. Tier 2 Overflow Masked-CAM (multi-byte prefixes, overlap & shadowing checks preserved!)
+    raw_cam = pack_data.get("cam_rules", [])
+    if len(raw_cam) > max_cam_entries:
+        raise PackCompileError(
+            f"Pack '{pack_name}': Tier-2 cam_rules count {len(raw_cam)} exceeds {max_cam_entries}"
+        )
+
+    parsed_cam_rules: List[Dict[str, Any]] = []
+    cam_prefixes_matched: Set[int] = set()
+    for idx, rule in enumerate(raw_cam):
+        rname = str(rule.get("name", f"cam_{idx}"))
+        prio = parse_int(rule.get("priority", idx))
+        mask = parse_int(rule["mask"]) & MASK64
+        pattern = parse_int(rule["pattern"]) & MASK64
+        if (pattern & ~mask) != 0:
+            raise PackCompileError(f"Tier-2 CAM rule '{rname}' has pattern bits outside mask")
+        mode_val = parse_int(rule.get("mode_val", lut_mode_val)) & 0xFF
+        mode_mask = parse_int(rule.get("mode_mask", lut_mode_mask)) & 0xFF
+        if (mode_val & ~mode_mask) != 0:
+            raise PackCompileError(f"Tier-2 CAM rule '{rname}' has mode_val bits outside mode_mask")
+        insn_len = parse_int(rule["insn_len"])
+        if not (1 <= insn_len <= consts["MAX_INSN_BYTES"]):
+            raise PackCompileError(f"Tier-2 CAM rule '{rname}' insn_len {insn_len} out of 1..16")
+
+        # Cross-tier consistency: if byte-0 prefix is fixed by CAM mask, Tier-1 LUT must delegate to CAM
+        if op_shift == 0 and ((mask & op_mask) == op_mask):
+            prefix_b0 = pattern & op_mask
+            if prefix_b0 in seen_lut_opcodes and prefix_b0 not in cam_delegate_prefixes:
+                raise PackCompileError(
+                    f"Tier-1/Tier-2 conflict: CAM rule '{rname}' matches byte-0 0x{prefix_b0:02x}, "
+                    f"which is NOT marked delegate_tier='cam' in sram_lut"
+                )
+            cam_prefixes_matched.add(prefix_b0)
+
+        delegate_pvm = False
+        if "parse_entry" in rule:
+            plbl = str(rule["parse_entry"])
+            if plbl not in parse_labels:
+                raise PackCompileError(f"Tier-2 CAM rule '{rname}' references undefined parse_entry '{plbl}'")
+            target_id = parse_labels[plbl]
+            parse_entry_points[plbl] = target_id
+            delegate_pvm = True
+            tname = str(rule.get("template", plbl))
+            if "template" in rule and rule["template"] not in tpl_by_name:
+                raise PackCompileError(
+                    f"Tier-2 CAM rule '{rname}' references undefined template '{rule['template']}'"
+                )
+        else:
+            tname = str(rule["template"])
+            if tname not in tpl_by_name:
+                raise PackCompileError(f"Tier-2 CAM rule '{rname}' references undefined template '{tname}'")
+            target_id = tpl_by_name[tname].tpl_id
+
+        imm_spec = rule.get("imm")
+        imm_valid = imm_spec is not None
+        imm_slot = parse_int(imm_spec.get("slot", 3)) if imm_valid else 3
+        imm_val = (parse_int(imm_spec.get("val", 0)) & MASK64) if imm_valid else 0
+        if not (0 <= imm_slot <= 3):
+            raise PackCompileError(f"Tier-2 CAM rule '{rname}' imm slot {imm_slot} out of 0..3")
+
+        fields = rule.get("fields", [])
+        if len(fields) > 4:
+            raise PackCompileError(f"Tier-2 CAM rule '{rname}' defines > 4 field descriptors")
+        descs_word = 0
+        used_slots: Set[int] = set()
+        for f_idx, fspec in enumerate(fields):
+            slot = parse_int(fspec["slot"])
+            if slot in used_slots:
+                raise PackCompileError(f"Tier-2 CAM rule '{rname}' assigns field slot {slot} twice")
+            used_slots.add(slot)
+            d_word = pack_cam_desc(
+                parse_int(fspec["offset"]),
+                parse_int(fspec["width"]),
+                bool(fspec.get("sign_ext", False)),
+                slot,
+            )
+            descs_word |= d_word << (f_idx * 16)
+
+        ctrl_word = pack_v2_cam_ctrl(
+            True, mode_val, mode_mask, insn_len, target_id, delegate_pvm, imm_valid, imm_slot
+        )
+        parsed_cam_rules.append({
+            "orig_idx": idx,
+            "name": rname,
+            "priority": prio,
+            "mask": mask,
+            "pattern": pattern,
+            "mode_val": mode_val,
+            "mode_mask": mode_mask,
+            "insn_len": insn_len,
+            "tpl_id": target_id,
+            "tpl_name": tname,
+            "ctrl": ctrl_word,
+            "descs": descs_word,
+            "imm_val": imm_val,
+        })
+
+    _check_cam_overlaps(parsed_cam_rules)
+    for pref in sorted(cam_delegate_prefixes):
+        if pref not in cam_prefixes_matched:
+            raise PackCompileError(
+                f"sram_lut delegates opcode 0x{pref:02x} to Tier-2 CAM, but no cam_rule matches 0x{pref:02x}"
+            )
+    parsed_cam_rules.sort(key=lambda r: (r["priority"], r["orig_idx"]))
+
+    cam_entries: List[CompiledCamEntry] = [
+        CompiledCamEntry(
+            index=hw_idx,
+            name=r["name"],
+            priority=r["priority"],
+            mask=r["mask"],
+            pattern=r["pattern"],
+            ctrl=r["ctrl"],
+            descs=r["descs"],
+            imm_val=r["imm_val"],
+            mode_val=r["mode_val"],
+            mode_mask=r["mode_mask"],
+            insn_len=r["insn_len"],
+            tpl_id=r["tpl_id"],
+            tpl_name=r["tpl_name"],
+        )
+        for hw_idx, r in enumerate(parsed_cam_rules)
+    ]
+
+    # 7. Verify Tier 3 ParseVM v2 CFG across root + every LUT/CAM entry point (I16 watchdog!)
+    parse_worst_steps = _verify_parsevm_cfg_v2(
+        parse_meta,
+        list(parse_entry_points.values()),
+        parse_step_budget,
+        V2_PARSEVM_MAX_STEPS,
+        pvm_opcodes["ACCEPT"],
+        pvm_opcodes["REJECT"],
+        pvm_opcodes["BRANCH_FWD"],
+    )
+
+    # 8. Compute deterministic SHA-256, CRC32 & non-zero 32-bit pack_hash over full binary payload
+    payload = bytearray()
+    payload.extend(struct.pack("<II", magic, 2))
+    payload.extend(pack_name.encode("utf-8") + b"\0" + isa_family.encode("utf-8") + b"\0" + version.encode("utf-8") + b"\0")
+    payload.extend(
+        struct.pack(
+            "<IIIIBBBB",
+            req_caps & MASK32,
+            pack_req_ztso,
+            parse_step_budget,
+            short_exp_max,
+            op_shift & 0xFF,
+            op_mask & 0xFF,
+            lut_mode_val & 0xFF,
+            lut_mode_mask & 0xFF,
+        )
+    )
+    payload.extend(
+        struct.pack(
+            "<IIIII",
+            len(sram_lut_words),
+            len(cam_entries),
+            len(parse_prog),
+            len(compiled_templates),
+            len(emitter_prog),
+        )
+    )
+    for w in sram_lut_words:
+        payload.extend(w.to_bytes(8, "little"))
+    for c in cam_entries:
+        for w in (c.mask, c.pattern, c.ctrl, c.descs, c.imm_val):
+            payload.extend(w.to_bytes(8, "little"))
+    for pw in parse_prog:
+        payload.extend(pw.to_bytes(8, "little"))
+    for t in compiled_templates:
+        payload.extend(t.tpl_id.to_bytes(2, "little") + t.desc_word.to_bytes(8, "little"))
+    for ew in emitter_prog:
+        payload.extend(ew.to_bytes(8, "little"))
+
+    digest = hashlib.sha256(payload).digest()
+    sha256_hex = digest.hex()
+    crc32_val = zlib.crc32(payload) & MASK32
+    pack_hash = int.from_bytes(digest[:4], "little")
+    if pack_hash == 0:
+        pack_hash = 1
+
+    # Optional embedded signature verification
+    sig_verified: Optional[bool] = None
+    sig_block = pack_data.get("signature")
+    if isinstance(sig_block, dict) and ("sha256" in sig_block or "crc32" in sig_block):
+        sig_ok = True
+        if "sha256" in sig_block and str(sig_block["sha256"]).lower() != sha256_hex:
+            sig_ok = False
+        if "crc32" in sig_block and parse_int(sig_block["crc32"]) != crc32_val:
+            sig_ok = False
+        if "pack_hash" in sig_block and parse_int(sig_block["pack_hash"]) != pack_hash:
+            sig_ok = False
+        sig_verified = sig_ok
+        if verify_signature and not sig_ok:
+            raise PackCompileError(
+                f"Pack '{pack_name}': embedded signature mismatch! "
+                f"computed sha256={sha256_hex} crc32=0x{crc32_val:08x} pack_hash=0x{pack_hash:08x}"
+            )
+
+    lut_direct = sum(1 for e in compiled_lut_entries if e.delegate_tier == "emit")
+    lut_pvm = sum(1 for e in compiled_lut_entries if e.delegate_tier == "parsevm")
+    lut_cam = sum(1 for e in compiled_lut_entries if e.delegate_tier == "cam")
+    lut_trap = sum(1 for e in compiled_lut_entries if e.delegate_tier == "trap")
+    foldable_tpls = sum(1 for t in compiled_templates if t.foldable)
+    guarded_tpls = sum(1 for t in compiled_templates if t.linmem_guard)
+    ztso_tpls = sum(1 for t in compiled_templates if t.req_ztso)
+
+    utilization = {
+        "sram_lut_used": len(compiled_lut_entries),
+        "sram_lut_capacity": V2_SRAM_LUT_ENTRIES,
+        "sram_lut_pct": round(100.0 * len(compiled_lut_entries) / V2_SRAM_LUT_ENTRIES, 1),
+        "sram_lut_breakdown": {
+            "direct_emit": lut_direct,
+            "parsevm_imm": lut_pvm,
+            "tier2_cam_prefix": lut_cam,
+            "explicit_trap": lut_trap,
+        },
+        "sram_lut_categories": dict(sorted(lut_category_counts.items())),
+        "cam_used": len(cam_entries),
+        "cam_capacity": max_cam_entries,
+        "cam_pct": round(100.0 * len(cam_entries) / max_cam_entries, 1),
+        "parsevm_used": len(parse_prog),
+        "parsevm_capacity": V2_PARSEVM_PROG_ENTRIES,
+        "parsevm_pct": round(100.0 * len(parse_prog) / V2_PARSEVM_PROG_ENTRIES, 1),
+        "parsevm_entry_points": len(parse_entry_points),
+        "parsevm_leb128_ops": leb128_ops_used,
+        "parsevm_worst_steps": parse_worst_steps,
+        "parsevm_step_budget": parse_step_budget,
+        "templates_used": len(compiled_templates),
+        "templates_capacity": V2_EMITTER_TEMPLATE_ENTRIES,
+        "templates_pct": round(100.0 * len(compiled_templates) / V2_EMITTER_TEMPLATE_ENTRIES, 1),
+        "templates_foldable": foldable_tpls,
+        "templates_linmem_guarded": guarded_tpls,
+        "templates_ztso_ordered": ztso_tpls,
+        "emitter_prog_used": len(emitter_prog),
+        "emitter_prog_capacity": V2_EMITTER_PROG_ENTRIES,
+        "emitter_prog_pct": round(100.0 * len(emitter_prog) / V2_EMITTER_PROG_ENTRIES, 1),
+        "emitter_worst_uops": emitter_worst_uops,
+        "short_expansion_max": short_exp_max,
+        "total_mapped_opcodes": len(compiled_lut_entries) - lut_cam + len(cam_entries),
+        "binary_bytes": len(payload) + 44,
+    }
+
+    return CompiledPackV2(
+        schema_version=2,
+        pack_name=pack_name,
+        isa_family=isa_family,
+        version=version,
+        magic=magic,
+        req_caps=req_caps,
+        req_cap_names=req_cap_names,
+        pack_req_ztso=pack_req_ztso,
+        pack_hash=pack_hash,
+        crc32=crc32_val,
+        sha256_hex=sha256_hex,
+        sram_lut_op_shift=op_shift,
+        sram_lut_op_mask=op_mask,
+        sram_lut_mode_val=lut_mode_val,
+        sram_lut_mode_mask=lut_mode_mask,
+        sram_lut_words=sram_lut_words,
+        sram_lut_entries=compiled_lut_entries,
+        cam_entries=cam_entries,
+        parse_prog=parse_prog,
+        parse_asm=parse_asm,
+        parse_entry_points=parse_entry_points,
+        parse_step_budget=parse_step_budget,
+        parse_worst_steps=parse_worst_steps,
+        templates=compiled_templates,
+        emitter_prog=emitter_prog,
+        emitter_asm=emitter_asm,
+        short_expansion_max=short_exp_max,
+        emitter_worst_uops=emitter_worst_uops,
+        stack_rat_cfg=stack_rat_cfg,
+        linmem_guard_cfg=linmem_cfg,
+        utilization=utilization,
+        signature_verified=sig_verified,
+    )
+
+
+def compile_pack(
+    pack_data: dict,
+    spec: dict,
+    verify_signature: bool = False,
+) -> Union[CompiledPack, CompiledPackV2]:
+    """Auto-detect schema_version (1=v0.4 legacy, 2=Chimera v2) and compile/verify."""
+    schema_ver = parse_int(pack_data.get("schema_version", 1))
+    if schema_ver == 2:
+        return compile_pack_v2(pack_data, spec, verify_signature=verify_signature)
+    if schema_ver != 1:
+        raise PackCompileError(f"Unsupported Chimera pack schema_version={schema_ver} (expected 1 or 2)")
+    return compile_pack_v1(pack_data, spec)
+
+
+def serialize_pack_v2_binary(cp: CompiledPackV2) -> bytes:
+    """Emit deterministic Chimera v2 binary bundle (.bin) with header, CRC32 & SHA-256."""
+    body = bytearray()
+    body.extend(struct.pack("<II", cp.magic, cp.schema_version))
+    body.extend(
+        cp.pack_name.encode("utf-8")
+        + b"\0"
+        + cp.isa_family.encode("utf-8")
+        + b"\0"
+        + cp.version.encode("utf-8")
+        + b"\0"
+    )
+    body.extend(
+        struct.pack(
+            "<IIIIBBBB",
+            cp.req_caps & MASK32,
+            cp.pack_req_ztso,
+            cp.parse_step_budget,
+            cp.short_expansion_max,
+            cp.sram_lut_op_shift & 0xFF,
+            cp.sram_lut_op_mask & 0xFF,
+            cp.sram_lut_mode_val & 0xFF,
+            cp.sram_lut_mode_mask & 0xFF,
+        )
+    )
+    body.extend(
+        struct.pack(
+            "<IIIII",
+            len(cp.sram_lut_words),
+            len(cp.cam_entries),
+            len(cp.parse_prog),
+            len(cp.templates),
+            len(cp.emitter_prog),
+        )
+    )
+    for w in cp.sram_lut_words:
+        body.extend(w.to_bytes(8, "little"))
+    for c in cp.cam_entries:
+        for w in (c.mask, c.pattern, c.ctrl, c.descs, c.imm_val):
+            body.extend(w.to_bytes(8, "little"))
+    for pw in cp.parse_prog:
+        body.extend(pw.to_bytes(8, "little"))
+    for t in cp.templates:
+        body.extend(t.tpl_id.to_bytes(2, "little") + t.desc_word.to_bytes(8, "little"))
+    for ew in cp.emitter_prog:
+        body.extend(ew.to_bytes(8, "little"))
+
+    header = (
+        struct.pack("<III", cp.pack_hash, cp.crc32, len(body))
+        + bytes.fromhex(cp.sha256_hex)
+    )
+    return header + bytes(body)
+
+
+def serialize_pack_v2_json(cp: CompiledPackV2) -> dict:
+    """Emit deterministic JSON compiled bundle + manifest hash + utilization report."""
+    return {
+        "schema_version": cp.schema_version,
+        "pack_name": cp.pack_name,
+        "isa_family": cp.isa_family,
+        "version": cp.version,
+        "manifest": {
+            "magic": f"0x{cp.magic:08x}",
+            "pack_hash": f"0x{cp.pack_hash:08x}",
+            "crc32": f"0x{cp.crc32:08x}",
+            "sha256": cp.sha256_hex,
+            "hw_caps_req_mask": f"0x{cp.req_caps:08x}",
+            "hw_caps_req": cp.req_cap_names,
+            "pack_req_ztso": cp.pack_req_ztso,
+            "signature_verified": cp.signature_verified,
+            "sram_lut_cfg": {
+                "op_shift": cp.sram_lut_op_shift,
+                "op_mask": f"0x{cp.sram_lut_op_mask:02x}",
+                "mode_val": f"0x{cp.sram_lut_mode_val:02x}",
+                "mode_mask": f"0x{cp.sram_lut_mode_mask:02x}",
+            },
+            "stack_rat": cp.stack_rat_cfg,
+            "linmem_guard": cp.linmem_guard_cfg,
+        },
+        "utilization": cp.utilization,
+        "tables": {
+            "sram_lut_hex": [f"0x{w:016x}" for w in cp.sram_lut_words],
+            "cam_entries": [
+                {
+                    "index": c.index,
+                    "name": c.name,
+                    "priority": c.priority,
+                    "mask": f"0x{c.mask:016x}",
+                    "pattern": f"0x{c.pattern:016x}",
+                    "ctrl": f"0x{c.ctrl:016x}",
+                    "descs": f"0x{c.descs:016x}",
+                    "imm_val": f"0x{c.imm_val:016x}",
+                }
+                for c in cp.cam_entries
+            ],
+            "parse_prog_hex": [f"0x{w:016x}" for w in cp.parse_prog],
+            "template_desc_hex": [
+                {"tpl_id": t.tpl_id, "name": t.name, "desc": f"0x{t.desc_word:016x}"}
+                for t in cp.templates
+            ],
+            "emitter_prog_hex": [f"0x{w:016x}" for w in cp.emitter_prog],
+        },
+    }
+
+
+def serialize_pack_v2_sv_hex(cp: CompiledPackV2) -> str:
+    """Emit deterministic SystemVerilog $readmemh-compatible hex image for 1RW SRAM loading."""
+    lines: List[str] = [
+        f"// Chimera v2 SV-Hex Pack Image: {cp.pack_name} ({cp.isa_family} v{cp.version})",
+        f"// pack_hash=0x{cp.pack_hash:08x} crc32=0x{cp.crc32:08x} sha256={cp.sha256_hex}",
+        f"// hw_caps_req=0x{cp.req_caps:08x} pack_req_ztso={cp.pack_req_ztso}",
+        f"// [SECTION 0: TIER-1 256x64b 1RW SRAM PRIMARY-OPCODE LUT @0x0000]",
+        "@0000",
+    ]
+    for w in cp.sram_lut_words:
+        lines.append(f"{w:016x}")
+    lines.append(f"// [SECTION 1: TIER-2 OVERFLOW MASKED-CAM ({len(cp.cam_entries)}x5x64b) @0x0100]")
+    lines.append("@0100")
+    for c in cp.cam_entries:
+        lines.append(f"{c.mask:016x}")
+        lines.append(f"{c.pattern:016x}")
+        lines.append(f"{c.ctrl:016x}")
+        lines.append(f"{c.descs:016x}")
+        lines.append(f"{c.imm_val:016x}")
+    lines.append(f"// [SECTION 2: TIER-3 PARSEVM PROGRAM ({len(cp.parse_prog)}x64b) @0x0200]")
+    lines.append("@0200")
+    for w in cp.parse_prog:
+        lines.append(f"{w:016x}")
+    lines.append(f"// [SECTION 3: EMITTER TEMPLATE DESCRIPTORS ({len(cp.templates)}x64b) @0x0300]")
+    lines.append("@0300")
+    tpl_map = {t.tpl_id: t.desc_word for t in cp.templates}
+    for tid in range(V2_EMITTER_TEMPLATE_ENTRIES):
+        lines.append(f"{tpl_map.get(tid, 0):016x}")
+    lines.append(f"// [SECTION 4: EMITTER NATIVE UOP PROGRAM ({len(cp.emitter_prog)}x64b) @0x0400]")
+    lines.append("@0400")
+    for w in cp.emitter_prog:
+        lines.append(f"{w:016x}")
+    return "\n".join(lines) + "\n"
+
+
+def format_utilization_report_v2(cp: CompiledPackV2) -> str:
+    u = cp.utilization
+    b = u["sram_lut_breakdown"]
+    sig_str = (
+        "VERIFIED" if cp.signature_verified is True
+        else ("MISMATCH" if cp.signature_verified is False else "UNSIGNED")
+    )
+    lines: List[str] = [
+        f"=== Chimera v2 Pack Report: {cp.pack_name} ({cp.isa_family} v{cp.version}) ===",
+        f"  manifest   : magic=0x{cp.magic:08x} pack_hash=0x{cp.pack_hash:08x} crc32=0x{cp.crc32:08x} sig={sig_str}",
+        f"  sha256     : {cp.sha256_hex}",
+        f"  hw_caps_req: 0x{cp.req_caps:08x} [{', '.join(cp.req_cap_names)}] pack_req_ztso={cp.pack_req_ztso}",
+        f"  stack_rat  : enabled={cp.stack_rat_cfg['enabled']} depth={cp.stack_rat_cfg['depth']} "
+        f"locals={cp.stack_rat_cfg['local_slots']} temp_ssa={cp.stack_rat_cfg['temp_ssa_regs']} folding={cp.stack_rat_cfg['folding']}",
+        f"  linmem_grd : enabled={cp.linmem_guard_cfg['enabled']} addr_bits={cp.linmem_guard_cfg['addr_bits']} "
+        f"guard_width={cp.linmem_guard_cfg['guard_width_bits']}b",
+        f"  Tier 1 LUT : {u['sram_lut_used']:3d}/{u['sram_lut_capacity']} ({u['sram_lut_pct']:5.1f}%) "
+        f"[emit={b['direct_emit']}, parsevm={b['parsevm_imm']}, cam_prefix={b['tier2_cam_prefix']}, trap={b['explicit_trap']}]",
+        f"  Tier 2 CAM : {u['cam_used']:3d}/{u['cam_capacity']} ({u['cam_pct']:5.1f}%) [0 overlaps, 0 shadowed]",
+        f"  Tier 3 PVM : {u['parsevm_used']:3d}/{u['parsevm_capacity']} ({u['parsevm_pct']:5.1f}%) "
+        f"[entries={u['parsevm_entry_points']}, leb128_ops={u['parsevm_leb128_ops']}, worst={u['parsevm_worst_steps']}/{u['parsevm_step_budget']}st I16]",
+        f"  Templates  : {u['templates_used']:3d}/{u['templates_capacity']} ({u['templates_pct']:5.1f}%) "
+        f"[foldable={u['templates_foldable']}, guarded={u['templates_linmem_guarded']}, ztso={u['templates_ztso_ordered']}]",
+        f"  EmitterProg: {u['emitter_prog_used']:4d}/{u['emitter_prog_capacity']} ({u['emitter_prog_pct']:5.1f}%) "
+        f"[worst={u['emitter_worst_uops']}/{u['short_expansion_max']} uops/tpl, total_opcodes={u['total_mapped_opcodes']}, bin={u['binary_bytes']}B]",
+    ]
+    return "\n".join(lines)
+
+
+def format_disasm_v2(cp: CompiledPackV2) -> str:
+    lines: List[str] = [format_utilization_report_v2(cp)]
+    lines.append("  [Tier 1 1RW SRAM Primary-Opcode LUT Entries]")
+    for e in cp.sram_lut_entries:
+        lines.append(
+            f"    LUT[0x{e.opcode:02x}] {e.name:<26} tier={e.delegate_tier:<7} len={e.insn_len:2d} "
+            f"tgt={e.target_id:3d}({e.target_name:<22}) pop={e.stack_pop} push={e.stack_push} word=0x{e.word:016x}"
+        )
+    lines.append("  [Tier 2 Overflow Masked-CAM Rules]")
+    for c in cp.cam_entries:
+        lines.append(
+            f"    CAM[{c.index:2d}] {c.name:<28} prio={c.priority:2d} len={c.insn_len:2d} "
+            f"tgt={c.tpl_id:3d}({c.tpl_name:<22}) mask=0x{c.mask:016x} pat=0x{c.pattern:016x}"
+        )
+    lines.append("  [Tier 3 ParseVM v2 Program]")
+    for s in cp.parse_asm:
+        lines.append(f"    {s}")
+    lines.append("  [Chimera v2 Emitter Templates]")
+    for t in cp.templates:
+        lines.append(
+            f"    TPL[{t.tpl_id:3d}] {t.name:<28} pc={t.start_pc:4d} uops={t.uop_count:2d} "
+            f"pop={t.pop_arity} push={t.push_arity} fold={int(t.foldable)} grd={int(t.linmem_guard)} "
+            f"ztso={int(t.req_ztso)} desc=0x{t.desc_word:016x}"
+        )
+    lines.append("  [Chimera v2 Native RVA23 Emitter Program]")
+    for s in cp.emitter_asm:
+        lines.append(f"    {s}")
+    return "\n".join(lines)
+
+
 def _format_u8_array(data: bytes, indent: str = "    ") -> str:
     rows: List[str] = []
     for i in range(0, len(data), 16):
@@ -1451,7 +3034,6 @@ def generate_cpp_header(pack_a: CompiledPack, pack_b: CompiledPack, seed: int = 
     ])
     return "\n".join(lines)
 
-
 def run_self_test(spec: dict, pack_a_raw: dict, pack_b_raw: dict) -> int:
     # 1. Negative test: overlapping equal-priority CAM rules MUST fail
     bad_overlap = copy.deepcopy(pack_a_raw)
@@ -1609,27 +3191,180 @@ def run_self_test(spec: dict, pack_a_raw: dict, pack_b_raw: dict) -> int:
         if proc.returncode == 0:
             raise AssertionError("Subprocess CLI must exit non-zero on ambiguous overlapping pack!")
 
-    # 7. Positive compile check on Pack A and Pack B
+    # 7. Positive compile check on Pack A and Pack B (v0.4 schema_version=1)
     cp_a = compile_pack(pack_a_raw, spec)
     cp_b = compile_pack(pack_b_raw, spec)
+
+    # 8. Chimera v2 schema_version=2 negative & positive self-tests (10 negative controls)
+    v2_base: Dict[str, Any] = {
+        "schema_version": 2,
+        "pack_name": "selftest_v2",
+        "isa_family": "stack_bytecode_v2",
+        "version": "2.0.0",
+        "pack_req_ztso": 1,
+        "hw_caps_req": [
+            "CAP_ZTSO",
+            "CAP_ZACAS",
+            "CAP_ZFA",
+            "CAP_ZBB",
+            "CAP_ZICOND",
+            "CAP_RVV128",
+            "CAP_STACK_RAT",
+            "CAP_LINMEM_GUARD",
+        ],
+        "budgets": {"ParseStepBudget": 32, "ShortExpansionMax": 8, "OverflowCamEntries": 32},
+        "stack_rat": {"enabled": True, "depth": 16, "local_slots": 16, "temp_ssa_regs": 8, "folding": True},
+        "linmem_guard": {"enabled": True, "addr_bits": 32, "guard_width_bits": 65, "page_bytes": 65536},
+        "sram_lut": {
+            "op_shift": 0,
+            "op_mask": "0xFF",
+            "mode_val": "0x02",
+            "mode_mask": "0xFF",
+            "entries": [
+                {"opcode": "0x6A", "name": "i32.add", "delegate_tier": "emit", "insn_len": 1, "template": "T_ADD"},
+                {"opcode": "0x28", "name": "i32.load", "delegate_tier": "parsevm", "insn_len": 1, "parse_entry": "p_mem", "template": "T_LD"},
+                {"opcode": "0xFD", "name": "prefix_simd", "delegate_tier": "cam", "insn_len": 2},
+            ],
+        },
+        "cam_rules": [
+            {
+                "name": "v128_add",
+                "priority": 0,
+                "mask": "0x00FFFFFF",
+                "pattern": "0x0001AEFD",
+                "mode_val": "0x02",
+                "mode_mask": "0xFF",
+                "insn_len": 3,
+                "template": "T_VADD",
+            }
+        ],
+        "parsevm_program": [
+            {"label": "root", "op": "REJECT", "aux_imm8": 1},
+            {"label": "p_mem", "op": "CONSUME", "aux_imm8": 1},
+            {"op": "DECODE_ULEB128", "dst": 0, "max_bytes": 5},
+            {"op": "DECODE_ULEB128", "dst": 1, "max_bytes": 5},
+            {"op": "SET_FIELD", "dst": 0, "src": 0, "cond_mode": 0},
+            {"op": "SET_FIELD", "dst": 1, "src": 1, "cond_mode": 0},
+            {"op": "SET_LEN", "cond_mode": 1},
+            {"op": "ACCEPT", "template": "T_LD"},
+        ],
+        "emitter_templates": {
+            "T_ADD": {
+                "id": 0,
+                "foldable": True,
+                "pop_arity": 2,
+                "push_arity": 1,
+                "ops": [{"kind": "fold_binop", "uop_class": "UOP_ALU", "rva23_op": "ALU_ADDW", "width": "32b", "stack_pop": 2, "stack_push": 1}],
+            },
+            "T_LD": {
+                "id": 1,
+                "foldable": False,
+                "pop_arity": 1,
+                "push_arity": 1,
+                "req_caps": ["CAP_LINMEM_GUARD"],
+                "ops": [{"kind": "linmem_load", "uop_class": "UOP_LOAD", "rva23_op": "MEM_LW", "width": "32b", "stack_pop": 1, "stack_push": 1, "bounds_guard": True}],
+            },
+            "T_VADD": {
+                "id": 2,
+                "foldable": True,
+                "pop_arity": 2,
+                "push_arity": 1,
+                "req_caps": ["CAP_RVV128"],
+                "ops": [{"kind": "fold_binop", "uop_class": "UOP_VEC", "rva23_op": "RVV_VADD_VV", "width": "v128_i32", "stack_pop": 2, "stack_push": 1}],
+            },
+        },
+    }
+    cp_v2 = compile_pack(v2_base, spec)
+    assert isinstance(cp_v2, CompiledPackV2)
+    assert len(serialize_pack_v2_binary(cp_v2)) > 44
+    assert "tables" in serialize_pack_v2_json(cp_v2)
+    assert "@0000" in serialize_pack_v2_sv_hex(cp_v2)
+
+    v2_neg_cases: List[Tuple[str, Dict[str, Any]]] = []
+    # (v2-1) Duplicate SRAM-LUT opcode
+    c1 = copy.deepcopy(v2_base)
+    c1["sram_lut"]["entries"].append({"opcode": "0x6A", "name": "dup_add", "delegate_tier": "emit", "insn_len": 1, "template": "T_ADD"})
+    v2_neg_cases.append(("duplicate sram_lut opcode", c1))
+    # (v2-2) LUT opcode outside op_mask
+    c2 = copy.deepcopy(v2_base)
+    c2["sram_lut"]["op_mask"] = "0x7F"
+    v2_neg_cases.append(("sram_lut opcode outside op_mask", c2))
+    # (v2-3) Tier-1/Tier-2 prefix conflict
+    c3 = copy.deepcopy(v2_base)
+    c3["cam_rules"].append({"name": "bad_pref", "priority": 1, "mask": "0xFFFF", "pattern": "0x016A", "mode_val": "0x02", "mode_mask": "0xFF", "insn_len": 2, "template": "T_ADD"})
+    v2_neg_cases.append(("Tier-1/Tier-2 prefix conflict", c3))
+    # (v2-4) Tier-2 CAM equal-priority overlap
+    c4 = copy.deepcopy(v2_base)
+    c4["cam_rules"].append({"name": "dup_cam", "priority": 0, "mask": "0x00FFFFFF", "pattern": "0x0001AEFD", "mode_val": "0x02", "mode_mask": "0xFF", "insn_len": 3, "template": "T_VADD"})
+    v2_neg_cases.append(("Tier-2 CAM equal-priority overlap", c4))
+    # (v2-5) ParseVM v2 CFG cycle
+    c5 = copy.deepcopy(v2_base)
+    c5["parsevm_program"][1] = {"label": "p_mem", "op": "BRANCH_FWD", "cond_mode": 0, "target": "p_mem"}
+    v2_neg_cases.append(("ParseVM v2 CFG cycle", c5))
+    # (v2-6) ParseVM v2 LEB128 I16 step budget overflow
+    c6 = copy.deepcopy(v2_base)
+    c6["budgets"]["ParseStepBudget"] = 10
+    v2_neg_cases.append(("ParseVM v2 LEB128 I16 budget overflow", c6))
+    # (v2-7) pack_req_ztso=1 without CAP_ZTSO
+    c7 = copy.deepcopy(v2_base)
+    c7["hw_caps_req"].remove("CAP_ZTSO")
+    v2_neg_cases.append(("pack_req_ztso without CAP_ZTSO", c7))
+    # (v2-8) Unguarded linmem_load under CAP_LINMEM_GUARD
+    c8 = copy.deepcopy(v2_base)
+    c8["emitter_templates"]["T_LD"]["ops"][0]["bounds_guard"] = False
+    v2_neg_cases.append(("unguarded linmem_load in sandbox pack", c8))
+    # (v2-9) Template uses RVV without CAP_RVV128
+    c9 = copy.deepcopy(v2_base)
+    c9["hw_caps_req"].remove("CAP_RVV128")
+    v2_neg_cases.append(("template uses undeclared CAP_RVV128", c9))
+    # (v2-10) Invalid native RVA23 op
+    c10 = copy.deepcopy(v2_base)
+    c10["emitter_templates"]["T_ADD"]["ops"][0]["rva23_op"] = "ALU_NOT_REAL"
+    v2_neg_cases.append(("unknown native RVA23 op", c10))
+
+    for desc, bad_v2 in v2_neg_cases:
+        try:
+            compile_pack(bad_v2, spec)
+            raise AssertionError(f"Expected PackCompileError on Chimera v2 negative control: {desc}")
+        except PackCompileError:
+            pass
+
+    wasm_msg = ""
+    if os.path.isfile(DEFAULT_WASM_PACK_PATH):
+        with open(DEFAULT_WASM_PACK_PATH, "r", encoding="utf-8") as fh:
+            wasm_raw = json.load(fh)
+        cp_w = compile_pack(wasm_raw, spec, verify_signature=True)
+        assert isinstance(cp_w, CompiledPackV2)
+        wasm_msg = (
+            f" WasmV2(hash=0x{cp_w.pack_hash:08x}, crc32=0x{cp_w.crc32:08x}, "
+            f"lut={cp_w.utilization['sram_lut_used']}/256, cam={cp_w.utilization['cam_used']}/32, "
+            f"parse={cp_w.utilization['parsevm_used']}/256/{cp_w.parse_worst_steps}st, "
+            f"tpl={cp_w.utilization['templates_used']}/256, emit={cp_w.utilization['emitter_prog_used']}/1024)"
+        )
+
     print(
-        f"pack_compiler.py --self-test PASS: 12/12 negative controls rejected (incl. CLI rc!=0); "
+        f"pack_compiler.py --self-test PASS: 12/12 v0.4 + 10/10 v2 negative controls rejected (incl. CLI rc!=0); "
         f"PackA(hash=0x{cp_a.pack_hash:08x}, cam={len(cp_a.cam_entries)}, parse={len(cp_a.parse_prog)}/{cp_a.parse_worst_steps}st, "
         f"micro={len(cp_a.micro_prog)}/{cp_a.micro_worst_steps}st) "
         f"PackB(hash=0x{cp_b.pack_hash:08x}, cam={len(cp_b.cam_entries)}, parse={len(cp_b.parse_prog)}/{cp_b.parse_worst_steps}st, "
-        f"micro={len(cp_b.micro_prog)}/{cp_b.micro_worst_steps}st)"
+        f"micro={len(cp_b.micro_prog)}/{cp_b.micro_worst_steps}st){wasm_msg}"
     )
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Project Chimera v0.4 Pack Compiler")
+    parser = argparse.ArgumentParser(description="Project Chimera v0.4 & v2 Pack Compiler")
     parser.add_argument("--spec", default=DEFAULT_SPEC_PATH, help="Path to spec/chimera_idl.json")
-    parser.add_argument("--pack", help="Compile a single pack JSON (and check validity)")
+    parser.add_argument("--pack", help="Compile a single pack JSON (schema v1 or v2)")
     parser.add_argument("--pack-a", default=DEFAULT_PACK_A_PATH, help="Path to Pack A JSON")
     parser.add_argument("--pack-b", default=DEFAULT_PACK_B_PATH, help="Path to Pack B JSON")
     parser.add_argument("--disasm", action="store_true", help="Print pack disassembly and resource/budget map")
-    parser.add_argument("--emit-header", help="Write deterministic C++17 compiled packs header to path")
+    parser.add_argument("--report", action="store_true", help="Print Chimera v2 table utilization & manifest report")
+    parser.add_argument("--check-signature", action="store_true", help="Verify embedded SHA-256/CRC32 signature on v2 pack")
+    parser.add_argument("--emit-header", help="Write deterministic C++17 compiled packs header to path (v0.4)")
+    parser.add_argument("--emit-bin", help="Write deterministic Chimera v2 binary bundle (.bin) to path")
+    parser.add_argument("--emit-json", help="Write deterministic Chimera v2 compiled JSON bundle to path")
+    parser.add_argument("--emit-sv-hex", help="Write deterministic Chimera v2 SV $readmemh hex image to path")
     parser.add_argument("--header", default=DEFAULT_HEADER_PATH, help="Header path checked by --verify")
     parser.add_argument("--verify", action="store_true", help="Compile Pack A & Pack B and verify header matches")
     parser.add_argument("--self-test", action="store_true", help="Run compiler negative & positive self-tests")
@@ -1642,14 +3377,43 @@ def main() -> int:
         try:
             with open(args.pack, "r", encoding="utf-8") as fh:
                 raw = json.load(fh)
-            cp = compile_pack(raw, spec)
-            if args.disasm:
-                print(format_disasm(cp))
+            cp = compile_pack(raw, spec, verify_signature=args.check_signature)
+            if isinstance(cp, CompiledPackV2):
+                if args.emit_bin:
+                    os.makedirs(os.path.dirname(os.path.abspath(args.emit_bin)), exist_ok=True)
+                    bin_bytes = serialize_pack_v2_binary(cp)
+                    with open(args.emit_bin, "wb") as bf:
+                        bf.write(bin_bytes)
+                if args.emit_json:
+                    os.makedirs(os.path.dirname(os.path.abspath(args.emit_json)), exist_ok=True)
+                    with open(args.emit_json, "w", encoding="utf-8") as jf:
+                        json.dump(serialize_pack_v2_json(cp), jf, indent=2)
+                        jf.write("\n")
+                if args.emit_sv_hex:
+                    os.makedirs(os.path.dirname(os.path.abspath(args.emit_sv_hex)), exist_ok=True)
+                    with open(args.emit_sv_hex, "w", encoding="utf-8") as hf:
+                        hf.write(serialize_pack_v2_sv_hex(cp))
+                if args.disasm:
+                    print(format_disasm_v2(cp))
+                elif args.report:
+                    print(format_utilization_report_v2(cp))
+                else:
+                    u = cp.utilization
+                    print(
+                        f"COMPILED [v2] {cp.pack_name}: hash=0x{cp.pack_hash:08x} crc32=0x{cp.crc32:08x} "
+                        f"sha256={cp.sha256_hex[:16]}.. lut={u['sram_lut_used']}/256 cam={u['cam_used']}/32 "
+                        f"parse={u['parsevm_used']}/256({u['parsevm_worst_steps']}st) "
+                        f"tpl={u['templates_used']}/256 emit={u['emitter_prog_used']}/1024 "
+                        f"opcodes={u['total_mapped_opcodes']} ztso={cp.pack_req_ztso}"
+                    )
             else:
-                print(
-                    f"COMPILED {cp.pack_name}: hash=0x{cp.pack_hash:08x} "
-                    f"cam={len(cp.cam_entries)} parse={len(cp.parse_prog)} micro={len(cp.micro_prog)}"
-                )
+                if args.disasm:
+                    print(format_disasm(cp))
+                else:
+                    print(
+                        f"COMPILED {cp.pack_name}: hash=0x{cp.pack_hash:08x} "
+                        f"cam={len(cp.cam_entries)} parse={len(cp.parse_prog)} micro={len(cp.micro_prog)}"
+                    )
             return 0
         except (PackCompileError, json.JSONDecodeError, KeyError) as exc:
             print(f"COMPILE ERROR: {exc}", file=sys.stderr)
