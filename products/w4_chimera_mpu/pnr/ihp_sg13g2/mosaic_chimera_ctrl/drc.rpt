@@ -1,0 +1,5 @@
+# TritonRoute Detailed Route DRC Signoff -- mosaic_chimera_ctrl (IHP 130nm BiCMOS SG13G2 (ihp-sg13g2))
+Final DRC violations : 0
+Total wire length    : 181901 um (181.901 mm)
+Total vias           : 18760
+DRT violation log    : CLEAN (0 violations)

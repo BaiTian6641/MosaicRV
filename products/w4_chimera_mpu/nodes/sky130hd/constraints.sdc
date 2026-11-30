@@ -15,7 +15,7 @@ set_clock_transition 0.25 [get_clocks $clk_name]
 
 # External I/O budgets (20% of period)
 set io_delay [expr {$clk_period * 0.20}]
-set non_clk_inputs [remove_from_collection [all_inputs] [get_ports $clk_port]]
+set non_clk_inputs [all_inputs -no_clocks]
 
 set_input_delay  $io_delay -clock $clk_name $non_clk_inputs
 set_output_delay $io_delay -clock $clk_name [all_outputs]

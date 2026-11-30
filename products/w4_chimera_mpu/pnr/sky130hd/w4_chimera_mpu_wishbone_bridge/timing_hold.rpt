@@ -1,0 +1,31 @@
+=== REGISTER-TO-REGISTER HOLD CRITICAL PATH ===
+Startpoint: _1701_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _1701_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   0.593    0.593   clock network delay (propagated)
+   0.000    0.593 ^ _1701_/CLK (sky130_fd_sc_hd__dfxtp_1)
+   0.323    0.916 ^ _1701_/Q (sky130_fd_sc_hd__dfxtp_1)
+   0.113    1.029 ^ _1652_/X (sky130_fd_sc_hd__a22o_1)
+   0.000    1.029 ^ _1701_/D (sky130_fd_sc_hd__dfxtp_1)
+            1.029   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   0.593    0.593   clock network delay (propagated)
+   0.080    0.673   clock uncertainty
+   0.000    0.673   clock reconvergence pessimism
+            0.673 ^ _1701_/CLK (sky130_fd_sc_hd__dfxtp_1)
+  -0.028    0.645   library hold time
+            0.645   data required time
+-----------------------------------------------------------
+            0.645   data required time
+           -1.029   data arrival time
+-----------------------------------------------------------
+            0.384   slack (MET)
+
+
+

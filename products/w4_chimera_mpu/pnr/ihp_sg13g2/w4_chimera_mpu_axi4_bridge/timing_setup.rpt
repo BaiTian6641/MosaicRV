@@ -1,0 +1,110 @@
+=== REGISTER-TO-REGISTER SETUP CRITICAL PATH ===
+[WARNING STA-0168] unknown field nets.
+Startpoint: _2203_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _2112_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock clk (rise edge)
+                            0.303    0.303   clock network delay (propagated)
+                   0.031    0.000    0.303 ^ _2203_/CLK (sg13g2_dfrbpq_1)
+     4    0.022    0.076    0.211    0.514 v _2203_/Q (sg13g2_dfrbpq_1)
+                   0.076    0.001    0.514 v fanout112/A (sg13g2_buf_1)
+     8    0.045    0.144    0.180    0.694 v fanout112/X (sg13g2_buf_1)
+                   0.144    0.002    0.696 v _1095_/B (sg13g2_nor3_1)
+     3    0.036    0.466    0.421    1.117 ^ _1095_/Y (sg13g2_nor3_1)
+                   0.466    0.003    1.120 ^ _1097_/B (sg13g2_nand3_1)
+     1    0.003    0.104    0.151    1.271 v _1097_/Y (sg13g2_nand3_1)
+                   0.104    0.000    1.271 v _1098_/A (sg13g2_buf_1)
+     4    0.021    0.074    0.137    1.408 v _1098_/X (sg13g2_buf_1)
+                   0.074    0.001    1.409 v fanout108/A (sg13g2_buf_1)
+     8    0.057    0.181    0.200    1.609 v fanout108/X (sg13g2_buf_1)
+                   0.181    0.004    1.612 v _1140_/A (sg13g2_nor2_1)
+     2    0.006    0.087    0.112    1.724 ^ _1140_/Y (sg13g2_nor2_1)
+                   0.087    0.000    1.725 ^ _1387_/A (sg13g2_buf_1)
+     1    0.016    0.075    0.124    1.848 ^ _1387_/X (sg13g2_buf_1)
+                   0.075    0.001    1.849 ^ fanout40/A (sg13g2_buf_1)
+     5    0.066    0.275    0.251    2.100 ^ fanout40/X (sg13g2_buf_1)
+                   0.277    0.016    2.116 ^ fanout39/A (sg13g2_buf_1)
+     5    0.054    0.226    0.273    2.389 ^ fanout39/X (sg13g2_buf_1)
+                   0.226    0.008    2.397 ^ fanout38/A (sg13g2_buf_1)
+     8    0.046    0.194    0.241    2.638 ^ fanout38/X (sg13g2_buf_1)
+                   0.194    0.007    2.645 ^ _1388_/A (sg13g2_buf_1)
+     1    0.003    0.028    0.112    2.757 ^ _1388_/X (sg13g2_buf_1)
+                   0.028    0.000    2.757 ^ fanout11/A (sg13g2_buf_1)
+     6    0.020    0.090    0.109    2.866 ^ fanout11/X (sg13g2_buf_1)
+                   0.090    0.000    2.867 ^ fanout9/A (sg13g2_buf_1)
+     8    0.028    0.120    0.158    3.025 ^ fanout9/X (sg13g2_buf_1)
+                   0.120    0.001    3.026 ^ _1413_/B (sg13g2_and2_1)
+     1    0.071    0.292    0.304    3.330 ^ _1413_/X (sg13g2_and2_1)
+                   0.293    0.010    3.340 ^ _1414_/B1 (sg13g2_a21o_1)
+     1    0.002    0.036    0.136    3.475 ^ _1414_/X (sg13g2_a21o_1)
+                   0.036    0.000    3.476 ^ _2112_/D (sg13g2_dfrbpq_1)
+                                     3.476   data arrival time
+
+                           10.000   10.000   clock clk (rise edge)
+                            0.295   10.295   clock network delay (propagated)
+                           -0.200   10.095   clock uncertainty
+                            0.004   10.099   clock reconvergence pessimism
+                                    10.099 ^ _2112_/CLK (sg13g2_dfrbpq_1)
+                           -0.116    9.983   library setup time
+                                     9.983   data required time
+---------------------------------------------------------------------------------
+                                     9.983   data required time
+                                    -3.476   data arrival time
+---------------------------------------------------------------------------------
+                                     6.507   slack (MET)
+
+
+
+
+=== FULL-DESIGN SETUP CRITICAL PATH ===
+[WARNING STA-0168] unknown field nets.
+Startpoint: _2203_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: dmem_req_ready_o (output port clocked by clk)
+Path Group: clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock clk (rise edge)
+                            0.303    0.303   clock network delay (propagated)
+                   0.031    0.000    0.303 ^ _2203_/CLK (sg13g2_dfrbpq_1)
+     4    0.022    0.076    0.211    0.514 v _2203_/Q (sg13g2_dfrbpq_1)
+                   0.076    0.001    0.514 v fanout112/A (sg13g2_buf_1)
+     8    0.045    0.144    0.180    0.694 v fanout112/X (sg13g2_buf_1)
+                   0.144    0.002    0.696 v _1095_/B (sg13g2_nor3_1)
+     3    0.036    0.466    0.421    1.117 ^ _1095_/Y (sg13g2_nor3_1)
+                   0.466    0.003    1.120 ^ _1097_/B (sg13g2_nand3_1)
+     1    0.003    0.104    0.151    1.271 v _1097_/Y (sg13g2_nand3_1)
+                   0.104    0.000    1.271 v _1098_/A (sg13g2_buf_1)
+     4    0.021    0.074    0.137    1.408 v _1098_/X (sg13g2_buf_1)
+                   0.074    0.001    1.409 v fanout108/A (sg13g2_buf_1)
+     8    0.057    0.181    0.200    1.609 v fanout108/X (sg13g2_buf_1)
+                   0.181    0.008    1.616 v _1099_/A (sg13g2_inv_1)
+     2    0.021    0.132    0.153    1.769 ^ _1099_/Y (sg13g2_inv_1)
+                   0.132    0.000    1.769 ^ fanout94/A (sg13g2_buf_1)
+     8    0.057    0.239    0.247    2.016 ^ fanout94/X (sg13g2_buf_1)
+                   0.240    0.013    2.029 ^ _1100_/A (sg13g2_buf_1)
+     1    0.007    0.045    0.135    2.164 ^ _1100_/X (sg13g2_buf_1)
+                   0.045    0.001    2.165 ^ fanout62/A (sg13g2_buf_1)
+     5    0.103    0.424    0.334    2.499 ^ fanout62/X (sg13g2_buf_1)
+                   0.426    0.026    2.525 ^ dmem_req_ready_o (out)
+                                     2.525   data arrival time
+
+                           10.000   10.000   clock clk (rise edge)
+                            0.000   10.000   clock network delay (propagated)
+                           -0.200    9.800   clock uncertainty
+                            0.000    9.800   clock reconvergence pessimism
+                           -1.000    8.800   output external delay
+                                     8.800   data required time
+---------------------------------------------------------------------------------
+                                     8.800   data required time
+                                    -2.525   data arrival time
+---------------------------------------------------------------------------------
+                                     6.275   slack (MET)
+
+
+

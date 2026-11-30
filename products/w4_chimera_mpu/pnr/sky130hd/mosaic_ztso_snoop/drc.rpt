@@ -1,0 +1,5 @@
+# TritonRoute Detailed Route DRC Signoff -- mosaic_ztso_snoop (SkyWater 130nm HD (sky130hd))
+Final DRC violations : 0
+Total wire length    : 388627 um (388.627 mm)
+Total vias           : 50838
+DRT violation log    : CLEAN (0 violations)
