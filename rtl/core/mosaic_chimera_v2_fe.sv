@@ -1,0 +1,1507 @@
+// SPDX-License-Identifier: Apache-2.0
+// MosaicRV -- Project Chimera v2 Unified Programmable Frontend Complex
+// (`mosaic_chimera_v2_fe`).
+//
+// Integrates all verified Wave 14A Chimera v2 hardware engines plus a compact
+// 32-entry Hardware Structured Control-Flow Stack (`C-Stack`):
+//   * `mosaic_chimera_ctrl`    : Transactional Pack Lifecycle (STAGE->VALIDATE->
+//                                ACTIVATE->ENTER/LEAVE/INVALIDATE) & Dynamic Ztso.
+//   * `mosaic_chimera_cbc`     : 256-entry 2-way Tag-Compressed `Chimera-DuC`
+//                                storing single full-width ops OR packed 2..4-op
+//                                decoded superblocks for 1-cycle superscalar burst.
+//   * `mosaic_chimera_parsevm` : 3-tier generic decoder (256-entry 1RW SRAM-LUT +
+//                                32-entry Overflow Masked-CAM + bounded LEB128
+//                                `PVM_VARINT7` ParseVM).
+//   * `mosaic_chimera_emitter` : 4-wide (`EMIT_W=4`) Native RVA23 Micro-Op Emitter
+//                                with `Stack-RAT` folding, O(1) rollback, 66-bit
+//                                wrap-safe Linear-Memory Sandbox Bounds Guard, and
+//                                AtomicMacro `{macro_first, macro_last}` framing.
+//   * 32-entry Hardware `C-Stack`: Reset-free 1RW `$mem_v2` payload SRAM storing
+//                                generic structured control-flow frames with
+//                                depth-bounds checking & 1-cycle O(1) rollback.
+//
+// Properties enforced:
+//   * Strictly R01-compliant: ZERO hardcoded external ISA opcodes anywhere in RTL.
+//   * Default native RVA23 (`mode_key_i == 8'd0`): zero-overhead 0-cycle bypass
+//     with zero Chimera switching, zero uops, zero traps, and `ztso_en_o == 0`.
+//   * Active Chimera v2 (`mode_key_i != 8'd0`): sustained 2..4 native RVA23 uops/cyc
+//     streaming from `Chimera-DuC` superblocks into `mosaic_chimera_emitter`.
+//   * Clean Verilator `-Wall`, `slang-tidy` (`[RegisterHasNoReset]` PASS), and
+//     zero `$mod`/`$div`/`$dlatch` under native Yosys `read_slang`.
+
+`resetall
+`default_nettype none
+`include "mosaic_pkg.sv"
+
+module mosaic_chimera_v2_fe #(
+    parameter int unsigned EMIT_W          = 4,
+    parameter int unsigned CBC_ENTRIES     = 256,
+    parameter int unsigned CBC_WAYS        = 2,
+    parameter int unsigned LUT_ENTRIES     = 256,
+    parameter int unsigned CAM_ENTRIES     = 32,
+    parameter int unsigned PROG_ENTRIES    = 256,
+    parameter int unsigned PARSE_MAX_STEPS = 128,
+    parameter int unsigned TPL_DEPTH       = 256,
+    parameter int unsigned STACK_DEPTH     = 16,
+    parameter int unsigned LOCAL_DEPTH     = 16,
+    parameter int unsigned CKPT_N          = 4,
+    parameter int unsigned CSTACK_DEPTH    = 32,
+    localparam int unsigned TPL_IDX_W      = (TPL_DEPTH <= 1)    ? 1 : $clog2(TPL_DEPTH),
+    localparam int unsigned SP_W           = $clog2(STACK_DEPTH + 1),
+    localparam int unsigned CKPT_W         = (CKPT_N <= 1)       ? 1 : $clog2(CKPT_N),
+    localparam int unsigned CSTACK_IDX_W   = (CSTACK_DEPTH <= 1) ? 1 : $clog2(CSTACK_DEPTH),
+    localparam int unsigned CSTACK_SP_W    = $clog2(CSTACK_DEPTH + 1),
+    localparam int unsigned PROG_ADDR_W    = (PROG_ENTRIES <= 64) ? 6 : $clog2(PROG_ENTRIES)
+) (
+    input  logic                            clk_i,
+    input  logic                            rst_n_i,
+
+    // Operating mode & hardware capabilities
+    input  logic [7:0]                      mode_key_i,
+    input  logic [31:0]                     hw_caps_i,
+    input  logic                            flush_i,
+    input  logic                            out_ready_i,
+
+    // Native RVA23 zero-overhead bypass pass-through (mode_key_i == 8'd0)
+    input  logic [EMIT_W-1:0]               native_valid_i,
+    output logic                            native_ready_o,
+    input  logic [EMIT_W*64-1:0]            native_pc_i,
+    input  logic [EMIT_W*32-1:0]            native_insn_i,
+    output logic [EMIT_W-1:0]               native_out_valid_o,
+    output logic [EMIT_W*64-1:0]            native_out_pc_o,
+    output logic [EMIT_W*32-1:0]            native_out_insn_o,
+
+    // Host dynamic pack configuration & Xchimera transactional command ports
+    // cfg_op_i: 0=CAM, 1=ParseVM, 2=EmitterTpl, 3=Manifest, 4=LUT_Entry, 5=LUT_Ctrl
+    input  logic                            cfg_valid_i,
+    output logic                            cfg_ready_o,
+    input  logic [2:0]                      cfg_op_i,
+    input  logic [9:0]                      cfg_idx_i,
+    input  logic [2:0]                      cfg_subword_i,
+    input  logic [63:0]                     cfg_data_i,
+    output logic                            cfg_reject_o,
+
+    input  logic                            xcmd_valid_i,
+    output logic                            xcmd_ready_o,
+    input  logic [2:0]                      xcmd_op_i,
+    input  logic [63:0]                     xcmd_arg_i,
+    output logic                            xcmd_ok_o,
+    output logic                            xcmd_reject_o,
+    output logic [7:0]                      xcmd_fault_code_o,
+
+    // Linear-memory sandbox bounds configuration
+    input  logic                            linmem_cfg_we_i,
+    input  logic                            linmem_cfg_en_i,
+    input  logic [63:0]                     linmem_base_i,
+    input  logic [63:0]                     linmem_limit_i,
+
+    // Coherence / SMC invalidation hooks
+    input  logic                            fence_i_i,
+    input  logic                            coh_inv_valid_i,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [63:0]                     coh_inv_addr_i,
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    // Unified O(1) checkpoint, commit & rollback port (Stack-RAT + C-Stack)
+    input  logic                            ckpt_save_i,
+    input  logic [CKPT_W-1:0]               ckpt_save_id_i,
+    input  logic                            arch_commit_i,
+    input  logic                            rollback_valid_i,
+    input  logic                            rollback_to_arch_i,
+    input  logic [CKPT_W-1:0]               rollback_ckpt_id_i,
+
+    // Guest instruction stream fetch port (16B window + architectural context)
+    input  logic                            fetch_valid_i,
+    output logic                            fetch_ready_o,
+    input  logic [63:0]                     fetch_pc_i,
+    input  logic [127:0]                    fetch_bytes_i,
+    input  logic [4:0]                      fetch_valid_bytes_i,
+    input  logic [15:0]                     fetch_asid_i,
+    input  logic [43:0]                     fetch_phys_page_i,
+    input  logic [15:0]                     fetch_code_gen_i,
+    input  logic                            fetch_exec_perm_ok_i,
+    input  logic                            fetch_bundle_flush_i,
+    input  logic [63:0]                     fetch_linmem_addr_i,
+    output logic                            fetch_consumed_valid_o,
+    output logic [4:0]                      fetch_consumed_bytes_o,
+    output logic [2:0]                      fetch_consumed_ops_o,
+    output logic                            fetch_duc_hit_o,
+
+    // Generic Hardware Control-Flow Stack (`C-Stack`) command port
+    // (Structured block/loop/if/else/end/br/br_if/call/return -- R01 generic)
+    input  logic                            cstack_cmd_valid_i,
+    input  logic [2:0]                      cstack_cmd_op_i,
+    input  logic [4:0]                      cstack_cmd_depth_i,
+    input  logic                            cstack_cmd_cond_i,
+    input  logic                            cstack_cmd_taken_i,
+    input  logic [1:0]                      cstack_cmd_arity_i,
+    input  logic [63:0]                     cstack_cmd_cont_pc_i,
+    input  logic [63:0]                     cstack_cmd_end_pc_i,
+
+    // Emitted native RVA23 micro-op bundle (up to EMIT_W=4 lanes/cycle)
+    output logic [EMIT_W-1:0]               emit_valid_o,
+    output logic [EMIT_W*3-1:0]             emit_class_o,
+    output logic [EMIT_W*2-1:0]             emit_domain_o,
+    output logic [EMIT_W*6-1:0]             emit_rd_o,
+    output logic [EMIT_W*6-1:0]             emit_rs1_o,
+    output logic [EMIT_W*6-1:0]             emit_rs2_o,
+    output logic [EMIT_W*6-1:0]             emit_rs3_o,
+    output logic [EMIT_W*64-1:0]            emit_imm_o,
+    output logic [EMIT_W*64-1:0]            emit_pc_o,
+    output logic [EMIT_W*6-1:0]             emit_op_o,
+    output logic [EMIT_W*3-1:0]             emit_mem_size_o,
+    output logic [EMIT_W-1:0]               emit_use_imm_o,
+    output logic [EMIT_W-1:0]               emit_is_amo_o,
+    output logic [EMIT_W-1:0]               emit_amo_aq_o,
+    output logic [EMIT_W-1:0]               emit_amo_rl_o,
+    output logic [EMIT_W-1:0]               emit_ztso_o,
+    output logic [EMIT_W-1:0]               emit_is_mmio_o,
+    output logic [EMIT_W-1:0]               emit_is_linmem_o,
+    output logic [EMIT_W-1:0]               emit_bounds_ok_o,
+    output logic [EMIT_W-1:0]               emit_is_ext_alu_o,
+    output logic [EMIT_W-1:0]               emit_wr_aux6_o,
+    output logic [EMIT_W-1:0]               emit_rd_aux6_o,
+    output logic [EMIT_W-1:0]               emit_op_flag0_o,
+    output logic [EMIT_W-1:0]               emit_op_flag1_o,
+    output logic [EMIT_W*3-1:0]             emit_aux_ctrl_o,
+    output logic [EMIT_W-1:0]               emit_macro_first_o,
+    output logic [EMIT_W-1:0]               emit_macro_last_o,
+    output logic [EMIT_W-1:0]               emit_store_auth_o,
+
+    // C-Stack branch/return resolution & status outputs
+    output logic                            cstack_br_valid_o,
+    output logic [63:0]                     cstack_br_target_o,
+    output logic [4:0]                      cstack_br_saved_sp_o,
+    output logic [1:0]                      cstack_br_kind_o,
+    output logic [1:0]                      cstack_br_arity_o,
+    output logic [CSTACK_SP_W-1:0]          cstack_sp_o,
+    output logic [CSTACK_SP_W-1:0]          cstack_arch_sp_o,
+    output logic [CKPT_N-1:0]               cstack_ckpt_valid_o,
+    output logic                            cstack_trap_o,
+    output logic [7:0]                      cstack_trap_code_o,
+
+    // Lifecycle, security, trap & Stack-RAT status outputs
+    output logic                            native_bypass_o,
+    output logic [2:0]                      pack_state_o,
+    output logic [2:0]                      staged_state_o,
+    output logic                            active_valid_o,
+    output logic [31:0]                     active_pack_hash_o,
+    output logic [7:0]                      decode_epoch_o,
+    output logic                            chimera_entered_o,
+    output logic                            freeze_admission_o,
+    output logic                            pack_req_ztso_o,
+    output logic                            ztso_en_o,
+    output logic                            macro_inflight_o,
+    output logic                            macro_open_o,
+    output logic                            oob_trap_o,
+    output logic                            trap_valid_o,
+    output logic [7:0]                      trap_code_o,
+    output logic [63:0]                     trap_pc_o,
+    output logic [63:0]                     trap_tval_o,
+    output logic [SP_W-1:0]                 sp_depth_o,
+    output logic [SP_W-1:0]                 arch_sp_depth_o,
+    output logic [5:0]                      tos_reg_o,
+    output logic [CKPT_N-1:0]               ckpt_valid_o,
+    output logic                            linmem_en_o,
+    output logic [63:0]                     linmem_base_o,
+    output logic [63:0]                     linmem_limit_o,
+
+    // Telemetry counters
+    output logic [31:0]                     o_duc_hit_ctr_o,
+    output logic [31:0]                     o_duc_miss_ctr_o,
+    output logic [31:0]                     o_duc_inv_ctr_o,
+    output logic [31:0]                     o_parse_cam_hit_ctr_o,
+    output logic [31:0]                     o_parse_vm_accept_ctr_o,
+    output logic [31:0]                     o_parse_reject_ctr_o,
+    output logic [31:0]                     o_guest_op_ctr_o,
+    output logic [31:0]                     o_emit_uop_ctr_o,
+    output logic [31:0]                     o_fold_ctr_o,
+    output logic [31:0]                     o_oob_trap_ctr_o,
+    output logic [31:0]                     o_rollback_ctr_o,
+    output logic [31:0]                     o_cstack_push_ctr_o,
+    output logic [31:0]                     o_cstack_pop_ctr_o,
+    output logic [31:0]                     o_cstack_rb_ctr_o,
+    output logic [31:0]                     o_superblock_ctr_o,
+
+    // Read-only formal observability taps (zero extra area)
+    output logic [CKPT_N*CSTACK_SP_W-1:0]   f_cstack_ckpt_sp_o,
+    output logic [EMIT_W-1:0]               f_emit_s1_valid_o,
+    output logic [EMIT_W-1:0]               f_emit_s1_tpl_ok_o,
+    output logic [EMIT_W*64-1:0]            f_emit_s1_tpl_rdata_o,
+    output logic [EMIT_W*64-1:0]            f_emit_s1_f0_o,
+    output logic [EMIT_W*64-1:0]            f_emit_s1_f1_o,
+    output logic [STACK_DEPTH*6-1:0]        f_emit_stack_rat_o,
+    output logic [STACK_DEPTH*6-1:0]        f_emit_arch_rat_o,
+    output logic [CKPT_N*SP_W-1:0]          f_emit_ckpt_sp_o,
+    output logic                            f_ctrl_cfg_clear_all_o,
+    output logic                            f_ctrl_linmem_guard_en_o,
+    output logic                            f_fe_fault_valid_o
+);
+
+    // -------------------------------------------------------------------------
+    // Local Generic Encodings (Strictly R01 ISA-Agnostic)
+    // -------------------------------------------------------------------------
+    localparam logic [2:0] PACK_STAGED    = 3'd1;
+    localparam logic [2:0] PACK_ACTIVE    = 3'd3;
+    localparam logic [2:0] PACK_QUIESCING = 3'd4;
+
+    // Extended config opcodes (0..3 match mosaic_chimera_ctrl; 4..5 target Tier 1 LUT)
+    localparam logic [2:0] CFG_LUT_ENTRY = 3'd4;
+    localparam logic [2:0] CFG_LUT_CTRL  = 3'd5;
+
+    // Generic Hardware Control-Flow Stack (`C-Stack`) frame kinds & ops
+    localparam logic [1:0] CF_BLOCK = 2'd0;
+    localparam logic [1:0] CF_LOOP  = 2'd1;
+    localparam logic [1:0] CF_IF    = 2'd2;
+    localparam logic [1:0] CF_CALL  = 2'd3;
+
+    localparam logic [2:0] CFOP_NONE       = 3'd0;
+    localparam logic [2:0] CFOP_PUSH_BLOCK = 3'd1;
+    localparam logic [2:0] CFOP_PUSH_LOOP  = 3'd2;
+    localparam logic [2:0] CFOP_PUSH_IF    = 3'd3;
+    localparam logic [2:0] CFOP_ELSE       = 3'd4;
+    localparam logic [2:0] CFOP_POP_END    = 3'd5;
+    localparam logic [2:0] CFOP_BRANCH     = 3'd6;
+    localparam logic [2:0] CFOP_CALL_RET   = 3'd7; // cond_i==0: PUSH_CALL, cond_i==1: POP_RET
+
+    // C-Stack payload width: {kind[1:0], arity[1:0], saved_sp[4:0], cont_pc[63:0], end_pc[63:0]}
+    localparam int unsigned CSTACK_PAY_W = 2 + 2 + 5 + 64 + 64;
+
+    // Fault codes (consistent with mosaic_chimera_parsevm + mosaic_chimera_emitter)
+    localparam logic [7:0] FAULT_NONE             = 8'd0;
+    localparam logic [7:0] FAULT_EXEC_PERM        = 8'd5;
+    localparam logic [7:0] FAULT_LINMEM_OOB       = 8'd24;
+    localparam logic [7:0] FAULT_CSTACK_OVERFLOW  = 8'd26;
+    localparam logic [7:0] FAULT_CSTACK_UNDERFLOW = 8'd27;
+
+    // Frontend streaming FSM states
+    localparam logic [1:0] FE_IDLE       = 2'd0;
+    localparam logic [1:0] FE_PARSE_WAIT = 2'd1;
+
+    // -------------------------------------------------------------------------
+    // Native RVA23 Zero-Overhead Bypass (`mode_key_i == 8'd0`)
+    // -------------------------------------------------------------------------
+    logic native_bypass_c;
+    assign native_bypass_c    = (mode_key_i == 8'd0);
+    assign native_bypass_o    = native_bypass_c;
+    assign native_ready_o     = native_bypass_c ? out_ready_i    : 1'b0;
+    assign native_out_valid_o = native_bypass_c ? native_valid_i : {EMIT_W{1'b0}};
+    assign native_out_pc_o    = native_bypass_c ? native_pc_i    : {(EMIT_W*64){1'b0}};
+    assign native_out_insn_o  = native_bypass_c ? native_insn_i  : {(EMIT_W*32){1'b0}};
+
+    // -------------------------------------------------------------------------
+    // Submodule Interconnect Wires
+    // -------------------------------------------------------------------------
+    logic        fe_macro_inflight_c;
+    logic        fe_active_c;
+
+    // Ctrl wires
+    logic        ctrl_cfg_ready_w;
+    logic        ctrl_cfg_reject_w;
+    logic        ctrl_cfg_clear_all_w;
+    logic        ctrl_parse_cam_we_w;
+    logic [4:0]  ctrl_parse_cam_idx_w;
+    logic [2:0]  ctrl_parse_cam_subword_w;
+    logic [63:0] ctrl_parse_cam_wdata_w;
+    logic        ctrl_parse_prog_we_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [5:0]  ctrl_parse_prog_idx_lo_w;
+    logic        ctrl_micro_tpl_we_unused_w;
+    logic [5:0]  ctrl_micro_tpl_idx_unused_w;
+    logic [63:0] ctrl_micro_tpl_wdata_unused_w;
+    logic        ctrl_inv_acked_unused_w;
+    logic [31:0] ctrl_activate_ctr_unused_w;
+    logic [31:0] ctrl_reject_ctr_unused_w;
+    logic        ctrl_active_v2_emit_unused_w;
+    logic [31:0] ctrl_active_caps_unused_w;
+    logic [31:0] ctrl_staged_caps_unused_w;
+    logic [3:0]  ctrl_staged_flags_unused_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [63:0] ctrl_parse_prog_wdata_w;
+    logic        ctrl_emit_tpl_we_w;
+    logic [7:0]  ctrl_emit_tpl_idx_w;
+    logic [63:0] ctrl_emit_tpl_wdata_w;
+    logic [2:0]  ctrl_pack_state_w;
+    logic [2:0]  ctrl_staged_state_w;
+    logic        ctrl_active_valid_w;
+    logic [31:0] ctrl_active_hash_w;
+    logic [7:0]  ctrl_decode_epoch_w;
+    logic        ctrl_entered_w;
+    logic        ctrl_freeze_w;
+    logic        ctrl_cbc_inv_all_w;
+    logic        ctrl_pack_req_ztso_w;
+    logic        ctrl_ztso_en_w;
+    logic        ctrl_stack_rat_en_w;
+    logic        ctrl_linmem_guard_en_w;
+
+    // Tier 1 LUT config gating (exact same PACK_STAGED && !QUIESCING && !inflight rule)
+    logic        ext_cfg_sram_ok_c;
+    logic        ext_cfg_is_lut_c;
+    logic        lut_cfg_we_c;
+    logic        lut_ctrl_we_c;
+    logic        ext_cfg_reject_q;
+
+    assign ext_cfg_is_lut_c  = (cfg_op_i == CFG_LUT_ENTRY) || (cfg_op_i == CFG_LUT_CTRL);
+    assign ext_cfg_sram_ok_c = cfg_valid_i && (ctrl_pack_state_w != PACK_QUIESCING) &&
+                               (ctrl_staged_state_w == PACK_STAGED) && !fe_macro_inflight_c;
+    assign lut_cfg_we_c      = ext_cfg_sram_ok_c && (cfg_op_i == CFG_LUT_ENTRY);
+    assign lut_ctrl_we_c     = ext_cfg_sram_ok_c && (cfg_op_i == CFG_LUT_CTRL);
+
+    // CBC (Chimera-DuC) wires
+    logic        cbc_lookup_valid_c;
+    logic        cbc_hit_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [5:0]  cbc_tpl_id_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [4:0]  cbc_insn_len_w;
+    logic [63:0] cbc_f0_w;
+    logic [63:0] cbc_f1_w;
+    logic [63:0] cbc_f2_w;
+    logic [63:0] cbc_f3_w;
+    logic        cbc_inv_all_c;
+    logic        cbc_inv_ack_w;
+    logic        cbc_refill_valid_c;
+    logic [63:0] cbc_refill_va_pc_c;
+    logic [15:0] cbc_refill_asid_c;
+    logic [43:0] cbc_refill_phys_page_c;
+    logic [15:0] cbc_refill_code_gen_c;
+    logic        cbc_refill_exec_perm_c;
+    logic [5:0]  cbc_refill_tpl_id_c;
+    logic [4:0]  cbc_refill_insn_len_c;
+    logic [63:0] cbc_refill_f0_c;
+    logic [63:0] cbc_refill_f1_c;
+    logic [63:0] cbc_refill_f2_c;
+    logic [63:0] cbc_refill_f3_c;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic        cbc_mpp_valid_unused_w;
+    logic        cbc_mpp_store_unused_w;
+    logic [1:0]  cbc_mpp_size_unused_w;
+    logic [4:0]  cbc_mpp_slot_unused_w;
+    logic [63:0] cbc_mpp_disp_unused_w;
+    logic [31:0] cbc_scrub_ctr_unused_w;
+    logic        cbc_dbg_valid_unused_w;
+    logic [63:0] cbc_dbg_f0_unused_w;
+    logic        cbc_hit_xpg_unused_w;
+    logic [43:0] cbc_hit_pphi_unused_w;
+    logic [43:0] cbc_dbg_pp_unused_w;
+    logic        cbc_dbg_xpg_unused_w;
+    logic [43:0] cbc_dbg_pphi_unused_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    // ParseVM wires
+    logic        parse_req_valid_c;
+    logic        parse_req_ready_w;
+    logic        parse_abort_c;
+    logic        parse_accept_w;
+    logic        parse_reject_w;
+    logic        parse_busy_w;
+    logic [4:0]  parse_insn_len_w;
+    logic [5:0]  parse_tpl_id_w;
+    logic [63:0] parse_f0_w;
+    logic [63:0] parse_f1_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [63:0] parse_f2_w;
+    logic [63:0] parse_f3_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [7:0]  parse_fault_code_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic        parse_used_cam_unused_w;
+    logic [7:0]  parse_step_cnt_unused_w;
+    logic        parse_vm_run_unused_w;
+    logic        parse_vm_acc_cyc_unused_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    // Emitter wires
+    logic                        emit_in_ready_w;
+    logic [EMIT_W-1:0]           emit_in_valid_c;
+    logic [EMIT_W*TPL_IDX_W-1:0] emit_in_tpl_id_c;
+    logic [EMIT_W*64-1:0]        emit_in_pc_c;
+    logic [EMIT_W*5-1:0]         emit_in_len_c;
+    logic [EMIT_W*64-1:0]        emit_in_f0_c;
+    logic [EMIT_W*64-1:0]        emit_in_f1_c;
+    logic [EMIT_W-1:0]           emit_valid_w;
+    logic                        emit_native_bypass_unused_w;
+    logic                        emit_macro_inflight_w;
+    logic                        emit_macro_open_w;
+    logic                        emit_trap_valid_w;
+    logic [7:0]                  emit_trap_code_w;
+    logic [63:0]                 emit_trap_pc_w;
+    logic [63:0]                 emit_trap_tval_w;
+    logic                        emit_flush_c;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic                        emit_s1_adv_unused_w;
+    logic [STACK_DEPTH*2-1:0]    emit_stack_dom_unused_w;
+    logic [STACK_DEPTH*2-1:0]    emit_arch_dom_unused_w;
+    logic [CKPT_N*STACK_DEPTH*6-1:0] emit_ckpt_rat_unused_w;
+    logic [CKPT_N*STACK_DEPTH*2-1:0] emit_ckpt_dom_unused_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    // -------------------------------------------------------------------------
+    // 1. Transactional Pack Lifecycle Controller (`mosaic_chimera_ctrl`)
+    // -------------------------------------------------------------------------
+    mosaic_chimera_ctrl #(
+        .CAM_ENTRIES  (CAM_ENTRIES),
+        .PROG_ENTRIES (PROG_ENTRIES),
+        .MICRO_DEPTH  (TPL_DEPTH),
+        .MAX_STEPS    (PARSE_MAX_STEPS)
+    ) i_ctrl (
+        .clk_i                    (clk_i),
+        .rst_n_i                  (rst_n_i),
+        .hw_caps_i                (hw_caps_i),
+        .macro_inflight_i         (fe_macro_inflight_c),
+        .cbc_inv_ack_i            (cbc_inv_ack_w),
+        .cfg_valid_i              (cfg_valid_i && !cfg_op_i[2]),
+        .cfg_ready_o              (ctrl_cfg_ready_w),
+        .cfg_op_i                 (cfg_op_i[1:0]),
+        .cfg_idx_i                (cfg_idx_i),
+        .cfg_subword_i            (cfg_subword_i),
+        .cfg_data_i               (cfg_data_i),
+        .cfg_reject_o             (ctrl_cfg_reject_w),
+        .xcmd_valid_i             (xcmd_valid_i),
+        .xcmd_ready_o             (xcmd_ready_o),
+        .xcmd_op_i                (xcmd_op_i),
+        .xcmd_arg_i               (xcmd_arg_i),
+        .xcmd_ok_o                (xcmd_ok_o),
+        .xcmd_reject_o            (xcmd_reject_o),
+        .xcmd_fault_code_o        (xcmd_fault_code_o),
+        .cfg_clear_all_o          (ctrl_cfg_clear_all_w),
+        .parse_cam_we_o           (ctrl_parse_cam_we_w),
+        .parse_cam_idx_o          (ctrl_parse_cam_idx_w),
+        .parse_cam_subword_o      (ctrl_parse_cam_subword_w),
+        .parse_cam_wdata_o        (ctrl_parse_cam_wdata_w),
+        .parse_prog_we_o          (ctrl_parse_prog_we_w),
+        .parse_prog_idx_o         (ctrl_parse_prog_idx_lo_w),
+        .parse_prog_wdata_o       (ctrl_parse_prog_wdata_w),
+        .micro_prog_we_o          (ctrl_emit_tpl_we_w),
+        .micro_prog_idx_o         (ctrl_emit_tpl_idx_w),
+        .micro_prog_wdata_o       (ctrl_emit_tpl_wdata_w),
+        .micro_tpl_we_o           (ctrl_micro_tpl_we_unused_w),
+        .micro_tpl_idx_o          (ctrl_micro_tpl_idx_unused_w),
+        .micro_tpl_wdata_o        (ctrl_micro_tpl_wdata_unused_w),
+        .pack_state_o             (ctrl_pack_state_w),
+        .staged_state_o           (ctrl_staged_state_w),
+        .active_valid_o           (ctrl_active_valid_w),
+        .active_pack_hash_o       (ctrl_active_hash_w),
+        .decode_epoch_o           (ctrl_decode_epoch_w),
+        .chimera_entered_o        (ctrl_entered_w),
+        .freeze_admission_o       (ctrl_freeze_w),
+        .cbc_inv_all_o            (ctrl_cbc_inv_all_w),
+        .inv_acked_o              (ctrl_inv_acked_unused_w),
+        .o_activate_ctr_o         (ctrl_activate_ctr_unused_w),
+        .o_reject_ctr_o           (ctrl_reject_ctr_unused_w),
+        .pack_req_ztso_o          (ctrl_pack_req_ztso_w),
+        .ztso_en_o                (ctrl_ztso_en_w),
+        .active_stack_rat_en_o    (ctrl_stack_rat_en_w),
+        .active_linmem_guard_en_o (ctrl_linmem_guard_en_w),
+        .active_v2_emit_o         (ctrl_active_v2_emit_unused_w),
+        .active_pack_caps_o       (ctrl_active_caps_unused_w),
+        .staged_req_caps_o        (ctrl_staged_caps_unused_w),
+        .staged_v2_flags_o        (ctrl_staged_flags_unused_w)
+    );
+
+    assign fe_active_c = !native_bypass_c && ctrl_active_valid_w && ctrl_entered_w &&
+                         (ctrl_pack_state_w == PACK_ACTIVE) && !ctrl_freeze_w;
+
+    // -------------------------------------------------------------------------
+    // 2. Tag-Compressed `Chimera-DuC` (`mosaic_chimera_cbc`, ENTRIES=256)
+    // -------------------------------------------------------------------------
+    assign cbc_inv_all_c = ctrl_cbc_inv_all_w || fence_i_i;
+
+    mosaic_chimera_cbc #(
+        .ENTRIES (CBC_ENTRIES),
+        .WAYS    (CBC_WAYS)
+    ) i_duc (
+        .clk_i                  (clk_i),
+        .rst_n_i                (rst_n_i),
+        .lookup_valid_i         (cbc_lookup_valid_c),
+        .lookup_is_spec_i       (1'b0),
+        .va_pc_i                (fetch_pc_i),
+        .asid_i                 (fetch_asid_i),
+        .pack_hash_i            (ctrl_active_hash_w),
+        .decode_epoch_i         (ctrl_decode_epoch_w),
+        .mode_key_i             (mode_key_i),
+        .phys_page_i            (fetch_phys_page_i),
+        .code_gen_i             (fetch_code_gen_i),
+        .exec_perm_ok_i         (fetch_exec_perm_ok_i),
+        .hit_o                  (cbc_hit_w),
+        .template_id_o          (cbc_tpl_id_w),
+        .insn_len_o             (cbc_insn_len_w),
+        .field0_o               (cbc_f0_w),
+        .field1_o               (cbc_f1_w),
+        .field2_o               (cbc_f2_w),
+        .field3_o               (cbc_f3_w),
+        .mpp_hint_valid_o       (cbc_mpp_valid_unused_w),
+        .mpp_hint_is_store_o    (cbc_mpp_store_unused_w),
+        .mpp_hint_size_o        (cbc_mpp_size_unused_w),
+        .mpp_hint_base_slot_o   (cbc_mpp_slot_unused_w),
+        .mpp_hint_disp_o        (cbc_mpp_disp_unused_w),
+        .refill_valid_i         (cbc_refill_valid_c),
+        .refill_va_pc_i         (cbc_refill_va_pc_c),
+        .refill_asid_i          (cbc_refill_asid_c),
+        .refill_pack_hash_i     (ctrl_active_hash_w),
+        .refill_decode_epoch_i  (ctrl_decode_epoch_w),
+        .refill_mode_key_i      (mode_key_i),
+        .refill_phys_page_i     (cbc_refill_phys_page_c),
+        .refill_code_gen_i      (cbc_refill_code_gen_c),
+        .refill_exec_perm_ok_i  (cbc_refill_exec_perm_c),
+        .refill_template_id_i   (cbc_refill_tpl_id_c),
+        .refill_insn_len_i      (cbc_refill_insn_len_c),
+        .refill_field0_i        (cbc_refill_f0_c),
+        .refill_field1_i        (cbc_refill_f1_c),
+        .refill_field2_i        (cbc_refill_f2_c),
+        .refill_field3_i        (cbc_refill_f3_c),
+        .refill_mpp_valid_i     (1'b0),
+        .refill_mpp_is_store_i  (1'b0),
+        .refill_mpp_size_i      (2'd0),
+        .refill_mpp_base_slot_i (5'd0),
+        .refill_mpp_disp_i      (64'd0),
+        .refill_cross_page_i    (1'b0),
+        .refill_phys_page_hi_i  (44'd0),
+        .inv_all_i              (cbc_inv_all_c),
+        .inv_page_valid_i       (coh_inv_valid_i),
+        .inv_phys_page_i        (coh_inv_addr_i[55:12]),
+        .dbg_set_i              ('0),
+        .dbg_way_i              (1'b0),
+        .inv_ack_o              (cbc_inv_ack_w),
+        .o_hit_ctr_o            (o_duc_hit_ctr_o),
+        .o_miss_ctr_o           (o_duc_miss_ctr_o),
+        .o_inv_ctr_o            (o_duc_inv_ctr_o),
+        .o_scrub_ctr_o          (cbc_scrub_ctr_unused_w),
+        .dbg_valid_o            (cbc_dbg_valid_unused_w),
+        .dbg_field0_o           (cbc_dbg_f0_unused_w),
+        .hit_cross_page_o       (cbc_hit_xpg_unused_w),
+        .hit_phys_page_hi_o     (cbc_hit_pphi_unused_w),
+        .dbg_phys_page_o        (cbc_dbg_pp_unused_w),
+        .dbg_cross_page_o       (cbc_dbg_xpg_unused_w),
+        .dbg_phys_page_hi_o     (cbc_dbg_pphi_unused_w)
+    );
+
+    // -------------------------------------------------------------------------
+    // 3. 3-Tier Decoder (`mosaic_chimera_parsevm`: 256-LUT + 32-CAM + LEB128)
+    // -------------------------------------------------------------------------
+    mosaic_chimera_parsevm #(
+        .CAM_ENTRIES  (CAM_ENTRIES),
+        .PROG_ENTRIES (PROG_ENTRIES),
+        .MAX_STEPS    (PARSE_MAX_STEPS),
+        .LUT_ENTRIES  (LUT_ENTRIES)
+    ) i_parsevm (
+        .clk_i                    (clk_i),
+        .rst_n_i                  (rst_n_i),
+        .req_valid_i              (parse_req_valid_c),
+        .req_ready_o              (parse_req_ready_w),
+        .abort_i                  (parse_abort_c),
+        .bytes_i                  (fetch_bytes_i),
+        .valid_bytes_i            (fetch_valid_bytes_i),
+        .mode_key_i               (mode_key_i),
+        .decode_epoch_i           (ctrl_decode_epoch_w),
+        .cfg_clear_all_i          (ctrl_cfg_clear_all_w),
+        .cfg_cam_we_i             (ctrl_parse_cam_we_w),
+        .cfg_cam_idx_i            (ctrl_parse_cam_idx_w),
+        .cfg_cam_subword_i        (ctrl_parse_cam_subword_w),
+        .cfg_cam_wdata_i          (ctrl_parse_cam_wdata_w),
+        .cfg_prog_we_i            (ctrl_parse_prog_we_w),
+        .cfg_prog_idx_i           (cfg_idx_i[PROG_ADDR_W-1:0]),
+        .cfg_prog_wdata_i         (ctrl_parse_prog_wdata_w),
+        .cfg_lut_ctrl_we_i        (lut_ctrl_we_c),
+        .cfg_lut_ctrl_wdata_i     (cfg_data_i),
+        .cfg_lut_we_i             (lut_cfg_we_c),
+        .cfg_lut_idx_i            (cfg_idx_i[7:0]),
+        .cfg_lut_subword_i        (cfg_subword_i[1:0]),
+        .cfg_lut_wdata_i          (cfg_data_i),
+        .accept_o                 (parse_accept_w),
+        .reject_o                 (parse_reject_w),
+        .busy_o                   (parse_busy_w),
+        .used_cam_o               (parse_used_cam_unused_w),
+        .insn_len_o               (parse_insn_len_w),
+        .template_id_o            (parse_tpl_id_w),
+        .field0_o                 (parse_f0_w),
+        .field1_o                 (parse_f1_w),
+        .field2_o                 (parse_f2_w),
+        .field3_o                 (parse_f3_w),
+        .fault_code_o             (parse_fault_code_w),
+        .step_cnt_o               (parse_step_cnt_unused_w),
+        .vm_running_o             (parse_vm_run_unused_w),
+        .vm_accepted_this_cycle_o (parse_vm_acc_cyc_unused_w),
+        .o_cam_hit_ctr_o          (o_parse_cam_hit_ctr_o),
+        .o_vm_accept_ctr_o        (o_parse_vm_accept_ctr_o),
+        .o_reject_ctr_o           (o_parse_reject_ctr_o)
+    );
+
+    // -------------------------------------------------------------------------
+    // 4. Compact 32-Entry Hardware Control-Flow Stack (`C-Stack`)
+    //    Reset-free 1RW `$mem_v2` payload SRAM + O(1) depth checkpoint/rollback
+    // -------------------------------------------------------------------------
+    (* ram_style = "block" *) logic [CSTACK_PAY_W-1:0] cstack_mem_q [0:CSTACK_DEPTH-1];
+
+    logic [CSTACK_SP_W-1:0]          cstack_sp_q;
+    logic [CSTACK_SP_W-1:0]          cstack_arch_sp_q;
+    logic [CKPT_N-1:0]               cstack_ckpt_valid_q;
+    logic [CKPT_N*CSTACK_SP_W-1:0]   cstack_ckpt_sp_q;
+    logic [31:0]                     cstack_push_ctr_q;
+    logic [31:0]                     cstack_pop_ctr_q;
+    logic [31:0]                     cstack_rb_ctr_q;
+
+    logic                            cstack_active_c;
+    logic                            cstack_we_c;
+    logic [CSTACK_IDX_W-1:0]         cstack_wr_idx_c;
+    logic [CSTACK_IDX_W-1:0]         cstack_rd_idx_c;
+    logic [CSTACK_IDX_W-1:0]         cstack_sram_addr_c;
+    logic [CSTACK_PAY_W-1:0]         cstack_wdata_c;
+    logic [CSTACK_PAY_W-1:0]         cstack_rdata_c;
+    logic [CSTACK_SP_W-1:0]          cstack_next_sp_c;
+    logic [CSTACK_SP_W-1:0]          cstack_rb_sp_c;
+    logic                            cstack_trap_c;
+    logic [7:0]                      cstack_trap_code_c;
+    logic                            cstack_br_valid_c;
+    logic [63:0]                     cstack_br_target_c;
+    logic [4:0]                      cstack_br_saved_sp_c;
+    logic [1:0]                      cstack_br_kind_c;
+    logic [1:0]                      cstack_br_arity_c;
+    logic                            cstack_do_push_c;
+    logic                            cstack_do_pop_c;
+
+    // Decoded frame fields read from 1RW C-Stack SRAM
+    logic [1:0]                      cs_rd_kind_c;
+    logic [1:0]                      cs_rd_arity_c;
+    logic [4:0]                      cs_rd_saved_sp_c;
+    logic [63:0]                     cs_rd_cont_pc_c;
+    logic [63:0]                     cs_rd_end_pc_c;
+
+    assign cstack_active_c = !native_bypass_c && !flush_i && !rollback_valid_i &&
+                             !ctrl_cfg_clear_all_w && cstack_cmd_valid_i &&
+                             (cstack_cmd_op_i != CFOP_NONE);
+
+    // 1RW address mux: push writes at cstack_sp_q, read accesses target slot
+    always_comb begin : comb_cstack_addr
+        logic [CSTACK_SP_W-1:0] rel_ext_v;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [CSTACK_SP_W-1:0] tgt_sp_v;
+        /* verilator lint_on UNUSEDSIGNAL */
+
+        rel_ext_v       = CSTACK_SP_W'(cstack_cmd_depth_i);
+        tgt_sp_v        = '0;
+        cstack_wr_idx_c = cstack_sp_q[CSTACK_IDX_W-1:0];
+        cstack_rd_idx_c = (cstack_sp_q != '0)
+                          ? CSTACK_IDX_W'(cstack_sp_q - CSTACK_SP_W'(1))
+                          : {CSTACK_IDX_W{1'b0}};
+
+        if ((cstack_cmd_op_i == CFOP_BRANCH) &&
+            ({2'b00, cstack_cmd_depth_i} < {1'b0, 6'(cstack_sp_q)})) begin
+            tgt_sp_v        = cstack_sp_q - CSTACK_SP_W'(1) - rel_ext_v;
+            cstack_rd_idx_c = tgt_sp_v[CSTACK_IDX_W-1:0];
+        end
+    end
+
+    // Clock-only UNRESET 1RW `$mem_v2` C-Stack payload SRAM ([RegisterHasNoReset] clean)
+    assign cstack_sram_addr_c = cstack_we_c ? cstack_wr_idx_c : cstack_rd_idx_c;
+
+    always_ff @(posedge clk_i) begin : ff_cstack_sram
+        if (cstack_we_c) begin
+            cstack_mem_q[cstack_sram_addr_c] <= cstack_wdata_c;
+        end
+    end
+
+    assign cstack_rdata_c   = cstack_mem_q[cstack_sram_addr_c];
+    assign cs_rd_end_pc_c   = cstack_rdata_c[63:0];
+    assign cs_rd_cont_pc_c  = cstack_rdata_c[127:64];
+    assign cs_rd_saved_sp_c = cstack_rdata_c[132:128];
+    assign cs_rd_arity_c    = cstack_rdata_c[134:133];
+    assign cs_rd_kind_c     = cstack_rdata_c[136:135];
+
+    always_comb begin : comb_cstack_eval
+        logic [1:0]             push_kind_v;
+        logic [CSTACK_SP_W-1:0] rel_ext_v;
+        logic [CSTACK_SP_W-1:0] tgt_idx_sp_v;
+        logic [4:0]             cur_stack_sp5_v;
+
+        cstack_we_c          = 1'b0;
+        cstack_wdata_c       = {CSTACK_PAY_W{1'b0}};
+        cstack_next_sp_c     = cstack_sp_q;
+        cstack_trap_c        = 1'b0;
+        cstack_trap_code_c   = FAULT_NONE;
+        cstack_br_valid_c    = 1'b0;
+        cstack_br_target_c   = 64'd0;
+        cstack_br_saved_sp_c = 5'd0;
+        cstack_br_kind_c     = CF_BLOCK;
+        cstack_br_arity_c    = 2'd0;
+        cstack_do_push_c     = 1'b0;
+        cstack_do_pop_c      = 1'b0;
+
+        push_kind_v     = CF_BLOCK;
+        rel_ext_v       = CSTACK_SP_W'(cstack_cmd_depth_i);
+        tgt_idx_sp_v    = '0;
+        cur_stack_sp5_v = 5'(sp_depth_o);
+
+        if (cstack_active_c) begin
+            case (cstack_cmd_op_i)
+                CFOP_PUSH_BLOCK,
+                CFOP_PUSH_LOOP,
+                CFOP_PUSH_IF: begin
+                    push_kind_v = (cstack_cmd_op_i == CFOP_PUSH_LOOP) ? CF_LOOP :
+                                  (cstack_cmd_op_i == CFOP_PUSH_IF)   ? CF_IF   : CF_BLOCK;
+                    if (cstack_sp_q >= CSTACK_SP_W'(CSTACK_DEPTH)) begin
+                        cstack_trap_c      = 1'b1;
+                        cstack_trap_code_c = FAULT_CSTACK_OVERFLOW;
+                    end else begin
+                        cstack_we_c      = 1'b1;
+                        cstack_do_push_c = 1'b1;
+                        cstack_wdata_c   = {push_kind_v, cstack_cmd_arity_i, cur_stack_sp5_v,
+                                            cstack_cmd_cont_pc_i, cstack_cmd_end_pc_i};
+                        cstack_next_sp_c = cstack_sp_q + CSTACK_SP_W'(1);
+                    end
+                end
+
+                CFOP_ELSE: begin
+                    if (cstack_sp_q == '0) begin
+                        cstack_trap_c      = 1'b1;
+                        cstack_trap_code_c = FAULT_CSTACK_UNDERFLOW;
+                    end else begin
+                        cstack_br_valid_c    = 1'b1;
+                        cstack_br_target_c   = cs_rd_end_pc_c;
+                        cstack_br_saved_sp_c = cs_rd_saved_sp_c;
+                        cstack_br_kind_c     = cs_rd_kind_c;
+                        cstack_br_arity_c    = cs_rd_arity_c;
+                        cstack_next_sp_c     = cstack_sp_q - CSTACK_SP_W'(1);
+                        cstack_do_pop_c      = 1'b1;
+                    end
+                end
+
+                CFOP_POP_END: begin
+                    if (cstack_sp_q == '0) begin
+                        cstack_trap_c      = 1'b1;
+                        cstack_trap_code_c = FAULT_CSTACK_UNDERFLOW;
+                    end else begin
+                        cstack_next_sp_c     = cstack_sp_q - CSTACK_SP_W'(1);
+                        cstack_do_pop_c      = 1'b1;
+                        cstack_br_saved_sp_c = cs_rd_saved_sp_c;
+                        cstack_br_kind_c     = cs_rd_kind_c;
+                        cstack_br_arity_c    = cs_rd_arity_c;
+                    end
+                end
+
+                CFOP_BRANCH: begin
+                    if ({2'b00, cstack_cmd_depth_i} >= {1'b0, 6'(cstack_sp_q)}) begin
+                        cstack_trap_c      = 1'b1;
+                        cstack_trap_code_c = FAULT_CSTACK_UNDERFLOW;
+                    end else begin
+                        tgt_idx_sp_v         = cstack_sp_q - CSTACK_SP_W'(1) - rel_ext_v;
+                        cstack_br_kind_c     = cs_rd_kind_c;
+                        cstack_br_arity_c    = cs_rd_arity_c;
+                        cstack_br_saved_sp_c = cs_rd_saved_sp_c;
+                        cstack_br_target_c   = (cs_rd_kind_c == CF_LOOP) ? cs_rd_cont_pc_c : cs_rd_end_pc_c;
+                        if (!cstack_cmd_cond_i || cstack_cmd_taken_i) begin
+                            cstack_br_valid_c = 1'b1;
+                            cstack_next_sp_c  = (cs_rd_kind_c == CF_LOOP)
+                                                ? (tgt_idx_sp_v + CSTACK_SP_W'(1))
+                                                : tgt_idx_sp_v;
+                            cstack_do_pop_c   = (cstack_next_sp_c < cstack_sp_q);
+                        end
+                    end
+                end
+
+                CFOP_CALL_RET: begin
+                    if (!cstack_cmd_cond_i) begin
+                        // PUSH_CALL frame
+                        if (cstack_sp_q >= CSTACK_SP_W'(CSTACK_DEPTH)) begin
+                            cstack_trap_c      = 1'b1;
+                            cstack_trap_code_c = FAULT_CSTACK_OVERFLOW;
+                        end else begin
+                            cstack_we_c      = 1'b1;
+                            cstack_do_push_c = 1'b1;
+                            cstack_wdata_c   = {CF_CALL, cstack_cmd_arity_i, cur_stack_sp5_v,
+                                                cstack_cmd_cont_pc_i, cstack_cmd_end_pc_i};
+                            cstack_next_sp_c = cstack_sp_q + CSTACK_SP_W'(1);
+                        end
+                    end else begin
+                        // POP_RET frame
+                        if (cstack_sp_q == '0) begin
+                            cstack_trap_c      = 1'b1;
+                            cstack_trap_code_c = FAULT_CSTACK_UNDERFLOW;
+                        end else begin
+                            cstack_br_valid_c    = 1'b1;
+                            cstack_br_target_c   = cs_rd_cont_pc_c;
+                            cstack_br_saved_sp_c = cs_rd_saved_sp_c;
+                            cstack_br_kind_c     = cs_rd_kind_c;
+                            cstack_br_arity_c    = cs_rd_arity_c;
+                            cstack_next_sp_c     = cstack_sp_q - CSTACK_SP_W'(1);
+                            cstack_do_pop_c      = 1'b1;
+                        end
+                    end
+                end
+
+                default: ;
+            endcase
+        end
+    end
+
+    // O(1) C-Stack checkpoint read mux
+    always_comb begin : comb_cstack_ckpt_rd
+        cstack_rb_sp_c = cstack_arch_sp_q;
+        for (int unsigned c = 0; c < CKPT_N; c = c + 1) begin
+            if (!rollback_to_arch_i && cstack_ckpt_valid_q[c] &&
+                (rollback_ckpt_id_i == CKPT_W'(c))) begin
+                cstack_rb_sp_c = cstack_ckpt_sp_q[c*CSTACK_SP_W +: CSTACK_SP_W];
+            end
+        end
+    end
+
+    always_ff @(posedge clk_i) begin : ff_cstack_ctrl
+        if (!rst_n_i) begin
+            cstack_sp_q         <= '0;
+            cstack_arch_sp_q    <= '0;
+            cstack_ckpt_valid_q <= {CKPT_N{1'b0}};
+            cstack_ckpt_sp_q    <= '0;
+            cstack_push_ctr_q   <= 32'd0;
+            cstack_pop_ctr_q    <= 32'd0;
+            cstack_rb_ctr_q     <= 32'd0;
+        end else if (ctrl_cfg_clear_all_w) begin
+            cstack_sp_q         <= '0;
+            cstack_arch_sp_q    <= '0;
+            cstack_ckpt_valid_q <= {CKPT_N{1'b0}};
+        end else if (!native_bypass_c) begin
+            if (ckpt_save_i && !rollback_valid_i) begin
+                for (int unsigned c = 0; c < CKPT_N; c = c + 1) begin
+                    if (ckpt_save_id_i == CKPT_W'(c)) begin
+                        cstack_ckpt_valid_q[c] <= 1'b1;
+                        cstack_ckpt_sp_q[c*CSTACK_SP_W +: CSTACK_SP_W] <= cstack_sp_q;
+                    end
+                end
+            end
+
+            if (arch_commit_i && !rollback_valid_i) begin
+                cstack_arch_sp_q <= cstack_sp_q;
+            end
+
+            if (rollback_valid_i) begin
+                cstack_sp_q     <= cstack_rb_sp_c;
+                cstack_rb_ctr_q <= cstack_rb_ctr_q + 32'd1;
+            end else if (cstack_active_c && !cstack_trap_c) begin
+                cstack_sp_q <= cstack_next_sp_c;
+                if (cstack_do_push_c) begin
+                    cstack_push_ctr_q <= cstack_push_ctr_q + 32'd1;
+                end
+                if (cstack_do_pop_c) begin
+                    cstack_pop_ctr_q <= cstack_pop_ctr_q + 32'd1;
+                end
+            end
+        end
+    end
+
+    // -------------------------------------------------------------------------
+    // 5. Streaming Superblock Bundle Collector (`BBUF`) + `Chimera-DuC` Engine
+    // -------------------------------------------------------------------------
+    logic [1:0]             fe_state_q;
+    logic [63:0]            pend_pc_q;
+    logic [15:0]            pend_asid_q;
+    logic [43:0]            pend_phys_page_q;
+    logic [15:0]            pend_code_gen_q;
+    logic                   pend_exec_perm_q;
+    logic                   pend_flush_after_q;
+    logic [63:0]            pend_linmem_addr_q;
+
+    // 4-slot Bundle Collector (packs up to EMIT_W=4 guest ops into 1 DuC entry!)
+    logic [2:0]             bbuf_cnt_q;
+    logic                   bbuf_ready_q;
+    logic                   bbuf_compact_q;
+    logic [4:0]             bbuf_total_len_q;
+    logic [63:0]            bbuf_base_pc_q;
+    logic [15:0]            bbuf_asid_q;
+    logic [43:0]            bbuf_phys_page_q;
+    logic [15:0]            bbuf_code_gen_q;
+    logic                   bbuf_exec_perm_q;
+    logic [EMIT_W-1:0][TPL_IDX_W-1:0] bbuf_tpl_q;
+    logic [EMIT_W-1:0][63:0]          bbuf_pc_q;
+    logic [EMIT_W-1:0][4:0]           bbuf_len_q;
+    logic [EMIT_W-1:0][63:0]          bbuf_f0_q;
+    logic [EMIT_W-1:0][63:0]          bbuf_f1_q;
+    logic [EMIT_W-1:0]                bbuf_linmem_q;
+
+    // 1-op spill buffer when a non-compact or boundary-breaking op finishes ParseVM
+    logic                   spill_valid_q;
+    logic                   spill_compact_q;
+    logic                   spill_break_q;
+    logic [TPL_IDX_W-1:0]   spill_tpl_q;
+    logic [63:0]            spill_pc_q;
+    logic [4:0]             spill_len_q;
+    logic [63:0]            spill_f0_q;
+    logic [63:0]            spill_f1_q;
+    logic                   spill_linmem_q;
+    logic [15:0]            spill_asid_q;
+    logic [43:0]            spill_phys_page_q;
+    logic [15:0]            spill_code_gen_q;
+    logic                   spill_exec_perm_q;
+
+    // Registered frontend parse/permission fault pulse
+    logic                   fe_fault_valid_q;
+    logic [7:0]             fe_fault_code_q;
+    logic [63:0]            fe_fault_pc_q;
+
+    logic [31:0]            superblock_ctr_q;
+
+    // Combinational decode & superblock packing helpers
+    logic                   warm_duc_hit_c;
+    logic                   bbuf_need_drain_c;
+    logic                   bbuf_fire_c;
+    logic                   warm_fire_c;
+    logic                   perm_fault_now_c;
+    logic                   fe_clear_pipe_c;
+
+    // ParseVM decoded fields
+    logic [TPL_IDX_W-1:0]   dec_tpl_id_c;
+    logic                   dec_force_break_c;
+    logic                   dec_is_linmem_c;
+    logic [63:0]            dec_eff_f0_c;
+    logic [63:0]            dec_eff_f1_c;
+    logic                   dec_f0_s23_ok_c;
+    logic                   dec_f1_s24_ok_c;
+    logic                   dec_fits_compact_c;
+    logic                   dec_can_append_c;
+    logic [5:0]             dec_next_len_sum_c;
+
+    assign fe_clear_pipe_c = native_bypass_c || flush_i || rollback_valid_i ||
+                             ctrl_cfg_clear_all_w || ctrl_freeze_w || cstack_trap_c;
+
+    // ParseVM result unpacking (supports full 8-bit template IDs via field3[8:0])
+    assign dec_tpl_id_c       = parse_f3_w[8]
+                                ? parse_f3_w[TPL_IDX_W-1:0]
+                                : TPL_IDX_W'(parse_tpl_id_w);
+    assign dec_force_break_c  = parse_f3_w[16] || pend_flush_after_q;
+    assign dec_is_linmem_c    = parse_f3_w[17];
+    assign dec_eff_f0_c       = dec_is_linmem_c ? pend_linmem_addr_q : parse_f0_w;
+    assign dec_eff_f1_c       = parse_f1_w;
+    assign dec_f0_s23_ok_c    = dec_is_linmem_c ||
+                                (parse_f0_w[63:22] == {42{parse_f0_w[22]}});
+    assign dec_f1_s24_ok_c    = (parse_f1_w[63:23] == {41{parse_f1_w[23]}});
+    assign dec_fits_compact_c = (parse_insn_len_w >= 5'd1) && (parse_insn_len_w <= 5'd8) &&
+                                dec_f0_s23_ok_c && dec_f1_s24_ok_c;
+    assign dec_next_len_sum_c = {1'b0, bbuf_total_len_q} + {1'b0, parse_insn_len_w};
+    assign dec_can_append_c   = (bbuf_cnt_q == 3'd0)
+                                ? 1'b1
+                                : (bbuf_compact_q && dec_fits_compact_c &&
+                                   (bbuf_cnt_q < 3'(EMIT_W)) &&
+                                   (pend_pc_q == (bbuf_base_pc_q + {59'd0, bbuf_total_len_q})) &&
+                                   (dec_next_len_sum_c <= 6'd31) &&
+                                   (pend_phys_page_q == bbuf_phys_page_q) &&
+                                   (pend_asid_q == bbuf_asid_q) &&
+                                   (pend_code_gen_q == bbuf_code_gen_q));
+
+    // Stage-0 pre-DuC lookup & drain decode (zero feedback from cbc_hit_w!)
+    logic fetch_discont_c;
+    assign fetch_discont_c    = fetch_valid_i && (bbuf_cnt_q != 3'd0) &&
+                                ((fetch_pc_i != (bbuf_base_pc_q + {59'd0, bbuf_total_len_q})) ||
+                                 (fetch_phys_page_i != bbuf_phys_page_q) ||
+                                 (fetch_asid_i != bbuf_asid_q) ||
+                                 (fetch_code_gen_i != bbuf_code_gen_q) ||
+                                 !bbuf_compact_q ||
+                                 (bbuf_total_len_q >= 5'd24));
+
+    assign bbuf_need_drain_c  = (bbuf_cnt_q != 3'd0) &&
+                                (bbuf_ready_q || spill_valid_q || !fetch_valid_i || fetch_discont_c);
+
+    // Probe Chimera-DuC when idle, active, and bbuf is empty
+    assign cbc_lookup_valid_c = fe_active_c && !fe_clear_pipe_c &&
+                                (fe_state_q == FE_IDLE) && (bbuf_cnt_q == 3'd0) &&
+                                !spill_valid_q && fetch_valid_i;
+
+    assign bbuf_fire_c        = fe_active_c && !fe_clear_pipe_c &&
+                                (fe_state_q == FE_IDLE) && bbuf_need_drain_c &&
+                                emit_in_ready_w;
+
+    assign perm_fault_now_c   = fe_active_c && !fe_clear_pipe_c &&
+                                (fe_state_q == FE_IDLE) && !bbuf_need_drain_c &&
+                                !spill_valid_q && fetch_valid_i && !fetch_exec_perm_ok_i;
+
+    assign parse_abort_c      = fe_clear_pipe_c || !fe_active_c;
+
+    // Post-DuC hit/miss dispatch (strictly downstream of cbc_hit_w)
+    assign warm_duc_hit_c     = cbc_lookup_valid_c && cbc_hit_w;
+    assign warm_fire_c        = warm_duc_hit_c && emit_in_ready_w;
+    assign parse_req_valid_c  = fe_active_c && !fe_clear_pipe_c &&
+                                (fe_state_q == FE_IDLE) && !bbuf_need_drain_c &&
+                                !spill_valid_q && fetch_valid_i && fetch_exec_perm_ok_i &&
+                                !warm_duc_hit_c && parse_req_ready_w;
+
+    // Pack Emitter Input Bundle & DuC Refill Payload (zero $mod/$div, constant loops)
+    always_comb begin : comb_emit_and_duc_pack
+        logic [2:0]  warm_cnt_m1_v;
+        logic        warm_compact_v;
+        logic [63:0] w_lane_v;
+        logic [63:0] w_f0_sext_v;
+        logic [63:0] w_f1_sext_v;
+        logic [4:0]  w_pc_off_v;
+        logic [4:0]  w_len_v;
+        logic        w_is_lm_v;
+        logic [63:0] pack_word_v [0:3];
+        logic [4:0]  lane_off_v;
+        logic [2:0]  lane_len_m1_v;
+
+        emit_in_valid_c  = {EMIT_W{1'b0}};
+        emit_in_tpl_id_c = {(EMIT_W*TPL_IDX_W){1'b0}};
+        emit_in_pc_c     = {(EMIT_W*64){1'b0}};
+        emit_in_len_c    = {(EMIT_W*5){1'b0}};
+        emit_in_f0_c     = {(EMIT_W*64){1'b0}};
+        emit_in_f1_c     = {(EMIT_W*64){1'b0}};
+
+        warm_cnt_m1_v    = {1'b0, cbc_tpl_id_w[1:0]};
+        warm_compact_v   = cbc_tpl_id_w[2];
+        w_lane_v         = 64'd0;
+        w_f0_sext_v      = 64'd0;
+        w_f1_sext_v      = 64'd0;
+        w_pc_off_v       = 5'd0;
+        w_len_v          = 5'd1;
+        w_is_lm_v        = 1'b0;
+
+        if (warm_fire_c) begin
+            if (!warm_compact_v) begin
+                // Single full-width 64-bit immediate op from DuC
+                emit_in_valid_c[0]                  = 1'b1;
+                emit_in_tpl_id_c[0 +: TPL_IDX_W]    = cbc_f2_w[TPL_IDX_W-1:0];
+                emit_in_pc_c[0 +: 64]               = fetch_pc_i;
+                emit_in_len_c[0 +: 5]               = cbc_insn_len_w;
+                emit_in_f0_c[0 +: 64]               = cbc_f2_w[16] ? fetch_linmem_addr_i : cbc_f0_w;
+                emit_in_f1_c[0 +: 64]               = cbc_f1_w;
+            end else begin
+                // Superscalar 1..4-op packed superblock burst from DuC in 1 cycle!
+                for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+                    case (k)
+                        0:       w_lane_v = cbc_f0_w;
+                        1:       w_lane_v = cbc_f1_w;
+                        2:       w_lane_v = cbc_f2_w;
+                        default: w_lane_v = cbc_f3_w;
+                    endcase
+                    w_pc_off_v  = w_lane_v[12:8];
+                    w_len_v     = {2'b00, w_lane_v[15:13]} + 5'd1;
+                    w_is_lm_v   = w_lane_v[39];
+                    w_f0_sext_v = {{41{w_lane_v[38]}}, w_lane_v[38:16]};
+                    w_f1_sext_v = {{40{w_lane_v[63]}}, w_lane_v[63:40]};
+                    if (3'(k) <= warm_cnt_m1_v) begin
+                        emit_in_valid_c[k]                    = 1'b1;
+                        emit_in_tpl_id_c[k*TPL_IDX_W +: TPL_IDX_W] = w_lane_v[TPL_IDX_W-1:0];
+                        emit_in_pc_c[k*64 +: 64]              = fetch_pc_i + {59'd0, w_pc_off_v};
+                        emit_in_len_c[k*5 +: 5]               = w_len_v;
+                        emit_in_f0_c[k*64 +: 64]              = w_is_lm_v ? fetch_linmem_addr_i : w_f0_sext_v;
+                        emit_in_f1_c[k*64 +: 64]              = w_f1_sext_v;
+                    end
+                end
+            end
+        end else if (bbuf_fire_c) begin
+            for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+                if (3'(k) < bbuf_cnt_q) begin
+                    emit_in_valid_c[k]                         = 1'b1;
+                    emit_in_tpl_id_c[k*TPL_IDX_W +: TPL_IDX_W] = bbuf_tpl_q[k];
+                    emit_in_pc_c[k*64 +: 64]                   = bbuf_pc_q[k];
+                    emit_in_len_c[k*5 +: 5]                    = bbuf_len_q[k];
+                    emit_in_f0_c[k*64 +: 64]                   = bbuf_f0_q[k];
+                    emit_in_f1_c[k*64 +: 64]                   = bbuf_f1_q[k];
+                end
+            end
+        end
+
+        // Refill Chimera-DuC on cold bbuf completion
+        for (int unsigned k = 0; k < 4; k = k + 1) begin
+            pack_word_v[k] = 64'd0;
+        end
+        lane_off_v    = 5'd0;
+        lane_len_m1_v = 3'd0;
+
+        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+            if (3'(k) < bbuf_cnt_q) begin
+                lane_off_v    = 5'(bbuf_pc_q[k] - bbuf_base_pc_q);
+                lane_len_m1_v = (bbuf_len_q[k] != 5'd0) ? 3'(bbuf_len_q[k] - 5'd1) : 3'd0;
+                pack_word_v[k] = {
+                    bbuf_f1_q[k][23:0],
+                    bbuf_linmem_q[k],
+                    bbuf_f0_q[k][22:0],
+                    lane_len_m1_v,
+                    lane_off_v,
+                    8'(bbuf_tpl_q[k])
+                };
+            end
+        end
+
+        cbc_refill_valid_c     = bbuf_fire_c && (bbuf_cnt_q != 3'd0);
+        cbc_refill_va_pc_c     = bbuf_base_pc_q;
+        cbc_refill_asid_c      = bbuf_asid_q;
+        cbc_refill_phys_page_c = bbuf_phys_page_q;
+        cbc_refill_code_gen_c  = bbuf_code_gen_q;
+        cbc_refill_exec_perm_c = bbuf_exec_perm_q;
+        cbc_refill_insn_len_c  = bbuf_total_len_q;
+
+        if (bbuf_compact_q) begin
+            cbc_refill_tpl_id_c = {3'd0, 1'b1, 2'(bbuf_cnt_q - 3'd1)};
+            cbc_refill_f0_c     = pack_word_v[0];
+            cbc_refill_f1_c     = pack_word_v[1];
+            cbc_refill_f2_c     = pack_word_v[2];
+            cbc_refill_f3_c     = pack_word_v[3];
+        end else begin
+            cbc_refill_tpl_id_c = 6'd0;
+            cbc_refill_f0_c     = bbuf_f0_q[0];
+            cbc_refill_f1_c     = bbuf_f1_q[0];
+            cbc_refill_f2_c     = {47'd0, bbuf_linmem_q[0], 8'd0,
+                                   8'(bbuf_tpl_q[0])};
+            cbc_refill_f3_c     = 64'd0;
+        end
+    end
+
+    // Sequential Frontend Stream FSM & Bundle Collector
+    always_ff @(posedge clk_i) begin : ff_fe_stream
+        if (!rst_n_i) begin
+            fe_state_q         <= FE_IDLE;
+            pend_pc_q          <= 64'd0;
+            pend_asid_q        <= 16'd0;
+            pend_phys_page_q   <= 44'd0;
+            pend_code_gen_q    <= 16'd0;
+            pend_exec_perm_q   <= 1'b0;
+            pend_flush_after_q <= 1'b0;
+            pend_linmem_addr_q <= 64'd0;
+            bbuf_cnt_q         <= 3'd0;
+            bbuf_ready_q       <= 1'b0;
+            bbuf_compact_q     <= 1'b0;
+            bbuf_total_len_q   <= 5'd0;
+            bbuf_base_pc_q     <= 64'd0;
+            bbuf_asid_q        <= 16'd0;
+            bbuf_phys_page_q   <= 44'd0;
+            bbuf_code_gen_q    <= 16'd0;
+            bbuf_exec_perm_q   <= 1'b0;
+            bbuf_tpl_q         <= '0;
+            bbuf_pc_q          <= '0;
+            bbuf_len_q         <= '0;
+            bbuf_f0_q          <= '0;
+            bbuf_f1_q          <= '0;
+            bbuf_linmem_q      <= {EMIT_W{1'b0}};
+            spill_valid_q      <= 1'b0;
+            spill_compact_q    <= 1'b0;
+            spill_break_q      <= 1'b0;
+            spill_tpl_q        <= {TPL_IDX_W{1'b0}};
+            spill_pc_q         <= 64'd0;
+            spill_len_q        <= 5'd0;
+            spill_f0_q         <= 64'd0;
+            spill_f1_q         <= 64'd0;
+            spill_linmem_q     <= 1'b0;
+            spill_asid_q       <= 16'd0;
+            spill_phys_page_q  <= 44'd0;
+            spill_code_gen_q   <= 16'd0;
+            spill_exec_perm_q  <= 1'b0;
+            fe_fault_valid_q   <= 1'b0;
+            fe_fault_code_q    <= FAULT_NONE;
+            fe_fault_pc_q      <= 64'd0;
+            ext_cfg_reject_q   <= 1'b0;
+            superblock_ctr_q   <= 32'd0;
+        end else begin
+            fe_fault_valid_q <= 1'b0;
+            fe_fault_code_q  <= FAULT_NONE;
+            fe_fault_pc_q    <= 64'd0;
+            ext_cfg_reject_q <= cfg_valid_i && cfg_op_i[2] &&
+                                (!ext_cfg_is_lut_c || !ext_cfg_sram_ok_c);
+
+            if (fe_clear_pipe_c || !fe_active_c) begin
+                fe_state_q    <= FE_IDLE;
+                bbuf_cnt_q    <= 3'd0;
+                bbuf_ready_q  <= 1'b0;
+                bbuf_compact_q <= 1'b0;
+                bbuf_total_len_q <= 5'd0;
+                spill_valid_q <= 1'b0;
+            end else begin
+                if (warm_fire_c) begin
+                    superblock_ctr_q <= superblock_ctr_q + 32'd1;
+                end
+
+                if (bbuf_fire_c) begin
+                    superblock_ctr_q <= superblock_ctr_q + 32'd1;
+                    if (spill_valid_q) begin
+                        bbuf_cnt_q       <= 3'd1;
+                        bbuf_ready_q     <= !spill_compact_q || spill_break_q;
+                        bbuf_compact_q   <= spill_compact_q;
+                        bbuf_total_len_q <= spill_len_q;
+                        bbuf_base_pc_q   <= spill_pc_q;
+                        bbuf_asid_q      <= spill_asid_q;
+                        bbuf_phys_page_q <= spill_phys_page_q;
+                        bbuf_code_gen_q  <= spill_code_gen_q;
+                        bbuf_exec_perm_q <= spill_exec_perm_q;
+                        bbuf_tpl_q[0]    <= spill_tpl_q;
+                        bbuf_pc_q[0]     <= spill_pc_q;
+                        bbuf_len_q[0]    <= spill_len_q;
+                        bbuf_f0_q[0]     <= spill_f0_q;
+                        bbuf_f1_q[0]     <= spill_f1_q;
+                        bbuf_linmem_q[0] <= spill_linmem_q;
+                        spill_valid_q    <= 1'b0;
+                    end else begin
+                        bbuf_cnt_q       <= 3'd0;
+                        bbuf_ready_q     <= 1'b0;
+                        bbuf_compact_q   <= 1'b0;
+                        bbuf_total_len_q <= 5'd0;
+                    end
+                end
+
+                case (fe_state_q)
+                    FE_IDLE: begin
+                        if (perm_fault_now_c) begin
+                            fe_fault_valid_q <= 1'b1;
+                            fe_fault_code_q  <= FAULT_EXEC_PERM;
+                            fe_fault_pc_q    <= fetch_pc_i;
+                        end else if (parse_req_valid_c) begin
+                            fe_state_q         <= FE_PARSE_WAIT;
+                            pend_pc_q          <= fetch_pc_i;
+                            pend_asid_q        <= fetch_asid_i;
+                            pend_phys_page_q   <= fetch_phys_page_i;
+                            pend_code_gen_q    <= fetch_code_gen_i;
+                            pend_exec_perm_q   <= fetch_exec_perm_ok_i;
+                            pend_flush_after_q <= fetch_bundle_flush_i;
+                            pend_linmem_addr_q <= fetch_linmem_addr_i;
+                        end
+                    end
+
+                    FE_PARSE_WAIT: begin
+                        if (parse_accept_w) begin
+                            fe_state_q <= FE_IDLE;
+                            if (dec_can_append_c) begin
+                                if (bbuf_cnt_q == 3'd0) begin
+                                    bbuf_base_pc_q   <= pend_pc_q;
+                                    bbuf_asid_q      <= pend_asid_q;
+                                    bbuf_phys_page_q <= pend_phys_page_q;
+                                    bbuf_code_gen_q  <= pend_code_gen_q;
+                                    bbuf_exec_perm_q <= pend_exec_perm_q;
+                                    bbuf_compact_q   <= dec_fits_compact_c;
+                                    bbuf_total_len_q <= parse_insn_len_w;
+                                end else begin
+                                    bbuf_total_len_q <= dec_next_len_sum_c[4:0];
+                                end
+                                for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+                                    if (bbuf_cnt_q == 3'(k)) begin
+                                        bbuf_tpl_q[k]    <= dec_tpl_id_c;
+                                        bbuf_pc_q[k]     <= pend_pc_q;
+                                        bbuf_len_q[k]    <= parse_insn_len_w;
+                                        bbuf_f0_q[k]     <= dec_eff_f0_c;
+                                        bbuf_f1_q[k]     <= dec_eff_f1_c;
+                                        bbuf_linmem_q[k] <= dec_is_linmem_c;
+                                    end
+                                end
+                                bbuf_cnt_q   <= bbuf_cnt_q + 3'd1;
+                                bbuf_ready_q <= ((bbuf_cnt_q + 3'd1) == 3'(EMIT_W)) ||
+                                                !dec_fits_compact_c || dec_force_break_c;
+                            end else begin
+                                // Existing bbuf fires next cycle, then spill becomes new bbuf[0]
+                                bbuf_ready_q      <= 1'b1;
+                                spill_valid_q     <= 1'b1;
+                                spill_compact_q   <= dec_fits_compact_c;
+                                spill_break_q     <= dec_force_break_c;
+                                spill_tpl_q       <= dec_tpl_id_c;
+                                spill_pc_q        <= pend_pc_q;
+                                spill_len_q       <= parse_insn_len_w;
+                                spill_f0_q        <= dec_eff_f0_c;
+                                spill_f1_q        <= dec_eff_f1_c;
+                                spill_linmem_q    <= dec_is_linmem_c;
+                                spill_asid_q      <= pend_asid_q;
+                                spill_phys_page_q <= pend_phys_page_q;
+                                spill_code_gen_q  <= pend_code_gen_q;
+                                spill_exec_perm_q <= pend_exec_perm_q;
+                            end
+                        end else if (parse_reject_w) begin
+                            fe_state_q       <= FE_IDLE;
+                            fe_fault_valid_q <= 1'b1;
+                            fe_fault_code_q  <= parse_fault_code_w;
+                            fe_fault_pc_q    <= pend_pc_q;
+                        end
+                    end
+
+                    default: begin
+                        fe_state_q <= FE_IDLE;
+                    end
+                endcase
+            end
+        end
+    end
+
+    // -------------------------------------------------------------------------
+    // 6. 4-Wide Native RVA23 Micro-Op Emitter (`mosaic_chimera_emitter`)
+    // -------------------------------------------------------------------------
+    assign emit_flush_c = flush_i || cstack_trap_c || fe_fault_valid_q;
+
+    mosaic_chimera_emitter #(
+        .EMIT_W      (EMIT_W),
+        .TPL_DEPTH   (TPL_DEPTH),
+        .STACK_DEPTH (STACK_DEPTH),
+        .LOCAL_DEPTH (LOCAL_DEPTH),
+        .CKPT_N      (CKPT_N)
+    ) i_emit (
+        .clk_i              (clk_i),
+        .rst_n_i            (rst_n_i),
+        .mode_key_i         (mode_key_i),
+        .active_valid_i     (ctrl_active_valid_w),
+        .chimera_entered_i  (ctrl_entered_w),
+        .ztso_en_i          (!native_bypass_c && ctrl_ztso_en_w),
+        .stack_rat_en_i     (ctrl_stack_rat_en_w),
+        .linmem_guard_en_i  (ctrl_linmem_guard_en_w),
+        .flush_i            (emit_flush_c),
+        .out_ready_i        (out_ready_i),
+        .cfg_clear_all_i    (ctrl_cfg_clear_all_w),
+        .cfg_tpl_we_i       (ctrl_emit_tpl_we_w),
+        .cfg_tpl_idx_i      (ctrl_emit_tpl_idx_w[TPL_IDX_W-1:0]),
+        .cfg_tpl_wdata_i    (ctrl_emit_tpl_wdata_w),
+        .linmem_cfg_we_i    (linmem_cfg_we_i),
+        .linmem_cfg_en_i    (linmem_cfg_en_i),
+        .linmem_base_i      (linmem_base_i),
+        .linmem_limit_i     (linmem_limit_i),
+        .ckpt_save_i        (ckpt_save_i && !native_bypass_c),
+        .ckpt_save_id_i     (ckpt_save_id_i),
+        .arch_commit_i      (arch_commit_i && !native_bypass_c),
+        .rollback_valid_i   (rollback_valid_i && !native_bypass_c),
+        .rollback_to_arch_i (rollback_to_arch_i),
+        .rollback_ckpt_id_i (rollback_ckpt_id_i),
+        .in_valid_i         (emit_in_valid_c),
+        .in_ready_o         (emit_in_ready_w),
+        .in_tpl_id_i        (emit_in_tpl_id_c),
+        .in_pc_i            (emit_in_pc_c),
+        .in_len_i           (emit_in_len_c),
+        .in_field0_i        (emit_in_f0_c),
+        .in_field1_i        (emit_in_f1_c),
+        .emit_valid_o       (emit_valid_w),
+        .emit_class_o       (emit_class_o),
+        .emit_domain_o      (emit_domain_o),
+        .emit_rd_o          (emit_rd_o),
+        .emit_rs1_o         (emit_rs1_o),
+        .emit_rs2_o         (emit_rs2_o),
+        .emit_rs3_o         (emit_rs3_o),
+        .emit_imm_o         (emit_imm_o),
+        .emit_pc_o          (emit_pc_o),
+        .emit_op_o          (emit_op_o),
+        .emit_mem_size_o    (emit_mem_size_o),
+        .emit_use_imm_o     (emit_use_imm_o),
+        .emit_is_amo_o      (emit_is_amo_o),
+        .emit_amo_aq_o      (emit_amo_aq_o),
+        .emit_amo_rl_o      (emit_amo_rl_o),
+        .emit_ztso_o        (emit_ztso_o),
+        .emit_is_mmio_o     (emit_is_mmio_o),
+        .emit_is_linmem_o   (emit_is_linmem_o),
+        .emit_bounds_ok_o   (emit_bounds_ok_o),
+        .emit_is_ext_alu_o  (emit_is_ext_alu_o),
+        .emit_wr_aux6_o     (emit_wr_aux6_o),
+        .emit_rd_aux6_o     (emit_rd_aux6_o),
+        .emit_op_flag0_o    (emit_op_flag0_o),
+        .emit_op_flag1_o    (emit_op_flag1_o),
+        .emit_aux_ctrl_o    (emit_aux_ctrl_o),
+        .emit_macro_first_o (emit_macro_first_o),
+        .emit_macro_last_o  (emit_macro_last_o),
+        .emit_store_auth_o  (emit_store_auth_o),
+        .native_bypass_o    (emit_native_bypass_unused_w),
+        .macro_inflight_o   (emit_macro_inflight_w),
+        .macro_open_o       (emit_macro_open_w),
+        .trap_valid_o       (emit_trap_valid_w),
+        .trap_code_o        (emit_trap_code_w),
+        .trap_pc_o          (emit_trap_pc_w),
+        .trap_tval_o        (emit_trap_tval_w),
+        .sp_depth_o         (sp_depth_o),
+        .arch_sp_depth_o    (arch_sp_depth_o),
+        .tos_reg_o          (tos_reg_o),
+        .ckpt_valid_o       (ckpt_valid_o),
+        .linmem_base_o      (linmem_base_o),
+        .linmem_limit_o     (linmem_limit_o),
+        .linmem_en_o        (linmem_en_o),
+        .o_guest_op_ctr_o   (o_guest_op_ctr_o),
+        .o_emit_uop_ctr_o   (o_emit_uop_ctr_o),
+        .o_fold_ctr_o       (o_fold_ctr_o),
+        .o_oob_trap_ctr_o   (o_oob_trap_ctr_o),
+        .o_rollback_ctr_o   (o_rollback_ctr_o),
+        .f_s1_valid_o       (f_emit_s1_valid_o),
+        .f_s1_tpl_ok_o      (f_emit_s1_tpl_ok_o),
+        .f_s1_advance_o     (emit_s1_adv_unused_w),
+        .f_s1_tpl_rdata_o   (f_emit_s1_tpl_rdata_o),
+        .f_s1_f0_o          (f_emit_s1_f0_o),
+        .f_s1_f1_o          (f_emit_s1_f1_o),
+        .f_stack_rat_o      (f_emit_stack_rat_o),
+        .f_stack_dom_o      (emit_stack_dom_unused_w),
+        .f_arch_rat_o       (f_emit_arch_rat_o),
+        .f_arch_dom_o       (emit_arch_dom_unused_w),
+        .f_ckpt_sp_o        (f_emit_ckpt_sp_o),
+        .f_ckpt_rat_o       (emit_ckpt_rat_unused_w),
+        .f_ckpt_dom_o       (emit_ckpt_dom_unused_w)
+    );
+
+    // -------------------------------------------------------------------------
+    // 7. Top-Level Status, Trap Arbitration & Telemetry Assignments
+    // -------------------------------------------------------------------------
+    assign fe_macro_inflight_c = !native_bypass_c &&
+                                 (emit_macro_inflight_w || (fe_state_q != FE_IDLE) ||
+                                  (bbuf_cnt_q != 3'd0) || spill_valid_q || parse_busy_w);
+
+    assign cfg_ready_o            = ctrl_cfg_ready_w;
+    assign cfg_reject_o           = ctrl_cfg_reject_w || ext_cfg_reject_q;
+
+    assign fetch_ready_o          = warm_fire_c || parse_req_valid_c;
+    assign fetch_consumed_valid_o = warm_fire_c || ((fe_state_q == FE_PARSE_WAIT) && parse_accept_w);
+    assign fetch_consumed_bytes_o = warm_fire_c
+                                    ? cbc_insn_len_w
+                                    : (((fe_state_q == FE_PARSE_WAIT) && parse_accept_w)
+                                       ? parse_insn_len_w : 5'd0);
+    assign fetch_consumed_ops_o   = warm_fire_c
+                                    ? (cbc_tpl_id_w[2] ? ({1'b0, cbc_tpl_id_w[1:0]} + 3'd1) : 3'd1)
+                                    : (((fe_state_q == FE_PARSE_WAIT) && parse_accept_w)
+                                       ? 3'd1 : 3'd0);
+    assign fetch_duc_hit_o        = warm_fire_c;
+
+    assign emit_valid_o           = native_bypass_c ? {EMIT_W{1'b0}} : emit_valid_w;
+
+    assign cstack_br_valid_o      = cstack_br_valid_c;
+    assign cstack_br_target_o     = cstack_br_target_c;
+    assign cstack_br_saved_sp_o   = cstack_br_saved_sp_c;
+    assign cstack_br_kind_o       = cstack_br_kind_c;
+    assign cstack_br_arity_o      = cstack_br_arity_c;
+    assign cstack_sp_o            = cstack_sp_q;
+    assign cstack_arch_sp_o       = cstack_arch_sp_q;
+    assign cstack_ckpt_valid_o    = cstack_ckpt_valid_q;
+    assign cstack_trap_o          = cstack_trap_c;
+    assign cstack_trap_code_o     = cstack_trap_code_c;
+
+    assign pack_state_o           = ctrl_pack_state_w;
+    assign staged_state_o         = ctrl_staged_state_w;
+    assign active_valid_o         = ctrl_active_valid_w;
+    assign active_pack_hash_o     = ctrl_active_hash_w;
+    assign decode_epoch_o         = ctrl_decode_epoch_w;
+    assign chimera_entered_o      = ctrl_entered_w;
+    assign freeze_admission_o     = ctrl_freeze_w;
+    assign pack_req_ztso_o        = ctrl_pack_req_ztso_w;
+    assign ztso_en_o              = !native_bypass_c && ctrl_ztso_en_w;
+    assign macro_inflight_o       = fe_macro_inflight_c;
+    assign macro_open_o           = !native_bypass_c && emit_macro_open_w;
+
+    assign oob_trap_o             = !native_bypass_c && emit_trap_valid_w &&
+                                    (emit_trap_code_w == FAULT_LINMEM_OOB);
+
+    always_comb begin : comb_trap_arb
+        trap_valid_o = 1'b0;
+        trap_code_o  = FAULT_NONE;
+        trap_pc_o    = 64'd0;
+        trap_tval_o  = 64'd0;
+
+        if (!native_bypass_c) begin
+            if (emit_trap_valid_w) begin
+                trap_valid_o = 1'b1;
+                trap_code_o  = emit_trap_code_w;
+                trap_pc_o    = emit_trap_pc_w;
+                trap_tval_o  = emit_trap_tval_w;
+            end else if (cstack_trap_c) begin
+                trap_valid_o = 1'b1;
+                trap_code_o  = cstack_trap_code_c;
+                trap_pc_o    = fetch_pc_i;
+                trap_tval_o  = {{(64-CSTACK_SP_W){1'b0}}, cstack_sp_q};
+            end else if (fe_fault_valid_q) begin
+                trap_valid_o = 1'b1;
+                trap_code_o  = fe_fault_code_q;
+                trap_pc_o    = fe_fault_pc_q;
+                trap_tval_o  = 64'd0;
+            end
+        end
+    end
+
+    assign o_cstack_push_ctr_o      = cstack_push_ctr_q;
+    assign o_cstack_pop_ctr_o       = cstack_pop_ctr_q;
+    assign o_cstack_rb_ctr_o        = cstack_rb_ctr_q;
+    assign o_superblock_ctr_o       = superblock_ctr_q;
+    assign f_cstack_ckpt_sp_o       = cstack_ckpt_sp_q;
+    assign f_ctrl_cfg_clear_all_o   = ctrl_cfg_clear_all_w;
+    assign f_ctrl_linmem_guard_en_o = ctrl_linmem_guard_en_w;
+    assign f_fe_fault_valid_o       = fe_fault_valid_q;
+
+endmodule : mosaic_chimera_v2_fe
+
+`default_nettype wire
