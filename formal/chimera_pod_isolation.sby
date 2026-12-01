@@ -1,0 +1,38 @@
+[tasks]
+bmc
+prove
+cover
+mutant_cross_bleed
+
+[options]
+bmc: mode bmc
+bmc: depth 12
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 20
+mutant_cross_bleed: mode bmc
+mutant_cross_bleed: depth 12
+mutant_cross_bleed: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. mosaic_pkg.sv mosaic_chimera_ctrl.sv mosaic_chimera_cbc.sv mosaic_chimera_parsevm.sv mosaic_chimera_emitter.sv mosaic_chimera_v2_fe.sv mosaic_chimera_pod_fe.sv chimera_pod_isolation_harness.sv
+prove: read -formal -sv -I. mosaic_pkg.sv mosaic_chimera_ctrl.sv mosaic_chimera_cbc.sv mosaic_chimera_parsevm.sv mosaic_chimera_emitter.sv mosaic_chimera_v2_fe.sv mosaic_chimera_pod_fe.sv chimera_pod_isolation_harness.sv
+cover: read -formal -sv -DFORMAL_COVER -I. mosaic_pkg.sv mosaic_chimera_ctrl.sv mosaic_chimera_cbc.sv mosaic_chimera_parsevm.sv mosaic_chimera_emitter.sv mosaic_chimera_v2_fe.sv mosaic_chimera_pod_fe.sv chimera_pod_isolation_harness.sv
+mutant_cross_bleed: read -formal -sv -DMOSAIC_CHIMERA_POD_MUTANT_CROSS_BLEED -I. mosaic_pkg.sv mosaic_chimera_ctrl.sv mosaic_chimera_cbc.sv mosaic_chimera_parsevm.sv mosaic_chimera_emitter.sv mosaic_chimera_v2_fe.sv mosaic_chimera_pod_fe.sv chimera_pod_isolation_harness.sv
+prep -flatten -top chimera_pod_isolation_harness
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_chimera_ctrl.sv
+rtl/core/mosaic_chimera_cbc.sv
+rtl/core/mosaic_chimera_parsevm.sv
+rtl/core/mosaic_chimera_emitter.sv
+rtl/core/mosaic_chimera_v2_fe.sv
+rtl/core/mosaic_chimera_pod_fe.sv
+formal/chimera_pod_isolation_harness.sv

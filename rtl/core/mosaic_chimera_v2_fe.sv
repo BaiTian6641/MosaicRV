@@ -46,12 +46,18 @@ module mosaic_chimera_v2_fe #(
     parameter int unsigned LOCAL_DEPTH     = 16,
     parameter int unsigned CKPT_N          = 4,
     parameter int unsigned CSTACK_DEPTH    = 32,
+    parameter bit          POD_HOOKS_EN    = 1'b0,
+    parameter bit          POD_HOST_EN     = 1'b0,
+    parameter int unsigned POD_EMIT_INT_W  = EMIT_W,
     localparam int unsigned TPL_IDX_W      = (TPL_DEPTH <= 1)    ? 1 : $clog2(TPL_DEPTH),
     localparam int unsigned SP_W           = $clog2(STACK_DEPTH + 1),
     localparam int unsigned CKPT_W         = (CKPT_N <= 1)       ? 1 : $clog2(CKPT_N),
     localparam int unsigned CSTACK_IDX_W   = (CSTACK_DEPTH <= 1) ? 1 : $clog2(CSTACK_DEPTH),
     localparam int unsigned CSTACK_SP_W    = $clog2(CSTACK_DEPTH + 1),
-    localparam int unsigned PROG_ADDR_W    = (PROG_ENTRIES <= 64) ? 6 : $clog2(PROG_ENTRIES)
+    localparam int unsigned PROG_ADDR_W    = (PROG_ENTRIES <= 64) ? 6 : $clog2(PROG_ENTRIES),
+    localparam int unsigned EMIT_INT_W     = POD_HOOKS_EN
+                                             ? ((POD_EMIT_INT_W < 4) ? 4 : POD_EMIT_INT_W)
+                                             : EMIT_W
 ) (
     input  logic                            clk_i,
     input  logic                            rst_n_i,
@@ -235,7 +241,65 @@ module mosaic_chimera_v2_fe #(
     output logic [CKPT_N*SP_W-1:0]          f_emit_ckpt_sp_o,
     output logic                            f_ctrl_cfg_clear_all_o,
     output logic                            f_ctrl_linmem_guard_en_o,
-    output logic                            f_fe_fault_valid_o
+    output logic                            f_fe_fault_valid_o,
+
+    // Optional backward-compatible Wave 15B-2 Split/Merge Pod hooks
+    // (All inputs defaulted and gated off when POD_HOOKS_EN == 1'b0 so standalone
+    // `mosaic_chimera_v2_fe` is 100% gate- and cycle-identical.)
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic                            pod_quiesce_flush_i   = 1'b0,
+    input  logic                            pod_fused_host_i      = 1'b0,
+    input  logic                            pod_fused_peer_i      = 1'b0,
+    input  logic                            pod_host_fire_s0_i    = 1'b0,
+    input  logic                            pod_host_fire_s1_i    = 1'b0,
+    input  logic                            pod_peer_pop_ready_i  = 1'b0,
+    input  logic [SP_W-1:0]                 sp_base_i             = '0,
+    input  logic [EMIT_W-1:0]               pod_peer_in_valid_i   = '0,
+    input  logic [EMIT_W*TPL_IDX_W-1:0]     pod_peer_in_tpl_id_i  = '0,
+    input  logic [EMIT_W*64-1:0]            pod_peer_in_pc_i      = '0,
+    input  logic [EMIT_W*5-1:0]             pod_peer_in_len_i     = '0,
+    input  logic [EMIT_W*64-1:0]            pod_peer_in_f0_i      = '0,
+    input  logic [EMIT_W*64-1:0]            pod_peer_in_f1_i      = '0,
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    output logic [SP_W-1:0]                 sp_delta_o,
+    output logic [EMIT_W-1:0]               pod_dec_valid_o,
+    output logic [EMIT_W*TPL_IDX_W-1:0]     pod_dec_tpl_id_o,
+    output logic [EMIT_W*64-1:0]            pod_dec_pc_o,
+    output logic [EMIT_W*5-1:0]             pod_dec_len_o,
+    output logic [EMIT_W*64-1:0]            pod_dec_f0_o,
+    output logic [EMIT_W*64-1:0]            pod_dec_f1_o,
+    output logic                            pod_pre_emit_busy_o,
+    output logic                            pod_emit_in_ready_o,
+
+    output logic [EMIT_W-1:0]               pod_hi_emit_valid_o,
+    output logic [EMIT_W*3-1:0]             pod_hi_emit_class_o,
+    output logic [EMIT_W*2-1:0]             pod_hi_emit_domain_o,
+    output logic [EMIT_W*6-1:0]             pod_hi_emit_rd_o,
+    output logic [EMIT_W*6-1:0]             pod_hi_emit_rs1_o,
+    output logic [EMIT_W*6-1:0]             pod_hi_emit_rs2_o,
+    output logic [EMIT_W*6-1:0]             pod_hi_emit_rs3_o,
+    output logic [EMIT_W*64-1:0]            pod_hi_emit_imm_o,
+    output logic [EMIT_W*64-1:0]            pod_hi_emit_pc_o,
+    output logic [EMIT_W*6-1:0]             pod_hi_emit_op_o,
+    output logic [EMIT_W*3-1:0]             pod_hi_emit_mem_size_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_use_imm_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_is_amo_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_amo_aq_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_amo_rl_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_ztso_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_is_mmio_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_is_linmem_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_bounds_ok_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_is_ext_alu_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_wr_aux6_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_rd_aux6_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_op_flag0_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_op_flag1_o,
+    output logic [EMIT_W*3-1:0]             pod_hi_emit_aux_ctrl_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_macro_first_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_macro_last_o,
+    output logic [EMIT_W-1:0]               pod_hi_emit_store_auth_o
 );
 
     // -------------------------------------------------------------------------
@@ -281,13 +345,21 @@ module mosaic_chimera_v2_fe #(
     // -------------------------------------------------------------------------
     // Native RVA23 Zero-Overhead Bypass (`mode_key_i == 8'd0`)
     // -------------------------------------------------------------------------
+    logic eff_pod_quiesce_c;
+    logic eff_pod_fused_host_c;
+    logic eff_pod_fused_peer_c;
     logic native_bypass_c;
+
+    assign eff_pod_quiesce_c    = POD_HOOKS_EN ? pod_quiesce_flush_i : 1'b0;
+    assign eff_pod_fused_host_c = (POD_HOOKS_EN && POD_HOST_EN) ? pod_fused_host_i : 1'b0;
+    assign eff_pod_fused_peer_c = POD_HOOKS_EN ? pod_fused_peer_i : 1'b0;
+
     assign native_bypass_c    = (mode_key_i == 8'd0);
     assign native_bypass_o    = native_bypass_c;
-    assign native_ready_o     = native_bypass_c ? out_ready_i    : 1'b0;
-    assign native_out_valid_o = native_bypass_c ? native_valid_i : {EMIT_W{1'b0}};
-    assign native_out_pc_o    = native_bypass_c ? native_pc_i    : {(EMIT_W*64){1'b0}};
-    assign native_out_insn_o  = native_bypass_c ? native_insn_i  : {(EMIT_W*32){1'b0}};
+    assign native_ready_o     = (native_bypass_c && !eff_pod_quiesce_c) ? out_ready_i    : 1'b0;
+    assign native_out_valid_o = (native_bypass_c && !eff_pod_quiesce_c) ? native_valid_i : {EMIT_W{1'b0}};
+    assign native_out_pc_o    = (native_bypass_c && !eff_pod_quiesce_c) ? native_pc_i    : {(EMIT_W*64){1'b0}};
+    assign native_out_insn_o  = (native_bypass_c && !eff_pod_quiesce_c) ? native_insn_i  : {(EMIT_W*32){1'b0}};
 
     // -------------------------------------------------------------------------
     // Submodule Interconnect Wires
@@ -357,7 +429,9 @@ module mosaic_chimera_v2_fe #(
     logic [63:0] cbc_f0_w;
     logic [63:0] cbc_f1_w;
     logic [63:0] cbc_f2_w;
+    /* verilator lint_off UNUSEDSIGNAL */
     logic [63:0] cbc_f3_w;
+    /* verilator lint_on UNUSEDSIGNAL */
     logic        cbc_inv_all_c;
     logic        cbc_inv_ack_w;
     logic        cbc_refill_valid_c;
@@ -420,6 +494,8 @@ module mosaic_chimera_v2_fe #(
     logic [EMIT_W*64-1:0]        emit_in_f0_c;
     logic [EMIT_W*64-1:0]        emit_in_f1_c;
     logic [EMIT_W-1:0]           emit_valid_w;
+    logic                        emit_spill_busy_w;
+    logic                        fe_emit_pop_ready_c;
     logic                        emit_native_bypass_unused_w;
     logic                        emit_macro_inflight_w;
     logic                        emit_macro_open_w;
@@ -505,7 +581,7 @@ module mosaic_chimera_v2_fe #(
     // -------------------------------------------------------------------------
     // 2. Tag-Compressed `Chimera-DuC` (`mosaic_chimera_cbc`, ENTRIES=256)
     // -------------------------------------------------------------------------
-    assign cbc_inv_all_c = ctrl_cbc_inv_all_w || fence_i_i;
+    assign cbc_inv_all_c = ctrl_cbc_inv_all_w || fence_i_i || eff_pod_quiesce_c;
 
     mosaic_chimera_cbc #(
         .ENTRIES (CBC_ENTRIES),
@@ -667,9 +743,9 @@ module mosaic_chimera_v2_fe #(
     logic [63:0]                     cs_rd_cont_pc_c;
     logic [63:0]                     cs_rd_end_pc_c;
 
-    assign cstack_active_c = !native_bypass_c && !flush_i && !rollback_valid_i &&
-                             !ctrl_cfg_clear_all_w && cstack_cmd_valid_i &&
-                             (cstack_cmd_op_i != CFOP_NONE);
+    assign cstack_active_c = !native_bypass_c && !eff_pod_quiesce_c && !flush_i &&
+                             !rollback_valid_i && !ctrl_cfg_clear_all_w &&
+                             cstack_cmd_valid_i && (cstack_cmd_op_i != CFOP_NONE);
 
     // 1RW address mux: push writes at cstack_sp_q, read accesses target slot
     always_comb begin : comb_cstack_addr
@@ -867,6 +943,10 @@ module mosaic_chimera_v2_fe #(
             cstack_sp_q         <= '0;
             cstack_arch_sp_q    <= '0;
             cstack_ckpt_valid_q <= {CKPT_N{1'b0}};
+        end else if (eff_pod_quiesce_c) begin
+            // Clean SPLIT<->FUSE mode-switch quiesce: roll back speculative C-Stack
+            // frames to architectural depth without incrementing rollback telemetry.
+            cstack_sp_q         <= cstack_arch_sp_q;
         end else if (!native_bypass_c) begin
             if (ckpt_save_i && !rollback_valid_i) begin
                 for (int unsigned c = 0; c < CKPT_N; c = c + 1) begin
@@ -983,10 +1063,19 @@ module mosaic_chimera_v2_fe #(
     logic [5:0]             dec_next_len_sum_c;
 
     assign fe_clear_pipe_c      = native_bypass_c || flush_i || rollback_valid_i ||
-                                  ctrl_cfg_clear_all_w || ctrl_freeze_w || cstack_trap_c;
+                                  ctrl_cfg_clear_all_w || ctrl_freeze_w || cstack_trap_c ||
+                                  eff_pod_quiesce_c;
     assign fe_emit_flush_c      = native_bypass_c || flush_i || rollback_valid_i ||
-                                  ctrl_cfg_clear_all_w || cstack_trap_c || fe_fault_valid_q;
-    assign fe_emit_can_accept_c = (!(|fe_emit_valid_q)) || emit_in_ready_w;
+                                  ctrl_cfg_clear_all_w || cstack_trap_c || fe_fault_valid_q ||
+                                  eff_pod_quiesce_c;
+    assign fe_emit_pop_ready_c  = !POD_HOOKS_EN
+                                  ? emit_in_ready_w
+                                  : (eff_pod_fused_peer_c
+                                     ? pod_peer_pop_ready_i
+                                     : (eff_pod_fused_host_c
+                                        ? pod_host_fire_s0_i
+                                        : (emit_in_ready_w && !emit_spill_busy_w)));
+    assign fe_emit_can_accept_c = (!(|fe_emit_valid_q)) || fe_emit_pop_ready_c;
     assign bbuf_end_pc_c        = bbuf_base_pc_q + {59'd0, bbuf_total_len_q};
 
     // ParseVM result unpacking (supports full 8-bit template IDs via field3[8:0])
@@ -1362,7 +1451,7 @@ module mosaic_chimera_v2_fe #(
     // from FF clock-enable pins and splits 800-bit DE fanout into 4x <=205-bit lanes.
     always_ff @(posedge clk_i) begin : ff_fe_emit_payload
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-            if (!fe_emit_valid_q[k] || emit_in_ready_w) begin
+            if (!fe_emit_valid_q[k] || fe_emit_pop_ready_c) begin
                 fe_emit_tpl_q[k*TPL_IDX_W +: TPL_IDX_W] <= emit_in_tpl_id_c[k*TPL_IDX_W +: TPL_IDX_W];
                 fe_emit_pc_q[k*64 +: 64]                <= emit_in_pc_c[k*64 +: 64];
                 fe_emit_len_q[k*5 +: 5]                 <= emit_in_len_c[k*5 +: 5];
@@ -1373,12 +1462,118 @@ module mosaic_chimera_v2_fe #(
     end
 
     // -------------------------------------------------------------------------
-    // 6. 4-Wide Native RVA23 Micro-Op Emitter (`mosaic_chimera_emitter`)
+    // 6. Native RVA23 Micro-Op Emitter (`mosaic_chimera_emitter`) + Optional
+    //    Wave 15B-2 Split/Merge Pod Fused Host/Peer & Narrow Spill Adapter
     // -------------------------------------------------------------------------
     assign emit_flush_c = flush_i || cstack_trap_c || fe_fault_valid_q;
 
+    // Internal emitter bundle & output wires (width = EMIT_INT_W; equals EMIT_W
+    // when POD_HOOKS_EN == 1'b0 for 100% zero-overhead standalone pass-through).
+    logic [EMIT_INT_W-1:0]           ei_in_valid_c;
+    logic [EMIT_INT_W*TPL_IDX_W-1:0] ei_in_tpl_id_c;
+    logic [EMIT_INT_W*64-1:0]        ei_in_pc_c;
+    logic [EMIT_INT_W*5-1:0]         ei_in_len_c;
+    logic [EMIT_INT_W*64-1:0]        ei_in_f0_c;
+    logic [EMIT_INT_W*64-1:0]        ei_in_f1_c;
+    logic                            ei_out_ready_c;
+
+    logic [EMIT_INT_W-1:0]           ei_emit_valid_w;
+    logic [EMIT_INT_W*3-1:0]         ei_emit_class_w;
+    logic [EMIT_INT_W*2-1:0]         ei_emit_domain_w;
+    logic [EMIT_INT_W*6-1:0]         ei_emit_rd_w;
+    logic [EMIT_INT_W*6-1:0]         ei_emit_rs1_w;
+    logic [EMIT_INT_W*6-1:0]         ei_emit_rs2_w;
+    logic [EMIT_INT_W*6-1:0]         ei_emit_rs3_w;
+    logic [EMIT_INT_W*64-1:0]        ei_emit_imm_w;
+    logic [EMIT_INT_W*64-1:0]        ei_emit_pc_w;
+    logic [EMIT_INT_W*6-1:0]         ei_emit_op_w;
+    logic [EMIT_INT_W*3-1:0]         ei_emit_mem_size_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_use_imm_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_is_amo_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_amo_aq_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_amo_rl_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_ztso_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_is_mmio_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_is_linmem_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_bounds_ok_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_is_ext_alu_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_wr_aux6_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_rd_aux6_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_op_flag0_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_op_flag1_w;
+    logic [EMIT_INT_W*3-1:0]         ei_emit_aux_ctrl_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_macro_first_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_macro_last_w;
+    logic [EMIT_INT_W-1:0]           ei_emit_store_auth_w;
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [EMIT_INT_W-1:0]           ei_f_s1_valid_w;
+    logic [EMIT_INT_W-1:0]           ei_f_s1_tpl_ok_w;
+    logic [EMIT_INT_W*64-1:0]        ei_f_s1_tpl_rdata_w;
+    logic [EMIT_INT_W*64-1:0]        ei_f_s1_f0_w;
+    logic [EMIT_INT_W*64-1:0]        ei_f_s1_f1_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    if (!POD_HOOKS_EN) begin : g_ei_in_standalone
+            assign ei_in_valid_c  = fe_emit_valid_q;
+            assign ei_in_tpl_id_c = fe_emit_tpl_q;
+            assign ei_in_pc_c     = fe_emit_pc_q;
+            assign ei_in_len_c    = fe_emit_len_q;
+            assign ei_in_f0_c     = fe_emit_f0_q;
+            assign ei_in_f1_c     = fe_emit_f1_q;
+        end else if (POD_HOST_EN && (EMIT_INT_W >= (2 * EMIT_W))) begin : g_ei_in_pod_host
+            always_comb begin : comb_ei_in_host
+                ei_in_valid_c  = {EMIT_INT_W{1'b0}};
+                ei_in_tpl_id_c = {(EMIT_INT_W*TPL_IDX_W){1'b0}};
+                ei_in_pc_c     = {(EMIT_INT_W*64){1'b0}};
+                ei_in_len_c    = {(EMIT_INT_W*5){1'b0}};
+                ei_in_f0_c     = {(EMIT_INT_W*64){1'b0}};
+                ei_in_f1_c     = {(EMIT_INT_W*64){1'b0}};
+                if (!eff_pod_quiesce_c) begin
+                    if (!eff_pod_fused_peer_c) begin
+                        ei_in_valid_c[0 +: EMIT_W]            = eff_pod_fused_host_c
+                                                                ? (pod_host_fire_s0_i ? fe_emit_valid_q : {EMIT_W{1'b0}})
+                                                                : (emit_spill_busy_w  ? {EMIT_W{1'b0}}  : fe_emit_valid_q);
+                        ei_in_tpl_id_c[0 +: EMIT_W*TPL_IDX_W] = fe_emit_tpl_q;
+                        ei_in_pc_c[0 +: EMIT_W*64]            = fe_emit_pc_q;
+                        ei_in_len_c[0 +: EMIT_W*5]            = fe_emit_len_q;
+                        ei_in_f0_c[0 +: EMIT_W*64]            = fe_emit_f0_q;
+                        ei_in_f1_c[0 +: EMIT_W*64]            = fe_emit_f1_q;
+                    end
+                    ei_in_valid_c[EMIT_W +: EMIT_W]                      = (eff_pod_fused_host_c && pod_host_fire_s1_i)
+                                                                           ? pod_peer_in_valid_i : {EMIT_W{1'b0}};
+                    ei_in_tpl_id_c[EMIT_W*TPL_IDX_W +: EMIT_W*TPL_IDX_W] = pod_peer_in_tpl_id_i;
+                    ei_in_pc_c[EMIT_W*64 +: EMIT_W*64]                   = pod_peer_in_pc_i;
+                    ei_in_len_c[EMIT_W*5 +: EMIT_W*5]                    = pod_peer_in_len_i;
+                    ei_in_f0_c[EMIT_W*64 +: EMIT_W*64]                   = pod_peer_in_f0_i;
+                    ei_in_f1_c[EMIT_W*64 +: EMIT_W*64]                   = pod_peer_in_f1_i;
+                end
+            end
+        end else begin : g_ei_in_pod_peer
+            // Upper lanes [EMIT_INT_W-1:EMIT_W] stay hardwired 0 so synthesis prunes
+            // unused template SRAM banks and decode lanes on the peer slice!
+            always_comb begin : comb_ei_in_peer
+                ei_in_valid_c  = {EMIT_INT_W{1'b0}};
+                ei_in_tpl_id_c = {(EMIT_INT_W*TPL_IDX_W){1'b0}};
+                ei_in_pc_c     = {(EMIT_INT_W*64){1'b0}};
+                ei_in_len_c    = {(EMIT_INT_W*5){1'b0}};
+                ei_in_f0_c     = {(EMIT_INT_W*64){1'b0}};
+                ei_in_f1_c     = {(EMIT_INT_W*64){1'b0}};
+                if (!eff_pod_quiesce_c && !eff_pod_fused_peer_c) begin
+                    ei_in_valid_c[0 +: EMIT_W]            = emit_spill_busy_w ? {EMIT_W{1'b0}} : fe_emit_valid_q;
+                    ei_in_tpl_id_c[0 +: EMIT_W*TPL_IDX_W] = fe_emit_tpl_q;
+                    ei_in_pc_c[0 +: EMIT_W*64]            = fe_emit_pc_q;
+                    ei_in_len_c[0 +: EMIT_W*5]            = fe_emit_len_q;
+                    ei_in_f0_c[0 +: EMIT_W*64]            = fe_emit_f0_q;
+                    ei_in_f1_c[0 +: EMIT_W*64]            = fe_emit_f1_q;
+                end
+            end
+        end
+
+    assign ei_out_ready_c = POD_HOOKS_EN ? (out_ready_i && !emit_spill_busy_w) : out_ready_i;
+
     mosaic_chimera_emitter #(
-        .EMIT_W      (EMIT_W),
+        .EMIT_W      (EMIT_INT_W),
         .TPL_DEPTH   (TPL_DEPTH),
         .STACK_DEPTH (STACK_DEPTH),
         .LOCAL_DEPTH (LOCAL_DEPTH),
@@ -1386,14 +1581,14 @@ module mosaic_chimera_v2_fe #(
     ) i_emit (
         .clk_i              (clk_i),
         .rst_n_i            (rst_n_i),
-        .mode_key_i         (mode_key_i),
+        .mode_key_i         (eff_pod_quiesce_c ? 8'hFF : mode_key_i),
         .active_valid_i     (ctrl_active_valid_w),
         .chimera_entered_i  (ctrl_entered_w),
-        .ztso_en_i          (!native_bypass_c && ctrl_ztso_en_w),
+        .ztso_en_i          (!native_bypass_c && !eff_pod_quiesce_c && ctrl_ztso_en_w),
         .stack_rat_en_i     (ctrl_stack_rat_en_w),
         .linmem_guard_en_i  (ctrl_linmem_guard_en_w),
-        .flush_i            (emit_flush_c),
-        .out_ready_i        (out_ready_i),
+        .flush_i            (emit_flush_c || eff_pod_quiesce_c),
+        .out_ready_i        (ei_out_ready_c),
         .cfg_clear_all_i    (ctrl_cfg_clear_all_w),
         .cfg_tpl_we_i       (ctrl_emit_tpl_we_w),
         .cfg_tpl_idx_i      (ctrl_emit_tpl_idx_w[TPL_IDX_W-1:0]),
@@ -1402,47 +1597,47 @@ module mosaic_chimera_v2_fe #(
         .linmem_cfg_en_i    (linmem_cfg_en_i),
         .linmem_base_i      (linmem_base_i),
         .linmem_limit_i     (linmem_limit_i),
-        .ckpt_save_i        (ckpt_save_i && !native_bypass_c),
+        .ckpt_save_i        (ckpt_save_i && !native_bypass_c && !eff_pod_quiesce_c),
         .ckpt_save_id_i     (ckpt_save_id_i),
-        .arch_commit_i      (arch_commit_i && !native_bypass_c),
-        .rollback_valid_i   (rollback_valid_i && !native_bypass_c),
-        .rollback_to_arch_i (rollback_to_arch_i),
+        .arch_commit_i      (arch_commit_i && !native_bypass_c && !eff_pod_quiesce_c),
+        .rollback_valid_i   ((rollback_valid_i && !native_bypass_c) || eff_pod_quiesce_c),
+        .rollback_to_arch_i (eff_pod_quiesce_c ? 1'b1 : rollback_to_arch_i),
         .rollback_ckpt_id_i (rollback_ckpt_id_i),
-        .in_valid_i         (fe_emit_valid_q),
+        .in_valid_i         (ei_in_valid_c),
         .in_ready_o         (emit_in_ready_w),
-        .in_tpl_id_i        (fe_emit_tpl_q),
-        .in_pc_i            (fe_emit_pc_q),
-        .in_len_i           (fe_emit_len_q),
-        .in_field0_i        (fe_emit_f0_q),
-        .in_field1_i        (fe_emit_f1_q),
-        .emit_valid_o       (emit_valid_w),
-        .emit_class_o       (emit_class_o),
-        .emit_domain_o      (emit_domain_o),
-        .emit_rd_o          (emit_rd_o),
-        .emit_rs1_o         (emit_rs1_o),
-        .emit_rs2_o         (emit_rs2_o),
-        .emit_rs3_o         (emit_rs3_o),
-        .emit_imm_o         (emit_imm_o),
-        .emit_pc_o          (emit_pc_o),
-        .emit_op_o          (emit_op_o),
-        .emit_mem_size_o    (emit_mem_size_o),
-        .emit_use_imm_o     (emit_use_imm_o),
-        .emit_is_amo_o      (emit_is_amo_o),
-        .emit_amo_aq_o      (emit_amo_aq_o),
-        .emit_amo_rl_o      (emit_amo_rl_o),
-        .emit_ztso_o        (emit_ztso_o),
-        .emit_is_mmio_o     (emit_is_mmio_o),
-        .emit_is_linmem_o   (emit_is_linmem_o),
-        .emit_bounds_ok_o   (emit_bounds_ok_o),
-        .emit_is_ext_alu_o  (emit_is_ext_alu_o),
-        .emit_wr_aux6_o     (emit_wr_aux6_o),
-        .emit_rd_aux6_o     (emit_rd_aux6_o),
-        .emit_op_flag0_o    (emit_op_flag0_o),
-        .emit_op_flag1_o    (emit_op_flag1_o),
-        .emit_aux_ctrl_o    (emit_aux_ctrl_o),
-        .emit_macro_first_o (emit_macro_first_o),
-        .emit_macro_last_o  (emit_macro_last_o),
-        .emit_store_auth_o  (emit_store_auth_o),
+        .in_tpl_id_i        (ei_in_tpl_id_c),
+        .in_pc_i            (ei_in_pc_c),
+        .in_len_i           (ei_in_len_c),
+        .in_field0_i        (ei_in_f0_c),
+        .in_field1_i        (ei_in_f1_c),
+        .emit_valid_o       (ei_emit_valid_w),
+        .emit_class_o       (ei_emit_class_w),
+        .emit_domain_o      (ei_emit_domain_w),
+        .emit_rd_o          (ei_emit_rd_w),
+        .emit_rs1_o         (ei_emit_rs1_w),
+        .emit_rs2_o         (ei_emit_rs2_w),
+        .emit_rs3_o         (ei_emit_rs3_w),
+        .emit_imm_o         (ei_emit_imm_w),
+        .emit_pc_o          (ei_emit_pc_w),
+        .emit_op_o          (ei_emit_op_w),
+        .emit_mem_size_o    (ei_emit_mem_size_w),
+        .emit_use_imm_o     (ei_emit_use_imm_w),
+        .emit_is_amo_o      (ei_emit_is_amo_w),
+        .emit_amo_aq_o      (ei_emit_amo_aq_w),
+        .emit_amo_rl_o      (ei_emit_amo_rl_w),
+        .emit_ztso_o        (ei_emit_ztso_w),
+        .emit_is_mmio_o     (ei_emit_is_mmio_w),
+        .emit_is_linmem_o   (ei_emit_is_linmem_w),
+        .emit_bounds_ok_o   (ei_emit_bounds_ok_w),
+        .emit_is_ext_alu_o  (ei_emit_is_ext_alu_w),
+        .emit_wr_aux6_o     (ei_emit_wr_aux6_w),
+        .emit_rd_aux6_o     (ei_emit_rd_aux6_w),
+        .emit_op_flag0_o    (ei_emit_op_flag0_w),
+        .emit_op_flag1_o    (ei_emit_op_flag1_w),
+        .emit_aux_ctrl_o    (ei_emit_aux_ctrl_w),
+        .emit_macro_first_o (ei_emit_macro_first_w),
+        .emit_macro_last_o  (ei_emit_macro_last_w),
+        .emit_store_auth_o  (ei_emit_store_auth_w),
         .native_bypass_o    (emit_native_bypass_unused_w),
         .macro_inflight_o   (emit_macro_inflight_w),
         .macro_open_o       (emit_macro_open_w),
@@ -1462,12 +1657,12 @@ module mosaic_chimera_v2_fe #(
         .o_fold_ctr_o       (o_fold_ctr_o),
         .o_oob_trap_ctr_o   (o_oob_trap_ctr_o),
         .o_rollback_ctr_o   (o_rollback_ctr_o),
-        .f_s1_valid_o       (f_emit_s1_valid_o),
-        .f_s1_tpl_ok_o      (f_emit_s1_tpl_ok_o),
+        .f_s1_valid_o       (ei_f_s1_valid_w),
+        .f_s1_tpl_ok_o      (ei_f_s1_tpl_ok_w),
         .f_s1_advance_o     (emit_s1_adv_unused_w),
-        .f_s1_tpl_rdata_o   (f_emit_s1_tpl_rdata_o),
-        .f_s1_f0_o          (f_emit_s1_f0_o),
-        .f_s1_f1_o          (f_emit_s1_f1_o),
+        .f_s1_tpl_rdata_o   (ei_f_s1_tpl_rdata_w),
+        .f_s1_f0_o          (ei_f_s1_f0_w),
+        .f_s1_f1_o          (ei_f_s1_f1_w),
         .f_stack_rat_o      (f_emit_stack_rat_o),
         .f_stack_dom_o      (emit_stack_dom_unused_w),
         .f_arch_rat_o       (f_emit_arch_rat_o),
@@ -1477,19 +1672,392 @@ module mosaic_chimera_v2_fe #(
         .f_ckpt_dom_o       (emit_ckpt_dom_unused_w)
     );
 
+    assign f_emit_s1_valid_o     = ei_f_s1_valid_w[0 +: EMIT_W];
+    assign f_emit_s1_tpl_ok_o    = ei_f_s1_tpl_ok_w[0 +: EMIT_W];
+    assign f_emit_s1_tpl_rdata_o = ei_f_s1_tpl_rdata_w[0 +: EMIT_W*64];
+    assign f_emit_s1_f0_o        = ei_f_s1_f0_w[0 +: EMIT_W*64];
+    assign f_emit_s1_f1_o        = ei_f_s1_f1_w[0 +: EMIT_W*64];
+
+    // Generic R01-compliant leading-group stack-depth delta (`sp_delta_o`):
+    // sums per-lane stack net delta across leading lanes [0..EMIT_W-1] using only
+    // pack-loaded generic template kinds (zero hardcoded external ISA opcodes).
+    always_comb begin : comb_sp_delta_obs
+        logic [SP_W-1:0] sum_v;
+        logic [SP_W-1:0] d_v;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [63:0]     w_v;
+        /* verilator lint_on UNUSEDSIGNAL */
+        logic [3:0]      kind_v;
+        logic [1:0]      pop_v;
+        logic            push_v;
+        logic [5:0]      nop_v;
+
+        sum_v  = '0;
+        d_v    = '0;
+        w_v    = 64'd0;
+        kind_v = 4'd0;
+        pop_v  = 2'd0;
+        push_v = 1'b0;
+        nop_v  = 6'd0;
+
+        for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+            w_v    = ei_f_s1_tpl_rdata_w[i*64 +: 64];
+            kind_v = w_v[3:0];
+            pop_v  = w_v[7:6];
+            push_v = w_v[8];
+            nop_v  = w_v[21:16];
+            d_v    = '0;
+            if (!native_bypass_c && !eff_pod_quiesce_c && ctrl_stack_rat_en_w &&
+                ei_f_s1_valid_w[i] && ei_f_s1_tpl_ok_w[i]) begin
+                case (kind_v)
+                    4'd1, 4'd4: d_v = SP_W'(1);                // TPL_PUSH_LOCAL / TPL_PUSH_IMM
+                    4'd2:       d_v = SP_W'(0) - SP_W'(1);     // TPL_POP_LOCAL
+                    4'd3:       d_v = SP_W'(0);                // TPL_TEE_LOCAL
+                    4'd5: begin                                // TPL_STACK_OP
+                        case (nop_v)
+                            6'd0:    d_v = SP_W'(0) - SP_W'(1); // STK_DROP
+                            6'd1:    d_v = SP_W'(1);            // STK_DUP
+                            6'd3:    d_v = SP_W'(0) - SP_W'(2); // STK_SELECT
+                            default: d_v = SP_W'(0);
+                        endcase
+                    end
+                    4'd0, 4'd14, 4'd15: d_v = SP_W'(0);        // NOP / REG_DIRECT / TRAP
+                    default: begin
+                        case ({push_v, pop_v})
+                            3'b0_00: d_v = SP_W'(0);
+                            3'b0_01: d_v = SP_W'(0) - SP_W'(1);
+                            3'b0_10: d_v = SP_W'(0) - SP_W'(2);
+                            3'b0_11: d_v = SP_W'(0) - SP_W'(3);
+                            3'b1_00: d_v = SP_W'(1);
+                            3'b1_01: d_v = SP_W'(0);
+                            3'b1_10: d_v = SP_W'(0) - SP_W'(1);
+                            default: d_v = SP_W'(0) - SP_W'(2);
+                        endcase
+                    end
+                endcase
+            end
+            sum_v = sum_v + d_v;
+        end
+        sp_delta_o = sum_v;
+    end
+
+    // Emit output adapter:
+    //   * POD_HOOKS_EN == 1'b0: 100% direct zero-gate pass-through (identical to standalone v2 FE).
+    //   * POD_HOOKS_EN == 1'b1: 0-cycle pass-through for all normal 1..act_w cycles, plus a compact
+    //     2-entry overflow drain register for rare multi-uop AtomicMacro expansions (e.g. 3-uop
+    //     Zicond select / 2-uop CoW save) when operating in narrow 1W/2W slice or 1+1 fused mode.
+    if (!POD_HOOKS_EN) begin : g_emit_standalone
+            assign emit_spill_busy_w  = 1'b0;
+            assign emit_valid_w       = ei_emit_valid_w[0 +: EMIT_W];
+            assign emit_class_o       = ei_emit_class_w[0 +: EMIT_W*3];
+            assign emit_domain_o      = ei_emit_domain_w[0 +: EMIT_W*2];
+            assign emit_rd_o          = ei_emit_rd_w[0 +: EMIT_W*6];
+            assign emit_rs1_o         = ei_emit_rs1_w[0 +: EMIT_W*6];
+            assign emit_rs2_o         = ei_emit_rs2_w[0 +: EMIT_W*6];
+            assign emit_rs3_o         = ei_emit_rs3_w[0 +: EMIT_W*6];
+            assign emit_imm_o         = ei_emit_imm_w[0 +: EMIT_W*64];
+            assign emit_pc_o          = ei_emit_pc_w[0 +: EMIT_W*64];
+            assign emit_op_o          = ei_emit_op_w[0 +: EMIT_W*6];
+            assign emit_mem_size_o    = ei_emit_mem_size_w[0 +: EMIT_W*3];
+            assign emit_use_imm_o     = ei_emit_use_imm_w[0 +: EMIT_W];
+            assign emit_is_amo_o      = ei_emit_is_amo_w[0 +: EMIT_W];
+            assign emit_amo_aq_o      = ei_emit_amo_aq_w[0 +: EMIT_W];
+            assign emit_amo_rl_o      = ei_emit_amo_rl_w[0 +: EMIT_W];
+            assign emit_ztso_o        = ei_emit_ztso_w[0 +: EMIT_W];
+            assign emit_is_mmio_o     = ei_emit_is_mmio_w[0 +: EMIT_W];
+            assign emit_is_linmem_o   = ei_emit_is_linmem_w[0 +: EMIT_W];
+            assign emit_bounds_ok_o   = ei_emit_bounds_ok_w[0 +: EMIT_W];
+            assign emit_is_ext_alu_o  = ei_emit_is_ext_alu_w[0 +: EMIT_W];
+            assign emit_wr_aux6_o     = ei_emit_wr_aux6_w[0 +: EMIT_W];
+            assign emit_rd_aux6_o     = ei_emit_rd_aux6_w[0 +: EMIT_W];
+            assign emit_op_flag0_o    = ei_emit_op_flag0_w[0 +: EMIT_W];
+            assign emit_op_flag1_o    = ei_emit_op_flag1_w[0 +: EMIT_W];
+            assign emit_aux_ctrl_o    = ei_emit_aux_ctrl_w[0 +: EMIT_W*3];
+            assign emit_macro_first_o = ei_emit_macro_first_w[0 +: EMIT_W];
+            assign emit_macro_last_o  = ei_emit_macro_last_w[0 +: EMIT_W];
+            assign emit_store_auth_o  = ei_emit_store_auth_w[0 +: EMIT_W];
+
+            assign pod_hi_emit_valid_o       = {EMIT_W{1'b0}};
+            assign pod_hi_emit_class_o       = {(EMIT_W*3){1'b0}};
+            assign pod_hi_emit_domain_o      = {(EMIT_W*2){1'b0}};
+            assign pod_hi_emit_rd_o          = {(EMIT_W*6){1'b0}};
+            assign pod_hi_emit_rs1_o         = {(EMIT_W*6){1'b0}};
+            assign pod_hi_emit_rs2_o         = {(EMIT_W*6){1'b0}};
+            assign pod_hi_emit_rs3_o         = {(EMIT_W*6){1'b0}};
+            assign pod_hi_emit_imm_o         = {(EMIT_W*64){1'b0}};
+            assign pod_hi_emit_pc_o          = {(EMIT_W*64){1'b0}};
+            assign pod_hi_emit_op_o          = {(EMIT_W*6){1'b0}};
+            assign pod_hi_emit_mem_size_o    = {(EMIT_W*3){1'b0}};
+            assign pod_hi_emit_use_imm_o     = {EMIT_W{1'b0}};
+            assign pod_hi_emit_is_amo_o      = {EMIT_W{1'b0}};
+            assign pod_hi_emit_amo_aq_o      = {EMIT_W{1'b0}};
+            assign pod_hi_emit_amo_rl_o      = {EMIT_W{1'b0}};
+            assign pod_hi_emit_ztso_o        = {EMIT_W{1'b0}};
+            assign pod_hi_emit_is_mmio_o     = {EMIT_W{1'b0}};
+            assign pod_hi_emit_is_linmem_o   = {EMIT_W{1'b0}};
+            assign pod_hi_emit_bounds_ok_o   = {EMIT_W{1'b0}};
+            assign pod_hi_emit_is_ext_alu_o  = {EMIT_W{1'b0}};
+            assign pod_hi_emit_wr_aux6_o     = {EMIT_W{1'b0}};
+            assign pod_hi_emit_rd_aux6_o     = {EMIT_W{1'b0}};
+            assign pod_hi_emit_op_flag0_o    = {EMIT_W{1'b0}};
+            assign pod_hi_emit_op_flag1_o    = {EMIT_W{1'b0}};
+            assign pod_hi_emit_aux_ctrl_o    = {(EMIT_W*3){1'b0}};
+            assign pod_hi_emit_macro_first_o = {EMIT_W{1'b0}};
+            assign pod_hi_emit_macro_last_o  = {EMIT_W{1'b0}};
+            assign pod_hi_emit_store_auth_o  = {EMIT_W{1'b0}};
+        end else begin : g_emit_pod
+            // Pack each internal lane into a 185-bit flat vector for compact 2-entry spill.
+            localparam int unsigned UOP_PACK_W = 185;
+            localparam int unsigned OUT_SLOTS  = (POD_HOST_EN && (EMIT_INT_W >= (2 * EMIT_W)))
+                                                 ? (2 * EMIT_W)
+                                                 : EMIT_W;
+
+            logic [EMIT_INT_W*UOP_PACK_W-1:0]      ei_pack_c;
+            logic [1:0]                            espill_cnt_q;
+            // Unreset payload regs guarded strictly by resettable espill_cnt_q
+            // (slang-tidy [RegisterHasNoReset] clean).
+            logic [UOP_PACK_W-1:0]                 espill_uop0_q;
+            logic [UOP_PACK_W-1:0]                 espill_uop1_q;
+
+            logic                                  espill_clear_c;
+            logic                                  espill_use_wide_c;
+            logic                                  espill_cap_en_c;
+            logic                                  ovf0_v_c;
+            logic                                  ovf1_v_c;
+            logic [UOP_PACK_W-1:0]                 ovf0_u_c;
+            logic [UOP_PACK_W-1:0]                 ovf1_u_c;
+
+            logic [OUT_SLOTS-1:0]                  out_v_c;
+            logic [OUT_SLOTS*UOP_PACK_W-1:0]       out_u_c;
+
+            for (genvar g = 0; g < EMIT_INT_W; g++) begin : g_pack_ei
+                assign ei_pack_c[g*UOP_PACK_W +: UOP_PACK_W] = {
+                    ei_emit_store_auth_w[g],
+                    ei_emit_macro_last_w[g],
+                    ei_emit_macro_first_w[g],
+                    ei_emit_op_flag1_w[g],
+                    ei_emit_op_flag0_w[g],
+                    ei_emit_rd_aux6_w[g],
+                    ei_emit_wr_aux6_w[g],
+                    ei_emit_is_ext_alu_w[g],
+                    ei_emit_bounds_ok_w[g],
+                    ei_emit_is_linmem_w[g],
+                    ei_emit_is_mmio_w[g],
+                    ei_emit_ztso_w[g],
+                    ei_emit_amo_rl_w[g],
+                    ei_emit_amo_aq_w[g],
+                    ei_emit_is_amo_w[g],
+                    ei_emit_use_imm_w[g],
+                    ei_emit_aux_ctrl_w[g*3 +: 3],
+                    ei_emit_mem_size_w[g*3 +: 3],
+                    ei_emit_op_w[g*6 +: 6],
+                    ei_emit_pc_w[g*64 +: 64],
+                    ei_emit_imm_w[g*64 +: 64],
+                    ei_emit_rs3_w[g*6 +: 6],
+                    ei_emit_rs2_w[g*6 +: 6],
+                    ei_emit_rs1_w[g*6 +: 6],
+                    ei_emit_rd_w[g*6 +: 6],
+                    ei_emit_domain_w[g*2 +: 2],
+                    ei_emit_class_w[g*3 +: 3]
+                };
+            end
+
+            assign emit_spill_busy_w = (espill_cnt_q != 2'd0);
+            assign espill_clear_c    = native_bypass_c || eff_pod_quiesce_c || flush_i ||
+                                       rollback_valid_i || ctrl_cfg_clear_all_w ||
+                                       cstack_trap_c || fe_fault_valid_q || emit_trap_valid_w;
+            assign espill_use_wide_c = POD_HOST_EN && eff_pod_fused_host_c && (EMIT_INT_W >= (2 * EMIT_W));
+
+            // Select overflow lanes beyond active width (1W -> lanes 1..2; 2W -> lanes 2..3; 4W -> none)
+            if ((EMIT_W == 1) && (EMIT_INT_W >= 4)) begin : g_ovf_w1_i4
+                assign ovf0_v_c = espill_use_wide_c ? ei_emit_valid_w[2] : ei_emit_valid_w[1];
+                assign ovf0_u_c = espill_use_wide_c ? ei_pack_c[2*UOP_PACK_W +: UOP_PACK_W]
+                                                    : ei_pack_c[1*UOP_PACK_W +: UOP_PACK_W];
+                assign ovf1_v_c = espill_use_wide_c ? ei_emit_valid_w[3] : ei_emit_valid_w[2];
+                assign ovf1_u_c = espill_use_wide_c ? ei_pack_c[3*UOP_PACK_W +: UOP_PACK_W]
+                                                    : ei_pack_c[2*UOP_PACK_W +: UOP_PACK_W];
+            end else if ((EMIT_W == 1) && (EMIT_INT_W == 3)) begin : g_ovf_w1_i3
+                assign ovf0_v_c = ei_emit_valid_w[1];
+                assign ovf0_u_c = ei_pack_c[1*UOP_PACK_W +: UOP_PACK_W];
+                assign ovf1_v_c = ei_emit_valid_w[2];
+                assign ovf1_u_c = ei_pack_c[2*UOP_PACK_W +: UOP_PACK_W];
+            end else if ((EMIT_W == 2) && (EMIT_INT_W >= 4)) begin : g_ovf_w2_i4
+                assign ovf0_v_c = espill_use_wide_c ? 1'b0               : ei_emit_valid_w[2];
+                assign ovf0_u_c = espill_use_wide_c ? {UOP_PACK_W{1'b0}} : ei_pack_c[2*UOP_PACK_W +: UOP_PACK_W];
+                assign ovf1_v_c = espill_use_wide_c ? 1'b0               : ei_emit_valid_w[3];
+                assign ovf1_u_c = espill_use_wide_c ? {UOP_PACK_W{1'b0}} : ei_pack_c[3*UOP_PACK_W +: UOP_PACK_W];
+            end else begin : g_ovf_none
+                assign ovf0_v_c = 1'b0;
+                assign ovf0_u_c = {UOP_PACK_W{1'b0}};
+                assign ovf1_v_c = 1'b0;
+                assign ovf1_u_c = {UOP_PACK_W{1'b0}};
+            end
+
+            assign espill_cap_en_c = !espill_clear_c && out_ready_i && !emit_spill_busy_w && ovf0_v_c;
+
+            always_ff @(posedge clk_i) begin : ff_espill_ctrl
+                if (!rst_n_i) begin
+                    espill_cnt_q <= 2'd0;
+                end else if (espill_clear_c) begin
+                    espill_cnt_q <= 2'd0;
+                end else if (emit_spill_busy_w) begin
+                    if (out_ready_i) begin
+                        if ((EMIT_W == 1) && !espill_use_wide_c) begin
+                            espill_cnt_q <= espill_cnt_q - 2'd1;
+                        end else begin
+                            // Active width >= 2 drains 1..2 spilled uops in 1 cycle
+                            espill_cnt_q <= 2'd0;
+                        end
+                    end
+                end else if (espill_cap_en_c) begin
+                    espill_cnt_q <= ovf1_v_c ? 2'd2 : 2'd1;
+                end
+            end
+
+            always_ff @(posedge clk_i) begin : ff_espill_payload
+                if (emit_spill_busy_w && out_ready_i && (EMIT_W == 1) && !espill_use_wide_c) begin
+                    espill_uop0_q <= espill_uop1_q;
+                end else if (espill_cap_en_c) begin
+                    espill_uop0_q <= ovf0_u_c;
+                    espill_uop1_q <= ovf1_u_c;
+                end
+            end
+
+            // Per-slot output mux: 0-cycle direct pass-through when espill_cnt_q == 0!
+            for (genvar k = 0; k < OUT_SLOTS; k++) begin : g_pod_emit_out
+                if (k == 0) begin : g_slot0
+                    assign out_v_c[0] = espill_clear_c ? 1'b0
+                                        : (emit_spill_busy_w ? 1'b1 : ei_emit_valid_w[0]);
+                    assign out_u_c[0 +: UOP_PACK_W] = espill_clear_c ? {UOP_PACK_W{1'b0}}
+                                        : (emit_spill_busy_w ? espill_uop0_q : ei_pack_c[0 +: UOP_PACK_W]);
+                end else if (k == 1) begin : g_slot1
+                    logic slot1_en_c;
+                    assign slot1_en_c = (EMIT_W >= 2) || espill_use_wide_c;
+                    assign out_v_c[1] = (espill_clear_c || !slot1_en_c) ? 1'b0
+                                        : (emit_spill_busy_w ? (espill_cnt_q == 2'd2) : ei_emit_valid_w[1]);
+                    assign out_u_c[UOP_PACK_W +: UOP_PACK_W] = (espill_clear_c || !slot1_en_c) ? {UOP_PACK_W{1'b0}}
+                                        : (emit_spill_busy_w ? espill_uop1_q : ei_pack_c[UOP_PACK_W +: UOP_PACK_W]);
+                end else begin : g_slot_hi
+                    assign out_v_c[k] = (espill_clear_c || emit_spill_busy_w || !espill_use_wide_c)
+                                        ? 1'b0 : ei_emit_valid_w[k];
+                    assign out_u_c[k*UOP_PACK_W +: UOP_PACK_W] =
+                                        (espill_clear_c || emit_spill_busy_w || !espill_use_wide_c)
+                                        ? {UOP_PACK_W{1'b0}} : ei_pack_c[k*UOP_PACK_W +: UOP_PACK_W];
+                end
+            end
+
+            for (genvar k = 0; k < EMIT_W; k++) begin : g_unpack_lo
+                logic [UOP_PACK_W-1:0] u_lo_c;
+                assign u_lo_c                   = out_u_c[k*UOP_PACK_W +: UOP_PACK_W];
+                assign emit_valid_w[k]          = out_v_c[k];
+                assign emit_class_o[k*3 +: 3]   = u_lo_c[2:0];
+                assign emit_domain_o[k*2 +: 2]  = u_lo_c[4:3];
+                assign emit_rd_o[k*6 +: 6]      = u_lo_c[10:5];
+                assign emit_rs1_o[k*6 +: 6]     = u_lo_c[16:11];
+                assign emit_rs2_o[k*6 +: 6]     = u_lo_c[22:17];
+                assign emit_rs3_o[k*6 +: 6]     = u_lo_c[28:23];
+                assign emit_imm_o[k*64 +: 64]   = u_lo_c[92:29];
+                assign emit_pc_o[k*64 +: 64]    = u_lo_c[156:93];
+                assign emit_op_o[k*6 +: 6]      = u_lo_c[162:157];
+                assign emit_mem_size_o[k*3 +: 3]= u_lo_c[165:163];
+                assign emit_aux_ctrl_o[k*3 +: 3]= u_lo_c[168:166];
+                assign emit_use_imm_o[k]        = u_lo_c[169];
+                assign emit_is_amo_o[k]         = u_lo_c[170];
+                assign emit_amo_aq_o[k]         = u_lo_c[171];
+                assign emit_amo_rl_o[k]         = u_lo_c[172];
+                assign emit_ztso_o[k]           = u_lo_c[173];
+                assign emit_is_mmio_o[k]        = u_lo_c[174];
+                assign emit_is_linmem_o[k]      = u_lo_c[175];
+                assign emit_bounds_ok_o[k]      = u_lo_c[176];
+                assign emit_is_ext_alu_o[k]     = u_lo_c[177];
+                assign emit_wr_aux6_o[k]        = u_lo_c[178];
+                assign emit_rd_aux6_o[k]        = u_lo_c[179];
+                assign emit_op_flag0_o[k]       = u_lo_c[180];
+                assign emit_op_flag1_o[k]       = u_lo_c[181];
+                assign emit_macro_first_o[k]    = u_lo_c[182];
+                assign emit_macro_last_o[k]     = u_lo_c[183];
+                assign emit_store_auth_o[k]     = u_lo_c[184];
+            end
+
+            if (POD_HOST_EN && (OUT_SLOTS >= (2 * EMIT_W))) begin : g_unpack_hi
+                for (genvar k = 0; k < EMIT_W; k++) begin : g_hi_lane
+                    logic [UOP_PACK_W-1:0] u_hi_c;
+                    assign u_hi_c                          = out_u_c[(EMIT_W + k)*UOP_PACK_W +: UOP_PACK_W];
+                    assign pod_hi_emit_valid_o[k]          = out_v_c[EMIT_W + k];
+                    assign pod_hi_emit_class_o[k*3 +: 3]   = u_hi_c[2:0];
+                    assign pod_hi_emit_domain_o[k*2 +: 2]  = u_hi_c[4:3];
+                    assign pod_hi_emit_rd_o[k*6 +: 6]      = u_hi_c[10:5];
+                    assign pod_hi_emit_rs1_o[k*6 +: 6]     = u_hi_c[16:11];
+                    assign pod_hi_emit_rs2_o[k*6 +: 6]     = u_hi_c[22:17];
+                    assign pod_hi_emit_rs3_o[k*6 +: 6]     = u_hi_c[28:23];
+                    assign pod_hi_emit_imm_o[k*64 +: 64]   = u_hi_c[92:29];
+                    assign pod_hi_emit_pc_o[k*64 +: 64]    = u_hi_c[156:93];
+                    assign pod_hi_emit_op_o[k*6 +: 6]      = u_hi_c[162:157];
+                    assign pod_hi_emit_mem_size_o[k*3 +: 3]= u_hi_c[165:163];
+                    assign pod_hi_emit_aux_ctrl_o[k*3 +: 3]= u_hi_c[168:166];
+                    assign pod_hi_emit_use_imm_o[k]        = u_hi_c[169];
+                    assign pod_hi_emit_is_amo_o[k]         = u_hi_c[170];
+                    assign pod_hi_emit_amo_aq_o[k]         = u_hi_c[171];
+                    assign pod_hi_emit_amo_rl_o[k]         = u_hi_c[172];
+                    assign pod_hi_emit_ztso_o[k]           = u_hi_c[173];
+                    assign pod_hi_emit_is_mmio_o[k]        = u_hi_c[174];
+                    assign pod_hi_emit_is_linmem_o[k]      = u_hi_c[175];
+                    assign pod_hi_emit_bounds_ok_o[k]      = u_hi_c[176];
+                    assign pod_hi_emit_is_ext_alu_o[k]     = u_hi_c[177];
+                    assign pod_hi_emit_wr_aux6_o[k]        = u_hi_c[178];
+                    assign pod_hi_emit_rd_aux6_o[k]        = u_hi_c[179];
+                    assign pod_hi_emit_op_flag0_o[k]       = u_hi_c[180];
+                    assign pod_hi_emit_op_flag1_o[k]       = u_hi_c[181];
+                    assign pod_hi_emit_macro_first_o[k]    = u_hi_c[182];
+                    assign pod_hi_emit_macro_last_o[k]     = u_hi_c[183];
+                    assign pod_hi_emit_store_auth_o[k]     = u_hi_c[184];
+                end
+            end else begin : g_unpack_hi_zero
+                assign pod_hi_emit_valid_o       = {EMIT_W{1'b0}};
+                assign pod_hi_emit_class_o       = {(EMIT_W*3){1'b0}};
+                assign pod_hi_emit_domain_o      = {(EMIT_W*2){1'b0}};
+                assign pod_hi_emit_rd_o          = {(EMIT_W*6){1'b0}};
+                assign pod_hi_emit_rs1_o         = {(EMIT_W*6){1'b0}};
+                assign pod_hi_emit_rs2_o         = {(EMIT_W*6){1'b0}};
+                assign pod_hi_emit_rs3_o         = {(EMIT_W*6){1'b0}};
+                assign pod_hi_emit_imm_o         = {(EMIT_W*64){1'b0}};
+                assign pod_hi_emit_pc_o          = {(EMIT_W*64){1'b0}};
+                assign pod_hi_emit_op_o          = {(EMIT_W*6){1'b0}};
+                assign pod_hi_emit_mem_size_o    = {(EMIT_W*3){1'b0}};
+                assign pod_hi_emit_use_imm_o     = {EMIT_W{1'b0}};
+                assign pod_hi_emit_is_amo_o      = {EMIT_W{1'b0}};
+                assign pod_hi_emit_amo_aq_o      = {EMIT_W{1'b0}};
+                assign pod_hi_emit_amo_rl_o      = {EMIT_W{1'b0}};
+                assign pod_hi_emit_ztso_o        = {EMIT_W{1'b0}};
+                assign pod_hi_emit_is_mmio_o     = {EMIT_W{1'b0}};
+                assign pod_hi_emit_is_linmem_o   = {EMIT_W{1'b0}};
+                assign pod_hi_emit_bounds_ok_o   = {EMIT_W{1'b0}};
+                assign pod_hi_emit_is_ext_alu_o  = {EMIT_W{1'b0}};
+                assign pod_hi_emit_wr_aux6_o     = {EMIT_W{1'b0}};
+                assign pod_hi_emit_rd_aux6_o     = {EMIT_W{1'b0}};
+                assign pod_hi_emit_op_flag0_o    = {EMIT_W{1'b0}};
+                assign pod_hi_emit_op_flag1_o    = {EMIT_W{1'b0}};
+                assign pod_hi_emit_aux_ctrl_o    = {(EMIT_W*3){1'b0}};
+                assign pod_hi_emit_macro_first_o = {EMIT_W{1'b0}};
+                assign pod_hi_emit_macro_last_o  = {EMIT_W{1'b0}};
+                assign pod_hi_emit_store_auth_o  = {EMIT_W{1'b0}};
+            end
+        end
+
     // -------------------------------------------------------------------------
     // 7. Top-Level Status, Trap Arbitration & Telemetry Assignments
     // -------------------------------------------------------------------------
     assign fe_macro_inflight_c = !native_bypass_c &&
-                                 (emit_macro_inflight_w || (|fe_emit_valid_q) ||
-                                  (fe_state_q != FE_IDLE) ||
+                                 (emit_macro_inflight_w || emit_spill_busy_w ||
+                                  (|fe_emit_valid_q) || (fe_state_q != FE_IDLE) ||
                                   (bbuf_cnt_q != 3'd0) || spill_valid_q || parse_busy_w);
 
     assign cfg_ready_o            = ctrl_cfg_ready_w;
     assign cfg_reject_o           = ctrl_cfg_reject_w || ext_cfg_reject_q;
 
-    assign fetch_ready_o          = warm_fire_c || parse_req_valid_c;
-    assign fetch_consumed_valid_o = warm_fire_c || ((fe_state_q == FE_PARSE_WAIT) && parse_accept_w);
+    assign fetch_ready_o          = !eff_pod_quiesce_c && (warm_fire_c || parse_req_valid_c);
+    assign fetch_consumed_valid_o = !eff_pod_quiesce_c &&
+                                    (warm_fire_c || ((fe_state_q == FE_PARSE_WAIT) && parse_accept_w));
     assign fetch_consumed_bytes_o = warm_fire_c
                                     ? cbc_insn_len_w
                                     : (((fe_state_q == FE_PARSE_WAIT) && parse_accept_w)
@@ -1500,7 +2068,7 @@ module mosaic_chimera_v2_fe #(
                                        ? 3'd1 : 3'd0);
     assign fetch_duc_hit_o        = warm_fire_c;
 
-    assign emit_valid_o           = native_bypass_c ? {EMIT_W{1'b0}} : emit_valid_w;
+    assign emit_valid_o           = (native_bypass_c || eff_pod_quiesce_c) ? {EMIT_W{1'b0}} : emit_valid_w;
 
     assign cstack_br_valid_o      = cstack_br_valid_c;
     assign cstack_br_target_o     = cstack_br_target_c;
@@ -1521,11 +2089,11 @@ module mosaic_chimera_v2_fe #(
     assign chimera_entered_o      = ctrl_entered_w;
     assign freeze_admission_o     = ctrl_freeze_w;
     assign pack_req_ztso_o        = ctrl_pack_req_ztso_w;
-    assign ztso_en_o              = !native_bypass_c && ctrl_ztso_en_w;
+    assign ztso_en_o              = !native_bypass_c && !eff_pod_quiesce_c && ctrl_ztso_en_w;
     assign macro_inflight_o       = fe_macro_inflight_c;
-    assign macro_open_o           = !native_bypass_c && emit_macro_open_w;
+    assign macro_open_o           = !native_bypass_c && !eff_pod_quiesce_c && emit_macro_open_w;
 
-    assign oob_trap_o             = !native_bypass_c && emit_trap_valid_w &&
+    assign oob_trap_o             = !native_bypass_c && !eff_pod_quiesce_c && emit_trap_valid_w &&
                                     (emit_trap_code_w == FAULT_LINMEM_OOB);
 
     always_comb begin : comb_trap_arb
@@ -1534,7 +2102,7 @@ module mosaic_chimera_v2_fe #(
         trap_pc_o    = 64'd0;
         trap_tval_o  = 64'd0;
 
-        if (!native_bypass_c) begin
+        if (!native_bypass_c && !eff_pod_quiesce_c) begin
             if (emit_trap_valid_w) begin
                 trap_valid_o = 1'b1;
                 trap_code_o  = emit_trap_code_w;
@@ -1553,6 +2121,16 @@ module mosaic_chimera_v2_fe #(
             end
         end
     end
+
+    assign pod_dec_valid_o          = fe_emit_valid_q;
+    assign pod_dec_tpl_id_o         = fe_emit_tpl_q;
+    assign pod_dec_pc_o             = fe_emit_pc_q;
+    assign pod_dec_len_o            = fe_emit_len_q;
+    assign pod_dec_f0_o             = fe_emit_f0_q;
+    assign pod_dec_f1_o             = fe_emit_f1_q;
+    assign pod_pre_emit_busy_o      = (fe_state_q != FE_IDLE) || (bbuf_cnt_q != 3'd0) ||
+                                      spill_valid_q || parse_busy_w;
+    assign pod_emit_in_ready_o      = emit_in_ready_w && !emit_spill_busy_w && !eff_pod_quiesce_c;
 
     assign o_cstack_push_ctr_o      = cstack_push_ctr_q;
     assign o_cstack_pop_ctr_o       = cstack_pop_ctr_q;
