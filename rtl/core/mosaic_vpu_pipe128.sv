@@ -21,10 +21,10 @@
 //   * `VEC_FP64_MODE = 0` (`TRAP`): ZERO FP64 hardware in the VPU; any FP64
 //     vector op raises `fp64_trap_o` & `rsp_illegal_o` with zero VRF writes.
 //   * `VEC_FP64_MODE = 1` (`SPLIT_2PHASE`): ZERO independent per-lane FP64
-//     arrays; ONE shared deeply-pipelined `mosaic_fpu` (`SLIM_VPU_FP64 = 1`)
-//     across the entire VPU with registered `f32_to_f64_exact` pre-stage and
-//     1-element/cycle micro-sequencer (2 phases L1, 4 phases L2), 100% IEEE-754
-//     bit-exact with lossless backpressure.
+//     arrays; ONE compact 1x-per-VPU shared 53-bit AUX engine (`1x 18x18` split
+//     mul + shared 54b CPA / 108b align / 57b DIV-SQRT) with registered
+//     `f32_to_f64_exact` pre-stage and 1-element/phase micro-sequencer (2
+//     phases L1, 4 phases L2), 100% IEEE-754 bit-exact with lossless backpressure.
 //   * Optional built-in reset-free `2R1W` `$mem_v2` VRF SRAM (`INTERNAL_VRF=1`).
 //   * Zero `$mod`/`$div`/`$dlatch`; strict Verilator `-Wall` and `slang-tidy`
 //     `[RegisterHasNoReset]` clean; Sky130HD `nand2_1`/`a21oi_1` DE hygiene.
