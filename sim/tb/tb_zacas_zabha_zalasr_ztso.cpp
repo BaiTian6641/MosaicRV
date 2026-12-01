@@ -47,10 +47,11 @@ constexpr uint64_t kMstatusMprvU = (1ull << 17);                // MPRV=1, MPP=U
 constexpr uint64_t kMstatusMprvS = (1ull << 17) | (1ull << 11); // MPRV=1, MPP=S(01)
 constexpr uint64_t kPmm7         = (2ull << 32);                // PMM=10 (PMLEN=7)
 
-constexpr uint32_t X0 = 0, T0 = 5, T1 = 6, S0 = 8, S1 = 9,
-                   A0 = 10, A1 = 11, A2 = 12, A3 = 13, T4 = 29, T5 = 30, T6 = 31;
+constexpr uint32_t X0 = 0, X1 = 1, T0 = 5, T1 = 6, S0 = 8, S1 = 9,
+                   A0 = 10, A1 = 11, A2 = 12, A3 = 13, A4 = 14, A5 = 15,
+                   T4 = 29, T5 = 30, T6 = 31;
 
-constexpr uint32_t F3_B = 0, F3_H = 1, F3_W = 2, F3_D = 3;
+constexpr uint32_t F3_B = 0, F3_H = 1, F3_W = 2, F3_D = 3, F3_Q = 4;
 
 constexpr uint64_t kMaxCycles   = 400000;
 constexpr uint64_t kStallCycles = 40000;
@@ -1204,6 +1205,212 @@ void TestZalasrDualMemOrdering(Vmosaic_core_tb* dut) {
   std::printf("[PASS] Scenario 6: Zalasr back-to-back dual-mem ordering (aq/rl bus flags & strict acquire/release order)\n");
 }
 
+// ============================================================================
+// Scenario 7: Wave 14C-2 RV64 Zacas 128-bit amocas.q (funct3=3'b100, Zama16b)
+//   - 128b compare-hit: atomic 16B swap, returns {old_lo, old_hi} in (rd, rd+1)
+//   - 128b compare-miss (lo differs & lo-match/hi-differs): ZERO write beats
+//     (zero partial store leak!), returns {old_lo, old_hi} in (rd, rd+1)
+//   - rd == x0: compares vs 128'd0, leaves BOTH x0 and x1 completely untouched
+//   - rs2 == x0: swaps in 128'd0
+//   - odd rd / odd rs2: traps Illegal Instruction (cause=2), zero bus beats
+//   - 16B-misaligned (+4, +8): traps Store/AMO Address Misaligned (cause=6),
+//     zero bus beats
+//   - PMP deny: traps Store/AMO Access Fault (cause=7), zero bus beats
+// ============================================================================
+void TestAmocasQ128(Vmosaic_core_tb* dut) {
+  ProgImage img;
+  mosaic::MemoryModel mem;
+  Asm a(kRamBase);
+
+  // All 16B-aligned scratch slots (kScratch = 0x80003000)
+  const uint64_t kSlotHit    = kScratch + 0x00;  // 16B hit
+  const uint64_t kSlotMissLo = kScratch + 0x10;  // 16B miss on low dword
+  const uint64_t kSlotMissHi = kScratch + 0x20;  // 16B miss on high dword (lo matches!)
+  const uint64_t kSlotRdX0   = kScratch + 0x30;  // rd == x0 (hit then miss)
+  const uint64_t kSlotRs2X0  = kScratch + 0x40;  // rs2 == x0 (swap in 128'd0)
+
+  WriteMem64(&mem, kSlotHit + 0,    0x1122334455667788ull);
+  WriteMem64(&mem, kSlotHit + 8,    0x99AABBCCDDEEFF00ull);
+  WriteMem64(&mem, kSlotMissLo + 0, 0xCAFEBABE00001111ull);
+  WriteMem64(&mem, kSlotMissLo + 8, 0xDEADFACE22223333ull);
+  WriteMem64(&mem, kSlotMissHi + 0, 0x0123456789ABCDEFull);
+  WriteMem64(&mem, kSlotMissHi + 8, 0xFEDCBA9876543210ull);
+  WriteMem64(&mem, kSlotRdX0 + 0,   0x0000000000000000ull);
+  WriteMem64(&mem, kSlotRdX0 + 8,   0x0000000000000000ull);
+  WriteMem64(&mem, kSlotRs2X0 + 0,  0xAAAAAAAAAAAAAAAAull);
+  WriteMem64(&mem, kSlotRs2X0 + 8,  0x5555555555555555ull);
+
+  a.La(T0, "handler");
+  a.Csrrw(X0, kCrMtvec, T0);
+  // PMP entry 0 covers 2 MiB RAM for MPRV U-mode deny test
+  a.Li32(T0, static_cast<uint32_t>(kPmpAddr0));
+  a.Csrrw(X0, kCrPmpaddr0, T0);
+  a.Li32(T0, static_cast<uint32_t>(kPmpCfg0));
+  a.Csrrw(X0, kCrPmpcfg0, T0);
+
+  a.Li32(S0, static_cast<uint32_t>(kFrame + 0x100));  // trap log pointer
+  a.Li32(S1, static_cast<uint32_t>(kFrame));          // result frame
+
+  // 7a. amocas.q HIT: (A2,A3) matches mem, swaps in (A4,A5), returns old in (A2,A3)
+  a.Li32(A0, static_cast<uint32_t>(kSlotHit));
+  a.Li64(A2, 0x1122334455667788ull, T6);
+  a.Li64(A3, 0x99AABBCCDDEEFF00ull, T6);
+  a.Li64(A4, 0xF0E1D2C3B4A59687ull, T6);
+  a.Li64(A5, 0x78695A4B3C2D1E0Full, T6);
+  a.Amocas(F3_Q, 1, 1, A2, A4, A0);  // amocas.q.aqrl a2, a4, (a0)
+  a.Sd(A2, S1, 0);
+  a.Sd(A3, S1, 8);
+
+  // 7b. amocas.q MISS (low dword differs): ZERO store beats, returns old pair
+  a.Li32(A0, static_cast<uint32_t>(kSlotMissLo));
+  a.Li64(A2, 0xCAFEBABE00001112ull, T6);  // lo differs by 1
+  a.Li64(A3, 0xDEADFACE22223333ull, T6);  // hi matches
+  a.Li64(A4, 0x1111111111111111ull, T6);
+  a.Li64(A5, 0x2222222222222222ull, T6);
+  a.Amocas(F3_Q, 1, 0, A2, A4, A0);
+  a.Sd(A2, S1, 16);
+  a.Sd(A3, S1, 24);
+
+  // 7c. amocas.q MISS (low dword MATCHES, high dword differs): ZERO partial store leak!
+  a.Li32(A0, static_cast<uint32_t>(kSlotMissHi));
+  a.Li64(A2, 0x0123456789ABCDEFull, T6);  // lo matches!
+  a.Li64(A3, 0xFEDCBA9876543211ull, T6);  // hi differs by 1!
+  a.Li64(A4, 0x3333333333333333ull, T6);
+  a.Li64(A5, 0x4444444444444444ull, T6);
+  a.Amocas(F3_Q, 0, 1, A2, A4, A0);
+  a.Sd(A2, S1, 32);
+  a.Sd(A3, S1, 40);
+
+  // 7d. amocas.q rd == x0: HIT on {0,0} then MISS on non-zero; x0==0 & x1 untouched!
+  a.Li64(X1, 0xA1B2C3D4E5F60718ull, T6);
+  a.Li32(A0, static_cast<uint32_t>(kSlotRdX0));
+  a.Li64(A4, 0x13579BDF2468ACE0ull, T6);
+  a.Li64(A5, 0x0ECA8642FDB97531ull, T6);
+  a.Amocas(F3_Q, 1, 1, X0, A4, A0);       // HIT (mem=={0,0}) -> writes {A4,A5}
+  a.Li64(A4, 0xFFFFFFFFFFFFFFFFull, T6);
+  a.Li64(A5, 0xFFFFFFFFFFFFFFFFull, T6);
+  a.Amocas(F3_Q, 0, 0, X0, A4, A0);       // MISS (mem!={0,0}) -> unchanged, 0 writes
+  a.Addi(T0, X0, 0);
+  a.Sd(T0, S1, 48);                       // x0 must remain 0
+  a.Sd(X1, S1, 56);                       // x1 must remain 0xA1B2C3D4E5F60718
+
+  // 7e. amocas.q rs2 == x0: HIT swaps in 128'd0, returns old pair in (A2,A3)
+  a.Li32(A0, static_cast<uint32_t>(kSlotRs2X0));
+  a.Li64(A2, 0xAAAAAAAAAAAAAAAAull, T6);
+  a.Li64(A3, 0x5555555555555555ull, T6);
+  a.Amocas(F3_Q, 1, 1, A2, X0, A0);
+  a.Sd(A2, S1, 64);
+  a.Sd(A3, S1, 72);
+
+  // 7f. Odd rd (A1 = x11) & odd rs2 (A5 = x15) -> Illegal Instruction (cause=2)
+  a.Li32(A0, static_cast<uint32_t>(kSlotHit));
+  a.Amocas(F3_Q, 0, 0, A1, A4, A0);       // trap #0: mcause=2 (odd rd)
+  a.Amocas(F3_Q, 0, 0, A2, A5, A0);       // trap #1: mcause=2 (odd rs2)
+
+  // 7g. 16B-misaligned addresses (+4 and +8) -> Store/AMO Misaligned (cause=6)
+  a.Li32(A0, static_cast<uint32_t>(kSlotHit + 4));
+  a.Amocas(F3_Q, 0, 0, A2, A4, A0);       // trap #2: mcause=6, mtval=kSlotHit+4
+  a.Li32(A0, static_cast<uint32_t>(kSlotHit + 8));
+  a.Amocas(F3_Q, 0, 0, A2, A4, A0);       // trap #3: mcause=6, mtval=kSlotHit+8
+
+  // 7h. PMP deny on 16B-aligned amocas.q (MPRV=1, MPP=U, 0x90000000 outside RAM)
+  a.Li32(T0, static_cast<uint32_t>(kMstatusMprvU));
+  a.Csrrw(X0, kCrMstatus, T0);
+  a.Li32(A0, 0x90000000u);
+  a.Amocas(F3_Q, 0, 0, A2, A4, A0);       // trap #4: mcause=7, mtval=0x90000000
+  a.Csrrw(X0, kCrMstatus, X0);
+
+  EmitToHost(&a);
+  EmitSkipTrapHandler(&a);
+  a.Resolve();
+  a.Finish(&img);
+
+  Harness h(dut, &img, &mem, "AmocasQ128");
+  h.Reset();
+  h.RunUntilToHost();
+
+  // Verify returned 128-bit register pairs
+  CheckEq("7a hit old_lo",    ReadMem64(&mem, kFrame + 0),  0x1122334455667788ull);
+  CheckEq("7a hit old_hi",    ReadMem64(&mem, kFrame + 8),  0x99AABBCCDDEEFF00ull);
+  CheckEq("7b miss_lo old_lo", ReadMem64(&mem, kFrame + 16), 0xCAFEBABE00001111ull);
+  CheckEq("7b miss_lo old_hi", ReadMem64(&mem, kFrame + 24), 0xDEADFACE22223333ull);
+  CheckEq("7c miss_hi old_lo", ReadMem64(&mem, kFrame + 32), 0x0123456789ABCDEFull);
+  CheckEq("7c miss_hi old_hi", ReadMem64(&mem, kFrame + 40), 0xFEDCBA9876543210ull);
+  CheckEq("7d rd=x0 x0==0",   ReadMem64(&mem, kFrame + 48), 0ull);
+  CheckEq("7d rd=x0 x1 intact", ReadMem64(&mem, kFrame + 56), 0xA1B2C3D4E5F60718ull);
+  CheckEq("7e rs2=x0 old_lo", ReadMem64(&mem, kFrame + 64), 0xAAAAAAAAAAAAAAAAull);
+  CheckEq("7e rs2=x0 old_hi", ReadMem64(&mem, kFrame + 72), 0x5555555555555555ull);
+
+  // Verify 128-bit memory contents
+  CheckEq("7a hit mem_lo",    ReadMem64(&mem, kSlotHit + 0),    0xF0E1D2C3B4A59687ull);
+  CheckEq("7a hit mem_hi",    ReadMem64(&mem, kSlotHit + 8),    0x78695A4B3C2D1E0Full);
+  CheckEq("7b miss_lo mem_lo", ReadMem64(&mem, kSlotMissLo + 0), 0xCAFEBABE00001111ull);
+  CheckEq("7b miss_lo mem_hi", ReadMem64(&mem, kSlotMissLo + 8), 0xDEADFACE22223333ull);
+  CheckEq("7c miss_hi mem_lo", ReadMem64(&mem, kSlotMissHi + 0), 0x0123456789ABCDEFull);
+  CheckEq("7c miss_hi mem_hi", ReadMem64(&mem, kSlotMissHi + 8), 0xFEDCBA9876543210ull);
+  CheckEq("7d rd=x0 mem_lo",  ReadMem64(&mem, kSlotRdX0 + 0),   0x13579BDF2468ACE0ull);
+  CheckEq("7d rd=x0 mem_hi",  ReadMem64(&mem, kSlotRdX0 + 8),   0x0ECA8642FDB97531ull);
+  CheckEq("7e rs2=x0 mem_lo", ReadMem64(&mem, kSlotRs2X0 + 0),  0ull);
+  CheckEq("7e rs2=x0 mem_hi", ReadMem64(&mem, kSlotRs2X0 + 8),  0ull);
+
+  // Verify exact bus beats: ZERO write beats on misses, ZERO beats on faults
+  int hit_rd = 0, hit_wr = 0;
+  int miss_lo_rd = 0, miss_lo_wr = 0;
+  int miss_hi_rd = 0, miss_hi_wr = 0;
+  int rdx0_rd = 0, rdx0_wr = 0;
+  int rs2x0_wr = 0;
+  int fault_beats = 0;
+  for (const auto& b : h.beats()) {
+    if (b.addr == kSlotHit || b.addr == kSlotHit + 8) {
+      if (b.amo && b.amo_op == 9) {
+        if (b.we) ++hit_wr;
+        else ++hit_rd;
+      }
+    }
+    if (b.addr == kSlotMissLo || b.addr == kSlotMissLo + 8) {
+      if (b.we) ++miss_lo_wr;
+      else ++miss_lo_rd;
+    }
+    if (b.addr == kSlotMissHi || b.addr == kSlotMissHi + 8) {
+      if (b.we) ++miss_hi_wr;
+      else ++miss_hi_rd;
+    }
+    if (b.addr == kSlotRdX0 || b.addr == kSlotRdX0 + 8) {
+      if (b.we) ++rdx0_wr;
+      else ++rdx0_rd;
+    }
+    if (b.addr == kSlotRs2X0 || b.addr == kSlotRs2X0 + 8) {
+      if (b.we) ++rs2x0_wr;
+    }
+    if (b.addr == kSlotHit + 4 || b.addr == 0x90000000ull || b.addr == 0x90000008ull) {
+      ++fault_beats;
+    }
+  }
+  CheckEq("7a hit read beats",  hit_rd, 2);
+  CheckEq("7a hit write beats", hit_wr, 2);
+  CheckEq("7b miss_lo read beats",  miss_lo_rd, 2);
+  CheckEq("7b miss_lo write beats (ZERO leak)", miss_lo_wr, 0);
+  CheckEq("7c miss_hi read beats",  miss_hi_rd, 2);
+  CheckEq("7c miss_hi write beats (ZERO partial store leak)", miss_hi_wr, 0);
+  CheckEq("7d rd=x0 total read beats (hit+miss)",  rdx0_rd, 4);
+  CheckEq("7d rd=x0 total write beats (hit only)", rdx0_wr, 2);
+  CheckEq("7e rs2=x0 write beats", rs2x0_wr, 2);
+  CheckEq("7f-7h fault bus beats", fault_beats, 0);
+
+  // Verify 5 expected traps
+  CheckEq("7f-7h trap count", h.traps().size(), 5);
+  CheckEq("trap0 cause (odd rd illegal)",  ReadMem64(&mem, kFrame + 0x100), 2);
+  CheckEq("trap1 cause (odd rs2 illegal)", ReadMem64(&mem, kFrame + 0x110), 2);
+  CheckEq("trap2 cause (misalign +4)",     ReadMem64(&mem, kFrame + 0x120), 6);
+  CheckEq("trap2 tval  (misalign +4)",     ReadMem64(&mem, kFrame + 0x128), kSlotHit + 4);
+  CheckEq("trap3 cause (misalign +8)",     ReadMem64(&mem, kFrame + 0x130), 6);
+  CheckEq("trap3 tval  (misalign +8)",     ReadMem64(&mem, kFrame + 0x138), kSlotHit + 8);
+  CheckEq("trap4 cause (PMP deny)",        ReadMem64(&mem, kFrame + 0x140), 7);
+  CheckEq("trap4 tval  (PMP deny)",        ReadMem64(&mem, kFrame + 0x148), 0x90000000ull);
+
+  std::printf("[PASS] Scenario 7: Zacas 128-bit amocas.q (hit/miss/zero-partial-leak/rd=x0/rs2=x0/odd-reg-illegal/16B-misalign/PMP)\n");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1224,6 +1431,7 @@ int main(int argc, char** argv) {
       TestZtsoCsr(&dut);
       TestPointerMaskingAtomics(&dut);
       TestZalasrDualMemOrdering(&dut);
+      TestAmocasQ128(&dut);
     } catch (const Failure& f) {
       std::fprintf(stderr, "[FAIL] %s\n", f.what.c_str());
       dut.final();
@@ -1257,7 +1465,9 @@ int main(int argc, char** argv) {
     reporter.Check(true, "Scenario 5: Smnpm + Ssnpm AGU pointer masking");
     TestZalasrDualMemOrdering(&dut);
     reporter.Check(true, "Scenario 6: Zalasr back-to-back dual-mem ordering");
-    detail = "scenarios=6 checks=" + Dec(reporter.checks()) +
+    TestAmocasQ128(&dut);
+    reporter.Check(true, "Scenario 7: Zacas 128-bit amocas.q (Zama16b)");
+    detail = "scenarios=7 checks=" + Dec(reporter.checks()) +
              " seed=" + Dec(options.seed);
   } catch (const Failure& f) {
     reporter.Mismatch(f.what, "Wave 13B-5 Zacas/Zabha/Zalasr/Ztso contract holds",

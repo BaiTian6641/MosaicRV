@@ -93,19 +93,19 @@ module mosaic_amo_unit (
     output logic                       held_is_amo_o,
     output logic                       held_is_sc_o,
 
-    // ------------------------------------------- Wave 13B-5: Zacas CAS engine
+    // ------------------------------------------- Wave 13B-5 / 14C-2: Zacas CAS engine
     // Strictly atomic read-compare-conditional-write FSM for scalar amocas.{b,h,w,d}
-    // (scope limit: RV64 128-bit pair amocas.q / funct3=100 is not implemented here
-    // and traps illegal at decode).
+    // and RV64 128-bit pair amocas.q (`funct3=3'b100`, Zama16b 16B atomic granule
+    // when `cas_q_en_i == 1'b1`).
     // Runs at the core's non-speculative ROB-head serialization point:
-    //   1. Checks alignment first (EXC_STORE_MISALIGNED), then PMP (EXC_STORE_ACCESS);
-    //      faults produce zero memory beats.
-    //   2. Issues atomic read beat (`amo=1, we=0`); on compare-miss (`old != exp`),
-    //      suppresses the write beat completely (zero store leak) and returns
-    //      sign-extended `old`.
-    //   3. On compare-hit (`old == exp`), holds `cas_lock_o` continuously into
-    //      the atomic write beat (`amo=1, we=1`) replacing ONLY the addressed
-    //      bytes via `mosaic_amo_alu`, then returns sign-extended `old`.
+    //   1. Checks alignment first (EXC_STORE_MISALIGNED; 16B aligned for amocas.q),
+    //      then PMP (EXC_STORE_ACCESS); faults produce zero memory beats.
+    //   2. Issues atomic read beat(s) (`amo=1, we=0`); on compare-miss
+    //      (`old != exp`, or `old_lo != exp_lo || old_hi != exp_hi` for amocas.q),
+    //      suppresses all write beats completely (zero partial store leak) and
+    //      returns sign-extended `old` (plus `old_hi` on `cas_rsp_data_hi_o`).
+    //   3. On compare-hit, holds `cas_lock_o` continuously into the atomic write
+    //      beat(s) (`amo=1, we=1`), then returns `old` (and `old_hi` for amocas.q).
     input  logic                       cas_req_valid_i    = 1'b0,
     output logic                       cas_req_ready_o,
     input  mosaic_uop_pkg::uop_id_t    cas_req_id_i       = '0,
@@ -114,6 +114,9 @@ module mosaic_amo_unit (
     input  logic [2:0]                 cas_req_size_i     = 3'd0,
     input  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] cas_req_swap_i  = '0,
     input  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] cas_req_exp_i   = '0,
+    input  logic                       cas_q_en_i         = 1'b0,
+    input  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] cas_req_swap_hi_i = '0,
+    input  logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] cas_req_exp_hi_i  = '0,
     input  logic                       cas_req_aq_i       = 1'b0,
     input  logic                       cas_req_rl_i       = 1'b0,
     input  logic                       cas_req_pmp_deny_i = 1'b0,
@@ -121,6 +124,8 @@ module mosaic_amo_unit (
     output logic                       cas_rsp_valid_o,
     input  logic                       cas_rsp_ready_i    = 1'b0,
     output mosaic_uop_pkg::lsu_rsp_t   cas_rsp_o,
+    output logic [mosaic_cfg_pkg::MOSAIC_XLEN-1:0] cas_rsp_data_hi_o,
+    output logic                       cas_rsp_is_q_o,
 
     output logic                       cas_mem_req_valid_o,
     input  logic                       cas_mem_req_ready_i = 1'b0,
@@ -168,6 +173,11 @@ module mosaic_amo_unit (
   logic [2:0]              cas_size_q;
   logic [XLEN-1:0]         cas_swap_q;
   logic [XLEN-1:0]         cas_exp_q;
+  logic [XLEN-1:0]         cas_swap_hi_q;
+  logic [XLEN-1:0]         cas_exp_hi_q;
+  logic [XLEN-1:0]         cas_old_hi_q;
+  logic                    cas_lo_match_q;
+  logic                    cas_hi_beat_q;
   logic                    cas_aq_q;
   logic                    cas_rl_q;
   logic [XLEN-1:0]         cas_old_sext_q;
@@ -196,13 +206,18 @@ module mosaic_amo_unit (
   assign held_is_sc_o   = valid_q && is_sc_q;
 
   // ------------------------------------------------ Zacas combinational logic
+  logic cas_is_q_c;
+  assign cas_is_q_c = cas_q_en_i && (cas_size_q == 3'b100);
+
   logic cas_misalign_c;
   always_comb begin
     case (cas_req_size_i)
       mosaic_pkg::SZ_BYTE: cas_misalign_c = 1'b0;
       mosaic_pkg::SZ_HALF: cas_misalign_c = cas_req_addr_i[0];
       mosaic_pkg::SZ_WORD: cas_misalign_c = |cas_req_addr_i[1:0];
-      default:             cas_misalign_c = |cas_req_addr_i[2:0];
+      mosaic_pkg::SZ_DBL:  cas_misalign_c = |cas_req_addr_i[2:0];
+      default:             cas_misalign_c = cas_q_en_i ? (|cas_req_addr_i[3:0])
+                                                       : (|cas_req_addr_i[2:0]);
     endcase
   end
 
@@ -236,7 +251,7 @@ module mosaic_amo_unit (
 
   mosaic_amo_alu u_cas_alu (
       .op_i      (mosaic_uop_pkg::AMO_OP_CAS),
-      .size_i    (cas_size_q),
+      .size_i    (cas_is_q_c ? mosaic_pkg::SZ_DBL : cas_size_q),
       .lane_i    (cas_addr_q[2:0]),
       .old_win_i (cas_mem_rsp_i.rdata),
       .operand_i (cas_swap_q),
@@ -255,20 +270,28 @@ module mosaic_amo_unit (
   assign cas_busy_o      = (cas_state_q != CAS_IDLE) || cas_rsp_valid_q;
   assign cas_lock_o      = (cas_state_q != CAS_IDLE);
 `endif
-  assign cas_id_o        = cas_id_q;
+  assign cas_id_o          = cas_id_q;
 
-  assign cas_rsp_valid_o = cas_rsp_valid_q;
-  assign cas_rsp_o       = cas_rsp_q;
+  assign cas_rsp_valid_o   = cas_rsp_valid_q;
+  assign cas_rsp_o         = cas_rsp_q;
+  assign cas_rsp_data_hi_o = cas_old_hi_q;
+  assign cas_rsp_is_q_o    = cas_is_q_c;
 
   assign cas_mem_req_valid_o = (cas_state_q == CAS_RD_REQ) || (cas_state_q == CAS_WR_REQ);
   assign cas_mem_rsp_ready_o = (cas_state_q == CAS_RD_WAIT) || (cas_state_q == CAS_WR_WAIT);
 
   always_comb begin
     cas_mem_req_o.we     = (cas_state_q == CAS_WR_REQ);
-    cas_mem_req_o.addr   = cas_addr_q;
-    cas_mem_req_o.size   = cas_size_q;
-    cas_mem_req_o.wstrb  = mosaic_uop_pkg::expected_wstrb(cas_size_q, cas_addr_q[2:0]);
-    cas_mem_req_o.wdata  = (cas_state_q == CAS_WR_REQ) ? cas_new_win_q : {XLEN{1'b0}};
+    cas_mem_req_o.addr   = (cas_is_q_c && cas_hi_beat_q)
+                           ? (cas_addr_q + {{(XLEN-4){1'b0}}, 4'd8})
+                           : cas_addr_q;
+    cas_mem_req_o.size   = cas_is_q_c ? mosaic_pkg::SZ_DBL : cas_size_q;
+    cas_mem_req_o.wstrb  = cas_is_q_c ? 8'hFF
+                           : mosaic_uop_pkg::expected_wstrb(cas_size_q, cas_addr_q[2:0]);
+    cas_mem_req_o.wdata  = (cas_state_q == CAS_WR_REQ)
+                           ? (cas_is_q_c ? (cas_hi_beat_q ? cas_swap_hi_q : cas_swap_q)
+                                         : cas_new_win_q)
+                           : {XLEN{1'b0}};
     cas_mem_req_o.amo    = 1'b1;
     cas_mem_req_o.amo_op = mosaic_uop_pkg::AMO_OP_CAS;
     cas_mem_req_o.aq     = cas_aq_q;
@@ -284,6 +307,7 @@ module mosaic_amo_unit (
       valid_q         <= 1'b0;
       cas_state_q     <= CAS_IDLE;
       cas_rsp_valid_q <= 1'b0;
+      cas_hi_beat_q   <= 1'b0;
 `ifdef MOSAIC_ZACAS_MUTANT_NONATOMIC_CMP
       cas_def_wr_q    <= 1'b0;
 `endif
@@ -318,14 +342,19 @@ module mosaic_amo_unit (
 `else
           if (cas_req_valid_i && cas_req_ready_o) begin
 `endif
-            cas_id_q   <= cas_req_id_i;
-            cas_addr_q <= cas_req_addr_i;
-            cas_tval_q <= cas_req_tval_i;
-            cas_size_q <= cas_req_size_i;
-            cas_swap_q <= cas_req_swap_i;
-            cas_exp_q  <= cas_req_exp_i;
-            cas_aq_q   <= cas_req_aq_i;
-            cas_rl_q   <= cas_req_rl_i;
+            cas_id_q       <= cas_req_id_i;
+            cas_addr_q     <= cas_req_addr_i;
+            cas_tval_q     <= cas_req_tval_i;
+            cas_size_q     <= cas_req_size_i;
+            cas_swap_q     <= cas_req_swap_i;
+            cas_exp_q      <= cas_req_exp_i;
+            cas_swap_hi_q  <= cas_req_swap_hi_i;
+            cas_exp_hi_q   <= cas_req_exp_hi_i;
+            cas_old_hi_q   <= {XLEN{1'b0}};
+            cas_lo_match_q <= 1'b0;
+            cas_hi_beat_q  <= 1'b0;
+            cas_aq_q       <= cas_req_aq_i;
+            cas_rl_q       <= cas_req_rl_i;
             if (cas_misalign_c) begin
               cas_rsp_q.id    <= cas_req_id_i;
               cas_rsp_q.fault <= 1'b1;
@@ -356,9 +385,8 @@ module mosaic_amo_unit (
 
         CAS_RD_WAIT: begin
           if (cas_mem_rsp_valid_i) begin
-            cas_old_sext_q <= cas_old_sext_c;
-            cas_new_win_q  <= cas_new_win_c;
             if (cas_mem_rsp_i.fault) begin
+              cas_hi_beat_q   <= 1'b0;
               cas_rsp_q.id    <= cas_id_q;
               cas_rsp_q.fault <= 1'b1;
               cas_rsp_q.cause <= EXC_STORE_ACCESS;
@@ -366,22 +394,54 @@ module mosaic_amo_unit (
               cas_rsp_q.data  <= {XLEN{1'b0}};
               cas_rsp_valid_q <= 1'b1;
               cas_state_q     <= CAS_DONE;
-            end else if (cas_match_c) begin
+            end else if (cas_is_q_c && !cas_hi_beat_q) begin
+              // amocas.q beat 0 (low 64b): latch old_lo and lo-match, then
+              // always read high 64b so both old_lo & old_hi return cleanly.
+              cas_old_sext_q <= cas_mem_rsp_i.rdata;
+              cas_lo_match_q <= (cas_mem_rsp_i.rdata == cas_exp_q);
+              cas_hi_beat_q  <= 1'b1;
+              cas_state_q    <= CAS_RD_REQ;
+            end else if (cas_is_q_c && cas_hi_beat_q) begin
+              // amocas.q beat 1 (high 64b): compare full 128b atomically.
+              cas_old_hi_q  <= cas_mem_rsp_i.rdata;
+              cas_hi_beat_q <= 1'b0;
+              if (cas_lo_match_q && (cas_mem_rsp_i.rdata == cas_exp_hi_q)) begin
 `ifdef MOSAIC_ZACAS_MUTANT_NONATOMIC_CMP
-              cas_def_wr_q <= 1'b1;
-              cas_state_q  <= CAS_IDLE;
+                cas_def_wr_q <= 1'b1;
+                cas_state_q  <= CAS_IDLE;
 `else
-              cas_state_q  <= CAS_WR_REQ;
+                cas_state_q  <= CAS_WR_REQ;
 `endif
+              end else begin
+                // 128b compare miss: ZERO store beats (zero partial store leak!)
+                cas_rsp_q.id    <= cas_id_q;
+                cas_rsp_q.fault <= 1'b0;
+                cas_rsp_q.cause <= {XLEN{1'b0}};
+                cas_rsp_q.tval  <= cas_tval_q;
+                cas_rsp_q.data  <= cas_old_sext_q;
+                cas_rsp_valid_q <= 1'b1;
+                cas_state_q     <= CAS_DONE;
+              end
             end else begin
-              // Compare miss: zero store leak, return sign-extended old value.
-              cas_rsp_q.id    <= cas_id_q;
-              cas_rsp_q.fault <= 1'b0;
-              cas_rsp_q.cause <= {XLEN{1'b0}};
-              cas_rsp_q.tval  <= cas_tval_q;
-              cas_rsp_q.data  <= cas_old_sext_c;
-              cas_rsp_valid_q <= 1'b1;
-              cas_state_q     <= CAS_DONE;
+              cas_old_sext_q <= cas_old_sext_c;
+              cas_new_win_q  <= cas_new_win_c;
+              if (cas_match_c) begin
+`ifdef MOSAIC_ZACAS_MUTANT_NONATOMIC_CMP
+                cas_def_wr_q <= 1'b1;
+                cas_state_q  <= CAS_IDLE;
+`else
+                cas_state_q  <= CAS_WR_REQ;
+`endif
+              end else begin
+                // Compare miss: zero store leak, return sign-extended old value.
+                cas_rsp_q.id    <= cas_id_q;
+                cas_rsp_q.fault <= 1'b0;
+                cas_rsp_q.cause <= {XLEN{1'b0}};
+                cas_rsp_q.tval  <= cas_tval_q;
+                cas_rsp_q.data  <= cas_old_sext_c;
+                cas_rsp_valid_q <= 1'b1;
+                cas_state_q     <= CAS_DONE;
+              end
             end
           end
         end
@@ -394,13 +454,28 @@ module mosaic_amo_unit (
 
         CAS_WR_WAIT: begin
           if (cas_mem_rsp_valid_i) begin
-            cas_rsp_q.id    <= cas_id_q;
-            cas_rsp_q.fault <= cas_mem_rsp_i.fault;
-            cas_rsp_q.cause <= EXC_STORE_ACCESS;
-            cas_rsp_q.tval  <= cas_tval_q;
-            cas_rsp_q.data  <= cas_mem_rsp_i.fault ? {XLEN{1'b0}} : cas_old_sext_q;
-            cas_rsp_valid_q <= 1'b1;
-            cas_state_q     <= CAS_DONE;
+            if (cas_mem_rsp_i.fault) begin
+              cas_hi_beat_q   <= 1'b0;
+              cas_rsp_q.id    <= cas_id_q;
+              cas_rsp_q.fault <= 1'b1;
+              cas_rsp_q.cause <= EXC_STORE_ACCESS;
+              cas_rsp_q.tval  <= cas_tval_q;
+              cas_rsp_q.data  <= {XLEN{1'b0}};
+              cas_rsp_valid_q <= 1'b1;
+              cas_state_q     <= CAS_DONE;
+            end else if (cas_is_q_c && !cas_hi_beat_q) begin
+              cas_hi_beat_q <= 1'b1;
+              cas_state_q   <= CAS_WR_REQ;
+            end else begin
+              cas_hi_beat_q   <= 1'b0;
+              cas_rsp_q.id    <= cas_id_q;
+              cas_rsp_q.fault <= 1'b0;
+              cas_rsp_q.cause <= EXC_STORE_ACCESS;
+              cas_rsp_q.tval  <= cas_tval_q;
+              cas_rsp_q.data  <= cas_old_sext_q;
+              cas_rsp_valid_q <= 1'b1;
+              cas_state_q     <= CAS_DONE;
+            end
           end
         end
 
