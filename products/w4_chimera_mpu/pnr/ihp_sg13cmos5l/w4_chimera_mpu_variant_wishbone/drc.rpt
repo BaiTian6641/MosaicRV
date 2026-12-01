@@ -1,0 +1,7 @@
+# TritonRoute Detailed Route DRC Signoff -- w4_chimera_mpu_variant_wishbone (IHP 130nm 5-Metal Pure CMOS (ihp-sg13cmos5l))
+Routing layers       : Metal2-Metal4 (clock: Metal3-Metal4)
+Final DRC violations : 0
+Total wire length    : 1167967 um (1167.967 mm)
+Total vias           : 114428
+Wirelength by layer  : Metal1=0 um, Metal2=492991 um, Metal3=626324 um, Metal4=48651 um, TopMetal1=0 um
+DRT violation log    : CLEAN (0 violations)

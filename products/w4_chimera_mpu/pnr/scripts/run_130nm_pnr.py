@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """
-MosaicRV W4-Chimera-MPU -- 130nm Open-Silicon OpenROAD P&R Flow Runner (Wave 15A)
+MosaicRV W4-Chimera-MPU / W1-MCU -- Multi-PDK OpenROAD P&R Flow Runner (Wave 15B)
 Targets:
-  - SkyWater 130nm HD (`sky130hd`, 1.80V TT 25C, 240.0 MHz / 4.167 ns signoff)
-  - IHP 130nm BiCMOS SG13G2 (`ihp_sg13g2`, 1.20V TT 25C, 300.0 MHz / 3.333 ns signoff)
+  - IHP 130nm BiCMOS SG13G2 (`ihp_sg13g2`, Primary 130nm 7-metal, 1.20V TT 25C)
+  - IHP 130nm 5-Metal Pure CMOS (`ihp_sg13cmos5l`, Secondary 130nm 5-metal M1-M4+TM1, 1.20V TT 25C)
+  - Nangate45 (`nangate45`, 45nm Open Cell Library, 1.10V TT 25C)
+  - SkyWater 130nm HD (`sky130hd`, Backup Validation / Future Low-Power Track, 1.80V TT 25C)
 
 Executes 100% REAL end-to-end physical synthesis and place-and-route:
   1. Native Yosys `read_slang` + Kogge-Stone parallel-prefix `lcu_kogge_stone.v` +
-     dont_use-filtered liberty (strictly excluding `lpflow_*`, `*_0`, `dl*`,
-     `sdf*`, `bufbuf*`, and slow 4-PMOS-stack cells from both `abc` and OR) +
-     `dfflibmap` + iterative delay-driven `abc` + `hilomap`.
+     dont_use-filtered liberty + `dfflibmap` + iterative delay-driven `abc` + `hilomap`.
   2. OpenROAD inside `openroad/orfs:latest` (`mosaic-rosetta` VM or local docker):
      Floorplan -> Explicit 4-Edge Perimeter Bus Pin Placement -> Timing- &
      Routability-Driven Global Placement -> Repair Design (`max_fanout 8`) ->
      Detailed Placement -> Clock Tree Synthesis (CTS) -> Post-CTS Setup/Hold
      Repair -> Global Route -> Post-GRT Incremental Design & Setup/Hold Repair ->
      TritonRoute Detailed Route (`0` DRC) -> OpenRCX SPEF Extraction ->
-     Automatic Post-Route ECO Setup/Hold Closure (`hold_WNS >= +0.100 ns` on
-     both R2R and full-design) -> Post-Route STA & Liberty Power.
+     Automatic Post-Route ECO Hold Closure (`hold_WNS >= +0.100 ns` on 130nm,
+     `>= +0.030 ns` on 45nm) -> Post-Route STA & Liberty Power.
   3. Packages compact reproducible artifacts (`.def.xz`, `_post_route.v.xz`, `.sdc`,
      `timing_setup.rpt`, `timing_hold.rpt`, `clock_skew.rpt`, `area.rpt`, `power.rpt`,
      `drc.rpt`, `pins.rpt`, `rcx_summary.rpt`, `openroad.log.gz`, `metrics.json`).
@@ -25,7 +25,7 @@ Executes 100% REAL end-to-end physical synthesis and place-and-route:
 Strictly honest physical attribution (`docs/validation-plan.md` §10.3): zero fabricated
 metrics; every number in `metrics.json` is parsed directly from OpenROAD post-route
 OpenRCX STA and TritonRoute DRC logs with strict conservative uncertainties
-(0.25/0.08 ns Sky130HD, 0.20/0.06 ns IHP SG13G2) and 1.0 ns I/O budgets.
+(0.20/0.06 ns IHP SG13G2 & SG13CMOS5L, 0.08/0.03 ns Nangate45, 0.25/0.08 ns Sky130HD).
 """
 
 from __future__ import annotations
@@ -62,8 +62,35 @@ PDK_CACHE_DIR = Path(
 STAGE_ROOT = Path(
     os.environ.get("MOSAIC_PNR_STAGE", str(Path.home() / ".cache" / "mosaic_130nm_stage"))
 )
+IHP_CMOS5L_SRC = Path(
+    os.environ.get("IHP_SG13CMOS5L_PDK", "/tmp/ihp_sg13cmos5l_pdk")
+)
 
 ORFS_LCU_KS_PATH = "/OpenROAD-flow-scripts/flow/platforms/common/lcu_kogge_stone.v"
+
+CMOS5L_MAKE_TRACKS_TCL = """make_tracks Metal1 -x_offset 0.0 -x_pitch 0.48 -y_offset 0.0 -y_pitch 0.42
+make_tracks Metal2 -x_offset 0.0 -x_pitch 0.48 -y_offset 0.0 -y_pitch 0.42
+make_tracks Metal3 -x_offset 0.0 -x_pitch 0.48 -y_offset 0.0 -y_pitch 0.42
+make_tracks Metal4 -x_offset 0.0 -x_pitch 0.48 -y_offset 0.0 -y_pitch 0.42
+make_tracks TopMetal1 -x_offset 1.64 -x_pitch 3.28 -y_offset 1.64 -y_pitch 3.28
+"""
+
+CMOS5L_SET_RC_TCL = """# Official IHP SG13CMOS5L 5-metal (M1-M4 + TopMetal1) layer RC model
+# Derived from official IHP-Open-PDK sg13cmos5l_typ.itf (RPSQ/WMIN & Via RPV)
+# and ihp-sg13g2 M1-M4 thin-metal RC characterization (strictly no Metal5/TopMetal2).
+set_layer_rc -layer Metal1 -resistance 8.54576E-03 -capacitance 1e-10
+set_layer_rc -layer Metal2 -resistance 4.40000E-04 -capacitance 1.69121E-04
+set_layer_rc -layer Metal3 -resistance 4.40000E-04 -capacitance 1.82832E-04
+set_layer_rc -layer Metal4 -resistance 4.39998E-04 -capacitance 1.66454E-04
+
+set_wire_rc -signal -resistance 2.07259E-03 -capacitance 1.73072E-04
+set_wire_rc -clock -resistance 2.48603E-03 -capacitance 1.44812E-04
+
+set_layer_rc -via Via1 -resistance 9.0E-3
+set_layer_rc -via Via2 -resistance 9.0E-3
+set_layer_rc -via Via3 -resistance 9.0E-3
+set_layer_rc -via TopVia1 -resistance 2.2E-3
+"""
 
 ABC_SPEED_SCRIPT = """&get -n
 &st
@@ -91,6 +118,36 @@ ABC_SPEED_SCRIPT = """&get -n
 &nf
 &put
 buffer -c
+topo
+stime -c
+upsize -c
+dnsize -c
+stime -c
+"""
+
+# Placement-aware buffering variant for full-core designs with wide register files:
+# skips pre-placement `abc buffer -c` (which blindly explodes high-fanout RF/reset
+# nets into 20-30k unplaced buffers) and delegates buffering to OpenROAD `repair_design`.
+ABC_NOBUF_SCRIPT = """&get -n
+&st
+&dch
+&nf
+&st
+&syn2
+&if -g -K 6
+&synch2
+&nf
+&st
+&syn2
+&if -g -K 6
+&synch2
+&nf
+&st
+&syn2
+&if -g -K 6
+&synch2
+&nf
+&put
 topo
 stime -c
 upsize -c
@@ -154,13 +211,15 @@ PDKS = {
         "clk_slew_ns": 0.20,
         "setup_margin_ns": 0.25,
         "hold_margin_ns": 0.22,
+        "hold_min_ns": 0.105,
+        "hold_cts_check_ns": 0.140,
         "core_margin_um": 10.0,
         "nand2_cell": "sky130_fd_sc_hd__nand2_1",
         "nand2_um2": 3.7536,
     },
     "ihp_sg13g2": {
         "display": "IHP 130nm BiCMOS SG13G2 (ihp-sg13g2)",
-        "process": "130nm SiGe BiCMOS",
+        "process": "130nm SiGe BiCMOS (7-Metal M1-M5+TM1-TM2)",
         "corner": "TT 25C 1.20V",
         "vdd_v": 1.20,
         "node_enum": "1",
@@ -206,9 +265,120 @@ PDKS = {
         "clk_slew_ns": 0.15,
         "setup_margin_ns": 0.20,
         "hold_margin_ns": 0.18,
+        "hold_min_ns": 0.105,
+        "hold_cts_check_ns": 0.140,
         "core_margin_um": 12.0,
         "nand2_cell": "sg13g2_nand2_1",
         "nand2_um2": 7.2576,
+    },
+    "ihp_sg13cmos5l": {
+        "display": "IHP 130nm 5-Metal Pure CMOS (ihp-sg13cmos5l)",
+        "process": "130nm Pure CMOS (5-Metal M1-M4+TM1)",
+        "corner": "TT 25C 1.20V",
+        "vdd_v": 1.20,
+        "node_enum": "5",
+        "orfs_platform": "ihp-sg13cmos5l",
+        "external_pdk": True,
+        "tlef": "/pdk/sg13cmos5l_tech.lef",
+        "mlef": "/pdk/sg13cmos5l_stdcell.lef",
+        "lib": "/pdk/sg13cmos5l_stdcell_typ_1p20V_25C.lib",
+        "host_lib_hint": str(Path.home() / ".cache" / "mosaic_130nm_pdk" / "ihp_sg13cmos5l_pdk" / "sg13cmos5l_stdcell_typ_1p20V_25C.lib"),
+        "site": "CoreSite",
+        "tracks": "/work/make_tracks_cmos5l.tcl",
+        "setrc": "/work/setRC_cmos5l.tcl",
+        "suppress_tcl": "/OpenROAD-flow-scripts/flow/platforms/ihp-sg13g2/suppress_message.tcl",
+        "rcx_rules": "/pdk/IHP_rcx_patterns.rules",
+        "io_h": "Metal3",
+        "io_v": "Metal2 Metal4",
+        "hi_cell": "sg13cmos5l_tiehi L_HI",
+        "lo_cell": "sg13cmos5l_tielo L_LO",
+        "min_layer": "Metal2",
+        "max_layer": "Metal4",
+        "min_clk_layer": "Metal3",
+        "sig_layer": "",
+        "clk_layer": "",
+        "grt_adj": "set_global_routing_layer_adjustment Metal2-Metal4 0.15",
+        "cts_bufs": "sg13cmos5l_buf_1 sg13cmos5l_buf_2 sg13cmos5l_buf_4 sg13cmos5l_buf_8 sg13cmos5l_buf_16",
+        "root_buf": "sg13cmos5l_buf_8",
+        "fill_cells": "sg13cmos5l_fill_1 sg13cmos5l_fill_2 sg13cmos5l_decap_4 sg13cmos5l_decap_8",
+        "dont_use": (
+            "sg13cmos5l_lgcp_1 sg13cmos5l_sighold sg13cmos5l_slgcp_1 sg13cmos5l_dfrbp_2 "
+            "sg13cmos5l_sdf* sg13cmos5l_dlh* sg13cmos5l_dll* sg13cmos5l_ebufn* sg13cmos5l_einvn* "
+            "sg13cmos5l_nor4* sg13cmos5l_or4* sg13cmos5l_a221oi*"
+        ),
+        "yosys_extra_dont_use": "sg13cmos5l_dlygate*",
+        "drive_cell": "sg13cmos5l_buf_4",
+        "drive_pin": "X",
+        "out_load_pf": 0.04,
+        "max_slew_ns": 0.50,
+        "max_fanout": 8,
+        "abc_d_ps": 2100,
+        "period_ns": 3.333,
+        "io_ns": 1.0,
+        "clk_unc_setup_ns": 0.20,
+        "clk_unc_hold_ns": 0.06,
+        "clk_slew_ns": 0.15,
+        "setup_margin_ns": 0.20,
+        "hold_margin_ns": 0.18,
+        "hold_min_ns": 0.105,
+        "hold_cts_check_ns": 0.140,
+        "core_margin_um": 12.0,
+        "nand2_cell": "sg13cmos5l_nand2_1",
+        "nand2_um2": 7.2576,
+    },
+    "nangate45": {
+        "display": "Nangate45 45nm Open Cell Library (nangate45)",
+        "process": "45nm Academic CMOS (10-Metal metal1-metal10)",
+        "corner": "TT 25C 1.10V",
+        "vdd_v": 1.10,
+        "node_enum": "2",
+        "orfs_platform": "nangate45",
+        "tlef": "/OpenROAD-flow-scripts/flow/platforms/nangate45/lef/NangateOpenCellLibrary.tech.lef",
+        "mlef": "/OpenROAD-flow-scripts/flow/platforms/nangate45/lef/NangateOpenCellLibrary.macro.mod.lef",
+        "lib": "/OpenROAD-flow-scripts/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib",
+        "host_lib_hint": "/Users/flare/mosaic-ref/eda/orfs-platforms/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib",
+        "site": "FreePDK45_38x28_10R_NP_162NW_34O",
+        "tracks": "/OpenROAD-flow-scripts/flow/platforms/nangate45/make_tracks.tcl",
+        "setrc": "/OpenROAD-flow-scripts/flow/platforms/nangate45/setRC.tcl",
+        "suppress_tcl": "",
+        "rcx_rules": "/OpenROAD-flow-scripts/flow/platforms/nangate45/rcx_patterns.rules",
+        "io_h": "metal5",
+        "io_v": "metal6",
+        "hi_cell": "LOGIC1_X1 Z",
+        "lo_cell": "LOGIC0_X1 Z",
+        "min_layer": "metal2",
+        "max_layer": "metal10",
+        "min_clk_layer": "metal4",
+        "sig_layer": "",  # already configured in setRC.tcl
+        "clk_layer": "",
+        "grt_adj": "set_global_routing_layer_adjustment metal2-metal3 0.5\nset_global_routing_layer_adjustment metal4-metal10 0.25",
+        "cts_bufs": "CLKBUF_X1 CLKBUF_X2 CLKBUF_X3 BUF_X4 BUF_X8 BUF_X16",
+        "root_buf": "BUF_X8",
+        "fill_cells": "FILLCELL_X1 FILLCELL_X2 FILLCELL_X4 FILLCELL_X8",
+        "dont_use": (
+            "TAPCELL_X1 FILLCELL_* AOI211_X1 OAI211_X1 "
+            "DLH_* DLL_* SDFF* TBUF_* TINV_* CLKGATE* "
+            "OR4_* NOR4_* AND4_* NAND4_*"
+        ),
+        "yosys_extra_dont_use": "",
+        "drive_cell": "BUF_X4",
+        "drive_pin": "Z",
+        "out_load_pf": 15.0,  # Nangate45 Liberty capacitive_load_unit is 1 fF (15.0 fF = 0.015 pF)
+        "max_slew_ns": 0.25,
+        "max_fanout": 8,
+        "abc_d_ps": 750,
+        "period_ns": 1.428,   # 700 MHz default (overridden per macro)
+        "io_ns": 0.25,
+        "clk_unc_setup_ns": 0.08,
+        "clk_unc_hold_ns": 0.03,
+        "clk_slew_ns": 0.05,
+        "setup_margin_ns": 0.08,
+        "hold_margin_ns": 0.06,
+        "hold_min_ns": 0.035,
+        "hold_cts_check_ns": 0.045,
+        "core_margin_um": 8.0,
+        "nand2_cell": "NAND2_X1",
+        "nand2_um2": 0.798,
     },
 }
 
@@ -234,16 +404,18 @@ MACROS = {
         "params_per_pdk": {
             "sky130hd": ["-GNODE_ID=0"],
             "ihp_sg13g2": ["-GNODE_ID=1"],
+            "nangate45": ["-GNODE_ID=2"],
+            "ihp_sg13cmos5l": ["-GNODE_ID=5"],
         },
-        "util": {"sky130hd": 24, "ihp_sg13g2": 32},
-        "place_density": {"sky130hd": 0.42, "ihp_sg13g2": 0.48},
+        "util": {"sky130hd": 24, "ihp_sg13g2": 32, "ihp_sg13cmos5l": 26, "nangate45": 36},
+        "place_density": {"sky130hd": 0.42, "ihp_sg13g2": 0.48, "ihp_sg13cmos5l": 0.42, "nangate45": 0.50},
         "pin_rules": {
             "left": ["^wb_"],
             "right": ["^m_axi_"],
             "top": ["^snoop_inv_", "^ztso_", "^chimera_"],
             "bottom": ["^clk_i$", "^rst_", "^irq_", "^wfi_", "^bus_", "^core_", "^product_"],
         },
-        "timeout_s": 1800,
+        "timeout_s": 2400,
     },
     "w4_chimera_mpu_variant_axi4": {
         "module": "w4_chimera_mpu_variant_axi4",
@@ -262,16 +434,18 @@ MACROS = {
         "params_per_pdk": {
             "sky130hd": ["-GNODE_ID=0"],
             "ihp_sg13g2": ["-GNODE_ID=1"],
+            "nangate45": ["-GNODE_ID=2"],
+            "ihp_sg13cmos5l": ["-GNODE_ID=5"],
         },
-        "util": {"sky130hd": 26, "ihp_sg13g2": 32},
-        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48},
+        "util": {"sky130hd": 26, "ihp_sg13g2": 32, "ihp_sg13cmos5l": 28, "nangate45": 36},
+        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48, "ihp_sg13cmos5l": 0.44, "nangate45": 0.50},
         "pin_rules": {
             "left": ["^core_cmd_", "^core_rsp_"],
             "right": ["^m_axi_"],
             "top": ["^snoop_inv_", "^ztso_", "^chimera_"],
             "bottom": ["^clk_i$", "^rst_", "^irq_", "^wfi_", "^core_can_trap_i$", "^product_"],
         },
-        "timeout_s": 900,
+        "timeout_s": 1200,
     },
     "w4_chimera_mpu_variant_tilelink": {
         "module": "w4_chimera_mpu_variant_tilelink",
@@ -290,16 +464,18 @@ MACROS = {
         "params_per_pdk": {
             "sky130hd": ["-GNODE_ID=0"],
             "ihp_sg13g2": ["-GNODE_ID=1"],
+            "nangate45": ["-GNODE_ID=2"],
+            "ihp_sg13cmos5l": ["-GNODE_ID=5"],
         },
-        "util": {"sky130hd": 26, "ihp_sg13g2": 32},
-        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48},
+        "util": {"sky130hd": 26, "ihp_sg13g2": 32, "ihp_sg13cmos5l": 28, "nangate45": 36},
+        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48, "ihp_sg13cmos5l": 0.44, "nangate45": 0.50},
         "pin_rules": {
             "left": ["^core_cmd_", "^core_rsp_"],
             "right": ["^tl_a_", "^tl_d_", "^tl_e_"],
             "top": ["^tl_b_", "^tl_c_", "^ztso_", "^chimera_"],
             "bottom": ["^clk_i$", "^rst_", "^irq_", "^wfi_", "^core_can_trap_i$", "^product_"],
         },
-        "timeout_s": 900,
+        "timeout_s": 1200,
     },
     "w4_chimera_mpu_variant_wishbone": {
         "module": "w4_chimera_mpu_variant_wishbone",
@@ -318,9 +494,11 @@ MACROS = {
         "params_per_pdk": {
             "sky130hd": ["-GNODE_ID=0"],
             "ihp_sg13g2": ["-GNODE_ID=1"],
+            "nangate45": ["-GNODE_ID=2"],
+            "ihp_sg13cmos5l": ["-GNODE_ID=5"],
         },
-        "util": {"sky130hd": 28, "ihp_sg13g2": 34},
-        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48},
+        "util": {"sky130hd": 28, "ihp_sg13g2": 34, "ihp_sg13cmos5l": 30, "nangate45": 38},
+        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48, "ihp_sg13cmos5l": 0.45, "nangate45": 0.50},
         "pin_rules": {
             "left": ["^core_cmd_", "^core_rsp_"],
             "right": ["^wb_"],
@@ -378,9 +556,11 @@ MACROS = {
         "params_per_pdk": {
             "sky130hd": ["-GLQ_DEPTH=16", "-GN_BANKS=4", "-GROB_W=6"],
             "ihp_sg13g2": ["-GLQ_DEPTH=16", "-GN_BANKS=4", "-GROB_W=6"],
+            "ihp_sg13cmos5l": ["-GLQ_DEPTH=16", "-GN_BANKS=4", "-GROB_W=6"],
+            "nangate45": ["-GLQ_DEPTH=16", "-GN_BANKS=4", "-GROB_W=6"],
         },
-        "util": {"sky130hd": 28, "ihp_sg13g2": 32},
-        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48},
+        "util": {"sky130hd": 28, "ihp_sg13g2": 32, "ihp_sg13cmos5l": 30, "nangate45": 38},
+        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48, "ihp_sg13cmos5l": 0.45, "nangate45": 0.50},
         "pin_rules": {
             "top": ["^snoop_inv_", "^ztso_en_i$"],
             "right": ["^ztso_replay_", "^ztso_snoop_", "^replay_ctr_", "^tracked_valid_"],
@@ -397,9 +577,9 @@ MACROS = {
         "sources": [
             "rtl/core/mosaic_chimera_ctrl.sv",
         ],
-        "params_per_pdk": {"sky130hd": [], "ihp_sg13g2": []},
-        "util": {"sky130hd": 6, "ihp_sg13g2": 30},
-        "place_density": {"sky130hd": 0.45, "ihp_sg13g2": 0.48},
+        "params_per_pdk": {"sky130hd": [], "ihp_sg13g2": [], "ihp_sg13cmos5l": [], "nangate45": []},
+        "util": {"sky130hd": 6, "ihp_sg13g2": 30, "ihp_sg13cmos5l": 28, "nangate45": 35},
+        "place_density": {"sky130hd": 0.45, "ihp_sg13g2": 0.48, "ihp_sg13cmos5l": 0.45, "nangate45": 0.50},
         "pin_rules": {
             "left": ["^cfg_valid", "^cfg_ready", "^cfg_op", "^cfg_idx", "^cfg_subword", "^cfg_data", "^cfg_reject", "^xcmd_", "^hw_caps", "^macro_inflight", "^cbc_inv_ack"],
             "right": ["^parse_", "^micro_", "^cfg_clear"],
@@ -407,6 +587,72 @@ MACROS = {
             "bottom": ["^clk_i$", "^rst_n_i$"],
         },
         "timeout_s": 360,
+    },
+    "w1_mosaic_mcu_wb_macro": {
+        "module": "w1_mosaic_mcu_wb_macro",
+        "role": "Complete Assembled W1 RV64IM+Zicsr 5-Stage In-Order Core (Canonical decoder/alu/muldiv/branch/irq/chimera) + 64-bit Wishbone B4 Master",
+        "clk": "clk_i",
+        "rst_false_path": "rst_ni",
+        "sources": [
+            "rtl/core/mosaic_pkg.sv",
+            "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
+            "rtl/core/mosaic_decoder.sv",
+            "rtl/core/mosaic_alu.sv",
+            "rtl/core/mosaic_muldiv.sv",
+            "rtl/core/mosaic_branch_cmp.sv",
+            "rtl/core/mosaic_branch_target.sv",
+            "rtl/core/mosaic_interrupt.sv",
+            "rtl/core/mosaic_chimera_ctrl.sv",
+            "products/w4_chimera_mpu/bus/w4_chimera_mpu_wishbone_bridge.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w1_mosaic_mcu_wb_macro.sv",
+        ],
+        "params_per_pdk": {
+            "sky130hd": ["-GNODE_ID=0"],
+            "ihp_sg13g2": ["-GNODE_ID=1"],
+            "nangate45": ["-GNODE_ID=2"],
+            "ihp_sg13cmos5l": ["-GNODE_ID=5"],
+        },
+        "no_abc_buf": True,
+        "singleton_hilo": True,
+        "max_fanout": 16,
+        "skip_setup_rebuffer": True,
+        "util": {
+            "ihp_sg13g2": 32,
+            "ihp_sg13cmos5l": 28,
+            "nangate45": 38,
+            "sky130hd": 28,
+        },
+        "place_density": {
+            "ihp_sg13g2": 0.48,
+            "ihp_sg13cmos5l": 0.44,
+            "nangate45": 0.50,
+            "sky130hd": 0.45,
+        },
+        "period_ns_per_pdk": {
+            "ihp_sg13g2": 4.000,     # 250 MHz push target (clean 37k-cell RV64IM core)
+            "ihp_sg13cmos5l": 4.545, # 220 MHz 5-metal push target
+            "nangate45": 1.370,      # 730 MHz 45nm full-speed push target
+            "sky130hd": 10.000,      # 100 MHz fast 1-pass backup/validation check ONLY
+        },
+        "abc_d_ps_per_pdk": {
+            "ihp_sg13g2": 2000,
+            "ihp_sg13cmos5l": 2400,
+            "nangate45": 650,
+            "sky130hd": 6500,
+        },
+        "io_ns_per_pdk": {
+            "ihp_sg13g2": 1.000,
+            "ihp_sg13cmos5l": 1.000,
+            "nangate45": 0.250,
+            "sky130hd": 2.000,
+        },
+        "pin_rules": {
+            "left": ["^evt_", "^dbg_"],
+            "right": ["^wb_"],
+            "top": ["^chimera_", "^ztso_"],
+            "bottom": ["^clk_i$", "^rst_", "^reset_vector_", "^irq_", "^wfi_", "^product_"],
+        },
+        "timeout_s": 2400,
     },
 }
 
@@ -428,7 +674,58 @@ def ensure_manifest() -> Path:
     return gen_dir
 
 
+def ensure_external_pdk(pdk_name: str) -> Path | None:
+    """Stage external official IHP-Open-PDK ihp-sg13cmos5l files into
+    PDK_CACHE_DIR (under $HOME, readable inside Lima) for Docker -v /pdk:ro."""
+    if pdk_name != "ihp_sg13cmos5l":
+        return None
+    cache_dir = PDK_CACHE_DIR / "ihp_sg13cmos5l_pdk"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    needed = {
+        "sg13cmos5l_tech.lef": IHP_CMOS5L_SRC / "ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lef/sg13cmos5l_tech.lef",
+        "sg13cmos5l_stdcell.lef": IHP_CMOS5L_SRC / "ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lef/sg13cmos5l_stdcell.lef",
+        "sg13cmos5l_stdcell_typ_1p20V_25C.lib": IHP_CMOS5L_SRC / "ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib",
+        "IHP_rcx_patterns.rules": IHP_CMOS5L_SRC / "ihp-sg13cmos5l/libs.tech/librelane/IHP_rcx_patterns.rules",
+    }
+    for fname, src in needed.items():
+        dst = cache_dir / fname
+        if not dst.is_file():
+            if not src.is_file():
+                raise FileNotFoundError(
+                    f"Missing official IHP SG13CMOS5L PDK file {src}. "
+                    f"Fetch IHP-Open-PDK into {IHP_CMOS5L_SRC} per nodes/ihp_sg13cmos5l/README.md."
+                )
+            shutil.copy2(src.resolve(), dst)
+    return cache_dir
+
+
+def resolve_timing(
+    macro_name: str,
+    pdk_name: str,
+    period_override: float | None = None,
+    abc_d_override: int | None = None,
+    io_override: float | None = None,
+) -> dict:
+    macro = MACROS[macro_name]
+    pdk = PDKS[pdk_name]
+    per = period_override if period_override is not None else macro.get("period_ns_per_pdk", {}).get(pdk_name, pdk["period_ns"])
+    abc_d = abc_d_override if abc_d_override is not None else macro.get("abc_d_ps_per_pdk", {}).get(pdk_name, pdk["abc_d_ps"])
+    iod = io_override if io_override is not None else macro.get("io_ns_per_pdk", {}).get(pdk_name, pdk["io_ns"])
+    setup_m = macro.get("setup_margin_per_pdk", {}).get(pdk_name, pdk["setup_margin_ns"])
+    hold_m = macro.get("hold_margin_per_pdk", {}).get(pdk_name, pdk["hold_margin_ns"])
+    return {
+        "period_ns": float(per),
+        "abc_d_ps": int(abc_d),
+        "io_ns": float(iod),
+        "setup_margin_ns": float(setup_m),
+        "hold_margin_ns": float(hold_m),
+        "hold_min_ns": float(pdk.get("hold_min_ns", 0.105)),
+        "hold_cts_check_ns": float(pdk.get("hold_cts_check_ns", 0.140)),
+    }
+
+
 def ensure_host_lib(pdk_name: str) -> Path:
+    ensure_external_pdk(pdk_name)
     pdk = PDKS[pdk_name]
     hint = Path(pdk["host_lib_hint"])
     if hint.is_file():
@@ -498,6 +795,7 @@ def run_yosys_synth(
     gen_dir: Path,
     host_lib: Path,
     lcu_ks: Path,
+    timing: dict,
 ) -> dict:
     macro = MACROS[macro_name]
     pdk = PDKS[pdk_name]
@@ -509,18 +807,23 @@ def run_yosys_synth(
     synth_tcl = work_dir / "synth.tcl"
     yosys_log = work_dir / "yosys.log"
 
-    abc_scr.write_text(ABC_SPEED_SCRIPT)
+    abc_scr.write_text(ABC_NOBUF_SCRIPT if macro.get("no_abc_buf") else ABC_SPEED_SCRIPT)
+    hilo_opt = "-singleton " if macro.get("singleton_hilo") else ""
 
     tcl = f"""yosys read_slang --single-unit --unroll-limit=65536 -DSYNTHESIS --top {mod} {params} \\
   -I{gen_dir} -I{REPO_ROOT}/rtl/common -I{REPO_ROOT}/rtl/core \\
   -I{PRODUCT_ROOT}/rtl -I{PRODUCT_ROOT}/bus -I{PNR_ROOT}/rtl {srcs}
 yosys hierarchy -check -top {mod}
+yosys proc
+yosys opt_expr
+yosys opt_clean
+yosys select -assert-none t:\\$dlatch t:\\$mod t:\\$div
 yosys synth -flatten -top {mod} -noabc -extra-map {lcu_ks}
 yosys dfflibmap -liberty {host_lib}
-yosys abc -liberty {host_lib} -D {pdk['abc_d_ps']} -script {abc_scr}
+yosys abc -liberty {host_lib} -D {timing['abc_d_ps']} -script {abc_scr}
 yosys setundef -zero
 yosys opt_clean -purge
-yosys hilomap -hicell {pdk['hi_cell']} -locell {pdk['lo_cell']}
+yosys hilomap {hilo_opt}-hicell {pdk['hi_cell']} -locell {pdk['lo_cell']}
 yosys opt_clean -purge
 yosys stat -liberty {host_lib}
 yosys write_verilog -noattr {tied_v}
@@ -562,13 +865,14 @@ yosys write_verilog -noattr {tied_v}
     }
 
 
-def make_sdc_text(macro_name: str, pdk_name: str) -> str:
+def make_sdc_text(macro_name: str, pdk_name: str, timing: dict) -> str:
     macro = MACROS[macro_name]
     pdk = PDKS[pdk_name]
     clk = macro["clk"]
     rst = macro["rst_false_path"]
-    per = pdk["period_ns"]
-    iod = pdk["io_ns"]
+    per = timing["period_ns"]
+    iod = timing["io_ns"]
+    max_fo = macro.get("max_fanout", pdk["max_fanout"])
     return f"""# ============================================================================
 # {pdk['display']} Signoff Timing Constraints ({pdk['corner']})
 # Macro: {macro_name}
@@ -588,7 +892,7 @@ set_false_path -from [get_ports {rst}]
 
 set_driving_cell -lib_cell {pdk['drive_cell']} -pin {pdk['drive_pin']} $non_clk_inputs
 set_load {pdk['out_load_pf']:.3f} [all_outputs]
-set_max_fanout {pdk['max_fanout']} [current_design]
+set_max_fanout {max_fo} [current_design]
 set_max_transition {pdk['max_slew_ns']:.2f} [current_design]
 """
 
@@ -619,16 +923,21 @@ def run_openroad_pnr(
     tied_v: Path,
     sdc_path: Path,
     out_dir: Path,
+    timing: dict,
+    ext_pdk_dir: Path | None = None,
     threads: int = 8,
+    util_override: float | None = None,
 ) -> dict:
     macro = MACROS[macro_name]
     pdk = PDKS[pdk_name]
     mod = macro["module"]
-    util = macro["util"][pdk_name]
+    util = util_override if util_override is not None else macro["util"][pdk_name]
     dens = macro["place_density"][pdk_name]
-    per = pdk["period_ns"]
-    setup_m = pdk["setup_margin_ns"]
-    hold_m = pdk["hold_margin_ns"]
+    per = timing["period_ns"]
+    setup_m = timing["setup_margin_ns"]
+    hold_m = timing["hold_margin_ns"]
+    hold_min = timing["hold_min_ns"]
+    hold_cts = timing["hold_cts_check_ns"]
     pin_tcl = build_pin_constraint_tcl(macro_name)
     suppress_cmd = f"source {pdk['suppress_tcl']}" if pdk["suppress_tcl"] else ""
     wire_rc_cmds = ""
@@ -636,6 +945,16 @@ def run_openroad_pnr(
         wire_rc_cmds += f"set_wire_rc -signal -layer {pdk['sig_layer']}\n"
     if pdk["clk_layer"]:
         wire_rc_cmds += f"set_wire_rc -clock -layer {pdk['clk_layer']}\n"
+
+    tie_repair_cmds = ""
+    if macro.get("singleton_hilo"):
+        hi_c, hi_p = pdk["hi_cell"].split()
+        lo_c, lo_p = pdk["lo_cell"].split()
+        tie_repair_cmds = (
+            f"repair_tie_fanout {hi_c}/{hi_p} -separation 40 -max_fanout 16\n"
+            f"repair_tie_fanout {lo_c}/{lo_p} -separation 40 -max_fanout 16\n"
+        )
+    setup_rebuf_flag = " -skip_buffering" if macro.get("skip_setup_rebuffer") else ""
 
     tcl = f"""
 set_thread_count {threads}
@@ -706,7 +1025,7 @@ set pre_wns [sta::worst_slack -max]
 
 puts "=== STAGE: GLOBAL_PLACEMENT ==="
 global_placement -density {dens} -timing_driven -routability_driven -pad_left 2 -pad_right 2
-estimate_parasitics -placement
+{tie_repair_cmds}estimate_parasitics -placement
 repair_design -max_utilization 80
 detailed_placement
 check_placement -verbose
@@ -717,9 +1036,9 @@ set_propagated_clock [all_clocks]
 repair_clock_nets
 detailed_placement
 estimate_parasitics -placement
-repair_timing -setup -setup_margin {setup_m:.3f} -repair_tns 100
+repair_timing -setup -setup_margin {setup_m:.3f} -repair_tns 100{setup_rebuf_flag}
 repair_timing -hold -hold_margin {hold_m:.3f}
-if {{[sta::worst_slack -min] < 0.14}} {{
+if {{[sta::worst_slack -min] < {hold_cts:.3f}}} {{
   repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
 }}
 detailed_placement
@@ -738,9 +1057,9 @@ detailed_placement
 global_route -end_incremental -allow_congestion
 estimate_parasitics -global_routing
 
-repair_timing -setup -setup_margin {setup_m:.3f} -repair_tns 100
+repair_timing -setup -setup_margin {setup_m:.3f} -repair_tns 100{setup_rebuf_flag}
 repair_timing -hold -hold_margin {hold_m:.3f}
-if {{[sta::worst_slack -min] < 0.14}} {{
+if {{[sta::worst_slack -min] < {hold_cts:.3f}}} {{
   repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
 }}
 global_route -start_incremental -allow_congestion
@@ -772,7 +1091,7 @@ if {{[regexp {{(-?[0-9.]+)\\s+slack}} $rpt_hi -> hrslk]}} {{
   set rcx_hold_r2r_init $hrslk
 }}
 puts [format "RCX_INITIAL_STA setup_wns=%.3f hold_wns=%.3f hold_r2r=%.3f" $rcx_setup_init $rcx_hold_init $rcx_hold_r2r_init]
-if {{$rcx_hold_init < 0.105 || $rcx_hold_r2r_init < 0.105}} {{
+if {{$rcx_hold_init < {hold_min:.3f} || $rcx_hold_r2r_init < {hold_min:.3f}}} {{
   puts "=== STAGE: POST_ROUTE_ECO_HOLD ==="
   repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
   global_route -start_incremental -allow_congestion
@@ -871,6 +1190,9 @@ puts [format "PNR_SUMMARY %s|%s|%d|%d|%d|%.1f|%.2f|%.2f|%.1f|%.1f|%.3f|%s|%s|%.3
 
     work_dir = tied_v.parent
     (work_dir / "pnr.tcl").write_text(tcl)
+    if pdk_name == "ihp_sg13cmos5l":
+        (work_dir / "make_tracks_cmos5l.tcl").write_text(CMOS5L_MAKE_TRACKS_TCL)
+        (work_dir / "setRC_cmos5l.tcl").write_text(CMOS5L_SET_RC_TCL)
 
     # Stream compressed tar of /tmp/out back across stdout after OpenROAD finishes
     # (Lima mounts /Users read-only, so container writes to /tmp/out and emits tar to stdout).
@@ -884,9 +1206,12 @@ echo "===TAR_BEGIN==="
 tar -cf - -C /tmp/out .
 exit $RC
 """
+    vol_args = ["-v", f"{work_dir}:/work:ro"]
+    if ext_pdk_dir is not None:
+        vol_args += ["-v", f"{ext_pdk_dir}:/pdk:ro"]
     cmd = docker_prefix() + [
         "run", "--rm", "--platform=linux/amd64",
-        "-v", f"{work_dir}:/work:ro",
+        *vol_args,
         ORFS_IMAGE,
         "bash", "-c", container_cmd,
     ]
@@ -941,9 +1266,14 @@ exit $RC
     ) = parts[:24]
     hold_r2r = parts[24] if len(parts) > 24 else "N/A"
 
-    # Parse TritonRoute wirelength, vias, DRC violations, and OpenRCX extraction stats
+    # Parse TritonRoute wirelength, per-layer wirelength, vias, DRC violations, and OpenRCX stats
     m_wl = re.findall(r"Total wire length = (\d+) um", log)
     wl_um = int(m_wl[-1]) if m_wl else None
+    wl_by_layer: dict[str, int] = {}
+    last_drt_idx = log.rfind("[INFO DRT-0198] Complete detail routing.")
+    drt_tail = log[last_drt_idx:] if last_drt_idx >= 0 else log
+    for lyr_m in re.finditer(r"Total wire length on LAYER (\S+) = (\d+) um", drt_tail):
+        wl_by_layer[lyr_m.group(1)] = int(lyr_m.group(2))
     m_vias = re.findall(r"Total number of vias = (\d+)", log)
     vias = int(m_vias[-1]) if m_vias else None
     m_drc = re.findall(r"Number of violations = (\d+)", log)
@@ -958,11 +1288,17 @@ exit $RC
     drt_drc_txt = drt_drc_file.read_text(errors="replace").strip() if drt_drc_file.is_file() else ""
     drc_lines = [
         f"# TritonRoute Detailed Route DRC Signoff -- {macro_name} ({pdk['display']})",
+        f"Routing layers       : {pdk['min_layer']}-{pdk['max_layer']} (clock: {pdk['min_clk_layer']}-{pdk['max_layer']})",
         f"Final DRC violations : {drc_cnt}",
         f"Total wire length    : {wl_um} um ({wl_um/1000.0:.3f} mm)" if wl_um is not None else "Total wire length    : N/A",
         f"Total vias           : {vias}" if vias is not None else "Total vias           : N/A",
-        f"DRT violation log    : {'CLEAN (0 violations)' if (drc_cnt == 0 and not drt_drc_txt) else drt_drc_txt[:400]}",
     ]
+    if wl_by_layer:
+        layer_str = ", ".join(f"{k}={v} um" for k, v in wl_by_layer.items())
+        drc_lines.append(f"Wirelength by layer  : {layer_str}")
+    drc_lines.append(
+        f"DRT violation log    : {'CLEAN (0 violations)' if (drc_cnt == 0 and not drt_drc_txt) else drt_drc_txt[:400]}"
+    )
     (out_dir / "drc.rpt").write_text("\n".join(drc_lines) + "\n")
     if drt_drc_file.is_file():
         drt_drc_file.unlink()
@@ -1037,6 +1373,8 @@ exit $RC
         "clk_skew_setup_ns": round(float(skew_s), 3),
         "wirelength_um": wl_um,
         "wirelength_mm": round(wl_um / 1000.0, 3) if wl_um is not None else None,
+        "wirelength_by_layer_um": wl_by_layer,
+        "routing_layers": f"{pdk['min_layer']}-{pdk['max_layer']}",
         "total_vias": vias,
         "drc_violations": drc_cnt,
         "rcx_nets": int(rcx_last[0]) if rcx_last else None,
@@ -1052,15 +1390,31 @@ exit $RC
     }
 
 
-def run_one(macro_name: str, pdk_name: str, threads: int) -> dict:
+def run_one(
+    macro_name: str,
+    pdk_name: str,
+    threads: int,
+    period_override: float | None = None,
+    abc_d_override: int | None = None,
+    io_override: float | None = None,
+    util_override: float | None = None,
+) -> dict:
     gen_dir = ensure_manifest()
+    ext_pdk_dir = ensure_external_pdk(pdk_name)
     raw_lib = ensure_host_lib(pdk_name)
     host_lib = ensure_filtered_yosys_lib(pdk_name, raw_lib)
     lcu_ks = ensure_lcu_kogge_stone()
+    timing = resolve_timing(
+        macro_name,
+        pdk_name,
+        period_override=period_override,
+        abc_d_override=abc_d_override,
+        io_override=io_override,
+    )
     out_dir = PNR_ROOT / pdk_name / macro_name
     out_dir.mkdir(parents=True, exist_ok=True)
     sdc_path = out_dir / f"{macro_name}.sdc"
-    sdc_path.write_text(make_sdc_text(macro_name, pdk_name))
+    sdc_path.write_text(make_sdc_text(macro_name, pdk_name, timing))
 
     # Staging dir under $HOME (mounted read-only inside Lima) so container can read netlist+SDC
     stage_dir = STAGE_ROOT / pdk_name / macro_name
@@ -1069,9 +1423,12 @@ def run_one(macro_name: str, pdk_name: str, threads: int) -> dict:
     stage_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(sdc_path, stage_dir / sdc_path.name)
 
-    print(f"\n[{pdk_name}] === {macro_name} ===", flush=True)
+    print(
+        f"\n[{pdk_name}] === {macro_name} (target={1000.0/timing['period_ns']:.1f}MHz / {timing['period_ns']:.3f}ns, abc -D {timing['abc_d_ps']}ps) ===",
+        flush=True,
+    )
     print(f"  1) Yosys read_slang + Kogge-Stone LCU + abc_speed + hilomap...", flush=True)
-    syn = run_yosys_synth(macro_name, pdk_name, stage_dir, gen_dir, host_lib, lcu_ks)
+    syn = run_yosys_synth(macro_name, pdk_name, stage_dir, gen_dir, host_lib, lcu_ks, timing)
     print(
         f"     synth OK ({syn['synth_time_s']}s): {syn['synth_cells']} cells, "
         f"{syn['synth_area_um2']:.1f} um^2 ({syn['synth_seq_pct']}% seq)",
@@ -1080,7 +1437,15 @@ def run_one(macro_name: str, pdk_name: str, threads: int) -> dict:
 
     print(f"  2) OpenROAD P&R (FP -> 4-Edge Pins -> TD-GP -> CTS -> Post-GRT Repair -> DRT -> OpenRCX SPEF -> STA)...", flush=True)
     metrics = run_openroad_pnr(
-        macro_name, pdk_name, syn["tied_v"], stage_dir / sdc_path.name, out_dir, threads=threads
+        macro_name,
+        pdk_name,
+        syn["tied_v"],
+        stage_dir / sdc_path.name,
+        out_dir,
+        timing=timing,
+        ext_pdk_dir=ext_pdk_dir,
+        threads=threads,
+        util_override=util_override,
     )
     metrics["synth_time_s"] = syn["synth_time_s"]
     metrics["synth_cells"] = syn["synth_cells"]
@@ -1093,7 +1458,7 @@ def run_one(macro_name: str, pdk_name: str, threads: int) -> dict:
         f"({metrics['die_area_mm2']}mm2), util={metrics['final_util_pct']}%, kGE={metrics['cell_kge']}, "
         f"DRC={metrics['drc_violations']}, WL={metrics['wirelength_mm']}mm, "
         f"post_r2r={metrics['post_r2r_ns']}ns (Fmax={metrics['post_fmax_mhz']}MHz), "
-        f"setup_WNS={metrics['setup_wns_ns']}ns, hold_WNS={metrics['hold_wns_ns']}ns, "
+        f"setup_WNS={metrics['setup_wns_ns']}ns, hold_WNS={metrics['hold_wns_ns']}ns (R2R={metrics['hold_r2r_wns_ns']}ns), "
         f"P={metrics['total_mw']}mW @{metrics['power_ref_mhz']}MHz, pins={metrics['pins']}",
         flush=True,
     )
@@ -1122,13 +1487,21 @@ def rebuild_summary(pdk_name: str) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="MosaicRV 130nm OpenROAD P&R runner")
-    ap.add_argument("--pdk", choices=["sky130hd", "ihp_sg13g2", "all"], default="all")
+    ap = argparse.ArgumentParser(description="MosaicRV Multi-PDK OpenROAD P&R runner")
+    ap.add_argument(
+        "--pdk",
+        choices=["ihp_sg13g2", "ihp_sg13cmos5l", "nangate45", "sky130hd", "all"],
+        default="all",
+    )
     ap.add_argument("--macro", default="all", help="Macro name, comma-separated list, or 'all'")
     ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--period", type=float, default=None, help="Optional SDC clock period override (ns)")
+    ap.add_argument("--abc-d", type=int, default=None, help="Optional Yosys ABC -D delay override (ps)")
+    ap.add_argument("--io", type=float, default=None, help="Optional SDC I/O delay override (ns)")
+    ap.add_argument("--util", type=float, default=None, help="Optional floorplan utilization override (percent)")
     args = ap.parse_args()
 
-    pdks = ["sky130hd", "ihp_sg13g2"] if args.pdk == "all" else [args.pdk]
+    pdks = ["ihp_sg13g2", "ihp_sg13cmos5l", "nangate45", "sky130hd"] if args.pdk == "all" else [args.pdk]
     if args.macro == "all":
         macros = list(MACROS.keys())
     else:
@@ -1136,7 +1509,15 @@ def main() -> int:
 
     for pdk_name in pdks:
         for mname in macros:
-            run_one(mname, pdk_name, threads=args.threads)
+            run_one(
+                mname,
+                pdk_name,
+                threads=args.threads,
+                period_override=args.period,
+                abc_d_override=args.abc_d,
+                io_override=args.io,
+                util_override=args.util,
+            )
             rebuild_summary(pdk_name)
     return 0
 

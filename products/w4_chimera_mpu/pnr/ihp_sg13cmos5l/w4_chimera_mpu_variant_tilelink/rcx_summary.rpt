@@ -1,0 +1,3 @@
+# OpenRCX Parasitic Extraction Summary -- w4_chimera_mpu_variant_tilelink (IHP 130nm 5-Metal Pure CMOS (ihp-sg13cmos5l))
+Extraction rules file: /pdk/IHP_rcx_patterns.rules
+Extracted parasitics : 19384 nets, 103082 rsegs, 103082 ground caps, 159594 coupling caps

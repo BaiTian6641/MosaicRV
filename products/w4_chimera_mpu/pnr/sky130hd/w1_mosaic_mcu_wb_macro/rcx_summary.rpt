@@ -1,0 +1,3 @@
+# OpenRCX Parasitic Extraction Summary -- w1_mosaic_mcu_wb_macro (SkyWater 130nm HD (sky130hd))
+Extraction rules file: /OpenROAD-flow-scripts/flow/platforms/sky130hd/rcx_patterns.rules
+Extracted parasitics : 38942 nets, 207850 rsegs, 207850 ground caps, 434480 coupling caps

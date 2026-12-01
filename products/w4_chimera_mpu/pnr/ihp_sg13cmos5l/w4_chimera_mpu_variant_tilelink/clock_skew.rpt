@@ -1,0 +1,19 @@
+=== SETUP CLOCK SKEW ===
+Clock clk
+   0.68 source latency _26333_/CLK ^
+  -0.59 target latency _26206_/CLK ^
+   0.20 clock uncertainty
+  -0.00 CRPR
+--------------
+   0.29 setup skew
+
+
+
+=== HOLD CLOCK SKEW ===
+Clock clk
+   0.59 source latency _25888_/CLK ^
+  -0.68 target latency _25909_/CLK ^
+  -0.06 clock uncertainty
+  -0.00 CRPR
+--------------
+  -0.15 hold skew

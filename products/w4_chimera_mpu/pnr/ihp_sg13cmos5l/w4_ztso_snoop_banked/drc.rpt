@@ -1,0 +1,7 @@
+# TritonRoute Detailed Route DRC Signoff -- w4_ztso_snoop_banked (IHP 130nm 5-Metal Pure CMOS (ihp-sg13cmos5l))
+Routing layers       : Metal2-Metal4 (clock: Metal3-Metal4)
+Final DRC violations : 0
+Total wire length    : 597976 um (597.976 mm)
+Total vias           : 67626
+Wirelength by layer  : Metal1=0 um, Metal2=271100 um, Metal3=311015 um, Metal4=15860 um, TopMetal1=0 um
+DRT violation log    : CLEAN (0 violations)

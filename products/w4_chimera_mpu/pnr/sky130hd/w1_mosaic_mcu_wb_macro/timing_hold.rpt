@@ -1,0 +1,58 @@
+=== REGISTER-TO-REGISTER HOLD CRITICAL PATH ===
+Startpoint: _61354_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _61355_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   1.178    1.178   clock network delay (propagated)
+   0.000    1.178 ^ _61354_/CLK (sky130_fd_sc_hd__dfstp_1)
+   0.349    1.527 v _61354_/Q (sky130_fd_sc_hd__dfstp_1)
+   0.000    1.527 v _61355_/D (sky130_fd_sc_hd__dfstp_4)
+            1.527   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   1.178    1.178   clock network delay (propagated)
+   0.080    1.258   clock uncertainty
+   0.000    1.258   clock reconvergence pessimism
+            1.258 ^ _61355_/CLK (sky130_fd_sc_hd__dfstp_4)
+  -0.002    1.256   library hold time
+            1.256   data required time
+-----------------------------------------------------------
+            1.256   data required time
+           -1.527   data arrival time
+-----------------------------------------------------------
+            0.271   slack (MET)
+
+
+
+
+=== FULL-DESIGN HOLD CRITICAL PATH ===
+Startpoint: _61354_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _61355_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   1.178    1.178   clock network delay (propagated)
+   0.000    1.178 ^ _61354_/CLK (sky130_fd_sc_hd__dfstp_1)
+   0.349    1.527 v _61354_/Q (sky130_fd_sc_hd__dfstp_1)
+   0.000    1.527 v _61355_/D (sky130_fd_sc_hd__dfstp_4)
+            1.527   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   1.178    1.178   clock network delay (propagated)
+   0.080    1.258   clock uncertainty
+   0.000    1.258   clock reconvergence pessimism
+            1.258 ^ _61355_/CLK (sky130_fd_sc_hd__dfstp_4)
+  -0.002    1.256   library hold time
+            1.256   data required time
+-----------------------------------------------------------
+            1.256   data required time
+           -1.527   data arrival time
+-----------------------------------------------------------
+            0.271   slack (MET)

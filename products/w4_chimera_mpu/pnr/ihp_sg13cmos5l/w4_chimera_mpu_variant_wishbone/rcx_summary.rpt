@@ -1,0 +1,3 @@
+# OpenRCX Parasitic Extraction Summary -- w4_chimera_mpu_variant_wishbone (IHP 130nm 5-Metal Pure CMOS (ihp-sg13cmos5l))
+Extraction rules file: /pdk/IHP_rcx_patterns.rules
+Extracted parasitics : 18519 nets, 100449 rsegs, 100449 ground caps, 161492 coupling caps

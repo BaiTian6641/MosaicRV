@@ -1,0 +1,7 @@
+# TritonRoute Detailed Route DRC Signoff -- w1_mosaic_mcu_wb_macro (IHP 130nm 5-Metal Pure CMOS (ihp-sg13cmos5l))
+Routing layers       : Metal2-Metal4 (clock: Metal3-Metal4)
+Final DRC violations : 0
+Total wire length    : 3324775 um (3324.775 mm)
+Total vias           : 374188
+Wirelength by layer  : Metal1=0 um, Metal2=1489035 um, Metal3=1654635 um, Metal4=181104 um, TopMetal1=0 um
+DRT violation log    : CLEAN (0 violations)

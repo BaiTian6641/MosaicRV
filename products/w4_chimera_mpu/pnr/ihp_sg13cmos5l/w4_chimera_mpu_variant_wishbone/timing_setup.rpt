@@ -1,0 +1,106 @@
+=== REGISTER-TO-REGISTER SETUP CRITICAL PATH ===
+Startpoint: _24692_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _25983_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock clk (rise edge)
+                            0.626    0.626   clock network delay (propagated)
+                   0.022    0.000    0.626 ^ _24692_/CLK (sg13cmos5l_dfrbpq_1)
+     6    0.025    0.108    0.228    0.854 ^ _24692_/Q (sg13cmos5l_dfrbpq_1)
+                   0.108    0.001    0.856 ^ _13217_/A (sg13cmos5l_nand2_1)
+     3    0.012    0.090    0.111    0.967 v _13217_/Y (sg13cmos5l_nand2_1)
+                   0.090    0.000    0.967 v _13218_/B (sg13cmos5l_nand2_1)
+     5    0.034    0.150    0.156    1.123 ^ _13218_/Y (sg13cmos5l_nand2_1)
+                   0.150    0.004    1.128 ^ place4329/A (sg13cmos5l_buf_4)
+     8    0.034    0.054    0.160    1.288 ^ place4329/X (sg13cmos5l_buf_4)
+                   0.054    0.002    1.290 ^ _13647_/B1 (sg13cmos5l_a21o_1)
+     3    0.050    0.210    0.206    1.496 ^ _13647_/X (sg13cmos5l_a21o_1)
+                   0.211    0.006    1.502 ^ place3846/A (sg13cmos5l_buf_4)
+     7    0.059    0.080    0.199    1.701 ^ place3846/X (sg13cmos5l_buf_4)
+                   0.080    0.003    1.704 ^ place3843/A (sg13cmos5l_buf_4)
+     8    0.102    0.114    0.183    1.887 ^ place3843/X (sg13cmos5l_buf_4)
+                   0.114    0.005    1.892 ^ place3841/A (sg13cmos5l_buf_1)
+     7    0.059    0.246    0.253    2.145 ^ place3841/X (sg13cmos5l_buf_1)
+                   0.246    0.002    2.147 ^ _22865_/S (sg13cmos5l_mux2_1)
+     1    0.006    0.043    0.223    2.370 v _22865_/X (sg13cmos5l_mux2_1)
+                   0.043    0.000    2.371 v _22866_/B (sg13cmos5l_xnor2_1)
+     1    0.006    0.096    0.089    2.460 ^ _22866_/Y (sg13cmos5l_xnor2_1)
+                   0.096    0.000    2.460 ^ _22873_/A (sg13cmos5l_nand4_1)
+     1    0.018    0.226    0.222    2.682 v _22873_/Y (sg13cmos5l_nand4_1)
+                   0.226    0.002    2.683 v _22878_/A (sg13cmos5l_nor3_1)
+     1    0.028    0.380    0.376    3.059 ^ _22878_/Y (sg13cmos5l_nor3_1)
+                   0.380    0.003    3.063 ^ _22933_/A (sg13cmos5l_and3_1)
+     1    0.003    0.042    0.192    3.255 ^ _22933_/X (sg13cmos5l_and3_1)
+                   0.042    0.000    3.255 ^ _25983_/D (sg13cmos5l_dfrbpq_1)
+                                     3.255   data arrival time
+
+                            3.333    3.333   clock clk (rise edge)
+                            0.592    3.925   clock network delay (propagated)
+                           -0.200    3.725   clock uncertainty
+                            0.003    3.728   clock reconvergence pessimism
+                                     3.728 ^ _25983_/CLK (sg13cmos5l_dfrbpq_1)
+                           -0.119    3.609   library setup time
+                                     3.609   data required time
+---------------------------------------------------------------------------------
+                                     3.609   data required time
+                                    -3.255   data arrival time
+---------------------------------------------------------------------------------
+                                     0.353   slack (MET)
+
+
+
+
+=== FULL-DESIGN SETUP CRITICAL PATH ===
+Startpoint: _24692_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _25983_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock clk (rise edge)
+                            0.626    0.626   clock network delay (propagated)
+                   0.022    0.000    0.626 ^ _24692_/CLK (sg13cmos5l_dfrbpq_1)
+     6    0.025    0.108    0.228    0.854 ^ _24692_/Q (sg13cmos5l_dfrbpq_1)
+                   0.108    0.001    0.856 ^ _13217_/A (sg13cmos5l_nand2_1)
+     3    0.012    0.090    0.111    0.967 v _13217_/Y (sg13cmos5l_nand2_1)
+                   0.090    0.000    0.967 v _13218_/B (sg13cmos5l_nand2_1)
+     5    0.034    0.150    0.156    1.123 ^ _13218_/Y (sg13cmos5l_nand2_1)
+                   0.150    0.004    1.128 ^ place4329/A (sg13cmos5l_buf_4)
+     8    0.034    0.054    0.160    1.288 ^ place4329/X (sg13cmos5l_buf_4)
+                   0.054    0.002    1.290 ^ _13647_/B1 (sg13cmos5l_a21o_1)
+     3    0.050    0.210    0.206    1.496 ^ _13647_/X (sg13cmos5l_a21o_1)
+                   0.211    0.006    1.502 ^ place3846/A (sg13cmos5l_buf_4)
+     7    0.059    0.080    0.199    1.701 ^ place3846/X (sg13cmos5l_buf_4)
+                   0.080    0.003    1.704 ^ place3843/A (sg13cmos5l_buf_4)
+     8    0.102    0.114    0.183    1.887 ^ place3843/X (sg13cmos5l_buf_4)
+                   0.114    0.005    1.892 ^ place3841/A (sg13cmos5l_buf_1)
+     7    0.059    0.246    0.253    2.145 ^ place3841/X (sg13cmos5l_buf_1)
+                   0.246    0.002    2.147 ^ _22865_/S (sg13cmos5l_mux2_1)
+     1    0.006    0.043    0.223    2.370 v _22865_/X (sg13cmos5l_mux2_1)
+                   0.043    0.000    2.371 v _22866_/B (sg13cmos5l_xnor2_1)
+     1    0.006    0.096    0.089    2.460 ^ _22866_/Y (sg13cmos5l_xnor2_1)
+                   0.096    0.000    2.460 ^ _22873_/A (sg13cmos5l_nand4_1)
+     1    0.018    0.226    0.222    2.682 v _22873_/Y (sg13cmos5l_nand4_1)
+                   0.226    0.002    2.683 v _22878_/A (sg13cmos5l_nor3_1)
+     1    0.028    0.380    0.376    3.059 ^ _22878_/Y (sg13cmos5l_nor3_1)
+                   0.380    0.003    3.063 ^ _22933_/A (sg13cmos5l_and3_1)
+     1    0.003    0.042    0.192    3.255 ^ _22933_/X (sg13cmos5l_and3_1)
+                   0.042    0.000    3.255 ^ _25983_/D (sg13cmos5l_dfrbpq_1)
+                                     3.255   data arrival time
+
+                            3.333    3.333   clock clk (rise edge)
+                            0.592    3.925   clock network delay (propagated)
+                           -0.200    3.725   clock uncertainty
+                            0.003    3.728   clock reconvergence pessimism
+                                     3.728 ^ _25983_/CLK (sg13cmos5l_dfrbpq_1)
+                           -0.119    3.609   library setup time
+                                     3.609   data required time
+---------------------------------------------------------------------------------
+                                     3.609   data required time
+                                    -3.255   data arrival time
+---------------------------------------------------------------------------------
+                                     0.353   slack (MET)

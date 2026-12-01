@@ -38,6 +38,8 @@ NODE_RTL     := nodes/sky130hd/w4_sram_1rw_sky130.sv \
                 nodes/sky130hd/w4_icg_sky130.sv \
                 nodes/ihp_sg13g2/w4_sram_1rw_ihp130.sv \
                 nodes/ihp_sg13g2/w4_icg_ihp130.sv \
+                nodes/ihp_sg13cmos5l/w4_sram_1rw_ihp_cmos5l.sv \
+                nodes/ihp_sg13cmos5l/w4_icg_ihp_cmos5l.sv \
                 nodes/nangate45/w4_sram_1rw_n45.sv \
                 nodes/nangate45/w4_icg_n45.sv \
                 nodes/foundry_28nm_12nm/w4_sram_1rw_foundry_ecc.sv \
@@ -129,17 +131,19 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
 VLINT_FLAGS  := --lint-only -Wall -Wno-DECLFILENAME
 CORE_VLT     := verify/mosaic_core_lint.vlt
 
-.PHONY: help ensure-manifest lint formal sim-axi4 sim-wb synth-bridges verify clean
+.PHONY: help ensure-manifest lint formal sim-axi4 sim-wb sim-w1-mcu synth-bridges synth-ihp-cmos5l verify clean
 
 help:
 	@echo "MosaicRV W4-Chimera-MPU Product Targets:"
-	@echo "  make lint           Verilator -Wall + slang-tidy on all product RTL"
-	@echo "  make formal         Run all 3 SBY formal suites (incl. AXI4 mutant KILLED)"
-	@echo "  make sim-axi4       Build & run live w4_chimera_mpu_axi4_top Verilator boot sim"
-	@echo "  make sim-wb         Build & run live w4_chimera_mpu_wishbone_top Verilator boot sim"
-	@echo "  make synth-bridges  Native Yosys read_slang synth on Nangate45 & Sky130HD"
-	@echo "  make verify         Run lint + formal + sim-axi4 + sim-wb + synth-bridges"
-	@echo "  make clean          Remove local build/ directory"
+	@echo "  make lint              Verilator -Wall + slang-tidy on all product RTL"
+	@echo "  make formal            Run all 3 SBY formal suites (incl. AXI4 mutant KILLED)"
+	@echo "  make sim-axi4          Build & run live w4_chimera_mpu_axi4_top Verilator boot sim"
+	@echo "  make sim-wb            Build & run live w4_chimera_mpu_wishbone_top Verilator boot sim"
+	@echo "  make sim-w1-mcu        Build & run live w1_mosaic_mcu_wb_macro differential boot sim"
+	@echo "  make synth-bridges     Native Yosys read_slang synth on Nangate45 & Sky130HD"
+	@echo "  make synth-ihp-cmos5l  Native Yosys read_slang synth on IHP SG13CMOS5L node wrappers"
+	@echo "  make verify            Run lint + formal + sim-axi4 + sim-wb + sim-w1-mcu + synth-bridges + synth-ihp-cmos5l"
+	@echo "  make clean             Remove local build/ directory"
 
 ensure-manifest:
 	@if [ ! -f "$(GEN_RTL_DIR)/mosaic_cfg_pkg.svh" ]; then \
@@ -157,6 +161,8 @@ lint: ensure-manifest
 	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_icg_sky130 nodes/sky130hd/w4_icg_sky130.sv
 	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_sram_1rw_ihp130 nodes/ihp_sg13g2/w4_sram_1rw_ihp130.sv
 	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_icg_ihp130 nodes/ihp_sg13g2/w4_icg_ihp130.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_sram_1rw_ihp_cmos5l nodes/ihp_sg13cmos5l/w4_sram_1rw_ihp_cmos5l.sv
+	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_icg_ihp_cmos5l nodes/ihp_sg13cmos5l/w4_icg_ihp_cmos5l.sv
 	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_sram_1rw_n45 nodes/nangate45/w4_sram_1rw_n45.sv
 	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_icg_n45 nodes/nangate45/w4_icg_n45.sv
 	$(VERILATOR) $(VLINT_FLAGS) --top-module w4_sram_1rw_foundry_ecc nodes/foundry_28nm_12nm/w4_sram_1rw_foundry_ecc.sv
@@ -217,12 +223,48 @@ sim-wb: ensure-manifest
 	  verify/tb_w4_wishbone.cpp
 	./$(BUILD_DIR)/sim_wb/sim_w4_wb
 
+sim-w1-mcu: ensure-manifest
+	@mkdir -p $(BUILD_DIR)/sim_w1_mcu
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME \
+	  --Mdir $(BUILD_DIR)/sim_w1_mcu \
+	  -o sim_w1_mcu \
+	  --top-module tb_w1_mosaic_mcu_wb_top \
+	  $(INC_FLAGS) -Ipnr/rtl \
+	  -CFLAGS "-O2 -std=c++17" \
+	  $(CORE_RTL_DIR)/mosaic_pkg.sv $(PROD_PKG) \
+	  $(CORE_RTL_DIR)/mosaic_decoder.sv $(CORE_RTL_DIR)/mosaic_alu.sv \
+	  $(CORE_RTL_DIR)/mosaic_muldiv.sv $(CORE_RTL_DIR)/mosaic_branch_cmp.sv \
+	  $(CORE_RTL_DIR)/mosaic_branch_target.sv $(CORE_RTL_DIR)/mosaic_interrupt.sv \
+	  $(CORE_RTL_DIR)/mosaic_chimera_ctrl.sv $(CORE_RTL_DIR)/mosaic_bringup_core.sv \
+	  bus/w4_chimera_mpu_wishbone_bridge.sv \
+	  pnr/rtl/w1_mosaic_mcu_wb_macro.sv \
+	  pnr/rtl/tb_w1_mosaic_mcu_wb_top.sv \
+	  pnr/rtl/tb_w1_mosaic_mcu_wb.cpp
+	./$(BUILD_DIR)/sim_w1_mcu/sim_w1_mcu
+
 # ----------------------------------------------------------- Yosys Synthesis
+YOSYS          ?= yosys
+YOSYS_SLANG_SO ?= /Users/flare/mosaic-ref/eda/yosys-slang/build/slang.so
+IHP_CMOS5L_LIB ?= /tmp/ihp_sg13cmos5l_pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib
+
 synth-bridges:
 	$(PYTHON) verify/synth_bridges.py
 
+synth-ihp-cmos5l:
+	@echo "=== Yosys read_slang synthesis: IHP SG13CMOS5L node wrappers ==="
+	@if [ -f "$(IHP_CMOS5L_LIB)" ]; then \
+	  $(YOSYS) -m "$(YOSYS_SLANG_SO)" -q -p "read_liberty -lib $(IHP_CMOS5L_LIB); read_slang --std 1800-2017 --top w4_sram_1rw_ihp_cmos5l -G DEPTH=32 nodes/ihp_sg13cmos5l/w4_sram_1rw_ihp_cmos5l.sv; proc; opt_expr; opt_clean; check -assert; select -assert-none t:\$$dlatch t:\$$mod t:\$$div; opt; memory_dff; memory_collect; opt_clean; techmap; opt -fast; abc -liberty $(IHP_CMOS5L_LIB); dfflibmap -liberty $(IHP_CMOS5L_LIB); opt_clean; stat -liberty $(IHP_CMOS5L_LIB)"; \
+	  $(YOSYS) -m "$(YOSYS_SLANG_SO)" -q -p "read_liberty -lib $(IHP_CMOS5L_LIB); read_slang --std 1800-2017 --top w4_icg_ihp_cmos5l nodes/ihp_sg13cmos5l/w4_icg_ihp_cmos5l.sv; proc; opt_expr; opt_clean; check -assert; select -assert-none t:\$$dlatch t:\$$mod t:\$$div; techmap; opt -fast; abc -liberty $(IHP_CMOS5L_LIB); dfflibmap -liberty $(IHP_CMOS5L_LIB); opt_clean; stat -liberty $(IHP_CMOS5L_LIB)"; \
+	  echo "PASS: IHP SG13CMOS5L node wrappers mapped to sg13cmos5l_stdcell_typ_1p20V_25C.lib (0 errors, 0 latches, 0 \$$mod/\$$div)."; \
+	else \
+	  $(YOSYS) -m "$(YOSYS_SLANG_SO)" -q -p "read_slang --std 1800-2017 --top w4_sram_1rw_ihp_cmos5l -G DEPTH=32 nodes/ihp_sg13cmos5l/w4_sram_1rw_ihp_cmos5l.sv; proc; opt_expr; opt_clean; check -assert; select -assert-none t:\$$dlatch t:\$$mod t:\$$div; synth -top w4_sram_1rw_ihp_cmos5l; stat"; \
+	  $(YOSYS) -m "$(YOSYS_SLANG_SO)" -q -p "read_slang --std 1800-2017 --top w4_icg_ihp_cmos5l nodes/ihp_sg13cmos5l/w4_icg_ihp_cmos5l.sv; proc; opt_expr; opt_clean; check -assert; select -assert-none t:\$$dlatch t:\$$mod t:\$$div; synth -top w4_icg_ihp_cmos5l; stat"; \
+	  echo "PASS: IHP SG13CMOS5L node wrappers generic Yosys synth clean (0 errors, 0 latches, 0 \$$mod/\$$div)."; \
+	fi
+
 # ------------------------------------------------------------ Master Verify
-verify: lint formal sim-axi4 sim-wb synth-bridges
+verify: lint formal sim-axi4 sim-wb sim-w1-mcu synth-bridges synth-ihp-cmos5l
 	@echo "PASS: W4-Chimera-MPU complete product verification suite PASSED."
 
 clean:

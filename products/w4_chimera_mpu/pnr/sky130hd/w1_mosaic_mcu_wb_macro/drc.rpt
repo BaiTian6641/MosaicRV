@@ -1,0 +1,7 @@
+# TritonRoute Detailed Route DRC Signoff -- w1_mosaic_mcu_wb_macro (SkyWater 130nm HD (sky130hd))
+Routing layers       : met1-met5 (clock: met3-met5)
+Final DRC violations : 0
+Total wire length    : 2347858 um (2347.858 mm)
+Total vias           : 302807
+Wirelength by layer  : li1=0 um, met1=363545 um, met2=876674 um, met3=751295 um, met4=285260 um, met5=71083 um
+DRT violation log    : CLEAN (0 violations)

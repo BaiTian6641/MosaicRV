@@ -1,0 +1,3 @@
+# OpenRCX Parasitic Extraction Summary -- w4_chimera_mpu_variant_axi4 (IHP 130nm 5-Metal Pure CMOS (ihp-sg13cmos5l))
+Extraction rules file: /pdk/IHP_rcx_patterns.rules
+Extracted parasitics : 18719 nets, 100316 rsegs, 100316 ground caps, 158263 coupling caps

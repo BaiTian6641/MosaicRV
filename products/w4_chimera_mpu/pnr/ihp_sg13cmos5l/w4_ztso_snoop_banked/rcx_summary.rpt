@@ -1,0 +1,3 @@
+# OpenRCX Parasitic Extraction Summary -- w4_ztso_snoop_banked (IHP 130nm 5-Metal Pure CMOS (ihp-sg13cmos5l))
+Extraction rules file: /pdk/IHP_rcx_patterns.rules
+Extracted parasitics : 11092 nets, 59075 rsegs, 59075 ground caps, 91201 coupling caps

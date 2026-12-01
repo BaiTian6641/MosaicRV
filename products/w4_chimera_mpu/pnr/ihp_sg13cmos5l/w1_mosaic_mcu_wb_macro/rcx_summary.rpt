@@ -1,0 +1,3 @@
+# OpenRCX Parasitic Extraction Summary -- w1_mosaic_mcu_wb_macro (IHP 130nm 5-Metal Pure CMOS (ihp-sg13cmos5l))
+Extraction rules file: /pdk/IHP_rcx_patterns.rules
+Extracted parasitics : 55444 nets, 319440 rsegs, 319440 ground caps, 539597 coupling caps
