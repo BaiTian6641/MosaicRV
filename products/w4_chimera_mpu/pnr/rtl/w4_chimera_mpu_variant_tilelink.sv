@@ -7,7 +7,7 @@
 // coherence probe closing straight through `mosaic_ztso_snoop`:
 //   1. `w4_chimera_mpu_tilelink_bridge`  (64-bit TileLink 1.8.1 A/B/C/D/E;
 //                                         B-Probe -> Ztso Snoop -> C-ProbeAck)
-//   2. `w4_ztso_snoop_banked`            (4 x `mosaic_ztso_snoop(LQ=4)` = 16-entry)
+//   2. `w4_ztso_snoop_banked`            (14-FO4 4-bank 16-entry Ztso engine)
 //   3. `mosaic_chimera_ctrl`             (Chimera v2 pack lifecycle & Ztso ctrl)
 //   4. `mosaic_interrupt`                (M/S/VS CLINT/PLIC/IMSIC IRQ + WFI)
 //

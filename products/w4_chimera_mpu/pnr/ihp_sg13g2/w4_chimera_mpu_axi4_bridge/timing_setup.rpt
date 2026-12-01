@@ -1,5 +1,5 @@
 === REGISTER-TO-REGISTER SETUP CRITICAL PATH ===
-Startpoint: _2475_ (rising edge-triggered flip-flop clocked by clk)
+Startpoint: _2434_ (rising edge-triggered flip-flop clocked by clk)
 Endpoint: _2307_ (rising edge-triggered flip-flop clocked by clk)
 Path Group: clk
 Path Type: max
@@ -7,36 +7,38 @@ Path Type: max
 Fanout      Cap     Slew    Delay     Time   Description
 ---------------------------------------------------------------------------------
                             0.000    0.000   clock clk (rise edge)
-                            0.318    0.318   clock network delay (propagated)
-                   0.027    0.000    0.318 ^ _2475_/CLK (sg13g2_dfrbpq_1)
-     6    0.090    0.368    0.404    0.722 ^ _2475_/Q (sg13g2_dfrbpq_1)
-                   0.369    0.008    0.730 ^ _1725_/A (sg13g2_nand3_1)
-     3    0.030    0.314    0.370    1.100 v _1725_/Y (sg13g2_nand3_1)
-                   0.314    0.002    1.102 v _1749_/C (sg13g2_nor3_1)
-     5    0.021    0.331    0.345    1.447 ^ _1749_/Y (sg13g2_nor3_1)
-                   0.331    0.001    1.447 ^ place302/A (sg13g2_buf_1)
-     7    0.055    0.228    0.285    1.733 ^ place302/X (sg13g2_buf_1)
-                   0.228    0.006    1.739 ^ _1753_/C (sg13g2_and4_1)
-     8    0.059    0.250    0.381    2.119 ^ _1753_/X (sg13g2_and4_1)
-                   0.251    0.008    2.127 ^ _1765_/B (sg13g2_nand2_1)
-     1    0.004    0.061    0.101    2.228 v _1765_/Y (sg13g2_nand2_1)
-                   0.061    0.000    2.228 v _1767_/A (sg13g2_nand2_1)
-     1    0.007    0.057    0.053    2.282 ^ _1767_/Y (sg13g2_nand2_1)
-                   0.057    0.000    2.282 ^ _2307_/D (sg13g2_dfrbpq_2)
-                                     2.282   data arrival time
+                            0.334    0.334   clock network delay (propagated)
+                   0.028    0.000    0.334 ^ _2434_/CLK (sg13g2_dfrbpq_1)
+     6    0.053    0.220    0.302    0.636 ^ _2434_/Q (sg13g2_dfrbpq_1)
+                   0.220    0.008    0.644 ^ place658/A (sg13g2_buf_1)
+     5    0.026    0.112    0.186    0.830 ^ place658/X (sg13g2_buf_1)
+                   0.112    0.001    0.831 ^ place657/A (sg13g2_buf_1)
+     8    0.063    0.262    0.257    1.088 ^ place657/X (sg13g2_buf_1)
+                   0.263    0.013    1.101 ^ _1919_/B_N (sg13g2_nor2b_1)
+     7    0.037    0.328    0.352    1.453 ^ _1919_/Y (sg13g2_nor2b_1)
+                   0.328    0.002    1.455 ^ _1959_/C (sg13g2_nand3_1)
+     1    0.005    0.093    0.156    1.611 v _1959_/Y (sg13g2_nand3_1)
+                   0.093    0.000    1.611 v _1962_/B (sg13g2_nand3_1)
+     1    0.005    0.058    0.071    1.682 ^ _1962_/Y (sg13g2_nand3_1)
+                   0.058    0.000    1.682 ^ _1963_/B1 (sg13g2_o21ai_1)
+     1    0.038    0.237    0.205    1.887 v _1963_/Y (sg13g2_o21ai_1)
+                   0.237    0.004    1.890 v _1965_/A2 (sg13g2_o21ai_1)
+     1    0.005    0.114    0.153    2.044 ^ _1965_/Y (sg13g2_o21ai_1)
+                   0.114    0.000    2.044 ^ _2307_/D (sg13g2_dfrbpq_2)
+                                     2.044   data arrival time
 
-                            5.000    5.000   clock clk (rise edge)
-                            0.310    5.310   clock network delay (propagated)
-                           -0.200    5.110   clock uncertainty
-                            0.004    5.114   clock reconvergence pessimism
-                                     5.114 ^ _2307_/CLK (sg13g2_dfrbpq_2)
-                           -0.124    4.990   library setup time
-                                     4.990   data required time
+                            3.333    3.333   clock clk (rise edge)
+                            0.321    3.654   clock network delay (propagated)
+                           -0.200    3.454   clock uncertainty
+                            0.004    3.458   clock reconvergence pessimism
+                                     3.458 ^ _2307_/CLK (sg13g2_dfrbpq_2)
+                           -0.142    3.316   library setup time
+                                     3.316   data required time
 ---------------------------------------------------------------------------------
-                                     4.990   data required time
-                                    -2.282   data arrival time
+                                     3.316   data required time
+                                    -2.044   data arrival time
 ---------------------------------------------------------------------------------
-                                     2.708   slack (MET)
+                                     1.272   slack (MET)
 
 
 
@@ -52,29 +54,26 @@ Fanout      Cap     Slew    Delay     Time   Description
                             0.000    0.000   clock clk (rise edge)
                             0.000    0.000   clock network delay (propagated)
                             1.000    1.000 v input external delay
-     4    0.058    0.059    0.044    1.044 v dmem_req_valid_i (in)
-                   0.061    0.000    1.044 v _1245_/B (sg13g2_nand2_1)
-     1    0.004    0.038    0.051    1.095 ^ _1245_/Y (sg13g2_nand2_1)
-                   0.038    0.000    1.096 ^ _1246_/C (sg13g2_nand3_1)
-     4    0.015    0.148    0.146    1.242 v _1246_/Y (sg13g2_nand3_1)
-                   0.148    0.001    1.243 v _1247_/A (sg13g2_inv_1)
-     8    0.053    0.226    0.235    1.478 ^ _1247_/Y (sg13g2_inv_1)
-                   0.226    0.003    1.481 ^ place158/A (sg13g2_buf_1)
-     1    0.044    0.184    0.238    1.719 ^ place158/X (sg13g2_buf_1)
-                   0.184    0.001    1.720 ^ imem_req_ready_o (out)
-                                     1.720   data arrival time
+     4    0.044    0.047    0.033    1.033 v dmem_req_valid_i (in)
+                   0.048    0.000    1.033 v _1259_/B (sg13g2_nand2_1)
+     1    0.005    0.036    0.047    1.080 ^ _1259_/Y (sg13g2_nand2_1)
+                   0.036    0.000    1.080 ^ _1260_/C (sg13g2_nand3_1)
+     2    0.008    0.098    0.105    1.185 v _1260_/Y (sg13g2_nand3_1)
+                   0.098    0.001    1.186 v _1261_/A (sg13g2_inv_1)
+     8    0.047    0.198    0.195    1.381 ^ _1261_/Y (sg13g2_inv_1)
+                   0.198    0.002    1.383 ^ place484/A (sg13g2_buf_8)
+     7    0.088    0.062    0.151    1.534 ^ place484/X (sg13g2_buf_8)
+                   0.070    0.017    1.551 ^ imem_req_ready_o (out)
+                                     1.551   data arrival time
 
-                            5.000    5.000   clock clk (rise edge)
-                            0.000    5.000   clock network delay (propagated)
-                           -0.200    4.800   clock uncertainty
-                            0.000    4.800   clock reconvergence pessimism
-                           -1.000    3.800   output external delay
-                                     3.800   data required time
+                            3.333    3.333   clock clk (rise edge)
+                            0.000    3.333   clock network delay (propagated)
+                           -0.200    3.133   clock uncertainty
+                            0.000    3.133   clock reconvergence pessimism
+                           -1.000    2.133   output external delay
+                                     2.133   data required time
 ---------------------------------------------------------------------------------
-                                     3.800   data required time
-                                    -1.720   data arrival time
+                                     2.133   data required time
+                                    -1.551   data arrival time
 ---------------------------------------------------------------------------------
-                                     2.080   slack (MET)
-
-
-
+                                     0.582   slack (MET)

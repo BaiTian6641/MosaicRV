@@ -1,3 +1,3 @@
 # OpenRCX Parasitic Extraction Summary -- mosaic_chimera_ctrl (SkyWater 130nm HD (sky130hd))
 Extraction rules file: /OpenROAD-flow-scripts/flow/platforms/sky130hd/rcx_patterns.rules
-Extracted parasitics : 2358 nets, 11324 rsegs, 11324 ground caps, 19489 coupling caps
+Extracted parasitics : 2450 nets, 11410 rsegs, 11410 ground caps, 19680 coupling caps

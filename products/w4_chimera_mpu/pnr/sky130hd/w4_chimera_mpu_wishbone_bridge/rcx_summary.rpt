@@ -1,3 +1,3 @@
 # OpenRCX Parasitic Extraction Summary -- w4_chimera_mpu_wishbone_bridge (SkyWater 130nm HD (sky130hd))
 Extraction rules file: /OpenROAD-flow-scripts/flow/platforms/sky130hd/rcx_patterns.rules
-Extracted parasitics : 1648 nets, 8058 rsegs, 8058 ground caps, 16640 coupling caps
+Extracted parasitics : 1574 nets, 7671 rsegs, 7671 ground caps, 16074 coupling caps

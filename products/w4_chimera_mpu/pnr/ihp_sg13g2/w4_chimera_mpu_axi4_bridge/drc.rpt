@@ -1,5 +1,5 @@
 # TritonRoute Detailed Route DRC Signoff -- w4_chimera_mpu_axi4_bridge (IHP 130nm BiCMOS SG13G2 (ihp-sg13g2))
 Final DRC violations : 0
-Total wire length    : 189954 um (189.954 mm)
-Total vias           : 12292
+Total wire length    : 193791 um (193.791 mm)
+Total vias           : 12889
 DRT violation log    : CLEAN (0 violations)

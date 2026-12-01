@@ -1,35 +1,39 @@
 #!/usr/bin/env python3
 """
-MosaicRV W4-Chimera-MPU -- 130nm Open-Silicon OpenROAD P&R Flow Runner
+MosaicRV W4-Chimera-MPU -- 130nm Open-Silicon OpenROAD P&R Flow Runner (Wave 15A)
 Targets:
-  - SkyWater 130nm HD (`sky130hd`, 1.80V TT 25C, 150 MHz signoff target)
-  - IHP 130nm BiCMOS SG13G2 (`ihp_sg13g2`, 1.20V TT 25C, 200 MHz signoff target)
+  - SkyWater 130nm HD (`sky130hd`, 1.80V TT 25C, 240.0 MHz / 4.167 ns signoff)
+  - IHP 130nm BiCMOS SG13G2 (`ihp_sg13g2`, 1.20V TT 25C, 300.0 MHz / 3.333 ns signoff)
 
 Executes 100% REAL end-to-end physical synthesis and place-and-route:
   1. Native Yosys `read_slang` + Kogge-Stone parallel-prefix `lcu_kogge_stone.v` +
-     `dfflibmap` + iterative delay-driven `abc` (`&syn2; &if -g -K 6; &synch2; &nf`) +
-     `hilomap` (tie-cell insertion eliminating DRT-0305 constant nets).
+     dont_use-filtered liberty (strictly excluding `lpflow_*`, `*_0`, `dl*`,
+     `sdf*`, `bufbuf*`, and slow 4-PMOS-stack cells from both `abc` and OR) +
+     `dfflibmap` + iterative delay-driven `abc` + `hilomap`.
   2. OpenROAD inside `openroad/orfs:latest` (`mosaic-rosetta` VM or local docker):
      Floorplan -> Explicit 4-Edge Perimeter Bus Pin Placement -> Timing- &
-     Routability-Driven Global Placement -> Repair Design -> Detailed Placement ->
-     Clock Tree Synthesis (CTS) -> Post-CTS Setup/Hold Repair -> Global Route ->
-     Post-GRT Incremental Design & Setup/Hold Repair (`-hold_margin 0.20`) ->
-     TritonRoute Detailed Route (`0` DRC target) -> OpenRCX SPEF Extraction ->
-     Automatic Post-Route ECO Hold Closure Check (`hold_WNS >= 0.000 ns`) ->
-     Post-Route STA (Setup/Hold/Skew) & Power.
+     Routability-Driven Global Placement -> Repair Design (`max_fanout 8`) ->
+     Detailed Placement -> Clock Tree Synthesis (CTS) -> Post-CTS Setup/Hold
+     Repair -> Global Route -> Post-GRT Incremental Design & Setup/Hold Repair ->
+     TritonRoute Detailed Route (`0` DRC) -> OpenRCX SPEF Extraction ->
+     Automatic Post-Route ECO Setup/Hold Closure (`hold_WNS >= +0.100 ns` on
+     both R2R and full-design) -> Post-Route STA & Liberty Power.
   3. Packages compact reproducible artifacts (`.def.xz`, `_post_route.v.xz`, `.sdc`,
      `timing_setup.rpt`, `timing_hold.rpt`, `clock_skew.rpt`, `area.rpt`, `power.rpt`,
      `drc.rpt`, `pins.rpt`, `rcx_summary.rpt`, `openroad.log.gz`, `metrics.json`).
 
 Strictly honest physical attribution (`docs/validation-plan.md` §10.3): zero fabricated
 metrics; every number in `metrics.json` is parsed directly from OpenROAD post-route
-OpenRCX STA and TritonRoute DRC logs.
+OpenRCX STA and TritonRoute DRC logs with strict conservative uncertainties
+(0.25/0.08 ns Sky130HD, 0.20/0.06 ns IHP SG13G2) and 1.0 ns I/O budgets.
 """
 
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import gzip
+import hashlib
 import json
 import lzma
 import os
@@ -124,14 +128,26 @@ PDKS = {
         "cts_bufs": "sky130_fd_sc_hd__clkbuf_1 sky130_fd_sc_hd__clkbuf_2 sky130_fd_sc_hd__clkbuf_4 sky130_fd_sc_hd__clkbuf_8 sky130_fd_sc_hd__clkbuf_16",
         "root_buf": "sky130_fd_sc_hd__clkbuf_8",
         "fill_cells": "sky130_fd_sc_hd__fill_1 sky130_fd_sc_hd__fill_2 sky130_fd_sc_hd__fill_4 sky130_fd_sc_hd__fill_8",
-        "dont_use": "sky130_fd_sc_hd__probe_p_8 sky130_fd_sc_hd__probec_p_8 sky130_fd_sc_hd__lpflow_* sky130_fd_sc_hd__*_0",
+        "dont_use": (
+            "sky130_fd_sc_hd__probe_p_8 sky130_fd_sc_hd__probec_p_8 "
+            "sky130_fd_sc_hd__lpflow_* sky130_fd_sc_hd__*_0 "
+            "sky130_fd_sc_hd__dl* sky130_fd_sc_hd__sdf* "
+            "sky130_fd_sc_hd__bufbuf_* sky130_fd_sc_hd__maj3_* "
+            "sky130_fd_sc_hd__or4* sky130_fd_sc_hd__nor4* "
+            "sky130_fd_sc_hd__o41* sky130_fd_sc_hd__a41* "
+            "sky130_fd_sc_hd__o311* sky130_fd_sc_hd__a311* "
+            "sky130_fd_sc_hd__o2111* sky130_fd_sc_hd__a2111* "
+            "sky130_fd_sc_hd__a222* sky130_fd_sc_hd__o221* sky130_fd_sc_hd__a221* "
+            "sky130_fd_sc_hd__o32* sky130_fd_sc_hd__a32*"
+        ),
+        "yosys_extra_dont_use": "sky130_fd_sc_hd__dly* sky130_fd_sc_hd__clkdly* sky130_fd_sc_hd__ebuf* sky130_fd_sc_hd__einv*",
         "drive_cell": "sky130_fd_sc_hd__buf_4",
         "drive_pin": "X",
         "out_load_pf": 0.05,
-        "max_slew_ns": 0.75,
-        "max_fanout": 10,
-        "abc_d_ps": 4000,
-        "period_ns": 6.667,
+        "max_slew_ns": 0.60,
+        "max_fanout": 8,
+        "abc_d_ps": 2700,
+        "period_ns": 4.167,
         "io_ns": 1.0,
         "clk_unc_setup_ns": 0.25,
         "clk_unc_hold_ns": 0.08,
@@ -171,14 +187,19 @@ PDKS = {
         "cts_bufs": "sg13g2_buf_1 sg13g2_buf_2 sg13g2_buf_4 sg13g2_buf_8 sg13g2_buf_16",
         "root_buf": "sg13g2_buf_8",
         "fill_cells": "sg13g2_fill_1 sg13g2_fill_2 sg13g2_decap_4 sg13g2_decap_8",
-        "dont_use": "sg13g2_lgcp_1 sg13g2_sighold sg13g2_slgcp_1 sg13g2_dfrbp_2",
+        "dont_use": (
+            "sg13g2_lgcp_1 sg13g2_sighold sg13g2_slgcp_1 sg13g2_dfrbp_2 "
+            "sg13g2_sdf* sg13g2_dlh* sg13g2_dll* sg13g2_ebufn* "
+            "sg13g2_nor4* sg13g2_or4* sg13g2_a221oi*"
+        ),
+        "yosys_extra_dont_use": "sg13g2_dlygate*",
         "drive_cell": "sg13g2_buf_4",
         "drive_pin": "X",
         "out_load_pf": 0.04,
-        "max_slew_ns": 0.60,
-        "max_fanout": 10,
-        "abc_d_ps": 3000,
-        "period_ns": 5.000,
+        "max_slew_ns": 0.50,
+        "max_fanout": 8,
+        "abc_d_ps": 2100,
+        "period_ns": 3.333,
         "io_ns": 1.0,
         "clk_unc_setup_ns": 0.20,
         "clk_unc_hold_ns": 0.06,
@@ -194,17 +215,15 @@ PDKS = {
 MACROS = {
     "w4_chimera_mpu_bus_macro": {
         "module": "w4_chimera_mpu_bus_macro",
-        "role": "Unified Bus-Exposing Product Macro (64b Wishbone B4 + 64b AXI4 + 4-Bank Ztso Snoop + IRQ + Zacas AMO + Chimera Ctrl + 3-Stage RV64 ALU)",
+        "role": "Unified Bus-Exposing Product Macro (64b Wishbone B4 + 64b AXI4 + 14-FO4 4-Bank Ztso + IRQ + Zacas AMO + Chimera Ctrl + 15-FO4 2-Stage ALU)",
         "clk": "clk_i",
         "rst_false_path": "rst_ni",
         "sources": [
             "rtl/core/mosaic_pkg.sv",
             "rtl/core/mosaic_uop_pkg.sv",
             "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
-            "rtl/core/mosaic_alu.sv",
-            "rtl/core/mosaic_amo_alu.sv",
-            "rtl/core/mosaic_amo_unit.sv",
-            "rtl/core/mosaic_ztso_snoop.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w4_alu_pipe240.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w4_amo_unit_pipe240.sv",
             "products/w4_chimera_mpu/pnr/rtl/w4_ztso_snoop_banked.sv",
             "rtl/core/mosaic_interrupt.sv",
             "rtl/core/mosaic_chimera_ctrl.sv",
@@ -217,7 +236,7 @@ MACROS = {
             "ihp_sg13g2": ["-GNODE_ID=1"],
         },
         "util": {"sky130hd": 24, "ihp_sg13g2": 32},
-        "place_density": {"sky130hd": 0.40, "ihp_sg13g2": 0.48},
+        "place_density": {"sky130hd": 0.42, "ihp_sg13g2": 0.48},
         "pin_rules": {
             "left": ["^wb_"],
             "right": ["^m_axi_"],
@@ -228,13 +247,12 @@ MACROS = {
     },
     "w4_chimera_mpu_variant_axi4": {
         "module": "w4_chimera_mpu_variant_axi4",
-        "role": "Standalone Per-Bus Formal Product Macro — 64-bit AXI4 Master + 4-Bank Ztso Snoop + Chimera v2 Ctrl + CLINT/PLIC/IMSIC IRQ",
+        "role": "Standalone Per-Bus Formal Product Macro — 64-bit AXI4 Master + 14-FO4 4-Bank Ztso Snoop + Chimera v2 Ctrl + CLINT/PLIC/IMSIC IRQ",
         "clk": "clk_i",
         "rst_false_path": "rst_ni",
         "sources": [
             "rtl/core/mosaic_pkg.sv",
             "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
-            "rtl/core/mosaic_ztso_snoop.sv",
             "products/w4_chimera_mpu/pnr/rtl/w4_ztso_snoop_banked.sv",
             "rtl/core/mosaic_interrupt.sv",
             "rtl/core/mosaic_chimera_ctrl.sv",
@@ -246,7 +264,7 @@ MACROS = {
             "ihp_sg13g2": ["-GNODE_ID=1"],
         },
         "util": {"sky130hd": 26, "ihp_sg13g2": 32},
-        "place_density": {"sky130hd": 0.42, "ihp_sg13g2": 0.48},
+        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48},
         "pin_rules": {
             "left": ["^core_cmd_", "^core_rsp_"],
             "right": ["^m_axi_"],
@@ -257,13 +275,12 @@ MACROS = {
     },
     "w4_chimera_mpu_variant_tilelink": {
         "module": "w4_chimera_mpu_variant_tilelink",
-        "role": "Standalone Per-Bus Formal Product Macro — 64-bit TileLink TL-UH/TL-C A/B/C/D/E (B-Probe -> Ztso -> C-ProbeAck) + Chimera v2 Ctrl + IRQ",
+        "role": "Standalone Per-Bus Formal Product Macro — 64-bit TileLink TL-UH/TL-C A/B/C/D/E (B-Probe -> 14-FO4 Ztso -> C-ProbeAck) + Chimera v2 Ctrl + IRQ",
         "clk": "clk_i",
         "rst_false_path": "rst_ni",
         "sources": [
             "rtl/core/mosaic_pkg.sv",
             "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
-            "rtl/core/mosaic_ztso_snoop.sv",
             "products/w4_chimera_mpu/pnr/rtl/w4_ztso_snoop_banked.sv",
             "rtl/core/mosaic_interrupt.sv",
             "rtl/core/mosaic_chimera_ctrl.sv",
@@ -275,7 +292,7 @@ MACROS = {
             "ihp_sg13g2": ["-GNODE_ID=1"],
         },
         "util": {"sky130hd": 26, "ihp_sg13g2": 32},
-        "place_density": {"sky130hd": 0.42, "ihp_sg13g2": 0.48},
+        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48},
         "pin_rules": {
             "left": ["^core_cmd_", "^core_rsp_"],
             "right": ["^tl_a_", "^tl_d_", "^tl_e_"],
@@ -286,13 +303,12 @@ MACROS = {
     },
     "w4_chimera_mpu_variant_wishbone": {
         "module": "w4_chimera_mpu_variant_wishbone",
-        "role": "Standalone Per-Bus Formal Product Macro — 64-bit Wishbone B4 Pipelined Master + 4-Bank Ztso Snoop + Chimera v2 Ctrl + CLINT/PLIC/IMSIC IRQ",
+        "role": "Standalone Per-Bus Formal Product Macro — 64-bit Wishbone B4 Pipelined Master + 14-FO4 4-Bank Ztso Snoop + Chimera v2 Ctrl + CLINT/PLIC/IMSIC IRQ",
         "clk": "clk_i",
         "rst_false_path": "rst_ni",
         "sources": [
             "rtl/core/mosaic_pkg.sv",
             "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
-            "rtl/core/mosaic_ztso_snoop.sv",
             "products/w4_chimera_mpu/pnr/rtl/w4_ztso_snoop_banked.sv",
             "rtl/core/mosaic_interrupt.sv",
             "rtl/core/mosaic_chimera_ctrl.sv",
@@ -304,7 +320,7 @@ MACROS = {
             "ihp_sg13g2": ["-GNODE_ID=1"],
         },
         "util": {"sky130hd": 28, "ihp_sg13g2": 34},
-        "place_density": {"sky130hd": 0.42, "ihp_sg13g2": 0.48},
+        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48},
         "pin_rules": {
             "left": ["^core_cmd_", "^core_rsp_"],
             "right": ["^wb_"],
@@ -351,20 +367,20 @@ MACROS = {
         },
         "timeout_s": 300,
     },
-    "mosaic_ztso_snoop": {
-        "module": "mosaic_ztso_snoop",
-        "role": "Dynamic Ztso Load-Load Snoop-Violation Replay Engine (Monolithic LQ=16, ROB_W=6)",
+    "w4_ztso_snoop_banked": {
+        "module": "w4_ztso_snoop_banked",
+        "role": "14-FO4 Deeply Pipelined 4-Bank Dynamic Ztso Snoop-Violation Replay Engine (LQ=16, ROB_W=6)",
         "clk": "clk_i",
         "rst_false_path": "rst_i",
         "sources": [
-            "rtl/core/mosaic_ztso_snoop.sv",
+            "products/w4_chimera_mpu/pnr/rtl/w4_ztso_snoop_banked.sv",
         ],
         "params_per_pdk": {
-            "sky130hd": ["-GLQ_DEPTH=16", "-GROB_W=6"],
-            "ihp_sg13g2": ["-GLQ_DEPTH=16", "-GROB_W=6"],
+            "sky130hd": ["-GLQ_DEPTH=16", "-GN_BANKS=4", "-GROB_W=6"],
+            "ihp_sg13g2": ["-GLQ_DEPTH=16", "-GN_BANKS=4", "-GROB_W=6"],
         },
-        "util": {"sky130hd": 32, "ihp_sg13g2": 32},
-        "place_density": {"sky130hd": 0.45, "ihp_sg13g2": 0.48},
+        "util": {"sky130hd": 28, "ihp_sg13g2": 32},
+        "place_density": {"sky130hd": 0.44, "ihp_sg13g2": 0.48},
         "pin_rules": {
             "top": ["^snoop_inv_", "^ztso_en_i$"],
             "right": ["^ztso_replay_", "^ztso_snoop_", "^replay_ctr_", "^tracked_valid_"],
@@ -428,6 +444,37 @@ def ensure_host_lib(pdk_name: str) -> Path:
         data = subprocess.check_output(cmd)
         cached.write_bytes(data)
     return cached
+
+
+def ensure_filtered_yosys_lib(pdk_name: str, raw_lib: Path) -> Path:
+    """Create a cached copy of the PDK Liberty with `dont_use : true;` injected
+    into all excluded cells so Yosys `dfflibmap` and `abc` strictly match
+    OpenROAD's `set_dont_use` policy (zero lpflow/*_0/slow-stack leakage)."""
+    pdk = PDKS[pdk_name]
+    globs = (pdk["dont_use"] + " " + pdk.get("yosys_extra_dont_use", "")).split()
+    sig = hashlib.sha256(
+        f"{raw_lib.stat().st_size}:{raw_lib.name}:{' '.join(sorted(globs))}".encode()
+    ).hexdigest()[:12]
+    PDK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    out = PDK_CACHE_DIR / f"{raw_lib.stem}.dontuse_{sig}.lib"
+    if out.is_file():
+        return out
+
+    cell_re = re.compile(r'^(\s*cell\s*\(\s*"?)([^\s")]+)("?\s*\)\s*\{)\s*$')
+    lines = raw_lib.read_text(errors="replace").splitlines(keepends=True)
+    out_lines: list[str] = []
+    marked = 0
+    for ln in lines:
+        out_lines.append(ln)
+        m = cell_re.match(ln)
+        if m:
+            cname = m.group(2)
+            if any(fnmatch.fnmatchcase(cname, g) for g in globs):
+                out_lines.append("    dont_use : true;\n")
+                marked += 1
+    out.write_text("".join(out_lines))
+    print(f"  [lib] Built Yosys dont_use Liberty ({marked} cells excluded): {out.name}", flush=True)
+    return out
 
 
 def ensure_lcu_kogge_stone() -> Path:
@@ -665,14 +712,14 @@ detailed_placement
 check_placement -verbose
 
 puts "=== STAGE: CTS ==="
-clock_tree_synthesis -buf_list {{{pdk['cts_bufs']}}} -root_buf {pdk['root_buf']} -sink_clustering_enable
+clock_tree_synthesis -buf_list {{{pdk['cts_bufs']}}} -root_buf {pdk['root_buf']} -sink_clustering_enable -sink_clustering_max_diameter 60
 set_propagated_clock [all_clocks]
 repair_clock_nets
 detailed_placement
 estimate_parasitics -placement
-repair_timing -setup -setup_margin {setup_m:.3f}
+repair_timing -setup -setup_margin {setup_m:.3f} -repair_tns 100
 repair_timing -hold -hold_margin {hold_m:.3f}
-if {{[sta::worst_slack -min] < 0.12}} {{
+if {{[sta::worst_slack -min] < 0.14}} {{
   repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
 }}
 detailed_placement
@@ -691,9 +738,9 @@ detailed_placement
 global_route -end_incremental -allow_congestion
 estimate_parasitics -global_routing
 
-repair_timing -setup -setup_margin {setup_m:.3f}
+repair_timing -setup -setup_margin {setup_m:.3f} -repair_tns 100
 repair_timing -hold -hold_margin {hold_m:.3f}
-if {{[sta::worst_slack -min] < 0.12}} {{
+if {{[sta::worst_slack -min] < 0.14}} {{
   repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
 }}
 global_route -start_incremental -allow_congestion
@@ -709,7 +756,7 @@ if {{[regexp {{(-?[0-9.]+)\\s+slack}} $rpt -> rslk]}} {{
 }}
 
 puts "=== STAGE: DETAILED_ROUTE ==="
-detailed_route -output_drc /tmp/out/drt.drc -droute_end_iter 36 -verbose 1
+detailed_route -output_drc /tmp/out/drt.drc -droute_end_iter 40 -verbose 1
 
 puts "=== STAGE: RCX ==="
 define_process_corner -ext_model_index 0 X
@@ -717,14 +764,22 @@ extract_parasitics -ext_model_file {pdk['rcx_rules']}
 write_spef /tmp/design.spef
 read_spef /tmp/design.spef
 
+set rcx_setup_init [sta::worst_slack -max]
 set rcx_hold_init [sta::worst_slack -min]
-puts [format "RCX_INITIAL_HOLD_WNS %.3f" $rcx_hold_init]
-if {{$rcx_hold_init < 0.0}} {{
+set rcx_hold_r2r_init $rcx_hold_init
+set out [with_output_to_variable rpt_hi {{report_checks -path_delay min -from [all_registers] -to [all_registers] -digits 3}}]
+if {{[regexp {{(-?[0-9.]+)\\s+slack}} $rpt_hi -> hrslk]}} {{
+  set rcx_hold_r2r_init $hrslk
+}}
+puts [format "RCX_INITIAL_STA setup_wns=%.3f hold_wns=%.3f hold_r2r=%.3f" $rcx_setup_init $rcx_hold_init $rcx_hold_r2r_init]
+if {{$rcx_hold_init < 0.105 || $rcx_hold_r2r_init < 0.105}} {{
   puts "=== STAGE: POST_ROUTE_ECO_HOLD ==="
-  repair_timing -hold -hold_margin 0.15 -allow_setup_violations
+  repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
+  global_route -start_incremental -allow_congestion
   detailed_placement
   check_placement -verbose
-  detailed_route -output_drc /tmp/out/drt.drc -droute_end_iter 36 -verbose 1
+  global_route -end_incremental -allow_congestion
+  detailed_route -output_drc /tmp/out/drt.drc -droute_end_iter 40 -verbose 1
   extract_parasitics -ext_model_file {pdk['rcx_rules']}
   write_spef /tmp/design.spef
   read_spef /tmp/design.spef
@@ -790,6 +845,10 @@ set post_wns [sta::worst_slack -max]
 set post_tns [sta::total_negative_slack -max]
 set hold_wns [sta::worst_slack -min]
 set hold_tns [sta::total_negative_slack -min]
+set hold_r2r "N/A"
+if {{[regexp {{(-?[0-9.]+)\\s+slack}} $rpt_hld_r2r -> hr2r]}} {{
+  set hold_r2r [format "%.3f" $hr2r]
+}}
 set post_all [format "%.3f" [expr {{{per} - $post_wns}}]]
 set post_r2r "N/A"; set startp "N/A"; set endp "N/A"
 if {{[regexp {{(-?[0-9.]+)\\s+slack}} $rpt_r2r -> rslk]}} {{
@@ -803,11 +862,11 @@ set pi 0; set ps 0; set pl 0; set pt 0
 regexp {{Total\\s+([0-9.eE+-]+)\\s+([0-9.eE+-]+)\\s+([0-9.eE+-]+)\\s+([0-9.eE+-]+)}} $rpt_pwr -> pi ps pl pt
 set sk_s "0.00"
 regexp {{([0-9.-]+)\\s+setup skew}} $rpt_sk_s -> sk_s
-puts [format "PNR_SUMMARY %s|%s|%d|%d|%d|%.1f|%.2f|%.2f|%.1f|%.1f|%.3f|%s|%s|%.3f|%.3f|%.3f|%.3f|%.3f|%s|%.4f|%.4f|%.6f|%.4f|%s->%s" \\
+puts [format "PNR_SUMMARY %s|%s|%d|%d|%d|%.1f|%.2f|%.2f|%.1f|%.1f|%.3f|%s|%s|%.3f|%.3f|%.3f|%.3f|%.3f|%s|%.4f|%.4f|%.6f|%.4f|%s->%s|%s" \\
   {macro_name} {pdk_name} $ninst $nff $nnets $cell_um2 $die_w $die_h $die_um2 $final_util \\
   [expr {{{per} - $pre_wns}}] $grt_r2r $post_r2r $post_all $post_wns $post_tns $hold_wns $hold_tns $sk_s \\
   [expr {{$pi*1000.0}}] [expr {{$ps*1000.0}}] [expr {{$pl*1000.0}}] [expr {{$pt*1000.0}}] \\
-  $startp $endp]
+  $startp $endp $hold_r2r]
 """
 
     work_dir = tied_v.parent
@@ -880,6 +939,7 @@ exit $RC
         pre_ns, grt_r2r, post_r2r, post_all, post_wns, post_tns,
         hold_wns, hold_tns, skew_s, pi, ps, pl, pt, crit_path
     ) = parts[:24]
+    hold_r2r = parts[24] if len(parts) > 24 else "N/A"
 
     # Parse TritonRoute wirelength, vias, DRC violations, and OpenRCX extraction stats
     m_wl = re.findall(r"Total wire length = (\d+) um", log)
@@ -972,6 +1032,7 @@ exit $RC
         "setup_wns_ns": round(float(post_wns), 3),
         "setup_tns_ns": round(float(post_tns), 3),
         "hold_wns_ns": round(float(hold_wns), 3),
+        "hold_r2r_wns_ns": round(float(hold_r2r), 3) if hold_r2r != "N/A" else None,
         "hold_tns_ns": round(float(hold_tns), 3),
         "clk_skew_setup_ns": round(float(skew_s), 3),
         "wirelength_um": wl_um,
@@ -993,7 +1054,8 @@ exit $RC
 
 def run_one(macro_name: str, pdk_name: str, threads: int) -> dict:
     gen_dir = ensure_manifest()
-    host_lib = ensure_host_lib(pdk_name)
+    raw_lib = ensure_host_lib(pdk_name)
+    host_lib = ensure_filtered_yosys_lib(pdk_name, raw_lib)
     lcu_ks = ensure_lcu_kogge_stone()
     out_dir = PNR_ROOT / pdk_name / macro_name
     out_dir.mkdir(parents=True, exist_ok=True)

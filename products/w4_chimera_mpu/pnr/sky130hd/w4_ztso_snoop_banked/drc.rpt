@@ -1,0 +1,5 @@
+# TritonRoute Detailed Route DRC Signoff -- w4_ztso_snoop_banked (SkyWater 130nm HD (sky130hd))
+Final DRC violations : 0
+Total wire length    : 400491 um (400.491 mm)
+Total vias           : 59089
+DRT violation log    : CLEAN (0 violations)

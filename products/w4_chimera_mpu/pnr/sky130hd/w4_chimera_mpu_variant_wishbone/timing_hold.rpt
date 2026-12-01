@@ -1,37 +1,37 @@
 === REGISTER-TO-REGISTER HOLD CRITICAL PATH ===
-Startpoint: _19987_ (rising edge-triggered flip-flop clocked by clk)
-Endpoint: _19988_ (rising edge-triggered flip-flop clocked by clk)
+Startpoint: _19503_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _19504_ (rising edge-triggered flip-flop clocked by clk)
 Path Group: clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock clk (rise edge)
-   1.045    1.045   clock network delay (propagated)
-   0.000    1.045 ^ _19987_/CLK (sky130_fd_sc_hd__dfstp_1)
-   0.351    1.395 v _19987_/Q (sky130_fd_sc_hd__dfstp_1)
-   0.000    1.396 v _19988_/D (sky130_fd_sc_hd__dfstp_1)
-            1.396   data arrival time
+   1.074    1.074   clock network delay (propagated)
+   0.000    1.074 ^ _19503_/CLK (sky130_fd_sc_hd__dfstp_1)
+   0.348    1.423 v _19503_/Q (sky130_fd_sc_hd__dfstp_1)
+   0.000    1.423 v _19504_/D (sky130_fd_sc_hd__dfstp_1)
+            1.423   data arrival time
 
    0.000    0.000   clock clk (rise edge)
-   1.045    1.045   clock network delay (propagated)
-   0.080    1.125   clock uncertainty
-   0.000    1.125   clock reconvergence pessimism
-            1.125 ^ _19988_/CLK (sky130_fd_sc_hd__dfstp_1)
-  -0.006    1.119   library hold time
-            1.119   data required time
+   1.074    1.074   clock network delay (propagated)
+   0.080    1.154   clock uncertainty
+   0.000    1.154   clock reconvergence pessimism
+            1.154 ^ _19504_/CLK (sky130_fd_sc_hd__dfstp_1)
+  -0.009    1.146   library hold time
+            1.146   data required time
 -----------------------------------------------------------
-            1.119   data required time
-           -1.396   data arrival time
+            1.146   data required time
+           -1.423   data arrival time
 -----------------------------------------------------------
-            0.276   slack (MET)
+            0.277   slack (MET)
 
 
 
 
 === FULL-DESIGN HOLD CRITICAL PATH ===
-Startpoint: core_cmd_addr_i[37] (input port clocked by clk)
-Endpoint: _19434_ (rising edge-triggered flip-flop clocked by clk)
+Startpoint: core_cmd_target_i[0] (input port clocked by clk)
+Endpoint: _19053_ (rising edge-triggered flip-flop clocked by clk)
 Path Group: clk
 Path Type: min
 
@@ -40,24 +40,21 @@ Path Type: min
    0.000    0.000   clock clk (rise edge)
    0.000    0.000   clock network delay (propagated)
    1.000    1.000 v input external delay
-   0.056    1.056 v core_cmd_addr_i[37] (in)
-   0.146    1.203 ^ _15719_/Y (sky130_fd_sc_hd__nand2_1)
-   0.086    1.288 v _15722_/Y (sky130_fd_sc_hd__a21oi_1)
-   0.000    1.288 v _19434_/D (sky130_fd_sc_hd__dfxtp_1)
-            1.288   data arrival time
+   0.012    1.012 v core_cmd_target_i[0] (in)
+   0.154    1.165 ^ _11754_/Y (sky130_fd_sc_hd__nand2_1)
+   0.146    1.312 v _11758_/Y (sky130_fd_sc_hd__a21oi_1)
+   0.000    1.312 v _19053_/D (sky130_fd_sc_hd__dfxtp_1)
+            1.312   data arrival time
 
    0.000    0.000   clock clk (rise edge)
-   1.012    1.012   clock network delay (propagated)
-   0.080    1.092   clock uncertainty
-   0.000    1.092   clock reconvergence pessimism
-            1.092 ^ _19434_/CLK (sky130_fd_sc_hd__dfxtp_1)
-  -0.047    1.045   library hold time
-            1.045   data required time
+   1.072    1.072   clock network delay (propagated)
+   0.080    1.152   clock uncertainty
+   0.000    1.152   clock reconvergence pessimism
+            1.152 ^ _19053_/CLK (sky130_fd_sc_hd__dfxtp_1)
+  -0.066    1.086   library hold time
+            1.086   data required time
 -----------------------------------------------------------
-            1.045   data required time
-           -1.288   data arrival time
+            1.086   data required time
+           -1.312   data arrival time
 -----------------------------------------------------------
-            0.243   slack (MET)
-
-
-
+            0.227   slack (MET)

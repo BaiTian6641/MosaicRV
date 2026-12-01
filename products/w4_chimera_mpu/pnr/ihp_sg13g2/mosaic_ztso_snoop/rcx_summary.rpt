@@ -1,3 +1,0 @@
-# OpenRCX Parasitic Extraction Summary -- mosaic_ztso_snoop (IHP 130nm BiCMOS SG13G2 (ihp-sg13g2))
-Extraction rules file: /OpenROAD-flow-scripts/flow/platforms/ihp-sg13g2/IHP_rcx_patterns.rules
-Extracted parasitics : 14803 nets, 80676 rsegs, 80676 ground caps, 138107 coupling caps

@@ -1,5 +1,5 @@
 # TritonRoute Detailed Route DRC Signoff -- w4_chimera_mpu_variant_wishbone (SkyWater 130nm HD (sky130hd))
 Final DRC violations : 0
-Total wire length    : 897344 um (897.344 mm)
-Total vias           : 109387
+Total wire length    : 767167 um (767.167 mm)
+Total vias           : 101282
 DRT violation log    : CLEAN (0 violations)

@@ -1,10 +1,10 @@
 # ============================================================================
 # SkyWater 130nm HD (sky130hd) Signoff Timing Constraints (TT 25C 1.80V)
 # Macro: w4_chimera_mpu_variant_tilelink
-# Signoff Clock: 150.0 MHz (6.667 ns period)
+# Signoff Clock: 240.0 MHz (4.167 ns period)
 # ============================================================================
 
-create_clock -name clk -period 6.667 [get_ports clk_i]
+create_clock -name clk -period 4.167 [get_ports clk_i]
 set_clock_uncertainty -setup 0.250 [get_clocks clk]
 set_clock_uncertainty -hold  0.080 [get_clocks clk]
 set_clock_transition 0.200 [get_clocks clk]
@@ -17,5 +17,5 @@ set_false_path -from [get_ports rst_ni]
 
 set_driving_cell -lib_cell sky130_fd_sc_hd__buf_4 -pin X $non_clk_inputs
 set_load 0.050 [all_outputs]
-set_max_fanout 10 [current_design]
-set_max_transition 0.75 [current_design]
+set_max_fanout 8 [current_design]
+set_max_transition 0.60 [current_design]

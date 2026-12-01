@@ -1,0 +1,3 @@
+# OpenRCX Parasitic Extraction Summary -- w4_ztso_snoop_banked (SkyWater 130nm HD (sky130hd))
+Extraction rules file: /OpenROAD-flow-scripts/flow/platforms/sky130hd/rcx_patterns.rules
+Extracted parasitics : 8243 nets, 40493 rsegs, 40493 ground caps, 76673 coupling caps

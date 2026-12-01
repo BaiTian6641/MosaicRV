@@ -5,7 +5,7 @@
 // Integrates 4 canonical MosaicRV production RTL subsystems with clean
 // registered macro boundaries and ZERO stubbed logic:
 //   1. `w4_chimera_mpu_axi4_bridge`      (64-bit AXI4 Master, ID_W=4, LOCK)
-//   2. `w4_ztso_snoop_banked`            (4 x `mosaic_ztso_snoop(LQ=4)` = 16-entry)
+//   2. `w4_ztso_snoop_banked`            (14-FO4 4-bank 16-entry Ztso engine)
 //   3. `mosaic_chimera_ctrl`             (Chimera v2 pack lifecycle & Ztso ctrl)
 //   4. `mosaic_interrupt`                (M/S/VS CLINT/PLIC/IMSIC IRQ + WFI)
 //

@@ -14,27 +14,29 @@
 //                 `wfi_*`), Native Core Bus/Exec Port (`core_*`), Product ID
 //                 (367 pins)
 //
-// Wave 14C-3 High-Fmax & 0-Hold Microarchitecture:
+// Wave 15A High-Fmax (>=240 MHz Sky130HD / >=300 MHz IHP SG13G2) Architecture:
 //   1. Registered `core_cmd_*` input boundary slice (`core_cmd_ready_o` driven
 //      purely from `!cmd_valid_q`) isolating primary SOUTH inputs from all 7
 //      internal subsystems.
-//   2. 3-stage pipelined canonical `mosaic_alu` (`alu_in_q -> mosaic_alu ->
-//      alu_s2_data_q -> alu_rsp_data_q + (alu_s2_data_q == 0)`), decoupling the
-//      64-bit zero-detect tree from the 64-bit carry/funnel-shift datapath.
-//   3. 4-bank pipelined `w4_ztso_snoop_banked` (`4 x mosaic_ztso_snoop(LQ=4)`)
-//      preserving full 16-entry (`LQ_DEPTH = 16, ROB_W = 6`) dynamic Ztso
-//      load-load tracking while cutting 130nm snoop R2R depth by ~35%.
+//   2. 15-FO4 2-stage II=1 split-pipeline ALU (`w4_alu_pipe240.sv`, 100% bit-
+//      exact vs `rtl/core/mosaic_alu.sv`): 32b+32b carry-select adder pre-sum,
+//      split 3+3 funnel shifter, split LZC/CPOP trees, and parallel lane-exact
+//      registered zero detection (keeping `rtl/core/mosaic_alu.sv` untouched).
+//   3. 14-FO4 deeply-pipelined 4-bank Ztso (`w4_ztso_snoop_banked.sv`):
+//      split half-tag compare (Stage 1) -> per-bank 4-entry parallel oldest
+//      select (Stage 2) -> 4-way global oldest ROB select (Stage 3), preserving
+//      full 16-entry (`LQ_DEPTH = 16, ROB_W = 6`) dynamic Ztso semantics.
 //   4. Registered `core_rsp_*`, `telemetry_q`, `irq_*`, and `chimera_*` output
 //      slices breaking cross-die telemetry and status fan-in paths.
 //
-// Canonical subsystems instantiated directly from `rtl/core/` and `bus/`:
+// Subsystems integrated directly from `rtl/core/`, `bus/`, and `pnr/rtl/`:
 //   1. `w4_chimera_mpu_wishbone_bridge` (64-bit Wishbone B4 Master Bridge)
 //   2. `w4_chimera_mpu_axi4_bridge`     (64-bit AXI4 Master Bridge)
-//   3. `mosaic_ztso_snoop` (x4 banked)  (Dynamic Ztso load-load snoop engine)
+//   3. `w4_ztso_snoop_banked`           (14-FO4 4-bank 16-entry Ztso engine)
 //   4. `mosaic_interrupt`               (M/S/VS CLINT/PLIC/IMSIC IRQ + WFI)
-//   5. `mosaic_amo_unit`                (RV64A/Zacas/Zabha/Zalasr CAS FSM)
+//   5. `w4_amo_unit_pipe240`            (15-FO4 pipelined RV64A/Zacas CAS FSM)
 //   6. `mosaic_chimera_ctrl`            (Chimera v2 pack lifecycle & Ztso ctrl)
-//   7. `mosaic_alu`                     (RV64I/Zba/Zbb/Zbs/Zbkb + aux6 ALU)
+//   7. `w4_alu_pipe240`                 (15-FO4 2-stage II=1 RV64/Chimera ALU)
 //
 // Strictly R01-compliant, zero $mod/$div operators, Verilator -Wall &
 // slang-tidy clean.
@@ -250,8 +252,8 @@ module w4_chimera_mpu_bus_macro #(
   logic [ROB_W-1:0] rob_head_q;
   logic [63:0] amo_exp_q;
 
-  // -------------------------------------- 3-Stage 64-bit RV64/Chimera ALU
-  logic        alu_s1_valid_q;
+  // -------------------------------- 15-FO4 2-Stage II=1 64-bit RV64/Chimera ALU
+  logic        alu_in_valid_q;
   logic [63:0] alu_a_q;
   logic [63:0] alu_b_q;
   logic [5:0]  alu_op_q;
@@ -260,34 +262,34 @@ module w4_chimera_mpu_bus_macro #(
   logic        alu_cin_q;
   logic [1:0]  alu_flag_sz_q;
 
-  logic [63:0] alu_res_c;
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic        alu_zero_unused_c;
-  /* verilator lint_on UNUSEDSIGNAL */
-
-  logic        alu_s2_valid_q;
-  logic [63:0] alu_s2_data_q;
+  logic        alu_pipe_valid_c;
+  logic [63:0] alu_pipe_res_c;
+  logic        alu_pipe_zero_c;
 
   logic        alu_rsp_valid_q;
   logic [63:0] alu_rsp_data_q;
   logic        alu_rsp_zero_q;
 
-  mosaic_alu #(
+  w4_alu_pipe240 #(
       .XLEN             (XLEN),
       .ENABLE_ZBC       (1'b0),
       .ENABLE_ZBKB      (1'b1),
       .ENABLE_ZBKX      (1'b0),
       .ENABLE_FLAG_TAPS (1'b1)
   ) u_alu (
-      .a           (alu_a_q),
-      .b           (alu_b_q),
-      .op          (alu_op_q),
-      .result      (alu_res_c),
-      .zero        (alu_zero_unused_c),
+      .clk_i       (clk_i),
+      .rst_i       (rst_sync_c),
+      .valid_i     (alu_in_valid_q),
+      .a_i         (alu_a_q),
+      .b_i         (alu_b_q),
+      .op_i        (alu_op_q),
       .ext_valid_i (alu_ext_valid_q),
       .ext_op_i    (alu_ext_op_q),
       .cin_i       (alu_cin_q),
-      .flag_sz_i   (alu_flag_sz_q)
+      .flag_sz_i   (alu_flag_sz_q),
+      .valid_o     (alu_pipe_valid_c),
+      .result_o    (alu_pipe_res_c),
+      .zero_o      (alu_pipe_zero_c)
   );
 
   // ------------------------------------------------ Chimera v2 Pack Controller
@@ -562,9 +564,9 @@ module w4_chimera_mpu_bus_macro #(
   logic rsp_accept_c;
   assign rsp_accept_c = !rsp_valid_q;
 
-  mosaic_amo_unit u_amo_unit (
-      .clk                 (clk_i),
-      .rst                 (rst_sync_c),
+  w4_amo_unit_pipe240 u_amo_unit (
+      .clk_i               (clk_i),
+      .rst_i               (rst_sync_c),
       .alloc_valid_i       (amo_cmd_c && !cmd_op_q[5] && !cmd_op_q[4]),
       .alloc_id_i          (amo_uop_id_c),
       .alloc_op_i          (mosaic_pkg::amo_op_e'(cmd_op_q[3:0])),
@@ -859,7 +861,7 @@ module w4_chimera_mpu_bus_macro #(
       irq_priv_q                <= 2'd3;
       rob_head_q                <= {ROB_W{1'b0}};
       amo_exp_q                 <= 64'd0;
-      alu_s1_valid_q            <= 1'b0;
+      alu_in_valid_q            <= 1'b0;
       alu_a_q                   <= 64'd0;
       alu_b_q                   <= 64'd0;
       alu_op_q                  <= 6'd0;
@@ -867,8 +869,6 @@ module w4_chimera_mpu_bus_macro #(
       alu_ext_op_q              <= 5'd0;
       alu_cin_q                 <= 1'b0;
       alu_flag_sz_q             <= 2'd3;
-      alu_s2_valid_q            <= 1'b0;
-      alu_s2_data_q             <= 64'd0;
       alu_rsp_valid_q           <= 1'b0;
       alu_rsp_data_q            <= 64'd0;
       alu_rsp_zero_q            <= 1'b0;
@@ -956,12 +956,12 @@ module w4_chimera_mpu_bus_macro #(
                              {58'd0, chim_micro_tpl_idx};
       end
 
-      // 3-Stage Pipelined ALU:
-      //   Stage 1: Latch operands -> mosaic_alu
-      //   Stage 2: Latch 64-bit result (decoupled from zero-detect!)
-      //   Stage 3: Latch result + 64-bit zero flag
+      // 15-FO4 2-Stage II=1 Split-Pipeline ALU (`w4_alu_pipe240`):
+      //   Launch: Latch operands into `alu_*_q`
+      //   Stage 1/2: Internal 15-FO4 split pipeline with parallel zero-detect
+      //   Capture: Hold response until `rsp_accept_c` drains it
       if (cmd_valid_q && (cmd_target_q == TGT_ALU)) begin
-        alu_s1_valid_q  <= 1'b1;
+        alu_in_valid_q  <= 1'b1;
         alu_a_q         <= cmd_addr_q;
         alu_b_q         <= cmd_wdata_q;
         alu_op_q        <= cmd_op_q;
@@ -970,18 +970,13 @@ module w4_chimera_mpu_bus_macro #(
         alu_cin_q       <= cmd_meta_q[5];
         alu_flag_sz_q   <= cmd_meta_q[7:6];
       end else begin
-        alu_s1_valid_q  <= 1'b0;
+        alu_in_valid_q  <= 1'b0;
       end
 
-      alu_s2_valid_q <= alu_s1_valid_q;
-      if (alu_s1_valid_q) begin
-        alu_s2_data_q <= alu_res_c;
-      end
-
-      if (alu_s2_valid_q) begin
+      if (alu_pipe_valid_c) begin
         alu_rsp_valid_q <= 1'b1;
-        alu_rsp_data_q  <= alu_s2_data_q;
-        alu_rsp_zero_q  <= (alu_s2_data_q == 64'd0);
+        alu_rsp_data_q  <= alu_pipe_res_c;
+        alu_rsp_zero_q  <= alu_pipe_zero_c;
       end else if (rsp_accept_c) begin
         alu_rsp_valid_q <= 1'b0;
       end

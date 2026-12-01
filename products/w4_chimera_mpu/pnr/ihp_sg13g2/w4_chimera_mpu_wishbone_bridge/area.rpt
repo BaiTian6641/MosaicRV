@@ -1,6 +1,6 @@
-Design area 27172 um^2 20% utilization.
+Design area 28925 um^2 21% utilization.
 
-Die dimensions : 394.24 um x 394.24 um (0.15543 mm^2)
-Core dimensions: 370.08 um x 366.66 um
-Instances      : 1834 (Registers/FFs: 221)
-Nets           : 2129
+Die dimensions : 398.67 um x 398.67 um (0.15893 mm^2)
+Core dimensions: 374.40 um x 370.44 um
+Instances      : 1935 (Registers/FFs: 221)
+Nets           : 2204
