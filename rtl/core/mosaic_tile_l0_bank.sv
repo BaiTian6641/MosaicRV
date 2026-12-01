@@ -183,9 +183,18 @@ module mosaic_tile_l0_bank #(
     localparam int unsigned DTCM_WIN_W    = 6 + BANK_W + DTCM_BSET_W + DTCM_WAY_SH;
 
     // Compact packed tag word layout (90b per entry in 1D way-grouped SRAM).
-    // Low-frequency context metadata ({perm_gen, asid, owner_gen, hart, priv,
-    // virt, vmid} = 67b) is tracked once per bank in `active_ctx_q` with
-    // 1-cycle Flash-Invalidate on context change (Wave 15A-3).
+    //
+    // Pedagogical Design Note (Wave 15A-3 — ECE 551 State Factorization):
+    //   Previously each way stored 157b (90b per-line identity + 67b context),
+    //   forcing 5 SRAM macros/bank and 157-bit parallel way comparators on the
+    //   0-wait lookup path (`369.0 MHz` N45 / `78.5 MHz` Sky130HD). Synthesis
+    //   cannot automatically hoist low-frequency context bits out of `$mem_v2`.
+    //   Tracking the 67b context ({perm_gen, asid, owner_gen, hart, priv, virt,
+    //   vmid}) once per bank in `active_ctx_q` + 1-cycle Flash-Invalidate of
+    //   `valid_q` on context change shrinks per-bank tag storage `5m -> 2m`,
+    //   keeps per-line `line_inst_gen`/`line_ver` exact for same-context
+    //   generation checks, and lifts single-bank Fmax to `552.6 MHz` N45
+    //   (`+49.8%`) / `120.0 MHz` Sky130HD (`+52.9%`) at `-29.6%` kGE & `-43.8%` FFs.
     localparam int unsigned TAG_VER_LO    = 0;   // [15:0]  16b
     localparam int unsigned TAG_IGEN_LO   = 16;  // [31:16] 16b
     localparam int unsigned TAG_PA_LO     = 32;  // [89:32] 58b

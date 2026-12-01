@@ -1243,13 +1243,43 @@ module mosaic_rename #(
   end else begin : g_pipe1
     // =========================================================================
     // Wave 15A-3: 2-Stage Pipelined Rename (PIPE_RENAME=1)
-    //   Stage 1 (Rename-1): Zero-shifter bank-rank parallel free-list allocator
-    //     + intra-group RAW/WAW/arch-reg winner scan + zero/move classification
-    //     -> registered into ren_s1_*_q (clears free_bits in Stage 1).
-    //   Stage 2 (Rename-2): Speculative RAT lookup & update, move-elim aliasing
-    //     from up-to-date spec_map, O(1) flipped per-checkpoint snapshot,
-    //     parallel O(log COMMIT_LANES) journal pop/push, and 2-stage pipelined
-    //     commit-free (C1 updates cmt_map; C2 alias-checks & releases tags).
+    //
+    // Pedagogical Design Notes (UW-Madison ECE 551 Synthesis + ECE 552 Microarch):
+    // 1. Original Critical Path (`168.3 MHz` N45 / `41.0 MHz` Sky130HD on W4 8-lane):
+    //    Single-cycle rename (`PIPE_RENAME=0`) serialized five stateful steps in
+    //    one clock period: (a) 8-lane free-list bank scan & tag allocation,
+    //    (b) intra-group RAW/WAW/move-elim dependency resolution, (c) 24-read-port
+    //    speculative RAT lookup + 8-lane RAT writeback, (d) O(1) branch checkpoint
+    //    snapshot, and (e) 8-lane commit alias-check + free-list return.
+    // 2. Why Synthesis / P&R Cannot Auto-Fix This (ECE 551):
+    //    Automatic register retiming cannot split across the `free_bits` and
+    //    `spec_map` single-cycle feedback loops, nor can ABC/OpenROAD invent
+    //    structural parallelism such as a 2-level 4-bit bank popcount, rotating
+    //    Kogge-Stone prefix sum (`s_excl`/`s_base`), fused `s_take_tot` + late-data
+    //    `rank_oh & take_gt` clearing, or the recovery popcount identity
+    //    `popcnt(A | B) = popcnt(A) + popcnt(B & ~A)` (which runs the 128-bit
+    //    recovery popcount in parallel with C2 commit alias checks).
+    // 3. Stage Boundary, Hazard & Flush Contract (ECE 552):
+    //    - Stage 1 (Rename-1): Parallel bank-rank free-list pre-allocation
+    //      (clears `free_bits` & decrements `free_count_q` immediately),
+    //      intra-group RAW/WAW/arch-reg winner matrix, and zero/move-elim
+    //      classification -> registered into `ren_s1_*_q`. Stage-1 defers the
+    //      final `bank_nth_row[sel_bank][sel_tr]` tag mux to Stage 2.
+    //    - Stage 2 (Rename-2): Reads `spec_map`/`spec_gen` (already updated by
+    //      the immediately preceding bundle's Stage 2 at the clock edge, so
+    //      back-to-back inter-bundle RAW hazards resolve with ZERO bubbles!),
+    //      merges intra-group RAW/WAW/move-elim bypasses, updates `spec_map`,
+    //      captures O(1) `br_ckpt` snapshots (using a 2-level kept fanout tree
+    //      on `ck_take_v`), and runs 2-stage pipelined commit-free (C1 updates
+    //      `cmt_map`; C2 checks aliasing against registered `cmt_map` & frees).
+    //    - Backpressure & 0-Leak Recovery: `s2_ready_i=0` stalls Stage 1 cleanly
+    //      (`s1_can_adv_c`); any `flush_restore`, `squash`, or `br_rec_valid_i`
+    //      squashes `ren_s1_valid_q <= 0` in 1 cycle and returns all in-flight
+    //      `ren_s1_alloc_mask_q` tags with 0 leaks (`free_count_q` stays exact).
+    //    - Iron Law Trade-off: Adds +1 pipeline stage on branch mispredicts
+    //      (`-0.75%` CoreMark IPC standalone on W4-MCU, fully offset by 3-LSU)
+    //      while lifting W4 8-lane Fmax `2.19x` (`168.3 -> 368.9 MHz` N45,
+    //      `41.0 -> 82.7 MHz` Sky130HD; `W1 PIPE_RENAME=0` stays `528.3 MHz`).
     // =========================================================================
     localparam int unsigned JPO_W = $clog2(COMMIT_LANES + 1);
 

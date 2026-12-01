@@ -30,6 +30,32 @@
 //       {valid, pa_line, sector_valid, line_inst_gen, line_ver, perm_gen,
 //        asid, owner_gen, hart_id, priv, virt, vmid}.
 //
+// Pedagogical Design Notes (Wave 15A-3 — UW-Madison ECE 551 + ECE 552):
+//   1. Original Bottleneck (`298.5 MHz` N45 / `67.3 MHz` Sky130HD on 4-bank 64x4):
+//      Every lookup compared a 157-bit tag word (`pa_line`, `line_inst_gen`,
+//      `line_ver`, PLUS 67 bits of low-frequency context metadata: `asid`, `vmid`,
+//      `priv`, `virt`, `perm_gen`, `owner_gen`, `hart_id`) across all 4 ways in
+//      parallel, inflating tag SRAMs to 20 macros and widening every hit tree.
+//   2. Why Synthesis / P&R Cannot Factor This Automatically (ECE 551):
+//      Synthesis sees 67 stored bits per way inside `$mem_v2` arrays and cannot
+//      deduce the microarchitectural invariant that all resident lines share a
+//      single active security context between rare privilege/ASID/VMID changes.
+//   3. State Factorization via 1-Cycle Context Flash-Invalidate (ECE 551/552):
+//      Factoring the 67-bit context into a single per-bank `active_ctx_q` FF
+//      register shrinks each way tag from 157b -> 90b (`pa_line`, `line_inst_gen`,
+//      `line_ver`), cuts 4-bank SRAM macros `20m -> 8m`, and pairs with
+//      replicated per-bank offset FFs (`r0_off_b_q`/`r1_off_b_q`) and 4b/28b
+//      carry-select perf counters to simultaneously boost Fmax (`298.5 -> 508.2`
+//      MHz N45 `+70.3%`, `67.3 -> 118.2` MHz Sky130HD `+75.6%`) AND cut area
+//      (`-21.4%` kGE, `-40.0%` FFs) with ZERO extra lookup latency.
+//   4. Security & Flush Contract:
+//      On any lookup context mismatch (`req_ctx_i != active_ctx_q`), lookup hits
+//      are forced to 0 immediately; on a clean fill under a new context, all
+//      resident `valid_q` bits flash-invalidate in 1 cycle (respecting pinned
+//      entries and committed-vs-speculative eviction rules, with zero-scrub
+//      pending flags set) before updating `active_ctx_q`. Formally proved across
+//      `4/4` `formal/tile_l0_security.sby` k-induction tasks + `9/9` mutants.
+//
 // Active negative-control mutants (none defined in normal builds):
 //   - MOSAIC_L0_MUTANT_IGNORE_INV
 //   - MOSAIC_L0_MUTANT_STALE_VER

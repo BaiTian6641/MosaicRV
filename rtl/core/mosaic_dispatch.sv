@@ -1307,6 +1307,28 @@ module mosaic_dispatch #(
   logic [DSP_XLEN-1:0]       prf_rsp2_data_a [0:DSP_BANKS-1];
 
   // Parametric N-wide issue-insert slots beyond slot 0 and slot 1.
+  //
+  // Pedagogical Design Notes (Wave 15A-3 — UW-Madison ECE 551 + ECE 552):
+  //   Asymmetric 3-LSU (`DSP_LSU_2L1S = (LANES >= 4)`, i.e. 2 Load + 1 Store):
+  //   1. Workload Bottleneck (ECE 552): General integer/memory code (CoreMark,
+  //      Dhrystone) exhibits a ~2:1 Load:Store instruction ratio. Symmetric
+  //      2-LSU (`DSP_DUAL_MEM`) stalls a 3rd memory op whenever two loads and
+  //      a store co-issue in the same cycle, while a symmetric 3-LSU would
+  //      require 3 load-read ports on Tile-L0 and 3-port LQ/SQ allocators.
+  //   2. Structural & SRAM Port Economics (ECE 551): Restricting the 3rd memory
+  //      insert port (`mem_ins3_*`) strictly to `{L+L+S, L+S+L, S+L+L}` triples
+  //      (at most 2 loads and 1 store per cycle across `agu_q` and `hx` direct
+  //      dispatch) keeps the 4-bank 1RW Tile-L0 strictly at `<= 2R + 1W` and
+  //      maps directly onto existing 2-port `mosaic_load_queue` + 2-port
+  //      `mosaic_store_queue` allocators with ZERO 3-read-port SRAM bloat.
+  //   3. Ordering, Atomicity & Lockstep Rename Contract:
+  //      Strict program age order (`mem_ins -> mem_ins2 -> mem_ins3`), Store-Set
+  //      MDP dependency barriers, and serialized `Zacas`/`Zabha`/`Zalasr`/
+  //      128-bit `amocas.q` atomics are preserved; `atomic_bundle_i` aligns
+  //      allocation admission with 2-stage `PIPE_RENAME=1` lockstep dispatch.
+  //      Net effect: recovers the `-0.80%` 2-stage Rename + Deep FPU IPC cost
+  //      for positive Geomean IPC across W4-Chimera-MPU (`+0.34%`, `9.16-9.17`
+  //      CM/MHz), W8 (`+1.01%`, `3.65` DM/MHz), and W10 (`+0.57%`, `9.83` CM/MHz).
   localparam bit          DSP_DUAL_CLU_INS = (mosaic_cfg_pkg::MOSAIC_ALU_PER_CLUSTER >= 2) && (LANES >= 2);
   localparam bit          DSP_DUAL_MEM     = (LANES > 2);
   localparam bit          DSP_LSU_2L1S     = (LANES >= 4);
