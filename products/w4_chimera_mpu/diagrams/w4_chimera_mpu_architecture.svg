@@ -1,358 +1,557 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 780" width="1280" height="780" role="img" aria-label="MosaicRV W4-Chimera-MPU Microarchitecture Block Diagram">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1740 1744" width="1740" height="1744">
   <defs>
-    <linearGradient id="hdr-grad" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#0F172A"/>
-      <stop offset="60%" stop-color="#1E293B"/>
-      <stop offset="100%" stop-color="#0F4C5C"/>
-    </linearGradient>
-    <linearGradient id="fe-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#EEF2FF"/>
-      <stop offset="100%" stop-color="#E0E7FF"/>
-    </linearGradient>
-    <linearGradient id="wasm-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#F0FDFA"/>
-      <stop offset="100%" stop-color="#CCFBF1"/>
-    </linearGradient>
-    <linearGradient id="ooo-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#F8FAFC"/>
-      <stop offset="100%" stop-color="#F1F5F9"/>
-    </linearGradient>
-    <linearGradient id="exec-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFBEB"/>
-      <stop offset="100%" stop-color="#FEF3C7"/>
-    </linearGradient>
-    <linearGradient id="vpu-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FDF2F8"/>
-      <stop offset="100%" stop-color="#FCE7F3"/>
-    </linearGradient>
-    <linearGradient id="mem-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ECFDF5"/>
-      <stop offset="100%" stop-color="#D1FAE5"/>
-    </linearGradient>
-    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#cbd5e1"/>
     </marker>
-    <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4338CA"/>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#38bdf8"/>
     </marker>
-    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0D9488"/>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#fbbf24"/>
     </marker>
-    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34d399"/>
     </marker>
-    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    <marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#f472b6"/>
     </marker>
+    <marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#a78bfa"/>
+    </marker>
+    <filter id="glow-cyan" x="-6%" y="-6%" width="112%" height="112%">
+      <feDropShadow dx="0" dy="0" stdDeviation="2.4" flood-color="#22d3ee" flood-opacity="0.26"/>
+    </filter>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b0e14"/>
+      <stop offset="100%" stop-color="#080a0f"/>
+    </linearGradient>
+    <linearGradient id="innov-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0c2633"/>
+      <stop offset="100%" stop-color="#0b1d28"/>
+    </linearGradient>
+    <linearGradient id="amber-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#854b10"/>
+      <stop offset="100%" stop-color="#693909"/>
+    </linearGradient>
+    <linearGradient id="plum-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6c4966"/>
+      <stop offset="100%" stop-color="#583a53"/>
+    </linearGradient>
+    <linearGradient id="blue-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#315e8d"/>
+      <stop offset="100%" stop-color="#25486e"/>
+    </linearGradient>
   </defs>
-
-  <style>
-    .sans { font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
-    .mono { font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace; }
-    .title { font-size: 20px; font-weight: 700; fill: #FFFFFF; }
-    .subtitle { font-size: 11.5px; font-weight: 400; fill: #CBD5E1; }
-    .zone-lbl { font-size: 10px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; }
-    .box-hdr { font-size: 12px; font-weight: 700; }
-    .body { font-size: 10px; font-weight: 400; fill: #334155; }
-    .body-b { font-size: 10px; font-weight: 700; }
-    .pill-txt { font-size: 9.5px; font-weight: 700; }
-    .micro { font-size: 9px; font-weight: 500; fill: #475569; }
-  </style>
-
-  <!-- Outer Canvas -->
-  <rect x="1" y="1" width="1278" height="778" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
-
-  <!-- Header Banner -->
-  <path d="M 15 1 H 1265 A 14 14 0 0 1 1279 15 V 66 H 1 V 15 A 14 14 0 0 1 15 1 Z" fill="url(#hdr-grad)"/>
-  <text x="24" y="29" class="sans title">MosaicRV W4-Chimera-MPU (MR-MPU-H) — Microarchitecture Block Diagram</text>
-  <text x="24" y="49" class="sans subtitle">Single-Source RVA23U64 + RVA23S64 + Mandatory RVV 1.0 (VLEN=128) + Dynamic Ztso + Inline Chimera v2 Hardware Wasm</text>
-
-  <!-- Header Metric Pills -->
-  <rect x="854" y="16" width="154" height="34" rx="8" fill="#1E293B" stroke="#38BDF8" stroke-width="1.2"/>
-  <text x="931" y="31" text-anchor="middle" class="mono pill-txt" fill="#38BDF8">8.99–9.07 CM/MHz</text>
-  <text x="931" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Spike-Golden (3.39 DM/MHz)</text>
-
-  <rect x="1018" y="16" width="120" height="34" rx="8" fill="#1E293B" stroke="#2DD4BF" stroke-width="1.2"/>
-  <text x="1078" y="31" text-anchor="middle" class="mono pill-txt" fill="#2DD4BF">14.01× Wasm</text>
-  <text x="1078" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">4.45× Fmax (0.516 µops)</text>
-
-  <rect x="1148" y="16" width="112" height="34" rx="8" fill="#1E293B" stroke="#34D399" stroke-width="1.2"/>
-  <text x="1204" y="31" text-anchor="middle" class="mono pill-txt" fill="#34D399">16/16 0-DRC</text>
-  <text x="1204" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">0-Hold 130nm P&amp;R</text>
-
-  <!-- ==================== ZONE 1: FRONTEND ==================== -->
-  <rect x="16" y="76" width="1248" height="150" rx="10" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.3"/>
-  <rect x="26" y="83" width="248" height="17" rx="4" fill="#EEF2FF"/>
-  <text x="34" y="95" class="sans zone-lbl" fill="#3730A3">1. Frontend &amp; Instruction Supply</text>
-  <text x="1250" y="95" text-anchor="end" class="mono micro">4-Wide Fetch / Peek-8 → Emit-4 / 0% Native Overhead</text>
-
-  <!-- Box 1A: L1I + BPU -->
-  <rect x="26" y="106" width="268" height="106" rx="8" fill="url(#fe-grad)" stroke="#6366F1" stroke-width="1.3"/>
-  <rect x="26" y="106" width="268" height="24" rx="8" fill="#4338CA"/>
-  <rect x="26" y="122" width="268" height="8" fill="#4338CA"/>
-  <text x="36" y="122" class="sans box-hdr" fill="#FFFFFF">64 KiB 1RW L1I + Shared BPU</text>
-  <text x="36" y="144" class="sans body-b" fill="#0F172A">• 64 KiB 4-way 1RW SRAM L1I (0 CAM)</text>
-  <text x="36" y="160" class="sans body">• Shared TAGE / SC / BTB / ITTAGE / SRAS</text>
-  <text x="36" y="176" class="sans body">• Fast-Fetch Loop Buffer &amp; FTQ</text>
-  <text x="36" y="191" class="mono micro">u_fetch ENABLE_PRED=0 (1 shared BPU)</text>
-  <text x="36" y="204" class="mono micro">L1I 1RW STA: 1,027 MHz N45</text>
-
-  <!-- Box 1B: Native RVA23 Path -->
-  <rect x="314" y="106" width="286" height="106" rx="8" fill="url(#fe-grad)" stroke="#4F46E5" stroke-width="1.3"/>
-  <rect x="314" y="106" width="286" height="24" rx="8" fill="#3730A3"/>
-  <rect x="314" y="122" width="286" height="8" fill="#3730A3"/>
-  <text x="324" y="122" class="sans box-hdr" fill="#FFFFFF">RVA23 Native Fast Path (mode_key=0)</text>
-  <text x="324" y="144" class="sans body-b" fill="#0F172A">• 4-Wide Hardwired mosaic_decoder</text>
-  <text x="324" y="160" class="sans body">• Peek-8 → Emit-4 Dual-Dest Macro Fusion</text>
-  <text x="324" y="176" class="sans body">• 0-Cycle Pass-Through (Chimera gated)</text>
-  <text x="324" y="191" class="mono micro">0.93 kGE/lane • 1,072 MHz N45</text>
-  <text x="324" y="204" class="mono micro">Full RVA23U64 + RVA23S64 + RVV 1.0</text>
-
-  <!-- Box 1C: Inline Chimera v2 Wasm Frontend -->
-  <rect x="620" y="106" width="388" height="106" rx="8" fill="url(#wasm-grad)" stroke="#0D9488" stroke-width="1.5"/>
-  <rect x="620" y="106" width="388" height="24" rx="8" fill="#0F766E"/>
-  <rect x="620" y="122" width="388" height="8" fill="#0F766E"/>
-  <text x="630" y="122" class="sans box-hdr" fill="#FFFFFF">Inline Chimera v2 Programmable Wasm FE (mode_key=1)</text>
-  <text x="630" y="144" class="sans body-b" fill="#0F172A">• Signed wasm_core_v1 Pack (R01: 0 Hardcoded ISA Opcodes)</text>
-  <text x="630" y="160" class="sans body">• T1: 256-ent 1RW LUT | T2: 32-ent CAM | T3: LEB128 ParseVM (I16)</text>
-  <text x="630" y="176" class="sans body">• 256-ent Chimera-DµC (45b tag, cbc_pg_tbl) + 32-ent C-Stack</text>
-  <text x="630" y="191" class="sans body-b" fill="#0F766E">• 4-Wide Stack-RAT Emitter (0.516 µops/op, 290 MHz N45)</text>
-  <text x="630" y="204" class="mono micro">AtomicMacro {macro_first, macro_last} (I04–I06 SBY Proved)</text>
-
-  <!-- Box 1D: Uop Queue & Control -->
-  <rect x="1028" y="106" width="224" height="106" rx="8" fill="#F8FAFC" stroke="#475569" stroke-width="1.3"/>
-  <rect x="1028" y="106" width="224" height="24" rx="8" fill="#334155"/>
-  <rect x="1028" y="122" width="224" height="8" fill="#334155"/>
-  <text x="1038" y="122" class="sans box-hdr" fill="#FFFFFF">Uop Queue &amp; CSR / IRQ Ctrl</text>
-  <text x="1038" y="144" class="sans body-b" fill="#0F172A">• Mode Mux (0: RVA23 / 1: Chimera)</text>
-  <text x="1038" y="160" class="sans body">• Symbolic Uop FIFO (u_iqueue)</text>
-  <text x="1038" y="176" class="sans body">• M/S/H/U CSRs + mcfg_ztso (0x7C1)</text>
-  <text x="1038" y="191" class="sans body">• CLINT / PLIC / IMSIC Interrupts</text>
-  <text x="1038" y="204" class="mono micro">STAGE→VALIDATE→ACTIVATE Ctrl</text>
-
-  <!-- Frontend clean non-overlapping arrows -->
-  <!-- L1I -> RVA23 Native -->
-  <line x1="294" y1="158" x2="310" y2="158" stroke="#4338CA" stroke-width="2" marker-end="url(#arr-indigo)"/>
-  <!-- L1I -> Chimera v2 (routed cleanly at y=98 past the Zone 1 pill x=274) -->
-  <path d="M 294 136 H 303 V 98 H 611 V 136 H 616" fill="none" stroke="#0D9488" stroke-width="1.6" stroke-dasharray="4 2" marker-end="url(#arr-teal)"/>
-  <!-- RVA23 Native -> Uop Queue (routed cleanly along y=221 below Chimera v2 box) -->
-  <path d="M 458 212 V 221 H 1072 V 214" fill="none" stroke="#4338CA" stroke-width="1.8" marker-end="url(#arr-indigo)"/>
-  <!-- Chimera v2 -> Uop Queue -->
-  <line x1="1008" y1="158" x2="1024" y2="158" stroke="#0D9488" stroke-width="2" marker-end="url(#arr-teal)"/>
-
-  <!-- ==================== ZONE 2: OUT-OF-ORDER CORE ==================== -->
-  <rect x="16" y="242" width="1248" height="122" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3"/>
-  <rect x="26" y="249" width="256" height="17" rx="4" fill="#F1F5F9"/>
-  <text x="34" y="261" class="sans zone-lbl" fill="#1E293B">2. Out-of-Order Superscalar Core</text>
-  <text x="1250" y="261" text-anchor="end" class="mono micro">4-Wide Rename / Dispatch / Commit • 0 Hardware $mod/$div</text>
-
-  <!-- Box 2A: O(1) Rename -->
-  <rect x="26" y="272" width="286" height="82" rx="8" fill="url(#ooo-grad)" stroke="#334155" stroke-width="1.3"/>
-  <rect x="26" y="272" width="286" height="22" rx="8" fill="#1E293B"/>
-  <rect x="26" y="286" width="286" height="8" fill="#1E293B"/>
-  <text x="36" y="287" class="sans box-hdr" fill="#FFFFFF">4-Wide O(1) Rename (mosaic_rename)</text>
-  <text x="36" y="308" class="sans body-b" fill="#0F172A">• Spec/Arch RAT + Move/Zero-Elim + O(1) Undo</text>
-  <text x="36" y="323" class="sans body">• TempSSA[0..7] PRF + Renamed aux6 Flags</text>
-  <text x="36" y="338" class="mono micro">13/13 Rename Mutants KILLED • 0-leak alias guard</text>
-
-  <!-- Box 2B: 128-ent FTQ-ROB -->
-  <rect x="332" y="272" width="286" height="82" rx="8" fill="url(#ooo-grad)" stroke="#334155" stroke-width="1.3"/>
-  <rect x="332" y="272" width="286" height="22" rx="8" fill="#1E293B"/>
-  <rect x="332" y="286" width="286" height="8" fill="#1E293B"/>
-  <text x="342" y="287" class="sans box-hdr" fill="#FFFFFF">128-Entry FTQ-Indexed ROB</text>
-  <text x="342" y="308" class="sans body-b" fill="#0F172A">• 4-Wide In-Order Commit &amp; Precise Traps</text>
-  <text x="342" y="323" class="sans body">• Lossless FTQ Base-PC Table (NBANKS)</text>
-  <text x="342" y="338" class="mono micro">O(1) rob_st_aq_cnt_q Zalasr store-aq barrier</text>
-
-  <!-- Box 2C: Split Tag-Only IQ -->
-  <rect x="638" y="272" width="296" height="82" rx="8" fill="url(#ooo-grad)" stroke="#0284C7" stroke-width="1.3"/>
-  <rect x="638" y="272" width="296" height="22" rx="8" fill="#0369A1"/>
-  <rect x="638" y="286" width="296" height="8" fill="#0369A1"/>
-  <text x="648" y="287" class="sans box-hdr" fill="#FFFFFF">Split Tag-Only IQ &amp; Slim Dispatch</text>
-  <text x="648" y="308" class="sans body-b" fill="#0F172A">• 2×16 (STD) / 2×24 (N1) Reset-Free IQs</text>
-  <text x="648" y="323" class="sans body">• 2-Cluster Steering + 8-ent Shared Const Tbl</text>
-  <text x="648" y="338" class="mono micro">6.3×–11.9× IQ Fmax gain • 0 $mod/$div/$mul</text>
-
-  <!-- Box 2D: Bank-Local PRF + WB Arbiter -->
-  <rect x="954" y="272" width="298" height="82" rx="8" fill="url(#ooo-grad)" stroke="#0284C7" stroke-width="1.3"/>
-  <rect x="954" y="272" width="298" height="22" rx="8" fill="#0369A1"/>
-  <rect x="954" y="286" width="298" height="8" fill="#0369A1"/>
-  <text x="964" y="287" class="sans box-hdr" fill="#FFFFFF">Bank-Local 8-Bank 1RW PRF &amp; WB</text>
-  <text x="964" y="308" class="sans body-b" fill="#0F172A">• 160-ent (STD) / 192-ent (N1), 8-Bank 1RW</text>
-  <text x="964" y="323" class="sans body">• Zero-$mod WB Arbiter + EX→EX Bypass</text>
-  <text x="964" y="338" class="mono micro">PRF -72.5% area (782 MHz N45) • WB -60.7%</text>
-
-  <!-- Zone 1 -> Zone 2 clean arrow (enters Rename at x=296, completely clear of Zone 2 pill x=26..282!) -->
-  <path d="M 1140 212 V 234 H 296 V 268" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
-  <!-- Horizontal OoO arrows -->
-  <line x1="312" y1="314" x2="328" y2="314" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
-  <line x1="618" y1="314" x2="634" y2="314" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
-  <line x1="934" y1="314" x2="950" y2="314" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
-
-  <!-- ==================== ZONE 3: EXECUTION UNITS ==================== -->
-  <rect x="16" y="382" width="1248" height="122" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.3"/>
-  <rect x="26" y="389" width="260" height="17" rx="4" fill="#FFFBEB"/>
-  <text x="34" y="401" class="sans zone-lbl" fill="#B45309">3. Shared Execution &amp; Vector Fabric</text>
-  <text x="1032" y="401" text-anchor="end" class="mono micro">Unified Datapaths • II=1 FMA &amp; 128b/256b VPU</text>
-
-  <!-- Box 3A: 4x Shared ALU -->
-  <rect x="26" y="412" width="286" height="82" rx="8" fill="url(#exec-grad)" stroke="#D97706" stroke-width="1.3"/>
-  <rect x="26" y="412" width="286" height="22" rx="8" fill="#B45309"/>
-  <rect x="26" y="426" width="286" height="8" fill="#B45309"/>
-  <text x="36" y="427" class="sans box-hdr" fill="#FFFFFF">4× Shared ALU (2 Clusters × 2)</text>
-  <text x="36" y="448" class="sans body-b" fill="#0F172A">• Zba / Zbb / Zbs / Zbc / Zbkb / Zbkx</text>
-  <text x="36" y="463" class="sans body">• Zicond + 1-Cyc Carry/Borrow/aux6 Flags</text>
-  <text x="36" y="478" class="mono micro">7.75 kGE/lane (-60.2%) • 742 MHz N45</text>
-
-  <!-- Box 3B: 2x Booth-CSA MulDiv -->
-  <rect x="332" y="412" width="232" height="82" rx="8" fill="url(#exec-grad)" stroke="#D97706" stroke-width="1.3"/>
-  <rect x="332" y="412" width="232" height="22" rx="8" fill="#B45309"/>
-  <rect x="332" y="426" width="232" height="8" fill="#B45309"/>
-  <text x="342" y="427" class="sans box-hdr" fill="#FFFFFF">2× 64×16 Booth-CSA MulDiv</text>
-  <text x="342" y="448" class="sans body-b" fill="#0F172A">• Radix-4 Booth-CSA (0 $mul)</text>
-  <text x="342" y="463" class="sans body">• Zkt Constant-Time DIEL Ops</text>
-  <text x="342" y="478" class="mono micro">17.50 kGE/unit (-46.2%) • 615 MHz</text>
-
-  <!-- Box 3C: 1-2x Unified 3-Stage FPU -->
-  <rect x="584" y="412" width="298" height="82" rx="8" fill="url(#exec-grad)" stroke="#D97706" stroke-width="1.3"/>
-  <rect x="584" y="412" width="298" height="22" rx="8" fill="#B45309"/>
-  <rect x="584" y="426" width="298" height="8" fill="#B45309"/>
-  <text x="594" y="427" class="sans box-hdr" fill="#FFFFFF">1–2× Unified 3-Stage II=1 FMA FPU</text>
-  <text x="594" y="448" class="sans body-b" fill="#0F172A">• Single Shared 53×53 FMA ($mul 10→1)</text>
-  <text x="594" y="463" class="sans body">• FP64/32 + Zfa + Zfh (FP16) + Zfbfmin (BF16)</text>
-  <text x="594" y="478" class="mono micro">64.5 kGE (268 MHz) • Deep-6 451 N45 / 100 Sky130</text>
-
-  <!-- Box 3D: Compact Pipelined RVV 1.0 VPU -->
-  <rect x="902" y="412" width="350" height="82" rx="8" fill="url(#vpu-grad)" stroke="#DB2777" stroke-width="1.4"/>
-  <rect x="902" y="412" width="350" height="22" rx="8" fill="#BE185D"/>
-  <rect x="902" y="426" width="350" height="8" fill="#BE185D"/>
-  <text x="912" y="427" class="sans box-hdr" fill="#FFFFFF">Compact II=1 RVV 1.0 + Wasm v128 VPU</text>
-  <text x="912" y="448" class="sans body-b" fill="#0F172A">• mosaic_vpu_pipe128: 1×128b (STD) / 2×128b (N1)</text>
-  <text x="912" y="463" class="sans body">• Mandatory VLEN=128, Zvbb, Zvfh, Zvfbfwma + v128</text>
-  <text x="912" y="478" class="mono micro">408 MHz N45 (2.55×) / 86–87 MHz Sky130 • -92% vs legacy</text>
-
-  <!-- Zone 2 -> Zone 3 Issue arrows (x=300 is cleanly past Zone 3 pill x=26..286!) -->
-  <line x1="786" y1="354" x2="786" y2="373" stroke="#B45309" stroke-width="1.8"/>
-  <path d="M 300 373 H 1046" fill="none" stroke="#B45309" stroke-width="1.8"/>
-  <line x1="300" y1="373" x2="300" y2="408" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
-  <line x1="448" y1="373" x2="448" y2="408" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
-  <line x1="732" y1="373" x2="732" y2="408" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
-  <line x1="1046" y1="373" x2="1046" y2="408" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
-  <!-- WB return arrow to PRF (cleanly right of Zone 3 right subtitle!) -->
-  <line x1="1182" y1="412" x2="1182" y2="358" stroke="#475569" stroke-width="1.6" stroke-dasharray="4 2" marker-end="url(#arr-slate)"/>
-  <rect x="1188" y="366" width="66" height="13" rx="3" fill="#F8FAFC"/>
-  <text x="1191" y="376" class="mono" font-size="8.5" fill="#475569">WB / Bypass</text>
-
-  <!-- ==================== ZONE 4: MEMORY & COHERENCE ==================== -->
-  <rect x="16" y="522" width="1248" height="122" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.3"/>
-  <rect x="26" y="529" width="212" height="17" rx="4" fill="#ECFDF5"/>
-  <text x="34" y="541" class="sans zone-lbl" fill="#047857">4. Memory, Coherence &amp; MMU</text>
-  <text x="1250" y="541" text-anchor="end" class="mono micro">100% 1RW SRAM Caches &amp; Tile-L0 (0 CAM) • Native Zacas/Zabha/Zalasr + Dynamic Ztso</text>
-
-  <!-- Box 4A: 2x AGU + Pointer Masking -->
-  <rect x="26" y="552" width="246" height="82" rx="8" fill="url(#mem-grad)" stroke="#059669" stroke-width="1.3"/>
-  <rect x="26" y="552" width="246" height="22" rx="8" fill="#047857"/>
-  <rect x="26" y="566" width="246" height="8" fill="#047857"/>
-  <text x="36" y="567" class="sans box-hdr" fill="#FFFFFF">2× AGU + Pointer Masking</text>
-  <text x="36" y="588" class="sans body-b" fill="#0F172A">• Dual-Mem LSU + Zicclsm</text>
-  <text x="36" y="603" class="sans body">• Smnpm / Ssnpm / Supm (Zpm)</text>
-  <text x="36" y="618" class="mono micro">66b Wasm Linear-Mem Guard Hook</text>
-
-  <!-- Box 4B: LQ / SQ + Atomics -->
-  <rect x="292" y="552" width="290" height="82" rx="8" fill="url(#mem-grad)" stroke="#059669" stroke-width="1.3"/>
-  <rect x="292" y="552" width="290" height="22" rx="8" fill="#047857"/>
-  <rect x="292" y="566" width="290" height="8" fill="#047857"/>
-  <text x="302" y="567" class="sans box-hdr" fill="#FFFFFF">Word-Aligned LQ=32 / SQ=24–32</text>
-  <text x="302" y="588" class="sans body-b" fill="#0F172A">• pa[63:3] STLF + 256-ent Store-Set MDP (1RW)</text>
-  <text x="302" y="603" class="sans body">• Zacas (b/h/w/d + 128b amocas.q), Zabha, Zalasr</text>
-  <text x="302" y="618" class="mono micro">zacas_atomicity.sby 4/4 + 7/7 E2E (amocas.q)</text>
-
-  <!-- Box 4C: Zero-Wait 1RW Tile-L0 + DTCM -->
-  <rect x="602" y="552" width="268" height="82" rx="8" fill="url(#mem-grad)" stroke="#059669" stroke-width="1.3"/>
-  <rect x="602" y="552" width="268" height="22" rx="8" fill="#047857"/>
-  <rect x="602" y="566" width="268" height="8" fill="#047857"/>
-  <text x="612" y="567" class="sans box-hdr" fill="#FFFFFF">Zero-Wait 1RW Tile-L0 + DTCM</text>
-  <text x="612" y="588" class="sans body-b" fill="#0F172A">• 4-Bank 16 KiB Reset-Free 1RW SRAM</text>
-  <text x="612" y="603" class="sans body">• Hybrid Hard-DTCM (ENABLE_DTCM)</text>
-  <text x="612" y="618" class="mono micro">-87.2%..97.5% area • 4/4 SBY Sec Proved</text>
-
-  <!-- Box 4D: 64 KiB Dual-Bank L1D + Ztso + MMU/PMP -->
-  <rect x="890" y="552" width="362" height="82" rx="8" fill="url(#mem-grad)" stroke="#059669" stroke-width="1.4"/>
-  <rect x="890" y="552" width="362" height="22" rx="8" fill="#065F46"/>
-  <rect x="890" y="566" width="362" height="8" fill="#065F46"/>
-  <text x="900" y="567" class="sans box-hdr" fill="#FFFFFF">64 KiB 1RW L1D + Dynamic Ztso + PMP / MMU</text>
-  <text x="900" y="588" class="sans body-b" fill="#0F172A">• 64 KiB Dual-Bank 1RW L1D (Non-Blocking MSHRs)</text>
-  <text x="900" y="603" class="sans body">• CSR 0x7C1 Ztso + mosaic_ztso_snoop Replay (SBY Proved)</text>
-  <text x="900" y="618" class="mono micro">Precomputed 16-ent PMP + Sv39 / Sv39x4 / H-Ext MMU</text>
-
-  <!-- Zone 3 -> Zone 4 (x=254 is cleanly right of Zone 4 pill x=26..238!) & horizontal Memory arrows -->
-  <line x1="254" y1="494" x2="254" y2="548" stroke="#047857" stroke-width="2" marker-end="url(#arr-emerald)"/>
-  <line x1="272" y1="593" x2="288" y2="593" stroke="#047857" stroke-width="2" marker-end="url(#arr-emerald)"/>
-  <line x1="582" y1="593" x2="598" y2="593" stroke="#047857" stroke-width="2" marker-end="url(#arr-emerald)"/>
-  <line x1="870" y1="593" x2="886" y2="593" stroke="#047857" stroke-width="2" marker-end="url(#arr-emerald)"/>
-
-  <!-- ==================== ZONE 5: BUS WRAPPERS & SILICON/FPGA TARGETS ==================== -->
-  <line x1="360" y1="644" x2="360" y2="660" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)" marker-start="url(#arr-slate)"/>
-  <line x1="990" y1="644" x2="990" y2="660" stroke="#047857" stroke-width="2" marker-end="url(#arr-emerald)" marker-start="url(#arr-emerald)"/>
-  <text x="372" y="656" class="mono" font-size="9" fill="#475569">64b Mem + Atomic + Snoop</text>
-  <text x="1002" y="656" class="mono" font-size="9" fill="#047857">L1I/L1D Refill + Ztso Snoop</text>
-
-  <!-- Left Bus Wrapper Card -->
-  <rect x="16" y="664" width="664" height="100" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
-  <rect x="26" y="671" width="320" height="16" rx="4" fill="#F1F5F9"/>
-  <text x="34" y="683" class="sans zone-lbl" fill="#1E293B">5A. Standard 64-Bit SoC Bus Wrapper Layer</text>
-  <text x="668" y="683" text-anchor="end" class="mono micro">10/10 SBY Proved • 0 $mod/$dlatch</text>
-
-  <!-- AXI4 Pill -->
-  <rect x="26" y="693" width="206" height="60" rx="7" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.2"/>
-  <text x="129" y="709" text-anchor="middle" class="sans box-hdr" fill="#3730A3">AMBA AXI4 Master</text>
-  <text x="129" y="724" text-anchor="middle" class="sans micro">ID_W=4, LOCK, Snoop Sideband</text>
-  <text x="129" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#4338CA">152.3 MHz Sky130 / 207.9 IHP</text>
-  <text x="129" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">0-DRC/0-Hold • 3/3 ELF Boots</text>
-
-  <!-- TileLink Pill -->
-  <rect x="244" y="693" width="210" height="60" rx="7" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.2"/>
-  <text x="349" y="709" text-anchor="middle" class="sans box-hdr" fill="#0F766E">TileLink TL-UH / TL-C</text>
-  <text x="349" y="724" text-anchor="middle" class="sans micro">A/B/C/D/E (B-Probe → Ztso → C)</text>
-  <text x="349" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#0F766E">152.1 MHz Sky130 / 212.0 IHP</text>
-  <text x="349" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">0-DRC/0-Hold • 904 Perimeter Pins</text>
-
-  <!-- Wishbone Pill -->
-  <rect x="466" y="693" width="204" height="60" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.2"/>
-  <text x="568" y="709" text-anchor="middle" class="sans box-hdr" fill="#047857">Wishbone B4 Pipelined</text>
-  <text x="568" y="724" text-anchor="middle" class="sans micro">CYC/STB/WE/SEL/LOCK/STALL</text>
-  <text x="568" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#047857">150.0 MHz Sky130 / 210.1 IHP</text>
-  <text x="568" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">0-DRC/0-Hold &amp; Tang 138K</text>
-
-  <!-- Right Foundry & FPGA Card -->
-  <rect x="696" y="664" width="568" height="100" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
-  <rect x="706" y="671" width="322" height="16" rx="4" fill="#F1F5F9"/>
-  <text x="714" y="683" class="sans zone-lbl" fill="#1E293B">5B. 5 Foundry Node Packs &amp; FPGA Target</text>
-  <text x="1254" y="683" text-anchor="end" class="mono micro">§10.3 Measured vs Analytical</text>
-
-  <!-- 5 Node Badges -->
-  <rect x="706" y="693" width="104" height="27" rx="5" fill="#ECFDF5" stroke="#059669" stroke-width="1"/>
-  <text x="758" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#047857">Sky130HD</text>
-  <text x="758" y="716" text-anchor="middle" class="mono" font-size="8" fill="#065F46">8/8 0-DRC/Hold</text>
-
-  <rect x="817" y="693" width="106" height="27" rx="5" fill="#ECFDF5" stroke="#059669" stroke-width="1"/>
-  <text x="870" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#047857">IHP SG13G2</text>
-  <text x="870" y="716" text-anchor="middle" class="mono" font-size="8" fill="#065F46">8/8 0-DRC/Hold</text>
-
-  <rect x="930" y="693" width="102" height="27" rx="5" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1"/>
-  <text x="981" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#3730A3">Nangate45</text>
-  <text x="981" y="716" text-anchor="middle" class="mono" font-size="8" fill="#4338CA">OpenROAD STA</text>
-
-  <rect x="1039" y="693" width="104" height="27" rx="5" fill="#F8FAFC" stroke="#64748B" stroke-width="1" stroke-dasharray="3 2"/>
-  <text x="1091" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#334155">28nm / 12nm</text>
-  <text x="1091" y="716" text-anchor="middle" class="mono" font-size="8" fill="#64748B">ECC/MBIST Tpl</text>
-
-  <rect x="1150" y="693" width="104" height="27" rx="5" fill="#F8FAFC" stroke="#64748B" stroke-width="1" stroke-dasharray="3 2"/>
-  <text x="1202" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#334155">5nm / 3nm</text>
-  <text x="1202" y="716" text-anchor="middle" class="mono" font-size="8" fill="#64748B">Dual-Rail Tpl</text>
-
-  <!-- Tang Mega 138K FPGA Target Strip (clean spacing, zero overlap!) -->
-  <rect x="706" y="726" width="548" height="27" rx="5" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.1"/>
-  <text x="716" y="743" class="sans" font-size="9.8" font-weight="700" fill="#9A3412">FPGA: Sipeed Tang Mega 138K (GW5AST-138B)</text>
-  <text x="1244" y="743" text-anchor="end" class="mono" font-size="8.8" fill="#C2410C">Live 8N1 UART+Wasm Boot • 63.8% Gowin LUTs</text>
+  <rect width="1740" height="1744" fill="url(#bg-grad)"/>
+  <rect x="48.0" y="42.0" width="1594.0" height="1438.0" rx="20.0" fill="#0e1219" stroke="#334155" stroke-width="1.3"/>
+  <rect x="36.0" y="30.0" width="1594.0" height="1438.0" rx="20.0" fill="#111620" stroke="#475569" stroke-width="1.4"/>
+  <rect x="24.0" y="18.0" width="1594.0" height="1438.0" rx="20.0" fill="#141a24" stroke="#64748b" stroke-width="1.7"/>
+  <circle cx="1644" cy="1486" r="2.3" fill="#94a3b8"/>
+  <circle cx="1654" cy="1495" r="2.3" fill="#94a3b8"/>
+  <circle cx="1664" cy="1504" r="2.3" fill="#94a3b8"/>
+  <text x="1618.0" y="1498.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#94a3b8" text-anchor="end">Multi-Hart Coherent Scaling (1–4× W4-Chimera-MPU · Scalable W1–W10 Family)</text>
+  <text x="44.0" y="46.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19.0" font-weight="700" fill="#f8fafc" text-anchor="start">MosaicRV W4-Chimera-MPU (MR-MPU-H)</text>
+  <text x="458.0" y="46.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.8" font-weight="500" fill="#94a3b8" text-anchor="start">4-Wide OoO Full RVA23U64/S64 + RVV 1.0 + Inline Chimera v2 Hardware Wasm Core</text>
+  <rect x="1140.0" y="29.0" width="206.0" height="24.0" rx="12.0" fill="#0c2836" stroke="#22d3ee" stroke-width="1.2"/>
+  <text x="1243.0" y="44.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#67e8f9" text-anchor="middle">★ Cyan Border = Innovation</text>
+  <rect x="1356.0" y="29.0" width="122.0" height="24.0" rx="12.0" fill="#192e25" stroke="#34d399" stroke-width="1.2"/>
+  <text x="1417.0" y="44.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#6ee7b7" text-anchor="middle">9.07 CM/MHz</text>
+  <rect x="1488.0" y="29.0" width="114.0" height="24.0" rx="12.0" fill="#291d3a" stroke="#a78bfa" stroke-width="1.2"/>
+  <text x="1545.0" y="44.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#ddd6fe" text-anchor="middle">14.01× Wasm</text>
+  <rect x="38.0" y="66.0" width="1100.0" height="408.0" rx="14.0" fill="#11241c" stroke="#254d3b" stroke-width="1.5"/>
+  <text x="52.0" y="91.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17.0" font-weight="700" fill="#d1fae5" text-anchor="start">Frontend</text>
+  <text x="52.0" y="108.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#6ee7b7" text-anchor="start">RVA23 + Chimera v2 ISA</text>
+  <rect x="52.0" y="156.0" width="202.0" height="132.0" rx="6.0" fill="url(#amber-grad)" stroke="#c27824" stroke-width="1.4"/>
+  <text x="153.0" y="175.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.2" font-weight="700" fill="#fff7ed" text-anchor="middle">Instruction Cache</text>
+  <text x="153.0" y="192.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#ffedd5" text-anchor="middle">64 KiB · 4-way · 256 sets</text>
+  <text x="153.0" y="206.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="500" fill="#fed7aa" text-anchor="middle">64 B line · 100% 1RW SRAM</text>
+  <text x="153.0" y="220.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#fde68a" text-anchor="middle">1,027 MHz N45 · Non-Blocking</text>
+  <rect x="64.0" y="232.0" width="178.0" height="46.0" rx="4.0" fill="#1a2433" stroke="#64748b" stroke-width="1.1"/>
+  <text x="153.0" y="253.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="600" fill="#f8fafc" text-anchor="middle">FDIP Prefetcher</text>
+  <text x="153.0" y="265.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#cbd5e1" text-anchor="middle">FTQ-Guided Next-Line / Stream</text>
+  <rect x="52.0" y="294.0" width="202.0" height="72.0" rx="6.0" fill="#66380a" stroke="#a6621c" stroke-width="1.3"/>
+  <text x="153.0" y="321.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#fff7ed" text-anchor="middle">ITLB</text>
+  <text x="153.0" y="335.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="500" fill="#ffedd5" text-anchor="middle">16 entries · 2-way Set-Assoc</text>
+  <text x="153.0" y="347.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#fed7aa" text-anchor="middle">Sv39 / Sv39x4 · Svpbmt · Svnapot</text>
+  <rect x="52.0" y="372.0" width="202.0" height="88.0" rx="6.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="153.0" y="401.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Loop Buffer (FE_LBUF)</text>
+  <text x="153.0" y="414.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="600" fill="#e0f2fe" text-anchor="middle">64 sets × 2-way (8 KiB)</text>
+  <text x="153.0" y="427.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#bae6fd" text-anchor="middle">64 B Line Replay Buffer</text>
+  <text x="153.0" y="439.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="middle">Zero-Miss Hot Loop Delivery</text>
+  <rect x="332.0" y="78.0" width="262.0" height="56.0" rx="6.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.3"/>
+  <text x="463.0" y="103.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#fdf4ff" text-anchor="middle">Fetch Target Queue (FTQ)</text>
+  <text x="463.0" y="117.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="500" fill="#f5d0fe" text-anchor="middle">16 entries (8 MCU) · Decoupled Targets</text>
+  <rect x="318.0" y="160.0" width="290.0" height="82.0" rx="6.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.3"/>
+  <text x="463.0" y="181.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#eff6ff" text-anchor="middle">Instruction Fetch Unit</text>
+  <rect x="328.0" y="192.0" width="132.0" height="40.0" rx="4.0" fill="#1a283b" stroke="#64748b" stroke-width="1.0"/>
+  <text x="394.0" y="209.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#f8fafc" text-anchor="middle">Predecode + RVC</text>
+  <text x="394.0" y="221.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#cbd5e1" text-anchor="middle">16b/32b Expander</text>
+  <rect x="466.0" y="192.0" width="132.0" height="40.0" rx="4.0" fill="#1a283b" stroke="#64748b" stroke-width="1.0"/>
+  <text x="532.0" y="209.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#f8fafc" text-anchor="middle">BP Checker</text>
+  <text x="532.0" y="221.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#cbd5e1" text-anchor="middle">Fast Mispred Catch</text>
+  <rect x="318.0" y="262.0" width="290.0" height="62.0" rx="6.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="463.0" y="284.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Peek-8 → Emit-4 Macro-Op Fuser</text>
+  <text x="463.0" y="297.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.7" font-weight="500" fill="#e0f2fe" text-anchor="middle">2-to-1 Pre-Fusion · Dual-Dest (FE_PREFUS_W=8)</text>
+  <text x="463.0" y="309.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="middle">LUI+ADDI · AUIPC+LD · SH*ADD+LD · CMP+BR</text>
+  <rect x="318.0" y="342.0" width="290.0" height="50.0" rx="6.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.3"/>
+  <text x="463.0" y="364.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.2" font-weight="700" fill="#fdf4ff" text-anchor="middle">Instruction Queue (u_iqueue)</text>
+  <text x="463.0" y="378.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#f5d0fe" text-anchor="middle">32 entries · 8-Wide QMap Load Observer</text>
+  <rect x="318.0" y="408.0" width="290.0" height="52.0" rx="6.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.3"/>
+  <text x="463.0" y="432.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.4" font-weight="700" fill="#eff6ff" text-anchor="middle">4-Way Native RVA23 Decoder</text>
+  <text x="463.0" y="445.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#bfdbfe" text-anchor="middle">RV64IMAFDCBV + B · Zicond · Zimop · Zcb · Zfa</text>
+  <rect x="678.0" y="78.0" width="448.0" height="146.0" rx="8.0" fill="#40230b" stroke="#9e5a1e" stroke-width="1.4"/>
+  <rect x="690.0" y="90.0" width="134.0" height="48.0" rx="5.0" fill="#192334" stroke="#64748b" stroke-width="1.1"/>
+  <text x="757.0" y="111.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#f8fafc" text-anchor="middle">Bimodal</text>
+  <text x="757.0" y="124.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="middle">1024 × 2b sat</text>
+  <rect x="834.0" y="90.0" width="136.0" height="48.0" rx="5.0" fill="#192334" stroke="#64748b" stroke-width="1.1"/>
+  <text x="902.0" y="111.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#f8fafc" text-anchor="middle">2-Way BTB</text>
+  <text x="902.0" y="124.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="middle">128+W1 · Tag/Kind</text>
+  <rect x="980.0" y="90.0" width="134.0" height="48.0" rx="5.0" fill="#192334" stroke="#64748b" stroke-width="1.1"/>
+  <text x="1047.0" y="111.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#f8fafc" text-anchor="middle">TAGE-L-SC</text>
+  <text x="1047.0" y="124.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="middle">512/1K · SC 256</text>
+  <rect x="690.0" y="146.0" width="134.0" height="48.0" rx="5.0" fill="#192334" stroke="#64748b" stroke-width="1.1"/>
+  <text x="757.0" y="167.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#f8fafc" text-anchor="middle">ITTAGE / iBTB</text>
+  <text x="757.0" y="180.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="middle">128/256 + 64/128</text>
+  <rect x="834.0" y="146.0" width="136.0" height="48.0" rx="5.0" fill="#192334" stroke="#64748b" stroke-width="1.1"/>
+  <text x="902.0" y="167.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#f8fafc" text-anchor="middle">Loop Predictor</text>
+  <text x="902.0" y="180.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="middle">32/64 entries</text>
+  <rect x="980.0" y="146.0" width="134.0" height="48.0" rx="5.0" fill="#192334" stroke="#64748b" stroke-width="1.1"/>
+  <text x="1047.0" y="167.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#f8fafc" text-anchor="middle">RAS + Ckpt</text>
+  <text x="1047.0" y="180.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="middle">16 entries · Spec</text>
+  <text x="902.0" y="214.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#fed7aa" text-anchor="middle">Branch Prediction Unit (mosaic_predictor · GHR/PHR Recovery)</text>
+  <rect x="678.0" y="236.0" width="448.0" height="224.0" rx="8.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="2.0" filter="url(#glow-cyan)"/>
+  <text x="692.0" y="258.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.8" font-weight="700" fill="#67e8f9" text-anchor="start">★ Chimera v2 Programmable ISA / Wasm Engine</text>
+  <rect x="1014.0" y="243.0" width="100.0" height="20.0" rx="10.0" fill="#133d4f" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="1064.0" y="256.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#e0f7ff" text-anchor="middle">290 MHz · R01</text>
+  <rect x="690.0" y="270.0" width="208.0" height="58.0" rx="5.0" fill="#3a2347" stroke="#a855f7" stroke-width="1.2"/>
+  <text x="794.0" y="291.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#f5d0fe" text-anchor="middle">DµC (mosaic_chimera_cbc)</text>
+  <text x="794.0" y="303.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="500" fill="#e2e8f0" text-anchor="middle">256×2W Tag-Compressed (45–48b)</text>
+  <text x="794.0" y="314.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.1" font-weight="600" fill="#c084fc" text-anchor="middle">549 MHz N45 · 92–96% Hit Rate</text>
+  <rect x="908.0" y="270.0" width="206.0" height="58.0" rx="5.0" fill="#4d2c0e" stroke="#f59e0b" stroke-width="1.2"/>
+  <text x="1011.0" y="291.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#fef3c7" text-anchor="middle">ParseVM + 1RW SRAM-LUT</text>
+  <text x="1011.0" y="303.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="500" fill="#e2e8f0" text-anchor="middle">256-LUT · 32-CAM · HW LEB128</text>
+  <text x="1011.0" y="314.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.1" font-weight="600" fill="#fbbf24" text-anchor="middle">492 MHz N45 · Zero Hardcoded ISA</text>
+  <rect x="690.0" y="338.0" width="208.0" height="60.0" rx="5.0" fill="#1b3a5c" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="794.0" y="360.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#dbeafe" text-anchor="middle">4-Wide Emitter + Stack-RAT</text>
+  <text x="794.0" y="372.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e2e8f0" text-anchor="middle">16-Stack · 16-Local · 4-Ckpt · 32-CF</text>
+  <text x="794.0" y="383.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.1" font-weight="600" fill="#38bdf8" text-anchor="middle">0.32–0.52 µop/Wasm · 304 MHz N45</text>
+  <rect x="908.0" y="338.0" width="206.0" height="60.0" rx="5.0" fill="#421c38" stroke="#f472b6" stroke-width="1.2"/>
+  <text x="1011.0" y="360.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#fce7f3" text-anchor="middle">66b Wrap-Safe Bounds Guard</text>
+  <text x="1011.0" y="372.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e2e8f0" text-anchor="middle">Inline Linear-Memory Trap Fence</text>
+  <text x="1011.0" y="383.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.1" font-weight="600" fill="#f472b6" text-anchor="middle">0-Byte Leak · 4/4 SBY Proved</text>
+  <rect x="690.0" y="408.0" width="424.0" height="42.0" rx="5.0" fill="#132b38" stroke="#0ea5e9" stroke-width="1.1"/>
+  <text x="902.0" y="427.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#e0f7ff" text-anchor="middle">Signed Pack Controller (mosaic_chimera_ctrl · 282 MHz Sky130 / 325 MHz IHP)</text>
+  <text x="902.0" y="438.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.7" font-weight="500" fill="#94a3b8" text-anchor="middle">SHA-256/CRC32 Verified Packs (210-Op Wasm) · mode_key==0: 0-Cycle Native RVA23 Bypass</text>
+  <polyline points="244.0,106.0 330.0,106.0" fill="none" stroke="#cbd5e1" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="286.0" y="97.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#cbd5e1" text-anchor="middle">Backend</text>
+  <text x="286.0" y="118.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.4" font-weight="500" fill="#94a3b8" text-anchor="middle">redirect/resolve</text>
+  <polyline points="594.0,96.0 676.0,96.0" fill="none" stroke="#cbd5e1" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="635.0" y="89.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#cbd5e1" text-anchor="middle">redirect/upd</text>
+  <polyline points="678.0,120.0 596.0,120.0" fill="none" stroke="#cbd5e1" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="635.0" y="132.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#cbd5e1" text-anchor="middle">predictions</text>
+  <polyline points="364.0,134.0 364.0,146.0 153.0,146.0 153.0,154.0" fill="none" stroke="#cbd5e1" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="266.0" y="141.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#cbd5e1" text-anchor="middle">FDIP prefetches</text>
+  <polyline points="430.0,134.0 430.0,158.0" fill="none" stroke="#cbd5e1" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="404.0" y="150.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#cbd5e1" text-anchor="middle">fetch</text>
+  <polyline points="496.0,160.0 496.0,136.0" fill="none" stroke="#cbd5e1" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="526.0" y="150.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#cbd5e1" text-anchor="middle">redirect</text>
+  <polyline points="254.0,200.0 316.0,200.0" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-amber)"/>
+  <text x="285.0" y="192.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="600" fill="#fde68a" text-anchor="middle">64 B/cyc</text>
+  <polyline points="254.0,408.0 285.0,408.0 285.0,294.0 316.0,294.0" fill="none" stroke="#38bdf8" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-cyan)"/>
+  <text x="285.0" y="422.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#67e8f9" text-anchor="middle">0-miss</text>
+  <polyline points="463.0,242.0 463.0,260.0" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="499.0" y="254.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#cbd5e1" text-anchor="middle">Peek-8 raw</text>
+  <polyline points="463.0,324.0 463.0,340.0" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="497.0" y="335.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#67e8f9" text-anchor="middle">4 fused</text>
+  <polyline points="463.0,392.0 463.0,406.0" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="495.0" y="402.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#cbd5e1" text-anchor="middle">4 insns</text>
+  <polyline points="608.0,224.0 624.0,224.0 624.0,298.0 676.0,298.0" fill="none" stroke="#38bdf8" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-cyan)"/>
+  <text x="652.0" y="256.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="600" fill="#67e8f9" text-anchor="middle">Wasm</text>
+  <text x="652.0" y="267.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.4" font-weight="500" fill="#94a3b8" text-anchor="middle">bytes</text>
+  <rect x="1150.0" y="66.0" width="454.0" height="224.0" rx="12.0" fill="#281c2e" stroke="#734f80" stroke-width="1.5"/>
+  <text x="1377.0" y="90.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#f5d0fe" text-anchor="middle">ReOrder Buffer (FTQ-Compressed)</text>
+  <text x="1377.0" y="108.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#e9d5ff" text-anchor="middle">128 slots · up to 4 alloc / 4 retire per cycle · Dual-Dest</text>
+  <rect x="1164.0" y="120.0" width="208.0" height="76.0" rx="5.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="1268.0" y="149.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#fdf4ff" text-anchor="middle">ROB Commit &amp; Recovery</text>
+  <text x="1268.0" y="162.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#e9d5ff" text-anchor="middle">Precise Trap · Branch Ckpt</text>
+  <text x="1268.0" y="175.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#67e8f9" text-anchor="middle">O(1) rob_st_aq_cnt_q FIFO</text>
+  <rect x="1382.0" y="120.0" width="208.0" height="76.0" rx="5.0" fill="url(#amber-grad)" stroke="#c27824" stroke-width="1.2"/>
+  <text x="1486.0" y="149.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#fff7ed" text-anchor="middle">Macro Descriptor Table</text>
+  <text x="1486.0" y="162.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#ffedd5" text-anchor="middle">mosaic_macro_desc</text>
+  <text x="1486.0" y="175.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#fde68a" text-anchor="middle">Up to 8 µops / macro · Fusion</text>
+  <rect x="1164.0" y="206.0" width="426.0" height="72.0" rx="5.0" fill="#1a2433" stroke="#64748b" stroke-width="1.2"/>
+  <text x="1377.0" y="233.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#f8fafc" text-anchor="middle">Commit &amp; Writeback Arbiter (mosaic_wb_arbiter)</text>
+  <text x="1377.0" y="246.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#cbd5e1" text-anchor="middle">0 $mod · Cluster + FPU + LSU + Elim Ports · 4-Lane RVFI Tap</text>
+  <text x="1377.0" y="259.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#67e8f9" text-anchor="middle">Zero-Idiom/Move-Elim 1-Cycle Registered Completion Pipe</text>
+  <rect x="1150.0" y="302.0" width="454.0" height="172.0" rx="12.0" fill="#282012" stroke="#7d6432" stroke-width="1.5"/>
+  <rect x="1164.0" y="316.0" width="212.0" height="144.0" rx="6.0" fill="#1c222d" stroke="#64748b" stroke-width="1.2"/>
+  <text x="1270.0" y="364.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#fef3c7" text-anchor="middle">CSR &amp; Privilege Unit</text>
+  <text x="1270.0" y="379.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#fde68a" text-anchor="middle">M / S / H / U Modes</text>
+  <text x="1270.0" y="393.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="600" fill="#67e8f9" text-anchor="middle">mcfg_ztso (0x7C1)</text>
+  <text x="1270.0" y="407.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#e2e8f0" text-anchor="middle">satp / hgatp · Svpbmt</text>
+  <text x="1270.0" y="420.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="middle">Zicntr / Zihpm · Sstc · Zawrs</text>
+  <rect x="1386.0" y="316.0" width="204.0" height="144.0" rx="6.0" fill="#3a2b10" stroke="#b88b35" stroke-width="1.3"/>
+  <text x="1488.0" y="364.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#fef3c7" text-anchor="middle">PLIC / AIA IMSIC</text>
+  <text x="1488.0" y="379.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#fde68a" text-anchor="middle">M + S + HS / VS</text>
+  <text x="1488.0" y="394.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="500" fill="#e2e8f0" text-anchor="middle">MEIP · SEIP · MTIP · MSIP</text>
+  <text x="1488.0" y="407.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="middle">Direct &amp; Vectored Traps</text>
+  <text x="1488.0" y="421.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#94a3b8" text-anchor="middle">WFI / Interrupt Wakeup</text>
+  <polyline points="1668.0,388.0 1592.0,388.0" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="1674.0" y="392.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="600" fill="#cbd5e1" text-anchor="start">TL / AXI4</text>
+  <rect x="38.0" y="496.0" width="1566.0" height="218.0" rx="14.0" fill="#22192e" stroke="#574173" stroke-width="1.5"/>
+  <text x="54.0" y="528.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17.0" font-weight="700" fill="#ede9fe" text-anchor="start">Rename &amp; Dispatch</text>
+  <polyline points="463.0,460.0 463.0,494.0" fill="none" stroke="#cbd5e1" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="518.0" y="484.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#f8fafc" text-anchor="middle">4 RVA23 µops/cyc</text>
+  <polyline points="894.0,460.0 894.0,494.0" fill="none" stroke="#38bdf8" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-cyan)"/>
+  <text x="988.0" y="484.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="600" fill="#67e8f9" text-anchor="middle">4 Chimera µops (0c bypass if mode=0)</text>
+  <polyline points="1270.0,496.0 1270.0,485.0 1144.0,485.0 1144.0,158.0 1162.0,158.0" fill="none" stroke="#a78bfa" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-violet)" stroke-dasharray="4,3"/>
+  <rect x="1183.0" y="479.0" width="50.0" height="12.0" rx="2.5" fill="#141a24" stroke="none" stroke-width="1.2"/>
+  <text x="1208.0" y="488.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="600" fill="#c4b5fd" text-anchor="middle">ROB alloc</text>
+  <rect x="246.0" y="506.0" width="326.0" height="42.0" rx="6.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="409.0" y="525.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#67e8f9" text-anchor="middle">★ RAT Zero-Idiom &amp; Move Elimination</text>
+  <text x="409.0" y="536.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#cbd5e1" text-anchor="middle">0-Cycle Phys Alias · Leak-Free Guard · 13/13 Mutants</text>
+  <rect x="584.0" y="506.0" width="326.0" height="42.0" rx="6.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="747.0" y="525.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#67e8f9" text-anchor="middle">★ O(1) Checkpoint &amp; Arch-RAT Restore</text>
+  <text x="747.0" y="536.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#cbd5e1" text-anchor="middle">526 MHz W1 · 0 Extra FFs · Instant Branch Recovery</text>
+  <rect x="922.0" y="506.0" width="336.0" height="42.0" rx="6.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="1090.0" y="525.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#67e8f9" text-anchor="middle">★ 256-Entry Store-Set MDP (SSIT + LFST)</text>
+  <text x="1090.0" y="536.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#cbd5e1" text-anchor="middle">1RW 256×6 $mem_v2 · 64 LFST · Periodic Decay</text>
+  <rect x="1270.0" y="506.0" width="320.0" height="42.0" rx="6.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="1430.0" y="525.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#67e8f9" text-anchor="middle">★ B1 Dataflow Fusion &amp; Tile Classifier</text>
+  <text x="1430.0" y="536.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#cbd5e1" text-anchor="middle">u_uc_fusion · u_uc_lt_classifier · u_uc_tile_rc</text>
+  <rect x="54.0" y="560.0" width="694.0" height="62.0" rx="6.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.3"/>
+  <text x="401.0" y="588.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#fdf4ff" text-anchor="middle">Integer Rename Table (mosaic_rename)</text>
+  <text x="401.0" y="603.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#f5d0fe" text-anchor="middle">32 Arch GPR → 160 (STD) / 192 (N1) Phys Tags · Spec Map + Branch Ckpts + Arch Map</text>
+  <rect x="762.0" y="560.0" width="404.0" height="62.0" rx="6.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.3"/>
+  <text x="964.0" y="588.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#fdf4ff" text-anchor="middle">FP Rename Table</text>
+  <text x="964.0" y="603.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#f5d0fe" text-anchor="middle">32 Arch FPR → 96 (STD) / 128 (N1) Phys</text>
+  <rect x="1180.0" y="560.0" width="410.0" height="62.0" rx="6.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.3"/>
+  <text x="1385.0" y="588.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#fdf4ff" text-anchor="middle">Vector Rename &amp; Vtype Config</text>
+  <text x="1385.0" y="603.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#f5d0fe" text-anchor="middle">32 Arch VPR (VLEN=128) · u_vec_cfg · SEW/LMUL</text>
+  <rect x="54.0" y="636.0" width="1536.0" height="64.0" rx="6.0" fill="#533956" stroke="#9a72a1" stroke-width="1.3"/>
+  <text x="822.0" y="665.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#fdf4ff" text-anchor="middle">4-Way Slim Dispatch &amp; Dynamic Cluster Fabric Steering (mosaic_dispatch)</text>
+  <text x="822.0" y="680.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#e9d5ff" text-anchor="middle">0 $mod/$div/$mul · Locality-Aware Cluster Steering (fab_dyn_i) · Bank-Local PRF Slot Routing · Store-Set Wait Tagging · Atomic/Zalasr Serialization</text>
+  <rect x="38.0" y="738.0" width="508.0" height="348.0" rx="14.0" fill="#112133" stroke="#2d5078" stroke-width="1.5"/>
+  <rect x="54.0" y="750.0" width="230.0" height="50.0" rx="5.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="169.0" y="772.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#fdf4ff" text-anchor="middle">Cluster #0 Issue Queue</text>
+  <text x="169.0" y="785.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#f5d0fe" text-anchor="middle">16 (STD) / 24 (N1) slots · Dual-Issue</text>
+  <rect x="298.0" y="750.0" width="232.0" height="50.0" rx="5.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="414.0" y="772.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#fdf4ff" text-anchor="middle">Cluster #1 Issue Queue</text>
+  <text x="414.0" y="785.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#f5d0fe" text-anchor="middle">16 (STD) / 24 (N1) slots · Dual-Issue</text>
+  <polyline points="169.0,800.0 169.0,812.0" fill="none" stroke="#cbd5e1" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="414.0,800.0 414.0,812.0" fill="none" stroke="#cbd5e1" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="54.0" y="814.0" width="476.0" height="66.0" rx="6.0" fill="url(#amber-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="292.0" y="838.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.2" font-weight="700" fill="#fef3c7" text-anchor="middle">★ INT Physical Register File (Bank-Sliced 1RW SRAM)</text>
+  <text x="292.0" y="851.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="500" fill="#ffedd5" text-anchor="middle">160 (STD) / 192 (N1) entries · 8 Banks · Reset-Free · BANK_LOCAL_RD=1</text>
+  <text x="292.0" y="864.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#67e8f9" text-anchor="middle">782 MHz N45 · + Inter-Cluster Bypass (mosaic_cluster_bypass)</text>
+  <rect x="54.0" y="898.0" width="72.0" height="114.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="90.0" y="940.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#eff6ff" text-anchor="middle">ALU 0</text>
+  <text x="90.0" y="953.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">Zba/Zbb</text>
+  <text x="90.0" y="965.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">Zbs</text>
+  <text x="90.0" y="978.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#93c5fd" text-anchor="middle">Zicond</text>
+  <polyline points="90.0,880.0 90.0,896.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="134.0" y="898.0" width="76.0" height="114.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="172.0" y="939.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#eff6ff" text-anchor="middle">ALU 1</text>
+  <text x="172.0" y="953.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#67e8f9" text-anchor="middle">+ BJU 0</text>
+  <text x="172.0" y="966.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">Zbc/Zbkb</text>
+  <text x="172.0" y="978.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#93c5fd" text-anchor="middle">Br Cmp</text>
+  <polyline points="172.0,880.0 172.0,896.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="218.0" y="898.0" width="72.0" height="114.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="254.0" y="940.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#eff6ff" text-anchor="middle">ALU 2</text>
+  <text x="254.0" y="953.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">Zba/Zbb</text>
+  <text x="254.0" y="965.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">Zbkx</text>
+  <text x="254.0" y="978.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#93c5fd" text-anchor="middle">aux6</text>
+  <polyline points="254.0,880.0 254.0,896.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="298.0" y="898.0" width="76.0" height="114.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="336.0" y="939.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#eff6ff" text-anchor="middle">ALU 3</text>
+  <text x="336.0" y="953.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#67e8f9" text-anchor="middle">+ BJU 1</text>
+  <text x="336.0" y="966.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">Br Tgt</text>
+  <text x="336.0" y="978.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#93c5fd" text-anchor="middle">JAL/JALR</text>
+  <polyline points="336.0,880.0 336.0,896.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="382.0" y="898.0" width="74.0" height="114.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="419.0" y="940.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#eff6ff" text-anchor="middle">MUL/DIV</text>
+  <text x="419.0" y="953.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#fde68a" text-anchor="middle">×2 Units</text>
+  <text x="419.0" y="965.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">64×16</text>
+  <text x="419.0" y="978.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#93c5fd" text-anchor="middle">Booth-CSA</text>
+  <polyline points="419.0,880.0 419.0,896.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="464.0" y="898.0" width="66.0" height="114.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="497.0" y="939.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#eff6ff" text-anchor="middle">SYS</text>
+  <text x="497.0" y="953.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#bfdbfe" text-anchor="middle">CSR</text>
+  <text x="497.0" y="965.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">CFI</text>
+  <text x="497.0" y="978.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#93c5fd" text-anchor="middle">Fence</text>
+  <polyline points="497.0,880.0 497.0,896.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="90.0,1012.0 90.0,1034.0 496.0,1034.0 496.0,1012.0" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="172.0,1012.0 172.0,1034.0" fill="none" stroke="#94a3b8" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="254.0,1012.0 254.0,1034.0" fill="none" stroke="#94a3b8" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="336.0,1012.0 336.0,1034.0" fill="none" stroke="#94a3b8" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="419.0,1012.0 419.0,1034.0" fill="none" stroke="#94a3b8" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="90.0,1034.0 46.0,1034.0 46.0,848.0 52.0,848.0" fill="none" stroke="#94a3b8" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="530.0" y="1072.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#dbeafe" text-anchor="end">Integer Region (2 Clusters · 742 MHz Shared ALU)</text>
+  <rect x="38.0" y="1098.0" width="508.0" height="224.0" rx="14.0" fill="#291c12" stroke="#734d2c" stroke-width="1.5"/>
+  <rect x="54.0" y="1108.0" width="230.0" height="38.0" rx="5.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="169.0" y="1125.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#fdf4ff" text-anchor="middle">FP IQ #0 (16 slots)</text>
+  <text x="169.0" y="1136.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#f5d0fe" text-anchor="middle">Unified Scalar FP Issue</text>
+  <rect x="298.0" y="1108.0" width="232.0" height="38.0" rx="5.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="414.0" y="1125.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#fdf4ff" text-anchor="middle">FP IQ #1 (16 slots · SKU_N1)</text>
+  <text x="414.0" y="1136.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#f5d0fe" text-anchor="middle">Dual-Issue FP Pipe</text>
+  <polyline points="169.0,1146.0 169.0,1155.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="414.0,1146.0 414.0,1155.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="54.0" y="1157.0" width="476.0" height="44.0" rx="5.0" fill="url(#amber-grad)" stroke="#c27824" stroke-width="1.3"/>
+  <text x="292.0" y="1177.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#fff7ed" text-anchor="middle">FP Physical Register File (Bank-Sliced 1RW)</text>
+  <text x="292.0" y="1189.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#fed7aa" text-anchor="middle">96 (STD) / 128 (N1) entries · IEEE-754 FP64/FP32/FP16/BF16</text>
+  <polyline points="143.0,1201.0 143.0,1211.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="331.0,1201.0 331.0,1211.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="480.0,1201.0 480.0,1211.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="54.0" y="1213.0" width="178.0" height="62.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="143.0" y="1236.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#eff6ff" text-anchor="middle">FPU #0 · 3-Stg II=1 FMA</text>
+  <text x="143.0" y="1248.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#bfdbfe" text-anchor="middle">RV64FD · Zfa · Zfh · Zfbfmin</text>
+  <text x="143.0" y="1259.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#93c5fd" text-anchor="middle">108/108 + 30/30 Mutants</text>
+  <rect x="242.0" y="1213.0" width="178.0" height="62.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="331.0" y="1236.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#eff6ff" text-anchor="middle">FPU #1 (N1) · II=1 FMA</text>
+  <text x="331.0" y="1248.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#67e8f9" text-anchor="middle">PIPE_FMA_DEEP (6-Stg)</text>
+  <text x="331.0" y="1259.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#bfdbfe" text-anchor="middle">451 MHz N45 / 100 MHz Sky130</text>
+  <rect x="430.0" y="1213.0" width="100.0" height="62.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="480.0" y="1235.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#eff6ff" text-anchor="middle">FDIV /</text>
+  <text x="480.0" y="1248.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#eff6ff" text-anchor="middle">FSQRT</text>
+  <text x="480.0" y="1260.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">Radix-2/4</text>
+  <polyline points="143.0,1275.0 143.0,1288.0 480.0,1288.0 480.0,1275.0" fill="none" stroke="#94a3b8" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="331.0,1275.0 331.0,1288.0" fill="none" stroke="#94a3b8" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="143.0,1288.0 46.0,1288.0 46.0,1179.0 52.0,1179.0" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="530.0" y="1312.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#fde68a" text-anchor="end">Float Region (Unified 3-Stage II=1 FMA)</text>
+  <path d="M 574 738 L 1122 738 Q 1136 738 1136 752 L 1136 1432 Q 1136 1446 1122 1446 L 52 1446 Q 38 1446 38 1432 L 38 1348 Q 38 1334 52 1334 L 560 1334 L 560 752 Q 560 738 574 738 Z" fill="#231c10" stroke="#705629" stroke-width="1.5"/>
+  <rect x="52.0" y="1344.0" width="496.0" height="76.0" rx="8.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="64.0" y="1361.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#67e8f9" text-anchor="start">★ QMap / Memory-Preview Speculative Locality Engine (B2 / B3 / B4)</text>
+  <rect x="62.0" y="1369.0" width="92.0" height="43.0" rx="4.0" fill="#142b38" stroke="#38bdf8" stroke-width="1.0"/>
+  <text x="108.0" y="1388.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" fill="#f8fafc" text-anchor="middle">MPP Gate</text>
+  <text x="108.0" y="1399.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.2" font-weight="500" fill="#94a3b8" text-anchor="middle">TLB/PMP Ok</text>
+  <rect x="160.0" y="1369.0" width="102.0" height="43.0" rx="4.0" fill="#142b38" stroke="#38bdf8" stroke-width="1.0"/>
+  <text x="211.0" y="1388.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" fill="#f8fafc" text-anchor="middle">Preview Token</text>
+  <text x="211.0" y="1399.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.2" font-weight="500" fill="#94a3b8" text-anchor="middle">16 Slots · Gen</text>
+  <rect x="268.0" y="1369.0" width="86.0" height="43.0" rx="4.0" fill="#142b38" stroke="#38bdf8" stroke-width="1.0"/>
+  <text x="311.0" y="1388.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" fill="#f8fafc" text-anchor="middle">IMC Pred</text>
+  <text x="311.0" y="1399.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.2" font-weight="500" fill="#94a3b8" text-anchor="middle">VA Pattern</text>
+  <rect x="360.0" y="1369.0" width="88.0" height="43.0" rx="4.0" fill="#142b38" stroke="#38bdf8" stroke-width="1.0"/>
+  <text x="404.0" y="1388.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" fill="#f8fafc" text-anchor="middle">Shadow DVR</text>
+  <text x="404.0" y="1399.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.2" font-weight="500" fill="#94a3b8" text-anchor="middle">Fast Verify</text>
+  <rect x="454.0" y="1369.0" width="84.0" height="43.0" rx="4.0" fill="#142b38" stroke="#38bdf8" stroke-width="1.0"/>
+  <text x="496.0" y="1388.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" fill="#f8fafc" text-anchor="middle">B-Ctrl</text>
+  <text x="496.0" y="1399.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.2" font-weight="500" fill="#94a3b8" text-anchor="middle">Throttle</text>
+  <polyline points="548.0,1384.0 572.0,1384.0" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-cyan)"/>
+  <text x="54.0" y="1439.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.0" font-weight="700" fill="#fde68a" text-anchor="start">Memory Block</text>
+  <text x="1122.0" y="1438.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#d6b47a" text-anchor="end">LSU · L1D · 1RW Tile-L0 · Dynamic Ztso · Atomic Unit</text>
+  <rect x="574.0" y="750.0" width="174.0" height="38.0" rx="4.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="661.0" y="767.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#fdf4ff" text-anchor="middle">LD/ST IQ #0 (16)</text>
+  <text x="661.0" y="778.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#f5d0fe" text-anchor="middle">Spec Issue · Age</text>
+  <rect x="756.0" y="750.0" width="174.0" height="38.0" rx="4.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="843.0" y="767.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#fdf4ff" text-anchor="middle">LD/ST IQ #1 (16)</text>
+  <text x="843.0" y="778.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#f5d0fe" text-anchor="middle">Dual-Mem Issue</text>
+  <rect x="938.0" y="750.0" width="184.0" height="38.0" rx="4.0" fill="#1c3554" stroke="#38bdf8" stroke-width="1.1"/>
+  <text x="1030.0" y="767.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#e0f2fe" text-anchor="middle">Smnpm / Ssnpm / Supm</text>
+  <text x="1030.0" y="778.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#93c5fd" text-anchor="middle">HW Pointer Masking</text>
+  <rect x="574.0" y="796.0" width="174.0" height="36.0" rx="4.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="661.0" y="817.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#eff6ff" text-anchor="middle">AGU #0 (LD / ST)</text>
+  <rect x="756.0" y="796.0" width="174.0" height="36.0" rx="4.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="843.0" y="817.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#eff6ff" text-anchor="middle">AGU #1 (LD / ST)</text>
+  <rect x="938.0" y="796.0" width="184.0" height="36.0" rx="4.0" fill="#66380a" stroke="#c27824" stroke-width="1.2"/>
+  <text x="1030.0" y="812.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.6" font-weight="700" fill="#fef3c7" text-anchor="middle">PMP · 16 Regions</text>
+  <text x="1030.0" y="823.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#fde68a" text-anchor="middle">Precomp Bounds · 560 MHz</text>
+  <rect x="574.0" y="840.0" width="266.0" height="36.0" rx="4.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="707.0" y="856.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#fdf4ff" text-anchor="middle">DTLB #0 (16 entries · 2-way)</text>
+  <text x="707.0" y="867.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#f5d0fe" text-anchor="middle">4 KiB · ASID + Global · Svpbmt</text>
+  <rect x="848.0" y="840.0" width="274.0" height="36.0" rx="4.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="985.0" y="856.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#fdf4ff" text-anchor="middle">DTLB #1 &amp; Translation Probe</text>
+  <text x="985.0" y="867.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#f5d0fe" text-anchor="middle">Zero-Stale Gen Tag · Svinval</text>
+  <polyline points="661.0,788.0 661.0,794.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="843.0,788.0 843.0,794.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="661.0,832.0 661.0,838.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="843.0,832.0 843.0,838.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="713.0,876.0 713.0,886.0" fill="none" stroke="#cbd5e1" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="994.0,876.0 994.0,886.0" fill="none" stroke="#fbbf24" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-amber)"/>
+  <rect x="574.0" y="888.0" width="278.0" height="52.0" rx="5.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="713.0" y="912.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#fdf4ff" text-anchor="middle">Word-Aligned Load Queue (LQ)</text>
+  <text x="713.0" y="924.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.3" font-weight="500" fill="#f5d0fe" text-anchor="middle">32 entries · Age-Ordered · Replay Detect</text>
+  <rect x="574.0" y="948.0" width="278.0" height="52.0" rx="5.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="713.0" y="972.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#fdf4ff" text-anchor="middle">Store Queue (SQ) &amp; Commit Buffer</text>
+  <text x="713.0" y="984.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.3" font-weight="500" fill="#f5d0fe" text-anchor="middle">24 (STD) / 32 (N1) entries · ST→LD Fwd</text>
+  <rect x="574.0" y="1008.0" width="278.0" height="68.0" rx="6.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="713.0" y="1034.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Dynamic Ztso Snoop Engine</text>
+  <text x="713.0" y="1046.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#e0f2fe" text-anchor="middle">mosaic_ztso_snoop · 4-Bank Pipelined</text>
+  <text x="713.0" y="1058.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="middle">CSR 0x7C1 (0% RVWMO) · 4/4 SBY Proved</text>
+  <rect x="574.0" y="1086.0" width="278.0" height="72.0" rx="6.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="713.0" y="1114.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Native Atomic Unit (mosaic_amo_unit)</text>
+  <text x="713.0" y="1126.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#e0f2fe" text-anchor="middle">Zacas: amocas.{b,h,w,d} + 128b amocas.q</text>
+  <text x="713.0" y="1138.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="middle">Zabha (18 B/H) · Zalasr (aq/rl) · 744 MHz</text>
+  <rect x="574.0" y="1168.0" width="278.0" height="76.0" rx="6.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="713.0" y="1193.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Zero-Wait Tile-L0 + Hard-DTCM</text>
+  <text x="713.0" y="1205.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#e0f2fe" text-anchor="middle">16 KiB · 4-Bank 1RW SRAM (64×4) · 0 CAM</text>
+  <text x="713.0" y="1216.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bae6fd" text-anchor="middle">1-Line/4KiB-Page · Wasm Fast-Path</text>
+  <text x="713.0" y="1227.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#94a3b8" text-anchor="middle">-87% Area · 4/4 SBY k-Ind Proved</text>
+  <rect x="574.0" y="1254.0" width="278.0" height="76.0" rx="5.0" fill="#4d3550" stroke="#8b6691" stroke-width="1.2"/>
+  <text x="713.0" y="1283.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#fdf4ff" text-anchor="middle">Exception &amp; Uncached / MMIO Buffer</text>
+  <text x="713.0" y="1296.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#e9d5ff" text-anchor="middle">Precise Load/Store/AMO Faults</text>
+  <text x="713.0" y="1308.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#cbd5e1" text-anchor="middle">Non-Idempotent Device &amp; CBO Path</text>
+  <rect x="868.0" y="888.0" width="254.0" height="190.0" rx="6.0" fill="url(#amber-grad)" stroke="#c27824" stroke-width="1.4"/>
+  <text x="995.0" y="910.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#fff7ed" text-anchor="middle">L1 Data Cache</text>
+  <text x="995.0" y="929.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#ffedd5" text-anchor="middle">64 KiB · 4-way · 256 sets</text>
+  <text x="995.0" y="945.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#fed7aa" text-anchor="middle">64 B line · 100% 1RW SRAM</text>
+  <text x="995.0" y="961.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="500" fill="#fde68a" text-anchor="middle">Non-Blocking Hit-Under-Miss</text>
+  <text x="995.0" y="977.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#ffedd5" text-anchor="middle">MSHRs · Zicbom / Zicbop / Zicboz</text>
+  <rect x="880.0" y="994.0" width="230.0" height="72.0" rx="5.0" fill="#1c2533" stroke="#64748b" stroke-width="1.1"/>
+  <text x="995.0" y="1021.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#f8fafc" text-anchor="middle">Banked 1RW Data &amp; Tag SRAM</text>
+  <text x="995.0" y="1034.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#fde68a" text-anchor="middle">64 B / cycle Refill &amp; Writeback</text>
+  <text x="995.0" y="1045.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#cbd5e1" text-anchor="middle">Store Coalescing · PMA Checked</text>
+  <polyline points="852.0,914.0 866.0,914.0" fill="none" stroke="#fbbf24" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)"/>
+  <polyline points="852.0,974.0 866.0,974.0" fill="none" stroke="#fbbf24" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-amber)"/>
+  <rect x="868.0" y="1104.0" width="254.0" height="82.0" rx="6.0" fill="#1a2f47" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="995.0" y="1136.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#dbeafe" text-anchor="middle">L1D Hardware Prefetcher</text>
+  <text x="995.0" y="1149.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">Stride / Stream / Next-Line</text>
+  <text x="995.0" y="1162.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="500" fill="#93c5fd" text-anchor="middle">QMap Hint Fusion · TLB/PMP Safe</text>
+  <polyline points="886.0,1104.0 886.0,1080.0" fill="none" stroke="#60a5fa" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="868.0" y="1198.0" width="254.0" height="132.0" rx="6.0" fill="#66380a" stroke="#b86d20" stroke-width="1.3"/>
+  <text x="995.0" y="1242.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.2" font-weight="700" fill="#fff7ed" text-anchor="middle">PTW / PTW2 (Page Walker)</text>
+  <text x="995.0" y="1256.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#fde68a" text-anchor="middle">Sv39 &amp; Hypervisor Sv39x4</text>
+  <text x="995.0" y="1269.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="500" fill="#ffedd5" text-anchor="middle">Svade · Svpbmt · Svnapot · Svinval</text>
+  <text x="995.0" y="1282.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="500" fill="#fed7aa" text-anchor="middle">Shared ITLB &amp; DTLB Miss Walk</text>
+  <text x="995.0" y="1294.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#cbd5e1" text-anchor="middle">Generation-Tagged Stale Drop</text>
+  <rect x="574.0" y="1344.0" width="548.0" height="76.0" rx="6.0" fill="#3b2912" stroke="#c2852c" stroke-width="1.3"/>
+  <text x="848.0" y="1373.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#fef3c7" text-anchor="middle">Memory Block Coherence Point &amp; Master Arbiter (mosaic_coherence_dir)</text>
+  <text x="848.0" y="1386.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#ffedd5" text-anchor="middle">64-bit imem/dmem Master · coh_wr Broadcast · Inbound snoop_inv → Ztso Snoop Replay</text>
+  <text x="848.0" y="1398.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#fde68a" text-anchor="middle">Exclusive LOCK Atomic Channel (Zacas / amocas.q / Zalrsc) · PMA Cacheability Check</text>
+  <rect x="1154.0" y="738.0" width="450.0" height="348.0" rx="14.0" fill="#2e1620" stroke="#8f3654" stroke-width="1.5"/>
+  <rect x="1168.0" y="750.0" width="232.0" height="48.0" rx="5.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="1284.0" y="772.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#fdf4ff" text-anchor="middle">VEC IQ &amp; Chaining</text>
+  <text x="1284.0" y="784.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#f5d0fe" text-anchor="middle">u_vec_desc · u_vec_chain · restart</text>
+  <rect x="1408.0" y="750.0" width="182.0" height="48.0" rx="5.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="1499.0" y="771.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Exact Vec Repr</text>
+  <text x="1499.0" y="784.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#e0f2fe" text-anchor="middle">u_uc_vec_rep</text>
+  <polyline points="1284.0,798.0 1284.0,806.0" fill="none" stroke="#cbd5e1" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="1168.0" y="808.0" width="422.0" height="50.0" rx="5.0" fill="url(#amber-grad)" stroke="#c27824" stroke-width="1.3"/>
+  <text x="1379.0" y="831.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#fff7ed" text-anchor="middle">VEC Physical Register File (Reset-Free 2R1W SRAM)</text>
+  <text x="1379.0" y="843.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#fed7aa" text-anchor="middle">32 × 128b VRF ($mem_v2) · VLEN = 128 · ELEN = 64 · Mandatory RVV 1.0</text>
+  <polyline points="1224.0,858.0 1224.0,870.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="1326.0,858.0 1326.0,870.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="1428.0,858.0 1428.0,870.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="1530.0,858.0 1530.0,870.0" fill="none" stroke="#cbd5e1" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="1168.0" y="872.0" width="422.0" height="174.0" rx="8.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.9" filter="url(#glow-cyan)"/>
+  <text x="1379.0" y="891.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Compact Pipelined II=1 VPU (mosaic_vpu_pipe128)</text>
+  <text x="1379.0" y="906.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#bae6fd" text-anchor="middle">-92% Area vs 8-Slot Legacy · 408 MHz (L1) / 399 MHz (L2) N45 · II = 1.00</text>
+  <rect x="1178.0" y="916.0" width="95.0" height="62.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.1"/>
+  <text x="1225.5" y="939.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#eff6ff" text-anchor="middle">Lane 0</text>
+  <text x="1225.5" y="951.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#bfdbfe" text-anchor="middle">VALU/VMUL</text>
+  <text x="1225.5" y="962.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#93c5fd" text-anchor="middle">Zvbb · Int</text>
+  <rect x="1279.0" y="916.0" width="95.0" height="62.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.1"/>
+  <text x="1326.5" y="939.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#eff6ff" text-anchor="middle">Lane 0</text>
+  <text x="1326.5" y="951.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="600" fill="#fde68a" text-anchor="middle">VFMAC</text>
+  <text x="1326.5" y="962.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.2" font-weight="500" fill="#bfdbfe" text-anchor="middle">6-Stg Zvfh/BF</text>
+  <rect x="1380.0" y="916.0" width="95.0" height="62.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.1"/>
+  <text x="1427.5" y="939.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#eff6ff" text-anchor="middle">Lane 1 (N1)</text>
+  <text x="1427.5" y="950.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#bfdbfe" text-anchor="middle">VALU/VMUL</text>
+  <text x="1427.5" y="961.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.5" font-weight="600" fill="#67e8f9" text-anchor="middle">256b/cyc</text>
+  <rect x="1481.0" y="916.0" width="99.0" height="62.0" rx="5.0" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.1"/>
+  <text x="1530.5" y="939.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#eff6ff" text-anchor="middle">Lane 1 (N1)</text>
+  <text x="1530.5" y="951.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="600" fill="#fde68a" text-anchor="middle">VFMAC</text>
+  <text x="1530.5" y="961.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.2" font-weight="500" fill="#bfdbfe" text-anchor="middle">BF16 WMA</text>
+  <rect x="1178.0" y="986.0" width="196.0" height="48.0" rx="5.0" fill="#1e3554" stroke="#60a5fa" stroke-width="1.1"/>
+  <text x="1276.0" y="1008.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#eff6ff" text-anchor="middle">Permute / Mask / VLSU</text>
+  <text x="1276.0" y="1019.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#cbd5e1" text-anchor="middle">Unit/Strided/Indexed · 16/32 B/c</text>
+  <rect x="1382.0" y="986.0" width="198.0" height="48.0" rx="5.0" fill="#133d52" stroke="#38bdf8" stroke-width="1.1"/>
+  <text x="1481.0" y="1008.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#e0f7ff" text-anchor="middle">Wasm v128 SIMD Datapath</text>
+  <text x="1481.0" y="1019.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#bae6fd" text-anchor="middle">i8x16/i16x8/i32x4/f32x4/f64x2</text>
+  <polyline points="1590.0,960.0 1597.0,960.0 1597.0,833.0 1592.0,833.0" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="1590.0" y="1072.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#fecdd3" text-anchor="end">Vector &amp; Wasm v128 Region (1×/2×128b)</text>
+  <rect x="1154.0" y="1098.0" width="450.0" height="348.0" rx="14.0" fill="#1b1c22" stroke="#526075" stroke-width="1.5"/>
+  <rect x="1168.0" y="1110.0" width="422.0" height="78.0" rx="6.0" fill="url(#amber-grad)" stroke="#c27824" stroke-width="1.3"/>
+  <text x="1379.0" y="1141.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.2" font-weight="700" fill="#fff7ed" text-anchor="middle">Canonical Core Top &amp; Optional Unified L2</text>
+  <text x="1379.0" y="1154.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#ffedd5" text-anchor="middle">w4_chimera_mpu_top · SoC L2 (256 KiB–1 MiB · 64 B/cyc)</text>
+  <text x="1379.0" y="1166.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#fde68a" text-anchor="middle">2-FF Reset Sync · Product ID 0x57344D50 · Single-Source RTL</text>
+  <rect x="1168.0" y="1200.0" width="422.0" height="214.0" rx="8.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.7" filter="url(#glow-cyan)"/>
+  <text x="1379.0" y="1220.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.6" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Standardized Per-Bus Hardened 130nm Variants</text>
+  <text x="1379.0" y="1235.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="600" fill="#bae6fd" text-anchor="middle">10/10 Bus SBY Proofs · 16/16 0-DRC &amp; 0-Hold (Sky130HD + IHP SG13G2)</text>
+  <rect x="1180.0" y="1246.0" width="398.0" height="48.0" rx="5.0" fill="#1a3454" stroke="#60a5fa" stroke-width="1.2"/>
+  <text x="1379.0" y="1267.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.9" font-weight="700" fill="#eff6ff" text-anchor="middle">AMBA AXI4-Full Master (w4_chimera_mpu_axi4_top)</text>
+  <text x="1379.0" y="1279.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bfdbfe" text-anchor="middle">64b · ID=4 · Exclusive LOCK · 152.3 MHz Sky130 / 207.9 MHz IHP</text>
+  <rect x="1180.0" y="1302.0" width="398.0" height="48.0" rx="5.0" fill="#29204a" stroke="#a78bfa" stroke-width="1.2"/>
+  <text x="1379.0" y="1323.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.9" font-weight="700" fill="#f5f3ff" text-anchor="middle">TileLink TL-UH / TL-C Master (w4_chimera_mpu_tilelink_top)</text>
+  <text x="1379.0" y="1335.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#ddd6fe" text-anchor="middle">A/B/C/D/E · B-Probe→Ztso→C · 152.1 MHz Sky130 / 212.0 MHz IHP</text>
+  <rect x="1180.0" y="1358.0" width="398.0" height="48.0" rx="5.0" fill="#153830" stroke="#34d399" stroke-width="1.2"/>
+  <text x="1379.0" y="1379.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.9" font-weight="700" fill="#ecfdf5" text-anchor="middle">Wishbone B4 Pipelined Master (w4_chimera_mpu_wishbone_top)</text>
+  <text x="1379.0" y="1391.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#a7f3d0" text-anchor="middle">64b · LOCK · Caravel / FPGA · 150.0 MHz Sky130 / 210.1 MHz IHP</text>
+  <text x="1590.0" y="1434.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.8" font-weight="700" fill="#e2e8f0" text-anchor="end">Product Bus &amp; 130nm P&amp;R Subsystem</text>
+  <polyline points="169.0,700.0 169.0,748.0" fill="none" stroke="#60a5fa" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="414.0,700.0 414.0,748.0" fill="none" stroke="#60a5fa" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="661.0,700.0 661.0,748.0" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-amber)"/>
+  <polyline points="843.0,700.0 843.0,748.0" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-amber)"/>
+  <polyline points="1284.0,700.0 1284.0,748.0" fill="none" stroke="#f472b6" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-rose)"/>
+  <polyline points="1180.0,1326.0 1148.0,1326.0 1148.0,1092.0 860.0,1092.0 860.0,1042.0 854.0,1042.0" fill="none" stroke="#a78bfa" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-violet)" stroke-dasharray="4,3"/>
+  <text x="1002.0" y="1088.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.3" font-weight="600" fill="#c4b5fd" text-anchor="middle">B-Probe → Ztso snoop_inv</text>
+  <polyline points="1176.0,1010.0 1124.0,1010.0" fill="none" stroke="#f472b6" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-rose)" marker-end="url(#arr-rose)"/>
+  <rect x="1130.0" y="994.0" width="36.0" height="12.0" rx="2.5" fill="#141a24" stroke="none" stroke-width="1.2"/>
+  <text x="1148.0" y="1002.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.0" font-weight="600" fill="#fbcfe8" text-anchor="middle">16/32B</text>
+  <polyline points="1124.0,1048.0 1142.0,1048.0 1142.0,1148.0 1166.0,1148.0" fill="none" stroke="#fbbf24" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)"/>
+  <rect x="1130.0" y="1155.0" width="30.0" height="12.0" rx="2.5" fill="#141a24" stroke="none" stroke-width="1.2"/>
+  <text x="1145.0" y="1163.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.0" font-weight="600" fill="#fde68a" text-anchor="middle">64B/c</text>
+  <polyline points="1124.0,1380.0 1142.0,1380.0 1142.0,1307.0 1166.0,1307.0" fill="none" stroke="#38bdf8" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-cyan)" marker-end="url(#arr-cyan)"/>
+  <rect x="24.0" y="1526.0" width="510.0" height="190.0" rx="14.0" fill="#22192c" stroke="#6c4d80" stroke-width="1.5"/>
+  <text x="42.0" y="1554.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#f3e8ff" text-anchor="start">Debug &amp; RVFI</text>
+  <rect x="42.0" y="1570.0" width="96.0" height="48.0" rx="5.0" fill="url(#plum-grad)" stroke="#a6799e" stroke-width="1.2"/>
+  <text x="90.0" y="1597.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#fdf4ff" text-anchor="middle">JTAG DTM</text>
+  <rect x="156.0" y="1570.0" width="80.0" height="48.0" rx="5.0" fill="url(#amber-grad)" stroke="#c27824" stroke-width="1.2"/>
+  <text x="196.0" y="1597.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#fff7ed" text-anchor="middle">DMI</text>
+  <rect x="254.0" y="1570.0" width="84.0" height="48.0" rx="5.0" fill="url(#amber-grad)" stroke="#c27824" stroke-width="1.2"/>
+  <text x="296.0" y="1592.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#fff7ed" text-anchor="middle">DM</text>
+  <text x="296.0" y="1603.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.8" font-weight="500" fill="#fed7aa" text-anchor="middle">Halt/Prog</text>
+  <rect x="352.0" y="1570.0" width="166.0" height="48.0" rx="5.0" fill="#132c3b" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="435.0" y="1592.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#e0f7ff" text-anchor="middle">4-Lane RVFI Tap</text>
+  <text x="435.0" y="1603.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#bae6fd" text-anchor="middle">Spike-Golden Co-Sim</text>
+  <polyline points="138.0,1594.0 154.0,1594.0" fill="none" stroke="#cbd5e1" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="236.0,1594.0 252.0,1594.0" fill="none" stroke="#cbd5e1" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <rect x="42.0" y="1630.0" width="476.0" height="72.0" rx="6.0" fill="#112630" stroke="#22d3ee" stroke-width="1.2"/>
+  <text x="280.0" y="1657.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="middle">Sipeed Tang Mega 138K (GW5AST-LV138) Bare-Metal FPGA SoC</text>
+  <text x="280.0" y="1670.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.3" font-weight="500" fill="#e2e8f0" text-anchor="middle">8N1 UART Monitor (74K cyc · 6/6 Cmds · 0 Err) · 1 GB DDR3 · Live Wasm + Zacas Demo</text>
+  <text x="280.0" y="1682.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="middle">Yosys synth_gowin -family gw5a: 88,202 LUT+ALU (63.8%) · 51 BSRAM (15.0%)</text>
+  <polyline points="296.0,1570.0 296.0,1458.0" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="304.0" y="1511.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="start">Debug IRQ</text>
+  <polyline points="435.0,1456.0 435.0,1568.0" fill="none" stroke="#38bdf8" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-cyan)"/>
+  <text x="443.0" y="1511.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#67e8f9" text-anchor="start">RVFI Trace</text>
+  <rect x="558.0" y="1526.0" width="488.0" height="190.0" rx="14.0" fill="#162233" stroke="#476385" stroke-width="1.5"/>
+  <text x="576.0" y="1554.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16.0" font-weight="700" fill="#dbeafe" text-anchor="start">CLINT</text>
+  <rect x="578.0" y="1580.0" width="130.0" height="68.0" rx="6.0" fill="#27364d" stroke="#64748b" stroke-width="1.3"/>
+  <text x="643.0" y="1612.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#eff6ff" text-anchor="middle">mtime</text>
+  <text x="643.0" y="1625.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#bfdbfe" text-anchor="middle">64-bit Monotonic</text>
+  <rect x="742.0" y="1592.0" width="132.0" height="62.0" rx="6.0" fill="#1d2a3d" stroke="#475569" stroke-width="1.1"/>
+  <rect x="736.0" y="1586.0" width="132.0" height="62.0" rx="6.0" fill="#223047" stroke="#64748b" stroke-width="1.1"/>
+  <rect x="730.0" y="1580.0" width="132.0" height="62.0" rx="6.0" fill="#27364d" stroke="#94a3b8" stroke-width="1.3"/>
+  <text x="796.0" y="1609.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#eff6ff" text-anchor="middle">mtimecmp</text>
+  <text x="796.0" y="1622.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#bfdbfe" text-anchor="middle">Per-Hart Timer</text>
+  <rect x="900.0" y="1592.0" width="126.0" height="62.0" rx="6.0" fill="#1d2a3d" stroke="#475569" stroke-width="1.1"/>
+  <rect x="894.0" y="1586.0" width="126.0" height="62.0" rx="6.0" fill="#223047" stroke="#64748b" stroke-width="1.1"/>
+  <rect x="888.0" y="1580.0" width="126.0" height="62.0" rx="6.0" fill="#27364d" stroke="#94a3b8" stroke-width="1.3"/>
+  <text x="951.0" y="1609.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#eff6ff" text-anchor="middle">msip</text>
+  <text x="951.0" y="1622.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#bfdbfe" text-anchor="middle">Per-Hart IPI</text>
+  <text x="802.0" y="1686.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#93c5fd" text-anchor="middle">Platform Timers · MMIO Bus: AXI4 / TileLink / Wishbone B4</text>
+  <polyline points="643.0,1580.0 643.0,1458.0" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="651.0" y="1511.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="start">mtime_i</text>
+  <polyline points="796.0,1580.0 796.0,1458.0" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="804.0" y="1511.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="start">MTIP</text>
+  <polyline points="951.0,1580.0 951.0,1458.0" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text x="959.0" y="1511.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="500" fill="#cbd5e1" text-anchor="start">MSIP</text>
+  <rect x="1070.0" y="1526.0" width="548.0" height="190.0" rx="14.0" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.6" filter="url(#glow-cyan)"/>
+  <text x="1088.0" y="1554.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#67e8f9" text-anchor="start">★ MosaicRV Core Innovations &amp; Wave 14C Verified Silicon</text>
+  <text x="1088.0" y="1578.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#e0f7ff" text-anchor="start">★ Chimera v2 Wasm FE</text>
+  <text x="1088.0" y="1591.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="start">290 MHz N45 · 14.01× vs SW · 0c bypass</text>
+  <text x="1088.0" y="1611.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#e0f7ff" text-anchor="start">★ Compact VPU (1×/2×128b)</text>
+  <text x="1088.0" y="1624.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="start">408 MHz N45 · -92% area · II=1.00</text>
+  <text x="1088.0" y="1644.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#e0f7ff" text-anchor="start">★ 1RW Tile-L0 + Hard-DTCM</text>
+  <text x="1088.0" y="1657.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="start">16 KiB 4-bank · 0 CAM · 4/4 SBY</text>
+  <text x="1088.0" y="1677.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#e0f7ff" text-anchor="start">★ Ztso + 128b amocas.q</text>
+  <text x="1088.0" y="1690.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="start">CSR 0x7C1 · Zabha/Zalasr · 744 MHz</text>
+  <text x="1358.0" y="1578.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#e0f7ff" text-anchor="start">★ Move-Elim + 256-MDP</text>
+  <text x="1358.0" y="1591.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="start">9.07 CM/MHz (W4) · 10.11 (W8)</text>
+  <text x="1358.0" y="1611.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#e0f7ff" text-anchor="start">★ QMap / MPP / DVR</text>
+  <text x="1358.0" y="1624.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="start">B2–B4 speculative locality engine</text>
+  <text x="1358.0" y="1644.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#e0f7ff" text-anchor="start">★ 16/16 130nm 0-DRC P&amp;R</text>
+  <text x="1358.0" y="1657.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="start">Sky130 152 MHz · IHP 212 MHz · 0 Hold</text>
+  <text x="1358.0" y="1677.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#e0f7ff" text-anchor="start">★ Full Formal &amp; Spike</text>
+  <text x="1358.0" y="1690.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#94a3b8" text-anchor="start">32/32 SBY · 13/13 Mut · 42/42 Spike</text>
 </svg>
