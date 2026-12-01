@@ -2,27 +2,34 @@
   "schema_version": 1,
   "product_name": "W2-Pod",
   "product_family": "MosaicRV MR-W2-POD",
-  "sku": "SKU_W2_POD_2XW1",
+  "product_tier": "embedded_mcu_tier_lean_isa",
+  "sku": "SKU_W2_POD_2XW1_MCU",
   "product_id_hex": "0x57325044",
   "version": "1.0",
-  "description": "MosaicRV W2 Pod (2xW1 <-> W2) recursive pairwise morphic MCU pod: two compact 1-wide W1 tiles dynamically fusing into a 2-wide OoO engine (FS_FUSED_RUN), splitting for concurrent native RVA23 real-time control plus an isolated hardware W3C WebAssembly/eBPF micro-container (1+1 symmetric Chimera v2 FE with 66-bit bounds guard), or operating in D=2 DCLS safety lockstep. Uses VEC_FP64_MODE=0 (TRAP) default and 4 KiB + 4 KiB split <-> 8 KiB pa[6]-interleaved 2-bank Tile-L0.",
+  "description": "MosaicRV MCU-Trimmed Lean W2 Pod (2xW1 <-> W2, explicitly distinct from full standard W2): Embedded MCU tier recursive pairwise morphic pod pairing two lean 1-wide W1 tiles with symmetric 1+1 Chimera v2 hardware WebAssembly and tightly-coupled 1RW Tile-L0. Strips non-MCU server bloat (no Sv39/Sv39x4 MMU, no Hypervisor H, no vector FP64, no server 128-bit amocas.q atomics) while supporting swappable Slice 0 <-> Slice 1 native RISC-V / Wasm concurrency in split mode, fused 2-wide OoO RV/Wasm burst execution (FS_FUSED_RUN), and D=2 DCLS lockstep.",
   "isa": {
     "xlen": 64,
-    "profiles": ["RVA23U64", "RVA23S64"],
-    "privilege_modes": ["M", "S", "U"],
-    "optional_privilege_modes": ["H"],
-    "virtual_memory": ["Bare", "Sv39", "Svade", "Svpbmt", "Svinval", "Svnapot"],
-    "mandatory_extensions": [
-      "I", "M", "A", "F", "D", "C", "B",
-      "Zicsr", "Zifencei", "Zicntr", "Zihpm", "Zicond", "Zmmul",
-      "Zaamo", "Zalrsc", "Za64rs", "Zacas", "Zabha", "Zalasr", "Zawrs",
-      "Zba", "Zbb", "Zbs", "Zcb", "Zcmop", "Zimop",
-      "Zfa", "Zfhmin", "Zkt",
-      "Zic64b", "Zicbom", "Zicbop", "Zicboz", "Ziccif", "Ziccrse", "Ziccamoa", "Zicclsm",
-      "Zihintpause", "Zihintntl",
-      "Supm", "Ssnpm", "Smnpm", "Ztso"
+    "profile_class": "MCU-Trimmed Lean RV64IMCB + Zicsr + Optional Compact F/Zfh + Chimera v2 Wasm",
+    "privilege_modes": ["M", "U"],
+    "virtual_memory": ["Bare"],
+    "mmu_excluded": true,
+    "excluded_non_mcu_bloat": [
+      "Sv39 / Sv39x4 virtual-memory MMU",
+      "Hypervisor H-extension",
+      "Vector FP64 (Zve64d)",
+      "Server 128-bit amocas.q atomics"
     ],
-    "vector_profile_note": "Optional lean 1x128b RVV 1.0 + Wasm v128 VPU with VEC_FP64_MODE=0 (TRAP) default for minimal MCU silicon area (INT8/16/32/64 + FP32/FP16/BF16 at II=1; SEW=64 vector FP raises fp64_trap_o for trap emulation or accelerator offload; VEC_FP64_MODE=1 SPLIT_2PHASE optionally selectable for transparent Zve64d).",
+    "mandatory_extensions": [
+      "I", "M", "C", "B",
+      "Zicsr", "Zifencei", "Zicntr", "Zicond", "Zmmul",
+      "Zaamo", "Zalrsc",
+      "Zba", "Zbb", "Zbs", "Zcb",
+      "Zihintpause"
+    ],
+    "optional_compact_extensions": [
+      "F", "Zfh", "Zfhmin",
+      "Lean 1x128b VPU (VEC_FP64_MODE=0 TRAP: INT8/16/32/64 + FP32/FP16/BF16 + Wasm v128, zero FP64 vector HW)"
+    ],
     "ztso_mode": {
       "csr_addr": "0x7C1",
       "csr_name": "mcfg_ztso",
@@ -30,10 +37,6 @@
       "default_memory_model": "RVWMO",
       "dynamic_enable": true,
       "rvwmo_overhead_pct": 0.0
-    },
-    "zacas_scope": {
-      "supported_widths": ["amocas.b", "amocas.h", "amocas.w", "amocas.d", "amocas.q"],
-      "amocas_q_pair_128b": "native_128b_verified_wave14c2"
     }
   },
   "pod_topology": {
@@ -43,9 +46,10 @@
     "base_width": 1,
     "fused_width": 2,
     "slice_emit_w": 1,
+    "swappable_rv_chimera_roles": true,
     "operating_modes": {
-      "split_independent": "FS_INDEPENDENT: 2x independent W1 harts supporting concurrent Slice 0 hard real-time native RVA23 (mode_key==0, 0-cycle bypass) + Slice 1 isolated hardware W3C WebAssembly/eBPF micro-container (mode_key!=0, 66-bit AGU bounds guard, 0 cross-slice stall or leak)",
-      "fused_burst": "FS_FUSED_RUN: unified 2-wide OoO engine with producer-consumer co-steering (rd_slice_q), joint cross-slice LSQ disambiguation/store-to-load forwarding (pod_lsq_bridge), and 1+1 parallel stack-delta Chimera emission (2 native uops/cycle)",
+      "split_independent": "FS_INDEPENDENT: 2x independent W1 harts with symmetric swappable RV <-> Chimera roles — either Slice 0 or Slice 1 can run hard real-time native RISC-V (mode_key==0, 0-cycle bypass) while the peer slice executes an isolated hardware W3C WebAssembly/eBPF micro-container (mode_key!=0, 66-bit AGU bounds guard, 0 cross-slice stall or leak)",
+      "fused_burst": "FS_FUSED_RUN: unified 2-wide OoO engine (native RISC-V or hardware Wasm) with producer-consumer co-steering (rd_slice_q), joint cross-slice LSQ disambiguation/store-to-load forwarding (pod_lsq_bridge), and 1+1 parallel stack-delta Chimera emission (2 native uops/cycle)",
       "safety_lockstep": "D=2 DCLS cycle-delayed dual-core lockstep (mode_key=0 locked, pre-effect comparator)"
     },
     "fusion_rtl_modules": [
@@ -74,13 +78,13 @@
     "fused_sq_entries": 16,
     "lsu_units_per_slice": 1,
     "fused_lsu_units": 2,
-    "vec_enable": true,
+    "vec_enable_default": false,
+    "vec_optional_lean_dsp": true,
     "vlen_bits": 128,
-    "elen_bits": 64,
+    "elen_bits": 32,
     "vpu_lanes_per_pod": 1,
     "vec_fp64_mode": 0,
-    "vec_fp64_mode_name": "TRAP_DEFAULT",
-    "vec_fp64_mode_supported": [0, 1],
+    "vec_fp64_mode_name": "TRAP_DEFAULT_ZERO_VEC_FP64",
     "chimera_pod_fe": true,
     "chimera_slice_emit_w": 1,
     "chimera_duc_entries_per_slice": 64,
@@ -109,7 +113,7 @@
     "tile_l0": {
       "size_bytes_per_slice": 4096,
       "fused_size_bytes": 8192,
-      "split_mode": "2x 4 KiB private Tile-L0 with cross-slice SWMR snoop invalidations via mosaic_tile_l0_pod_coh",
+      "split_mode": "2x 4 KiB private Tile-L0 + Hard-DTCM with cross-slice SWMR snoop invalidations via mosaic_tile_l0_pod_coh",
       "fused_mode": "1x 8 KiB unified 2-bank Tile-L0 interleaved on pa[6] (even lines -> Bank 0, odd lines -> Bank 1; zero duplicate tags, zero 3-port SRAM)",
       "fused_interleave_bit": "pa[6]",
       "mode_transition_barrier": "SQ drain + 1-cycle Context Flash-Invalidate",
@@ -134,7 +138,21 @@
     "secondary": "ihp_sg13cmos5l",
     "high_speed_reference": "nangate45",
     "validation_backup": "sky130hd",
-    "policy_note": "Primary 130nm 7-metal target: IHP SG13G2 (1.20V, M1-M5+TM1+TM2); secondary cost-optimized 5-metal pure CMOS target: IHP SG13CMOS5L (1.20V, M1-M4+TM1); Nangate45 for max non-over-pipelined 45nm Fmax reference; Sky130HD retained strictly for ~100 MHz sanity validation and reserved for a future low-power/low-frequency specialized derivative track."
+    "policy_note": "Primary 130nm 7-metal target: IHP SG13G2 (1.20V, M1-M5+TM1+TM2); secondary cost-optimized 5-metal pure CMOS target & Window 1 March 1 MPW shuttle: IHP SG13CMOS5L (1.20V, M1-M4+TM1); Nangate45 for max non-over-pipelined 45nm Fmax reference; Sky130HD retained strictly for ~100 MHz sanity validation and reserved for a future low-power/low-frequency specialized derivative track."
+  },
+  "dual_window_mpw_plan": {
+    "window1_pdk": "ihp_sg13cmos5l",
+    "window1_submission_target": "March 1",
+    "window1_primary_vehicle": "MCU-Trimmed Lean W2 Pod (2xW1 <-> W2 with 1+1 Chimera v2 Wasm + Tile-L0)",
+    "window1_fallback_floor": "Single-core W1 MCU (w1_mosaic_mcu_wb) if area or schedule tightens",
+    "chip1_five_validation_targets": [
+      "Chimera v2 + Hardware WebAssembly (R01 zero hardcoded opcodes, 66-bit sandbox)",
+      "Tightly-coupled 1RW Tile-L0 Cache + Hard-DTCM (4K+4K SWMR <-> 8K pa[6]-interleaved)",
+      "Dynamic 2xW1 <-> W2 Split/Fuse aggregation with symmetric swappable RV <-> Chimera roles",
+      "Mid-to-high-end embedded MCU silicon (sg13cmos5l_sram, Wishbone B4 UART/SPI, sg13cmos5l_io padring, KLayout DRC/LVS)",
+      "Lean MCU ISA footprint with zero MMU, Hypervisor H, vector FP64, or server 128-bit atomic bloat"
+    ],
+    "status": "target_mpw_schedule_pending_signoff"
   },
   "wave15b_targets": {
     "ihp_sg13g2_target_mhz": "200-300+",
@@ -148,5 +166,5 @@
     ],
     "status": "in_progress_engineering_target_pending_wave15b_signoff"
   },
-  "honesty_note": "Per docs/validation-plan.md section 10.3, W2 Pod (2xW1 <-> W2) fusion, Tile-L0 pod coherency, 1+1 Chimera pod frontend, and IHP SG13CMOS5L targets are Wave 15B engineering targets pending independent verification signoff. No functional-safety certification (SIL/ASIL) is claimed from RTL alone."
+  "honesty_note": "Per docs/validation-plan.md section 10.3, MCU-trimmed W2 Pod (2xW1 <-> W2) fusion, Tile-L0 pod coherency, swappable 1+1 Chimera pod frontend, IHP SG13CMOS5L targets, and the March 1 MPW schedule are engineering/planning targets pending independent verification and foundry signoff. No functional-safety certification (SIL/ASIL) is claimed from RTL alone."
 }
