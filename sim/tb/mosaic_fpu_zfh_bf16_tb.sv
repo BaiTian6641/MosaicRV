@@ -20,7 +20,21 @@
 /* verilator lint_on UNUSEDSIGNAL */
 /* verilator lint_on UNUSEDPARAM */
 
-module mosaic_fpu_zfh_bf16_tb;
+module mosaic_fpu_zfh_bf16_tb #(
+    parameter bit TB_PIPE_FMA      = 1'b1,
+    parameter bit TB_PIPE_FMA_DEEP = 1'b0,
+    parameter bit TB_FAST_DIV      = 1'b1
+);
+
+  localparam int unsigned LAT_FAST = TB_PIPE_FMA ? (TB_PIPE_FMA_DEEP ? 11 : 3) : 1;
+  localparam int unsigned LAT_DIV  = TB_PIPE_FMA
+                                     ? (TB_PIPE_FMA_DEEP ? (TB_FAST_DIV ? 34 : 70)
+                                                         : (TB_FAST_DIV ? 30 : 66))
+                                     : (TB_FAST_DIV ? 29 : 66);
+  localparam int unsigned LAT_SQRT = TB_PIPE_FMA
+                                     ? (TB_PIPE_FMA_DEEP ? (TB_FAST_DIV ? 35 : 63)
+                                                         : (TB_FAST_DIV ? 31 : 59))
+                                     : (TB_FAST_DIV ? 30 : 58);
 
   localparam logic [1:0] FMT_D    = 2'd0;
   localparam logic [1:0] FMT_S    = 2'd1;
@@ -83,8 +97,9 @@ module mosaic_fpu_zfh_bf16_tb;
 
   /* verilator lint_off PINCONNECTEMPTY */
   mosaic_fpu #(
-      .FAST_DIV_SQRT (1'b1),
-      .PIPE_FMA      (1'b1)
+      .FAST_DIV_SQRT (TB_FAST_DIV),
+      .PIPE_FMA      (TB_PIPE_FMA),
+      .PIPE_FMA_DEEP (TB_PIPE_FMA_DEEP)
   ) u_fpu_pipe (
       .clk_i            (clk),
       .rst_i            (rst),
@@ -208,11 +223,13 @@ module mosaic_fpu_zfh_bf16_tb;
       input logic [63:0]        c,
       input logic [63:0]        exp_bits,
       input logic [4:0]         exp_flags,
-      input int unsigned        exp_lat
+      input int unsigned        exp_lat_in
   );
     int unsigned cyc;
+    int unsigned exp_lat;
     logic [7:0]  decl_lat;
     begin
+      exp_lat = (exp_lat_in == 30) ? LAT_DIV : ((exp_lat_in == 31) ? LAT_SQRT : LAT_FAST);
       fpu_req_valid = 1'b1;
       fpu_req_op    = op;
       fpu_req_fmt   = fmt;
@@ -491,7 +508,7 @@ module mosaic_fpu_zfh_bf16_tb;
       exp_burst[7] = 64'h0000_0000_4040_0000; // 1+2 = 3.0 (S)
       rx_cnt        = 0;
       fpu_res_ready = 1'b1;
-      for (int unsigned k = 0; k < 11; k++) begin
+      for (int unsigned k = 0; k < (8 + LAT_FAST); k++) begin
         if (k < 8) begin
           fpu_req_valid = 1'b1;
           fpu_req_rm    = RM_RNE;
@@ -528,7 +545,7 @@ module mosaic_fpu_zfh_bf16_tb;
       end
       checks = checks + 1;
       if (rx_cnt !== 8) begin
-        $display("FAIL [burst.ii1]: expected 8 completions in 11 cycles, got %0d", rx_cnt);
+        $display("FAIL [burst.ii1]: expected 8 completions in %0d cycles, got %0d", 8 + LAT_FAST, rx_cnt);
         fails = fails + 1;
       end
     end
@@ -540,10 +557,12 @@ module mosaic_fpu_zfh_bf16_tb;
       logic [31:0] can0, kil0;
       can0 = fpu_can_ctr;
       kil0 = fpu_kil_ctr;
-      // Launch FMA -> flush in ST_FMA1 (after 1 cycle)
-      fpu_req_valid = 1'b1; fpu_req_op = mosaic_pkg::FP_MADD; fpu_req_fmt = 1'b0;
-      fpu_ext_en = 1'b0; fpu_req_a = 64'h3FF0_0000_0000_0000;
-      fpu_req_b = 64'h4000_0000_0000_0000; fpu_req_c = 64'h4008_0000_0000_0000;
+      // Launch FMA (or DIV in 1-cyc mode) -> flush after 1 cycle (mid-flight)
+      fpu_req_valid = 1'b1;
+      fpu_req_op    = (LAT_FAST > 1) ? mosaic_pkg::FP_MADD : mosaic_pkg::FP_DIV;
+      fpu_req_fmt   = 1'b0;
+      fpu_ext_en    = 1'b0; fpu_req_a = 64'h3FF0_0000_0000_0000;
+      fpu_req_b     = 64'h4000_0000_0000_0000; fpu_req_c = 64'h4008_0000_0000_0000;
       tick();
       fpu_req_valid = 1'b0;
       fpu_flush = 1'b1;
@@ -554,8 +573,9 @@ module mosaic_fpu_zfh_bf16_tb;
         $display("FAIL [flush.fma1]: busy=%0b rv=%0b can=%0d kil=%0d", fpu_busy, fpu_res_valid, fpu_can_ctr, fpu_kil_ctr);
         fails = fails + 1;
       end
-      // Launch FMA -> flush in ST_FMA2 (after 2 cycles)
+      // Launch FMA (or SQRT in 1-cyc mode) -> flush after 2 cycles (mid-flight)
       fpu_req_valid = 1'b1;
+      fpu_req_op    = (LAT_FAST > 2) ? mosaic_pkg::FP_MADD : mosaic_pkg::FP_SQRT;
       tick();
       fpu_req_valid = 1'b0;
       tick();
@@ -568,10 +588,10 @@ module mosaic_fpu_zfh_bf16_tb;
         fails = fails + 1;
       end
       // Launch FMA -> hold in ST_DONE -> kill
-      fpu_req_valid = 1'b1; fpu_res_ready = 1'b0;
+      fpu_req_valid = 1'b1; fpu_req_op = mosaic_pkg::FP_MADD; fpu_res_ready = 1'b0;
       tick();
       fpu_req_valid = 1'b0;
-      tick(); tick();
+      repeat (LAT_FAST - 1) tick();
       fpu_flush = 1'b1;
       tick();
       fpu_flush = 1'b0; fpu_res_ready = 1'b1;

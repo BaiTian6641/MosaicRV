@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// MosaicRV -- Wave 14B-2 Comprehensive Verilator Verification & II=1 Throughput
+// MosaicRV -- Wave 15A-2 Comprehensive Verilator Verification & II=1 Throughput
 // Suite for Compact Pipelined 1x/2x128-bit RVV 1.0 & Wasm-v128 VPU
-// (`mosaic_vpu_pipe128`).
+// (`mosaic_vpu_pipe128`) covering BOTH VEC_FP64_MODE=1 (2-Phase Shared FP64
+// Split) AND VEC_FP64_MODE=0 (FP64 Trap Mode).
 //
-// Compile for VPU_LANES=1 or VPU_LANES=2:
+// Compile for VPU_LANES=1|2 and VEC_FP64_MODE=0|1:
 //   verilator --cc --exe --build -Wall -Wno-DECLFILENAME \
 //     -Ibuild/p3/rtl -Irtl/core -Irtl/common --top-module mosaic_vpu_pipe128 \
-//     -GVPU_LANES=1 -CFLAGS "-std=c++17 -Wall -Wextra -Wshadow -DVPU_LANES=1" \
-//     rtl/core/mosaic_vpu_pipe128.sv sim/tb/tb_vpu_pipe128.cpp
+//     -GVPU_LANES=1 -GVEC_FP64_MODE=1 \
+//     -CFLAGS "-std=c++17 -Wall -Wextra -Wshadow -DVPU_LANES=1 -DVEC_FP64_MODE=1" \
+//     rtl/core/mosaic_pkg.sv rtl/core/mosaic_fpu.sv rtl/core/mosaic_vpu_pipe128.sv \
+//     sim/tb/tb_vpu_pipe128.cpp
 
 #include <verilated.h>
 
@@ -25,11 +28,16 @@
 #define VPU_LANES 1
 #endif
 
+#ifndef VEC_FP64_MODE
+#define VEC_FP64_MODE 1
+#endif
+
 namespace {
 
-constexpr int kLanes  = VPU_LANES;
-constexpr int kWords  = kLanes * 4;  // 32-bit words in VlWide<kWords>
-constexpr int kBytes  = kLanes * 16;
+constexpr int kLanes    = VPU_LANES;
+constexpr int kFp64Mode = VEC_FP64_MODE;
+constexpr int kWords    = kLanes * 4;  // 32-bit words in VlWide<kWords>
+constexpr int kBytes    = kLanes * 16;
 
 // Integer / Zvbb / Wasm-v128 opcodes (matching mosaic_vpu_pipe128.sv)
 constexpr uint8_t VOP_ADD       = 0;
@@ -93,6 +101,7 @@ constexpr uint8_t VFOP_SUB        = 1;
 constexpr uint8_t VFOP_RSUB       = 2;
 constexpr uint8_t VFOP_MUL        = 3;
 constexpr uint8_t VFOP_DIV        = 4;
+constexpr uint8_t VFOP_RDIV       = 5;
 constexpr uint8_t VFOP_SQRT       = 6;
 constexpr uint8_t VFOP_MIN        = 7;
 constexpr uint8_t VFOP_MAX        = 8;
@@ -111,11 +120,18 @@ constexpr uint8_t VFOP_MSAC       = 20;
 constexpr uint8_t VFOP_NMSAC      = 21;
 constexpr uint8_t VFOP_MADD       = 22;
 constexpr uint8_t VFOP_WFMACCBF16 = 26;
+constexpr uint8_t VFOP_CVT_XU_F   = 27;
 constexpr uint8_t VFOP_CVT_X_F    = 28;
+constexpr uint8_t VFOP_CVT_F_XU   = 29;
 constexpr uint8_t VFOP_CVT_F_X    = 30;
+constexpr uint8_t VFOP_CVT_RTZ_XU = 31;
+constexpr uint8_t VFOP_CVT_RTZ_X  = 32;
 constexpr uint8_t VFOP_CLASS      = 33;
+constexpr uint8_t VFOP_REC7       = 34;
+constexpr uint8_t VFOP_RSQRT7     = 35;
 constexpr uint8_t VFOP_WCVT_FF    = 36;
 constexpr uint8_t VFOP_NCVT_FF    = 37;
+constexpr uint8_t VFOP_NCVT_ROD   = 38;
 constexpr uint8_t VFOP_ABS        = 39;
 constexpr uint8_t VFOP_NEG        = 40;
 constexpr uint8_t VFOP_WFADD      = 41;
@@ -283,13 +299,14 @@ struct Req {
 
 struct Rsp {
   VecData  data{};
-  uint32_t mask    = 0;
-  bool     is_mask = false;
-  uint8_t  fflags  = 0;
-  bool     vxsat   = false;
-  bool     illegal = false;
-  uint8_t  tag     = 0;
-  uint8_t  vd      = 0;
+  uint32_t mask      = 0;
+  bool     is_mask   = false;
+  uint8_t  fflags    = 0;
+  bool     vxsat     = false;
+  bool     illegal   = false;
+  bool     fp64_trap = false;
+  uint8_t  tag       = 0;
+  uint8_t  vd        = 0;
 };
 
 class Harness {
@@ -397,14 +414,15 @@ class Harness {
 
   Rsp sample_rsp() const {
     Rsp o{};
-    o.data    = read_wide(dut.rsp_data_o);
-    o.mask    = static_cast<uint32_t>(dut.rsp_mask_o);
-    o.is_mask = dut.rsp_is_mask_o != 0;
-    o.fflags  = static_cast<uint8_t>(dut.rsp_fflags_o);
-    o.vxsat   = dut.rsp_vxsat_o != 0;
-    o.illegal = dut.rsp_illegal_o != 0;
-    o.tag     = static_cast<uint8_t>(dut.rsp_tag_o);
-    o.vd      = static_cast<uint8_t>(dut.rsp_vd_o);
+    o.data      = read_wide(dut.rsp_data_o);
+    o.mask      = static_cast<uint32_t>(dut.rsp_mask_o);
+    o.is_mask   = dut.rsp_is_mask_o != 0;
+    o.fflags    = static_cast<uint8_t>(dut.rsp_fflags_o);
+    o.vxsat     = dut.rsp_vxsat_o != 0;
+    o.illegal   = dut.rsp_illegal_o != 0;
+    o.fp64_trap = dut.fp64_trap_o != 0;
+    o.tag       = static_cast<uint8_t>(dut.rsp_tag_o);
+    o.vd        = static_cast<uint8_t>(dut.rsp_vd_o);
     return o;
   }
 
@@ -412,11 +430,11 @@ class Harness {
     drive_req(r);
     dut.eval();
     int guard = 0;
-    while (!dut.req_ready_o && guard < 200) {
+    while (!dut.req_ready_o && guard < 500) {
       tick();
       guard++;
     }
-    if (guard >= 200) {
+    if (guard >= 500) {
       std::fprintf(stderr, "FAIL [%s]: timeout waiting for req_ready_o\n", name);
       errors++;
       return Rsp{};
@@ -426,11 +444,11 @@ class Harness {
     dut.eval();
 
     guard = 0;
-    while (!dut.rsp_valid_o && guard < 200) {
+    while (!dut.rsp_valid_o && guard < 500) {
       tick();
       guard++;
     }
-    if (guard >= 200) {
+    if (guard >= 500) {
       std::fprintf(stderr, "FAIL [%s]: timeout waiting for rsp_valid_o\n", name);
       errors++;
       return Rsp{};
@@ -957,11 +975,12 @@ void test_rvv_zvbb(Harness& h) {
 }
 
 // -----------------------------------------------------------------------------
-// Suite 3: FP64, FP32, Zvfh FP16, Zvfbfwma BF16 FMA & Widening FP32->FP64
+// Suite 3: FP64 (MODE=1 Bit-Exact Split / MODE=0 Trap), Native FP32/FP16/BF16
+//          FMA + Shared 1x/Lane FDS (DIV/RDIV/SQRT/CVT/CLASS/REC7/RSQRT7)
 // -----------------------------------------------------------------------------
 void test_rvv_fp(Harness& h) {
-  // FP64: vfadd, vfmul, vfmacc, vfdiv, vfsqrt, vmflt
-  {
+  // 3a. FP64 (`SEW=64`, `FP_FMT_D`, widening FP32->FP64, narrowing FP64->FP32/ROD)
+  if constexpr (kFp64Mode == 1) {
     const int n64 = kLanes * 2;
     VecData a{}, b{}, c{};
     const double av[4] = {1.5, -3.25, 16.0, 2.25};
@@ -979,7 +998,9 @@ void test_rvv_fp(Harness& h) {
     VecData exp{};
     r.op = VFOP_ADD;
     for (int i = 0; i < n64; i++) exp.set_u64(i, f64_to_bits(av[i] + bv[i]));
-    h.expect_vec("fp64_vfadd", h.run_one(r, "fp64_vfadd").data, exp);
+    Rsp r_add = h.run_one(r, "fp64_vfadd");
+    h.expect_vec("fp64_vfadd", r_add.data, exp);
+    h.expect_u64("fp64_vfadd_notrap", r_add.fp64_trap ? 1 : 0, 0);
 
     r.op = VFOP_MACC;  // vs1*vs2 + vd
     for (int i = 0; i < n64; i++) exp.set_u64(i, f64_to_bits(std::fma(bv[i], av[i], cv[i])));
@@ -1061,7 +1082,7 @@ void test_rvv_fp(Harness& h) {
     for (int i = 0; i < n64; i++) exp.set_u64(i, (av[i] < 0.0) ? (1ULL << 1) : (1ULL << 6));
     h.expect_vec("fp64_vfclass", h.run_one(r, "fp64_vfclass").data, exp);
 
-    // All 6 FP compares
+    // All 6 FP64 compares
     r.vs2_data = a; r.vd_old = VecData{};
     const uint8_t fcmp_ops[6] = {VFOP_MFEQ, VFOP_MFNE, VFOP_MFLT, VFOP_MFLE, VFOP_MFGT, VFOP_MFGE};
     for (uint8_t fop : fcmp_ops) {
@@ -1080,8 +1101,8 @@ void test_rvv_fp(Harness& h) {
       h.expect_u64("fp64_cmp_mask", h.run_one(r, "fp64_cmp").mask, exp_m);
     }
 
-    // Widening FP32->FP64 vfwadd
-    VecData fa32{}, fb32{}, exp_wf{};
+    // Widening FP32->FP64 vfwadd & vfwcvt & Narrowing FP64->FP32 vfncvt / vfncvt.rod
+    VecData fa32{}, fb32{}, exp_wf{}, exp_wcvt{}, exp_ncvt{}, exp_rod{}, rod_in{};
     for (int ln = 0; ln < kLanes; ln++) {
       for (int f = 0; f < 2; f++) {
         float x = 1.5f + static_cast<float>(ln * 2 + f);
@@ -1089,14 +1110,61 @@ void test_rvv_fp(Harness& h) {
         fa32.set_u32(ln * 4 + f, f32_to_bits(x));
         fb32.set_u32(ln * 4 + f, f32_to_bits(y));
         exp_wf.set_u64(ln * 2 + f, f64_to_bits(static_cast<double>(x) + static_cast<double>(y)));
+        exp_wcvt.set_u64(ln * 2 + f, f64_to_bits(static_cast<double>(x)));
+        exp_ncvt.set_u32(ln * 4 + f, f32_to_bits(static_cast<float>(av[ln * 2 + f])));
+        // 1.0 + 2^-30 -> ROD must force LSB=1 (0x3F800001)
+        rod_in.set_u64(ln * 2 + f, f64_to_bits(1.0 + std::ldexp(1.0, -30)));
+        exp_rod.set_u32(ln * 4 + f, 0x3F800001U);
       }
     }
     r.op = VFOP_WFADD; r.fp_fmt = FP_FMT_S; r.vsew = 2; r.vs2_data = fa32; r.vs1_data = fb32;
     h.expect_vec("fp32_to_fp64_vfwadd", h.run_one(r, "vfwadd_s_d").data, exp_wf);
+
+    r.op = VFOP_WCVT_FF; r.fp_fmt = FP_FMT_S; r.vsew = 2; r.vs2_data = fa32;
+    h.expect_vec("fp32_to_fp64_wcvt", h.run_one(r, "wcvt_s_d").data, exp_wcvt);
+
+    r.op = VFOP_NCVT_FF; r.fp_fmt = FP_FMT_S; r.vsew = 2; r.vs2_data = a; r.vd_old = VecData{};
+    h.expect_vec("fp64_to_fp32_ncvt", h.run_one(r, "ncvt_d_s").data, exp_ncvt);
+
+    r.op = VFOP_NCVT_ROD; r.fp_fmt = FP_FMT_S; r.vsew = 2; r.vs2_data = rod_in; r.vd_old = VecData{};
+    Rsp rod_r = h.run_one(r, "ncvt_rod_d_s");
+    h.expect_vec("fp64_to_fp32_ncvt_rod", rod_r.data, exp_rod);
+    h.expect_u64("fp64_to_fp32_ncvt_rod_nx", (rod_r.fflags & FL_NX) ? 1 : 0, 1);
     (void)bits_to_f64(exp_wf.u64(0));
+  } else {
+    // VEC_FP64_MODE == 0 (TRAP): EVERY SEW=64 FP op MUST assert fp64_trap_o & rsp_illegal_o & fflags=0!
+    struct TrapCase { const char* name; uint8_t op; uint8_t fmt; uint8_t sew; };
+    const TrapCase tcases[] = {
+        {"trap_fp64_add",      VFOP_ADD,      FP_FMT_D, 3},
+        {"trap_fp64_macc",     VFOP_MACC,     FP_FMT_D, 3},
+        {"trap_fp64_div",      VFOP_DIV,      FP_FMT_D, 3},
+        {"trap_fp64_sqrt",     VFOP_SQRT,     FP_FMT_D, 3},
+        {"trap_fp64_abs",      VFOP_ABS,      FP_FMT_D, 3},
+        {"trap_fp64_neg",      VFOP_NEG,      FP_FMT_D, 3},
+        {"trap_fp64_wfadd",    VFOP_WFADD,    FP_FMT_S, 2},
+        {"trap_fp64_wfmacc",   VFOP_WFMACC,   FP_FMT_S, 2},
+        {"trap_fp64_wcvt_sd",  VFOP_WCVT_FF,  FP_FMT_S, 2},
+        {"trap_fp64_ncvt_ds",  VFOP_NCVT_FF,  FP_FMT_S, 2},
+        {"trap_fp64_ncvt_rod", VFOP_NCVT_ROD, FP_FMT_S, 2},
+    };
+    for (const auto& tc : tcases) {
+      Req rt{};
+      rt.is_fp  = true;
+      rt.op     = tc.op;
+      rt.fp_fmt = tc.fmt;
+      rt.vsew   = tc.sew;
+      rt.vl     = static_cast<uint8_t>(kLanes * 2);
+      rt.tag    = 0x5A;
+      Rsp o     = h.run_one(rt, tc.name);
+      h.expect_u64(tc.name, o.fp64_trap ? 1 : 0, 1);
+      h.expect_u64("trap_illegal", o.illegal ? 1 : 0, 1);
+      h.expect_u64("trap_fflags_zero", o.fflags, 0);
+      h.expect_u64("trap_tag", o.tag, 0x5A);
+    }
+    (void)bits_to_f64(f64_to_bits(1.0));
   }
 
-  // FP32 (2 beats/lane): vfadd, vfmacc, vfnmsac, widening vfwmacc (FP32->FP64)
+  // 3b. Native 4x/lane FP32 (II=1.00 FMA/ADD/MUL/MIN/MAX/SGNJ/CMP) + Shared 1x/lane FDS (DIV/RDIV/SQRT/CVT/CLASS/REC7/RSQRT7)
   {
     const int n32 = kLanes * 4;
     VecData a{}, b{}, c{};
@@ -1115,7 +1183,9 @@ void test_rvv_fp(Harness& h) {
     VecData exp{};
     r.op = VFOP_ADD;
     for (int i = 0; i < n32; i++) exp.set_u32(i, f32_to_bits(av[i] + bv[i]));
-    h.expect_vec("fp32_vfadd", h.run_one(r, "fp32_vfadd").data, exp);
+    Rsp f32_add_r = h.run_one(r, "fp32_vfadd");
+    h.expect_vec("fp32_vfadd", f32_add_r.data, exp);
+    h.expect_u64("fp32_vfadd_notrap", f32_add_r.fp64_trap ? 1 : 0, 0);
 
     r.op = VFOP_MACC;
     for (int i = 0; i < n32; i++) exp.set_u32(i, f32_to_bits(std::fmaf(bv[i], av[i], cv[i])));
@@ -1125,19 +1195,103 @@ void test_rvv_fp(Harness& h) {
     for (int i = 0; i < n32; i++) exp.set_u32(i, f32_to_bits(std::fmaf(-bv[i], av[i], cv[i])));
     h.expect_vec("fp32_vfnmsac", h.run_one(r, "fp32_vfnmsac").data, exp);
 
-    // Single-pass widening vfwmacc (FP32*FP32 + FP64 -> FP64)
-    VecData vd64{}, exp64{};
-    for (int ln = 0; ln < kLanes; ln++) {
-      for (int f = 0; f < 2; f++) {
-        double d0 = 10.0 + static_cast<double>(ln * 2 + f);
-        vd64.set_u64(ln * 2 + f, f64_to_bits(d0));
-        double p = std::fma(static_cast<double>(bv[ln * 4 + f]),
-                            static_cast<double>(av[ln * 4 + f]), d0);
-        exp64.set_u64(ln * 2 + f, f64_to_bits(p));
-      }
+    r.op = VFOP_MIN;
+    for (int i = 0; i < n32; i++) exp.set_u32(i, f32_to_bits(av[i] < bv[i] ? av[i] : bv[i]));
+    h.expect_vec("fp32_vfmin", h.run_one(r, "fp32_vfmin").data, exp);
+
+    r.op = VFOP_MAX;
+    for (int i = 0; i < n32; i++) exp.set_u32(i, f32_to_bits(av[i] > bv[i] ? av[i] : bv[i]));
+    h.expect_vec("fp32_vfmax", h.run_one(r, "fp32_vfmax").data, exp);
+
+    // Shared 1x/lane FDS ops on FP32: DIV, RDIV, SQRT, CVT_X_F, CVT_RTZ_X, CVT_XU_F, CVT_F_X, CVT_F_XU, CLASS, REC7, RSQRT7
+    r.op = VFOP_DIV;
+    for (int i = 0; i < n32; i++) exp.set_u32(i, f32_to_bits(av[i] / bv[i]));
+    h.expect_vec("fp32_fds_vfdiv", h.run_one(r, "fp32_vfdiv").data, exp);
+
+    r.op = VFOP_RDIV;
+    for (int i = 0; i < n32; i++) exp.set_u32(i, f32_to_bits(bv[i] / av[i]));
+    h.expect_vec("fp32_fds_vfrdiv", h.run_one(r, "fp32_vfrdiv").data, exp);
+
+    VecData sq32{};
+    const float sv32[8] = {4.0f, 9.0f, 16.0f, 2.25f, 0.25f, 6.25f, 100.0f, 1.0f};
+    for (int i = 0; i < n32; i++) {
+      sq32.set_u32(i, f32_to_bits(sv32[i]));
+      exp.set_u32(i, f32_to_bits(std::sqrt(sv32[i])));
     }
-    r.op = VFOP_WFMACC; r.vd_old = vd64; r.vl = static_cast<uint8_t>(kLanes * 2);
-    h.expect_vec("fp32_to_fp64_vfwmacc", h.run_one(r, "vfwmacc_s_d").data, exp64);
+    r.op = VFOP_SQRT; r.vs2_data = sq32;
+    h.expect_vec("fp32_fds_vfsqrt", h.run_one(r, "fp32_vfsqrt").data, exp);
+
+    VecData cf_in{}, exp_rne{}, exp_rtz{}, exp_xu{};
+    const float cfv[8]   = {3.6f, -2.4f, 0.0f, -100.5f, 42.5f, -1.5f, 7.25f, 128.0f};
+    const int32_t erne[8] = {4, -2, 0, -100, 42, -2, 7, 128};
+    const int32_t ertz[8] = {3, -2, 0, -100, 42, -1, 7, 128};
+    const float ufv[8]   = {3.6f, 0.0f, 12.25f, 255.5f, 1000.0f, 1.5f, 42.75f, 65535.0f};
+    const uint32_t exu[8] = {4U, 0U, 12U, 256U, 1000U, 2U, 43U, 65535U};
+    VecData uf_in{};
+    for (int i = 0; i < n32; i++) {
+      cf_in.set_u32(i, f32_to_bits(cfv[i]));
+      exp_rne.set_u32(i, static_cast<uint32_t>(erne[i]));
+      exp_rtz.set_u32(i, static_cast<uint32_t>(ertz[i]));
+      uf_in.set_u32(i, f32_to_bits(ufv[i]));
+      exp_xu.set_u32(i, exu[i]);
+    }
+    r.op = VFOP_CVT_X_F; r.vs2_data = cf_in;
+    h.expect_vec("fp32_fds_cvt_x_f", h.run_one(r, "fp32_cvt_x_f").data, exp_rne);
+    r.op = VFOP_CVT_RTZ_X;
+    h.expect_vec("fp32_fds_cvt_rtz_x", h.run_one(r, "fp32_cvt_rtz_x").data, exp_rtz);
+    r.op = VFOP_CVT_XU_F; r.vs2_data = uf_in;
+    h.expect_vec("fp32_fds_cvt_xu_f", h.run_one(r, "fp32_cvt_xu_f").data, exp_xu);
+
+    VecData ci_in{}, ui_in{}, exp_fx{}, exp_fxu{};
+    const int32_t  civ[8] = {0, -1, 42, -32768, 123456, -999999, 7, 1024};
+    const uint32_t uiv[8] = {0U, 1U, 42U, 0x80000000U, 65535U, 1000000U, 7U, 1024U};
+    for (int i = 0; i < n32; i++) {
+      ci_in.set_u32(i, static_cast<uint32_t>(civ[i]));
+      ui_in.set_u32(i, uiv[i]);
+      exp_fx.set_u32(i, f32_to_bits(static_cast<float>(civ[i])));
+      exp_fxu.set_u32(i, f32_to_bits(static_cast<float>(uiv[i])));
+    }
+    r.op = VFOP_CVT_F_X; r.vs2_data = ci_in;
+    h.expect_vec("fp32_fds_cvt_f_x", h.run_one(r, "fp32_cvt_f_x").data, exp_fx);
+    r.op = VFOP_CVT_F_XU; r.vs2_data = ui_in;
+    h.expect_vec("fp32_fds_cvt_f_xu", h.run_one(r, "fp32_cvt_f_xu").data, exp_fxu);
+
+    r.op = VFOP_CLASS; r.vs2_data = a;
+    for (int i = 0; i < n32; i++) exp.set_u32(i, (av[i] < 0.0f) ? (1U << 1) : (1U << 6));
+    h.expect_vec("fp32_fds_vfclass", h.run_one(r, "fp32_vfclass").data, exp);
+
+    // vfrec7 & vfrsqrt7 on exact powers of two (sig7=127)
+    VecData est_in{}, exp_rec7{}, exp_rsq7{};
+    const float est_v[8]    = {1.0f, 2.0f, 4.0f, 0.5f, 1.0f, 4.0f, 16.0f, 0.25f};
+    const uint32_t rec7_e[8] = {0x3F7F0000U, 0x3EFF0000U, 0x3E7F0000U, 0x3FFF0000U,
+                                0x3F7F0000U, 0x3E7F0000U, 0x3D7F0000U, 0x407F0000U};
+    const uint32_t rsq7_e[8] = {0x3F7F0000U, 0x3F340000U, 0x3EFF0000U, 0x3FB40000U,
+                                0x3F7F0000U, 0x3EFF0000U, 0x3E7F0000U, 0x3FFF0000U};
+    for (int i = 0; i < n32; i++) {
+      est_in.set_u32(i, f32_to_bits(est_v[i]));
+      exp_rec7.set_u32(i, rec7_e[i]);
+      exp_rsq7.set_u32(i, rsq7_e[i]);
+    }
+    r.op = VFOP_REC7; r.vs2_data = est_in;
+    h.expect_vec("fp32_fds_vfrec7", h.run_one(r, "fp32_vfrec7").data, exp_rec7);
+    r.op = VFOP_RSQRT7;
+    h.expect_vec("fp32_fds_vfrsqrt7", h.run_one(r, "fp32_vfrsqrt7").data, exp_rsq7);
+
+    // Single-pass widening vfwmacc (FP32*FP32 + FP64 -> FP64) in MODE=1 ONLY
+    if constexpr (kFp64Mode == 1) {
+      VecData vd64{}, exp64{};
+      for (int ln = 0; ln < kLanes; ln++) {
+        for (int f = 0; f < 2; f++) {
+          double d0 = 10.0 + static_cast<double>(ln * 2 + f);
+          vd64.set_u64(ln * 2 + f, f64_to_bits(d0));
+          double p = std::fma(static_cast<double>(bv[ln * 4 + f]),
+                              static_cast<double>(av[ln * 4 + f]), d0);
+          exp64.set_u64(ln * 2 + f, f64_to_bits(p));
+        }
+      }
+      r.op = VFOP_WFMACC; r.vs2_data = a; r.vs1_data = b; r.vd_old = vd64; r.vl = static_cast<uint8_t>(kLanes * 2);
+      h.expect_vec("fp32_to_fp64_vfwmacc", h.run_one(r, "vfwmacc_s_d").data, exp64);
+    }
   }
 
   // Zvfh FP16 (4 beats/lane): exact IEEE-754 half-precision vfadd.h, vfmacc.h, vfwcvt (f16->f32), vfncvt (f32->f16)
@@ -1186,6 +1340,20 @@ void test_rvv_fp(Harness& h) {
     }
     r.op = VFOP_WCVT_FF; r.vl = static_cast<uint8_t>(kLanes * 4);
     h.expect_vec("zvfh_wcvt_h_to_s", h.run_one(r, "zvfh_wcvt").data, exp_w);
+
+    // Zvfh shared FDS: SEW=16 vfcvt.f.x.v & vfcvt.x.f.v (signed int16 <-> FP16 exact round-trip!)
+    const int16_t  i16v[8] = {0, -1, 1, -32768, 42, -16, 1024, -2048};
+    const uint16_t f16v[8] = {0x0000, 0xBC00, 0x3C00, 0xF800, 0x5140, 0xCC00, 0x6400, 0xE800};
+    VecData i16_in{}, f16_exp{};
+    for (int i = 0; i < n16; i++) {
+      i16_in.set_u16(i, static_cast<uint16_t>(i16v[i & 7]));
+      f16_exp.set_u16(i, f16v[i & 7]);
+    }
+    r.vl = static_cast<uint8_t>(n16);
+    r.op = VFOP_CVT_F_X; r.vs2_data = i16_in;
+    h.expect_vec("zvfh_fds_cvt_f_x_e16", h.run_one(r, "zvfh_cvt_f_x").data, f16_exp);
+    r.op = VFOP_CVT_X_F; r.vs2_data = f16_exp;
+    h.expect_vec("zvfh_fds_cvt_x_f_e16", h.run_one(r, "zvfh_cvt_x_f").data, i16_in);
   }
 
   // Zvfbfwma BF16 Widening FMA (`vfwmaccbf16.vv` & `.vf`: BF16*BF16 + FP32 -> FP32 single rounding!)
@@ -1482,6 +1650,20 @@ void test_internal_vrf(Harness& h) {
   // elem2: 0x33 + 3*0x30 = 0xC3; elem3: 0x44 + 4*0x40 = 0x144
   h.expect_u64("vrf_vmacc_v6_lo", r6m[0], 0x0000006200000021ULL);
   h.expect_u64("vrf_vmacc_v6_hi", r6m[1], 0x00000144000000C3ULL);
+
+  // VEC_FP64_MODE == 0: trapped VRF-backed FP64 op MUST NOT clobber internal VRF!
+  if constexpr (kFp64Mode == 0) {
+    Req rt{};
+    rt.use_vrf = true; rt.is_fp = true; rt.fp_fmt = FP_FMT_D; rt.vsew = 3;
+    rt.vl = static_cast<uint8_t>(kLanes * 2);
+    rt.op = VFOP_MACC; rt.vd = 6; rt.vs2 = 2; rt.vs1 = 4; rt.vta = true;
+    Rsp tr = h.run_one(rt, "vrf_fp64_trap");
+    h.expect_u64("vrf_fp64_trap_flag", tr.fp64_trap ? 1 : 0, 1);
+    h.expect_u64("vrf_fp64_trap_illegal", tr.illegal ? 1 : 0, 1);
+    auto r6_after = h.vrf_read128(6);
+    h.expect_u64("vrf_fp64_trap_v6_lo_unchanged", r6_after[0], 0x0000006200000021ULL);
+    h.expect_u64("vrf_fp64_trap_v6_hi_unchanged", r6_after[1], 0x00000144000000C3ULL);
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -1557,51 +1739,50 @@ void test_ii1_throughput(Harness& h) {
   h.expect_u64("int_ii1_recvd", static_cast<uint64_t>(recvd), kIntBurst);
   h.expect_u64("int_ii1_cycles_eq_32", issue_span, kIntBurst);
 
-  // 7b. Stream 16 consecutive FP64 vfmacc vectors -> MUST achieve II = 1.000!
-  constexpr int kFp64Burst = 16;
-  std::vector<Req> f64_reqs(kFp64Burst);
-  std::vector<VecData> f64_exps(kFp64Burst);
-  const int n64 = kLanes * 2;
-  for (int t = 0; t < kFp64Burst; t++) {
-    Req& r = f64_reqs[static_cast<size_t>(t)];
-    r.is_fp = true; r.fp_fmt = FP_FMT_D; r.vsew = 3; r.vl = static_cast<uint8_t>(n64);
+  // 7b. Stream 16 consecutive native FP32 vfmacc vectors -> MUST achieve II = 1.000 (4*kLanes FP32-FMA/cyc)!
+  constexpr int kFp32Burst = 16;
+  std::vector<Req> f32_reqs(kFp32Burst);
+  std::vector<VecData> f32_exps(kFp32Burst);
+  for (int t = 0; t < kFp32Burst; t++) {
+    Req& r = f32_reqs[static_cast<size_t>(t)];
+    r.is_fp = true; r.fp_fmt = FP_FMT_S; r.vsew = 2; r.vl = static_cast<uint8_t>(n32);
     r.op = VFOP_MACC; r.tag = static_cast<uint8_t>(0x40 + t);
-    for (int i = 0; i < n64; i++) {
-      double a = 1.0 + 0.25 * static_cast<double>(t + i);
-      double b = 2.0 + 0.5 * static_cast<double>(i);
-      double c = -0.5 * static_cast<double>(t);
-      r.vs2_data.set_u64(i, f64_to_bits(a));
-      r.vs1_data.set_u64(i, f64_to_bits(b));
-      r.vd_old.set_u64(i, f64_to_bits(c));
-      f64_exps[static_cast<size_t>(t)].set_u64(i, f64_to_bits(std::fma(b, a, c)));
+    for (int i = 0; i < n32; i++) {
+      float a = 1.0f + 0.25f * static_cast<float>((t + i) & 7);
+      float b = 2.0f + 0.5f * static_cast<float>(i & 3);
+      float c = -0.5f * static_cast<float>(t);
+      r.vs2_data.set_u32(i, f32_to_bits(a));
+      r.vs1_data.set_u32(i, f32_to_bits(b));
+      r.vd_old.set_u32(i, f32_to_bits(c));
+      f32_exps[static_cast<size_t>(t)].set_u32(i, f32_to_bits(std::fmaf(b, a, c)));
     }
   }
   sent = 0; recvd = 0;
   start_cyc = h.cycles;
   issue_done_cyc = 0;
-  for (int cyc = 0; cyc < 200 && recvd < kFp64Burst; cyc++) {
-    if (sent < kFp64Burst) h.drive_req(f64_reqs[static_cast<size_t>(sent)]);
+  for (int cyc = 0; cyc < 200 && recvd < kFp32Burst; cyc++) {
+    if (sent < kFp32Burst) h.drive_req(f32_reqs[static_cast<size_t>(sent)]);
     else h.dut.req_valid_i = 0;
     h.dut.eval();
-    bool fire_in  = (sent < kFp64Burst) && (h.dut.req_ready_o != 0);
+    bool fire_in  = (sent < kFp32Burst) && (h.dut.req_ready_o != 0);
     bool fire_out = (h.dut.rsp_valid_o != 0);
     if (fire_out) {
       Rsp o = h.sample_rsp();
-      h.expect_u64("fp64_ii1_tag", o.tag, static_cast<uint64_t>(0x40 + recvd));
-      h.expect_vec("fp64_ii1_data", o.data, f64_exps[static_cast<size_t>(recvd)]);
+      h.expect_u64("fp32_ii1_tag", o.tag, static_cast<uint64_t>(0x40 + recvd));
+      h.expect_vec("fp32_ii1_data", o.data, f32_exps[static_cast<size_t>(recvd)]);
       recvd++;
     }
     if (fire_in) {
       sent++;
-      if (sent == kFp64Burst) issue_done_cyc = h.cycles + 1;
+      if (sent == kFp32Burst) issue_done_cyc = h.cycles + 1;
     }
     h.tick();
   }
-  uint64_t fp64_span = issue_done_cyc - start_cyc;
-  h.expect_u64("fp64_ii1_recvd", static_cast<uint64_t>(recvd), kFp64Burst);
-  h.expect_u64("fp64_ii1_cycles_eq_16", fp64_span, kFp64Burst);
+  uint64_t fp32_span = issue_done_cyc - start_cyc;
+  h.expect_u64("fp32_ii1_recvd", static_cast<uint64_t>(recvd), kFp32Burst);
+  h.expect_u64("fp32_ii1_cycles_eq_16", fp32_span, kFp32Burst);
 
-  // 7c. Stream 16 consecutive Zvfbfwma vfwmaccbf16 vectors (2 beats/vec -> 31-32 cyc issue span = 100% FPU util!)
+  // 7c. Stream 16 consecutive Zvfbfwma vfwmaccbf16 vectors -> Wave 15A native 4x/lane achieves II = 1.000 (16 cyc)!
   constexpr int kBfBurst = 16;
   std::vector<Req> bf_reqs(kBfBurst);
   std::vector<VecData> bf_exps(kBfBurst);
@@ -1645,20 +1826,111 @@ void test_ii1_throughput(Harness& h) {
   }
   uint64_t bf_span = issue_done_cyc - start_cyc;
   h.expect_u64("bf16_wma_recvd", static_cast<uint64_t>(recvd), kBfBurst);
-  // 16 vectors x 2 beats/vec = last vector accepted on cycle 30 (span = 31 cycles, 100% FPU II=1!)
-  h.expect_u64("bf16_wma_span_eq_31", bf_span, static_cast<uint64_t>(kBfBurst * 2 - 1));
+  h.expect_u64("bf16_wma_ii1_cycles_eq_16", bf_span, kBfBurst);
+
+  // 7d. Lossless Backpressure Stress on FP32 burst (toggle rsp_ready_i=0 every 3rd cycle)
+  {
+    sent = 0; recvd = 0;
+    for (int cyc = 0; cyc < 400 && recvd < kFp32Burst; cyc++) {
+      h.dut.rsp_ready_i = ((cyc % 3) != 0) ? 1 : 0;
+      if (sent < kFp32Burst) h.drive_req(f32_reqs[static_cast<size_t>(sent)]);
+      else h.dut.req_valid_i = 0;
+      h.dut.eval();
+      bool fire_in  = (sent < kFp32Burst) && (h.dut.req_ready_o != 0);
+      bool fire_out = (h.dut.rsp_valid_o != 0) && (h.dut.rsp_ready_i != 0);
+      if (fire_out) {
+        Rsp o = h.sample_rsp();
+        h.expect_u64("fp32_bp_tag", o.tag, static_cast<uint64_t>(0x40 + recvd));
+        h.expect_vec("fp32_bp_data", o.data, f32_exps[static_cast<size_t>(recvd)]);
+        recvd++;
+      }
+      if (fire_in) sent++;
+      h.tick();
+    }
+    h.dut.rsp_ready_i = 1;
+    h.expect_u64("fp32_bp_recvd", static_cast<uint64_t>(recvd), kFp32Burst);
+  }
+
+  // 7e. (VEC_FP64_MODE == 1) Shared 2-Phase/4-Phase FP64 Stream + Mid-Split Backpressure Stress
+  uint64_t fp64_span = 0;
+  constexpr int kFp64Burst = 8;
+  if constexpr (kFp64Mode == 1) {
+    std::vector<Req> f64_reqs(kFp64Burst);
+    std::vector<VecData> f64_exps(kFp64Burst);
+    const int n64 = kLanes * 2;
+    for (int t = 0; t < kFp64Burst; t++) {
+      Req& r = f64_reqs[static_cast<size_t>(t)];
+      r.is_fp = true; r.fp_fmt = FP_FMT_D; r.vsew = 3; r.vl = static_cast<uint8_t>(n64);
+      r.op = VFOP_MACC; r.tag = static_cast<uint8_t>(0xC0 + t);
+      for (int i = 0; i < n64; i++) {
+        double a = 1.0 + 0.25 * static_cast<double>(t + i);
+        double b = 2.0 + 0.5 * static_cast<double>(i);
+        double c = -0.5 * static_cast<double>(t);
+        r.vs2_data.set_u64(i, f64_to_bits(a));
+        r.vs1_data.set_u64(i, f64_to_bits(b));
+        r.vd_old.set_u64(i, f64_to_bits(c));
+        f64_exps[static_cast<size_t>(t)].set_u64(i, f64_to_bits(std::fma(b, a, c)));
+      }
+    }
+    sent = 0; recvd = 0;
+    start_cyc = h.cycles;
+    issue_done_cyc = 0;
+    for (int cyc = 0; cyc < 2000 && recvd < kFp64Burst; cyc++) {
+      // Also inject periodic backpressure on the second half of the stream!
+      h.dut.rsp_ready_i = (recvd >= 4 && ((cyc & 3) == 0)) ? 0 : 1;
+      if (sent < kFp64Burst) h.drive_req(f64_reqs[static_cast<size_t>(sent)]);
+      else h.dut.req_valid_i = 0;
+      h.dut.eval();
+      bool fire_in  = (sent < kFp64Burst) && (h.dut.req_ready_o != 0);
+      bool fire_out = (h.dut.rsp_valid_o != 0) && (h.dut.rsp_ready_i != 0);
+      if (fire_out) {
+        Rsp o = h.sample_rsp();
+        h.expect_u64("fp64_split_tag", o.tag, static_cast<uint64_t>(0xC0 + recvd));
+        h.expect_u64("fp64_split_notrap", o.fp64_trap ? 1 : 0, 0);
+        h.expect_vec("fp64_split_data", o.data, f64_exps[static_cast<size_t>(recvd)]);
+        recvd++;
+      }
+      if (fire_in) {
+        sent++;
+        if (sent == kFp64Burst) issue_done_cyc = h.cycles + 1;
+      }
+      h.tick();
+    }
+    h.dut.rsp_ready_i = 1;
+    fp64_span = issue_done_cyc - start_cyc;
+    h.expect_u64("fp64_split_recvd", static_cast<uint64_t>(recvd), kFp64Burst);
+  }
+
+  // 7f. Mid-Flight Flush Recovery Test (flush active FP pipeline, verify clean drain & follow-up op)
+  {
+    h.drive_req(f32_reqs[0]);
+    h.tick();
+    h.drive_req(f32_reqs[1]);
+    h.tick();
+    h.dut.req_valid_i = 0;
+    h.dut.flush_i     = 1;
+    h.tick();
+    h.dut.flush_i     = 0;
+    h.tick();
+    h.expect_u64("flush_clears_busy", h.dut.o_busy_o ? 1 : 0, 0);
+    h.expect_u64("flush_clears_rsp", h.dut.rsp_valid_o ? 1 : 0, 0);
+    Rsp post = h.run_one(f32_reqs[2], "post_flush_fp32");
+    h.expect_vec("post_flush_fp32_data", post.data, f32_exps[2]);
+  }
 
   std::printf(
-      "VPU_PIPE128_THROUGHPUT[LANES=%d]: int32_burst=%d/%llucyc (II=%.2f, %dB/cyc) "
-      "fp64_fma=%d/%llucyc (II=%.2f, %d FP64-FMA/cyc) "
-      "bf16_wma=%d/%llucyc (%.2f beat/cyc, %d FP32-FMA/cyc)\n",
-      kLanes,
+      "VPU_PIPE128_THROUGHPUT[LANES=%d,FP64_MODE=%d]: int32_burst=%d/%llucyc (II=%.2f, %dB/cyc) "
+      "fp32_fma=%d/%llucyc (II=%.2f, %d FP32-FMA/cyc) "
+      "bf16_wma=%d/%llucyc (II=%.2f, %d FP32-FMA/cyc) "
+      "fp64_split=%d/%llucyc\n",
+      kLanes, kFp64Mode,
       kIntBurst, static_cast<unsigned long long>(issue_span),
       static_cast<double>(issue_span) / static_cast<double>(kIntBurst), kLanes * 16,
-      kFp64Burst, static_cast<unsigned long long>(fp64_span),
-      static_cast<double>(fp64_span) / static_cast<double>(kFp64Burst), kLanes * 2,
+      kFp32Burst, static_cast<unsigned long long>(fp32_span),
+      static_cast<double>(fp32_span) / static_cast<double>(kFp32Burst), kLanes * 4,
       kBfBurst, static_cast<unsigned long long>(bf_span),
-      static_cast<double>(kBfBurst * 2 - 1) / static_cast<double>(bf_span), kLanes * 2);
+      static_cast<double>(bf_span) / static_cast<double>(kBfBurst), kLanes * 4,
+      (kFp64Mode == 1) ? kFp64Burst : 0, static_cast<unsigned long long>(fp64_span));
 }
 
 }  // namespace
@@ -1676,9 +1948,9 @@ int main(int argc, char** argv) {
   test_internal_vrf(h);
   test_ii1_throughput(h);
 
-  std::printf("VPU_PIPE128_SUMMARY[LANES=%d]: checks=%llu errors=%llu cycles=%llu "
+  std::printf("VPU_PIPE128_SUMMARY[LANES=%d,FP64_MODE=%d]: checks=%llu errors=%llu cycles=%llu "
               "issues=%u retires=%u fpu_issues=%u\n",
-              kLanes,
+              kLanes, kFp64Mode,
               static_cast<unsigned long long>(h.checks),
               static_cast<unsigned long long>(h.errors),
               static_cast<unsigned long long>(h.cycles),

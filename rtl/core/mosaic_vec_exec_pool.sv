@@ -11,7 +11,8 @@ module mosaic_vec_exec_pool #(
     parameter int unsigned VLEN=128, ELEN=64, E=1, L=1, S=E*L,
     parameter int unsigned GEN_W=7, ROB_INDEX_W=6, UOP_INDEX_W=3,
     parameter bit          COMPACT_PIPE128   = 1'b0,
-    parameter int unsigned COMPACT_VPU_LANES = 1
+    parameter int unsigned COMPACT_VPU_LANES = 1,
+    parameter int unsigned VEC_FP64_MODE     = 1
 ) (
     input logic clk_i, rst_i, flush_i,
     input logic [4:0] quota_i,
@@ -109,7 +110,7 @@ module mosaic_vec_exec_pool #(
     logic          c_rd_pend_q;
     logic [7:0]    c_epoch_q;
     logic [3:0]    c_reg_idx_q, c_reg_end_q;
-    logic          c_illegal_q, c_sat_q;
+    logic          c_illegal_q, c_trap_q, c_sat_q;
     logic [7:0]    c_elems_q;
     logic [4:0]    c_flags_q, c_arch_q, c_commit_flags_q;
     logic          c_macro_pending_q, c_commit_q;
@@ -310,7 +311,7 @@ module mosaic_vec_exec_pool #(
 
     // Instantiate the compact pipelined 1x/2x128-bit VPU (external operand stream)
     logic                 vpu_req_valid_c, vpu_req_ready_c;
-    logic                 vpu_rsp_valid_c, vpu_rsp_is_mask_c, vpu_rsp_vxsat_c, vpu_rsp_illegal_c;
+    logic                 vpu_rsp_valid_c, vpu_rsp_is_mask_c, vpu_rsp_vxsat_c, vpu_rsp_illegal_c, vpu_fp64_trap_c;
     logic [CP_DATA_W-1:0] vpu_vs2_in_c, vpu_vs1_in_c, vpu_vd_in_c, vpu_rsp_data_c;
     logic [CP_MASK_W-1:0] vpu_mask_in_c, vpu_rsp_mask_c;
     logic [4:0]           vpu_rsp_fflags_c;
@@ -330,7 +331,8 @@ module mosaic_vec_exec_pool #(
         .ELEN          (ELEN),
         .INTERNAL_VRF  (1'b0),
         .FAST_DIV_SQRT (1'b0),
-        .PIPE_FMA      (1'b1)
+        .PIPE_FMA      (1'b1),
+        .VEC_FP64_MODE (VEC_FP64_MODE)
     ) u_vpu_pipe128 (
         .clk_i              (clk_i),
         .rst_i              (rst_i),
@@ -376,6 +378,7 @@ module mosaic_vec_exec_pool #(
         .rsp_fflags_o       (vpu_rsp_fflags_c),
         .rsp_vxsat_o        (vpu_rsp_vxsat_c),
         .rsp_illegal_o      (vpu_rsp_illegal_c),
+        .fp64_trap_o        (vpu_fp64_trap_c),
         .rsp_tag_o          (),
         .rsp_vd_o           (),
         .o_busy_o           (),
@@ -513,6 +516,7 @@ module mosaic_vec_exec_pool #(
         c_reg_idx_q       <= 4'd0;
         c_reg_end_q       <= 4'd1;
         c_illegal_q       <= 1'b0;
+        c_trap_q          <= 1'b0;
         c_sat_q           <= 1'b0;
         c_elems_q         <= 8'd0;
         c_flags_q         <= 5'd0;
@@ -558,6 +562,7 @@ module mosaic_vec_exec_pool #(
               c_reg_idx_q       <= 4'd0;
               c_reg_end_q       <= in_reg_cnt_c;
               c_illegal_q       <= in_illegal_c;
+              c_trap_q          <= 1'b0;
               c_sat_q           <= 1'b0;
               c_elems_q         <= 8'd0;
               c_flags_q         <= 5'd0;
@@ -593,10 +598,11 @@ module mosaic_vec_exec_pool #(
             c_flags_q       <= c_flags_q | vpu_rsp_fflags_c;
             c_sat_q         <= c_sat_q | vpu_rsp_vxsat_c;
             c_illegal_q     <= c_illegal_q | vpu_rsp_illegal_c;
+            c_trap_q        <= c_trap_q | vpu_fp64_trap_c;
             c_res_is_mask_q <= vpu_rsp_is_mask_c;
             c_elems_q       <= c_elems_q + c_elems_per_reg_c;
             c_last_lat_q    <= vpu_fpu_lat_c;
-            c_state_q       <= C_WR_LO;
+            c_state_q       <= (vpu_fp64_trap_c || vpu_rsp_illegal_c) ? C_FINISH : C_WR_LO;
           end
           C_WR_LO: if (vrf_wr_gnt_i[0]) begin
             c_state_q <= c_res_is_mask_q ? C_COMP : C_WR_HI;
@@ -667,7 +673,7 @@ module mosaic_vec_exec_pool #(
     assign exec_busy_o       = (c_state_q != C_IDLE);
     assign exec_done_o       = (c_state_q == C_FINISH) && !flush_i;
     assign exec_illegal_o    = c_illegal_q;
-    assign exec_trap_o       = 1'b0;
+    assign exec_trap_o       = c_trap_q;
     assign exec_trap_elem_o  = 7'd0;
     assign exec_sat_o        = c_sat_q;
     assign exec_elems_o      = c_elems_q;
