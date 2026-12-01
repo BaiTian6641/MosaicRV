@@ -95,7 +95,9 @@ module mosaic_fp_unit #(
     parameter int unsigned HART_ID       = 0,
     parameter bit          FAST_DIV_SQRT = 1'b0,
     // Wave 13C-1: enable the 3-stage pipelined unified FMA datapath by default.
-    parameter bit          PIPE_FMA      = 1'b1
+    parameter bit          PIPE_FMA      = 1'b1,
+    // Wave 15A-3: enable the deep-pipelined FMA datapath on W4+ cores.
+    parameter bit          PIPE_FMA_DEEP = 1'b0
 ) (
     input  logic                            clk,
     input  logic                            rst,
@@ -370,7 +372,7 @@ module mosaic_fp_unit #(
   // slot 0 even across partial flushes and identical synthetic ROB tags.
   localparam int unsigned FP_ENGINES = mosaic_cfg_pkg::MOSAIC_FP_UNITS;
   localparam int unsigned ENGINE_W   = (FP_ENGINES > 1) ? $clog2(FP_ENGINES) : 1;
-  localparam int unsigned FP_SLOTS   = PIPE_FMA ? 4 : 1;
+  localparam int unsigned FP_SLOTS   = PIPE_FMA_DEEP ? 16 : (PIPE_FMA ? 4 : 1);
 
   typedef struct packed {
     logic [FPU_TAG_W-1:0]      tag;
@@ -538,6 +540,7 @@ module mosaic_fp_unit #(
       mosaic_fpu #(
           .FAST_DIV_SQRT (FAST_DIV_SQRT),
           .PIPE_FMA      (PIPE_FMA),
+          .PIPE_FMA_DEEP (PIPE_FMA_DEEP),
           .ROB_N         (FPU_ROB_N)
       ) u_fpu (
           .clk_i            (clk),
