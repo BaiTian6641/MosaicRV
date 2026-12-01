@@ -1,0 +1,32 @@
+[tasks]
+bmc
+prove
+cover
+mutant_no_snoop
+
+[options]
+bmc: mode bmc
+bmc: depth 14
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 16
+mutant_no_snoop: mode bmc
+mutant_no_snoop: depth 8
+mutant_no_snoop: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. mosaic_tile_l0_pod_coh.sv pod_tile_l0_coherency_harness.sv
+prove: read -formal -sv -I. mosaic_tile_l0_pod_coh.sv pod_tile_l0_coherency_harness.sv
+cover: read -formal -sv -DFORMAL_COVER -I. mosaic_tile_l0_pod_coh.sv pod_tile_l0_coherency_harness.sv
+mutant_no_snoop: read -formal -sv -DMOSAIC_POD_L0_MUTANT_NO_SNOOP -I. mosaic_tile_l0_pod_coh.sv pod_tile_l0_coherency_harness.sv
+prep -flatten -top pod_tile_l0_coherency_harness
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_tile_l0_pod_coh.sv
+formal/pod_tile_l0_coherency_harness.sv

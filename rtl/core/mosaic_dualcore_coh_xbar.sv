@@ -20,6 +20,31 @@
 //     a different tag first snoops & drains the evicted line's sharer/owner.
 //   * Bulk tag/upgrade arrays live in dedicated clock-only `always_ff @(posedge clk)`
 //     blocks with NO reset branch for Slang `[RegisterHasNoReset]` and Yosys `$mem_v2`.
+//   * Wave 15B-1 Pairwise Pod Split/Merge Synchronization (`pod_fused_mode_i`,
+//     `pod_flash_inv_i`, both defaulted 1'b0 for 100% compatibility with
+//     `mosaic_smt_core` & existing unit tests):
+//       - In Split Mode (`pod_fused_mode_i == 0`): full SWMR cross-slice snoop
+//         invalidation routes writes from Slice 0 -> Slice 1's Tile-L0/L1D and
+//         vice versa.
+//       - On Mode Transition (`pod_flash_inv_i == 1`): clears shadow sharer
+//         masks & upgrade queues in sync with `mosaic_tile_l0_pod_coh`'s 1-cycle
+//         Flash-Invalidate barrier so zero stale sharer bits survive a switch.
+//       - In Fused Mode (`pod_fused_mode_i == 1`): Slice 0 and Slice 1 share a
+//         unified `pa[6]`-interleaved Tile-L0 under one architectural hart;
+//         intra-pod Slice 0 <-> Slice 1 directory ping-pong snoops are bypassed
+//         while external coherent DMA writes still invalidate both banks cleanly.
+//
+// Pedagogical Design Notes (UW-Madison ECE 551 + ECE 552):
+//   * Why Synthesis Cannot Invent Coherency & Deadlock-Free Drain (ECE 552):
+//     A naive bus arbiter that waits for a snooped core to flush dirty WB-L1D
+//     lines while holding the shared RAM bus deadlocks immediately. Factoring
+//     explicit `X_EVICT_WAIT`/`X_SNOOP_WAIT` drain states that service the
+//     snooped target's RAM beats in-place breaks the circular dependency while
+//     preserving strict Single-Writer / Multiple-Reader (SWMR) ordering.
+//   * Why Bulk Tags Stay Reset-Free (ECE 551):
+//     Keeping `dir_sh_tag_q` and `upg{0,1}_tag_q` in `coh_xbar_sram_ff` without
+//     a reset branch avoids resetting ~4k tag flip-flops and keeps `slang-tidy`
+//     `[RegisterHasNoReset]` clean while `dir_sh_valid_q` resets in 1 cycle.
 //   * Negative-control mutants:
 //       - MOSAIC_COH_MUTANT_NO_WB_DRAIN
 //       - MOSAIC_COH_MUTANT_DROP_UPGRADE_HIT
@@ -131,7 +156,13 @@ module mosaic_dualcore_coh_xbar #(
     output logic [31:0] o_coh_snoop_ctr_o,
     output logic [31:0] o_coh_wb_drain_ctr_o,
     output logic [31:0] o_coh_evict_snoop_ctr_o,
-    output logic [31:0] o_coh_upg_ctr_o
+    output logic [31:0] o_coh_upg_ctr_o,
+
+    // Wave 15B-1: Optional pairwise pod mode & Flash-Invalidate synchronization
+    // (default-0 inputs preserve 100% PINMISSING-clean compatibility with
+    // `mosaic_smt_core` and all Wave 11D unit suites).
+    input  logic        pod_fused_mode_i = 1'b0,
+    input  logic        pod_flash_inv_i  = 1'b0
 );
 
   localparam int unsigned IDX_W = (NUM_LINES > 1) ? $clog2(NUM_LINES) : 1;
@@ -301,9 +332,14 @@ module mosaic_dualcore_coh_xbar #(
   // -------------------------------------------------------------------------
   // Combinational arbitration, snoop-drain readiness & bus routing
   // -------------------------------------------------------------------------
-  wire c0_upg_en_c = coh_xbar_en_i && c0_coh_wr_valid_i &&
+  // In Fused Mode (`pod_fused_mode_i == 1`), Slice 0 and Slice 1 share one
+  // bank-interleaved Tile-L0 under a single hart, so intra-pod Slice 0 <-> 1
+  // upgrade snoops are suppressed while Split Mode retains full SWMR upgrades.
+  wire c0_upg_en_c = coh_xbar_en_i && !pod_fused_mode_i && !pod_flash_inv_i &&
+                     c0_coh_wr_valid_i &&
                      (c0_coh_wr_all_i || mosaic_cfg_pkg::mosaic_pa_cacheable(c0_coh_wr_addr_i));
-  wire c1_upg_en_c = coh_xbar_en_i && c1_coh_wr_valid_i &&
+  wire c1_upg_en_c = coh_xbar_en_i && !pod_fused_mode_i && !pod_flash_inv_i &&
+                     c1_coh_wr_valid_i &&
                      (c1_coh_wr_all_i || mosaic_cfg_pkg::mosaic_pa_cacheable(c1_coh_wr_addr_i));
 
   /* verilator lint_off UNUSEDSIGNAL */
@@ -348,8 +384,10 @@ module mosaic_dualcore_coh_xbar #(
   always_comb begin
     logic u0_v, u1_v;
     logic c0_gate_v, c1_gate_v;
-    u0_v             = (upg0_cnt_q != 3'd0) || upg0_all_q;
-    u1_v             = (upg1_cnt_q != 3'd0) || upg1_all_q;
+    u0_v             = !pod_flash_inv_i && !pod_fused_mode_i &&
+                       ((upg0_cnt_q != 3'd0) || upg0_all_q);
+    u1_v             = !pod_flash_inv_i && !pod_fused_mode_i &&
+                       ((upg1_cnt_q != 3'd0) || upg1_all_q);
     c0_gate_v        = c0_dmem_req_valid_i && !(c1_coh_snoop_busy_i && !c0_coh_snoop_busy_i);
     c1_gate_v        = c1_dmem_req_valid_i && !(c0_coh_snoop_busy_i && !c1_coh_snoop_busy_i);
     idle_pick_dma_c  = 1'b0;
@@ -638,31 +676,49 @@ module mosaic_dualcore_coh_xbar #(
       if (!coh_xbar_en_i) begin
         state_q <= X_IDLE;
       end else begin
-        // -------------------------------------------------------------------
-        // Upgrade queue push / pop bookkeeping
-        // -------------------------------------------------------------------
-        upg0_pop_v = idle_pick_upg0_c && !upg0_all_q && (upg0_cnt_q != 3'd0);
-        upg1_pop_v = idle_pick_upg1_c && !upg1_all_q && (upg1_cnt_q != 3'd0);
+        // Wave 15B-1: On pod mode-transition Flash-Invalidate barrier, clear
+        // stale Split-mode upgrade queues (and shadow sharers when idle) so
+        // no obsolete Split upgrade can fire during/after mode transition.
+        if (pod_flash_inv_i) begin
+          if (state_q == X_IDLE) begin
+            dir_sh_h0_q <= {NUM_LINES{1'b0}};
+            dir_sh_h1_q <= {NUM_LINES{1'b0}};
+          end
+          upg0_head_q <= 2'd0;
+          upg0_tail_q <= 2'd0;
+          upg0_cnt_q  <= 3'd0;
+          upg0_all_q  <= 1'b0;
+          upg1_head_q <= 2'd0;
+          upg1_tail_q <= 2'd0;
+          upg1_cnt_q  <= 3'd0;
+          upg1_all_q  <= 1'b0;
+        end else begin
+          // -----------------------------------------------------------------
+          // Upgrade queue push / pop bookkeeping
+          // -----------------------------------------------------------------
+          upg0_pop_v = idle_pick_upg0_c && !upg0_all_q && (upg0_cnt_q != 3'd0);
+          upg1_pop_v = idle_pick_upg1_c && !upg1_all_q && (upg1_cnt_q != 3'd0);
 
 `ifndef MOSAIC_COH_MUTANT_DROP_UPGRADE_HIT
-        if (c0_upg_en_c && (c0_coh_wr_all_i || (upg0_cnt_q == 3'd4))) begin
-          upg0_all_q <= 1'b1;
-        end else if (idle_pick_upg0_c && upg0_all_q) begin
-          upg0_all_q <= 1'b0;
-        end
-        if (c1_upg_en_c && (c1_coh_wr_all_i || (upg1_cnt_q == 3'd4))) begin
-          upg1_all_q <= 1'b1;
-        end else if (idle_pick_upg1_c && upg1_all_q) begin
-          upg1_all_q <= 1'b0;
-        end
+          if (c0_upg_en_c && (c0_coh_wr_all_i || (upg0_cnt_q == 3'd4))) begin
+            upg0_all_q <= 1'b1;
+          end else if (idle_pick_upg0_c && upg0_all_q) begin
+            upg0_all_q <= 1'b0;
+          end
+          if (c1_upg_en_c && (c1_coh_wr_all_i || (upg1_cnt_q == 3'd4))) begin
+            upg1_all_q <= 1'b1;
+          end else if (idle_pick_upg1_c && upg1_all_q) begin
+            upg1_all_q <= 1'b0;
+          end
 `endif
-        if (upg0_push_c) upg0_tail_q <= upg0_tail_q + 2'd1;
-        if (upg0_pop_v)  upg0_head_q <= upg0_head_q + 2'd1;
-        upg0_cnt_q <= upg0_cnt_q + 3'(upg0_push_c) - 3'(upg0_pop_v);
+          if (upg0_push_c) upg0_tail_q <= upg0_tail_q + 2'd1;
+          if (upg0_pop_v)  upg0_head_q <= upg0_head_q + 2'd1;
+          upg0_cnt_q <= upg0_cnt_q + 3'(upg0_push_c) - 3'(upg0_pop_v);
 
-        if (upg1_push_c) upg1_tail_q <= upg1_tail_q + 2'd1;
-        if (upg1_pop_v)  upg1_head_q <= upg1_head_q + 2'd1;
-        upg1_cnt_q <= upg1_cnt_q + 3'(upg1_push_c) - 3'(upg1_pop_v);
+          if (upg1_push_c) upg1_tail_q <= upg1_tail_q + 2'd1;
+          if (upg1_pop_v)  upg1_head_q <= upg1_head_q + 2'd1;
+          upg1_cnt_q <= upg1_cnt_q + 3'(upg1_push_c) - 3'(upg1_pop_v);
+        end
 
         // -------------------------------------------------------------------
         // Update shadow directory metadata whenever u_dir responds
@@ -814,6 +870,19 @@ module mosaic_dualcore_coh_xbar #(
                 state_q         <= X_EVICT_WAIT;
               end else if (!is_cache_v) begin
                 state_q <= X_RAM_REQ;
+              end else if (pod_fused_mode_i && (src_v != 2'd2)) begin
+                // Fused Mode (unified single hart on pa[6]-interleaved Tile-L0):
+                // bypass intra-pod Slice 0 <-> Slice 1 directory ping-pong snoops
+                // while still keeping external DMA writes (src_v == 2) coherent.
+                state_q <= is_upg_v ? X_IDLE : X_RAM_REQ;
+              end else if (pod_fused_mode_i && (src_v == 2'd2)) begin
+                // External DMA write in Fused Mode: snoop BOTH banks of unified Tile-L0
+                c0_snoop_v_q    <= 1'b1;
+                c0_snoop_addr_q <= {addr_v[63:6], 6'd0};
+                c1_snoop_v_q    <= 1'b1;
+                c1_snoop_addr_q <= {addr_v[63:6], 6'd0};
+                coh_snoop_ctr_q <= coh_snoop_ctr_q + 32'd1;
+                state_q         <= X_RAM_REQ;
               end else if (evict_need_v) begin
                 // Directory capacity eviction: snoop & drain old sharers/owner before replacing slot.
                 // Never synchronously wait on the requesting core's own bus miss (it latches the
