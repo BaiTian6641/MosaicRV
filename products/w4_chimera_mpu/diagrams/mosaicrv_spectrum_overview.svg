@@ -36,9 +36,9 @@
   <text x="24" y="29" class="sans title">MosaicRV — RVA23-Native Product Spectrum &amp; Spike-Golden Scaling</text>
   <text x="24" y="49" class="sans subtitle">Single Parameterized Microarchitecture Family Scaling from Ultra-Lean Control MCUs to Morphic Server &amp; Explicit-SIMT SoCs</text>
 
-  <rect x="926" y="16" width="160" height="34" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.2"/>
-  <text x="1006" y="31" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#38BDF8">5.35 → 9.71 CM/MHz</text>
-  <text x="1006" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Measured Spike-Golden</text>
+  <rect x="920" y="16" width="166" height="34" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.2"/>
+  <text x="1003" y="31" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#38BDF8">5.42 → 10.11 CM/MHz</text>
+  <text x="1003" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Measured Spike-Golden</text>
 
   <rect x="1096" y="16" width="164" height="34" rx="8" fill="#0F172A" stroke="#2DD4BF" stroke-width="1.2"/>
   <text x="1178" y="31" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#2DD4BF">100% RVA23-Native</text>
@@ -98,8 +98,8 @@
   <text x="535" y="191" class="sans c-body">• 64K/64K 1RW L1 + 16K 1RW L0</text>
   <text x="535" y="205" class="sans c-body">• AXI4 / TL-C / WB + Ztso + Tang138K</text>
   <rect x="535" y="216" width="214" height="30" rx="5" fill="#047857"/>
-  <text x="642" y="229" text-anchor="middle" class="mono c-stat" fill="#FFFFFF">MEASURED: 8.54–8.57 CM/MHz</text>
-  <text x="642" y="241" text-anchor="middle" class="mono" font-size="8.8" fill="#D1FAE5">3.39 DM/MHz • 15.01× HW Wasm</text>
+  <text x="642" y="229" text-anchor="middle" class="mono c-stat" fill="#FFFFFF">MEASURED: 8.98–9.07 CM/MHz</text>
+  <text x="642" y="241" text-anchor="middle" class="mono" font-size="8.8" fill="#D1FAE5">3.39 DM/MHz • 14.01× HW Wasm</text>
 
   <!-- Card 4: MR-S-DCLS -->
   <rect x="776" y="108" width="232" height="148" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2" stroke-dasharray="4 2"/>
@@ -150,7 +150,7 @@
   <text x="35" y="355" class="sans c-body">• 32K L1I/D + 8K L0 + 256K L2</text>
   <text x="35" y="369" class="sans c-body">• Target: ~310–380 kGE + 320K</text>
   <rect x="35" y="380" width="214" height="30" rx="5" fill="#4338CA"/>
-  <text x="142" y="393" text-anchor="middle" class="mono c-stat" fill="#FFFFFF">MEASURED W2: 5.33–5.35 CM/MHz</text>
+  <text x="142" y="393" text-anchor="middle" class="mono c-stat" fill="#FFFFFF">MEASURED W2: 5.15–5.42 CM/MHz</text>
   <text x="142" y="405" text-anchor="middle" class="mono" font-size="8.8" fill="#E0E7FF">1.89 DM/MHz • Target 5.6–6.2</text>
 
   <!-- Card 7: MR-B4 -->
@@ -195,8 +195,8 @@
   <text x="785" y="355" class="sans c-body">• 2–4K DµC + 1–2M L2 + RAS/ECC</text>
   <text x="785" y="369" class="sans c-body">• Target: ~1.8–2.6M GE, 10.5–12+</text>
   <rect x="785" y="380" width="214" height="30" rx="5" fill="#5B21B6"/>
-  <text x="892" y="393" text-anchor="middle" class="mono c-stat" fill="#FFFFFF">MEASURED W10: 9.40–9.71 CM/MHz</text>
-  <text x="892" y="405" text-anchor="middle" class="mono" font-size="8.8" fill="#EDE9FE">W8: 9.12–9.51 • 3.51 DM/MHz</text>
+  <text x="892" y="393" text-anchor="middle" class="mono c-stat" fill="#FFFFFF">MEASURED W8: 9.63–10.11 CM/MHz</text>
+  <text x="892" y="405" text-anchor="middle" class="mono" font-size="8.8" fill="#EDE9FE">W10: 9.51–9.92 • 3.53 DM/MHz</text>
 
   <!-- Card 10: MR-X -->
   <rect x="1026" y="272" width="228" height="148" rx="8" fill="#FDF2F8" stroke="#DB2777" stroke-width="1.2" stroke-dasharray="4 2"/>
@@ -222,7 +222,7 @@
   <!-- ==================== LOWER LEFT: SPIKE-GOLDEN SCALING CURVE ==================== -->
   <rect x="16" y="446" width="760" height="298" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
   <rect x="26" y="453" width="356" height="17" rx="4" fill="#ECFDF5"/>
-  <text x="34" y="465" class="sans sec-lbl" fill="#047857">2. Spike-Golden Scaling (ZERO QEMU, W13C/14A)</text>
+  <text x="34" y="465" class="sans sec-lbl" fill="#047857">2. Spike-Golden Scaling (ZERO QEMU, Wave 14C)</text>
 
   <!-- Chart Legend (generous clear gap right of header pill!) -->
   <circle cx="468" cy="461" r="4" fill="#0F766E"/>
@@ -232,72 +232,74 @@
   <rect x="672" y="457" width="10" height="8" rx="2" fill="#F59E0B" opacity="0.75"/>
   <text x="686" y="465" class="sans" font-size="9.2" font-weight="700" fill="#B45309">RVA23 DM/MHz</text>
 
-  <!-- Plot Area: x=76..748, y=486..686 -->
+  <!-- Plot Area: x=76..748, y=488..686 (0..12.0 scale, 16.5 px/unit) -->
   <line x1="76" y1="686" x2="748" y2="686" stroke="#94A3B8" stroke-width="1.2"/>
-  <line x1="76" y1="646" x2="748" y2="646" stroke="#E2E8F0" stroke-width="1"/>
-  <line x1="76" y1="606" x2="748" y2="606" stroke="#E2E8F0" stroke-width="1"/>
-  <line x1="76" y1="566" x2="748" y2="566" stroke="#E2E8F0" stroke-width="1"/>
-  <line x1="76" y1="526" x2="748" y2="526" stroke="#E2E8F0" stroke-width="1"/>
-  <line x1="76" y1="486" x2="748" y2="486" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="76" y1="653" x2="748" y2="653" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="76" y1="620" x2="748" y2="620" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="76" y1="587" x2="748" y2="587" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="76" y1="554" x2="748" y2="554" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="76" y1="521" x2="748" y2="521" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="76" y1="488" x2="748" y2="488" stroke="#E2E8F0" stroke-width="1"/>
 
   <!-- Y Axis Labels -->
   <text x="68" y="690" text-anchor="end" class="mono ax-lbl" fill="#475569">0.0</text>
-  <text x="68" y="650" text-anchor="end" class="mono ax-lbl" fill="#475569">2.0</text>
-  <text x="68" y="610" text-anchor="end" class="mono ax-lbl" fill="#475569">4.0</text>
-  <text x="68" y="570" text-anchor="end" class="mono ax-lbl" fill="#475569">6.0</text>
-  <text x="68" y="530" text-anchor="end" class="mono ax-lbl" fill="#475569">8.0</text>
-  <text x="68" y="490" text-anchor="end" class="mono ax-lbl" fill="#475569">10.0</text>
+  <text x="68" y="657" text-anchor="end" class="mono ax-lbl" fill="#475569">2.0</text>
+  <text x="68" y="624" text-anchor="end" class="mono ax-lbl" fill="#475569">4.0</text>
+  <text x="68" y="591" text-anchor="end" class="mono ax-lbl" fill="#475569">6.0</text>
+  <text x="68" y="558" text-anchor="end" class="mono ax-lbl" fill="#475569">8.0</text>
+  <text x="68" y="525" text-anchor="end" class="mono ax-lbl" fill="#475569">10.0</text>
+  <text x="68" y="492" text-anchor="end" class="mono ax-lbl" fill="#475569">12.0</text>
   <text x="34" y="592" text-anchor="middle" class="sans ax-lbl" fill="#475569" transform="rotate(-90 34 592)">Score / MHz</text>
 
   <!-- Highlight Column for W4-Chimera-MPU (STD & N1) -->
-  <rect x="308" y="486" width="206" height="200" fill="#F0FDFA" opacity="0.7"/>
+  <rect x="308" y="488" width="206" height="198" fill="#F0FDFA" opacity="0.7"/>
 
   <!-- Dhrystone RVA23 Bars -->
-  <rect x="108" y="648" width="36" height="38" rx="3" fill="#F59E0B" opacity="0.65"/>
-  <text x="126" y="643" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">1.89</text>
-  <rect x="222" y="628" width="36" height="58" rx="3" fill="#F59E0B" opacity="0.65"/>
-  <text x="240" y="623" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">2.91</text>
-  <rect x="336" y="618" width="36" height="68" rx="3" fill="#F59E0B" opacity="0.8"/>
-  <text x="354" y="613" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.39</text>
-  <rect x="450" y="618" width="36" height="68" rx="3" fill="#F59E0B" opacity="0.8"/>
-  <text x="468" y="613" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.39</text>
-  <rect x="564" y="617" width="36" height="69" rx="3" fill="#F59E0B" opacity="0.65"/>
-  <text x="582" y="612" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.44</text>
-  <rect x="678" y="616" width="36" height="70" rx="3" fill="#F59E0B" opacity="0.65"/>
-  <text x="696" y="611" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.51</text>
+  <rect x="108" y="655" width="36" height="31" rx="3" fill="#F59E0B" opacity="0.65"/>
+  <text x="126" y="650" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">1.89</text>
+  <rect x="222" y="638" width="36" height="48" rx="3" fill="#F59E0B" opacity="0.65"/>
+  <text x="240" y="633" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">2.88</text>
+  <rect x="336" y="630" width="36" height="56" rx="3" fill="#F59E0B" opacity="0.8"/>
+  <text x="354" y="625" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.39</text>
+  <rect x="450" y="630" width="36" height="56" rx="3" fill="#F59E0B" opacity="0.8"/>
+  <text x="468" y="625" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.39</text>
+  <rect x="564" y="629" width="36" height="57" rx="3" fill="#F59E0B" opacity="0.65"/>
+  <text x="582" y="624" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.44</text>
+  <rect x="678" y="628" width="36" height="58" rx="3" fill="#F59E0B" opacity="0.65"/>
+  <text x="696" y="623" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#B45309">3.50</text>
 
   <!-- CoreMark RV64GC & RVA23 Lines -->
-  <polyline points="126,584 240,516 354,515 468,515 582,496 696,492" fill="none" stroke="#0F766E" stroke-width="2.6"/>
-  <polyline points="126,579 240,518 354,515 468,515 582,504 696,498" fill="none" stroke="#4338CA" stroke-width="2.4" stroke-dasharray="6 3"/>
+  <polyline points="126,601 240,538 354,537 468,536 582,519 696,522" fill="none" stroke="#0F766E" stroke-width="2.6"/>
+  <polyline points="126,597 240,540 354,538 468,538 582,527 696,529" fill="none" stroke="#4338CA" stroke-width="2.4" stroke-dasharray="6 3"/>
 
   <!-- Markers & Data Labels -->
-  <circle cx="126" cy="579" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="126" y="568" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">5.35</text>
-  <circle cx="126" cy="584" r="4.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="126" y="600" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">5.10</text>
+  <circle cx="126" cy="597" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="126" y="586" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">5.42</text>
+  <circle cx="126" cy="601" r="4.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="126" y="616" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">5.15</text>
 
-  <circle cx="240" cy="516" r="4.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="240" y="506" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">8.49</text>
-  <circle cx="240" cy="518" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="240" y="534" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">8.40</text>
+  <circle cx="240" cy="538" r="4.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="240" y="528" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">8.96</text>
+  <circle cx="240" cy="540" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="240" y="556" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">8.86</text>
 
-  <circle cx="354" cy="515" r="5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="354" y="505" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">8.53</text>
-  <text x="354" y="534" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">8.53</text>
+  <circle cx="354" cy="537" r="5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="354" y="527" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">9.04</text>
+  <text x="354" y="554" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">8.98</text>
 
-  <circle cx="468" cy="515" r="5.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.8"/>
-  <text x="468" y="504" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">8.57</text>
-  <text x="468" y="534" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">8.54</text>
+  <circle cx="468" cy="536" r="5.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.8"/>
+  <text x="468" y="525" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">9.07</text>
+  <text x="468" y="554" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">8.99</text>
 
-  <circle cx="582" cy="496" r="4.5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="582" y="487" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">9.51</text>
-  <circle cx="582" cy="504" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="582" y="520" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">9.12</text>
+  <circle cx="582" cy="519" r="5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="582" y="509" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">10.11</text>
+  <circle cx="582" cy="527" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="582" y="543" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">9.63</text>
 
-  <circle cx="696" cy="492" r="5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="696" y="483" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">9.71</text>
-  <circle cx="696" cy="498" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="696" y="514" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">9.40</text>
+  <circle cx="696" cy="522" r="5" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="696" y="512" text-anchor="middle" class="mono pt-lbl" fill="#0F766E">9.92</text>
+  <circle cx="696" cy="529" r="4.5" fill="#4338CA" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="696" y="545" text-anchor="middle" class="mono pt-lbl" fill="#4338CA">9.51</text>
 
   <!-- X-Axis Labels -->
   <text x="126" y="703" text-anchor="middle" class="sans ax-lbl" fill="#475569">W2 Eff</text>
@@ -318,7 +320,7 @@
   <text x="696" y="703" text-anchor="middle" class="sans ax-lbl" fill="#475569">W10 Base</text>
   <text x="696" y="715" text-anchor="middle" class="mono" font-size="8.5" fill="#64748B">MR-S10</text>
 
-  <text x="26" y="734" class="sans" font-size="9" fill="#64748B">All 6 tiers verified Spike-golden (exact timed_instret, 0 invariant errors, ZERO QEMU) in Wave 13C/14A reports.</text>
+  <text x="26" y="734" class="sans" font-size="9" fill="#64748B">All 7 tiers (42/42 runs) verified Spike-golden (exact timed_instret, 0 invariant errors, ZERO QEMU) in Wave 14C.</text>
 
   <!-- ==================== LOWER RIGHT: SHARED SILICON & HONESTY LEDGER ==================== -->
   <rect x="792" y="446" width="472" height="298" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
@@ -326,22 +328,22 @@
   <text x="810" y="465" class="sans sec-lbl" fill="#1E293B">3. Shared Silicon Foundation &amp; Verification Status</text>
 
   <rect x="802" y="478" width="452" height="60" rx="7" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.1"/>
-  <text x="812" y="494" class="sans" font-size="10.5" font-weight="700" fill="#0F766E">Wave 13–14B Measured Silicon Reduction (Nangate45 / Sky130HD)</text>
-  <text x="812" y="510" class="sans c-body">• Zero-BB W4-MPU RTLIL: 2.50M → 649k–723k cells (-73%)</text>
-  <text x="812" y="525" class="sans c-body">• FPU -88.7% | Tile-L0 -97.5% | VPU -92.0% | Chimera Emit -88.0%</text>
+  <text x="812" y="494" class="sans" font-size="10.5" font-weight="700" fill="#0F766E">Wave 13–14C Silicon Reduction &amp; Fmax Closure (N45 / Sky130HD)</text>
+  <text x="812" y="510" class="sans c-body">• Chimera FE 4.45× (289.9 MHz N45) | VPU 2.55–6.83× (408 MHz N45)</text>
+  <text x="812" y="525" class="sans c-body">• FPU -88.7% (451 MHz Deep) | Tile-L0 -97.5% | Emit -90.2% (304 MHz)</text>
 
   <rect x="802" y="546" width="452" height="60" rx="7" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.1"/>
   <text x="812" y="562" class="sans" font-size="10.5" font-weight="700" fill="#3730A3">Formally Verified Security, Memory &amp; Bus Contracts</text>
-  <text x="812" y="578" class="sans c-body">• SBY Formal: 34+ tasks PASS (Tile-L0, Ztso, Zacas, Chimera v2, Buses)</text>
-  <text x="812" y="593" class="sans c-body">• Negative Controls: 5/5 Formal Mutants KILLED + 22/22 Pack Controls</text>
+  <text x="812" y="578" class="sans c-body">• SBY Formal: 32/32 tasks PASS (Tile-L0, Ztso, Zacas, Chimera v2, Buses)</text>
+  <text x="812" y="593" class="sans c-body">• Negative Controls: 5/5 Formal &amp; 13/13 Rename Mutants KILLED + 22 Packs</text>
 
   <rect x="802" y="614" width="452" height="58" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.1"/>
   <text x="812" y="630" class="sans" font-size="10.5" font-weight="700" fill="#047857">Physical 130nm P&amp;R &amp; FPGA Hardware Readiness</text>
-  <text x="812" y="646" class="sans c-body">• OpenROAD P&amp;R: 10/10 0-DRC bus-exposing macros (Sky130HD &amp; IHP)</text>
-  <text x="812" y="661" class="sans c-body">• Tang Mega 138K FPGA: Live 8N1 UART+Wasm boot, 63.8% Gowin LUTs</text>
+  <text x="812" y="646" class="sans c-body">• OpenROAD P&amp;R: 16/16 0-DRC &amp; 0-Hold (Sky130 150–152 / IHP 206–212 MHz)</text>
+  <text x="812" y="661" class="sans c-body">• Tang Mega 138K FPGA: Live 8N1 UART+Wasm (74,068c), 63.8% Gowin LUTs</text>
 
   <rect x="802" y="680" width="452" height="54" rx="7" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1"/>
   <text x="812" y="695" class="sans" font-size="10" font-weight="700" fill="#334155">Attribution Policy (docs/validation-plan.md §10.3)</text>
-  <text x="812" y="709" class="sans" font-size="9.2" fill="#475569">• Solid badges &amp; chart curves show directly measured Waves 1–14B results.</text>
+  <text x="812" y="709" class="sans" font-size="9.2" fill="#475569">• Solid badges &amp; chart curves show directly measured Waves 1–14C results.</text>
   <text x="812" y="722" class="sans" font-size="9.2" fill="#475569">• *Advanced-node clocks (5nm/3nm) &amp; dashed cards are roadmap targets.</text>
 </svg>

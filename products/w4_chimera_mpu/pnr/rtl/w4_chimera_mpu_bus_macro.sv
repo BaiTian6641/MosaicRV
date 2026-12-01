@@ -536,6 +536,10 @@ module w4_chimera_mpu_bus_macro #(
   logic                    amo_cas_req_ready_c;
   logic                    amo_cas_rsp_valid_c;
   mosaic_uop_pkg::lsu_rsp_t amo_cas_rsp_c;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [XLEN-1:0]         amo_cas_rsp_data_hi_unused;
+  logic                    amo_cas_rsp_is_q_unused;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic                    amo_cas_mem_req_valid_c;
   logic                    amo_cas_mem_req_ready_c;
   mosaic_uop_pkg::mem_req_t amo_cas_mem_req_c;
@@ -594,12 +598,17 @@ module w4_chimera_mpu_bus_macro #(
       .cas_req_size_i      (cmd_size_q),
       .cas_req_swap_i      (cmd_wdata_q),
       .cas_req_exp_i       (amo_exp_q),
+      .cas_q_en_i          (1'b0),
+      .cas_req_swap_hi_i   ({XLEN{1'b0}}),
+      .cas_req_exp_hi_i    ({XLEN{1'b0}}),
       .cas_req_aq_i        (cmd_meta_q[14]),
       .cas_req_rl_i        (cmd_meta_q[15]),
       .cas_req_pmp_deny_i  (cmd_meta_q[11]),
       .cas_rsp_valid_o     (amo_cas_rsp_valid_c),
       .cas_rsp_ready_i     (rsp_accept_c),
       .cas_rsp_o           (amo_cas_rsp_c),
+      .cas_rsp_data_hi_o   (amo_cas_rsp_data_hi_unused),
+      .cas_rsp_is_q_o      (amo_cas_rsp_is_q_unused),
       .cas_mem_req_valid_o (amo_cas_mem_req_valid_c),
       .cas_mem_req_ready_i (amo_cas_mem_req_ready_c),
       .cas_mem_req_o       (amo_cas_mem_req_c),

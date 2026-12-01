@@ -69,16 +69,16 @@
 
   <!-- Header Metric Pills -->
   <rect x="854" y="16" width="154" height="34" rx="8" fill="#1E293B" stroke="#38BDF8" stroke-width="1.2"/>
-  <text x="931" y="31" text-anchor="middle" class="mono pill-txt" fill="#38BDF8">8.54–8.57 CM/MHz</text>
+  <text x="931" y="31" text-anchor="middle" class="mono pill-txt" fill="#38BDF8">8.99–9.07 CM/MHz</text>
   <text x="931" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Spike-Golden (3.39 DM/MHz)</text>
 
   <rect x="1018" y="16" width="120" height="34" rx="8" fill="#1E293B" stroke="#2DD4BF" stroke-width="1.2"/>
-  <text x="1078" y="31" text-anchor="middle" class="mono pill-txt" fill="#2DD4BF">15.01× Wasm</text>
-  <text x="1078" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">vs SW (0.516 µops/op)</text>
+  <text x="1078" y="31" text-anchor="middle" class="mono pill-txt" fill="#2DD4BF">14.01× Wasm</text>
+  <text x="1078" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">4.45× Fmax (0.516 µops)</text>
 
   <rect x="1148" y="16" width="112" height="34" rx="8" fill="#1E293B" stroke="#34D399" stroke-width="1.2"/>
-  <text x="1204" y="31" text-anchor="middle" class="mono pill-txt" fill="#34D399">10/10 0-DRC</text>
-  <text x="1204" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">Sky130 &amp; IHP 130nm</text>
+  <text x="1204" y="31" text-anchor="middle" class="mono pill-txt" fill="#34D399">16/16 0-DRC</text>
+  <text x="1204" y="43" text-anchor="middle" class="sans" font-size="8.5" fill="#CBD5E1">0-Hold 130nm P&amp;R</text>
 
   <!-- ==================== ZONE 1: FRONTEND ==================== -->
   <rect x="16" y="76" width="1248" height="150" rx="10" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.3"/>
@@ -116,7 +116,7 @@
   <text x="630" y="144" class="sans body-b" fill="#0F172A">• Signed wasm_core_v1 Pack (R01: 0 Hardcoded ISA Opcodes)</text>
   <text x="630" y="160" class="sans body">• T1: 256-ent 1RW LUT | T2: 32-ent CAM | T3: LEB128 ParseVM (I16)</text>
   <text x="630" y="176" class="sans body">• 256-ent Chimera-DµC (45b tag, cbc_pg_tbl) + 32-ent C-Stack</text>
-  <text x="630" y="191" class="sans body-b" fill="#0F766E">• 4-Wide Stack-RAT Emitter (0.516 µops/op) + 66b Bounds Guard</text>
+  <text x="630" y="191" class="sans body-b" fill="#0F766E">• 4-Wide Stack-RAT Emitter (0.516 µops/op, 290 MHz N45)</text>
   <text x="630" y="204" class="mono micro">AtomicMacro {macro_first, macro_last} (I04–I06 SBY Proved)</text>
 
   <!-- Box 1D: Uop Queue & Control -->
@@ -151,9 +151,9 @@
   <rect x="26" y="272" width="286" height="22" rx="8" fill="#1E293B"/>
   <rect x="26" y="286" width="286" height="8" fill="#1E293B"/>
   <text x="36" y="287" class="sans box-hdr" fill="#FFFFFF">4-Wide O(1) Rename (mosaic_rename)</text>
-  <text x="36" y="308" class="sans body-b" fill="#0F172A">• Spec/Arch RAT + O(1) Undo Checkpoints</text>
+  <text x="36" y="308" class="sans body-b" fill="#0F172A">• Spec/Arch RAT + Move/Zero-Elim + O(1) Undo</text>
   <text x="36" y="323" class="sans body">• TempSSA[0..7] PRF + Renamed aux6 Flags</text>
-  <text x="36" y="338" class="mono micro">Zero journal-unwind loop • O(log N) bank rank</text>
+  <text x="36" y="338" class="mono micro">13/13 Rename Mutants KILLED • 0-leak alias guard</text>
 
   <!-- Box 2B: 128-ent FTQ-ROB -->
   <rect x="332" y="272" width="286" height="82" rx="8" fill="url(#ooo-grad)" stroke="#334155" stroke-width="1.3"/>
@@ -220,7 +220,7 @@
   <text x="594" y="427" class="sans box-hdr" fill="#FFFFFF">1–2× Unified 3-Stage II=1 FMA FPU</text>
   <text x="594" y="448" class="sans body-b" fill="#0F172A">• Single Shared 53×53 FMA ($mul 10→1)</text>
   <text x="594" y="463" class="sans body">• FP64/32 + Zfa + Zfh (FP16) + Zfbfmin (BF16)</text>
-  <text x="594" y="478" class="mono micro">64.33 kGE (-88.7%, 3.89× Fmax) • Radix-4 div/sqrt</text>
+  <text x="594" y="478" class="mono micro">64.5 kGE (268 MHz) • Deep-6 451 N45 / 100 Sky130</text>
 
   <!-- Box 3D: Compact Pipelined RVV 1.0 VPU -->
   <rect x="902" y="412" width="350" height="82" rx="8" fill="url(#vpu-grad)" stroke="#DB2777" stroke-width="1.4"/>
@@ -229,7 +229,7 @@
   <text x="912" y="427" class="sans box-hdr" fill="#FFFFFF">Compact II=1 RVV 1.0 + Wasm v128 VPU</text>
   <text x="912" y="448" class="sans body-b" fill="#0F172A">• mosaic_vpu_pipe128: 1×128b (STD) / 2×128b (N1)</text>
   <text x="912" y="463" class="sans body">• Mandatory VLEN=128, Zvbb, Zvfh, Zvfbfwma + v128</text>
-  <text x="912" y="478" class="mono micro">2× mosaic_fpu/lane + 2R1W VRF • -92.0% vs legacy pool</text>
+  <text x="912" y="478" class="mono micro">408 MHz N45 (2.55×) / 86–87 MHz Sky130 • -92% vs legacy</text>
 
   <!-- Zone 2 -> Zone 3 Issue arrows (x=300 is cleanly past Zone 3 pill x=26..286!) -->
   <line x1="786" y1="354" x2="786" y2="373" stroke="#B45309" stroke-width="1.8"/>
@@ -263,9 +263,9 @@
   <rect x="292" y="552" width="290" height="22" rx="8" fill="#047857"/>
   <rect x="292" y="566" width="290" height="8" fill="#047857"/>
   <text x="302" y="567" class="sans box-hdr" fill="#FFFFFF">Word-Aligned LQ=32 / SQ=24–32</text>
-  <text x="302" y="588" class="sans body-b" fill="#0F172A">• pa[63:3] + 8b Byte-Mask STLF</text>
-  <text x="302" y="603" class="sans body">• Native Zacas (b/h/w/d), Zabha, Zalasr</text>
-  <text x="302" y="618" class="mono micro">zacas_atomicity.sby 4/4 PASS + mutant KILLED</text>
+  <text x="302" y="588" class="sans body-b" fill="#0F172A">• pa[63:3] STLF + 256-ent Store-Set MDP (1RW)</text>
+  <text x="302" y="603" class="sans body">• Zacas (b/h/w/d + 128b amocas.q), Zabha, Zalasr</text>
+  <text x="302" y="618" class="mono micro">zacas_atomicity.sby 4/4 + 7/7 E2E (amocas.q)</text>
 
   <!-- Box 4C: Zero-Wait 1RW Tile-L0 + DTCM -->
   <rect x="602" y="552" width="268" height="82" rx="8" fill="url(#mem-grad)" stroke="#059669" stroke-width="1.3"/>
@@ -307,22 +307,22 @@
   <rect x="26" y="693" width="206" height="60" rx="7" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.2"/>
   <text x="129" y="709" text-anchor="middle" class="sans box-hdr" fill="#3730A3">AMBA AXI4 Master</text>
   <text x="129" y="724" text-anchor="middle" class="sans micro">ID_W=4, LOCK, Snoop Sideband</text>
-  <text x="129" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#4338CA">2.20 kGE N45 • 3/3 ELF Boots</text>
-  <text x="129" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">Sky130/IHP 0-DRC P&amp;R</text>
+  <text x="129" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#4338CA">152.3 MHz Sky130 / 207.9 IHP</text>
+  <text x="129" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">0-DRC/0-Hold • 3/3 ELF Boots</text>
 
   <!-- TileLink Pill -->
   <rect x="244" y="693" width="210" height="60" rx="7" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.2"/>
   <text x="349" y="709" text-anchor="middle" class="sans box-hdr" fill="#0F766E">TileLink TL-UH / TL-C</text>
-  <text x="349" y="724" text-anchor="middle" class="sans micro">A/B/C/D/E Channels (TL 1.8.1)</text>
-  <text x="349" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#0F766E">B-Probe → Ztso → C-ProbeAck</text>
-  <text x="349" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">2.77 kGE N45 • 1,362 MHz STA</text>
+  <text x="349" y="724" text-anchor="middle" class="sans micro">A/B/C/D/E (B-Probe → Ztso → C)</text>
+  <text x="349" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#0F766E">152.1 MHz Sky130 / 212.0 IHP</text>
+  <text x="349" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">0-DRC/0-Hold • 904 Perimeter Pins</text>
 
   <!-- Wishbone Pill -->
   <rect x="466" y="693" width="204" height="60" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.2"/>
   <text x="568" y="709" text-anchor="middle" class="sans box-hdr" fill="#047857">Wishbone B4 Pipelined</text>
   <text x="568" y="724" text-anchor="middle" class="sans micro">CYC/STB/WE/SEL/LOCK/STALL</text>
-  <text x="568" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#047857">2.18 kGE N45 • OpenLane Ready</text>
-  <text x="568" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">Sky130/IHP 0-DRC &amp; Tang 138K</text>
+  <text x="568" y="738" text-anchor="middle" class="mono" font-size="8.8" fill="#047857">150.0 MHz Sky130 / 210.1 IHP</text>
+  <text x="568" y="749" text-anchor="middle" class="mono" font-size="8.2" fill="#475569">0-DRC/0-Hold &amp; Tang 138K</text>
 
   <!-- Right Foundry & FPGA Card -->
   <rect x="696" y="664" width="568" height="100" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
@@ -333,11 +333,11 @@
   <!-- 5 Node Badges -->
   <rect x="706" y="693" width="104" height="27" rx="5" fill="#ECFDF5" stroke="#059669" stroke-width="1"/>
   <text x="758" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#047857">Sky130HD</text>
-  <text x="758" y="716" text-anchor="middle" class="mono" font-size="8" fill="#065F46">0-DRC P&amp;R</text>
+  <text x="758" y="716" text-anchor="middle" class="mono" font-size="8" fill="#065F46">8/8 0-DRC/Hold</text>
 
   <rect x="817" y="693" width="106" height="27" rx="5" fill="#ECFDF5" stroke="#059669" stroke-width="1"/>
   <text x="870" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#047857">IHP SG13G2</text>
-  <text x="870" y="716" text-anchor="middle" class="mono" font-size="8" fill="#065F46">0-DRC P&amp;R</text>
+  <text x="870" y="716" text-anchor="middle" class="mono" font-size="8" fill="#065F46">8/8 0-DRC/Hold</text>
 
   <rect x="930" y="693" width="102" height="27" rx="5" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1"/>
   <text x="981" y="705" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#3730A3">Nangate45</text>
