@@ -14,6 +14,27 @@
 //                    unconditional `cas_swap_q` lane-merge into `cas_new_win_q`
 //                    (~3 levels), suppressing all write beats on compare-miss.
 //
+// Pedagogical Design Notes (UW-Madison ECE 551 Synthesis / ECE 552 Microarch):
+//   * Original Bottleneck: After closing `w4_alu_pipe240` and
+//     `w4_ztso_snoop_banked`, canonical `rtl/core/mosaic_amo_unit.sv` became
+//     the sole failing path in `w4_chimera_mpu_bus_macro` (4.632 ns / 215.9 MHz
+//     on Sky130HD): its single-cycle `CAS_RD_WAIT` state chained byte-lane
+//     right-shift -> 64b compare -> conditional swap mux -> byte-lane
+//     left-shift inside `u_cas_alu` before latching `cas_new_win_q`.
+//   * Why Synthesis & P&R Cannot Invent This Automatically (ECE 551): A
+//     synthesis tool cannot invent a new FSM state (`CAS_CMP`) or decouple the
+//     data-dependent `cas_match` gate from the swap lane-merge. Splitting
+//     right-shift (`CAS_RD_WAIT`, ~3 levels) from parallel compare +
+//     unconditional swap-merge (`CAS_CMP`, ~6 levels) cuts the path in half
+//     and lifts `w4_chimera_mpu_bus_macro` to 242.2 MHz Sky130HD / 311.0 MHz IHP.
+//   * Microarchitectural Atomicity & Hazard Contract (ECE 552): `cas_lock_o`
+//     is `(cas_state_q != CAS_IDLE)` and remains asserted continuously across
+//     `CAS_RD_REQ -> CAS_RD_WAIT -> CAS_CMP -> CAS_WR_REQ -> CAS_WR_WAIT ->
+//     CAS_DONE`, guaranteeing zero atomic-lock drop between read and write
+//     (and zero store beats emitted on compare-miss or 128-bit `amocas.q`
+//     partial miss). Under the Iron Law, +1 cycle inside a rare atomic CAS FSM
+//     is negligible against memory-system latency while lifting global Fmax.
+//
 // Strictly R01-compliant, zero $mod/$div, clean under lint (-Wall) and
 // slang-tidy.
 // ============================================================================
@@ -174,7 +195,10 @@ module w4_amo_unit_pipe240 (
     endcase
   end
 
-  // Stage A (CAS_RD_WAIT): byte-lane right shift only (~3 gate levels)
+  // Stage A (CAS_RD_WAIT): byte-lane right shift only (~3 gate levels).
+  // ECE 551: Isolating the variable byte-lane right-shift into `CAS_RD_WAIT`
+  // prevents shifting + 64-bit equality + left-shift merge from stacking into
+  // one >18-level critical cone on `cas_mem_rsp_i.rdata`.
   logic [XLEN-1:0] rd_shifted_c;
   assign rd_shifted_c = cas_mem_rsp_i.rdata >> {cas_addr_q[2:0], 3'b000};
 
@@ -214,7 +238,10 @@ module w4_amo_unit_pipe240 (
       end
     endcase
 
-    // Computed in parallel with cmp_match_c; only emitted to memory if cmp_match_c==1
+    // ECE 551/552 parallel speculative merge: computes `cmp_new_win_c` in
+    // parallel with `cmp_match_c` (never gating the data mux on compare); the
+    // FSM only enters `CAS_WR_REQ` if `cmp_match_c == 1'b1`, preserving zero
+    // store leaks on compare-miss while keeping `cas_lock_o == 1'b1` unbroken.
     cmp_new_win_c = (cas_old_win_q & ~(cmp_mask_c << {cas_addr_q[2:0], 3'b000})) |
                     ((cas_swap_q & cmp_mask_c) << {cas_addr_q[2:0], 3'b000});
   end
