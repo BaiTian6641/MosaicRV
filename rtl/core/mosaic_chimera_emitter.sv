@@ -264,28 +264,102 @@ module mosaic_chimera_emitter #(
         endcase
     endfunction
 
+    // Balanced binary-tree mux helpers (log2(STACK_DEPTH) levels, zero serial chain, zero $shiftx)
     function automatic logic [5:0] rat_get(
         input logic [RAT_VEC_W-1:0]   vec,
         input logic [STACK_IDX_W-1:0] idx
     );
-        logic [5:0] r;
-        r = 6'd0;
-        for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
-            if (idx == STACK_IDX_W'(s)) r = vec[s*6 +: 6];
+        logic [15:0][5:0] pad_v;
+        logic [7:0][5:0]  l1_v;
+        logic [3:0][5:0]  l2_v;
+        logic [1:0][5:0]  l3_v;
+        logic [3:0]       i4_v;
+        begin
+            pad_v = '0;
+            for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
+                pad_v[s] = vec[s*6 +: 6];
+            end
+            i4_v = 4'(idx);
+            // MSB-first binary mux tree: keeps LSB sp_depth_q[0] fanout minimal (root level)
+            for (int unsigned j = 0; j < 8; j = j + 1) begin
+                l1_v[j] = i4_v[3] ? pad_v[j + 8] : pad_v[j];
+            end
+            for (int unsigned j = 0; j < 4; j = j + 1) begin
+                l2_v[j] = i4_v[2] ? l1_v[j + 4] : l1_v[j];
+            end
+            for (int unsigned j = 0; j < 2; j = j + 1) begin
+                l3_v[j] = i4_v[1] ? l2_v[j + 2] : l2_v[j];
+            end
+            rat_get = i4_v[0] ? l3_v[1] : l3_v[0];
         end
-        rat_get = r;
     endfunction
 
     function automatic logic [1:0] dom_get(
         input logic [DOM_VEC_W-1:0]   vec,
         input logic [STACK_IDX_W-1:0] idx
     );
-        logic [1:0] r;
-        r = DOM_INT;
-        for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
-            if (idx == STACK_IDX_W'(s)) r = vec[s*2 +: 2];
+        logic [15:0][1:0] pad_v;
+        logic [7:0][1:0]  l1_v;
+        logic [3:0][1:0]  l2_v;
+        logic [1:0][1:0]  l3_v;
+        logic [3:0]       i4_v;
+        begin
+            pad_v = '0;
+            for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
+                pad_v[s] = vec[s*2 +: 2];
+            end
+            i4_v = 4'(idx);
+            for (int unsigned j = 0; j < 8; j = j + 1) begin
+                l1_v[j] = i4_v[3] ? pad_v[j + 8] : pad_v[j];
+            end
+            for (int unsigned j = 0; j < 4; j = j + 1) begin
+                l2_v[j] = i4_v[2] ? l1_v[j + 4] : l1_v[j];
+            end
+            for (int unsigned j = 0; j < 2; j = j + 1) begin
+                l3_v[j] = i4_v[1] ? l2_v[j + 2] : l2_v[j];
+            end
+            dom_get = i4_v[0] ? l3_v[1] : l3_v[0];
         end
-        dom_get = r;
+    endfunction
+
+    // Precomputed bitmask: bit s == 1 iff s < lim
+    function automatic logic [STACK_DEPTH-1:0] sp_lt_mask(input logic [SP_W-1:0] lim);
+        logic [STACK_DEPTH-1:0] m_v;
+        begin
+            for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
+                m_v[s] = (SP_W'(s) < lim);
+            end
+            sp_lt_mask = m_v;
+        end
+    endfunction
+
+    // Balanced 4-level MSB-first binary mux tree for 1-bit alias mask reads
+    function automatic logic bit16_get(
+        input logic [STACK_DEPTH-1:0] vec,
+        input logic [STACK_IDX_W-1:0] idx
+    );
+        logic [15:0] pad_v;
+        logic [7:0]  l1_v;
+        logic [3:0]  l2_v;
+        logic [1:0]  l3_v;
+        logic [3:0]  i4_v;
+        begin
+            pad_v = 16'd0;
+            for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
+                pad_v[s] = vec[s];
+            end
+            i4_v = 4'(idx);
+            for (int unsigned j = 0; j < 8; j = j + 1) begin
+                l1_v[j] = i4_v[3] ? pad_v[j + 8] : pad_v[j];
+            end
+            for (int unsigned j = 0; j < 4; j = j + 1) begin
+                l2_v[j] = i4_v[2] ? l1_v[j + 4] : l1_v[j];
+            end
+            for (int unsigned j = 0; j < 2; j = j + 1) begin
+                l3_v[j] = i4_v[1] ? l2_v[j + 2] : l2_v[j];
+            end
+            bit16_get = i4_v[0] ? l3_v[1] : l3_v[0];
+        end
     endfunction
 
     // -------------------------------------------------------------------------
@@ -328,6 +402,7 @@ module mosaic_chimera_emitter #(
     // -------------------------------------------------------------------------
     logic                         native_bypass_c;
     logic                         s1_any_valid_c;
+    logic                         s1_out_advance_c;
     logic                         s1_advance_c;
     logic                         s0_can_accept_c;
     logic                         trap_any_c;
@@ -345,15 +420,20 @@ module mosaic_chimera_emitter #(
     logic [EMIT_W*64-1:0]         p_off_sum_w;
     logic [EMIT_W*64-1:0]         p_lane_imm_w;
 
-    assign native_bypass_c = (mode_key_i == 8'd0);
-    assign s1_any_valid_c  = |s1_valid_q;
-    assign s1_advance_c    = s1_any_valid_c && !native_bypass_c &&
-                             !flush_i && !rollback_valid_i && !cfg_clear_all_i &&
-                             (out_ready_i || trap_any_c);
-    assign s0_can_accept_c = !native_bypass_c && active_valid_i && chimera_entered_i &&
-                             !cfg_tpl_we_i && !flush_i && !rollback_valid_i && !cfg_clear_all_i &&
-                             (!s1_any_valid_c || s1_advance_c);
-    assign in_ready_o      = s0_can_accept_c;
+    // Decouple s0_can_accept_c (in_ready_o) from Stage-1 combinational trap_any_c:
+    // eliminates the full emitter-to-frontend ready feedback loop!
+    assign native_bypass_c  = (mode_key_i == 8'd0);
+    assign s1_any_valid_c   = |s1_valid_q;
+    assign s1_out_advance_c = s1_any_valid_c && !native_bypass_c &&
+                              !flush_i && !rollback_valid_i && !cfg_clear_all_i &&
+                              out_ready_i;
+    assign s1_advance_c     = s1_any_valid_c && !native_bypass_c &&
+                              !flush_i && !rollback_valid_i && !cfg_clear_all_i &&
+                              (out_ready_i || trap_any_c);
+    assign s0_can_accept_c  = !native_bypass_c && active_valid_i && chimera_entered_i &&
+                              !cfg_tpl_we_i && !flush_i && !rollback_valid_i && !cfg_clear_all_i &&
+                              (!s1_any_valid_c || out_ready_i);
+    assign in_ready_o       = s0_can_accept_c;
 
     for (genvar b = 0; b < EMIT_W; b++) begin : g_tpl_bank
         (* ram_style = "block" *) logic [63:0] tpl_mem_q [TPL_DEPTH];
@@ -374,8 +454,10 @@ module mosaic_chimera_emitter #(
         logic [31:0]           b_imm32_c;
         logic [5:0]            b_acc_bytes_c;
         logic [63:0]           b_static_off_c;
-        logic [64:0]           b_off_sum_c;
-        logic [65:0]           b_end_off_c;
+        logic [63:0]           b_off_sum_c;
+        logic [64:0]           b_f0_plus_acc_c;
+        logic [65:0]           b_end66_c;
+        logic [63:0]           b_base_plus_f0_c;
         logic                  b_is_linmem_c;
         logic                  b_oob_c;
         logic [63:0]           b_ea_c;
@@ -404,24 +486,30 @@ module mosaic_chimera_emitter #(
             end
         end
 
-        // Zero-cycle parallel 66-bit wrap-safe Linear-Memory Sandbox Bounds Guard
-        assign b_kind_c       = bank_rdata_q[3:0];
-        assign b_use_imm_c    = bank_rdata_q[10];
-        assign b_aux_ctrl_c   = bank_rdata_q[24:22];
-        assign b_is_mmio_c    = bank_rdata_q[26];
-        assign b_imm32_c      = bank_rdata_q[63:32];
-        assign b_is_linmem_c  = (b_kind_c == TPL_LINMEM_LOAD) ||
-                                (b_kind_c == TPL_LINMEM_STORE) ||
-                                (b_kind_c == TPL_LINMEM_AMO);
-        assign b_acc_bytes_c  = mem_access_bytes(b_aux_ctrl_c);
-        assign b_static_off_c = b_use_imm_c ? {32'd0, b_imm32_c} : lane_f1_q;
-        assign b_off_sum_c    = {1'b0, lane_f0_q} + {1'b0, b_static_off_c};
-        assign b_end_off_c    = {1'b0, b_off_sum_c} + {60'd0, b_acc_bytes_c};
-        assign b_ea_c         = linmem_base_q + b_off_sum_c[63:0];
-        assign b_oob_c        = (b_is_linmem_c && linmem_guard_en_i && !MUT_SKIP_BOUNDS_CHECK)
-                                ? (!linmem_en_q || (b_acc_bytes_c == 6'd0) ||
-                                   (b_end_off_c > {2'b00, linmem_limit_q}))
-                                : 1'b0;
+        // Zero-cycle parallel 66-bit wrap-safe Linear-Memory Sandbox Bounds Guard:
+        // Reassociates (f0 + acc_bytes) in parallel with static_off mux (pure word-level bvadd
+        // for fast SMT/k-induction + shallow carry tree).
+        assign b_kind_c        = bank_rdata_q[3:0];
+        assign b_use_imm_c     = bank_rdata_q[10];
+        assign b_aux_ctrl_c    = bank_rdata_q[24:22];
+        assign b_is_mmio_c     = bank_rdata_q[26];
+        assign b_imm32_c       = bank_rdata_q[63:32];
+        assign b_is_linmem_c   = (b_kind_c == TPL_LINMEM_LOAD) ||
+                                 (b_kind_c == TPL_LINMEM_STORE) ||
+                                 (b_kind_c == TPL_LINMEM_AMO);
+        assign b_acc_bytes_c   = mem_access_bytes(b_aux_ctrl_c);
+        assign b_static_off_c  = b_use_imm_c ? {32'd0, b_imm32_c} : lane_f1_q;
+
+        assign b_f0_plus_acc_c = {1'b0, lane_f0_q} + {59'd0, b_acc_bytes_c};
+        assign b_end66_c       = {1'b0, b_f0_plus_acc_c} + {2'b00, b_static_off_c};
+        assign b_oob_c         = (b_is_linmem_c && linmem_guard_en_i && !MUT_SKIP_BOUNDS_CHECK)
+                                 ? (!linmem_en_q || (b_acc_bytes_c == 6'd0) || (b_end66_c > {2'b00, linmem_limit_q}))
+                                 : 1'b0;
+
+        // Effective address starts (linmem_base + f0) straight from FFs, parallel to static_off mux
+        assign b_off_sum_c      = lane_f0_q + b_static_off_c;
+        assign b_base_plus_f0_c = linmem_base_q + lane_f0_q;
+        assign b_ea_c           = b_base_plus_f0_c + b_static_off_c;
 
         assign tpl_rdata_w[b*64 +: 64]               = bank_rdata_q;
         assign s1_pc_w[b*64 +: 64]                   = lane_pc_q;
@@ -433,7 +521,7 @@ module mosaic_chimera_emitter #(
         assign p_side_eff_w[b]                       = (b_kind_c == TPL_LINMEM_STORE) ||
                                                        (b_kind_c == TPL_LINMEM_AMO) ||
                                                        b_is_mmio_c;
-        assign p_off_sum_w[b*64 +: 64]               = b_off_sum_c[63:0];
+        assign p_off_sum_w[b*64 +: 64]               = b_off_sum_c;
         assign p_lane_imm_w[b*64 +: 64]              = b_is_linmem_c ? b_ea_c :
                                                        (b_kind_c == TPL_REG_DIRECT) ? lane_f1_q :
                                                        ((b_kind_c == TPL_PUSH_IMM) || b_use_imm_c)
@@ -442,9 +530,10 @@ module mosaic_chimera_emitter #(
     end
 
     // -------------------------------------------------------------------------
-    // Stage 1A: Ultra-lean Per-Lane Stack-RAT & Folding Pass
-    //   * ZERO 64-bit muxing inside loop (imm/pc stay indexed by lane id!)
-    //   * ONE single Stack-RAT vector update per lane (zero duplicated loops!)
+    // Stage 1A: Parallel Pre-Decode, 5-Bit SP/Open Prefix-Sum, Parallel
+    //           Stack-RAT Read + 4-Lane Forwarding Bypass & Single-Pass Update
+    //   * Decouples 66-bit bounds check & static traps from Stack-RAT chain!
+    //   * Eliminates 4-deep serial 16-entry RAT mux/CAM/update cascade!
     // -------------------------------------------------------------------------
     logic [EMIT_W*2-1:0]   l_emode_c;      // LEMIT_NONE / ONE / COW2 / ZIC3
     logic [EMIT_W*3-1:0]   l_cls_c;
@@ -491,75 +580,682 @@ module mosaic_chimera_emitter #(
     logic [2:0]            emitted_uops_c;
     logic [3:0]            folds_c;
 
-    always_comb begin : comb_stack_fold
-        logic [SP_W-1:0]        cur_sp_v;
-        logic [3:0]             cur_temp_v;
-        logic [RAT_VEC_W-1:0]   cur_rat_v;
-        logic [DOM_VEC_W-1:0]   cur_dom_v;
-        logic                   cur_open_v;
+    logic                  s1_active_c;
+    assign s1_active_c = !native_bypass_c && !flush_i && !rollback_valid_i &&
+                         !cfg_clear_all_i && s1_any_valid_c;
 
-        logic [2:0]             out_cnt_v;
-        logic                   last_prod_v;
-        logic [SLOT_IDX_W-1:0]  last_prod_lane_v;
-        logic [5:0]             last_prod_reg_v;
-        logic                   last_prod_imm_ok_v;
+    // Parallel per-lane pre-decoded fields, single-adder SP prefix, and base Stack-RAT reads
+    logic [EMIT_W-1:0]                  p_lane_en_c;
+    logic [EMIT_W-1:0][3:0]             p_kind_c;
+    logic [EMIT_W-1:0][1:0]             p_dom_c;
+    logic [EMIT_W-1:0][1:0]             p_pop_cnt_c;
+    logic [EMIT_W-1:0]                  p_push_en_c;
+    logic [EMIT_W-1:0]                  p_macro_cont_c;
+    logic [EMIT_W-1:0]                  p_use_imm_c;
+    logic [EMIT_W-1:0]                  p_wr_aux6_c;
+    logic [EMIT_W-1:0]                  p_rd_aux6_c;
+    logic [EMIT_W-1:0]                  p_is_ext_alu_c;
+    logic [EMIT_W-1:0]                  p_op_flag0_c;
+    logic [EMIT_W-1:0]                  p_op_flag1_c;
+    logic [EMIT_W-1:0][5:0]             p_native_op_c;
+    logic [EMIT_W-1:0][2:0]             p_aux_ctrl_c;
+    logic [EMIT_W-1:0]                  p_ztso_force_c;
+    logic [EMIT_W-1:0]                  p_is_mmio_c;
+    logic [EMIT_W-1:0]                  p_is_sys_c;
+    logic [EMIT_W-1:0][5:0]             p_f0_lo_c;
+    logic [EMIT_W-1:0][5:0]             p_dst_loc_c;
+    logic [EMIT_W-1:0]                  p_uses_stack_c;
+    logic [EMIT_W-1:0][SP_W-1:0]        p_sp_in_c;
+    logic [EMIT_W-1:0][SP_W-1:0]        p_after_pop_c;
+    logic [EMIT_W-1:0]                  p_open_in_c;
+    logic [EMIT_W-1:0][STACK_IDX_W-1:0] p_idx0_c;
+    logic [EMIT_W-1:0][STACK_IDX_W-1:0] p_idx1_c;
+    logic [EMIT_W-1:0][STACK_IDX_W-1:0] p_idx2_c;
+    logic [EMIT_W-1:0][5:0]             p_base_r0_c;
+    logic [EMIT_W-1:0][5:0]             p_base_r1_c;
+    logic [EMIT_W-1:0][5:0]             p_base_r2_c;
+    logic [EMIT_W-1:0][1:0]             p_base_d0_c;
+    logic [EMIT_W-1:0][1:0]             p_base_d1_c;
+    logic [EMIT_W-1:0][STACK_DEPTH-1:0] p_base_alias_c;
+    logic [EMIT_W-1:0]                  p_pre_trap_c;
+    logic [EMIT_W-1:0]                  p_pre_trap_oob_c;
+    logic [EMIT_W-1:0][7:0]             p_pre_trap_code_c;
+    logic [EMIT_W-1:0][63:0]            p_pre_trap_tval_c;
+    logic [SP_W-1:0]                    p_final_sp_c;
+    logic                               p_final_open_c;
 
-        // Per-lane decoded scalars
+    // Parallel alias hazard, fold decisions, slot positions, temp offsets (ZERO 6-bit RAT dependency!)
+    logic [EMIT_W-1:0]                  p_alias_haz_c;
+    logic [EMIT_W-1:0][SLOT_IDX_W-1:0]  p_lp_lane_c;
+    logic [EMIT_W-1:0]                  p_imm_fold_c;
+    logic [EMIT_W-1:0]                  p_stk_fold_c;
+    logic [EMIT_W-1:0][3:0]             p_lane_slot_pos_c;
+    logic [EMIT_W-1:0][3:0]             p_temp_base_c;
+    logic [EMIT_W-1:0]                  l_slot_ovf_c;
+
+    // Decoupled per-lane Stack-RAT action descriptors (indices & enables ready BEFORE 6-bit bypass!)
+    logic [EMIT_W-1:0]                  act_wr_en_c;
+    logic [EMIT_W-1:0][STACK_IDX_W-1:0] act_widx_c;
+    logic [EMIT_W-1:0]                  act_is_tee_c;
+    logic [EMIT_W-1:0]                  act_is_dup_c;
+    logic [EMIT_W-1:0]                  act_swap_en_c;
+    logic [EMIT_W-1:0][5:0]             act_static_wreg_c;
+    logic [EMIT_W-1:0][1:0]             act_static_wdom_c;
+    logic [EMIT_W-1:0]                  act_cow_c;
+    logic [EMIT_W-1:0][5:0]             act_cow_new_c;
+    logic [EMIT_W-1:0][5:0]             act_wreg_c;
+    logic [EMIT_W-1:0][1:0]             act_wdom_c;
+    logic [EMIT_W-1:0][5:0]             act_sr0_c;
+    logic [EMIT_W-1:0][5:0]             act_sr1_c;
+    logic [EMIT_W-1:0][1:0]             act_sd0_c;
+    logic [EMIT_W-1:0][1:0]             act_sd1_c;
+
+    // Stage 1A-0 scratch vectors (module-scope for Yosys read_verilog -sv formal compatibility)
+    logic [EMIT_W-1:0][SP_W-1:0] p_pops_c;
+    logic [EMIT_W-1:0][SP_W-1:0] p_pushes_c;
+    logic [EMIT_W-1:0][SP_W-1:0] p_delta_sp_c;
+    logic [EMIT_W:0][SP_W-1:0]   p_pref_d_c;
+
+    // Stage 1A-0: Parallel per-lane template decode + balanced 2-level SP prefix + parallel RAT reads
+    always_comb begin : comb_predecode_sp_rat_rd
+        logic [SP_W-1:0]             sp_v;
+        logic [SP_W-1:0]             apop_v;
+        logic [SP_W:0]               apush_v;
+        logic [SP_W-1:0]             d01_v;
+        logic [SP_W-1:0]             d23_v;
+        logic [SP_W-1:0]             d_raw_v;
+        logic                        open_v;
+        logic                        upd_open_v;
         /* verilator lint_off UNUSEDSIGNAL */
-        logic [63:0]            w_v;
+        logic [63:0]                 w_v;
         /* verilator lint_on UNUSEDSIGNAL */
-        logic [3:0]             kind_v;
-        logic [1:0]             dom_v;
-        logic [1:0]             pop_cnt_v;
-        logic                   push_en_v;
-        logic                   macro_cont_v;
-        logic                   use_imm_v;
-        logic                   wr_aux6_v;
-        logic                   rd_aux6_v;
-        logic                   is_ext_alu_v;
-        logic                   op_flag0_v;
-        logic                   op_flag1_v;
-        logic [5:0]             native_op_v;
-        logic [2:0]             aux_ctrl_v;
-        logic                   ztso_force_v;
-        logic                   is_mmio_v;
-        logic                   is_sys_v;
 
-        logic                   uses_stack_v;
-        logic [SP_W-1:0]        eff_pops_v;
-        logic [SP_W-1:0]        eff_pushes_v;
-        logic [SP_W-1:0]        after_pop_sp_v;
-        logic [SP_W:0]          after_push_sp_v;
-        logic [STACK_IDX_W-1:0] idx0_v;
-        logic [STACK_IDX_W-1:0] idx1_v;
-        logic [STACK_IDX_W-1:0] idx2_v;
+        p_pops_c      = '0;
+        p_pushes_c    = '0;
+        p_delta_sp_c  = '0;
+        p_pref_d_c    = '0;
+        act_wr_en_c   = '0;
+        act_widx_c    = '0;
+        act_is_tee_c  = '0;
+        act_is_dup_c  = '0;
+        act_swap_en_c = '0;
+        sp_v          = '0;
+        apop_v        = '0;
+        apush_v       = '0;
+        d01_v         = '0;
+        d23_v         = '0;
+        d_raw_v       = '0;
+        open_v        = macro_open_q;
+        upd_open_v    = 1'b0;
+        w_v           = 64'd0;
 
-        logic [5:0]             s_top0_v;
-        logic [5:0]             s_top1_v;
-        logic [5:0]             s_top2_v;
-        logic [1:0]             d_top0_v;
-        logic [1:0]             d_top1_v;
-        logic [5:0]             rs1_v;
-        logic [5:0]             rs2_v;
-        logic [5:0]             rs3_v;
-        logic [5:0]             dst_reg_v;
-        logic [5:0]             dst_loc_v;
-        logic                   alias_haz_v;
-        logic [2:0]             uop_cls_v;
-        logic [5:0]             f0_lo_v;
+        // 1. Fully parallel per-lane template decode & direct SP delta lookup (zero subtractor!)
+        for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+            w_v               = tpl_rdata_w[i*64 +: 64];
+            p_lane_en_c[i]    = s1_active_c && s1_valid_q[i] && s1_tpl_ok_q[i];
+            p_kind_c[i]       = w_v[3:0];
+            p_dom_c[i]        = w_v[5:4];
+            p_pop_cnt_c[i]    = w_v[7:6];
+            p_push_en_c[i]    = w_v[8];
+            p_macro_cont_c[i] = w_v[9];
+            p_use_imm_c[i]    = w_v[10];
+            p_wr_aux6_c[i]    = w_v[11];
+            p_rd_aux6_c[i]    = w_v[12];
+            p_is_ext_alu_c[i] = w_v[13];
+            p_op_flag0_c[i]   = w_v[14];
+            p_op_flag1_c[i]   = w_v[15];
+            p_native_op_c[i]  = w_v[21:16];
+            p_aux_ctrl_c[i]   = w_v[24:22];
+            p_ztso_force_c[i] = w_v[25];
+            p_is_mmio_c[i]    = w_v[26];
+            p_is_sys_c[i]     = w_v[27];
+            p_f0_lo_c[i]      = s1_f0_w[i*64 +: 6];
+            p_dst_loc_c[i]    = local_reg_id(p_f0_lo_c[i][LOCAL_IDX_W-1:0]);
 
-        // Unified per-lane Stack-RAT update controls (ONE single update loop!)
-        logic                   do_write_v;
-        logic [STACK_IDX_W-1:0] wr_idx_v;
-        logic [5:0]             wr_reg_v;
-        logic [1:0]             wr_dom_v;
-        logic                   do_swap_v;
-        logic                   do_cow_v;
-        logic [5:0]             cow_old_v;
-        logic [5:0]             cow_new_v;
-        logic [SP_W-1:0]        cow_lim_v;
+            p_uses_stack_c[i] = stack_rat_en_i &&
+                                (p_kind_c[i] != TPL_NOP) &&
+                                (p_kind_c[i] != TPL_REG_DIRECT) &&
+                                (p_kind_c[i] != TPL_TRAP);
 
-        l_emode_c      = '0;
+            p_pops_c[i]   = '0;
+            p_pushes_c[i] = '0;
+            d_raw_v       = '0;
+            if (p_uses_stack_c[i]) begin
+                case (p_kind_c[i])
+                    TPL_PUSH_LOCAL, TPL_PUSH_IMM: begin p_pops_c[i] = SP_W'(0); p_pushes_c[i] = SP_W'(1); d_raw_v = SP_W'(1); end
+                    TPL_POP_LOCAL:                begin p_pops_c[i] = SP_W'(1); p_pushes_c[i] = SP_W'(0); d_raw_v = SP_W'(0) - SP_W'(1); end
+                    TPL_TEE_LOCAL:                begin p_pops_c[i] = SP_W'(1); p_pushes_c[i] = SP_W'(1); d_raw_v = SP_W'(0); end
+                    TPL_STACK_OP: begin
+                        case (p_native_op_c[i])
+                            STK_DROP:   begin p_pops_c[i] = SP_W'(1); p_pushes_c[i] = SP_W'(0); d_raw_v = SP_W'(0) - SP_W'(1); end
+                            STK_DUP:    begin p_pops_c[i] = SP_W'(1); p_pushes_c[i] = SP_W'(2); d_raw_v = SP_W'(1); end
+                            STK_SWAP:   begin p_pops_c[i] = SP_W'(2); p_pushes_c[i] = SP_W'(2); d_raw_v = SP_W'(0); end
+                            STK_SELECT: begin p_pops_c[i] = SP_W'(3); p_pushes_c[i] = SP_W'(1); d_raw_v = SP_W'(0) - SP_W'(2); end
+                            default:    begin p_pops_c[i] = SP_W'(0); p_pushes_c[i] = SP_W'(0); d_raw_v = SP_W'(0); end
+                        endcase
+                    end
+                    default: begin
+                        p_pops_c[i]   = {{(SP_W-2){1'b0}}, p_pop_cnt_c[i]};
+                        p_pushes_c[i] = {{(SP_W-1){1'b0}}, p_push_en_c[i]};
+                        case ({p_push_en_c[i], p_pop_cnt_c[i]})
+                            3'b0_00: d_raw_v = SP_W'(0);
+                            3'b0_01: d_raw_v = SP_W'(0) - SP_W'(1);
+                            3'b0_10: d_raw_v = SP_W'(0) - SP_W'(2);
+                            3'b0_11: d_raw_v = SP_W'(0) - SP_W'(3);
+                            3'b1_00: d_raw_v = SP_W'(1);
+                            3'b1_01: d_raw_v = SP_W'(0);
+                            3'b1_10: d_raw_v = SP_W'(0) - SP_W'(1);
+                            default: d_raw_v = SP_W'(0) - SP_W'(2);
+                        endcase
+                    end
+                endcase
+            end
+
+            p_delta_sp_c[i] = p_lane_en_c[i] ? d_raw_v : '0;
+
+            p_open_in_c[i] = open_v;
+            upd_open_v = (p_kind_c[i] == TPL_PUSH_IMM) ||
+                         ((p_kind_c[i] >= TPL_ALU) && (p_kind_c[i] <= TPL_REG_DIRECT)) ||
+                         (stack_rat_en_i &&
+                          ((p_kind_c[i] == TPL_POP_LOCAL) || (p_kind_c[i] == TPL_TEE_LOCAL) ||
+                           ((p_kind_c[i] == TPL_STACK_OP) && (p_native_op_c[i] == STK_SELECT))));
+            if (p_lane_en_c[i] && upd_open_v) begin
+                open_v = p_macro_cont_c[i];
+            end
+
+            for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
+                p_base_alias_c[i][s] = (stack_rat_q[s*6 +: 6] == p_dst_loc_c[i]);
+            end
+
+            if (p_lane_en_c[i] && stack_rat_en_i) begin
+                act_is_tee_c[i]  = (p_kind_c[i] == TPL_TEE_LOCAL);
+                act_is_dup_c[i]  = (p_kind_c[i] == TPL_STACK_OP) && (p_native_op_c[i] == STK_DUP);
+                act_swap_en_c[i] = (p_kind_c[i] == TPL_STACK_OP) && (p_native_op_c[i] == STK_SWAP);
+                act_wr_en_c[i]   = (p_kind_c[i] == TPL_PUSH_LOCAL) ||
+                                   (p_kind_c[i] == TPL_TEE_LOCAL) ||
+                                   (p_kind_c[i] == TPL_PUSH_IMM) ||
+                                   ((p_kind_c[i] == TPL_STACK_OP) &&
+                                    ((p_native_op_c[i] == STK_DUP) || (p_native_op_c[i] == STK_SELECT))) ||
+                                   ((p_kind_c[i] >= TPL_ALU) && (p_kind_c[i] <= TPL_BRANCH) && p_push_en_c[i]);
+            end
+        end
+        p_final_open_c = open_v;
+
+        // 2. Balanced 2-level prefix sum of lane SP deltas (off sp_depth_q critical path!)
+        p_pref_d_c[0] = '0;
+        if (EMIT_W == 4) begin
+            d01_v         = p_delta_sp_c[0] + p_delta_sp_c[1];
+            d23_v         = p_delta_sp_c[2] + p_delta_sp_c[3];
+            p_pref_d_c[1] = p_delta_sp_c[0];
+            p_pref_d_c[2] = d01_v;
+            p_pref_d_c[3] = d01_v + p_delta_sp_c[2];
+            p_pref_d_c[4] = d01_v + d23_v;
+        end else begin
+            for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+                p_pref_d_c[i + 1] = p_pref_d_c[i] + p_delta_sp_c[i];
+            end
+        end
+        p_final_sp_c = sp_depth_q + p_pref_d_c[EMIT_W];
+
+        // 3. Low-fanout SP/idx calculation + parallel 12x balanced RAT reads + static traps
+        for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+            sp_v             = sp_depth_q + p_pref_d_c[i];
+            apop_v           = sp_v - p_pops_c[i];
+            apush_v          = {1'b0, apop_v} + {1'b0, p_pushes_c[i]};
+            p_sp_in_c[i]     = sp_v;
+            p_after_pop_c[i] = apop_v;
+
+            p_idx0_c[i] = sp_v[STACK_IDX_W-1:0] - STACK_IDX_W'(1);
+            p_idx1_c[i] = sp_v[STACK_IDX_W-1:0] - STACK_IDX_W'(2);
+            p_idx2_c[i] = sp_v[STACK_IDX_W-1:0] - STACK_IDX_W'(3);
+
+            act_widx_c[i] = ((p_kind_c[i] == TPL_PUSH_LOCAL) || (p_kind_c[i] == TPL_PUSH_IMM) ||
+                             act_is_dup_c[i])
+                            ? sp_v[STACK_IDX_W-1:0]
+                            : (act_is_tee_c[i] ? p_idx0_c[i] : apop_v[STACK_IDX_W-1:0]);
+
+            p_base_r0_c[i] = rat_get(stack_rat_q, p_idx0_c[i]);
+            p_base_r1_c[i] = rat_get(stack_rat_q, p_idx1_c[i]);
+            p_base_r2_c[i] = rat_get(stack_rat_q, p_idx2_c[i]);
+            p_base_d0_c[i] = dom_get(stack_dom_q, p_idx0_c[i]);
+            p_base_d1_c[i] = dom_get(stack_dom_q, p_idx1_c[i]);
+
+            p_pre_trap_c[i]      = 1'b0;
+            p_pre_trap_oob_c[i]  = 1'b0;
+            p_pre_trap_code_c[i] = FAULT_NONE;
+            p_pre_trap_tval_c[i] = 64'd0;
+            if (s1_active_c && s1_valid_q[i]) begin
+                if (!s1_tpl_ok_q[i]) begin
+                    p_pre_trap_c[i]      = 1'b1;
+                    p_pre_trap_code_c[i] = FAULT_EMIT_UNDEF_TPL;
+                    p_pre_trap_tval_c[i] = {{(64-TPL_IDX_W){1'b0}}, s1_tpl_id_w[i*TPL_IDX_W +: TPL_IDX_W]};
+                end else if (p_kind_c[i] == TPL_TRAP) begin
+                    p_pre_trap_c[i]      = 1'b1;
+                    p_pre_trap_code_c[i] = (p_native_op_c[i] == 6'd0) ? FAULT_GUEST_TRAP : {2'b00, p_native_op_c[i]};
+                    p_pre_trap_tval_c[i] = s1_f0_w[i*64 +: 64];
+                end else if (p_oob_w[i]) begin
+                    p_pre_trap_c[i]      = 1'b1;
+                    p_pre_trap_oob_c[i]  = 1'b1;
+                    p_pre_trap_code_c[i] = FAULT_LINMEM_OOB;
+                    p_pre_trap_tval_c[i] = p_off_sum_w[i*64 +: 64];
+                end else if (p_side_eff_w[i] && p_macro_cont_c[i]) begin
+                    p_pre_trap_c[i]      = 1'b1;
+                    p_pre_trap_code_c[i] = FAULT_ATOMIC_MACRO_VIOL;
+                    p_pre_trap_tval_c[i] = s1_f0_w[i*64 +: 64];
+                end else if (p_uses_stack_c[i] && (sp_v < p_pops_c[i])) begin
+                    p_pre_trap_c[i]      = 1'b1;
+                    p_pre_trap_code_c[i] = FAULT_STACK_UNDERFLOW;
+                    p_pre_trap_tval_c[i] = {{(64-SP_W){1'b0}}, sp_v};
+                end else if (p_uses_stack_c[i] && (apush_v > (SP_W+1)'(STACK_DEPTH))) begin
+                    p_pre_trap_c[i]      = 1'b1;
+                    p_pre_trap_code_c[i] = FAULT_STACK_OVERFLOW;
+                    p_pre_trap_tval_c[i] = {{(64-SP_W){1'b0}}, sp_v};
+                end
+            end
+        end
+    end
+
+    // Stage 1A-1 scratch vectors (module-scope for Yosys read_verilog -sv formal compatibility)
+    logic [EMIT_W-1:0][1:0]      p_uop_delta_c;
+    logic [EMIT_W-1:0][1:0]      p_temp_delta_c;
+    logic [EMIT_W:0][3:0]        p_out_pos_c;
+    logic [EMIT_W:0][3:0]        p_temp_pref_c;
+
+    // Stage 1A-1: Decoupled 1-Bit Alias Hazard + Parallel Fold / Slot / Temp / Trap Planner
+    always_comb begin : comb_alias_and_plan
+        logic [STACK_DEPTH-1:0]      a_vec_v;
+        logic                        t0_v;
+        logic                        t1_v;
+        logic                        lp_v;
+        logic [SLOT_IDX_W-1:0]       lp_lane_v;
+        logic                        lp_imm_ok_v;
+        logic [EMIT_W-1:0]           lane_trap_v;
+        logic [2:0]                  gops_v;
+        logic [3:0]                  flds_v;
+        logic [1:0]                  em_v;
+
+        p_alias_haz_c     = '0;
+        p_lp_lane_c       = '0;
+        p_imm_fold_c      = '0;
+        p_stk_fold_c      = '0;
+        p_lane_slot_pos_c = '0;
+        p_temp_base_c     = '0;
+        l_slot_ovf_c      = '0;
+        l_emode_c         = '0;
+
+        p_uop_delta_c  = '0;
+        p_temp_delta_c = '0;
+        p_out_pos_c    = '0;
+        p_temp_pref_c  = '0;
+        a_vec_v        = '0;
+        t0_v           = 1'b0;
+        t1_v           = 1'b0;
+        lp_v           = 1'b0;
+        lp_lane_v      = '0;
+        lp_imm_ok_v    = 1'b0;
+        gops_v         = 3'd0;
+        flds_v         = 4'd0;
+        em_v           = LEMIT_NONE;
+
+        // 1. Compact per-lane 1-bit local-alias tracker (ZERO 6-bit reg / temp / out_cnt dep!)
+        for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+            a_vec_v = p_base_alias_c[i];
+            for (int unsigned p = 0; p < EMIT_W; p = p + 1) begin
+                if ((p < i) && p_lane_en_c[p] && stack_rat_en_i) begin
+                    case (p_kind_c[p])
+                        TPL_PUSH_LOCAL: begin
+                            a_vec_v[p_sp_in_c[p][STACK_IDX_W-1:0]] = (p_dst_loc_c[p] == p_dst_loc_c[i]);
+                        end
+                        TPL_POP_LOCAL: begin
+                            if (p_dst_loc_c[p] == p_dst_loc_c[i]) begin
+                                a_vec_v = a_vec_v & ~sp_lt_mask(p_after_pop_c[p]);
+                            end
+                        end
+                        TPL_TEE_LOCAL: begin
+                            if (p_dst_loc_c[p] == p_dst_loc_c[i]) begin
+                                a_vec_v = a_vec_v & ~sp_lt_mask(p_after_pop_c[p]);
+                            end
+                            a_vec_v[p_idx0_c[p]] = (p_dst_loc_c[p] == p_dst_loc_c[i]);
+                        end
+                        TPL_PUSH_IMM: begin
+                            a_vec_v[p_sp_in_c[p][STACK_IDX_W-1:0]] = 1'b0;
+                        end
+                        TPL_STACK_OP: begin
+                            case (p_native_op_c[p])
+                                STK_DUP: begin
+                                    a_vec_v[p_sp_in_c[p][STACK_IDX_W-1:0]] = bit16_get(a_vec_v, p_idx0_c[p]);
+                                end
+                                STK_SWAP: begin
+                                    t0_v = bit16_get(a_vec_v, p_idx0_c[p]);
+                                    t1_v = bit16_get(a_vec_v, p_idx1_c[p]);
+                                    a_vec_v[p_idx0_c[p]] = t1_v;
+                                    a_vec_v[p_idx1_c[p]] = t0_v;
+                                end
+                                STK_SELECT: begin
+                                    a_vec_v[p_after_pop_c[p][STACK_IDX_W-1:0]] = 1'b0;
+                                end
+                                default: ;
+                            endcase
+                        end
+                        TPL_ALU, TPL_MULDIV, TPL_FP, TPL_VEC,
+                        TPL_LINMEM_LOAD, TPL_LINMEM_STORE, TPL_LINMEM_AMO, TPL_BRANCH: begin
+                            if (p_push_en_c[p]) begin
+                                a_vec_v[p_after_pop_c[p][STACK_IDX_W-1:0]] = 1'b0;
+                            end
+                        end
+                        default: ;
+                    endcase
+                end
+            end
+            p_alias_haz_c[i] = |(a_vec_v & sp_lt_mask(p_after_pop_c[i]));
+        end
+
+        // 2. Last-producer chain (tiny 1-bit flags) + fold decisions + per-lane uop/temp/fold deltas
+        for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+            p_lp_lane_c[i]   = lp_lane_v;
+
+            p_imm_fold_c[i] = p_lane_en_c[i] && (i > 0) &&
+                              (p_kind_c[i] == TPL_ALU) && stack_rat_en_i &&
+                              (p_pop_cnt_c[i] == 2'd2) && !p_use_imm_c[i] &&
+                              !p_is_ext_alu_c[i] && !p_is_mmio_c[i] &&
+                              lp_v && lp_imm_ok_v &&
+                              (lp_lane_v == SLOT_IDX_W'((i > 0) ? (i - 1) : 0)) &&
+                              !p_open_in_c[i];
+
+            p_stk_fold_c[i] = p_lane_en_c[i] && stack_rat_en_i &&
+                              ((p_kind_c[i] == TPL_POP_LOCAL) || (p_kind_c[i] == TPL_TEE_LOCAL)) &&
+                              lp_v && !p_alias_haz_c[i] && !p_macro_cont_c[i];
+
+            if (p_lane_en_c[i]) begin
+                gops_v = gops_v + 3'd1;
+                case (p_kind_c[i])
+                    TPL_NOP: begin
+                        lp_v        = 1'b0;
+                        lp_imm_ok_v = 1'b0;
+                    end
+                    TPL_PUSH_LOCAL: begin
+                        if (stack_rat_en_i) flds_v = flds_v + 4'd1;
+                        lp_v        = 1'b0;
+                        lp_imm_ok_v = 1'b0;
+                    end
+                    TPL_POP_LOCAL,
+                    TPL_TEE_LOCAL: begin
+                        if (stack_rat_en_i) begin
+                            if (p_stk_fold_c[i]) begin
+                                p_uop_delta_c[i]  = 2'd0;
+                                p_temp_delta_c[i] = 2'd0;
+                                flds_v            = flds_v + 4'd1;
+                            end else if (!p_alias_haz_c[i]) begin
+                                p_uop_delta_c[i]  = 2'd1;
+                                p_temp_delta_c[i] = 2'd0;
+                            end else begin
+                                p_uop_delta_c[i]  = 2'd2;
+                                p_temp_delta_c[i] = 2'd1;
+                            end
+                            lp_v        = 1'b0;
+                            lp_imm_ok_v = 1'b0;
+                        end
+                    end
+                    TPL_PUSH_IMM: begin
+                        p_uop_delta_c[i]  = 2'd1;
+                        p_temp_delta_c[i] = 2'd1;
+                        lp_v              = !p_macro_cont_c[i] && !p_open_in_c[i];
+                        lp_lane_v         = SLOT_IDX_W'(i);
+                        lp_imm_ok_v       = (p_dom_c[i] == DOM_INT) && !p_macro_cont_c[i] && !p_open_in_c[i];
+                    end
+                    TPL_STACK_OP: begin
+                        if (stack_rat_en_i) begin
+                            case (p_native_op_c[i])
+                                STK_DROP, STK_DUP, STK_SWAP: begin
+                                    flds_v      = flds_v + 4'd1;
+                                    lp_v        = 1'b0;
+                                    lp_imm_ok_v = 1'b0;
+                                end
+                                STK_SELECT: begin
+                                    p_uop_delta_c[i]  = 2'd3;
+                                    p_temp_delta_c[i] = 2'd3;
+                                    lp_v              = !p_macro_cont_c[i];
+                                    lp_lane_v         = SLOT_IDX_W'(i);
+                                    lp_imm_ok_v       = 1'b0;
+                                end
+                                default: begin
+                                    lp_v        = 1'b0;
+                                    lp_imm_ok_v = 1'b0;
+                                end
+                            endcase
+                        end
+                    end
+                    TPL_ALU, TPL_MULDIV, TPL_FP, TPL_VEC,
+                    TPL_LINMEM_LOAD, TPL_LINMEM_STORE, TPL_LINMEM_AMO,
+                    TPL_BRANCH, TPL_REG_DIRECT: begin
+                        if (p_imm_fold_c[i]) begin
+                            p_uop_delta_c[i]  = 2'd0;
+                            p_temp_delta_c[i] = 2'd0;
+                            flds_v            = flds_v + 4'd1;
+                            lp_v              = p_push_en_c[i] && !p_macro_cont_c[i];
+                            lp_lane_v         = SLOT_IDX_W'(i);
+                            lp_imm_ok_v       = 1'b0;
+                        end else begin
+                            p_uop_delta_c[i]  = 2'd1;
+                            p_temp_delta_c[i] = (p_uses_stack_c[i] && p_push_en_c[i]) ? 2'd1 : 2'd0;
+                            lp_v              = p_uses_stack_c[i] && p_push_en_c[i] && !p_macro_cont_c[i] &&
+                                                (p_kind_c[i] != TPL_LINMEM_STORE) &&
+                                                (p_kind_c[i] != TPL_BRANCH);
+                            lp_lane_v         = SLOT_IDX_W'(i);
+                            lp_imm_ok_v       = 1'b0;
+                        end
+                    end
+                    default: ;
+                endcase
+            end
+        end
+
+        guest_ops_c = gops_v;
+        folds_c     = flds_v;
+
+        // 3. Balanced 2-level prefix sums for output slot index & TempSSA allocation
+        p_out_pos_c[0]   = 4'd0;
+        p_temp_pref_c[0] = 4'd0;
+        if (EMIT_W == 4) begin
+            p_out_pos_c[1]   = {2'b00, p_uop_delta_c[0]};
+            p_out_pos_c[2]   = {2'b00, p_uop_delta_c[0]} + {2'b00, p_uop_delta_c[1]};
+            p_out_pos_c[3]   = p_out_pos_c[2] + {2'b00, p_uop_delta_c[2]};
+            p_out_pos_c[4]   = p_out_pos_c[2] + ({2'b00, p_uop_delta_c[2]} + {2'b00, p_uop_delta_c[3]});
+
+            p_temp_pref_c[1] = {2'b00, p_temp_delta_c[0]};
+            p_temp_pref_c[2] = {2'b00, p_temp_delta_c[0]} + {2'b00, p_temp_delta_c[1]};
+            p_temp_pref_c[3] = p_temp_pref_c[2] + {2'b00, p_temp_delta_c[2]};
+            p_temp_pref_c[4] = p_temp_pref_c[2] + ({2'b00, p_temp_delta_c[2]} + {2'b00, p_temp_delta_c[3]});
+        end else begin
+            for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+                p_out_pos_c[i + 1]   = p_out_pos_c[i] + {2'b00, p_uop_delta_c[i]};
+                p_temp_pref_c[i + 1] = p_temp_pref_c[i] + {2'b00, p_temp_delta_c[i]};
+            end
+        end
+        for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+            p_temp_base_c[i]     = temp_alloc_ptr_q + p_temp_pref_c[i];
+            l_slot_ovf_c[i]      = p_lane_en_c[i] && (p_uop_delta_c[i] != 2'd0) &&
+                                   (p_out_pos_c[i + 1] > 4'(EMIT_W));
+            p_lane_slot_pos_c[i] = p_imm_fold_c[i] ? p_out_pos_c[(i > 0) ? (i - 1) : 0] : p_out_pos_c[i];
+        end
+        next_sp_c      = p_final_sp_c;
+        next_temp_c    = temp_alloc_ptr_q + p_temp_pref_c[EMIT_W];
+        next_open_c    = p_final_open_c;
+        // Raw uop total for counter pre-add (FF write is already gated by s1_out_advance_c && !trap_any_c!)
+        emitted_uops_c = p_out_pos_c[EMIT_W][2:0];
+
+        // 4. Exact lowest-lane-first trap priority mux (completely independent of 6-bit RAT!)
+        lane_trap_v   = p_pre_trap_c | l_slot_ovf_c;
+        trap_any_c    = s1_active_c && (|lane_trap_v);
+        trap_code_c   = FAULT_NONE;
+        trap_pc_c     = 64'd0;
+        trap_tval_c   = 64'd0;
+        trap_is_oob_c = 1'b0;
+        for (int unsigned i = EMIT_W; i > 0; i = i - 1) begin
+            if (lane_trap_v[i - 1]) begin
+                if (p_pre_trap_c[i - 1]) begin
+                    trap_code_c   = p_pre_trap_code_c[i - 1];
+                    trap_pc_c     = s1_pc_w[(i - 1)*64 +: 64];
+                    trap_tval_c   = p_pre_trap_tval_c[i - 1];
+                    trap_is_oob_c = p_pre_trap_oob_c[i - 1];
+                end else begin
+                    trap_code_c   = FAULT_EMIT_SLOT_OVF;
+                    trap_pc_c     = s1_pc_w[(i - 1)*64 +: 64];
+                    trap_tval_c   = 64'd0;
+                    trap_is_oob_c = 1'b0;
+                end
+            end
+        end
+
+        // 5. Static write values (zero s_top dependency!) & per-lane emit modes
+        act_static_wreg_c = '0;
+        act_static_wdom_c = '0;
+        act_cow_c         = '0;
+        act_cow_new_c     = '0;
+
+        for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+            act_cow_c[i]     = p_lane_en_c[i] && stack_rat_en_i &&
+                               ((p_kind_c[i] == TPL_POP_LOCAL) || (p_kind_c[i] == TPL_TEE_LOCAL)) &&
+                               p_alias_haz_c[i];
+            act_cow_new_c[i] = temp_reg_id(p_temp_base_c[i]);
+            case (p_kind_c[i])
+                TPL_PUSH_LOCAL, TPL_TEE_LOCAL: begin
+                    act_static_wreg_c[i] = p_dst_loc_c[i];
+                    act_static_wdom_c[i] = p_dom_c[i];
+                end
+                TPL_PUSH_IMM: begin
+                    act_static_wreg_c[i] = temp_reg_id(p_temp_base_c[i]);
+                    act_static_wdom_c[i] = p_dom_c[i];
+                end
+                TPL_STACK_OP: begin
+                    act_static_wreg_c[i] = temp_reg_id(p_temp_base_c[i] + 4'd2);
+                    act_static_wdom_c[i] = DOM_INT;
+                end
+                default: begin
+                    act_static_wreg_c[i] = p_imm_fold_c[i]
+                                           ? temp_reg_id(p_temp_base_c[(i > 0) ? (i - 1) : 0])
+                                           : temp_reg_id(p_temp_base_c[i]);
+                    act_static_wdom_c[i] = p_dom_c[i];
+                end
+            endcase
+        end
+
+        if (trap_any_c || !s1_active_c) begin
+            l_emode_c = '0;
+        end else begin
+            for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+                em_v = LEMIT_NONE;
+                if ((i + 1 < EMIT_W) && p_imm_fold_c[(i + 1 < EMIT_W) ? (i + 1) : 0]) begin
+                    em_v = LEMIT_NONE;
+                end else if (p_imm_fold_c[i] || (p_uop_delta_c[i] == 2'd1)) begin
+                    em_v = LEMIT_ONE;
+                end else if (p_uop_delta_c[i] == 2'd2) begin
+                    em_v = LEMIT_COW2;
+                end else if (p_uop_delta_c[i] == 2'd3) begin
+                    em_v = LEMIT_ZIC3;
+                end
+                l_emode_c[i*2 +: 2] = em_v;
+            end
+        end
+    end
+
+    // Stage 1A-2A: Ultra-Slim 4-Lane Data-Only Bypass (ONLY DUP/SWAP/TEE/CoW values!)
+    logic [EMIT_W-1:0][5:0] p_stop0_c;
+    logic [EMIT_W-1:0][5:0] p_stop1_c;
+    logic [EMIT_W-1:0][5:0] p_stop2_c;
+    logic [EMIT_W-1:0][1:0] p_dtop0_c;
+
+    always_comb begin : comb_data_bypass
+        logic [5:0]             s0_v, s1_v, s2_v;
+        logic [1:0]             d0_v, d1_v;
+        logic [STACK_IDX_W-1:0] idx0_v, idx1_v, idx2_v;
+
+        p_stop0_c  = '0;
+        p_stop1_c  = '0;
+        p_stop2_c  = '0;
+        p_dtop0_c  = '0;
+        act_wreg_c = act_static_wreg_c;
+        act_wdom_c = act_static_wdom_c;
+        act_sr0_c  = '0;
+        act_sr1_c  = '0;
+        act_sd0_c  = '0;
+        act_sd1_c  = '0;
+
+        for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+            idx0_v = p_idx0_c[i];
+            idx1_v = p_idx1_c[i];
+            idx2_v = p_idx2_c[i];
+            s0_v   = p_base_r0_c[i];
+            s1_v   = p_base_r1_c[i];
+            s2_v   = p_base_r2_c[i];
+            d0_v   = p_base_d0_c[i];
+            d1_v   = p_base_d1_c[i];
+
+            for (int unsigned p = 0; p < EMIT_W; p = p + 1) begin
+                if (p < i) begin
+                    if (act_cow_c[p]) begin
+                        if (({{(SP_W-STACK_IDX_W){1'b0}}, idx0_v} < p_after_pop_c[p]) &&
+                            (s0_v == p_dst_loc_c[p])) s0_v = act_cow_new_c[p];
+                        if (({{(SP_W-STACK_IDX_W){1'b0}}, idx1_v} < p_after_pop_c[p]) &&
+                            (s1_v == p_dst_loc_c[p])) s1_v = act_cow_new_c[p];
+                        if (({{(SP_W-STACK_IDX_W){1'b0}}, idx2_v} < p_after_pop_c[p]) &&
+                            (s2_v == p_dst_loc_c[p])) s2_v = act_cow_new_c[p];
+                    end
+                    if (act_swap_en_c[p]) begin
+                        if (idx0_v == p_idx0_c[p])      begin s0_v = act_sr1_c[p]; d0_v = act_sd1_c[p]; end
+                        else if (idx0_v == p_idx1_c[p]) begin s0_v = act_sr0_c[p]; d0_v = act_sd0_c[p]; end
+                        if (idx1_v == p_idx0_c[p])      begin s1_v = act_sr1_c[p]; d1_v = act_sd1_c[p]; end
+                        else if (idx1_v == p_idx1_c[p]) begin s1_v = act_sr0_c[p]; d1_v = act_sd0_c[p]; end
+                        if (idx2_v == p_idx0_c[p])      begin s2_v = act_sr1_c[p]; end
+                        else if (idx2_v == p_idx1_c[p]) begin s2_v = act_sr0_c[p]; end
+                    end else if (act_wr_en_c[p]) begin
+                        if (idx0_v == act_widx_c[p]) begin s0_v = act_wreg_c[p]; d0_v = act_wdom_c[p]; end
+                        if (idx1_v == act_widx_c[p]) begin s1_v = act_wreg_c[p]; d1_v = act_wdom_c[p]; end
+                        if (idx2_v == act_widx_c[p]) begin s2_v = act_wreg_c[p]; end
+                    end
+                end
+            end
+
+            p_stop0_c[i] = s0_v;
+            p_stop1_c[i] = s1_v;
+            p_stop2_c[i] = s2_v;
+            p_dtop0_c[i] = d0_v;
+
+            if (act_is_dup_c[i]) begin
+                act_wreg_c[i] = s0_v;
+                act_wdom_c[i] = d0_v;
+            end else if (act_is_tee_c[i]) begin
+                act_wdom_c[i] = d0_v;
+            end
+            act_sr0_c[i] = s0_v;
+            act_sr1_c[i] = s1_v;
+            act_sd0_c[i] = d0_v;
+            act_sd1_c[i] = d1_v;
+        end
+    end
+
+    // Stage 1A-2B: Fully Parallel Per-Lane Uop Field Formatting (ZERO lane-to-lane data chain!)
+    always_comb begin : comb_stack_fold
+        logic [5:0] s_top0_v;
+        logic [5:0] s_top1_v;
+        logic [5:0] s_top2_v;
+        logic [1:0] d_top0_v;
+        logic [5:0] rs1_v;
+        logic [5:0] rs2_v;
+        logic [5:0] rs3_v;
+        logic [5:0] dst_reg_v;
+        logic [5:0] dst_loc_v;
+        logic [2:0] uop_cls_v;
+        logic [3:0] kind_v;
+        logic [1:0] dom_v;
+        logic [1:0] pop_cnt_v;
+        logic       push_en_v;
+        logic       macro_cont_v;
+        logic       use_imm_v;
+        logic [5:0] native_op_v;
+        logic [2:0] aux_ctrl_v;
+        logic       cur_open_v;
+
         l_cls_c        = '0;
         l_dom_c        = '0;
         l_rd_c         = '0;
@@ -589,552 +1285,205 @@ module mosaic_chimera_emitter #(
         l_mlast_c      = '0;
         l_st_auth_c    = '0;
 
-        trap_any_c     = 1'b0;
-        trap_code_c    = FAULT_NONE;
-        trap_pc_c      = 64'd0;
-        trap_tval_c    = 64'd0;
-        trap_is_oob_c  = 1'b0;
-        guest_ops_c    = 3'd0;
-        emitted_uops_c = 3'd0;
-        folds_c        = 4'd0;
-
-        cur_sp_v           = sp_depth_q;
-        cur_temp_v         = temp_alloc_ptr_q;
-        cur_rat_v          = stack_rat_q;
-        cur_dom_v          = stack_dom_q;
-        cur_open_v         = macro_open_q;
-        out_cnt_v          = 3'd0;
-        last_prod_v        = 1'b0;
-        last_prod_lane_v   = '0;
-        last_prod_reg_v    = 6'd0;
-        last_prod_imm_ok_v = 1'b0;
-
-        w_v = 64'd0; kind_v = TPL_NOP; dom_v = DOM_INT; pop_cnt_v = 2'd0;
-        push_en_v = 1'b0; macro_cont_v = 1'b0; use_imm_v = 1'b0;
-        wr_aux6_v = 1'b0; rd_aux6_v = 1'b0; is_ext_alu_v = 1'b0;
-        op_flag0_v = 1'b0; op_flag1_v = 1'b0; native_op_v = 6'd0;
-        aux_ctrl_v = 3'd0; ztso_force_v = 1'b0; is_mmio_v = 1'b0; is_sys_v = 1'b0;
-        uses_stack_v = 1'b0; eff_pops_v = '0; eff_pushes_v = '0;
-        after_pop_sp_v = '0; after_push_sp_v = '0;
-        idx0_v = '0; idx1_v = '0; idx2_v = '0;
-        s_top0_v = 6'd0; s_top1_v = 6'd0; s_top2_v = 6'd0;
-        d_top0_v = DOM_INT; d_top1_v = DOM_INT;
+        s_top0_v = 6'd0; s_top1_v = 6'd0; s_top2_v = 6'd0; d_top0_v = DOM_INT;
         rs1_v = 6'd0; rs2_v = 6'd0; rs3_v = 6'd0;
-        dst_reg_v = 6'd0; dst_loc_v = 6'd0; alias_haz_v = 1'b0;
-        uop_cls_v = UOP_ALU; f0_lo_v = 6'd0;
-        do_write_v = 1'b0; wr_idx_v = '0; wr_reg_v = 6'd0; wr_dom_v = DOM_INT;
-        do_swap_v = 1'b0; do_cow_v = 1'b0; cow_old_v = 6'd0; cow_new_v = 6'd0; cow_lim_v = '0;
+        dst_reg_v = 6'd0; dst_loc_v = 6'd0; uop_cls_v = UOP_ALU;
+        kind_v = TPL_NOP; dom_v = DOM_INT; pop_cnt_v = 2'd0;
+        push_en_v = 1'b0; macro_cont_v = 1'b0; use_imm_v = 1'b0;
+        native_op_v = 6'd0; aux_ctrl_v = 3'd0; cur_open_v = 1'b0;
 
-        if (!native_bypass_c && !flush_i && !rollback_valid_i && !cfg_clear_all_i && s1_any_valid_c) begin
-            for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
-                do_write_v = 1'b0;
-                wr_idx_v   = '0;
-                wr_reg_v   = 6'd0;
-                wr_dom_v   = DOM_INT;
-                do_swap_v  = 1'b0;
-                do_cow_v   = 1'b0;
-                cow_old_v  = 6'd0;
-                cow_new_v  = 6'd0;
-                cow_lim_v  = '0;
+        for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
+            if (p_lane_en_c[i]) begin
+                kind_v       = p_kind_c[i];
+                dom_v        = p_dom_c[i];
+                pop_cnt_v    = p_pop_cnt_c[i];
+                push_en_v    = p_push_en_c[i];
+                macro_cont_v = p_macro_cont_c[i];
+                use_imm_v    = p_use_imm_c[i];
+                native_op_v  = p_native_op_c[i];
+                aux_ctrl_v   = p_aux_ctrl_c[i];
+                dst_loc_v    = p_dst_loc_c[i];
+                cur_open_v   = p_open_in_c[i];
+                s_top0_v     = p_stop0_c[i];
+                s_top1_v     = p_stop1_c[i];
+                s_top2_v     = p_stop2_c[i];
+                d_top0_v     = p_dtop0_c[i];
 
-                if (s1_valid_q[i] && !trap_any_c) begin
-                    if (!s1_tpl_ok_q[i]) begin
-                        trap_any_c  = 1'b1;
-                        trap_code_c = FAULT_EMIT_UNDEF_TPL;
-                        trap_pc_c   = s1_pc_w[i*64 +: 64];
-                        trap_tval_c = {{(64-TPL_IDX_W){1'b0}}, s1_tpl_id_w[i*TPL_IDX_W +: TPL_IDX_W]};
-                    end else begin
-                        w_v          = tpl_rdata_w[i*64 +: 64];
-                        kind_v       = w_v[3:0];
-                        dom_v        = w_v[5:4];
-                        pop_cnt_v    = w_v[7:6];
-                        push_en_v    = w_v[8];
-                        macro_cont_v = w_v[9];
-                        use_imm_v    = w_v[10];
-                        wr_aux6_v    = w_v[11];
-                        rd_aux6_v    = w_v[12];
-                        is_ext_alu_v = w_v[13];
-                        op_flag0_v   = w_v[14];
-                        op_flag1_v   = w_v[15];
-                        native_op_v  = w_v[21:16];
-                        aux_ctrl_v   = w_v[24:22];
-                        ztso_force_v = w_v[25];
-                        is_mmio_v    = w_v[26];
-                        is_sys_v     = w_v[27];
-                        f0_lo_v      = s1_f0_w[i*64 +: 6];
-
-                        uses_stack_v = stack_rat_en_i &&
-                                       (kind_v != TPL_NOP) &&
-                                       (kind_v != TPL_REG_DIRECT) &&
-                                       (kind_v != TPL_TRAP);
-                        eff_pops_v   = '0;
-                        eff_pushes_v = '0;
-                        if (uses_stack_v) begin
-                            case (kind_v)
-                                TPL_PUSH_LOCAL, TPL_PUSH_IMM: begin eff_pops_v = SP_W'(0); eff_pushes_v = SP_W'(1); end
-                                TPL_POP_LOCAL:                begin eff_pops_v = SP_W'(1); eff_pushes_v = SP_W'(0); end
-                                TPL_TEE_LOCAL:                begin eff_pops_v = SP_W'(1); eff_pushes_v = SP_W'(1); end
-                                TPL_STACK_OP: begin
-                                    case (native_op_v)
-                                        STK_DROP:   begin eff_pops_v = SP_W'(1); eff_pushes_v = SP_W'(0); end
-                                        STK_DUP:    begin eff_pops_v = SP_W'(1); eff_pushes_v = SP_W'(2); end
-                                        STK_SWAP:   begin eff_pops_v = SP_W'(2); eff_pushes_v = SP_W'(2); end
-                                        STK_SELECT: begin eff_pops_v = SP_W'(3); eff_pushes_v = SP_W'(1); end
-                                        default:    begin eff_pops_v = SP_W'(0); eff_pushes_v = SP_W'(0); end
-                                    endcase
-                                end
-                                default: begin
-                                    eff_pops_v   = {{(SP_W-2){1'b0}}, pop_cnt_v};
-                                    eff_pushes_v = {{(SP_W-1){1'b0}}, push_en_v};
-                                end
-                            endcase
+                case (kind_v)
+                    TPL_POP_LOCAL,
+                    TPL_TEE_LOCAL: begin
+                        if (stack_rat_en_i && !p_stk_fold_c[i]) begin
+                            l_cls_c[i*3 +: 3] = (d_top0_v == DOM_FP)  ? UOP_FP  :
+                                                (d_top0_v == DOM_VEC) ? UOP_VEC : UOP_ALU;
+                            l_dom_c[i*2 +: 2] = d_top0_v;
+                            l_rd_c[i*6 +: 6]  = dst_loc_v;
+                            l_rs1_c[i*6 +: 6] = s_top0_v;
+                            l_rs2_c[i*6 +: 6] = (d_top0_v == DOM_FP) ? s_top0_v : 6'd0;
+                            l_tmp0_c[i*6 +: 6]= act_cow_new_c[i];
+                            l_op_c[i*6 +: 6]  = (d_top0_v == DOM_FP)  ? mosaic_pkg::FP_SGNJ :
+                                                (d_top0_v == DOM_VEC) ? 6'd0 : mosaic_pkg::ALU_ADD;
+                            l_mfirst_c[i]     = !cur_open_v;
+                            l_mlast_c[i]      = !macro_cont_v;
                         end
+                    end
 
-                        after_pop_sp_v  = cur_sp_v - eff_pops_v;
-                        after_push_sp_v = {1'b0, after_pop_sp_v} + {1'b0, eff_pushes_v};
+                    TPL_PUSH_IMM: begin
+                        dst_reg_v         = temp_reg_id(p_temp_base_c[i]);
+                        l_cls_c[i*3 +: 3] = (dom_v == DOM_FP)  ? UOP_FP  :
+                                            (dom_v == DOM_VEC) ? UOP_VEC : UOP_ALU;
+                        l_dom_c[i*2 +: 2] = dom_v;
+                        l_rd_c[i*6 +: 6]  = dst_reg_v;
+                        l_use_imm_c[i]    = 1'b1;
+                        l_op_c[i*6 +: 6]  = (dom_v == DOM_FP || dom_v == DOM_VEC)
+                                            ? native_op_v : mosaic_pkg::ALU_PASSB;
+                        l_op_flag0_c[i]   = p_op_flag0_c[i];
+                        l_aux_c[i*3 +: 3] = aux_ctrl_v;
+                        l_mfirst_c[i]     = !cur_open_v;
+                        l_mlast_c[i]      = !macro_cont_v;
+                    end
 
-                        if (kind_v == TPL_TRAP) begin
-                            trap_any_c  = 1'b1;
-                            trap_code_c = (native_op_v == 6'd0) ? FAULT_GUEST_TRAP : {2'b00, native_op_v};
-                            trap_pc_c   = s1_pc_w[i*64 +: 64];
-                            trap_tval_c = s1_f0_w[i*64 +: 64];
-                        end else if (p_oob_w[i]) begin
-                            trap_any_c    = 1'b1;
-                            trap_is_oob_c = 1'b1;
-                            trap_code_c   = FAULT_LINMEM_OOB;
-                            trap_pc_c     = s1_pc_w[i*64 +: 64];
-                            trap_tval_c   = p_off_sum_w[i*64 +: 64];
-                        end else if (p_side_eff_w[i] && macro_cont_v) begin
-                            trap_any_c  = 1'b1;
-                            trap_code_c = FAULT_ATOMIC_MACRO_VIOL;
-                            trap_pc_c   = s1_pc_w[i*64 +: 64];
-                            trap_tval_c = s1_f0_w[i*64 +: 64];
-                        end else if (uses_stack_v && (cur_sp_v < eff_pops_v)) begin
-                            trap_any_c  = 1'b1;
-                            trap_code_c = FAULT_STACK_UNDERFLOW;
-                            trap_pc_c   = s1_pc_w[i*64 +: 64];
-                            trap_tval_c = {{(64-SP_W){1'b0}}, cur_sp_v};
-                        end else if (uses_stack_v && (after_push_sp_v > (SP_W+1)'(STACK_DEPTH))) begin
-                            trap_any_c  = 1'b1;
-                            trap_code_c = FAULT_STACK_OVERFLOW;
-                            trap_pc_c   = s1_pc_w[i*64 +: 64];
-                            trap_tval_c = {{(64-SP_W){1'b0}}, cur_sp_v};
+                    TPL_STACK_OP: begin
+                        if (stack_rat_en_i && (native_op_v == STK_SELECT)) begin
+                            dst_reg_v          = temp_reg_id(p_temp_base_c[i] + 4'd2);
+                            l_cls_c[i*3 +: 3]  = UOP_ALU;
+                            l_dom_c[i*2 +: 2]  = DOM_INT;
+                            l_rd_c[i*6 +: 6]   = dst_reg_v;
+                            l_rs1_c[i*6 +: 6]  = s_top2_v;
+                            l_rs2_c[i*6 +: 6]  = s_top1_v;
+                            l_rs3_c[i*6 +: 6]  = s_top0_v;
+                            l_tmp0_c[i*6 +: 6] = temp_reg_id(p_temp_base_c[i]);
+                            l_tmp1_c[i*6 +: 6] = temp_reg_id(p_temp_base_c[i] + 4'd1);
+                            l_mfirst_c[i]      = !cur_open_v;
+                            l_mlast_c[i]       = !macro_cont_v;
+                        end
+                    end
+
+                    TPL_ALU,
+                    TPL_MULDIV,
+                    TPL_FP,
+                    TPL_VEC,
+                    TPL_LINMEM_LOAD,
+                    TPL_LINMEM_STORE,
+                    TPL_LINMEM_AMO,
+                    TPL_BRANCH,
+                    TPL_REG_DIRECT: begin
+                        if (kind_v == TPL_REG_DIRECT || !stack_rat_en_i) begin
+                            rs1_v = s1_f0_w[i*64 + 8  +: 6];
+                            rs2_v = s1_f0_w[i*64 + 16 +: 6];
+                            rs3_v = s1_f0_w[i*64 + 24 +: 6];
                         end else begin
-                            idx0_v   = (cur_sp_v >= SP_W'(1)) ? STACK_IDX_W'(cur_sp_v - SP_W'(1)) : '0;
-                            idx1_v   = (cur_sp_v >= SP_W'(2)) ? STACK_IDX_W'(cur_sp_v - SP_W'(2)) : '0;
-                            idx2_v   = (cur_sp_v >= SP_W'(3)) ? STACK_IDX_W'(cur_sp_v - SP_W'(3)) : '0;
-                            s_top0_v = rat_get(cur_rat_v, idx0_v);
-                            s_top1_v = rat_get(cur_rat_v, idx1_v);
-                            s_top2_v = rat_get(cur_rat_v, idx2_v);
-                            d_top0_v = dom_get(cur_dom_v, idx0_v);
-                            d_top1_v = dom_get(cur_dom_v, idx1_v);
+                            case (pop_cnt_v)
+                                2'd1:    begin rs1_v = s_top0_v; rs2_v = 6'd0;     rs3_v = 6'd0;     end
+                                2'd2:    begin rs1_v = s_top1_v; rs2_v = s_top0_v; rs3_v = 6'd0;     end
+                                2'd3:    begin rs1_v = s_top2_v; rs2_v = s_top1_v; rs3_v = s_top0_v; end
+                                default: begin rs1_v = 6'd0;     rs2_v = 6'd0;     rs3_v = 6'd0;     end
+                            endcase
+                        end
 
-                            guest_ops_c = guest_ops_c + 3'd1;
+                        if (p_imm_fold_c[i]) begin
+                            dst_reg_v           = push_en_v ? temp_reg_id(p_temp_base_c[(i > 0) ? (i - 1) : 0]) : 6'd0;
+                            l_cls_c[i*3 +: 3]   = UOP_ALU;
+                            l_dom_c[i*2 +: 2]   = dom_v;
+                            l_rd_c[i*6 +: 6]    = dst_reg_v;
+                            l_rs1_c[i*6 +: 6]   = rs1_v;
+                            l_rs2_c[i*6 +: 6]   = 6'd0;
+                            l_rs3_c[i*6 +: 6]   = 6'd0;
+                            l_op_c[i*6 +: 6]    = native_op_v;
+                            l_use_imm_c[i]      = 1'b1;
+                            l_imm_prev_c[i]     = 1'b1;
+                            l_wr_aux6_c[i]      = p_wr_aux6_c[i];
+                            l_rd_aux6_c[i]      = p_rd_aux6_c[i];
+                            l_aux_c[i*3 +: 3]   = aux_ctrl_v;
+                            l_mfirst_c[i]       = 1'b1;
+                            l_mlast_c[i]        = !macro_cont_v;
+                        end else begin
+                            if (kind_v == TPL_REG_DIRECT || !stack_rat_en_i) begin
+                                dst_reg_v = push_en_v ? p_f0_lo_c[i] : 6'd0;
+                            end else if (push_en_v) begin
+                                dst_reg_v = temp_reg_id(p_temp_base_c[i]);
+                            end else begin
+                                dst_reg_v = 6'd0;
+                            end
 
                             case (kind_v)
-                                TPL_NOP: begin
-                                    last_prod_v        = 1'b0;
-                                    last_prod_imm_ok_v = 1'b0;
-                                end
-
-                                TPL_PUSH_LOCAL: begin
-                                    if (stack_rat_en_i) begin
-                                        do_write_v = 1'b1;
-                                        wr_idx_v   = cur_sp_v[STACK_IDX_W-1:0];
-                                        wr_reg_v   = local_reg_id(f0_lo_v[LOCAL_IDX_W-1:0]);
-                                        wr_dom_v   = dom_v;
-                                        cur_sp_v   = cur_sp_v + SP_W'(1);
-                                        folds_c    = folds_c + 4'd1;
-                                    end
-                                    last_prod_v        = 1'b0;
-                                    last_prod_imm_ok_v = 1'b0;
-                                end
-
-                                TPL_POP_LOCAL,
-                                TPL_TEE_LOCAL: begin
-                                    if (stack_rat_en_i) begin
-                                        dst_loc_v   = local_reg_id(f0_lo_v[LOCAL_IDX_W-1:0]);
-                                        alias_haz_v = 1'b0;
-                                        for (int unsigned j = 0; j < STACK_DEPTH; j = j + 1) begin
-                                            if ((SP_W'(j) < after_pop_sp_v) &&
-                                                (cur_rat_v[j*6 +: 6] == dst_loc_v)) begin
-                                                alias_haz_v = 1'b1;
-                                            end
-                                        end
-
-                                        if (last_prod_v && (s_top0_v == last_prod_reg_v) &&
-                                            !alias_haz_v && !macro_cont_v) begin
-                                            // Stack-folding fusion: redirect prior lane's rd directly to local!
-                                            for (int unsigned p = 0; p < EMIT_W; p = p + 1) begin
-                                                if (last_prod_lane_v == SLOT_IDX_W'(p)) begin
-                                                    l_rd_c[p*6 +: 6] = dst_loc_v;
-                                                end
-                                            end
-                                            if (kind_v == TPL_POP_LOCAL) begin
-                                                cur_sp_v = after_pop_sp_v;
-                                            end else begin
-                                                do_write_v = 1'b1;
-                                                wr_idx_v   = idx0_v;
-                                                wr_reg_v   = dst_loc_v;
-                                                wr_dom_v   = d_top0_v;
-                                            end
-                                            folds_c            = folds_c + 4'd1;
-                                            last_prod_v        = 1'b0;
-                                            last_prod_imm_ok_v = 1'b0;
-                                        end else if (!alias_haz_v) begin
-                                            if (out_cnt_v >= 3'(EMIT_W)) begin
-                                                trap_any_c  = 1'b1;
-                                                trap_code_c = FAULT_EMIT_SLOT_OVF;
-                                                trap_pc_c   = s1_pc_w[i*64 +: 64];
-                                            end else begin
-                                                l_emode_c[i*2 +: 2] = LEMIT_ONE;
-                                                l_cls_c[i*3 +: 3]   = (d_top0_v == DOM_FP)  ? UOP_FP  :
-                                                                      (d_top0_v == DOM_VEC) ? UOP_VEC : UOP_ALU;
-                                                l_dom_c[i*2 +: 2]   = d_top0_v;
-                                                l_rd_c[i*6 +: 6]    = dst_loc_v;
-                                                l_rs1_c[i*6 +: 6]   = s_top0_v;
-                                                l_rs2_c[i*6 +: 6]   = (d_top0_v == DOM_FP) ? s_top0_v : 6'd0;
-                                                l_op_c[i*6 +: 6]    = (d_top0_v == DOM_FP)  ? mosaic_pkg::FP_SGNJ :
-                                                                      (d_top0_v == DOM_VEC) ? 6'd0 : mosaic_pkg::ALU_ADD;
-                                                l_mfirst_c[i]       = !cur_open_v;
-                                                l_mlast_c[i]        = !macro_cont_v;
-                                                cur_open_v          = macro_cont_v;
-                                                out_cnt_v           = out_cnt_v + 3'd1;
-                                                if (kind_v == TPL_POP_LOCAL) begin
-                                                    cur_sp_v = after_pop_sp_v;
-                                                end else begin
-                                                    do_write_v = 1'b1;
-                                                    wr_idx_v   = idx0_v;
-                                                    wr_reg_v   = dst_loc_v;
-                                                    wr_dom_v   = d_top0_v;
-                                                end
-                                                last_prod_v        = 1'b0;
-                                                last_prod_imm_ok_v = 1'b0;
-                                            end
-                                        end else begin
-                                            if ((out_cnt_v + 3'd2) > 3'(EMIT_W)) begin
-                                                trap_any_c  = 1'b1;
-                                                trap_code_c = FAULT_EMIT_SLOT_OVF;
-                                                trap_pc_c   = s1_pc_w[i*64 +: 64];
-                                            end else begin
-                                                cow_new_v           = temp_reg_id(cur_temp_v);
-                                                cur_temp_v          = cur_temp_v + 4'd1;
-                                                do_cow_v            = 1'b1;
-                                                cow_old_v           = dst_loc_v;
-                                                cow_lim_v           = after_pop_sp_v;
-                                                l_emode_c[i*2 +: 2] = LEMIT_COW2;
-                                                l_cls_c[i*3 +: 3]   = (d_top0_v == DOM_FP)  ? UOP_FP  :
-                                                                      (d_top0_v == DOM_VEC) ? UOP_VEC : UOP_ALU;
-                                                l_dom_c[i*2 +: 2]   = d_top0_v;
-                                                l_rd_c[i*6 +: 6]    = dst_loc_v;
-                                                l_rs1_c[i*6 +: 6]   = s_top0_v;
-                                                l_tmp0_c[i*6 +: 6]  = cow_new_v;
-                                                l_op_c[i*6 +: 6]    = (d_top0_v == DOM_FP)  ? mosaic_pkg::FP_SGNJ :
-                                                                      (d_top0_v == DOM_VEC) ? 6'd0 : mosaic_pkg::ALU_ADD;
-                                                l_mfirst_c[i]       = !cur_open_v;
-                                                l_mlast_c[i]        = !macro_cont_v;
-                                                cur_open_v          = macro_cont_v;
-                                                out_cnt_v           = out_cnt_v + 3'd2;
-                                                if (kind_v == TPL_POP_LOCAL) begin
-                                                    cur_sp_v = after_pop_sp_v;
-                                                end else begin
-                                                    do_write_v = 1'b1;
-                                                    wr_idx_v   = idx0_v;
-                                                    wr_reg_v   = dst_loc_v;
-                                                    wr_dom_v   = d_top0_v;
-                                                end
-                                                last_prod_v        = 1'b0;
-                                                last_prod_imm_ok_v = 1'b0;
-                                            end
-                                        end
-                                    end
-                                end
-
-                                TPL_PUSH_IMM: begin
-                                    if (out_cnt_v >= 3'(EMIT_W)) begin
-                                        trap_any_c  = 1'b1;
-                                        trap_code_c = FAULT_EMIT_SLOT_OVF;
-                                        trap_pc_c   = s1_pc_w[i*64 +: 64];
-                                    end else begin
-                                        dst_reg_v           = temp_reg_id(cur_temp_v);
-                                        cur_temp_v          = cur_temp_v + 4'd1;
-                                        l_emode_c[i*2 +: 2] = LEMIT_ONE;
-                                        l_cls_c[i*3 +: 3]   = (dom_v == DOM_FP)  ? UOP_FP  :
-                                                              (dom_v == DOM_VEC) ? UOP_VEC : UOP_ALU;
-                                        l_dom_c[i*2 +: 2]   = dom_v;
-                                        l_rd_c[i*6 +: 6]    = dst_reg_v;
-                                        l_use_imm_c[i]      = 1'b1;
-                                        l_op_c[i*6 +: 6]    = (dom_v == DOM_FP || dom_v == DOM_VEC)
-                                                              ? native_op_v : mosaic_pkg::ALU_PASSB;
-                                        l_op_flag0_c[i]     = op_flag0_v;
-                                        l_aux_c[i*3 +: 3]   = aux_ctrl_v;
-                                        l_mfirst_c[i]       = !cur_open_v;
-                                        l_mlast_c[i]        = !macro_cont_v;
-
-                                        if (stack_rat_en_i) begin
-                                            do_write_v = 1'b1;
-                                            wr_idx_v   = cur_sp_v[STACK_IDX_W-1:0];
-                                            wr_reg_v   = dst_reg_v;
-                                            wr_dom_v   = dom_v;
-                                            cur_sp_v   = cur_sp_v + SP_W'(1);
-                                        end
-                                        last_prod_v        = !macro_cont_v && !cur_open_v;
-                                        last_prod_lane_v   = SLOT_IDX_W'(i);
-                                        last_prod_reg_v    = dst_reg_v;
-                                        last_prod_imm_ok_v = (dom_v == DOM_INT) && !macro_cont_v && !cur_open_v;
-                                        cur_open_v         = macro_cont_v;
-                                        out_cnt_v          = out_cnt_v + 3'd1;
-                                    end
-                                end
-
-                                TPL_STACK_OP: begin
-                                    if (stack_rat_en_i) begin
-                                        case (native_op_v)
-                                            STK_DROP: begin
-                                                cur_sp_v           = after_pop_sp_v;
-                                                folds_c            = folds_c + 4'd1;
-                                                last_prod_v        = 1'b0;
-                                                last_prod_imm_ok_v = 1'b0;
-                                            end
-                                            STK_DUP: begin
-                                                do_write_v         = 1'b1;
-                                                wr_idx_v           = cur_sp_v[STACK_IDX_W-1:0];
-                                                wr_reg_v           = s_top0_v;
-                                                wr_dom_v           = d_top0_v;
-                                                cur_sp_v           = cur_sp_v + SP_W'(1);
-                                                folds_c            = folds_c + 4'd1;
-                                                last_prod_v        = 1'b0;
-                                                last_prod_imm_ok_v = 1'b0;
-                                            end
-                                            STK_SWAP: begin
-                                                do_swap_v          = 1'b1;
-                                                folds_c            = folds_c + 4'd1;
-                                                last_prod_v        = 1'b0;
-                                                last_prod_imm_ok_v = 1'b0;
-                                            end
-                                            STK_SELECT: begin
-                                                if ((out_cnt_v + 3'd3) > 3'(EMIT_W)) begin
-                                                    trap_any_c  = 1'b1;
-                                                    trap_code_c = FAULT_EMIT_SLOT_OVF;
-                                                    trap_pc_c   = s1_pc_w[i*64 +: 64];
-                                                end else begin
-                                                    dst_reg_v           = temp_reg_id(cur_temp_v + 4'd2);
-                                                    l_emode_c[i*2 +: 2] = LEMIT_ZIC3;
-                                                    l_cls_c[i*3 +: 3]   = UOP_ALU;
-                                                    l_dom_c[i*2 +: 2]   = DOM_INT;
-                                                    l_rd_c[i*6 +: 6]    = dst_reg_v;
-                                                    l_rs1_c[i*6 +: 6]   = s_top2_v;
-                                                    l_rs2_c[i*6 +: 6]   = s_top1_v;
-                                                    l_rs3_c[i*6 +: 6]   = s_top0_v;
-                                                    l_tmp0_c[i*6 +: 6]  = temp_reg_id(cur_temp_v);
-                                                    l_tmp1_c[i*6 +: 6]  = temp_reg_id(cur_temp_v + 4'd1);
-                                                    l_mfirst_c[i]       = !cur_open_v;
-                                                    l_mlast_c[i]        = !macro_cont_v;
-                                                    cur_temp_v          = cur_temp_v + 4'd3;
-
-                                                    do_write_v = 1'b1;
-                                                    wr_idx_v   = after_pop_sp_v[STACK_IDX_W-1:0];
-                                                    wr_reg_v   = dst_reg_v;
-                                                    wr_dom_v   = DOM_INT;
-                                                    cur_sp_v   = after_pop_sp_v + SP_W'(1);
-                                                    cur_open_v = macro_cont_v;
-                                                    out_cnt_v  = out_cnt_v + 3'd3;
-
-                                                    last_prod_v        = !macro_cont_v;
-                                                    last_prod_lane_v   = SLOT_IDX_W'(i);
-                                                    last_prod_reg_v    = dst_reg_v;
-                                                    last_prod_imm_ok_v = 1'b0;
-                                                end
-                                            end
-                                            default: begin
-                                                last_prod_v        = 1'b0;
-                                                last_prod_imm_ok_v = 1'b0;
-                                            end
-                                        endcase
-                                    end
-                                end
-
-                                TPL_ALU,
-                                TPL_MULDIV,
-                                TPL_FP,
-                                TPL_VEC,
-                                TPL_LINMEM_LOAD,
-                                TPL_LINMEM_STORE,
-                                TPL_LINMEM_AMO,
-                                TPL_BRANCH,
-                                TPL_REG_DIRECT: begin
-                                    if (kind_v == TPL_REG_DIRECT || !stack_rat_en_i) begin
-                                        rs1_v = s1_f0_w[i*64 + 8  +: 6];
-                                        rs2_v = s1_f0_w[i*64 + 16 +: 6];
-                                        rs3_v = s1_f0_w[i*64 + 24 +: 6];
-                                    end else begin
-                                        case (pop_cnt_v)
-                                            2'd1:    begin rs1_v = s_top0_v; rs2_v = 6'd0;     rs3_v = 6'd0;     end
-                                            2'd2:    begin rs1_v = s_top1_v; rs2_v = s_top0_v; rs3_v = 6'd0;     end
-                                            2'd3:    begin rs1_v = s_top2_v; rs2_v = s_top1_v; rs3_v = s_top0_v; end
-                                            default: begin rs1_v = 6'd0;     rs2_v = 6'd0;     rs3_v = 6'd0;     end
-                                        endcase
-                                    end
-
-                                    // Check in-place immediate folding from immediately preceding lane (i > 0):
-                                    if ((i > 0) && (kind_v == TPL_ALU) && stack_rat_en_i &&
-                                        (pop_cnt_v == 2'd2) && !use_imm_v && !is_ext_alu_v && !is_mmio_v &&
-                                        last_prod_v && last_prod_imm_ok_v &&
-                                        (last_prod_lane_v == SLOT_IDX_W'((i > 0) ? (i - 1) : 0)) &&
-                                        (rs2_v == last_prod_reg_v) && !cur_open_v) begin
-                                        // Cancel previous lane's PASSB and emit folded ALU-imm in lane i!
-                                        l_emode_c[((i > 0) ? (i - 1) : 0)*2 +: 2] = LEMIT_NONE;
-                                        dst_reg_v               = push_en_v ? last_prod_reg_v : 6'd0;
-                                        l_emode_c[i*2 +: 2]     = LEMIT_ONE;
-                                        l_cls_c[i*3 +: 3]       = UOP_ALU;
-                                        l_dom_c[i*2 +: 2]       = dom_v;
-                                        l_rd_c[i*6 +: 6]        = dst_reg_v;
-                                        l_rs1_c[i*6 +: 6]       = rs1_v;
-                                        l_rs2_c[i*6 +: 6]       = 6'd0;
-                                        l_rs3_c[i*6 +: 6]       = 6'd0;
-                                        l_op_c[i*6 +: 6]        = native_op_v;
-                                        l_use_imm_c[i]          = 1'b1;
-                                        l_imm_prev_c[i]         = 1'b1;
-                                        l_wr_aux6_c[i]          = wr_aux6_v;
-                                        l_rd_aux6_c[i]          = rd_aux6_v;
-                                        l_aux_c[i*3 +: 3]       = aux_ctrl_v;
-                                        l_mfirst_c[i]           = 1'b1;
-                                        l_mlast_c[i]            = !macro_cont_v;
-                                        cur_open_v              = macro_cont_v;
-
-                                        if (push_en_v) begin
-                                            do_write_v = 1'b1;
-                                            wr_idx_v   = after_pop_sp_v[STACK_IDX_W-1:0];
-                                            wr_reg_v   = dst_reg_v;
-                                            wr_dom_v   = dom_v;
-                                            cur_sp_v   = after_pop_sp_v + SP_W'(1);
-                                        end else begin
-                                            cur_sp_v   = after_pop_sp_v;
-                                        end
-                                        folds_c            = folds_c + 4'd1;
-                                        last_prod_v        = push_en_v && !macro_cont_v;
-                                        last_prod_lane_v   = SLOT_IDX_W'(i);
-                                        last_prod_reg_v    = dst_reg_v;
-                                        last_prod_imm_ok_v = 1'b0;
-                                    end else if (out_cnt_v >= 3'(EMIT_W)) begin
-                                        trap_any_c  = 1'b1;
-                                        trap_code_c = FAULT_EMIT_SLOT_OVF;
-                                        trap_pc_c   = s1_pc_w[i*64 +: 64];
-                                    end else begin
-                                        if (kind_v == TPL_REG_DIRECT || !stack_rat_en_i) begin
-                                            dst_reg_v = push_en_v ? f0_lo_v : 6'd0;
-                                        end else if (push_en_v) begin
-                                            dst_reg_v  = temp_reg_id(cur_temp_v);
-                                            cur_temp_v = cur_temp_v + 4'd1;
-                                        end else begin
-                                            dst_reg_v = 6'd0;
-                                        end
-
-                                        case (kind_v)
-                                            TPL_ALU:          uop_cls_v = UOP_ALU;
-                                            TPL_MULDIV:       uop_cls_v = UOP_MULDIV;
-                                            TPL_FP:           uop_cls_v = UOP_FP;
-                                            TPL_VEC:          uop_cls_v = UOP_VEC;
-                                            TPL_LINMEM_LOAD:  uop_cls_v = (dom_v == DOM_VEC) ? UOP_VEC : UOP_LOAD;
-                                            TPL_LINMEM_STORE: uop_cls_v = (dom_v == DOM_VEC) ? UOP_VEC : UOP_STORE;
-                                            TPL_LINMEM_AMO:   uop_cls_v = UOP_LOAD;
-                                            TPL_BRANCH:       uop_cls_v = UOP_BRANCH;
-                                            default:          uop_cls_v = is_sys_v ? UOP_SYSTEM : UOP_ALU;
-                                        endcase
-
-                                        l_emode_c[i*2 +: 2] = LEMIT_ONE;
-                                        l_cls_c[i*3 +: 3]   = uop_cls_v;
-                                        l_dom_c[i*2 +: 2]   = dom_v;
-                                        l_rd_c[i*6 +: 6]    = dst_reg_v;
-                                        l_rs1_c[i*6 +: 6]   = rs1_v;
-                                        l_rs2_c[i*6 +: 6]   = rs2_v;
-                                        l_rs3_c[i*6 +: 6]   = rs3_v;
-                                        l_op_c[i*6 +: 6]    = native_op_v;
-                                        l_msz_c[i*3 +: 3]   = aux_ctrl_v;
-                                        l_aux_c[i*3 +: 3]   = aux_ctrl_v;
-                                        l_use_imm_c[i]      = use_imm_v || p_is_linmem_w[i];
-                                        l_is_amo_c[i]       = (kind_v == TPL_LINMEM_AMO);
-                                        l_amo_aq_c[i]       = (kind_v == TPL_LINMEM_AMO || kind_v == TPL_LINMEM_LOAD) && op_flag0_v;
-                                        l_amo_rl_c[i]       = (kind_v == TPL_LINMEM_AMO || kind_v == TPL_LINMEM_STORE) && op_flag1_v;
-                                        l_ztso_c[i]         = p_is_linmem_w[i] && (ztso_en_i || ztso_force_v);
-                                        l_is_mmio_c[i]      = is_mmio_v;
-                                        l_is_linmem_c[i]    = p_is_linmem_w[i];
-                                        l_bounds_ok_c[i]    = p_is_linmem_w[i] && !p_oob_w[i];
-                                        l_is_ext_alu_c[i]   = is_ext_alu_v;
-                                        l_wr_aux6_c[i]      = wr_aux6_v;
-                                        l_rd_aux6_c[i]      = rd_aux6_v;
-                                        l_op_flag0_c[i]     = op_flag0_v;
-                                        l_op_flag1_c[i]     = op_flag1_v;
-                                        l_mfirst_c[i]       = !cur_open_v;
-                                        l_mlast_c[i]        = !macro_cont_v;
-                                        l_st_auth_c[i]      = p_side_eff_w[i] && !macro_cont_v;
-                                        cur_open_v          = macro_cont_v;
-
-                                        if (uses_stack_v) begin
-                                            if (push_en_v) begin
-                                                do_write_v = 1'b1;
-                                                wr_idx_v   = after_pop_sp_v[STACK_IDX_W-1:0];
-                                                wr_reg_v   = dst_reg_v;
-                                                wr_dom_v   = dom_v;
-                                                cur_sp_v   = after_pop_sp_v + SP_W'(1);
-                                            end else begin
-                                                cur_sp_v   = after_pop_sp_v;
-                                            end
-                                        end
-
-                                        out_cnt_v          = out_cnt_v + 3'd1;
-                                        last_prod_v        = uses_stack_v && push_en_v && !macro_cont_v &&
-                                                             (kind_v != TPL_LINMEM_STORE) &&
-                                                             (kind_v != TPL_BRANCH);
-                                        last_prod_lane_v   = SLOT_IDX_W'(i);
-                                        last_prod_reg_v    = dst_reg_v;
-                                        last_prod_imm_ok_v = 1'b0;
-                                    end
-                                end
-
-                                default: ;
+                                TPL_ALU:          uop_cls_v = UOP_ALU;
+                                TPL_MULDIV:       uop_cls_v = UOP_MULDIV;
+                                TPL_FP:           uop_cls_v = UOP_FP;
+                                TPL_VEC:          uop_cls_v = UOP_VEC;
+                                TPL_LINMEM_LOAD:  uop_cls_v = (dom_v == DOM_VEC) ? UOP_VEC : UOP_LOAD;
+                                TPL_LINMEM_STORE: uop_cls_v = (dom_v == DOM_VEC) ? UOP_VEC : UOP_STORE;
+                                TPL_LINMEM_AMO:   uop_cls_v = UOP_LOAD;
+                                TPL_BRANCH:       uop_cls_v = UOP_BRANCH;
+                                default:          uop_cls_v = p_is_sys_c[i] ? UOP_SYSTEM : UOP_ALU;
                             endcase
 
-                            // ONE single Stack-RAT vector update per lane
-                            for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
-                                if (do_cow_v && (SP_W'(s) < cow_lim_v) &&
-                                    (cur_rat_v[s*6 +: 6] == cow_old_v)) begin
-                                    cur_rat_v[s*6 +: 6] = cow_new_v;
-                                end
-                                if (do_swap_v) begin
-                                    if (STACK_IDX_W'(s) == idx0_v) begin
-                                        cur_rat_v[s*6 +: 6] = s_top1_v;
-                                        cur_dom_v[s*2 +: 2] = d_top1_v;
-                                    end else if (STACK_IDX_W'(s) == idx1_v) begin
-                                        cur_rat_v[s*6 +: 6] = s_top0_v;
-                                        cur_dom_v[s*2 +: 2] = d_top0_v;
-                                    end
-                                end else if (do_write_v && (STACK_IDX_W'(s) == wr_idx_v)) begin
-                                    cur_rat_v[s*6 +: 6] = wr_reg_v;
-                                    cur_dom_v[s*2 +: 2] = wr_dom_v;
-                                end
-                            end
+                            l_cls_c[i*3 +: 3]   = uop_cls_v;
+                            l_dom_c[i*2 +: 2]   = dom_v;
+                            l_rd_c[i*6 +: 6]    = dst_reg_v;
+                            l_rs1_c[i*6 +: 6]   = rs1_v;
+                            l_rs2_c[i*6 +: 6]   = rs2_v;
+                            l_rs3_c[i*6 +: 6]   = rs3_v;
+                            l_op_c[i*6 +: 6]    = native_op_v;
+                            l_msz_c[i*3 +: 3]   = aux_ctrl_v;
+                            l_aux_c[i*3 +: 3]   = aux_ctrl_v;
+                            l_use_imm_c[i]      = use_imm_v || p_is_linmem_w[i];
+                            l_is_amo_c[i]       = (kind_v == TPL_LINMEM_AMO);
+                            l_amo_aq_c[i]       = (kind_v == TPL_LINMEM_AMO || kind_v == TPL_LINMEM_LOAD) && p_op_flag0_c[i];
+                            l_amo_rl_c[i]       = (kind_v == TPL_LINMEM_AMO || kind_v == TPL_LINMEM_STORE) && p_op_flag1_c[i];
+                            l_ztso_c[i]         = p_is_linmem_w[i] && (ztso_en_i || p_ztso_force_c[i]);
+                            l_is_mmio_c[i]      = p_is_mmio_c[i];
+                            l_is_linmem_c[i]    = p_is_linmem_w[i];
+                            l_bounds_ok_c[i]    = p_is_linmem_w[i] && !p_oob_w[i];
+                            l_is_ext_alu_c[i]   = p_is_ext_alu_c[i];
+                            l_wr_aux6_c[i]      = p_wr_aux6_c[i];
+                            l_rd_aux6_c[i]      = p_rd_aux6_c[i];
+                            l_op_flag0_c[i]     = p_op_flag0_c[i];
+                            l_op_flag1_c[i]     = p_op_flag1_c[i];
+                            l_mfirst_c[i]       = !cur_open_v;
+                            l_mlast_c[i]        = !macro_cont_v;
+                            l_st_auth_c[i]      = p_side_eff_w[i] && !macro_cont_v;
                         end
+                    end
+
+                    default: ;
+                endcase
+
+                // Stack-folding rd redirect: at most one later lane j > i targets lane i
+                for (int unsigned j = 0; j < EMIT_W; j = j + 1) begin
+                    if ((j > i) && p_stk_fold_c[j] && (p_lp_lane_c[j] == SLOT_IDX_W'(i))) begin
+                        l_rd_c[i*6 +: 6] = p_dst_loc_c[j];
                     end
                 end
             end
         end
+    end
 
-        if (trap_any_c || flush_i || rollback_valid_i || cfg_clear_all_i || native_bypass_c) begin
-            l_emode_c      = '0;
-            emitted_uops_c = 3'd0;
-            next_sp_c      = sp_depth_q;
-            next_temp_c    = temp_alloc_ptr_q;
-            next_rat_c     = stack_rat_q;
-            next_dom_c     = stack_dom_q;
-            next_open_c    = 1'b0;
-        end else begin
-            emitted_uops_c = out_cnt_v;
-            next_sp_c      = cur_sp_v;
-            next_temp_c    = cur_temp_v;
-            next_rat_c     = cur_rat_v;
-            next_dom_c     = cur_dom_v;
-            next_open_c    = cur_open_v;
+    // Stage 1A-3: Compact Single-Pass 16-Slot Stack-RAT Commit (ZERO extra rat_get muxes!)
+    always_comb begin : comb_rat_commit
+        logic [5:0] slot_r_v;
+        logic [1:0] slot_d_v;
+        for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
+            slot_r_v = stack_rat_q[s*6 +: 6];
+            slot_d_v = stack_dom_q[s*2 +: 2];
+            for (int unsigned p = 0; p < EMIT_W; p = p + 1) begin
+                if (act_cow_c[p] && (SP_W'(s) < p_after_pop_c[p]) && (slot_r_v == p_dst_loc_c[p])) begin
+                    slot_r_v = act_cow_new_c[p];
+                end
+                if (act_swap_en_c[p]) begin
+                    if (STACK_IDX_W'(s) == p_idx0_c[p]) begin
+                        slot_r_v = act_sr1_c[p];
+                        slot_d_v = act_sd1_c[p];
+                    end else if (STACK_IDX_W'(s) == p_idx1_c[p]) begin
+                        slot_r_v = act_sr0_c[p];
+                        slot_d_v = act_sd0_c[p];
+                    end
+                end else if (act_wr_en_c[p] && (STACK_IDX_W'(s) == act_widx_c[p])) begin
+                    slot_r_v = act_wreg_c[p];
+                    slot_d_v = act_wdom_c[p];
+                end
+            end
+            next_rat_c[s*6 +: 6] = slot_r_v;
+            next_dom_c[s*2 +: 2] = slot_d_v;
         end
     end
 
@@ -1148,56 +1497,54 @@ module mosaic_chimera_emitter #(
     logic [EMIT_W*2-1:0]           slot_sub_c; // 0=normal/first, 1=second(CoW/Zic), 2=third(Zic)
 
     always_comb begin : comb_compact_map
-        logic [2:0] pos_v;
+        logic [3:0] pos_v;
         logic [1:0] m_v;
 
         slot_valid_c = {EMIT_W{1'b0}};
         slot_src_c   = '0;
         slot_sub_c   = '0;
-        pos_v        = 3'd0;
+        pos_v        = 4'd0;
         m_v          = LEMIT_NONE;
 
         for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
-            m_v = l_emode_c[i*2 +: 2];
+            m_v   = l_emode_c[i*2 +: 2];
+            pos_v = p_lane_slot_pos_c[i];
             if (m_v == LEMIT_ONE) begin
                 for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-                    if (pos_v == 3'(k)) begin
+                    if (pos_v == 4'(k)) begin
                         slot_valid_c[k]                        = 1'b1;
                         slot_src_c[k*SLOT_IDX_W +: SLOT_IDX_W] = SLOT_IDX_W'(i);
                         slot_sub_c[k*2 +: 2]                   = 2'd0;
                     end
                 end
-                pos_v = pos_v + 3'd1;
             end else if (m_v == LEMIT_COW2) begin
                 for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-                    if (pos_v == 3'(k)) begin
+                    if (pos_v == 4'(k)) begin
                         slot_valid_c[k]                        = 1'b1;
                         slot_src_c[k*SLOT_IDX_W +: SLOT_IDX_W] = SLOT_IDX_W'(i);
                         slot_sub_c[k*2 +: 2]                   = 2'd1; // CoW save uop
-                    end else if ((pos_v + 3'd1) == 3'(k)) begin
+                    end else if ((pos_v + 4'd1) == 4'(k)) begin
                         slot_valid_c[k]                        = 1'b1;
                         slot_src_c[k*SLOT_IDX_W +: SLOT_IDX_W] = SLOT_IDX_W'(i);
                         slot_sub_c[k*2 +: 2]                   = 2'd0; // Local write uop
                     end
                 end
-                pos_v = pos_v + 3'd2;
             end else if (m_v == LEMIT_ZIC3) begin
                 for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-                    if (pos_v == 3'(k)) begin
+                    if (pos_v == 4'(k)) begin
                         slot_valid_c[k]                        = 1'b1;
                         slot_src_c[k*SLOT_IDX_W +: SLOT_IDX_W] = SLOT_IDX_W'(i);
                         slot_sub_c[k*2 +: 2]                   = 2'd1; // czero.eqz
-                    end else if ((pos_v + 3'd1) == 3'(k)) begin
+                    end else if ((pos_v + 4'd1) == 4'(k)) begin
                         slot_valid_c[k]                        = 1'b1;
                         slot_src_c[k*SLOT_IDX_W +: SLOT_IDX_W] = SLOT_IDX_W'(i);
                         slot_sub_c[k*2 +: 2]                   = 2'd2; // czero.nez
-                    end else if ((pos_v + 3'd2) == 3'(k)) begin
+                    end else if ((pos_v + 4'd2) == 4'(k)) begin
                         slot_valid_c[k]                        = 1'b1;
                         slot_src_c[k*SLOT_IDX_W +: SLOT_IDX_W] = SLOT_IDX_W'(i);
                         slot_sub_c[k*2 +: 2]                   = 2'd3; // or
                     end
                 end
-                pos_v = pos_v + 3'd3;
             end
         end
     end
@@ -1362,8 +1709,9 @@ module mosaic_chimera_emitter #(
         assign emit_rs1_o[k*6 +: 6]     = slot_valid_c[k] ? rs1_c  : 6'd0;
         assign emit_rs2_o[k*6 +: 6]     = slot_valid_c[k] ? rs2_c  : 6'd0;
         assign emit_rs3_o[k*6 +: 6]     = slot_valid_c[k] ? rs3_c  : 6'd0;
-        assign emit_imm_o[k*64 +: 64]   = slot_valid_c[k] ? imm_c  : 64'd0;
-        assign emit_pc_o[k*64 +: 64]    = slot_valid_c[k] ? pc_c   : 64'd0;
+        // Bulk 64b imm/pc are qualified by emit_valid_o[k] (removes 512 loads from trap_any_c!)
+        assign emit_imm_o[k*64 +: 64]   = imm_c;
+        assign emit_pc_o[k*64 +: 64]    = pc_c;
         assign emit_op_o[k*6 +: 6]      = slot_valid_c[k] ? op_c   : 6'd0;
         assign emit_mem_size_o[k*3 +: 3]= slot_valid_c[k] ? msz_c  : MSZ_4B;
         assign emit_aux_ctrl_o[k*3 +: 3]= slot_valid_c[k] ? aux_c  : 3'd0;
@@ -1407,6 +1755,21 @@ module mosaic_chimera_emitter #(
             end
         end
     end
+
+    // Carry-select 32-bit telemetry counter pre-incrementers (removes 28b carry chain off critical path!)
+    logic [27:0] guest_ctr_hi_inc_c;
+    logic [27:0] emit_ctr_hi_inc_c;
+    logic [27:0] fold_ctr_hi_inc_c;
+    logic [4:0]  guest_ctr_lo_sum_c;
+    logic [4:0]  emit_ctr_lo_sum_c;
+    logic [4:0]  fold_ctr_lo_sum_c;
+
+    assign guest_ctr_hi_inc_c = guest_op_ctr_q[31:4] + 28'd1;
+    assign emit_ctr_hi_inc_c  = emit_uop_ctr_q[31:4] + 28'd1;
+    assign fold_ctr_hi_inc_c  = fold_ctr_q[31:4]     + 28'd1;
+    assign guest_ctr_lo_sum_c = {1'b0, guest_op_ctr_q[3:0]} + {2'b00, guest_ops_c};
+    assign emit_ctr_lo_sum_c  = {1'b0, emit_uop_ctr_q[3:0]} + {2'b00, emitted_uops_c};
+    assign fold_ctr_lo_sum_c  = {1'b0, fold_ctr_q[3:0]}     + {1'b0,  folds_c};
 
     // -------------------------------------------------------------------------
     // Sequential control, packed Stack-RAT, O(1) checkpoint/rollback & bounds
@@ -1500,21 +1863,22 @@ module mosaic_chimera_emitter #(
                 stack_dom_q      <= rb_ckpt_dom_c;
             end else if (flush_i || cfg_clear_all_i) begin
                 macro_open_q <= 1'b0;
-            end else if (s1_advance_c) begin
-                if (trap_any_c) begin
-                    macro_open_q <= 1'b0;
-                    if (trap_is_oob_c) begin
-                        oob_trap_ctr_q <= oob_trap_ctr_q + 32'd1;
-                    end
-                end else begin
-                    sp_depth_q       <= next_sp_c;
-                    temp_alloc_ptr_q <= next_temp_c;
-                    stack_rat_q      <= next_rat_c;
-                    stack_dom_q      <= next_dom_c;
-                    macro_open_q     <= next_open_c;
-                    guest_op_ctr_q   <= guest_op_ctr_q + {29'd0, guest_ops_c};
-                    emit_uop_ctr_q   <= emit_uop_ctr_q + {29'd0, emitted_uops_c};
-                    fold_ctr_q       <= fold_ctr_q     + {28'd0, folds_c};
+            end else if (s1_out_advance_c && !trap_any_c) begin
+                sp_depth_q       <= next_sp_c;
+                temp_alloc_ptr_q <= next_temp_c;
+                stack_rat_q      <= next_rat_c;
+                stack_dom_q      <= next_dom_c;
+                macro_open_q     <= next_open_c;
+                guest_op_ctr_q   <= {guest_ctr_lo_sum_c[4] ? guest_ctr_hi_inc_c : guest_op_ctr_q[31:4],
+                                     guest_ctr_lo_sum_c[3:0]};
+                emit_uop_ctr_q   <= {emit_ctr_lo_sum_c[4]  ? emit_ctr_hi_inc_c  : emit_uop_ctr_q[31:4],
+                                     emit_ctr_lo_sum_c[3:0]};
+                fold_ctr_q       <= {fold_ctr_lo_sum_c[4]  ? fold_ctr_hi_inc_c  : fold_ctr_q[31:4],
+                                     fold_ctr_lo_sum_c[3:0]};
+            end else if (s1_active_c && trap_any_c) begin
+                macro_open_q <= 1'b0;
+                if (trap_is_oob_c) begin
+                    oob_trap_ctr_q <= oob_trap_ctr_q + 32'd1;
                 end
             end
         end

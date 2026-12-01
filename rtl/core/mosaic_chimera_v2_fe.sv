@@ -845,6 +845,15 @@ module mosaic_chimera_v2_fe #(
         end
     end
 
+    // Pre-incremented 32-bit C-Stack telemetry counters (keeps adders off control paths)
+    logic [31:0] cstack_push_ctr_inc_c;
+    logic [31:0] cstack_pop_ctr_inc_c;
+    logic [31:0] cstack_rb_ctr_inc_c;
+
+    assign cstack_push_ctr_inc_c = cstack_push_ctr_q + 32'd1;
+    assign cstack_pop_ctr_inc_c  = cstack_pop_ctr_q  + 32'd1;
+    assign cstack_rb_ctr_inc_c   = cstack_rb_ctr_q   + 32'd1;
+
     always_ff @(posedge clk_i) begin : ff_cstack_ctrl
         if (!rst_n_i) begin
             cstack_sp_q         <= '0;
@@ -874,14 +883,14 @@ module mosaic_chimera_v2_fe #(
 
             if (rollback_valid_i) begin
                 cstack_sp_q     <= cstack_rb_sp_c;
-                cstack_rb_ctr_q <= cstack_rb_ctr_q + 32'd1;
+                cstack_rb_ctr_q <= cstack_rb_ctr_inc_c;
             end else if (cstack_active_c && !cstack_trap_c) begin
                 cstack_sp_q <= cstack_next_sp_c;
                 if (cstack_do_push_c) begin
-                    cstack_push_ctr_q <= cstack_push_ctr_q + 32'd1;
+                    cstack_push_ctr_q <= cstack_push_ctr_inc_c;
                 end
                 if (cstack_do_pop_c) begin
-                    cstack_pop_ctr_q <= cstack_pop_ctr_q + 32'd1;
+                    cstack_pop_ctr_q <= cstack_pop_ctr_inc_c;
                 end
             end
         end
@@ -937,6 +946,20 @@ module mosaic_chimera_v2_fe #(
     logic [63:0]            fe_fault_pc_q;
 
     logic [31:0]            superblock_ctr_q;
+    logic [31:0]            superblock_ctr_inc_c;
+    assign superblock_ctr_inc_c = superblock_ctr_q + 32'd1;
+
+    // Bubble-free II=1 Pipeline Register Cut between DuC/BBUF and Emitter Stage-0
+    //   * `fe_emit_valid_q` is resettable & cleared in 1 cycle on flush/rollback/trap.
+    //   * Bulk payload regs are clock-only unreset (`slang-tidy` [RegisterHasNoReset] clean).
+    logic [EMIT_W-1:0]           fe_emit_valid_q;
+    logic [EMIT_W*TPL_IDX_W-1:0] fe_emit_tpl_q;
+    logic [EMIT_W*64-1:0]        fe_emit_pc_q;
+    logic [EMIT_W*5-1:0]         fe_emit_len_q;
+    logic [EMIT_W*64-1:0]        fe_emit_f0_q;
+    logic [EMIT_W*64-1:0]        fe_emit_f1_q;
+    logic                        fe_emit_can_accept_c;
+    logic                        fe_emit_flush_c;
 
     // Combinational decode & superblock packing helpers
     logic                   warm_duc_hit_c;
@@ -945,6 +968,7 @@ module mosaic_chimera_v2_fe #(
     logic                   warm_fire_c;
     logic                   perm_fault_now_c;
     logic                   fe_clear_pipe_c;
+    logic [63:0]            bbuf_end_pc_c;
 
     // ParseVM decoded fields
     logic [TPL_IDX_W-1:0]   dec_tpl_id_c;
@@ -958,8 +982,12 @@ module mosaic_chimera_v2_fe #(
     logic                   dec_can_append_c;
     logic [5:0]             dec_next_len_sum_c;
 
-    assign fe_clear_pipe_c = native_bypass_c || flush_i || rollback_valid_i ||
-                             ctrl_cfg_clear_all_w || ctrl_freeze_w || cstack_trap_c;
+    assign fe_clear_pipe_c      = native_bypass_c || flush_i || rollback_valid_i ||
+                                  ctrl_cfg_clear_all_w || ctrl_freeze_w || cstack_trap_c;
+    assign fe_emit_flush_c      = native_bypass_c || flush_i || rollback_valid_i ||
+                                  ctrl_cfg_clear_all_w || cstack_trap_c || fe_fault_valid_q;
+    assign fe_emit_can_accept_c = (!(|fe_emit_valid_q)) || emit_in_ready_w;
+    assign bbuf_end_pc_c        = bbuf_base_pc_q + {59'd0, bbuf_total_len_q};
 
     // ParseVM result unpacking (supports full 8-bit template IDs via field3[8:0])
     assign dec_tpl_id_c       = parse_f3_w[8]
@@ -979,7 +1007,7 @@ module mosaic_chimera_v2_fe #(
                                 ? 1'b1
                                 : (bbuf_compact_q && dec_fits_compact_c &&
                                    (bbuf_cnt_q < 3'(EMIT_W)) &&
-                                   (pend_pc_q == (bbuf_base_pc_q + {59'd0, bbuf_total_len_q})) &&
+                                   (pend_pc_q == bbuf_end_pc_c) &&
                                    (dec_next_len_sum_c <= 6'd31) &&
                                    (pend_phys_page_q == bbuf_phys_page_q) &&
                                    (pend_asid_q == bbuf_asid_q) &&
@@ -988,7 +1016,7 @@ module mosaic_chimera_v2_fe #(
     // Stage-0 pre-DuC lookup & drain decode (zero feedback from cbc_hit_w!)
     logic fetch_discont_c;
     assign fetch_discont_c    = fetch_valid_i && (bbuf_cnt_q != 3'd0) &&
-                                ((fetch_pc_i != (bbuf_base_pc_q + {59'd0, bbuf_total_len_q})) ||
+                                ((fetch_pc_i != bbuf_end_pc_c) ||
                                  (fetch_phys_page_i != bbuf_phys_page_q) ||
                                  (fetch_asid_i != bbuf_asid_q) ||
                                  (fetch_code_gen_i != bbuf_code_gen_q) ||
@@ -1005,7 +1033,7 @@ module mosaic_chimera_v2_fe #(
 
     assign bbuf_fire_c        = fe_active_c && !fe_clear_pipe_c &&
                                 (fe_state_q == FE_IDLE) && bbuf_need_drain_c &&
-                                emit_in_ready_w;
+                                fe_emit_can_accept_c;
 
     assign perm_fault_now_c   = fe_active_c && !fe_clear_pipe_c &&
                                 (fe_state_q == FE_IDLE) && !bbuf_need_drain_c &&
@@ -1015,7 +1043,7 @@ module mosaic_chimera_v2_fe #(
 
     // Post-DuC hit/miss dispatch (strictly downstream of cbc_hit_w)
     assign warm_duc_hit_c     = cbc_lookup_valid_c && cbc_hit_w;
-    assign warm_fire_c        = warm_duc_hit_c && emit_in_ready_w;
+    assign warm_fire_c        = warm_duc_hit_c && fe_emit_can_accept_c;
     assign parse_req_valid_c  = fe_active_c && !fe_clear_pipe_c &&
                                 (fe_state_q == FE_IDLE) && !bbuf_need_drain_c &&
                                 !spill_valid_q && fetch_valid_i && fetch_exec_perm_ok_i &&
@@ -1034,6 +1062,8 @@ module mosaic_chimera_v2_fe #(
         logic [63:0] pack_word_v [0:3];
         logic [4:0]  lane_off_v;
         logic [2:0]  lane_len_m1_v;
+        logic [58:0] fetch_pc_hi_inc_v;
+        logic [5:0]  w_pc_lo_sum_v;
 
         emit_in_valid_c  = {EMIT_W{1'b0}};
         emit_in_tpl_id_c = {(EMIT_W*TPL_IDX_W){1'b0}};
@@ -1042,14 +1072,16 @@ module mosaic_chimera_v2_fe #(
         emit_in_f0_c     = {(EMIT_W*64){1'b0}};
         emit_in_f1_c     = {(EMIT_W*64){1'b0}};
 
-        warm_cnt_m1_v    = {1'b0, cbc_tpl_id_w[1:0]};
-        warm_compact_v   = cbc_tpl_id_w[2];
-        w_lane_v         = 64'd0;
-        w_f0_sext_v      = 64'd0;
-        w_f1_sext_v      = 64'd0;
-        w_pc_off_v       = 5'd0;
-        w_len_v          = 5'd1;
-        w_is_lm_v        = 1'b0;
+        warm_cnt_m1_v     = {1'b0, cbc_tpl_id_w[1:0]};
+        warm_compact_v    = cbc_tpl_id_w[2];
+        w_lane_v          = 64'd0;
+        w_f0_sext_v       = 64'd0;
+        w_f1_sext_v       = 64'd0;
+        w_pc_off_v        = 5'd0;
+        w_len_v           = 5'd1;
+        w_is_lm_v         = 1'b0;
+        fetch_pc_hi_inc_v = fetch_pc_i[63:5] + 59'd1;
+        w_pc_lo_sum_v     = 6'd0;
 
         if (warm_fire_c) begin
             if (!warm_compact_v) begin
@@ -1069,18 +1101,20 @@ module mosaic_chimera_v2_fe #(
                         2:       w_lane_v = cbc_f2_w;
                         default: w_lane_v = cbc_f3_w;
                     endcase
-                    w_pc_off_v  = w_lane_v[12:8];
-                    w_len_v     = {2'b00, w_lane_v[15:13]} + 5'd1;
-                    w_is_lm_v   = w_lane_v[39];
-                    w_f0_sext_v = {{41{w_lane_v[38]}}, w_lane_v[38:16]};
-                    w_f1_sext_v = {{40{w_lane_v[63]}}, w_lane_v[63:40]};
+                    w_pc_off_v    = w_lane_v[12:8];
+                    w_len_v       = {2'b00, w_lane_v[15:13]} + 5'd1;
+                    w_is_lm_v     = w_lane_v[39];
+                    w_f0_sext_v   = {{41{w_lane_v[38]}}, w_lane_v[38:16]};
+                    w_f1_sext_v   = {{40{w_lane_v[63]}}, w_lane_v[63:40]};
+                    w_pc_lo_sum_v = {1'b0, fetch_pc_i[4:0]} + {1'b0, w_pc_off_v};
                     if (3'(k) <= warm_cnt_m1_v) begin
-                        emit_in_valid_c[k]                    = 1'b1;
+                        emit_in_valid_c[k]                         = 1'b1;
                         emit_in_tpl_id_c[k*TPL_IDX_W +: TPL_IDX_W] = w_lane_v[TPL_IDX_W-1:0];
-                        emit_in_pc_c[k*64 +: 64]              = fetch_pc_i + {59'd0, w_pc_off_v};
-                        emit_in_len_c[k*5 +: 5]               = w_len_v;
-                        emit_in_f0_c[k*64 +: 64]              = w_is_lm_v ? fetch_linmem_addr_i : w_f0_sext_v;
-                        emit_in_f1_c[k*64 +: 64]              = w_f1_sext_v;
+                        emit_in_pc_c[k*64 +: 64]                   = {w_pc_lo_sum_v[5] ? fetch_pc_hi_inc_v : fetch_pc_i[63:5],
+                                                                      w_pc_lo_sum_v[4:0]};
+                        emit_in_len_c[k*5 +: 5]                    = w_len_v;
+                        emit_in_f0_c[k*64 +: 64]                   = w_is_lm_v ? fetch_linmem_addr_i : w_f0_sext_v;
+                        emit_in_f1_c[k*64 +: 64]                   = w_f1_sext_v;
                     end
                 end
             end
@@ -1187,12 +1221,20 @@ module mosaic_chimera_v2_fe #(
             fe_fault_pc_q      <= 64'd0;
             ext_cfg_reject_q   <= 1'b0;
             superblock_ctr_q   <= 32'd0;
+            fe_emit_valid_q    <= {EMIT_W{1'b0}};
         end else begin
             fe_fault_valid_q <= 1'b0;
             fe_fault_code_q  <= FAULT_NONE;
             fe_fault_pc_q    <= 64'd0;
             ext_cfg_reject_q <= cfg_valid_i && cfg_op_i[2] &&
                                 (!ext_cfg_is_lut_c || !ext_cfg_sram_ok_c);
+
+            // Registered II=1 Emitter Input Queue Valid Control
+            if (fe_emit_flush_c) begin
+                fe_emit_valid_q <= {EMIT_W{1'b0}};
+            end else if (fe_emit_can_accept_c) begin
+                fe_emit_valid_q <= emit_in_valid_c;
+            end
 
             if (fe_clear_pipe_c || !fe_active_c) begin
                 fe_state_q    <= FE_IDLE;
@@ -1203,27 +1245,29 @@ module mosaic_chimera_v2_fe #(
                 spill_valid_q <= 1'b0;
             end else begin
                 if (warm_fire_c) begin
-                    superblock_ctr_q <= superblock_ctr_q + 32'd1;
+                    superblock_ctr_q <= superblock_ctr_inc_c;
                 end
 
                 if (bbuf_fire_c) begin
-                    superblock_ctr_q <= superblock_ctr_q + 32'd1;
+                    superblock_ctr_q <= superblock_ctr_inc_c;
+                    // Copy spill payload unconditionally on bbuf_fire_c (guarded by bbuf_cnt_q!)
+                    // Cuts spill_valid_q fanout from 356 -> ~10 (~0.75 ns saved!)
+                    bbuf_base_pc_q   <= spill_pc_q;
+                    bbuf_asid_q      <= spill_asid_q;
+                    bbuf_phys_page_q <= spill_phys_page_q;
+                    bbuf_code_gen_q  <= spill_code_gen_q;
+                    bbuf_exec_perm_q <= spill_exec_perm_q;
+                    bbuf_tpl_q[0]    <= spill_tpl_q;
+                    bbuf_pc_q[0]     <= spill_pc_q;
+                    bbuf_len_q[0]    <= spill_len_q;
+                    bbuf_f0_q[0]     <= spill_f0_q;
+                    bbuf_f1_q[0]     <= spill_f1_q;
+                    bbuf_linmem_q[0] <= spill_linmem_q;
                     if (spill_valid_q) begin
                         bbuf_cnt_q       <= 3'd1;
                         bbuf_ready_q     <= !spill_compact_q || spill_break_q;
                         bbuf_compact_q   <= spill_compact_q;
                         bbuf_total_len_q <= spill_len_q;
-                        bbuf_base_pc_q   <= spill_pc_q;
-                        bbuf_asid_q      <= spill_asid_q;
-                        bbuf_phys_page_q <= spill_phys_page_q;
-                        bbuf_code_gen_q  <= spill_code_gen_q;
-                        bbuf_exec_perm_q <= spill_exec_perm_q;
-                        bbuf_tpl_q[0]    <= spill_tpl_q;
-                        bbuf_pc_q[0]     <= spill_pc_q;
-                        bbuf_len_q[0]    <= spill_len_q;
-                        bbuf_f0_q[0]     <= spill_f0_q;
-                        bbuf_f1_q[0]     <= spill_f1_q;
-                        bbuf_linmem_q[0] <= spill_linmem_q;
                         spill_valid_q    <= 1'b0;
                     end else begin
                         bbuf_cnt_q       <= 3'd0;
@@ -1312,6 +1356,22 @@ module mosaic_chimera_v2_fe #(
         end
     end
 
+    // Clock-only UNRESET payload registers for II=1 DuC/BBUF -> Emitter decouple stage
+    // (always guarded by resettable `fe_emit_valid_q`; `slang-tidy` [RegisterHasNoReset] clean).
+    // Per-lane enable (!fe_emit_valid_q[k] || emit_in_ready_w) removes ParseVM/DuC decode
+    // from FF clock-enable pins and splits 800-bit DE fanout into 4x <=205-bit lanes.
+    always_ff @(posedge clk_i) begin : ff_fe_emit_payload
+        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+            if (!fe_emit_valid_q[k] || emit_in_ready_w) begin
+                fe_emit_tpl_q[k*TPL_IDX_W +: TPL_IDX_W] <= emit_in_tpl_id_c[k*TPL_IDX_W +: TPL_IDX_W];
+                fe_emit_pc_q[k*64 +: 64]                <= emit_in_pc_c[k*64 +: 64];
+                fe_emit_len_q[k*5 +: 5]                 <= emit_in_len_c[k*5 +: 5];
+                fe_emit_f0_q[k*64 +: 64]                <= emit_in_f0_c[k*64 +: 64];
+                fe_emit_f1_q[k*64 +: 64]                <= emit_in_f1_c[k*64 +: 64];
+            end
+        end
+    end
+
     // -------------------------------------------------------------------------
     // 6. 4-Wide Native RVA23 Micro-Op Emitter (`mosaic_chimera_emitter`)
     // -------------------------------------------------------------------------
@@ -1348,13 +1408,13 @@ module mosaic_chimera_v2_fe #(
         .rollback_valid_i   (rollback_valid_i && !native_bypass_c),
         .rollback_to_arch_i (rollback_to_arch_i),
         .rollback_ckpt_id_i (rollback_ckpt_id_i),
-        .in_valid_i         (emit_in_valid_c),
+        .in_valid_i         (fe_emit_valid_q),
         .in_ready_o         (emit_in_ready_w),
-        .in_tpl_id_i        (emit_in_tpl_id_c),
-        .in_pc_i            (emit_in_pc_c),
-        .in_len_i           (emit_in_len_c),
-        .in_field0_i        (emit_in_f0_c),
-        .in_field1_i        (emit_in_f1_c),
+        .in_tpl_id_i        (fe_emit_tpl_q),
+        .in_pc_i            (fe_emit_pc_q),
+        .in_len_i           (fe_emit_len_q),
+        .in_field0_i        (fe_emit_f0_q),
+        .in_field1_i        (fe_emit_f1_q),
         .emit_valid_o       (emit_valid_w),
         .emit_class_o       (emit_class_o),
         .emit_domain_o      (emit_domain_o),
@@ -1421,7 +1481,8 @@ module mosaic_chimera_v2_fe #(
     // 7. Top-Level Status, Trap Arbitration & Telemetry Assignments
     // -------------------------------------------------------------------------
     assign fe_macro_inflight_c = !native_bypass_c &&
-                                 (emit_macro_inflight_w || (fe_state_q != FE_IDLE) ||
+                                 (emit_macro_inflight_w || (|fe_emit_valid_q) ||
+                                  (fe_state_q != FE_IDLE) ||
                                   (bbuf_cnt_q != 3'd0) || spill_valid_q || parse_busy_w);
 
     assign cfg_ready_o            = ctrl_cfg_ready_w;

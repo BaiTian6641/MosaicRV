@@ -213,20 +213,26 @@ module mosaic_chimera_cbc #(
         end
     endfunction
 
-    // Constant-index mux helper (zero `$shiftx` x-bits in AIGER formal, zero fake `$mem_v2`)
+    // Balanced binary-tree mux helpers (O(log N) depth, zero `$shiftx` x-bits in AIGER formal)
     function automatic logic [43:0] read_pg_ppn(
         input logic [EFF_PG_N-1:0][43:0] tbl,
         input logic [PG_IDX_W-1:0]       idx
     );
-        logic [43:0] res_v;
+        logic [15:0][43:0] p0_v;
+        logic [7:0][43:0]  l1_v;
+        logic [3:0][43:0]  l2_v;
+        logic [1:0][43:0]  l3_v;
+        logic [3:0]        i4_v;
         begin
-            res_v = 44'd0;
+            p0_v = '0;
             for (int unsigned p = 0; p < EFF_PG_N; p = p + 1) begin
-                if (idx == PG_IDX_W'(p)) begin
-                    res_v = tbl[p];
-                end
+                p0_v[p] = tbl[p];
             end
-            read_pg_ppn = res_v;
+            i4_v = 4'(idx);
+            for (int unsigned j = 0; j < 8; j = j + 1) l1_v[j] = i4_v[0] ? p0_v[2*j + 1] : p0_v[2*j];
+            for (int unsigned j = 0; j < 4; j = j + 1) l2_v[j] = i4_v[1] ? l1_v[2*j + 1] : l1_v[2*j];
+            for (int unsigned j = 0; j < 2; j = j + 1) l3_v[j] = i4_v[2] ? l2_v[2*j + 1] : l2_v[2*j];
+            read_pg_ppn = i4_v[3] ? l3_v[1] : l3_v[0];
         end
     endfunction
 
@@ -234,15 +240,29 @@ module mosaic_chimera_cbc #(
         input logic [EFF_SETS-1:0][PG_IDX_W-1:0] arr,
         input logic [SET_W-1:0]                  s_idx
     );
-        logic [PG_IDX_W-1:0] res_v;
+        logic [255:0][PG_IDX_W-1:0] p0_v;
+        logic [127:0][PG_IDX_W-1:0] l1_v;
+        logic [63:0][PG_IDX_W-1:0]  l2_v;
+        logic [31:0][PG_IDX_W-1:0]  l3_v;
+        logic [15:0][PG_IDX_W-1:0]  l4_v;
+        logic [7:0][PG_IDX_W-1:0]   l5_v;
+        logic [3:0][PG_IDX_W-1:0]   l6_v;
+        logic [1:0][PG_IDX_W-1:0]   l7_v;
+        logic [7:0]                 i8_v;
         begin
-            res_v = {PG_IDX_W{1'b0}};
+            p0_v = '0;
             for (int unsigned s = 0; s < EFF_SETS; s = s + 1) begin
-                if (s_idx == SET_W'(s)) begin
-                    res_v = arr[s];
-                end
+                p0_v[s] = arr[s];
             end
-            read_ent_pg = res_v;
+            i8_v = 8'(s_idx);
+            for (int unsigned j = 0; j < 128; j = j + 1) l1_v[j] = i8_v[0] ? p0_v[2*j + 1] : p0_v[2*j];
+            for (int unsigned j = 0; j < 64;  j = j + 1) l2_v[j] = i8_v[1] ? l1_v[2*j + 1] : l1_v[2*j];
+            for (int unsigned j = 0; j < 32;  j = j + 1) l3_v[j] = i8_v[2] ? l2_v[2*j + 1] : l2_v[2*j];
+            for (int unsigned j = 0; j < 16;  j = j + 1) l4_v[j] = i8_v[3] ? l3_v[2*j + 1] : l3_v[2*j];
+            for (int unsigned j = 0; j < 8;   j = j + 1) l5_v[j] = i8_v[4] ? l4_v[2*j + 1] : l4_v[2*j];
+            for (int unsigned j = 0; j < 4;   j = j + 1) l6_v[j] = i8_v[5] ? l5_v[2*j + 1] : l5_v[2*j];
+            for (int unsigned j = 0; j < 2;   j = j + 1) l7_v[j] = i8_v[6] ? l6_v[2*j + 1] : l6_v[2*j];
+            read_ent_pg = i8_v[7] ? l7_v[1] : l7_v[0];
         end
     endfunction
 
@@ -250,8 +270,29 @@ module mosaic_chimera_cbc #(
         input logic [EFF_SETS-1:0] vec,
         input logic [SET_W-1:0]    s_idx
     );
+        logic [255:0] p0_v;
+        logic [127:0] l1_v;
+        logic [63:0]  l2_v;
+        logic [31:0]  l3_v;
+        logic [15:0]  l4_v;
+        logic [7:0]   l5_v;
+        logic [3:0]   l6_v;
+        logic [1:0]   l7_v;
+        logic [7:0]   i8_v;
         begin
-            read_set_bit = |(vec & ({{(EFF_SETS-1){1'b0}}, 1'b1} << s_idx));
+            p0_v = 256'd0;
+            for (int unsigned s = 0; s < EFF_SETS; s = s + 1) begin
+                p0_v[s] = vec[s];
+            end
+            i8_v = 8'(s_idx);
+            for (int unsigned j = 0; j < 128; j = j + 1) l1_v[j] = i8_v[0] ? p0_v[2*j + 1] : p0_v[2*j];
+            for (int unsigned j = 0; j < 64;  j = j + 1) l2_v[j] = i8_v[1] ? l1_v[2*j + 1] : l1_v[2*j];
+            for (int unsigned j = 0; j < 32;  j = j + 1) l3_v[j] = i8_v[2] ? l2_v[2*j + 1] : l2_v[2*j];
+            for (int unsigned j = 0; j < 16;  j = j + 1) l4_v[j] = i8_v[3] ? l3_v[2*j + 1] : l3_v[2*j];
+            for (int unsigned j = 0; j < 8;   j = j + 1) l5_v[j] = i8_v[4] ? l4_v[2*j + 1] : l4_v[2*j];
+            for (int unsigned j = 0; j < 4;   j = j + 1) l6_v[j] = i8_v[5] ? l5_v[2*j + 1] : l5_v[2*j];
+            for (int unsigned j = 0; j < 2;   j = j + 1) l7_v[j] = i8_v[6] ? l6_v[2*j + 1] : l6_v[2*j];
+            read_set_bit = i8_v[7] ? l7_v[1] : l7_v[0];
         end
     endfunction
 
@@ -259,8 +300,21 @@ module mosaic_chimera_cbc #(
         input logic [EFF_PG_N-1:0] vec,
         input logic [PG_IDX_W-1:0] p_idx
     );
+        logic [15:0] p0_v;
+        logic [7:0]  l1_v;
+        logic [3:0]  l2_v;
+        logic [1:0]  l3_v;
+        logic [3:0]  i4_v;
         begin
-            read_pg_bit = |(vec & ({{(EFF_PG_N-1){1'b0}}, 1'b1} << p_idx));
+            p0_v = 16'd0;
+            for (int unsigned p = 0; p < EFF_PG_N; p = p + 1) begin
+                p0_v[p] = vec[p];
+            end
+            i4_v = 4'(p_idx);
+            for (int unsigned j = 0; j < 8; j = j + 1) l1_v[j] = i4_v[0] ? p0_v[2*j + 1] : p0_v[2*j];
+            for (int unsigned j = 0; j < 4; j = j + 1) l2_v[j] = i4_v[1] ? l1_v[2*j + 1] : l1_v[2*j];
+            for (int unsigned j = 0; j < 2; j = j + 1) l3_v[j] = i4_v[2] ? l2_v[2*j + 1] : l2_v[2*j];
+            read_pg_bit = i4_v[3] ? l3_v[1] : l3_v[0];
         end
     endfunction
 
@@ -692,19 +746,27 @@ module mosaic_chimera_cbc #(
             end
         end
 
-        any_entry_pg_kill_c = 1'b0;
         for (int unsigned w = 0; w < WAYS; w = w + 1) begin
             for (int unsigned s = 0; s < EFF_SETS; s = s + 1) begin
                 entry_pg_kill_c[w][s] = valid_q[w][s] &&
                                         (read_pg_bit(pg_kill_mask_c, ent_pg_idx_q[w][s]) ||
                                          (ent_cross_page_q[w][s] &&
                                           read_pg_bit(pg_kill_mask_c, ent_pg_hi_idx_q[w][s])));
-                if (entry_pg_kill_c[w][s]) begin
-                    any_entry_pg_kill_c = 1'b1;
-                end
             end
         end
+        any_entry_pg_kill_c = |entry_pg_kill_c;
     end
+
+    // Pre-incremented 32-bit counters (hides 32b adder latency completely off hit_o/scrub critical path!)
+    logic [31:0] hit_ctr_inc_c;
+    logic [31:0] miss_ctr_inc_c;
+    logic [31:0] inv_ctr_inc_c;
+    logic [31:0] scrub_ctr_inc_c;
+
+    assign hit_ctr_inc_c   = hit_ctr_q   + 32'd1;
+    assign miss_ctr_inc_c  = miss_ctr_q  + 32'd1;
+    assign inv_ctr_inc_c   = inv_ctr_q   + 32'd1;
+    assign scrub_ctr_inc_c = scrub_ctr_q + 32'd1;
 
     // -------------------------------------------------------------------------
     // Main Resettable Control, Valid, Context Bank & Page-Table State Machine
@@ -734,10 +796,10 @@ module mosaic_chimera_cbc #(
 
             if (lookup_valid_i) begin
                 if (hit_o) begin
-                    hit_ctr_q       <= hit_ctr_q + 32'd1;
+                    hit_ctr_q       <= hit_ctr_inc_c;
                     lru_q[lk_set_c] <= ~hit_way_c;
                 end else if (!lookup_is_spec_i) begin
-                    miss_ctr_q <= miss_ctr_q + 32'd1;
+                    miss_ctr_q <= miss_ctr_inc_c;
                 end
             end
 
@@ -750,7 +812,7 @@ module mosaic_chimera_cbc #(
                 ctx_valid_q    <= 1'b0;
                 ctx_epoch_q    <= ctx_epoch_q + 4'd1;
                 inv_ack_q      <= 1'b1;
-                inv_ctr_q      <= inv_ctr_q + 32'd1;
+                inv_ctr_q      <= inv_ctr_inc_c;
                 scrub_inc_v     = 1'b1;
             end else if (inv_page_valid_i) begin
                 if (!MUT_STALE_PAGE) begin
@@ -761,7 +823,7 @@ module mosaic_chimera_cbc #(
                     end
                 end
                 inv_ack_q <= 1'b1;
-                inv_ctr_q <= inv_ctr_q + 32'd1;
+                inv_ctr_q <= inv_ctr_inc_c;
             end else if (refill_ok_c) begin
                 if (!ctx_rf_match_c) begin
                     // Context switch / cold start: flash-invalidate old entries & reset shadow page table
@@ -823,7 +885,7 @@ module mosaic_chimera_cbc #(
             end
 
             if (scrub_inc_v && !MUT_NO_SCRUB) begin
-                scrub_ctr_q <= scrub_ctr_q + 32'd1;
+                scrub_ctr_q <= scrub_ctr_inc_c;
             end
         end
     end
