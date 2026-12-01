@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "product_name": "W2-Pod",
+  "product_family": "MosaicRV MR-W2-POD",
+  "sku": "SKU_W2_POD_2XW1",
+  "product_id_hex": "0x57325044",
+  "version": "1.0",
+  "description": "MosaicRV W2 Pod (2xW1 <-> W2) recursive pairwise morphic MCU pod: two compact 1-wide W1 tiles dynamically fusing into a 2-wide OoO engine (FS_FUSED_RUN), splitting for concurrent native RVA23 real-time control plus an isolated hardware W3C WebAssembly/eBPF micro-container (1+1 symmetric Chimera v2 FE with 66-bit bounds guard), or operating in D=2 DCLS safety lockstep. Uses VEC_FP64_MODE=0 (TRAP) default and 4 KiB + 4 KiB split <-> 8 KiB pa[6]-interleaved 2-bank Tile-L0.",
+  "isa": {
+    "xlen": 64,
+    "profiles": ["RVA23U64", "RVA23S64"],
+    "privilege_modes": ["M", "S", "U"],
+    "optional_privilege_modes": ["H"],
+    "virtual_memory": ["Bare", "Sv39", "Svade", "Svpbmt", "Svinval", "Svnapot"],
+    "mandatory_extensions": [
+      "I", "M", "A", "F", "D", "C", "B",
+      "Zicsr", "Zifencei", "Zicntr", "Zihpm", "Zicond", "Zmmul",
+      "Zaamo", "Zalrsc", "Za64rs", "Zacas", "Zabha", "Zalasr", "Zawrs",
+      "Zba", "Zbb", "Zbs", "Zcb", "Zcmop", "Zimop",
+      "Zfa", "Zfhmin", "Zkt",
+      "Zic64b", "Zicbom", "Zicbop", "Zicboz", "Ziccif", "Ziccrse", "Ziccamoa", "Zicclsm",
+      "Zihintpause", "Zihintntl",
+      "Supm", "Ssnpm", "Smnpm", "Ztso"
+    ],
+    "vector_profile_note": "Optional lean 1x128b RVV 1.0 + Wasm v128 VPU with VEC_FP64_MODE=0 (TRAP) default for minimal MCU silicon area (INT8/16/32/64 + FP32/FP16/BF16 at II=1; SEW=64 vector FP raises fp64_trap_o for trap emulation or accelerator offload; VEC_FP64_MODE=1 SPLIT_2PHASE optionally selectable for transparent Zve64d).",
+    "ztso_mode": {
+      "csr_addr": "0x7C1",
+      "csr_name": "mcfg_ztso",
+      "reset_value": 0,
+      "default_memory_model": "RVWMO",
+      "dynamic_enable": true,
+      "rvwmo_overhead_pct": 0.0
+    },
+    "zacas_scope": {
+      "supported_widths": ["amocas.b", "amocas.h", "amocas.w", "amocas.d", "amocas.q"],
+      "amocas_q_pair_128b": "native_128b_verified_wave14c2"
+    }
+  },
+  "pod_topology": {
+    "topology_name": "2xW1 <-> W2",
+    "slice_count": 2,
+    "base_tile": "W1 (MR-MCU-1)",
+    "base_width": 1,
+    "fused_width": 2,
+    "slice_emit_w": 1,
+    "operating_modes": {
+      "split_independent": "FS_INDEPENDENT: 2x independent W1 harts supporting concurrent Slice 0 hard real-time native RVA23 (mode_key==0, 0-cycle bypass) + Slice 1 isolated hardware W3C WebAssembly/eBPF micro-container (mode_key!=0, 66-bit AGU bounds guard, 0 cross-slice stall or leak)",
+      "fused_burst": "FS_FUSED_RUN: unified 2-wide OoO engine with producer-consumer co-steering (rd_slice_q), joint cross-slice LSQ disambiguation/store-to-load forwarding (pod_lsq_bridge), and 1+1 parallel stack-delta Chimera emission (2 native uops/cycle)",
+      "safety_lockstep": "D=2 DCLS cycle-delayed dual-core lockstep (mode_key=0 locked, pre-effect comparator)"
+    },
+    "fusion_rtl_modules": [
+      "mosaic_core_fusion",
+      "mosaic_fused_dualcore",
+      "mosaic_dualcore_coh_xbar",
+      "mosaic_tile_l0_pod_coh",
+      "mosaic_chimera_pod_fe"
+    ]
+  },
+  "microarchitecture": {
+    "base_width_per_slice": 1,
+    "fused_fetch_width": 2,
+    "fused_decode_width": 2,
+    "fused_rename_width": 2,
+    "fused_dispatch_width": 2,
+    "fused_retire_width": 2,
+    "pipe_rename": false,
+    "rob_entries_per_slice": 32,
+    "fused_rob_entries": 64,
+    "prf_entries_per_slice": 64,
+    "fused_prf_entries": 128,
+    "lq_entries_per_slice": 8,
+    "sq_entries_per_slice": 8,
+    "fused_lq_entries": 16,
+    "fused_sq_entries": 16,
+    "lsu_units_per_slice": 1,
+    "fused_lsu_units": 2,
+    "vec_enable": true,
+    "vlen_bits": 128,
+    "elen_bits": 64,
+    "vpu_lanes_per_pod": 1,
+    "vec_fp64_mode": 0,
+    "vec_fp64_mode_name": "TRAP_DEFAULT",
+    "vec_fp64_mode_supported": [0, 1],
+    "chimera_pod_fe": true,
+    "chimera_slice_emit_w": 1,
+    "chimera_duc_entries_per_slice": 64,
+    "chimera_r01_zero_hardcoded_opcodes": true,
+    "chimera_bounds_guard_bits": 66,
+    "enable_pred_in_fetch": false,
+    "ztso_snoop_en": true,
+    "pmp_entries": 16
+  },
+  "caches": {
+    "line_bytes": 64,
+    "l1i_per_slice": {
+      "size_bytes": 8192,
+      "sets": 64,
+      "ways": 2,
+      "sram_port_type": "1RW"
+    },
+    "l1d_per_slice": {
+      "size_bytes": 8192,
+      "sets": 64,
+      "ways": 2,
+      "sram_port_type": "1RW"
+    },
+    "fused_l1i_total_bytes": 16384,
+    "fused_l1d_total_bytes": 16384,
+    "tile_l0": {
+      "size_bytes_per_slice": 4096,
+      "fused_size_bytes": 8192,
+      "split_mode": "2x 4 KiB private Tile-L0 with cross-slice SWMR snoop invalidations via mosaic_tile_l0_pod_coh",
+      "fused_mode": "1x 8 KiB unified 2-bank Tile-L0 interleaved on pa[6] (even lines -> Bank 0, odd lines -> Bank 1; zero duplicate tags, zero 3-port SRAM)",
+      "fused_interleave_bit": "pa[6]",
+      "mode_transition_barrier": "SQ drain + 1-cycle Context Flash-Invalidate",
+      "sram_port_type": "1RW"
+    }
+  },
+  "bus_interfaces": [
+    "Wishbone B4 Pipelined 64-bit Master (CYC/STB/WE/ADR/DAT/SEL/LOCK/ACK/ERR/STALL)",
+    "AMBA AXI4 64-bit Master (ID_W=4, LOCK exclusive, coherent snoop sideband)",
+    "TileLink TL-UH / TL-C 64-bit Master (A/B/C/D/E channels, B-Probe -> Ztso snoop)"
+  ],
+  "supported_node_packs": [
+    "ihp_sg13g2",
+    "ihp_sg13cmos5l",
+    "nangate45",
+    "sky130hd",
+    "foundry_28nm_12nm",
+    "foundry_5nm_3nm"
+  ],
+  "pdk_priority": {
+    "primary": "ihp_sg13g2",
+    "secondary": "ihp_sg13cmos5l",
+    "high_speed_reference": "nangate45",
+    "validation_backup": "sky130hd",
+    "policy_note": "Primary 130nm 7-metal target: IHP SG13G2 (1.20V, M1-M5+TM1+TM2); secondary cost-optimized 5-metal pure CMOS target: IHP SG13CMOS5L (1.20V, M1-M4+TM1); Nangate45 for max non-over-pipelined 45nm Fmax reference; Sky130HD retained strictly for ~100 MHz sanity validation and reserved for a future low-power/low-frequency specialized derivative track."
+  },
+  "wave15b_targets": {
+    "ihp_sg13g2_target_mhz": "200-300+",
+    "ihp_sg13cmos5l_target_mhz": "180-260+",
+    "nangate45_target_mhz": "700-900+",
+    "sky130hd_validation_mhz": 100,
+    "fused_vs_single_slice_speedup_target": ">= 1.45x",
+    "formal_suites": [
+      "formal/pod_tile_l0_coherency.sby",
+      "formal/chimera_pod_isolation.sby"
+    ],
+    "status": "in_progress_engineering_target_pending_wave15b_signoff"
+  },
+  "honesty_note": "Per docs/validation-plan.md section 10.3, W2 Pod (2xW1 <-> W2) fusion, Tile-L0 pod coherency, 1+1 Chimera pod frontend, and IHP SG13CMOS5L targets are Wave 15B engineering targets pending independent verification signoff. No functional-safety certification (SIL/ASIL) is claimed from RTL alone."
+}

@@ -5,7 +5,7 @@
   "sku": "SKU_N1",
   "product_id_hex": "0x57344D50",
   "version": "1.0",
-  "description": "Canonical MosaicRV W4-Chimera-MPU N1 Vector-Enhanced SKU: 4-wide out-of-order full RVA23U64 + RVA23S64 application/edge MPU core with mandatory 2-lane 128-bit RVV 1.0 VPU (256b/cycle peak vector throughput), 64 KiB L1I + 64 KiB L1D 1RW SRAM caches, dynamic Ztso snoop-violation replay engine, and native Zacas/Zabha/Zalasr atomics.",
+  "description": "Canonical MosaicRV W4-Chimera-MPU N1 Vector-Enhanced SKU: 4-wide out-of-order full RVA23U64 + RVA23S64 application/edge MPU core with 2-stage PIPE_RENAME, asymmetric 3 LSU (2L+1S), 2x 11-stage split scalar FPU, mandatory lean no-FP64-array 2-lane 128-bit RVV 1.0 VPU (256b/cycle peak vector throughput), 64 KiB L1I + 64 KiB L1D 1RW SRAM caches + 16 KiB Context Flash-Invalidate Tile-L0, dynamic Ztso snoop-violation replay engine, and native Zacas/Zabha/Zalasr atomics.",
   "isa": {
     "xlen": 64,
     "profiles": ["RVA23U64", "RVA23S64"],
@@ -40,14 +40,18 @@
     "rename_width": 4,
     "dispatch_width": 4,
     "retire_width": 4,
+    "pipe_rename": true,
     "rob_entries": 128,
+    "prf_entries": 192,
     "lq_entries": 32,
     "sq_entries": 24,
     "clusters": 2,
     "alu_per_cluster": 2,
     "muldiv_units": 2,
-    "fpu_units": 1,
-    "lsu_units": 2,
+    "fpu_units": 2,
+    "scalar_fpu_pipe_fma_deep": true,
+    "lsu_units": 3,
+    "lsu_topology": "asymmetric_2_load_1_store_wave15a",
     "vec_enable": true,
     "vlen_bits": 128,
     "elen_bits": 64,
@@ -72,6 +76,12 @@
       "ways": 4,
       "sram_port_type": "1RW",
       "non_blocking_hit_under_miss": true
+    },
+    "tile_l0": {
+      "size_bytes": 16384,
+      "banks": 4,
+      "context_flash_invalidate": true,
+      "sram_port_type": "1RW"
     }
   },
   "bus_interfaces": [
@@ -80,17 +90,34 @@
     "Wishbone B4 Pipelined 64-bit Master (CYC/STB/WE/ADR/DAT/SEL/LOCK/ACK/ERR/STALL)"
   ],
   "supported_node_packs": [
-    "sky130hd",
     "ihp_sg13g2",
+    "ihp_sg13cmos5l",
     "nangate45",
+    "sky130hd",
     "foundry_28nm_12nm",
     "foundry_5nm_3nm"
   ],
-  "wave15a_targets": {
-    "sky130hd_target_mhz": 240,
-    "ihp_sg13g2_target_mhz": 300,
-    "logic_depth_fo4_target": "14-16",
-    "status": "engineering_target_pending_wave15a_signoff"
+  "pdk_priority": {
+    "primary": "ihp_sg13g2",
+    "secondary": "ihp_sg13cmos5l",
+    "high_speed_reference": "nangate45",
+    "validation_backup": "sky130hd",
+    "policy_note": "Primary 130nm 7-metal target: IHP SG13G2 (1.20V, M1-M5+TM1+TM2, verified 311.0-485.2 MHz on 8/8 Wave 15A macros); secondary cost-optimized 5-metal pure CMOS target: IHP SG13CMOS5L (1.20V, M1-M4+TM1); Nangate45 for max non-over-pipelined 45nm Fmax reference; Sky130HD retained strictly for ~100 MHz sanity validation and reserved for a future low-power/low-frequency specialized derivative track."
+  },
+  "wave15a_verified_signoff": {
+    "commit": "81a2858f",
+    "coremark_rva23_cm_per_mhz": 9.1705,
+    "dhrystone_rva23_dm_per_mhz": 3.3925,
+    "ihp_sg13g2_bus_macro_mhz": 311.0,
+    "ihp_sg13g2_macro_suite_mhz": "311.0-485.2",
+    "sky130hd_bus_macro_mhz_archive": 242.2,
+    "logic_depth_fo4": "14-16",
+    "status": "verified_wave15a_signoff"
+  },
+  "wave15b_targets": {
+    "ihp_sg13cmos5l_perbus_target_mhz": "240-300+",
+    "sky130hd_validation_mhz": 100,
+    "status": "in_progress_engineering_target_pending_wave15b_signoff"
   },
   "rtl_elaboration_note": "Product top w4_chimera_mpu_top.sv derives all signal widths directly from mosaic_cfg_pkg/mosaic_id_pkg so it elaborates cleanly against both canonical build/p3/rtl (64 KiB L1I/L1D, full RVA23S64 + RVV 1.0) and custom W4-wide manifests."
 }
