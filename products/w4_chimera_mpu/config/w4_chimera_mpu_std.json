@@ -30,8 +30,8 @@
       "rvwmo_overhead_pct": 0.0
     },
     "zacas_scope": {
-      "supported_widths": ["amocas.b", "amocas.h", "amocas.w", "amocas.d"],
-      "amocas_q_pair_128b": "traps_illegal_documented_follow_on"
+      "supported_widths": ["amocas.b", "amocas.h", "amocas.w", "amocas.d", "amocas.q"],
+      "amocas_q_pair_128b": "native_128b_verified_wave14c2"
     }
   },
   "microarchitecture": {
@@ -52,6 +52,7 @@
     "vlen_bits": 128,
     "elen_bits": 64,
     "vpu_lanes": 1,
+    "vec_fp64_mode": "split_2phase_default_or_trap",
     "enable_pred_in_fetch": false,
     "ztso_snoop_en": true,
     "chimera_fusion_2to1": true,
@@ -85,5 +86,11 @@
     "foundry_28nm_12nm",
     "foundry_5nm_3nm"
   ],
+  "wave15a_targets": {
+    "sky130hd_target_mhz": 240,
+    "ihp_sg13g2_target_mhz": 300,
+    "logic_depth_fo4_target": "14-16",
+    "status": "engineering_target_pending_wave15a_signoff"
+  },
   "rtl_elaboration_note": "Product top w4_chimera_mpu_top.sv derives all signal widths directly from mosaic_cfg_pkg/mosaic_id_pkg so it elaborates cleanly against both canonical build/p3/rtl (64 KiB L1I/L1D, full RVA23S64 + RVV 1.0) and custom W4-wide manifests."
 }

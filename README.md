@@ -193,7 +193,7 @@ MosaicRV/
 ├── sim/ & tests/                              # Verilator C++/SV testbenches, unit registry & Spike benchmarks
 ├── tools/                                     # Config/manifest generators, lint/doc/record checkers & Chimera compiler
 ├── config/                                    # Profiles (p0..p3), capability ladder, CSRs, PMA & status ledger
-├── results/reports/                           # Signed Wave 1–14C verification, STA, P&R & roadmap reports
+├── results/reports/                           # Signed Wave 1–14C verification, STA, P&R & Wave 15+ roadmap reports
 └── docs/                                      # Frozen, append-only architecture, implementation & validation contracts
 ```
 
@@ -201,6 +201,7 @@ MosaicRV/
 
 - **Product & Hardware Guides:** [`W4-Chimera-MPU README`](products/w4_chimera_mpu/README.md) | [`W4-Chimera-MPU Datasheet`](products/w4_chimera_mpu/DATASHEET.md) | [`Dual 130nm P&R Summary`](products/w4_chimera_mpu/pnr/README.md) | [`Tang Mega 138K FPGA Guide`](products/w4_chimera_mpu/fpga/tang_mega_138k/README.md)
 - **Wave 13–14C Verification Reports:** [`Wave 13A Silicon Cleanup`](results/reports/wave13a-silicon-cleanup-verification.md) | [`Wave 13B LSU/Cache/Ztso/Zacas`](results/reports/wave13b-lsu-cache-ztso-zacas-verification.md) | [`Wave 13C FPU/ALU/IQ & Product Drop`](results/reports/wave13c-fpu-alu-iq-mpu-product-verification.md) | [`Wave 14A Chimera v2 & 1RW Tile-L0`](results/reports/wave14a-chimera-v2-wasm-tile-l0-verification.md) | [`Wave 14B Live Wasm, VPU, 130nm P&R & Tang 138K`](results/reports/wave14b-wasm-130nm-pnr-tang138k-verification.md) | [`Wave 14C Fmax Closure, amocas.q, 16/16 Per-Bus P&R & Docs`](results/reports/wave14c-fmax-closure-perbus-pnr-docs-verification.md)
+- **Wave 15+ Converged Roadmap:** [`Wave 15+ 3-Tile Scalable Pod & Sky130HD 240 MHz Roadmap`](results/reports/wave15-w4-scalable-pod-sky130-240mhz-roadmap.md) — Converged Power-of-2 3-Tile product line (`W1`, `2×W2↔W4`, `W4-HP`/`2×W4↔W8`, `6×W4` Cohort `768b`), `15-FO4` Sky130HD `240 MHz` / IHP `300 MHz` physical budget (`130nm → 7nm` leverage), VPU FP64 2-phase split policy (`VEC_FP64_MODE`), and Wave 15A–16B execution & tapeout plan
 - **Architecture Roadmap & Live Status Ledgers:** [`RVA23-Native Spectrum Roadmap`](results/reports/wave13-core-architecture-rva23-spectrum-roadmap.md) | [`Wave 8–14 Progress Ledger`](results/reports/wave8-roadmap-and-progress.md) | [`Implementation Status JSON`](config/status/implementation_status.json) | [`Progress Log`](results/PROGRESS.md) | [`Mid-Term Revision`](results/REVISION.md)
 
 ---
