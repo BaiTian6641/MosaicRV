@@ -217,6 +217,21 @@ Because CMOS clock period scales as `T_clk ≈ T_seq_clk + N_FO4 × τ_FO4(node)
 
 ---
 
+### 2.5 Wave 15B Measured Silicon Case Studies (`master` `949e6fd9` — Combinational `/` Elimination, 5-Metal Routing & Cross-Slice Co-Steering)
+
+Wave 15B ([`wave15b-w2-w4-pod-fusion-ihp-sg13cmos5l-fullcore-pnr-verification.md`](wave15b-w2-w4-pod-fusion-ihp-sg13cmos5l-fullcore-pnr-verification.md)) delivered three additional real-silicon ECE 551 / ECE 552 textbook demonstrations:
+
+1. **ECE 551 — Hidden Combinational `/` & `%` vs. Textbook 5-Stage Canonical Assembly (`w1_mosaic_mcu_wb_macro`, `ab600401`):**
+   - Synthesizing the legacy bring-up stub `mosaic_bringup_core.sv` (whose inline `muldiv_eval()` uses raw 64-bit `/` and `%`) exploded to **`144,816` raw cells, `2 $div` + `2 $mod` + `4 $mul`, and `1,337` logic levels (`~5–6 MHz` on 130nm)**—proving synthesis cannot "auto-FSM" a combinational 64-bit divider.
+   - Re-assembling a textbook 5-stage (`IF→ID→EX→MEM→WB`, **single-cycle `mosaic_alu`**, zero over-pipelining) RV64IM+Zicsr core from canonical `rtl/core/` blocks (`mosaic_decoder`, `mosaic_alu`, iterative `64×16` Booth-CSA `mosaic_muldiv` with `0` `$div`/`$mod`/`$mul`, `mosaic_branch_*`, `mosaic_interrupt`, `mosaic_chimera_ctrl`, `w4_chimera_mpu_wishbone_bridge`) achieved **`119/119` bit-exact differential equivalence** and closed real `0`-DRC / `0`-Hold post-route OpenRCX P&R at **`217.4 MHz` (`IHP SG13G2`) / `216.3 MHz` (`IHP SG13CMOS5L`) / `723.1 MHz` (`Nangate45`) / `104.7 MHz` (`Sky130HD`, `2.07×` slower stdcells)**.
+2. **ECE 551 — 5-Metal (`M2–M4`) vs. 7-Metal (`M2–M5`) Physical Co-Design (`IHP SG13CMOS5L` vs. `IHP SG13G2`):**
+   - Disciplining RTL locality, `max_fanout 8` buffering, and clean 4-edge pin ordering allowed both the `5/5` per-bus macros (`316.9–343.6 MHz`, `0` DRC) and the complete `111 kGE` `w1_mosaic_mcu_wb_macro` full core (`216.3 MHz`, `0` DRC, `+0.194 ns` hold) to route strictly on **3 signal layers (`M2–M4`, `TopMetal1 = 0 µm`)** with only **`-0.5%` Fmax delta** vs. 7-metal `IHP SG13G2` (`217.4 MHz`), unlocking lower-cost Window-1 5-metal prototyping.
+3. **ECE 552 — Cross-Slice Producer-Consumer Co-Steering (`pod_steer_c`, `f8f2668f`) & Bidirectional Split Role-Swap (`f4e6386a`):**
+   - On `W4 Pod` (`2×W2↔W4`), naive Round-Robin fused dispatch suffered **`405`** 1-cycle cross-slice ring forwarding stalls and delivered only **`1.036×`** speedup over single-slice `W2` (`1,185 → 1,144` cycles). Adding a compact 32-entry last-writer tracker (`rd_slice_q[0:31]` + 1-cycle freshness `rd_fresh_q`) crushed cross-slice stalls **`405 → 1` (`-99.8%`)**, lifting fused speedup to **`1.595×` (`743` cycles, `+54.0%` over naive RR)** (`W2 Pod`: `1.626× → 1.877×`, stalls `165 → 1`).
+   - Meanwhile, `mosaic_chimera_pod_fe` proved via unbounded k-induction (`formal/chimera_pod_isolation.sby` `4/4` PASS, `mutant_cross_bleed` KILLED) and live simulation that two symmetric slices can run `Native RVA23 || Isolated Wasm` concurrently with **`0` real-time stalls** and **dynamically swap RV ↔ Wasm roles live without reset**.
+
+---
+
 ## Part III — MosaicRV RTL & Microarchitecture Review Checklist (Wave 15B+ Engineering Standard)
 
 Before committing any new datapath, pipeline split, or timing-closure PR in MosaicRV, verify all six gates and document the optimization with pedagogical inline RTL comments:
