@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 790" width="1320" height="790" role="img" aria-label="MosaicRV Chimera v2.5 Same-PDK Silicon Area, Timing, FPGA and Literature Pareto">
+  <defs>
+    <linearGradient id="hdr-grad2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="50%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .sans { font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace; }
+    .title { font-size: 19.5px; font-weight: 700; fill: #FFFFFF; }
+    .subtitle { font-size: 11px; font-weight: 400; fill: #DBEAFE; }
+    .phdr { font-size: 13px; font-weight: 700; fill: #0F172A; }
+    .psub { font-size: 10px; font-weight: 500; fill: #475569; }
+    .lbl { font-size: 10.2px; font-weight: 600; fill: #1E293B; }
+    .val { font-size: 10.2px; font-weight: 700; fill: #0F172A; }
+    .val-sub { font-size: 9.2px; font-weight: 500; fill: #475569; }
+    .tick { font-size: 9.5px; fill: #64748B; }
+    .foot { font-size: 9.2px; fill: #475569; }
+  </style>
+  <rect x="1" y="1" width="1318" height="788" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <path d="M 15 1 H 1305 A 14 14 0 0 1 1319 15 V 68 H 1 V 15 A 14 14 0 0 1 15 1 Z" fill="url(#hdr-grad2)"/>
+  <text x="24" y="30" class="sans title">Wave 16B — Same-PDK 4-Target Silicon, Buffered STA &amp; Hardware Wasm Pareto (Chimera v2.5)</text>
+  <text x="24" y="51" class="sans subtitle">Identical Yosys 0.69 read_slang + ABC buffer -N 16 + OpenROAD STA (Nangate45, IHP SG13G2, IHP SG13CMOS5L) + Gowin GW5A-138K</text>
+  <rect x="20" y="84" width="632" height="322" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="36" y="108" class="sans phdr">A. Same-PDK ASIC Area: Logic (N45 / 130nm kGE) vs SRAM (KiB)</text>
+  <text x="36" y="124" class="sans psub">Symmetric 1R1W $mem_v2 SRAM-macro cut (0 undriven nets) + identical ABC buffer -N 16 flow</text>
+  <text x="336.0" y="142" text-anchor="middle" class="sans val-sub">130nm Buffered kGE (N45 in parens)</text>
+  <text x="533.0" y="142" text-anchor="middle" class="sans val-sub">Externalized SRAM (KiB)</text>
+  <text x="238" y="169" text-anchor="end" class="sans lbl">Chimera v2.5 UOC Only (256 4W)</text>
+  <rect x="246" y="156" width="180" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="246" y="156" width="7.6" height="18" rx="3" fill="#0284C7"/>
+  <text x="250" y="186" class="mono foot">17.4 kGE (N45: 17.4)</text>
+  <rect x="466" y="156" width="134" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="466" y="156" width="8.3" height="18" rx="3" fill="#0284C7"/>
+  <text x="470" y="186" class="mono foot" style="fill:#475569">12.3 KiB</text>
+  <text x="238" y="212" text-anchor="end" class="sans lbl">Chimera v2 MCU (2W, 64-DuC)</text>
+  <rect x="246" y="199" width="180" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="246" y="199" width="97.2" height="18" rx="3" fill="#2563EB"/>
+  <text x="250" y="229" class="mono foot">221.5 kGE (N45: 137.5)</text>
+  <rect x="466" y="199" width="134" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="466" y="199" width="8.8" height="18" rx="3" fill="#0284C7"/>
+  <text x="470" y="229" class="mono foot" style="fill:#475569">13.1 KiB</text>
+  <text x="238" y="255" text-anchor="end" class="sans lbl">Chimera v2.5 W4-MPU (256-UOC)</text>
+  <rect x="246" y="242" width="180" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="246" y="242" width="161.2" height="18" rx="3" fill="#0F766E"/>
+  <text x="250" y="272" class="mono foot">367.1 kGE (N45: 228.2)</text>
+  <rect x="466" y="242" width="134" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="466" y="242" width="22.1" height="18" rx="3" fill="#0284C7"/>
+  <text x="470" y="272" class="mono foot" style="fill:#475569">33.0 KiB</text>
+  <text x="238" y="298" text-anchor="end" class="sans lbl">Chimera v2.5 W4-MPU (512-UOC)</text>
+  <rect x="246" y="285" width="180" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="246" y="285" width="165.0" height="18" rx="3" fill="#065F46"/>
+  <text x="250" y="315" class="mono foot">375.7 kGE (N45: 233.6)</text>
+  <rect x="466" y="285" width="134" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="466" y="285" width="30.2" height="18" rx="3" fill="#0284C7"/>
+  <text x="470" y="315" class="mono foot" style="fill:#475569">45.0 KiB</text>
+  <text x="238" y="341" text-anchor="end" class="sans lbl">wasmetal_core (Scalar+FPU/SIMD)</text>
+  <rect x="246" y="328" width="180" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="246" y="328" width="171.4" height="18" rx="3" fill="#D97706"/>
+  <text x="250" y="358" class="mono foot">390.4 kGE (N45: 241.1)</text>
+  <rect x="466" y="328" width="134" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="466" y="328" width="126.2" height="18" rx="3" fill="#DC2626"/>
+  <text x="470" y="358" class="mono foot" style="fill:#DC2626;font-weight:700">188.3 KiB (5.7x!)</text>
+  <rect x="36" y="376" width="600" height="20" rx="4" fill="#ECFDF5"/>
+  <text x="44" y="390" class="sans foot"><tspan font-weight="700" fill="#065F46">Key Area Win:</tspan> Chimera v2.5 (256/512-UOC) is SMALLER in logic than wasmetal AND uses 4.2x-5.7x LESS SRAM!</text>
+  <rect x="668" y="84" width="632" height="322" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="684" y="108" class="sans phdr">B. Real-Time CoreMark (CM/MHz x Same-Flow Buffered STA Fmax)</text>
+  <text x="684" y="124" class="sans psub">Identical Yosys+ABC buffer -N 16 + OpenROAD STA on Nangate45 (45nm) &amp; IHP SG13G2 (130nm)</text>
+  <text x="892" y="154" text-anchor="end" class="sans lbl">Chimera v2.5 (512-UOC, N45)</text>
+  <rect x="900" y="142" width="215" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="900" y="142" width="199.3" height="18" rx="3" fill="#065F46"/>
+  <text x="1105.3" y="154" class="mono val">1,854.3 <tspan class="sans val-sub">287.4 MHz (32.1x WM)</tspan></text>
+  <text x="892" y="187" text-anchor="end" class="sans lbl">Chimera v2.5 (256-UOC, N45)</text>
+  <rect x="900" y="175" width="215" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="900" y="175" width="189.7" height="18" rx="3" fill="#0F766E"/>
+  <text x="1095.7" y="187" class="mono val">1,764.6 <tspan class="sans val-sub">284.6 MHz (30.5x WM)</tspan></text>
+  <text x="892" y="220" text-anchor="end" class="sans lbl">Chimera v2.5 (512-UOC, 130nm)</text>
+  <rect x="900" y="208" width="215" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="900" y="208" width="49.9" height="18" rx="3" fill="#1D4ED8"/>
+  <text x="955.9" y="220" class="mono val">464.0 <tspan class="sans val-sub">71.9 MHz (43.0x WM)</tspan></text>
+  <text x="892" y="253" text-anchor="end" class="sans lbl">Chimera v2.5 (256-UOC, 130nm)</text>
+  <rect x="900" y="241" width="215" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="900" y="241" width="40.7" height="18" rx="3" fill="#2563EB"/>
+  <text x="946.7" y="253" class="mono val">378.8 <tspan class="sans val-sub">61.1 MHz (35.1x WM)</tspan></text>
+  <text x="892" y="286" text-anchor="end" class="sans lbl">Chimera v2.0 (256-DuC, N45)</text>
+  <rect x="900" y="274" width="215" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="900" y="274" width="36.3" height="18" rx="3" fill="#0EA5E9"/>
+  <text x="942.3" y="286" class="mono val">337.6 <tspan class="sans val-sub">295.2 MHz (v2.0 base)</tspan></text>
+  <text x="892" y="319" text-anchor="end" class="sans lbl">wasmetal_core (Same-Flow N45)</text>
+  <rect x="900" y="307" width="215" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="900" y="307" width="6.2" height="18" rx="3" fill="#D97706"/>
+  <text x="912.2" y="319" class="mono val">57.8 <tspan class="sans val-sub">99.9 MHz (1.0x N45)</tspan></text>
+  <text x="892" y="352" text-anchor="end" class="sans lbl">wasmetal_core (Same-Flow 130nm)</text>
+  <rect x="900" y="340" width="215" height="18" rx="3" fill="#F1F5F9"/>
+  <rect x="900" y="340" width="4.0" height="18" rx="3" fill="#B45309"/>
+  <text x="910.0" y="352" class="mono val">10.8 <tspan class="sans val-sub">18.7 MHz (1.0x 130nm)</tspan></text>
+  <rect x="684" y="376" width="600" height="20" rx="4" fill="#F0FDFA"/>
+  <text x="692" y="390" class="sans foot"><tspan font-weight="700" fill="#0F766E">Real-Silicon Throughput:</tspan> Chimera v2.5 delivers 30.5x-32.1x (45nm) and 35.1x-43.0x (130nm) vs wasmetal!</text>
+  <rect x="20" y="422" width="632" height="324" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="36" y="446" class="sans phdr">C. Same-FPGA Synthesis: Gowin GW5A (Tang Mega 138K, 0 DSP)</text>
+  <text x="36" y="462" class="sans psub">Device budget: 138,240 LUT4+ALU | 340 BSRAM (yosys synth_gowin -family gw5a -nowidelut)</text>
+  <line x1="250.0" y1="478" x2="250.0" y2="700" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="250.0" y="714" text-anchor="middle" class="mono tick">0%</text>
+  <line x1="354.6" y1="478" x2="354.6" y2="700" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="354.6" y="714" text-anchor="middle" class="mono tick">20%</text>
+  <line x1="459.2" y1="478" x2="459.2" y2="700" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="459.2" y="714" text-anchor="middle" class="mono tick">40%</text>
+  <line x1="563.8" y1="478" x2="563.8" y2="700" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="563.8" y="714" text-anchor="middle" class="mono tick">60%</text>
+  <text x="242" y="504" text-anchor="end" class="sans lbl">Chimera v2.5 UOC Standalone</text>
+  <rect x="250" y="486" width="33.0" height="13" rx="3" fill="#0F766E"/>
+  <text x="288.0" y="496" class="mono foot">8,718 LUT (6.3%)</text>
+  <rect x="250" y="502" width="3.0" height="13" rx="3" fill="#2563EB"/>
+  <text x="258.0" y="512" class="mono foot">0 BSRAM (0.0%)</text>
+  <text x="242" y="546" text-anchor="end" class="sans lbl">Chimera v2 MCU (2W, 64-DuC)</text>
+  <rect x="250" y="528" width="105.4" height="13" rx="3" fill="#0F766E"/>
+  <text x="360.4" y="538" class="mono foot">27,858 LUT (20.1%)</text>
+  <rect x="250" y="544" width="16.9" height="13" rx="3" fill="#2563EB"/>
+  <text x="271.9" y="554" class="mono foot">11 BSRAM (3.2%)</text>
+  <text x="242" y="588" text-anchor="end" class="sans lbl">Chimera v2.5 W4-MPU (256-UOC)</text>
+  <rect x="250" y="570" width="212.5" height="13" rx="3" fill="#0F766E"/>
+  <text x="467.5" y="580" class="mono foot">56,160 LUT (40.6%)</text>
+  <rect x="250" y="586" width="23.1" height="13" rx="3" fill="#2563EB"/>
+  <text x="278.1" y="596" class="mono foot">15 BSRAM (4.4%)</text>
+  <text x="242" y="630" text-anchor="end" class="sans lbl">Chimera v2.5 W4-MPU (512-UOC)</text>
+  <rect x="250" y="612" width="228.7" height="13" rx="3" fill="#0F766E"/>
+  <text x="483.7" y="622" class="mono foot">60,445 LUT (43.7%)</text>
+  <rect x="250" y="628" width="23.1" height="13" rx="3" fill="#2563EB"/>
+  <text x="278.1" y="638" class="mono foot">15 BSRAM (4.4%)</text>
+  <text x="242" y="672" text-anchor="end" class="sans lbl">wasmetal_core (Scalar+FPU/SIMD)</text>
+  <rect x="250" y="654" width="273.9" height="13" rx="3" fill="#D97706"/>
+  <text x="528.9" y="664" class="mono foot">72,385 LUT (52.4%)</text>
+  <rect x="250" y="670" width="150.8" height="13" rx="3" fill="#DC2626"/>
+  <text x="405.8" y="680" class="mono foot">98 BSRAM (28.8%)</text>
+  <rect x="36" y="722" width="12" height="10" rx="2" fill="#0F766E"/>
+  <text x="54" y="731" class="sans foot">Chimera LUT %</text>
+  <rect x="148" y="722" width="12" height="10" rx="2" fill="#2563EB"/>
+  <text x="166" y="731" class="sans foot">Chimera BSRAM (15)</text>
+  <rect x="282" y="722" width="12" height="10" rx="2" fill="#D97706"/>
+  <text x="300" y="731" class="sans foot">wasmetal LUT % (52.4%)</text>
+  <rect x="444" y="722" width="12" height="10" rx="2" fill="#DC2626"/>
+  <text x="462" y="731" class="sans foot">wasmetal BSRAM (98 = 6.5x!)</text>
+  <rect x="668" y="422" width="632" height="324" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="684" y="446" class="sans phdr">D. Peer-Reviewed &amp; Open-Source Hardware Wasm Positioning Matrix</text>
+  <text x="684" y="462" class="sans psub">Same-flow buffered RTL measurements vs published peer-reviewed FPGA/ASIC architectures</text>
+  <rect x="680" y="472" width="608" height="22" rx="4" fill="#0F172A"/>
+  <text x="686" y="487" class="sans" style="font-size:10px;font-weight:700;fill:#FFFFFF">Design / Venue</text>
+  <text x="844" y="487" class="sans" style="font-size:10px;font-weight:700;fill:#FFFFFF">Type / Coverage</text>
+  <text x="978" y="487" class="sans" style="font-size:10px;font-weight:700;fill:#FFFFFF">Footprint / Clock</text>
+  <text x="1144" y="487" class="sans" style="font-size:10px;font-weight:700;fill:#FFFFFF">Std Bench</text>
+  <rect x="680" y="498" width="608" height="25" rx="3" fill="#ECFDF5" stroke="#E2E8F0" stroke-width="0.7"/>
+  <text x="686" y="514" class="sans" style="font-size:9.8px;font-weight:700;fill:#065F46">Chimera v2.5 W4 (This)</text>
+  <text x="844" y="514" class="sans foot">Inline R01 4W + UOC</text>
+  <text x="978" y="514" class="mono foot">228-234 kGE N45 / 287M</text>
+  <text x="1144" y="514" class="mono" style="font-size:9.3px;font-weight:700;fill:#065F46">6.20-6.45 CM/MHz</text>
+  <rect x="680" y="526" width="608" height="25" rx="3" fill="#EFF6FF" stroke="#E2E8F0" stroke-width="0.7"/>
+  <text x="686" y="542" class="sans" style="font-size:9.8px;font-weight:700;fill:#1D4ED8">Chimera v2.0 / Pod (This)</text>
+  <text x="844" y="542" class="sans foot">Inline R01 1+1 / 4W</text>
+  <text x="978" y="542" class="mono foot">137-324 kGE / 11-20 BR</text>
+  <text x="1144" y="542" class="mono" style="font-size:9.3px;font-weight:700;fill:#1D4ED8">0.50-1.31 CM/MHz</text>
+  <rect x="680" y="554" width="608" height="25" rx="3" fill="#FFFBEB" stroke="#E2E8F0" stroke-width="0.7"/>
+  <text x="686" y="570" class="sans" style="font-size:9.8px;font-weight:700;fill:#B45309">wasmetal (GitHub MIT, 2026)</text>
+  <text x="844" y="570" class="sans foot">Standalone 1W (Core 3.0)</text>
+  <text x="978" y="570" class="mono foot">241 kGE / 98 BR / 100M</text>
+  <text x="1144" y="570" class="mono" style="font-size:9.3px;font-weight:700;fill:#B45309">0.58 CM/MHz (0-w)</text>
+  <rect x="680" y="582" width="608" height="25" rx="3" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="0.7"/>
+  <text x="686" y="598" class="sans" style="font-size:9.8px;font-weight:700;fill:#334155">WPU (ASP-DAC 2026, Kim+)</text>
+  <text x="844" y="598" class="sans foot">5-Stg Dedicated (94 ops)</text>
+  <text x="978" y="598" class="mono foot">16.7-22K LUT6 / 100-200M</text>
+  <text x="1144" y="598" class="mono" style="font-size:9.3px;font-weight:700;fill:#334155">PolyBench (Pub.)</text>
+  <rect x="680" y="610" width="608" height="25" rx="3" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="0.7"/>
+  <text x="686" y="626" class="sans" style="font-size:9.8px;font-weight:700;fill:#334155">Wasm-Accel (MDPI 2024)</text>
+  <text x="844" y="626" class="sans foot">SPI Co-Proc (Int subset)</text>
+  <text x="978" y="626" class="mono foot">6.2K LUT4 / 50 MHz</text>
+  <text x="1144" y="626" class="mono" style="font-size:9.3px;font-weight:700;fill:#334155">Micro-kernels (Pub.)</text>
+  <rect x="680" y="638" width="608" height="25" rx="3" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="0.7"/>
+  <text x="686" y="654" class="sans" style="font-size:9.8px;font-weight:700;fill:#334155">Stack CPU (arXiv 2025)</text>
+  <text x="844" y="654" class="sans foot">32b Subset (GW1NR-9)</text>
+  <text x="978" y="654" class="mono foot">~2K LUT4 / 27 MHz XIP</text>
+  <text x="1144" y="654" class="mono" style="font-size:9.3px;font-weight:700;fill:#334155">PoC only (Pub.)</text>
+  <rect x="680" y="666" width="608" height="25" rx="3" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="0.7"/>
+  <text x="686" y="682" class="sans" style="font-size:9.8px;font-weight:700;fill:#64748B">the-web (GitHub, 2024)</text>
+  <text x="844" y="682" class="sans foot">Minimal FSM (12 ops)</text>
+  <text x="978" y="682" class="mono foot">5.9 kGE / 1.1K LUT / 2 BR</text>
+  <text x="1144" y="682" class="mono" style="font-size:9.3px;font-weight:700;fill:#64748B">Incomplete ISA</text>
+  <rect x="680" y="694" width="608" height="25" rx="3" fill="#FEF2F2" stroke="#E2E8F0" stroke-width="0.7"/>
+  <text x="686" y="710" class="sans" style="font-size:9.8px;font-weight:700;fill:#991B1B">wasmachine (Audited)</text>
+  <text x="844" y="710" class="sans foot">Prototype (~30 ops)</text>
+  <text x="978" y="710" class="mono foot">Fails read_slang (12 err)</text>
+  <text x="1144" y="710" class="mono" style="font-size:9.3px;font-weight:700;fill:#991B1B">Incomplete ISA</text>
+  <text x="684" y="736" class="sans foot"><tspan font-weight="700" fill="#0F172A">Takeaway:</tspan> Only Chimera v2.5 reaches 70% of Native RVA23 on Wasm while adding KVM VMID, QEMU Ztso &amp; Docker guards.</text>
+  <text x="24" y="772" class="mono foot">MosaicRV Wave 16B + Chimera v2.5 • All 4-PDK buffered synth/STA &amp; same-binary RTL runs verified bit-exact • Apache-2.0</text>
+</svg>

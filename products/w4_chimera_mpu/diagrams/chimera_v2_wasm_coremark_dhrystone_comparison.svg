@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 790" width="1320" height="790" role="img" aria-label="MosaicRV Chimera v2.5 Same-Binary Standard W3C CoreMark and Dhrystone Horizontal Comparison">
+  <defs>
+    <linearGradient id="hdr-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="55%" stop-color="#134E4A"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .sans { font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace; }
+    .title { font-size: 19.5px; font-weight: 700; fill: #FFFFFF; }
+    .subtitle { font-size: 11px; font-weight: 400; fill: #CCFBF1; }
+    .phdr { font-size: 13px; font-weight: 700; fill: #0F172A; }
+    .psub { font-size: 10px; font-weight: 500; fill: #475569; }
+    .lbl { font-size: 10.5px; font-weight: 600; fill: #1E293B; }
+    .val { font-size: 10.5px; font-weight: 700; fill: #0F172A; }
+    .val-sub { font-size: 9.2px; font-weight: 600; fill: #475569; }
+    .tick { font-size: 9.5px; fill: #64748B; }
+    .foot { font-size: 9.2px; fill: #475569; }
+  </style>
+  <rect x="1" y="1" width="1318" height="788" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <path d="M 15 1 H 1305 A 14 14 0 0 1 1319 15 V 68 H 1 V 15 A 14 14 0 0 1 15 1 Z" fill="url(#hdr-grad)"/>
+  <text x="24" y="30" class="sans title">Wave 16B — Chimera v2.5 Near-Native Standard W3C WebAssembly CoreMark 1.0 &amp; Dhrystone 2.2</text>
+  <text x="24" y="51" class="sans subtitle">Exact Unmodified Vendor C -&gt; clang --target=wasm32 -mcpu=mvp -O2 • 100% Bit-Exact Across All Engines vs Spike &amp; Node.js v26.13 V8</text>
+  <rect x="20" y="84" width="632" height="340" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="36" y="108" class="sans phdr">A. EEMBC CoreMark 1.0 — Same Binary (coremark_w3c.wasm)</text>
+  <text x="36" y="124" class="mono psub">SHA-256: 9ebc60f0... • 781,060 Wasm ops • Bit-exact sig: 0xe9f5e7141fd78e3a</text>
+  <line x1="226.0" y1="138" x2="226.0" y2="372" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="226.0" y="386" text-anchor="middle" class="mono tick">0</text>
+  <line x1="278.1" y1="138" x2="278.1" y2="372" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="278.1" y="386" text-anchor="middle" class="mono tick">2</text>
+  <line x1="330.2" y1="138" x2="330.2" y2="372" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="330.2" y="386" text-anchor="middle" class="mono tick">4</text>
+  <line x1="382.2" y1="138" x2="382.2" y2="372" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="382.2" y="386" text-anchor="middle" class="mono tick">6</text>
+  <line x1="434.3" y1="138" x2="434.3" y2="372" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="434.3" y="386" text-anchor="middle" class="mono tick">8</text>
+  <text x="351.0" y="400" text-anchor="middle" class="sans val-sub">CoreMark / MHz (Higher is Better)</text>
+  <text x="218" y="159" text-anchor="end" class="sans lbl">Native RVA23 C (W4_STD Ref)</text>
+  <rect x="226" y="146" width="250" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="226" y="146" width="238.6" height="20" rx="4" fill="#334155"/>
+  <text x="470.6" y="159" class="mono val">9.16<tspan class="sans val-sub"> (100% Native)</tspan></text>
+  <text x="218" y="191" text-anchor="end" class="sans lbl">Chimera v2.5 W4-MPU (512-UOC)</text>
+  <rect x="226" y="178" width="250" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="226" y="178" width="168.0" height="20" rx="4" fill="#065F46"/>
+  <text x="400.0" y="191" class="mono val">6.45<tspan class="sans val-sub"> (11.2x WM, 70% Nat)</tspan></text>
+  <text x="218" y="223" text-anchor="end" class="sans lbl">Chimera v2.5 W4-MPU (256-UOC)</text>
+  <rect x="226" y="210" width="250" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="226" y="210" width="161.5" height="20" rx="4" fill="#0F766E"/>
+  <text x="393.5" y="223" class="mono val">6.20<tspan class="sans val-sub"> (10.7x WM, 68% Nat)</tspan></text>
+  <text x="218" y="255" text-anchor="end" class="sans lbl">Chimera v2.5 W2-Pod (128-UOC)</text>
+  <rect x="226" y="242" width="250" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="226" y="242" width="139.0" height="20" rx="4" fill="#1D4ED8"/>
+  <text x="371.0" y="255" class="mono val">5.34<tspan class="sans val-sub"> (9.2x WM, 58% Nat)</tspan></text>
+  <text x="218" y="287" text-anchor="end" class="sans lbl">Chimera v2.0 W4-MPU (512-DuC)</text>
+  <rect x="226" y="274" width="250" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="226" y="274" width="34.2" height="20" rx="4" fill="#0EA5E9"/>
+  <text x="266.2" y="287" class="mono val">1.31<tspan class="sans val-sub"> (2.3x WM, 14% Nat)</tspan></text>
+  <text x="218" y="319" text-anchor="end" class="sans lbl">Millillion/wasmetal (RTL, MIT)</text>
+  <rect x="226" y="306" width="250" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="226" y="306" width="15.1" height="20" rx="4" fill="#D97706"/>
+  <text x="247.1" y="319" class="mono val">0.58<tspan class="sans val-sub"> (1.0x WM, 6% Nat)</tspan></text>
+  <text x="218" y="351" text-anchor="end" class="sans lbl">Compiled -O3 RV64 SW Interp</text>
+  <rect x="226" y="338" width="250" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="226" y="338" width="4.0" height="20" rx="4" fill="#DC2626"/>
+  <text x="236.0" y="351" class="mono val">0.09<tspan class="sans val-sub"> (1.0x SW ref)</tspan></text>
+  <rect x="36" y="406" width="600" height="14" rx="3" fill="#F0FDF4"/>
+  <text x="42" y="416" class="mono foot">Chimera v2.5 (512-UOC): 70.4% of Bare Native (79.1% of AXI4 8.16), 11.15x vs wasmetal, 70.6x vs SW!</text>
+  <rect x="668" y="84" width="632" height="340" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="684" y="108" class="sans phdr">B. Dhrystone 2.2 (200 Runs) — Same Binary (dhrystone_w3c.wasm)</text>
+  <text x="684" y="124" class="mono psub">SHA-256: 8d8d4309... • 267,051 Wasm ops • Bit-exact sig: 0x6b705f33111484ff</text>
+  <line x1="874.0" y1="138" x2="874.0" y2="372" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="874.0" y="386" text-anchor="middle" class="mono tick">0.0</text>
+  <line x1="929.1" y1="138" x2="929.1" y2="372" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="929.1" y="386" text-anchor="middle" class="mono tick">0.8</text>
+  <line x1="984.2" y1="138" x2="984.2" y2="372" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="984.2" y="386" text-anchor="middle" class="mono tick">1.6</text>
+  <line x1="1039.3" y1="138" x2="1039.3" y2="372" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="1039.3" y="386" text-anchor="middle" class="mono tick">2.4</text>
+  <line x1="1094.4" y1="138" x2="1094.4" y2="372" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="1094.4" y="386" text-anchor="middle" class="mono tick">3.2</text>
+  <text x="998.0" y="400" text-anchor="middle" class="sans val-sub">DMIPS / MHz (Higher is Better)</text>
+  <text x="866" y="159" text-anchor="end" class="sans lbl">Native RVA23 C (W4_STD Ref)</text>
+  <rect x="874" y="146" width="248" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="874" y="146" width="233.7" height="20" rx="4" fill="#334155"/>
+  <text x="1113.7" y="159" class="mono val">3.39<tspan class="sans val-sub"> (100% Native)</tspan></text>
+  <text x="866" y="191" text-anchor="end" class="sans lbl">Chimera v2.5 W4-MPU (512-UOC)</text>
+  <rect x="874" y="178" width="248" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="874" y="178" width="149.7" height="20" rx="4" fill="#065F46"/>
+  <text x="1029.7" y="191" class="mono val">2.17<tspan class="sans val-sub"> (11.9x WM, 64% Nat)</tspan></text>
+  <text x="866" y="223" text-anchor="end" class="sans lbl">Chimera v2.5 W4-MPU (256-UOC)</text>
+  <rect x="874" y="210" width="248" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="874" y="210" width="149.7" height="20" rx="4" fill="#0F766E"/>
+  <text x="1029.7" y="223" class="mono val">2.17<tspan class="sans val-sub"> (11.9x WM, 64% Nat)</tspan></text>
+  <text x="866" y="255" text-anchor="end" class="sans lbl">Chimera v2.5 W2-Pod (128-UOC)</text>
+  <rect x="874" y="242" width="248" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="874" y="242" width="85.3" height="20" rx="4" fill="#1D4ED8"/>
+  <text x="965.3" y="255" class="mono val">1.24<tspan class="sans val-sub"> (6.8x WM, 36% Nat)</tspan></text>
+  <text x="866" y="287" text-anchor="end" class="sans lbl">Chimera v2.0 W4-MPU (512-DuC)</text>
+  <rect x="874" y="274" width="248" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="874" y="274" width="22.0" height="20" rx="4" fill="#0EA5E9"/>
+  <text x="902.0" y="287" class="mono val">0.32<tspan class="sans val-sub"> (1.8x WM, 9% Nat)</tspan></text>
+  <text x="866" y="319" text-anchor="end" class="sans lbl">Millillion/wasmetal (RTL, MIT)</text>
+  <rect x="874" y="306" width="248" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="874" y="306" width="12.6" height="20" rx="4" fill="#D97706"/>
+  <text x="892.6" y="319" class="mono val">0.18<tspan class="sans val-sub"> (1.0x WM, 5% Nat)</tspan></text>
+  <text x="866" y="351" text-anchor="end" class="sans lbl">Compiled -O3 RV64 SW Interp</text>
+  <rect x="874" y="338" width="248" height="20" rx="4" fill="#F1F5F9"/>
+  <rect x="874" y="338" width="4.0" height="20" rx="4" fill="#DC2626"/>
+  <text x="884.0" y="351" class="mono val">0.03<tspan class="sans val-sub"> (1.0x SW ref)</tspan></text>
+  <rect x="684" y="406" width="600" height="14" rx="3" fill="#F0FDF4"/>
+  <text x="690" y="416" class="mono foot">Chimera v2.5 (256/512-UOC): 2.17 DMIPS/MHz (64.1% of Native), 11.90x vs wasmetal, 73.4x vs SW!</text>
+  <rect x="20" y="440" width="632" height="306" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="36" y="464" class="sans phdr">C. Chimera v2.0 -&gt; v2.5 Scaling (Post-Fold Peek-15-&gt;Emit-4 Uop-Cache)</text>
+  <text x="36" y="480" class="sans psub">4-Way Bijective XOR-Hash UOC + 8-Win Call Stack + HW Cmp+Br Fusion (0.198 cyc/Wasm-op!)</text>
+  <line x1="78" y1="502" x2="78" y2="680" stroke="#64748B" stroke-width="1.2"/>
+  <line x1="78" y1="680" x2="618" y2="680" stroke="#64748B" stroke-width="1.2"/>
+  <line x1="78" y1="680.0" x2="618" y2="680.0" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="70" y="683.0" text-anchor="end" class="mono tick">0</text>
+  <line x1="78" y1="641.3" x2="618" y2="641.3" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="70" y="644.3" text-anchor="end" class="mono tick">2</text>
+  <line x1="78" y1="602.6" x2="618" y2="602.6" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="70" y="605.6" text-anchor="end" class="mono tick">4</text>
+  <line x1="78" y1="563.9" x2="618" y2="563.9" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="70" y="566.9" text-anchor="end" class="mono tick">6</text>
+  <line x1="78" y1="525.2" x2="618" y2="525.2" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="70" y="528.2" text-anchor="end" class="mono tick">8</text>
+  <line x1="78" y1="522.2" x2="618" y2="522.2" stroke="#334155" stroke-width="1.4" stroke-dasharray="5,4"/>
+  <text x="614" y="518.2" text-anchor="end" class="mono val-sub" style="fill:#334155">Native RVA23 AXI4 RTL: 8.16 CM/MHz</text>
+  <line x1="78" y1="668.8" x2="618" y2="668.8" stroke="#D97706" stroke-width="1.4" stroke-dasharray="5,4"/>
+  <rect x="96" y="670.4" width="46" height="9.6" rx="4" fill="#64748B"/>
+  <text x="119.0" y="665.4" text-anchor="middle" class="mono val" style="fill:#64748B">0.50</text>
+  <text x="119.0" y="694" text-anchor="middle" class="sans val-sub">v2.0</text>
+  <text x="119.0" y="706" text-anchor="middle" class="mono foot">64-DuC</text>
+  <rect x="170" y="664.2" width="46" height="15.8" rx="4" fill="#475569"/>
+  <text x="193.0" y="659.2" text-anchor="middle" class="mono val" style="fill:#475569">0.82</text>
+  <text x="193.0" y="694" text-anchor="middle" class="sans val-sub">v2.0</text>
+  <text x="193.0" y="706" text-anchor="middle" class="mono foot">128-DuC</text>
+  <rect x="244" y="657.9" width="46" height="22.1" rx="4" fill="#0EA5E9"/>
+  <text x="267.0" y="652.9" text-anchor="middle" class="mono val" style="fill:#0EA5E9">1.14</text>
+  <text x="267.0" y="694" text-anchor="middle" class="sans val-sub">v2.0</text>
+  <text x="267.0" y="706" text-anchor="middle" class="mono foot">256-DuC</text>
+  <rect x="318" y="654.6" width="46" height="25.4" rx="4" fill="#0284C7"/>
+  <text x="341.0" y="649.6" text-anchor="middle" class="mono val" style="fill:#0284C7">1.31</text>
+  <text x="341.0" y="694" text-anchor="middle" class="sans val-sub">v2.0</text>
+  <text x="341.0" y="706" text-anchor="middle" class="mono foot">512-DuC</text>
+  <rect x="392" y="576.7" width="46" height="103.3" rx="4" fill="#1D4ED8"/>
+  <text x="415.0" y="571.7" text-anchor="middle" class="mono val" style="fill:#1D4ED8">5.34</text>
+  <text x="415.0" y="694" text-anchor="middle" class="sans val-sub">v2.5</text>
+  <text x="415.0" y="706" text-anchor="middle" class="mono foot">128-UOC</text>
+  <rect x="466" y="560.0" width="46" height="120.0" rx="4" fill="#0F766E"/>
+  <text x="489.0" y="555.0" text-anchor="middle" class="mono val" style="fill:#0F766E">6.20</text>
+  <text x="489.0" y="694" text-anchor="middle" class="sans val-sub">v2.5</text>
+  <text x="489.0" y="706" text-anchor="middle" class="mono foot">256-UOC</text>
+  <rect x="540" y="555.1" width="46" height="124.9" rx="4" fill="#065F46"/>
+  <text x="563.0" y="550.1" text-anchor="middle" class="mono val" style="fill:#065F46">6.45</text>
+  <text x="563.0" y="694" text-anchor="middle" class="sans val-sub">v2.5</text>
+  <text x="563.0" y="706" text-anchor="middle" class="mono foot">512-UOC</text>
+  <line x1="156" y1="633" x2="156" y2="668.8" stroke="#D97706" stroke-width="1" stroke-dasharray="2,2"/>
+  <rect x="88" y="616" width="166" height="17" rx="3" fill="#FFFBEB" stroke="#F59E0B" stroke-width="0.9"/>
+  <text x="171" y="627.5" text-anchor="middle" class="mono val-sub" style="fill:#B45309">wasmetal RTL: 0.58 CM/MHz</text>
+  <text x="36" y="732" class="sans foot"><tspan font-weight="700" fill="#065F46">4.91x Jump (v2.0 -&gt; v2.5):</tspan> Post-fold 4-uop superblocks eliminate ParseVM/Stack-RAT bottlenecks on 99.3% warm hits.</text>
+  <rect x="668" y="440" width="632" height="306" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="684" y="464" class="sans phdr">D. Micro-Op Compression: 781,060 Wasm Ops -&gt; 330,195 Native RVA23 uops</text>
+  <text x="684" y="480" class="sans psub">Within 7.4% of Native hand-compiled RVA23 C instruction count (307,435 insns) — strictly R01!</text>
+  <text x="688" y="508" class="sans lbl">Chimera v2.5 Translation Pipeline (0.423 native uops / Wasm op — 57.7% eliminated!):</text>
+  <rect x="688" y="518" width="592" height="32" rx="6" fill="#E2E8F0"/>
+  <rect x="688" y="518" width="250" height="32" rx="6" fill="#065F46"/>
+  <rect x="938" y="518" width="234" height="32" fill="#0EA5E9"/>
+  <rect x="1172" y="518" width="108" height="32" rx="0" fill="#7C3AED"/>
+  <text x="813" y="538" text-anchor="middle" class="mono val" style="fill:#FFFFFF">330,195 uops (42.3%)</text>
+  <text x="1055" y="538" text-anchor="middle" class="mono val" style="fill:#FFFFFF">308K RAT Folds (39.5%)</text>
+  <text x="1226" y="538" text-anchor="middle" class="mono" style="font-size:9.5px;font-weight:700;fill:#FFFFFF">143K (18.2%)</text>
+  <text x="688" y="566" class="mono foot">Purple: 35,379 HW Cmp+Br macro-fusions + extended imm-folds + zero-uop structural label elision!</text>
+  <rect x="688" y="582" width="190" height="96" rx="8" fill="#ECFDF5" stroke="#065F46" stroke-width="1.2"/>
+  <text x="783" y="612" text-anchor="middle" class="mono" style="font-size:21px;font-weight:800;fill:#065F46">80.0x</text>
+  <text x="783" y="632" text-anchor="middle" class="sans val">Fewer Native Ops</text>
+  <text x="783" y="650" text-anchor="middle" class="sans foot">330.2K Chimera v2.5 vs</text>
+  <text x="783" y="665" text-anchor="middle" class="sans foot">26.42M SW Interp insns</text>
+  <rect x="888" y="582" width="190" height="96" rx="8" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.2"/>
+  <text x="983" y="612" text-anchor="middle" class="mono" style="font-size:21px;font-weight:800;fill:#1D4ED8">11.15x</text>
+  <text x="983" y="632" text-anchor="middle" class="sans val">Higher Per-MHz CM</text>
+  <text x="983" y="650" text-anchor="middle" class="sans foot">6.45 vs 0.58 CM/MHz</text>
+  <text x="983" y="665" text-anchor="middle" class="sans foot">vs Millillion/wasmetal</text>
+  <rect x="1088" y="582" width="190" height="96" rx="8" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.2"/>
+  <text x="1183" y="612" text-anchor="middle" class="mono" style="font-size:21px;font-weight:800;fill:#0F766E">0% Overhead</text>
+  <text x="1183" y="632" text-anchor="middle" class="sans val">Native RVA23 Path</text>
+  <text x="1183" y="650" text-anchor="middle" class="sans foot">mode_key==0 bypasses FE;</text>
+  <text x="1183" y="665" text-anchor="middle" class="sans foot">9.16 CM/MHz native intact</text>
+  <rect x="688" y="692" width="592" height="40" rx="6" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1"/>
+  <text x="698" y="708" class="sans foot"><tspan font-weight="700" fill="#92400E">Methodology Note (§10.3):</tspan> wasmetal &amp; SW Interp run full cycle-accurate RTL; Chimera v2.5 runs live Verilator</text>
+  <text x="698" y="722" class="sans foot">Vmosaic_chimera_v25_fe RTL (100% R01, live 66b bounds guard) + calibrated W4 OoO backend &amp; shared 6x1024 TAGE.</text>
+  <text x="24" y="772" class="mono foot">MosaicRV Wave 16B + Chimera v2.5 • Reproducible via tools/chimera/repro_wasm_hw_eval.py • Data: results/reports/wave16b_wasm_eval_data.json</text>
+</svg>

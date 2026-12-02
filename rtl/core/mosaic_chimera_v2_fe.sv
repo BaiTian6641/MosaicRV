@@ -1092,9 +1092,12 @@ module mosaic_chimera_v2_fe #(
     assign dec_fits_compact_c = (parse_insn_len_w >= 5'd1) && (parse_insn_len_w <= 5'd8) &&
                                 dec_f0_s23_ok_c && dec_f1_s24_ok_c;
     assign dec_next_len_sum_c = {1'b0, bbuf_total_len_q} + {1'b0, parse_insn_len_w};
+    localparam logic [2:0] MAX2_UOP_BBUF_LIM = (EMIT_W > 1) ? 3'(EMIT_W - 1) : 3'd1;
     assign dec_can_append_c   = (bbuf_cnt_q == 3'd0)
                                 ? 1'b1
                                 : (bbuf_compact_q && dec_fits_compact_c &&
+                                   !parse_f3_w[18] &&
+                                   !(parse_f3_w[19] && (bbuf_cnt_q >= MAX2_UOP_BBUF_LIM)) &&
                                    (bbuf_cnt_q < 3'(EMIT_W)) &&
                                    (pend_pc_q == bbuf_end_pc_c) &&
                                    (dec_next_len_sum_c <= 6'd31) &&

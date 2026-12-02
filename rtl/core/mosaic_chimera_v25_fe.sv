@@ -1,0 +1,710 @@
+// SPDX-License-Identifier: Apache-2.0
+// ============================================================================
+// MosaicRV — Project Chimera v2.5 Near-Native Programmable Frontend Top
+// (`mosaic_chimera_v25_fe.sv`)
+// ============================================================================
+// Combines the R01 dynamic pack pipeline (`mosaic_chimera_v2_fe`, upgraded with
+// extended immediate-folding + hardware `p_cmp_br_fuse_c` compare+branch fusion)
+// with the `Peek-8 -> Emit-4` Post-Fold Native Superblock Cache + 4-Window
+// Call-Frame Stack (`mosaic_chimera_uop_cache`, "Chimera-DuC v2.5"):
+//   * 0-cycle Native RVA23 bypass (`mode_key_i == 0`, 0% native overhead).
+//   * 1-cycle II=1 warm superblock hit: bypasses ParseVM & Stack-RAT critical
+//     paths, streaming up to 4 full native RVA23 uops/cycle (spanning up to 8
+//     guest ops) with live 66-bit Wrap-Safe Bounds Guard + shared BPU/SRAS hooks.
+//   * KVM `VMID` + OS `ASID` + `pack_hash` + `decode_epoch` + `code_gen` context
+//     isolation & coherent SMC/FENCE.I invalidation (QEMU-TCG DBT / KVM / Docker).
+//   * Strictly R01- & I09-compliant: ZERO hardcoded external ISA opcodes and
+//     ZERO physical PRF/ROB/SpecEpoch tags cached.
+// ============================================================================
+
+`resetall
+`default_nettype none
+
+module mosaic_chimera_v25_fe #(
+    parameter int unsigned EMIT_W       = 4,
+    parameter int unsigned LUT_ENTRIES  = 256,
+    parameter int unsigned CAM_ENTRIES  = 32,
+    parameter int unsigned PROG_ENTRIES = 256,
+    parameter int unsigned TPL_DEPTH    = 256,
+    parameter int unsigned CBC_ENTRIES  = 128,
+    parameter int unsigned UOC_ENTRIES  = 256,
+    parameter int unsigned UOC_WAYS     = 4,
+    parameter int unsigned STACK_DEPTH  = 16,
+    parameter int unsigned LOCAL_DEPTH  = 24,
+    parameter int unsigned CSTACK_DEPTH = 32,
+    parameter int unsigned FRAME_WIN    = 4,
+    parameter int unsigned CKPT_N       = 4,
+    localparam int unsigned CKPT_W      = (CKPT_N <= 1) ? 1 : $clog2(CKPT_N),
+    localparam int unsigned SP_W        = $clog2(STACK_DEPTH + 1),
+    localparam int unsigned CSTACK_SP_W = $clog2(CSTACK_DEPTH + 1)
+) (
+    input  logic                            clk_i,
+    input  logic                            rst_n_i,
+
+    // Mode, Capabilities & KVM Hypervisor VMID Context
+    input  logic [7:0]                      mode_key_i,
+    input  logic [7:0]                      vmid_i,
+    input  logic [31:0]                     hw_caps_i,
+    input  logic                            flush_i,
+    input  logic                            out_ready_i,
+
+    // Native RVA23 0-cycle bypass path
+    input  logic [EMIT_W-1:0]               native_valid_i,
+    input  logic [EMIT_W*64-1:0]            native_pc_i,
+    input  logic [EMIT_W*32-1:0]            native_insn_i,
+
+    // Pack Configuration & Lifecycle Port
+    input  logic                            cfg_valid_i,
+    input  logic [2:0]                      cfg_op_i,
+    input  logic [9:0]                      cfg_idx_i,
+    input  logic [2:0]                      cfg_subword_i,
+    input  logic [63:0]                     cfg_data_i,
+    input  logic                            xcmd_valid_i,
+    input  logic [2:0]                      xcmd_op_i,
+    input  logic [63:0]                     xcmd_arg_i,
+
+    // Live Linear-Memory Sandbox Bounds (re-checked on every hit!)
+    input  logic                            linmem_cfg_we_i,
+    input  logic                            linmem_cfg_en_i,
+    input  logic [63:0]                     linmem_base_i,
+    input  logic [63:0]                     linmem_limit_i,
+
+    // Coherence / SMC / KVM VM-Exit Invalidation
+    input  logic                            fence_i_i,
+    input  logic                            coh_inv_valid_i,
+    input  logic [63:0]                     coh_inv_addr_i,
+
+    // Unified O(1) Checkpoint, Commit & Rollback Port
+    input  logic                            ckpt_save_i,
+    input  logic [CKPT_W-1:0]               ckpt_save_id_i,
+    input  logic                            arch_commit_i,
+    input  logic                            rollback_valid_i,
+    input  logic                            rollback_to_arch_i,
+    input  logic [CKPT_W-1:0]               rollback_ckpt_id_i,
+
+    // Guest Byte-Stream Fetch Port (Cold Translation Path)
+    input  logic                            fetch_valid_i,
+    input  logic [63:0]                     fetch_pc_i,
+    input  logic [127:0]                    fetch_bytes_i,
+    input  logic [4:0]                      fetch_valid_bytes_i,
+    input  logic [15:0]                     fetch_asid_i,
+    input  logic [43:0]                     fetch_phys_page_i,
+    input  logic [15:0]                     fetch_code_gen_i,
+    input  logic                            fetch_exec_perm_ok_i,
+    input  logic                            fetch_bundle_flush_i,
+    input  logic [63:0]                     fetch_linmem_addr_i,
+
+    // Hardware C-Stack Control-Flow Port (Cold/Structured CF Path)
+    input  logic                            cstack_cmd_valid_i,
+    input  logic [2:0]                      cstack_cmd_op_i,
+    input  logic [4:0]                      cstack_cmd_depth_i,
+    input  logic                            cstack_cmd_cond_i,
+    input  logic                            cstack_cmd_taken_i,
+    input  logic [1:0]                      cstack_cmd_arity_i,
+    input  logic [63:0]                     cstack_cmd_cont_pc_i,
+    input  logic [63:0]                     cstack_cmd_end_pc_i,
+
+    // Chimera v2.5 Post-Fold Uop-Cache (Peek-8 -> Emit-4) Direct Fast-Path & Refill
+    input  logic                            uoc_en_i,
+    input  logic                            uoc_lk_valid_i,
+    input  logic [63:0]                     uoc_lk_pc_i,
+    input  logic [4:0]                      uoc_lk_sp_i,
+    input  logic                            uoc_rf_valid_i,
+    input  logic [63:0]                     uoc_rf_pc_i,
+    input  logic [4:0]                      uoc_rf_sp_entry_i,
+    input  logic [4:0]                      uoc_rf_sp_exit_i,
+    input  logic [6:0]                      uoc_rf_guest_bytes_i,
+    input  logic [3:0]                      uoc_rf_guest_ops_i,
+    input  logic [2:0]                      uoc_rf_tail_kind_i,
+    input  logic [63:0]                     uoc_rf_branch_tgt_pc_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_valid_i,
+    input  logic [EMIT_W*3-1:0]             uoc_rf_uop_cls_i,
+    input  logic [EMIT_W*2-1:0]             uoc_rf_uop_dom_i,
+    input  logic [EMIT_W*6-1:0]             uoc_rf_uop_rd_i,
+    input  logic [EMIT_W*6-1:0]             uoc_rf_uop_rs1_i,
+    input  logic [EMIT_W*6-1:0]             uoc_rf_uop_rs2_i,
+    input  logic [EMIT_W*6-1:0]             uoc_rf_uop_op_i,
+    input  logic [EMIT_W*3-1:0]             uoc_rf_uop_msz_i,
+    input  logic [EMIT_W*3-1:0]             uoc_rf_uop_aux_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_use_imm_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_is_linmem_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_flag0_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_flag1_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_ztso_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_wr_aux6_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_rd_aux6_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_ext_alu_i,
+    input  logic [EMIT_W*64-1:0]            uoc_rf_uop_imm_i,
+
+    // Hardware 4-Window Call-Frame Stack Port
+    input  logic                            call_push_i,
+    input  logic                            call_pop_i,
+    input  logic [63:0]                     call_ret_pc_i,
+    input  logic [4:0]                      call_caller_sp_i,
+    output logic [63:0]                     call_ret_pc_o,
+    output logic [4:0]                      call_caller_sp_o,
+    output logic [2:0]                      call_win_id_o,
+    output logic [5:0]                      call_depth_o,
+    output logic                            frame_spill_req_o,
+    output logic                            frame_fill_req_o,
+
+    // Uop-Cache Warm-Hit Metadata & BPU Target Interface
+    output logic                            uoc_hit_o,
+    output logic [6:0]                      uoc_guest_bytes_o,
+    output logic [3:0]                      uoc_guest_ops_o,
+    output logic [4:0]                      uoc_sp_exit_o,
+    output logic [2:0]                      uoc_tail_kind_o,
+    output logic [63:0]                     uoc_fallthrough_pc_o,
+    output logic [63:0]                     uoc_branch_tgt_pc_o,
+
+    // Native Bypass Outputs
+    output logic                            native_bypass_o,
+    output logic [EMIT_W-1:0]               native_out_valid_o,
+    output logic [EMIT_W*64-1:0]            native_out_pc_o,
+    output logic [EMIT_W*32-1:0]            native_out_insn_o,
+
+    // Unified 4-Wide Native RVA23 µop Outputs (Warm Uop-Cache Hit OR Cold FE Emitter)
+    output logic                            fetch_ready_o,
+    output logic                            fetch_consumed_valid_o,
+    output logic [4:0]                      fetch_consumed_bytes_o,
+    output logic [2:0]                      fetch_consumed_ops_o,
+    output logic [EMIT_W-1:0]               emit_valid_o,
+    output logic [EMIT_W*3-1:0]             emit_class_o,
+    output logic [EMIT_W*2-1:0]             emit_domain_o,
+    output logic [EMIT_W*6-1:0]             emit_rd_o,
+    output logic [EMIT_W*6-1:0]             emit_rs1_o,
+    output logic [EMIT_W*6-1:0]             emit_rs2_o,
+    output logic [EMIT_W*6-1:0]             emit_rs3_o,
+    output logic [EMIT_W*64-1:0]            emit_imm_o,
+    output logic [EMIT_W*64-1:0]            emit_pc_o,
+    output logic [EMIT_W*6-1:0]             emit_op_o,
+    output logic [EMIT_W*3-1:0]             emit_mem_size_o,
+    output logic [EMIT_W*3-1:0]             emit_aux_ctrl_o,
+    output logic [EMIT_W-1:0]               emit_use_imm_o,
+    output logic [EMIT_W-1:0]               emit_is_amo_o,
+    output logic [EMIT_W-1:0]               emit_amo_aq_o,
+    output logic [EMIT_W-1:0]               emit_amo_rl_o,
+    output logic [EMIT_W-1:0]               emit_ztso_o,
+    output logic [EMIT_W-1:0]               emit_is_mmio_o,
+    output logic [EMIT_W-1:0]               emit_is_linmem_o,
+    output logic [EMIT_W-1:0]               emit_bounds_ok_o,
+    output logic [EMIT_W-1:0]               emit_is_ext_alu_o,
+    output logic [EMIT_W-1:0]               emit_wr_aux6_o,
+    output logic [EMIT_W-1:0]               emit_rd_aux6_o,
+    output logic [EMIT_W-1:0]               emit_op_flag0_o,
+    output logic [EMIT_W-1:0]               emit_op_flag1_o,
+    output logic [EMIT_W-1:0]               emit_macro_first_o,
+    output logic [EMIT_W-1:0]               emit_macro_last_o,
+    output logic [EMIT_W-1:0]               emit_store_auth_o,
+
+    // Status, C-Stack & Traps
+    output logic                            cstack_br_valid_o,
+    output logic [63:0]                     cstack_br_target_o,
+    output logic [CSTACK_SP_W-1:0]          cstack_sp_o,
+    output logic                            xcmd_ok_o,
+    output logic [2:0]                      pack_state_o,
+    output logic                            chimera_entered_o,
+    output logic [31:0]                     pack_hash_o,
+    output logic [7:0]                      decode_epoch_o,
+    output logic                            ztso_en_o,
+    output logic                            stack_rat_en_o,
+    output logic [SP_W-1:0]                 sp_depth_o,
+    output logic [STACK_DEPTH*6-1:0]        f_emit_stack_rat_o,
+    output logic                            macro_inflight_o,
+    output logic                            trap_valid_o,
+    output logic                            oob_trap_o,
+    output logic [7:0]                      trap_code_o,
+    output logic [63:0]                     trap_pc_o,
+    output logic [63:0]                     trap_tval_o,
+
+    // Combined Telemetry Counters
+    output logic [31:0]                     o_duc_hit_ctr_o,
+    output logic [31:0]                     o_duc_miss_ctr_o,
+    output logic [31:0]                     o_guest_op_ctr_o,
+    output logic [31:0]                     o_emit_uop_ctr_o,
+    output logic [31:0]                     o_fold_ctr_o,
+    output logic [31:0]                     o_uc_hit_ctr_o,
+    output logic [31:0]                     o_uc_miss_ctr_o,
+    output logic [31:0]                     o_uc_fill_ctr_o
+);
+
+    localparam logic [7:0] FAULT_LINMEM_OOB = 8'd24;
+    localparam logic [2:0] PACK_STAGED      = 3'd1;
+    localparam logic [2:0] PACK_ACTIVE      = 3'd3;
+    localparam logic [2:0] PACK_QUIESCING   = 3'd4;
+    localparam logic [2:0] CFG_MANIFEST     = 3'd3;
+    localparam logic [2:0] XCMD_STAGE       = 3'd1;
+
+    // R16-compliant mirror of active pack stack_rat_en: commits ONLY when mosaic_chimera_ctrl
+    // actually advances decode_epoch_o (never on rejected ACTIVATE or during QUIESCING!).
+    logic        staged_sr_cap_q;
+    logic        staged_sr_req_q;
+    logic        active_sr_q;
+    logic [7:0]  prev_epoch_q;
+    logic [2:0]  fe_staged_state_w;
+    logic        fe_active_valid_w;
+    logic        fe_linmem_en_w;
+    logic [63:0] fe_linmem_base_w;
+    logic [63:0] fe_linmem_limit_w;
+    logic        fe_linmem_guard_en_w;
+    logic        use_uc_c;
+    logic        uc_any_oob_w;
+    logic [31:0] uc_oob_off_w;
+
+    always_ff @(posedge clk_i) begin : ff_sr_mirror
+        if (!rst_n_i) begin
+            staged_sr_cap_q <= 1'b0;
+            staged_sr_req_q <= 1'b0;
+            active_sr_q     <= 1'b0;
+            prev_epoch_q    <= 8'd0;
+        end else begin
+            prev_epoch_q <= decode_epoch_o;
+            if (xcmd_valid_i && (xcmd_op_i == XCMD_STAGE) && (pack_state_o != PACK_QUIESCING)) begin
+                staged_sr_cap_q <= 1'b0;
+                staged_sr_req_q <= 1'b0;
+            end else if (cfg_valid_i && (cfg_op_i == CFG_MANIFEST) &&
+                         (fe_staged_state_w == PACK_STAGED) && (pack_state_o != PACK_QUIESCING)) begin
+                if (cfg_subword_i[1:0] == 2'd1) begin
+                    staged_sr_cap_q <= cfg_data_i[46]; // CAP_STACK_RAT_BIT = 14 (+32)
+                end else if (cfg_subword_i[1:0] == 2'd3) begin
+                    staged_sr_req_q <= cfg_data_i[1];
+                end
+            end
+
+            if (!fe_active_valid_w) begin
+                active_sr_q <= 1'b0;
+            end else if (decode_epoch_o != prev_epoch_q) begin
+                active_sr_q <= staged_sr_cap_q || staged_sr_req_q;
+            end
+        end
+    end
+
+    assign stack_rat_en_o = fe_active_valid_w && active_sr_q;
+
+    // Base Chimera v2 Frontend (Cold ParseVM + Pre-Fold CBC + 4W Emitter w/ Imm-Fold + CmpBr-Fuse)
+    logic [EMIT_W-1:0]     fe_emit_valid_w;
+    logic [EMIT_W*3-1:0]   fe_emit_class_w;
+    logic [EMIT_W*2-1:0]   fe_emit_domain_w;
+    logic [EMIT_W*6-1:0]   fe_emit_rd_w;
+    logic [EMIT_W*6-1:0]   fe_emit_rs1_w;
+    logic [EMIT_W*6-1:0]   fe_emit_rs2_w;
+    logic [EMIT_W*6-1:0]   fe_emit_rs3_w;
+    logic [EMIT_W*64-1:0]  fe_emit_imm_w;
+    logic [EMIT_W*64-1:0]  fe_emit_pc_w;
+    logic [EMIT_W*6-1:0]   fe_emit_op_w;
+    logic [EMIT_W*3-1:0]   fe_emit_msz_w;
+    logic [EMIT_W*3-1:0]   fe_emit_aux_w;
+    logic [EMIT_W-1:0]     fe_emit_uimm_w;
+    logic [EMIT_W-1:0]     fe_emit_amo_w;
+    logic [EMIT_W-1:0]     fe_emit_aq_w;
+    logic [EMIT_W-1:0]     fe_emit_rl_w;
+    logic [EMIT_W-1:0]     fe_emit_ztso_w;
+    logic [EMIT_W-1:0]     fe_emit_mmio_w;
+    logic [EMIT_W-1:0]     fe_emit_linmem_w;
+    logic [EMIT_W-1:0]     fe_emit_bok_w;
+    logic [EMIT_W-1:0]     fe_emit_ext_w;
+    logic [EMIT_W-1:0]     fe_emit_waux_w;
+    logic [EMIT_W-1:0]     fe_emit_raux_w;
+    logic [EMIT_W-1:0]     fe_emit_f0_w;
+    logic [EMIT_W-1:0]     fe_emit_f1_w;
+    logic [EMIT_W-1:0]     fe_emit_mf_w;
+    logic [EMIT_W-1:0]     fe_emit_ml_w;
+    logic [EMIT_W-1:0]     fe_emit_sa_w;
+    logic                  fe_trap_valid_w;
+    logic                  fe_oob_trap_w;
+    logic [7:0]            fe_trap_code_w;
+    logic [63:0]           fe_trap_pc_w;
+    logic [63:0]           fe_trap_tval_w;
+
+    /* verilator lint_off PINCONNECTEMPTY */
+    mosaic_chimera_v2_fe #(
+        .EMIT_W       (EMIT_W),
+        .LUT_ENTRIES  (LUT_ENTRIES),
+        .CAM_ENTRIES  (CAM_ENTRIES),
+        .PROG_ENTRIES (PROG_ENTRIES),
+        .TPL_DEPTH    (TPL_DEPTH),
+        .CBC_ENTRIES  (CBC_ENTRIES),
+        .STACK_DEPTH  (STACK_DEPTH),
+        .LOCAL_DEPTH  (LOCAL_DEPTH),
+        .CSTACK_DEPTH (CSTACK_DEPTH),
+        .CKPT_N       (CKPT_N),
+        .POD_HOOKS_EN (1'b0)
+    ) i_base_fe (
+        .clk_i                    (clk_i),
+        .rst_n_i                  (rst_n_i),
+        .mode_key_i               (mode_key_i),
+        .hw_caps_i                (hw_caps_i),
+        .flush_i                  (flush_i),
+        .out_ready_i              (out_ready_i && !use_uc_c && !uc_any_oob_w),
+        .native_valid_i           (native_valid_i),
+        .native_ready_o           (),
+        .native_pc_i              (native_pc_i),
+        .native_insn_i            (native_insn_i),
+        .native_out_valid_o       (native_out_valid_o),
+        .native_out_pc_o          (native_out_pc_o),
+        .native_out_insn_o        (native_out_insn_o),
+        .cfg_valid_i              (cfg_valid_i),
+        .cfg_ready_o              (),
+        .cfg_op_i                 (cfg_op_i),
+        .cfg_idx_i                (cfg_idx_i),
+        .cfg_subword_i            (cfg_subword_i),
+        .cfg_data_i               (cfg_data_i),
+        .cfg_reject_o             (),
+        .xcmd_valid_i             (xcmd_valid_i),
+        .xcmd_ready_o             (),
+        .xcmd_op_i                (xcmd_op_i),
+        .xcmd_arg_i               (xcmd_arg_i),
+        .xcmd_ok_o                (xcmd_ok_o),
+        .xcmd_reject_o            (),
+        .xcmd_fault_code_o        (),
+        .linmem_cfg_we_i          (linmem_cfg_we_i),
+        .linmem_cfg_en_i          (linmem_cfg_en_i),
+        .linmem_base_i            (linmem_base_i),
+        .linmem_limit_i           (linmem_limit_i),
+        .fence_i_i                (fence_i_i),
+        .coh_inv_valid_i          (coh_inv_valid_i),
+        .coh_inv_addr_i           (coh_inv_addr_i),
+        .ckpt_save_i              (ckpt_save_i),
+        .ckpt_save_id_i           (ckpt_save_id_i),
+        .arch_commit_i            (arch_commit_i),
+        .rollback_valid_i         (rollback_valid_i),
+        .rollback_to_arch_i       (rollback_to_arch_i),
+        .rollback_ckpt_id_i       (rollback_ckpt_id_i),
+        .fetch_valid_i            (fetch_valid_i),
+        .fetch_ready_o            (fetch_ready_o),
+        .fetch_pc_i               (fetch_pc_i),
+        .fetch_bytes_i            (fetch_bytes_i),
+        .fetch_valid_bytes_i      (fetch_valid_bytes_i),
+        .fetch_asid_i             (fetch_asid_i),
+        .fetch_phys_page_i        (fetch_phys_page_i),
+        .fetch_code_gen_i         (fetch_code_gen_i),
+        .fetch_exec_perm_ok_i     (fetch_exec_perm_ok_i),
+        .fetch_bundle_flush_i     (fetch_bundle_flush_i),
+        .fetch_linmem_addr_i      (fetch_linmem_addr_i),
+        .fetch_consumed_valid_o   (fetch_consumed_valid_o),
+        .fetch_consumed_bytes_o   (fetch_consumed_bytes_o),
+        .fetch_consumed_ops_o     (fetch_consumed_ops_o),
+        .fetch_duc_hit_o          (),
+        .cstack_cmd_valid_i       (cstack_cmd_valid_i),
+        .cstack_cmd_op_i          (cstack_cmd_op_i),
+        .cstack_cmd_depth_i       (cstack_cmd_depth_i),
+        .cstack_cmd_cond_i        (cstack_cmd_cond_i),
+        .cstack_cmd_taken_i       (cstack_cmd_taken_i),
+        .cstack_cmd_arity_i       (cstack_cmd_arity_i),
+        .cstack_cmd_cont_pc_i     (cstack_cmd_cont_pc_i),
+        .cstack_cmd_end_pc_i      (cstack_cmd_end_pc_i),
+        .emit_valid_o             (fe_emit_valid_w),
+        .emit_class_o             (fe_emit_class_w),
+        .emit_domain_o            (fe_emit_domain_w),
+        .emit_rd_o                (fe_emit_rd_w),
+        .emit_rs1_o               (fe_emit_rs1_w),
+        .emit_rs2_o               (fe_emit_rs2_w),
+        .emit_rs3_o               (fe_emit_rs3_w),
+        .emit_imm_o               (fe_emit_imm_w),
+        .emit_pc_o                (fe_emit_pc_w),
+        .emit_op_o                (fe_emit_op_w),
+        .emit_mem_size_o          (fe_emit_msz_w),
+        .emit_use_imm_o           (fe_emit_uimm_w),
+        .emit_is_amo_o            (fe_emit_amo_w),
+        .emit_amo_aq_o            (fe_emit_aq_w),
+        .emit_amo_rl_o            (fe_emit_rl_w),
+        .emit_ztso_o              (fe_emit_ztso_w),
+        .emit_is_mmio_o           (fe_emit_mmio_w),
+        .emit_is_linmem_o         (fe_emit_linmem_w),
+        .emit_bounds_ok_o         (fe_emit_bok_w),
+        .emit_is_ext_alu_o        (fe_emit_ext_w),
+        .emit_wr_aux6_o           (fe_emit_waux_w),
+        .emit_rd_aux6_o           (fe_emit_raux_w),
+        .emit_op_flag0_o          (fe_emit_f0_w),
+        .emit_op_flag1_o          (fe_emit_f1_w),
+        .emit_aux_ctrl_o          (fe_emit_aux_w),
+        .emit_macro_first_o       (fe_emit_mf_w),
+        .emit_macro_last_o        (fe_emit_ml_w),
+        .emit_store_auth_o        (fe_emit_sa_w),
+        .cstack_br_valid_o        (cstack_br_valid_o),
+        .cstack_br_target_o       (cstack_br_target_o),
+        .cstack_br_saved_sp_o     (),
+        .cstack_br_kind_o         (),
+        .cstack_br_arity_o        (),
+        .cstack_sp_o              (cstack_sp_o),
+        .cstack_arch_sp_o         (),
+        .cstack_ckpt_valid_o      (),
+        .cstack_trap_o            (),
+        .cstack_trap_code_o       (),
+        .native_bypass_o          (native_bypass_o),
+        .pack_state_o             (pack_state_o),
+        .staged_state_o           (fe_staged_state_w),
+        .active_valid_o           (fe_active_valid_w),
+        .active_pack_hash_o       (pack_hash_o),
+        .decode_epoch_o           (decode_epoch_o),
+        .chimera_entered_o        (chimera_entered_o),
+        .freeze_admission_o       (),
+        .pack_req_ztso_o          (),
+        .ztso_en_o                (ztso_en_o),
+        .macro_inflight_o         (macro_inflight_o),
+        .macro_open_o             (),
+        .oob_trap_o               (fe_oob_trap_w),
+        .trap_valid_o             (fe_trap_valid_w),
+        .trap_code_o              (fe_trap_code_w),
+        .trap_pc_o                (fe_trap_pc_w),
+        .trap_tval_o              (fe_trap_tval_w),
+        .sp_depth_o               (sp_depth_o),
+        .arch_sp_depth_o          (),
+        .tos_reg_o                (),
+        .ckpt_valid_o             (),
+        .linmem_en_o              (fe_linmem_en_w),
+        .linmem_base_o            (fe_linmem_base_w),
+        .linmem_limit_o           (fe_linmem_limit_w),
+        .o_duc_hit_ctr_o          (o_duc_hit_ctr_o),
+        .o_duc_miss_ctr_o         (o_duc_miss_ctr_o),
+        .o_duc_inv_ctr_o          (),
+        .o_parse_cam_hit_ctr_o    (),
+        .o_parse_vm_accept_ctr_o  (),
+        .o_parse_reject_ctr_o     (),
+        .o_guest_op_ctr_o         (o_guest_op_ctr_o),
+        .o_emit_uop_ctr_o         (o_emit_uop_ctr_o),
+        .o_fold_ctr_o             (o_fold_ctr_o),
+        .o_oob_trap_ctr_o         (),
+        .o_rollback_ctr_o         (),
+        .o_cstack_push_ctr_o      (),
+        .o_cstack_pop_ctr_o       (),
+        .o_cstack_rb_ctr_o        (),
+        .o_superblock_ctr_o       (),
+        .f_cstack_ckpt_sp_o       (),
+        .f_emit_s1_valid_o        (),
+        .f_emit_s1_tpl_ok_o       (),
+        .f_emit_s1_tpl_rdata_o    (),
+        .f_emit_s1_f0_o           (),
+        .f_emit_s1_f1_o           (),
+        .f_emit_stack_rat_o       (f_emit_stack_rat_o),
+        .f_emit_arch_rat_o        (),
+        .f_emit_ckpt_sp_o         (),
+        .f_ctrl_cfg_clear_all_o   (),
+        .f_ctrl_linmem_guard_en_o (fe_linmem_guard_en_w),
+        .f_fe_fault_valid_o       (),
+        .pod_quiesce_flush_i      (1'b0),
+        .pod_fused_host_i         (1'b0),
+        .pod_fused_peer_i         (1'b0),
+        .pod_host_fire_s0_i       (1'b0),
+        .pod_host_fire_s1_i       (1'b0),
+        .pod_peer_pop_ready_i     (1'b0),
+        .sp_base_i                ('0),
+        .pod_peer_in_valid_i      ('0),
+        .pod_peer_in_tpl_id_i     ('0),
+        .pod_peer_in_pc_i         ('0),
+        .pod_peer_in_len_i        ('0),
+        .pod_peer_in_f0_i         ('0),
+        .pod_peer_in_f1_i         ('0),
+        .sp_delta_o               (),
+        .pod_dec_valid_o          (),
+        .pod_dec_tpl_id_o         (),
+        .pod_dec_pc_o             (),
+        .pod_dec_len_o            (),
+        .pod_dec_f0_o             (),
+        .pod_dec_f1_o             (),
+        .pod_pre_emit_busy_o      (),
+        .pod_emit_in_ready_o      (),
+        .pod_hi_emit_valid_o      (),
+        .pod_hi_emit_class_o      (),
+        .pod_hi_emit_domain_o     (),
+        .pod_hi_emit_rd_o         (),
+        .pod_hi_emit_rs1_o        (),
+        .pod_hi_emit_rs2_o        (),
+        .pod_hi_emit_rs3_o        (),
+        .pod_hi_emit_imm_o        (),
+        .pod_hi_emit_pc_o         (),
+        .pod_hi_emit_op_o         (),
+        .pod_hi_emit_mem_size_o   (),
+        .pod_hi_emit_use_imm_o    (),
+        .pod_hi_emit_is_amo_o     (),
+        .pod_hi_emit_amo_aq_o     (),
+        .pod_hi_emit_amo_rl_o     (),
+        .pod_hi_emit_ztso_o       (),
+        .pod_hi_emit_is_mmio_o    (),
+        .pod_hi_emit_is_linmem_o  (),
+        .pod_hi_emit_bounds_ok_o  (),
+        .pod_hi_emit_is_ext_alu_o (),
+        .pod_hi_emit_wr_aux6_o    (),
+        .pod_hi_emit_rd_aux6_o    (),
+        .pod_hi_emit_op_flag0_o   (),
+        .pod_hi_emit_op_flag1_o   (),
+        .pod_hi_emit_aux_ctrl_o   (),
+        .pod_hi_emit_macro_first_o(),
+        .pod_hi_emit_macro_last_o (),
+        .pod_hi_emit_store_auth_o ()
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+
+    // Chimera v2.5 Post-Fold Native Superblock Cache + 4-Window Call-Frame Stack
+    logic [EMIT_W-1:0]     uc_uop_valid_w;
+    logic [EMIT_W*3-1:0]   uc_uop_cls_w;
+    logic [EMIT_W*2-1:0]   uc_uop_dom_w;
+    logic [EMIT_W*6-1:0]   uc_uop_rd_w;
+    logic [EMIT_W*6-1:0]   uc_uop_rs1_w;
+    logic [EMIT_W*6-1:0]   uc_uop_rs2_w;
+    logic [EMIT_W*6-1:0]   uc_uop_op_w;
+    logic [EMIT_W*3-1:0]   uc_uop_msz_w;
+    logic [EMIT_W*3-1:0]   uc_uop_aux_w;
+    logic [EMIT_W-1:0]     uc_uop_uimm_w;
+    logic [EMIT_W-1:0]     uc_uop_linmem_w;
+    logic [EMIT_W-1:0]     uc_uop_bok_w;
+    logic [EMIT_W-1:0]     uc_uop_oob_w;
+    logic [EMIT_W-1:0]     uc_uop_f0_w;
+    logic [EMIT_W-1:0]     uc_uop_f1_w;
+    logic [EMIT_W-1:0]     uc_uop_ztso_w;
+    logic [EMIT_W-1:0]     uc_uop_waux_w;
+    logic [EMIT_W-1:0]     uc_uop_raux_w;
+    logic [EMIT_W-1:0]     uc_uop_ext_w;
+    logic [EMIT_W*64-1:0]  uc_uop_imm_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [31:0]           uc_inv_ctr_unused_w;
+    logic [EMIT_W-1:0]     uc_oob_vec_unused_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign uc_oob_vec_unused_w = uc_uop_oob_w;
+
+    mosaic_chimera_uop_cache #(
+        .ENTRIES    (UOC_ENTRIES),
+        .WAYS       (UOC_WAYS),
+        .EMIT_W     (EMIT_W),
+        .CALL_DEPTH (CSTACK_DEPTH),
+        .FRAME_WIN  (FRAME_WIN)
+    ) i_uop_cache (
+        .clk_i               (clk_i),
+        .rst_n_i             (rst_n_i),
+        .en_i                (uoc_en_i && chimera_entered_o && !native_bypass_o &&
+                              (pack_state_o == PACK_ACTIVE) && !flush_i && !rollback_valid_i),
+        .stack_rat_en_i      (stack_rat_en_o),
+        .exec_perm_ok_i      (fetch_exec_perm_ok_i),
+        .linmem_guard_en_i   (fe_linmem_guard_en_w || fe_linmem_en_w),
+        .vmid_i              (vmid_i),
+        .asid_i              (fetch_asid_i),
+        .pack_hash_i         (pack_hash_o),
+        .decode_epoch_i      (decode_epoch_o),
+        .code_gen_i          (fetch_code_gen_i),
+        .ztso_en_i           (ztso_en_o),
+        .linmem_en_i         (fe_linmem_en_w),
+        .linmem_base_i       (fe_linmem_base_w),
+        .linmem_limit_i      (fe_linmem_limit_w),
+        .inv_all_i           (fence_i_i || !chimera_entered_o || (pack_state_o == PACK_QUIESCING)),
+        .coh_inv_valid_i     (coh_inv_valid_i),
+        .coh_inv_pc_i        (coh_inv_addr_i),
+        .lk_valid_i          (uoc_lk_valid_i),
+        .lk_pc_i             (uoc_lk_pc_i),
+        .lk_sp_i             (uoc_lk_sp_i),
+        .lk_hit_o            (uoc_hit_o),
+        .lk_uop_valid_o      (uc_uop_valid_w),
+        .lk_uop_cls_o        (uc_uop_cls_w),
+        .lk_uop_dom_o        (uc_uop_dom_w),
+        .lk_uop_rd_o         (uc_uop_rd_w),
+        .lk_uop_rs1_o        (uc_uop_rs1_w),
+        .lk_uop_rs2_o        (uc_uop_rs2_w),
+        .lk_uop_op_o         (uc_uop_op_w),
+        .lk_uop_msz_o        (uc_uop_msz_w),
+        .lk_uop_aux_o        (uc_uop_aux_w),
+        .lk_uop_use_imm_o    (uc_uop_uimm_w),
+        .lk_uop_is_linmem_o  (uc_uop_linmem_w),
+        .lk_uop_bounds_ok_o  (uc_uop_bok_w),
+        .lk_uop_oob_o        (uc_uop_oob_w),
+        .lk_uop_flag0_o      (uc_uop_f0_w),
+        .lk_uop_flag1_o      (uc_uop_f1_w),
+        .lk_uop_ztso_o       (uc_uop_ztso_w),
+        .lk_uop_wr_aux6_o    (uc_uop_waux_w),
+        .lk_uop_rd_aux6_o    (uc_uop_raux_w),
+        .lk_uop_ext_alu_o    (uc_uop_ext_w),
+        .lk_uop_imm_o        (uc_uop_imm_w),
+        .lk_guest_bytes_o    (uoc_guest_bytes_o),
+        .lk_guest_ops_o      (uoc_guest_ops_o),
+        .lk_sp_exit_o        (uoc_sp_exit_o),
+        .lk_tail_kind_o      (uoc_tail_kind_o),
+        .lk_fallthrough_pc_o (uoc_fallthrough_pc_o),
+        .lk_branch_tgt_pc_o  (uoc_branch_tgt_pc_o),
+        .lk_any_oob_o        (uc_any_oob_w),
+        .lk_oob_off_o        (uc_oob_off_w),
+        .rf_valid_i          (uoc_rf_valid_i),
+        .rf_pc_i             (uoc_rf_pc_i),
+        .rf_sp_entry_i       (uoc_rf_sp_entry_i),
+        .rf_sp_exit_i        (uoc_rf_sp_exit_i),
+        .rf_guest_bytes_i    (uoc_rf_guest_bytes_i),
+        .rf_guest_ops_i      (uoc_rf_guest_ops_i),
+        .rf_tail_kind_i      (uoc_rf_tail_kind_i),
+        .rf_branch_tgt_pc_i  (uoc_rf_branch_tgt_pc_i),
+        .rf_uop_valid_i      (uoc_rf_uop_valid_i),
+        .rf_uop_cls_i        (uoc_rf_uop_cls_i),
+        .rf_uop_dom_i        (uoc_rf_uop_dom_i),
+        .rf_uop_rd_i         (uoc_rf_uop_rd_i),
+        .rf_uop_rs1_i        (uoc_rf_uop_rs1_i),
+        .rf_uop_rs2_i        (uoc_rf_uop_rs2_i),
+        .rf_uop_op_i         (uoc_rf_uop_op_i),
+        .rf_uop_msz_i        (uoc_rf_uop_msz_i),
+        .rf_uop_aux_i        (uoc_rf_uop_aux_i),
+        .rf_uop_use_imm_i    (uoc_rf_uop_use_imm_i),
+        .rf_uop_is_linmem_i  (uoc_rf_uop_is_linmem_i),
+        .rf_uop_flag0_i      (uoc_rf_uop_flag0_i),
+        .rf_uop_flag1_i      (uoc_rf_uop_flag1_i),
+        .rf_uop_ztso_i       (uoc_rf_uop_ztso_i),
+        .rf_uop_wr_aux6_i    (uoc_rf_uop_wr_aux6_i),
+        .rf_uop_rd_aux6_i    (uoc_rf_uop_rd_aux6_i),
+        .rf_uop_ext_alu_i    (uoc_rf_uop_ext_alu_i),
+        .rf_uop_imm_i        (uoc_rf_uop_imm_i),
+        .call_push_i         (call_push_i),
+        .call_pop_i          (call_pop_i),
+        .call_ret_pc_i       (call_ret_pc_i),
+        .call_caller_sp_i    (call_caller_sp_i),
+        .call_ret_pc_o       (call_ret_pc_o),
+        .call_caller_sp_o    (call_caller_sp_o),
+        .call_win_id_o       (call_win_id_o),
+        .call_depth_o        (call_depth_o),
+        .frame_spill_req_o   (frame_spill_req_o),
+        .frame_fill_req_o    (frame_fill_req_o),
+        .o_uc_hit_ctr_o      (o_uc_hit_ctr_o),
+        .o_uc_miss_ctr_o     (o_uc_miss_ctr_o),
+        .o_uc_fill_ctr_o     (o_uc_fill_ctr_o),
+        .o_uc_inv_ctr_o      (uc_inv_ctr_unused_w)
+    );
+
+    // Output Mux: 1-Cycle Warm Uop-Cache Fast Path vs Cold Translation Path
+    logic [EMIT_W-1:0] uc_store_auth_c;
+    always_comb begin : comb_uc_store_auth
+        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+            uc_store_auth_c[k] = uc_uop_valid_w[k] && (uc_uop_cls_w[k*3 +: 3] == 3'd4);
+        end
+    end
+
+    assign use_uc_c = uoc_hit_o && !uc_any_oob_w;
+
+    assign emit_valid_o       = use_uc_c ? uc_uop_valid_w : (uc_any_oob_w ? '0 : fe_emit_valid_w);
+    assign emit_class_o       = use_uc_c ? uc_uop_cls_w   : fe_emit_class_w;
+    assign emit_domain_o      = use_uc_c ? uc_uop_dom_w   : fe_emit_domain_w;
+    assign emit_rd_o          = use_uc_c ? uc_uop_rd_w    : fe_emit_rd_w;
+    assign emit_rs1_o         = use_uc_c ? uc_uop_rs1_w   : fe_emit_rs1_w;
+    assign emit_rs2_o         = use_uc_c ? uc_uop_rs2_w   : fe_emit_rs2_w;
+    assign emit_rs3_o         = use_uc_c ? '0             : fe_emit_rs3_w;
+    assign emit_imm_o         = use_uc_c ? uc_uop_imm_w   : fe_emit_imm_w;
+    assign emit_pc_o          = use_uc_c ? {EMIT_W{uoc_lk_pc_i}} : fe_emit_pc_w;
+    assign emit_op_o          = use_uc_c ? uc_uop_op_w    : fe_emit_op_w;
+    assign emit_mem_size_o    = use_uc_c ? uc_uop_msz_w   : fe_emit_msz_w;
+    assign emit_aux_ctrl_o    = use_uc_c ? uc_uop_aux_w   : fe_emit_aux_w;
+    assign emit_use_imm_o     = use_uc_c ? uc_uop_uimm_w  : fe_emit_uimm_w;
+    assign emit_is_amo_o      = use_uc_c ? '0             : fe_emit_amo_w;
+    assign emit_amo_aq_o      = use_uc_c ? '0             : fe_emit_aq_w;
+    assign emit_amo_rl_o      = use_uc_c ? '0             : fe_emit_rl_w;
+    assign emit_ztso_o        = use_uc_c ? uc_uop_ztso_w  : fe_emit_ztso_w;
+    assign emit_is_mmio_o     = use_uc_c ? '0             : fe_emit_mmio_w;
+    assign emit_is_linmem_o   = use_uc_c ? uc_uop_linmem_w: fe_emit_linmem_w;
+    assign emit_bounds_ok_o   = use_uc_c ? uc_uop_bok_w   : fe_emit_bok_w;
+    assign emit_is_ext_alu_o  = use_uc_c ? uc_uop_ext_w   : fe_emit_ext_w;
+    assign emit_wr_aux6_o     = use_uc_c ? uc_uop_waux_w  : fe_emit_waux_w;
+    assign emit_rd_aux6_o     = use_uc_c ? uc_uop_raux_w  : fe_emit_raux_w;
+    assign emit_op_flag0_o    = use_uc_c ? uc_uop_f0_w    : fe_emit_f0_w;
+    assign emit_op_flag1_o    = use_uc_c ? uc_uop_f1_w    : fe_emit_f1_w;
+    assign emit_macro_first_o = use_uc_c ? uc_uop_valid_w  : fe_emit_mf_w;
+    assign emit_macro_last_o  = use_uc_c ? uc_uop_valid_w  : fe_emit_ml_w;
+    assign emit_store_auth_o  = use_uc_c ? uc_store_auth_c : fe_emit_sa_w;
+
+    assign trap_valid_o       = uc_any_oob_w || fe_trap_valid_w;
+    assign oob_trap_o         = uc_any_oob_w || fe_oob_trap_w;
+    assign trap_code_o        = uc_any_oob_w ? FAULT_LINMEM_OOB : fe_trap_code_w;
+    assign trap_pc_o          = uc_any_oob_w ? uoc_lk_pc_i      : fe_trap_pc_w;
+    assign trap_tval_o        = uc_any_oob_w ? (fe_linmem_base_w + {32'd0, uc_oob_off_w}) : fe_trap_tval_w;
+
+endmodule

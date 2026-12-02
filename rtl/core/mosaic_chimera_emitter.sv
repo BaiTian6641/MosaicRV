@@ -628,6 +628,7 @@ module mosaic_chimera_emitter #(
     logic [EMIT_W-1:0]                  p_alias_haz_c;
     logic [EMIT_W-1:0][SLOT_IDX_W-1:0]  p_lp_lane_c;
     logic [EMIT_W-1:0]                  p_imm_fold_c;
+    logic [EMIT_W-1:0]                  p_cmp_br_fuse_c;
     logic [EMIT_W-1:0]                  p_stk_fold_c;
     logic [EMIT_W-1:0][3:0]             p_lane_slot_pos_c;
     logic [EMIT_W-1:0][3:0]             p_temp_base_c;
@@ -877,6 +878,7 @@ module mosaic_chimera_emitter #(
         p_alias_haz_c     = '0;
         p_lp_lane_c       = '0;
         p_imm_fold_c      = '0;
+        p_cmp_br_fuse_c   = '0;
         p_stk_fold_c      = '0;
         p_lane_slot_pos_c = '0;
         p_temp_base_c     = '0;
@@ -954,13 +956,39 @@ module mosaic_chimera_emitter #(
         for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
             p_lp_lane_c[i]   = lp_lane_v;
 
+            // Chimera v2.5: allow imm-fold on extended ALU ops too (all i32/i64 compares & bitmanip!)
             p_imm_fold_c[i] = p_lane_en_c[i] && (i > 0) &&
                               (p_kind_c[i] == TPL_ALU) && stack_rat_en_i &&
                               (p_pop_cnt_c[i] == 2'd2) && !p_use_imm_c[i] &&
-                              !p_is_ext_alu_c[i] && !p_is_mmio_c[i] && !p_is_sys_c[i] &&
+                              !p_is_mmio_c[i] && !p_is_sys_c[i] &&
                               lp_v && lp_imm_ok_v &&
                               (lp_lane_v == SLOT_IDX_W'((i > 0) ? (i - 1) : 0)) &&
                               !p_open_in_c[i];
+
+            // Chimera v2.5: R01 Pack-Driven Compare+Branch Macro-Op Fusion (0 hardcoded opcodes!)
+            // Fuses adjacent reg-reg [Compare/Flag-Producer (wr_aux6=1)] + [Cond Branch (rd_aux6=1)]
+            // into 1 single native RVA23 conditional branch uop while strictly preserving branch target
+            // immediates and AtomicMacro (I04-I06) framing in BOTH Stack-RAT and Register-Direct modes.
+            p_cmp_br_fuse_c[i] = p_lane_en_c[i] && (i > 0) &&
+                                 (p_kind_c[i] == TPL_BRANCH) && p_rd_aux6_c[i] &&
+                                 !p_push_en_c[i] &&
+                                 !p_macro_cont_c[i] && !p_open_in_c[i] &&
+                                 p_lane_en_c[(i > 0) ? (i - 1) : 0] &&
+                                 p_wr_aux6_c[(i > 0) ? (i - 1) : 0] &&
+                                 !p_use_imm_c[(i > 0) ? (i - 1) : 0] &&
+                                 !p_open_in_c[(i > 0) ? (i - 1) : 0] &&
+                                 !p_is_mmio_c[(i > 0) ? (i - 1) : 0] &&
+                                 !p_is_sys_c[(i > 0) ? (i - 1) : 0] &&
+                                 (p_dom_c[(i > 0) ? (i - 1) : 0] == DOM_INT) &&
+                                 !p_imm_fold_c[(i > 0) ? (i - 1) : 0] &&
+                                 !p_macro_cont_c[(i > 0) ? (i - 1) : 0] &&
+                                 (stack_rat_en_i
+                                   ? ((p_kind_c[(i > 0) ? (i - 1) : 0] == TPL_ALU) &&
+                                      p_push_en_c[(i > 0) ? (i - 1) : 0] &&
+                                      (p_pop_cnt_c[i] == 2'd1))
+                                   : (((p_kind_c[(i > 0) ? (i - 1) : 0] == TPL_ALU) ||
+                                       (p_kind_c[(i > 0) ? (i - 1) : 0] == TPL_REG_DIRECT)) &&
+                                      !p_push_en_c[(i > 0) ? (i - 1) : 0]));
 
             p_stk_fold_c[i] = p_lane_en_c[i] && stack_rat_en_i &&
                               ((p_kind_c[i] == TPL_POP_LOCAL) || (p_kind_c[i] == TPL_TEE_LOCAL)) &&
@@ -1035,6 +1063,12 @@ module mosaic_chimera_emitter #(
                             lp_v              = p_push_en_c[i] && !p_macro_cont_c[i];
                             lp_lane_v         = SLOT_IDX_W'(i);
                             lp_imm_ok_v       = 1'b0;
+                        end else if (p_cmp_br_fuse_c[i]) begin
+                            p_uop_delta_c[i]  = 2'd0;
+                            p_temp_delta_c[i] = 2'd0;
+                            flds_v            = flds_v + 4'd1;
+                            lp_v              = 1'b0;
+                            lp_imm_ok_v       = 1'b0;
                         end else begin
                             p_uop_delta_c[i]  = 2'd1;
                             p_temp_delta_c[i] = (p_uses_stack_c[i] && p_push_en_c[i]) ? 2'd1 : 2'd0;
@@ -1076,7 +1110,8 @@ module mosaic_chimera_emitter #(
             p_temp_base_c[i]     = temp_alloc_ptr_q + p_temp_pref_c[i];
             l_slot_ovf_c[i]      = p_lane_en_c[i] && (p_uop_delta_c[i] != 2'd0) &&
                                    (p_out_pos_c[i + 1] > 4'(EMIT_W));
-            p_lane_slot_pos_c[i] = p_imm_fold_c[i] ? p_out_pos_c[(i > 0) ? (i - 1) : 0] : p_out_pos_c[i];
+            p_lane_slot_pos_c[i] = (p_imm_fold_c[i] || p_cmp_br_fuse_c[i])
+                                   ? p_out_pos_c[(i > 0) ? (i - 1) : 0] : p_out_pos_c[i];
         end
         next_sp_c      = p_final_sp_c;
         next_temp_c    = temp_alloc_ptr_q + p_temp_pref_c[EMIT_W];
@@ -1145,9 +1180,11 @@ module mosaic_chimera_emitter #(
         end else begin
             for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
                 em_v = LEMIT_NONE;
-                if ((i + 1 < EMIT_W) && p_imm_fold_c[(i + 1 < EMIT_W) ? (i + 1) : 0]) begin
+                if ((i + 1 < EMIT_W) &&
+                    (p_imm_fold_c[(i + 1 < EMIT_W) ? (i + 1) : 0] ||
+                     p_cmp_br_fuse_c[(i + 1 < EMIT_W) ? (i + 1) : 0])) begin
                     em_v = LEMIT_NONE;
-                end else if (p_imm_fold_c[i] || (p_uop_delta_c[i] == 2'd1)) begin
+                end else if (p_imm_fold_c[i] || p_cmp_br_fuse_c[i] || (p_uop_delta_c[i] == 2'd1)) begin
                     em_v = LEMIT_ONE;
                 end else if (p_uop_delta_c[i] == 2'd2) begin
                     em_v = LEMIT_COW2;
@@ -1399,11 +1436,34 @@ module mosaic_chimera_emitter #(
                             l_op_c[i*6 +: 6]    = native_op_v;
                             l_use_imm_c[i]      = 1'b1;
                             l_imm_prev_c[i]     = 1'b1;
+                            l_is_ext_alu_c[i]   = p_is_ext_alu_c[i];
                             l_wr_aux6_c[i]      = p_wr_aux6_c[i];
                             l_rd_aux6_c[i]      = p_rd_aux6_c[i];
+                            l_op_flag0_c[i]     = p_op_flag0_c[i];
+                            l_op_flag1_c[i]     = p_op_flag1_c[i];
                             l_aux_c[i*3 +: 3]   = aux_ctrl_v;
                             l_mfirst_c[i]       = 1'b1;
                             l_mlast_c[i]        = !macro_cont_v;
+                        end else if (p_cmp_br_fuse_c[i]) begin
+                            // Fused Compare+Branch uop: merges previous lane's compare operands/op
+                            // with this lane's branch condition/target into 1 native RVA23 branch!
+                            l_cls_c[i*3 +: 3]   = UOP_BRANCH;
+                            l_dom_c[i*2 +: 2]   = DOM_INT;
+                            l_rd_c[i*6 +: 6]    = 6'd0;
+                            l_rs1_c[i*6 +: 6]   = l_rs1_c[((i > 0) ? (i - 1) : 0)*6 +: 6];
+                            l_rs2_c[i*6 +: 6]   = l_rs2_c[((i > 0) ? (i - 1) : 0)*6 +: 6];
+                            l_rs3_c[i*6 +: 6]   = 6'd0;
+                            l_op_c[i*6 +: 6]    = l_op_c[((i > 0) ? (i - 1) : 0)*6 +: 6];
+                            l_use_imm_c[i]      = p_use_imm_c[i];
+                            l_imm_prev_c[i]     = 1'b0;
+                            l_is_ext_alu_c[i]   = l_is_ext_alu_c[(i > 0) ? (i - 1) : 0];
+                            l_wr_aux6_c[i]      = 1'b1; // wr_aux6 & rd_aux6 on UOP_BRANCH = FUSED CMP+BR
+                            l_rd_aux6_c[i]      = 1'b1;
+                            l_op_flag0_c[i]     = l_op_flag0_c[(i > 0) ? (i - 1) : 0];
+                            l_op_flag1_c[i]     = p_op_flag1_c[i];
+                            l_aux_c[i*3 +: 3]   = aux_ctrl_v;
+                            l_mfirst_c[i]       = 1'b1;
+                            l_mlast_c[i]        = 1'b1;
                         end else begin
                             if (kind_v == TPL_REG_DIRECT || !stack_rat_en_i) begin
                                 if (p_op_flag1_c[i] && !p_is_linmem_w[i]) begin

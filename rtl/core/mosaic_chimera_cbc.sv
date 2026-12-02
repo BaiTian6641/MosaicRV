@@ -255,14 +255,15 @@ module mosaic_chimera_cbc #(
                 p0_v[s] = arr[s];
             end
             i8_v = 8'(s_idx);
-            for (int unsigned j = 0; j < 128; j = j + 1) l1_v[j] = i8_v[0] ? p0_v[2*j + 1] : p0_v[2*j];
-            for (int unsigned j = 0; j < 64;  j = j + 1) l2_v[j] = i8_v[1] ? l1_v[2*j + 1] : l1_v[2*j];
-            for (int unsigned j = 0; j < 32;  j = j + 1) l3_v[j] = i8_v[2] ? l2_v[2*j + 1] : l2_v[2*j];
-            for (int unsigned j = 0; j < 16;  j = j + 1) l4_v[j] = i8_v[3] ? l3_v[2*j + 1] : l3_v[2*j];
-            for (int unsigned j = 0; j < 8;   j = j + 1) l5_v[j] = i8_v[4] ? l4_v[2*j + 1] : l4_v[2*j];
-            for (int unsigned j = 0; j < 4;   j = j + 1) l6_v[j] = i8_v[5] ? l5_v[2*j + 1] : l5_v[2*j];
-            for (int unsigned j = 0; j < 2;   j = j + 1) l7_v[j] = i8_v[6] ? l6_v[2*j + 1] : l6_v[2*j];
-            read_ent_pg = i8_v[7] ? l7_v[1] : l7_v[0];
+            // MSB-first mux tree: eliminates unused top levels for EFF_SETS<256 and cuts s_idx[0] fanout to 1
+            for (int unsigned j = 0; j < 128; j = j + 1) l1_v[j] = i8_v[7] ? p0_v[j + 128] : p0_v[j];
+            for (int unsigned j = 0; j < 64;  j = j + 1) l2_v[j] = i8_v[6] ? l1_v[j + 64]  : l1_v[j];
+            for (int unsigned j = 0; j < 32;  j = j + 1) l3_v[j] = i8_v[5] ? l2_v[j + 32]  : l2_v[j];
+            for (int unsigned j = 0; j < 16;  j = j + 1) l4_v[j] = i8_v[4] ? l3_v[j + 16]  : l3_v[j];
+            for (int unsigned j = 0; j < 8;   j = j + 1) l5_v[j] = i8_v[3] ? l4_v[j + 8]   : l4_v[j];
+            for (int unsigned j = 0; j < 4;   j = j + 1) l6_v[j] = i8_v[2] ? l5_v[j + 4]   : l5_v[j];
+            for (int unsigned j = 0; j < 2;   j = j + 1) l7_v[j] = i8_v[1] ? l6_v[j + 2]   : l6_v[j];
+            read_ent_pg = i8_v[0] ? l7_v[1] : l7_v[0];
         end
     endfunction
 
@@ -285,14 +286,15 @@ module mosaic_chimera_cbc #(
                 p0_v[s] = vec[s];
             end
             i8_v = 8'(s_idx);
-            for (int unsigned j = 0; j < 128; j = j + 1) l1_v[j] = i8_v[0] ? p0_v[2*j + 1] : p0_v[2*j];
-            for (int unsigned j = 0; j < 64;  j = j + 1) l2_v[j] = i8_v[1] ? l1_v[2*j + 1] : l1_v[2*j];
-            for (int unsigned j = 0; j < 32;  j = j + 1) l3_v[j] = i8_v[2] ? l2_v[2*j + 1] : l2_v[2*j];
-            for (int unsigned j = 0; j < 16;  j = j + 1) l4_v[j] = i8_v[3] ? l3_v[2*j + 1] : l3_v[2*j];
-            for (int unsigned j = 0; j < 8;   j = j + 1) l5_v[j] = i8_v[4] ? l4_v[2*j + 1] : l4_v[2*j];
-            for (int unsigned j = 0; j < 4;   j = j + 1) l6_v[j] = i8_v[5] ? l5_v[2*j + 1] : l5_v[2*j];
-            for (int unsigned j = 0; j < 2;   j = j + 1) l7_v[j] = i8_v[6] ? l6_v[2*j + 1] : l6_v[2*j];
-            read_set_bit = i8_v[7] ? l7_v[1] : l7_v[0];
+            // MSB-first mux tree: eliminates unused top levels for EFF_SETS<256 and cuts s_idx[0] fanout to 1
+            for (int unsigned j = 0; j < 128; j = j + 1) l1_v[j] = i8_v[7] ? p0_v[j + 128] : p0_v[j];
+            for (int unsigned j = 0; j < 64;  j = j + 1) l2_v[j] = i8_v[6] ? l1_v[j + 64]  : l1_v[j];
+            for (int unsigned j = 0; j < 32;  j = j + 1) l3_v[j] = i8_v[5] ? l2_v[j + 32]  : l2_v[j];
+            for (int unsigned j = 0; j < 16;  j = j + 1) l4_v[j] = i8_v[4] ? l3_v[j + 16]  : l3_v[j];
+            for (int unsigned j = 0; j < 8;   j = j + 1) l5_v[j] = i8_v[3] ? l4_v[j + 8]   : l4_v[j];
+            for (int unsigned j = 0; j < 4;   j = j + 1) l6_v[j] = i8_v[2] ? l5_v[j + 4]   : l5_v[j];
+            for (int unsigned j = 0; j < 2;   j = j + 1) l7_v[j] = i8_v[1] ? l6_v[j + 2]   : l6_v[j];
+            read_set_bit = i8_v[0] ? l7_v[1] : l7_v[0];
         end
     endfunction
 
@@ -579,10 +581,14 @@ module mosaic_chimera_cbc #(
         logic [VA_TAG_W-1:0] ent_va_v;
         logic [7:0]          ent_mode_v;
         logic [3:0]          ent_cepoch_v;
-        logic [PG_IDX_W-1:0] ent_pg_lo_v;
-        logic                ent_xpg_v;
-        logic [PG_IDX_W-1:0] ent_pg_hi_v;
-        logic                ent_pg_live_v;
+        logic [PG_IDX_W-1:0] ent_pg_lo_lk_v;
+        logic                ent_xpg_lk_v;
+        logic [PG_IDX_W-1:0] ent_pg_hi_lk_v;
+        logic                ent_pg_live_lk_v;
+        logic [PG_IDX_W-1:0] ent_pg_lo_rf_v;
+        logic                ent_xpg_rf_v;
+        logic [PG_IDX_W-1:0] ent_pg_hi_rf_v;
+        logic                ent_pg_live_rf_v;
         logic                tag_eq_v;
         logic                cross_inv_v;
 
@@ -601,11 +607,19 @@ module mosaic_chimera_cbc #(
             ent_mode_v   = ent_tag_v[11:4];
             ent_cepoch_v = ent_tag_v[3:0];
 
-            ent_pg_lo_v   = read_ent_pg(ent_pg_idx_q[w], tag_rd_set_c);
-            ent_xpg_v     = read_set_bit(ent_cross_page_q[w], tag_rd_set_c);
-            ent_pg_hi_v   = read_ent_pg(ent_pg_hi_idx_q[w], tag_rd_set_c);
-            ent_pg_live_v = read_pg_bit(pg_tbl_valid_q, ent_pg_lo_v) &&
-                            (!ent_xpg_v || read_pg_bit(pg_tbl_valid_q, ent_pg_hi_v));
+            // Decouple FF-array lookup indexing (`lk_set_c`) from `refill_valid_i` (`rf_set_c`)
+            // to break the 5-module `bbuf_fire -> i_duc -> i_parsevm` critical path!
+            ent_pg_lo_lk_v   = read_ent_pg(ent_pg_idx_q[w], lk_set_c);
+            ent_xpg_lk_v     = read_set_bit(ent_cross_page_q[w], lk_set_c);
+            ent_pg_hi_lk_v   = read_ent_pg(ent_pg_hi_idx_q[w], lk_set_c);
+            ent_pg_live_lk_v = read_pg_bit(pg_tbl_valid_q, ent_pg_lo_lk_v) &&
+                               (!ent_xpg_lk_v || read_pg_bit(pg_tbl_valid_q, ent_pg_hi_lk_v));
+
+            ent_pg_lo_rf_v   = read_ent_pg(ent_pg_idx_q[w], rf_set_c);
+            ent_xpg_rf_v     = read_set_bit(ent_cross_page_q[w], rf_set_c);
+            ent_pg_hi_rf_v   = read_ent_pg(ent_pg_hi_idx_q[w], rf_set_c);
+            ent_pg_live_rf_v = read_pg_bit(pg_tbl_valid_q, ent_pg_lo_rf_v) &&
+                               (!ent_xpg_rf_v || read_pg_bit(pg_tbl_valid_q, ent_pg_hi_rf_v));
 
             // Single shared ~45-48b comparator per way (vs 4 x 188b previously!)
             tag_eq_v = (ent_va_v == cmp_va_v) &&
@@ -613,23 +627,23 @@ module mosaic_chimera_cbc #(
                        (ent_cepoch_v == ctx_epoch_q);
 
             cross_inv_v = !MUT_STALE_PAGE && inv_page_valid_i &&
-                          ent_xpg_v && read_pg_bit(inv_pg_mask_c, ent_pg_hi_v);
+                          ent_xpg_lk_v && read_pg_bit(inv_pg_mask_c, ent_pg_hi_lk_v);
 
             if (!tag_rd_conflict_c &&
                 read_set_bit(valid_q[w], lk_set_c) &&
-                ent_pg_live_v &&
+                ent_pg_live_lk_v &&
                 ctx_lk_match_c &&
                 !cross_inv_v &&
-                read_pg_bit(lk_pg_mask_c, ent_pg_lo_v) &&
+                read_pg_bit(lk_pg_mask_c, ent_pg_lo_lk_v) &&
                 tag_eq_v) begin
                 way_hit_c[w] = 1'b1;
             end
 
             if (refill_valid_i &&
                 read_set_bit(valid_q[w], rf_set_c) &&
-                ent_pg_live_v &&
+                ent_pg_live_rf_v &&
                 ctx_rf_match_c &&
-                read_pg_bit(rf_pg_lo_mask_c, ent_pg_lo_v) &&
+                read_pg_bit(rf_pg_lo_mask_c, ent_pg_lo_rf_v) &&
                 tag_eq_v) begin
                 rf_match_c[w] = 1'b1;
             end

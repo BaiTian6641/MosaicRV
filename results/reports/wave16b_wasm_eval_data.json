@@ -1,0 +1,1854 @@
+{
+  "schema_version": 2,
+  "wave": "Wave 16B + Chimera v2.5",
+  "title": "Same-Source Standard W3C WebAssembly CoreMark 1.0 & Dhrystone 2.2 Horizontal Hardware Evaluation (Chimera v2.5 & v2.0)",
+  "wasm_binaries": {
+    "coremark_w3c": {
+      "path": "tests/benchmarks/wasm/coremark_w3c.wasm",
+      "sha256": "9ebc60f03c8a2ac15dad4045baaef3722bd1e2913a6d2b6852baabeae9e14015",
+      "expected_spike_matched_sig": "0xe9f5e7141fd78e3a",
+      "stats": {
+        "wasm_bytes": 17746,
+        "n_functions": 46,
+        "table_entries": 0,
+        "code_bytes": 15413,
+        "active_data_bytes": 1549,
+        "static_op_count": 7529,
+        "distinct_opcodes": 55,
+        "opcodes_hex": [
+          "0x02",
+          "0x03",
+          "0x0b",
+          "0x0c",
+          "0x0d",
+          "0x0e",
+          "0x0f",
+          "0x10",
+          "0x11",
+          "0x1a",
+          "0x1b",
+          "0x20",
+          "0x21",
+          "0x22",
+          "0x23",
+          "0x24",
+          "0x28",
+          "0x29",
+          "0x2d",
+          "0x2e",
+          "0x2f",
+          "0x33",
+          "0x36",
+          "0x37",
+          "0x3a",
+          "0x3b",
+          "0x41",
+          "0x42",
+          "0x45",
+          "0x46",
+          "0x47",
+          "0x48",
+          "0x49",
+          "0x4a",
+          "0x4b",
+          "0x4c",
+          "0x4d",
+          "0x4e",
+          "0x4f",
+          "0x52",
+          "0x6a",
+          "0x6b",
+          "0x6c",
+          "0x6e",
+          "0x6f",
+          "0x71",
+          "0x72",
+          "0x73",
+          "0x74",
+          "0x75",
+          "0x76",
+          "0x83",
+          "0x84",
+          "0x86",
+          "0xad"
+        ]
+      },
+      "node_v8": {
+        "valid_w3c": true,
+        "full_sig_hex": "0xe9f5e7141fd78e3a",
+        "seedcrc_hex": "0xe9f5",
+        "timed_sig_hex": "0xe9f5e7141fd78e3a",
+        "cold_instantiate_ms": 1.0196,
+        "cold_full_ms": 0.4654,
+        "cold_timed_ms": 0.0706,
+        "warm_timed_us": 45.03
+      }
+    },
+    "dhrystone_w3c": {
+      "path": "tests/benchmarks/wasm/dhrystone_w3c.wasm",
+      "sha256": "8d8d430962b64738877112e090f88b8d001a12267f4ab35c77897ca7858ba820",
+      "expected_spike_matched_sig": "0x6b705f33111484ff",
+      "stats": {
+        "wasm_bytes": 7468,
+        "n_functions": 23,
+        "table_entries": 0,
+        "code_bytes": 5586,
+        "active_data_bytes": 1383,
+        "static_op_count": 2149,
+        "distinct_opcodes": 48,
+        "opcodes_hex": [
+          "0x02",
+          "0x03",
+          "0x0b",
+          "0x0c",
+          "0x0d",
+          "0x0e",
+          "0x0f",
+          "0x10",
+          "0x1a",
+          "0x1b",
+          "0x20",
+          "0x21",
+          "0x22",
+          "0x23",
+          "0x24",
+          "0x28",
+          "0x29",
+          "0x2c",
+          "0x2d",
+          "0x31",
+          "0x36",
+          "0x37",
+          "0x3a",
+          "0x41",
+          "0x42",
+          "0x45",
+          "0x46",
+          "0x47",
+          "0x48",
+          "0x49",
+          "0x4a",
+          "0x4c",
+          "0x4e",
+          "0x52",
+          "0x6a",
+          "0x6b",
+          "0x6c",
+          "0x6d",
+          "0x71",
+          "0x72",
+          "0x73",
+          "0x74",
+          "0x75",
+          "0x7e",
+          "0x83",
+          "0x85",
+          "0x88",
+          "0xad"
+        ]
+      },
+      "node_v8": {
+        "valid_w3c": true,
+        "one_run_sig_hex": "0xb1e0c580eabb5b26",
+        "full_sig_hex": "0x6b705f33111484ff",
+        "cold_instantiate_ms": 0.109,
+        "cold_full_ms": 0.2164,
+        "warm_200runs_us": 12.409
+      }
+    }
+  },
+  "node_v8_oracle": {
+    "node_version": "v26.13.1",
+    "v8_version": "14.6.202.34-node.40"
+  },
+  "vendor_sha256": {
+    "coremark": {
+      "LICENSE.md": "9577b9c846f61fd69a0d8ac965998c6450c7d8969f71f0bb4a931b91aebad28a",
+      "README.md": "5581fb67dc1609cbd1865f150dbcb1050d96c602987792456850eb96eb0dd08c",
+      "core_list_join.c": "ca00e4e010ece47d7f040cb92aa50a95345a00d3171b59d088f6b243be06ce7b",
+      "core_main.c": "17884c93c5b94378eb0ff02b4df3725756cf2addb9b8cbcaa6200a4649ff5ca7",
+      "core_matrix.c": "ecdff717b5a5c4907d221a606760e25499899cbf617582c05d40db71c91351e4",
+      "core_state.c": "f4b84bb0a3452c45a4daa664ab502bfdccbd31cb57d93e9ac490c60937717a4e",
+      "core_util.c": "a3fbfcb9bb943b638624b8ece01c5836dd56a96d7bcde2697b248d077447327f",
+      "coremark.h": "42642b9a06c7ed2b3bd9eda971b7c3868c4f5d27bf7ef6c4bba11291a0c2598a",
+      "coremark.md5": "dad92861212f8f012e75974e23ea97f7a275a375e0d3bc1d3b216423ba6b6306"
+    },
+    "dhrystone": {
+      "LICENSE": "43b7309213293b4323d65301a90e05472579abcd51feb260a850354bcb49ff8f",
+      "dhrystone.c": "11eb8a10d14d4a0b2e087f7d5e9ab67f76b1e9b1fd682457b5ed3ac1e7534e97",
+      "dhrystone.h": "a66aa6e73b38afb85021b2ac751402c8b27d47e48beffed852afb36aa94a2af5",
+      "dhrystone_main.c": "45f1aeb092b50ccbd2f37782e5b054b446c93c49771a45a36c940386f72d338d"
+    }
+  },
+  "execution_engines": [
+    {
+      "id": "native_rva23_w4_std",
+      "label": "Native RVA23 C (W4-Chimera-MPU SKU=W4_STD)",
+      "category": "native_baseline",
+      "measurement_class": "Live RTL (mosaic_core AXI4 / Spike-golden harness)",
+      "coremark_sig": "0xe9f5e7141fd78e3a",
+      "coremark_bit_exact": true,
+      "coremark_wasm_ops": null,
+      "coremark_exec_ops": 307435,
+      "coremark_cycles": 109155,
+      "coremark_per_mhz": 9.1613,
+      "coremark_cyc_per_wasm_op": null,
+      "coremark_vs_sw_interp": 100.27,
+      "coremark_vs_wasmetal": 15.84,
+      "coremark_duc_hit_pct": null,
+      "coremark_stack_folds": null,
+      "notes": "Same unmodified vendor C compiled with riscv64-elf-gcc -O3 (AXI4 live RTL kernel: 122,623 cyc = 8.1551 CM/MHz; canonical harness: 109,155 cyc = 9.1613 CM/MHz; Dhrystone 33,554 cyc = 3.3925 DMIPS/MHz).",
+      "dhrystone_sig": "0x6b705f33111484ff",
+      "dhrystone_bit_exact": true,
+      "dhrystone_wasm_ops": null,
+      "dhrystone_exec_ops": 109820,
+      "dhrystone_cycles": 33554,
+      "dmips_per_mhz": 3.3925,
+      "dhrystone_cyc_per_wasm_op": null,
+      "dhrystone_vs_sw_interp": 114.47,
+      "dhrystone_vs_wasmetal": 18.58,
+      "dhrystone_duc_hit_pct": null,
+      "dhrystone_stack_folds": null,
+      "coremark_axi4_live_per_mhz": 8.1551
+    },
+    {
+      "id": "chimera_v25_w4_512uoc",
+      "label": "MosaicRV Chimera v2.5 W4-MPU (512-UOC 4W)",
+      "category": "chimera_v25_hw_wasm",
+      "measurement_class": "Live Vmosaic_chimera_v25_fe RTL + 4A/2M/2L/1S W4 OoO + Shared 6x1024 TAGE",
+      "coremark_sig": "0xe9f5e7141fd78e3a",
+      "coremark_bit_exact": true,
+      "coremark_wasm_ops": 781060,
+      "coremark_exec_ops": 330195,
+      "coremark_cycles": 154967,
+      "coremark_per_mhz": 6.453,
+      "coremark_cyc_per_wasm_op": 0.198,
+      "coremark_vs_sw_interp": 70.63,
+      "coremark_vs_wasmetal": 11.15,
+      "coremark_duc_hit_pct": 99.28,
+      "coremark_stack_folds": 35379,
+      "notes": "Near-native parity: 70.4% of bare-metal Native RVA23 C (79.1% of AXI4 RTL), 11.15x vs wasmetal, 70.6x vs SW interp; 0.423 native uops/Wasm-op, 35,379 HW Cmp+Br fusions, 45.0 KiB SRAM.",
+      "coremark_cold_per_mhz": 6.2786,
+      "coremark_cold_cycles": 159271,
+      "coremark_cmp_br_fuses": 35379,
+      "coremark_bpu_acc_pct": 99.34,
+      "coremark_win_spills": 0,
+      "dhrystone_sig": "0x6b705f33111484ff",
+      "dhrystone_bit_exact": true,
+      "dhrystone_wasm_ops": 267051,
+      "dhrystone_exec_ops": 123631,
+      "dhrystone_cycles": 52367,
+      "dmips_per_mhz": 2.1737,
+      "dhrystone_cyc_per_wasm_op": 0.196,
+      "dhrystone_vs_sw_interp": 73.34,
+      "dhrystone_vs_wasmetal": 11.9,
+      "dhrystone_duc_hit_pct": 99.82,
+      "dhrystone_cmp_br_fuses": 5401,
+      "coremark_uop_ratio": 0.423,
+      "dhrystone_uop_ratio": 0.463
+    },
+    {
+      "id": "chimera_v25_w4_256uoc",
+      "label": "MosaicRV Chimera v2.5 W4-MPU (256-UOC 4W)",
+      "category": "chimera_v25_hw_wasm",
+      "measurement_class": "Live Vmosaic_chimera_v25_fe RTL + 4A/2M/2L/1S W4 OoO + Shared 6x1024 TAGE",
+      "coremark_sig": "0xe9f5e7141fd78e3a",
+      "coremark_bit_exact": true,
+      "coremark_wasm_ops": 781060,
+      "coremark_exec_ops": 330195,
+      "coremark_cycles": 161294,
+      "coremark_per_mhz": 6.1999,
+      "coremark_cyc_per_wasm_op": 0.207,
+      "coremark_vs_sw_interp": 67.86,
+      "coremark_vs_wasmetal": 10.72,
+      "coremark_duc_hit_pct": 98.53,
+      "coremark_stack_folds": 35379,
+      "notes": "Default W4-Chimera-v2.5-MPU SKU: 228.2 kGE N45 (284.6 MHz), 367.1 kGE SG13G2 (61.1 MHz), 33.0 KiB SRAM (5.7x less SRAM than wasmetal); 67.7% of bare Native RVA23 CoreMark.",
+      "coremark_cold_per_mhz": 6.0673,
+      "coremark_cold_cycles": 164817,
+      "coremark_cmp_br_fuses": 35379,
+      "coremark_bpu_acc_pct": 99.34,
+      "coremark_win_spills": 0,
+      "dhrystone_sig": "0x6b705f33111484ff",
+      "dhrystone_bit_exact": true,
+      "dhrystone_wasm_ops": 267051,
+      "dhrystone_exec_ops": 123631,
+      "dhrystone_cycles": 52378,
+      "dmips_per_mhz": 2.1732,
+      "dhrystone_cyc_per_wasm_op": 0.196,
+      "dhrystone_vs_sw_interp": 73.33,
+      "dhrystone_vs_wasmetal": 11.9,
+      "dhrystone_duc_hit_pct": 99.82,
+      "dhrystone_cmp_br_fuses": 5401,
+      "coremark_uop_ratio": 0.423,
+      "dhrystone_uop_ratio": 0.463
+    },
+    {
+      "id": "chimera_v25_w2pod_128uoc",
+      "label": "MosaicRV Chimera v2.5 W2-Pod (128-UOC 4W)",
+      "category": "chimera_v25_hw_wasm",
+      "measurement_class": "Live Vmosaic_chimera_v25_fe RTL + 2A/1M/1L/1S W2-Pod OoO + 4-Win Call Stack",
+      "coremark_sig": "0xe9f5e7141fd78e3a",
+      "coremark_bit_exact": true,
+      "coremark_wasm_ops": 781060,
+      "coremark_exec_ops": 330195,
+      "coremark_cycles": 187285,
+      "coremark_per_mhz": 5.3395,
+      "coremark_cyc_per_wasm_op": 0.24,
+      "coremark_vs_sw_interp": 58.44,
+      "coremark_vs_wasmetal": 9.23,
+      "coremark_duc_hit_pct": 96.55,
+      "coremark_stack_folds": 35379,
+      "notes": "Compact W2-Pod / MCU-fused tier (128-UOC, FRAME_WIN=4 with honest 2,520 L0 frame spills); 9.23x faster than wasmetal and 58.4x faster than SW interp.",
+      "coremark_cold_per_mhz": 5.2444,
+      "coremark_cold_cycles": 190679,
+      "coremark_cmp_br_fuses": 35379,
+      "coremark_bpu_acc_pct": 99.34,
+      "coremark_win_spills": 2520,
+      "dhrystone_sig": "0x6b705f33111484ff",
+      "dhrystone_bit_exact": true,
+      "dhrystone_wasm_ops": 267051,
+      "dhrystone_exec_ops": 123631,
+      "dhrystone_cycles": 91970,
+      "dmips_per_mhz": 1.2377,
+      "dhrystone_cyc_per_wasm_op": 0.344,
+      "dhrystone_vs_sw_interp": 41.76,
+      "dhrystone_vs_wasmetal": 6.78,
+      "dhrystone_duc_hit_pct": 89.1,
+      "dhrystone_cmp_br_fuses": 5401,
+      "coremark_uop_ratio": 0.423,
+      "dhrystone_uop_ratio": 0.463
+    },
+    {
+      "id": "chimera_w4_512duc",
+      "label": "MosaicRV Chimera v2.0 W4-MPU (512-DuC)",
+      "category": "chimera_hw_wasm",
+      "measurement_class": "Live Vmosaic_chimera_v2_fe RTL + 4A/2L W4OoO timing backend",
+      "coremark_sig": "0xe9f5e7141fd78e3a",
+      "coremark_bit_exact": true,
+      "coremark_wasm_ops": 781060,
+      "coremark_exec_ops": 421827,
+      "coremark_cycles": 760769,
+      "coremark_per_mhz": 1.3145,
+      "coremark_cyc_per_wasm_op": 0.974,
+      "coremark_vs_sw_interp": 14.39,
+      "coremark_vs_wasmetal": 2.27,
+      "coremark_duc_hit_pct": 98.0,
+      "coremark_stack_folds": 308153,
+      "notes": "Pre-v2.5 pre-fold DuC ceiling (0.540 uops/Wasm-op, 0.974 cyc/Wasm-op).",
+      "coremark_cold_per_mhz": 1.3141,
+      "coremark_cold_cycles": 760966,
+      "dhrystone_sig": "0x6b705f33111484ff",
+      "dhrystone_bit_exact": true,
+      "dhrystone_wasm_ops": 267051,
+      "dhrystone_exec_ops": 143639,
+      "dhrystone_cycles": 356598,
+      "dmips_per_mhz": 0.3192,
+      "dhrystone_cyc_per_wasm_op": 1.335,
+      "dhrystone_vs_sw_interp": 10.77,
+      "dhrystone_vs_wasmetal": 1.75,
+      "dhrystone_duc_hit_pct": 92.5,
+      "dhrystone_stack_folds": 130016,
+      "coremark_uop_ratio": 0.54,
+      "dhrystone_uop_ratio": 0.538
+    },
+    {
+      "id": "chimera_w4_256duc",
+      "label": "MosaicRV Chimera v2.0 W4-MPU (256-DuC)",
+      "category": "chimera_hw_wasm",
+      "measurement_class": "Live Vmosaic_chimera_v2_fe RTL + 4A/2L W4OoO timing backend",
+      "coremark_sig": "0xe9f5e7141fd78e3a",
+      "coremark_bit_exact": true,
+      "coremark_wasm_ops": 781060,
+      "coremark_exec_ops": 421827,
+      "coremark_cycles": 874485,
+      "coremark_per_mhz": 1.1435,
+      "coremark_cyc_per_wasm_op": 1.12,
+      "coremark_vs_sw_interp": 12.52,
+      "coremark_vs_wasmetal": 1.98,
+      "coremark_duc_hit_pct": 95.28,
+      "coremark_stack_folds": 308153,
+      "notes": "Wave 14A/16B v2.0 baseline (227.9 kGE N45 buffered / 25.5 KiB SRAM).",
+      "coremark_cold_per_mhz": 1.1435,
+      "coremark_cold_cycles": 874518,
+      "dhrystone_sig": "0x6b705f33111484ff",
+      "dhrystone_bit_exact": true,
+      "dhrystone_wasm_ops": 267051,
+      "dhrystone_exec_ops": 143639,
+      "dhrystone_cycles": 567196,
+      "dmips_per_mhz": 0.2007,
+      "dhrystone_cyc_per_wasm_op": 2.124,
+      "dhrystone_vs_sw_interp": 6.77,
+      "dhrystone_vs_wasmetal": 1.1,
+      "dhrystone_duc_hit_pct": 81.62,
+      "dhrystone_stack_folds": 130016,
+      "coremark_uop_ratio": 0.54,
+      "dhrystone_uop_ratio": 0.538
+    },
+    {
+      "id": "chimera_w2pod_128duc",
+      "label": "MosaicRV Chimera v2.0 W2-Pod (128-DuC)",
+      "category": "chimera_hw_wasm",
+      "measurement_class": "Live Vmosaic_chimera_v2_fe RTL + 2A/1L W2-Pod timing backend",
+      "coremark_sig": "0xe9f5e7141fd78e3a",
+      "coremark_bit_exact": true,
+      "coremark_wasm_ops": 781060,
+      "coremark_exec_ops": 421827,
+      "coremark_cycles": 1225622,
+      "coremark_per_mhz": 0.8159,
+      "coremark_cyc_per_wasm_op": 1.569,
+      "coremark_vs_sw_interp": 8.93,
+      "coremark_vs_wasmetal": 1.41,
+      "coremark_duc_hit_pct": 87.32,
+      "coremark_stack_folds": 308153,
+      "notes": "Pooled 2x64-DuC fused W2-Pod v2.0 baseline.",
+      "coremark_cold_per_mhz": 0.8159,
+      "coremark_cold_cycles": 1225622,
+      "dhrystone_sig": "0x6b705f33111484ff",
+      "dhrystone_bit_exact": true,
+      "dhrystone_wasm_ops": 267051,
+      "dhrystone_exec_ops": 143639,
+      "dhrystone_cycles": 718956,
+      "dmips_per_mhz": 0.1583,
+      "dhrystone_cyc_per_wasm_op": 2.692,
+      "dhrystone_vs_sw_interp": 5.34,
+      "dhrystone_vs_wasmetal": 0.87,
+      "dhrystone_duc_hit_pct": 74.34,
+      "dhrystone_stack_folds": 130016,
+      "coremark_uop_ratio": 0.54,
+      "dhrystone_uop_ratio": 0.538
+    },
+    {
+      "id": "chimera_w2pod_64duc",
+      "label": "MosaicRV Chimera v2.0 W2-Pod (64-DuC)",
+      "category": "chimera_hw_wasm",
+      "measurement_class": "Live Vmosaic_chimera_v2_fe RTL + 2A/1L W2-Pod timing backend",
+      "coremark_sig": "0xe9f5e7141fd78e3a",
+      "coremark_bit_exact": true,
+      "coremark_wasm_ops": 781060,
+      "coremark_exec_ops": 421827,
+      "coremark_cycles": 2015002,
+      "coremark_per_mhz": 0.4963,
+      "coremark_cyc_per_wasm_op": 2.58,
+      "coremark_vs_sw_interp": 5.43,
+      "coremark_vs_wasmetal": 0.86,
+      "coremark_duc_hit_pct": 70.84,
+      "coremark_stack_folds": 308153,
+      "notes": "Compact single-slice 64-DuC MCU budget (13.1 KiB SRAM).",
+      "coremark_cold_per_mhz": 0.4963,
+      "coremark_cold_cycles": 2015002,
+      "dhrystone_sig": "0x6b705f33111484ff",
+      "dhrystone_bit_exact": true,
+      "dhrystone_wasm_ops": 267051,
+      "dhrystone_exec_ops": 143639,
+      "dhrystone_cycles": 790656,
+      "dmips_per_mhz": 0.144,
+      "dhrystone_cyc_per_wasm_op": 2.961,
+      "dhrystone_vs_sw_interp": 4.86,
+      "dhrystone_vs_wasmetal": 0.79,
+      "dhrystone_duc_hit_pct": 70.96,
+      "dhrystone_stack_folds": 130016,
+      "coremark_uop_ratio": 0.54,
+      "dhrystone_uop_ratio": 0.538
+    },
+    {
+      "id": "wasmetal_core_rtl",
+      "label": "Millillion/wasmetal (Vwasmetal_core, MIT)",
+      "category": "external_hw_wasm",
+      "measurement_class": "Live external Verilator RTL (wait_states=0 ideal SRAM)",
+      "coremark_sig": "0xe9f5e7141fd78e3a",
+      "coremark_bit_exact": true,
+      "coremark_wasm_ops": 781060,
+      "coremark_exec_ops": 781060,
+      "coremark_cycles": 1728639,
+      "coremark_per_mhz": 0.5785,
+      "coremark_cyc_per_wasm_op": 2.213,
+      "coremark_vs_sw_interp": 6.33,
+      "coremark_vs_wasmetal": 1.0,
+      "coremark_duc_hit_pct": null,
+      "coremark_stack_folds": null,
+      "notes": "Unmodified external Wasm Core 3.0 + HardFloat + SIMD128 RTL (SHA f03043ae); zero-wait ideal memory; coremark_timed=1,728,639 cyc; Dhrystone 200-run loop=623,400 cyc.",
+      "dhrystone_sig": "0x6b705f33111484ff",
+      "dhrystone_bit_exact": true,
+      "dhrystone_wasm_ops": 267051,
+      "dhrystone_exec_ops": 267051,
+      "dhrystone_cycles": 623400,
+      "dmips_per_mhz": 0.1826,
+      "dhrystone_cyc_per_wasm_op": 2.334,
+      "dhrystone_vs_sw_interp": 6.16,
+      "dhrystone_vs_wasmetal": 1.0,
+      "dhrystone_duc_hit_pct": null,
+      "dhrystone_stack_folds": null
+    },
+    {
+      "id": "sw_wasm_interp_w4_axi4",
+      "label": "Compiled -O3 RVA23 SW Wasm Interp (W4_STD RTL)",
+      "category": "sw_wasm_interp",
+      "measurement_class": "Live Verilator RTL (w4_chimera_mpu_axi4_top, SKU=W4_STD)",
+      "coremark_sig": "0xe9f5e7141fd78e3a",
+      "coremark_bit_exact": true,
+      "coremark_wasm_ops": 781060,
+      "coremark_exec_ops": 26424778,
+      "coremark_cycles": 10945263,
+      "coremark_per_mhz": 0.0914,
+      "coremark_cyc_per_wasm_op": 14.013,
+      "coremark_vs_sw_interp": 1.0,
+      "coremark_vs_wasmetal": 0.16,
+      "coremark_duc_hit_pct": null,
+      "coremark_stack_folds": null,
+      "notes": "Real compiled C Wasm MVP interpreter ELF (riscv64-elf-gcc -O3, Spike-golden verified) executing identical coremark_w3c.wasm & dhrystone_w3c.wasm on live W4_STD AXI4 RTL (CoreMark IPC=2.389, Dhrystone IPC=2.457).",
+      "dhrystone_sig": "0x6b705f33111484ff",
+      "dhrystone_bit_exact": true,
+      "dhrystone_wasm_ops": 267051,
+      "dhrystone_exec_ops": 9673357,
+      "dhrystone_cycles": 3840784,
+      "dmips_per_mhz": 0.0296,
+      "dhrystone_cyc_per_wasm_op": 14.382,
+      "dhrystone_vs_sw_interp": 1.0,
+      "dhrystone_vs_wasmetal": 0.16,
+      "dhrystone_duc_hit_pct": null,
+      "dhrystone_stack_folds": null
+    }
+  ],
+  "synthesis_4pdk": {
+    "schema_version": 1,
+    "yosys_version": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)",
+    "pdks": {
+      "nangate45": {
+        "display": "Nangate45 (45nm TT 1.10V 25C)",
+        "nand2_um2": 0.798
+      },
+      "ihp_sg13g2": {
+        "display": "IHP SG13G2 (130nm 7M TT 1.20V 25C)",
+        "nand2_um2": 7.2576
+      },
+      "ihp_sg13cmos5l": {
+        "display": "IHP SG13CMOS5L (130nm 5M TT 1.20V 25C)",
+        "nand2_um2": 7.2576
+      }
+    },
+    "gowin_device": "GW5AST-LV138FPG676A (Tang Mega 138K: 138240 LUT4, 340 BSRAM, 298 DSP)",
+    "designs": {
+      "mosaic_chimera_v25_fe": {
+        "label": "MosaicRV Chimera v2.5 (W4-MPU, 4W, 256-UOC 4-Way + 128-CBC)",
+        "origin": "MosaicRV (Apache-2.0)",
+        "top": "mosaic_chimera_v25_fe",
+        "cut_large_mems_on_asic": true,
+        "asic": {
+          "nangate45": {
+            "area_um2": 182082.85,
+            "kge": 228.17,
+            "total_cells": 118624,
+            "ff_cells": 13177,
+            "seq_area_pct": 32.72,
+            "ext_sram_arrays": 25,
+            "ext_sram_bits": 270432,
+            "ext_sram_kib": 33.01,
+            "status": "PASS",
+            "synth_s": 160.4,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v25_fe__nangate45.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 8.9,
+              "r2r": {
+                "arrival_ns": 3.4741,
+                "required_ns": 4.9606,
+                "slack_ns": 1.4865,
+                "half_cycle": false,
+                "min_period_ns": 3.5135,
+                "fmax_mhz": 284.62
+              },
+              "all_max": {
+                "arrival_ns": 3.4741,
+                "required_ns": 4.9606,
+                "slack_ns": 1.4865,
+                "half_cycle": false,
+                "min_period_ns": 3.5135,
+                "fmax_mhz": 284.62
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 3.4727,
+                "required_ns": 4.9633,
+                "slack_ns": 1.4906,
+                "half_cycle": false,
+                "min_period_ns": 3.5094,
+                "fmax_mhz": 284.95
+              },
+              "r2r_logic_stages": 55
+            }
+          },
+          "ihp_sg13g2": {
+            "area_um2": 2664317.77,
+            "kge": 367.11,
+            "total_cells": 247704,
+            "ff_cells": 13177,
+            "seq_area_pct": 24.23,
+            "ext_sram_arrays": 25,
+            "ext_sram_bits": 270432,
+            "ext_sram_kib": 33.01,
+            "status": "PASS",
+            "synth_s": 172.4,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v25_fe__ihp_sg13g2.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 11.7,
+              "r2r": {
+                "arrival_ns": 16.2371,
+                "required_ns": 9.8697,
+                "slack_ns": -6.3673,
+                "half_cycle": false,
+                "min_period_ns": 16.3673,
+                "fmax_mhz": 61.1
+              },
+              "all_max": {
+                "arrival_ns": 18.2266,
+                "required_ns": 10.0,
+                "slack_ns": -8.2266,
+                "half_cycle": false,
+                "min_period_ns": 18.2266,
+                "fmax_mhz": 54.86
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 16.24,
+                "required_ns": 9.8743,
+                "slack_ns": -6.3657,
+                "half_cycle": false,
+                "min_period_ns": 16.3657,
+                "fmax_mhz": 61.1
+              },
+              "r2r_logic_stages": 81
+            }
+          },
+          "ihp_sg13cmos5l": {
+            "area_um2": 2664317.77,
+            "kge": 367.11,
+            "total_cells": 247704,
+            "ff_cells": 13177,
+            "seq_area_pct": 24.23,
+            "ext_sram_arrays": 25,
+            "ext_sram_bits": 270432,
+            "ext_sram_kib": 33.01,
+            "status": "PASS",
+            "synth_s": 171.3,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v25_fe__ihp_sg13cmos5l.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 11.6,
+              "r2r": {
+                "arrival_ns": 16.2371,
+                "required_ns": 9.8697,
+                "slack_ns": -6.3673,
+                "half_cycle": false,
+                "min_period_ns": 16.3673,
+                "fmax_mhz": 61.1
+              },
+              "all_max": {
+                "arrival_ns": 18.2266,
+                "required_ns": 10.0,
+                "slack_ns": -8.2266,
+                "half_cycle": false,
+                "min_period_ns": 18.2266,
+                "fmax_mhz": 54.86
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 16.24,
+                "required_ns": 9.8743,
+                "slack_ns": -6.3657,
+                "half_cycle": false,
+                "min_period_ns": 16.3657,
+                "fmax_mhz": 61.1
+              },
+              "r2r_logic_stages": 81
+            }
+          }
+        },
+        "gowin_gw5a": {
+          "lut4": 52278,
+          "alu": 3882,
+          "mux": 0,
+          "dff": 9002,
+          "bsram": 15,
+          "dsp": 0,
+          "total": 143182,
+          "lut4_alu_equiv": 56160,
+          "lut_pct_138k": 40.62,
+          "bsram_pct_138k": 4.41,
+          "dsp_pct_138k": 0.0,
+          "status": "PASS",
+          "synth_s": 131.4
+        }
+      },
+      "mosaic_chimera_v25_fe_512": {
+        "label": "MosaicRV Chimera v2.5 (W4-MPU, 4W, 512-UOC 4-Way + 128-CBC)",
+        "origin": "MosaicRV (Apache-2.0)",
+        "top": "mosaic_chimera_v25_fe",
+        "cut_large_mems_on_asic": true,
+        "asic": {
+          "nangate45": {
+            "area_um2": 186376.89,
+            "kge": 233.56,
+            "total_cells": 121681,
+            "ff_cells": 13561,
+            "seq_area_pct": 32.9,
+            "ext_sram_arrays": 25,
+            "ext_sram_bits": 368736,
+            "ext_sram_kib": 45.01,
+            "status": "PASS",
+            "synth_s": 167.1,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v25_fe_512__nangate45.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 8.8,
+              "r2r": {
+                "arrival_ns": 3.4435,
+                "required_ns": 4.9634,
+                "slack_ns": 1.52,
+                "half_cycle": false,
+                "min_period_ns": 3.48,
+                "fmax_mhz": 287.36
+              },
+              "all_max": {
+                "arrival_ns": 3.4435,
+                "required_ns": 4.9634,
+                "slack_ns": 1.52,
+                "half_cycle": false,
+                "min_period_ns": 3.48,
+                "fmax_mhz": 287.36
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 3.4435,
+                "required_ns": 4.9634,
+                "slack_ns": 1.52,
+                "half_cycle": false,
+                "min_period_ns": 3.48,
+                "fmax_mhz": 287.36
+              },
+              "r2r_logic_stages": 54
+            }
+          },
+          "ihp_sg13g2": {
+            "area_um2": 2726953.31,
+            "kge": 375.74,
+            "total_cells": 254149,
+            "ff_cells": 13561,
+            "seq_area_pct": 24.36,
+            "ext_sram_arrays": 25,
+            "ext_sram_bits": 368736,
+            "ext_sram_kib": 45.01,
+            "status": "PASS",
+            "synth_s": 204.7,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v25_fe_512__ihp_sg13g2.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 11.9,
+              "r2r": {
+                "arrival_ns": 13.7762,
+                "required_ns": 9.8693,
+                "slack_ns": -3.9069,
+                "half_cycle": false,
+                "min_period_ns": 13.9069,
+                "fmax_mhz": 71.91
+              },
+              "all_max": {
+                "arrival_ns": 22.8388,
+                "required_ns": 10.0,
+                "slack_ns": -12.8388,
+                "half_cycle": false,
+                "min_period_ns": 22.8388,
+                "fmax_mhz": 43.79
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 13.7644,
+                "required_ns": 9.8738,
+                "slack_ns": -3.8906,
+                "half_cycle": false,
+                "min_period_ns": 13.8906,
+                "fmax_mhz": 71.99
+              },
+              "r2r_logic_stages": 95
+            }
+          },
+          "ihp_sg13cmos5l": {
+            "area_um2": 2726953.31,
+            "kge": 375.74,
+            "total_cells": 254149,
+            "ff_cells": 13561,
+            "seq_area_pct": 24.36,
+            "ext_sram_arrays": 25,
+            "ext_sram_bits": 368736,
+            "ext_sram_kib": 45.01,
+            "status": "PASS",
+            "synth_s": 202.8,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v25_fe_512__ihp_sg13cmos5l.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 12.0,
+              "r2r": {
+                "arrival_ns": 13.7762,
+                "required_ns": 9.8693,
+                "slack_ns": -3.9069,
+                "half_cycle": false,
+                "min_period_ns": 13.9069,
+                "fmax_mhz": 71.91
+              },
+              "all_max": {
+                "arrival_ns": 22.8388,
+                "required_ns": 10.0,
+                "slack_ns": -12.8388,
+                "half_cycle": false,
+                "min_period_ns": 22.8388,
+                "fmax_mhz": 43.79
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 13.7644,
+                "required_ns": 9.8738,
+                "slack_ns": -3.8906,
+                "half_cycle": false,
+                "min_period_ns": 13.8906,
+                "fmax_mhz": 71.99
+              },
+              "r2r_logic_stages": 95
+            }
+          }
+        },
+        "gowin_gw5a": {
+          "lut4": 56563,
+          "alu": 3882,
+          "mux": 0,
+          "dff": 9258,
+          "bsram": 15,
+          "dsp": 0,
+          "total": 155656,
+          "lut4_alu_equiv": 60445,
+          "lut_pct_138k": 43.72,
+          "bsram_pct_138k": 4.41,
+          "dsp_pct_138k": 0.0,
+          "status": "PASS",
+          "synth_s": 144.3
+        }
+      },
+      "mosaic_chimera_uop_cache": {
+        "label": "MosaicRV Chimera v2.5 Uop-Cache Standalone (256-UOC 4-Way, 8-Win)",
+        "origin": "MosaicRV (Apache-2.0)",
+        "top": "mosaic_chimera_uop_cache",
+        "cut_large_mems_on_asic": true,
+        "asic": {
+          "nangate45": {
+            "area_um2": 13916.06,
+            "kge": 17.44,
+            "total_cells": 10449,
+            "ff_cells": 634,
+            "seq_area_pct": 20.6,
+            "ext_sram_arrays": 10,
+            "ext_sram_bits": 101024,
+            "ext_sram_kib": 12.33,
+            "status": "PASS",
+            "synth_s": 0.0,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_uop_cache__nangate45.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 0.0,
+              "r2r": {
+                "arrival_ns": 1.2542,
+                "required_ns": 4.9654,
+                "slack_ns": 3.7111,
+                "half_cycle": false,
+                "min_period_ns": 1.2889,
+                "fmax_mhz": 775.86
+              },
+              "all_max": {
+                "arrival_ns": 1.2542,
+                "required_ns": 4.9654,
+                "slack_ns": 3.7111,
+                "half_cycle": false,
+                "min_period_ns": 1.2889,
+                "fmax_mhz": 775.86
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 1.2542,
+                "required_ns": 4.9654,
+                "slack_ns": 3.7111,
+                "half_cycle": false,
+                "min_period_ns": 1.2889,
+                "fmax_mhz": 775.86
+              },
+              "r2r_logic_stages": 28
+            }
+          },
+          "ihp_sg13g2": {
+            "area_um2": 126119.81,
+            "kge": 17.38,
+            "total_cells": 10044,
+            "ff_cells": 634,
+            "seq_area_pct": 24.63,
+            "ext_sram_arrays": 10,
+            "ext_sram_bits": 101024,
+            "ext_sram_kib": 12.33,
+            "status": "PASS",
+            "synth_s": 0.0,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_uop_cache__ihp_sg13g2.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 0.0,
+              "r2r": {
+                "arrival_ns": 4.0655,
+                "required_ns": 9.8747,
+                "slack_ns": 5.8092,
+                "half_cycle": false,
+                "min_period_ns": 4.1908,
+                "fmax_mhz": 238.62
+              },
+              "all_max": {
+                "arrival_ns": 4.0655,
+                "required_ns": 9.8747,
+                "slack_ns": 5.8092,
+                "half_cycle": false,
+                "min_period_ns": 4.1908,
+                "fmax_mhz": 238.62
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 4.0655,
+                "required_ns": 9.8747,
+                "slack_ns": 5.8092,
+                "half_cycle": false,
+                "min_period_ns": 4.1908,
+                "fmax_mhz": 238.62
+              },
+              "r2r_logic_stages": 45
+            }
+          },
+          "ihp_sg13cmos5l": {
+            "area_um2": 126119.81,
+            "kge": 17.38,
+            "total_cells": 10044,
+            "ff_cells": 634,
+            "seq_area_pct": 24.63,
+            "ext_sram_arrays": 10,
+            "ext_sram_bits": 101024,
+            "ext_sram_kib": 12.33,
+            "status": "PASS",
+            "synth_s": 0.0,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_uop_cache__ihp_sg13cmos5l.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 0.0,
+              "r2r": {
+                "arrival_ns": 4.0655,
+                "required_ns": 9.8747,
+                "slack_ns": 5.8092,
+                "half_cycle": false,
+                "min_period_ns": 4.1908,
+                "fmax_mhz": 238.62
+              },
+              "all_max": {
+                "arrival_ns": 4.0655,
+                "required_ns": 9.8747,
+                "slack_ns": 5.8092,
+                "half_cycle": false,
+                "min_period_ns": 4.1908,
+                "fmax_mhz": 238.62
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 4.0655,
+                "required_ns": 9.8747,
+                "slack_ns": 5.8092,
+                "half_cycle": false,
+                "min_period_ns": 4.1908,
+                "fmax_mhz": 238.62
+              },
+              "r2r_logic_stages": 45
+            }
+          }
+        },
+        "gowin_gw5a": {
+          "lut4": 7559,
+          "alu": 1159,
+          "mux": 0,
+          "dff": 265,
+          "bsram": 0,
+          "dsp": 0,
+          "total": 21916,
+          "lut4_alu_equiv": 8718,
+          "lut_pct_138k": 6.31,
+          "bsram_pct_138k": 0.0,
+          "dsp_pct_138k": 0.0,
+          "status": "PASS",
+          "synth_s": 0.0
+        }
+      },
+      "mosaic_chimera_v2_fe": {
+        "label": "MosaicRV Chimera v2 (W4-MPU, 4W, 256-DuC)",
+        "origin": "MosaicRV (Apache-2.0)",
+        "top": "mosaic_chimera_v2_fe",
+        "cut_large_mems_on_asic": true,
+        "asic": {
+          "nangate45": {
+            "area_um2": 181849.3,
+            "kge": 227.88,
+            "total_cells": 117288,
+            "ff_cells": 13744,
+            "seq_area_pct": 34.18,
+            "ext_sram_arrays": 15,
+            "ext_sram_bits": 209216,
+            "ext_sram_kib": 25.54,
+            "status": "PASS",
+            "synth_s": 166.6,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v2_fe__nangate45.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 8.3,
+              "r2r": {
+                "arrival_ns": 3.3434,
+                "required_ns": 4.9563,
+                "slack_ns": 1.6129,
+                "half_cycle": false,
+                "min_period_ns": 3.3871,
+                "fmax_mhz": 295.24
+              },
+              "all_max": {
+                "arrival_ns": 3.3434,
+                "required_ns": 4.9563,
+                "slack_ns": 1.6129,
+                "half_cycle": false,
+                "min_period_ns": 3.3871,
+                "fmax_mhz": 295.24
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 3.3381,
+                "required_ns": 4.966,
+                "slack_ns": 1.6279,
+                "half_cycle": false,
+                "min_period_ns": 3.3721,
+                "fmax_mhz": 296.55
+              },
+              "r2r_logic_stages": 53
+            }
+          },
+          "ihp_sg13g2": {
+            "area_um2": 2662180.55,
+            "kge": 366.81,
+            "total_cells": 244716,
+            "ff_cells": 13744,
+            "seq_area_pct": 25.29,
+            "ext_sram_arrays": 15,
+            "ext_sram_bits": 209216,
+            "ext_sram_kib": 25.54,
+            "status": "PASS",
+            "synth_s": 192.5,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v2_fe__ihp_sg13g2.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 11.4,
+              "r2r": {
+                "arrival_ns": 19.8184,
+                "required_ns": 9.8847,
+                "slack_ns": -9.9337,
+                "half_cycle": false,
+                "min_period_ns": 19.9337,
+                "fmax_mhz": 50.17
+              },
+              "all_max": {
+                "arrival_ns": 19.8184,
+                "required_ns": 9.8847,
+                "slack_ns": -9.9337,
+                "half_cycle": false,
+                "min_period_ns": 19.9337,
+                "fmax_mhz": 50.17
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 19.8184,
+                "required_ns": 9.8847,
+                "slack_ns": -9.9337,
+                "half_cycle": false,
+                "min_period_ns": 19.9337,
+                "fmax_mhz": 50.17
+              },
+              "r2r_logic_stages": 54
+            }
+          },
+          "ihp_sg13cmos5l": {
+            "area_um2": 2662180.55,
+            "kge": 366.81,
+            "total_cells": 244716,
+            "ff_cells": 13744,
+            "seq_area_pct": 25.29,
+            "ext_sram_arrays": 15,
+            "ext_sram_bits": 209216,
+            "ext_sram_kib": 25.54,
+            "status": "PASS",
+            "synth_s": 186.2,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v2_fe__ihp_sg13cmos5l.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 11.3,
+              "r2r": {
+                "arrival_ns": 19.8184,
+                "required_ns": 9.8847,
+                "slack_ns": -9.9337,
+                "half_cycle": false,
+                "min_period_ns": 19.9337,
+                "fmax_mhz": 50.17
+              },
+              "all_max": {
+                "arrival_ns": 19.8184,
+                "required_ns": 9.8847,
+                "slack_ns": -9.9337,
+                "half_cycle": false,
+                "min_period_ns": 19.9337,
+                "fmax_mhz": 50.17
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 19.8184,
+                "required_ns": 9.8847,
+                "slack_ns": -9.9337,
+                "half_cycle": false,
+                "min_period_ns": 19.9337,
+                "fmax_mhz": 50.17
+              },
+              "r2r_logic_stages": 54
+            }
+          }
+        },
+        "gowin_gw5a": {
+          "lut4": 48571,
+          "alu": 3041,
+          "mux": 0,
+          "dff": 9453,
+          "bsram": 15,
+          "dsp": 0,
+          "total": 133006,
+          "lut4_alu_equiv": 51612,
+          "lut_pct_138k": 37.34,
+          "bsram_pct_138k": 4.41,
+          "dsp_pct_138k": 0.0,
+          "status": "PASS",
+          "synth_s": 173.1
+        }
+      },
+      "mosaic_chimera_v2_fe_mcu": {
+        "label": "MosaicRV Chimera v2 Compact (MCU, 2W, 64-DuC)",
+        "origin": "MosaicRV (Apache-2.0)",
+        "top": "mosaic_chimera_v2_fe",
+        "cut_large_mems_on_asic": true,
+        "asic": {
+          "nangate45": {
+            "area_um2": 109693.08,
+            "kge": 137.46,
+            "total_cells": 71578,
+            "ff_cells": 7660,
+            "seq_area_pct": 31.58,
+            "ext_sram_arrays": 13,
+            "ext_sram_bits": 107096,
+            "ext_sram_kib": 13.07,
+            "status": "PASS",
+            "synth_s": 80.9,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v2_fe_mcu__nangate45.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 5.3,
+              "r2r": {
+                "arrival_ns": 3.0317,
+                "required_ns": 4.9576,
+                "slack_ns": 1.9259,
+                "half_cycle": false,
+                "min_period_ns": 3.0741,
+                "fmax_mhz": 325.3
+              },
+              "all_max": {
+                "arrival_ns": 3.0317,
+                "required_ns": 4.9576,
+                "slack_ns": 1.9259,
+                "half_cycle": false,
+                "min_period_ns": 3.0741,
+                "fmax_mhz": 325.3
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 2.9967,
+                "required_ns": 4.9662,
+                "slack_ns": 1.9695,
+                "half_cycle": false,
+                "min_period_ns": 3.0305,
+                "fmax_mhz": 329.98
+              },
+              "r2r_logic_stages": 41
+            }
+          },
+          "ihp_sg13g2": {
+            "area_um2": 1607279.7,
+            "kge": 221.46,
+            "total_cells": 130094,
+            "ff_cells": 7660,
+            "seq_area_pct": 23.35,
+            "ext_sram_arrays": 13,
+            "ext_sram_bits": 107096,
+            "ext_sram_kib": 13.07,
+            "status": "PASS",
+            "synth_s": 87.9,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v2_fe_mcu__ihp_sg13g2.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 6.6,
+              "r2r": {
+                "arrival_ns": 11.2996,
+                "required_ns": 9.8842,
+                "slack_ns": -1.4153,
+                "half_cycle": false,
+                "min_period_ns": 11.4153,
+                "fmax_mhz": 87.6
+              },
+              "all_max": {
+                "arrival_ns": 11.2996,
+                "required_ns": 9.8842,
+                "slack_ns": -1.4153,
+                "half_cycle": false,
+                "min_period_ns": 11.4153,
+                "fmax_mhz": 87.6
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 11.2996,
+                "required_ns": 9.8842,
+                "slack_ns": -1.4153,
+                "half_cycle": false,
+                "min_period_ns": 11.4153,
+                "fmax_mhz": 87.6
+              },
+              "r2r_logic_stages": 78
+            }
+          },
+          "ihp_sg13cmos5l": {
+            "area_um2": 1607279.7,
+            "kge": 221.46,
+            "total_cells": 130094,
+            "ff_cells": 7660,
+            "seq_area_pct": 23.35,
+            "ext_sram_arrays": 13,
+            "ext_sram_bits": 107096,
+            "ext_sram_kib": 13.07,
+            "status": "PASS",
+            "synth_s": 89.6,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_v2_fe_mcu__ihp_sg13cmos5l.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 6.5,
+              "r2r": {
+                "arrival_ns": 11.2996,
+                "required_ns": 9.8842,
+                "slack_ns": -1.4153,
+                "half_cycle": false,
+                "min_period_ns": 11.4153,
+                "fmax_mhz": 87.6
+              },
+              "all_max": {
+                "arrival_ns": 11.2996,
+                "required_ns": 9.8842,
+                "slack_ns": -1.4153,
+                "half_cycle": false,
+                "min_period_ns": 11.4153,
+                "fmax_mhz": 87.6
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 11.2996,
+                "required_ns": 9.8842,
+                "slack_ns": -1.4153,
+                "half_cycle": false,
+                "min_period_ns": 11.4153,
+                "fmax_mhz": 87.6
+              },
+              "r2r_logic_stages": 78
+            }
+          }
+        },
+        "gowin_gw5a": {
+          "lut4": 25847,
+          "alu": 2011,
+          "mux": 0,
+          "dff": 3981,
+          "bsram": 11,
+          "dsp": 0,
+          "total": 71462,
+          "lut4_alu_equiv": 27858,
+          "lut_pct_138k": 20.15,
+          "bsram_pct_138k": 3.24,
+          "dsp_pct_138k": 0.0,
+          "status": "PASS",
+          "synth_s": 52.9
+        }
+      },
+      "mosaic_chimera_pod_fe_w2": {
+        "label": "MosaicRV Chimera v2 W2 Pod (1+1 Split/Fuse)",
+        "origin": "MosaicRV (Apache-2.0)",
+        "top": "mosaic_chimera_pod_fe",
+        "cut_large_mems_on_asic": true,
+        "asic": {
+          "nangate45": {
+            "area_um2": 258757.09,
+            "kge": 324.26,
+            "total_cells": 160266,
+            "ff_cells": 21803,
+            "seq_area_pct": 38.1,
+            "ext_sram_arrays": 25,
+            "ext_sram_bits": 208768,
+            "ext_sram_kib": 25.48,
+            "status": "PASS",
+            "synth_s": 154.5,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_pod_fe_w2__nangate45.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 11.3,
+              "r2r": {
+                "arrival_ns": 3.2547,
+                "required_ns": 4.9558,
+                "slack_ns": 1.7011,
+                "half_cycle": false,
+                "min_period_ns": 3.2989,
+                "fmax_mhz": 303.13
+              },
+              "all_max": {
+                "arrival_ns": 3.2547,
+                "required_ns": 4.9558,
+                "slack_ns": 1.7011,
+                "half_cycle": false,
+                "min_period_ns": 3.2989,
+                "fmax_mhz": 303.13
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 3.2463,
+                "required_ns": 4.9647,
+                "slack_ns": 1.7183,
+                "half_cycle": false,
+                "min_period_ns": 3.2817,
+                "fmax_mhz": 304.72
+              },
+              "r2r_logic_stages": 58
+            }
+          },
+          "ihp_sg13g2": {
+            "area_um2": 3873598.77,
+            "kge": 533.73,
+            "total_cells": 345469,
+            "ff_cells": 21803,
+            "seq_area_pct": 27.57,
+            "ext_sram_arrays": 25,
+            "ext_sram_bits": 208768,
+            "ext_sram_kib": 25.48,
+            "status": "PASS",
+            "synth_s": 233.1,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_pod_fe_w2__ihp_sg13g2.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 15.9,
+              "r2r": {
+                "arrival_ns": 36.2939,
+                "required_ns": 9.8813,
+                "slack_ns": -26.4126,
+                "half_cycle": false,
+                "min_period_ns": 36.4126,
+                "fmax_mhz": 27.46
+              },
+              "all_max": {
+                "arrival_ns": 36.2939,
+                "required_ns": 9.8813,
+                "slack_ns": -26.4126,
+                "half_cycle": false,
+                "min_period_ns": 36.4126,
+                "fmax_mhz": 27.46
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 36.2939,
+                "required_ns": 9.8813,
+                "slack_ns": -26.4126,
+                "half_cycle": false,
+                "min_period_ns": 36.4126,
+                "fmax_mhz": 27.46
+              },
+              "r2r_logic_stages": 68
+            }
+          },
+          "ihp_sg13cmos5l": {
+            "area_um2": 3873598.77,
+            "kge": 533.73,
+            "total_cells": 345469,
+            "ff_cells": 21803,
+            "seq_area_pct": 27.57,
+            "ext_sram_arrays": 25,
+            "ext_sram_bits": 208768,
+            "ext_sram_kib": 25.48,
+            "status": "PASS",
+            "synth_s": 233.6,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/mosaic_chimera_pod_fe_w2__ihp_sg13cmos5l.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 16.0,
+              "r2r": {
+                "arrival_ns": 36.2939,
+                "required_ns": 9.8813,
+                "slack_ns": -26.4126,
+                "half_cycle": false,
+                "min_period_ns": 36.4126,
+                "fmax_mhz": 27.46
+              },
+              "all_max": {
+                "arrival_ns": 36.2939,
+                "required_ns": 9.8813,
+                "slack_ns": -26.4126,
+                "half_cycle": false,
+                "min_period_ns": 36.4126,
+                "fmax_mhz": 27.46
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 36.2939,
+                "required_ns": 9.8813,
+                "slack_ns": -26.4126,
+                "half_cycle": false,
+                "min_period_ns": 36.4126,
+                "fmax_mhz": 27.46
+              },
+              "r2r_logic_stages": 68
+            }
+          }
+        },
+        "gowin_gw5a": {
+          "lut4": 59019,
+          "alu": 3373,
+          "mux": 0,
+          "dff": 14608,
+          "bsram": 20,
+          "dsp": 0,
+          "total": 169506,
+          "lut4_alu_equiv": 62392,
+          "lut_pct_138k": 45.13,
+          "bsram_pct_138k": 5.88,
+          "dsp_pct_138k": 0.0,
+          "status": "PASS",
+          "synth_s": 127.2
+        }
+      },
+      "wasmetal_core": {
+        "label": "Millillion/wasmetal (Wasm Core 3.0 + FPU + SIMD)",
+        "origin": "Millillion/wasmetal (MIT, SHA f03043ae)",
+        "top": "wasmetal_core",
+        "cut_large_mems_on_asic": true,
+        "asic": {
+          "nangate45": {
+            "area_um2": 192375.72,
+            "kge": 241.07,
+            "total_cells": 156809,
+            "ff_cells": 5271,
+            "seq_area_pct": 12.39,
+            "ext_sram_arrays": 12,
+            "ext_sram_bits": 1542656,
+            "ext_sram_kib": 188.31,
+            "status": "PASS",
+            "synth_s": 381.4,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/wasmetal_core__nangate45.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 8.7,
+              "r2r": {
+                "arrival_ns": 9.9744,
+                "required_ns": 4.9657,
+                "slack_ns": -5.0087,
+                "half_cycle": false,
+                "min_period_ns": 10.0087,
+                "fmax_mhz": 99.91
+              },
+              "all_max": {
+                "arrival_ns": 0.436,
+                "required_ns": 5.048,
+                "slack_ns": 4.612,
+                "half_cycle": false,
+                "min_period_ns": 0.388,
+                "fmax_mhz": 2577.32
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 9.9744,
+                "required_ns": 4.9657,
+                "slack_ns": -5.0087,
+                "half_cycle": false,
+                "min_period_ns": 10.0087,
+                "fmax_mhz": 99.91
+              },
+              "r2r_logic_stages": 149
+            }
+          },
+          "ihp_sg13g2": {
+            "area_um2": 2833650.01,
+            "kge": 390.44,
+            "total_cells": 300709,
+            "ff_cells": 5271,
+            "seq_area_pct": 9.11,
+            "ext_sram_arrays": 12,
+            "ext_sram_bits": 1542656,
+            "ext_sram_kib": 188.31,
+            "status": "PASS",
+            "synth_s": 456.8,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/wasmetal_core__ihp_sg13g2.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 12.3,
+              "r2r": {
+                "arrival_ns": 53.3893,
+                "required_ns": 9.8506,
+                "slack_ns": -43.5387,
+                "half_cycle": false,
+                "min_period_ns": 53.5387,
+                "fmax_mhz": 18.68
+              },
+              "all_max": {
+                "arrival_ns": 5.9186,
+                "required_ns": 8.6539,
+                "slack_ns": 2.7353,
+                "half_cycle": false,
+                "min_period_ns": 7.2647,
+                "fmax_mhz": 137.65
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 53.3893,
+                "required_ns": 9.8506,
+                "slack_ns": -43.5387,
+                "half_cycle": false,
+                "min_period_ns": 53.5387,
+                "fmax_mhz": 18.68
+              },
+              "r2r_logic_stages": 118
+            }
+          },
+          "ihp_sg13cmos5l": {
+            "area_um2": 2833650.01,
+            "kge": 390.44,
+            "total_cells": 300709,
+            "ff_cells": 5271,
+            "seq_area_pct": 9.11,
+            "ext_sram_arrays": 12,
+            "ext_sram_bits": 1542656,
+            "ext_sram_kib": 188.31,
+            "status": "PASS",
+            "synth_s": 449.9,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/wasmetal_core__ihp_sg13cmos5l.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 12.5,
+              "r2r": {
+                "arrival_ns": 53.3893,
+                "required_ns": 9.8506,
+                "slack_ns": -43.5387,
+                "half_cycle": false,
+                "min_period_ns": 53.5387,
+                "fmax_mhz": 18.68
+              },
+              "all_max": {
+                "arrival_ns": 5.9186,
+                "required_ns": 8.6539,
+                "slack_ns": 2.7353,
+                "half_cycle": false,
+                "min_period_ns": 7.2647,
+                "fmax_mhz": 137.65
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 53.3893,
+                "required_ns": 9.8506,
+                "slack_ns": -43.5387,
+                "half_cycle": false,
+                "min_period_ns": 53.5387,
+                "fmax_mhz": 18.68
+              },
+              "r2r_logic_stages": 118
+            }
+          }
+        },
+        "gowin_gw5a": {
+          "lut4": 61181,
+          "alu": 11204,
+          "mux": 0,
+          "dff": 5211,
+          "bsram": 98,
+          "dsp": 0,
+          "total": 155500,
+          "lut4_alu_equiv": 72385,
+          "lut_pct_138k": 52.36,
+          "bsram_pct_138k": 28.82,
+          "dsp_pct_138k": 0.0,
+          "status": "PASS",
+          "synth_s": 160.2
+        }
+      },
+      "the_web": {
+        "label": "DavidVentura/the-web (12-op Minimal FSM)",
+        "origin": "DavidVentura/the-web (SHA 040ea93c)",
+        "top": "control",
+        "cut_large_mems_on_asic": true,
+        "asic": {
+          "nangate45": {
+            "area_um2": 4706.87,
+            "kge": 5.9,
+            "total_cells": 2935,
+            "ff_cells": 391,
+            "seq_area_pct": 37.56,
+            "ext_sram_arrays": 4,
+            "ext_sram_bits": 72208,
+            "ext_sram_kib": 8.81,
+            "status": "PASS",
+            "synth_s": 1.9,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/the_web__nangate45.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 1.2,
+              "r2r": {
+                "arrival_ns": 1.2042,
+                "required_ns": 4.9595,
+                "slack_ns": 3.7553,
+                "half_cycle": false,
+                "min_period_ns": 1.2447,
+                "fmax_mhz": 803.41
+              },
+              "all_max": {
+                "arrival_ns": 2.5,
+                "required_ns": 5.0,
+                "slack_ns": 2.5,
+                "half_cycle": false,
+                "min_period_ns": 2.5,
+                "fmax_mhz": 400.0
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 1.1916,
+                "required_ns": 4.9685,
+                "slack_ns": 3.7769,
+                "half_cycle": false,
+                "min_period_ns": 1.2231,
+                "fmax_mhz": 817.59
+              },
+              "r2r_logic_stages": 24
+            }
+          },
+          "ihp_sg13g2": {
+            "area_um2": 44760.49,
+            "kge": 6.17,
+            "total_cells": 2931,
+            "ff_cells": 391,
+            "seq_area_pct": 42.79,
+            "ext_sram_arrays": 4,
+            "ext_sram_bits": 72208,
+            "ext_sram_kib": 8.81,
+            "status": "PASS",
+            "synth_s": 1.7,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/the_web__ihp_sg13g2.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 1.0,
+              "r2r": {
+                "arrival_ns": 3.7158,
+                "required_ns": 9.8775,
+                "slack_ns": 6.1618,
+                "half_cycle": false,
+                "min_period_ns": 3.8382,
+                "fmax_mhz": 260.54
+              },
+              "all_max": {
+                "arrival_ns": 5.0,
+                "required_ns": 10.0,
+                "slack_ns": 5.0,
+                "half_cycle": false,
+                "min_period_ns": 5.0,
+                "fmax_mhz": 200.0
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 3.6902,
+                "required_ns": 9.8807,
+                "slack_ns": 6.1905,
+                "half_cycle": false,
+                "min_period_ns": 3.8095,
+                "fmax_mhz": 262.5
+              },
+              "r2r_logic_stages": 30
+            }
+          },
+          "ihp_sg13cmos5l": {
+            "area_um2": 44760.49,
+            "kge": 6.17,
+            "total_cells": 2931,
+            "ff_cells": 391,
+            "seq_area_pct": 42.79,
+            "ext_sram_arrays": 4,
+            "ext_sram_bits": 72208,
+            "ext_sram_kib": 8.81,
+            "status": "PASS",
+            "synth_s": 1.9,
+            "netlist": "/Users/flare/MosaicRV/build/wave16b_synth/the_web__ihp_sg13cmos5l.v",
+            "sta": {
+              "sta_rc": 0,
+              "sta_s": 1.0,
+              "r2r": {
+                "arrival_ns": 3.7158,
+                "required_ns": 9.8775,
+                "slack_ns": 6.1618,
+                "half_cycle": false,
+                "min_period_ns": 3.8382,
+                "fmax_mhz": 260.54
+              },
+              "all_max": {
+                "arrival_ns": 5.0,
+                "required_ns": 10.0,
+                "slack_ns": 5.0,
+                "half_cycle": false,
+                "min_period_ns": 5.0,
+                "fmax_mhz": 200.0
+              },
+              "posedge_to_posedge": {
+                "arrival_ns": 3.6902,
+                "required_ns": 9.8807,
+                "slack_ns": 6.1905,
+                "half_cycle": false,
+                "min_period_ns": 3.8095,
+                "fmax_mhz": 262.5
+              },
+              "r2r_logic_stages": 30
+            }
+          }
+        },
+        "gowin_gw5a": {
+          "lut4": 806,
+          "alu": 326,
+          "mux": 0,
+          "dff": 312,
+          "bsram": 2,
+          "dsp": 0,
+          "total": 3084,
+          "lut4_alu_equiv": 1132,
+          "lut_pct_138k": 0.82,
+          "bsram_pct_138k": 0.59,
+          "dsp_pct_138k": 0.0,
+          "status": "PASS",
+          "synth_s": 1.3
+        }
+      }
+    }
+  },
+  "realtime_coremark": {
+    "nangate45_same_flow_buffered_sta": {
+      "chimera_v25_w4_512uoc": 1854.3,
+      "chimera_v25_w4_256uoc": 1764.6,
+      "chimera_v20_w4_256duc": 337.6,
+      "wasmetal_core": 57.8,
+      "ratio_v25_512_vs_wasmetal": 32.08,
+      "ratio_v25_256_vs_wasmetal": 30.53
+    },
+    "ihp_sg13g2_same_flow_buffered_sta": {
+      "chimera_v25_w4_512uoc": 464.0,
+      "chimera_v25_w4_256uoc": 378.8,
+      "chimera_v20_w4_256duc": 57.4,
+      "wasmetal_core": 10.8,
+      "ratio_v25_512_vs_wasmetal": 42.96,
+      "ratio_v25_256_vs_wasmetal": 35.07
+    },
+    "wasmetal_upstream_ecp5_fpga_ref": {
+      "fmax_mhz": 3.24,
+      "wasmetal_core": 1.87
+    }
+  },
+  "literature_matrix": [
+    {
+      "id": "mosaic_chimera_v25_w4",
+      "work": "MosaicRV Chimera v2.5 (W4-MPU, This Work)",
+      "venue": "Wave 16B (2026)",
+      "license": "Apache-2.0",
+      "category": "Inline R01 4W Frontend + Post-Fold UOC + 8-Win Stack + CmpBr-Fuse",
+      "measured_same_flow": true,
+      "isa_coverage": "210 Wasm ops (61/61 CM+DH MVP; R01 multi-ISA + QEMU/KVM/Docker)",
+      "platform": "N45 / IHP SG13G2 / SG13CMOS5L / Gowin GW5A-138K",
+      "area_summary": "256-UOC: 228.2 kGE N45 / 367.1 kGE 130nm + 33.0 KiB SRAM; 512-UOC: 233.6 kGE + 45.0 KiB; GW5A 15 BSRAM",
+      "fmax_summary": "Buffered STA: 284.6-287.4 MHz N45; 61.1-71.9 MHz SG13G2 (UOC standalone 238.6 MHz 130nm / 775.9 MHz N45)",
+      "perf_summary": "6.20-6.45 CM/MHz (68-70% of Native RVA23, 10.7x-11.2x vs wasmetal, 68x-71x vs SW interp); 2.17 DMIPS/MHz (11.9x vs wasmetal); 0.423 uops/Wasm-op"
+    },
+    {
+      "id": "mosaic_chimera_v2_w4",
+      "work": "MosaicRV Chimera v2.0 (W4-MPU / MCU / W2-Pod, This Work)",
+      "venue": "Wave 16B (2026)",
+      "license": "Apache-2.0",
+      "category": "Inline R01 Programmable Frontend (Pre-Fold DuC Baseline)",
+      "measured_same_flow": true,
+      "isa_coverage": "210 Wasm ops (100% R01 dynamic pack; swappable RV<->Wasm)",
+      "platform": "N45 / IHP SG13G2 / SG13CMOS5L / Gowin GW5A-138K",
+      "area_summary": "W4: 227.9 kGE + 25.5 KiB; MCU: 137.5 kGE + 13.1 KiB; W2-Pod: 324.3 kGE",
+      "fmax_summary": "Buffered STA: 295.2-325.3 MHz N45; 50.2-87.6 MHz SG13G2",
+      "perf_summary": "1.14-1.31 CM/MHz (W4 v2.0), 0.50-0.82 CM/MHz (W2-Pod v2.0); 5.34 CM/MHz (W2-Pod v2.5 128-UOC)"
+    },
+    {
+      "id": "millillion_wasmetal",
+      "work": "Millillion/wasmetal (SHA f03043ae)",
+      "venue": "Open-Source Hardware (2026)",
+      "license": "MIT",
+      "category": "Standalone Wasm Core 3.0 CPU (Scalar + HardFloat + SIMD128)",
+      "measured_same_flow": true,
+      "isa_coverage": "Full Wasm Core 3.0 + FPU + SIMD128 (255/259 W3C spec suites)",
+      "platform": "ECP5-85F (upstream) + Same-Flow N45 / SG13G2 / SG13CMOS5L / GW5A (This Work)",
+      "area_summary": "241.1 kGE N45 / 390.4 kGE 130nm + 188.3 KiB SRAM; GW5A 72,385 LUT, 98 BSRAM",
+      "fmax_summary": "Buffered STA: 99.9 MHz N45 / 18.7 MHz SG13G2 (122-136 stages); 3.00-3.24 MHz ECP5 FPGA",
+      "perf_summary": "0.5785 CM/MHz (1.73M cyc), 0.1826 DMIPS/MHz (623K cyc) live RTL (0-wait)"
+    },
+    {
+      "id": "kim_aspdac2026_wpu",
+      "work": "WPU: Pipelined WebAssembly Processing Unit (Kim et al., SeoulTech)",
+      "venue": "ASP-DAC 2026 (Paper 9A-3)",
+      "license": "Academic (closed RTL)",
+      "category": "5-Stage Pipelined Dedicated Wasm Soft-Core (Published)",
+      "measured_same_flow": false,
+      "isa_coverage": "94 Wasm integer/memory/control opcodes (no FPU/SIMD)",
+      "platform": "Zynq UltraScale+ FPGA (published)",
+      "area_summary": "16,652-21,977 LUT6, 527-2,730 FF, 2-8 BRAM (4-16 KiB)",
+      "fmax_summary": "100-200 MHz (published FPGA)",
+      "perf_summary": "PolyBench ~40% of native C; up to 142x vs 32-bit MCU SW interp (no CoreMark/Dhrystone published)"
+    },
+    {
+      "id": "kim_mdpi2024_wasmaccel",
+      "work": "Wasm-Accel: Embedded Hardware Wasm Accelerator (Kim et al., SeoulTech)",
+      "venue": "MDPI Electronics (2024)",
+      "license": "Academic (closed RTL)",
+      "category": "SPI-Coupled Dedicated Wasm Co-Processor (Published)",
+      "measured_same_flow": false,
+      "isa_coverage": "Integer MVP subset",
+      "platform": "Cyclone IV FPGA (published)",
+      "area_summary": "6,246 LUT4, 1,563 registers",
+      "fmax_summary": "50 MHz (published FPGA)",
+      "perf_summary": "Up to 142x vs software interpreter on small synthetic arithmetic kernels (no CoreMark/Dhrystone)"
+    },
+    {
+      "id": "chakrabarti_arxiv2025",
+      "work": "WASM-Subset Stack CPU (Chakrabarti, KIIT)",
+      "venue": "arXiv (Nov 2025)",
+      "license": "Academic",
+      "category": "Ultra-Compact 32-bit Wasm Subset Stack CPU (Published)",
+      "measured_same_flow": false,
+      "isa_coverage": "32-bit integer subset (SPI XIP)",
+      "platform": "Gowin GW1NR-9 FPGA (published)",
+      "area_summary": "~2,000 LUT4",
+      "fmax_summary": "27 MHz (published FPGA)",
+      "perf_summary": "Micro-kernel proof-of-concept (cannot run CoreMark/Dhrystone)"
+    },
+    {
+      "id": "davidventura_theweb",
+      "work": "DavidVentura/the-web (SHA 040ea93c)",
+      "venue": "Open-Source Hardware (2024)",
+      "license": "MIT",
+      "category": "Minimal 12-Opcode Wasm FSM Soft-Core",
+      "measured_same_flow": true,
+      "isa_coverage": "12 opcodes (cannot run CoreMark/Dhrystone; misses 49/61 opcodes)",
+      "platform": "Tang Nano 1K (27 MHz) + Same-Flow N45 / SG13G2 / SG13CMOS5L / GW5A (This Work)",
+      "area_summary": "5.90 kGE N45 / 6.17 kGE 130nm + 8.8 KiB SRAM; GW5A 1,132 LUT, 2 BSRAM",
+      "fmax_summary": "Buffered STA: 803.4 MHz N45 / 260.5 MHz SG13G2",
+      "perf_summary": "N/A for CoreMark/Dhrystone (12-op minimal educational FSM)"
+    },
+    {
+      "id": "piranna_wasmachine",
+      "work": "piranna/wasmachine (Audited)",
+      "venue": "Open-Source Hardware",
+      "license": "MIT",
+      "category": "Partial Wasm CPU Prototype",
+      "measured_same_flow": false,
+      "isa_coverage": "~30 opcodes (no load/store, mul/div, shift, bitwise); fails read_slang (12 elab errs)",
+      "platform": "Simulation prototype",
+      "area_summary": "Fails clean synthesis (missing submodule & undeclared wires)",
+      "fmax_summary": "N/A",
+      "perf_summary": "Cannot execute CoreMark or Dhrystone"
+    }
+  ]
+}
