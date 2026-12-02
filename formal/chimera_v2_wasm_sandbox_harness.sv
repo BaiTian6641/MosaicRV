@@ -368,6 +368,7 @@ module chimera_v2_wasm_sandbox_harness #(
             3'd2:    spec_access_bytes = 6'd4;
             3'd3:    spec_access_bytes = 6'd8;
             3'd4:    spec_access_bytes = 6'd16;
+            3'd5:    spec_access_bytes = 6'd32;
             default: spec_access_bytes = 6'd0;
         endcase
     endfunction

@@ -421,6 +421,7 @@ module chimera_v2_fe_wasm_harness #(
             3'd2:    ref_access_bytes = 6'd4;
             3'd3:    ref_access_bytes = 6'd8;
             3'd4:    ref_access_bytes = 6'd16;
+            3'd5:    ref_access_bytes = 6'd32;
             default: ref_access_bytes = 6'd0;
         endcase
     endfunction

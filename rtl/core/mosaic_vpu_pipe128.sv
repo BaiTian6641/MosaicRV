@@ -186,6 +186,10 @@ module mosaic_vpu_pipe128 #(
   localparam logic [5:0] VOP_NEG       = 6'd51;
   localparam logic [5:0] VOP_DOT_I16S  = 6'd52;
   localparam logic [5:0] VOP_MERGE     = 6'd53;
+  localparam logic [5:0] VOP_BITMASK   = 6'd54; // Lane-MSB extract -> rd[15:0] & mask_o[15:0] (II=1)
+  localparam logic [5:0] VOP_DOT_I8S   = 6'd55; // 4x (i8x4 . i8x4) signed + vd(i32x4) -> i32x4
+  localparam logic [5:0] VOP_DOT_I8U   = 6'd56; // 4x (u8x4 . u8x4) unsigned + vd(i32x4) -> i32x4
+  localparam logic [5:0] VOP_DOT_I8SU  = 6'd57; // 4x (i8x4 . u8x4) signed*unsigned + vd(i32x4) -> i32x4
 
   // Floating-Point / Zvfh / Zvfbfwma / Wasm-FP (req_is_fp_i == 1'b1)
   localparam logic [5:0] VFOP_ADD        = 6'd0;
@@ -1304,7 +1308,8 @@ module mosaic_vpu_pipe128 #(
 
   function automatic logic is_int_mul_op(input logic [5:0] op);
     begin
-      is_int_mul_op = ((op >= VOP_MUL) && (op <= VOP_NMSUB)) || (op == VOP_DOT_I16S);
+      is_int_mul_op = ((op >= VOP_MUL) && (op <= VOP_NMSUB)) || (op == VOP_DOT_I16S) ||
+                      (op == VOP_DOT_I8S) || (op == VOP_DOT_I8U) || (op == VOP_DOT_I8SU);
     end
   endfunction
 
@@ -1322,7 +1327,8 @@ module mosaic_vpu_pipe128 #(
                           ((op >= VFOP_WFMACC) && (op <= VFOP_WFNMSAC));
       end else begin
         op_needs_vd_src = ((op >= VOP_MACC) && (op <= VOP_NMSUB)) ||
-                          (op == VOP_BITSELECT) || (op == VOP_SHUFFLE);
+                          (op == VOP_BITSELECT) || (op == VOP_SHUFFLE) ||
+                          (op == VOP_DOT_I8S) || (op == VOP_DOT_I8U) || (op == VOP_DOT_I8SU);
       end
     end
   endfunction
@@ -2643,7 +2649,7 @@ module mosaic_vpu_pipe128 #(
   // Free-running Integer pipeline control registers (EX0 -> EX1 -> EX2 -> EX3/FIFO)
   logic              ex0_valid_q;
   logic              ex0_is_mul_q, ex0_is_swsh_q, ex0_is_final_q, ex0_is_madd_q;
-  logic              ex0_is_cmp_q, ex0_is_wasm_q, ex0_illegal_q, ex0_fp64_trap_q, ex0_wr_vrf_q;
+  logic              ex0_is_cmp_q, ex0_is_bitmask_q, ex0_is_wasm_q, ex0_illegal_q, ex0_fp64_trap_q, ex0_wr_vrf_q;
   logic [5:0]        ex0_op_q;
   logic [1:0]        ex0_sew_q;
   logic              ex0_vta_q, ex0_vma_q, ex0_mask_en_q;
@@ -2653,7 +2659,7 @@ module mosaic_vpu_pipe128 #(
 
   logic              ex1_valid_q;
   logic              ex1_is_mul_q, ex1_is_final_q, ex1_is_madd_q;
-  logic              ex1_is_cmp_q, ex1_is_wasm_q, ex1_illegal_q, ex1_fp64_trap_q, ex1_wr_vrf_q;
+  logic              ex1_is_cmp_q, ex1_is_bitmask_q, ex1_is_wasm_q, ex1_illegal_q, ex1_fp64_trap_q, ex1_wr_vrf_q;
   logic              ex1_op_is_merge_q;
   logic [1:0]        ex1_sew_q;
   logic              ex1_vta_q, ex1_vma_q, ex1_mask_en_q;
@@ -2663,7 +2669,7 @@ module mosaic_vpu_pipe128 #(
 
   logic              ex2_valid_q;
   logic              ex2_is_final_q, ex2_is_madd_q;
-  logic              ex2_is_cmp_q, ex2_is_wasm_q, ex2_illegal_q, ex2_fp64_trap_q, ex2_wr_vrf_q;
+  logic              ex2_is_cmp_q, ex2_is_bitmask_q, ex2_is_wasm_q, ex2_illegal_q, ex2_fp64_trap_q, ex2_wr_vrf_q;
   logic              ex2_sat_q;
   logic [7:0]        ex2_tag_q;
   logic [4:0]        ex2_vd_q;
@@ -2833,6 +2839,10 @@ module mosaic_vpu_pipe128 #(
       int_iss_mul_last_c = 4'd0;
     end else if (int_iss_meta_c.op == VOP_DOT_I16S) begin
       int_iss_mul_last_c = 4'd1;                                     // 2 beats of 4x 16x16
+    end else if ((int_iss_meta_c.op == VOP_DOT_I8S) ||
+                 (int_iss_meta_c.op == VOP_DOT_I8U) ||
+                 (int_iss_meta_c.op == VOP_DOT_I8SU)) begin
+      int_iss_mul_last_c = 4'd3;                                     // 4 beats of 4x 8x8 -> 4x i32
     end else unique case (int_iss_meta_c.sew)
       2'd0: int_iss_mul_last_c = 4'd3;                               // SEW=8:  4 beats of 4
       2'd1: int_iss_mul_last_c = 4'd1;                               // SEW=16: 2 beats of 4
@@ -3150,7 +3160,7 @@ module mosaic_vpu_pipe128 #(
     logic [2:0]  iss_sew_oh_c, iss_alu_lnk_c, iss_res_sel_c;
     logic        iss_alu_is_sub_c, iss_alu_is_rsub_c, iss_alu_is_zero_a_c;
     logic        iss_shf_is_left_c, iss_shf_is_rot_c, iss_shf_is_arith_c, iss_is_rev8_c;
-    logic        iss_mul_is_dot_c, iss_mul_is_hi_c, iss_mul_m32_lo_c;
+    logic        iss_mul_is_dot_c, iss_mul_is_dot8_c, iss_mul_is_hi_c, iss_mul_m32_lo_c;
     logic        iss_mul_asgn_c, iss_mul_bsgn_c, iss_mul_madd_c, iss_is_shuffle_c;
     logic        iss_mul_is_mac_c, iss_mul_mac_sub_c;
 
@@ -3175,20 +3185,22 @@ module mosaic_vpu_pipe128 #(
       iss_shf_is_arith_c  = (op_v == VOP_SRA);
       iss_is_rev8_c       = (op_v == VOP_REV8);
 
-      iss_mul_is_dot_c    = (op_v == VOP_DOT_I16S);
+      iss_mul_is_dot8_c   = (op_v == VOP_DOT_I8S) || (op_v == VOP_DOT_I8U) || (op_v == VOP_DOT_I8SU);
+      iss_mul_is_dot_c    = (op_v == VOP_DOT_I16S) || iss_mul_is_dot8_c;
       iss_mul_is_hi_c     = (op_v == VOP_MULH) || (op_v == VOP_MULHU) || (op_v == VOP_MULHSU);
       iss_mul_m32_lo_c    = !iss_mul_is_dot_c && (sew_v == 2'd2) && !iss_mul_is_hi_c;
-      iss_mul_asgn_c      = (op_v == VOP_MULH) || (op_v == VOP_MULHSU) || (op_v == VOP_DOT_I16S);
-      iss_mul_bsgn_c      = (op_v == VOP_MULH) || (op_v == VOP_DOT_I16S);
+      iss_mul_asgn_c      = (op_v == VOP_MULH) || (op_v == VOP_MULHSU) || (op_v == VOP_DOT_I16S) ||
+                            (op_v == VOP_DOT_I8S) || (op_v == VOP_DOT_I8SU);
+      iss_mul_bsgn_c      = (op_v == VOP_MULH) || (op_v == VOP_DOT_I16S) || (op_v == VOP_DOT_I8S);
       iss_mul_madd_c      = (op_v == VOP_MADD) || (op_v == VOP_NMSUB);
       iss_mul_is_mac_c    = (op_v == VOP_MACC) || (op_v == VOP_NMSAC) ||
-                            (op_v == VOP_MADD) || (op_v == VOP_NMSUB);
+                            (op_v == VOP_MADD) || (op_v == VOP_NMSUB) || iss_mul_is_dot8_c;
       iss_mul_mac_sub_c   = (op_v == VOP_NMSAC) || (op_v == VOP_NMSUB);
       iss_is_shuffle_c    = (op_v == VOP_SHUFFLE);
 
       if (int_iss_meta_c.is_fp)                                                     iss_res_sel_c = 3'd6;
-      else if (((op_v >= VOP_AND) && (op_v <= VOP_NOT)) || (op_v == VOP_BITSELECT) || int_iss_is_mul_c)
-                                                                                    iss_res_sel_c = 3'd1;
+      else if (((op_v >= VOP_AND) && (op_v <= VOP_NOT)) || (op_v == VOP_BITSELECT) ||
+               (op_v == VOP_BITMASK) || int_iss_is_mul_c)                           iss_res_sel_c = 3'd1;
       else if ((op_v >= VOP_SLL) && (op_v <= VOP_ROR))                              iss_res_sel_c = 3'd2;
       else if ((op_v >= VOP_BREV) && (op_v <= VOP_CPOP))                            iss_res_sel_c = 3'd3;
       else if ((op_v == VOP_SWIZZLE) || (op_v == VOP_SHUFFLE))                      iss_res_sel_c = 3'd4;
@@ -3313,7 +3325,7 @@ module mosaic_vpu_pipe128 #(
       assign en_x0d_k = int_iss_fire_c || ex0_valid_q || tap_fpa;
 
       logic [2:0] pre_ha_c, pre_hb_c;
-      logic       pre_s8_c, pre_sa_c, pre_sb_c;
+      logic       pre_s8_c, pre_s8o_c, pre_sa_c, pre_sb_c;
       always_comb begin : mk_predec_k
         logic [1:0] la64, lb64;
         unique case (int_iss_mul_beat_c)
@@ -3328,19 +3340,28 @@ module mosaic_vpu_pipe128 #(
           4'd3, 4'd7, 4'd11, 4'd14: lb64 = 2'd2;
           default:                  lb64 = 2'd3;
         endcase
-        pre_s8_c = 1'b0;
-        if (iss_mul_is_dot_c) begin
+        pre_s8_c  = 1'b0;
+        pre_s8o_c = 1'b0;
+        if (iss_mul_is_dot8_c) begin
+          pre_ha_c  = {k[1:0], int_iss_mul_beat_c[1]};
+          pre_hb_c  = {k[1:0], int_iss_mul_beat_c[1]};
+          pre_s8_c  = 1'b1;
+          pre_s8o_c = int_iss_mul_beat_c[0];
+          pre_sa_c  = iss_mul_asgn_c;
+          pre_sb_c  = iss_mul_bsgn_c;
+        end else if (iss_mul_is_dot_c) begin
           pre_ha_c = {k[1:0], int_iss_mul_beat_c[0]};
           pre_hb_c = {k[1:0], int_iss_mul_beat_c[0]};
           pre_sa_c = 1'b1;
           pre_sb_c = 1'b1;
         end else unique case (int_iss_meta_c.sew)
           2'd0: begin
-            pre_ha_c = {int_iss_mul_beat_c[1:0], k[1]};
-            pre_hb_c = {int_iss_mul_beat_c[1:0], k[1]};
-            pre_s8_c = 1'b1;
-            pre_sa_c = iss_mul_asgn_c;
-            pre_sb_c = iss_mul_bsgn_c;
+            pre_ha_c  = {int_iss_mul_beat_c[1:0], k[1]};
+            pre_hb_c  = {int_iss_mul_beat_c[1:0], k[1]};
+            pre_s8_c  = 1'b1;
+            pre_s8o_c = k[0];
+            pre_sa_c  = iss_mul_asgn_c;
+            pre_sb_c  = iss_mul_bsgn_c;
           end
           2'd1: begin
             pre_ha_c = {int_iss_mul_beat_c[0], k[1:0]};
@@ -3388,12 +3409,12 @@ module mosaic_vpu_pipe128 #(
         end else begin
           if (en_x0_k) begin
             mk_x0_ha_lo_q <= pre_ha_c ^ {3{K_POL}};
-            mk_x0_sa_q    <= {pre_s8_c, pre_sa_c, iss_mul_m32_lo_c} ^ {3{K_POL}};
+            mk_x0_sa_q    <= {pre_s8_c, pre_sa_c, (pre_s8_c ? pre_s8o_c : iss_mul_m32_lo_c)} ^ {3{K_POL}};
           end
           if (en_x0b_k) mk_x0_ha_hi_q <= pre_ha_c ^ {3{!K_POL}};
           if (en_x0c_k) begin
             mk_x0_hb_lo_q <= pre_hb_c ^ {3{K_POL}};
-            mk_x0_sb_q    <= {pre_s8_c, pre_sb_c, iss_mul_m32_lo_c} ^ {3{!K_POL}};
+            mk_x0_sb_q    <= {pre_s8_c, pre_sb_c, (pre_s8_c ? pre_s8o_c : iss_mul_m32_lo_c)} ^ {3{!K_POL}};
           end
           if (en_x0d_k) mk_x0_hb_hi_q <= pre_hb_c ^ {3{!K_POL}};
           if (en_x1_k) begin
@@ -3445,7 +3466,7 @@ module mosaic_vpu_pipe128 #(
     logic [15:0]  ln_ex2_pre_q, ln_ex2_tl_q;
     logic [1:0]   ln_ex2_sew_q;
     logic         ln_ex2_vta_q, ln_ex2_vma_q, ln_ex2_mask_en_q;
-    logic         ln_ex2_op_is_merge_q, ln_ex2_is_cmp_q, ln_ex2_is_wasm_q;
+    logic         ln_ex2_op_is_merge_q, ln_ex2_is_cmp_q, ln_ex2_is_bitmask_q, ln_ex2_is_wasm_q;
 
     // ------------------------------------------------------------------ 5c. EX1: Shared bitrev128 + ALU P1 (w/ MIN/MAX/ABS) + Shift P1 + Zvbb/Swizzle16/Logic + 4x Unified 48b Booth CSA
     logic [127:0]  ln_brev8_c, ln_bitrev_c;
@@ -3551,6 +3572,17 @@ module mosaic_vpu_pipe128 #(
         VOP_ANDN:      ln_logic_c = ln_ex0_vs2_q & (~ln_ex0_vs1_q);
         VOP_NOT:       ln_logic_c = ~ln_ex0_vs2_q;
         VOP_BITSELECT: ln_logic_c = (ln_ex0_vs2_q & ln_vd_pipe_q[0]) | (ln_ex0_vs1_q & (~ln_vd_pipe_q[0]));
+        VOP_BITMASK: begin
+          logic [15:0] bm16;
+          bm16 = 16'd0;
+          unique case (ex0_sew_e)
+            2'd0:    for (int b = 0; b < 16; b++) bm16[b] = ln_ex0_vs2_q[b*8  + 7];
+            2'd1:    for (int e = 0; e < 8;  e++) bm16[e] = ln_ex0_vs2_q[e*16 + 15];
+            2'd2:    for (int e = 0; e < 4;  e++) bm16[e] = ln_ex0_vs2_q[e*32 + 31];
+            default: for (int e = 0; e < 2;  e++) bm16[e] = ln_ex0_vs2_q[e*64 + 63];
+          endcase
+          ln_logic_c = {112'd0, bm16};
+        end
         default:       ln_logic_c = ln_ex0_vs2_q;
       endcase
 
@@ -3618,8 +3650,8 @@ module mosaic_vpu_pipe128 #(
         ha_lo = ln_ex0_mha_lo_e[k]; ha_hi = ln_ex0_mha_hi_e[k];
         hb_lo = ln_ex0_mhb_lo_e[k]; hb_hi = ln_ex0_mhb_hi_e[k];
         sa_k  = ln_ex0_msa_e[k];    sb_k  = ln_ex0_msb_e[k];
-        s8a   = sa_k[2]; sexa = sa_k[1]; m32a = sa_k[0];
-        s8b   = sb_k[2]; sexb = sb_k[1]; m32b = sb_k[0];
+        s8a   = sa_k[2]; sexa = sa_k[1]; m32a = !s8a && sa_k[0];
+        s8b   = sb_k[2]; sexb = sb_k[1]; m32b = !s8b && sb_k[0];
 
         // Exact per-multiplier halfword subset muxes (3:1..7:1 instead of 8:1 -> -1.2 kGE/lane & FO <= 16!)
         if (k == 0) begin
@@ -3744,12 +3776,12 @@ module mosaic_vpu_pipe128 #(
           endcase
         end
 
-        a17[7:0]  = (k[0] && s8a) ? ha16[15:8] : ha16[7:0];
+        a17[7:0]  = (s8a && sa_k[0]) ? ha16[15:8] : ha16[7:0];
         sa_bit    = s8a ? (sexa & a17[7]) : (sexa & ha16[15]);
         a17[15:8] = s8a ? {8{sa_bit}} : ha16[15:8];
         a17[16]   = sa_bit;
 
-        b17[7:0]  = (k[0] && s8b) ? hb16[15:8] : hb16[7:0];
+        b17[7:0]  = (s8b && sb_k[0]) ? hb16[15:8] : hb16[7:0];
         sb_bit    = s8b ? (sexb & b17[7]) : (sexb & hb16[15]);
         b17[15:8] = s8b ? {8{sb_bit}} : hb16[15:8];
         b17[16]   = sb_bit;
@@ -3826,7 +3858,7 @@ module mosaic_vpu_pipe128 #(
         acc36_k = 36'd0;
         if (acc_en_k) begin
           if (is_dot_k) begin
-            acc36_k = bt_k[0] ? {4'd0, ln_mul_acc_q[k*32 +: 32]} : 36'd0;
+            acc36_k = (bt_k != 4'd0) ? {4'd0, ln_mul_acc_q[k*32 +: 32]} : 36'd0;
           end else if (sew_k == 2'd2) begin
             if (!is_hi_k) begin
               acc36_k = {4'd0, ln_ex1_mul32_hi8_q[k], 24'd0};
@@ -4029,12 +4061,13 @@ module mosaic_vpu_pipe128 #(
       logic [4:0]   n_elems;
       logic         m_en_d, pre_b, tl_b, moff_b;
 
-      logic         ex2_vta_e, ex2_vma_e, ex2_mask_en_e, ex2_merge_e, ex2_cmp_e, ex2_wasm_e;
+      logic         ex2_vta_e, ex2_vma_e, ex2_mask_en_e, ex2_merge_e, ex2_cmp_e, ex2_bm_e, ex2_wasm_e;
       ex2_vta_e     = ln_ex2_vta_q         ^ LN_INV;
       ex2_vma_e     = ln_ex2_vma_q         ^ LN_INV;
       ex2_mask_en_e = ln_ex2_mask_en_q     ^ LN_INV;
       ex2_merge_e   = ln_ex2_op_is_merge_q ^ LN_INV;
       ex2_cmp_e     = ln_ex2_is_cmp_q      ^ LN_INV;
+      ex2_bm_e      = ln_ex2_is_bitmask_q  ^ LN_INV;
       ex2_wasm_e    = ln_ex2_is_wasm_q     ^ LN_INV;
       pre_b  = 1'b0;
       tl_b   = 1'b0;
@@ -4075,7 +4108,7 @@ module mosaic_vpu_pipe128 #(
       out_d[63:0]   = (ln_ex2_is_mac_h_q[0] ^ LN_INV)    ? mac_sum[63:0]   : ln_ex2_data_q[63:0];
       out_d[127:64] = (ln_ex2_is_mac_h_q[1] ^ (!LN_INV)) ? mac_sum[127:64] : ln_ex2_data_q[127:64];
 
-      if (!ex2_wasm_e) begin
+      if (!ex2_wasm_e && !ex2_bm_e) begin
         for (int b = 0; b < 16; b++) begin
           unique case (ln_ex2_sew_q)
             2'd0: begin pre_b = ln_ex2_pre_q[b];      tl_b = ln_ex2_tl_q[b];      moff_b = e_moff_d[b];      end
@@ -4301,7 +4334,9 @@ module mosaic_vpu_pipe128 #(
           logic       ex2_mac_v;
           logic [2:0] ex2_lnk_v;
           ex2_mac_v = ex1_valid_q && ex1_is_mul_q && ln_ex1_is_mac_q;
-          ex2_lnk_v = {(ex1_sew_q == 2'd3), (ex1_sew_q >= 2'd2), (ex1_sew_q != 2'd0)};
+          ex2_lnk_v = (ln_ex1_mul_dot_q ^ LN_INV)
+                      ? 3'b011
+                      : {(ex1_sew_q == 2'd3), (ex1_sew_q >= 2'd2), (ex1_sew_q != 2'd0)};
           if (ln_en_x2_h0_c) begin
             ln_ex2_is_mac_h_q[0]  <= ex2_mac_v        ^ LN_INV;
             ln_ex2_mac_sub_h_q[0] <= ln_ex1_mac_sub_q ^ LN_INV;
@@ -4417,6 +4452,7 @@ module mosaic_vpu_pipe128 #(
       ln_ex2_mask_en_q     <= ex1_mask_en_q     ^ LN_INV;
       ln_ex2_op_is_merge_q <= ex1_op_is_merge_q ^ LN_INV;
       ln_ex2_is_cmp_q      <= ex1_is_cmp_q      ^ LN_INV;
+      ln_ex2_is_bitmask_q  <= ex1_is_bitmask_q  ^ LN_INV;
       ln_ex2_is_wasm_q     <= ex1_is_wasm_q     ^ LN_INV;
 
       // 18-slice zero-feedback 168b multi-beat INT mul/swizzle16 accumulator (direct 1-FF->DE, FO <= 16!)
@@ -7622,7 +7658,7 @@ module mosaic_vpu_pipe128 #(
       fifo_push_vd_c        = fp32_m_q[6].vd;
     end else begin
       fifo_push_data_c      = ex2_fp64_trap_q ? '0 : ex3_final_data_c;
-      fifo_push_is_mask_c   = ex2_is_cmp_q && !ex2_is_wasm_q && !ex2_fp64_trap_q;
+      fifo_push_is_mask_c   = ((ex2_is_cmp_q && !ex2_is_wasm_q) || ex2_is_bitmask_q) && !ex2_fp64_trap_q;
       fifo_push_fflags_c    = 5'd0;
       fifo_push_vxsat_c     = ex2_sat_q && !ex2_fp64_trap_q;
       fifo_push_illegal_c   = ex2_illegal_q;
@@ -7659,15 +7695,15 @@ module mosaic_vpu_pipe128 #(
       sh_hold_we_vd_old_q    <= '1;
       ex0_valid_q            <= 1'b0;
       ex0_is_mul_q           <= 1'b0; ex0_is_swsh_q <= 1'b0; ex0_is_final_q  <= 1'b0; ex0_is_madd_q <= 1'b0;
-      ex0_is_cmp_q           <= 1'b0; ex0_is_wasm_q <= 1'b0;
+      ex0_is_cmp_q           <= 1'b0; ex0_is_bitmask_q <= 1'b0; ex0_is_wasm_q <= 1'b0;
       ex0_illegal_q          <= 1'b0; ex0_fp64_trap_q <= 1'b0; ex0_wr_vrf_q  <= 1'b0;
       ex1_valid_q            <= 1'b0;
       ex1_is_mul_q           <= 1'b0; ex1_is_final_q  <= 1'b0; ex1_is_madd_q <= 1'b0;
-      ex1_is_cmp_q           <= 1'b0; ex1_is_wasm_q <= 1'b0;
+      ex1_is_cmp_q           <= 1'b0; ex1_is_bitmask_q <= 1'b0; ex1_is_wasm_q <= 1'b0;
       ex1_illegal_q          <= 1'b0; ex1_fp64_trap_q <= 1'b0; ex1_wr_vrf_q  <= 1'b0;
       ex2_valid_q            <= 1'b0;
       ex2_is_final_q         <= 1'b0; ex2_is_madd_q <= 1'b0;
-      ex2_is_cmp_q           <= 1'b0; ex2_is_wasm_q <= 1'b0;
+      ex2_is_cmp_q           <= 1'b0; ex2_is_bitmask_q <= 1'b0; ex2_is_wasm_q <= 1'b0;
       ex2_illegal_q          <= 1'b0; ex2_fp64_trap_q <= 1'b0; ex2_wr_vrf_q  <= 1'b0;
       mul_hold_q             <= 1'b0; madd_hold_q <= 1'b0;
       mul_beat_q             <= 4'd0; mul_last_beat_q <= 4'd0;
@@ -7698,15 +7734,15 @@ module mosaic_vpu_pipe128 #(
       sh_hold_we_vd_old_q    <= '1;
       ex0_valid_q            <= 1'b0;
       ex0_is_mul_q           <= 1'b0; ex0_is_swsh_q <= 1'b0; ex0_is_final_q  <= 1'b0; ex0_is_madd_q <= 1'b0;
-      ex0_is_cmp_q           <= 1'b0; ex0_is_wasm_q <= 1'b0;
+      ex0_is_cmp_q           <= 1'b0; ex0_is_bitmask_q <= 1'b0; ex0_is_wasm_q <= 1'b0;
       ex0_illegal_q          <= 1'b0; ex0_fp64_trap_q <= 1'b0; ex0_wr_vrf_q  <= 1'b0;
       ex1_valid_q            <= 1'b0;
       ex1_is_mul_q           <= 1'b0; ex1_is_final_q  <= 1'b0; ex1_is_madd_q <= 1'b0;
-      ex1_is_cmp_q           <= 1'b0; ex1_is_wasm_q <= 1'b0;
+      ex1_is_cmp_q           <= 1'b0; ex1_is_bitmask_q <= 1'b0; ex1_is_wasm_q <= 1'b0;
       ex1_illegal_q          <= 1'b0; ex1_fp64_trap_q <= 1'b0; ex1_wr_vrf_q  <= 1'b0;
       ex2_valid_q            <= 1'b0;
       ex2_is_final_q         <= 1'b0; ex2_is_madd_q <= 1'b0;
-      ex2_is_cmp_q           <= 1'b0; ex2_is_wasm_q <= 1'b0;
+      ex2_is_cmp_q           <= 1'b0; ex2_is_bitmask_q <= 1'b0; ex2_is_wasm_q <= 1'b0;
       ex2_illegal_q          <= 1'b0; ex2_fp64_trap_q <= 1'b0; ex2_wr_vrf_q  <= 1'b0;
       mul_hold_q             <= 1'b0; madd_hold_q <= 1'b0;
       mul_beat_q             <= 4'd0; mul_last_beat_q <= 4'd0;
@@ -7802,8 +7838,9 @@ module mosaic_vpu_pipe128 #(
       ex2_valid_q     <= ex1_valid_q;
       ex2_is_final_q  <= ex1_is_final_q;
       ex2_is_madd_q   <= ex1_is_madd_q;
-      ex2_is_cmp_q    <= ex1_is_cmp_q;
-      ex2_is_wasm_q   <= ex1_is_wasm_q;
+      ex2_is_cmp_q     <= ex1_is_cmp_q;
+      ex2_is_bitmask_q <= ex1_is_bitmask_q;
+      ex2_is_wasm_q    <= ex1_is_wasm_q;
       ex2_illegal_q   <= ex1_illegal_q;
       ex2_fp64_trap_q <= ex1_fp64_trap_q;
       ex2_wr_vrf_q    <= ex1_wr_vrf_q;
@@ -7812,8 +7849,9 @@ module mosaic_vpu_pipe128 #(
       ex1_is_mul_q    <= ex0_is_mul_q;
       ex1_is_final_q  <= ex0_is_final_q;
       ex1_is_madd_q   <= ex0_is_madd_q;
-      ex1_is_cmp_q    <= ex0_is_cmp_q;
-      ex1_is_wasm_q   <= ex0_is_wasm_q;
+      ex1_is_cmp_q     <= ex0_is_cmp_q;
+      ex1_is_bitmask_q <= ex0_is_bitmask_q;
+      ex1_is_wasm_q    <= ex0_is_wasm_q;
       ex1_illegal_q   <= ex0_illegal_q;
       ex1_fp64_trap_q <= ex0_fp64_trap_q;
       ex1_wr_vrf_q    <= ex0_wr_vrf_q;
@@ -7826,8 +7864,9 @@ module mosaic_vpu_pipe128 #(
         ex0_is_swsh_q   <= int_iss_is_swsh_c;
         ex0_is_final_q  <= int_iss_mul_final_c;
         ex0_is_madd_q   <= int_iss_is_madd_c;
-        ex0_is_cmp_q    <= !int_iss_meta_c.is_fp && is_int_cmp_op(int_iss_meta_c.op);
-        ex0_is_wasm_q   <= int_iss_meta_c.is_wasm;
+        ex0_is_cmp_q     <= !int_iss_meta_c.is_fp && is_int_cmp_op(int_iss_meta_c.op);
+        ex0_is_bitmask_q <= !int_iss_meta_c.is_fp && (int_iss_meta_c.op == VOP_BITMASK);
+        ex0_is_wasm_q    <= int_iss_meta_c.is_wasm;
         ex0_illegal_q   <= (req_sew_illegal_c && !mul_hold_q && !rf_valid_q) || is_fp64_trap_iss;
         ex0_fp64_trap_q <= is_fp64_trap_iss;
         ex0_wr_vrf_q    <= int_iss_meta_c.use_vrf && !is_fp64_trap_iss;

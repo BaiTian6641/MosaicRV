@@ -123,10 +123,14 @@ module mosaic_chimera_v25_fe #(
     input  logic [EMIT_W*6-1:0]             uoc_rf_uop_rd_i,
     input  logic [EMIT_W*6-1:0]             uoc_rf_uop_rs1_i,
     input  logic [EMIT_W*6-1:0]             uoc_rf_uop_rs2_i,
+    input  logic [EMIT_W*6-1:0]             uoc_rf_uop_rs3_i             = '0,
     input  logic [EMIT_W*6-1:0]             uoc_rf_uop_op_i,
     input  logic [EMIT_W*3-1:0]             uoc_rf_uop_msz_i,
     input  logic [EMIT_W*3-1:0]             uoc_rf_uop_aux_i,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_use_imm_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_is_amo_i          = '0,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_amo_aq_i          = '0,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_amo_rl_i          = '0,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_is_linmem_i,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_flag0_i,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_flag1_i,
@@ -134,6 +138,9 @@ module mosaic_chimera_v25_fe #(
     input  logic [EMIT_W-1:0]               uoc_rf_uop_wr_aux6_i,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_rd_aux6_i,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_ext_alu_i,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_store_auth_i      = '0,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_macro_cont_prev_i = '0,
+    input  logic [EMIT_W-1:0]               uoc_rf_uop_macro_cont_next_i = '0,
     input  logic [EMIT_W*64-1:0]            uoc_rf_uop_imm_i,
 
     // Hardware 4-Window Call-Frame Stack Port
@@ -542,10 +549,14 @@ module mosaic_chimera_v25_fe #(
     logic [EMIT_W*6-1:0]   uc_uop_rd_w;
     logic [EMIT_W*6-1:0]   uc_uop_rs1_w;
     logic [EMIT_W*6-1:0]   uc_uop_rs2_w;
+    logic [EMIT_W*6-1:0]   uc_uop_rs3_w;
     logic [EMIT_W*6-1:0]   uc_uop_op_w;
     logic [EMIT_W*3-1:0]   uc_uop_msz_w;
     logic [EMIT_W*3-1:0]   uc_uop_aux_w;
     logic [EMIT_W-1:0]     uc_uop_uimm_w;
+    logic [EMIT_W-1:0]     uc_uop_amo_w;
+    logic [EMIT_W-1:0]     uc_uop_aq_w;
+    logic [EMIT_W-1:0]     uc_uop_rl_w;
     logic [EMIT_W-1:0]     uc_uop_linmem_w;
     logic [EMIT_W-1:0]     uc_uop_bok_w;
     logic [EMIT_W-1:0]     uc_uop_oob_w;
@@ -555,6 +566,9 @@ module mosaic_chimera_v25_fe #(
     logic [EMIT_W-1:0]     uc_uop_waux_w;
     logic [EMIT_W-1:0]     uc_uop_raux_w;
     logic [EMIT_W-1:0]     uc_uop_ext_w;
+    logic [EMIT_W-1:0]     uc_uop_mf_w;
+    logic [EMIT_W-1:0]     uc_uop_ml_w;
+    logic [EMIT_W-1:0]     uc_uop_sa_w;
     logic [EMIT_W*64-1:0]  uc_uop_imm_w;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0]           uc_inv_ctr_unused_w;
@@ -598,10 +612,14 @@ module mosaic_chimera_v25_fe #(
         .lk_uop_rd_o         (uc_uop_rd_w),
         .lk_uop_rs1_o        (uc_uop_rs1_w),
         .lk_uop_rs2_o        (uc_uop_rs2_w),
+        .lk_uop_rs3_o        (uc_uop_rs3_w),
         .lk_uop_op_o         (uc_uop_op_w),
         .lk_uop_msz_o        (uc_uop_msz_w),
         .lk_uop_aux_o        (uc_uop_aux_w),
         .lk_uop_use_imm_o    (uc_uop_uimm_w),
+        .lk_uop_is_amo_o     (uc_uop_amo_w),
+        .lk_uop_amo_aq_o     (uc_uop_aq_w),
+        .lk_uop_amo_rl_o     (uc_uop_rl_w),
         .lk_uop_is_linmem_o  (uc_uop_linmem_w),
         .lk_uop_bounds_ok_o  (uc_uop_bok_w),
         .lk_uop_oob_o        (uc_uop_oob_w),
@@ -611,6 +629,9 @@ module mosaic_chimera_v25_fe #(
         .lk_uop_wr_aux6_o    (uc_uop_waux_w),
         .lk_uop_rd_aux6_o    (uc_uop_raux_w),
         .lk_uop_ext_alu_o    (uc_uop_ext_w),
+        .lk_uop_macro_first_o(uc_uop_mf_w),
+        .lk_uop_macro_last_o (uc_uop_ml_w),
+        .lk_uop_store_auth_o (uc_uop_sa_w),
         .lk_uop_imm_o        (uc_uop_imm_w),
         .lk_guest_bytes_o    (uoc_guest_bytes_o),
         .lk_guest_ops_o      (uoc_guest_ops_o),
@@ -634,10 +655,14 @@ module mosaic_chimera_v25_fe #(
         .rf_uop_rd_i         (uoc_rf_uop_rd_i),
         .rf_uop_rs1_i        (uoc_rf_uop_rs1_i),
         .rf_uop_rs2_i        (uoc_rf_uop_rs2_i),
+        .rf_uop_rs3_i        (uoc_rf_uop_rs3_i),
         .rf_uop_op_i         (uoc_rf_uop_op_i),
         .rf_uop_msz_i        (uoc_rf_uop_msz_i),
         .rf_uop_aux_i        (uoc_rf_uop_aux_i),
         .rf_uop_use_imm_i    (uoc_rf_uop_use_imm_i),
+        .rf_uop_is_amo_i     (uoc_rf_uop_is_amo_i),
+        .rf_uop_amo_aq_i     (uoc_rf_uop_amo_aq_i),
+        .rf_uop_amo_rl_i     (uoc_rf_uop_amo_rl_i),
         .rf_uop_is_linmem_i  (uoc_rf_uop_is_linmem_i),
         .rf_uop_flag0_i      (uoc_rf_uop_flag0_i),
         .rf_uop_flag1_i      (uoc_rf_uop_flag1_i),
@@ -645,6 +670,9 @@ module mosaic_chimera_v25_fe #(
         .rf_uop_wr_aux6_i    (uoc_rf_uop_wr_aux6_i),
         .rf_uop_rd_aux6_i    (uoc_rf_uop_rd_aux6_i),
         .rf_uop_ext_alu_i    (uoc_rf_uop_ext_alu_i),
+        .rf_uop_store_auth_i (uoc_rf_uop_store_auth_i),
+        .rf_uop_macro_cont_prev_i (uoc_rf_uop_macro_cont_prev_i),
+        .rf_uop_macro_cont_next_i (uoc_rf_uop_macro_cont_next_i),
         .rf_uop_imm_i        (uoc_rf_uop_imm_i),
         .call_push_i         (call_push_i),
         .call_pop_i          (call_pop_i),
@@ -663,13 +691,6 @@ module mosaic_chimera_v25_fe #(
     );
 
     // Output Mux: 1-Cycle Warm Uop-Cache Fast Path vs Cold Translation Path
-    logic [EMIT_W-1:0] uc_store_auth_c;
-    always_comb begin : comb_uc_store_auth
-        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-            uc_store_auth_c[k] = uc_uop_valid_w[k] && (uc_uop_cls_w[k*3 +: 3] == 3'd4);
-        end
-    end
-
     assign use_uc_c = uoc_hit_o && !uc_any_oob_w;
 
     assign emit_valid_o       = use_uc_c ? uc_uop_valid_w : (uc_any_oob_w ? '0 : fe_emit_valid_w);
@@ -678,16 +699,16 @@ module mosaic_chimera_v25_fe #(
     assign emit_rd_o          = use_uc_c ? uc_uop_rd_w    : fe_emit_rd_w;
     assign emit_rs1_o         = use_uc_c ? uc_uop_rs1_w   : fe_emit_rs1_w;
     assign emit_rs2_o         = use_uc_c ? uc_uop_rs2_w   : fe_emit_rs2_w;
-    assign emit_rs3_o         = use_uc_c ? '0             : fe_emit_rs3_w;
+    assign emit_rs3_o         = use_uc_c ? uc_uop_rs3_w   : fe_emit_rs3_w;
     assign emit_imm_o         = use_uc_c ? uc_uop_imm_w   : fe_emit_imm_w;
     assign emit_pc_o          = use_uc_c ? {EMIT_W{uoc_lk_pc_i}} : fe_emit_pc_w;
     assign emit_op_o          = use_uc_c ? uc_uop_op_w    : fe_emit_op_w;
     assign emit_mem_size_o    = use_uc_c ? uc_uop_msz_w   : fe_emit_msz_w;
     assign emit_aux_ctrl_o    = use_uc_c ? uc_uop_aux_w   : fe_emit_aux_w;
     assign emit_use_imm_o     = use_uc_c ? uc_uop_uimm_w  : fe_emit_uimm_w;
-    assign emit_is_amo_o      = use_uc_c ? '0             : fe_emit_amo_w;
-    assign emit_amo_aq_o      = use_uc_c ? '0             : fe_emit_aq_w;
-    assign emit_amo_rl_o      = use_uc_c ? '0             : fe_emit_rl_w;
+    assign emit_is_amo_o      = use_uc_c ? uc_uop_amo_w   : fe_emit_amo_w;
+    assign emit_amo_aq_o      = use_uc_c ? uc_uop_aq_w    : fe_emit_aq_w;
+    assign emit_amo_rl_o      = use_uc_c ? uc_uop_rl_w    : fe_emit_rl_w;
     assign emit_ztso_o        = use_uc_c ? uc_uop_ztso_w  : fe_emit_ztso_w;
     assign emit_is_mmio_o     = use_uc_c ? '0             : fe_emit_mmio_w;
     assign emit_is_linmem_o   = use_uc_c ? uc_uop_linmem_w: fe_emit_linmem_w;
@@ -697,9 +718,9 @@ module mosaic_chimera_v25_fe #(
     assign emit_rd_aux6_o     = use_uc_c ? uc_uop_raux_w  : fe_emit_raux_w;
     assign emit_op_flag0_o    = use_uc_c ? uc_uop_f0_w    : fe_emit_f0_w;
     assign emit_op_flag1_o    = use_uc_c ? uc_uop_f1_w    : fe_emit_f1_w;
-    assign emit_macro_first_o = use_uc_c ? uc_uop_valid_w  : fe_emit_mf_w;
-    assign emit_macro_last_o  = use_uc_c ? uc_uop_valid_w  : fe_emit_ml_w;
-    assign emit_store_auth_o  = use_uc_c ? uc_store_auth_c : fe_emit_sa_w;
+    assign emit_macro_first_o = use_uc_c ? uc_uop_mf_w    : fe_emit_mf_w;
+    assign emit_macro_last_o  = use_uc_c ? uc_uop_ml_w    : fe_emit_ml_w;
+    assign emit_store_auth_o  = use_uc_c ? uc_uop_sa_w    : fe_emit_sa_w;
 
     assign trap_valid_o       = uc_any_oob_w || fe_trap_valid_w;
     assign oob_trap_o         = uc_any_oob_w || fe_oob_trap_w;

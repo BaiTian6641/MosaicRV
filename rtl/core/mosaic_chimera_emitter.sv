@@ -206,12 +206,13 @@ module mosaic_chimera_emitter #(
     localparam logic [5:0] STK_SWAP   = 6'd2;
     localparam logic [5:0] STK_SELECT = 6'd3; // Branchless RVA23 Zicond select
 
-    // Memory access size codes (SZ_BYTE..SZ_DBL + 16B v128)
+    // Memory access size codes (SZ_BYTE..SZ_DBL + 16B v128 + 32B pair/wide-vec)
     localparam logic [2:0] MSZ_1B  = 3'd0;
     localparam logic [2:0] MSZ_2B  = 3'd1;
     localparam logic [2:0] MSZ_4B  = 3'd2;
     localparam logic [2:0] MSZ_8B  = 3'd3;
     localparam logic [2:0] MSZ_16B = 3'd4;
+    localparam logic [2:0] MSZ_32B = 3'd5;
 
     // Trap / fault codes
     localparam logic [7:0] FAULT_NONE              = 8'd0;
@@ -260,6 +261,7 @@ module mosaic_chimera_emitter #(
             MSZ_4B:  mem_access_bytes = 6'd4;
             MSZ_8B:  mem_access_bytes = 6'd8;
             MSZ_16B: mem_access_bytes = 6'd16;
+            MSZ_32B: mem_access_bytes = 6'd32;
             default: mem_access_bytes = 6'd0;
         endcase
     endfunction
@@ -419,6 +421,7 @@ module mosaic_chimera_emitter #(
     logic [EMIT_W-1:0]            p_side_eff_w;
     logic [EMIT_W*64-1:0]         p_off_sum_w;
     logic [EMIT_W*64-1:0]         p_lane_imm_w;
+    logic [EMIT_W-1:0]            p_zero_imm_w;
 
     // Decouple s0_can_accept_c (in_ready_o) from Stage-1 combinational trap_any_c:
     // eliminates the full emitter-to-frontend ready feedback loop!
@@ -461,6 +464,9 @@ module mosaic_chimera_emitter #(
         logic                  b_is_linmem_c;
         logic                  b_oob_c;
         logic [63:0]           b_ea_c;
+        logic                  b_f0_zero_c;
+        logic                  b_f1_zero_c;
+        logic                  b_imm32_zero_c;
 
         assign bank_in_id_c = in_tpl_id_i[b*TPL_IDX_W +: TPL_IDX_W];
         assign bank_addr_c  = cfg_tpl_we_i ? cfg_tpl_idx_i : bank_in_id_c;
@@ -522,6 +528,12 @@ module mosaic_chimera_emitter #(
                                                        (b_kind_c == TPL_LINMEM_AMO) ||
                                                        b_is_mmio_c;
         assign p_off_sum_w[b*64 +: 64]               = b_off_sum_c;
+        assign b_f0_zero_c     = (lane_f0_q == 64'd0);
+        assign b_f1_zero_c     = (lane_f1_q == 64'd0);
+        assign b_imm32_zero_c  = (b_imm32_c == 32'd0);
+        assign p_zero_imm_w[b] = ((b_kind_c == TPL_REG_DIRECT) || !stack_rat_en_i)
+                                   ? b_f1_zero_c
+                                   : (b_use_imm_c ? b_f0_zero_c : b_imm32_zero_c);
         assign p_lane_imm_w[b*64 +: 64]              = b_is_linmem_c ? b_ea_c :
                                                        ((b_kind_c == TPL_REG_DIRECT) || !stack_rat_en_i) ? lane_f1_q :
                                                        ((b_kind_c == TPL_PUSH_IMM) || b_use_imm_c)
@@ -599,6 +611,8 @@ module mosaic_chimera_emitter #(
     logic [EMIT_W-1:0]                  p_op_flag1_c;
     logic [EMIT_W-1:0][5:0]             p_native_op_c;
     logic [EMIT_W-1:0][2:0]             p_aux_ctrl_c;
+    logic [EMIT_W-1:0][2:0]             p_aux_ext_c;
+    logic [EMIT_W-1:0]                  p_aux_ext_en_c;
     logic [EMIT_W-1:0]                  p_ztso_force_c;
     logic [EMIT_W-1:0]                  p_is_mmio_c;
     logic [EMIT_W-1:0]                  p_is_sys_c;
@@ -710,6 +724,8 @@ module mosaic_chimera_emitter #(
             p_ztso_force_c[i] = w_v[25];
             p_is_mmio_c[i]    = w_v[26];
             p_is_sys_c[i]     = w_v[27];
+            p_aux_ext_c[i]    = w_v[30:28];
+            p_aux_ext_en_c[i] = w_v[31];
             p_f0_lo_c[i]      = s1_f0_w[i*64 +: 6];
             p_dst_loc_c[i]    = local_reg_id(p_f0_lo_c[i][LOCAL_IDX_W-1:0]);
 
@@ -975,7 +991,8 @@ module mosaic_chimera_emitter #(
                                  !p_macro_cont_c[i] && !p_open_in_c[i] &&
                                  p_lane_en_c[(i > 0) ? (i - 1) : 0] &&
                                  p_wr_aux6_c[(i > 0) ? (i - 1) : 0] &&
-                                 !p_use_imm_c[(i > 0) ? (i - 1) : 0] &&
+                                 (!p_use_imm_c[(i > 0) ? (i - 1) : 0] ||
+                                  p_zero_imm_w[(i > 0) ? (i - 1) : 0]) &&
                                  !p_open_in_c[(i > 0) ? (i - 1) : 0] &&
                                  !p_is_mmio_c[(i > 0) ? (i - 1) : 0] &&
                                  !p_is_sys_c[(i > 0) ? (i - 1) : 0] &&
@@ -1374,7 +1391,7 @@ module mosaic_chimera_emitter #(
                         l_op_c[i*6 +: 6]  = (dom_v == DOM_FP || dom_v == DOM_VEC)
                                             ? native_op_v : mosaic_pkg::ALU_PASSB;
                         l_op_flag0_c[i]   = p_op_flag0_c[i];
-                        l_aux_c[i*3 +: 3] = aux_ctrl_v;
+                        l_aux_c[i*3 +: 3] = p_aux_ext_en_c[i] ? p_aux_ext_c[i] : aux_ctrl_v;
                         l_mfirst_c[i]     = !cur_open_v;
                         l_mlast_c[i]      = !macro_cont_v;
                     end
@@ -1441,7 +1458,7 @@ module mosaic_chimera_emitter #(
                             l_rd_aux6_c[i]      = p_rd_aux6_c[i];
                             l_op_flag0_c[i]     = p_op_flag0_c[i];
                             l_op_flag1_c[i]     = p_op_flag1_c[i];
-                            l_aux_c[i*3 +: 3]   = aux_ctrl_v;
+                            l_aux_c[i*3 +: 3]   = p_aux_ext_en_c[i] ? p_aux_ext_c[i] : aux_ctrl_v;
                             l_mfirst_c[i]       = 1'b1;
                             l_mlast_c[i]        = !macro_cont_v;
                         end else if (p_cmp_br_fuse_c[i]) begin
@@ -1451,7 +1468,9 @@ module mosaic_chimera_emitter #(
                             l_dom_c[i*2 +: 2]   = DOM_INT;
                             l_rd_c[i*6 +: 6]    = 6'd0;
                             l_rs1_c[i*6 +: 6]   = l_rs1_c[((i > 0) ? (i - 1) : 0)*6 +: 6];
-                            l_rs2_c[i*6 +: 6]   = l_rs2_c[((i > 0) ? (i - 1) : 0)*6 +: 6];
+                            l_rs2_c[i*6 +: 6]   = p_use_imm_c[(i > 0) ? (i - 1) : 0]
+                                                    ? 6'd0
+                                                    : l_rs2_c[((i > 0) ? (i - 1) : 0)*6 +: 6];
                             l_rs3_c[i*6 +: 6]   = 6'd0;
                             l_op_c[i*6 +: 6]    = l_op_c[((i > 0) ? (i - 1) : 0)*6 +: 6];
                             l_use_imm_c[i]      = p_use_imm_c[i];
@@ -1461,7 +1480,7 @@ module mosaic_chimera_emitter #(
                             l_rd_aux6_c[i]      = 1'b1;
                             l_op_flag0_c[i]     = l_op_flag0_c[(i > 0) ? (i - 1) : 0];
                             l_op_flag1_c[i]     = p_op_flag1_c[i];
-                            l_aux_c[i*3 +: 3]   = aux_ctrl_v;
+                            l_aux_c[i*3 +: 3]   = p_aux_ext_en_c[i] ? p_aux_ext_c[i] : aux_ctrl_v;
                             l_mfirst_c[i]       = 1'b1;
                             l_mlast_c[i]        = 1'b1;
                         end else begin
@@ -1497,7 +1516,7 @@ module mosaic_chimera_emitter #(
                             l_rs3_c[i*6 +: 6]   = rs3_v;
                             l_op_c[i*6 +: 6]    = native_op_v;
                             l_msz_c[i*3 +: 3]   = aux_ctrl_v;
-                            l_aux_c[i*3 +: 3]   = aux_ctrl_v;
+                            l_aux_c[i*3 +: 3]   = p_aux_ext_en_c[i] ? p_aux_ext_c[i] : aux_ctrl_v;
                             l_use_imm_c[i]      = use_imm_v || p_is_linmem_w[i];
                             l_is_amo_c[i]       = (kind_v == TPL_LINMEM_AMO);
                             l_amo_aq_c[i]       = (kind_v == TPL_LINMEM_AMO || kind_v == TPL_LINMEM_LOAD) && p_op_flag0_c[i];

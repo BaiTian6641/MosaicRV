@@ -94,6 +94,10 @@ constexpr uint8_t VOP_ABS       = 50;
 constexpr uint8_t VOP_NEG       = 51;
 constexpr uint8_t VOP_DOT_I16S  = 52;
 constexpr uint8_t VOP_MERGE     = 53;
+constexpr uint8_t VOP_BITMASK   = 54;
+constexpr uint8_t VOP_DOT_I8S   = 55;
+constexpr uint8_t VOP_DOT_I8U   = 56;
+constexpr uint8_t VOP_DOT_I8SU  = 57;
 
 // Floating-point / Zvfh / Zvfbfwma / Wasm-FP opcodes
 constexpr uint8_t VFOP_ADD        = 0;
@@ -1611,6 +1615,89 @@ void test_wasm_v128(Harness& h) {
     h.expect_vec("wasm_f32x4_neg", h.run_one(rf, "f32x4_neg").data, exp_fneg);
     rf.op = VFOP_MFLT;
     h.expect_vec("wasm_f32x4_lt", h.run_one(rf, "f32x4_lt").data, exp_flt);
+  }
+
+  // VOP_BITMASK across all 4 SEWs (8/16/32/64), both Wasm & RVV partial-vl modes!
+  for (int sew = 0; sew <= 3; sew++) {
+    VecData src{};
+    for (int i = 0; i < kBytes; i++) {
+      // Deterministic sign-bit pattern across every byte/lane
+      uint8_t v = static_cast<uint8_t>(((i * 37 + sew * 19 + 5) & 0x7F) | (((i ^ (i >> 2) ^ sew) & 1) ? 0x80 : 0x00));
+      src.set_u8(i, v);
+    }
+    VecData exp{};
+    uint32_t exp_mask = 0;
+    const int ebytes = 1 << sew;
+    const int n_per_lane = 16 / ebytes;
+    for (int ln = 0; ln < kLanes; ln++) {
+      uint16_t bm = 0;
+      for (int e = 0; e < n_per_lane; e++) {
+        uint8_t msb_byte = src.u8(ln * 16 + e * ebytes + (ebytes - 1));
+        if (msb_byte & 0x80u) bm |= static_cast<uint16_t>(1u << e);
+      }
+      exp.set_u16(ln * 8, bm);
+      exp_mask |= (static_cast<uint32_t>(bm) << (ln * 16));
+    }
+    for (int is_wasm = 0; is_wasm <= 1; is_wasm++) {
+      Req rb{};
+      rb.is_wasm = (is_wasm != 0);
+      rb.vsew = static_cast<uint8_t>(sew);
+      rb.vl = static_cast<uint8_t>(kLanes * n_per_lane - 1); // partial vl in RVV mode must NOT corrupt upper bytes!
+      rb.vta = true;
+      rb.op = VOP_BITMASK;
+      rb.vs2_data = src;
+      Rsp o = h.run_one(rb, "vop_bitmask");
+      h.expect_vec(is_wasm ? "wasm_bitmask_data" : "rvv_bitmask_data", o.data, exp);
+      h.expect_u64(is_wasm ? "wasm_bitmask_is_mask" : "rvv_bitmask_is_mask", o.is_mask ? 1 : 0, 1);
+      h.expect_u64(is_wasm ? "wasm_bitmask_mask" : "rvv_bitmask_mask", o.mask, exp_mask);
+    }
+  }
+
+  // VOP_DOT_I8S / VOP_DOT_I8U / VOP_DOT_I8SU (4x 8x8 -> i32x4 + vd_old) for BOTH vsew=0 & vsew=2
+  {
+    const int n32 = kLanes * 4;
+    VecData a8{}, b8{}, acc{};
+    // Include extreme signed/unsigned corner values (-128, 127, 255, 0)
+    const uint8_t pat_a[16] = {0x80, 0x7F, 0xFF, 0x01,  0x80, 0x80, 0x80, 0x80,
+                               0x7F, 0x7F, 0x00, 0xFE,  0xC0, 0x40, 0xAA, 0x55};
+    const uint8_t pat_b[16] = {0x80, 0x7F, 0x02, 0xFF,  0xFF, 0xFF, 0x01, 0x80,
+                               0xFF, 0x01, 0xFF, 0x03,  0x11, 0x22, 0x33, 0x44};
+    for (int ln = 0; ln < kLanes; ln++) {
+      for (int i = 0; i < 16; i++) {
+        a8.set_u8(ln * 16 + i, static_cast<uint8_t>(pat_a[i] ^ (ln * 0x13)));
+        b8.set_u8(ln * 16 + i, static_cast<uint8_t>(pat_b[i] ^ (ln * 0x27)));
+      }
+      for (int w = 0; w < 4; w++) {
+        acc.set_u32(ln * 4 + w, 0x10000000U + static_cast<uint32_t>(ln * 4 + w) * 0x12345U);
+      }
+    }
+    const uint8_t ops[3] = {VOP_DOT_I8S, VOP_DOT_I8U, VOP_DOT_I8SU};
+    const char* names[3] = {"vop_dot_i8s", "vop_dot_i8u", "vop_dot_i8su"};
+    for (int m = 0; m < 3; m++) {
+      VecData exp{};
+      for (int w = 0; w < n32; w++) {
+        int32_t sum = static_cast<int32_t>(acc.u32(w));
+        for (int j = 0; j < 4; j++) {
+          uint8_t ua = a8.u8(w * 4 + j);
+          uint8_t ub = b8.u8(w * 4 + j);
+          int32_t va = (m == 1) ? static_cast<int32_t>(ua) : static_cast<int32_t>(static_cast<int8_t>(ua));
+          int32_t vb = (m == 0) ? static_cast<int32_t>(static_cast<int8_t>(ub)) : static_cast<int32_t>(ub);
+          sum = static_cast<int32_t>(static_cast<uint32_t>(sum) + static_cast<uint32_t>(va * vb));
+        }
+        exp.set_u32(w, static_cast<uint32_t>(sum));
+      }
+      for (uint8_t vsew : {uint8_t(0), uint8_t(2)}) {
+        Req rd{};
+        rd.is_wasm = (vsew == 0);
+        rd.vsew = vsew;
+        rd.vl = static_cast<uint8_t>((vsew == 0) ? kBytes : n32);
+        rd.op = ops[m];
+        rd.vs2_data = a8;
+        rd.vs1_data = b8;
+        rd.vd_old = acc;
+        h.expect_vec(names[m], h.run_one(rd, names[m]).data, exp);
+      }
+    }
   }
 }
 

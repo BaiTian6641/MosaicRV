@@ -75,10 +75,14 @@ module mosaic_chimera_uop_cache #(
     output logic [EMIT_W*6-1:0]             lk_uop_rd_o,
     output logic [EMIT_W*6-1:0]             lk_uop_rs1_o,
     output logic [EMIT_W*6-1:0]             lk_uop_rs2_o,
+    output logic [EMIT_W*6-1:0]             lk_uop_rs3_o,
     output logic [EMIT_W*6-1:0]             lk_uop_op_o,
     output logic [EMIT_W*3-1:0]             lk_uop_msz_o,
     output logic [EMIT_W*3-1:0]             lk_uop_aux_o,
     output logic [EMIT_W-1:0]               lk_uop_use_imm_o,
+    output logic [EMIT_W-1:0]               lk_uop_is_amo_o,
+    output logic [EMIT_W-1:0]               lk_uop_amo_aq_o,
+    output logic [EMIT_W-1:0]               lk_uop_amo_rl_o,
     output logic [EMIT_W-1:0]               lk_uop_is_linmem_o,
     output logic [EMIT_W-1:0]               lk_uop_bounds_ok_o,
     output logic [EMIT_W-1:0]               lk_uop_oob_o,
@@ -88,6 +92,9 @@ module mosaic_chimera_uop_cache #(
     output logic [EMIT_W-1:0]               lk_uop_wr_aux6_o,
     output logic [EMIT_W-1:0]               lk_uop_rd_aux6_o,
     output logic [EMIT_W-1:0]               lk_uop_ext_alu_o,
+    output logic [EMIT_W-1:0]               lk_uop_macro_first_o,
+    output logic [EMIT_W-1:0]               lk_uop_macro_last_o,
+    output logic [EMIT_W-1:0]               lk_uop_store_auth_o,
     output logic [EMIT_W*64-1:0]            lk_uop_imm_o,
 
     // Superblock Metadata & Shared BPU/TAGE/SRAS Target Interface
@@ -115,10 +122,14 @@ module mosaic_chimera_uop_cache #(
     input  logic [EMIT_W*6-1:0]             rf_uop_rd_i,
     input  logic [EMIT_W*6-1:0]             rf_uop_rs1_i,
     input  logic [EMIT_W*6-1:0]             rf_uop_rs2_i,
+    input  logic [EMIT_W*6-1:0]             rf_uop_rs3_i         = '0,
     input  logic [EMIT_W*6-1:0]             rf_uop_op_i,
     input  logic [EMIT_W*3-1:0]             rf_uop_msz_i,
     input  logic [EMIT_W*3-1:0]             rf_uop_aux_i,
     input  logic [EMIT_W-1:0]               rf_uop_use_imm_i,
+    input  logic [EMIT_W-1:0]               rf_uop_is_amo_i      = '0,
+    input  logic [EMIT_W-1:0]               rf_uop_amo_aq_i      = '0,
+    input  logic [EMIT_W-1:0]               rf_uop_amo_rl_i      = '0,
     input  logic [EMIT_W-1:0]               rf_uop_is_linmem_i,
     input  logic [EMIT_W-1:0]               rf_uop_flag0_i,
     input  logic [EMIT_W-1:0]               rf_uop_flag1_i,
@@ -126,6 +137,9 @@ module mosaic_chimera_uop_cache #(
     input  logic [EMIT_W-1:0]               rf_uop_wr_aux6_i,
     input  logic [EMIT_W-1:0]               rf_uop_rd_aux6_i,
     input  logic [EMIT_W-1:0]               rf_uop_ext_alu_i,
+    input  logic [EMIT_W-1:0]               rf_uop_store_auth_i  = '0,
+    input  logic [EMIT_W-1:0]               rf_uop_macro_cont_prev_i = '0,
+    input  logic [EMIT_W-1:0]               rf_uop_macro_cont_next_i = '0,
     input  logic [EMIT_W*64-1:0]            rf_uop_imm_i,
 
     // Hardware 4-Window Call-Frame Stack & SRAS Acceleration Port
@@ -157,10 +171,11 @@ module mosaic_chimera_uop_cache #(
     localparam int unsigned TAG_W     = TAG_PC_W + 5;
     // Header: {uop_valid[EMIT_W-1:0], guest_bytes[6:0], guest_ops[3:0], sp_exit[4:0], tail_kind[2:0], branch_tgt[31:0]}
     localparam int unsigned HDR_W     = EMIT_W + 7 + 4 + 5 + 3 + 32;
-    // Compact symbolic native uop per lane (75 bits; signed 32-bit immediate)
-    // {cls[2:0], dom[1:0], rd[5:0], rs1[5:0], rs2[5:0], op[5:0], msz[2:0], aux[2:0],
+    // Compact symbolic native uop per lane (87 bits; signed 32-bit immediate; strictly I09-clean)
+    // {mcont_next, mcont_prev, store_auth, amo_rl, amo_aq, is_amo, rs3[5:0],
+    //  cls[2:0], dom[1:0], rd[5:0], rs1[5:0], rs2[5:0], op[5:0], msz[2:0], aux[2:0],
     //  use_imm, is_linmem, flag0, flag1, ztso, wr_aux6, rd_aux6, ext_alu, imm[31:0]}
-    localparam int unsigned UOP_W     = 3 + 2 + 6 + 6 + 6 + 6 + 3 + 3 + 8 + 32;
+    localparam int unsigned UOP_W     = 6 + 6 + 3 + 2 + 6 + 6 + 6 + 6 + 3 + 3 + 8 + 32;
     localparam int unsigned SLOT_W    = (ENTRIES <= 1) ? 1 : $clog2(ENTRIES);
     localparam int unsigned CALL_W    = (CALL_DEPTH <= 1) ? 1 : $clog2(CALL_DEPTH);
 
@@ -346,32 +361,39 @@ module mosaic_chimera_uop_cache #(
         logic [63:0]      imm64_v;
         logic             is_lm_v;
         logic [2:0]       msz_v;
-        logic [4:0]       acc_bytes_v;
+        logic [5:0]       acc_bytes_v;
         logic [65:0]      end_off_v;
         logic             oob_v;
 
-        lk_uop_valid_o     = {EMIT_W{1'b0}};
-        lk_uop_cls_o       = '0;
-        lk_uop_dom_o       = '0;
-        lk_uop_rd_o        = '0;
-        lk_uop_rs1_o       = '0;
-        lk_uop_rs2_o       = '0;
-        lk_uop_op_o        = '0;
-        lk_uop_msz_o       = '0;
-        lk_uop_aux_o       = '0;
-        lk_uop_use_imm_o   = '0;
-        lk_uop_is_linmem_o = '0;
-        lk_uop_bounds_ok_o = '0;
-        lk_uop_oob_o       = '0;
-        lk_uop_flag0_o     = '0;
-        lk_uop_flag1_o     = '0;
-        lk_uop_ztso_o      = '0;
-        lk_uop_wr_aux6_o   = '0;
-        lk_uop_rd_aux6_o   = '0;
-        lk_uop_ext_alu_o   = '0;
-        lk_uop_imm_o       = '0;
-        lk_any_oob_o       = 1'b0;
-        lk_oob_off_o       = 32'd0;
+        lk_uop_valid_o       = {EMIT_W{1'b0}};
+        lk_uop_cls_o         = '0;
+        lk_uop_dom_o         = '0;
+        lk_uop_rd_o          = '0;
+        lk_uop_rs1_o         = '0;
+        lk_uop_rs2_o         = '0;
+        lk_uop_rs3_o         = '0;
+        lk_uop_op_o          = '0;
+        lk_uop_msz_o         = '0;
+        lk_uop_aux_o         = '0;
+        lk_uop_use_imm_o     = '0;
+        lk_uop_is_amo_o      = '0;
+        lk_uop_amo_aq_o      = '0;
+        lk_uop_amo_rl_o      = '0;
+        lk_uop_is_linmem_o   = '0;
+        lk_uop_bounds_ok_o   = '0;
+        lk_uop_oob_o         = '0;
+        lk_uop_flag0_o       = '0;
+        lk_uop_flag1_o       = '0;
+        lk_uop_ztso_o        = '0;
+        lk_uop_wr_aux6_o     = '0;
+        lk_uop_rd_aux6_o     = '0;
+        lk_uop_ext_alu_o     = '0;
+        lk_uop_macro_first_o = '0;
+        lk_uop_macro_last_o  = '0;
+        lk_uop_store_auth_o  = '0;
+        lk_uop_imm_o         = '0;
+        lk_any_oob_o         = 1'b0;
+        lk_oob_off_o         = 32'd0;
 
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
             case (k)
@@ -385,17 +407,18 @@ module mosaic_chimera_uop_cache #(
             is_lm_v = u_v[38];
             msz_v   = u_v[43 +: 3];
             case (msz_v)
-                3'd0:    acc_bytes_v = 5'd1;
-                3'd1:    acc_bytes_v = 5'd2;
-                3'd2:    acc_bytes_v = 5'd4;
-                3'd3:    acc_bytes_v = 5'd8;
-                3'd4:    acc_bytes_v = 5'd16;
-                default: acc_bytes_v = 5'd16;
+                3'd0:    acc_bytes_v = 6'd1;
+                3'd1:    acc_bytes_v = 6'd2;
+                3'd2:    acc_bytes_v = 6'd4;
+                3'd3:    acc_bytes_v = 6'd8;
+                3'd4:    acc_bytes_v = 6'd16;
+                3'd5:    acc_bytes_v = 6'd32;
+                default: acc_bytes_v = 6'd32;
             endcase
             // Fail-closed 66-bit wrap-safe static-offset bounds check against live linmem_limit_i (I08)
-            end_off_v = {34'd0, imm32_v} + {61'd0, acc_bytes_v};
+            end_off_v = {34'd0, imm32_v} + {60'd0, acc_bytes_v};
             oob_v     = raw_uop_v_c[k] && is_lm_v && linmem_guard_en_i &&
-                        (!linmem_en_i || (msz_v >= 3'd5) || (end_off_v > {2'b00, linmem_limit_i}));
+                        (!linmem_en_i || (msz_v >= 3'd6) || (end_off_v > {2'b00, linmem_limit_i}));
             imm64_v   = is_lm_v ? (linmem_base_i + {32'd0, imm32_v})
                                 : {{32{imm32_v[31]}}, imm32_v};
 
@@ -419,6 +442,14 @@ module mosaic_chimera_uop_cache #(
             lk_uop_rd_o[k*6 +: 6]      = u_v[64 +: 6];
             lk_uop_dom_o[k*2 +: 2]     = u_v[70 +: 2];
             lk_uop_cls_o[k*3 +: 3]     = u_v[72 +: 3];
+            lk_uop_rs3_o[k*6 +: 6]     = u_v[75 +: 6];
+            lk_uop_is_amo_o[k]         = u_v[81];
+            lk_uop_amo_aq_o[k]         = u_v[82];
+            lk_uop_amo_rl_o[k]         = u_v[83];
+            lk_uop_macro_first_o[k]    = lk_uop_valid_o[k] && !u_v[85];
+            lk_uop_macro_last_o[k]     = lk_uop_valid_o[k] && !u_v[86];
+            lk_uop_store_auth_o[k]     = lk_uop_valid_o[k] &&
+                                         (u_v[84] || ((u_v[72 +: 3] == 3'd4) && !u_v[86]));
             if (oob_v) begin
                 if (!lk_any_oob_o) lk_oob_off_o = imm32_v;
                 lk_any_oob_o = 1'b1;
@@ -432,6 +463,13 @@ module mosaic_chimera_uop_cache #(
         for (int unsigned k = 0; k < 4; k = k + 1) begin
             if (k < EMIT_W) begin
                 rf_lane_w_c[k] = {
+                    rf_uop_macro_cont_next_i[k],
+                    rf_uop_macro_cont_prev_i[k],
+                    rf_uop_store_auth_i[k],
+                    rf_uop_amo_rl_i[k],
+                    rf_uop_amo_aq_i[k],
+                    rf_uop_is_amo_i[k],
+                    rf_uop_rs3_i[k*6 +: 6],
                     rf_uop_cls_i[k*3 +: 3],
                     rf_uop_dom_i[k*2 +: 2],
                     rf_uop_rd_i[k*6 +: 6],
