@@ -401,7 +401,7 @@ class ShadowCsr {
       case kCycle: return mcycle_;        // read-only shadow of mcycle
       case kInstret: return minstret_;    // read-only shadow of minstret
       case kTime: return mtime;           // read-only shadow of the platform timer
-      case kMip: return mip & kTable.Wmask(kMip);
+      case kMip: return mip & MOSAIC_CSR_RMASK_MIP;
       default: return kTable.Reset(role);  // misa, medeleg, mideleg, mcounteren, ids
     }
   }
@@ -558,7 +558,7 @@ class ShadowCsr {
     r.mtval = mtval_;
     r.mscratch = mscratch_;
     r.mie = mie_;
-    r.mip = mip & kTable.Wmask(kMip);
+    r.mip = mip & MOSAIC_CSR_RMASK_MIP;
     r.misa = kTable.Reset(kMisa);
     r.mcycle = mcycle_;
     r.minstret = minstret_;
@@ -758,7 +758,7 @@ class Harness {
       Fail(where, "mie has a bit set outside its implemented bits: 0x" +
                       mosaic::Hex(dut_->o_mie_o));
     }
-    if (dut_->o_mip_o != (dut_->o_mip_o & kTable.Wmask(kMip))) {
+    if (dut_->o_mip_o != (dut_->o_mip_o & MOSAIC_CSR_RMASK_MIP)) {
       Fail(where, "mip reads bits it does not implement: 0x" + mosaic::Hex(dut_->o_mip_o));
     }
   }
@@ -1074,8 +1074,8 @@ void PhaseWarl(Harness* h, mosaic::Reporter* reporter) {
   Stim mipv;
   mipv.addr = kTable.Addr(kMip);
   mipv.mip = ones;
-  Require(h->Cycle(mipv).rdata == kTable.Wmask(kMip), "warl",
-          "mip did not read back the owner's pending view masked to the implemented bits");
+  Require(h->Cycle(mipv).rdata == MOSAIC_CSR_RMASK_MIP, "warl",
+          "mip did not read back the owner's pending view masked to the readable implemented bits");
   Stim mipw;
   mipw.addr = kTable.Addr(kMip);
   mipw.we = true;

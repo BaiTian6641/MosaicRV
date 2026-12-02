@@ -4,16 +4,17 @@
 
 ![MosaicRV W4-Chimera-MPU Microarchitecture Block Diagram](diagrams/w4_chimera_mpu_architecture.svg)
 
-## Verified Wave 15B Headline Telemetry (`docs/validation-plan.md` §10.3)
+## Verified Wave 15C Headline Telemetry (`docs/validation-plan.md` §10.3)
 
 | Metric Category | Measured Result (Directly Verified on Repository) | Report / Artifact |
 | :--- | :--- | :--- |
-| **Native RVA23 / RV64GC Performance** | **`W4-Chimera-MPU-STD`**: **`9.16–9.17 CM/MHz`** (`+2.0%` RVA23), **`3.39 DM/MHz`**, `0.83` `fp_vec`, `1.21` `stress`<br>**`W4-Chimera-MPU-N1`**: **`9.17 CM/MHz`** (`+2.0%` RVA23), **`3.39 DM/MHz`**, `0.92` `fp_vec`, `1.22` `stress` (`ZERO QEMU`, Spike-golden, `0` Wave 15B regressions) | [`Wave 15A`](../../results/reports/wave15a-sky130-240mhz-vpu-nofp64-rename2-lsu3-verification.md) & [`Wave 15B`](../../results/reports/wave15b-w2-w4-pod-fusion-ihp-sg13cmos5l-fullcore-pnr-verification.md) |
+| **Native RVA23 / RV64GC Performance** | **`W4-Chimera-MPU-STD`**: **`9.16–9.17 CM/MHz`** *(internal `-DITERATIONS=1`)*, **`3.39 DM/MHz`**, `0.83` `fp_vec`, `1.21` `stress`<br>**`W4-Chimera-MPU-N1`**: **`9.17 CM/MHz`**, **`3.39 DM/MHz`**, `0.92` `fp_vec`, `1.22` `stress` (`ZERO QEMU`, Spike-golden, `0` regressions) | [`Wave 15A`](../../results/reports/wave15a-sky130-240mhz-vpu-nofp64-rename2-lsu3-verification.md) & [`Wave 15C`](../../results/reports/wave15c-silicon-hardening-verification.md) |
+| **SKU-Locked Product Regressions & ELF Boots (Wave 15C)** | `scripts/gen_product_manifest.py` + `-DW4_ENFORCE_SKU_GEOM` elaborates true 4-wide `W4_STD` (`PRF=160, FPU=1, VPU=1`) & `W4_N1` (`PRF=192, FPU=2, VPU=2`); `5/5` AXI4 + `5/5` Wishbone regressions PASS on **both SKUs** (incl. 2-beat unaligned `PC % 8 ∈ {0,2,4,6}` & `PC % 64 == 62` across `0/0/0`, `1/0/0`, `1/1/1` + independent `MEIP`/`SEIP` `mideleg[9]` S-mode trap); `3/3` real RVA23/RVV ELFs PASS vs. Spike on `W4_STD` AXI4 (`coremark_perf_rva23` `2.370` whole-prog IPC, `dhrystone_rva23` `1.833`, `fp_vec` `0.735`, `proto_err=0`) | [`Wave 15C Report`](../../results/reports/wave15c-silicon-hardening-verification.md) |
 | **Recursive Pairwise Pods (`W2 Pod` & `W4 Pod`)** | Live `tb_pod_fusion_w2_w4` (`10/10` PASS): **`W2 Pod` `1.877×`** (`1.64` IPC, `+15.5%` co-steer), **`W4 Pod` `1.595×`** (`2.34` IPC, `+54.0%` co-steer, `40` joint LSQ fwd, `39` dual-bank `pa[6]` L0 hits); symmetric **`tb_chimera_pod_fe`** PASS: live bidirectional `S0↔S1` RV↔Wasm role-swap (`0` stalls/`0` leaks, `2/2+2/2` OOB trapped) + `5/5` Fused Wasm (**`2.04×` W2 / `1.72×` W4**); **`8/8` new Pod SBY PASS (`2/2` mutants KILLED)** | [`Wave 15B Report`](../../results/reports/wave15b-w2-w4-pod-fusion-ihp-sg13cmos5l-fullcore-pnr-verification.md) |
-| **Hardware WebAssembly (Chimera v2)** | **`14.01×`** geomean vs SW interpreter / **`3.78×`** vs in-order stack HW @ **`4.45×` higher `289.9 MHz` N45 FE Fmax (`4.15×` net wall-clock gain vs W14B)** (`5/5` bit-exact W3C `.wasm`, `0.516` µops/Wasm-op, `92–96%` `DµC` hit, `<100 ns` cold start, `2/2` OOB attacks blocked, `4/4` SBY PASS + mutant KILLED) | [`Wave 14C`](../../results/reports/wave14c-fmax-closure-perbus-pnr-docs-verification.md) & [`Wave 15B`](../../results/reports/wave15b-w2-w4-pod-fusion-ihp-sg13cmos5l-fullcore-pnr-verification.md) |
+| **Hardware WebAssembly (Chimera v2)** | Live `Vmosaic_chimera_v2_fe` (`5/5` W3C `.wasm` benchmarks + **`8/8` narrow load/store & `memory.size`/`memory.grow` W3C spec tests**, `12/12` standard `.wasm` bit-exact vs. **Node.js `v26.13.1` V8**; `2/2` + post-grow `192 KiB` OOB blocked; `4/4` SBY PASS + mutant KILLED); analytical W4OoO/SW-model 4-way: **`14.01×`** vs SW model / **`3.78×`** vs in-order model @ `289.9 MHz` N45 | [`Wave 14C`](../../results/reports/wave14c-fmax-closure-perbus-pnr-docs-verification.md) & [`Wave 15C`](../../results/reports/wave15c-silicon-hardening-verification.md) |
 | **No-FP64-Array `1×/2×128b` VPU, Split FPU & Flash-Inv Tile-L0** | `mosaic_vpu_pipe128`: **`L1 175.3 kGE @ 569.8 MHz` (`MODE=1`, `-47.5%` area) / `148.8 kGE @ 547.0 MHz` (`MODE=0`, `-55.5%`) N45**, **`L2 307.5 / 281.1 kGE @ 509.7 / 549.1 MHz` N45 (`-51.6%..-55.7%`)**, **`1,430/1,430` PASS**; scalar `mosaic_fp_unit` **`645.2 MHz` N45 (`2.49×`)**, **`432/432` FPU PASS**; `4`-bank Flash-Inv Tile-L0 **`494.6 MHz` R2R N45 (`+65.7%`, `8` SRAMs, `4/4` SBY PASS)** | [`Wave 15A Report`](../../results/reports/wave15a-sky130-240mhz-vpu-nofp64-rename2-lsu3-verification.md) |
 | **4-PDK `25/25` 0-DRC & 0-Hold P&R (incl. Full W1 Core)** | **`25/25` 0-DRC & 0-Hold** OpenROAD + OpenRCX SPEF post-route macros (`28.1 MB <= 29 MB`, zero SDC cheating): **`IHP SG13G2` (`9/9`, 7M):** `311.0–485.2 MHz` + W1 core **`217.4 MHz`**; **`IHP SG13CMOS5L` (`6/6`, strictly 5M `M1–M4+TM1`):** **`316.9–343.6 MHz`** + W1 core **`216.3 MHz`**; **`Nangate45` (`1/1`):** W1 core **`723.1 MHz`** (`+0.061 ns` hold); **`Sky130HD` (`9/9`, backup validation / future low-power track):** `242.2–365.6 MHz` archive + W1 core **`104.7 MHz`** (`tb_w1_mosaic_mcu_wb` `119/119` bit-exact) | [`pnr/README.md`](pnr/README.md) |
-| **Sipeed Tang Mega 138K FPGA SoC** | Live canonical `w4_chimera_mpu_wishbone_top` `115200 8N1` UART + interactive Hardware Wasm boot (`74,068` cyc, `6/6` commands, `0` framing errs) + real Gowin GW5A synth (`63.80%` LUT4+ALU, `15.00%` BSRAM, `0%` DSP) | [`fpga/tang_mega_138k/README.md`](fpga/tang_mega_138k/README.md) |
+| **Sipeed Tang Mega 138K FPGA SoC** | Live `sim` on canonical `w4_chimera_mpu_wishbone_top` (`74,068` cyc, `6/6` commands, `0` framing errs) + real Gowin GW5A `synth` of compact `mosaic_bringup_core` + full 4-wide Chimera v2 Wasm MMIO (`63.80%` LUT4+ALU, `15.00%` BSRAM, `0%` DSP) | [`fpga/tang_mega_138k/README.md`](fpga/tang_mega_138k/README.md) |
 | **Formal Proofs & Live AXI4 ELF Boots** | **`40/40` SBY tasks PASS (`7/7` formal + `13/13` rename mutants KILLED)** incl. `10/10` bus SBY (`W4_AXI4_MUTANT_DROP_VALID_HOLD` KILLED); `3/3` compiled RVA23/RVV ELFs (`coremark_perf_rva23.elf` `8.1551 CM/MHz`, `dhrystone_rva23.elf`, `fp_vec_bench_rv64gcv.elf`) boot over AXI4 (`proto_err=0`) | [`DATASHEET.md`](DATASHEET.md) |
 
 ![Project Chimera v2 Hardware WebAssembly Pipeline](diagrams/chimera_v2_wasm_pipeline.svg)
@@ -76,13 +77,15 @@ products/w4_chimera_mpu/
 ## Quickstart
 
 ```bash
-# Run complete product verification gate (lint + formal + live AXI4/WB sims + Yosys synth)
-make -C products/w4_chimera_mpu verify
+# Run complete SKU-locked product verification gate (SKU=W4_STD default or SKU=W4_N1)
+make -C products/w4_chimera_mpu SKU=W4_STD verify
+make -C products/w4_chimera_mpu SKU=W4_N1 lint sim-axi4 sim-wb
 
 # Or run individual product gates:
 make -C products/w4_chimera_mpu lint
 make -C products/w4_chimera_mpu formal
 make -C products/w4_chimera_mpu sim-axi4
+make -C products/w4_chimera_mpu sim-elf-axi4
 make -C products/w4_chimera_mpu sim-wb
 make -C products/w4_chimera_mpu synth-bridges
 

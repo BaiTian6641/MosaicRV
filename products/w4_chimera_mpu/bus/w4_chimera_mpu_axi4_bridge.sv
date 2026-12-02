@@ -123,6 +123,11 @@ module w4_chimera_mpu_axi4_bridge #(
     output logic                 f_aw_pending_o,
     output logic                 f_w_pending_o,
     output logic                 f_req_is_imem_o,
+    output logic                 f_req_split_o,
+    output logic                 f_req_beat2_o,
+    output logic [2:0]           f_req_addr_low_o,
+    output logic [2:0]           f_req_size_o,
+    output logic [15:0]          f_rsp_lo16_o,
     output logic [REQ_ID_W-1:0]  f_req_id_o,
     output logic [EPOCH_W-1:0]   f_req_epoch_o,
     output logic                 f_rsp_fault_o
@@ -149,7 +154,10 @@ module w4_chimera_mpu_axi4_bridge #(
   // Latched active transaction fields
   logic                 req_is_imem_q;
   logic [ADDR_W-1:0]    req_addr_q;
+  logic [2:0]           req_addr_low_q;
   logic [2:0]           req_size_q;
+  logic                 req_split_q;     // 2-beat cross-8B narrow IMEM fetch active
+  logic                 req_beat2_q;     // 0 = first 8B beat, 1 = second 8B beat
   logic [STRB_W-1:0]    req_wstrb_q;
   logic [DATA_W-1:0]    req_wdata_q;
   logic                 req_amo_q;
@@ -193,7 +201,20 @@ module w4_chimera_mpu_axi4_bridge #(
   logic [ID_W-1:0]   expected_rd_id_c;
   logic              aw_done_c;
   logic              w_done_c;
+  logic              imem_crosses_8b_c;
   logic [DATA_W-1:0] imem_shifted_rdata_c;
+  logic [DATA_W-1:0] imem_stitched_rdata_c;
+  logic              rd_beat_fault_c;
+
+  // Narrow instruction fetches (SZ_WORD at addr[2:0] in {5,6,7}, notably RV32
+  // at PC%8==6 under RVC, or SZ_HALF at addr[2:0]==7) straddle an 8-byte AXI4
+  // doubleword boundary. Split them into two aligned 64-bit single-beat reads
+  // (ARLEN=0, ARSIZE=3'd3) so AXI4 4 KiB burst boundaries are never crossed
+  // and upper instruction bytes are stitched accurately.
+  assign imem_crosses_8b_c =
+      ((imem_req_size_i == 3'd2) && imem_req_addr_i[2] &&
+       (imem_req_addr_i[1] || imem_req_addr_i[0])) ||
+      ((imem_req_size_i == 3'd1) && (&imem_req_addr_i[2:0]));
 
   assign axi_size_c           = (req_size_q <= 3'd3) ? req_size_q : 3'd3;
   assign axi_cache_c          = (req_amo_q || req_aq_q || req_rl_q) ? 4'b0010 : 4'b0011;
@@ -201,7 +222,18 @@ module w4_chimera_mpu_axi4_bridge #(
   assign expected_rd_id_c     = req_is_imem_q ? AXI_ID_IMEM : AXI_ID_DMEM;
   assign aw_done_c            = !aw_pending_q || m_axi_awready_i;
   assign w_done_c             = !w_pending_q  || m_axi_wready_i;
-  assign imem_shifted_rdata_c = m_axi_rdata_i >> {req_addr_q[2:0], 3'b000};
+  assign imem_shifted_rdata_c = m_axi_rdata_i >> {req_addr_low_q, 3'b000};
+  assign rd_beat_fault_c      = (m_axi_rresp_i == AXI_RESP_SLVERR) ||
+                                (m_axi_rresp_i == AXI_RESP_DECERR) ||
+                                (m_axi_rid_i != expected_rd_id_c);
+
+  always_comb begin : comb_imem_stitch
+    case (req_addr_low_q)
+      3'd5:    imem_stitched_rdata_c = {32'd0, m_axi_rdata_i[7:0],  rsp_rdata_q[23:0]};
+      3'd6:    imem_stitched_rdata_c = {32'd0, m_axi_rdata_i[15:0], rsp_rdata_q[15:0]};
+      default: imem_stitched_rdata_c = {32'd0, m_axi_rdata_i[23:0], rsp_rdata_q[7:0]};
+    endcase
+  end
 
   // Write Address Channel (AW)
   assign m_axi_awvalid_o = (state_q == ST_WR_REQ) && aw_pending_q;
@@ -233,7 +265,7 @@ module w4_chimera_mpu_axi4_bridge #(
   assign m_axi_arid_o    = expected_rd_id_c;
   assign m_axi_araddr_o  = req_addr_q;
   assign m_axi_arlen_o   = 8'd0;
-  assign m_axi_arsize_o  = axi_size_c;
+  assign m_axi_arsize_o  = req_is_imem_q ? 3'd3 : axi_size_c;
   assign m_axi_arburst_o = AXI_BURST_INCR;
   assign m_axi_arlock_o  = (!req_is_imem_q) && req_amo_q;
   assign m_axi_arcache_o = axi_cache_c;
@@ -249,20 +281,27 @@ module w4_chimera_mpu_axi4_bridge #(
   assign imem_rsp_fault_o = rsp_fault_q;
   assign imem_rsp_id_o    = req_id_q;
   assign imem_rsp_epoch_o = req_epoch_q;
-  assign imem_rsp_len_o   = (req_size_q == 3'd1) ? 3'd2 : 3'd4;
+  assign imem_rsp_len_o   = (req_size_q >= 3'd3)
+                          ? 3'd4
+                          : ((rsp_rdata_q[1:0] == 2'b11) ? 3'd4 : 3'd2);
 
   assign dmem_rsp_valid_o = (state_q == ST_RSP) && !req_is_imem_q;
   assign dmem_rsp_rdata_o = rsp_rdata_q;
   assign dmem_rsp_fault_o = rsp_fault_q;
 
 `ifdef FORMAL
-  assign f_state_o       = state_q;
-  assign f_aw_pending_o  = aw_pending_q;
-  assign f_w_pending_o   = w_pending_q;
-  assign f_req_is_imem_o = req_is_imem_q;
-  assign f_req_id_o      = req_id_q;
-  assign f_req_epoch_o   = req_epoch_q;
-  assign f_rsp_fault_o   = rsp_fault_q;
+  assign f_state_o        = state_q;
+  assign f_aw_pending_o   = aw_pending_q;
+  assign f_w_pending_o    = w_pending_q;
+  assign f_req_is_imem_o  = req_is_imem_q;
+  assign f_req_split_o    = req_split_q;
+  assign f_req_beat2_o    = req_beat2_q;
+  assign f_req_addr_low_o = req_addr_low_q;
+  assign f_req_size_o     = req_size_q;
+  assign f_rsp_lo16_o     = rsp_rdata_q[15:0];
+  assign f_req_id_o       = req_id_q;
+  assign f_req_epoch_o    = req_epoch_q;
+  assign f_rsp_fault_o    = rsp_fault_q;
 `endif
 
   // ------------------------------------------------------------ FSM Updates
@@ -272,9 +311,12 @@ module w4_chimera_mpu_axi4_bridge #(
       rr_dmem_q     <= 1'b1;
       aw_pending_q  <= 1'b0;
       w_pending_q   <= 1'b0;
-      req_is_imem_q <= 1'b0;
-      req_addr_q    <= {ADDR_W{1'b0}};
-      req_size_q    <= 3'd0;
+      req_is_imem_q  <= 1'b0;
+      req_addr_q     <= {ADDR_W{1'b0}};
+      req_addr_low_q <= 3'd0;
+      req_size_q     <= 3'd0;
+      req_split_q    <= 1'b0;
+      req_beat2_q    <= 1'b0;
       req_wstrb_q   <= {STRB_W{1'b0}};
       req_wdata_q   <= {DATA_W{1'b0}};
       req_amo_q     <= 1'b0;
@@ -301,15 +343,18 @@ module w4_chimera_mpu_axi4_bridge #(
           aw_pending_q <= 1'b0;
           w_pending_q  <= 1'b0;
           if (pick_dmem_c) begin
-            req_is_imem_q <= 1'b0;
-            req_addr_q    <= dmem_req_addr_i;
-            req_size_q    <= dmem_req_size_i;
-            req_wstrb_q   <= dmem_req_wstrb_i;
-            req_wdata_q   <= dmem_req_wdata_i;
-            req_amo_q     <= dmem_req_amo_i;
-            req_aq_q      <= dmem_req_aq_i;
-            req_rl_q      <= dmem_req_rl_i;
-            rr_dmem_q     <= 1'b0;
+            req_is_imem_q  <= 1'b0;
+            req_addr_q     <= dmem_req_addr_i;
+            req_addr_low_q <= dmem_req_addr_i[2:0];
+            req_size_q     <= dmem_req_size_i;
+            req_split_q    <= 1'b0;
+            req_beat2_q    <= 1'b0;
+            req_wstrb_q    <= dmem_req_wstrb_i;
+            req_wdata_q    <= dmem_req_wdata_i;
+            req_amo_q      <= dmem_req_amo_i;
+            req_aq_q       <= dmem_req_aq_i;
+            req_rl_q       <= dmem_req_rl_i;
+            rr_dmem_q      <= 1'b0;
             if (dmem_req_we_i) begin
               aw_pending_q <= 1'b1;
               w_pending_q  <= 1'b1;
@@ -318,18 +363,21 @@ module w4_chimera_mpu_axi4_bridge #(
               state_q      <= ST_RD_REQ;
             end
           end else if (pick_imem_c) begin
-            req_is_imem_q <= 1'b1;
-            req_addr_q    <= imem_req_addr_i;
-            req_size_q    <= imem_req_size_i;
-            req_wstrb_q   <= {STRB_W{1'b0}};
-            req_wdata_q   <= {DATA_W{1'b0}};
-            req_amo_q     <= 1'b0;
-            req_aq_q      <= 1'b0;
-            req_rl_q      <= 1'b0;
-            req_id_q      <= imem_req_id_i;
-            req_epoch_q   <= imem_req_epoch_i;
-            rr_dmem_q     <= 1'b1;
-            state_q       <= ST_RD_REQ;
+            req_is_imem_q  <= 1'b1;
+            req_addr_q     <= {imem_req_addr_i[ADDR_W-1:3], 3'b000};
+            req_addr_low_q <= imem_req_addr_i[2:0];
+            req_size_q     <= imem_req_size_i;
+            req_split_q    <= imem_crosses_8b_c;
+            req_beat2_q    <= 1'b0;
+            req_wstrb_q    <= {STRB_W{1'b0}};
+            req_wdata_q    <= {DATA_W{1'b0}};
+            req_amo_q      <= 1'b0;
+            req_aq_q       <= 1'b0;
+            req_rl_q       <= 1'b0;
+            req_id_q       <= imem_req_id_i;
+            req_epoch_q    <= imem_req_epoch_i;
+            rr_dmem_q      <= 1'b1;
+            state_q        <= ST_RD_REQ;
           end
         end
 
@@ -341,15 +389,24 @@ module w4_chimera_mpu_axi4_bridge #(
 
         ST_RD_WAIT: begin
           if (m_axi_rvalid_i && m_axi_rready_o && m_axi_rlast_i) begin
-            if (req_is_imem_q && (req_size_q < 3'd3)) begin
+            if (req_is_imem_q && req_split_q && !req_beat2_q && !rd_beat_fault_c) begin
               rsp_rdata_q <= imem_shifted_rdata_c;
+              req_addr_q  <= {req_addr_q[ADDR_W-1:3] + {{(ADDR_W-4){1'b0}}, 1'b1}, 3'b000};
+              req_beat2_q <= 1'b1;
+              state_q     <= ST_RD_REQ;
             end else begin
-              rsp_rdata_q <= m_axi_rdata_i;
+              if (req_is_imem_q && req_split_q && req_beat2_q) begin
+                rsp_rdata_q <= imem_stitched_rdata_c;
+              end else if (req_is_imem_q && (req_size_q < 3'd3)) begin
+                rsp_rdata_q <= imem_shifted_rdata_c;
+              end else begin
+                rsp_rdata_q <= m_axi_rdata_i;
+              end
+              rsp_fault_q <= rd_beat_fault_c;
+              req_split_q <= 1'b0;
+              req_beat2_q <= 1'b0;
+              state_q     <= ST_RSP;
             end
-            rsp_fault_q <= (m_axi_rresp_i == AXI_RESP_SLVERR) ||
-                           (m_axi_rresp_i == AXI_RESP_DECERR) ||
-                           (m_axi_rid_i != expected_rd_id_c);
-            state_q     <= ST_RSP;
           end
         end
 

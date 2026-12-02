@@ -236,6 +236,7 @@ module mosaic_interrupt (
     input  logic                 irq_soft_i,
     input  logic                 irq_timer_i,
     input  logic                 irq_ext_i,
+    input  logic                 irq_seip_i = 1'b0,
 
     // ---------------------------------------------------------------- CSR view
     input  logic [63:0]          mie_i,
@@ -368,7 +369,7 @@ module mosaic_interrupt (
   `ifndef MOSAIC_CSR_HAS_S
     // verilator lint_off UNUSED
     logic unused_stimecmp_pending_c;
-    assign unused_stimecmp_pending_c = stimecmp_pending_i;
+    assign unused_stimecmp_pending_c = stimecmp_pending_i ^ platform_seip ^ sw_seip_q;
     // verilator lint_on UNUSED
   `endif
 
@@ -384,6 +385,7 @@ module mosaic_interrupt (
   localparam int unsigned SYNC_SOFT  = 0;
   localparam int unsigned SYNC_TIMER = 1;
   localparam int unsigned SYNC_EXT   = 2;
+  localparam int unsigned SYNC_SEXT  = 3;
 
   localparam logic [7:0] CNT_MAX = 8'hff;
 
@@ -395,16 +397,16 @@ module mosaic_interrupt (
   // second flop's output, so the decision logic sees one value per clock and
   // never a value that could still change.
   // --------------------------------------------------------------------------
-  logic [2:0] irq_src_raw;
-  logic [2:0] irq_sync_meta;
-  logic [2:0] irq_sync_q;
+  logic [3:0] irq_src_raw;
+  logic [3:0] irq_sync_meta;
+  logic [3:0] irq_sync_q;
 
-  assign irq_src_raw = {irq_ext_i, irq_timer_i, irq_soft_i};
+  assign irq_src_raw = {irq_seip_i, irq_ext_i, irq_timer_i, irq_soft_i};
 
   always_ff @(posedge clk_i) begin
     if (rst_i) begin
-      irq_sync_meta <= 3'd0;
-      irq_sync_q    <= 3'd0;
+      irq_sync_meta <= 4'd0;
+      irq_sync_q    <= 4'd0;
     end else begin
 `ifdef MOSAIC_INTERRUPT_MUTANT_NO_SYNC
       // Mutant: the second flop is gone. The raw asynchronous source drives the
@@ -422,10 +424,12 @@ module mosaic_interrupt (
   logic platform_msip;
   logic platform_mtip;
   logic platform_meip;
+  logic platform_seip;
 
   assign platform_msip = irq_sync_q[SYNC_SOFT];
   assign platform_mtip = irq_sync_q[SYNC_TIMER];
   assign platform_meip = irq_sync_q[SYNC_EXT];
+  assign platform_seip = irq_sync_q[SYNC_SEXT];
 
   // --------------------------------------------------------------------------
   // The software latch. CSR_RW replaces the bit, CSR_RS sets it, CSR_RC clears
@@ -438,11 +442,13 @@ module mosaic_interrupt (
   logic sw_msip_q;
   logic sw_stip_q;
   logic sw_mtip_q;
+  logic sw_seip_q;
   logic sw_lcofip_q;
   logic sw_ssip_d;
   logic sw_msip_d;
   logic sw_stip_d;
   logic sw_mtip_d;
+  logic sw_seip_d;
   logic sw_lcofip_d;
   logic [63:0] mip_write_data;
 
@@ -456,6 +462,7 @@ module mosaic_interrupt (
     sw_msip_d = sw_msip_q;
     sw_stip_d = sw_stip_q;
     sw_mtip_d = sw_mtip_q;
+    sw_seip_d = sw_seip_q;
     sw_lcofip_d = sw_lcofip_q;
     if (mip_we_i) begin
       `ifdef MOSAIC_INTERRUPT_MUTANT_STIP_WRITABLE
@@ -470,6 +477,7 @@ module mosaic_interrupt (
           sw_msip_d = mip_write_data[BIT_MSIP];
           sw_stip_d = mip_write_data[BIT_STIP];
           sw_mtip_d = mip_write_data[BIT_MTIP];
+          sw_seip_d = mip_write_data[BIT_SEIP];
           sw_lcofip_d = mip_write_data[BIT_LCOFIP];
         end
         mosaic_pkg::CSR_RS: begin
@@ -477,6 +485,7 @@ module mosaic_interrupt (
           sw_msip_d = sw_msip_q | mip_write_data[BIT_MSIP];
           sw_stip_d = sw_stip_q | mip_write_data[BIT_STIP];
           sw_mtip_d = sw_mtip_q | mip_write_data[BIT_MTIP];
+          sw_seip_d = sw_seip_q | mip_write_data[BIT_SEIP];
           sw_lcofip_d = sw_lcofip_q | mip_write_data[BIT_LCOFIP];
         end
         mosaic_pkg::CSR_RC: begin
@@ -484,6 +493,7 @@ module mosaic_interrupt (
           sw_msip_d = sw_msip_q & ~mip_write_data[BIT_MSIP];
           sw_stip_d = sw_stip_q & ~mip_write_data[BIT_STIP];
           sw_mtip_d = sw_mtip_q & ~mip_write_data[BIT_MTIP];
+          sw_seip_d = sw_seip_q & ~mip_write_data[BIT_SEIP];
           sw_lcofip_d = sw_lcofip_q & ~mip_write_data[BIT_LCOFIP];
         end
         default: begin
@@ -499,6 +509,7 @@ module mosaic_interrupt (
           // pre-Sstc behaviour returns and the bit is writable again.
           sw_stip_d = stip_locked_i ? sw_stip_q : mip_write_data[BIT_STIP];
           sw_mtip_d = mip_write_data[BIT_MTIP];
+          sw_seip_d = mip_write_data[BIT_SEIP];
           sw_lcofip_d = mip_write_data[BIT_LCOFIP];
         end
         mosaic_pkg::CSR_RS: begin
@@ -507,6 +518,7 @@ module mosaic_interrupt (
           sw_stip_d = stip_locked_i ? sw_stip_q
                                     : (sw_stip_q | mip_write_data[BIT_STIP]);
           sw_mtip_d = sw_mtip_q | mip_write_data[BIT_MTIP];
+          sw_seip_d = sw_seip_q | mip_write_data[BIT_SEIP];
           sw_lcofip_d = sw_lcofip_q | mip_write_data[BIT_LCOFIP];
         end
         mosaic_pkg::CSR_RC: begin
@@ -515,6 +527,7 @@ module mosaic_interrupt (
           sw_stip_d = stip_locked_i ? sw_stip_q
                                     : (sw_stip_q & ~mip_write_data[BIT_STIP]);
           sw_mtip_d = sw_mtip_q & ~mip_write_data[BIT_MTIP];
+          sw_seip_d = sw_seip_q & ~mip_write_data[BIT_SEIP];
           sw_lcofip_d = sw_lcofip_q & ~mip_write_data[BIT_LCOFIP];
         end
         default: begin
@@ -535,6 +548,7 @@ module mosaic_interrupt (
       sw_msip_q <= 1'b0;
       sw_stip_q <= 1'b0;
       sw_mtip_q <= 1'b0;
+      sw_seip_q <= 1'b0;
       sw_lcofip_q <= 1'b0;
     end else begin
 `ifdef MOSAIC_INTERRUPT_MUTANT_IGNORE_SW_WRITE
@@ -544,12 +558,14 @@ module mosaic_interrupt (
       sw_msip_q <= sw_msip_q;
       sw_stip_q <= sw_stip_q;
       sw_mtip_q <= sw_mtip_q;
+      sw_seip_q <= sw_seip_q;
       sw_lcofip_q <= sw_lcofip_q;
 `else
       sw_ssip_q <= sw_ssip_d;
       sw_msip_q <= sw_msip_d;
       sw_stip_q <= sw_stip_d;
       sw_mtip_q <= sw_mtip_d;
+      sw_seip_q <= sw_seip_d;
       sw_lcofip_q <= sw_lcofip_d;
 `endif
     end
@@ -586,6 +602,10 @@ module mosaic_interrupt (
     // (src/priv/machine.adoc norm:mip_stip_stimecmp_acc).
     mip_comb[BIT_STIP] = stip_locked_i ? stimecmp_pending_i
                                        : (platform_mtip | sw_stip_q);
+    // RISC-V Priv Spec: mip.SEIP (and sip.SEIP) is the logical OR of the
+    // external supervisor interrupt pin (PLIC/IMSIC) and M-mode's software
+    // latch in mip[9].
+    mip_comb[BIT_SEIP] = platform_seip | sw_seip_q;
 `endif
     // Sscofpmf: LCOFIP is the software latch the overflow request sets. Its bit
     // is read-only zero in a profile without the extension, because the

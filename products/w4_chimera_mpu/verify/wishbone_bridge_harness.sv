@@ -58,6 +58,11 @@ module wishbone_bridge_harness (
 
   logic [1:0]  f_state_o;
   logic        f_req_is_imem_o;
+  logic        f_req_split_o;
+  logic        f_req_beat2_o;
+  logic [2:0]  f_req_addr_low_o;
+  logic [2:0]  f_req_size_o;
+  logic [15:0] f_rsp_lo16_o;
   logic [63:0] f_req_adr_o;
   logic [1:0]  f_req_id_o;
   logic [6:0]  f_req_epoch_o;
@@ -114,6 +119,11 @@ module wishbone_bridge_harness (
       ,
       .f_state_o         (f_state_o),
       .f_req_is_imem_o   (f_req_is_imem_o),
+      .f_req_split_o     (f_req_split_o),
+      .f_req_beat2_o     (f_req_beat2_o),
+      .f_req_addr_low_o  (f_req_addr_low_o),
+      .f_req_size_o      (f_req_size_o),
+      .f_rsp_lo16_o      (f_rsp_lo16_o),
       .f_req_adr_o       (f_req_adr_o),
       .f_req_id_o        (f_req_id_o),
       .f_req_epoch_o     (f_req_epoch_o),
@@ -128,6 +138,14 @@ module wishbone_bridge_harness (
   logic [1:0]  f_imem_id_q;
   logic [6:0]  f_imem_epoch_q;
   logic        f_expect_err_q;
+  logic        f_split_off6_q;
+  logic [15:0] f_beat0_hi16_q;
+  logic [15:0] f_beat1_lo16_q;
+
+  logic f_beat0_split_cont_c;
+  assign f_beat0_split_cont_c = wb_cyc_o && (!wb_stb_o || !wb_stall_i) &&
+                                wb_ack_i && !wb_err_i &&
+                                f_req_is_imem_o && f_req_split_o && !f_req_beat2_o;
 
   initial begin
     f_past_valid   = 1'b0;
@@ -136,6 +154,9 @@ module wishbone_bridge_harness (
     f_imem_id_q    = 2'd0;
     f_imem_epoch_q = 7'd0;
     f_expect_err_q = 1'b0;
+    f_split_off6_q = 1'b0;
+    f_beat0_hi16_q = 16'd0;
+    f_beat1_lo16_q = 16'd0;
     assume(rst_i == 1'b1);
   end
 
@@ -151,33 +172,68 @@ module wishbone_bridge_harness (
       f_imem_id_q    <= 2'd0;
       f_imem_epoch_q <= 7'd0;
       f_expect_err_q <= 1'b0;
+      f_split_off6_q <= 1'b0;
+      f_beat0_hi16_q <= 16'd0;
+      f_beat1_lo16_q <= 16'd0;
     end else begin
       if (imem_req_valid_i && imem_req_ready_o) begin
         f_inflight_q   <= 1'b1;
         f_is_imem_q    <= 1'b1;
         f_imem_id_q    <= imem_req_id_i;
         f_imem_epoch_q <= imem_req_epoch_i;
+        f_split_off6_q <= (imem_req_size_i == 3'd2) && (imem_req_addr_i[2:0] == 3'd6);
       end else if (dmem_req_valid_i && dmem_req_ready_o) begin
-        f_inflight_q <= 1'b1;
-        f_is_imem_q  <= 1'b0;
+        f_inflight_q   <= 1'b1;
+        f_is_imem_q    <= 1'b0;
+        f_split_off6_q <= 1'b0;
       end else if ((imem_rsp_valid_o && imem_rsp_ready_i) ||
                    (dmem_rsp_valid_o && dmem_rsp_ready_i)) begin
-        f_inflight_q <= 1'b0;
+        f_inflight_q   <= 1'b0;
+        f_split_off6_q <= 1'b0;
       end
 
       if (wb_cyc_o && (!wb_stb_o || !wb_stall_i) && (wb_ack_i || wb_err_i)) begin
         f_expect_err_q <= wb_err_i;
+        if (f_split_off6_q && !f_req_beat2_o) begin
+          f_beat0_hi16_q <= wb_dat_i[63:48];
+        end else if (f_split_off6_q && f_req_beat2_o) begin
+          f_beat1_lo16_q <= wb_dat_i[15:0];
+        end
       end
     end
 
     if (!rst_i) begin
       // Inductive invariants linking tracker and DUT
       assert(f_inflight_q == (f_state_o != 2'd0));
+      if (f_state_o == 2'd0 || f_state_o == 2'd3 || !f_req_is_imem_o) begin
+        assert(!f_req_split_o && !f_req_beat2_o);
+      end
+      if (f_state_o == 2'd0) begin
+        assert(!f_split_off6_q);
+      end
+      if (f_req_beat2_o) begin
+        assert(f_req_split_o && f_req_is_imem_o);
+      end
+      if (f_split_off6_q) begin
+        assert(f_inflight_q && f_is_imem_q && f_req_is_imem_o);
+        assert(f_req_addr_low_o == 3'd6);
+        assert(f_req_size_o == 3'd2);
+        if (f_state_o == 2'd1 || f_state_o == 2'd2) begin
+          assert(f_req_split_o);
+          if (f_req_beat2_o) begin
+            assert(f_rsp_lo16_o == f_beat0_hi16_q);
+          end
+        end
+        if (f_state_o == 2'd3 && !f_rsp_fault_o) begin
+          assert(imem_rsp_rdata_o == {32'd0, f_beat1_lo16_q, f_beat0_hi16_q});
+        end
+      end
       if (f_state_o != 2'd0) begin
         assert(f_is_imem_q == f_req_is_imem_o);
         assert(f_req_adr_o[2:0] == 3'b000);
       end
       if (f_state_o != 2'd0 && f_is_imem_q) begin
+        assert(!wb_we_o);
         assert(f_req_id_o == f_imem_id_q);
         assert(f_req_epoch_o == f_imem_epoch_q);
       end
@@ -196,12 +252,15 @@ module wishbone_bridge_harness (
       assert(!(imem_req_ready_o && dmem_req_ready_o));
       assert(!(imem_rsp_valid_o && dmem_rsp_valid_o));
 
-      // Response integrity
+      // Response integrity & PC%8==6 split stitching
       if (imem_rsp_valid_o) begin
         assert(f_inflight_q && f_is_imem_q);
         assert(imem_rsp_id_o == f_imem_id_q);
         assert(imem_rsp_epoch_o == f_imem_epoch_q);
         assert(imem_rsp_fault_o == f_expect_err_q);
+        if (f_split_off6_q && !imem_rsp_fault_o) begin
+          assert(imem_rsp_rdata_o == {32'd0, f_beat1_lo16_q, f_beat0_hi16_q});
+        end
       end
       if (dmem_rsp_valid_o) begin
         assert(f_inflight_q && !f_is_imem_q);
@@ -222,27 +281,39 @@ module wishbone_bridge_harness (
         assert($stable(wb_lock_o));
       end
 
-      // STB drops immediately after acceptance; CYC holds if no same-cycle ACK/ERR
+      // STB drops after acceptance unless beat 0 of a 2-beat split fetch
+      // received a same-cycle ACK and immediately starts beat 1 at adr+8.
       if ($past(wb_cyc_o && wb_stb_o && !wb_stall_i)) begin
-        assert(!wb_stb_o);
-        if (!$past(wb_ack_i || wb_err_i)) begin
-          assert(wb_cyc_o);
+        if ($past(f_beat0_split_cont_c)) begin
+          assert(wb_cyc_o && wb_stb_o);
+        end else begin
+          assert(!wb_stb_o);
+          if (!$past(wb_ack_i || wb_err_i)) begin
+            assert(wb_cyc_o);
+          end
         end
       end
 
-      // CYC terminates cleanly on ACK/ERR and presents core response
+      // Final beat ACK/ERR terminates CYC cleanly and presents core response;
+      // beat-0 split ACK advances immediately to beat-1 STB.
       if ($past(wb_cyc_o && (!wb_stb_o || !wb_stall_i) && (wb_ack_i || wb_err_i))) begin
-        assert(!wb_cyc_o);
-        assert(imem_rsp_valid_o || dmem_rsp_valid_o);
+        if ($past(f_beat0_split_cont_c)) begin
+          assert(wb_cyc_o && wb_stb_o);
+          assert(!imem_rsp_valid_o && !dmem_rsp_valid_o);
+        end else begin
+          assert(!wb_cyc_o);
+          assert(imem_rsp_valid_o || dmem_rsp_valid_o);
+        end
       end
     end
 
 `ifdef FORMAL_COVER
-    // Cover 0-cycle combinational ACK, multi-cycle stalled+delayed ACK, ERR, and LOCK
+    // Cover 0-cycle combinational ACK, multi-cycle stalled+delayed ACK, ERR, LOCK, and PC%8==6 split
     cover(!rst_i && wb_cyc_o && wb_stb_o && !wb_stall_i && wb_ack_i);
     cover(!rst_i && wb_cyc_o && !wb_stb_o && wb_ack_i);
     cover(!rst_i && dmem_rsp_valid_o && dmem_rsp_fault_o);
     cover(!rst_i && wb_cyc_o && wb_lock_o);
+    cover(!rst_i && imem_rsp_valid_o && f_split_off6_q && !imem_rsp_fault_o && (imem_rsp_rdata_o[31:16] != 16'd0));
 `endif
   end
 `endif

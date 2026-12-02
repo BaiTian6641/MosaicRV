@@ -24,12 +24,19 @@ package w4_chimera_mpu_pkg;
     SKU_N1       = 2'd1  // 2x 128-bit RVV 1.0 VPU lanes (high-throughput vector MPU)
   } w4_sku_e;
 
+`ifdef W4_DEFAULT_SKU_N1
+  localparam w4_sku_e W4_DEFAULT_SKU = SKU_N1;
+`else
+  localparam w4_sku_e W4_DEFAULT_SKU = SKU_STANDARD;
+`endif
+
   typedef enum logic [2:0] {
-    NODE_SKY130HD     = 3'd0, // SkyWater 130nm HD open foundry PDK (150 MHz target)
-    NODE_IHP_SG13G2   = 3'd1, // IHP 130nm SG13G2 open foundry PDK (200 MHz target)
-    NODE_NANGATE45    = 3'd2, // Nangate45 45nm academic PDK (900 MHz target)
-    NODE_FOUNDRY_28_12 = 3'd3, // Generic 28nm/12nm foundry pack (1.2-2.0 GHz target)
-    NODE_FOUNDRY_5_3  = 3'd4  // Generic 5nm/3nm advanced foundry pack (3.0 GHz analytical)
+    NODE_SKY130HD      = 3'd0, // SkyWater 130nm HD open foundry PDK (validation/backup)
+    NODE_IHP_SG13G2    = 3'd1, // IHP 130nm SG13G2 7-metal primary open foundry PDK
+    NODE_NANGATE45     = 3'd2, // Nangate45 45nm academic high-speed reference PDK
+    NODE_FOUNDRY_28_12 = 3'd3, // Generic 28nm/12nm foundry pack
+    NODE_FOUNDRY_5_3   = 3'd4, // Generic 5nm/3nm advanced foundry pack
+    NODE_IHP_SG13CMOS5L = 3'd5 // IHP 130nm SG13CMOS5L 5-metal pure CMOS PDK
   } w4_node_e;
 
   // ---------------------------------------- Canonical W4-Chimera-MPU Geometry
@@ -44,8 +51,14 @@ package w4_chimera_mpu_pkg;
   localparam int unsigned W4_RETIRE_WIDTH    = 4;
 
   localparam int unsigned W4_ROB_ENTRIES     = 128;
+  localparam int unsigned W4_STD_PRF_ENTRIES = 160;
+  localparam int unsigned W4_N1_PRF_ENTRIES  = 192;
   localparam int unsigned W4_LQ_ENTRIES      = 32;
   localparam int unsigned W4_SQ_ENTRIES      = 24;
+  localparam int unsigned W4_SQ_ENTRIES_ALT  = 32;
+  localparam int unsigned W4_LSU_UNITS       = 3;
+  localparam int unsigned W4_STD_FPU_UNITS   = 1;
+  localparam int unsigned W4_N1_FPU_UNITS    = 2;
   localparam int unsigned W4_L1I_BYTES       = 65536; // 64 KiB (256 sets x 4 ways x 64B)
   localparam int unsigned W4_L1D_BYTES       = 65536; // 64 KiB (256 sets x 4 ways x 64B)
   localparam int unsigned W4_CACHE_LINE_B    = 64;

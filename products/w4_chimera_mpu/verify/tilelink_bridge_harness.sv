@@ -98,6 +98,12 @@ module tilelink_bridge_harness (
   logic [3:0]  tl_e_sink_o;
 
   logic [2:0]  f_tl_state_o;
+  logic        f_req_is_imem_o;
+  logic        f_req_split_o;
+  logic        f_req_beat2_o;
+  logic [2:0]  f_req_addr_low_o;
+  logic [2:0]  f_req_raw_size_o;
+  logic [15:0] f_rsp_lo16_o;
   logic [1:0]  f_pb_state_o;
   logic        f_pb_snoop_pulse_o;
   logic [63:0] f_pb_address_o;
@@ -194,6 +200,12 @@ module tilelink_bridge_harness (
 `ifdef FORMAL
       ,
       .f_tl_state_o      (f_tl_state_o),
+      .f_req_is_imem_o   (f_req_is_imem_o),
+      .f_req_split_o     (f_req_split_o),
+      .f_req_beat2_o     (f_req_beat2_o),
+      .f_req_addr_low_o  (f_req_addr_low_o),
+      .f_req_raw_size_o  (f_req_raw_size_o),
+      .f_rsp_lo16_o      (f_rsp_lo16_o),
       .f_pb_state_o      (f_pb_state_o),
       .f_pb_snoop_pulse_o(f_pb_snoop_pulse_o),
       .f_pb_address_o    (f_pb_address_o),
@@ -209,6 +221,9 @@ module tilelink_bridge_harness (
   logic [3:0]  f_probe_src_q;
   logic [2:0]  f_probe_size_q;
   logic        f_probe_snoop_seen_q;
+  logic        f_split_off6_q;
+  logic [15:0] f_beat0_hi16_q;
+  logic [15:0] f_beat1_lo16_q;
 
   initial begin
     f_past_valid         = 1'b0;
@@ -217,6 +232,9 @@ module tilelink_bridge_harness (
     f_probe_src_q        = 4'd0;
     f_probe_size_q       = 3'd0;
     f_probe_snoop_seen_q = 1'b0;
+    f_split_off6_q       = 1'b0;
+    f_beat0_hi16_q       = 16'd0;
+    f_beat1_lo16_q       = 16'd0;
     assume(rst_i == 1'b1);
   end
 
@@ -227,13 +245,39 @@ module tilelink_bridge_harness (
   always @(posedge clk_i) begin
     f_past_valid <= 1'b1;
 
+    // TileLink 1.8.1 slave compliance: IMEM always issues A.Get, which is
+    // answered by D.AccessAckData (never D.Grant / D.GrantData).
+    if (!rst_i && f_req_is_imem_o && (f_tl_state_o == 3'd2) && tl_d_valid_i) begin
+      assume((tl_d_opcode_i != 3'd4) && (tl_d_opcode_i != 3'd5));
+    end
+
     if (rst_i) begin
       f_probe_active_q     <= 1'b0;
       f_probe_addr_q       <= 64'd0;
       f_probe_src_q        <= 4'd0;
       f_probe_size_q       <= 3'd0;
       f_probe_snoop_seen_q <= 1'b0;
+      f_split_off6_q       <= 1'b0;
+      f_beat0_hi16_q       <= 16'd0;
+      f_beat1_lo16_q       <= 16'd0;
     end else begin
+      if (imem_req_valid_i && imem_req_ready_o) begin
+        f_split_off6_q <= (imem_req_size_i == 3'd2) && (imem_req_addr_i[2:0] == 3'd6);
+      end else if (dmem_req_valid_i && dmem_req_ready_o) begin
+        f_split_off6_q <= 1'b0;
+      end else if ((imem_rsp_valid_o && imem_rsp_ready_i) ||
+                   (dmem_rsp_valid_o && dmem_rsp_ready_i)) begin
+        f_split_off6_q <= 1'b0;
+      end
+
+      if (tl_d_valid_i && tl_d_ready_o) begin
+        if (f_split_off6_q && !f_req_beat2_o) begin
+          f_beat0_hi16_q <= tl_d_data_i[63:48];
+        end else if (f_split_off6_q && f_req_beat2_o) begin
+          f_beat1_lo16_q <= tl_d_data_i[15:0];
+        end
+      end
+
       if (b_probe_fire_c) begin
         f_probe_active_q     <= 1'b1;
         f_probe_addr_q       <= tl_b_address_i;
@@ -252,6 +296,32 @@ module tilelink_bridge_harness (
       // Inductive invariants for k-induction proof
       assert(f_tl_state_o <= 3'd4);
       assert(f_pb_state_o <= 2'd2);
+      if (f_tl_state_o == 3'd0 || f_tl_state_o == 3'd3 || f_tl_state_o == 3'd4 || !f_req_is_imem_o) begin
+        assert(!f_req_split_o && !f_req_beat2_o);
+      end
+      if (f_tl_state_o == 3'd0) begin
+        assert(!f_split_off6_q);
+      end
+      if (f_tl_state_o == 3'd3) begin
+        assert(!f_req_is_imem_o && !f_split_off6_q);
+      end
+      if (f_req_beat2_o) begin
+        assert(f_req_split_o && f_req_is_imem_o);
+      end
+      if (f_split_off6_q) begin
+        assert((f_tl_state_o != 3'd0) && f_req_is_imem_o);
+        assert(f_req_addr_low_o == 3'd6);
+        assert(f_req_raw_size_o == 3'd2);
+        if (f_tl_state_o == 3'd1 || f_tl_state_o == 3'd2) begin
+          assert(f_req_split_o);
+          if (f_req_beat2_o) begin
+            assert(f_rsp_lo16_o == f_beat0_hi16_q);
+          end
+        end
+        if (f_tl_state_o == 3'd4 && !imem_rsp_fault_o) begin
+          assert(imem_rsp_rdata_o == {32'd0, f_beat1_lo16_q, f_beat0_hi16_q});
+        end
+      end
       assert(f_probe_active_q == (f_pb_state_o != 2'd0));
       if (f_pb_state_o != 2'd0) begin
         assert(f_pb_address_o == f_probe_addr_q);
@@ -352,9 +422,10 @@ module tilelink_bridge_harness (
     cover(!rst_i && tl_a_valid_o && !tl_a_ready_i && tl_c_valid_o && tl_c_ready_i);
     // Cover TL-C GrantData -> E-GrantAck completion
     cover(!rst_i && tl_e_valid_o && tl_e_ready_i);
-    // Cover PutPartialData and PutFullData
+    // Cover PutPartialData, PutFullData, and PC%8==6 split fetch stitching
     cover(!rst_i && tl_a_valid_o && (tl_a_opcode_o == 3'd0));
     cover(!rst_i && tl_a_valid_o && (tl_a_opcode_o == 3'd1));
+    cover(!rst_i && imem_rsp_valid_o && f_split_off6_q && !imem_rsp_fault_o && (imem_rsp_rdata_o[31:16] != 16'd0));
 `endif
   end
 `endif

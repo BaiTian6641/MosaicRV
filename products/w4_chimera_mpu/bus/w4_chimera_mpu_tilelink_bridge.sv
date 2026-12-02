@@ -138,6 +138,12 @@ module w4_chimera_mpu_tilelink_bridge #(
 `ifdef FORMAL
     ,
     output logic [2:0]            f_tl_state_o,
+    output logic                  f_req_is_imem_o,
+    output logic                  f_req_split_o,
+    output logic                  f_req_beat2_o,
+    output logic [2:0]            f_req_addr_low_o,
+    output logic [2:0]            f_req_raw_size_o,
+    output logic [15:0]           f_rsp_lo16_o,
     output logic [1:0]            f_pb_state_o,
     output logic                  f_pb_snoop_pulse_o,
     output logic [ADDR_W-1:0]     f_pb_address_o,
@@ -212,6 +218,8 @@ module w4_chimera_mpu_tilelink_bridge #(
   logic                req_is_imem_q;
   logic [2:0]          req_raw_size_q;
   logic [2:0]          req_addr_low_q;
+  logic                req_split_q;
+  logic                req_beat2_q;
   logic [REQ_ID_W-1:0] req_id_q;
   logic [EPOCH_W-1:0]  req_epoch_q;
 
@@ -355,14 +363,35 @@ module w4_chimera_mpu_tilelink_bridge #(
   assign imem_rsp_fault_o = rsp_fault_q;
   assign imem_rsp_id_o    = req_id_q;
   assign imem_rsp_epoch_o = req_epoch_q;
-  assign imem_rsp_len_o   = (req_raw_size_q == 3'd1) ? 3'd2 : 3'd4;
+  assign imem_rsp_len_o   = (req_raw_size_q >= 3'd3)
+                          ? 3'd4
+                          : ((rsp_rdata_q[1:0] == 2'b11) ? 3'd4 : 3'd2);
 
   assign dmem_rsp_valid_o = (tl_state_q == TL_RSP) && !req_is_imem_q;
   assign dmem_rsp_rdata_o = rsp_rdata_q;
   assign dmem_rsp_fault_o = rsp_fault_q;
 
+  logic              imem_crosses_8b_c;
   logic [DATA_W-1:0] imem_shifted_d_c;
+  logic [DATA_W-1:0] imem_stitched_d_c;
+  logic              d_beat_fault_c;
+  logic              d_is_grant_c;
+
+  assign imem_crosses_8b_c =
+      ((imem_req_size_i == 3'd2) && imem_req_addr_i[2] &&
+       (imem_req_addr_i[1] || imem_req_addr_i[0])) ||
+      ((imem_req_size_i == 3'd1) && (&imem_req_addr_i[2:0]));
   assign imem_shifted_d_c = tl_d_data_i >> {req_addr_low_q, 3'b000};
+  assign d_beat_fault_c   = tl_d_denied_i || tl_d_corrupt_i || (tl_d_source_i != a_source_q);
+  assign d_is_grant_c     = (tl_d_opcode_i == OP_D_GRANT) || (tl_d_opcode_i == OP_D_GRANT_DATA);
+
+  always_comb begin : comb_tl_imem_stitch
+    case (req_addr_low_q)
+      3'd5:    imem_stitched_d_c = {32'd0, tl_d_data_i[7:0],  rsp_rdata_q[23:0]};
+      3'd6:    imem_stitched_d_c = {32'd0, tl_d_data_i[15:0], rsp_rdata_q[15:0]};
+      default: imem_stitched_d_c = {32'd0, tl_d_data_i[23:0], rsp_rdata_q[7:0]};
+    endcase
+  end
 
   always_ff @(posedge clk_i) begin : ff_tl_ade_fsm
     if (rst_i) begin
@@ -371,6 +400,8 @@ module w4_chimera_mpu_tilelink_bridge #(
       req_is_imem_q  <= 1'b0;
       req_raw_size_q <= 3'd0;
       req_addr_low_q <= 3'd0;
+      req_split_q    <= 1'b0;
+      req_beat2_q    <= 1'b0;
       req_id_q       <= {REQ_ID_W{1'b0}};
       req_epoch_q    <= {EPOCH_W{1'b0}};
       a_opcode_q     <= OP_A_GET;
@@ -390,6 +421,8 @@ module w4_chimera_mpu_tilelink_bridge #(
             req_is_imem_q  <= 1'b0;
             req_raw_size_q <= dmem_req_size_i;
             req_addr_low_q <= dmem_req_addr_i[2:0];
+            req_split_q    <= 1'b0;
+            req_beat2_q    <= 1'b0;
             a_opcode_q     <= nxt_a_opcode_c;
             a_param_q      <= nxt_a_param_c;
             a_size_q       <= nxt_a_size_c;
@@ -403,6 +436,8 @@ module w4_chimera_mpu_tilelink_bridge #(
             req_is_imem_q  <= 1'b1;
             req_raw_size_q <= imem_req_size_i;
             req_addr_low_q <= imem_req_addr_i[2:0];
+            req_split_q    <= imem_crosses_8b_c;
+            req_beat2_q    <= 1'b0;
             req_id_q       <= imem_req_id_i;
             req_epoch_q    <= imem_req_epoch_i;
             a_opcode_q     <= nxt_a_opcode_c;
@@ -425,17 +460,29 @@ module w4_chimera_mpu_tilelink_bridge #(
 
         TL_D_WAIT: begin
           if (tl_d_valid_i && tl_d_ready_o) begin
-            if (req_is_imem_q && (req_raw_size_q < 3'd3)) begin
+            if (req_is_imem_q && req_split_q && !req_beat2_q && !d_beat_fault_c && !d_is_grant_c) begin
               rsp_rdata_q <= imem_shifted_d_c;
+              a_size_q    <= 3'd3;
+              a_address_q <= {a_address_q[ADDR_W-1:3] + {{(ADDR_W-4){1'b0}}, 1'b1}, 3'b000};
+              req_beat2_q <= 1'b1;
+              tl_state_q  <= TL_A_REQ;
             end else begin
-              rsp_rdata_q <= tl_d_data_i;
-            end
-            rsp_fault_q <= tl_d_denied_i || tl_d_corrupt_i || (tl_d_source_i != a_source_q);
-            if ((tl_d_opcode_i == OP_D_GRANT) || (tl_d_opcode_i == OP_D_GRANT_DATA)) begin
-              e_sink_q   <= tl_d_sink_i;
-              tl_state_q <= TL_E_ACK;
-            end else begin
-              tl_state_q <= TL_RSP;
+              if (req_is_imem_q && req_split_q && req_beat2_q) begin
+                rsp_rdata_q <= imem_stitched_d_c;
+              end else if (req_is_imem_q && (req_raw_size_q < 3'd3)) begin
+                rsp_rdata_q <= imem_shifted_d_c;
+              end else begin
+                rsp_rdata_q <= tl_d_data_i;
+              end
+              rsp_fault_q <= d_beat_fault_c;
+              req_split_q <= 1'b0;
+              req_beat2_q <= 1'b0;
+              if (d_is_grant_c) begin
+                e_sink_q   <= tl_d_sink_i;
+                tl_state_q <= TL_E_ACK;
+              end else begin
+                tl_state_q <= TL_RSP;
+              end
             end
           end
         end
@@ -491,6 +538,12 @@ module w4_chimera_mpu_tilelink_bridge #(
 
 `ifdef FORMAL
   assign f_tl_state_o       = tl_state_q;
+  assign f_req_is_imem_o    = req_is_imem_q;
+  assign f_req_split_o      = req_split_q;
+  assign f_req_beat2_o      = req_beat2_q;
+  assign f_req_addr_low_o   = req_addr_low_q;
+  assign f_req_raw_size_o   = req_raw_size_q;
+  assign f_rsp_lo16_o       = rsp_rdata_q[15:0];
   assign f_pb_state_o       = pb_state_q;
   assign f_pb_snoop_pulse_o = pb_snoop_pulse_q;
   assign f_pb_address_o     = pb_address_q;

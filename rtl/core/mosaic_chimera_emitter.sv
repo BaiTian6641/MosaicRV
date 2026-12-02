@@ -957,7 +957,7 @@ module mosaic_chimera_emitter #(
             p_imm_fold_c[i] = p_lane_en_c[i] && (i > 0) &&
                               (p_kind_c[i] == TPL_ALU) && stack_rat_en_i &&
                               (p_pop_cnt_c[i] == 2'd2) && !p_use_imm_c[i] &&
-                              !p_is_ext_alu_c[i] && !p_is_mmio_c[i] &&
+                              !p_is_ext_alu_c[i] && !p_is_mmio_c[i] && !p_is_sys_c[i] &&
                               lp_v && lp_imm_ok_v &&
                               (lp_lane_v == SLOT_IDX_W'((i > 0) ? (i - 1) : 0)) &&
                               !p_open_in_c[i];
@@ -1406,7 +1406,7 @@ module mosaic_chimera_emitter #(
                             end
 
                             case (kind_v)
-                                TPL_ALU:          uop_cls_v = UOP_ALU;
+                                TPL_ALU:          uop_cls_v = p_is_sys_c[i] ? UOP_SYSTEM : UOP_ALU;
                                 TPL_MULDIV:       uop_cls_v = UOP_MULDIV;
                                 TPL_FP:           uop_cls_v = UOP_FP;
                                 TPL_VEC:          uop_cls_v = UOP_VEC;

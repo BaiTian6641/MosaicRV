@@ -88,6 +88,11 @@ module axi4_bridge_harness (
   logic        f_aw_pending_o;
   logic        f_w_pending_o;
   logic        f_req_is_imem_o;
+  logic        f_req_split_o;
+  logic        f_req_beat2_o;
+  logic [2:0]  f_req_addr_low_o;
+  logic [2:0]  f_req_size_o;
+  logic [15:0] f_rsp_lo16_o;
   logic [1:0]  f_req_id_o;
   logic [6:0]  f_req_epoch_o;
   logic        f_rsp_fault_o;
@@ -172,6 +177,11 @@ module axi4_bridge_harness (
       .f_aw_pending_o    (f_aw_pending_o),
       .f_w_pending_o     (f_w_pending_o),
       .f_req_is_imem_o   (f_req_is_imem_o),
+      .f_req_split_o     (f_req_split_o),
+      .f_req_beat2_o     (f_req_beat2_o),
+      .f_req_addr_low_o  (f_req_addr_low_o),
+      .f_req_size_o      (f_req_size_o),
+      .f_rsp_lo16_o      (f_rsp_lo16_o),
       .f_req_id_o        (f_req_id_o),
       .f_req_epoch_o     (f_req_epoch_o),
       .f_rsp_fault_o     (f_rsp_fault_o)
@@ -186,6 +196,9 @@ module axi4_bridge_harness (
   logic [1:0]  f_imem_id_q;
   logic [6:0]  f_imem_epoch_q;
   logic        f_expect_fault_q;
+  logic        f_split_off6_q;
+  logic [15:0] f_beat0_hi16_q;
+  logic [15:0] f_beat1_lo16_q;
 
   initial begin
     f_past_valid     = 1'b0;
@@ -195,6 +208,9 @@ module axi4_bridge_harness (
     f_imem_id_q      = 2'd0;
     f_imem_epoch_q   = 7'd0;
     f_expect_fault_q = 1'b0;
+    f_split_off6_q   = 1'b0;
+    f_beat0_hi16_q   = 16'd0;
+    f_beat1_lo16_q   = 16'd0;
     assume(rst_i == 1'b1);
   end
 
@@ -208,6 +224,9 @@ module axi4_bridge_harness (
       f_imem_id_q      <= 2'd0;
       f_imem_epoch_q   <= 7'd0;
       f_expect_fault_q <= 1'b0;
+      f_split_off6_q   <= 1'b0;
+      f_beat0_hi16_q   <= 16'd0;
+      f_beat1_lo16_q   <= 16'd0;
     end else begin
       if (imem_req_valid_i && imem_req_ready_o) begin
         f_inflight_q   <= 1'b1;
@@ -215,18 +234,26 @@ module axi4_bridge_harness (
         f_is_write_q   <= 1'b0;
         f_imem_id_q    <= imem_req_id_i;
         f_imem_epoch_q <= imem_req_epoch_i;
+        f_split_off6_q <= (imem_req_size_i == 3'd2) && (imem_req_addr_i[2:0] == 3'd6);
       end else if (dmem_req_valid_i && dmem_req_ready_o) begin
-        f_inflight_q <= 1'b1;
-        f_is_imem_q  <= 1'b0;
-        f_is_write_q <= dmem_req_we_i;
+        f_inflight_q   <= 1'b1;
+        f_is_imem_q    <= 1'b0;
+        f_is_write_q   <= dmem_req_we_i;
+        f_split_off6_q <= 1'b0;
       end else if ((imem_rsp_valid_o && imem_rsp_ready_i) ||
                    (dmem_rsp_valid_o && dmem_rsp_ready_i)) begin
-        f_inflight_q <= 1'b0;
+        f_inflight_q   <= 1'b0;
+        f_split_off6_q <= 1'b0;
       end
 
       if (m_axi_rvalid_i && m_axi_rready_o && m_axi_rlast_i) begin
         f_expect_fault_q <= m_axi_rresp_i[1] ||
                             (m_axi_rid_i != (f_is_imem_q ? 4'd0 : 4'd1));
+        if (f_split_off6_q && !f_req_beat2_o) begin
+          f_beat0_hi16_q <= m_axi_rdata_i[63:48];
+        end else if (f_split_off6_q && f_req_beat2_o) begin
+          f_beat1_lo16_q <= m_axi_rdata_i[15:0];
+        end
       end else if (m_axi_bvalid_i && m_axi_bready_o) begin
         f_expect_fault_q <= m_axi_bresp_i[1] || (m_axi_bid_i != 4'd1);
       end
@@ -236,6 +263,29 @@ module axi4_bridge_harness (
     if (!rst_i) begin
       assert(f_state_o <= 3'd5);
       assert(f_inflight_q == (f_state_o != 3'd0));
+      if (f_state_o == 3'd0 || f_state_o == 3'd5 || !f_req_is_imem_o) begin
+        assert(!f_req_split_o && !f_req_beat2_o);
+      end
+      if (f_state_o == 3'd0) begin
+        assert(!f_split_off6_q);
+      end
+      if (f_req_beat2_o) begin
+        assert(f_req_split_o && f_req_is_imem_o);
+      end
+      if (f_split_off6_q) begin
+        assert(f_inflight_q && f_is_imem_q && f_req_is_imem_o);
+        assert(f_req_addr_low_o == 3'd6);
+        assert(f_req_size_o == 3'd2);
+        if (f_state_o == 3'd1 || f_state_o == 3'd2) begin
+          assert(f_req_split_o);
+          if (f_req_beat2_o) begin
+            assert(f_rsp_lo16_o == f_beat0_hi16_q);
+          end
+        end
+        if (f_state_o == 3'd5 && !f_rsp_fault_o) begin
+          assert(imem_rsp_rdata_o == {32'd0, f_beat1_lo16_q, f_beat0_hi16_q});
+        end
+      end
       if (f_state_o == 3'd3) begin
         assert(f_aw_pending_o || f_w_pending_o);
         assert(!f_req_is_imem_o);
@@ -330,12 +380,15 @@ module axi4_bridge_harness (
       if (m_axi_wvalid_o) begin
         assert(m_axi_wlast_o == 1'b1);
       end
-      // P5: Response routing, ID/epoch echo & fault propagation
+      // P5: Response routing, ID/epoch echo, fault propagation & PC%8==6 stitching
       if (imem_rsp_valid_o) begin
         assert(f_inflight_q && f_is_imem_q);
         assert(imem_rsp_id_o == f_imem_id_q);
         assert(imem_rsp_epoch_o == f_imem_epoch_q);
         assert(imem_rsp_fault_o == f_expect_fault_q);
+        if (f_split_off6_q && !imem_rsp_fault_o) begin
+          assert(imem_rsp_rdata_o == {32'd0, f_beat1_lo16_q, f_beat0_hi16_q});
+        end
       end
       if (dmem_rsp_valid_o) begin
         assert(f_inflight_q && !f_is_imem_q);
@@ -351,6 +404,7 @@ module axi4_bridge_harness (
     cover(!rst_i && m_axi_awvalid_o && !m_axi_wvalid_o); // W accepted before AW
     cover(!rst_i && !m_axi_awvalid_o && m_axi_wvalid_o); // AW accepted before W
     cover(!rst_i && m_axi_arvalid_o && m_axi_arlock_o);  // Atomic exclusive read
+    cover(!rst_i && imem_rsp_valid_o && f_split_off6_q && !imem_rsp_fault_o && (imem_rsp_rdata_o[31:16] != 16'd0));
 `endif
   end
 `endif

@@ -109,11 +109,13 @@ std::string Dec(uint64_t value) { return std::to_string(value); }
 constexpr uint32_t kBitMsip = 3;
 constexpr uint32_t kBitStip = 5;
 constexpr uint32_t kBitMtip = 7;
+constexpr uint32_t kBitSeip = 9;
 constexpr uint32_t kBitMeip = 11;
 
 constexpr uint64_t kCauseMsi = 0x8000000000000003ull;
 constexpr uint64_t kCauseSti = 0x8000000000000005ull;
 constexpr uint64_t kCauseMti = 0x8000000000000007ull;
+constexpr uint64_t kCauseSei = 0x8000000000000009ull;
 constexpr uint64_t kCauseMei = 0x800000000000000bull;
 
 // The writable mip bits come from the profile's own generated CSR table, not
@@ -129,6 +131,7 @@ uint64_t MipWritableMaskFromProfile() {
 const uint64_t kMipWritableMask = MipWritableMaskFromProfile();
 // A supervisor timer source exists exactly when STIP is a writable bit.
 const bool kHasStip = ((kMipWritableMask >> kBitStip) & 1ull) != 0;
+const bool kHasSeip = ((kMipWritableMask >> kBitSeip) & 1ull) != 0;
 // One timer source, two pending bits: a timer event raises MTIP and, in a
 // profile with a supervisor timer, STIP as well.
 const uint64_t kStipBit = kHasStip ? (1ull << kBitStip) : 0ull;
@@ -186,6 +189,7 @@ class ShadowInterrupt {
     sw_msip_ = false;
     sw_stip_ = false;
     sw_mtip_ = false;
+    sw_seip_ = false;
     halted_ = false;
     irq_ctr_ = 0;
     halt_cycles_ = 0;
@@ -204,6 +208,7 @@ class ShadowInterrupt {
     // supervisor timer (the one timer, and the delegation registers decide which
     // mode takes it). Software may also latch and clear it through mip[5].
     if (kHasStip && (sync_bit(1) || sw_stip_)) mip |= (1ull << kBitStip);
+    if (kHasSeip && sw_seip_) mip |= (1ull << kBitSeip);
     return mip;
   }
 
@@ -225,6 +230,8 @@ class ShadowInterrupt {
       o->irq_cause = kCauseMsi;
     } else if (((take >> kBitMtip) & 1) != 0) {
       o->irq_cause = kCauseMti;
+    } else if (((take >> kBitSeip) & 1) != 0) {
+      o->irq_cause = kCauseSei;
     } else if (((take >> kBitStip) & 1) != 0) {
       o->irq_cause = kCauseSti;
     } else {
@@ -249,23 +256,28 @@ class ShadowInterrupt {
     bool msip = sw_msip_;
     bool stip = sw_stip_;
     bool mtip = sw_mtip_;
+    bool seip = sw_seip_;
     if (s.mip_we) {
       const uint64_t wd = s.mip_wdata & kMipWritableMask;
       const bool wd_msip = ((wd >> kBitMsip) & 1) != 0;
       const bool wd_stip = ((wd >> kBitStip) & 1) != 0;
       const bool wd_mtip = ((wd >> kBitMtip) & 1) != 0;
+      const bool wd_seip = ((wd >> kBitSeip) & 1) != 0;
       if (s.mip_op == kCsrRw) {
         msip = wd_msip;
         stip = wd_stip;
         mtip = wd_mtip;
+        seip = wd_seip;
       } else if (s.mip_op == kCsrRs) {
         msip = msip || wd_msip;
         stip = stip || wd_stip;
         mtip = mtip || wd_mtip;
+        seip = seip || wd_seip;
       } else if (s.mip_op == kCsrRc) {
         msip = msip && !wd_msip;
         stip = stip && !wd_stip;
         mtip = mtip && !wd_mtip;
+        seip = seip && !wd_seip;
       }
       // CSR_NONE with mip_we asserted writes nothing: the latch holds.
     }
@@ -295,6 +307,7 @@ class ShadowInterrupt {
     sw_msip_ = msip;
     sw_stip_ = stip;
     sw_mtip_ = mtip;
+    sw_seip_ = seip;
     halted_ = halted_d;
   }
 
@@ -316,6 +329,7 @@ class ShadowInterrupt {
   bool sw_msip_ = false;
   bool sw_stip_ = false;
   bool sw_mtip_ = false;
+  bool sw_seip_ = false;
   bool halted_ = false;
   uint8_t irq_ctr_ = 0;
   uint8_t halt_cycles_ = 0;

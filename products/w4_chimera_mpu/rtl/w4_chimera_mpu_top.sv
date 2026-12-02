@@ -29,7 +29,7 @@
 module w4_chimera_mpu_top #(
     parameter int unsigned                HART_ID         = 0,
     parameter logic [63:0]                RESET_PC        = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
-    parameter w4_chimera_mpu_pkg::w4_sku_e  SKU           = w4_chimera_mpu_pkg::SKU_STANDARD,
+    parameter w4_chimera_mpu_pkg::w4_sku_e  SKU           = w4_chimera_mpu_pkg::W4_DEFAULT_SKU,
     parameter w4_chimera_mpu_pkg::w4_node_e NODE          = w4_chimera_mpu_pkg::NODE_NANGATE45,
     parameter bit                         ZTSO_SNOOP_EN   = w4_chimera_mpu_pkg::W4_ZTSO_SNOOP_EN,
     parameter int unsigned                RST_SYNC_STAGES = 2,
@@ -133,6 +133,17 @@ module w4_chimera_mpu_top #(
     output logic [31:0]                   product_id_o,
     output logic [1:0]                    product_sku_o,
     output logic [2:0]                    product_node_o,
+    output logic [7:0]                    geom_decode_w_o,
+    output logic [7:0]                    geom_rename_w_o,
+    output logic [7:0]                    geom_retire_w_o,
+    output logic [15:0]                   geom_rob_n_o,
+    output logic [15:0]                   geom_prf_n_o,
+    output logic [7:0]                    geom_lq_n_o,
+    output logic [7:0]                    geom_sq_n_o,
+    output logic [7:0]                    geom_lsu_n_o,
+    output logic [7:0]                    geom_fpu_n_o,
+    output logic [7:0]                    geom_vpu_lanes_o,
+    output logic                          geom_sku_match_o,
 
     output logic [RET_N-1:0]              rvfi_valid_o,
     output logic [RET_N-1:0]              rvfi_trap_o,
@@ -150,10 +161,56 @@ module w4_chimera_mpu_top #(
     output logic [RET_N*XLEN-1:0]         rvfi_csr_wdata_o
 );
 
-  // --------------------------------------------------- Product Identity Pins
-  assign product_id_o   = w4_chimera_mpu_pkg::W4_PRODUCT_ID;
-  assign product_sku_o  = SKU;
-  assign product_node_o = NODE;
+  // ----------------------------------------- Product Identity & Geometry Lock
+  // Expose the exact elaborated mosaic_cfg_pkg geometry and check it against
+  // the selected SKU so a build can never silently elaborate a 2-wide p3 core
+  // under a W4-STD or W4-N1 SKU label.
+  localparam bit SKU_IS_N1 = (SKU == w4_chimera_mpu_pkg::SKU_N1);
+  localparam int unsigned EXP_PRF_N = SKU_IS_N1
+      ? w4_chimera_mpu_pkg::W4_N1_PRF_ENTRIES
+      : w4_chimera_mpu_pkg::W4_STD_PRF_ENTRIES;
+  localparam int unsigned EXP_FPU_N = SKU_IS_N1
+      ? w4_chimera_mpu_pkg::W4_N1_FPU_UNITS
+      : w4_chimera_mpu_pkg::W4_STD_FPU_UNITS;
+  localparam int unsigned EXP_VPU_LANES = SKU_IS_N1
+      ? w4_chimera_mpu_pkg::W4_N1_VPU_LANES
+      : w4_chimera_mpu_pkg::W4_STD_VPU_LANES;
+  localparam bit SKU_GEOM_MATCH =
+      (mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH   == w4_chimera_mpu_pkg::W4_DECODE_WIDTH) &&
+      (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH   == w4_chimera_mpu_pkg::W4_RENAME_WIDTH) &&
+      (mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH == w4_chimera_mpu_pkg::W4_DISPATCH_WIDTH) &&
+      (mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH   == w4_chimera_mpu_pkg::W4_RETIRE_WIDTH) &&
+      (mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES    == w4_chimera_mpu_pkg::W4_ROB_ENTRIES) &&
+      (mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES == EXP_PRF_N) &&
+      (mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES     == w4_chimera_mpu_pkg::W4_LQ_ENTRIES) &&
+      ((mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES    == w4_chimera_mpu_pkg::W4_SQ_ENTRIES) ||
+       (mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES    == w4_chimera_mpu_pkg::W4_SQ_ENTRIES_ALT)) &&
+      (mosaic_cfg_pkg::MOSAIC_LSU_UNITS      == w4_chimera_mpu_pkg::W4_LSU_UNITS) &&
+      (mosaic_cfg_pkg::MOSAIC_FP_UNITS       == EXP_FPU_N) &&
+      (mosaic_cfg_pkg::MOSAIC_VEC_LANES      == EXP_VPU_LANES);
+
+`ifdef W4_ENFORCE_SKU_GEOM
+  generate
+    if (!SKU_GEOM_MATCH) begin : gen_sku_geom_mismatch
+      $error("w4_chimera_mpu_top: elaborated mosaic_cfg_pkg geometry does not match selected SKU");
+    end
+  endgenerate
+`endif
+
+  assign product_id_o     = w4_chimera_mpu_pkg::W4_PRODUCT_ID;
+  assign product_sku_o    = SKU;
+  assign product_node_o   = NODE;
+  assign geom_decode_w_o  = 8'(mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH);
+  assign geom_rename_w_o  = 8'(mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH);
+  assign geom_retire_w_o  = 8'(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH);
+  assign geom_rob_n_o     = 16'(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES);
+  assign geom_prf_n_o     = 16'(mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES);
+  assign geom_lq_n_o      = 8'(mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES);
+  assign geom_sq_n_o      = 8'(mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES);
+  assign geom_lsu_n_o     = 8'(mosaic_cfg_pkg::MOSAIC_LSU_UNITS);
+  assign geom_fpu_n_o     = 8'(mosaic_cfg_pkg::MOSAIC_FP_UNITS);
+  assign geom_vpu_lanes_o = 8'(mosaic_cfg_pkg::MOSAIC_VEC_LANES);
+  assign geom_sku_match_o = SKU_GEOM_MATCH;
 
   // ------------------------------------------------ Reset Synchronizer (2-FF)
   // Asynchronous assert on rst_ni == 0, synchronous deassert after RST_SYNC_STAGES
@@ -218,10 +275,6 @@ module w4_chimera_mpu_top #(
                               (^core_imem_req.amo_op) ^ core_imem_req.aq ^
                               core_imem_req.rl;
   /* verilator lint_on UNUSEDSIGNAL */
-
-  // Combine MEIP and SEIP into core external interrupt line
-  logic irq_ext_c;
-  assign irq_ext_c = irq_meip_i || irq_seip_i;
 
   // Core internal telemetry wired to live mosaic_ztso_snoop
   logic [ROB_W-1:0]    core_head_index;
@@ -401,10 +454,11 @@ module w4_chimera_mpu_top #(
       .o_dbg_redir_bundle   (),
       .o_dbg_fetch_state    (),
 
-      // Interrupts & timer
+      // Interrupts & timer (MEIP and SEIP routed independently per Priv Spec)
       .irq_soft_i           (irq_msip_i),
       .irq_timer_i          (irq_mtip_i),
-      .irq_ext_i            (irq_ext_c),
+      .irq_ext_i            (irq_meip_i),
+      .irq_seip_i           (irq_seip_i),
       .mtime_i              (mtime_i),
 
       // CSR / FP / Vector telemetry

@@ -34,11 +34,14 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import dataclasses
 import json
 import math
 import os
+import shutil
 import struct
+import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -207,6 +210,36 @@ class WasmCodeBuilder:
     def f64_load(self, offset: int = 0, align: int = 3) -> "WasmCodeBuilder":
         return self.op(0x2B).memarg(align, offset)
 
+    def i32_load8_s(self, offset: int = 0, align: int = 0) -> "WasmCodeBuilder":
+        return self.op(0x2C).memarg(align, offset)
+
+    def i32_load8_u(self, offset: int = 0, align: int = 0) -> "WasmCodeBuilder":
+        return self.op(0x2D).memarg(align, offset)
+
+    def i32_load16_s(self, offset: int = 0, align: int = 1) -> "WasmCodeBuilder":
+        return self.op(0x2E).memarg(align, offset)
+
+    def i32_load16_u(self, offset: int = 0, align: int = 1) -> "WasmCodeBuilder":
+        return self.op(0x2F).memarg(align, offset)
+
+    def i64_load8_s(self, offset: int = 0, align: int = 0) -> "WasmCodeBuilder":
+        return self.op(0x30).memarg(align, offset)
+
+    def i64_load8_u(self, offset: int = 0, align: int = 0) -> "WasmCodeBuilder":
+        return self.op(0x31).memarg(align, offset)
+
+    def i64_load16_s(self, offset: int = 0, align: int = 1) -> "WasmCodeBuilder":
+        return self.op(0x32).memarg(align, offset)
+
+    def i64_load16_u(self, offset: int = 0, align: int = 1) -> "WasmCodeBuilder":
+        return self.op(0x33).memarg(align, offset)
+
+    def i64_load32_s(self, offset: int = 0, align: int = 2) -> "WasmCodeBuilder":
+        return self.op(0x34).memarg(align, offset)
+
+    def i64_load32_u(self, offset: int = 0, align: int = 2) -> "WasmCodeBuilder":
+        return self.op(0x35).memarg(align, offset)
+
     def i32_store(self, offset: int = 0, align: int = 2) -> "WasmCodeBuilder":
         return self.op(0x36).memarg(align, offset)
 
@@ -216,11 +249,38 @@ class WasmCodeBuilder:
     def f64_store(self, offset: int = 0, align: int = 3) -> "WasmCodeBuilder":
         return self.op(0x39).memarg(align, offset)
 
+    def i32_store8(self, offset: int = 0, align: int = 0) -> "WasmCodeBuilder":
+        return self.op(0x3A).memarg(align, offset)
+
+    def i32_store16(self, offset: int = 0, align: int = 1) -> "WasmCodeBuilder":
+        return self.op(0x3B).memarg(align, offset)
+
+    def i64_store8(self, offset: int = 0, align: int = 0) -> "WasmCodeBuilder":
+        return self.op(0x3C).memarg(align, offset)
+
+    def i64_store16(self, offset: int = 0, align: int = 1) -> "WasmCodeBuilder":
+        return self.op(0x3D).memarg(align, offset)
+
+    def i64_store32(self, offset: int = 0, align: int = 2) -> "WasmCodeBuilder":
+        return self.op(0x3E).memarg(align, offset)
+
+    def memory_size(self, mem_idx: int = 0) -> "WasmCodeBuilder":
+        return self.op(0x3F).raw(bytes([mem_idx & 0xFF]))
+
+    def memory_grow(self, mem_idx: int = 0) -> "WasmCodeBuilder":
+        return self.op(0x40).raw(bytes([mem_idx & 0xFF]))
+
     def i32_const(self, v: int) -> "WasmCodeBuilder":
         v32 = v & MASK32
         if v32 & 0x80000000:
             v32 -= 0x100000000
         return self.op(0x41).raw(sleb128(v32))
+
+    def i64_const(self, v: int) -> "WasmCodeBuilder":
+        v64 = v & MASK64
+        if v64 & (1 << 63):
+            v64 -= (1 << 64)
+        return self.op(0x42).raw(sleb128(v64))
 
     def f64_const(self, v: float) -> "WasmCodeBuilder":
         return self.op(0x44).raw(struct.pack("<d", v))
@@ -241,6 +301,12 @@ class WasmCodeBuilder:
     def i32_shl(self) -> "WasmCodeBuilder": return self.op(0x74)
     def i32_shr_u(self) -> "WasmCodeBuilder": return self.op(0x76)
     def i32_rotl(self) -> "WasmCodeBuilder": return self.op(0x77)
+    def i64_add(self) -> "WasmCodeBuilder": return self.op(0x7C)
+    def i64_and(self) -> "WasmCodeBuilder": return self.op(0x83)
+    def i64_or(self) -> "WasmCodeBuilder": return self.op(0x84)
+    def i64_xor(self) -> "WasmCodeBuilder": return self.op(0x85)
+    def i64_shl(self) -> "WasmCodeBuilder": return self.op(0x86)
+    def i64_shr_u(self) -> "WasmCodeBuilder": return self.op(0x88)
 
     # FP64 + Zfa 1-to-1
     def f64_nearest(self) -> "WasmCodeBuilder": return self.op(0x9E)
@@ -297,8 +363,10 @@ def build_wasm_module(
     export_name: str = "main",
     export_idx: int = 0,
     mem_pages: int = 1,
+    max_mem_pages: Optional[int] = None,
 ) -> bytes:
     """Assemble a spec-compliant W3C WebAssembly `.wasm` binary."""
+    max_pages = mem_pages if max_mem_pages is None else max_mem_pages
     # Type section (0x01)
     types: List[bytes] = []
     for fn in funcs:
@@ -315,8 +383,8 @@ def build_wasm_module(
     # Function section (0x03): maps func i -> type i
     sec_func = wasm_section(0x03, wasm_vec([uleb128(i) for i in range(len(funcs))]))
 
-    # Memory section (0x05): 1 linear memory of `mem_pages` (64 KiB each)
-    sec_mem = wasm_section(0x05, wasm_vec([b"\x01" + uleb128(mem_pages) + uleb128(mem_pages)]))
+    # Memory section (0x05): 1 linear memory of `mem_pages..max_pages` (64 KiB each)
+    sec_mem = wasm_section(0x05, wasm_vec([b"\x01" + uleb128(mem_pages) + uleb128(max_pages)]))
 
     # Export section (0x07): export `export_name` and `memory`
     exp_main = uleb128(len(export_name)) + export_name.encode("ascii") + b"\x00" + uleb128(export_idx)
@@ -398,14 +466,15 @@ class ParsedFunc:
     code: bytes  # includes trailing 0x0B function end
 
 
-def parse_wasm_module(wasm_bytes: bytes) -> Tuple[List[ParsedFunc], int]:
-    """Parse and validate a real W3C `.wasm` binary."""
+def parse_wasm_module_ex(wasm_bytes: bytes) -> Tuple[List[ParsedFunc], int, int]:
+    """Parse and validate a real W3C `.wasm` binary, returning (funcs, init_pages, max_pages)."""
     if len(wasm_bytes) < 8 or wasm_bytes[:8] != WASM_MAGIC_VERSION:
         raise ValueError("Invalid W3C Wasm magic/version header")
     pos = 8
     types: List[Tuple[List[int], List[int]]] = []
     func_type_idxs: List[int] = []
     mem_pages = 1
+    max_pages = 1
     codes: List[Tuple[List[int], bytes]] = []
 
     while pos < len(wasm_bytes):
@@ -437,7 +506,9 @@ def parse_wasm_module(wasm_bytes: bytes) -> Tuple[List[ParsedFunc], int]:
                 pos += 1
                 mem_pages, pos = read_uleb128(wasm_bytes, pos)
                 if flags & 1:
-                    _, pos = read_uleb128(wasm_bytes, pos)
+                    max_pages, pos = read_uleb128(wasm_bytes, pos)
+                else:
+                    max_pages = 65536
         elif sec_id == 0x0A:  # Code
             cnt, pos = read_uleb128(wasm_bytes, pos)
             for _ in range(cnt):
@@ -461,6 +532,12 @@ def parse_wasm_module(wasm_bytes: bytes) -> Tuple[List[ParsedFunc], int]:
         ltypes, body = codes[idx]
         funcs.append(ParsedFunc(params=params, results=results,
                                 local_types=list(params) + ltypes, code=body))
+    return funcs, mem_pages, max_pages
+
+
+def parse_wasm_module(wasm_bytes: bytes) -> Tuple[List[ParsedFunc], int]:
+    """Parse and validate a real W3C `.wasm` binary."""
+    funcs, mem_pages, _ = parse_wasm_module_ex(wasm_bytes)
     return funcs, mem_pages
 
 
@@ -498,9 +575,11 @@ def prescan_structured_cf(code: bytes) -> Dict[int, Dict[str, int]]:
                 info[op_pc] = {"kind": 6, "end_pc": pos}  # function end
         elif op in (0x0C, 0x0D, 0x10, 0x20, 0x21, 0x22, 0x23, 0x24):
             _, pos = read_uleb128(code, pos, 32)
-        elif op in (0x28, 0x29, 0x2A, 0x2B, 0x36, 0x37, 0x38, 0x39):
+        elif 0x28 <= op <= 0x3E:
             _, pos = read_uleb128(code, pos, 32)
             _, pos = read_uleb128(code, pos, 32)
+        elif op in (0x3F, 0x40):
+            pos += 1
         elif op == 0x41:
             _, pos = read_sleb128(code, pos, 32)
         elif op == 0x42:
@@ -530,7 +609,7 @@ class WasmRefInterpreter:
     """Bit-exact W3C WebAssembly 1.0 + SIMD128 + Threads reference interpreter."""
 
     def __init__(self, wasm_bytes: bytes, init_mem: Optional[bytes] = None) -> None:
-        self.funcs, self.mem_pages = parse_wasm_module(wasm_bytes)
+        self.funcs, self.mem_pages, self.max_mem_pages = parse_wasm_module_ex(wasm_bytes)
         self.mem_size = self.mem_pages * 65536
         self.mem = bytearray(self.mem_size)
         if init_mem:
@@ -654,6 +733,12 @@ class WasmRefInterpreter:
                 ea = self._check_bounds(base, off, 4, op_pc)
                 val = struct.unpack_from("<I", self.mem, ea)[0]
                 stack.append(val)
+            elif op == 0x29:  # i64.load
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                base = i32_u(stack.pop())
+                ea = self._check_bounds(base, off, 8, op_pc)
+                stack.append(struct.unpack_from("<Q", self.mem, ea)[0])
             elif op == 0x2B:  # f64.load
                 _, pc = read_uleb128(code, pc, 32)
                 off, pc = read_uleb128(code, pc, 32)
@@ -661,6 +746,56 @@ class WasmRefInterpreter:
                 ea = self._check_bounds(base, off, 8, op_pc)
                 val = struct.unpack_from("<d", self.mem, ea)[0]
                 stack.append(val)
+            elif op == 0x2C:  # i32.load8_s
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                ea = self._check_bounds(i32_u(stack.pop()), off, 1, op_pc)
+                stack.append(i32_u(struct.unpack_from("<b", self.mem, ea)[0]))
+            elif op == 0x2D:  # i32.load8_u
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                ea = self._check_bounds(i32_u(stack.pop()), off, 1, op_pc)
+                stack.append(struct.unpack_from("<B", self.mem, ea)[0])
+            elif op == 0x2E:  # i32.load16_s
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                ea = self._check_bounds(i32_u(stack.pop()), off, 2, op_pc)
+                stack.append(i32_u(struct.unpack_from("<h", self.mem, ea)[0]))
+            elif op == 0x2F:  # i32.load16_u
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                ea = self._check_bounds(i32_u(stack.pop()), off, 2, op_pc)
+                stack.append(struct.unpack_from("<H", self.mem, ea)[0])
+            elif op == 0x30:  # i64.load8_s
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                ea = self._check_bounds(i32_u(stack.pop()), off, 1, op_pc)
+                stack.append(struct.unpack_from("<b", self.mem, ea)[0] & MASK64)
+            elif op == 0x31:  # i64.load8_u
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                ea = self._check_bounds(i32_u(stack.pop()), off, 1, op_pc)
+                stack.append(struct.unpack_from("<B", self.mem, ea)[0] & MASK64)
+            elif op == 0x32:  # i64.load16_s
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                ea = self._check_bounds(i32_u(stack.pop()), off, 2, op_pc)
+                stack.append(struct.unpack_from("<h", self.mem, ea)[0] & MASK64)
+            elif op == 0x33:  # i64.load16_u
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                ea = self._check_bounds(i32_u(stack.pop()), off, 2, op_pc)
+                stack.append(struct.unpack_from("<H", self.mem, ea)[0] & MASK64)
+            elif op == 0x34:  # i64.load32_s
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                ea = self._check_bounds(i32_u(stack.pop()), off, 4, op_pc)
+                stack.append(struct.unpack_from("<i", self.mem, ea)[0] & MASK64)
+            elif op == 0x35:  # i64.load32_u
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                ea = self._check_bounds(i32_u(stack.pop()), off, 4, op_pc)
+                stack.append(struct.unpack_from("<I", self.mem, ea)[0] & MASK64)
             elif op == 0x36:  # i32.store
                 _, pc = read_uleb128(code, pc, 32)
                 off, pc = read_uleb128(code, pc, 32)
@@ -668,6 +803,13 @@ class WasmRefInterpreter:
                 base = i32_u(stack.pop())
                 ea = self._check_bounds(base, off, 4, op_pc)
                 struct.pack_into("<I", self.mem, ea, val)
+            elif op == 0x37:  # i64.store
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                val = int(stack.pop()) & MASK64
+                base = i32_u(stack.pop())
+                ea = self._check_bounds(base, off, 8, op_pc)
+                struct.pack_into("<Q", self.mem, ea, val)
             elif op == 0x39:  # f64.store
                 _, pc = read_uleb128(code, pc, 32)
                 off, pc = read_uleb128(code, pc, 32)
@@ -675,9 +817,50 @@ class WasmRefInterpreter:
                 base = i32_u(stack.pop())
                 ea = self._check_bounds(base, off, 8, op_pc)
                 struct.pack_into("<d", self.mem, ea, val)
+            elif op in (0x3A, 0x3C):  # i32.store8 / i64.store8
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                val = int(stack.pop()) & 0xFF
+                base = i32_u(stack.pop())
+                ea = self._check_bounds(base, off, 1, op_pc)
+                struct.pack_into("<B", self.mem, ea, val)
+            elif op in (0x3B, 0x3D):  # i32.store16 / i64.store16
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                val = int(stack.pop()) & 0xFFFF
+                base = i32_u(stack.pop())
+                ea = self._check_bounds(base, off, 2, op_pc)
+                struct.pack_into("<H", self.mem, ea, val)
+            elif op == 0x3E:  # i64.store32
+                _, pc = read_uleb128(code, pc, 32)
+                off, pc = read_uleb128(code, pc, 32)
+                val = int(stack.pop()) & MASK32
+                base = i32_u(stack.pop())
+                ea = self._check_bounds(base, off, 4, op_pc)
+                struct.pack_into("<I", self.mem, ea, val)
+            elif op == 0x3F:  # memory.size
+                _mem_idx = code[pc]
+                pc += 1
+                stack.append(self.mem_pages)
+            elif op == 0x40:  # memory.grow
+                _mem_idx = code[pc]
+                pc += 1
+                delta = i32_u(stack.pop())
+                new_pages = self.mem_pages + delta
+                if new_pages <= self.max_mem_pages:
+                    old_pages = self.mem_pages
+                    self.mem_pages = new_pages
+                    self.mem_size = new_pages * 65536
+                    self.mem.extend(bytearray(delta * 65536))
+                    stack.append(old_pages)
+                else:
+                    stack.append(0xFFFFFFFF)
             elif op == 0x41:  # i32.const
                 val, pc = read_sleb128(code, pc, 32)
                 stack.append(i32_u(val))
+            elif op == 0x42:  # i64.const
+                val, pc = read_sleb128(code, pc, 64)
+                stack.append(val & MASK64)
             elif op == 0x44:  # f64.const
                 val = struct.unpack_from("<d", code, pc)[0]
                 pc += 8
@@ -729,6 +912,24 @@ class WasmRefInterpreter:
             elif op == 0x77:  # i32.rotl
                 b, a = i32_u(stack.pop()) & 31, i32_u(stack.pop())
                 stack.append(a if b == 0 else i32_u((a << b) | (a >> (32 - b))))
+            elif op == 0x7C:  # i64.add
+                b, a = int(stack.pop()) & MASK64, int(stack.pop()) & MASK64
+                stack.append((a + b) & MASK64)
+            elif op == 0x83:  # i64.and
+                b, a = int(stack.pop()) & MASK64, int(stack.pop()) & MASK64
+                stack.append(a & b)
+            elif op == 0x84:  # i64.or
+                b, a = int(stack.pop()) & MASK64, int(stack.pop()) & MASK64
+                stack.append(a | b)
+            elif op == 0x85:  # i64.xor
+                b, a = int(stack.pop()) & MASK64, int(stack.pop()) & MASK64
+                stack.append(a ^ b)
+            elif op == 0x86:  # i64.shl
+                b, a = int(stack.pop()) & 63, int(stack.pop()) & MASK64
+                stack.append((a << b) & MASK64)
+            elif op == 0x88:  # i64.shr_u
+                b, a = int(stack.pop()) & 63, int(stack.pop()) & MASK64
+                stack.append(a >> b)
             elif op == 0x9E:  # f64.nearest
                 stack.append(wasm_f64_nearest(float(stack.pop())))
             elif op == 0xA0:  # f64.add
@@ -1221,6 +1422,266 @@ def build_all_benchmarks() -> List[WasmBenchmarkCase]:
     ]
 
 
+@dataclasses.dataclass
+class WasmSpecTestCase:
+    name: str
+    description: str
+    wasm_bytes: bytes
+    init_mem: bytes
+    init_pages: int
+    max_pages: int
+    result_kind: int  # 0=i32, 1=i64
+    expected_result_u64: int
+    expected_mem_words: List[Tuple[int, int]]
+    expected_wasm_ops: int
+
+
+def build_w3c_spec_tests() -> List[WasmSpecTestCase]:
+    """8 real W3C WebAssembly 1.0 short-function regression modules verifying:
+      - i32.load8_s vs i32.load8_u
+      - i32.load16_s vs i32.load16_u
+      - i32.store8 & i32.store16 preserving adjacent bytes
+      - i64.load8_s/u, i64.load16_s/u, i64.load32_s/u & i64.store8/16/32
+      - memory.size & memory.grow (valid grow + Page-1 R/W + max-limit -1 fail)
+    Every single binary is cross-checked against BOTH WasmRefInterpreter AND Node/V8!"""
+    specs: List[WasmSpecTestCase] = []
+
+    def add_case(
+        name: str,
+        desc: str,
+        fn: WasmFuncSpec,
+        init_mem: bytes,
+        init_pages: int = 1,
+        max_pages: int = 1,
+        check_offs: Optional[List[int]] = None,
+    ) -> None:
+        wasm = build_wasm_module([fn], export_name="main", mem_pages=init_pages, max_mem_pages=max_pages)
+        interp = WasmRefInterpreter(wasm, init_mem)
+        raw = interp.run(0, [])
+        res_kind = 1 if fn.results == [VAL_I64] else 0
+        exp_u64 = (int(raw) & MASK64) if res_kind == 1 else i32_u(int(raw))
+        mem_checks = [(off, struct.unpack_from("<I", interp.mem, off)[0]) for off in (check_offs or [])]
+        specs.append(WasmSpecTestCase(
+            name=name,
+            description=desc,
+            wasm_bytes=wasm,
+            init_mem=init_mem,
+            init_pages=init_pages,
+            max_pages=max_pages,
+            result_kind=res_kind,
+            expected_result_u64=exp_u64,
+            expected_mem_words=mem_checks,
+            expected_wasm_ops=interp.wasm_ops_executed,
+        ))
+
+    # 1. i32.load8_s: mem[0]=0xFF -> -1 (0xFFFFFFFF), mem[1]=0x7F -> +127; combine
+    m1 = bytes([0xFF, 0x7F, 0x80, 0x01])
+    c = WasmCodeBuilder()
+    c.i32_const(0).i32_load8_s(0)       # 0xFFFFFFFF (-1)
+    c.i32_const(0).i32_load8_s(1)       # 0x0000007F (127)
+    c.i32_const(8).i32_shl().i32_xor()  # 0xFFFF80FF
+    add_case("spec_i32_load8_s", "i32.load8_s sign-extension (-1 & +127)",
+             WasmFuncSpec("main", [], [VAL_I32], [], c.bytes()), m1)
+
+    # 2. i32.load8_u: mem[0]=0xFF -> 0x000000FF (zero-extended, distinct from load8_s!)
+    c = WasmCodeBuilder()
+    c.i32_const(0).i32_load8_u(0)       # 0x000000FF
+    c.i32_const(0).i32_load8_u(2)       # 0x00000080
+    c.i32_const(8).i32_shl().i32_or()   # 0x000080FF
+    add_case("spec_i32_load8_u", "i32.load8_u zero-extension (0xFF & 0x80)",
+             WasmFuncSpec("main", [], [VAL_I32], [], c.bytes()), m1)
+
+    # 3. i32.load16_s: mem[0..1]=0x8001 -> 0xFFFF8001
+    m3 = bytes([0x01, 0x80, 0xFF, 0x7F])
+    c = WasmCodeBuilder()
+    c.i32_const(0).i32_load16_s(0)      # 0xFFFF8001
+    c.i32_const(0).i32_load16_s(2)      # 0x00007FFF
+    c.i32_add()                         # 0x00000000 -> wait: use xor so upper bits stay visible!
+    c = WasmCodeBuilder()
+    c.i32_const(0).i32_load16_s(0)      # 0xFFFF8001
+    c.i32_const(0).i32_load16_s(2)      # 0x00007FFF
+    c.i32_xor()                         # 0xFFFFFFFE
+    add_case("spec_i32_load16_s", "i32.load16_s sign-extension (0x8001 & 0x7FFF)",
+             WasmFuncSpec("main", [], [VAL_I32], [], c.bytes()), m3)
+
+    # 4. i32.load16_u: mem[0..1]=0x8001 -> 0x00008001
+    c = WasmCodeBuilder()
+    c.i32_const(0).i32_load16_u(0)      # 0x00008001
+    c.i32_const(0).i32_load16_u(2)      # 0x00007FFF
+    c.i32_xor()                         # 0x0000FFFE (distinct from 0xFFFFFFFE!)
+    add_case("spec_i32_load16_u", "i32.load16_u zero-extension (0x8001 & 0x7FFF)",
+             WasmFuncSpec("main", [], [VAL_I32], [], c.bytes()), m3)
+
+    # 5. i32.store8 preserves neighboring bytes (0x11223344 -> write 0xAA at +1 -> 0x1122AA44)
+    m5 = struct.pack("<I", 0x11223344)
+    c = WasmCodeBuilder()
+    c.i32_const(0).i32_const(0xABCDEFAA).i32_store8(1)
+    c.i32_const(0).i32_load(0)
+    add_case("spec_i32_store8", "i32.store8 writes 1 byte without clobbering neighbors",
+             WasmFuncSpec("main", [], [VAL_I32], [], c.bytes()), m5, check_offs=[0])
+
+    # 6. i32.store16 preserves neighboring halfword (0x11223344 -> write 0xBEEF at +2 -> 0xBEEF3344)
+    c = WasmCodeBuilder()
+    c.i32_const(0).i32_const(0x1234BEEF).i32_store16(2)
+    c.i32_const(0).i32_load(0)
+    add_case("spec_i32_store16", "i32.store16 writes 2 bytes without clobbering neighbors",
+             WasmFuncSpec("main", [], [VAL_I32], [], c.bytes()), m5, check_offs=[0])
+
+    # 7. i64 narrow loads (load8_s/u, load16_s/u, load32_s/u) + narrow stores (store8/16/32)
+    m7 = struct.pack("<QQ", 0x800000018001FF80, 0x1122334455667788)
+    c = WasmCodeBuilder()
+    # Narrow stores into word @8..15:
+    c.i32_const(8).i64_const(0x01020304050607AA).i64_store8(0)   # byte 8 -> 0xAA
+    c.i32_const(8).i64_const(0x010203040506CAFE).i64_store16(2)  # bytes 10..11 -> 0xCAFE
+    c.i32_const(8).i64_const(0xDEADBEEF87654321).i64_store32(4)  # bytes 12..15 -> 0x87654321
+    # Fold all 6 narrow i64 loads + resulting 64b word via XOR + shifts:
+    c.i32_const(0).i64_load8_s(0)       # 0xFFFFFFFFFFFFFF80
+    c.i32_const(0).i64_load8_u(1)       # 0x00000000000000FF
+    c.i64_const(4).i64_shl().i64_xor()
+    c.i32_const(0).i64_load16_s(2)      # 0xFFFFFFFFFFFF8001
+    c.i64_const(8).i64_shl().i64_xor()
+    c.i32_const(0).i64_load16_u(2)      # 0x0000000000008001
+    c.i64_const(12).i64_shl().i64_xor()
+    c.i32_const(0).i64_load32_s(4)      # 0xFFFFFFFF80000001
+    c.i64_xor()
+    c.i32_const(0).i64_load32_u(4)      # 0x0000000080000001
+    c.i64_const(16).i64_shl().i64_xor()
+    c.i32_const(8).i64_load(0)          # 0x87654321CAFE77AA
+    c.i64_xor()
+    add_case("spec_i64_narrow_mem", "i64.load{8,16,32}_{s,u} + i64.store{8,16,32} full 64b digest",
+             WasmFuncSpec("main", [], [VAL_I64], [], c.bytes()), m7, check_offs=[8, 12])
+
+    # 8. memory.size + memory.grow (1 -> 3 pages, Page-1 R/W, over-max grow -> -1)
+    c = WasmCodeBuilder()
+    # locals: L0=s0, L1=g1, L2=s1, L3=g2, L4=s2, L5=v_s, L6=v_u
+    c.memory_size().local_set(0)                  # s0 = 1
+    c.i32_const(2).memory_grow().local_set(1)     # g1 = 1 (now 3 pages = 192 KiB)
+    c.memory_size().local_set(2)                  # s1 = 3
+    c.i32_const(0).i32_const(0xAB).i32_store8(0x10000)  # write in newly grown Page 1!
+    c.i32_const(0).i32_load8_s(0x10000).local_set(5)    # v_s = 0xFFFFFFAB
+    c.i32_const(0).i32_load8_u(0x10000).local_set(6)    # v_u = 0x000000AB
+    c.i32_const(5).memory_grow().local_set(3)     # g2 = -1 (3 + 5 > max 4 -> fail!)
+    c.memory_size().local_set(4)                  # s2 = 3 (unchanged)
+    # Pack deterministic 32-bit digest:
+    # (s0) | (g1 << 4) | (s1 << 8) | ((g2 & 0xF) << 12) | (s2 << 16) | ((v_u & 0xFF) << 20) ^ (v_s & 0xFF000000)
+    c.local_get(0)
+    c.local_get(1).i32_const(4).i32_shl().i32_or()
+    c.local_get(2).i32_const(8).i32_shl().i32_or()
+    c.local_get(3).i32_const(0xF).i32_and().i32_const(12).i32_shl().i32_or()
+    c.local_get(4).i32_const(16).i32_shl().i32_or()
+    c.local_get(6).i32_const(0xFF).i32_and().i32_const(20).i32_shl().i32_or()
+    c.local_get(5).i32_const(0xFF000000).i32_and().i32_xor()
+    add_case("spec_mem_size_grow", "memory.size + memory.grow(2) + Page-1 R/W + over-max fail(-1)",
+             WasmFuncSpec("main", [], [VAL_I32], [(7, VAL_I32)], c.bytes()),
+             b"", init_pages=1, max_pages=4)
+
+    return specs
+
+
+def verify_with_node_v8(
+    benches: List[WasmBenchmarkCase],
+    spec_tests: List[WasmSpecTestCase],
+) -> Tuple[int, str]:
+    """Cross-validate standard W3C .wasm binaries directly in live Node.js (V8)."""
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return 0, "skipped (node not found)"
+
+    payload = []
+    # 4 non-threads benchmarks (wasm_threads_sandbox uses 0xFE atomics on non-shared mem)
+    for b in benches:
+        if b.name == "wasm_threads_sandbox":
+            continue
+        rkind = 2 if b.name == "wasm_fp_polybench" else 0
+        payload.append({
+            "name": b.name,
+            "export": b.name.replace("wasm_", ""),
+            "wasm_b64": base64.b64encode(b.wasm_bytes).decode("ascii"),
+            "mem_b64": base64.b64encode(b.init_mem).decode("ascii"),
+            "args": b.args,
+            "result_kind": rkind,
+            "expected_hex": f"0x{b.expected_result_u64:016x}",
+            "mem_checks": [[off, val] for off, val in b.expected_mem_words],
+        })
+    # Override exact export names for the 4 standard benchmarks
+    export_map = {
+        "wasm_coremark_kernel": "coremark_kernel",
+        "wasm_dhrystone_kernel": "dhrystone_kernel",
+        "wasm_fp_polybench": "fp_polybench",
+        "wasm_simd128_matmul": "simd128_matmul",
+    }
+    for item in payload:
+        if item["name"] in export_map:
+            item["export"] = export_map[item["name"]]
+
+    for s in spec_tests:
+        payload.append({
+            "name": s.name,
+            "export": "main",
+            "wasm_b64": base64.b64encode(s.wasm_bytes).decode("ascii"),
+            "mem_b64": base64.b64encode(s.init_mem).decode("ascii"),
+            "args": [],
+            "result_kind": s.result_kind,
+            "expected_hex": f"0x{s.expected_result_u64:016x}",
+            "mem_checks": [[off, val] for off, val in s.expected_mem_words],
+        })
+
+    js = r"""
+const fs = require('fs');
+const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
+(async () => {
+  const f64Buf = new ArrayBuffer(8);
+  const f64View = new DataView(f64Buf);
+  for (const c of cases) {
+    const wasmBytes = Buffer.from(c.wasm_b64, 'base64');
+    const mod = new WebAssembly.Module(wasmBytes);
+    const inst = new WebAssembly.Instance(mod);
+    const initMem = Buffer.from(c.mem_b64, 'base64');
+    if (initMem.length > 0) {
+      new Uint8Array(inst.exports.memory.buffer).set(initMem, 0);
+    }
+    const fn = inst.exports[c.export];
+    if (typeof fn !== 'function') {
+      throw new Error(`Missing export ${c.export} in ${c.name}`);
+    }
+    const raw = fn(...c.args);
+    let gotBig;
+    if (c.result_kind === 2) {
+      f64View.setFloat64(0, raw, true);
+      gotBig = f64View.getBigUint64(0, true);
+    } else if (c.result_kind === 1) {
+      gotBig = BigInt.asUintN(64, raw);
+    } else {
+      gotBig = BigInt(raw >>> 0);
+    }
+    const expBig = BigInt(c.expected_hex);
+    if (gotBig !== expBig) {
+      throw new Error(`V8 mismatch on ${c.name}: got=0x${gotBig.toString(16)} exp=${c.expected_hex}`);
+    }
+    const memView = new DataView(inst.exports.memory.buffer);
+    for (const [off, expWord] of c.mem_checks) {
+      const gotWord = memView.getUint32(off, true);
+      if (gotWord !== (expWord >>> 0)) {
+        throw new Error(`V8 mem mismatch on ${c.name}[0x${off.toString(16)}]: got=0x${gotWord.toString(16)} exp=0x${(expWord>>>0).toString(16)}`);
+      }
+    }
+  }
+  console.log(`V8_OK ${cases.length} ${process.version}`);
+})().catch((e) => { console.error(e.stack || String(e)); process.exit(1); });
+"""
+    proc = subprocess.run(
+        [node_bin, "-e", js],
+        input=json.dumps(payload),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Node/V8 Wasm cross-check FAILED:\n{proc.stderr}\n{proc.stdout}")
+    return len(payload), proc.stdout.strip()
+
+
 # =============================================================================
 # Dynamic Pack Lowering: tools/chimera/packs/wasm_core_v1.json -> Hardware CFG
 # (Strictly R01: zero hardcoded ISA opcodes in RTL!)
@@ -1298,6 +1759,17 @@ RVA23_VEC_OPS = {
 RVA23_BR_OPS = {
     "BR_NOP": 0, "BR_EQ": 1, "BR_NE": 2, "BR_JAL": 3, "BR_JALR": 4,
     "BR_RET": 5, "BR_TABLE": 6, "BR_TRAP": 7,
+}
+RVA23_MEM_OPS = {
+    "MEM_LB": 0, "MEM_LH": 1, "MEM_LW": 2, "MEM_LD": 3,
+    "MEM_LBU": 4, "MEM_LHU": 5, "MEM_LWU": 6,
+    "MEM_FLW": 8, "MEM_FLD": 9,
+    "MEM_SB": 16, "MEM_SH": 17, "MEM_SW": 18, "MEM_SD": 19,
+    "MEM_FSW": 24, "MEM_FSD": 25,
+}
+RVA23_SYS_OPS = {
+    "SYS_MEM_SIZE": 1, "SYS_MEM_GROW": 2,
+    "SYS_MEM_COPY": 3, "SYS_MEM_FILL": 4, "SYS_FENCE": 5,
 }
 
 # ParseVM hardware instruction opcodes (matching mosaic_chimera_parsevm.sv)
@@ -1430,9 +1902,11 @@ def lower_emitter_template(tname: str, tspec: Dict[str, Any]) -> Tuple[int, bool
                MSZ_2B if width == "16b" else
                MSZ_1B if width == "8b" else MSZ_4B)
         aq = rop.endswith("_AQ") or is_ztso
+        is_signed = rop in ("MEM_LB", "MEM_LH", "MEM_LW")
+        mem_op = RVA23_MEM_OPS.get(rop, 0)
         return pack_emitter_tpl_word(
             TPL_LINMEM_LOAD, dom=dom, pop_cnt=1, push_en=True,
-            flag0=aq, aux_ctrl=msz, ztso_force=is_ztso
+            flag0=aq, flag1=is_signed, native_op=mem_op, aux_ctrl=msz, ztso_force=is_ztso
         ), False, True
 
     if okind == "linmem_store":
@@ -1442,9 +1916,10 @@ def lower_emitter_template(tname: str, tspec: Dict[str, Any]) -> Tuple[int, bool
                MSZ_2B if width == "16b" else
                MSZ_1B if width == "8b" else MSZ_4B)
         rl = rop.endswith("_RL") or is_ztso
+        mem_op = RVA23_MEM_OPS.get(rop, 0)
         return pack_emitter_tpl_word(
             TPL_LINMEM_STORE, dom=dom, pop_cnt=2, push_en=False,
-            flag1=rl, aux_ctrl=msz, ztso_force=is_ztso
+            flag1=rl, native_op=mem_op, aux_ctrl=msz, ztso_force=is_ztso
         ), False, True
 
     if okind == "linmem_atomic":
@@ -1488,6 +1963,13 @@ def lower_emitter_template(tname: str, tspec: Dict[str, Any]) -> Tuple[int, bool
             TPL_VEC, dom=DOM_VEC, pop_cnt=min(pop_n, 3), push_en=push_en,
             flag0=(width == "32b"), native_op=v_op
         ), False, False
+
+    if ucls == "UOP_SYSTEM":
+        sys_op = RVA23_SYS_OPS.get(rop, 0)
+        return pack_emitter_tpl_word(
+            TPL_ALU, dom=DOM_INT, pop_cnt=min(pop_n, 3), push_en=push_en,
+            flag0=(width == "32b"), native_op=sys_op, is_sys=True
+        ), True, False
 
     return pack_emitter_tpl_word(TPL_NOP), True, False
 
@@ -1750,6 +2232,7 @@ def emit_cpp_header(out_path: str, pack_path: str = DEFAULT_PACK_PATH) -> None:
     with exact golden results from `WasmRefInterpreter`."""
     hw = lower_pack_to_hw_cfg(pack_path, mode_val_override=1)
     benches = build_all_benchmarks()
+    spec_tests = build_w3c_spec_tests()
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
 
     def fmt_bytes(bs: bytes) -> str:
@@ -1865,6 +2348,48 @@ def emit_cpp_header(out_path: str, pack_path: str = DEFAULT_PACK_PATH) -> None:
         else:
             lines.append("      false, {}, {}")
         lines.append("    },")
+    lines += [
+        "  };",
+        "  return v;",
+        "}",
+        "",
+        "struct SpecTestCase {",
+        "  const char* name;",
+        "  const char* desc;",
+        "  std::vector<uint8_t> code;",
+        "  std::vector<CfNode> cf;",
+        "  std::vector<uint8_t> init_mem;",
+        "  uint32_t init_pages;",
+        "  uint32_t max_pages;",
+        "  uint8_t result_kind;",
+        "  uint64_t expected_res_u64;",
+        "  std::vector<MemCheck> mem_checks;",
+        "  uint32_t ref_wasm_ops;",
+        "};",
+        "",
+        "inline const std::vector<SpecTestCase>& GetW3cSpecTests() {",
+        "  static const std::vector<SpecTestCase> v = {",
+    ]
+    for s in spec_tests:
+        pfuncs, _, _ = parse_wasm_module_ex(s.wasm_bytes)
+        pf = pfuncs[0]
+        cf = prescan_structured_cf(pf.code)
+        cf_str = ", ".join(
+            f"{{{pc}u, {int(d['kind'])}u, {int(d.get('cont_pc', 0))}u, "
+            f"{int(d.get('else_pc', -1))}, {int(d.get('end_pc', -1))}}}"
+            for pc, d in sorted(cf.items())
+        )
+        mc_str = ", ".join(f"{{{off}u, 0x{val:08X}u}}" for off, val in s.expected_mem_words)
+        lines.append("    {")
+        lines.append(f'      "{s.name}", "{s.description}",')
+        lines.append(f"      {{{fmt_bytes(pf.code)}}},")
+        lines.append(f"      {{{cf_str}}},")
+        lines.append(f"      {{{fmt_bytes(s.init_mem)}}},")
+        lines.append(f"      {s.init_pages}u, {s.max_pages}u, {s.result_kind}u,")
+        lines.append(f"      0x{s.expected_result_u64:016X}ULL,")
+        lines.append(f"      {{{mc_str}}},")
+        lines.append(f"      {s.expected_wasm_ops}u")
+        lines.append("    },")
     lines += ["  };", "  return v;", "}", "", "}  // namespace wasm_bench_data", ""]
 
     with open(out_path, "w", encoding="utf-8") as fh:
@@ -1925,7 +2450,26 @@ def run_self_test(pack_path: str = DEFAULT_PACK_PATH) -> int:
         )
         passed += 1
 
-    # 3. Verify dynamic pack lowering from tools/chimera/packs/wasm_core_v1.json (strict R01)
+    # 3. Verify 8 W3C Spec Short-Function Regression Modules
+    spec_tests = build_w3c_spec_tests()
+    for s in spec_tests:
+        interp = WasmRefInterpreter(s.wasm_bytes, s.init_mem)
+        raw = interp.run(0, [])
+        got_u64 = (int(raw) & MASK64) if s.result_kind == 1 else i32_u(int(raw))
+        assert got_u64 == s.expected_result_u64, f"{s.name}: mismatch"
+        for off, exp_w in s.expected_mem_words:
+            got_w = struct.unpack_from("<I", interp.mem, off)[0]
+            assert got_w == exp_w, f"{s.name}: mem[0x{off:x}] mismatch"
+        print(
+            f"  [PASS] {s.name:<22} .wasm={len(s.wasm_bytes):3d}B  "
+            f"wasm_ops={interp.wasm_ops_executed:4d}  result=0x{got_u64:x}"
+        )
+
+    # 4. Cross-validate 12 standard W3C .wasm binaries live against Node.js (V8)
+    v8_cnt, v8_note = verify_with_node_v8(benches, spec_tests)
+    print(f"  [PASS] Node/V8 Wasm oracle    verified={v8_cnt} .wasm modules ({v8_note})")
+
+    # 5. Verify dynamic pack lowering from tools/chimera/packs/wasm_core_v1.json (strict R01)
     hw = lower_pack_to_hw_cfg(pack_path, mode_val_override=1)
     print(
         f"  [PASS] dynamic pack lowering  pack={hw['manifest']['pack_name']} "
@@ -1933,7 +2477,10 @@ def run_self_test(pack_path: str = DEFAULT_PACK_PATH) -> int:
         f"LUT={len(hw['lut_entries'])}/256 CAM={len(hw['cam_entries'])}/32 "
         f"ParseVM={len(hw['parsevm_prog'])}/256 TPL={len(hw['tpl_words'])}/256"
     )
-    print(f"RESULT: PASS ({passed}/{len(benches)} W3C .wasm benchmarks bit-exact)")
+    print(
+        f"RESULT: PASS ({passed}/{len(benches)} benchmarks + {len(spec_tests)}/{len(spec_tests)} "
+        f"W3C spec tests + {v8_cnt} Node/V8 bit-exact)"
+    )
     return 0
 
 

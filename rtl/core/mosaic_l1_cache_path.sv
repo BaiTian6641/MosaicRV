@@ -888,8 +888,16 @@ module mosaic_l1_cache_path #(
   // device address appears on the memory side as a line refill.
   assign cacheable_c = en_i && !cpu_req_i.amo;
 `else
+  // Legacy non-SZ_DBL fetch at the final 2 bytes of a cache line (offset ==
+  // LINE_BYTES-2, e.g. 0x3e in a 64B line) straddles a cache-line boundary.
+  // Bypassing that rare 1-in-32 line-crossing narrow fetch to the 2-beat
+  // stitching memory bus guarantees bit-exact upper-halfword assembly while
+  // keeping all intra-line PC%8==6 fetches hitting at full speed in L1I.
+  logic fetch_cross_line_c;
+  assign fetch_cross_line_c = IS_FETCH && (cpu_req_i.size != mosaic_pkg::SZ_DBL) &&
+                              (cpu_req_i.addr[OFFSET_BITS-1:0] > OFFSET_BITS'(LINE_BYTES - 4));
   assign cacheable_c = en_i && mosaic_cfg_pkg::mosaic_pa_cacheable(cpu_req_i.addr) &&
-                       !cpu_req_i.amo && (cpu_req_pbmt_i == 2'b00);
+                       !cpu_req_i.amo && (cpu_req_pbmt_i == 2'b00) && !fetch_cross_line_c;
 `endif
   assign req_block_c = kill_c || inv_pending_q || snoop_inv_pending_q || snoop_flush_all_q ||
                        (!IS_FETCH && inv_valid_i);
@@ -953,8 +961,15 @@ module mosaic_l1_cache_path #(
   end
 
   // ------------------------------------------------------- capture and hold
-  logic [31:0] cap_shifted;
-  assign cap_shifted = 32'(cache_cpu_resp_rdata >> (8 * owner_off_q[cache_owner_c]));
+  // Extract 32-bit fetch payload from the full L1I cache line when available
+  // so 32-bit instructions starting at PC%8==6 within a cache line read their
+  // upper 16 bits from the next doubleword instead of zero-truncating.
+  logic [LINE_BITS+15:0] cap_line_pad;
+  logic [31:0]           cap_shifted;
+  assign cap_line_pad = {16'd0, cache_cpu_resp_line};
+  assign cap_shifted  = (IS_FETCH && cache_cpu_resp_line_valid)
+                      ? cap_line_pad[int'(owner_addr_q[cache_owner_c][OFFSET_BITS-1:0]) * 8 +: 32]
+                      : 32'(cache_cpu_resp_rdata >> (8 * owner_off_q[cache_owner_c]));
 
   // The memory service is intentionally ID-less and single-outstanding. A
   // bypass gets this port only after cache/bridge/held-owner drain; all bridge

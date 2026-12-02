@@ -560,6 +560,7 @@ module mosaic_core #(
     input  logic                        irq_soft_i,
     input  logic                        irq_timer_i,
     input  logic                        irq_ext_i,
+    input  logic                        irq_seip_i = 1'b0,
     input  logic [CORE_XLEN-1:0]        mtime_i,
 
     // The CSR file's architectural state, so a case can state what a trap left
@@ -14880,6 +14881,7 @@ module mosaic_core #(
       .irq_soft_i         (irq_soft_i),
       .irq_timer_i        (irq_timer_i),
       .irq_ext_i          (irq_ext_i),
+      .irq_seip_i         (irq_seip_i),
       .mie_i              (o_csr_mie),
       .mideleg_i          (csr_mideleg),
       .mstatus_mie_i      (o_csr_mstatus[3]),

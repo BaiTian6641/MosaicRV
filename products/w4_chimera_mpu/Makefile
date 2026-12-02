@@ -7,11 +7,19 @@
 # ============================================================================
 
 REPO_ROOT    := $(abspath ../..)
-PROFILE      ?= p3
-GEN_RTL_DIR  := $(REPO_ROOT)/build/$(PROFILE)/rtl
+SKU          ?= W4_STD
+BUILD_DIR    := build
+SKU_OUT_DIR  := $(BUILD_DIR)/sku_$(SKU)
+GEN_RTL_DIR  := $(SKU_OUT_DIR)/rtl
+GEN_SIM_DIR  := $(SKU_OUT_DIR)/sim
 CORE_RTL_DIR := $(REPO_ROOT)/rtl/core
 COMM_RTL_DIR := $(REPO_ROOT)/rtl/common
-BUILD_DIR    := build
+
+ifeq ($(SKU),W4_N1)
+  SKU_DEFS   := -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_N1
+else
+  SKU_DEFS   := -DW4_ENFORCE_SKU_GEOM
+endif
 
 VERILATOR    ?= verilator
 SLANG_TIDY   ?= slang-tidy
@@ -19,7 +27,7 @@ SBY          ?= sby
 PYTHON       ?= python3
 BUILD_JOBS   ?= 8
 
-INC_FLAGS    := -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl -Ibus
+INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl -Ibus
 VLIB_FLAGS   := -y $(CORE_RTL_DIR) -y $(COMM_RTL_DIR)
 
 CORE_PKGS    := $(CORE_RTL_DIR)/mosaic_pkg.sv $(CORE_RTL_DIR)/mosaic_uop_pkg.sv
@@ -131,24 +139,23 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
 VLINT_FLAGS  := --lint-only -Wall -Wno-DECLFILENAME
 CORE_VLT     := verify/mosaic_core_lint.vlt
 
-.PHONY: help ensure-manifest lint formal sim-axi4 sim-wb sim-w1-mcu synth-bridges synth-ihp-cmos5l verify clean
+.PHONY: help ensure-manifest lint formal sim-axi4 sim-elf-axi4 sim-wb sim-w1-mcu synth-bridges synth-ihp-cmos5l verify clean
 
 help:
-	@echo "MosaicRV W4-Chimera-MPU Product Targets:"
+	@echo "MosaicRV W4-Chimera-MPU Product Targets (SKU=W4_STD|W4_N1):"
 	@echo "  make lint              Verilator -Wall + slang-tidy on all product RTL"
 	@echo "  make formal            Run all 3 SBY formal suites (incl. AXI4 mutant KILLED)"
-	@echo "  make sim-axi4          Build & run live w4_chimera_mpu_axi4_top Verilator boot sim"
-	@echo "  make sim-wb            Build & run live w4_chimera_mpu_wishbone_top Verilator boot sim"
+	@echo "  make sim-axi4          Build & run live w4_chimera_mpu_axi4_top 5-part regression"
+	@echo "  make sim-elf-axi4      Run 3 real RVA23/RVV ELFs on w4_chimera_mpu_axi4_top vs Spike"
+	@echo "  make sim-wb            Build & run live w4_chimera_mpu_wishbone_top 5-part regression"
 	@echo "  make sim-w1-mcu        Build & run live w1_mosaic_mcu_wb_macro differential boot sim"
 	@echo "  make synth-bridges     Native Yosys read_slang synth on Nangate45 & Sky130HD"
 	@echo "  make synth-ihp-cmos5l  Native Yosys read_slang synth on IHP SG13CMOS5L node wrappers"
-	@echo "  make verify            Run lint + formal + sim-axi4 + sim-wb + sim-w1-mcu + synth-bridges + synth-ihp-cmos5l"
+	@echo "  make verify            Run lint + formal + sim-axi4 + sim-elf-axi4 + sim-wb + sim-w1-mcu + synth-*"
 	@echo "  make clean             Remove local build/ directory"
 
 ensure-manifest:
-	@if [ ! -f "$(GEN_RTL_DIR)/mosaic_cfg_pkg.svh" ]; then \
-	  $(MAKE) -C "$(REPO_ROOT)" PROFILE=$(PROFILE) manifest; \
-	fi
+	@$(PYTHON) scripts/gen_product_manifest.py --sku $(SKU) --out $(SKU_OUT_DIR)
 
 # ---------------------------------------------------------------------- Lint
 lint: ensure-manifest
@@ -196,32 +203,51 @@ formal:
 
 # ---------------------------------------------------- Live Verilator Product Boot
 sim-axi4: ensure-manifest
-	@mkdir -p $(BUILD_DIR)/sim_axi4
+	@mkdir -p $(SKU_OUT_DIR)/sim_axi4
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
 	  -Wall -Wno-DECLFILENAME \
-	  --Mdir $(BUILD_DIR)/sim_axi4 \
+	  --Mdir $(SKU_OUT_DIR)/sim_axi4 \
 	  -o sim_w4_axi4 \
 	  --top-module w4_chimera_mpu_axi4_top \
 	  $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) \
-	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify)" \
+	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify) -I$(abspath $(GEN_SIM_DIR))" \
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) \
 	  bus/w4_chimera_mpu_axi4_bridge.sv bus/w4_chimera_mpu_axi4_top.sv \
 	  verify/tb_w4_axi4.cpp
-	./$(BUILD_DIR)/sim_axi4/sim_w4_axi4
+	./$(SKU_OUT_DIR)/sim_axi4/sim_w4_axi4
+
+sim-elf-axi4: sim-axi4
+	@echo "=== Running 3 real RVA23/RVV ELFs on w4_chimera_mpu_axi4_top (SKU=$(SKU)) vs Spike golden ==="
+	./$(SKU_OUT_DIR)/sim_axi4/sim_w4_axi4 \
+	  --elf $(REPO_ROOT)/tests/benchmarks/elf/coremark_perf_rva23.elf \
+	  --cache 1 --bpu 1 --fast 1 \
+	  --sig0 0x434f524500000000 --sig1 0xe9f5e7141fd78e3a \
+	  --sig2 0x0000e71400000001 --sig3 0x434f52454d41524b
+	./$(SKU_OUT_DIR)/sim_axi4/sim_w4_axi4 \
+	  --elf $(REPO_ROOT)/tests/benchmarks/elf/dhrystone_rva23.elf \
+	  --cache 1 --bpu 1 --fast 1 \
+	  --sig0 0x4448525900170000 --sig1 0x6b705f33111484ff \
+	  --sig2 0x000000c800000017 --sig3 0x4448525953544f4e
+	./$(SKU_OUT_DIR)/sim_axi4/sim_w4_axi4 \
+	  --elf $(REPO_ROOT)/tests/benchmarks/elf/fp_vec_bench_rv64gcv.elf \
+	  --cache 1 --bpu 1 --fast 1 \
+	  --sig0 0x4650564300050000 --sig1 0x79706656cbb33240 \
+	  --sig2 0x000000050000001f --sig3 0x46505645434f4b31
+	@echo "PASS: All 3 real RVA23/RVV ELFs matched Spike golden signatures on w4_chimera_mpu_axi4_top (SKU=$(SKU))."
 
 sim-wb: ensure-manifest
-	@mkdir -p $(BUILD_DIR)/sim_wb
+	@mkdir -p $(SKU_OUT_DIR)/sim_wb
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
 	  -Wall -Wno-DECLFILENAME \
-	  --Mdir $(BUILD_DIR)/sim_wb \
+	  --Mdir $(SKU_OUT_DIR)/sim_wb \
 	  -o sim_w4_wb \
 	  --top-module w4_chimera_mpu_wishbone_top \
 	  $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) \
-	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify)" \
+	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify) -I$(abspath $(GEN_SIM_DIR))" \
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) \
 	  bus/w4_chimera_mpu_wishbone_bridge.sv bus/w4_chimera_mpu_wishbone_top.sv \
 	  verify/tb_w4_wishbone.cpp
-	./$(BUILD_DIR)/sim_wb/sim_w4_wb
+	./$(SKU_OUT_DIR)/sim_wb/sim_w4_wb
 
 sim-w1-mcu: ensure-manifest
 	@mkdir -p $(BUILD_DIR)/sim_w1_mcu
@@ -264,7 +290,7 @@ synth-ihp-cmos5l:
 	fi
 
 # ------------------------------------------------------------ Master Verify
-verify: lint formal sim-axi4 sim-wb sim-w1-mcu synth-bridges synth-ihp-cmos5l
+verify: lint formal sim-axi4 sim-elf-axi4 sim-wb sim-w1-mcu synth-bridges synth-ihp-cmos5l
 	@echo "PASS: W4-Chimera-MPU complete product verification suite PASSED."
 
 clean:

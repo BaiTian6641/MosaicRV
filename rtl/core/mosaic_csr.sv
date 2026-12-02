@@ -1506,9 +1506,10 @@ module mosaic_csr #(
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MEPC:       csr_rdata_stored = mepc_q;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCAUSE:     csr_rdata_stored = mcause_q;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MTVAL:      csr_rdata_stored = mtval_q;
-      // mip is the interrupt unit's view; only the implemented pending bits are
-      // readable, and every other bit reads zero (bits 3 and 7 in p0).
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIP:        csr_rdata_stored = mip_i & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MIP;
+      // mip is the interrupt unit's view; read visibility uses RMASK_MIP (which
+      // includes read-only MEIP bit 11 and S-mode SEIP bit 9) rather than the
+      // narrower software write mask WMASK_MIP.
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIP:        csr_rdata_stored = mip_i & mosaic_csr_pkg::MOSAIC_CSR_RMASK_MIP;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MVENDORID:  csr_rdata_stored = mosaic_csr_pkg::MOSAIC_CSR_RESET_MVENDORID;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MARCHID:    csr_rdata_stored = mosaic_csr_pkg::MOSAIC_CSR_RESET_MARCHID;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIMPID:     csr_rdata_stored = mosaic_csr_pkg::MOSAIC_CSR_RESET_MIMPID;
@@ -3474,7 +3475,7 @@ module mosaic_csr #(
   assign o_mtval_o    = mtval_q;
   assign o_mscratch_o = mscratch_q;
   assign o_mie_o      = mie_q;
-  assign o_mip_o      = mip_i & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MIP;
+  assign o_mip_o      = mip_i & mosaic_csr_pkg::MOSAIC_CSR_RMASK_MIP;
   assign o_misa_o     = mosaic_csr_pkg::MOSAIC_CSR_RESET_MISA;
   assign o_mcycle_o   = mcycle_q;
   assign o_minstret_o = minstret_q;

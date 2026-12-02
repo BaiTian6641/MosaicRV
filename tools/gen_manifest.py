@@ -709,6 +709,8 @@ def _ialign_writable_mask(csr, ialign: int) -> int:
 #     read-only zeros").
 PAGE_FAULT_DELEGATION_BITS = (12, 13, 15)
 SUPERVISOR_TIMER_BIT = 5
+SUPERVISOR_EXT_BIT = 9
+MACHINE_EXT_BIT = 11
 COUNT_OVERFLOW_BIT = 13
 # mstatus.MPV (bit 39) and mstatus.GVA (bit 38), added by the hypervisor
 # extension (src/hypervisor.tex mstatus figure "Additional machine status
@@ -789,7 +791,11 @@ def derived_writable_bits(csr, less_privileged: bool, translation: bool,
     if name == "medeleg" and translation:
         extra |= _bits_mask(PAGE_FAULT_DELEGATION_BITS)
     if name in ("mideleg", "mie", "mip") and less_privileged:
-        extra |= 1 << SUPERVISOR_TIMER_BIT
+        extra |= (1 << SUPERVISOR_TIMER_BIT) | (1 << SUPERVISOR_EXT_BIT)
+    if name == "mie" and less_privileged:
+        extra |= 1 << MACHINE_EXT_BIT
+    if name == "sie" and less_privileged:
+        extra |= 1 << SUPERVISOR_EXT_BIT
     if name in ("mie", "mip", "sie", "sip") and count_overflow:
         extra |= 1 << COUNT_OVERFLOW_BIT
     # mstatus.MPV (bit 39) and mstatus.GVA (bit 38) exist only with the
@@ -1073,6 +1079,15 @@ def render_sv_csr_package(bundle: config_check.Bundle) -> str:
             % (name, _hex64(reset_value)))
         add("  localparam logic [63:0] MOSAIC_CSR_WMASK_%-10s = %s;"
             % (name, _hex64(wmask)))
+        if csr["name"] == "mip":
+            # Read-visibility mask for mip: strictly separates read-only
+            # hardware-driven pending bits (MEIP bit 11, plus SEIP bit 9 when
+            # S-mode exists) from software-writable bits (WMASK_MIP).
+            mip_rmask = wmask | (1 << MACHINE_EXT_BIT)
+            if less_privileged:
+                mip_rmask |= 1 << SUPERVISOR_EXT_BIT
+            add("  localparam logic [63:0] MOSAIC_CSR_RMASK_MIP        = %s;"
+                % _hex64(mip_rmask))
         add("  localparam logic        MOSAIC_CSR_WRITE_LEGAL_%-2s = 1'b%d;"
             % (name, 1 if write_legal else 0))
         add("  localparam logic [3:0]  MOSAIC_CSR_MODES_%-7s = 4'b%s;"
@@ -1126,7 +1141,15 @@ def render_csr_header(bundle: config_check.Bundle) -> str:
     add("")
     add("#include <stdint.h>")
     add("")
+    mip_csr = next((c for c in csrs if c["name"] == "mip"), None)
+    mip_wmask_h = (
+        effective_csr_wmask(mip_csr, less_privileged, ialign, translation,
+                            count_overflow, hypervisor)
+        if mip_csr else 0
+    )
+    mip_rmask_h = mip_wmask_h | (1 << MACHINE_EXT_BIT) | ((1 << SUPERVISOR_EXT_BIT) if less_privileged else 0)
     add("#define MOSAIC_CSR_COUNT %d" % len(csrs))
+    add("#define MOSAIC_CSR_RMASK_MIP UINT64_C(0x%016x)" % mip_rmask_h)
     add("")
     add("typedef struct {")
     add("  const char *name;")

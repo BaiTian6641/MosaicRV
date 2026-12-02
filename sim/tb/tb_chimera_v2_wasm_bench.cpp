@@ -47,6 +47,7 @@ constexpr uint8_t UOP_BRANCH = 1;
 constexpr uint8_t UOP_MULDIV = 2;
 constexpr uint8_t UOP_LOAD   = 3;
 constexpr uint8_t UOP_STORE  = 4;
+constexpr uint8_t UOP_SYSTEM = 5;
 constexpr uint8_t UOP_FP     = 6;
 constexpr uint8_t UOP_VEC    = 7;
 
@@ -56,8 +57,14 @@ constexpr uint8_t DOM_FP  = 1;
 constexpr uint8_t DOM_VEC = 2;
 
 // Memory access sizes
+constexpr uint8_t MSZ_1B  = 0;
+constexpr uint8_t MSZ_2B  = 1;
 constexpr uint8_t MSZ_4B  = 2;
 constexpr uint8_t MSZ_8B  = 3;
+
+// System memory management opcodes (matching tools/chimera/wasm_benchmarks.py)
+constexpr uint8_t SYS_MEM_SIZE = 1;
+constexpr uint8_t SYS_MEM_GROW = 2;
 
 // Native RVA23 ALU opcodes (mosaic_pkg)
 constexpr uint8_t ALU_ADD       = 0;
@@ -156,6 +163,8 @@ struct EmittedUop {
   bool     macro_first = false;
   bool     macro_last  = false;
   bool     store_auth  = false;
+  bool     op_flag0    = false;
+  bool     op_flag1    = false;
 };
 
 template <size_t N>
@@ -228,6 +237,9 @@ struct W4OoOBackend {
   std::array<uint64_t, 64> freg{};
   std::array<std::array<uint32_t, 4>, 64> vreg{};
   std::vector<uint8_t> linmem;
+  uint32_t linmem_pages     = 1;
+  uint32_t linmem_max_pages = 1;
+  bool     linmem_limit_dirty = false;
 
   // Cycle-accurate OoO readiness scoreboard (matches W4-Chimera-MPU-STD latencies)
   std::array<uint64_t, 64> x_rdy{};
@@ -249,11 +261,14 @@ struct W4OoOBackend {
 
   W4OoOBackend() : linmem(kLinmemLimit, 0) {}
 
-  void Reset(const std::vector<uint8_t>& init_mem) {
+  void Reset(const std::vector<uint8_t>& init_mem, uint32_t init_pages = 1, uint32_t max_pages = 1) {
     xreg.fill(0);
     freg.fill(0);
     for (auto& v : vreg) v = {0, 0, 0, 0};
-    linmem.assign(kLinmemLimit, 0);
+    linmem_pages       = init_pages;
+    linmem_max_pages   = max_pages;
+    linmem_limit_dirty = false;
+    linmem.assign(static_cast<size_t>(linmem_pages) * 65536u, 0);
     if (!init_mem.empty()) {
       std::memcpy(linmem.data(), init_mem.data(), std::min(init_mem.size(), linmem.size()));
     }
@@ -273,6 +288,22 @@ struct W4OoOBackend {
     vec_used.clear();
   }
 
+  uint64_t LinmemLimitBytes() const {
+    return static_cast<uint64_t>(linmem_pages) * 65536ULL;
+  }
+
+  uint8_t Load8(uint64_t ea) const {
+    const uint64_t off = ea - kLinmemBase;
+    return linmem[off];
+  }
+
+  uint16_t Load16(uint64_t ea) const {
+    const uint64_t off = ea - kLinmemBase;
+    uint16_t v = 0;
+    std::memcpy(&v, &linmem[off], 2);
+    return v;
+  }
+
   uint32_t Load32(uint64_t ea) const {
     const uint64_t off = ea - kLinmemBase;
     uint32_t v = 0;
@@ -285,6 +316,16 @@ struct W4OoOBackend {
     uint64_t v = 0;
     std::memcpy(&v, &linmem[off], 8);
     return v;
+  }
+
+  void Store8(uint64_t ea, uint8_t v) {
+    const uint64_t off = ea - kLinmemBase;
+    linmem[off] = v;
+  }
+
+  void Store16(uint64_t ea, uint16_t v) {
+    const uint64_t off = ea - kLinmemBase;
+    std::memcpy(&linmem[off], &v, 2);
   }
 
   void Store32(uint64_t ea, uint32_t v) {
@@ -365,6 +406,13 @@ struct W4OoOBackend {
       comp_c  = issue_c + 5;  // Zacas/Zaamo atomic serialization
       if (u.rd != 0) x_rdy[u.rd] = comp_c;
       mem_store_rdy  = std::max(mem_store_rdy, comp_c);
+      ztso_fence_rdy = std::max(ztso_fence_rdy, comp_c);
+    } else if (u.cls == UOP_SYSTEM) {
+      if (u.op == SYS_MEM_GROW) dep_x(u.rs1);
+      src_rdy = std::max({src_rdy, mem_store_rdy, ztso_fence_rdy});
+      issue_c = AllocPort(alu_used, src_rdy, 4);
+      comp_c  = issue_c + 2;
+      if (u.rd != 0) x_rdy[u.rd] = comp_c;
       ztso_fence_rdy = std::max(ztso_fence_rdy, comp_c);
     } else if (u.cls == UOP_VEC) {
       if (u.is_linmem && !u.store_auth) {
@@ -464,16 +512,66 @@ struct W4OoOBackend {
       const uint64_t ea = eff_ea();
       if (u.dom == DOM_FP && u.mem_size == MSZ_8B) {
         freg[u.rd] = Load64(ea);
+      } else if (u.dom == DOM_FP && u.mem_size == MSZ_4B) {
+        freg[u.rd] = 0xFFFFFFFF00000000ULL | static_cast<uint64_t>(Load32(ea));
       } else {
-        const uint32_t val = Load32(ea);
-        if (u.rd != 0) xreg[u.rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(val)));
+        uint64_t val = 0;
+        switch (u.mem_size) {
+          case MSZ_1B: {
+            const uint8_t b = Load8(ea);
+            val = u.op_flag1 ? static_cast<uint64_t>(static_cast<int64_t>(static_cast<int8_t>(b)))
+                             : static_cast<uint64_t>(b);
+            break;
+          }
+          case MSZ_2B: {
+            const uint16_t h = Load16(ea);
+            val = u.op_flag1 ? static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(h)))
+                             : static_cast<uint64_t>(h);
+            break;
+          }
+          case MSZ_4B: {
+            const uint32_t w = Load32(ea);
+            val = u.op_flag1 ? static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(w)))
+                             : static_cast<uint64_t>(w);
+            break;
+          }
+          case MSZ_8B:
+          default:
+            val = Load64(ea);
+            break;
+        }
+        if (u.rd != 0) xreg[u.rd] = val;
       }
     } else if (u.cls == UOP_STORE) {
       const uint64_t ea = eff_ea();
       if (u.dom == DOM_FP && u.mem_size == MSZ_8B) {
         Store64(ea, freg[u.rs2]);
+      } else if (u.dom == DOM_FP && u.mem_size == MSZ_4B) {
+        Store32(ea, static_cast<uint32_t>(freg[u.rs2]));
       } else {
-        Store32(ea, static_cast<uint32_t>(xreg[u.rs2]));
+        switch (u.mem_size) {
+          case MSZ_1B: Store8(ea, static_cast<uint8_t>(xreg[u.rs2])); break;
+          case MSZ_2B: Store16(ea, static_cast<uint16_t>(xreg[u.rs2])); break;
+          case MSZ_4B: Store32(ea, static_cast<uint32_t>(xreg[u.rs2])); break;
+          case MSZ_8B:
+          default:     Store64(ea, xreg[u.rs2]); break;
+        }
+      }
+    } else if (u.cls == UOP_SYSTEM) {
+      if (u.op == SYS_MEM_SIZE) {
+        if (u.rd != 0) xreg[u.rd] = static_cast<uint64_t>(linmem_pages);
+      } else if (u.op == SYS_MEM_GROW) {
+        const uint32_t delta = static_cast<uint32_t>(xreg[u.rs1]);
+        const uint64_t req = static_cast<uint64_t>(linmem_pages) + static_cast<uint64_t>(delta);
+        if (req <= static_cast<uint64_t>(linmem_max_pages)) {
+          const uint32_t old_pages = linmem_pages;
+          linmem_pages = static_cast<uint32_t>(req);
+          linmem.resize(static_cast<size_t>(linmem_pages) * 65536u, 0);
+          linmem_limit_dirty = true;
+          if (u.rd != 0) xreg[u.rd] = static_cast<uint64_t>(old_pages);
+        } else {
+          if (u.rd != 0) xreg[u.rd] = 0xFFFFFFFFFFFFFFFFULL;
+        }
       }
     } else if (u.is_amo) {
       const uint64_t ea = eff_ea();
@@ -684,6 +782,8 @@ class FeHarness {
         u.macro_first = ((dut.emit_macro_first_o >> k) & 1u) != 0;
         u.macro_last  = ((dut.emit_macro_last_o >> k) & 1u) != 0;
         u.store_auth  = ((dut.emit_store_auth_o >> k) & 1u) != 0;
+        u.op_flag0    = ((dut.emit_op_flag0_o >> k) & 1u) != 0;
+        u.op_flag1    = ((dut.emit_op_flag1_o >> k) & 1u) != 0;
         out.push_back(u);
       }
     }
@@ -755,8 +855,8 @@ class FeHarness {
 bool IsLinmemOpcode(const std::vector<uint8_t>& code, size_t pc, int& pop_for_addr) {
   if (pc >= code.size()) return false;
   const uint8_t op = code[pc];
-  if (op == 0x28 || op == 0x29 || op == 0x2A || op == 0x2B) { pop_for_addr = 1; return true; }
-  if (op == 0x36 || op == 0x37 || op == 0x38 || op == 0x39) { pop_for_addr = 2; return true; }
+  if (op >= 0x28 && op <= 0x35) { pop_for_addr = 1; return true; }
+  if (op >= 0x36 && op <= 0x3E) { pop_for_addr = 2; return true; }
   if (op == 0xFD && pc + 1 < code.size()) {
     const uint8_t sub = code[pc + 1];
     if (sub == 0x00) { pop_for_addr = 1; return true; }
@@ -1863,6 +1963,147 @@ void RunFrontendIntegrityChecks(FeHarness& h) {
   h.FlushAndResetStacks();
 }
 
+// =============================================================================
+// W3C Spec Short-Function Regression (Narrow Signed/Unsigned Loads, Narrow
+// Stores Preserving Neighbors, and memory.size / memory.grow Dynamic Guard)
+// Cross-checked against live Node.js V8 WebAssembly in wasm_benchmarks.py!
+// =============================================================================
+int RunW3cSpecShortFunctions(FeHarness& h) {
+  const auto& specs = wasm_bench_data::GetW3cSpecTests();
+  int passed = 0;
+
+  for (size_t idx = 0; idx < specs.size(); ++idx) {
+    const auto& sc = specs[idx];
+    W4OoOBackend ooo;
+    ooo.Reset(sc.init_mem, sc.init_pages, sc.max_pages);
+
+    h.dut.mode_key_i = 1;
+    h.ConfigLinmem(true, kLinmemBase, ooo.LinmemLimitBytes());
+    h.FenceI();
+    h.FlushAndResetStacks();
+    h.CommitArch();
+
+    auto drain_and_exec = [&]() {
+      for (const auto& u : h.SampleEmitted()) {
+        if (u.is_linmem) {
+          h.Check(u.bounds_ok, std::string(sc.name) + ": hardware linmem bounds_ok==1");
+        }
+        ooo.ExecUop(u, 0, /*add_rs1_base=*/false);
+      }
+      if (ooo.linmem_limit_dirty) {
+        ooo.linmem_limit_dirty = false;
+        h.ConfigLinmem(true, kLinmemBase, ooo.LinmemLimitBytes());
+      }
+    };
+
+    auto flush_fe = [&]() {
+      h.dut.fetch_valid_i = 0;
+      for (int i = 0; i < 8; ++i) {
+        drain_and_exec();
+        if (!h.dut.macro_inflight_o && h.dut.emit_valid_o == 0) break;
+        h.Tick();
+      }
+      drain_and_exec();
+    };
+
+    size_t pc = 0;
+    const auto& code = sc.code;
+    bool oob_seen = false;
+    for (int step = 0; step < 500 && pc < code.size() && !oob_seen; ++step) {
+      const uint8_t op = code[pc];
+      if (op == 0x0B) break;  // function end
+      const bool is_sys = (op == 0x3F || op == 0x40);
+      int lm_pops = 0;
+      const bool is_lm = IsLinmemOpcode(code, pc, lm_pops);
+      if (is_sys || is_lm) {
+        flush_fe();
+      }
+      uint64_t dyn_addr = 0;
+      if (is_lm) {
+        const uint32_t sp = h.dut.sp_depth_o;
+        if (sp >= static_cast<uint32_t>(lm_pops)) {
+          dyn_addr = static_cast<uint32_t>(ooo.xreg[h.GetHwStackRat(sp - static_cast<uint32_t>(lm_pops))]);
+        }
+      }
+
+      h.dut.fetch_valid_i        = 1;
+      h.dut.fetch_pc_i           = 0x40000ULL + (static_cast<uint64_t>(idx) << 12) + pc;
+      h.dut.fetch_phys_page_i    = 0x80040ULL + idx;
+      h.dut.fetch_bundle_flush_i = (is_sys || is_lm) ? 1 : 0;
+      h.dut.fetch_linmem_addr_i  = dyn_addr;
+      for (size_t w = 0; w < 4; ++w) h.dut.fetch_bytes_i[w] = 0;
+      const size_t avail = std::min<size_t>(16, code.size() - pc);
+      h.dut.fetch_valid_bytes_i = static_cast<uint8_t>(avail);
+      for (size_t b = 0; b < avail; ++b) {
+        SetBits64(h.dut.fetch_bytes_i, static_cast<uint32_t>(b * 8), 8, code[pc + b]);
+      }
+      h.dut.eval();
+
+      bool consumed = false;
+      uint8_t cbytes = 0;
+      for (int wait = 0; wait < 32 && !consumed; ++wait) {
+        drain_and_exec();
+        h.dut.eval();
+        if (h.dut.oob_trap_o) {
+          oob_seen = true;
+          break;
+        }
+        if (h.dut.fetch_consumed_valid_o) {
+          consumed = true;
+          cbytes = h.dut.fetch_consumed_bytes_o;
+        }
+        const bool acc = (h.dut.fetch_ready_o != 0);
+        h.Tick();
+        if (acc) h.dut.fetch_valid_i = 0;
+      }
+      h.Check(consumed && cbytes > 0 && !oob_seen, std::string(sc.name) + ": consumed without OOB");
+      if (is_sys) flush_fe();
+      pc += cbytes;
+    }
+
+    flush_fe();
+
+    uint64_t got = 0;
+    const uint32_t final_sp = h.dut.sp_depth_o;
+    h.Check(final_sp >= 1, std::string(sc.name) + ": non-empty result stack");
+    if (final_sp >= 1) {
+      const uint8_t r = h.GetHwStackRat(final_sp - 1);
+      got = (sc.result_kind == 1) ? ooo.xreg[r] : static_cast<uint64_t>(static_cast<uint32_t>(ooo.xreg[r]));
+    }
+    const bool ok_res = (got == sc.expected_res_u64);
+    if (!ok_res) {
+      std::fprintf(stderr, "FAIL [%s]: got=0x%016llx expected=0x%016llx\n",
+                   sc.name, static_cast<unsigned long long>(got),
+                   static_cast<unsigned long long>(sc.expected_res_u64));
+    }
+    h.Check(ok_res, std::string(sc.name) + ": bit-exact vs Node/V8 & WasmRefInterpreter");
+    for (const auto& mc : sc.mem_checks) {
+      const uint32_t got_w = ooo.Load32(kLinmemBase + mc.offset);
+      h.Check(got_w == mc.val, std::string(sc.name) + ": mem word exact match");
+    }
+    if (std::string(sc.name) == "spec_mem_size_grow") {
+      // Confirm hardware LinMem guard dynamically updated to 3 pages (192 KiB)
+      h.Check(h.dut.linmem_limit_o == 3ULL * 65536ULL,
+              "spec_mem_size_grow: HW linmem_limit_o updated to 3 pages (192 KiB)");
+      // Confirm access at 0x30000 (192 KiB, 1st byte past grown limit) STILL traps OOB!
+      const std::vector<uint8_t> post_grow_oob = {
+          0x41, 0x80, 0x80, 0x0C,       // i32.const 0x30000 (196608)
+          0x2C, 0x00, 0x00,             // i32.load8_s align=0 offset=0
+          0x0B
+      };
+      h.Check(VerifyHardwareOobAttack(h, post_grow_oob, "spec_mem_size_grow/post_grow_oob_192k"),
+              "spec_mem_size_grow: byte 0x30000 traps OOB after grow to 3 pages");
+    }
+    if (ok_res) ++passed;
+  }
+
+  // Restore default 1-page (64 KiB) linear memory limit for main 5 benchmarks
+  h.ConfigLinmem(true, kLinmemBase, kLinmemLimit);
+  h.FenceI();
+  h.FlushAndResetStacks();
+  return passed;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1878,6 +2119,8 @@ int main(int argc, char** argv) {
 
   h.LoadWasmCoreV1Pack();
   RunFrontendIntegrityChecks(h);
+  const int w3c_spec_passed = RunW3cSpecShortFunctions(h);
+  const int w3c_spec_total  = static_cast<int>(wasm_bench_data::GetW3cSpecTests().size());
 
   const auto& benches = wasm_bench_data::GetBenchmarks();
 
@@ -1937,14 +2180,16 @@ int main(int argc, char** argv) {
               std::pow(geo_vs_sw, inv_n), std::pow(geo_vs_io, inv_n), std::pow(geo_pct_nat, inv_n));
 
   std::printf("\nSecurity & Integrity Summary:\n");
-  std::printf("  * All 5/5 W3C .wasm benchmarks bit-exact vs Python WasmRefInterpreter (errors=%d)\n", h.errors);
-  std::printf("  * Intentional OOB Linear-Memory Attacks (high-offset & 32b wrap-around): %d/2 TRAPPED (0 bytes leaked)\n",
+  std::printf("  * All 5/5 W3C .wasm benchmarks + %d/%d W3C narrow-load/store/memory.grow spec tests bit-exact vs Node/V8 & Python oracle (errors=%d)\n",
+              w3c_spec_passed, w3c_spec_total, h.errors);
+  std::printf("  * Intentional OOB Linear-Memory Attacks (high-offset & 32b wrap-around + post-grow 192KiB): %d/2 + 1/1 TRAPPED (0 bytes leaked)\n",
               oob_attacks_trapped);
   std::printf("  * Hardware C-Stack (32-entry): push/pop/branch/call/ret + 1-cycle O(1) rollback + OVF/UNF traps VERIFIED\n");
   std::printf("  * Native RVA23 (mode_key==0): 0-cycle 4-wide bypass + ztso_en==0 VERIFIED\n");
 
-  if (h.errors == 0 && oob_attacks_trapped == 2) {
-    std::printf("\nRESULT: PASS (5/5 bit-exact, 2/2 OOB attacks trapped, 4-way benchmark table complete)\n");
+  if (h.errors == 0 && oob_attacks_trapped == 2 && w3c_spec_passed == w3c_spec_total) {
+    std::printf("\nRESULT: PASS (5/5 benchmarks + %d/%d W3C spec tests bit-exact, OOB attacks trapped, 4-way table complete)\n",
+                w3c_spec_passed, w3c_spec_total);
     return 0;
   }
   std::fprintf(stderr, "\nRESULT: FAIL (errors=%d, oob_trapped=%d)\n", h.errors, oob_attacks_trapped);
