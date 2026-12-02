@@ -917,7 +917,18 @@ module mosaic_core #(
     input  logic [31:0]                 fe_policy_i            = 32'h0001_FFFF,
     output logic [31:0]                 o_fe_policy_eff_o,
     output logic [31:0]                 o_fe_fus_ext_ctr,
-    output logic [31:0]                 o_fe_lb_multibr_hit_ctr
+    output logic [31:0]                 o_fe_lb_multibr_hit_ctr,
+
+    // Wave 18B O6: Direct Inline Chimera v2.5 -> u_iqueue µop Injection Port
+    // (default chimera_inj_en_i=0 -> literal 0-cycle Native RVA23 bypass, 0% overhead!)
+    input  logic                        chimera_inj_en_i       = 1'b0,
+    input  logic                        chimera_inj_valid_i    = 1'b0,
+    input  logic [CORE_GRP_CNT_W-1:0]   chimera_inj_count_i    = '0,
+    input  logic [CORE_DECODE_W*CORE_XLEN-1:0] chimera_inj_pc_i = '0,
+    input  logic [CORE_DECODE_W*$bits(mosaic_pkg::decode_ctl_t)-1:0] chimera_inj_ctl_i = '0,
+    input  logic [CORE_DECODE_W*3-1:0]  chimera_inj_len_i      = '0,
+    input  logic [CORE_DECODE_W*32-1:0] chimera_inj_bits_i     = '0,
+    output logic                        chimera_inj_ready_o
 );
 
   // I-064: the hart identity as a 2-bit field, from the parameter. Declared
@@ -3649,7 +3660,8 @@ module mosaic_core #(
                                    fetch_rsp_live);
   assign leg_fetch_req_valid_int= leg_ic_cpu_req_valid && ic_cpu_req_ready;
   assign leg_ic_rsp_valid       = !fe_fast_fetch_en_i && ic_cpu_rsp_valid;
-  assign ic_cpu_req_valid       = fe_fast_fetch_en_i ? fe_lbuf_ic_req_valid_c : leg_ic_cpu_req_valid;
+  assign ic_cpu_req_valid       = chimera_inj_en_i ? 1'b0
+                                : (fe_fast_fetch_en_i ? fe_lbuf_ic_req_valid_c : leg_ic_cpu_req_valid);
   assign ic_cpu_req_id          = fe_fast_fetch_en_i ? fe_lbuf_req_id_c       : leg_fetch_req_id;
   assign ic_cpu_req_epoch       = fe_fast_fetch_en_i ? fe_epoch_q             : leg_fetch_req_epoch;
   assign ic_cpu_rsp_ready       = fe_fast_fetch_en_i ? 1'b1                   : leg_fetch_rsp_ready;
@@ -5960,8 +5972,13 @@ module mosaic_core #(
   assign grp_push      = !fe_fast_fetch_en_i && (grp_prov_cnt != CORE_GRP_CNT_W'(0)) &&
                          grp_close && !dbuf_hold && !dbuf_purge;
   assign grp_push_fire = grp_push && dbuf_room;
-  assign iq_push_valid = fe_fast_fetch_en_i ? fe_pkt_push_fire_c : grp_push_fire;
-  assign iq_push_count = fe_fast_fetch_en_i ? fus_iq_push_count : grp_prov_cnt;
+  assign chimera_inj_ready_o = chimera_inj_en_i && dbuf_room && !dbuf_hold && !dbuf_purge;
+  assign iq_push_valid = chimera_inj_en_i
+                       ? (chimera_inj_valid_i && dbuf_room && !dbuf_hold && !dbuf_purge)
+                       : (fe_fast_fetch_en_i ? fe_pkt_push_fire_c : grp_push_fire);
+  assign iq_push_count = chimera_inj_en_i
+                       ? chimera_inj_count_i
+                       : (fe_fast_fetch_en_i ? fus_iq_push_count : grp_prov_cnt);
 
   for (genvar gl = 0; gl < FE_PREFUS_W; gl++) begin : g_grp_lane
     if (gl < CORE_DECODE_W) begin : g_grp_lo
@@ -9341,6 +9358,19 @@ module mosaic_core #(
     end
   end
 
+  localparam int unsigned CORE_CTL_BITS = $bits(mosaic_pkg::decode_ctl_t);
+  logic [CORE_XLEN-1:0]        iq_in_pc   [0:CORE_DECODE_W-1];
+  mosaic_pkg::decode_ctl_t     iq_in_ctl  [0:CORE_DECODE_W-1];
+  logic [2:0]                  iq_in_len  [0:CORE_DECODE_W-1];
+  logic [31:0]                 iq_in_bits [0:CORE_DECODE_W-1];
+
+  for (genvar cj = 0; cj < CORE_DECODE_W; cj++) begin : g_iq_in_mux
+    assign iq_in_pc[cj]   = chimera_inj_en_i ? chimera_inj_pc_i[cj*CORE_XLEN +: CORE_XLEN]         : fus_iq_pc[cj];
+    assign iq_in_ctl[cj]  = chimera_inj_en_i ? mosaic_pkg::decode_ctl_t'(chimera_inj_ctl_i[cj*CORE_CTL_BITS +: CORE_CTL_BITS]) : fus_iq_ctl[cj];
+    assign iq_in_len[cj]  = chimera_inj_en_i ? chimera_inj_len_i[cj*3 +: 3]                        : fus_iq_len[cj];
+    assign iq_in_bits[cj] = chimera_inj_en_i ? chimera_inj_bits_i[cj*32 +: 32]                     : fus_iq_bits[cj];
+  end
+
   mosaic_idec_queue #(
       .DEPTH  (CORE_DBUF_DEPTH),
       .PUSH_W (CORE_DECODE_W),
@@ -9352,10 +9382,10 @@ module mosaic_core #(
       .rst            (rst),
       .push_valid     (iq_push_valid),
       .push_count     (iq_push_count),
-      .push_lane_pc   (fus_iq_pc),
-      .push_lane_ctl  (fus_iq_ctl),
-      .push_lane_len  (fus_iq_len),
-      .push_lane_bits (fus_iq_bits),
+      .push_lane_pc   (iq_in_pc),
+      .push_lane_ctl  (iq_in_ctl),
+      .push_lane_len  (iq_in_len),
+      .push_lane_bits (iq_in_bits),
       .push_ready     (dbuf_room),
       .pop_count      (iq_pop_count),
       .out_valid      (iq_out_valid),

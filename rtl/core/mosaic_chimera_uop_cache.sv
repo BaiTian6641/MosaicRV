@@ -30,20 +30,23 @@
 // ============================================================================
 
 module mosaic_chimera_uop_cache #(
-    parameter int unsigned ENTRIES    = 256,
-    parameter int unsigned WAYS       = 2,
-    parameter int unsigned EMIT_W     = 4,
-    parameter int unsigned CALL_DEPTH = 32,
-    parameter int unsigned FRAME_WIN  = 4
+    parameter int unsigned ENTRIES         = 256,
+    parameter int unsigned WAYS            = 2,
+    parameter int unsigned EMIT_W          = 4,
+    parameter int unsigned CALL_DEPTH      = 32,
+    parameter int unsigned FRAME_WIN       = 4,
+    parameter bit          SKEWED_XOR_WAYS = 1'b1,
+    parameter bit          SYNC_UOC_RD     = 1'b0
 ) (
     input  logic                            clk_i,
     input  logic                            rst_n_i,
 
-    // Context & Security Isolation (KVM VMID + OS ASID + Chimera Pack/Epoch + I10 ExecPerm)
+    // Context & Security Isolation (KVM VMID + OS ASID + ModeKey + Chimera Pack/Epoch + I10 ExecPerm)
     input  logic                            en_i,
     input  logic                            stack_rat_en_i,
     input  logic                            exec_perm_ok_i,
     input  logic                            linmem_guard_en_i,
+    input  logic [7:0]                      mode_key_i,
     input  logic [7:0]                      vmid_i,
     input  logic [15:0]                     asid_i,
     input  logic [31:0]                     pack_hash_i,
@@ -63,10 +66,11 @@ module mosaic_chimera_uop_cache #(
     input  logic [63:0]                     coh_inv_pc_i,
     /* verilator lint_on UNUSEDSIGNAL */
 
-    // Lookup Port (Combinational tag match on 1-cycle-ready valid/tag SRAM)
+    // Lookup Port (Combinational 1-cycle or 2-stage SYNC_UOC_RD tag+data match)
     input  logic                            lk_valid_i,
     input  logic [63:0]                     lk_pc_i,
     input  logic [4:0]                      lk_sp_i,
+    input  logic                            lk_canon_rat_ok_i    = 1'b1,
 
     output logic                            lk_hit_o,
     output logic [EMIT_W-1:0]               lk_uop_valid_o,
@@ -97,17 +101,23 @@ module mosaic_chimera_uop_cache #(
     output logic [EMIT_W-1:0]               lk_uop_store_auth_o,
     output logic [EMIT_W*64-1:0]            lk_uop_imm_o,
 
-    // Superblock Metadata & Shared BPU/TAGE/SRAS Target Interface
+    // Superblock & 2-Branch Trace Metadata + Shared BPU/TAGE/SRAS Target Interface
     output logic [6:0]                      lk_guest_bytes_o,
     output logic [3:0]                      lk_guest_ops_o,
     output logic [4:0]                      lk_sp_exit_o,
     output logic [2:0]                      lk_tail_kind_o, // 0=NONE,1=COND_BR,2=UNCOND_BR,3=CALL,4=RET,5=INDIR
     output logic [63:0]                     lk_fallthrough_pc_o,
     output logic [63:0]                     lk_branch_tgt_pc_o,
+    output logic                            lk_canon_rat_o,
+    output logic                            lk_trace_has_br0_o,
+    output logic [1:0]                      lk_trace_br0_slot_o,
+    output logic                            lk_trace_br0_pred_taken_o,
+    output logic [63:0]                     lk_trace_br0_alt_pc_o,
+    output logic [4:0]                      lk_trace_br0_alt_sp_o,
     output logic                            lk_any_oob_o,
     output logic [31:0]                     lk_oob_off_o,
 
-    // Refill Port (Populated on cold miss after Emitter folds up to 8 guest ops -> <=4 uops)
+    // Refill Port (Populated on cold miss after Emitter folds up to 8-15 guest ops -> <=4 uops)
     input  logic                            rf_valid_i,
     input  logic [63:0]                     rf_pc_i,
     input  logic [4:0]                      rf_sp_entry_i,
@@ -116,6 +126,12 @@ module mosaic_chimera_uop_cache #(
     input  logic [3:0]                      rf_guest_ops_i,
     input  logic [2:0]                      rf_tail_kind_i,
     input  logic [63:0]                     rf_branch_tgt_pc_i,
+    input  logic                            rf_canon_rat_i            = 1'b1,
+    input  logic                            rf_trace_has_br0_i        = 1'b0,
+    input  logic [1:0]                      rf_trace_br0_slot_i       = 2'd0,
+    input  logic                            rf_trace_br0_pred_taken_i = 1'b0,
+    input  logic [63:0]                     rf_trace_br0_alt_pc_i     = 64'd0,
+    input  logic [4:0]                      rf_trace_br0_alt_sp_i     = 5'd0,
     input  logic [EMIT_W-1:0]               rf_uop_valid_i,
     input  logic [EMIT_W*3-1:0]             rf_uop_cls_i,
     input  logic [EMIT_W*2-1:0]             rf_uop_dom_i,
@@ -159,6 +175,23 @@ module mosaic_chimera_uop_cache #(
     output logic [31:0]                     o_uc_miss_ctr_o,
     output logic [31:0]                     o_uc_fill_ctr_o,
     output logic [31:0]                     o_uc_inv_ctr_o
+`ifdef FORMAL
+    ,
+    // Formal-only read-only observability ports (zero synthesis/non-formal impact)
+    output logic                            f_do_rf_we_o,
+    output logic                            f_ctx_match_rf_o,
+    output logic                            f_ctx_valid_o,
+    output logic [7:0]                      f_ctx_mode_key_o,
+    output logic [7:0]                      f_ctx_vmid_o,
+    output logic [15:0]                     f_ctx_asid_o,
+    output logic [31:0]                     f_ctx_pack_hash_o,
+    output logic [7:0]                      f_ctx_decode_epoch_o,
+    output logic [15:0]                     f_ctx_code_gen_o,
+    output logic [31:0]                     f_ctx_va_hi_o,
+    output logic                            f_valid_any_o,
+    output logic [EMIT_W-1:0]               f_raw_uop_v_o,
+    output logic [EMIT_W*32-1:0]            f_hit_imm32_o
+`endif
 );
 
     localparam int unsigned EFF_WAYS  = (WAYS < 1) ? 1 : WAYS;
@@ -169,8 +202,11 @@ module mosaic_chimera_uop_cache #(
     localparam int unsigned TAG_PC_W  = 32 - TAG_PC_LO;
     // Tag: {va_pc[31:SET_W], sp_entry[4:0]}
     localparam int unsigned TAG_W     = TAG_PC_W + 5;
-    // Header: {uop_valid[EMIT_W-1:0], guest_bytes[6:0], guest_ops[3:0], sp_exit[4:0], tail_kind[2:0], branch_tgt[31:0]}
-    localparam int unsigned HDR_W     = EMIT_W + 7 + 4 + 5 + 3 + 32;
+    // Header: {canon_rat[1], trace_has_br0[1], br0_slot[2], br0_pred_taken[1], br0_alt_sp[5],
+    //          br0_alt_pc_lo[32], uop_valid[EMIT_W-1:0], guest_bytes[6:0], guest_ops[3:0],
+    //          sp_exit[4:0], tail_kind[2:0], branch_tgt[31:0]}
+    localparam int unsigned HDR_BASE_W = EMIT_W + 7 + 4 + 5 + 3 + 32;
+    localparam int unsigned HDR_W      = HDR_BASE_W + 42;
     // Compact symbolic native uop per lane (87 bits; signed 32-bit immediate; strictly I09-clean)
     // {mcont_next, mcont_prev, store_auth, amo_rl, amo_aq, is_amo, rs3[5:0],
     //  cls[2:0], dom[1:0], rd[5:0], rs1[5:0], rs2[5:0], op[5:0], msz[2:0], aux[2:0],
@@ -179,10 +215,22 @@ module mosaic_chimera_uop_cache #(
     localparam int unsigned SLOT_W    = (ENTRIES <= 1) ? 1 : $clog2(ENTRIES);
     localparam int unsigned CALL_W    = (CALL_DEPTH <= 1) ? 1 : $clog2(CALL_DEPTH);
 
+`ifdef MOSAIC_UOC_MUTANT_SKIP_MODE_KEY
+    localparam bit MUT_SKIP_MODE_KEY = 1'b1;
+`else
+    localparam bit MUT_SKIP_MODE_KEY = 1'b0;
+`endif
+`ifdef MOSAIC_UOC_MUTANT_SKIP_BOUNDS
+    localparam bit MUT_SKIP_BOUNDS = 1'b1;
+`else
+    localparam bit MUT_SKIP_BOUNDS = 1'b0;
+`endif
+
     // -------------------------------------------------------------------------
-    // Shared Context Bank (1-Cycle Flash-Invalidate on VMID/ASID/Pack/Epoch change)
+    // Shared Context Bank (1-Cycle Flash-Invalidate on VMID/ASID/ModeKey/Pack/Epoch change)
     // -------------------------------------------------------------------------
     logic        ctx_valid_q;
+    logic [7:0]  ctx_mode_key_q;
     logic [7:0]  ctx_vmid_q;
     logic [15:0] ctx_asid_q;
     logic [31:0] ctx_pack_hash_q;
@@ -201,11 +249,35 @@ module mosaic_chimera_uop_cache #(
     (* ram_style = "block" *) logic [UOP_W-1:0] lane3_mem_q [0:EFF_WAYS*SETS-1];
 
     // -------------------------------------------------------------------------
-    // Context & Tag Match Logic (1R1W Per-Way Tag Banks + II=1 Combinational Hit)
+    // Context & Tag Match Logic (1R1W Per-Way Skewed-XOR Tag Banks)
     // -------------------------------------------------------------------------
+    function automatic logic [SET_W-1:0] skewed_set_hash(
+        /* verilator lint_off UNUSEDSIGNAL */
+        input logic [31:0] pc32_i,
+        /* verilator lint_on UNUSEDSIGNAL */
+        input int unsigned way_i
+    );
+        logic [SET_W-1:0] base_v;
+        logic [SET_W-1:0] skew_v;
+        base_v = pc32_i[SET_W-1:0] ^ pc32_i[SET_W+1:2];
+        skew_v = {SET_W{1'b0}};
+        if (SKEWED_XOR_WAYS) begin
+            case (way_i & 3)
+                1:       skew_v = pc32_i[(TAG_PC_LO + 2) +: SET_W];
+                2:       skew_v = pc32_i[(TAG_PC_LO + 4) +: SET_W];
+                3:       skew_v = pc32_i[(TAG_PC_LO + 6) +: SET_W];
+                default: skew_v = {SET_W{1'b0}};
+            endcase
+        end
+        // Provably 1-to-1 bijective given stored tag = pc32[31:TAG_PC_LO] (0 extra tag bits!)
+        skewed_set_hash = base_v ^ skew_v;
+    endfunction
+
     logic [SET_W-1:0]    lk_set_c;
     logic [SET_W-1:0]    rf_set_c;
-    logic [SET_W-1:0]    tag_rd_set_c;
+    logic [SET_W-1:0]    lk_way_set_c [0:EFF_WAYS-1];
+    logic [SET_W-1:0]    rf_way_set_c [0:EFF_WAYS-1];
+    logic [SET_W-1:0]    tag_rd_set_w [0:EFF_WAYS-1];
     logic                tag_rd_conflict_c;
     logic [TAG_W-1:0]    lk_tag_c;
     logic [TAG_W-1:0]    rf_tag_c;
@@ -216,22 +288,25 @@ module mosaic_chimera_uop_cache #(
     logic                do_rf_we_c;
     logic [EFF_WAYS-1:0] way_hit_c;
     logic                any_hit_c;
-    logic [WAY_W-1:0]    hit_way_c;
     logic [WAY_W-1:0]    rf_way_c;
     logic [SLOT_W-1:0]   hit_slot_c;
     logic [SLOT_W-1:0]   rf_slot_c;
 
-    // Alignment-agnostic bijective set hash (R01): gives 100% SRAM set utilization
-    // for 1B-aligned (Wasm/CISC), 2B-aligned (compressed), and 4B-aligned (RISC) ISAs
-    // with zero extra tag bits (1-to-1 bijection given tag = pc[31:SET_W]).
+    // Alignment-agnostic bijective base set hash + per-way skewed XOR perturbation (R01)
     assign lk_set_c          = lk_pc_i[SET_W-1:0] ^ lk_pc_i[SET_W+1:2];
     assign rf_set_c          = rf_pc_i[SET_W-1:0] ^ rf_pc_i[SET_W+1:2];
-    assign tag_rd_conflict_c = rf_valid_i && (rf_set_c != lk_set_c);
-    assign tag_rd_set_c      = rf_valid_i ? rf_set_c : lk_set_c;
+    for (genvar gs = 0; gs < EFF_WAYS; gs = gs + 1) begin : g_way_sets
+        assign lk_way_set_c[gs] = skewed_set_hash(lk_pc_i[31:0], gs);
+        assign rf_way_set_c[gs] = skewed_set_hash(rf_pc_i[31:0], gs);
+        assign tag_rd_set_w[gs] = rf_valid_i ? rf_way_set_c[gs] : lk_way_set_c[gs];
+    end
+    assign tag_rd_conflict_c = rf_valid_i && ((rf_set_c != lk_set_c) ||
+                               (SKEWED_XOR_WAYS && (rf_pc_i[31:TAG_PC_LO] != lk_pc_i[31:TAG_PC_LO])));
     assign lk_tag_c          = {lk_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? lk_sp_i : 5'd0)};
     assign rf_tag_c          = {rf_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? rf_sp_entry_i : 5'd0)};
 
     assign ctx_match_lk_c = ctx_valid_q &&
+                            (MUT_SKIP_MODE_KEY || (mode_key_i == ctx_mode_key_q)) &&
                             (vmid_i         == ctx_vmid_q) &&
                             (asid_i         == ctx_asid_q) &&
                             (pack_hash_i    == ctx_pack_hash_q) &&
@@ -240,6 +315,7 @@ module mosaic_chimera_uop_cache #(
                             (lk_pc_i[63:32] == ctx_va_hi_q);
 
     assign ctx_match_rf_c = ctx_valid_q &&
+                            (MUT_SKIP_MODE_KEY || (mode_key_i == ctx_mode_key_q)) &&
                             (vmid_i         == ctx_vmid_q) &&
                             (asid_i         == ctx_asid_q) &&
                             (pack_hash_i    == ctx_pack_hash_q) &&
@@ -271,7 +347,9 @@ module mosaic_chimera_uop_cache #(
                 end
             end
         end
-        rf_imm_s32_ok_c = ok_v && (!rf_has_br_tgt_c || (rf_branch_tgt_pc_i[63:32] == rf_pc_i[63:32]));
+        rf_imm_s32_ok_c = ok_v &&
+                          (!rf_has_br_tgt_c || (rf_branch_tgt_pc_i[63:32] == rf_pc_i[63:32])) &&
+                          (!rf_trace_has_br0_i || (rf_trace_br0_alt_pc_i[63:32] == rf_pc_i[63:32]));
     end
 
     // Strict I10/I13/I15 gating: never refill on NX, inv_all, or same-cycle SMC coh_inv!
@@ -287,48 +365,60 @@ module mosaic_chimera_uop_cache #(
 
         always_ff @(posedge clk_i) begin : ff_way_tag_sram
             if (way_we_c) begin
-                way_tag_mem_q[rf_set_c] <= rf_tag_c;
+                way_tag_mem_q[rf_way_set_c[gw]] <= rf_tag_c;
             end
         end
 
-        assign way_tag_rd_w[gw] = way_tag_mem_q[tag_rd_set_c];
+        assign way_tag_rd_w[gw] = way_tag_mem_q[tag_rd_set_w[gw]];
     end
 
-    // Parallel Way Hit Probe (strict I10 exec_perm + I13/I15 coh_inv blocking!)
+    // Parallel Way Hit Probe (strict I10 exec_perm + I13/I15 coh_inv + O1 canonical RAT gating!)
+    logic canon_lk_ok_c;
+    assign canon_lk_ok_c = !stack_rat_en_i || lk_canon_rat_ok_i;
+
     always_comb begin : comb_way_probe
         logic [SLOT_W-1:0] s_idx_v;
-        way_hit_c = {EFF_WAYS{1'b0}};
-        hit_way_c = {WAY_W{1'b0}};
+        way_hit_c  = {EFF_WAYS{1'b0}};
+        hit_slot_c = {SLOT_W{1'b0}};
         for (int unsigned w = 0; w < EFF_WAYS; w = w + 1) begin
-            s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(lk_set_c);
-            if (en_i && exec_perm_ok_i && lk_valid_i && ctx_match_lk_c &&
+            s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(lk_way_set_c[w]);
+            if (en_i && exec_perm_ok_i && lk_valid_i && ctx_match_lk_c && canon_lk_ok_c &&
                 !inv_all_i && !coh_inv_valid_i && !tag_rd_conflict_c &&
                 valid_q[s_idx_v] && (way_tag_rd_w[w] == lk_tag_c)) begin
                 way_hit_c[w] = 1'b1;
-                hit_way_c    = WAY_W'(w);
+                hit_slot_c   = s_idx_v;
             end
         end
         any_hit_c  = |way_hit_c;
-        hit_slot_c = SLOT_W'(hit_way_c) * SLOT_W'(SETS) + SLOT_W'(lk_set_c);
     end
 
-    // Replace existing matching way on refill or round-robin victim way
+    // Replace existing matching way, else fill first empty way, else round-robin victim
     always_comb begin : comb_rf_way
         logic [SLOT_W-1:0] s_idx_v;
         logic              found_v;
         rf_way_c = (EFF_WAYS <= 1) ? {WAY_W{1'b0}} : rr_way_q[rf_set_c*WAY_W +: WAY_W];
         found_v  = 1'b0;
         for (int unsigned w = 0; w < EFF_WAYS; w = w + 1) begin
-            s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(rf_set_c);
+            s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(rf_way_set_c[w]);
             if (!found_v && ctx_match_rf_c && valid_q[s_idx_v] && (way_tag_rd_w[w] == rf_tag_c)) begin
                 rf_way_c = WAY_W'(w);
                 found_v  = 1'b1;
             end
         end
-        rf_slot_c = SLOT_W'(rf_way_c) * SLOT_W'(SETS) + SLOT_W'(rf_set_c);
+        for (int unsigned w = 0; w < EFF_WAYS; w = w + 1) begin
+            s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(rf_way_set_c[w]);
+            if (!found_v && (!ctx_match_rf_c || !valid_q[s_idx_v])) begin
+                rf_way_c = WAY_W'(w);
+                found_v  = 1'b1;
+            end
+        end
+        rf_slot_c = SLOT_W'(rf_way_c) * SLOT_W'(SETS) + SLOT_W'(rf_way_set_c[rf_way_c]);
     end
 
-    // Unpack Hit Superblock + Live 66-bit Wrap-Safe Linear-Memory Bounds Guard (I08)
+    // Unpack Hit Superblock + Optional SYNC_UOC_RD 2-Stage Sync-SRAM Pipeline + Live 66-bit I08 Guard
+    logic              eff_hit_c;
+    logic [63:0]       eff_lk_pc_c;
+    logic [4:0]        eff_lk_sp_c;
     logic [HDR_W-1:0]  hit_hdr_w;
     logic [UOP_W-1:0]  hit_lane0_w;
     logic [UOP_W-1:0]  hit_lane1_w;
@@ -338,22 +428,70 @@ module mosaic_chimera_uop_cache #(
     logic [31:0]       hit_br_lo_c;
     logic              clean_hit_c;
 
-    assign hit_hdr_w   = hdr_mem_q[hit_slot_c];
-    assign hit_lane0_w = lane0_mem_q[hit_slot_c];
-    assign hit_lane1_w = lane1_mem_q[hit_slot_c];
-    assign hit_lane2_w = lane2_mem_q[hit_slot_c];
-    assign hit_lane3_w = lane3_mem_q[hit_slot_c];
+    if (!SYNC_UOC_RD) begin : g_uoc_comb_rd
+        assign eff_hit_c   = any_hit_c;
+        assign eff_lk_pc_c = lk_pc_i;
+        assign eff_lk_sp_c = lk_sp_i;
+        assign hit_hdr_w   = hdr_mem_q[hit_slot_c];
+        assign hit_lane0_w = lane0_mem_q[hit_slot_c];
+        assign hit_lane1_w = lane1_mem_q[hit_slot_c];
+        assign hit_lane2_w = lane2_mem_q[hit_slot_c];
+        assign hit_lane3_w = lane3_mem_q[hit_slot_c];
+    end else begin : g_uoc_sync_rd
+        logic             s2_hit_q;
+        logic [63:0]      s2_pc_q;
+        logic [4:0]       s2_sp_q;
+        logic [HDR_W-1:0] s2_hdr_q;
+        logic [UOP_W-1:0] s2_l0_q, s2_l1_q, s2_l2_q, s2_l3_q;
 
-    assign hit_br_lo_c       = hit_hdr_w[0 +: 32];
-    assign raw_uop_v_c       = any_hit_c ? hit_hdr_w[51 +: EMIT_W] : {EMIT_W{1'b0}};
-    assign clean_hit_c       = any_hit_c && !lk_any_oob_o;
-    assign lk_hit_o          = clean_hit_c;
-    assign lk_tail_kind_o    = clean_hit_c ? hit_hdr_w[32 +: 3] : 3'd0;
-    assign lk_sp_exit_o      = clean_hit_c ? hit_hdr_w[35 +: 5] : lk_sp_i;
-    assign lk_guest_ops_o    = clean_hit_c ? hit_hdr_w[40 +: 4] : 4'd0;
-    assign lk_guest_bytes_o  = clean_hit_c ? hit_hdr_w[44 +: 7] : 7'd0;
-    assign lk_fallthrough_pc_o = lk_pc_i + {57'd0, lk_guest_bytes_o};
-    assign lk_branch_tgt_pc_o  = clean_hit_c ? {lk_pc_i[63:32], hit_br_lo_c} : 64'd0;
+        always_ff @(posedge clk_i) begin : ff_sync_uoc_u2
+            if (!rst_n_i) begin
+                s2_hit_q <= 1'b0;
+                s2_pc_q  <= 64'd0;
+                s2_sp_q  <= 5'd0;
+            end else if (inv_all_i || coh_inv_valid_i || !en_i || !exec_perm_ok_i) begin
+                s2_hit_q <= 1'b0;
+            end else begin
+                s2_hit_q <= any_hit_c;
+                s2_pc_q  <= lk_pc_i;
+                s2_sp_q  <= lk_sp_i;
+            end
+        end
+        always_ff @(posedge clk_i) begin : ff_sync_uoc_data
+            if (any_hit_c) begin
+                s2_hdr_q <= hdr_mem_q[hit_slot_c];
+                s2_l0_q  <= lane0_mem_q[hit_slot_c];
+                s2_l1_q  <= lane1_mem_q[hit_slot_c];
+                s2_l2_q  <= lane2_mem_q[hit_slot_c];
+                s2_l3_q  <= lane3_mem_q[hit_slot_c];
+            end
+        end
+        assign eff_hit_c   = s2_hit_q && en_i && exec_perm_ok_i && !inv_all_i && !coh_inv_valid_i;
+        assign eff_lk_pc_c = s2_pc_q;
+        assign eff_lk_sp_c = s2_sp_q;
+        assign hit_hdr_w   = s2_hdr_q;
+        assign hit_lane0_w = s2_l0_q;
+        assign hit_lane1_w = s2_l1_q;
+        assign hit_lane2_w = s2_l2_q;
+        assign hit_lane3_w = s2_l3_q;
+    end
+
+    assign hit_br_lo_c               = hit_hdr_w[0 +: 32];
+    assign raw_uop_v_c               = eff_hit_c ? hit_hdr_w[51 +: EMIT_W] : {EMIT_W{1'b0}};
+    assign clean_hit_c               = eff_hit_c && !lk_any_oob_o;
+    assign lk_hit_o                  = clean_hit_c;
+    assign lk_tail_kind_o            = clean_hit_c ? hit_hdr_w[32 +: 3] : 3'd0;
+    assign lk_sp_exit_o              = clean_hit_c ? hit_hdr_w[35 +: 5] : eff_lk_sp_c;
+    assign lk_guest_ops_o            = clean_hit_c ? hit_hdr_w[40 +: 4] : 4'd0;
+    assign lk_guest_bytes_o          = clean_hit_c ? hit_hdr_w[44 +: 7] : 7'd0;
+    assign lk_fallthrough_pc_o       = eff_lk_pc_c + {57'd0, lk_guest_bytes_o};
+    assign lk_branch_tgt_pc_o        = clean_hit_c ? {eff_lk_pc_c[63:32], hit_br_lo_c} : 64'd0;
+    assign lk_trace_br0_alt_pc_o     = clean_hit_c ? {eff_lk_pc_c[63:32], hit_hdr_w[HDR_BASE_W +: 32]} : 64'd0;
+    assign lk_trace_br0_alt_sp_o     = clean_hit_c ? hit_hdr_w[(HDR_BASE_W + 32) +: 5] : eff_lk_sp_c;
+    assign lk_trace_br0_pred_taken_o = clean_hit_c && hit_hdr_w[HDR_BASE_W + 37];
+    assign lk_trace_br0_slot_o       = clean_hit_c ? hit_hdr_w[(HDR_BASE_W + 38) +: 2] : 2'd0;
+    assign lk_trace_has_br0_o        = clean_hit_c && hit_hdr_w[HDR_BASE_W + 40];
+    assign lk_canon_rat_o            = clean_hit_c && hit_hdr_w[HDR_BASE_W + 41];
 
     always_comb begin : comb_unpack_and_guard
         logic [UOP_W-1:0] u_v;
@@ -417,7 +555,7 @@ module mosaic_chimera_uop_cache #(
             endcase
             // Fail-closed 66-bit wrap-safe static-offset bounds check against live linmem_limit_i (I08)
             end_off_v = {34'd0, imm32_v} + {60'd0, acc_bytes_v};
-            oob_v     = raw_uop_v_c[k] && is_lm_v && linmem_guard_en_i &&
+            oob_v     = !MUT_SKIP_BOUNDS && raw_uop_v_c[k] && is_lm_v && linmem_guard_en_i &&
                         (!linmem_en_i || (msz_v >= 3'd6) || (end_off_v > {2'b00, linmem_limit_i}));
             imm64_v   = is_lm_v ? (linmem_base_i + {32'd0, imm32_v})
                                 : {{32{imm32_v[31]}}, imm32_v};
@@ -448,8 +586,9 @@ module mosaic_chimera_uop_cache #(
             lk_uop_amo_rl_o[k]         = u_v[83];
             lk_uop_macro_first_o[k]    = lk_uop_valid_o[k] && !u_v[85];
             lk_uop_macro_last_o[k]     = lk_uop_valid_o[k] && !u_v[86];
-            lk_uop_store_auth_o[k]     = lk_uop_valid_o[k] &&
-                                         (u_v[84] || ((u_v[72 +: 3] == 3'd4) && !u_v[86]));
+            // Strict I05 fail-closed read-side gate: mid-macro (!macro_last) NEVER authorizes store!
+            lk_uop_store_auth_o[k]     = lk_uop_valid_o[k] && !u_v[86] &&
+                                         (u_v[84] || (u_v[72 +: 3] == 3'd4));
             if (oob_v) begin
                 if (!lk_any_oob_o) lk_oob_off_o = imm32_v;
                 lk_any_oob_o = 1'b1;
@@ -496,6 +635,12 @@ module mosaic_chimera_uop_cache #(
 
     logic [HDR_W-1:0] rf_hdr_c;
     assign rf_hdr_c = {
+        rf_canon_rat_i,
+        rf_trace_has_br0_i,
+        rf_trace_br0_slot_i,
+        rf_trace_br0_pred_taken_i,
+        rf_trace_br0_alt_sp_i,
+        rf_trace_br0_alt_pc_i[31:0],
         rf_uop_valid_i,
         rf_guest_bytes_i,
         rf_guest_ops_i,
@@ -555,6 +700,7 @@ module mosaic_chimera_uop_cache #(
     always_ff @(posedge clk_i) begin : ff_ctrl
         if (!rst_n_i) begin
             ctx_valid_q        <= 1'b0;
+            ctx_mode_key_q     <= 8'd0;
             ctx_vmid_q         <= 8'd0;
             ctx_asid_q         <= 16'd0;
             ctx_pack_hash_q    <= 32'd0;
@@ -578,6 +724,7 @@ module mosaic_chimera_uop_cache #(
                 if (!ctx_match_rf_c) begin
                     valid_q            <= {(EFF_WAYS*SETS){1'b0}};
                     ctx_valid_q        <= 1'b1;
+                    ctx_mode_key_q     <= mode_key_i;
                     ctx_vmid_q         <= vmid_i;
                     ctx_asid_q         <= asid_i;
                     ctx_pack_hash_q    <= pack_hash_i;
@@ -609,5 +756,22 @@ module mosaic_chimera_uop_cache #(
             end
         end
     end
+
+`ifdef FORMAL
+    assign f_do_rf_we_o         = do_rf_we_c;
+    assign f_ctx_match_rf_o     = ctx_match_rf_c;
+    assign f_ctx_valid_o        = ctx_valid_q;
+    assign f_ctx_mode_key_o     = ctx_mode_key_q;
+    assign f_ctx_vmid_o         = ctx_vmid_q;
+    assign f_ctx_asid_o         = ctx_asid_q;
+    assign f_ctx_pack_hash_o    = ctx_pack_hash_q;
+    assign f_ctx_decode_epoch_o = ctx_decode_epoch_q;
+    assign f_ctx_code_gen_o     = ctx_code_gen_q;
+    assign f_ctx_va_hi_o        = ctx_va_hi_q;
+    assign f_valid_any_o        = |valid_q;
+    assign f_raw_uop_v_o        = raw_uop_v_c;
+    assign f_hit_imm32_o        = {hit_lane3_w[31:0], hit_lane2_w[31:0],
+                                   hit_lane1_w[31:0], hit_lane0_w[31:0]};
+`endif
 
 endmodule

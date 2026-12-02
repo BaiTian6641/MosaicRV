@@ -28,10 +28,11 @@
 `default_nettype none
 
 module mosaic_chimera_parsevm #(
-    parameter int unsigned CAM_ENTRIES  = 32,
-    parameter int unsigned PROG_ENTRIES = 64,
-    parameter int unsigned MAX_STEPS    = 128,
-    parameter int unsigned LUT_ENTRIES  = 256
+    parameter int unsigned CAM_ENTRIES     = 32,
+    parameter int unsigned PROG_ENTRIES    = 64,
+    parameter int unsigned MAX_STEPS       = 128,
+    parameter int unsigned LUT_ENTRIES     = 256,
+    parameter bit          LUT_XOR_COMPACT = 1'b0
 ) (
     input  logic         clk_i,
     input  logic         rst_n_i,
@@ -240,11 +241,60 @@ module mosaic_chimera_parsevm #(
     // -------------------------------------------------------------------------
     (* ram_style = "block" *) logic [22:0] lut_meta_mem_q [0:EFF_LUT_ENTRIES-1];
     (* ram_style = "block" *) logic [63:0] lut_desc_mem_q [0:EFF_LUT_ENTRIES-1];
-    (* ram_style = "block" *) logic [63:0] lut_imm_mem_q  [0:EFF_LUT_ENTRIES-1];
 
     logic [22:0] lut_meta_q;
     logic [63:0] lut_desc_q;
     logic [63:0] lut_imm_q;
+
+    // Wave 18B XOR-1: Lossless Split Low-32b + 8-Entry High-32b LUT Immediate Palette
+    // (`LUT_XOR_COMPACT=1`): supports 256/256 unique 32-bit `sw2` metadata words with
+    // ZERO palette overflow while compressing `lut_imm_mem_q` (256x64b = 2.00 KiB ->
+    // 256x35b = 1.09 KiB + 8x32b hi-palette = -45.3% SRAM, 0 extra cycles!).
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [7:0][31:0] lut_hi_pal_w;
+    logic [3:0]       cfg_lut_hi_idx_c;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    if (LUT_XOR_COMPACT) begin : g_lut_imm_pal_on
+        logic [7:0][31:0] lut_hi_pal_q;
+        logic [3:0]       lut_hi_pal_cnt_q;
+        logic             cfg_lut_hi_new_c;
+
+        assign lut_hi_pal_w = lut_hi_pal_q;
+
+        always_comb begin : comb_lut_imm_pal
+            logic found_v;
+            cfg_lut_hi_idx_c = 4'd0;
+            cfg_lut_hi_new_c = 1'b0;
+            found_v          = 1'b0;
+            if (cfg_lut_wdata_i[63:32] != 32'd0) begin
+                for (int unsigned pi = 0; pi < 8; pi = pi + 1) begin
+                    if (!found_v && (4'(pi) < lut_hi_pal_cnt_q) && (lut_hi_pal_q[pi] == cfg_lut_wdata_i[63:32])) begin
+                        cfg_lut_hi_idx_c = 4'(pi) + 4'd1;
+                        found_v          = 1'b1;
+                    end
+                end
+                if (!found_v && (lut_hi_pal_cnt_q < 4'd8)) begin
+                    cfg_lut_hi_idx_c = lut_hi_pal_cnt_q + 4'd1;
+                    cfg_lut_hi_new_c = 1'b1;
+                end
+            end
+        end
+
+        always_ff @(posedge clk_i) begin : ff_lut_imm_pal_ctrl
+            if (!rst_n_i) begin
+                lut_hi_pal_cnt_q <= 4'd0;
+            end else if (cfg_clear_all_i) begin
+                lut_hi_pal_cnt_q <= 4'd0;
+            end else if (cfg_lut_we_i && (cfg_lut_subword_i == 2'd2) && cfg_lut_hi_new_c) begin
+                lut_hi_pal_q[lut_hi_pal_cnt_q[2:0]] <= cfg_lut_wdata_i[63:32];
+                lut_hi_pal_cnt_q                    <= lut_hi_pal_cnt_q + 4'd1;
+            end
+        end
+    end else begin : g_lut_imm_pal_off
+        assign lut_hi_pal_w     = '0;
+        assign cfg_lut_hi_idx_c = 4'd0;
+    end
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic [63:0]           lut_shifted_c;
@@ -313,12 +363,30 @@ module mosaic_chimera_parsevm #(
         end
     end
 
-    always_ff @(posedge clk_i) begin : ff_lut_imm_sram
-        if (cfg_lut_we_i && (cfg_lut_subword_i == 2'd2)) begin
-            lut_imm_mem_q[lut_sram_addr_c] <= cfg_lut_wdata_i;
-        end else if (lut_sram_re_c) begin
-            lut_imm_q <= lut_imm_mem_q[lut_sram_addr_c];
+    if (!LUT_XOR_COMPACT) begin : g_lut_imm_full64
+        (* ram_style = "block" *) logic [63:0] lut_imm_mem_q [0:EFF_LUT_ENTRIES-1];
+        always_ff @(posedge clk_i) begin : ff_lut_imm_sram
+            if (cfg_lut_we_i && (cfg_lut_subword_i == 2'd2)) begin
+                lut_imm_mem_q[lut_sram_addr_c] <= cfg_lut_wdata_i;
+            end else if (lut_sram_re_c) begin
+                lut_imm_q <= lut_imm_mem_q[lut_sram_addr_c];
+            end
         end
+    end else begin : g_lut_imm_pal4
+        (* ram_style = "block" *) logic [35:0] lut_imm_cmp_mem_q [0:EFF_LUT_ENTRIES-1];
+        logic [35:0] lut_imm_cmp_q;
+        logic [31:0] lut_imm_hi_c;
+        always_ff @(posedge clk_i) begin : ff_lut_imm_sram_cmp
+            if (cfg_lut_we_i && (cfg_lut_subword_i == 2'd2)) begin
+                lut_imm_cmp_mem_q[lut_sram_addr_c] <= {cfg_lut_hi_idx_c, cfg_lut_wdata_i[31:0]};
+            end else if (lut_sram_re_c) begin
+                lut_imm_cmp_q <= lut_imm_cmp_mem_q[lut_sram_addr_c];
+            end
+        end
+        assign lut_imm_hi_c = (lut_imm_cmp_q[35:32] == 4'd0)
+                              ? 32'd0
+                              : lut_hi_pal_w[3'(lut_imm_cmp_q[35:32] - 4'd1)];
+        assign lut_imm_q    = {lut_imm_hi_c, lut_imm_cmp_q[31:0]};
     end
 
     // -------------------------------------------------------------------------

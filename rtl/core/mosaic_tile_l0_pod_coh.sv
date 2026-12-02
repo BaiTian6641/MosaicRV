@@ -62,10 +62,11 @@
 `default_nettype none
 
 module mosaic_tile_l0_pod_coh #(
-    parameter int unsigned BANK_LINES   = 64,   // 64 x 64B = 4 KiB/bank (8 KiB fused)
-    parameter int unsigned LINE_WORDS   = 8,    // 8 x 64b = 512b (64B line)
-    parameter int unsigned PA_W         = 64,   // Physical address width (>= 8 + $clog2(BANK_LINES))
-    parameter bit          SYNC_DATA_RD = 1'b1  // 1 = 1-cycle sync 1R1W SRAM read; 0 = comb read
+    parameter int unsigned BANK_LINES    = 64,   // 64 x 64B = 4 KiB/bank (8 KiB fused)
+    parameter int unsigned LINE_WORDS    = 8,    // 8 x 64b = 512b (64B line)
+    parameter int unsigned PA_W          = 64,   // Physical address width (>= 8 + $clog2(BANK_LINES))
+    parameter bit          SYNC_DATA_RD  = 1'b1, // 1 = 1-cycle sync 1R1W SRAM read; 0 = comb read
+    parameter bit          XOR_BANK_HASH = 1'b0  // Wave 18B XOR-3: 1 = pa[6]^pa[12] Fused bank hash
 ) (
     input  logic                        clk_i,
     input  logic                        rst_i,
@@ -233,6 +234,12 @@ module mosaic_tile_l0_pod_coh #(
     assign barrier_clean_o = (b0_valid_q == {BANK_LINES{1'b0}}) &&
                              (b1_valid_q == {BANK_LINES{1'b0}});
 
+    /* verilator lint_off UNUSEDSIGNAL */
+    function automatic logic fused_bank_bit(input logic [PA_W-1:0] pa_i);
+        fused_bank_bit = XOR_BANK_HASH ? (pa_i[6] ^ pa_i[12]) : pa_i[6];
+    endfunction
+    /* verilator lint_on UNUSEDSIGNAL */
+
     // Helper address index & tag extraction (Split: pa[6+:IDX_W], Fused: pa[7+:IDX_W])
     wire [IDX_W-1:0] s0_req_idx_c  = mode_fused_q ? s0_req_pa_i[7 +: IDX_W]  : s0_req_pa_i[6 +: IDX_W];
     wire [IDX_W-1:0] s1_req_idx_c  = mode_fused_q ? s1_req_pa_i[7 +: IDX_W]  : s1_req_pa_i[6 +: IDX_W];
@@ -313,21 +320,21 @@ module mosaic_tile_l0_pod_coh #(
                 else                     b1_inv_mask_c[xs1_idx_c] = 1'b1;
             end
         end else begin
-            // Fused Mode: unified 2-bank pa[6]-interleaved Tile-L0
+            // Fused Mode: unified 2-bank pa[6] (or pa[6]^pa[12] XOR-hashed) interleaved Tile-L0
             if (s0_wr_valid_i) begin
-                if (!s0_wr_pa_i[6]) b0_inv_mask_c[s0_wr_idx_c] = 1'b1;
-                else                b1_inv_mask_c[s0_wr_idx_c] = 1'b1;
+                if (!fused_bank_bit(s0_wr_pa_i)) b0_inv_mask_c[s0_wr_idx_c] = 1'b1;
+                else                             b1_inv_mask_c[s0_wr_idx_c] = 1'b1;
             end
             if (s1_wr_valid_i) begin
-                if (!s1_wr_pa_i[6]) b0_inv_mask_c[s1_wr_idx_c] = 1'b1;
-                else                b1_inv_mask_c[s1_wr_idx_c] = 1'b1;
+                if (!fused_bank_bit(s1_wr_pa_i)) b0_inv_mask_c[s1_wr_idx_c] = 1'b1;
+                else                             b1_inv_mask_c[s1_wr_idx_c] = 1'b1;
             end
             if (xbar_s0_snoop_valid_i) begin
                 any_snoop_inv_c = 1'b1;
                 if (xbar_s0_snoop_all_i) begin
                     b0_inv_mask_c = {BANK_LINES{1'b1}};
                     b1_inv_mask_c = {BANK_LINES{1'b1}};
-                end else if (!xbar_s0_snoop_pa_i[6]) begin
+                end else if (!fused_bank_bit(xbar_s0_snoop_pa_i)) begin
                     b0_inv_mask_c[xs0_idx_c] = 1'b1;
                 end else begin
                     b1_inv_mask_c[xs0_idx_c] = 1'b1;
@@ -338,7 +345,7 @@ module mosaic_tile_l0_pod_coh #(
                 if (xbar_s1_snoop_all_i) begin
                     b0_inv_mask_c = {BANK_LINES{1'b1}};
                     b1_inv_mask_c = {BANK_LINES{1'b1}};
-                end else if (!xbar_s1_snoop_pa_i[6]) begin
+                end else if (!fused_bank_bit(xbar_s1_snoop_pa_i)) begin
                     b0_inv_mask_c[xs1_idx_c] = 1'b1;
                 end else begin
                     b1_inv_mask_c[xs1_idx_c] = 1'b1;
@@ -371,8 +378,8 @@ module mosaic_tile_l0_pod_coh #(
         s0_fill_acc_c  = 1'b0;
         s1_fill_acc_c  = 1'b0;
 
-        s0_f_bank_v    = mode_fused_q ? s0_fill_pa_i[6] : 1'b0;
-        s1_f_bank_v    = mode_fused_q ? s1_fill_pa_i[6] : 1'b1;
+        s0_f_bank_v    = mode_fused_q ? fused_bank_bit(s0_fill_pa_i) : 1'b0;
+        s1_f_bank_v    = mode_fused_q ? fused_bank_bit(s1_fill_pa_i) : 1'b1;
         s0_f_blocked_v = s0_f_bank_v ? b1_inv_mask_c[s0_fill_idx_c] : b0_inv_mask_c[s0_fill_idx_c];
         s1_f_blocked_v = s1_f_bank_v ? b1_inv_mask_c[s1_fill_idx_c] : b0_inv_mask_c[s1_fill_idx_c];
 
@@ -416,8 +423,8 @@ module mosaic_tile_l0_pod_coh #(
     // -------------------------------------------------------------------------
     // Lookup Bank Steering & Conflict Arbitration (strictly 1R per bank!)
     // -------------------------------------------------------------------------
-    wire s0_tgt_bank_c     = mode_fused_q ? s0_req_pa_i[6] : 1'b0;
-    wire s1_tgt_bank_c     = mode_fused_q ? s1_req_pa_i[6] : 1'b1;
+    wire s0_tgt_bank_c     = mode_fused_q ? fused_bank_bit(s0_req_pa_i) : 1'b0;
+    wire s1_tgt_bank_c     = mode_fused_q ? fused_bank_bit(s1_req_pa_i) : 1'b1;
     wire same_line_req_c   = (s0_req_pa_i[PA_W-1:6] == s1_req_pa_i[PA_W-1:6]);
     wire fused_bank_coll_c = mode_fused_q && service_en_c &&
                              s0_req_valid_i && s1_req_valid_i &&

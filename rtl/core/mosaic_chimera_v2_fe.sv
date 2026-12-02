@@ -49,6 +49,8 @@ module mosaic_chimera_v2_fe #(
     parameter bit          POD_HOOKS_EN    = 1'b0,
     parameter bit          POD_HOST_EN     = 1'b0,
     parameter int unsigned POD_EMIT_INT_W  = EMIT_W,
+    parameter bit          TPL_XOR_COMPACT = 1'b0,
+    parameter bit          LUT_XOR_COMPACT = 1'b0,
     localparam int unsigned TPL_IDX_W      = (TPL_DEPTH <= 1)    ? 1 : $clog2(TPL_DEPTH),
     localparam int unsigned SP_W           = $clog2(STACK_DEPTH + 1),
     localparam int unsigned CKPT_W         = (CKPT_N <= 1)       ? 1 : $clog2(CKPT_N),
@@ -67,6 +69,9 @@ module mosaic_chimera_v2_fe #(
     input  logic [31:0]                     hw_caps_i,
     input  logic                            flush_i,
     input  logic                            out_ready_i,
+    // Wave 18B O1/O3 zero-bloat controls (default-0 for 100% backward compatibility)
+    input  logic                            canon_rat_en_i       = 1'b0,
+    input  logic                            addr_mem_fuse_en_i   = 1'b0,
 
     // Native RVA23 zero-overhead bypass pass-through (mode_key_i == 8'd0)
     input  logic [EMIT_W-1:0]               native_valid_i,
@@ -656,10 +661,11 @@ module mosaic_chimera_v2_fe #(
     // 3. 3-Tier Decoder (`mosaic_chimera_parsevm`: 256-LUT + 32-CAM + LEB128)
     // -------------------------------------------------------------------------
     mosaic_chimera_parsevm #(
-        .CAM_ENTRIES  (CAM_ENTRIES),
-        .PROG_ENTRIES (PROG_ENTRIES),
-        .MAX_STEPS    (PARSE_MAX_STEPS),
-        .LUT_ENTRIES  (LUT_ENTRIES)
+        .CAM_ENTRIES     (CAM_ENTRIES),
+        .PROG_ENTRIES    (PROG_ENTRIES),
+        .MAX_STEPS       (PARSE_MAX_STEPS),
+        .LUT_ENTRIES     (LUT_ENTRIES),
+        .LUT_XOR_COMPACT (LUT_XOR_COMPACT)
     ) i_parsevm (
         .clk_i                    (clk_i),
         .rst_n_i                  (rst_n_i),
@@ -1575,12 +1581,15 @@ module mosaic_chimera_v2_fe #(
 
     assign ei_out_ready_c = POD_HOOKS_EN ? (out_ready_i && !emit_spill_busy_w) : out_ready_i;
 
+    logic emit_stack_rat_canon_w;
+
     mosaic_chimera_emitter #(
-        .EMIT_W      (EMIT_INT_W),
-        .TPL_DEPTH   (TPL_DEPTH),
-        .STACK_DEPTH (STACK_DEPTH),
-        .LOCAL_DEPTH (LOCAL_DEPTH),
-        .CKPT_N      (CKPT_N)
+        .EMIT_W          (EMIT_INT_W),
+        .TPL_DEPTH       (TPL_DEPTH),
+        .STACK_DEPTH     (STACK_DEPTH),
+        .LOCAL_DEPTH     (LOCAL_DEPTH),
+        .CKPT_N          (CKPT_N),
+        .TPL_XOR_COMPACT (TPL_XOR_COMPACT)
     ) i_emit (
         .clk_i              (clk_i),
         .rst_n_i            (rst_n_i),
@@ -1592,6 +1601,9 @@ module mosaic_chimera_v2_fe #(
         .linmem_guard_en_i  (ctrl_linmem_guard_en_w),
         .flush_i            (emit_flush_c || eff_pod_quiesce_c),
         .out_ready_i        (ei_out_ready_c),
+        .canon_rat_en_i     (canon_rat_en_i),
+        .xor_zero_elim_en_i (1'b1),
+        .addr_mem_fuse_en_i (addr_mem_fuse_en_i),
         .cfg_clear_all_i    (ctrl_cfg_clear_all_w),
         .cfg_tpl_we_i       (ctrl_emit_tpl_we_w),
         .cfg_tpl_idx_i      (ctrl_emit_tpl_idx_w[TPL_IDX_W-1:0]),
@@ -1672,8 +1684,13 @@ module mosaic_chimera_v2_fe #(
         .f_arch_dom_o       (emit_arch_dom_unused_w),
         .f_ckpt_sp_o        (f_emit_ckpt_sp_o),
         .f_ckpt_rat_o       (emit_ckpt_rat_unused_w),
-        .f_ckpt_dom_o       (emit_ckpt_dom_unused_w)
+        .f_ckpt_dom_o       (emit_ckpt_dom_unused_w),
+        .stack_rat_canonical_o (emit_stack_rat_canon_w)
     );
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic emit_stack_rat_canon_obs_w;
+    assign emit_stack_rat_canon_obs_w = emit_stack_rat_canon_w;
+    /* verilator lint_on UNUSEDSIGNAL */
 
     assign f_emit_s1_valid_o     = ei_f_s1_valid_w[0 +: EMIT_W];
     assign f_emit_s1_tpl_ok_o    = ei_f_s1_tpl_ok_w[0 +: EMIT_W];

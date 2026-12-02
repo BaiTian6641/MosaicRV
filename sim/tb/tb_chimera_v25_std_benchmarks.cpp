@@ -61,6 +61,9 @@
 #ifndef CHIMERA_V25_TIER_NAME
 #define CHIMERA_V25_TIER_NAME "W4-Chimera-v2.5-MPU"
 #endif
+#ifndef CHIMERA_V25_WAVE18B
+#define CHIMERA_V25_WAVE18B 1
+#endif
 
 namespace {
 
@@ -230,6 +233,19 @@ struct GShareBpu {
       out ^= chunk;
     }
     return out & mask;
+  }
+  bool PeekPred(uint64_t pc, bool static_hint) const {
+    const uint32_t bidx = static_cast<uint32_t>((pc ^ (pc >> 2)) & (kSets - 1));
+    int prov = -1;
+    uint32_t idxs[kNTables]{};
+    for (int t = 0; t < kNTables; ++t) {
+      idxs[t] = (static_cast<uint32_t>(pc ^ (pc >> (t + 2))) ^ FoldHist(kHistLens[t], 10)) & (kSets - 1);
+      uint16_t tag = static_cast<uint16_t>((static_cast<uint32_t>(pc ^ (pc >> 10)) ^ FoldHist(kHistLens[t], 11) ^ (FoldHist(kHistLens[t], 7) << 4)) & 0x7FFu);
+      if (tbl[t][idxs[t]].valid && tbl[t][idxs[t]].tag == tag) prov = t;
+    }
+    if (prov >= 0) return tbl[prov][idxs[prov]].ctr >= 0;
+    if (base[bidx] == 2u) return static_hint;
+    return base[bidx] >= 2u;
   }
   bool PredictAndUpdate(uint64_t pc, bool actual_taken) {
     const uint32_t bidx = static_cast<uint32_t>((pc ^ (pc >> 2)) & (kSets - 1));
@@ -517,6 +533,16 @@ class V25Harness {
     dut.uoc_rf_uop_flag0_i = 0; dut.uoc_rf_uop_flag1_i = 0; dut.uoc_rf_uop_ztso_i = 0;
     dut.uoc_rf_uop_wr_aux6_i = 0; dut.uoc_rf_uop_rd_aux6_i = 0; dut.uoc_rf_uop_ext_alu_i = 0;
     for (int i = 0; i < 8; ++i) dut.uoc_rf_uop_imm_i[i] = 0;
+    dut.uoc_canon_rat_en_i = CHIMERA_V25_WAVE18B ? 1 : 0;
+    dut.uoc_lk_canon_rat_ok_i = 1;
+    dut.uoc_rf_canon_rat_i = CHIMERA_V25_WAVE18B ? 1 : 0;
+    dut.uoc_rf_trace_has_br0_i = 0;
+    dut.uoc_rf_trace_br0_slot_i = 0;
+    dut.uoc_rf_trace_br0_pred_taken_i = 0;
+    dut.uoc_rf_trace_br0_alt_pc_i = 0;
+    dut.uoc_rf_trace_br0_alt_sp_i = 0;
+    dut.uoc_auto_rf_en_i = 0;
+    dut.addr_mem_fuse_en_i = 0;
     dut.call_push_i = 0; dut.call_pop_i = 0; dut.call_ret_pc_i = 0; dut.call_caller_sp_i = 0;
   }
 
@@ -622,7 +648,9 @@ class V25Harness {
 
   void RefillUopCache(uint64_t start_pc, uint8_t sp_entry, uint8_t sp_exit,
                       uint8_t gbytes, uint8_t gops, uint8_t tail_kind, uint64_t br_tgt,
-                      const std::vector<EmittedUop>& uops) {
+                      const std::vector<EmittedUop>& uops,
+                      bool tr_has_br0 = false, uint8_t tr_slot = 0, bool tr_pred_tk = false,
+                      uint64_t tr_alt_pc = 0, uint8_t tr_alt_sp = 0) {
     dut.uoc_rf_valid_i         = 1;
     dut.uoc_rf_pc_i            = start_pc;
     dut.uoc_rf_sp_entry_i      = sp_entry & 0x1Fu;
@@ -631,6 +659,12 @@ class V25Harness {
     dut.uoc_rf_guest_ops_i     = gops & 0xFu;
     dut.uoc_rf_tail_kind_i     = tail_kind & 0x7u;
     dut.uoc_rf_branch_tgt_pc_i = br_tgt;
+    dut.uoc_rf_canon_rat_i            = CHIMERA_V25_WAVE18B ? 1 : 0;
+    dut.uoc_rf_trace_has_br0_i        = tr_has_br0 ? 1 : 0;
+    dut.uoc_rf_trace_br0_slot_i       = tr_slot & 3u;
+    dut.uoc_rf_trace_br0_pred_taken_i = tr_pred_tk ? 1 : 0;
+    dut.uoc_rf_trace_br0_alt_pc_i     = tr_alt_pc;
+    dut.uoc_rf_trace_br0_alt_sp_i     = tr_alt_sp & 0x1Fu;
     dut.uoc_rf_uop_valid_i     = 0;
     dut.uoc_rf_uop_cls_i = 0; dut.uoc_rf_uop_dom_i = 0;
     dut.uoc_rf_uop_rd_i = 0; dut.uoc_rf_uop_rs1_i = 0; dut.uoc_rf_uop_rs2_i = 0; dut.uoc_rf_uop_op_i = 0;
@@ -816,10 +850,42 @@ struct SymStackState {
   uint8_t sp = 0;
   uint8_t temp_ptr = 0;
 
+  bool IsLiveReg(uint8_t r) const {
+    for (uint8_t k = 0; k < sp; ++k) if (rat[k] == r) return true;
+    return false;
+  }
+
   uint8_t AllocTemp() {
+#if CHIMERA_V25_WAVE18B
+    // Wave 18B O1 Canonical Stack-RAT: slot k binds to canonical Temp[32 + k]
+    // whenever free (mirrors mosaic_chimera_emitter.sv canon_rat_en_i=1), with
+    // deterministic fallback if a CoW alias already occupies that temp register.
+    uint8_t pref = static_cast<uint8_t>(32u + (sp & 15u));
+    if (!IsLiveReg(pref)) return pref;
+    for (uint8_t off = 1; off < 16u; ++off) {
+      uint8_t cand = static_cast<uint8_t>(32u + ((sp + off) & 15u));
+      if (!IsLiveReg(cand)) return cand;
+    }
+    return pref;
+#else
     uint8_t r = static_cast<uint8_t>(32u + (temp_ptr & 15u));
     temp_ptr = (temp_ptr + 1u) & 15u;
     return r;
+#endif
+  }
+  uint8_t AllocTempFor(uint8_t slot) {
+#if CHIMERA_V25_WAVE18B
+    uint8_t pref = static_cast<uint8_t>(32u + (slot & 15u));
+    if (!IsLiveReg(pref)) return pref;
+    for (uint8_t off = 1; off < 16u; ++off) {
+      uint8_t cand = static_cast<uint8_t>(32u + ((slot + off) & 15u));
+      if (!IsLiveReg(cand)) return cand;
+    }
+    return pref;
+#else
+    (void)slot;
+    return AllocTemp();
+#endif
   }
 };
 
@@ -863,6 +929,14 @@ struct CachedMeta {
   std::vector<uint32_t> bt_targets;
   SymStackState entry_stk;
   SymStackState exit_stk;
+  // Wave 18B O2 2-Branch Trace-UOC metadata (mirrored in REAL RTL hdr_mem_q!)
+  bool     br0_has        = false;
+  uint8_t  br0_slot       = 0;
+  bool     br0_pred_taken = false;
+  uint32_t br0_alt_pc     = 0;
+  uint64_t br0_virt_pc    = 0;
+  uint8_t  br0_gops       = 0;
+  SymStackState br0_alt_stk;
 };
 
 V25Metrics RunWasmV25(V25Harness& h, W4Backend& bk, GShareBpu& bpu,
@@ -1005,6 +1079,14 @@ V25Metrics RunWasmV25(V25Harness& h, W4Backend& bk, GShareBpu& bpu,
     int last_imm_uop_idx = -1;
     int last_prod_uop_idx = -1;
     int last_cmp_uop_idx = -1;
+    bool     tr_br0_has = false;
+    uint8_t  tr_br0_slot = 0;
+    bool     tr_br0_pred_tk = false;
+    uint32_t tr_br0_alt_pc = 0;
+    uint64_t tr_br0_vpc = 0;
+    uint8_t  tr_br0_gops = 0;
+    SymStackState tr_br0_alt_stk;
+    int jmp_follows = 0;
 
     while (cur < code.size() && gops < 15u && gbytes < 112u) {
       const uint8_t op = code[cur];
@@ -1013,6 +1095,13 @@ V25Metrics RunWasmV25(V25Harness& h, W4Backend& bk, GShareBpu& bpu,
 
       auto cf_it = cfm.find(cur);
       const bool is_cf_tail = (cf_it != cfm.end() && cf_it->second.is_branch_like);
+#if CHIMERA_V25_WAVE18B
+      // Never pack CALL/RET behind a speculative Trace-UOC br0 (prevents speculative Call-Frame push/pop drift!)
+      if (tr_br0_has && is_cf_tail &&
+          (cf_it->second.tail_kind == TAIL_CALL || cf_it->second.tail_kind == TAIL_RET)) {
+        break;
+      }
+#endif
 
       // Check how many native uops this op will need (worst-case) BEFORE committing it to superblock
       uint32_t need_uops = 1;
@@ -1067,6 +1156,44 @@ V25Metrics RunWasmV25(V25Harness& h, W4Backend& bk, GShareBpu& bpu,
             bu.imm = br_tgt;
             out_uops.push_back(bu);
           }
+#if CHIMERA_V25_WAVE18B
+          // Wave 18B O2: 2-Branch Trace-UOC Packing across 1st predicted conditional branch!
+          const uint64_t br_vpc = 0x10000ULL + static_cast<uint64_t>(fn.code_base) + cur;
+          const bool pred_tk = bpu.PeekPred(br_vpc, (br_tgt < cur));
+          const uint32_t hot_pc = pred_tk ? br_tgt : ft_pc;
+          const uint32_t alt_pc = pred_tk ? ft_pc  : br_tgt;
+          if (!tr_br0_has && !out_uops.empty() && out_uops.size() < EMIT_W &&
+              hot_pc != 0xFFFFFFFFu && alt_pc != 0xFFFFFFFFu &&
+              hot_pc < code.size() && gops + 1u < 15u) {
+            tr_br0_has     = true;
+            tr_br0_slot    = static_cast<uint8_t>(out_uops.size() - 1u);
+            tr_br0_pred_tk = pred_tk;
+            tr_br0_alt_pc  = alt_pc;
+            tr_br0_vpc     = br_vpc;
+            tr_br0_gops    = static_cast<uint8_t>(gops + 1u);
+            tr_br0_alt_stk = s;
+            tail_kind      = TAIL_NONE;
+            gbytes += len;
+            ++gops;
+            cur = hot_pc;
+            last_imm_uop_idx = -1; last_prod_uop_idx = -1; last_cmp_uop_idx = -1;
+            continue;
+          }
+#endif
+        } else if (op == 0x05 || op == 0x0C) {
+#if CHIMERA_V25_WAVE18B
+          // Trace-UOC zero-uop unconditional direct branch continuation!
+          if (jmp_follows == 0 && br_tgt != 0xFFFFFFFFu && br_tgt < code.size() &&
+              br_tgt != start_pc && out_uops.size() < EMIT_W && gops + 1u < 15u) {
+            ++jmp_follows;
+            tail_kind = TAIL_NONE;
+            gbytes += len;
+            ++gops;
+            cur = br_tgt;
+            last_imm_uop_idx = -1; last_prod_uop_idx = -1; last_cmp_uop_idx = -1;
+            continue;
+          }
+#endif
         } else if (op == 0x0E) {
           const uint8_t sel_r = s.rat[--s.sp];
           EmittedUop bu;
@@ -1091,7 +1218,9 @@ V25Metrics RunWasmV25(V25Harness& h, W4Backend& bk, GShareBpu& bpu,
         for (uint8_t k = 0; k < check_n; ++k) if (s.rat[k] == dst_loc) alias = true;
         if (alias) {
           // Copy-on-Write backup uop + write local
-          uint8_t bak = s.AllocTemp();
+          uint8_t first_k = 0;
+          for (uint8_t k = 0; k < check_n; ++k) if (s.rat[k] == dst_loc) { first_k = k; break; }
+          uint8_t bak = s.AllocTempFor(first_k);
           EmittedUop mv_bak;
           mv_bak.cls = UOP_ALU; mv_bak.op = ALU_ADD; mv_bak.rd = bak; mv_bak.rs1 = dst_loc; mv_bak.use_imm = true; mv_bak.imm = 0;
           out_uops.push_back(mv_bak);
@@ -1141,7 +1270,23 @@ V25Metrics RunWasmV25(V25Harness& h, W4Backend& bk, GShareBpu& bpu,
         last_cmp_uop_idx = -1;
       } else if (op == 0x1B) {  // select (3-uop Zicond AtomicMacro)
         uint8_t c_r = s.rat[--s.sp], v2_r = s.rat[--s.sp], v1_r = s.rat[--s.sp];
+#if CHIMERA_V25_WAVE18B
+        // Pick two high scratch temps (x46/x47 preferred, matching mosaic_chimera_emitter.sv)
+        // guaranteed disjoint from live stack slots and select inputs (v1_r, v2_r, c_r).
+        auto pick_scratch = [&](uint8_t excl) -> uint8_t {
+          for (int idx = 15; idx >= 0; --idx) {
+            uint8_t cand = static_cast<uint8_t>(32 + idx);
+            if (cand != excl && cand != v1_r && cand != v2_r && cand != c_r && !s.IsLiveReg(cand))
+              return cand;
+          }
+          return static_cast<uint8_t>(47);
+        };
+        uint8_t tA = pick_scratch(0);
+        uint8_t tB = pick_scratch(tA);
+        uint8_t rd = s.AllocTemp();
+#else
         uint8_t tA = s.AllocTemp(), tB = s.AllocTemp(), rd = s.AllocTemp();
+#endif
         EmittedUop u0, u1, u2;
         u0.cls = UOP_ALU; u0.op = ALU_CZERO_EQZ; u0.rd = tA; u0.rs1 = v1_r; u0.rs2 = c_r;
         u1.cls = UOP_ALU; u1.op = ALU_CZERO_NEZ; u1.rd = tB; u1.rs1 = v2_r; u1.rs2 = c_r;
@@ -1242,6 +1387,9 @@ V25Metrics RunWasmV25(V25Harness& h, W4Backend& bk, GShareBpu& bpu,
           if (last_imm_uop_idx >= 0 && static_cast<size_t>(last_imm_uop_idx) + 1u == out_uops.size() &&
               out_uops[last_imm_uop_idx].rd == b_r) {
             auto& iu = out_uops[last_imm_uop_idx];
+#if CHIMERA_V25_WAVE18B
+            iu.rd = s.AllocTemp();  // Rebind destination to canonical post-pop slot 32 + s.sp!
+#endif
             iu.op = uop_op; iu.rs1 = a_r; iu.rs2 = 0; iu.use_imm = true; iu.op_flag0 = f0;
             s.rat[s.sp++] = iu.rd;
             last_imm_uop_idx = -1;
@@ -1274,6 +1422,13 @@ V25Metrics RunWasmV25(V25Harness& h, W4Backend& bk, GShareBpu& bpu,
     out_meta.bt_targets = std::move(bt_tgts);
     out_meta.entry_stk = in_stk;
     out_meta.exit_stk = s;
+    out_meta.br0_has = tr_br0_has;
+    out_meta.br0_slot = tr_br0_slot;
+    out_meta.br0_pred_taken = tr_br0_pred_tk;
+    out_meta.br0_alt_pc = tr_br0_alt_pc;
+    out_meta.br0_virt_pc = tr_br0_vpc;
+    out_meta.br0_gops = tr_br0_gops;
+    out_meta.br0_alt_stk = tr_br0_alt_stk;
     out_gbytes = static_cast<uint8_t>(gbytes);
     out_gops   = static_cast<uint8_t>(gops);
   };
@@ -1314,6 +1469,17 @@ V25Metrics RunWasmV25(V25Harness& h, W4Backend& bk, GShareBpu& bpu,
       uops = h.SampleEmitted();
       gops = h.dut.uoc_guest_ops_o;
       cm   = mit->second;
+#if CHIMERA_V25_WAVE18B
+      if (cm.br0_has) {
+        const uint64_t exp_alt = 0x10000ULL + static_cast<uint64_t>(cur_fn->code_base) + cm.br0_alt_pc;
+        h.Check(h.dut.uoc_trace_has_br0_o == 1 &&
+                h.dut.uoc_trace_br0_slot_o == cm.br0_slot &&
+                h.dut.uoc_trace_br0_pred_taken_o == (cm.br0_pred_taken ? 1 : 0) &&
+                h.dut.uoc_trace_br0_alt_pc_o == exp_alt &&
+                h.dut.uoc_trace_br0_alt_sp_o == (cm.br0_alt_stk.sp & 0x1Fu),
+                "Wave 18B RTL Trace-UOC br0 metadata bit-exact on warm hit");
+      }
+#endif
       // Same-cycle hardware Call-Frame push/pop on CALL/RET superblock hits!
       if (cm.tail_kind == TAIL_CALL) {
         const auto& cf = mod.funcs[cm.callee_idx];
@@ -1342,14 +1508,44 @@ V25Metrics RunWasmV25(V25Harness& h, W4Backend& bk, GShareBpu& bpu,
       const uint64_t br_virt = (cm.br_target_pc == 0xFFFFFFFFu)
                                  ? virt_pc
                                  : (0x10000ULL + static_cast<uint64_t>(cur_fn->code_base) + cm.br_target_pc);
-      h.RefillUopCache(virt_pc, stk.sp, cm.exit_stk.sp, gbytes, gops, cm.tail_kind, br_virt, uops);
+      const uint64_t alt_virt = cm.br0_has
+                                  ? (0x10000ULL + static_cast<uint64_t>(cur_fn->code_base) + cm.br0_alt_pc)
+                                  : 0ULL;
+      h.RefillUopCache(virt_pc, stk.sp, cm.exit_stk.sp, gbytes, gops, cm.tail_kind, br_virt, uops,
+                       cm.br0_has, cm.br0_slot, cm.br0_pred_taken, alt_virt, cm.br0_alt_stk.sp);
       meta_cache[mkey] = cm;
     }
 
-    wasm_ops += gops;
     const uint64_t disp_c = (h.cycles - base_fe_cyc) + base_ret_cyc;
-    exec_uops_batch(uops, disp_c);
-    stk = cm.exit_stk;
+    bool trace_side_exit = false;
+    if (cm.br0_has) {
+      std::vector<EmittedUop> head_u(uops.begin(), uops.begin() + cm.br0_slot + 1);
+      exec_uops_batch(head_u, disp_c);
+      const bool taken0 = bk.EvalBranchCond(uops[cm.br0_slot]);
+      const bool bpu_ok0 = bpu.PredictAndUpdate(cm.br0_virt_pc, taken0);
+      if (taken0 != cm.br0_pred_taken) {
+        // Honest Wave 18B O2 Trace Side-Exit: mask tail lanes > br0_slot!
+        // Full 6-cycle flush penalty when TAGE mispredicted; 0-cycle TAGE-guided redirect
+        // via RTL `uoc_trace_br0_alt_pc_o` when TAGE predicted the side-exit at Fetch time!
+        trace_side_exit = true;
+        wasm_ops += cm.br0_gops;
+        if (!bpu_ok0) {
+          for (int p = 0; p < CHIMERA_V25_MISPRED_PEN; ++p) h.Tick();
+        }
+        stk = cm.br0_alt_stk;
+        pc  = cm.br0_alt_pc;
+      } else {
+        std::vector<EmittedUop> tail_u(uops.begin() + cm.br0_slot + 1, uops.end());
+        exec_uops_batch(tail_u, disp_c);
+        wasm_ops += gops;
+        stk = cm.exit_stk;
+      }
+    } else {
+      wasm_ops += gops;
+      exec_uops_batch(uops, disp_c);
+      stk = cm.exit_stk;
+    }
+    if (trace_side_exit) continue;
 
     // Resolve superblock tail control flow with REAL GShare BPU + Hardware 4-Window Call-Frame Stack!
     auto do_return = [&]() {

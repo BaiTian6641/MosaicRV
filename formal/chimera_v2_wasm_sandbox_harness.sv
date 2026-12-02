@@ -196,6 +196,9 @@ module chimera_v2_wasm_sandbox_harness #(
         .linmem_guard_en_i  (linmem_guard_en_i),
         .flush_i            (flush_i),
         .out_ready_i        (out_ready_i),
+        .canon_rat_en_i     (1'b0),
+        .xor_zero_elim_en_i (1'b0),
+        .addr_mem_fuse_en_i (1'b0),
         .cfg_clear_all_i    (cfg_clear_all_i),
         .cfg_tpl_we_i       (cfg_tpl_we_i),
         .cfg_tpl_idx_i      (cfg_tpl_idx_i),
@@ -276,7 +279,8 @@ module chimera_v2_wasm_sandbox_harness #(
         .f_arch_dom_o       (f_arch_dom_o),
         .f_ckpt_sp_o        (f_ckpt_sp_o),
         .f_ckpt_rat_o       (f_ckpt_rat_o),
-        .f_ckpt_dom_o       (f_ckpt_dom_o)
+        .f_ckpt_dom_o       (f_ckpt_dom_o),
+        .stack_rat_canonical_o ()
     );
 
     // -------------------------------------------------------------------------

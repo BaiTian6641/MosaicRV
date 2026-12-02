@@ -15,6 +15,11 @@
 //   T9: Warm UOC `is_amo`/`aq`/`rl` + 128b/256b `UOP_VEC` `store_auth` + `MSZ_32B` live I08 guard
 //   T10: Warm UOC `I04-I06` AtomicMacro framing (`macro_first`/`macro_last` + I05 mid-macro store gate)
 //   T11: Cold Emitter `w_v[31:28]` decoupled `msz`/`aux` + `MSZ_32B` + zero-imm `CMP #0 + Bcc` fusion
+//   T12: Wave 18B `P1-UOC-4` `mode_key` strict UOC context isolation (0 cross-mode hits)
+//   T13: Wave 18B `O1` Canonical Stack-RAT (`S[k]->Temp[32+k]`) + `uoc_lk_canon_rat_ok_i` guard
+//   T14: Wave 18B `O2` 2-Branch Trace-UOC metadata + cross-page `br0_alt_pc` refill rejection
+//   T15: Wave 18B `O3a` Self-XOR zero-elim + `O3b` Zba scaled-index LD/ST fusion + `XOR-1` lossless compact
+//   T16: Wave 18B `P0-UOC-2` Autonomous hardware UOC auto-refill (`uoc_auto_rf_en_i=1`, 0 TB refill!)
 
 #include <verilated.h>
 #include <cstdint>
@@ -91,6 +96,11 @@ struct Harness {
     dut.uoc_rf_uop_macro_cont_prev_i = 0;
     dut.uoc_rf_uop_macro_cont_next_i = 0;
     for (int i = 0; i < 8; ++i) dut.uoc_rf_uop_imm_i[i] = 0;
+    dut.uoc_canon_rat_en_i = 0; dut.uoc_lk_canon_rat_ok_i = 1; dut.uoc_rf_canon_rat_i = 1;
+    dut.uoc_rf_trace_has_br0_i = 0; dut.uoc_rf_trace_br0_slot_i = 0;
+    dut.uoc_rf_trace_br0_pred_taken_i = 0; dut.uoc_rf_trace_br0_alt_pc_i = 0;
+    dut.uoc_rf_trace_br0_alt_sp_i = 0;
+    dut.uoc_auto_rf_en_i = 0; dut.addr_mem_fuse_en_i = 0;
     dut.call_push_i = 0; dut.call_pop_i = 0; dut.call_ret_pc_i = 0; dut.call_caller_sp_i = 0;
     for (int i = 0; i < 4; ++i) Tick();
     dut.rst_n_i = 1; Tick();
@@ -500,6 +510,269 @@ int main(int argc, char** argv) {
     feed_and_capture(0x00109200ULL, cmp_five, br_ins, 2, ev, ecls, ers1, ers2, emsz, eaux, ew, er, eimm0);
     h.Check(ev == 0x3, "T11c: non-zero imm CMP rs1=7,#5 + Bcc stays 2 distinct uops (no illegal fusion)");
     h.dut.uoc_en_i = 1;
+  }
+
+  // T12: Wave 18B P1-UOC-4 `mode_key` strict UOC context isolation (0 cross-mode hits)
+  {
+    h.Reset();
+    h.ActivatePack(0xC0250012u, false, false);
+    h.SetLinmem(true, kLinmemBase, 0x10000ULL);
+    h.dut.mode_key_i = 1;
+    h.RefillOne(0x0010B000ULL, 0, false, 0x100, 2);
+    h.Check(h.Probe(0x0010B000ULL) == true, "T12: hits under mode_key=1");
+    h.dut.mode_key_i = 2;
+    h.Check(h.Probe(0x0010B000ULL) == false, "T12: mode_key=2 MUST MISS UOC entry refilled under mode_key=1");
+    h.dut.mode_key_i = 1;
+    h.Check(h.Probe(0x0010B000ULL) == true, "T12: switching back to mode_key=1 hits cleanly");
+    h.dut.uoc_lk_valid_i = 0;
+  }
+
+  // T13: Wave 18B O1 Canonical Stack-RAT (`S[k] -> Temp[32+k]`) + `uoc_lk_canon_rat_ok_i` guard
+  {
+    h.Reset();
+    h.ActivatePack(0xC0250013u, false, true); // stack_rat_en=1
+    h.SetLinmem(true, kLinmemBase, 0x10000ULL);
+    h.dut.uoc_canon_rat_en_i = 1;
+    h.dut.uoc_lk_canon_rat_ok_i = 1;
+    h.dut.uoc_rf_canon_rat_i = 1;
+    h.RefillOne(0x0010C000ULL, 0, false, 0x100, 2);
+    h.Check(h.Probe(0x0010C000ULL) == true && h.dut.uoc_canon_rat_o == 1,
+            "T13a: canonical Stack-RAT UOC line hits when uoc_lk_canon_rat_ok_i=1");
+    h.dut.uoc_lk_canon_rat_ok_i = 0;
+    h.Check(h.Probe(0x0010C000ULL) == false,
+            "T13b: uoc_lk_canon_rat_ok_i=0 strictly blocks warm UOC hit in Stack-RAT mode");
+    h.dut.uoc_lk_canon_rat_ok_i = 1;
+    h.dut.uoc_lk_valid_i = 0;
+    h.dut.uoc_canon_rat_en_i = 0;
+  }
+
+  // T14: Wave 18B O2 2-Branch Trace-UOC metadata + cross-page `br0_alt_pc` guard
+  {
+    h.Reset();
+    h.ActivatePack(0xC0250014u, false, false);
+    h.SetLinmem(true, kLinmemBase, 0x10000ULL);
+    h.dut.uoc_rf_trace_has_br0_i = 1;
+    h.dut.uoc_rf_trace_br0_slot_i = 1;
+    h.dut.uoc_rf_trace_br0_pred_taken_i = 1;
+    h.dut.uoc_rf_trace_br0_alt_pc_i = 0x0010D500ULL; // same upper 32b as 0x0010D000
+    h.dut.uoc_rf_trace_br0_alt_sp_i = 3;
+    h.dut.uoc_rf_canon_rat_i = 1;
+    h.RefillOne(0x0010D000ULL, 0, false, 0x100, 2);
+    h.Check(h.Probe(0x0010D000ULL) == true &&
+            h.dut.uoc_trace_has_br0_o == 1 &&
+            h.dut.uoc_trace_br0_slot_o == 1 &&
+            h.dut.uoc_trace_br0_pred_taken_o == 1 &&
+            h.dut.uoc_trace_br0_alt_pc_o == 0x0010D500ULL &&
+            h.dut.uoc_trace_br0_alt_sp_o == 3 &&
+            h.dut.uoc_canon_rat_o == 1,
+            "T14a: 2-Branch Trace-UOC preserves br0 slot/pred/alt_pc/alt_sp/canon_rat bit-exact");
+
+    // Negative control: cross-page br0_alt_pc MUST be rejected!
+    uint32_t fills_before = h.dut.o_uc_fill_ctr_o;
+    h.dut.uoc_rf_trace_has_br0_i = 1;
+    h.dut.uoc_rf_trace_br0_alt_pc_i = 0x000000010010D500ULL; // upper 32b = 1 != 0
+    h.RefillOne(0x0010D100ULL, 0, false, 0x100, 2);
+    h.Check(h.dut.o_uc_fill_ctr_o == fills_before && h.Probe(0x0010D100ULL) == false,
+            "T14b: cross-page Trace-UOC br0_alt_pc refill is strictly rejected");
+    h.dut.uoc_rf_trace_has_br0_i = 0;
+    h.dut.uoc_rf_trace_br0_alt_pc_i = 0;
+    h.dut.uoc_lk_valid_i = 0;
+  }
+
+  // T15 & T16: Wave 18B O3a Self-XOR Zero-Elim + O3b Zba Scaled-Index LD/ST Fusion +
+  //            XOR-1 Lossless Template/LUT Compression + P0-UOC-2 Hardware Auto-Refill!
+  {
+    h.Reset();
+    auto xcmd = [&](uint8_t op) { h.dut.xcmd_valid_i = 1; h.dut.xcmd_op_i = op; h.Tick(); h.dut.xcmd_valid_i = 0; };
+    auto cfg  = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t d) {
+      h.dut.cfg_valid_i = 1; h.dut.cfg_op_i = op; h.dut.cfg_idx_i = idx; h.dut.cfg_subword_i = sw; h.dut.cfg_data_i = d;
+      h.Tick(); h.dut.cfg_valid_i = 0;
+    };
+    auto pack_tpl = [](uint64_t kind, uint64_t dom, uint64_t pop, uint64_t push, uint64_t use_imm,
+                       uint64_t waux, uint64_t raux, uint64_t op, uint64_t aux_ctrl,
+                       uint64_t imm32 = 0) -> uint64_t {
+      return (kind & 0xFu) | ((dom & 3u) << 4) | ((pop & 3u) << 6) | ((push & 1u) << 8) |
+             ((use_imm & 1u) << 10) | ((waux & 1u) << 11) | ((raux & 1u) << 12) |
+             ((op & 0x3Fu) << 16) | ((aux_ctrl & 7u) << 22) | ((imm32 & 0xFFFFFFFFULL) << 32);
+    };
+    auto desc16 = [](uint32_t off, uint32_t wid, uint32_t tgt, uint32_t sext = 0) -> uint64_t {
+      return (off & 0x3Fu) | ((wid & 0x1Fu) << 6) | ((sext & 1u) << 11) |
+             ((tgt & 3u) << 12) | (((wid >> 5) & 1u) << 14) | (((off >> 6) & 1u) << 15);
+    };
+    auto prog_lut = [&](uint8_t opc, uint8_t tpl, uint64_t d0, uint64_t d1, uint64_t lut_imm = 0) {
+      uint64_t m0 = 1ULL | (4ULL << 1) | (uint64_t(tpl) << 6) |
+                    ((lut_imm != 0) ? ((1ULL << 21) | (1ULL << 22)) : 0ULL);
+      cfg(4, opc, 0, m0);
+      cfg(4, opc, 1, d0 | (d1 << 16));
+      cfg(4, opc, 2, lut_imm);
+    };
+
+    h.dut.uoc_en_i = 0; // Start on cold path for T15
+    h.dut.addr_mem_fuse_en_i = 1;
+    h.dut.mode_key_i = 1;
+    xcmd(1);
+    uint32_t hash = 0xC0250015u;
+    cfg(3, 0, 0, (uint64_t(hash) << 32) | hash);
+    cfg(3, 0, 1, 0x43484D34ULL);
+    cfg(3, 0, 2, (64ULL << 48) | (64ULL << 32) | (64ULL << 16) | 16ULL);
+    cfg(3, 0, 3, 8ULL); // linmem_guard_en=1
+    cfg(5, 0, 0, 1ULL | (0ULL << 1) | (0xFFULL << 7) | (1ULL << 15) | (0xFFULL << 23));
+
+    // TPL 1: ALU_XOR(5) reg-direct (kind=6, dom=0, push=1, use_imm=0)
+    cfg(2, 1, 0, pack_tpl(6, 0, 0, 1, 0, 0, 0, 5, 0));
+    // TPL 2: ALU_SH2ADD(19) reg-direct
+    cfg(2, 2, 0, pack_tpl(6, 0, 0, 1, 0, 0, 0, 19, 0));
+    // TPL 3: ALU_SH3ADD(20) reg-direct
+    cfg(2, 3, 0, pack_tpl(6, 0, 0, 1, 0, 0, 0, 20, 0));
+    // TPL 4: LINMEM_LOAD(10) DOM_INT(0), MSZ_8B(3), push=1
+    cfg(2, 4, 0, pack_tpl(10, 0, 0, 1, 0, 0, 0, 0, 3));
+    // TPL 5: LINMEM_STORE(11) DOM_INT(0), MSZ_8B(3), push=0
+    cfg(2, 5, 0, pack_tpl(11, 0, 0, 0, 0, 0, 0, 0, 3));
+    // TPL 18 (XOR group 1!) LINMEM_LOAD with use_imm=1, template imm32 = 0x00001234 -> tests XOR-1 lossless palette!
+    cfg(2, 18, 0, pack_tpl(10, 0, 0, 1, 1, 0, 0, 0, 3, 0x00001234u));
+    // TPL 34 (XOR group 2!) with LUT imm64 = 0x00005678 -> tests ParseVM LUT_XOR_COMPACT palette!
+    cfg(2, 34, 0, pack_tpl(6, 0, 0, 1, 1, 0, 0, 0, 0, 0));
+
+    // Reg-direct word layout: [7:0]=opc, [13:8]=rd(f0[5:0]), [21:16]=rs1(f0[13:8]), [29:24]=rs2(f0[21:16])
+    // Note: extract bits[31:8] (width=24) into f0 so f0[5:0]=rd, f0[13:8]=rs1, f0[21:16]=rs2!
+    prog_lut(0x41, 1,  desc16(8, 24, 0), 0); // XOR rd, rs1, rs2
+    prog_lut(0x42, 2,  desc16(8, 24, 0), 0); // SH2ADD rd, rs1, rs2
+    prog_lut(0x43, 3,  desc16(8, 24, 0), 0); // SH3ADD rd, rs1, rs2
+    prog_lut(0x44, 4,  desc16(8, 24, 0), 0); // LOAD rd, (rs1)+0
+    prog_lut(0x45, 5,  desc16(8, 24, 0), 0); // STORE (rs1)+0, rs2
+    prog_lut(0x46, 18, desc16(8, 8, 0),  0); // LINMEM_LOAD rd, base+f0+tpl_imm32(0x1234)
+    prog_lut(0x47, 34, desc16(8, 24, 0), 0, 0x00005678ULL); // ADDI with LUT imm=0x5678
+    xcmd(2); h.Check(h.dut.xcmd_ok_o == 1, "T15: Wave18B pack VALIDATE ok");
+    xcmd(3);
+    for (int i = 0; i < 8 && h.dut.pack_state_o != 3; ++i) h.Tick();
+    xcmd(4);
+    h.SetLinmem(true, kLinmemBase, 0x10000ULL);
+
+    auto mk_r = [](uint8_t opc, uint8_t rd, uint8_t rs1, uint8_t rs2) -> uint32_t {
+      return uint32_t(opc) | (uint32_t(rd & 0x3Fu) << 8) |
+             (uint32_t(rs1 & 0x3Fu) << 16) | (uint32_t(rs2 & 0x3Fu) << 24);
+    };
+    auto run_cold = [&](uint64_t pc, const uint32_t* ws, int n) {
+      for (int idx = 0; idx < n; ++idx) {
+        h.dut.fetch_valid_i = 1;
+        h.dut.fetch_pc_i = pc + idx * 4ULL;
+        h.dut.fetch_valid_bytes_i = 4;
+        h.dut.fetch_bytes_i[0] = ws[idx];
+        h.dut.fetch_bytes_i[1] = 0; h.dut.fetch_bytes_i[2] = 0; h.dut.fetch_bytes_i[3] = 0;
+        h.dut.fetch_bundle_flush_i = (idx == n - 1) ? 1 : 0;
+        for (int w = 0; w < 8; ++w) {
+          h.dut.eval();
+          bool acc = (h.dut.fetch_ready_o != 0);
+          h.Tick();
+          if (acc) break;
+        }
+      }
+      h.dut.fetch_valid_i = 0;
+      h.dut.fetch_bundle_flush_i = 0;
+      for (int cyc = 0; cyc < 14; ++cyc) {
+        h.dut.eval();
+        if (h.dut.emit_valid_o != 0) return true;
+        h.Tick();
+      }
+      return false;
+    };
+
+    // T15a: Self-XOR x10, x11, x11 -> ADDI x10, x0, 0!
+    {
+      uint32_t w = mk_r(0x41, 10, 11, 11);
+      bool ok = run_cold(0x0010E000ULL, &w, 1);
+      uint64_t imm0 = static_cast<uint64_t>(h.dut.emit_imm_o[0]) |
+                      (static_cast<uint64_t>(h.dut.emit_imm_o[1]) << 32);
+      h.Check(ok && h.dut.emit_valid_o == 0x1 &&
+              (h.dut.emit_op_o & 0x3Fu) == 0u &&      // ALU_ADD
+              (h.dut.emit_rd_o & 0x3Fu) == 10u &&
+              (h.dut.emit_rs1_o & 0x3Fu) == 0u &&
+              (h.dut.emit_rs2_o & 0x3Fu) == 0u &&
+              h.dut.emit_use_imm_o == 0x1 && imm0 == 0ULL,
+              "T15a: O3a Self-XOR x10,x11,x11 folds to zero-dep ADDI x10,x0,0");
+      h.Tick();
+      // Negative control: XOR x10, x11, x12 stays ALU_XOR(5)!
+      uint32_t wn = mk_r(0x41, 10, 11, 12);
+      ok = run_cold(0x0010E010ULL, &wn, 1);
+      h.Check(ok && h.dut.emit_valid_o == 0x1 &&
+              (h.dut.emit_op_o & 0x3Fu) == 5u &&
+              (h.dut.emit_rs1_o & 0x3Fu) == 11u && (h.dut.emit_rs2_o & 0x3Fu) == 12u,
+              "T15a-neg: XOR x10,x11,x12 preserves ALU_XOR(5) with rs1=11, rs2=12");
+      h.Tick();
+    }
+
+    // T15b: O3b Zba Scaled-Index SH2ADD + LOAD & SH3ADD + STORE fusion!
+    {
+      uint32_t ws_ld[2] = { mk_r(0x42, 30, 5, 6), mk_r(0x44, 7, 30, 0) };
+      bool ok = run_cold(0x0010E100ULL, ws_ld, 2);
+      h.Check(ok && h.dut.emit_valid_o == 0x1 &&
+              (h.dut.emit_class_o & 7u) == 3u &&       // UOP_LOAD
+              (h.dut.emit_rd_o & 0x3Fu) == 7u &&
+              (h.dut.emit_rs1_o & 0x3Fu) == 5u &&
+              (h.dut.emit_rs2_o & 0x3Fu) == 6u &&
+              (h.dut.emit_aux_ctrl_o & 7u) == 2u &&    // scale <<2
+              h.dut.emit_is_ext_alu_o == 0x1,
+              "T15b-ld: O3b SH2ADD x30,x5,x6 + LOAD x7,(x30) fuses into 1 scaled-index UOP_LOAD");
+      h.Tick();
+
+      uint32_t ws_st[2] = { mk_r(0x43, 30, 5, 6), mk_r(0x45, 0, 30, 9) };
+      ok = run_cold(0x0010E120ULL, ws_st, 2);
+      h.Check(ok && h.dut.emit_valid_o == 0x1 &&
+              (h.dut.emit_class_o & 7u) == 4u &&       // UOP_STORE
+              (h.dut.emit_rs1_o & 0x3Fu) == 5u &&
+              (h.dut.emit_rs2_o & 0x3Fu) == 6u &&
+              (h.dut.emit_rs3_o & 0x3Fu) == 9u &&      // store data in rs3!
+              (h.dut.emit_aux_ctrl_o & 7u) == 3u &&    // scale <<3
+              h.dut.emit_is_ext_alu_o == 0x1 &&
+              h.dut.emit_store_auth_o == 0x1,
+              "T15b-st: O3b SH3ADD x30,x5,x6 + STORE (x30),x9 fuses into 1 scaled-index UOP_STORE(rs3=9)");
+      h.Tick();
+    }
+
+    // T15c: XOR-1 Lossless Template Palette (TPL_XOR_COMPACT=1) & ParseVM LUT Palette (LUT_XOR_COMPACT=1)
+    {
+      uint32_t w_tpl = mk_r(0x46, 12, 0, 0); // f0 = 12 -> ea = kLinmemBase + 12 + 0x1234
+      bool ok = run_cold(0x0010E200ULL, &w_tpl, 1);
+      uint64_t imm_tpl = static_cast<uint64_t>(h.dut.emit_imm_o[0]) |
+                         (static_cast<uint64_t>(h.dut.emit_imm_o[1]) << 32);
+      h.Check(ok && (h.dut.emit_rd_o & 0x3Fu) == 12u && imm_tpl == (kLinmemBase + 12ULL + 0x00001234ULL),
+              "T15c-tpl: TPL_XOR_COMPACT=1 reconstructs template group-1 imm32=0x1234 bit-exact");
+      h.Tick();
+
+      uint32_t w_lut = mk_r(0x47, 14, 15, 0);
+      ok = run_cold(0x0010E210ULL, &w_lut, 1);
+      uint64_t imm_lut = static_cast<uint64_t>(h.dut.emit_imm_o[0]) |
+                         (static_cast<uint64_t>(h.dut.emit_imm_o[1]) << 32);
+      h.Check(ok && (h.dut.emit_rd_o & 0x3Fu) == 14u && imm_lut == 0x00005678ULL,
+              "T15c-lut: LUT_XOR_COMPACT=1 reconstructs ParseVM LUT palette imm64=0x5678 bit-exact");
+      h.Tick();
+    }
+
+    // T16: Wave 18B P0-UOC-2 Autonomous Hardware Auto-Refill (ZERO testbench uoc_rf_valid_i!)
+    {
+      h.dut.uoc_en_i = 1;
+      h.dut.uoc_auto_rf_en_i = 1;
+      h.dut.uoc_rf_valid_i = 0;
+      uint32_t fills_before = h.dut.o_uc_fill_ctr_o;
+      uint32_t w_af[2] = { mk_r(0x46, 20, 21, 0), mk_r(0x47, 22, 23, 0) };
+      bool ok = run_cold(0x0010F000ULL, w_af, 2);
+      h.Check(ok, "T16a: cold bundle emits under uoc_auto_rf_en_i=1");
+      bool saw_auto_rf = false;
+      for (int c = 0; c < 6; ++c) {
+        h.dut.eval();
+        if (h.dut.uoc_auto_rf_fired_o) saw_auto_rf = true;
+        h.Tick();
+      }
+      h.Check(saw_auto_rf && (h.dut.o_uc_fill_ctr_o > fills_before),
+              "T16b: P0-UOC-2 autonomous u_uoc_fill_buf fires uoc_auto_rf_fired_o with 0 TB refill");
+      bool warm_hit = h.Probe(0x0010F000ULL);
+      h.Check(warm_hit && (h.dut.emit_valid_o == 0x3) &&
+              ((h.dut.emit_rd_o & 0x3Fu) == 20u) &&
+              (((h.dut.emit_rd_o >> 6) & 0x3Fu) == 22u),
+              "T16c: autonomous UOC refill hits in 1 cycle with exact rd0=20, rd1=22!");
+      h.dut.uoc_lk_valid_i = 0;
+      h.dut.uoc_auto_rf_en_i = 0;
+    }
   }
 
   std::printf("[tb_chimera_v25_features] checks=%d errors=%d hits_4b=%d/256 %s\n",

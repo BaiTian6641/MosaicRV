@@ -1075,7 +1075,8 @@ module mosaic_chimera_complex #(
         .fe_policy_i                (mmio_fe_policy_q),
         .o_fe_policy_eff_o          (core_fe_policy_eff_w),
         .o_fe_fus_ext_ctr           (core_fe_fus_ext_ctr_w),
-        .o_fe_lb_multibr_hit_ctr    (core_fe_lb_multibr_hit_ctr_w)
+        .o_fe_lb_multibr_hit_ctr    (core_fe_lb_multibr_hit_ctr_w),
+        .chimera_inj_ready_o        ()
     );
 
     // -------------------------------------------------------------------------

@@ -1,0 +1,37 @@
+[tasks]
+bmc
+prove
+cover
+mutant_mode_key
+mutant_bounds
+
+[options]
+bmc: mode bmc
+bmc: depth 10
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 10
+mutant_mode_key: mode bmc
+mutant_mode_key: depth 6
+mutant_mode_key: expect fail
+mutant_bounds: mode bmc
+mutant_bounds: depth 6
+mutant_bounds: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. mosaic_chimera_uop_cache.sv chimera_v25_uoc_security_harness.sv
+prove: read -formal -sv -I. mosaic_chimera_uop_cache.sv chimera_v25_uoc_security_harness.sv
+cover: read -formal -sv -DFORMAL_COVER -I. mosaic_chimera_uop_cache.sv chimera_v25_uoc_security_harness.sv
+mutant_mode_key: read -formal -sv -DMOSAIC_UOC_MUTANT_SKIP_MODE_KEY -I. mosaic_chimera_uop_cache.sv chimera_v25_uoc_security_harness.sv
+mutant_bounds: read -formal -sv -DMOSAIC_UOC_MUTANT_SKIP_BOUNDS -I. mosaic_chimera_uop_cache.sv chimera_v25_uoc_security_harness.sv
+prep -flatten -top chimera_v25_uoc_security_harness
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_chimera_uop_cache.sv
+formal/chimera_v25_uoc_security_harness.sv

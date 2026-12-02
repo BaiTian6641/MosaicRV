@@ -706,7 +706,8 @@ module mosaic_multihart #(
       .fe_policy_i              (32'h0001_FFFF),
       .o_fe_policy_eff_o        (),
       .o_fe_fus_ext_ctr         (),
-      .o_fe_lb_multibr_hit_ctr  ()
+      .o_fe_lb_multibr_hit_ctr  (),
+      .chimera_inj_ready_o      ()
   );
 
   assign h0_redirect_valid = h0_redirect_valid_w;
@@ -1104,7 +1105,8 @@ module mosaic_multihart #(
       .fe_policy_i              (32'h0001_FFFF),
       .o_fe_policy_eff_o        (),
       .o_fe_fus_ext_ctr         (),
-      .o_fe_lb_multibr_hit_ctr  ()
+      .o_fe_lb_multibr_hit_ctr  (),
+      .chimera_inj_ready_o      ()
   );
 
   assign h1_redirect_valid = h1_redirect_valid_w;

@@ -572,7 +572,8 @@ module mosaic_unconv_core_tb (
       .fe_policy_i                (32'h0001_FFFF),
       .o_fe_policy_eff_o          (),
       .o_fe_fus_ext_ctr           (),
-      .o_fe_lb_multibr_hit_ctr    ()
+      .o_fe_lb_multibr_hit_ctr    (),
+      .chimera_inj_ready_o        ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
