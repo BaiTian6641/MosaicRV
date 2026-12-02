@@ -716,10 +716,11 @@ COUNT_OVERFLOW_BIT = 13
 # extension (src/hypervisor.tex mstatus figure "Additional machine status
 # register (mstatus) for RV64 when the hypervisor extension is implemented").
 MSTATUS_HYPERVISOR_BITS = (1 << 38) | (1 << 39)
-# The delegation bits the hypervisor extension adds. Guest-page faults may be
-# delegated from M to HS under medeleg (src/hypervisor.tex L2703-L2705), so
-# medeleg bits 20/21/23 become writable with H.
-HYPERVISOR_MEDELEG_BITS = (1 << 20) | (1 << 21) | (1 << 23)
+# The delegation bits the hypervisor extension adds. Guest-page faults (20/21/23),
+# VS-mode ECALL (10, KVM guest SBI hypercalls), and virtual-instruction traps (22)
+# may be delegated from M to HS under medeleg (src/hypervisor.tex L2703-L2705 &
+# Table "Exception codes"), while remaining read-only zero in hedeleg.
+HYPERVISOR_MEDELEG_BITS = (1 << 10) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 23)
 # The VS-level interrupt bits run the other way. With H, mideleg bits 2/6/10
 # (VSSIP/VSTIP/VSEIP) are read-only one, not writable: "When the hypervisor
 # extension is implemented, bits 10, 6, and 2 of mideleg (corresponding to the

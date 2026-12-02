@@ -48,6 +48,12 @@ SKU_SPECS = {
         "sku_enum_name": "SKU_N1",
         "sq_override": None,
     },
+    "W4_SMT": {
+        "config_file": PROD_DIR / "config" / "w4_chimera_mpu_smt.json",
+        "sku_enum_val": 2,
+        "sku_enum_name": "SKU_SMT",
+        "sq_override": None,
+    },
 }
 
 

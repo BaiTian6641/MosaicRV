@@ -38,7 +38,13 @@ constexpr uint32_t kCrStvec     = 0x105;
 constexpr uint32_t kCrSepc      = 0x141;
 constexpr uint32_t kCrScause    = 0x142;
 constexpr uint32_t kCrSip       = 0x144;
+constexpr uint32_t kCrVsstatus  = 0x200;
+constexpr uint32_t kCrVsie      = 0x204;
+constexpr uint32_t kCrVstvec    = 0x205;
+constexpr uint32_t kCrVsepc     = 0x241;
+constexpr uint32_t kCrVscause   = 0x242;
 constexpr uint32_t kCrMstatus   = 0x300;
+constexpr uint32_t kCrMedeleg   = 0x302;
 constexpr uint32_t kCrMideleg   = 0x303;
 constexpr uint32_t kCrMie       = 0x304;
 constexpr uint32_t kCrMtvec     = 0x305;
@@ -47,6 +53,10 @@ constexpr uint32_t kCrMcause    = 0x342;
 constexpr uint32_t kCrMip       = 0x344;
 constexpr uint32_t kCrPmpcfg0   = 0x3A0;
 constexpr uint32_t kCrPmpaddr0  = 0x3B0;
+constexpr uint32_t kCrHstatus   = 0x600;
+constexpr uint32_t kCrHideleg   = 0x603;
+constexpr uint32_t kCrHie       = 0x604;
+constexpr uint32_t kCrHvip      = 0x645;
 constexpr uint32_t kCrMcfgZtso  = 0x7C1;
 
 constexpr uint32_t X0 = 0, T0 = 5, T1 = 6, T2 = 7, S0 = 8, S1 = 9,
@@ -345,6 +355,11 @@ class MiniAsm {
   void Ecall() { Emit(0x00000073u); }
   void Mret() { Emit(0x30200073u); }
   void Sret() { Emit(0x10200073u); }
+  void SfenceVma(uint32_t rs1 = 0, uint32_t rs2 = 0) { Emit(R(0x09u, rs2, rs1, 0, 0, 0x73u)); }
+  void HfenceVvma(uint32_t rs1 = 0, uint32_t rs2 = 0) { Emit(R(0x11u, rs2, rs1, 0, 0, 0x73u)); }
+  void HfenceGvma(uint32_t rs1 = 0, uint32_t rs2 = 0) { Emit(R(0x31u, rs2, rs1, 0, 0, 0x73u)); }
+  void HlvD(uint32_t rd, uint32_t rs1) { Emit(R(0x36u, 0, rs1, 4, rd, 0x73u)); }
+  void HsvD(uint32_t rs2, uint32_t rs1) { Emit(R(0x37u, rs2, rs1, 4, 0, 0x73u)); }
 
   // RV64M
   void Mul(uint32_t rd, uint32_t rs1, uint32_t rs2) { Emit(R(0x01, rs2, rs1, 0, rd, 0x33)); }
@@ -843,6 +858,180 @@ inline bool VerifyIrqRoutingResults(const FlatRam& ram) {
   ok &= CheckEq64("irq_sei_sip_visible",  ram.GetWord64(kFrame + 0x28), 0x200ull);
   ok &= CheckEq64("irq_smode_ecall",      ram.GetWord64(kFrame + 0x30), 9ull);
   ok &= CheckEq64("irq_sie_writable",     ram.GetWord64(kFrame + 0x38), 0x200ull);
+  return ok;
+}
+
+// ============================================================================
+// Suite 4 (Wave 16A-3): Live KVM Hardware Virtualization (RV64 H-Extension)
+// Proves on canonical 4-wide `w4_chimera_mpu_axi4_top`:
+//   M-mode -> HS-mode (`mret`) -> guest `hsv.d`/`hlv.d` + `hfence.gvma`/`hfence.vvma`
+//   -> HS->VS `sret` (`hstatus.SPV=1`, `V=1`) -> delegated virtual external
+//   interrupt `VSEIP` (`vscause` translated `0x8000000000000009`) -> VS->VS `sret`
+//   -> VS guest payload + `ecall` VM-Exit to HS (`scause == 10`, `hstatus.SPV==1`)
+//   -> `sfence.vma` (Tile-L0 flash-invalidation hook) + `hfence.gvma` + `tohost=1`.
+// ============================================================================
+inline void BuildKvmVirtualizationImage(FlatRam* ram) {
+  ram->Reset();
+  constexpr uint64_t kMTrapVec  = kRamBase + 0x0500ull;
+  constexpr uint64_t kHsEntry   = kRamBase + 0x0600ull;
+  constexpr uint64_t kHsTrapVec = kRamBase + 0x0800ull;
+  constexpr uint64_t kVsTrapVec = kRamBase + 0x0A00ull;
+  constexpr uint64_t kVsEntry   = kRamBase + 0x0C00ull;
+  constexpr uint64_t kGuestMem  = kScratch + 0x0100ull;
+  constexpr uint64_t kGuestMagic = 0x4B564D4845585431ull; // "KVMHEXT1"
+  constexpr uint64_t kVsMagic    = 0x5653475545535431ull; // "VSGUEST1"
+
+  // --- M-mode boot (0x8000_0000) ---
+  {
+    MiniAsm m(kRamBase);
+    m.Li32(S1, static_cast<uint32_t>(kFrame));
+    m.Li32(T0, static_cast<uint32_t>(kMTrapVec));
+    m.Csrrw(X0, kCrMtvec, T0);
+    // Unlocked TOR PMP over [0, kRamBase + kRamSize) with R|W|X for HS/VS
+    m.Li32(T0, 0x0Fu);
+    m.Csrrw(X0, kCrPmpcfg0, T0);
+    m.Li32(T0, static_cast<uint32_t>((kRamBase + kRamSize) >> 2));
+    m.Csrrw(X0, kCrPmpaddr0, T0);
+    // Delegate VS-mode ECALL (cause 10) directly to HS-mode KVM host
+    m.Li32(T0, (1u << 10));
+    m.Csrrw(X0, kCrMedeleg, T0);
+    m.Csrrw(X0, kCrMideleg, X0);
+    m.Csrrw(X0, kCrMie, X0);
+    // Verify dynamic Ztso CSR in M-mode before entering HS KVM host
+    m.Addi(T0, X0, 1);
+    m.Csrrw(X0, kCrMcfgZtso, T0);
+    m.Csrrs(T1, kCrMcfgZtso, X0);
+    m.Csrrw(X0, kCrMcfgZtso, X0);
+    m.Csrrs(T2, kCrMcfgZtso, X0);
+    m.Slli(T1, T1, 8);
+    m.Or(T1, T1, T2);
+    m.Sd(T1, S1, 0x38); // Frame[7] = 0x100 (ztso_on=1, ztso_off=0)
+    // MRET into HS-mode (MPP=S=01, MPV=0, MIE=0)
+    m.Li32(T0, 0x800u);
+    m.Csrrw(X0, kCrMstatus, T0);
+    m.Li32(T0, static_cast<uint32_t>(kHsEntry));
+    m.Csrrw(X0, kCrMepc, T0);
+    m.Mret();
+    m.JalSelf();
+    m.LoadIntoRam(ram, false);
+  }
+
+  // --- M-mode trap guard (0x8000_0500): should never fire ---
+  {
+    MiniAsm mt(kMTrapVec);
+    mt.Csrrs(T0, kCrMcause, X0);
+    mt.Sd(T0, S1, 0x40);
+    mt.Csrrs(T0, kCrMepc, X0);
+    mt.Sd(T0, S1, 0x48);
+    mt.Li32(T1, static_cast<uint32_t>(kToHost));
+    mt.Addi(T2, X0, 0x7F);
+    mt.Sd(T2, T1, 0);
+    mt.JalSelf();
+    mt.LoadIntoRam(ram, false);
+  }
+
+  // --- HS-mode KVM Host Entry (0x8000_0600) ---
+  {
+    MiniAsm hs(kHsEntry);
+    hs.Li32(T0, static_cast<uint32_t>(kHsTrapVec));
+    hs.Csrrw(X0, kCrStvec, T0);
+    // Configure hstatus: SPV=1 (bit 7), SPVP=1 (bit 8 -> VS privilege for hsv/hlv)
+    hs.Li32(T0, 0x180u);
+    hs.Csrrw(X0, kCrHstatus, T0);
+    // Execute H-extension hypervisor TLB fences (G-stage + VS-stage)
+    hs.HfenceGvma(X0, X0);
+    hs.HfenceVvma(X0, X0);
+    // Exercise live guest-context hsv.d / hlv.d memory access from HS-mode
+    hs.Li32(A0, static_cast<uint32_t>(kGuestMem));
+    hs.Li64(A1, kGuestMagic, T6);
+    hs.HsvD(A1, A0);
+    hs.HlvD(A2, A0);
+    hs.Sd(A2, S1, 0x00); // Frame[0] = kGuestMagic
+    // Inject virtual external interrupt VSEIP (bit 10) delegated to VS-mode
+    hs.Li32(T0, (1u << 10));
+    hs.Csrrw(X0, kCrHideleg, T0);
+    hs.Csrrw(X0, kCrHie, T0);
+    hs.Csrrw(X0, kCrHvip, T0);
+    hs.Li32(T0, static_cast<uint32_t>(kVsTrapVec));
+    hs.Csrrw(X0, kCrVstvec, T0);
+    hs.Addi(T0, X0, 2); // vsstatus.SIE = 1
+    hs.Csrrw(X0, kCrVsstatus, T0);
+    // Enter VS-mode via HS SRET (hstatus.SPV=1, sstatus.SPP=1, sepc=kVsEntry)
+    hs.Li32(T0, 0x100u);
+    hs.Csrrw(X0, kCrSstatus, T0);
+    hs.Li32(T0, static_cast<uint32_t>(kVsEntry));
+    hs.Csrrw(X0, kCrSepc, T0);
+    hs.Addi(S0, X0, 0);
+    hs.Sret();
+    hs.JalSelf();
+    hs.LoadIntoRam(ram, false);
+  }
+
+  // --- VS-mode Guest Trap Handler (0x8000_0A00) ---
+  {
+    MiniAsm vt(kVsTrapVec);
+    // At V=1, scause/sepc/sie substitute to vscause/vsepc/vsie automatically!
+    vt.Csrrs(T0, kCrScause, X0);
+    vt.Sd(T0, S1, 0x08); // Frame[1] = 0x8000000000000009 (translated VSEIP!)
+    vt.Csrrs(T1, kCrSepc, X0);
+    vt.Sd(T1, S1, 0x10); // Frame[2] = kVsEntry
+    // Disarm VS interrupt enable via alias so VS->VS SRET resumes kVsEntry cleanly
+    vt.Csrrw(X0, kCrSie, X0);
+    vt.Addi(S0, X0, 1);
+    vt.Sret();
+    vt.JalSelf();
+    vt.LoadIntoRam(ram, false);
+  }
+
+  // --- VS-mode Guest Body (0x8000_0C00) ---
+  {
+    MiniAsm vs(kVsEntry);
+    vs.Li64(A1, kVsMagic, T6);
+    vs.Sd(A1, S1, 0x18); // Frame[3] = kVsMagic ("VSGUEST1")
+    vs.PadCNopTo(kVsEntry + 0x40ull);
+    vs.Ecall();          // VM-Exit at exact PC kVsEntry + 0x40 -> HS scause == 10!
+    vs.JalSelf();
+    vs.LoadIntoRam(ram, false);
+  }
+
+  // --- HS-mode KVM VM-Exit Handler (0x8000_0800) ---
+  {
+    MiniAsm ht(kHsTrapVec);
+    ht.Csrrs(T0, kCrScause, X0);
+    ht.Sd(T0, S1, 0x20); // Frame[4] = 10 (ECALL from VS-mode)
+    ht.Csrrs(T1, kCrHstatus, X0);
+    ht.Srli(T1, T1, 7);
+    ht.Addi(T2, X0, 1);
+    ht.And(T1, T1, T2);
+    ht.Sd(T1, S1, 0x28); // Frame[5] = 1 (hstatus.SPV == 1)
+    ht.Csrrs(T3, kCrSepc, X0);
+    ht.Sd(T3, S1, 0x30); // Frame[6] = kVsEntry + 0x24 (exact VS ecall PC)
+    // Clear hvip + flush TLB/Tile-L0 via sfence.vma & hfence.gvma
+    ht.Csrrw(X0, kCrHvip, X0);
+    ht.SfenceVma(X0, X0);
+    ht.HfenceGvma(X0, X0);
+    ht.Fence();
+    ht.FenceI();
+    ht.Li32(T0, static_cast<uint32_t>(kToHost));
+    ht.Addi(T1, X0, 1);
+    ht.Sd(T1, T0, 0);
+    ht.Fence();
+    ht.FenceI();
+    ht.JalSelf();
+    ht.LoadIntoRam(ram, false);
+  }
+}
+
+inline bool VerifyKvmVirtualizationResults(const FlatRam& ram) {
+  bool ok = true;
+  ok &= CheckEq64("kvm_hsv_hlv_guest_mem", ram.GetWord64(kFrame + 0x00), 0x4B564D4845585431ull);
+  ok &= CheckEq64("kvm_vseip_vscause_tr",  ram.GetWord64(kFrame + 0x08), 0x8000000000000009ull);
+  ok &= CheckEq64("kvm_vseip_vsepc",       ram.GetWord64(kFrame + 0x10), kRamBase + 0x0C00ull);
+  ok &= CheckEq64("kvm_vs_guest_magic",    ram.GetWord64(kFrame + 0x18), 0x5653475545535431ull);
+  ok &= CheckEq64("kvm_hs_vmexit_scause",  ram.GetWord64(kFrame + 0x20), 10ull);
+  ok &= CheckEq64("kvm_hs_vmexit_spv",     ram.GetWord64(kFrame + 0x28), 1ull);
+  ok &= CheckEq64("kvm_hs_vmexit_sepc",    ram.GetWord64(kFrame + 0x30), kRamBase + 0x0C40ull);
+  ok &= CheckEq64("kvm_ztso_toggle",       ram.GetWord64(kFrame + 0x38), 0x100ull);
   return ok;
 }
 

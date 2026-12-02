@@ -6302,6 +6302,12 @@ module mosaic_core #(
   logic        fp_is_c;
   logic        fp_load_c;
   logic        fp_store_c;
+  logic        fp_c_load_c;
+  logic        fp_c_store_c;
+  logic [4:0]  fp_c_rs1_c;
+  logic [4:0]  fp_c_rs2_c;
+  logic [4:0]  fp_c_rd_c;
+  logic [63:0] fp_c_imm_c;
   logic [2:0]  fp_mem_size_c;
   // The rm field of an OP-FP form that *has* one. 101 and 110 are reserved and
   // must be refused (F §"Rounding Modes": the behaviour of an instruction that
@@ -6339,9 +6345,66 @@ module mosaic_core #(
     fp_is_c        = 1'b0;
     fp_load_c      = 1'b0;
     fp_store_c     = 1'b0;
+    fp_c_load_c    = 1'b0;
+    fp_c_store_c   = 1'b0;
+    fp_c_rs1_c     = 5'd0;
+    fp_c_rs2_c     = 5'd0;
+    fp_c_rd_c      = 5'd0;
+    fp_c_imm_c     = 64'd0;
     fp_mem_size_c  = mosaic_pkg::SZ_WORD;
     fp_fli_c       = 1'b0;
-    if (!fetch_insn16) begin
+    if (fetch_insn16 && mosaic_cfg_pkg::MOSAIC_MISA_RESET[3]) begin
+      // RV64DC / Zcd compressed double-precision FP loads and stores:
+      //   Q0 (00): c.fld (001), c.fsd (101)
+      //   Q2 (10): c.fldsp (001), c.fsdsp (101)
+      if ((fetch_out_bits[1:0] == 2'b00) && (fetch_out_bits[15:13] == 3'b001)) begin
+        fp_load_c      = 1'b1;
+        fp_c_load_c    = 1'b1;
+        fp_mem_size_c  = mosaic_pkg::SZ_DBL;
+        fp_legal_c     = 1'b1;
+        fp_c_rs1_c     = {2'b01, fetch_out_bits[9:7]};
+        fp_c_rd_c      = {2'b01, fetch_out_bits[4:2]};
+        fp_c_imm_c     = {56'd0, fetch_out_bits[6:5], fetch_out_bits[12:10], 3'b000};
+        fp_dst_is_fp_c = 1'b1;
+        fp_uses_rs1_c  = 1'b1;
+        fp_reg_write_c = 1'b1;
+        fp_mod_c       = 1'b1;
+      end else if ((fetch_out_bits[1:0] == 2'b00) && (fetch_out_bits[15:13] == 3'b101)) begin
+        fp_store_c     = 1'b1;
+        fp_c_store_c   = 1'b1;
+        fp_mem_size_c  = mosaic_pkg::SZ_DBL;
+        fp_legal_c     = 1'b1;
+        fp_c_rs1_c     = {2'b01, fetch_out_bits[9:7]};
+        fp_c_rs2_c     = {2'b01, fetch_out_bits[4:2]};
+        fp_c_imm_c     = {56'd0, fetch_out_bits[6:5], fetch_out_bits[12:10], 3'b000};
+        fp_s2_is_fp_c  = 1'b1;
+        fp_uses_rs1_c  = 1'b1;
+        fp_uses_rs2_c  = 1'b1;
+      end else if ((fetch_out_bits[1:0] == 2'b10) && (fetch_out_bits[15:13] == 3'b001)) begin
+        fp_load_c      = 1'b1;
+        fp_c_load_c    = 1'b1;
+        fp_mem_size_c  = mosaic_pkg::SZ_DBL;
+        fp_legal_c     = 1'b1;
+        fp_c_rs1_c     = 5'd2;  // x2 (sp)
+        fp_c_rd_c      = fetch_out_bits[11:7];
+        fp_c_imm_c     = {55'd0, fetch_out_bits[4:2], fetch_out_bits[12], fetch_out_bits[6:5], 3'b000};
+        fp_dst_is_fp_c = 1'b1;
+        fp_uses_rs1_c  = 1'b1;
+        fp_reg_write_c = 1'b1;
+        fp_mod_c       = 1'b1;
+      end else if ((fetch_out_bits[1:0] == 2'b10) && (fetch_out_bits[15:13] == 3'b101)) begin
+        fp_store_c     = 1'b1;
+        fp_c_store_c   = 1'b1;
+        fp_mem_size_c  = mosaic_pkg::SZ_DBL;
+        fp_legal_c     = 1'b1;
+        fp_c_rs1_c     = 5'd2;  // x2 (sp)
+        fp_c_rs2_c     = fetch_out_bits[6:2];
+        fp_c_imm_c     = {55'd0, fetch_out_bits[9:7], fetch_out_bits[12:10], 3'b000};
+        fp_s2_is_fp_c  = 1'b1;
+        fp_uses_rs1_c  = 1'b1;
+        fp_uses_rs2_c  = 1'b1;
+      end
+    end else if (!fetch_insn16) begin
       fp_rm_c  = fp_f3_c;
       fp_iw_c  = fp_rs2_c[1];
       fp_is_c  = ~fp_rs2_c[0];
@@ -8120,43 +8183,47 @@ module mosaic_core #(
         dbuf_ctl_new.rs2       = 5'd0;
       end
     end else if (fp_load_c) begin
-      // flw / fld (I-050). An ordinary memory load whose register operand lives
-      // in the FP namespace; the address base is an integer register. The result
-      // is zero-extended and the core NaN-boxes a word load on the way back.
+      // flw / fld / flh / c.fld / c.fldsp (I-050 + RV64DC Zcd). An ordinary
+      // memory load whose register operand lives in the FP namespace; the
+      // address base is an integer register.
       dbuf_ctl_new.valid             = 1'b1;
       dbuf_ctl_new.illegal           = 1'b0;
       dbuf_ctl_new.uses_rs1          = 1'b1;
       dbuf_ctl_new.uses_rs2          = 1'b0;
       dbuf_ctl_new.uses_imm          = 1'b1;
-      dbuf_ctl_new.rs1               = fetch_out_bits[19:15];
+      dbuf_ctl_new.rs1               = fp_c_load_c ? fp_c_rs1_c : fetch_out_bits[19:15];
       dbuf_ctl_new.rs2               = 5'd0;
-      dbuf_ctl_new.rd                = fetch_out_bits[11:7];
+      dbuf_ctl_new.rd                = fp_c_load_c ? fp_c_rd_c  : fetch_out_bits[11:7];
       dbuf_ctl_new.reg_write         = 1'b1;
       dbuf_ctl_new.mem_kind          = mosaic_pkg::MEM_LOAD;
       dbuf_ctl_new.mem_size          = fp_mem_size_c;
       dbuf_ctl_new.mem_signed        = 1'b0;
-      dbuf_ctl_new.imm               = {{52{fetch_out_bits[31]}}, fetch_out_bits[31:20]};
+      dbuf_ctl_new.imm               = fp_c_load_c
+                                         ? fp_c_imm_c
+                                         : {{52{fetch_out_bits[31]}}, fetch_out_bits[31:20]};
       dbuf_ctl_new.fp_dst_fp         = 1'b1;
       dbuf_ctl_new.fp_src1_fp        = 1'b0;
       dbuf_ctl_new.fp_src2_fp        = 1'b0;
       dbuf_ctl_new.fp_modifies_state = 1'b1;
     end else if (fp_store_c) begin
-      // fsw / fsd. The stored datum is an f-register; a store reads FP state
-      // without modifying it.
+      // fsw / fsd / fsh / c.fsd / c.fsdsp. The stored datum is an f-register;
+      // a store reads FP state without modifying it.
       dbuf_ctl_new.valid             = 1'b1;
       dbuf_ctl_new.illegal           = 1'b0;
       dbuf_ctl_new.uses_rs1          = 1'b1;
       dbuf_ctl_new.uses_rs2          = 1'b1;
       dbuf_ctl_new.uses_imm          = 1'b1;
-      dbuf_ctl_new.rs1               = fetch_out_bits[19:15];
-      dbuf_ctl_new.rs2               = fetch_out_bits[24:20];
+      dbuf_ctl_new.rs1               = fp_c_store_c ? fp_c_rs1_c : fetch_out_bits[19:15];
+      dbuf_ctl_new.rs2               = fp_c_store_c ? fp_c_rs2_c : fetch_out_bits[24:20];
       dbuf_ctl_new.rd                = 5'd0;
       dbuf_ctl_new.reg_write         = 1'b0;
       dbuf_ctl_new.mem_kind          = mosaic_pkg::MEM_STORE;
       dbuf_ctl_new.mem_size          = fp_mem_size_c;
       dbuf_ctl_new.mem_signed        = 1'b0;
-      dbuf_ctl_new.imm               = {{52{fetch_out_bits[31]}}, fetch_out_bits[31:25],
-                                         fetch_out_bits[11:7]};
+      dbuf_ctl_new.imm               = fp_c_store_c
+                                         ? fp_c_imm_c
+                                         : {{52{fetch_out_bits[31]}}, fetch_out_bits[31:25],
+                                            fetch_out_bits[11:7]};
       dbuf_ctl_new.fp_dst_fp         = 1'b0;
       dbuf_ctl_new.fp_src1_fp        = 1'b0;
       dbuf_ctl_new.fp_src2_fp        = 1'b1;

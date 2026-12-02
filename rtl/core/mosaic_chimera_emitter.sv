@@ -523,7 +523,7 @@ module mosaic_chimera_emitter #(
                                                        b_is_mmio_c;
         assign p_off_sum_w[b*64 +: 64]               = b_off_sum_c;
         assign p_lane_imm_w[b*64 +: 64]              = b_is_linmem_c ? b_ea_c :
-                                                       (b_kind_c == TPL_REG_DIRECT) ? lane_f1_q :
+                                                       ((b_kind_c == TPL_REG_DIRECT) || !stack_rat_en_i) ? lane_f1_q :
                                                        ((b_kind_c == TPL_PUSH_IMM) || b_use_imm_c)
                                                          ? lane_f0_q
                                                          : {32'd0, b_imm32_c};
@@ -1368,9 +1368,17 @@ module mosaic_chimera_emitter #(
                     TPL_BRANCH,
                     TPL_REG_DIRECT: begin
                         if (kind_v == TPL_REG_DIRECT || !stack_rat_en_i) begin
-                            rs1_v = s1_f0_w[i*64 + 8  +: 6];
-                            rs2_v = s1_f0_w[i*64 + 16 +: 6];
-                            rs3_v = s1_f0_w[i*64 + 24 +: 6];
+                            if (p_op_flag1_c[i] && !p_is_linmem_w[i]) begin
+                                // Generic 2-op packed 4-bit nibble register mode (R01 ISA-agnostic):
+                                // field0[3:0] -> rd & rs1 (mapped to x8..x23), field0[7:4] -> rs2.
+                                rs1_v = {2'b00, s1_f0_w[i*64 + 0 +: 4]} + LOCAL_REG_BASE;
+                                rs2_v = {2'b00, s1_f0_w[i*64 + 4 +: 4]} + LOCAL_REG_BASE;
+                                rs3_v = 6'd0;
+                            end else begin
+                                rs1_v = s1_f0_w[i*64 + 8  +: 6];
+                                rs2_v = s1_f0_w[i*64 + 16 +: 6];
+                                rs3_v = s1_f0_w[i*64 + 24 +: 6];
+                            end
                         end else begin
                             case (pop_cnt_v)
                                 2'd1:    begin rs1_v = s_top0_v; rs2_v = 6'd0;     rs3_v = 6'd0;     end
@@ -1398,7 +1406,11 @@ module mosaic_chimera_emitter #(
                             l_mlast_c[i]        = !macro_cont_v;
                         end else begin
                             if (kind_v == TPL_REG_DIRECT || !stack_rat_en_i) begin
-                                dst_reg_v = push_en_v ? p_f0_lo_c[i] : 6'd0;
+                                if (p_op_flag1_c[i] && !p_is_linmem_w[i]) begin
+                                    dst_reg_v = push_en_v ? ({2'b00, s1_f0_w[i*64 + 0 +: 4]} + LOCAL_REG_BASE) : 6'd0;
+                                end else begin
+                                    dst_reg_v = push_en_v ? p_f0_lo_c[i] : 6'd0;
+                                end
                             end else if (push_en_v) begin
                                 dst_reg_v = temp_reg_id(p_temp_base_c[i]);
                             end else begin

@@ -139,20 +139,22 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
 VLINT_FLAGS  := --lint-only -Wall -Wno-DECLFILENAME
 CORE_VLT     := verify/mosaic_core_lint.vlt
 
-.PHONY: help ensure-manifest lint formal sim-axi4 sim-elf-axi4 sim-wb sim-w1-mcu synth-bridges synth-ihp-cmos5l verify clean
+.PHONY: help ensure-manifest lint formal sim-axi4 sim-elf-axi4 sim-wb sim-w1-mcu sim-chimera-complex sim-smt synth-bridges synth-ihp-cmos5l verify clean
 
 help:
-	@echo "MosaicRV W4-Chimera-MPU Product Targets (SKU=W4_STD|W4_N1):"
-	@echo "  make lint              Verilator -Wall + slang-tidy on all product RTL"
-	@echo "  make formal            Run all 3 SBY formal suites (incl. AXI4 mutant KILLED)"
-	@echo "  make sim-axi4          Build & run live w4_chimera_mpu_axi4_top 5-part regression"
-	@echo "  make sim-elf-axi4      Run 3 real RVA23/RVV ELFs on w4_chimera_mpu_axi4_top vs Spike"
-	@echo "  make sim-wb            Build & run live w4_chimera_mpu_wishbone_top 5-part regression"
-	@echo "  make sim-w1-mcu        Build & run live w1_mosaic_mcu_wb_macro differential boot sim"
-	@echo "  make synth-bridges     Native Yosys read_slang synth on Nangate45 & Sky130HD"
-	@echo "  make synth-ihp-cmos5l  Native Yosys read_slang synth on IHP SG13CMOS5L node wrappers"
-	@echo "  make verify            Run lint + formal + sim-axi4 + sim-elf-axi4 + sim-wb + sim-w1-mcu + synth-*"
-	@echo "  make clean             Remove local build/ directory"
+	@echo "MosaicRV W4-Chimera-MPU Product Targets (SKU=W4_STD|W4_N1|W4_SMT):"
+	@echo "  make lint                 Verilator -Wall + slang-tidy on all product RTL"
+	@echo "  make formal               Run all 3 SBY formal suites (incl. AXI4 mutant KILLED)"
+	@echo "  make sim-axi4             Build & run live w4_chimera_mpu_axi4_top 6-part regression (incl. KVM H-ext)"
+	@echo "  make sim-elf-axi4         Run 4 real RVA23/RVV/Wasm-SW ELFs on w4_chimera_mpu_axi4_top vs Spike"
+	@echo "  make sim-wb               Build & run live w4_chimera_mpu_wishbone_top 5-part regression"
+	@echo "  make sim-w1-mcu           Build & run live w1_mosaic_mcu_wb_macro differential boot sim"
+	@echo "  make sim-chimera-complex  Build & run live w4_chimera_v2_complex_top (W4 + Chimera v2 FE) E2E sim"
+	@echo "  make sim-smt              Build & run live w4_chimera_mpu_smt_top 2-thread SMT sim (SKU=W4_SMT)"
+	@echo "  make synth-bridges        Native Yosys read_slang synth on Nangate45 & Sky130HD"
+	@echo "  make synth-ihp-cmos5l     Native Yosys read_slang synth on IHP SG13CMOS5L node wrappers"
+	@echo "  make verify               Run full product verification suite"
+	@echo "  make clean                Remove local build/ directory"
 
 ensure-manifest:
 	@$(PYTHON) scripts/gen_product_manifest.py --sku $(SKU) --out $(SKU_OUT_DIR)
@@ -185,6 +187,8 @@ lint: ensure-manifest
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) bus/w4_chimera_mpu_tilelink_bridge.sv bus/w4_chimera_mpu_tilelink_top.sv
 	$(VERILATOR) $(VLINT_FLAGS) $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) --top-module w4_chimera_mpu_wishbone_top \
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) bus/w4_chimera_mpu_wishbone_bridge.sv bus/w4_chimera_mpu_wishbone_top.sv
+	$(VERILATOR) $(VLINT_FLAGS) $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) --top-module w4_chimera_v2_complex_top \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) rtl/w4_chimera_v2_complex_top.sv
 	@echo "=== slang-tidy AST & RTL hygiene check ==="
 	$(SLANG_TIDY) --std 1800-2017 --single-unit $(INC_FLAGS) \
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_RTL) $(PROD_TOP) $(BUS_BRIDGES) $(BUS_TOPS) $(NODE_RTL)
@@ -217,7 +221,7 @@ sim-axi4: ensure-manifest
 	./$(SKU_OUT_DIR)/sim_axi4/sim_w4_axi4
 
 sim-elf-axi4: sim-axi4
-	@echo "=== Running 3 real RVA23/RVV ELFs on w4_chimera_mpu_axi4_top (SKU=$(SKU)) vs Spike golden ==="
+	@echo "=== Running 4 real RVA23/RVV/Wasm-SW ELFs on w4_chimera_mpu_axi4_top (SKU=$(SKU)) vs Spike golden ==="
 	./$(SKU_OUT_DIR)/sim_axi4/sim_w4_axi4 \
 	  --elf $(REPO_ROOT)/tests/benchmarks/elf/coremark_perf_rva23.elf \
 	  --cache 1 --bpu 1 --fast 1 \
@@ -233,7 +237,46 @@ sim-elf-axi4: sim-axi4
 	  --cache 1 --bpu 1 --fast 1 \
 	  --sig0 0x4650564300050000 --sig1 0x79706656cbb33240 \
 	  --sig2 0x000000050000001f --sig3 0x46505645434f4b31
-	@echo "PASS: All 3 real RVA23/RVV ELFs matched Spike golden signatures on w4_chimera_mpu_axi4_top (SKU=$(SKU))."
+	./$(SKU_OUT_DIR)/sim_axi4/sim_w4_axi4 \
+	  --elf $(REPO_ROOT)/tests/benchmarks/elf/wasm_sw_interp_rv64gc.elf \
+	  --cache 1 --bpu 1 --fast 1 \
+	  --sig0 0x5741534d00050000 --sig1 0x1281add7e479930f \
+	  --sig2 0x000000050000001f --sig3 0x5741534d53573031
+	@echo "PASS: All 4 real RVA23/RVV/Wasm-SW ELFs matched Spike golden signatures on w4_chimera_mpu_axi4_top (SKU=$(SKU))."
+
+sim-chimera-complex: ensure-manifest
+	@mkdir -p $(SKU_OUT_DIR)/sim_chimera_complex $(REPO_ROOT)/build/p0
+	@$(PYTHON) $(REPO_ROOT)/tools/chimera/os_packs_bench.py --emit-cpp-header $(REPO_ROOT)/build/p0/os_packs_data.h >/dev/null
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME \
+	  --Mdir $(SKU_OUT_DIR)/sim_chimera_complex \
+	  -o sim_w4_chimera_complex \
+	  --top-module w4_chimera_v2_complex_top \
+	  $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) \
+	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify) -I$(abspath $(GEN_SIM_DIR)) -I$(REPO_ROOT)/build/p0" \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) \
+	  rtl/w4_chimera_v2_complex_top.sv \
+	  verify/tb_w4_chimera_v2_complex.cpp
+	./$(SKU_OUT_DIR)/sim_chimera_complex/sim_w4_chimera_complex
+
+sim-smt:
+	@$(PYTHON) scripts/gen_product_manifest.py --sku W4_SMT --out $(BUILD_DIR)/sku_W4_SMT
+	@mkdir -p $(BUILD_DIR)/sku_W4_SMT/sim_smt
+	$(VERILATOR) $(VLINT_FLAGS) -DW4_ENFORCE_SKU_GEOM -I$(BUILD_DIR)/sku_W4_SMT/rtl -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl \
+	  $(VLIB_FLAGS) $(CORE_VLT) --top-module w4_chimera_mpu_smt_top \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(CORE_RTL_DIR)/mosaic_smt_core.sv rtl/w4_chimera_mpu_smt_top.sv
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME \
+	  --Mdir $(BUILD_DIR)/sku_W4_SMT/sim_smt \
+	  -o sim_w4_smt \
+	  --top-module w4_chimera_mpu_smt_top \
+	  -DW4_ENFORCE_SKU_GEOM -I$(BUILD_DIR)/sku_W4_SMT/rtl -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl \
+	  $(VLIB_FLAGS) $(CORE_VLT) \
+	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify) -I$(abspath $(BUILD_DIR)/sku_W4_SMT/sim)" \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(CORE_RTL_DIR)/mosaic_smt_core.sv \
+	  rtl/w4_chimera_mpu_smt_top.sv \
+	  verify/tb_w4_smt.cpp
+	./$(BUILD_DIR)/sku_W4_SMT/sim_smt/sim_w4_smt
 
 sim-wb: ensure-manifest
 	@mkdir -p $(SKU_OUT_DIR)/sim_wb

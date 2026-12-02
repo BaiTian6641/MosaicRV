@@ -344,11 +344,13 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
 
   if (!ram->tohost_written() || ram->tohost_val() != 1) {
     std::fprintf(stderr,
-                 "FAIL [%s]: tohost=%d val=0x%llx after %llu cycles (commit=%u pc=0x%llx)\n",
+                 "FAIL [%s]: tohost=%d val=0x%llx after %llu cycles (commit=%u pc=0x%llx frame40=0x%llx frame48=0x%llx)\n",
                  cfg.name, ram->tohost_written() ? 1 : 0,
                  static_cast<unsigned long long>(ram->tohost_val()),
                  static_cast<unsigned long long>(cyc), dut->commit_ctr_o,
-                 static_cast<unsigned long long>(dut->arch_pc_o));
+                 static_cast<unsigned long long>(dut->arch_pc_o),
+                 static_cast<unsigned long long>(ram->GetWord64(w4_tb::kFrame + 0x40)),
+                 static_cast<unsigned long long>(ram->GetWord64(w4_tb::kFrame + 0x48)));
     return st;
   }
   if (mon.proto_errors != 0) {
@@ -369,6 +371,7 @@ int main(int argc, char** argv) {
   uint8_t opt_cache = 0;
   uint8_t opt_bpu   = 0;
   uint8_t opt_fast  = 0;
+  bool opt_dump_console = false;
   uint64_t opt_max_cycles = 8000000;
   bool has_sig = false;
   uint64_t exp_sig[4] = {0, 0, 0, 0};
@@ -392,6 +395,8 @@ int main(int argc, char** argv) {
       exp_sig[2] = std::strtoull(argv[++i], nullptr, 0); has_sig = true;
     } else if (std::strcmp(argv[i], "--sig3") == 0 && i + 1 < argc) {
       exp_sig[3] = std::strtoull(argv[++i], nullptr, 0); has_sig = true;
+    } else if (std::strcmp(argv[i], "--dump-console") == 0) {
+      opt_dump_console = true;
     }
   }
 
@@ -435,6 +440,16 @@ int main(int argc, char** argv) {
         sig_ok &= w4_tb::CheckEq64(label, got_sig[k], exp_sig[k]);
       }
       if (!sig_ok) return 1;
+    }
+    if (opt_dump_console) {
+      const uint64_t clen = ram.GetWord64(0x800010F0ULL);
+      const size_t n = (clen < 0x3F00ULL) ? static_cast<size_t>(clen) : 0x3F00u;
+      std::string out(n, '\0');
+      for (size_t k = 0; k < n; ++k) {
+        const uint64_t w = ram.GetWord64((0x80001100ULL + k) & ~7ULL);
+        out[k] = static_cast<char>((w >> (8u * ((0x80001100ULL + k) & 7ULL))) & 0xFFu);
+      }
+      std::printf("--- GUEST CONSOLE (%zu B) ---\n%s--- END CONSOLE ---\n", n, out.c_str());
     }
     std::printf(
         "PASS [AXI4 ELF %s mode=%u/%u/%u]: entry=0x%llx cycles=%llu commits=%u "
@@ -523,7 +538,19 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(st.cycles), st.commits, st.traps_seen);
   }
 
-  std::printf("PASS [w4_chimera_mpu_axi4_top]: ALL 5 product regression subtests PASSED (SKU=%s).\n",
+  // 4. Live KVM Hardware Virtualization (RV64 H-Extension: M->HS->VS->VSEIP->VM-Exit)
+  {
+    w4_tb::BuildKvmVirtualizationImage(&ram);
+    RunCfg cfg;
+    cfg.name        = "AXI4_kvm_hext_virt";
+    cfg.allow_traps = true;
+    RunStats st = RunAxi4Sim(&ram, cfg);
+    if (!st.ok || !w4_tb::VerifyKvmVirtualizationResults(ram)) return 1;
+    std::printf("PASS [AXI4_kvm_hext_virt]: cycles=%llu commits=%u traps=%u proto_err=0\n",
+                static_cast<unsigned long long>(st.cycles), st.commits, st.traps_seen);
+  }
+
+  std::printf("PASS [w4_chimera_mpu_axi4_top]: ALL 6 product regression subtests PASSED (SKU=%s).\n",
               w4_sku_expected::kSkuName);
   return 0;
 }

@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "product_name": "W4-Chimera-MPU-SMT",
+  "product_family": "MosaicRV MR-MPU-H (Optional 2-Thread SMT Enhancement)",
+  "sku": "SKU_SMT",
+  "product_id_hex": "0x57344D50",
+  "version": "1.0",
+  "description": "Optional parameterized 2-thread adaptive SMT enhancement of MosaicRV W4-Chimera-MPU (SMT_THREADS=2). Wraps canonical rtl/core/mosaic_smt_core.sv (two full-RVA23S64 + RV64 H-extension + RVV 1.0 thread contexts under live mosaic_personality_ctrl SCALAR/SMT/BORROW/RVV switching and mosaic_hart_borrow isolation) for OS-capable multi-tenant KVM/Docker/QEMU-DBT consolidation while leaving default single-thread W4-Chimera-MPU (SKU_STANDARD / SKU_N1) untouched.",
+  "isa": {
+    "xlen": 64,
+    "profiles": ["RVA23U64", "RVA23S64"],
+    "privilege_modes": ["M", "S", "H", "U"],
+    "virtual_memory": ["Bare", "Sv39", "Sv39x4", "Svade", "Svpbmt", "Svinval", "Svnapot"],
+    "mandatory_extensions": [
+      "I", "M", "A", "F", "D", "C", "B", "V", "H",
+      "Zicsr", "Zifencei", "Zicntr", "Zihpm", "Zicond", "Zmmul",
+      "Zaamo", "Zalrsc", "Za64rs", "Zacas", "Zabha", "Zalasr", "Zawrs",
+      "Zba", "Zbb", "Zbs", "Zcb", "Zcd", "Zcmop", "Zimop",
+      "Zfa", "Zfhmin", "Zvfhmin", "Zvbb", "Zve64d", "Zkt", "Zvkt",
+      "Zic64b", "Zicbom", "Zicbop", "Zicboz", "Ziccif", "Ziccrse", "Ziccamoa", "Zicclsm",
+      "Zihintpause", "Zihintntl",
+      "Supm", "Ssnpm", "Smnpm", "Ztso"
+    ]
+  },
+  "microarchitecture": {
+    "smt_threads": 2,
+    "adaptive_personalities": ["SCALAR", "SMT", "BORROW", "RVV"],
+    "fetch_width": 4,
+    "decode_width": 4,
+    "rename_width": 4,
+    "dispatch_width": 4,
+    "retire_width": 4,
+    "pipe_rename": true,
+    "rob_entries": 128,
+    "prf_entries": 192,
+    "lq_entries": 32,
+    "sq_entries": 24,
+    "clusters": 2,
+    "alu_per_cluster": 2,
+    "muldiv_units": 2,
+    "fpu_units": 2,
+    "scalar_fpu_pipe_fma_deep": true,
+    "lsu_units": 3,
+    "lsu_topology": "asymmetric_2_load_1_store_wave15a",
+    "vec_enable": true,
+    "vlen_bits": 128,
+    "elen_bits": 64,
+    "vpu_lanes": 1,
+    "vec_fp64_mode": "split_2phase_default_or_trap",
+    "enable_pred_in_fetch": false,
+    "ztso_snoop_en": true,
+    "chimera_v2_os_packs": ["wasm_core_v1", "ebpf_core_v1", "dbt_tso_assist_v1"],
+    "pmp_entries": 16
+  },
+  "caches": {
+    "line_bytes": 64,
+    "l1i": {
+      "size_bytes": 65536,
+      "sets": 256,
+      "ways": 4,
+      "sram_port_type": "1RW"
+    },
+    "l1d": {
+      "size_bytes": 65536,
+      "sets": 256,
+      "ways": 4,
+      "sram_port_type": "1RW",
+      "non_blocking_hit_under_miss": true
+    },
+    "tile_l0": {
+      "size_bytes": 16384,
+      "banks": 4,
+      "context_flash_invalidate": true,
+      "sram_port_type": "1RW"
+    }
+  },
+  "target_workloads": [
+    "Linux / KVM hardware virtualization (RV64 H-extension Sv39x4 + VSEIP + 1-cycle Flash-Inv Tile-L0)",
+    "QEMU-TCG dynamic binary translation (dbt_tso_assist_v1: per-pack dynamic Ztso + aux6 flags)",
+    "Docker / OCI multi-tenant container consolidation (ebpf_core_v1 XDP/seccomp-BPF + wasm_core_v1 WASI)"
+  ]
+}

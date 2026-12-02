@@ -20,11 +20,14 @@ package w4_chimera_mpu_pkg;
 
   // ------------------------------------------------ SKU & Node Enumerations
   typedef enum logic [1:0] {
-    SKU_STANDARD = 2'd0, // 1x 128-bit RVV 1.0 VPU lane (compact balanced MPU)
-    SKU_N1       = 2'd1  // 2x 128-bit RVV 1.0 VPU lanes (high-throughput vector MPU)
+    SKU_STANDARD = 2'd0, // 1x 128-bit RVV 1.0 VPU lane (default single-thread MPU)
+    SKU_N1       = 2'd1, // 2x 128-bit RVV 1.0 VPU lanes (high-throughput vector MPU)
+    SKU_SMT      = 2'd2  // Optional 2-thread adaptive SMT W4-Chimera-MPU-SMT (SMT_THREADS=2)
   } w4_sku_e;
 
-`ifdef W4_DEFAULT_SKU_N1
+`ifdef W4_DEFAULT_SKU_SMT
+  localparam w4_sku_e W4_DEFAULT_SKU = SKU_SMT;
+`elsif W4_DEFAULT_SKU_N1
   localparam w4_sku_e W4_DEFAULT_SKU = SKU_N1;
 `else
   localparam w4_sku_e W4_DEFAULT_SKU = SKU_STANDARD;
