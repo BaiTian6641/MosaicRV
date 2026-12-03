@@ -502,55 +502,28 @@ module mosaic_rob #(
   end
 
   // -------------------------------------------- FTQ base-PC CAM & free pool
-  logic [PC_BASE_W-1:0] alloc_pc_base [0:ALLOC_LANES-1];
-  logic [PC_OFF_W-1:0]  alloc_pc_off  [0:ALLOC_LANES-1];
-  logic                 ftq_cam_hit   [0:ALLOC_LANES-1];
-  logic [FTQ_IDX_W-1:0] ftq_cam_idx   [0:ALLOC_LANES-1];
+  logic [PC_BASE_W-1:0] alloc_pc_base  [0:ALLOC_LANES-1];
+  logic [PC_OFF_W-1:0]  alloc_pc_off   [0:ALLOC_LANES-1];
+  logic [FTQ_SLOTS-1:0] ftq_cam_hit_oh [0:ALLOC_LANES-1];
+  logic                 ftq_cam_hit    [0:ALLOC_LANES-1];
+  logic [FTQ_IDX_W-1:0] ftq_cam_idx    [0:ALLOC_LANES-1];
 
-  // Parallel prefix-popcount free-slot pool computed purely from registered
-  // `ftq_valid_q` with constant O(log FTQ_SLOTS) depth independent of
-  // `ALLOC_LANES` (also supplies `ftq_free_cnt` for `o_free`).
-  logic [FTQ_SLOTS-1:0] ftq_pool_oh  [0:ALLOC_LANES-1];
-  logic                 ftq_pool_v   [0:ALLOC_LANES-1];
-  logic [FTQ_IDX_W-1:0] ftq_pool_idx [0:ALLOC_LANES-1];
-  logic [FTQ_CNT_W-1:0] ftq_free_cnt;
+  // Pre-registered ALLOC_LANES-slot free FTQ index pool: zero combinational
+  // ranking on the critical allocation / `o_free` path.
+  logic                 ftq_pool_v_q      [0:ALLOC_LANES-1];
+  logic [FTQ_IDX_W-1:0] ftq_pool_idx_q    [0:ALLOC_LANES-1];
+  logic [FTQ_CNT_W-1:0] ftq_free_cnt_q;
+  logic                 ftq_pool_v_next   [0:ALLOC_LANES-1];
+  logic [FTQ_IDX_W-1:0] ftq_pool_idx_next [0:ALLOC_LANES-1];
+  logic [FTQ_CNT_W-1:0] ftq_free_cnt_next;
+  logic [FTQ_SLOTS-1:0] ftq_pool_oh_c     [0:ALLOC_LANES-1];
 
-  always_comb begin : p_ftq_free_pool
-    logic [FTQ_SLOTS-1:0] free_bits;
-    logic [FTQ_CNT_W-1:0] free_rank [0:FTQ_SLOTS-1];
-    logic [FTQ_CNT_W-1:0] total_free;
-    free_bits = ~ftq_valid_q;
-
-    // Balanced pairwise-adder popcount for `free_rank[f]` and `total_free`
-    // (O(log FTQ_SLOTS) depth instead of a serial FTQ_SLOTS adder chain).
-    for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
-      logic [FTQ_CNT_W-1:0] sum_lo;
-      logic [FTQ_CNT_W-1:0] sum_hi;
-      sum_lo = '0;
-      sum_hi = '0;
-      for (int unsigned j = 0; j < f; j++) begin
-        if (j < (FTQ_SLOTS / 2)) sum_lo = sum_lo + FTQ_CNT_W'(free_bits[j]);
-        else                     sum_hi = sum_hi + FTQ_CNT_W'(free_bits[j]);
-      end
-      free_rank[f] = sum_lo + sum_hi;
-    end
-    total_free = free_rank[FTQ_SLOTS-1] + FTQ_CNT_W'(free_bits[FTQ_SLOTS-1]);
-    ftq_free_cnt = total_free;
-
+  always_comb begin : p_ftq_pool_oh_dec
     for (int unsigned k = 0; k < ALLOC_LANES; k++) begin
-      logic [FTQ_SLOTS-1:0] oh_k;
-      logic [FTQ_IDX_W-1:0] idx_or;
-      oh_k   = '0;
-      idx_or = '0;
-      for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
-        if (free_bits[f] && (free_rank[f] == FTQ_CNT_W'(k))) begin
-          oh_k[f] = 1'b1;
-          idx_or  = idx_or | FTQ_IDX_W'(f);
-        end
+      ftq_pool_oh_c[k] = '0;
+      if (ftq_pool_v_q[k]) begin
+        ftq_pool_oh_c[k][ftq_pool_idx_q[k]] = 1'b1;
       end
-      ftq_pool_oh[k]  = oh_k;
-      ftq_pool_v[k]   = (total_free > FTQ_CNT_W'(k));
-      ftq_pool_idx[k] = idx_or;
     end
   end
 
@@ -568,23 +541,28 @@ module mosaic_rob #(
         hit_oh[f] = ftq_valid_q[f] && (ftq_base_q[f] == alloc_pc_base[lane]);
         if (hit_oh[f]) idx_or = idx_or | FTQ_IDX_W'(f);
       end
-      ftq_cam_hit[lane] = |hit_oh;
-      ftq_cam_idx[lane] = idx_or;
+      ftq_cam_hit_oh[lane] = hit_oh;
+      ftq_cam_hit[lane]    = |hit_oh;
+      ftq_cam_idx[lane]    = idx_or;
     end
   end
 
   // --------------------------------------------------------------- allocate
-  logic [ROB_INDEX_W-1:0] alloc_cursor  [0:ALLOC_LANES];
-  logic [FTQ_IDX_W-1:0]   alloc_ftq_idx [0:ALLOC_LANES-1];
-  logic                   alloc_ftq_new [0:ALLOC_LANES-1];
-  logic [RANK_W-1:0]      alloc_ftq_rk  [0:ALLOC_LANES-1];
+  logic [ROB_INDEX_W-1:0] alloc_cursor   [0:ALLOC_LANES];
+  logic [FTQ_IDX_W-1:0]   alloc_ftq_idx  [0:ALLOC_LANES-1];
+  logic                   alloc_ftq_new  [0:ALLOC_LANES-1];
+  logic [RANK_W-1:0]      alloc_ftq_rk   [0:ALLOC_LANES-1];
+  logic [RANK_W-1:0]      alloc_eff_rk   [0:ALLOC_LANES-1];
   logic [31:0]            alloc_count;
   logic [31:0]            retire_count;
   assign alloc_full = (occ_cnt == OCC_W'(ROB_ENTRIES));
 
-  // Compute intra-group deduplication, miss ranks, and FTQ availability in
-  // parallel without any serial free-mask chain across lanes.
+  // Fully parallel intra-group deduplication matrix: pairwise `alloc_pc_base`
+  // comparisons run in parallel with `p_ftq_cam`, eliminating the 4-lane serial
+  // `need_new -> compare -> miss_rk` chain.
   always_comb begin : p_alloc_prefix
+    logic [ALLOC_LANES-1:0] same_older_m [0:ALLOC_LANES-1];
+    logic [RANK_W-1:0]      first_peer_v [0:ALLOC_LANES-1];
     logic                   need_new_v   [0:ALLOC_LANES-1];
     logic                   peer_hit_v   [0:ALLOC_LANES-1];
     logic [RANK_W-1:0]      peer_rk_v    [0:ALLOC_LANES-1];
@@ -593,32 +571,35 @@ module mosaic_rob #(
 
     lane_self_ok = '0;
     for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
-      need_new_v[lane] = 1'b0;
-      peer_hit_v[lane] = 1'b0;
-      peer_rk_v[lane]  = '0;
-      miss_rk_v[lane]  = '0;
+      logic found_v;
+      logic [RANK_W-1:0] fp_v;
+      same_older_m[lane] = '0;
+      found_v            = 1'b0;
+      fp_v               = '0;
+      for (int unsigned p = 0; p < lane; p++) begin
+        same_older_m[lane][p] = (alloc_pc_base[p] == alloc_pc_base[lane]);
+        if (!found_v && same_older_m[lane][p]) begin
+          found_v = 1'b1;
+          fp_v    = RANK_W'(p);
+        end
+      end
+      first_peer_v[lane] = fp_v;
+      peer_hit_v[lane]   = !ftq_cam_hit[lane] && found_v;
+      need_new_v[lane]   = !ftq_cam_hit[lane] && !found_v;
     end
 
     for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
-      logic p_found;
-      logic [RANK_W-1:0] p_rk;
       logic [RANK_W-1:0] rk_acc;
-      p_found = 1'b0;
-      p_rk    = '0;
-      rk_acc  = '0;
+      rk_acc = '0;
       for (int unsigned p = 0; p < lane; p++) begin
-        if (need_new_v[p]) begin
-          if (!p_found && (alloc_pc_base[p] == alloc_pc_base[lane])) begin
-            p_found = 1'b1;
-            p_rk    = miss_rk_v[p];
-          end
-          rk_acc = rk_acc + RANK_W'(1);
-        end
+        rk_acc = rk_acc + RANK_W'(need_new_v[p]);
       end
-      peer_hit_v[lane] = !ftq_cam_hit[lane] && p_found;
-      peer_rk_v[lane]  = p_rk;
-      need_new_v[lane] = !ftq_cam_hit[lane] && !p_found;
-      miss_rk_v[lane]  = rk_acc;
+      miss_rk_v[lane] = rk_acc;
+    end
+
+    for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
+      peer_rk_v[lane]    = miss_rk_v[first_peer_v[lane]];
+      alloc_eff_rk[lane] = peer_hit_v[lane] ? peer_rk_v[lane] : miss_rk_v[lane];
     end
 
     for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
@@ -631,7 +612,7 @@ module mosaic_rob #(
                    (alloc_num_uops[lane] > CNT_W'(MAX_UOPS));
       alloc_bad_uops[lane] = bad_uops_v;
 
-      ftq_avail_v = !need_new_v[lane] || ftq_pool_v[miss_rk_v[lane]];
+      ftq_avail_v = !need_new_v[lane] || ftq_pool_v_q[miss_rk_v[lane]];
 
 `ifdef MOSAIC_ROB_MUTANT_NO_FULL_CHECK
       // Keep the original lane-0 capacity negative control.
@@ -649,10 +630,8 @@ module mosaic_rob #(
 
       if (ftq_cam_hit[lane]) begin
         alloc_ftq_idx[lane] = ftq_cam_idx[lane];
-      end else if (peer_hit_v[lane]) begin
-        alloc_ftq_idx[lane] = ftq_pool_idx[peer_rk_v[lane]];
       end else begin
-        alloc_ftq_idx[lane] = ftq_pool_idx[miss_rk_v[lane]];
+        alloc_ftq_idx[lane] = ftq_pool_idx_q[alloc_eff_rk[lane]];
       end
     end
 
@@ -848,14 +827,17 @@ module mosaic_rob #(
   assign slot1_count_ext   = CMP_W'(cmp1_slot_count);
   assign cmp1_uop_in_range = cmp1_uop_ext < slot1_count_ext;
 
-  assign cmp_accepted = cmp_valid && !flush_valid && cmp_identifies &&
-                        cmp_uop_in_range && !cmp_already_set;
+  logic cmp_raw_ok_c, cmp1_raw_ok_c;
+  assign cmp_raw_ok_c  = cmp_valid  && !flush_valid && cmp_identifies  && cmp_uop_in_range;
+  assign cmp1_raw_ok_c = cmp1_valid && !flush_valid && cmp1_identifies && cmp1_uop_in_range;
+
+  assign cmp_accepted = cmp_raw_ok_c && !cmp_already_set;
   assign cmp_stale    = cmp_valid && !flush_valid && !cmp_identifies;
   assign cmp_bad_uop  = cmp_valid && !flush_valid && cmp_identifies &&
                         !cmp_uop_in_range;
 
   assign cmp1_already_set  = cmp1_slot_done[cmp1_uop] ||
-                             (cmp_accepted && (cmp1_idx == cmp_idx) && (cmp1_uop == cmp_uop));
+                             (cmp_raw_ok_c && (cmp1_idx == cmp_idx) && (cmp1_uop == cmp_uop));
 
 `ifdef MOSAIC_ROB_MUTANT_NO_DUP_REPORT
   // NEGATIVE CONTROL 5: the duplicate case is absorbed silently. Not counting
@@ -865,71 +847,69 @@ module mosaic_rob #(
   assign cmp_duplicate  = {1'b0};
   assign cmp1_duplicate = {1'b0};
 `else
-  assign cmp_duplicate  = cmp_valid  && !flush_valid && cmp_identifies  &&
-                          cmp_uop_in_range  && cmp_already_set;
-  assign cmp1_duplicate = cmp1_valid && !flush_valid && cmp1_identifies &&
-                          cmp1_uop_in_range && cmp1_already_set;
+  assign cmp_duplicate  = cmp_raw_ok_c  && cmp_already_set;
+  assign cmp1_duplicate = cmp1_raw_ok_c && cmp1_already_set;
 `endif
 
-  assign cmp1_accepted = cmp1_valid && !flush_valid && cmp1_identifies &&
-                         cmp1_uop_in_range && !cmp1_already_set;
+  assign cmp1_accepted = cmp1_raw_ok_c && !cmp1_already_set;
   assign cmp1_stale    = cmp1_valid && !flush_valid && !cmp1_identifies;
   assign cmp1_bad_uop  = cmp1_valid && !flush_valid && cmp1_identifies &&
                          !cmp1_uop_in_range;
 
   if (EXTRA_CMP > 0) begin : g_extra_cmp
+    // Parallel cross-port deduplication: port `q < p` can set `(idx, uop)` only
+    // when `raw_ok_v[q]` holds (and if `q` itself is a duplicate of `slot_done`
+    // or an even earlier `q0 < q`, `p_already` holds anyway), breaking the
+    // EXTRA_CMP-stage serial `acc_v` chain into a single parallel matrix stage.
     always_comb begin : p_extra_cmp
-      logic [ECMP_N-1:0]      acc_v;
-      logic [ROB_INDEX_W-1:0] p_idx;
-      logic [GEN_W-1:0]       p_gen;
-      logic [UOP_W-1:0]       p_uop;
-      logic p_live, p_gen_m, p_id, p_in_rng, p_already;
-      acc_v          = '0;
+      logic [ECMP_N-1:0]      raw_ok_v;
+      logic [ECMP_N-1:0]      id_ok_v;
+      logic [ECMP_N-1:0]      in_rng_v;
+      logic [UOP_W-1:0]       uop_v [0:ECMP_N-1];
+      raw_ok_v       = '0;
+      id_ok_v        = '0;
+      in_rng_v       = '0;
       cmpx_accepted  = '0;
       cmpx_duplicate = '0;
       cmpx_stale     = '0;
       cmpx_bad_uop   = '0;
-      p_idx          = '0;
-      p_gen          = '0;
-      p_uop          = '0;
-      p_live         = 1'b0;
-      p_gen_m        = 1'b0;
-      p_id           = 1'b0;
-      p_in_rng       = 1'b0;
-      p_already      = 1'b0;
+      for (int unsigned p = 0; p < ECMP_N; p++) begin
+        uop_v[p] = '0;
+      end
       for (int unsigned p = 0; p < EXTRA_CMP; p++) begin
-        p_idx = cmpx_idx[p];
-        p_gen = cmpx_gen[p*GEN_W +: GEN_W];
-        p_uop = cmpx_uop[p*UOP_W +: UOP_W];
-        p_live = slot_valid[p_idx] && !pflush_kill[p_idx];
+        logic p_live, p_gen_m;
+        uop_v[p] = cmpx_uop[p*UOP_W +: UOP_W];
+        p_live   = slot_valid[cmpx_idx[p]] && !pflush_kill[cmpx_idx[p]];
 `ifdef MOSAIC_ROB_MUTANT_GEN_LOW_BITS_ONLY
-        p_gen_m = (cmpx_slot_gen[p][GEN_W-2:0] == p_gen[GEN_W-2:0]);
+        p_gen_m  = (cmpx_slot_gen[p][GEN_W-2:0] == cmpx_gen[p*GEN_W +: (GEN_W-1)]);
 `else
-        p_gen_m = (cmpx_slot_gen[p] == p_gen);
+        p_gen_m  = (cmpx_slot_gen[p] == cmpx_gen[p*GEN_W +: GEN_W]);
 `endif
 `ifdef MOSAIC_ROB_MUTANT_NO_GEN_CHECK
-        p_id = p_live;
+        id_ok_v[p] = p_live;
 `else
-        p_id = p_live && p_gen_m;
+        id_ok_v[p] = p_live && p_gen_m;
 `endif
-        p_in_rng = (CMP_W'(p_uop) < CMP_W'(cmpx_slot_count[p]));
-        p_already = cmpx_slot_done[p][p_uop] ||
-                    (cmp_accepted && (p_idx == cmp_idx) && (p_uop == cmp_uop)) ||
-                    (cmp1_accepted && (p_idx == cmp1_idx) && (p_uop == cmp1_uop));
+        in_rng_v[p] = (CMP_W'(uop_v[p]) < CMP_W'(cmpx_slot_count[p]));
+        raw_ok_v[p] = cmpx_valid[p] && !flush_valid && id_ok_v[p] && in_rng_v[p];
+      end
+      for (int unsigned p = 0; p < EXTRA_CMP; p++) begin
+        logic p_already;
+        p_already = cmpx_slot_done[p][uop_v[p]] ||
+                    (cmp_raw_ok_c  && (cmpx_idx[p] == cmp_idx)  && (uop_v[p] == cmp_uop)) ||
+                    (cmp1_raw_ok_c && (cmpx_idx[p] == cmp1_idx) && (uop_v[p] == cmp1_uop));
         for (int unsigned q = 0; q < p; q++) begin
-          if (acc_v[q] && (cmpx_idx[q] == p_idx) &&
-              (cmpx_uop[q*UOP_W +: UOP_W] == p_uop)) begin
+          if (raw_ok_v[q] && (cmpx_idx[q] == cmpx_idx[p]) && (uop_v[q] == uop_v[p])) begin
             p_already = 1'b1;
           end
         end
-        acc_v[p]        = cmpx_valid[p] && !flush_valid && p_id && p_in_rng && !p_already;
-        cmpx_accepted[p]= acc_v[p];
-        cmpx_stale[p]   = cmpx_valid[p] && !flush_valid && !p_id;
-        cmpx_bad_uop[p] = cmpx_valid[p] && !flush_valid && p_id && !p_in_rng;
+        cmpx_accepted[p] = raw_ok_v[p] && !p_already;
+        cmpx_stale[p]    = cmpx_valid[p] && !flush_valid && !id_ok_v[p];
+        cmpx_bad_uop[p]  = cmpx_valid[p] && !flush_valid && id_ok_v[p] && !in_rng_v[p];
 `ifdef MOSAIC_ROB_MUTANT_NO_DUP_REPORT
         cmpx_duplicate[p] = 1'b0;
 `else
-        cmpx_duplicate[p] = cmpx_valid[p] && !flush_valid && p_id && p_in_rng && p_already;
+        cmpx_duplicate[p] = raw_ok_v[p] && p_already;
 `endif
       end
     end
@@ -1432,9 +1412,13 @@ module mosaic_rob #(
     ftq_alloc_hit    = '0;
     ftq_alloc_is_new = '0;
     for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+      logic [ALLOC_LANES-1:0] lane_hit_m;
+      logic                   first_seen_v;
       ftq_alloc_first_idx[f] = '0;
       ftq_alloc_last_idx[f]  = '0;
       ftq_alloc_new_base[f]  = '0;
+      lane_hit_m             = '0;
+      first_seen_v           = 1'b0;
       for (int unsigned r = 0; r < RET_LANES; r++) begin
         if (retire_ack[r]) begin
           if (ftq_valid_q[f] && (head_cursor[r] == ftq_youngest_idx_q[f])) begin
@@ -1447,18 +1431,24 @@ module mosaic_rob #(
         end
       end
       for (int unsigned k = 0; k < ALLOC_LANES; k++) begin
-        if (pool_wr_v[k] && ftq_pool_oh[k][f]) begin
+        if (pool_wr_v[k] && ftq_pool_oh_c[k][f]) begin
           ftq_alloc_is_new[f]   = 1'b1;
           ftq_alloc_new_base[f] = pool_wr_base[k];
         end
       end
       for (int unsigned lane = 0; lane < ALLOC_LANES; lane++) begin
-        if (alloc_ok[lane] && (alloc_ftq_idx[lane] == FTQ_IDX_W'(f))) begin
-          if (!ftq_alloc_hit[f]) ftq_alloc_first_idx[f] = alloc_wr_idx[lane];
-          ftq_alloc_hit[f]      = 1'b1;
+        lane_hit_m[lane] = alloc_ok[lane] &&
+                           (ftq_cam_hit_oh[lane][f] ||
+                            (!ftq_cam_hit[lane] && ftq_pool_oh_c[alloc_eff_rk[lane]][f]));
+        if (lane_hit_m[lane]) begin
+          if (!first_seen_v) begin
+            first_seen_v           = 1'b1;
+            ftq_alloc_first_idx[f] = alloc_wr_idx[lane];
+          end
           ftq_alloc_last_idx[f] = alloc_wr_idx[lane];
         end
       end
+      ftq_alloc_hit[f] = |lane_hit_m;
     end
   end
 
@@ -1591,6 +1581,51 @@ module mosaic_rob #(
     end
   end
 
+  // Pre-compute next cycle's ALLOC_LANES-slot FTQ free pool for registration.
+  always_comb begin : p_ftq_free_pool_next
+    logic [FTQ_SLOTS-1:0] free_bits_n;
+    logic [FTQ_CNT_W-1:0] free_rank_n [0:FTQ_SLOTS-1];
+    logic [FTQ_CNT_W-1:0] total_free_n;
+    logic [FTQ_IDX_W-1:0] rank_idx_n  [0:ALLOC_LANES-1];
+    free_bits_n = ~ftq_valid_next;
+
+    for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+      logic [FTQ_CNT_W-1:0] sum_lo;
+      logic [FTQ_CNT_W-1:0] sum_hi;
+      sum_lo = '0;
+      sum_hi = '0;
+      for (int unsigned j = 0; j < f; j++) begin
+        if ((2 * j) < FTQ_SLOTS) sum_lo = sum_lo + FTQ_CNT_W'(free_bits_n[j]);
+        else                     sum_hi = sum_hi + FTQ_CNT_W'(free_bits_n[j]);
+      end
+      free_rank_n[f] = sum_lo + sum_hi;
+    end
+    total_free_n = free_rank_n[FTQ_SLOTS-1] + FTQ_CNT_W'(free_bits_n[FTQ_SLOTS-1]);
+
+    for (int unsigned k = 0; k < ALLOC_LANES; k++) begin
+      rank_idx_n[k] = '0;
+      for (int unsigned f = 0; f < FTQ_SLOTS; f++) begin
+        if (free_bits_n[f] && (free_rank_n[f] == FTQ_CNT_W'(k))) begin
+          rank_idx_n[k] = rank_idx_n[k] | FTQ_IDX_W'(f);
+        end
+      end
+    end
+
+    if (flush_valid) begin
+      ftq_free_cnt_next = FTQ_CNT_W'(FTQ_SLOTS);
+      for (int unsigned k = 0; k < ALLOC_LANES; k++) begin
+        ftq_pool_v_next[k]   = (k < FTQ_SLOTS);
+        ftq_pool_idx_next[k] = (k < FTQ_SLOTS) ? FTQ_IDX_W'(k) : {FTQ_IDX_W{1'b0}};
+      end
+    end else begin
+      ftq_free_cnt_next = total_free_n;
+      for (int unsigned k = 0; k < ALLOC_LANES; k++) begin
+        ftq_pool_v_next[k]   = (total_free_n > FTQ_CNT_W'(k));
+        ftq_pool_idx_next[k] = rank_idx_n[k];
+      end
+    end
+  end
+
   always_ff @(posedge clk) begin : p_rob_ctrl
     if (rst) begin
       // Control state only. Every descriptor and FTQ payload array lives in
@@ -1598,6 +1633,11 @@ module mosaic_rob #(
       slot_valid         <= {ROB_ENTRIES{1'b0}};
       ftq_valid_q        <= {FTQ_SLOTS{1'b0}};
       ftq_oldest_alive_q <= {FTQ_SLOTS{1'b0}};
+      ftq_free_cnt_q     <= FTQ_CNT_W'(FTQ_SLOTS);
+      for (int unsigned k = 0; k < ALLOC_LANES; k++) begin
+        ftq_pool_v_q[k]   <= (k < FTQ_SLOTS);
+        ftq_pool_idx_q[k] <= (k < FTQ_SLOTS) ? FTQ_IDX_W'(k) : {FTQ_IDX_W{1'b0}};
+      end
       head_ptr           <= {ROB_INDEX_W{1'b0}};
       alloc_ptr          <= {ROB_INDEX_W{1'b0}};
       occ_cnt            <= {OCC_W{1'b0}};
@@ -1613,6 +1653,11 @@ module mosaic_rob #(
       end
       ftq_valid_q        <= ftq_valid_next;
       ftq_oldest_alive_q <= ftq_oldest_alive_next;
+      ftq_free_cnt_q     <= ftq_free_cnt_next;
+      for (int unsigned k = 0; k < ALLOC_LANES; k++) begin
+        ftq_pool_v_q[k]   <= ftq_pool_v_next[k];
+        ftq_pool_idx_q[k] <= ftq_pool_idx_next[k];
+      end
 
       head_ptr  <= head_ptr_next;
       alloc_ptr <= alloc_ptr_next;
@@ -1651,11 +1696,11 @@ module mosaic_rob #(
 
   assign rob_free_raw     = OCC_W'(ROB_ENTRIES) - occ_cnt;
   assign rob_free_ext     = FREE_CMP_W'(rob_free_raw);
-  assign ftq_free_ext     = FREE_CMP_W'(ftq_free_cnt);
+  assign ftq_free_ext     = FREE_CMP_W'(ftq_free_cnt_q);
   assign o_head_ptr       = head_ptr;
   assign o_alloc_ptr      = alloc_ptr;
   assign o_occupied       = occ_cnt;
-  assign o_free           = (ftq_free_cnt >= FTQ_CNT_W'(ALLOC_LANES))
+  assign o_free           = (ftq_free_cnt_q >= FTQ_CNT_W'(ALLOC_LANES))
                               ? rob_free_raw
                               : ((rob_free_ext < ftq_free_ext)
                                    ? rob_free_raw : ftq_free_ext[OCC_W-1:0]);
