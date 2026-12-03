@@ -1,0 +1,30 @@
+[tasks]
+bmc
+prove
+cover
+mutant_bypass_gate
+
+[options]
+bmc: mode bmc
+bmc: depth 18
+prove: mode prove
+prove: depth 14
+cover: mode cover
+cover: depth 20
+mutant_bypass_gate: mode bmc
+mutant_bypass_gate: depth 16
+mutant_bypass_gate: expect fail
+
+[engines]
+smtbmc z3
+
+[script]
+bmc: read -formal -sv mosaic_trimode_dcls_ctrl.sv trimode_dcls_safety_harness.sv
+prove: read -formal -sv mosaic_trimode_dcls_ctrl.sv trimode_dcls_safety_harness.sv
+cover: read -formal -sv mosaic_trimode_dcls_ctrl.sv trimode_dcls_safety_harness.sv
+mutant_bypass_gate: read -formal -sv -DMOSAIC_DCLS_MUTANT_BYPASS_GATE mosaic_trimode_dcls_ctrl.sv trimode_dcls_safety_harness.sv
+prep -top trimode_dcls_safety_harness
+
+[files]
+rtl/core/mosaic_trimode_dcls_ctrl.sv
+formal/trimode_dcls_safety_harness.sv

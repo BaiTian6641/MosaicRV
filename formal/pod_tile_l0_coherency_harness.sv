@@ -206,6 +206,80 @@ module pod_tile_l0_coherency_harness (
         .f_b1_data_flat_o         (f_b1_data_flat_o)
     );
 
+    // Companion lockstep-mode instance (`lockstep_mode_i = 1'b1`) proving
+    // redundant cross-slice snoop suppression while preserving local-bank
+    // write invalidation, external DMA snoops, and flash-invalidate masking.
+    logic ls_mode_fused_o;
+    logic ls_s0_req_hit_o, ls_s1_req_hit_o;
+    logic ls_s0_rsp_valid_o, ls_s1_rsp_valid_o;
+    logic ls_s0_to_xbar_snoop_valid_o, ls_s1_to_xbar_snoop_valid_o;
+    logic ls_f_do_flash_inv_o;
+
+    mosaic_tile_l0_pod_coh #(
+        .BANK_LINES   (F_BANK_LINES),
+        .LINE_WORDS   (F_LINE_WORDS),
+        .PA_W         (F_PA_W),
+        .SYNC_DATA_RD (1'b1)
+    ) u_dut_lockstep (
+        .clk_i                    (clk_i),
+        .rst_i                    (rst_i),
+        .fusion_state_i           (fusion_state_i),
+        .flash_inv_i              (flash_inv_i),
+        .lockstep_mode_i          (1'b1),
+        .mode_fused_o             (ls_mode_fused_o),
+        .barrier_clean_o          (),
+        .s0_req_valid_i           (s0_req_valid_i),
+        .s0_req_pa_i              (s0_req_pa_i),
+        .s0_req_ready_o           (),
+        .s0_req_hit_o             (ls_s0_req_hit_o),
+        .s0_rsp_valid_o           (ls_s0_rsp_valid_o),
+        .s0_rsp_rdata_o           (),
+        .s0_bank_conflict_o       (),
+        .s1_req_valid_i           (s1_req_valid_i),
+        .s1_req_pa_i              (s1_req_pa_i),
+        .s1_req_ready_o           (),
+        .s1_req_hit_o             (ls_s1_req_hit_o),
+        .s1_rsp_valid_o           (ls_s1_rsp_valid_o),
+        .s1_rsp_rdata_o           (),
+        .s1_bank_conflict_o       (),
+        .s0_fill_valid_i          (s0_fill_valid_i),
+        .s0_fill_pa_i             (s0_fill_pa_i),
+        .s0_fill_data_i           (s0_fill_data_c),
+        .s0_fill_accepted_o       (),
+        .s1_fill_valid_i          (s1_fill_valid_i),
+        .s1_fill_pa_i             (s1_fill_pa_i),
+        .s1_fill_data_i           (s1_fill_data_c),
+        .s1_fill_accepted_o       (),
+        .s0_wr_valid_i            (s0_wr_valid_i),
+        .s0_wr_pa_i               (s0_wr_pa_i),
+        .s1_wr_valid_i            (s1_wr_valid_i),
+        .s1_wr_pa_i               (s1_wr_pa_i),
+        .xbar_s0_snoop_valid_i    (dma_wr_valid_i),
+        .xbar_s0_snoop_pa_i       (dma_wr_pa_i),
+        .xbar_s0_snoop_all_i      (dma_snoop_all_i),
+        .xbar_s1_snoop_valid_i    (dma_wr_valid_i),
+        .xbar_s1_snoop_pa_i       (dma_wr_pa_i),
+        .xbar_s1_snoop_all_i      (dma_snoop_all_i),
+        .s0_to_xbar_snoop_valid_o (ls_s0_to_xbar_snoop_valid_o),
+        .s0_to_xbar_snoop_pa_o    (),
+        .s1_to_xbar_snoop_valid_o (ls_s1_to_xbar_snoop_valid_o),
+        .s1_to_xbar_snoop_pa_o    (),
+        .dual_bank_hit_o          (),
+        .o_s0_hit_cnt_o           (),
+        .o_s1_hit_cnt_o           (),
+        .o_dual_bank_hit_cnt_o    (),
+        .o_snoop_inv_cnt_o        (),
+        .o_flash_inv_cnt_o        (),
+        .o_bank_conflict_cnt_o    (),
+        .f_do_flash_inv_o         (ls_f_do_flash_inv_o),
+        .f_b0_valid_o             (),
+        .f_b1_valid_o             (),
+        .f_b0_tag_flat_o          (),
+        .f_b1_tag_flat_o          (),
+        .f_b0_data_flat_o         (),
+        .f_b1_data_flat_o         ()
+    );
+
     // Track expected 1-cycle synchronous hit data & transition history
     logic        f_past_valid_q;
     logic [2:0]  prev_fstate_q;
@@ -328,10 +402,11 @@ module pod_tile_l0_coherency_harness (
     always @(posedge clk_i) begin
         if (f_past_valid_q && !rst_i) begin
             // 1. Registered synchronous lookup response MUST be 100% coherent
-            assert(s0_rsp_valid_o == s0_exp_valid_q);
-            assert(s1_rsp_valid_o == s1_exp_valid_q);
-            if (s0_exp_track_q) assert(s0_rsp_rdata_o == s0_exp_rdata_q);
-            if (s1_exp_track_q) assert(s1_rsp_rdata_o == s1_exp_rdata_q);
+            //    and masked cleanly during flash invalidation (P0-POD-2)
+            assert(s0_rsp_valid_o == (s0_exp_valid_q && !f_do_flash_inv_o));
+            assert(s1_rsp_valid_o == (s1_exp_valid_q && !f_do_flash_inv_o));
+            if (s0_exp_track_q && !f_do_flash_inv_o) assert(s0_rsp_rdata_o == s0_exp_rdata_q);
+            if (s1_exp_track_q && !f_do_flash_inv_o) assert(s1_rsp_rdata_o == s1_exp_rdata_q);
 
             // 2. Same-cycle hit on tracked line MUST match golden coherent data
             if (s0_req_hit_o && (s0_req_line_c == f_track_line)) begin
@@ -377,7 +452,39 @@ module pod_tile_l0_coherency_harness (
             end
             if (f_do_flash_inv_o) begin
                 assert(!s0_req_hit_o && !s1_req_hit_o);
+                assert(!s0_rsp_valid_o && !s1_rsp_valid_o);
                 assert(!s0_fill_accepted_o && !s1_fill_accepted_o);
+            end
+
+            // 4b. P0-POD-1: Cross-slice snoops remain active through FS_STOP_ADMIT
+            //     and multi-cycle FS_DRAIN_EXPORT until drain/export completes
+            if (fusion_state_i == FS_STOP_ADMIT || fusion_state_i == FS_DRAIN_EXPORT) begin
+                assert(!mode_fused_o);
+`ifndef MOSAIC_POD_L0_MUTANT_NO_SNOOP
+                if (s0_wr_valid_i) assert(s0_to_xbar_snoop_valid_o);
+                if (s1_wr_valid_i) assert(s1_to_xbar_snoop_valid_o);
+`endif
+            end
+
+            // 4c. Lockstep Mode (`lockstep_mode_i == 1'b1`): suppress redundant
+            //     cross-slice xbar snoop broadcasts while preserving local-bank
+            //     write invalidation, external DMA snoops, and flash-inv masking
+            assert(!ls_s0_to_xbar_snoop_valid_o);
+            assert(!ls_s1_to_xbar_snoop_valid_o);
+            if (ls_f_do_flash_inv_o) begin
+                assert(!ls_s0_rsp_valid_o && !ls_s1_rsp_valid_o);
+            end
+            if (!ls_mode_fused_o && s0_wr_valid_i && s0_req_valid_i && (s0_wr_line_c == s0_req_line_c)) begin
+                assert(!ls_s0_req_hit_o);
+            end
+            if (!ls_mode_fused_o && s1_wr_valid_i && s1_req_valid_i && (s1_wr_line_c == s1_req_line_c)) begin
+                assert(!ls_s1_req_hit_o);
+            end
+            if (dma_wr_valid_i && s0_req_valid_i && (dma_snoop_all_i || (dma_wr_line_c == s0_req_line_c))) begin
+                assert(!ls_s0_req_hit_o);
+            end
+            if (dma_wr_valid_i && s1_req_valid_i && (dma_snoop_all_i || (dma_wr_line_c == s1_req_line_c))) begin
+                assert(!ls_s1_req_hit_o);
             end
 
             // 5. Fused-mode single-port bank arbitration (ZERO 3-port SRAM violations!)
@@ -435,6 +542,10 @@ module pod_tile_l0_coherency_harness (
             cover(dual_bank_hit_o && s0_req_pa_i[6] && !s1_req_pa_i[6]);
             cover(mode_fused_o && s0_req_hit_o && s1_req_hit_o && (s0_req_line_c == s1_req_line_c));
             cover(mode_fused_o && (s0_bank_conflict_o || s1_bank_conflict_o));
+            // P0-POD-1 multi-cycle FS_DRAIN_EXPORT active snoop + P0-POD-2 flash-inv mask + lockstep hit
+            cover(fusion_state_i == FS_DRAIN_EXPORT && prev_fstate_q == FS_DRAIN_EXPORT && s0_to_xbar_snoop_valid_o);
+            cover(f_do_flash_inv_o && s0_exp_valid_q && !s0_rsp_valid_o);
+            cover(!ls_mode_fused_o && s0_wr_valid_i && ls_s1_req_hit_o && (s0_wr_line_c == s1_req_line_c));
 `endif
         end
     end

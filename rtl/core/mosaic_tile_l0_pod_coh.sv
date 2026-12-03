@@ -74,6 +74,7 @@ module mosaic_tile_l0_pod_coh #(
     // Fusion FSM mode & transition barrier control (from mosaic_core_fusion)
     input  logic [2:0]                  fusion_state_i,
     input  logic                        flash_inv_i,
+    input  logic                        lockstep_mode_i = 1'b0,
     output logic                        mode_fused_o,
     output logic                        barrier_clean_o,
 
@@ -229,8 +230,13 @@ module mosaic_tile_l0_pod_coh #(
     wire service_en_c    = !do_flash_inv_c &&
                            ((fusion_state_i == FS_INDEPENDENT) ||
                             (fusion_state_i == FS_FUSED_RUN));
+    // P0-POD-1: Keep Split-mode snoop visibility active throughout FS_STOP_ADMIT
+    // and FS_DRAIN_EXPORT until drain/export completes and FS_FUSED_RUN begins.
+    wire drain_split_active_c = (fusion_state_i == FS_STOP_ADMIT) ||
+                                (fusion_state_i == FS_DRAIN_EXPORT);
+    wire eff_mode_fused_c     = mode_fused_q && !drain_split_active_c;
 
-    assign mode_fused_o    = mode_fused_q;
+    assign mode_fused_o    = eff_mode_fused_c;
     assign barrier_clean_o = (b0_valid_q == {BANK_LINES{1'b0}}) &&
                              (b1_valid_q == {BANK_LINES{1'b0}});
 
@@ -282,9 +288,12 @@ module mosaic_tile_l0_pod_coh #(
     assign s1_to_xbar_snoop_valid_o = 1'b0;
     assign s1_to_xbar_snoop_pa_o    = {PA_W{1'b0}};
 `else
-    assign s0_to_xbar_snoop_valid_o = !mode_fused_q && s0_wr_valid_i;
+    // P0-POD-1 + Lockstep: keep snoops active through FS_DRAIN_EXPORT until
+    // drain completes (`!eff_mode_fused_c`), and suppress redundant cross-slice
+    // snoop broadcasts when both slices execute identically (`lockstep_mode_i`).
+    assign s0_to_xbar_snoop_valid_o = !eff_mode_fused_c && !lockstep_mode_i && s0_wr_valid_i;
     assign s0_to_xbar_snoop_pa_o    = s0_wr_pa_i;
-    assign s1_to_xbar_snoop_valid_o = !mode_fused_q && s1_wr_valid_i;
+    assign s1_to_xbar_snoop_valid_o = !eff_mode_fused_c && !lockstep_mode_i && s1_wr_valid_i;
     assign s1_to_xbar_snoop_pa_o    = s1_wr_pa_i;
 `endif
 
@@ -293,20 +302,24 @@ module mosaic_tile_l0_pod_coh #(
         b1_inv_mask_c   = {BANK_LINES{1'b0}};
         any_snoop_inv_c = 1'b0;
 
-        if (!mode_fused_q) begin
+        if (!eff_mode_fused_c) begin
             // Split Mode: private Bank 0 (Slice 0) & private Bank 1 (Slice 1)
             if (s0_wr_valid_i) begin
                 b0_inv_mask_c[s0_wr_idx_c] = 1'b1;
 `ifndef MOSAIC_POD_L0_MUTANT_NO_SNOOP
-                b1_inv_mask_c[s0_wr_idx_c] = 1'b1;
-                any_snoop_inv_c            = 1'b1;
+                if (!lockstep_mode_i) begin
+                    b1_inv_mask_c[s0_wr_idx_c] = 1'b1;
+                    any_snoop_inv_c            = 1'b1;
+                end
 `endif
             end
             if (s1_wr_valid_i) begin
                 b1_inv_mask_c[s1_wr_idx_c] = 1'b1;
 `ifndef MOSAIC_POD_L0_MUTANT_NO_SNOOP
-                b0_inv_mask_c[s1_wr_idx_c] = 1'b1;
-                any_snoop_inv_c            = 1'b1;
+                if (!lockstep_mode_i) begin
+                    b0_inv_mask_c[s1_wr_idx_c] = 1'b1;
+                    any_snoop_inv_c            = 1'b1;
+                end
 `endif
             end
             if (xbar_s0_snoop_valid_i) begin
@@ -521,8 +534,10 @@ module mosaic_tile_l0_pod_coh #(
     logic [WORD_W-1:0] s0_sel_word_c, s1_sel_word_c;
 
     if (SYNC_DATA_RD) begin : g_sync_rd
-        assign s0_rsp_valid_o = s0_rsp_valid_q;
-        assign s1_rsp_valid_o = s1_rsp_valid_q;
+        // P0-POD-2: Mask registered synchronous response during flash invalidation
+        // so invalidated responses never escape on a transition/flash-inv cycle.
+        assign s0_rsp_valid_o = s0_rsp_valid_q && !do_flash_inv_c;
+        assign s1_rsp_valid_o = s1_rsp_valid_q && !do_flash_inv_c;
         assign s0_sel_line_c  = s0_rsp_bank_q ? b1_rline_q : b0_rline_q;
         assign s1_sel_line_c  = s1_rsp_bank_q ? b1_rline_q : b0_rline_q;
         assign s0_sel_word_c  = s0_rsp_word_q;
