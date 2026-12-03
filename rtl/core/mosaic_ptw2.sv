@@ -56,7 +56,9 @@
 // enters V=1 is bit-identical to one without this module.
 // ============================================================================
 
-module mosaic_ptw2 (
+module mosaic_ptw2 #(
+    parameter bit ENABLE_PG16K = 1'b1
+) (
     input  logic        clk,
     input  logic        rst,
 
@@ -94,6 +96,7 @@ module mosaic_ptw2 (
     // perm_kind=FETCH. 2'b11 means "the same as xl_kind_i", which keeps every
     // existing instantiation bit-identical.
     input  logic [1:0]  xl_perm_kind_i = 2'b11,
+    input  logic        pg16k_en_i     = 1'b0,
 
     // -------------------------------------------------------- translation result
     output logic        xl_rsp_valid_o,
@@ -108,6 +111,7 @@ module mosaic_ptw2 (
     output logic [2:0]  xl_attr_o,
     output logic [1:0]  xl_pbmt_o,
     output logic        xl_bare_o,
+    output logic [1:0]  xl_level_o,
     // The fault is a guest-page fault (cause 20/21/23), and the faulting GPA.
     output logic        xl_guest_o,
     output logic [63:0] xl_htval_o,
@@ -207,11 +211,12 @@ module mosaic_ptw2 (
     endcase
   endfunction
   // A guest physical address shifted right by 2 for htval; zero when the walk
-  // was given an address outside the 41-bit Sv39x4 guest physical space, for
-  // which there is no guest physical address to report.
+  // was given an address outside the 41-bit Sv39x4 / 50-bit Sv48x4 GPA space.
   /* verilator lint_off UNUSEDSIGNAL */
-  function automatic logic [63:0] htval_of(input logic [63:0] gpa);
-    htval_of = (gpa[63:41] == 23'd0) ? {2'b0, gpa[63:2]} : 64'd0;
+  function automatic logic [63:0] htval_of(input logic [63:0] gpa, input logic is_sv48);
+    logic in_range;
+    in_range = is_sv48 ? (gpa[63:50] == 14'd0) : (gpa[63:41] == 23'd0);
+    htval_of = in_range ? {2'b0, gpa[63:2]} : 64'd0;
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -220,8 +225,8 @@ module mosaic_ptw2 (
   function automatic logic [4:0] gcause(input logic [1:0] k);
     gcause = GUEST_ON ? guest_cause(k) : page_cause(k);
   endfunction
-  function automatic logic [63:0] htval_g(input logic [63:0] gpa);
-    htval_g = HTPRESENT_ON ? htval_of(gpa) : 64'd0;
+  function automatic logic [63:0] htval_g(input logic [63:0] gpa, input logic is_sv48);
+    htval_g = HTPRESENT_ON ? htval_of(gpa, is_sv48) : 64'd0;
   endfunction
 
   typedef enum logic [3:0] {
@@ -247,6 +252,7 @@ module mosaic_ptw2 (
   logic [43:0] vs_ppn_q, hg_ppn_q;
   logic        vs_sum_q, vs_mxr_q, hs_mxr_q;
   logic        pbmte_q, vs_pbmte_q;
+  logic        pg16k_q;
   logic        g_active_q;
   logic [63:0] gpa_q;        // the data access's guest physical address
   logic [63:0] vpte_gpa_q;   // an implicit VS-stage PTE's guest physical address
@@ -435,6 +441,10 @@ module mosaic_ptw2 (
   assign xl_attr_o      = v ? rsp_attr_q   : vs_attr;
   assign xl_pbmt_o      = v ? rsp_pbmt_q   : vs_pbmt;
   assign xl_bare_o      = v ? rsp_bare_q   : vs_bare;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [63:0] vs_last_fault_cause;
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign xl_level_o     = v ? 2'd0         : vs_last_fault_cause[63:62];
   assign xl_guest_o     = v ? rsp_guest_q  : 1'b0;
   assign xl_htval_o     = v ? rsp_htval_q  : 64'd0;
   assign xl_htinst_o    = v ? rsp_htinst_q : 64'd0;
@@ -447,14 +457,17 @@ module mosaic_ptw2 (
   assign o_cancel_ctr   = vs_cancel_ctr + g_cancel_ctr;
 
   // ==========================================================================
-  // The VS-stage walker. It is the shipping `mosaic_ptw` in Sv39 mode: for V=1
+  // The VS-stage walker. It is the shipping `mosaic_ptw` in Sv39/Sv48 mode: for V=1
   // its root is vsatp, and its PTE port is intercepted above. `xl_perm_kind_i`
   // stays at its "same as kind" default, so its permission and A/D checks are
   // the VS-stage ones (vsstatus.SUM and vsstatus.MXR|mstatus.MXR are the
   // sum_q/mxr_q driven above).
   // ==========================================================================
   /* verilator lint_off PINCONNECTEMPTY */
-  mosaic_ptw u_vs (
+  mosaic_ptw #(
+      .ENABLE_PG16K      (ENABLE_PG16K),
+      .EXPORT_LEAF_LEVEL (1'b1)
+  ) u_vs (
       .clk             (clk),
       .rst             (rst),
       .xl_req_valid_i  (vs_req_valid),
@@ -469,6 +482,7 @@ module mosaic_ptw2 (
       .xl_sum_i        (vs_sum),
       .xl_mxr_i        (vs_mxr),
       .xl_pbmte_i      (v ? vs_pbmte_q : xl_pbmte_i),
+      .pg16k_en_i      (v ? pg16k_q    : (ENABLE_PG16K && pg16k_en_i)),
       .xl_cancel_i     (vs_cancel),
       .xl_rsp_valid_o  (vs_rsp_valid),
       .xl_rsp_ready_i  (vs_rsp_ready),
@@ -497,19 +511,22 @@ module mosaic_ptw2 (
       .o_fault_ctr     (vs_fault_ctr),
       .o_ad_fault_ctr  (vs_ad_fault_ctr),
       .o_cancel_ctr    (vs_cancel_ctr),
-      .o_last_fault_cause (),
+      .o_last_fault_cause (vs_last_fault_cause),
       .o_last_fault_tval  ()
   );
 
   // ==========================================================================
-  // The G-stage walker. `mosaic_ptw` with `xl_gstage_i` set: MODE 8 is Sv39x4
-  // (41-bit guest physical input, 16 KiB aligned 2048-entry root), and the
+  // The G-stage walker. `mosaic_ptw` with `xl_gstage_i` set: MODE 8/9 is
+  // Sv39x4/Sv48x4 (41/50-bit GPA input, 16 KiB aligned 2048-entry root), and the
   // permission check is a U-mode access with the HS-level MXR. `xl_kind_i`
   // still carries the outer access type so a failure is reported for the
   // original access; `xl_perm_kind_i` (driven above) is a load for an implicit
   // VS-stage PTE access and the outer kind for the data access.
   // ==========================================================================
-  mosaic_ptw u_g (
+  mosaic_ptw #(
+      .ENABLE_PG16K      (ENABLE_PG16K),
+      .EXPORT_LEAF_LEVEL (1'b0)
+  ) u_g (
       .clk             (clk),
       .rst             (rst),
       .xl_req_valid_i  (g_req_valid),
@@ -524,6 +541,7 @@ module mosaic_ptw2 (
       .xl_sum_i        (g_sum),
       .xl_mxr_i        (g_mxr),
       .xl_pbmte_i      (pbmte_q),
+      .pg16k_en_i      (pg16k_q),
       .xl_cancel_i     (g_cancel),
       .xl_rsp_valid_o  (g_rsp_valid),
       .xl_rsp_ready_i  (g_rsp_ready),
@@ -576,6 +594,7 @@ module mosaic_ptw2 (
       hs_mxr_q        <= 1'b0;
       pbmte_q         <= 1'b0;
       vs_pbmte_q      <= 1'b0;
+      pg16k_q         <= 1'b0;
       g_active_q      <= 1'b0;
       gpa_q           <= 64'd0;
       vpte_gpa_q      <= 64'd0;
@@ -614,6 +633,7 @@ module mosaic_ptw2 (
             hs_mxr_q   <= xl_mxr_i;
             pbmte_q    <= xl_pbmte_i;
             vs_pbmte_q <= xl_vs_pbmte_i;
+            pg16k_q    <= ENABLE_PG16K && pg16k_en_i;
             rsp_tval_q <= xl_va_i;
             rsp_perms_q<= 4'd0;
             rsp_attr_q <= 3'd0;
@@ -736,14 +756,14 @@ module mosaic_ptw2 (
               if ((g_cause == 4'd12) || (g_cause == 4'd13) || (g_cause == 4'd15)) begin
                 rsp_cause_q <= gcause(kind_q);
                 rsp_guest_q <= GUEST_ON;
-                rsp_htval_q <= htval_g(vpte_gpa_q);
+                rsp_htval_q <= htval_g(vpte_gpa_q, hg_mode_q == 4'd9);
                 // An implicit VS-stage access that guest-page-faults with a
                 // nonzero htval must report the pseudoinstruction, not zero:
                 // 0x3000 is "64-bit read for VS-stage address translation"
                 // (hypervisor.tex Table "Special pseudoinstruction values").
                 // This machine uses Svade, so the write (0x3020) case cannot
                 // arise.
-                rsp_htinst_q <= (htval_g(vpte_gpa_q) != 64'd0)
+                rsp_htinst_q <= (htval_g(vpte_gpa_q, hg_mode_q == 4'd9) != 64'd0)
                                 ? 64'h0000_0000_0000_3000 : 64'd0;
                 guest_fault_ctr_q <= guest_fault_ctr_q + 32'd1;
               end else begin
@@ -799,7 +819,7 @@ module mosaic_ptw2 (
               if ((g_cause == 4'd12) || (g_cause == 4'd13) || (g_cause == 4'd15)) begin
                 rsp_cause_q <= gcause(kind_q);
                 rsp_guest_q <= GUEST_ON;
-                rsp_htval_q <= htval_g(gpa_q);
+                rsp_htval_q <= htval_g(gpa_q, hg_mode_q == 4'd9);
                 guest_fault_ctr_q <= guest_fault_ctr_q + 32'd1;
               end else begin
                 rsp_cause_q <= {1'b0, g_cause};

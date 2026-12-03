@@ -37,6 +37,9 @@ module w4_chimera_mpu_top #(
     parameter int unsigned                BR_CKPTS            = w4_chimera_mpu_pkg::w4_sku_br_ckpts(SKU),
     parameter bit                         VEC_COMPACT_PIPE128 = w4_chimera_mpu_pkg::w4_sku_vec_compact_pipe128(SKU),
     parameter bit                         GENERATE_UNCONV     = w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU),
+    // Wave 20A MMU / Pointer-Masking controls
+    parameter bit                         PMM_PMLEN16_EN      = 1'b0,
+    parameter bit                         ENABLE_PG16K        = 1'b1,
     // Derived widths from canonical mosaic_cfg_pkg / mosaic_id_pkg
     localparam int unsigned XLEN          = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned FETCH_N       = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING,
@@ -162,7 +165,8 @@ module w4_chimera_mpu_top #(
     output logic [RET_N*3-1:0]            rvfi_mem_size_o,
     output logic [RET_N-1:0]              rvfi_csr_we_o,
     output logic [RET_N*12-1:0]           rvfi_csr_addr_o,
-    output logic [RET_N*XLEN-1:0]         rvfi_csr_wdata_o
+    output logic [RET_N*XLEN-1:0]         rvfi_csr_wdata_o,
+    input  logic                          pg16k_en_i = 1'b0
 );
 
   // ----------------------------------------- Product Identity & Geometry Lock
@@ -170,11 +174,12 @@ module w4_chimera_mpu_top #(
   // the selected SKU so a build can never silently elaborate a 2-wide p3 core
   // under a W4-STD or W4-N1 SKU label.
   localparam bit SKU_IS_N1    = (SKU == w4_chimera_mpu_pkg::SKU_N1);
+  localparam bit SKU_IS_SMT   = (SKU == w4_chimera_mpu_pkg::SKU_SMT);
   localparam bit SKU_IS_130NM = (SKU == w4_chimera_mpu_pkg::SKU_130NM);
   localparam int unsigned EXP_ROB_N = SKU_IS_130NM
       ? w4_chimera_mpu_pkg::W4_130NM_ROB_ENTRIES
       : w4_chimera_mpu_pkg::W4_ROB_ENTRIES;
-  localparam int unsigned EXP_PRF_N = SKU_IS_N1
+  localparam int unsigned EXP_PRF_N = (SKU_IS_N1 || SKU_IS_SMT)
       ? w4_chimera_mpu_pkg::W4_N1_PRF_ENTRIES
       : (SKU_IS_130NM
          ? w4_chimera_mpu_pkg::W4_130NM_PRF_ENTRIES
@@ -186,24 +191,38 @@ module w4_chimera_mpu_top #(
       ? (mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES == w4_chimera_mpu_pkg::W4_130NM_SQ_ENTRIES)
       : ((mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES == w4_chimera_mpu_pkg::W4_SQ_ENTRIES) ||
          (mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES == w4_chimera_mpu_pkg::W4_SQ_ENTRIES_ALT));
-  localparam int unsigned EXP_FPU_N = SKU_IS_N1
+  localparam int unsigned EXP_IDEC_N = SKU_IS_130NM
+      ? w4_chimera_mpu_pkg::W4_130NM_IDEC_QUEUE_ENTRIES
+      : 32;
+  localparam int unsigned EXP_IQ_N = SKU_IS_130NM
+      ? w4_chimera_mpu_pkg::W4_130NM_IQ_ENTRIES
+      : 16;
+  localparam int unsigned EXP_L1_SETS = SKU_IS_130NM ? 128 : 256;
+  localparam int unsigned EXP_FPU_N = (SKU_IS_N1 || SKU_IS_SMT)
       ? w4_chimera_mpu_pkg::W4_N1_FPU_UNITS
       : w4_chimera_mpu_pkg::W4_STD_FPU_UNITS;
   localparam int unsigned EXP_VPU_LANES = SKU_IS_N1
       ? w4_chimera_mpu_pkg::W4_N1_VPU_LANES
       : w4_chimera_mpu_pkg::W4_STD_VPU_LANES;
   localparam bit SKU_GEOM_MATCH =
-      (mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH   == w4_chimera_mpu_pkg::W4_DECODE_WIDTH) &&
-      (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH   == w4_chimera_mpu_pkg::W4_RENAME_WIDTH) &&
-      (mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH == w4_chimera_mpu_pkg::W4_DISPATCH_WIDTH) &&
-      (mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH   == w4_chimera_mpu_pkg::W4_RETIRE_WIDTH) &&
-      (mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES    == EXP_ROB_N) &&
-      (mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES == EXP_PRF_N) &&
-      (mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES     == EXP_LQ_N) &&
+      (mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH       == w4_chimera_mpu_pkg::W4_DECODE_WIDTH) &&
+      (mosaic_cfg_pkg::MOSAIC_IDEC_QUEUE_ENTRIES == EXP_IDEC_N) &&
+      (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH       == w4_chimera_mpu_pkg::W4_RENAME_WIDTH) &&
+      (mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH     == w4_chimera_mpu_pkg::W4_DISPATCH_WIDTH) &&
+      (mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH       == w4_chimera_mpu_pkg::W4_RETIRE_WIDTH) &&
+      (mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES        == EXP_ROB_N) &&
+      (mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES    == EXP_PRF_N) &&
+      (mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES         == EXP_IQ_N) &&
+      (mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES         == EXP_LQ_N) &&
       EXP_SQ_OK &&
-      (mosaic_cfg_pkg::MOSAIC_LSU_UNITS      == w4_chimera_mpu_pkg::W4_LSU_UNITS) &&
-      (mosaic_cfg_pkg::MOSAIC_FP_UNITS       == EXP_FPU_N) &&
-      (mosaic_cfg_pkg::MOSAIC_VEC_LANES      == EXP_VPU_LANES);
+      (mosaic_cfg_pkg::MOSAIC_LSU_UNITS          == w4_chimera_mpu_pkg::W4_LSU_UNITS) &&
+      (mosaic_cfg_pkg::MOSAIC_L1I_SETS           == EXP_L1_SETS) &&
+      (mosaic_cfg_pkg::MOSAIC_L1D_SETS           == EXP_L1_SETS) &&
+      (mosaic_cfg_pkg::MOSAIC_FP_UNITS           == EXP_FPU_N) &&
+      (mosaic_cfg_pkg::MOSAIC_VEC_LANES          == EXP_VPU_LANES) &&
+      (BR_CKPTS                                  == w4_chimera_mpu_pkg::w4_sku_br_ckpts(SKU)) &&
+      (VEC_COMPACT_PIPE128                       == w4_chimera_mpu_pkg::w4_sku_vec_compact_pipe128(SKU)) &&
+      (GENERATE_UNCONV                           == w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU));
 
 `ifdef W4_ENFORCE_SKU_GEOM
   generate
@@ -298,6 +317,8 @@ module w4_chimera_mpu_top #(
   logic [2:0]          core_mem_req_owner;
   logic [MEM_ID_W-1:0] core_mem_dmem_id;
   logic                core_coh_snoop_busy;
+  logic [127:0]        core_ztso_obs;
+  logic                ztso_track_full_c;
 
   // ----------------------------------------- Canonical mosaic_core Instance
   // Mandatory RVV 1.0 (VEC_ENABLE = 1'b1). u_fetch already instantiates with
@@ -309,7 +330,10 @@ module w4_chimera_mpu_top #(
       .VEC_ENABLE          (w4_chimera_mpu_pkg::W4_VEC_ENABLE),
       .BR_CKPTS            (BR_CKPTS),
       .VEC_COMPACT_PIPE128 (VEC_COMPACT_PIPE128),
-      .GENERATE_UNCONV     (GENERATE_UNCONV)
+      .GENERATE_UNCONV     (GENERATE_UNCONV),
+      .PMM_PMLEN16_EN      (PMM_PMLEN16_EN),
+      .ENABLE_PG16K        (ENABLE_PG16K),
+      .ZTSO_OBS_EXPORT     (1'b1)
   ) u_core (
       .clk                  (clk_i),
       .rst                  (rst_sync_c),
@@ -345,10 +369,11 @@ module w4_chimera_mpu_top #(
       .dmem_rsp_ready       (dmem_rsp_ready_o),
       .dmem_rsp             (core_dmem_rsp),
 
-      // External coherence invalidation (LR/SC reservation & snoop)
+      // External coherence invalidation (64B cache-line LR/SC reservation & snoop)
       .ext_write_valid      (snoop_inv_valid_i && !snoop_inv_all_i),
       .ext_write_addr       (snoop_inv_pa_i),
       .ext_write_bytes      (4'd8),
+      .ext_write_line_i     (1'b1),
 
       // LR/SC & memory port classification
       .o_mem_res_valid      (),
@@ -471,7 +496,7 @@ module w4_chimera_mpu_top #(
       .o_squash_acc_ctr     (),
       .o_ckpt_ctr           (),
       .o_dbg_redir_bundle   (),
-      .o_dbg_fetch_state    (),
+      .o_dbg_fetch_state    (core_ztso_obs),
 
       // Interrupts & timer (MEIP and SEIP routed independently per Priv Spec)
       .irq_soft_i           (irq_msip_i),
@@ -718,7 +743,11 @@ module w4_chimera_mpu_top #(
       .o_fe_fus_ext_ctr     (),
       .o_fe_lb_multibr_hit_ctr (),
       .chimera_inj_ready_o     (),
-      .chimera_ztso_en_i       (ztso_force_en_i)
+      .chimera_ztso_en_i       (ztso_force_en_i),
+      .pg16k_en_i              (pg16k_en_i),
+      .ztso_replay_valid_i     (ztso_replay_valid_o),
+      .ztso_replay_rob_idx_i   (ztso_replay_rob_o),
+      .ztso_track_full_i       (ztso_track_full_c)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
@@ -745,26 +774,46 @@ module w4_chimera_mpu_top #(
 
   logic                 ztso_csr_en_q;
   logic                 ztso_en_eff_c;
-  logic [LQ_IDX_W-1:0]  ztso_alloc_ptr_q;
+  logic [LQ_IDX_W-1:0]  ztso_alloc_idx_c;
   logic [ROB_W-1:0]     ztso_slot_rob_q [0:LQ_N-1];
+  logic [XLEN-7:0]      ztso_slot_cl_q  [0:LQ_N-1];
   logic [LQ_N-1:0]      ztso_ret_pend_q;
   logic [LQ_N-1:0]      ztso_tracked_valid;
   logic                 ztso_snoop_engine_busy;
 
-  mosaic_uop_pkg::uop_id_t dmem_id_s;
-  assign dmem_id_s = core_mem_dmem_id;
+  // Unpack Ztso internal observation bundle from u_core (tracks L1D hits + misses)
+  logic [XLEN-1:0]      obs_ld_pa_c;
+  logic [ROB_W-1:0]     obs_ld_rob_c;
+  logic [ROB_W-1:0]     obs_pflush_rob_c;
+  logic                 obs_ld_exec_v_c;
+  logic                 obs_pflush_v_c;
+  logic                 obs_fflush_v_c;
+  logic                 obs_core_ztso_en_c;
+
+  assign obs_ld_pa_c        = core_ztso_obs[63:0];
+  assign obs_ld_rob_c       = core_ztso_obs[64 +: ROB_W];
+  assign obs_pflush_rob_c   = core_ztso_obs[80 +: ROB_W];
+  assign obs_ld_exec_v_c    = core_ztso_obs[96];
+  assign obs_pflush_v_c     = core_ztso_obs[97];
+  assign obs_fflush_v_c     = core_ztso_obs[98];
+  assign obs_core_ztso_en_c = core_ztso_obs[99];
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_dmem_id_fields;
-  assign unused_dmem_id_fields = (^dmem_id_s.hart) ^ (^dmem_id_s.rob_gen) ^
-                                 (^dmem_id_s.uop_index);
+  assign unused_dmem_id_fields = (^core_mem_dmem_id) ^ (^core_mem_req_owner) ^
+                                 core_redirect_valid ^
+                                 (^core_ztso_obs[79:64]) ^ (^core_ztso_obs[95:80]) ^
+                                 obs_core_ztso_en_c ^ (^core_ztso_obs[127:100]);
   /* verilator lint_on UNUSEDSIGNAL */
 
-  logic ztso_ld_exec_valid_c;
-  assign ztso_ld_exec_valid_c = ztso_en_eff_c &&
-                                dmem_req_valid_o && dmem_req_ready_i &&
-                                !core_dmem_req.we &&
-                                (core_mem_req_owner == 3'd1);
+  // Full ROB flush (`obs_fflush_v_c` = `rob_flush_pulse`) flushes all tracked loads;
+  // branch mispredict (`obs_pflush_v_c`) ONLY flushes younger loads (`is_younger`)
+  // and MUST NOT trigger `ztso_fflush_c` (`core_redirect_valid` pulses on branch
+  // recovery too, so it is intentionally excluded from `ztso_fflush_c`!).
+  logic ztso_fflush_c, ztso_pflush_c, ztso_ld_flush_valid_c;
+  assign ztso_fflush_c         = obs_fflush_v_c || trap_valid_o;
+  assign ztso_pflush_c         = !ztso_fflush_c && obs_pflush_v_c;
+  assign ztso_ld_flush_valid_c = ztso_fflush_c || ztso_pflush_c;
 
   // Match ALL retiring lanes (0..RET_N-1) against tracked load ROB indices and
   // drain multi-load same-cycle retirements via reset-clean ztso_ret_pend_q.
@@ -773,28 +822,37 @@ module w4_chimera_mpu_top #(
   logic [LQ_N-1:0]     ztso_ret_pend_next_c;
   logic                ztso_ld_retire_valid_c;
   logic [LQ_IDX_W-1:0] ztso_ld_retire_idx_c;
+  logic [LQ_N-1:0]     ztso_slot_live_c;
+  logic                ztso_has_slot_c;
+  logic                ztso_ld_exec_valid_c;
 
-  always_comb begin : comb_ztso_retire_match
+  always_comb begin : comb_ztso_slot_and_retire
+    logic                same_cl_hit_v;
+    logic [LQ_IDX_W-1:0] same_cl_idx_v;
+    logic                free_found_v;
+    logic [LQ_IDX_W-1:0] free_idx_v;
+    logic [ROB_W-1:0]    pflush_dist_v, slot_dist_v;
+
     ztso_ret_hit_c         = {LQ_N{1'b0}};
     ztso_ret_cand_c        = {LQ_N{1'b0}};
     ztso_ld_retire_valid_c = 1'b0;
     ztso_ld_retire_idx_c   = {LQ_IDX_W{1'b0}};
+    pflush_dist_v          = obs_pflush_rob_c - core_head_index;
 
     if (ztso_en_eff_c) begin
       for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
-        if (ztso_tracked_valid[k]) begin
+        slot_dist_v = ztso_slot_rob_q[k] - core_head_index;
+        if (ztso_tracked_valid[k] && !(ztso_pflush_c && (slot_dist_v >= pflush_dist_v))) begin
           for (int unsigned lane = 0; lane < RET_N; lane = lane + 1) begin
-            if (rvfi_valid_o[lane] &&
+            if (rvfi_valid_o[lane] && !rvfi_trap_o[lane] &&
                 (ztso_slot_rob_q[k] == ztso_rob_add(core_head_index, ROB_W'(lane)))) begin
               ztso_ret_hit_c[k] = 1'b1;
             end
           end
         end
-        // Exclude a slot being overwritten by a brand-new load this cycle so
-        // u_ztso_snoop does not immediately clear the newly allocated load.
-        ztso_ret_cand_c[k] = ((ztso_ret_pend_q[k] && ztso_tracked_valid[k]) ||
-                              ztso_ret_hit_c[k]) &&
-                             !(ztso_ld_exec_valid_c && (LQ_IDX_W'(k) == ztso_alloc_ptr_q));
+        ztso_ret_cand_c[k] = ((ztso_ret_pend_q[k] && ztso_tracked_valid[k] &&
+                               !(ztso_pflush_c && (slot_dist_v >= pflush_dist_v))) ||
+                              ztso_ret_hit_c[k]);
       end
 
       for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
@@ -805,25 +863,50 @@ module w4_chimera_mpu_top #(
       end
     end
 
+    // Free-slot / same-(ROB, cacheline) deduplication scan (never overwrites live entries!)
+    same_cl_hit_v = 1'b0;
+    same_cl_idx_v = {LQ_IDX_W{1'b0}};
+    free_found_v  = 1'b0;
+    free_idx_v    = {LQ_IDX_W{1'b0}};
+    for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
+      slot_dist_v = ztso_slot_rob_q[k] - core_head_index;
+      ztso_slot_live_c[k] = ztso_tracked_valid[k] &&
+                            !ztso_fflush_c &&
+                            !(ztso_pflush_c && (slot_dist_v >= pflush_dist_v)) &&
+                            !(ztso_ld_retire_valid_c && (ztso_ld_retire_idx_c == LQ_IDX_W'(k)));
+      if (ztso_slot_live_c[k] && (ztso_slot_rob_q[k] == obs_ld_rob_c) &&
+          (ztso_slot_cl_q[k] == obs_ld_pa_c[XLEN-1:6]) && !ztso_ret_cand_c[k]) begin
+        same_cl_hit_v = 1'b1;
+        same_cl_idx_v = LQ_IDX_W'(k);
+      end
+      if (!free_found_v && !ztso_slot_live_c[k]) begin
+        free_found_v = 1'b1;
+        free_idx_v   = LQ_IDX_W'(k);
+      end
+    end
+
+    ztso_has_slot_c      = same_cl_hit_v || free_found_v;
+    ztso_alloc_idx_c     = same_cl_hit_v ? same_cl_idx_v : free_idx_v;
+    ztso_ld_exec_valid_c = ztso_en_eff_c && obs_ld_exec_v_c && !ztso_fflush_c && ztso_has_slot_c;
+
     ztso_ret_pend_next_c = ztso_ret_cand_c;
     if (ztso_ld_retire_valid_c) begin
       ztso_ret_pend_next_c[ztso_ld_retire_idx_c] = 1'b0;
     end
     if (ztso_ld_exec_valid_c) begin
-      ztso_ret_pend_next_c[ztso_alloc_ptr_q] = 1'b0;
+      ztso_ret_pend_next_c[ztso_alloc_idx_c] = 1'b0;
     end
   end
 
-  logic ztso_ld_flush_valid_c;
-  assign ztso_ld_flush_valid_c = core_redirect_valid || trap_valid_o;
+  assign ztso_track_full_c = ZTSO_SNOOP_EN && ztso_en_eff_c && (&ztso_tracked_valid);
 
   always_ff @(posedge clk_i) begin : ff_ztso_track_ctrl
     if (rst_sync_c) begin
-      ztso_csr_en_q    <= 1'b0;
-      ztso_alloc_ptr_q <= {LQ_IDX_W{1'b0}};
-      ztso_ret_pend_q  <= {LQ_N{1'b0}};
+      ztso_csr_en_q   <= 1'b0;
+      ztso_ret_pend_q <= {LQ_N{1'b0}};
       for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
         ztso_slot_rob_q[k] <= {ROB_W{1'b0}};
+        ztso_slot_cl_q[k]  <= {(XLEN-6){1'b0}};
       end
     end else begin
       // Snoop CSR 0x7C1 (mcfg_ztso) architectural retirement writes
@@ -834,18 +917,13 @@ module w4_chimera_mpu_top #(
         end
       end
 
-      if (!ztso_en_eff_c || ztso_ld_flush_valid_c) begin
-        ztso_alloc_ptr_q <= {LQ_IDX_W{1'b0}};
-        ztso_ret_pend_q  <= {LQ_N{1'b0}};
+      if (!ztso_en_eff_c || ztso_fflush_c) begin
+        ztso_ret_pend_q <= {LQ_N{1'b0}};
       end else begin
         ztso_ret_pend_q <= ztso_ret_pend_next_c;
         if (ztso_ld_exec_valid_c) begin
-          ztso_slot_rob_q[ztso_alloc_ptr_q] <= dmem_id_s.rob_index;
-          if (ztso_alloc_ptr_q == LQ_IDX_W'(LQ_N - 1)) begin
-            ztso_alloc_ptr_q <= {LQ_IDX_W{1'b0}};
-          end else begin
-            ztso_alloc_ptr_q <= ztso_alloc_ptr_q + {{(LQ_IDX_W-1){1'b0}}, 1'b1};
-          end
+          ztso_slot_rob_q[ztso_alloc_idx_c] <= obs_ld_rob_c;
+          ztso_slot_cl_q[ztso_alloc_idx_c]  <= obs_ld_pa_c[XLEN-1:6];
         end
       end
     end
@@ -868,14 +946,14 @@ module w4_chimera_mpu_top #(
           .ztso_en_i           (ztso_en_eff_c),
           .rob_head_i          (core_head_index),
           .ld_exec_valid_i     (ztso_ld_exec_valid_c),
-          .ld_exec_lq_idx_i    (ztso_alloc_ptr_q),
-          .ld_exec_rob_i       (dmem_id_s.rob_index),
-          .ld_exec_pa_i        (core_dmem_req.addr),
+          .ld_exec_lq_idx_i    (ztso_alloc_idx_c),
+          .ld_exec_rob_i       (obs_ld_rob_c),
+          .ld_exec_pa_i        (obs_ld_pa_c),
           .ld_retire_valid_i   (ztso_ld_retire_valid_c),
           .ld_retire_lq_idx_i  (ztso_ld_retire_idx_c),
           .ld_flush_valid_i    (ztso_ld_flush_valid_c),
-          .ld_flush_all_i      (1'b1),
-          .ld_flush_rob_i      (core_head_index),
+          .ld_flush_all_i      (ztso_fflush_c),
+          .ld_flush_rob_i      (obs_pflush_rob_c),
           .snoop_inv_valid_i   (snoop_inv_valid_i),
           .snoop_inv_all_i     (snoop_inv_all_i),
           .snoop_inv_pa_i      (snoop_inv_pa_i),

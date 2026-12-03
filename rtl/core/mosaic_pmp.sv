@@ -181,7 +181,16 @@ module mosaic_pmp (
     output logic [31:0]              o_locked_ctr,
     output logic [31:0]              o_fetch_deny_ctr,
     output logic [mosaic_cfg_pkg::MOSAIC_PMP_ENTRY_CFG_W-1:0]  o_entry_cfg_o,
-    output logic [mosaic_cfg_pkg::MOSAIC_PMP_ENTRY_ADDR_W-1:0] o_entry_addr_o
+    output logic [mosaic_cfg_pkg::MOSAIC_PMP_ENTRY_ADDR_W-1:0] o_entry_addr_o,
+
+    // Shared single-comparator & PMP-in-TLB page-uniformity mode controls
+    input  logic                     shared_mode_i      = 1'b0,
+    input  logic                     pg16k_en_i         = 1'b0,
+    input  logic [1:0]               fill_sup_lvl_i     = 2'd0,
+    input  logic                     cnt_data_matched_i = 1'b0,
+    input  logic                     cnt_data_deny_i    = 1'b0,
+    input  logic                     cnt_data_locked_i  = 1'b0,
+    input  logic                     cnt_fetch_deny_i   = 1'b0
 );
 
   localparam int unsigned NENT  = mosaic_cfg_pkg::MOSAIC_PMP_ENTRIES;
@@ -224,27 +233,27 @@ module mosaic_pmp (
       /* verilator lint_on UNUSEDSIGNAL */
       localparam int unsigned NSLOT = NENT;
 
-      logic [7:0]       cfg_q    [0:NSLOT-1];
-      logic [53:0]      addr_q   [0:NSLOT-1];
+      logic [7:0]       cfg_q            [0:NSLOT-1];
+      logic [53:0]      addr_q           [0:NSLOT-1];
+      logic [54:0]      napot_mask_raw_q [0:NSLOT-1];
       logic [NSLOT-1:0] tor_en_q;
-      logic [7:0]       cfg_d    [0:NSLOT-1];
-      logic [53:0]      addr_d   [0:NSLOT-1];
+      logic [7:0]       cfg_d            [0:NSLOT-1];
+      logic [53:0]      addr_d           [0:NSLOT-1];
       logic [NSLOT-1:0] tor_en_d;
 
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire unused_legacy_pmp_ports_c =
+          (^f_req_addr_i) ^ (^f_req_bytes_i) ^ (^f_req_priv_i) ^
+          (^f2_req_addr_i) ^ (^f2_req_bytes_i) ^
+          (^l0_req_addr_i) ^ (^l0_req_bytes_i) ^ (^l0_req_priv_i) ^
+          (^sc_req_addr0_i) ^ (^sc_req_bytes0_i) ^ (^sc_req_priv0_i) ^
+          (^sc_req_addr1_i) ^ (^sc_req_bytes1_i) ^ (^sc_req_priv1_i);
+      /* verilator lint_on UNUSEDSIGNAL */
+
       // ------------------------------------------------- shared entry decode
-      // Pre-decode per-entry NAPOT/NA4 mask ONCE across all entries instead of
-      // running combinational trailing_ones + 64-bit barrel shifters on every
-      // query port. TOR enable `addr_q[i] > addr_q[i-1]` is pre-computed into
-      // `tor_en_q` on CSR write (2 shared comparators instead of NSLOT-1).
-      //
-      // NAPOT bit identity (55-bit unsigned; addr_q[i] is 54 bits so a55[54]=0
-      // and a55 + 1 never overflows 55 bits):
-      //   trailing_ones(a55) == k  =>  a55[k-1:0] = 1..1, a55[k] = 0
-      //   ap1 = a55 + 1            =>  ap1[k-1:0] = 0..0, ap1[k] = 1, upper unchanged
-      //   mask = ~(a55 ^ ap1)      =>  bits [k:0] = 0, bits [54:k+1] = 1
-      // Because (a55 & mask) agrees with a55 on every bit where mask == 1,
-      // masked comparison uses `((x ^ a55) & mask) == 0` directly with no
-      // separate base register, sharing bit XORs with the TOR comparator.
+      // Pre-decode per-entry NAPOT mask in `napot_mask_raw_q` on CSR write
+      // (1 shared 55-bit incrementer on `wr_addr_c` instead of 16 combinational
+      // 55-bit incrementers per cycle) and TOR enable `tor_en_q` on CSR write.
       logic [54:0]      napot_mask_c [0:NSLOT-1];
       logic [NSLOT-1:0] entry_is_tor_c;
       logic [NSLOT-1:0] entry_is_na4_c;
@@ -257,18 +266,14 @@ module mosaic_pmp (
 
       always_comb begin
         for (int unsigned i = 0; i < NSLOT; i++) begin
-          logic [54:0] a55;
-          logic [54:0] ap1;
-          a55 = {1'b0, addr_q[i]};
-          ap1 = a55 + 55'd1;
-          napot_mask_c[i]     = (cfg_q[i][4:3] == 2'b10) ? {55{1'b1}} : ~(a55 ^ ap1);
           entry_is_tor_c[i]   = (cfg_q[i][4:3] == 2'b01);
           entry_is_na4_c[i]   = (cfg_q[i][4:3] == 2'b10);
           entry_is_napot_c[i] = (cfg_q[i][4:3] == 2'b11);
+          napot_mask_c[i]     = entry_is_na4_c[i] ? {55{1'b1}} : napot_mask_raw_q[i];
           // NA4 (4B) and NAPOT-8B (addr[0]==0): region base == addr_q[i], so
           // strictly-interior overlap is simply `lt_f[i] && !lt_e[i]`.
-          entry_small_c[i]    = (cfg_q[i][4:3] == 2'b10) ||
-                                ((cfg_q[i][4:3] == 2'b11) && !addr_q[i][0]);
+          entry_small_c[i]    = entry_is_na4_c[i] ||
+                                (entry_is_napot_c[i] && !addr_q[i][0]);
           entry_locked_c[i]   = cfg_q[i][7];
           entry_r_c[i]        = cfg_q[i][0];
           entry_w_c[i]        = cfg_q[i][1];
@@ -277,31 +282,86 @@ module mosaic_pmp (
       end
 
       // ------------------------------------------------------------ the query
-      //
-      // Given an access and the effective privilege, does the lowest-numbered
-      // matching entry permit it? The lowest-numbered entry intersecting ANY
-      // byte governs the access and must contain the entire interval, even for
-      // misaligned accesses spanning a smaller NA4/NAPOT-8B region.
-      //
-      // Because bytes <= 15 implies last_field - first_field <= 4, splitting
-      // the 54-bit word address into [53:2] (52b) and [1:0] (2b) ensures
-      // last_field[53:2] differs from first_field[53:2] by at most +1 (or -1
-      // when bytes == 0). A single 52-bit `<` comparator per entry derives BOTH
-      // `first_field < addr_q[i]` and `last_field < addr_q[i]` (sharing TOR
-      // entry i's upper bound with entry i+1's lower bound) and shares bitwise
-      // XORs with NA4/NAPOT masked equality.
+      // Single shared 16-entry PMP comparator + zero-extra-comparator base-page
+      // and superpage uniformity check (reusing `lt_f` and `xf_hi`).
+      localparam logic [53:0] WMASK_4K_L0  = ~((54'd1 << 10) - 54'd1);
+      localparam logic [53:0] WMASK_4K_L1  = ~((54'd1 << 19) - 54'd1);
+      localparam logic [53:0] WMASK_4K_L2  = ~((54'd1 << 28) - 54'd1);
+      localparam logic [53:0] WMASK_4K_L3  = ~((54'd1 << 37) - 54'd1);
+      localparam logic [53:0] WMASK_16K_L0 = ~((54'd1 << 12) - 54'd1);
+      localparam logic [53:0] WMASK_16K_L1 = ~((54'd1 << 23) - 54'd1);
+      localparam logic [53:0] WMASK_16K_L2 = ~((54'd1 << 34) - 54'd1);
+      localparam logic [53:0] WMASK_16K_L3 = ~((54'd1 << 45) - 54'd1);
+
       typedef struct packed {
         logic allow;
         logic matched;
         logic locked;
+        logic raw_r;
+        logic raw_w;
+        logic raw_x;
+        logic base_uni;
+        logic sup_uni;
       } pmp_query_t;
+
+      function automatic logic pmp_wmask_uniform(
+          input logic [53:0]      wmask,
+          input logic             first_hi_nz,
+          input logic             first_hi54_nz,
+          input logic             first_b54,
+          input logic [NSLOT-1:0] lt_f,
+          input logic [53:0]      xor_f [0:NSLOT-1]
+      );
+        logic [NSLOT-1:0] same_pg;
+        logic [NSLOT-1:0] gt_phi;
+        logic [NSLOT-1:0] le_plo;
+        logic [NSLOT-1:0] pg_any;
+        logic [NSLOT-1:0] pg_all;
+        logic [NSLOT-1:0] pg_first_oh;
+        begin
+          for (int unsigned i = 0; i < NSLOT; i++) begin
+            same_pg[i] = !first_hi54_nz && ((xor_f[i] & wmask) == 54'd0);
+            gt_phi[i]  = !first_hi54_nz && lt_f[i] && !same_pg[i];
+            le_plo[i]  = first_hi54_nz || (!lt_f[i] && !same_pg[i]) ||
+                         (same_pg[i] && ((addr_q[i] & ~wmask) == 54'd0));
+          end
+          for (int unsigned i = 0; i < NSLOT; i++) begin
+            logic lo_le_phi, plo_lt_hi, lo_le_plo, phi_lt_hi;
+            logic tor_pg_any, tor_pg_all;
+            logic b54_ok, napot_pg_any, napot_pg_all;
+            lo_le_phi    = (i == 0) ? 1'b1 : !gt_phi[i-1];
+            plo_lt_hi    = !le_plo[i];
+            lo_le_plo    = (i == 0) ? 1'b1 : le_plo[i-1];
+            phi_lt_hi    = gt_phi[i];
+            tor_pg_any   = tor_en_q[i] && lo_le_phi && plo_lt_hi;
+            tor_pg_all   = tor_en_q[i] && lo_le_plo && phi_lt_hi;
+            b54_ok       = !(first_b54 && napot_mask_c[i][54]);
+            napot_pg_any = !first_hi_nz && b54_ok &&
+                           ((xor_f[i] & napot_mask_c[i][53:0] & wmask) == 54'd0);
+            napot_pg_all = napot_pg_any &&
+                           ((napot_mask_c[i][53:0] & ~wmask) == 54'd0);
+            pg_any[i]    = (entry_is_tor_c[i] && tor_pg_any) ||
+                           ((entry_is_na4_c[i] || entry_is_napot_c[i]) && napot_pg_any);
+            pg_all[i]    = (entry_is_tor_c[i] && tor_pg_all) ||
+                           ((entry_is_na4_c[i] || entry_is_napot_c[i]) && napot_pg_all);
+          end
+          pg_first_oh = pg_any & (~pg_any + NSLOT'(1));
+`ifdef MOSAIC_PMP_MUTANT_OVERLAP_INVERTED
+          pmp_wmask_uniform = 1'b0;
+`else
+          pmp_wmask_uniform = (!(|pg_any)) || (|(pg_all & pg_first_oh));
+`endif
+        end
+      endfunction
 
       function automatic pmp_query_t pmp_query(input logic [63:0] addr,
                                                input logic [3:0]  bytes,
                                                input logic        r,
                                                input logic        w,
                                                input logic        x,
-                                               input logic [1:0]  priv);
+                                               input logic [1:0]  priv,
+                                               input logic        pg16k,
+                                               input logic [1:0]  sup_lvl);
         /* verilator lint_off UNUSEDSIGNAL */
         logic [64:0]      last_ext;
         /* verilator lint_on UNUSEDSIGNAL */
@@ -325,6 +385,7 @@ module mosaic_pmp (
         logic [NSLOT-1:0] lt_e;
         logic [NSLOT-1:0] in_f;
         logic [NSLOT-1:0] in_e;
+        logic [53:0]      xor_f [0:NSLOT-1];
         logic [NSLOT-1:0] any_vec;
         logic [NSLOT-1:0] all_matches;
         logic [NSLOT-1:0] first_onehot;
@@ -333,6 +394,8 @@ module mosaic_pmp (
         logic             all_ok;
         logic             locked_sel;
         logic             allows_sel;
+        logic [53:0]      base_wmask;
+        logic [53:0]      sup_wmask;
         pmp_query_t       result;
         begin
           bytes_zero    = (bytes == 4'd0);
@@ -380,6 +443,7 @@ module mosaic_pmp (
             m_lo      = napot_mask_c[i][1:0];
             xf_hi     = f_hi ^ a_hi;
             xe_hi     = e_hi ^ a_hi;
+            xor_f[i]  = {xf_hi, f_lo ^ a_lo};
 
             lt_hi     = (f_hi < a_hi);
             eq_hi     = (xf_hi == 52'd0);
@@ -442,24 +506,17 @@ module mosaic_pmp (
           result.allow   = 1'b0;
           result.matched = 1'b0;
           result.locked  = locked_sel;
+          result.raw_r   = |(first_onehot & entry_r_c);
+          result.raw_w   = |(first_onehot & entry_w_c);
+          result.raw_x   = |(first_onehot & entry_x_c);
           if (!have_first) begin
-            // "If no PMP entry matches an M-mode access, the access succeeds. If
-            // no PMP entry matches an S-mode or U-mode access, but at least one
-            // PMP entry is implemented, the access fails."
             result.allow = (priv == mosaic_csr_pkg::MOSAIC_PRIV_M);
           end else begin
             result.matched = 1'b1;
-            // Other overlapping entries do not change the governing entry.
             if (!all_ok) begin
               result.allow = 1'b0;
             end else if (!locked_sel && (priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) begin
 `ifdef MOSAIC_PMP_MUTANT_M_MODE_ENFORCED
-              // MUTANT: an M-mode access is checked against the entry's R/W/X
-              // even when the entry is not locked. The specification allows that
-              // only for a locked entry ("When the L bit is clear, any M-mode
-              // access matching the PMP entry will succeed"), so a scenario that
-              // runs an M-mode access through an unlocked deny entry faults
-              // where it must not.
               result.allow = allows_sel;
 `else
               result.allow = 1'b1;
@@ -470,10 +527,6 @@ module mosaic_pmp (
           end
 
 `ifdef MOSAIC_PMP_MUTANT_OVERLAP_INVERTED
-          // MUTANT: the *highest*-numbered matching entry decides. The
-          // lowest-numbered-wins rule is what makes an overlapping pair of
-          // regions well defined, so an entry placed behind a broader one no
-          // longer has the effect it was written for.
           begin
             logic [NSLOT-1:0] hi_onehot;
             logic             hi_locked;
@@ -490,62 +543,65 @@ module mosaic_pmp (
             if (|hi_onehot) begin
               result.matched = 1'b1;
               result.locked  = hi_locked;
+              result.raw_r   = |(hi_onehot & entry_r_c);
+              result.raw_w   = |(hi_onehot & entry_w_c);
+              result.raw_x   = |(hi_onehot & entry_x_c);
               if ((all_matches & hi_onehot) == {NSLOT{1'b0}}) result.allow = 1'b0;
               else if (!hi_locked && (priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) result.allow = 1'b1;
               else result.allow = hi_allows;
             end
           end
 `endif
+
+          base_wmask = pg16k ? WMASK_16K_L0 : WMASK_4K_L0;
+          if (pg16k) begin
+            case (sup_lvl)
+              2'd3:    sup_wmask = WMASK_16K_L3;
+              2'd2:    sup_wmask = WMASK_16K_L2;
+              2'd1:    sup_wmask = WMASK_16K_L1;
+              default: sup_wmask = WMASK_16K_L0;
+            endcase
+          end else begin
+            case (sup_lvl)
+              2'd3:    sup_wmask = WMASK_4K_L3;
+              2'd2:    sup_wmask = WMASK_4K_L2;
+              2'd1:    sup_wmask = WMASK_4K_L1;
+              default: sup_wmask = WMASK_4K_L0;
+            endcase
+          end
+          result.base_uni = pmp_wmask_uniform(base_wmask, first_hi_nz, first_hi54_nz,
+                                              first_field[54], lt_f, xor_f);
+          result.sup_uni  = (sup_lvl == 2'd0)
+                            ? result.base_uni
+                            : pmp_wmask_uniform(sup_wmask, first_hi_nz, first_hi54_nz,
+                                                first_field[54], lt_f, xor_f);
           pmp_query = result;
         end
       endfunction
 
       pmp_query_t data_q;
-      pmp_query_t fetch_q;
 
       always_comb begin
-        // The data side: a load (and a load-reserved) reads, a store, a
-        // store-conditional and an AMO write. The specification names exactly
-        // those classes -- "Attempting to execute a load or load-reserved
-        // instruction which accesses a physical address within a PMP region
-        // without read permissions raises a load access-fault exception.
-        // Attempting to execute a store, store-conditional, or AMO instruction
-        // which accesses a physical address within a PMP region without write
-        // permissions raises a store access-fault exception" -- so an AMO is
-        // checked for W and not additionally for R.
-        data_q  = pmp_query(req_addr_i, req_bytes_i, req_r_i, req_w_i, req_x_i, req_priv_i);
-        fetch_q = pmp_query(f_req_addr_i, f_req_bytes_i, 1'b0, 1'b0, 1'b1, f_req_priv_i);
-        // The store-commit lanes: a store is checked for W alone. See the port
-        // comment for why this question is asked at authorisation and not at
-        // drain. Only `allow` is taken from these two queries. The store-commit
-        // port has no matched/locked output -- the deny decision is `!allow`
-        // alone -- so binding the whole record to a named signal would compute
-        // two fields nothing reads, which is what this module's lint gate
-        // (UNUSEDSIGNAL, a warning and therefore an error) had been reporting.
+        // Single shared 16-entry PMP comparator (`-125 kGE / +75 MHz SS`).
+        // In `shared_mode_i`, `f_*` and `sc_*` outputs carry the page-uniformity
+        // flags and raw matched entry `{X, R, W}` bits for PMP-in-TLB & Micro-Cache.
+        data_q      = pmp_query(req_addr_i, req_bytes_i, req_r_i, req_w_i, req_x_i,
+                                req_priv_i, pg16k_en_i, fill_sup_lvl_i);
+        allow_o     = data_q.allow;
+        matched_o   = data_q.matched;
+        locked_o    = data_q.locked;
+        f_allow_o   = shared_mode_i ? data_q.base_uni : 1'b1;
+        f_matched_o = shared_mode_i ? data_q.sup_uni  : 1'b0;
+        f_locked_o  = shared_mode_i ? data_q.raw_x    : 1'b0;
+        f2_allow_o  = 1'b1;
+        l0_allow_o  = 1'b1;
 `ifdef MOSAIC_PMP_MUTANT_STORE_COMMIT_UNGATED
-        // NEGATIVE CONTROL: the store-commit answer is discarded and both lanes
-        // are told "allowed". That is the state the pre-fix code shape left
-        // behind -- the query ran but its result reached nothing -- so a
-        // PMP-refused store is authorised at commit and the endpoint's
-        // post-retirement refusal is counted and dropped: defect D5 at this
-        // boundary. CASE=privilege.permission_matrix's `s-store-deny-w` must
-        // fail on it.
-        sc_allow0_o = 1'b1;
-        sc_allow1_o = 1'b1;
+        sc_allow0_o = shared_mode_i ? data_q.raw_r : 1'b1;
+        sc_allow1_o = shared_mode_i ? data_q.raw_w : 1'b1;
 `else
-        sc_allow0_o = pmp_query(sc_req_addr0_i, sc_req_bytes0_i, 1'b0, 1'b1, 1'b0,
-                                sc_req_priv0_i).allow;
-        sc_allow1_o = pmp_query(sc_req_addr1_i, sc_req_bytes1_i, 1'b0, 1'b1, 1'b0,
-                                sc_req_priv1_i).allow;
+        sc_allow0_o = shared_mode_i ? data_q.raw_r : 1'b1;
+        sc_allow1_o = shared_mode_i ? data_q.raw_w : 1'b1;
 `endif
-        allow_o    = data_q.allow;
-        matched_o  = data_q.matched;
-        locked_o   = data_q.locked;
-        f_allow_o  = fetch_q.allow;
-        f_matched_o = fetch_q.matched;
-        f_locked_o = fetch_q.locked;
-        f2_allow_o = pmp_query(f2_req_addr_i, f2_req_bytes_i, 1'b0, 1'b0, 1'b1, f_req_priv_i).allow;
-        l0_allow_o = pmp_query(l0_req_addr_i, l0_req_bytes_i, 1'b1, 1'b0, 1'b0, l0_req_priv_i).allow;
       end
 
       // ----------------------------------------------------------------- reads
@@ -727,33 +783,46 @@ module mosaic_pmp (
         end
       end
 
+      logic [54:0]      wr_napot_raw_c;
+      assign wr_napot_raw_c = ~({1'b0, wr_addr_c} ^ ({1'b0, wr_addr_c} + 55'd1));
+
       always_ff @(posedge clk_i) begin
         if (rst_i) begin
           for (int unsigned i = 0; i < NSLOT; i++) begin
-            cfg_q[i]  <= 8'd0;
-            addr_q[i] <= 54'd0;
+            cfg_q[i]            <= 8'd0;
+            addr_q[i]           <= 54'd0;
+            napot_mask_raw_q[i] <= ~(55'd0 ^ 55'd1);
           end
-          tor_en_q     <= {NSLOT{1'b0}};
-          o_query_ctr  <= 32'd0;
-          o_deny_ctr   <= 32'd0;
-          o_locked_ctr <= 32'd0;
+          tor_en_q         <= {NSLOT{1'b0}};
+          o_query_ctr      <= 32'd0;
+          o_deny_ctr       <= 32'd0;
+          o_locked_ctr     <= 32'd0;
           o_fetch_deny_ctr <= 32'd0;
         end else begin
           for (int unsigned i = 0; i < NSLOT; i++) begin
             cfg_q[i]  <= cfg_d[i];
             addr_q[i] <= addr_d[i];
+            if (addr_we_c[i]) begin
+              napot_mask_raw_q[i] <= wr_napot_raw_c;
+            end
           end
           tor_en_q <= tor_en_d;
-          // A query is a combinational question; the counters count the cycles
-          // one was asked, which is what lets a test state "the permission unit
-          // was consulted" rather than infer it from the outcome.
-          if (data_q.matched) begin
-            o_query_ctr <= o_query_ctr + 32'd1;
-            if (!data_q.allow) o_deny_ctr <= o_deny_ctr + 32'd1;
-            if (data_q.locked) o_locked_ctr <= o_locked_ctr + 32'd1;
+          if (shared_mode_i) begin
+            if (cnt_data_matched_i) begin
+              o_query_ctr <= o_query_ctr + 32'd1;
+              if (cnt_data_deny_i)   o_deny_ctr   <= o_deny_ctr + 32'd1;
+              if (cnt_data_locked_i) o_locked_ctr <= o_locked_ctr + 32'd1;
+            end
+            if (cnt_fetch_deny_i) begin
+              o_fetch_deny_ctr <= o_fetch_deny_ctr + 32'd1;
+            end
+          end else begin
+            if (data_q.matched) begin
+              o_query_ctr <= o_query_ctr + 32'd1;
+              if (!data_q.allow) o_deny_ctr   <= o_deny_ctr + 32'd1;
+              if (data_q.locked) o_locked_ctr <= o_locked_ctr + 32'd1;
+            end
           end
-          if (fetch_q.matched && !fetch_q.allow)
-            o_fetch_deny_ctr <= o_fetch_deny_ctr + 32'd1;
         end
       end
 

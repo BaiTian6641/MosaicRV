@@ -711,6 +711,9 @@ package mosaic_pkg;
       if (priv_u && (pmm == 2'b10)) begin
         if (virt) pmm_data_addr = {{7{addr[56]}}, addr[56:0]};
         else      pmm_data_addr = {7'b0, addr[56:0]};
+      end else if (priv_u && (pmm == 2'b11)) begin
+        if (virt) pmm_data_addr = {{16{addr[47]}}, addr[47:0]};
+        else      pmm_data_addr = {16'b0, addr[47:0]};
       end
 `endif
     end

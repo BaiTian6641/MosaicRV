@@ -107,10 +107,11 @@ module mosaic_reservation (
 
     // ----------------------------------------------- another agent's writes
     // The coherence notification: an address and byte count another master
-    // wrote. Honoured on the same granule rule as this hart's own writes.
+    // wrote, or a full 64-byte cache-line snoop invalidation (`ext_write_line_i`).
     input  logic        ext_write_valid_i,
     input  logic [63:0] ext_write_addr_i,
     input  logic [3:0]  ext_write_bytes_i,
+    input  logic        ext_write_line_i = 1'b0,
 
     // ------------------------------------------------------------ the flush
     // An exception or a context switch: the reservation does not survive it.
@@ -178,6 +179,8 @@ module mosaic_reservation (
 
   logic own_touch_c;
   logic ext_touch_c;
+  logic ext_line_touch_c;
+  assign ext_line_touch_c = (ext_write_addr_i[63:6] == granule_o[63:6]);
 `ifdef MOSAIC_LRSC_MUTANT_GRANULE_OVERINVALIDATE
   // NEGATIVE CONTROL: any write clears the reservation, whatever its address --
   // the over-invalidation that turns an out-of-granule store into a spurious SC
@@ -194,7 +197,9 @@ module mosaic_reservation (
   assign ext_touch_c = 1'b0;
 `else
   assign own_touch_c = own_write_valid_i && touches(own_write_addr_i, own_write_bytes_i);
-  assign ext_touch_c = ext_write_valid_i && touches(ext_write_addr_i, ext_write_bytes_i);
+  assign ext_touch_c = ext_write_valid_i &&
+                       (ext_write_line_i ? ext_line_touch_c
+                                         : touches(ext_write_addr_i, ext_write_bytes_i));
 `endif
 
   logic clear_c;

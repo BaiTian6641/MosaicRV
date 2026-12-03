@@ -177,6 +177,10 @@ module mosaic_csr #(
     // pointer masking (Smnpm/Ssnpm). Default 1'b0 preserves 100% bit-exact
     // legacy p0..p3 / W4_STD WARL readback (PMM=2'b11 -> 2'b00).
     parameter bit          PMM_PMLEN16_EN = 1'b0,
+    // Wave 20A: Parameterized hardware 16 KiB page granule enable (`PG16K`).
+    // Default 1'b1 exposes runtime M-mode control bit `mcfg_mmu[0]` (0x7C2,
+    // reset 0 = standard 4 KiB granule, 100% bit-exact out-of-the-box).
+    parameter bit          ENABLE_PG16K   = 1'b1,
     localparam int unsigned RETIRE_COUNT_W =
         $clog2(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH + 1)
 ) (
@@ -511,6 +515,9 @@ module mosaic_csr #(
   // Wave 13B-5: Machine custom RW CSR `mcfg_ztso` (0x7C1, adjacent to 0x7C0
   // `mfe_policy_q`). Bit [0] = `ztso_en_q` (reset 0 = RVWMO); bits [63:1] WARL 0.
   localparam logic [11:0] CSR_MCFG_ZTSO = 12'h7C1;
+  // Wave 20A: Machine custom RW CSR `mcfg_mmu` (0x7C2). Bit [0] = `pg16k_en_q`
+  // (reset 0 = standard 4 KiB granule; 1 = 16 KiB granule when ENABLE_PG16K=1).
+  localparam logic [11:0] CSR_MCFG_MMU  = 12'h7C2;
 
   function automatic logic [1:0] canonical_pmm(input logic [1:0] pmm);
 `ifdef MOSAIC_CSR_MUTANT_PMM_NO_WARL
@@ -553,6 +560,8 @@ module mosaic_csr #(
   logic [63:0] minstret_q;
   logic        ztso_en_q;
   logic        ztso_en_d;
+  logic        pg16k_en_q;
+  logic        pg16k_en_d;
 
   // The implemented Zihpm counters (I-076). Five events already have a pulse in
   // mosaic_core.sv and a row in the PMU mapping, so hpmcounter3..7 are real
@@ -1092,6 +1101,14 @@ module mosaic_csr #(
       addr_impl = 1'b1;
       wr_legal  = 1'b1;
     end
+    `ifdef MOSAIC_CSR_HAS_S
+      // Wave 20A: per-hart MMU granule control CSR (`mcfg_mmu`, 0x7C2, M-mode RW,
+      // present only when S-mode/MMU is configured and ENABLE_PG16K=1).
+      if (ENABLE_PG16K && (csr_addr_i == CSR_MCFG_MMU)) begin
+        addr_impl = 1'b1;
+        wr_legal  = 1'b1;
+      end
+    `endif
 
     `ifdef MOSAIC_CSR_MUTANT_RO_WRITE_ACCEPTED
       // MUTANT: every implemented CSR is treated as writable, so a write to a
@@ -1542,6 +1559,9 @@ module mosaic_csr #(
 `endif
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_INSTRET:    csr_rdata_stored = minstret_q; // read-only shadow
       CSR_MCFG_ZTSO:                              csr_rdata_stored = {63'b0, ztso_en_q};
+      `ifdef MOSAIC_CSR_HAS_S
+      CSR_MCFG_MMU:                               csr_rdata_stored = ENABLE_PG16K ? {63'b0, pg16k_en_q} : 64'b0;
+      `endif
       default:                    csr_rdata_stored = 64'b0;
     endcase
 
@@ -1814,7 +1834,8 @@ module mosaic_csr #(
     logic [63:0] merged;
     begin
       merged = (q & ~mask) | (w & mask);
-      vsatp_warled = (merged[63:60] == 4'd8) ? merged : {4'd0, merged[59:0]};
+      vsatp_warled = ((merged[63:60] == 4'd8) || (merged[63:60] == 4'd9))
+                     ? merged : {4'd0, merged[59:0]};
     end
   endfunction
 
@@ -1823,7 +1844,8 @@ module mosaic_csr #(
     begin
       merged = (q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP)
              | (w & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP);
-      hgatp_warled = (merged[63:60] == 4'd8) ? merged : {4'd0, merged[59:0]};
+      hgatp_warled = ((merged[63:60] == 4'd8) || (merged[63:60] == 4'd9))
+                     ? merged : {4'd0, merged[59:0]};
     end
   endfunction
 `endif
@@ -2262,6 +2284,7 @@ module mosaic_csr #(
     mcycle_d   = mcycle_q;
     minstret_d = minstret_q;
     ztso_en_d  = ztso_en_q;
+    pg16k_en_d = pg16k_en_q;
     medeleg_d  = medeleg_q;
     mideleg_d  = mideleg_q;
     mcounteren_d = mcounteren_q;
@@ -2731,7 +2754,9 @@ module mosaic_csr #(
                                      mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSATP);
             end else
 `endif
-            if ((csr_op_result[63:60] == 4'd0) || (csr_op_result[63:60] == 4'd8)) begin
+            if ((csr_op_result[63:60] == 4'd0) ||
+                (csr_op_result[63:60] == 4'd8) ||
+                (csr_op_result[63:60] == 4'd9)) begin
               satp_d = csr_op_result;
             end else begin
               satp_d = satp_q;
@@ -3005,7 +3030,11 @@ module mosaic_csr #(
           `endif
         `endif
         // Wave 13B-5: per-hart dynamic Ztso enable (`mcfg_ztso` bit 0, WARL).
-        CSR_MCFG_ZTSO: ztso_en_d = csr_op_result[0];
+        CSR_MCFG_ZTSO: ztso_en_d  = csr_op_result[0];
+        `ifdef MOSAIC_CSR_HAS_S
+        // Wave 20A: per-hart 16 KiB page granule enable (`mcfg_mmu` bit 0, WARL).
+        CSR_MCFG_MMU:  pg16k_en_d = ENABLE_PG16K ? csr_op_result[0] : 1'b0;
+        `endif
         // medeleg and mideleg need no arm here: the generator gives them a write
         // mask of 0, because p0 has no S or U mode for a delegation target to be,
         // so an accepted write canonicalises to zero by construction. mip has no
@@ -3117,6 +3146,75 @@ module mosaic_csr #(
   end
 
   // ------------------------------------------------------------------ state
+  // Wave 20A (+65 MHz SS Quick Win): Compute all 64-bit counter increments
+  // directly from registered `_q` FFs and `csr_wdata_i` IN PARALLEL with the
+  // 80:1 CSR read MUX and `wr_accept`, then select via a single 2:1 MUX right
+  // at the flip-flop inputs (`_d` never feeds any 64-bit carry-propagate adder).
+  function automatic logic [63:0] cnt_csr_op_val(
+      input logic [63:0]         q_val,
+      input mosaic_pkg::csr_op_e op,
+      input logic [63:0]         wdata
+  );
+    begin
+      case (op)
+        mosaic_pkg::CSR_RW: cnt_csr_op_val = wdata;
+        mosaic_pkg::CSR_RS: cnt_csr_op_val = q_val | wdata;
+        mosaic_pkg::CSR_RC: cnt_csr_op_val = q_val & ~wdata;
+        default:            cnt_csr_op_val = wdata;
+      endcase
+    end
+  endfunction
+
+  logic [63:0]         mcycle_inc_q_c;
+  logic [63:0]         mcycle_inc_wr_c;
+  logic                mcycle_wr_hit_c;
+  logic [RETIRE_COUNT_W:0] minstret_delta_c;
+  logic [63:0]         minstret_inc_q_c;
+  logic [63:0]         minstret_wr_val_c;
+  logic                minstret_wr_hit_c;
+  assign mcycle_inc_q_c    = mcycle_q + {63'b0, cnt_cycle_i};
+  assign mcycle_inc_wr_c   = cnt_csr_op_val(mcycle_q, csr_op_i, csr_wdata_i) + {63'b0, cnt_cycle_i};
+  assign mcycle_wr_hit_c   = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCYCLE);
+  assign minstret_delta_c  = {1'b0, cnt_instret_i} + {1'b0, cnt_instret_extra_i};
+  assign minstret_inc_q_c  = minstret_q + 64'(minstret_delta_c);
+  assign minstret_wr_val_c = cnt_csr_op_val(minstret_q, csr_op_i, csr_wdata_i);
+  assign minstret_wr_hit_c = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MINSTRET);
+
+`ifdef MOSAIC_CSR_HAS_HPM
+  `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+  logic [63:0] hpm_inc_q_c  [0:4];
+  logic [63:0] hpm_inc_wr_c [0:4];
+  logic [4:0]  hpm_wr_hit_c;
+  assign hpm_inc_q_c[0]  = hpmcounter3_q + {63'd0, hpm_inc_c[0]};
+  assign hpm_inc_q_c[1]  = hpmcounter4_q + {63'd0, hpm_inc_c[1]};
+  assign hpm_inc_q_c[2]  = hpmcounter5_q + {63'd0, hpm_inc_c[2]};
+  assign hpm_inc_q_c[3]  = hpmcounter6_q + {63'd0, hpm_inc_c[3]};
+  assign hpm_inc_q_c[4]  = hpmcounter7_q + {63'd0, hpm_inc_c[4]};
+  assign hpm_inc_wr_c[0] = cnt_csr_op_val(hpmcounter3_q, csr_op_i, csr_wdata_i) + {63'd0, hpm_inc_c[0]};
+  assign hpm_inc_wr_c[1] = cnt_csr_op_val(hpmcounter4_q, csr_op_i, csr_wdata_i) + {63'd0, hpm_inc_c[1]};
+  assign hpm_inc_wr_c[2] = cnt_csr_op_val(hpmcounter5_q, csr_op_i, csr_wdata_i) + {63'd0, hpm_inc_c[2]};
+  assign hpm_inc_wr_c[3] = cnt_csr_op_val(hpmcounter6_q, csr_op_i, csr_wdata_i) + {63'd0, hpm_inc_c[3]};
+  assign hpm_inc_wr_c[4] = cnt_csr_op_val(hpmcounter7_q, csr_op_i, csr_wdata_i) + {63'd0, hpm_inc_c[4]};
+  assign hpm_wr_hit_c[0] = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER3);
+  assign hpm_wr_hit_c[1] = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER4);
+  assign hpm_wr_hit_c[2] = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER5);
+  assign hpm_wr_hit_c[3] = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER6);
+  assign hpm_wr_hit_c[4] = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER7);
+  `endif
+`endif
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic unused_cnt_d_sink_c;
+  assign unused_cnt_d_sink_c = (^mcycle_d) ^ (^minstret_d)
+`ifdef MOSAIC_CSR_HAS_HPM
+  `ifdef MOSAIC_CSR_HAS_SSCOFPMF
+      ^ (^hpmcounter3_d) ^ (^hpmcounter4_d) ^ (^hpmcounter5_d)
+      ^ (^hpmcounter6_d) ^ (^hpmcounter7_d)
+  `endif
+`endif
+      ;
+  /* verilator lint_on UNUSEDSIGNAL */
+
   always_ff @(posedge clk_i) begin
     if (rst_i) begin
       `ifdef MOSAIC_CSR_HAS_S
@@ -3134,6 +3232,7 @@ module mosaic_csr #(
       mcycle_q   <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MCYCLE;
       minstret_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MINSTRET;
       ztso_en_q  <= 1'b0;
+      pg16k_en_q <= 1'b0;
       `ifdef MOSAIC_CSR_HAS_HPM
         // The Zihpm counters reset to the generated zero (I-076). A counter with
         // no event source is never assigned here or below, so it holds the read
@@ -3245,6 +3344,7 @@ module mosaic_csr #(
       mcounteren_q <= mcounteren_d;
       fcsr_q     <= fcsr_d;
       ztso_en_q  <= ztso_en_d;
+      pg16k_en_q <= pg16k_en_d;
       priv_q     <= priv_d;
       // V follows the same boundary as the privilege: it is the mode state the
       // trap, MRET and SRET transitions above produce.
@@ -3307,19 +3407,37 @@ module mosaic_csr #(
       `endif
       // Clock ticks are independent; an explicit instret write overrides the
       // writing instruction's implicit retirement update (Zicsr ordering).
+`ifdef MOSAIC_CSR_MUTANT_CYCLE_WRITABLE
       mcycle_q   <= mcycle_d + {63'b0, cnt_cycle_i};
+`elsif MOSAIC_CSR_MUTANT_CYCLE_WRITE_LANDS
+      mcycle_q   <= mcycle_d + {63'b0, cnt_cycle_i};
+`else
+      mcycle_q   <= mcycle_wr_hit_c ? mcycle_inc_wr_c : mcycle_inc_q_c;
+`endif
 `ifdef MOSAIC_CSR_MUTANT_INSTRET_WRITE_COUNTS
       minstret_q <= minstret_d + 64'(cnt_instret_i);
-`else
+`elsif MOSAIC_CSR_MUTANT_CYCLE_WRITABLE
       if (wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MINSTRET)) begin
         minstret_q <= minstret_d;
       end else begin
-`ifdef MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL
-        minstret_q <= minstret_d + 64'(cnt_instret_i != '0);
-`elsif MOSAIC_FUS2_MUTANT_INSTRET_ONE
-        minstret_q <= minstret_d + 64'(cnt_instret_i);
-`else
         minstret_q <= minstret_d + 64'(cnt_instret_i) + 64'(cnt_instret_extra_i);
+      end
+`elsif MOSAIC_CSR_MUTANT_CYCLE_WRITE_LANDS
+      if (wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MINSTRET)) begin
+        minstret_q <= minstret_d;
+      end else begin
+        minstret_q <= minstret_d + 64'(cnt_instret_i) + 64'(cnt_instret_extra_i);
+      end
+`else
+      if (minstret_wr_hit_c) begin
+        minstret_q <= minstret_wr_val_c;
+      end else begin
+`ifdef MOSAIC_CSR_MUTANT_INSTRET_GROUP_BOOL
+        minstret_q <= minstret_q + 64'(cnt_instret_i != '0);
+`elsif MOSAIC_FUS2_MUTANT_INSTRET_ONE
+        minstret_q <= minstret_q + 64'(cnt_instret_i);
+`else
+        minstret_q <= minstret_inc_q_c;
 `endif
       end
 `endif
@@ -3335,17 +3453,13 @@ module mosaic_csr #(
           hpmcounter6_q <= hpmcounter6_q;
           hpmcounter7_q <= hpmcounter7_q;
         `elsif MOSAIC_CSR_HAS_SSCOFPMF
-          // Sscofpmf (I-093): the increment is the xINH-filtered event pulse,
-          // and the counter's next value is the same `_d` the writable
-          // mhpmcounter address supplies -- so a write and an event in one
-          // cycle compose the way mcycle's do (write value plus this edge's
-          // tick). The overflow this edge detects is computed from the
-          // *pre-edge* counter, which is what "unsigned overflow" means.
-          hpmcounter3_q <= hpmcounter3_d + {63'd0, hpm_inc_c[0]};
-          hpmcounter4_q <= hpmcounter4_d + {63'd0, hpm_inc_c[1]};
-          hpmcounter5_q <= hpmcounter5_d + {63'd0, hpm_inc_c[2]};
-          hpmcounter6_q <= hpmcounter6_d + {63'd0, hpm_inc_c[3]};
-          hpmcounter7_q <= hpmcounter7_d + {63'd0, hpm_inc_c[4]};
+          // Sscofpmf (I-093) + Wave 20A parallel bypass: increment and write+tick
+          // are computed in parallel from `_q`, then selected by 2:1 MUX.
+          hpmcounter3_q <= hpm_wr_hit_c[0] ? hpm_inc_wr_c[0] : hpm_inc_q_c[0];
+          hpmcounter4_q <= hpm_wr_hit_c[1] ? hpm_inc_wr_c[1] : hpm_inc_q_c[1];
+          hpmcounter5_q <= hpm_wr_hit_c[2] ? hpm_inc_wr_c[2] : hpm_inc_q_c[2];
+          hpmcounter6_q <= hpm_wr_hit_c[3] ? hpm_inc_wr_c[3] : hpm_inc_q_c[3];
+          hpmcounter7_q <= hpm_wr_hit_c[4] ? hpm_inc_wr_c[4] : hpm_inc_q_c[4];
         `else
           // One increment per event pulse. These counters are read-only by
           // address (csr[11:10] == 2'b11), so no `wr_accept` term appears here:

@@ -158,7 +158,10 @@
 // an address. The suppression is stated once for the file.
 /* verilator lint_off UNUSEDSIGNAL */
 
-module mosaic_tlb (
+module mosaic_tlb #(
+    parameter bit ENABLE_PG16K  = 1'b1,
+    parameter bit PMP_IN_TLB_EN = 1'b0
+) (
     input  logic        clk,
     input  logic        rst,
 
@@ -292,13 +295,25 @@ module mosaic_tlb (
     output logic [63:0] probe_pa_o,
     output logic        probe_perm_ok_o,
     output logic        probe_a_ok_o,
-    output logic [1:0]  probe_pbmt_o
+    output logic [1:0]  probe_pbmt_o,
+
+    // Hardware 16 KiB granule (`PG16K`) runtime enable & PMP-in-TLB interface
+    input  logic        pg16k_en_i          = 1'b0,
+    input  logic        pmp_active_i        = 1'b0,
+    input  logic        pmp_csr_flush_i     = 1'b0,
+    input  logic        pmp_fill_valid_i    = 1'b0,
+    input  logic        pmp_fill_base_uni_i = 1'b0,
+    input  logic        pmp_fill_sup_uni_i  = 1'b0,
+    input  logic [2:0]  pmp_fill_rwx_i      = 3'b111,
+    input  logic        pmp_fill_locked_i   = 1'b0,
+    input  logic        pmp_fill_matched_i  = 1'b0
 );
 
   // --------------------------------------------------------------- geometry
   localparam int unsigned TLB_SETS = 8;
   localparam int unsigned TLB_WAYS = 2;
   localparam int unsigned TLB_ENTRIES = TLB_SETS * TLB_WAYS;   // 16
+  localparam bit          HAS_PMP = (mosaic_cfg_pkg::MOSAIC_PMP_ENTRIES > 0);
 
   localparam logic [1:0] KIND_LOAD  = 2'd0;
   localparam logic [1:0] KIND_STORE = 2'd1;
@@ -307,6 +322,7 @@ module mosaic_tlb (
   localparam logic [1:0] PRIV_M = 2'b11;
 
   localparam logic [3:0] SATP_MODE_SV39 = 4'd8;
+  localparam logic [3:0] SATP_MODE_SV48 = 4'd9;
 
 `ifdef MOSAIC_TLB_MUTANT_CANCEL_IGNORED
   // NEGATIVE CONTROL: a cancel is not honoured, so the walk completes and
@@ -327,16 +343,29 @@ module mosaic_tlb (
 
   // ------------------------------------------------------------ the entries
   // Parallel arrays rather than an array of structs, so no assignment pattern
-  // is needed to reset or install one.
+  // is needed to reset or install one. `ent_vpn_q` spans 36 bits (`va[47:12]`)
+  // for Sv39/Sv48 and 4 KiB / 16 KiB (`PG16K`) page & superpage matching.
   logic [TLB_ENTRIES-1:0] ent_valid_q;
   logic [TLB_ENTRIES-1:0] ent_g_q;
   logic [15:0]            ent_asid_q  [0:TLB_ENTRIES-1];
-  logic [26:0]            ent_vpn_q   [0:TLB_ENTRIES-1];
+  logic [35:0]            ent_vpn_q   [0:TLB_ENTRIES-1];
   logic [43:0]            ent_ppn_q   [0:TLB_ENTRIES-1];
   logic [3:0]             ent_perms_q [0:TLB_ENTRIES-1];
   logic [TLB_ENTRIES-1:0] ent_a_q;
   logic [TLB_ENTRIES-1:0] ent_d_q;
   logic [1:0]             ent_pbmt_q  [0:TLB_ENTRIES-1];
+  logic [1:0]             ent_lvl_q   [0:TLB_ENTRIES-1];
+  logic [TLB_ENTRIES-1:0] ent_pg16k_q;
+  logic [TLB_ENTRIES-1:0] ent_sv48_q;
+  // PMP-in-TLB cached page-uniform protection attributes
+  logic [TLB_ENTRIES-1:0] ent_pmp_valid_q;
+  logic [2:0]             ent_pmp_rwx_q [0:TLB_ENTRIES-1];
+  logic [TLB_ENTRIES-1:0] ent_pmp_l_q;
+  logic [TLB_ENTRIES-1:0] ent_pmp_m_q;
+
+  logic                   last_inst_ok_q;
+  logic [3:0]             last_inst_idx_q;
+  logic [1:0]             last_inst_lvl_q;
 
   // Per-set replacement bit: which way to replace when both are valid and
   // neither matches.
@@ -355,6 +384,7 @@ module mosaic_tlb (
   logic [15:0] asid_q;
   logic        sum_q;
   logic        mxr_q;
+  logic        pg16k_q;
   logic        bypass_q;      // Bare / M / V=1: forward and never cache
   logic [15:0] walk_gen_q;
   // The two-stage context, latched with the request.
@@ -395,6 +425,7 @@ module mosaic_tlb (
   logic [2:0]  ptw_xl_attr;
   logic [1:0]  ptw_xl_pbmt;
   logic        ptw_xl_bare;
+  logic [1:0]  ptw_xl_level;
   logic        ptw_xl_guest;
   logic [63:0] ptw_xl_htval;
   logic [63:0] ptw_xl_htinst;
@@ -402,37 +433,111 @@ module mosaic_tlb (
   logic [31:0] ptw_walk_ctr, ptw_leaf_ctr, ptw_fault_ctr, ptw_ad_fault_ctr;
   logic [31:0] ptw_cancel_ctr;
 
+  logic pg16k_eff_c;
+  assign pg16k_eff_c = ENABLE_PG16K && pg16k_en_i;
+
+  function automatic logic tlb_vpn_match(
+      input logic [35:0] ent_vpn,
+      input logic [35:0] req_vpn,
+      input logic        pg16k,
+      input logic [1:0]  lvl
+  );
+    if (pg16k) begin
+      case (lvl)
+        2'd3:    tlb_vpn_match = (ent_vpn[35]    == req_vpn[35]);
+        2'd2:    tlb_vpn_match = (ent_vpn[35:24] == req_vpn[35:24]);
+        2'd1:    tlb_vpn_match = (ent_vpn[35:13] == req_vpn[35:13]);
+        default: tlb_vpn_match = (ent_vpn[35:2]  == req_vpn[35:2]);
+      endcase
+    end else begin
+      case (lvl)
+        2'd3:    tlb_vpn_match = (ent_vpn[35:27] == req_vpn[35:27]);
+        2'd2:    tlb_vpn_match = (ent_vpn[35:18] == req_vpn[35:18]);
+        2'd1:    tlb_vpn_match = (ent_vpn[35:9]  == req_vpn[35:9]);
+        default: tlb_vpn_match = (ent_vpn        == req_vpn);
+      endcase
+    end
+  endfunction
+
+  function automatic logic [63:0] tlb_compose_pa(
+      input logic [43:0] ent_ppn,
+      input logic [63:0] va,
+      input logic        pg16k,
+      input logic [1:0]  lvl
+  );
+    if (pg16k) begin
+      case (lvl)
+        2'd3:    tlb_compose_pa = {8'd0, ent_ppn[43:35], va[46:0]};
+        2'd2:    tlb_compose_pa = {8'd0, ent_ppn[43:24], va[35:0]};
+        2'd1:    tlb_compose_pa = {8'd0, ent_ppn[43:13], va[24:0]};
+        default: tlb_compose_pa = {8'd0, ent_ppn[43:2],  va[13:0]};
+      endcase
+    end else begin
+      case (lvl)
+        2'd3:    tlb_compose_pa = {8'd0, ent_ppn[43:27], va[38:0]};
+        2'd2:    tlb_compose_pa = {8'd0, ent_ppn[43:18], va[29:0]};
+        2'd1:    tlb_compose_pa = {8'd0, ent_ppn[43:9],  va[20:0]};
+        default: tlb_compose_pa = {8'd0, ent_ppn,        va[11:0]};
+      endcase
+    end
+  endfunction
+
+  function automatic logic tlb_pmp_allow(
+      input logic       matched,
+      input logic       locked,
+      input logic [2:0] rwx,
+      input logic [1:0] kind,
+      input logic [1:0] perm_kind,
+      input logic [1:0] priv
+  );
+    logic req_bit;
+    if (perm_kind == KIND_FETCH)     req_bit = rwx[2];
+    else if (kind == KIND_STORE)     req_bit = rwx[1];
+    else                             req_bit = rwx[0];
+    if (!HAS_PMP)                    tlb_pmp_allow = 1'b1;
+    else if (!matched)               tlb_pmp_allow = (priv == PRIV_M);
+    else if (!locked && (priv == PRIV_M)) tlb_pmp_allow = 1'b1;
+    else                             tlb_pmp_allow = req_bit;
+  endfunction
+
   // ==========================================================================
   // Invalidation
   // ==========================================================================
   // A non-canonical rs1 makes the SFENCE.VMA have no effect.
+  logic        sfence_is_sv48_c;
   logic        sfence_canonical_c;
   logic        sfence_effective_c;
-  logic [26:0] sfence_vpn_c;
+  logic [35:0] sfence_vpn_c;
   logic [TLB_ENTRIES-1:0] va_match_c;
   logic [TLB_ENTRIES-1:0] asid_match_c;
   logic [TLB_ENTRIES-1:0] sfence_kill_c;
   logic        invalidate_any_c;
 
-  assign sfence_canonical_c = (sfence_va_i[63:39] == {25{sfence_va_i[38]}});
+  assign sfence_is_sv48_c   = (probe_satp_mode_i == SATP_MODE_SV48) ||
+                              (xl_satp_mode_i == SATP_MODE_SV48) ||
+                              (|(ent_valid_q & ent_sv48_q));
+  assign sfence_canonical_c = sfence_is_sv48_c
+                              ? (sfence_va_i[63:48] == {16{sfence_va_i[47]}})
+                              : (sfence_va_i[63:39] == {25{sfence_va_i[38]}});
   assign sfence_effective_c = !(sfence_has_va_i && !sfence_canonical_c);
 
-  // The fence is page-granular (`[rs1, rs1+4KiB)`), so the low 12 bits of the
-  // address play no part in the comparison.
+  // The fence is page-granular, so the low 12/14 bits of the address play no
+  // part in the comparison.
 `ifdef MOSAIC_TLB_MUTANT_FENCE_WRONG_ADDR
   // NEGATIVE CONTROL: an address fence invalidates the *next* page, so the page
   // it names keeps its stale translation. CASE=tlb.sfence_vma's by-address
   // check names it.
-  assign sfence_vpn_c = sfence_va_i[38:12] + 27'd1;
+  assign sfence_vpn_c = sfence_va_i[47:12] + (pg16k_eff_c ? 36'd4 : 36'd1);
 `else
-  assign sfence_vpn_c = sfence_va_i[38:12];
+  assign sfence_vpn_c = sfence_va_i[47:12];
 `endif
 
   always_comb begin : fence_match
     va_match_c   = {TLB_ENTRIES{1'b0}};
     asid_match_c = {TLB_ENTRIES{1'b0}};
     for (int unsigned i = 0; i < TLB_ENTRIES; i++) begin
-      va_match_c[i]   = !sfence_has_va_i || (ent_vpn_q[i] == sfence_vpn_c);
+      va_match_c[i]   = !sfence_has_va_i ||
+                        tlb_vpn_match(ent_vpn_q[i], sfence_vpn_c, ent_pg16k_q[i], ent_lvl_q[i]);
       asid_match_c[i] = !sfence_has_asid_i || (ent_asid_q[i] == sfence_asid_i);
     end
   end
@@ -459,84 +564,113 @@ module mosaic_tlb (
 `ifdef MOSAIC_TLB_MUTANT_SATP_NO_FLUSH
   // NEGATIVE CONTROL: a satp write does not invalidate, so an entry from the
   // old context survives it. CASE=tlb.sfence_vma's satp-write check names it.
-  assign invalidate_any_c = (sfence_valid_i && sfence_effective_c);
+  assign invalidate_any_c = (sfence_valid_i && sfence_effective_c) ||
+                            (PMP_IN_TLB_EN && pmp_csr_flush_i);
 `else
-  assign invalidate_any_c = (sfence_valid_i && sfence_effective_c) || satp_write_i;
+  assign invalidate_any_c = (sfence_valid_i && sfence_effective_c) || satp_write_i ||
+                            (PMP_IN_TLB_EN && pmp_csr_flush_i);
 `endif
 
   // ==========================================================================
   // Hit detection on the presented request
   // ==========================================================================
+  logic        req_is_sv48_c;
+  logic        req_mode_paged_c;
+  logic [1:0]  eff_perm_kind_c;
   logic        bypass_c;
   logic        va_canon_c;
   logic [2:0]  set_c;
   logic [3:0]  idx0_c, idx1_c;
   logic        tag0_c, tag1_c;
-  logic        perm0_c, perm1_c;
-  logic        d_ok0_c, d_ok1_c;
-  logic        use0_c, use1_c;
+  logic        sup_hit_c;
+  logic [3:0]  sup_idx_c;
+  logic        any_tag_c;
+  logic [3:0]  hit_idx_c;
+  logic        perm_sel_c, d_ok_sel_c, use_sel_c;
   logic        hit_c, perm_bad_c;
-  logic        hit_way_c;
+  logic        hit_pmp_known_c, hit_pmp_allow_c;
+  logic [3:0]  hit_pmp_pack_c;
   logic [63:0] hit_pa_c;
   logic [3:0]  hit_perms_c;
   logic [1:0]  hit_pbmt_c;
   logic [3:0]  page_cause_req_c;
 
-  assign bypass_c   = xl_v_i || (xl_satp_mode_i != SATP_MODE_SV39) ||
-                      (xl_priv_i == PRIV_M);
-  assign va_canon_c = (xl_va_i[63:39] == {25{xl_va_i[38]}});
-  assign set_c      = xl_va_i[15:13];
-  assign idx0_c     = {set_c, 1'b0};
-  assign idx1_c     = {set_c, 1'b1};
+  assign req_is_sv48_c    = (xl_satp_mode_i == SATP_MODE_SV48);
+  assign req_mode_paged_c = (xl_satp_mode_i == SATP_MODE_SV39) || req_is_sv48_c;
+  assign eff_perm_kind_c  = (xl_perm_kind_i == 2'b11) ? xl_kind_i : xl_perm_kind_i;
+  assign bypass_c         = xl_v_i || !req_mode_paged_c || (xl_priv_i == PRIV_M);
+  assign va_canon_c       = req_is_sv48_c
+                            ? (xl_va_i[63:48] == {16{xl_va_i[47]}})
+                            : (xl_va_i[63:39] == {25{xl_va_i[38]}});
+  assign set_c            = pg16k_eff_c ? xl_va_i[16:14] : xl_va_i[15:13];
+  assign idx0_c           = {set_c, 1'b0};
+  assign idx1_c           = {set_c, 1'b1};
 
 `ifdef MOSAIC_TLB_MUTANT_NONCANON_HIT
-  // NEGATIVE CONTROL: ignore Sv39 canonicality check on lookup so a
-  // non-canonical VA alias matching xl_va_i[38:12] hits a warmed TLB entry.
-  assign tag0_c = ent_valid_q[idx0_c] &&
-                  (ent_vpn_q[idx0_c] == xl_va_i[38:12]) &&
-                  (ent_g_q[idx0_c] || (ent_asid_q[idx0_c] == xl_satp_asid_i));
-  assign tag1_c = ent_valid_q[idx1_c] &&
-                  (ent_vpn_q[idx1_c] == xl_va_i[38:12]) &&
-                  (ent_g_q[idx1_c] || (ent_asid_q[idx1_c] == xl_satp_asid_i));
+  // NEGATIVE CONTROL: ignore canonicality check on lookup so a non-canonical
+  // VA alias hits a warmed TLB entry.
+  localparam bit CHECK_CANON_HIT = 1'b0;
 `else
-  assign tag0_c = va_canon_c &&
+  localparam bit CHECK_CANON_HIT = 1'b1;
+`endif
+
+  assign tag0_c = (!CHECK_CANON_HIT || va_canon_c) &&
                   ent_valid_q[idx0_c] &&
-                  (ent_vpn_q[idx0_c] == xl_va_i[38:12]) &&
+                  (ent_sv48_q[idx0_c] == req_is_sv48_c) &&
+                  (ent_pg16k_q[idx0_c] == pg16k_eff_c) &&
+                  tlb_vpn_match(ent_vpn_q[idx0_c], xl_va_i[47:12], pg16k_eff_c, ent_lvl_q[idx0_c]) &&
                   (ent_g_q[idx0_c] || (ent_asid_q[idx0_c] == xl_satp_asid_i));
-  assign tag1_c = va_canon_c &&
+  assign tag1_c = (!CHECK_CANON_HIT || va_canon_c) &&
                   ent_valid_q[idx1_c] &&
-                  (ent_vpn_q[idx1_c] == xl_va_i[38:12]) &&
+                  (ent_sv48_q[idx1_c] == req_is_sv48_c) &&
+                  (ent_pg16k_q[idx1_c] == pg16k_eff_c) &&
+                  tlb_vpn_match(ent_vpn_q[idx1_c], xl_va_i[47:12], pg16k_eff_c, ent_lvl_q[idx1_c]) &&
                   (ent_g_q[idx1_c] || (ent_asid_q[idx1_c] == xl_satp_asid_i));
-`endif
 
-  assign perm0_c = mosaic_pkg::leaf_perm_ok(ent_perms_q[idx0_c], xl_kind_i,
-                                            xl_kind_i, xl_priv_i, xl_sum_i, xl_mxr_i) &&
-                   (xl_pbmte_i || ent_pbmt_q[idx0_c] == 0);
-  assign perm1_c = mosaic_pkg::leaf_perm_ok(ent_perms_q[idx1_c], xl_kind_i,
-                                            xl_kind_i, xl_priv_i, xl_sum_i, xl_mxr_i) &&
-                   (xl_pbmte_i || ent_pbmt_q[idx1_c] == 0);
+  always_comb begin : superpage_lookup
+    sup_hit_c = 1'b0;
+    sup_idx_c = 4'd0;
+    for (int unsigned i = 0; i < TLB_ENTRIES; i++) begin
+      if (!sup_hit_c && (!CHECK_CANON_HIT || va_canon_c) &&
+          ent_valid_q[i] && (ent_lvl_q[i] != 2'd0) &&
+          (ent_sv48_q[i] == req_is_sv48_c) &&
+          (ent_pg16k_q[i] == pg16k_eff_c) &&
+          tlb_vpn_match(ent_vpn_q[i], xl_va_i[47:12], pg16k_eff_c, ent_lvl_q[i]) &&
+          (ent_g_q[i] || (ent_asid_q[i] == xl_satp_asid_i))) begin
+        sup_hit_c = 1'b1;
+        sup_idx_c = 4'(i);
+      end
+    end
+  end
 
-  assign d_ok0_c = (xl_kind_i != KIND_STORE) || ent_d_q[idx0_c];
-  assign d_ok1_c = (xl_kind_i != KIND_STORE) || ent_d_q[idx1_c];
+  assign any_tag_c  = tag0_c || tag1_c || sup_hit_c;
+  assign hit_idx_c  = tag0_c ? idx0_c : (tag1_c ? idx1_c : sup_idx_c);
+  assign perm_sel_c = mosaic_pkg::leaf_perm_ok(ent_perms_q[hit_idx_c], xl_kind_i,
+                                               eff_perm_kind_c, xl_priv_i, xl_sum_i, xl_mxr_i) &&
+                      (xl_pbmte_i || (ent_pbmt_q[hit_idx_c] == 2'd0));
+  assign d_ok_sel_c = (xl_kind_i != KIND_STORE) || ent_d_q[hit_idx_c];
 `ifdef MOSAIC_TLB_MUTANT_STORE_IGNORES_DIRTY
-  // NEGATIVE CONTROL: a store is served from an entry whose cached D is clear,
-  // so the walker never runs and the PTE's D bit is never set.
-  // CASE=tlb.sfence_vma's "a store sets D" check names it.
-  assign use0_c = tag0_c && perm0_c && ent_a_q[idx0_c];
-  assign use1_c = tag1_c && perm1_c && ent_a_q[idx1_c];
+  assign use_sel_c  = any_tag_c && perm_sel_c && ent_a_q[hit_idx_c];
 `else
-  assign use0_c = tag0_c && perm0_c && ent_a_q[idx0_c] && d_ok0_c;
-  assign use1_c = tag1_c && perm1_c && ent_a_q[idx1_c] && d_ok1_c;
+  assign use_sel_c  = any_tag_c && perm_sel_c && ent_a_q[hit_idx_c] && d_ok_sel_c;
 `endif
 
-  assign hit_c      = !bypass_c && !invalidate_any_c && (use0_c || use1_c);
+  assign hit_c      = !bypass_c && !invalidate_any_c && use_sel_c;
   assign perm_bad_c = !bypass_c && !invalidate_any_c && !hit_c &&
-                      ((tag0_c && !perm0_c) || (tag1_c && !perm1_c));
+                      (any_tag_c && !perm_sel_c);
 
-  assign hit_way_c   = use0_c ? 1'b0 : 1'b1;
-  assign hit_pa_c    = {8'd0, ent_ppn_q[hit_way_c ? idx1_c : idx0_c], xl_va_i[11:0]};
-  assign hit_perms_c = ent_perms_q[hit_way_c ? idx1_c : idx0_c];
-  assign hit_pbmt_c  = ent_pbmt_q[hit_way_c ? idx1_c : idx0_c];
+  assign hit_pmp_known_c = !PMP_IN_TLB_EN ? 1'b1 : ent_pmp_valid_q[hit_idx_c];
+  assign hit_pmp_allow_c = !PMP_IN_TLB_EN ? 1'b1
+                         : tlb_pmp_allow(ent_pmp_m_q[hit_idx_c], ent_pmp_l_q[hit_idx_c],
+                                         ent_pmp_rwx_q[hit_idx_c], xl_kind_i,
+                                         eff_perm_kind_c, xl_priv_i);
+  assign hit_pmp_pack_c  = {hit_pmp_known_c, hit_pmp_allow_c,
+                            ent_pmp_m_q[hit_idx_c], ent_pmp_l_q[hit_idx_c]};
+
+  assign hit_pa_c    = tlb_compose_pa(ent_ppn_q[hit_idx_c], xl_va_i,
+                                      ent_pg16k_q[hit_idx_c], ent_lvl_q[hit_idx_c]);
+  assign hit_perms_c = PMP_IN_TLB_EN ? hit_pmp_pack_c : ent_perms_q[hit_idx_c];
+  assign hit_pbmt_c  = ent_pbmt_q[hit_idx_c];
 
   always_comb begin : page_cause
     case (xl_kind_i)
@@ -546,45 +680,87 @@ module mosaic_tlb (
     endcase
   end
 
-  assign o_hit = hit_c;
-  // The combinational probe address, valid exactly when `o_hit` is high.
-  assign o_hit_pa = hit_pa_c;
+  // Combinational fast-probe hit (`o_hit`) requires cached uniform PMP allow
+  // when `PMP_IN_TLB_EN` is active, so an ITLB fast hit guarantees X-permission
+  // in both the page table and PMP with zero combinational PMP comparator delay.
+  assign o_hit      = hit_c && (!PMP_IN_TLB_EN || (hit_pmp_known_c && hit_pmp_allow_c));
+  assign o_hit_pa   = hit_pa_c;
   assign o_hit_pbmt = hit_pbmt_c;
 
   // --------------------------------------------------------------------------
   // Read-only combinational TLB-hit-only probe port (KIND_LOAD permissions)
   // --------------------------------------------------------------------------
+  logic        probe_is_sv48_c;
+  logic        probe_mode_paged_c;
   logic        probe_va_canon_c;
   logic [2:0]  probe_set_c;
-  logic [3:0]  probe_idx0_c, probe_idx1_c, probe_hit_idx_c;
-  logic        probe_tag0_c, probe_tag1_c, probe_hit_c;
+  logic [3:0]  probe_idx0_c, probe_idx1_c, probe_sup_idx_c, probe_hit_idx_c;
+  logic        probe_tag0_c, probe_tag1_c, probe_sup_hit_c, probe_hit_c;
+  logic        probe_pmp_ok_c;
 
-  assign probe_va_canon_c = (probe_va_i[63:39] == {25{probe_va_i[38]}});
-  assign probe_set_c      = probe_va_i[15:13];
-  assign probe_idx0_c     = {probe_set_c, 1'b0};
-  assign probe_idx1_c     = {probe_set_c, 1'b1};
+  assign probe_is_sv48_c    = (probe_satp_mode_i == SATP_MODE_SV48);
+  assign probe_mode_paged_c = (probe_satp_mode_i == SATP_MODE_SV39) || probe_is_sv48_c;
+  assign probe_va_canon_c   = probe_is_sv48_c
+                              ? (probe_va_i[63:48] == {16{probe_va_i[47]}})
+                              : (probe_va_i[63:39] == {25{probe_va_i[38]}});
+  assign probe_set_c        = pg16k_eff_c ? probe_va_i[16:14] : probe_va_i[15:13];
+  assign probe_idx0_c       = {probe_set_c, 1'b0};
+  assign probe_idx1_c       = {probe_set_c, 1'b1};
 
   assign probe_tag0_c = probe_valid_i && !invalidate_any_c &&
-                        (probe_satp_mode_i == SATP_MODE_SV39) &&
+                        probe_mode_paged_c &&
                         (probe_priv_i != PRIV_M) &&
                         probe_va_canon_c &&
                         ent_valid_q[probe_idx0_c] &&
-                        (ent_vpn_q[probe_idx0_c] == probe_va_i[38:12]) &&
+                        (ent_sv48_q[probe_idx0_c] == probe_is_sv48_c) &&
+                        (ent_pg16k_q[probe_idx0_c] == pg16k_eff_c) &&
+                        tlb_vpn_match(ent_vpn_q[probe_idx0_c], probe_va_i[47:12],
+                                      pg16k_eff_c, ent_lvl_q[probe_idx0_c]) &&
                         (ent_g_q[probe_idx0_c] || (ent_asid_q[probe_idx0_c] == probe_satp_asid_i));
   assign probe_tag1_c = probe_valid_i && !invalidate_any_c &&
-                        (probe_satp_mode_i == SATP_MODE_SV39) &&
+                        probe_mode_paged_c &&
                         (probe_priv_i != PRIV_M) &&
                         probe_va_canon_c &&
                         ent_valid_q[probe_idx1_c] &&
-                        (ent_vpn_q[probe_idx1_c] == probe_va_i[38:12]) &&
+                        (ent_sv48_q[probe_idx1_c] == probe_is_sv48_c) &&
+                        (ent_pg16k_q[probe_idx1_c] == pg16k_eff_c) &&
+                        tlb_vpn_match(ent_vpn_q[probe_idx1_c], probe_va_i[47:12],
+                                      pg16k_eff_c, ent_lvl_q[probe_idx1_c]) &&
                         (ent_g_q[probe_idx1_c] || (ent_asid_q[probe_idx1_c] == probe_satp_asid_i));
 
-  assign probe_hit_c     = probe_tag0_c || probe_tag1_c;
-  assign probe_hit_idx_c = probe_tag0_c ? probe_idx0_c : probe_idx1_c;
+  always_comb begin : probe_superpage_lookup
+    probe_sup_hit_c = 1'b0;
+    probe_sup_idx_c = 4'd0;
+    for (int unsigned i = 0; i < TLB_ENTRIES; i++) begin
+      if (!probe_sup_hit_c && probe_valid_i && !invalidate_any_c &&
+          probe_mode_paged_c && (probe_priv_i != PRIV_M) && probe_va_canon_c &&
+          ent_valid_q[i] && (ent_lvl_q[i] != 2'd0) &&
+          (ent_sv48_q[i] == probe_is_sv48_c) &&
+          (ent_pg16k_q[i] == pg16k_eff_c) &&
+          tlb_vpn_match(ent_vpn_q[i], probe_va_i[47:12], pg16k_eff_c, ent_lvl_q[i]) &&
+          (ent_g_q[i] || (ent_asid_q[i] == probe_satp_asid_i))) begin
+        probe_sup_hit_c = 1'b1;
+        probe_sup_idx_c = 4'(i);
+      end
+    end
+  end
+
+  assign probe_hit_c     = probe_tag0_c || probe_tag1_c || probe_sup_hit_c;
+  assign probe_hit_idx_c = probe_tag0_c ? probe_idx0_c
+                         : (probe_tag1_c ? probe_idx1_c : probe_sup_idx_c);
+  assign probe_pmp_ok_c  = !PMP_IN_TLB_EN ? 1'b1
+                         : (ent_pmp_valid_q[probe_hit_idx_c] &&
+                            tlb_pmp_allow(ent_pmp_m_q[probe_hit_idx_c],
+                                          ent_pmp_l_q[probe_hit_idx_c],
+                                          ent_pmp_rwx_q[probe_hit_idx_c],
+                                          KIND_LOAD, KIND_LOAD, probe_priv_i));
 
   assign probe_hit_o     = probe_hit_c;
-  assign probe_pa_o      = probe_hit_c ? {8'd0, ent_ppn_q[probe_hit_idx_c], probe_va_i[11:0]} : 64'd0;
-  assign probe_perm_ok_o = probe_hit_c &&
+  assign probe_pa_o      = probe_hit_c
+                         ? tlb_compose_pa(ent_ppn_q[probe_hit_idx_c], probe_va_i,
+                                          ent_pg16k_q[probe_hit_idx_c], ent_lvl_q[probe_hit_idx_c])
+                         : 64'd0;
+  assign probe_perm_ok_o = probe_hit_c && probe_pmp_ok_c &&
                            mosaic_pkg::leaf_perm_ok(ent_perms_q[probe_hit_idx_c],
                                                     KIND_LOAD, KIND_LOAD,
                                                     probe_priv_i, probe_sum_i, probe_mxr_i) &&
@@ -598,31 +774,52 @@ module mosaic_tlb (
   logic        walk_rsp_take_c;
   logic        install_ok_c;
   logic [2:0]  iset_c;
-  logic [3:0]  inst0_c, inst1_c;
-  logic        inst_match0_c, inst_match1_c;
+  logic [3:0]  inst0_c, inst1_c, inst_sup_idx_c;
+  logic        inst_match0_c, inst_match1_c, inst_sup_match_c;
   logic        inst_way_c;
   logic [3:0]  inst_idx_c;
 
   assign walk_rsp_take_c = (state_q == ST_WAIT) && ptw_xl_rsp_valid;
 
-  assign iset_c = va_q[15:13];
+  assign iset_c  = pg16k_q ? va_q[16:14] : va_q[15:13];
   assign inst0_c = {iset_c, 1'b0};
   assign inst1_c = {iset_c, 1'b1};
   assign inst_match0_c = ent_valid_q[inst0_c] &&
-                         (ent_vpn_q[inst0_c] == va_q[38:12]) &&
+                         (ent_sv48_q[inst0_c] == (mode_q == SATP_MODE_SV48)) &&
+                         (ent_pg16k_q[inst0_c] == pg16k_q) &&
+                         tlb_vpn_match(ent_vpn_q[inst0_c], va_q[47:12], pg16k_q, ent_lvl_q[inst0_c]) &&
                          (ent_g_q[inst0_c] || (ent_asid_q[inst0_c] == asid_q));
   assign inst_match1_c = ent_valid_q[inst1_c] &&
-                         (ent_vpn_q[inst1_c] == va_q[38:12]) &&
+                         (ent_sv48_q[inst1_c] == (mode_q == SATP_MODE_SV48)) &&
+                         (ent_pg16k_q[inst1_c] == pg16k_q) &&
+                         tlb_vpn_match(ent_vpn_q[inst1_c], va_q[47:12], pg16k_q, ent_lvl_q[inst1_c]) &&
                          (ent_g_q[inst1_c] || (ent_asid_q[inst1_c] == asid_q));
 
+  always_comb begin : install_sup_match
+    inst_sup_match_c = 1'b0;
+    inst_sup_idx_c   = 4'd0;
+    for (int unsigned i = 0; i < TLB_ENTRIES; i++) begin
+      if (!inst_sup_match_c && ent_valid_q[i] && (ent_lvl_q[i] != 2'd0) &&
+          (ent_sv48_q[i] == (mode_q == SATP_MODE_SV48)) &&
+          (ent_pg16k_q[i] == pg16k_q) &&
+          tlb_vpn_match(ent_vpn_q[i], va_q[47:12], pg16k_q, ent_lvl_q[i]) &&
+          (ent_g_q[i] || (ent_asid_q[i] == asid_q))) begin
+        inst_sup_match_c = 1'b1;
+        inst_sup_idx_c   = 4'(i);
+      end
+    end
+  end
+
   always_comb begin : install_way
-    if (!ent_valid_q[inst0_c])      inst_way_c = 1'b0;
-    else if (!ent_valid_q[inst1_c]) inst_way_c = 1'b1;
-    else if (inst_match0_c)         inst_way_c = 1'b0;
+    if (inst_match0_c)              inst_way_c = 1'b0;
     else if (inst_match1_c)         inst_way_c = 1'b1;
+    else if (!ent_valid_q[inst0_c]) inst_way_c = 1'b0;
+    else if (!ent_valid_q[inst1_c]) inst_way_c = 1'b1;
     else                            inst_way_c = rr_q[iset_c];
   end
-  assign inst_idx_c = inst_way_c ? inst1_c : inst0_c;
+  assign inst_idx_c = (!inst_match0_c && !inst_match1_c && inst_sup_match_c)
+                      ? inst_sup_idx_c
+                      : (inst_way_c ? inst1_c : inst0_c);
 
   // A walk result is installed only when it is a real Sv39 translation, the
   // walker did not fault, no invalidation is happening in this cycle, and the
@@ -645,7 +842,9 @@ module mosaic_tlb (
   // The walker's unused observation pins are named empty rather than declared
   // as dead nets; nothing functional is routed through them.
   /* verilator lint_off PINCONNECTEMPTY */
-  mosaic_ptw2 u_xl (
+  mosaic_ptw2 #(
+      .ENABLE_PG16K    (ENABLE_PG16K)
+  ) u_xl (
       .clk             (clk),
       .rst             (rst),
       .xl_req_valid_i  (ptw_xl_req_valid),
@@ -667,6 +866,7 @@ module mosaic_tlb (
       .xl_vs_mxr_i     (vs_mxr_q),
       .xl_pbmte_i      (pbmte_q),
       .xl_vs_pbmte_i   (vs_pbmte_q),
+      .pg16k_en_i      (pg16k_q),
       .xl_cancel_i     (ptw_xl_cancel),
       .xl_rsp_valid_o  (ptw_xl_rsp_valid),
       .xl_rsp_ready_i  (1'b1),
@@ -678,6 +878,7 @@ module mosaic_tlb (
       .xl_attr_o       (ptw_xl_attr),
       .xl_pbmt_o       (ptw_xl_pbmt),
       .xl_bare_o       (ptw_xl_bare),
+      .xl_level_o      (ptw_xl_level),
       .xl_guest_o      (ptw_xl_guest),
       .xl_htval_o      (ptw_xl_htval),
       .xl_htinst_o     (ptw_xl_htinst),
@@ -711,7 +912,7 @@ module mosaic_tlb (
   assign xl_cause_o     = rsp_cause_q;
   assign xl_tval_o      = rsp_tval_q;
   assign xl_perms_o     = rsp_perms_q;
-  assign xl_attr_o      = rsp_attr_q;
+  assign xl_attr_o      = PMP_IN_TLB_EN ? {last_inst_ok_q, last_inst_lvl_q} : rsp_attr_q;
   assign xl_pbmt_o      = rsp_pbmt_q;
   assign xl_bare_o      = rsp_bare_q;
   assign xl_guest_o     = rsp_guest_q;
@@ -745,14 +946,24 @@ module mosaic_tlb (
       ent_g_q          <= {TLB_ENTRIES{1'b0}};
       ent_a_q          <= {TLB_ENTRIES{1'b0}};
       ent_d_q          <= {TLB_ENTRIES{1'b0}};
+      ent_pg16k_q      <= {TLB_ENTRIES{1'b0}};
+      ent_sv48_q       <= {TLB_ENTRIES{1'b0}};
+      ent_pmp_valid_q  <= {TLB_ENTRIES{1'b0}};
+      ent_pmp_l_q      <= {TLB_ENTRIES{1'b0}};
+      ent_pmp_m_q      <= {TLB_ENTRIES{1'b0}};
+      last_inst_ok_q   <= 1'b0;
+      last_inst_idx_q  <= 4'd0;
+      last_inst_lvl_q  <= 2'd0;
       rr_q             <= {TLB_SETS{1'b0}};
       gen_q            <= 16'd0;
       for (int unsigned i = 0; i < TLB_ENTRIES; i++) begin
-        ent_asid_q[i]  <= 16'd0;
-        ent_vpn_q[i]   <= 27'd0;
-        ent_ppn_q[i]   <= 44'd0;
-        ent_perms_q[i] <= 4'd0;
-        ent_pbmt_q[i]  <= 2'd0;
+        ent_asid_q[i]    <= 16'd0;
+        ent_vpn_q[i]     <= 36'd0;
+        ent_ppn_q[i]     <= 44'd0;
+        ent_perms_q[i]   <= 4'd0;
+        ent_pbmt_q[i]    <= 2'd0;
+        ent_lvl_q[i]     <= 2'd0;
+        ent_pmp_rwx_q[i] <= 3'd0;
       end
       va_q        <= 64'd0;
       kind_q      <= KIND_LOAD;
@@ -763,6 +974,7 @@ module mosaic_tlb (
       asid_q      <= 16'd0;
       sum_q       <= 1'b0;
       mxr_q       <= 1'b0;
+      pg16k_q     <= 1'b0;
       v_q         <= 1'b0;
       vs_mode_q   <= 4'd0;
       hg_mode_q   <= 4'd0;
@@ -801,49 +1013,97 @@ module mosaic_tlb (
 
       // ------------------------------------------------------- invalidation
       if (invalidate_any_c) begin
-        gen_q <= gen_q + 16'd1;
+        gen_q          <= gen_q + 16'd1;
+        last_inst_ok_q <= 1'b0;
         for (int unsigned i = 0; i < TLB_ENTRIES; i++) begin
           if (sfence_kill_c[i]) ent_valid_q[i] <= 1'b0;
+        end
+        if (PMP_IN_TLB_EN && pmp_csr_flush_i) begin
+          ent_valid_q     <= {TLB_ENTRIES{1'b0}};
+          ent_pmp_valid_q <= {TLB_ENTRIES{1'b0}};
         end
 `ifndef MOSAIC_TLB_MUTANT_SATP_NO_FLUSH
         if (satp_write_i) begin
           ent_valid_q <= {TLB_ENTRIES{1'b0}};
         end
 `endif
+      end else if (PMP_IN_TLB_EN && pmp_fill_valid_i && last_inst_ok_q) begin
+        last_inst_ok_q                   <= 1'b0;
+        ent_pmp_rwx_q[last_inst_idx_q]   <= pmp_fill_rwx_i;
+        ent_pmp_l_q[last_inst_idx_q]     <= pmp_fill_locked_i;
+        ent_pmp_m_q[last_inst_idx_q]     <= pmp_fill_matched_i;
+        if (pmp_fill_sup_uni_i) begin
+          ent_pmp_valid_q[last_inst_idx_q] <= 1'b1;
+        end else if (pmp_fill_base_uni_i) begin
+          ent_lvl_q[last_inst_idx_q]       <= 2'd0;
+          ent_pmp_valid_q[last_inst_idx_q] <= 1'b1;
+        end else begin
+          ent_lvl_q[last_inst_idx_q]       <= 2'd0;
+          ent_pmp_valid_q[last_inst_idx_q] <= 1'b0;
+        end
       end
       if (sfence_valid_i && sfence_effective_c) sfence_ctr_q <= sfence_ctr_q + 32'd1;
       if (satp_write_i) satp_flush_ctr_q <= satp_flush_ctr_q + 32'd1;
 
       // ------------------------------------------------------------ install
       if (install_ok_c) begin
-        if (ent_valid_q[inst_idx_c] && !(inst_match0_c || inst_match1_c)) begin
+        if (ent_valid_q[inst_idx_c] && !(inst_match0_c || inst_match1_c || inst_sup_match_c)) begin
           evict_ctr_q <= evict_ctr_q + 32'd1;
         end
-        if (!inst_match0_c && !inst_match1_c && ent_valid_q[inst0_c] &&
-            ent_valid_q[inst1_c]) begin
+        if (!inst_match0_c && !inst_match1_c && !inst_sup_match_c &&
+            ent_valid_q[inst0_c] && ent_valid_q[inst1_c]) begin
           rr_q[iset_c] <= ~rr_q[iset_c];
         end
         ent_valid_q[inst_idx_c] <= 1'b1;
         ent_g_q[inst_idx_c]     <= ptw_xl_attr[2];
         ent_asid_q[inst_idx_c]  <= asid_q;
-        ent_vpn_q[inst_idx_c]   <= va_q[38:12];
+        ent_vpn_q[inst_idx_c]   <= va_q[47:12];
         ent_ppn_q[inst_idx_c]   <= ptw_xl_pa[55:12];
         ent_perms_q[inst_idx_c] <= ptw_xl_perms;
         ent_a_q[inst_idx_c]     <= ptw_xl_attr[1];
         ent_d_q[inst_idx_c]     <= ptw_xl_attr[0];
         ent_pbmt_q[inst_idx_c]  <= ptw_xl_pbmt;
+        ent_lvl_q[inst_idx_c]   <= ptw_xl_level;
+        ent_pg16k_q[inst_idx_c] <= pg16k_q;
+        ent_sv48_q[inst_idx_c]  <= (mode_q == SATP_MODE_SV48);
+        if (!PMP_IN_TLB_EN || !HAS_PMP) begin
+          ent_pmp_valid_q[inst_idx_c] <= 1'b1;
+          ent_pmp_rwx_q[inst_idx_c]   <= 3'b111;
+          ent_pmp_l_q[inst_idx_c]     <= 1'b0;
+          ent_pmp_m_q[inst_idx_c]     <= 1'b0;
+          last_inst_ok_q              <= 1'b0;
+        end else if (!pmp_active_i) begin
+          // All PMP entries are OFF: uniform unmatched across physical space.
+          ent_pmp_valid_q[inst_idx_c] <= 1'b1;
+          ent_pmp_rwx_q[inst_idx_c]   <= 3'b000;
+          ent_pmp_l_q[inst_idx_c]     <= 1'b0;
+          ent_pmp_m_q[inst_idx_c]     <= 1'b0;
+          last_inst_ok_q              <= 1'b0;
+        end else begin
+          ent_pmp_valid_q[inst_idx_c] <= 1'b0;
+          ent_pmp_rwx_q[inst_idx_c]   <= 3'b000;
+          ent_pmp_l_q[inst_idx_c]     <= 1'b0;
+          ent_pmp_m_q[inst_idx_c]     <= 1'b0;
+          last_inst_ok_q              <= 1'b1;
+          last_inst_idx_q             <= inst_idx_c;
+          last_inst_lvl_q             <= ptw_xl_level;
+        end
         install_ctr_q <= install_ctr_q + 32'd1;
       end else if (walk_rsp_take_c && !ptw_xl_fault && !ptw_xl_bare &&
                    !bypass_q) begin
         // A real translation that was not installed: an invalidation landed
         // during the walk, or the generation moved.
-        stale_ctr_q <= stale_ctr_q + 32'd1;
+        last_inst_ok_q <= 1'b0;
+        stale_ctr_q    <= stale_ctr_q + 32'd1;
+      end else if (walk_rsp_take_c) begin
+        last_inst_ok_q <= 1'b0;
       end
 
       // ------------------------------------------------------- the FSM
       case (state_q)
         // ------------------------------------------------------------------
         ST_IDLE: begin
+          last_inst_ok_q <= 1'b0;
           if (xl_req_valid_i && ptw_xl_req_ready) begin
             va_q    <= xl_va_i;
             kind_q  <= xl_kind_i;
@@ -854,6 +1114,7 @@ module mosaic_tlb (
             asid_q  <= xl_satp_asid_i;
             sum_q   <= xl_sum_i;
             mxr_q   <= xl_mxr_i;
+            pg16k_q <= pg16k_eff_c;
             v_q       <= xl_v_i;
             vs_mode_q <= xl_vsatp_mode_i;
             hg_mode_q <= xl_hgatp_mode_i;
@@ -935,7 +1196,11 @@ module mosaic_tlb (
             rsp_htval_q <= ptw_xl_guest ? ptw_xl_htval : 64'd0;
             rsp_htinst_q<= ptw_xl_guest ? ptw_xl_htinst : 64'd0;
             rsp_tval_q  <= ptw_xl_tval;
-            rsp_perms_q <= ptw_xl_perms;
+            rsp_perms_q <= PMP_IN_TLB_EN
+                           ? ((!HAS_PMP)    ? 4'b1100
+                            : (!pmp_active_i) ? {1'b1, (priv_q == PRIV_M), 2'b00}
+                                              : 4'b0000)
+                           : ptw_xl_perms;
             rsp_attr_q  <= ptw_xl_attr;
             rsp_pbmt_q  <= ptw_xl_pbmt;
             rsp_bare_q  <= ptw_xl_bare;

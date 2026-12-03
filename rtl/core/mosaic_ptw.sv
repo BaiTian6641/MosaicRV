@@ -177,7 +177,10 @@
 
 `include "mosaic_pkg.sv"
 
-module mosaic_ptw (
+module mosaic_ptw #(
+    parameter bit ENABLE_PG16K      = 1'b1,
+    parameter bit EXPORT_LEAF_LEVEL = 1'b0
+) (
     input  logic        clk,
     input  logic        rst,
 
@@ -220,6 +223,7 @@ module mosaic_ptw (
     input  logic        xl_sum_i,
     input  logic        xl_mxr_i,
     input  logic        xl_pbmte_i,
+    input  logic        pg16k_en_i = 1'b0,
 
     // A redirect or a context change withdraws the request. Level-sensitive.
     input  logic        xl_cancel_i,
@@ -281,6 +285,7 @@ module mosaic_ptw (
 
   localparam logic [3:0] SATP_MODE_BARE = 4'd0;
   localparam logic [3:0] SATP_MODE_SV39 = 4'd8;
+  localparam logic [3:0] SATP_MODE_SV48 = 4'd9;
 
   // Svade leaves no compare-and-set loop: there is no step 7 update, so the
   // walk ends at ST_COMPOSE or at a fault.
@@ -309,6 +314,9 @@ module mosaic_ptw (
   // Which walk this is, and which access class its permission/A-D checks use.
   // Both are latched with the request so one walk sees one answer.
   logic        gstage_q;
+  logic        sv48_q;
+  logic        pg16k_q;
+  logic [1:0]  leaf_level_q;
   logic [1:0]  perm_kind_q;
   logic        pbmte_q;
   // The walker reads the PTE's flag bits (7:0), the reserved/PBMT/N high bits
@@ -373,39 +381,77 @@ module mosaic_ptw (
   end
 
   always_comb begin
-    case (level_q)
-      // The root index is 11 bits for Sv39x4 and 9 for Sv39; the lower levels
-      // are 9 bits in both. The other two bits are zero for Sv39, so the
-      // widened field is zero-extended and the address is unchanged.
-      2'd2:    vpn_c = gstage_q ? va_q[40:30] : {2'b0, va_q[38:30]};
-      2'd1:    vpn_c = {2'b0, va_q[29:21]};
-      default: vpn_c = {2'b0, va_q[20:12]};
-    endcase
+    if (pg16k_q) begin
+      // Hardware 16 KiB page granule (`PG16K`): 14-bit page offset, 11-bit
+      // VPN index per level (2048 x 8B PTE per 16 KiB page table).
+      case (level_q)
+        2'd3:    vpn_c = gstage_q ? {8'd0, va_q[49:47]} : {10'd0, va_q[47]};
+        2'd2:    vpn_c = sv48_q   ? va_q[46:36]
+                                  : (gstage_q ? {6'd0, va_q[40:36]} : {8'd0, va_q[38:36]});
+        2'd1:    vpn_c = va_q[35:25];
+        default: vpn_c = va_q[24:14];
+      endcase
+    end else begin
+      case (level_q)
+        // Standard 4 KiB page granule (Sv39 / Sv48 / Sv39x4 / Sv48x4):
+        // 11-bit root index for x4 G-stage, 9-bit index otherwise.
+        2'd3:    vpn_c = gstage_q ? va_q[49:39] : {2'b0, va_q[47:39]};
+        2'd2:    vpn_c = (gstage_q && !sv48_q) ? va_q[40:30] : {2'b0, va_q[38:30]};
+        2'd1:    vpn_c = {2'b0, va_q[29:21]};
+        default: vpn_c = {2'b0, va_q[20:12]};
+      endcase
+    end
   end
 
-  assign pte_addr_c = {8'd0, table_ppn_q, 12'd0} | {50'd0, vpn_c, 3'd0};
+  assign pte_addr_c = pg16k_q
+                      ? ({8'd0, table_ppn_q[43:2], 14'd0} | {50'd0, vpn_c, 3'd0})
+                      : ({8'd0, table_ppn_q,       12'd0} | {50'd0, vpn_c, 3'd0});
 
-  // Step 8's composition, and step 6's alignment test in the same units: a
-  // superpage at level i takes the low i 9-bit VPN chunks of the PPN from the
-  // virtual address, so those bits of the leaf PPN must be zero. A NAPOT leaf
-  // (Svnapot) is only legal at level 0 and takes ppn[3:0] from va[15:12]; its
-  // `napot_ppn_c` is the substituted PPN the specification's implicit read
-  // returns, and it is selected in the level-0 arm.
+  // Step 8's composition, and step 6's alignment test in the same units:
+  //   * 4 KiB granule:  level 0..3 offsets are 12b / 21b / 30b / 39b;
+  //   * 16 KiB granule: level 0..3 offsets are 14b / 25b / 36b / 47b.
+  // `ppn_eff_c` always represents `pa[55:12]` so `{8'd0, ppn_eff_c, va_q[11:0]}`
+  // composes the exact 56-bit physical address in both granules.
   always_comb begin
-    case (level_q)
-      2'd2: begin
-        ppn_eff_c   = {pte_ppn_q[43:18], va_q[29:12]};
-        align_bad_c = (pte_ppn_q[17:0] != 18'd0);
-      end
-      2'd1: begin
-        ppn_eff_c   = {pte_ppn_q[43:9], va_q[20:12]};
-        align_bad_c = (pte_ppn_q[8:0] != 9'd0);
-      end
-      default: begin
-        ppn_eff_c   = napot_c ? napot_ppn_c : pte_ppn_q;
-        align_bad_c = 1'b0;
-      end
-    endcase
+    if (pg16k_q) begin
+      case (level_q)
+        2'd3: begin
+          ppn_eff_c   = {pte_ppn_q[43:35], va_q[46:12]};
+          align_bad_c = (pte_ppn_q[34:0] != 35'd0);
+        end
+        2'd2: begin
+          ppn_eff_c   = {pte_ppn_q[43:24], va_q[35:12]};
+          align_bad_c = (pte_ppn_q[23:0] != 24'd0);
+        end
+        2'd1: begin
+          ppn_eff_c   = {pte_ppn_q[43:13], va_q[24:12]};
+          align_bad_c = (pte_ppn_q[12:0] != 13'd0);
+        end
+        default: begin
+          ppn_eff_c   = napot_c ? napot_ppn_c : {pte_ppn_q[43:2], va_q[13:12]};
+          align_bad_c = !napot_c && (pte_ppn_q[1:0] != 2'd0);
+        end
+      endcase
+    end else begin
+      case (level_q)
+        2'd3: begin
+          ppn_eff_c   = {pte_ppn_q[43:27], va_q[38:12]};
+          align_bad_c = (pte_ppn_q[26:0] != 27'd0);
+        end
+        2'd2: begin
+          ppn_eff_c   = {pte_ppn_q[43:18], va_q[29:12]};
+          align_bad_c = (pte_ppn_q[17:0] != 18'd0);
+        end
+        2'd1: begin
+          ppn_eff_c   = {pte_ppn_q[43:9], va_q[20:12]};
+          align_bad_c = (pte_ppn_q[8:0] != 9'd0);
+        end
+        default: begin
+          ppn_eff_c   = napot_c ? napot_ppn_c : pte_ppn_q;
+          align_bad_c = 1'b0;
+        end
+      endcase
+    end
   end
 
   // A leaf PTE has R=1 or X=1; W=1 with R=0 is the reserved encoding.
@@ -473,21 +519,30 @@ module mosaic_ptw (
   // Request-time copies of the two decisions ST_IDLE makes *before* the request
   // is latched: the canonicality test and the fault cause both depend on the
   // request being presented, not on the latched copy of the previous walk.
+  logic        req_is_sv48_c;
+  logic        req_pg16k_c;
   logic        canonical_req_c;
   logic [3:0]  page_cause_req_c;
+  assign req_is_sv48_c = (xl_satp_mode_i == SATP_MODE_SV48);
+  assign req_pg16k_c   = ENABLE_PG16K && pg16k_en_i;
   always_comb begin
-    // Sv39 requires the virtual address to be sign-extended from bit 38; the
-    // Sv39x4 guest physical address is 41 bits wide, so its bits 63:41 must be
-    // zero and a violation is a guest-page fault (hypervisor.tex L2547-L2553).
+    // Sv39/Sv48 require the virtual address to be sign-extended from bit 38 / 47;
+    // Sv39x4 / Sv48x4 guest physical addresses are 41 / 50 bits wide, so upper
+    // bits must be zero and a violation is a guest-page fault.
 `ifdef MOSAIC_PTW_MUTANT_G_CANONICAL_OFF
     // NEGATIVE CONTROL (Sv39x4): an out-of-range guest physical address is
     // accepted instead of raising the guest-page fault. The two-stage case's
     // out-of-range-GPA check names it.
-    canonical_req_c = xl_gstage_i ? 1'b1
-                                  : (xl_va_i[63:39] == {25{xl_va_i[38]}});
+    canonical_req_c = xl_gstage_i
+                      ? 1'b1
+                      : (req_is_sv48_c ? (xl_va_i[63:48] == {16{xl_va_i[47]}})
+                                       : (xl_va_i[63:39] == {25{xl_va_i[38]}}));
 `else
-    canonical_req_c = xl_gstage_i ? (xl_va_i[63:41] == 23'd0)
-                                  : (xl_va_i[63:39] == {25{xl_va_i[38]}});
+    canonical_req_c = xl_gstage_i
+                      ? (req_is_sv48_c ? (xl_va_i[63:50] == 14'd0)
+                                       : (xl_va_i[63:41] == 23'd0))
+                      : (req_is_sv48_c ? (xl_va_i[63:48] == {16{xl_va_i[47]}})
+                                       : (xl_va_i[63:39] == {25{xl_va_i[38]}}));
 `endif
     case (xl_kind_i)
       KIND_STORE: page_cause_req_c = 4'd15;
@@ -534,7 +589,8 @@ module mosaic_ptw (
   assign o_fault_ctr        = fault_ctr_q;
   assign o_ad_fault_ctr     = ad_fault_ctr_q;
   assign o_cancel_ctr       = cancel_ctr_q;
-  assign o_last_fault_cause = last_fault_cause_q;
+  assign o_last_fault_cause = EXPORT_LEAF_LEVEL ? {leaf_level_q, last_fault_cause_q[61:0]}
+                                                : last_fault_cause_q;
   assign o_last_fault_tval  = last_fault_tval_q;
 
   // ==========================================================================
@@ -559,6 +615,9 @@ module mosaic_ptw (
       va_q             <= 64'd0;
       kind_q           <= KIND_LOAD;
       gstage_q         <= 1'b0;
+      sv48_q           <= 1'b0;
+      pg16k_q          <= 1'b0;
+      leaf_level_q     <= 2'd0;
       perm_kind_q      <= KIND_LOAD;
       pbmte_q          <= 1'b0;
       priv_q           <= 2'b01;
@@ -591,19 +650,22 @@ module mosaic_ptw (
           end else
 `endif
           if (xl_req_valid_i) begin
-            va_q       <= xl_va_i;
-            kind_q     <= xl_kind_i;
-            gstage_q   <= xl_gstage_i;
-            perm_kind_q<= (xl_perm_kind_i == 2'b11) ? xl_kind_i : xl_perm_kind_i;
-            pbmte_q    <= xl_pbmte_i;
-            priv_q     <= xl_priv_i;
-            sum_q      <= xl_sum_i;
-            mxr_q      <= xl_mxr_i;
-            tval_q     <= xl_va_i;
-            perms_q    <= 4'd0;
-            attr_q     <= 3'd0;
-            pbmt_q     <= 2'd0;
-            walk_ctr_q <= walk_ctr_q + 32'd1;
+            va_q         <= xl_va_i;
+            kind_q       <= xl_kind_i;
+            gstage_q     <= xl_gstage_i;
+            sv48_q       <= req_is_sv48_c;
+            pg16k_q      <= req_pg16k_c;
+            leaf_level_q <= 2'd0;
+            perm_kind_q  <= (xl_perm_kind_i == 2'b11) ? xl_kind_i : xl_perm_kind_i;
+            pbmte_q      <= xl_pbmte_i;
+            priv_q       <= xl_priv_i;
+            sum_q        <= xl_sum_i;
+            mxr_q        <= xl_mxr_i;
+            tval_q       <= xl_va_i;
+            perms_q      <= 4'd0;
+            attr_q       <= 3'd0;
+            pbmt_q       <= 2'd0;
+            walk_ctr_q   <= walk_ctr_q + 32'd1;
 
             if ((xl_satp_mode_i == SATP_MODE_BARE) || (xl_priv_i == PRIV_M)) begin
               // Bare (or an M-mode access, which is not translated): the virtual
@@ -617,8 +679,9 @@ module mosaic_ptw (
               rsp_valid_q <= 1'b1;
               bare_ctr_q  <= bare_ctr_q + 32'd1;
               state_q     <= ST_DONE;
-            end else if (xl_satp_mode_i != SATP_MODE_SV39) begin
-              // Unreachable through the CSR, which canonicalises MODE to {0,8};
+            end else if ((xl_satp_mode_i != SATP_MODE_SV39) &&
+                         (xl_satp_mode_i != SATP_MODE_SV48)) begin
+              // Unreachable through the CSR, which canonicalises MODE to {0,8,9};
               // a defensive fault rather than a silent Bare.
               pa_q        <= 64'd0;
               fault_q     <= 1'b1;
@@ -643,10 +706,8 @@ module mosaic_ptw (
                 last_fault_tval_q  <= xl_va_i;
                 state_q     <= ST_DONE;
               end else begin
-                level_q     <= 2'd2;
-                // The Sv39x4 root page table is 16 KiB aligned; hgatp.PPN[1:0]
-                // read as zero (hypervisor.tex L1256-L1264), and masking here
-                // makes the walk correct even if a caller presents them set.
+                level_q     <= req_is_sv48_c ? 2'd3 : 2'd2;
+                // G-stage x4 and 16 KiB granule root page tables are 16 KiB aligned.
 `ifdef MOSAIC_PTW_MUTANT_G_ROOT_UNALIGNED
                 // NEGATIVE CONTROL (Sv39x4): the root PPN is not masked, so a
                 // root page table that is not 16 KiB aligned is walked from the
@@ -654,8 +715,8 @@ module mosaic_ptw (
                 // it.
                 table_ppn_q <= xl_satp_ppn_i;
 `else
-                table_ppn_q <= xl_gstage_i ? {xl_satp_ppn_i[43:2], 2'b0}
-                                           : xl_satp_ppn_i;
+                table_ppn_q <= (xl_gstage_i || req_pg16k_c) ? {xl_satp_ppn_i[43:2], 2'b0}
+                                                            : xl_satp_ppn_i;
 `endif
                 beat_sent_q <= 1'b0;
                 state_q     <= ST_READ;
@@ -664,8 +725,9 @@ module mosaic_ptw (
               // NEGATIVE CONTROL: the canonicality test is dropped, so a
               // non-canonical address enters the walk and reaches the page
               // table. The case's non-canonical checks name it.
-              level_q     <= 2'd2;
-              table_ppn_q <= xl_satp_ppn_i;
+              level_q     <= req_is_sv48_c ? 2'd3 : 2'd2;
+              table_ppn_q <= (xl_gstage_i || req_pg16k_c) ? {xl_satp_ppn_i[43:2], 2'b0}
+                                                          : xl_satp_ppn_i;
               beat_sent_q <= 1'b0;
               state_q     <= ST_READ;
 `endif
@@ -841,15 +903,16 @@ module mosaic_ptw (
             state_q      <= ST_IDLE;
           end else begin
 `endif
-            pa_q        <= {8'd0, ppn_eff_c, va_q[11:0]};
-            fault_q     <= 1'b0;
-            cause_q     <= 4'd0;
-            perms_q     <= {pte_q[3], pte_q[2], pte_q[1], pte_q[4]};
-            attr_q      <= {pte_q[5], pte_q[6], pte_q[7]};
-            pbmt_q      <= pbmt_c;
-            bare_q      <= 1'b0;
-            rsp_valid_q <= 1'b1;
-            state_q     <= ST_DONE;
+            pa_q         <= {8'd0, ppn_eff_c, va_q[11:0]};
+            fault_q      <= 1'b0;
+            cause_q      <= 4'd0;
+            perms_q      <= {pte_q[3], pte_q[2], pte_q[1], pte_q[4]};
+            attr_q       <= {pte_q[5], pte_q[6], pte_q[7]};
+            pbmt_q       <= pbmt_c;
+            bare_q       <= 1'b0;
+            leaf_level_q <= napot_c ? 2'd0 : level_q;
+            rsp_valid_q  <= 1'b1;
+            state_q      <= ST_DONE;
 `ifndef MOSAIC_PTW_MUTANT_CANCEL_DROP
           end
 `endif
