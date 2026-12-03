@@ -36,6 +36,7 @@ module mosaic_chimera_parsevm #(
 ) (
     input  logic         clk_i,
     input  logic         rst_n_i,
+    input  logic         cold_en_i = 1'b1,
 
     // Instruction window lookup/parse request
     input  logic         req_valid_i,
@@ -51,7 +52,9 @@ module mosaic_chimera_parsevm #(
     // Config programming ports (v0.4 CAM + ParseVM, 100% preserved)
     input  logic         cfg_clear_all_i,
     input  logic         cfg_cam_we_i,
+    /* verilator lint_off UNUSEDSIGNAL */
     input  logic [4:0]   cfg_cam_idx_i,
+    /* verilator lint_on UNUSEDSIGNAL */
     input  logic [2:0]   cfg_cam_subword_i,
     input  logic [63:0]  cfg_cam_wdata_i,
 
@@ -284,11 +287,13 @@ module mosaic_chimera_parsevm #(
         always_ff @(posedge clk_i) begin : ff_lut_imm_pal_ctrl
             if (!rst_n_i) begin
                 lut_hi_pal_cnt_q <= 4'd0;
-            end else if (cfg_clear_all_i) begin
-                lut_hi_pal_cnt_q <= 4'd0;
-            end else if (cfg_lut_we_i && (cfg_lut_subword_i == 2'd2) && cfg_lut_hi_new_c) begin
-                lut_hi_pal_q[lut_hi_pal_cnt_q[2:0]] <= cfg_lut_wdata_i[63:32];
-                lut_hi_pal_cnt_q                    <= lut_hi_pal_cnt_q + 4'd1;
+            end else if (cold_en_i) begin
+                if (cfg_clear_all_i) begin
+                    lut_hi_pal_cnt_q <= 4'd0;
+                end else if (cfg_lut_we_i && (cfg_lut_subword_i == 2'd2) && cfg_lut_hi_new_c) begin
+                    lut_hi_pal_q[lut_hi_pal_cnt_q[2:0]] <= cfg_lut_wdata_i[63:32];
+                    lut_hi_pal_cnt_q                    <= lut_hi_pal_cnt_q + 4'd1;
+                end
             end
         end
     end else begin : g_lut_imm_pal_off
@@ -348,17 +353,17 @@ module mosaic_chimera_parsevm #(
     assign lut_sram_addr_c = cfg_lut_we_i ? cfg_lut_idx_i[LUT_ADDR_W-1:0] : lut_idx_c[LUT_ADDR_W-1:0];
 
     always_ff @(posedge clk_i) begin : ff_lut_meta_sram
-        if (cfg_lut_we_i && (cfg_lut_subword_i == 2'd0)) begin
+        if (cold_en_i && cfg_lut_we_i && (cfg_lut_subword_i == 2'd0)) begin
             lut_meta_mem_q[lut_sram_addr_c] <= cfg_lut_wdata_i[23:1];
-        end else if (lut_sram_re_c) begin
+        end else if (cold_en_i && lut_sram_re_c) begin
             lut_meta_q <= lut_meta_mem_q[lut_sram_addr_c];
         end
     end
 
     always_ff @(posedge clk_i) begin : ff_lut_desc_sram
-        if (cfg_lut_we_i && (cfg_lut_subword_i == 2'd1)) begin
+        if (cold_en_i && cfg_lut_we_i && (cfg_lut_subword_i == 2'd1)) begin
             lut_desc_mem_q[lut_sram_addr_c] <= cfg_lut_wdata_i;
-        end else if (lut_sram_re_c) begin
+        end else if (cold_en_i && lut_sram_re_c) begin
             lut_desc_q <= lut_desc_mem_q[lut_sram_addr_c];
         end
     end
@@ -366,9 +371,9 @@ module mosaic_chimera_parsevm #(
     if (!LUT_XOR_COMPACT) begin : g_lut_imm_full64
         (* ram_style = "block" *) logic [63:0] lut_imm_mem_q [0:EFF_LUT_ENTRIES-1];
         always_ff @(posedge clk_i) begin : ff_lut_imm_sram
-            if (cfg_lut_we_i && (cfg_lut_subword_i == 2'd2)) begin
+            if (cold_en_i && cfg_lut_we_i && (cfg_lut_subword_i == 2'd2)) begin
                 lut_imm_mem_q[lut_sram_addr_c] <= cfg_lut_wdata_i;
-            end else if (lut_sram_re_c) begin
+            end else if (cold_en_i && lut_sram_re_c) begin
                 lut_imm_q <= lut_imm_mem_q[lut_sram_addr_c];
             end
         end
@@ -377,9 +382,9 @@ module mosaic_chimera_parsevm #(
         logic [35:0] lut_imm_cmp_q;
         logic [31:0] lut_imm_hi_c;
         always_ff @(posedge clk_i) begin : ff_lut_imm_sram_cmp
-            if (cfg_lut_we_i && (cfg_lut_subword_i == 2'd2)) begin
+            if (cold_en_i && cfg_lut_we_i && (cfg_lut_subword_i == 2'd2)) begin
                 lut_imm_cmp_mem_q[lut_sram_addr_c] <= {cfg_lut_hi_idx_c, cfg_lut_wdata_i[31:0]};
-            end else if (lut_sram_re_c) begin
+            end else if (cold_en_i && lut_sram_re_c) begin
                 lut_imm_cmp_q <= lut_imm_cmp_mem_q[lut_sram_addr_c];
             end
         end
@@ -414,7 +419,7 @@ module mosaic_chimera_parsevm #(
     logic [5:0]            cam_tpl_c;
 
     always_ff @(posedge clk_i) begin : ff_cam_keys_unreset
-        if (cfg_cam_we_i) begin
+        if (cold_en_i && cfg_cam_we_i) begin
             for (int unsigned i = 0; i < CAM_ENTRIES; i = i + 1) begin
                 if (cfg_cam_idx_i[CAM_ADDR_W-1:0] == CAM_ADDR_W'(i)) begin
                     case (cfg_cam_subword_i)
@@ -437,7 +442,7 @@ module mosaic_chimera_parsevm #(
                           : ((state_q == ST_CAM_DEFER) ? cam_defer_idx_q : cam_win_idx_c);
 
     always_ff @(posedge clk_i) begin : ff_cam_pay_sram
-        if (cfg_cam_we_i) begin
+        if (cold_en_i && cfg_cam_we_i) begin
             case (cfg_cam_subword_i)
                 3'd2: cam_meta_mem_q[cam_pay_addr_c] <= {
                     cfg_cam_wdata_i[27:22],
@@ -467,7 +472,9 @@ module mosaic_chimera_parsevm #(
         logic [1:0]  l4_v;
         logic [3:0]  l4_i [0:1];
         logic        found_v;
+        /* verilator lint_off UNUSEDSIGNAL */
         logic [4:0]  win5_v;
+        /* verilator lint_on UNUSEDSIGNAL */
         logic        bytes_ok_v;
         logic        mode_ok_v;
         logic        pat_ok_v;
@@ -627,9 +634,9 @@ module mosaic_chimera_parsevm #(
 
     // True synchronous 1RW `$mem_v2` SRAM (RD_ADDR == WR_ADDR, clock-only unreset)
     always_ff @(posedge clk_i) begin : ff_prog_sram
-        if (cfg_prog_we_i) begin
+        if (cold_en_i && cfg_prog_we_i) begin
             prog_mem_q[prog_sram_addr_c] <= cfg_prog_wdata_i;
-        end else if (prog_sram_re_c) begin
+        end else if (cold_en_i && prog_sram_re_c) begin
             prog_rdata_q <= prog_mem_q[prog_sram_addr_c];
         end
     end
@@ -1071,7 +1078,7 @@ module mosaic_chimera_parsevm #(
             cam_hit_ctr_q   <= 32'd0;
             vm_accept_ctr_q <= 32'd0;
             reject_ctr_q    <= 32'd0;
-        end else begin
+        end else if (cold_en_i) begin
             // Output pulses default low every cycle
             accept_q <= 1'b0;
             reject_q <= 1'b0;

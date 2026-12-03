@@ -40,6 +40,7 @@ module mosaic_chimera_cbc #(
 ) (
     input  logic        clk_i,
     input  logic        rst_n_i,
+    input  logic        cold_en_i = 1'b1,
 
     // Lookup port (combinational hit)
     input  logic        lookup_valid_i,
@@ -559,7 +560,7 @@ module mosaic_chimera_cbc #(
         assign way_we_c = refill_ok_c && (rf_victim_way_c == gw[0]);
 
         always_ff @(posedge clk_i) begin : ff_tag_sram
-            if (way_we_c) begin
+            if (cold_en_i && way_we_c) begin
                 tag_mem_q[rf_set_c] <= rf_tag_wdata_c;
             end
         end
@@ -697,7 +698,7 @@ module mosaic_chimera_cbc #(
     };
 
     always_ff @(posedge clk_i) begin : ff_pay_sram
-        if (refill_ok_c) begin
+        if (cold_en_i && refill_ok_c) begin
             pay_mem_q[rf_slot_c] <= pay_wdata_c;
         end
     end
@@ -722,7 +723,7 @@ module mosaic_chimera_cbc #(
     // (Constant loop indexing prevents `$shiftx` x-bits in formal AIGER flow)
     // -------------------------------------------------------------------------
     always_ff @(posedge clk_i) begin : ff_pg_meta_unreset
-        if (refill_ok_c) begin
+        if (cold_en_i && refill_ok_c) begin
             for (int unsigned p = 0; p < EFF_PG_N; p = p + 1) begin
                 if (rf_pg_lo_wr_c && (rf_pg_lo_idx_c == PG_IDX_W'(p))) begin
                     pg_tbl_ppn_q[p] <= refill_phys_page_i;
@@ -803,7 +804,7 @@ module mosaic_chimera_cbc #(
             miss_ctr_q         <= 32'd0;
             inv_ctr_q          <= 32'd0;
             scrub_ctr_q        <= 32'd0;
-        end else begin
+        end else if (cold_en_i) begin
             logic scrub_inc_v;
             scrub_inc_v = 1'b0;
             inv_ack_q  <= 1'b0;

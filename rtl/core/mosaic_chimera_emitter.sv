@@ -69,6 +69,7 @@ module mosaic_chimera_emitter #(
     input  logic                            canon_rat_en_i       = 1'b0,
     input  logic                            xor_zero_elim_en_i   = 1'b1,
     input  logic                            addr_mem_fuse_en_i   = 1'b0,
+    input  logic                            cold_en_i            = 1'b1,
 
     // Pack-loaded 1RW template SRAM programming port (R01)
     input  logic                            cfg_clear_all_i,
@@ -490,17 +491,19 @@ module mosaic_chimera_emitter #(
             if (!rst_n_i) begin
                 tpl_imm_pal_cnt_q <= 5'd0;
                 tpl_xor_base_v_q  <= 16'd0;
-            end else if (cfg_clear_all_i) begin
-                tpl_imm_pal_cnt_q <= 5'd0;
-                tpl_xor_base_v_q  <= 16'd0;
-            end else if (cfg_tpl_we_i) begin
-                if (!tpl_xor_base_v_q[cfg_xor_grp_c]) begin
-                    tpl_xor_base_v_q[cfg_xor_grp_c] <= 1'b1;
-                    tpl_xor_base_q[cfg_xor_grp_c]   <= cfg_tpl_wdata_i[31:0];
-                end
-                if (cfg_imm_pal_new_c) begin
-                    tpl_imm_pal_q[tpl_imm_pal_cnt_q[3:0]] <= cfg_tpl_wdata_i[63:32];
-                    tpl_imm_pal_cnt_q                     <= tpl_imm_pal_cnt_q + 5'd1;
+            end else if (cold_en_i) begin
+                if (cfg_clear_all_i) begin
+                    tpl_imm_pal_cnt_q <= 5'd0;
+                    tpl_xor_base_v_q  <= 16'd0;
+                end else if (cfg_tpl_we_i) begin
+                    if (!tpl_xor_base_v_q[cfg_xor_grp_c]) begin
+                        tpl_xor_base_v_q[cfg_xor_grp_c] <= 1'b1;
+                        tpl_xor_base_q[cfg_xor_grp_c]   <= cfg_tpl_wdata_i[31:0];
+                    end
+                    if (cfg_imm_pal_new_c) begin
+                        tpl_imm_pal_q[tpl_imm_pal_cnt_q[3:0]] <= cfg_tpl_wdata_i[63:32];
+                        tpl_imm_pal_cnt_q                     <= tpl_imm_pal_cnt_q + 5'd1;
+                    end
                 end
             end
         end
@@ -548,10 +551,10 @@ module mosaic_chimera_emitter #(
             (* ram_style = "block" *) logic [63:0] tpl_mem_q [TPL_DEPTH];
             // Clock-only UNRESET 1RW synchronous template SRAM (`$mem_v2`, [RegisterHasNoReset] clean)
             always_ff @(posedge clk_i) begin : ff_tpl_sram
-                if (cfg_tpl_we_i) begin
+                if (cold_en_i && cfg_tpl_we_i) begin
                     tpl_mem_q[bank_addr_c] <= cfg_tpl_wdata_i;
                 end
-                if (bank_re_c) begin
+                if (cold_en_i && bank_re_c) begin
                     bank_rdata_q <= tpl_mem_q[bank_addr_c];
                 end
             end
@@ -561,10 +564,10 @@ module mosaic_chimera_emitter #(
             logic [3:0]  bank_grp_q;
             logic [31:0] bank_imm_dec_c;
             always_ff @(posedge clk_i) begin : ff_tpl_sram_cmp
-                if (cfg_tpl_we_i) begin
+                if (cold_en_i && cfg_tpl_we_i) begin
                     tpl_mem_cmp_q[bank_addr_c] <= {cfg_imm_pal_idx_c, cfg_tpl_wdata_i[31:0] ^ cfg_xor_base_eff_c};
                 end
-                if (bank_re_c) begin
+                if (cold_en_i && bank_re_c) begin
                     bank_cmp_q <= tpl_mem_cmp_q[bank_addr_c];
                     bank_grp_q <= (TPL_IDX_W >= 8) ? bank_addr_c[7:4] : 4'd0;
                 end
@@ -577,7 +580,7 @@ module mosaic_chimera_emitter #(
 
         // Unreset Stage-1 payload latch (guarded by reset s1_valid_q[b])
         always_ff @(posedge clk_i) begin : ff_s1_payload
-            if (bank_re_c) begin
+            if (cold_en_i && bank_re_c) begin
                 lane_pc_q     <= in_pc_i[b*64 +: 64];
                 lane_f0_q     <= in_field0_i[b*64 +: 64];
                 lane_f1_q     <= in_field1_i[b*64 +: 64];
@@ -896,6 +899,7 @@ module mosaic_chimera_emitter #(
 
         // 2. Balanced 2-level prefix sum of lane SP deltas (off sp_depth_q critical path!)
         p_pref_d_c[0] = '0;
+        /* verilator lint_off SELRANGE */
         if (EMIT_W == 4) begin
             d01_v         = p_delta_sp_c[0] + p_delta_sp_c[1];
             d23_v         = p_delta_sp_c[2] + p_delta_sp_c[3];
@@ -908,6 +912,7 @@ module mosaic_chimera_emitter #(
                 p_pref_d_c[i + 1] = p_pref_d_c[i] + p_delta_sp_c[i];
             end
         end
+        /* verilator lint_on SELRANGE */
         p_final_sp_c = sp_depth_q + p_pref_d_c[EMIT_W];
 
         // 3. Low-fanout SP/idx calculation + parallel 12x balanced RAT reads + static traps
@@ -1237,6 +1242,7 @@ module mosaic_chimera_emitter #(
         // 3. Balanced 2-level prefix sums for output slot index & TempSSA allocation
         p_out_pos_c[0]   = 4'd0;
         p_temp_pref_c[0] = 4'd0;
+        /* verilator lint_off SELRANGE */
         if (EMIT_W == 4) begin
             p_out_pos_c[1]   = {2'b00, p_uop_delta_c[0]};
             p_out_pos_c[2]   = {2'b00, p_uop_delta_c[0]} + {2'b00, p_uop_delta_c[1]};
@@ -1253,6 +1259,7 @@ module mosaic_chimera_emitter #(
                 p_temp_pref_c[i + 1] = p_temp_pref_c[i] + {2'b00, p_temp_delta_c[i]};
             end
         end
+        /* verilator lint_on SELRANGE */
         for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
             p_temp_base_c[i]     = temp_alloc_ptr_q + p_temp_pref_c[i];
             l_slot_ovf_c[i]      = p_lane_en_c[i] && (p_uop_delta_c[i] != 2'd0) &&
@@ -2112,7 +2119,7 @@ module mosaic_chimera_emitter #(
             fold_ctr_q       <= 32'd0;
             oob_trap_ctr_q   <= 32'd0;
             rollback_ctr_q   <= 32'd0;
-        end else begin
+        end else if (cold_en_i) begin
             if (cfg_clear_all_i) begin
                 tpl_valid_q  <= {TPL_DEPTH{1'b0}};
                 linmem_en_q  <= 1'b0;

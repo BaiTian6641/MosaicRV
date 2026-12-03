@@ -199,6 +199,7 @@ module chimera_v2_wasm_sandbox_harness #(
         .canon_rat_en_i     (1'b0),
         .xor_zero_elim_en_i (1'b0),
         .addr_mem_fuse_en_i (1'b0),
+        .cold_en_i          (1'b1),
         .cfg_clear_all_i    (cfg_clear_all_i),
         .cfg_tpl_we_i       (cfg_tpl_we_i),
         .cfg_tpl_idx_i      (cfg_tpl_idx_i),

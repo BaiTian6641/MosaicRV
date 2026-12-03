@@ -106,10 +106,15 @@ struct Harness {
     dut.rst_n_i = 1; Tick();
   }
   void ActivatePack(uint32_t hash, bool req_ztso, bool req_stack_rat) {
-    auto xcmd = [&](uint8_t op) { dut.xcmd_valid_i = 1; dut.xcmd_op_i = op; Tick(); dut.xcmd_valid_i = 0; };
+#ifdef CHIMERA_COLD_MCP2
+    auto pulse_tick = [&]() { Tick(); Tick(); };
+#else
+    auto pulse_tick = [&]() { Tick(); };
+#endif
+    auto xcmd = [&](uint8_t op) { dut.xcmd_valid_i = 1; dut.xcmd_op_i = op; pulse_tick(); dut.xcmd_valid_i = 0; };
     auto cfg  = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t d) {
       dut.cfg_valid_i = 1; dut.cfg_op_i = op; dut.cfg_idx_i = idx; dut.cfg_subword_i = sw; dut.cfg_data_i = d;
-      Tick(); dut.cfg_valid_i = 0;
+      pulse_tick(); dut.cfg_valid_i = 0;
     };
     dut.mode_key_i = 1;
     xcmd(1); // STAGE
@@ -120,7 +125,7 @@ struct Harness {
     cfg(3, 0, 3, (req_ztso ? 1ULL : 0ULL) | (req_stack_rat ? 2ULL : 0ULL) | 8ULL);
     xcmd(2); Check(dut.xcmd_ok_o == 1, "Pack VALIDATE ok");
     xcmd(3);
-    for (int i = 0; i < 8 && dut.pack_state_o != 3; ++i) Tick();
+    for (int i = 0; i < 16 && dut.pack_state_o != 3; ++i) Tick();
     Check(dut.pack_state_o == 3, "Pack ACTIVE");
     xcmd(4);
     Check(dut.chimera_entered_o == 1, "Pack ENTER ok");
@@ -128,7 +133,12 @@ struct Harness {
   void SetLinmem(bool en, uint64_t base, uint64_t limit) {
     dut.linmem_cfg_we_i = 1; dut.linmem_cfg_en_i = en ? 1 : 0;
     dut.linmem_base_i = base; dut.linmem_limit_i = limit;
-    Tick(); dut.linmem_cfg_we_i = 0;
+#ifdef CHIMERA_COLD_MCP2
+    Tick(); Tick();
+#else
+    Tick();
+#endif
+    dut.linmem_cfg_we_i = 0;
   }
   void RefillOne(uint64_t pc, uint8_t sp, bool is_lm, uint64_t imm, uint8_t msz = 2) {
     dut.uoc_rf_valid_i = 1; dut.uoc_rf_pc_i = pc; dut.uoc_rf_sp_entry_i = sp; dut.uoc_rf_sp_exit_i = sp;
@@ -391,11 +401,19 @@ int main(int argc, char** argv) {
 
   // T11: Cold Emitter `w_v[31:28]` decoupled `msz`/`aux` + `MSZ_32B` + zero-imm `CMP #0 + Bcc` fusion
   {
+#ifdef CHIMERA_COLD_MCP2
+    auto xcmd = [&](uint8_t op) { h.dut.xcmd_valid_i = 1; h.dut.xcmd_op_i = op; h.Tick(); h.Tick(); h.dut.xcmd_valid_i = 0; };
+    auto cfg  = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t d) {
+      h.dut.cfg_valid_i = 1; h.dut.cfg_op_i = op; h.dut.cfg_idx_i = idx; h.dut.cfg_subword_i = sw; h.dut.cfg_data_i = d;
+      h.Tick(); h.Tick(); h.dut.cfg_valid_i = 0;
+    };
+#else
     auto xcmd = [&](uint8_t op) { h.dut.xcmd_valid_i = 1; h.dut.xcmd_op_i = op; h.Tick(); h.dut.xcmd_valid_i = 0; };
     auto cfg  = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t d) {
       h.dut.cfg_valid_i = 1; h.dut.cfg_op_i = op; h.dut.cfg_idx_i = idx; h.dut.cfg_subword_i = sw; h.dut.cfg_data_i = d;
       h.Tick(); h.dut.cfg_valid_i = 0;
     };
+#endif
     auto pack_tpl = [](uint64_t kind, uint64_t dom, uint64_t pop, uint64_t push, uint64_t use_imm,
                        uint64_t waux, uint64_t raux, uint64_t op, uint64_t aux_ctrl,
                        uint64_t aux_ext = 0, uint64_t aux_ext_en = 0) -> uint64_t {
@@ -583,11 +601,19 @@ int main(int argc, char** argv) {
   //            XOR-1 Lossless Template/LUT Compression + P0-UOC-2 Hardware Auto-Refill!
   {
     h.Reset();
+#ifdef CHIMERA_COLD_MCP2
+    auto xcmd = [&](uint8_t op) { h.dut.xcmd_valid_i = 1; h.dut.xcmd_op_i = op; h.Tick(); h.Tick(); h.dut.xcmd_valid_i = 0; };
+    auto cfg  = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t d) {
+      h.dut.cfg_valid_i = 1; h.dut.cfg_op_i = op; h.dut.cfg_idx_i = idx; h.dut.cfg_subword_i = sw; h.dut.cfg_data_i = d;
+      h.Tick(); h.Tick(); h.dut.cfg_valid_i = 0;
+    };
+#else
     auto xcmd = [&](uint8_t op) { h.dut.xcmd_valid_i = 1; h.dut.xcmd_op_i = op; h.Tick(); h.dut.xcmd_valid_i = 0; };
     auto cfg  = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t d) {
       h.dut.cfg_valid_i = 1; h.dut.cfg_op_i = op; h.dut.cfg_idx_i = idx; h.dut.cfg_subword_i = sw; h.dut.cfg_data_i = d;
       h.Tick(); h.dut.cfg_valid_i = 0;
     };
+#endif
     auto pack_tpl = [](uint64_t kind, uint64_t dom, uint64_t pop, uint64_t push, uint64_t use_imm,
                        uint64_t waux, uint64_t raux, uint64_t op, uint64_t aux_ctrl,
                        uint64_t imm32 = 0) -> uint64_t {

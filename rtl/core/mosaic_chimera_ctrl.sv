@@ -25,6 +25,7 @@ module mosaic_chimera_ctrl #(
 ) (
     input  logic        clk_i,
     input  logic        rst_n_i,
+    input  logic        cold_en_i = 1'b1,
 
     input  logic [31:0] hw_caps_i,
     input  logic        macro_inflight_i,
@@ -291,7 +292,7 @@ module mosaic_chimera_ctrl #(
             xcmd_fault_code_q     <= FAULT_NONE;
             activate_ctr_q        <= 32'd0;
             reject_ctr_q          <= 32'd0;
-        end else begin
+        end else if (cold_en_i) begin
             cfg_reject_q    <= 1'b0;
             cfg_clear_all_q <= 1'b0;
             xcmd_ok_q       <= 1'b0;

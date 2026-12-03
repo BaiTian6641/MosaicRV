@@ -253,6 +253,7 @@ module chimera_v2_fe_wasm_harness #(
         .out_ready_i             (out_ready_i),
         .canon_rat_en_i          (1'b0),
         .addr_mem_fuse_en_i      (1'b0),
+        .cold_en_i               (1'b1),
         .native_valid_i          (native_valid_i),
         .native_ready_o          (native_ready_o),
         .native_pc_i             (native_pc_i),

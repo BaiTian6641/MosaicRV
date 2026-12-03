@@ -51,6 +51,7 @@ module mosaic_chimera_v2_fe #(
     parameter int unsigned POD_EMIT_INT_W  = EMIT_W,
     parameter bit          TPL_XOR_COMPACT = 1'b0,
     parameter bit          LUT_XOR_COMPACT = 1'b0,
+    parameter bit          DUC_EN          = 1'b1,
     localparam int unsigned TPL_IDX_W      = (TPL_DEPTH <= 1)    ? 1 : $clog2(TPL_DEPTH),
     localparam int unsigned SP_W           = $clog2(STACK_DEPTH + 1),
     localparam int unsigned CKPT_W         = (CKPT_N <= 1)       ? 1 : $clog2(CKPT_N),
@@ -72,6 +73,8 @@ module mosaic_chimera_v2_fe #(
     // Wave 18B O1/O3 zero-bloat controls (default-0 for 100% backward compatibility)
     input  logic                            canon_rat_en_i       = 1'b0,
     input  logic                            addr_mem_fuse_en_i   = 1'b0,
+    // Wave 18B O4 synchronous 2-cycle cold-path clock-enable (default-1 for 100% compat)
+    input  logic                            cold_en_i            = 1'b1,
 
     // Native RVA23 zero-overhead bypass pass-through (mode_key_i == 8'd0)
     input  logic [EMIT_W-1:0]               native_valid_i,
@@ -528,6 +531,7 @@ module mosaic_chimera_v2_fe #(
     ) i_ctrl (
         .clk_i                    (clk_i),
         .rst_n_i                  (rst_n_i),
+        .cold_en_i                (cold_en_i),
         .hw_caps_i                (hw_caps_i),
         .macro_inflight_i         (fe_macro_inflight_c),
         .cbc_inv_ack_i            (cbc_inv_ack_w),
@@ -588,74 +592,111 @@ module mosaic_chimera_v2_fe #(
     // -------------------------------------------------------------------------
     assign cbc_inv_all_c = ctrl_cbc_inv_all_w || fence_i_i || eff_pod_quiesce_c;
 
-    mosaic_chimera_cbc #(
-        .ENTRIES (CBC_ENTRIES),
-        .WAYS    (CBC_WAYS)
-    ) i_duc (
-        .clk_i                  (clk_i),
-        .rst_n_i                (rst_n_i),
-        .lookup_valid_i         (cbc_lookup_valid_c),
-        .lookup_is_spec_i       (1'b0),
-        .va_pc_i                (fetch_pc_i),
-        .asid_i                 (fetch_asid_i),
-        .pack_hash_i            (ctrl_active_hash_w),
-        .decode_epoch_i         (ctrl_decode_epoch_w),
-        .mode_key_i             (mode_key_i),
-        .phys_page_i            (fetch_phys_page_i),
-        .code_gen_i             (fetch_code_gen_i),
-        .exec_perm_ok_i         (fetch_exec_perm_ok_i),
-        .hit_o                  (cbc_hit_w),
-        .template_id_o          (cbc_tpl_id_w),
-        .insn_len_o             (cbc_insn_len_w),
-        .field0_o               (cbc_f0_w),
-        .field1_o               (cbc_f1_w),
-        .field2_o               (cbc_f2_w),
-        .field3_o               (cbc_f3_w),
-        .mpp_hint_valid_o       (cbc_mpp_valid_unused_w),
-        .mpp_hint_is_store_o    (cbc_mpp_store_unused_w),
-        .mpp_hint_size_o        (cbc_mpp_size_unused_w),
-        .mpp_hint_base_slot_o   (cbc_mpp_slot_unused_w),
-        .mpp_hint_disp_o        (cbc_mpp_disp_unused_w),
-        .refill_valid_i         (cbc_refill_valid_c),
-        .refill_va_pc_i         (cbc_refill_va_pc_c),
-        .refill_asid_i          (cbc_refill_asid_c),
-        .refill_pack_hash_i     (ctrl_active_hash_w),
-        .refill_decode_epoch_i  (ctrl_decode_epoch_w),
-        .refill_mode_key_i      (mode_key_i),
-        .refill_phys_page_i     (cbc_refill_phys_page_c),
-        .refill_code_gen_i      (cbc_refill_code_gen_c),
-        .refill_exec_perm_ok_i  (cbc_refill_exec_perm_c),
-        .refill_template_id_i   (cbc_refill_tpl_id_c),
-        .refill_insn_len_i      (cbc_refill_insn_len_c),
-        .refill_field0_i        (cbc_refill_f0_c),
-        .refill_field1_i        (cbc_refill_f1_c),
-        .refill_field2_i        (cbc_refill_f2_c),
-        .refill_field3_i        (cbc_refill_f3_c),
-        .refill_mpp_valid_i     (1'b0),
-        .refill_mpp_is_store_i  (1'b0),
-        .refill_mpp_size_i      (2'd0),
-        .refill_mpp_base_slot_i (5'd0),
-        .refill_mpp_disp_i      (64'd0),
-        .refill_cross_page_i    (1'b0),
-        .refill_phys_page_hi_i  (44'd0),
-        .inv_all_i              (cbc_inv_all_c),
-        .inv_page_valid_i       (coh_inv_valid_i),
-        .inv_phys_page_i        (coh_inv_addr_i[55:12]),
-        .dbg_set_i              ('0),
-        .dbg_way_i              (1'b0),
-        .inv_ack_o              (cbc_inv_ack_w),
-        .o_hit_ctr_o            (o_duc_hit_ctr_o),
-        .o_miss_ctr_o           (o_duc_miss_ctr_o),
-        .o_inv_ctr_o            (o_duc_inv_ctr_o),
-        .o_scrub_ctr_o          (cbc_scrub_ctr_unused_w),
-        .dbg_valid_o            (cbc_dbg_valid_unused_w),
-        .dbg_field0_o           (cbc_dbg_f0_unused_w),
-        .hit_cross_page_o       (cbc_hit_xpg_unused_w),
-        .hit_phys_page_hi_o     (cbc_hit_pphi_unused_w),
-        .dbg_phys_page_o        (cbc_dbg_pp_unused_w),
-        .dbg_cross_page_o       (cbc_dbg_xpg_unused_w),
-        .dbg_phys_page_hi_o     (cbc_dbg_pphi_unused_w)
-    );
+    if (DUC_EN) begin : g_duc_on
+        mosaic_chimera_cbc #(
+            .ENTRIES (CBC_ENTRIES),
+            .WAYS    (CBC_WAYS)
+        ) i_duc (
+            .clk_i                  (clk_i),
+            .rst_n_i                (rst_n_i),
+            .cold_en_i              (cold_en_i),
+            .lookup_valid_i         (cbc_lookup_valid_c),
+            .lookup_is_spec_i       (1'b0),
+            .va_pc_i                (fetch_pc_i),
+            .asid_i                 (fetch_asid_i),
+            .pack_hash_i            (ctrl_active_hash_w),
+            .decode_epoch_i         (ctrl_decode_epoch_w),
+            .mode_key_i             (mode_key_i),
+            .phys_page_i            (fetch_phys_page_i),
+            .code_gen_i             (fetch_code_gen_i),
+            .exec_perm_ok_i         (fetch_exec_perm_ok_i),
+            .hit_o                  (cbc_hit_w),
+            .template_id_o          (cbc_tpl_id_w),
+            .insn_len_o             (cbc_insn_len_w),
+            .field0_o               (cbc_f0_w),
+            .field1_o               (cbc_f1_w),
+            .field2_o               (cbc_f2_w),
+            .field3_o               (cbc_f3_w),
+            .mpp_hint_valid_o       (cbc_mpp_valid_unused_w),
+            .mpp_hint_is_store_o    (cbc_mpp_store_unused_w),
+            .mpp_hint_size_o        (cbc_mpp_size_unused_w),
+            .mpp_hint_base_slot_o   (cbc_mpp_slot_unused_w),
+            .mpp_hint_disp_o        (cbc_mpp_disp_unused_w),
+            .refill_valid_i         (cbc_refill_valid_c),
+            .refill_va_pc_i         (cbc_refill_va_pc_c),
+            .refill_asid_i          (cbc_refill_asid_c),
+            .refill_pack_hash_i     (ctrl_active_hash_w),
+            .refill_decode_epoch_i  (ctrl_decode_epoch_w),
+            .refill_mode_key_i      (mode_key_i),
+            .refill_phys_page_i     (cbc_refill_phys_page_c),
+            .refill_code_gen_i      (cbc_refill_code_gen_c),
+            .refill_exec_perm_ok_i  (cbc_refill_exec_perm_c),
+            .refill_template_id_i   (cbc_refill_tpl_id_c),
+            .refill_insn_len_i      (cbc_refill_insn_len_c),
+            .refill_field0_i        (cbc_refill_f0_c),
+            .refill_field1_i        (cbc_refill_f1_c),
+            .refill_field2_i        (cbc_refill_f2_c),
+            .refill_field3_i        (cbc_refill_f3_c),
+            .refill_mpp_valid_i     (1'b0),
+            .refill_mpp_is_store_i  (1'b0),
+            .refill_mpp_size_i      (2'd0),
+            .refill_mpp_base_slot_i (5'd0),
+            .refill_mpp_disp_i      (64'd0),
+            .refill_cross_page_i    (1'b0),
+            .refill_phys_page_hi_i  (44'd0),
+            .inv_all_i              (cbc_inv_all_c),
+            .inv_page_valid_i       (coh_inv_valid_i),
+            .inv_phys_page_i        (coh_inv_addr_i[55:12]),
+            .dbg_set_i              ('0),
+            .dbg_way_i              (1'b0),
+            .inv_ack_o              (cbc_inv_ack_w),
+            .o_hit_ctr_o            (o_duc_hit_ctr_o),
+            .o_miss_ctr_o           (o_duc_miss_ctr_o),
+            .o_inv_ctr_o            (o_duc_inv_ctr_o),
+            .o_scrub_ctr_o          (cbc_scrub_ctr_unused_w),
+            .dbg_valid_o            (cbc_dbg_valid_unused_w),
+            .dbg_field0_o           (cbc_dbg_f0_unused_w),
+            .hit_cross_page_o       (cbc_hit_xpg_unused_w),
+            .hit_phys_page_hi_o     (cbc_hit_pphi_unused_w),
+            .dbg_phys_page_o        (cbc_dbg_pp_unused_w),
+            .dbg_cross_page_o       (cbc_dbg_xpg_unused_w),
+            .dbg_phys_page_hi_o     (cbc_dbg_pphi_unused_w)
+        );
+    end else begin : g_duc_off
+        // Lean Chimera v2.5 mode: elide redundant pre-fold DuC (i_uop_cache handles 98.5-99.8% warm hits!)
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic duc_unused_sink_w;
+        assign duc_unused_sink_w = cbc_lookup_valid_c ^ cbc_inv_all_c ^ coh_inv_valid_i ^
+                                   (^coh_inv_addr_i) ^ cbc_refill_valid_c ^ (^cbc_refill_va_pc_c) ^
+                                   (^cbc_refill_asid_c) ^ (^cbc_refill_phys_page_c) ^ (^cbc_refill_code_gen_c) ^
+                                   cbc_refill_exec_perm_c ^ (^cbc_refill_tpl_id_c) ^ (^cbc_refill_insn_len_c) ^
+                                   (^cbc_refill_f0_c) ^ (^cbc_refill_f1_c) ^ (^cbc_refill_f2_c) ^ (^cbc_refill_f3_c);
+        /* verilator lint_on UNUSEDSIGNAL */
+        assign cbc_hit_w               = 1'b0;
+        assign cbc_tpl_id_w            = 6'd0;
+        assign cbc_insn_len_w          = 5'd0;
+        assign cbc_f0_w                = 64'd0;
+        assign cbc_f1_w                = 64'd0;
+        assign cbc_f2_w                = 64'd0;
+        assign cbc_f3_w                = 64'd0;
+        assign cbc_mpp_valid_unused_w  = 1'b0;
+        assign cbc_mpp_store_unused_w  = 1'b0;
+        assign cbc_mpp_size_unused_w   = 2'd0;
+        assign cbc_mpp_slot_unused_w   = 5'd0;
+        assign cbc_mpp_disp_unused_w   = 64'd0;
+        assign cbc_inv_ack_w           = 1'b1;
+        assign o_duc_hit_ctr_o         = 32'd0;
+        assign o_duc_miss_ctr_o        = 32'd0;
+        assign o_duc_inv_ctr_o         = 32'd0;
+        assign cbc_scrub_ctr_unused_w  = 32'd0;
+        assign cbc_dbg_valid_unused_w  = 1'b0;
+        assign cbc_dbg_f0_unused_w     = 64'd0;
+        assign cbc_hit_xpg_unused_w    = 1'b0;
+        assign cbc_hit_pphi_unused_w   = 44'd0;
+        assign cbc_dbg_pp_unused_w     = 44'd0;
+        assign cbc_dbg_xpg_unused_w    = 1'b0;
+        assign cbc_dbg_pphi_unused_w   = 44'd0;
+    end
 
     // -------------------------------------------------------------------------
     // 3. 3-Tier Decoder (`mosaic_chimera_parsevm`: 256-LUT + 32-CAM + LEB128)
@@ -669,6 +710,7 @@ module mosaic_chimera_v2_fe #(
     ) i_parsevm (
         .clk_i                    (clk_i),
         .rst_n_i                  (rst_n_i),
+        .cold_en_i                (cold_en_i),
         .req_valid_i              (parse_req_valid_c),
         .req_ready_o              (parse_req_ready_w),
         .abort_i                  (parse_abort_c),
@@ -778,7 +820,7 @@ module mosaic_chimera_v2_fe #(
     assign cstack_sram_addr_c = cstack_we_c ? cstack_wr_idx_c : cstack_rd_idx_c;
 
     always_ff @(posedge clk_i) begin : ff_cstack_sram
-        if (cstack_we_c) begin
+        if (cold_en_i && cstack_we_c) begin
             cstack_mem_q[cstack_sram_addr_c] <= cstack_wdata_c;
         end
     end
@@ -945,38 +987,40 @@ module mosaic_chimera_v2_fe #(
             cstack_push_ctr_q   <= 32'd0;
             cstack_pop_ctr_q    <= 32'd0;
             cstack_rb_ctr_q     <= 32'd0;
-        end else if (ctrl_cfg_clear_all_w) begin
-            cstack_sp_q         <= '0;
-            cstack_arch_sp_q    <= '0;
-            cstack_ckpt_valid_q <= {CKPT_N{1'b0}};
-        end else if (eff_pod_quiesce_c) begin
-            // Clean SPLIT<->FUSE mode-switch quiesce: roll back speculative C-Stack
-            // frames to architectural depth without incrementing rollback telemetry.
-            cstack_sp_q         <= cstack_arch_sp_q;
-        end else if (!native_bypass_c) begin
-            if (ckpt_save_i && !rollback_valid_i) begin
-                for (int unsigned c = 0; c < CKPT_N; c = c + 1) begin
-                    if (ckpt_save_id_i == CKPT_W'(c)) begin
-                        cstack_ckpt_valid_q[c] <= 1'b1;
-                        cstack_ckpt_sp_q[c*CSTACK_SP_W +: CSTACK_SP_W] <= cstack_sp_q;
+        end else if (cold_en_i) begin
+            if (ctrl_cfg_clear_all_w) begin
+                cstack_sp_q         <= '0;
+                cstack_arch_sp_q    <= '0;
+                cstack_ckpt_valid_q <= {CKPT_N{1'b0}};
+            end else if (eff_pod_quiesce_c) begin
+                // Clean SPLIT<->FUSE mode-switch quiesce: roll back speculative C-Stack
+                // frames to architectural depth without incrementing rollback telemetry.
+                cstack_sp_q         <= cstack_arch_sp_q;
+            end else if (!native_bypass_c) begin
+                if (ckpt_save_i && !rollback_valid_i) begin
+                    for (int unsigned c = 0; c < CKPT_N; c = c + 1) begin
+                        if (ckpt_save_id_i == CKPT_W'(c)) begin
+                            cstack_ckpt_valid_q[c] <= 1'b1;
+                            cstack_ckpt_sp_q[c*CSTACK_SP_W +: CSTACK_SP_W] <= cstack_sp_q;
+                        end
                     end
                 end
-            end
 
-            if (arch_commit_i && !rollback_valid_i) begin
-                cstack_arch_sp_q <= cstack_sp_q;
-            end
-
-            if (rollback_valid_i) begin
-                cstack_sp_q     <= cstack_rb_sp_c;
-                cstack_rb_ctr_q <= cstack_rb_ctr_inc_c;
-            end else if (cstack_active_c && !cstack_trap_c) begin
-                cstack_sp_q <= cstack_next_sp_c;
-                if (cstack_do_push_c) begin
-                    cstack_push_ctr_q <= cstack_push_ctr_inc_c;
+                if (arch_commit_i && !rollback_valid_i) begin
+                    cstack_arch_sp_q <= cstack_sp_q;
                 end
-                if (cstack_do_pop_c) begin
-                    cstack_pop_ctr_q <= cstack_pop_ctr_inc_c;
+
+                if (rollback_valid_i) begin
+                    cstack_sp_q     <= cstack_rb_sp_c;
+                    cstack_rb_ctr_q <= cstack_rb_ctr_inc_c;
+                end else if (cstack_active_c && !cstack_trap_c) begin
+                    cstack_sp_q <= cstack_next_sp_c;
+                    if (cstack_do_push_c) begin
+                        cstack_push_ctr_q <= cstack_push_ctr_inc_c;
+                    end
+                    if (cstack_do_pop_c) begin
+                        cstack_pop_ctr_q <= cstack_pop_ctr_inc_c;
+                    end
                 end
             end
         end
@@ -1320,7 +1364,7 @@ module mosaic_chimera_v2_fe #(
             ext_cfg_reject_q   <= 1'b0;
             superblock_ctr_q   <= 32'd0;
             fe_emit_valid_q    <= {EMIT_W{1'b0}};
-        end else begin
+        end else if (cold_en_i) begin
             fe_fault_valid_q <= 1'b0;
             fe_fault_code_q  <= FAULT_NONE;
             fe_fault_pc_q    <= 64'd0;
@@ -1460,7 +1504,7 @@ module mosaic_chimera_v2_fe #(
     // from FF clock-enable pins and splits 800-bit DE fanout into 4x <=205-bit lanes.
     always_ff @(posedge clk_i) begin : ff_fe_emit_payload
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-            if (!fe_emit_valid_q[k] || fe_emit_pop_ready_c) begin
+            if (cold_en_i && (!fe_emit_valid_q[k] || fe_emit_pop_ready_c)) begin
                 fe_emit_tpl_q[k*TPL_IDX_W +: TPL_IDX_W] <= emit_in_tpl_id_c[k*TPL_IDX_W +: TPL_IDX_W];
                 fe_emit_pc_q[k*64 +: 64]                <= emit_in_pc_c[k*64 +: 64];
                 fe_emit_len_q[k*5 +: 5]                 <= emit_in_len_c[k*5 +: 5];
@@ -1604,6 +1648,7 @@ module mosaic_chimera_v2_fe #(
         .canon_rat_en_i     (canon_rat_en_i),
         .xor_zero_elim_en_i (1'b1),
         .addr_mem_fuse_en_i (addr_mem_fuse_en_i),
+        .cold_en_i          (cold_en_i),
         .cfg_clear_all_i    (ctrl_cfg_clear_all_w),
         .cfg_tpl_we_i       (ctrl_emit_tpl_we_w),
         .cfg_tpl_idx_i      (ctrl_emit_tpl_idx_w[TPL_IDX_W-1:0]),
@@ -1918,26 +1963,28 @@ module mosaic_chimera_v2_fe #(
             always_ff @(posedge clk_i) begin : ff_espill_ctrl
                 if (!rst_n_i) begin
                     espill_cnt_q <= 2'd0;
-                end else if (espill_clear_c) begin
-                    espill_cnt_q <= 2'd0;
-                end else if (emit_spill_busy_w) begin
-                    if (out_ready_i) begin
-                        if ((EMIT_W == 1) && !espill_use_wide_c) begin
-                            espill_cnt_q <= espill_cnt_q - 2'd1;
-                        end else begin
-                            // Active width >= 2 drains 1..2 spilled uops in 1 cycle
-                            espill_cnt_q <= 2'd0;
+                end else if (cold_en_i) begin
+                    if (espill_clear_c) begin
+                        espill_cnt_q <= 2'd0;
+                    end else if (emit_spill_busy_w) begin
+                        if (out_ready_i) begin
+                            if ((EMIT_W == 1) && !espill_use_wide_c) begin
+                                espill_cnt_q <= espill_cnt_q - 2'd1;
+                            end else begin
+                                // Active width >= 2 drains 1..2 spilled uops in 1 cycle
+                                espill_cnt_q <= 2'd0;
+                            end
                         end
+                    end else if (espill_cap_en_c) begin
+                        espill_cnt_q <= ovf1_v_c ? 2'd2 : 2'd1;
                     end
-                end else if (espill_cap_en_c) begin
-                    espill_cnt_q <= ovf1_v_c ? 2'd2 : 2'd1;
                 end
             end
 
             always_ff @(posedge clk_i) begin : ff_espill_payload
-                if (emit_spill_busy_w && out_ready_i && (EMIT_W == 1) && !espill_use_wide_c) begin
+                if (cold_en_i && emit_spill_busy_w && out_ready_i && (EMIT_W == 1) && !espill_use_wide_c) begin
                     espill_uop0_q <= espill_uop1_q;
-                end else if (espill_cap_en_c) begin
+                end else if (cold_en_i && espill_cap_en_c) begin
                     espill_uop0_q <= ovf0_u_c;
                     espill_uop1_q <= ovf1_u_c;
                 end

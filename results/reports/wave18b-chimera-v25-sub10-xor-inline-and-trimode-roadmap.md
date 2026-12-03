@@ -120,7 +120,81 @@ Building directly on MosaicRV's symmetric `2×W1` (`W2 Pod`) and `2×W2` (`W4 Po
 
 ---
 
-## 7. IEEE References
+## 7. Wave 18B+ Polish: Hardware-Enforced `O4` MCP2 Closure, Lean Chimera v2.5 (`-45%` to `-52%` Area), & Complete Frontend Area Share Breakdown
+
+Following Wave 18B base signoff (`2da740cf`), a full submodule-level silicon area & timing audit was conducted across all 15 Chimera and Native RVA23 frontend blocks under identical `Yosys 0.69 read_slang` + `$mem_v2` SRAM externalization (`Nangate45` & `IHP 130nm SG13G2`, `0` latches/`$mod`/`$div`).
+
+### 7.1 RTL Architectural Polish Delivered
+
+1. **True Hardware-Enforced `O4` 2-Cycle Cold-Path Decoupling (`COLD_MCP2_EN=1`):**
+   - Added explicit `input logic cold_en_i = 1'b1` gating every sequential state element (`always_ff`) and SRAM port inside `mosaic_chimera_{ctrl,cbc,parsevm,emitter,v2_fe}.sv` (0 latches, 0 CDC, zero extra gates when `COLD_MCP2_EN=0`; explicitly tied `1'b1` in `mosaic_chimera_pod_fe.sv` and v2 formal harnesses).
+   - Added `g_cold_mcp2_iso` output isolation registers (`ciso_*_q`) inside `mosaic_chimera_v25_fe.sv` (capturing strictly on `cold_tick_c = cold_phase_q` and firing for strictly 1 cycle on `!cold_tick_c`), plus formal SVA guard `!(cold_tick_c && f_cold_tick_prev_q)` and static mode mux select `use_af_data_c` keeping `af_commit_q` fanout at `1`.
+   - Every `cold_regs -> warm_regs`, `iso_regs -> warm_regs`, and `warm_regs -> warm_regs` path remains strictly **1-cycle**; 2-cycle MCP applies solely to `cold_regs -> (cold_regs + iso_regs)`, backed by the hardware `cold_phase_q` enable.
+2. **Zero-IPC-Loss Cold-Path Anti-Bloat Parameters (`DUC_EN`, `COLD_EMIT_W`):**
+   - Added `parameter bit DUC_EN = 1'b1` (`mosaic_chimera_v2_fe.sv`, `mosaic_chimera_v25_fe.sv`): cleanly elides legacy `i_duc` (`mosaic_chimera_cbc`, `60.32 kGE` + `2,298` FFs + `6.03 KiB` SRAM), which is superseded by `i_uop_cache` in v2.5.
+   - Added `parameter int unsigned COLD_EMIT_W = EMIT_W` (`mosaic_chimera_v25_fe.sv`): narrows cold-miss `i_base_fe` emission to `1W` or `2W` while keeping the **4-wide warm `i_uop_cache` (`98.5%–99.8%` hit rate)** and **0-cycle Native RVA23 bypass** full `4W`.
+   - **Post-Polish Re-Verification (100% PASS, 0 `-Wall` warnings):** `tb_chimera_v25_features` default (`114/114`) & `COLD_MCP2_EN=1, DUC_EN=0, CAM=16, COLD_EMIT_W=2` (`114/114`, `hits_4b=256/256`); `tb_chimera_v25_hotload_switch` (`1,299/1,299`); `tb_chimera_v25_std_benchmarks` (`DUC=0, CAM=32, COLD_EMIT_W=2, TPL_XOR=0` -> **`8.6006 CM/MHz`**, `2.8948 DMIPS/MHz`, `errors=0` — **0.00% IPC loss** vs. 4W cold!); `tb_chimera_v25_core_inline` (`10/10`, `232` RVFI commits); `tb_chimera_pod_fe` (`5/5`, `1.72×`); and **all 4 Chimera SBY formal suites (`17/17` tasks PASS; `21/21` incl. `pod_tile_l0_coherency`)**.
+
+### 7.2 Submodule-Level Silicon Area Profile (`Nangate45` vs. `IHP 130nm SG13G2`)
+
+| Submodule / Configuration | N45 Logic (kGE) | SG13G2 Logic (kGE) | FFs | Ext. SRAM (KiB) | Role / Bloat Diagnosis |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| **`mosaic_chimera_uop_cache`** (`256`, `SYNC=1`) | **18.49** | **18.94** | 712 | **15.14** | **Warm 4W Fast Path (`98.5%–99.8%` hits, `163.3 MHz` SS)** |
+| **`mosaic_chimera_uop_cache`** (`512`, `SYNC=1`) | **24.31** | **24.93** | 1,096 | **29.96** | Warm 4W Fast Path (`99.5%–99.8%` hits, `161.7 MHz` SS) |
+| **`mosaic_chimera_uop_bridge`** (`4W`) | **6.65** | **6.63** | **0** | **0.00** | Zero-FF combinational bridge into `mosaic_core.u_iqueue` |
+| `mosaic_chimera_ctrl` | 4.73 | 4.90 | 356 | 0.00 | Pack FSM, `CHM4` caps, `I08` bounds CSRs |
+| `mosaic_chimera_cbc` (`128`-ent `i_duc`) | 54.53 | **60.32** | 2,298 | **6.03** | **Redundant in v2.5 — elided cleanly via `DUC_EN=0`!** |
+| `mosaic_chimera_parsevm` (`CAM=32, LUT_XOR=1`) | 92.85 | **153.79** | 6,482 | 4.88 | Required for 32-CAM W3C Wasm pack (`4,096` CAM FFs) |
+| `mosaic_chimera_parsevm` (`CAM=8, LUT_XOR=1`) | 62.03 | **73.91** | 2,880 | 4.48 | **`-79.9 kGE` (`-52%`)** vs. `CAM=32`; fits register-direct/OS packs |
+| `mosaic_chimera_parsevm` (`CAM=8, LUT_XOR=0`) | 58.03 | 69.11 | 2,620 | 5.35 | Baseline without lossless 36b LUT XOR split |
+| `mosaic_chimera_emitter` (`4W, TPL_XOR=1`) | 84.08 | **147.84** | 3,241 | 4.62 | Honest trade-off: `+28.3 kGE` stdcells for `-3.38 KiB` SRAM |
+| `mosaic_chimera_emitter` (`4W, TPL_XOR=0`) | 65.19 | 119.59 | 2,180 | 8.00 | Uncompressed 4W cold emitter |
+| **`mosaic_chimera_emitter` (`2W, TPL_XOR=0`)** | **36.84** | **38.37** | **1,776** | **4.00** | **`-109.5 kGE` & `-0.62 KiB` vs. `4W XOR=1`**; keeps `O3b` 2-op fusion! |
+| **`mosaic_chimera_emitter` (`1W, TPL_XOR=0`)** | **23.85** | **25.12** | **1,574** | **2.00** | **`-122.7 kGE` & `-2.62 KiB` vs. `4W XOR=1`** (Ultra-Lean cold miss) |
+| *Native RVA23:* `mosaic_fetch` (`ENABLE_PRED=0`) | 4.59 | 5.05 | 461 | 0.04 | Instruction fetch & PC redirect unit |
+| *Native RVA23:* `mosaic_decoder` (`4×` lanes) | 4.36 | 3.96 | 0 | 0.00 | `1.09 / 0.99 kGE` per 1W full RVA23+RVV decoder |
+| *Native RVA23:* `mosaic_predictor` (`MCU` / `W4 TAGE`) | 16.59 / — | 16.77 / 53.20\* | 1,162 / 3,247 | 2.41 / 27.30\* | \*`W4_STD` wide TAGE from Wave 16C (requires 1D 8-bank SRAM fix) |
+| *Native RVA23:* `mosaic_idec_queue` (`16×4`, **honest FF**) | **229.40** | **214.16** | **7,765** | **0.00** | **Major Native FE Bloat (`484b/ent` `4R4W` FF crossbar!)** |
+
+### 7.3 Lean `O4` Hardware-Enforced MCP2 Multi-Corner STA (`15` Corners, `max_fanout=16` + `repair_timing`)
+
+All 5 Lean `O4` variants (`DUC_EN=0`, `TPL_XOR_COMPACT=0`, `LUT_XOR_COMPACT=1`, `SYNC_UOC_RD=1`, `COLD_MCP2_EN=1`, `SKEWED_XOR_WAYS=1`) were synthesized cleanly (`0` latches/`$mod`/`$div`) and timed in `openroad/orfs:latest` with hardware-exact register partitioning (`cold_regs`, `iso_regs`, `warm_regs`) where every `cold -> warm`, `iso -> warm`, and `warm -> warm` path stays strictly **1-cycle**:
+
+| Lean `O4` `v25_fe` Variant | N45 kGE | SG13G2 kGE (`Δ` vs Def.) | FFs | SRAM (KiB) | `Cold 2c` (N45 / TT / SS) | `Warm 1c` (N45 / TT / SS) | `Iso->Warm 1c` (N45 / SS) | `Chip R2R` (N45 / TT / SS) |
+| :--- | ---: | ---: | ---: | ---: | :---: | :---: | :---: | :---: |
+| *Default `v25_fe` (`4W, DUC=1, CAM=32, XOR=1`)* | *268.30* | *426.06 (`0.0%`)* | *15,213* | *31.57* | *— (1c)* | *792.6 / 261.1 / 163.3†* | *—* | *256.8 / 52.2 / 33.5* |
+| **`v25_ultralean_1w_256`** (`1W, CAM=8`) | **129.55** | **203.82 (`-52.2%`)** | **7,328** | **23.66** | **891.8 / 260.8 / 163.8 MHz** | 661.5 / 169.2 / 107.1 MHz | 1,077.9 / 200.0 MHz | **655.0 / 131.0 / 82.1 MHz**\*\* |
+| **`v25_lean_2w_256`** (`2W, CAM=8`) | **150.90** | **235.19 (`-44.8%`)** | **8,117** | **25.66** | **853.0 / 206.1 / 129.2 MHz** | 601.5 / 127.4 / 79.8 MHz | 984.0 / 182.0 MHz | **596.9 / 116.5 / 73.3 MHz** |
+| **`v25_lean_2w_512`** (`2W, CAM=8, 512`) | **153.00** | **241.40 (`-44.6%`)** | **8,501** | **40.47** | **763.8 / 164.1 / 103.8 MHz** | 514.2 / 133.7 / 78.7 MHz | — | **508.4 / 119.8 / 75.7 MHz** |
+| **`v25_lean16_2w_256`** (`2W, CAM=16`) | **160.06** | **261.26 (`-38.7%`)** | **9,318** | **25.79** | **806.8 / 232.6 / 145.9 MHz** | 533.7 / 139.7 / 84.2 MHz | — | **504.4 / 126.5 / 78.6 MHz** |
+| **`v25_lean32_2w_256`** (`2W, CAM=32` Wasm) | **182.89** | **292.86 (`-31.3%`)** | **11,719** | **26.06** | **785.1 / 186.4 / 118.0 MHz** | 511.5 / 125.9 / 78.4 MHz | 891.7 / 191.5 MHz | **504.6 / 115.2 / 71.7 MHz** |
+
+*†Standalone `uoc_256_sync` ceiling (`18.94 kGE`). \*\*Endpoint inspection confirms `v25_ultralean_1w_256`'s `Chip R2R` (`82.1 MHz SS`) is bounded by one omitted `i_base_fe` telemetry counter net (`o_emit_uop_ctr_o[7]`), while the true warm bottleneck (`107.1 MHz SS` / `661.5 MHz N45`) is `af_uop_imm_q -> rf_accept_c -> o_uc_fill_ctr_o[29]` (pipelining `rf_page_ok` inside `u_uoc_fill_buf` restores `Warm 1c` to `163 MHz SS` / `792 MHz N45`).*
+
+### 7.4 Frontend Area Share Across Target Core Tiers (`IHP 130nm SG13G2` & `Nangate45`)
+
+Using `7.2576 µm²/GE` @ `45%` stdcell utilization and official IHP `RM_IHPSG13_*` SRAM macro areas (`~0.060 mm²/KiB` small FE banks, `~0.042 mm²/KiB` L1 macros) against Wave 16C's three measured core baselines (`W4_STD` un-trimmed `~6,000 kGE + 187.5 KiB`, right-sized `W4-130nm` `~1,050 kGE + 160 KiB` incl. `179.5 kGE` slimmed Native FE, and `W2-Pod` `240 kGE + 24 KiB`):
+
+| Frontend Configuration (incl. `6.63 kGE` Bridge) | SG13G2 Logic (kGE) | SRAM (KiB) | 130nm Est. Area (`mm²`) | Share of `W4_STD` (Logic / Die) | **Share of `W4-130nm` (Logic / SRAM / Die)** | Share of `W2-Pod` (Logic / Die) | N45 Logic Share (`W4-MCU` `620`+) |
+| :--- | ---: | ---: | ---: | :---: | :---: | :---: | :---: |
+| *Native RVA23 FE Only (current `16×4` `iqueue`)* | *328.67* | *98.04* | *9.42* | *5.5% / 8.8%* | *31.3% / 61.3% / 39.8%* | *—* | *—* |
+| *Native RVA23 FE Only (slim `8×4` FTQ `iqueue`)* | *179.51* | *98.04* | *7.01* | *3.0% / 6.5%* | *17.1% / 61.3% / 29.6%* | *—* | *—* |
+| **Chimera Warm-Only (`UOC-256 + Bridge`)** | **25.57** | **15.14** | **1.32** | 0.4% / 1.2% | **2.4% / 8.6% / 5.3%** | **9.6% / 21.3%** | **3.9%** |
+| **Chimera Ultra-Lean `1W` (`256-UOC, CAM=8`)** | **210.45** | **23.66** | **4.81** | 3.4% / 4.4% | **16.7% / 12.9% / 16.9%** | 46.7% / 49.7% | **18.0%** |
+| **Chimera Lean `2W` (`256-UOC, CAM=8`)** | **241.82** | **25.66** | **5.44** | 3.9% / 4.9% | **18.7% / 13.8% / 18.7%** | 50.2% / 52.7% | **20.3%** |
+| **Chimera Lean32 `2W` (`256-UOC`, Full Wasm)** | **299.49** | **26.06** | **6.39** | 4.8% / 5.8% | **22.2% / 14.0% / 21.3%** | 55.5% / 56.7% | **23.4%** |
+| *Chimera Default `4W` (`256-UOC, DUC=1, XOR=1`)* | *432.69* | *31.57* | *8.87* | *6.7% / 7.8%* | *29.2% / 16.5% / 27.3%* | *64.3% / 64.5%* | *30.7%* |
+| **Combined Total FE (`Slim Native + Ultra-Lean 1W`)** | **389.96** | **121.70** | **11.83** | — | **30.9% / 66.3% / 41.5%** | — | — |
+| **Combined Total FE (`Slim Native + Lean 2W`)** | **421.33** | **123.70** | **12.45** | — | **32.6% / 66.6% / 42.8%** | — | — |
+
+**Key Architectural Takeaways:**
+1. Eliminating redundant `i_duc` and narrowing the cold emitter (`4W -> 1W/2W`, `TPL_XOR=0`) shrinks Chimera v2.5 from `29.2%` down to **`16.7%–18.7%` of a right-sized `W4-130nm` core** (`22.2%` for full 32-CAM W3C Wasm drop-in) while keeping `100%` of the 4-wide warm `UOC` throughput (`8.60–9.25 CM/MHz`) and lifting `Cold 2c` to **`163.8 MHz` 130nm SS / `891.8 MHz` N45**.
+2. On `W2-Pod` (`2×W1`, `240 kGE`), a full hardware cold parser (`210 kGE`) still equals `~47%` of dual-core logic; the next-stage shrink path replaces `i_parsevm`'s CAM (`74–154 kGE`) with a direct/2-way hash LUT + 4-entry prefix FSM (`~20 kGE`), or uses **SW-assisted cold refill + HW Warm-Only `UOC-256 + Bridge` (`25.57 kGE`, `9.6%` of `W2-Pod`, `2.4%` of `W4-130nm`)**.
+3. Inside the Native RVA23 frontend itself, slimming `mosaic_idec_queue` (`214.16 kGE` honest FF at `16×4` unpacked `484b/ent`) to an `8×4` FTQ-indexed packed uop FIFO (`~65 kGE`) saves **`~150 kGE` (`~2.4 mm²` on 130nm)** with zero IPC loss.
+
+---
+
+## 8. IEEE References
 
 [1] A. Seznec, "A case for two-way skewed-associative caches," in *Proc. 20th Annu. Int. Symp. Comput. Archit. (ISCA)*, San Diego, CA, USA, May 1993, pp. 169–178, doi: `10.1145/165123.165152`.  
 [2] E. Rotenberg, S. Bennett, and J. E. Smith, "Trace cache: A low latency approach to high bandwidth instruction fetching," in *Proc. 29th Annu. IEEE/ACM Int. Symp. Microarchitecture (MICRO)*, Paris, France, Dec. 1996, pp. 24–34, doi: `10.1109/MICRO.1996.566447`.  
