@@ -299,7 +299,10 @@ module w4_chimera_mpu_tilelink_top #(
       .rvfi_mem_size_o     (rvfi_mem_size_o),
       .rvfi_csr_we_o       (rvfi_csr_we_o),
       .rvfi_csr_addr_o     (rvfi_csr_addr_o),
-      .rvfi_csr_wdata_o    (rvfi_csr_wdata_o)
+      .rvfi_csr_wdata_o    (rvfi_csr_wdata_o),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .chimera_inj_ready_o ()
+      /* verilator lint_on PINCONNECTEMPTY */
   );
 
   w4_chimera_mpu_tilelink_bridge #(

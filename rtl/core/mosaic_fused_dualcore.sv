@@ -84,9 +84,10 @@ localparam int unsigned DROB_Q_PTR_W     = $clog2(DROB_Q_N);
 localparam int unsigned DROB_Q_CNT_W     = $clog2(DROB_Q_N + 1);
 
 module mosaic_fused_dualcore #(
-    parameter logic [63:0] CORE0_RESET_PC = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
-    parameter logic [63:0] CORE1_RESET_PC = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
-    parameter int unsigned BASE_WIDTH     = FUS_RET_N
+    parameter logic [63:0] CORE0_RESET_PC       = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
+    parameter logic [63:0] CORE1_RESET_PC       = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
+    parameter int unsigned BASE_WIDTH           = FUS_RET_N,
+    parameter bit          ENABLE_TRIMODE_DCLS  = 1'b0
 ) (
     input  logic                          clk,
     input  logic                          rst,
@@ -307,9 +308,14 @@ module mosaic_fused_dualcore #(
     // ablation control, & GPR debug index (default-valued inputs ONLY so every
     // unmodified legacy caller such as `sim/tb/mosaic_wave10e_tb.sv` compiles
     // with 0 Verilator `-Wall` PINMISSING warnings!).
-    input  logic                          pod_exec_en_i = 1'b0,
-    input  logic                          pod_steer_en_i = 1'b1,
-    input  logic [4:0]                    pod_dbg_reg_idx_i = 5'd0
+    input  logic                          pod_exec_en_i        = 1'b0,
+    input  logic                          pod_steer_en_i       = 1'b1,
+    input  logic [4:0]                    pod_dbg_reg_idx_i    = 5'd0,
+    // Wave 20A ARCH-P0-14: Optional Tri-Mode DCLS Lockstep Control Hooks (default 0)
+    input  logic                          lockstep_req_i       = 1'b0,
+    input  logic                          lockstep_exit_req_i  = 1'b0,
+    input  logic                          lockstep_hard_lock_i = 1'b0,
+    input  logic                          safety_rst_n_i       = 1'b1
 );
 
   localparam int unsigned FUS_HART0_PARAM = int'(FUS_HART_W'(0));
@@ -524,12 +530,130 @@ module mosaic_fused_dualcore #(
   assign o_fusion_state_o  = fusion_state;
   assign o_fusion_active_o = fusion_active;
 
+  logic       dcls_l0_lockstep_mode_w;
+  logic       dcls_l0_flash_inv_w;
+  logic       dcls_s0_admit_hold_w;
+  logic       dcls_s1_admit_hold_w;
+
   // Hold admission during FS_STOP_ADMIT(1), FS_DRAIN_EXPORT(2), FS_SPLIT_DRAIN(4), FS_RESTORE(5)
   assign fusion_trans_hold = (fusion_state == 3'd1) || (fusion_state == 3'd2) ||
                              (fusion_state == 3'd4) || (fusion_state == 3'd5);
-  assign c0_admit_hold     = fusion_trans_hold || !core_en_i[0] || pod_exec_en_i;
+  assign c0_admit_hold     = fusion_trans_hold || !core_en_i[0] || pod_exec_en_i || dcls_s0_admit_hold_w;
   assign c1_admit_hold     = fusion_trans_hold || !core_en_i[1] ||
-                             (fusion_active && !fused_donor_exec_en_i) || pod_exec_en_i;
+                             (fusion_active && !fused_donor_exec_en_i) || pod_exec_en_i || dcls_s1_admit_hold_w;
+
+  generate
+    if (ENABLE_TRIMODE_DCLS) begin : g_trimode_dcls
+      /* verilator lint_off PINCONNECTEMPTY */
+      mosaic_trimode_dcls_ctrl #(
+          .TIME_SKEW (2),
+          .IRQ_W     (16),
+          .XLEN      (FUS_XLEN),
+          .RET_W     (1)
+      ) u_trimode_dcls (
+          .clk_i                 (clk),
+          .safety_rst_n_i        (safety_rst_n_i),
+          .fuse_req_i            (fuse_req_i),
+          .split_req_i           (split_req_i),
+          .lockstep_req_i        (lockstep_req_i),
+          .lockstep_exit_req_i   (lockstep_exit_req_i),
+          .lockstep_hard_lock_i  (lockstep_hard_lock_i),
+          .sw_coop_ack_i         (sw_coop_ack_i),
+          .pending_obligations_i (pending_obligations_i),
+          .h0_asid_i             (asid_override_en_i ? c0_asid_override_i : c0_arch_asid),
+          .h1_asid_i             (asid_override_en_i ? c1_asid_override_i : c1_arch_asid),
+          .s0_inflight_busy_i    (pod_exec_en_i ? pod_s0_busy_c : c0_inflight_busy),
+          .s1_inflight_busy_i    (pod_exec_en_i ? pod_s1_busy_c : c1_inflight_busy),
+          .sync_state_done_i     (1'b1),
+          .pod_irq_vec_i         (16'd0),
+          .pod_mtime_i           (64'd0),
+          .pod_imem_rsp_v_i      (c0_imem_rsp_valid_i),
+          .pod_imem_rsp_data_i   (c0_imem_rsp_rdata_i),
+          .pod_dmem_rsp_v_i      (c0_dmem_rsp_valid_i),
+          .pod_dmem_rsp_data_i   (c0_dmem_rsp_rdata_i),
+          .s0_irq_vec_o          (),
+          .s0_mtime_o            (),
+          .s0_imem_rsp_v_o       (),
+          .s0_imem_rsp_data_o    (),
+          .s0_dmem_rsp_v_o       (),
+          .s0_dmem_rsp_data_o    (),
+          .s1_irq_vec_o          (),
+          .s1_mtime_o            (),
+          .s1_imem_rsp_v_o       (),
+          .s1_imem_rsp_data_o    (),
+          .s1_dmem_rsp_v_o       (),
+          .s1_dmem_rsp_data_o    (),
+          .s0_retire_valid_i     (c0_retire_cnt != {FUS_CNT_W{1'b0}}),
+          .s0_retire_pc_i        (c0_arch_pc),
+          .s0_retire_rd_i        (5'd0),
+          .s0_retire_val_i       (64'd0),
+          .s0_store_valid_i      (c0_dmem_req_valid_o && c0_dmem_req_we_o),
+          .s0_store_addr_i       (c0_dmem_req_addr_o),
+          .s0_store_data_i       (c0_dmem_req_wdata_o),
+          .s0_store_strb_i       (c0_dmem_req_wstrb_o),
+          .s0_csr_we_i           (1'b0),
+          .s0_csr_addr_i         (12'd0),
+          .s0_csr_val_i          (64'd0),
+          .s0_trap_valid_i       (c0_trap_valid),
+          .s0_trap_cause_i       (6'd0),
+          .s0_chimera_oob_i      (1'b0),
+          .s1_retire_valid_i     (c1_retire_cnt != {FUS_CNT_W{1'b0}}),
+          .s1_retire_pc_i        (c1_arch_pc),
+          .s1_retire_rd_i        (5'd0),
+          .s1_retire_val_i       (64'd0),
+          .s1_store_valid_i      (c1_dmem_req_valid_o && c1_dmem_req_we_o),
+          .s1_store_addr_i       (c1_dmem_req_addr_o),
+          .s1_store_data_i       (c1_dmem_req_wdata_o),
+          .s1_store_strb_i       (c1_dmem_req_wstrb_o),
+          .s1_csr_we_i           (1'b0),
+          .s1_csr_addr_i         (12'd0),
+          .s1_csr_val_i          (64'd0),
+          .s1_trap_valid_i       (c1_trap_valid),
+          .s1_trap_cause_i       (6'd0),
+          .s1_chimera_oob_i      (1'b0),
+          .ecc_dbe_i             (1'b0),
+          .selftest_en_i         (1'b0),
+          .inj_err_i             (1'b0),
+          .inj_field_sel_i       (3'd0),
+          .inj_fsm_seu_i         (1'b0),
+          .ext_store_valid_o     (),
+          .ext_store_addr_o      (),
+          .ext_store_data_o      (),
+          .ext_store_strb_o      (),
+          .fsm_state_code_o      (),
+          .legacy_fusion_state_o (),
+          .active_mode_o         (),
+          .admit_hold_o          (),
+          .s0_admit_hold_o       (dcls_s0_admit_hold_w),
+          .s1_admit_hold_o       (dcls_s1_admit_hold_w),
+          .s0_uarch_rst_o        (),
+          .s1_uarch_rst_o        (),
+          .irq_mask_o            (),
+          .l0_flash_inv_o        (dcls_l0_flash_inv_w),
+          .l0_snoop_en_o         (),
+          .l0_lockstep_mode_o    (dcls_l0_lockstep_mode_w),
+          .pred_lockstep_clear_o (),
+          .bus_clamp_o           (),
+          .safe_fault_o          (),
+          .lockstep_locked_o     (),
+          .protocol_reject_o     (),
+          .err_dr_o              (),
+          .fault_cause_mask_o    (),
+          .o_lockstep_cyc_o      (),
+          .o_fault_cnt_o         ()
+      );
+      /* verilator lint_on PINCONNECTEMPTY */
+    end else begin : g_trimode_dcls_off
+      assign dcls_l0_lockstep_mode_w = 1'b0;
+      assign dcls_l0_flash_inv_w     = 1'b0;
+      assign dcls_s0_admit_hold_w    = 1'b0;
+      assign dcls_s1_admit_hold_w    = 1'b0;
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire _unused_dcls_hooks = &{1'b0, lockstep_req_i, lockstep_exit_req_i,
+                                  lockstep_hard_lock_i, safety_rst_n_i};
+      /* verilator lint_on UNUSEDSIGNAL */
+    end
+  endgenerate
 
   mosaic_core_fusion #(
       .RECONFIG_CYCLES (4),
@@ -2025,7 +2149,8 @@ module mosaic_fused_dualcore #(
       .clk_i                    (clk),
       .rst_i                    (rst),
       .fusion_state_i           (fusion_state),
-      .flash_inv_i              (1'b0),
+      .flash_inv_i              (dcls_l0_flash_inv_w),
+      .lockstep_mode_i          (dcls_l0_lockstep_mode_w),
       .mode_fused_o             (pod_l0_mode_fused_w),
       .barrier_clean_o          (pod_l0_barrier_clean_w),
       .s0_req_valid_i           (pod_exec_en_i && pod_l0_s0_req_valid_c),

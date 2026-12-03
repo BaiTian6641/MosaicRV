@@ -180,7 +180,9 @@ module mosaic_csr #(
     // Wave 20A: Parameterized hardware 16 KiB page granule enable (`PG16K`).
     // Default 1'b1 exposes runtime M-mode control bit `mcfg_mmu[0]` (0x7C2,
     // reset 0 = standard 4 KiB granule, 100% bit-exact out-of-the-box).
+    /* verilator lint_off UNUSEDPARAM */
     parameter bit          ENABLE_PG16K   = 1'b1,
+    /* verilator lint_on UNUSEDPARAM */
     localparam int unsigned RETIRE_COUNT_W =
         $clog2(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH + 1)
 ) (
@@ -517,7 +519,9 @@ module mosaic_csr #(
   localparam logic [11:0] CSR_MCFG_ZTSO = 12'h7C1;
   // Wave 20A: Machine custom RW CSR `mcfg_mmu` (0x7C2). Bit [0] = `pg16k_en_q`
   // (reset 0 = standard 4 KiB granule; 1 = 16 KiB granule when ENABLE_PG16K=1).
+  /* verilator lint_off UNUSEDPARAM */
   localparam logic [11:0] CSR_MCFG_MMU  = 12'h7C2;
+  /* verilator lint_on UNUSEDPARAM */
 
   function automatic logic [1:0] canonical_pmm(input logic [1:0] pmm);
 `ifdef MOSAIC_CSR_MUTANT_PMM_NO_WARL

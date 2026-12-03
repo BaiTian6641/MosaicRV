@@ -50,7 +50,10 @@ module w4_chimera_mpu_top #(
     localparam int unsigned RET_N         = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH,
     localparam int unsigned LQ_N          = mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES,
     localparam int unsigned LQ_IDX_W      = (LQ_N <= 1) ? 1 : $clog2(LQ_N),
-    localparam int unsigned MEM_ID_W      = $bits(mosaic_uop_pkg::uop_id_t)
+    localparam int unsigned MEM_ID_W      = $bits(mosaic_uop_pkg::uop_id_t),
+    localparam int unsigned DEC_W         = mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH,
+    localparam int unsigned GRP_CNT_W     = (DEC_W <= 1) ? 1 : $clog2(DEC_W + 1),
+    localparam int unsigned CTL_W         = $bits(mosaic_pkg::decode_ctl_t)
 ) (
     // --------------------------------------------------- Clock & Reset
     input  logic                          clk_i,
@@ -166,7 +169,16 @@ module w4_chimera_mpu_top #(
     output logic [RET_N-1:0]              rvfi_csr_we_o,
     output logic [RET_N*12-1:0]           rvfi_csr_addr_o,
     output logic [RET_N*XLEN-1:0]         rvfi_csr_wdata_o,
-    input  logic                          pg16k_en_i = 1'b0
+    input  logic                          pg16k_en_i          = 1'b0,
+    // Wave 20A ARCH-P0-14: Optional direct inline Chimera u-op bridge injection
+    input  logic                          chimera_inj_en_i    = 1'b0,
+    input  logic                          chimera_inj_valid_i = 1'b0,
+    input  logic [GRP_CNT_W-1:0]          chimera_inj_count_i = '0,
+    input  logic [DEC_W*XLEN-1:0]         chimera_inj_pc_i    = '0,
+    input  logic [DEC_W*CTL_W-1:0]        chimera_inj_ctl_i   = '0,
+    input  logic [DEC_W*3-1:0]            chimera_inj_len_i   = '0,
+    input  logic [DEC_W*32-1:0]           chimera_inj_bits_i  = '0,
+    output logic                          chimera_inj_ready_o
 );
 
   // ----------------------------------------- Product Identity & Geometry Lock
@@ -742,7 +754,14 @@ module w4_chimera_mpu_top #(
       .o_fe_policy_eff_o    (),
       .o_fe_fus_ext_ctr     (),
       .o_fe_lb_multibr_hit_ctr (),
-      .chimera_inj_ready_o     (),
+      .chimera_inj_en_i        (chimera_inj_en_i),
+      .chimera_inj_valid_i     (chimera_inj_valid_i),
+      .chimera_inj_count_i     (chimera_inj_count_i),
+      .chimera_inj_pc_i        (chimera_inj_pc_i),
+      .chimera_inj_ctl_i       (chimera_inj_ctl_i),
+      .chimera_inj_len_i       (chimera_inj_len_i),
+      .chimera_inj_bits_i      (chimera_inj_bits_i),
+      .chimera_inj_ready_o     (chimera_inj_ready_o),
       .chimera_ztso_en_i       (ztso_force_en_i),
       .pg16k_en_i              (pg16k_en_i),
       .ztso_replay_valid_i     (ztso_replay_valid_o),

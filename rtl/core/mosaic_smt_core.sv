@@ -307,7 +307,10 @@ module mosaic_smt_core #(
     output logic                                o_h0_to_h1_smc_inv_all_o,
     output logic                                o_h1_to_h0_smc_inv_valid_o,
     output logic [63:0]                         o_h1_to_h0_smc_inv_addr_o,
-    output logic                                o_h1_to_h0_smc_inv_all_o
+    output logic                                o_h1_to_h0_smc_inv_all_o,
+    // Wave 20A ARCH-P1-04: Per-hart dynamic Chimera Ztso memory-ordering forwarding
+    input  logic                                h0_chimera_ztso_en_i   = 1'b0,
+    input  logic                                h1_chimera_ztso_en_i   = 1'b0
 );
 
   localparam int unsigned SMT_HART0_PARAM = int'(SMT_HART_W'(0));
@@ -1238,7 +1241,8 @@ module mosaic_smt_core #(
       .chimera_inj_ctl_i        (h0_inj_ctl_eff_c),
       .chimera_inj_len_i        (h0_inj_len_eff_c),
       .chimera_inj_bits_i       (h0_inj_bits_eff_c),
-      .chimera_inj_ready_o      (h0_core_inj_ready_w)
+      .chimera_inj_ready_o      (h0_core_inj_ready_w),
+      .chimera_ztso_en_i        (h0_chimera_ztso_en_i)
   );
 
   mosaic_core #(
@@ -1631,7 +1635,8 @@ module mosaic_smt_core #(
       .chimera_inj_ctl_i        (h1_inj_ctl_eff_c),
       .chimera_inj_len_i        (h1_inj_len_eff_c),
       .chimera_inj_bits_i       (h1_inj_bits_eff_c),
-      .chimera_inj_ready_o      (h1_core_inj_ready_w)
+      .chimera_inj_ready_o      (h1_core_inj_ready_w),
+      .chimera_ztso_en_i        (h1_chimera_ztso_en_i)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

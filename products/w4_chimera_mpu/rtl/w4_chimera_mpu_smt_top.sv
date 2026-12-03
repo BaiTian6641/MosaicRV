@@ -29,7 +29,8 @@ module w4_chimera_mpu_smt_top #(
     parameter logic [63:0]                   HART0_RESET_PC  = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
     parameter logic [63:0]                   HART1_RESET_PC  = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
     parameter w4_chimera_mpu_pkg::w4_node_e  NODE            = w4_chimera_mpu_pkg::NODE_IHP_SG13G2,
-    parameter int unsigned                   RST_SYNC_STAGES = 2,
+    parameter int unsigned                   RST_SYNC_STAGES     = 2,
+    parameter bit                            ENABLE_DUAL_FE_HOOK = 1'b0,
     localparam int unsigned XLEN             = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned FETCH_N          = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING,
     localparam int unsigned REQ_ID_W         = (FETCH_N <= 1) ? 1 : $clog2(FETCH_N),
@@ -124,7 +125,18 @@ module w4_chimera_mpu_smt_top #(
     output logic                          h0_trap_valid_o,
     output logic                          h1_trap_valid_o,
     output logic [XLEN-1:0]               h0_arch_pc_o,
-    output logic [XLEN-1:0]               h1_arch_pc_o
+    output logic [XLEN-1:0]               h1_arch_pc_o,
+    // Wave 20A ARCH-P0-14 / ARCH-P1-04: Optional Dual-FE Co-Exec & Snoop hooks (default 0)
+    input  logic                          h0_chimera_ztso_en_i  = 1'b0,
+    input  logic                          h1_chimera_ztso_en_i  = 1'b0,
+    input  logic                          h0_ext_write_valid_i  = 1'b0,
+    input  logic [XLEN-1:0]               h0_ext_write_addr_i   = '0,
+    input  logic [3:0]                    h0_ext_write_bytes_i  = 4'd0,
+    input  logic                          h1_ext_write_valid_i  = 1'b0,
+    input  logic [XLEN-1:0]               h1_ext_write_addr_i   = '0,
+    input  logic [3:0]                    h1_ext_write_bytes_i  = 4'd0,
+    input  logic [1:0]                    dual_fe_qos_mode_i    = 2'd0,
+    input  logic                          dual_fe_coexec_en_i   = 1'b1
 );
 
   localparam bit SMT_GEOM_MATCH =
@@ -169,9 +181,13 @@ module w4_chimera_mpu_smt_top #(
 
   /* verilator lint_off PINCONNECTEMPTY */
   /* verilator lint_off PINMISSING */
+  logic smt_h0_smc_inv_v_w, smt_h0_smc_inv_all_w;
+  logic [63:0] smt_h0_smc_inv_addr_w;
+
   mosaic_smt_core #(
-      .HART0_RESET_PC (HART0_RESET_PC),
-      .HART1_RESET_PC (HART1_RESET_PC)
+      .HART0_RESET_PC      (HART0_RESET_PC),
+      .HART1_RESET_PC      (HART1_RESET_PC),
+      .ENABLE_DUAL_FE_HOOK (ENABLE_DUAL_FE_HOOK)
   ) u_smt_core (
       .clk                  (clk_i),
       .rst                  (rst_sync_c),
@@ -214,9 +230,9 @@ module w4_chimera_mpu_smt_top #(
       .h0_dmem_rsp_ready_o  (h0_dmem_rsp_ready_o),
       .h0_dmem_rsp_rdata_i  (h0_dmem_rsp_rdata_i),
       .h0_dmem_rsp_fault_i  (h0_dmem_rsp_fault_i),
-      .h0_ext_write_valid_i (1'b0),
-      .h0_ext_write_addr_i  (64'd0),
-      .h0_ext_write_bytes_i (4'd0),
+      .h0_ext_write_valid_i (h0_ext_write_valid_i),
+      .h0_ext_write_addr_i  (h0_ext_write_addr_i),
+      .h0_ext_write_bytes_i (h0_ext_write_bytes_i),
       .h1_imem_req_valid_o  (h1_imem_req_valid_o),
       .h1_imem_req_ready_i  (h1_imem_req_ready_i),
       .h1_imem_req_addr_o   (h1_imem_req_addr_o),
@@ -245,9 +261,9 @@ module w4_chimera_mpu_smt_top #(
       .h1_dmem_rsp_ready_o  (h1_dmem_rsp_ready_o),
       .h1_dmem_rsp_rdata_i  (h1_dmem_rsp_rdata_i),
       .h1_dmem_rsp_fault_i  (h1_dmem_rsp_fault_i),
-      .h1_ext_write_valid_i (1'b0),
-      .h1_ext_write_addr_i  (64'd0),
-      .h1_ext_write_bytes_i (4'd0),
+      .h1_ext_write_valid_i (h1_ext_write_valid_i),
+      .h1_ext_write_addr_i  (h1_ext_write_addr_i),
+      .h1_ext_write_bytes_i (h1_ext_write_bytes_i),
       .b_h0_req_valid_i     (1'b0),
       .b_h0_prefer_borrowed_i(1'b0),
       .b_h0_op_i            (3'd0),
@@ -275,8 +291,54 @@ module w4_chimera_mpu_smt_top #(
       .o_h0_trap_valid_o    (h0_trap_valid_o),
       .o_h1_trap_valid_o    (h1_trap_valid_o),
       .o_h0_arch_pc_o       (h0_arch_pc_o),
-      .o_h1_arch_pc_o       (h1_arch_pc_o)
+      .o_h1_arch_pc_o       (h1_arch_pc_o),
+      .o_h0_to_h1_smc_inv_valid_o (smt_h0_smc_inv_v_w),
+      .o_h0_to_h1_smc_inv_addr_o  (smt_h0_smc_inv_addr_w),
+      .o_h0_to_h1_smc_inv_all_o   (smt_h0_smc_inv_all_w),
+      .h0_chimera_ztso_en_i (h0_chimera_ztso_en_i),
+      .h1_chimera_ztso_en_i (h1_chimera_ztso_en_i)
   );
+
+  // Wave 20A ARCH-P0-14: Live Dual-FE Co-Execution Arbiter when ENABLE_DUAL_FE_HOOK=1
+  generate
+    if (ENABLE_DUAL_FE_HOOK) begin : g_dual_fe_arb_top
+      mosaic_dual_fe_arb #(
+          .HOST_W    (4),
+          .GUEST_W   (4),
+          .OUT_W     (4),
+          .PAYLOAD_W (64)
+      ) u_dual_fe_arb (
+          .clk_i                  (clk_i),
+          .rst_n_i                (!rst_sync_c),
+          .qos_mode_i             (dual_fe_qos_mode_i),
+          .coexec_en_i            (dual_fe_coexec_en_i),
+          .dual_backend_en_i      (1'b1),
+          .host_valid_i           (1'b0),
+          .host_lane_mask_i       (4'd0),
+          .host_pc_i              (256'd0),
+          .host_payload_i         (256'd0),
+          .host_hart_id_i         (2'd0),
+          .host_vmid_i            (8'd0),
+          .host_asid_i            (16'd0),
+          .guest_valid_i          (1'b0),
+          .guest_lane_mask_i      (4'd0),
+          .guest_pc_i             (256'd0),
+          .guest_payload_i        (256'd0),
+          .guest_hart_id_i        (2'd1),
+          .guest_vmid_i           (8'd0),
+          .guest_asid_i           (16'd0),
+          .host_store_valid_i     (smt_h0_smc_inv_v_w),
+          .host_store_addr_i      (smt_h0_smc_inv_addr_w),
+          .host_fence_i_i         (smt_h0_smc_inv_all_w),
+          .guest_uoc_inv_ready_i  (1'b1)
+      );
+    end else begin : g_dual_fe_arb_off
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire _unused_smt_dual_fe = &{1'b0, dual_fe_qos_mode_i, dual_fe_coexec_en_i,
+                                   smt_h0_smc_inv_v_w, smt_h0_smc_inv_addr_w, smt_h0_smc_inv_all_w};
+      /* verilator lint_on UNUSEDSIGNAL */
+    end
+  endgenerate
   /* verilator lint_on PINMISSING */
   /* verilator lint_on PINCONNECTEMPTY */
 
