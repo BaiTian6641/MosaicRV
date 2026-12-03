@@ -58,6 +58,7 @@ module trimode_dcls_safety_harness (
     input  logic        inj_fsm_seu_i
 );
     localparam logic [6:0] FS_INDEPENDENT   = 7'b0000_000;
+    localparam logic [6:0] FS_STOP_ADMIT    = 7'b0001_011;
     localparam logic [6:0] FS_FUSED_RUN     = 7'b0011_110;
     localparam logic [6:0] FS_LOCKSTEP_SYNC = 7'b0110_011;
     localparam logic [6:0] FS_LOCKSTEP_RUN  = 7'b0111_000;
@@ -73,7 +74,8 @@ module trimode_dcls_safety_harness (
     logic [6:0]  fsm_code;
     logic [2:0]  leg_state;
     logic [1:0]  act_mode, err_dr;
-    logic        admit_hold, s0_urst, s1_urst, irq_mask, l0_finv, l0_snoop, l0_ls;
+    logic        admit_hold, s0_admit_hold, s1_admit_hold;
+    logic        s0_urst, s1_urst, irq_mask, l0_finv, l0_snoop, l0_ls;
     logic        pred_clr, bus_clamp, safe_fault, ls_locked, proto_rej;
     logic [7:0]  fault_mask;
     logic [31:0] ls_cyc, fault_cnt;
@@ -157,6 +159,8 @@ module trimode_dcls_safety_harness (
         .legacy_fusion_state_o (leg_state),
         .active_mode_o         (act_mode),
         .admit_hold_o          (admit_hold),
+        .s0_admit_hold_o       (s0_admit_hold),
+        .s1_admit_hold_o       (s1_admit_hold),
         .s0_uarch_rst_o        (s0_urst),
         .s1_uarch_rst_o        (s1_urst),
         .irq_mask_o            (irq_mask),
@@ -199,8 +203,8 @@ module trimode_dcls_safety_harness (
             assert (f_state_inv == ~fsm_code);
             assert (f_codeword_ok);
 
-            // P1: Zero Corrupted Store Escape (I-089)
-            if (fsm_code == FS_LOCKSTEP_RUN && f_chk_armed &&
+            // P1: Zero Corrupted Store Escape (I-089) across BOTH RUN and EXIT drain
+            if ((fsm_code == FS_LOCKSTEP_RUN || fsm_code == FS_LOCKSTEP_EXIT) && f_chk_armed &&
                 (f_d0_st_v != s1_store_valid_i ||
                  (f_d0_st_v && (f_d0_st_addr != f_c1_st_addr ||
                                 f_d0_st_data != f_c1_st_data ||
@@ -210,7 +214,7 @@ module trimode_dcls_safety_harness (
                 assert (bus_clamp);
                 assert (^err_dr == 1'b0);
             end
-            if (fsm_code == FS_LOCKSTEP_RUN && ext_st_v) begin
+            if ((fsm_code == FS_LOCKSTEP_RUN || fsm_code == FS_LOCKSTEP_EXIT) && ext_st_v) begin
                 assert (f_chk_armed);
                 assert (f_d0_st_v && s1_store_valid_i);
                 assert (f_d0_st_addr == f_c1_st_addr);
@@ -256,15 +260,52 @@ module trimode_dcls_safety_harness (
                 assert (l0_ls);
             end
 
-            // P6: External IRQ Masked During Sync
+            // P6: External IRQ & Memory Responses Masked During Sync; uarch resets gated by both_idle
             if (fsm_code == FS_LOCKSTEP_SYNC) begin
                 assert (irq_mask);
                 assert (s0_irq_o == 16'd0);
+                assert (s1_irq_o == 16'd0);
+                assert (!s0_iv_o && !s0_dv_o);
+                assert (!s1_iv_o && !s1_dv_o);
+                if (s0_inflight_busy_i || s1_inflight_busy_i) begin
+                    assert (!s0_urst && !s1_urst);
+                end
             end
 
-            // Reachability covers across all 3 operating modes + fault containment + hard-lock
+            // P7: Staggered Admit Hold Consistency & Exit Drain Safety
+            assert (admit_hold == (s0_admit_hold || s1_admit_hold));
+            if (fsm_code == FS_LOCKSTEP_RUN && !f_chk_armed && !f_any_safety_fault) begin
+                assert (!s0_admit_hold && s1_admit_hold);
+            end
+            if (fsm_code == FS_LOCKSTEP_EXIT) begin
+                assert (s0_admit_hold);
+            end
+
+            // P8: Spurious S1 Activity During D-cycle Arming Window Immediately Faults
+            if ((fsm_code == FS_LOCKSTEP_RUN || fsm_code == FS_LOCKSTEP_EXIT) && !f_chk_armed &&
+                (s1_retire_valid_i || s1_store_valid_i || s1_csr_we_i || s1_trap_valid_i || s1_chimera_oob_i)) begin
+                assert (f_any_safety_fault);
+                assert (bus_clamp);
+                assert (!ext_st_v);
+                assert (safe_fault);
+            end
+
+            // P9: Safety-First Tie-Break in FS_INDEPENDENT (lockstep_req_i beats fuse_req_i)
+            if ($past(safety_rst_n_i) && ($past(fsm_code) == FS_INDEPENDENT) &&
+                $past(lockstep_req_i) && $past(fuse_req_i) && !$past(f_any_safety_fault)) begin
+                assert (fsm_code != FS_STOP_ADMIT);
+                if ($past(pending_obligations_i) == 8'd0) begin
+                    assert (fsm_code == FS_LOCKSTEP_SYNC);
+                end
+            end
+
+            // Reachability covers across all 3 operating modes + staggered entry/exit + drain + fault
             cover (fsm_code == FS_FUSED_RUN);
             cover (fsm_code == FS_LOCKSTEP_RUN && ext_st_v);
+            cover (fsm_code == FS_LOCKSTEP_RUN && !s0_admit_hold && s1_admit_hold);
+            cover (fsm_code == FS_LOCKSTEP_EXIT && ext_st_v);
+            cover (fsm_code == FS_LOCKSTEP_EXIT && s0_admit_hold && !s1_admit_hold);
+            cover ($past(safety_rst_n_i) && ($past(fsm_code) == FS_LOCKSTEP_EXIT) && (fsm_code == FS_INDEPENDENT));
             cover (fsm_code == FS_LOCKSTEP_RUN && ls_locked && proto_rej);
             cover (fsm_code == FS_SAFE_FAULT && fault_mask != 8'd0);
         end

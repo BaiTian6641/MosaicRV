@@ -11,9 +11,11 @@
 namespace {
 
 constexpr uint8_t FS_INDEPENDENT   = 0b0000000;
+constexpr uint8_t FS_STOP_ADMIT    = 0b0001011;
 constexpr uint8_t FS_FUSED_RUN     = 0b0011110;
 constexpr uint8_t FS_LOCKSTEP_SYNC = 0b0110011;
 constexpr uint8_t FS_LOCKSTEP_RUN  = 0b0111000;
+constexpr uint8_t FS_LOCKSTEP_EXIT = 0b1000111;
 constexpr uint8_t FS_SAFE_FAULT    = 0b1111111;
 
 struct Sig {
@@ -202,6 +204,15 @@ int main(int argc, char** argv) {
     s.st_addr    = 0x90000000ULL + ((r >> 25) & 0xFFF8ULL);
     s.st_data    = next_rng();
     s.st_strb    = 0xFFu;
+    if (c == 510) {
+      s.st_v    = true;
+      s.st_addr = 0x9000AAA0ULL;
+      s.st_data = 0xAAA0AAA0AAA0AAA0ULL;
+    } else if (c == 511) {
+      s.st_v    = true;
+      s.st_addr = 0x9000BBB0ULL;
+      s.st_data = 0xBBB0BBB0BBB0BBB0ULL;
+    }
     s.csr_we     = ((r >> 2) & 7u) == 0;
     s.csr_addr   = 0x300u;
     s.csr_val    = r;
@@ -213,9 +224,15 @@ int main(int argc, char** argv) {
     h.dut.pod_mtime_i = mt;
     h.DriveS0(s);
     h.DriveS1(q_sig.front());
+    if (c == 511) h.dut.lockstep_exit_req_i = 1;
     h.dut.eval();
 
-    if (c >= 2) {
+    if (c < 2) {
+      h.Check(h.dut.s0_admit_hold_o == 0 && h.dut.s1_admit_hold_o == 1 && h.dut.admit_hold_o == 1,
+              "Staggered entry admit hold: S0 live, S1 held during D=2 arming");
+    } else {
+      h.Check(h.dut.s0_admit_hold_o == 0 && h.dut.s1_admit_hold_o == 0 && h.dut.admit_hold_o == 0,
+              "Both slices unheld after D=2 arming");
       h.Check(h.dut.s1_mtime_o == q_mt.front(), "D=2 upstream mtime stagger exact");
       h.Check(((h.dut.err_dr_o == 1) || (h.dut.err_dr_o == 2)),
               "TSC dual-rail healthy codeword in lockstep");
@@ -233,25 +250,115 @@ int main(int argc, char** argv) {
     q_sig.push_back(s); q_sig.pop_front();
     q_mt.push_back(mt); q_mt.pop_front();
     h.Tick();
+    h.dut.lockstep_exit_req_i = 0;
   }
   h.Check(stores_published > 200 && dr_toggles > 400,
           "512-cycle D=2 lockstep stream & dual-rail heartbeat verified");
 
-  // 3. Drain final D=2 staggered signatures & Soft Exit LOCKSTEP -> SPLIT
+  // 3. Soft Exit LOCKSTEP -> SPLIT: verify FS_LOCKSTEP_EXIT drains BOTH D=2 in-flight
+  //    S0 stores (0x9000AAA0, 0x9000BBB0) with S0 held and S1 catching up!
   for (int d = 0; d < 2; ++d) {
     h.DriveS0(Sig{});
     h.DriveS1(q_sig.front());
+    h.dut.eval();
+    h.Check(h.dut.fsm_state_code_o == FS_LOCKSTEP_EXIT,
+            "In FS_LOCKSTEP_EXIT during D=2 drain cycle " + std::to_string(d));
+    h.Check(h.dut.s0_admit_hold_o == 1 && h.dut.s1_admit_hold_o == 0,
+            "Staggered exit admit hold: S0 held, S1 draining cycle " + std::to_string(d));
+    h.Check(h.dut.ext_store_valid_o == 1 &&
+                h.dut.ext_store_addr_o == q_sig.front().st_addr &&
+                h.dut.ext_store_data_o == q_sig.front().st_data,
+            "FS_LOCKSTEP_EXIT preserved & published in-flight D=2 store " + std::to_string(d));
+    ++stores_published;
     q_sig.push_back(Sig{}); q_sig.pop_front();
     h.Tick();
   }
   h.DriveS0(Sig{});
   h.DriveS1(Sig{});
-  h.dut.lockstep_exit_req_i = 1;
-  h.Tick(); h.dut.lockstep_exit_req_i = 0;
-  h.Tick();
+  h.dut.eval();
   h.Check(h.dut.fsm_state_code_o == FS_INDEPENDENT,
-          "Soft exit LOCKSTEP -> SPLIT succeeded when unlocked");
-  h.Check(h.dut.o_lockstep_cyc_o >= 514, "Lockstep cycle counter incremented cleanly");
+          "Soft exit LOCKSTEP -> SPLIT completed cleanly after D=2 drain");
+  h.Check(h.dut.o_lockstep_cyc_o >= 512, "Lockstep cycle counter incremented cleanly");
+
+  // 3a. ARCH-P0-07 checks:
+  //   (i) Safety-first tie-break: lockstep_req_i && fuse_req_i -> FS_LOCKSTEP_SYNC (not FUSED)
+  //   (ii) FS_LOCKSTEP_SYNC gates uarch resets behind both_idle_c and masks imem/dmem rsp
+  //   (iii) Spurious S1 store during D=2 arming window immediately faults
+  //   (iv) Fault injected during FS_LOCKSTEP_EXIT drain clamps bus & latches FS_SAFE_FAULT
+  h.ColdReset();
+  h.dut.h0_asid_i = 1; h.dut.h1_asid_i = 1;
+  h.dut.sw_coop_ack_i = 1;
+  h.dut.fuse_req_i = 1;
+  h.dut.lockstep_req_i = 1;
+  h.Tick();
+  h.dut.fuse_req_i = 0; h.dut.lockstep_req_i = 0;
+  h.Check(h.dut.fsm_state_code_o == FS_LOCKSTEP_SYNC,
+          "Safety-first tie-break: lockstep_req_i beat fuse_req_i");
+  h.dut.s0_inflight_busy_i = 1;
+  h.dut.pod_imem_rsp_v_i = 1; h.dut.pod_imem_rsp_data_i = 0xDEADBEEFULL;
+  h.dut.pod_dmem_rsp_v_i = 1; h.dut.pod_dmem_rsp_data_i = 0xCAFEBABEULL;
+  for (int b = 0; b < 4; ++b) {
+    h.dut.eval();
+    h.Check(h.dut.s0_uarch_rst_o == 0 && h.dut.s1_uarch_rst_o == 0,
+            "SYNC held uarch resets while s0_inflight_busy_i==1");
+    h.Check(h.dut.s0_imem_rsp_v_o == 0 && h.dut.s1_imem_rsp_v_o == 0 &&
+                h.dut.s0_dmem_rsp_v_o == 0 && h.dut.s1_dmem_rsp_v_o == 0,
+            "SYNC masked imem/dmem responses");
+    h.Tick();
+  }
+  h.dut.s0_inflight_busy_i = 0;
+  h.dut.pod_imem_rsp_v_i = 0; h.dut.pod_dmem_rsp_v_i = 0;
+  int sync_s0_rst = -1, sync_s1_rst = -1;
+  for (int cyc = 0; cyc < 10 && h.dut.fsm_state_code_o == FS_LOCKSTEP_SYNC; ++cyc) {
+    h.dut.sync_state_done_i = (cyc >= 4) ? 1 : 0;
+    h.dut.eval();
+    if (h.dut.s0_uarch_rst_o) sync_s0_rst = cyc;
+    if (h.dut.s1_uarch_rst_o) sync_s1_rst = cyc;
+    h.Tick();
+  }
+  h.dut.sync_state_done_i = 0;
+  h.Check(sync_s0_rst >= 0 && sync_s1_rst == sync_s0_rst + 2 &&
+              h.dut.fsm_state_code_o == FS_LOCKSTEP_RUN,
+          "SYNC pulsed staggered uarch resets AFTER drain and entered LOCKSTEP_RUN");
+  h.Check(h.dut.s1_imem_rsp_v_o == 0 && h.dut.s1_dmem_rsp_v_o == 0,
+          "Zero stale SYNC responses leaked into S1 at LOCKSTEP_RUN entry");
+
+  // Spurious S1 activity during initial D=2 arming must fault immediately
+  Sig spur{};
+  spur.st_v = true; spur.st_addr = 0x90003000ULL; spur.st_data = 0x1234ULL; spur.st_strb = 0xFF;
+  h.DriveS0(Sig{});
+  h.DriveS1(spur);
+  h.dut.eval();
+  h.Check(h.dut.bus_clamp_o == 1 && h.dut.ext_store_valid_o == 0 && h.dut.safe_fault_o == 1,
+          "Spurious S1 store during D=2 arming triggered 0-cycle fault & bus clamp");
+  h.Tick();
+  h.Check(h.dut.fsm_state_code_o == FS_SAFE_FAULT,
+          "Spurious S1 arming activity latched FS_SAFE_FAULT");
+
+  // Fault injected during FS_LOCKSTEP_EXIT drain must clamp bus & latch FS_SAFE_FAULT
+  h.ColdReset();
+  h.EnterLockstep(false);
+  Sig exit_st{};
+  exit_st.st_v = true; exit_st.st_addr = 0x9000CCC0ULL; exit_st.st_data = 0x55AA55AAULL; exit_st.st_strb = 0xFF;
+  h.DriveS0(exit_st); h.DriveS1(Sig{}); h.Tick();
+  h.DriveS0(exit_st); h.DriveS1(Sig{}); h.dut.lockstep_exit_req_i = 1; h.Tick();
+  h.dut.lockstep_exit_req_i = 0;
+  // Cycle 0 of EXIT: matching store 0
+  h.DriveS0(Sig{}); h.DriveS1(exit_st); h.dut.eval();
+  h.Check(h.dut.fsm_state_code_o == FS_LOCKSTEP_EXIT && h.dut.ext_store_valid_o == 1,
+          "EXIT drain cycle 0 matched & published");
+  h.Tick();
+  // Cycle 1 of EXIT: corrupted store 1
+  Sig bad_st = exit_st;
+  bad_st.st_data ^= 1ULL;
+  h.DriveS0(Sig{}); h.DriveS1(bad_st); h.dut.eval();
+  h.Check(h.dut.fsm_state_code_o == FS_LOCKSTEP_EXIT && h.dut.ext_store_valid_o == 0 &&
+              h.dut.bus_clamp_o == 1 && h.dut.safe_fault_o == 1,
+          "EXIT drain cycle 1 mismatch clamped bus immediately");
+  h.Tick();
+  h.Check(h.dut.fsm_state_code_o == FS_SAFE_FAULT,
+          "EXIT drain mismatch latched FS_SAFE_FAULT");
+  h.ColdReset();
 
   // 3b. FUSED -> LOCKSTEP safe barrier round-trip (FUSED -> SPLIT_DRAIN -> RESTORE -> SPLIT -> LOCKSTEP)
   h.dut.h0_asid_i = 1; h.dut.h1_asid_i = 1;

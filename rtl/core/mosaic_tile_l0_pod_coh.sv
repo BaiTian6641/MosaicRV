@@ -247,22 +247,22 @@ module mosaic_tile_l0_pod_coh #(
     /* verilator lint_on UNUSEDSIGNAL */
 
     // Helper address index & tag extraction (Split: pa[6+:IDX_W], Fused: pa[7+:IDX_W])
-    wire [IDX_W-1:0] s0_req_idx_c  = mode_fused_q ? s0_req_pa_i[7 +: IDX_W]  : s0_req_pa_i[6 +: IDX_W];
-    wire [IDX_W-1:0] s1_req_idx_c  = mode_fused_q ? s1_req_pa_i[7 +: IDX_W]  : s1_req_pa_i[6 +: IDX_W];
+    wire [IDX_W-1:0] s0_req_idx_c  = eff_mode_fused_c ? s0_req_pa_i[7 +: IDX_W]  : s0_req_pa_i[6 +: IDX_W];
+    wire [IDX_W-1:0] s1_req_idx_c  = eff_mode_fused_c ? s1_req_pa_i[7 +: IDX_W]  : s1_req_pa_i[6 +: IDX_W];
     wire [TAG_W-1:0] s0_req_tag_c  = s0_req_pa_i[PA_W-1:TAG_LO];
     wire [TAG_W-1:0] s1_req_tag_c  = s1_req_pa_i[PA_W-1:TAG_LO];
 
-    wire [IDX_W-1:0] s0_fill_idx_c = mode_fused_q ? s0_fill_pa_i[7 +: IDX_W] : s0_fill_pa_i[6 +: IDX_W];
-    wire [IDX_W-1:0] s1_fill_idx_c = mode_fused_q ? s1_fill_pa_i[7 +: IDX_W] : s1_fill_pa_i[6 +: IDX_W];
+    wire [IDX_W-1:0] s0_fill_idx_c = eff_mode_fused_c ? s0_fill_pa_i[7 +: IDX_W] : s0_fill_pa_i[6 +: IDX_W];
+    wire [IDX_W-1:0] s1_fill_idx_c = eff_mode_fused_c ? s1_fill_pa_i[7 +: IDX_W] : s1_fill_pa_i[6 +: IDX_W];
     wire [TAG_W-1:0] s0_fill_tag_c = s0_fill_pa_i[PA_W-1:TAG_LO];
     wire [TAG_W-1:0] s1_fill_tag_c = s1_fill_pa_i[PA_W-1:TAG_LO];
 
-    wire [IDX_W-1:0] s0_wr_idx_c   = mode_fused_q ? s0_wr_pa_i[7 +: IDX_W]   : s0_wr_pa_i[6 +: IDX_W];
-    wire [IDX_W-1:0] s1_wr_idx_c   = mode_fused_q ? s1_wr_pa_i[7 +: IDX_W]   : s1_wr_pa_i[6 +: IDX_W];
-    wire [IDX_W-1:0] xs0_idx_c     = mode_fused_q ? xbar_s0_snoop_pa_i[7 +: IDX_W]
-                                                  : xbar_s0_snoop_pa_i[6 +: IDX_W];
-    wire [IDX_W-1:0] xs1_idx_c     = mode_fused_q ? xbar_s1_snoop_pa_i[7 +: IDX_W]
-                                                  : xbar_s1_snoop_pa_i[6 +: IDX_W];
+    wire [IDX_W-1:0] s0_wr_idx_c   = eff_mode_fused_c ? s0_wr_pa_i[7 +: IDX_W]   : s0_wr_pa_i[6 +: IDX_W];
+    wire [IDX_W-1:0] s1_wr_idx_c   = eff_mode_fused_c ? s1_wr_pa_i[7 +: IDX_W]   : s1_wr_pa_i[6 +: IDX_W];
+    wire [IDX_W-1:0] xs0_idx_c     = eff_mode_fused_c ? xbar_s0_snoop_pa_i[7 +: IDX_W]
+                                                      : xbar_s0_snoop_pa_i[6 +: IDX_W];
+    wire [IDX_W-1:0] xs1_idx_c     = eff_mode_fused_c ? xbar_s1_snoop_pa_i[7 +: IDX_W]
+                                                      : xbar_s1_snoop_pa_i[6 +: IDX_W];
 
     // Word index inside 64B line (balanced O(log N) 8:1 mux select)
     logic [WORD_W-1:0] s0_req_word_c, s1_req_word_c;
