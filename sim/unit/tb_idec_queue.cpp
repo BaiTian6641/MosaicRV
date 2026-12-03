@@ -37,7 +37,11 @@ class Bench {
  public:
   Bench(Vmosaic_idec_queue_tb& top, mosaic::Reporter& rep,
         const mosaic::Options& opt)
-      : top_(top), rep_(rep), rng_(opt.seed), limit_(opt.max_cycles) {}
+      : top_(top), rep_(rep), rng_(opt.seed), limit_(opt.max_cycles) {
+    top_.eval();
+    const unsigned rem = unsigned(top_.ctl_bits) % 32u;
+    ctl_top_mask_ = rem ? ((1u << rem) - 1u) : 0xffffffffu;
+  }
 
   void Offer(unsigned i, unsigned n) {
     auto& m = models_[i];
@@ -51,8 +55,8 @@ class Bench {
       l.bits = l.len == 2 ? uint32_t(rng_.Next()) & 0xffffu
                           : uint32_t(rng_.Next());
       for (size_t w = 0; w < Ctl::Words; ++w) l.ctl[w] = rng_.Next();
-      // decode_ctl_t has 339 meaningful bits (309 base + 30 Wave 10D-4 fusion sideband).
-      l.ctl[Ctl::Words - 1] &= 0x7ffffu;
+      // Dynamically mask to exact $bits(mosaic_pkg::decode_ctl_t) width.
+      l.ctl[Ctl::Words - 1] &= ctl_top_mask_;
       m.offer.push_back(l);
     }
   }
@@ -184,6 +188,7 @@ class Bench {
   mosaic::Reporter& rep_;
   mosaic::Rng rng_;
   uint64_t limit_;
+  uint32_t ctl_top_mask_ = 0xffffffffu;
   std::array<Model, 5> models_;
 };
 }  // namespace

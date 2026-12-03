@@ -157,6 +157,11 @@ module mosaic_chimera_uop_cache #(
     input  logic [EMIT_W-1:0]               rf_uop_macro_cont_prev_i = '0,
     input  logic [EMIT_W-1:0]               rf_uop_macro_cont_next_i = '0,
     input  logic [EMIT_W*64-1:0]            rf_uop_imm_i,
+    // Wave 19A Warm-1c Closure: optional pre-checked/pre-relativized autofill immediate bypass
+    // (defaults to 0 -> 100% unchanged standalone/manual refill validation & formal proofs!)
+    input  logic                            rf_imm_prechecked_i      = 1'b0,
+    input  logic                            rf_imm_pre_ok_i          = 1'b0,
+    input  logic [EMIT_W*32-1:0]            rf_imm_pre_packed_i      = '0,
 
     // Hardware 4-Window Call-Frame Stack & SRAS Acceleration Port
     input  logic                            call_push_i,
@@ -325,25 +330,42 @@ module mosaic_chimera_uop_cache #(
 
     // Ensure every active refill lane immediate fits signed 32-bit compact storage
     // (for linmem loads/stores, store offset relative to linmem_base_i so full 64b base stays live!)
+    // Wave 19A Warm-1c Closure: split 64-bit subtraction into parallel 32-bit low sub + 32-bit high eq
+    // (mathematically 100% identical for all 64-bit inputs, halving carry-chain depth!).
     logic [EMIT_W*32-1:0] rf_imm_packed_c;
     logic                 rf_has_br_tgt_c;
-    assign rf_has_br_tgt_c = (rf_tail_kind_i == 3'd1) || (rf_tail_kind_i == 3'd2) || (rf_tail_kind_i == 3'd3);
+    logic [31:0]          linmem_base_hi_p1_c;
+    assign rf_has_br_tgt_c     = (rf_tail_kind_i == 3'd1) || (rf_tail_kind_i == 3'd2) || (rf_tail_kind_i == 3'd3);
+    assign linmem_base_hi_p1_c = linmem_base_i[63:32] + 32'd1;
 
     always_comb begin : comb_rf_imm_check
         logic        ok_v;
         logic [63:0] raw_imm_v;
-        logic [63:0] rel_imm_v;
+        logic [32:0] lo_diff_v;
+        logic        hi_eq0_v;
+        logic        hi_eq1_v;
         ok_v            = 1'b1;
         rf_imm_packed_c = '0;
-        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-            raw_imm_v = rf_uop_imm_i[k*64 +: 64];
-            rel_imm_v = rf_uop_is_linmem_i[k] ? (raw_imm_v - linmem_base_i) : raw_imm_v;
-            rf_imm_packed_c[k*32 +: 32] = rel_imm_v[31:0];
-            if (rf_uop_valid_i[k]) begin
-                if (rf_uop_is_linmem_i[k]) begin
-                    if (rel_imm_v[63:32] != 32'd0) ok_v = 1'b0;
-                end else if (rel_imm_v[63:31] != {33{rel_imm_v[31]}}) begin
-                    ok_v = 1'b0;
+        raw_imm_v       = 64'd0;
+        lo_diff_v       = 33'd0;
+        hi_eq0_v        = 1'b0;
+        hi_eq1_v        = 1'b0;
+        if (rf_imm_prechecked_i) begin
+            ok_v            = rf_imm_pre_ok_i;
+            rf_imm_packed_c = rf_imm_pre_packed_i;
+        end else begin
+            for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+                raw_imm_v = rf_uop_imm_i[k*64 +: 64];
+                lo_diff_v = {1'b0, raw_imm_v[31:0]} - {1'b0, linmem_base_i[31:0]};
+                hi_eq0_v  = (raw_imm_v[63:32] == linmem_base_i[63:32]);
+                hi_eq1_v  = (raw_imm_v[63:32] == linmem_base_hi_p1_c);
+                rf_imm_packed_c[k*32 +: 32] = rf_uop_is_linmem_i[k] ? lo_diff_v[31:0] : raw_imm_v[31:0];
+                if (rf_uop_valid_i[k]) begin
+                    if (rf_uop_is_linmem_i[k]) begin
+                        if (!(lo_diff_v[32] ? hi_eq1_v : hi_eq0_v)) ok_v = 1'b0;
+                    end else if (raw_imm_v[63:31] != {33{raw_imm_v[31]}}) begin
+                        ok_v = 1'b0;
+                    end
                 end
             end
         end
@@ -692,6 +714,10 @@ module mosaic_chimera_uop_cache #(
     // Control, Context, Valid Bitvector & Telemetry Counters
     // -------------------------------------------------------------------------
     logic [31:0] hit_ctr_q, miss_ctr_q, fill_ctr_q, inv_ctr_q;
+    // Keep pre-incremented fill counter independent of do_rf_we_c so do_rf_we_c only
+    // drives a single 2:1 mux stage (0-cycle telemetry latency, 0 carry-chain coupling!)
+    (* keep = "true" *) logic [31:0] fill_ctr_p1_c;
+    assign fill_ctr_p1_c   = fill_ctr_q + 32'd1;
     assign o_uc_hit_ctr_o  = hit_ctr_q;
     assign o_uc_miss_ctr_o = miss_ctr_q;
     assign o_uc_fill_ctr_o = fill_ctr_q;
@@ -736,7 +762,7 @@ module mosaic_chimera_uop_cache #(
                 if (EFF_WAYS > 1) begin
                     rr_way_q[rf_set_c*WAY_W +: WAY_W] <= rr_way_q[rf_set_c*WAY_W +: WAY_W] + WAY_W'(1);
                 end
-                fill_ctr_q         <= fill_ctr_q + 32'd1;
+                fill_ctr_q         <= fill_ctr_p1_c;
             end
 
             if (en_i && lk_valid_i) begin

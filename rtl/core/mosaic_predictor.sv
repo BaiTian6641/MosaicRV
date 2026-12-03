@@ -1375,12 +1375,18 @@ module mosaic_predictor #(
         else       return (c == -6'sd32) ? -6'sd32 : (c - 6'sd1);
       endfunction
 
-      // 6 x WT_TAGE_N TAGE arrays (data arrays unreset, control vectors reset)
-      logic [10:0]            tage_tag  [1:6][0:WT_TAGE_N-1];
-      logic [2:0]             tage_ctr  [1:6][0:WT_TAGE_N-1];
+      // 6 x WT_TAGE_N TAGE arrays: Wave 19A splits 2D [1:6][0:WT_TAGE_N-1] into 6
+      // independent 1D `$mem_v2` SRAM banks (`g_wt_bank[1..6]`) so Yosys/ASIC flows
+      // map each table to a real 1D 1024x14b SRAM macro instead of an 8x11264b FF bomb!
       logic [WT_TAGE_N-1:0]   tage_valid[1:6];
       logic [WT_TAGE_N-1:0]   tage_u_lo [1:6];
       logic [WT_TAGE_N-1:0]   tage_u_hi [1:6];
+      logic [10:0]            q_tage_tag_rd  [1:6];
+      logic [2:0]             q_tage_ctr_rd  [1:6];
+      logic [10:0]            q2_tage_tag_rd [1:6];
+      logic [2:0]             q2_tage_ctr_rd [1:6];
+      logic [10:0]            u_tage_tag_rd  [1:6];
+      logic [2:0]             u_tage_ctr_rd  [1:6];
       logic [3:0]             use_alt_on_na_q;
       logic [14:0]            tage_tick_q;
       logic [127:0]           spec_ghr128_q;
@@ -1524,7 +1530,7 @@ module mosaic_predictor #(
       for (genvar gt = 1; gt <= 6; gt++) begin : g_wq_idx
         assign q_idx[gt] = wt_index(gt, q_pc[29:1], spec_ghr128_q, spec_phr16_q);
         assign q_tag[gt] = wt_tag_fn(gt, q_pc[31:1], spec_ghr128_q, spec_phr16_q);
-        assign q_hit[gt] = tage_valid[gt][q_idx[gt]] && (tage_tag[gt][q_idx[gt]] == q_tag[gt]);
+        assign q_hit[gt] = tage_valid[gt][q_idx[gt]] && (q_tage_tag_rd[gt] == q_tag[gt]);
       end
 
       logic [2:0] q_prov_id, q_alt_id, q_prov_ctr;
@@ -1539,10 +1545,10 @@ module mosaic_predictor #(
           if (q_hit[t]) begin
             if (q_prov_id == 3'd0) begin
               q_prov_id  = 3'(t);
-              q_prov_ctr = tage_ctr[t][q_idx[t]];
+              q_prov_ctr = q_tage_ctr_rd[t];
             end else if (q_alt_id == 3'd0) begin
               q_alt_id  = 3'(t);
-              q_alt_bit = tage_ctr[t][q_idx[t]][2];
+              q_alt_bit = q_tage_ctr_rd[t][2];
             end
           end
         end
@@ -1608,7 +1614,7 @@ module mosaic_predictor #(
       for (genvar gt2 = 1; gt2 <= 6; gt2++) begin : g_wq2_idx
         assign q2_idx[gt2] = wt_index(gt2, q2_pc_i[29:1], q2_ghr128_c, q2_phr16_c);
         assign q2_tag[gt2] = wt_tag_fn(gt2, q2_pc_i[31:1], q2_ghr128_c, q2_phr16_c);
-        assign q2_hit[gt2] = tage_valid[gt2][q2_idx[gt2]] && (tage_tag[gt2][q2_idx[gt2]] == q2_tag[gt2]);
+        assign q2_hit[gt2] = tage_valid[gt2][q2_idx[gt2]] && (q2_tage_tag_rd[gt2] == q2_tag[gt2]);
       end
 
       logic [2:0]             q2_prov_id, q2_alt_id, q2_prov_ctr;
@@ -1649,10 +1655,10 @@ module mosaic_predictor #(
           if (q2_hit[t]) begin
             if (q2_prov_id == 3'd0) begin
               q2_prov_id  = 3'(t);
-              q2_prov_ctr = tage_ctr[t][q2_idx[t]];
+              q2_prov_ctr = q2_tage_ctr_rd[t];
             end else if (q2_alt_id == 3'd0) begin
               q2_alt_id  = 3'(t);
-              q2_alt_bit = tage_ctr[t][q2_idx[t]][2];
+              q2_alt_bit = q2_tage_ctr_rd[t][2];
             end
           end
         end
@@ -1685,7 +1691,7 @@ module mosaic_predictor #(
       for (genvar gu = 1; gu <= 6; gu++) begin : g_wu_idx
         assign u_idx[gu] = wt_index(gu, upd_pc[29:1], eff_upd_ghr128, upd_phr16_i);
         assign u_tag[gu] = wt_tag_fn(gu, upd_pc[31:1], eff_upd_ghr128, upd_phr16_i);
-        assign u_hit[gu] = tage_valid[gu][u_idx[gu]] && (tage_tag[gu][u_idx[gu]] == u_tag[gu]);
+        assign u_hit[gu] = tage_valid[gu][u_idx[gu]] && (u_tage_tag_rd[gu] == u_tag[gu]);
       end
 
       logic [2:0] u_prov_id, u_alt_id, u_prov_ctr, u_alloc_tbl;
@@ -1701,10 +1707,10 @@ module mosaic_predictor #(
           if (u_hit[t]) begin
             if (u_prov_id == 3'd0) begin
               u_prov_id  = 3'(t);
-              u_prov_ctr = tage_ctr[t][u_idx[t]];
+              u_prov_ctr = u_tage_ctr_rd[t];
             end else if (u_alt_id == 3'd0) begin
               u_alt_id  = 3'(t);
-              u_alt_bit = tage_ctr[t][u_idx[t]][2];
+              u_alt_bit = u_tage_ctr_rd[t][2];
             end
           end
         end
@@ -1947,11 +1953,10 @@ module mosaic_predictor #(
               end
             end
 
-            // Provider counter & useful update
+            // Provider counter & useful update (data arrays written in 1D g_wt_bank below)
             if (u_prov_id != 3'd0) begin
               for (int t = 1; t <= 6; t++) begin
                 if (u_prov_id == 3'(t)) begin
-                  tage_ctr[t][u_idx[t]] <= w_sat_ctr3(tage_ctr[t][u_idx[t]], upd_taken);
                   if (u_prov_ctr[2] != u_alt_pred) begin
                     logic [1:0] nu;
                     nu = w_sat_u2({tage_u_hi[t][u_idx[t]], tage_u_lo[t][u_idx[t]]},
@@ -1977,8 +1982,6 @@ module mosaic_predictor #(
                 for (int t = 1; t <= 6; t++) begin
                   if (u_alloc_tbl == 3'(t)) begin
                     tage_valid[t][u_idx[t]] <= 1'b1;
-                    tage_tag[t][u_idx[t]]   <= u_tag[t];
-                    tage_ctr[t][u_idx[t]]   <= upd_taken ? 3'd4 : 3'd3;
                     tage_u_hi[t][u_idx[t]]  <= 1'b0;
                     tage_u_lo[t][u_idx[t]]  <= 1'b0;
                   end
@@ -1994,6 +1997,41 @@ module mosaic_predictor #(
                 end
               end
             end
+          end
+        end
+      end
+
+      // 6 independent 1D `$mem_v2` TAGE data banks (WT_TAGE_N x 14b: {tag[10:0], ctr[2:0]})
+      logic wt_upd_en_c;
+      logic wt_alloc_cond_c;
+      assign wt_upd_en_c     = !rst && upd_valid && !upd_lp_only_i && !flush && upd_is_branch;
+      assign wt_alloc_cond_c = wt_upd_en_c && upd_mispred_i && (u_prov_id < 3'd6) &&
+                               ((u_prov_id == 3'd0) || (u_prov_ctr[2] != upd_taken));
+
+      for (genvar gt = 1; gt <= 6; gt++) begin : g_wt_bank
+        (* ram_style = "block" *) logic [13:0] bank_mem_q [0:WT_TAGE_N-1];
+        logic [13:0] q_rd_c, q2_rd_c, u_rd_c;
+        logic        do_prov_c, do_alloc_c;
+
+        assign q_rd_c  = bank_mem_q[q_idx[gt]];
+        assign q2_rd_c = bank_mem_q[q2_idx[gt]];
+        assign u_rd_c  = bank_mem_q[u_idx[gt]];
+
+        assign q_tage_tag_rd[gt]  = q_rd_c[13:3];
+        assign q_tage_ctr_rd[gt]  = q_rd_c[2:0];
+        assign q2_tage_tag_rd[gt] = q2_rd_c[13:3];
+        assign q2_tage_ctr_rd[gt] = q2_rd_c[2:0];
+        assign u_tage_tag_rd[gt]  = u_rd_c[13:3];
+        assign u_tage_ctr_rd[gt]  = u_rd_c[2:0];
+
+        assign do_prov_c  = wt_upd_en_c && (u_prov_id == 3'(gt));
+        assign do_alloc_c = wt_alloc_cond_c && (u_alloc_tbl == 3'(gt));
+
+        always_ff @(posedge clk) begin : ff_wt_bank_mem
+          if (do_alloc_c) begin
+            bank_mem_q[u_idx[gt]] <= {u_tag[gt], (upd_taken ? 3'd4 : 3'd3)};
+          end else if (do_prov_c) begin
+            bank_mem_q[u_idx[gt]] <= {u_rd_c[13:3], w_sat_ctr3(u_rd_c[2:0], upd_taken)};
           end
         end
       end

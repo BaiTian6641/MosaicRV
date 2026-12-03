@@ -32,7 +32,13 @@ module mosaic_chimera_parsevm #(
     parameter int unsigned PROG_ENTRIES    = 64,
     parameter int unsigned MAX_STEPS       = 128,
     parameter int unsigned LUT_ENTRIES     = 256,
-    parameter bit          LUT_XOR_COMPACT = 1'b0
+    parameter bit          LUT_XOR_COMPACT = 1'b0,
+    // Wave 19A Anti-Bloat CAM Parameters (100% R01-clean & Pack API compatible):
+    //   CAM_MATCH_W  : match/mask key width (64 default; 32 halves CAM FFs & fits 1..4B opcodes/prefixes!)
+    //   CAM_SEQ_SRAM : 0 = parallel 1-cycle FF CAM; 1 = 4-way chunked 1RW `$mem_v2` SRAM CAM scanner
+    //                  (eliminates all CAM key FFs & 32-way comparators with early-exit on empty/match rows!)
+    parameter int unsigned CAM_MATCH_W     = 64,
+    parameter bit          CAM_SEQ_SRAM    = 1'b0
 ) (
     input  logic         clk_i,
     input  logic         rst_n_i,
@@ -126,10 +132,14 @@ module mosaic_chimera_parsevm #(
     localparam logic [7:0] FAULT_PARSE_TRUNCATED  = 8'd3;
     localparam logic [7:0] FAULT_PARSE_UNDEF      = 8'd4;
 
-    localparam logic [1:0] ST_IDLE      = 2'd0;
-    localparam logic [1:0] ST_VM_RUN    = 2'd1;
-    localparam logic [1:0] ST_LUT_EVAL  = 2'd2;
-    localparam logic [1:0] ST_CAM_DEFER = 2'd3;
+    localparam int unsigned CAM_SCAN_ROWS   = (CAM_ENTRIES + 3) / 4;
+    localparam int unsigned CAM_SCAN_ROW_W  = (CAM_SCAN_ROWS <= 1) ? 1 : $clog2(CAM_SCAN_ROWS);
+
+    localparam logic [2:0] ST_IDLE      = 3'd0;
+    localparam logic [2:0] ST_VM_RUN    = 3'd1;
+    localparam logic [2:0] ST_LUT_EVAL  = 3'd2;
+    localparam logic [2:0] ST_CAM_DEFER = 3'd3;
+    localparam logic [2:0] ST_CAM_SCAN  = 3'd4;
 
     localparam logic [7:0] STEP_LIMIT_LAST = 8'(MAX_STEPS - 1);
 
@@ -205,21 +215,24 @@ module mosaic_chimera_parsevm #(
     logic [PROG_ENTRIES-1:0]    prog_valid_q;
 
     // ParseVM & fast-path runtime state
-    logic [1:0]            state_q;
-    logic [127:0]          win_bytes_q;
-    logic [4:0]            valid_bytes_q;
-    logic [7:0]            mode_key_q;
-    logic [PC_W-1:0]       pc_q;
-    logic [4:0]            ptr_q;
-    logic [7:0]            step_cnt_q;
-    logic                  pred_q;
-    logic [4:0]            vm_insn_len_q;
-    logic                  varint_active_q;
-    logic [3:0]            varint_cnt_q;
-    logic [CAM_ADDR_W-1:0] cam_defer_idx_q;
-    logic [4:0]            cam_defer_len_q;
-    logic [3:0][63:0]      acc_q;
-    logic [3:0][63:0]      field_q;
+    logic [2:0]                state_q;
+    logic [127:0]              win_bytes_q;
+    logic [4:0]                valid_bytes_q;
+    logic [7:0]                mode_key_q;
+    logic [PC_W-1:0]           pc_q;
+    logic [4:0]                ptr_q;
+    logic [7:0]                step_cnt_q;
+    logic                      pred_q;
+    logic [4:0]                vm_insn_len_q;
+    logic                      varint_active_q;
+    logic [3:0]                varint_cnt_q;
+    logic [CAM_ADDR_W-1:0]     cam_defer_idx_q;
+    logic [4:0]                cam_defer_len_q;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [CAM_SCAN_ROW_W-1:0] cam_scan_row_q;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [3:0][63:0]          acc_q;
+    logic [3:0][63:0]          field_q;
 
     // Registered output pulse state (CAM & ParseVM)
     logic                  accept_q;
@@ -395,15 +408,8 @@ module mosaic_chimera_parsevm #(
     end
 
     // -------------------------------------------------------------------------
-    // Tier 2: Overflow Parallel Masked-CAM
-    //   Packed unreset CAM match keys + 1RW `$mem_v2` SRAM payload storage
+    // Tier 2: Overflow Masked-CAM (Parallel FF Mode vs. 4-Way 1RW SRAM Scanner)
     // -------------------------------------------------------------------------
-    logic [CAM_ENTRIES-1:0][63:0] cam_mask_q;
-    logic [CAM_ENTRIES-1:0][63:0] cam_pattern_q;
-    logic [CAM_ENTRIES-1:0][7:0]  cam_mode_val_q;
-    logic [CAM_ENTRIES-1:0][7:0]  cam_mode_mask_q;
-    logic [CAM_ENTRIES-1:0][4:0]  cam_insn_len_q;
-
     // CAM non-match payload in clock-only unreset 1RW `$mem_v2` SRAMs
     (* ram_style = "block" *) logic [8:0]  cam_meta_mem_q [0:CAM_ENTRIES-1];
     (* ram_style = "block" *) logic [63:0] cam_desc_mem_q [0:CAM_ENTRIES-1];
@@ -417,25 +423,12 @@ module mosaic_chimera_parsevm #(
     logic [63:0]           cam_imm_rd_c;
     logic [4:0]            cam_len_c;
     logic [5:0]            cam_tpl_c;
-
-    always_ff @(posedge clk_i) begin : ff_cam_keys_unreset
-        if (cold_en_i && cfg_cam_we_i) begin
-            for (int unsigned i = 0; i < CAM_ENTRIES; i = i + 1) begin
-                if (cfg_cam_idx_i[CAM_ADDR_W-1:0] == CAM_ADDR_W'(i)) begin
-                    case (cfg_cam_subword_i)
-                        3'd0: cam_mask_q[i]    <= cfg_cam_wdata_i;
-                        3'd1: cam_pattern_q[i] <= cfg_cam_wdata_i;
-                        3'd2: begin
-                            cam_mode_val_q[i]  <= cfg_cam_wdata_i[8:1];
-                            cam_mode_mask_q[i] <= cfg_cam_wdata_i[16:9];
-                            cam_insn_len_q[i]  <= cfg_cam_wdata_i[21:17];
-                        end
-                        default: ;
-                    endcase
-                end
-            end
-        end
-    end
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic                  cam_scan_hit_c;
+    logic [CAM_ADDR_W-1:0] cam_scan_win_idx_c;
+    logic [4:0]            cam_scan_win_len_c;
+    logic                  cam_scan_more_c;
+    /* verilator lint_on UNUSEDSIGNAL */
 
     assign cam_pay_addr_c = cfg_cam_we_i
                           ? cfg_cam_idx_i[CAM_ADDR_W-1:0]
@@ -459,72 +452,214 @@ module mosaic_chimera_parsevm #(
     assign cam_meta_rd_c = cam_meta_mem_q[cam_pay_addr_c];
     assign cam_desc_rd_c = cam_desc_mem_q[cam_pay_addr_c];
     assign cam_imm_rd_c  = cam_imm_mem_q[cam_pay_addr_c];
+    assign cam_tpl_c     = cam_meta_rd_c[8:3];
 
-    // Parallel match + balanced 5-level binary priority tree (replaces 32-level serial chain!)
-    always_comb begin : comb_cam_match
-        logic [31:0] m32_v;
-        logic [15:0] l1_v;
-        logic        l1_i [0:15];
-        logic [7:0]  l2_v;
-        logic [1:0]  l2_i [0:7];
-        logic [3:0]  l3_v;
-        logic [2:0]  l3_i [0:3];
-        logic [1:0]  l4_v;
-        logic [3:0]  l4_i [0:1];
-        logic        found_v;
-        /* verilator lint_off UNUSEDSIGNAL */
-        logic [4:0]  win5_v;
-        /* verilator lint_on UNUSEDSIGNAL */
-        logic        bytes_ok_v;
-        logic        mode_ok_v;
-        logic        pat_ok_v;
+    if (!CAM_SEQ_SRAM) begin : g_cam_parallel
+        logic [CAM_ENTRIES*CAM_MATCH_W-1:0] cam_mask_q;
+        logic [CAM_ENTRIES*CAM_MATCH_W-1:0] cam_pattern_q;
+        logic [CAM_ENTRIES*8-1:0]           cam_mode_val_q;
+        logic [CAM_ENTRIES*8-1:0]           cam_mode_mask_q;
+        logic [CAM_ENTRIES*5-1:0]           cam_insn_len_q;
 
-        m32_v      = 32'd0;
-        bytes_ok_v = 1'b0;
-        mode_ok_v  = 1'b0;
-        pat_ok_v   = 1'b0;
-
-        for (int unsigned i = 0; i < CAM_ENTRIES; i = i + 1) begin
-            bytes_ok_v = (cam_insn_len_q[i] != 5'd0) &&
-                         (cam_insn_len_q[i] <= 5'd16) &&
-                         (valid_bytes_i >= cam_insn_len_q[i]);
-            pat_ok_v   = ((bytes_i[63:0] & cam_mask_q[i]) == cam_pattern_q[i]);
-            mode_ok_v  = MUT_IGNORE_MODE
-                       ? 1'b1
-                       : ((mode_key_i & cam_mode_mask_q[i]) == cam_mode_val_q[i]);
-            m32_v[i]   = cam_valid_q[i] && bytes_ok_v && pat_ok_v && mode_ok_v;
-        end
-
-        for (int unsigned j = 0; j < 16; j = j + 1) begin
-            l1_v[j] = m32_v[2 * j] || m32_v[2 * j + 1];
-            l1_i[j] = m32_v[2 * j] ? 1'b0 : 1'b1;
-        end
-        for (int unsigned j = 0; j < 8; j = j + 1) begin
-            l2_v[j] = l1_v[2 * j] || l1_v[2 * j + 1];
-            l2_i[j] = l1_v[2 * j] ? {1'b0, l1_i[2 * j]} : {1'b1, l1_i[2 * j + 1]};
-        end
-        for (int unsigned j = 0; j < 4; j = j + 1) begin
-            l3_v[j] = l2_v[2 * j] || l2_v[2 * j + 1];
-            l3_i[j] = l2_v[2 * j] ? {1'b0, l2_i[2 * j]} : {1'b1, l2_i[2 * j + 1]};
-        end
-        for (int unsigned j = 0; j < 2; j = j + 1) begin
-            l4_v[j] = l3_v[2 * j] || l3_v[2 * j + 1];
-            l4_i[j] = l3_v[2 * j] ? {1'b0, l3_i[2 * j]} : {1'b1, l3_i[2 * j + 1]};
-        end
-
-        found_v       = l4_v[0] || l4_v[1];
-        win5_v        = l4_v[0] ? {1'b0, l4_i[0]} : {1'b1, l4_i[1]};
-        cam_hit_c     = found_v;
-        cam_win_idx_c = win5_v[CAM_ADDR_W-1:0];
-        cam_len_c     = 5'd0;
-        if (found_v) begin
-            for (int unsigned i = 0; i < CAM_ENTRIES; i = i + 1) begin
-                if (cam_win_idx_c == CAM_ADDR_W'(i)) begin
-                    cam_len_c = cam_insn_len_q[i];
+        always_ff @(posedge clk_i) begin : ff_cam_keys_unreset
+            if (cold_en_i && cfg_cam_we_i) begin
+                for (int unsigned i = 0; i < CAM_ENTRIES; i = i + 1) begin
+                    if (cfg_cam_idx_i[CAM_ADDR_W-1:0] == CAM_ADDR_W'(i)) begin
+                        case (cfg_cam_subword_i)
+                            3'd0: cam_mask_q[i*CAM_MATCH_W +: CAM_MATCH_W]    <= cfg_cam_wdata_i[CAM_MATCH_W-1:0];
+                            3'd1: cam_pattern_q[i*CAM_MATCH_W +: CAM_MATCH_W] <= cfg_cam_wdata_i[CAM_MATCH_W-1:0];
+                            3'd2: begin
+                                cam_mode_val_q[i*8 +: 8]  <= cfg_cam_wdata_i[8:1];
+                                cam_mode_mask_q[i*8 +: 8] <= cfg_cam_wdata_i[16:9];
+                                cam_insn_len_q[i*5 +: 5]  <= cfg_cam_wdata_i[21:17];
+                            end
+                            default: ;
+                        endcase
+                    end
                 end
             end
         end
-        cam_tpl_c     = cam_meta_rd_c[8:3];
+
+        // Parallel match + balanced 5-level binary priority tree
+        always_comb begin : comb_cam_match
+            logic [31:0] m32_v;
+            logic [15:0] l1_v;
+            logic        l1_i [0:15];
+            logic [7:0]  l2_v;
+            logic [1:0]  l2_i [0:7];
+            logic [3:0]  l3_v;
+            logic [2:0]  l3_i [0:3];
+            logic [1:0]  l4_v;
+            logic [3:0]  l4_i [0:1];
+            logic        found_v;
+            /* verilator lint_off UNUSEDSIGNAL */
+            logic [4:0]  win5_v;
+            /* verilator lint_on UNUSEDSIGNAL */
+            logic        bytes_ok_v;
+            logic        mode_ok_v;
+            logic        pat_ok_v;
+            logic [4:0]  ci_len_v;
+
+            m32_v      = 32'd0;
+            bytes_ok_v = 1'b0;
+            mode_ok_v  = 1'b0;
+            pat_ok_v   = 1'b0;
+            ci_len_v   = 5'd0;
+
+            for (int unsigned i = 0; i < CAM_ENTRIES; i = i + 1) begin
+                ci_len_v   = cam_insn_len_q[i*5 +: 5];
+                bytes_ok_v = (ci_len_v != 5'd0) &&
+                             (ci_len_v <= 5'd16) &&
+                             (valid_bytes_i >= ci_len_v);
+                pat_ok_v   = ((bytes_i[CAM_MATCH_W-1:0] & cam_mask_q[i*CAM_MATCH_W +: CAM_MATCH_W]) ==
+                              cam_pattern_q[i*CAM_MATCH_W +: CAM_MATCH_W]);
+                mode_ok_v  = MUT_IGNORE_MODE
+                           ? 1'b1
+                           : ((mode_key_i & cam_mode_mask_q[i*8 +: 8]) == cam_mode_val_q[i*8 +: 8]);
+                m32_v[i]   = cam_valid_q[i] && bytes_ok_v && pat_ok_v && mode_ok_v;
+            end
+
+            for (int unsigned j = 0; j < 16; j = j + 1) begin
+                l1_v[j] = m32_v[2 * j] || m32_v[2 * j + 1];
+                l1_i[j] = m32_v[2 * j] ? 1'b0 : 1'b1;
+            end
+            for (int unsigned j = 0; j < 8; j = j + 1) begin
+                l2_v[j] = l1_v[2 * j] || l1_v[2 * j + 1];
+                l2_i[j] = l1_v[2 * j] ? {1'b0, l1_i[2 * j]} : {1'b1, l1_i[2 * j + 1]};
+            end
+            for (int unsigned j = 0; j < 4; j = j + 1) begin
+                l3_v[j] = l2_v[2 * j] || l2_v[2 * j + 1];
+                l3_i[j] = l2_v[2 * j] ? {1'b0, l2_i[2 * j]} : {1'b1, l2_i[2 * j + 1]};
+            end
+            for (int unsigned j = 0; j < 2; j = j + 1) begin
+                l4_v[j] = l3_v[2 * j] || l3_v[2 * j + 1];
+                l4_i[j] = l3_v[2 * j] ? {1'b0, l3_i[2 * j]} : {1'b1, l3_i[2 * j + 1]};
+            end
+
+            found_v       = l4_v[0] || l4_v[1];
+            win5_v        = l4_v[0] ? {1'b0, l4_i[0]} : {1'b1, l4_i[1]};
+            cam_hit_c     = found_v;
+            cam_win_idx_c = win5_v[CAM_ADDR_W-1:0];
+            cam_len_c     = 5'd0;
+            if (found_v) begin
+                for (int unsigned i = 0; i < CAM_ENTRIES; i = i + 1) begin
+                    if (cam_win_idx_c == CAM_ADDR_W'(i)) begin
+                        cam_len_c = cam_insn_len_q[i*5 +: 5];
+                    end
+                end
+            end
+        end
+
+        assign cam_scan_hit_c     = 1'b0;
+        assign cam_scan_win_idx_c = {CAM_ADDR_W{1'b0}};
+        assign cam_scan_win_len_c = 5'd0;
+        assign cam_scan_more_c    = 1'b0;
+    end else begin : g_cam_seq_sram
+        // Wave 19A: 4-Way Chunked 1RW `$mem_v2` SRAM CAM Scanner (0 CAM key FFs!)
+        // Stores all CAM_ENTRIES match keys across 4 x SCAN_ROWS 1RW SRAM banks;
+        // evaluates 4 entries/cycle on Tier-1 LUT miss with early exit on match or empty tail.
+        logic [CAM_SCAN_ROW_W-1:0] sb_row_addr_c;
+        logic [CAM_MATCH_W-1:0]    sb_mask_rd_w [0:3];
+        logic [CAM_MATCH_W-1:0]    sb_pat_rd_w  [0:3];
+        logic [20:0]               sb_ctl_rd_w  [0:3];
+
+        if (CAM_SCAN_ROWS <= 1) begin : g_sb_addr1
+            assign sb_row_addr_c = 1'b0;
+        end else begin : g_sb_addrn
+            assign sb_row_addr_c = cfg_cam_we_i
+                                 ? cfg_cam_idx_i[2 +: CAM_SCAN_ROW_W]
+                                 : cam_scan_row_q;
+        end
+
+        for (genvar sb = 0; sb < 4; sb = sb + 1) begin : g_cam_scan_bank
+            (* ram_style = "block" *) logic [CAM_MATCH_W-1:0] sb_mask_mem_q [0:CAM_SCAN_ROWS-1];
+            (* ram_style = "block" *) logic [CAM_MATCH_W-1:0] sb_pat_mem_q  [0:CAM_SCAN_ROWS-1];
+            (* ram_style = "block" *) logic [20:0]            sb_ctl_mem_q  [0:CAM_SCAN_ROWS-1];
+
+            always_ff @(posedge clk_i) begin : ff_sb_cam_sram
+                if (cold_en_i && cfg_cam_we_i && (cfg_cam_idx_i[1:0] == 2'(sb))) begin
+                    case (cfg_cam_subword_i)
+                        3'd0: sb_mask_mem_q[sb_row_addr_c] <= cfg_cam_wdata_i[CAM_MATCH_W-1:0];
+                        3'd1: sb_pat_mem_q[sb_row_addr_c]  <= cfg_cam_wdata_i[CAM_MATCH_W-1:0];
+                        3'd2: sb_ctl_mem_q[sb_row_addr_c]  <= {
+                            cfg_cam_wdata_i[16:9],
+                            cfg_cam_wdata_i[8:1],
+                            cfg_cam_wdata_i[21:17]
+                        };
+                        default: ;
+                    endcase
+                end
+            end
+
+            assign sb_mask_rd_w[sb] = sb_mask_mem_q[sb_row_addr_c];
+            assign sb_pat_rd_w[sb]  = sb_pat_mem_q[sb_row_addr_c];
+            assign sb_ctl_rd_w[sb]  = sb_ctl_mem_q[sb_row_addr_c];
+        end
+
+        always_comb begin : comb_cam_scan_eval
+            logic [3:0] m4_v;
+            logic [4:0] len4_v [0:3];
+            logic [7:0] mv_v, mm_v;
+            logic [4:0] ln_v;
+            logic       vld_v, bok_v, pok_v, mok_v;
+            logic [1:0] win_lane_v;
+            logic       more_v;
+
+            m4_v       = 4'd0;
+            win_lane_v = 2'd0;
+            more_v     = 1'b0;
+
+            for (int unsigned b = 0; b < 4; b = b + 1) begin
+                mm_v      = sb_ctl_rd_w[b][20:13];
+                mv_v      = sb_ctl_rd_w[b][12:5];
+                ln_v      = sb_ctl_rd_w[b][4:0];
+                len4_v[b] = ln_v;
+                vld_v     = 1'b0;
+                for (int unsigned r = 0; r < CAM_SCAN_ROWS; r = r + 1) begin
+                    if ((r * 4 + b) < CAM_ENTRIES) begin
+                        if (cam_scan_row_q == CAM_SCAN_ROW_W'(r)) begin
+                            vld_v = cam_valid_q[r * 4 + b];
+                        end
+                    end
+                end
+                bok_v   = (ln_v != 5'd0) && (ln_v <= 5'd16) && (valid_bytes_q >= ln_v);
+                pok_v   = ((win_bytes_q[CAM_MATCH_W-1:0] & sb_mask_rd_w[b]) == sb_pat_rd_w[b]);
+                mok_v   = MUT_IGNORE_MODE ? 1'b1 : ((mode_key_q & mm_v) == mv_v);
+                m4_v[b] = vld_v && bok_v && pok_v && mok_v;
+            end
+
+            // Early-exit check: is any higher row populated?
+            for (int unsigned r = 0; r < CAM_SCAN_ROWS; r = r + 1) begin
+                if (r > 0) begin
+                    if (int'(r) > int'(cam_scan_row_q)) begin
+                        for (int unsigned b = 0; b < 4; b = b + 1) begin
+                            if ((r * 4 + b) < CAM_ENTRIES) begin
+                                if (cam_valid_q[r * 4 + b]) more_v = 1'b1;
+                            end
+                        end
+                    end
+                end
+            end
+
+            if (m4_v[0])      win_lane_v = 2'd0;
+            else if (m4_v[1]) win_lane_v = 2'd1;
+            else if (m4_v[2]) win_lane_v = 2'd2;
+            else              win_lane_v = 2'd3;
+
+            cam_scan_hit_c     = (|m4_v);
+            cam_scan_win_len_c = len4_v[win_lane_v];
+            if (CAM_SCAN_ROWS <= 1) begin
+                cam_scan_win_idx_c = CAM_ADDR_W'(win_lane_v);
+            end else begin
+                cam_scan_win_idx_c = CAM_ADDR_W'({cam_scan_row_q, win_lane_v});
+            end
+            cam_scan_more_c    = more_v;
+        end
+
+        // Zero combinational CAM compare on bytes_i during ST_IDLE!
+        assign cam_hit_c     = 1'b0;
+        assign cam_win_idx_c = {CAM_ADDR_W{1'b0}};
+        assign cam_len_c     = 5'd0;
     end
 
     // -------------------------------------------------------------------------
@@ -1066,6 +1201,7 @@ module mosaic_chimera_parsevm #(
             varint_cnt_q    <= 4'd0;
             cam_defer_idx_q <= {CAM_ADDR_W{1'b0}};
             cam_defer_len_q <= 5'd0;
+            cam_scan_row_q  <= {CAM_SCAN_ROW_W{1'b0}};
             acc_q           <= '0;
             field_q         <= '0;
             out_field_q     <= '0;
@@ -1169,6 +1305,13 @@ module mosaic_chimera_parsevm #(
                                     cam_defer_idx_q <= cam_win_idx_c;
                                     cam_defer_len_q <= cam_len_c;
                                 end
+                            end else if (CAM_SEQ_SRAM && (|cam_valid_q)) begin
+                                // Tier 2 4-Way 1RW SRAM CAM Scan (zero CAM key FFs!)
+                                state_q         <= ST_CAM_SCAN;
+                                win_bytes_q     <= bytes_i;
+                                valid_bytes_q   <= (valid_bytes_i > 5'd16) ? 5'd16 : valid_bytes_i;
+                                mode_key_q      <= mode_key_i;
+                                cam_scan_row_q  <= {CAM_SCAN_ROW_W{1'b0}};
                             end else begin
                                 // Tier 3 Bounded ParseVM fallback (starts at PC=0)
                                 state_q         <= ST_VM_RUN;
@@ -1187,6 +1330,28 @@ module mosaic_chimera_parsevm #(
                             end
                         end else begin
                             state_q <= ST_IDLE;
+                        end
+                    end
+
+                    ST_CAM_SCAN: begin
+                        if (cam_scan_hit_c) begin
+                            state_q         <= ST_CAM_DEFER;
+                            cam_defer_idx_q <= cam_scan_win_idx_c;
+                            cam_defer_len_q <= cam_scan_win_len_c;
+                        end else if (cam_scan_more_c && (int'(cam_scan_row_q) + 1 < CAM_SCAN_ROWS)) begin
+                            cam_scan_row_q  <= cam_scan_row_q + CAM_SCAN_ROW_W'(1);
+                        end else begin
+                            // All populated CAM rows missed -> Tier 3 Bounded ParseVM fallback
+                            state_q         <= ST_VM_RUN;
+                            pc_q            <= {PC_W{1'b0}};
+                            ptr_q           <= 5'd0;
+                            step_cnt_q      <= 8'd0;
+                            pred_q          <= 1'b0;
+                            vm_insn_len_q   <= 5'd0;
+                            varint_active_q <= 1'b0;
+                            varint_cnt_q    <= 4'd0;
+                            acc_q           <= '0;
+                            field_q         <= '0;
                         end
                     end
 
@@ -1260,6 +1425,7 @@ module mosaic_chimera_parsevm #(
     assign accept_o                 = accept_q || fast_comb_accept_c;
     assign reject_o                 = reject_q || lut_eval_reject_c;
     assign busy_o                   = (state_q == ST_VM_RUN) ||
+                                      (state_q == ST_CAM_SCAN) ||
                                       ((state_q == ST_LUT_EVAL) && lut_to_vm_c);
     assign used_cam_o               = fast_comb_accept_c ? 1'b1
                                     : (lut_eval_reject_c ? 1'b0 : used_cam_q);

@@ -52,6 +52,8 @@ module mosaic_chimera_v2_fe #(
     parameter bit          TPL_XOR_COMPACT = 1'b0,
     parameter bit          LUT_XOR_COMPACT = 1'b0,
     parameter bit          DUC_EN          = 1'b1,
+    parameter int unsigned CAM_MATCH_W     = 64,
+    parameter bit          CAM_SEQ_SRAM    = 1'b0,
     localparam int unsigned TPL_IDX_W      = (TPL_DEPTH <= 1)    ? 1 : $clog2(TPL_DEPTH),
     localparam int unsigned SP_W           = $clog2(STACK_DEPTH + 1),
     localparam int unsigned CKPT_W         = (CKPT_N <= 1)       ? 1 : $clog2(CKPT_N),
@@ -706,7 +708,9 @@ module mosaic_chimera_v2_fe #(
         .PROG_ENTRIES    (PROG_ENTRIES),
         .MAX_STEPS       (PARSE_MAX_STEPS),
         .LUT_ENTRIES     (LUT_ENTRIES),
-        .LUT_XOR_COMPACT (LUT_XOR_COMPACT)
+        .LUT_XOR_COMPACT (LUT_XOR_COMPACT),
+        .CAM_MATCH_W     (CAM_MATCH_W),
+        .CAM_SEQ_SRAM    (CAM_SEQ_SRAM)
     ) i_parsevm (
         .clk_i                    (clk_i),
         .rst_n_i                  (rst_n_i),

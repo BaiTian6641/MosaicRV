@@ -22,8 +22,10 @@ module mosaic_idec_queue_tb (
     output logic [2:0] out_len [0:4][0:3],
     output logic [31:0] out_bits [0:4][0:3],
     output logic [5:0] count [0:4],
-    output logic full [0:4]
+    output logic full [0:4],
+    output logic [15:0] ctl_bits
 );
+  assign ctl_bits = 16'($bits(mosaic_pkg::decode_ctl_t));
   for (genvar i = 0; i < 5; i++) begin : g_queue
     localparam int W = (i == 0) ? 1 : ((i < 3) ? 2 : i);
     localparam int D = (i == 2) ? 32 : 8;

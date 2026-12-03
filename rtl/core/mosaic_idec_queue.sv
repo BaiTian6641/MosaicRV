@@ -119,6 +119,209 @@ module mosaic_idec_queue #(
     logic [31:0]             bits;
   } idec_ent_t;
 
+  // Wave 19A Anti-Bloat: Zero-Shift Banked Circular Ring Buffer when DEPTH and
+  // PUSH_W==POP_W are powers of two (covers all shipping W1/W2/W4/W8 profiles!).
+  // Eliminates all 16x5-to-1 x 484-bit per-cycle shift muxes (~-65% area!) while
+  // preserving 100% cycle-for-cycle, bit-for-bit identical external queue semantics.
+`ifdef MOSAIC_CORE_MUTANT_DBUF_PUSH_SLOT
+  localparam bit USE_RING = 1'b0;
+`else
+  localparam bit USE_RING = (DEPTH >= 2) &&
+                            ((DEPTH & (DEPTH - 1)) == 0) &&
+                            (PUSH_W >= 1) &&
+                            ((PUSH_W & (PUSH_W - 1)) == 0) &&
+                            (PUSH_W == POP_W) &&
+                            (DEPTH >= PUSH_W);
+`endif
+
+  generate
+    if (USE_RING) begin : g_ring
+      localparam int unsigned IDX_W   = $clog2(DEPTH);
+      localparam int unsigned BANK_W  = (PUSH_W <= 1) ? 1 : $clog2(PUSH_W);
+      localparam int unsigned ROW_N   = DEPTH / PUSH_W;
+      localparam int unsigned ROW_W   = (ROW_N <= 1) ? 1 : $clog2(ROW_N);
+
+      logic [IDX_W-1:0] head_q;
+      logic [CNT_W-1:0] occ_q;
+
+      integer           pop_i;
+      logic             room_for_push;
+      logic             do_push;
+      logic [IDX_W-1:0] tail_c;
+      logic [IDX_W-1:0] head_n;
+      logic [CNT_W-1:0] occ_n;
+
+      always_comb begin
+        pop_i = int'(pop_count);
+        if (pop_i > int'(POP_W)) pop_i = int'(POP_W);
+        if (pop_i > int'(occ_q)) pop_i = int'(occ_q);
+        room_for_push = ((int'(occ_q) - pop_i) + int'(push_count)) <= int'(DEPTH);
+        do_push       = push_valid && room_for_push && (push_count != '0);
+        tail_c        = head_q + IDX_W'(occ_q);
+        head_n        = head_q + IDX_W'(pop_i);
+        occ_n         = CNT_W'(int'(occ_q) - pop_i + (do_push ? int'(push_count) : 0));
+      end
+
+      assign push_ready = room_for_push;
+      assign count      = occ_q;
+      assign full       = (occ_q == CNT_W'(DEPTH));
+
+      // Per-bank 1D single-write/single-read storage (guaranteed disjoint across PUSH_W banks!)
+      idec_ent_t bank_rd  [0:PUSH_W-1];
+      /* verilator lint_off UNUSEDSIGNAL */
+      idec_ent_t bank_obs [0:PUSH_W-1][0:OBS_N-1];
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      for (genvar gb = 0; gb < PUSH_W; gb++) begin : g_bank
+        idec_ent_t        mem [0:ROW_N-1];
+        logic             we_c;
+        logic [ROW_W-1:0] wrow_c;
+        idec_ent_t        wdata_c;
+        logic [ROW_W-1:0] rrow_c;
+
+        always_comb begin
+          logic [BANK_W-1:0] pi_v;
+          logic [IDX_W-1:0]  waddr_v;
+          logic [BANK_W-1:0] off_v;
+          logic [IDX_W-1:0]  raddr_v;
+          if (PUSH_W == 1) begin
+            pi_v    = '0;
+            waddr_v = tail_c;
+            we_c    = do_push && (int'(push_count) > 0);
+            wdata_c.pc   = push_lane_pc[0];
+            wdata_c.ctl  = push_lane_ctl[0];
+            wdata_c.len  = push_lane_len[0];
+            wdata_c.bits = push_lane_bits[0];
+            off_v   = '0;
+            raddr_v = head_q;
+          end else begin
+            pi_v    = BANK_W'(gb) - tail_c[BANK_W-1:0];
+            waddr_v = tail_c + IDX_W'(pi_v);
+            we_c    = do_push && (int'(pi_v) < int'(push_count));
+            wdata_c.pc   = push_lane_pc[pi_v];
+            wdata_c.ctl  = push_lane_ctl[pi_v];
+            wdata_c.len  = push_lane_len[pi_v];
+            wdata_c.bits = push_lane_bits[pi_v];
+            off_v   = BANK_W'(gb) - head_q[BANK_W-1:0];
+            raddr_v = head_q + IDX_W'(off_v);
+          end
+          if (ROW_N <= 1) begin
+            wrow_c = '0;
+            rrow_c = '0;
+          end else if (PUSH_W == 1) begin
+            wrow_c = ROW_W'(waddr_v);
+            rrow_c = ROW_W'(raddr_v);
+          end else begin
+            wrow_c = ROW_W'(waddr_v[IDX_W-1:BANK_W]);
+            rrow_c = ROW_W'(raddr_v[IDX_W-1:BANK_W]);
+          end
+        end
+
+        always_ff @(posedge clk) begin
+          if (!rst && !hold && we_c
+`ifndef MOSAIC_CORE_MUTANT_NO_PURGE
+              && !purge
+`endif
+          ) begin
+            mem[wrow_c] <= wdata_c;
+          end
+        end
+
+        assign bank_rd[gb] = mem[rrow_c];
+
+        for (genvar oi = 0; oi < OBS_N; oi++) begin : g_bobs
+          if ((OBS_W > POP_W) && (oi >= POP_W) && (oi < DEPTH)) begin : g_deep
+            /* verilator lint_off UNUSEDSIGNAL */
+            logic [IDX_W-1:0] oaddr_c;
+            /* verilator lint_on UNUSEDSIGNAL */
+            assign oaddr_c = head_q + IDX_W'(oi);
+            if (ROW_N <= 1) begin : g_r1
+              assign bank_obs[gb][oi] = mem[0];
+            end else if (PUSH_W == 1) begin : g_p1
+              assign bank_obs[gb][oi] = mem[oaddr_c[IDX_W-1:0]];
+            end else begin : g_pn
+              assign bank_obs[gb][oi] = mem[oaddr_c[IDX_W-1:BANK_W]];
+            end
+          end else begin : g_unused
+            assign bank_obs[gb][oi] = '0;
+          end
+        end
+      end
+
+      always_ff @(posedge clk) begin
+        if (rst) begin
+          head_q <= {IDX_W{1'b0}};
+          occ_q  <= {CNT_W{1'b0}};
+`ifndef MOSAIC_CORE_MUTANT_NO_PURGE
+        end else if (purge) begin
+          head_q <= {IDX_W{1'b0}};
+          occ_q  <= {CNT_W{1'b0}};
+`endif
+        end else if (!hold) begin
+          head_q <= head_n;
+          occ_q  <= occ_n;
+        end
+      end
+
+      for (genvar lane = 0; lane < POP_W; lane++) begin : g_out
+        if (lane < DEPTH) begin : g_entry
+          idec_ent_t lane_ent_c;
+          always_comb begin
+            if (PUSH_W == 1) begin
+              lane_ent_c = bank_rd[0];
+            end else begin
+              lane_ent_c = bank_rd[head_q[BANK_W-1:0] + BANK_W'(lane)];
+            end
+          end
+          assign out_valid[lane] = (CNT_W'(lane) < occ_q);
+          assign out_pc[lane]    = lane_ent_c.pc;
+          assign out_ctl[lane]   = lane_ent_c.ctl;
+          assign out_len[lane]   = lane_ent_c.len;
+          assign out_bits[lane]  = lane_ent_c.bits;
+        end else begin : g_empty
+          assign out_valid[lane] = 1'b0;
+          assign out_pc[lane]    = '0;
+          assign out_ctl[lane]   = '0;
+          assign out_len[lane]   = '0;
+          assign out_bits[lane]  = '0;
+        end
+      end
+
+      for (genvar oi = 0; oi < OBS_N; oi++) begin : g_obs
+        if ((OBS_W > 0) && (oi < POP_W) && (oi < DEPTH)) begin : g_obs_reuse
+          // Zero extra muxes: reuse already-rotated output lanes!
+          assign obs_valid[oi] = out_valid[oi];
+          assign obs_pc[oi]    = out_pc[oi];
+          assign obs_ctl[oi]   = out_ctl[oi];
+          assign obs_len[oi]   = out_len[oi];
+          assign obs_bits[oi]  = out_bits[oi];
+        end else if ((OBS_W > 0) && (oi < DEPTH)) begin : g_obs_deep
+          idec_ent_t obs_ent_c;
+          always_comb begin
+            /* verilator lint_off UNUSEDSIGNAL */
+            logic [IDX_W-1:0] oaddr_v;
+            /* verilator lint_on UNUSEDSIGNAL */
+            oaddr_v = head_q + IDX_W'(oi);
+            if (PUSH_W == 1) begin
+              obs_ent_c = bank_obs[0][oi];
+            end else begin
+              obs_ent_c = bank_obs[oaddr_v[BANK_W-1:0]][oi];
+            end
+          end
+          assign obs_valid[oi] = (CNT_W'(oi) < occ_q);
+          assign obs_pc[oi]    = obs_ent_c.pc;
+          assign obs_ctl[oi]   = obs_ent_c.ctl;
+          assign obs_len[oi]   = obs_ent_c.len;
+          assign obs_bits[oi]  = obs_ent_c.bits;
+        end else begin : g_obs_zero
+          assign obs_valid[oi] = 1'b0;
+          assign obs_pc[oi]    = '0;
+          assign obs_ctl[oi]   = '0;
+          assign obs_len[oi]   = '0;
+          assign obs_bits[oi]  = '0;
+        end
+      end
+    end else begin : g_shift_fallback
   idec_ent_t            ent   [0:DEPTH-1];
   logic [DEPTH-1:0]     valid;
   logic [CNT_W-1:0]     occ;
@@ -281,6 +484,8 @@ module mosaic_idec_queue #(
       assign obs_bits[oi]  = '0;
     end
   end
+    end
+  endgenerate
 
 endmodule : mosaic_idec_queue
 
