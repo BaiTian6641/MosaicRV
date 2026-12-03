@@ -122,6 +122,11 @@
 
 `default_nettype none
 `resetall
+`ifndef VERILATOR
+`ifndef MOSAIC_ICG_SV_
+`include "mosaic_icg.sv"
+`endif
+`endif
 
 // The resolved physical address of one element. Returned by `resolve` so the
 // read path, the write path and the mapping query all use one rule.
@@ -145,7 +150,8 @@ module mosaic_vrf #(
     parameter int unsigned LANES_MAX  = 8,
     parameter int unsigned RD_PORTS   = 2,
     parameter int unsigned WR_PORTS   = 1,
-    parameter int unsigned RD_LATENCY = 1
+    parameter int unsigned RD_LATENCY = 1,
+    parameter bit          ICG_EN     = 1'b1
 ) (
     input  logic                        clk_i,
     input  logic                        rst_i,
@@ -621,6 +627,62 @@ module mosaic_vrf #(
     end
   end
 
+  // ------------------------------------------------------- VRF storage ICG
+  logic vrf_wr_any_c;
+  logic vrf_icg_en_c;
+  logic clk_vrf_mem_g;
+
+  always_comb begin : comb_vrf_wr_any
+    vrf_wr_any_c = 1'b0;
+    if (!rst_i) begin
+      for (int s = 0; s < LANES_MAX; s++) begin
+        if (wr_gnt_c[s]) begin
+          vrf_wr_any_c = 1'b1;
+        end
+      end
+    end
+  end
+  assign vrf_icg_en_c = rst_i || vrf_wr_any_c;
+
+  generate
+    if (ICG_EN) begin : g_vrf_icg
+      mosaic_icg i_icg_vrf_mem (
+          .clk_i     (clk_i),
+          .en_i      (vrf_icg_en_c),
+          .test_en_i (1'b0),
+          .gclk_o    (clk_vrf_mem_g)
+      );
+    end else begin : g_no_vrf_icg
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic unused_vrf_icg_en;
+      assign unused_vrf_icg_en = vrf_icg_en_c;
+      /* verilator lint_on UNUSEDSIGNAL */
+      assign clk_vrf_mem_g = clk_i;
+    end
+  endgenerate
+
+  always_ff @(posedge clk_vrf_mem_g) begin : ff_vrf_mem_unreset
+    if (vrf_wr_any_c) begin
+      for (int s = 0; s < LANES_MAX; s++) begin
+        if (wr_gnt_c[s]) begin
+          if (wr_ad[s].nbanks == 1) begin
+            int unsigned off;
+            logic [BANK_W-1:0] mask_w;
+            off    = wr_ad[s].lo % BANK_W;
+            mask_w = BANK_W'((64'(1) << (wr_ad[s].hi - wr_ad[s].lo)) - 64'd1) << off;
+            mem_q[wr_ad[s].row][wr_ad[s].bank0] <=
+                ((mem_q[wr_ad[s].row][wr_ad[s].bank0] & ~mask_w) |
+                 ((BANK_W'(wr_data_i[s*ELEN +: ELEN]) << off) & mask_w));
+          end else begin
+            mem_q[wr_ad[s].row][wr_ad[s].bank0] <= wr_data_i[s*ELEN +: BANK_W];
+            mem_q[wr_ad[s].row][wr_ad[s].bank1] <=
+                wr_data_i[s*ELEN + BANK_W +: BANK_W];
+          end
+        end
+      end
+    end
+  end
+
   // ------------------------------------------------------- sequential state
   always_ff @(posedge clk_i) begin
     if (rst_i) begin
@@ -655,23 +717,6 @@ module mosaic_vrf #(
       st_phys[0]  <= st0_phys;
       st_lo[0]    <= st0_lo;
       st_hi[0]    <= st0_hi;
-      for (int s = 0; s < LANES_MAX; s++) begin
-        if (wr_gnt_c[s]) begin
-          if (wr_ad[s].nbanks == 1) begin
-            int unsigned off;
-            logic [BANK_W-1:0] mask_w;
-            off    = wr_ad[s].lo % BANK_W;
-            mask_w = BANK_W'((64'(1) << (wr_ad[s].hi - wr_ad[s].lo)) - 64'd1) << off;
-            mem_q[wr_ad[s].row][wr_ad[s].bank0] <=
-                ((mem_q[wr_ad[s].row][wr_ad[s].bank0] & ~mask_w) |
-                 ((BANK_W'(wr_data_i[s*ELEN +: ELEN]) << off) & mask_w));
-          end else begin
-            mem_q[wr_ad[s].row][wr_ad[s].bank0] <= wr_data_i[s*ELEN +: BANK_W];
-            mem_q[wr_ad[s].row][wr_ad[s].bank1] <=
-                wr_data_i[s*ELEN + BANK_W +: BANK_W];
-          end
-        end
-      end
       rd_gnt_q  <= rd_gnt_q  + rd_gnt_d;
       rd_conf_q <= rd_conf_q + rd_conf_d;
       rd_bad_q  <= rd_bad_q  + rd_bad_d;

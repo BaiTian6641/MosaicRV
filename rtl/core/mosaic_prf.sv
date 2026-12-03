@@ -123,6 +123,11 @@
 `include "mosaic_cfg_pkg.svh"
 `include "mosaic_id_pkg.svh"
 /* verilator lint_on UNUSEDPARAM */
+`ifndef VERILATOR
+`ifndef MOSAIC_ICG_SV_
+`include "mosaic_icg.sv"
+`endif
+`endif
 
 // Compilation-unit-scope geometry derived strictly from generated packages.
 // The `MPRF_` prefix avoids colliding with `mosaic_uop_pkg::PRF_*` under -Wall.
@@ -143,7 +148,9 @@ module mosaic_prf #(
     // 1'b0: 2nd read port disabled/tied off (1R1W per bank).
     parameter bit          DUAL_RD       = 1'b1,
     // Stored generation bits per entry (default: full MPRF_GEN_W).
-    parameter int unsigned GEN_STORED_W  = MPRF_GEN_W
+    parameter int unsigned GEN_STORED_W  = MPRF_GEN_W,
+    // Bank-level integrated clock gating (default: enabled).
+    parameter bit          ICG_EN        = 1'b1
 ) (
     input  logic                                             clk_i,
     input  logic                                             rst_i,
@@ -330,8 +337,27 @@ module mosaic_prf #(
     logic [MPRF_ROWS-1:0]  bank_valid_q;
     logic [EFF_GEN_W-1:0]  bank_gen_q  [MPRF_ROWS];
     logic [MPRF_XLEN-1:0]  bank_data_q [MPRF_ROWS];
+    logic                  bank_icg_en_c;
+    logic                  clk_bank_g;
 
-    always_ff @(posedge clk_i) begin : ff_bank_valid
+    assign bank_icg_en_c = rst_i || wr_applied[b];
+
+    if (ICG_EN) begin : g_bank_icg
+      mosaic_icg i_icg_bank (
+          .clk_i     (clk_i),
+          .en_i      (bank_icg_en_c),
+          .test_en_i (1'b0),
+          .gclk_o    (clk_bank_g)
+      );
+    end else begin : g_no_bank_icg
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic unused_bank_icg_en;
+      assign unused_bank_icg_en = bank_icg_en_c;
+      /* verilator lint_on UNUSEDSIGNAL */
+      assign clk_bank_g = clk_i;
+    end
+
+    always_ff @(posedge clk_bank_g) begin : ff_bank_valid
       if (rst_i) begin
         bank_valid_q <= '0;
       end else if (wr_applied[b]) begin
@@ -339,7 +365,7 @@ module mosaic_prf #(
       end
     end
 
-    always_ff @(posedge clk_i) begin : ff_bank_storage
+    always_ff @(posedge clk_bank_g) begin : ff_bank_storage
       if (!rst_i && wr_applied[b]) begin
         bank_gen_q[wr_row_addr[b]]  <= wr_gen_i[b*MPRF_GEN_W +: EFF_GEN_W];
         bank_data_q[wr_row_addr[b]] <= wr_data_i[b*MPRF_XLEN +: MPRF_XLEN];

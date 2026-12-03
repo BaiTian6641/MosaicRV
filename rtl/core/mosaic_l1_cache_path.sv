@@ -82,10 +82,16 @@ module mosaic_l1_cache_path #(
   parameter int  EPOCH_W      = 1,
   parameter int  MAX_OUTSTANDING = 1,
   // Wave 10D-3: default-off non-blocking multi-outstanding / 2-bank / pipelined bridge
-  parameter bit  NB_L1D_EN    = 1'b0,
-  parameter bit  DUAL_BANK_EN = 1'b0,
+  parameter bit  NB_L1D_EN      = 1'b0,
+  parameter bit  DUAL_BANK_EN   = 1'b0,
   parameter bit  PIPE_BRIDGE_EN = 1'b0,
-  localparam int OWNER_W      = (MAX_OUTSTANDING > 1) ? $clog2(MAX_OUTSTANDING) : 1,
+  // Wave 20B: optional 2-cycle registered SRAM DOUT mode (default 0 = 1-cycle hit)
+`ifdef MOSAIC_L1_REG_DOUT_DEFAULT_1
+  parameter bit  L1_REG_DOUT_EN = 1'b1,
+`else
+  parameter bit  L1_REG_DOUT_EN = 1'b0,
+`endif
+  localparam int OWNER_W        = (MAX_OUTSTANDING > 1) ? $clog2(MAX_OUTSTANDING) : 1,
   localparam int INDEX_BITS   = $clog2(SETS),
   localparam int WAY_BITS     = (WAYS > 1) ? $clog2(WAYS) : 1
 ) (
@@ -525,7 +531,9 @@ module mosaic_l1_cache_path #(
         .WAYS           (WAYS),
         .ADDR_WIDTH     (ADDR_WIDTH),
         .MSHR_ENTRIES   (MSHR_ENTRIES),
-        .ID_WIDTH       (ID_W)
+        .ID_WIDTH       (ID_W),
+        .SYNC_TAG_EN    (1'b1),
+        .L1_REG_DOUT_EN (L1_REG_DOUT_EN)
       ) u_mshr (
         .clk            (clk),
         .rst            (rst),
@@ -995,6 +1003,13 @@ module mosaic_l1_cache_path #(
   // endpoint's live bit suppresses architectural application; withholding this
   // handshake would strand a DRAIN_KILLED endpoint forever. No slot is free
   // until that actual response is consumed, including held cancelled responses.
+`ifdef MOSAIC_L1_REG_DOUT_DEFAULT_1
+  localparam bit BANK_HAS_REG_DOUT = DUAL_BANK_EN;
+`else
+  localparam bit BANK_HAS_REG_DOUT = 1'b0;
+`endif
+  localparam bit PATH_REG_DC_DOUT  = L1_REG_DOUT_EN && !IS_FETCH && !BANK_HAS_REG_DOUT;
+
   logic fast_rsp_avail_c;
   logic fast_cache_hit_c;
   logic [OWNER_W-1:0] rsp_mux_slot_c;
@@ -1002,13 +1017,13 @@ module mosaic_l1_cache_path #(
   logic fast_cache_hit2_c;
   logic [OWNER_W-1:0] rsp2_mux_slot_c;
   assign fast_rsp_avail_c = !direct_bypass_c && !rsp_selected_q && rsp_available_c;
-  assign fast_cache_hit_c = !direct_bypass_c && !rsp_selected_q && !rsp_available_c &&
+  assign fast_cache_hit_c = !PATH_REG_DC_DOUT && !direct_bypass_c && !rsp_selected_q && !rsp_available_c &&
                             cache_cpu_resp_valid && cache_owner_found_c;
   assign rsp_mux_slot_c   = fast_cache_hit_c ? cache_owner_c
                           : fast_rsp_avail_c ? rsp_next_c
                                              : rsp_slot_q;
   assign fast_rsp2_avail_c = NB_L1D_EN && !IS_FETCH && !rsp2_selected_q && rsp2_available_c;
-  assign fast_cache_hit2_c = NB_L1D_EN && !IS_FETCH && !rsp2_selected_q && !rsp2_available_c &&
+  assign fast_cache_hit2_c = !PATH_REG_DC_DOUT && NB_L1D_EN && !IS_FETCH && !rsp2_selected_q && !rsp2_available_c &&
                              cache2_cpu_resp_valid && cache_owner2_found_c;
   assign rsp2_mux_slot_c   = fast_cache_hit2_c ? cache_owner2_c
                            : fast_rsp2_avail_c ? rsp_next2_c

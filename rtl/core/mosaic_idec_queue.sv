@@ -52,6 +52,11 @@
 /* verilator lint_on UNUSEDPARAM */
 
 `include "mosaic_pkg.sv"
+`ifndef VERILATOR
+`ifndef MOSAIC_ICG_SV_
+`include "mosaic_icg.sv"
+`endif
+`endif
 
 module mosaic_idec_queue #(
     // The depth is the profile's `frontend.idec_queue_entries` through the
@@ -63,6 +68,7 @@ module mosaic_idec_queue #(
     parameter int unsigned POP_W = mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH,
     parameter int unsigned XLEN  = mosaic_cfg_pkg::MOSAIC_XLEN,
     parameter int unsigned OBS_W = 0,
+    parameter bit          ICG_EN = 1'b1,
 
     localparam int unsigned CNT_W = $clog2(DEPTH + 1),
     localparam int unsigned PUSH_CNT_W = (PUSH_W <= 1) ? 1 : $clog2(PUSH_W + 1),
@@ -217,12 +223,33 @@ module mosaic_idec_queue #(
           end
         end
 
-        always_ff @(posedge clk) begin
-          if (!rst && !hold && we_c
-`ifndef MOSAIC_CORE_MUTANT_NO_PURGE
-              && !purge
+        logic bank_wr_en_c;
+        logic bank_icg_en_c;
+        logic clk_bank_g;
+`ifdef MOSAIC_CORE_MUTANT_NO_PURGE
+        assign bank_wr_en_c  = !rst && !hold && we_c;
+        assign bank_icg_en_c = rst || (!hold && we_c);
+`else
+        assign bank_wr_en_c  = !rst && !hold && we_c && !purge;
+        assign bank_icg_en_c = rst || (!hold && we_c && !purge);
 `endif
-          ) begin
+        if (ICG_EN) begin : g_bank_icg
+          mosaic_icg i_icg_bank (
+              .clk_i     (clk),
+              .en_i      (bank_icg_en_c),
+              .test_en_i (1'b0),
+              .gclk_o    (clk_bank_g)
+          );
+        end else begin : g_no_bank_icg
+          /* verilator lint_off UNUSEDSIGNAL */
+          logic unused_bank_icg_en;
+          assign unused_bank_icg_en = bank_icg_en_c;
+          /* verilator lint_on UNUSEDSIGNAL */
+          assign clk_bank_g = clk;
+        end
+
+        always_ff @(posedge clk_bank_g) begin : ff_ring_bank_mem
+          if (bank_wr_en_c) begin
             mem[wrow_c] <= wdata_c;
           end
         end

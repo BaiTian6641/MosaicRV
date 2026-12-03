@@ -32,6 +32,11 @@ module mosaic_cache_bank #(
   parameter int  ID_WIDTH       = 4,
   parameter int  EPOCH_WIDTH    = 1,
   parameter bit  BANK_ID        = 1'b0,
+`ifdef MOSAIC_L1_REG_DOUT_DEFAULT_1
+  parameter bit  L1_REG_DOUT_EN = 1'b1,
+`else
+  parameter bit  L1_REG_DOUT_EN = 1'b0,
+`endif
   localparam int CPU_BYTES      = CPU_DATA_WIDTH / 8,
   localparam int LINE_BITS      = LINE_BYTES * 8,
   localparam int OFFSET_BITS    = $clog2(LINE_BYTES),
@@ -215,6 +220,7 @@ module mosaic_cache_bank #(
   // S1 pipeline stage registers (output of S0 synchronous 1RW SRAM read)
   logic                          s1_valid_q;
   logic                          s1_we_q;
+  logic                          s1_full_line_q;
   logic [BANK_IDX_BITS-1:0]      s1_set_q;
   logic [TAG_WIDTH-1:0]          s1_tag_q;
   logic [WORD_IDX_BITS-1:0]      s1_word_q;
@@ -222,6 +228,16 @@ module mosaic_cache_bank #(
   logic [CPU_BYTES-1:0]          s1_wmask_q;
   logic [ID_WIDTH-1:0]           s1_id_q;
   logic [EPOCH_WIDTH-1:0]        s1_epoch_q;
+
+  // Optional S2 registered-DOUT response stage (active when L1_REG_DOUT_EN == 1)
+  logic                          resp_valid_q;
+  logic                          resp_fault_q;
+  logic [CPU_DATA_WIDTH-1:0]     resp_rdata_q;
+  logic [ID_WIDTH-1:0]           resp_id_q;
+  logic [EPOCH_WIDTH-1:0]        resp_epoch_q;
+  logic                          resp_line_valid_q;
+  logic [LINE_BITS-1:0]          resp_line_q;
+  logic [ADDR_WIDTH-1:0]         resp_line_pa_q;
 
   typedef enum logic [3:0] {
     ST_RUN          = 4'd0,
@@ -372,8 +388,10 @@ module mosaic_cache_bank #(
   logic [CPU_DATA_WIDTH-1:0] swb_wdata_q;
 
   // Install needs WBB free if victim is dirty, and cannot collide with S1 store-hit write or SWB.
+  // Under L1_REG_DOUT_EN=1, gate conservatively on `s1_valid_q && s1_we_q` (zero `s1_hit_c` feedback).
   logic inst_can_start_c, inst_fire_c;
-  assign inst_can_start_c = (state_q == ST_RUN) && inst_avail_c && !s1_st_hit_wr_c &&
+  assign inst_can_start_c = (state_q == ST_RUN) && inst_avail_c &&
+                            !(L1_REG_DOUT_EN ? (s1_valid_q && s1_we_q) : s1_st_hit_wr_c) &&
                             !swb_valid_q && !(inst_cand_dirty_c && wbb_valid_q);
   assign inst_req_o       = inst_can_start_c;
   assign inst_fire_c      = inst_can_start_c && inst_grant_i;
@@ -456,27 +474,36 @@ module mosaic_cache_bank #(
 `endif
 
   // Avoid S0 vs S1/SWB same-word store hazard, S1-miss same-line race, or
-  // back-to-back store while SWB occupied. Different-word loads to the same
-  // line as a hitting store / SWB pass with 0 bubble (and suppress line fill).
+  // back-to-back store while SWB occupied. When L1_REG_DOUT_EN == 1, use a
+  // conservative same-set S0/S1 hazard + SWB-deferred store write so `req_ready_o`,
+  // `s0_accept_c`, and next-cycle SRAM inputs have ZERO dependency on `s1_hit_c`.
   logic s0_s1_hazard_c;
-  assign s0_s1_hazard_c = (s1_valid_q && (s1_line_q == s0_line_c) &&
-                           (s1_we_q ? (!s1_hit_c || (s1_word_q == s0_word_c) || req_we_i)
-                                    : (!s1_hit_c && req_we_i))) ||
-                          (swb_valid_q && (req_we_i ||
-                                           ((swb_line_q == s0_line_c) && (swb_word_q == s0_word_c))));
+  assign s0_s1_hazard_c = L1_REG_DOUT_EN
+                        ? ((s1_valid_q && ((s1_set_q == s0_set_c) ||
+                                           (s1_we_q && (swb_valid_q || req_we_i)))) ||
+                           (swb_valid_q && (req_we_i || (swb_set_q == s0_set_c))))
+                        : ((s1_valid_q && (s1_line_q == s0_line_c) &&
+                            (s1_we_q ? (!s1_hit_c || (s1_word_q == s0_word_c) || req_we_i)
+                                     : (!s1_hit_c && req_we_i))) ||
+                           (swb_valid_q && (req_we_i ||
+                                            ((swb_line_q == s0_line_c) && (swb_word_q == s0_word_c)))));
 
   // Guaranteed free MSHR room if S0 misses (accounting for S1's own allocation this cycle).
   logic [ENT_CNT_BITS-1:0] mshr_free_eff_c;
-  assign mshr_free_eff_c = mshr_free_cnt_c - ENT_CNT_BITS'(s1_alloc_mshr_c);
+  assign mshr_free_eff_c = mshr_free_cnt_c -
+                           ENT_CNT_BITS'(L1_REG_DOUT_EN ? s1_valid_q : s1_alloc_mshr_c);
   logic s0_mshr_room_c;
-  assign s0_mshr_room_c = s0_dup_found_c ||
-                          (s1_valid_q && !s1_hit_c && !s1_we_q && !req_we_i && (s1_line_q == s0_line_c)) ||
-                          (mshr_free_eff_c != {ENT_CNT_BITS{1'b0}});
+  assign s0_mshr_room_c = L1_REG_DOUT_EN
+                        ? (s0_dup_found_c || (mshr_free_eff_c != {ENT_CNT_BITS{1'b0}}))
+                        : (s0_dup_found_c ||
+                           (s1_valid_q && !s1_hit_c && !s1_we_q && !req_we_i && (s1_line_q == s0_line_c)) ||
+                           (mshr_free_eff_c != {ENT_CNT_BITS{1'b0}}));
 
   // Block S0 when bank SRAM is needed by install/flush/inv/CBO, or when S1 store-hit cannot defer.
   assign req_ready_o = (state_q == ST_RUN) &&
                        !flush_valid_i && !inv_pending_q && !cbo_pending_q &&
-                       !(s1_st_hit_wr_c && (swb_valid_q || req_we_i)) &&
+                       !((L1_REG_DOUT_EN ? (s1_valid_q && s1_we_q) : s1_st_hit_wr_c) &&
+                         (swb_valid_q || req_we_i)) &&
                        !(swb_valid_q && inst_avail_c) &&
                        !inst_fire_c &&
                        !s0_wbb_hit_c && !s0_mshr_conflict_c && !s0_s1_hazard_c &&
@@ -484,10 +511,11 @@ module mosaic_cache_bank #(
 
   logic s0_accept_c, s1_st_defer_c, s1_st_wr_now_c, swb_drain_c;
   assign s0_accept_c    = req_valid_i && req_ready_o;
-  assign s1_st_defer_c  = s1_st_hit_wr_c && s0_accept_c;
-  assign s1_st_wr_now_c = s1_st_hit_wr_c && !s0_accept_c;
+  assign s1_st_defer_c  = L1_REG_DOUT_EN ? s1_st_hit_wr_c : (s1_st_hit_wr_c && s0_accept_c);
+  assign s1_st_wr_now_c = L1_REG_DOUT_EN ? 1'b0           : (s1_st_hit_wr_c && !s0_accept_c);
   assign swb_drain_c    = swb_valid_q && (state_q == ST_RUN) &&
-                          !s1_st_hit_wr_c && !inst_fire_c && !s0_accept_c;
+                          !(L1_REG_DOUT_EN ? (s1_valid_q && s1_we_q) : s1_st_hit_wr_c) &&
+                          !inst_fire_c && !s0_accept_c;
 
   // --------------------------------------------------------- 2-level 16x16 dirty scan tree
   localparam int FL_GROUPS = (BANK_SETS + 15) / 16;
@@ -562,7 +590,9 @@ module mosaic_cache_bank #(
   logic quiescent_c;
   assign quiescent_c = (state_q == ST_RUN) && !mshr_any_valid_c &&
                        (rd_fifo_cnt_q == {ENT_CNT_BITS{1'b0}}) &&
-                       !wbb_valid_q && !swb_valid_q && !s1_valid_q && !inv_pending_q && !cbo_pending_q;
+                       !wbb_valid_q && !swb_valid_q && !s1_valid_q &&
+                       !(L1_REG_DOUT_EN && resp_valid_q) &&
+                       !inv_pending_q && !cbo_pending_q;
 
   assign cbo_ready_o   = quiescent_c && !flush_valid_i;
   assign flush_ready_o = quiescent_c;
@@ -643,29 +673,58 @@ module mosaic_cache_bank #(
     end
   end
 
-  assign resp_valid_o      = (s1_valid_q && s1_hit_c) || drain_valid_c;
-  assign resp_fault_o      = (s1_valid_q && s1_hit_c) ? 1'b0 : drain_fault_c;
-  assign resp_rdata_o      = (s1_valid_q && s1_hit_c) ? s1_hit_word_c : drain_word_c;
-  assign resp_id_o         = (s1_valid_q && s1_hit_c) ? s1_id_q : wid[drain_idx_c][drain_slot_c];
-  assign resp_epoch_o      = (s1_valid_q && s1_hit_c) ? s1_epoch_q : wepoch[drain_idx_c][drain_slot_c];
-  assign resp_line_valid_o = (s1_valid_q && s1_hit_c)
-                           ? s1_ld_hit_c
-                           : (drain_valid_c && !drain_fault_c && !wwe[drain_idx_c][drain_slot_c] &&
-                              !e_snooped[drain_idx_c]);
-  assign resp_line_o       = (s1_valid_q && s1_hit_c) ? s1_hit_line_c : e_data[drain_idx_c];
-  assign resp_line_pa_o    = (s1_valid_q && s1_hit_c) ? s1_line_q : e_line[drain_idx_c];
+  logic                      s1_comb_resp_valid_c;
+  logic                      s1_comb_resp_fault_c;
+  logic [CPU_DATA_WIDTH-1:0] s1_comb_resp_rdata_c;
+  logic [ID_WIDTH-1:0]       s1_comb_resp_id_c;
+  logic [EPOCH_WIDTH-1:0]    s1_comb_resp_epoch_c;
+  logic                      s1_comb_resp_line_valid_c;
+  logic [LINE_BITS-1:0]      s1_comb_resp_line_c;
+  logic [ADDR_WIDTH-1:0]     s1_comb_resp_line_pa_c;
+
+  assign s1_comb_resp_valid_c      = (s1_valid_q && s1_hit_c) || drain_valid_c;
+  assign s1_comb_resp_fault_c      = (s1_valid_q && s1_hit_c) ? 1'b0 : drain_fault_c;
+  assign s1_comb_resp_rdata_c      = (s1_valid_q && s1_hit_c) ? s1_hit_word_c : drain_word_c;
+  assign s1_comb_resp_id_c         = (s1_valid_q && s1_hit_c) ? s1_id_q : wid[drain_idx_c][drain_slot_c];
+  assign s1_comb_resp_epoch_c      = (s1_valid_q && s1_hit_c) ? s1_epoch_q : wepoch[drain_idx_c][drain_slot_c];
+`ifdef W4_ENFORCE_SKU_GEOM
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic unused_s1_full_line_c;
+  assign unused_s1_full_line_c     = s1_full_line_q;
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign s1_comb_resp_line_valid_c = (s1_valid_q && s1_hit_c)
+                                   ? s1_ld_hit_c
+                                   : (drain_valid_c && !drain_fault_c && !wwe[drain_idx_c][drain_slot_c] &&
+                                      !e_snooped[drain_idx_c]);
+`else
+  assign s1_comb_resp_line_valid_c = (s1_valid_q && s1_hit_c)
+                                   ? (s1_ld_hit_c && s1_full_line_q)
+                                   : (drain_valid_c && !drain_fault_c && !wwe[drain_idx_c][drain_slot_c] &&
+                                      !e_snooped[drain_idx_c]);
+`endif
+  assign s1_comb_resp_line_c       = (s1_valid_q && s1_hit_c) ? s1_hit_line_c : e_data[drain_idx_c];
+  assign s1_comb_resp_line_pa_c    = (s1_valid_q && s1_hit_c) ? s1_line_q : e_line[drain_idx_c];
+
+  assign resp_valid_o      = L1_REG_DOUT_EN ? resp_valid_q      : s1_comb_resp_valid_c;
+  assign resp_fault_o      = L1_REG_DOUT_EN ? resp_fault_q      : s1_comb_resp_fault_c;
+  assign resp_rdata_o      = L1_REG_DOUT_EN ? resp_rdata_q      : s1_comb_resp_rdata_c;
+  assign resp_id_o         = L1_REG_DOUT_EN ? resp_id_q         : s1_comb_resp_id_c;
+  assign resp_epoch_o      = L1_REG_DOUT_EN ? resp_epoch_q      : s1_comb_resp_epoch_c;
+  assign resp_line_valid_o = L1_REG_DOUT_EN ? resp_line_valid_q : s1_comb_resp_line_valid_c;
+  assign resp_line_o       = L1_REG_DOUT_EN ? resp_line_q       : s1_comb_resp_line_c;
+  assign resp_line_pa_o    = L1_REG_DOUT_EN ? resp_line_pa_q    : s1_comb_resp_line_pa_c;
 
   // --------------------------------------------------------- single 1RW SRAM control
-  logic                       sram_we_c;
-  logic                       sram_tag_re_c;
-  logic                       sram_data_re_c;
-  logic [BANK_IDX_BITS-1:0]   sram_set_c;
-  logic [WAY_BITS-1:0]        sram_way_c;
-  logic                       sram_wr_tag_c;
-  logic [TAG_WIDTH-1:0]       sram_wtag_c;
-  logic [LINE_BITS-1:0]       sram_wdata_c;
-  logic [LINE_BYTES-1:0]      sram_wbe_c;
-  logic                       sram_cbo_zero_c;
+  logic                         sram_we_c;
+  logic                         sram_tag_re_c;
+  logic [WORDS_PER_LINE-1:0]    word_re_c;
+  logic [BANK_IDX_BITS-1:0]     sram_set_c;
+  logic [WAY_BITS-1:0]          sram_way_c;
+  logic                         sram_wr_tag_c;
+  logic [TAG_WIDTH-1:0]         sram_wtag_c;
+  logic [LINE_BITS-1:0]         sram_wdata_c;
+  logic [LINE_BYTES-1:0]        sram_wbe_c;
+  logic                         sram_cbo_zero_c;
 
   assign sram_cbo_zero_c = (state_q == ST_CBO_ACT) && (cbo_op_q == CBO_ZERO) && !CboZeroNop && cbo_hit_c;
   assign sram_wdata_c    = s1_st_wr_now_c  ? {WORDS_PER_LINE{s1_wdata_q}}
@@ -676,7 +735,7 @@ module mosaic_cache_bank #(
   always_comb begin
     sram_we_c      = 1'b0;
     sram_tag_re_c  = 1'b0;
-    sram_data_re_c = 1'b0;
+    word_re_c      = {WORDS_PER_LINE{1'b0}};
     sram_set_c     = s0_set_c;
     sram_way_c     = '0;
     sram_wr_tag_c  = 1'b0;
@@ -719,45 +778,43 @@ module mosaic_cache_bank #(
         sram_way_c    = inst_cand_way_c;
         sram_wbe_c    = {LINE_BYTES{1'b1}};
       end else begin
-        // Valid victim: read tag always; read data only if victim is dirty (WBB capture).
-        sram_tag_re_c  = 1'b1;
-        sram_data_re_c = inst_cand_dirty_c;
-        sram_set_c     = inst_cand_set_c;
+        // Valid victim: read tag always; read all 8 word subbanks only if victim is dirty.
+        sram_tag_re_c = 1'b1;
+        word_re_c     = {WORDS_PER_LINE{inst_cand_dirty_c}};
+        sram_set_c    = inst_cand_set_c;
       end
     end else if (state_q == ST_FLUSH_SCAN && bank_any_dirty_c && !wbb_valid_q) begin
-      sram_tag_re_c  = 1'b1;
-      sram_data_re_c = 1'b1;
-      sram_set_c     = next_dirty_set_c;
+      sram_tag_re_c = 1'b1;
+      word_re_c     = {WORDS_PER_LINE{1'b1}};
+      sram_set_c    = next_dirty_set_c;
     end else if (state_q == ST_INV_RD) begin
-      sram_tag_re_c  = 1'b1;
-      sram_data_re_c = 1'b1;
-      sram_set_c     = inv_set_c;
+      sram_tag_re_c = 1'b1;
+      word_re_c     = {WORDS_PER_LINE{1'b1}};
+      sram_set_c    = inv_set_c;
     end else if (state_q == ST_CBO_RD) begin
-      sram_tag_re_c  = 1'b1;
-      sram_data_re_c = 1'b1;
-      sram_set_c     = cbo_set_c;
+      sram_tag_re_c = 1'b1;
+      word_re_c     = {WORDS_PER_LINE{1'b1}};
+      sram_set_c    = cbo_set_c;
     end else if (sram_cbo_zero_c) begin
       sram_we_c  = 1'b1;
       sram_set_c = cbo_set_c;
       sram_way_c = cbo_way_c;
       sram_wbe_c = {LINE_BYTES{1'b1}};
     end else if (s0_accept_c) begin
-      // Store-Skip Data SRAM Read Gating (Power #5): Store hits write directly via
-      // byte-masked sram_wbe_c without RMW, so only Tag SRAM needs reading on S0 stores.
-      sram_tag_re_c  = 1'b1;
-      sram_data_re_c = !req_we_i;
-      sram_set_c     = s0_set_c;
+      // Store-Skip + 64-bit Word-Subbank Read Enable (`word_re_c[7:0]`, Power #5):
+      // Stores skip data SRAM reads completely; normal Loads enable ONLY the
+      // addressed 64-bit word subbank (-87.5% data bitline switching).
+      sram_tag_re_c = 1'b1;
+      if (!req_we_i) begin
+        word_re_c = ({{(WORDS_PER_LINE-1){1'b0}}, 1'b1} << s0_word_c);
+      end
+      sram_set_c = s0_set_c;
     end
   end
 
-  // --------------------------------------------------------- 1D per-way 1RW SRAMs
-  // Dedicated clock-only UNRESET 1D per-way arrays so synthesis infers clean
-  // single-port 1RW synchronous `$mem_v2` SRAM macros (`RD_ADDR == WR_ADDR`,
-  // `RD_CLK_ENABLE == 1`, zero reset muxes, Slang `[RegisterHasNoReset]` clean).
+  // ----------------------------------------- 1D 64b Word-Subbanked 1RW SRAMs
   for (genvar w = 0; w < WAYS; w++) begin : g_way
-    (* ram_style = "block" *) logic [LINE_BITS-1:0] way_data_q [BANK_SETS];
-    (* ram_style = "block" *) logic [TAG_WIDTH-1:0] way_tag_q  [BANK_SETS];
-    logic [LINE_BITS-1:0] rdata_q;
+    (* ram_style = "block" *) logic [TAG_WIDTH-1:0] way_tag_q [BANK_SETS];
     logic [TAG_WIDTH-1:0] rtag_q;
     logic                 way_data_we_c;
     logic                 way_tag_we_c;
@@ -765,15 +822,25 @@ module mosaic_cache_bank #(
     assign way_data_we_c = sram_we_c && (sram_way_c == WAY_BITS'(w));
     assign way_tag_we_c  = way_data_we_c && sram_wr_tag_c;
 
-    always_ff @(posedge clk) begin : g_data_sram
-      for (int unsigned b = 0; b < LINE_BYTES; b++) begin
-        if (way_data_we_c && sram_wbe_c[b]) begin
-          way_data_q[sram_set_c][b*8 +: 8] <= sram_wdata_c[b*8 +: 8];
+    for (genvar wd = 0; wd < WORDS_PER_LINE; wd++) begin : g_word
+      (* ram_style = "block" *) logic [CPU_DATA_WIDTH-1:0] word_data_q [BANK_SETS];
+      logic [CPU_DATA_WIDTH-1:0] word_rdata_q;
+      logic                      word_we_c;
+
+      assign word_we_c = way_data_we_c && (|sram_wbe_c[wd * CPU_BYTES +: CPU_BYTES]);
+
+      always_ff @(posedge clk) begin : g_word_sram
+        for (int unsigned b = 0; b < CPU_BYTES; b++) begin
+          if (way_data_we_c && sram_wbe_c[wd * CPU_BYTES + b]) begin
+            word_data_q[sram_set_c][b*8 +: 8] <= sram_wdata_c[(wd * CPU_BYTES + b)*8 +: 8];
+          end
+        end
+        if (!word_we_c && word_re_c[wd]) begin
+          word_rdata_q <= word_data_q[sram_set_c];
         end
       end
-      if (!way_data_we_c && sram_data_re_c) begin
-        rdata_q <= way_data_q[sram_set_c];
-      end
+
+      assign sram_rdata_w[w][wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH] = word_rdata_q;
     end
 
     always_ff @(posedge clk) begin : g_tag_sram
@@ -784,8 +851,7 @@ module mosaic_cache_bank #(
       end
     end
 
-    assign sram_rdata_w[w] = rdata_q;
-    assign sram_rtag_w[w]  = rtag_q;
+    assign sram_rtag_w[w] = rtag_q;
   end
 
   // Single shared WBB capture way/set mux (avoids 4x redundant 512b way muxes)
@@ -984,6 +1050,13 @@ module mosaic_cache_bank #(
                   ? {LINE_BITS{1'b0}}
                   : sram_rdata_w[wbb_cap_way_c];
     end
+
+    // Optional L1_REG_DOUT_EN S2 response data/line payload capture (unreset)
+    if (L1_REG_DOUT_EN && s1_comb_resp_valid_c) begin
+      resp_rdata_q   <= s1_comb_resp_rdata_c;
+      resp_line_q    <= s1_comb_resp_line_c;
+      resp_line_pa_q <= s1_comb_resp_line_pa_c;
+    end
   end
 
   // Debug view
@@ -1045,6 +1118,7 @@ module mosaic_cache_bank #(
       swb_line_q     <= '0;
       s1_valid_q     <= 1'b0;
       s1_we_q        <= 1'b0;
+      s1_full_line_q <= 1'b0;
       s1_set_q       <= '0;
       s1_tag_q       <= '0;
       s1_word_q      <= '0;
@@ -1052,6 +1126,11 @@ module mosaic_cache_bank #(
       s1_wmask_q     <= '0;
       s1_id_q        <= '0;
       s1_epoch_q     <= '0;
+      resp_valid_q      <= 1'b0;
+      resp_fault_q      <= 1'b0;
+      resp_id_q         <= '0;
+      resp_epoch_q      <= '0;
+      resp_line_valid_q <= 1'b0;
       inst_idx_q     <= '0;
       inst_way_q     <= '0;
       inst_set_q     <= '0;
@@ -1070,17 +1149,31 @@ module mosaic_cache_bank #(
 
       // S0 -> S1 advance
       if (s0_accept_c) begin
-        s1_valid_q   <= 1'b1;
-        s1_we_q      <= req_we_i;
-        s1_set_q     <= s0_set_c;
-        s1_tag_q     <= s0_tag_c;
-        s1_word_q    <= s0_word_c;
-        s1_line_q    <= s0_line_c;
-        s1_wmask_q   <= req_wmask_i;
-        s1_id_q      <= req_id_i;
-        s1_epoch_q   <= req_epoch_i;
+        s1_valid_q     <= 1'b1;
+        s1_we_q        <= req_we_i;
+        s1_full_line_q <= (&word_re_c);
+        s1_set_q       <= s0_set_c;
+        s1_tag_q       <= s0_tag_c;
+        s1_word_q      <= s0_word_c;
+        s1_line_q      <= s0_line_c;
+        s1_wmask_q     <= req_wmask_i;
+        s1_id_q        <= req_id_i;
+        s1_epoch_q     <= req_epoch_i;
       end else begin
-        s1_valid_q   <= 1'b0;
+        s1_valid_q     <= 1'b0;
+      end
+
+      // Optional S1 -> S2 registered response control (L1_REG_DOUT_EN == 1)
+      if (L1_REG_DOUT_EN && s1_comb_resp_valid_c) begin
+        resp_valid_q      <= 1'b1;
+        resp_fault_q      <= s1_comb_resp_fault_c;
+        resp_id_q         <= s1_comb_resp_id_c;
+        resp_epoch_q      <= s1_comb_resp_epoch_c;
+        resp_line_valid_q <= s1_comb_resp_line_valid_c &&
+                             !(snoop_valid_i || snoop_all_i || inv_valid_i || flush_valid_i);
+      end else begin
+        resp_valid_q      <= 1'b0;
+        resp_line_valid_q <= 1'b0;
       end
 
       // S1 hit events & store-hit dirty/snoop hook
@@ -1223,11 +1316,11 @@ module mosaic_cache_bank #(
       case (state_q)
         ST_RUN: begin
           if (inv_pending_q && !mshr_any_valid_c && (rd_fifo_cnt_q == {ENT_CNT_BITS{1'b0}}) &&
-              !wbb_valid_q && !s1_valid_q) begin
+              !wbb_valid_q && !swb_valid_q && !s1_valid_q && !(L1_REG_DOUT_EN && resp_valid_q)) begin
             state_q       <= ST_INV_RD;
             inv_wait_wb_q <= 1'b0;
           end else if (cbo_pending_q && !mshr_any_valid_c && (rd_fifo_cnt_q == {ENT_CNT_BITS{1'b0}}) &&
-                       !wbb_valid_q && !s1_valid_q) begin
+                       !wbb_valid_q && !swb_valid_q && !s1_valid_q && !(L1_REG_DOUT_EN && resp_valid_q)) begin
             state_q <= ST_CBO_RD;
           end else if (inst_fire_c) begin
             inst_idx_q <= inst_cand_idx_c;
@@ -1247,7 +1340,9 @@ module mosaic_cache_bank #(
               state_q <= ST_INST_CLEAN;
             end
           end else if (flush_valid_i && !mshr_any_valid_c && (rd_fifo_cnt_q == {ENT_CNT_BITS{1'b0}}) &&
-                       !wbb_valid_q && !s1_valid_q && !inv_pending_q && !cbo_pending_q) begin
+                       !wbb_valid_q && !swb_valid_q && !s1_valid_q &&
+                       !(L1_REG_DOUT_EN && resp_valid_q) &&
+                       !inv_pending_q && !cbo_pending_q) begin
             state_q <= ST_FLUSH_SCAN;
           end
         end
