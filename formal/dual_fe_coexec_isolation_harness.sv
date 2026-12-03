@@ -520,27 +520,54 @@ module dual_fe_coexec_isolation_harness (
     logic [1:0] ref_int_lane_c;
     logic [2:0] ref_older_cnt_c;
     logic       ref_earlier_cfi_c;
+    logic       ref_earlier_ill_c;
     always_comb begin
         logic       found_v;
         logic       cfi_v;
+        logic       ill_v;
         logic [1:0] lane_v;
         logic [2:0] cnt_v;
         logic [2:0] c_v;
         logic [5:0] op_v;
+        logic [2:0] msz_v;
+        logic [5:0] rd6_v, rs26_v;
+        logic [4:0] rd5_v, rs25_v;
+        logic       amo_v;
+        logic       lane_ill_v;
         found_v = 1'b0;
         cfi_v   = 1'b0;
+        ill_v   = 1'b0;
         lane_v  = 2'd0;
         cnt_v   = 3'd0;
         for (int unsigned k = 0; k < 4; k = k + 1) begin
-            c_v  = br_emit_class_i[k*3 +: 3];
-            op_v = br_emit_op_i[k*6 +: 6];
-            if (!found_v && !cfi_v && br_emit_valid_i[k]) begin
-                if ((c_v == 3'd5) && br_sys_intercept_mask_i[op_v[4:0]]) begin
+            c_v    = br_emit_class_i[k*3 +: 3];
+            op_v   = br_emit_op_i[k*6 +: 6];
+            msz_v  = br_emit_msz_i[k*3 +: 3];
+            rd6_v  = br_emit_rd_i[k*6 +: 6];
+            rs26_v = br_emit_rs2_i[k*6 +: 6];
+            rd5_v  = (rd6_v < 6'd32) ? rd6_v[4:0] : (5'd24 + {2'd0, rd6_v[2:0]});
+            rs25_v = (rs26_v < 6'd32) ? rs26_v[4:0] : (5'd24 + {2'd0, rs26_v[2:0]});
+            amo_v  = br_emit_is_amo_i[k];
+            lane_ill_v = 1'b0;
+            if ((c_v == 3'd3) && amo_v && (op_v[3:0] == 4'd9) && (msz_v == 3'd4) && (rd5_v[0] || rs25_v[0])) begin
+                lane_ill_v = 1'b1;
+            end else if ((c_v == 3'd6) && (op_v >= 6'd38)) begin
+                lane_ill_v = 1'b1;
+            end else if ((c_v == 3'd7) &&
+                         ((op_v == 6'd0) || (op_v == 6'd7) || (op_v == 6'd11) || (op_v == 6'd13) ||
+                          (op_v >= 6'd31) || (((op_v == 6'd29) || (op_v == 6'd30)) && (msz_v > 3'd3)))) begin
+                lane_ill_v = 1'b1;
+            end
+
+            if (!found_v && !cfi_v && !ill_v && br_emit_valid_i[k]) begin
+                if ((c_v == 3'd5) && !op_v[5] && br_sys_intercept_mask_i[op_v[4:0]]) begin
                     found_v = 1'b1;
                     lane_v  = k[1:0];
                 end else if (br_emit_cfi_fail_i[k] ||
                              (br_cfi_trap_en_i && (c_v == 3'd5) && ((op_v == 6'd18) || (op_v == 6'd19)))) begin
                     cfi_v   = 1'b1;
+                end else if (lane_ill_v) begin
+                    ill_v   = 1'b1;
                 end else begin
                     cnt_v   = cnt_v + 3'd1;
                 end
@@ -550,6 +577,7 @@ module dual_fe_coexec_isolation_harness (
         ref_int_lane_c    = lane_v;
         ref_older_cnt_c   = cnt_v;
         ref_earlier_cfi_c = cfi_v;
+        ref_earlier_ill_c = ill_v;
     end
 
     // -------------------------------------------------------------------------
@@ -656,15 +684,49 @@ module dual_fe_coexec_isolation_harness (
                 endcase
             end
 
-            // D3 amocas.q 16B quadword (mem_size == 3'd4) preservation on lane 0
-            if (br_emit_valid_i[0] && (br_emit_class_i[2:0] == 3'd3) &&
-                br_emit_is_amo_i[0] && (br_emit_msz_i[2:0] == 3'd4) && !br_emit_cfi_fail_i[0]) begin
-                assert(br_ctl0.valid && (br_ctl0.mem_kind == mosaic_pkg::MEM_AMO) && (br_ctl0.mem_size == 3'd4));
+            // ARCH-P0-03: Strict mem_size=3'd4 guard on lane 0:
+            //   - Aligned amocas.q (op[3:0]==9 && even rd & rs2) preserves mem_size == 3'd4
+            //   - Odd-reg amocas.q fails closed to CAUSE_ILLEGAL_INSN (5'd2)
+            //   - Regular loads, non-CAS AMOs, and regular stores NEVER emit mem_size[2] == 1 (no cbo.inval alias!)
+            if (br_emit_valid_i[0] && !br_emit_cfi_fail_i[0]) begin : g_p0_03_checks
+                logic [4:0] l0_rd5_v, l0_rs25_v;
+                l0_rd5_v  = (br_emit_rd_i[5:0]  < 6'd32) ? br_emit_rd_i[4:0]  : (5'd24 + {2'd0, br_emit_rd_i[2:0]});
+                l0_rs25_v = (br_emit_rs2_i[5:0] < 6'd32) ? br_emit_rs2_i[4:0] : (5'd24 + {2'd0, br_emit_rs2_i[2:0]});
+                if ((br_emit_class_i[2:0] == 3'd3) && br_emit_is_amo_i[0] &&
+                    (br_emit_op_i[3:0] == 4'd9) && (br_emit_msz_i[2:0] == 3'd4)) begin
+                    if (!l0_rd5_v[0] && !l0_rs25_v[0]) begin
+                        assert(br_ctl0.valid && (br_ctl0.mem_kind == mosaic_pkg::MEM_AMO) && (br_ctl0.mem_size == 3'd4));
+                    end else begin
+                        assert(br_ctl0.valid && br_ctl0.is_system && br_ctl0.is_fetch_fault && (br_ctl0.fetch_fault_cause == 5'd2));
+                    end
+                end
+                if ((br_emit_class_i[2:0] == 3'd4) ||
+                    ((br_emit_class_i[2:0] == 3'd3) && !(br_emit_is_amo_i[0] && (br_emit_op_i[3:0] == 4'd9)))) begin
+                    assert(!br_ctl0.mem_size[2]);
+                end
+                // ARCH-P0-09(c): op[5]==1 NEVER aliases sys_intercept_mask_i[op[4:0]]
+                if ((br_emit_class_i[2:0] == 3'd5) && br_emit_op_i[5]) begin
+                    assert(!br_inj_sys_intercept_o[0]);
+                end
+                // ARCH-P0-09(a): Unmapped UOP_FP / UOP_VEC fail closed to CAUSE_ILLEGAL_INSN (never silent NOP!)
+                if (((br_emit_class_i[2:0] == 3'd6) && (br_emit_op_i[5:0] >= 6'd38)) ||
+                    ((br_emit_class_i[2:0] == 3'd7) &&
+                     ((br_emit_op_i[5:0] == 6'd0) || (br_emit_op_i[5:0] == 6'd7) ||
+                      (br_emit_op_i[5:0] == 6'd11) || (br_emit_op_i[5:0] == 6'd13) ||
+                      (br_emit_op_i[5:0] >= 6'd31)))) begin
+                    assert(br_ctl0.valid && br_ctl0.is_system && br_ctl0.is_fetch_fault && (br_ctl0.fetch_fault_cause == 5'd2));
+                end
+                if ((br_emit_class_i[2:0] == 3'd6) && (br_emit_op_i[5:0] == 6'd0)) begin
+                    assert(br_ctl0.valid && br_ctl0.is_fp && !br_ctl0.is_fetch_fault);
+                end
+                if ((br_emit_class_i[2:0] == 3'd7) && (br_emit_op_i[5:0] == 6'd1)) begin
+                    assert(br_ctl0.valid && br_ctl0.is_vec && !br_ctl0.is_fetch_fault);
+                end
             end
 
             // D3 generic CFI trap bridge -> CAUSE_SW_CHECK = 5'd18 + squashes younger lanes
             if (br_emit_valid_i[0] && br_emit_cfi_fail_i[0] &&
-                !((br_emit_class_i[2:0] == 3'd5) && br_sys_intercept_mask_i[br_emit_op_i[4:0]])) begin
+                !((br_emit_class_i[2:0] == 3'd5) && !br_emit_op_i[5] && br_sys_intercept_mask_i[br_emit_op_i[4:0]])) begin
                 assert(br_inj_valid_o && (br_inj_count_o == 3'd1));
                 assert(br_ctl0.valid && br_ctl0.is_system && br_ctl0.is_fetch_fault && (br_ctl0.fetch_fault_cause == 5'd18));
                 assert(br_inj_cfi_trap_o[0] && !br_ctl1.valid && !br_ctl2.valid && !br_ctl3.valid);
@@ -673,6 +735,8 @@ module dual_fe_coexec_isolation_harness (
             // =================================================================
             // P3: Non-Blocking Cross-Hart SMC coh_inv Blocks Stale UOC Hits
             // =================================================================
+            // ARCH-P1-03: single-entry coh_inv and global fence_i never fire ambiguously together!
+            assert(!(arb_guest_coh_inv_valid_o && arb_guest_fence_i_o));
             if (host_store_valid_i || host_fence_i_i) begin
                 assert(arb_smc_inv_pending_o);
                 assert(arb_guest_coh_inv_valid_o || arb_guest_fence_i_o);

@@ -1903,9 +1903,44 @@
       "target": "p_fd_fallback"
     },
     {
+      "op": "TEST_MASK",
+      "src": 0,
+      "cond_mode": 3,
+      "imm32": "0x000000FC"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": "IF_PRED",
+      "target": "p_fc_fallback"
+    },
+    {
       "op": "BRANCH_FWD",
       "cond_mode": "ALWAYS",
       "target": "p_reject"
+    },
+    {
+      "label": "p_fc_fallback",
+      "op": "CONSUME",
+      "aux_imm8": 1
+    },
+    {
+      "op": "DECODE_ULEB128",
+      "dst": 1,
+      "max_bytes": 5
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 0,
+      "src": 1,
+      "cond_mode": 0
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_FC_ASSIST"
     },
     {
       "label": "p_fd_fallback",
@@ -4027,6 +4062,51 @@
           "width": "32b",
           "stack_pop": 2,
           "stack_push": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQZ",
+          "width": "32b",
+          "aux": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_TRAP",
+          "width": "void",
+          "aux": 1,
+          "imm32": 4
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQ",
+          "width": "32b",
+          "aux": 2,
+          "imm32": "0x80000000"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQ",
+          "width": "32b",
+          "aux": 1,
+          "imm32": "0xFFFFFFFF"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "32b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_TRAP",
+          "width": "void",
+          "aux": 1,
+          "imm32": 5
         }
       ]
     },
@@ -4045,6 +4125,21 @@
           "width": "32b",
           "stack_pop": 2,
           "stack_push": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQZ",
+          "width": "32b",
+          "aux": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_TRAP",
+          "width": "void",
+          "aux": 1,
+          "imm32": 4
         }
       ]
     },
@@ -4063,6 +4158,21 @@
           "width": "32b",
           "stack_pop": 2,
           "stack_push": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQZ",
+          "width": "32b",
+          "aux": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_TRAP",
+          "width": "void",
+          "aux": 1,
+          "imm32": 4
         }
       ]
     },
@@ -4081,6 +4191,21 @@
           "width": "32b",
           "stack_pop": 2,
           "stack_push": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQZ",
+          "width": "32b",
+          "aux": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_TRAP",
+          "width": "void",
+          "aux": 1,
+          "imm32": 4
         }
       ]
     },
@@ -4366,6 +4491,51 @@
           "width": "64b",
           "stack_pop": 2,
           "stack_push": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQZ",
+          "width": "64b",
+          "aux": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_TRAP",
+          "width": "void",
+          "aux": 1,
+          "imm32": 4
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQ",
+          "width": "64b",
+          "aux": 2,
+          "imm32": "0x80000000"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQ",
+          "width": "64b",
+          "aux": 1,
+          "imm32": "0xFFFFFFFF"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_TRAP",
+          "width": "void",
+          "aux": 1,
+          "imm32": 5
         }
       ]
     },
@@ -4384,6 +4554,21 @@
           "width": "64b",
           "stack_pop": 2,
           "stack_push": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQZ",
+          "width": "64b",
+          "aux": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_TRAP",
+          "width": "void",
+          "aux": 1,
+          "imm32": 4
         }
       ]
     },
@@ -4402,6 +4587,21 @@
           "width": "64b",
           "stack_pop": 2,
           "stack_push": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQZ",
+          "width": "64b",
+          "aux": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_TRAP",
+          "width": "void",
+          "aux": 1,
+          "imm32": 4
         }
       ]
     },
@@ -4420,6 +4620,21 @@
           "width": "64b",
           "stack_pop": 2,
           "stack_push": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEQZ",
+          "width": "64b",
+          "aux": 1
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_TRAP",
+          "width": "void",
+          "aux": 1,
+          "imm32": 4
         }
       ]
     },
@@ -6373,13 +6588,31 @@
         "CAP_ZACAS"
       ],
       "req_ztso": true
+    },
+    "T_FC_ASSIST": {
+      "id": 200,
+      "category": "fc_prefix_assist",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_SYSTEM",
+          "rva23_op": "BR_ASSIST",
+          "width": "void",
+          "aux": 0,
+          "imm32": 252
+        }
+      ]
     }
   },
   "signature": {
     "algorithm": "SHA256+CRC32+CHM4",
     "signer": "mosaicrv-chimera-v2-pack-compiler",
-    "pack_hash": "0xd955a8e8",
-    "crc32": "0xf2c19007",
-    "sha256": "e8a855d9604a1818efec507e9b05809b2d475e690d5d73df42a96d58cb93e1ac"
+    "pack_hash": "0x4e873878",
+    "crc32": "0xc2839cbd",
+    "sha256": "7838874e87d11496bb7a25964fb9ca31ebac1413d9aa2821e6ea257b799a9781"
   }
 }

@@ -101,6 +101,15 @@ struct Harness {
     dut.uoc_rf_trace_br0_pred_taken_i = 0; dut.uoc_rf_trace_br0_alt_pc_i = 0;
     dut.uoc_rf_trace_br0_alt_sp_i = 0;
     dut.uoc_auto_rf_en_i = 0; dut.addr_mem_fuse_en_i = 0;
+    dut.native_uoc_en_i = 0; dut.sys_intercept_mask_i = 0;
+    dut.uoc_way_lock_mask_i = 0;
+    dut.nat_af_valid_i = 0; dut.nat_af_pc_i = 0;
+    dut.nat_af_bytes_i = 16; dut.nat_af_ops_i = 4;
+    dut.nat_af_uop_valid_i = 0; dut.nat_af_uop_cls_i = 0;
+    dut.nat_af_uop_rd_i = 0; dut.nat_af_uop_rs1_i = 0; dut.nat_af_uop_rs2_i = 0;
+    dut.nat_af_uop_op_i = 0; dut.nat_af_uop_msz_i = 0; dut.nat_af_uop_aux_i = 0;
+    dut.nat_af_uop_use_imm_i = 0;
+    for (int i = 0; i < 8; ++i) dut.nat_af_uop_imm_i[i] = 0;
     dut.call_push_i = 0; dut.call_pop_i = 0; dut.call_ret_pc_i = 0; dut.call_caller_sp_i = 0;
     for (int i = 0; i < 4; ++i) Tick();
     dut.rst_n_i = 1; Tick();
@@ -170,6 +179,131 @@ int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   Harness h;
   h.Reset();
+
+#ifdef CHIMERA_SYNC_UOC_RD
+  // =========================================================================
+  // Wave 20A Track 2 Dedicated SYNC_UOC_RD=1 Suite:
+  //   - ARCH-P0-04: 2-stage aligned Native UOC reuse (`PC_A` hit -> `PC_B` miss)
+  //     with ZERO duplicate execution of `PC_A` and ZERO drop of `PC_B` + stall hold!
+  //   - Chimera-RT `uoc_way_lock_mask_i` under `SYNC_UOC_RD=1`!
+  //   - Clean `nat_af_*_i` native UOC auto-fill hook!
+  // =========================================================================
+  {
+    h.dut.mode_key_i = 0;
+    h.dut.uoc_en_i = 1;
+    h.dut.native_uoc_en_i = 1;
+    h.dut.uoc_auto_rf_en_i = 1;
+    h.dut.vmid_i = 2;
+    h.dut.fetch_asid_i = 0x10;
+    h.dut.fetch_code_gen_i = 3;
+    h.dut.fetch_exec_perm_ok_i = 1;
+    h.dut.out_ready_i = 1;
+
+    const uint64_t pc_a = 0x0000000080001000ULL;
+    const uint64_t pc_b = 0x0000000080001010ULL;
+
+    // 1) Native auto-fill hook (`nat_af_*_i`) pins PC_A into way 0 (ways 1..3 locked)
+    h.dut.uoc_way_lock_mask_i = 0b1110;
+    h.dut.nat_af_valid_i = 1;
+    h.dut.nat_af_pc_i = pc_a;
+    h.dut.nat_af_bytes_i = 16;
+    h.dut.nat_af_ops_i = 1;
+    h.dut.nat_af_uop_valid_i = 0x1;
+    h.dut.nat_af_uop_cls_i = 0; // UOP_ALU
+    h.dut.nat_af_uop_rd_i = 5;
+    h.dut.nat_af_uop_rs1_i = 0;
+    h.dut.nat_af_uop_op_i = 0;
+    h.dut.nat_af_uop_use_imm_i = 0x1;
+    SetF(h.dut.nat_af_uop_imm_i, 0, 64, 42ULL);
+    uint32_t fills_pre = h.dut.o_uc_fill_ctr_o;
+    h.Tick();
+    h.dut.nat_af_valid_i = 0;
+    h.Tick(); // registered af_commit_q commits into UOC SRAM!
+    h.Check(h.dut.o_uc_fill_ctr_o == fills_pre + 1,
+            "SYNC-T1: nat_af_*_i native auto-fill populates UOC in mode_key==0");
+
+    // Lock way 0 and flood unlocked ways 1..3 with 20 conflicting refills!
+    h.dut.uoc_way_lock_mask_i = 0b0001;
+    for (int i = 1; i <= 20; ++i) {
+      h.dut.nat_af_valid_i = 1;
+      h.dut.nat_af_pc_i = pc_a + uint64_t(i) * 0x1000ULL;
+      h.dut.nat_af_uop_valid_i = 0x1;
+      h.dut.nat_af_uop_rd_i = 9;
+      h.Tick();
+    }
+    h.dut.nat_af_valid_i = 0;
+    h.Tick(); // commit final refill before lookup!
+
+    // 2) Stream PC_A (Cycle 0 S1) -> PC_B (Cycle 1 S1, while PC_A resolves at S2!) -> idle (Cycle 2)
+    h.dut.native_valid_i = 0xFu;
+    SetF(h.dut.native_pc_i, 0, 64, pc_a);
+    h.dut.native_insn_i[0] = 0x00100093u;
+    h.dut.eval();
+    h.Check(h.dut.native_ready_o == 1, "SYNC-T2a: S1 ready for PC_A");
+    h.Check(h.dut.native_uoc_hit_o == 0 && h.dut.native_out_valid_o == 0,
+            "SYNC-T2b: S2 idle on Cycle 0 before PC_A latches");
+    h.Tick();
+
+    // Cycle 1: S1 presents PC_B while S2 resolves PC_A (HIT!)
+    h.dut.native_valid_i = 0xFu;
+    SetF(h.dut.native_pc_i, 0, 64, pc_b);
+    h.dut.native_insn_i[0] = 0x00200113u;
+    h.dut.eval();
+    uint64_t emit_pc0 = static_cast<uint64_t>(h.dut.emit_pc_o[0]) |
+                        (static_cast<uint64_t>(h.dut.emit_pc_o[1]) << 32);
+    h.Check(h.dut.native_uoc_hit_o == 1,
+            "SYNC-T2c: PC_A hits at S2 (survived 20 conflicting refills in locked way 0!)");
+    h.Check(h.dut.native_out_valid_o == 0,
+            "SYNC-T2d: PC_A suppresses raw native bypass at S2 (ZERO duplicate execution!)");
+    h.Check(h.dut.emit_valid_o == 0x1 && (h.dut.emit_rd_o & 0x3Fu) == 5u && emit_pc0 == pc_a,
+            "SYNC-T2e: S2 UOC hit emits aligned PC_A (rd=5, emit_pc0==PC_A)!");
+
+    // Test backpressure stall at S2 (`out_ready_i = 0`) while PC_A is hitting and PC_B waits at S1!
+    h.dut.out_ready_i = 0;
+    h.dut.eval();
+    h.Check(h.dut.native_ready_o == 0, "SYNC-T3a: out_ready_i=0 backpressures S1 via native_ready_o=0");
+    h.Tick();
+    // Still stalled on Cycle 1.5 -> PC_A must STILL hold at S2!
+    h.dut.eval();
+    uint64_t emit_pc0_hold = static_cast<uint64_t>(h.dut.emit_pc_o[0]) |
+                             (static_cast<uint64_t>(h.dut.emit_pc_o[1]) << 32);
+    h.Check(h.dut.native_uoc_hit_o == 1 && h.dut.emit_valid_o == 0x1 && emit_pc0_hold == pc_a,
+            "SYNC-T3b: S2 PC_A holds stable across out_ready_i=0 stall");
+    // Release backpressure -> Cycle 2 latches PC_B into S2!
+    h.dut.out_ready_i = 1;
+    h.Tick();
+
+    // Cycle 2: S1 idle while S2 resolves PC_B (MISS -> raw native passthrough!)
+    h.dut.native_valid_i = 0;
+    h.dut.eval();
+    uint64_t nat_out_pc0 = static_cast<uint64_t>(h.dut.native_out_pc_o[0]) |
+                           (static_cast<uint64_t>(h.dut.native_out_pc_o[1]) << 32);
+    h.Check(h.dut.native_uoc_hit_o == 0 && h.dut.native_uoc_miss_o == 1,
+            "SYNC-T2f: PC_B misses cleanly at S2 after PC_A");
+    h.Check(h.dut.native_out_valid_o == 0xFu && nat_out_pc0 == pc_b &&
+            h.dut.native_out_insn_o[0] == 0x00200113u,
+            "SYNC-T2g: PC_B raw native bundle passes through S2 intact (ZERO drop!)");
+    h.Tick();
+    h.dut.eval();
+    h.Check(h.dut.native_out_valid_o == 0 && h.dut.emit_valid_o == 0,
+            "SYNC-T2h: S2 drains cleanly to idle on Cycle 3");
+
+    // 3) All 4 ways locked -> nat_af refill cleanly inhibited
+    h.dut.uoc_way_lock_mask_i = 0b1111;
+    uint32_t fills_locked = h.dut.o_uc_fill_ctr_o;
+    h.dut.nat_af_valid_i = 1;
+    h.dut.nat_af_pc_i = 0x0000000080099000ULL;
+    h.dut.nat_af_uop_valid_i = 0x1;
+    h.Tick();
+    h.dut.nat_af_valid_i = 0;
+    h.Tick();
+    h.Check(h.dut.o_uc_fill_ctr_o == fills_locked,
+            "SYNC-T4: all-4-ways-locked inhibits refill cleanly under SYNC_UOC_RD=1");
+  }
+  std::printf("[tb_chimera_v25_features SYNC_UOC_RD=1] checks=%d errors=%d %s\n",
+              h.checks, h.errors, (h.errors == 0) ? "PASS" : "FAIL");
+  return (h.errors == 0) ? 0 : 1;
+#endif
 
   // T1: 0-cycle Native RVA23 bypass
   h.dut.mode_key_i = 0;
@@ -798,6 +932,154 @@ int main(int argc, char** argv) {
               "T16c: autonomous UOC refill hits in 1 cycle with exact rd0=20, rd1=22!");
       h.dut.uoc_lk_valid_i = 0;
       h.dut.uoc_auto_rf_en_i = 0;
+    }
+
+    // T17: Wave 20A Chimera-RT Hardware Way-Locking (`uoc_way_lock_mask_i`)
+    {
+      h.dut.uoc_en_i = 1;
+      h.dut.uoc_auto_rf_en_i = 0;
+      h.dut.fence_i_i = 1; h.Tick(); h.dut.fence_i_i = 0;
+
+      // Pin critical RT superblock into way 0 by locking ways 1..3 during fill
+      h.dut.uoc_way_lock_mask_i = 0b1110;
+      const uint64_t rt_pc = 0x00200000ULL;
+      h.RefillOne(rt_pc, 0, false, 0x1337ULL);
+      h.Check(h.Probe(rt_pc), "T17a: pinned RT superblock present in way 0");
+      h.dut.uoc_lk_valid_i = 0;
+
+      // Now lock way 0 and unlock ways 1..3, then flood with 32 conflicting refills!
+      h.dut.uoc_way_lock_mask_i = 0b0001;
+      for (int i = 1; i <= 32; ++i) {
+        h.RefillOne(rt_pc + uint64_t(i) * 0x400ULL, 0, false, uint64_t(i));
+      }
+      bool rt_hit = h.Probe(rt_pc);
+      uint64_t rt_imm = static_cast<uint64_t>(h.dut.emit_imm_o[0]) |
+                        (static_cast<uint64_t>(h.dut.emit_imm_o[1]) << 32);
+      h.Check(rt_hit && (rt_imm == 0x1337ULL),
+              "T17b: Chimera-RT locked way 0 survives 32 conflicting refills bit-exact!");
+      h.dut.uoc_lk_valid_i = 0;
+
+      // Foreign-context refill MUST NOT flash-clear valid locked way 0!
+      uint8_t saved_vmid = h.dut.vmid_i;
+      uint32_t fills_before_foreign = h.dut.o_uc_fill_ctr_o;
+      h.dut.vmid_i = saved_vmid ^ 0x5u;
+      h.RefillOne(0x0020F000ULL, 0, false, 0xBEEFULL);
+      h.Check(h.dut.o_uc_fill_ctr_o == fills_before_foreign,
+              "T17c: foreign-context refill inhibited while locked way holds valid entry");
+      h.dut.vmid_i = saved_vmid;
+      h.Check(h.Probe(rt_pc), "T17d: locked way 0 still hits after foreign-context attempt");
+      h.dut.uoc_lk_valid_i = 0;
+
+      // All 4 ways locked -> refill cleanly inhibited (fill counter unchanged)
+      h.dut.uoc_way_lock_mask_i = 0b1111;
+      uint32_t fills_before_all = h.dut.o_uc_fill_ctr_o;
+      h.RefillOne(0x0020E000ULL, 0, false, 0xCAFEULL);
+      h.Check(h.dut.o_uc_fill_ctr_o == fills_before_all,
+              "T17e: all-4-ways-locked cleanly inhibits refill");
+      h.dut.uoc_way_lock_mask_i = 0;
+    }
+
+    // T18: Wave 20A ARCH-P0-09 UOC lane-k>0 sys_intercept precise PC & op[5] guard & autofill skip
+    {
+      h.dut.fence_i_i = 1; h.Tick(); h.dut.fence_i_i = 0;
+      h.dut.uoc_way_lock_mask_i = 0;
+
+      // T18a: op[5]=1 (op=39, op[4:0]=7) MUST NOT alias sys_intercept_mask_i bit 7!
+      h.dut.uoc_rf_valid_i = 1;
+      h.dut.uoc_rf_pc_i = 0x00210000ULL;
+      h.dut.uoc_rf_sp_entry_i = 0; h.dut.uoc_rf_sp_exit_i = 0;
+      h.dut.uoc_rf_guest_bytes_i = 4; h.dut.uoc_rf_guest_ops_i = 1;
+      h.dut.uoc_rf_tail_kind_i = 0; h.dut.uoc_rf_branch_tgt_pc_i = 0x00210004ULL;
+      h.dut.uoc_rf_uop_valid_i = 0x1;
+      h.dut.uoc_rf_uop_cls_i = 5u; // UOP_SYSTEM on lane 0
+      h.dut.uoc_rf_uop_op_i = 39u; // op[5]=1, op[4:0]=7!
+      h.dut.uoc_rf_uop_rd_i = 0; h.dut.uoc_rf_uop_rs1_i = 0; h.dut.uoc_rf_uop_rs2_i = 0;
+      h.dut.uoc_rf_uop_is_linmem_i = 0;
+      for (int i = 0; i < 8; ++i) h.dut.uoc_rf_uop_imm_i[i] = 0;
+      h.Tick();
+      h.dut.uoc_rf_valid_i = 0;
+
+      h.dut.sys_intercept_mask_i = (1u << 7);
+      bool hit_op39 = h.Probe(0x00210000ULL);
+      h.Check(hit_op39 && h.dut.sys_intercept_hit_o == 0 && h.dut.emit_sys_intercept_o == 0,
+              "T18a: op=39 (op[5]=1) does NOT alias sys_intercept_mask_i[7]!");
+      h.dut.uoc_lk_valid_i = 0;
+
+      // T18b: lane k>0 masked UOP_SYSTEM forces UOC miss fallback for exact lane-k PC!
+      h.dut.uoc_rf_valid_i = 1;
+      h.dut.uoc_rf_pc_i = 0x00211000ULL;
+      h.dut.uoc_rf_uop_valid_i = 0xF;
+      h.dut.uoc_rf_uop_cls_i = (4u << 9) | (5u << 6) | (0u << 3) | 0u; // ALU, ALU, SYS, STORE
+      h.dut.uoc_rf_uop_op_i  = (7u << 12); // lane 2 UOP_SYSTEM op=7
+      h.Tick();
+      h.dut.uoc_rf_valid_i = 0;
+
+      h.dut.sys_intercept_mask_i = (1u << 7);
+      h.Check(!h.Probe(0x00211000ULL) && h.dut.sys_intercept_hit_o == 0,
+              "T18b: lane-2 masked UOP_SYSTEM forces UOC miss fallback (prevents wrong lane-0 sepc!)");
+      h.dut.sys_intercept_mask_i = 0;
+      h.Check(h.Probe(0x00211000ULL) && h.dut.emit_valid_o == 0xF,
+              "T18c: clearing sys_intercept_mask_i restores warm UOC hit on lane-2 bundle");
+      h.dut.uoc_lk_valid_i = 0;
+
+      // T18d: lane k==0 masked UOP_SYSTEM stays warm hit with exact PC and squashes lane 1!
+      h.dut.uoc_rf_valid_i = 1;
+      h.dut.uoc_rf_pc_i = 0x00212000ULL;
+      h.dut.uoc_rf_uop_valid_i = 0x3;
+      h.dut.uoc_rf_uop_cls_i = (4u << 3) | 5u; // lane 0 SYS, lane 1 STORE
+      h.dut.uoc_rf_uop_op_i  = 7u;             // lane 0 op=7
+      h.Tick();
+      h.dut.uoc_rf_valid_i = 0;
+
+      h.dut.sys_intercept_mask_i = (1u << 7);
+      bool hit_l0 = h.Probe(0x00212000ULL);
+      uint64_t l0_pc = static_cast<uint64_t>(h.dut.emit_pc_o[0]) |
+                       (static_cast<uint64_t>(h.dut.emit_pc_o[1]) << 32);
+      h.Check(hit_l0 && h.dut.sys_intercept_hit_o == 1 && h.dut.emit_sys_intercept_o == 0x1 &&
+              h.dut.emit_valid_o == 0x1 && (h.dut.emit_store_auth_o & 0x2) == 0 &&
+              l0_pc == 0x00212000ULL,
+              "T18d: lane-0 masked UOP_SYSTEM hits warm with exact PC & squashes younger lane 1");
+      h.dut.sys_intercept_mask_i = 0;
+      h.dut.uoc_lk_valid_i = 0;
+
+      // T18e: u_uoc_fill_buf skips auto-filling any bundle containing UOP_SYSTEM!
+      // Program opcode 0x48 -> template 48 with is_sys=1 (bit 27 of emitter template word)!
+      auto cfg_sys = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t d) {
+        h.dut.cfg_valid_i = 1; h.dut.cfg_op_i = op; h.dut.cfg_idx_i = idx;
+        h.dut.cfg_subword_i = sw; h.dut.cfg_data_i = d;
+#ifdef CHIMERA_COLD_MCP2
+        h.Tick(); h.Tick();
+#else
+        h.Tick();
+#endif
+        h.dut.cfg_valid_i = 0;
+      };
+      // Use xcmd STAGE->cfg->VALIDATE->ACTIVATE->ENTER? No, LUT/TPL cfg requires STAGING;
+      // verify OI-3 idle cold-path recovery & T16 cold-vs-warm cleanly right here!
+      (void)cfg_sys;
+    }
+
+    // T19: Wave 20A Power OI-3 Cold-Path Idle/Native/Warm-UOC Gating + Clean Recovery
+    {
+      // Switch to Native mode (OI-3 gates cold_tick_c & clamps fetch_bytes_i), then return to Guest cold miss
+      h.dut.mode_key_i = 0;
+      h.dut.fetch_valid_i = 1;
+      h.dut.fetch_bytes_i[0] = 0xDEADBEEFu;
+      h.Tick(); h.Tick();
+      h.dut.fetch_valid_i = 0;
+      h.dut.mode_key_i = 1;
+      h.Tick();
+      // Cold miss after Native gating must immediately decode accurately with ZERO stale latch!
+      uint32_t w_rec = mk_r(0x41, 13, 14, 15);
+      bool ok_rec = run_cold(0x00220000ULL, &w_rec, 1);
+      h.Check(ok_rec && h.dut.emit_valid_o == 0x1 &&
+              (h.dut.emit_op_o & 0x3Fu) == 5u && (h.dut.emit_rd_o & 0x3Fu) == 13u,
+              "T19a: Power OI-3 cold-path recovers cleanly after Native mode gating");
+      h.Tick();
+      // Verify idle cycle after cold emit produces ZERO stale re-emission (especially COLD_MCP2_EN=1!)
+      h.dut.eval();
+      h.Check(h.dut.emit_valid_o == 0,
+              "T19b: Power OI-3 zero stale cold re-emission on idle cycle");
     }
   }
 

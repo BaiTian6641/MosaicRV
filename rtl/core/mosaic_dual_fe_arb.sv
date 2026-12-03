@@ -150,6 +150,18 @@ module mosaic_dual_fe_arb #(
     localparam int unsigned FIFO_CNT_W   = $clog2(FIFO_D + 1);
     localparam int unsigned CNT_W        = 4;
 
+`ifndef YOSYS
+    // ARCH-P1-03: Elaboration check preventing silent high-lane truncation when HOST_W/GUEST_W > OUT_W
+    generate
+        if (HOST_W > OUT_W) begin : g_err_host_w
+            $error("mosaic_dual_fe_arb: HOST_W (%0d) must be <= OUT_W (%0d)", HOST_W, OUT_W);
+        end
+        if (GUEST_W > OUT_W) begin : g_err_guest_w
+            $error("mosaic_dual_fe_arb: GUEST_W (%0d) must be <= OUT_W (%0d)", GUEST_W, OUT_W);
+        end
+    endgenerate
+`endif
+
 `ifdef MOSAIC_DUALFE_MUTANT_ALIAS_DOMAIN
     localparam bit MUT_ALIAS_DOMAIN = 1'b1;
 `else
@@ -195,12 +207,14 @@ module mosaic_dual_fe_arb #(
     assign smc_out_fence_c    = !MUT_DROP_SMC_INV && (smc_fence_pend_q || host_fence_i_i);
     assign smc_inv_any_c      = !MUT_DROP_SMC_INV && (smc_out_store_v_c || smc_out_fence_c);
 
-    // Pop buffered entry when Guest UOC accepts it; push new Host store when not bypassed & accepted
-    assign smc_pop_c          = !smc_fifo_empty_c && guest_uoc_inv_ready_i;
-    assign smc_push_c         = host_store_valid_i && !(smc_bypass_store_c && guest_uoc_inv_ready_i);
+    // Pop buffered entry when Guest UOC accepts single-entry inv (suppressed while global fence drains)
+    assign smc_pop_c          = !smc_out_fence_c && !smc_fifo_empty_c && guest_uoc_inv_ready_i;
+    assign smc_push_c         = !smc_out_fence_c && host_store_valid_i && !(smc_bypass_store_c && guest_uoc_inv_ready_i);
     assign smc_overflow_c     = smc_push_c && smc_fifo_full_c && !smc_pop_c;
 
-    assign guest_coh_inv_valid_o = smc_out_store_v_c;
+    // ARCH-P1-03: Suppress single-entry coh_inv while global fence.i / smc_fence_pend_q is active
+    // so guest_coh_inv_valid_o and guest_fence_i_o NEVER fire ambiguously on the same cycle!
+    assign guest_coh_inv_valid_o = smc_out_store_v_c && !smc_out_fence_c;
     assign guest_coh_inv_addr_o  = smc_out_addr_c;
     assign guest_fence_i_o       = smc_out_fence_c;
     assign smc_inv_pending_o     = smc_inv_any_c;
@@ -217,28 +231,34 @@ module mosaic_dual_fe_arb #(
             end
         end else begin
             // Fail-closed global fence escalation if Host bursts exceed FIFO while UOC is busy
-            if (smc_out_fence_c && !guest_uoc_inv_ready_i) begin
-                smc_fence_pend_q <= 1'b1;
-            end else if (smc_overflow_c) begin
-                smc_fence_pend_q <= 1'b1;
-            end else if (guest_uoc_inv_ready_i) begin
+            if (smc_out_fence_c && guest_uoc_inv_ready_i) begin
+                // Accepted global fence covers ALL pending buffered addresses + any concurrent store!
                 smc_fence_pend_q <= 1'b0;
-            end
+                smc_rd_ptr_q     <= '0;
+                smc_wr_ptr_q     <= '0;
+                smc_cnt_q        <= '0;
+            end else begin
+                if (smc_out_fence_c && !guest_uoc_inv_ready_i) begin
+                    smc_fence_pend_q <= 1'b1;
+                end else if (smc_overflow_c) begin
+                    smc_fence_pend_q <= 1'b1;
+                end
 
-            if (smc_push_c && !smc_overflow_c) begin
-                smc_addr_mem_q[smc_wr_ptr_q] <= host_store_addr_i;
-                smc_wr_ptr_q                 <= (smc_wr_ptr_q == FIFO_PTR_W'(FIFO_D - 1))
-                                                ? '0 : (smc_wr_ptr_q + FIFO_PTR_W'(1));
+                if (smc_push_c && !smc_overflow_c) begin
+                    smc_addr_mem_q[smc_wr_ptr_q] <= host_store_addr_i;
+                    smc_wr_ptr_q                 <= (smc_wr_ptr_q == FIFO_PTR_W'(FIFO_D - 1))
+                                                    ? '0 : (smc_wr_ptr_q + FIFO_PTR_W'(1));
+                end
+                if (smc_pop_c) begin
+                    smc_rd_ptr_q <= (smc_rd_ptr_q == FIFO_PTR_W'(FIFO_D - 1))
+                                    ? '0 : (smc_rd_ptr_q + FIFO_PTR_W'(1));
+                end
+                case ({(smc_push_c && !smc_overflow_c), smc_pop_c})
+                    2'b10:   smc_cnt_q <= smc_cnt_q + FIFO_CNT_W'(1);
+                    2'b01:   smc_cnt_q <= smc_cnt_q - FIFO_CNT_W'(1);
+                    default: ;
+                endcase
             end
-            if (smc_pop_c) begin
-                smc_rd_ptr_q <= (smc_rd_ptr_q == FIFO_PTR_W'(FIFO_D - 1))
-                                ? '0 : (smc_rd_ptr_q + FIFO_PTR_W'(1));
-            end
-            case ({(smc_push_c && !smc_overflow_c), smc_pop_c})
-                2'b10:   smc_cnt_q <= smc_cnt_q + FIFO_CNT_W'(1);
-                2'b01:   smc_cnt_q <= smc_cnt_q - FIFO_CNT_W'(1);
-                default: ;
-            endcase
         end
     end
 
@@ -248,11 +268,13 @@ module mosaic_dual_fe_arb #(
     logic [HOST_W-1:0]           h_pk_v_c;
     logic [HOST_W*64-1:0]        h_pk_pc_c;
     logic [HOST_W*PAYLOAD_W-1:0] h_pk_pay_c;
+    logic [CNT_W-1:0]            host_mask_cnt_c;
     logic [CNT_W-1:0]            host_cnt_c;
 
     logic [GUEST_W-1:0]           g_pk_v_c;
     logic [GUEST_W*64-1:0]        g_pk_pc_c;
     logic [GUEST_W*PAYLOAD_W-1:0] g_pk_pay_c;
+    logic [CNT_W-1:0]             guest_mask_cnt_c;
     logic [CNT_W-1:0]             guest_cnt_c;
 
     always_comb begin : comb_compact_inputs
@@ -268,32 +290,34 @@ module mosaic_dual_fe_arb #(
         gc_v        = '0;
 
         for (int unsigned i = 0; i < HOST_W; i = i + 1) begin
-            if (host_valid_i && host_lane_mask_i[i]) begin
+            if (host_lane_mask_i[i]) begin
                 for (int unsigned s = 0; s < HOST_W; s = s + 1) begin
                     if (hc_v == CNT_W'(s)) begin
-                        h_pk_v_c[s]                      = 1'b1;
-                        h_pk_pc_c[s*64 +: 64]            = host_pc_i[i*64 +: 64];
+                        h_pk_v_c[s]                          = host_valid_i;
+                        h_pk_pc_c[s*64 +: 64]                = host_pc_i[i*64 +: 64];
                         h_pk_pay_c[s*PAYLOAD_W +: PAYLOAD_W] = host_payload_i[i*PAYLOAD_W +: PAYLOAD_W];
                     end
                 end
                 hc_v = hc_v + CNT_W'(1);
             end
         end
-        host_cnt_c = hc_v;
+        host_mask_cnt_c = hc_v;
+        host_cnt_c      = host_valid_i ? hc_v : '0;
 
         for (int unsigned i = 0; i < GUEST_W; i = i + 1) begin
-            if (guest_valid_i && guest_lane_mask_i[i]) begin
+            if (guest_lane_mask_i[i]) begin
                 for (int unsigned s = 0; s < GUEST_W; s = s + 1) begin
                     if (gc_v == CNT_W'(s)) begin
-                        g_pk_v_c[s]                       = 1'b1;
-                        g_pk_pc_c[s*64 +: 64]             = guest_pc_i[i*64 +: 64];
+                        g_pk_v_c[s]                          = guest_valid_i;
+                        g_pk_pc_c[s*64 +: 64]                = guest_pc_i[i*64 +: 64];
                         g_pk_pay_c[s*PAYLOAD_W +: PAYLOAD_W] = guest_payload_i[i*PAYLOAD_W +: PAYLOAD_W];
                     end
                 end
                 gc_v = gc_v + CNT_W'(1);
             end
         end
-        guest_cnt_c = gc_v;
+        guest_mask_cnt_c = gc_v;
+        guest_cnt_c      = guest_valid_i ? gc_v : '0;
     end
 
     // =========================================================================
@@ -302,19 +326,23 @@ module mosaic_dual_fe_arb #(
     logic       rr_prio_q;
     logic       wrr_owner_q;
     logic [3:0] wrr_rem_q;
+    logic       wrr_init_q;
     logic [3:0] host_wait_q;
     logic [3:0] guest_wait_q;
 
     logic [3:0] eff_max_wait_c;
     logic [3:0] eff_host_w_c;
     logic [3:0] eff_guest_w_c;
+    logic [3:0] cur_wrr_rem_c;
     logic       guest_smc_block_c;
     logic       guest_vmexit_pause_c;
     logic       host_req_c;
     logic       guest_req_c;
     logic       same_domain_c;
     logic       domain_alias_blk_c;
+    logic       vmexit_prio_c;
     logic       vmexit_preempt_c;
+    logic       base_pri_is_guest_c;
     logic       pri_is_guest_c;
 
     assign eff_max_wait_c       = (max_wait_i == 4'd0) ? 4'd4 : max_wait_i;
@@ -322,13 +350,15 @@ module mosaic_dual_fe_arb #(
                                 : ((host_weight_i > eff_max_wait_c) ? eff_max_wait_c : host_weight_i);
     assign eff_guest_w_c        = (guest_weight_i == 4'd0) ? 4'd1
                                 : ((guest_weight_i > eff_max_wait_c) ? eff_max_wait_c : guest_weight_i);
+    // ARCH-P1-03: Initialize first QOS_WEIGHTED quota dynamically from eff_host_w_c (not hardcoded 1!)
+    assign cur_wrr_rem_c        = wrr_init_q ? (wrr_owner_q ? eff_guest_w_c : eff_host_w_c) : wrr_rem_q;
 
     // Block stale Guest UOC hits while cross-hart SMC invalidation is pending!
     assign guest_smc_block_c    = guest_from_uoc_i && smc_inv_any_c;
     assign guest_vmexit_pause_c = vmexit_quiesce_guest_i && host_vmexit_urgent_i;
 
-    assign host_req_c           = host_valid_i && (host_cnt_c != '0);
-    assign guest_req_c          = guest_valid_i && (guest_cnt_c != '0) &&
+    assign host_req_c           = host_valid_i && (host_mask_cnt_c != '0);
+    assign guest_req_c          = guest_valid_i && (guest_mask_cnt_c != '0) &&
                                   !guest_smc_block_c && !guest_vmexit_pause_c;
 
     assign same_domain_c        = (host_hart_id_i == guest_hart_id_i) &&
@@ -337,31 +367,39 @@ module mosaic_dual_fe_arb #(
     assign domain_alias_blk_c   = enforce_domain_sep_i && host_req_c && guest_req_c && same_domain_c;
     assign domain_alias_blocked_o = domain_alias_blk_c;
 
-    assign vmexit_preempt_c     = (qos_mode_i == QOS_HOST_PRIO) && host_vmexit_urgent_i && host_req_c;
+    assign vmexit_prio_c        = (qos_mode_i == QOS_HOST_PRIO) && host_vmexit_urgent_i;
+    assign vmexit_preempt_c     = vmexit_prio_c && host_req_c;
+
+    // Pure state/policy priority (ZERO combinational dependence on host_valid_i or guest_valid_i!)
+    always_comb begin : comb_base_qos_pri
+        if (vmexit_prio_c) begin
+            // Literal 0-cycle VM-Exit readiness: Host preempts immediately
+            base_pri_is_guest_c = 1'b0;
+        end else if (!MUT_STARVE_GUEST && (guest_wait_q >= eff_max_wait_c)) begin
+            // Bounded fairness guarantee: Guest never starves
+            base_pri_is_guest_c = 1'b1;
+        end else if (host_wait_q >= eff_max_wait_c) begin
+            // Bounded fairness guarantee: Host never starves
+            base_pri_is_guest_c = 1'b0;
+        end else begin
+            case (qos_mode_i)
+                QOS_RR:        base_pri_is_guest_c = rr_prio_q;
+                QOS_HOST_PRIO: base_pri_is_guest_c = 1'b0;
+                QOS_WEIGHTED:  base_pri_is_guest_c = wrr_owner_q;
+                QOS_PRESSURE:  base_pri_is_guest_c = (guest_occ_i < host_occ_i) ? 1'b1
+                                                   : ((host_occ_i < guest_occ_i) ? 1'b0 : rr_prio_q);
+                default:       base_pri_is_guest_c = rr_prio_q;
+            endcase
+        end
+    end
 
     always_comb begin : comb_qos_pri
         if (!host_req_c && guest_req_c) begin
             pri_is_guest_c = 1'b1;
         end else if (host_req_c && !guest_req_c) begin
             pri_is_guest_c = 1'b0;
-        end else if (vmexit_preempt_c) begin
-            // Literal 0-cycle VM-Exit readiness: Host preempts immediately
-            pri_is_guest_c = 1'b0;
-        end else if (!MUT_STARVE_GUEST && guest_req_c && (guest_wait_q >= eff_max_wait_c)) begin
-            // Bounded fairness guarantee: Guest never starves
-            pri_is_guest_c = 1'b1;
-        end else if (host_req_c && (host_wait_q >= eff_max_wait_c)) begin
-            // Bounded fairness guarantee: Host never starves
-            pri_is_guest_c = 1'b0;
         end else begin
-            case (qos_mode_i)
-                QOS_RR:        pri_is_guest_c = rr_prio_q;
-                QOS_HOST_PRIO: pri_is_guest_c = 1'b0;
-                QOS_WEIGHTED:  pri_is_guest_c = wrr_owner_q;
-                QOS_PRESSURE:  pri_is_guest_c = (guest_occ_i < host_occ_i) ? 1'b1
-                                              : ((host_occ_i < guest_occ_i) ? 1'b0 : rr_prio_q);
-                default:       pri_is_guest_c = rr_prio_q;
-            endcase
+            pri_is_guest_c = base_pri_is_guest_c;
         end
     end
 
@@ -370,6 +408,8 @@ module mosaic_dual_fe_arb #(
     // =========================================================================
     logic [CNT_W:0] sum_lanes_c;
     logic           shared_coissue_fit_c;
+    logic           host_sh_coissue_c;
+    logic           guest_sh_coissue_c;
     logic           sh_grant_host_c;
     logic           sh_grant_guest_c;
     logic           db_h0_valid_c;
@@ -384,6 +424,14 @@ module mosaic_dual_fe_arb #(
     assign shared_coissue_fit_c = coexec_en_i && host_req_c && guest_req_c &&
                                   !domain_alias_blk_c && !vmexit_preempt_c &&
                                   (sum_lanes_c <= (CNT_W + 1)'(OUT_W));
+
+    // ARCH-P1-03: Acyclic co-issue fit predicates for ready_o (ZERO dependence on own valid_i!)
+    assign host_sh_coissue_c    = coexec_en_i && !(enforce_domain_sep_i && same_domain_c) &&
+                                  !vmexit_prio_c &&
+                                  (({1'b0, host_mask_cnt_c} + {1'b0, guest_cnt_c}) <= (CNT_W + 1)'(OUT_W));
+    assign guest_sh_coissue_c   = coexec_en_i && !(enforce_domain_sep_i && same_domain_c) &&
+                                  !vmexit_prio_c &&
+                                  (({1'b0, host_cnt_c} + {1'b0, guest_mask_cnt_c}) <= (CNT_W + 1)'(OUT_W));
 
     // Shared-backend grants (dual_backend_en_i == 0)
     assign sh_grant_host_c      = out_ready_i && host_req_c &&
@@ -405,16 +453,21 @@ module mosaic_dual_fe_arb #(
     assign grant_guest_c        = dual_backend_en_i ? db_grant_guest_c : sh_grant_guest_c;
     assign contested_single_c   = host_req_c && guest_req_c && (grant_host_c ^ grant_guest_c);
 
-    // Non-blocking ready signals (Host NEVER stalled by cross-hart SMC FIFO!)
+    // ARCH-P1-03: Acyclic non-blocking ready signals:
+    //   - host_ready_o NEVER depends combinationally on host_valid_i!
+    //   - guest_ready_o NEVER depends combinationally on guest_valid_i!
+    //   - Host NEVER stalled by cross-hart SMC FIFO!
     assign host_ready_o         = dual_backend_en_i
-                                  ? (h0_issue_ready_i && (!domain_alias_blk_c || !pri_is_guest_c) &&
-                                     (coexec_en_i || !pri_is_guest_c || !guest_req_c))
-                                  : (out_ready_i && (!guest_req_c || !pri_is_guest_c || shared_coissue_fit_c));
+                                  ? (h0_issue_ready_i &&
+                                     (!(enforce_domain_sep_i && guest_req_c && same_domain_c) || !base_pri_is_guest_c) &&
+                                     (coexec_en_i || !base_pri_is_guest_c || !guest_req_c))
+                                  : (out_ready_i && (!guest_req_c || !base_pri_is_guest_c || host_sh_coissue_c));
     assign guest_ready_o        = !guest_smc_block_c && !guest_vmexit_pause_c &&
                                   (dual_backend_en_i
-                                   ? (h1_issue_ready_i && (!domain_alias_blk_c || pri_is_guest_c) &&
-                                      (coexec_en_i || pri_is_guest_c || !host_req_c))
-                                   : (out_ready_i && (!host_req_c || pri_is_guest_c || shared_coissue_fit_c)));
+                                   ? (h1_issue_ready_i &&
+                                      (!(enforce_domain_sep_i && host_req_c && same_domain_c) || base_pri_is_guest_c) &&
+                                      (coexec_en_i || base_pri_is_guest_c || !host_req_c))
+                                   : (out_ready_i && (!host_req_c || base_pri_is_guest_c || guest_sh_coissue_c)));
 
     assign grant_host_o         = grant_host_c;
     assign grant_guest_o        = grant_guest_c;
@@ -542,6 +595,7 @@ module mosaic_dual_fe_arb #(
             rr_prio_q            <= 1'b0;
             wrr_owner_q          <= 1'b0;
             wrr_rem_q            <= 4'd1;
+            wrr_init_q           <= 1'b1;
             host_wait_q          <= 4'd0;
             guest_wait_q         <= 4'd0;
             host_grant_ctr_q     <= 32'd0;
@@ -554,12 +608,13 @@ module mosaic_dual_fe_arb #(
             if (contested_single_c) begin
                 rr_prio_q <= ~grant_guest_c;
                 if (qos_mode_i == QOS_WEIGHTED) begin
+                    wrr_init_q <= 1'b0;
                     if (wrr_owner_q == grant_guest_c) begin
-                        if (wrr_rem_q <= 4'd1) begin
+                        if (cur_wrr_rem_c <= 4'd1) begin
                             wrr_owner_q <= ~wrr_owner_q;
                             wrr_rem_q   <= wrr_owner_q ? eff_host_w_c : eff_guest_w_c;
                         end else begin
-                            wrr_rem_q <= wrr_rem_q - 4'd1;
+                            wrr_rem_q <= cur_wrr_rem_c - 4'd1;
                         end
                     end else begin
                         // Anti-starvation override flipped winner: sync WRR ownership cleanly
@@ -570,6 +625,7 @@ module mosaic_dual_fe_arb #(
             end else if (qos_mode_i != QOS_WEIGHTED) begin
                 wrr_owner_q <= 1'b0;
                 wrr_rem_q   <= eff_host_w_c;
+                wrr_init_q  <= 1'b1;
             end
 
             // Bounded starvation wait trackers (advance only when own backend is ready & peer won)

@@ -165,6 +165,22 @@ module mosaic_chimera_v25_fe #(
     // Wave 19B D1/D3: Native RVA23 UOC Reuse & Generic Guest System-Op Intercept Mask (safe defaults!)
     input  logic                            native_uoc_en_i             = 1'b0,
     input  logic [31:0]                     sys_intercept_mask_i        = 32'd0,
+    // Wave 20A: Chimera-RT Hardware Way-Locking & Clean Native UOC Auto-Fill Hook (safe defaults!)
+    input  logic [UOC_WAYS-1:0]             uoc_way_lock_mask_i         = '0,
+    input  logic                            nat_af_valid_i              = 1'b0,
+    input  logic [63:0]                     nat_af_pc_i                 = 64'd0,
+    input  logic [6:0]                      nat_af_bytes_i              = 7'd16,
+    input  logic [3:0]                      nat_af_ops_i                = 4'd4,
+    input  logic [EMIT_W-1:0]               nat_af_uop_valid_i          = '0,
+    input  logic [EMIT_W*3-1:0]             nat_af_uop_cls_i            = '0,
+    input  logic [EMIT_W*6-1:0]             nat_af_uop_rd_i             = '0,
+    input  logic [EMIT_W*6-1:0]             nat_af_uop_rs1_i            = '0,
+    input  logic [EMIT_W*6-1:0]             nat_af_uop_rs2_i            = '0,
+    input  logic [EMIT_W*6-1:0]             nat_af_uop_op_i             = '0,
+    input  logic [EMIT_W*3-1:0]             nat_af_uop_msz_i            = '0,
+    input  logic [EMIT_W*3-1:0]             nat_af_uop_aux_i            = '0,
+    input  logic [EMIT_W-1:0]               nat_af_uop_use_imm_i        = '0,
+    input  logic [EMIT_W*64-1:0]            nat_af_uop_imm_i            = '0,
 
     // Hardware 4-Window Call-Frame Stack Port
     input  logic                            call_push_i,
@@ -196,7 +212,9 @@ module mosaic_chimera_v25_fe #(
 
     // Native Bypass & Native UOC Reuse Outputs
     output logic                            native_bypass_o,
+    output logic                            native_ready_o,
     output logic                            native_uoc_hit_o,
+    output logic                            native_uoc_miss_o,
     output logic [EMIT_W-1:0]               native_out_valid_o,
     output logic [EMIT_W*64-1:0]            native_out_pc_o,
     output logic [EMIT_W*32-1:0]            native_out_insn_o,
@@ -291,11 +309,18 @@ module mosaic_chimera_v25_fe #(
     logic [63:0] fe_linmem_limit_w;
     logic        fe_linmem_guard_en_w;
     logic        use_uc_c;
+    logic        uc_raw_hit_w;
+    logic        uc_sys_int_gt0_c;
     logic        uc_any_oob_w;
     logic [31:0] uc_oob_off_w;
     logic        fe_pack_req_ztso_w;
     logic        native_uoc_mode_c;
     logic        filt_sys_hit_c;
+    logic        base_pre_emit_busy_w;
+    logic        eff_uoc_lk_valid_c;
+    logic [63:0] eff_uoc_lk_pc_c;
+    logic [63:0] uoc_hit_pc_c;
+    logic        nat_s2_hold_c;
 
     assign native_uoc_mode_c  = native_uoc_en_i && native_bypass_o;
     assign chimera_ztso_req_o = ztso_en_o && fe_pack_req_ztso_w;
@@ -365,22 +390,39 @@ module mosaic_chimera_v25_fe #(
     logic [63:0]           fe_trap_pc_w;
     logic [63:0]           fe_trap_tval_w;
 
-    // Wave 18B O4: Hardware-Gated 2-Cycle Cold-Path MCP Phase Divider (`COLD_MCP2_EN=1`)
-    // Strictly alternates `cold_phase_q` (`0->1->0->1`) after reset and drives `i_base_fe.cold_en_i`,
-    // guaranteeing every FF & SRAM port inside `i_base_fe` + `g_cold_mcp2_iso` launches/captures
-    // strictly >=2 cycles apart (100% hardware-enforced 2-cycle MCP; Warm UOC stays full 1-cycle!).
+    // Wave 18B O4 + Wave 20A Power OI-3: Hardware-Gated 2-Cycle Cold-Path MCP Phase Divider
+    // Gates `cold_phase_q` / `cold_tick_c` and clamps `fetch_bytes_i` to 0 whenever
+    // `native_bypass_o || (use_uc_c && !cold_pipe_busy_c)` (while keeping cfg/xcmd/flush/
+    // quiesce/lifecycle events functional!) — eliminates 50% idle cold-path toggling while
+    // strictly guaranteeing `!(cold_tick_c && prev_cold_tick)` under `COLD_MCP2_EN=1`!
     logic cold_phase_q;
     logic cold_tick_c;
+    logic cold_ctrl_evt_c;
+    logic cold_pipe_busy_c;
+    logic cold_data_need_c;
+    logic cold_want_c;
+    logic cold_fetch_en_c;
+
+    assign cold_ctrl_evt_c  = cfg_valid_i || xcmd_valid_i || flush_i ||
+                              linmem_cfg_we_i || fence_i_i || coh_inv_valid_i ||
+                              ckpt_save_i || arch_commit_i || rollback_valid_i ||
+                              cstack_cmd_valid_i || (pack_state_o == PACK_QUIESCING);
+    assign cold_pipe_busy_c = macro_inflight_o || (|fe_emit_valid_w) || fe_trap_valid_w ||
+                              base_pre_emit_busy_w;
+    assign cold_data_need_c = !native_bypass_o && (!use_uc_c || cold_pipe_busy_c);
+    assign cold_want_c      = cold_data_need_c || cold_ctrl_evt_c;
+    assign cold_fetch_en_c  = fetch_valid_i && !native_bypass_o && !use_uc_c && cold_tick_c;
+
     always_ff @(posedge clk_i) begin : ff_cold_mcp2
         if (!rst_n_i) begin
             cold_phase_q <= 1'b0;
         end else if (COLD_MCP2_EN) begin
-            cold_phase_q <= ~cold_phase_q;
+            cold_phase_q <= cold_want_c ? ~cold_phase_q : 1'b0;
         end else begin
             cold_phase_q <= 1'b1;
         end
     end
-    assign cold_tick_c = COLD_MCP2_EN ? cold_phase_q : 1'b1;
+    assign cold_tick_c = COLD_MCP2_EN ? (cold_phase_q && cold_want_c) : cold_want_c;
 
 `ifdef FORMAL
     logic f_cold_tick_prev_q;
@@ -395,13 +437,70 @@ module mosaic_chimera_v25_fe #(
     end
 `endif
 
-    // Native RVA23 0-cycle bypass stays full EMIT_W-wide even when COLD_EMIT_W < EMIT_W;
-    // when Native UOC reuse serves the fetch group from i_uop_cache, raw bypass suppresses
-    // cleanly so downstream decode does not double-issue.
-    assign native_uoc_hit_o   = native_uoc_mode_c && use_uc_c;
-    assign native_out_valid_o = (native_bypass_o && !native_uoc_hit_o) ? native_valid_i : '0;
-    assign native_out_pc_o    = (native_bypass_o && !native_uoc_hit_o) ? native_pc_i    : '0;
-    assign native_out_insn_o  = (native_bypass_o && !native_uoc_hit_o) ? native_insn_i  : '0;
+    // ARCH-P0-04: Native RVA23 0-cycle bypass stays full EMIT_W-wide when native_uoc_en_i==0.
+    // When native_uoc_en_i==1 && SYNC_UOC_RD==1, pipeline native_valid/pc/insn by 1 cycle
+    // (`nat_s2_*_q`) to align with `i_uop_cache.s2_hit_q` so PC_A hits/misses cleanly on T+1
+    // WITHOUT double-executing PC_A or dropping PC_B!
+    generate
+        if (SYNC_UOC_RD) begin : g_sync_nat_uoc_align
+            logic                 nat_s2_mode_q;
+            logic [EMIT_W-1:0]    nat_s2_valid_q;
+            logic [EMIT_W*64-1:0] nat_s2_pc_q;
+            logic [EMIT_W*32-1:0] nat_s2_insn_q;
+            logic [63:0]          uoc_s2_lk_pc_q;
+
+            assign nat_s2_hold_c = native_uoc_mode_c && !out_ready_i && ((|nat_s2_valid_q) || uoc_hit_o);
+
+            always_ff @(posedge clk_i) begin : ff_nat_s2_align
+                if (!rst_n_i) begin
+                    nat_s2_mode_q  <= 1'b0;
+                    nat_s2_valid_q <= '0;
+                    nat_s2_pc_q    <= '0;
+                    nat_s2_insn_q  <= '0;
+                    uoc_s2_lk_pc_q <= 64'd0;
+                end else if (flush_i || rollback_valid_i) begin
+                    nat_s2_mode_q  <= 1'b0;
+                    nat_s2_valid_q <= '0;
+                    uoc_s2_lk_pc_q <= 64'd0;
+                end else if (!nat_s2_hold_c) begin
+                    nat_s2_mode_q  <= native_uoc_mode_c;
+                    nat_s2_valid_q <= native_uoc_mode_c ? native_valid_i : '0;
+                    if (native_uoc_mode_c && (|native_valid_i)) begin
+                        nat_s2_pc_q   <= native_pc_i;
+                        nat_s2_insn_q <= native_insn_i;
+                    end
+                    if (eff_uoc_lk_valid_c) begin
+                        uoc_s2_lk_pc_q <= eff_uoc_lk_pc_c;
+                    end
+                end
+            end
+
+            assign uoc_hit_pc_c       = uoc_s2_lk_pc_q;
+            assign native_ready_o     = !nat_s2_hold_c;
+            assign native_uoc_hit_o   = native_bypass_o && nat_s2_mode_q && use_uc_c &&
+                                        !flush_i && !rollback_valid_i;
+            assign native_uoc_miss_o  = native_bypass_o && nat_s2_mode_q && !use_uc_c &&
+                                        !flush_i && !rollback_valid_i && (|nat_s2_valid_q);
+            assign native_out_valid_o = !native_bypass_o ? '0
+                                      : (!native_uoc_en_i ? native_valid_i
+                                         : ((!flush_i && !rollback_valid_i && !native_uoc_hit_o) ? nat_s2_valid_q : '0));
+            assign native_out_pc_o    = !native_bypass_o ? '0
+                                      : (!native_uoc_en_i ? native_pc_i
+                                         : ((!flush_i && !rollback_valid_i && !native_uoc_hit_o) ? nat_s2_pc_q : '0));
+            assign native_out_insn_o  = !native_bypass_o ? '0
+                                      : (!native_uoc_en_i ? native_insn_i
+                                         : ((!flush_i && !rollback_valid_i && !native_uoc_hit_o) ? nat_s2_insn_q : '0));
+        end else begin : g_comb_nat_uoc_align
+            assign nat_s2_hold_c      = 1'b0;
+            assign uoc_hit_pc_c       = eff_uoc_lk_pc_c;
+            assign native_ready_o     = 1'b1;
+            assign native_uoc_hit_o   = native_uoc_mode_c && use_uc_c;
+            assign native_uoc_miss_o  = native_uoc_mode_c && !use_uc_c && (|native_valid_i);
+            assign native_out_valid_o = (native_bypass_o && !native_uoc_hit_o) ? native_valid_i : '0;
+            assign native_out_pc_o    = (native_bypass_o && !native_uoc_hit_o) ? native_pc_i    : '0;
+            assign native_out_insn_o  = (native_bypass_o && !native_uoc_hit_o) ? native_insn_i  : '0;
+        end
+    endgenerate
 
     // Cold i_base_fe outputs (width COLD_EMIT_W, cleanly zero-padded to EMIT_W for warm mux/fill_buf)
     logic [COLD_EMIT_W-1:0]     c_emit_valid_w;
@@ -540,11 +639,11 @@ module mosaic_chimera_v25_fe #(
         .rollback_valid_i         (rollback_valid_i),
         .rollback_to_arch_i       (rollback_to_arch_i),
         .rollback_ckpt_id_i       (rollback_ckpt_id_i),
-        .fetch_valid_i            (fetch_valid_i && cold_tick_c),
+        .fetch_valid_i            (cold_fetch_en_c),
         .fetch_ready_o            (base_fetch_ready_w),
         .fetch_pc_i               (fetch_pc_i),
-        .fetch_bytes_i            (fetch_bytes_i),
-        .fetch_valid_bytes_i      (fetch_valid_bytes_i),
+        .fetch_bytes_i            (cold_fetch_en_c ? fetch_bytes_i : 128'd0),
+        .fetch_valid_bytes_i      (cold_fetch_en_c ? fetch_valid_bytes_i : 5'd0),
         .fetch_asid_i             (fetch_asid_i),
         .fetch_phys_page_i        (fetch_phys_page_i),
         .fetch_code_gen_i         (fetch_code_gen_i),
@@ -672,7 +771,7 @@ module mosaic_chimera_v25_fe #(
         .pod_dec_len_o            (),
         .pod_dec_f0_o             (),
         .pod_dec_f1_o             (),
-        .pod_pre_emit_busy_o      (),
+        .pod_pre_emit_busy_o      (base_pre_emit_busy_w),
         .pod_emit_in_ready_o      (),
         .pod_hi_emit_valid_o      (),
         .pod_hi_emit_class_o      (),
@@ -790,6 +889,7 @@ module mosaic_chimera_v25_fe #(
     logic [EMIT_W-1:0]     af_uop_mnext_q;
     logic [EMIT_W*32-1:0]  af_uop_imm32_q;
     logic                  af_imm_ok_q;
+    logic                  af_has_sys_q;
     logic [63:0]           af_linmem_base_q;
     logic [31:0]           fe_linmem_base_hi_p1_c;
     assign fe_linmem_base_hi_p1_c = fe_linmem_base_w[63:32] + 32'd1;
@@ -928,6 +1028,13 @@ module mosaic_chimera_v25_fe #(
                 ciso_fcons_ops_q <= fetch_consumed_ops_o;
                 ciso_sp_depth_q  <= base_sp_depth_w;
                 ciso_stack_rat_canon_q <= base_stack_rat_canon_w;
+            end else begin
+                // Consume 1-cycle isolated bundle on !cold_tick_c so OI-3 idle gating
+                // can NEVER re-emit stale cold bundles!
+                ciso_valid_q     <= '0;
+                ciso_trap_v_q    <= 1'b0;
+                ciso_oob_q       <= 1'b0;
+                ciso_fcons_v_q   <= 1'b0;
             end
         end
 
@@ -1056,15 +1163,77 @@ module mosaic_chimera_v25_fe #(
             af_uop_mnext_q  <= '0;
             af_uop_imm32_q  <= '0;
             af_imm_ok_q     <= 1'b1;
+            af_has_sys_q    <= 1'b0;
             af_linmem_base_q <= 64'd0;
         end else begin
             af_commit_q <= 1'b0;
             if (!uoc_auto_rf_en_i || flush_i || rollback_valid_i || fence_i_i ||
-                coh_inv_valid_i || iso_trap_valid_w || !chimera_entered_o || native_bypass_o) begin
+                coh_inv_valid_i || iso_trap_valid_w) begin
                 af_active_q    <= 1'b0;
                 af_uop_cnt_q   <= 3'd0;
                 af_uop_valid_q <= '0;
                 af_imm_ok_q    <= 1'b1;
+                af_has_sys_q   <= 1'b0;
+            end else if (native_uoc_mode_c) begin
+                // Wave 20A ARCH-P0-04: Clean R01 Native UOC Auto-Fill Hook (zero hardcoded opcodes!)
+                af_active_q  <= 1'b0;
+                af_uop_cnt_q <= 3'd0;
+                af_has_sys_q <= 1'b0;
+                if (uoc_en_i && nat_af_valid_i && !uoc_rf_valid_i && (|nat_af_uop_valid_i)) begin : blk_nat_af
+                    logic        nat_ok_v;
+                    logic        nat_sys_v;
+                    logic [63:0] nat_imm_v;
+                    nat_ok_v  = 1'b1;
+                    nat_sys_v = 1'b0;
+                    nat_imm_v = 64'd0;
+                    af_pc_q          <= nat_af_pc_i;
+                    af_sp_entry_q    <= 5'd0;
+                    af_sp_exit_q     <= 5'd0;
+                    af_gbytes_q      <= nat_af_bytes_i;
+                    af_gops_q        <= nat_af_ops_i;
+                    af_tail_kind_q   <= 3'd0;
+                    af_br_tgt_q      <= 64'd0;
+                    af_uop_valid_q   <= nat_af_uop_valid_i;
+                    af_uop_cls_q     <= nat_af_uop_cls_i;
+                    af_uop_dom_q     <= '0;
+                    af_uop_rd_q      <= nat_af_uop_rd_i;
+                    af_uop_rs1_q     <= nat_af_uop_rs1_i;
+                    af_uop_rs2_q     <= nat_af_uop_rs2_i;
+                    af_uop_rs3_q     <= '0;
+                    af_uop_op_q      <= nat_af_uop_op_i;
+                    af_uop_msz_q     <= nat_af_uop_msz_i;
+                    af_uop_aux_q     <= nat_af_uop_aux_i;
+                    af_uop_uimm_q    <= nat_af_uop_use_imm_i;
+                    af_uop_amo_q     <= '0;
+                    af_uop_aq_q      <= '0;
+                    af_uop_rl_q      <= '0;
+                    af_uop_linmem_q  <= '0;
+                    af_uop_f0_q      <= '0;
+                    af_uop_f1_q      <= '0;
+                    af_uop_ztso_q    <= '0;
+                    af_uop_waux_q    <= '0;
+                    af_uop_raux_q    <= '0;
+                    af_uop_ext_q     <= '0;
+                    af_uop_sa_q      <= '0;
+                    af_uop_mprev_q   <= '0;
+                    af_uop_mnext_q   <= '0;
+                    for (int unsigned nl = 0; nl < EMIT_W; nl = nl + 1) begin
+                        nat_imm_v = nat_af_uop_imm_i[nl*64 +: 64];
+                        af_uop_imm32_q[nl*32 +: 32] <= nat_imm_v[31:0];
+                        if (nat_af_uop_valid_i[nl]) begin
+                            if (nat_imm_v[63:31] != {33{nat_imm_v[31]}}) nat_ok_v = 1'b0;
+                            if (nat_af_uop_cls_i[nl*3 +: 3] == 3'd5) nat_sys_v = 1'b1;
+                        end
+                    end
+                    af_imm_ok_q <= nat_ok_v;
+                    af_commit_q <= nat_ok_v && !nat_sys_v;
+                end
+            end else if (!chimera_entered_o || native_bypass_o) begin
+                af_active_q    <= 1'b0;
+                af_uop_cnt_q   <= 3'd0;
+                af_uop_valid_q <= '0;
+                af_imm_ok_q    <= 1'b1;
+                af_has_sys_q   <= 1'b0;
             end else begin
                 if (uoc_lk_valid_i && !uoc_hit_o && !af_active_q) begin
                     af_active_q    <= 1'b1;
@@ -1078,6 +1247,7 @@ module mosaic_chimera_v25_fe #(
                     af_uop_cnt_q   <= 3'd0;
                     af_uop_valid_q <= '0;
                     af_imm_ok_q    <= 1'b1;
+                    af_has_sys_q   <= 1'b0;
                     af_linmem_base_q <= fe_linmem_base_w;
                 end
                 if (af_active_q && iso_fcons_v_w) begin
@@ -1087,6 +1257,7 @@ module mosaic_chimera_v25_fe #(
                 if (af_cold_fire_c) begin : blk_af_cap
                     logic [2:0]  cnt_v;
                     logic        has_br_v;
+                    logic        has_sys_v;
                     logic [63:0] br_t_v;
                     logic        ok_all_v;
                     logic [63:0] raw_imm_v;
@@ -1095,6 +1266,7 @@ module mosaic_chimera_v25_fe #(
                     logic        hi_eq1_v;
                     cnt_v     = af_active_q ? af_uop_cnt_q : 3'd0;
                     has_br_v  = 1'b0;
+                    has_sys_v = af_active_q ? af_has_sys_q : 1'b0;
                     br_t_v    = 64'd0;
                     ok_all_v  = af_active_q ? (af_imm_ok_q && (fe_linmem_base_w == af_linmem_base_q)) : 1'b1;
                     raw_imm_v = 64'd0;
@@ -1119,6 +1291,11 @@ module mosaic_chimera_v25_fe #(
                                 if (!(lo_diff_v[32] ? hi_eq1_v : hi_eq0_v)) ok_all_v = 1'b0;
                             end else if (raw_imm_v[63:31] != {33{raw_imm_v[31]}}) begin
                                 ok_all_v = 1'b0;
+                            end
+                            // ARCH-P0-09: Never cache bundles containing UOP_SYSTEM (class 3'd5) in UOC
+                            // so every guest UOP_SYSTEM always executes with exact per-lane PC!
+                            if (iso_emit_class_w[l*3 +: 3] == 3'd5) begin
+                                has_sys_v = 1'b1;
                             end
                             af_uop_valid_q[cnt_v[1:0]]            <= 1'b1;
                             af_uop_cls_q[cnt_v[1:0]*3 +: 3]       <= iso_emit_class_w[l*3 +: 3];
@@ -1153,21 +1330,22 @@ module mosaic_chimera_v25_fe #(
                         end
                     end
                     af_imm_ok_q  <= ok_all_v;
+                    af_has_sys_q <= has_sys_v;
                     af_uop_cnt_q <= cnt_v;
                     af_sp_exit_q <= {{(5-SP_W){1'b0}}, iso_sp_depth_w};
                     if (has_br_v) begin
                         af_tail_kind_q <= 3'd1;
                         af_br_tgt_q    <= br_t_v;
                     end
-                    if ((cnt_v >= 3'(EMIT_W)) || has_br_v || fetch_bundle_flush_i) begin
-                        af_commit_q <= (cnt_v != 3'd0);
+                    if ((cnt_v >= 3'(EMIT_W)) || has_br_v || has_sys_v || fetch_bundle_flush_i) begin
+                        af_commit_q <= (cnt_v != 3'd0) && !has_sys_v;
                         af_active_q <= 1'b0;
                     end else begin
                         af_active_q <= 1'b1;
                     end
                 end else if (af_active_q && (af_uop_cnt_q != 3'd0) && (!COLD_MCP2_EN || !cold_tick_c)) begin
-                    // Short 1..3-uop cold bundle finished streaming: auto-commit on idle cycle
-                    af_commit_q <= 1'b1;
+                    // Short 1..3-uop cold bundle finished streaming: auto-commit on idle cycle (skip if UOP_SYSTEM)
+                    af_commit_q <= !af_has_sys_q;
                     af_active_q <= 1'b0;
                 end
             end
@@ -1178,12 +1356,10 @@ module mosaic_chimera_v25_fe #(
     logic        use_af_data_c;
     logic        uoc_active_en_c;
     logic        uoc_inv_all_c;
-    logic        eff_uoc_lk_valid_c;
-    logic [63:0] eff_uoc_lk_pc_c;
 
-    assign use_af_rf_c         = !uoc_rf_valid_i && af_commit_q && !native_uoc_mode_c;
+    assign use_af_rf_c         = !uoc_rf_valid_i && af_commit_q;
     // Static mode select for 640-bit refill data muxes (keeps af_commit_q fanout == 1!)
-    assign use_af_data_c       = !uoc_rf_valid_i && uoc_auto_rf_en_i && !native_uoc_mode_c;
+    assign use_af_data_c       = !uoc_rf_valid_i && uoc_auto_rf_en_i;
     assign uoc_auto_rf_fired_o = use_af_rf_c;
 
     // Wave 19B D1: Native RVA23 UOC Reuse under mode_key==0 (zero extra SRAM;
@@ -1195,7 +1371,7 @@ module mosaic_chimera_v25_fe #(
                                  (native_uoc_mode_c ? 1'b0
                                                     : (!chimera_entered_o || (pack_state_o == PACK_QUIESCING)));
     assign eff_uoc_lk_valid_c  = uoc_lk_valid_i ||
-                                 (native_uoc_mode_c && native_valid_i[0] && !uoc_rf_valid_i);
+                                 (native_uoc_mode_c && native_valid_i[0] && !uoc_rf_valid_i && !use_af_rf_c);
     assign eff_uoc_lk_pc_c     = uoc_lk_valid_i ? uoc_lk_pc_i : native_pc_i[0 +: 64];
 
     mosaic_chimera_uop_cache #(
@@ -1231,7 +1407,9 @@ module mosaic_chimera_v25_fe #(
         .lk_sp_i             (native_uoc_mode_c ? 5'd0 : uoc_lk_sp_i),
         .lk_canon_rat_ok_i   (native_uoc_mode_c ? 1'b1
                               : (uoc_canon_rat_en_i ? (uoc_lk_canon_rat_ok_i && iso_stack_rat_canon_w) : 1'b1)),
-        .lk_hit_o            (uoc_hit_o),
+        .uoc_way_lock_mask_i (uoc_way_lock_mask_i),
+        .lk_hold_i           (nat_s2_hold_c),
+        .lk_hit_o            (uc_raw_hit_w),
         .lk_uop_valid_o      (uc_uop_valid_w),
         .lk_uop_cls_o        (uc_uop_cls_w),
         .lk_uop_dom_o        (uc_uop_dom_w),
@@ -1313,7 +1491,7 @@ module mosaic_chimera_v25_fe #(
         .rf_uop_macro_cont_next_i (use_af_data_c ? af_uop_mnext_q : uoc_rf_uop_macro_cont_next_i),
         .rf_uop_imm_i        (uoc_rf_uop_imm_i),
         .rf_imm_prechecked_i (use_af_data_c),
-        .rf_imm_pre_ok_i     (af_imm_ok_q && (fe_linmem_base_w == af_linmem_base_q)),
+        .rf_imm_pre_ok_i     (af_imm_ok_q && (native_uoc_mode_c || (fe_linmem_base_w == af_linmem_base_q))),
         .rf_imm_pre_packed_i (af_uop_imm32_q),
         .call_push_i         (call_push_i),
         .call_pop_i          (call_pop_i),
@@ -1344,17 +1522,44 @@ module mosaic_chimera_v25_fe #(
     logic [4:0]           filt_sys_op_c;
     logic [63:0]          filt_sys_pc_c;
 
+    // ARCH-P0-09: If a cached UOC bundle encounters a masked UOP_SYSTEM intercept on lane k > 0
+    // (oldest intercepted lane > 0), force a UOC miss fallback to the cold path so EVERY intercepted
+    // UOP_SYSTEM carries its exact lane-k PC in sepc/mepc (lane 0 PC is exact and stays warm!).
+    always_comb begin : comb_uc_sys_int_gt0
+        logic       seen_l0_int_v;
+        logic [2:0] u_cls_v;
+        logic [5:0] u_op6_v;
+        logic       u_hit_v;
+        seen_l0_int_v    = 1'b0;
+        uc_sys_int_gt0_c = 1'b0;
+        u_cls_v          = 3'd0;
+        u_op6_v          = 6'd0;
+        u_hit_v          = 1'b0;
+        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+            u_cls_v = uc_uop_cls_w[k*3 +: 3];
+            u_op6_v = uc_uop_op_w[k*6 +: 6];
+            u_hit_v = !native_bypass_o && uc_uop_valid_w[k] && (u_cls_v == 3'd5) &&
+                      !u_op6_v[5] && sys_intercept_mask_i[u_op6_v[4:0]];
+            if (k == 0) begin
+                seen_l0_int_v = u_hit_v;
+            end else if (!seen_l0_int_v && u_hit_v) begin
+                uc_sys_int_gt0_c = 1'b1;
+            end
+        end
+    end
+
+    assign uoc_hit_o         = uc_raw_hit_w && !uc_sys_int_gt0_c;
     assign use_uc_c          = uoc_hit_o && !uc_any_oob_w;
     assign pre_emit_valid_c  = use_uc_c ? uc_uop_valid_w : (uc_any_oob_w ? '0 : iso_emit_valid_w);
     assign pre_emit_class_c  = use_uc_c ? uc_uop_cls_w   : iso_emit_class_w;
     assign pre_emit_op_c     = use_uc_c ? uc_uop_op_w    : iso_emit_op_w;
-    assign pre_emit_pc_c     = use_uc_c ? {EMIT_W{eff_uoc_lk_pc_c}} : iso_emit_pc_w;
+    assign pre_emit_pc_c     = use_uc_c ? {EMIT_W{uoc_hit_pc_c}} : iso_emit_pc_w;
     assign pre_emit_sa_c     = use_uc_c ? uc_uop_sa_w    : iso_emit_sa_w;
 
     always_comb begin : comb_sys_intercept_filter
         logic       seen_hit_v;
         logic [2:0] l_cls_v;
-        logic [4:0] l_op5_v;
+        logic [5:0] l_op6_v;
         logic       l_hit_v;
         seen_hit_v        = 1'b0;
         filt_emit_valid_c = pre_emit_valid_c;
@@ -1364,15 +1569,16 @@ module mosaic_chimera_v25_fe #(
         filt_sys_op_c     = 5'd0;
         filt_sys_pc_c     = 64'd0;
         l_cls_v           = 3'd0;
-        l_op5_v           = 5'd0;
+        l_op6_v           = 6'd0;
         l_hit_v           = 1'b0;
 
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
             l_cls_v = pre_emit_class_c[k*3 +: 3];
-            l_op5_v = pre_emit_op_c[k*6 +: 5];
+            l_op6_v = pre_emit_op_c[k*6 +: 6];
             // Active guest mode only (!native_bypass_o): intercept masked UOP_SYSTEM (class 3'd5)
+            // ARCH-P0-09: Guard with !l_op6_v[5] so ops 32..63 NEVER alias 0..31!
             l_hit_v = !native_bypass_o && pre_emit_valid_c[k] && (l_cls_v == 3'd5) &&
-                      sys_intercept_mask_i[l_op5_v];
+                      !l_op6_v[5] && sys_intercept_mask_i[l_op6_v[4:0]];
             if (seen_hit_v) begin
                 // Squash all younger lanes k+1..EMIT_W-1 and revoke store authorization
                 filt_emit_valid_c[k] = 1'b0;
@@ -1381,7 +1587,7 @@ module mosaic_chimera_v25_fe #(
                 // Preserve lanes 0..k-1; flag lane k for precise EXC_VIRTUAL_INSN (cause=22)
                 filt_sys_int_c[k] = 1'b1;
                 filt_sys_hit_c    = 1'b1;
-                filt_sys_op_c     = l_op5_v;
+                filt_sys_op_c     = l_op6_v[4:0];
                 filt_sys_pc_c     = pre_emit_pc_c[k*64 +: 64];
                 filt_emit_sa_c[k] = 1'b0;
                 seen_hit_v        = 1'b1;
@@ -1425,7 +1631,7 @@ module mosaic_chimera_v25_fe #(
     assign trap_valid_o         = uc_any_oob_w || iso_trap_valid_w;
     assign oob_trap_o           = uc_any_oob_w || iso_oob_trap_w;
     assign trap_code_o          = uc_any_oob_w ? FAULT_LINMEM_OOB : iso_trap_code_w;
-    assign trap_pc_o            = uc_any_oob_w ? eff_uoc_lk_pc_c  : iso_trap_pc_w;
+    assign trap_pc_o            = uc_any_oob_w ? uoc_hit_pc_c     : iso_trap_pc_w;
     assign trap_tval_o          = uc_any_oob_w ? (fe_linmem_base_w + {32'd0, uc_oob_off_w}) : iso_trap_tval_w;
 
 endmodule

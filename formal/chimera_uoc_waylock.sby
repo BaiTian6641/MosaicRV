@@ -1,0 +1,32 @@
+[tasks]
+bmc
+prove
+cover
+mutant_skip_way_lock
+
+[options]
+bmc: mode bmc
+bmc: depth 10
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 10
+mutant_skip_way_lock: mode bmc
+mutant_skip_way_lock: depth 6
+mutant_skip_way_lock: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. mosaic_chimera_uop_cache.sv chimera_uoc_waylock_harness.sv
+prove: read -formal -sv -DFORMAL_PROVE -I. mosaic_chimera_uop_cache.sv chimera_uoc_waylock_harness.sv
+cover: read -formal -sv -DFORMAL_COVER -I. mosaic_chimera_uop_cache.sv chimera_uoc_waylock_harness.sv
+mutant_skip_way_lock: read -formal -sv -DMOSAIC_UOC_MUTANT_SKIP_WAY_LOCK -I. mosaic_chimera_uop_cache.sv chimera_uoc_waylock_harness.sv
+prep -flatten -top chimera_uoc_waylock_harness
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_chimera_uop_cache.sv
+formal/chimera_uoc_waylock_harness.sv

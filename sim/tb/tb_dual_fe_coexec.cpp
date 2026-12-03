@@ -90,12 +90,29 @@ constexpr uint32_t kCtlLsbIsEcall     = 254u;
 constexpr uint32_t kCtlLsbIsEbreak    = 253u;
 constexpr uint32_t kCtlLsbFetchFault  = 250u;
 constexpr uint32_t kCtlLsbFaultCause  = 245u;
+constexpr uint32_t kCtlLsbIsFp        = 216u;
+constexpr uint32_t kCtlLsbFpOp        = 210u;
+constexpr uint32_t kCtlLsbFpFmt       = 209u;
+constexpr uint32_t kCtlLsbFpRm        = 206u;
+constexpr uint32_t kCtlLsbFpDstFp     = 205u;
+constexpr uint32_t kCtlLsbFpSrc1Fp    = 204u;
+constexpr uint32_t kCtlLsbFpSrc2Fp    = 203u;
+constexpr uint32_t kCtlLsbFpModState  = 200u;
+constexpr uint32_t kCtlLsbIsVec       = 199u;
+constexpr uint32_t kCtlLsbVecClass    = 194u;
+constexpr uint32_t kCtlLsbVecKind     = 191u;
+constexpr uint32_t kCtlLsbVecVd       = 168u;
+constexpr uint32_t kCtlLsbVecFamily   = 152u;
+constexpr uint32_t kCtlLsbVecOp       = 148u;
+constexpr uint32_t kCtlLsbVecEewSew   = 129u;
 
 constexpr uint8_t UOP_ALU    = 0;
 constexpr uint8_t UOP_BRANCH = 1;
 constexpr uint8_t UOP_LOAD   = 3;
 constexpr uint8_t UOP_STORE  = 4;
 constexpr uint8_t UOP_SYSTEM = 5;
+constexpr uint8_t UOP_FP     = 6;
+constexpr uint8_t UOP_VEC    = 7;
 
 constexpr uint8_t QOS_RR        = 0;
 constexpr uint8_t QOS_HOST_PRIO = 1;
@@ -205,6 +222,14 @@ struct FeHarness {
     dut.uoc_rf_trace_br0_alt_sp_i = 0;
     dut.uoc_auto_rf_en_i = 0; dut.addr_mem_fuse_en_i = 0;
     dut.native_uoc_en_i = 0; dut.sys_intercept_mask_i = 0;
+    dut.uoc_way_lock_mask_i = 0;
+    dut.nat_af_valid_i = 0; dut.nat_af_pc_i = 0;
+    dut.nat_af_bytes_i = 16; dut.nat_af_ops_i = 4;
+    dut.nat_af_uop_valid_i = 0; dut.nat_af_uop_cls_i = 0;
+    dut.nat_af_uop_rd_i = 0; dut.nat_af_uop_rs1_i = 0; dut.nat_af_uop_rs2_i = 0;
+    dut.nat_af_uop_op_i = 0; dut.nat_af_uop_msz_i = 0; dut.nat_af_uop_aux_i = 0;
+    dut.nat_af_uop_use_imm_i = 0;
+    for (int i = 0; i < 8; ++i) dut.nat_af_uop_imm_i[i] = 0;
     dut.call_push_i = 0; dut.call_pop_i = 0; dut.call_ret_pc_i = 0; dut.call_caller_sp_i = 0;
     for (int i = 0; i < 4; ++i) Tick();
     dut.rst_n_i = 1; Tick();
@@ -281,6 +306,7 @@ struct ArbHarness {
 };
 
 void ClearBridge(Vbr& br) {
+  br.clk_i = 0; br.rst_n_i = 1; br.flush_i = 0; br.inj_ready_i = 1;
   br.chimera_active_i = 0;
   br.emit_valid_i = 0; br.emit_class_i = 0; br.emit_domain_i = 0;
   br.emit_rd_i = 0; br.emit_rs1_i = 0; br.emit_rs2_i = 0; br.emit_rs3_i = 0;
@@ -520,20 +546,48 @@ void RunSuiteD2ArbAndSmc() {
   Check(arb.dut.o_vmexit_preempt_ctr_o >= 1, "D2.2b vmexit_preempt_ctr incremented");
   arb.dut.host_vmexit_urgent_i = 0;
 
-  // 2.2c: QOS_WEIGHTED (3:1)
+  // 2.2c: QOS_WEIGHTED (3:1) — ARCH-P1-03: verify immediate post-reset initial quota (H,H,H,G)!
   arb.Reset();
   arb.dut.qos_mode_i = QOS_WEIGHTED;
   arb.dut.host_weight_i = 3; arb.dut.guest_weight_i = 1; arb.dut.max_wait_i = 4;
   arb.dut.host_valid_i = 1; arb.dut.host_lane_mask_i = 0xF;
   arb.dut.guest_valid_i = 1; arb.dut.guest_lane_mask_i = 0xF;
-  int h_w = 0, g_w = 0;
+  int h_w = 0, g_w = 0, h_first3 = 0, g_cyc3 = 0;
   for (int i = 0; i < 8; ++i) {
     arb.dut.eval();
+    if (i < 3) h_first3 += arb.dut.grant_host_o;
+    if (i == 3) g_cyc3 = arb.dut.grant_guest_o;
     h_w += arb.dut.grant_host_o;
     g_w += arb.dut.grant_guest_o;
     arb.Tick();
   }
+  Check(h_first3 == 3 && g_cyc3 == 1,
+        "D2.2c ARCH-P1-03 QOS_WEIGHTED loads initial quota=eff_host_w_c (3 immediate Host grants, then Guest)");
   Check(h_w == 6 && g_w == 2, "D2.2c QOS_WEIGHTED exact 3:1 grant ratio");
+
+  // 2.2e: ARCH-P1-03 Zero combinational valid -> ready loop in shared-pack mode!
+  arb.Reset();
+  arb.dut.dual_backend_en_i = 0;
+  arb.dut.qos_mode_i = QOS_RR;
+  arb.dut.out_ready_i = 1;
+  for (int fit_mode = 0; fit_mode < 2; ++fit_mode) {
+    arb.dut.host_lane_mask_i  = fit_mode ? 0b0011 : 0xF;
+    arb.dut.guest_lane_mask_i = fit_mode ? 0b0011 : 0xF;
+    // Host ready_o MUST NOT depend on host_valid_i (for both guest_valid_i = 0 and 1)!
+    for (int gv = 0; gv <= 1; ++gv) {
+      arb.dut.guest_valid_i = gv;
+      arb.dut.host_valid_i = 0; arb.dut.eval(); uint8_t hr0 = arb.dut.host_ready_o;
+      arb.dut.host_valid_i = 1; arb.dut.eval(); uint8_t hr1 = arb.dut.host_ready_o;
+      Check(hr0 == hr1, "D2.2e ARCH-P1-03 host_ready_o has zero comb dependency on host_valid_i");
+    }
+    // Guest ready_o MUST NOT depend on guest_valid_i (for both host_valid_i = 0 and 1)!
+    for (int hv = 0; hv <= 1; ++hv) {
+      arb.dut.host_valid_i = hv;
+      arb.dut.guest_valid_i = 0; arb.dut.eval(); uint8_t gr0 = arb.dut.guest_ready_o;
+      arb.dut.guest_valid_i = 1; arb.dut.eval(); uint8_t gr1 = arb.dut.guest_ready_o;
+      Check(gr0 == gr1, "D2.2e ARCH-P1-03 guest_ready_o has zero comb dependency on guest_valid_i");
+    }
+  }
 
   // 2.2d: QOS_PRESSURE favors lower backend occupancy
   arb.Reset();
@@ -609,8 +663,9 @@ void RunSuiteD2ArbAndSmc() {
   }
   arb.dut.host_store_valid_i = 0;
   arb.dut.eval();
-  Check(arb.dut.smc_fifo_full_o == 1 && arb.dut.guest_fence_i_o == 1,
-        "D2.3 SMC FIFO overflow escalates fail-closed to guest_fence_i_o");
+  Check(arb.dut.smc_fifo_full_o == 1 && arb.dut.guest_fence_i_o == 1 &&
+        arb.dut.guest_coh_inv_valid_o == 0,
+        "D2.3 ARCH-P1-03 SMC FIFO overflow escalates to guest_fence_i_o with coh_inv strictly suppressed");
   arb.dut.guest_uoc_inv_ready_i = 1;
   for (int i = 0; i < 6; ++i) arb.Tick();
   Check(arb.dut.smc_inv_pending_o == 0 && arb.dut.guest_fence_i_o == 0,
@@ -648,23 +703,65 @@ void RunSuiteD3Bridge() {
   fe.Tick();
   fe.ClearRefill();
 
-  // Lookup WITH sys_intercept_mask_i = (1 << 7)
+  // Lookup WITH sys_intercept_mask_i = (1 << 7):
+  // ARCH-P0-09: Masked UOP_SYSTEM on lane k>0 MUST force UOC miss fallback to cold path
+  // so every intercepted UOP_SYSTEM carries its exact lane-k PC in sepc/mepc!
   fe.dut.uoc_lk_valid_i = 1;
   fe.dut.uoc_lk_pc_i = 0x80006000ULL;
   fe.dut.sys_intercept_mask_i = (1u << 7);
   fe.dut.eval();
+  Check(fe.dut.uoc_hit_o == 0 && fe.dut.sys_intercept_hit_o == 0,
+        "D3.1 ARCH-P0-09 lane-2 masked UOP_SYSTEM forces UOC miss fallback for exact lane-k PC");
 
-  Check(fe.dut.uoc_hit_o == 1, "D3.1 warm UOC hit with live sys_intercept_mask_i");
-  Check(fe.dut.sys_intercept_hit_o == 1 && fe.dut.sys_intercept_op_o == 7,
-        "D3.1 FE detects masked UOP_SYSTEM op=7 live on warm UOC hit");
-  Check(fe.dut.emit_sys_intercept_o == 0b0100, "D3.1 FE flags lane 2 intercept");
-  Check(fe.dut.emit_valid_o == 0b0111, "D3.1 FE preserves lanes 0..1, keeps lane 2, squashes lane 3");
-  Check((fe.dut.emit_store_auth_o & 0b1000) == 0, "D3.1 younger lane 3 store_auth revoked");
+  // Dynamically clear sys_intercept_mask_i (WITHOUT flushing UOC!) -> warm hit restored!
+  fe.dut.sys_intercept_mask_i = 0;
+  fe.dut.eval();
+  Check(fe.dut.uoc_hit_o == 1 && fe.dut.sys_intercept_hit_o == 0 && fe.dut.emit_valid_o == 0xF,
+        "D3.1 clearing sys_intercept_mask_i immediately unmasks warm UOC hit");
 
-  // Feed FE -> live mosaic_chimera_uop_bridge
-  ConnectFeToBridge(fe.dut, br, true, (1u << 7), false, 0);
+  // Lane k==0 masked UOP_SYSTEM stays warm UOC hit with exact PC and squashes younger lane 1!
+  fe.dut.uoc_lk_valid_i = 0;
+  fe.dut.uoc_rf_valid_i = 1;
+  fe.dut.uoc_rf_pc_i = 0x80006100ULL;
+  fe.dut.uoc_rf_uop_valid_i = 0b0011;
+  SetBits(fe.dut.uoc_rf_uop_cls_i, 0, 3, UOP_SYSTEM);
+  SetBits(fe.dut.uoc_rf_uop_cls_i, 3, 3, UOP_STORE);
+  SetBits(fe.dut.uoc_rf_uop_op_i,  0, 6, 7);
+  fe.Tick();
+  fe.ClearRefill();
+  fe.dut.uoc_lk_valid_i = 1;
+  fe.dut.uoc_lk_pc_i = 0x80006100ULL;
+  fe.dut.sys_intercept_mask_i = (1u << 7);
+  fe.dut.eval();
+  Check(fe.dut.uoc_hit_o == 1 && fe.dut.sys_intercept_hit_o == 1 &&
+        fe.dut.emit_sys_intercept_o == 0b0001 && fe.dut.emit_valid_o == 0b0001 &&
+        (fe.dut.emit_store_auth_o & 0b0010) == 0,
+        "D3.1 lane-0 warm UOC hit intercepts with exact PC and revokes younger lane 1 store_auth");
+  fe.dut.uoc_lk_valid_i = 0;
+  fe.dut.sys_intercept_mask_i = 0;
+
+  // Feed 4-uop cold-path bundle with distinct per-lane PCs into live mosaic_chimera_uop_bridge
+  ClearBridge(br);
+  br.chimera_active_i = 1;
+  br.sys_intercept_mask_i = (1u << 7);
+  br.emit_valid_i = 0xF;
+  SetBits(br.emit_class_i, 0, 3, UOP_ALU);
+  SetBits(br.emit_class_i, 3, 3, UOP_ALU);
+  SetBits(br.emit_class_i, 6, 3, UOP_SYSTEM);
+  SetBits(br.emit_class_i, 9, 3, UOP_STORE);
+  SetBits(br.emit_rd_i, 0, 6, 1);
+  SetBits(br.emit_rd_i, 6, 6, 2);
+  SetBits(br.emit_op_i, 12, 6, 7);
+  SetBits(br.emit_use_imm_i, 0, 4, 0b0011);
+  SetBits(br.emit_pc_i,   0, 64, 0x80006000ULL);
+  SetBits(br.emit_pc_i,  64, 64, 0x80006004ULL);
+  SetBits(br.emit_pc_i, 128, 64, 0x80006008ULL);
+  SetBits(br.emit_pc_i, 192, 64, 0x8000600CULL);
+  br.eval();
   Check(br.inj_valid_o == 1 && br.inj_count_o == 3, "D3.1 Bridge emits exact count=3 (0..1 + lane 2 trap)");
   Check(br.inj_sys_intercept_o == 0b0100, "D3.1 Bridge flags slot 2 sys_intercept");
+  Check(GetBits(br.inj_pc_o, 128, 64) == 0x80006008ULL,
+        "D3.1 ARCH-P0-09 Bridge preserves exact lane-2 PC (0x80006008) on intercepted UOP_SYSTEM");
   Check(GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbValid, 1) == 1 &&
         GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbUsesAlu, 1) == 1 &&
         GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFetchFault, 1) == 0,
@@ -681,38 +778,74 @@ void RunSuiteD3Bridge() {
   Check(GetBits(br.inj_ctl_o, 3 * kCtlBits + kCtlLsbValid, 1) == 0,
         "D3.1 slot 3 younger store strictly squashed");
 
-  // Dynamically clear sys_intercept_mask_i (WITHOUT flushing UOC!) -> no intercept!
-  fe.dut.sys_intercept_mask_i = 0;
-  fe.dut.eval();
-  Check(fe.dut.sys_intercept_hit_o == 0 && fe.dut.emit_valid_o == 0xF,
-        "D3.1 clearing sys_intercept_mask_i immediately unmasks warm UOC hit");
-
-  // T3.2: amocas.q 16B quadword (mem_size = 3'd4) fix on UOP_LOAD (MEM_AMO) & UOP_STORE
+  // ARCH-P0-09(c): op[5]==1 (op=39) MUST NOT alias sys_intercept_mask_i bit 7!
   ClearBridge(br);
   br.chimera_active_i = 1;
-  br.emit_valid_i = 0b0011;
-  SetBits(br.emit_class_i, 0, 3, UOP_LOAD);
-  SetBits(br.emit_class_i, 3, 3, UOP_STORE);
-  SetBits(br.emit_is_amo_i, 0, 1, 1);
+  br.sys_intercept_mask_i = (1u << 7);
+  br.emit_valid_i = 0x1;
+  SetBits(br.emit_class_i, 0, 3, UOP_SYSTEM);
+  SetBits(br.emit_op_i, 0, 6, 39); // op[5]=1, op[4:0]=7
+  br.eval();
+  Check(br.inj_sys_intercept_o == 0 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFetchFault, 1) == 0,
+        "D3.1 ARCH-P0-09(c) op=39 (op[5]=1) does NOT alias sys_intercept_mask_i[7]");
+
+  // T3.2: ARCH-P0-03 strict mem_size=3'd4 guard:
+  //   - Aligned amocas.q (is_amo=1, op=9, even rd & rs2) preserves mem_size=4
+  //   - Regular UOP_STORE, regular UOP_LOAD, and non-CAS AMO clamp <= 3 (no cbo.inval alias!)
+  //   - Odd-register amocas.q traps CAUSE_ILLEGAL_INSN (cause=2)!
+  ClearBridge(br);
+  br.chimera_active_i = 1;
+  br.emit_valid_i = 0b1111;
+  SetBits(br.emit_class_i, 0, 3, UOP_LOAD);  // lane 0: aligned amocas.q (rd=10, rs2=12)
+  SetBits(br.emit_class_i, 3, 3, UOP_STORE); // lane 1: regular store msz=4 -> clamp 3!
+  SetBits(br.emit_class_i, 6, 3, UOP_LOAD);  // lane 2: regular load msz=4 -> clamp 3!
+  SetBits(br.emit_class_i, 9, 3, UOP_LOAD);  // lane 3: non-CAS AMO (AMO_ADD) msz=4 -> clamp 3!
+  SetBits(br.emit_is_amo_i, 0, 4, 0b1001);
   SetBits(br.emit_amo_aq_i, 0, 1, 1);
   SetBits(br.emit_amo_rl_i, 0, 1, 1);
-  SetBits(br.emit_op_i, 0, 6, 9);       // AMO_OP_CAS
-  SetBits(br.emit_mem_size_i, 0, 3, 4); // 16B quadword amocas.q!
-  SetBits(br.emit_mem_size_i, 3, 3, 4); // 16B quadword store
-  SetBits(br.emit_rd_i, 0, 6, 10);
+  SetBits(br.emit_op_i,  0, 6, 9); // lane 0: AMO_OP_CAS
+  SetBits(br.emit_op_i, 18, 6, 0); // lane 3: AMO_ADD
+  SetBits(br.emit_mem_size_i, 0, 3, 4);
+  SetBits(br.emit_mem_size_i, 3, 3, 4);
+  SetBits(br.emit_mem_size_i, 6, 3, 4);
+  SetBits(br.emit_mem_size_i, 9, 3, 4);
+  SetBits(br.emit_rd_i,  0, 6, 10); // even rd
   SetBits(br.emit_rs1_i, 0, 6, 11);
-  SetBits(br.emit_rs2_i, 0, 6, 12);
+  SetBits(br.emit_rs2_i, 0, 6, 12); // even rs2
   br.eval();
-  Check(br.inj_valid_o == 1 && br.inj_count_o == 2, "D3.2 amocas.q + quadword store emitted");
+  Check(br.inj_valid_o == 1 && br.inj_count_o == 4, "D3.2 ARCH-P0-03 4-lane mem_size=4 guard emitted");
   Check(GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbMemKind, 3) == 3 &&
         GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbMemSize, 3) == 4 &&
         GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbAmoOp, 4) == 9 &&
         GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbAmoAq, 1) == 1 &&
         GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbAmoRl, 1) == 1,
-        "D3.2 amocas.q preserves mem_size=4, MEM_AMO, AMO_OP_CAS, aq/rl");
+        "D3.2 aligned amocas.q preserves mem_size=4, MEM_AMO, AMO_OP_CAS, aq/rl");
   Check(GetBits(br.inj_ctl_o, 1 * kCtlBits + kCtlLsbMemKind, 3) == 2 &&
-        GetBits(br.inj_ctl_o, 1 * kCtlBits + kCtlLsbMemSize, 3) == 4,
-        "D3.2 UOP_STORE preserves mem_size=4");
+        GetBits(br.inj_ctl_o, 1 * kCtlBits + kCtlLsbMemSize, 3) == 3,
+        "D3.2 ARCH-P0-03 regular UOP_STORE clamps mem_size=4 -> 3 (never aliases cbo.inval)");
+  Check(GetBits(br.inj_ctl_o, 2 * kCtlBits + kCtlLsbMemKind, 3) == 1 &&
+        GetBits(br.inj_ctl_o, 2 * kCtlBits + kCtlLsbMemSize, 3) == 3,
+        "D3.2 ARCH-P0-03 regular UOP_LOAD clamps mem_size=4 -> 3 (never aliases cbo.inval)");
+  Check(GetBits(br.inj_ctl_o, 3 * kCtlBits + kCtlLsbMemKind, 3) == 3 &&
+        GetBits(br.inj_ctl_o, 3 * kCtlBits + kCtlLsbMemSize, 3) == 3,
+        "D3.2 ARCH-P0-03 non-CAS AMO clamps mem_size=4 -> 3");
+
+  // Odd-register amocas.q MUST fail-closed to CAUSE_ILLEGAL_INSN (cause=2)!
+  ClearBridge(br);
+  br.chimera_active_i = 1;
+  br.emit_valid_i = 0x1;
+  SetBits(br.emit_class_i, 0, 3, UOP_LOAD);
+  SetBits(br.emit_is_amo_i, 0, 1, 1);
+  SetBits(br.emit_op_i, 0, 6, 9);
+  SetBits(br.emit_mem_size_i, 0, 3, 4);
+  SetBits(br.emit_rd_i, 0, 6, 11); // odd rd!
+  SetBits(br.emit_rs2_i, 0, 6, 12);
+  br.eval();
+  Check(GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbIsSystem, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFetchFault, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFaultCause, 5) == 2,
+        "D3.2 ARCH-P0-03 odd-register amocas.q fails closed to CAUSE_ILLEGAL_INSN (2)");
 
   // T3.3: Generic CFI Trap Bridge (CAUSE_SW_CHECK=18) & Pointer-Tag Metadata Passthrough
   ClearBridge(br);
@@ -757,6 +890,111 @@ void RunSuiteD3Bridge() {
         "D3.3 Smnpm/Ssnpm PMM=2 passed through per compacted lane");
   Check(GetBits(br.inj_tag_meta_o, 0, 8) == 0x5Au && GetBits(br.inj_tag_meta_o, 8, 8) == 0xA5u,
         "D3.3 TAG_META 0x5A/0xA5 preserved cleanly per compacted lane");
+
+  // T3.4: ARCH-P0-09(a)+(b) UOP_FP / UOP_VEC Decode Mapping, Fail-Closed Unmapped, & Trap Priority
+  ClearBridge(br);
+  br.chimera_active_i = 1;
+  br.emit_valid_i = 0b1111;
+  SetBits(br.emit_class_i, 0, 3, UOP_FP);  // lane 0: FP_ADD single RNE
+  SetBits(br.emit_class_i, 3, 3, UOP_FP);  // lane 1: FP_MADD double DYN
+  SetBits(br.emit_class_i, 6, 3, UOP_VEC); // lane 2: vadd.vv (op=1, vd=4)
+  SetBits(br.emit_class_i, 9, 3, UOP_VEC); // lane 3: vle32.v (op=29, msz=2)
+  SetBits(br.emit_op_i,  0, 6, 0);   // FP_ADD
+  SetBits(br.emit_op_i,  6, 6, 34);  // FP_MADD
+  SetBits(br.emit_op_i, 12, 6, 1);   // vadd.vv
+  SetBits(br.emit_op_i, 18, 6, 29);  // vle*.v
+  SetBits(br.emit_op_flag0_i, 0, 4, 0b0001); // lane 0 single (f0=1), lane 1 double (f0=0)
+  SetBits(br.emit_aux_ctrl_i, 0, 3, 0);      // lane 0 RNE
+  SetBits(br.emit_aux_ctrl_i, 3, 3, 7);      // lane 1 DYN
+  SetBits(br.emit_rd_i, 12, 6, 4);           // lane 2 vd=4
+  SetBits(br.emit_mem_size_i, 9, 3, 2);      // lane 3 msz=2 -> eew_sew=5 (32b)
+  br.eval();
+  Check(br.inj_count_o == 4, "D3.4 ARCH-P0-09 mapped UOP_FP + UOP_VEC emit all 4 lanes cleanly");
+  Check(GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbIsFp, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFpOp, 6) == 0 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFpFmt, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFpDstFp, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFpModState, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFetchFault, 1) == 0,
+        "D3.4 UOP_FP FP_ADD single maps cleanly to decode_ctl_t");
+  Check(GetBits(br.inj_ctl_o, 1 * kCtlBits + kCtlLsbIsFp, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 1 * kCtlBits + kCtlLsbFpOp, 6) == 34 &&
+        GetBits(br.inj_ctl_o, 1 * kCtlBits + kCtlLsbFpFmt, 1) == 0 &&
+        GetBits(br.inj_ctl_o, 1 * kCtlBits + kCtlLsbFpRm, 3) == 7 &&
+        GetBits(br.inj_ctl_o, 1 * kCtlBits + kCtlLsbFetchFault, 1) == 0,
+        "D3.4 UOP_FP FP_MADD double DYN maps cleanly to decode_ctl_t");
+  Check(GetBits(br.inj_ctl_o, 2 * kCtlBits + kCtlLsbIsVec, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 2 * kCtlBits + kCtlLsbVecKind, 3) == 1 &&
+        GetBits(br.inj_ctl_o, 2 * kCtlBits + kCtlLsbVecClass, 5) == 0 &&
+        GetBits(br.inj_ctl_o, 2 * kCtlBits + kCtlLsbVecVd, 5) == 4 &&
+        GetBits(br.inj_ctl_o, 2 * kCtlBits + kCtlLsbFetchFault, 1) == 0,
+        "D3.4 UOP_VEC vadd.vv maps cleanly to decode_ctl_t");
+  Check(GetBits(br.inj_ctl_o, 3 * kCtlBits + kCtlLsbIsVec, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 3 * kCtlBits + kCtlLsbVecKind, 3) == 2 &&
+        GetBits(br.inj_ctl_o, 3 * kCtlBits + kCtlLsbVecClass, 5) == 13 &&
+        GetBits(br.inj_ctl_o, 3 * kCtlBits + kCtlLsbVecEewSew, 3) == 5 &&
+        GetBits(br.inj_ctl_o, 3 * kCtlBits + kCtlLsbFetchFault, 1) == 0,
+        "D3.4 UOP_VEC vle32.v maps cleanly to decode_ctl_t");
+
+  // Unmapped UOP_FP (op=40), reserved FP rm=5, and unmapped UOP_VEC (op=7) MUST fail-closed (NEVER silent NOP!)
+  ClearBridge(br);
+  br.chimera_active_i = 1;
+  br.emit_valid_i = 0b0011;
+  SetBits(br.emit_class_i, 0, 3, UOP_FP);
+  SetBits(br.emit_class_i, 3, 3, UOP_ALU);
+  SetBits(br.emit_op_i, 0, 6, 40); // unmapped FP sub-op!
+  br.eval();
+  Check(br.inj_count_o == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbIsSystem, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFetchFault, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFaultCause, 5) == 2,
+        "D3.4 unmapped UOP_FP fails closed to CAUSE_ILLEGAL_INSN and squashes younger lanes");
+
+  SetBits(br.emit_op_i, 0, 6, 0);     // FP_ADD
+  SetBits(br.emit_aux_ctrl_i, 0, 3, 5); // reserved FP rounding mode!
+  br.eval();
+  Check(br.inj_count_o == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFetchFault, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFaultCause, 5) == 2,
+        "D3.4 reserved FP rm=5 fails closed to CAUSE_ILLEGAL_INSN");
+
+  ClearBridge(br);
+  br.chimera_active_i = 1;
+  br.emit_valid_i = 0b0011;
+  SetBits(br.emit_class_i, 0, 3, UOP_VEC);
+  SetBits(br.emit_class_i, 3, 3, UOP_ALU);
+  SetBits(br.emit_op_i, 0, 6, 7); // unmapped VEC sub-op!
+  br.eval();
+  Check(br.inj_count_o == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbIsSystem, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFetchFault, 1) == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFaultCause, 5) == 2,
+        "D3.4 unmapped UOP_VEC fails closed to CAUSE_ILLEGAL_INSN and squashes younger lanes");
+
+  // ARCH-P0-09(b): Trap priority (illegal trap NOT overwritten by concurrent cfi_trap_valid_i;
+  //                solo cfi_trap_valid_i with trap_pc_i==0 gets oldest valid lane PC!)
+  ClearBridge(br);
+  br.chimera_active_i = 1;
+  br.trap_valid_i = 1; br.oob_trap_i = 0; br.cfi_trap_valid_i = 1; br.cfi_trap_kind_i = 1;
+  br.trap_pc_i = 0x80009000ULL;
+  br.eval();
+  Check(br.inj_count_o == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFaultCause, 5) == 2 &&
+        GetBits(br.inj_pc_o, 0, 64) == 0x80009000ULL && br.inj_cfi_trap_o == 0,
+        "D3.4 ARCH-P0-09(b) trap_valid_i && !oob_trap_i keeps CAUSE_ILLEGAL_INSN over cfi_trap_valid_i");
+
+  ClearBridge(br);
+  br.chimera_active_i = 1;
+  br.trap_valid_i = 0; br.cfi_trap_valid_i = 1; br.cfi_trap_kind_i = 2;
+  br.trap_pc_i = 0;
+  br.emit_valid_i = 0b0110;
+  SetBits(br.emit_pc_i, 64, 64, 0x80009104ULL);
+  SetBits(br.emit_pc_i, 128, 64, 0x80009108ULL);
+  br.eval();
+  Check(br.inj_count_o == 1 &&
+        GetBits(br.inj_ctl_o, 0 * kCtlBits + kCtlLsbFaultCause, 5) == 18 &&
+        GetBits(br.inj_pc_o, 0, 64) == 0x80009104ULL && br.inj_cfi_trap_o == 1,
+        "D3.4 ARCH-P0-09(b) solo cfi_trap_valid_i gets valid oldest-lane PC (0x80009104)");
 }
 
 // =============================================================================
@@ -876,6 +1114,14 @@ struct SmtDualFeHarness {
     guest_fe.uoc_canon_rat_en_i = 0; guest_fe.uoc_lk_canon_rat_ok_i = 1; guest_fe.uoc_rf_canon_rat_i = 1;
     guest_fe.uoc_auto_rf_en_i = 0; guest_fe.addr_mem_fuse_en_i = 0;
     guest_fe.native_uoc_en_i = 0; guest_fe.sys_intercept_mask_i = 0;
+    guest_fe.uoc_way_lock_mask_i = 0;
+    guest_fe.nat_af_valid_i = 0; guest_fe.nat_af_pc_i = 0;
+    guest_fe.nat_af_bytes_i = 16; guest_fe.nat_af_ops_i = 4;
+    guest_fe.nat_af_uop_valid_i = 0; guest_fe.nat_af_uop_cls_i = 0;
+    guest_fe.nat_af_uop_rd_i = 0; guest_fe.nat_af_uop_rs1_i = 0; guest_fe.nat_af_uop_rs2_i = 0;
+    guest_fe.nat_af_uop_op_i = 0; guest_fe.nat_af_uop_msz_i = 0; guest_fe.nat_af_uop_aux_i = 0;
+    guest_fe.nat_af_uop_use_imm_i = 0;
+    for (int i = 0; i < 8; ++i) guest_fe.nat_af_uop_imm_i[i] = 0;
     guest_fe.call_push_i = 0; guest_fe.call_pop_i = 0; guest_fe.call_ret_pc_i = 0; guest_fe.call_caller_sp_i = 0;
 
     arb.clk_i = 0; arb.rst_n_i = 0;
@@ -1066,11 +1312,17 @@ void RunSuiteSmtLiveCoexec() {
   Check(h.smt.o_h1_chimera_inj_ready_o == 1, "D2.4 ENABLE_DUAL_FE_HOOK exposes H1 chimera_inj_ready_o=1");
   h.ActivateGuestOnH1();
 
-  // Refill Guest-H1 Chimera UOC with a 3-uop block:
-  //   lane 0: ADDI x10, x0, 55
-  //   lane 1: ADDI x11, x0, 44
-  //   lane 2: UOP_SYSTEM op=7 (masked by sys_intercept_mask_i -> cause=22!)
-  //   lane 3: ADDI x12, x0, 999 (younger lane -> MUST NOT RETIRE!)
+  // 1) Refill Guest-H1 Chimera UOC with a clean warm ALU block at 0x8000A100 (for live SMC invalidation test)
+  //    AND a 4-uop block with lane-2 UOP_SYSTEM at 0x8000A000 (verifying ARCH-P0-09 UOC miss fallback!)
+  h.guest_fe.uoc_rf_valid_i = 1;
+  h.guest_fe.uoc_rf_pc_i = 0x8000A100ULL;
+  h.guest_fe.uoc_rf_uop_valid_i = 0x1;
+  SetBits(h.guest_fe.uoc_rf_uop_cls_i, 0, 3, UOP_ALU);
+  SetBits(h.guest_fe.uoc_rf_uop_rd_i,  0, 6, 13);
+  SetBits(h.guest_fe.uoc_rf_uop_use_imm_i, 0, 4, 0x1);
+  SetBits(h.guest_fe.uoc_rf_uop_imm_i, 0, 64, 33);
+  h.StepCycle(false, 0, false, 0);
+
   h.guest_fe.uoc_rf_valid_i = 1;
   h.guest_fe.uoc_rf_pc_i = 0x8000A000ULL;
   h.guest_fe.uoc_rf_uop_valid_i = 0xF;
@@ -1089,41 +1341,104 @@ void RunSuiteSmtLiveCoexec() {
   h.StepCycle(false, 0, false, 0);
   h.guest_fe.uoc_rf_valid_i = 0;
 
+  // Verify ARCH-P0-09: with sys_intercept_mask_i=(1<<7), lane-2 UOP_SYSTEM forces UOC miss on guest_fe!
+  h.guest_fe.uoc_lk_valid_i = 1;
+  h.guest_fe.uoc_lk_pc_i = 0x8000A000ULL;
+  h.guest_fe.sys_intercept_mask_i = (1u << 7);
+  h.guest_fe.eval();
+  Check(h.guest_fe.uoc_hit_o == 0,
+        "D3.1 ARCH-P0-09 SMT guest_fe forces UOC miss on lane-2 masked UOP_SYSTEM");
+  h.guest_fe.sys_intercept_mask_i = 0;
+  h.guest_fe.uoc_lk_valid_i = 0;
+
   // Release Host-H0 Native + Guest-H1 Chimera simultaneously!
   h.smt.hart_en_i = 0b11;
 
-  // Inject ONE warm UOC hit into Guest-H1 while Host-H0 runs Native RV64 simultaneously!
+  // Inject ONE cold-path bundle with exact per-lane PCs (0x8000A000..0x8000A00C) through live Bridge -> Arbiter -> SMT H1
+  // while Host-H0 runs Native RVA23 simultaneously!
   bool injected = false;
   for (int cyc = 0; cyc < 120; ++cyc) {
-    bool do_inj = false;
     if (!injected && h.smt.o_h1_chimera_inj_ready_o) {
+      // Check warm UOC hit on 0x8000A100 before Host-H0's store arrives
       h.guest_fe.uoc_lk_valid_i = 1;
-      h.guest_fe.uoc_lk_pc_i = 0x8000A000ULL;
+      h.guest_fe.uoc_lk_pc_i = 0x8000A100ULL;
       h.guest_fe.eval();
-      if (h.guest_fe.uoc_hit_o) {
-        do_inj = true;
-        injected = true;
-      }
-    } else {
+      Check(h.guest_fe.uoc_hit_o == 1, "D2.4 Guest-H1 warm UOC entry valid before Host-H0 store");
       h.guest_fe.uoc_lk_valid_i = 0;
+
+      // Drive Bridge directly with exact per-lane cold-path PCs (lane 2 @ 0x8000A008 masked UOP_SYSTEM op=7)
+      ClearBridge(h.bridge);
+      h.bridge.chimera_active_i     = 1;
+      h.bridge.sys_intercept_mask_i = (1u << 7);
+      h.bridge.emit_valid_i         = 0xF;
+      SetBits(h.bridge.emit_class_i, 0, 3, UOP_ALU);
+      SetBits(h.bridge.emit_class_i, 3, 3, UOP_ALU);
+      SetBits(h.bridge.emit_class_i, 6, 3, UOP_SYSTEM);
+      SetBits(h.bridge.emit_class_i, 9, 3, UOP_ALU);
+      SetBits(h.bridge.emit_rd_i,  0, 6, 10);
+      SetBits(h.bridge.emit_rd_i,  6, 6, 11);
+      SetBits(h.bridge.emit_rd_i, 18, 6, 12);
+      SetBits(h.bridge.emit_op_i, 12, 6, 7);
+      SetBits(h.bridge.emit_use_imm_i, 0, 4, 0b1011);
+      SetBits(h.bridge.emit_imm_i,   0, 64, 55);
+      SetBits(h.bridge.emit_imm_i,  64, 64, 44);
+      SetBits(h.bridge.emit_imm_i, 192, 64, 999);
+      SetBits(h.bridge.emit_pc_i,   0, 64, 0x8000A000ULL);
+      SetBits(h.bridge.emit_pc_i,  64, 64, 0x8000A004ULL);
+      SetBits(h.bridge.emit_pc_i, 128, 64, 0x8000A008ULL);
+      SetBits(h.bridge.emit_pc_i, 192, 64, 0x8000A00CULL);
+      h.bridge.eval();
+
+      h.arb.host_valid_i = 1; h.arb.host_lane_mask_i = 0x3;
+      h.arb.guest_valid_i = h.bridge.inj_valid_o;
+      h.arb.guest_lane_mask_i = (h.bridge.inj_count_o >= 4) ? 0xF : ((1u << h.bridge.inj_count_o) - 1u);
+      h.arb.guest_from_uoc_i = 0;
+      h.arb.h0_issue_ready_i = 1;
+      h.arb.h1_issue_ready_i = h.smt.o_h1_chimera_inj_ready_o;
+      h.arb.eval();
+
+      h.smt.h1_chimera_inj_en_i    = 1;
+      h.smt.h1_chimera_inj_valid_i = h.arb.h1_issue_valid_o && h.bridge.inj_valid_o;
+      h.smt.h1_chimera_inj_count_i = h.bridge.inj_count_o;
+      for (int i = 0; i < 8; ++i)  h.smt.h1_chimera_inj_pc_i[i]   = h.bridge.inj_pc_o[i];
+      for (int i = 0; i < 49; ++i) h.smt.h1_chimera_inj_ctl_i[i]  = h.bridge.inj_ctl_o[i];
+      h.smt.h1_chimera_inj_len_i   = h.bridge.inj_len_o;
+      for (int i = 0; i < 4; ++i)  h.smt.h1_chimera_inj_bits_i[i] = h.bridge.inj_bits_o[i];
+      h.smt.eval();
+      // Latch next-cycle requests and clock edge manually for this one cold-injection cycle
+      bool n_h0_im_v = false, n_h0_dm_v = false, n_h1_dm_v = false;
+      uint64_t n_h0_im_d = 0, n_h0_dm_d = 0, n_h1_dm_d = 0;
+      uint8_t n_h0_im_id = 0, n_h0_im_ep = 0;
+      if (h.smt.h0_imem_req_valid_o) {
+        n_h0_im_v = true; n_h0_im_id = h.smt.h0_imem_req_id_o;
+        n_h0_im_ep = h.smt.h0_imem_req_epoch_o; n_h0_im_d = h.Read64(h.smt.h0_imem_req_addr_o);
+      }
+      h.h0_im_v = n_h0_im_v; h.h0_im_d = n_h0_im_d; h.h0_im_id = n_h0_im_id; h.h0_im_ep = n_h0_im_ep;
+      h.h0_dm_v = n_h0_dm_v; h.h0_dm_d = n_h0_dm_d; h.h1_dm_v = n_h1_dm_v; h.h1_dm_d = n_h1_dm_d;
+      h.smt.clk = 1; h.guest_fe.clk_i = 1; h.arb.clk_i = 1;
+      h.smt.eval(); h.guest_fe.eval(); h.arb.eval();
+      h.smt.clk = 0; h.guest_fe.clk_i = 0; h.arb.clk_i = 0;
+      h.smt.eval(); h.guest_fe.eval(); h.arb.eval();
+      injected = true;
+    } else {
+      h.StepCycle(false, 0, false, 0);
     }
-    h.StepCycle(do_inj, (1u << 7), false, 0);
     if (h.h1_saw_trap && h.h0_rf[3] == 123 && h.h0_smc_broadcast_seen) break;
   }
 
-  Check(injected, "D2.4+D3.1 injected warm Guest Chimera bundle into SMT H1");
+  Check(injected, "D2.4+D3.1 injected Guest Chimera bundle into SMT H1");
   Check(h.h0_commits > 0 && h.h1_commits > 0, "D2.4 BOTH Host-H0 (Native) and Guest-H1 (Chimera) retired uops");
   Check(h.h0_rf[3] == 123, "D2.4 Host-H0 Native RVA23 computed x3=123");
   Check(h.Read64(0x80010000ULL) == 123, "D2.4 Host-H0 Native store committed 123 to RAM");
   Check(h.h0_smc_broadcast_seen, "D2.4 Host-H0 store triggered live o_h0_to_h1_smc_inv_valid_o");
   Check(h.h1_rf[10] == 55 && h.h1_rf[11] == 44, "D3.1 LIVE SMT H1 retired older lanes 0..1 (x10=55, x11=44)");
   Check(h.h1_rf[12] == 0, "D3.1 LIVE SMT H1 strictly squashed younger lane 3 (x12==0)");
-  Check(h.h1_saw_trap && h.h1_trap_cause == 22,
-        "D3.1 LIVE SMT H1 delivered precise ROB-head trap cause=22 (EXC_VIRTUAL_INSN)");
+  Check(h.h1_saw_trap && h.h1_trap_cause == 22 && h.h1_trap_pc == 0x8000A008ULL,
+        "D3.1 ARCH-P0-09 LIVE SMT H1 delivered ROB-head trap cause=22 with EXACT lane-2 PC 0x8000A008");
 
-  // Verify H0's store invalidated Guest-H1's UOC via the live Dual-FE Arbiter bridge!
+  // Verify H0's store invalidated Guest-H1's warm UOC entry (0x8000A100) via the live Dual-FE Arbiter bridge!
   h.guest_fe.uoc_lk_valid_i = 1;
-  h.guest_fe.uoc_lk_pc_i = 0x8000A000ULL;
+  h.guest_fe.uoc_lk_pc_i = 0x8000A100ULL;
   h.guest_fe.eval();
   Check(h.guest_fe.uoc_hit_o == 0, "D2.4 Host-H0 live store invalidated Guest-H1 UOC via Dual-FE Arbiter");
 

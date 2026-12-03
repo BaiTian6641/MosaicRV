@@ -15,13 +15,15 @@
 `include "mosaic_pkg.sv"
 
 module mosaic_chimera_uop_bridge #(
-    parameter int unsigned EMIT_W = 4,
-    parameter int unsigned XLEN   = 64,
-    localparam int unsigned CNT_W = (EMIT_W <= 1) ? 1 : $clog2(EMIT_W + 1),
+    parameter int unsigned EMIT_W     = 4,
+    parameter int unsigned XLEN       = 64,
+    parameter bit          REG_OUT_EN = 1'b0,
+    localparam int unsigned CNT_W     = (EMIT_W <= 1) ? 1 : $clog2(EMIT_W + 1),
+    localparam int unsigned YOSYS_CTL_W = 385,
 `ifdef YOSYS
-    localparam int unsigned CTL_W = 385
+    localparam int unsigned CTL_W     = YOSYS_CTL_W
 `else
-    localparam int unsigned CTL_W = $bits(mosaic_pkg::decode_ctl_t)
+    localparam int unsigned CTL_W     = $bits(mosaic_pkg::decode_ctl_t)
 `endif
 ) (
     input  logic                        chimera_active_i,
@@ -45,9 +47,7 @@ module mosaic_chimera_uop_bridge #(
     input  logic [EMIT_W-1:0]           emit_amo_rl_i,
     input  logic [EMIT_W-1:0]           emit_is_ext_alu_i,
     input  logic [EMIT_W-1:0]           emit_op_flag0_i,
-    /* verilator lint_off UNUSEDSIGNAL */
     input  logic [EMIT_W-1:0]           emit_op_flag1_i,
-    /* verilator lint_on UNUSEDSIGNAL */
     input  logic                        trap_valid_i,
     input  logic                        oob_trap_i,
     input  logic [63:0]                 trap_pc_i,
@@ -64,6 +64,14 @@ module mosaic_chimera_uop_bridge #(
     input  logic [1:0]                  ptr_pmm_i            = 2'd0,
     input  logic [EMIT_W*8-1:0]         emit_tag_meta_i      = '0,
 
+    // Wave 20A: Optional 1-Cycle Output Slice Register Handshake (REG_OUT_EN=1 breaks 130nm UOC->Bridge->IQ path)
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic                        clk_i                = 1'b0,
+    input  logic                        rst_n_i              = 1'b1,
+    input  logic                        flush_i              = 1'b0,
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  logic                        inj_ready_i          = 1'b1,
+
     output logic                        inj_en_o,
     output logic                        inj_valid_o,
     output logic [CNT_W-1:0]            inj_count_o,
@@ -76,8 +84,19 @@ module mosaic_chimera_uop_bridge #(
     output logic [EMIT_W*2-1:0]         inj_cfi_kind_o,
     output logic [EMIT_W-1:0]           inj_tag_valid_o,
     output logic [EMIT_W*2-1:0]         inj_tag_pmm_o,
-    output logic [EMIT_W*8-1:0]         inj_tag_meta_o
+    output logic [EMIT_W*8-1:0]         inj_tag_meta_o,
+    output logic                        emit_ready_o
 );
+
+`ifndef YOSYS
+    // ARCH-P2-02: Compile-time guard catching any YOSYS_CTL_W vs decode_ctl_t drift immediately
+    generate
+        if ($bits(mosaic_pkg::decode_ctl_t) != YOSYS_CTL_W) begin : g_err_ctl_w_mismatch
+            $error("mosaic_chimera_uop_bridge: YOSYS_CTL_W (%0d) != $bits(mosaic_pkg::decode_ctl_t) (%0d)",
+                   YOSYS_CTL_W, $bits(mosaic_pkg::decode_ctl_t));
+        end
+    endgenerate
+`endif
 
     localparam logic [2:0] UOP_ALU            = 3'd0;
     localparam logic [2:0] UOP_BRANCH         = 3'd1;
@@ -85,6 +104,10 @@ module mosaic_chimera_uop_bridge #(
     localparam logic [2:0] UOP_LOAD           = 3'd3;
     localparam logic [2:0] UOP_STORE          = 3'd4;
     localparam logic [2:0] UOP_SYSTEM         = 3'd5;
+    localparam logic [2:0] UOP_FP             = 3'd6;
+    localparam logic [2:0] UOP_VEC            = 3'd7;
+
+    localparam logic [3:0] AMO_OP_CAS_CODE    = 4'd9;  // Matches mosaic_uop_pkg::AMO_OP_CAS
 
     localparam logic [4:0] CAUSE_ILLEGAL_INSN = 5'd2;
     localparam logic [4:0] CAUSE_LOAD_ACCESS  = 5'd5;
@@ -94,6 +117,24 @@ module mosaic_chimera_uop_bridge #(
     localparam logic [5:0] SYS_OP_CFI_LPAD    = 6'd18; // Translated CFI landing-pad check failure
     localparam logic [5:0] SYS_OP_CFI_SSPOP   = 6'd19; // Translated CFI shadow-stack check failure
 
+    // Vector execution family & class constants matching mosaic_core decode_ctl_t
+    localparam logic [4:0] VOPC_IVV           = 5'd0;
+    localparam logic [4:0] VOPC_IMUL          = 5'd1;
+    localparam logic [4:0] VOPC_IWIDE         = 5'd3;
+    localparam logic [4:0] VOPC_VRED          = 5'd6;
+    localparam logic [4:0] VOPC_VMASK         = 5'd7;
+    localparam logic [4:0] VOPC_VSLIDE        = 5'd9;
+    localparam logic [4:0] VOPC_VFP           = 5'd10;
+    localparam logic [4:0] VOPC_VLOAD         = 5'd13;
+    localparam logic [4:0] VOPC_VSTORE        = 5'd14;
+    localparam logic [4:0] VOPC_VSET          = 5'd16;
+
+    localparam logic [4:0] VECFP_ELEM         = 5'd0;
+    localparam logic [4:0] VECFP_MINMAX       = 5'd1;
+    localparam logic [4:0] VECFP_SQRT         = 5'd10;
+    localparam logic [4:0] VECFP_FMA          = 5'd11;
+    localparam logic [4:0] VECFP_MISC         = 5'd13;
+
 `ifdef MOSAIC_DUALFE_MUTANT_SKIP_SYS_INTERCEPT
     localparam bit MUT_SKIP_SYS_INTERCEPT = 1'b1;
 `else
@@ -102,7 +143,7 @@ module mosaic_chimera_uop_bridge #(
 
     // Map 6-bit symbolic Chimera register IDs (0..31 arch, 32..47 canonical temps)
     // onto 5-bit architectural integer register indices (temps alias cleanly onto x24..x31
-    // and x16..x23 scratch slots for live RV64 OoO renaming with zero PRF/Rename bloat).
+    // and x16..x23 scratch slots for live RVA23 OoO renaming with zero PRF/Rename bloat).
     function automatic logic [4:0] map_reg6_to_rv5(input logic [5:0] r6);
         if (!r6[5]) begin
             map_reg6_to_rv5 = r6[4:0];
@@ -112,7 +153,22 @@ module mosaic_chimera_uop_bridge #(
         end
     endfunction
 
-    assign inj_en_o = chimera_active_i;
+    // Internal combinational bridge bundle (fed directly to outputs or 1-cycle slice when REG_OUT_EN=1)
+    logic                        comb_inj_en_c;
+    logic                        comb_inj_valid_c;
+    logic [CNT_W-1:0]            comb_inj_count_c;
+    logic [EMIT_W*XLEN-1:0]      comb_inj_pc_c;
+    logic [EMIT_W*CTL_W-1:0]     comb_inj_ctl_c;
+    logic [EMIT_W*3-1:0]         comb_inj_len_c;
+    logic [EMIT_W*32-1:0]        comb_inj_bits_c;
+    logic [EMIT_W-1:0]           comb_inj_sys_intercept_c;
+    logic [EMIT_W-1:0]           comb_inj_cfi_trap_c;
+    logic [EMIT_W*2-1:0]         comb_inj_cfi_kind_c;
+    logic [EMIT_W-1:0]           comb_inj_tag_valid_c;
+    logic [EMIT_W*2-1:0]         comb_inj_tag_pmm_c;
+    logic [EMIT_W*8-1:0]         comb_inj_tag_meta_c;
+
+    assign comb_inj_en_c = chimera_active_i;
 
     always_comb begin : comb_bridge
         logic [CNT_W-1:0]        cnt_v;
@@ -122,7 +178,8 @@ module mosaic_chimera_uop_bridge #(
         logic [5:0]              op_v;
         logic [2:0]              msz_v, aux_v;
         logic [63:0]             imm_v, pc_v;
-        logic                    uimm_v, amo_v, ext_v, f0_v;
+        logic [63:0]             solo_cfi_pc_v;
+        logic                    uimm_v, amo_v, ext_v, f0_v, f1_v;
         logic [7:0]              tag_v;
         logic                    squash_younger_v;
         logic                    is_sys_int_v;
@@ -130,63 +187,86 @@ module mosaic_chimera_uop_bridge #(
         logic                    is_cfi_ss_v;
         logic                    is_cfi_fail_v;
         logic [1:0]              cfi_kind_v;
+        logic                    lane_illegal_v;
+        logic                    fp_rm_bad_v;
+        logic                    is_cas_q_v;
 
-        inj_valid_o         = 1'b0;
-        inj_count_o         = '0;
-        inj_pc_o            = '0;
-        inj_ctl_o           = '0;
-        inj_len_o           = '0;
-        inj_bits_o          = '0;
-        inj_sys_intercept_o = '0;
-        inj_cfi_trap_o      = '0;
-        inj_cfi_kind_o      = '0;
-        inj_tag_valid_o     = '0;
-        inj_tag_pmm_o       = '0;
-        inj_tag_meta_o      = '0;
-        cnt_v               = '0;
-        ctl_v               = '0;
-        cls_v               = 3'd0;
-        rd_v                = 5'd0;
-        rs1_v               = 5'd0;
-        rs2_v               = 5'd0;
-        rs3_v               = 5'd0;
-        op_v                = 6'd0;
-        msz_v               = 3'd0;
-        aux_v               = 3'd0;
-        imm_v               = 64'd0;
-        pc_v                = 64'd0;
-        uimm_v              = 1'b0;
-        amo_v               = 1'b0;
-        ext_v               = 1'b0;
-        f0_v                = 1'b0;
-        tag_v               = 8'd0;
-        squash_younger_v    = 1'b0;
-        is_sys_int_v        = 1'b0;
-        is_cfi_lpad_v       = 1'b0;
-        is_cfi_ss_v         = 1'b0;
-        is_cfi_fail_v       = 1'b0;
-        cfi_kind_v          = 2'd0;
+        comb_inj_valid_c         = 1'b0;
+        comb_inj_count_c         = '0;
+        comb_inj_pc_c            = '0;
+        comb_inj_ctl_c           = '0;
+        comb_inj_len_c           = '0;
+        comb_inj_bits_c          = '0;
+        comb_inj_sys_intercept_c = '0;
+        comb_inj_cfi_trap_c      = '0;
+        comb_inj_cfi_kind_c      = '0;
+        comb_inj_tag_valid_c     = '0;
+        comb_inj_tag_pmm_c       = '0;
+        comb_inj_tag_meta_c      = '0;
+        cnt_v                    = '0;
+        ctl_v                    = '0;
+        cls_v                    = 3'd0;
+        rd_v                     = 5'd0;
+        rs1_v                    = 5'd0;
+        rs2_v                    = 5'd0;
+        rs3_v                    = 5'd0;
+        op_v                     = 6'd0;
+        msz_v                    = 3'd0;
+        aux_v                    = 3'd0;
+        imm_v                    = 64'd0;
+        pc_v                     = 64'd0;
+        solo_cfi_pc_v            = 64'd0;
+        uimm_v                   = 1'b0;
+        amo_v                    = 1'b0;
+        ext_v                    = 1'b0;
+        f0_v                     = 1'b0;
+        f1_v                     = 1'b0;
+        tag_v                    = 8'd0;
+        squash_younger_v         = 1'b0;
+        is_sys_int_v             = 1'b0;
+        is_cfi_lpad_v            = 1'b0;
+        is_cfi_ss_v              = 1'b0;
+        is_cfi_fail_v            = 1'b0;
+        cfi_kind_v               = 2'd0;
+        lane_illegal_v           = 1'b0;
+        fp_rm_bad_v              = 1'b0;
+        is_cas_q_v               = 1'b0;
 
         if (chimera_active_i) begin
             if (trap_valid_i || cfi_trap_valid_i) begin
-                // Precise guest / I08 OOB / bundle CFI software-check trap delivery at ROB head
+                // ARCH-P0-09(b): Strict trap priority:
+                //   1) trap_valid_i && oob_trap_i  -> CAUSE_LOAD_ACCESS (trap_pc_i)
+                //   2) trap_valid_i && !oob_trap_i -> CAUSE_ILLEGAL_INSN (trap_pc_i)
+                //      (NEVER overwritten by concurrent cfi_trap_valid_i!)
+                //   3) !trap_valid_i && cfi_trap_valid_i -> CAUSE_SW_CHECK
+                //      with guaranteed valid PC (trap_pc_i if non-zero, else oldest valid lane PC)
+                solo_cfi_pc_v = emit_pc_i[0 +: 64];
+                for (int unsigned kp = EMIT_W; kp > 0; kp = kp - 1) begin
+                    if (emit_valid_i[kp - 1]) begin
+                        solo_cfi_pc_v = emit_pc_i[(kp - 1)*64 +: 64];
+                    end
+                end
+                if (trap_pc_i != 64'd0) begin
+                    solo_cfi_pc_v = trap_pc_i;
+                end
+
                 ctl_v                   = '0;
                 ctl_v.valid             = 1'b1;
                 ctl_v.illegal           = 1'b0;
                 ctl_v.is_system         = 1'b1;
                 ctl_v.is_fetch_fault    = 1'b1;
                 ctl_v.fetch_fault_cause = (trap_valid_i && oob_trap_i) ? CAUSE_LOAD_ACCESS
-                                        : ((!trap_valid_i || !oob_trap_i) && cfi_trap_valid_i) ? CAUSE_SW_CHECK
-                                        : CAUSE_ILLEGAL_INSN;
-                inj_valid_o             = 1'b1;
-                inj_count_o             = CNT_W'(1);
-                inj_pc_o[0 +: XLEN]     = trap_pc_i[XLEN-1:0];
-                inj_ctl_o[0 +: CTL_W]   = ctl_v;
-                inj_len_o[0 +: 3]       = 3'd4;
-                inj_bits_o[0 +: 32]     = 32'h0000_0073;
-                if (!(trap_valid_i && oob_trap_i) && cfi_trap_valid_i) begin
-                    inj_cfi_trap_o[0]    = 1'b1;
-                    inj_cfi_kind_o[1:0]  = (cfi_trap_kind_i != 2'd0) ? cfi_trap_kind_i : 2'd3;
+                                        : (trap_valid_i                ? CAUSE_ILLEGAL_INSN
+                                                                       : CAUSE_SW_CHECK);
+                comb_inj_valid_c           = 1'b1;
+                comb_inj_count_c           = CNT_W'(1);
+                comb_inj_pc_c[0 +: XLEN]   = trap_valid_i ? trap_pc_i[XLEN-1:0] : solo_cfi_pc_v[XLEN-1:0];
+                comb_inj_ctl_c[0 +: CTL_W] = ctl_v;
+                comb_inj_len_c[0 +: 3]     = 3'd4;
+                comb_inj_bits_c[0 +: 32]   = 32'h0000_0073;
+                if (!trap_valid_i && cfi_trap_valid_i) begin
+                    comb_inj_cfi_trap_c[0]   = 1'b1;
+                    comb_inj_cfi_kind_c[1:0] = (cfi_trap_kind_i != 2'd0) ? cfi_trap_kind_i : 2'd3;
                 end
             end else begin
                 for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
@@ -205,10 +285,12 @@ module mosaic_chimera_uop_bridge #(
                         amo_v  = emit_is_amo_i[k];
                         ext_v  = emit_is_ext_alu_i[k];
                         f0_v   = emit_op_flag0_i[k];
+                        f1_v   = emit_op_flag1_i[k];
                         tag_v  = emit_tag_meta_i[k*8 +: 8];
 
+                        // ARCH-P0-09(c): Guard sys_intercept_mask_i indexing with !op_v[5] (zero 32..63 aliasing!)
                         is_sys_int_v  = !MUT_SKIP_SYS_INTERCEPT && (cls_v == UOP_SYSTEM) &&
-                                        (emit_sys_intercept_i[k] || sys_intercept_mask_i[op_v[4:0]]);
+                                        (emit_sys_intercept_i[k] || (!op_v[5] && sys_intercept_mask_i[op_v[4:0]]));
                         is_cfi_lpad_v = cfi_trap_en_i && (cls_v == UOP_SYSTEM) && (op_v == SYS_OP_CFI_LPAD);
                         is_cfi_ss_v   = cfi_trap_en_i && (cls_v == UOP_SYSTEM) && (op_v == SYS_OP_CFI_SSPOP);
                         is_cfi_fail_v = emit_cfi_fail_i[k] || is_cfi_lpad_v || is_cfi_ss_v;
@@ -216,37 +298,40 @@ module mosaic_chimera_uop_bridge #(
                                       : (is_cfi_ss_v  ? 2'd2
                                       : ((aux_v[1:0] != 2'd0) ? aux_v[1:0] : 2'd3));
 
-                        ctl_v         = '0;
-                        ctl_v.valid   = 1'b1;
-                        ctl_v.illegal = 1'b0;
+                        ctl_v          = '0;
+                        ctl_v.valid    = 1'b1;
+                        ctl_v.illegal  = 1'b0;
+                        lane_illegal_v = 1'b0;
+                        fp_rm_bad_v    = (aux_v == 3'b101) || (aux_v == 3'b110);
+                        is_cas_q_v     = amo_v && (op_v[3:0] == AMO_OP_CAS_CODE) && (msz_v == 3'd4);
 
                         if (is_sys_int_v) begin
                             // D3: Convert masked UOP_SYSTEM lane k in-place to EXC_VIRTUAL_INSN (cause=22),
                             // preserving older lanes 0..k-1 and squashing younger lanes k+1..EMIT_W-1.
-                            ctl_v.is_system                  = 1'b1;
-                            ctl_v.is_fetch_fault             = 1'b1;
-                            ctl_v.fetch_fault_cause          = CAUSE_VIRTUAL_INSN;
-                            inj_pc_o[int'(cnt_v)*XLEN +: XLEN]   = pc_v[XLEN-1:0];
-                            inj_ctl_o[int'(cnt_v)*CTL_W +: CTL_W]= ctl_v;
-                            inj_len_o[int'(cnt_v)*3 +: 3]        = 3'd4;
-                            inj_bits_o[int'(cnt_v)*32 +: 32]     = 32'h0000_0073;
-                            inj_sys_intercept_o[int'(cnt_v)]     = 1'b1;
-                            cnt_v                                = cnt_v + CNT_W'(1);
-                            squash_younger_v                     = 1'b1;
+                            ctl_v.is_system                          = 1'b1;
+                            ctl_v.is_fetch_fault                     = 1'b1;
+                            ctl_v.fetch_fault_cause                  = CAUSE_VIRTUAL_INSN;
+                            comb_inj_pc_c[int'(cnt_v)*XLEN +: XLEN]  = pc_v[XLEN-1:0];
+                            comb_inj_ctl_c[int'(cnt_v)*CTL_W +: CTL_W] = ctl_v;
+                            comb_inj_len_c[int'(cnt_v)*3 +: 3]       = 3'd4;
+                            comb_inj_bits_c[int'(cnt_v)*32 +: 32]    = 32'h0000_0073;
+                            comb_inj_sys_intercept_c[int'(cnt_v)]    = 1'b1;
+                            cnt_v                                    = cnt_v + CNT_W'(1);
+                            squash_younger_v                         = 1'b1;
                         end else if (is_cfi_fail_v) begin
                             // D3: Generic CFI landing-pad / shadow-stack failure -> CAUSE_SW_CHECK (cause=18),
                             // preserving older lanes 0..k-1 and squashing younger lanes k+1..EMIT_W-1.
-                            ctl_v.is_system                  = 1'b1;
-                            ctl_v.is_fetch_fault             = 1'b1;
-                            ctl_v.fetch_fault_cause          = CAUSE_SW_CHECK;
-                            inj_pc_o[int'(cnt_v)*XLEN +: XLEN]   = pc_v[XLEN-1:0];
-                            inj_ctl_o[int'(cnt_v)*CTL_W +: CTL_W]= ctl_v;
-                            inj_len_o[int'(cnt_v)*3 +: 3]        = 3'd4;
-                            inj_bits_o[int'(cnt_v)*32 +: 32]     = 32'h0000_0073;
-                            inj_cfi_trap_o[int'(cnt_v)]          = 1'b1;
-                            inj_cfi_kind_o[int'(cnt_v)*2 +: 2]   = cfi_kind_v;
-                            cnt_v                                = cnt_v + CNT_W'(1);
-                            squash_younger_v                     = 1'b1;
+                            ctl_v.is_system                          = 1'b1;
+                            ctl_v.is_fetch_fault                     = 1'b1;
+                            ctl_v.fetch_fault_cause                  = CAUSE_SW_CHECK;
+                            comb_inj_pc_c[int'(cnt_v)*XLEN +: XLEN]  = pc_v[XLEN-1:0];
+                            comb_inj_ctl_c[int'(cnt_v)*CTL_W +: CTL_W] = ctl_v;
+                            comb_inj_len_c[int'(cnt_v)*3 +: 3]       = 3'd4;
+                            comb_inj_bits_c[int'(cnt_v)*32 +: 32]    = 32'h0000_0073;
+                            comb_inj_cfi_trap_c[int'(cnt_v)]         = 1'b1;
+                            comb_inj_cfi_kind_c[int'(cnt_v)*2 +: 2]  = cfi_kind_v;
+                            cnt_v                                    = cnt_v + CNT_W'(1);
+                            squash_younger_v                         = 1'b1;
                         end else begin
                             ctl_v.rd      = rd_v;
                             ctl_v.rs1     = rs1_v;
@@ -281,30 +366,39 @@ module mosaic_chimera_uop_bridge #(
                                     ctl_v.imm          = imm_v - pc_v;
                                 end
                                 UOP_LOAD: begin
-                                    ctl_v.mem_kind   = amo_v ? mosaic_pkg::MEM_AMO : mosaic_pkg::MEM_LOAD;
-                                    // Wave 19B D3 fix: allow 3'd4 (16B quadword, e.g., Zacas amocas.q)
-                                    ctl_v.mem_size   = (msz_v <= 3'd4) ? msz_v : 3'd4;
-                                    ctl_v.mem_signed = !f0_v;
-                                    ctl_v.amo_op     = mosaic_pkg::amo_op_e'(op_v[3:0]);
-                                    ctl_v.amo_aq     = emit_amo_aq_i[k];
-                                    ctl_v.amo_rl     = emit_amo_rl_i[k];
-                                    ctl_v.uses_rs1   = 1'b1;
-                                    ctl_v.uses_rs2   = amo_v || (ext_v && (aux_v != 3'd0));
-                                    ctl_v.uses_imm   = !amo_v;
-                                    ctl_v.reg_write  = (rd_v != 5'd0);
-                                    if (ext_v && (aux_v != 3'd0) && !amo_v) begin
-                                        ctl_v.is_fused  = 1'b1;
-                                        ctl_v.fus_kind  = 5'd4; // Zba scaled-index + LOAD
-                                        ctl_v.fus_shamt = (aux_v <= 3'd3) ? aux_v[1:0] : 2'd0;
-                                        ctl_v.fus_sh_uw = (aux_v == 3'd5);
-                                        ctl_v.fus_len0  = 3'd4;
-                                        ctl_v.imm       = 64'd0;
+                                    // ARCH-P0-03: Allow mem_size=3'd4 (16B) STRICTLY ONLY for aligned
+                                    // Zacas amocas.q (amo_v && amo_op==AMO_OP_CAS && even rd & rs2);
+                                    // odd amocas.q traps illegal; all regular loads & non-CAS AMOs clamp <= 3'd3
+                                    // so size[2]==1 NEVER aliases cbo.inval in mosaic_core/mosaic_lsu_endpoint!
+                                    if (is_cas_q_v && (rd_v[0] || rs2_v[0])) begin
+                                        lane_illegal_v = 1'b1;
+                                    end else begin
+                                        ctl_v.mem_kind   = amo_v ? mosaic_pkg::MEM_AMO : mosaic_pkg::MEM_LOAD;
+                                        ctl_v.mem_size   = is_cas_q_v ? 3'd4
+                                                         : ((msz_v <= 3'd3) ? msz_v : 3'd3);
+                                        ctl_v.mem_signed = !f0_v;
+                                        ctl_v.amo_op     = mosaic_pkg::amo_op_e'(op_v[3:0]);
+                                        ctl_v.amo_aq     = emit_amo_aq_i[k];
+                                        ctl_v.amo_rl     = emit_amo_rl_i[k];
+                                        ctl_v.uses_rs1   = 1'b1;
+                                        ctl_v.uses_rs2   = amo_v || (ext_v && (aux_v != 3'd0));
+                                        ctl_v.uses_imm   = !amo_v;
+                                        ctl_v.reg_write  = (rd_v != 5'd0);
+                                        if (ext_v && (aux_v != 3'd0) && !amo_v) begin
+                                            ctl_v.is_fused  = 1'b1;
+                                            ctl_v.fus_kind  = 5'd4; // Zba scaled-index + LOAD
+                                            ctl_v.fus_shamt = (aux_v <= 3'd3) ? aux_v[1:0] : 2'd0;
+                                            ctl_v.fus_sh_uw = (aux_v == 3'd5);
+                                            ctl_v.fus_len0  = 3'd4;
+                                            ctl_v.imm       = 64'd0;
+                                        end
                                     end
                                 end
                                 UOP_STORE: begin
+                                    // ARCH-P0-03: Clamp regular stores strictly <= 3'd3 so size[2]==1
+                                    // NEVER aliases cbo.inval in mosaic_core/mosaic_lsu_endpoint!
                                     ctl_v.mem_kind  = mosaic_pkg::MEM_STORE;
-                                    // Wave 19B D3 fix: allow 3'd4 (16B quadword store)
-                                    ctl_v.mem_size  = (msz_v <= 3'd4) ? msz_v : 3'd4;
+                                    ctl_v.mem_size  = (msz_v <= 3'd3) ? msz_v : 3'd3;
                                     ctl_v.amo_rl    = emit_amo_rl_i[k];
                                     ctl_v.uses_rs1  = 1'b1;
                                     ctl_v.uses_rs2  = 1'b1;
@@ -324,33 +418,453 @@ module mosaic_chimera_uop_bridge #(
                                     ctl_v.is_ecall  = (op_v == 6'd0);
                                     ctl_v.is_ebreak = (op_v == 6'd1);
                                 end
+                                UOP_FP: begin
+                                    // ARCH-P0-09(a): Map standard scalar FP32/FP64/Zfhmin/Zfa/FMA ops
+                                    // cleanly into decode_ctl_t; fail-closed on unmapped sub-ops or reserved rm!
+                                    ctl_v.is_fp             = 1'b1;
+                                    ctl_v.fp_op             = mosaic_pkg::fp_op_e'(op_v);
+                                    ctl_v.fp_fmt            = f0_v; // 1=single (f32), 0=double (f64)
+                                    ctl_v.fp_rm             = aux_v;
+                                    ctl_v.fp_iw             = ext_v;
+                                    ctl_v.fp_is             = !f1_v;
+                                    ctl_v.uses_imm          = 1'b0;
+                                    ctl_v.imm               = 64'd0;
+                                    case (op_v)
+                                        6'd0, 6'd1, 6'd2, 6'd3: begin
+                                            // FP_ADD, FP_SUB, FP_MUL, FP_DIV
+                                            if (fp_rm_bad_v) begin
+                                                lane_illegal_v = 1'b1;
+                                            end else begin
+                                                ctl_v.uses_rs1          = 1'b1;
+                                                ctl_v.uses_rs2          = 1'b1;
+                                                ctl_v.fp_src1_fp        = 1'b1;
+                                                ctl_v.fp_src2_fp        = 1'b1;
+                                                ctl_v.fp_dst_fp         = 1'b1;
+                                                ctl_v.reg_write         = 1'b1;
+                                                ctl_v.fp_modifies_state = 1'b1;
+                                            end
+                                        end
+                                        6'd4, 6'd29, 6'd30: begin
+                                            // FP_SQRT, FP_ROUND, FP_ROUNDNX
+                                            if (fp_rm_bad_v) begin
+                                                lane_illegal_v = 1'b1;
+                                            end else begin
+                                                ctl_v.uses_rs1          = 1'b1;
+                                                ctl_v.fp_src1_fp        = 1'b1;
+                                                ctl_v.fp_dst_fp         = 1'b1;
+                                                ctl_v.reg_write         = 1'b1;
+                                                ctl_v.fp_modifies_state = 1'b1;
+                                            end
+                                        end
+                                        6'd5, 6'd6, 6'd7, 6'd8, 6'd9, 6'd27, 6'd28: begin
+                                            // FP_SGNJ/N/X, FP_MIN/MAX, FP_MINM/MAXM (rm-independent)
+                                            ctl_v.uses_rs1          = 1'b1;
+                                            ctl_v.uses_rs2          = 1'b1;
+                                            ctl_v.fp_src1_fp        = 1'b1;
+                                            ctl_v.fp_src2_fp        = 1'b1;
+                                            ctl_v.fp_dst_fp         = 1'b1;
+                                            ctl_v.reg_write         = 1'b1;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd10, 6'd11, 6'd12, 6'd32, 6'd33: begin
+                                            // FP_CMP_EQ/LT/LE/LEQ/LTQ -> integer destination
+                                            ctl_v.uses_rs1          = 1'b1;
+                                            ctl_v.uses_rs2          = 1'b1;
+                                            ctl_v.fp_src1_fp        = 1'b1;
+                                            ctl_v.fp_src2_fp        = 1'b1;
+                                            ctl_v.fp_dst_fp         = 1'b0;
+                                            ctl_v.reg_write         = (rd_v != 5'd0);
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd13, 6'd14, 6'd24: begin
+                                            // FP_CLASS, FP_MV_X, FP_MV_X_H -> pure read to integer rd
+                                            ctl_v.uses_rs1          = 1'b1;
+                                            ctl_v.fp_src1_fp        = 1'b1;
+                                            ctl_v.fp_dst_fp         = 1'b0;
+                                            ctl_v.reg_write         = (rd_v != 5'd0);
+                                            ctl_v.fp_modifies_state = 1'b0;
+                                            if (op_v == 6'd24) ctl_v.fp_fmt = 1'b1;
+                                        end
+                                        6'd15, 6'd25: begin
+                                            // FP_MV_W, FP_MV_H_X -> integer rs1 to FP rd
+                                            ctl_v.uses_rs1          = 1'b1;
+                                            ctl_v.fp_src1_fp        = 1'b0;
+                                            ctl_v.fp_dst_fp         = 1'b1;
+                                            ctl_v.reg_write         = 1'b1;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                            if (op_v == 6'd25) ctl_v.fp_fmt = 1'b1;
+                                        end
+                                        6'd16: begin
+                                            // FP_CVT_FI (FP -> integer)
+                                            if (fp_rm_bad_v) begin
+                                                lane_illegal_v = 1'b1;
+                                            end else begin
+                                                ctl_v.uses_rs1          = 1'b1;
+                                                ctl_v.fp_src1_fp        = 1'b1;
+                                                ctl_v.fp_dst_fp         = 1'b0;
+                                                ctl_v.reg_write         = (rd_v != 5'd0);
+                                                ctl_v.fp_modifies_state = 1'b1;
+                                            end
+                                        end
+                                        6'd17: begin
+                                            // FP_CVT_IF (integer -> FP)
+                                            if (fp_rm_bad_v) begin
+                                                lane_illegal_v = 1'b1;
+                                            end else begin
+                                                ctl_v.uses_rs1          = 1'b1;
+                                                ctl_v.fp_src1_fp        = 1'b0;
+                                                ctl_v.fp_dst_fp         = 1'b1;
+                                                ctl_v.reg_write         = 1'b1;
+                                                ctl_v.fp_modifies_state = 1'b1;
+                                            end
+                                        end
+                                        6'd18, 6'd19, 6'd20, 6'd21, 6'd22, 6'd23: begin
+                                            // FP_CVT_FS/SF/S_H/H_S/D_H/H_D (FP -> FP)
+                                            if (fp_rm_bad_v) begin
+                                                lane_illegal_v = 1'b1;
+                                            end else begin
+                                                ctl_v.uses_rs1          = 1'b1;
+                                                ctl_v.fp_src1_fp        = 1'b1;
+                                                ctl_v.fp_dst_fp         = 1'b1;
+                                                ctl_v.reg_write         = 1'b1;
+                                                ctl_v.fp_modifies_state = 1'b1;
+                                                ctl_v.fp_fmt            = (op_v == 6'd18) || (op_v == 6'd20) || (op_v == 6'd21);
+                                            end
+                                        end
+                                        6'd26: begin
+                                            // FP_FLI (constant index in imm[4:0])
+                                            ctl_v.uses_rs1          = 1'b0;
+                                            ctl_v.fp_dst_fp         = 1'b1;
+                                            ctl_v.reg_write         = 1'b1;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                            ctl_v.imm               = {59'd0, imm_v[4:0]};
+                                        end
+                                        6'd31: begin
+                                            // FP_CVTMOD (fcvtmod.w.d: double -> int, fixed RTZ)
+                                            ctl_v.fp_fmt            = 1'b0;
+                                            ctl_v.fp_rm             = mosaic_pkg::FP_RM_RTZ;
+                                            ctl_v.uses_rs1          = 1'b1;
+                                            ctl_v.fp_src1_fp        = 1'b1;
+                                            ctl_v.fp_dst_fp         = 1'b0;
+                                            ctl_v.reg_write         = (rd_v != 5'd0);
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd34, 6'd35, 6'd36, 6'd37: begin
+                                            // FP_MADD, FP_MSUB, FP_NMADD, FP_NMSUB (R4 FMA)
+                                            if (fp_rm_bad_v) begin
+                                                lane_illegal_v = 1'b1;
+                                            end else begin
+                                                ctl_v.uses_rs1          = 1'b1;
+                                                ctl_v.uses_rs2          = 1'b1;
+                                                ctl_v.uses_rs3          = 1'b1;
+                                                ctl_v.fp_src1_fp        = 1'b1;
+                                                ctl_v.fp_src2_fp        = 1'b1;
+                                                ctl_v.fp_dst_fp         = 1'b1;
+                                                ctl_v.reg_write         = 1'b1;
+                                                ctl_v.fp_modifies_state = 1'b1;
+                                            end
+                                        end
+                                        default: begin
+                                            // Fail-closed on any unmapped FP sub-op (NEVER silent NOP!)
+                                            lane_illegal_v = 1'b1;
+                                        end
+                                    endcase
+                                end
+                                UOP_VEC: begin
+                                    // ARCH-P0-09(a): Map standard RVV vector ops with direct decode_ctl_t
+                                    // encodings; fail-closed on any unmapped sub-op (NEVER silent NOP!)
+                                    ctl_v.is_vec      = 1'b1;
+                                    ctl_v.vec_vd      = rd_v;
+                                    ctl_v.vec_vs1     = rs1_v;
+                                    ctl_v.vec_vs2     = rs2_v;
+                                    ctl_v.vec_mask_en = f1_v;
+                                    ctl_v.vec_nf      = 4'd1;
+                                    ctl_v.mem_kind    = mosaic_pkg::MEM_NONE;
+                                    ctl_v.alu_op      = mosaic_pkg::ALU_PASSB;
+                                    ctl_v.uses_imm    = 1'b0;
+                                    ctl_v.imm         = 64'd0;
+                                    ctl_v.rd          = 5'd0;
+                                    ctl_v.reg_write   = 1'b0;
+                                    ctl_v.rs1         = 5'd0;
+                                    ctl_v.rs2         = 5'd0;
+                                    case (op_v)
+                                        6'd1: begin // vadd.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IVV;
+                                            ctl_v.vec_family = 5'd0; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd2: begin // vsub.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IVV;
+                                            ctl_v.vec_family = 5'd0; ctl_v.vec_op = 4'd1; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd3: begin // vand.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IVV;
+                                            ctl_v.vec_family = 5'd6; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd4: begin // vor.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IVV;
+                                            ctl_v.vec_family = 5'd6; ctl_v.vec_op = 4'd1; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd5: begin // vmul.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IMUL;
+                                            ctl_v.vec_family = 5'd2; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd6: begin // vxor.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IVV;
+                                            ctl_v.vec_family = 5'd6; ctl_v.vec_op = 4'd2; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd8: begin // vfmv.v.f (splat FP scalar rs1 -> vd)
+                                            ctl_v.vec_kind = 3'd4; ctl_v.vec_class = VOPC_VFP;
+                                            ctl_v.vec_family = VECFP_MISC; ctl_v.vec_op = 4'd2; ctl_v.vec_form = 2'd1;
+                                            ctl_v.vec_vs2 = 5'd0;
+                                            ctl_v.uses_rs1 = 1'b1; ctl_v.rs1 = rs1_v;
+                                            ctl_v.fp_src1_fp = 1'b1; ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd9: begin // vfadd.vv
+                                            ctl_v.vec_kind = 3'd4; ctl_v.vec_class = VOPC_VFP;
+                                            ctl_v.vec_family = VECFP_ELEM; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd0;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd10: begin // vfmul.vv
+                                            ctl_v.vec_kind = 3'd4; ctl_v.vec_class = VOPC_VFP;
+                                            ctl_v.vec_family = VECFP_ELEM; ctl_v.vec_op = 4'd3; ctl_v.vec_form = 2'd0;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd12: begin // vrgather.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_VSLIDE;
+                                            ctl_v.vec_family = 5'd13; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd14: begin // vsll.vx
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IVV;
+                                            ctl_v.vec_family = 5'd4; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd1;
+                                            ctl_v.uses_rs1 = 1'b1; ctl_v.rs1 = rs1_v;
+                                        end
+                                        6'd15: begin // vsrl.vx
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IVV;
+                                            ctl_v.vec_family = 5'd4; ctl_v.vec_op = 4'd1; ctl_v.vec_form = 2'd1;
+                                            ctl_v.uses_rs1 = 1'b1; ctl_v.rs1 = rs1_v;
+                                        end
+                                        6'd16: begin // vsra.vx
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IVV;
+                                            ctl_v.vec_family = 5'd4; ctl_v.vec_op = 4'd2; ctl_v.vec_form = 2'd1;
+                                            ctl_v.uses_rs1 = 1'b1; ctl_v.rs1 = rs1_v;
+                                        end
+                                        6'd17: begin // vfsub.vv
+                                            ctl_v.vec_kind = 3'd4; ctl_v.vec_class = VOPC_VFP;
+                                            ctl_v.vec_family = VECFP_ELEM; ctl_v.vec_op = 4'd1; ctl_v.vec_form = 2'd0;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd18: begin // vfdiv.vv
+                                            ctl_v.vec_kind = 3'd4; ctl_v.vec_class = VOPC_VFP;
+                                            ctl_v.vec_family = VECFP_ELEM; ctl_v.vec_op = 4'd4; ctl_v.vec_form = 2'd0;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd19: begin // vfsqrt.v
+                                            ctl_v.vec_kind = 3'd4; ctl_v.vec_class = VOPC_VFP;
+                                            ctl_v.vec_family = VECFP_SQRT; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd0;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd20: begin // vfmin.vv
+                                            ctl_v.vec_kind = 3'd4; ctl_v.vec_class = VOPC_VFP;
+                                            ctl_v.vec_family = VECFP_MINMAX; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd0;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd21: begin // vfmax.vv
+                                            ctl_v.vec_kind = 3'd4; ctl_v.vec_class = VOPC_VFP;
+                                            ctl_v.vec_family = VECFP_MINMAX; ctl_v.vec_op = 4'd1; ctl_v.vec_form = 2'd0;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd22: begin // vfmacc.vv
+                                            ctl_v.vec_kind = 3'd4; ctl_v.vec_class = VOPC_VFP;
+                                            ctl_v.vec_family = VECFP_FMA; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd0;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                        end
+                                        6'd23: begin // vmseq.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_VMASK;
+                                            ctl_v.vec_family = 5'd8; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd24: begin // vmslt.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_VMASK;
+                                            ctl_v.vec_family = 5'd8; ctl_v.vec_op = 4'd3; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd25: begin // vwmul.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IWIDE;
+                                            ctl_v.vec_family = 5'd3; ctl_v.vec_op = 4'd2; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd26: begin // vredsum.vs
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_VRED;
+                                            ctl_v.vec_family = 5'd15; ctl_v.vec_op = 4'd0; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd27: begin // vslidedown.vx
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_VSLIDE;
+                                            ctl_v.vec_family = 5'd12; ctl_v.vec_op = 4'd1; ctl_v.vec_form = 2'd1;
+                                            ctl_v.uses_rs1 = 1'b1; ctl_v.rs1 = rs1_v;
+                                        end
+                                        6'd28: begin // vsetivli
+                                            ctl_v.vec_kind      = 3'd0;
+                                            ctl_v.vec_class     = VOPC_VSET;
+                                            ctl_v.vec_vset_kind = 2'd1;
+                                            ctl_v.vec_vset_uimm = rs1_v;
+                                            ctl_v.vec_vtypei    = {1'b0, imm_v[9:0]};
+                                            ctl_v.rd            = rd_v;
+                                            ctl_v.reg_write     = (rd_v != 5'd0);
+                                        end
+                                        6'd29: begin // vle*.v unit-stride vector load
+                                            if (msz_v > 3'd3) begin
+                                                lane_illegal_v = 1'b1;
+                                            end else begin
+                                                ctl_v.vec_kind     = 3'd2;
+                                                ctl_v.vec_class    = VOPC_VLOAD;
+                                                ctl_v.vec_lsu_mode = 4'd0;
+                                                ctl_v.vec_lsu_we   = 1'b0;
+                                                ctl_v.vec_eew_sew  = 3'd3 + msz_v;
+                                                ctl_v.uses_rs1     = 1'b1;
+                                                ctl_v.rs1          = rs1_v;
+                                            end
+                                        end
+                                        6'd30: begin // vse*.v unit-stride vector store
+                                            if (msz_v > 3'd3) begin
+                                                lane_illegal_v = 1'b1;
+                                            end else begin
+                                                ctl_v.vec_kind     = 3'd3;
+                                                ctl_v.vec_class    = VOPC_VSTORE;
+                                                ctl_v.vec_lsu_mode = 4'd0;
+                                                ctl_v.vec_lsu_we   = 1'b1;
+                                                ctl_v.vec_eew_sew  = 3'd3 + msz_v;
+                                                ctl_v.uses_rs1     = 1'b1;
+                                                ctl_v.rs1          = rs1_v;
+                                            end
+                                        end
+                                        default: begin
+                                            // Fail-closed on any unmapped VEC sub-op (NEVER silent NOP!)
+                                            lane_illegal_v = 1'b1;
+                                        end
+                                    endcase
+                                end
                                 default: begin
-                                    ctl_v.uses_alu  = 1'b1;
-                                    ctl_v.alu_op    = mosaic_pkg::ALU_ADD;
-                                    ctl_v.uses_rs1  = 1'b1;
-                                    ctl_v.uses_imm  = 1'b1;
-                                    ctl_v.imm       = 64'd0;
+                                    // Fail-closed on any unrecognized uop class (NEVER silent NOP!)
+                                    lane_illegal_v = 1'b1;
                                 end
                             endcase
 
-                            inj_pc_o[int'(cnt_v)*XLEN +: XLEN]   = pc_v[XLEN-1:0];
-                            inj_ctl_o[int'(cnt_v)*CTL_W +: CTL_W]= ctl_v;
-                            inj_len_o[int'(cnt_v)*3 +: 3]        = 3'd4;
-                            inj_bits_o[int'(cnt_v)*32 +: 32]     = 32'h0000_0013;
-                            // D3: Clean pointer-tag / masking metadata passthrough aligned to compacted slot
-                            if (ptr_mask_en_i) begin
-                                inj_tag_valid_o[int'(cnt_v)]        = (cls_v == UOP_LOAD) || (cls_v == UOP_STORE) || (tag_v != 8'd0);
-                                inj_tag_pmm_o[int'(cnt_v)*2 +: 2]   = ptr_pmm_i;
-                                inj_tag_meta_o[int'(cnt_v)*8 +: 8]  = tag_v;
+                            if (lane_illegal_v) begin
+                                ctl_v                                      = '0;
+                                ctl_v.valid                                = 1'b1;
+                                ctl_v.illegal                              = 1'b0;
+                                ctl_v.is_system                            = 1'b1;
+                                ctl_v.is_fetch_fault                       = 1'b1;
+                                ctl_v.fetch_fault_cause                    = CAUSE_ILLEGAL_INSN;
+                                comb_inj_pc_c[int'(cnt_v)*XLEN +: XLEN]    = pc_v[XLEN-1:0];
+                                comb_inj_ctl_c[int'(cnt_v)*CTL_W +: CTL_W] = ctl_v;
+                                comb_inj_len_c[int'(cnt_v)*3 +: 3]         = 3'd4;
+                                comb_inj_bits_c[int'(cnt_v)*32 +: 32]      = 32'h0000_0073;
+                                cnt_v                                      = cnt_v + CNT_W'(1);
+                                squash_younger_v                           = 1'b1;
+                            end else begin
+                                comb_inj_pc_c[int'(cnt_v)*XLEN +: XLEN]    = pc_v[XLEN-1:0];
+                                comb_inj_ctl_c[int'(cnt_v)*CTL_W +: CTL_W] = ctl_v;
+                                comb_inj_len_c[int'(cnt_v)*3 +: 3]         = 3'd4;
+                                comb_inj_bits_c[int'(cnt_v)*32 +: 32]      = 32'h0000_0013;
+                                // D3: Clean pointer-tag / masking metadata passthrough aligned to compacted slot
+                                if (ptr_mask_en_i) begin
+                                    comb_inj_tag_valid_c[int'(cnt_v)]        = (cls_v == UOP_LOAD) || (cls_v == UOP_STORE) || (tag_v != 8'd0);
+                                    comb_inj_tag_pmm_c[int'(cnt_v)*2 +: 2]   = ptr_pmm_i;
+                                    comb_inj_tag_meta_c[int'(cnt_v)*8 +: 8]  = tag_v;
+                                end
+                                cnt_v = cnt_v + CNT_W'(1);
                             end
-                            cnt_v = cnt_v + CNT_W'(1);
                         end
                     end
                 end
-                inj_valid_o = (cnt_v != '0);
-                inj_count_o = cnt_v;
+                comb_inj_valid_c = (cnt_v != '0);
+                comb_inj_count_c = cnt_v;
             end
         end
     end
+
+    // Optional 1-Cycle Output Slice Register (`REG_OUT_EN=1` for 130nm timing closure;
+    // `REG_OUT_EN=0` default preserves literal 0-cycle combinational compatibility!)
+    generate
+        if (!REG_OUT_EN) begin : g_comb_out
+            assign emit_ready_o        = inj_ready_i;
+            assign inj_en_o            = comb_inj_en_c;
+            assign inj_valid_o         = comb_inj_valid_c;
+            assign inj_count_o         = comb_inj_count_c;
+            assign inj_pc_o            = comb_inj_pc_c;
+            assign inj_ctl_o           = comb_inj_ctl_c;
+            assign inj_len_o           = comb_inj_len_c;
+            assign inj_bits_o          = comb_inj_bits_c;
+            assign inj_sys_intercept_o = comb_inj_sys_intercept_c;
+            assign inj_cfi_trap_o      = comb_inj_cfi_trap_c;
+            assign inj_cfi_kind_o      = comb_inj_cfi_kind_c;
+            assign inj_tag_valid_o     = comb_inj_tag_valid_c;
+            assign inj_tag_pmm_o       = comb_inj_tag_pmm_c;
+            assign inj_tag_meta_o      = comb_inj_tag_meta_c;
+        end else begin : g_reg_out
+            logic                        reg_valid_q;
+            logic [CNT_W-1:0]            reg_count_q;
+            logic [EMIT_W*XLEN-1:0]      reg_pc_q;
+            logic [EMIT_W*CTL_W-1:0]     reg_ctl_q;
+            logic [EMIT_W*3-1:0]         reg_len_q;
+            logic [EMIT_W*32-1:0]        reg_bits_q;
+            logic [EMIT_W-1:0]           reg_sys_intercept_q;
+            logic [EMIT_W-1:0]           reg_cfi_trap_q;
+            logic [EMIT_W*2-1:0]         reg_cfi_kind_q;
+            logic [EMIT_W-1:0]           reg_tag_valid_q;
+            logic [EMIT_W*2-1:0]         reg_tag_pmm_q;
+            logic [EMIT_W*8-1:0]         reg_tag_meta_q;
+
+            logic                        slice_accept_c;
+            assign slice_accept_c = !reg_valid_q || inj_ready_i;
+            assign emit_ready_o   = slice_accept_c;
+
+            always_ff @(posedge clk_i) begin : ff_out_slice
+                if (!rst_n_i) begin
+                    reg_valid_q         <= 1'b0;
+                    reg_count_q         <= '0;
+                    reg_pc_q            <= '0;
+                    reg_ctl_q           <= '0;
+                    reg_len_q           <= '0;
+                    reg_bits_q          <= '0;
+                    reg_sys_intercept_q <= '0;
+                    reg_cfi_trap_q      <= '0;
+                    reg_cfi_kind_q      <= '0;
+                    reg_tag_valid_q     <= '0;
+                    reg_tag_pmm_q       <= '0;
+                    reg_tag_meta_q      <= '0;
+                end else if (flush_i) begin
+                    reg_valid_q         <= 1'b0;
+                end else if (slice_accept_c) begin
+                    reg_valid_q         <= comb_inj_valid_c;
+                    if (comb_inj_valid_c) begin
+                        reg_count_q         <= comb_inj_count_c;
+                        reg_pc_q            <= comb_inj_pc_c;
+                        reg_ctl_q           <= comb_inj_ctl_c;
+                        reg_len_q           <= comb_inj_len_c;
+                        reg_bits_q          <= comb_inj_bits_c;
+                        reg_sys_intercept_q <= comb_inj_sys_intercept_c;
+                        reg_cfi_trap_q      <= comb_inj_cfi_trap_c;
+                        reg_cfi_kind_q      <= comb_inj_cfi_kind_c;
+                        reg_tag_valid_q     <= comb_inj_tag_valid_c;
+                        reg_tag_pmm_q       <= comb_inj_tag_pmm_c;
+                        reg_tag_meta_q      <= comb_inj_tag_meta_c;
+                    end
+                end
+            end
+
+            assign inj_en_o            = comb_inj_en_c || reg_valid_q;
+            assign inj_valid_o         = reg_valid_q;
+            assign inj_count_o         = reg_valid_q ? reg_count_q         : '0;
+            assign inj_pc_o            = reg_valid_q ? reg_pc_q            : '0;
+            assign inj_ctl_o           = reg_valid_q ? reg_ctl_q           : '0;
+            assign inj_len_o           = reg_valid_q ? reg_len_q           : '0;
+            assign inj_bits_o          = reg_valid_q ? reg_bits_q          : '0;
+            assign inj_sys_intercept_o = reg_valid_q ? reg_sys_intercept_q : '0;
+            assign inj_cfi_trap_o      = reg_valid_q ? reg_cfi_trap_q      : '0;
+            assign inj_cfi_kind_o      = reg_valid_q ? reg_cfi_kind_q      : '0;
+            assign inj_tag_valid_o     = reg_valid_q ? reg_tag_valid_q     : '0;
+            assign inj_tag_pmm_o       = reg_valid_q ? reg_tag_pmm_q       : '0;
+            assign inj_tag_meta_o      = reg_valid_q ? reg_tag_meta_q      : '0;
+        end
+    endgenerate
 
 endmodule

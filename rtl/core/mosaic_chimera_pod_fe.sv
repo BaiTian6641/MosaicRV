@@ -467,18 +467,25 @@ module mosaic_chimera_pod_fe #(
     logic       pod_is_split_c;
     logic       pod_is_fused_c;
     logic       pod_is_quiesce_c;
-    logic       fused_wasm_en_c;
+    logic       fused_guest_en_c;
+    logic       fused_guest_mismatch_c;
     logic       fused_out_ready_c;
 
     // Slice internal wires declared ahead of FSM for clean dependency visibility
     logic       s0_macro_inflight_w;
     logic       s1_macro_inflight_w;
 
-    assign pod_is_split_c    = (pod_state_q == POD_SPLIT);
-    assign pod_is_fused_c    = (pod_state_q == POD_FUSED);
-    assign pod_is_quiesce_c  = (pod_state_q == POD_QUIESCE_FUS) || (pod_state_q == POD_QUIESCE_SPL);
-    assign fused_wasm_en_c   = pod_is_fused_c && (s0_mode_key_i != 8'd0);
-    assign fused_out_ready_c = s0_out_ready_i && s1_out_ready_i;
+    assign pod_is_split_c         = (pod_state_q == POD_SPLIT);
+    assign pod_is_fused_c         = (pod_state_q == POD_FUSED);
+    assign pod_is_quiesce_c       = (pod_state_q == POD_QUIESCE_FUS) || (pod_state_q == POD_QUIESCE_SPL);
+    // ARCH-P1-06 & ARCH-P2-06: Require matching mode_key AND matching active pack_hash
+    // across both slices before enabling fused guest execution (fail-closed on mismatch!)
+    assign fused_guest_en_c       = pod_is_fused_c &&
+                                    (s0_mode_key_i != 8'd0) &&
+                                    (s0_mode_key_i == s1_mode_key_i) &&
+                                    (s0_active_pack_hash_o == s1_active_pack_hash_o);
+    assign fused_guest_mismatch_c = pod_is_fused_c && (s0_mode_key_i != 8'd0) && !fused_guest_en_c;
+    assign fused_out_ready_c      = s0_out_ready_i && s1_out_ready_i;
 
     always_ff @(posedge clk_i) begin : ff_pod_mode_fsm
         if (!rst_n_i) begin
@@ -702,12 +709,12 @@ module mosaic_chimera_pod_fe #(
 
     assign s0_has_dec_c         = |s0_dec_valid_w;
     assign s1_has_dec_c         = |s1_dec_valid_w;
-    assign fused_s1_fault_c     = fused_wasm_en_c && s1_fe_fault_valid_w;
+    assign fused_s1_fault_c     = fused_guest_en_c && s1_fe_fault_valid_w;
     assign fused_s1_expected_c  = fused_pair_mode_i || s1_has_dec_c ||
                                   s1_pre_emit_busy_w || s1_fetch_valid_i;
-    assign fused_fire_both_c    = fused_wasm_en_c && !fused_s1_fault_c &&
+    assign fused_fire_both_c    = fused_guest_en_c && !fused_s1_fault_c &&
                                   s0_emit_in_ready_w && s0_has_dec_c && s1_has_dec_c;
-    assign fused_fire_solo_c    = fused_wasm_en_c && !fused_s1_fault_c &&
+    assign fused_fire_solo_c    = fused_guest_en_c && !fused_s1_fault_c &&
                                   s0_emit_in_ready_w && s0_has_dec_c && !fused_s1_expected_c;
     assign fused_host_fire_s0_c = fused_fire_both_c || fused_fire_solo_c;
     assign fused_host_fire_s1_c = fused_fire_both_c;
@@ -745,7 +752,7 @@ module mosaic_chimera_pod_fe #(
 
     assign s0_eff_out_ready_c   = pod_is_fused_c ? fused_out_ready_c : s0_out_ready_i;
     assign s0_eff_flush_c       = s0_flush_i || fused_s1_fault_c;
-    assign s0_eff_fetch_valid_c = pod_is_quiesce_c ? 1'b0 : s0_fetch_valid_i;
+    assign s0_eff_fetch_valid_c = (pod_is_quiesce_c || fused_guest_mismatch_c) ? 1'b0 : s0_fetch_valid_i;
 
     assign s1_eff_mode_key_c       = pod_is_fused_c ? s0_mode_key_i : s1_mode_key_i;
     assign s1_eff_flush_c          = pod_is_fused_c ? (s0_flush_i || s0_rollback_valid_i) : s1_flush_i;
@@ -768,14 +775,14 @@ module mosaic_chimera_pod_fe #(
     assign s1_eff_ckpt_save_c      = pod_is_split_c ? s1_ckpt_save_i     : 1'b0;
     assign s1_eff_arch_commit_c    = pod_is_split_c ? s1_arch_commit_i   : 1'b0;
     assign s1_eff_rollback_valid_c = pod_is_split_c ? s1_rollback_valid_i : 1'b0;
-    assign s1_eff_fetch_valid_c    = pod_is_quiesce_c ? 1'b0 : s1_fetch_valid_i;
+    assign s1_eff_fetch_valid_c    = (pod_is_quiesce_c || fused_guest_mismatch_c) ? 1'b0 : s1_fetch_valid_i;
     assign s1_eff_fetch_asid_c     = pod_is_fused_c ? s0_fetch_asid_i     : s1_fetch_asid_i;
     assign s1_eff_fetch_code_gen_c = pod_is_fused_c ? s0_fetch_code_gen_i : s1_fetch_code_gen_i;
     assign s1_eff_cstack_valid_c   = pod_is_split_c ? s1_cstack_cmd_valid_i : 1'b0;
 
     // Leading-group stack-depth base forwarded from Slice 0 to Slice 1 in Fused Mode
     logic [SP_W-1:0] fused_s1_sp_base_c;
-    assign fused_s1_sp_base_c = fused_wasm_en_c ? (s0_sp_depth_w + s0_sp_delta_w) : {SP_W{1'b0}};
+    assign fused_s1_sp_base_c = fused_guest_en_c ? (s0_sp_depth_w + s0_sp_delta_w) : {SP_W{1'b0}};
 
     // -------------------------------------------------------------------------
     // 5. Canonical Slice 0 (`u_slice0`): Host-Capable Symmetric Slice
@@ -953,18 +960,18 @@ module mosaic_chimera_pod_fe #(
         .f_ctrl_linmem_guard_en_o (s0_f_linmem_en_unused_w),
         .f_fe_fault_valid_o       (s0_f_fe_fault_unused_w),
         .pod_quiesce_flush_i      (pod_is_quiesce_c),
-        .pod_fused_host_i         (fused_wasm_en_c),
+        .pod_fused_host_i         (fused_guest_en_c),
         .pod_fused_peer_i         (1'b0),
         .pod_host_fire_s0_i       (fused_host_fire_s0_c),
         .pod_host_fire_s1_i       (fused_host_fire_s1_c),
         .pod_peer_pop_ready_i     (1'b0),
         .sp_base_i                ({SP_W{1'b0}}),
-        .pod_peer_in_valid_i      (fused_wasm_en_c ? s1_dec_valid_w : {SLICE_EMIT_W{1'b0}}),
-        .pod_peer_in_tpl_id_i     (fused_wasm_en_c ? s1_dec_tpl_w   : {(SLICE_EMIT_W*TPL_IDX_W){1'b0}}),
-        .pod_peer_in_pc_i         (fused_wasm_en_c ? s1_dec_pc_w    : {(SLICE_EMIT_W*64){1'b0}}),
-        .pod_peer_in_len_i        (fused_wasm_en_c ? s1_dec_len_w   : {(SLICE_EMIT_W*5){1'b0}}),
-        .pod_peer_in_f0_i         (fused_wasm_en_c ? s1_dec_f0_w    : {(SLICE_EMIT_W*64){1'b0}}),
-        .pod_peer_in_f1_i         (fused_wasm_en_c ? s1_dec_f1_w    : {(SLICE_EMIT_W*64){1'b0}}),
+        .pod_peer_in_valid_i      (fused_guest_en_c ? s1_dec_valid_w : {SLICE_EMIT_W{1'b0}}),
+        .pod_peer_in_tpl_id_i     (fused_guest_en_c ? s1_dec_tpl_w   : {(SLICE_EMIT_W*TPL_IDX_W){1'b0}}),
+        .pod_peer_in_pc_i         (fused_guest_en_c ? s1_dec_pc_w    : {(SLICE_EMIT_W*64){1'b0}}),
+        .pod_peer_in_len_i        (fused_guest_en_c ? s1_dec_len_w   : {(SLICE_EMIT_W*5){1'b0}}),
+        .pod_peer_in_f0_i         (fused_guest_en_c ? s1_dec_f0_w    : {(SLICE_EMIT_W*64){1'b0}}),
+        .pod_peer_in_f1_i         (fused_guest_en_c ? s1_dec_f1_w    : {(SLICE_EMIT_W*64){1'b0}}),
         .sp_delta_o               (s0_sp_delta_w),
         .pod_dec_valid_o          (s0_dec_valid_w),
         .pod_dec_tpl_id_o         (s0_dec_tpl_unused_w),
@@ -1181,7 +1188,7 @@ module mosaic_chimera_pod_fe #(
         .f_fe_fault_valid_o       (s1_fe_fault_valid_w),
         .pod_quiesce_flush_i      (pod_is_quiesce_c),
         .pod_fused_host_i         (1'b0),
-        .pod_fused_peer_i         (fused_wasm_en_c),
+        .pod_fused_peer_i         (fused_guest_en_c),
         .pod_host_fire_s0_i       (1'b0),
         .pod_host_fire_s1_i       (1'b0),
         .pod_peer_pop_ready_i     (fused_peer_pop_rdy_c),
@@ -1245,42 +1252,43 @@ module mosaic_chimera_pod_fe #(
     assign s0_native_out_pc_o    = s0_native_out_pc_w;
     assign s0_native_out_insn_o  = s0_native_out_insn_w;
 
-    // Slice 0 emit valid: suppressed only on fused Slice-1 frontend fault
-    assign s0_emit_valid_o       = fused_s1_fault_c ? {SLICE_EMIT_W{1'b0}} : s0_emit_valid_w;
+    // Slice 0 emit valid: suppressed on fused Slice-1 frontend fault or heterogeneous mismatch
+    assign s0_emit_valid_o       = (fused_s1_fault_c || fused_guest_mismatch_c) ? {SLICE_EMIT_W{1'b0}} : s0_emit_valid_w;
 
     // Slice 1 emit outputs:
     //   * SPLIT: 100% private `u_slice1` lanes [SLICE_EMIT_W-1:0]
     //   * FUSED: upper parallel lanes [2*SLICE_EMIT_W-1:SLICE_EMIT_W] from `u_slice0.i_emit`
-    assign s1_emit_valid_o       = fused_wasm_en_c
-                                   ? (fused_s1_fault_c ? {SLICE_EMIT_W{1'b0}} : s0_hi_emit_valid_w)
+    //            (strictly gated on fused_guest_en_c; fail-closed 0 on mismatch!)
+    assign s1_emit_valid_o       = pod_is_fused_c
+                                   ? ((fused_guest_en_c && !fused_s1_fault_c) ? s0_hi_emit_valid_w : {SLICE_EMIT_W{1'b0}})
                                    : s1_emit_valid_w;
-    assign s1_emit_class_o       = fused_wasm_en_c ? s0_hi_emit_class_w       : s1_emit_class_w;
-    assign s1_emit_domain_o      = fused_wasm_en_c ? s0_hi_emit_domain_w      : s1_emit_domain_w;
-    assign s1_emit_rd_o          = fused_wasm_en_c ? s0_hi_emit_rd_w          : s1_emit_rd_w;
-    assign s1_emit_rs1_o         = fused_wasm_en_c ? s0_hi_emit_rs1_w         : s1_emit_rs1_w;
-    assign s1_emit_rs2_o         = fused_wasm_en_c ? s0_hi_emit_rs2_w         : s1_emit_rs2_w;
-    assign s1_emit_rs3_o         = fused_wasm_en_c ? s0_hi_emit_rs3_w         : s1_emit_rs3_w;
-    assign s1_emit_imm_o         = fused_wasm_en_c ? s0_hi_emit_imm_w         : s1_emit_imm_w;
-    assign s1_emit_pc_o          = fused_wasm_en_c ? s0_hi_emit_pc_w          : s1_emit_pc_w;
-    assign s1_emit_op_o          = fused_wasm_en_c ? s0_hi_emit_op_w          : s1_emit_op_w;
-    assign s1_emit_mem_size_o    = fused_wasm_en_c ? s0_hi_emit_mem_size_w    : s1_emit_mem_size_w;
-    assign s1_emit_use_imm_o     = fused_wasm_en_c ? s0_hi_emit_use_imm_w     : s1_emit_use_imm_w;
-    assign s1_emit_is_amo_o      = fused_wasm_en_c ? s0_hi_emit_is_amo_w      : s1_emit_is_amo_w;
-    assign s1_emit_amo_aq_o      = fused_wasm_en_c ? s0_hi_emit_amo_aq_w      : s1_emit_amo_aq_w;
-    assign s1_emit_amo_rl_o      = fused_wasm_en_c ? s0_hi_emit_amo_rl_w      : s1_emit_amo_rl_w;
-    assign s1_emit_ztso_o        = fused_wasm_en_c ? s0_hi_emit_ztso_w        : s1_emit_ztso_w;
-    assign s1_emit_is_mmio_o     = fused_wasm_en_c ? s0_hi_emit_is_mmio_w     : s1_emit_is_mmio_w;
-    assign s1_emit_is_linmem_o   = fused_wasm_en_c ? s0_hi_emit_is_linmem_w   : s1_emit_is_linmem_w;
-    assign s1_emit_bounds_ok_o   = fused_wasm_en_c ? s0_hi_emit_bounds_ok_w   : s1_emit_bounds_ok_w;
-    assign s1_emit_is_ext_alu_o  = fused_wasm_en_c ? s0_hi_emit_is_ext_alu_w  : s1_emit_is_ext_alu_w;
-    assign s1_emit_wr_aux6_o     = fused_wasm_en_c ? s0_hi_emit_wr_aux6_w     : s1_emit_wr_aux6_w;
-    assign s1_emit_rd_aux6_o     = fused_wasm_en_c ? s0_hi_emit_rd_aux6_w     : s1_emit_rd_aux6_w;
-    assign s1_emit_op_flag0_o    = fused_wasm_en_c ? s0_hi_emit_op_flag0_w    : s1_emit_op_flag0_w;
-    assign s1_emit_op_flag1_o    = fused_wasm_en_c ? s0_hi_emit_op_flag1_w    : s1_emit_op_flag1_w;
-    assign s1_emit_aux_ctrl_o    = fused_wasm_en_c ? s0_hi_emit_aux_ctrl_w    : s1_emit_aux_ctrl_w;
-    assign s1_emit_macro_first_o = fused_wasm_en_c ? s0_hi_emit_macro_first_w : s1_emit_macro_first_w;
-    assign s1_emit_macro_last_o  = fused_wasm_en_c ? s0_hi_emit_macro_last_w  : s1_emit_macro_last_w;
-    assign s1_emit_store_auth_o  = fused_wasm_en_c ? s0_hi_emit_store_auth_w  : s1_emit_store_auth_w;
+    assign s1_emit_class_o       = fused_guest_en_c ? s0_hi_emit_class_w       : s1_emit_class_w;
+    assign s1_emit_domain_o      = fused_guest_en_c ? s0_hi_emit_domain_w      : s1_emit_domain_w;
+    assign s1_emit_rd_o          = fused_guest_en_c ? s0_hi_emit_rd_w          : s1_emit_rd_w;
+    assign s1_emit_rs1_o         = fused_guest_en_c ? s0_hi_emit_rs1_w         : s1_emit_rs1_w;
+    assign s1_emit_rs2_o         = fused_guest_en_c ? s0_hi_emit_rs2_w         : s1_emit_rs2_w;
+    assign s1_emit_rs3_o         = fused_guest_en_c ? s0_hi_emit_rs3_w         : s1_emit_rs3_w;
+    assign s1_emit_imm_o         = fused_guest_en_c ? s0_hi_emit_imm_w         : s1_emit_imm_w;
+    assign s1_emit_pc_o          = fused_guest_en_c ? s0_hi_emit_pc_w          : s1_emit_pc_w;
+    assign s1_emit_op_o          = fused_guest_en_c ? s0_hi_emit_op_w          : s1_emit_op_w;
+    assign s1_emit_mem_size_o    = fused_guest_en_c ? s0_hi_emit_mem_size_w    : s1_emit_mem_size_w;
+    assign s1_emit_use_imm_o     = fused_guest_en_c ? s0_hi_emit_use_imm_w     : s1_emit_use_imm_w;
+    assign s1_emit_is_amo_o      = fused_guest_en_c ? s0_hi_emit_is_amo_w      : s1_emit_is_amo_w;
+    assign s1_emit_amo_aq_o      = fused_guest_en_c ? s0_hi_emit_amo_aq_w      : s1_emit_amo_aq_w;
+    assign s1_emit_amo_rl_o      = fused_guest_en_c ? s0_hi_emit_amo_rl_w      : s1_emit_amo_rl_w;
+    assign s1_emit_ztso_o        = fused_guest_en_c ? s0_hi_emit_ztso_w        : s1_emit_ztso_w;
+    assign s1_emit_is_mmio_o     = fused_guest_en_c ? s0_hi_emit_is_mmio_w     : s1_emit_is_mmio_w;
+    assign s1_emit_is_linmem_o   = fused_guest_en_c ? s0_hi_emit_is_linmem_w   : s1_emit_is_linmem_w;
+    assign s1_emit_bounds_ok_o   = fused_guest_en_c ? s0_hi_emit_bounds_ok_w   : s1_emit_bounds_ok_w;
+    assign s1_emit_is_ext_alu_o  = fused_guest_en_c ? s0_hi_emit_is_ext_alu_w  : s1_emit_is_ext_alu_w;
+    assign s1_emit_wr_aux6_o     = fused_guest_en_c ? s0_hi_emit_wr_aux6_w     : s1_emit_wr_aux6_w;
+    assign s1_emit_rd_aux6_o     = fused_guest_en_c ? s0_hi_emit_rd_aux6_w     : s1_emit_rd_aux6_w;
+    assign s1_emit_op_flag0_o    = fused_guest_en_c ? s0_hi_emit_op_flag0_w    : s1_emit_op_flag0_w;
+    assign s1_emit_op_flag1_o    = fused_guest_en_c ? s0_hi_emit_op_flag1_w    : s1_emit_op_flag1_w;
+    assign s1_emit_aux_ctrl_o    = fused_guest_en_c ? s0_hi_emit_aux_ctrl_w    : s1_emit_aux_ctrl_w;
+    assign s1_emit_macro_first_o = fused_guest_en_c ? s0_hi_emit_macro_first_w : s1_emit_macro_first_w;
+    assign s1_emit_macro_last_o  = fused_guest_en_c ? s0_hi_emit_macro_last_w  : s1_emit_macro_last_w;
+    assign s1_emit_store_auth_o  = fused_guest_en_c ? s0_hi_emit_store_auth_w  : s1_emit_store_auth_w;
 
     // Status, traps, bounds & pod telemetry
     assign pod_state_o            = pod_state_q;
@@ -1293,7 +1301,7 @@ module mosaic_chimera_pod_fe #(
     assign pod_native_out_valid_o = {s1_native_out_valid_o, s0_native_out_valid_o};
     assign pod_emit_valid_o       = {s1_emit_valid_o, s0_emit_valid_o};
 
-    assign fused_sp_delta_o       = fused_wasm_en_c ? s0_sp_delta_w     : {SP_W{1'b0}};
+    assign fused_sp_delta_o       = fused_guest_en_c ? s0_sp_delta_w     : {SP_W{1'b0}};
     assign fused_s1_sp_base_o     = fused_s1_sp_base_c;
     assign fused_linmem_en_o      = pod_is_fused_c  ? s0_linmem_en_w    : 1'b0;
     assign fused_linmem_base_o    = pod_is_fused_c  ? s0_linmem_base_w  : 64'd0;

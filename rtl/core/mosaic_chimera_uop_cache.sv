@@ -71,6 +71,11 @@ module mosaic_chimera_uop_cache #(
     input  logic [63:0]                     lk_pc_i,
     input  logic [4:0]                      lk_sp_i,
     input  logic                            lk_canon_rat_ok_i    = 1'b1,
+    // Wave 20A Chimera-RT Hardware Way-Locking & SYNC_UOC_RD Pipeline Hold (defaulted for 100% compat)
+    input  logic [WAYS-1:0]                 uoc_way_lock_mask_i  = '0,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic                            lk_hold_i            = 1'b0,
+    /* verilator lint_on UNUSEDSIGNAL */
 
     output logic                            lk_hit_o,
     output logic [EMIT_W-1:0]               lk_uop_valid_o,
@@ -195,7 +200,10 @@ module mosaic_chimera_uop_cache #(
     output logic [31:0]                     f_ctx_va_hi_o,
     output logic                            f_valid_any_o,
     output logic [EMIT_W-1:0]               f_raw_uop_v_o,
-    output logic [EMIT_W*32-1:0]            f_hit_imm32_o
+    output logic [EMIT_W*32-1:0]            f_hit_imm32_o,
+    output logic [((WAYS <= 1) ? 1 : $clog2(WAYS))-1:0] f_rf_way_o,
+    output logic                            f_tag_sram_re_o,
+    output logic [((WAYS < 1) ? 1 : WAYS)*(((ENTRIES / ((WAYS < 1) ? 1 : WAYS)) < 1) ? 1 : (ENTRIES / ((WAYS < 1) ? 1 : WAYS)))-1:0] f_valid_vec_o
 `endif
 );
 
@@ -229,6 +237,11 @@ module mosaic_chimera_uop_cache #(
     localparam bit MUT_SKIP_BOUNDS = 1'b1;
 `else
     localparam bit MUT_SKIP_BOUNDS = 1'b0;
+`endif
+`ifdef MOSAIC_UOC_MUTANT_SKIP_WAY_LOCK
+    localparam bit MUT_SKIP_WAY_LOCK = 1'b1;
+`else
+    localparam bit MUT_SKIP_WAY_LOCK = 1'b0;
 `endif
 
     // -------------------------------------------------------------------------
@@ -374,16 +387,47 @@ module mosaic_chimera_uop_cache #(
                           (!rf_trace_has_br0_i || (rf_trace_br0_alt_pc_i[63:32] == rf_pc_i[63:32]));
     end
 
-    // Strict I10/I13/I15 gating: never refill on NX, inv_all, or same-cycle SMC coh_inv!
-    assign do_rf_we_c = en_i && exec_perm_ok_i && rf_valid_i && rf_imm_s32_ok_c &&
-                        !inv_all_i && !coh_inv_valid_i;
+    // Chimera-RT Way-Lock Mask & Power #7 Explicit Tag SRAM Read-Enable Gate
+    logic [EFF_WAYS-1:0] eff_way_lock_c;
+    logic                rf_has_unlocked_way_c;
+    logic                rf_locked_tag_hit_c;
+    logic                locked_valid_any_c;
+    logic                tag_sram_re_c;
 
-    // Physically realizable per-way 1R1W Tag SRAM banks (explicit named read wires for clean ASIC cut!)
+    assign eff_way_lock_c        = MUT_SKIP_WAY_LOCK ? {EFF_WAYS{1'b0}} : uoc_way_lock_mask_i[EFF_WAYS-1:0];
+    assign rf_has_unlocked_way_c = |(~eff_way_lock_c);
+    assign tag_sram_re_c         = en_i && (lk_valid_i || rf_valid_i);
+
+    always_comb begin : comb_locked_valid_any
+        locked_valid_any_c = 1'b0;
+        for (int unsigned w = 0; w < EFF_WAYS; w = w + 1) begin
+            if (eff_way_lock_c[w] && (|valid_q[w*SETS +: SETS])) begin
+                locked_valid_any_c = 1'b1;
+            end
+        end
+    end
+
+    // Strict I10/I13/I15 + Chimera-RT way-lock gating:
+    //   - Never refill on NX, inv_all, or same-cycle SMC coh_inv
+    //   - Never refill when ALL ways are locked (!rf_has_unlocked_way_c)
+    //   - Never overwrite a valid locked tag (rf_locked_tag_hit_c)
+    //   - Never flash-clear valid locked entries on a foreign-context refill
+    assign do_rf_we_c = en_i && exec_perm_ok_i && rf_valid_i && rf_imm_s32_ok_c &&
+                        !inv_all_i && !coh_inv_valid_i &&
+                        rf_has_unlocked_way_c && !rf_locked_tag_hit_c &&
+                        !(!ctx_match_rf_c && locked_valid_any_c);
+
+    // Physically realizable per-way 1R1W Tag SRAM banks with explicit Power #7 RE gate
+    // (`way_tag_re_c = en_i && (lk_valid_i || rf_valid_i)` -> 0% SRAM activity when disabled/idle!)
     for (genvar gw = 0; gw < EFF_WAYS; gw = gw + 1) begin : g_uoc_tag_way
         (* ram_style = "block" *) logic [TAG_W-1:0] way_tag_mem_q [0:SETS-1];
-        logic way_we_c;
+        logic             way_we_c;
+        logic             way_tag_re_c;
+        logic [SET_W-1:0] way_tag_raddr_c;
 
-        assign way_we_c = do_rf_we_c && (rf_way_c == WAY_W'(gw));
+        assign way_we_c         = do_rf_we_c && (rf_way_c == WAY_W'(gw));
+        assign way_tag_re_c     = tag_sram_re_c;
+        assign way_tag_raddr_c  = way_tag_re_c ? tag_rd_set_w[gw] : {SET_W{1'b0}};
 
         always_ff @(posedge clk_i) begin : ff_way_tag_sram
             if (way_we_c) begin
@@ -391,7 +435,7 @@ module mosaic_chimera_uop_cache #(
             end
         end
 
-        assign way_tag_rd_w[gw] = way_tag_mem_q[tag_rd_set_w[gw]];
+        assign way_tag_rd_w[gw] = way_tag_re_c ? way_tag_mem_q[way_tag_raddr_c] : {TAG_W{1'b0}};
     end
 
     // Parallel Way Hit Probe (strict I10 exec_perm + I13/I15 coh_inv + O1 canonical RAT gating!)
@@ -414,23 +458,45 @@ module mosaic_chimera_uop_cache #(
         any_hit_c  = |way_hit_c;
     end
 
-    // Replace existing matching way, else fill first empty way, else round-robin victim
+    // Replace existing matching UNLOCKED way (inhibit if matching way is locked!),
+    // else fill first empty UNLOCKED way, else round-robin victim strictly among UNLOCKED ways!
     always_comb begin : comb_rf_way
         logic [SLOT_W-1:0] s_idx_v;
         logic              found_v;
-        rf_way_c = (EFF_WAYS <= 1) ? {WAY_W{1'b0}} : rr_way_q[rf_set_c*WAY_W +: WAY_W];
-        found_v  = 1'b0;
+        logic [WAY_W-1:0]  rr_base_v;
+        logic [WAY_W-1:0]  cand_w_v;
+        rr_base_v           = (EFF_WAYS <= 1) ? {WAY_W{1'b0}} : rr_way_q[rf_set_c*WAY_W +: WAY_W];
+        rf_way_c            = rr_base_v;
+        found_v             = 1'b0;
+        rf_locked_tag_hit_c = 1'b0;
+        s_idx_v             = '0;
+        cand_w_v            = '0;
+
         for (int unsigned w = 0; w < EFF_WAYS; w = w + 1) begin
             s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(rf_way_set_c[w]);
             if (!found_v && ctx_match_rf_c && valid_q[s_idx_v] && (way_tag_rd_w[w] == rf_tag_c)) begin
-                rf_way_c = WAY_W'(w);
-                found_v  = 1'b1;
+                if (eff_way_lock_c[w]) begin
+                    rf_locked_tag_hit_c = 1'b1;
+                    found_v             = 1'b1;
+                end else begin
+                    rf_way_c = WAY_W'(w);
+                    found_v  = 1'b1;
+                end
             end
         end
         for (int unsigned w = 0; w < EFF_WAYS; w = w + 1) begin
             s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(rf_way_set_c[w]);
-            if (!found_v && (!ctx_match_rf_c || !valid_q[s_idx_v])) begin
+            if (!found_v && !eff_way_lock_c[w] && (!ctx_match_rf_c || !valid_q[s_idx_v])) begin
                 rf_way_c = WAY_W'(w);
+                found_v  = 1'b1;
+            end
+        end
+        for (int unsigned off = 0; off < EFF_WAYS; off = off + 1) begin
+            cand_w_v = ((int'(rr_base_v) + off) >= EFF_WAYS)
+                       ? WAY_W'((int'(rr_base_v) + off) - EFF_WAYS)
+                       : WAY_W'(int'(rr_base_v) + off);
+            if (!found_v && !eff_way_lock_c[cand_w_v]) begin
+                rf_way_c = cand_w_v;
                 found_v  = 1'b1;
             end
         end
@@ -451,20 +517,27 @@ module mosaic_chimera_uop_cache #(
     logic              clean_hit_c;
 
     if (!SYNC_UOC_RD) begin : g_uoc_comb_rd
-        assign eff_hit_c   = any_hit_c;
-        assign eff_lk_pc_c = lk_pc_i;
-        assign eff_lk_sp_c = lk_sp_i;
-        assign hit_hdr_w   = hdr_mem_q[hit_slot_c];
-        assign hit_lane0_w = lane0_mem_q[hit_slot_c];
-        assign hit_lane1_w = lane1_mem_q[hit_slot_c];
-        assign hit_lane2_w = lane2_mem_q[hit_slot_c];
-        assign hit_lane3_w = lane3_mem_q[hit_slot_c];
+        logic              data_sram_re_c;
+        logic [SLOT_W-1:0] data_sram_raddr_c;
+        assign data_sram_re_c    = any_hit_c;
+        assign data_sram_raddr_c = data_sram_re_c ? hit_slot_c : {SLOT_W{1'b0}};
+        assign eff_hit_c         = any_hit_c;
+        assign eff_lk_pc_c       = lk_pc_i;
+        assign eff_lk_sp_c       = lk_sp_i;
+        assign hit_hdr_w         = data_sram_re_c ? hdr_mem_q[data_sram_raddr_c]   : {HDR_W{1'b0}};
+        assign hit_lane0_w       = data_sram_re_c ? lane0_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
+        assign hit_lane1_w       = data_sram_re_c ? lane1_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
+        assign hit_lane2_w       = data_sram_re_c ? lane2_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
+        assign hit_lane3_w       = data_sram_re_c ? lane3_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
     end else begin : g_uoc_sync_rd
         logic             s2_hit_q;
         logic [63:0]      s2_pc_q;
         logic [4:0]       s2_sp_q;
         logic [HDR_W-1:0] s2_hdr_q;
         logic [UOP_W-1:0] s2_l0_q, s2_l1_q, s2_l2_q, s2_l3_q;
+        logic             data_sram_re_c;
+
+        assign data_sram_re_c = any_hit_c && !lk_hold_i;
 
         always_ff @(posedge clk_i) begin : ff_sync_uoc_u2
             if (!rst_n_i) begin
@@ -473,14 +546,14 @@ module mosaic_chimera_uop_cache #(
                 s2_sp_q  <= 5'd0;
             end else if (inv_all_i || coh_inv_valid_i || !en_i || !exec_perm_ok_i) begin
                 s2_hit_q <= 1'b0;
-            end else begin
+            end else if (!lk_hold_i) begin
                 s2_hit_q <= any_hit_c;
                 s2_pc_q  <= lk_pc_i;
                 s2_sp_q  <= lk_sp_i;
             end
         end
         always_ff @(posedge clk_i) begin : ff_sync_uoc_data
-            if (any_hit_c) begin
+            if (data_sram_re_c) begin
                 s2_hdr_q <= hdr_mem_q[hit_slot_c];
                 s2_l0_q  <= lane0_mem_q[hit_slot_c];
                 s2_l1_q  <= lane1_mem_q[hit_slot_c];
@@ -760,12 +833,13 @@ module mosaic_chimera_uop_cache #(
                 end
                 valid_q[rf_slot_c] <= 1'b1;
                 if (EFF_WAYS > 1) begin
-                    rr_way_q[rf_set_c*WAY_W +: WAY_W] <= rr_way_q[rf_set_c*WAY_W +: WAY_W] + WAY_W'(1);
+                    rr_way_q[rf_set_c*WAY_W +: WAY_W] <= (rf_way_c == WAY_W'(EFF_WAYS - 1))
+                                                         ? {WAY_W{1'b0}} : (rf_way_c + WAY_W'(1));
                 end
                 fill_ctr_q         <= fill_ctr_p1_c;
             end
 
-            if (en_i && lk_valid_i) begin
+            if (en_i && lk_valid_i && !lk_hold_i) begin
                 if (clean_hit_c) hit_ctr_q  <= hit_ctr_q + 32'd1;
                 else             miss_ctr_q <= miss_ctr_q + 32'd1;
             end
@@ -798,6 +872,9 @@ module mosaic_chimera_uop_cache #(
     assign f_raw_uop_v_o        = raw_uop_v_c;
     assign f_hit_imm32_o        = {hit_lane3_w[31:0], hit_lane2_w[31:0],
                                    hit_lane1_w[31:0], hit_lane0_w[31:0]};
+    assign f_rf_way_o           = rf_way_c;
+    assign f_tag_sram_re_o      = tag_sram_re_c;
+    assign f_valid_vec_o        = valid_q;
 `endif
 
 endmodule
