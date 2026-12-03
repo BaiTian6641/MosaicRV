@@ -41,10 +41,14 @@ localparam int unsigned SMT_ROB_IDX_W = mosaic_cfg_pkg::MOSAIC_ROB_INDEX_W;
 localparam int unsigned SMT_PRD_W     = mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W;
 localparam int unsigned SMT_VEC_SLOTS = mosaic_cfg_pkg::MOSAIC_VEC_UNITS *
                                         mosaic_cfg_pkg::MOSAIC_VEC_LANES;
+localparam int unsigned SMT_DECODE_W  = mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH;
+localparam int unsigned SMT_GRP_CNT_W = (SMT_DECODE_W <= 1) ? 1 : $clog2(SMT_DECODE_W + 1);
+localparam int unsigned SMT_CTL_W     = $bits(mosaic_pkg::decode_ctl_t);
 
 module mosaic_smt_core #(
-    parameter logic [63:0] HART0_RESET_PC = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
-    parameter logic [63:0] HART1_RESET_PC = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR
+    parameter logic [63:0] HART0_RESET_PC      = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
+    parameter logic [63:0] HART1_RESET_PC      = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
+    parameter bit          ENABLE_DUAL_FE_HOOK = 1'b0
 ) (
     input  logic                          clk,
     input  logic                          rst,
@@ -276,7 +280,34 @@ module mosaic_smt_core #(
     output logic [31:0]                   o_coh_snoop_ctr_o,
     output logic [31:0]                   o_coh_wb_drain_ctr_o,
     output logic [31:0]                   o_coh_evict_snoop_ctr_o,
-    output logic [31:0]                   o_coh_upg_ctr_o
+    output logic [31:0]                   o_coh_upg_ctr_o,
+
+    // Wave 19B D2: Optional Dual-Frontend Co-Execution per-hart Chimera injection
+    // & cross-hart SMC invalidation hooks (gated by ENABLE_DUAL_FE_HOOK = 1'b0 default!)
+    input  logic                                h0_chimera_inj_en_i    = 1'b0,
+    input  logic                                h0_chimera_inj_valid_i = 1'b0,
+    input  logic [SMT_GRP_CNT_W-1:0]            h0_chimera_inj_count_i = '0,
+    input  logic [SMT_DECODE_W*SMT_XLEN-1:0]    h0_chimera_inj_pc_i    = '0,
+    input  logic [SMT_DECODE_W*SMT_CTL_W-1:0]   h0_chimera_inj_ctl_i   = '0,
+    input  logic [SMT_DECODE_W*3-1:0]           h0_chimera_inj_len_i   = '0,
+    input  logic [SMT_DECODE_W*32-1:0]          h0_chimera_inj_bits_i  = '0,
+    output logic                                o_h0_chimera_inj_ready_o,
+
+    input  logic                                h1_chimera_inj_en_i    = 1'b0,
+    input  logic                                h1_chimera_inj_valid_i = 1'b0,
+    input  logic [SMT_GRP_CNT_W-1:0]            h1_chimera_inj_count_i = '0,
+    input  logic [SMT_DECODE_W*SMT_XLEN-1:0]    h1_chimera_inj_pc_i    = '0,
+    input  logic [SMT_DECODE_W*SMT_CTL_W-1:0]   h1_chimera_inj_ctl_i   = '0,
+    input  logic [SMT_DECODE_W*3-1:0]           h1_chimera_inj_len_i   = '0,
+    input  logic [SMT_DECODE_W*32-1:0]          h1_chimera_inj_bits_i  = '0,
+    output logic                                o_h1_chimera_inj_ready_o,
+
+    output logic                                o_h0_to_h1_smc_inv_valid_o,
+    output logic [63:0]                         o_h0_to_h1_smc_inv_addr_o,
+    output logic                                o_h0_to_h1_smc_inv_all_o,
+    output logic                                o_h1_to_h0_smc_inv_valid_o,
+    output logic [63:0]                         o_h1_to_h0_smc_inv_addr_o,
+    output logic                                o_h1_to_h0_smc_inv_all_o
 );
 
   localparam int unsigned SMT_HART0_PARAM = int'(SMT_HART_W'(0));
@@ -746,6 +777,77 @@ module mosaic_smt_core #(
   wire       h0_lane_req_eff_c = h0_lane_quota_req_ovr_i || (pers_lane_quota_h0 != 5'd0);
   wire [4:0] h0_lane_val_eff_c = h0_lane_quota_req_ovr_i ? h0_lane_quota_val_ovr_i : pers_lane_quota_h0;
 
+  // Wave 19B D2: Parameterized Dual-Frontend Co-Execution injection & cross-hart SMC hooks
+  logic                                h0_inj_en_eff_c,    h1_inj_en_eff_c;
+  logic                                h0_inj_valid_eff_c, h1_inj_valid_eff_c;
+  logic [SMT_GRP_CNT_W-1:0]            h0_inj_count_eff_c, h1_inj_count_eff_c;
+  logic [SMT_DECODE_W*SMT_XLEN-1:0]    h0_inj_pc_eff_c,    h1_inj_pc_eff_c;
+  logic [SMT_DECODE_W*SMT_CTL_W-1:0]   h0_inj_ctl_eff_c,   h1_inj_ctl_eff_c;
+  logic [SMT_DECODE_W*3-1:0]           h0_inj_len_eff_c,   h1_inj_len_eff_c;
+  logic [SMT_DECODE_W*32-1:0]          h0_inj_bits_eff_c,  h1_inj_bits_eff_c;
+  logic                                h0_core_inj_ready_w, h1_core_inj_ready_w;
+
+  if (ENABLE_DUAL_FE_HOOK) begin : g_dual_fe_hook_en
+    assign h0_inj_en_eff_c            = h0_chimera_inj_en_i;
+    assign h0_inj_valid_eff_c         = h0_chimera_inj_valid_i;
+    assign h0_inj_count_eff_c         = h0_chimera_inj_count_i;
+    assign h0_inj_pc_eff_c            = h0_chimera_inj_pc_i;
+    assign h0_inj_ctl_eff_c           = h0_chimera_inj_ctl_i;
+    assign h0_inj_len_eff_c           = h0_chimera_inj_len_i;
+    assign h0_inj_bits_eff_c          = h0_chimera_inj_bits_i;
+    assign o_h0_chimera_inj_ready_o   = h0_core_inj_ready_w;
+
+    assign h1_inj_en_eff_c            = h1_chimera_inj_en_i;
+    assign h1_inj_valid_eff_c         = h1_chimera_inj_valid_i;
+    assign h1_inj_count_eff_c         = h1_chimera_inj_count_i;
+    assign h1_inj_pc_eff_c            = h1_chimera_inj_pc_i;
+    assign h1_inj_ctl_eff_c           = h1_chimera_inj_ctl_i;
+    assign h1_inj_len_eff_c           = h1_chimera_inj_len_i;
+    assign h1_inj_bits_eff_c          = h1_chimera_inj_bits_i;
+    assign o_h1_chimera_inj_ready_o   = h1_core_inj_ready_w;
+
+    assign o_h0_to_h1_smc_inv_valid_o = h0_coh_wr_valid || h0_dmem_wr_valid_q;
+    assign o_h0_to_h1_smc_inv_addr_o  = h0_coh_wr_valid ? h0_coh_wr_addr : h0_dmem_wr_addr_q;
+    assign o_h0_to_h1_smc_inv_all_o   = h0_coh_wr_all;
+    assign o_h1_to_h0_smc_inv_valid_o = h1_coh_wr_valid || h1_dmem_wr_valid_q;
+    assign o_h1_to_h0_smc_inv_addr_o  = h1_coh_wr_valid ? h1_coh_wr_addr : h1_dmem_wr_addr_q;
+    assign o_h1_to_h0_smc_inv_all_o   = h1_coh_wr_all;
+  end else begin : g_dual_fe_hook_off
+    assign h0_inj_en_eff_c            = 1'b0;
+    assign h0_inj_valid_eff_c         = 1'b0;
+    assign h0_inj_count_eff_c         = '0;
+    assign h0_inj_pc_eff_c            = '0;
+    assign h0_inj_ctl_eff_c           = '0;
+    assign h0_inj_len_eff_c           = '0;
+    assign h0_inj_bits_eff_c          = '0;
+    assign o_h0_chimera_inj_ready_o   = 1'b0;
+
+    assign h1_inj_en_eff_c            = 1'b0;
+    assign h1_inj_valid_eff_c         = 1'b0;
+    assign h1_inj_count_eff_c         = '0;
+    assign h1_inj_pc_eff_c            = '0;
+    assign h1_inj_ctl_eff_c           = '0;
+    assign h1_inj_len_eff_c           = '0;
+    assign h1_inj_bits_eff_c          = '0;
+    assign o_h1_chimera_inj_ready_o   = 1'b0;
+
+    assign o_h0_to_h1_smc_inv_valid_o = 1'b0;
+    assign o_h0_to_h1_smc_inv_addr_o  = 64'd0;
+    assign o_h0_to_h1_smc_inv_all_o   = 1'b0;
+    assign o_h1_to_h0_smc_inv_valid_o = 1'b0;
+    assign o_h1_to_h0_smc_inv_addr_o  = 64'd0;
+    assign o_h1_to_h0_smc_inv_all_o   = 1'b0;
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _unused_dual_fe_hook = &{1'b0,
+      h0_chimera_inj_en_i, h0_chimera_inj_valid_i, h0_chimera_inj_count_i,
+      h0_chimera_inj_pc_i, h0_chimera_inj_ctl_i, h0_chimera_inj_len_i, h0_chimera_inj_bits_i,
+      h1_chimera_inj_en_i, h1_chimera_inj_valid_i, h1_chimera_inj_count_i,
+      h1_chimera_inj_pc_i, h1_chimera_inj_ctl_i, h1_chimera_inj_len_i, h1_chimera_inj_bits_i,
+      h0_core_inj_ready_w, h1_core_inj_ready_w};
+    /* verilator lint_on UNUSEDSIGNAL */
+  end
+
   mosaic_core #(
       .HART_ID  (SMT_HART0_PARAM),
       .RESET_PC (HART0_RESET_PC)
@@ -1129,7 +1231,14 @@ module mosaic_smt_core #(
       .o_fe_policy_eff_o        (),
       .o_fe_fus_ext_ctr         (),
       .o_fe_lb_multibr_hit_ctr  (),
-      .chimera_inj_ready_o      ()
+      .chimera_inj_en_i         (h0_inj_en_eff_c),
+      .chimera_inj_valid_i      (h0_inj_valid_eff_c),
+      .chimera_inj_count_i      (h0_inj_count_eff_c),
+      .chimera_inj_pc_i         (h0_inj_pc_eff_c),
+      .chimera_inj_ctl_i        (h0_inj_ctl_eff_c),
+      .chimera_inj_len_i        (h0_inj_len_eff_c),
+      .chimera_inj_bits_i       (h0_inj_bits_eff_c),
+      .chimera_inj_ready_o      (h0_core_inj_ready_w)
   );
 
   mosaic_core #(
@@ -1515,7 +1624,14 @@ module mosaic_smt_core #(
       .o_fe_policy_eff_o        (),
       .o_fe_fus_ext_ctr         (),
       .o_fe_lb_multibr_hit_ctr  (),
-      .chimera_inj_ready_o      ()
+      .chimera_inj_en_i         (h1_inj_en_eff_c),
+      .chimera_inj_valid_i      (h1_inj_valid_eff_c),
+      .chimera_inj_count_i      (h1_inj_count_eff_c),
+      .chimera_inj_pc_i         (h1_inj_pc_eff_c),
+      .chimera_inj_ctl_i        (h1_inj_ctl_eff_c),
+      .chimera_inj_len_i        (h1_inj_len_eff_c),
+      .chimera_inj_bits_i       (h1_inj_bits_eff_c),
+      .chimera_inj_ready_o      (h1_core_inj_ready_w)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
