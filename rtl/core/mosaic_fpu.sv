@@ -2054,50 +2054,54 @@ module mosaic_fpu #(
       assign ds_to_p3b_c      = ds_sel_p3b_c && !stall_c;
       assign ds_fin_en_c   = ds_last_iter_r;
 
-      // Functionally distinct per-stage & per-subblock DE enables:
-      // Every expression is nand2_1 / a21oi_1 / dfxtp (ZERO *_0 or lpflow_* cells on Sky130HD!)
-      assign p0a_en_c      = !((p0a_valid_r && stall_c) || ds_active_c);
-      assign p0a_en_a_c    = !(p0a_valid_r && stall_c);
-      assign p0a_en_b_c    = !((p0a_valid_r && stall_c) || op_is_cvt_if_c);
-      assign p0a_en_c_c    = !((p0a_valid_r && stall_c) || op_is_mul_c);
+      // Functionally distinct per-stage & per-subblock DE enables (OI-1):
+      // Every subblock stays distinct (<= 140 FFs/net) while gating off all
+      // idle/integer cycles via req_valid_i (p0a) and p_prev_valid_r (p0b..res).
+      // Note: DIV/SQRT uses p0a_ua_r/p0a_ub_r in DS_PREP1, so p0a_en_a_c and
+      // p0a_en_b_c enable on req_valid_i && !ds_active_c && !stall_c (both
+      // pipe and div/sqrt), while p0a_en_c/p0a_en_c_c gate off DIV/SQRT too.
+      assign p0a_en_c      = req_valid_i && !op_is_div_c && !op_is_sqrt_c && !ds_active_c && !stall_c;
+      assign p0a_en_a_c    = req_valid_i && !ds_active_c && !stall_c;
+      assign p0a_en_b_c    = req_valid_i && !op_is_cvt_if_c && !ds_active_c && !stall_c;
+      assign p0a_en_c_c    = req_valid_i && !op_is_mul_c && !op_is_div_c && !op_is_sqrt_c && !ds_active_c && !stall_c;
 
-      assign p0b_en_c      = !(p0b_valid_r && stall_c);
+      assign p0b_en_c      = !stall_c && p0a_valid_r;
       assign p0b_en_ua_c   = !((p0b_valid_r && stall_c) || p0a_valid_n_r);
       assign p0b_en_ma_c   = !((p0b_valid_r && stall_c) || p0a_is_fma_n_r);
       assign p0b_en_mb_c   = !((p0b_valid_r && stall_c) || p0a_fma_cmp_n_r);
-      assign p0b_en_nfma_c = !((p0b_valid_r && stall_c) || p0a_is_fma_r);
+      assign p0b_en_nfma_c = !((p0b_valid_r && stall_c) || p0a_is_fma_r || p0a_valid_n_r);
       assign p0b_en_fi_c   = !((p0b_valid_r && stall_c) || p0a_is_fi_n_r);
 
-      assign p1a_en_c      = !(p1a_valid_r && stall_c);
+      assign p1a_en_c      = !stall_c && p0b_valid_r;
       assign p1a_en_s0_c   = !((p1a_valid_r && stall_c) || p0b_valid_n_r);
       assign p1a_en_s1_c   = !((p1a_valid_r && stall_c) || p0b_fma_cmp_n_r);
       assign p1a_en_s2_c   = !((p1a_valid_r && stall_c) || p0b_is_fma_n_r);
 
-      assign p1b_en_c      = !(p1b_valid_r && stall_c);
+      assign p1b_en_c      = !stall_c && p1a_valid_r;
       assign p1b_en_pa_c   = !((p1b_valid_r && stall_c) || p1a_valid_n_r);
       assign p1b_en_fma_c  = !((p1b_valid_r && stall_c) || p1a_is_fma_n_r);
 
-      assign p2a1_en_c     = !(p2a1_valid_r && stall_c);
+      assign p2a1_en_c     = !stall_c && p1b_valid_r;
       assign p2a1_en_big_c = !((p2a1_valid_r && stall_c) || p1b_valid_n_r);
       assign p2a1_en_sml_c = !((p2a1_valid_r && stall_c) || p1b_is_fma_n_r);
 
-      assign p2a2_en_c     = !(p2a2_valid_r && stall_c);
+      assign p2a2_en_c     = !stall_c && p2a1_valid_r;
       assign p2a2_en_opa_c = !((p2a2_valid_r && stall_c) || p2a1_valid_n_r);
       assign p2a2_en_opb_c = !((p2a2_valid_r && stall_c) || p2a1_is_fma_n_r);
 
-      assign p2b_en_c      = !(p2b_valid_r && stall_c);
+      assign p2b_en_c      = !stall_c && p2a2_valid_r;
       assign p2b_en_sum_c  = !((p2b_valid_r && stall_c) || p2a2_valid_n_r);
 
-      assign p3a_en_c      = !(p3a_valid_r && stall_c);
+      assign p3a_en_c      = !stall_c && p2b_valid_r;
       assign p3a_en_v_c    = !((p3a_valid_r && stall_c) || p2b_valid_n_r);
 
-      assign p3b_en_c      = !(p3b_valid_r && stall_c);
+      assign p3b_en_c      = !stall_c && (p3a_valid_r || ds_sel_p3b_c);
       assign p3b_en_sig_c  = !((p3b_valid_r && stall_c) || (p3a_valid_n_r && !ds_sel_p3b_c));
 
-      assign p3c_en_c      = !(p3c_valid_r && stall_c);
+      assign p3c_en_c      = !stall_c && p3b_valid_r;
       assign p3c_en_q_c    = !((p3c_valid_r && stall_c) || p3b_valid_n_r);
 
-      assign res_en_c      = !(res_valid_r && stall_c);
+      assign res_en_c      = !stall_c && p3c_valid_r;
       assign res_en_d_c    = !((res_valid_r && stall_c) || p3c_valid_n_r);
 
       // Unused standard S2/S3 stubs tied cleanly
@@ -3859,61 +3863,61 @@ module mosaic_fpu #(
             p3b_valid_n_r   <= ~(p3a_live_c || (ds_to_p3b_c && !ds_pflush_c));
             p3a_valid_r     <= p2b_live_c;
             p3a_valid_n_r   <= ~p2b_live_c;
-            p3a_is_fma_r    <= p2b_is_fma_r;
+            p3a_is_fma_r    <= p2b_live_c && p2b_is_fma_r;
             p2b_valid_r     <= p2a2_live_c;
             p2b_valid_n_r   <= ~p2a2_live_c;
-            p2b_is_fma_r    <= p2a2_is_fma_r ? 1'b1 : p2a2_r.needs_norm;
+            p2b_is_fma_r    <= p2a2_live_c && (p2a2_is_fma_r ? 1'b1 : p2a2_r.needs_norm);
             p2a2_valid_r    <= p2a1_live_c;
             p2a2_valid_n_r  <= ~p2a1_live_c;
-            p2a2_is_fma_r   <= p2a1_is_fma_r;
+            p2a2_is_fma_r   <= p2a1_live_c && p2a1_is_fma_r;
             p2a1_valid_r    <= p1b_live_c;
             p2a1_valid_n_r  <= ~p1b_live_c;
-            p2a1_is_fma_r   <= p1b_is_fma_r;
-            p2a1_is_fma_n_r <= ~p1b_is_fma_r;
+            p2a1_is_fma_r   <= p1b_live_c && p1b_is_fma_r;
+            p2a1_is_fma_n_r <= ~(p1b_live_c && p1b_is_fma_r);
             p1b_valid_r     <= p1a_live_c;
             p1b_valid_n_r   <= ~p1a_live_c;
-            p1b_is_fma_r    <= p1a_is_fma_r;
-            p1b_is_fma_n_r  <= ~p1a_is_fma_r;
-            p1b_is_fi_r     <= p1a_is_fi_r;
+            p1b_is_fma_r    <= p1a_live_c && p1a_is_fma_r;
+            p1b_is_fma_n_r  <= ~(p1a_live_c && p1a_is_fma_r);
+            p1b_is_fi_r     <= p1a_live_c && p1a_is_fi_r;
             p1a_valid_r     <= p0b_live_c;
             p1a_valid_n_r   <= ~p0b_live_c;
-            p1a_is_fma_r    <= p0b_is_fma_r;
-            p1a_is_fma_n_r  <= ~p0b_is_fma_r;
-            p1a_is_fi_r     <= p0b_is_fi_r;
-            p1a_is_cmp_r    <= p0b_is_cmp_r;
-            p1a_is_rod_r    <= p0b_is_rod_r;
-            p1a_is_est_r    <= p0b_is_est_c;
+            p1a_is_fma_r    <= p0b_live_c && p0b_is_fma_r;
+            p1a_is_fma_n_r  <= ~(p0b_live_c && p0b_is_fma_r);
+            p1a_is_fi_r     <= p0b_live_c && p0b_is_fi_r;
+            p1a_is_cmp_r    <= p0b_live_c && p0b_is_cmp_r;
+            p1a_is_rod_r    <= p0b_live_c && p0b_is_rod_r;
+            p1a_is_est_r    <= p0b_live_c && p0b_is_est_c;
             p0b_valid_r     <= p0a_live_c;
             p0b_valid_n_r   <= ~p0a_live_c;
-            p0b_is_fma_r    <= p0a_is_fma_r;
-            p0b_is_fma_n_r  <= ~p0a_is_fma_r;
-            p0b_fma_cmp_n_r <= ~(p0a_is_fma_r || p0a_is_cmp_r);
-            p0b_uses_rnd_r  <= p0a_uses_rnd_r;
-            p0b_is_fi_r     <= p0a_is_fi_r;
-            p0b_is_cmp_r    <= p0a_is_cmp_r;
-            p0b_is_rod_r    <= p0a_is_rod_r;
+            p0b_is_fma_r    <= p0a_live_c && p0a_is_fma_r;
+            p0b_is_fma_n_r  <= ~(p0a_live_c && p0a_is_fma_r);
+            p0b_fma_cmp_n_r <= ~(p0a_live_c && (p0a_is_fma_r || p0a_is_cmp_r));
+            p0b_uses_rnd_r  <= p0a_live_c && p0a_uses_rnd_r;
+            p0b_is_fi_r     <= p0a_live_c && p0a_is_fi_r;
+            p0b_is_cmp_r    <= p0a_live_c && p0a_is_cmp_r;
+            p0b_is_rod_r    <= p0a_live_c && p0a_is_rod_r;
             p0a_valid_r     <= accept_pipe_c;
             p0a_valid_n_r   <= ~accept_pipe_c;
-            p0a_is_fma_r    <= op_uses_fma_c;
-            p0a_is_fma_n_r  <= ~op_uses_fma_c;
-            p0a_fma_cmp_n_r <= ~(op_uses_fma_c || op_is_cmp_c);
-            p0a_uses_rnd_r  <= op_uses_rnd_pipe_c;
-            p0a_is_fi_r     <= op_is_round_c || op_is_cvtmod_c || (req_op_i == mosaic_pkg::FP_CVT_FI);
-            p0a_is_fi_n_r   <= ~(op_is_round_c || op_is_cvtmod_c || (req_op_i == mosaic_pkg::FP_CVT_FI));
-            p0a_is_cmp_r    <= op_is_cmp_c;
-            p0a_is_rod_r    <= op_is_rod_c;
+            p0a_is_fma_r    <= accept_pipe_c && op_uses_fma_c;
+            p0a_is_fma_n_r  <= ~(accept_pipe_c && op_uses_fma_c);
+            p0a_fma_cmp_n_r <= ~(accept_pipe_c && (op_uses_fma_c || op_is_cmp_c));
+            p0a_uses_rnd_r  <= accept_pipe_c && op_uses_rnd_pipe_c;
+            p0a_is_fi_r     <= accept_pipe_c && (op_is_round_c || op_is_cvtmod_c || (req_op_i == mosaic_pkg::FP_CVT_FI));
+            p0a_is_fi_n_r   <= ~(accept_pipe_c && (op_is_round_c || op_is_cvtmod_c || (req_op_i == mosaic_pkg::FP_CVT_FI)));
+            p0a_is_cmp_r    <= accept_pipe_c && op_is_cmp_c;
+            p0a_is_rod_r    <= accept_pipe_c && op_is_rod_c;
           end else begin
             if (res_pflush_c)  res_valid_r  <= 1'b0;
             if (p3c_pflush_c)  begin p3c_valid_r  <= 1'b0; p3c_valid_n_r  <= 1'b1; end
             if (p3b_pflush_c)  begin p3b_valid_r  <= 1'b0; p3b_valid_n_r  <= 1'b1; end
-            if (p3a_pflush_c)  begin p3a_valid_r  <= 1'b0; p3a_valid_n_r  <= 1'b1; end
-            if (p2b_pflush_c)  begin p2b_valid_r  <= 1'b0; p2b_valid_n_r  <= 1'b1; end
-            if (p2a2_pflush_c) begin p2a2_valid_r <= 1'b0; p2a2_valid_n_r <= 1'b1; end
-            if (p2a1_pflush_c) begin p2a1_valid_r <= 1'b0; p2a1_valid_n_r <= 1'b1; end
-            if (p1b_pflush_c)  begin p1b_valid_r  <= 1'b0; p1b_valid_n_r  <= 1'b1; end
-            if (p1a_pflush_c)  begin p1a_valid_r  <= 1'b0; p1a_valid_n_r  <= 1'b1; end
-            if (p0b_pflush_c)  begin p0b_valid_r  <= 1'b0; p0b_valid_n_r  <= 1'b1; end
-            if (p0a_pflush_c)  begin p0a_valid_r  <= 1'b0; p0a_valid_n_r  <= 1'b1; end
+            if (p3a_pflush_c)  begin p3a_valid_r  <= 1'b0; p3a_valid_n_r  <= 1'b1; p3a_is_fma_r <= 1'b0; end
+            if (p2b_pflush_c)  begin p2b_valid_r  <= 1'b0; p2b_valid_n_r  <= 1'b1; p2b_is_fma_r <= 1'b0; end
+            if (p2a2_pflush_c) begin p2a2_valid_r <= 1'b0; p2a2_valid_n_r <= 1'b1; p2a2_is_fma_r <= 1'b0; end
+            if (p2a1_pflush_c) begin p2a1_valid_r <= 1'b0; p2a1_valid_n_r <= 1'b1; p2a1_is_fma_r <= 1'b0; p2a1_is_fma_n_r <= 1'b1; end
+            if (p1b_pflush_c)  begin p1b_valid_r  <= 1'b0; p1b_valid_n_r  <= 1'b1; p1b_is_fma_r  <= 1'b0; p1b_is_fma_n_r  <= 1'b1; p1b_is_fi_r <= 1'b0; end
+            if (p1a_pflush_c)  begin p1a_valid_r  <= 1'b0; p1a_valid_n_r  <= 1'b1; p1a_is_fma_r  <= 1'b0; p1a_is_fma_n_r  <= 1'b1; p1a_is_fi_r <= 1'b0; p1a_is_cmp_r <= 1'b0; p1a_is_rod_r <= 1'b0; p1a_is_est_r <= 1'b0; end
+            if (p0b_pflush_c)  begin p0b_valid_r  <= 1'b0; p0b_valid_n_r  <= 1'b1; p0b_is_fma_r  <= 1'b0; p0b_is_fma_n_r  <= 1'b1; p0b_fma_cmp_n_r <= 1'b1; p0b_uses_rnd_r <= 1'b0; p0b_is_fi_r <= 1'b0; p0b_is_cmp_r <= 1'b0; p0b_is_rod_r <= 1'b0; end
+            if (p0a_pflush_c)  begin p0a_valid_r  <= 1'b0; p0a_valid_n_r  <= 1'b1; p0a_is_fma_r  <= 1'b0; p0a_is_fma_n_r  <= 1'b1; p0a_fma_cmp_n_r <= 1'b1; p0a_uses_rnd_r <= 1'b0; p0a_is_fi_r <= 1'b0; p0a_is_fi_n_r <= 1'b1; p0a_is_cmp_r <= 1'b0; p0a_is_rod_r <= 1'b0; end
           end
 
           ds_is_sqrt_r   <=  ds_sqrt_next_c;

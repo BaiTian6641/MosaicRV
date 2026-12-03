@@ -558,29 +558,45 @@ module mosaic_alu #(
   // =========================================================================
   // 4. SHARED O(log 64) LZC TREE (CLZ/CTZ/CLZW/CTZW) & CSA CPOP TREE
   // =========================================================================
+  // Operand isolation (OI-6): clamp lzc_in/cpop_in to 0 unless a matching
+  // bit-count op is active (off the ADD/SUB/SLT critical path).
+  logic        is_lzc_op_c, is_cpop_op_c;
   logic [63:0] lzc_in, cpop_in;
   logic [6:0]  lzc_v, cpop_v;
 
+  assign is_lzc_op_c  = !ext_valid_i &&
+                        ((op == mosaic_pkg::ALU_CLZ)  || (op == mosaic_pkg::ALU_CTZ) ||
+                         (op == mosaic_pkg::ALU_CLZW) || (op == mosaic_pkg::ALU_CTZW));
+  assign is_cpop_op_c = !ext_valid_i &&
+                        ((op == mosaic_pkg::ALU_CPOP) || (op == mosaic_pkg::ALU_CPOPW));
+
   always_comb begin : shared_bitcnt_prep
-    lzc_in  = a;
-    cpop_in = a;
-    case (op)
-      mosaic_pkg::ALU_CLZ:   lzc_in  = a;
-      mosaic_pkg::ALU_CTZ:   lzc_in  = bitrev64(a);
+    lzc_in  = 64'd0;
+    cpop_in = 64'd0;
+    if (is_lzc_op_c) begin
+      case (op)
+        mosaic_pkg::ALU_CLZ:   lzc_in = a;
+        mosaic_pkg::ALU_CTZ:   lzc_in = bitrev64(a);
 `ifdef MOSAIC_ALU_MUTANT_WORD_COUNTS_FULL_WIDTH
-      mosaic_pkg::ALU_CLZW:  lzc_in  = a;
-      mosaic_pkg::ALU_CTZW:  lzc_in  = bitrev64(a);
-      mosaic_pkg::ALU_CPOPW: cpop_in = a;
+        mosaic_pkg::ALU_CLZW:  lzc_in = a;
+        mosaic_pkg::ALU_CTZW:  lzc_in = bitrev64(a);
 `else
-      mosaic_pkg::ALU_CLZW:  lzc_in  = {a_low, 32'hFFFF_FFFF};
-      mosaic_pkg::ALU_CTZW:  lzc_in  = {bitrev32(a_low), 32'hFFFF_FFFF};
-      mosaic_pkg::ALU_CPOPW: cpop_in = a_zx;
+        mosaic_pkg::ALU_CLZW:  lzc_in = {a_low, 32'hFFFF_FFFF};
+        mosaic_pkg::ALU_CTZW:  lzc_in = {bitrev32(a_low), 32'hFFFF_FFFF};
 `endif
-      default: begin
-        lzc_in  = a;
-        cpop_in = a;
-      end
-    endcase
+        default:               lzc_in = 64'd0;
+      endcase
+    end
+    if (is_cpop_op_c) begin
+      case (op)
+`ifdef MOSAIC_ALU_MUTANT_WORD_COUNTS_FULL_WIDTH
+        mosaic_pkg::ALU_CPOPW: cpop_in = a;
+`else
+        mosaic_pkg::ALU_CPOPW: cpop_in = a_zx;
+`endif
+        default:               cpop_in = a;
+      endcase
+    end
   end
 
   assign lzc_v  = lzc64_tree(lzc_in);
@@ -640,20 +656,24 @@ module mosaic_alu #(
 
   // Zbkx: single shared 16x16 nibble crossbar serving both xperm4 and xperm8
   if (ENABLE_ZBKX) begin : g_zbkx
-    logic is_xperm8;
-    assign is_xperm8 = (ext_op_i == EXT_XPERM8);
+    logic            is_xperm_op, is_xperm8;
+    logic [XLEN-1:0] xperm_a_in, xperm_b_in;
+    assign is_xperm_op = ext_valid_i && ((ext_op_i == EXT_XPERM4) || (ext_op_i == EXT_XPERM8));
+    assign is_xperm8   = (ext_op_i == EXT_XPERM8);
+    assign xperm_a_in  = is_xperm_op ? a : LOGIC_ZERO;
+    assign xperm_b_in  = is_xperm_op ? b : LOGIC_ZERO;
     always_comb begin : zbkx_crossbar
       for (int nib = 0; nib < 16; nib++) begin
         logic [3:0] idx_v;
         logic       oob_v;
         if (is_xperm8) begin
-          idx_v = {b[(nib >> 1)*8 +: 3], nib[0]};
-          oob_v = |b[(nib >> 1)*8 + 3 +: 5];
+          idx_v = {xperm_b_in[(nib >> 1)*8 +: 3], nib[0]};
+          oob_v = |xperm_b_in[(nib >> 1)*8 + 3 +: 5];
         end else begin
-          idx_v = b[nib*4 +: 4];
+          idx_v = xperm_b_in[nib*4 +: 4];
           oob_v = 1'b0;
         end
-        zbkx_result[nib*4 +: 4] = oob_v ? 4'd0 : select_nib16(a, idx_v);
+        zbkx_result[nib*4 +: 4] = oob_v ? 4'd0 : select_nib16(xperm_a_in, idx_v);
       end
     end
   end else begin : g_no_zbkx
@@ -661,12 +681,18 @@ module mosaic_alu #(
   end
 
   // Zbc: single shared Karatsuba clmul64_lo serving clmul/clmulh/clmulr via bitrev64
+  // Operand isolation (OI-6): clamp Karatsuba tree inputs to 0 unless EXT_CLMUL* active.
   if (ENABLE_ZBC) begin : g_zbc
-    logic        is_clmul_rev;
-    logic [63:0] clmul_a_in, clmul_b_in, clmul_raw, clmul_rev_out;
+    logic        is_clmul_op, is_clmul_rev;
+    logic [63:0] clmul_a_raw, clmul_b_raw, clmul_a_in, clmul_b_in, clmul_raw, clmul_rev_out;
+    assign is_clmul_op   = ext_valid_i &&
+                           ((ext_op_i == EXT_CLMUL) || (ext_op_i == EXT_CLMULH) ||
+                            (ext_op_i == EXT_CLMULR));
     assign is_clmul_rev  = (ext_op_i == EXT_CLMULH) || (ext_op_i == EXT_CLMULR);
-    assign clmul_a_in    = is_clmul_rev ? bitrev64(a) : a;
-    assign clmul_b_in    = is_clmul_rev ? bitrev64(b) : b;
+    assign clmul_a_raw   = is_clmul_op ? a : 64'd0;
+    assign clmul_b_raw   = is_clmul_op ? b : 64'd0;
+    assign clmul_a_in    = is_clmul_rev ? bitrev64(clmul_a_raw) : clmul_a_raw;
+    assign clmul_b_in    = is_clmul_rev ? bitrev64(clmul_b_raw) : clmul_b_raw;
     assign clmul_raw     = clmul64_lo(clmul_a_in, clmul_b_in);
     assign clmul_rev_out = bitrev64(clmul_raw);
     always_comb begin : zbc_select

@@ -219,15 +219,23 @@ module mosaic_muldiv (
                       (req_op_i == mosaic_pkg::MD_MULHSU) ||
                       (req_op_i == mosaic_pkg::MD_MULHU);
 
-  assign acc_a_eff    = acc_w ? {32'd0, req_a_i[31:0]} : req_a_i;
-  assign acc_b_eff    = acc_w ? {32'd0, req_b_i[31:0]} : req_b_i;
-  assign acc_a_sign   = acc_w ? req_a_i[31] : req_a_i[63];
-  assign acc_b_sign   = acc_w ? req_b_i[31] : req_b_i[63];
+  // Operand isolation (OI-5): gate req_a_i/req_b_i at acceptance so idle and
+  // busy cycles do not toggle the dual 64-bit negation adders or zero-detect.
+  logic        acc_en_c;
+  logic [63:0] acc_req_a_c, acc_req_b_c;
+  assign acc_en_c     = req_valid_i && (state_r == ST_IDLE);
+  assign acc_req_a_c  = acc_en_c ? req_a_i : 64'd0;
+  assign acc_req_b_c  = acc_en_c ? req_b_i : 64'd0;
+
+  assign acc_a_eff    = acc_w ? {32'd0, acc_req_a_c[31:0]} : acc_req_a_c;
+  assign acc_b_eff    = acc_w ? {32'd0, acc_req_b_c[31:0]} : acc_req_b_c;
+  assign acc_a_sign   = acc_w ? acc_req_a_c[31] : acc_req_a_c[63];
+  assign acc_b_sign   = acc_w ? acc_req_b_c[31] : acc_req_b_c[63];
   assign acc_a_neg    = acc_sig_a && acc_a_sign;
   assign acc_b_neg    = acc_sig_b && acc_b_sign;
-  assign acc_mul_a    = acc_w ? {{33{acc_a_neg}}, req_a_i[31:0]} : {acc_a_neg, req_a_i};
-  assign acc_a_inv    = acc_w ? {32'd0, ~req_a_i[31:0]} : ~req_a_i;
-  assign acc_b_inv    = acc_w ? {32'd0, ~req_b_i[31:0]} : ~req_b_i;
+  assign acc_mul_a    = acc_w ? {{33{acc_a_neg}}, acc_req_a_c[31:0]} : {acc_a_neg, acc_req_a_c};
+  assign acc_a_inv    = acc_w ? {32'd0, ~acc_req_a_c[31:0]} : ~acc_req_a_c;
+  assign acc_b_inv    = acc_w ? {32'd0, ~acc_req_b_c[31:0]} : ~acc_req_b_c;
   assign acc_a_mag    = acc_a_neg ? mask_w(acc_a_inv + 64'd1, acc_w) : acc_a_eff;
   assign acc_b_mag    = acc_b_neg ? mask_w(acc_b_inv + 64'd1, acc_w) : acc_b_eff;
   assign acc_dsh      = acc_w ? {acc_a_mag[31:0], 32'd0} : acc_a_mag;
@@ -328,7 +336,12 @@ module mosaic_muldiv (
   logic [16:0] mul_lo17;
 
   always_comb begin : booth_csa_mul_step
+    logic        mul_fast_en;
     logic [15:0] b_slice;
+    logic        booth_prev_eff;
+    logic [64:0] op_a_eff;
+    logic [65:0] csa_s_eff, csa_c_eff;
+    logic        c_shift_eff;
     logic [65:0] inv_pp [8];
     logic [7:0]  cin_pp;
     logic [7:0]  sgn_pp;
@@ -340,19 +353,28 @@ module mosaic_muldiv (
     logic [81:0] s3a, c3a, s3b, c3b;
     logic [81:0] s4a, c4a;
 
-    b_slice = mplier_r[15:0];
+    // Operand isolation (OI-5): clamp Booth-CSA inputs to 0 outside fast ST_MUL
+    // so the 82-bit Radix-4 Booth + 5-stage Wallace CSA tree has 0% switching
+    // across all 64 ST_DIV cycles, legacy 1-bit ST_MUL, ST_IDLE, and ST_DONE.
+    mul_fast_en    = (state_r == ST_MUL) && fast_mul_r;
+    b_slice        = mul_fast_en ? mplier_r[15:0] : 16'd0;
+    booth_prev_eff = mul_fast_en ? booth_prev_r   : 1'b0;
+    op_a_eff       = mul_fast_en ? op_a_r         : 65'd0;
+    csa_s_eff      = mul_fast_en ? csa_s_r        : 66'd0;
+    csa_c_eff      = mul_fast_en ? csa_c_r        : 66'd0;
+    c_shift_eff    = mul_fast_en ? c_shift_r      : 1'b0;
 
     for (int k = 0; k < 8; k++) begin
       logic [2:0]  y_v;
       logic        neg_v, one_v, two_v;
       logic [65:0] mag_v;
-      y_v   = {b_slice[2*k + 1], b_slice[2*k], (k == 0) ? booth_prev_r : b_slice[2*k - 1]};
+      y_v   = {b_slice[2*k + 1], b_slice[2*k], (k == 0) ? booth_prev_eff : b_slice[2*k - 1]};
       neg_v = y_v[2] & ~(y_v[1] & y_v[0]);
       one_v = y_v[1] ^ y_v[0];
       two_v = (~y_v[2] & y_v[1] & y_v[0]) | (y_v[2] & ~y_v[1] & ~y_v[0]);
 
-      if (one_v)      mag_v = {op_a_r[64], op_a_r[64:0]};
-      else if (two_v) mag_v = {op_a_r[64:0], 1'b0};
+      if (one_v)      mag_v = {op_a_eff[64], op_a_eff[64:0]};
+      else if (two_v) mag_v = {op_a_eff[64:0], 1'b0};
       else            mag_v = 66'd0;
 
       inv_pp[k] = neg_v ? ~mag_v : mag_v;
@@ -361,11 +383,11 @@ module mosaic_muldiv (
     end
 
     // Unsigned multiplier MSB correction (+A << 16 on final fast cycle if !sig_b_r)
-    pp8_en  = last_step_r && !sig_b_r && b_slice[15];
-    pp8_val = pp8_en ? {op_a_r[64], op_a_r[64:0]} : 66'd0;
+    pp8_en  = mul_fast_en && last_step_r && !sig_b_r && b_slice[15];
+    pp8_val = pp8_en ? {op_a_eff[64], op_a_eff[64:0]} : 66'd0;
 
     // 82-bit sign-extension-eliminated rows (positive +2^81 bias keeps sum in [0, 2^82)!):
-    //   r1..7 pack cin_pp[0..6]; r8 packs pp8, cin_pp[7] at [14], c_shift_r at [0].
+    //   r1..7 pack cin_pp[0..6]; r8 packs pp8, cin_pp[7] at [14], c_shift_eff at [0].
     r0    = {14'd0, ~sgn_pp[0], sgn_pp[0], sgn_pp[0], inv_pp[0][64:0]};
     r1    = {13'd0, 1'b1, ~sgn_pp[1], inv_pp[1][64:0], 1'b0, cin_pp[0]};
     r2    = {11'd0, 1'b1, ~sgn_pp[2], inv_pp[2][64:0], 1'b0, cin_pp[1], 2'd0};
@@ -374,9 +396,9 @@ module mosaic_muldiv (
     r5    = { 5'd0, 1'b1, ~sgn_pp[5], inv_pp[5][64:0], 1'b0, cin_pp[4], 8'd0};
     r6    = { 3'd0, 1'b1, ~sgn_pp[6], inv_pp[6][64:0], 1'b0, cin_pp[5], 10'd0};
     r7    = { 1'b0, 1'b1, ~sgn_pp[7], inv_pp[7][64:0], 1'b0, cin_pp[6], 12'd0};
-    r8    = {pp8_val, 1'b0, cin_pp[7], 13'd0, c_shift_r};
-    cur_s = {16'd0, csa_s_r};
-    cur_c = {16'd0, csa_c_r};
+    r8    = {pp8_val, 1'b0, cin_pp[7], 13'd0, c_shift_eff};
+    cur_s = {16'd0, csa_s_eff};
+    cur_c = {16'd0, csa_c_eff};
 
     // Arrival-balanced 5-level 11->2 Wallace 3:2 CSA reduction tree (82 bits only!)
     s1a    = csa32_sum  (cur_s, cur_c, r8);

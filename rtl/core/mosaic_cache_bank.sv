@@ -657,7 +657,8 @@ module mosaic_cache_bank #(
 
   // --------------------------------------------------------- single 1RW SRAM control
   logic                       sram_we_c;
-  logic                       sram_re_c;
+  logic                       sram_tag_re_c;
+  logic                       sram_data_re_c;
   logic [BANK_IDX_BITS-1:0]   sram_set_c;
   logic [WAY_BITS-1:0]        sram_way_c;
   logic                       sram_wr_tag_c;
@@ -673,13 +674,14 @@ module mosaic_cache_bank #(
                          :                   inst_line_data_c;
 
   always_comb begin
-    sram_we_c     = 1'b0;
-    sram_re_c     = 1'b0;
-    sram_set_c    = s0_set_c;
-    sram_way_c    = '0;
-    sram_wr_tag_c = 1'b0;
-    sram_wtag_c   = e_line[inst_merge_idx_c][ADDR_WIDTH - 1 : OFFSET_BITS + 1 + BANK_IDX_BITS];
-    sram_wbe_c    = {LINE_BYTES{1'b0}};
+    sram_we_c      = 1'b0;
+    sram_tag_re_c  = 1'b0;
+    sram_data_re_c = 1'b0;
+    sram_set_c     = s0_set_c;
+    sram_way_c     = '0;
+    sram_wr_tag_c  = 1'b0;
+    sram_wtag_c    = e_line[inst_merge_idx_c][ADDR_WIDTH - 1 : OFFSET_BITS + 1 + BANK_IDX_BITS];
+    sram_wbe_c     = {LINE_BYTES{1'b0}};
 
     if (s1_st_wr_now_c) begin
       // S1 store hit: byte-masked write into hit way
@@ -717,27 +719,34 @@ module mosaic_cache_bank #(
         sram_way_c    = inst_cand_way_c;
         sram_wbe_c    = {LINE_BYTES{1'b1}};
       end else begin
-        // Valid victim (clean or dirty): 1-cycle sync read to get victim tag/data
-        sram_re_c  = 1'b1;
-        sram_set_c = inst_cand_set_c;
+        // Valid victim: read tag always; read data only if victim is dirty (WBB capture).
+        sram_tag_re_c  = 1'b1;
+        sram_data_re_c = inst_cand_dirty_c;
+        sram_set_c     = inst_cand_set_c;
       end
     end else if (state_q == ST_FLUSH_SCAN && bank_any_dirty_c && !wbb_valid_q) begin
-      sram_re_c  = 1'b1;
-      sram_set_c = next_dirty_set_c;
+      sram_tag_re_c  = 1'b1;
+      sram_data_re_c = 1'b1;
+      sram_set_c     = next_dirty_set_c;
     end else if (state_q == ST_INV_RD) begin
-      sram_re_c  = 1'b1;
-      sram_set_c = inv_set_c;
+      sram_tag_re_c  = 1'b1;
+      sram_data_re_c = 1'b1;
+      sram_set_c     = inv_set_c;
     end else if (state_q == ST_CBO_RD) begin
-      sram_re_c  = 1'b1;
-      sram_set_c = cbo_set_c;
+      sram_tag_re_c  = 1'b1;
+      sram_data_re_c = 1'b1;
+      sram_set_c     = cbo_set_c;
     end else if (sram_cbo_zero_c) begin
       sram_we_c  = 1'b1;
       sram_set_c = cbo_set_c;
       sram_way_c = cbo_way_c;
       sram_wbe_c = {LINE_BYTES{1'b1}};
     end else if (s0_accept_c) begin
-      sram_re_c  = 1'b1;
-      sram_set_c = s0_set_c;
+      // Store-Skip Data SRAM Read Gating (Power #5): Store hits write directly via
+      // byte-masked sram_wbe_c without RMW, so only Tag SRAM needs reading on S0 stores.
+      sram_tag_re_c  = 1'b1;
+      sram_data_re_c = !req_we_i;
+      sram_set_c     = s0_set_c;
     end
   end
 
@@ -762,7 +771,7 @@ module mosaic_cache_bank #(
           way_data_q[sram_set_c][b*8 +: 8] <= sram_wdata_c[b*8 +: 8];
         end
       end
-      if (!way_data_we_c && sram_re_c) begin
+      if (!way_data_we_c && sram_data_re_c) begin
         rdata_q <= way_data_q[sram_set_c];
       end
     end
@@ -770,7 +779,7 @@ module mosaic_cache_bank #(
     always_ff @(posedge clk) begin : g_tag_sram
       if (way_tag_we_c) begin
         way_tag_q[sram_set_c] <= sram_wtag_c;
-      end else if (sram_re_c) begin
+      end else if (sram_tag_re_c) begin
         rtag_q <= way_tag_q[sram_set_c];
       end
     end

@@ -366,10 +366,12 @@ module mosaic_fp_unit #(
   assign flush_eff = flush_i && FPU_FLUSH_ENABLE;
 
   // Each generated engine is strictly FIFO (in-order completion), owning up to
-  // FP_SLOTS concurrent in-flight operations (4 slots when PIPE_FMA=1 to
-  // sustain full 1-op/cycle pipelined throughput across the 3-stage FMA +
-  // output holding register). A compacting FIFO keeps the oldest live op at
-  // slot 0 even across partial flushes and identical synthetic ROB tags.
+  // FP_SLOTS concurrent in-flight operations. When PIPE_FMA_DEEP=1 (FP_SLOTS=16,
+  // 11-stage global-stall pipeline), a zero-shift non-compacting circular FIFO
+  // eliminates the 16-stage serial wr_idx adder and 16:1 dynamic mux cascade
+  // (head/tail advance via O(log 16) balanced priority trees across pflush).
+  // When !PIPE_FMA_DEEP (FP_SLOTS=1 or 4), a tiny gated slot table preserves
+  // elastic 3-stage behavior identically.
   localparam int unsigned FP_ENGINES = mosaic_cfg_pkg::MOSAIC_FP_UNITS;
   localparam int unsigned ENGINE_W   = (FP_ENGINES > 1) ? $clog2(FP_ENGINES) : 1;
   localparam int unsigned FP_SLOTS   = PIPE_FMA_DEEP ? 16 : (PIPE_FMA ? 4 : 1);
@@ -391,9 +393,60 @@ module mosaic_fp_unit #(
     FpuRobIsYounger = pflush_valid_i && (dist_v >= pflush_keep_i);
   endfunction
 
-  destination_t dst_q [FP_ENGINES][FP_SLOTS];
-  logic [FP_SLOTS-1:0]   dst_valid_q [FP_ENGINES];
-  logic [FP_SLOTS-1:0]   slot_pflush [FP_ENGINES];
+  // 4-stage barrel right-rotate on 16 bits: out[d] = v[(sh + d) % 16].
+  function automatic logic [15:0] fpu_rotr16(input logic [15:0] v, input logic [3:0] sh);
+    logic [15:0] s1, s2, s3;
+    s1         = sh[3] ? {v[7:0],  v[15:8]}  : v;
+    s2         = sh[2] ? {s1[3:0], s1[15:4]} : s1;
+    s3         = sh[1] ? {s2[1:0], s2[15:2]} : s2;
+    fpu_rotr16 = sh[0] ? {s3[0],   s3[15:1]} : s3;
+  endfunction
+
+  // O(log 16) balanced binary tree lowest-set-bit encoder (returns 0..15).
+  function automatic logic [3:0] fpu_ring_lsb16(input logic [15:0] m);
+    logic [7:0] v1, p1;
+    logic [3:0] v2;
+    logic [1:0] p2 [4];
+    logic       v3_lo;
+    logic [2:0] p3 [2];
+    for (int i = 0; i < 8; i++) begin
+      v1[i] = m[2*i] | m[2*i + 1];
+      p1[i] = ~m[2*i];
+    end
+    for (int i = 0; i < 4; i++) begin
+      v2[i] = v1[2*i] | v1[2*i + 1];
+      p2[i] = v1[2*i] ? {1'b0, p1[2*i]} : {1'b1, p1[2*i + 1]};
+    end
+    for (int i = 0; i < 2; i++) begin
+      p3[i] = v2[2*i] ? {1'b0, p2[2*i]} : {1'b1, p2[2*i + 1]};
+    end
+    v3_lo          = v2[0] | v2[1];
+    fpu_ring_lsb16 = v3_lo ? {1'b0, p3[0]} : {1'b1, p3[1]};
+  endfunction
+
+  // O(log 16) balanced binary tree highest-set-bit encoder (returns 0..15).
+  function automatic logic [3:0] fpu_ring_msb16(input logic [15:0] m);
+    logic [7:0] v1, p1;
+    logic [3:0] v2;
+    logic [1:0] p2 [4];
+    logic       v3_hi;
+    logic [2:0] p3 [2];
+    for (int i = 0; i < 8; i++) begin
+      v1[i] = m[2*i + 1] | m[2*i];
+      p1[i] = m[2*i + 1];
+    end
+    for (int i = 0; i < 4; i++) begin
+      v2[i] = v1[2*i + 1] | v1[2*i];
+      p2[i] = v1[2*i + 1] ? {1'b1, p1[2*i + 1]} : {1'b0, p1[2*i]};
+    end
+    for (int i = 0; i < 2; i++) begin
+      p3[i] = v2[2*i + 1] ? {1'b1, p2[2*i + 1]} : {1'b0, p2[2*i]};
+    end
+    v3_hi          = v2[3] | v2[2];
+    fpu_ring_msb16 = v3_hi ? {1'b1, p3[1]} : {1'b0, p3[0]};
+  endfunction
+
+  destination_t          engine_head_dst [FP_ENGINES];
   logic [FP_ENGINES-1:0] alloc_avail;
   logic [FP_ENGINES-1:0] wb_slot_hit;
   logic [FP_ENGINES-1:0] fpu_req_ready, fpu_res_valid, fpu_res_ready;
@@ -485,54 +538,157 @@ module mosaic_fp_unit #(
 
   generate
     for (genvar engine = 0; engine < FP_ENGINES; engine++) begin : g_fpu
-      destination_t        dst_next_c [FP_SLOTS];
-      logic [FP_SLOTS-1:0] dst_valid_next_c;
+      destination_t        dst_q [FP_SLOTS];
+      logic [FP_SLOTS-1:0] dst_valid_q;
+      logic [FP_SLOTS-1:0] slot_pflush;
+      destination_t        new_dst_c;
+      logic                req_fire_e_c;
+      logic                pop_en_c;
 
-      always_comb begin : fifo_status_comb
-        for (int unsigned s = 0; s < FP_SLOTS; s++) begin
-          slot_pflush[engine][s] = FPU_FLUSH_ENABLE && dst_valid_q[engine][s] &&
-                                   FpuRobIsYounger(dst_q[engine][s].rob_index);
-        end
-        alloc_avail[engine] = !dst_valid_q[engine][FP_SLOTS - 1];
-        wb_slot_hit[engine] = dst_valid_q[engine][0] && !slot_pflush[engine][0];
+      always_comb begin : new_dst_comb
+        req_fire_e_c        = fpu_req_valid[engine] && fpu_req_ready[engine];
+        pop_en_c            = fpu_res_valid[engine] && fpu_res_ready[engine] && wb_slot_hit[engine];
+        new_dst_c           = '0;
+        new_dst_c.tag       = req_dst_tag;
+        new_dst_c.gen       = req_dst_gen;
+        new_dst_c.rob_index = req_rob_index;
+        new_dst_c.fp        = req_dst_fp;
+        new_dst_c.fmt       = dst_single_c;
+        new_dst_c.half_fmt  = dst_half_c;
+        // Tag 0 names no physical destination, but still owes the ROB a WB.
+        new_dst_c.x0        = (req_dst_tag == {FPU_TAG_W{1'b0}});
       end
 
-      always_comb begin : fifo_next_comb
-        int unsigned wr_idx;
-        destination_t new_dst;
+      if (PIPE_FMA_DEEP) begin : g_ring16
+        // Non-compacting 16-slot circular FIFO: dst_q entries never shift!
+        // Only the 16-bit dst_valid_q bitmap and 4-bit head_q/tail_q pointers
+        // advance using O(log 16) balanced priority trees (eliminates the
+        // 16-stage serial wr_idx adder + 16:1 dynamic mux cascade).
+        logic [3:0]  head_q, tail_q;
+        logic [15:0] alive_m_c, alive_rot_c, dst_valid_next_c;
+        logic [3:0]  first_d_ge1_c, last_d_ge1_c, head_next_c, tail_next_c;
+        logic        surv_rot0_c, any_ge1_c, any_surv_c, fifo_upd_c;
 
-        for (int unsigned s = 0; s < FP_SLOTS; s++) begin
-          dst_valid_next_c[s] = 1'b0;
-          dst_next_c[s]       = '0;
+        always_comb begin : fifo_status_comb
+          for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+            slot_pflush[s] = FPU_FLUSH_ENABLE && dst_valid_q[s] &&
+                             FpuRobIsYounger(dst_q[s].rob_index);
+          end
+          alive_m_c           = dst_valid_q & ~slot_pflush;
+          alive_rot_c         = fpu_rotr16(alive_m_c, head_q);
+          alloc_avail[engine] = !dst_valid_q[tail_q];
+          wb_slot_hit[engine] = alive_rot_c[0];
         end
 
-        // Compact all surviving entries toward slot 0 (preserving exact FIFO order).
-        wr_idx = 0;
-        for (int unsigned s = 0; s < FP_SLOTS; s++) begin
-          logic pop_this;
-          pop_this = (s == 0) && fpu_res_valid[engine] && fpu_res_ready[engine] &&
-                     wb_slot_hit[engine];
-          if (dst_valid_q[engine][s] && !slot_pflush[engine][s] && !pop_this) begin
-            dst_valid_next_c[wr_idx] = 1'b1;
-            dst_next_c[wr_idx]       = dst_q[engine][s];
-            wr_idx                   = wr_idx + 1;
+        always_comb begin : fifo_next_comb
+          surv_rot0_c   = alive_rot_c[0] && !pop_en_c;
+          any_ge1_c     = |alive_rot_c[15:1];
+          any_surv_c    = surv_rot0_c || any_ge1_c;
+          first_d_ge1_c = fpu_ring_lsb16({alive_rot_c[15:1], 1'b0});
+          last_d_ge1_c  = fpu_ring_msb16({alive_rot_c[15:1], 1'b0});
+
+          for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+            dst_valid_next_c[s] = (alive_m_c[s] && !(pop_en_c && (4'(s) == head_q))) ||
+                                  (req_fire_e_c && (4'(s) == tail_q));
+          end
+
+          if (any_surv_c) begin
+            head_next_c = surv_rot0_c ? head_q : (head_q + first_d_ge1_c);
+            if (pflush_valid_i && FPU_FLUSH_ENABLE) begin
+              tail_next_c = head_q + (any_ge1_c ? last_d_ge1_c : 4'd0) + 4'd1;
+            end else begin
+              tail_next_c = req_fire_e_c ? (tail_q + 4'd1) : tail_q;
+            end
+          end else if (req_fire_e_c) begin
+            head_next_c = tail_q;
+            tail_next_c = tail_q + 4'd1;
+          end else begin
+            head_next_c = tail_q;
+            tail_next_c = tail_q;
+          end
+
+          fifo_upd_c = req_fire_e_c || pop_en_c || (|slot_pflush);
+        end
+
+        assign engine_head_dst[engine] = dst_q[head_q];
+
+        always_ff @(posedge clk) begin : dst_ctrl_ff
+          if (rst || flush_eff) begin
+            dst_valid_q <= '0;
+            head_q      <= 4'd0;
+            tail_q      <= 4'd0;
+          end else if (fifo_upd_c) begin
+            dst_valid_q <= dst_valid_next_c;
+            head_q      <= head_next_c;
+            tail_q      <= tail_next_c;
           end
         end
 
-        // Append newly accepted op at the tail.
-        new_dst           = '0;
-        new_dst.tag       = req_dst_tag;
-        new_dst.gen       = req_dst_gen;
-        new_dst.rob_index = req_rob_index;
-        new_dst.fp        = req_dst_fp;
-        new_dst.fmt       = dst_single_c;
-        new_dst.half_fmt  = dst_half_c;
-        // Tag 0 names no physical destination, but still owes the ROB a WB.
-        new_dst.x0        = (req_dst_tag == {FPU_TAG_W{1'b0}});
+        always_ff @(posedge clk) begin : dst_table_ff
+          if (rst) begin
+            for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+              dst_q[s] <= '0;
+            end
+          end else if (req_fire_e_c) begin
+            dst_q[tail_q] <= new_dst_c;
+          end
+        end
+      end else begin : g_compact_small
+        destination_t        dst_next_c [FP_SLOTS];
+        logic [FP_SLOTS-1:0] dst_valid_next_c;
+        logic                fifo_upd_c;
 
-        if (fpu_req_valid[engine] && fpu_req_ready[engine] && (wr_idx < FP_SLOTS)) begin
-          dst_valid_next_c[wr_idx] = 1'b1;
-          dst_next_c[wr_idx]       = new_dst;
+        always_comb begin : fifo_status_comb
+          for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+            slot_pflush[s] = FPU_FLUSH_ENABLE && dst_valid_q[s] &&
+                             FpuRobIsYounger(dst_q[s].rob_index);
+          end
+          alloc_avail[engine] = !dst_valid_q[FP_SLOTS - 1];
+          wb_slot_hit[engine] = dst_valid_q[0] && !slot_pflush[0];
+        end
+
+        always_comb begin : fifo_next_comb
+          int unsigned wr_idx;
+
+          for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+            dst_valid_next_c[s] = 1'b0;
+            dst_next_c[s]       = '0;
+          end
+
+          // Compact all surviving entries toward slot 0 (1 or 4 slots only).
+          wr_idx = 0;
+          for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+            logic pop_this;
+            pop_this = (s == 0) && pop_en_c;
+            if (dst_valid_q[s] && !slot_pflush[s] && !pop_this) begin
+              dst_valid_next_c[wr_idx] = 1'b1;
+              dst_next_c[wr_idx]       = dst_q[s];
+              wr_idx                   = wr_idx + 1;
+            end
+          end
+
+          if (req_fire_e_c && (wr_idx < FP_SLOTS)) begin
+            dst_valid_next_c[wr_idx] = 1'b1;
+            dst_next_c[wr_idx]       = new_dst_c;
+          end
+
+          fifo_upd_c = req_fire_e_c || pop_en_c || (|slot_pflush);
+        end
+
+        assign engine_head_dst[engine] = dst_q[0];
+
+        always_ff @(posedge clk) begin : dst_table_ff
+          if (rst || flush_eff) begin
+            dst_valid_q <= '0;
+            for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+              dst_q[s] <= '0;
+            end
+          end else if (fifo_upd_c) begin
+            dst_valid_q <= dst_valid_next_c;
+            for (int unsigned s = 0; s < FP_SLOTS; s++) begin
+              dst_q[s] <= dst_next_c[s];
+            end
+          end
         end
       end
 
@@ -581,20 +737,6 @@ module mosaic_fp_unit #(
           .pflush_keep_i    (pflush_keep_i)
       );
 /* verilator lint_on PINCONNECTEMPTY */
-
-      always_ff @(posedge clk) begin : dst_table_ff
-        if (rst || flush_eff) begin
-          dst_valid_q[engine] <= '0;
-          for (int unsigned s = 0; s < FP_SLOTS; s++) begin
-            dst_q[engine][s] <= '0;
-          end
-        end else begin
-          dst_valid_q[engine] <= dst_valid_next_c;
-          for (int unsigned s = 0; s < FP_SLOTS; s++) begin
-            dst_q[engine][s] <= dst_next_c[s];
-          end
-        end
-      end
     end
   endgenerate
 
@@ -625,9 +767,9 @@ module mosaic_fp_unit #(
 `ifdef MOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY
     // Real arbitration defect: a nonzero engine's result carries engine 0's
     // destination/format record instead of the record belonging to its winner.
-    wb_dst = dst_q[0][0];
+    wb_dst = engine_head_dst[0];
 `else
-    wb_dst = dst_q[res_sel][0];
+    wb_dst = engine_head_dst[res_sel];
 `endif
     wb_ev = '0;
     wb_ev.id.hart      = FPU_HART_W'(HART_ID);

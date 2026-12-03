@@ -374,37 +374,46 @@ module mosaic_cluster #(
   logic [CL_XLEN-1:0] fus_alu2_res_c [CL_FUS_LANES];
   generate
     for (genvar fl = 0; fl < CL_FUS_LANES; fl++) begin : g_alu_fus
+      logic               fus_alu2_en_l;
       logic [CL_XLEN-1:0] fus_alu2_a_l, fus_alu2_b_l;
+      logic [5:0]         fus_alu2_op_l;
       /* verilator lint_off UNUSEDSIGNAL */
       logic               fus_alu2_zero_l;
       /* verilator lint_on UNUSEDSIGNAL */
+      assign fus_alu2_en_l = iq_grant_valid[fl] && iq_grant_meta[fl].fus_alu2;
       always_comb begin
-        if (iq_grant_meta[fl].fus_alu2_dep_s1) begin
-          fus_alu2_a_l = alu_result[fl];
-        end else begin
-          case (iq_grant_meta[fl].fus_alu2_s1_sel)
-            2'd1:    fus_alu2_a_l = iq_grant_a[fl];
-            2'd2:    fus_alu2_a_l = iq_grant_b[fl];
-            2'd3:    fus_alu2_a_l = iq_grant_c[fl];
-            default: fus_alu2_a_l = {CL_XLEN{1'b0}};
-          endcase
-        end
-        if (iq_grant_meta[fl].fus_alu2_dep_s2) begin
-          fus_alu2_b_l = alu_result[fl];
-        end else begin
-          case (iq_grant_meta[fl].fus_alu2_s2_sel)
-            2'd1:    fus_alu2_b_l = iq_grant_a[fl];
-            2'd2:    fus_alu2_b_l = iq_grant_b[fl];
-            2'd3:    fus_alu2_b_l = iq_grant_c[fl];
-            default: fus_alu2_b_l = {{(CL_XLEN-12){iq_grant_meta[fl].fus_alu2_imm12[11]}},
-                                     iq_grant_meta[fl].fus_alu2_imm12};
-          endcase
+        fus_alu2_a_l  = {CL_XLEN{1'b0}};
+        fus_alu2_b_l  = {CL_XLEN{1'b0}};
+        fus_alu2_op_l = 6'd0;
+        if (fus_alu2_en_l) begin
+          fus_alu2_op_l = iq_grant_meta[fl].fus_alu2_op;
+          if (iq_grant_meta[fl].fus_alu2_dep_s1) begin
+            fus_alu2_a_l = alu_result[fl];
+          end else begin
+            case (iq_grant_meta[fl].fus_alu2_s1_sel)
+              2'd1:    fus_alu2_a_l = iq_grant_a[fl];
+              2'd2:    fus_alu2_a_l = iq_grant_b[fl];
+              2'd3:    fus_alu2_a_l = iq_grant_c[fl];
+              default: fus_alu2_a_l = {CL_XLEN{1'b0}};
+            endcase
+          end
+          if (iq_grant_meta[fl].fus_alu2_dep_s2) begin
+            fus_alu2_b_l = alu_result[fl];
+          end else begin
+            case (iq_grant_meta[fl].fus_alu2_s2_sel)
+              2'd1:    fus_alu2_b_l = iq_grant_a[fl];
+              2'd2:    fus_alu2_b_l = iq_grant_b[fl];
+              2'd3:    fus_alu2_b_l = iq_grant_c[fl];
+              default: fus_alu2_b_l = {{(CL_XLEN-12){iq_grant_meta[fl].fus_alu2_imm12[11]}},
+                                       iq_grant_meta[fl].fus_alu2_imm12};
+            endcase
+          end
         end
       end
       mosaic_alu #(.XLEN(CL_XLEN)) u_alu_fus (
           .a      (fus_alu2_a_l),
           .b      (fus_alu2_b_l),
-          .op     (iq_grant_meta[fl].fus_alu2_op),
+          .op     (fus_alu2_op_l),
           .result (fus_alu2_res_c[fl]),
           .zero   (fus_alu2_zero_l)
       );
@@ -648,11 +657,14 @@ module mosaic_cluster #(
   assign ins1_ready = iq_ins1_ready && !flush && !pflush_valid_i && (purge_state == ST_RUN);
 
   // ------------------------------------------------------------- shared out
+  // Operand isolation (OI-6): clamp shared MulDiv and FP operand buses to 0
+  // whenever no valid request is dispatched so integer ALU/branch cycles do
+  // not toggle downstream MulDiv/FP unpack and datapath cones.
   assign md_req_valid        = grant_fire[0] && is_md;
   assign md_req_op           = iq_grant_meta[0].md_op;
   assign md_req_w            = iq_grant_meta[0].md_w;
-  assign md_req_a            = iq_grant_a[0];
-  assign md_req_b            = iq_grant_b[0];
+  assign md_req_a            = md_req_valid ? iq_grant_a[0] : {CL_XLEN{1'b0}};
+  assign md_req_b            = md_req_valid ? iq_grant_b[0] : {CL_XLEN{1'b0}};
   assign md_req_rob_index    = iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W];
   assign md_req_rob_gen      = iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W];
   assign md_req_uop_index    = iq_grant_uop[0][CL_UOP_W-1:0];
@@ -661,7 +673,8 @@ module mosaic_cluster #(
   assign md_req_mac_valid_o  = iq_grant_meta[0].fus_mac;
   assign md_req_mac_addw_o   = iq_grant_meta[0].fus_mac_addw;
   assign md_req_mac_dst2_v_o = iq_grant_meta[0].fus_dst2_v;
-  assign md_req_mac_c_o      = iq_grant_c[0];
+  assign md_req_mac_c_o      = (md_req_valid && iq_grant_meta[0].fus_mac)
+                               ? iq_grant_c[0] : {CL_XLEN{1'b0}};
   assign md_req_dst2_tag_o   = iq_grant_meta[0].fus_dst2_tag;
   assign md_req_dst2_gen_o   = iq_grant_meta[0].fus_dst2_gen[CL_IGEN_W-1:0];
 
@@ -675,10 +688,12 @@ module mosaic_cluster #(
   assign fp_req_iw        = iq_grant_meta[0].fp_iw;
   assign fp_req_is        = iq_grant_meta[0].fp_is;
   // FLI carries its constant-table index in the decoded immediate.
-  assign fp_req_a         = iq_grant_meta[0].fp_op == mosaic_pkg::FP_FLI
-                            ? iq_grant_imm[0] : iq_grant_a[0];
-  assign fp_req_b         = iq_grant_b[0];
-  assign fp_req_c         = iq_grant_c[0];
+  assign fp_req_a         = fp_req_valid
+                            ? (iq_grant_meta[0].fp_op == mosaic_pkg::FP_FLI
+                               ? iq_grant_imm[0] : iq_grant_a[0])
+                            : {CL_XLEN{1'b0}};
+  assign fp_req_b         = fp_req_valid ? iq_grant_b[0] : {CL_XLEN{1'b0}};
+  assign fp_req_c         = fp_req_valid ? iq_grant_c[0] : {CL_XLEN{1'b0}};
   assign fp_req_rob_index = iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W];
   assign fp_req_rob_gen   = iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W];
   assign fp_req_uop_index = iq_grant_uop[0][CL_UOP_W-1:0];
