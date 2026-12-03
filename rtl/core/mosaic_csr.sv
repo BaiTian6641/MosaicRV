@@ -173,6 +173,10 @@ module mosaic_csr #(
     // per-hart architectural state, not a machine-wide constant: two harts that
     // both read 0 cannot be told apart by software.
     parameter logic [63:0] MHARTID_VALUE = mosaic_csr_pkg::MOSAIC_CSR_RESET_MHARTID,
+    // Wave 19B: Optional PMLEN=16 (PMM=2'b11) WARL support for Sv39/Sv48
+    // pointer masking (Smnpm/Ssnpm). Default 1'b0 preserves 100% bit-exact
+    // legacy p0..p3 / W4_STD WARL readback (PMM=2'b11 -> 2'b00).
+    parameter bit          PMM_PMLEN16_EN = 1'b0,
     localparam int unsigned RETIRE_COUNT_W =
         $clog2(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH + 1)
 ) (
@@ -512,7 +516,13 @@ module mosaic_csr #(
 `ifdef MOSAIC_CSR_MUTANT_PMM_NO_WARL
     return pmm;
 `else
-    return pmm == 2'b10 ? 2'b10 : 2'b00;
+    if (pmm == 2'b10) begin
+      return 2'b10;
+    end else if (PMM_PMLEN16_EN && (pmm == 2'b11)) begin
+      return 2'b11;
+    end else begin
+      return 2'b00;
+    end
 `endif
   endfunction
 

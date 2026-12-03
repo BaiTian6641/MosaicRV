@@ -31,8 +31,12 @@ module w4_chimera_mpu_top #(
     parameter logic [63:0]                RESET_PC        = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
     parameter w4_chimera_mpu_pkg::w4_sku_e  SKU           = w4_chimera_mpu_pkg::W4_DEFAULT_SKU,
     parameter w4_chimera_mpu_pkg::w4_node_e NODE          = w4_chimera_mpu_pkg::NODE_NANGATE45,
-    parameter bit                         ZTSO_SNOOP_EN   = w4_chimera_mpu_pkg::W4_ZTSO_SNOOP_EN,
-    parameter int unsigned                RST_SYNC_STAGES = 2,
+    parameter bit                         ZTSO_SNOOP_EN       = w4_chimera_mpu_pkg::W4_ZTSO_SNOOP_EN,
+    parameter int unsigned                RST_SYNC_STAGES     = 2,
+    // Wave 19B pruning controls (defaults derived from SKU; W4_STD/N1/SMT 100% unchanged)
+    parameter int unsigned                BR_CKPTS            = w4_chimera_mpu_pkg::w4_sku_br_ckpts(SKU),
+    parameter bit                         VEC_COMPACT_PIPE128 = w4_chimera_mpu_pkg::w4_sku_vec_compact_pipe128(SKU),
+    parameter bit                         GENERATE_UNCONV     = w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU),
     // Derived widths from canonical mosaic_cfg_pkg / mosaic_id_pkg
     localparam int unsigned XLEN          = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned FETCH_N       = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING,
@@ -165,10 +169,23 @@ module w4_chimera_mpu_top #(
   // Expose the exact elaborated mosaic_cfg_pkg geometry and check it against
   // the selected SKU so a build can never silently elaborate a 2-wide p3 core
   // under a W4-STD or W4-N1 SKU label.
-  localparam bit SKU_IS_N1 = (SKU == w4_chimera_mpu_pkg::SKU_N1);
+  localparam bit SKU_IS_N1    = (SKU == w4_chimera_mpu_pkg::SKU_N1);
+  localparam bit SKU_IS_130NM = (SKU == w4_chimera_mpu_pkg::SKU_130NM);
+  localparam int unsigned EXP_ROB_N = SKU_IS_130NM
+      ? w4_chimera_mpu_pkg::W4_130NM_ROB_ENTRIES
+      : w4_chimera_mpu_pkg::W4_ROB_ENTRIES;
   localparam int unsigned EXP_PRF_N = SKU_IS_N1
       ? w4_chimera_mpu_pkg::W4_N1_PRF_ENTRIES
-      : w4_chimera_mpu_pkg::W4_STD_PRF_ENTRIES;
+      : (SKU_IS_130NM
+         ? w4_chimera_mpu_pkg::W4_130NM_PRF_ENTRIES
+         : w4_chimera_mpu_pkg::W4_STD_PRF_ENTRIES);
+  localparam int unsigned EXP_LQ_N = SKU_IS_130NM
+      ? w4_chimera_mpu_pkg::W4_130NM_LQ_ENTRIES
+      : w4_chimera_mpu_pkg::W4_LQ_ENTRIES;
+  localparam bit EXP_SQ_OK = SKU_IS_130NM
+      ? (mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES == w4_chimera_mpu_pkg::W4_130NM_SQ_ENTRIES)
+      : ((mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES == w4_chimera_mpu_pkg::W4_SQ_ENTRIES) ||
+         (mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES == w4_chimera_mpu_pkg::W4_SQ_ENTRIES_ALT));
   localparam int unsigned EXP_FPU_N = SKU_IS_N1
       ? w4_chimera_mpu_pkg::W4_N1_FPU_UNITS
       : w4_chimera_mpu_pkg::W4_STD_FPU_UNITS;
@@ -180,11 +197,10 @@ module w4_chimera_mpu_top #(
       (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH   == w4_chimera_mpu_pkg::W4_RENAME_WIDTH) &&
       (mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH == w4_chimera_mpu_pkg::W4_DISPATCH_WIDTH) &&
       (mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH   == w4_chimera_mpu_pkg::W4_RETIRE_WIDTH) &&
-      (mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES    == w4_chimera_mpu_pkg::W4_ROB_ENTRIES) &&
+      (mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES    == EXP_ROB_N) &&
       (mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES == EXP_PRF_N) &&
-      (mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES     == w4_chimera_mpu_pkg::W4_LQ_ENTRIES) &&
-      ((mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES    == w4_chimera_mpu_pkg::W4_SQ_ENTRIES) ||
-       (mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES    == w4_chimera_mpu_pkg::W4_SQ_ENTRIES_ALT)) &&
+      (mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES     == EXP_LQ_N) &&
+      EXP_SQ_OK &&
       (mosaic_cfg_pkg::MOSAIC_LSU_UNITS      == w4_chimera_mpu_pkg::W4_LSU_UNITS) &&
       (mosaic_cfg_pkg::MOSAIC_FP_UNITS       == EXP_FPU_N) &&
       (mosaic_cfg_pkg::MOSAIC_VEC_LANES      == EXP_VPU_LANES);
@@ -288,9 +304,12 @@ module w4_chimera_mpu_top #(
   // ENABLE_PRED = 1'b0 inside canonical rtl/core/mosaic_core.sv.
   /* verilator lint_off PINCONNECTEMPTY */
   mosaic_core #(
-      .HART_ID    (HART_ID),
-      .RESET_PC   (RESET_PC),
-      .VEC_ENABLE (w4_chimera_mpu_pkg::W4_VEC_ENABLE)
+      .HART_ID             (HART_ID),
+      .RESET_PC            (RESET_PC),
+      .VEC_ENABLE          (w4_chimera_mpu_pkg::W4_VEC_ENABLE),
+      .BR_CKPTS            (BR_CKPTS),
+      .VEC_COMPACT_PIPE128 (VEC_COMPACT_PIPE128),
+      .GENERATE_UNCONV     (GENERATE_UNCONV)
   ) u_core (
       .clk                  (clk_i),
       .rst                  (rst_sync_c),
@@ -698,7 +717,8 @@ module w4_chimera_mpu_top #(
       .o_fe_policy_eff_o    (),
       .o_fe_fus_ext_ctr     (),
       .o_fe_lb_multibr_hit_ctr (),
-      .chimera_inj_ready_o     ()
+      .chimera_inj_ready_o     (),
+      .chimera_ztso_en_i       (ztso_force_en_i)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

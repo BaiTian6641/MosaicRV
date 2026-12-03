@@ -22,10 +22,13 @@ package w4_chimera_mpu_pkg;
   typedef enum logic [1:0] {
     SKU_STANDARD = 2'd0, // 1x 128-bit RVV 1.0 VPU lane (default single-thread MPU)
     SKU_N1       = 2'd1, // 2x 128-bit RVV 1.0 VPU lanes (high-throughput vector MPU)
-    SKU_SMT      = 2'd2  // Optional 2-thread adaptive SMT W4-Chimera-MPU-SMT (SMT_THREADS=2)
+    SKU_SMT      = 2'd2, // Optional 2-thread adaptive SMT W4-Chimera-MPU-SMT (SMT_THREADS=2)
+    SKU_130NM    = 2'd3  // Trimmed 130nm silicon profile (ROB=64, PRF=128, BR_CKPTS=4, PIPE128, no unconv)
   } w4_sku_e;
 
-`ifdef W4_DEFAULT_SKU_SMT
+`ifdef W4_DEFAULT_SKU_130NM
+  localparam w4_sku_e W4_DEFAULT_SKU = SKU_130NM;
+`elsif W4_DEFAULT_SKU_SMT
   localparam w4_sku_e W4_DEFAULT_SKU = SKU_SMT;
 `elsif W4_DEFAULT_SKU_N1
   localparam w4_sku_e W4_DEFAULT_SKU = SKU_N1;
@@ -68,6 +71,20 @@ package w4_chimera_mpu_pkg;
 
   localparam int unsigned W4_STD_VPU_LANES   = 1;
   localparam int unsigned W4_N1_VPU_LANES    = 2;
+
+  // Wave 19B W4_130NM trimmed geometry & pruning defaults (W4_STD/N1/SMT unchanged)
+  localparam int unsigned W4_130NM_ROB_ENTRIES         = 64;
+  localparam int unsigned W4_130NM_PRF_ENTRIES         = 128;
+  localparam int unsigned W4_130NM_LQ_ENTRIES          = 16;
+  localparam int unsigned W4_130NM_SQ_ENTRIES          = 16;
+  localparam int unsigned W4_130NM_IDEC_QUEUE_ENTRIES  = 16;
+  localparam int unsigned W4_130NM_IQ_ENTRIES          = 8;
+  localparam int unsigned W4_STD_BR_CKPTS              = 16;
+  localparam int unsigned W4_130NM_BR_CKPTS            = 4;
+  localparam bit          W4_STD_VEC_COMPACT_PIPE128   = 1'b0;
+  localparam bit          W4_130NM_VEC_COMPACT_PIPE128 = 1'b1;
+  localparam bit          W4_STD_GENERATE_UNCONV       = 1'b1;
+  localparam bit          W4_130NM_GENERATE_UNCONV     = 1'b0;
 
   // Mandatory product feature invariants for W4-Chimera-MPU
   localparam bit          W4_VEC_ENABLE      = 1'b1; // Mandatory RVV 1.0
@@ -135,6 +152,36 @@ package w4_chimera_mpu_pkg;
       case (sku)
         SKU_N1:  w4_sku_vpu_lanes = W4_N1_VPU_LANES;
         default: w4_sku_vpu_lanes = W4_STD_VPU_LANES;
+      endcase
+    end
+  endfunction
+
+  // Helper: Branch checkpoint count for the selected SKU
+  function automatic int unsigned w4_sku_br_ckpts(input w4_sku_e sku);
+    begin
+      case (sku)
+        SKU_130NM: w4_sku_br_ckpts = W4_130NM_BR_CKPTS;
+        default:   w4_sku_br_ckpts = W4_STD_BR_CKPTS;
+      endcase
+    end
+  endfunction
+
+  // Helper: Compact 128-bit VPU pipe enable for the selected SKU
+  function automatic bit w4_sku_vec_compact_pipe128(input w4_sku_e sku);
+    begin
+      case (sku)
+        SKU_130NM: w4_sku_vec_compact_pipe128 = W4_130NM_VEC_COMPACT_PIPE128;
+        default:   w4_sku_vec_compact_pipe128 = W4_STD_VEC_COMPACT_PIPE128;
+      endcase
+    end
+  endfunction
+
+  // Helper: Unconventional subsystem instantiation enable for the selected SKU
+  function automatic bit w4_sku_generate_unconv(input w4_sku_e sku);
+    begin
+      case (sku)
+        SKU_130NM: w4_sku_generate_unconv = W4_130NM_GENERATE_UNCONV;
+        default:   w4_sku_generate_unconv = W4_STD_GENERATE_UNCONV;
       endcase
     end
   endfunction

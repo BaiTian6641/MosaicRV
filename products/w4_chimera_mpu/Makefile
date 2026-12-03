@@ -17,6 +17,8 @@ COMM_RTL_DIR := $(REPO_ROOT)/rtl/common
 
 ifeq ($(SKU),W4_N1)
   SKU_DEFS   := -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_N1
+else ifeq ($(SKU),W4_130NM)
+  SKU_DEFS   := -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_130NM
 else
   SKU_DEFS   := -DW4_ENFORCE_SKU_GEOM
 endif
@@ -132,6 +134,7 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_vec_lsu.sv \
                 $(CORE_RTL_DIR)/mosaic_vec_rep.sv \
                 $(CORE_RTL_DIR)/mosaic_vec_restart.sv \
+                $(CORE_RTL_DIR)/mosaic_vpu_pipe128.sv \
                 $(CORE_RTL_DIR)/mosaic_vrf.sv \
                 $(CORE_RTL_DIR)/mosaic_wb_arbiter.sv \
                 $(CORE_RTL_DIR)/mosaic_core.sv

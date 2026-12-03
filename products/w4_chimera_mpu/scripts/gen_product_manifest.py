@@ -4,6 +4,8 @@
 Single source of truth:
   products/w4_chimera_mpu/config/w4_chimera_mpu_std.json  (SKU=W4_STD, W4_STD_SQ32)
   products/w4_chimera_mpu/config/w4_chimera_mpu_n1.json   (SKU=W4_N1)
+  products/w4_chimera_mpu/config/w4_chimera_mpu_smt.json  (SKU=W4_SMT)
+  products/w4_chimera_mpu/sku/w4_chimera_mpu_130nm.json   (SKU=W4_130NM)
 
 Synthesizes a sandboxed config overlay mirroring root `config/` with
 `geometry/p3.json` derived directly from the selected SKU JSON, runs the
@@ -54,6 +56,12 @@ SKU_SPECS = {
         "sku_enum_name": "SKU_SMT",
         "sq_override": None,
     },
+    "W4_130NM": {
+        "config_file": PROD_DIR / "sku" / "w4_chimera_mpu_130nm.json",
+        "sku_enum_val": 3,
+        "sku_enum_name": "SKU_130NM",
+        "sq_override": None,
+    },
 }
 
 
@@ -61,11 +69,12 @@ def build_p3_geometry_from_sku(sku_name: str, sku_cfg: dict, sq_override: int | 
     uarch = sku_cfg["microarchitecture"]
     caches = sku_cfg["caches"]
     sq_entries = int(sq_override) if sq_override is not None else int(uarch["sq_entries"])
+    cfg_rel = os.path.relpath(SKU_SPECS[sku_name]["config_file"], REPO_ROOT)
     return {
         "schema_version": 1,
         "profile": "p3",
         "source": (
-            f"Generated from products/w4_chimera_mpu/config/{SKU_SPECS[sku_name]['config_file'].name} "
+            f"Generated from {cfg_rel} "
             f"for SKU {sku_name} (4-wide W4-Chimera-MPU full RVA23U64+RVA23S64+RVV 1.0)"
         ),
         "frontend": {
@@ -74,7 +83,7 @@ def build_p3_geometry_from_sku(sku_name: str, sku_cfg: dict, sq_override: int | 
             "bpu_entries": 1024,
             "ras_entries": 16,
             "decode_width": int(uarch["decode_width"]),
-            "idec_queue_entries": 32,
+            "idec_queue_entries": int(uarch.get("idec_queue_entries", 32)),
             "target_quantum": 32,
         },
         "rename": {
@@ -93,7 +102,7 @@ def build_p3_geometry_from_sku(sku_name: str, sku_cfg: dict, sq_override: int | 
         },
         "fabric": {
             "clusters": int(uarch["clusters"]),
-            "iq_entries_per_cluster": 16,
+            "iq_entries_per_cluster": int(uarch.get("iq_entries_per_cluster", 16)),
             "alu_per_cluster": int(uarch["alu_per_cluster"]),
             "mul_div_units": int(uarch["muldiv_units"]),
             "fp_units": int(uarch["fpu_units"]),
@@ -213,6 +222,11 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
             "clusters": geom_dict["fabric"]["clusters"],
             "alu_per_cluster": geom_dict["fabric"]["alu_per_cluster"],
             "muldiv_units": geom_dict["fabric"]["mul_div_units"],
+            "idec_queue_entries": geom_dict["frontend"]["idec_queue_entries"],
+            "iq_entries_per_cluster": geom_dict["fabric"]["iq_entries_per_cluster"],
+            "br_ckpts": int(sku_cfg["microarchitecture"].get("br_ckpts", 16)),
+            "vec_compact_pipe128": int(bool(sku_cfg["microarchitecture"].get("vec_compact_pipe128", False))),
+            "generate_unconv": int(bool(sku_cfg["microarchitecture"].get("generate_unconv", True))),
         },
     }
     (out_dir / "sku_identity.json").write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
@@ -243,6 +257,11 @@ inline constexpr uint32_t    kSqEntries     = {eg['sq_entries']}u;
 inline constexpr uint32_t    kLsuUnits      = {eg['lsu_units']}u;
 inline constexpr uint32_t    kFpuUnits      = {eg['fpu_units']}u;
 inline constexpr uint32_t    kVpuLanes      = {eg['vpu_lanes']}u;
+inline constexpr uint32_t    kIdecQueueN    = {eg['idec_queue_entries']}u;
+inline constexpr uint32_t    kIqEntries     = {eg['iq_entries_per_cluster']}u;
+inline constexpr uint32_t    kBrCkpts       = {eg['br_ckpts']}u;
+inline constexpr uint32_t    kVecCompact128 = {eg['vec_compact_pipe128']}u;
+inline constexpr uint32_t    kGenUnconv     = {eg['generate_unconv']}u;
 }}  // namespace w4_sku_expected
 
 #endif  // W4_SKU_EXPECTED_H_

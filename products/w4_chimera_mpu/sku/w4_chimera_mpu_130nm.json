@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "product_name": "W4-Chimera-MPU-130NM",
+  "product_family": "MosaicRV MR-MPU-H",
+  "sku": "SKU_130NM",
+  "product_id_hex": "0x57344D50",
+  "version": "1.0",
+  "description": "Area-trimmed 130nm MosaicRV W4-Chimera-MPU SKU (W4_130NM): 4-wide out-of-order full RVA23U64 + RVA23S64 + mandatory RVV 1.0 MPU core tuned for open 130nm silicon (IHP SG13G2). Uses 64-entry ROB, 128-entry PRF, 16-entry LQ, 16-entry SQ, 2x8-entry IQ, 16-entry zero-shift ring decode queue, 4 branch checkpoints (BR_CKPTS=4), compact 1x128-bit pipelined VPU (VEC_COMPACT_PIPE128=1), compile-time pruned unconventional hooks (GENERATE_UNCONV=0), 32 KiB L1I + 32 KiB L1D 4-way 1RW SRAM caches, 16 PMP entries (minimum legal Priv v1.12 RVA23S64 count), and lean v25_seqcam32_1w_256 Chimera programmable frontend pairing.",
+  "isa": {
+    "xlen": 64,
+    "profiles": ["RVA23U64", "RVA23S64"],
+    "privilege_modes": ["M", "S", "H", "U"],
+    "virtual_memory": ["Bare", "Sv39", "Sv39x4", "Svade", "Svpbmt", "Svinval", "Svnapot"],
+    "mandatory_extensions": [
+      "I", "M", "A", "F", "D", "C", "B", "V",
+      "Zicsr", "Zifencei", "Zicntr", "Zihpm", "Zicond", "Zmmul",
+      "Zaamo", "Zalrsc", "Za64rs", "Zacas", "Zabha", "Zalasr", "Zawrs",
+      "Zba", "Zbb", "Zbs", "Zcb", "Zcmop", "Zimop",
+      "Zfa", "Zfhmin", "Zvfhmin", "Zvbb", "Zve64d", "Zkt", "Zvkt",
+      "Zic64b", "Zicbom", "Zicbop", "Zicboz", "Ziccif", "Ziccrse", "Ziccamoa", "Zicclsm",
+      "Zihintpause", "Zihintntl",
+      "Supm", "Ssnpm", "Smnpm", "Ztso"
+    ],
+    "ztso_mode": {
+      "csr_addr": "0x7C1",
+      "csr_name": "mcfg_ztso",
+      "reset_value": 0,
+      "default_memory_model": "RVWMO",
+      "dynamic_enable": true,
+      "chimera_guest_ztso_hook": true,
+      "rvwmo_overhead_pct": 0.0
+    },
+    "zacas_scope": {
+      "supported_widths": ["amocas.b", "amocas.h", "amocas.w", "amocas.d", "amocas.q"],
+      "amocas_q_pair_128b": "native_128b_verified"
+    }
+  },
+  "microarchitecture": {
+    "fetch_width": 4,
+    "decode_width": 4,
+    "idec_queue_entries": 16,
+    "rename_width": 4,
+    "dispatch_width": 4,
+    "retire_width": 4,
+    "pipe_rename": true,
+    "rob_entries": 64,
+    "prf_entries": 128,
+    "lq_entries": 16,
+    "sq_entries": 16,
+    "clusters": 2,
+    "iq_entries_per_cluster": 8,
+    "alu_per_cluster": 2,
+    "muldiv_units": 2,
+    "fpu_units": 1,
+    "scalar_fpu_pipe_fma_deep": true,
+    "lsu_units": 3,
+    "lsu_topology": "asymmetric_2_load_1_store",
+    "vec_enable": true,
+    "vlen_bits": 128,
+    "elen_bits": 64,
+    "vpu_lanes": 1,
+    "vec_compact_pipe128": true,
+    "vec_fp64_mode": "split_2phase_default_or_trap",
+    "br_ckpts": 4,
+    "generate_unconv": false,
+    "enable_pred_in_fetch": false,
+    "ztso_snoop_en": true,
+    "chimera_fusion_2to1": true,
+    "pmp_entries": 16,
+    "pmp_bound_note": "Priv v1.12 section 2.7.1 and config/schema/geometry.schema.json restrict pmp.entries to {0, 16, 64}; 16 is the minimum legal RVA23S64 count."
+  },
+  "chimera_frontend": {
+    "profile": "v25_seqcam32_1w_256",
+    "emit_width": 4,
+    "cold_emit_width": 1,
+    "uoc_entries": 256,
+    "uoc_ways": 4,
+    "cam_entries": 32,
+    "cam_match_w": 32,
+    "cam_seq_sram": true,
+    "sync_uoc_rd": true,
+    "cold_mcp2_en": true
+  },
+  "caches": {
+    "line_bytes": 64,
+    "l1i": {
+      "size_bytes": 32768,
+      "sets": 128,
+      "ways": 4,
+      "sram_port_type": "1RW"
+    },
+    "l1d": {
+      "size_bytes": 32768,
+      "sets": 128,
+      "ways": 4,
+      "sram_port_type": "1RW",
+      "non_blocking_hit_under_miss": true
+    }
+  },
+  "bus_interfaces": [
+    "AMBA AXI4 64-bit Master (ID_W=4, LOCK exclusive, coherent snoop sideband)",
+    "TileLink TL-UH / TL-C 64-bit Master (A/B/C/D/E channels, B-Probe -> Ztso snoop)",
+    "Wishbone B4 Pipelined 64-bit Master (CYC/STB/WE/ADR/DAT/SEL/LOCK/ACK/ERR/STALL)"
+  ],
+  "supported_node_packs": [
+    "ihp_sg13g2",
+    "ihp_sg13cmos5l",
+    "nangate45",
+    "sky130hd"
+  ],
+  "pdk_priority": {
+    "primary": "ihp_sg13g2",
+    "secondary": "ihp_sg13cmos5l",
+    "high_speed_reference": "nangate45",
+    "validation_backup": "sky130hd"
+  }
+}

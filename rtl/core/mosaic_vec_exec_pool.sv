@@ -119,9 +119,10 @@ module mosaic_vec_exec_pool #(
     logic [7:0]    c_last_lat_q;
     logic [4:0]    c_quota_q;
     logic          c_res_is_mask_q;
+    logic          c_wphase_q;
 
     // Unreset bulk request/operand/result payload registers (clock-only always_ff)
-    logic          c_fp_q, c_mask_q, c_vta_q, c_vma_q;
+    logic          c_fp_q, c_mask_q, c_vta_q, c_vma_q, c_lmul_frac_q;
     logic [4:0]    c_family_q, c_vd_q, c_vs1_q, c_vs2_q;
     logic [3:0]    c_op_q;
     logic [1:0]    c_form_q, c_vxrm_q, c_sew_q;
@@ -133,7 +134,7 @@ module mosaic_vec_exec_pool #(
     logic [ROB_INDEX_W-1:0] c_rob_q;
     logic [UOP_INDEX_W-1:0] c_uop_q;
     logic [15:0]   c_rd_tag_q;
-    logic [127:0]  c_vs2_d_q, c_vs1_d_q, c_vd_d_q, c_res_d_q;
+    logic [127:0]  c_vs2_d_q, c_vs1_d_q, c_vd_d_q, c_vd_hi_d_q, c_res_d_q, c_res_hi_q;
     logic [15:0]   c_mask_bits_q, c_res_mask_q;
 
     // Derived request geometry & legality
@@ -160,8 +161,13 @@ module mosaic_vec_exec_pool #(
         if ((exec_family_i >= 5'd15) || !caps_fp_i[exec_family_i[3:0]])
           in_illegal_c = 1'b1;
       end else begin
-        if ((exec_family_i >= 5'd17) || !caps_alu_i[exec_family_i])
+        if ((exec_family_i >= 5'd17) || !caps_alu_i[exec_family_i]) begin
           in_illegal_c = 1'b1;
+        end else if ((exec_family_i == 5'd3) &&
+                     ((in_vsew_c >= 3'd3) || (cfg_vtype_i[2:0] == 3'd3))) begin
+          // F_MULW requires 2*SEW <= ELEN (SEW <= 32) and 2*LMUL <= 8
+          in_illegal_c = 1'b1;
+        end
       end
     end
 
@@ -171,6 +177,10 @@ module mosaic_vec_exec_pool #(
     logic       vpu_need_vs1_c, vpu_need_vd_c;
     logic [6:0] c_elem_base_c;
     logic [7:0] c_elems_per_reg_c;
+    logic       c_is_mulw_c, c_mulw_two_regs_c;
+
+    assign c_is_mulw_c       = !c_fp_q && (c_family_q == 5'd3);
+    assign c_mulw_two_regs_c = c_is_mulw_c && !c_lmul_frac_q;
 
     always_comb begin : compact_op_map
       vpu_op_c       = 6'd0;
@@ -270,6 +280,17 @@ module mosaic_vec_exec_pool #(
           5'd2: begin // F_MUL
             vpu_op_c = 6'd33 + {4'd0, c_op_q[1:0]};
           end
+          5'd3: begin // F_MULW (vwmulu / vwmulsu / vwmul — 2-pass VOP_MUL + VOP_MULH*)
+            if (!c_wphase_q) begin
+              vpu_op_c = 6'd33; // VOP_MUL (low SEW product bits)
+            end else begin
+              case (c_op_q)
+                4'd0:    vpu_op_c = 6'd35; // VOP_MULHU (vwmulu)
+                4'd1:    vpu_op_c = 6'd36; // VOP_MULHSU (vwmulsu)
+                default: vpu_op_c = 6'd34; // VOP_MULH (vwmul)
+              endcase
+            end
+          end
           5'd4: begin // F_SHIFT (+ Zvbb)
             case (c_op_q)
               4'd0:    vpu_op_c = 6'd8;  // VOP_SLL
@@ -349,10 +370,10 @@ module mosaic_vec_exec_pool #(
         .req_vma_i          (c_vma_q),
         .req_vxrm_i         (c_vxrm_q),
         .req_frm_i          (c_frm_q),
-        .req_vl_i           (c_vl_q),
-        .req_vstart_i       (c_vstart_q),
+        .req_vl_i           (c_is_mulw_c ? 8'hFF : c_vl_q),
+        .req_vstart_i       (c_is_mulw_c ? 7'd0  : c_vstart_q),
         .req_elem_base_i    (c_elem_base_c),
-        .req_mask_en_i      (c_mask_q),
+        .req_mask_en_i      (c_is_mulw_c ? 1'b0  : c_mask_q),
         .req_use_vrf_i      (1'b0),
         .req_vd_i           (c_vd_q),
         .req_vs1_i          (c_vs1_q),
@@ -389,6 +410,57 @@ module mosaic_vec_exec_pool #(
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
+    // Widening F_MULW interleave + tail/mask/vstart merge (zero extra multipliers)
+    logic [255:0] c_mulw_pair_c;
+    logic [127:0] c_wr_vec128_c;
+    always_comb begin : compact_mulw_merge
+      c_mulw_pair_c = {c_vd_hi_d_q, c_vd_d_q};
+      case (c_sew_q)
+        2'd0: begin // SEW=8 -> 16x16b
+          for (int unsigned e = 0; e < 16; e++) begin
+            logic [7:0]  e_idx;
+            logic [15:0] old_e;
+            e_idx = {1'b0, c_elem_base_c} + 8'(e);
+            old_e = c_mulw_pair_c[e*16 +: 16];
+            if (e_idx < {1'b0, c_vstart_q})      c_mulw_pair_c[e*16 +: 16] = old_e;
+            else if (e_idx >= c_vl_q)            c_mulw_pair_c[e*16 +: 16] = c_vta_q ? 16'hFFFF : old_e;
+            else if (c_mask_q && !c_mask_bits_q[e])
+                                                 c_mulw_pair_c[e*16 +: 16] = c_vma_q ? 16'hFFFF : old_e;
+            else                                 c_mulw_pair_c[e*16 +: 16] = {c_res_hi_q[e*8 +: 8], c_res_d_q[e*8 +: 8]};
+          end
+        end
+        2'd1: begin // SEW=16 -> 8x32b
+          for (int unsigned e = 0; e < 8; e++) begin
+            logic [7:0]  e_idx;
+            logic [31:0] old_e;
+            e_idx = {1'b0, c_elem_base_c} + 8'(e);
+            old_e = c_mulw_pair_c[e*32 +: 32];
+            if (e_idx < {1'b0, c_vstart_q})      c_mulw_pair_c[e*32 +: 32] = old_e;
+            else if (e_idx >= c_vl_q)            c_mulw_pair_c[e*32 +: 32] = c_vta_q ? 32'hFFFF_FFFF : old_e;
+            else if (c_mask_q && !c_mask_bits_q[e])
+                                                 c_mulw_pair_c[e*32 +: 32] = c_vma_q ? 32'hFFFF_FFFF : old_e;
+            else                                 c_mulw_pair_c[e*32 +: 32] = {c_res_hi_q[e*16 +: 16], c_res_d_q[e*16 +: 16]};
+          end
+        end
+        2'd2: begin // SEW=32 -> 4x64b
+          for (int unsigned e = 0; e < 4; e++) begin
+            logic [7:0]  e_idx;
+            logic [63:0] old_e;
+            e_idx = {1'b0, c_elem_base_c} + 8'(e);
+            old_e = c_mulw_pair_c[e*64 +: 64];
+            if (e_idx < {1'b0, c_vstart_q})      c_mulw_pair_c[e*64 +: 64] = old_e;
+            else if (e_idx >= c_vl_q)            c_mulw_pair_c[e*64 +: 64] = c_vta_q ? 64'hFFFF_FFFF_FFFF_FFFF : old_e;
+            else if (c_mask_q && !c_mask_bits_q[e])
+                                                 c_mulw_pair_c[e*64 +: 64] = c_vma_q ? 64'hFFFF_FFFF_FFFF_FFFF : old_e;
+            else                                 c_mulw_pair_c[e*64 +: 64] = {c_res_hi_q[e*32 +: 32], c_res_d_q[e*32 +: 32]};
+          end
+        end
+        default: ;
+      endcase
+      c_wr_vec128_c = c_is_mulw_c ? (c_wphase_q ? c_mulw_pair_c[255:128] : c_mulw_pair_c[127:0])
+                                  : c_res_d_q;
+    end
+
     // External VRF read/write slot-0 driving (universal across S=1..16)
     logic        s0_rd_v_c, s0_wr_v_c;
     logic [4:0]  s0_rd_base_c, s0_wr_base_c;
@@ -406,15 +478,25 @@ module mosaic_vec_exec_pool #(
       s0_rd_base_c = 5'd0;
       s0_rd_elem_c = 7'd0;
       s0_rd_sew_c  = 3'd6; // SEW=64 (2 x 64b reads = full 128b register)
-      s0_rd_tag_c  = {c_epoch_q, 4'd0, c_state_q};
+      s0_rd_tag_c  = {c_epoch_q, 3'd0, c_wphase_q, c_state_q};
 
       case (c_state_q)
         C_RD_VS2_LO: begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vs2_q + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd0; end
         C_RD_VS2_HI: begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vs2_q + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd1; end
         C_RD_VS1_LO: begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vs1_q + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd0; end
         C_RD_VS1_HI: begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vs1_q + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd1; end
-        C_RD_VD_LO:  begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vd_q  + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd0; end
-        C_RD_VD_HI:  begin s0_rd_v_c = !c_rd_pend_q; s0_rd_base_c = c_vd_q  + {1'b0, c_reg_idx_q}; s0_rd_elem_c = 7'd1; end
+        C_RD_VD_LO:  begin
+          s0_rd_v_c    = !c_rd_pend_q;
+          s0_rd_base_c = c_is_mulw_c ? (c_vd_q + {1'b0, c_reg_idx_q[2:0], c_wphase_q})
+                                     : (c_vd_q + {1'b0, c_reg_idx_q});
+          s0_rd_elem_c = 7'd0;
+        end
+        C_RD_VD_HI:  begin
+          s0_rd_v_c    = !c_rd_pend_q;
+          s0_rd_base_c = c_is_mulw_c ? (c_vd_q + {1'b0, c_reg_idx_q[2:0], c_wphase_q})
+                                     : (c_vd_q + {1'b0, c_reg_idx_q});
+          s0_rd_elem_c = 7'd1;
+        end
         C_RD_MASK:   begin
           s0_rd_v_c    = !c_rd_pend_q;
           s0_rd_base_c = 5'd0;
@@ -425,10 +507,11 @@ module mosaic_vec_exec_pool #(
       endcase
 
       s0_wr_v_c    = 1'b0;
-      s0_wr_base_c = c_vd_q + {1'b0, c_reg_idx_q};
+      s0_wr_base_c = c_is_mulw_c ? (c_vd_q + {1'b0, c_reg_idx_q[2:0], c_wphase_q})
+                                 : (c_vd_q + {1'b0, c_reg_idx_q});
       s0_wr_elem_c = 7'd0;
       s0_wr_sew_c  = 3'd6;
-      s0_wr_data_c = c_res_d_q[63:0];
+      s0_wr_data_c = c_wr_vec128_c[63:0];
 
       if (c_state_q == C_WR_LO) begin
         s0_wr_v_c = !flush_i;
@@ -439,12 +522,12 @@ module mosaic_vec_exec_pool #(
           s0_wr_data_c = {48'd0, c_res_mask_q};
         end else begin
           s0_wr_elem_c = 7'd0;
-          s0_wr_data_c = c_res_d_q[63:0];
+          s0_wr_data_c = c_wr_vec128_c[63:0];
         end
       end else if (c_state_q == C_WR_HI) begin
         s0_wr_v_c    = !flush_i;
         s0_wr_elem_c = 7'd1;
-        s0_wr_data_c = c_res_d_q[127:64];
+        s0_wr_data_c = c_wr_vec128_c[127:64];
       end
     end
 
@@ -529,6 +612,7 @@ module mosaic_vec_exec_pool #(
         c_last_lat_q      <= 8'd0;
         c_quota_q         <= 5'd1;
         c_res_is_mask_q   <= 1'b0;
+        c_wphase_q        <= 1'b0;
       end else if (flush_i) begin
         c_state_q         <= C_IDLE;
         c_rd_pend_q       <= 1'b0;
@@ -536,6 +620,7 @@ module mosaic_vec_exec_pool #(
         c_flags_q         <= 5'd0;
         c_macro_pending_q <= 1'b0;
         c_commit_q        <= 1'b0;
+        c_wphase_q        <= 1'b0;
       end else begin
         c_commit_q <= 1'b0;
         if (commit_valid_i && c_macro_pending_q &&
@@ -569,6 +654,7 @@ module mosaic_vec_exec_pool #(
               c_macro_pending_q <= 1'b0;
               c_src_rd_ctr_q    <= 32'd0;
               c_quota_q         <= (quota_i == 5'd0) ? 5'd1 : ((quota_i > 5'(S)) ? 5'(S) : quota_i);
+              c_wphase_q        <= 1'b0;
               c_state_q         <= in_illegal_c ? C_FINISH : C_RD_VS2_LO;
             end
           end
@@ -590,7 +676,13 @@ module mosaic_vec_exec_pool #(
           C_RD_VD_LO:  if (s0_rd_rsp_ok_c) begin c_rd_pend_q <= 1'b0; c_state_q <= C_RD_VD_HI; end
           C_RD_VD_HI:  if (s0_rd_rsp_ok_c) begin
             c_rd_pend_q <= 1'b0;
-            c_state_q   <= c_mask_q ? C_RD_MASK : C_VPU_ISS;
+            if (c_mulw_two_regs_c && !c_wphase_q) begin
+              c_wphase_q <= 1'b1;
+              c_state_q  <= C_RD_VD_LO;
+            end else begin
+              c_wphase_q <= 1'b0;
+              c_state_q  <= c_mask_q ? C_RD_MASK : C_VPU_ISS;
+            end
           end
           C_RD_MASK:   if (s0_rd_rsp_ok_c) begin c_rd_pend_q <= 1'b0; c_state_q <= C_VPU_ISS; end
           C_VPU_ISS:   if (vpu_req_ready_c) begin c_state_q <= C_VPU_WAIT; end
@@ -600,15 +692,27 @@ module mosaic_vec_exec_pool #(
             c_illegal_q     <= c_illegal_q | vpu_rsp_illegal_c;
             c_trap_q        <= c_trap_q | vpu_fp64_trap_c;
             c_res_is_mask_q <= vpu_rsp_is_mask_c;
-            c_elems_q       <= c_elems_q + c_elems_per_reg_c;
             c_last_lat_q    <= vpu_fpu_lat_c;
-            c_state_q       <= (vpu_fp64_trap_c || vpu_rsp_illegal_c) ? C_FINISH : C_WR_LO;
+            if (c_is_mulw_c && !c_wphase_q && !(vpu_fp64_trap_c || vpu_rsp_illegal_c)) begin
+              c_wphase_q <= 1'b1;
+              c_state_q  <= C_VPU_ISS;
+            end else begin
+              c_wphase_q <= 1'b0;
+              c_elems_q  <= c_elems_q + c_elems_per_reg_c;
+              c_state_q  <= (vpu_fp64_trap_c || vpu_rsp_illegal_c) ? C_FINISH : C_WR_LO;
+            end
           end
           C_WR_LO: if (vrf_wr_gnt_i[0]) begin
             c_state_q <= c_res_is_mask_q ? C_COMP : C_WR_HI;
           end
           C_WR_HI: if (vrf_wr_gnt_i[0]) begin
-            c_state_q <= C_COMP;
+            if (c_mulw_two_regs_c && !c_wphase_q) begin
+              c_wphase_q <= 1'b1;
+              c_state_q  <= C_WR_LO;
+            end else begin
+              c_wphase_q <= 1'b0;
+              c_state_q  <= C_COMP;
+            end
           end
           C_COMP: if (comp_ready_i[0]) begin
             if ((c_reg_idx_q + 4'd1) >= c_reg_end_q) begin
@@ -630,9 +734,10 @@ module mosaic_vec_exec_pool #(
       if (c_state_q == C_IDLE && exec_valid_i) begin
         c_fp_q     <= exec_fp_i;
         c_mask_q   <= exec_mask_en_i;
-        c_vta_q    <= cfg_vtype_i[6];
-        c_vma_q    <= cfg_vtype_i[7];
-        c_sew_q    <= cfg_vtype_i[4:3];
+        c_vta_q       <= cfg_vtype_i[6];
+        c_vma_q       <= cfg_vtype_i[7];
+        c_lmul_frac_q <= (cfg_vtype_i[2:0] >= 3'd5);
+        c_sew_q       <= cfg_vtype_i[4:3];
         c_family_q <= exec_family_i;
         c_op_q     <= exec_op_i;
         c_form_q   <= exec_form_i;
@@ -657,14 +762,20 @@ module mosaic_vec_exec_pool #(
           C_RD_VS2_HI: c_vs2_d_q[127:64] <= vrf_rd_rsp_data_i[63:0];
           C_RD_VS1_LO: c_vs1_d_q[63:0]   <= vrf_rd_rsp_data_i[63:0];
           C_RD_VS1_HI: c_vs1_d_q[127:64] <= vrf_rd_rsp_data_i[63:0];
-          C_RD_VD_LO:  c_vd_d_q[63:0]    <= vrf_rd_rsp_data_i[63:0];
-          C_RD_VD_HI:  c_vd_d_q[127:64]  <= vrf_rd_rsp_data_i[63:0];
+          C_RD_VD_LO:  if (c_is_mulw_c && c_wphase_q) c_vd_hi_d_q[63:0]   <= vrf_rd_rsp_data_i[63:0];
+                       else                           c_vd_d_q[63:0]      <= vrf_rd_rsp_data_i[63:0];
+          C_RD_VD_HI:  if (c_is_mulw_c && c_wphase_q) c_vd_hi_d_q[127:64] <= vrf_rd_rsp_data_i[63:0];
+                       else                           c_vd_d_q[127:64]    <= vrf_rd_rsp_data_i[63:0];
           C_RD_MASK:   c_mask_bits_q     <= vrf_rd_rsp_data_i[15:0];
           default: ;
         endcase
       end
       if (c_state_q == C_VPU_WAIT && vpu_rsp_valid_c) begin
-        c_res_d_q    <= vpu_rsp_data_c[127:0];
+        if (c_is_mulw_c && c_wphase_q) begin
+          c_res_hi_q <= vpu_rsp_data_c[127:0];
+        end else begin
+          c_res_d_q  <= vpu_rsp_data_c[127:0];
+        end
         c_res_mask_q <= vpu_rsp_mask_c[15:0];
       end
     end

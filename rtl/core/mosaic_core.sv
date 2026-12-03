@@ -263,7 +263,15 @@ module mosaic_core #(
     // (W1/W1.5/W4-Chimera-MCU) to prune the RVV execution pool, VRF, LSU,
     // restart, chain, descriptor, cfg, lane broker, and vrep mirror cleanly
     // while trapping RVV opcodes and vector CSR accesses as illegal.
-    parameter bit          VEC_ENABLE     = CORE_VEC_ENABLE
+    parameter bit          VEC_ENABLE     = CORE_VEC_ENABLE,
+    // Wave 19B parameterized core pruning hooks (defaults preserve 100%
+    // bit-exact W4_STD and p0..p3 behavior unless explicitly overridden):
+    //   BR_CKPTS            : branch checkpoint count (4, 8, or 16)
+    //   VEC_COMPACT_PIPE128 : 1 = compact 1x/2x128b mosaic_vpu_pipe128 pool
+    //   GENERATE_UNCONV     : 0 = compile-time prune all 9 u_uc_* subsystems
+    parameter int unsigned BR_CKPTS            = 16,
+    parameter bit          VEC_COMPACT_PIPE128 = 1'b0,
+    parameter bit          GENERATE_UNCONV     = 1'b1
 ) (
     input  logic                        clk,
     input  logic                        rst,
@@ -928,7 +936,9 @@ module mosaic_core #(
     input  logic [CORE_DECODE_W*$bits(mosaic_pkg::decode_ctl_t)-1:0] chimera_inj_ctl_i = '0,
     input  logic [CORE_DECODE_W*3-1:0]  chimera_inj_len_i      = '0,
     input  logic [CORE_DECODE_W*32-1:0] chimera_inj_bits_i     = '0,
-    output logic                        chimera_inj_ready_o
+    output logic                        chimera_inj_ready_o,
+    // Wave 19B: Dynamic guest-profile Ztso ordering request (default 0 = RVWMO)
+    input  logic                        chimera_ztso_en_i      = 1'b0
 );
 
   // I-064: the hart identity as a 2-bit field, from the parameter. Declared
@@ -951,10 +961,12 @@ module mosaic_core #(
                                                                                               : CORE_DECODE_W));
   localparam int unsigned FE_PREFUS_CNT_W      = (FE_PREFUS_W <= 1) ? 1 : $clog2(FE_PREFUS_W + 1);
   localparam int unsigned FE_PREFUS_IDX_W      = (FE_PREFUS_W <= 1) ? 1 : $clog2(FE_PREFUS_W);
-  localparam int unsigned CORE_QMAP_OBS_W      = CORE_QMAP_EN ? 8 : 0;
+  localparam int unsigned CORE_QMAP_OBS_W      = (CORE_QMAP_EN && GENERATE_UNCONV) ? 8 : 0;
   localparam int unsigned CORE_QMAP_OBS_N      = (CORE_QMAP_OBS_W > 0) ? CORE_QMAP_OBS_W : 1;
+  localparam int unsigned CORE_BR_CKPTS_CAP    = (CORE_DECODE_W <= 2) ? 8 : 16;
   localparam int unsigned CORE_BR_CKPTS        = CORE_BR_EXEC_RECOVER
-                                               ? ((CORE_DECODE_W <= 2) ? 8 : 16) : 0;
+                                               ? ((BR_CKPTS < CORE_BR_CKPTS_CAP) ? BR_CKPTS : CORE_BR_CKPTS_CAP)
+                                               : 0;
   localparam int unsigned CORE_BR_CKPT_W       = (CORE_BR_CKPTS <= 1)
                                                ? 1 : $clog2(CORE_BR_CKPTS);
   localparam int unsigned CORE_BR_CKPT_N       = (CORE_BR_CKPTS > 0) ? CORE_BR_CKPTS : 1;
@@ -1739,6 +1751,7 @@ module mosaic_core #(
   logic [CORE_XLEN-1:0]       disp_mem_base_pm, disp_mem_imm_pm;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [1:0]                 vec_pmm_i;
+  logic                       vec_pmm_priv_c;
   /* verilator lint_on UNUSEDSIGNAL */
   // The A extension (I-039). The memory insert bus already carries the operand
   // in `disp_mem_data`; these are the operation and the ordering bits.
@@ -3536,7 +3549,8 @@ module mosaic_core #(
                                    (leg_fetch_fault_hold_q || fetch_out_fault ||
                                     (leg_ic_rsp_valid && ic_cpu_rsp.fault && fetch_rsp_live));
 
-  assign want_imem_req      = !recovering && !wfi_halt && !cache_fence_busy && !leg_fetch_fault_block_c;
+  assign want_imem_req      = !recovering && !wfi_halt && !cache_fence_busy &&
+                              !leg_fetch_fault_block_c && !ext_admit_hold_i;
   assign fetch_next_pc      = fetch_rsp_live
                               ? (fetch_pc_q + CORE_XLEN'(fetch_rsp_len))
                               : fetch_pc_q;
@@ -5961,7 +5975,7 @@ module mosaic_core #(
   // preview/shadow admission, NEVER stall scalar decode/allocation.
   assign grp_can_accept  = !fe_fast_fetch_en_i &&
                            (grp_cnt_q < CORE_GRP_CNT_W'(CORE_DECODE_W)) &&
-                           !dbuf_hold && !dbuf_purge;
+                           !dbuf_hold && !dbuf_purge && !ext_admit_hold_i;
   assign fetch_out_ready = fe_fast_fetch_en_i ? 1'b0 : grp_can_accept;
   assign grp_take        = !fe_fast_fetch_en_i && grp_in_valid && grp_can_accept;
   assign grp_prov_cnt = grp_cnt_q + (grp_take ? CORE_GRP_CNT_W'(1)
@@ -5970,12 +5984,14 @@ module mosaic_core #(
                          !grp_in_valid || !fetch_rsp_live ||
                          (dbuf_occupancy == {CORE_DBUF_CNT_W{1'b0}});
   assign grp_push      = !fe_fast_fetch_en_i && (grp_prov_cnt != CORE_GRP_CNT_W'(0)) &&
-                         grp_close && !dbuf_hold && !dbuf_purge;
+                         grp_close && !dbuf_hold && !dbuf_purge && !ext_admit_hold_i;
   assign grp_push_fire = grp_push && dbuf_room;
-  assign chimera_inj_ready_o = chimera_inj_en_i && dbuf_room && !dbuf_hold && !dbuf_purge;
+  assign chimera_inj_ready_o = chimera_inj_en_i && dbuf_room && !dbuf_hold &&
+                               !dbuf_purge && !ext_admit_hold_i;
   assign iq_push_valid = chimera_inj_en_i
-                       ? (chimera_inj_valid_i && dbuf_room && !dbuf_hold && !dbuf_purge)
-                       : (fe_fast_fetch_en_i ? fe_pkt_push_fire_c : grp_push_fire);
+                       ? (chimera_inj_valid_i && dbuf_room && !dbuf_hold &&
+                          !dbuf_purge && !ext_admit_hold_i)
+                       : (fe_fast_fetch_en_i ? (fe_pkt_push_fire_c && !ext_admit_hold_i) : grp_push_fire);
   assign iq_push_count = chimera_inj_en_i
                        ? chimera_inj_count_i
                        : (fe_fast_fetch_en_i ? fus_iq_push_count : grp_prov_cnt);
@@ -10520,7 +10536,7 @@ module mosaic_core #(
     br_ckpt_misp_idx_c   = rob_head_index[0];
     br_ckpt_misp_dist_c  = {CORE_IDX_W{1'b1}};
     br_ckpt_misp_cid_c   = {CORE_BR_CKPT_W{1'b0}};
-    if (CORE_BR_EXEC_RECOVER) begin
+    if (CORE_BR_EXEC_RECOVER && (CORE_BR_CKPTS > 0)) begin
       for (int unsigned cid = 0; cid < CORE_BR_CKPT_N; cid++) begin
         logic [CORE_IDX_W-1:0] c_idx_v;
         logic [CORE_IDX_W-1:0] c_dist_v;
@@ -10591,7 +10607,7 @@ module mosaic_core #(
       br_ckpt_take_c[a] = 1'b0;
       taken_v           = 1'b0;
       sel_v             = {CORE_BR_CKPT_W{1'b0}};
-      if (CORE_BR_EXEC_RECOVER && fe_bpu_en_i && fe_fast_fetch_en_i &&
+      if (CORE_BR_EXEC_RECOVER && (CORE_BR_CKPTS > 0) && fe_bpu_en_i && fe_fast_fetch_en_i &&
           !rob_flush_pulse && !br_rec_fire_c &&
           desc_wr_valid[a] && dbuf_ctl[a].valid && !dbuf_ctl[a].illegal &&
           (dbuf_ctl[a].is_branch || dbuf_ctl[a].is_jal || dbuf_ctl[a].is_jalr) &&
@@ -12790,7 +12806,9 @@ module mosaic_core #(
   mosaic_vec_exec_pool #(
       .VLEN(CORE_VEC_VLEN), .ELEN(64),
       .E(CORE_VEC_UNITS), .L(CORE_VEC_LANES),
-      .GEN_W(CORE_RGEN_W), .ROB_INDEX_W(CORE_IDX_W), .UOP_INDEX_W(CORE_UOP_W)
+      .GEN_W(CORE_RGEN_W), .ROB_INDEX_W(CORE_IDX_W), .UOP_INDEX_W(CORE_UOP_W),
+      .COMPACT_PIPE128(VEC_COMPACT_PIPE128),
+      .COMPACT_VPU_LANES((CORE_VEC_LANES >= 2) ? 2 : 1)
   ) u_vec_pool (
       .clk_i(clk), .rst_i(rst), .flush_i(redirect_valid), .quota_i(lane_quota),
       .caps_alu_i(VEC_ALU_CAPS), .caps_fp_i(VEC_FP_CAPS_EFF),
@@ -12883,7 +12901,7 @@ module mosaic_core #(
       // effective privilege and translation mode are the scalar path's, so a
       // vector access under MPRV=1/MPP=U with PMLEN=7 is transformed as U-mode.
       .pmm_i              (vec_pmm_i),
-      .pmm_priv_u_i       (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U),
+      .pmm_priv_u_i       (vec_pmm_priv_c),
       .pmm_virt_i         (xlate_active_c),
       // I-061: same-hart, same-beat line coalescing for the core's vector memory
       // path. I-084 exposes it as a switch: `vec_coalesce_dis_i` low (the reset
@@ -13286,7 +13304,7 @@ module mosaic_core #(
     // 0x80200038 where the faulting element is at 0x80200000.
     vec_trap_tval_mem = mosaic_pkg::pmm_data_addr(
         vec_lsu_base + (64'(vec_rst_vstart) << (vec_pay_q.eew_sew - 3'd3)),
-        vec_pmm_i, (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U), xlate_active_c);
+        vec_pmm_i, vec_pmm_priv_c, xlate_active_c);
   end
 
   // ---------------------------------------------------------- the FSM outputs
@@ -14658,7 +14676,7 @@ module mosaic_core #(
       // exactly as an unresolved branch does: the front end has nothing to run
       // until the wake event.
       .barrier          ((fe_bpu_en_i ? (wfi_halt | wfi_inflight_q | fe_early_misp_hold_c)
-                                      : (br_inflight | wfi_halt | wfi_inflight_q)) | ext_admit_hold_i),
+                                      : (br_inflight | wfi_halt | wfi_inflight_q))),
       // The barrier above also holds for a WFI halt, which is not a transfer
       // (its fall-through is architectural). The refusal rule needs the
       // narrower fact: "an unresolved branch may still squash younger work".
@@ -14914,9 +14932,9 @@ module mosaic_core #(
       .o_mret_ctr         (o_csr_mret_ctr),
       .o_ztso_en_o        (csr_ztso_en)
   );
-  // Wave 13B-5: Dynamic per-hart Ztso enable hook (0 on reset = default RVWMO
-  // with 0% overhead; ready for Wave 14B Chimera pack_req_ztso OR-term).
-  assign ztso_en_c = csr_ztso_en;
+  // Wave 13B-5 / Wave 19B: Dynamic per-hart Ztso enable hook (0 on reset = default RVWMO
+  // with 0% overhead; OR-ed with Chimera guest-profile chimera_ztso_en_i request).
+  assign ztso_en_c = csr_ztso_en || chimera_ztso_en_i;
 /* verilator lint_off PINCONNECTEMPTY */
   mosaic_h_exec u_h_exec (
       .priv_i(csr_priv), .v_i(csr_v), .hstatus_i(csr_hstatus),
@@ -16936,7 +16954,7 @@ module mosaic_core #(
   logic [63:0] tlb_unused_tval, tlb_unused_hit_pa;
   logic [3:0]  tlb_unused_perms;
   logic [2:0]  tlb_unused_attr;
-  logic        tlb_unused_bare, tlb_unused_busy, tlb_unused_hit;
+  logic        tlb_unused_bare, dtlb_busy, tlb_unused_hit;
   logic [1:0]  tlb_unused_hit_pbmt;
   logic [31:0] tlb_unused_perm_fault_ctr, tlb_unused_evict_ctr,
                tlb_unused_cancel_ctr, tlb_unused_leaf_ctr, tlb_unused_fault_ctr,
@@ -17003,7 +17021,7 @@ module mosaic_core #(
       .pte_rsp_ready_o (ptw_mem_rsp_ready),
       .pte_rsp_rdata_i (ptw_mem_rdata),
       .pte_rsp_fault_i (ptw_mem_fault),
-      .o_busy          (tlb_unused_busy),
+      .o_busy          (dtlb_busy),
       // The data path consumes the PBMT of a translation through the
       // request/response handshake (`xl_pbmt_o`, above) rather than through the
       // combinational probe: the data side always pays the request handshake, so
@@ -17072,7 +17090,7 @@ module mosaic_core #(
   logic [3:0]   itlb_unused_perms;
   logic [2:0]   itlb_unused_attr;
   logic [1:0]   itlb_unused_pbmt, itlb_unused_hit_pbmt;
-  logic         itlb_unused_bare, itlb_unused_busy;
+  logic         itlb_unused_bare, itlb_busy;
   logic [15:0]  itlb_unused_gen;
   logic [31:0]  itlb_unused_miss_ctr, itlb_unused_perm_fault_ctr,
                 itlb_unused_evict_ctr, itlb_unused_stale_ctr,
@@ -17143,7 +17161,7 @@ module mosaic_core #(
       .pte_rsp_ready_o (iptw_mem_rsp_ready),
       .pte_rsp_rdata_i (iptw_mem_rdata),
       .pte_rsp_fault_i (iptw_mem_fault),
-      .o_busy          (itlb_unused_busy),
+      .o_busy          (itlb_busy),
       .o_hit           (itlb_hit_c),
       .o_hit_pa        (itlb_hit_pa),
       .o_hit_pbmt      (itlb_unused_hit_pbmt),
@@ -20318,8 +20336,14 @@ module mosaic_core #(
   // pointer_mask.supm_ssnpm's vector scenario names it.
   assign vec_pmm_i = 2'b00;
 `else
-  assign vec_pmm_i = csr_senvcfg[PMM_LSB +: 2];
+  // Wave 19B: Match scalar Smnpm/Ssnpm effective-privilege PMM selection
+  // (S/HS -> menvcfg.PMM, VS -> henvcfg.PMM, U/VU -> senvcfg.PMM).
+  assign vec_pmm_i = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S)
+                     ? (csr_v ? csr_henvcfg[PMM_LSB +: 2] : csr_menvcfg[PMM_LSB +: 2])
+                     : csr_senvcfg[PMM_LSB +: 2];
 `endif
+  assign vec_pmm_priv_c = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
+                          (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S);
 
   always_comb begin
     // base + imm is the effective address; it is carried as base alone with a
@@ -21041,6 +21065,61 @@ module mosaic_core #(
   // dmem arbitration beat is 100% bit-identical to baseline.
 
   /* verilator lint_off PINCONNECTEMPTY */
+
+  // Non-blocking L1D load address/alignment/ready helpers shared with g_nb_ld_trk
+  // and u_pmp (always active even when GENERATE_UNCONV == 0).
+  assign uc_l0_pa_c          = lq_tx_req.base + lq_tx_req.imm;
+  assign uc_l0_pa2_c         = lq_req2.base + lq_req2.imm;
+  assign uc_l0_size_bytes_c  = 64'd1 << lq_tx_req.size[1:0];
+  assign uc_l0_size2_bytes_c = 64'd1 << lq_req2.size[1:0];
+  always_comb begin
+    case (lq_tx_req.size[1:0])
+      2'd0:    uc_l0_nat_aligned_c = 1'b1;
+      2'd1:    uc_l0_nat_aligned_c = (uc_l0_pa_c[0] == 1'b0);
+      2'd2:    uc_l0_nat_aligned_c = (uc_l0_pa_c[1:0] == 2'b00);
+      default: uc_l0_nat_aligned_c = (uc_l0_pa_c[2:0] == 3'b000);
+    endcase
+    case (lq_req2.size[1:0])
+      2'd0:    uc_l0_nat_aligned2_c = 1'b1;
+      2'd1:    uc_l0_nat_aligned2_c = (uc_l0_pa2_c[0] == 1'b0);
+      2'd2:    uc_l0_nat_aligned2_c = (uc_l0_pa2_c[1:0] == 2'b00);
+      default: uc_l0_nat_aligned2_c = (uc_l0_pa2_c[2:0] == 3'b000);
+    endcase
+  end
+  assign lq_req2_ready = uc_l0_fast2_fire_c || nb_ld1_accept_c;
+
+  // Architectural coherent write broadcast registers (always active even when
+  // GENERATE_UNCONV == 0 so multi-core/Pod coherence snoops stay live).
+  logic        coh_wr_valid_q;
+  logic [63:0] coh_wr_addr_q;
+  logic [3:0]  coh_wr_bytes_q;
+  logic        coh_wr_all_q;
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      coh_wr_valid_q <= 1'b0;
+      coh_wr_addr_q  <= 64'd0;
+      coh_wr_bytes_q <= 4'd0;
+      coh_wr_all_q   <= 1'b0;
+    end else begin
+      logic sc_coh_v, vc_coh_v;
+      sc_coh_v = ep_mem_req_valid && ep_mem_req_ready &&
+                 (ep_mem_req.we || ep_mem_req.amo || ep_mem_req.size[2]);
+      vc_coh_v = vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we;
+      coh_wr_valid_q <= sc_coh_v || vc_coh_v;
+      coh_wr_addr_q  <= sc_coh_v ? ep_mem_req.addr : vec_mem_req_addr;
+      coh_wr_bytes_q <= sc_coh_v
+                      ? (ep_mem_req.size[2] ? 4'd8 : 4'(1 << ep_mem_req.size[1:0]))
+                      : 4'd8;
+      coh_wr_all_q   <= (sc_coh_v && vc_coh_v && (ep_mem_req.addr[63:6] != vec_mem_req_addr[63:6])) ||
+                        (sc_coh_v && !ep_mem_req.size[2] &&
+                         (({1'b0, ep_mem_req.addr[5:0]} + (7'd1 << ep_mem_req.size[1:0])) > 7'd64)) ||
+                        (vc_coh_v && (vec_mem_req_addr[5:0] > 6'd56));
+    end
+  end
+
+  generate
+    if (GENERATE_UNCONV) begin : g_unconv
 
   localparam int unsigned UC_PRF_TAG_W = (CORE_PRF_N <= 1) ? 1 : $clog2(CORE_PRF_N);
   localparam int unsigned UC_CLUS_W    = (CORE_CLUSTERS <= 1) ? 1 : $clog2(CORE_CLUSTERS);
@@ -22351,26 +22430,8 @@ module mosaic_core #(
                      ? (CORE_QMAP_EN ? uc_mpp_pred_va_c : uc_imc_pred_va_w)
                      : uc_tlb_probe_pa;
 
-  // Compute Tile-L0 fastpath demand load address & static safety eligibility
-  assign uc_l0_pa_c  = lq_tx_req.base + lq_tx_req.imm;
-  assign uc_l0_pa2_c = lq_req2.base + lq_req2.imm;
-
-  assign uc_l0_size_bytes_c  = 64'd1 << lq_tx_req.size[1:0];
-  assign uc_l0_size2_bytes_c = 64'd1 << lq_req2.size[1:0];
-  always_comb begin
-    case (lq_tx_req.size[1:0])
-      2'd0:    uc_l0_nat_aligned_c = 1'b1;
-      2'd1:    uc_l0_nat_aligned_c = (uc_l0_pa_c[0] == 1'b0);
-      2'd2:    uc_l0_nat_aligned_c = (uc_l0_pa_c[1:0] == 2'b00);
-      default: uc_l0_nat_aligned_c = (uc_l0_pa_c[2:0] == 3'b000);
-    endcase
-    case (lq_req2.size[1:0])
-      2'd0:    uc_l0_nat_aligned2_c = 1'b1;
-      2'd1:    uc_l0_nat_aligned2_c = (uc_l0_pa2_c[0] == 1'b0);
-      2'd2:    uc_l0_nat_aligned2_c = (uc_l0_pa2_c[1:0] == 2'b00);
-      default: uc_l0_nat_aligned2_c = (uc_l0_pa2_c[2:0] == 3'b000);
-    endcase
-  end
+  // (uc_l0_pa_c/pa2_c/size_bytes_c/nat_aligned_c are computed above g_unconv
+  //  so g_nb_ld_trk and u_pmp remain active when GENERATE_UNCONV == 0.)
 
   // Exact PA overlap check against Store Queue (when untranslated so VA == PA)
   // and post-translate Drain FIFO (always PA-addressed)
@@ -23887,34 +23948,6 @@ module mosaic_core #(
     end
   end
 
-  logic        coh_wr_valid_q;
-  logic [63:0] coh_wr_addr_q;
-  logic [3:0]  coh_wr_bytes_q;
-  logic        coh_wr_all_q;
-
-  always_ff @(posedge clk) begin
-    if (rst) begin
-      coh_wr_valid_q <= 1'b0;
-      coh_wr_addr_q  <= 64'd0;
-      coh_wr_bytes_q <= 4'd0;
-      coh_wr_all_q   <= 1'b0;
-    end else begin
-      logic sc_coh_v, vc_coh_v;
-      sc_coh_v = ep_mem_req_valid && ep_mem_req_ready &&
-                 (ep_mem_req.we || ep_mem_req.amo || ep_mem_req.size[2]);
-      vc_coh_v = vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we;
-      coh_wr_valid_q <= sc_coh_v || vc_coh_v;
-      coh_wr_addr_q  <= sc_coh_v ? ep_mem_req.addr : vec_mem_req_addr;
-      coh_wr_bytes_q <= sc_coh_v
-                      ? (ep_mem_req.size[2] ? 4'd8 : 4'(1 << ep_mem_req.size[1:0]))
-                      : 4'd8;
-      coh_wr_all_q   <= (sc_coh_v && vc_coh_v && (ep_mem_req.addr[63:6] != vec_mem_req_addr[63:6])) ||
-                        (sc_coh_v && !ep_mem_req.size[2] &&
-                         (({1'b0, ep_mem_req.addr[5:0]} + (7'd1 << ep_mem_req.size[1:0])) > 7'd64)) ||
-                        (vc_coh_v && (vec_mem_req_addr[5:0] > 6'd56));
-    end
-  end
-
   logic        uc_l0_snoop_eff_c, uc_l0_snoop_all_eff_c;
   logic [63:0] uc_l0_snoop_pa_eff_c;
   assign uc_l0_snoop_eff_c     = ext_write_valid || uc_l0_snoop_q;
@@ -24055,7 +24088,6 @@ module mosaic_core #(
                               mosaic_cfg_pkg::mosaic_pa_normal(dc_cpu_rsp2_line_pa) &&
                               !mosaic_uop_pkg::is_device_addr(dc_cpu_rsp2_line_pa);
 
-  generate
     if (CORE_CACHE_LINE_BYTES == 32) begin : g_l0_dc32
       assign uc_l0_dc_fill_pa_c     = {dc_fill_sel_pa_c[63:6], 6'd0};
       assign uc_l0_dc_fill_smask_c  = dc_fill_sel_pa_c[5] ? 4'b1100 : 4'b0011;
@@ -24075,7 +24107,6 @@ module mosaic_core #(
       assign uc_l0_dc_fill1_smask_c = 4'b1111;
       assign uc_l0_dc_fill1_data_c  = 512'(dc_cpu_rsp2_line);
     end
-  endgenerate
 
   logic uc_l0_imc_fill_st_conflict_c;
   always_comb begin : uc_l0_imc_fill_st_conflict_comb
@@ -24408,7 +24439,6 @@ module mosaic_core #(
                               !uc_l0_snoop_eff_c && !lq_flush;
   assign uc_l0_tok_direct1_c = CORE_DUAL_MEM && CORE_L1D_NB_EN && uc_l0_fast2_fire_c &&
                                !CORE_L0_WAVE11B;
-  assign lq_req2_ready = uc_l0_fast2_fire_c || nb_ld1_accept_c;
 
   logic [63:0] uc_l0_ext2_data_c;
   always_comb begin
@@ -24772,7 +24802,6 @@ module mosaic_core #(
   // Wave 13A-1 (Defect #1): gated under VEC_ENABLE so uc_vrf_mirror_q (32x1024b)
   // and u_uc_vec_rep are completely pruned on scalar MCU tiers.
   // --------------------------------------------------------------------------
-  generate
     if (VEC_ENABLE) begin : g_uc_vec_rep
 
   localparam int unsigned UC_VREP_ELEMS = 16;
@@ -25051,7 +25080,6 @@ module mosaic_core #(
       assign uc_vrep_wr_data_c      = {(CORE_VEC_SLOTS*64){1'b0}};
       assign o_unconv_vrep_comp_cnt = 32'd0;
     end
-  endgenerate
 
   // --------------------------------------------------------------------------
   // B4.2: Adaptive Bottleneck Mode Controller (mosaic_bottleneck_ctrl)
@@ -25140,7 +25168,132 @@ module mosaic_core #(
   // Keep vec_lane_quota_o cleanly observed without overriding architectural lane_quota
   assign o_unconv_bctrl_mode = unconv_bctrl_en_i ? (uc_bctrl_mode_w | {2'd0, (uc_bctrl_vec_quota_w == 4'hF)}) : 3'd0;
 
-  assign o_inflight_busy = (|rob_occupied) || ep_busy || (|sq_count) || sq_inflight || (|lq_inflight_count);
+    end else begin : g_no_unconv
+      // Wave 19B: Compile-time pruned unconventional subsystems (GENERATE_UNCONV == 0).
+      // Tie all unconventional outputs and cross-section hooks cleanly to 0.
+      assign uc_b2_en_c                = 1'b0;
+      assign uc_bctrl_stop_admit       = 1'b0;
+      assign uc_fus_any_live_c         = 1'b0;
+      assign uc_lt_legal_w             = 1'b0;
+      assign uc_lt_dst_cluster_w       = {CORE_TGT_W{1'b0}};
+      assign uc_rc_rd_hit_w            = 1'b0;
+      assign uc_rc_rd_data_w           = 64'd0;
+      assign uc_tlb_probe_valid        = 1'b0;
+      assign uc_tlb_probe_va           = 64'd0;
+      assign uc_pmp_probe_pa_c         = 64'd0;
+      assign uc_imc_bus_req_valid      = 1'b0;
+      assign uc_imc_bus_req            = '0;
+      assign uc_imc_bus_active_q       = 1'b0;
+      assign uc_imc_bus_inflight_q     = 1'b0;
+      assign uc_imc_bus_dirty_q        = 1'b0;
+      assign uc_l0_fast_fire_c         = 1'b0;
+      assign uc_l0_fast2_fire_c        = 1'b0;
+      assign uc_l0_tok_direct0_c       = 1'b0;
+      assign uc_l0_tok_direct1_c       = 1'b0;
+      assign uc_l0_req2_data_w         = 64'd0;
+      assign uc_tok_val_data_w         = 64'd0;
+      assign uc_l0_src_data_c          = 64'd0;
+      assign uc_l0_rsp_valid_q         = 1'b0;
+      assign uc_l0_rsp2_valid_q        = 1'b0;
+      assign uc_l0_rsp_q               = '0;
+      assign uc_l0_rsp2_q              = '0;
+      assign uc_l0_rsp_eff_c           = '0;
+      assign uc_l0_rsp2_eff_c          = '0;
+      assign uc_vrep_cand_c            = 1'b0;
+      assign uc_vrep_fb_pulse_q        = 1'b0;
+      assign uc_vrep_done_q            = 1'b0;
+      assign uc_vrep_wr_active_c       = 1'b0;
+      assign uc_vrep_wr_valid_c        = {CORE_VEC_SLOTS{1'b0}};
+      assign uc_vrep_wr_base_c         = {(CORE_VEC_SLOTS*5){1'b0}};
+      assign uc_vrep_wr_elem_c         = {(CORE_VEC_SLOTS*7){1'b0}};
+      assign uc_vrep_wr_sew_c          = {(CORE_VEC_SLOTS*3){1'b0}};
+      assign uc_vrep_wr_lmul_c         = {(CORE_VEC_SLOTS*4){1'b0}};
+      assign uc_vrep_wr_data_c         = {(CORE_VEC_SLOTS*64){1'b0}};
+      assign qmap_ld_ret_v_q           = 1'b0;
+      assign qmap_ld_ret_tag_q         = {CORE_TAG_W{1'b0}};
+      assign qmap_ld_ret_gen_q         = {CORE_IGEN_W{1'b0}};
+      assign qmap_ld_ret_val_q         = {CORE_XLEN{1'b0}};
+
+      assign o_unconv_lt_l_cnt         = 32'd0;
+      assign o_unconv_lt_t_cnt         = 32'd0;
+      assign o_unconv_rc_hit_cnt       = 32'd0;
+      assign o_unconv_rc_miss_cnt      = 32'd0;
+      assign o_unconv_fusion_pkt_cnt   = 32'd0;
+      assign o_unconv_mpp_issued_cnt   = 32'd0;
+      assign o_unconv_mpp_drop_cnt     = 32'd0;
+      assign o_unconv_tok_val_hit_cnt  = 32'd0;
+      assign o_unconv_tok_fallback_cnt = 32'd0;
+      assign o_unconv_l0_hit_cnt       = 32'd0;
+      assign o_unconv_l0_inv_cnt       = 32'd0;
+      assign o_unconv_shadow_pf_cnt    = 32'd0;
+      assign o_unconv_vrep_comp_cnt    = 32'd0;
+      assign o_unconv_bctrl_mode       = 3'd0;
+
+      // Consume pruned unconventional inputs/hooks cleanly for -Wall UNUSEDSIGNAL.
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic uc_pruned_sink_c;
+      assign uc_pruned_sink_c = unconv_lt_en_i ^ unconv_mpp_en_i ^ unconv_shadow_en_i ^
+                                unconv_vrep_en_i ^ unconv_bctrl_en_i ^ unconv_spec_off_i ^
+                                uc_tlb_probe_hit ^ (^uc_tlb_probe_pa) ^ uc_tlb_probe_perm_ok ^
+                                uc_tlb_probe_a_ok ^ (^uc_tlb_probe_pbmt) ^ uc_pmp_allow_c ^
+                                uc_imc_bus_req_ready ^ uc_imc_bus_rsp_valid ^
+                                (^uc_imc_bus_rsp_rdata) ^ uc_imc_bus_rsp_fault ^
+                                uc_l0_rsp_consumed_c ^ uc_l0_rsp2_consumed_c ^
+                                disp_head_valid ^ (^disp_head_pc) ^ (^disp_head_class) ^
+                                (^disp_head_age) ^ disp_head_s1_v ^ disp_head_s2_v ^
+                                (^disp_head_s1_tag) ^ (^disp_head_s2_tag) ^
+                                (^disp_head_s1_gen) ^ (^disp_head_s2_gen) ^ disp_head_fire ^
+                                disp_rc_q_valid ^ (^disp_rc_q_tag) ^ (^disp_rc_q_gen) ^
+                                (^disp_rc_q_slot) ^ disp_qmap_ptr_valid ^ (^disp_qmap_ptr_pc) ^
+                                (^disp_qmap_ptr_va) ^ (^disp_qmap_ptr_size) ^
+                                disp_qmap_rdy_valid ^ (^disp_qmap_rdy_pc) ^ (^disp_qmap_rdy_va) ^
+                                (^disp_qmap_rdy_size) ^ qmap_iq_obs_valid[0] ^
+                                (^qmap_iq_obs_pc[0]) ^ (^qmap_iq_obs_ctl[0]) ^
+                                (^qmap_iq_obs_len[0]) ^ (^qmap_iq_obs_bits[0]) ^
+                                o_wb_pub1_valid ^ (^o_wb_pub1_index) ^
+                                (^o_wb_pub1_gen) ^ (^o_wb_pub1_value) ^
+                                (^o_wb_pubx_valid) ^ (^o_wb_pubx_index) ^
+                                (^o_wb_pubx_gen) ^ (^o_wb_pubx_value) ^
+                                uc_bctrl_stop_admit ^ (^uc_l0_rsp_q) ^ (^uc_l0_rsp2_q);
+      /* verilator lint_on UNUSEDSIGNAL */
+    end
+  endgenerate
+
+  // Wave 19B (P0-POD-3): Complete live in-flight drain indicator covering ROB,
+  // decode queue (u_iqueue), Stage-R1 rename buffer, active IMEM fetches,
+  // LSU/SQ/LQ/committed-store FIFO, AMO/CAS, L1D MSHRs/WBs/snoop/flush,
+  // D-PTW/I-PTW, and vector LSU/engine so Tri-Mode drain never exits early.
+  assign o_inflight_busy = (|rob_occupied) ||
+                           (|dbuf_occupancy) ||
+                           (CORE_PIPE_RENAME && r1_valid_q[0]) ||
+                           fe_lbuf_req_q ||
+                           (|fetch_outstanding) ||
+                           recovering ||
+                           ep_busy ||
+                           dev_ser_busy ||
+                           (|sq_count) ||
+                           sq_inflight ||
+                           (|st_fifo_cnt_q) ||
+                           (|lq_inflight_count) ||
+                           (|lq_count) ||
+                           amo_busy ||
+                           cas_exec_busy ||
+                           (mem_owner_q != MEM_OWN_NONE) ||
+                           dc_cpu_req_valid ||
+                           dc_cpu_rsp_valid ||
+                           dc_cpu_req2_valid ||
+                           dc_cpu_rsp2_valid ||
+                           dc_mem_req_valid ||
+                           o_coh_snoop_busy ||
+                           cache_fence_busy ||
+                           (CORE_L1D_NB_EN &&
+                            (nb_ld_any_valid_c || vec_dc_inflight_q || l1d_pf_inflight_c ||
+                             (dmem_ep_inflight_q != 5'd0) || uc_dc_imc_inflight_q)) ||
+                           ptw_busy_q ||
+                           dtlb_busy ||
+                           itlb_busy ||
+                           (fetch_xl_state_q == FX_WALK) ||
+                           (VEC_ENABLE && (vec_lsu_busy || vec_rst_busy || vec_valid_q));
   assign o_arch_pc       = rob_head_valid[0] ? rob_head_pc[0] : fetch_pc_q;
   assign o_arch_asid     = csr_satp[59:44];
   assign o_coh_wr_valid  = coh_wr_valid_q;
