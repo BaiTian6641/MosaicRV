@@ -21,6 +21,8 @@
 
 module mosaic_store_queue #(
     parameter int unsigned COMMIT_LANES = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH,
+    parameter int unsigned NUM_THREADS  = 1,
+    localparam int unsigned TID_W       = (NUM_THREADS <= 1) ? 1 : $clog2(NUM_THREADS),
     localparam int unsigned ENTRIES     = mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES,
     localparam int unsigned XLEN        = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned ROB_INDEX_W = mosaic_uop_pkg::ROB_INDEX_W,
@@ -138,7 +140,24 @@ module mosaic_store_queue #(
     output mosaic_uop_pkg::uop_id_t       o_last_fault_id,
 
     // -------------------------------------------------------- observation
-    output logic [ENTRIES*ENTRY_W-1:0]    o_entry_pay
+    output logic [ENTRIES*ENTRY_W-1:0]    o_entry_pay,
+
+    // -------------------------------------------------------- SMT controls
+    // Default-valued inputs only: 100% PINMISSING-clean for NUM_THREADS==1 callers.
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [TID_W-1:0]              alloc_tid_i        = '0,
+    input  logic [TID_W-1:0]              alloc2_tid_i       = '0,
+    input  logic [TID_W-1:0]              fill_tid_i         = '0,
+    input  logic [TID_W-1:0]              fill2_tid_i        = '0,
+    input  logic [TID_W-1:0]              commit_tid_i       = '0,
+    input  logic                          flush_tid_en_i     = 1'b0,
+    input  logic [TID_W-1:0]              flush_tid_i        = '0,
+    input  logic                          pflush_tid_en_i    = 1'b0,
+    input  logic [TID_W-1:0]              pflush_tid_i       = '0,
+    input  logic [TID_W-1:0]              fwd_query_tid_i    = '0,
+    input  logic [TID_W-1:0]              status_tid_i       = '0,
+    input  logic                          smt_occ_pack_en_i  = 1'b0
+    /* verilator lint_on UNUSEDSIGNAL */
 );
 
   // ------------------------------------------------------------ elaboration
@@ -158,9 +177,25 @@ module mosaic_store_queue #(
     if (COMMIT_LANES < 1 || COMMIT_LANES > 12) begin : g_bad_commit_lanes
       mosaic_store_queue_contract_violation u_commit_lanes();
     end
+    if (NUM_THREADS < 1 || NUM_THREADS > 2) begin : g_bad_num_threads
+      mosaic_store_queue_contract_violation u_num_threads();
+    end
+    if ((NUM_THREADS == 2) && ((ENTRIES < 4) || ((ENTRIES & 1) != 0))) begin : g_bad_smt_entries
+      mosaic_store_queue_contract_violation u_smt_entries();
+    end
   endgenerate
 
   // ------------------------------------------------------------- mutant knobs
+`ifdef MOSAIC_SQ_MUTANT_CROSS_TID_STLF
+  localparam bit STLF_REQUIRE_TID_MATCH = 1'b0;
+`else
+  localparam bit STLF_REQUIRE_TID_MATCH = 1'b1;
+`endif
+`ifdef MOSAIC_SQ_MUTANT_FLUSH_CLOBBERS_SIBLING
+  localparam bit SQUASH_ISOLATE_TID = 1'b0;
+`else
+  localparam bit SQUASH_ISOLATE_TID = 1'b1;
+`endif
 `ifdef MOSAIC_SQ_MUTANT_VISIBLE_BEFORE_COMMIT
   localparam bit DRAIN_NEEDS_AUTH     = 1'b0;
 `else
@@ -434,6 +469,7 @@ module mosaic_store_queue #(
   endfunction
 
   // ------------------------------------------------------------------ state
+  if (NUM_THREADS <= 1) begin : g_st
   sq_entry_t          ent_q [0:ENTRIES-1];
   logic [IDX_W-1:0]   head_q, head1_q, tail_q;
   logic [ENTRIES-1:0] head_oh_q;
@@ -1138,6 +1174,904 @@ module mosaic_store_queue #(
         last_fault_tval_q  <= drain_rsp_i.tval;
         last_fault_cause_q <= drain_rsp_i.cause;
         last_fault_id_q    <= drain_rsp_i.id;
+      end
+    end
+  end
+  end else begin : g_smt
+    // =========================================================================
+    // True Shared-Core 2-Way SMT Store Queue (NUM_THREADS == 2):
+    //   * Same total `ENTRIES` storage partitioned into 2 x (ENTRIES/2)
+    //     independent circular FIFOs (Thread 0: [0..HALF_E-1], Thread 1:
+    //     [HALF_E..ENTRIES-1]) sharing a single round-robin drain port and a
+    //     single forwarding query port (+0 extra payload entries!).
+    //   * Explicit per-slot `slot_tid_q[p]` tag strictly enforces ZERO
+    //     cross-thread speculative STLF and ZERO cross-thread unknown-address
+    //     blocking (`slot_tid_q[p] == fwd_query_tid_i`).
+    //   * Selective per-thread squash (`flush_tid_en_i`, `flush_tid_i`) and
+    //     partial flush (`pflush_tid_en_i`, `pflush_tid_i`) drop ONLY
+    //     uncommitted speculative stores of the targeted thread while sparing
+    //     its committed stores AND leaving sibling thread state 100% intact!
+    // =========================================================================
+    localparam int unsigned HALF_E       = ENTRIES / 2;
+    localparam int unsigned H_IDX_W      = (HALF_E <= 1) ? 1 : $clog2(HALF_E);
+    localparam int unsigned H_CNT_W      = $clog2(HALF_E + 1);
+    localparam bit          HALF_POW2    = ((HALF_E & (HALF_E - 1)) == 0);
+    localparam int unsigned DBL_HALF_E   = 2 * HALF_E;
+    localparam int unsigned ROB_PART_E   = ROB_ENTRIES / 2;
+    localparam int unsigned ROB_PART_W   = (ROB_INDEX_W > 1) ? (ROB_INDEX_W - 1) : 1;
+    localparam int unsigned CMT_MAT_W    = 1 << CMT_RK_W;
+
+    function automatic logic [H_IDX_W-1:0] HalfNextIdx(input logic [H_IDX_W-1:0] idx);
+      begin
+        if (HALF_POW2) begin
+          HalfNextIdx = idx + H_IDX_W'(1);
+        end else begin
+          HalfNextIdx = (idx == H_IDX_W'(HALF_E - 1)) ? {H_IDX_W{1'b0}} : (idx + H_IDX_W'(1));
+        end
+      end
+    endfunction
+
+    function automatic logic [H_IDX_W-1:0] HalfWrapSum(
+        input logic [H_IDX_W-1:0] base_idx,
+        input logic [H_CNT_W-1:0] delta
+    );
+      logic [H_CNT_W:0] sum_v;
+      begin
+        if (HALF_POW2) begin
+          HalfWrapSum = base_idx + delta[H_IDX_W-1:0];
+        end else begin
+          sum_v       = {1'b0, H_CNT_W'(base_idx)} + {1'b0, delta};
+          HalfWrapSum = (sum_v >= (H_CNT_W + 1)'(HALF_E))
+                        ? H_IDX_W'(sum_v - (H_CNT_W + 1)'(HALF_E))
+                        : sum_v[H_IDX_W-1:0];
+        end
+      end
+    endfunction
+
+    function automatic logic [H_IDX_W-1:0] HalfDistFromHead(
+        input logic [H_IDX_W-1:0] p_idx,
+        input logic [H_IDX_W-1:0] h_idx
+    );
+      begin
+        if (HALF_POW2) begin
+          HalfDistFromHead = p_idx - h_idx;
+        end else if (p_idx >= h_idx) begin
+          HalfDistFromHead = p_idx - h_idx;
+        end else begin
+          HalfDistFromHead = H_IDX_W'((H_CNT_W'(HALF_E) - H_CNT_W'(h_idx)) + H_CNT_W'(p_idx));
+        end
+      end
+    endfunction
+
+    function automatic logic [HALF_E-1:0] half_prefix_or_incl(input logic [HALF_E-1:0] m);
+      logic [HALF_E-1:0] stg_v;
+      begin
+        stg_v = m;
+        for (int unsigned s = 0; s < H_IDX_W; s++) begin
+          int unsigned step;
+          step  = 1 << s;
+          stg_v = stg_v | (stg_v << step);
+        end
+        half_prefix_or_incl = stg_v;
+      end
+    endfunction
+
+    function automatic logic [H_CNT_W-1:0] half_popcount(input logic [HALF_E-1:0] bits);
+      localparam int unsigned HP2 = 1 << H_IDX_W;
+      logic [H_CNT_W-1:0] lvl [0:HP2-1];
+      begin
+        for (int unsigned k = 0; k < HP2; k++) begin
+          lvl[k] = (k < HALF_E) ? H_CNT_W'(bits[k]) : {H_CNT_W{1'b0}};
+        end
+        for (int unsigned s = 0; s < H_IDX_W; s++) begin
+          int unsigned step;
+          step = 1 << s;
+          for (int unsigned k = 0; k < HP2; k += (2 * step)) begin
+            lvl[k] = lvl[k] + lvl[k + step];
+          end
+        end
+        half_popcount = lvl[0];
+      end
+    endfunction
+
+    function automatic void half_pick_first(
+        input  logic [HALF_E-1:0]  mask,
+        output logic               found,
+        output logic [H_IDX_W-1:0] idx
+    );
+      localparam int unsigned HP2 = 1 << H_IDX_W;
+      logic [HP2-1:0]    lvl_v;
+      logic [H_IDX_W-1:0] lvl_i [0:HP2-1];
+      begin
+        lvl_v = '0;
+        for (int unsigned k = 0; k < HP2; k++) begin
+          if (k < HALF_E) begin
+            lvl_v[k] = mask[k];
+            lvl_i[k] = H_IDX_W'(k);
+          end else begin
+            lvl_v[k] = 1'b0;
+            lvl_i[k] = '0;
+          end
+        end
+        for (int unsigned s = 0; s < H_IDX_W; s++) begin
+          int unsigned step;
+          step = 1 << s;
+          for (int unsigned k = 0; k < HP2; k += (2 * step)) begin
+            if (!lvl_v[k] && lvl_v[k + step]) begin
+              lvl_v[k] = 1'b1;
+              lvl_i[k] = lvl_i[k + step];
+            end
+          end
+        end
+        found = lvl_v[0];
+        idx   = lvl_i[0];
+      end
+    endfunction
+
+    function automatic void half_pick_last(
+        input  logic [HALF_E-1:0]  mask,
+        output logic               found,
+        output logic [H_IDX_W-1:0] idx
+    );
+      localparam int unsigned HP2 = 1 << H_IDX_W;
+      logic [HP2-1:0]    lvl_v;
+      logic [H_IDX_W-1:0] lvl_i [0:HP2-1];
+      begin
+        lvl_v = '0;
+        for (int unsigned k = 0; k < HP2; k++) begin
+          if (k < HALF_E) begin
+            lvl_v[k] = mask[k];
+            lvl_i[k] = H_IDX_W'(k);
+          end else begin
+            lvl_v[k] = 1'b0;
+            lvl_i[k] = '0;
+          end
+        end
+        for (int unsigned s = 0; s < H_IDX_W; s++) begin
+          int unsigned step;
+          step = 1 << s;
+          for (int unsigned k = 0; k < HP2; k += (2 * step)) begin
+            if (lvl_v[k + step]) begin
+              lvl_v[k] = 1'b1;
+              lvl_i[k] = lvl_i[k + step];
+            end
+          end
+        end
+        found = lvl_v[0];
+        idx   = lvl_i[0];
+      end
+    endfunction
+
+    function automatic void half_pick_first_circ(
+        input  logic [HALF_E-1:0]  phys_m,
+        input  logic [HALF_E-1:0]  ge_head_m,
+        output logic               found,
+        output logic [H_IDX_W-1:0] phys_idx
+    );
+      logic               hi_f, lo_f;
+      logic [H_IDX_W-1:0] hi_i, lo_i;
+      begin
+        half_pick_first(phys_m & ge_head_m,  hi_f, hi_i);
+        half_pick_first(phys_m & ~ge_head_m, lo_f, lo_i);
+        found    = hi_f || lo_f;
+        phys_idx = hi_f ? hi_i : lo_i;
+      end
+    endfunction
+
+    function automatic void half_pick_last_circ(
+        input  logic [HALF_E-1:0]  phys_m,
+        input  logic [HALF_E-1:0]  ge_head_m,
+        output logic               found,
+        output logic [H_IDX_W-1:0] phys_idx
+    );
+      logic               hi_f, lo_f;
+      logic [H_IDX_W-1:0] hi_i, lo_i;
+      begin
+        half_pick_last(phys_m & ~ge_head_m, lo_f, lo_i);
+        half_pick_last(phys_m & ge_head_m,  hi_f, hi_i);
+        found    = lo_f || hi_f;
+        phys_idx = lo_f ? lo_i : hi_i;
+      end
+    endfunction
+
+    function automatic logic [OCC_W-1:0] SqPartRobDist(
+        input logic [ROB_PART_W-1:0] i_lo,
+        input logic [ROB_PART_W-1:0] h_lo
+    );
+      begin
+        if (((ROB_PART_E & (ROB_PART_E - 1)) == 0) && (ROB_PART_E == (1 << ROB_PART_W))) begin
+          SqPartRobDist = {{(OCC_W - ROB_PART_W){1'b0}}, (i_lo - h_lo)};
+        end else if (i_lo >= h_lo) begin
+          SqPartRobDist = OCC_W'(i_lo) - OCC_W'(h_lo);
+        end else begin
+          SqPartRobDist = (OCC_W'(ROB_PART_E) - OCC_W'(h_lo)) + OCC_W'(i_lo);
+        end
+      end
+    endfunction
+
+    // ------------------------------------------------------------ SMT state
+    sq_entry_t            ent_q [0:ENTRIES-1];
+    logic [ENTRIES-1:0]   slot_tid_q;
+    logic [ENTRIES-1:0]   slot_valid_q;
+    logic [ENTRIES-1:0]   auth_phys_q;
+
+    logic [H_IDX_W-1:0]   head_t_q     [0:1];
+    logic [H_IDX_W-1:0]   head1_t_q    [0:1];
+    logic [H_IDX_W-1:0]   tail_t_q     [0:1];
+    logic [HALF_E-1:0]    ge_head_t_q  [0:1];
+    logic [H_CNT_W-1:0]   count_t_q    [0:1];
+    logic [H_CNT_W-1:0]   auth_cnt_t_q [0:1];
+
+    logic                    drain_rr_q;
+    logic                    drain_inflight_q;
+    mosaic_uop_pkg::uop_id_t drain_id_q;
+    logic                    drain_slot_free_c;
+`ifdef MOSAIC_SQ_MUTANT_INFLIGHT_LIMIT_OFF
+    assign drain_slot_free_c = 1'b1;
+`else
+    assign drain_slot_free_c = !drain_inflight_q;
+`endif
+    assign o_drain_inflight = drain_inflight_q;
+
+    logic [31:0]             alloc_ctr_q, fill_ctr_q, fill_stale_ctr_q;
+    logic [31:0]             commit_ctr_q, commit_stale_ctr_q;
+    logic [31:0]             drain_ctr_q, fault_ctr_q;
+    logic [31:0]             squash_ctr_q, squash_spared_ctr_q;
+    logic [XLEN-1:0]         last_fault_tval_q, last_fault_cause_q;
+    mosaic_uop_pkg::uop_id_t last_fault_id_q;
+
+    // --------------------------------------------------------- squash / flush
+    logic [ROB_INDEX_W-1:0] squash_win_len_c;
+    assign squash_win_len_c = squash_tail_index_i - squash_from_index_i;
+
+    logic [1:0]        sq_full_t_c;
+    logic [1:0]        sq_range_en_t_c;
+    logic [1:0]        pflush_t_c;
+    logic [HALF_E-1:0] squash_match_t_c  [0:1];
+    logic [HALF_E-1:0] squash_spared_t_c [0:1];
+    logic [HALF_E-1:0] squash_drop_t_c   [0:1];
+    logic [H_CNT_W-1:0] squash_drop_cnt_t_c   [0:1];
+    logic [H_CNT_W-1:0] squash_spared_cnt_t_c [0:1];
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire unused_pflush_head_msb_c = pflush_head_i[ROB_INDEX_W-1];
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    always_comb begin : p_smt_squash_eval
+      for (int unsigned t = 0; t < 2; t++) begin
+        logic tid_sel_f, tid_sel_pf;
+        tid_sel_f       = SQUASH_ISOLATE_TID ? (flush_tid_i == TID_W'(t)) : 1'b1;
+        tid_sel_pf      = SQUASH_ISOLATE_TID ? (pflush_tid_i == TID_W'(t)) : 1'b1;
+        // Selective thread flush (`flush_tid_en_i`) flushes ONLY `flush_tid_i`;
+        // global `squash_valid_i && squash_all_i` without `flush_tid_en_i` flushes both.
+        sq_full_t_c[t]     = (flush_tid_en_i && tid_sel_f) ||
+                             (squash_valid_i && squash_all_i && !flush_tid_en_i);
+        sq_range_en_t_c[t] = squash_valid_i && !squash_all_i && (!flush_tid_en_i || tid_sel_f);
+        pflush_t_c[t]      = pflush_valid_i && (!pflush_tid_en_i || tid_sel_pf);
+
+        for (int unsigned lp = 0; lp < HALF_E; lp++) begin
+          logic [IDX_W-1:0] p;
+          logic range_hit_v, pf_hit_v;
+          p           = IDX_W'(t * HALF_E + lp);
+          range_hit_v = sq_range_en_t_c[t] &&
+                        (ent_q[p].id.rob_gen == squash_gen_i) &&
+                        ((ent_q[p].id.rob_index - squash_from_index_i) < squash_win_len_c);
+          pf_hit_v    = pflush_t_c[t] &&
+                        (SqPartRobDist(ent_q[p].id.rob_index[ROB_PART_W-1:0],
+                                       pflush_head_i[ROB_PART_W-1:0]) >= pflush_keep_i);
+          squash_match_t_c[t][lp]  = slot_valid_q[p] &&
+                                     (sq_full_t_c[t] || range_hit_v || pf_hit_v);
+          squash_spared_t_c[t][lp] = SQUASH_SPARES_AUTHORISED &&
+                                     squash_match_t_c[t][lp] && auth_phys_q[p];
+          squash_drop_t_c[t][lp]   = squash_match_t_c[t][lp] && !squash_spared_t_c[t][lp];
+        end
+        squash_drop_cnt_t_c[t]   = half_popcount(squash_drop_t_c[t]);
+        squash_spared_cnt_t_c[t] = half_popcount(squash_spared_t_c[t]);
+      end
+    end
+
+    // ----------------------------------------------------------- allocation
+    logic [1:0] alloc_blk_t_c;
+    logic       alloc_room_c, alloc2_room_c;
+    logic       alloc_ok_c, alloc2_ok_c;
+    logic       a1_tid_c, a2_tid_c;
+
+    assign a1_tid_c         = alloc_tid_i[0];
+    assign a2_tid_c         = alloc2_tid_i[0];
+    assign alloc_blk_t_c[0] = sq_full_t_c[0] || pflush_t_c[0];
+    assign alloc_blk_t_c[1] = sq_full_t_c[1] || pflush_t_c[1];
+
+    always_comb begin : p_smt_alloc_ready
+      logic [H_CNT_W-1:0] cnt1_v, cnt2_v;
+      logic               same_t_v;
+      cnt1_v        = a1_tid_c ? count_t_q[1] : count_t_q[0];
+      cnt2_v        = a2_tid_c ? count_t_q[1] : count_t_q[0];
+      same_t_v      = (a1_tid_c == a2_tid_c);
+      alloc_room_c  = (cnt1_v < H_CNT_W'(HALF_E)) || !ALLOC_REQUIRES_ROOM;
+      alloc2_room_c = same_t_v
+                      ? ((cnt2_v < H_CNT_W'(HALF_E - 1)) || !ALLOC_REQUIRES_ROOM)
+                      : ((cnt2_v < H_CNT_W'(HALF_E))     || !ALLOC_REQUIRES_ROOM);
+      alloc_ready_o  = alloc_room_c  && !alloc_blk_t_c[a1_tid_c];
+      alloc2_ready_o = alloc2_room_c && !alloc_blk_t_c[a2_tid_c];
+      alloc_ok_c     = alloc_valid_i  && alloc_ready_o;
+      alloc2_ok_c    = alloc2_valid_i && alloc2_ready_o;
+    end
+
+    sq_entry_t alloc_entry_c, alloc2_entry_c;
+    always_comb begin : p_smt_alloc_entry
+      logic [XLEN-1:0] a1_ea_v, a2_ea_v;
+      a1_ea_v                  = alloc_base_i + alloc_imm_i;
+      alloc_entry_c.id         = alloc_id_i;
+      alloc_entry_c.ea         = a1_ea_v;
+      alloc_entry_c.size       = alloc_size_i;
+      alloc_entry_c.data       = alloc_data_i;
+      alloc_entry_c.addr_valid = alloc_addr_valid_i;
+      alloc_entry_c.data_valid = alloc_data_valid_i;
+      alloc_entry_c.is_dev     = mosaic_uop_pkg::is_device_addr(a1_ea_v);
+
+      a2_ea_v                   = alloc2_base_i + alloc2_imm_i;
+      alloc2_entry_c.id         = alloc2_id_i;
+      alloc2_entry_c.ea         = a2_ea_v;
+      alloc2_entry_c.size       = alloc2_size_i;
+      alloc2_entry_c.data       = alloc2_data_i;
+      alloc2_entry_c.addr_valid = alloc2_addr_valid_i;
+      alloc2_entry_c.data_valid = alloc2_data_valid_i;
+      alloc2_entry_c.is_dev     = mosaic_uop_pkg::is_device_addr(a2_ea_v);
+    end
+
+    // ------------------------------------------------------------------ fill
+    // Strictly tid-filtered: fill for thread t matches ONLY slots with slot_tid_q[p] == t.
+    logic               fill_found_c, fill2_found_c;
+    logic [IDX_W-1:0]   fill_phys_idx_c, fill2_phys_idx_c;
+    always_comb begin : p_smt_fill_match
+      logic [HALF_E-1:0]  any1_m [0:1], need1_m [0:1];
+      logic [HALF_E-1:0]  any2_m [0:1], need2_m [0:1];
+      logic               f1_nf, f1_af, f2_nf, f2_af;
+      logic [H_IDX_W-1:0] f1_ni, f1_ai, f2_ni, f2_ai;
+      logic               ft1_v, ft2_v;
+      logic [H_IDX_W-1:0] f1_loc_v, f2_loc_v;
+      ft1_v = fill_tid_i[0];
+      ft2_v = fill2_tid_i[0];
+      for (int unsigned t = 0; t < 2; t++) begin
+        for (int unsigned lp = 0; lp < HALF_E; lp++) begin
+          logic [IDX_W-1:0] p;
+          logic m1_v, m2_v;
+          p = IDX_W'(t * HALF_E + lp);
+          m1_v = slot_valid_q[p] && (slot_tid_q[p] == ft1_v) &&
+                 mosaic_uop_pkg::uop_id_eq(ent_q[p].id, fill_id_i);
+          m2_v = slot_valid_q[p] && (slot_tid_q[p] == ft2_v) &&
+                 mosaic_uop_pkg::uop_id_eq(ent_q[p].id, fill2_id_i);
+          any1_m[t][lp]  = m1_v;
+          need1_m[t][lp] = m1_v && ((fill_addr_valid_i && !ent_q[p].addr_valid) ||
+                                    (fill_data_valid_i && !ent_q[p].data_valid));
+          any2_m[t][lp]  = m2_v;
+          need2_m[t][lp] = m2_v && ((fill2_addr_valid_i && !ent_q[p].addr_valid) ||
+                                    (fill2_data_valid_i && !ent_q[p].data_valid));
+        end
+      end
+      half_pick_first_circ(ft1_v ? need1_m[1] : need1_m[0],
+                           ft1_v ? ge_head_t_q[1] : ge_head_t_q[0], f1_nf, f1_ni);
+      half_pick_first_circ(ft1_v ? any1_m[1]  : any1_m[0],
+                           ft1_v ? ge_head_t_q[1] : ge_head_t_q[0], f1_af, f1_ai);
+      half_pick_first_circ(ft2_v ? need2_m[1] : need2_m[0],
+                           ft2_v ? ge_head_t_q[1] : ge_head_t_q[0], f2_nf, f2_ni);
+      half_pick_first_circ(ft2_v ? any2_m[1]  : any2_m[0],
+                           ft2_v ? ge_head_t_q[1] : ge_head_t_q[0], f2_af, f2_ai);
+
+      fill_found_c    = f1_nf ? 1'b1  : f1_af;
+      f1_loc_v        = f1_nf ? f1_ni : f1_ai;
+      fill_phys_idx_c = ft1_v ? (IDX_W'(HALF_E) + IDX_W'(f1_loc_v)) : IDX_W'(f1_loc_v);
+
+      fill2_found_c    = f2_nf ? 1'b1  : f2_af;
+      f2_loc_v         = f2_nf ? f2_ni : f2_ai;
+      fill2_phys_idx_c = ft2_v ? (IDX_W'(HALF_E) + IDX_W'(f2_loc_v)) : IDX_W'(f2_loc_v);
+    end
+
+    assign fill_hit_o    = fill_valid_i && fill_found_c;
+    assign fill_stale_o  = fill_valid_i && !fill_found_c;
+    assign fill2_hit_o   = fill2_valid_i && fill2_found_c;
+    assign fill2_stale_o = fill2_valid_i && !fill2_found_c;
+    logic fill_apply_c, fill2_apply_c;
+    assign fill_apply_c  = fill_valid_i && fill_found_c;
+    assign fill2_apply_c = fill2_valid_i && fill2_found_c;
+
+    logic [XLEN-1:0] fill_ea_c, fill2_ea_c;
+    logic            fill_is_dev_c, fill2_is_dev_c;
+    assign fill_ea_c      = fill_base_i  + fill_imm_i;
+    assign fill_is_dev_c  = mosaic_uop_pkg::is_device_addr(fill_ea_c);
+    assign fill2_ea_c     = fill2_base_i + fill2_imm_i;
+    assign fill2_is_dev_c = mosaic_uop_pkg::is_device_addr(fill2_ea_c);
+
+    sq_entry_t ent_filled_phys_c [0:ENTRIES-1];
+    always_comb begin : p_smt_ent_filled
+      for (int unsigned p = 0; p < ENTRIES; p++) begin
+        ent_filled_phys_c[p] = ent_q[p];
+        if (fill_apply_c && (fill_phys_idx_c == IDX_W'(p))) begin
+          if (fill_addr_valid_i) begin
+            ent_filled_phys_c[p].ea     = fill_ea_c;
+            ent_filled_phys_c[p].is_dev = fill_is_dev_c;
+          end
+          if (fill_data_valid_i) begin
+            ent_filled_phys_c[p].data = fill_data_i;
+          end
+          ent_filled_phys_c[p].addr_valid = ent_q[p].addr_valid || fill_addr_valid_i;
+          ent_filled_phys_c[p].data_valid = ent_q[p].data_valid || fill_data_valid_i;
+        end
+        if (fill2_apply_c && (fill2_phys_idx_c == IDX_W'(p))) begin
+          if (fill2_addr_valid_i) begin
+            ent_filled_phys_c[p].ea     = fill2_ea_c;
+            ent_filled_phys_c[p].is_dev = fill2_is_dev_c;
+          end
+          if (fill2_data_valid_i) begin
+            ent_filled_phys_c[p].data = fill2_data_i;
+          end
+          ent_filled_phys_c[p].addr_valid = ent_filled_phys_c[p].addr_valid || fill2_addr_valid_i;
+          ent_filled_phys_c[p].data_valid = ent_filled_phys_c[p].data_valid || fill2_data_valid_i;
+        end
+      end
+    end
+
+    // --------------------------------------------------- shared RR drain port
+    logic [1:0]  drain_rdy_t_c;
+    logic        drain_win_tid_c;
+    sq_entry_t   drain_ent_t_c [0:1];
+    /* verilator lint_off UNUSEDSIGNAL */
+    sq_entry_t   drain_ent_c;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    always_comb begin : p_smt_drain_arb
+      for (int unsigned t = 0; t < 2; t++) begin
+        logic [IDX_W-1:0] hp_v;
+        logic             h_mat_v, h_drop_v;
+        hp_v             = (t == 0) ? IDX_W'(head_t_q[0]) : (IDX_W'(HALF_E) + IDX_W'(head_t_q[1]));
+        drain_ent_t_c[t] = ent_q[hp_v];
+        h_mat_v          = drain_ent_t_c[t].addr_valid && drain_ent_t_c[t].data_valid;
+        h_drop_v         = squash_drop_t_c[t][head_t_q[t]];
+        drain_rdy_t_c[t] = (count_t_q[t] != {H_CNT_W{1'b0}}) &&
+                           (DRAIN_NEEDS_AUTH     ? (auth_cnt_t_q[t] != {H_CNT_W{1'b0}}) : 1'b1) &&
+                           (DRAIN_NEEDS_MATERIAL ? h_mat_v                              : 1'b1) &&
+                           !h_drop_v && drain_slot_free_c;
+      end
+      if (drain_rdy_t_c[0] && drain_rdy_t_c[1]) begin
+        drain_win_tid_c = drain_rr_q;
+      end else begin
+        drain_win_tid_c = drain_rdy_t_c[1];
+      end
+      drain_ent_c = drain_win_tid_c ? drain_ent_t_c[1] : drain_ent_t_c[0];
+    end
+
+    assign drain_req_valid_o = drain_rdy_t_c[0] || drain_rdy_t_c[1];
+    always_comb begin : p_smt_drain_req
+      drain_req_o.id         = drain_ent_c.id;
+      drain_req_o.we         = 1'b1;
+      drain_req_o.base       = drain_ent_c.ea;
+      drain_req_o.imm        = {XLEN{1'b0}};
+      drain_req_o.size       = drain_ent_c.size;
+      drain_req_o.signed_    = 1'b0;
+      drain_req_o.store_data = drain_ent_c.data;
+      drain_req_o.is_amo     = 1'b0;
+      drain_req_o.amo_op     = mosaic_pkg::AMO_ADD;
+      drain_req_o.aq         = 1'b0;
+      drain_req_o.rl         = 1'b0;
+      drain_req_o.is_lr      = 1'b0;
+      drain_req_o.is_sc      = 1'b0;
+    end
+
+    logic drain_accept_c, drain_removes_c;
+    logic [1:0] drain_rm_t_c;
+    assign drain_accept_c  = drain_req_valid_o && drain_req_ready_i;
+    assign drain_removes_c = DRAIN_REMOVES_ENTRY && drain_accept_c;
+    assign drain_rm_t_c[0] = drain_removes_c && !drain_win_tid_c;
+    assign drain_rm_t_c[1] = drain_removes_c &&  drain_win_tid_c;
+
+    assign drain_rsp_ready_o = 1'b1;
+    logic drain_rsp_c;
+    assign drain_rsp_c = drain_rsp_valid_i && drain_rsp_ready_o && drain_inflight_q &&
+                         mosaic_uop_pkg::uop_id_eq(drain_id_q, drain_rsp_i.id);
+
+    // ----------------------------------------- per-thread commit authorisation
+    logic                    commit_ok_c [0:COMMIT_LANES-1];
+    logic [CMT_RK_W-1:0]     commit_inc_c;
+    logic [31:0]             commit_count_c;
+    logic [31:0]             commit_stale_count_c;
+    logic [COMMIT_LANES-1:0] cand_v_c;
+    logic [COMMIT_LANES-1:0] cand_drop_c;
+    logic                    cmt_tid_c;
+    assign cmt_tid_c = commit_tid_i[0];
+
+    always_comb begin : p_smt_commit_matrix
+      mosaic_uop_pkg::uop_id_t cand_id_v [0:COMMIT_LANES-1];
+      logic [CMT_MAT_W-1:0]    match_mat [0:COMMIT_LANES-1];
+      logic [CMT_RK_W-1:0]     rk_v;
+      logic [H_CNT_W-1:0]      t_auth_v, t_cnt_v;
+      logic [H_IDX_W-1:0]      t_head_v;
+
+      t_auth_v = cmt_tid_c ? auth_cnt_t_q[1] : auth_cnt_t_q[0];
+      t_cnt_v  = cmt_tid_c ? count_t_q[1]    : count_t_q[0];
+      t_head_v = cmt_tid_c ? head_t_q[1]     : head_t_q[0];
+
+      cand_v_c    = '0;
+      cand_drop_c = '0;
+      for (int unsigned s = 0; s < COMMIT_LANES; s++) begin
+        logic [H_CNT_W:0]   c_pos_v;
+        logic [H_IDX_W-1:0] c_loc_v;
+        logic [IDX_W-1:0]   c_phys_v;
+        logic               c_drp_sq_v;
+        c_pos_v      = {1'b0, t_auth_v} + (H_CNT_W + 1)'(s);
+        cand_v_c[s]  = (c_pos_v < {1'b0, t_cnt_v});
+        c_loc_v      = HalfWrapSum(t_head_v, cand_v_c[s] ? c_pos_v[H_CNT_W-1:0] : {H_CNT_W{1'b0}});
+        c_phys_v     = cmt_tid_c ? (IDX_W'(HALF_E) + IDX_W'(c_loc_v)) : IDX_W'(c_loc_v);
+        cand_id_v[s] = ent_q[c_phys_v].id;
+        c_drp_sq_v   = cmt_tid_c ? squash_drop_t_c[1][c_loc_v] : squash_drop_t_c[0][c_loc_v];
+        cand_drop_c[s] = cand_v_c[s] &&
+                         (c_drp_sq_v || (drain_rm_t_c[cmt_tid_c] && (c_pos_v == '0)));
+      end
+
+      for (int unsigned lane = 0; lane < COMMIT_LANES; lane++) begin
+        match_mat[lane] = '0;
+        for (int unsigned s = 0; s <= lane; s++) begin
+          match_mat[lane][s] = commit_valid_i[lane] && cand_v_c[s] &&
+                               mosaic_uop_pkg::uop_id_eq(cand_id_v[s], commit_id_i[lane]);
+        end
+      end
+
+      rk_v                 = '0;
+      commit_count_c       = 32'd0;
+      commit_stale_count_c = 32'd0;
+      for (int unsigned lane = 0; lane < COMMIT_LANES; lane++) begin
+        commit_ok_c[lane] = match_mat[lane][rk_v];
+        if (commit_ok_c[lane]) begin
+          rk_v = rk_v + CMT_RK_W'(1);
+        end
+        commit_ok_o[lane]    = commit_ok_c[lane];
+        commit_stale_o[lane] = commit_valid_i[lane] && !commit_ok_c[lane];
+        if (commit_ok_c[lane])    commit_count_c       = commit_count_c       + 32'd1;
+        if (commit_stale_o[lane]) commit_stale_count_c = commit_stale_count_c + 32'd1;
+      end
+      commit_inc_c = rk_v;
+    end
+
+    // --------------------------------------------------------- per-thread next
+    logic [H_IDX_W-1:0] head_t_next_c     [0:1];
+    logic [H_IDX_W-1:0] head1_t_next_c    [0:1];
+    logic [H_IDX_W-1:0] tail_t_next_c     [0:1];
+    logic [HALF_E-1:0]  ge_head_t_next_c  [0:1];
+    logic [H_CNT_W-1:0] count_t_next_c    [0:1];
+    logic [H_CNT_W-1:0] auth_cnt_t_next_c [0:1];
+    logic [ENTRIES-1:0] slot_valid_next_c;
+    logic [ENTRIES-1:0] auth_phys_next_c;
+    logic [ENTRIES-1:0] slot_tid_next_c;
+    logic [ENTRIES-1:0] ent_we_c;
+    sq_entry_t          ent_wdata_c [0:ENTRIES-1];
+
+    always_comb begin : p_smt_ring_next
+      slot_valid_next_c = slot_valid_q;
+      auth_phys_next_c  = auth_phys_q;
+      slot_tid_next_c   = slot_tid_q;
+      ent_we_c          = '0;
+      for (int unsigned p = 0; p < ENTRIES; p++) begin
+        ent_wdata_c[p] = ent_filled_phys_c[p];
+      end
+
+      for (int unsigned t = 0; t < 2; t++) begin
+        logic               head_adv_v;
+        logic               any_drop_v;
+        logic [H_CNT_W-1:0] kept_no_drn_v, kept_v;
+        logic [H_IDX_W-1:0] tail_after_keep_v, alloc_base_v;
+        logic               a1_for_t_v, a2_for_t_v;
+        logic [H_IDX_W-1:0] a1_loc_v, a2_loc_v;
+        logic [H_CNT_W-1:0] old_auth_v, new_auth_v;
+        logic [HALF_E-1:0]  ge_h1_m;
+        logic [H_IDX_W-1:0] dist_n [0:HALF_E-1];
+        logic [HALF_E-1:0]  hi_pref_m, lo_pref_m, hole_seen_m, shift_pull_m;
+        logic               hi_any_v;
+
+        kept_no_drn_v = count_t_q[t] - squash_drop_cnt_t_c[t];
+        head_adv_v    = drain_rm_t_c[t];
+        kept_v        = head_adv_v ? (kept_no_drn_v - H_CNT_W'(1)) : kept_no_drn_v;
+
+        head_t_next_c[t]  = head_adv_v ? head1_t_q[t]             : head_t_q[t];
+        head1_t_next_c[t] = head_adv_v ? HalfNextIdx(head1_t_q[t]) : head1_t_q[t];
+        for (int unsigned lp = 0; lp < HALF_E; lp++) begin
+          ge_h1_m[lp] = (H_IDX_W'(lp) >= head1_t_q[t]);
+          dist_n[lp]  = head_adv_v ? HalfDistFromHead(H_IDX_W'(lp), head1_t_q[t])
+                                   : HalfDistFromHead(H_IDX_W'(lp), head_t_q[t]);
+        end
+        ge_head_t_next_c[t] = head_adv_v ? ge_h1_m : ge_head_t_q[t];
+
+        tail_after_keep_v = HalfWrapSum(head_t_q[t], kept_no_drn_v);
+        any_drop_v        = (squash_drop_cnt_t_c[t] != {H_CNT_W{1'b0}});
+        alloc_base_v      = any_drop_v ? tail_after_keep_v : tail_t_q[t];
+
+        a1_for_t_v = alloc_ok_c  && (a1_tid_c == t[0]);
+        a2_for_t_v = alloc2_ok_c && (a2_tid_c == t[0]);
+
+        count_t_next_c[t] = kept_v + H_CNT_W'(a1_for_t_v) + H_CNT_W'(a2_for_t_v);
+        a1_loc_v          = alloc_base_v;
+        a2_loc_v          = a1_for_t_v ? HalfNextIdx(alloc_base_v) : alloc_base_v;
+        tail_t_next_c[t]  = a2_for_t_v ? HalfNextIdx(a2_loc_v)
+                          : (a1_for_t_v ? HalfNextIdx(a1_loc_v) : tail_after_keep_v);
+
+        old_auth_v = auth_cnt_t_q[t] - H_CNT_W'(head_adv_v && (auth_cnt_t_q[t] != {H_CNT_W{1'b0}}));
+        new_auth_v = '0;
+        if (cmt_tid_c == t[0]) begin
+          for (int unsigned s = 0; s < COMMIT_LANES; s++) begin
+            if ((CMT_RK_W'(s) < commit_inc_c) && !cand_drop_c[s]) begin
+              new_auth_v = new_auth_v + H_CNT_W'(1);
+            end
+          end
+        end
+        auth_cnt_t_next_c[t] = old_auth_v + new_auth_v;
+
+        hi_pref_m    = '0;
+        lo_pref_m    = '0;
+        hi_any_v     = 1'b0;
+        hole_seen_m  = '0;
+        shift_pull_m = '0;
+        if (sq_range_en_t_c[t]) begin
+          hi_pref_m = half_prefix_or_incl(squash_drop_t_c[t] & ge_head_t_q[t]);
+          lo_pref_m = half_prefix_or_incl(squash_drop_t_c[t] & ~ge_head_t_q[t]);
+          hi_any_v  = hi_pref_m[HALF_E-1];
+          for (int unsigned lp = 0; lp < HALF_E; lp++) begin
+            hole_seen_m[lp]  = ge_head_t_q[t][lp] ? hi_pref_m[lp] : (hi_any_v || lo_pref_m[lp]);
+            shift_pull_m[lp] = hole_seen_m[lp] && (H_CNT_W'(dist_n[lp]) < kept_v);
+          end
+        end
+
+        for (int unsigned lp = 0; lp < HALF_E; lp++) begin
+          logic [IDX_W-1:0] p, p_next;
+          logic is_a1_v, is_a2_v, is_f1_v, is_f2_v, is_sh_v;
+          p      = IDX_W'(t * HALF_E + lp);
+          p_next = IDX_W'(t * HALF_E) + IDX_W'(HalfNextIdx(H_IDX_W'(lp)));
+
+          slot_valid_next_c[p] = (H_CNT_W'(dist_n[lp]) < count_t_next_c[t]);
+          auth_phys_next_c[p]  = (H_CNT_W'(dist_n[lp]) < auth_cnt_t_next_c[t]);
+
+          is_a1_v = a1_for_t_v && (a1_loc_v == H_IDX_W'(lp));
+          is_a2_v = a2_for_t_v && (a2_loc_v == H_IDX_W'(lp));
+          is_f1_v = fill_apply_c  && (fill_phys_idx_c  == p);
+          is_f2_v = fill2_apply_c && (fill2_phys_idx_c == p);
+          is_sh_v = shift_pull_m[lp];
+
+          ent_we_c[p] = is_a1_v || is_a2_v || is_sh_v || is_f1_v || is_f2_v;
+          if (is_a1_v) begin
+            ent_wdata_c[p]     = alloc_entry_c;
+            slot_tid_next_c[p] = a1_tid_c;
+          end else if (is_a2_v) begin
+            ent_wdata_c[p]     = alloc2_entry_c;
+            slot_tid_next_c[p] = a2_tid_c;
+          end else if (is_sh_v) begin
+            ent_wdata_c[p]     = ent_filled_phys_c[p_next];
+            slot_tid_next_c[p] = slot_tid_q[p_next];
+          end else begin
+            ent_wdata_c[p]     = ent_filled_phys_c[p];
+          end
+        end
+      end
+    end
+
+    // ---------------------------------- STRICT ZERO CROSS-THREAD SPECULATIVE STLF
+    logic [XLEN-4:0] fwd_q_dw_c;
+    logic [15:0]     fwd_q_mask_c;
+    assign fwd_q_dw_c   = fwd_query_addr_i[XLEN-1:3];
+    assign fwd_q_mask_c = sq_access_masks(fwd_query_addr_i[2:0], fwd_query_size_i);
+
+    logic             fwd_found_c;
+    logic [IDX_W-1:0] fwd_phys_idx_c;
+    logic             fwd_blocked_c;
+    always_comb begin : p_smt_fwd_query
+      logic [HALF_E-1:0]  match_t_m [0:1];
+      logic [HALF_E-1:0]  blk_t_m   [0:1];
+      logic               f0_v, f1_v;
+      logic [H_IDX_W-1:0] i0_v, i1_v;
+      logic               q_tid_v;
+      q_tid_v = fwd_query_tid_i[0];
+      for (int unsigned t = 0; t < 2; t++) begin
+        for (int unsigned lp = 0; lp < HALF_E; lp++) begin
+          logic [IDX_W-1:0] p;
+          logic             tid_ok_v, elig_v;
+          logic [XLEN-4:0]  e_dw_g, q_dw_g;
+          logic [15:0]      e_mask_v;
+          p        = IDX_W'(t * HALF_E + lp);
+          // CRITICAL SECURITY INVARIANT: STLF & unknown-addr blocking MUST
+          // strictly match `slot_tid_q[p] == fwd_query_tid_i` (ZERO cross-tid STLF!).
+          tid_ok_v = STLF_REQUIRE_TID_MATCH ? (slot_tid_q[p] == q_tid_v) : 1'b1;
+          elig_v   = slot_valid_q[p] && tid_ok_v && !ent_q[p].is_dev && !ent_q[p].size[2] &&
+                     ent_q[p].addr_valid && ent_q[p].data_valid;
+          e_dw_g   = elig_v ? ent_q[p].ea[XLEN-1:3] : {(XLEN-3){1'b0}};
+          q_dw_g   = elig_v ? fwd_q_dw_c            : {(XLEN-3){1'b0}};
+          e_mask_v = sq_access_masks(ent_q[p].ea[2:0], ent_q[p].size);
+          blk_t_m[t][lp]   = slot_valid_q[p] && tid_ok_v && !ent_q[p].is_dev && !ent_q[p].addr_valid;
+          match_t_m[t][lp] = elig_v && (e_dw_g == q_dw_g) &&
+                             ((fwd_q_mask_c & ~e_mask_v) == 16'd0);
+        end
+      end
+      half_pick_last_circ(match_t_m[0], ge_head_t_q[0], f0_v, i0_v);
+      half_pick_last_circ(match_t_m[1], ge_head_t_q[1], f1_v, i1_v);
+      if (STLF_REQUIRE_TID_MATCH) begin
+        fwd_blocked_c  = q_tid_v ? (|blk_t_m[1]) : (|blk_t_m[0]);
+        fwd_found_c    = q_tid_v ? f1_v          : f0_v;
+        fwd_phys_idx_c = q_tid_v ? (IDX_W'(HALF_E) + IDX_W'(i1_v)) : IDX_W'(i0_v);
+      end else begin
+        // Mutant path only: allows cross-thread forwarding & blocking (KILLED by formal!)
+        fwd_blocked_c  = (|blk_t_m[0]) || (|blk_t_m[1]);
+        if (q_tid_v) begin
+          fwd_found_c    = f1_v || f0_v;
+          fwd_phys_idx_c = f1_v ? (IDX_W'(HALF_E) + IDX_W'(i1_v)) : IDX_W'(i0_v);
+        end else begin
+          fwd_found_c    = f0_v || f1_v;
+          fwd_phys_idx_c = f0_v ? IDX_W'(i0_v) : (IDX_W'(HALF_E) + IDX_W'(i1_v));
+        end
+      end
+    end
+
+    assign fwd_valid_o   = fwd_found_c;
+    assign fwd_data_o    = ent_q[fwd_phys_idx_c].data << {ent_q[fwd_phys_idx_c].ea[2:0], 3'b000};
+    assign fwd_blocked_o = fwd_blocked_c;
+
+    // ----------------------------------------- observation & status outputs
+    sq_entry_t          log_ent_c [0:ENTRIES-1];
+    logic [ENTRIES-1:0] resident_c;
+    logic [ENTRIES-1:0] auth_c;
+
+    always_comb begin : p_smt_log_rot
+      for (int unsigned t = 0; t < 2; t++) begin
+        sq_entry_t stg_e [0:DBL_HALF_E-1];
+        sq_entry_t nxt_e [0:DBL_HALF_E-1];
+        for (int unsigned k = 0; k < DBL_HALF_E; k++) begin
+          logic [IDX_W-1:0] src_p;
+          src_p    = IDX_W'(t * HALF_E + ((k < HALF_E) ? k : (k - HALF_E)));
+          stg_e[k] = ent_q[src_p];
+        end
+        for (int unsigned s = 0; s < H_IDX_W; s++) begin
+          int unsigned step;
+          step = 1 << s;
+          for (int unsigned k = 0; k < DBL_HALF_E; k++) begin
+            if (head_t_q[t][s]) begin
+              nxt_e[k] = ((k + step) < DBL_HALF_E) ? stg_e[k + step] : '0;
+            end else begin
+              nxt_e[k] = stg_e[k];
+            end
+          end
+          for (int unsigned k = 0; k < DBL_HALF_E; k++) begin
+            stg_e[k] = nxt_e[k];
+          end
+        end
+        for (int unsigned i = 0; i < HALF_E; i++) begin
+          log_ent_c[t * HALF_E + i]  = stg_e[i];
+          resident_c[t * HALF_E + i] = (H_CNT_W'(i) < count_t_q[t]);
+          auth_c[t * HALF_E + i]     = (H_CNT_W'(i) < auth_cnt_t_q[t]);
+        end
+      end
+    end
+
+    assign o_count    = smt_occ_pack_en_i
+                        ? (status_tid_i[0] ? CNT_W'(count_t_q[1]) : CNT_W'(count_t_q[0]))
+                        : (CNT_W'(count_t_q[0]) + CNT_W'(count_t_q[1]));
+    assign o_auth_cnt = smt_occ_pack_en_i
+                        ? (status_tid_i[0] ? CNT_W'(auth_cnt_t_q[1]) : CNT_W'(auth_cnt_t_q[0]))
+                        : (CNT_W'(auth_cnt_t_q[0]) + CNT_W'(auth_cnt_t_q[1]));
+
+    always_comb begin : p_smt_occ_out
+      for (int unsigned i = 0; i < ENTRIES; i++) begin
+        o_occ[i]              = resident_c[i];
+        o_entry_authorised[i] = resident_c[i] && auth_c[i];
+      end
+    end
+
+    assign o_alloc_ctr         = alloc_ctr_q;
+    assign o_fill_ctr          = fill_ctr_q;
+    assign o_fill_stale_ctr    = fill_stale_ctr_q;
+    assign o_commit_ctr        = commit_ctr_q;
+    assign o_commit_stale_ctr  = commit_stale_ctr_q;
+    assign o_drain_ctr         = drain_ctr_q;
+    assign o_fault_ctr         = fault_ctr_q;
+    assign o_squash_ctr        = squash_ctr_q;
+    assign o_squash_spared_ctr = smt_occ_pack_en_i
+                                 ? {16'(count_t_q[1]), 16'(count_t_q[0])}
+                                 : squash_spared_ctr_q;
+    assign o_last_fault_tval   = last_fault_tval_q;
+    assign o_last_fault_cause  = last_fault_cause_q;
+    assign o_last_fault_id     = last_fault_id_q;
+
+    always_comb begin : p_smt_obs_pay
+      for (int unsigned i = 0; i < ENTRIES; i++) begin
+        o_entry_pay[i*ENTRY_W +: ENTRY_W] = {ENTRY_W{1'b0}};
+        if (resident_c[i]) begin
+          o_entry_pay[i*ENTRY_W + OFF_DATA_VALID +: 1] = log_ent_c[i].data_valid;
+          o_entry_pay[i*ENTRY_W + OFF_ADDR_VALID +: 1] = log_ent_c[i].addr_valid;
+          o_entry_pay[i*ENTRY_W + OFF_DATA +: XLEN]    = log_ent_c[i].data;
+          o_entry_pay[i*ENTRY_W + OFF_SIZE +: 3]       = log_ent_c[i].size;
+          o_entry_pay[i*ENTRY_W + OFF_IMM +: XLEN]     = {XLEN{1'b0}};
+          o_entry_pay[i*ENTRY_W + OFF_BASE +: XLEN]    = log_ent_c[i].ea;
+          o_entry_pay[i*ENTRY_W + OFF_ID +: ID_W]      = log_ent_c[i].id;
+        end
+      end
+    end
+
+    // ------------------------------------------------------------ SMT edge
+    always_ff @(posedge clk) begin : ff_smt_ent_storage
+      for (int unsigned p = 0; p < ENTRIES; p++) begin
+        if (ent_we_c[p]) begin
+          ent_q[p] <= ent_wdata_c[p];
+        end
+      end
+    end
+
+    always_ff @(posedge clk) begin : ff_smt_ctrl_and_counters
+      if (rst) begin
+        drain_rr_q          <= 1'b0;
+        drain_inflight_q    <= 1'b0;
+        drain_id_q          <= '0;
+        slot_tid_q          <= {ENTRIES{1'b0}};
+        slot_valid_q        <= {ENTRIES{1'b0}};
+        auth_phys_q         <= {ENTRIES{1'b0}};
+        for (int unsigned t = 0; t < 2; t++) begin
+          head_t_q[t]     <= {H_IDX_W{1'b0}};
+          head1_t_q[t]    <= H_IDX_W'(1);
+          tail_t_q[t]     <= {H_IDX_W{1'b0}};
+          ge_head_t_q[t]  <= {HALF_E{1'b1}};
+          count_t_q[t]    <= {H_CNT_W{1'b0}};
+          auth_cnt_t_q[t] <= {H_CNT_W{1'b0}};
+        end
+        alloc_ctr_q         <= 32'd0;
+        fill_ctr_q          <= 32'd0;
+        fill_stale_ctr_q    <= 32'd0;
+        commit_ctr_q        <= 32'd0;
+        commit_stale_ctr_q  <= 32'd0;
+        drain_ctr_q         <= 32'd0;
+        fault_ctr_q         <= 32'd0;
+        squash_ctr_q        <= 32'd0;
+        squash_spared_ctr_q <= 32'd0;
+        last_fault_tval_q   <= {XLEN{1'b0}};
+        last_fault_cause_q  <= {XLEN{1'b0}};
+        last_fault_id_q     <= {ID_W{1'b0}};
+      end else begin
+        if (drain_rsp_c) drain_inflight_q <= 1'b0;
+        if (drain_accept_c) begin
+          drain_inflight_q <= 1'b1;
+          drain_id_q       <= drain_req_o.id;
+          if (drain_rdy_t_c[0] && drain_rdy_t_c[1]) begin
+            drain_rr_q <= ~drain_rr_q;
+          end
+        end
+        slot_tid_q   <= slot_tid_next_c;
+        slot_valid_q <= slot_valid_next_c;
+        auth_phys_q  <= auth_phys_next_c;
+        for (int unsigned t = 0; t < 2; t++) begin
+          head_t_q[t]     <= head_t_next_c[t];
+          head1_t_q[t]    <= head1_t_next_c[t];
+          tail_t_q[t]     <= tail_t_next_c[t];
+          ge_head_t_q[t]  <= ge_head_t_next_c[t];
+          count_t_q[t]    <= count_t_next_c[t];
+          auth_cnt_t_q[t] <= auth_cnt_t_next_c[t];
+        end
+
+        if (alloc_ok_c || alloc2_ok_c)
+          alloc_ctr_q <= alloc_ctr_q + 32'(alloc_ok_c) + 32'(alloc2_ok_c);
+        if (fill_apply_c || fill2_apply_c)
+          fill_ctr_q <= fill_ctr_q + 32'(fill_apply_c) + 32'(fill2_apply_c);
+        if (fill_stale_o || fill2_stale_o)
+          fill_stale_ctr_q <= fill_stale_ctr_q + 32'(fill_stale_o) + 32'(fill2_stale_o);
+        commit_ctr_q       <= commit_ctr_q + commit_count_c;
+        commit_stale_ctr_q <= commit_stale_ctr_q + commit_stale_count_c;
+        if (drain_accept_c) drain_ctr_q <= drain_ctr_q + 32'd1;
+        if ((squash_drop_cnt_t_c[0] != {H_CNT_W{1'b0}}) ||
+            (squash_drop_cnt_t_c[1] != {H_CNT_W{1'b0}})) begin
+          squash_ctr_q <= squash_ctr_q + 32'(squash_drop_cnt_t_c[0]) + 32'(squash_drop_cnt_t_c[1]);
+        end
+        if ((squash_spared_cnt_t_c[0] != {H_CNT_W{1'b0}}) ||
+            (squash_spared_cnt_t_c[1] != {H_CNT_W{1'b0}})) begin
+          squash_spared_ctr_q <= squash_spared_ctr_q +
+                                 32'(squash_spared_cnt_t_c[0]) + 32'(squash_spared_cnt_t_c[1]);
+        end
+
+        if (drain_rsp_c && drain_rsp_i.fault) begin
+          fault_ctr_q        <= fault_ctr_q + 32'd1;
+          last_fault_tval_q  <= drain_rsp_i.tval;
+          last_fault_cause_q <= drain_rsp_i.cause;
+          last_fault_id_q    <= drain_rsp_i.id;
+        end
       end
     end
   end

@@ -58,6 +58,14 @@ module mosaic_dual_fe_arb #(
     input  logic [3:0]                      max_wait_i             = 4'd4,
     input  logic                            vmexit_quiesce_guest_i = 1'b0,
     input  logic                            enforce_domain_sep_i   = 1'b0,
+    // Wave 22 Track 22-C: Shared-Core SMT External ICOUNT / RT Priority & TID/Mode-Key Hooks
+    input  logic                            host_tid_i             = 1'b0,
+    input  logic                            guest_tid_i            = 1'b1,
+    input  logic [7:0]                      host_mode_key_i        = 8'd0,
+    input  logic [7:0]                      guest_mode_key_i       = 8'd1,
+    input  logic                            ext_pri_en_i           = 1'b0,
+    input  logic                            ext_pri_tid_i          = 1'b0,
+    input  logic                            ext_rt_override_i      = 1'b0,
 
     // Source 0: Native RVA23 Frontend (Host / Hypervisor / Thread 0)
     input  logic                            host_valid_i,
@@ -104,6 +112,8 @@ module mosaic_dual_fe_arb #(
     output logic [OUT_W*HART_W-1:0]         out_lane_hart_id_o,
     output logic [OUT_W*VMID_W-1:0]         out_lane_vmid_o,
     output logic [OUT_W*ASID_W-1:0]         out_lane_asid_o,
+    output logic [OUT_W-1:0]                out_lane_tid_o,        // Wave 22-C: Shared-Core SMT per-lane tid
+    output logic [OUT_W*8-1:0]              out_lane_mode_key_o,   // Wave 22-C: 0=Native RVA23, !=0=Chimera v2.5
 
     // Dual-Backend Simultaneous Issue Ports (dual_backend_en_i == 1, e.g. SMT H0/H1)
     input  logic                            h0_issue_ready_i       = 1'b1,
@@ -115,6 +125,8 @@ module mosaic_dual_fe_arb #(
     output logic [HART_W-1:0]               h0_issue_hart_id_o,
     output logic [VMID_W-1:0]               h0_issue_vmid_o,
     output logic [ASID_W-1:0]               h0_issue_asid_o,
+    output logic                            h0_issue_tid_o,
+    output logic [7:0]                      h0_issue_mode_key_o,
 
     input  logic                            h1_issue_ready_i       = 1'b1,
     output logic                            h1_issue_valid_o,
@@ -125,6 +137,8 @@ module mosaic_dual_fe_arb #(
     output logic [HART_W-1:0]               h1_issue_hart_id_o,
     output logic [VMID_W-1:0]               h1_issue_vmid_o,
     output logic [ASID_W-1:0]               h1_issue_asid_o,
+    output logic                            h1_issue_tid_o,
+    output logic [7:0]                      h1_issue_mode_key_o,
 
     // Grant Status & Telemetry Counters
     output logic                            grant_host_o,
@@ -342,6 +356,7 @@ module mosaic_dual_fe_arb #(
     logic       domain_alias_blk_c;
     logic       vmexit_prio_c;
     logic       vmexit_preempt_c;
+    logic       ext_pri_is_guest_c;
     logic       base_pri_is_guest_c;
     logic       pri_is_guest_c;
 
@@ -369,18 +384,25 @@ module mosaic_dual_fe_arb #(
 
     assign vmexit_prio_c        = (qos_mode_i == QOS_HOST_PRIO) && host_vmexit_urgent_i;
     assign vmexit_preempt_c     = vmexit_prio_c && host_req_c;
+    assign ext_pri_is_guest_c   = (ext_pri_tid_i == guest_tid_i) && !(ext_pri_tid_i == host_tid_i);
 
     // Pure state/policy priority (ZERO combinational dependence on host_valid_i or guest_valid_i!)
     always_comb begin : comb_base_qos_pri
         if (vmexit_prio_c) begin
             // Literal 0-cycle VM-Exit readiness: Host preempts immediately
             base_pri_is_guest_c = 1'b0;
+        end else if (ext_rt_override_i) begin
+            // Wave 22-C: Literal 0-cycle RT thread borrow override from mosaic_smt_shared_ctrl
+            base_pri_is_guest_c = ext_pri_is_guest_c;
         end else if (!MUT_STARVE_GUEST && (guest_wait_q >= eff_max_wait_c)) begin
             // Bounded fairness guarantee: Guest never starves
             base_pri_is_guest_c = 1'b1;
         end else if (host_wait_q >= eff_max_wait_c) begin
             // Bounded fairness guarantee: Host never starves
             base_pri_is_guest_c = 1'b0;
+        end else if (ext_pri_en_i) begin
+            // Wave 22-C: ICOUNT / shared-core SMT priority steering (under bounded fairness guard)
+            base_pri_is_guest_c = ext_pri_is_guest_c;
         end else begin
             case (qos_mode_i)
                 QOS_RR:        base_pri_is_guest_c = rr_prio_q;
@@ -482,6 +504,8 @@ module mosaic_dual_fe_arb #(
     assign h0_issue_hart_id_o   = host_hart_id_i;
     assign h0_issue_vmid_o      = host_vmid_i;
     assign h0_issue_asid_o      = host_asid_i;
+    assign h0_issue_tid_o       = host_tid_i;
+    assign h0_issue_mode_key_o  = host_mode_key_i;
 
     assign h1_issue_valid_o     = dual_backend_en_i && db_h1_valid_c;
     assign h1_issue_mask_o      = h1_issue_valid_o ? guest_lane_mask_i : '0;
@@ -491,22 +515,26 @@ module mosaic_dual_fe_arb #(
     assign h1_issue_hart_id_o   = MUT_ALIAS_DOMAIN ? host_hart_id_i : guest_hart_id_i;
     assign h1_issue_vmid_o      = MUT_ALIAS_DOMAIN ? host_vmid_i    : guest_vmid_i;
     assign h1_issue_asid_o      = guest_asid_i;
+    assign h1_issue_tid_o       = MUT_ALIAS_DOMAIN ? host_tid_i      : guest_tid_i;
+    assign h1_issue_mode_key_o  = MUT_ALIAS_DOMAIN ? host_mode_key_i : guest_mode_key_i;
 
-    // Unified shared-backend lane packer with strict per-lane `{fe_src, hart_id, vmid, asid}`
+    // Unified shared-backend lane packer with strict per-lane `{fe_src, hart_id, vmid, asid, tid, mode_key}`
     always_comb begin : comb_shared_pack
         logic              take_h_v;
         logic              take_g_v;
         logic [CNT_W-1:0]  pri_cnt_v;
         logic [CNT_W-1:0]  sec_idx_v;
 
-        out_valid_o        = 1'b0;
-        out_lane_valid_o   = '0;
-        out_lane_pc_o      = '0;
-        out_lane_payload_o = '0;
-        out_lane_fe_src_o  = '0;
-        out_lane_hart_id_o = '0;
-        out_lane_vmid_o    = '0;
-        out_lane_asid_o    = '0;
+        out_valid_o         = 1'b0;
+        out_lane_valid_o    = '0;
+        out_lane_pc_o       = '0;
+        out_lane_payload_o  = '0;
+        out_lane_fe_src_o   = '0;
+        out_lane_hart_id_o  = '0;
+        out_lane_vmid_o     = '0;
+        out_lane_asid_o     = '0;
+        out_lane_tid_o      = '0;
+        out_lane_mode_key_o = '0;
 
         take_h_v           = !dual_backend_en_i && host_req_c && (!pri_is_guest_c || shared_coissue_fit_c);
         take_g_v           = !dual_backend_en_i && guest_req_c && (pri_is_guest_c || shared_coissue_fit_c);
@@ -526,6 +554,8 @@ module mosaic_dual_fe_arb #(
                         out_lane_hart_id_o[j*HART_W +: HART_W]       = host_hart_id_i;
                         out_lane_vmid_o[j*VMID_W +: VMID_W]          = host_vmid_i;
                         out_lane_asid_o[j*ASID_W +: ASID_W]          = host_asid_i;
+                        out_lane_tid_o[j]                            = host_tid_i;
+                        out_lane_mode_key_o[j*8 +: 8]                = host_mode_key_i;
                     end else if (take_g_v && (CNT_W'(j) >= pri_cnt_v)) begin
                         sec_idx_v = CNT_W'(j) - pri_cnt_v;
                         if (sec_idx_v < guest_cnt_c) begin
@@ -538,6 +568,8 @@ module mosaic_dual_fe_arb #(
                                     out_lane_hart_id_o[j*HART_W +: HART_W]       = MUT_ALIAS_DOMAIN ? host_hart_id_i : guest_hart_id_i;
                                     out_lane_vmid_o[j*VMID_W +: VMID_W]          = MUT_ALIAS_DOMAIN ? host_vmid_i    : guest_vmid_i;
                                     out_lane_asid_o[j*ASID_W +: ASID_W]          = guest_asid_i;
+                                    out_lane_tid_o[j]                            = MUT_ALIAS_DOMAIN ? host_tid_i      : guest_tid_i;
+                                    out_lane_mode_key_o[j*8 +: 8]                = MUT_ALIAS_DOMAIN ? host_mode_key_i : guest_mode_key_i;
                                 end
                             end
                         end
@@ -552,6 +584,8 @@ module mosaic_dual_fe_arb #(
                         out_lane_hart_id_o[j*HART_W +: HART_W]       = MUT_ALIAS_DOMAIN ? host_hart_id_i : guest_hart_id_i;
                         out_lane_vmid_o[j*VMID_W +: VMID_W]          = MUT_ALIAS_DOMAIN ? host_vmid_i    : guest_vmid_i;
                         out_lane_asid_o[j*ASID_W +: ASID_W]          = guest_asid_i;
+                        out_lane_tid_o[j]                            = MUT_ALIAS_DOMAIN ? host_tid_i      : guest_tid_i;
+                        out_lane_mode_key_o[j*8 +: 8]                = MUT_ALIAS_DOMAIN ? host_mode_key_i : guest_mode_key_i;
                     end else if (take_h_v && (CNT_W'(j) >= pri_cnt_v)) begin
                         sec_idx_v = CNT_W'(j) - pri_cnt_v;
                         if (sec_idx_v < host_cnt_c) begin
@@ -564,6 +598,8 @@ module mosaic_dual_fe_arb #(
                                     out_lane_hart_id_o[j*HART_W +: HART_W]       = host_hart_id_i;
                                     out_lane_vmid_o[j*VMID_W +: VMID_W]          = host_vmid_i;
                                     out_lane_asid_o[j*ASID_W +: ASID_W]          = host_asid_i;
+                                    out_lane_tid_o[j]                            = host_tid_i;
+                                    out_lane_mode_key_o[j*8 +: 8]                = host_mode_key_i;
                                 end
                             end
                         end

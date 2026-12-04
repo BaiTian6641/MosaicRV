@@ -1,0 +1,205 @@
+[tasks]
+bmc_sq
+prove_sq
+cover_sq
+bmc_rob_iq
+prove_rob_iq
+cover_rob_iq
+bmc_ren
+prove_ren
+cover_ren
+bmc_ctrl_arb
+prove_ctrl_arb
+cover_ctrl_arb
+mutant_sq_cross_tid_stlf
+mutant_sq_flush_clobbers_sibling
+mutant_rob_flush_clobbers_sibling
+mutant_iq_flush_clobbers_sibling
+mutant_ren_flush_leaks_sibling
+mutant_ctrl_no_starve_guard
+mutant_ctrl_bpu_no_tid_xor
+mutant_ctrl_squash_cross_tid
+mutant_arb_domain_alias
+
+[options]
+bmc_sq: mode bmc
+bmc_sq: depth 10
+prove_sq: mode prove
+prove_sq: depth 4
+cover_sq: mode cover
+cover_sq: depth 8
+bmc_rob_iq: mode bmc
+bmc_rob_iq: depth 10
+prove_rob_iq: mode prove
+prove_rob_iq: depth 4
+cover_rob_iq: mode cover
+cover_rob_iq: depth 8
+bmc_ren: mode bmc
+bmc_ren: depth 8
+prove_ren: mode prove
+prove_ren: depth 3
+cover_ren: mode cover
+cover_ren: depth 8
+bmc_ctrl_arb: mode bmc
+bmc_ctrl_arb: depth 12
+prove_ctrl_arb: mode prove
+prove_ctrl_arb: depth 6
+cover_ctrl_arb: mode cover
+cover_ctrl_arb: depth 10
+mutant_sq_cross_tid_stlf: mode bmc
+mutant_sq_cross_tid_stlf: depth 5
+mutant_sq_cross_tid_stlf: expect fail
+mutant_sq_flush_clobbers_sibling: mode bmc
+mutant_sq_flush_clobbers_sibling: depth 5
+mutant_sq_flush_clobbers_sibling: expect fail
+mutant_rob_flush_clobbers_sibling: mode bmc
+mutant_rob_flush_clobbers_sibling: depth 5
+mutant_rob_flush_clobbers_sibling: expect fail
+mutant_iq_flush_clobbers_sibling: mode bmc
+mutant_iq_flush_clobbers_sibling: depth 5
+mutant_iq_flush_clobbers_sibling: expect fail
+mutant_ren_flush_leaks_sibling: mode bmc
+mutant_ren_flush_leaks_sibling: depth 5
+mutant_ren_flush_leaks_sibling: expect fail
+mutant_ctrl_no_starve_guard: mode bmc
+mutant_ctrl_no_starve_guard: depth 7
+mutant_ctrl_no_starve_guard: expect fail
+mutant_ctrl_bpu_no_tid_xor: mode bmc
+mutant_ctrl_bpu_no_tid_xor: depth 3
+mutant_ctrl_bpu_no_tid_xor: expect fail
+mutant_ctrl_squash_cross_tid: mode bmc
+mutant_ctrl_squash_cross_tid: depth 3
+mutant_ctrl_squash_cross_tid: expect fail
+mutant_arb_domain_alias: mode bmc
+mutant_arb_domain_alias: depth 3
+mutant_arb_domain_alias: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+plugin -i /Users/flare/mosaic-ref/eda/yosys-slang/build/slang.so
+bmc_sq: read_slang --single-unit -D FORMAL -I. -G EN_SQ=1 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+prove_sq: read_slang --single-unit -D FORMAL -I. -G EN_SQ=1 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+cover_sq: read_slang --single-unit -D FORMAL -D FORMAL_COVER -I. -G EN_SQ=1 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+bmc_rob_iq: read_slang --single-unit -D FORMAL -I. -G EN_SQ=0 -G EN_ROB=1 -G EN_IQ=1 -G EN_REN=0 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+prove_rob_iq: read_slang --single-unit -D FORMAL -I. -G EN_SQ=0 -G EN_ROB=1 -G EN_IQ=1 -G EN_REN=0 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+cover_rob_iq: read_slang --single-unit -D FORMAL -D FORMAL_COVER -I. -G EN_SQ=0 -G EN_ROB=1 -G EN_IQ=1 -G EN_REN=0 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+bmc_ren: read_slang --single-unit -D FORMAL -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=1 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+prove_ren: read_slang --single-unit -D FORMAL -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=1 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+cover_ren: read_slang --single-unit -D FORMAL -D FORMAL_COVER -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=1 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+bmc_ctrl_arb: read_slang --single-unit -D FORMAL -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=1 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+prove_ctrl_arb: read_slang --single-unit -D FORMAL -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=1 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+cover_ctrl_arb: read_slang --single-unit -D FORMAL -D FORMAL_COVER -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=1 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+mutant_sq_cross_tid_stlf: read_slang --single-unit -D FORMAL -D MOSAIC_SQ_MUTANT_CROSS_TID_STLF -I. -G EN_SQ=1 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+mutant_sq_flush_clobbers_sibling: read_slang --single-unit -D FORMAL -D MOSAIC_SQ_MUTANT_FLUSH_CLOBBERS_SIBLING -I. -G EN_SQ=1 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+mutant_rob_flush_clobbers_sibling: read_slang --single-unit -D FORMAL -D MOSAIC_ROB_MUTANT_FLUSH_CLOBBERS_SIBLING -I. -G EN_SQ=0 -G EN_ROB=1 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+mutant_iq_flush_clobbers_sibling: read_slang --single-unit -D FORMAL -D MOSAIC_IQ_MUTANT_FLUSH_CLOBBERS_SIBLING -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=1 -G EN_REN=0 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+mutant_ren_flush_leaks_sibling: read_slang --single-unit -D FORMAL -D MOSAIC_RENAME_MUTANT_SMT_FLUSH_LEAKS_SIBLING -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=1 -G EN_CTRL_ARB=0 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+mutant_ctrl_no_starve_guard: read_slang --single-unit -D FORMAL -D MOSAIC_SMT_CTRL_MUTANT_NO_STARVE_GUARD -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=1 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+mutant_ctrl_bpu_no_tid_xor: read_slang --single-unit -D FORMAL -D MOSAIC_SMT_CTRL_MUTANT_BPU_NO_TID_XOR -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=1 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+mutant_ctrl_squash_cross_tid: read_slang --single-unit -D FORMAL -D MOSAIC_SMT_CTRL_MUTANT_SQUASH_CROSS_TID -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=1 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+mutant_arb_domain_alias: read_slang --single-unit -D FORMAL -D MOSAIC_DUALFE_MUTANT_ALIAS_DOMAIN -I. -G EN_SQ=0 -G EN_ROB=0 -G EN_IQ=0 -G EN_REN=0 -G EN_CTRL_ARB=1 --top smt_tid_isolation mosaic_uop_pkg.sv mosaic_store_queue.sv mosaic_rob.sv mosaic_iq.sv mosaic_rename.sv mosaic_smt_shared_ctrl.sv mosaic_dual_fe_arb.sv smt_tid_isolation.sv
+prep -flatten -top smt_tid_isolation
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_uop_pkg.sv
+rtl/core/mosaic_store_queue.sv
+rtl/core/mosaic_rob.sv
+rtl/core/mosaic_iq.sv
+rtl/core/mosaic_rename.sv
+rtl/core/mosaic_smt_shared_ctrl.sv
+rtl/core/mosaic_dual_fe_arb.sv
+formal/smt_tid_isolation.sv
+
+[file mosaic_cfg_pkg.svh]
+`ifndef MOSAIC_CFG_PKG_SV_
+`define MOSAIC_CFG_PKG_SV_
+package mosaic_cfg_pkg;
+  localparam int unsigned MOSAIC_PROFILE_INDEX      = 0;
+  localparam int unsigned MOSAIC_XLEN               = 64;
+  localparam int unsigned MOSAIC_HARTS              = 1;
+  localparam int unsigned MOSAIC_CLUSTERS           = 1;
+  localparam int unsigned MOSAIC_ARCH_INT_REGS      = 32;
+  localparam int unsigned MOSAIC_IALIGN             = 32;
+  localparam int unsigned MOSAIC_RENAME_WIDTH       = 2;
+  localparam int unsigned MOSAIC_DISPATCH_WIDTH     = 2;
+  localparam int unsigned MOSAIC_RETIRE_WIDTH       = 2;
+  localparam int unsigned MOSAIC_ROB_ENTRIES        = 8;
+  localparam int unsigned MOSAIC_ROB_INDEX_W        = 3;
+  localparam int unsigned MOSAIC_MAX_UOPS_PER_MACRO = 4;
+  localparam int unsigned MOSAIC_INT_PRF_ENTRIES    = 68;
+  localparam int unsigned MOSAIC_INT_PRF_TAG_W      = 7;
+  localparam int unsigned MOSAIC_PRF_BANKS          = 4;
+  localparam int unsigned MOSAIC_PRF_BANK_W         = 2;
+  localparam int unsigned MOSAIC_IQ_ENTRIES         = 4;
+  localparam int unsigned MOSAIC_ALU_PER_CLUSTER    = 1;
+  localparam int unsigned MOSAIC_LSU_UNITS          = 1;
+  localparam int unsigned MOSAIC_LQ_ENTRIES         = 4;
+  localparam int unsigned MOSAIC_SQ_ENTRIES         = 4;
+  localparam int unsigned MOSAIC_VEC_VLEN           = 128;
+  localparam logic [63:0] MOSAIC_BOOT_ROM_BASE      = 64'h0000000000000000;
+  localparam logic [63:0] MOSAIC_BOOT_ROM_SIZE      = 64'h0000000000001000;
+  localparam logic [63:0] MOSAIC_UART_BASE          = 64'h0000000000100000;
+  localparam logic [63:0] MOSAIC_UART_SIZE          = 64'h0000000000000100;
+  localparam logic [63:0] MOSAIC_TEST_HARNESS_BASE  = 64'h0000000000102000;
+  localparam logic [63:0] MOSAIC_TEST_HARNESS_SIZE  = 64'h0000000000000010;
+  localparam logic [63:0] MOSAIC_CLINT_BASE         = 64'h0000000002000000;
+  localparam logic [63:0] MOSAIC_CLINT_SIZE         = 64'h0000000000001000;
+  localparam logic [63:0] MOSAIC_RAM_BASE           = 64'h0000000080000000;
+  localparam logic [63:0] MOSAIC_RAM_SIZE           = 64'h0000000000200000;
+endpackage : mosaic_cfg_pkg
+`endif
+
+[file mosaic_id_pkg.svh]
+`ifndef MOSAIC_ID_PKG_SV_
+`define MOSAIC_ID_PKG_SV_
+package mosaic_id_pkg;
+  localparam int unsigned MOSAIC_ID_W_HART             = 1;
+  localparam int unsigned MOSAIC_ID_W_ROB_INDEX        = 3;
+  localparam int unsigned MOSAIC_ID_W_ROB_GEN          = 4;
+  localparam int unsigned MOSAIC_ID_W_UOP_INDEX        = 2;
+  localparam int unsigned MOSAIC_ID_W_UOP_BITMAP_INDEX = 2;
+  localparam int unsigned MOSAIC_ID_W_PRF_TAG          = 7;
+  localparam int unsigned MOSAIC_ID_W_PRF_GEN          = 7;
+  localparam int unsigned MOSAIC_ID_W_EPOCH            = 4;
+  localparam int unsigned MOSAIC_ID_W_REQ_ID           = 2;
+  localparam int unsigned MOSAIC_ID_W_ROUTE_ID         = 2;
+  localparam int unsigned MOSAIC_ID_W_TX_ID            = 4;
+  localparam int unsigned MOSAIC_ID_W_TX_GEN           = 4;
+  localparam int unsigned MOSAIC_ID_W_SEQ              = 6;
+  localparam int unsigned MOSAIC_ID_W_RETIRE_SEQ       = 5;
+  localparam int unsigned MOSAIC_ID_W_ELEMENT_INDEX    = 4;
+  localparam int unsigned MOSAIC_ID_W_OUTSTANDING      = 5;
+  localparam int unsigned MOSAIC_ID_W_OWNER_GEN        = 4;
+  localparam int unsigned MOSAIC_ID_W_NEW_OWNER_GEN    = 4;
+  localparam int unsigned MOSAIC_ID_W_OLD_OWNER_GEN    = 4;
+  localparam int unsigned MOSAIC_ID_W_PRODUCER_OWNER_GEN = 4;
+  localparam int unsigned MOSAIC_ID_W_PC               = 64;
+
+  typedef struct packed {
+    logic [MOSAIC_ID_W_HART-1:0]      hart;
+    logic [MOSAIC_ID_W_ROB_INDEX-1:0] rob_index;
+    logic [MOSAIC_ID_W_ROB_GEN-1:0]   rob_gen;
+    logic [MOSAIC_ID_W_UOP_INDEX-1:0] uop_index;
+  } macro_id_t;
+
+  typedef struct packed {
+    logic [MOSAIC_ID_W_HART-1:0]    hart;
+    logic [MOSAIC_ID_W_PRF_TAG-1:0] prf_tag;
+    logic [MOSAIC_ID_W_PRF_GEN-1:0] prf_gen;
+  } prf_id_t;
+
+  function automatic logic macro_id_eq(input macro_id_t a, input macro_id_t b);
+    return (a.hart == b.hart) && (a.rob_gen == b.rob_gen) &&
+           (a.rob_index == b.rob_index) && (a.uop_index == b.uop_index);
+  endfunction
+
+  function automatic logic macro_id_live(input macro_id_t a, input macro_id_t b);
+    return (a.hart == b.hart) && (a.rob_gen == b.rob_gen) && (a.rob_index == b.rob_index);
+  endfunction
+endpackage : mosaic_id_pkg
+`endif

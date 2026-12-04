@@ -41,6 +41,8 @@ module mosaic_iq #(
   parameter bit          HAS_RS3                = 1'b1,
   parameter bit          ALLOW_INS_BYPASS       = (EXTRA_WU == 0),
   parameter bit          ALLOW_PRE_READY_BYPASS = 1'b1,
+  parameter int unsigned NUM_THREADS            = 1,
+  localparam int unsigned TID_W           = (NUM_THREADS <= 1) ? 1 : $clog2(NUM_THREADS),
   localparam int unsigned EWU_N           = (EXTRA_WU > 0) ? EXTRA_WU : 1,
   // Geometry, from the generated package only.
   localparam int unsigned DEPTH       = mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES,
@@ -212,7 +214,22 @@ module mosaic_iq #(
   output logic [31:0]              o_wu_dup,
   output logic [31:0]              o_wu_stale,
   output logic [31:0]              o_wu_miss,
-  output logic [31:0]              o_wu2_matched
+  output logic [31:0]              o_wu2_matched,
+
+  // ---------------------------------------------------------------- SMT hooks
+  // Default-valued inputs only: 100% PINMISSING-clean for NUM_THREADS==1 callers.
+  /* verilator lint_off UNUSEDSIGNAL */
+  input  logic [TID_W-1:0]         ins_tid_i         = '0,
+  input  logic [TID_W-1:0]         ins1_tid_i        = '0,
+  input  logic                     flush_tid_en_i    = 1'b0,
+  input  logic [TID_W-1:0]         flush_tid_i       = '0,
+  input  logic                     pflush_tid_en_i   = 1'b0,
+  input  logic [TID_W-1:0]         pflush_tid_i      = '0,
+  input  logic                     smt_prio_en_i     = 1'b0,
+  input  logic [TID_W-1:0]         smt_prio_tid_i    = '0,
+  input  logic [CNT_W-1:0]         smt_max_occ_i     = '0,
+  input  logic                     smt_occ_pack_en_i = 1'b0
+  /* verilator lint_on UNUSEDSIGNAL */
 );
 
   // ------------------------------------------------------------------ guards
@@ -250,7 +267,20 @@ module mosaic_iq #(
     if (GRANTS < 1 || GRANTS > DEPTH) begin : g_bad_grants
       mosaic_iq_contract_violation u_grants();
     end
+    if (NUM_THREADS < 1 || NUM_THREADS > 2) begin : g_bad_threads
+      mosaic_iq_contract_violation u_threads();
+    end
   endgenerate
+
+`ifdef MOSAIC_IQ_MUTANT_FLUSH_CLOBBERS_SIBLING
+  localparam bit IQ_ISOLATE_TID = 1'b0;
+`else
+  localparam bit IQ_ISOLATE_TID = 1'b1;
+`endif
+  localparam int unsigned SMT_DEF_CAP   = (DEPTH >= 4) ? (DEPTH - 2) : (DEPTH - 1);
+  localparam int unsigned ROB_PART_E    = ROB_ENTRIES / 2;
+  localparam int unsigned ROB_PART_W    = (ROB_INDEX_W > 1) ? (ROB_INDEX_W - 1) : 1;
+  localparam bit          ROB_PART_POW2 = (ROB_PART_E == (1 << ROB_PART_W));
 
   // -------------------------------------------------- slimmed IQ metadata
   // Drops strictly LSU/memory-only fields never read by `mosaic_cluster` or
@@ -530,6 +560,18 @@ module mosaic_iq #(
     end
   endfunction
 
+  function automatic logic [ROB_OCC_W-1:0] RobPartDistFromHead(
+      input logic [ROB_PART_W-1:0] idx_lo,
+      input logic [ROB_PART_W-1:0] head_lo
+  );
+    if (ROB_PART_POW2) begin
+      RobPartDistFromHead = {{(ROB_OCC_W - ROB_PART_W){1'b0}}, (idx_lo - head_lo)};
+    end else begin
+      if (idx_lo >= head_lo) RobPartDistFromHead = ROB_OCC_W'(idx_lo) - ROB_OCC_W'(head_lo);
+      else                   RobPartDistFromHead = (ROB_OCC_W'(ROB_PART_E) - ROB_OCC_W'(head_lo)) + ROB_OCC_W'(idx_lo);
+    end
+  endfunction
+
   // ------------------------------------------------------------------- state
   // Per-slot payload wires (driven by per-slot `genvar` FFs below: zero bulk
   // reset muxes, zero `$mem_v2` arrays).
@@ -570,6 +612,14 @@ module mosaic_iq #(
   logic [DEPTH-1:0]     ent_s3_rdy;
   logic [GRANTS-1:0]    pend_valid_q;
 
+  // Per-slot SMT thread ID & anti-starvation counters (zero FFs when NUM_THREADS==1).
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [DEPTH-1:0]     ent_tid;
+  logic [3:0]           t0_starve_q, t1_starve_q;
+  logic [CNT_W-1:0]     t0_occ_c, t1_occ_c;
+  logic [DEPTH-1:0]     cand0_t0_rdy_c, cand0_t1_rdy_c;
+  /* verilator lint_on UNUSEDSIGNAL */
+
   // `older_than[i][j] == 1` iff live slot `j` is strictly older than live slot `i`.
   logic [DEPTH-1:0]     older_than  [0:DEPTH-1];
 
@@ -594,13 +644,38 @@ module mosaic_iq #(
   assign o_wu_matched  = wu_matched_q;
   assign o_wu_dup      = wu_dup_q;
   assign o_wu_stale    = wu_stale_q;
-  assign o_wu_miss     = wu_miss_q;
+  assign o_wu_miss     = ((NUM_THREADS > 1) && smt_occ_pack_en_i)
+                         ? {16'(t1_occ_c), 16'(t0_occ_c)}
+                         : wu_miss_q;
   assign o_wu2_matched = wu2_matched_q;
 
   // ----------------------------------------------------------------- insert
   assign o_full     = (occ_cnt == CNT_W'(DEPTH));
-  assign ins_ready  = !rst && !o_full && !flush_all_i;
-  assign ins1_ready = !rst && !flush_all_i && (occ_cnt < CNT_W'(DEPTH - 1));
+  if (NUM_THREADS > 1) begin : g_smt_ins_ready
+    logic [CNT_W-1:0] eff_tid_cap_c;
+    logic [CNT_W-1:0] ins0_t_occ_c, ins1_t_occ_c;
+    logic             ins0_tid_ok_c, ins1_tid_ok_c;
+    logic             global_flush_c;
+    assign t0_occ_c       = PopCountTree(slot_valid & ~ent_tid);
+    assign t1_occ_c       = PopCountTree(slot_valid &  ent_tid);
+    assign eff_tid_cap_c  = (smt_max_occ_i != {CNT_W{1'b0}}) ? smt_max_occ_i : CNT_W'(SMT_DEF_CAP);
+    assign ins0_t_occ_c   = ins_tid_i[0]  ? t1_occ_c : t0_occ_c;
+    assign ins1_t_occ_c   = ins1_tid_i[0] ? t1_occ_c : t0_occ_c;
+    assign ins0_tid_ok_c  = !(flush_tid_en_i && (ins_tid_i[0] == flush_tid_i[0])) &&
+                            (ins0_t_occ_c < eff_tid_cap_c);
+    assign ins1_tid_ok_c  = !(flush_tid_en_i && (ins1_tid_i[0] == flush_tid_i[0])) &&
+                            ((ins1_tid_i[0] == ins_tid_i[0])
+                              ? ((ins1_t_occ_c + CNT_W'(1)) < eff_tid_cap_c)
+                              : (ins1_t_occ_c < eff_tid_cap_c));
+    assign global_flush_c = flush_all_i && !flush_tid_en_i;
+    assign ins_ready      = !rst && !o_full && !global_flush_c && ins0_tid_ok_c;
+    assign ins1_ready     = !rst && !global_flush_c && (occ_cnt < CNT_W'(DEPTH - 1)) && ins1_tid_ok_c;
+  end else begin : g_st_ins_ready
+    assign t0_occ_c   = occ_cnt;
+    assign t1_occ_c   = {CNT_W{1'b0}};
+    assign ins_ready  = !rst && !o_full && !flush_all_i;
+    assign ins1_ready = !rst && !flush_all_i && (occ_cnt < CNT_W'(DEPTH - 1));
+  end
   assign o_occupied = slot_valid;
   assign o_count    = occ_cnt;
   assign o_age_ctr  = age_ctr;
@@ -1016,26 +1091,42 @@ module mosaic_iq #(
   logic [DEPTH-1:0] kill_mask;
 
   always_comb begin : p_kill
+    logic kill_oldest_tid_v;
     for (int unsigned i = 0; i < DEPTH; i++) begin
       kill_macro_match[i] = slot_valid[i] &&
                             UopIsMacro(ent_uop[i], kill_rob_index, kill_rob_gen);
     end
-    kill_oldest_oh = SelectOldestOh(kill_macro_match);
+    kill_oldest_oh    = SelectOldestOh(kill_macro_match);
+    kill_oldest_tid_v = (NUM_THREADS > 1) ? (|(kill_oldest_oh & ent_tid)) : 1'b0;
     for (int unsigned i = 0; i < DEPTH; i++) begin
       logic [ROB_INDEX_W-1:0] slot_ridx_v;
       logic                   pflush_hit_v;
+      logic                   tid_flush_hit_v;
+      logic                   same_tid_kill_v;
       logic                   younger_hit_v;
       /* verilator lint_off UNUSEDSIGNAL */
       logic [UOP_ID_W-1:0]    id_tmp_v;
       /* verilator lint_on UNUSEDSIGNAL */
-      id_tmp_v      = ent_uop[i];
-      slot_ridx_v   = id_tmp_v[UOP_ID_W-1 -: ROB_INDEX_W];
-      pflush_hit_v  = pflush_valid_i && (RobDistFromHead(slot_ridx_v, pflush_head_i) >= pflush_keep_i);
-      younger_hit_v = |(kill_oldest_oh & older_than[i]);
-      kill_mask[i]  = slot_valid[i] &&
-                      (flush_all_i || pflush_hit_v ||
-                       (kill_valid &&
-                        (kill_macro_match[i] || (kill_younger && younger_hit_v))));
+      id_tmp_v        = ent_uop[i];
+      slot_ridx_v     = id_tmp_v[UOP_ID_W-1 -: ROB_INDEX_W];
+      if (NUM_THREADS > 1) begin
+        tid_flush_hit_v = (flush_all_i && !flush_tid_en_i) ||
+                          (flush_tid_en_i && (!IQ_ISOLATE_TID || (ent_tid[i] == flush_tid_i[0])));
+        pflush_hit_v    = pflush_valid_i &&
+                          (!pflush_tid_en_i || !IQ_ISOLATE_TID || (ent_tid[i] == pflush_tid_i[0])) &&
+                          (RobPartDistFromHead(slot_ridx_v[ROB_PART_W-1:0],
+                                               pflush_head_i[ROB_PART_W-1:0]) >= pflush_keep_i);
+        same_tid_kill_v = !IQ_ISOLATE_TID || (ent_tid[i] == kill_oldest_tid_v);
+      end else begin
+        tid_flush_hit_v = flush_all_i;
+        pflush_hit_v    = pflush_valid_i && (RobDistFromHead(slot_ridx_v, pflush_head_i) >= pflush_keep_i);
+        same_tid_kill_v = 1'b1;
+      end
+      younger_hit_v   = |(kill_oldest_oh & older_than[i]);
+      kill_mask[i]    = slot_valid[i] &&
+                        (tid_flush_hit_v || pflush_hit_v ||
+                         (kill_valid &&
+                          (kill_macro_match[i] || (kill_younger && younger_hit_v && same_tid_kill_v))));
     end
   end
 
@@ -1083,25 +1174,45 @@ module mosaic_iq #(
   // Parallel 2-lane oldest + 2nd-oldest picker (eliminates serial Lane0 -> Lane1
   // `SelectOldestOh` + `OneHotToIdx` cascade!) and `ALLOW_INS_BYPASS` gating.
   always_comb begin : p_grant_arb
-    logic [DEPTH-1:0] cand0_base, cand1_base;
+    logic [DEPTH-1:0] cand0_base, cand0_eff, cand1_base, cand1_rem;
     logic [DEPTH-1:0] win0_oh_c;
     logic [IDX_W-1:0] idx0_c;
     logic             found0_c;
+    logic             smt_both_rdy_v;
 `ifndef MOSAIC_IQ_MUTANT_NARROW_AGE
     /* verilator lint_off UNUSEDSIGNAL */
-    logic [DEPTH-1:0] win1_first_oh_c, win1_second_oh_c;
-    logic [IDX_W-1:0] idx1_first_c, idx1_second_c;
-    logic             found1_first_c, found1_second_c, lane0_uses_c1_c;
+    logic [DEPTH-1:0] win1_first_oh_c, win1_second_oh_c, win1_smt_oh_c;
+    logic [IDX_W-1:0] idx1_first_c, idx1_second_c, idx1_smt_c;
+    logic             found1_first_c, found1_second_c, found1_smt_c, lane0_uses_c1_c;
     /* verilator lint_on UNUSEDSIGNAL */
 `endif
     logic [DEPTH-1:0] reserved;
     logic             insert_reserved, insert1_reserved;
 
-    cand0_base = entry_ready & ~slot_granted & ~kill_mask;
+    cand0_base     = entry_ready & ~slot_granted & ~kill_mask;
+    cand0_t0_rdy_c = (NUM_THREADS > 1) ? (cand0_base & ~ent_tid) : cand0_base;
+    cand0_t1_rdy_c = (NUM_THREADS > 1) ? (cand0_base &  ent_tid) : {DEPTH{1'b0}};
+    smt_both_rdy_v = (NUM_THREADS > 1) && (|cand0_t0_rdy_c) && (|cand0_t1_rdy_c);
+
+    // Anti-starvation watermark + RT priority override on Lane 0 when both threads are ready.
+    if (smt_both_rdy_v) begin
+      if (t0_starve_q >= 4'd4) begin
+        cand0_eff = cand0_t0_rdy_c;
+      end else if (t1_starve_q >= 4'd4) begin
+        cand0_eff = cand0_t1_rdy_c;
+      end else if (smt_prio_en_i) begin
+        cand0_eff = smt_prio_tid_i[0] ? cand0_t1_rdy_c : cand0_t0_rdy_c;
+      end else begin
+        cand0_eff = cand0_base;
+      end
+    end else begin
+      cand0_eff = cand0_base;
+    end
+
     cand1_base = cand0_base & entry_alu_lane_ok;
-    win0_oh_c  = SelectOldestOh(cand0_base);
+    win0_oh_c  = SelectOldestOh(cand0_eff);
     idx0_c     = OneHotToIdx(win0_oh_c);
-    found0_c   = |cand0_base;
+    found0_c   = |cand0_eff;
 `ifndef MOSAIC_IQ_MUTANT_NARROW_AGE
     win1_first_oh_c  = SelectOldestOh(cand1_base);
     win1_second_oh_c = SelectSecondOldestOh(cand1_base);
@@ -1112,6 +1223,12 @@ module mosaic_iq #(
     // exist, decoupling `grant_valid[1]` from `SelectSecondOldestOh` + OR-tree.
     found1_second_c  = AtLeastTwoBits(cand1_base);
     lane0_uses_c1_c  = (!pend_valid_q[0] && grant_enable[0]) && |(win0_oh_c & entry_alu_lane_ok);
+    cand1_rem        = cand1_base & ~(lane0_uses_c1_c ? win0_oh_c : {DEPTH{1'b0}});
+    win1_smt_oh_c    = SelectOldestOh(cand1_rem);
+    idx1_smt_c       = OneHotToIdx(win1_smt_oh_c);
+    found1_smt_c     = |cand1_rem;
+`else
+    cand1_rem        = {DEPTH{1'b0}};
 `endif
 
     reserved         = slot_granted;
@@ -1148,9 +1265,15 @@ module mosaic_iq #(
           win_idx   = OneHotToIdx(win_oh);
 `else
           if (lane == 1) begin
-            found   = lane0_uses_c1_c ? found1_second_c : found1_first_c;
-            win_oh  = lane0_uses_c1_c ? win1_second_oh_c : win1_first_oh_c;
-            win_idx = lane0_uses_c1_c ? idx1_second_c : idx1_first_c;
+            if (NUM_THREADS > 1) begin
+              found   = found1_smt_c;
+              win_oh  = win1_smt_oh_c;
+              win_idx = idx1_smt_c;
+            end else begin
+              found   = lane0_uses_c1_c ? found1_second_c : found1_first_c;
+              win_oh  = lane0_uses_c1_c ? win1_second_oh_c : win1_first_oh_c;
+              win_idx = lane0_uses_c1_c ? idx1_second_c : idx1_first_c;
+            end
           end else begin
             lane_cand = entry_ready & ~reserved & ~kill_mask & entry_alu_lane_ok;
             found     = |lane_cand;
@@ -1619,6 +1742,44 @@ module mosaic_iq #(
       end
     end
     assign pend_idx_q[gl] = pidx_q;
+  end
+
+  // ------------------------------------------------ cleanly reset SMT FFs
+  if (NUM_THREADS > 1) begin : g_smt_ff
+    logic t0_granted_c, t1_granted_c;
+    assign t0_granted_c = (|(grant_rm_mask & ~ent_tid)) ||
+                          (ins_taken  && !ins_tid_i[0]) ||
+                          (ins1_taken && !ins1_tid_i[0]);
+    assign t1_granted_c = (|(grant_rm_mask &  ent_tid)) ||
+                          (ins_taken  &&  ins_tid_i[0]) ||
+                          (ins1_taken &&  ins1_tid_i[0]);
+
+    always_ff @(posedge clk) begin : p_smt_tid_ff
+      if (rst) begin
+        ent_tid     <= {DEPTH{1'b0}};
+        t0_starve_q <= 4'd0;
+        t1_starve_q <= 4'd0;
+      end else begin
+        for (int unsigned i = 0; i < DEPTH; i++) begin
+          if (slot_ins0_wr[i])      ent_tid[i] <= ins_tid_i[0];
+          else if (slot_ins1_wr[i]) ent_tid[i] <= ins1_tid_i[0];
+        end
+        if (t0_granted_c || !(|cand0_t0_rdy_c)) begin
+          t0_starve_q <= 4'd0;
+        end else if (t1_granted_c) begin
+          t0_starve_q <= (t0_starve_q == 4'hF) ? 4'hF : (t0_starve_q + 4'd1);
+        end
+        if (t1_granted_c || !(|cand0_t1_rdy_c)) begin
+          t1_starve_q <= 4'd0;
+        end else if (t0_granted_c) begin
+          t1_starve_q <= (t1_starve_q == 4'hF) ? 4'hF : (t1_starve_q + 4'd1);
+        end
+      end
+    end
+  end else begin : g_st_ff
+    assign ent_tid     = {DEPTH{1'b0}};
+    assign t0_starve_q = 4'd0;
+    assign t1_starve_q = 4'd0;
   end
 
   // ------------------------------------------------ cleanly reset control FFs
