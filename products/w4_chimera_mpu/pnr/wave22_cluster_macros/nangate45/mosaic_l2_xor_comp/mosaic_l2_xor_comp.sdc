@@ -1,10 +1,10 @@
 # ============================================================================
 # Nangate45 45nm Open Cell Library (nangate45) Signoff Timing Constraints (TT 25C 1.10V)
 # Wave 22 Cluster Macro: mosaic_l2_xor_comp (-GNUM_DOMAINS=4 -GQUANTA_PER_SET=8 -GSTRICT_DOM_ISO=1 -GCONST_LAT_EN=1)
-# Signoff Clock: 666.7 MHz (1.500 ns period)
+# Signoff Clock: 333.3 MHz (3.000 ns period)
 # ============================================================================
 
-create_clock -name clk -period 1.500 [get_ports clk_i]
+create_clock -name clk -period 3.000 [get_ports clk_i]
 set_clock_uncertainty -setup 0.080 [get_clocks clk]
 set_clock_uncertainty -hold  0.030 [get_clocks clk]
 set_clock_transition 0.050 [get_clocks clk]

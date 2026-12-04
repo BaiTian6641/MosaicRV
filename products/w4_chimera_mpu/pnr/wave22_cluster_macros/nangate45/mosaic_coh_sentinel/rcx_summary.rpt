@@ -1,0 +1,3 @@
+# OpenRCX Parasitic Extraction Summary -- mosaic_coh_sentinel (Nangate45 45nm Open Cell Library (nangate45))
+Extraction rules file: /OpenROAD-flow-scripts/flow/platforms/nangate45/rcx_patterns.rules
+Extracted parasitics : 833 nets, 3592 rsegs, 3592 ground caps, 5704 coupling caps

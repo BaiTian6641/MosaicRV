@@ -6,7 +6,7 @@
     "-GNUM_BANKS=4",
     "-GWDG_W=12"
   ],
-  "synth_time_s": 0.54,
+  "synth_time_s": 0.53,
   "synth_cells": 634,
   "synth_area_um2": 9971.53,
   "synth_kge": 1.37,

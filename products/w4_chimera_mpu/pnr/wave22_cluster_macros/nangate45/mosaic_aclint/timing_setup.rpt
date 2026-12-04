@@ -1,0 +1,100 @@
+=== REGISTER-TO-REGISTER SETUP CRITICAL PATH ===
+Startpoint: _6324_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _6277_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock clk (rise edge)
+                            0.150    0.150   clock network delay (propagated)
+                   0.005    0.000    0.150 ^ _6324_/CK (DFFR_X1)
+     8   17.445    0.042    0.137    0.287 ^ _6324_/Q (DFFR_X1)
+                   0.042    0.001    0.288 ^ place963/A (BUF_X1)
+     8   16.251    0.038    0.065    0.352 ^ place963/Z (BUF_X1)
+                   0.038    0.000    0.353 ^ place962/A (BUF_X1)
+     4   34.055    0.076    0.103    0.456 ^ place962/Z (BUF_X1)
+                   0.076    0.000    0.457 ^ _3132_/A2 (NAND3_X1)
+     1    3.507    0.023    0.040    0.497 v _3132_/ZN (NAND3_X1)
+                   0.023    0.000    0.497 v _3133_/A3 (NOR3_X2)
+     3    7.231    0.040    0.070    0.567 ^ _3133_/ZN (NOR3_X2)
+                   0.040    0.000    0.567 ^ _3134_/A2 (NAND2_X2)
+     4    9.931    0.018    0.028    0.595 v _3134_/ZN (NAND2_X2)
+                   0.018    0.000    0.596 v place921/A (BUF_X1)
+     7   17.787    0.020    0.054    0.649 v place921/Z (BUF_X1)
+                   0.020    0.002    0.651 v _3403_/A1 (OR3_X4)
+     3   10.390    0.013    0.065    0.715 v _3403_/ZN (OR3_X4)
+                   0.013    0.002    0.717 v _3455_/A1 (NOR3_X1)
+     3    7.767    0.067    0.083    0.800 ^ _3455_/ZN (NOR3_X1)
+                   0.067    0.001    0.800 ^ _3456_/A3 (NAND3_X1)
+     4    8.277    0.029    0.050    0.851 v _3456_/ZN (NAND3_X1)
+                   0.029    0.001    0.851 v _3473_/B2 (OAI22_X1)
+     1    1.945    0.031    0.052    0.903 ^ _3473_/ZN (OAI22_X1)
+                   0.031    0.000    0.903 ^ _3474_/B1 (AOI22_X1)
+     1    1.270    0.015    0.025    0.928 v _3474_/ZN (AOI22_X1)
+                   0.015    0.000    0.928 v _6277_/D (DFFR_X1)
+                                     0.928   data arrival time
+
+                            1.250    1.250   clock clk (rise edge)
+                            0.149    1.399   clock network delay (propagated)
+                           -0.080    1.319   clock uncertainty
+                            0.000    1.319   clock reconvergence pessimism
+                                     1.319 ^ _6277_/CK (DFFR_X1)
+                           -0.042    1.277   library setup time
+                                     1.277   data required time
+---------------------------------------------------------------------------------
+                                     1.277   data required time
+                                    -0.928   data arrival time
+---------------------------------------------------------------------------------
+                                     0.349   slack (MET)
+
+
+
+
+=== FULL-DESIGN SETUP CRITICAL PATH ===
+Startpoint: _6290_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: irq_mtip_o[1] (output port clocked by clk)
+Path Group: clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock clk (rise edge)
+                            0.148    0.148   clock network delay (propagated)
+                   0.005    0.000    0.148 ^ _6290_/CK (DFFR_X1)
+     7   34.821    0.079    0.178    0.326 ^ _6290_/Q (DFFR_X1)
+                   0.079    0.001    0.327 ^ place1046/A (BUF_X2)
+     8   14.828    0.020    0.046    0.373 ^ place1046/Z (BUF_X2)
+                   0.020    0.001    0.374 ^ place1045/A (BUF_X1)
+     8   16.359    0.038    0.061    0.434 ^ place1045/Z (BUF_X1)
+                   0.039    0.001    0.436 ^ _5418_/B2 (OAI21_X1)
+     1    0.991    0.014    0.021    0.457 v _5418_/ZN (OAI21_X1)
+                   0.014    0.000    0.457 v _5419_/A3 (OR3_X1)
+     2    3.230    0.015    0.087    0.543 v _5419_/ZN (OR3_X1)
+                   0.015    0.000    0.543 v _5568_/A2 (NOR3_X1)
+     1    1.994    0.028    0.049    0.593 ^ _5568_/ZN (NOR3_X1)
+                   0.028    0.000    0.593 ^ _5569_/A2 (NAND2_X1)
+     1    1.827    0.011    0.018    0.610 v _5569_/ZN (NAND2_X1)
+                   0.011    0.000    0.610 v _5570_/A2 (NOR2_X1)
+     1    7.916    0.043    0.061    0.671 ^ _5570_/ZN (NOR2_X1)
+                   0.043    0.001    0.672 ^ _5577_/A (OAI21_X1)
+     1    6.410    0.019    0.038    0.709 v _5577_/ZN (OAI21_X1)
+                   0.019    0.001    0.710 v _5578_/B2 (OAI21_X1)
+     1   24.772    0.120    0.151    0.861 ^ _5578_/ZN (OAI21_X1)
+                   0.120    0.003    0.865 ^ irq_mtip_o[1] (out)
+                                     0.865   data arrival time
+
+                            1.250    1.250   clock clk (rise edge)
+                            0.000    1.250   clock network delay (propagated)
+                           -0.080    1.170   clock uncertainty
+                            0.000    1.170   clock reconvergence pessimism
+                           -0.200    0.970   output external delay
+                                     0.970   data required time
+---------------------------------------------------------------------------------
+                                     0.970   data required time
+                                    -0.865   data arrival time
+---------------------------------------------------------------------------------
+                                     0.105   slack (MET)
+
+
+

@@ -61,6 +61,24 @@ make footprint
 | `mosaic_l2_xor_comp` | `666.7 MHz` (`1.500 ns`) | `50,948` | `86,802.18` | `108.77 kGE` | `29.81%` | `3,538` (`1,049 / 1,050 / 883 / 556`) | `14.5%` | `0 / 0 / 0` PASS |
 | `mosaic_aclint` | `800.0 MHz` (`1.250 ns`) | `3,367` | `6,476.83` | `8.12 kGE` | `43.70%` | `257` (`91 / 67 / 94 / 5`) | `40.0%` | `0 / 0 / 0` PASS |
 
-### 4.2 Post-Route OpenROAD + OpenRCX SPEF Signoff (`--stage full`)
+### 4.2 Post-Route OpenROAD + OpenRCX SPEF Signoff (`--stage full`, 8/8 `0`-DRC / `0`-Hold / Positive-Setup)
 
-*Awaiting coordinated sequential OpenROAD + OpenRCX SPEF execution (`make pnr-ihp THREADS=4 && make pnr-n45 THREADS=4`); post-route `metrics.json` and 0-DRC / 0-Hold signoff numbers will be recorded here immediately after completion.*
+Full per-layer wirelength, OpenRCX parasitic counts, and power breakdowns are recorded in [PNR_SIGNOFF.md](PNR_SIGNOFF.md), [ihp_sg13g2/metrics.json](ihp_sg13g2/metrics.json), and [nangate45/metrics.json](nangate45/metrics.json).
+
+#### IHP 130nm BiCMOS SG13G2 (`ihp_sg13g2`, TT 25C 1.20V, `Metal2-Metal5`)
+
+| Macro | Instances / FFs | Post-Route `kGE` | Die (`mm^2`) / Util | DRC | WL (`mm`) / Vias | SDC (`MHz`) | R2R `Fmax` (`MHz`) | Setup / Hold WNS (`ns`) | Power (`mW`) |
+|---|---:|---:|---|---:|---:|---:|---:|---|---:|
+| `mosaic_coh_sentinel` | `739 / 94` | `1.61` | `0.04021` / `39.0%` | **`0`** | `26.68` / `4,828` | `300.0` | **`421.4`** | **`+0.024` / `+0.219`** | `2.80` |
+| `mosaic_cluster_xver_ras` | `31,975 / 6,001` | `91.37` | `1.53880` / `45.0%` | **`0`** | `3,223.55` / `204,944` | `166.7` | **`232.3`** | **`+0.173` / `+0.159`** | `123.00` |
+| `mosaic_l2_xor_comp` | `80,249 / 5,722` | `162.50` | `5.55993` / `22.0%` | **`0`** | `11,465.79` / `696,862` | `100.0` | **`227.7`** | **`+0.284` / `+0.227`** | `89.10` |
+| `mosaic_aclint` | `4,959 / 532` | `10.13` | `0.19733` / `42.0%` | **`0`** | `253.24` / `34,336` | `300.0` | **`361.7`** | **`+0.029` / `+0.232`** | `18.90` |
+
+#### Nangate45 45nm Open Cell Library (`nangate45`, TT 25C 1.10V, `metal2-metal10`)
+
+| Macro | Instances / FFs | Post-Route `kGE` | Die (`mm^2`) / Util | DRC | WL (`mm`) / Vias | SDC (`MHz`) | R2R `Fmax` (`MHz`) | Setup / Hold WNS (`ns`) | Power (`mW`) |
+|---|---:|---:|---|---:|---:|---:|---:|---|---:|
+| `mosaic_coh_sentinel` | `698 / 94` | `1.56` | `0.00922` / `20.0%` | **`0`** | `10.00` / `4,691` | `800.0` | **`1,228.5`** | **`+0.173` / `+0.062`** | `1.97` |
+| `mosaic_cluster_xver_ras` | `23,966 / 6,001` | `65.64` | `0.30246` / `18.0%` | **`0`** | `1,068.77` / `152,900` | `450.0` | **`754.1`** | **`+0.221` / `+0.053`** | `45.30` |
+| `mosaic_l2_xor_comp` | `58,308 / 5,722` | `123.20` | `0.62365` / `16.0%` | **`0`** | `3,556.78` / `498,612` | `333.3` | **`861.3`** | **`+0.244` / `+0.055`** | `44.60` |
+| `mosaic_aclint` | `3,824 / 532` | `9.25` | `0.02052` / `46.0%` | **`0`** | `76.45` / `31,014` | `800.0` | **`1,109.9`** | **`+0.105` / `+0.064`** | `9.84` |

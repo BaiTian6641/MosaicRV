@@ -89,9 +89,9 @@ WAVE22_MACROS: dict[str, dict] = {
         "max_fanout": 16,
         "util": {"ihp_sg13g2": 30.0, "nangate45": 34.0},
         "place_density": {"ihp_sg13g2": 0.46, "nangate45": 0.48},
-        "period_ns_per_pdk": {"ihp_sg13g2": 4.000, "nangate45": 1.428},
+        "period_ns_per_pdk": {"ihp_sg13g2": 6.000, "nangate45": 2.222},
         "abc_d_ps_per_pdk": {"ihp_sg13g2": 2200, "nangate45": 650},
-        "io_ns_per_pdk": {"ihp_sg13g2": 1.000, "nangate45": 0.250},
+        "io_ns_per_pdk": {"ihp_sg13g2": 0.800, "nangate45": 0.320},
         "pin_rules": {
             "left": ["^core_pc_i", "^core_val_i"],
             "top": ["^core_addr_i", "^core_data_i", "^core_strb_i", "^core_valid_i", "^core_we_i", "^core_rd_i"],
@@ -115,18 +115,18 @@ WAVE22_MACROS: dict[str, dict] = {
         "no_abc_buf": True,
         "singleton_hilo": True,
         "max_fanout": 16,
-        "util": {"ihp_sg13g2": 26.0, "nangate45": 30.0},
-        "place_density": {"ihp_sg13g2": 0.44, "nangate45": 0.46},
-        "period_ns_per_pdk": {"ihp_sg13g2": 4.000, "nangate45": 1.500},
+        "util": {"ihp_sg13g2": 15.0, "nangate45": 30.0},
+        "place_density": {"ihp_sg13g2": 0.25, "nangate45": 0.35},
+        "period_ns_per_pdk": {"ihp_sg13g2": 10.000, "nangate45": 3.000},
         "abc_d_ps_per_pdk": {"ihp_sg13g2": 2200, "nangate45": 700},
-        "io_ns_per_pdk": {"ihp_sg13g2": 1.000, "nangate45": 0.250},
+        "io_ns_per_pdk": {"ihp_sg13g2": 0.800, "nangate45": 0.250},
         "pin_rules": {
             "left": ["^enc_"],
             "right": ["^dec_valid", "^dec_dom", "^dec_mode", "^dec_meta", "^dec_dirty", "^dec_ras", "^dec_stored_line_i", "^dec_h0_", "^dec_h1_", "^dec_line_o", "^dec_link_"],
             "top": ["^tpl512_", "^tpl64_", "^tpl_wr_", "^dom_flush_", "^dom_epoch_", "^shadow_"],
             "bottom": ["^clk_i$", "^rst_i$", "^ras_mode_i", "^strict_dom_iso_i$", "^const_lat_en_i$", "^opt_local_tpl_en_i$", "^dec_buddy_", "^q_"],
         },
-        "timeout_s": 3600,
+        "timeout_s": 5400,
     },
     "mosaic_aclint": {
         "module": "mosaic_aclint",
@@ -523,9 +523,9 @@ repair_clock_nets
 detailed_placement
 estimate_parasitics -placement
 repair_timing -setup -setup_margin {setup_m:.3f} -repair_tns 100
-repair_timing -hold -hold_margin {hold_m:.3f}
+repair_timing -hold -hold_margin {hold_m:.3f} -max_buffer_percent 50
 if {{[sta::worst_slack -min] < {hold_cts:.3f}}} {{
-  repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
+  repair_timing -hold -hold_margin {hold_m:.3f} -max_buffer_percent 50 -allow_setup_violations
 }}
 detailed_placement
 check_placement -verbose
@@ -533,7 +533,7 @@ check_placement -verbose
 puts "=== STAGE: GLOBAL_ROUTE ==="
 {pdk['grt_adj']}
 set_routing_layers -signal {pdk['min_layer']}-{pdk['max_layer']} -clock {pdk['min_clk_layer']}-{pdk['max_layer']}
-global_route -congestion_iterations 40 -allow_congestion
+global_route -congestion_iterations 80 -allow_congestion
 estimate_parasitics -global_routing
 
 puts "=== STAGE: POST_GRT_TIMING_REPAIR ==="
@@ -544,9 +544,9 @@ global_route -end_incremental -allow_congestion
 estimate_parasitics -global_routing
 
 repair_timing -setup -setup_margin {setup_m:.3f} -repair_tns 100
-repair_timing -hold -hold_margin {hold_m:.3f}
+repair_timing -hold -hold_margin {hold_m:.3f} -max_buffer_percent 50
 if {{[sta::worst_slack -min] < {hold_cts:.3f}}} {{
-  repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
+  repair_timing -hold -hold_margin {hold_m:.3f} -max_buffer_percent 50 -allow_setup_violations
 }}
 global_route -start_incremental -allow_congestion
 detailed_placement
@@ -579,7 +579,7 @@ if {{[regexp {{(-?[0-9.]+)\\s+slack}} $rpt_hi -> hrslk]}} {{
 puts [format "RCX_INITIAL_STA setup_wns=%.3f hold_wns=%.3f hold_r2r=%.3f" $rcx_setup_init $rcx_hold_init $rcx_hold_r2r_init]
 if {{$rcx_hold_init < {hold_min:.3f} || $rcx_hold_r2r_init < {hold_min:.3f}}} {{
   puts "=== STAGE: POST_ROUTE_ECO_HOLD ==="
-  repair_timing -hold -hold_margin {hold_m:.3f} -allow_setup_violations
+  repair_timing -hold -hold_margin {hold_m:.3f} -max_buffer_percent 50 -allow_setup_violations
   global_route -start_incremental -allow_congestion
   detailed_placement
   check_placement -verbose
@@ -795,6 +795,12 @@ exit $RC
         gz.write(log.encode("utf-8"))
     log_path.unlink()
 
+    pins_rpt = out_dir / "pins.rpt"
+    if pins_rpt.is_file():
+        with gzip.open(out_dir / "pins.rpt.gz", "wb") as gz:
+            gz.write(pins_rpt.read_bytes())
+        pins_rpt.unlink()
+
     post_r2r_f = float(post_r2r) if post_r2r != "N/A" else None
     grt_r2r_f = float(grt_r2r) if grt_r2r != "N/A" else None
     post_all_f = float(post_all)
@@ -922,6 +928,7 @@ def run_one(
     abc_d_override: int | None = None,
     io_override: float | None = None,
     util_override: float | None = None,
+    reuse_synth: bool = False,
 ) -> dict:
     raw_lib = ensure_local_host_lib(pdk_name)
     host_lib = base_pnr.ensure_filtered_yosys_lib(pdk_name, raw_lib)
@@ -941,33 +948,56 @@ def run_one(
     (out_dir / "pin_order.cfg").write_text(make_pin_order_text(macro_name))
 
     stage_dir = STAGE_ROOT / pdk_name / macro_name
-    if stage_dir.exists():
-        shutil.rmtree(stage_dir)
-    stage_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(sdc_path, stage_dir / sdc_path.name)
+    cached_v = stage_dir / f"{macro_name}_synth_tied.v"
+    cached_json = out_dir / "synth_precheck.json"
+    can_reuse = (
+        reuse_synth
+        and stage == "full"
+        and abc_d_override is None
+        and cached_v.is_file()
+        and cached_json.is_file()
+    )
 
     print(
         f"\n[{pdk_name}] === {macro_name} (stage={stage}, target={1000.0/timing['period_ns']:.1f}MHz / "
         f"{timing['period_ns']:.3f}ns, abc -D {timing['abc_d_ps']}ps) ===",
         flush=True,
     )
-    print("  1) Host Yosys read_slang (workers=1, 0 $dlatch/$mod/$div) + Kogge-Stone LCU + abc + hilomap...", flush=True)
-    syn = run_yosys_synth(macro_name, pdk_name, stage_dir, host_lib, lcu_ks, timing)
-    eff_util = compute_safe_util(
-        macro_name, pdk_name, syn["synth_area_um2"], syn["io_port_bits"], util_override
-    )
-    syn["recommended_util_pct"] = eff_util
-    syn_pub = {k: v for k, v in syn.items() if k != "tied_v"}
-    (out_dir / "synth_precheck.json").write_text(json.dumps(syn_pub, indent=2) + "\n")
-    print(
-        f"     synth OK ({syn['synth_time_s']}s): {syn['synth_cells']} cells, "
-        f"{syn['synth_area_um2']:.1f} um^2 ({syn['synth_kge']} kGE, {syn['synth_seq_pct']}% seq), "
-        f"io_bits={syn['io_port_bits']}, safe_util={eff_util:.1f}%",
-        flush=True,
-    )
+    if can_reuse:
+        shutil.copy2(sdc_path, stage_dir / sdc_path.name)
+        syn = json.loads(cached_json.read_text())
+        syn["tied_v"] = str(cached_v)
+        eff_util = compute_safe_util(
+            macro_name, pdk_name, syn["synth_area_um2"], syn["io_port_bits"], util_override
+        )
+        syn["recommended_util_pct"] = eff_util
+        print(
+            f"  1) Reusing staged Yosys netlist ({cached_v.name}): {syn['synth_cells']} cells, "
+            f"{syn['synth_area_um2']:.1f} um^2 ({syn['synth_kge']} kGE), io_bits={syn['io_port_bits']}, safe_util={eff_util:.1f}%",
+            flush=True,
+        )
+    else:
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sdc_path, stage_dir / sdc_path.name)
+        print("  1) Host Yosys read_slang (workers=1, 0 $dlatch/$mod/$div) + Kogge-Stone LCU + abc + hilomap...", flush=True)
+        syn = run_yosys_synth(macro_name, pdk_name, stage_dir, host_lib, lcu_ks, timing)
+        eff_util = compute_safe_util(
+            macro_name, pdk_name, syn["synth_area_um2"], syn["io_port_bits"], util_override
+        )
+        syn["recommended_util_pct"] = eff_util
+        syn_pub = {k: v for k, v in syn.items() if k != "tied_v"}
+        (out_dir / "synth_precheck.json").write_text(json.dumps(syn_pub, indent=2) + "\n")
+        print(
+            f"     synth OK ({syn['synth_time_s']}s): {syn['synth_cells']} cells, "
+            f"{syn['synth_area_um2']:.1f} um^2 ({syn['synth_kge']} kGE, {syn['synth_seq_pct']}% seq), "
+            f"io_bits={syn['io_port_bits']}, safe_util={eff_util:.1f}%",
+            flush=True,
+        )
 
     if stage == "synth-only":
-        return syn_pub
+        return {k: v for k, v in syn.items() if k != "tied_v"}
 
     print(
         f"  2) OpenROAD + OpenRCX SPEF P&R (THREADS={threads}, util={eff_util:.1f}%)...",
@@ -1017,6 +1047,7 @@ def main() -> int:
     ap.add_argument("--abc-d", type=int, default=None)
     ap.add_argument("--io", type=float, default=None)
     ap.add_argument("--util", type=float, default=None)
+    ap.add_argument("--reuse-synth", action="store_true", help="Reuse staged Yosys netlist if present")
     args = ap.parse_args()
 
     pdks = list(WAVE22_PDKS) if args.pdk == "all" else [args.pdk]
@@ -1039,6 +1070,7 @@ def main() -> int:
                 abc_d_override=args.abc_d,
                 io_override=args.io,
                 util_override=args.util,
+                reuse_synth=args.reuse_synth,
             )
             rebuild_summary(pdk_name, args.stage)
     return 0

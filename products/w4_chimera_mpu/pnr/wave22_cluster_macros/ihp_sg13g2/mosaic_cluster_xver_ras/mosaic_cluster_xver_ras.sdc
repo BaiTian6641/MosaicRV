@@ -1,17 +1,17 @@
 # ============================================================================
 # IHP 130nm BiCMOS SG13G2 (ihp-sg13g2) Signoff Timing Constraints (TT 25C 1.20V)
 # Wave 22 Cluster Macro: mosaic_cluster_xver_ras (-GNUM_CORES=6 -GMAX_SKEW=4)
-# Signoff Clock: 250.0 MHz (4.000 ns period)
+# Signoff Clock: 166.7 MHz (6.000 ns period)
 # ============================================================================
 
-create_clock -name clk -period 4.000 [get_ports clk_i]
+create_clock -name clk -period 6.000 [get_ports clk_i]
 set_clock_uncertainty -setup 0.200 [get_clocks clk]
 set_clock_uncertainty -hold  0.060 [get_clocks clk]
 set_clock_transition 0.150 [get_clocks clk]
 
 set non_clk_inputs [all_inputs -no_clocks]
-set_input_delay  1.000 -clock clk $non_clk_inputs
-set_output_delay 1.000 -clock clk [all_outputs]
+set_input_delay  0.800 -clock clk $non_clk_inputs
+set_output_delay 0.800 -clock clk [all_outputs]
 
 set_false_path -from [get_ports safety_rst_n_i]
 

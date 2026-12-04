@@ -6,7 +6,7 @@
     "-GNUM_HARTS=6",
     "-GASYNC_RTC=0"
   ],
-  "synth_time_s": 4.32,
+  "synth_time_s": 4.2,
   "synth_cells": 4205,
   "synth_area_um2": 60029.92,
   "synth_kge": 8.27,

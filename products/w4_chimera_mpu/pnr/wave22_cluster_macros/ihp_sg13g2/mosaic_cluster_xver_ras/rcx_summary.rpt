@@ -1,0 +1,3 @@
+# OpenRCX Parasitic Extraction Summary -- mosaic_cluster_xver_ras (IHP 130nm BiCMOS SG13G2 (ihp-sg13g2))
+Extraction rules file: /OpenROAD-flow-scripts/flow/platforms/ihp-sg13g2/IHP_rcx_patterns.rules
+Extracted parasitics : 33094 nets, 182880 rsegs, 182880 ground caps, 306915 coupling caps

@@ -1,0 +1,63 @@
+=== REGISTER-TO-REGISTER HOLD CRITICAL PATH ===
+Startpoint: _5998_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _5998_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   0.152    0.152   clock network delay (propagated)
+   0.000    0.152 ^ _5998_/CK (DFFS_X1)
+   0.092    0.245 ^ _5998_/Q (DFFS_X1)
+   0.034    0.279 ^ _3801_/Z (MUX2_X1)
+   0.000    0.279 ^ _5998_/D (DFFS_X1)
+            0.279   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   0.152    0.152   clock network delay (propagated)
+   0.030    0.182   clock uncertainty
+   0.000    0.182   clock reconvergence pessimism
+            0.182 ^ _5998_/CK (DFFS_X1)
+   0.008    0.190   library hold time
+            0.190   data required time
+-----------------------------------------------------------
+            0.190   data required time
+           -0.279   data arrival time
+-----------------------------------------------------------
+            0.089   slack (MET)
+
+
+
+
+=== FULL-DESIGN HOLD CRITICAL PATH ===
+Startpoint: mmio_req_wdata_i[63] (input port clocked by clk)
+Endpoint: _5954_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.200    0.200 ^ input external delay
+   0.014    0.214 ^ mmio_req_wdata_i[63] (in)
+   0.036    0.250 ^ _5792_/Z (MUX2_X1)
+   0.000    0.250 ^ _5954_/D (DFFS_X1)
+            0.250   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   0.149    0.149   clock network delay (propagated)
+   0.030    0.179   clock uncertainty
+   0.000    0.179   clock reconvergence pessimism
+            0.179 ^ _5954_/CK (DFFS_X1)
+   0.008    0.186   library hold time
+            0.186   data required time
+-----------------------------------------------------------
+            0.186   data required time
+           -0.250   data arrival time
+-----------------------------------------------------------
+            0.064   slack (MET)
+
+
+
