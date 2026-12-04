@@ -45,7 +45,7 @@
       "uniqueItems": true,
       "items": { "type": "string", "enum": ["M", "S", "H", "U"] }
     },
-    "harts": { "type": "integer", "minimum": 1, "maximum": 2 },
+    "harts": { "type": "integer", "minimum": 1, "maximum": 16 },
     "clusters": { "type": "integer", "minimum": 1, "maximum": 6 },
     "endianness": { "type": "string", "enum": ["little"] },
     "misalignment": {

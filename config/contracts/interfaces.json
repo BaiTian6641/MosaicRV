@@ -40,7 +40,7 @@
       "identity_fields": [
         {
           "name": "hart",
-          "expr": "harts",
+          "expr": "clog2(harts) if harts > 1 else 1",
           "min_bits": 1,
           "why": "every packet carries its hart; p0/p1 have one, p3 has two"
         },
@@ -91,7 +91,7 @@
       "identity_fields": [
         {
           "name": "hart",
-          "expr": "harts",
+          "expr": "clog2(harts) if harts > 1 else 1",
           "min_bits": 1,
           "why": "per-hart ordering domain"
         },
@@ -250,7 +250,7 @@
       "identity_fields": [
         {
           "name": "hart",
-          "expr": "harts",
+          "expr": "clog2(harts) if harts > 1 else 1",
           "min_bits": 1,
           "why": "per-hart ordering"
         },
@@ -353,7 +353,7 @@
       "identity_fields": [
         {
           "name": "hart",
-          "expr": "harts",
+          "expr": "clog2(harts) if harts > 1 else 1",
           "min_bits": 1,
           "why": "per-hart ordering domain"
         },

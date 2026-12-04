@@ -1,0 +1,54 @@
+[tasks]
+bmc
+prove
+cover
+mutant_dtm_overwrite
+mutant_dtm_drop_ack
+mutant_aia_wrong_prio
+mutant_aia_drop_race
+mutant_aia_ignore_thresh
+
+[options]
+multiclock on
+bmc: mode bmc
+bmc: depth 14
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 40
+mutant_dtm_overwrite: mode bmc
+mutant_dtm_overwrite: depth 38
+mutant_dtm_overwrite: expect fail
+mutant_dtm_drop_ack: mode bmc
+mutant_dtm_drop_ack: depth 38
+mutant_dtm_drop_ack: expect fail
+mutant_aia_wrong_prio: mode bmc
+mutant_aia_wrong_prio: depth 8
+mutant_aia_wrong_prio: expect fail
+mutant_aia_drop_race: mode bmc
+mutant_aia_drop_race: depth 8
+mutant_aia_drop_race: expect fail
+mutant_aia_ignore_thresh: mode bmc
+mutant_aia_ignore_thresh: depth 8
+mutant_aia_ignore_thresh: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. mosaic_jtag_dtm.sv mosaic_imsic.sv jtag_dtm_cdc_and_aia.sv
+prove: read -formal -sv -I. mosaic_jtag_dtm.sv mosaic_imsic.sv jtag_dtm_cdc_and_aia.sv
+cover: read -formal -sv -DFORMAL_COVER -I. mosaic_jtag_dtm.sv mosaic_imsic.sv jtag_dtm_cdc_and_aia.sv
+mutant_dtm_overwrite: read -formal -sv -DFORMAL_DTM_ONLY -DMOSAIC_DTM_MUTANT_OVERWRITE_BUSY -I. mosaic_jtag_dtm.sv jtag_dtm_cdc_and_aia.sv
+mutant_dtm_drop_ack: read -formal -sv -DFORMAL_DTM_ONLY -DMOSAIC_DTM_MUTANT_DROP_ACK -I. mosaic_jtag_dtm.sv jtag_dtm_cdc_and_aia.sv
+mutant_aia_wrong_prio: read -formal -sv -DMOSAIC_AIA_MUTANT_WRONG_PRIO -I. mosaic_jtag_dtm.sv mosaic_imsic.sv jtag_dtm_cdc_and_aia.sv
+mutant_aia_drop_race: read -formal -sv -DMOSAIC_AIA_MUTANT_DROP_RACE_MSI -I. mosaic_jtag_dtm.sv mosaic_imsic.sv jtag_dtm_cdc_and_aia.sv
+mutant_aia_ignore_thresh: read -formal -sv -DMOSAIC_AIA_MUTANT_IGNORE_THRESH -I. mosaic_jtag_dtm.sv mosaic_imsic.sv jtag_dtm_cdc_and_aia.sv
+prep -flatten -top jtag_dtm_cdc_and_aia_harness
+memory_map
+opt -full
+
+[files]
+rtl/soc/mosaic_jtag_dtm.sv
+rtl/soc/mosaic_imsic.sv
+formal/jtag_dtm_cdc_and_aia.sv

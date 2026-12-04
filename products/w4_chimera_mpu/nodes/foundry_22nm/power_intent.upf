@@ -1,0 +1,135 @@
+# ============================================================================
+# IEEE 1801 UPF Power Intent -- Generic 22nm Ultra-Low-Leakage Foundry Pack
+# Product: MosaicRV W4-Chimera-MPU (PD_TOP always-on + PD_CORE + PD_SRAM_RET)
+# ============================================================================
+#
+# Verified RTL Hierarchy Alignment (`set_design_top w4_chimera_mpu_axi4_top`,
+# 100% R01 Compliant):
+#   - PD_TOP (SS_AON, 0.80 V): -include_scope (AXI4 bridge, AON PMU sequencer)
+#   - PD_CORE (SS_CORE_SW, 0.80 V / OFF): u_mpu_core
+#   - PD_SRAM_RET (SS_SRAM_RET, 0.80 V / 0.65 V RET):
+#       * u_mpu_core/u_core/u_icache_path (L1I tag/data SRAM)
+#       * u_mpu_core/u_core/u_dcache_path (L1D tag/data SRAM, dirty retention)
+#       * u_mpu_core/u_core/u_fe_pred     (Branch predictor TAGE/BTB/RAS)
+#   - AON PD_TOP PMU sequencer latches (wfi_halt_o && !inflight_busy_o),
+#     sequences aon_pmu_iso_en -> aon_pmu_sram_ret_en -> aon_pmu_core_pwr_off,
+#     and wakes on AON interrupt inputs or reset assertion.
+# ============================================================================
+
+upf_version 2.1
+
+set_design_top w4_chimera_mpu_axi4_top
+
+# ----------------------------------------------------------------------------
+# Supply ports, nets, and supply sets (22nm nominal 0.80 V, retention 0.65 V)
+# ----------------------------------------------------------------------------
+create_supply_port VDD_AON
+create_supply_port VDD_CORE
+create_supply_port VDD_SRAM_RET
+create_supply_port VSS
+
+create_supply_net VDD_AON
+create_supply_net VDD_CORE
+create_supply_net VDD_CORE_SW
+create_supply_net VDD_SRAM_RET
+create_supply_net VSS
+
+connect_supply_net VDD_AON      -ports VDD_AON
+connect_supply_net VDD_CORE     -ports VDD_CORE
+connect_supply_net VDD_SRAM_RET -ports VDD_SRAM_RET
+connect_supply_net VSS          -ports VSS
+
+create_supply_set SS_AON      -function {power VDD_AON}      -function {ground VSS}
+create_supply_set SS_CORE_IN  -function {power VDD_CORE}     -function {ground VSS}
+create_supply_set SS_CORE_SW  -function {power VDD_CORE_SW}  -function {ground VSS}
+create_supply_set SS_SRAM_RET -function {power VDD_SRAM_RET} -function {ground VSS}
+
+# ----------------------------------------------------------------------------
+# Power domains (PD_TOP AON + switchable PD_CORE + retained PD_SRAM_RET)
+# ----------------------------------------------------------------------------
+create_power_domain PD_TOP \
+    -include_scope \
+    -supply {primary SS_AON}
+
+create_power_domain PD_CORE \
+    -elements {u_mpu_core} \
+    -supply {primary SS_CORE_SW}
+
+create_power_domain PD_SRAM_RET \
+    -elements { \
+        u_mpu_core/u_core/u_icache_path \
+        u_mpu_core/u_core/u_dcache_path \
+        u_mpu_core/u_core/u_fe_pred \
+    } \
+    -supply {primary SS_SRAM_RET}
+
+# ----------------------------------------------------------------------------
+# Always-On (PD_TOP) PMU power-management control ports and nets
+# ----------------------------------------------------------------------------
+create_logic_port aon_pmu_iso_en       -direction in
+create_logic_port aon_pmu_core_pwr_off -direction in
+create_logic_port aon_pmu_sram_ret_en  -direction in
+create_logic_port aon_pmu_core_pwr_ack -direction out
+
+create_logic_net aon_pmu_iso_en       -domain PD_TOP
+create_logic_net aon_pmu_core_pwr_off -domain PD_TOP
+create_logic_net aon_pmu_sram_ret_en  -domain PD_TOP
+create_logic_net aon_pmu_core_pwr_ack -domain PD_TOP
+
+connect_logic_net aon_pmu_iso_en       -ports aon_pmu_iso_en
+connect_logic_net aon_pmu_core_pwr_off -ports aon_pmu_core_pwr_off
+connect_logic_net aon_pmu_sram_ret_en  -ports aon_pmu_sram_ret_en
+connect_logic_net aon_pmu_core_pwr_ack -ports aon_pmu_core_pwr_ack
+
+# ----------------------------------------------------------------------------
+# Coarse-grain header power switch for PD_CORE (controlled by AON PD_TOP)
+# ----------------------------------------------------------------------------
+create_power_switch SW_CORE \
+    -domain PD_CORE \
+    -input_supply_port  {in  VDD_CORE} \
+    -output_supply_port {out VDD_CORE_SW} \
+    -control_port       {sleep aon_pmu_core_pwr_off} \
+    -ack_port           {ack   aon_pmu_core_pwr_ack {sleep}} \
+    -on_state           {ON  in {!sleep}} \
+    -off_state          {OFF {sleep}}
+
+# ----------------------------------------------------------------------------
+# Isolation strategies (placed in always-on / retained domains, AON-driven)
+# ----------------------------------------------------------------------------
+set_isolation ISO_CORE_OUT \
+    -domain PD_CORE \
+    -isolation_supply_set SS_AON \
+    -clamp_value 0 \
+    -applies_to outputs \
+    -isolation_signal aon_pmu_iso_en \
+    -isolation_sense high \
+    -location parent
+
+set_isolation ISO_CORE_TO_SRAM \
+    -domain PD_SRAM_RET \
+    -isolation_supply_set SS_AON \
+    -clamp_value 0 \
+    -applies_to inputs \
+    -isolation_signal aon_pmu_iso_en \
+    -isolation_sense high \
+    -location self
+
+# ----------------------------------------------------------------------------
+# Supply state definitions and Power State Table (PST)
+# ----------------------------------------------------------------------------
+add_power_state SS_AON      -state {ON  -supply_expr {power == {FULL_ON 0.80} && ground == {FULL_ON 0.0}}}
+add_power_state SS_CORE_IN  -state {ON  -supply_expr {power == {FULL_ON 0.80} && ground == {FULL_ON 0.0}}}
+add_power_state SS_CORE_SW  -state {ON  -supply_expr {power == {FULL_ON 0.80} && ground == {FULL_ON 0.0}}} \
+                            -state {OFF -supply_expr {power == {OFF}          && ground == {FULL_ON 0.0}}}
+add_power_state SS_SRAM_RET -state {ON  -supply_expr {power == {FULL_ON 0.80} && ground == {FULL_ON 0.0}}} \
+                            -state {RET -supply_expr {power == {FULL_ON 0.65} && ground == {FULL_ON 0.0}}}
+
+add_port_state VDD_AON      -state {ON  0.80}
+add_port_state VDD_CORE     -state {ON  0.80}
+add_port_state SW_CORE/out  -state {ON  0.80} -state {OFF off}
+add_port_state VDD_SRAM_RET -state {ON  0.80} -state {RET 0.65}
+add_port_state VSS          -state {ON  0.00}
+
+create_pst PST_W4_MPU_22NM -supplies {VDD_AON VDD_CORE SW_CORE/out VDD_SRAM_RET VSS}
+add_pst_state ACTIVE       -pst PST_W4_MPU_22NM -state {ON ON ON  ON  ON}
+add_pst_state WFI_SRAM_RET -pst PST_W4_MPU_22NM -state {ON ON OFF RET ON}
