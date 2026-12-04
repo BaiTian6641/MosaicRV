@@ -687,11 +687,15 @@ class Bench {
   bool HasOlderUnresolvedStore(const LqEnt& l) const {
     for (const SqEnt& s : shadow_sq_) {
       if (s.seq < l.seq && !s.addr_valid) return true;
-      if (s.seq < l.seq && s.addr_valid && !s.data_valid) {
-        for (uint32_t i = 0; i < l.bytes(); i++) {
-          if (s.Covers(l.addr() + i)) return true;
-        }
+    }
+    for (uint32_t i = 0; i < l.bytes(); i++) {
+      const uint64_t x = l.addr() + i;
+      int governing = -1;
+      for (size_t j = 0; j < shadow_sq_.size(); j++) {
+        const SqEnt& s = shadow_sq_[j];
+        if (s.seq < l.seq && s.addr_valid && s.Covers(x)) governing = int(j);
       }
+      if (governing >= 0 && !shadow_sq_[size_t(governing)].data_valid) return true;
     }
     return false;
   }
@@ -1116,7 +1120,7 @@ class Bench {
     lq_lat_ = 4;
     LqEnt l = NewLoad(kLoadAddr, 3, false);
     OfferLoad(l);
-    RunIdle(2);
+    RunIdle(3);  // 2-stage L0->L1 LQ issue pipeline
     // Load must have speculatively bypassed the older unresolved store.
     Require(last_.lq_issue_ctr == 1, "spec-bypass",
             "load did not speculatively bypass older unknown-address store");
@@ -1148,7 +1152,7 @@ class Bench {
     lq_lat_ = 6;
     LqEnt l = NewLoad(kAddr, 3, false);
     OfferLoad(l);
-    RunIdle(2);
+    RunIdle(3);  // 2-stage L0->L1 LQ issue pipeline
     Require(last_.lq_issue_ctr == 1, "aliasing-inflight-spec",
             "younger load did not issue speculatively");
 
@@ -1238,7 +1242,7 @@ class Bench {
     lq_lat_ = 5;
     LqEnt l = NewLoad(kAddr, 3, false);  // 8-byte load at kAddr
     OfferLoad(l);
-    RunIdle(2);
+    RunIdle(3);  // 2-stage L0->L1 LQ issue pipeline
     // Resolve 2-byte store to kAddr + 6 (bytes 6 and 7 of the 8-byte load).
     FillStore(s.packed, /*addr_valid=*/true, kAddr + 6, 0, /*data_valid=*/false, 0);
     Settle(1024);
@@ -1270,7 +1274,7 @@ class Bench {
     lq_lat_ = 5;
     LqEnt l = NewLoad(kAddr, 3, false);
     OfferLoad(l);
-    RunIdle(2);
+    RunIdle(3);  // 2-stage L0->L1 LQ issue pipeline
     // L initially forwarded kOldData from s0 while s1 had addr_valid=0.
     // Now s1 (younger than s0, older than L) resolves to kAddr.
     FillStore(s1.packed, /*addr_valid=*/true, kAddr, 0, /*data_valid=*/false, 0);

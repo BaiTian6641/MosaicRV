@@ -715,6 +715,18 @@ module mosaic_cache_bank #(
   assign resp_line_pa_o    = L1_REG_DOUT_EN ? resp_line_pa_q    : s1_comb_resp_line_pa_c;
 
   // --------------------------------------------------------- single 1RW SRAM control
+  // Pre-merged full 64b store write word: sub-word stores read ONLY their
+  // target 64b word subbank in S0 and merge bytes in S1 so every SRAM data
+  // write is a single unmasked full-word 1RW write (eliminating per-byte
+  // multi-write-port `$memwr_v2` fanout without needing quadratic `memory_share`).
+  logic [CPU_DATA_WIDTH-1:0]    s1_merged_wdata_c;
+  always_comb begin
+    for (int unsigned b = 0; b < CPU_BYTES; b++) begin
+      s1_merged_wdata_c[b*8 +: 8] = s1_wmask_q[b] ? s1_wdata_q[b*8 +: 8]
+                                                  : s1_hit_word_c[b*8 +: 8];
+    end
+  end
+
   logic                         sram_we_c;
   logic                         sram_tag_re_c;
   logic [WORDS_PER_LINE-1:0]    word_re_c;
@@ -723,11 +735,11 @@ module mosaic_cache_bank #(
   logic                         sram_wr_tag_c;
   logic [TAG_WIDTH-1:0]         sram_wtag_c;
   logic [LINE_BITS-1:0]         sram_wdata_c;
-  logic [LINE_BYTES-1:0]        sram_wbe_c;
+  logic [WORDS_PER_LINE-1:0]    sram_word_we_c;
   logic                         sram_cbo_zero_c;
 
   assign sram_cbo_zero_c = (state_q == ST_CBO_ACT) && (cbo_op_q == CBO_ZERO) && !CboZeroNop && cbo_hit_c;
-  assign sram_wdata_c    = s1_st_wr_now_c  ? {WORDS_PER_LINE{s1_wdata_q}}
+  assign sram_wdata_c    = s1_st_wr_now_c  ? {WORDS_PER_LINE{s1_merged_wdata_c}}
                          : swb_drain_c     ? {WORDS_PER_LINE{swb_wdata_q}}
                          : sram_cbo_zero_c ? {LINE_BITS{1'b0}}
                          :                   inst_line_data_c;
@@ -740,43 +752,43 @@ module mosaic_cache_bank #(
     sram_way_c     = '0;
     sram_wr_tag_c  = 1'b0;
     sram_wtag_c    = e_line[inst_merge_idx_c][ADDR_WIDTH - 1 : OFFSET_BITS + 1 + BANK_IDX_BITS];
-    sram_wbe_c     = {LINE_BYTES{1'b0}};
+    sram_word_we_c = {WORDS_PER_LINE{1'b0}};
 
     if (s1_st_wr_now_c) begin
-      // S1 store hit: byte-masked write into hit way
-      sram_we_c  = 1'b1;
+      // S1 store hit: explicit single-port full-word write into hit way
+      sram_we_c  = |s1_wmask_q;
       sram_set_c = s1_set_q;
       sram_way_c = s1_hit_way_c;
       for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
-        if (s1_word_q == WORD_IDX_BITS'(wd)) begin
-          sram_wbe_c[wd * CPU_BYTES +: CPU_BYTES] = s1_wmask_q;
+        if ((s1_word_q == WORD_IDX_BITS'(wd)) && (|s1_wmask_q)) begin
+          sram_word_we_c[wd] = 1'b1;
         end
       end
     end else if (swb_drain_c) begin
-      // Deferred store-hit write buffer drain
-      sram_we_c  = 1'b1;
+      // Deferred store-hit write buffer drain (already byte-merged in S1)
+      sram_we_c  = |swb_wmask_q;
       sram_set_c = swb_set_q;
       sram_way_c = swb_way_q;
       for (int unsigned wd = 0; wd < WORDS_PER_LINE; wd++) begin
-        if (swb_word_q == WORD_IDX_BITS'(wd)) begin
-          sram_wbe_c[wd * CPU_BYTES +: CPU_BYTES] = swb_wmask_q;
+        if ((swb_word_q == WORD_IDX_BITS'(wd)) && (|swb_wmask_q)) begin
+          sram_word_we_c[wd] = 1'b1;
         end
       end
     end else if (state_q == ST_INST_WB_CAP || state_q == ST_INST_CLEAN) begin
       // Write newly refilled line + tag
-      sram_we_c     = 1'b1;
-      sram_wr_tag_c = 1'b1;
-      sram_set_c    = inst_set_q;
-      sram_way_c    = inst_way_q;
-      sram_wbe_c    = {LINE_BYTES{1'b1}};
+      sram_we_c      = 1'b1;
+      sram_wr_tag_c  = 1'b1;
+      sram_set_c     = inst_set_q;
+      sram_way_c     = inst_way_q;
+      sram_word_we_c = {WORDS_PER_LINE{1'b1}};
     end else if (state_q == ST_RUN && inst_fire_c) begin
       if (!inst_cand_valid_c) begin
         // Invalid victim way: install directly in 1 cycle
-        sram_we_c     = 1'b1;
-        sram_wr_tag_c = 1'b1;
-        sram_set_c    = inst_cand_set_c;
-        sram_way_c    = inst_cand_way_c;
-        sram_wbe_c    = {LINE_BYTES{1'b1}};
+        sram_we_c      = 1'b1;
+        sram_wr_tag_c  = 1'b1;
+        sram_set_c     = inst_cand_set_c;
+        sram_way_c     = inst_cand_way_c;
+        sram_word_we_c = {WORDS_PER_LINE{1'b1}};
       end else begin
         // Valid victim: read tag always; read all 8 word subbanks only if victim is dirty.
         sram_tag_re_c = 1'b1;
@@ -796,16 +808,16 @@ module mosaic_cache_bank #(
       word_re_c     = {WORDS_PER_LINE{1'b1}};
       sram_set_c    = cbo_set_c;
     end else if (sram_cbo_zero_c) begin
-      sram_we_c  = 1'b1;
-      sram_set_c = cbo_set_c;
-      sram_way_c = cbo_way_c;
-      sram_wbe_c = {LINE_BYTES{1'b1}};
+      sram_we_c      = 1'b1;
+      sram_set_c     = cbo_set_c;
+      sram_way_c     = cbo_way_c;
+      sram_word_we_c = {WORDS_PER_LINE{1'b1}};
     end else if (s0_accept_c) begin
-      // Store-Skip + 64-bit Word-Subbank Read Enable (`word_re_c[7:0]`, Power #5):
-      // Stores skip data SRAM reads completely; normal Loads enable ONLY the
-      // addressed 64-bit word subbank (-87.5% data bitline switching).
+      // Store-Skip + 64-bit Word-Subbank Read Enable (`word_re_c[7:0]`):
+      // Full-word stores skip data SRAM reads completely; loads and partial-word
+      // stores enable ONLY the addressed 64-bit word subbank (-87.5% switching).
       sram_tag_re_c = 1'b1;
-      if (!req_we_i) begin
+      if (!req_we_i || ((|req_wmask_i) && !(&req_wmask_i))) begin
         word_re_c = ({{(WORDS_PER_LINE-1){1'b0}}, 1'b1} << s0_word_c);
       end
       sram_set_c = s0_set_c;
@@ -813,6 +825,8 @@ module mosaic_cache_bank #(
   end
 
   // ----------------------------------------- 1D 64b Word-Subbanked 1RW SRAMs
+  // Explicit single-write-port / single-read-port (1RW) per word subbank and
+  // per tag array so flat synthesis infers clean `$mem_v2` 1RW blocks directly.
   for (genvar w = 0; w < WAYS; w++) begin : g_way
     (* ram_style = "block" *) logic [TAG_WIDTH-1:0] way_tag_q [BANK_SETS];
     logic [TAG_WIDTH-1:0] rtag_q;
@@ -827,15 +841,12 @@ module mosaic_cache_bank #(
       logic [CPU_DATA_WIDTH-1:0] word_rdata_q;
       logic                      word_we_c;
 
-      assign word_we_c = way_data_we_c && (|sram_wbe_c[wd * CPU_BYTES +: CPU_BYTES]);
+      assign word_we_c = way_data_we_c && sram_word_we_c[wd];
 
       always_ff @(posedge clk) begin : g_word_sram
-        for (int unsigned b = 0; b < CPU_BYTES; b++) begin
-          if (way_data_we_c && sram_wbe_c[wd * CPU_BYTES + b]) begin
-            word_data_q[sram_set_c][b*8 +: 8] <= sram_wdata_c[(wd * CPU_BYTES + b)*8 +: 8];
-          end
-        end
-        if (!word_we_c && word_re_c[wd]) begin
+        if (word_we_c) begin
+          word_data_q[sram_set_c] <= sram_wdata_c[wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+        end else if (word_re_c[wd]) begin
           word_rdata_q <= word_data_q[sram_set_c];
         end
       end
@@ -1016,7 +1027,7 @@ module mosaic_cache_bank #(
       s1_wdata_q <= req_wdata_i;
     end
     if (s1_st_defer_c) begin
-      swb_wdata_q <= s1_wdata_q;
+      swb_wdata_q <= s1_merged_wdata_c;
     end
 
     // MSHR bulk data buffers

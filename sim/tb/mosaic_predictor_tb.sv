@@ -21,7 +21,9 @@
 `default_nettype none
 `resetall
 
-module mosaic_predictor_tb (
+module mosaic_predictor_tb #(
+    parameter bit SYNC_PRED_SRAM = 1'b0
+) (
     input  logic        clk,
     input  logic        rst,
 
@@ -77,7 +79,9 @@ module mosaic_predictor_tb (
   logic [15:0] unused_pred_spec_phr16;
   /* verilator lint_on UNUSEDSIGNAL */
 
-  mosaic_predictor u_pred (
+  mosaic_predictor #(
+      .SYNC_PRED_SRAM (SYNC_PRED_SRAM)
+  ) u_pred (
       .clk                 (clk),
       .rst                 (rst),
 

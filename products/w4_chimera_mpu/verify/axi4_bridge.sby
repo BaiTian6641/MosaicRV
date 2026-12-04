@@ -10,7 +10,7 @@ bmc: depth 12
 prove: mode prove
 prove: depth 10
 cover: mode cover
-cover: depth 14
+cover: depth 20
 mutant_drop_valid: mode bmc
 mutant_drop_valid: depth 10
 mutant_drop_valid: expect fail

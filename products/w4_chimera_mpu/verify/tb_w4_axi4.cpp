@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <string>
 
@@ -31,20 +32,25 @@ struct AxiMonitor {
   bool ar_prev_stall = false;
   uint64_t ar_prev_addr = 0;
   uint8_t ar_prev_id = 0;
+  uint8_t ar_prev_len = 0;
   uint8_t ar_prev_size = 0;
   uint8_t ar_prev_lock = 0;
 
   bool aw_prev_stall = false;
   uint64_t aw_prev_addr = 0;
   uint8_t aw_prev_id = 0;
+  uint8_t aw_prev_len = 0;
 
   bool w_prev_stall = false;
   uint64_t w_prev_data = 0;
   uint8_t w_prev_strb = 0;
+  uint8_t w_prev_last = 0;
 
   uint64_t ar_beats = 0;
   uint64_t aw_beats = 0;
   uint64_t w_beats = 0;
+  uint64_t ar_burst8 = 0;
+  uint64_t aw_burst8 = 0;
   uint64_t lock_beats = 0;
   uint64_t proto_errors = 0;
 
@@ -55,22 +61,22 @@ struct AxiMonitor {
     }
     if (ar_prev_stall) {
       if (!dut.m_axi_arvalid_o || dut.m_axi_araddr_o != ar_prev_addr ||
-          dut.m_axi_arid_o != ar_prev_id || dut.m_axi_arsize_o != ar_prev_size ||
-          dut.m_axi_arlock_o != ar_prev_lock) {
+          dut.m_axi_arid_o != ar_prev_id || dut.m_axi_arlen_o != ar_prev_len ||
+          dut.m_axi_arsize_o != ar_prev_size || dut.m_axi_arlock_o != ar_prev_lock) {
         std::fprintf(stderr, "AXI4 PROTOCOL ERROR: AR channel changed while !ARREADY\n");
         ++proto_errors;
       }
     }
     if (aw_prev_stall) {
       if (!dut.m_axi_awvalid_o || dut.m_axi_awaddr_o != aw_prev_addr ||
-          dut.m_axi_awid_o != aw_prev_id) {
+          dut.m_axi_awid_o != aw_prev_id || dut.m_axi_awlen_o != aw_prev_len) {
         std::fprintf(stderr, "AXI4 PROTOCOL ERROR: AW channel changed while !AWREADY\n");
         ++proto_errors;
       }
     }
     if (w_prev_stall) {
       if (!dut.m_axi_wvalid_o || dut.m_axi_wdata_o != w_prev_data ||
-          dut.m_axi_wstrb_o != w_prev_strb || !dut.m_axi_wlast_o) {
+          dut.m_axi_wstrb_o != w_prev_strb || dut.m_axi_wlast_o != w_prev_last) {
         std::fprintf(stderr, "AXI4 PROTOCOL ERROR: W channel changed while !WREADY\n");
         ++proto_errors;
       }
@@ -78,24 +84,41 @@ struct AxiMonitor {
     ar_prev_stall = (dut.m_axi_arvalid_o && !dut.m_axi_arready_i);
     ar_prev_addr  = dut.m_axi_araddr_o;
     ar_prev_id    = dut.m_axi_arid_o;
+    ar_prev_len   = dut.m_axi_arlen_o;
     ar_prev_size  = dut.m_axi_arsize_o;
     ar_prev_lock  = dut.m_axi_arlock_o;
 
     aw_prev_stall = (dut.m_axi_awvalid_o && !dut.m_axi_awready_i);
     aw_prev_addr  = dut.m_axi_awaddr_o;
     aw_prev_id    = dut.m_axi_awid_o;
+    aw_prev_len   = dut.m_axi_awlen_o;
 
     w_prev_stall  = (dut.m_axi_wvalid_o && !dut.m_axi_wready_i);
     w_prev_data   = dut.m_axi_wdata_o;
     w_prev_strb   = dut.m_axi_wstrb_o;
+    w_prev_last   = dut.m_axi_wlast_o;
 
     if (dut.m_axi_arvalid_o && dut.m_axi_arready_i) {
       ++ar_beats;
+      if (dut.m_axi_arlen_o == 7) ++ar_burst8;
       if (dut.m_axi_arlock_o) ++lock_beats;
+      const uint64_t bytes = (static_cast<uint64_t>(dut.m_axi_arlen_o) + 1ull)
+                             << dut.m_axi_arsize_o;
+      if (dut.m_axi_arlen_o > 0 && ((dut.m_axi_araddr_o & 0xFFFull) + bytes) > 4096ull) {
+        std::fprintf(stderr, "AXI4 PROTOCOL ERROR: AR burst crosses 4KiB boundary\n");
+        ++proto_errors;
+      }
     }
     if (dut.m_axi_awvalid_o && dut.m_axi_awready_i) {
       ++aw_beats;
+      if (dut.m_axi_awlen_o == 7) ++aw_burst8;
       if (dut.m_axi_awlock_o) ++lock_beats;
+      const uint64_t bytes = (static_cast<uint64_t>(dut.m_axi_awlen_o) + 1ull)
+                             << dut.m_axi_awsize_o;
+      if (dut.m_axi_awlen_o > 0 && ((dut.m_axi_awaddr_o & 0xFFFull) + bytes) > 4096ull) {
+        std::fprintf(stderr, "AXI4 PROTOCOL ERROR: AW burst crosses 4KiB boundary\n");
+        ++proto_errors;
+      }
     }
     if (dut.m_axi_wvalid_o && dut.m_axi_wready_i) {
       ++w_beats;
@@ -129,6 +152,8 @@ struct RunStats {
   bool saw_ztso_replay = false;
   uint64_t ar_beats = 0;
   uint64_t aw_beats = 0;
+  uint64_t ar_burst8 = 0;
+  uint64_t aw_burst8 = 0;
   uint64_t lock_beats = 0;
   uint64_t proto_errors = 0;
   uint32_t traps_seen = 0;
@@ -160,19 +185,25 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
     return st;
   }
 
-  bool     rd_active = false;
-  int      rd_delay  = 0;
-  uint8_t  rd_id     = 0;
-  uint64_t rd_data   = 0;
-  uint8_t  rd_resp   = 0;
+  struct AxiRdTxn {
+    uint8_t  id    = 0;
+    uint64_t addr  = 0;
+    uint8_t  len   = 0;
+    uint8_t  beat  = 0;
+    uint8_t  lock  = 0;
+    int      delay = 0;
+  };
+  std::deque<AxiRdTxn> rd_q;
 
   bool     aw_captured = false;
-  bool     w_captured  = false;
+  bool     w_last_seen = false;
   uint8_t  wr_id       = 0;
   uint64_t wr_addr     = 0;
+  uint8_t  wr_len      = 0;
   uint8_t  wr_lock     = 0;
-  uint64_t wr_data     = 0;
-  uint8_t  wr_strb     = 0;
+  uint64_t wr_data_buf[8] = {0};
+  uint8_t  wr_strb_buf[8] = {0};
+  uint8_t  wr_w_cnt    = 0;
   bool     b_active    = false;
   int      b_delay     = 0;
   uint8_t  b_id        = 0;
@@ -204,15 +235,26 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
     const bool allow_aw = !cfg.stress_backpressure || ((cyc % 3) != 0);
     const bool allow_w  = !cfg.stress_backpressure || ((cyc % 4) != 0);
 
-    dut->m_axi_arready_i = (!in_reset && !rd_active && allow_ar) ? 1 : 0;
+    dut->m_axi_arready_i = (!in_reset && (rd_q.size() < 4u) && allow_ar) ? 1 : 0;
     dut->m_axi_awready_i = (!in_reset && !aw_captured && !b_active && allow_aw) ? 1 : 0;
-    dut->m_axi_wready_i  = (!in_reset && !w_captured  && !b_active && allow_w)  ? 1 : 0;
+    dut->m_axi_wready_i  = (!in_reset && !w_last_seen && (wr_w_cnt < 8u) && !b_active && allow_w) ? 1 : 0;
 
-    dut->m_axi_rvalid_i  = (!in_reset && rd_active && (rd_delay == 0)) ? 1 : 0;
-    dut->m_axi_rid_i     = rd_id;
-    dut->m_axi_rdata_i   = rd_data;
-    dut->m_axi_rresp_i   = rd_resp;
-    dut->m_axi_rlast_i   = 1;
+    if (!in_reset && !rd_q.empty() && (rd_q.front().delay == 0)) {
+      const AxiRdTxn& r = rd_q.front();
+      bool fault = false;
+      const uint64_t beat_addr = r.addr + static_cast<uint64_t>(r.beat) * 8ull;
+      dut->m_axi_rvalid_i = 1;
+      dut->m_axi_rid_i    = r.id;
+      dut->m_axi_rdata_i  = ram->Read64Aligned(beat_addr, &fault);
+      dut->m_axi_rresp_i  = fault ? 2 : (r.lock ? 1 : 0);
+      dut->m_axi_rlast_i  = (r.beat == r.len) ? 1 : 0;
+    } else {
+      dut->m_axi_rvalid_i = 0;
+      dut->m_axi_rid_i    = 0;
+      dut->m_axi_rdata_i  = 0;
+      dut->m_axi_rresp_i  = 0;
+      dut->m_axi_rlast_i  = 0;
+    }
 
     dut->m_axi_bvalid_i  = (!in_reset && b_active && (b_delay == 0)) ? 1 : 0;
     dut->m_axi_bid_i     = b_id;
@@ -246,20 +288,25 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
     pending_snoop = false;
 
     if (!in_reset) {
-      if (rd_active) {
-        if (rd_delay > 0) {
-          --rd_delay;
+      if (!rd_q.empty()) {
+        if (rd_q.front().delay > 0) {
+          --rd_q.front().delay;
         } else if (dut->m_axi_rvalid_i && dut->m_axi_rready_o) {
-          rd_active = false;
+          if (rd_q.front().beat == rd_q.front().len) {
+            rd_q.pop_front();
+          } else {
+            ++rd_q.front().beat;
+          }
         }
       }
-      if (!rd_active && dut->m_axi_arvalid_o && dut->m_axi_arready_i) {
-        bool fault = false;
-        rd_data   = ram->Read64Aligned(dut->m_axi_araddr_o, &fault);
-        rd_id     = dut->m_axi_arid_o;
-        rd_resp   = fault ? 2 : (dut->m_axi_arlock_o ? 1 : 0);
-        rd_active = true;
-        rd_delay  = cfg.stress_backpressure ? 1 : 0;
+      if (dut->m_axi_arvalid_o && dut->m_axi_arready_i) {
+        AxiRdTxn r;
+        r.id    = dut->m_axi_arid_o;
+        r.addr  = dut->m_axi_araddr_o;
+        r.len   = dut->m_axi_arlen_o;
+        r.beat  = 0;
+        r.lock  = dut->m_axi_arlock_o;
+        r.delay = cfg.stress_backpressure ? 1 : 0;
 
         if (cfg.enable_snoop && dut->m_axi_arid_o == 1) {
           const uint64_t line = dut->m_axi_araddr_o & ~63ull;
@@ -267,15 +314,16 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
             st.snoop0_injected   = true;
             pending_snoop        = true;
             pending_snoop_pa     = w4_tb::kSnoopLine0;
-            rd_delay             = 3;
+            r.delay              = 3;
             st.snoop0_replays_at = dut->ztso_replay_ctr_o;
           } else if (!st.snoop1_injected && (line == w4_tb::kSnoopLine1) && dut->ztso_en_o) {
             st.snoop1_injected = true;
             pending_snoop      = true;
             pending_snoop_pa   = w4_tb::kSnoopLine1;
-            rd_delay           = 3;
+            r.delay            = 3;
           }
         }
+        rd_q.push_back(r);
       }
 
       if (b_active) {
@@ -289,21 +337,42 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
         aw_captured = true;
         wr_id       = dut->m_axi_awid_o;
         wr_addr     = dut->m_axi_awaddr_o;
+        wr_len      = dut->m_axi_awlen_o;
         wr_lock     = dut->m_axi_awlock_o;
       }
-      if (!w_captured && !b_active && dut->m_axi_wvalid_o && dut->m_axi_wready_i) {
-        w_captured = true;
-        wr_data    = dut->m_axi_wdata_o;
-        wr_strb    = dut->m_axi_wstrb_o;
+      if (!w_last_seen && !b_active && dut->m_axi_wvalid_o && dut->m_axi_wready_i) {
+        if (wr_w_cnt < 8u) {
+          wr_data_buf[wr_w_cnt] = dut->m_axi_wdata_o;
+          wr_strb_buf[wr_w_cnt] = dut->m_axi_wstrb_o;
+          ++wr_w_cnt;
+        } else {
+          std::fprintf(stderr, "AXI4 PROTOCOL ERROR: W burst exceeded 8 beats\n");
+          ++mon.proto_errors;
+        }
+        if (dut->m_axi_wlast_o) {
+          w_last_seen = true;
+        }
       }
-      if (aw_captured && w_captured && !b_active) {
-        const bool ok_w = ram->Write64Strobe(wr_addr, wr_data, wr_strb);
+      if (aw_captured && w_last_seen && !b_active) {
+        if (wr_w_cnt != static_cast<uint8_t>(wr_len + 1u)) {
+          std::fprintf(stderr,
+                       "AXI4 PROTOCOL ERROR: WLAST count=%u != AWLEN+1=%u\n",
+                       static_cast<unsigned>(wr_w_cnt),
+                       static_cast<unsigned>(wr_len + 1u));
+          ++mon.proto_errors;
+        }
+        bool ok_w = true;
+        for (uint8_t b = 0; b < wr_w_cnt; ++b) {
+          ok_w &= ram->Write64Strobe(wr_addr + static_cast<uint64_t>(b) * 8ull,
+                                     wr_data_buf[b], wr_strb_buf[b]);
+        }
         b_active    = true;
         b_delay     = cfg.stress_backpressure ? 1 : 0;
         b_id        = wr_id;
         b_resp      = ok_w ? (wr_lock ? 1 : 0) : 2;
         aw_captured = false;
-        w_captured  = false;
+        w_last_seen = false;
+        wr_w_cnt    = 0;
 
         if (cfg.enable_doorbell_irq && ram->doorbell_written()) {
           const uint64_t cmd = ram->doorbell_val();
@@ -339,6 +408,8 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
   st.ztso_replays = dut->ztso_replay_ctr_o;
   st.ar_beats     = mon.ar_beats;
   st.aw_beats     = mon.aw_beats;
+  st.ar_burst8    = mon.ar_burst8;
+  st.aw_burst8    = mon.aw_burst8;
   st.lock_beats   = mon.lock_beats;
   st.proto_errors = mon.proto_errors;
 
@@ -453,11 +524,15 @@ int main(int argc, char** argv) {
     }
     std::printf(
         "PASS [AXI4 ELF %s mode=%u/%u/%u]: entry=0x%llx cycles=%llu commits=%u "
-        "ipc=%.3f sig=[0x%016llx, 0x%016llx, 0x%016llx, 0x%016llx] proto_err=0\n",
+        "ipc=%.3f ar=%llu(b8=%llu) aw=%llu(b8=%llu) sig=[0x%016llx, 0x%016llx, 0x%016llx, 0x%016llx] proto_err=0\n",
         elf_path.c_str(), opt_cache, opt_bpu, opt_fast,
         static_cast<unsigned long long>(entry),
         static_cast<unsigned long long>(st.cycles), st.commits,
         st.cycles ? static_cast<double>(st.commits) / static_cast<double>(st.cycles) : 0.0,
+        static_cast<unsigned long long>(st.ar_beats),
+        static_cast<unsigned long long>(st.ar_burst8),
+        static_cast<unsigned long long>(st.aw_beats),
+        static_cast<unsigned long long>(st.aw_burst8),
         static_cast<unsigned long long>(got_sig[0]),
         static_cast<unsigned long long>(got_sig[1]),
         static_cast<unsigned long long>(got_sig[2]),
@@ -494,11 +569,13 @@ int main(int argc, char** argv) {
     if (!pass) return 1;
     std::printf(
         "PASS [w4_chimera_mpu_axi4_top/boot]: SKU=%s cycles=%llu commits=%u vec_ret=%u "
-        "vec_elem=%u axi_ar=%llu axi_aw=%llu axi_lock=%llu ztso_replays=%u proto_err=0\n",
+        "vec_elem=%u axi_ar=%llu(b8=%llu) axi_aw=%llu(b8=%llu) axi_lock=%llu ztso_replays=%u proto_err=0\n",
         w4_sku_expected::kSkuName, static_cast<unsigned long long>(st.cycles),
         st.commits, st.vec_ret, st.vec_elem,
         static_cast<unsigned long long>(st.ar_beats),
+        static_cast<unsigned long long>(st.ar_burst8),
         static_cast<unsigned long long>(st.aw_beats),
+        static_cast<unsigned long long>(st.aw_burst8),
         static_cast<unsigned long long>(st.lock_beats), st.ztso_replays);
   }
 
