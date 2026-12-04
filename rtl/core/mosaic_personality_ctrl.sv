@@ -73,7 +73,7 @@ module mosaic_personality_ctrl #(
     logic [2:0] best_adaptive_mode;
     logic [7:0] best_score, cur_score;
 
-    always_comb begin
+    always_comb begin : comb_pers_score
         logic [7:0] s;
         best_adaptive_mode = active_mode_q;
         cur_score          = mode_score(active_mode_q, pmu_scalar_crit_i, pmu_smt_util_i,
@@ -113,13 +113,17 @@ module mosaic_personality_ctrl #(
     assign useful_cycles_o= useful_cnt_q;
     assign drain_cycles_o = drain_cnt_q;
 
-    localparam logic [4:0] LANES_ALL  = 5'(LANES_MAX);
-    localparam logic [4:0] LANES_HALF = 5'(LANES_MAX >> 1);
-    localparam logic [4:0] LANES_REM  = 5'(LANES_MAX - (LANES_MAX >> 1));
-    localparam logic [4:0] LANES_3Q   = 5'((LANES_MAX * 3) >> 2);
-    localparam logic [4:0] LANES_1Q   = 5'(LANES_MAX - ((LANES_MAX * 3) >> 2));
+    // Wave 20B.2: Prevent LANES_HALF / LANES_3Q underflow to 0 when LANES_MAX == 1
+    // (e.g., W4_SMT with 1 VPU lane) while preserving exact LANES_MAX >= 2 quotas.
+    localparam int unsigned LANES_HALF_U = (LANES_MAX > 1) ? (LANES_MAX >> 1) : LANES_MAX;
+    localparam int unsigned LANES_3Q_U   = (LANES_MAX > 1) ? ((LANES_MAX * 3) >> 2) : LANES_MAX;
+    localparam logic [4:0]  LANES_ALL    = 5'(LANES_MAX);
+    localparam logic [4:0]  LANES_HALF   = 5'(LANES_HALF_U);
+    localparam logic [4:0]  LANES_REM    = 5'(LANES_MAX - LANES_HALF_U);
+    localparam logic [4:0]  LANES_3Q     = 5'(LANES_3Q_U);
+    localparam logic [4:0]  LANES_1Q     = 5'(LANES_MAX - LANES_3Q_U);
 
-    always_comb begin
+    always_comb begin : comb_lane_quota
         unique case (active_mode_q)
             PERS_SCALAR: begin lane_quota_h0_o = LANES_ALL;  lane_quota_h1_o = 5'd0;      end
             PERS_SMT:    begin lane_quota_h0_o = LANES_HALF; lane_quota_h1_o = LANES_REM; end
@@ -130,7 +134,9 @@ module mosaic_personality_ctrl #(
         endcase
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    // Wave 20B.2 RDC hygiene: synchronous active-low reset removes async
+    // `negedge rst_n` SYNCASYNCNET hazard when driven from core sync reset.
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             active_mode_q  <= PERS_SCALAR;
             pending_mode_q <= PERS_SCALAR;

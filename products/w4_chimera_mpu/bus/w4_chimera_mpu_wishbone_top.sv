@@ -24,6 +24,10 @@ module w4_chimera_mpu_wishbone_top #(
     parameter w4_chimera_mpu_pkg::w4_node_e NODE          = w4_chimera_mpu_pkg::NODE_SKY130HD,
     parameter bit                         ZTSO_SNOOP_EN   = w4_chimera_mpu_pkg::W4_ZTSO_SNOOP_EN,
     parameter int unsigned                RST_SYNC_STAGES = 2,
+    parameter bit                         PMM_PMLEN16_EN  = 1'b0,
+    parameter bit                         ENABLE_PG16K    = 1'b1,
+    parameter bit                         L1_REG_DOUT_EN  = 1'b0,
+    parameter bit                         ICG_EN          = 1'b1,
     localparam int unsigned               XLEN            = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned               FETCH_N         = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING,
     localparam int unsigned               REQ_ID_W        = (FETCH_N <= 1) ? 1 : $clog2(FETCH_N),
@@ -161,7 +165,11 @@ module w4_chimera_mpu_wishbone_top #(
       .SKU             (SKU),
       .NODE            (NODE),
       .ZTSO_SNOOP_EN   (ZTSO_SNOOP_EN),
-      .RST_SYNC_STAGES (RST_SYNC_STAGES)
+      .RST_SYNC_STAGES (RST_SYNC_STAGES),
+      .PMM_PMLEN16_EN  (PMM_PMLEN16_EN),
+      .ENABLE_PG16K    (ENABLE_PG16K),
+      .L1_REG_DOUT_EN  (L1_REG_DOUT_EN),
+      .ICG_EN          (ICG_EN)
   ) u_mpu_core (
       .clk_i               (clk_i),
       .rst_ni              (rst_ni),

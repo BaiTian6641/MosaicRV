@@ -240,9 +240,10 @@ module mosaic_tile_l0_pod_coh #(
     assign barrier_clean_o = (b0_valid_q == {BANK_LINES{1'b0}}) &&
                              (b1_valid_q == {BANK_LINES{1'b0}});
 
+    localparam int unsigned XOR_HASH_BIT = (PA_W > 12) ? 12 : 6;
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic logic fused_bank_bit(input logic [PA_W-1:0] pa_i);
-        fused_bank_bit = XOR_BANK_HASH ? (pa_i[6] ^ pa_i[12]) : pa_i[6];
+        fused_bank_bit = (XOR_BANK_HASH && (PA_W > 12)) ? (pa_i[6] ^ pa_i[XOR_HASH_BIT]) : pa_i[6];
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
 
@@ -288,12 +289,14 @@ module mosaic_tile_l0_pod_coh #(
     assign s1_to_xbar_snoop_valid_o = 1'b0;
     assign s1_to_xbar_snoop_pa_o    = {PA_W{1'b0}};
 `else
-    // P0-POD-1 + Lockstep: keep snoops active through FS_DRAIN_EXPORT until
-    // drain completes (`!eff_mode_fused_c`), and suppress redundant cross-slice
-    // snoop broadcasts when both slices execute identically (`lockstep_mode_i`).
-    assign s0_to_xbar_snoop_valid_o = !eff_mode_fused_c && !lockstep_mode_i && s0_wr_valid_i;
+    // Wave 20B.2 Multi-Pod Coherence + P0-POD-1 + Lockstep:
+    // Emit outgoing xbar snoop notifications in BOTH Split and Fused modes so
+    // a Fused pod continues broadcasting committed writes to peer pods across
+    // multi-pod clusters (2/4/6/8 cores); only redundant lockstep writes are
+    // suppressed when both slices execute identically (`lockstep_mode_i`).
+    assign s0_to_xbar_snoop_valid_o = !lockstep_mode_i && s0_wr_valid_i;
     assign s0_to_xbar_snoop_pa_o    = s0_wr_pa_i;
-    assign s1_to_xbar_snoop_valid_o = !eff_mode_fused_c && !lockstep_mode_i && s1_wr_valid_i;
+    assign s1_to_xbar_snoop_valid_o = !lockstep_mode_i && s1_wr_valid_i;
     assign s1_to_xbar_snoop_pa_o    = s1_wr_pa_i;
 `endif
 

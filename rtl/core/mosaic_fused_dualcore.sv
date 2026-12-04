@@ -315,7 +315,10 @@ module mosaic_fused_dualcore #(
     input  logic                          lockstep_req_i       = 1'b0,
     input  logic                          lockstep_exit_req_i  = 1'b0,
     input  logic                          lockstep_hard_lock_i = 1'b0,
-    input  logic                          safety_rst_n_i       = 1'b1
+    input  logic                          safety_rst_n_i       = 1'b1,
+    // Wave 20B.2 RDC / DFT scan-reset bypass hooks (default 0/1 = legacy sync `rst` compat)
+    input  logic                          dft_rst_bypass_i     = 1'b0,
+    input  logic                          dft_rst_ni           = 1'b1
 );
 
   localparam int unsigned FUS_HART0_PARAM = int'(FUS_HART_W'(0));
@@ -328,8 +331,14 @@ module mosaic_fused_dualcore #(
   assign o_geom_hart_w_o = 32'(FUS_HART_W);
   assign o_geom_ret_n_o  = 32'(BASE_WIDTH);
 
+  // Wave 20B.2 RDC / DFT Reset Hygiene:
+  // `u_fusion` (`mosaic_core_fusion`) and `u_drob` (`mosaic_distributed_rob`)
+  // currently retain async `negedge rst_n` sensitivity and require 0-cycle
+  // post-reset release (`tb_fusion_live` Phases 1a & 3). In DFT/ATPG scan mode
+  // (`dft_rst_bypass_i == 1`), `dft_rst_ni` cleanly bypasses the `!rst`
+  // inverter so async clear pins remain 100% scan-controllable.
   /* verilator lint_off SYNCASYNCNET */
-  wire rst_n_c = !rst;
+  wire rst_n_c = dft_rst_bypass_i ? dft_rst_ni : !rst;
   /* verilator lint_on SYNCASYNCNET */
 
   // Packed struct adapters for Core 0 and Core 1 memory interfaces

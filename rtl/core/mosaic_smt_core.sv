@@ -310,7 +310,10 @@ module mosaic_smt_core #(
     output logic                                o_h1_to_h0_smc_inv_all_o,
     // Wave 20A ARCH-P1-04: Per-hart dynamic Chimera Ztso memory-ordering forwarding
     input  logic                                h0_chimera_ztso_en_i   = 1'b0,
-    input  logic                                h1_chimera_ztso_en_i   = 1'b0
+    input  logic                                h1_chimera_ztso_en_i   = 1'b0,
+    // Wave 20B.2 RDC / DFT scan-reset bypass hooks (default 0/1 = normal functional mode)
+    input  logic                                dft_rst_bypass_i       = 1'b0,
+    input  logic                                dft_rst_ni             = 1'b1
 );
 
   localparam int unsigned SMT_HART0_PARAM = int'(SMT_HART_W'(0));
@@ -319,9 +322,17 @@ module mosaic_smt_core #(
   assign o_geom_hart_w_o = 32'(SMT_HART_W);
   assign o_geom_ret_n_o  = 32'(SMT_RET_N);
 
-  /* verilator lint_off SYNCASYNCNET */
-  wire rst_n_c = !rst;
-  /* verilator lint_on SYNCASYNCNET */
+  // Wave 20B.2 RDC / SYNCASYNCNET fix:
+  //   - `u_pers` (`mosaic_personality_ctrl`) now uses synchronous active-low reset (`!rst`, 0-cycle release).
+  //   - `u_borrow` (`mosaic_hart_borrow`) still uses async `negedge rst_n`; drive it from a
+  //     glitch-free registered reset bridge (`rst_n_borrow_q`) with DFT scan-reset bypass
+  //     so combinational `!rst` never feeds an async reset pin directly.
+  logic rst_n_borrow_q;
+  always_ff @(posedge clk) begin : ff_borrow_rst_bridge
+    if (rst) rst_n_borrow_q <= 1'b0;
+    else     rst_n_borrow_q <= 1'b1;
+  end
+  wire rst_n_borrow_c = dft_rst_bypass_i ? dft_rst_ni : rst_n_borrow_q;
 
   // Packed struct adapters for Hart 0 and Hart 1 memory interfaces
   /* verilator lint_off UNUSEDSIGNAL */
@@ -533,7 +544,7 @@ module mosaic_smt_core #(
       .LANES_MAX     (SMT_VEC_SLOTS)
   ) u_pers (
       .clk                (clk),
-      .rst_n              (rst_n_c),
+      .rst_n              (!rst),
       .adaptive_enable_i  (adaptive_enable_i),
       .explicit_mode_i    (explicit_mode_i),
       .in_flight_busy_i   (h0_inflight_busy || h1_inflight_busy),
@@ -558,7 +569,7 @@ module mosaic_smt_core #(
       .PRD_W       (SMT_PRD_W)
   ) u_borrow (
       .clk                    (clk),
-      .rst_n                  (rst_n_c),
+      .rst_n                  (rst_n_borrow_c),
       .target_mode_i          (borrow_target_mode),
       .active_mode_o          (o_b_active_mode_o),
       .fsm_state_o            (o_b_fsm_state_o),

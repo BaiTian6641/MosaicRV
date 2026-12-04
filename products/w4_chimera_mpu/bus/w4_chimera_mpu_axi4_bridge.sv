@@ -31,6 +31,12 @@ module w4_chimera_mpu_axi4_bridge #(
     parameter int unsigned EPOCH_W     = 7,
     parameter logic [ID_W-1:0] AXI_ID_IMEM = {{(ID_W-1){1'b0}}, 1'b0},
     parameter logic [ID_W-1:0] AXI_ID_DMEM = {{(ID_W-1){1'b0}}, 1'b1},
+    // AMBA AXI4 A4.4/A4.7 attribute hygiene controls (default RAM >= 0x8000_0000)
+    parameter logic [ADDR_W-1:0] CACHEABLE_BASE        = {{(ADDR_W-32){1'b0}}, 32'h8000_0000},
+    parameter logic [ADDR_W-1:0] CACHEABLE_END         = {ADDR_W{1'b1}},
+    parameter bit                AXI_CACHE_WB_ALLOC_EN = 1'b1,
+    parameter bit                AXI_PROT_NONSECURE    = 1'b0,
+    parameter bit                AXI_PROT_PRIV         = 1'b1,
     localparam int unsigned STRB_W     = DATA_W / 8
 ) (
     input  logic                 clk_i,
@@ -145,6 +151,12 @@ module w4_chimera_mpu_axi4_bridge #(
   localparam logic [1:0] AXI_RESP_SLVERR = 2'b10;
   localparam logic [1:0] AXI_RESP_DECERR = 2'b11;
 
+  // AMBA AXI4 Section A4.4 Table A4-5 memory type encodings
+  localparam logic [3:0] AXI_CACHE_DEV_NB    = 4'b0000; // Device Non-bufferable (MMIO/CLINT/PLIC/UART)
+  localparam logic [3:0] AXI_CACHE_NORM_NCNB = 4'b0010; // Normal Non-cacheable Non-bufferable
+  localparam logic [3:0] AXI_CACHE_NORM_NCB  = 4'b0011; // Normal Non-cacheable Bufferable
+  localparam logic [3:0] AXI_CACHE_WB_RAWA   = 4'b1111; // Write-Back Read & Write-Allocate
+
   // ----------------------------------------------------------------- State
   logic [2:0]           state_q;
   logic                 rr_dmem_q;       // 1 = prefer DMEM on tie, 0 = prefer IMEM
@@ -196,7 +208,11 @@ module w4_chimera_mpu_axi4_bridge #(
 
   // ---------------------------------------------------- AXI4 Channel Outputs
   logic [2:0]        axi_size_c;
-  logic [3:0]        axi_cache_c;
+  logic              req_is_cacheable_c;
+  logic [3:0]        axi_arcache_c;
+  logic [3:0]        axi_awcache_c;
+  logic [2:0]        axi_arprot_c;
+  logic [2:0]        axi_awprot_c;
   logic [3:0]        axi_qos_c;
   logic [ID_W-1:0]   expected_rd_id_c;
   logic              aw_done_c;
@@ -216,8 +232,52 @@ module w4_chimera_mpu_axi4_bridge #(
        (imem_req_addr_i[1] || imem_req_addr_i[0])) ||
       ((imem_req_size_i == 3'd1) && (&imem_req_addr_i[2:0]));
 
+  generate
+    if (CACHEABLE_END == {ADDR_W{1'b1}}) begin : g_cache_upper_open
+      assign req_is_cacheable_c = (req_addr_q >= CACHEABLE_BASE);
+    end else begin : g_cache_upper_bounded
+      assign req_is_cacheable_c = (req_addr_q >= CACHEABLE_BASE) &&
+                                  (req_addr_q <= CACHEABLE_END);
+    end
+  endgenerate
+
+  // AMBA AXI4 Section A4.4 & A7.2 memory-attribute hygiene:
+  //   - Exclusive atomics (`req_amo_q`): Normal Non-cacheable Non-bufferable (4'b0010)
+  //     so exclusive monitors receive non-buffered, non-Device transactions.
+  //   - Non-cacheable / MMIO data (`!req_is_cacheable_c && !req_is_imem_q`):
+  //     Device Non-bufferable (4'b0000) to prevent buffering/merging/prefetch on MMIO.
+  //   - Non-cacheable BootROM fetch (`!req_is_cacheable_c && req_is_imem_q`):
+  //     Normal Non-cacheable Non-bufferable (4'b0010, idempotent read-only fetch).
+  //   - Acquire/Release ordered RAM (`req_aq_q || req_rl_q`):
+  //     Normal Non-cacheable Non-bufferable (4'b0010) to avoid early write buffering.
+  //   - Normal cacheable RAM: Write-Back Read/Write-Allocate (4'b1111) when enabled.
+  always_comb begin : comb_axi_attrs
+    if (!req_is_imem_q && req_amo_q) begin
+      axi_arcache_c = AXI_CACHE_NORM_NCNB;
+    end else if (!req_is_cacheable_c) begin
+      axi_arcache_c = req_is_imem_q ? AXI_CACHE_NORM_NCNB : AXI_CACHE_DEV_NB;
+    end else if (!req_is_imem_q && (req_aq_q || req_rl_q)) begin
+      axi_arcache_c = AXI_CACHE_NORM_NCNB;
+    end else begin
+      axi_arcache_c = AXI_CACHE_WB_ALLOC_EN ? AXI_CACHE_WB_RAWA : AXI_CACHE_NORM_NCB;
+    end
+
+    if (req_amo_q) begin
+      axi_awcache_c = AXI_CACHE_NORM_NCNB;
+    end else if (!req_is_cacheable_c) begin
+      axi_awcache_c = AXI_CACHE_DEV_NB;
+    end else if (req_aq_q || req_rl_q) begin
+      axi_awcache_c = AXI_CACHE_NORM_NCNB;
+    end else begin
+      axi_awcache_c = AXI_CACHE_WB_ALLOC_EN ? AXI_CACHE_WB_RAWA : AXI_CACHE_NORM_NCB;
+    end
+
+    // AMBA AXI4 Section A4.7: AxPROT = {Instruction/Data, Non-Secure, Privileged}
+    axi_awprot_c = {1'b0,          AXI_PROT_NONSECURE, AXI_PROT_PRIV};
+    axi_arprot_c = {req_is_imem_q, AXI_PROT_NONSECURE, AXI_PROT_PRIV};
+  end
+
   assign axi_size_c           = (req_size_q <= 3'd3) ? req_size_q : 3'd3;
-  assign axi_cache_c          = (req_amo_q || req_aq_q || req_rl_q) ? 4'b0010 : 4'b0011;
   assign axi_qos_c            = req_amo_q ? 4'hF : 4'h0;
   assign expected_rd_id_c     = req_is_imem_q ? AXI_ID_IMEM : AXI_ID_DMEM;
   assign aw_done_c            = !aw_pending_q || m_axi_awready_i;
@@ -235,7 +295,7 @@ module w4_chimera_mpu_axi4_bridge #(
     endcase
   end
 
-  // Write Address Channel (AW)
+  // Write Address Channel (AW) — single-beat INCR matching native 64b core port
   assign m_axi_awvalid_o = (state_q == ST_WR_REQ) && aw_pending_q;
   assign m_axi_awid_o    = AXI_ID_DMEM;
   assign m_axi_awaddr_o  = req_addr_q;
@@ -243,8 +303,8 @@ module w4_chimera_mpu_axi4_bridge #(
   assign m_axi_awsize_o  = axi_size_c;
   assign m_axi_awburst_o = AXI_BURST_INCR;
   assign m_axi_awlock_o  = req_amo_q;
-  assign m_axi_awcache_o = axi_cache_c;
-  assign m_axi_awprot_o  = 3'b000;
+  assign m_axi_awcache_o = axi_awcache_c;
+  assign m_axi_awprot_o  = axi_awprot_c;
   assign m_axi_awqos_o   = axi_qos_c;
 
   // Write Data Channel (W)
@@ -256,7 +316,7 @@ module w4_chimera_mpu_axi4_bridge #(
   // Write Response Channel (B)
   assign m_axi_bready_o  = (state_q == ST_WR_WAIT);
 
-  // Read Address Channel (AR)
+  // Read Address Channel (AR) — single-beat INCR (2-beat split on PC%8 in {5,6,7})
 `ifdef W4_AXI4_MUTANT_DROP_VALID_HOLD
   assign m_axi_arvalid_o = (state_q == ST_RD_REQ) && !mutant_ar_stalled_q;
 `else
@@ -268,8 +328,8 @@ module w4_chimera_mpu_axi4_bridge #(
   assign m_axi_arsize_o  = req_is_imem_q ? 3'd3 : axi_size_c;
   assign m_axi_arburst_o = AXI_BURST_INCR;
   assign m_axi_arlock_o  = (!req_is_imem_q) && req_amo_q;
-  assign m_axi_arcache_o = axi_cache_c;
-  assign m_axi_arprot_o  = req_is_imem_q ? 3'b100 : 3'b000;
+  assign m_axi_arcache_o = axi_arcache_c;
+  assign m_axi_arprot_o  = axi_arprot_c;
   assign m_axi_arqos_o   = axi_qos_c;
 
   // Read Data Channel (R)

@@ -3,17 +3,37 @@
 # Product: MosaicRV W4-Chimera-MPU (PD_TOP always-on + PD_CORE + PD_SRAM_RET)
 # ============================================================================
 #
-# Wave 20B Power Architecture Closure:
-#   1. Full 100% SRAM Retention Coverage (PD_SRAM_RET):
-#      Includes ALL four on-chip SRAM subsystems (L1I u_icache_path, L1D
-#      u_dcache_path preserving dirty cache lines across WFI sleep, Branch
-#      Predictor u_fe_pred, and Chimera v2.5 u_chimera_v25_fe), closing the
-#      prior 70.5% non-retained SRAM gap.
-#   2. AON PD_TOP Sequencer Ownership of Power Switch & Isolation:
-#      Removes the self-deadlocking direct wfi_halt_o hookup on SW_CORE and
-#      ISO_CORE_OUT. Always-on PD_TOP PMU logic samples (wfi_halt_o &&
-#      !inflight_busy_o) while PD_CORE is still powered, latches sleep state
-#      in SS_AON, sequences aon_pmu_iso_en -> aon_pmu_sram_ret_en ->
+# Wave 20B.2 Power Architecture & Hierarchy Closure (100% R01 Compliant):
+#   1. Verified RTL Hierarchy Alignment (`set_design_top w4_chimera_mpu_axi4_top`):
+#      Includes all three always-present on-chip SRAM subsystems under
+#      `w4_chimera_mpu_axi4_top` in PD_SRAM_RET:
+#        - `u_mpu_core/u_core/u_icache_path` (L1I tag/data SRAM)
+#        - `u_mpu_core/u_core/u_dcache_path` (L1D tag/data SRAM, preserving
+#          dirty cache lines across WFI sleep)
+#        - `u_mpu_core/u_core/u_fe_pred`     (Branch predictor TAGE/BTB/RAS)
+#      Optional SKU-dependent array:
+#        - `u_mpu_core/u_core/g_unconv.u_uc_tile_l0` exists only when
+#          `GENERATE_UNCONV=1` (W4_STD / W4_N1) and is pruned on W4_130NM.
+#      Removed stale `u_chimera_v25_fe` reference (which does not exist under
+#      `w4_chimera_mpu_axi4_top`).
+#   2. Product-Top Domain Mapping (`w4_chimera_mpu_axi4_top` vs
+#      `w4_chimera_v2_complex_top`):
+#        +---------------------------+----------------------------------------+------------------------------------------------+
+#        | Power Domain              | w4_chimera_mpu_axi4_top (default top)  | w4_chimera_v2_complex_top (Chimera v2 complex) |
+#        +---------------------------+----------------------------------------+------------------------------------------------+
+#        | PD_TOP (SS_AON)           | -include_scope (u_axi4_bridge, PMU)    | -include_scope (MMIO regs, AON PMU)            |
+#        | PD_CORE (SS_CORE_SW)      | u_mpu_core                             | u_w4_core, u_chimera_uop_bridge                |
+#        | PD_SRAM_RET (SS_SRAM_RET) | u_mpu_core/u_core/{u_icache_path,      | u_w4_core/u_core/{u_icache_path,               |
+#        |                           |   u_dcache_path, u_fe_pred}            |   u_dcache_path, u_fe_pred}, u_chimera_v25_fe  |
+#        +---------------------------+----------------------------------------+------------------------------------------------+
+#      To target `w4_chimera_v2_complex_top`, change `set_design_top` to
+#      `w4_chimera_v2_complex_top`, replace `u_mpu_core` with `u_w4_core`
+#      (adding `u_chimera_uop_bridge` to PD_CORE), and add `u_chimera_v25_fe`
+#      to PD_SRAM_RET.
+#   3. AON PD_TOP Sequencer Ownership of Power Switch & Isolation:
+#      Always-on PD_TOP PMU logic samples (wfi_halt_o && !inflight_busy_o)
+#      while PD_CORE is still powered, latches sleep state in SS_AON,
+#      sequences aon_pmu_iso_en -> aon_pmu_sram_ret_en ->
 #      aon_pmu_core_pwr_off, and wakes on AON interrupt inputs
 #      (irq_msip_i, irq_mtip_i, irq_meip_i, irq_seip_i, or !rst_ni) by
 #      sequencing !aon_pmu_core_pwr_off -> aon_pmu_core_pwr_ack ->
@@ -64,7 +84,6 @@ create_power_domain PD_SRAM_RET \
         u_mpu_core/u_core/u_icache_path \
         u_mpu_core/u_core/u_dcache_path \
         u_mpu_core/u_core/u_fe_pred \
-        u_chimera_v25_fe \
     } \
     -supply {primary SS_SRAM_RET}
 
@@ -114,7 +133,7 @@ set_isolation ISO_CORE_OUT \
     -location parent
 
 # 2. Clamp PD_CORE -> PD_SRAM_RET inputs (CE/WE/addr) to 0 while PD_CORE is OFF
-#    so retained L1I/L1D/Predictor/Chimera arrays cannot suffer spurious writes
+#    so retained L1I/L1D/Predictor SRAM arrays cannot suffer spurious writes
 set_isolation ISO_CORE_TO_SRAM \
     -domain PD_SRAM_RET \
     -isolation_supply_set SS_AON \
@@ -134,6 +153,12 @@ add_power_state SS_CORE_SW  -state {ON  -supply_expr {power == {FULL_ON 0.90} &&
 add_power_state SS_SRAM_RET -state {ON  -supply_expr {power == {FULL_ON 0.90} && ground == {FULL_ON 0.0}}} \
                             -state {RET -supply_expr {power == {FULL_ON 0.70} && ground == {FULL_ON 0.0}}}
 
-create_pst PST_W4_MPU -supplies {VDD_AON VDD_CORE VDD_CORE_SW VDD_SRAM_RET VSS}
+add_port_state VDD_AON      -state {ON  0.90}
+add_port_state VDD_CORE     -state {ON  0.90}
+add_port_state SW_CORE/out  -state {ON  0.90} -state {OFF off}
+add_port_state VDD_SRAM_RET -state {ON  0.90} -state {RET 0.70}
+add_port_state VSS          -state {ON  0.00}
+
+create_pst PST_W4_MPU -supplies {VDD_AON VDD_CORE SW_CORE/out VDD_SRAM_RET VSS}
 add_pst_state ACTIVE       -pst PST_W4_MPU -state {ON ON ON  ON  ON}
 add_pst_state WFI_SRAM_RET -pst PST_W4_MPU -state {ON ON OFF RET ON}
