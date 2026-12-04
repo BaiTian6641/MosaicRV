@@ -1,0 +1,20 @@
+{
+  "macro": "mosaic_l2_xor_comp",
+  "module": "mosaic_l2_xor_comp",
+  "pdk": "nangate45",
+  "params": [
+    "-GNUM_DOMAINS=4",
+    "-GQUANTA_PER_SET=8",
+    "-GSTRICT_DOM_ISO=1",
+    "-GCONST_LAT_EN=1"
+  ],
+  "synth_time_s": 139.13,
+  "synth_cells": 50948,
+  "synth_area_um2": 86802.18,
+  "synth_kge": 108.77,
+  "synth_seq_pct": 29.81,
+  "io_port_bits": 3538,
+  "wire_bits": 0,
+  "zero_dlatch_mod_div": true,
+  "recommended_util_pct": 14.5
+}

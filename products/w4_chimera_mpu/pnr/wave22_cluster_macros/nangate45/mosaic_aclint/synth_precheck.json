@@ -1,0 +1,18 @@
+{
+  "macro": "mosaic_aclint",
+  "module": "mosaic_aclint",
+  "pdk": "nangate45",
+  "params": [
+    "-GNUM_HARTS=6",
+    "-GASYNC_RTC=0"
+  ],
+  "synth_time_s": 4.68,
+  "synth_cells": 3367,
+  "synth_area_um2": 6476.83,
+  "synth_kge": 8.12,
+  "synth_seq_pct": 43.7,
+  "io_port_bits": 257,
+  "wire_bits": 0,
+  "zero_dlatch_mod_div": true,
+  "recommended_util_pct": 40.0
+}

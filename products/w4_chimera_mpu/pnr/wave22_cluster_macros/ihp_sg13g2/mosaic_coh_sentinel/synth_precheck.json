@@ -1,0 +1,18 @@
+{
+  "macro": "mosaic_coh_sentinel",
+  "module": "mosaic_coh_sentinel",
+  "pdk": "ihp_sg13g2",
+  "params": [
+    "-GNUM_BANKS=4",
+    "-GWDG_W=12"
+  ],
+  "synth_time_s": 0.54,
+  "synth_cells": 634,
+  "synth_area_um2": 9971.53,
+  "synth_kge": 1.37,
+  "synth_seq_pct": 46.18,
+  "io_port_bits": 92,
+  "wire_bits": 0,
+  "zero_dlatch_mod_div": true,
+  "recommended_util_pct": 32.0
+}

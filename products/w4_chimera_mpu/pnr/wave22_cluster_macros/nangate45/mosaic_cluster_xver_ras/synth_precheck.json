@@ -1,0 +1,18 @@
+{
+  "macro": "mosaic_cluster_xver_ras",
+  "module": "mosaic_cluster_xver_ras",
+  "pdk": "nangate45",
+  "params": [
+    "-GNUM_CORES=6",
+    "-GMAX_SKEW=4"
+  ],
+  "synth_time_s": 36.86,
+  "synth_cells": 17386,
+  "synth_area_um2": 44193.77,
+  "synth_kge": 55.38,
+  "synth_seq_pct": 62.76,
+  "io_port_bits": 2393,
+  "wire_bits": 0,
+  "zero_dlatch_mod_div": true,
+  "recommended_util_pct": 15.5
+}

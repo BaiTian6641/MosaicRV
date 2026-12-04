@@ -1,0 +1,82 @@
+{
+  "pdk": "ihp_sg13g2",
+  "pdk_display": "IHP 130nm BiCMOS SG13G2 (ihp-sg13g2)",
+  "corner": "TT 25C 1.20V",
+  "stage": "yosys_read_slang_precheck",
+  "macros": [
+    {
+      "macro": "mosaic_coh_sentinel",
+      "module": "mosaic_coh_sentinel",
+      "pdk": "ihp_sg13g2",
+      "params": [
+        "-GNUM_BANKS=4",
+        "-GWDG_W=12"
+      ],
+      "synth_time_s": 0.54,
+      "synth_cells": 634,
+      "synth_area_um2": 9971.53,
+      "synth_kge": 1.37,
+      "synth_seq_pct": 46.18,
+      "io_port_bits": 92,
+      "wire_bits": 0,
+      "zero_dlatch_mod_div": true,
+      "recommended_util_pct": 32.0
+    },
+    {
+      "macro": "mosaic_cluster_xver_ras",
+      "module": "mosaic_cluster_xver_ras",
+      "pdk": "ihp_sg13g2",
+      "params": [
+        "-GNUM_CORES=6",
+        "-GMAX_SKEW=4"
+      ],
+      "synth_time_s": 36.53,
+      "synth_cells": 16548,
+      "synth_area_um2": 443937.75,
+      "synth_kge": 61.17,
+      "synth_seq_pct": 66.22,
+      "io_port_bits": 2393,
+      "wire_bits": 0,
+      "zero_dlatch_mod_div": true,
+      "recommended_util_pct": 30.0
+    },
+    {
+      "macro": "mosaic_l2_xor_comp",
+      "module": "mosaic_l2_xor_comp",
+      "pdk": "ihp_sg13g2",
+      "params": [
+        "-GNUM_DOMAINS=4",
+        "-GQUANTA_PER_SET=8",
+        "-GSTRICT_DOM_ISO=1",
+        "-GCONST_LAT_EN=1"
+      ],
+      "synth_time_s": 140.41,
+      "synth_cells": 51739,
+      "synth_area_um2": 816944.49,
+      "synth_kge": 112.56,
+      "synth_seq_pct": 34.31,
+      "io_port_bits": 3538,
+      "wire_bits": 0,
+      "zero_dlatch_mod_div": true,
+      "recommended_util_pct": 26.0
+    },
+    {
+      "macro": "mosaic_aclint",
+      "module": "mosaic_aclint",
+      "pdk": "ihp_sg13g2",
+      "params": [
+        "-GNUM_HARTS=6",
+        "-GASYNC_RTC=0"
+      ],
+      "synth_time_s": 4.32,
+      "synth_cells": 4205,
+      "synth_area_um2": 60029.92,
+      "synth_kge": 8.27,
+      "synth_seq_pct": 43.42,
+      "io_port_bits": 257,
+      "wire_bits": 0,
+      "zero_dlatch_mod_div": true,
+      "recommended_util_pct": 34.0
+    }
+  ]
+}

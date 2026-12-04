@@ -1,0 +1,18 @@
+{
+  "macro": "mosaic_aclint",
+  "module": "mosaic_aclint",
+  "pdk": "ihp_sg13g2",
+  "params": [
+    "-GNUM_HARTS=6",
+    "-GASYNC_RTC=0"
+  ],
+  "synth_time_s": 4.32,
+  "synth_cells": 4205,
+  "synth_area_um2": 60029.92,
+  "synth_kge": 8.27,
+  "synth_seq_pct": 43.42,
+  "io_port_bits": 257,
+  "wire_bits": 0,
+  "zero_dlatch_mod_div": true,
+  "recommended_util_pct": 34.0
+}
