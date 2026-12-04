@@ -164,7 +164,8 @@ module mosaic_predictor #(
     parameter int unsigned RAS_ENTRIES = mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES,
     parameter bit          ENABLE_TAGE = 1'b0,
     parameter bit          WIDE_PRED   = 1'b0,
-    parameter bit          MCU_PRED    = 1'b0
+    parameter bit          MCU_PRED    = 1'b0,
+    parameter int unsigned LP_ENTRIES  = 64
 ) (
     input  logic                     clk,
     input  logic                     rst,
@@ -257,16 +258,18 @@ module mosaic_predictor #(
 
   // ------------------------------------------------------------------ state
   // Data arrays: no reset, no initial value. See "reset contract" in the header.
-  logic [1:0]        bpu_ctr    [BPU_ENTRIES];  // 2-bit saturating, msb = taken
+  // When BPU_SCRUB_VALID=1 (WIDE_PRED/MCU_PRED shipping cores), bimodal valid
+  // is folded directly into a 3-bit BPU memory word `{valid, ctr[1:0]}` with a
+  // lightweight cold-reset row scrubber (shedding BPU_ENTRIES FFs). Legacy
+  // non-TAGE unit tests (BPU_SCRUB_VALID=0) retain instantaneous valid clear.
+  localparam bit BPU_SCRUB_VALID = (ENABLE_TAGE && (WIDE_PRED || MCU_PRED));
+
   logic [XLEN-1:0]   btb_tag    [BTB_ENTRIES];
   logic [XLEN-1:0]   btb_target [BTB_ENTRIES];
   logic [1:0]        btb_kind   [BTB_ENTRIES];
   logic [XLEN-1:0]   ras_mem    [RAS_ENTRIES];
 
-  // Control state: this is what reset is allowed to touch, and it is the only
-  // thing it touches. One bit per entry rather than a cleared array, per the
-  // mosaic_ram.sv rule.
-  logic [BPU_ENTRIES-1:0] bpu_valid;
+  // Control state: this is what reset is allowed to touch.
   logic [BTB_ENTRIES-1:0] btb_valid;
 
   logic [RAS_SP_W-1:0] ras_sp;      // speculative top, 0..RAS_ENTRIES
@@ -361,7 +364,10 @@ module mosaic_predictor #(
   logic tage2_dir_valid;
   logic tage2_dir_taken;
   logic [BPU_IDX_W-1:0] q2_bpu_idx;
-  logic q2_bpu_idx_ok, q2_bpu_valid_c, q2_bpu_taken_c;
+  logic q2_bpu_idx_ok, q_bpu_valid_c, q2_bpu_valid_c, u_bpu_valid_c;
+  logic q_bpu_msb_c, q2_bpu_msb_c;
+  logic [1:0] u_bpu_ctr_c;
+  logic q2_bpu_taken_c;
   logic tage_btb_w0_sel;
   logic btb_w1_hit_w;
   logic [XLEN-1:0] btb_w1_target_w;
@@ -377,13 +383,10 @@ module mosaic_predictor #(
       assign q2_bpu_idx_ok = (q2_bpu_idx < BPU_IDX_W'(BPU_ENTRIES));
     end
   endgenerate
-  assign q2_bpu_valid_c = q2_valid_i && q2_bpu_idx_ok && bpu_valid[q2_bpu_idx];
-  assign q2_bpu_taken_c = q2_bpu_valid_c ? bpu_ctr[q2_bpu_idx][1] : 1'b0;
+  assign q2_bpu_taken_c = q2_bpu_valid_c ? q2_bpu_msb_c : 1'b0;
 
   always_comb begin
-    bpu_entry_taken = (bpu_valid[q_bpu_idx] && q_bpu_idx_ok)
-                    ? bpu_ctr[q_bpu_idx][1]
-                    : 1'b0;
+    bpu_entry_taken = q_bpu_valid_c ? q_bpu_msb_c : 1'b0;
   end
   assign dir_taken = ENABLE_TAGE ? (tage_dir_valid ? tage_dir_taken : bpu_entry_taken)
                                  : bpu_entry_taken;
@@ -429,7 +432,7 @@ module mosaic_predictor #(
 
     pred_btb_hit   = btb_eff_hit;
     pred_ras_valid = use_ras;
-    pred_bpu_valid = (bpu_valid[q_bpu_idx] && q_bpu_idx_ok) ||
+    pred_bpu_valid = q_bpu_valid_c ||
                      (ENABLE_TAGE && tage_dir_valid);
 
     // The report. A query that needed a target and did not get one says so,
@@ -494,21 +497,227 @@ module mosaic_predictor #(
   // is a saturating step from a value this module itself wrote.
   logic bpu_entry_is_valid;
   logic [1:0] bpu_ctr_next;
+  logic bpu_upd_fire_c;
+
+  assign bpu_upd_fire_c = upd_trains_direction && !upd_lp_only_i && u_bpu_idx_ok && !flush;
 
   always_comb begin
-    bpu_entry_is_valid = bpu_valid[u_bpu_idx] && u_bpu_idx_ok;
+    bpu_entry_is_valid = u_bpu_valid_c;
 
     if (!bpu_entry_is_valid) begin
       // First observation: weakly not-taken or weakly taken, never saturated.
       bpu_ctr_next = upd_taken ? 2'b10 : 2'b01;
     end else if (upd_taken) begin
-      bpu_ctr_next = (bpu_ctr[u_bpu_idx] == 2'b11) ? 2'b11
-                                                   : (bpu_ctr[u_bpu_idx] + 2'd1);
+      bpu_ctr_next = (u_bpu_ctr_c == 2'b11) ? 2'b11
+                                            : (u_bpu_ctr_c + 2'd1);
     end else begin
-      bpu_ctr_next = (bpu_ctr[u_bpu_idx] == 2'b00) ? 2'b00
-                                                   : (bpu_ctr[u_bpu_idx] - 2'd1);
+      bpu_ctr_next = (u_bpu_ctr_c == 2'b00) ? 2'b00
+                                            : (u_bpu_ctr_c - 2'd1);
     end
   end
+
+  generate
+    if (BPU_SCRUB_VALID) begin : g_bpu_scrub
+      // Fold bimodal valid into a 3-bit slot `{valid, ctr[1:0]}` packed 8-wide
+      // (`128x24b` for 1024 entries) so cold-reset scrubbing finishes in 128 cycles
+      // while eliminating all BPU_ENTRIES FFs. Falls back to 1-wide for tiny/odd depths.
+      if ((BPU_ENTRIES >= 64) && ((BPU_ENTRIES & 7) == 0)) begin : g_bpu_pack8
+        localparam int unsigned BPU_PACK_ROWS = BPU_ENTRIES >> 3;
+        localparam int unsigned BPU_ROW_W     = $clog2(BPU_PACK_ROWS);
+        localparam logic [BPU_ROW_W-1:0] BPU_LAST_ROW = BPU_ROW_W'(BPU_PACK_ROWS - 1);
+
+        (* ram_style = "block" *) logic [23:0] bpu_mem_q [0:BPU_PACK_ROWS-1];
+        logic                 bpu_rst_scrub_q;
+        logic [BPU_ROW_W-1:0] bpu_scrub_ptr_q;
+        logic [BPU_ROW_W-1:0] q_bpu_rrow_c, q2_bpu_rrow_c, u_bpu_rrow_c;
+        logic [2:0]           q_bpu_lane_c, q2_bpu_lane_c, u_bpu_lane_c;
+        logic [23:0]          q_bpu_row_rd_c, q2_bpu_row_rd_c, u_bpu_row_rd_c;
+        logic [2:0]           q_bpu_rd_c, q2_bpu_rd_c, u_bpu_rd_c;
+        logic                 bpu_upd_allow_c;
+        logic                 bpu_we_c;
+        logic [BPU_ROW_W-1:0] bpu_waddr_c;
+        logic [23:0]          bpu_wdata_c;
+
+        assign q_bpu_rrow_c   = q_bpu_idx_ok ? q_bpu_idx[BPU_IDX_W-1:3] : {BPU_ROW_W{1'b0}};
+        assign q_bpu_lane_c   = q_bpu_idx[2:0];
+        assign q2_bpu_rrow_c  = (q2_valid_i && q2_bpu_idx_ok) ? q2_bpu_idx[BPU_IDX_W-1:3] : {BPU_ROW_W{1'b0}};
+        assign q2_bpu_lane_c  = q2_bpu_idx[2:0];
+        assign u_bpu_rrow_c   = bpu_upd_fire_c ? u_bpu_idx[BPU_IDX_W-1:3] : {BPU_ROW_W{1'b0}};
+        assign u_bpu_lane_c   = u_bpu_idx[2:0];
+
+        assign q_bpu_row_rd_c  = q_bpu_idx_ok ? bpu_mem_q[q_bpu_rrow_c] : 24'd0;
+        assign q2_bpu_row_rd_c = (q2_valid_i && q2_bpu_idx_ok) ? bpu_mem_q[q2_bpu_rrow_c] : 24'd0;
+        assign u_bpu_row_rd_c  = bpu_upd_fire_c ? bpu_mem_q[u_bpu_rrow_c] : 24'd0;
+
+        assign q_bpu_rd_c  = q_bpu_row_rd_c[3*q_bpu_lane_c +: 3];
+        assign q2_bpu_rd_c = q2_bpu_row_rd_c[3*q2_bpu_lane_c +: 3];
+        assign u_bpu_rd_c  = u_bpu_row_rd_c[3*u_bpu_lane_c +: 3];
+
+        assign q_bpu_valid_c  = q_bpu_idx_ok && q_bpu_rd_c[2] &&
+                                !(bpu_rst_scrub_q && (q_bpu_rrow_c >= bpu_scrub_ptr_q));
+        assign q_bpu_msb_c    = q_bpu_rd_c[1];
+        assign q2_bpu_valid_c = q2_valid_i && q2_bpu_idx_ok && q2_bpu_rd_c[2] &&
+                                !(bpu_rst_scrub_q && (q2_bpu_rrow_c >= bpu_scrub_ptr_q));
+        assign q2_bpu_msb_c   = q2_bpu_rd_c[1];
+        assign u_bpu_valid_c  = bpu_upd_fire_c && u_bpu_rd_c[2] &&
+                                !(bpu_rst_scrub_q && (u_bpu_rrow_c >= bpu_scrub_ptr_q));
+        assign u_bpu_ctr_c    = u_bpu_rd_c[1:0];
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic unused_bpu_lsb;
+        assign unused_bpu_lsb = q_bpu_rd_c[0] ^ q2_bpu_rd_c[0];
+        /* verilator lint_on UNUSEDSIGNAL */
+
+        assign bpu_upd_allow_c = bpu_upd_fire_c &&
+                                 (!bpu_rst_scrub_q || (u_bpu_idx[BPU_IDX_W-1:3] < bpu_scrub_ptr_q));
+
+        always_comb begin
+          bpu_we_c    = 1'b0;
+          bpu_waddr_c = u_bpu_idx[BPU_IDX_W-1:3];
+          bpu_wdata_c = u_bpu_row_rd_c;
+          if (!rst) begin
+            if (bpu_rst_scrub_q && !bpu_upd_allow_c) begin
+              bpu_we_c    = 1'b1;
+              bpu_waddr_c = bpu_scrub_ptr_q;
+              bpu_wdata_c = 24'd0;
+            end else if (bpu_upd_allow_c) begin
+`ifndef MOSAIC_PREDICTOR_MUTANT_NO_TRAIN
+              bpu_we_c    = 1'b1;
+              bpu_waddr_c = u_bpu_idx[BPU_IDX_W-1:3];
+              bpu_wdata_c = u_bpu_row_rd_c;
+              bpu_wdata_c[3*u_bpu_lane_c +: 3] = {1'b1, bpu_ctr_next};
+`endif
+            end
+          end
+        end
+
+        always_ff @(posedge clk) begin : ff_bpu_mem
+          if (bpu_we_c) begin
+            bpu_mem_q[bpu_waddr_c] <= bpu_wdata_c;
+          end
+        end
+
+        always_ff @(posedge clk) begin : ff_bpu_scrub
+          if (rst) begin
+`ifdef MOSAIC_PREDICTOR_MUTANT_NO_RESET_VALID
+            bpu_rst_scrub_q <= 1'b0;
+            bpu_scrub_ptr_q <= {BPU_ROW_W{1'b0}};
+`else
+            bpu_rst_scrub_q <= 1'b1;
+            bpu_scrub_ptr_q <= {BPU_ROW_W{1'b0}};
+`endif
+          end else if (bpu_rst_scrub_q && !bpu_upd_allow_c) begin
+            if (bpu_scrub_ptr_q == BPU_LAST_ROW) begin
+              bpu_rst_scrub_q <= 1'b0;
+            end else begin
+              bpu_scrub_ptr_q <= bpu_scrub_ptr_q + BPU_ROW_W'(1);
+            end
+          end
+        end
+      end else begin : g_bpu_pack1
+        localparam logic [BPU_IDX_W-1:0] BPU_LAST_IDX = BPU_IDX_W'(BPU_ENTRIES - 1);
+        (* ram_style = "block" *) logic [2:0] bpu_mem_q [BPU_ENTRIES];
+        logic                 bpu_rst_scrub_q;
+        logic [BPU_IDX_W-1:0] bpu_scrub_ptr_q;
+        logic [BPU_IDX_W-1:0] q_bpu_raddr_c, q2_bpu_raddr_c, u_bpu_raddr_c;
+        logic [2:0]           q_bpu_rd_c, q2_bpu_rd_c, u_bpu_rd_c;
+        logic                 bpu_upd_allow_c;
+        logic                 bpu_we_c;
+        logic [BPU_IDX_W-1:0] bpu_waddr_c;
+        logic [2:0]           bpu_wdata_c;
+
+        assign q_bpu_raddr_c  = q_bpu_idx_ok ? q_bpu_idx : {BPU_IDX_W{1'b0}};
+        assign q2_bpu_raddr_c = (q2_valid_i && q2_bpu_idx_ok) ? q2_bpu_idx : {BPU_IDX_W{1'b0}};
+        assign u_bpu_raddr_c  = bpu_upd_fire_c ? u_bpu_idx : {BPU_IDX_W{1'b0}};
+
+        assign q_bpu_rd_c  = q_bpu_idx_ok ? bpu_mem_q[q_bpu_raddr_c] : 3'd0;
+        assign q2_bpu_rd_c = (q2_valid_i && q2_bpu_idx_ok) ? bpu_mem_q[q2_bpu_raddr_c] : 3'd0;
+        assign u_bpu_rd_c  = bpu_upd_fire_c ? bpu_mem_q[u_bpu_raddr_c] : 3'd0;
+
+        assign q_bpu_valid_c  = q_bpu_idx_ok && q_bpu_rd_c[2] &&
+                                !(bpu_rst_scrub_q && (q_bpu_raddr_c >= bpu_scrub_ptr_q));
+        assign q_bpu_msb_c    = q_bpu_rd_c[1];
+        assign q2_bpu_valid_c = q2_valid_i && q2_bpu_idx_ok && q2_bpu_rd_c[2] &&
+                                !(bpu_rst_scrub_q && (q2_bpu_raddr_c >= bpu_scrub_ptr_q));
+        assign q2_bpu_msb_c   = q2_bpu_rd_c[1];
+        assign u_bpu_valid_c  = bpu_upd_fire_c && u_bpu_rd_c[2] &&
+                                !(bpu_rst_scrub_q && (u_bpu_raddr_c >= bpu_scrub_ptr_q));
+        assign u_bpu_ctr_c    = u_bpu_rd_c[1:0];
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic unused_bpu_lsb;
+        assign unused_bpu_lsb = q_bpu_rd_c[0] ^ q2_bpu_rd_c[0];
+        /* verilator lint_on UNUSEDSIGNAL */
+
+        assign bpu_upd_allow_c = bpu_upd_fire_c &&
+                                 (!bpu_rst_scrub_q || (u_bpu_idx < bpu_scrub_ptr_q));
+
+        always_comb begin
+          bpu_we_c    = 1'b0;
+          bpu_waddr_c = u_bpu_idx;
+          bpu_wdata_c = 3'd0;
+          if (!rst) begin
+            if (bpu_rst_scrub_q && !bpu_upd_allow_c) begin
+              bpu_we_c    = 1'b1;
+              bpu_waddr_c = bpu_scrub_ptr_q;
+              bpu_wdata_c = 3'd0;
+            end else if (bpu_upd_allow_c) begin
+`ifndef MOSAIC_PREDICTOR_MUTANT_NO_TRAIN
+              bpu_we_c    = 1'b1;
+              bpu_waddr_c = u_bpu_idx;
+              bpu_wdata_c = {1'b1, bpu_ctr_next};
+`endif
+            end
+          end
+        end
+
+        always_ff @(posedge clk) begin : ff_bpu_mem
+          if (bpu_we_c) begin
+            bpu_mem_q[bpu_waddr_c] <= bpu_wdata_c;
+          end
+        end
+
+        always_ff @(posedge clk) begin : ff_bpu_scrub
+          if (rst) begin
+`ifdef MOSAIC_PREDICTOR_MUTANT_NO_RESET_VALID
+            bpu_rst_scrub_q <= 1'b0;
+            bpu_scrub_ptr_q <= {BPU_IDX_W{1'b0}};
+`else
+            bpu_rst_scrub_q <= 1'b1;
+            bpu_scrub_ptr_q <= {BPU_IDX_W{1'b0}};
+`endif
+          end else if (bpu_rst_scrub_q && !bpu_upd_allow_c) begin
+            if (bpu_scrub_ptr_q == BPU_LAST_IDX) begin
+              bpu_rst_scrub_q <= 1'b0;
+            end else begin
+              bpu_scrub_ptr_q <= bpu_scrub_ptr_q + BPU_IDX_W'(1);
+            end
+          end
+        end
+      end
+    end else begin : g_bpu_ff_valid
+      logic [1:0]             bpu_ctr   [BPU_ENTRIES];
+      logic [BPU_ENTRIES-1:0] bpu_valid;
+
+      assign q_bpu_valid_c  = q_bpu_idx_ok && bpu_valid[q_bpu_idx];
+      assign q_bpu_msb_c    = bpu_ctr[q_bpu_idx][1];
+      assign q2_bpu_valid_c = q2_valid_i && q2_bpu_idx_ok && bpu_valid[q2_bpu_idx];
+      assign q2_bpu_msb_c   = bpu_ctr[q2_bpu_idx][1];
+      assign u_bpu_valid_c  = u_bpu_idx_ok && bpu_valid[u_bpu_idx];
+      assign u_bpu_ctr_c    = bpu_ctr[u_bpu_idx];
+
+      always_ff @(posedge clk) begin : ff_bpu_legacy
+        if (rst) begin
+`ifndef MOSAIC_PREDICTOR_MUTANT_NO_RESET_VALID
+          bpu_valid <= {BPU_ENTRIES{1'b0}};
+`endif
+        end else if (bpu_upd_fire_c) begin
+`ifndef MOSAIC_PREDICTOR_MUTANT_NO_TRAIN
+          bpu_ctr[u_bpu_idx]   <= bpu_ctr_next;
+          bpu_valid[u_bpu_idx] <= 1'b1;
+`endif
+        end
+      end
+    end
+  endgenerate
 
   // The store address for a RAS push is the entry the pointer currently names,
   // and only when the stack is not full. Derived from the same pointer the
@@ -537,6 +746,36 @@ module mosaic_predictor #(
 `endif
   end
 
+  logic btb_w0_we_c;
+  assign btb_w0_we_c = upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush &&
+                       (!ENABLE_TAGE || tage_btb_w0_sel);
+
+  // 2-level row/col pre-decode for BTB valid updates (keeps fanout <= 16).
+  logic [BTB_ENTRIES-1:0] btb_w0_we_oh_c;
+  generate
+    if (BTB_ENTRIES >= 16) begin : g_btb_w0_dec2d
+      localparam int unsigned BTB_COL_W = BTB_IDX_W / 2;
+      localparam int unsigned BTB_ROW_W = BTB_IDX_W - BTB_COL_W;
+      localparam int unsigned BTB_COLS  = 1 << BTB_COL_W;
+      localparam int unsigned BTB_ROWS  = 1 << BTB_ROW_W;
+      logic [BTB_ROWS-1:0] w0_row_c;
+      logic [BTB_COLS-1:0] w0_col_c;
+      for (genvar r = 0; r < BTB_ROWS; r++) begin : g_r
+        assign w0_row_c[r] = btb_w0_we_c && (u_btb_idx[BTB_IDX_W-1:BTB_COL_W] == BTB_ROW_W'(r));
+      end
+      for (genvar c = 0; c < BTB_COLS; c++) begin : g_c
+        assign w0_col_c[c] = (u_btb_idx[BTB_COL_W-1:0] == BTB_COL_W'(c));
+      end
+      for (genvar i = 0; i < BTB_ENTRIES; i++) begin : g_oh
+        assign btb_w0_we_oh_c[i] = w0_row_c[i >> BTB_COL_W] && w0_col_c[i & (BTB_COLS - 1)];
+      end
+    end else begin : g_btb_w0_dec1d
+      for (genvar i = 0; i < BTB_ENTRIES; i++) begin : g_oh
+        assign btb_w0_we_oh_c[i] = btb_w0_we_c && (u_btb_idx == BTB_IDX_W'(i));
+      end
+    end
+  endgenerate
+
   always_ff @(posedge clk) begin
     if (rst) begin
       // Control state only. Every data array above is deliberately untouched:
@@ -549,7 +788,6 @@ module mosaic_predictor #(
       ras_sp   <= {RAS_SP_W{1'b0}};
       ras_ckpt <= {RAS_SP_W{1'b0}};
 `else
-      bpu_valid <= {BPU_ENTRIES{1'b0}};
       btb_valid <= {BTB_ENTRIES{1'b0}};
       ras_sp    <= {RAS_SP_W{1'b0}};
       ras_ckpt  <= {RAS_SP_W{1'b0}};
@@ -562,21 +800,14 @@ module mosaic_predictor #(
 
       ras_sp <= ras_sp_next;
 
-      if (upd_trains_direction && !upd_lp_only_i && u_bpu_idx_ok && !flush) begin
-`ifdef MOSAIC_PREDICTOR_MUTANT_NO_TRAIN
-        // NEGATIVE CONTROL 3: the direction table is never trained, so the
-        // prediction never changes no matter what the branch does.
-`else
-        bpu_ctr[u_bpu_idx]    <= bpu_ctr_next;
-        bpu_valid[u_bpu_idx] <= 1'b1;
-`endif
+      for (int i = 0; i < BTB_ENTRIES; i++) begin
+        if (btb_w0_we_oh_c[i]) btb_valid[i] <= 1'b1;
       end
 
-      if (upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush && (!ENABLE_TAGE || tage_btb_w0_sel)) begin
+      if (btb_w0_we_c) begin
         btb_tag[u_btb_idx]    <= upd_pc;
         btb_target[u_btb_idx] <= upd_target;
         btb_kind[u_btb_idx]   <= upd_is_branch ? KIND_BRANCH : KIND_JUMP;
-        btb_valid[u_btb_idx]  <= 1'b1;
       end
 
       // The RAS push needs the return address, which is the link value the
@@ -958,7 +1189,7 @@ module mosaic_predictor #(
       assign u_tag[4] = t4_tag_fn(upd_pc[19:1], eff_upd_ghr64[31:0]);
       assign u_idx[5] = t5_index(upd_pc[18:1], eff_upd_ghr64, upd_phr16_i);
       assign u_tag[5] = t5_tag_fn(upd_pc[20:1], eff_upd_ghr64, upd_phr16_i);
-      assign u_base_pred = (bpu_valid[u_bpu_idx] && u_bpu_idx_ok) ? bpu_ctr[u_bpu_idx][1] : 1'b0;
+      assign u_base_pred = u_bpu_valid_c ? u_bpu_ctr_c[1] : 1'b0;
 
       always_comb begin
         for (int t = 1; t <= 5; t++) begin
@@ -1277,23 +1508,34 @@ module mosaic_predictor #(
         end
       end
     end else if (ENABLE_TAGE && (WIDE_PRED || MCU_PRED)) begin : g_wide_tage
-      // Wave 10D-1 WIDE_PRED (W4-W10) / Wave 10M MCU_PRED (W1 ~7.5 KiB SRAM):
+      // Wave 10D-1 / Wave 20B.2 WIDE_PRED (W4-W10) / MCU_PRED (W1):
       //   - 6x1024 (WIDE_PRED) or 6x512 (MCU_PRED) TAGE (128b GHR + 16b PHR)
-      //   - 3-table Statistical Corrector (SC) + adaptive threshold (q & q2)
-      //   - 64-entry (WIDE_PRED) or 32-entry (MCU_PRED) Loop Predictor
-      //   - 2-way BTB + 3-table Tagged ITTAGE indirect target predictor
-      localparam int unsigned WT_TAGE_N   = WIDE_PRED ? 1024 : 512;
-      localparam int unsigned WT_TAGE_W   = $clog2(WT_TAGE_N);
-      localparam int unsigned WT_LP_N     = WIDE_PRED ? 64 : 32;
-      localparam int unsigned WT_LP_W     = $clog2(WT_LP_N);
-      localparam int unsigned WT_LP_TAG_W = 19 - WT_LP_W;
-      localparam int unsigned WT_SC_N     = 256;
-      localparam int unsigned WT_SC_W     = $clog2(WT_SC_N);
-      localparam int unsigned WT_ITT0_N   = WIDE_PRED ? 256 : 128;
-      localparam int unsigned WT_ITT0_W   = $clog2(WT_ITT0_N);
-      localparam int unsigned WT_ITT12_N  = WIDE_PRED ? 128 : 64;
-      localparam int unsigned WT_ITT12_W  = $clog2(WT_ITT12_N);
+      //     with valid + u_hi + u_lo folded into 17b bank memory + row scrubber
+      //   - 3-table Statistical Corrector (SC) with folded valid + row scrubber
+      //   - Parameterized Loop Predictor (LP_ENTRIES, default 64 / 32 MCU) with
+      //     metadata folded into 3R1W memory + per-entry 2-level pre-decoded iter
+      //   - 2-way BTB + 3-table Tagged ITTAGE with folded valid/u + row scrubber
+      localparam int unsigned WT_TAGE_N     = WIDE_PRED ? 1024 : 512;
+      localparam int unsigned WT_TAGE_W     = $clog2(WT_TAGE_N);
+      localparam int unsigned WT_TAGE_ROWS  = WT_TAGE_N >> 2;  // 4x17b=68b/row -> 256/128-cyc scrub
+      localparam int unsigned WT_TAGE_ROW_W = WT_TAGE_W - 2;
+      localparam int unsigned WT_LP_N       = WIDE_PRED ? LP_ENTRIES
+                                                        : ((LP_ENTRIES < 32) ? LP_ENTRIES : 32);
+      localparam int unsigned WT_LP_W       = (WT_LP_N <= 1) ? 1 : $clog2(WT_LP_N);
+      localparam int unsigned WT_LP_TAG_W   = 19 - WT_LP_W;
+      localparam int unsigned WT_LP_META_W  = WT_LP_TAG_W + 12; // {tag, past_iter[9:0], conf[1:0]}
+      localparam int unsigned WT_SC_N       = 256;
+      localparam int unsigned WT_SC_W       = $clog2(WT_SC_N);
+      localparam int unsigned WT_SC_ROWS    = WT_SC_N >> 2;    // 4x7b=28b/row -> 64-cyc scrub
+      localparam int unsigned WT_SC_ROW_W   = WT_SC_W - 2;
+      localparam int unsigned WT_ITT0_N     = WIDE_PRED ? 256 : 128;
+      localparam int unsigned WT_ITT0_W     = $clog2(WT_ITT0_N);
+      localparam int unsigned WT_ITT12_N    = WIDE_PRED ? 128 : 64;
+      localparam int unsigned WT_ITT12_W    = $clog2(WT_ITT12_N);
+      localparam int unsigned WT_ITT_ROWS   = WT_ITT0_N >> 2;  // 64/32 rows (itt0 4x17b, itt1/2 2x18b)
+      localparam int unsigned WT_ITT_ROW_W  = WT_ITT0_W - 2;
 
+      // Balanced binary XOR trees for TAGE index and tag hashing (depth <= 5).
       function automatic logic [WT_TAGE_W-1:0] wt_index(
           input int unsigned  tbl,
           input logic [29:1]  pc,
@@ -1301,24 +1543,30 @@ module mosaic_predictor #(
           input logic [15:0]  phr
       );
         logic [9:0] base_h;
+        logic [9:0] g01, g23, g03, g45, g67, g47, g07, g89, gab, g8b, g8c;
         /* verilator lint_off UNUSEDSIGNAL */
         logic [9:0] h10;
         /* verilator lint_on UNUSEDSIGNAL */
         begin
-          base_h = pc[10:1] ^ pc[20:11] ^ {1'b0, pc[29:21]};
+          base_h = (pc[10:1] ^ pc[20:11]) ^ {1'b0, pc[29:21]};
+          g01 = ghr[9:0]   ^ ghr[19:10];
+          g23 = ghr[29:20] ^ ghr[39:30];
+          g03 = g01 ^ g23;
+          g45 = ghr[49:40] ^ ghr[59:50];
+          g67 = ghr[69:60] ^ ghr[79:70];
+          g47 = g45 ^ g67;
+          g07 = g03 ^ g47;
+          g89 = ghr[89:80] ^ ghr[99:90];
+          gab = ghr[109:100] ^ ghr[119:110];
+          g8b = g89 ^ gab;
+          g8c = g8b ^ {2'd0, ghr[127:120]};
           case (tbl)
-            1: h10 = base_h ^ {ghr[3:0], 2'b00, ghr[3:0]} ^ {2'b00, ghr[1:0], ghr[3:0], 2'b00};
+            1: h10 = base_h ^ ({ghr[3:0], 2'b00, ghr[3:0]} ^ {2'b00, ghr[1:0], ghr[3:0], 2'b00});
             2: h10 = base_h ^ ghr[9:0];
-            3: h10 = base_h ^ ghr[9:0] ^ ghr[19:10] ^ {8'd0, ghr[21:20]} ^ phr[9:0];
-            4: h10 = base_h ^ ghr[9:0] ^ ghr[19:10] ^ ghr[29:20] ^ ghr[39:30] ^
-                     {6'd0, ghr[43:40]} ^ phr[9:0] ^ {4'd0, phr[15:10]};
-            5: h10 = base_h ^ ghr[9:0] ^ ghr[19:10] ^ ghr[29:20] ^ ghr[39:30] ^
-                     ghr[49:40] ^ ghr[59:50] ^ ghr[69:60] ^ ghr[79:70] ^
-                     phr[9:0] ^ {phr[5:0], phr[15:12]};
-            default: h10 = base_h ^ ghr[9:0] ^ ghr[19:10] ^ ghr[29:20] ^ ghr[39:30] ^
-                           ghr[49:40] ^ ghr[59:50] ^ ghr[69:60] ^ ghr[79:70] ^
-                           ghr[89:80] ^ ghr[99:90] ^ ghr[109:100] ^ ghr[119:110] ^
-                           {2'd0, ghr[127:120]} ^ phr[9:0] ^ {phr[15:10], phr[3:0]};
+            3: h10 = (base_h ^ phr[9:0]) ^ (g01 ^ {8'd0, ghr[21:20]});
+            4: h10 = ((base_h ^ {6'd0, ghr[43:40]}) ^ (phr[9:0] ^ {4'd0, phr[15:10]})) ^ g03;
+            5: h10 = (base_h ^ (phr[9:0] ^ {phr[5:0], phr[15:12]})) ^ g07;
+            default: h10 = (base_h ^ (phr[9:0] ^ {phr[15:10], phr[3:0]})) ^ (g07 ^ g8c);
           endcase
           wt_index = WIDE_PRED ? h10[WT_TAGE_W-1:0]
                                : (h10[WT_TAGE_W-1:0] ^ {{(WT_TAGE_W-1){1'b0}}, h10[9]});
@@ -1332,22 +1580,74 @@ module mosaic_predictor #(
           input logic [15:0]  phr
       );
         logic [10:0] base_t;
+        logic [10:0] t01, t23, t03, t45, t67, t47, t89, tab, t8b;
         begin
-          base_t = pc[11:1] ^ pc[22:12] ^ {2'd0, pc[31:23]};
+          base_t = (pc[11:1] ^ pc[22:12]) ^ {2'd0, pc[31:23]};
+          t01 = ghr[10:0]   ^ ghr[21:11];
+          t23 = ghr[32:22]  ^ ghr[43:33];
+          t03 = t01 ^ t23;
+          t45 = ghr[54:44]  ^ ghr[65:55];
+          t67 = ghr[76:66]  ^ ghr[87:77];
+          t47 = t45 ^ t67;
+          t89 = ghr[98:88]  ^ ghr[109:99];
+          tab = ghr[120:110] ^ {4'd0, ghr[127:121]};
+          t8b = t89 ^ tab;
           case (tbl)
             1: wt_tag_fn = base_t ^ {ghr[3:0], pc[1], ghr[3:0], ghr[1:0]};
             2: wt_tag_fn = base_t ^ {ghr[8:0], ghr[9], pc[1]};
-            3: wt_tag_fn = base_t ^ ghr[10:0] ^ ghr[21:11] ^ phr[10:0];
-            4: wt_tag_fn = base_t ^ ghr[10:0] ^ ghr[21:11] ^ ghr[32:22] ^ ghr[43:33] ^
-                           {phr[10:0]} ^ {phr[4:0], phr[15:10]};
-            5: wt_tag_fn = base_t ^ ghr[10:0] ^ ghr[21:11] ^ ghr[32:22] ^ ghr[43:33] ^
-                           ghr[54:44] ^ ghr[65:55] ^ ghr[76:66] ^ {8'd0, ghr[79:77]} ^
-                           {phr[15:5]};
-            default: wt_tag_fn = base_t ^ ghr[10:0] ^ ghr[21:11] ^ ghr[32:22] ^ ghr[43:33] ^
-                                 ghr[54:44] ^ ghr[65:55] ^ ghr[76:66] ^ ghr[87:77] ^
-                                 ghr[98:88] ^ ghr[109:99] ^ ghr[120:110] ^ {4'd0, ghr[127:121]} ^
-                                 {phr[15:5]} ^ {phr[5:0], phr[15:11]};
+            3: wt_tag_fn = (base_t ^ phr[10:0]) ^ t01;
+            4: wt_tag_fn = (base_t ^ (phr[10:0] ^ {phr[4:0], phr[15:10]})) ^ t03;
+            5: wt_tag_fn = (base_t ^ phr[15:5]) ^ (t03 ^ (t45 ^ (ghr[76:66] ^ {8'd0, ghr[79:77]})));
+            default: wt_tag_fn = (base_t ^ (phr[15:5] ^ {phr[5:0], phr[15:11]})) ^ ((t03 ^ t47) ^ t8b);
           endcase
+        end
+      endfunction
+
+      // Balanced 8x8-bit parallel unsigned comparator (avoids 64-bit ripple subtractor).
+      function automatic logic wt_lt_u64(
+          input logic [XLEN-1:0] a,
+          input logic [XLEN-1:0] b
+      );
+        logic [63:0] a64, b64;
+        logic [7:0]  lt8;
+        logic [7:1]  eq8;
+        logic [3:0]  lt16;
+        logic [3:1]  eq16;
+        logic [1:0]  lt32;
+        logic        eq32_hi;
+        begin
+          a64 = 64'(a);
+          b64 = 64'(b);
+          for (int k = 0; k < 8; k++) begin
+            lt8[k] = (a64[8*k +: 8] < b64[8*k +: 8]);
+          end
+          for (int k = 1; k < 8; k++) begin
+            eq8[k] = (a64[8*k +: 8] == b64[8*k +: 8]);
+          end
+          for (int j = 0; j < 4; j++) begin
+            lt16[j] = lt8[2*j+1] | (eq8[2*j+1] & lt8[2*j]);
+          end
+          for (int j = 1; j < 4; j++) begin
+            eq16[j] = eq8[2*j+1] & eq8[2*j];
+          end
+          lt32[0] = lt16[1] | (eq16[1] & lt16[0]);
+          lt32[1] = lt16[3] | (eq16[3] & lt16[2]);
+          eq32_hi = eq16[3] & eq16[2];
+          wt_lt_u64 = lt32[1] | (eq32_hi & lt32[0]);
+        end
+      endfunction
+
+      // 3:2 CSA + single 8-bit adder for 3-table SC signed sum.
+      function automatic logic signed [7:0] w_sc_sum3(
+          input logic signed [7:0] a,
+          input logic signed [7:0] b,
+          input logic signed [7:0] c
+      );
+        logic [7:0] csa_s, csa_c;
+        begin
+          csa_s = a ^ b ^ c;
+          csa_c = {(a[6:0] & b[6:0]) | (b[6:0] & c[6:0]) | (a[6:0] & c[6:0]), 1'b0};
+          w_sc_sum3 = signed'(csa_s + csa_c);
         end
       endfunction
 
@@ -1375,10 +1675,9 @@ module mosaic_predictor #(
         else       return (c == -6'sd32) ? -6'sd32 : (c - 6'sd1);
       endfunction
 
-      // 6 x WT_TAGE_N TAGE arrays: Wave 19A/20B splits [1:6][0:WT_TAGE_N-1] into 6
-      // independent 1D `$mem_v2` banks (`g_wt_bank[1..6]`) with `u_lo` folded into
-      // the 15-bit bank word `{u_lo, tag[10:0], ctr[2:0]}` and per-bank 1D FF vectors
-      // for `valid`/`u_hi` (eliminating 8R/8W 2D `$mem_v2` arrays) plus explicit RE gating.
+      // 6 x WT_TAGE_N TAGE arrays: Wave 20B.2 folds `valid` + `u_hi` + `u_lo`
+      // directly into each 17-bit bank word `{valid, u_hi, u_lo, tag[10:0], ctr[2:0]}`
+      // with a lightweight cold-reset & gradual aging scrubber (-12,288 FFs).
       logic                   q_tage_val_rd  [1:6];
       logic [10:0]            q_tage_tag_rd  [1:6];
       logic [2:0]             q_tage_ctr_rd  [1:6];
@@ -1395,21 +1694,34 @@ module mosaic_predictor #(
       logic [127:0]           spec_ghr128_q;
       logic [15:0]            spec_phr16_q;
 
-      // Loop Predictor (packed FF vectors prevent bogus 65R/67W $mem_v2 inference)
-      logic [WT_LP_N-1:0]                   lp_valid;
-      logic [WT_LP_N-1:0]                   lp_dir_q;
-      logic [WT_LP_N-1:0][WT_LP_TAG_W-1:0]  lp_tag;
-      logic [WT_LP_N-1:0][9:0]              lp_past_iter;
-      logic [WT_LP_N-1:0][9:0]              lp_arch_iter;
-      logic [WT_LP_N-1:0][9:0]              lp_spec_iter;
-      logic [WT_LP_N-1:0][1:0]              lp_conf;
+      // Shared TAGE cold-reset & gradual u_hi aging scrubber (10 FFs total, 4-wide rows).
+      logic                     wt_rst_scrub_q;
+      logic                     wt_age_active_q;
+      logic [WT_TAGE_ROW_W-1:0] wt_scrub_ptr_q;
 
-      // 3-table Statistical Corrector (SC): 3 x WT_SC_N (bias, short, medium)
-      logic [WT_SC_N-1:0]     sc_valid0, sc_valid1, sc_valid2;
-      logic signed [5:0]      sc_ctr0 [0:WT_SC_N-1];
-      logic signed [5:0]      sc_ctr1 [0:WT_SC_N-1];
-      logic signed [5:0]      sc_ctr2 [0:WT_SC_N-1];
-      logic [6:0]             sc_thresh_q;
+      // Loop Predictor:
+      // - Static per-entry metadata `{tag, past_iter[9:0], conf[1:0]}` folded into
+      //   a clean 3R1W memory (`lp_meta_mem_q`), shedding 1,664 FFs (at 64 entries)
+      //   and eliminating 64:1 tag muxes from stdcell logic. (Every valid entry has
+      //   backward taken direction = 1, removing redundant `lp_dir_q`.)
+      // - Dynamic speculative/architectural iteration counters stay in per-entry FFs
+      //   for single-cycle `ghr_recover_i` bulk restore, updated via per-entry
+      //   2-level pre-decoded enables (max fanout <= 10, zero 64:1 update muxes).
+      (* ram_style = "block" *) logic [WT_LP_META_W-1:0] lp_meta_mem_q [0:WT_LP_N-1];
+      logic [WT_LP_N-1:0]       lp_valid;
+      logic [WT_LP_N-1:0][9:0]  lp_arch_iter;
+      logic [WT_LP_N-1:0][9:0]  lp_spec_iter;
+
+      // 3-table Statistical Corrector (SC): 3 x (WT_SC_ROWS x 28b = 4x7b `{valid, ctr[5:0]}`)
+      // with 64-cycle cold-reset row scrubber (sheds 768 FFs).
+      (* ram_style = "block" *) logic [27:0] sc_mem0 [0:WT_SC_ROWS-1];
+      (* ram_style = "block" *) logic [27:0] sc_mem1 [0:WT_SC_ROWS-1];
+      (* ram_style = "block" *) logic [27:0] sc_mem2 [0:WT_SC_ROWS-1];
+      logic                     sc_rst_scrub_q;
+      logic [WT_SC_ROW_W-1:0]   sc_scrub_ptr_q;
+      logic [6:0]               sc_thresh_q;
+      logic [6:0]               sc_thresh_m1_c;
+      assign sc_thresh_m1_c = sc_thresh_q - 7'd1;
 
       // 2-Way BTB (Way 1)
       logic [XLEN-1:0]        btb_w1_tag    [BTB_ENTRIES];
@@ -1418,17 +1730,19 @@ module mosaic_predictor #(
       logic [BTB_ENTRIES-1:0] btb_w1_valid;
       logic [BTB_ENTRIES-1:0] btb_lru_q;
 
-      // 3-table Tagged ITTAGE indirect target predictor
-      logic [WT_ITT0_N-1:0]   itt_valid0;
-      logic [15:0]            itt_tag0 [0:WT_ITT0_N-1];
-      logic [XLEN-1:0]        itt_tgt0 [0:WT_ITT0_N-1];
-      logic [WT_ITT12_N-1:0]  itt_valid1, itt_u1;
-      logic [15:0]            itt_tag1 [0:WT_ITT12_N-1];
-      logic [XLEN-1:0]        itt_tgt1 [0:WT_ITT12_N-1];
-      logic [WT_ITT12_N-1:0]  itt_valid2, itt_u2;
-      logic [15:0]            itt_tag2 [0:WT_ITT12_N-1];
-      logic [XLEN-1:0]        itt_tgt2 [0:WT_ITT12_N-1];
-      logic [9:0]             itt_tick_q;
+      // 3-table Tagged ITTAGE: valid + u folded into packed row tag memories
+      // (`64x68b` 4-wide for table 0, `64x36b` 2-wide for tables 1/2) -> 64/32-cycle
+      // lockstep cold-reset & gradual u-aging scrubber (sheds 768 FFs).
+      (* ram_style = "block" *) logic [67:0] itt_tag0 [0:WT_ITT_ROWS-1]; // 4 x {valid, tag[15:0]}
+      logic [XLEN-1:0]                       itt_tgt0 [0:WT_ITT0_N-1];
+      (* ram_style = "block" *) logic [35:0] itt_tag1 [0:WT_ITT_ROWS-1]; // 2 x {valid, u, tag[15:0]}
+      logic [XLEN-1:0]                       itt_tgt1 [0:WT_ITT12_N-1];
+      (* ram_style = "block" *) logic [35:0] itt_tag2 [0:WT_ITT_ROWS-1]; // 2 x {valid, u, tag[15:0]}
+      logic [XLEN-1:0]                       itt_tgt2 [0:WT_ITT12_N-1];
+      logic [9:0]              itt_tick_q;
+      logic                    itt_rst_scrub_q;
+      logic                    itt_age_active_q;
+      logic [WT_ITT_ROW_W-1:0] itt_scrub_ptr_q;
 
       assign o_spec_ghr    = spec_ghr128_q[11:0];
       assign o_spec_ghr32  = spec_ghr128_q[31:0];
@@ -1465,40 +1779,64 @@ module mosaic_predictor #(
       assign q2_sc_re_c   = q2_valid_i;
       assign u_sc_re_c    = wt_upd_en_c;
 
-      // 3-table Tagged ITTAGE lookup (RE-gated by q_itt_re_c)
+      // 3-table Tagged ITTAGE lookup (RE-gated by q_itt_re_c; packed rows)
       /* verilator lint_off UNUSEDSIGNAL */
-      logic [7:0]             q_itt_raw0;
-      logic [6:0]             q_itt_raw1, q_itt_raw2;
+      logic [7:0]              q_itt_raw0;
+      logic [6:0]              q_itt_raw1, q_itt_raw2;
       /* verilator lint_on UNUSEDSIGNAL */
-      logic [WT_ITT0_W-1:0]   q_itt_idx0, q_itt_raddr0;
-      logic [WT_ITT12_W-1:0]  q_itt_idx1, q_itt_idx2, q_itt_raddr1, q_itt_raddr2;
-      logic [15:0]            q_itt_tag0, q_itt_tag1, q_itt_tag2;
-      logic                   q_itt_hit0, q_itt_hit1, q_itt_hit2;
+      logic [WT_ITT0_W-1:0]    q_itt_idx0, q_itt_raddr0;
+      logic [WT_ITT12_W-1:0]   q_itt_idx1, q_itt_idx2, q_itt_raddr1, q_itt_raddr2;
+      logic [WT_ITT_ROW_W-1:0] q_itt_rrow0, q_itt_rrow1, q_itt_rrow2;
+      logic [67:0]             q_itt_row0;
+      logic [35:0]             q_itt_row1, q_itt_row2;
+      logic [15:0]             q_itt_tag0, q_itt_tag1, q_itt_tag2;
+      logic [16:0]             q_itt_rd0;
+      logic [17:0]             q_itt_rd1, q_itt_rd2;
+      logic                    q_itt_v0, q_itt_v1, q_itt_v2;
+      logic                    q_itt_hit0, q_itt_hit1, q_itt_hit2;
       assign q_itt_raw0 = q_pc[8:1] ^ spec_ghr128_q[7:0] ^ spec_phr16_q[7:0];
-      assign q_itt_raw1 = q_pc[7:1] ^ spec_ghr128_q[6:0] ^ spec_ghr128_q[13:7] ^
-                          spec_ghr128_q[20:14] ^ spec_phr16_q[6:0];
-      assign q_itt_raw2 = q_pc[7:1] ^ spec_ghr128_q[27:21] ^ spec_ghr128_q[48:42] ^
-                          spec_ghr128_q[69:63] ^ spec_ghr128_q[90:84] ^ spec_phr16_q[13:7];
+      assign q_itt_raw1 = (q_pc[7:1] ^ spec_phr16_q[6:0]) ^
+                          ((spec_ghr128_q[6:0] ^ spec_ghr128_q[13:7]) ^ spec_ghr128_q[20:14]);
+      assign q_itt_raw2 = (q_pc[7:1] ^ spec_phr16_q[13:7]) ^
+                          ((spec_ghr128_q[27:21] ^ spec_ghr128_q[48:42]) ^
+                           (spec_ghr128_q[69:63] ^ spec_ghr128_q[90:84]));
       assign q_itt_idx0 = WIDE_PRED ? q_itt_raw0[WT_ITT0_W-1:0]
                                     : (q_itt_raw0[WT_ITT0_W-1:0] ^ {{(WT_ITT0_W-1){1'b0}}, q_itt_raw0[7]});
       assign q_itt_idx1 = WIDE_PRED ? q_itt_raw1[WT_ITT12_W-1:0]
                                     : (q_itt_raw1[WT_ITT12_W-1:0] ^ {{(WT_ITT12_W-1){1'b0}}, q_itt_raw1[6]});
       assign q_itt_idx2 = WIDE_PRED ? q_itt_raw2[WT_ITT12_W-1:0]
                                     : (q_itt_raw2[WT_ITT12_W-1:0] ^ {{(WT_ITT12_W-1){1'b0}}, q_itt_raw2[6]});
-      assign q_itt_raddr0 = q_itt_re_c ? q_itt_idx0 : '0;
-      assign q_itt_raddr1 = q_itt_re_c ? q_itt_idx1 : '0;
-      assign q_itt_raddr2 = q_itt_re_c ? q_itt_idx2 : '0;
-      assign q_itt_tag0 = q_pc[16:1] ^ q_pc[32:17] ^ spec_ghr128_q[15:0] ^ spec_phr16_q;
-      assign q_itt_tag1 = q_pc[16:1] ^ q_pc[32:17] ^ spec_ghr128_q[31:16] ^
-                          spec_ghr128_q[15:0] ^ {spec_phr16_q[7:0], spec_phr16_q[15:8]};
-      assign q_itt_tag2 = q_pc[16:1] ^ spec_ghr128_q[63:48] ^ spec_ghr128_q[95:80] ^
-                          spec_ghr128_q[127:112] ^ spec_phr16_q;
-      assign q_itt_hit0 = q_itt_re_c && itt_valid0[q_itt_raddr0] &&
-                          (itt_tag0[q_itt_raddr0] == q_itt_tag0);
-      assign q_itt_hit1 = q_itt_re_c && itt_valid1[q_itt_raddr1] &&
-                          (itt_tag1[q_itt_raddr1] == q_itt_tag1);
-      assign q_itt_hit2 = q_itt_re_c && itt_valid2[q_itt_raddr2] &&
-                          (itt_tag2[q_itt_raddr2] == q_itt_tag2);
+      assign q_itt_raddr0 = q_itt_re_c ? q_itt_idx0 : {WT_ITT0_W{1'b0}};
+      assign q_itt_raddr1 = q_itt_re_c ? q_itt_idx1 : {WT_ITT12_W{1'b0}};
+      assign q_itt_raddr2 = q_itt_re_c ? q_itt_idx2 : {WT_ITT12_W{1'b0}};
+      assign q_itt_rrow0  = q_itt_raddr0[WT_ITT0_W-1:2];
+      assign q_itt_rrow1  = q_itt_raddr1[WT_ITT12_W-1:1];
+      assign q_itt_rrow2  = q_itt_raddr2[WT_ITT12_W-1:1];
+      assign q_itt_tag0 = (q_pc[16:1] ^ q_pc[32:17]) ^ (spec_ghr128_q[15:0] ^ spec_phr16_q);
+      assign q_itt_tag1 = (q_pc[16:1] ^ q_pc[32:17]) ^
+                          ((spec_ghr128_q[31:16] ^ spec_ghr128_q[15:0]) ^
+                           {spec_phr16_q[7:0], spec_phr16_q[15:8]});
+      assign q_itt_tag2 = (q_pc[16:1] ^ spec_phr16_q) ^
+                          ((spec_ghr128_q[63:48] ^ spec_ghr128_q[95:80]) ^ spec_ghr128_q[127:112]);
+      assign q_itt_row0 = q_itt_re_c ? itt_tag0[q_itt_rrow0] : 68'd0;
+      assign q_itt_row1 = q_itt_re_c ? itt_tag1[q_itt_rrow1] : 36'd0;
+      assign q_itt_row2 = q_itt_re_c ? itt_tag2[q_itt_rrow2] : 36'd0;
+      assign q_itt_rd0  = q_itt_row0[17*q_itt_raddr0[1:0] +: 17];
+      assign q_itt_rd1  = q_itt_raddr1[0] ? q_itt_row1[35:18] : q_itt_row1[17:0];
+      assign q_itt_rd2  = q_itt_raddr2[0] ? q_itt_row2[35:18] : q_itt_row2[17:0];
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic unused_q_itt_u;
+      assign unused_q_itt_u = q_itt_rd1[16] ^ q_itt_rd2[16];
+      /* verilator lint_on UNUSEDSIGNAL */
+      assign q_itt_v0 = q_itt_re_c && q_itt_rd0[16] &&
+                        !(itt_rst_scrub_q && (q_itt_rrow0 >= itt_scrub_ptr_q));
+      assign q_itt_v1 = q_itt_re_c && q_itt_rd1[17] &&
+                        !(itt_rst_scrub_q && (q_itt_rrow1 >= itt_scrub_ptr_q));
+      assign q_itt_v2 = q_itt_re_c && q_itt_rd2[17] &&
+                        !(itt_rst_scrub_q && (q_itt_rrow2 >= itt_scrub_ptr_q));
+      assign q_itt_hit0 = q_itt_v0 && (q_itt_rd0[15:0] == q_itt_tag0);
+      assign q_itt_hit1 = q_itt_v1 && (q_itt_rd1[15:0] == q_itt_tag1);
+      assign q_itt_hit2 = q_itt_v2 && (q_itt_rd2[15:0] == q_itt_tag2);
       assign ibtb_hit_w    = q_itt_hit2 || q_itt_hit1 || q_itt_hit0;
       assign ibtb_target_w = !q_itt_re_c ? {XLEN{1'b0}}
                            : (q_itt_hit2 ? itt_tgt2[q_itt_raddr2]
@@ -1514,41 +1852,68 @@ module mosaic_predictor #(
       assign upd_btb_w1_sel = !upd_btb_w0_sel;
       assign tage_btb_w0_sel = upd_btb_w0_sel;
 
-      // 3-table ITTAGE update lookup (RE-gated by u_itt_re_c)
+      // 3-table ITTAGE update lookup (reuses u-port for gradual u aging on idle cycles)
       /* verilator lint_off UNUSEDSIGNAL */
-      logic [7:0]             u_itt_raw0;
-      logic [6:0]             u_itt_raw1, u_itt_raw2;
+      logic [7:0]              u_itt_raw0;
+      logic [6:0]              u_itt_raw1, u_itt_raw2;
       /* verilator lint_on UNUSEDSIGNAL */
-      logic [WT_ITT0_W-1:0]   u_itt_idx0, u_itt_raddr0;
-      logic [WT_ITT12_W-1:0]  u_itt_idx1, u_itt_idx2, u_itt_raddr1, u_itt_raddr2;
-      logic [15:0]            u_itt_tag0, u_itt_tag1, u_itt_tag2;
-      logic                   u_itt_hit0, u_itt_hit1, u_itt_hit2;
-      logic [1:0]             u_itt_prov;
+      logic [WT_ITT0_W-1:0]    u_itt_idx0;
+      logic [WT_ITT12_W-1:0]   u_itt_idx1, u_itt_idx2;
+      logic [WT_ITT_ROW_W-1:0] u_itt_rrow0, u_itt_rrow1, u_itt_rrow2;
+      logic [15:0]             u_itt_tag0, u_itt_tag1, u_itt_tag2;
+      logic                    u_itt12_bank_re_c;
+      logic [67:0]             u_itt_row0;
+      logic [35:0]             u_itt_row1, u_itt_row2;
+      logic [16:0]             u_itt_rd0;
+      logic [17:0]             u_itt_rd1, u_itt_rd2;
+      logic                    u_itt0_row_ready_c, u_itt1_row_ready_c, u_itt2_row_ready_c;
+      logic                    u_itt_v0, u_itt_v1, u_itt_v2, u_itt_u1, u_itt_u2;
+      logic                    u_itt_hit0, u_itt_hit1, u_itt_hit2;
+      logic [1:0]              u_itt_prov;
       assign u_itt_raw0 = upd_pc[8:1] ^ eff_upd_ghr128[7:0] ^ upd_phr16_i[7:0];
-      assign u_itt_raw1 = upd_pc[7:1] ^ eff_upd_ghr128[6:0] ^ eff_upd_ghr128[13:7] ^
-                          eff_upd_ghr128[20:14] ^ upd_phr16_i[6:0];
-      assign u_itt_raw2 = upd_pc[7:1] ^ eff_upd_ghr128[27:21] ^ eff_upd_ghr128[48:42] ^
-                          eff_upd_ghr128[69:63] ^ eff_upd_ghr128[90:84] ^ upd_phr16_i[13:7];
+      assign u_itt_raw1 = (upd_pc[7:1] ^ upd_phr16_i[6:0]) ^
+                          ((eff_upd_ghr128[6:0] ^ eff_upd_ghr128[13:7]) ^ eff_upd_ghr128[20:14]);
+      assign u_itt_raw2 = (upd_pc[7:1] ^ upd_phr16_i[13:7]) ^
+                          ((eff_upd_ghr128[27:21] ^ eff_upd_ghr128[48:42]) ^
+                           (eff_upd_ghr128[69:63] ^ eff_upd_ghr128[90:84]));
       assign u_itt_idx0 = WIDE_PRED ? u_itt_raw0[WT_ITT0_W-1:0]
                                     : (u_itt_raw0[WT_ITT0_W-1:0] ^ {{(WT_ITT0_W-1){1'b0}}, u_itt_raw0[7]});
       assign u_itt_idx1 = WIDE_PRED ? u_itt_raw1[WT_ITT12_W-1:0]
                                     : (u_itt_raw1[WT_ITT12_W-1:0] ^ {{(WT_ITT12_W-1){1'b0}}, u_itt_raw1[6]});
       assign u_itt_idx2 = WIDE_PRED ? u_itt_raw2[WT_ITT12_W-1:0]
                                     : (u_itt_raw2[WT_ITT12_W-1:0] ^ {{(WT_ITT12_W-1){1'b0}}, u_itt_raw2[6]});
-      assign u_itt_raddr0 = u_itt_re_c ? u_itt_idx0 : '0;
-      assign u_itt_raddr1 = u_itt_re_c ? u_itt_idx1 : '0;
-      assign u_itt_raddr2 = u_itt_re_c ? u_itt_idx2 : '0;
-      assign u_itt_tag0 = upd_pc[16:1] ^ upd_pc[32:17] ^ eff_upd_ghr128[15:0] ^ upd_phr16_i;
-      assign u_itt_tag1 = upd_pc[16:1] ^ upd_pc[32:17] ^ eff_upd_ghr128[31:16] ^
-                          eff_upd_ghr128[15:0] ^ {upd_phr16_i[7:0], upd_phr16_i[15:8]};
-      assign u_itt_tag2 = upd_pc[16:1] ^ eff_upd_ghr128[63:48] ^ eff_upd_ghr128[95:80] ^
-                          eff_upd_ghr128[127:112] ^ upd_phr16_i;
-      assign u_itt_hit0 = u_itt_re_c && itt_valid0[u_itt_raddr0] && (itt_tag0[u_itt_raddr0] == u_itt_tag0);
-      assign u_itt_hit1 = u_itt_re_c && itt_valid1[u_itt_raddr1] && (itt_tag1[u_itt_raddr1] == u_itt_tag1);
-      assign u_itt_hit2 = u_itt_re_c && itt_valid2[u_itt_raddr2] && (itt_tag2[u_itt_raddr2] == u_itt_tag2);
+      assign u_itt12_bank_re_c = u_itt_re_c || (!itt_rst_scrub_q && itt_age_active_q);
+      assign u_itt_rrow0 = u_itt_re_c ? u_itt_idx0[WT_ITT0_W-1:2] : {WT_ITT_ROW_W{1'b0}};
+      assign u_itt_rrow1 = u_itt_re_c ? u_itt_idx1[WT_ITT12_W-1:1]
+                                      : ((!itt_rst_scrub_q && itt_age_active_q) ? itt_scrub_ptr_q : {WT_ITT_ROW_W{1'b0}});
+      assign u_itt_rrow2 = u_itt_re_c ? u_itt_idx2[WT_ITT12_W-1:1]
+                                      : ((!itt_rst_scrub_q && itt_age_active_q) ? itt_scrub_ptr_q : {WT_ITT_ROW_W{1'b0}});
+      assign u_itt_tag0 = (upd_pc[16:1] ^ upd_pc[32:17]) ^ (eff_upd_ghr128[15:0] ^ upd_phr16_i);
+      assign u_itt_tag1 = (upd_pc[16:1] ^ upd_pc[32:17]) ^
+                          ((eff_upd_ghr128[31:16] ^ eff_upd_ghr128[15:0]) ^
+                           {upd_phr16_i[7:0], upd_phr16_i[15:8]});
+      assign u_itt_tag2 = (upd_pc[16:1] ^ upd_phr16_i) ^
+                          ((eff_upd_ghr128[63:48] ^ eff_upd_ghr128[95:80]) ^ eff_upd_ghr128[127:112]);
+      assign u_itt_row0 = u_itt_re_c ? itt_tag0[u_itt_rrow0] : 68'd0;
+      assign u_itt_row1 = u_itt12_bank_re_c ? itt_tag1[u_itt_rrow1] : 36'd0;
+      assign u_itt_row2 = u_itt12_bank_re_c ? itt_tag2[u_itt_rrow2] : 36'd0;
+      assign u_itt_rd0  = u_itt_row0[17*u_itt_idx0[1:0] +: 17];
+      assign u_itt_rd1  = u_itt_idx1[0] ? u_itt_row1[35:18] : u_itt_row1[17:0];
+      assign u_itt_rd2  = u_itt_idx2[0] ? u_itt_row2[35:18] : u_itt_row2[17:0];
+      assign u_itt0_row_ready_c = !itt_rst_scrub_q || (u_itt_idx0[WT_ITT0_W-1:2] < itt_scrub_ptr_q);
+      assign u_itt1_row_ready_c = !itt_rst_scrub_q || (u_itt_idx1[WT_ITT12_W-1:1] < itt_scrub_ptr_q);
+      assign u_itt2_row_ready_c = !itt_rst_scrub_q || (u_itt_idx2[WT_ITT12_W-1:1] < itt_scrub_ptr_q);
+      assign u_itt_v0 = u_itt_re_c && u_itt_rd0[16] && u_itt0_row_ready_c;
+      assign u_itt_v1 = u_itt_re_c && u_itt_rd1[17] && u_itt1_row_ready_c;
+      assign u_itt_v2 = u_itt_re_c && u_itt_rd2[17] && u_itt2_row_ready_c;
+      assign u_itt_u1 = u_itt_v1 && u_itt_rd1[16];
+      assign u_itt_u2 = u_itt_v2 && u_itt_rd2[16];
+      assign u_itt_hit0 = u_itt_v0 && (u_itt_rd0[15:0] == u_itt_tag0);
+      assign u_itt_hit1 = u_itt_v1 && (u_itt_rd1[15:0] == u_itt_tag1);
+      assign u_itt_hit2 = u_itt_v2 && (u_itt_rd2[15:0] == u_itt_tag2);
       assign u_itt_prov = u_itt_hit2 ? 2'd3 : (u_itt_hit1 ? 2'd2 : (u_itt_hit0 ? 2'd1 : 2'd0));
 
-      // Primary query: 6-table TAGE (RE-gated by q_tage_re_c)
+      // Primary query: 6-table TAGE (RE-gated by q_tage_re_c) with parallel one-hot prov/alt
       logic [WT_TAGE_W-1:0] q_idx [1:6];
       logic [10:0]          q_tag [1:6];
       logic [6:1]           q_hit;
@@ -1558,81 +1923,114 @@ module mosaic_predictor #(
         assign q_hit[gt] = q_tage_re_c && q_tage_val_rd[gt] && (q_tage_tag_rd[gt] == q_tag[gt]);
       end
 
-      logic [2:0] q_prov_id, q_alt_id, q_prov_ctr;
-      logic       q_alt_pred, q_prov_weak, q_tage_base_dir;
+      logic [6:1] q_prov_oh;
+      logic [5:1] q_rem_hit, q_alt_oh;
+      logic       q_prov_any, q_alt_any;
+      logic [2:0] q_prov_ctr;
+      logic       q_alt_bit, q_alt_pred, q_prov_weak, q_tage_base_dir;
       always_comb begin
-        logic q_alt_bit;
-        q_prov_id  = 3'd0;
-        q_alt_id   = 3'd0;
-        q_prov_ctr = 3'd4;
-        q_alt_bit  = 1'b1;
-        for (int t = 6; t >= 1; t--) begin
-          if (q_hit[t]) begin
-            if (q_prov_id == 3'd0) begin
-              q_prov_id  = 3'(t);
-              q_prov_ctr = q_tage_ctr_rd[t];
-            end else if (q_alt_id == 3'd0) begin
-              q_alt_id  = 3'(t);
-              q_alt_bit = q_tage_ctr_rd[t][2];
-            end
-          end
-        end
-        q_alt_pred      = (q_alt_id != 3'd0) ? q_alt_bit : bpu_entry_taken;
+        q_prov_oh[6] = q_hit[6];
+        q_prov_oh[5] = q_hit[5] && !q_hit[6];
+        q_prov_oh[4] = q_hit[4] && !(|q_hit[6:5]);
+        q_prov_oh[3] = q_hit[3] && !(|q_hit[6:4]);
+        q_prov_oh[2] = q_hit[2] && !(|q_hit[6:3]);
+        q_prov_oh[1] = q_hit[1] && !(|q_hit[6:2]);
+        q_prov_any   = |q_hit[6:1];
+
+        q_rem_hit    = q_hit[5:1] & ~q_prov_oh[5:1];
+        q_alt_oh[5]  = q_rem_hit[5];
+        q_alt_oh[4]  = q_rem_hit[4] && !q_rem_hit[5];
+        q_alt_oh[3]  = q_rem_hit[3] && !(|q_rem_hit[5:4]);
+        q_alt_oh[2]  = q_rem_hit[2] && !(|q_rem_hit[5:3]);
+        q_alt_oh[1]  = q_rem_hit[1] && !(|q_rem_hit[5:2]);
+        q_alt_any    = |q_rem_hit[5:1];
+
+        q_prov_ctr = ({3{q_prov_oh[6]}} & q_tage_ctr_rd[6]) |
+                     ({3{q_prov_oh[5]}} & q_tage_ctr_rd[5]) |
+                     ({3{q_prov_oh[4]}} & q_tage_ctr_rd[4]) |
+                     ({3{q_prov_oh[3]}} & q_tage_ctr_rd[3]) |
+                     ({3{q_prov_oh[2]}} & q_tage_ctr_rd[2]) |
+                     ({3{q_prov_oh[1]}} & q_tage_ctr_rd[1]) |
+                     ({3{!q_prov_any}}  & 3'd4);
+        q_alt_bit  = (q_alt_oh[5] & q_tage_ctr_rd[5][2]) |
+                     (q_alt_oh[4] & q_tage_ctr_rd[4][2]) |
+                     (q_alt_oh[3] & q_tage_ctr_rd[3][2]) |
+                     (q_alt_oh[2] & q_tage_ctr_rd[2][2]) |
+                     (q_alt_oh[1] & q_tage_ctr_rd[1][2]);
+        q_alt_pred      = q_alt_any ? q_alt_bit : bpu_entry_taken;
         q_prov_weak     = (q_prov_ctr == 3'd3) || (q_prov_ctr == 3'd4);
-        q_tage_base_dir = (q_prov_id == 3'd0) ? bpu_entry_taken
+        q_tage_base_dir = !q_prov_any ? bpu_entry_taken
                         : ((q_prov_weak && use_alt_on_na_q[3]) ? q_alt_pred : q_prov_ctr[2]);
       end
 
-      // Primary query: Loop Predictor
-      logic [WT_LP_W-1:0]     q_lp_idx;
-      logic [WT_LP_TAG_W-1:0] q_lp_tag;
-      logic                   q_lp_hit, q_lp_taken;
-      assign q_lp_idx   = q_pc[WT_LP_W:1];
-      assign q_lp_tag   = q_pc[19:WT_LP_W+1];
-      assign q_lp_hit   = q_valid && lp_valid[q_lp_idx] && (lp_tag[q_lp_idx] == q_lp_tag) &&
-                          (lp_conf[q_lp_idx] >= 2'd2) && (lp_past_iter[q_lp_idx] >= 10'd2);
-      assign q_lp_taken = (lp_spec_iter[q_lp_idx] == lp_past_iter[q_lp_idx])
-                        ? !lp_dir_q[q_lp_idx] : lp_dir_q[q_lp_idx];
+      // Primary query: Loop Predictor (metadata read from 3R1W lp_meta_mem_q;
+      // never gated by spec_br_valid_i to keep core query->spec_br path acyclic)
+      logic [WT_LP_W-1:0]        q_lp_idx;
+      logic [WT_LP_TAG_W-1:0]    q_lp_tag, q_lp_tag_rd;
+      logic [WT_LP_META_W-1:0]   q_lp_meta_rd;
+      logic [9:0]                q_lp_past_rd;
+      logic [1:0]                q_lp_conf_rd;
+      logic                      q_lp_hit, q_lp_taken;
+      assign q_lp_idx     = q_pc[WT_LP_W:1];
+      assign q_lp_tag     = q_pc[19:WT_LP_W+1];
+      assign q_lp_meta_rd = lp_meta_mem_q[q_lp_idx];
+      assign q_lp_tag_rd  = q_lp_meta_rd[WT_LP_META_W-1:12];
+      assign q_lp_past_rd = q_lp_meta_rd[11:2];
+      assign q_lp_conf_rd = q_lp_meta_rd[1:0];
+      assign q_lp_hit     = q_valid && lp_valid[q_lp_idx] && (q_lp_tag_rd == q_lp_tag) &&
+                            (q_lp_conf_rd >= 2'd2) && (q_lp_past_rd >= 10'd2);
+      assign q_lp_taken   = (lp_spec_iter[q_lp_idx] != q_lp_past_rd);
 
-      // Primary query: 3-table Statistical Corrector (RE-gated by q_sc_re_c)
+      // Primary query: 3-table Statistical Corrector (folded valid + 3:2 CSA + negate-free compare)
       /* verilator lint_off UNUSEDSIGNAL */
       logic [7:0]           q_sc_raw0, q_sc_raw1, q_sc_raw2;
       /* verilator lint_on UNUSEDSIGNAL */
-      logic [WT_SC_W-1:0]   q_sc_idx0, q_sc_idx1, q_sc_idx2;
-      logic [WT_SC_W-1:0]   q_sc_raddr0, q_sc_raddr1, q_sc_raddr2;
-      logic signed [7:0]    q_sc_sum;
-      logic [7:0]           q_sc_abs;
-      logic                 q_sc_any_v, q_sc_low_conf, q_sc_dir, q_sc_override;
-      assign q_sc_raw0   = q_pc[8:1] ^ {4'd0, spec_ghr128_q[3:0]} ^ {spec_ghr128_q[3:0], 4'd0};
-      assign q_sc_raw1   = q_pc[8:1] ^ spec_ghr128_q[7:0] ^ spec_phr16_q[7:0];
-      assign q_sc_raw2   = q_pc[8:1] ^ spec_ghr128_q[15:8] ^ spec_ghr128_q[7:0] ^ spec_phr16_q[15:8];
-      assign q_sc_idx0   = q_sc_raw0[WT_SC_W-1:0];
-      assign q_sc_idx1   = q_sc_raw1[WT_SC_W-1:0];
-      assign q_sc_idx2   = q_sc_raw2[WT_SC_W-1:0];
-      assign q_sc_raddr0 = q_sc_re_c ? q_sc_idx0 : '0;
-      assign q_sc_raddr1 = q_sc_re_c ? q_sc_idx1 : '0;
-      assign q_sc_raddr2 = q_sc_re_c ? q_sc_idx2 : '0;
+      logic [WT_SC_W-1:0]     q_sc_idx0, q_sc_idx1, q_sc_idx2;
+      logic [WT_SC_ROW_W-1:0] q_sc_rrow0, q_sc_rrow1, q_sc_rrow2;
+      logic [27:0]            q_sc_row0, q_sc_row1, q_sc_row2;
+      logic [6:0]             q_sc_rd0, q_sc_rd1, q_sc_rd2;
+      logic                   q_sc_v0, q_sc_v1, q_sc_v2;
+      logic signed [7:0]      q_sc_sum;
+      logic                   q_sc_mag_ok;
+      logic                   q_sc_any_v, q_sc_low_conf, q_sc_dir, q_sc_override;
+      assign q_sc_raw0  = q_pc[8:1] ^ {4'd0, spec_ghr128_q[3:0]} ^ {spec_ghr128_q[3:0], 4'd0};
+      assign q_sc_raw1  = q_pc[8:1] ^ spec_ghr128_q[7:0] ^ spec_phr16_q[7:0];
+      assign q_sc_raw2  = (q_pc[8:1] ^ spec_phr16_q[15:8]) ^ (spec_ghr128_q[15:8] ^ spec_ghr128_q[7:0]);
+      assign q_sc_idx0  = q_sc_raw0[WT_SC_W-1:0];
+      assign q_sc_idx1  = q_sc_raw1[WT_SC_W-1:0];
+      assign q_sc_idx2  = q_sc_raw2[WT_SC_W-1:0];
+      assign q_sc_rrow0 = q_sc_re_c ? q_sc_idx0[WT_SC_W-1:2] : {WT_SC_ROW_W{1'b0}};
+      assign q_sc_rrow1 = q_sc_re_c ? q_sc_idx1[WT_SC_W-1:2] : {WT_SC_ROW_W{1'b0}};
+      assign q_sc_rrow2 = q_sc_re_c ? q_sc_idx2[WT_SC_W-1:2] : {WT_SC_ROW_W{1'b0}};
+      assign q_sc_row0  = q_sc_re_c ? sc_mem0[q_sc_rrow0] : 28'd0;
+      assign q_sc_row1  = q_sc_re_c ? sc_mem1[q_sc_rrow1] : 28'd0;
+      assign q_sc_row2  = q_sc_re_c ? sc_mem2[q_sc_rrow2] : 28'd0;
+      assign q_sc_rd0   = q_sc_row0[7*q_sc_idx0[1:0] +: 7];
+      assign q_sc_rd1   = q_sc_row1[7*q_sc_idx1[1:0] +: 7];
+      assign q_sc_rd2   = q_sc_row2[7*q_sc_idx2[1:0] +: 7];
+      assign q_sc_v0    = q_sc_re_c && q_sc_rd0[6] && !(sc_rst_scrub_q && (q_sc_rrow0 >= sc_scrub_ptr_q));
+      assign q_sc_v1    = q_sc_re_c && q_sc_rd1[6] && !(sc_rst_scrub_q && (q_sc_rrow1 >= sc_scrub_ptr_q));
+      assign q_sc_v2    = q_sc_re_c && q_sc_rd2[6] && !(sc_rst_scrub_q && (q_sc_rrow2 >= sc_scrub_ptr_q));
       always_comb begin
         logic signed [7:0] s0, s1, s2;
-        s0 = (q_sc_re_c && sc_valid0[q_sc_raddr0]) ? {{2{sc_ctr0[q_sc_raddr0][5]}}, sc_ctr0[q_sc_raddr0]} : 8'sd0;
-        s1 = (q_sc_re_c && sc_valid1[q_sc_raddr1]) ? {{2{sc_ctr1[q_sc_raddr1][5]}}, sc_ctr1[q_sc_raddr1]} : 8'sd0;
-        s2 = (q_sc_re_c && sc_valid2[q_sc_raddr2]) ? {{2{sc_ctr2[q_sc_raddr2][5]}}, sc_ctr2[q_sc_raddr2]} : 8'sd0;
-        q_sc_sum = s0 + s1 + s2;
+        s0 = q_sc_v0 ? signed'({{2{q_sc_rd0[5]}}, q_sc_rd0[5:0]}) : 8'sd0;
+        s1 = q_sc_v1 ? signed'({{2{q_sc_rd1[5]}}, q_sc_rd1[5:0]}) : 8'sd0;
+        s2 = q_sc_v2 ? signed'({{2{q_sc_rd2[5]}}, q_sc_rd2[5:0]}) : 8'sd0;
+        q_sc_sum = w_sc_sum3(s0, s1, s2);
       end
-      assign q_sc_abs      = q_sc_sum[7] ? (~q_sc_sum + 8'd1) : q_sc_sum;
+      assign q_sc_mag_ok   = q_sc_sum[7] ? (unsigned'(~q_sc_sum) >= {1'b0, sc_thresh_m1_c})
+                                         : (unsigned'(q_sc_sum)  >= {1'b0, sc_thresh_q});
       assign q_sc_dir      = !q_sc_sum[7];
-      assign q_sc_any_v    = q_sc_re_c &&
-                             (sc_valid0[q_sc_raddr0] || sc_valid1[q_sc_raddr1] || sc_valid2[q_sc_raddr2]);
-      assign q_sc_low_conf = (q_prov_id == 3'd0) || (q_prov_ctr == 3'd3) || (q_prov_ctr == 3'd4);
+      assign q_sc_any_v    = q_sc_v0 || q_sc_v1 || q_sc_v2;
+      assign q_sc_low_conf = !q_prov_any || q_prov_weak;
       assign q_sc_override = !q_lp_hit && q_sc_any_v && q_sc_low_conf &&
-                             (q_sc_abs >= {1'b0, sc_thresh_q}) &&
-                             (q_sc_dir != q_tage_base_dir);
+                             q_sc_mag_ok && (q_sc_dir != q_tage_base_dir);
 
-      assign tage_dir_valid = q_valid && (q_lp_hit || q_sc_override || (q_prov_id != 3'd0));
+      assign tage_dir_valid = q_valid && (q_lp_hit || q_sc_override || q_prov_any);
       assign tage_dir_taken = q_lp_hit ? q_lp_taken
                             : (q_sc_override ? q_sc_dir : q_tage_base_dir);
 
-      // 2nd-branch query (q2): 6-table TAGE + LP + 3-table SC (RE-gated by q2_tage_re_c / q2_sc_re_c)
+      // 2nd-branch query (q2): 6-table TAGE + LP + 3-table SC (parallel one-hot prov/alt)
       logic [127:0] q2_ghr128_c;
       logic [15:0]  q2_phr16_c;
       assign q2_ghr128_c = {spec_ghr128_q[126:0], q2_br1_taken_i};
@@ -1647,152 +2045,570 @@ module mosaic_predictor #(
         assign q2_hit[gt2] = q2_tage_re_c && q2_tage_val_rd[gt2] && (q2_tage_tag_rd[gt2] == q2_tag[gt2]);
       end
 
-      logic [2:0]             q2_prov_id, q2_alt_id, q2_prov_ctr;
-      logic                   q2_alt_pred, q2_prov_weak, q2_tage_base_dir;
+      logic [6:1]             q2_prov_oh;
+      logic [5:1]             q2_rem_hit, q2_alt_oh;
+      logic                   q2_prov_any, q2_alt_any;
+      logic [2:0]             q2_prov_ctr;
+      logic                   q2_alt_bit, q2_alt_pred, q2_prov_weak, q2_tage_base_dir;
       logic [WT_LP_W-1:0]     q2_lp_idx;
-      logic [WT_LP_TAG_W-1:0] q2_lp_tag;
+      logic [WT_LP_TAG_W-1:0] q2_lp_tag, q2_lp_tag_rd;
+      logic [WT_LP_META_W-1:0] q2_lp_meta_rd;
+      logic [9:0]             q2_lp_past_rd;
+      logic [1:0]             q2_lp_conf_rd;
       logic                   q2_lp_hit, q2_lp_taken;
       /* verilator lint_off UNUSEDSIGNAL */
       logic [7:0]             q2_sc_raw0, q2_sc_raw1, q2_sc_raw2;
       /* verilator lint_on UNUSEDSIGNAL */
       logic [WT_SC_W-1:0]     q2_sc_idx0, q2_sc_idx1, q2_sc_idx2;
-      logic [WT_SC_W-1:0]     q2_sc_raddr0, q2_sc_raddr1, q2_sc_raddr2;
+      logic [WT_SC_ROW_W-1:0] q2_sc_rrow0, q2_sc_rrow1, q2_sc_rrow2;
+      logic [27:0]            q2_sc_row0, q2_sc_row1, q2_sc_row2;
+      logic [6:0]             q2_sc_rd0, q2_sc_rd1, q2_sc_rd2;
+      logic                   q2_sc_v0, q2_sc_v1, q2_sc_v2;
       logic signed [7:0]      q2_sc_sum;
-      logic [7:0]             q2_sc_abs;
+      logic                   q2_sc_mag_ok;
       logic                   q2_sc_any_v, q2_sc_low_conf, q2_sc_dir, q2_sc_override;
 
-      assign q2_lp_idx   = q2_pc_i[WT_LP_W:1];
-      assign q2_lp_tag   = q2_pc_i[19:WT_LP_W+1];
-      assign q2_lp_hit   = q2_valid_i && lp_valid[q2_lp_idx] && (lp_tag[q2_lp_idx] == q2_lp_tag) &&
-                           (lp_conf[q2_lp_idx] >= 2'd2) && (lp_past_iter[q2_lp_idx] >= 10'd2);
-      assign q2_lp_taken = (lp_spec_iter[q2_lp_idx] == lp_past_iter[q2_lp_idx])
-                         ? !lp_dir_q[q2_lp_idx] : lp_dir_q[q2_lp_idx];
+      assign q2_lp_idx     = q2_pc_i[WT_LP_W:1];
+      assign q2_lp_tag     = q2_pc_i[19:WT_LP_W+1];
+      assign q2_lp_meta_rd = lp_meta_mem_q[q2_lp_idx];
+      assign q2_lp_tag_rd  = q2_lp_meta_rd[WT_LP_META_W-1:12];
+      assign q2_lp_past_rd = q2_lp_meta_rd[11:2];
+      assign q2_lp_conf_rd = q2_lp_meta_rd[1:0];
+      assign q2_lp_hit     = q2_valid_i && lp_valid[q2_lp_idx] && (q2_lp_tag_rd == q2_lp_tag) &&
+                             (q2_lp_conf_rd >= 2'd2) && (q2_lp_past_rd >= 10'd2);
+      assign q2_lp_taken   = (lp_spec_iter[q2_lp_idx] != q2_lp_past_rd);
 
-      assign q2_sc_raw0   = q2_pc_i[8:1] ^ {4'd0, q2_ghr128_c[3:0]} ^ {q2_ghr128_c[3:0], 4'd0};
-      assign q2_sc_raw1   = q2_pc_i[8:1] ^ q2_ghr128_c[7:0] ^ q2_phr16_c[7:0];
-      assign q2_sc_raw2   = q2_pc_i[8:1] ^ q2_ghr128_c[15:8] ^ q2_ghr128_c[7:0] ^ q2_phr16_c[15:8];
-      assign q2_sc_idx0   = q2_sc_raw0[WT_SC_W-1:0];
-      assign q2_sc_idx1   = q2_sc_raw1[WT_SC_W-1:0];
-      assign q2_sc_idx2   = q2_sc_raw2[WT_SC_W-1:0];
-      assign q2_sc_raddr0 = q2_sc_re_c ? q2_sc_idx0 : '0;
-      assign q2_sc_raddr1 = q2_sc_re_c ? q2_sc_idx1 : '0;
-      assign q2_sc_raddr2 = q2_sc_re_c ? q2_sc_idx2 : '0;
+      assign q2_sc_raw0  = q2_pc_i[8:1] ^ {4'd0, q2_ghr128_c[3:0]} ^ {q2_ghr128_c[3:0], 4'd0};
+      assign q2_sc_raw1  = q2_pc_i[8:1] ^ q2_ghr128_c[7:0] ^ q2_phr16_c[7:0];
+      assign q2_sc_raw2  = (q2_pc_i[8:1] ^ q2_phr16_c[15:8]) ^ (q2_ghr128_c[15:8] ^ q2_ghr128_c[7:0]);
+      assign q2_sc_idx0  = q2_sc_raw0[WT_SC_W-1:0];
+      assign q2_sc_idx1  = q2_sc_raw1[WT_SC_W-1:0];
+      assign q2_sc_idx2  = q2_sc_raw2[WT_SC_W-1:0];
+      assign q2_sc_rrow0 = q2_sc_re_c ? q2_sc_idx0[WT_SC_W-1:2] : {WT_SC_ROW_W{1'b0}};
+      assign q2_sc_rrow1 = q2_sc_re_c ? q2_sc_idx1[WT_SC_W-1:2] : {WT_SC_ROW_W{1'b0}};
+      assign q2_sc_rrow2 = q2_sc_re_c ? q2_sc_idx2[WT_SC_W-1:2] : {WT_SC_ROW_W{1'b0}};
+      assign q2_sc_row0  = q2_sc_re_c ? sc_mem0[q2_sc_rrow0] : 28'd0;
+      assign q2_sc_row1  = q2_sc_re_c ? sc_mem1[q2_sc_rrow1] : 28'd0;
+      assign q2_sc_row2  = q2_sc_re_c ? sc_mem2[q2_sc_rrow2] : 28'd0;
+      assign q2_sc_rd0   = q2_sc_row0[7*q2_sc_idx0[1:0] +: 7];
+      assign q2_sc_rd1   = q2_sc_row1[7*q2_sc_idx1[1:0] +: 7];
+      assign q2_sc_rd2   = q2_sc_row2[7*q2_sc_idx2[1:0] +: 7];
+      assign q2_sc_v0    = q2_sc_re_c && q2_sc_rd0[6] && !(sc_rst_scrub_q && (q2_sc_rrow0 >= sc_scrub_ptr_q));
+      assign q2_sc_v1    = q2_sc_re_c && q2_sc_rd1[6] && !(sc_rst_scrub_q && (q2_sc_rrow1 >= sc_scrub_ptr_q));
+      assign q2_sc_v2    = q2_sc_re_c && q2_sc_rd2[6] && !(sc_rst_scrub_q && (q2_sc_rrow2 >= sc_scrub_ptr_q));
 
       always_comb begin
         logic signed [7:0] s0, s1, s2;
-        logic q2_alt_bit;
-        q2_prov_id  = 3'd0;
-        q2_alt_id   = 3'd0;
-        q2_prov_ctr = 3'd4;
-        q2_alt_bit  = 1'b1;
-        for (int t = 6; t >= 1; t--) begin
-          if (q2_hit[t]) begin
-            if (q2_prov_id == 3'd0) begin
-              q2_prov_id  = 3'(t);
-              q2_prov_ctr = q2_tage_ctr_rd[t];
-            end else if (q2_alt_id == 3'd0) begin
-              q2_alt_id  = 3'(t);
-              q2_alt_bit = q2_tage_ctr_rd[t][2];
-            end
-          end
-        end
-        q2_alt_pred      = (q2_alt_id != 3'd0) ? q2_alt_bit : q2_bpu_taken_c;
+        q2_prov_oh[6] = q2_hit[6];
+        q2_prov_oh[5] = q2_hit[5] && !q2_hit[6];
+        q2_prov_oh[4] = q2_hit[4] && !(|q2_hit[6:5]);
+        q2_prov_oh[3] = q2_hit[3] && !(|q2_hit[6:4]);
+        q2_prov_oh[2] = q2_hit[2] && !(|q2_hit[6:3]);
+        q2_prov_oh[1] = q2_hit[1] && !(|q2_hit[6:2]);
+        q2_prov_any   = |q2_hit[6:1];
+
+        q2_rem_hit    = q2_hit[5:1] & ~q2_prov_oh[5:1];
+        q2_alt_oh[5]  = q2_rem_hit[5];
+        q2_alt_oh[4]  = q2_rem_hit[4] && !q2_rem_hit[5];
+        q2_alt_oh[3]  = q2_rem_hit[3] && !(|q2_rem_hit[5:4]);
+        q2_alt_oh[2]  = q2_rem_hit[2] && !(|q2_rem_hit[5:3]);
+        q2_alt_oh[1]  = q2_rem_hit[1] && !(|q2_rem_hit[5:2]);
+        q2_alt_any    = |q2_rem_hit[5:1];
+
+        q2_prov_ctr = ({3{q2_prov_oh[6]}} & q2_tage_ctr_rd[6]) |
+                      ({3{q2_prov_oh[5]}} & q2_tage_ctr_rd[5]) |
+                      ({3{q2_prov_oh[4]}} & q2_tage_ctr_rd[4]) |
+                      ({3{q2_prov_oh[3]}} & q2_tage_ctr_rd[3]) |
+                      ({3{q2_prov_oh[2]}} & q2_tage_ctr_rd[2]) |
+                      ({3{q2_prov_oh[1]}} & q2_tage_ctr_rd[1]) |
+                      ({3{!q2_prov_any}}  & 3'd4);
+        q2_alt_bit  = (q2_alt_oh[5] & q2_tage_ctr_rd[5][2]) |
+                      (q2_alt_oh[4] & q2_tage_ctr_rd[4][2]) |
+                      (q2_alt_oh[3] & q2_tage_ctr_rd[3][2]) |
+                      (q2_alt_oh[2] & q2_tage_ctr_rd[2][2]) |
+                      (q2_alt_oh[1] & q2_tage_ctr_rd[1][2]);
+        q2_alt_pred      = q2_alt_any ? q2_alt_bit : q2_bpu_taken_c;
         q2_prov_weak     = (q2_prov_ctr == 3'd3) || (q2_prov_ctr == 3'd4);
-        q2_tage_base_dir = (q2_prov_id == 3'd0) ? q2_bpu_taken_c
+        q2_tage_base_dir = !q2_prov_any ? q2_bpu_taken_c
                          : ((q2_prov_weak && use_alt_on_na_q[3]) ? q2_alt_pred : q2_prov_ctr[2]);
 
-        s0 = (q2_sc_re_c && sc_valid0[q2_sc_raddr0]) ? {{2{sc_ctr0[q2_sc_raddr0][5]}}, sc_ctr0[q2_sc_raddr0]} : 8'sd0;
-        s1 = (q2_sc_re_c && sc_valid1[q2_sc_raddr1]) ? {{2{sc_ctr1[q2_sc_raddr1][5]}}, sc_ctr1[q2_sc_raddr1]} : 8'sd0;
-        s2 = (q2_sc_re_c && sc_valid2[q2_sc_raddr2]) ? {{2{sc_ctr2[q2_sc_raddr2][5]}}, sc_ctr2[q2_sc_raddr2]} : 8'sd0;
-        q2_sc_sum      = s0 + s1 + s2;
-        q2_sc_abs      = q2_sc_sum[7] ? (~q2_sc_sum + 8'd1) : q2_sc_sum;
+        s0 = q2_sc_v0 ? signed'({{2{q2_sc_rd0[5]}}, q2_sc_rd0[5:0]}) : 8'sd0;
+        s1 = q2_sc_v1 ? signed'({{2{q2_sc_rd1[5]}}, q2_sc_rd1[5:0]}) : 8'sd0;
+        s2 = q2_sc_v2 ? signed'({{2{q2_sc_rd2[5]}}, q2_sc_rd2[5:0]}) : 8'sd0;
+        q2_sc_sum      = w_sc_sum3(s0, s1, s2);
+        q2_sc_mag_ok   = q2_sc_sum[7] ? (unsigned'(~q2_sc_sum) >= {1'b0, sc_thresh_m1_c})
+                                      : (unsigned'(q2_sc_sum)  >= {1'b0, sc_thresh_q});
         q2_sc_dir      = !q2_sc_sum[7];
-        q2_sc_any_v    = q2_sc_re_c &&
-                         (sc_valid0[q2_sc_raddr0] || sc_valid1[q2_sc_raddr1] || sc_valid2[q2_sc_raddr2]);
-        q2_sc_low_conf = (q2_prov_id == 3'd0) || (q2_prov_ctr == 3'd3) || (q2_prov_ctr == 3'd4);
+        q2_sc_any_v    = q2_sc_v0 || q2_sc_v1 || q2_sc_v2;
+        q2_sc_low_conf = !q2_prov_any || q2_prov_weak;
         q2_sc_override = !q2_lp_hit && q2_sc_any_v && q2_sc_low_conf &&
-                         (q2_sc_abs >= {1'b0, sc_thresh_q}) &&
-                         (q2_sc_dir != q2_tage_base_dir);
+                         q2_sc_mag_ok && (q2_sc_dir != q2_tage_base_dir);
 
-        tage2_dir_valid = q2_valid_i && (q2_lp_hit || q2_sc_override || (q2_prov_id != 3'd0));
+        tage2_dir_valid = q2_valid_i && (q2_lp_hit || q2_sc_override || q2_prov_any);
         tage2_dir_taken = q2_lp_hit ? q2_lp_taken
                         : (q2_sc_override ? q2_sc_dir : q2_tage_base_dir);
       end
 
-      // Update path: 6-table TAGE + LP + 3-table SC (RE-gated by u_tage_re_c / u_sc_re_c)
+      // Update path: 6-table TAGE + LP + 3-table SC (parallel one-hot prov/alt/alloc)
       logic [WT_TAGE_W-1:0] u_idx [1:6];
       logic [10:0]          u_tag [1:6];
       logic [6:1]           u_hit;
+      logic [6:1]           u_row_ready_c;
       for (genvar gu = 1; gu <= 6; gu++) begin : g_wu_idx
-        assign u_idx[gu] = wt_index(gu, upd_pc[29:1], eff_upd_ghr128, upd_phr16_i);
-        assign u_tag[gu] = wt_tag_fn(gu, upd_pc[31:1], eff_upd_ghr128, upd_phr16_i);
-        assign u_hit[gu] = u_tage_re_c && u_tage_val_rd[gu] && (u_tage_tag_rd[gu] == u_tag[gu]);
+        assign u_idx[gu]         = wt_index(gu, upd_pc[29:1], eff_upd_ghr128, upd_phr16_i);
+        assign u_tag[gu]         = wt_tag_fn(gu, upd_pc[31:1], eff_upd_ghr128, upd_phr16_i);
+        assign u_row_ready_c[gu] = !wt_rst_scrub_q || (u_idx[gu][WT_TAGE_W-1:2] < wt_scrub_ptr_q);
+        assign u_hit[gu]         = u_tage_re_c && u_tage_val_rd[gu] && (u_tage_tag_rd[gu] == u_tag[gu]);
       end
 
-      logic [2:0] u_prov_id, u_alt_id, u_prov_ctr, u_alloc_tbl;
-      logic       u_alt_pred, u_prov_weak, u_tage_base_dir;
+      logic [6:1] u_prov_oh, u_above_prov, u_can_alloc, u_alloc_oh;
+      logic [5:1] u_rem_hit, u_alt_oh;
+      logic       u_prov_any, u_alt_any, u_alloc_any;
+      logic [2:0] u_prov_ctr;
+      logic       u_alt_bit, u_bpu_taken_c, u_alt_pred, u_prov_weak, u_tage_base_dir;
+      assign u_bpu_taken_c = u_bpu_valid_c ? u_bpu_ctr_c[1] : 1'b0;
+
       always_comb begin
-        logic u_alt_bit;
-        u_prov_id   = 3'd0;
-        u_alt_id    = 3'd0;
-        u_prov_ctr  = 3'd4;
-        u_alt_bit   = 1'b1;
-        u_alloc_tbl = 3'd0;
-        for (int t = 6; t >= 1; t--) begin
-          if (u_hit[t]) begin
-            if (u_prov_id == 3'd0) begin
-              u_prov_id  = 3'(t);
-              u_prov_ctr = u_tage_ctr_rd[t];
-            end else if (u_alt_id == 3'd0) begin
-              u_alt_id  = 3'(t);
-              u_alt_bit = u_tage_ctr_rd[t][2];
-            end
-          end
-        end
+        u_prov_oh[6] = u_hit[6];
+        u_prov_oh[5] = u_hit[5] && !u_hit[6];
+        u_prov_oh[4] = u_hit[4] && !(|u_hit[6:5]);
+        u_prov_oh[3] = u_hit[3] && !(|u_hit[6:4]);
+        u_prov_oh[2] = u_hit[2] && !(|u_hit[6:3]);
+        u_prov_oh[1] = u_hit[1] && !(|u_hit[6:2]);
+        u_prov_any   = |u_hit[6:1];
+
+        u_rem_hit    = u_hit[5:1] & ~u_prov_oh[5:1];
+        u_alt_oh[5]  = u_rem_hit[5];
+        u_alt_oh[4]  = u_rem_hit[4] && !u_rem_hit[5];
+        u_alt_oh[3]  = u_rem_hit[3] && !(|u_rem_hit[5:4]);
+        u_alt_oh[2]  = u_rem_hit[2] && !(|u_rem_hit[5:3]);
+        u_alt_oh[1]  = u_rem_hit[1] && !(|u_rem_hit[5:2]);
+        u_alt_any    = |u_rem_hit[5:1];
+
+        // Parallel `t > u_prov_id`: table t is strictly above provider iff no hit in [6:t].
+        u_above_prov[6] = !u_hit[6];
+        u_above_prov[5] = !(|u_hit[6:5]);
+        u_above_prov[4] = !(|u_hit[6:4]);
+        u_above_prov[3] = !(|u_hit[6:3]);
+        u_above_prov[2] = !(|u_hit[6:2]);
+        u_above_prov[1] = !(|u_hit[6:1]);
+
         for (int t = 1; t <= 6; t++) begin
-          if ((3'(t) > u_prov_id) && (u_alloc_tbl == 3'd0)) begin
-            if (!u_tage_val_rd[t] ||
-                ({u_tage_uhi_rd[t], u_tage_ulo_rd[t]} == 2'b00)) begin
-              u_alloc_tbl = 3'(t);
-            end
-          end
+          u_can_alloc[t] = u_above_prov[t] && u_row_ready_c[t] &&
+                           (!u_tage_val_rd[t] ||
+                            ({u_tage_uhi_rd[t], u_tage_ulo_rd[t]} == 2'b00));
         end
-        u_alt_pred      = (u_alt_id != 3'd0) ? u_alt_bit : bpu_ctr[u_bpu_idx][1];
+        u_alloc_oh[1] = u_can_alloc[1];
+        u_alloc_oh[2] = u_can_alloc[2] && !u_can_alloc[1];
+        u_alloc_oh[3] = u_can_alloc[3] && !(|u_can_alloc[2:1]);
+        u_alloc_oh[4] = u_can_alloc[4] && !(|u_can_alloc[3:1]);
+        u_alloc_oh[5] = u_can_alloc[5] && !(|u_can_alloc[4:1]);
+        u_alloc_oh[6] = u_can_alloc[6] && !(|u_can_alloc[5:1]);
+        u_alloc_any   = |u_can_alloc[6:1];
+
+        u_prov_ctr = ({3{u_prov_oh[6]}} & u_tage_ctr_rd[6]) |
+                     ({3{u_prov_oh[5]}} & u_tage_ctr_rd[5]) |
+                     ({3{u_prov_oh[4]}} & u_tage_ctr_rd[4]) |
+                     ({3{u_prov_oh[3]}} & u_tage_ctr_rd[3]) |
+                     ({3{u_prov_oh[2]}} & u_tage_ctr_rd[2]) |
+                     ({3{u_prov_oh[1]}} & u_tage_ctr_rd[1]) |
+                     ({3{!u_prov_any}}  & 3'd4);
+        u_alt_bit  = (u_alt_oh[5] & u_tage_ctr_rd[5][2]) |
+                     (u_alt_oh[4] & u_tage_ctr_rd[4][2]) |
+                     (u_alt_oh[3] & u_tage_ctr_rd[3][2]) |
+                     (u_alt_oh[2] & u_tage_ctr_rd[2][2]) |
+                     (u_alt_oh[1] & u_tage_ctr_rd[1][2]);
+        u_alt_pred      = u_alt_any ? u_alt_bit : u_bpu_taken_c;
         u_prov_weak     = (u_prov_ctr == 3'd3) || (u_prov_ctr == 3'd4);
-        u_tage_base_dir = (u_prov_id == 3'd0) ? bpu_ctr[u_bpu_idx][1]
+        u_tage_base_dir = !u_prov_any ? u_bpu_taken_c
                         : ((u_prov_weak && use_alt_on_na_q[3]) ? u_alt_pred : u_prov_ctr[2]);
       end
 
-      logic [WT_LP_W-1:0]     u_lp_idx;
-      logic [WT_LP_TAG_W-1:0] u_lp_tag;
+      // Update path: Loop Predictor metadata read + parallel backward compare
+      logic                      u_lp_en_c;
+      logic [WT_LP_W-1:0]        u_lp_idx, u_lp_raddr_c;
+      logic [WT_LP_TAG_W-1:0]    u_lp_tag, u_lp_tag_rd;
+      logic [WT_LP_META_W-1:0]   u_lp_meta_rd;
+      logic [9:0]                u_lp_past_rd, u_lp_arch_rd;
+      logic [1:0]                u_lp_conf_rd;
+      logic                      u_lp_is_bwd_c, u_lp_match_c, u_lp_alloc_c;
+      logic                      u_lp_hit_upd_c, u_lp_skip_hit_c;
+      assign u_lp_en_c       = !rst && upd_valid && !flush && upd_is_branch;
+      assign u_lp_idx        = upd_pc[WT_LP_W:1];
+      assign u_lp_tag        = upd_pc[19:WT_LP_W+1];
+      assign u_lp_raddr_c    = u_lp_en_c ? u_lp_idx : {WT_LP_W{1'b0}};
+      assign u_lp_meta_rd    = u_lp_en_c ? lp_meta_mem_q[u_lp_raddr_c] : {WT_LP_META_W{1'b0}};
+      assign u_lp_tag_rd     = u_lp_meta_rd[WT_LP_META_W-1:12];
+      assign u_lp_past_rd    = u_lp_meta_rd[11:2];
+      assign u_lp_conf_rd    = u_lp_meta_rd[1:0];
+      assign u_lp_arch_rd    = lp_arch_iter[u_lp_idx];
+      assign u_lp_is_bwd_c   = wt_lt_u64(upd_target, upd_pc);
+      assign u_lp_match_c    = lp_valid[u_lp_idx] && (u_lp_tag_rd == u_lp_tag);
+      assign u_lp_alloc_c    = u_lp_en_c && !upd_skip_lp_i && !u_lp_match_c &&
+                               upd_taken && u_lp_is_bwd_c &&
+                               (!lp_valid[u_lp_idx] || (u_lp_conf_rd == 2'd0));
+      assign u_lp_hit_upd_c  = u_lp_en_c && !upd_skip_lp_i && u_lp_match_c;
+      assign u_lp_skip_hit_c = u_lp_en_c && upd_skip_lp_i && u_lp_match_c;
+
+      // Update path: 3-table Statistical Corrector (folded valid + CSA + negate-free compare)
       /* verilator lint_off UNUSEDSIGNAL */
       logic [7:0]             u_sc_raw0, u_sc_raw1, u_sc_raw2;
       /* verilator lint_on UNUSEDSIGNAL */
       logic [WT_SC_W-1:0]     u_sc_idx0, u_sc_idx1, u_sc_idx2;
-      logic [WT_SC_W-1:0]     u_sc_raddr0, u_sc_raddr1, u_sc_raddr2;
+      logic [WT_SC_ROW_W-1:0] u_sc_rrow0, u_sc_rrow1, u_sc_rrow2;
+      logic [27:0]            u_sc_row0, u_sc_row1, u_sc_row2;
+      logic [6:0]             u_sc_rd0, u_sc_rd1, u_sc_rd2;
+      logic                   u_sc0_row_ready_c, u_sc1_row_ready_c, u_sc2_row_ready_c;
+      logic                   u_sc_v0, u_sc_v1, u_sc_v2;
       logic signed [7:0]      u_sc_sum;
-      logic [7:0]             u_sc_abs;
+      logic                   u_sc_mag_ok;
       logic                   u_sc_dir;
-      assign u_lp_idx    = upd_pc[WT_LP_W:1];
-      assign u_lp_tag    = upd_pc[19:WT_LP_W+1];
-      assign u_sc_raw0   = upd_pc[8:1] ^ {4'd0, eff_upd_ghr128[3:0]} ^ {eff_upd_ghr128[3:0], 4'd0};
-      assign u_sc_raw1   = upd_pc[8:1] ^ eff_upd_ghr128[7:0] ^ upd_phr16_i[7:0];
-      assign u_sc_raw2   = upd_pc[8:1] ^ eff_upd_ghr128[15:8] ^ eff_upd_ghr128[7:0] ^ upd_phr16_i[15:8];
-      assign u_sc_idx0   = u_sc_raw0[WT_SC_W-1:0];
-      assign u_sc_idx1   = u_sc_raw1[WT_SC_W-1:0];
-      assign u_sc_idx2   = u_sc_raw2[WT_SC_W-1:0];
-      assign u_sc_raddr0 = u_sc_re_c ? u_sc_idx0 : '0;
-      assign u_sc_raddr1 = u_sc_re_c ? u_sc_idx1 : '0;
-      assign u_sc_raddr2 = u_sc_re_c ? u_sc_idx2 : '0;
+      assign u_sc_raw0  = upd_pc[8:1] ^ {4'd0, eff_upd_ghr128[3:0]} ^ {eff_upd_ghr128[3:0], 4'd0};
+      assign u_sc_raw1  = upd_pc[8:1] ^ eff_upd_ghr128[7:0] ^ upd_phr16_i[7:0];
+      assign u_sc_raw2  = (upd_pc[8:1] ^ upd_phr16_i[15:8]) ^ (eff_upd_ghr128[15:8] ^ eff_upd_ghr128[7:0]);
+      assign u_sc_idx0  = u_sc_raw0[WT_SC_W-1:0];
+      assign u_sc_idx1  = u_sc_raw1[WT_SC_W-1:0];
+      assign u_sc_idx2  = u_sc_raw2[WT_SC_W-1:0];
+      assign u_sc_rrow0 = u_sc_re_c ? u_sc_idx0[WT_SC_W-1:2] : {WT_SC_ROW_W{1'b0}};
+      assign u_sc_rrow1 = u_sc_re_c ? u_sc_idx1[WT_SC_W-1:2] : {WT_SC_ROW_W{1'b0}};
+      assign u_sc_rrow2 = u_sc_re_c ? u_sc_idx2[WT_SC_W-1:2] : {WT_SC_ROW_W{1'b0}};
+      assign u_sc_row0  = u_sc_re_c ? sc_mem0[u_sc_rrow0] : 28'd0;
+      assign u_sc_row1  = u_sc_re_c ? sc_mem1[u_sc_rrow1] : 28'd0;
+      assign u_sc_row2  = u_sc_re_c ? sc_mem2[u_sc_rrow2] : 28'd0;
+      assign u_sc_rd0   = u_sc_row0[7*u_sc_idx0[1:0] +: 7];
+      assign u_sc_rd1   = u_sc_row1[7*u_sc_idx1[1:0] +: 7];
+      assign u_sc_rd2   = u_sc_row2[7*u_sc_idx2[1:0] +: 7];
+      assign u_sc0_row_ready_c = !sc_rst_scrub_q || (u_sc_idx0[WT_SC_W-1:2] < sc_scrub_ptr_q);
+      assign u_sc1_row_ready_c = !sc_rst_scrub_q || (u_sc_idx1[WT_SC_W-1:2] < sc_scrub_ptr_q);
+      assign u_sc2_row_ready_c = !sc_rst_scrub_q || (u_sc_idx2[WT_SC_W-1:2] < sc_scrub_ptr_q);
+      assign u_sc_v0     = u_sc_re_c && u_sc_rd0[6] && u_sc0_row_ready_c;
+      assign u_sc_v1     = u_sc_re_c && u_sc_rd1[6] && u_sc1_row_ready_c;
+      assign u_sc_v2     = u_sc_re_c && u_sc_rd2[6] && u_sc2_row_ready_c;
       always_comb begin
         logic signed [7:0] s0, s1, s2;
-        s0 = (u_sc_re_c && sc_valid0[u_sc_raddr0]) ? {{2{sc_ctr0[u_sc_raddr0][5]}}, sc_ctr0[u_sc_raddr0]} : 8'sd0;
-        s1 = (u_sc_re_c && sc_valid1[u_sc_raddr1]) ? {{2{sc_ctr1[u_sc_raddr1][5]}}, sc_ctr1[u_sc_raddr1]} : 8'sd0;
-        s2 = (u_sc_re_c && sc_valid2[u_sc_raddr2]) ? {{2{sc_ctr2[u_sc_raddr2][5]}}, sc_ctr2[u_sc_raddr2]} : 8'sd0;
-        u_sc_sum = s0 + s1 + s2;
+        s0 = u_sc_v0 ? signed'({{2{u_sc_rd0[5]}}, u_sc_rd0[5:0]}) : 8'sd0;
+        s1 = u_sc_v1 ? signed'({{2{u_sc_rd1[5]}}, u_sc_rd1[5:0]}) : 8'sd0;
+        s2 = u_sc_v2 ? signed'({{2{u_sc_rd2[5]}}, u_sc_rd2[5:0]}) : 8'sd0;
+        u_sc_sum = w_sc_sum3(s0, s1, s2);
       end
-      assign u_sc_abs = u_sc_sum[7] ? (~u_sc_sum + 8'd1) : u_sc_sum;
-      assign u_sc_dir = !u_sc_sum[7];
+      assign u_sc_mag_ok = u_sc_sum[7] ? (unsigned'(~u_sc_sum) >= {1'b0, sc_thresh_m1_c})
+                                       : (unsigned'(u_sc_sum)  >= {1'b0, sc_thresh_q});
+      assign u_sc_dir    = !u_sc_sum[7];
+
+      // 2-level row/col pre-decode for BTB way-1 valid & LRU updates (fanout <= 16)
+      logic                   wt_btb_upd_c, wt_btb_w1_we_c, wt_btb_w0_lru_c;
+      logic [BTB_ENTRIES-1:0] wt_btb_w1_oh_c, wt_btb_w0_lru_oh_c;
+      assign wt_btb_upd_c    = !rst && upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush;
+      assign wt_btb_w1_we_c  = wt_btb_upd_c && upd_btb_w1_sel;
+      assign wt_btb_w0_lru_c = wt_btb_upd_c && !upd_btb_w1_sel;
+
+      if (BTB_ENTRIES >= 16) begin : g_wt_btb_dec2d
+        localparam int unsigned WT_BTB_COL_W = BTB_IDX_W / 2;
+        localparam int unsigned WT_BTB_ROW_W = BTB_IDX_W - WT_BTB_COL_W;
+        localparam int unsigned WT_BTB_COLS  = 1 << WT_BTB_COL_W;
+        localparam int unsigned WT_BTB_ROWS  = 1 << WT_BTB_ROW_W;
+        logic [WT_BTB_ROWS-1:0] w1_row_c, w0_lru_row_c;
+        logic [WT_BTB_COLS-1:0] btb_col_c;
+        for (genvar r = 0; r < WT_BTB_ROWS; r++) begin : g_r
+          assign w1_row_c[r]     = wt_btb_w1_we_c  && (u_btb_idx[BTB_IDX_W-1:WT_BTB_COL_W] == WT_BTB_ROW_W'(r));
+          assign w0_lru_row_c[r] = wt_btb_w0_lru_c && (u_btb_idx[BTB_IDX_W-1:WT_BTB_COL_W] == WT_BTB_ROW_W'(r));
+        end
+        for (genvar c = 0; c < WT_BTB_COLS; c++) begin : g_c
+          assign btb_col_c[c] = (u_btb_idx[WT_BTB_COL_W-1:0] == WT_BTB_COL_W'(c));
+        end
+        for (genvar bi = 0; bi < BTB_ENTRIES; bi++) begin : g_oh
+          assign wt_btb_w1_oh_c[bi]     = w1_row_c[bi >> WT_BTB_COL_W]     && btb_col_c[bi & (WT_BTB_COLS - 1)];
+          assign wt_btb_w0_lru_oh_c[bi] = w0_lru_row_c[bi >> WT_BTB_COL_W] && btb_col_c[bi & (WT_BTB_COLS - 1)];
+        end
+      end else begin : g_wt_btb_dec1d
+        for (genvar bi = 0; bi < BTB_ENTRIES; bi++) begin : g_oh
+          assign wt_btb_w1_oh_c[bi]     = wt_btb_w1_we_c  && (u_btb_idx == BTB_IDX_W'(bi));
+          assign wt_btb_w0_lru_oh_c[bi] = wt_btb_w0_lru_c && (u_btb_idx == BTB_IDX_W'(bi));
+        end
+      end
+
+      // Loop Predictor metadata 1W update + 2-level pre-decoded per-entry iter updates
+      logic                    u_lp_we_meta_c;
+      logic [WT_LP_META_W-1:0] u_lp_meta_wdata_c;
+      always_comb begin
+        logic [9:0] next_past_v;
+        logic [1:0] next_conf_v;
+        next_past_v    = u_lp_past_rd;
+        next_conf_v    = 2'd0;
+        u_lp_we_meta_c = u_lp_alloc_c || (u_lp_hit_upd_c && !upd_taken);
+        if (u_lp_alloc_c) begin
+          u_lp_meta_wdata_c = {u_lp_tag, 10'd0, 2'd0};
+        end else begin
+          if ((u_lp_arch_rd >= 10'd2) && (u_lp_past_rd == u_lp_arch_rd)) begin
+            next_past_v = u_lp_past_rd;
+            next_conf_v = (u_lp_conf_rd == 2'd3) ? 2'd3 : (u_lp_conf_rd + 2'd1);
+          end else if (u_lp_arch_rd >= 10'd2) begin
+            next_past_v = u_lp_arch_rd;
+            next_conf_v = 2'd1;
+          end else begin
+            next_past_v = u_lp_past_rd;
+            next_conf_v = 2'd0;
+          end
+          u_lp_meta_wdata_c = {u_lp_tag_rd, next_past_v, next_conf_v};
+        end
+      end
+
+      always_ff @(posedge clk) begin : ff_lp_meta_mem
+        if (u_lp_we_meta_c) begin
+          lp_meta_mem_q[u_lp_idx] <= u_lp_meta_wdata_c;
+        end
+      end
+
+      logic q_spec_we_c, q2_spec_we_c;
+      logic q_zero_c, q_inc_c, q2_zero_c, q2_inc_c;
+      logic u_s_one_c, u_s_inc_c, u_s_zer_c, u_a_inc_c, u_a_zer_c;
+      assign q_spec_we_c  = !rst && !ghr_recover_i && spec_br_valid_i &&
+                            lp_valid[q_lp_idx] && (q_lp_tag_rd == q_lp_tag);
+      assign q2_spec_we_c = !rst && !ghr_recover_i && spec_br2_valid_i &&
+                            lp_valid[q2_lp_idx] && (q2_lp_tag_rd == q2_lp_tag) &&
+                            (!spec_br_valid_i || (q2_lp_idx != q_lp_idx));
+      assign q_zero_c  = q_spec_we_c  && !spec_br_taken_i;
+      assign q_inc_c   = q_spec_we_c  &&  spec_br_taken_i;
+      assign q2_zero_c = q2_spec_we_c && !spec_br2_taken_i;
+      assign q2_inc_c  = q2_spec_we_c &&  spec_br2_taken_i;
+      assign u_s_one_c = u_lp_alloc_c;
+      assign u_s_inc_c = (u_lp_skip_hit_c || (u_lp_hit_upd_c && ghr_recover_i)) &&  upd_taken;
+      assign u_s_zer_c = (u_lp_skip_hit_c || (u_lp_hit_upd_c && ghr_recover_i)) && !upd_taken;
+      assign u_a_inc_c = u_lp_hit_upd_c &&  upd_taken;
+      assign u_a_zer_c = u_lp_hit_upd_c && !upd_taken;
+
+      logic [WT_LP_N-1:0] q_zero_oh_c, q_inc_oh_c, q2_zero_oh_c, q2_inc_oh_c;
+      logic [WT_LP_N-1:0] u_s_one_oh_c, u_s_inc_oh_c, u_s_zer_oh_c;
+      logic [WT_LP_N-1:0] u_a_inc_oh_c, u_a_zer_oh_c;
+
+      if (WT_LP_N >= 4) begin : g_lp_dec2d
+        localparam int unsigned LP_COL_W = WT_LP_W / 2;
+        localparam int unsigned LP_ROW_W = WT_LP_W - LP_COL_W;
+        localparam int unsigned LP_COLS  = 1 << LP_COL_W;
+        localparam int unsigned LP_ROWS  = 1 << LP_ROW_W;
+        logic [LP_ROWS-1:0] q_zr_r, q_in_r, q2_zr_r, q2_in_r;
+        logic [LP_ROWS-1:0] u_s1_r, u_si_r, u_sz_r, u_ai_r, u_az_r;
+        logic [LP_COLS-1:0] q_col_c, q2_col_c, u_col_c;
+        for (genvar r = 0; r < LP_ROWS; r++) begin : g_r
+          assign q_zr_r[r]  = q_zero_c  && (q_lp_idx[WT_LP_W-1:LP_COL_W]  == LP_ROW_W'(r));
+          assign q_in_r[r]  = q_inc_c   && (q_lp_idx[WT_LP_W-1:LP_COL_W]  == LP_ROW_W'(r));
+          assign q2_zr_r[r] = q2_zero_c && (q2_lp_idx[WT_LP_W-1:LP_COL_W] == LP_ROW_W'(r));
+          assign q2_in_r[r] = q2_inc_c  && (q2_lp_idx[WT_LP_W-1:LP_COL_W] == LP_ROW_W'(r));
+          assign u_s1_r[r]  = u_s_one_c && (u_lp_idx[WT_LP_W-1:LP_COL_W]  == LP_ROW_W'(r));
+          assign u_si_r[r]  = u_s_inc_c && (u_lp_idx[WT_LP_W-1:LP_COL_W]  == LP_ROW_W'(r));
+          assign u_sz_r[r]  = u_s_zer_c && (u_lp_idx[WT_LP_W-1:LP_COL_W]  == LP_ROW_W'(r));
+          assign u_ai_r[r]  = u_a_inc_c && (u_lp_idx[WT_LP_W-1:LP_COL_W]  == LP_ROW_W'(r));
+          assign u_az_r[r]  = u_a_zer_c && (u_lp_idx[WT_LP_W-1:LP_COL_W]  == LP_ROW_W'(r));
+        end
+        for (genvar c = 0; c < LP_COLS; c++) begin : g_c
+          assign q_col_c[c]  = (q_lp_idx[LP_COL_W-1:0]  == LP_COL_W'(c));
+          assign q2_col_c[c] = (q2_lp_idx[LP_COL_W-1:0] == LP_COL_W'(c));
+          assign u_col_c[c]  = (u_lp_idx[LP_COL_W-1:0]  == LP_COL_W'(c));
+        end
+        for (genvar li = 0; li < WT_LP_N; li++) begin : g_oh
+          assign q_zero_oh_c[li]  = q_zr_r[li >> LP_COL_W]  && q_col_c[li & (LP_COLS - 1)];
+          assign q_inc_oh_c[li]   = q_in_r[li >> LP_COL_W]  && q_col_c[li & (LP_COLS - 1)];
+          assign q2_zero_oh_c[li] = q2_zr_r[li >> LP_COL_W] && q2_col_c[li & (LP_COLS - 1)];
+          assign q2_inc_oh_c[li]  = q2_in_r[li >> LP_COL_W] && q2_col_c[li & (LP_COLS - 1)];
+          assign u_s_one_oh_c[li] = u_s1_r[li >> LP_COL_W]  && u_col_c[li & (LP_COLS - 1)];
+          assign u_s_inc_oh_c[li] = u_si_r[li >> LP_COL_W]  && u_col_c[li & (LP_COLS - 1)];
+          assign u_s_zer_oh_c[li] = u_sz_r[li >> LP_COL_W]  && u_col_c[li & (LP_COLS - 1)];
+          assign u_a_inc_oh_c[li] = u_ai_r[li >> LP_COL_W]  && u_col_c[li & (LP_COLS - 1)];
+          assign u_a_zer_oh_c[li] = u_az_r[li >> LP_COL_W]  && u_col_c[li & (LP_COLS - 1)];
+        end
+      end else begin : g_lp_dec1d
+        for (genvar li = 0; li < WT_LP_N; li++) begin : g_oh
+          assign q_zero_oh_c[li]  = q_zero_c  && (q_lp_idx  == WT_LP_W'(li));
+          assign q_inc_oh_c[li]   = q_inc_c   && (q_lp_idx  == WT_LP_W'(li));
+          assign q2_zero_oh_c[li] = q2_zero_c && (q2_lp_idx == WT_LP_W'(li));
+          assign q2_inc_oh_c[li]  = q2_inc_c  && (q2_lp_idx == WT_LP_W'(li));
+          assign u_s_one_oh_c[li] = u_s_one_c && (u_lp_idx  == WT_LP_W'(li));
+          assign u_s_inc_oh_c[li] = u_s_inc_c && (u_lp_idx  == WT_LP_W'(li));
+          assign u_s_zer_oh_c[li] = u_s_zer_c && (u_lp_idx  == WT_LP_W'(li));
+          assign u_a_inc_oh_c[li] = u_a_inc_c && (u_lp_idx  == WT_LP_W'(li));
+          assign u_a_zer_oh_c[li] = u_a_zer_c && (u_lp_idx  == WT_LP_W'(li));
+        end
+      end
+
+      for (genvar li = 0; li < WT_LP_N; li++) begin : g_lp_entry
+        logic [9:0] arch_p1_c, spec_p1_c;
+        logic       spec_can_inc_c, spec_zero_c, spec_inc_c, rec_en_c;
+        assign arch_p1_c      = lp_arch_iter[li] + 10'd1;
+        assign spec_p1_c      = lp_spec_iter[li] + 10'd1;
+        assign spec_can_inc_c = !(&lp_spec_iter[li][9:2]);  // lp_spec_iter[li] < 1020
+        assign spec_zero_c    = q_zero_oh_c[li] || q2_zero_oh_c[li];
+        assign spec_inc_c     = (q_inc_oh_c[li] || q2_inc_oh_c[li]) && spec_can_inc_c;
+        assign rec_en_c       = !rst && ghr_recover_i && lp_valid[li];
+
+        always_ff @(posedge clk) begin : ff_lp_valid_i
+          if (rst) begin
+            lp_valid[li] <= 1'b0;
+          end else if (u_s_one_oh_c[li]) begin
+            lp_valid[li] <= 1'b1;
+          end
+        end
+
+        always_ff @(posedge clk) begin : ff_lp_arch_i
+          if (u_s_one_oh_c[li]) begin
+            lp_arch_iter[li] <= 10'd1;
+          end else if (u_a_inc_oh_c[li]) begin
+            lp_arch_iter[li] <= arch_p1_c;
+          end else if (u_a_zer_oh_c[li]) begin
+            lp_arch_iter[li] <= 10'd0;
+          end
+        end
+
+        always_ff @(posedge clk) begin : ff_lp_spec_i
+          if (u_s_one_oh_c[li]) begin
+            lp_spec_iter[li] <= 10'd1;
+          end else if (u_s_inc_oh_c[li]) begin
+            lp_spec_iter[li] <= arch_p1_c;
+          end else if (u_s_zer_oh_c[li]) begin
+            lp_spec_iter[li] <= 10'd0;
+          end else if (rec_en_c) begin
+            lp_spec_iter[li] <= lp_arch_iter[li];
+          end else if (spec_zero_c) begin
+            lp_spec_iter[li] <= 10'd0;
+          end else if (spec_inc_c) begin
+            lp_spec_iter[li] <= spec_p1_c;
+          end
+        end
+      end
+
+      // 3-table Statistical Corrector unified 1W memory updates (4-wide packed rows)
+      logic                   sc_rst_row_c;
+      logic                   sc0_we_c, sc1_we_c, sc2_we_c;
+      logic [WT_SC_ROW_W-1:0] sc0_waddr_c, sc1_waddr_c, sc2_waddr_c;
+      logic [27:0]            sc0_wdata_c, sc1_wdata_c, sc2_wdata_c;
+      assign sc_rst_row_c = !rst && sc_rst_scrub_q && !wt_upd_en_c;
+
+      always_comb begin
+        logic signed [5:0] nxt0, nxt1, nxt2;
+        nxt0 = u_sc_v0 ? w_sat_ctr6(signed'(u_sc_rd0[5:0]), upd_taken) : (upd_taken ? 6'sd1 : -6'sd1);
+        nxt1 = u_sc_v1 ? w_sat_ctr6(signed'(u_sc_rd1[5:0]), upd_taken) : (upd_taken ? 6'sd1 : -6'sd1);
+        nxt2 = u_sc_v2 ? w_sat_ctr6(signed'(u_sc_rd2[5:0]), upd_taken) : (upd_taken ? 6'sd1 : -6'sd1);
+
+        sc0_we_c    = sc_rst_row_c || (wt_upd_en_c && u_sc0_row_ready_c);
+        sc0_waddr_c = sc_rst_row_c ? sc_scrub_ptr_q : u_sc_idx0[WT_SC_W-1:2];
+        sc0_wdata_c = u_sc_row0;
+        if (sc_rst_row_c) sc0_wdata_c = 28'd0;
+        else              sc0_wdata_c[7*u_sc_idx0[1:0] +: 7] = {1'b1, nxt0};
+
+        sc1_we_c    = sc_rst_row_c || (wt_upd_en_c && u_sc1_row_ready_c);
+        sc1_waddr_c = sc_rst_row_c ? sc_scrub_ptr_q : u_sc_idx1[WT_SC_W-1:2];
+        sc1_wdata_c = u_sc_row1;
+        if (sc_rst_row_c) sc1_wdata_c = 28'd0;
+        else              sc1_wdata_c[7*u_sc_idx1[1:0] +: 7] = {1'b1, nxt1};
+
+        sc2_we_c    = sc_rst_row_c || (wt_upd_en_c && u_sc2_row_ready_c);
+        sc2_waddr_c = sc_rst_row_c ? sc_scrub_ptr_q : u_sc_idx2[WT_SC_W-1:2];
+        sc2_wdata_c = u_sc_row2;
+        if (sc_rst_row_c) sc2_wdata_c = 28'd0;
+        else              sc2_wdata_c[7*u_sc_idx2[1:0] +: 7] = {1'b1, nxt2};
+      end
+
+      always_ff @(posedge clk) begin : ff_sc_mems
+        if (sc0_we_c) sc_mem0[sc0_waddr_c] <= sc0_wdata_c;
+        if (sc1_we_c) sc_mem1[sc1_waddr_c] <= sc1_wdata_c;
+        if (sc2_we_c) sc_mem2[sc2_waddr_c] <= sc2_wdata_c;
+      end
+
+      // 3-table ITTAGE unified 1W memory updates (packed rows: 64/32-cycle lockstep scrub & aging)
+      logic                    itt_rst_row_c, itt_age_row_c;
+      logic                    itt_alloc0_c, itt_alloc1_c, itt_alloc2_c;
+      logic                    itt_prov1_c, itt_prov2_c, itt_prov3_c;
+      logic                    itt_clru1_c, itt_clru2_c;
+      logic                    itt0_tag_we_c, itt1_tag_we_c, itt2_tag_we_c;
+      logic [WT_ITT_ROW_W-1:0] itt0_tag_waddr_c, itt1_tag_waddr_c, itt2_tag_waddr_c;
+      logic [67:0]             itt0_tag_wdata_c;
+      logic [35:0]             itt1_tag_wdata_c, itt2_tag_wdata_c;
+      logic                    itt0_tgt_we_c, itt1_tgt_we_c, itt2_tgt_we_c;
+
+      assign itt_rst_row_c = !rst && itt_rst_scrub_q && !u_itt_re_c;
+      assign itt_age_row_c = !rst && !itt_rst_scrub_q && itt_age_active_q && !u_itt_re_c;
+
+      assign itt_prov1_c  = u_itt_re_c && (u_itt_prov == 2'd1) && u_itt0_row_ready_c;
+      assign itt_prov2_c  = u_itt_re_c && (u_itt_prov == 2'd2) && u_itt1_row_ready_c;
+      assign itt_prov3_c  = u_itt_re_c && (u_itt_prov == 2'd3) && u_itt2_row_ready_c;
+      assign itt_alloc0_c = u_itt_re_c && (u_itt_prov == 2'd0) && u_itt0_row_ready_c;
+      assign itt_alloc1_c = u_itt_re_c && upd_mispred_i && (u_itt_prov == 2'd1) &&
+                            (!u_itt_v1 || !u_itt_u1) && u_itt1_row_ready_c;
+      assign itt_alloc2_c = u_itt_re_c && upd_mispred_i && (u_itt_prov != 2'd0) &&
+                            (u_itt_prov < 2'd3) && !itt_alloc1_c &&
+                            (!u_itt_v2 || !u_itt_u2) && u_itt2_row_ready_c;
+      assign itt_clru1_c  = u_itt_re_c && upd_mispred_i && (u_itt_prov == 2'd1) &&
+                            !itt_alloc1_c && !itt_alloc2_c && u_itt1_row_ready_c;
+      assign itt_clru2_c  = u_itt_re_c && upd_mispred_i && (u_itt_prov != 2'd0) &&
+                            (u_itt_prov < 2'd3) && !itt_alloc1_c && !itt_alloc2_c && u_itt2_row_ready_c;
+
+      always_comb begin
+        logic [17:0] slot1_v, slot2_v;
+        slot1_v = u_itt_rd1;
+        slot2_v = u_itt_rd2;
+
+        itt0_tag_we_c    = itt_rst_row_c || itt_alloc0_c;
+        itt0_tag_waddr_c = itt_rst_row_c ? itt_scrub_ptr_q : u_itt_idx0[WT_ITT0_W-1:2];
+        itt0_tag_wdata_c = u_itt_row0;
+        if (itt_rst_row_c) itt0_tag_wdata_c = 68'd0;
+        else               itt0_tag_wdata_c[17*u_itt_idx0[1:0] +: 17] = {1'b1, u_itt_tag0};
+
+        itt1_tag_we_c    = 1'b0;
+        itt1_tag_waddr_c = u_itt_idx1[WT_ITT12_W-1:1];
+        itt1_tag_wdata_c = u_itt_row1;
+        if (itt_rst_row_c) begin
+          itt1_tag_we_c    = 1'b1;
+          itt1_tag_waddr_c = itt_scrub_ptr_q;
+          itt1_tag_wdata_c = 36'd0;
+        end else if (itt_alloc1_c || itt_prov2_c || itt_clru1_c) begin
+          itt1_tag_we_c    = 1'b1;
+          itt1_tag_waddr_c = u_itt_idx1[WT_ITT12_W-1:1];
+          if (itt_alloc1_c)     slot1_v = {1'b1, 1'b0, u_itt_tag1};
+          else if (itt_prov2_c) slot1_v = {1'b1, !upd_mispred_i, u_itt_rd1[15:0]};
+          else                  slot1_v = {u_itt_rd1[17], 1'b0, u_itt_rd1[15:0]};
+          if (u_itt_idx1[0]) itt1_tag_wdata_c[35:18] = slot1_v;
+          else               itt1_tag_wdata_c[17:0]  = slot1_v;
+        end else if (itt_age_row_c) begin
+          itt1_tag_we_c    = 1'b1;
+          itt1_tag_waddr_c = itt_scrub_ptr_q;
+          itt1_tag_wdata_c = {u_itt_row1[35], 1'b0, u_itt_row1[33:18],
+                              u_itt_row1[17], 1'b0, u_itt_row1[15:0]};
+        end
+
+        itt2_tag_we_c    = 1'b0;
+        itt2_tag_waddr_c = u_itt_idx2[WT_ITT12_W-1:1];
+        itt2_tag_wdata_c = u_itt_row2;
+        if (itt_rst_row_c) begin
+          itt2_tag_we_c    = 1'b1;
+          itt2_tag_waddr_c = itt_scrub_ptr_q;
+          itt2_tag_wdata_c = 36'd0;
+        end else if (itt_alloc2_c || itt_prov3_c || itt_clru2_c) begin
+          itt2_tag_we_c    = 1'b1;
+          itt2_tag_waddr_c = u_itt_idx2[WT_ITT12_W-1:1];
+          if (itt_alloc2_c)     slot2_v = {1'b1, 1'b0, u_itt_tag2};
+          else if (itt_prov3_c) slot2_v = {1'b1, !upd_mispred_i, u_itt_rd2[15:0]};
+          else                  slot2_v = {u_itt_rd2[17], 1'b0, u_itt_rd2[15:0]};
+          if (u_itt_idx2[0]) itt2_tag_wdata_c[35:18] = slot2_v;
+          else               itt2_tag_wdata_c[17:0]  = slot2_v;
+        end else if (itt_age_row_c) begin
+          itt2_tag_we_c    = 1'b1;
+          itt2_tag_waddr_c = itt_scrub_ptr_q;
+          itt2_tag_wdata_c = {u_itt_row2[35], 1'b0, u_itt_row2[33:18],
+                              u_itt_row2[17], 1'b0, u_itt_row2[15:0]};
+        end
+
+        itt0_tgt_we_c = itt_prov1_c || itt_alloc0_c;
+        itt1_tgt_we_c = itt_prov2_c || itt_alloc1_c;
+        itt2_tgt_we_c = itt_prov3_c || itt_alloc2_c;
+      end
+
+      always_ff @(posedge clk) begin : ff_itt_mems
+        if (itt0_tag_we_c) itt_tag0[itt0_tag_waddr_c] <= itt0_tag_wdata_c;
+        if (itt1_tag_we_c) itt_tag1[itt1_tag_waddr_c] <= itt1_tag_wdata_c;
+        if (itt2_tag_we_c) itt_tag2[itt2_tag_waddr_c] <= itt2_tag_wdata_c;
+        if (itt0_tgt_we_c) itt_tgt0[u_itt_idx0]       <= upd_target;
+        if (itt1_tgt_we_c) itt_tgt1[u_itt_idx1]       <= upd_target;
+        if (itt2_tgt_we_c) itt_tgt2[u_itt_idx2]       <= upd_target;
+      end
 
       always_ff @(posedge clk) begin
         if (rst) begin
@@ -1803,17 +2619,21 @@ module mosaic_predictor #(
           itt_tick_q      <= 10'd0;
           sc_thresh_q     <= 7'd36;
           btb_lru_q       <= {BTB_ENTRIES{1'b0}};
-          lp_dir_q        <= {WT_LP_N{1'b0}};
-          btb_w1_valid <= {BTB_ENTRIES{1'b0}};
-          itt_valid0   <= {WT_ITT0_N{1'b0}};
-          itt_valid1   <= {WT_ITT12_N{1'b0}};
-          itt_u1       <= {WT_ITT12_N{1'b0}};
-          itt_valid2   <= {WT_ITT12_N{1'b0}};
-          itt_u2       <= {WT_ITT12_N{1'b0}};
-          lp_valid     <= {WT_LP_N{1'b0}};
-          sc_valid0    <= {WT_SC_N{1'b0}};
-          sc_valid1    <= {WT_SC_N{1'b0}};
-          sc_valid2    <= {WT_SC_N{1'b0}};
+          btb_w1_valid    <= {BTB_ENTRIES{1'b0}};
+`ifdef MOSAIC_PREDICTOR_MUTANT_NO_RESET_VALID
+          wt_rst_scrub_q  <= 1'b0;
+          sc_rst_scrub_q  <= 1'b0;
+          itt_rst_scrub_q <= 1'b0;
+`else
+          wt_rst_scrub_q  <= 1'b1;
+          sc_rst_scrub_q  <= 1'b1;
+          itt_rst_scrub_q <= 1'b1;
+`endif
+          wt_age_active_q  <= 1'b0;
+          wt_scrub_ptr_q   <= {WT_TAGE_ROW_W{1'b0}};
+          sc_scrub_ptr_q   <= {WT_SC_ROW_W{1'b0}};
+          itt_age_active_q <= 1'b0;
+          itt_scrub_ptr_q  <= {WT_ITT_ROW_W{1'b0}};
         end else begin
           // GHR & PHR maintenance
           if (ghr_recover_i) begin
@@ -1838,140 +2658,86 @@ module mosaic_predictor #(
             spec_phr16_q  <= spec_br_taken_i ? {spec_phr16_q[14:0], q_pc[2] ^ q_pc[1]} : spec_phr16_q;
           end
 
-          // 2-way BTB way-1 & LRU update
-          if (upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush) begin
-            if (upd_btb_w1_sel) begin
-              btb_w1_tag[u_btb_idx]    <= upd_pc;
-              btb_w1_target[u_btb_idx] <= upd_target;
-              btb_w1_kind[u_btb_idx]   <= u_kind;
-              btb_w1_valid[u_btb_idx]  <= 1'b1;
-              btb_lru_q[u_btb_idx]     <= 1'b0;
-            end else begin
-              btb_lru_q[u_btb_idx]     <= 1'b1;
+          // 2-way BTB way-1 & LRU update (pre-decoded fanout <= 16)
+          for (int bi = 0; bi < BTB_ENTRIES; bi++) begin
+            if (wt_btb_w1_oh_c[bi]) begin
+              btb_w1_valid[bi] <= 1'b1;
+              btb_lru_q[bi]    <= 1'b0;
+            end else if (wt_btb_w0_lru_oh_c[bi]) begin
+              btb_lru_q[bi]    <= 1'b1;
             end
           end
+          if (wt_btb_w1_we_c) begin
+            btb_w1_tag[u_btb_idx]    <= upd_pc;
+            btb_w1_target[u_btb_idx] <= upd_target;
+            btb_w1_kind[u_btb_idx]   <= u_kind;
+          end
 
-          // 3-table Tagged ITTAGE update
-          if (upd_valid && !upd_lp_only_i && !flush && upd_is_indir_i) begin
+          // ITTAGE tick & packed-row scrubber state machine (64/32 cycles)
+          if (u_itt_re_c) begin
             itt_tick_q <= itt_tick_q + 10'd1;
-            if (itt_tick_q == 10'h3ff) begin
-              itt_u1 <= {WT_ITT12_N{1'b0}};
-              itt_u2 <= {WT_ITT12_N{1'b0}};
-            end
-            case (u_itt_prov)
-              2'd1: begin
-                itt_tgt0[u_itt_idx0] <= upd_target;
-              end
-              2'd2: begin
-                itt_tgt1[u_itt_idx1] <= upd_target;
-                itt_u1[u_itt_idx1]   <= !upd_mispred_i;
-              end
-              2'd3: begin
-                itt_tgt2[u_itt_idx2] <= upd_target;
-                itt_u2[u_itt_idx2]   <= !upd_mispred_i;
-              end
-              default: ;
-            endcase
-            if (u_itt_prov == 2'd0) begin
-              itt_valid0[u_itt_idx0] <= 1'b1;
-              itt_tag0[u_itt_idx0]   <= u_itt_tag0;
-              itt_tgt0[u_itt_idx0]   <= upd_target;
-            end else if (upd_mispred_i) begin
-              if ((u_itt_prov == 2'd1) && (!itt_valid1[u_itt_idx1] || !itt_u1[u_itt_idx1])) begin
-                itt_valid1[u_itt_idx1] <= 1'b1;
-                itt_tag1[u_itt_idx1]   <= u_itt_tag1;
-                itt_tgt1[u_itt_idx1]   <= upd_target;
-                itt_u1[u_itt_idx1]     <= 1'b0;
-              end else if ((u_itt_prov < 2'd3) && (!itt_valid2[u_itt_idx2] || !itt_u2[u_itt_idx2])) begin
-                itt_valid2[u_itt_idx2] <= 1'b1;
-                itt_tag2[u_itt_idx2]   <= u_itt_tag2;
-                itt_tgt2[u_itt_idx2]   <= upd_target;
-                itt_u2[u_itt_idx2]     <= 1'b0;
+          end
+          if (itt_rst_scrub_q) begin
+            if (!u_itt_re_c) begin
+              if (itt_scrub_ptr_q == {WT_ITT_ROW_W{1'b1}}) begin
+                itt_rst_scrub_q <= 1'b0;
+                itt_scrub_ptr_q <= {WT_ITT_ROW_W{1'b0}};
               end else begin
-                if (u_itt_prov < 2'd2) itt_u1[u_itt_idx1] <= 1'b0;
-                if (u_itt_prov < 2'd3) itt_u2[u_itt_idx2] <= 1'b0;
+                itt_scrub_ptr_q <= itt_scrub_ptr_q + WT_ITT_ROW_W'(1);
               end
             end
+          end else if (itt_age_active_q) begin
+            if (!u_itt_re_c) begin
+              if (itt_scrub_ptr_q == {WT_ITT_ROW_W{1'b1}}) begin
+                itt_age_active_q <= 1'b0;
+                itt_scrub_ptr_q  <= {WT_ITT_ROW_W{1'b0}};
+              end else begin
+                itt_scrub_ptr_q  <= itt_scrub_ptr_q + WT_ITT_ROW_W'(1);
+              end
+            end
+          end else if (u_itt_re_c && (itt_tick_q == 10'h3ff)) begin
+            itt_age_active_q <= 1'b1;
+            itt_scrub_ptr_q  <= {WT_ITT_ROW_W{1'b0}};
           end
 
-          // Speculative Loop Predictor tracking (supports 1 or 2 branches per packet)
-          if (ghr_recover_i) begin
-            for (int i = 0; i < WT_LP_N; i++) begin
-              if (lp_valid[i]) lp_spec_iter[i] <= lp_arch_iter[i];
-            end
-          end else begin
-            if (spec_br_valid_i && lp_valid[q_lp_idx] && (lp_tag[q_lp_idx] == q_lp_tag)) begin
-              if (spec_br_taken_i != lp_dir_q[q_lp_idx]) begin
-                lp_spec_iter[q_lp_idx] <= 10'd0;
-              end else if (lp_spec_iter[q_lp_idx] < 10'd1020) begin
-                lp_spec_iter[q_lp_idx] <= lp_spec_iter[q_lp_idx] + 10'd1;
-              end
-            end
-            if (spec_br2_valid_i && lp_valid[q2_lp_idx] && (lp_tag[q2_lp_idx] == q2_lp_tag) &&
-                (!spec_br_valid_i || (q2_lp_idx != q_lp_idx))) begin
-              if (spec_br2_taken_i != lp_dir_q[q2_lp_idx]) begin
-                lp_spec_iter[q2_lp_idx] <= 10'd0;
-              end else if (lp_spec_iter[q2_lp_idx] < 10'd1020) begin
-                lp_spec_iter[q2_lp_idx] <= lp_spec_iter[q2_lp_idx] + 10'd1;
-              end
-            end
-          end
-
-          // Wave 12C: Architectural Loop Predictor update (ordered at commit; backward branches only)
-          if (upd_valid && !flush && upd_is_branch) begin
-            if (upd_skip_lp_i) begin
-              if (lp_valid[u_lp_idx] && (lp_tag[u_lp_idx] == u_lp_tag)) begin
-                lp_spec_iter[u_lp_idx] <= (upd_taken == lp_dir_q[u_lp_idx])
-                                        ? (lp_arch_iter[u_lp_idx] + 10'd1) : 10'd0;
-              end
+          // SC packed-row cold-reset scrubber state machine (64 cycles)
+          if (sc_rst_scrub_q && !wt_upd_en_c) begin
+            if (sc_scrub_ptr_q == {WT_SC_ROW_W{1'b1}}) begin
+              sc_rst_scrub_q <= 1'b0;
+              sc_scrub_ptr_q <= {WT_SC_ROW_W{1'b0}};
             end else begin
-              if (!lp_valid[u_lp_idx] || (lp_tag[u_lp_idx] != u_lp_tag)) begin
-                if (upd_taken && (upd_target < upd_pc) &&
-                    (!lp_valid[u_lp_idx] || (lp_conf[u_lp_idx] == 2'd0))) begin
-                  lp_valid[u_lp_idx]     <= 1'b1;
-                  lp_tag[u_lp_idx]       <= u_lp_tag;
-                  lp_dir_q[u_lp_idx]     <= 1'b1;
-                  lp_past_iter[u_lp_idx] <= 10'd0;
-                  lp_arch_iter[u_lp_idx] <= 10'd1;
-                  lp_spec_iter[u_lp_idx] <= 10'd1;
-                  lp_conf[u_lp_idx]      <= 2'd0;
-                end
-              end else begin
-                if (upd_taken == lp_dir_q[u_lp_idx]) begin
-                  lp_arch_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx] + 10'd1;
-                  if (ghr_recover_i) lp_spec_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx] + 10'd1;
-                end else begin
-                  if ((lp_arch_iter[u_lp_idx] >= 10'd2) && (lp_past_iter[u_lp_idx] == lp_arch_iter[u_lp_idx])) begin
-                    if (lp_conf[u_lp_idx] != 2'd3) lp_conf[u_lp_idx] <= lp_conf[u_lp_idx] + 2'd1;
-                  end else if (lp_arch_iter[u_lp_idx] >= 10'd2) begin
-                    lp_past_iter[u_lp_idx] <= lp_arch_iter[u_lp_idx];
-                    lp_conf[u_lp_idx]      <= 2'd1;
-                  end else begin
-                    lp_conf[u_lp_idx]      <= 2'd0;
-                  end
-                  lp_arch_iter[u_lp_idx] <= 10'd0;
-                  if (ghr_recover_i) lp_spec_iter[u_lp_idx] <= 10'd0;
-                end
-              end
+              sc_scrub_ptr_q <= sc_scrub_ptr_q + WT_SC_ROW_W'(1);
             end
           end
 
-          if (upd_valid && !upd_lp_only_i && !flush && upd_is_branch) begin
-            // 3-table Statistical Corrector update & threshold adaptation
-            sc_valid0[u_sc_idx0] <= 1'b1;
-            sc_ctr0[u_sc_idx0]   <= sc_valid0[u_sc_raddr0]
-                                  ? w_sat_ctr6(sc_ctr0[u_sc_raddr0], upd_taken)
-                                  : (upd_taken ? 6'sd1 : -6'sd1);
-            sc_valid1[u_sc_idx1] <= 1'b1;
-            sc_ctr1[u_sc_idx1]   <= sc_valid1[u_sc_raddr1]
-                                  ? w_sat_ctr6(sc_ctr1[u_sc_raddr1], upd_taken)
-                                  : (upd_taken ? 6'sd1 : -6'sd1);
-            sc_valid2[u_sc_idx2] <= 1'b1;
-            sc_ctr2[u_sc_idx2]   <= sc_valid2[u_sc_raddr2]
-                                  ? w_sat_ctr6(sc_ctr2[u_sc_raddr2], upd_taken)
-                                  : (upd_taken ? 6'sd1 : -6'sd1);
-            if ((sc_valid0[u_sc_idx0] || sc_valid1[u_sc_idx1] || sc_valid2[u_sc_idx2]) &&
-                (u_sc_abs >= {1'b0, sc_thresh_q}) && (u_sc_dir != u_tage_base_dir)) begin
+          // TAGE packed-row cold-reset & gradual u_hi aging scrubber (256/128 cycles)
+          if (wt_rst_scrub_q) begin
+            if (!wt_upd_en_c) begin
+              if (wt_scrub_ptr_q == {WT_TAGE_ROW_W{1'b1}}) begin
+                wt_rst_scrub_q <= 1'b0;
+                wt_scrub_ptr_q <= {WT_TAGE_ROW_W{1'b0}};
+              end else begin
+                wt_scrub_ptr_q <= wt_scrub_ptr_q + WT_TAGE_ROW_W'(1);
+              end
+            end
+          end else if (wt_age_active_q) begin
+            if (!wt_upd_en_c) begin
+              if (wt_scrub_ptr_q == {WT_TAGE_ROW_W{1'b1}}) begin
+                wt_age_active_q <= 1'b0;
+                wt_scrub_ptr_q  <= {WT_TAGE_ROW_W{1'b0}};
+              end else begin
+                wt_scrub_ptr_q  <= wt_scrub_ptr_q + WT_TAGE_ROW_W'(1);
+              end
+            end
+          end else if (wt_upd_en_c && (tage_tick_q == 15'h7fff)) begin
+            wt_age_active_q <= 1'b1;
+            wt_scrub_ptr_q  <= {WT_TAGE_ROW_W{1'b0}};
+          end
+
+          if (wt_upd_en_c) begin
+            // SC threshold adaptation
+            if ((u_sc_v0 || u_sc_v1 || u_sc_v2) &&
+                u_sc_mag_ok && (u_sc_dir != u_tage_base_dir)) begin
               if (u_sc_dir == upd_taken) begin
                 if (sc_thresh_q > 7'd18) sc_thresh_q <= sc_thresh_q - 7'd1;
               end else begin
@@ -1979,11 +2745,11 @@ module mosaic_predictor #(
               end
             end
 
-            // Periodic useful-bit aging tick (per-bank u_hi & u_lo updated in g_wt_bank)
+            // Periodic useful-bit aging tick
             tage_tick_q <= tage_tick_q + 15'd1;
 
             // Meta-predictor adaptation
-            if ((u_prov_id != 3'd0) && u_prov_weak && (u_prov_ctr[2] != u_alt_pred)) begin
+            if (u_prov_any && u_prov_weak && (u_prov_ctr[2] != u_alt_pred)) begin
               if (u_alt_pred == upd_taken) begin
                 if (use_alt_on_na_q != 4'd15) use_alt_on_na_q <= use_alt_on_na_q + 4'd1;
               end else begin
@@ -1994,87 +2760,103 @@ module mosaic_predictor #(
         end
       end
 
-      // 6 independent 1D TAGE banks: `bank_mem_q` (WT_TAGE_N x 15b: {u_lo, tag[10:0], ctr[2:0]})
-      // + 1D packed FF `bank_valid_q`/`bank_u_hi_q` + explicit RE gating on q / q2 / u ports.
+      // 6 independent 1D TAGE banks: 4-wide packed rows (`256x68b` WIDE / `128x68b` MCU)
+      // holding 4 x 17b slots `{valid[16], u_hi[15], u_lo[14], tag[13:3], ctr[2:0]}`
+      // with zero per-row FF arrays, 256/128-cycle cold-reset & aging scrub, and 1W port.
       logic wt_alloc_cond_c;
-      logic wt_age_uhi_c;
-      assign wt_alloc_cond_c = wt_upd_en_c && upd_mispred_i && (u_prov_id < 3'd6) &&
-                               ((u_prov_id == 3'd0) || (u_prov_ctr[2] != upd_taken));
-      assign wt_age_uhi_c    = wt_upd_en_c && (tage_tick_q == 15'h7fff);
+      logic wt_rst_row_c, wt_age_row_c;
+      assign wt_alloc_cond_c = wt_upd_en_c && upd_mispred_i && !u_hit[6] &&
+                               (!u_prov_any || (u_prov_ctr[2] != upd_taken));
+      assign wt_rst_row_c    = !rst && wt_rst_scrub_q && !wt_upd_en_c;
+      assign wt_age_row_c    = !rst && !wt_rst_scrub_q && wt_age_active_q && !wt_upd_en_c;
 
       for (genvar gt = 1; gt <= 6; gt++) begin : g_wt_bank
-        (* ram_style = "block" *) logic [14:0] bank_mem_q [0:WT_TAGE_N-1];
-        logic [WT_TAGE_N-1:0] bank_valid_q;
-        logic [WT_TAGE_N-1:0] bank_u_hi_q;
-        logic [WT_TAGE_W-1:0] q_raddr_c, q2_raddr_c, u_raddr_c;
-        logic [14:0]          q_rd_c, q2_rd_c, u_rd_c;
-        logic                 do_prov_c, do_prov_u_c, do_alloc_c, do_dec_u_c;
-        logic [1:0]           prov_nu_c, dec_du_c;
-        logic                 prov_ulo_n_c;
+        (* ram_style = "block" *) logic [67:0] bank_mem_q [0:WT_TAGE_ROWS-1];
+        logic                     u_bank_re_c;
+        logic [WT_TAGE_ROW_W-1:0] q_rrow_c, q2_rrow_c, u_rrow_c;
+        logic [67:0]              q_row_rd_c, q2_row_rd_c, u_row_rd_c;
+        logic [16:0]              q_rd_c, q2_rd_c, u_rd_c;
+        logic                     do_prov_c, do_prov_u_c, do_alloc_c, do_dec_u_c;
+        logic [1:0]               prov_nu_c, dec_du_c;
+        logic                     prov_uhi_n_c, prov_ulo_n_c;
+        logic                     bank_we_c;
+        logic [WT_TAGE_ROW_W-1:0] bank_waddr_c;
+        logic [67:0]              bank_wdata_c;
 
-        assign q_raddr_c  = q_tage_re_c  ? q_idx[gt]  : '0;
-        assign q2_raddr_c = q2_tage_re_c ? q2_idx[gt] : '0;
-        assign u_raddr_c  = u_tage_re_c  ? u_idx[gt]  : '0;
+        assign u_bank_re_c = u_tage_re_c || (!wt_rst_scrub_q && wt_age_active_q);
+        assign q_rrow_c    = q_tage_re_c  ? q_idx[gt][WT_TAGE_W-1:2]  : {WT_TAGE_ROW_W{1'b0}};
+        assign q2_rrow_c   = q2_tage_re_c ? q2_idx[gt][WT_TAGE_W-1:2] : {WT_TAGE_ROW_W{1'b0}};
+        assign u_rrow_c    = u_tage_re_c  ? u_idx[gt][WT_TAGE_W-1:2]
+                                          : ((!wt_rst_scrub_q && wt_age_active_q) ? wt_scrub_ptr_q : {WT_TAGE_ROW_W{1'b0}});
 
-        assign q_rd_c  = q_tage_re_c  ? bank_mem_q[q_raddr_c]  : 15'd0;
-        assign q2_rd_c = q2_tage_re_c ? bank_mem_q[q2_raddr_c] : 15'd0;
-        assign u_rd_c  = u_tage_re_c  ? bank_mem_q[u_raddr_c]  : 15'd0;
+        assign q_row_rd_c  = q_tage_re_c  ? bank_mem_q[q_rrow_c]  : 68'd0;
+        assign q2_row_rd_c = q2_tage_re_c ? bank_mem_q[q2_rrow_c] : 68'd0;
+        assign u_row_rd_c  = u_bank_re_c  ? bank_mem_q[u_rrow_c]  : 68'd0;
 
-        assign q_tage_val_rd[gt]  = q_tage_re_c  && bank_valid_q[q_raddr_c];
+        assign q_rd_c  = q_row_rd_c[17*q_idx[gt][1:0] +: 17];
+        assign q2_rd_c = q2_row_rd_c[17*q2_idx[gt][1:0] +: 17];
+        assign u_rd_c  = u_row_rd_c[17*u_idx[gt][1:0] +: 17];
+
+        assign q_tage_val_rd[gt]  = q_tage_re_c  && q_rd_c[16] &&
+                                    !(wt_rst_scrub_q && (q_rrow_c >= wt_scrub_ptr_q));
         assign q_tage_tag_rd[gt]  = q_rd_c[13:3];
         assign q_tage_ctr_rd[gt]  = q_rd_c[2:0];
 
-        assign q2_tage_val_rd[gt] = q2_tage_re_c && bank_valid_q[q2_raddr_c];
+        assign q2_tage_val_rd[gt] = q2_tage_re_c && q2_rd_c[16] &&
+                                    !(wt_rst_scrub_q && (q2_rrow_c >= wt_scrub_ptr_q));
         assign q2_tage_tag_rd[gt] = q2_rd_c[13:3];
         assign q2_tage_ctr_rd[gt] = q2_rd_c[2:0];
 
-        assign u_tage_val_rd[gt]  = u_tage_re_c  && bank_valid_q[u_raddr_c];
-        assign u_tage_uhi_rd[gt]  = u_tage_re_c  && bank_u_hi_q[u_raddr_c];
+        assign u_tage_val_rd[gt]  = u_tage_re_c  && u_rd_c[16] && u_row_ready_c[gt];
+        assign u_tage_uhi_rd[gt]  = u_tage_re_c  && u_rd_c[15];
         assign u_tage_ulo_rd[gt]  = u_rd_c[14];
         assign u_tage_tag_rd[gt]  = u_rd_c[13:3];
         assign u_tage_ctr_rd[gt]  = u_rd_c[2:0];
         /* verilator lint_off UNUSEDSIGNAL */
-        logic unused_q_ulo;
-        assign unused_q_ulo = q_rd_c[14] ^ q2_rd_c[14];
+        logic unused_q_u;
+        assign unused_q_u = ^{q_rd_c[15:14], q2_rd_c[15:14]};
         /* verilator lint_on UNUSEDSIGNAL */
 
-        assign do_prov_c   = wt_upd_en_c && (u_prov_id == 3'(gt));
+        assign do_prov_c   = wt_upd_en_c && u_prov_oh[gt];
         assign do_prov_u_c = do_prov_c && (u_prov_ctr[2] != u_alt_pred);
-        assign do_alloc_c  = wt_alloc_cond_c && (u_alloc_tbl == 3'(gt));
-        assign do_dec_u_c  = wt_alloc_cond_c && (u_alloc_tbl == 3'd0) && (3'(gt) > u_prov_id);
+        assign do_alloc_c  = wt_alloc_cond_c && u_alloc_oh[gt];
+        assign do_dec_u_c  = wt_alloc_cond_c && !u_alloc_any && u_above_prov[gt] && u_row_ready_c[gt];
 
-        assign prov_nu_c    = w_sat_u2({bank_u_hi_q[u_raddr_c], u_rd_c[14]},
-                                       (u_prov_ctr[2] == upd_taken));
-        assign dec_du_c     = w_sat_u2({bank_u_hi_q[u_raddr_c], u_rd_c[14]}, 1'b0);
+        assign prov_nu_c    = w_sat_u2(u_rd_c[15:14], (u_prov_ctr[2] == upd_taken));
+        assign dec_du_c     = w_sat_u2(u_rd_c[15:14], 1'b0);
+        assign prov_uhi_n_c = do_prov_u_c ? prov_nu_c[1] : u_rd_c[15];
         assign prov_ulo_n_c = do_prov_u_c ? prov_nu_c[0] : u_rd_c[14];
 
-        always_ff @(posedge clk) begin : ff_wt_bank_ctrl
-          if (rst) begin
-            bank_valid_q <= {WT_TAGE_N{1'b0}};
-            bank_u_hi_q  <= {WT_TAGE_N{1'b0}};
-          end else begin
-            if (wt_age_uhi_c) begin
-              bank_u_hi_q <= {WT_TAGE_N{1'b0}};
-            end
-            if (do_prov_u_c) begin
-              bank_u_hi_q[u_idx[gt]] <= prov_nu_c[1];
-            end
-            if (do_alloc_c) begin
-              bank_valid_q[u_idx[gt]] <= 1'b1;
-              bank_u_hi_q[u_idx[gt]]  <= 1'b0;
-            end else if (do_dec_u_c) begin
-              bank_u_hi_q[u_idx[gt]]  <= dec_du_c[1];
-            end
+        always_comb begin
+          logic [16:0] slot_wdata_v;
+          slot_wdata_v = u_rd_c;
+          bank_we_c    = 1'b0;
+          bank_waddr_c = u_idx[gt][WT_TAGE_W-1:2];
+          bank_wdata_c = u_row_rd_c;
+          if (wt_rst_row_c) begin
+            bank_we_c    = 1'b1;
+            bank_waddr_c = wt_scrub_ptr_q;
+            bank_wdata_c = 68'd0;
+          end else if (do_alloc_c || do_prov_c || do_dec_u_c) begin
+            bank_we_c    = 1'b1;
+            bank_waddr_c = u_idx[gt][WT_TAGE_W-1:2];
+            if (do_alloc_c)     slot_wdata_v = {1'b1, 1'b0, 1'b0, u_tag[gt], (upd_taken ? 3'd4 : 3'd3)};
+            else if (do_prov_c) slot_wdata_v = {1'b1, prov_uhi_n_c, prov_ulo_n_c, u_rd_c[13:3], w_sat_ctr3(u_rd_c[2:0], upd_taken)};
+            else                slot_wdata_v = {u_rd_c[16], dec_du_c[1], dec_du_c[0], u_rd_c[13:0]};
+            bank_wdata_c[17*u_idx[gt][1:0] +: 17] = slot_wdata_v;
+          end else if (wt_age_row_c) begin
+            bank_we_c    = 1'b1;
+            bank_waddr_c = wt_scrub_ptr_q;
+            bank_wdata_c = {u_row_rd_c[67], 1'b0, u_row_rd_c[65:51],
+                            u_row_rd_c[50], 1'b0, u_row_rd_c[48:34],
+                            u_row_rd_c[33], 1'b0, u_row_rd_c[31:17],
+                            u_row_rd_c[16], 1'b0, u_row_rd_c[14:0]};
           end
         end
 
         always_ff @(posedge clk) begin : ff_wt_bank_mem
-          if (do_alloc_c) begin
-            bank_mem_q[u_idx[gt]] <= {1'b0, u_tag[gt], (upd_taken ? 3'd4 : 3'd3)};
-          end else if (do_prov_c) begin
-            bank_mem_q[u_idx[gt]] <= {prov_ulo_n_c, u_rd_c[13:3], w_sat_ctr3(u_rd_c[2:0], upd_taken)};
-          end else if (do_dec_u_c) begin
-            bank_mem_q[u_idx[gt]] <= {dec_du_c[0], u_rd_c[13:0]};
+          if (bank_we_c) begin
+            bank_mem_q[bank_waddr_c] <= bank_wdata_c;
           end
         end
       end
