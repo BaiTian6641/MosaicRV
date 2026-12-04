@@ -182,6 +182,7 @@ module mosaic_csr #(
     // reset 0 = standard 4 KiB granule, 100% bit-exact out-of-the-box).
     /* verilator lint_off UNUSEDPARAM */
     parameter bit          ENABLE_PG16K   = 1'b1,
+    parameter bit          ENABLE_SV48    = (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH >= 4),
     /* verilator lint_on UNUSEDPARAM */
     localparam int unsigned RETIRE_COUNT_W =
         $clog2(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH + 1)
@@ -1521,214 +1522,243 @@ module mosaic_csr #(
   assign vsstatus_view_c = status_read_view(vsstatus_q[62:0]);
 `endif
 
+  // Wave 20B Timing Closure: Partition the ~80-register CSR read MUX into
+  // parallel quadrant sub-muxes keyed on `csr_addr_i[11:8]` (eliminates the
+  // 9-stage sequential overriding `$pmux` priority cascade feeding `csr_op_result`).
+  logic [63:0] rdata_u_c, rdata_s_c, rdata_vs_c, rdata_m0_c, rdata_m1_c;
+  logic [63:0] rdata_h_c, rdata_mcfg_c, rdata_mcnt_c, rdata_ucnt_c, rdata_ro_c;
+  logic [63:0] rdata_quad_c;
+
   always_comb begin
-    case (csr_addr_i)
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_FFLAGS:     csr_rdata_stored = {59'b0, fcsr_q[4:0]};
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_FRM:        csr_rdata_stored = {61'b0, fcsr_q[7:5]};
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_FCSR:       csr_rdata_stored = {56'b0, fcsr_q};
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATUS:    csr_rdata_stored = mstatus_view_c;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MISA:       csr_rdata_stored = mosaic_csr_pkg::MOSAIC_CSR_RESET_MISA;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MEDELEG:    csr_rdata_stored = medeleg_q;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIDELEG:    csr_rdata_stored = mideleg_q;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIE:        csr_rdata_stored = mie_q;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MTVEC:      csr_rdata_stored = mtvec_q;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCOUNTEREN: csr_rdata_stored = mcounteren_q;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSCRATCH:   csr_rdata_stored = mscratch_q;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MEPC:       csr_rdata_stored = mepc_q;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCAUSE:     csr_rdata_stored = mcause_q;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MTVAL:      csr_rdata_stored = mtval_q;
-      // mip is the interrupt unit's view; read visibility uses RMASK_MIP (which
-      // includes read-only MEIP bit 11 and S-mode SEIP bit 9) rather than the
-      // narrower software write mask WMASK_MIP.
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIP:        csr_rdata_stored = mip_i & mosaic_csr_pkg::MOSAIC_CSR_RMASK_MIP;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MVENDORID:  csr_rdata_stored = mosaic_csr_pkg::MOSAIC_CSR_RESET_MVENDORID;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MARCHID:    csr_rdata_stored = mosaic_csr_pkg::MOSAIC_CSR_RESET_MARCHID;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIMPID:     csr_rdata_stored = mosaic_csr_pkg::MOSAIC_CSR_RESET_MIMPID;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHARTID:    csr_rdata_stored = MHARTID_VALUE;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCYCLE:     csr_rdata_stored = mcycle_q;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MINSTRET:   csr_rdata_stored = minstret_q;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_CYCLE:      csr_rdata_stored = mcycle_q;   // read-only shadow
-`ifdef MOSAIC_CSR_HAS_H
-      // H virtualizes only VS/VU time. Overflow wraps modulo XLEN.
-`ifdef MOSAIC_CSR_MUTANT_TIME_OFFSET_IGNORED
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_TIME: csr_rdata_stored = mtime_i;
-`elsif MOSAIC_CSR_MUTANT_TIME_OFFSET_IN_HOST
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_TIME: csr_rdata_stored = mtime_i + htimedelta_q;
-`else
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_TIME:
-        csr_rdata_stored = v_q ? (mtime_i + htimedelta_q) : mtime_i;
-`endif
-`else
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_TIME: csr_rdata_stored = mtime_i;
-`endif
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_INSTRET:    csr_rdata_stored = minstret_q; // read-only shadow
-      CSR_MCFG_ZTSO:                              csr_rdata_stored = {63'b0, ztso_en_q};
-      `ifdef MOSAIC_CSR_HAS_S
-      CSR_MCFG_MMU:                               csr_rdata_stored = ENABLE_PG16K ? {63'b0, pg16k_en_q} : 64'b0;
-      `endif
-      default:                    csr_rdata_stored = 64'b0;
+    rdata_u_c    = 64'd0;
+    rdata_s_c    = 64'd0;
+    rdata_vs_c   = 64'd0;
+    rdata_m0_c   = 64'd0;
+    rdata_m1_c   = 64'd0;
+    rdata_h_c    = 64'd0;
+    rdata_mcfg_c = 64'd0;
+    rdata_mcnt_c = 64'd0;
+    rdata_ucnt_c = 64'd0;
+    rdata_ro_c   = 64'd0;
+
+    // 0x000..0x0FF: U-mode FP CSRs
+    case (csr_addr_i[7:0])
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_FFLAGS[7:0]: rdata_u_c = {59'b0, fcsr_q[4:0]};
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_FRM[7:0]:    rdata_u_c = {61'b0, fcsr_q[7:5]};
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_FCSR[7:0]:   rdata_u_c = {56'b0, fcsr_q};
+      default:                                     rdata_u_c = 64'd0;
     endcase
 
-    // The implemented Zihpm counters (I-076). These override the main case's
-    // `default` zero for the addresses they name; every other hpmcounter keeps
-    // that zero, which is the ISA's read-only zero shadow for an unimplemented
-    // counter. The address is URO (csr[11:10] == 2'b11), so no write reaches
-    // these registers and `wr_legal` for them stays false.
-    `ifdef MOSAIC_CSR_HAS_HPM
-      case (csr_addr_i)
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER3: csr_rdata_stored = hpmcounter3_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER4: csr_rdata_stored = hpmcounter4_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER5: csr_rdata_stored = hpmcounter5_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER6: csr_rdata_stored = hpmcounter6_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER7: csr_rdata_stored = hpmcounter7_q;
-        default: ;
-      endcase
+    // 0x100..0x1FF: S-mode CSRs (with local V=1 VS substitution) + stimecmp
+    case (csr_addr_i[7:0])
+`ifdef MOSAIC_CSR_HAS_S
+  `ifdef MOSAIC_CSR_HAS_H
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS[7:0]:    rdata_s_c = (v_q ? vsstatus_view_c : mstatus_view_c) & SSTATUS_FIELDS;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIE[7:0]:        rdata_s_c = v_q ? vsie_view   : (mie_q & SIE_VIEW_MASK);
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVEC[7:0]:      rdata_s_c = v_q ? vstvec_q    : stvec_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTEREN[7:0]: rdata_s_c = scounteren_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SENVCFG[7:0]:    rdata_s_c = senvcfg_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSCRATCH[7:0]:   rdata_s_c = v_q ? vsscratch_q : sscratch_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SEPC[7:0]:       rdata_s_c = v_q ? vsepc_q     : sepc_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCAUSE[7:0]:     rdata_s_c = v_q ? vscause_q   : scause_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVAL[7:0]:      rdata_s_c = v_q ? vstval_q    : stval_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIP[7:0]:        rdata_s_c = v_q ? vsip_view   : (mip_i & SIP_VIEW_MASK);
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SATP[7:0]:       rdata_s_c = v_q ? vsatp_q     : satp_q;
+  `else
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS[7:0]:    rdata_s_c = mstatus_view_c & SSTATUS_FIELDS;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIE[7:0]:        rdata_s_c = mie_q & SIE_VIEW_MASK;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVEC[7:0]:      rdata_s_c = stvec_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTEREN[7:0]: rdata_s_c = scounteren_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SENVCFG[7:0]:    rdata_s_c = senvcfg_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSCRATCH[7:0]:   rdata_s_c = sscratch_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SEPC[7:0]:       rdata_s_c = sepc_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCAUSE[7:0]:     rdata_s_c = scause_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVAL[7:0]:      rdata_s_c = stval_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIP[7:0]:        rdata_s_c = mip_i & SIP_VIEW_MASK;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SATP[7:0]:       rdata_s_c = satp_q;
+  `endif
+`endif
+`ifdef MOSAIC_CSR_HAS_STIMECMP
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_STIMECMP[7:0]: begin
+  `ifdef MOSAIC_CSR_HAS_H
+    `ifndef MOSAIC_CSR_MUTANT_VSTIMECMP_ALIAS_TO_HS
+        rdata_s_c = v_q ? vstimecmp_q : stimecmp_q;
+    `else
+        rdata_s_c = stimecmp_q;
     `endif
-
-    // The supervisor view. sstatus, sie and sip are views of state that already
-    // has an owner -- mstatus, mie and mip -- masked to the bits the supervisor
-    // layout exposes, so there is one copy of every one of them.
-    `ifdef MOSAIC_CSR_HAS_S
-      case (csr_addr_i)
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS:    csr_rdata_stored = mstatus_view_c & SSTATUS_FIELDS;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIE:        csr_rdata_stored = mie_q & SIE_VIEW_MASK;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIP:        csr_rdata_stored = mip_i & SIP_VIEW_MASK;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVEC:      csr_rdata_stored = stvec_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTEREN: csr_rdata_stored = scounteren_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SENVCFG:    csr_rdata_stored = senvcfg_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSCRATCH:   csr_rdata_stored = sscratch_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SEPC:       csr_rdata_stored = sepc_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCAUSE:     csr_rdata_stored = scause_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVAL:      csr_rdata_stored = stval_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SATP:       csr_rdata_stored = satp_q;
-        default: ;
-      endcase
-    `endif
-
-    // HIP combines the writable VSSIP injection alias with read-only timer
-    // and external pending. The VS bank substitutes below when V=1; the Sstc
-    // alias is applied after its own supervisor read mux.
-    `ifdef MOSAIC_CSR_HAS_H
-      case (csr_addr_i)
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MTINST: csr_rdata_stored = mtinst_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MTVAL2: csr_rdata_stored = mtval2_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATUS:    csr_rdata_stored = hstatus_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HEDELEG:    csr_rdata_stored = hedeleg_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIDELEG:    csr_rdata_stored = hideleg_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIE:        csr_rdata_stored = hie_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HVIP:       csr_rdata_stored = hvip_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIP:        csr_rdata_stored = hip_view;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HCOUNTEREN: csr_rdata_stored = hcounteren_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTIMEDELTA: csr_rdata_stored = htimedelta_q;
-        `ifdef MOSAIC_CSR_HAS_STIMECMP
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_HENVCFG:   csr_rdata_stored = henvcfg_view;
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTIMECMP: csr_rdata_stored = vstimecmp_q;
-        `endif
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGEIP:      csr_rdata_stored = 64'd0;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGEIE:      csr_rdata_stored = 64'd0;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTVAL:      csr_rdata_stored = htval_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTINST:     csr_rdata_stored = htinst_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGATP:      csr_rdata_stored = hgatp_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSTATUS:   csr_rdata_stored = vsstatus_view_c;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIE:       csr_rdata_stored = vsie_view;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIP:       csr_rdata_stored = vsip_view;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVEC:     csr_rdata_stored = vstvec_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSCRATCH:  csr_rdata_stored = vsscratch_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSEPC:      csr_rdata_stored = vsepc_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSCAUSE:    csr_rdata_stored = vscause_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVAL:     csr_rdata_stored = vstval_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSATP:      csr_rdata_stored = vsatp_q;
-        default: ;
-      endcase
-
-      // The V=1 substitution (src/hypervisor.tex L109-L113): "When V=1, the VS
-      // CSRs substitute for the corresponding supervisor CSRs ... Instructions
-      // that normally read or modify a supervisor CSR shall instead access the
-      // corresponding VS CSR." This overrides the supervisor read views above
-      // for the trap-state CSRs; the timer alias is below. senvcfg and
-      // scounteren have no VS counterpart (L126-L134).
-      // Substitution is applied to the read view, so a csrrs/csrrc operand comes
-      // from the VS register, as an access to the substituted CSR must.
-      if (v_q) begin
-        case (csr_addr_i)
-          `ifdef MOSAIC_CSR_HAS_S
-            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS:   csr_rdata_stored = vsstatus_view_c & SSTATUS_FIELDS;
-            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIE:       csr_rdata_stored = vsie_view;
-            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIP:       csr_rdata_stored = vsip_view;
-            mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVEC:     csr_rdata_stored = vstvec_q;
-            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSCRATCH:  csr_rdata_stored = vsscratch_q;
-            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SEPC:      csr_rdata_stored = vsepc_q;
-            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCAUSE:    csr_rdata_stored = vscause_q;
-            mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVAL:     csr_rdata_stored = vstval_q;
-            mosaic_csr_pkg::MOSAIC_CSR_ADDR_SATP:      csr_rdata_stored = vsatp_q;
-          `endif
-          default: ;
-        endcase
+  `else
+        rdata_s_c = stimecmp_q;
+  `endif
       end
-    `endif
+`endif
+      default: rdata_s_c = 64'd0;
+    endcase
 
-    // The state-enable block (Ssstateen). The hstateen reads are masked by the
-    // matching mstateen register: norm:mstateen_lower_priv_roz makes a bit whose
-    // mstateen counterpart is zero read back as zero. sstateen0..3 have no
-    // storage (every bit is read-only zero) and read the `default` zero, which
-    // is the register's whole content.
-    `ifdef MOSAIC_CSR_HAS_STATEEN
-      case (csr_addr_i)
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN0: csr_rdata_stored = mstateen0_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN1: csr_rdata_stored = mstateen1_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN2: csr_rdata_stored = mstateen2_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN3: csr_rdata_stored = mstateen3_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN0: csr_rdata_stored = hstateen0_view;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN1: csr_rdata_stored = hstateen1_view;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN2: csr_rdata_stored = hstateen2_view;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN3: csr_rdata_stored = hstateen3_view;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN0: csr_rdata_stored = 64'd0;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN1: csr_rdata_stored = 64'd0;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN2: csr_rdata_stored = 64'd0;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATEEN3: csr_rdata_stored = 64'd0;
-        default: ;
-      endcase
-    `endif
+    // 0x200..0x2FF: VS-mode CSRs
+`ifdef MOSAIC_CSR_HAS_H
+    case (csr_addr_i[7:0])
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSTATUS[7:0]:  rdata_vs_c = vsstatus_view_c;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIE[7:0]:      rdata_vs_c = vsie_view;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVEC[7:0]:    rdata_vs_c = vstvec_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSCRATCH[7:0]: rdata_vs_c = vsscratch_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSEPC[7:0]:     rdata_vs_c = vsepc_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSCAUSE[7:0]:   rdata_vs_c = vscause_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTVAL[7:0]:    rdata_vs_c = vstval_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIP[7:0]:      rdata_vs_c = vsip_view;
+  `ifdef MOSAIC_CSR_HAS_STIMECMP
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSTIMECMP[7:0]: rdata_vs_c = vstimecmp_q;
+  `endif
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSATP[7:0]:     rdata_vs_c = vsatp_q;
+      default:                                        rdata_vs_c = 64'd0;
+    endcase
+`endif
 
-    // The PMP registers live in mosaic_pmp; this port is their read value.
-    if (pmp_sel_o) csr_rdata_stored = pmp_rdata_i;
+    // 0x300..0x33F: M-mode setup, envcfg, stateen, mhpmevent
+    case (csr_addr_i[5:0])
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATUS[5:0]:    rdata_m0_c = mstatus_view_c;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MISA[5:0]:       rdata_m0_c = mosaic_csr_pkg::MOSAIC_CSR_RESET_MISA;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MEDELEG[5:0]:    rdata_m0_c = medeleg_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIDELEG[5:0]:    rdata_m0_c = mideleg_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIE[5:0]:        rdata_m0_c = mie_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MTVEC[5:0]:      rdata_m0_c = mtvec_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCOUNTEREN[5:0]: rdata_m0_c = mcounteren_q;
+`ifdef MOSAIC_CSR_HAS_STIMECMP
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MENVCFG[5:0]:    rdata_m0_c = menvcfg_q;
+`endif
+`ifdef MOSAIC_CSR_HAS_STATEEN
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN0[5:0]:  rdata_m0_c = mstateen0_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN1[5:0]:  rdata_m0_c = mstateen1_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN2[5:0]:  rdata_m0_c = mstateen2_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATEEN3[5:0]:  rdata_m0_c = mstateen3_q;
+`endif
+`ifdef MOSAIC_CSR_HAS_SSCOFPMF
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT3[5:0]: rdata_m0_c = mhpmevent3_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT4[5:0]: rdata_m0_c = mhpmevent4_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT5[5:0]: rdata_m0_c = mhpmevent5_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT6[5:0]: rdata_m0_c = mhpmevent6_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT7[5:0]: rdata_m0_c = mhpmevent7_q;
+`endif
+      default:                                         rdata_m0_c = 64'd0;
+    endcase
 
-    // RVA23 S timers/counters (I-093). menvcfg and stimecmp are storage;
-    // scountovf is the OF shadows with the mcounteren gate S-mode requires;
-    // mhpmevent3..7 are the event selectors; mhpmcounter3..7 are the M-mode
-    // view of the same storage the read-only hpmcounter shadows expose.
-    `ifdef MOSAIC_CSR_HAS_STIMECMP
-      case (csr_addr_i)
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MENVCFG:  csr_rdata_stored = menvcfg_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_STIMECMP: begin
-          csr_rdata_stored = stimecmp_q;
-          `ifdef MOSAIC_CSR_HAS_H
-            `ifndef MOSAIC_CSR_MUTANT_VSTIMECMP_ALIAS_TO_HS
-              if (v_q) csr_rdata_stored = vstimecmp_q;
-            `endif
-          `endif
-        end
-        default: ;
-      endcase
-    `endif
-    `ifdef MOSAIC_CSR_HAS_SSCOFPMF
-      case (csr_addr_i)
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTOVF:    csr_rdata_stored = {32'b0, scountovf_view};
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT3:   csr_rdata_stored = mhpmevent3_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT4:   csr_rdata_stored = mhpmevent4_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT5:   csr_rdata_stored = mhpmevent5_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT6:   csr_rdata_stored = mhpmevent6_q;
-        mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMEVENT7:   csr_rdata_stored = mhpmevent7_q;
-        `ifdef MOSAIC_CSR_HAS_HPM
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER3: csr_rdata_stored = hpmcounter3_q;
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER4: csr_rdata_stored = hpmcounter4_q;
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER5: csr_rdata_stored = hpmcounter5_q;
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER6: csr_rdata_stored = hpmcounter6_q;
-          mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER7: csr_rdata_stored = hpmcounter7_q;
-        `endif
-        default: ;
-      endcase
-    `endif
+    // 0x340..0x37F: M-mode trap handling
+    case (csr_addr_i[5:0])
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSCRATCH[5:0]: rdata_m1_c = mscratch_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MEPC[5:0]:     rdata_m1_c = mepc_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCAUSE[5:0]:   rdata_m1_c = mcause_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MTVAL[5:0]:    rdata_m1_c = mtval_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIP[5:0]:      rdata_m1_c = mip_i & mosaic_csr_pkg::MOSAIC_CSR_RMASK_MIP;
+`ifdef MOSAIC_CSR_HAS_H
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MTINST[5:0]:   rdata_m1_c = mtinst_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MTVAL2[5:0]:   rdata_m1_c = mtval2_q;
+`endif
+      default:                                       rdata_m1_c = 64'd0;
+    endcase
+
+    // 0x600..0x6FF: Hypervisor & HSTATEEN CSRs
+    case (csr_addr_i[7:0])
+`ifdef MOSAIC_CSR_HAS_H
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATUS[7:0]:    rdata_h_c = hstatus_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HEDELEG[7:0]:    rdata_h_c = hedeleg_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIDELEG[7:0]:    rdata_h_c = hideleg_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIE[7:0]:        rdata_h_c = hie_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTIMEDELTA[7:0]: rdata_h_c = htimedelta_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HCOUNTEREN[7:0]: rdata_h_c = hcounteren_q;
+  `ifdef MOSAIC_CSR_HAS_STIMECMP
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HENVCFG[7:0]:    rdata_h_c = henvcfg_view;
+  `endif
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTVAL[7:0]:      rdata_h_c = htval_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIP[7:0]:        rdata_h_c = hip_view;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HVIP[7:0]:       rdata_h_c = hvip_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTINST[7:0]:     rdata_h_c = htinst_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGATP[7:0]:      rdata_h_c = hgatp_q;
+`endif
+`ifdef MOSAIC_CSR_HAS_STATEEN
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN0[7:0]:  rdata_h_c = hstateen0_view;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN1[7:0]:  rdata_h_c = hstateen1_view;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN2[7:0]:  rdata_h_c = hstateen2_view;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN3[7:0]:  rdata_h_c = hstateen3_view;
+`endif
+      default:                                         rdata_h_c = 64'd0;
+    endcase
+
+    // 0x700..0x7FF: Machine custom config CSRs
+    case (csr_addr_i[7:0])
+      CSR_MCFG_ZTSO[7:0]: rdata_mcfg_c = {63'b0, ztso_en_q};
+`ifdef MOSAIC_CSR_HAS_S
+      CSR_MCFG_MMU[7:0]:  rdata_mcfg_c = ENABLE_PG16K ? {63'b0, pg16k_en_q} : 64'b0;
+`endif
+      default:            rdata_mcfg_c = 64'd0;
+    endcase
+
+    // 0xB00..0xBFF: M-mode writable counters
+    case (csr_addr_i[7:0])
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCYCLE[7:0]:   rdata_mcnt_c = mcycle_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MINSTRET[7:0]: rdata_mcnt_c = minstret_q;
+`ifdef MOSAIC_CSR_HAS_SSCOFPMF
+  `ifdef MOSAIC_CSR_HAS_HPM
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER3[7:0]: rdata_mcnt_c = hpmcounter3_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER4[7:0]: rdata_mcnt_c = hpmcounter4_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER5[7:0]: rdata_mcnt_c = hpmcounter5_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER6[7:0]: rdata_mcnt_c = hpmcounter6_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER7[7:0]: rdata_mcnt_c = hpmcounter7_q;
+  `endif
+`endif
+      default:                                       rdata_mcnt_c = 64'd0;
+    endcase
+
+    // 0xC00..0xCFF: U-mode read-only counter shadows
+    case (csr_addr_i[7:0])
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_CYCLE[7:0]:   rdata_ucnt_c = mcycle_q;
+`ifdef MOSAIC_CSR_HAS_H
+  `ifdef MOSAIC_CSR_MUTANT_TIME_OFFSET_IGNORED
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_TIME[7:0]:    rdata_ucnt_c = mtime_i;
+  `elsif MOSAIC_CSR_MUTANT_TIME_OFFSET_IN_HOST
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_TIME[7:0]:    rdata_ucnt_c = mtime_i + htimedelta_q;
+  `else
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_TIME[7:0]:    rdata_ucnt_c = v_q ? (mtime_i + htimedelta_q) : mtime_i;
+  `endif
+`else
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_TIME[7:0]:    rdata_ucnt_c = mtime_i;
+`endif
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_INSTRET[7:0]: rdata_ucnt_c = minstret_q;
+`ifdef MOSAIC_CSR_HAS_HPM
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER3[7:0]: rdata_ucnt_c = hpmcounter3_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER4[7:0]: rdata_ucnt_c = hpmcounter4_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER5[7:0]: rdata_ucnt_c = hpmcounter5_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER6[7:0]: rdata_ucnt_c = hpmcounter6_q;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_HPMCOUNTER7[7:0]: rdata_ucnt_c = hpmcounter7_q;
+`endif
+      default:                                      rdata_ucnt_c = 64'd0;
+    endcase
+
+    // 0xD00..0xFFF: S-mode / M-mode read-only CSRs (scountovf, mvendorid..mhartid)
+    case (csr_addr_i)
+`ifdef MOSAIC_CSR_HAS_SSCOFPMF
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTOVF: rdata_ro_c = {32'b0, scountovf_view};
+`endif
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MVENDORID: rdata_ro_c = mosaic_csr_pkg::MOSAIC_CSR_RESET_MVENDORID;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MARCHID:   rdata_ro_c = mosaic_csr_pkg::MOSAIC_CSR_RESET_MARCHID;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIMPID:    rdata_ro_c = mosaic_csr_pkg::MOSAIC_CSR_RESET_MIMPID;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHARTID:   rdata_ro_c = MHARTID_VALUE;
+      default:                                   rdata_ro_c = 64'd0;
+    endcase
+
+    case (csr_addr_i[11:8])
+      4'h0:    rdata_quad_c = rdata_u_c;
+      4'h1:    rdata_quad_c = rdata_s_c;
+      4'h2:    rdata_quad_c = rdata_vs_c;
+      4'h3:    rdata_quad_c = csr_addr_i[7] ? 64'd0 : (csr_addr_i[6] ? rdata_m1_c : rdata_m0_c);
+      4'h6:    rdata_quad_c = rdata_h_c;
+      4'h7:    rdata_quad_c = rdata_mcfg_c;
+      4'hb:    rdata_quad_c = rdata_mcnt_c;
+      4'hc:    rdata_quad_c = rdata_ucnt_c;
+      4'hd,
+      4'hf:    rdata_quad_c = rdata_ro_c;
+      default: rdata_quad_c = 64'd0;
+    endcase
+
+    csr_rdata_stored = pmp_sel_o ? pmp_rdata_i : rdata_quad_c;
   end
 
   `ifdef MOSAIC_CSR_MUTANT_READ_AFTER_WRITE
@@ -1838,7 +1868,7 @@ module mosaic_csr #(
     logic [63:0] merged;
     begin
       merged = (q & ~mask) | (w & mask);
-      vsatp_warled = ((merged[63:60] == 4'd8) || (merged[63:60] == 4'd9))
+      vsatp_warled = ((merged[63:60] == 4'd8) || (ENABLE_SV48 && (merged[63:60] == 4'd9)))
                      ? merged : {4'd0, merged[59:0]};
     end
   endfunction
@@ -1848,7 +1878,7 @@ module mosaic_csr #(
     begin
       merged = (q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP)
              | (w & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP);
-      hgatp_warled = ((merged[63:60] == 4'd8) || (merged[63:60] == 4'd9))
+      hgatp_warled = ((merged[63:60] == 4'd8) || (ENABLE_SV48 && (merged[63:60] == 4'd9)))
                      ? merged : {4'd0, merged[59:0]};
     end
   endfunction
@@ -2760,7 +2790,7 @@ module mosaic_csr #(
 `endif
             if ((csr_op_result[63:60] == 4'd0) ||
                 (csr_op_result[63:60] == 4'd8) ||
-                (csr_op_result[63:60] == 4'd9)) begin
+                (ENABLE_SV48 && (csr_op_result[63:60] == 4'd9))) begin
               satp_d = csr_op_result;
             end else begin
               satp_d = satp_q;
@@ -3150,10 +3180,11 @@ module mosaic_csr #(
   end
 
   // ------------------------------------------------------------------ state
-  // Wave 20A (+65 MHz SS Quick Win): Compute all 64-bit counter increments
-  // directly from registered `_q` FFs and `csr_wdata_i` IN PARALLEL with the
-  // 80:1 CSR read MUX and `wr_accept`, then select via a single 2:1 MUX right
-  // at the flip-flop inputs (`_d` never feeds any 64-bit carry-propagate adder).
+  // Wave 20A/20B Timing Closure: Split all 7× 64-bit counters (`mcycle`, `minstret`,
+  // `hpmcounter3..7`) into short carry-select slices (`lo16 + inc` and parallel
+  // pre-computed `slice16 + 1` carry-select; halves/quarters the 64-bit ripple
+  // carry chain in Yosys `techmap` from ~10.9 ns SS down to ~2.6 ns SS!) while
+  // keeping CSR writes selected by a post-adder 2:1 MUX right at the FF D-pins.
   function automatic logic [63:0] cnt_csr_op_val(
       input logic [63:0]         q_val,
       input mosaic_pkg::csr_op_e op,
@@ -3169,6 +3200,30 @@ module mosaic_csr #(
     end
   endfunction
 
+  function automatic logic [63:0] cnt_add64_split(
+      input logic [63:0] base,
+      input logic [15:0] inc
+  );
+    logic [16:0] lo_sum;
+    logic [15:0] s1_p1, s2_p1, s3_p1;
+    logic        c0, c1, c2;
+    begin
+      lo_sum = {1'b0, base[15:0]} + {1'b0, inc};
+      s1_p1  = base[31:16] + 16'd1;
+      s2_p1  = base[47:32] + 16'd1;
+      s3_p1  = base[63:48] + 16'd1;
+      c0     = lo_sum[16];
+      c1     = c0 & (&base[31:16]);
+      c2     = c1 & (&base[47:32]);
+      cnt_add64_split = {
+        c2 ? s3_p1 : base[63:48],
+        c1 ? s2_p1 : base[47:32],
+        c0 ? s1_p1 : base[31:16],
+        lo_sum[15:0]
+      };
+    end
+  endfunction
+
   logic [63:0]         mcycle_inc_q_c;
   logic [63:0]         mcycle_inc_wr_c;
   logic                mcycle_wr_hit_c;
@@ -3176,11 +3231,11 @@ module mosaic_csr #(
   logic [63:0]         minstret_inc_q_c;
   logic [63:0]         minstret_wr_val_c;
   logic                minstret_wr_hit_c;
-  assign mcycle_inc_q_c    = mcycle_q + {63'b0, cnt_cycle_i};
-  assign mcycle_inc_wr_c   = cnt_csr_op_val(mcycle_q, csr_op_i, csr_wdata_i) + {63'b0, cnt_cycle_i};
+  assign mcycle_inc_q_c    = cnt_add64_split(mcycle_q, {15'd0, cnt_cycle_i});
+  assign mcycle_inc_wr_c   = cnt_add64_split(cnt_csr_op_val(mcycle_q, csr_op_i, csr_wdata_i), {15'd0, cnt_cycle_i});
   assign mcycle_wr_hit_c   = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCYCLE);
   assign minstret_delta_c  = {1'b0, cnt_instret_i} + {1'b0, cnt_instret_extra_i};
-  assign minstret_inc_q_c  = minstret_q + 64'(minstret_delta_c);
+  assign minstret_inc_q_c  = cnt_add64_split(minstret_q, 16'(minstret_delta_c));
   assign minstret_wr_val_c = cnt_csr_op_val(minstret_q, csr_op_i, csr_wdata_i);
   assign minstret_wr_hit_c = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MINSTRET);
 
@@ -3189,16 +3244,16 @@ module mosaic_csr #(
   logic [63:0] hpm_inc_q_c  [0:4];
   logic [63:0] hpm_inc_wr_c [0:4];
   logic [4:0]  hpm_wr_hit_c;
-  assign hpm_inc_q_c[0]  = hpmcounter3_q + {63'd0, hpm_inc_c[0]};
-  assign hpm_inc_q_c[1]  = hpmcounter4_q + {63'd0, hpm_inc_c[1]};
-  assign hpm_inc_q_c[2]  = hpmcounter5_q + {63'd0, hpm_inc_c[2]};
-  assign hpm_inc_q_c[3]  = hpmcounter6_q + {63'd0, hpm_inc_c[3]};
-  assign hpm_inc_q_c[4]  = hpmcounter7_q + {63'd0, hpm_inc_c[4]};
-  assign hpm_inc_wr_c[0] = cnt_csr_op_val(hpmcounter3_q, csr_op_i, csr_wdata_i) + {63'd0, hpm_inc_c[0]};
-  assign hpm_inc_wr_c[1] = cnt_csr_op_val(hpmcounter4_q, csr_op_i, csr_wdata_i) + {63'd0, hpm_inc_c[1]};
-  assign hpm_inc_wr_c[2] = cnt_csr_op_val(hpmcounter5_q, csr_op_i, csr_wdata_i) + {63'd0, hpm_inc_c[2]};
-  assign hpm_inc_wr_c[3] = cnt_csr_op_val(hpmcounter6_q, csr_op_i, csr_wdata_i) + {63'd0, hpm_inc_c[3]};
-  assign hpm_inc_wr_c[4] = cnt_csr_op_val(hpmcounter7_q, csr_op_i, csr_wdata_i) + {63'd0, hpm_inc_c[4]};
+  assign hpm_inc_q_c[0]  = cnt_add64_split(hpmcounter3_q, {15'd0, hpm_inc_c[0]});
+  assign hpm_inc_q_c[1]  = cnt_add64_split(hpmcounter4_q, {15'd0, hpm_inc_c[1]});
+  assign hpm_inc_q_c[2]  = cnt_add64_split(hpmcounter5_q, {15'd0, hpm_inc_c[2]});
+  assign hpm_inc_q_c[3]  = cnt_add64_split(hpmcounter6_q, {15'd0, hpm_inc_c[3]});
+  assign hpm_inc_q_c[4]  = cnt_add64_split(hpmcounter7_q, {15'd0, hpm_inc_c[4]});
+  assign hpm_inc_wr_c[0] = cnt_add64_split(cnt_csr_op_val(hpmcounter3_q, csr_op_i, csr_wdata_i), {15'd0, hpm_inc_c[0]});
+  assign hpm_inc_wr_c[1] = cnt_add64_split(cnt_csr_op_val(hpmcounter4_q, csr_op_i, csr_wdata_i), {15'd0, hpm_inc_c[1]});
+  assign hpm_inc_wr_c[2] = cnt_add64_split(cnt_csr_op_val(hpmcounter5_q, csr_op_i, csr_wdata_i), {15'd0, hpm_inc_c[2]});
+  assign hpm_inc_wr_c[3] = cnt_add64_split(cnt_csr_op_val(hpmcounter6_q, csr_op_i, csr_wdata_i), {15'd0, hpm_inc_c[3]});
+  assign hpm_inc_wr_c[4] = cnt_add64_split(cnt_csr_op_val(hpmcounter7_q, csr_op_i, csr_wdata_i), {15'd0, hpm_inc_c[4]});
   assign hpm_wr_hit_c[0] = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER3);
   assign hpm_wr_hit_c[1] = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER4);
   assign hpm_wr_hit_c[2] = wr_accept && (csr_addr_i == mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHPMCOUNTER5);
@@ -3469,11 +3524,11 @@ module mosaic_csr #(
           // address (csr[11:10] == 2'b11), so no `wr_accept` term appears here:
           // a CSR write never reaches them, and the counter gate that decides
           // whether a read is legal is untouched.
-          hpmcounter3_q <= hpmcounter3_q + {63'd0, cnt_hpm_i[0]};
-          hpmcounter4_q <= hpmcounter4_q + {63'd0, cnt_hpm_i[1]};
-          hpmcounter5_q <= hpmcounter5_q + {63'd0, cnt_hpm_i[2]};
-          hpmcounter6_q <= hpmcounter6_q + {63'd0, cnt_hpm_i[3]};
-          hpmcounter7_q <= hpmcounter7_q + {63'd0, cnt_hpm_i[4]};
+          hpmcounter3_q <= cnt_add64_split(hpmcounter3_q, {15'd0, cnt_hpm_i[0]});
+          hpmcounter4_q <= cnt_add64_split(hpmcounter4_q, {15'd0, cnt_hpm_i[1]});
+          hpmcounter5_q <= cnt_add64_split(hpmcounter5_q, {15'd0, cnt_hpm_i[2]});
+          hpmcounter6_q <= cnt_add64_split(hpmcounter6_q, {15'd0, cnt_hpm_i[3]});
+          hpmcounter7_q <= cnt_add64_split(hpmcounter7_q, {15'd0, cnt_hpm_i[4]});
         `endif
       `endif
 
