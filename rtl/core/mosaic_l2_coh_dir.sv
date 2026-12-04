@@ -22,7 +22,9 @@
 
 `default_nettype none
 
+`ifndef MOSAIC_L2_BANK_SV_
 `include "mosaic_l2_bank.sv"
+`endif
 
 module mosaic_l2_coh_dir #(
     parameter int unsigned NUM_MASTERS             = 4,   // 1, 2, 3, 4, 6 (3-Pod), 8

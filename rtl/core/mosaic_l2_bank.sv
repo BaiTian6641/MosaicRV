@@ -36,8 +36,12 @@
 
 `default_nettype none
 
+`ifndef MOSAIC_SRAM_1RW_SV_
 `include "mosaic_sram_1rw.sv"
+`endif
+`ifndef MOSAIC_L2_XOR_COMP_SV_
 `include "mosaic_l2_xor_comp.sv"
+`endif
 
 module mosaic_l2_bank #(
     parameter int unsigned NUM_MASTERS             = 4,   // 1, 2, 3, 4, 6 (3-Pod), 8

@@ -17,7 +17,9 @@
 
 `default_nettype none
 
+`ifndef MOSAIC_ICG_SV_
 `include "mosaic_icg.sv"
+`endif
 
 module mosaic_sram_1r1w #(
     parameter int unsigned DATA_W                  = 64,
