@@ -64,11 +64,16 @@ localparam int unsigned MD_ENTRIES = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;
 localparam int unsigned MD_IDX_W   = mosaic_id_pkg::MOSAIC_ID_W_ROB_INDEX;
 localparam int unsigned MD_TAG_W   = mosaic_id_pkg::MOSAIC_ID_W_PRF_TAG;
 localparam int unsigned MD_GEN_W   = mosaic_id_pkg::MOSAIC_ID_W_PRF_GEN;
+localparam int unsigned MD_IGEN_W  = (mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W <= MD_GEN_W)
+                                   ? mosaic_cfg_pkg::MOSAIC_INT_PRF_TAG_W
+                                   : MD_GEN_W;
 localparam int unsigned MD_RD_W    = 5;
 
 module mosaic_macro_desc #(
-    parameter int unsigned ALLOC_LANES = mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH,
-    parameter int unsigned RET_LANES   = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH
+    parameter int unsigned ALLOC_LANES     = mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH,
+    parameter int unsigned RET_LANES       = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH,
+    parameter bit          KEEP_INSN_TRACE = 1'b1,
+    parameter bit          KEEP_TAG_CTRS   = 1'b0
 ) (
     input  logic                              clk,
     input  logic                              rst,
@@ -110,97 +115,195 @@ module mosaic_macro_desc #(
 );
 
   // ------------------------------------------------------------------ storage
-  // Descriptor data is not reset; `live` is.
-  logic [MD_TAG_W-1:0]   tag_q     [0:MD_ENTRIES-1];
-  logic [MD_GEN_W-1:0]   gen_q     [0:MD_ENTRIES-1];
+  // Descriptor data is unreset (clock-only `always_ff`); `live_q` is reset.
+  logic [MD_IGEN_W-1:0]  gen_q     [0:MD_ENTRIES-1];
   logic [MD_RD_W-1:0]    rd_q      [0:MD_ENTRIES-1];
   logic                  reg_we_q  [0:MD_ENTRIES-1];
   logic                  store_q   [0:MD_ENTRIES-1];
   logic                  special_q [0:MD_ENTRIES-1];
-  logic [2:0]            len_q     [0:MD_ENTRIES-1];
-  logic [31:0]           insn_q    [0:MD_ENTRIES-1];
   logic [MD_ENTRIES-1:0] live_q;
-
-  logic [31:0] write_ctr;
-  logic [31:0] clear_ctr;
-  logic [31:0] live_ctr;
-
-  // ------------------------------------------------------------------- reads
-  // Combinational, gated on the macro's own live bit: a slot nobody has written
-  // since reset reports a zeroed descriptor rather than whatever the storage
-  // powered up with, so the retire payload assembly is total.
-  always_comb begin
-    for (int unsigned p = 0; p < RET_LANES; p++) begin
-      rd_valid[p]    = live_q[rd_index[p]];
-      rd_tag[p]      = rd_valid[p] ? tag_q[rd_index[p]]  : '0;
-      rd_gen[p]      = rd_valid[p] ? gen_q[rd_index[p]]  : '0;
-      rd_rd[p]       = rd_valid[p] ? rd_q[rd_index[p]]   : '0;
-      rd_reg_we[p]   = rd_valid[p] && reg_we_q[rd_index[p]];
-      rd_is_store[p] = rd_valid[p] && store_q[rd_index[p]];
-      rd_special[p]  = rd_valid[p] && special_q[rd_index[p]];
-      rd_len[p]      = rd_valid[p] ? len_q[rd_index[p]]  : '0;
-      rd_insn[p]     = rd_valid[p] ? insn_q[rd_index[p]] : '0;
-    end
-  end
 
   // ------------------------------------------------------------- next state
   // One whole next-state vector, so a same-cycle write and clear to one index
   // has a single answer (the write wins) instead of two non-blocking
   // assignments racing.
   logic [MD_ENTRIES-1:0] live_d;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [31:0] write_count;
   logic [31:0] clear_count;
+  /* verilator lint_on UNUSEDSIGNAL */
 
   always_comb begin
-    live_d = live_q;
+    live_d      = live_q;
     clear_count = 32'd0;
     write_count = 32'd0;
     for (int unsigned p = 0; p < RET_LANES; p++) begin
       if (clr_valid[p]) begin
         live_d[clr_index[p]] = 1'b0;
-        clear_count = clear_count + 32'd1;
+        clear_count          = clear_count + 32'd1;
       end
     end
     // Allocation last: it is the newer statement.
     for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
       if (wr_valid[p]) begin
         live_d[wr_index[p]] = 1'b1;
-        write_count = write_count + 32'd1;
+        write_count         = write_count + 32'd1;
       end
     end
   end
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk) begin : md_live_ff
     if (rst) begin
-      live_q    <= {MD_ENTRIES{1'b0}};
-      write_ctr <= 32'd0;
-      clear_ctr <= 32'd0;
-      live_ctr  <= 32'd0;
+      live_q <= {MD_ENTRIES{1'b0}};
     end else begin
       live_q <= live_d;
+    end
+  end
 
-      for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
-        if (wr_valid[p]) begin
-          tag_q[wr_index[p]]    <= wr_tag[p];
-          gen_q[wr_index[p]]    <= wr_gen[p];
-          rd_q[wr_index[p]]     <= wr_rd[p];
-          reg_we_q[wr_index[p]] <= wr_reg_we[p];
-          store_q[wr_index[p]]  <= wr_is_store[p];
-          special_q[wr_index[p]] <= wr_special[p];
-          len_q[wr_index[p]]    <= wr_len[p];
-          insn_q[wr_index[p]]   <= wr_insn[p];
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic _unused_wr_gen_hi;
+  always_comb begin
+    _unused_wr_gen_hi = 1'b0;
+    for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
+      _unused_wr_gen_hi ^= ^wr_gen[p];
+    end
+  end
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  always_ff @(posedge clk) begin : md_core_pay_ff
+    for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
+      if (wr_valid[p]) begin
+        gen_q[wr_index[p]]     <= wr_gen[p][MD_IGEN_W-1:0];
+        rd_q[wr_index[p]]      <= wr_rd[p];
+        reg_we_q[wr_index[p]]  <= wr_reg_we[p];
+        store_q[wr_index[p]]   <= wr_is_store[p];
+        special_q[wr_index[p]] <= wr_special[p];
+      end
+    end
+  end
+
+  always_comb begin
+    for (int unsigned p = 0; p < RET_LANES; p++) begin
+      rd_valid[p]    = live_q[rd_index[p]];
+      rd_gen[p]      = rd_valid[p] ? MD_GEN_W'(gen_q[rd_index[p]]) : '0;
+      rd_rd[p]       = rd_valid[p] ? rd_q[rd_index[p]]             : '0;
+      rd_reg_we[p]   = rd_valid[p] && reg_we_q[rd_index[p]];
+      rd_is_store[p] = rd_valid[p] && store_q[rd_index[p]];
+      rd_special[p]  = rd_valid[p] && special_q[rd_index[p]];
+    end
+  end
+
+  generate
+    if (KEEP_TAG_CTRS) begin : g_keep_tag_ctrs
+      logic [MD_TAG_W-1:0] tag_q [0:MD_ENTRIES-1];
+      logic [31:0]         write_ctr;
+      logic [31:0]         clear_ctr;
+
+      always_ff @(posedge clk) begin : md_tag_pay_ff
+        for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
+          if (wr_valid[p]) begin
+            tag_q[wr_index[p]] <= wr_tag[p];
+          end
         end
       end
 
-      write_ctr <= write_ctr + write_count;
-      clear_ctr <= clear_ctr + clear_count;
-      live_ctr  <= live_ctr + write_count - clear_count;
-    end
-  end
+      always_ff @(posedge clk) begin : md_tag_ctr_ff
+        if (rst) begin
+          write_ctr <= 32'd0;
+          clear_ctr <= 32'd0;
+        end else begin
+          write_ctr <= write_ctr + write_count;
+          clear_ctr <= clear_ctr + clear_count;
+        end
+      end
 
-  assign o_write_ctr = write_ctr;
-  assign o_clear_ctr = clear_ctr;
-  assign o_live_ctr  = live_ctr;
+      always_comb begin
+        for (int unsigned p = 0; p < RET_LANES; p++) begin
+          rd_tag[p] = live_q[rd_index[p]] ? tag_q[rd_index[p]] : '0;
+        end
+      end
+      assign o_write_ctr = write_ctr;
+      assign o_clear_ctr = clear_ctr;
+    end else begin : g_no_tag_ctrs
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic _unused_wr_tag;
+      always_comb begin
+        _unused_wr_tag = 1'b0;
+        for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
+          _unused_wr_tag ^= ^wr_tag[p];
+        end
+      end
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      always_comb begin
+        for (int unsigned p = 0; p < RET_LANES; p++) begin
+          rd_tag[p] = '0;
+        end
+      end
+      assign o_write_ctr = 32'd0;
+      assign o_clear_ctr = 32'd0;
+    end
+
+    if (KEEP_INSN_TRACE) begin : g_keep_insn_trace
+      logic [2:0]  len_q  [0:MD_ENTRIES-1];
+      logic [31:0] insn_q [0:MD_ENTRIES-1];
+      logic [31:0] live_ctr;
+
+      always_ff @(posedge clk) begin : md_trace_pay_ff
+        for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
+          if (wr_valid[p]) begin
+            len_q[wr_index[p]]  <= wr_len[p];
+            insn_q[wr_index[p]] <= wr_insn[p];
+          end
+        end
+      end
+
+      always_ff @(posedge clk) begin : md_live_ctr_ff
+        if (rst) begin
+          live_ctr <= 32'd0;
+        end else begin
+          live_ctr <= live_ctr + write_count - clear_count;
+        end
+      end
+
+      always_comb begin
+        for (int unsigned p = 0; p < RET_LANES; p++) begin
+          rd_len[p]  = live_q[rd_index[p]] ? len_q[rd_index[p]]  : '0;
+          rd_insn[p] = live_q[rd_index[p]] ? insn_q[rd_index[p]] : '0;
+        end
+      end
+      assign o_live_ctr = live_ctr;
+    end else begin : g_slim_rs2_only
+      // Retain only 5-bit `rs2` (`insn[24:20]`) needed functionally by Zacas
+      // `amocas.q` at retirement; prune the remaining 27 insn + 3 len trace bits.
+      logic [4:0] rs2_q [0:MD_ENTRIES-1];
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic _unused_wr_trace;
+      always_comb begin
+        _unused_wr_trace = 1'b0;
+        for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
+          _unused_wr_trace ^= (^wr_len[p]) ^ (^wr_insn[p][31:25]) ^ (^wr_insn[p][19:0]);
+        end
+      end
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      always_ff @(posedge clk) begin : md_rs2_pay_ff
+        for (int unsigned p = 0; p < ALLOC_LANES; p++) begin
+          if (wr_valid[p]) begin
+            rs2_q[wr_index[p]] <= wr_insn[p][24:20];
+          end
+        end
+      end
+
+      always_comb begin
+        for (int unsigned p = 0; p < RET_LANES; p++) begin
+          rd_len[p]  = 3'd0;
+          rd_insn[p] = live_q[rd_index[p]] ? {7'd0, rs2_q[rd_index[p]], 20'd0} : 32'd0;
+        end
+      end
+      assign o_live_ctr = 32'd0;
+    end
+  endgenerate
 
 endmodule : mosaic_macro_desc
 

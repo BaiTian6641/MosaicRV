@@ -88,11 +88,12 @@
 `resetall
 
 module mosaic_vec_chain #(
-    parameter int unsigned VLEN    = 128,
-    parameter int unsigned ELEN    = 64,
-    parameter int unsigned GEN_W   = 7,
-    parameter int unsigned GROUP_W = 5,
-    parameter int unsigned PACKETS = 1
+    parameter int unsigned VLEN              = 128,
+    parameter int unsigned ELEN              = 64,
+    parameter int unsigned GEN_W             = 7,
+    parameter int unsigned GROUP_W           = 5,
+    parameter int unsigned PACKETS           = 1,
+    parameter bit          CHAIN_DATA_BUF_EN = 1'b1
 ) (
     input  logic                     clk_i,
     input  logic                     rst_i,
@@ -183,19 +184,10 @@ module mosaic_vec_chain #(
   logic                fault_q;
   logic [6:0]          fault_elem_q;
   logic [VLEN-1:0]     rdq_q;
-  logic [ELEN-1:0]     buf_q [VLEN];
-
-  logic                c_valid_q [2];
-  logic [GEN_W-1:0]    c_gen_q   [2];
-  logic [GROUP_W-1:0]  c_vs_q    [2];
-  logic [7:0]          c_vl_q    [2];
-  logic [VLEN-1:0]     c_read_q  [2];
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic [15:0]         accept_ctr_q;
   logic [15:0]         refuse_ctr_q;
-  logic [15:0]         fwd_ctr_q;
-  logic [15:0]         stall_ctr_q;
   /* verilator lint_on UNUSEDSIGNAL */
 
   // ------------------------------------------------- producer packet identity
@@ -234,118 +226,199 @@ module mosaic_vec_chain #(
   assign o_accept_valid_o = pkt_ok_c;
   assign o_accept_index_o = p_wr_index_i;
 
-  // ---------------------------------------------------- consumer readiness
-  logic c0_rdy_c;
-  logic c1_rdy_c;
-  logic c0_gen_ok_c;
-  logic c1_gen_ok_c;
-  logic c0_idx_ok_c;
-  logic c1_idx_ok_c;
-  logic c0_acc_c;
-  logic c1_acc_c;
+  logic war_go_c;
+  assign war_go_c = war_valid_i && war_grant_o;
 
-  /* verilator lint_off UNUSEDSIGNAL */
-  // R1: element-granular readiness.  `chain_en_i = 0` is the safe control: the
-  // consumer waits for the producer's whole macro instead of one element.
-  logic c0_elem_rdy_c;
-  logic c1_elem_rdy_c;
-  assign c0_elem_rdy_c = rdq_q[c0_req_index_i];
-  assign c1_elem_rdy_c = rdq_q[c1_req_index_i];
+  generate
+    if (CHAIN_DATA_BUF_EN) begin : g_chain_data_buf
+      logic [ELEN-1:0]     buf_q     [VLEN];
+      logic                c_valid_q [2];
+      logic [GEN_W-1:0]    c_gen_q   [2];
+      logic [GROUP_W-1:0]  c_vs_q    [2];
+      logic [7:0]          c_vl_q    [2];
+      logic [VLEN-1:0]     c_read_q  [2];
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [15:0]         fwd_ctr_q;
+      logic [15:0]         stall_ctr_q;
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      // ---------------------------------------------------- consumer readiness
+      logic c0_rdy_c;
+      logic c1_rdy_c;
+      logic c0_gen_ok_c;
+      logic c1_gen_ok_c;
+      logic c0_idx_ok_c;
+      logic c1_idx_ok_c;
+      logic c0_acc_c;
+      logic c1_acc_c;
+
+      /* verilator lint_off UNUSEDSIGNAL */
+      // R1: element-granular readiness.  `chain_en_i = 0` is the safe control: the
+      // consumer waits for the producer's whole macro instead of one element.
+      logic c0_elem_rdy_c;
+      logic c1_elem_rdy_c;
+      assign c0_elem_rdy_c = rdq_q[c0_req_index_i];
+      assign c1_elem_rdy_c = rdq_q[c1_req_index_i];
 `ifdef MOSAIC_VEC_CHAIN_MUTANT_MACRO_READY
-  // NEGATIVE CONTROL: a macro-level ready bit -- one element written makes the
-  // whole producing macro look ready, so a consumer reads an element its
-  // producer has not written (the card's first fail mode).
-  assign c0_rdy_c = chain_en_i ? (|rdq_q) : done_q;
-  assign c1_rdy_c = chain_en_i ? (|rdq_q) : done_q;
+      // NEGATIVE CONTROL: a macro-level ready bit -- one element written makes the
+      // whole producing macro look ready, so a consumer reads an element its
+      // producer has not written (the card's first fail mode).
+      assign c0_rdy_c = chain_en_i ? (|rdq_q) : done_q;
+      assign c1_rdy_c = chain_en_i ? (|rdq_q) : done_q;
 `else
-  assign c0_rdy_c = chain_en_i ? c0_elem_rdy_c : done_q;
-  assign c1_rdy_c = chain_en_i ? c1_elem_rdy_c : done_q;
+      assign c0_rdy_c = chain_en_i ? c0_elem_rdy_c : done_q;
+      assign c1_rdy_c = chain_en_i ? c1_elem_rdy_c : done_q;
 `endif
-  /* verilator lint_on UNUSEDSIGNAL */
+      /* verilator lint_on UNUSEDSIGNAL */
 
-  assign c0_gen_ok_c = (c_gen_q[0] == gen_q);
-  assign c1_gen_ok_c = (c_gen_q[1] == gen_q);
-  assign c0_idx_ok_c = ({1'b0, c0_req_index_i} < c_vl_q[0]);
-  assign c1_idx_ok_c = ({1'b0, c1_req_index_i} < c_vl_q[1]);
+      assign c0_gen_ok_c = (c_gen_q[0] == gen_q);
+      assign c1_gen_ok_c = (c_gen_q[1] == gen_q);
+      assign c0_idx_ok_c = ({1'b0, c0_req_index_i} < c_vl_q[0]);
+      assign c1_idx_ok_c = ({1'b0, c1_req_index_i} < c_vl_q[1]);
 
-  assign c0_acc_c = c0_req_valid_i && c_valid_q[0] && valid_q && c0_gen_ok_c &&
-                    c0_idx_ok_c && c0_rdy_c;
-  assign c1_acc_c = c1_req_valid_i && c_valid_q[1] && valid_q && c1_gen_ok_c &&
-                    c1_idx_ok_c && c1_rdy_c;
+      assign c0_acc_c = c0_req_valid_i && c_valid_q[0] && valid_q && c0_gen_ok_c &&
+                        c0_idx_ok_c && c0_rdy_c;
+      assign c1_acc_c = c1_req_valid_i && c_valid_q[1] && valid_q && c1_gen_ok_c &&
+                        c1_idx_ok_c && c1_rdy_c;
 
-  assign c0_req_accept_o = c0_acc_c;
-  assign c1_req_accept_o = c1_acc_c;
-  assign c0_rdy_o        = c0_rdy_c;
-  assign c1_rdy_o        = c1_rdy_c;
+      assign c0_req_accept_o  = c0_acc_c;
+      assign c1_req_accept_o  = c1_acc_c;
+      assign c0_rdy_o         = c0_rdy_c;
+      assign c1_rdy_o         = c1_rdy_c;
+      assign c0_alloc_ready_o = !c_valid_q[0];
+      assign c1_alloc_ready_o = !c_valid_q[1];
 
-  assign c0_alloc_ready_o = !c_valid_q[0];
-  assign c1_alloc_ready_o = !c_valid_q[1];
-
-  // R4: the forwarded value is the requested element's own slot.
+      // R4: the forwarded value is the requested element's own slot.
 `ifdef MOSAIC_VEC_CHAIN_MUTANT_REORDER
-  // NEGATIVE CONTROL: the forwarding path returns the neighbouring element, so
-  // the element-order contract inside one macro is broken.
-  assign c0_data_o = buf_q[c0_req_index_i + 7'd1];
-  assign c1_data_o = buf_q[c1_req_index_i + 7'd1];
+      // NEGATIVE CONTROL: the forwarding path returns the neighbouring element, so
+      // the element-order contract inside one macro is broken.
+      assign c0_data_o = buf_q[c0_req_index_i + 7'd1];
+      assign c1_data_o = buf_q[c1_req_index_i + 7'd1];
 `else
-  assign c0_data_o = buf_q[c0_req_index_i];
-  assign c1_data_o = buf_q[c1_req_index_i];
+      assign c0_data_o = buf_q[c0_req_index_i];
+      assign c1_data_o = buf_q[c1_req_index_i];
 `endif
 
-  // ----------------------------------------------------- source lifetime
-  // R3.  A hold on element i exists while a registered consumer still needs
-  // element i of the group it holds as a source and has not read it.  The
-  // element-granular overwrite grant and the whole-group release are the
-  // element-wise and group-wise views of the same fact.
-  logic c0_hold_war_c;
-  logic c1_hold_war_c;
-  logic c0_hold_any_c;
-  logic c1_hold_any_c;
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic hold_war_c;
-  /* verilator lint_on UNUSEDSIGNAL */
+      // ----------------------------------------------------- source lifetime
+      logic c0_hold_war_c;
+      logic c1_hold_war_c;
+      logic c0_hold_any_c;
+      logic c1_hold_any_c;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic hold_war_c;
+      /* verilator lint_on UNUSEDSIGNAL */
 
-  assign c0_hold_war_c = c_valid_q[0] && (c_vs_q[0] == war_vd_i) &&
-                         ({1'b0, war_elem_i} < c_vl_q[0]) && !c_read_q[0][war_elem_i];
-  assign c1_hold_war_c = c_valid_q[1] && (c_vs_q[1] == war_vd_i) &&
-                         ({1'b0, war_elem_i} < c_vl_q[1]) && !c_read_q[1][war_elem_i];
-  assign hold_war_c    = c0_hold_war_c || c1_hold_war_c;
+      assign c0_hold_war_c = c_valid_q[0] && (c_vs_q[0] == war_vd_i) &&
+                             ({1'b0, war_elem_i} < c_vl_q[0]) && !c_read_q[0][war_elem_i];
+      assign c1_hold_war_c = c_valid_q[1] && (c_vs_q[1] == war_vd_i) &&
+                             ({1'b0, war_elem_i} < c_vl_q[1]) && !c_read_q[1][war_elem_i];
+      assign hold_war_c    = c0_hold_war_c || c1_hold_war_c;
 
-  always_comb begin
-    c0_hold_any_c = 1'b0;
-    c1_hold_any_c = 1'b0;
-    for (int unsigned i = 0; i < VLEN; i++) begin
-      if (c_valid_q[0] && (c_vs_q[0] == vd_q) && (8'(i) < c_vl_q[0]) &&
-          !c_read_q[0][i]) c0_hold_any_c = 1'b1;
-      if (c_valid_q[1] && (c_vs_q[1] == vd_q) && (8'(i) < c_vl_q[1]) &&
-          !c_read_q[1][i]) c1_hold_any_c = 1'b1;
-    end
-  end
+      always_comb begin
+        c0_hold_any_c = 1'b0;
+        c1_hold_any_c = 1'b0;
+        for (int unsigned i = 0; i < VLEN; i++) begin
+          if (c_valid_q[0] && (c_vs_q[0] == vd_q) && (8'(i) < c_vl_q[0]) &&
+              !c_read_q[0][i]) c0_hold_any_c = 1'b1;
+          if (c_valid_q[1] && (c_vs_q[1] == vd_q) && (8'(i) < c_vl_q[1]) &&
+              !c_read_q[1][i]) c1_hold_any_c = 1'b1;
+        end
+      end
 
 `ifdef MOSAIC_VEC_CHAIN_MUTANT_WAR_RELEASE
-  // NEGATIVE CONTROL: the release fires when some other reader is free,
-  // ignoring the reader whose element read is still outstanding.
-  assign war_grant_o      = war_valid_i && valid_q && !(c0_hold_war_c && c1_hold_war_c);
-  assign src_release_ok_o = valid_q && !(c0_hold_any_c && c1_hold_any_c);
+      // NEGATIVE CONTROL: the release fires when some other reader is free,
+      // ignoring the reader whose element read is still outstanding.
+      assign war_grant_o      = war_valid_i && valid_q && !(c0_hold_war_c && c1_hold_war_c);
+      assign src_release_ok_o = valid_q && !(c0_hold_any_c && c1_hold_any_c);
 `else
-  assign war_grant_o      = war_valid_i && valid_q && !hold_war_c;
-  assign src_release_ok_o = valid_q && !c0_hold_any_c && !c1_hold_any_c;
+      assign war_grant_o      = war_valid_i && valid_q && !hold_war_c;
+      assign src_release_ok_o = valid_q && !c0_hold_any_c && !c1_hold_any_c;
 `endif
 
-  // ------------------------------------------------------------------ state
-  logic c0_alloc_go_c;
-  logic c1_alloc_go_c;
-  logic c0_fin_go_c;
-  logic c1_fin_go_c;
-  logic war_go_c;
-  logic stall_c;
+      logic c0_alloc_go_c;
+      logic c1_alloc_go_c;
+      logic c0_fin_go_c;
+      logic c1_fin_go_c;
+      logic stall_c;
 
-  assign c0_alloc_go_c = c0_alloc_valid_i && c0_alloc_ready_o;
-  assign c1_alloc_go_c = c1_alloc_valid_i && c1_alloc_ready_o;
-  assign c0_fin_go_c   = c0_finish_i;
-  assign c1_fin_go_c   = c1_finish_i;
-  assign war_go_c      = war_valid_i && war_grant_o;
-  assign stall_c       = (c0_req_valid_i && !c0_acc_c) || (c1_req_valid_i && !c1_acc_c);
+      assign c0_alloc_go_c = c0_alloc_valid_i && c0_alloc_ready_o;
+      assign c1_alloc_go_c = c1_alloc_valid_i && c1_alloc_ready_o;
+      assign c0_fin_go_c   = c0_finish_i;
+      assign c1_fin_go_c   = c1_finish_i;
+      assign stall_c       = (c0_req_valid_i && !c0_acc_c) || (c1_req_valid_i && !c1_acc_c);
+
+      always_ff @(posedge clk_i) begin
+        if (rst_i) begin
+          for (int unsigned i = 0; i < VLEN; i++) buf_q[i] <= {ELEN{1'b0}};
+          for (int unsigned c = 0; c < 2; c++) begin
+            c_valid_q[c] <= 1'b0;
+            c_gen_q[c]   <= {GEN_W{1'b0}};
+            c_vs_q[c]    <= {GROUP_W{1'b0}};
+            c_vl_q[c]    <= 8'd0;
+            c_read_q[c]  <= {VLEN{1'b0}};
+          end
+          fwd_ctr_q   <= 16'd0;
+          stall_ctr_q <= 16'd0;
+        end else begin
+          for (int unsigned p = 0; p < PACKETS; p++) begin
+            if (pkt_ok_c[p]) begin
+              buf_q[p_wr_index_i[p*7 +: 7]] <= p_wr_data_i[p*ELEN +: ELEN];
+            end
+          end
+          if (war_go_c) begin
+            buf_q[war_elem_i] <= war_data_i;
+          end
+          if (c0_alloc_go_c) begin
+            c_valid_q[0] <= 1'b1;
+            c_gen_q[0]   <= c0_gen_i;
+            c_vs_q[0]    <= c0_vs_i;
+            c_vl_q[0]    <= c0_vl_i;
+            c_read_q[0]  <= {VLEN{1'b0}};
+          end
+          if (c1_alloc_go_c) begin
+            c_valid_q[1] <= 1'b1;
+            c_gen_q[1]   <= c1_gen_i;
+            c_vs_q[1]    <= c1_vs_i;
+            c_vl_q[1]    <= c1_vl_i;
+            c_read_q[1]  <= {VLEN{1'b0}};
+          end
+          if (c0_fin_go_c) c_valid_q[0] <= 1'b0;
+          if (c1_fin_go_c) c_valid_q[1] <= 1'b0;
+          if (c0_acc_c) c_read_q[0][c0_req_index_i] <= 1'b1;
+          if (c1_acc_c) c_read_q[1][c1_req_index_i] <= 1'b1;
+          if ((c0_acc_c || c1_acc_c) && chain_en_i && !done_q) begin
+            fwd_ctr_q <= fwd_ctr_q + 16'd1;
+          end
+          if (stall_c) stall_ctr_q <= stall_ctr_q + 16'd1;
+        end
+      end
+
+      assign o_fwd_ctr_o   = fwd_ctr_q;
+      assign o_stall_ctr_o = stall_ctr_q;
+    end else begin : g_no_chain_data_buf
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic _unused_chain_buf_inputs;
+      assign _unused_chain_buf_inputs = &{
+          1'b0, p_wr_data_i,
+          c0_alloc_valid_i, c0_gen_i, c0_vs_i, c0_vl_i, c0_req_valid_i, c0_finish_i,
+          c1_alloc_valid_i, c1_gen_i, c1_vs_i, c1_vl_i, c1_req_valid_i, c1_finish_i,
+          war_vd_i, war_data_i
+      };
+      /* verilator lint_on UNUSEDSIGNAL */
+      assign c0_alloc_ready_o = 1'b1;
+      assign c1_alloc_ready_o = 1'b1;
+      assign c0_req_accept_o  = 1'b0;
+      assign c1_req_accept_o  = 1'b0;
+      assign c0_rdy_o         = chain_en_i ? rdq_q[c0_req_index_i] : done_q;
+      assign c1_rdy_o         = chain_en_i ? rdq_q[c1_req_index_i] : done_q;
+      assign c0_data_o        = {ELEN{1'b0}};
+      assign c1_data_o        = {ELEN{1'b0}};
+      assign war_grant_o      = war_valid_i && valid_q;
+      assign src_release_ok_o = valid_q;
+      assign o_fwd_ctr_o      = 16'd0;
+      assign o_stall_ctr_o    = 16'd0;
+    end
+  endgenerate
 
   always_ff @(posedge clk_i) begin
     if (rst_i) begin
@@ -357,18 +430,8 @@ module mosaic_vec_chain #(
       fault_q      <= 1'b0;
       fault_elem_q <= 7'd0;
       rdq_q        <= {VLEN{1'b0}};
-      for (int unsigned i = 0; i < VLEN; i++) buf_q[i] <= {ELEN{1'b0}};
-      for (int unsigned c = 0; c < 2; c++) begin
-        c_valid_q[c] <= 1'b0;
-        c_gen_q[c]   <= {GEN_W{1'b0}};
-        c_vs_q[c]    <= {GROUP_W{1'b0}};
-        c_vl_q[c]    <= 8'd0;
-        c_read_q[c]  <= {VLEN{1'b0}};
-      end
       accept_ctr_q <= 16'd0;
       refuse_ctr_q <= 16'd0;
-      fwd_ctr_q    <= 16'd0;
-      stall_ctr_q  <= 16'd0;
     end else begin
       // ---- producer ------------------------------------------------------
       if (p_cancel_i) begin
@@ -385,40 +448,17 @@ module mosaic_vec_chain #(
         fault_elem_q <= p_fault_elem_i;
       end
 
-      // Distinct accepted packets update distinct data and readiness slots.
+      // Distinct accepted packets update distinct readiness slots.
       for (int unsigned p = 0; p < PACKETS; p++) begin
         if (pkt_ok_c[p]) begin
           rdq_q[p_wr_index_i[p*7 +: 7]] <= 1'b1;
-          buf_q[p_wr_index_i[p*7 +: 7]] <= p_wr_data_i[p*ELEN +: ELEN];
         end
       end
 
-      // A granted overwrite lands the successor's value in the element slot.
+      // A granted overwrite sets readiness in the element slot.
       if (war_go_c) begin
         rdq_q[war_elem_i] <= 1'b1;
-        buf_q[war_elem_i] <= war_data_i;
       end
-
-      // ---- consumers -----------------------------------------------------
-      if (c0_alloc_go_c) begin
-        c_valid_q[0] <= 1'b1;
-        c_gen_q[0]   <= c0_gen_i;
-        c_vs_q[0]    <= c0_vs_i;
-        c_vl_q[0]    <= c0_vl_i;
-        c_read_q[0]  <= {VLEN{1'b0}};
-      end
-      if (c1_alloc_go_c) begin
-        c_valid_q[1] <= 1'b1;
-        c_gen_q[1]   <= c1_gen_i;
-        c_vs_q[1]    <= c1_vs_i;
-        c_vl_q[1]    <= c1_vl_i;
-        c_read_q[1]  <= {VLEN{1'b0}};
-      end
-      if (c0_fin_go_c) c_valid_q[0] <= 1'b0;
-      if (c1_fin_go_c) c_valid_q[1] <= 1'b0;
-      // A read discharges exactly that consumer's hold on that element.
-      if (c0_acc_c) c_read_q[0][c0_req_index_i] <= 1'b1;
-      if (c1_acc_c) c_read_q[1][c1_req_index_i] <= 1'b1;
 
       // ---- allocate last, so a same-cycle cancel-and-allocate installs the
       //      new macro (the ordering is stated, not incidental) --------------
@@ -436,10 +476,6 @@ module mosaic_vec_chain #(
       // ---- counters ------------------------------------------------------
       accept_ctr_q <= accept_ctr_q + accept_count_c;
       refuse_ctr_q <= refuse_ctr_q + refuse_count_c;
-      if ((c0_acc_c || c1_acc_c) && chain_en_i && !done_q) begin
-        fwd_ctr_q <= fwd_ctr_q + 16'd1;
-      end
-      if (stall_c) stall_ctr_q <= stall_ctr_q + 16'd1;
     end
   end
 
@@ -454,8 +490,6 @@ module mosaic_vec_chain #(
   assign o_ready_o          = rdq_q;
   assign o_pkt_accept_ctr_o = accept_ctr_q;
   assign o_pkt_refuse_ctr_o = refuse_ctr_q;
-  assign o_fwd_ctr_o        = fwd_ctr_q;
-  assign o_stall_ctr_o      = stall_ctr_q;
 
 endmodule : mosaic_vec_chain
 

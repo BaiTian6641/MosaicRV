@@ -238,17 +238,27 @@ module mosaic_vec_restart #(
 
   // ---------------------------------------------------- derived: element end
   // the exclusive end of this run's elements, one rule per mode, mirroring the
-  // packetizer's own `elem_end`
+  // packetizer's own `elem_end` without synthesizable `$div` or `$mul` cells:
+  // SEW in bits is strictly power-of-two `1 << (vsew + 3)` (`{8, 16, 32, 64}`),
+  // so `VLEN / SEW_bits` is `VLEN >> sew_sh` and `run_nf_q * elems_per_reg` is
+  // a 4-term shift-add.
   int unsigned sew_l;
-  int unsigned be;
+  logic [2:0]  sew_sh;
+  logic [7:0]  elems_per_reg_c;
+  logic [7:0]  whole_elems_c;
   logic [7:0]  elem_end_c;
   always_comb begin
-    // cfg_vtype_i[5:3] is the RVV 1.0 vsew field (0..3); log2(SEW) = vsew + 3.
-    sew_l = int'(cfg_vtype_i[5:3]) + 3;
-    be    = ((sew_l >= 3) && (sew_l <= 6) && ((1 << sew_l) <= int'(ELEN)))
-                ? (1 << sew_l) : 1;
+    // cfg_vtype_i[5:3] is the RVV 1.0 vsew field (0..7); log2(SEW_bits) = vsew + 3.
+    sew_l  = int'(cfg_vtype_i[5:3]) + 3;
+    sew_sh = ((sew_l >= 3) && (sew_l <= 6) && ((1 << sew_l) <= int'(ELEN)))
+                 ? sew_l[2:0] : 3'd0;
+    elems_per_reg_c = 8'(VLEN >> sew_sh);
+    whole_elems_c   = (run_nf_q[0] ? elems_per_reg_c : 8'd0) +
+                      (run_nf_q[1] ? {elems_per_reg_c[6:0], 1'b0} : 8'd0) +
+                      (run_nf_q[2] ? {elems_per_reg_c[5:0], 2'b00} : 8'd0) +
+                      (run_nf_q[3] ? {elems_per_reg_c[4:0], 3'b000} : 8'd0);
     case (run_mode_q)
-      LM_WHOLE: elem_end_c = 8'(int'(run_nf_q) * (int'(VLEN) / int'(be)));
+      LM_WHOLE: elem_end_c = whole_elems_c;
       LM_MASK:  elem_end_c = 8'((int'(run_vl_q) + 7) >> 3);
       default:  elem_end_c = run_vl_q;
     endcase

@@ -86,6 +86,16 @@ package w4_chimera_mpu_pkg;
   localparam bit          W4_STD_GENERATE_UNCONV       = 1'b1;
   localparam bit          W4_130NM_GENERATE_UNCONV     = 1'b0;
 
+  // Wave 20B Track 3: Inline core buffer geometry profiles (W4_STD untouched)
+  localparam int unsigned W4_STD_FE_LBUF_LINES         = 128;
+  localparam int unsigned W4_130NM_FE_LBUF_LINES       = 4;
+  localparam int unsigned W4_STD_LB_DEPTH              = 16;
+  localparam int unsigned W4_130NM_LB_DEPTH            = 16;
+  localparam int unsigned W4_STD_BPU_UPD_N             = 32;
+  localparam int unsigned W4_130NM_BPU_UPD_N           = 16;
+  localparam int unsigned W4_STD_FE_PF_N               = 32;
+  localparam int unsigned W4_130NM_FE_PF_N             = 16;
+
   // Mandatory product feature invariants for W4-Chimera-MPU
   localparam bit          W4_VEC_ENABLE      = 1'b1; // Mandatory RVV 1.0
   localparam bit          W4_ENABLE_PRED     = 1'b0; // Single shared BPU (no dup in u_fetch)
@@ -182,6 +192,46 @@ package w4_chimera_mpu_pkg;
       case (sku)
         SKU_130NM: w4_sku_generate_unconv = W4_130NM_GENERATE_UNCONV;
         default:   w4_sku_generate_unconv = W4_STD_GENERATE_UNCONV;
+      endcase
+    end
+  endfunction
+
+  // Helper: Inline fetch line-buffer total lines for the selected SKU
+  function automatic int unsigned w4_sku_fe_lbuf_lines(input w4_sku_e sku);
+    begin
+      case (sku)
+        SKU_130NM: w4_sku_fe_lbuf_lines = W4_130NM_FE_LBUF_LINES;
+        default:   w4_sku_fe_lbuf_lines = W4_STD_FE_LBUF_LINES;
+      endcase
+    end
+  endfunction
+
+  // Helper: Inline loop-buffer row depth for the selected SKU
+  function automatic int unsigned w4_sku_lb_depth(input w4_sku_e sku);
+    begin
+      case (sku)
+        SKU_130NM: w4_sku_lb_depth = W4_130NM_LB_DEPTH;
+        default:   w4_sku_lb_depth = W4_STD_LB_DEPTH;
+      endcase
+    end
+  endfunction
+
+  // Helper: Inline BPU training FIFO depth for the selected SKU
+  function automatic int unsigned w4_sku_bpu_upd_n(input w4_sku_e sku);
+    begin
+      case (sku)
+        SKU_130NM: w4_sku_bpu_upd_n = W4_130NM_BPU_UPD_N;
+        default:   w4_sku_bpu_upd_n = W4_STD_BPU_UPD_N;
+      endcase
+    end
+  endfunction
+
+  // Helper: Inline frontend prediction FIFO depth for the selected SKU
+  function automatic int unsigned w4_sku_fe_pf_n(input w4_sku_e sku);
+    begin
+      case (sku)
+        SKU_130NM: w4_sku_fe_pf_n = W4_130NM_FE_PF_N;
+        default:   w4_sku_fe_pf_n = W4_STD_FE_PF_N;
       endcase
     end
   endfunction
