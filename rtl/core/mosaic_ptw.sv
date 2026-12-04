@@ -224,6 +224,10 @@ module mosaic_ptw #(
     input  logic        xl_mxr_i,
     input  logic        xl_pbmte_i,
     input  logic        pg16k_en_i = 1'b0,
+    // Svadu (hardware A/D update enable; 0 preserves exact Svade fault semantics)
+    // and Svvptc (never cache negative/invalid PTEs).
+    input  logic        adue_en_i   = 1'b0,
+    input  logic        svvptc_en_i = 1'b0,
 
     // A redirect or a context change withdraws the request. Level-sensitive.
     input  logic        xl_cancel_i,
@@ -273,6 +277,14 @@ module mosaic_ptw #(
     output logic [31:0] o_cancel_ctr,   // walks cancelled
     output logic [63:0] o_last_fault_cause,
     output logic [63:0] o_last_fault_tval
+`ifdef MOSAIC_FORMAL_OBS
+    ,
+    output logic [2:0]  f_state_o,
+    output logic        f_adue_o,
+    output logic        f_is_store_o,
+    output logic        f_pte_a_o,
+    output logic        f_pte_d_o
+`endif
 );
 
   // The access class, as the requester labels it.
@@ -287,12 +299,14 @@ module mosaic_ptw #(
   localparam logic [3:0] SATP_MODE_SV39 = 4'd8;
   localparam logic [3:0] SATP_MODE_SV48 = 4'd9;
 
-  // Svade leaves no compare-and-set loop: there is no step 7 update, so the
-  // walk ends at ST_COMPOSE or at a fault.
+  // Under Svade (`adue_en_i=0`) the walk stops at a page fault on clear A/D.
+  // Under Svadu (`adue_en_i=1`) ST_AD_UPD performs the atomic PTE A/D writeback
+  // over the PTE request/response handshake before proceeding to ST_COMPOSE.
   typedef enum logic [2:0] {
     ST_IDLE     = 3'd0,
     ST_READ     = 3'd1,   // offering a PTE read and taking its response
-    ST_EVAL     = 3'd2,   // steps 3-6 and Svade's step 7 on the PTE just read
+    ST_EVAL     = 3'd2,   // steps 3-6 and step 7 A/D check on the PTE just read
+    ST_AD_UPD   = 3'd3,   // Svadu: atomic PTE A/D bit writeback handshake
     ST_COMPOSE  = 3'd5,   // step 8
     ST_DONE     = 3'd6    // holding the result for the requester
   } state_e;
@@ -316,6 +330,10 @@ module mosaic_ptw #(
   logic        gstage_q;
   logic        sv48_q;
   logic        pg16k_q;
+  logic        adue_q;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic        svvptc_q;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [1:0]  leaf_level_q;
   logic [1:0]  perm_kind_q;
   logic        pbmte_q;
@@ -565,18 +583,24 @@ module mosaic_ptw #(
   assign xl_pbmt_o      = pbmt_q;
   assign xl_bare_o      = bare_q;
 
-  // Reads are offered while `ST_READ` still needs its beat. Svade performs no
-  // PTE write at all, so `pte_req_we_o` is tied low and the write payload is a
-  // constant: the port is read-only in this implementation.
+  // Reads are offered while `ST_READ` still needs its beat; under Svadu
+  // (`adue_en_i=1`), `ST_AD_UPD` issues an atomic 8-byte PTE A/D writeback.
+  logic        pte_is_ad_wr_c;
+  logic [63:0] pte_ad_wdata_c;
+  assign pte_is_ad_wr_c = (state_q == ST_AD_UPD);
+  assign pte_ad_wdata_c = pte_q | 64'h0000_0000_0000_0040 |
+                          ((perm_kind_q == KIND_STORE) ? 64'h0000_0000_0000_0080 : 64'd0);
+
 `ifdef MOSAIC_PTW_MUTANT_CANCEL_DROP
-  assign pte_req_valid_o = !cancel_pending_q & !beat_sent_q & (state_q == ST_READ);
+  assign pte_req_valid_o = !cancel_pending_q & !beat_sent_q &
+                           ((state_q == ST_READ) || pte_is_ad_wr_c);
 `else
-  assign pte_req_valid_o = !beat_sent_q && (state_q == ST_READ);
+  assign pte_req_valid_o = !beat_sent_q && ((state_q == ST_READ) || pte_is_ad_wr_c);
 `endif
-  assign pte_req_we_o    = 1'b0;
+  assign pte_req_we_o    = pte_is_ad_wr_c;
   assign pte_req_addr_o  = pte_addr_c;
-  assign pte_req_wdata_o = 64'd0;
-  assign pte_req_wstrb_o = 8'h00;
+  assign pte_req_wdata_o = pte_is_ad_wr_c ? pte_ad_wdata_c : 64'd0;
+  assign pte_req_wstrb_o = pte_is_ad_wr_c ? 8'hFF : 8'h00;
 
   // The response is always taken: the walker owns the single outstanding beat
   // and has nowhere else to put it.
@@ -592,6 +616,13 @@ module mosaic_ptw #(
   assign o_last_fault_cause = EXPORT_LEAF_LEVEL ? {leaf_level_q, last_fault_cause_q[61:0]}
                                                 : last_fault_cause_q;
   assign o_last_fault_tval  = last_fault_tval_q;
+`ifdef MOSAIC_FORMAL_OBS
+  assign f_state_o    = state_q;
+  assign f_adue_o     = adue_q;
+  assign f_is_store_o = (perm_kind_q == KIND_STORE);
+  assign f_pte_a_o    = pte_q[6];
+  assign f_pte_d_o    = pte_q[7];
+`endif
 
   // ==========================================================================
   // The state machine
@@ -617,6 +648,8 @@ module mosaic_ptw #(
       gstage_q         <= 1'b0;
       sv48_q           <= 1'b0;
       pg16k_q          <= 1'b0;
+      adue_q           <= 1'b0;
+      svvptc_q         <= 1'b0;
       leaf_level_q     <= 2'd0;
       perm_kind_q      <= KIND_LOAD;
       pbmte_q          <= 1'b0;
@@ -655,6 +688,8 @@ module mosaic_ptw #(
             gstage_q     <= xl_gstage_i;
             sv48_q       <= req_is_sv48_c;
             pg16k_q      <= req_pg16k_c;
+            adue_q       <= adue_en_i;
+            svvptc_q     <= svvptc_en_i;
             leaf_level_q <= 2'd0;
             perm_kind_q  <= (xl_perm_kind_i == 2'b11) ? xl_kind_i : xl_perm_kind_i;
             pbmte_q      <= xl_pbmte_i;
@@ -861,18 +896,30 @@ module mosaic_ptw #(
               state_q     <= ST_DONE;
 `endif
             end else if (ad_fault_c) begin
-              // Svade step 9: A=0, or a store with D=0, is a page fault of the
-              // original access type. No PTE write is performed.
-              pa_q           <= 64'd0;
-              fault_q        <= 1'b1;
-              cause_q        <= page_cause_c;
-              bare_q         <= 1'b0;
-              rsp_valid_q    <= 1'b1;
-              fault_ctr_q    <= fault_ctr_q + 32'd1;
-              ad_fault_ctr_q <= ad_fault_ctr_q + 32'd1;
-              last_fault_cause_q <= {60'd0, page_cause_c};
-              last_fault_tval_q  <= va_q;
-              state_q        <= ST_DONE;
+              if (adue_q) begin
+`ifdef MOSAIC_PTW_MUTANT_SVADU_NO_WRITE
+                // NEGATIVE CONTROL (Svadu): skips atomic PTE writeback to memory!
+                pte_q   <= pte_ad_wdata_c;
+                state_q <= ST_COMPOSE;
+`else
+                // Svadu step 9: perform atomic PTE A/D writeback over PTE port.
+                beat_sent_q <= 1'b0;
+                state_q     <= ST_AD_UPD;
+`endif
+              end else begin
+                // Svade step 9: A=0, or a store with D=0, is a page fault of the
+                // original access type. No PTE write is performed.
+                pa_q           <= 64'd0;
+                fault_q        <= 1'b1;
+                cause_q        <= page_cause_c;
+                bare_q         <= 1'b0;
+                rsp_valid_q    <= 1'b1;
+                fault_ctr_q    <= fault_ctr_q + 32'd1;
+                ad_fault_ctr_q <= ad_fault_ctr_q + 32'd1;
+                last_fault_cause_q <= {60'd0, page_cause_c};
+                last_fault_tval_q  <= va_q;
+                state_q        <= ST_DONE;
+              end
             end else begin
               state_q <= ST_COMPOSE;
             end
@@ -891,6 +938,40 @@ module mosaic_ptw #(
             level_q     <= level_q - 2'd1;
             table_ppn_q <= pte_ppn_q;
             state_q     <= ST_READ;
+          end
+        end
+
+        // ------------------------------------------------------------------
+        // Step 7 (Svadu): atomic PTE A/D bit writeback handshake.
+        ST_AD_UPD: begin
+          if (beat_sent_q && pte_rsp_valid_i) begin
+            beat_sent_q <= 1'b0;
+            if (cancel_pending_q || xl_cancel_i) begin
+              cancel_pending_q <= 1'b0;
+              rsp_valid_q      <= 1'b0;
+              cancel_ctr_q     <= cancel_ctr_q + 32'd1;
+              state_q          <= ST_IDLE;
+            end else if (pte_rsp_fault_i) begin
+              pa_q               <= 64'd0;
+              fault_q            <= 1'b1;
+              cause_q            <= access_cause_c;
+              bare_q             <= 1'b0;
+              rsp_valid_q        <= 1'b1;
+              fault_ctr_q        <= fault_ctr_q + 32'd1;
+              last_fault_cause_q <= {60'd0, access_cause_c};
+              last_fault_tval_q  <= va_q;
+              state_q            <= ST_DONE;
+            end else begin
+              pte_q   <= pte_ad_wdata_c;
+              state_q <= ST_COMPOSE;
+            end
+          end else begin
+            if (xl_cancel_i) begin
+              cancel_pending_q <= 1'b1;
+            end
+            if (!beat_sent_q && pte_req_ready_i) begin
+              beat_sent_q <= 1'b1;
+            end
           end
         end
 

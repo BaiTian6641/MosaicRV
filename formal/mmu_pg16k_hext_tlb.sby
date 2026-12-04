@@ -1,0 +1,120 @@
+[tasks]
+bmc_tlb64
+prove_tlb64
+cover_tlb64
+bmc_ptw2
+prove_ptw2
+cover_ptw2
+bmc_svadu
+prove_svadu
+cover_svadu
+bmc_smepmp
+prove_smepmp
+cover_smepmp
+mutant_tlb_ignore_vmid
+mutant_tlb_hfence_noop
+mutant_tlb_svvptc_neg_cache
+mutant_ptw2_max_level
+mutant_ptw_svadu_no_write
+mutant_pmp_smepmp_mml_ignored
+
+[options]
+bmc_tlb64: mode bmc
+bmc_tlb64: depth 14
+bmc_tlb64: aigsmt none
+prove_tlb64: mode prove
+prove_tlb64: depth 3
+cover_tlb64: mode cover
+cover_tlb64: depth 13
+bmc_ptw2: mode bmc
+bmc_ptw2: depth 24
+prove_ptw2: mode prove
+prove_ptw2: depth 4
+cover_ptw2: mode cover
+cover_ptw2: depth 24
+bmc_svadu: mode bmc
+bmc_svadu: depth 12
+prove_svadu: mode prove
+prove_svadu: depth 4
+cover_svadu: mode cover
+cover_svadu: depth 12
+bmc_smepmp: mode bmc
+bmc_smepmp: depth 5
+prove_smepmp: mode prove
+prove_smepmp: depth 3
+cover_smepmp: mode cover
+cover_smepmp: depth 5
+mutant_tlb_ignore_vmid: mode bmc
+mutant_tlb_ignore_vmid: depth 14
+mutant_tlb_ignore_vmid: aigsmt none
+mutant_tlb_ignore_vmid: expect fail
+mutant_tlb_hfence_noop: mode bmc
+mutant_tlb_hfence_noop: depth 14
+mutant_tlb_hfence_noop: aigsmt none
+mutant_tlb_hfence_noop: expect fail
+mutant_tlb_svvptc_neg_cache: mode bmc
+mutant_tlb_svvptc_neg_cache: depth 8
+mutant_tlb_svvptc_neg_cache: aigsmt none
+mutant_tlb_svvptc_neg_cache: expect fail
+mutant_ptw2_max_level: mode bmc
+mutant_ptw2_max_level: depth 24
+mutant_ptw2_max_level: expect fail
+mutant_ptw_svadu_no_write: mode bmc
+mutant_ptw_svadu_no_write: depth 8
+mutant_ptw_svadu_no_write: expect fail
+mutant_pmp_smepmp_mml_ignored: mode bmc
+mutant_pmp_smepmp_mml_ignored: depth 6
+mutant_pmp_smepmp_mml_ignored: expect fail
+
+[engines]
+bmc_tlb64: abc bmc3
+prove_tlb64: smtbmc --nopresat z3
+cover_tlb64: smtbmc --nopresat z3
+mutant_tlb_ignore_vmid: abc bmc3
+mutant_tlb_hfence_noop: abc bmc3
+mutant_tlb_svvptc_neg_cache: abc bmc3
+bmc_ptw2: smtbmc --nopresat z3
+prove_ptw2: smtbmc --nopresat z3
+cover_ptw2: smtbmc --nopresat z3
+mutant_ptw2_max_level: smtbmc --nopresat z3
+bmc_svadu: smtbmc --nopresat z3
+prove_svadu: smtbmc --nopresat z3
+cover_svadu: smtbmc --nopresat z3
+mutant_ptw_svadu_no_write: smtbmc --nopresat z3
+bmc_smepmp: smtbmc --nopresat z3
+prove_smepmp: smtbmc --nopresat z3
+cover_smepmp: smtbmc --nopresat z3
+mutant_pmp_smepmp_mml_ignored: smtbmc --nopresat z3
+
+[script]
+bmc_tlb64: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_TLB -I. mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mmu_pg16k_hext_tlb.sv
+prove_tlb64: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_TLB -I. mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mmu_pg16k_hext_tlb.sv
+cover_tlb64: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_TLB -DFORMAL_COVER -I. mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mmu_pg16k_hext_tlb.sv
+bmc_ptw2: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_PTW2 -I. mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mmu_pg16k_hext_tlb.sv
+prove_ptw2: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_PTW2 -I. mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mmu_pg16k_hext_tlb.sv
+cover_ptw2: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_PTW2 -DFORMAL_COVER -I. mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mmu_pg16k_hext_tlb.sv
+bmc_svadu: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_SVADU -I. mosaic_pkg.sv mosaic_ptw.sv mmu_pg16k_hext_tlb.sv
+prove_svadu: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_SVADU -I. mosaic_pkg.sv mosaic_ptw.sv mmu_pg16k_hext_tlb.sv
+cover_svadu: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_SVADU -DFORMAL_COVER -I. mosaic_pkg.sv mosaic_ptw.sv mmu_pg16k_hext_tlb.sv
+bmc_smepmp: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_SMEPMP -I. mosaic_pkg.sv mosaic_pmp.sv mmu_pg16k_hext_tlb.sv
+prove_smepmp: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_SMEPMP -I. mosaic_pkg.sv mosaic_pmp.sv mmu_pg16k_hext_tlb.sv
+cover_smepmp: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_SMEPMP -DFORMAL_COVER -I. mosaic_pkg.sv mosaic_pmp.sv mmu_pg16k_hext_tlb.sv
+mutant_tlb_ignore_vmid: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_TLB -DMOSAIC_TLB_MUTANT_IGNORE_VMID -I. mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mmu_pg16k_hext_tlb.sv
+mutant_tlb_hfence_noop: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_TLB -DMOSAIC_TLB_MUTANT_HFENCE_NOOP -I. mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mmu_pg16k_hext_tlb.sv
+mutant_tlb_svvptc_neg_cache: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_TLB -DMOSAIC_TLB_MUTANT_SVVPTC_NEG_CACHE -I. mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mmu_pg16k_hext_tlb.sv
+mutant_ptw2_max_level: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_PTW2 -DMOSAIC_PTW2_MUTANT_MAX_LEVEL -I. mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mmu_pg16k_hext_tlb.sv
+mutant_ptw_svadu_no_write: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_SVADU -DMOSAIC_PTW_MUTANT_SVADU_NO_WRITE -I. mosaic_pkg.sv mosaic_ptw.sv mmu_pg16k_hext_tlb.sv
+mutant_pmp_smepmp_mml_ignored: read -formal -sv -DMOSAIC_FORMAL_OBS -DFORMAL_SLICE_SMEPMP -DMOSAIC_PMP_MUTANT_SMEPMP_MML_IGNORED -I. mosaic_pkg.sv mosaic_pmp.sv mmu_pg16k_hext_tlb.sv
+prep -flatten -top mmu_pg16k_hext_tlb
+memory_map
+opt -full
+
+[files]
+build/p3/rtl/mosaic_cfg_pkg.svh
+build/p3/rtl/mosaic_csr_pkg.svh
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_ptw.sv
+rtl/core/mosaic_ptw2.sv
+rtl/core/mosaic_tlb.sv
+rtl/core/mosaic_pmp.sv
+formal/mmu_pg16k_hext_tlb.sv

@@ -95,8 +95,18 @@ module mosaic_ptw2 #(
     // (hypervisor.tex L1885-L1890), so the core drives kind=LOAD and
     // perm_kind=FETCH. 2'b11 means "the same as xl_kind_i", which keeps every
     // existing instantiation bit-identical.
-    input  logic [1:0]  xl_perm_kind_i = 2'b11,
-    input  logic        pg16k_en_i     = 1'b0,
+    input  logic [1:0]  xl_perm_kind_i   = 2'b11,
+    input  logic        pg16k_en_i       = 1'b0,
+    // Independent per-stage 16 KiB granule controls (when `pg16k_split_en_i=0`,
+    // all stages default to `pg16k_en_i` for 100% backward compatibility).
+    input  logic        pg16k_split_en_i = 1'b0,
+    input  logic        hs_pg16k_en_i    = 1'b0,
+    input  logic        vs_pg16k_en_i    = 1'b0,
+    input  logic        g_pg16k_en_i     = 1'b0,
+    // Svadu (hardware A/D update) and Svvptc (no negative PTE caching).
+    input  logic        adue_en_i        = 1'b0,
+    input  logic        vs_adue_en_i     = 1'b0,
+    input  logic        svvptc_en_i      = 1'b0,
 
     // -------------------------------------------------------- translation result
     output logic        xl_rsp_valid_o,
@@ -112,6 +122,17 @@ module mosaic_ptw2 #(
     output logic [1:0]  xl_pbmt_o,
     output logic        xl_bare_o,
     output logic [1:0]  xl_level_o,
+    // Exact combined two-stage metadata exported to `mosaic_tlb` for V=1 caching.
+    output logic        xl_eff_pg16k_o,
+    output logic [1:0]  xl_eff_level_o,
+    output logic [1:0]  xl_g_level_o,
+    output logic [63:0] xl_gpa_o,
+    output logic [3:0]  xl_vs_perms_o,
+    output logic [2:0]  xl_vs_attr_o,
+    output logic [1:0]  xl_vs_pbmt_o,
+    output logic [3:0]  xl_g_perms_o,
+    output logic [2:0]  xl_g_attr_o,
+    output logic [1:0]  xl_g_pbmt_o,
     // The fault is a guest-page fault (cause 20/21/23), and the faulting GPA.
     output logic        xl_guest_o,
     output logic [63:0] xl_htval_o,
@@ -145,6 +166,15 @@ module mosaic_ptw2 #(
     output logic [31:0] o_fault_ctr,
     output logic [31:0] o_ad_fault_ctr,
     output logic [31:0] o_cancel_ctr
+`ifdef MOSAIC_FORMAL_OBS
+    ,
+    output logic        f_v_eff_o,
+    output logic        f_vs_paged_o,
+    output logic        f_g_paged_o,
+    output logic        f_vs_pg16k_o,
+    output logic        f_g_pg16k_o,
+    output logic [1:0]  f_vs_level_o
+`endif
 );
 
   localparam logic [1:0] KIND_LOAD  = 2'd0;
@@ -229,13 +259,31 @@ module mosaic_ptw2 #(
     htval_g = HTPRESENT_ON ? htval_of(gpa, is_sv48) : 64'd0;
   endfunction
 
+  function automatic logic [5:0] stage_span_bits(input logic pg16k, input logic [1:0] lvl);
+    if (pg16k) begin
+      case (lvl)
+        2'd3:    stage_span_bits = 6'd47;
+        2'd2:    stage_span_bits = 6'd36;
+        2'd1:    stage_span_bits = 6'd25;
+        default: stage_span_bits = 6'd14;
+      endcase
+    end else begin
+      case (lvl)
+        2'd3:    stage_span_bits = 6'd39;
+        2'd2:    stage_span_bits = 6'd30;
+        2'd1:    stage_span_bits = 6'd21;
+        default: stage_span_bits = 6'd12;
+      endcase
+    end
+  endfunction
+
   typedef enum logic [3:0] {
     S_IDLE    = 4'd0,
     S_VS_REQ  = 4'd1,   // presenting the VS-stage request to u_vs
-    S_VS_WAIT = 4'd2,   // u_vs walking; intercepting its PTE reads
+    S_VS_WAIT = 4'd2,   // u_vs walking; intercepting its PTE reads/writes
     S_VPTE_G  = 4'd3,   // G-stage walk of a VS-level PTE's guest physical address
     S_VPTE_GW = 4'd4,
-    S_VPTE_RD = 4'd5,   // the physical read of the VS-level PTE at its host PA
+    S_VPTE_RD = 4'd5,   // physical read/write of the VS-level PTE at its host PA
     S_G_DATA  = 4'd6,   // G-stage walk of the data access's guest physical address
     S_G_DATAW = 4'd7,
     S_DONE    = 4'd8
@@ -252,11 +300,20 @@ module mosaic_ptw2 #(
   logic [43:0] vs_ppn_q, hg_ppn_q;
   logic        vs_sum_q, vs_mxr_q, hs_mxr_q;
   logic        pbmte_q, vs_pbmte_q;
-  logic        pg16k_q;
+  logic        vs_pg16k_q, g_pg16k_q;
+  logic        adue_q, vs_adue_q, svvptc_q;
+  logic        vs_paged_q;
   logic        g_active_q;
+  logic [1:0]  vs_level_q;
+  logic [3:0]  vs_perms_q;
+  logic [2:0]  vs_attr_q;
+  logic [1:0]  vs_pbmt_q;
   logic [63:0] gpa_q;        // the data access's guest physical address
   logic [63:0] vpte_gpa_q;   // an implicit VS-stage PTE's guest physical address
   logic [63:0] vpte_pa_q;    // ... and its host physical address
+  logic        vpte_we_q;
+  logic [63:0] vpte_wdata_q;
+  logic [7:0]  vpte_wstrb_q;
   logic        vpte_sent_q;
 
   // ----------------------------------------------------------- result registers
@@ -266,6 +323,14 @@ module mosaic_ptw2 #(
   logic [3:0]  rsp_perms_q;
   logic [2:0]  rsp_attr_q;
   logic [1:0]  rsp_pbmt_q;
+  logic [1:0]  rsp_level_q;
+  logic        rsp_eff_pg16k_q;
+  logic [1:0]  rsp_eff_level_q;
+  logic [1:0]  rsp_g_level_q;
+  logic [63:0] rsp_gpa_q;
+  logic [3:0]  rsp_vs_perms_q, rsp_g_perms_q;
+  logic [2:0]  rsp_vs_attr_q,  rsp_g_attr_q;
+  logic [1:0]  rsp_vs_pbmt_q,  rsp_g_pbmt_q;
 
   logic [31:0] guest_fault_ctr_q;
 
@@ -301,30 +366,38 @@ module mosaic_ptw2 #(
   logic [3:0]  g_cause, g_perms;
   logic [2:0]  g_attr;
   logic [1:0]  g_pbmt;
-  logic        g_pte_req_valid, g_pte_req_ready;
-  logic [63:0] g_pte_req_addr;
+  logic        g_pte_req_valid, g_pte_req_ready, g_pte_req_we;
+  logic [63:0] g_pte_req_addr, g_pte_req_wdata;
+  logic [7:0]  g_pte_req_wstrb;
   logic        g_pte_rsp_valid, g_pte_rsp_fault;
   logic [63:0] g_pte_rsp_rdata;
   logic [31:0] g_walk_ctr, g_leaf_ctr, g_fault_ctr, g_ad_fault_ctr, g_cancel_ctr;
 
   // ------------------------------------------------- combinational controller
   logic        v;
+  logic        hs_pg16k_eff_c, vs_pg16k_eff_c, g_pg16k_eff_c;
   logic        g_next_c;
-  // Whether a VS-level PTE read is G-stage translated. The mutant drops the
+  // Whether a VS-level PTE read/write is G-stage translated. The mutant drops the
   // intercept in all three places it appears (the port mux, the ready and the
   // response): a half-disabled intercept would deadlock rather than mis-translate.
   logic        implicit_g_c;
   logic        c_cancel, c_vs_cancel;
   logic        c_vs_req_valid;
   logic        c_pte_req_valid;
+  logic        c_pte_we;
   logic [63:0] c_pte_addr;
+  logic [63:0] c_pte_wdata;
+  logic [7:0]  c_pte_wstrb;
   logic        c_vs_pte_ready;
   logic        c_vs_pte_rsp_valid;
   logic [63:0] c_vs_pte_rsp_rdata;
   logic        c_vs_pte_rsp_fault;
   logic        g_stage_sel;
 
-  assign v = xl_v_i;
+  assign v              = xl_v_i;
+  assign hs_pg16k_eff_c = ENABLE_PG16K && (pg16k_split_en_i ? hs_pg16k_en_i : pg16k_en_i);
+  assign vs_pg16k_eff_c = ENABLE_PG16K && (pg16k_split_en_i ? vs_pg16k_en_i : pg16k_en_i);
+  assign g_pg16k_eff_c  = ENABLE_PG16K && (pg16k_split_en_i ? g_pg16k_en_i  : pg16k_en_i);
 
   // Whether the G stage is actually used. MOSAIC_PTW2_MUTANT_NO_G_DATA makes
   // this false even when hgatp is paged, which drops both the implicit and the
@@ -373,7 +446,7 @@ module mosaic_ptw2 #(
                          ((state_q == S_VPTE_G) || (state_q == S_G_DATA));
   assign g_va          = g_stage_sel ? vpte_gpa_q : gpa_q;
   assign g_kind        = kind_q;
-  assign g_perm_kind   = g_stage_sel ? KIND_LOAD : perm_kind_q;
+  assign g_perm_kind   = g_stage_sel ? (vpte_we_q ? KIND_STORE : KIND_LOAD) : perm_kind_q;
   assign g_priv        = 2'b00;             // G-stage is always a U-mode access
   assign g_gstage      = 1'b1;
   assign g_mode        = hg_mode_q;
@@ -386,23 +459,35 @@ module mosaic_ptw2 #(
   // -------------------------------------------------------------- PTE port mux
   always_comb begin
     c_pte_req_valid = 1'b0;
+    c_pte_we        = 1'b0;
     c_pte_addr      = 64'd0;
+    c_pte_wdata     = 64'd0;
+    c_pte_wstrb     = 8'd0;
     case (state_q)
       S_VS_WAIT: begin
-        // hgatp Bare: the VS-stage PTE reads are physical, straight through.
+        // hgatp Bare: the VS-stage PTE reads/writes are physical, straight through.
         if (!implicit_g_c) begin
           c_pte_req_valid = vs_pte_req_valid;
+          c_pte_we        = vs_pte_req_we;
           c_pte_addr      = vs_pte_req_addr;
+          c_pte_wdata     = vs_pte_req_wdata;
+          c_pte_wstrb     = vs_pte_req_wstrb;
         end
       end
       S_VPTE_G, S_VPTE_GW, S_G_DATA, S_G_DATAW: begin
         c_pte_req_valid = g_pte_req_valid;
+        c_pte_we        = g_pte_req_we;
         c_pte_addr      = g_pte_req_addr;
+        c_pte_wdata     = g_pte_req_wdata;
+        c_pte_wstrb     = g_pte_req_wstrb;
       end
       S_VPTE_RD: begin
         if (!vpte_sent_q) begin
           c_pte_req_valid = 1'b1;
+          c_pte_we        = vpte_we_q;
           c_pte_addr      = vpte_pa_q;
+          c_pte_wdata     = vpte_wdata_q;
+          c_pte_wstrb     = vpte_wstrb_q;
         end
       end
       default: ;
@@ -420,9 +505,9 @@ module mosaic_ptw2 #(
 
   assign pte_req_valid_o = v ? c_pte_req_valid : vs_pte_req_valid;
   assign pte_req_addr_o  = v ? c_pte_addr      : vs_pte_req_addr;
-  assign pte_req_we_o    = v ? 1'b0            : vs_pte_req_we;
-  assign pte_req_wdata_o = v ? 64'd0           : vs_pte_req_wdata;
-  assign pte_req_wstrb_o = v ? 8'd0            : vs_pte_req_wstrb;
+  assign pte_req_we_o    = v ? c_pte_we        : vs_pte_req_we;
+  assign pte_req_wdata_o = v ? c_pte_wdata     : vs_pte_req_wdata;
+  assign pte_req_wstrb_o = v ? c_pte_wstrb     : vs_pte_req_wstrb;
   // Both walkers own their single outstanding beat and have nowhere else to put
   // it, so the response is always taken (mosaic_ptw does the same).
   assign pte_rsp_ready_o = 1'b1;
@@ -443,8 +528,24 @@ module mosaic_ptw2 #(
   assign xl_bare_o      = v ? rsp_bare_q   : vs_bare;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] vs_last_fault_cause;
+  logic [63:0] g_last_fault_cause;
   /* verilator lint_on UNUSEDSIGNAL */
-  assign xl_level_o     = v ? 2'd0         : vs_last_fault_cause[63:62];
+  logic [1:0]  vs_leaf_lvl_c;
+  logic [1:0]  g_leaf_lvl_c;
+  assign vs_leaf_lvl_c  = vs_last_fault_cause[63:62];
+  assign g_leaf_lvl_c   = g_last_fault_cause[63:62];
+
+  assign xl_level_o     = v ? rsp_level_q     : vs_leaf_lvl_c;
+  assign xl_eff_pg16k_o = v ? rsp_eff_pg16k_q : hs_pg16k_eff_c;
+  assign xl_eff_level_o = v ? rsp_eff_level_q : vs_leaf_lvl_c;
+  assign xl_g_level_o   = v ? rsp_g_level_q   : 2'd0;
+  assign xl_gpa_o       = v ? rsp_gpa_q       : 64'd0;
+  assign xl_vs_perms_o  = v ? rsp_vs_perms_q  : vs_perms;
+  assign xl_vs_attr_o   = v ? rsp_vs_attr_q   : vs_attr;
+  assign xl_vs_pbmt_o   = v ? rsp_vs_pbmt_q   : vs_pbmt;
+  assign xl_g_perms_o   = v ? rsp_g_perms_q   : 4'hF;
+  assign xl_g_attr_o    = v ? rsp_g_attr_q    : 3'b011;
+  assign xl_g_pbmt_o    = v ? rsp_g_pbmt_q    : 2'd0;
   assign xl_guest_o     = v ? rsp_guest_q  : 1'b0;
   assign xl_htval_o     = v ? rsp_htval_q  : 64'd0;
   assign xl_htinst_o    = v ? rsp_htinst_q : 64'd0;
@@ -455,6 +556,14 @@ module mosaic_ptw2 #(
   assign o_fault_ctr    = vs_fault_ctr + g_fault_ctr;
   assign o_ad_fault_ctr = vs_ad_fault_ctr + g_ad_fault_ctr;
   assign o_cancel_ctr   = vs_cancel_ctr + g_cancel_ctr;
+`ifdef MOSAIC_FORMAL_OBS
+  assign f_v_eff_o      = v;
+  assign f_vs_paged_o   = vs_paged_q;
+  assign f_g_paged_o    = g_active_q;
+  assign f_vs_pg16k_o   = vs_pg16k_q;
+  assign f_g_pg16k_o    = g_pg16k_q;
+  assign f_vs_level_o   = vs_level_q;
+`endif
 
   // ==========================================================================
   // The VS-stage walker. It is the shipping `mosaic_ptw` in Sv39/Sv48 mode: for V=1
@@ -482,7 +591,9 @@ module mosaic_ptw2 #(
       .xl_sum_i        (vs_sum),
       .xl_mxr_i        (vs_mxr),
       .xl_pbmte_i      (v ? vs_pbmte_q : xl_pbmte_i),
-      .pg16k_en_i      (v ? pg16k_q    : (ENABLE_PG16K && pg16k_en_i)),
+      .pg16k_en_i      (v ? vs_pg16k_q : hs_pg16k_eff_c),
+      .adue_en_i       (v ? vs_adue_q  : adue_en_i),
+      .svvptc_en_i     (v ? svvptc_q   : svvptc_en_i),
       .xl_cancel_i     (vs_cancel),
       .xl_rsp_valid_o  (vs_rsp_valid),
       .xl_rsp_ready_i  (vs_rsp_ready),
@@ -513,6 +624,14 @@ module mosaic_ptw2 #(
       .o_cancel_ctr    (vs_cancel_ctr),
       .o_last_fault_cause (vs_last_fault_cause),
       .o_last_fault_tval  ()
+`ifdef MOSAIC_FORMAL_OBS
+      ,
+      .f_state_o          (),
+      .f_adue_o           (),
+      .f_is_store_o       (),
+      .f_pte_a_o          (),
+      .f_pte_d_o          ()
+`endif
   );
 
   // ==========================================================================
@@ -525,7 +644,7 @@ module mosaic_ptw2 #(
   // ==========================================================================
   mosaic_ptw #(
       .ENABLE_PG16K      (ENABLE_PG16K),
-      .EXPORT_LEAF_LEVEL (1'b0)
+      .EXPORT_LEAF_LEVEL (1'b1)
   ) u_g (
       .clk             (clk),
       .rst             (rst),
@@ -541,7 +660,9 @@ module mosaic_ptw2 #(
       .xl_sum_i        (g_sum),
       .xl_mxr_i        (g_mxr),
       .xl_pbmte_i      (pbmte_q),
-      .pg16k_en_i      (pg16k_q),
+      .pg16k_en_i      (g_pg16k_q),
+      .adue_en_i       (adue_q),
+      .svvptc_en_i     (svvptc_q),
       .xl_cancel_i     (g_cancel),
       .xl_rsp_valid_o  (g_rsp_valid),
       .xl_rsp_ready_i  (g_rsp_ready),
@@ -555,10 +676,10 @@ module mosaic_ptw2 #(
       .xl_bare_o       (),
       .pte_req_valid_o (g_pte_req_valid),
       .pte_req_ready_i (g_pte_req_ready),
-      .pte_req_we_o    (),
+      .pte_req_we_o    (g_pte_req_we),
       .pte_req_addr_o  (g_pte_req_addr),
-      .pte_req_wdata_o (),
-      .pte_req_wstrb_o (),
+      .pte_req_wdata_o (g_pte_req_wdata),
+      .pte_req_wstrb_o (g_pte_req_wstrb),
       .pte_rsp_valid_i (g_pte_rsp_valid),
       .pte_rsp_ready_o (),
       .pte_rsp_rdata_i (g_pte_rsp_rdata),
@@ -570,8 +691,16 @@ module mosaic_ptw2 #(
       .o_fault_ctr     (g_fault_ctr),
       .o_ad_fault_ctr  (g_ad_fault_ctr),
       .o_cancel_ctr    (g_cancel_ctr),
-      .o_last_fault_cause (),
+      .o_last_fault_cause (g_last_fault_cause),
       .o_last_fault_tval  ()
+`ifdef MOSAIC_FORMAL_OBS
+      ,
+      .f_state_o          (),
+      .f_adue_o           (),
+      .f_is_store_o       (),
+      .f_pte_a_o          (),
+      .f_pte_d_o          ()
+`endif
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
@@ -594,11 +723,23 @@ module mosaic_ptw2 #(
       hs_mxr_q        <= 1'b0;
       pbmte_q         <= 1'b0;
       vs_pbmte_q      <= 1'b0;
-      pg16k_q         <= 1'b0;
+      vs_pg16k_q      <= 1'b0;
+      g_pg16k_q       <= 1'b0;
+      adue_q          <= 1'b0;
+      vs_adue_q       <= 1'b0;
+      svvptc_q        <= 1'b0;
+      vs_paged_q      <= 1'b0;
       g_active_q      <= 1'b0;
+      vs_level_q      <= 2'd0;
+      vs_perms_q      <= 4'hF;
+      vs_attr_q       <= 3'b011;
+      vs_pbmt_q       <= 2'd0;
       gpa_q           <= 64'd0;
       vpte_gpa_q      <= 64'd0;
       vpte_pa_q       <= 64'd0;
+      vpte_we_q       <= 1'b0;
+      vpte_wdata_q    <= 64'd0;
+      vpte_wstrb_q    <= 8'd0;
       vpte_sent_q     <= 1'b0;
       rsp_valid_q     <= 1'b0;
       rsp_fault_q     <= 1'b0;
@@ -612,6 +753,17 @@ module mosaic_ptw2 #(
       rsp_perms_q     <= 4'd0;
       rsp_attr_q      <= 3'd0;
       rsp_pbmt_q      <= 2'd0;
+      rsp_level_q     <= 2'd0;
+      rsp_eff_pg16k_q <= 1'b0;
+      rsp_eff_level_q <= 2'd0;
+      rsp_g_level_q   <= 2'd0;
+      rsp_gpa_q       <= 64'd0;
+      rsp_vs_perms_q  <= 4'hF;
+      rsp_g_perms_q   <= 4'hF;
+      rsp_vs_attr_q   <= 3'b011;
+      rsp_g_attr_q    <= 3'b011;
+      rsp_vs_pbmt_q   <= 2'd0;
+      rsp_g_pbmt_q    <= 2'd0;
       guest_fault_ctr_q <= 32'd0;
     end else begin
       if (rsp_valid_q && xl_rsp_ready_i) rsp_valid_q <= 1'b0;
@@ -633,11 +785,32 @@ module mosaic_ptw2 #(
             hs_mxr_q   <= xl_mxr_i;
             pbmte_q    <= xl_pbmte_i;
             vs_pbmte_q <= xl_vs_pbmte_i;
-            pg16k_q    <= ENABLE_PG16K && pg16k_en_i;
+            vs_pg16k_q <= vs_pg16k_eff_c;
+            g_pg16k_q  <= g_pg16k_eff_c;
+            adue_q     <= adue_en_i;
+            vs_adue_q  <= vs_adue_en_i;
+            svvptc_q   <= svvptc_en_i;
+            vs_paged_q <= (xl_vsatp_mode_i != MODE_BARE);
+            vs_level_q <= 2'd3;
+            vs_perms_q <= 4'hF;
+            vs_attr_q  <= 3'b011;
+            vs_pbmt_q  <= 2'd0;
+            vpte_we_q  <= 1'b0;
             rsp_tval_q <= xl_va_i;
             rsp_perms_q<= 4'd0;
             rsp_attr_q <= 3'd0;
             rsp_pbmt_q <= 2'd0;
+            rsp_level_q<= 2'd0;
+            rsp_eff_pg16k_q <= 1'b0;
+            rsp_eff_level_q <= 2'd0;
+            rsp_g_level_q   <= 2'd0;
+            rsp_gpa_q       <= 64'd0;
+            rsp_vs_perms_q  <= 4'hF;
+            rsp_g_perms_q   <= 4'hF;
+            rsp_vs_attr_q   <= 3'b011;
+            rsp_g_attr_q    <= 3'b011;
+            rsp_vs_pbmt_q   <= 2'd0;
+            rsp_g_pbmt_q    <= 2'd0;
             rsp_guest_q<= 1'b0;
             rsp_htval_q<= 64'd0;
             rsp_htinst_q<= 64'd0;
@@ -710,29 +883,47 @@ module mosaic_ptw2 #(
               rsp_valid_q <= 1'b1;
               state_q     <= S_DONE;
             end else begin
-              gpa_q <= vs_pa;
+              gpa_q      <= vs_pa;
+              vs_level_q <= vs_leaf_lvl_c;
+              vs_perms_q <= vs_perms;
+              vs_attr_q  <= vs_attr;
+              vs_pbmt_q  <= vs_pbmt;
               if (g_active_q) begin
                 state_q <= S_G_DATA;
               end else begin
                 // G stage Bare: the GPA is the supervisor physical address.
-                rsp_pa_q    <= vs_pa;
-                rsp_fault_q <= 1'b0;
-                rsp_cause_q <= 5'd0;
-                rsp_perms_q <= vs_perms;
-                rsp_attr_q  <= vs_attr;
-                rsp_pbmt_q  <= vs_pbmt;
-                rsp_bare_q  <= 1'b0;
-                rsp_guest_q <= 1'b0;
-                rsp_htval_q <= 64'd0;
-                rsp_valid_q <= 1'b1;
-                state_q     <= S_DONE;
+                rsp_pa_q        <= vs_pa;
+                rsp_fault_q     <= 1'b0;
+                rsp_cause_q     <= 5'd0;
+                rsp_perms_q     <= vs_perms;
+                rsp_attr_q      <= vs_attr;
+                rsp_pbmt_q      <= vs_pbmt;
+                rsp_level_q     <= vs_leaf_lvl_c;
+                rsp_eff_pg16k_q <= vs_pg16k_q;
+                rsp_eff_level_q <= vs_leaf_lvl_c;
+                rsp_g_level_q   <= 2'd3;
+                rsp_gpa_q       <= vs_pa;
+                rsp_vs_perms_q  <= vs_perms;
+                rsp_vs_attr_q   <= vs_attr;
+                rsp_vs_pbmt_q   <= vs_pbmt;
+                rsp_g_perms_q   <= 4'hF;
+                rsp_g_attr_q    <= 3'b011;
+                rsp_g_pbmt_q    <= 2'd0;
+                rsp_bare_q      <= 1'b0;
+                rsp_guest_q     <= 1'b0;
+                rsp_htval_q     <= 64'd0;
+                rsp_valid_q     <= 1'b1;
+                state_q         <= S_DONE;
               end
             end
           end else if (vs_pte_req_valid && implicit_g_c) begin
-            // An implicit VS-level PTE read at a guest physical address: run a
-            // G-stage walk on it before the physical read.
-            vpte_gpa_q <= vs_pte_req_addr;
-            state_q    <= S_VPTE_G;
+            // An implicit VS-level PTE read/write at a guest physical address:
+            // run a G-stage walk on it before the physical memory access.
+            vpte_gpa_q   <= vs_pte_req_addr;
+            vpte_we_q    <= vs_pte_req_we;
+            vpte_wdata_q <= vs_pte_req_wdata;
+            vpte_wstrb_q <= vs_pte_req_wstrb;
+            state_q      <= S_VPTE_G;
           end
         end
 
@@ -758,13 +949,12 @@ module mosaic_ptw2 #(
                 rsp_guest_q <= GUEST_ON;
                 rsp_htval_q <= htval_g(vpte_gpa_q, hg_mode_q == 4'd9);
                 // An implicit VS-stage access that guest-page-faults with a
-                // nonzero htval must report the pseudoinstruction, not zero:
-                // 0x3000 is "64-bit read for VS-stage address translation"
-                // (hypervisor.tex Table "Special pseudoinstruction values").
-                // This machine uses Svade, so the write (0x3020) case cannot
-                // arise.
+                // nonzero htval reports pseudoinstruction 0x3000 (64-bit read)
+                // or 0x3020 (64-bit Svadu PTE write).
                 rsp_htinst_q <= (htval_g(vpte_gpa_q, hg_mode_q == 4'd9) != 64'd0)
-                                ? 64'h0000_0000_0000_3000 : 64'd0;
+                                ? (vpte_we_q ? 64'h0000_0000_0000_3020
+                                             : 64'h0000_0000_0000_3000)
+                                : 64'd0;
                 guest_fault_ctr_q <= guest_fault_ctr_q + 32'd1;
               end else begin
                 rsp_cause_q <= {1'b0, g_cause};
@@ -835,17 +1025,53 @@ module mosaic_ptw2 #(
               rsp_valid_q <= 1'b1;
               state_q     <= S_DONE;
             end else begin
-              rsp_pa_q    <= g_pa;
-              rsp_fault_q <= 1'b0;
-              rsp_cause_q <= 5'd0;
-              rsp_perms_q <= g_perms;
-              rsp_attr_q  <= g_attr;
-              rsp_pbmt_q  <= g_pbmt;
-              rsp_bare_q  <= 1'b0;
-              rsp_guest_q <= 1'b0;
-              rsp_htval_q <= 64'd0;
-              rsp_valid_q <= 1'b1;
-              state_q     <= S_DONE;
+              logic [1:0] comb_lvl_v;
+              logic [5:0] vs_span_v, g_span_v;
+              vs_span_v = 6'd0;
+              g_span_v  = 6'd0;
+              if (!vs_paged_q) begin
+                comb_lvl_v      = g_leaf_lvl_c;
+                rsp_eff_pg16k_q <= g_pg16k_q;
+                rsp_eff_level_q <= g_leaf_lvl_c;
+              end else begin
+`ifdef MOSAIC_PTW2_MUTANT_MAX_LEVEL
+                // NEGATIVE CONTROL: uses max(vs_level, g_level) instead of min!
+                comb_lvl_v      = (vs_level_q > g_leaf_lvl_c) ? vs_level_q : g_leaf_lvl_c;
+                rsp_eff_pg16k_q <= (vs_level_q > g_leaf_lvl_c) ? vs_pg16k_q : g_pg16k_q;
+                rsp_eff_level_q <= comb_lvl_v;
+`else
+                comb_lvl_v = (vs_level_q < g_leaf_lvl_c) ? vs_level_q : g_leaf_lvl_c;
+                vs_span_v  = stage_span_bits(vs_pg16k_q, vs_level_q);
+                g_span_v   = stage_span_bits(g_pg16k_q,  g_leaf_lvl_c);
+                if (vs_span_v <= g_span_v) begin
+                  rsp_eff_pg16k_q <= vs_pg16k_q;
+                  rsp_eff_level_q <= vs_level_q;
+                end else begin
+                  rsp_eff_pg16k_q <= g_pg16k_q;
+                  rsp_eff_level_q <= g_leaf_lvl_c;
+                end
+`endif
+              end
+              rsp_pa_q       <= g_pa;
+              rsp_fault_q    <= 1'b0;
+              rsp_cause_q    <= 5'd0;
+              rsp_perms_q    <= g_perms;
+              rsp_attr_q     <= g_attr;
+              rsp_pbmt_q     <= (vs_paged_q && (vs_pbmt_q != 2'd0)) ? vs_pbmt_q : g_pbmt;
+              rsp_level_q    <= comb_lvl_v;
+              rsp_g_level_q  <= g_leaf_lvl_c;
+              rsp_gpa_q      <= gpa_q;
+              rsp_vs_perms_q <= vs_perms_q;
+              rsp_vs_attr_q  <= vs_attr_q;
+              rsp_vs_pbmt_q  <= vs_pbmt_q;
+              rsp_g_perms_q  <= g_perms;
+              rsp_g_attr_q   <= g_attr;
+              rsp_g_pbmt_q   <= g_pbmt;
+              rsp_bare_q     <= 1'b0;
+              rsp_guest_q    <= 1'b0;
+              rsp_htval_q    <= 64'd0;
+              rsp_valid_q    <= 1'b1;
+              state_q        <= S_DONE;
             end
           end
         end

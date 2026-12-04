@@ -1668,14 +1668,16 @@ module mosaic_dispatch #(
   logic                       clu_own_stop_admit;
   /* verilator lint_off UNUSEDSIGNAL */
   logic                       clu_own_busy;
-  logic                       clu_own_publish;
   logic [DSP_OWN_GEN_W-1:0]   clu_own_gen;
   /* verilator lint_on UNUSEDSIGNAL */
+  logic                       clu_own_publish;
   logic [DSP_OWN_CNT_W-1:0]   clu_own_cnt_uop;
-  logic [31:0]                clu_own_publish_ctr;
   logic [2:0]                 clu_lease_ins_q;
   logic                       clu_lease_pending_q;
   logic                       clu1_active;
+  logic                       clu1_active_q;
+  logic                       fab_reconfig_inc_q;
+  logic [31:0]                fab_reconfig_ctr_q;
   logic                       clu1_blocked;
 
 
@@ -2225,11 +2227,14 @@ module mosaic_dispatch #(
       assign clu1_active = 1'b0;
     end
   endgenerate
+  // Wave 22 STA cut: register clu1_active_q and fab_reconfig_inc_q so the deep
+  // steering/router cone feeding c_ins_valid[1] never chains through u_clu_owner
+  // into the 32-bit telemetry counter o_fab_reconfig_ctr (zero IPC impact).
   assign clu_own_uop_new    = (fab_sched_mode == 2'd3) && !clu_own_stop_admit &&
-                              clu1_active && (clu_own_cnt_uop == {DSP_OWN_CNT_W{1'b0}});
-  assign clu_own_uop_done   = !clu1_active && (clu_own_cnt_uop != {DSP_OWN_CNT_W{1'b0}});
+                              clu1_active_q && (clu_own_cnt_uop == {DSP_OWN_CNT_W{1'b0}});
+  assign clu_own_uop_done   = !clu1_active_q && (clu_own_cnt_uop != {DSP_OWN_CNT_W{1'b0}});
   assign clu_own_ctrl_valid = (fab_sched_mode == 2'd3) && clu_lease_pending_q && clu_own_ctrl_ready;
-  assign clu_own_ack_valid  = clu_own_ack_req && !clu1_active;
+  assign clu_own_ack_valid  = clu_own_ack_req && !clu1_active_q;
 
   /* verilator lint_off PINCONNECTEMPTY */
   mosaic_owner_fsm u_clu_owner (
@@ -2270,7 +2275,7 @@ module mosaic_dispatch #(
       .o_ack_unexpected_count   (),
       .o_admit_after_stop_count (),
       .o_settle_unmatched_count (),
-      .o_publish_count          (clu_own_publish_ctr),
+      .o_publish_count          (),
       .o_abort_count            (),
       .o_gen_w                  (),
       .o_cnt_w                  (),
@@ -2384,10 +2389,18 @@ module mosaic_dispatch #(
       clu_own_ctrl_seq_q  <= 8'd1;
       clu_lease_ins_q     <= 3'd0;
       clu_lease_pending_q <= 1'b0;
+      clu1_active_q       <= 1'b0;
+      fab_reconfig_inc_q  <= 1'b0;
+      fab_reconfig_ctr_q  <= 32'd0;
     end else begin
       tag_cluster_valid_q <= (tag_cluster_valid_q | tc_set_mask_c) & ~tc_clr_mask_c;
       if (ins_ok_cluster) begin
         last_steered_cls_q <= fab_cluster_eff[0];
+      end
+      clu1_active_q      <= clu1_active;
+      fab_reconfig_inc_q <= clu_own_publish;
+      if (fab_reconfig_inc_q) begin
+        fab_reconfig_ctr_q <= fab_reconfig_ctr_q + 32'd1;
       end
       if (fab_sched_mode == 2'd3) begin
         if (clu_own_ctrl_ok) begin
@@ -2426,7 +2439,7 @@ module mosaic_dispatch #(
   assign o_fab_age_w        = fab_age_w;
   assign o_fab_occ_w        = fab_occ_w;
   assign o_fab_unit_w       = fab_unit_w;
-  assign o_fab_reconfig_ctr = clu_own_publish_ctr;
+  assign o_fab_reconfig_ctr = fab_reconfig_ctr_q;
 
   // The insert decision. The router's answer, when it is consulted, *is* the
   // path decision: a grant to a cluster unit is a cluster insert, and a grant to

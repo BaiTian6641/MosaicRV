@@ -319,6 +319,13 @@ module mosaic_load_queue #(
   logic               result_valid_q, result2_valid_q;
   result_t            result_q, result2_q;
   logic               offer_q;
+  // Wave 22 STA cut: 1-cycle registered telemetry stage for o_mem_byte_ctr / o_fwd_byte_ctr
+  // (breaks alloc_desc_q -> l0_direct/rollback -> 10b sub -> 32b adder path; zero IPC impact).
+  logic               byte_ctr_upd_q;
+  logic [3:0]         fwd_s1_f0_q, fwd_s1_f1_q, fwd_s1_l0_q, fwd_s1_l1_q, fwd_s1_r0_q, fwd_s1_r1_q;
+  logic [7:0]         fwd_s1_rb_q;
+  logic [3:0]         mem_s1_l0_q, mem_s1_l1_q, mem_s1_r0_q, mem_s1_r1_q;
+  logic [7:0]         mem_s1_rb_q;
 
   // ------------------------------------------------------------- helpers
   function automatic logic [IDX_W-1:0] LqNextIdx(input logic [IDX_W-1:0] idx);
@@ -2208,6 +2215,14 @@ module mosaic_load_queue #(
       result2_valid_q    <= 1'b0;
       result2_q          <= '0;
       offer_q            <= 1'b0;
+      byte_ctr_upd_q     <= 1'b0;
+      fwd_s1_f0_q        <= 4'd0; fwd_s1_f1_q <= 4'd0;
+      fwd_s1_l0_q        <= 4'd0; fwd_s1_l1_q <= 4'd0;
+      fwd_s1_r0_q        <= 4'd0; fwd_s1_r1_q <= 4'd0;
+      fwd_s1_rb_q        <= 8'd0;
+      mem_s1_l0_q        <= 4'd0; mem_s1_l1_q <= 4'd0;
+      mem_s1_r0_q        <= 4'd0; mem_s1_r1_q <= 4'd0;
+      mem_s1_rb_q        <= 8'd0;
       o_alloc_ctr        <= '0; o_issue_ctr <= '0; o_rsp_ctr <= '0; o_done_ctr <= '0;
       o_blocked_ctr      <= '0; o_fwd_byte_ctr <= '0; o_mem_byte_ctr <= '0;
       o_fault_ctr        <= '0; o_query_mismatch_ctr <= '0; o_replay_ctr <= '0;
@@ -2294,6 +2309,7 @@ module mosaic_load_queue #(
         result_valid_q  <= 1'b0;
         result2_valid_q <= 1'b0;
         offer_q         <= 1'b0;
+        byte_ctr_upd_q  <= 1'b0;
       end else begin
         if (pflush_valid_i || l1_0_stale_c) begin
           offer_q <= 1'b0;
@@ -2344,38 +2360,47 @@ module mosaic_load_queue #(
 `ifndef MOSAIC_LQ_MUTANT_NO_REPLAY_CTR
         if (|(snoop_viol_q & slot_valid_q)) o_replay_ctr <= o_replay_ctr + 32'(replay_inc_c);
 `endif
-        begin
-          logic [9:0] fwd_add_a_v, fwd_add_b_v, fwd_add_c_v, fwd_delta_v;
-          logic [9:0] mem_add_a_v, mem_add_b_v, mem_delta_v;
-          fwd_add_a_v = (fast_sq_fwd0_c     ? 10'(mosaic_uop_pkg::size_bytes(alloc_desc_q[issue_phys_idx_c].size))  : 10'd0) +
-                        (fast_sq_fwd2_ooo_c ? 10'(mosaic_uop_pkg::size_bytes(alloc_desc_q[issue2_phys_idx_c].size)) : 10'd0);
-          fwd_add_b_v = (l0_direct0_c ? {6'd0, l0_fwd0_bytes_c} : 10'd0) +
-                        (l0_direct1_c ? {6'd0, l0_fwd1_bytes_c} : 10'd0);
-          fwd_add_c_v = ((c0_ok_c && !rsp_i.fault)  ? {6'd0, fwd_bytes_c}  : 10'd0) +
-                        ((c1_ok_c && !rsp2_i.fault) ? {6'd0, fwd2_bytes_c} : 10'd0);
-          fwd_delta_v = (fwd_add_a_v + fwd_add_b_v) + (fwd_add_c_v - {2'd0, rollback_fwd_bytes_c});
-
-          mem_add_a_v = (l0_direct0_c ? {6'd0, l0_mem0_bytes_c} : 10'd0) +
-                        (l0_direct1_c ? {6'd0, l0_mem1_bytes_c} : 10'd0);
-          mem_add_b_v = ((c0_ok_c && !rsp_i.fault)  ? {6'd0, mem_bytes_c}  : 10'd0) +
-                        ((c1_ok_c && !rsp2_i.fault) ? {6'd0, mem2_bytes_c} : 10'd0);
-          mem_delta_v = (mem_add_a_v + mem_add_b_v) - {2'd0, rollback_mem_bytes_c};
-
-          if (c0_ok_c && rsp_i.fault) begin
-            o_fault_ctr        <= o_fault_ctr + 32'd1;
-            o_last_fault_cause <= rsp_i.cause;
-            o_last_fault_tval  <= rsp_i.tval;
-          end else if (c1_ok_c && rsp2_i.fault) begin
-            o_fault_ctr        <= o_fault_ctr + 32'd1;
-            o_last_fault_cause <= rsp2_i.cause;
-            o_last_fault_tval  <= rsp2_i.tval;
-          end
-          if (c0_ok_c || c1_ok_c || (|(snoop_viol_q & slot_valid_q)) || l0_direct0_c || l0_direct1_c ||
-              fast_sq_fwd0_c || fast_sq_fwd2_ooo_c) begin
-            o_fwd_byte_ctr <= o_fwd_byte_ctr + {{22{fwd_delta_v[9]}}, fwd_delta_v};
-            o_mem_byte_ctr <= o_mem_byte_ctr + {{22{mem_delta_v[9]}}, mem_delta_v};
-          end
+        if (c0_ok_c && rsp_i.fault) begin
+          o_fault_ctr        <= o_fault_ctr + 32'd1;
+          o_last_fault_cause <= rsp_i.cause;
+          o_last_fault_tval  <= rsp_i.tval;
+        end else if (c1_ok_c && rsp2_i.fault) begin
+          o_fault_ctr        <= o_fault_ctr + 32'd1;
+          o_last_fault_cause <= rsp2_i.cause;
+          o_last_fault_tval  <= rsp2_i.tval;
         end
+        // Stage 1: latch raw per-lane byte terms (zero adders on the issue/replay cone).
+        byte_ctr_upd_q <= c0_ok_c || c1_ok_c || (|(snoop_viol_q & slot_valid_q)) ||
+                          l0_direct0_c || l0_direct1_c || fast_sq_fwd0_c || fast_sq_fwd2_ooo_c;
+        fwd_s1_f0_q    <= fast_sq_fwd0_c     ? 4'(mosaic_uop_pkg::size_bytes(alloc_desc_q[issue_phys_idx_c].size))  : 4'd0;
+        fwd_s1_f1_q    <= fast_sq_fwd2_ooo_c ? 4'(mosaic_uop_pkg::size_bytes(alloc_desc_q[issue2_phys_idx_c].size)) : 4'd0;
+        fwd_s1_l0_q    <= l0_direct0_c ? l0_fwd0_bytes_c : 4'd0;
+        fwd_s1_l1_q    <= l0_direct1_c ? l0_fwd1_bytes_c : 4'd0;
+        fwd_s1_r0_q    <= (c0_ok_c && !rsp_i.fault)  ? fwd_bytes_c  : 4'd0;
+        fwd_s1_r1_q    <= (c1_ok_c && !rsp2_i.fault) ? fwd2_bytes_c : 4'd0;
+        fwd_s1_rb_q    <= rollback_fwd_bytes_c;
+        mem_s1_l0_q    <= l0_direct0_c ? l0_mem0_bytes_c : 4'd0;
+        mem_s1_l1_q    <= l0_direct1_c ? l0_mem1_bytes_c : 4'd0;
+        mem_s1_r0_q    <= (c0_ok_c && !rsp_i.fault)  ? mem_bytes_c  : 4'd0;
+        mem_s1_r1_q    <= (c1_ok_c && !rsp2_i.fault) ? mem2_bytes_c : 4'd0;
+        mem_s1_rb_q    <= rollback_mem_bytes_c;
+      end
+      // Stage 2: accumulate registered byte deltas (runs unconditionally on byte_ctr_upd_q
+      // so a subsequent flush never drops already-completed byte telemetry).
+      if (byte_ctr_upd_q) begin
+        logic [9:0] fwd_add_a_v, fwd_add_b_v, fwd_add_c_v, fwd_delta_v;
+        logic [9:0] mem_add_a_v, mem_add_b_v, mem_delta_v;
+        fwd_add_a_v = {6'd0, fwd_s1_f0_q} + {6'd0, fwd_s1_f1_q};
+        fwd_add_b_v = {6'd0, fwd_s1_l0_q} + {6'd0, fwd_s1_l1_q};
+        fwd_add_c_v = {6'd0, fwd_s1_r0_q} + {6'd0, fwd_s1_r1_q};
+        fwd_delta_v = (fwd_add_a_v + fwd_add_b_v) + (fwd_add_c_v - {2'd0, fwd_s1_rb_q});
+
+        mem_add_a_v = {6'd0, mem_s1_l0_q} + {6'd0, mem_s1_l1_q};
+        mem_add_b_v = {6'd0, mem_s1_r0_q} + {6'd0, mem_s1_r1_q};
+        mem_delta_v = (mem_add_a_v + mem_add_b_v) - {2'd0, mem_s1_rb_q};
+
+        o_fwd_byte_ctr <= o_fwd_byte_ctr + {{22{fwd_delta_v[9]}}, fwd_delta_v};
+        o_mem_byte_ctr <= o_mem_byte_ctr + {{22{mem_delta_v[9]}}, mem_delta_v};
       end
       if ((rsp_valid_i && rsp_ready_o) || (dual_lq_en_i && rsp2_valid_i && rsp2_ready_o)) begin
         o_rsp_ctr <= o_rsp_ctr + 32'(rsp_valid_i && rsp_ready_o) +

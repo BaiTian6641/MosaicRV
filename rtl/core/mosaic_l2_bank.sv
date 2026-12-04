@@ -804,6 +804,12 @@ module mosaic_l2_bank #(
   logic                   probe_got_dirty_q;
   logic [511:0]           mshr_line_q;
   logic                   mshr_line_valid_q;
+  // Wave 22 STA cut (S3 -> S4): Register Data SRAM ECC output before MoXOR decode
+  logic                   sram_rd_pend_q;
+  logic                   s3_sram_valid_q;
+  logic [511:0]           s3_sram_line_q;
+  logic                   s3_sram_h0_dbe_q;
+  logic                   s3_sram_h1_dbe_q;
   logic [AXI_BEAT_W-1:0]  axi_beat_cnt_q;
   logic                   axi_ar_sent_q;
   logic [1:0]             grant_param_q;
@@ -1267,18 +1273,18 @@ module mosaic_l2_bank #(
     end
   end
 
-  // Decoder input wiring (driven when Data SRAM read completes or from MSHR buffer)
+  // Decoder input wiring (driven from registered S3->S4 SRAM stage, severing SRAM->ECC->MoXOR path)
   logic dec_drive_sram_c;
-  assign dec_drive_sram_c     = (fsm_q == ST_DECODE_RSP) && !mshr_line_valid_q;
+  assign dec_drive_sram_c     = (fsm_q == ST_DECODE_RSP) && !mshr_line_valid_q && s3_sram_valid_q;
   assign comp_dec_valid_c     = dec_drive_sram_c;
   assign comp_dec_dom_c       = req_dom_q;
   assign comp_dec_mode_c      = hit_enc_mode_q;
   assign comp_dec_meta_c      = hit_enc_meta_q;
   assign comp_dec_dirty_c     = hit_dirty_q;
   assign comp_dec_ras_mir_c   = hit_ras_mir_q;
-  assign comp_dec_stored_c    = data_rline_c;
-  assign comp_dec_h0_dbe_c    = |data_dbe_c[3:0];
-  assign comp_dec_h1_dbe_c    = |data_dbe_c[7:4];
+  assign comp_dec_stored_c    = s3_sram_line_q;
+  assign comp_dec_h0_dbe_c    = s3_sram_h0_dbe_q;
+  assign comp_dec_h1_dbe_c    = s3_sram_h1_dbe_q;
   assign comp_dec_buddy_v_c   = hit_buddy_mir_q;
   assign comp_dec_buddy_line_c = mshr_line_q;
 
@@ -1336,15 +1342,23 @@ module mosaic_l2_bank #(
   // -------------------------------------------------------------------------
   // Channel D Response Generation (ReleaseAck or Grant/GrantData/AccessAck*)
   // -------------------------------------------------------------------------
+  logic        dec_sram_ready_c;
+  logic        dec_refetch_eff_c;
+  logic        dec_uncorr_eff_c;
   logic        rsp_data_avail_c;
   logic        rsp_ready_line_c;
   logic [511:0] rsp_line_eff_c;
   logic [3:0]   rsp_beats_eff_c;
   logic [2:0]   req_word_idx_c;
 
-  assign req_word_idx_c   = req_addr_q[5:3];
-  assign rsp_data_avail_c = (fsm_q == ST_DECODE_RSP) &&
-                            (mshr_line_valid_q || (!const_lat_en_i || !CONST_LAT_EN || comp_dec_valid_o_c));
+  assign dec_sram_ready_c  = s3_sram_valid_q &&
+                             (!const_lat_en_i || !CONST_LAT_EN || comp_dec_valid_o_c);
+  assign dec_refetch_eff_c = !mshr_line_valid_q && dec_sram_ready_c && comp_dec_refetch_o_c;
+  assign dec_uncorr_eff_c  = !mshr_line_valid_q && dec_sram_ready_c && comp_dec_uncorr_o_c;
+
+  assign req_word_idx_c    = req_addr_q[5:3];
+  assign rsp_data_avail_c  = (fsm_q == ST_DECODE_RSP) &&
+                             (mshr_line_valid_q || dec_sram_ready_c);
   // Gate Channel D response so Grant/AccessAck ONLY fires on the exact cycle
   // ST_DECODE_RSP completes (never prematurely during need_data_wr_q or RMW!).
   assign rsp_ready_line_c = rsp_data_avail_c &&
@@ -1387,7 +1401,7 @@ module mosaic_l2_bank #(
     tl_d_link_beats_o = rsp_beats_eff_c;
     tl_d_enc_mode_o   = hit_enc_mode_q;
     tl_d_denied_o     = 1'b0;
-    tl_d_corrupt_o    = comp_dec_uncorr_o_c;
+    tl_d_corrupt_o    = dec_uncorr_eff_c;
 
     if (rel_ack_pend_q) begin
       tl_d_valid_o      = 1'b1;
@@ -1402,7 +1416,7 @@ module mosaic_l2_bank #(
       tl_d_link_beats_o = 4'd1;
       tl_d_enc_mode_o   = 3'd0;
       tl_d_corrupt_o    = 1'b0;
-    end else if (rsp_ready_line_c && !comp_dec_refetch_o_c) begin
+    end else if (rsp_ready_line_c && !dec_refetch_eff_c) begin
       tl_d_valid_o = 1'b1;
       if (req_opcode_q == OP_A_ACQ_BLOCK) begin
         tl_d_opcode_o = OP_D_GRANT_DATA;
@@ -1451,6 +1465,11 @@ module mosaic_l2_bank #(
       probe_got_dirty_q    <= 1'b0;
       mshr_line_q          <= 512'd0;
       mshr_line_valid_q    <= 1'b0;
+      sram_rd_pend_q       <= 1'b0;
+      s3_sram_valid_q      <= 1'b0;
+      s3_sram_line_q       <= 512'd0;
+      s3_sram_h0_dbe_q     <= 1'b0;
+      s3_sram_h1_dbe_q     <= 1'b0;
       axi_beat_cnt_q       <= {AXI_BEAT_W{1'b0}};
       axi_ar_sent_q        <= 1'b0;
       grant_param_q        <= CAP_TOB;
@@ -1702,6 +1721,8 @@ module mosaic_l2_bank #(
             req_cas_q         <= tl_a_cas_i[a_grant_mid_c];
             req_cas_cmp_q     <= tl_a_cas_cmp_i[a_grant_mid_c*64 +: 64];
             mshr_line_valid_q <= 1'b0;
+            sram_rd_pend_q    <= 1'b0;
+            s3_sram_valid_q   <= 1'b0;
             probe_got_dirty_q <= 1'b0;
             need_data_wr_q    <= 1'b0;
             fsm_q             <= ST_TAG_DIR;
@@ -1818,6 +1839,8 @@ module mosaic_l2_bank #(
               // ZERO_0B hit: skip Data SRAM entirely (0% SRAM dynamic power!)
               mshr_line_q       <= 512'd0;
               mshr_line_valid_q <= 1'b1;
+              sram_rd_pend_q    <= 1'b0;
+              s3_sram_valid_q   <= 1'b0;
               if (req_needs_write_c && !req_is_acquire_c) begin
                 amo_old_word_q <= 64'd0;
                 mshr_line_q[req_word_idx_c*64 +: 64] <= eval_far_amo(
@@ -1827,8 +1850,10 @@ module mosaic_l2_bank #(
               end
               fsm_q <= ST_DECODE_RSP;
             end else if (pod_fastlane_ok_c && !req_needs_write_c) begin
-              // Pod-Elastic 3c local home-bank fast-lane: SRAM read issued in S1/S2
-              fsm_q <= ST_DECODE_RSP;
+              // Pod-Elastic local home-bank fast-lane: SRAM read issued in S1/S2
+              sram_rd_pend_q  <= 1'b1;
+              s3_sram_valid_q <= 1'b0;
+              fsm_q           <= ST_DECODE_RSP;
             end else begin
               fsm_q <= ST_DATA_RD;
             end
@@ -1898,23 +1923,38 @@ module mosaic_l2_bank #(
         end
 
         ST_DATA_RD: begin
-          // S3 -> S4: 1-cycle sync Data SRAM output ready next cycle
-          fsm_q <= ST_DECODE_RSP;
+          // S3 -> S4: 1-cycle sync Data SRAM output ready next cycle (wait if Channel C holds SRAM write port)
+          if (!c_dirty_write_c) begin
+            sram_rd_pend_q  <= 1'b1;
+            s3_sram_valid_q <= 1'b0;
+            fsm_q           <= ST_DECODE_RSP;
+          end
         end
 
         ST_DECODE_RSP: begin
+          // S3 -> S4 registered boundary: capture Data SRAM ECC read output cleanly
+          if (!mshr_line_valid_q && sram_rd_pend_q) begin
+            s3_sram_line_q   <= data_rline_c;
+            s3_sram_h0_dbe_q <= |data_dbe_c[3:0];
+            s3_sram_h1_dbe_q <= |data_dbe_c[7:4];
+            s3_sram_valid_q  <= 1'b1;
+            sram_rd_pend_q   <= 1'b0;
+          end
+
           // Apply Put/AMO onto decompressed SRAM line if needed
-          if (!mshr_line_valid_q && comp_dec_valid_o_c) begin
+          if (!mshr_line_valid_q && dec_sram_ready_c && comp_dec_valid_o_c) begin
             ras_healed_q  <= comp_dec_healed_o_c;
             ras_refetch_q <= comp_dec_refetch_o_c;
             ras_uncorr_q  <= comp_dec_uncorr_o_c;
           end
 
-          if (comp_dec_refetch_o_c && !mshr_line_valid_q) begin
+          if (dec_refetch_eff_c) begin
             // Self-healing clean RAW_64B DBE -> automatic miss-refetch!
-            axi_beat_cnt_q <= {AXI_BEAT_W{1'b0}};
-            axi_ar_sent_q  <= 1'b0;
-            fsm_q          <= ST_AXI_RD;
+            sram_rd_pend_q  <= 1'b0;
+            s3_sram_valid_q <= 1'b0;
+            axi_beat_cnt_q  <= {AXI_BEAT_W{1'b0}};
+            axi_ar_sent_q   <= 1'b0;
+            fsm_q           <= ST_AXI_RD;
           end else if (need_data_wr_q) begin
             // Commit encoded line to Data SRAM + Tag metadata cleanly
             hit_enc_mode_q                     <= comp_enc_mode_c;
@@ -1931,8 +1971,11 @@ module mosaic_l2_bank #(
                 req_opcode_q, req_param_q, req_size_q, req_cas_q,
                 comp_dec_line_o_c[req_word_idx_c*64 +: 64], req_wdata_q, req_cas_cmp_q, req_mask_q);
             mshr_line_valid_q <= 1'b1;
+            s3_sram_valid_q   <= 1'b0;
             need_data_wr_q    <= 1'b1;
           end else if (tl_d_valid_o && tl_d_ready_i && !rel_ack_pend_q) begin
+            sram_rd_pend_q  <= 1'b0;
+            s3_sram_valid_q <= 1'b0;
             // Update SLO directory permissions & monotonic line_version upon Grant!
             if (slo_valid_q[req_slo_idx_c] && (slo_line_addr_q[req_slo_idx_c] == req_line_addr_c)) begin
               slo_version_q[req_slo_idx_c] <= slo_version_q[req_slo_idx_c] + 16'd1;

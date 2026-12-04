@@ -190,7 +190,10 @@ module mosaic_pmp (
     input  logic                     cnt_data_matched_i = 1'b0,
     input  logic                     cnt_data_deny_i    = 1'b0,
     input  logic                     cnt_data_locked_i  = 1'b0,
-    input  logic                     cnt_fetch_deny_i   = 1'b0
+    input  logic                     cnt_fetch_deny_i   = 1'b0,
+    // Smepmp security configuration `{RLB, MMWP, MML}` (default 3'b000 for 100%
+    // backward compatibility with legacy PMP).
+    input  logic [2:0]               mseccfg_i          = 3'b000
 );
 
   localparam int unsigned NENT  = mosaic_cfg_pkg::MOSAIC_PMP_ENTRIES;
@@ -305,12 +308,12 @@ module mosaic_pmp (
       } pmp_query_t;
 
       function automatic logic pmp_wmask_uniform(
-          input logic [53:0]      wmask,
-          input logic             first_hi_nz,
-          input logic             first_hi54_nz,
-          input logic             first_b54,
-          input logic [NSLOT-1:0] lt_f,
-          input logic [53:0]      xor_f [0:NSLOT-1]
+          input logic [53:0]         wmask,
+          input logic                first_hi_nz,
+          input logic                first_hi54_nz,
+          input logic                first_b54,
+          input logic [NSLOT-1:0]    lt_f,
+          input logic [NSLOT*54-1:0] xor_f
       );
         logic [NSLOT-1:0] same_pg;
         logic [NSLOT-1:0] gt_phi;
@@ -320,7 +323,7 @@ module mosaic_pmp (
         logic [NSLOT-1:0] pg_first_oh;
         begin
           for (int unsigned i = 0; i < NSLOT; i++) begin
-            same_pg[i] = !first_hi54_nz && ((xor_f[i] & wmask) == 54'd0);
+            same_pg[i] = !first_hi54_nz && ((xor_f[i*54 +: 54] & wmask) == 54'd0);
             gt_phi[i]  = !first_hi54_nz && lt_f[i] && !same_pg[i];
             le_plo[i]  = first_hi54_nz || (!lt_f[i] && !same_pg[i]) ||
                          (same_pg[i] && ((addr_q[i] & ~wmask) == 54'd0));
@@ -337,7 +340,7 @@ module mosaic_pmp (
             tor_pg_all   = tor_en_q[i] && lo_le_plo && phi_lt_hi;
             b54_ok       = !(first_b54 && napot_mask_c[i][54]);
             napot_pg_any = !first_hi_nz && b54_ok &&
-                           ((xor_f[i] & napot_mask_c[i][53:0] & wmask) == 54'd0);
+                           ((xor_f[i*54 +: 54] & napot_mask_c[i][53:0] & wmask) == 54'd0);
             napot_pg_all = napot_pg_any &&
                            ((napot_mask_c[i][53:0] & ~wmask) == 54'd0);
             pg_any[i]    = (entry_is_tor_c[i] && tor_pg_any) ||
@@ -352,6 +355,78 @@ module mosaic_pmp (
           pmp_wmask_uniform = (!(|pg_any)) || (|(pg_all & pg_first_oh));
 `endif
         end
+      endfunction
+
+      logic             mseccfg_mml_c;
+      logic             mseccfg_mmwp_c;
+      logic             mseccfg_rlb_c;
+`ifdef MOSAIC_PMP_MUTANT_SMEPMP_MML_IGNORED
+      // NEGATIVE CONTROL: ignores Smepmp MML and MMWP bits (fail-open M-mode!).
+      assign mseccfg_mml_c  = 1'b0;
+      assign mseccfg_mmwp_c = 1'b0;
+      assign mseccfg_rlb_c  = mseccfg_i[2];
+`else
+      assign mseccfg_mml_c  = mseccfg_i[0];
+      assign mseccfg_mmwp_c = mseccfg_i[1];
+      assign mseccfg_rlb_c  = mseccfg_i[2];
+`endif
+
+      function automatic logic smepmp_perm_eval(
+          input logic       l,
+          input logic       er,
+          input logic       ew,
+          input logic       ex,
+          input logic       req_r,
+          input logic       req_w,
+          input logic       req_x,
+          input logic       is_m,
+          input logic       mml
+      );
+        logic ar, aw, ax;
+        if (!mml) begin
+          if (!l && is_m) begin
+`ifdef MOSAIC_PMP_MUTANT_M_MODE_ENFORCED
+            ar = er; aw = ew; ax = ex;
+`else
+            ar = 1'b1; aw = 1'b1; ax = 1'b1;
+`endif
+          end else begin
+            ar = er; aw = ew; ax = ex;
+          end
+        end else begin
+          // Ratified RISC-V Smepmp v1.0 Table 2 (`mseccfg.MML = 1`):
+          // enforces strict M-mode W^X and fail-closed shared/locked regions.
+          case ({l, er, ew, ex})
+            4'b0000: begin ar = 1'b0;  aw = 1'b0;  ax = 1'b0;  end // Inaccessible
+            4'b0001: begin ar = 1'b0;  aw = 1'b0;  ax = !is_m; end // S/U X
+            4'b0010: begin ar = 1'b1;  aw = is_m;  ax = 1'b0;  end // Shared: M RW, S/U RO
+            4'b0011: begin ar = 1'b1;  aw = 1'b1;  ax = 1'b0;  end // Shared: M RW, S/U RW
+            4'b0100: begin ar = !is_m; aw = 1'b0;  ax = 1'b0;  end // S/U R
+            4'b0101: begin ar = !is_m; aw = 1'b0;  ax = !is_m; end // S/U RX
+            4'b0110: begin ar = !is_m; aw = !is_m; ax = 1'b0;  end // S/U RW
+            4'b0111: begin ar = !is_m; aw = !is_m; ax = !is_m; end // S/U RWX
+            4'b1000: begin ar = 1'b0;  aw = 1'b0;  ax = 1'b0;  end // Locked Inaccessible
+            4'b1001: begin ar = 1'b0;  aw = 1'b0;  ax = is_m;  end // Locked M X
+            4'b1010: begin ar = 1'b0;  aw = 1'b0;  ax = 1'b1;  end // Locked Shared Code: M/SU X
+            4'b1011: begin ar = is_m;  aw = 1'b0;  ax = 1'b1;  end // Locked Shared Code: M RX, SU X
+            4'b1100: begin ar = is_m;  aw = 1'b0;  ax = 1'b0;  end // Locked M R
+            4'b1101: begin ar = is_m;  aw = 1'b0;  ax = is_m;  end // Locked M RX
+            4'b1110: begin ar = is_m;  aw = is_m;  ax = 1'b0;  end // Locked M RW
+            4'b1111: begin ar = 1'b1;  aw = 1'b0;  ax = 1'b0;  end // Locked Shared Data: M/SU RO
+            default: begin ar = 1'b0;  aw = 1'b0;  ax = 1'b0;  end
+          endcase
+        end
+        smepmp_perm_eval = (req_r && ar) || (req_w && aw) || (req_x && ax);
+      endfunction
+
+      function automatic logic smepmp_is_m_exec_cfg(input logic l, input logic [2:0] xwr);
+        case ({l, xwr[0], xwr[1], xwr[2]})
+          4'b1001,
+          4'b1010,
+          4'b1011,
+          4'b1101: smepmp_is_m_exec_cfg = 1'b1;
+          default: smepmp_is_m_exec_cfg = 1'b0;
+        endcase
       endfunction
 
       function automatic pmp_query_t pmp_query(input logic [63:0] addr,
@@ -383,9 +458,9 @@ module mosaic_pmp (
         logic             dec_hi;
         logic [NSLOT-1:0] lt_f;
         logic [NSLOT-1:0] lt_e;
-        logic [NSLOT-1:0] in_f;
-        logic [NSLOT-1:0] in_e;
-        logic [53:0]      xor_f [0:NSLOT-1];
+        logic [NSLOT-1:0]    in_f;
+        logic [NSLOT-1:0]    in_e;
+        logic [NSLOT*54-1:0] xor_f;
         logic [NSLOT-1:0] any_vec;
         logic [NSLOT-1:0] all_matches;
         logic [NSLOT-1:0] first_onehot;
@@ -443,7 +518,7 @@ module mosaic_pmp (
             m_lo      = napot_mask_c[i][1:0];
             xf_hi     = f_hi ^ a_hi;
             xe_hi     = e_hi ^ a_hi;
-            xor_f[i]  = {xf_hi, f_lo ^ a_lo};
+            xor_f[i*54 +: 54] = {xf_hi, f_lo ^ a_lo};
 
             lt_hi     = (f_hi < a_hi);
             eq_hi     = (xf_hi == 52'd0);
@@ -497,9 +572,13 @@ module mosaic_pmp (
           first_onehot = any_vec & (~any_vec + NSLOT'(1));
           have_first   = |any_vec;
           all_ok       = |(all_matches & first_onehot);
-          perm_ok      = ({NSLOT{r}} & entry_r_c) |
-                         ({NSLOT{w}} & entry_w_c) |
-                         ({NSLOT{x}} & entry_x_c);
+          for (int unsigned i = 0; i < NSLOT; i++) begin
+            perm_ok[i] = smepmp_perm_eval(entry_locked_c[i], entry_r_c[i],
+                                          entry_w_c[i], entry_x_c[i],
+                                          r, w, x,
+                                          (priv == mosaic_csr_pkg::MOSAIC_PRIV_M),
+                                          mseccfg_mml_c);
+          end
           locked_sel   = |(first_onehot & entry_locked_c);
           allows_sel   = |(first_onehot & perm_ok);
 
@@ -510,17 +589,21 @@ module mosaic_pmp (
           result.raw_w   = |(first_onehot & entry_w_c);
           result.raw_x   = |(first_onehot & entry_x_c);
           if (!have_first) begin
-            result.allow = (priv == mosaic_csr_pkg::MOSAIC_PRIV_M);
+            if (priv != mosaic_csr_pkg::MOSAIC_PRIV_M) begin
+              result.allow = 1'b0;
+            end else if (mseccfg_mmwp_c) begin
+              // Smepmp MMWP: unmatched M-mode accesses fail closed.
+              result.allow = 1'b0;
+            end else if (mseccfg_mml_c) begin
+              // Smepmp MML: unmatched M-mode instruction fetches fail closed.
+              result.allow = !x;
+            end else begin
+              result.allow = 1'b1;
+            end
           end else begin
             result.matched = 1'b1;
             if (!all_ok) begin
               result.allow = 1'b0;
-            end else if (!locked_sel && (priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) begin
-`ifdef MOSAIC_PMP_MUTANT_M_MODE_ENFORCED
-              result.allow = allows_sel;
-`else
-              result.allow = 1'b1;
-`endif
             end else begin
               result.allow = allows_sel;
             end
@@ -547,7 +630,6 @@ module mosaic_pmp (
               result.raw_w   = |(hi_onehot & entry_w_c);
               result.raw_x   = |(hi_onehot & entry_x_c);
               if ((all_matches & hi_onehot) == {NSLOT{1'b0}}) result.allow = 1'b0;
-              else if (!hi_locked && (priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) result.allow = 1'b1;
               else result.allow = hi_allows;
             end
           end
@@ -724,7 +806,7 @@ module mosaic_pmp (
             if (cfg_off_c == 12'(2 * k)) begin
               for (int unsigned j = 0; j < 8; j++) begin
                 if ((8 * k + j) < NENT) begin
-                  cfg_byte_locked_c = cfg_q[8*k + j][7];
+                  cfg_byte_locked_c = cfg_q[8*k + j][7] && !mseccfg_rlb_c;
 `ifdef MOSAIC_PMP_MUTANT_LOCK_IGNORED
                   // MUTANT: the L bit does not protect the byte, so a locked
                   // entry can be reconfigured. A scenario that locks an entry
@@ -742,12 +824,15 @@ module mosaic_pmp (
                       // support.
                       if (next_byte_c[4:3] == 2'b10) next_byte_c[4:3] = 2'b11;
                     end
-                    if (next_byte_c[1] && !next_byte_c[0]) begin
-                      // "The combinations with R=0 and W=1 are reserved": keep
-                      // the write's intent by granting the read it implies.
+                    if (!mseccfg_mml_c && next_byte_c[1] && !next_byte_c[0]) begin
+                      // Under legacy PMP (`MML=0`), R=0,W=1 is reserved; under
+                      // Smepmp (`MML=1`), R=0,W=1 encodes Shared Regions.
                       next_byte_c[0] = 1'b1;
                     end
-                    cfg_d[8*k + j] = next_byte_c;
+                    if (!(mseccfg_mml_c && !mseccfg_rlb_c &&
+                          smepmp_is_m_exec_cfg(next_byte_c[7], next_byte_c[2:0]))) begin
+                      cfg_d[8*k + j] = next_byte_c;
+                    end
                   end
                 end
               end
@@ -760,9 +845,9 @@ module mosaic_pmp (
         // bound is this register.
         for (int unsigned i = 0; i < NENT; i++) begin
           logic blocked_i;
-          blocked_i = cfg_q[i][7];
+          blocked_i = cfg_q[i][7] && !mseccfg_rlb_c;
           if ((i + 1) < NENT) begin
-            if (cfg_q[i+1][7] && (cfg_q[i+1][4:3] == 2'b01)) blocked_i = 1'b1;
+            if (cfg_q[i+1][7] && !mseccfg_rlb_c && (cfg_q[i+1][4:3] == 2'b01)) blocked_i = 1'b1;
           end
           addr_we_c[i] = addr_sel_c && csr_we_i && (addr_off_c == 12'(i)) && !blocked_i;
           if (addr_we_c[i]) begin
