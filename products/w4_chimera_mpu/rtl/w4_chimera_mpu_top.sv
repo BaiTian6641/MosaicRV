@@ -40,6 +40,8 @@ module w4_chimera_mpu_top #(
     // Wave 20A MMU / Pointer-Masking controls
     parameter bit                         PMM_PMLEN16_EN      = 1'b0,
     parameter bit                         ENABLE_PG16K        = 1'b1,
+    parameter bit                         L1_REG_DOUT_EN      = 1'b0,
+    parameter bit                         ICG_EN              = 1'b1,
     // Derived widths from canonical mosaic_cfg_pkg / mosaic_id_pkg
     localparam int unsigned XLEN          = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned FETCH_N       = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING,
@@ -345,6 +347,8 @@ module w4_chimera_mpu_top #(
       .GENERATE_UNCONV     (GENERATE_UNCONV),
       .PMM_PMLEN16_EN      (PMM_PMLEN16_EN),
       .ENABLE_PG16K        (ENABLE_PG16K),
+      .L1_REG_DOUT_EN      (L1_REG_DOUT_EN),
+      .ICG_EN              (ICG_EN),
       .ZTSO_OBS_EXPORT     (1'b1)
   ) u_core (
       .clk                  (clk_i),

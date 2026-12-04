@@ -78,6 +78,7 @@ module mosaic_cluster #(
     parameter int unsigned HART_ID = 0,
     parameter int unsigned EXTRA_WU = 0,
     parameter bit          FUS_ALU_PER_LANE = 1'b0,
+    parameter bit          HAS_RS3          = 1'b1,
     localparam int unsigned CL_EWU_N = (EXTRA_WU > 0) ? EXTRA_WU : 1,
     localparam int unsigned CL_FUS_LANES = (FUS_ALU_PER_LANE && (CL_ALU_PER_CLUSTER >= 2)) ? CL_ALU_PER_CLUSTER : 1,
     localparam int unsigned CL_FUS_LANE1 = (CL_FUS_LANES >= 2) ? 1 : 0
@@ -1048,7 +1049,8 @@ module mosaic_cluster #(
 /* verilator lint_off PINCONNECTEMPTY */
   mosaic_iq #(
       .EXTRA_WU        (EXTRA_WU),
-      .FUS_ALU_ANY_LANE(FUS_ALU_PER_LANE && (CL_ALU_PER_CLUSTER >= 2))
+      .FUS_ALU_ANY_LANE(FUS_ALU_PER_LANE && (CL_ALU_PER_CLUSTER >= 2)),
+      .HAS_RS3         (HAS_RS3)
   ) u_iq (
       .clk             (clk),
       .rst             (rst),

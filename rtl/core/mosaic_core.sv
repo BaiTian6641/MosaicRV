@@ -35,6 +35,11 @@
 `include "mosaic_pkg.sv"
 `include "mosaic_uop_pkg.sv"
 `include "mosaic_csr_pkg.svh"
+`ifndef VERILATOR
+`ifndef MOSAIC_ICG_SV_
+`include "mosaic_icg.sv"
+`endif
+`endif
 
 localparam int unsigned CORE_XLEN    = mosaic_cfg_pkg::MOSAIC_XLEN;
 localparam int unsigned CORE_TAG_W   = mosaic_id_pkg::MOSAIC_ID_W_PRF_TAG;
@@ -281,7 +286,11 @@ module mosaic_core #(
     parameter int unsigned CORE_FE_LBUF_LINES  = 0,
     parameter int unsigned CORE_LB_DEPTH       = 0,
     parameter int unsigned CORE_BPU_UPD_N      = 0,
-    parameter int unsigned CORE_FE_PF_N        = 0
+    parameter int unsigned CORE_FE_PF_N        = 0,
+    // Wave 20B Track 4: Multi-node L1 SRAM registered-DOUT option (default 0 = 1-cycle hit)
+    // and hierarchical/coarse Integrated Clock Gating (ICG) master switch (default 1).
+    parameter bit          L1_REG_DOUT_EN      = 1'b0,
+    parameter bit          ICG_EN              = 1'b1
 ) (
     input  logic                        clk,
     input  logic                        rst,
@@ -6298,7 +6307,8 @@ module mosaic_core #(
       .ADDR_WIDTH    (64),
       .CPU_DATA_WIDTH(64),
       .ID_W          (CORE_REQ_ID_W),
-      .EPOCH_W       (CORE_EPOCH_W)
+      .EPOCH_W       (CORE_EPOCH_W),
+      .L1_REG_DOUT_EN(L1_REG_DOUT_EN)
   ) u_icache_path (
       .clk             (clk),
       .rst             (rst),
@@ -9852,7 +9862,8 @@ module mosaic_core #(
       .PUSH_W (CORE_DECODE_W),
       .POP_W  (CORE_ALLOC_N),
       .XLEN   (CORE_XLEN),
-      .OBS_W  (CORE_QMAP_OBS_W)
+      .OBS_W  (CORE_QMAP_OBS_W),
+      .ICG_EN (ICG_EN)
   ) u_iqueue (
       .clk            (clk),
       .rst            (rst),
@@ -12329,7 +12340,8 @@ module mosaic_core #(
     mosaic_cluster #(
         .HART_ID          (HART_ID),
         .EXTRA_WU         (CORE_EXTRA_WU),
-        .FUS_ALU_PER_LANE (CORE_CLU_DUAL_FUS)
+        .FUS_ALU_PER_LANE (CORE_CLU_DUAL_FUS),
+        .HAS_RS3          (1'b1)
     ) u_cluster (
         .clk             (clk),
         .rst             (rst),
@@ -12573,8 +12585,34 @@ module mosaic_core #(
   // ==========================================================================
   // 7. Independent iterative engines sharing one admission and WB port
   // ==========================================================================
+  // Wave 20B Track 4: Coarse-grain single-stage ICG for MUL/DIV unit 0
+  // (1-cycle registered tail hangover ensures clean completion/flush settling).
+  logic md0_icg_raw_en, md0_icg_tail_q, md0_icg_en, md0_clk;
+  assign md0_icg_raw_en = rst || md_req_valid || md0_unit_busy ||
+                          md_wb_valid || md_wb2_valid ||
+                          redirect_valid || br_rec_fire_c;
+  always_ff @(posedge clk) begin : ff_md0_icg_tail
+    if (rst) md0_icg_tail_q <= 1'b1;
+    else     md0_icg_tail_q <= md0_icg_raw_en;
+  end
+  assign md0_icg_en = md0_icg_raw_en || md0_icg_tail_q;
+  if (ICG_EN) begin : g_md0_icg
+    mosaic_icg u_icg_md0 (
+        .clk_i     (clk),
+        .en_i      (md0_icg_en),
+        .test_en_i (1'b0),
+        .gclk_o    (md0_clk)
+    );
+  end else begin : g_no_md0_icg
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_md0_icg_en;
+    assign unused_md0_icg_en = md0_icg_en;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign md0_clk = clk;
+  end
+
   mosaic_md_unit #(.HART_ID(HART_ID)) u_md_unit (
-      .clk             (clk),
+      .clk             (md0_clk),
       .rst             (rst),
       .req_valid       (md_req_valid),
       .req_ready       (md_req_ready),
@@ -12674,12 +12712,36 @@ module mosaic_core #(
   // ordinary writeback event. It is speculative -- the operation runs as soon as
   // its sources are ready -- which is what makes "an executed but squashed FP
   // operation" a real state for the precise-fflags rule to handle.
+  // Wave 20B Track 4: Coarse-grain single-stage ICG for scalar FP unit 0.
+  logic fp0_icg_raw_en, fp0_icg_tail_q, fp0_icg_en, fp0_clk;
+  assign fp0_icg_raw_en = rst || fp_req_valid || fp0_unit_busy ||
+                          fp_wb_valid || redirect_valid || br_rec_fire_c;
+  always_ff @(posedge clk) begin : ff_fp0_icg_tail
+    if (rst) fp0_icg_tail_q <= 1'b1;
+    else     fp0_icg_tail_q <= fp0_icg_raw_en;
+  end
+  assign fp0_icg_en = fp0_icg_raw_en || fp0_icg_tail_q;
+  if (ICG_EN) begin : g_fp0_icg
+    mosaic_icg u_icg_fp0 (
+        .clk_i     (clk),
+        .en_i      (fp0_icg_en),
+        .test_en_i (1'b0),
+        .gclk_o    (fp0_clk)
+    );
+  end else begin : g_no_fp0_icg
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_fp0_icg_en;
+    assign unused_fp0_icg_en = fp0_icg_en;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign fp0_clk = clk;
+  end
+
   mosaic_fp_unit #(
       .HART_ID       (HART_ID),
       .FAST_DIV_SQRT (CORE_L1D_NB_EN),
       .PIPE_FMA_DEEP (CORE_ALLOC_N >= 4)
   ) u_fp (
-      .clk             (clk),
+      .clk             (fp0_clk),
       .rst             (rst),
       .req_valid       (fp_req_valid),
       .req_ready       (fp_req_ready),
@@ -12718,8 +12780,32 @@ module mosaic_core #(
 
   generate
     if (CORE_DUAL_FPMD) begin : g_dual_fpmd
+      logic md1_icg_raw_en, md1_icg_tail_q, md1_icg_en, md1_clk;
+      assign md1_icg_raw_en = rst || md1_req_valid || md1_unit_busy ||
+                              md1_wb_valid || md1_wb2_valid ||
+                              redirect_valid || br_rec_fire_c;
+      always_ff @(posedge clk) begin : ff_md1_icg_tail
+        if (rst) md1_icg_tail_q <= 1'b1;
+        else     md1_icg_tail_q <= md1_icg_raw_en;
+      end
+      assign md1_icg_en = md1_icg_raw_en || md1_icg_tail_q;
+      if (ICG_EN) begin : g_md1_icg
+        mosaic_icg u_icg_md1 (
+            .clk_i     (clk),
+            .en_i      (md1_icg_en),
+            .test_en_i (1'b0),
+            .gclk_o    (md1_clk)
+        );
+      end else begin : g_no_md1_icg
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic unused_md1_icg_en;
+        assign unused_md1_icg_en = md1_icg_en;
+        /* verilator lint_on UNUSEDSIGNAL */
+        assign md1_clk = clk;
+      end
+
       mosaic_md_unit #(.HART_ID(HART_ID)) u_md_unit1 (
-          .clk             (clk),
+          .clk             (md1_clk),
           .rst             (rst),
           .req_valid       (md1_req_valid),
           .req_ready       (md1_req_ready),
@@ -12756,12 +12842,35 @@ module mosaic_core #(
           .wb2_ready_i     (md1_wb2_ready)
       );
 
+      logic fp1_icg_raw_en, fp1_icg_tail_q, fp1_icg_en, fp1_clk;
+      assign fp1_icg_raw_en = rst || fp1_req_valid || fp1_unit_busy ||
+                              fp1_wb_valid || redirect_valid || br_rec_fire_c;
+      always_ff @(posedge clk) begin : ff_fp1_icg_tail
+        if (rst) fp1_icg_tail_q <= 1'b1;
+        else     fp1_icg_tail_q <= fp1_icg_raw_en;
+      end
+      assign fp1_icg_en = fp1_icg_raw_en || fp1_icg_tail_q;
+      if (ICG_EN) begin : g_fp1_icg
+        mosaic_icg u_icg_fp1 (
+            .clk_i     (clk),
+            .en_i      (fp1_icg_en),
+            .test_en_i (1'b0),
+            .gclk_o    (fp1_clk)
+        );
+      end else begin : g_no_fp1_icg
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic unused_fp1_icg_en;
+        assign unused_fp1_icg_en = fp1_icg_en;
+        /* verilator lint_on UNUSEDSIGNAL */
+        assign fp1_clk = clk;
+      end
+
       mosaic_fp_unit #(
           .HART_ID       (HART_ID),
           .FAST_DIV_SQRT (CORE_L1D_NB_EN),
           .PIPE_FMA_DEEP (CORE_ALLOC_N >= 4)
       ) u_fp1 (
-          .clk             (clk),
+          .clk             (fp1_clk),
           .rst             (rst),
           .req_valid       (fp1_req_valid),
           .req_ready       (fp1_req_ready),
@@ -13411,7 +13520,8 @@ module mosaic_core #(
       .LANES_MAX  (CORE_VEC_SLOTS),
       .RD_PORTS   (2),
       .WR_PORTS   (1),
-      .RD_LATENCY (1)
+      .RD_LATENCY (1),
+      .ICG_EN     (ICG_EN)
   ) u_vec_vrf (
       .clk_i             (clk),
       .rst_i             (rst),
@@ -13474,6 +13584,37 @@ module mosaic_core #(
   // same way the scalar FP merge discards a squashed operation's.
   assign vec_fp_commit_valid = vec_valid_q && rob_retire_ack[0] && vec_at_head;
 
+  // Wave 20B Track 4: Coarse-grain single-stage ICG for vector execution pool & LSU
+  // (u_vec_vrf owns its own 1-level storage-bank ICG so CTS depth stays uniformly 1).
+  logic vec_pool_busy_w;
+  logic vec_icg_raw_en, vec_icg_tail_q, vec_icg_en, vec_exec_clk;
+  assign vec_icg_raw_en = rst || vec_valid_q || vec_pool_busy_w ||
+                          vec_lsu_busy || vec_rst_busy || vec_xl_busy_c ||
+                          vec_alu_exec_valid || vec_fp_exec_valid || vec_lsu_exec_valid ||
+                          vec_fp_commit_valid || vec_fp_macro_pending ||
+                          uc_vrep_fb_pulse_q || uc_vrep_wr_active_c ||
+                          vec_mem_rsp_valid || vec_xl_fault_rsp_q ||
+                          vec_rst_stop || redirect_valid;
+  always_ff @(posedge clk) begin : ff_vec_icg_tail
+    if (rst) vec_icg_tail_q <= 1'b1;
+    else     vec_icg_tail_q <= vec_icg_raw_en;
+  end
+  assign vec_icg_en = vec_icg_raw_en || vec_icg_tail_q;
+  if (ICG_EN) begin : g_vec_icg
+    mosaic_icg u_icg_vec (
+        .clk_i     (clk),
+        .en_i      (vec_icg_en),
+        .test_en_i (1'b0),
+        .gclk_o    (vec_exec_clk)
+    );
+  end else begin : g_no_vec_icg
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_vec_icg_en;
+    assign unused_vec_icg_en = vec_icg_en;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign vec_exec_clk = clk;
+  end
+
   mosaic_vec_exec_pool #(
       .VLEN(CORE_VEC_VLEN), .ELEN(64),
       .E(CORE_VEC_UNITS), .L(CORE_VEC_LANES),
@@ -13481,7 +13622,7 @@ module mosaic_core #(
       .COMPACT_PIPE128(VEC_COMPACT_PIPE128),
       .COMPACT_VPU_LANES((CORE_VEC_LANES >= 2) ? 2 : 1)
   ) u_vec_pool (
-      .clk_i(clk), .rst_i(rst), .flush_i(redirect_valid), .quota_i(lane_quota),
+      .clk_i(vec_exec_clk), .rst_i(rst), .flush_i(redirect_valid), .quota_i(lane_quota),
       .caps_alu_i(VEC_ALU_CAPS), .caps_fp_i(VEC_FP_CAPS_EFF),
       .cfg_vtype_i(vec_vtype), .cfg_vl_i(vec_vl[7:0]), .cfg_vstart_i(vec_vstart[6:0]),
       .cfg_vxrm_i(vec_vcsr[2:1]), .cfg_frm_i(o_csr_frm),
@@ -13493,7 +13634,7 @@ module mosaic_core #(
       .exec_mask_en_i(vec_pay_q.mask_en), .exec_rm_i(3'b111),
       .exec_gen_i(vec_gen_q), .exec_rob_index_i(vec_index_q), .exec_uop_index_i(vec_uop_q),
       .commit_valid_i(vec_fp_commit_valid),
-      .exec_busy_o(), .exec_done_o(vec_pool_done), .exec_illegal_o(vec_pool_illegal),
+      .exec_busy_o(vec_pool_busy_w), .exec_done_o(vec_pool_done), .exec_illegal_o(vec_pool_illegal),
       .exec_trap_o(), .exec_trap_elem_o(), .exec_sat_o(vec_alu_sat),
       .exec_elems_o(vec_alu_elems), .exec_cur_o(vec_alu_cur), .exec_acc_o(vec_alu_acc),
       .fflags_pending_o(vec_fp_fflags_pending), .fflags_arch_o(vec_fp_fflags_arch),
@@ -13548,7 +13689,7 @@ module mosaic_core #(
       .ELEN (64),
       .NLSM (8)
   ) u_vec_lsu (
-      .clk_i              (clk),
+      .clk_i              (vec_exec_clk),
       .rst_i              (rst),
       .caps_i             (VEC_LSU_CAPS),
       .cfg_vtype_i        (vec_vtype),
@@ -15021,7 +15162,8 @@ module mosaic_core #(
   // `DUAL_RD=CORE_DUAL_PRF_RD` also prunes the unused 2nd read port on 1-wide tiers.
   mosaic_prf #(
       .BANK_LOCAL_RD (1'b1),
-      .DUAL_RD       (CORE_DUAL_PRF_RD)
+      .DUAL_RD       (CORE_DUAL_PRF_RD),
+      .ICG_EN        (ICG_EN)
   ) u_prf (
       .clk_i               (clk),
       .rst_i               (rst),
@@ -15082,10 +15224,11 @@ module mosaic_core #(
   // 10. Dispatch
   // ==========================================================================
   mosaic_dispatch #(
-      .LANES      (CORE_ALLOC_N),
-      .EXTRA_WU   (CORE_EXTRA_WU),
-      .EXTRA_RQ   (CORE_DSP_EXTRA_RQ),
-      .DUAL_PRF_RD(CORE_DUAL_PRF_RD)
+      .LANES           (CORE_ALLOC_N),
+      .EXTRA_WU        (CORE_EXTRA_WU),
+      .EXTRA_RQ        (CORE_DSP_EXTRA_RQ),
+      .DUAL_PRF_RD     (CORE_DUAL_PRF_RD),
+      .ENABLE_QMAP_OBS (GENERATE_UNCONV)
   ) u_disp (
       .clk              (clk),
       .rst              (rst),
@@ -18223,7 +18366,8 @@ module mosaic_core #(
       .EPOCH_W       (1),
       .NB_L1D_EN     (CORE_L1D_NB_EN),
       .DUAL_BANK_EN  (CORE_L1D_DUAL_BANK),
-      .PIPE_BRIDGE_EN(CORE_L1D_NB_EN)
+      .PIPE_BRIDGE_EN(CORE_L1D_NB_EN),
+      .L1_REG_DOUT_EN(L1_REG_DOUT_EN)
   ) u_dcache_path (
       .clk             (clk),
       .rst             (rst),
