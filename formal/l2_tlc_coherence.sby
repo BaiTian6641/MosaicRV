@@ -1,0 +1,55 @@
+[tasks]
+bmc
+prove
+cover
+mutant_skip_prct_promote_probe
+mutant_drop_dirty_probeack
+mutant_nonpow2_ptr_bug
+mutant_c_blocked_by_a
+mutant_early_grant_before_e
+
+[options]
+bmc: mode bmc
+bmc: depth 20
+prove: mode prove
+prove: depth 12
+cover: mode cover
+cover: depth 24
+mutant_skip_prct_promote_probe: mode bmc
+mutant_skip_prct_promote_probe: depth 12
+mutant_skip_prct_promote_probe: expect fail
+mutant_drop_dirty_probeack: mode bmc
+mutant_drop_dirty_probeack: depth 10
+mutant_drop_dirty_probeack: expect fail
+mutant_nonpow2_ptr_bug: mode bmc
+mutant_nonpow2_ptr_bug: depth 10
+mutant_nonpow2_ptr_bug: expect fail
+mutant_c_blocked_by_a: mode bmc
+mutant_c_blocked_by_a: depth 10
+mutant_c_blocked_by_a: expect fail
+mutant_early_grant_before_e: mode bmc
+mutant_early_grant_before_e: depth 14
+mutant_early_grant_before_e: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_tlc_coherence.sv
+prove: read -formal -sv -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_tlc_coherence.sv
+cover: read -formal -sv -DFORMAL_COVER -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_tlc_coherence.sv
+mutant_skip_prct_promote_probe: read -formal -sv -DMOSAIC_L2_MUTANT_SKIP_PRCT_PROMOTE_PROBE -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_tlc_coherence.sv
+mutant_drop_dirty_probeack: read -formal -sv -DMOSAIC_L2_MUTANT_DROP_DIRTY_PROBEACK -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_tlc_coherence.sv
+mutant_nonpow2_ptr_bug: read -formal -sv -DMOSAIC_L2_MUTANT_NONPOW2_PTR_BUG -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_tlc_coherence.sv
+mutant_c_blocked_by_a: read -formal -sv -DMOSAIC_L2_MUTANT_C_BLOCKED_BY_A -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_tlc_coherence.sv
+mutant_early_grant_before_e: read -formal -sv -DMOSAIC_L2_MUTANT_EARLY_GRANT_BEFORE_E -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_tlc_coherence.sv
+prep -flatten -top l2_tlc_coherence
+memory_map
+opt -full
+
+[files]
+rtl/common/mosaic_icg.sv
+rtl/common/mosaic_sram_1rw.sv
+rtl/core/mosaic_l2_xor_comp.sv
+rtl/core/mosaic_l2_bank.sv
+formal/l2_tlc_coherence.sv

@@ -1,0 +1,43 @@
+[tasks]
+bmc
+prove
+cover
+mutant_tmr_bypass_s0
+mutant_audit_no_fence
+mutant_sentinel_suppress_clamp
+
+[options]
+bmc: mode bmc
+bmc: depth 16
+prove: mode prove
+prove: depth 10
+cover: mode cover
+cover: depth 18
+mutant_tmr_bypass_s0: mode bmc
+mutant_tmr_bypass_s0: depth 8
+mutant_tmr_bypass_s0: expect fail
+mutant_audit_no_fence: mode bmc
+mutant_audit_no_fence: depth 10
+mutant_audit_no_fence: expect fail
+mutant_sentinel_suppress_clamp: mode bmc
+mutant_sentinel_suppress_clamp: depth 8
+mutant_sentinel_suppress_clamp: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. mosaic_coh_sentinel.sv mosaic_cluster_xver_ras.sv cluster_xver_tmr_ras.sv
+prove: read -formal -sv -I. mosaic_coh_sentinel.sv mosaic_cluster_xver_ras.sv cluster_xver_tmr_ras.sv
+cover: read -formal -sv -DFORMAL_COVER -I. mosaic_coh_sentinel.sv mosaic_cluster_xver_ras.sv cluster_xver_tmr_ras.sv
+mutant_tmr_bypass_s0: read -formal -sv -DMOSAIC_XVER_MUTANT_TMR_BYPASS_S0 -I. mosaic_coh_sentinel.sv mosaic_cluster_xver_ras.sv cluster_xver_tmr_ras.sv
+mutant_audit_no_fence: read -formal -sv -DMOSAIC_XVER_MUTANT_AUDIT_NO_FENCE -I. mosaic_coh_sentinel.sv mosaic_cluster_xver_ras.sv cluster_xver_tmr_ras.sv
+mutant_sentinel_suppress_clamp: read -formal -sv -DMOSAIC_SENTINEL_MUTANT_SUPPRESS_CLAMP -I. mosaic_coh_sentinel.sv mosaic_cluster_xver_ras.sv cluster_xver_tmr_ras.sv
+prep -flatten -top cluster_xver_tmr_ras
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_coh_sentinel.sv
+rtl/core/mosaic_cluster_xver_ras.sv
+formal/cluster_xver_tmr_ras.sv

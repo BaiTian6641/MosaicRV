@@ -13,7 +13,11 @@
 //     ProbePerm (7) on Channel B, emits a clean 1-cycle snoop invalidation
 //     pulse (`snoop_inv_valid_o`/`snoop_inv_pa_o`) straight into
 //     `mosaic_ztso_snoop`, and replies with compliant Channel C ProbeAck (4)
-//     completely independent of Channel A/D backpressure (zero TL-C deadlock!).
+//     or dirty 8-beat 64B ProbeAckData (5), plus voluntary Release (6) /
+//     dirty 8-beat 64B ReleaseData (7) -> D ReleaseAck (6), completely
+//     independent of Channel A/D backpressure (zero TL-C deadlock!).
+//   - Optional 8-beat 64B (`size=6`) burst support (`TL_C_BURST64_EN=1`) for
+//     cache-line AcquireBlock/GrantData, ProbeAckData, and ReleaseData.
 //   - Zero $mod/$div operators; synthesizable; Verilator -Wall & slang-tidy clean.
 // ============================================================================
 
@@ -23,19 +27,20 @@
 `default_nettype none
 
 module w4_chimera_mpu_tilelink_bridge #(
-    parameter int unsigned ADDR_W          = 64,
-    parameter int unsigned DATA_W          = 64,
-    parameter int unsigned SRC_W           = 4,
-    parameter int unsigned SINK_W          = 4,
-    parameter int unsigned SIZE_W          = 3,
-    parameter int unsigned REQ_ID_W        = 2,
-    parameter int unsigned EPOCH_W         = 7,
-    parameter bit          TL_C_COHERENT   = 1'b1,
+    parameter int unsigned ADDR_W           = 64,
+    parameter int unsigned DATA_W           = 64,
+    parameter int unsigned SRC_W            = 4,
+    parameter int unsigned SINK_W           = 4,
+    parameter int unsigned SIZE_W           = 3,
+    parameter int unsigned REQ_ID_W         = 2,
+    parameter int unsigned EPOCH_W          = 7,
+    parameter bit          TL_C_COHERENT    = 1'b1,
     parameter bit          TL_UH_NATIVE_AMO = 1'b0,
-    parameter bit          TL_C_ACQUIRE_EN = 1'b0,
+    parameter bit          TL_C_ACQUIRE_EN  = 1'b0,
+    parameter bit          TL_C_BURST64_EN  = 1'b0,
     parameter logic [SRC_W-1:0] TL_SRC_IMEM = {{(SRC_W-1){1'b0}}, 1'b0},
     parameter logic [SRC_W-1:0] TL_SRC_DMEM = {{(SRC_W-1){1'b0}}, 1'b1},
-    localparam int unsigned MASK_W         = DATA_W / 8
+    localparam int unsigned MASK_W          = DATA_W / 8
 ) (
     input  logic                  clk_i,
     input  logic                  rst_i,
@@ -134,7 +139,20 @@ module w4_chimera_mpu_tilelink_bridge #(
     // Channel E (Master GrantAck)
     output logic                  tl_e_valid_o,
     input  logic                  tl_e_ready_i,
-    output logic [SINK_W-1:0]     tl_e_sink_o
+    output logic [SINK_W-1:0]     tl_e_sink_o,
+
+    // Optional TL-C Dirty ProbeAckData & Voluntary ReleaseData Inputs (default-off)
+    input  logic                  probe_dirty_i    = 1'b0,
+    input  logic [511:0]          probe_wb_line_i  = 512'd0,
+    input  logic                  rel_req_valid_i  = 1'b0,
+    input  logic                  rel_req_dirty_i  = 1'b0,
+    input  logic [2:0]            rel_req_param_i  = 3'd0,
+    input  logic [SIZE_W-1:0]     rel_req_size_i   = {SIZE_W{1'b0}},
+    input  logic [SRC_W-1:0]      rel_req_source_i = {SRC_W{1'b0}},
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [ADDR_W-1:0]     rel_req_addr_i   = {ADDR_W{1'b0}},
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  logic [511:0]          rel_req_line_i   = 512'd0
 `ifdef FORMAL
     ,
     output logic [2:0]            f_tl_state_o,
@@ -149,6 +167,13 @@ module w4_chimera_mpu_tilelink_bridge #(
     output logic [ADDR_W-1:0]     f_pb_address_o,
     output logic [SRC_W-1:0]      f_pb_source_o,
     output logic [SIZE_W-1:0]     f_pb_size_o
+`ifdef FORMAL_W4_BURST
+    ,
+    output logic [2:0]            f_d_beat_cnt_o,
+    output logic [2:0]            f_c_beat_cnt_o,
+    output logic                  f_pb_is_rel_o,
+    output logic                  f_pb_rel_wait_ack_o
+`endif
 `endif
 );
 
@@ -163,11 +188,18 @@ module w4_chimera_mpu_tilelink_bridge #(
   localparam logic [2:0] OP_B_PROBE_BLOCK = 3'd6;
   localparam logic [2:0] OP_B_PROBE_PERM  = 3'd7;
 
-  localparam logic [2:0] OP_C_PROBE_ACK   = 3'd4;
-  localparam logic [2:0] PARAM_C_NTON     = 3'd5;
+  localparam logic [2:0] OP_C_PROBE_ACK      = 3'd4;
+  localparam logic [2:0] OP_C_PROBE_ACK_DATA = 3'd5;
+  localparam logic [2:0] OP_C_RELEASE        = 3'd6;
+  localparam logic [2:0] OP_C_RELEASE_DATA   = 3'd7;
+  localparam logic [2:0] PARAM_C_TTON        = 3'd0;
+  localparam logic [2:0] PARAM_C_TTOB        = 3'd1;
+  localparam logic [2:0] PARAM_C_NTON        = 3'd5;
 
-  localparam logic [2:0] OP_D_GRANT       = 3'd4;
-  localparam logic [2:0] OP_D_GRANT_DATA  = 3'd5;
+  localparam logic [2:0] OP_D_ACCESS_ACK_DATA = 3'd1;
+  localparam logic [2:0] OP_D_GRANT           = 3'd4;
+  localparam logic [2:0] OP_D_GRANT_DATA      = 3'd5;
+  localparam logic [2:0] OP_D_RELEASE_ACK     = 3'd6;
 
   // A/D/E Master FSM States
   localparam logic [2:0] TL_IDLE   = 3'd0;
@@ -176,10 +208,11 @@ module w4_chimera_mpu_tilelink_bridge #(
   localparam logic [2:0] TL_E_ACK  = 3'd3;
   localparam logic [2:0] TL_RSP    = 3'd4;
 
-  // Independent B/C Probe FSM States
-  localparam logic [1:0] PB_IDLE       = 2'd0;
-  localparam logic [1:0] PB_SNOOP_WAIT = 2'd1;
-  localparam logic [1:0] PB_C_ACK      = 2'd2;
+  // Independent B/C Probe & Release FSM States
+  localparam logic [1:0] PB_IDLE         = 2'd0;
+  localparam logic [1:0] PB_SNOOP_WAIT   = 2'd1;
+  localparam logic [1:0] PB_C_ACK        = 2'd2;
+  localparam logic [1:0] PB_REL_WAIT_ACK = 2'd3;
 
   // Natural byte-lane mask generator for TileLink 64-bit bus
   function automatic logic [MASK_W-1:0] tl_full_mask(
@@ -218,6 +251,9 @@ module w4_chimera_mpu_tilelink_bridge #(
   logic                req_is_imem_q;
   logic [2:0]          req_raw_size_q;
   logic [2:0]          req_addr_low_q;
+  logic [2:0]          req_word_sel_q;
+  logic                req_burst64_q;
+  logic [2:0]          d_beat_cnt_q;
   logic                req_split_q;
   logic                req_beat2_q;
   logic [REQ_ID_W-1:0] req_id_q;
@@ -315,7 +351,13 @@ module w4_chimera_mpu_tilelink_bridge #(
         end
         nxt_a_data_c = dmem_req_wdata_i;
       end else begin
-        if (TL_C_COHERENT && TL_C_ACQUIRE_EN && !dmem_req_amo_i && (clamped_d_sz_c == 3'd3)) begin
+        if (TL_C_BURST64_EN && !dmem_req_amo_i && (dmem_req_size_i == 3'd6)) begin
+          nxt_a_opcode_c = (TL_C_COHERENT && TL_C_ACQUIRE_EN) ? OP_A_ACQ_BLOCK : OP_A_GET;
+          nxt_a_param_c  = 3'd0; // NtoB for AcquireBlock / 0 for Get
+          nxt_a_size_c   = 3'd6; // 64B (8-beat burst)
+          nxt_a_addr_c   = {dmem_req_addr_i[ADDR_W-1:6], 6'b000000};
+          nxt_a_mask_c   = 8'hFF;
+        end else if (TL_C_COHERENT && TL_C_ACQUIRE_EN && !dmem_req_amo_i && (clamped_d_sz_c == 3'd3)) begin
           nxt_a_opcode_c = OP_A_ACQ_BLOCK;
           nxt_a_param_c  = 3'd0; // NtoB
           nxt_a_size_c   = 3'd3;
@@ -353,7 +395,8 @@ module w4_chimera_mpu_tilelink_bridge #(
   assign tl_a_corrupt_o = 1'b0;
 
   // Channel D & E Outputs
-  assign tl_d_ready_o = (tl_state_q == TL_D_WAIT);
+  logic pb_wait_rel_ack_c;
+  assign tl_d_ready_o = (tl_state_q == TL_D_WAIT) || pb_wait_rel_ack_c;
   assign tl_e_valid_o = (tl_state_q == TL_E_ACK);
   assign tl_e_sink_o  = e_sink_q;
 
@@ -376,6 +419,8 @@ module w4_chimera_mpu_tilelink_bridge #(
   logic [DATA_W-1:0] imem_stitched_d_c;
   logic              d_beat_fault_c;
   logic              d_is_grant_c;
+  logic              d_is_rel_ack_c;
+  logic              d_has_burst64_c;
 
   assign imem_crosses_8b_c =
       ((imem_req_size_i == 3'd2) && imem_req_addr_i[2] &&
@@ -384,6 +429,10 @@ module w4_chimera_mpu_tilelink_bridge #(
   assign imem_shifted_d_c = tl_d_data_i >> {req_addr_low_q, 3'b000};
   assign d_beat_fault_c   = tl_d_denied_i || tl_d_corrupt_i || (tl_d_source_i != a_source_q);
   assign d_is_grant_c     = (tl_d_opcode_i == OP_D_GRANT) || (tl_d_opcode_i == OP_D_GRANT_DATA);
+  assign d_is_rel_ack_c   = TL_C_BURST64_EN && (tl_d_opcode_i == OP_D_RELEASE_ACK);
+  assign d_has_burst64_c  = TL_C_BURST64_EN && req_burst64_q &&
+                            ((tl_d_opcode_i == OP_D_GRANT_DATA) ||
+                             (tl_d_opcode_i == OP_D_ACCESS_ACK_DATA));
 
   always_comb begin : comb_tl_imem_stitch
     case (req_addr_low_q)
@@ -400,6 +449,9 @@ module w4_chimera_mpu_tilelink_bridge #(
       req_is_imem_q  <= 1'b0;
       req_raw_size_q <= 3'd0;
       req_addr_low_q <= 3'd0;
+      req_word_sel_q <= 3'd0;
+      req_burst64_q  <= 1'b0;
+      d_beat_cnt_q   <= 3'd0;
       req_split_q    <= 1'b0;
       req_beat2_q    <= 1'b0;
       req_id_q       <= {REQ_ID_W{1'b0}};
@@ -421,8 +473,13 @@ module w4_chimera_mpu_tilelink_bridge #(
             req_is_imem_q  <= 1'b0;
             req_raw_size_q <= dmem_req_size_i;
             req_addr_low_q <= dmem_req_addr_i[2:0];
+            req_word_sel_q <= dmem_req_addr_i[5:3];
+            req_burst64_q  <= TL_C_BURST64_EN && !dmem_req_we_i && !dmem_req_amo_i &&
+                              (dmem_req_size_i == 3'd6);
+            d_beat_cnt_q   <= 3'd0;
             req_split_q    <= 1'b0;
             req_beat2_q    <= 1'b0;
+            rsp_fault_q    <= 1'b0;
             a_opcode_q     <= nxt_a_opcode_c;
             a_param_q      <= nxt_a_param_c;
             a_size_q       <= nxt_a_size_c;
@@ -436,8 +493,12 @@ module w4_chimera_mpu_tilelink_bridge #(
             req_is_imem_q  <= 1'b1;
             req_raw_size_q <= imem_req_size_i;
             req_addr_low_q <= imem_req_addr_i[2:0];
+            req_word_sel_q <= 3'd0;
+            req_burst64_q  <= 1'b0;
+            d_beat_cnt_q   <= 3'd0;
             req_split_q    <= imem_crosses_8b_c;
             req_beat2_q    <= 1'b0;
+            rsp_fault_q    <= 1'b0;
             req_id_q       <= imem_req_id_i;
             req_epoch_q    <= imem_req_epoch_i;
             a_opcode_q     <= nxt_a_opcode_c;
@@ -454,29 +515,46 @@ module w4_chimera_mpu_tilelink_bridge #(
 
         TL_A_REQ: begin
           if (tl_a_valid_o && tl_a_ready_i) begin
-            tl_state_q <= TL_D_WAIT;
+            d_beat_cnt_q <= 3'd0;
+            tl_state_q   <= TL_D_WAIT;
           end
         end
 
         TL_D_WAIT: begin
-          if (tl_d_valid_i && tl_d_ready_o) begin
-            if (req_is_imem_q && req_split_q && !req_beat2_q && !d_beat_fault_c && !d_is_grant_c) begin
+          if (tl_d_valid_i && tl_d_ready_o && !d_is_rel_ack_c) begin
+            if (d_has_burst64_c && (d_beat_cnt_q != 3'd7)) begin
+              // Receive beats 0..6 of 8-beat 64B burst (size=6)
+              if (d_beat_cnt_q == req_word_sel_q) begin
+                rsp_rdata_q <= tl_d_data_i;
+              end
+              rsp_fault_q  <= rsp_fault_q || d_beat_fault_c;
+              d_beat_cnt_q <= d_beat_cnt_q + 3'd1;
+            end else if (req_is_imem_q && req_split_q && !req_beat2_q && !d_beat_fault_c && !d_is_grant_c) begin
               rsp_rdata_q <= imem_shifted_d_c;
               a_size_q    <= 3'd3;
               a_address_q <= {a_address_q[ADDR_W-1:3] + {{(ADDR_W-4){1'b0}}, 1'b1}, 3'b000};
               req_beat2_q <= 1'b1;
               tl_state_q  <= TL_A_REQ;
             end else begin
-              if (req_is_imem_q && req_split_q && req_beat2_q) begin
+              if (d_has_burst64_c) begin
+                if (d_beat_cnt_q == req_word_sel_q) begin
+                  rsp_rdata_q <= tl_d_data_i;
+                end
+                rsp_fault_q <= rsp_fault_q || d_beat_fault_c;
+              end else if (req_is_imem_q && req_split_q && req_beat2_q) begin
                 rsp_rdata_q <= imem_stitched_d_c;
+                rsp_fault_q <= d_beat_fault_c;
               end else if (req_is_imem_q && (req_raw_size_q < 3'd3)) begin
                 rsp_rdata_q <= imem_shifted_d_c;
+                rsp_fault_q <= d_beat_fault_c;
               end else begin
                 rsp_rdata_q <= tl_d_data_i;
+                rsp_fault_q <= d_beat_fault_c;
               end
-              rsp_fault_q <= d_beat_fault_c;
-              req_split_q <= 1'b0;
-              req_beat2_q <= 1'b0;
+              req_burst64_q <= 1'b0;
+              d_beat_cnt_q  <= 3'd0;
+              req_split_q   <= 1'b0;
+              req_beat2_q   <= 1'b0;
               if (d_is_grant_c) begin
                 e_sink_q   <= tl_d_sink_i;
                 tl_state_q <= TL_E_ACK;
@@ -507,20 +585,38 @@ module w4_chimera_mpu_tilelink_bridge #(
     end
   end
 
-  // -------------------------------------- Independent TL-C B -> C Probe FSM
-  // Strictly decoupled from Channel A/D/E so incoming Probes never deadlock
-  // behind stalled A requests. Fires exactly one snoop_inv pulse into
-  // mosaic_ztso_snoop per accepted ProbeBlock / ProbePerm, then completes
-  // Channel C ProbeAck.
+  // --------------------------------- Independent TL-C B -> C Probe & Release FSM
+  // Strictly decoupled from Channel A/D/E so incoming Probes & voluntary
+  // Releases never deadlock behind stalled A requests. Supports:
+  //   - Clean ProbeAck (opcode=4)
+  //   - Dirty 1-beat or 8-beat 64B ProbeAckData (opcode=5)
+  //   - Voluntary Release (opcode=6) / Dirty 8-beat 64B ReleaseData (opcode=7)
   logic [1:0]        pb_state_q;
   logic              pb_snoop_pulse_q;
   logic [SIZE_W-1:0] pb_size_q;
   logic [SRC_W-1:0]  pb_source_q;
   logic [ADDR_W-1:0] pb_address_q;
+  logic [2:0]        pb_param_q;
+  logic              pb_dirty_q;
+  logic              pb_is_rel_q;
+  logic [2:0]        pb_beat_cnt_q;
+  logic [511:0]      pb_line_q;
 
   logic b_is_probe_c;
-  assign b_is_probe_c = (tl_b_opcode_i == OP_B_PROBE_BLOCK) ||
-                        (tl_b_opcode_i == OP_B_PROBE_PERM);
+  logic pb_has_burst64_c;
+  logic [DATA_W-1:0] pb_beat_data_c;
+
+  assign b_is_probe_c      = (tl_b_opcode_i == OP_B_PROBE_BLOCK) ||
+                             (tl_b_opcode_i == OP_B_PROBE_PERM);
+  assign pb_wait_rel_ack_c = TL_C_COHERENT && TL_C_BURST64_EN && (pb_state_q == PB_REL_WAIT_ACK);
+  assign pb_has_burst64_c  = TL_C_BURST64_EN && pb_dirty_q && (pb_size_q == 3'd6);
+
+  always_comb begin : comb_pb_beat_mux
+    pb_beat_data_c = {DATA_W{1'b0}};
+    if (TL_C_BURST64_EN && pb_dirty_q) begin
+      pb_beat_data_c = pb_line_q[pb_beat_cnt_q*64 +: DATA_W];
+    end
+  end
 
   assign tl_b_ready_o      = TL_C_COHERENT && (pb_state_q == PB_IDLE) && !ztso_snoop_busy_i;
   assign snoop_inv_valid_o = TL_C_COHERENT && pb_snoop_pulse_q;
@@ -528,12 +624,14 @@ module w4_chimera_mpu_tilelink_bridge #(
   assign snoop_inv_pa_o    = pb_address_q;
 
   assign tl_c_valid_o      = TL_C_COHERENT && (pb_state_q == PB_C_ACK);
-  assign tl_c_opcode_o     = OP_C_PROBE_ACK;
-  assign tl_c_param_o      = PARAM_C_NTON;
+  assign tl_c_opcode_o     = (TL_C_BURST64_EN && pb_is_rel_q)
+                             ? (pb_dirty_q ? OP_C_RELEASE_DATA : OP_C_RELEASE)
+                             : ((TL_C_BURST64_EN && pb_dirty_q) ? OP_C_PROBE_ACK_DATA : OP_C_PROBE_ACK);
+  assign tl_c_param_o      = TL_C_BURST64_EN ? pb_param_q : PARAM_C_NTON;
   assign tl_c_size_o       = pb_size_q;
   assign tl_c_source_o     = pb_source_q;
   assign tl_c_address_o    = pb_address_q;
-  assign tl_c_data_o       = {DATA_W{1'b0}};
+  assign tl_c_data_o       = pb_beat_data_c;
   assign tl_c_corrupt_o    = 1'b0;
 
 `ifdef FORMAL
@@ -549,6 +647,12 @@ module w4_chimera_mpu_tilelink_bridge #(
   assign f_pb_address_o     = pb_address_q;
   assign f_pb_source_o      = pb_source_q;
   assign f_pb_size_o        = pb_size_q;
+`ifdef FORMAL_W4_BURST
+  assign f_d_beat_cnt_o      = d_beat_cnt_q;
+  assign f_c_beat_cnt_o      = pb_beat_cnt_q;
+  assign f_pb_is_rel_o       = pb_is_rel_q;
+  assign f_pb_rel_wait_ack_o = (pb_state_q == PB_REL_WAIT_ACK);
+`endif
 `endif
 
   always_ff @(posedge clk_i) begin : ff_tl_bc_probe
@@ -558,6 +662,11 @@ module w4_chimera_mpu_tilelink_bridge #(
       pb_size_q        <= {SIZE_W{1'b0}};
       pb_source_q      <= {SRC_W{1'b0}};
       pb_address_q     <= {ADDR_W{1'b0}};
+      pb_param_q       <= PARAM_C_NTON;
+      pb_dirty_q       <= 1'b0;
+      pb_is_rel_q      <= 1'b0;
+      pb_beat_cnt_q    <= 3'd0;
+      pb_line_q        <= 512'd0;
     end else begin
       pb_snoop_pulse_q <= 1'b0;
       if (!TL_C_COHERENT) begin
@@ -569,8 +678,27 @@ module w4_chimera_mpu_tilelink_bridge #(
               pb_size_q        <= tl_b_size_i;
               pb_source_q      <= tl_b_source_i;
               pb_address_q     <= tl_b_address_i;
+              pb_dirty_q       <= TL_C_BURST64_EN && probe_dirty_i;
+              pb_is_rel_q      <= 1'b0;
+              pb_param_q       <= (TL_C_BURST64_EN && probe_dirty_i)
+                                  ? ((tl_b_param_i == 2'd1) ? PARAM_C_TTOB : PARAM_C_TTON)
+                                  : PARAM_C_NTON;
+              pb_line_q        <= TL_C_BURST64_EN ? probe_wb_line_i : 512'd0;
+              pb_beat_cnt_q    <= 3'd0;
               pb_snoop_pulse_q <= 1'b1;
               pb_state_q       <= PB_SNOOP_WAIT;
+            end else if (TL_C_BURST64_EN && rel_req_valid_i) begin
+              pb_size_q        <= rel_req_size_i;
+              pb_source_q      <= rel_req_source_i;
+              pb_address_q     <= (rel_req_size_i == 3'd6)
+                                  ? {rel_req_addr_i[ADDR_W-1:6], 6'b000000}
+                                  : {rel_req_addr_i[ADDR_W-1:3], 3'b000};
+              pb_dirty_q       <= rel_req_dirty_i;
+              pb_is_rel_q      <= 1'b1;
+              pb_param_q       <= rel_req_param_i;
+              pb_line_q        <= rel_req_line_i;
+              pb_beat_cnt_q    <= 3'd0;
+              pb_state_q       <= PB_C_ACK;
             end
           end
 
@@ -583,7 +711,26 @@ module w4_chimera_mpu_tilelink_bridge #(
 
           PB_C_ACK: begin
             if (tl_c_valid_o && tl_c_ready_i) begin
+              if (pb_has_burst64_c && (pb_beat_cnt_q != 3'd7)) begin
+                pb_beat_cnt_q <= pb_beat_cnt_q + 3'd1;
+              end else begin
+                pb_beat_cnt_q <= 3'd0;
+                if (TL_C_BURST64_EN && pb_is_rel_q) begin
+                  pb_state_q <= PB_REL_WAIT_ACK;
+                end else begin
+                  pb_state_q <= PB_IDLE;
+                end
+              end
+            end
+          end
+
+          PB_REL_WAIT_ACK: begin
+            if (!TL_C_BURST64_EN) begin
               pb_state_q <= PB_IDLE;
+            end else if (tl_d_valid_i && tl_d_ready_o && d_is_rel_ack_c) begin
+              pb_is_rel_q <= 1'b0;
+              pb_dirty_q  <= 1'b0;
+              pb_state_q  <= PB_IDLE;
             end
           end
 
@@ -593,6 +740,15 @@ module w4_chimera_mpu_tilelink_bridge #(
         endcase
       end
     end
+  end
+
+  if (!TL_C_BURST64_EN) begin : g_unused_burst64_pins
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_burst_ext;
+    assign unused_burst_ext = probe_dirty_i ^ (|probe_wb_line_i) ^ rel_req_valid_i ^
+                              rel_req_dirty_i ^ (|rel_req_param_i) ^ (|rel_req_size_i) ^
+                              (|rel_req_source_i) ^ (|rel_req_addr_i) ^ (|rel_req_line_i);
+    /* verilator lint_on UNUSEDSIGNAL */
   end
 
 endmodule : w4_chimera_mpu_tilelink_bridge
