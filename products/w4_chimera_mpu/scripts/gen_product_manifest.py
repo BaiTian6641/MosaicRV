@@ -2,10 +2,11 @@
 """Generate canonical SKU-locked MosaicRV W4-Chimera-MPU build manifests.
 
 Single source of truth:
-  products/w4_chimera_mpu/config/w4_chimera_mpu_std.json  (SKU=W4_STD, W4_STD_SQ32)
-  products/w4_chimera_mpu/config/w4_chimera_mpu_n1.json   (SKU=W4_N1)
-  products/w4_chimera_mpu/config/w4_chimera_mpu_smt.json  (SKU=W4_SMT)
-  products/w4_chimera_mpu/sku/w4_chimera_mpu_130nm.json   (SKU=W4_130NM)
+  products/w4_chimera_mpu/config/w4_chimera_mpu_std.json     (SKU=W4_STD, W4_STD_SQ32)
+  products/w4_chimera_mpu/config/w4_chimera_mpu_n1.json      (SKU=W4_N1)
+  products/w4_chimera_mpu/config/w4_chimera_mpu_smt.json     (SKU=W4_SMT)
+  products/w4_chimera_mpu/sku/w4_chimera_mpu_130nm.json      (SKU=W4_130NM)
+  products/w4_chimera_mpu/sku/w4_chimera_mpu_std_prod.json   (SKU=W4_STD_PROD)
 
 Synthesizes a sandboxed config overlay mirroring root `config/` with
 `geometry/p3.json` derived directly from the selected SKU JSON, runs the
@@ -60,6 +61,14 @@ SKU_SPECS = {
         "config_file": PROD_DIR / "sku" / "w4_chimera_mpu_130nm.json",
         "sku_enum_val": 3,
         "sku_enum_name": "SKU_130NM",
+        "sku_profile_val": 3,
+        "sq_override": None,
+    },
+    "W4_STD_PROD": {
+        "config_file": PROD_DIR / "sku" / "w4_chimera_mpu_std_prod.json",
+        "sku_enum_val": 0,
+        "sku_enum_name": "SKU_STD_PROD",
+        "sku_profile_val": 4,
         "sq_override": None,
     },
 }
@@ -204,6 +213,7 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
         "sku": args.sku,
         "sku_enum_name": spec["sku_enum_name"],
         "sku_enum_val": spec["sku_enum_val"],
+        "sku_profile_val": spec.get("sku_profile_val", spec["sku_enum_val"]),
         "config_source": os.path.relpath(spec["config_file"], REPO_ROOT),
         "cfg_sha256": full_sha256,
         "cfg_hash64_hex": f"0x{cfg_hash64}",
@@ -227,6 +237,9 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
             "br_ckpts": int(sku_cfg["microarchitecture"].get("br_ckpts", 16)),
             "vec_compact_pipe128": int(bool(sku_cfg["microarchitecture"].get("vec_compact_pipe128", False))),
             "generate_unconv": int(bool(sku_cfg["microarchitecture"].get("generate_unconv", True))),
+            "fe_lbuf_lines": int(sku_cfg["microarchitecture"].get(
+                "fe_lbuf_lines", 4 if args.sku == "W4_130NM" else 128
+            )),
         },
     }
     (out_dir / "sku_identity.json").write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
@@ -245,6 +258,7 @@ namespace w4_sku_expected {{
 inline constexpr const char* kSkuName       = "{args.sku}";
 inline constexpr const char* kSkuEnumName   = "{spec['sku_enum_name']}";
 inline constexpr uint32_t    kSkuEnumVal    = {spec['sku_enum_val']}u;
+inline constexpr uint32_t    kSkuProfileVal = {identity['sku_profile_val']}u;
 inline constexpr const char* kCfgSha256     = "{full_sha256}";
 inline constexpr uint64_t    kCfgHash64     = 0x{cfg_hash64}ULL;
 inline constexpr uint32_t    kDecodeWidth   = {eg['decode_width']}u;
@@ -262,6 +276,7 @@ inline constexpr uint32_t    kIqEntries     = {eg['iq_entries_per_cluster']}u;
 inline constexpr uint32_t    kBrCkpts       = {eg['br_ckpts']}u;
 inline constexpr uint32_t    kVecCompact128 = {eg['vec_compact_pipe128']}u;
 inline constexpr uint32_t    kGenUnconv     = {eg['generate_unconv']}u;
+inline constexpr uint32_t    kFeLbufLines   = {eg['fe_lbuf_lines']}u;
 }}  // namespace w4_sku_expected
 
 #endif  // W4_SKU_EXPECTED_H_

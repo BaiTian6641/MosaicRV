@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "product_name": "W4-Chimera-MPU-STD-PROD",
+  "product_family": "MosaicRV MR-MPU-H",
+  "sku": "SKU_STD_PROD",
+  "sku_wire_id": "SKU_STANDARD",
+  "product_id_hex": "0x57344D50",
+  "version": "1.0",
+  "description": "Industrial production MosaicRV W4-Chimera-MPU SKU (W4_STD_PROD): full 4-wide out-of-order RVA23U64 + RVA23S64 + mandatory RVV 1.0 geometry (ROB=128, PRF=160, LQ=32, SQ=24, 2x16-entry IQ, 32-entry decode queue, 64 KiB L1I + 64 KiB L1D 4-way 1RW SRAM caches) paired with commercial silicon area/timing hygiene (GENERATE_UNCONV=0, VEC_COMPACT_PIPE128=1, BR_CKPTS=8, CORE_FE_LBUF_LINES=4 sync-SRAM fe_lbuf) for out-of-the-box 130nm/40nm/22nm evaluation.",
+  "isa": {
+    "xlen": 64,
+    "profiles": ["RVA23U64", "RVA23S64"],
+    "privilege_modes": ["M", "S", "H", "U"],
+    "virtual_memory": ["Bare", "Sv39", "Sv39x4", "Svade", "Svpbmt", "Svinval", "Svnapot"],
+    "mandatory_extensions": [
+      "I", "M", "A", "F", "D", "C", "B", "V",
+      "Zicsr", "Zifencei", "Zicntr", "Zihpm", "Zicond", "Zmmul",
+      "Zaamo", "Zalrsc", "Za64rs", "Zacas", "Zabha", "Zalasr", "Zawrs",
+      "Zba", "Zbb", "Zbs", "Zcb", "Zcmop", "Zimop",
+      "Zfa", "Zfhmin", "Zvfhmin", "Zvbb", "Zve64d", "Zkt", "Zvkt",
+      "Zic64b", "Zicbom", "Zicbop", "Zicboz", "Ziccif", "Ziccrse", "Ziccamoa", "Zicclsm",
+      "Zihintpause", "Zihintntl",
+      "Supm", "Ssnpm", "Smnpm", "Ztso"
+    ],
+    "ztso_mode": {
+      "csr_addr": "0x7C1",
+      "csr_name": "mcfg_ztso",
+      "reset_value": 0,
+      "default_memory_model": "RVWMO",
+      "dynamic_enable": true,
+      "chimera_guest_ztso_hook": true,
+      "rvwmo_overhead_pct": 0.0
+    },
+    "zacas_scope": {
+      "supported_widths": ["amocas.b", "amocas.h", "amocas.w", "amocas.d", "amocas.q"],
+      "amocas_q_pair_128b": "native_128b_verified"
+    }
+  },
+  "microarchitecture": {
+    "fetch_width": 4,
+    "decode_width": 4,
+    "idec_queue_entries": 32,
+    "rename_width": 4,
+    "dispatch_width": 4,
+    "retire_width": 4,
+    "pipe_rename": true,
+    "rob_entries": 128,
+    "prf_entries": 160,
+    "lq_entries": 32,
+    "sq_entries": 24,
+    "clusters": 2,
+    "iq_entries_per_cluster": 16,
+    "alu_per_cluster": 2,
+    "muldiv_units": 2,
+    "fpu_units": 1,
+    "scalar_fpu_pipe_fma_deep": true,
+    "lsu_units": 3,
+    "lsu_topology": "asymmetric_2_load_1_store",
+    "vec_enable": true,
+    "vlen_bits": 128,
+    "elen_bits": 64,
+    "vpu_lanes": 1,
+    "vec_compact_pipe128": true,
+    "vec_fp64_mode": "split_2phase_default_or_trap",
+    "br_ckpts": 8,
+    "generate_unconv": false,
+    "fe_lbuf_lines": 4,
+    "lb_depth": 16,
+    "bpu_upd_n": 16,
+    "fe_pf_n": 16,
+    "enable_pred_in_fetch": false,
+    "ztso_snoop_en": true,
+    "chimera_fusion_2to1": true,
+    "pmp_entries": 16
+  },
+  "caches": {
+    "line_bytes": 64,
+    "l1i": {
+      "size_bytes": 65536,
+      "sets": 256,
+      "ways": 4,
+      "sram_port_type": "1RW"
+    },
+    "l1d": {
+      "size_bytes": 65536,
+      "sets": 256,
+      "ways": 4,
+      "sram_port_type": "1RW",
+      "non_blocking_hit_under_miss": true
+    },
+    "tile_l0": {
+      "size_bytes": 16384,
+      "banks": 4,
+      "context_flash_invalidate": true,
+      "sram_port_type": "1RW"
+    }
+  },
+  "bus_interfaces": [
+    "AMBA AXI4 64-bit Master (ID_W=4, LOCK exclusive, coherent snoop sideband)",
+    "TileLink TL-UH / TL-C 64-bit Master (A/B/C/D/E channels, B-Probe -> Ztso snoop)",
+    "Wishbone B4 Pipelined 64-bit Master (CYC/STB/WE/ADR/DAT/SEL/LOCK/ACK/ERR/STALL)"
+  ],
+  "supported_node_packs": [
+    "ihp_sg13g2",
+    "ihp_sg13cmos5l",
+    "nangate45",
+    "sky130hd",
+    "foundry_28nm_12nm",
+    "foundry_5nm_3nm"
+  ],
+  "pdk_priority": {
+    "primary": "ihp_sg13g2",
+    "secondary": "ihp_sg13cmos5l",
+    "high_speed_reference": "nangate45",
+    "validation_backup": "sky130hd",
+    "commercial_nodes": "130nm / 40nm / 28nm-22nm / 12nm-3nm foundry packs"
+  }
+}
